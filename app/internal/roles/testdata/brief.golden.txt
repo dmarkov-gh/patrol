@@ -1,0 +1,130 @@
+=== area renovator
+Your patrol commands:
+- area: asks, list, show
+- bundle: entry
+- checks: code, main, times, wall
+- config: check
+- feature: show
+- instruction: list, show
+- issue: all, closed, controls, find, list, overlap, show, staffing, watch
+- item: ask, show
+- job: runs
+- part: show
+- preview: selfdiff, selfshift
+- profile: show
+- proposal: list, show
+- record: rows, show, tables
+- repos: get, list
+- review: list, show
+- rollout: list, show
+- steward: debrief [ARG]
+- task: log, show
+- whole commands, any arguments: ask, audit, calls, flow, jira, log, machine, propose, security-stored, stats-stored, version
+- group alone, no subcommand: area, issue, repos, rollout
+Your run output: deep, issues, jobs, message_files (a message run files issues, jobs and instructions), messages, subscribe
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, intake, issue-close, issue-delete, issue-level, issue-reset, issue-retry, issue-sketch, issue-skip, issue-stop, item-accept, item-auto, item-resume, item-start, item-stop, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, pull-take, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply
+=== leader steward
+Your patrol commands:
+- area: asks, list, show
+- bundle: entry
+- checks: code, main, times, wall
+- cmux: get
+- config: check
+- feature: show
+- instruction: list, show
+- issue: all, closed, controls, find, groups, list, overlap, show, staffing, watch
+- item: ask, show
+- job: runs
+- part: show
+- preview: selfdiff, selfshift
+- profile: show
+- proposal: list, show
+- record: rows, show, tables
+- repos: get, list
+- review: list, show
+- rollout: list, show
+- steward: debrief [ARG]
+- task: log, show
+- whole commands, any arguments: ask, audit, calls, flow, jira, log, machine, propose, security-stored, source, stats-stored, version
+- group alone, no subcommand: area, issue, repos, rollout
+Your run output: actions, asks, instructions, issues, jobs, landed_checked, messages, subscribe, triage
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, intake, issue-close, issue-delete, issue-level, issue-reset, issue-retry, issue-sketch, issue-skip, issue-stop, item-accept, item-auto, item-resume, item-start, item-stop, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, pull-take, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply
+=== step coder
+Your patrol commands:
+- area: list
+- bundle: entry
+- checks: lint, profile, sample, stress, times, vitest
+- cmux: get, repl eval, repl guide, repl url
+- feature: generate
+- issue: add, all, closed, controls, find, groups, list, overlap, show, watch
+- item: ask, show
+- part: show
+- prompt: render
+- proposal: list, show
+- repos: get, list, show, tags
+- review: list, show
+- sdk: needs
+- sidebar: shot demo
+- tests: touched
+- worktree: cherry-pick, chmod, fmt, import, mv, replace, restore, rm
+- whole commands, any arguments: ask, flow, localtest, log, propose, reply, source, testoverlap, version
+- group alone, no subcommand: area, cmux, issue, part, proposal, repos, review
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, intake, issue-close, issue-delete, issue-level, issue-reset, issue-retry, issue-sketch, issue-skip, issue-stop, item-accept, item-auto, item-resume, item-start, item-stop, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, pull-take, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply
+=== agent chat renovator
+Your patrol commands:
+- agent: act
+- area: asks, list, show
+- bundle: entry
+- chat: done
+- checks: code, main, times, wall
+- config: check
+- feature: show
+- instruction: list, show
+- issue: all, closed, controls, find, list, overlap, show, staffing, watch
+- item: ask, show
+- job: runs
+- part: show
+- preview: selfdiff, selfshift
+- profile: show
+- proposal: list, show
+- record: rows, show, tables
+- repos: get, list
+- review: list, show
+- rollout: list, show
+- steward: debrief [ARG]
+- task: log, show
+- whole commands, any arguments: ask, audit, calls, flow, jira, log, machine, propose, security-stored, stats-stored, version
+- group alone, no subcommand: area, cmux, instruction, issue, jira, proposal, repos, rollout, work
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, intake, issue-close, issue-delete, issue-level, issue-reset, issue-retry, issue-sketch, issue-skip, issue-stop, item-accept, item-auto, item-resume, item-start, item-stop, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, pull-take, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply
+=== empty
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, intake, issue-close, issue-delete, issue-level, issue-reset, issue-retry, issue-sketch, issue-skip, issue-stop, item-accept, item-auto, item-resume, item-start, item-stop, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, pull-take, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply

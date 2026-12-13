@@ -1,0 +1,156 @@
+package dashboard
+
+import (
+	"cmp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"patrol/internal/card"
+	"patrol/internal/mrwatch"
+	"patrol/internal/tasks"
+	"patrol/internal/tasktracker"
+	"patrol/internal/tracker"
+)
+
+// Attention classes of a part by what it is doing; the sidebar shows work, you, soon and after, and hides away.
+const (
+	ClassWork  = "work"
+	ClassYou   = "you"
+	ClassSoon  = "soon"
+	ClassAfter = "after"
+	ClassAway  = "away"
+	// ClassStalled is a part whose last step ended a while ago with nothing started after it.
+	ClassStalled = "stalled"
+)
+
+const labelAwaitMerge = "awaits merge"
+
+// stepClasses is the policy: the attention class of a part's current step; a part with no step is away.
+func stepClasses() map[string]string {
+	return map[string]string{
+		tracker.StepPlan: ClassWork, tracker.StepCode: ClassWork, tracker.StepChecks: ClassWork, tracker.StepReview: ClassWork,
+		tracker.StepMake: ClassWork, tracker.StepDraft: ClassWork, tracker.StepTest: ClassWork,
+		tracker.StepShip: ClassYou, tracker.StepPost: ClassYou,
+		tracker.StepCI:     ClassSoon,
+		tracker.StepMerged: ClassAfter, tracker.StepRollout: ClassAfter,
+		tracker.StepTeamReview: ClassAway,
+	}
+}
+
+// SidePart is an open part of a task as the sidebar lists it.
+type SidePart struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Step   string `json:"step"`
+	Class  string `json:"class"`
+	Repo   string `json:"repo,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	MR     string `json:"-"`
+	// Blocked is what keeps the part's MR from merging: "no approval · 4 open threads".
+	Blocked string `json:"blocked,omitempty"`
+}
+
+// mergeBlock is the reasons an open MR cannot merge yet, joined by " · ", empty when it can.
+func mergeBlock(m *mrwatch.MROut) string {
+	var out []string
+
+	if m.Approvals == 0 {
+		out = append(out, "no approval")
+	}
+
+	if m.MergeStatus == "discussions_not_resolved" {
+		word := "threads"
+		if m.Unresolved == 1 {
+			word = "thread"
+		}
+
+		out = append(out, strconv.Itoa(m.Unresolved)+" open "+word)
+	}
+
+	return strings.Join(out, " · ")
+}
+
+// stepLabel is what the sidebar calls a step: an open merged step is a wait, not a result.
+func stepLabel(step string) string {
+	if step == tracker.StepMerged {
+		return labelAwaitMerge
+	}
+
+	return step
+}
+
+// NewSidePart classes an open part by its newest step; a part waiting for the user is you whatever its step.
+func NewSidePart(x *tracker.Item, step tracker.NewestStep, now time.Time, stallAfter time.Duration) SidePart {
+	p := SidePart{ID: x.ID, Name: cmp.Or(x.Name, x.Repo, strconv.FormatInt(x.ID, 10)), Step: step.Step, Class: ClassAway,
+		Repo: x.Repo, Branch: x.Branch, MR: x.MR}
+
+	switch {
+	case x.State == tracker.StateAsking || x.State == tracker.StateWaiting && x.Waiting.Reason == tracker.WaitUserAction:
+		p.Class = ClassYou
+	case step.Step == "":
+		if x.State != tracker.StateNew && x.State != tracker.StateWaiting {
+			p.Class = ClassWork
+		}
+	case step.Ended != 0 && now.Sub(time.Unix(step.Ended, 0)) > stallAfter:
+		p.Class = ClassStalled
+	default:
+		p.Class = cmp.Or(stepClasses()[step.Step], ClassAway)
+	}
+
+	p.Step = stepLabel(step.Step)
+
+	return p
+}
+
+// taskVisible says the sidebar shows the task: every task past research, and a research task with the planner, a step, an ask or
+// pending events; a stopped task shows only while it asks the user.
+func taskVisible(t *tasks.Task, parts []SidePart, partAsks, pending int) bool {
+	asks := t.Asks || partAsks > 0
+	if t.Stopped && !asks {
+		return false
+	}
+
+	return taskMoved(t, parts, partAsks, pending) || deref(t.Stage) == tasks.StageParts
+}
+
+// taskMoved says somebody moves the task: the planner, a step, an ask, pending events, a design or release stage, or a part that
+// is not away or stalled.
+func taskMoved(t *tasks.Task, parts []SidePart, partAsks, pending int) bool {
+	stage := deref(t.Stage)
+
+	return t.Planner || t.Chat != "" || len(t.Steps) > 0 || t.Asks || partAsks > 0 || pending > 0 || stage == tasks.StageDesign ||
+		stage == tasks.StageRelease || slices.ContainsFunc(parts, func(p SidePart) bool { return movingPart(&p) })
+}
+
+func movingPart(p *SidePart) bool { return p.Class != ClassAway && p.Class != ClassStalled }
+
+// shownStage is the stage the views show: a done task with a hold is still in release, line saying what it waits on.
+func shownStage(stage string, holds []string) (shown, line string) {
+	if stage != tasks.StageDone || len(holds) == 0 {
+		return stage, ""
+	}
+
+	if slices.ContainsFunc(holds, func(h string) bool { return strings.HasPrefix(h, "Next item #") }) {
+		return tasks.StageRelease, "waits on Next items"
+	}
+
+	return tasks.StageRelease, "release held"
+}
+
+// releaseWaits says the user's Release click is due: the release is open and nothing holds it.
+func releaseWaits(t *tasks.Task, st *tasktracker.Statuses, holds []string) bool {
+	return releaseOpen(t, st) && len(holds) == 0
+}
+
+// releaseOpen says a task in the done stage still has an open Jira status.
+func releaseOpen(t *tasks.Task, st *tasktracker.Statuses) bool {
+	if deref(t.Stage) != tasks.StageDone || t.Epic || card.IsNoTask(t.Key) {
+		return false
+	}
+
+	status, _ := taskStatus(t, st.Start)
+
+	return !st.IsDone(status)
+}

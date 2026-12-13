@@ -1,0 +1,338 @@
+import { RunStart, RunStop } from '../api/tracker'
+import { closed } from '../lib/board'
+
+import type { KindMessage, Run } from '../api/area'
+import type { Action, Run as ItemRun } from '../api/tracker'
+import type { PowerUnit } from '../api/docker'
+import type { Cause, CheckRow, CommandRow, FeatureRow } from '../api/web'
+import type { Board, Move } from '../lib/types'
+
+const nowSec = () => Math.floor(Date.now() / 1000)
+
+// The offline fixtures: an unreachable site and the Mac locked; held is the features not live and their check.
+type Held = { names: string[]; by: string }
+const WORK_NET: Held = { names: ['tasks', 'reviews'], by: 'work-net' }
+type Offline = { why: string; b: Partial<Board>; down?: string; output?: string; held: Held }
+const OFFLINE: Record<string, Offline> = {
+  unreachable: {
+    why: 'tasks, reviews: work-net',
+    b: { pause: 'network checks wait · sessions run' },
+    down: 'work-net',
+    held: WORK_NET,
+  },
+  locked: {
+    why: 'os, tasks, reviews: unlocked',
+    b: { pause: 'network checks wait · sessions run' },
+    down: 'unlocked',
+    output: 'locked',
+    held: { names: ['os', 'tasks', 'reviews'], by: 'unlocked' },
+  },
+  internet: {
+    why: 'issues, tasks, reviews: internet',
+    b: { pause: 'network checks wait · sessions run' },
+    down: 'internet',
+    held: { names: ['issues', 'tasks', 'reviews'], by: 'internet' },
+  },
+}
+
+const causes = (n: number): Cause[] =>
+  Array.from({ length: n }, (_, i) => ({
+    id: 'c' + i,
+    kind: 'problem',
+    what: 'cause ' + (i + 1),
+    why: 'a sample cause',
+    fix: { kind: 'none' },
+  }))
+
+const failedCommands = (n: number): CommandRow[] =>
+  Array.from({ length: n }, (_, i) => ({ cmd: 'refresh', target: 'job-' + i, state: 'failed', error: 'timed out' }))
+
+// Nothing wrong and nobody at work: no cause, error, failed command or running job, every leader idle.
+const calm = (b: Board): Board => ({
+  ...b,
+  causes: [],
+  errors: [],
+  mechanic_run: undefined,
+  commands: [],
+  jobs: b.jobs.map(j => (j.state === 'running' ? { ...j, state: 'ok' } : j)),
+  sessions: [],
+  leaders: b.leaders?.map(l => ({ ...l, busy: 0, running: false })),
+})
+
+const heldFeatures = (b: Board, held: Held) =>
+  b.features?.map(f =>
+    held.names.includes(f.name)
+      ? { ...f, live: false, ready: false, holder: held.by }
+      : { ...f, ready: f.live, holder: undefined },
+  )
+
+const downCheck = (c: CheckRow, o: Offline): CheckRow => ({
+  ...c,
+  state: 'down',
+  since: nowSec() - 3600,
+  output: o.output ?? c.output,
+})
+
+const offline = (b: Board, o: Offline): Board => ({
+  ...b,
+  ...o.b,
+  features: heldFeatures(b, o.held),
+  checks: b.checks?.map(c => (c.name === o.down ? downCheck(c, o) : c)),
+  state: 'held · ' + o.why,
+  tone: 'idle',
+  next: '',
+  jobs: b.jobs.map(j =>
+    j.net && o.held.names.includes(j.feature ?? '')
+      ? { ...j, state: 'held', due: undefined, error: undefined, paused: true }
+      : j,
+  ),
+})
+
+// The docker and kind feature rows, `asleep` naming the one that sleeps; a kind that is not ready is held by docker while docker is not ready.
+const dockerFeatures = (docker: boolean, kind: boolean, asleep?: string): FeatureRow[] => {
+  const held = docker ? 'kind' : 'docker'
+  return [
+    { name: 'docker', live: true, ready: docker, holder: docker ? undefined : 'docker', asleep: asleep === 'docker' },
+    { name: 'kind', live: true, ready: kind, holder: kind ? undefined : held, asleep: asleep === 'kind' },
+  ]
+}
+
+// The Docker section's states: units to show, in docker, kind order, each with its own auto, and the two features.
+const dockerUnits = (now: number): Record<string, { units: PowerUnit[]; features: FeatureRow[] }> => {
+  const docker = (u: Partial<PowerUnit>): PowerUnit => ({
+    name: 'docker',
+    on: true,
+    managed: true,
+    idle: 1800,
+    ...u,
+  })
+  const kind = (u: Partial<PowerUnit>): PowerUnit => ({
+    name: 'kind',
+    on: true,
+    cluster: 'dev',
+    managed: true,
+    idle: 600,
+    nodes_up: 2,
+    nodes: 2,
+    ...u,
+  })
+  const down = { nodes_up: 0 }
+  return {
+    armed: {
+      units: [
+        docker({ on: false, needs: ['DEMO-101', 'kind'], containers: 3 }),
+        kind({ on: false, needs: ['devkube pictures'] }),
+      ],
+      features: dockerFeatures(true, true),
+    },
+    'docker-off': {
+      units: [docker({ on: false, needs: ['DEMO-101'], containers: 3 }), kind({ ...down, on: false })],
+      features: dockerFeatures(true, false),
+    },
+    'docker-failed': {
+      units: [
+        docker({
+          needs: ['DEMO-101'],
+          verb: 'start',
+          retry_at: now + 240,
+          error: 'start docker: not settled in time within 3m0s',
+        }),
+        kind({ nodes_up: 0, nodes: 0 }),
+      ],
+      features: dockerFeatures(false, false),
+    },
+    'docker-starting': {
+      units: [
+        docker({ moving: 'starting', needs: ['DEMO-101'], moved_at: now - 60 }),
+        kind({ nodes_up: 0, nodes: 0, needs: ['devkube pictures'] }),
+      ],
+      features: dockerFeatures(false, false),
+    },
+    'docker-stopping': {
+      units: [docker({ stop_at: now + 22 * 60 }), kind({ moving: 'stopping', moved_at: now - 60 })],
+      features: dockerFeatures(true, true),
+    },
+    'docker-partial': {
+      units: [docker({ containers: 2 }), kind({ needs: ['devkube pictures'], nodes_up: 1 })],
+      features: dockerFeatures(true, false),
+    },
+    'docker-none': {
+      units: [docker({}), kind({ nodes_up: 0, nodes: 0 })],
+      features: dockerFeatures(true, false),
+    },
+    'docker-asleep': {
+      units: [docker({ containers: 2 }), kind({ nodes_up: 0 })],
+      features: dockerFeatures(true, false, 'kind'),
+    },
+    'docker-unset': {
+      units: [docker({ on: false, managed: false }), kind({ on: false, managed: false })],
+      features: dockerFeatures(true, true),
+    },
+  }
+}
+
+// The preview's issue asks: a before:code one on the first working issue, an after:land check of the steward on the next open issue.
+const withIssueAsks = (b: Board): Board => {
+  const working = b.steward.issues.find(i => i.state === 'working')
+  const next = b.steward.issues.find(i => i.id !== working?.id && !closed(i))
+  const ask = (item: { id: number; state: string }): Move => ({
+    id: 9001,
+    kind: 'action',
+    sender: 'steward',
+    item: item.id,
+    item_kind: 'issue',
+    item_state: item.state,
+    bind: 'before:code',
+    at: nowSec() - 900,
+    text: 'Run the migration on stage before the code starts.',
+    command: 'make migrate',
+    dir: '/repos/lesson',
+  })
+  const check: Action = {
+    id: 9002,
+    at: nowSec() - 900,
+    text: 'Check the landed change on stage.',
+    command: 'make migrate',
+    dir: '/repos/lesson',
+    bind: 'after:land',
+    state: 'open',
+    agent: 'steward',
+    delay: '24h',
+  }
+  const issues = b.steward.issues.map(i =>
+    i.id === next?.id && i.flow ? { ...i, flow: { ...i.flow, actions: [...(i.flow.actions ?? []), check] } } : i,
+  )
+  return { ...b, moves: [...(b.moves ?? []), ...(working ? [ask(working)] : [])], steward: { ...b.steward, issues } }
+}
+
+// The preview's held work: every intake off; the first open item waits, the next one and a task carry the user's run.
+const withFrozen = (b: Board): Board => {
+  const started: ItemRun = RunStart
+  const stopped: ItemRun = RunStop
+  const open = (x: { state: string }) => !['done', 'wontfix', 'merged'].includes(x.state)
+  const nth = <T extends { state: string }>(list: T[], at: number, mark: (x: T) => T) => {
+    const k = list.map((x, n) => (open(x) ? n : -1)).filter(n => n >= 0)[at]
+    return list.map((x, n) => (n === k ? mark(x) : x))
+  }
+  const first = <T extends { state: string }>(list: T[], mark: (x: T) => T) => nth(list, 0, mark)
+  const issues = nth(
+    first(b.steward.issues, i => (i.flow ? { ...i, flow: { ...i.flow, frozen: 'checks' } } : i)),
+    1,
+    i => (i.flow ? { ...i, flow: { ...i.flow, run: started } } : i),
+  )
+  const stopTask = b.groups.find(g => g.name !== 'Epics' && g.tasks.length > 0)?.tasks[0]?.key
+  const groups = b.groups.map(g => ({
+    ...g,
+    tasks: g.tasks.map(t => (t.key === stopTask ? { ...t, run: 'stop' } : t)),
+  }))
+  const parts = first(
+    b.tasks.flatMap(t => t.parts),
+    p => ({ ...p, frozen: 'checks' }),
+  )
+  const frozenPart = parts.find(p => p.frozen)?.id
+  const tasks = b.tasks.map(t => ({
+    ...t,
+    parts: t.parts.map(p => (p.id === frozenPart ? { ...p, frozen: 'checks' } : p)),
+  }))
+  const leaders = b.leaders?.map(l => ({
+    ...l,
+    intake: false,
+    cards:
+      l.role === 'inspector'
+        ? nth(
+            first(l.cards, c => ({ ...c, frozen: 'post' })),
+            1,
+            c => ({ ...c, run: stopped }),
+          )
+        : l.cards,
+  }))
+  return { ...b, tasks, groups, leaders, steward: { ...b.steward, held: true, issues } }
+}
+
+// The board the preview shows for ?state=STATE; a state with no overlay keeps the board as it is.
+export function withState(state: string, b: Board): Board {
+  const off: Offline | undefined = OFFLINE[state]
+  if (off) return offline(b, off)
+  if (state === 'docker-blank') return { ...b, power: undefined }
+  const docker: { units: PowerUnit[]; features: FeatureRow[] } | undefined = dockerUnits(nowSec())[state]
+  if (docker) {
+    const { features, units } = docker
+    const rest = (b.features ?? []).filter(f => f.name !== 'docker' && f.name !== 'kind')
+    return { ...b, power: { units }, features: [...rest, ...features] }
+  }
+  if (state === 'stale') {
+    const built_at = nowSec() - 4.5 * 86400
+    const pending = b.steward.issues.filter(i => i.state === 'done' && (i.closed_at ?? 0) > built_at).map(i => i.id)
+    return { ...b, stale: true, built_at, steward: { ...b.steward, pending } }
+  }
+  if (state === 'new') return { ...b, stale: false, ahead: undefined }
+  if (state === 'seen') return { ...b, stale: false, ahead: undefined, built_at: nowSec() }
+  if (state === 'held') return { ...b, steward: { ...b.steward, held: true } }
+  if (state === 'calm') return calm(b)
+  if (state === 'epics-open') return { ...b, groups: b.groups.filter(g => g.name !== 'Epics') }
+  if (state === 'capped') return { ...b, causes: causes(140), commands: [...b.commands, ...failedCommands(140)] }
+  if (state === 'intake-off')
+    return {
+      ...b,
+      features: b.features?.map(f => (f.name === 'reviews' ? { ...f, live: true, ready: true, holder: undefined } : f)),
+      leaders: b.leaders?.map(l => (l.role === 'inspector' ? { ...l, intake: false } : l)),
+    }
+  if (state === 'issue-ask') return withIssueAsks(b)
+  if (state === 'frozen') return withFrozen(b)
+  if (state === 'stopping') return { ...b, state: 'stopping', tone: 'idle' }
+  if (state === 'asks') return { ...b, rollouts: [], releases: [], mrs: b.mrs.filter(m => m.tone !== 'fail') }
+  if (state === 'query')
+    return {
+      ...b,
+      commands: b.commands.filter(c => c.state !== 'running'),
+      jobs: b.jobs.map(j => ({ ...j, state: 'running' })),
+    }
+  if (state === 'you')
+    return {
+      ...b,
+      user_acts: [
+        { kind: 'answer', target: 'ask:11', at: nowSec() },
+        { kind: 'review-verdict', target: 'review:7', at: nowSec() },
+        { kind: 'comment', target: 'task:DEMO-101', at: nowSec() },
+      ],
+    }
+  if (state === 'leaders') {
+    const open: Run = {
+      id: 900,
+      area: 'steward',
+      kind: 'message' satisfies typeof KindMessage, // a value import splits api/area into a chunk the kit imports too
+      started: nowSec() - 30,
+      output: { result: '', report: '' },
+      outcome: {},
+    }
+    return {
+      ...b,
+      leaders: b.leaders?.map(l => (l.role === 'inspector' ? { ...l, queued: 3, running: false } : l)),
+      areas: b.areas?.map(a => (a.area.agent === 'steward' ? { ...a, runs: [...(a.runs ?? []), open] } : a)),
+      user_acts: [
+        { kind: 'comment', target: 'area:inspector', at: nowSec() },
+        { kind: 'comment', target: 'area:foreman', at: nowSec() },
+      ],
+    }
+  }
+  if (state === 'paired')
+    return { ...b, focus: 'issues', wide_mode: true, wide: b.wide ?? { route: 'issues', at: nowSec() } }
+  if (state === 'code') {
+    const issues = b.steward.issues.map(i => (i.id === 94 ? { ...i, stage: 'code' } : i))
+    return { ...b, steward: { ...b.steward, issues } }
+  }
+  if (state === 'land') {
+    const moves = ['rebasing onto main', 'fast-forwarding main']
+    let n = 0
+    const issues = b.steward.issues.map(i => {
+      const land_move = i.state === 'working' ? moves[n++] : undefined
+      return land_move && i.flow ? { ...i, stage: 'land', flow: { ...i.flow, land_move } } : i
+    })
+    return { ...b, steward: { ...b.steward, issues } }
+  }
+  if (state === 'alone') {
+    const issues = b.steward.issues.map(i => (i.state === 'working' ? { ...i, state: 'open' as const } : i))
+    return { ...b, steward: { ...b.steward, issues } }
+  }
+  return b
+}

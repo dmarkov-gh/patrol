@@ -1,0 +1,30 @@
+#!/bin/zsh
+# Each `scripts/patrol …`, `bin/patrol …` and `{{PATROL}} …` command, flag and repo path the prompts name that does not exist.
+cd ${0:A:h:h:h:h}
+files=(.claude/skills/**/*.md(N) .claude/agents/*.md(N) .claude/worker/brief.md CLAUDE.md docs/*.md(N) app/internal/areabrief/steward.md)
+bad=0
+
+for span in ${(f)"$(grep -ohE '`(scripts/patrol|bin/patrol|\{\{PATROL\}\}) [^`]+`' $files | sort -u)"}; do
+  words=(${=span//\`/})
+  shift words
+  [[ ${words[1]-} == -* ]] && words=(${words[3,-1]})
+  help=''
+  verbs=()
+  for w in $words; do
+    [[ $w == [a-z]* && $w != *[^a-z-]* ]] || break
+    verbs+=($w)
+    out=$(bin/patrol $verbs --help 2>&1) || { print "unknown command: patrol $verbs (in $span)"; bad=1; break }
+    help+=$out
+    [[ $out == *COMMAND* ]] || break
+  done
+  (( $#verbs )) || continue
+  for w in $words; do
+    [[ $w == --[a-z]* && $w != *=* && $help != *${w}* ]] && { print "unknown flag: $w of patrol $verbs (in $span)"; bad=1 }
+  done
+done
+
+for p in ${(f)"$(grep -ohE '`(app|ui|scripts|cmux|docs|local\.example|\.claude)/[A-Za-z0-9_./<>-]+`' $files | tr -d '`' | sort -u)"}; do
+  [[ $p == *[A-Z][A-Z]* || -e ${p%%<*} ]] || { print "missing path: $p"; bad=1 }
+done
+
+exit $bad

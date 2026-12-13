@@ -1,0 +1,9 @@
+#!/bin/zsh
+# Groups of small groomed issues with shared files, for the steward to merge.
+cd ${0:A:h:h:h:h}
+# stderr stays out of a clean run: a stale build's warning there is no group.
+out=$(bin/patrol issue groups) || { print -r -- "issue groups failed: $(bin/patrol issue groups 2>&1)"; exit 1 }
+[[ -z $out ]] && exit 0
+print "Groups of small groomed issues sharing files, the one to merge into first in each:"
+print -r -- $out
+exit 1

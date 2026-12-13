@@ -1,0 +1,16 @@
+#!/bin/zsh
+# Issues in work, no running step or move for over idle seconds, save those waiting for a slot, for another land (or until idle
+# seconds past it), for an ask listing them in waits or, unless their last step stopped, their open before:*/after:groom ask.
+idle=1800
+cd ${0:A:h:h:h:h}
+db=.run/patrol.db
+if [[ ! -f $db ]]; then
+  print "no $db"
+  exit 1
+fi
+now=$(date +%s)
+out=$(sqlite3 -readonly $db "SELECT '#' || i.id || ' ' || i.title || ' - last step ' || coalesce((SELECT s.step || ' ' || s.result FROM item_step s WHERE s.item = i.id ORDER BY s.id DESC LIMIT 1), 'no step yet') || ', idle ' || (($now - i.updated) / 60) || ' min' FROM item i WHERE i.kind = 'issue' AND i.state = 'working' AND i.run != 'stop' AND i.updated < $now - $idle AND NOT EXISTS (SELECT 1 FROM item_step s WHERE s.item = i.id AND s.ended = 0) AND NOT (i.run = '' AND coalesce((SELECT \"on\" FROM intake WHERE leader = 'steward'), 0) = 0) AND NOT EXISTS (SELECT 1 FROM item_slot_wait w WHERE w.item = i.id) AND NOT EXISTS (SELECT 1 FROM item_land_wait l WHERE l.item = i.id AND (l.ended = 0 OR l.ended >= $now - $idle)) AND NOT EXISTS (SELECT 1 FROM delivery d WHERE d.kind = 'action' AND d.recipient = 'user' AND d.conversation = 'open' AND (EXISTS (SELECT 1 FROM json_each(d.payload, '\$.waits') j WHERE j.value = i.id) OR (d.item = i.id AND (json_extract(d.payload, '\$.bind') LIKE 'before:%' OR json_extract(d.payload, '\$.bind') = 'after:groom') AND coalesce((SELECT s.result FROM item_step s WHERE s.item = i.id ORDER BY s.id DESC LIMIT 1), '') NOT IN ('question', 'blocked')))) ORDER BY i.id" 2>&1) || { print -r -- "sqlite3 failed on $db: $out"; exit 1 }
+[[ -z $out ]] && exit 0
+print "Issues in work with no running step:"
+print -r -- $out
+exit 1

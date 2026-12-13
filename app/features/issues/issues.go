@@ -1,0 +1,499 @@
+// Package issues is the issues feature: the pruning of settled issues and their leftovers and the issue commands.
+package issues
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"time"
+
+	"patrol/sdk"
+	"patrol/sdk/area"
+	"patrol/sdk/disk"
+	"patrol/sdk/issues"
+	"patrol/sdk/preview"
+	"patrol/sdk/proposal"
+	"patrol/sdk/store"
+	"patrol/sdk/tracker"
+)
+
+// Name is the issues feature.
+const Name = "issues"
+
+const (
+	agentSteward   = "steward"
+	agentArchitect = "architect"
+	agentCoder     = "coder"
+	agentLead      = "lead"
+	agentReviewer  = "reviewer"
+	agentDesigner  = "designer"
+	// subUnblocks hears an issue landing, which unblocks the issues after it, and settling; keyTo is the item.state key.
+	subUnblocks = "unblocks"
+	keyTo       = "to"
+)
+
+// Row is the feature's built-in row.
+func Row() sdk.Entry {
+	const order = 200
+
+	return sdk.Entry{
+		Caps:      []sdk.Capability{sdk.CapStoreOwn, sdk.CapStoreRead},
+		Order:     order,
+		What:      "The steward's work on patrol's own issues",
+		Icon:      sdk.IconHardHat,
+		Needs:     []string{"net", "claude", "store"},
+		Publishes: sdk.Kinds(append([]string{"issues.pruned", "patrol.main-checked", kindPulls, kindPullLanded}, releaseKinds()...)...),
+		Hears:     []sdk.Hear{{Kind: tracker.EventState, Match: []string{keyTo}, By: subUnblocks}},
+		Settings: []string{"issue_keep", "land_files_wait", "head_ttl", "preview_build_timeout", "idle_after", "land_retry_first",
+			"land_retry_max", "local_git_timeout", "full_output_bytes", "local_patch_cap", "preview_life",
+			"preview_ready_wait"},
+		Lead:   agentSteward,
+		Expert: agentSteward,
+		Scripts: []sdk.Script{
+			{Name: "stuck", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
+			{Name: "board", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
+			{Name: "groups", Every: 6 * time.Hour, Timeout: 5 * time.Minute},
+		},
+		Deep:     72 * time.Hour,
+		Route:    Name,
+		Grants:   grants(),
+		Seats:    seats(),
+		Controls: controls(),
+	}
+}
+
+// seats hire the issue agents, each with the read set; the steward's area run also marks landed issues checked.
+func seats() []sdk.Seat {
+	names := []string{agentSteward, agentDesigner, agentLead, agentArchitect, agentCoder, agentReviewer}
+	out := make([]sdk.Seat, 0, len(names))
+
+	for _, agent := range names {
+		s := sdk.Seat{Agent: agent, Sets: []string{sdk.SetRead}}
+		if agent == agentSteward {
+			s.Outputs = []string{sdk.OutputLandedChecked, sdk.OutputTriage}
+		}
+
+		out = append(out, s)
+	}
+
+	return out
+}
+
+func grants() []sdk.Grant {
+	read, expert, session := sdk.GrantSet(sdk.SetRead), sdk.GrantSet(sdk.SetExpert), sdk.GrantSet(sdk.SetSession)
+	rollout := sdk.GrantSession(sdk.SessionRollout)
+	chats := []string{
+		sdk.GrantSession(sdk.SessionAgentChat), sdk.GrantSession(sdk.SessionChat), sdk.GrantSession(sdk.SessionPlanner),
+		sdk.GrantSession(sdk.SessionReposChat), sdk.GrantSession(sdk.SessionResearchChat),
+		sdk.GrantSession(sdk.SessionReviewChat), sdk.GrantSession(sdk.SessionWorktreeChat),
+	}
+
+	return []sdk.Grant{
+		{Verb: "issue add", To: []string{read, session, rollout}},
+		{Verb: "issue all", To: []string{read, expert}},
+		{Verb: "issue closed", To: []string{read, expert}},
+		{Verb: "issue controls", To: []string{read, expert, session}},
+		{Verb: "issue find", To: []string{read, expert, session}},
+		{Verb: "issue groups", To: []string{read}},
+		{Verb: "issue list", To: []string{read, expert, session}},
+		{Verb: "issue overlap", To: []string{read, expert}},
+		{Verb: "issue show", To: []string{read, expert, session}},
+		{Verb: "issue staffing", To: []string{expert}},
+		{Verb: "issue watch", To: []string{read, expert, session}},
+		{Verb: "item ask", To: []string{read, expert, session}},
+		{Verb: "item show", To: []string{read, expert}},
+		{Verb: "steward debrief [KEY]", To: []string{expert}},
+		{Verb: "proposal list", To: []string{read, expert, session}},
+		{Verb: "proposal show", To: []string{read, expert, session}},
+		{Verb: "proposal withdraw", To: []string{session}},
+		{Verb: "propose", To: []string{session, sdk.GrantKind(sdk.LaunchArea), sdk.GrantSeat(agentCoder, Name)}},
+		{Verb: "issue", Group: true, To: append([]string{
+			sdk.GrantKind(sdk.LaunchStep), sdk.GrantKind(sdk.LaunchAsk), sdk.GrantKind(sdk.LaunchArea), rollout,
+		}, chats...)},
+		{Verb: groupProposal, Group: true, To: append([]string{sdk.GrantKind(sdk.LaunchStep)}, chats...)},
+	}
+}
+
+const groupProposal = "proposal"
+
+// controls are who may do what to an issue, read by the gate, the CLI, the steward's actions and `issue controls`. Page:
+// the user's tap; CLI: the verbs the user alone runs; Steward: its action, or `triage RESULT`.
+//
+//nolint:goconst // a control names its page command, CLI verb and steward action by its own words
+func controls() []sdk.Control {
+	user, steward, author, patrol := sdk.WhoUser, sdk.WhoSteward, sdk.WhoAuthor, sdk.WhoPatrol
+
+	return []sdk.Control{
+		{
+			Name: "intake", Does: "turns the steward's intake on or off; patrol turns it off while a feature it needs is down",
+			Page: []string{"intake"}, CLI: []string{"intake"}, Who: []string{user, patrol},
+		},
+		{
+			Name: "run", Does: "Start, Stop or Auto in any open state; Start takes the issue past the intake",
+			Page: []string{"item-start", "item-stop", "item-auto"}, Who: []string{user},
+		},
+		{Name: "stop-step", Does: "stops the running step now", Page: []string{CmdStop}, CLI: []string{"issue stop"}, Who: []string{user}},
+		{
+			Name: "level", Does: "sets the queue level; no agent changes the user's, the author only proposes one",
+			Page: []string{CmdLevel}, CLI: []string{"issue level"}, Steward: "level", Who: []string{user, steward, author},
+		},
+		{
+			Name: "retry", Does: "reruns a step", Page: []string{CmdRetry}, CLI: []string{"issue retry"}, Steward: "retry",
+			Who: []string{user, steward, patrol},
+		},
+		{
+			Name: "reset", Does: "sends the issue back to groom with a comment for the lead", Page: []string{CmdReset},
+			Steward: "retry", Who: []string{user, steward},
+		},
+		{
+			Name: "comment", Does: "adds to the issue's conversation", CLI: []string{"issue comment"}, Steward: "comment",
+			Who: []string{user, steward, author},
+		},
+		{
+			Name: "close", Does: "closes the issue as wontfix", Page: []string{CmdClose}, CLI: []string{"issue close"},
+			Steward: "close", Who: []string{user, steward},
+		},
+		{
+			Name: "merge", Does: "closes the issue into another whose code step is not done; the steward as a triage result, " +
+				"and on call for a theme group",
+			CLI: []string{"issue merge"}, Steward: "merge", Who: []string{user, steward},
+		},
+		{
+			Name: "accept", Does: "takes the issue as it stands; the user's Skip to Land also stops review and design",
+			Page: []string{"item-accept"}, CLI: []string{"issue accept"}, Steward: "accept", Who: []string{user, steward},
+		},
+		{
+			Name: "skip", Does: "skips the issue's design or review check with a reason", Page: []string{CmdSkip},
+			CLI: []string{"issue skip"}, Who: []string{user},
+		},
+		{
+			Name: "drop-dep", Does: "drops a dep that is wontfix, merged, missing or closes a dep cycle", CLI: []string{"issue drop-dep"},
+			Steward: "drop-dep", Who: []string{user, steward, patrol},
+		},
+		{
+			Name: "dep", Does: "makes the issue wait for an open issue it needs; its stopped step reruns once that lands",
+			Steward: "dep", Who: []string{steward},
+		},
+		{
+			Name: "land", Does: "lands the issue; patrol lands an auto one itself, a tap one waits for the user's Land",
+			Who: []string{user, patrol},
+		},
+		{
+			Name: "take-pull", Does: "files a pull request of patrol's repository as an issue: a review of its diff, then the user's question",
+			Page: []string{CmdPullTake}, Who: []string{user},
+		},
+		{Name: "sketch", Does: "opens the designer's chat on the issue's worktree", Page: []string{CmdSketch}, Who: []string{user}},
+		{Name: "delete", Does: "erases a closed issue and its files", Page: []string{CmdDelete}, Who: []string{user}},
+	}
+}
+
+// The issue commands, `issue-close ID -- TEXT` and the like, `pull-take NUMBER`, which files a pull request, and
+// `patrol-release TAG NOTES`, which releases patrol's main.
+const (
+	CmdPullTake     = "pull-take"
+	CmdRelease      = "patrol-release"
+	CmdDelete       = "issue-delete"
+	CmdStop         = "issue-stop"
+	CmdReset        = "issue-reset"
+	CmdClose        = "issue-close"
+	CmdRetry        = "issue-retry"
+	CmdSkip         = "issue-skip"
+	CmdLevel        = "issue-level"
+	CmdSketch       = "issue-sketch"
+	CmdWorktreeChat = "worktree-chat"
+)
+
+// The reclaim classes of the feature.
+const (
+	classIssues    = "issues"
+	classItemDirs  = "item-dirs"
+	classWorktrees = "issue-worktrees"
+	classPreviews  = "preview-files"
+	classProposals = "proposals"
+	classScratch   = "steward-scratch"
+)
+
+// scratch are the loose files and dirs the steward's sessions leave in issues.
+func scratch() []string {
+	return []string{"issues/ask-*.md", "issues/shot*", "issues/[0-9]*-*", "issues/i[0-9]*-*", "issues/issue-*.md",
+		"issues/prompt-*.md", "issues/fix-*", "issues/notes", "issues/planner", "issues/comment-*.md"}
+}
+
+// Host is what the module reads of the core.
+type Host interface {
+	sdk.CoreHost
+	store.Pruner
+	tracker.Items
+	area.Chats
+	issues.Service
+}
+
+// Config is what the module reads of the site: Work is the card dir, IssueKeep the age from which a settled issue goes.
+type Config struct {
+	Work      string
+	IssueKeep time.Duration
+}
+
+// Issues is the module over h.
+type Issues struct {
+	h Host
+	c Config
+}
+
+// New is the module over h.
+func New(h Host, c Config) *Issues { return &Issues{h: h, c: c} }
+
+func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
+
+func commands() []sdk.Command {
+	id, text := sdk.Field("id", sdk.ArgID), sdk.Field("text", sdk.ArgText)
+
+	return []sdk.Command{
+		sdk.PageCommand(CmdClose, id, text), sdk.PageCommand(CmdSkip, id, sdk.Enum("step", "design", "review"), text),
+		sdk.PageCommand(CmdRetry, id, sdk.Enum("step", "triage", "groom", "plan", "mockup", "code", "checks", "review", "design"), sdk.Note()),
+		sdk.PageCommand(CmdStop, id, sdk.Note()), sdk.PageCommand(CmdReset, id, sdk.Note()),
+		sdk.PageCommand(CmdLevel, id, sdk.Field("level", sdk.ArgSlug), sdk.Note()),
+		sdk.PageCommand(CmdSketch, id, sdk.Pick("model"), sdk.Pick("effort"), sdk.Pick("session", "new")),
+		sdk.PageCommand(CmdWorktreeChat, sdk.Field("branch", sdk.ArgBranch).Opt(), sdk.Pick("model"), sdk.Pick("effort"),
+			sdk.Pick("browser", "cmux", "none")),
+		sdk.PageCommand(CmdDelete, id),
+		sdk.PageCommand(CmdPullTake, sdk.Field("number", sdk.ArgID)),
+		sdk.PageCommand(CmdRelease, sdk.Field("version", sdk.ArgVersion), sdk.Field("notes", sdk.ArgLine).Opt()),
+	}
+}
+
+// keyRelease is the board key of patrol's own release.
+const keyRelease = "patrol_release"
+
+// keyPulls and kindPulls are the board key and the event of patrol's open pull requests, kindPullLanded the event of one
+// that reached main.
+const (
+	keyPulls       = "patrol_pulls"
+	kindPulls      = "patrol.pulls"
+	kindPullLanded = "patrol.pull-landed"
+)
+
+// releaseKinds are the events of a release of patrol's main.
+func releaseKinds() []string {
+	return []string{"patrol.release-started", "patrol.release-refused", "patrol.release-failed", "patrol.release-pushed",
+		"patrol.release-checked", "patrol.release-published", "patrol.release-publish-failed", "patrol.release-pull-closed"}
+}
+
+// Declaration is the module with no run bound.
+func Declaration() sdk.Module {
+	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
+		Jobs: []sdk.Job{
+			job(&sdk.JobSpec{ID: JobIssuePrune, Rank: 160, Class: sdk.JobClassLocal,
+				Every: 10 * time.Minute, Timeout: 30 * time.Second,
+				Label: "Issue prune",
+				Does: []string{"prunes closed issues", "removes orphan item dirs", "removes orphan lane previews", "drops settled proposals",
+					"removes old steward scratch"}}),
+			job(&sdk.JobSpec{ID: JobReleaseCheck, Rank: 165, Class: sdk.JobClassLocal,
+				Every: time.Minute, Timeout: time.Minute,
+				Label: "Release check",
+				Does: []string{"reads a pushed release's check", "records its GitHub state", "creates the GitHub Release",
+					"closes released pull requests"}}),
+			job(&sdk.JobSpec{ID: JobPulls, Rank: 166, Class: sdk.JobClassLocal,
+				Every: 5 * time.Minute, Timeout: time.Minute,
+				Label: "Pulls check",
+				Does:  []string{"reads open pull requests", "reads each head's check"}}),
+		},
+		Sections: []sdk.BoardSection{
+			{Key: keyRelease, Routes: []string{sdk.AllRoutes}, Kinds: append(releaseKinds(), "item.*")},
+			{Key: keyPulls, Routes: []string{Name}, Kinds: []string{kindPulls, kindPullLanded, "item.*"}},
+		},
+		Reclaim: []sdk.Reclaim{
+			{Class: classIssues, What: "settled issues with their rows, events and item dirs, and events of gone items", Settled: true,
+				Owns: sdk.Owned{Tables: []string{"item", "item_doc", "item_step", "item_artifact", "item_finding", "item_early",
+					"item_slot_wait", "item_decision", "item_land_wait", "item_land", "item_land_batch", "item_flight", "item_pull", "land_intent",
+					"step_retry", "step_cut", "item_failure", "item_failed_run", "main_filed"}}},
+			{Class: classItemDirs, What: "item dirs with no item row", Owns: sdk.Owned{Entries: []string{"shared/items"}}},
+			{Class: classWorktrees, What: "worktrees and branches of gone or settled issues", Owns: sdk.Owned{Entries: []string{"issues/lanes"}}},
+			{Class: classPreviews, What: "preview logs and locks with no worktree dir",
+				Owns: sdk.Owned{Entries: []string{".run/steward"}}},
+			{Class: classProposals, What: "applied, rejected and superseded proposals past their keep",
+				Owns: sdk.Owned{Tables: []string{"proposal"}}},
+			{Class: classScratch, What: "loose files and dirs of the steward's sessions in issues past their keep",
+				Owns: sdk.Owned{Entries: scratch()}},
+		},
+		Keeps: sdk.Owned{Tables: []string{"land_batch", "notice", "unsent", "step_sleep"},
+			Entries: []string{"issues", "issues/.claude", "issues/.DS_Store", "issues/main", "issues/main.lock", "issues/flaky",
+				"issues/batch", "issues/idle"}},
+		Subscriptions: []sdk.Subscription{{Name: subUnblocks, Kind: tracker.EventState,
+			Match: map[string][]string{keyTo: {string(tracker.StateLanded), string(tracker.StateDone), string(tracker.StateWontfix),
+				string(tracker.StateMerged)}}}},
+		Commands: commands(),
+	}
+}
+
+// Module is Declaration with the runs, the classes and the sidebar rows set.
+func (i *Issues) Module() sdk.Module {
+	m := Declaration()
+	m.Sidebar = i.h.SidebarIssues
+
+	runs := map[string]func(context.Context) error{
+		JobIssuePrune:   func(ctx context.Context) error { return i.h.Prune(ctx, Name) },
+		JobReleaseCheck: i.h.CheckRelease,
+		JobPulls:        i.h.CheckPulls,
+	}
+
+	for k := range m.Jobs {
+		m.Jobs[k].Run = runs[m.Jobs[k].ID]
+	}
+
+	for k := range m.Commands {
+		name := m.Commands[k].Name
+		m.Commands[k].Run = func(ctx context.Context, arg string) (bool, error) { return false, i.run(ctx, name, arg) }
+	}
+
+	m.Subscriptions[0].Run = i.h.QueueUnblocks
+
+	i.classes(m.Reclaim)
+
+	return m
+}
+
+// run runs the command name, then the jobs that read what it changed, whether or not it failed.
+func (i *Issues) run(ctx context.Context, name, arg string) error {
+	switch name {
+	case CmdDelete:
+		return i.after(i.h.DeleteIssue(ctx, arg), sdk.JobItemSteps)
+	case CmdPullTake:
+		return i.after(i.h.TakePull(ctx, arg), sdk.JobItemSteps)
+	case CmdSketch, CmdWorktreeChat:
+		return i.after(i.h.AgentLaunch(ctx, name, arg), sdk.JobSessionUpkeep, sdk.JobWorkspacesDock)
+	case CmdRelease:
+		tag, notes, _ := strings.Cut(strings.TrimSpace(arg), " ")
+
+		return i.h.Release(ctx, tag, notes)
+	}
+
+	return i.after(i.h.IssueCommand(ctx, name, arg), sdk.JobSessionUpkeep, sdk.JobWorkspacesDock, sdk.JobItemSteps)
+}
+
+func (i *Issues) after(err error, jobs ...string) error {
+	i.h.RunNow(jobs...)
+
+	return err
+}
+
+// classes sets the Keep, Held and Drop of each class of rec, in Declaration's order.
+func (i *Issues) classes(rec []sdk.Reclaim) {
+	byClass := map[string]*sdk.Reclaim{}
+	for k := range rec {
+		byClass[rec[k].Class] = &rec[k]
+	}
+
+	c := byClass[classIssues]
+	c.Keep = i.c.IssueKeep
+	c.Held = func(ctx context.Context, now time.Time, keep time.Duration) (sdk.Held, error) {
+		ids, err := i.h.Tracker().Settled(ctx, tracker.KindIssue, settledCutoff(now, keep), keep < 0)
+		h := held(ctx, i.itemDirs(ids))
+
+		events, eerr := i.h.Tracker().OrphanEvents(ctx)
+		h.Count += events
+
+		return h, errors.Join(err, eerr)
+	}
+	c.Drop = func(ctx context.Context, now time.Time, keep time.Duration) (string, error) {
+		gone, err := i.h.Tracker().Prune(ctx, i.c.Work, tracker.KindIssue, settledCutoff(now, keep), keep < 0)
+
+		return sdk.PrunedText(gone, "closed issue"), err
+	}
+
+	c = byClass[classItemDirs]
+	c.Held = func(ctx context.Context, _ time.Time, _ time.Duration) (sdk.Held, error) {
+		ids, err := i.h.Tracker().OrphanDirs(ctx, i.c.Work)
+
+		return held(ctx, i.itemDirs(ids)), err
+	}
+	c.Drop = func(ctx context.Context, _ time.Time, _ time.Duration) (string, error) {
+		dirs, err := i.h.Tracker().SweepDirs(ctx, i.c.Work)
+
+		return sdk.SweepText(len(dirs), "orphan item dirs"), err
+	}
+
+	c = byClass[classWorktrees]
+	c.Held = func(ctx context.Context, _ time.Time, _ time.Duration) (sdk.Held, error) {
+		dirs, err := i.h.IssueLanes(ctx)
+
+		return held(ctx, dirs), err
+	}
+	c.Drop = func(ctx context.Context, _ time.Time, _ time.Duration) (string, error) {
+		n, err := i.h.SweepIssueLanes(ctx)
+
+		return sdk.SweepText(n, "orphan lane dirs"), err
+	}
+
+	c = byClass[classPreviews]
+	c.Held = func(ctx context.Context, _ time.Time, _ time.Duration) (sdk.Held, error) {
+		return held(ctx, preview.OrphanLaneFiles(i.c.Work)), nil
+	}
+	c.Drop = func(ctx context.Context, _ time.Time, _ time.Duration) (string, error) {
+		n, err := preview.SweepLaneFiles(ctx, i.c.Work)
+
+		return sdk.SweepText(n, "orphan lane preview files"), err
+	}
+
+	i.proposalClass(byClass[classProposals])
+	i.scratchClass(byClass[classScratch])
+}
+
+func (i *Issues) proposalClass(c *sdk.Reclaim) {
+	c.Keep = i.c.IssueKeep
+	c.Held = func(ctx context.Context, now time.Time, keep time.Duration) (sdk.Held, error) {
+		n, err := proposal.StaleSettled(ctx, i.h.Store(Name).Write(), now.Add(-keep).Unix())
+
+		return sdk.Held{Count: int(n)}, err
+	}
+	c.Drop = func(ctx context.Context, now time.Time, keep time.Duration) (string, error) {
+		n, err := proposal.PruneSettled(ctx, i.h.Store(Name).Write(), now.Add(-keep).Unix())
+
+		return sdk.SweepText(int(n), "settled proposals"), err
+	}
+}
+
+func (i *Issues) scratchClass(c *sdk.Reclaim) {
+	c.Keep = sdk.ScratchKeep
+	c.Held = func(ctx context.Context, now time.Time, keep time.Duration) (sdk.Held, error) {
+		return held(ctx, sdk.Older(i.c.Work, scratch(), keep, now)), nil
+	}
+	c.Drop = func(_ context.Context, now time.Time, keep time.Duration) (string, error) {
+		n := 0
+
+		for _, p := range sdk.Older(i.c.Work, scratch(), keep, now) {
+			if os.RemoveAll(p) == nil {
+				n++
+			}
+		}
+
+		return sdk.SweepText(n, "old steward scratch files"), nil
+	}
+}
+
+// itemDirs are the item dirs of ids.
+func (i *Issues) itemDirs(ids []int64) []string {
+	dirs := make([]string, 0, len(ids))
+	for _, id := range ids {
+		dirs = append(dirs, tracker.ItemDir(i.c.Work, id))
+	}
+
+	return dirs
+}
+
+// held counts the paths and the bytes under them.
+func held(ctx context.Context, paths []string) sdk.Held {
+	size, _ := disk.Bytes(ctx, paths...)
+
+	return sdk.Held{Count: len(paths), Bytes: size}
+}
+
+// settledCutoff is the second before which an item counts as settled; a zero keep takes every item settled so far.
+func settledCutoff(now time.Time, keep time.Duration) int64 {
+	if keep <= 0 {
+		return now.Unix() + 1
+	}
+
+	return now.Add(-keep).Unix()
+}

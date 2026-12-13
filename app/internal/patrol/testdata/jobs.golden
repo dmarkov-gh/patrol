@@ -1,0 +1,48 @@
+sessions|local|Sessions||tasks|refresh=true stop=true busy=false quiet=false own=false gated=false|sweeps sessions; delivers messages; nudges; clears idle; fills task lists; checks holds; checks devkube leases
+workspaces|local|Dock||tasks|refresh=true stop=true busy=false quiet=false own=false gated=false|checks the Dock is shown; checks it holds the page
+context|local|Context|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads each session's context; asks to save past the limit
+launches|local|Launches|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads transcripts; sums tokens and minutes
+usage-probe|network|Usage probe|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads limits with /usage; makes no model turn; records their windows
+jira|network|Jira|Jira|tasks|refresh=true stop=false busy=false quiet=false own=false gated=false|fetches tasks; retries worktree cleanup
+reviews|network|Reviews|GitLab|reviews|refresh=true stop=false busy=true quiet=false own=false gated=false|files MRs to review; settles gone ones; forwards authors' replies
+mrs|network|MRs|GitLab|mrs|refresh=true stop=false busy=true quiet=true own=false gated=false|reads MRs and CI; moves part flows; undrafts passed drafts; purges done tasks
+plugins|network|Plugins|||refresh=true stop=false busy=false quiet=false own=false gated=false|reads the marketplaces; counts plugins behind
+turns|local|Missed turns|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads the cmux hook log; stamps turns hooks missed
+rollouts|network|Rollouts|Kubernetes||refresh=true stop=false busy=false quiet=true own=false gated=false|follows open rollouts; publishes their status
+releases|network|Releases|GitLab|mrs|refresh=true stop=false busy=false quiet=false own=false gated=false|builds release rows; updates holds
+items|local|Items|||refresh=false stop=false busy=false quiet=false own=true gated=false|advances item steps; takes new items; publishes leaders and reviews
+deployed|network|Deployed|Kubernetes|mrs|refresh=true stop=false busy=false quiet=false own=false gated=false|reads what each env runs; fills task run rows
+layout|local|Layout|||refresh=false stop=false busy=false quiet=false own=false gated=false|keeps workspace titles; moves tabs back
+issue-prune|local|Issue prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|prunes closed issues; removes orphan item dirs; removes orphan lane previews; drops settled proposals; removes old steward scratch
+release-check|local|Release check|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads a pushed release's check; records its GitHub state; creates the GitHub Release; closes released pull requests
+pulls-check|local|Pulls check|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads open pull requests; reads each head's check
+review-prune|local|Review prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|prunes settled reviews; removes their item dirs
+task-prune|local|Task prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|prunes finished rollouts; drops old marks; removes orphan rollout logs; removes empty card dirs; drops finished debriefs; removes old task scratch
+session-prune|local|Session prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|removes old launch scripts; drops ended sessions; drops idle launches; removes ended transcripts
+team-prune|local|Team prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|cuts old step logs; removes old area logs; removes old ask logs; removes old agent run dirs; removes orphan proposed dirs; drops old job runs; drops old area runs
+rule-cites|local|Rule cites|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads the journaled rule cites; counts them per design rule
+journal-prune|local|Journal prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|drops old chatter; drops lines past their keep
+bus-prune|local|Bus prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|drops settled deliveries; drops closed subscriptions
+store-prune|local|Store prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|removes old make copies; keeps what a run still uses; drops old call rows; drops old disk samples; compacts the database; packs the loose git objects
+backup|local|Backup|||refresh=false stop=false busy=false quiet=false own=false gated=false|copies the database daily; keeps the last 7 copies
+disk|local|Disk|||refresh=false stop=false busy=false quiet=false own=false gated=false|measures file classes; drops old samples
+power|local|Power|||refresh=true stop=false busy=false quiet=false own=true gated=false|reads the features with power; starts what is needed; stops what idles
+docker-usage|local|Docker usage|||refresh=true stop=false busy=false quiet=false own=false gated=false|reads containers and stats; reads kind namespaces
+docker-disk|local|Docker disk|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads docker disk use; reads reclaimable space
+awake|local|Awake|||refresh=true stop=false busy=false quiet=false own=false gated=false|reads sleep assertions; lists what keeps the Mac awake
+machine|local|Machine|||refresh=false stop=false busy=false quiet=false own=false gated=false|samples CPU, power and RAM; names the heaviest processes; drops samples past 7 days
+config-check|local|Config check|||refresh=true stop=false busy=false quiet=false own=false gated=false|watches config.yml for edits; runs config check on a change
+areas|local|Area agents|||refresh=false stop=true busy=false quiet=false own=true gated=false|settles ended area runs; starts what area agents wait for
+repos|local|Repos|||refresh=true stop=false busy=false quiet=false own=false gated=true|reads checkouts and worktrees; maps worktrees to owners; files new and gone repo issues
+bus|local|Bus|||refresh=false stop=false busy=false quiet=false own=false gated=false|closes ended deliveries; fails deliveries out of attempts; lists failed rows
+disk-free|local|Disk free|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads the free share of the disk; holds new work when it is low
+cache-clean|local|Cache clean|||refresh=false stop=false busy=false quiet=false own=false gated=false|empties a cache past its budget; trims a Go cache past its budget; leaves report-only classes
+publish|loop|Publish|||refresh=false stop=false busy=false quiet=false own=false gated=false|writes the board description; beats while the board is idle
+inbox|loop|Inbox|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads dropped commands; runs them as the terminal would
+events|loop|Events|||refresh=false stop=false busy=false quiet=false own=false gated=false|listens to cmux events; runs sessions and workspaces
+journal|loop|Journal|||refresh=false stop=false busy=false quiet=false own=false gated=false|plays the journal; fills the Now lines
+jira-read|loop|Jira reads|||refresh=false stop=false busy=false quiet=false own=false gated=false|answers the CLI's Jira reads; refuses every other request
+runtime-read|loop|Runtime reads|||refresh=false stop=false busy=false quiet=false own=false gated=false|listens on the runtime socket; sends a reading to each caller
+agent-act|loop|Agent acts|||refresh=false stop=false busy=false quiet=false own=false gated=false|listens on the act socket; carries out a chat's answer
+web|loop|Web|||refresh=false stop=false busy=false quiet=false own=false gated=false|serves the page; pushes board changes
+remote|loop|Remote|||refresh=false stop=false busy=false quiet=false own=false gated=false|listens on remote.addr; serves paired phones; reads tailscale serve status; turns tailscale serve on and off; checks the LAN certificate; serves paired phones on the LAN

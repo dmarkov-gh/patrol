@@ -1,0 +1,38 @@
+# Extended only through issues. fingerprint: journal.Fingerprint of the problem text; how: one line;
+# fix: optional {kind: check|panel|refresh, name}.
+fixes:
+  - fingerprint: "ec708ac347570ff1"
+    note: the patrol make worktree copies are past the budget of the make class
+    how: a copy goes when its build ends and a running build's copy is not counted; one a killed build left goes at the next store-prune run or patrol make; a copy with no lock and long-build state go after the class retention, 6h
+    fix: {kind: panel, name: disk}
+  - fingerprint: "c96925ba21d871d8"
+    note: the area run logs are past their disk budget
+    how: open the disk panel and check the size and retention of the area-logs class
+    fix: {kind: panel, name: disk}
+  - fingerprint: "7f95f7e4e84d6584"
+    note: the golangci-lint cache is past its disk budget
+    how: wait for the hourly cache-clean job, which cleans the cache only while no step, warm run of main or build runs; a skip reason is in the store feature's pruned event
+    fix: {kind: panel, name: disk}
+  - fingerprint: "a46b8e0d097297fe"
+    note: the patrol database is past the budget of the database disk class
+    how: see on the store feature's table page which tables grew; a change of keeps or of the budget goes through an issue
+    fix: {kind: panel, name: disk}
+  - fingerprint: "a183cd51c72cc62f"
+    note: work-misc is past its budget, usually because of loose objects in _work/.git
+    how: check git -C _work count-objects -v -H; store-prune packs the loose objects when they pass its limit
+    fix: {kind: refresh, name: store-prune}
+  - fingerprint: "6b89b7e7b50673a6"
+    note: the go-build cache of patrol's own builds is past the budget of the host-build-go-build class
+    how: the hourly cache-clean job trims entries unused for 3h; if the class stays past its budget after that, the budget changes through an issue
+    fix: {kind: panel, name: disk}
+  - fingerprint: "589bd3bf18b3953f"
+    note: the step logs of items are past the budget of the item-logs class
+    how: check the disk panel for the largest files under _work/shared/items/*/steps; if the class stays past its budget, the cut or the budget changes through an issue
+    fix: {kind: panel, name: disk}
+  - fingerprint: "10ae348ddb53266d"
+    note: cmux did not accept the workspace description because the window is already closed
+    how: nothing if patrol was stopping at the time, else check that cmux runs and the patrol window is open
+  - fingerprint: "d6e916a0dc605287"
+    note: docker did not answer within 5s
+    how: check that Docker Desktop is running and responsive
+    fix: {kind: check, name: docker}

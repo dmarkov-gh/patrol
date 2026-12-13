@@ -1,0 +1,157 @@
+# Built-in defaults; config.yml's tuning and checks override them by key and name; a job's pace is its declaration's
+rollout_ping: 1h
+queued_grace: 2m
+ci_grace: 10m
+event_keep: 720h
+gone_grace: 24h
+pilot_timeout: 2m
+modules_timeout: 5m
+planner_timeout: 5m
+delivery_attempts: 3
+subscription_failures: 5
+error_repeat: 3
+job_output: 32768
+job_handover_wait: 30s
+area_parallel: 1
+area_timeout: 30m
+build_timeout: 3m
+runtime_reply_wait: 5s
+start_gap: 300ms
+start_limit: 3
+shutdown_wait: 30s
+loops_wait: 3s
+schema_retry_base: 30s
+schema_retry_max: 10m
+dump_timeout: 20s
+dump_retry_timeout: 2m
+warm_timeout: 15m
+run_row_timeout: 5s
+late_row_timeout: 30s
+local_every: 10m
+inbox_every: 2s
+max_patch: 204800
+notify_timeout: 5s
+ended_span: 24h
+land_files_wait: 5m
+head_ttl: 30s
+call_timeout: 30s
+mark_keep: 720h
+mark_grace: 24h
+stall_after: 2m
+leader_daily: 24h
+batch_quiet: 4m
+batch_max: 30m
+needs_quiet: 2m
+needs_max: 10m
+max_refusals: 20
+first_recheck: 168h
+quality_window: 720h
+dump_keep: 6h
+rollout_repeat: 24h
+usage_threshold: 90
+seen_for: 168h
+settled_window: 24h
+live_result: 30s
+closed_window: 24h
+cli_timeout: 30s
+retries: 3
+socket_timeout: 10s
+events_timeout: 5s
+events_retry: 10s
+dock_every: 5m
+issue_keep: 168h
+step_log_keep: 168h
+job_run_keep: 168h
+journal_keep: 720h
+chatter_keep: 24h
+delivery_keep: 168h
+delivery_failed_keep: 168h
+action_ttl: 24h
+call_keep: 720h
+ship_timeout: 20m
+preview_build_timeout: 5m
+idle_after: 5m
+land_retry_first: 30s
+land_retry_max: 5m
+local_git_timeout: 30s
+full_output_bytes: 67108864
+local_patch_cap: 100000
+limit_grace: 5m
+watch_long_run: 40m
+empty_keep: 24h
+refresh_timeout: 30m
+sync_parallel: 12
+git_timeout: 2m
+infra_reasons: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure, api_failure, runner_unsupported, helm_release_busy]
+disk_sample_keep: 2160h
+vacuum_free: 0.2
+work_loose_max: 10240
+backup_keep: 3
+# File classes, the first glob match wins; a retention makes a prune job remove entries by age (launch, area-logs,
+# ask-logs, area-shots and make need one), a clean runs past the budget with {path} as the class's one path, a trim drops a Go cache's entries unused
+# that long past it, a report_only class is measured only.
+disk_classes:
+  - {name: item-logs, root: work, globs: ["shared/items/[0-9]*/steps"], owner: step runner, budget: 3G}
+  - {name: item-shots, root: work, globs: ["shared/items/[0-9]*/shots"], owner: step runner, budget: 1G}
+  - {name: item-files, root: work, globs: ["shared/items/[0-9]*/*"], owner: item cleanup, budget: 500M}
+  - {name: launch, root: run, globs: ["launch/*.zsh", "launch/*.agents.json", "launch/*.instructions.md", "launch/*.settings.json"], retention: 24h, owner: session-prune job, budget: 500M}
+  - {name: area-logs, root: run, globs: ["areas/*.jsonl"], retention: 168h, owner: team-prune job, budget: 400M}
+  - {name: ask-logs, root: run, globs: ["asks/*.jsonl"], retention: 336h, owner: team-prune job, budget: 50M}
+  - {name: task-logs, root: run, globs: ["rollout", "*.log", "*.log.1"], owner: task-prune job, budget: 200M}
+  - {name: database, root: run, globs: ["patrol.db*"], owner: store, budget: 500M}
+  - {name: backups, root: run, globs: ["backup"], owner: backup job, budget: 600M}
+  - {name: make, root: work, globs: ["shared/make/*"], retention: 6h, owner: patrol make, budget: 6G}
+  - {name: lanes, root: work, globs: ["issues/lanes"], owner: steward, budget: 5G}
+  - {name: main-tree, root: work, globs: ["issues/main"], owner: runner, budget: 600M}
+  - {name: build-tree, root: work, globs: ["issues/build"], owner: patrol, budget: 600M}
+  - {name: batch-tree, root: work, globs: ["issues/batch"], owner: runner, budget: 600M}
+  - {name: steward, root: work, globs: ["issues/*"], owner: steward, budget: 100M}
+  - {name: area-shots, root: work, globs: ["team/*/runs/*"], retention: 336h, owner: team-prune job, budget: 800M}
+  - {name: agents, root: work, globs: ["team/*/*", "team/*"], owner: agents, budget: 70M}
+  - {name: cards, root: work, globs: ["tasks/[A-Z]*-[0-9]*", "tasks/research", "tasks/epics", "cmux"], owner: planner, budget: 200M}
+  - {name: profiles, root: run, globs: ["profiles"], owner: profile capture, budget: 500M}
+  - {name: delivery-files, root: work, globs: ["bus/deliveries"], owner: bus-prune job, budget: 200M}
+  - {name: work-misc, root: work, globs: [".git", ".claude", ".gitignore", "tasks/drafts", "tasks/say", "shared/tmp", ".DS_Store", "shared/items/.DS_Store"], owner: patrol, budget: 50M}
+  - {name: shared-misc, root: work, globs: ["shared/*"], owner: patrol, budget: 50M}
+  - {name: run-misc, root: run, globs: ["*", "launch/.DS_Store", "areas/.DS_Store", "asks/.DS_Store"], owner: patrol, budget: 50M}
+  - {name: worktrees, root: repos, globs: [".claude/worktrees/*"], owner: part runner, budget: 30G}
+  - {name: transcripts, root: transcripts, globs: ["*"], owner: claude, budget: 15G, report_only: true}
+  - {name: host-build-go-build, root: caches, globs: [patrol-host/build/go-build], owner: patrol builds, budget: 8G, trim: 3h}
+  - {name: host-checks-go-build, root: caches, globs: [patrol-host/checks/go-build], owner: checks, budget: 48G, trim: 3h}
+  - {name: host-build-go-mod, root: caches, globs: [patrol-host/build/go-mod], owner: patrol builds, budget: 1G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
+  - {name: host-checks-go-mod, root: caches, globs: [patrol-host/checks/go-mod], owner: checks, budget: 1G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
+  - {name: host-build-npm, root: caches, globs: [patrol-host/build/npm], owner: patrol builds, budget: 1G, clean: [npm, cache, clean, --force, --cache, "{path}"]}
+  - {name: host-checks-npm, root: caches, globs: [patrol-host/checks/npm], owner: checks, budget: 1G, clean: [npm, cache, clean, --force, --cache, "{path}"]}
+  - {name: host-checks-golangci-lint, root: caches, globs: [patrol-host/checks/golangci-lint], owner: checks, budget: 2G, trim: 3h}
+  - {name: host-checks-ui, root: caches, globs: [patrol-host/checks/ui], owner: checks, budget: 200M, clean: [rm, -rf, "{path}"]}
+  - {name: go-build, root: caches, globs: [go-build], owner: go, budget: 32G, trim: 3h}
+  - {name: golangci-lint, root: caches, globs: [golangci-lint], owner: golangci-lint, budget: 4G, clean: [golangci-lint, cache, clean]}
+  - {name: goimports, root: caches, globs: [goimports], owner: goimports, budget: 2G}
+  - {name: homebrew, root: caches, globs: [Homebrew], owner: brew, budget: 10G, report_only: true}
+  - {name: yarn, root: caches, globs: [Yarn], owner: yarn, budget: 10G, report_only: true}
+disk_free_warn: 33
+disk_free_stop: 25
+machine_cpu_stop: 95
+machine_swap_stop: 8
+machine_pressure_stop: 70
+machine_temp_stop: 95
+machine_sample_keep: 168h
+macmon_timeout: 5s
+usage_probe_timeout: 40s
+usage_probe_attempts: 3
+statusline_keep: 168h
+profile_span: 5s
+profile_gap: 5m
+profile_command_span: 60s
+launch_row_keep: 8760h
+probe_timeout: 3s
+repl_timeout: 20s
+preview_life: 15m
+preview_ready_wait: 20s
+tick_stale_after: 30s
+checks_timeout: 20s
+# The site-free checks no feature package declares; work-net and kind name a host and a cluster, so the site's config.yml adds them.
+checks:
+  docker: {type: cmd, run: [docker, info], every: 1m, timeout: 5s}
+  plugins: {type: job}
+  disk-free: {type: job}

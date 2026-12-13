@@ -1,0 +1,4 @@
+#!/bin/zsh
+# patrol's own security checks; a failure names the file it checks.
+cd ${0:A:h:h:h:h}
+exec bin/patrol security

@@ -1,0 +1,16 @@
+#!/bin/zsh
+# Each nick and old route of the agents registry written in another file git does not ignore, go.sum and tools/go.mod aside, any letter case: path:line:word.
+cd ${0:A:h:h:h:h}
+src=app/internal/agents/agents.yml
+words=(${(f)"$(sed -nE 's/^.*[{ ]nick: *([A-Za-z]+).*$/\1/p; /^moved:/,${s/^ +([A-Za-z]+):.*$/\1/p;}' $src)"})
+
+(( $#words )) || { print "no nick read from $src"; exit 1 }
+
+args=()
+for w in $words; do args+=(-e $w); done
+
+hits=$(git grep --untracked -n -I -i -o -F $args -- . ":(exclude)$src" ":(exclude,glob)**/go.sum" ":(exclude)tools/go.mod")
+[[ -z $hits ]] && exit 0
+
+print -r -- $hits
+exit 1

@@ -1,0 +1,862 @@
+import clsx from 'clsx'
+import {
+  Check,
+  ExternalLink,
+  GitPullRequest,
+  MessageCircle,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Square,
+  SquareTerminal,
+  X,
+} from 'lucide-react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+
+import {
+  actKey,
+  Age,
+  answerAsk,
+  ChatLaunch,
+  Cmd,
+  DecidedLine,
+  Composer,
+  Crew,
+  doersOf,
+  errorText,
+  feedStamp,
+  Findings,
+  Fold,
+  gateWord,
+  getIssue,
+  getReview,
+  INSPECTOR,
+  ItemHead,
+  ItemHero,
+  ItemTalk,
+  kilo,
+  leaderCritter,
+  leaderName,
+  leaderOf,
+  LevelApprove,
+  LevelReview,
+  levelOf,
+  Md,
+  memberOf,
+  Meta,
+  MoveBlock,
+  mrRef,
+  OpenBtn,
+  outcome,
+  PageHead,
+  pipelineWord,
+  RecordLink,
+  recordHref,
+  RecordPeek,
+  reviewCard,
+  reviewCritter,
+  roleInfo,
+  roleName,
+  ruleActed,
+  run,
+  RunControl,
+  Section,
+  shortRepo,
+  Skeleton,
+  STAGES,
+  StageTrack,
+  StepNote,
+  Tag,
+  TextLinks,
+  ToneText,
+  totalsOf,
+  trackOf,
+  useAnchorFlash,
+  useBefore,
+  useHeld,
+  useItemBanter,
+  useLoadedBoard,
+  useNow,
+  usePanel,
+  usePoll,
+  WaitMR,
+  WaitUserAction,
+  type Draft,
+  type StepAct,
+} from '../../sdk'
+import { Timeline } from '../../sdk/patrol'
+import { useReviewTexts } from './review-texts'
+import { reviewActs, reviewLane } from './inspector'
+import { LEVEL_DOES, LEVEL_TONE, ruleWho } from './rules'
+
+import type { ActList, Board, DocVersion, Event, ItemView, ReadWindow, ReviewDetail, Step, Tone, Word } from '../../sdk'
+
+const SHORT = 8
+
+// The review's state word by its column.
+function reviewWord(c?: ItemView, running?: boolean): Word {
+  if (running) return { state: 'working', tone: 'work' }
+  const o = c && outcome(c)
+  if (o) return { state: o.text, tone: o.tone }
+  switch (c?.state) {
+    case 'new':
+      return { state: 'new', tone: 'idle' }
+    case 'asking':
+      return { state: 'asks you', tone: 'you' }
+    case 'waiting':
+      return { state: 'waiting', tone: 'idle' }
+    case 'working':
+      return { state: 'working', tone: 'work' }
+  }
+  return { state: c?.state ?? 'idle', tone: 'idle' }
+}
+
+const stepLine = (s: Step) =>
+  [s.result, s.output.report?.split('\n')[0]?.slice(0, 140)].filter(Boolean).join(': ') || 'running'
+
+function stepTone(s: Step): Tone | undefined {
+  if (s.result === 'failed') return 'fail'
+  return s.ended ? undefined : 'work'
+}
+
+// The authors' replies patrol handed the inspector for this review.
+function authorReplies(b: Board, id: number) {
+  const tag = `#${id} `
+  return (leaderOf(b, INSPECTOR)?.messages ?? [])
+    .filter(m => m.body.startsWith(tag) && m.body.includes('the author replied'))
+    .map(m => ({ at: m.at, text: m.body.slice(m.body.indexOf('\n') + 1) }))
+}
+
+const openPick = (c: ItemView) => [...(c.asks ?? [])].reverse().find(a => !a.answered) ?? c.ask
+
+// Who the Banter box writes to: the reviewer once a review step started, the inspector before; nobody on a settled review.
+function talkTo(b: Board, c: ItemView) {
+  if (['done', 'wontfix'].includes(c.state)) return undefined
+  return c.trail?.some(s => s.step === 'review') ? roleName('reviewer') : leaderName(b, INSPECTOR)
+}
+
+// The open pick: the findings below carry the checkboxes and Post; here the other answers.
+function PickBox({ c }: { c: ItemView }) {
+  const b = useLoadedBoard()
+  const ask = openPick(c)
+  const hold = useHeld(ask?.id)
+  if (!ask) return null
+  const again = ask.options.find(o => o.action === 'reply')
+  const drop = ask.options.find(o => o.action === 'drop')
+  const nothing = (size: 'sm' | 'md', d?: Draft) =>
+    drop && (
+      <Cmd
+        cmd=""
+        size={size}
+        busy={d ? d.busy : hold.held}
+        onPress={() => {
+          const go = () => answerAsk(ask.id, drop.key, '')
+          if (d) d.submit(go)
+          else void hold.send(go)
+        }}
+        label="Post nothing"
+        confirm="Post nothing"
+        title={drop.label}
+      />
+    )
+  const approve = (size: 'sm' | 'md', d?: Draft) => (
+    <Cmd
+      cmd="review-verdict"
+      args={{ id: c.id, verdict: 'approve' }}
+      size={size}
+      busy={d ? d.busy : hold.held}
+      icon={<Check className="size-3.5" />}
+      label="Approve"
+      tone="done"
+      outline
+      confirm="Approve the MR"
+      title="Post nothing and approve the reviewed head"
+    />
+  )
+  return (
+    <MoveBlock
+      id="review-move"
+      critter={leaderCritter(b, INSPECTOR)}
+      nick={leaderName(b, INSPECTOR)}
+      head="asks you"
+      at={ask.at}
+    >
+      {ask.question ? (
+        <Md breaks className="max-w-[60rem] text-[13px] leading-relaxed break-words">
+          {ask.question}
+        </Md>
+      ) : (
+        <p className="text-[13px]">Pick the findings to post below, then Post them.</p>
+      )}
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {again ? (
+          <Composer
+            bare
+            draft={`review:${c.id}:again`}
+            ask={ask.id}
+            label="What to look at again"
+            actions={d => (
+              <>
+                <Cmd
+                  cmd=""
+                  size="md"
+                  busy={d.busy}
+                  onPress={() => d.submit((text, files) => answerAsk(ask.id, again.key, text, files))}
+                  icon={<RotateCcw className="size-3.5" />}
+                  label="Review again"
+                  inert={!d.text}
+                  title={d.text ? again.label : 'Say what to look at'}
+                />
+                {nothing('md', d)}
+                {approve('md', d)}
+              </>
+            )}
+          />
+        ) : (
+          <>
+            {nothing('sm')}
+            {approve('sm')}
+          </>
+        )}
+      </div>
+    </MoveBlock>
+  )
+}
+
+const ICON_ONLY = 'size-7 justify-center !px-0'
+
+const CLOSE_CHAT = 'Close the chat? The review then goes on with its steps.'
+
+// The run control of an open review: held while it is frozen or stopped.
+function reviewRun(c?: ItemView, align?: 'left' | 'right', shown?: boolean): ReactNode {
+  if (!c || ['done', 'wontfix'].includes(c.state)) return undefined
+  return (
+    <RunControl target={String(c.id)} run={c.run} held={!!c.frozen || c.run === 'stop'} align={align} shown={shown} />
+  )
+}
+
+type OnAct = (act: StepAct) => void
+
+// What the head and the hero share: word, buttons, `⋯` rows, facts; the act line carries the wait text only when `old`.
+function useReviewControls(
+  c: ItemView | undefined,
+  data: ReviewDetail | undefined,
+  armClose: boolean | undefined,
+  setActing: OnAct,
+  old?: boolean,
+) {
+  const picked = useRef(false)
+  const [chatting, setChatting] = useState(false)
+  const b = useLoadedBoard()
+  const doers = c ? doersOf(b, c.id) : []
+  const s = doers[0]
+  const answering = c?.trail?.filter(x => !x.ended).at(-1)?.step === 'answer'
+  const word = reviewWord(c, !!s?.busy && !answering)
+  const lane = c && reviewLane(b, c)
+  const level = levelOf(c)
+  const reviewed = data?.reviewed_sha || c?.sha || ''
+  const head = data?.head || c?.extra?.head || ''
+  const moved = !!reviewed && !!head && reviewed !== head
+  const open = !!c && !['done', 'wontfix'].includes(c.state)
+  const acts = c ? reviewActs(c) : []
+  const retry = acts.find(a => a.cmd === 'review-retry')
+  const stop = acts.find(a => a.cmd === 'review-stop')
+  const reset = acts.find(a => a.cmd === 'review-reset')
+  const verdict = data?.verdict
+  const pipeline = pipelineWord(c?.extra?.pipeline)
+  const waitsOnMR = c?.state === 'waiting' && c.waiting.reason === WaitMR
+  const idle = c ? reviewCritter(c.id) : { kind: roleInfo('reviewer')?.critter ?? 'kitten', name: 'reviewer' }
+  const gate = gateWord(c)
+  const gated = (c?.state === 'new' || waitsOnMR) && !!gate
+  const failedPipeline = !c?.extra?.draft && c?.extra?.pipeline === 'failed'
+  let until = 'the pipeline finishes'
+  if (c?.extra?.draft) until = 'the MR leaves draft'
+  else if (failedPipeline) until = 'the pipeline passes'
+  let waitLine: string | undefined
+  if (gated) {
+    waitLine =
+      failedPipeline && !waitsOnMR
+        ? 'skipped: pipeline failed · take it to review anyway'
+        : `${waitsOnMR ? 'starts when' : 'waits until'} ${until}`
+  }
+  const idleLine = old ? waitLine : undefined
+  const id = c?.id ?? 0
+  const refresh = c && (
+    <Cmd
+      cmd="review-refresh"
+      args={{ id }}
+      start="network"
+      icon={<RefreshCw className="size-3.5" />}
+      className={ICON_ONLY}
+      ariaLabel="Refresh"
+      title="Refresh: read this MR from GitLab again"
+    />
+  )
+  const retryBtn = !!retry && (
+    <Cmd
+      cmd=""
+      icon={<RefreshCw className="size-3.5" />}
+      className={ICON_ONLY}
+      ariaLabel={retry.label}
+      title={`${retry.label}: run the ${retry.label.slice('Retry '.length)} step again`}
+      onPress={() => setActing(retry)}
+    />
+  )
+  const resume = c?.state === 'waiting' && c.waiting.reason === WaitUserAction && (
+    <Cmd
+      cmd="item-resume"
+      args={{ id }}
+      icon={<Play className="size-3.5" />}
+      className={ICON_ONLY}
+      ariaLabel="Resume"
+      tone="you"
+      outline
+      title={'Resume: ' + (c.waiting.ref || 'review the MR again')}
+    />
+  )
+  const take = !!c && (c.state === 'new' || waitsOnMR) && (
+    <Cmd
+      cmd="review-take"
+      args={{ id }}
+      start="reviews"
+      icon={<Play className="size-3.5" />}
+      className={ICON_ONLY}
+      ariaLabel="Review now"
+      title="Review now: start the review at level review, beyond the slots"
+    />
+  )
+  const byHand = !!c && c.state === 'done' && levelOf(c) === LevelApprove && !c.extra?.auto && !c.extra?.verdict
+  const handApprove = byHand && (
+    <Cmd
+      cmd="review-verdict"
+      args={{ id, verdict: 'approve' }}
+      icon={<Check className="size-3.5" />}
+      className={ICON_ONLY}
+      ariaLabel="Approve"
+      tone="done"
+      outline
+      confirm="Approve the MR"
+      title="Approve the reviewed head by hand"
+    />
+  )
+  const decide = !!c && open && c.state !== 'new'
+  const approve = decide && (
+    <Cmd
+      cmd="review-verdict"
+      args={{ id, verdict: 'approve' }}
+      icon={<Check className="size-3.5" />}
+      className={ICON_ONLY}
+      ariaLabel="Approve"
+      tone="done"
+      outline
+      confirm="Approve the MR"
+      title="Approve the reviewed head"
+    />
+  )
+  const chatName = 'chat-review-' + id
+  const chatOpen = !!c && (b.sessions ?? []).some(x => x.name === chatName && x.state === 'running')
+  const chatAsk = !!c && !chatOpen && decide
+  const goChat = chatOpen && (
+    <Cmd
+      cmd="focus"
+      args={{ name: chatName }}
+      icon={<SquareTerminal className="size-3.5" />}
+      className={ICON_ONLY}
+      ariaLabel="Go to chat"
+      title="Bring the chat with the reviewer forward"
+    />
+  )
+  const closeChat = chatOpen && (
+    <Cmd
+      cmd="session-stop"
+      args={{ name: chatName }}
+      icon={<X className="size-3.5" />}
+      className={ICON_ONLY}
+      ariaLabel="Close chat"
+      tone="fail"
+      confirm={CLOSE_CHAT}
+      armed={armClose}
+      title="Close the chat with the reviewer; the review's steps then go on"
+    />
+  )
+  const startChat = chatAsk && (
+    <ChatLaunch
+      open={chatting}
+      onOpenChange={setChatting}
+      cmd="review-chat"
+      args={{ id }}
+      icon={<MessageCircle className="size-3.5" />}
+      iconOnly
+      label="Chat"
+      launch={memberOf('reviewer')?.chat}
+      inert={!!s}
+      title={
+        s
+          ? 'A review step is running · chat once it ends'
+          : "Chat with the reviewer in the review's worktree; the review's steps wait while it is open"
+      }
+    />
+  )
+  // Of Resume, Retry, Review now and Approve only the first that applies is a button, and none while a chat is open.
+  const lead = [resume && 'resume', retryBtn && 'retry', take && 'take', (handApprove || approve) && 'approve'].find(
+    Boolean,
+  )
+  const only = (key: string, node: ReactNode) => (!chatOpen && lead === key ? node : undefined)
+  const levelTag = level !== LevelReview && (
+    <Tag key="level" tone={LEVEL_TONE[level] ?? 'idle'} title={LEVEL_DOES[level]}>
+      {level}
+    </Tag>
+  )
+  const rule = c?.rule ? b.rules?.find(x => x.id === c.rule) : undefined
+  const ruleTag = !!c?.rule && (
+    <Tag key="rule" tone="idle" title={rule ? `${ruleWho(rule)} → ${rule.level}` : undefined}>
+      rule #{c.rule}
+    </Tag>
+  )
+  const draftTag = c?.extra?.draft && (
+    <Tag key="draft" tone="idle" title="A draft MR waits until it is out of draft">
+      draft
+    </Tag>
+  )
+  const frozen = c?.frozen && (
+    <ToneText key="frozen" tone="idle">
+      frozen: waits to start {c.frozen}
+    </ToneText>
+  )
+  const pipelineText = pipeline && (
+    <ToneText key="pipeline" tone={pipeline.tone}>
+      pipeline {pipeline.text}
+    </ToneText>
+  )
+  const autoTag = c && ruleActed(c) && (
+    <Tag key="auto" tone="claude" title="A rule acted without you">
+      auto
+    </Tag>
+  )
+  const sha = reviewed && (
+    <span key="sha" className="font-mono" title={'reviewed ' + reviewed}>
+      {reviewed.slice(0, SHORT)}
+    </span>
+  )
+  const movedText = moved && (
+    <ToneText key="moved" tone="work">
+      head moved since the review
+    </ToneText>
+  )
+  const verdictText = verdict && (
+    <ToneText key="verdict" tone={verdict === 'approve' ? 'done' : 'fail'}>
+      reviewer: {verdict}
+    </ToneText>
+  )
+  return {
+    idle,
+    word,
+    say: answering ? { ...word, tone: 'work' as const } : word,
+    line: s ? (s.agents?.[0]?.desc ?? (answering ? 'answering your comment' : 'reading the change')) : idleLine,
+    lane,
+    waitLine,
+    title: c ? mrRef(c) : 'Review',
+    // The Compare look's hero meta, the old head's facts in one line.
+    meta: [levelTag, ruleTag, draftTag, frozen, pipelineText, autoTag, verdictText, sha, movedText],
+    keep: [levelTag, ruleTag, draftTag],
+    chips: [c?.extra?.author, shortRepo(c?.repo ?? data?.repo), pipelineText, autoTag, frozen, sha, movedText],
+    onMenuClose: (e: globalThis.Event) => {
+      if (picked.current) e.preventDefault()
+      picked.current = false
+    },
+    actions: [
+      !!c && {
+        label: 'Refresh',
+        icon: <RefreshCw className="size-3.5" />,
+        cmd: 'review-refresh',
+        args: { id: c.id },
+        start: 'network',
+        button: refresh,
+      },
+      !!c &&
+        !!data?.worktree && {
+          label: 'Terminal in this worktree',
+          icon: <SquareTerminal className="size-3.5" />,
+          cmd: 'review-console',
+          args: { id: c.id },
+        },
+      chatOpen && {
+        label: 'Go to chat',
+        icon: <SquareTerminal className="size-3.5" />,
+        cmd: 'focus',
+        args: { name: chatName },
+        button: goChat,
+      },
+      chatOpen && {
+        label: 'Close chat',
+        icon: <X className="size-3.5" />,
+        cmd: 'session-stop',
+        args: { name: chatName },
+        confirm: CLOSE_CHAT,
+        tone: 'fail',
+        button: closeChat,
+      },
+      chatAsk && {
+        label: 'Chat',
+        icon: <MessageCircle className="size-3.5" />,
+        onSelect: () => setChatting(true),
+        sends: true,
+        disabled: s ? 'A review step is running · chat once it ends' : undefined,
+        opens: true,
+        button: startChat,
+      },
+      !!stop && {
+        label: 'Stop step',
+        icon: <Square className="size-3" />,
+        onSelect: () => {
+          picked.current = true
+          setActing(stop)
+        },
+        sends: true,
+      },
+      !!reset && {
+        label: reset.label,
+        icon: <RotateCcw className="size-3.5" />,
+        onSelect: () => {
+          picked.current = true
+          setActing(reset)
+        },
+        sends: true,
+      },
+      !!resume && {
+        label: 'Resume',
+        icon: <Play className="size-3.5" />,
+        cmd: 'item-resume',
+        args: { id },
+        tone: 'you',
+        button: only('resume', resume),
+      },
+      !!take && {
+        label: 'Review now',
+        icon: <Play className="size-3.5" />,
+        cmd: 'review-take',
+        args: { id },
+        start: 'reviews',
+        button: only('take', take),
+      },
+      !!(handApprove || approve) && {
+        label: 'Approve',
+        icon: <Check className="size-3.5" />,
+        cmd: 'review-verdict',
+        args: { id, verdict: 'approve' },
+        confirm: 'Approve the MR',
+        tone: 'done',
+        button: only('approve', handApprove || approve),
+      },
+      !!decide && {
+        label: 'Request changes',
+        icon: <X className="size-3.5" />,
+        cmd: 'review-verdict',
+        args: { id, verdict: 'need-work' },
+        confirm: 'Request changes',
+      },
+      !!retry && {
+        label: retry.label,
+        icon: <RefreshCw className="size-3.5" />,
+        onSelect: () => {
+          picked.current = true
+          setActing(retry)
+        },
+        sends: true,
+        button: only('retry', retryBtn),
+      },
+    ] satisfies ActList,
+  }
+}
+
+type Controls = ReturnType<typeof useReviewControls>
+
+// The hero under the head: the critter at work, the state word, the act line and the crew. In the Compare look it also
+// holds the old title line, the run toggle and the buttons.
+function ReviewHero({ c, ctl, old }: { c?: ItemView; ctl: Controls; old?: boolean }) {
+  const run = reviewRun(c)
+  return (
+    <ItemHero
+      c={c}
+      idle={{ role: 'reviewer', critter: ctl.idle }}
+      word={ctl.word}
+      say={ctl.say}
+      decided={!old}
+      line={ctl.line}
+      untitled={!old}
+      title={old ? ctl.title : undefined}
+      stepper={old && ctl.lane ? <StageTrack t={trackOf(ctl.lane, STAGES)} head={ctl.lane.head} /> : undefined}
+      meta={old ? [run && <span key="run">{run}</span>, ...ctl.meta] : undefined}
+      onMenuClose={old ? ctl.onMenuClose : undefined}
+      actions={old ? ctl.actions : undefined}
+      extra={c && <Crew scope={{ kind: 'review', id: String(c.id) }} />}
+    />
+  )
+}
+
+// The page head: crumbs, the ref, the run toggle and the buttons; the whole title; the chips; the stage track with the
+// totals; the links to the texts.
+function ReviewItemHead({
+  c,
+  ctl,
+  url,
+  title,
+  now,
+  shown,
+  links,
+}: {
+  c?: ItemView
+  ctl: Controls
+  url: string
+  title: string
+  now: number
+  shown?: boolean
+  links: { label: string; anchor: string }[]
+}) {
+  const held = !!c && (!!c.frozen || c.run === 'stop')
+  return (
+    <ItemHead
+      lead={c && <span className="font-mono text-[13px] text-accent">{mrRef(c)}</span>}
+      title={title}
+      actions={[
+        !!c &&
+          !['done', 'wontfix'].includes(c.state) && {
+            id: 'run',
+            label: held ? 'Start' : 'Stop',
+            icon: held ? <Play className="size-3.5" /> : <Square className="size-3.5" />,
+            cmd: held ? 'item-start' : 'item-stop',
+            args: { item: c.id },
+            button: reviewRun(c, 'right', shown),
+          },
+        !!url && {
+          label: 'Open the MR',
+          icon: <ExternalLink className="size-3.5" />,
+          href: url,
+          button: <OpenBtn href={url} title="Open the MR" />,
+        },
+        ...ctl.actions,
+      ]}
+      onMenuClose={ctl.onMenuClose}
+      keep={ctl.keep}
+      chips={ctl.chips}
+      stats={c?.stats}
+      now={now}
+      stepper={ctl.lane && <StageTrack t={trackOf(ctl.lane, STAGES)} head={ctl.lane.head} />}
+      status={[ctl.waitLine]}
+      texts={links.length > 0 ? <TextLinks links={links} /> : undefined}
+    />
+  )
+}
+
+// The board holds a review's summary; this fetches the full review again on each move of the summary and lays the card
+// out with all of it, keeping the last full record of the same review while a fetch runs.
+function useFullCard(base?: ItemView): { card?: ItemView; pending: boolean; err?: string } {
+  const summary = !!base && !base.steps
+  const id = base?.id
+  const k = [id, feedStamp(base), base?.updated].join('\0')
+  const [got, setGot] = useState<{ id: number; k: string; full?: ItemView; err?: string } | null>(null)
+  useEffect(() => {
+    if (!summary || id === undefined) return
+    const ctrl = new AbortController()
+    getIssue(id, ctrl.signal)
+      .then(full => setGot({ id, k, full }))
+      .catch(
+        (e: unknown) =>
+          !ctrl.signal.aborted &&
+          setGot(was => ({ id, k, full: was?.id === id ? was.full : undefined, err: errorText(e) })),
+      )
+    return () => ctrl.abort()
+  }, [summary, id, k])
+  const same = got?.id === id ? got : null
+  const full = same?.full
+  const card = useMemo(() => {
+    if (!base || !full) return base
+    const { docs, steps, asks, comments, artifacts, events, calls } = full
+    return { ...base, docs, steps, asks, comments, artifacts, events, calls, lean: false }
+  }, [base, full])
+  return { card, pending: summary && !full && !same?.err, err: same?.k === k ? same.err : undefined }
+}
+
+function Steps({ c, pending, err }: { c: ItemView; pending?: boolean; err?: string }) {
+  const panel = usePanel()
+  const steps = c.steps ?? []
+  const count = c.steps?.length ?? c.trail?.length ?? 0
+  if (!count) return null
+  if (pending || err || !c.steps)
+    return (
+      <Section id="review-steps" title="Steps" count={count}>
+        {err ? <div className="px-3 py-2 text-[13px] text-fail">{err}</div> : <Skeleton />}
+      </Section>
+    )
+  return (
+    <Section id="review-steps" title="Steps" count={steps.length}>
+      {steps.map(s => (
+        <div
+          key={s.id}
+          className={clsx(
+            'flex min-w-0 gap-2 border-t border-line first:border-t-0',
+            panel ? 'px-3 py-2' : 'px-4 py-2.5',
+          )}
+        >
+          <span className="w-4 flex-none" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-medium">
+              {s.step}
+              {s.round > 1 && <span className="ml-1 text-mute">×{s.round}</span>}
+            </div>
+            <Meta
+              items={[
+                <ToneText key="r" tone={stepTone(s)}>
+                  {stepLine(s)}
+                </ToneText>,
+                s.model,
+                !!s.tokens && `${kilo(s.tokens)} tokens`,
+                !!s.minutes && `${s.minutes} min`,
+                <Age key="age" epoch={s.started} className="text-[11px] text-faint" />,
+                <RecordLink
+                  key="rec"
+                  kind="step"
+                  id={s.id}
+                  bare
+                  href={recordHref('item_step', s.id)}
+                  card={<RecordPeek table="item_step" id={String(s.id)} />}
+                />,
+              ]}
+            />
+          </div>
+        </div>
+      ))}
+    </Section>
+  )
+}
+
+function Replies({ id }: { id: number }) {
+  const b = useLoadedBoard()
+  const panel = usePanel()
+  const replies = authorReplies(b, id)
+  if (!replies.length) return null
+  return (
+    <Section id="review-replies" title="Author replies" count={replies.length} fixed flush>
+      {replies.map(r => (
+        <div key={r.at} className={clsx('border-t border-line first:border-t-0', panel ? 'px-3 py-2' : 'px-4 py-2.5')}>
+          <Fold>
+            <Md className="max-w-[60rem]">{r.text}</Md>
+          </Fold>
+          <Age epoch={r.at} className="text-[11px] text-faint" />
+        </div>
+      ))}
+    </Section>
+  )
+}
+
+const talkFold = (anchor: string) =>
+  /^(text-.+|step-\d+|(message|run|said)-\d+)$/.test(anchor) ? 'review-talk' : undefined
+
+// The review as an item page; `fixed` stands in for the loaded detail, activity and MR description versions.
+export function ReviewPage({
+  id,
+  fixed,
+}: {
+  id: string
+  fixed?: {
+    detail: ReviewDetail
+    events: Event[]
+    armClose?: boolean
+    shown?: boolean
+    docs?: DocVersion[]
+    banter?: ReadWindow
+  }
+}) {
+  const panel = usePanel()
+  const before = useBefore()
+  const b = useLoadedBoard()
+  const now = useNow(5000) / 1000
+  const [acting, setActing] = useState<StepAct | null>(null)
+  const { card: c, pending, err: fullErr } = useFullCard(reviewCard(b, id))
+  const [unseen] = useState(() => !!c?.extra?.unseen)
+  const sent = useRef(false)
+  useEffect(() => {
+    if (sent.current || !unseen) return
+    sent.current = true
+    void run('review-seen', { ids: [Number(id)] })
+  }, [unseen, id])
+  const polled = usePoll<ReviewDetail>(id, getReview, 5000)
+  const { data, err, reload } = fixed ? { ...polled, data: fixed.detail, err: '' } : polled
+  const url = data?.url || c?.mr || ''
+  const pick = c?.state === 'asking' && levelOf(c) === LevelReview
+  const asked = c && pick ? openPick(c) : undefined
+  const ctl = useReviewControls(c, data ?? undefined, fixed?.armClose, setActing, before)
+  const { rows, links, pending: textsPending } = useReviewTexts(c, data ?? undefined, panel, fixed?.docs)
+  const win = useItemBanter(c, rows, fixed?.banter)
+  useAnchorFlash(talkFold, !pending && !textsPending && win.ready)
+  const blocks = (
+    <>
+      {c && !panel && !before && <DecidedLine c={c} />}
+      {acting && <StepNote key={actKey(acting)} act={acting} onClose={() => setActing(null)} />}
+      {c && asked && (
+        <div className={clsx(panel && 'border-b border-line p-3')}>
+          <PickBox c={c} />
+        </div>
+      )}
+      {err && <div className="px-3 py-2 text-[13px] text-fail">{err}</div>}
+      {!data && <Skeleton failed={!!err} />}
+      {data && (
+        <Findings
+          key={pick ? 'pick' : 'read'}
+          id={id}
+          findings={data.findings}
+          mr={url}
+          sha={data.reviewed_sha}
+          pick={pick}
+          ask={asked?.id}
+          reload={() => void reload()}
+        />
+      )}
+      {c && <Replies id={c.id} />}
+      {c && <Steps c={c} pending={pending} err={fullErr} />}
+      <Section id="review-activity" title="Activity">
+        <Timeline filter={{ item: Number(id) }} fixed={fixed?.events} />
+      </Section>
+    </>
+  )
+  const talk = c && (
+    <ItemTalk item={c} id="review-talk" to={talkTo(b, c)} pending={pending || textsPending} texts={rows} win={win} />
+  )
+  return (
+    <div className="flex flex-col">
+      <div className={clsx(panel && 'px-3 pt-2')}>
+        {before ? (
+          <PageHead
+            title={c?.title ?? url ?? id}
+            icon={GitPullRequest}
+            wrap
+            right={url && <OpenBtn href={url} title="Open the MR" />}
+            meta={<Meta items={[c?.extra?.author, shortRepo(c?.repo ?? data?.repo), ...totalsOf(c?.stats, now)]} />}
+          />
+        ) : (
+          <ReviewItemHead
+            c={c}
+            ctl={ctl}
+            url={url}
+            title={c?.title ?? url ?? id}
+            now={now}
+            shown={fixed?.shown}
+            links={links}
+          />
+        )}
+      </div>
+      {(panel || before) && <ReviewHero c={c} ctl={ctl} old={before} />}
+      {panel ? (
+        <div className="flex min-w-0 flex-col">
+          {blocks}
+          {talk}
+        </div>
+      ) : (
+        <div className="grid min-w-0 items-start gap-4 @5xl:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-4">{blocks}</div>
+          <div className="min-w-0">{talk}</div>
+        </div>
+      )}
+    </div>
+  )
+}

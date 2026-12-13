@@ -1,0 +1,15 @@
+# One entry per repo, keyed by its path under the repos dir; an entry, even an empty one, registers the repo.
+# kind: work | personal. depends: keys of other repos. limits: short lines on what is not allowed. Also: tags, notes, ci_optional (true: the repo's MRs may get no pipeline).
+# checks: make targets (in make.targets or the repo's own), "run:COMMAND" (no shell, in the worktree), "patrol:none" (no local checks) run when CLAUDE.md names none; "patrol:json" parses the changed JSON and always runs.
+group/service:
+  description: Backend service behind the public API
+  kind: work
+  tags: [backend, go]
+  depends: [group/shared-lib]
+  checks: [lint, test]
+  limits:
+    - prod is not deployed through patrol
+group/shared-lib: {}
+me/dotfiles:
+  description: My shell and editor setup
+  kind: personal

@@ -1,0 +1,87 @@
+import type { ReactNode, Ref } from 'react'
+
+import clsx from 'clsx'
+
+import { HEAD_SLOT, HEAD_WIDTH, MemberHead, type Mood } from '../scene/critter'
+import { Age } from './marks'
+
+// The `you` ring of a your-move block.
+export function MoveFrame({
+  id,
+  ref,
+  className,
+  children,
+}: {
+  id?: string
+  ref?: Ref<HTMLDivElement>
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div
+      ref={ref}
+      id={id}
+      className={clsx(
+        'bg-t-soft ring-t t-you min-w-0 rounded-xl px-3 py-2.5 data-[flash]:outline-2 data-[flash]:outline-accent/60',
+        className,
+      )}
+    >
+      {children}
+    </div>
+  )
+}
+
+const GAP = { 2: 'gap-2', 2.5: 'gap-2.5', 3: 'gap-3' }
+
+// The your-move block of every detail page: the author line (head · nick · head · age) over a body indented past the head;
+// `bare` draws it inside a frame its page already owns.
+export function MoveBlock({
+  id,
+  critter,
+  mood = 'asks',
+  nick,
+  head,
+  at,
+  bare,
+  gap = 2,
+  children,
+}: {
+  id?: string
+  critter: { kind: string; name: string }
+  mood?: Mood
+  nick: ReactNode
+  head: ReactNode
+  at?: number
+  bare?: boolean
+  gap?: 2 | 2.5 | 3
+  children?: ReactNode
+}) {
+  const body = (
+    <>
+      <div className="mb-1 flex items-center gap-2 text-[12px] leading-4" style={{ minHeight: HEAD_SLOT.minHeight }}>
+        <span style={HEAD_SLOT} className="flex flex-none items-center justify-center">
+          <MemberHead kind={critter.kind} name={critter.name} mood={mood} tone="you" />
+        </span>
+        <span className="font-medium">{nick}</span>
+        <span className="text-faint">·</span>
+        <span className="tone font-medium">{head}</span>
+        {at ? (
+          <>
+            <span className="text-faint">·</span>
+            <Age epoch={at} className="text-[11px] text-faint" />
+          </>
+        ) : null}
+      </div>
+      <div className={clsx('flex flex-col', GAP[gap])} style={{ paddingLeft: HEAD_WIDTH + 8 }}>
+        {children}
+      </div>
+    </>
+  )
+  if (bare)
+    return (
+      <div id={id} className="t-you min-w-0">
+        {body}
+      </div>
+    )
+  return <MoveFrame id={id}>{body}</MoveFrame>
+}

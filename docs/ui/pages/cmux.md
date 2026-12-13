@@ -1,0 +1,54 @@
+Owner: designer; loads when a step works on a page it names.
+
+# cmux sidebar
+
+The JS sidebar patrol draws in cmux (`cmux/patrol.js`), one row per page.
+
+- Every row but patrol's, Chats and Workspaces is published: a feature gives its rows through `Module.Sidebar`, and one
+  renderer draws them while patrol lives.
+- A plain row has a dot in its tone (one of seven) and its text; its second line is `Sub`, then `Status` in the row's
+  tone; at the right stand its marks (a number, a check or an ✕ with a number), then its words, a word and a status cut to
+  20 characters; `Level` indents it. `Shape` draws three others: `leader`, `task` and `part`.
+- A tap on such a row and each item of its menu do one thing: open a route, copy a text, open an http(s) URL or send
+  `page ROUTE`, `show ROUTE`, `refresh`, a command of the row's own feature or one whose `SentBy` names the feature, as
+  `intake` does the leaders' features. patrol drops a row or an item with another command, a control character or a
+  command that may not run now; while a reload is queued or runs, no menu offers a command. An item has the icon of its
+  action, or pause, play or terminal.
+- The row is lit while the open page is its route or one of its `Lit` routes, or a page under one, the longest route
+  winning; an `OnPage` row shows only then. A part is never lit: its page lights its task.
+- `Workspace` binds a row to a cmux workspace: in mode `bell` the row shows the workspace's bell, in mode `row` it is the
+  workspace's own `↳` row, which a tap selects and which goes with the workspace. Its `Stop` is the target whose stop the
+  row marks, an hourglass, or ⊗ once overdue.
+- A leader's row has its signs after the text, each with its count: held, asks, work, paused (intake off), queued. Its
+  second line is only numbers: `#id` of its first stuck item, else of the first three that wait for the user. Its menu
+  starts or stops the intake. At the right of Reviews stand `N new` and `N auto`.
+- A feature's rows form a block, a feature without rows has none. A block that starts with a leader has no head and
+  stands above Chats, its rows indented under the leader; any other stands under its feature's name. A leader whose
+  intake is off or whose feature is not live stands alone. A feature the user hid has no block, its leader row included;
+  hidden tasks leave their chats' workspaces under Workspaces.
+- A review is a plain row: the title cut to 40 characters, `!IID REPO` and the status, the menu Copy ID.
+- The entries the user added from feature pages form one `Features` block after Chats and before the feature blocks, in
+  the order added; with none there is no head. An entry is one or two lines: the dot, the title, at the right a count, a
+  mark or a word, then an optional second line (`docs/ui/pages/pins.md`). A tap opens the feature's page. Hiding a
+  feature's block leaves its entries.
+- A page row, patrol's included, opens its page and switches no workspace; only the rows under patrol, a chat's and the
+  Workspaces rows select one. Under patrol, also while it is off, sit `↳` rows: `app`, the workspace patrol runs in,
+  and `wide` and `browser` while a `patrol wide` or `patrol browser` workspace exists; × on hover closes `wide` and `browser`.
+  Workspaces lists every workspace without a row of its own in cmux's order: a drag reorders, a double tap renames in
+  place, × on hover closes, + names a new one.
+- The sidebar is drawn for its fixed width, `SidebarWidth` in `app/internal/cmux/shot.go`: every row fits it, a long
+  line truncating at the tail. It draws no hover tips (cmux ignores `help` in a JS sidebar).
+- A task shows only when patrol marks it visible or its page is open. Its row is its key and, on the right, `asks you` only while the user has to act and no part row under it shows
+  that (a yellow step), and `ready for prod` while a release of the task waits for the prod deploy and no open part
+  holds its MR, the two words stacked; stage, `stopped` and `in chat` show only on the task page; there is no dot. The key is primary
+  while the task moves, secondary when idle or stopped, the you tone when it asks. The row's menu is Copy KEY and, while
+  Jira has a site, Open in Jira, nothing else: stop, continue, force stop, restart and the research chat live on the
+  task page.
+- A collapsed task lists its parts of class `you` or `stalled`, its parts in `team-review` and those that read `awaits
+  merge`, the open task all of them; a part reads `↳ name  step`, the step in its class colour (a stalled part's step
+  red, `awaits merge` green), a `team-review` step in the team colour, no dot; an `awaits merge` step whose MR cannot
+  merge reads `awaits merge · no approval · N open threads`, the reasons it has, in the same colour; a part whose MR
+  waits for the prod deploy is of class `you` and reads `ready for prod` as its step in the you tone. The open part is
+  semibold.
+- The terminal on screen has the grey fill, the open page has the border; both may fall on one row, and with no page
+  open only the fill shows. For patrol's workspace the fill is on the `app` row, never on the patrol row. An open tab or part is semibold and primary, never lit.

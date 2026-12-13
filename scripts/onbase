@@ -1,0 +1,9 @@
+#!/bin/zsh
+# Usage: onbase W PKG TEST… — runs the named Go tests of worktree W on its merge-base with main, W's test files and
+# testdata laid over it; exit 0 only when every named test ran and failed there. W is only read.
+set -euo pipefail
+(( $# >= 3 )) || { print -u2 "usage: onbase W PKG TEST…"; exit 2 }
+lane=${1:A}
+shift
+cd ${0:A:h:h}/app
+GOWORK=off exec go run -trimpath ./cmd/onbase $lane "$@"

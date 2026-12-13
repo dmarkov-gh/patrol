@@ -1,0 +1,72 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.part }}
+    # patrol drives cmux and Claude Code on macOS; its tests use the macOS process and file APIs.
+    runs-on: macos-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        # The parts of `make check`; the flows' packages take the longest.
+        include:
+          - part: test-flows
+            pkgs: awk '/^patrol\/internal\/(issue|part)flow(\/|$)/'
+          - part: test-odd
+            pkgs: awk '!/^patrol\/internal\/(issue|part)flow(\/|$)/ && ++n % 2 == 1'
+          - part: test-even
+            pkgs: awk '!/^patrol\/internal\/(issue|part)flow(\/|$)/ && ++n % 2 == 0'
+          - part: lint
+            targets: app-vet app-lint
+          - part: ui
+            targets: check-ui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache: false
+      # setup-go's own key is the same in every part, so only the first part to end would save its build.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/go-build
+            ~/go/pkg/mod
+          key: go-${{ matrix.part }}-${{ hashFiles('app/go.mod', 'app/go.sum', 'tools/go.sum') }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm --prefix ui ci --ignore-scripts
+      - run: npm --prefix ui run build
+      - run: |
+          git config --global user.name check
+          git config --global user.email check@example.com
+      # The tests of `patrol worktree fmt` run the one on PATH.
+      - if: matrix.pkgs
+        run: brew install golangci-lint
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+      - name: make app-test
+        if: matrix.pkgs
+        shell: bash
+        run: |
+          pkgs=$(go -C app list -tags preview ./... | ${{ matrix.pkgs }} | xargs)
+          make app-test PKGS="$pkgs"
+      - name: make ${{ matrix.targets }}
+        if: matrix.targets
+        run: make ${{ matrix.targets }}

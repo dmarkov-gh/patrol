@@ -1,0 +1,65 @@
+Issue #1, groom step, round 1.
+Read the code under the repo root; write no file.
+Docs of patrol your role needs, read each before you act on its subject:
+- ROOT/001/docs/architecture.md: the layout's detail: patrol.db, cards, team folders, config profiles, local/, the flows, the area role and intake
+- ROOT/001/docs/sessions.md: the planner, research chat, session rows, the loop, MR events and review items
+- ROOT/001/docs/vocabulary.md: one word per concept in prose, UI strings, help text and prompts, and the retired words
+Write report, findings, lines, removed, asks, title and done_when in your session's language, and the text of step_asks; subject and every other field in English.
+
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply
+
+#1 typo (bug, working, from user)
+size S · plan false · review none×0 · design none · land auto
+cause: c
+fix:
+- docs/a.md: edit
+done when:
+- works
+before answering, run `scripts/patrol issue overlap 1 PATH…` on every file of your fix or plan; for an issue it names, weigh a dep on it or a merge with it
+when the change edits one side of a pair a test compares (each file to edit goes into `fix`):
+- app/internal/cli/issue.go: with `app/internal/tracker/route.go`'s issue route: `IssueRetry.Step`'s `enum` lists the route's steps in its order (TestRetryEnumsMatchRoutes in app/internal/cli/item_test.go)
+- app/internal/cli/part.go: with `app/internal/tracker/route.go`'s part route: `PartRetry.Step`'s `enum` lists the route's steps in its order (TestRetryEnumsMatchRoutes in app/internal/cli/item_test.go)
+- app/internal/cli/review.go: with `app/internal/tracker/route.go`'s review route: `ReviewRetry.Step`'s `enum` lists it in its order, without `edit` (TestRetryEnumsMatchRoutes in app/internal/cli/item_test.go)
+- ui/src/scene/critter/cast.tsx: with `app/internal/agents/agents.yml`: `CAST` has an entry for every `kind` of the agents (has an entry for every kind in agents.yml in ui/src/scene/critter.test.ts)
+- app/features/*/*.go: a feature's Grants with the prompts `checkedPrompts()` in `app/internal/gate/agentverbs.go` lists: a patrol command a prompt names is one its step may run (TestStepAllowlistCoversTheAgents in app/internal/gate/hook_internal_test.go)
+- app/internal/roles/testdata/resolved.golden.json: with the Grants of `app/features/*/*.go` and the profiles of `app/internal/roles/profiles.go`: each role's resolved verbs, groups and drops; a changed grant rewrites the golden with `-update` (TestResolvedGolden in app/internal/roles/resolved_internal_test.go)
+- app/internal/agents/agents.yml: with `.claude/agents/*.md`: a prompt file has a row and a step, expert or area row has its prompt file (TestRowsMatchAgentFiles in app/internal/agents/agents_internal_test.go)
+- .claude/agents/*.md: with `app/internal/agents/agents.yml`: the prompt files and the registry rows name the same agents (TestAgentsMatchFiles in app/internal/roles/roles_internal_test.go)
+- .claude/agents/*.md: with `app/internal/agents/agents.yml`: a prompt's frontmatter matches the agent definition patrol launches with (TestAgentsJSONFrontmatter in app/internal/session/agentflag_internal_test.go)
+- app/internal/roster/testdata/team.golden.json: with the agent rows, the built-in rows of `area.Builtin()`, step registry, default models, run outputs (the base set and a seat's `Outputs` and `NoOutputs`) and an agent file's browser tools; adding or changing a skill, or an agent file's `skills:`, leaves it as is; rewrite it with `go test ./internal/roster -run TestTeamGolden -update` from app/ (TestTeamGolden in app/internal/roster/roster_internal_test.go)
+- app/internal/patrol/testdata/prompts/*.txt: with the area and leader Grants of `app/features/*/*.go`: each run's first prompt lists its patrol commands, so a changed grant rewrites these goldens with `go test ./internal/patrol -run TestAreaPromptGolden -update` from app/ (TestAreaPromptGolden in app/internal/patrol/promptgolden_internal_test.go)
+- app/internal/dashboard/sidebar.go: with `cmux/patrol.js`: the script reads each top-level JSON key of `Sidebar`, and each key it reads off the board is one of them (TestSidebarFieldsMatchTheScript in app/internal/dashboard/sidebar_internal_test.go)
+- a command the page posts from `ui/src` is a page command a module declares: add both, or neither (TestUICommandsArePageCommands in app/internal/uisync/commands_test.go)
+when a migration creates a table (each file to edit goes into `fix`):
+- app/internal/store/journal_tables_internal_test.go: add a trigger that inserts into `event`, else list the table in `unjournaled` (TestEveryTableJournals in app/internal/store/journal_tables_internal_test.go)
+- app/features/*/*.go: name the table in the owning feature's `Keeps` or a reclaim class's `Owns` (TestEveryTableAndEntryHasOwner in app/internal/app/owners_internal_test.go)
+- app/internal/dashboard/records.go: add each foreign key and each column named like a reference to `References` or `NotRefs` (TestEveryReferenceColumnMapped in app/internal/dashboard/records_internal_test.go)
+- app/features/*/*.go: list a new event kind a trigger writes in the owning feature's `Events` (TestOwnership in app/internal/featurelist/builtin_test.go)
+- give the table a single-column primary key or a rowid (TestEveryTableHasRecordKind in app/internal/dashboard/records_internal_test.go)
+- no table outside `delivery` has both a content and a reply column, unless `messageHolders` in the test file lists it (TestNoMessageTableOutsideDelivery in app/internal/store/message_tables_internal_test.go)
+when the change adds a built-in feature (each file to edit goes into `fix`):
+- app/features/*/*.go: new package with `Declaration()` and `sdk.Declare`; `Row()` has `Order`, `What`, an unused `Icon`, and an area-agent `Expert` if and only if it has `Scripts` or `Deep` (TestBuiltinRowsComplete in app/internal/featurelist/builtin_test.go)
+- app/internal/featurelist/zz_features.go: run `go generate ./internal/featurelist` from app/ (TestZzFeaturesFresh in app/internal/featurelist/featurelist_test.go)
+- ui/src/api/needs.json: run `make -C W ui-gen` (TestNeedsJSONFresh in app/internal/uisync/features_test.go)
+- ui/src/api/manifest.ts: when the row has events, a route or pages, or the module has board sections, run `make -C W ui-gen` (TestManifestFresh in app/internal/uisync/features_test.go)
+- app/internal/featurelist/builtin_test.go: add the name to the page-order `want` list, where the row's `Order` puts it (TestNamesFollowManifest in app/internal/featurelist/builtin_test.go)
+- app/internal/featurelist/builtin_test.go: add the name to the sorted `want` list of features (TestBuiltinManifestDecodes in app/internal/featurelist/builtin_test.go)
+- ui/src/features/*/feature.ts: when the row has a route or pages, add the feature's index with a matching nav id and page ids (TestUIRoutesAndPagesOwned in app/internal/uisync/features_test.go)
+- app/internal/app/app.go: when the module has runs or its `Declaration()` declares anything besides the feature row (jobs, sections, commands, tables, reclaim), use it in `useModules`
+- app/internal/patrol/modules_internal_test.go: when the module has a scheduled job, use it in `useOuter` or a helper it calls (TestEveryJobHasARunAndTuning in app/internal/patrol/commands_internal_test.go)
+- app/internal/patrol/modules_internal_test.go: without a scheduled job, use it there too when the module has runs or its `Declaration()` declares anything besides the feature row (jobs, sections, commands, tables, reclaim)
+- app/internal/cli/cli_test.go: when config.example.yml holds a key the feature reads, add its declaration to the `patrol.ReadConfig` list (TestConfigLoads in app/internal/cli/cli_test.go)
+when the change adds a feature icon (each file to edit goes into `fix`):
+- app/internal/icon/icon.go: add the const and its entry in `All`
+- app/sdk/sdk.go: add the alias
+- ui/src/api/icon.ts: run `make -C W ui-gen`
+- ui/src/pages/patrol/feature-map.tsx: add the lucide import and its `FEATURE_ICON_SET` entry, enforced by tsc
+- give an icon to one feature only (TestBuiltinRowsComplete in app/internal/featurelist/builtin_test.go)
+
+Answer with the JSON the schema names.

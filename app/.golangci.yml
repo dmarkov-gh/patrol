@@ -1,0 +1,243 @@
+version: "2"
+
+run:
+  allow-parallel-runners: true
+  build-tags: [preview]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  default: all
+  disable:
+    # by design
+    - depguard
+    - exhaustruct_v5
+    - godox
+    - interfacebloat
+    - nonamedreturns
+    - varnamelen
+    - noinlineerr
+    # deprecated
+    - exhaustruct
+    - wsl
+    - gomodguard
+    # context errors are built with fmt.Errorf at the call site
+    - err113
+    # duplicates gocyclo, which stays on
+    - cyclop
+  settings:
+    # paralleltest stays on so new tests run in parallel; the `nolint:paralleltest` lines mark tests that swap
+    # os.Stdout/os.Stderr, set env or HOME, or touch package globals.
+    dupl:
+      threshold: 100
+    forbidigo:
+      forbid:
+        - pattern: ^(fmt\.Print(|f|ln)|print|println)$
+        - pattern: \.BeginTx$
+          msg: use store.Tx
+        - pattern: ^exec\.Command(Context)?$
+          msg: use proc
+        - pattern: ^context\.(Background|TODO)$
+          msg: derive from a ctx that carries proc.Host
+    funlen:
+      lines: 100
+      statements: 50
+    goconst:
+      min-len: 2
+      min-occurrences: 2
+    gocritic:
+      disabled-checks:
+        - ifElseChain
+        - octalLiteral
+        - whyNoLint
+        - wrapperFunc
+      enabled-tags:
+        - diagnostic
+        - experimental
+        - opinionated
+        - performance
+        - style
+    gosec:
+      # patrol launches processes and reads files at paths from its own config and arguments.
+      excludes:
+        - G204
+        - G304
+    gocyclo:
+      min-complexity: 20
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+    gomoddirectives:
+      replace-local: true
+    gomodguard_v2:
+      blocked:
+        - module: github.com/google/uuid
+          recommendations:
+            - github.com/gofrs/uuid/v5
+        - module: github.com/pkg/errors
+          recommendations:
+            - errors
+            - fmt
+        - module: github.com/sirupsen/logrus
+          recommendations:
+            - log/slog
+        - module: go.uber.org/zap
+          recommendations:
+            - log/slog
+    ireturn:
+      allow:
+        - anon
+        - error
+        - empty
+        - stdlib
+        - ^patrol/
+        - generic
+    lll:
+      line-length: 140
+    mnd:
+      # File modes read as themselves.
+      ignored-functions:
+        - ^os\.(Chmod|Mkdir|MkdirAll|OpenFile|WriteFile)$
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    tagalign:
+      align: false
+      sort: false
+      order:
+        - json
+        - yaml
+    tagliatelle:
+      case:
+        rules:
+          json: snake
+          yaml: snake
+        # A tag mirrors a wire format the Go field name need not match.
+        use-field-name: false
+    wrapcheck:
+      ignore-sigs:
+        - .Errorf(
+        - errors.New(
+        - errors.Unwrap(
+        - errors.Join(
+      ignore-package-globs:
+        - patrol/*
+    testpackage:
+      skip-regexp: \w+_(internal|export)_test\.go
+      allow-packages:
+        - cli
+        - main
+    usetesting:
+      context-background: true
+      context-todo: true
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      # The CLI's stdout is its interface.
+      - linters:
+          - forbidigo
+        path: ^(internal/cli/[a-z_]+|cmd/patrol/[a-z_]+)\.go$
+        text: forbidden by pattern `\^\(fmt
+      # The store owns transactions; tests open their own.
+      - linters:
+          - forbidigo
+        path: ^internal/store/
+        text: use store.Tx
+      - linters:
+          - forbidigo
+        path: _test\.go
+        text: use store.Tx
+      # proc builds every git command; tests and the files below start other tools. The list only shrinks.
+      - linters:
+          - forbidigo
+        path: (_test\.go|^internal/checkout/lane/lanetest/)
+        text: use proc
+      - linters:
+          - forbidigo
+        path: ^internal/proc/
+        text: use proc
+      - linters:
+          - forbidigo
+        path: ^(cmd/localgen/main|features/(app/app|page/page|store/store)|internal/(awake/awake|checkprofile/checkprofile|checks/checks|cli/(devkube|devkube_inspect|make_long|session)|cmux/(cmux|get)|config/build|jobrun/script|localtest/localtest|onbase/onbase|patrol/(awake|configwatch|devkube|landfiles|reload)|reviews/prepare|issueflow/checks/exec|engine/make|secret/secret|security/(hook|repl)|session/(chat|clear)|preview/(previewlock|steward)|tasks/commands|testoverlap/testoverlap|vitestcmp/vitestcmp))\.go$
+        text: use proc
+      # A production ctx starts at a root proc.With wrapped; no call under the roots below reads proc.Host unwrapped.
+      # The list only shrinks.
+      - linters:
+          - forbidigo
+        path: _test\.go
+        text: derive from a ctx
+      - linters:
+          - forbidigo
+        path: ^(cmd/(lintstale|localgen|onbase|withdrafts)/main|internal/(cli/cli|dashboard/board|gate/hook|logs/logs|patrol/desk|store/store|store/storetest/storetest|supervise/supervise))\.go$
+        text: derive from a ctx
+      # Kong reads the command tree from struct tags, and orders positional arguments by field order.
+      - linters:
+          - embeddedstructfieldcheck
+          - lll
+          - tagalign
+        path: ^internal/cli/
+      # Tests write fixtures with open modes.
+      - linters:
+          - gosec
+        path: _test\.go
+        text: '^G(301|302|306):'
+      # Canned fixture data for the dev page.
+      - linters:
+          - funlen
+          - goconst
+          - lll
+          - mnd
+        path: ^internal/web/preview\.go$
+      # A feature declares its jobs' periods and timeouts as `N * time.Unit` values.
+      - linters:
+          - mnd
+        path: ^features/[a-z-]+/[a-z-]+\.go$
+        text: 'Magic number: \d+, in <assign>'
+      # Command and flag names are the policy's data.
+      - linters:
+          - goconst
+        path: ^internal/gate/(policy|git|glab|kubectl|scripts|writes|gotool|curl|patch|shell|browser)\.go$
+      # The eval allowlist's name tables.
+      - linters:
+          - gochecknoglobals
+        path: ^internal/gate/browser\.go$
+      - linters:
+          - bodyclose
+          - contextcheck
+          - dupl
+          - funlen
+          - gochecknoglobals
+          - goconst
+          - ireturn
+          - lll
+          - mnd
+          - whitespace
+          - wrapcheck
+        path: (_test\.go|^internal/checkout/lane/lanetest/)
+
+formatters:
+  enable:
+    - gci
+    - gofmt
+    - goimports
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(patrol)
+        - dot
+      custom-order: true
+    goimports:
+      local-prefixes:
+        - patrol
+  exclusions:
+    generated: lax

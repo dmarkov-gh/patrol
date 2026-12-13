@@ -1,0 +1,43 @@
+# OS files
+.DS_Store
+
+# Binaries
+/bin/
+
+# Node dependencies and tool caches
+node_modules/
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+coverage.*
+*.coverprofile
+profile.cov
+
+# Go workspace file
+go.work
+go.work.sum
+
+# Site config, never published
+/config.yml
+/local/
+/CLAUDE.local.md
+/.mcp.json
+
+# Local features' workspace and imports, written by localgen
+/app/cmd/patrol/zz_local.go
+/ui/local-pages.json
+
+# Backups of applied proposals
+*.bak
+/.claude/settings.local.json
+
+# State and developer notes
+/_work/
+/.run/
+/.notes/
+
+# Rules mirrored by team plugins at session start
+/.claude/rules/*-rules/

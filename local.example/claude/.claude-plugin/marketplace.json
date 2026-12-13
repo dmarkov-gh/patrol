@@ -1,0 +1,14 @@
+{
+  "name": "patrol-local",
+  "description": "This site's halves of the patrol skills",
+  "owner": {
+    "name": "patrol-local"
+  },
+  "plugins": [
+    {
+      "name": "local",
+      "source": "./plugin",
+      "description": "This site's halves of the patrol skills"
+    }
+  ]
+}

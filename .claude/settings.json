@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "enabledPlugins": {
+    "plugin-dev@claude-plugins-official": false,
+    "claude-md-management@claude-plugins-official": false
+  },
+  "env": {
+    "GOFLAGS": "-trimpath"
+  },
+  "disableClaudeAiConnectors": true,
+  "enableArtifact": false,
+  "statusLine": {
+    "type": "command",
+    "command": "zsh \"$CLAUDE_PROJECT_DIR/scripts/statusline\""
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/bin/patrol\" hook bash || { c=$?; [ -z \"$PATROL_SESSION\" ] && exit $c; [ $c -eq 2 ] || echo \"patrol hook bash failed: exit $c\" >&2; exit 2; }"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook bash || { c=$?; [ $c -eq 2 ] || echo \"patrol hook bash failed: exit $c\" >&2; exit 2; }"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__browser__eval",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/bin/patrol\" hook browser"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__jira_(update|create)_issue",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook jira"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook ran"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*__jira_.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook jira"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -x \"$CLAUDE_PROJECT_DIR/bin/patrol\" ] || exit 0; \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook session-start"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook session-end"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook prompt"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook stop"
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook stop"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git diff *)",
+      "Bash(git status *)",
+      "Bash(git log *)",
+      "Bash(scripts/patrol)",
+      "Bash(scripts/patrol *)",
+      "Bash(scripts/lint)",
+      "Bash(scripts/lint *)",
+      "Bash(make check)",
+      "Bash(make check-app *)",
+      "Bash(make check-ui)"
+    ],
+    "deny": [
+      "Bash(glab mr approve *)",
+      "Bash(glab mr merge *)",
+      "Bash(glab mr close *)",
+      "Bash(glab mr note resolve *)",
+      "Bash(git push)",
+      "Bash(git push *)",
+      "Bash(git fetch)",
+      "Bash(git fetch *)",
+      "Bash(git pull)",
+      "Bash(git pull *)",
+      "Bash(git rebase *)",
+      "Bash(git -C * push *)",
+      "Bash(git -C * fetch *)",
+      "Bash(git -C * pull *)",
+      "Bash(git -C * rebase *)",
+      "Bash(git -C * reset *)",
+      "Bash(git -C * checkout *)",
+      "Bash(git -C * switch *)",
+      "Bash(git -C * merge *)",
+      "Bash(git -C * cherry-pick *)",
+      "Bash(git -C * revert *)",
+      "Bash(git -C * am *)",
+      "Bash(git -C * stash *)",
+      "Bash(git -C * worktree add *)",
+      "Bash(git -C * worktree remove *)",
+      "Bash(git -C * branch -D *)",
+      "Bash(git -C * branch -d *)",
+      "Bash(git -C * update-ref *)",
+      "Bash(kubectl * secret)",
+      "Bash(kubectl * secret *)",
+      "Bash(kubectl * secret/*)",
+      "Bash(kubectl * secret,*)",
+      "Bash(kubectl * secret.*)",
+      "Bash(kubectl * secrets)",
+      "Bash(kubectl * secrets *)",
+      "Bash(kubectl * secrets/*)",
+      "Bash(kubectl * secrets,*)",
+      "Bash(kubectl * secrets.*)",
+      "Bash(kubectl * --raw*)",
+      "Bash(kubectl config view*)",
+      "Bash(kubectl config use-context *)",
+      "Bash(kubectl config set*)",
+      "Edit(/local/claude/**)",
+      "Edit(/local/bin/**)",
+      "Edit(/local/features/**)",
+      "Edit(/config.yml)",
+      "Edit(/_work/.git/**)",
+      "Edit(/local/.git/**)"
+    ]
+  },
+  "sandbox": {
+    "enableWeakerNetworkIsolation": true,
+    "filesystem": {
+      "allowWrite": [
+        "~/go/pkg/sumdb"
+      ],
+      "denyWrite": [
+        "./config.yml",
+        "./local/claude",
+        "./local/bin",
+        "./local/features",
+        "~/Library/Caches/patrol-host"
+      ]
+    },
+    "network": {
+      "allowedDomains": [
+        "proxy.golang.org",
+        "sum.golang.org",
+        "vuln.go.dev",
+        "registry.npmjs.org"
+      ],
+      "allowLocalBinding": true
+    },
+    "excludedCommands": [
+      "glab *",
+      "scripts/patrol *",
+      "kubectl *",
+      "kind get clusters"
+    ]
+  }
+}

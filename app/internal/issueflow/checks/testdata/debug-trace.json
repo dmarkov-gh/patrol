@@ -1,0 +1,16 @@
+[
+{"name":"Running test command","ph":"B","ts":1795375640197380,"pid":0,"tid":0}
+,{"name":"Executing action (build patrol/internal/sock)","ph":"B","ts":1795375640281961,"pid":0,"tid":4}
+,{"name":"Executing action (build patrol/internal/version [patrol/internal/version.test])","ph":"B","ts":1795375640285139,"pid":0,"tid":10}
+,{"name":"Executing action (build patrol/internal/version [patrol/internal/version.test])","ph":"E","ts":1795375640299560,"pid":0,"tid":10}
+,{"name":"Executing action (build patrol/internal/sock)","ph":"E","ts":1795375640299789,"pid":0,"tid":4}
+,{"name":"Executing action (build patrol/internal/version.test)","ph":"B","ts":1795375640299872,"pid":0,"tid":2}
+,{"name":"Executing action (build patrol/internal/sock.test)","ph":"B","ts":1795375640318126,"pid":0,"tid":17}
+,{"name":"Executing action (build patrol/internal/version.test)","ph":"E","ts":1795375640318571,"pid":0,"tid":2}
+,{"name":"Executing action (link patrol/internal/version.test)","ph":"B","ts":1795375640318590,"pid":0,"tid":16}
+,{"name":"Executing action (build patrol/internal/sock.test)","ph":"E","ts":1795375640335799,"pid":0,"tid":17}
+,{"name":"Executing action (link patrol/internal/sock.test)","ph":"B","ts":1795375640335819,"pid":0,"tid":11}
+,{"name":"Executing action (link patrol/internal/version.test)","ph":"E","ts":1795375640427951,"pid":0,"tid":16}
+,{"name":"Executing action (link patrol/internal/sock.test)","ph":"E","ts":1795375640428091,"pid":0,"tid":11}
+,{"name":"Running test command","ph":"E","ts":1795375640671828,"pid":0,"tid":0}
+]

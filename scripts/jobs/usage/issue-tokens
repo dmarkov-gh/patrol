@@ -1,0 +1,14 @@
+#!/bin/zsh
+# Open issues whose steps took more than the token limit.
+limit=2000000
+cd ${0:A:h:h:h:h}
+db=.run/patrol.db
+if [[ ! -f $db ]]; then
+  print "no $db"
+  exit 1
+fi
+out=$(sqlite3 -readonly $db "SELECT '#' || i.id || ' ' || i.state || ': ' || (sum(s.tokens) / 1000) || 'k tokens, ' || max(CASE WHEN s.step = 'code' THEN s.round ELSE 0 END) || ' code rounds, ' || i.title FROM item i JOIN (SELECT item, step, round, CASE WHEN tokens = 0 AND minutes = 0 AND session != '' THEN coalesce((SELECT sum(launch.tokens) FROM launch WHERE launch.session = item_step.session), 0) ELSE tokens END AS tokens FROM item_step) s ON s.item = i.id WHERE i.kind = 'issue' AND i.state NOT IN ('done', 'wontfix', 'merged', 'landed') GROUP BY i.id HAVING sum(s.tokens) > $limit ORDER BY sum(s.tokens) DESC" 2>&1) || { print -r -- "sqlite3 failed on $db: $out"; exit 1 }
+[[ -z $out ]] && exit 0
+print "Open issues past $((limit / 1000000))M step tokens:"
+print -r -- $out
+exit 1

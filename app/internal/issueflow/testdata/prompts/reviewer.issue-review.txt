@@ -1,0 +1,28 @@
+Issue #1, review step, round 1.
+Worktree: ROOT/001/_work/issues/lanes/i1; write no file.
+The coder's narrow tests and lint passed; patrol's full checks follow this review and must pass this tree before it lands: run no tests and list none in `unrun`.
+Mode: issue. Checks: plan, correctness, security, user-flow, done-when, tests, prose.
+Prose rules: ROOT/001/.claude/rules/prose.md
+Docs of patrol your role needs, read each before you act on its subject:
+- ROOT/001/docs/architecture.md: the layout's detail: patrol.db, cards, team folders, config profiles, local/, the flows, the area role and intake
+- ROOT/001/docs/sessions.md: the planner, research chat, session rows, the loop, MR events and review items
+- ROOT/001/docs/vocabulary.md: one word per concept in prose, UI strings, help text and prompts, and the retired words
+Write report, findings, lines, removed, asks, title and done_when in your session's language, and the text of step_asks; subject and every other field in English.
+
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply
+
+#1 typo (bug, working, from user)
+size S · plan false · review none×0 · design none · land auto
+cause: c
+fix:
+- docs/a.md: edit
+done when:
+- works
+
+Answer with the JSON the schema names.

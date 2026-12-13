@@ -1,0 +1,36 @@
+#!/bin/zsh
+# Usage: [PATROL_LINT_PROGRESS=SECONDS(60)] lint [fmt] [PKG…] — lints (or formats) app/ with app/.golangci.yml; PKG
+# defaults to ./..., which lints only the packages whose own files changed since a green run
+set -euo pipefail
+cd ${0:A:h:h}/app
+if [[ ${1-} == fmt ]]; then
+  shift
+  GOWORK=off exec go tool -modfile=../tools/go.mod golangci-lint fmt "${@:-./...}"
+fi
+bad=0
+for f in ${(f)"$(git -C .. ls-files -co --exclude-standard -- '*-e')"}; do
+  if [[ -f ../$f && -f ../${f%-e} ]]; then print -u2 "$f: sed -i backup of ${f%-e}, delete it"; bad=1; fi
+done
+(( ! bad )) || exit 1
+# cgo output in the shared cache keeps the absolute path of the worktree that built it
+export GOWORK=off GOFLAGS=-trimpath CGO_ENABLED=0
+lint=(go tool -modfile=../tools/go.mod golangci-lint run ${PATROL_CPUS:+--concurrency=$PATROL_CPUS})
+run=($lint "$@")
+if [[ ${*:-./...} == ./... ]]; then
+  run=(go run ./cmd/lintstale ${GOLANGCI_LINT_CACHE:-$HOME/Library/Caches/golangci-lint}/patrol-green $lint)
+fi
+# golangci-lint run is silent until it ends: its per-analysis debug lines become progress, so checks see it is alive.
+# multios would copy stdout into the pipe too.
+unsetopt multios
+{
+  GL_DEBUG=${GL_DEBUG:+$GL_DEBUG,}goanalysis/analyze $run 2>&1 >&3 3>&- | perl -MTime::HiRes=time -e '
+    my ($every, $n, $last) = ($ENV{PATROL_LINT_PROGRESS} // 60, 0, time);
+    sub progress { print STDERR "lint progress: $n analyses done\n"; $last = time }
+    while (<STDIN>) {
+      if (index($_, "[goanalysis/analyze]") < 0) { print STDERR $_; next }
+      $n++;
+      progress() if time - $last >= $every;
+    }
+    progress() if $n;
+  ' 3>&-
+} 3>&1

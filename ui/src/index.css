@@ -1,0 +1,2339 @@
+@import 'tailwindcss';
+@source '../../local/features';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-fg: var(--fg);
+  --color-mute: var(--mute);
+  --color-faint: var(--faint);
+  --color-line: var(--line);
+  --color-hover: var(--hover);
+  --color-work: var(--work);
+  --color-you: var(--you);
+  --color-fail: var(--fail);
+  --color-gold: var(--gold);
+  --color-claude: var(--claude);
+  --color-team: var(--team);
+  --color-done: var(--done);
+  --color-idle: var(--idle);
+  --color-accent: var(--accent);
+}
+
+:root {
+  --bg: #f6f6f8;
+  --panel: #ffffff;
+  --raised: #fbfbfc;
+  --fg: #17171c;
+  --mute: #5f5f6b;
+  --faint: #9a9aa6;
+  --line: #e6e6ec;
+  --hover: #f0f0f4;
+  --work: #306bca;
+  --you: #a55a05;
+  --fail: #c33d41;
+  --gold: #a8870a;
+  --claude: #7c52db;
+  --team: #0b7b71;
+  --done: #117e39;
+  --idle: #9a9aa6;
+  --accent: #5b5ede;
+  --on-idle: #fff;
+  --on-work: #fff;
+  --on-you: #fff;
+  --on-fail: #fff;
+  --on-claude: #fff;
+  --on-team: #fff;
+  --on-done: #fff;
+  --on-accent: #fff;
+  --safe-top: env(safe-area-inset-top);
+  --safe-bottom: env(safe-area-inset-bottom);
+  color-scheme: light;
+}
+.dark {
+  --bg: #0c0c10;
+  --panel: #131319;
+  --raised: #191920;
+  --fg: #ececf1;
+  --mute: #a1a1ae;
+  --faint: #74747f;
+  --line: #24242d;
+  --hover: #1d1d25;
+  --work: #3b82f6;
+  --you: #f59e0b;
+  --fail: #e5484d;
+  --gold: #e8c547;
+  --claude: #8b5cf6;
+  --team: #14b8a6;
+  --done: #22c55e;
+  --idle: #6e6e7a;
+  --accent: #818cf8;
+  --on-work: var(--bg);
+  --on-you: var(--bg);
+  --on-fail: var(--bg);
+  --on-claude: var(--bg);
+  --on-team: var(--bg);
+  --on-done: var(--bg);
+  --on-accent: var(--bg);
+  --on-idle: var(--bg);
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+/* iOS zooms the page on focusing a field under 16px. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.t-work {
+  --t: var(--work);
+  --on-t: var(--on-work);
+}
+.t-you {
+  --t: var(--you);
+  --on-t: var(--on-you);
+}
+.t-fail {
+  --t: var(--fail);
+  --on-t: var(--on-fail);
+}
+.t-claude {
+  --t: var(--claude);
+  --on-t: var(--on-claude);
+}
+.t-team {
+  --t: var(--team);
+  --on-t: var(--on-team);
+}
+.t-done {
+  --t: var(--done);
+  --on-t: var(--on-done);
+}
+.t-idle {
+  --t: var(--idle);
+  --on-t: var(--on-idle);
+}
+.t-accent {
+  --t: var(--accent);
+  --on-t: var(--on-accent);
+}
+.tone {
+  color: var(--t);
+}
+.chip-t {
+  color: color-mix(in srgb, var(--t) 80%, var(--fg));
+  background: color-mix(in srgb, var(--t) 10%, transparent);
+}
+.chip-t.t-idle {
+  color: color-mix(in srgb, var(--t) 60%, var(--fg));
+}
+.dark .chip-t {
+  color: var(--t);
+  background: color-mix(in srgb, var(--t) 13%, transparent);
+}
+.badge-t {
+  color: color-mix(in srgb, var(--t) 80%, var(--fg));
+  background: color-mix(in srgb, var(--t) 22%, var(--bg));
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.dark .badge-t {
+  color: var(--t);
+  background: color-mix(in srgb, var(--t) 28%, var(--bg));
+}
+.ring-t {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t) 40%, transparent);
+}
+.bg-t-soft {
+  background: color-mix(in srgb, var(--t) 9%, var(--panel));
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--t);
+  flex: none;
+}
+.dot.pulse {
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--t) 60%, transparent);
+  animation: pulse 1.8s infinite;
+}
+@keyframes pulse {
+  70% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+/* The mini board's border: a hero dot's tone, else its own flash, else a blink. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-miniboard] {
+    animation: board-idle 10s steps(1) infinite;
+  }
+}
+@keyframes board-idle {
+  92% {
+    border-color: var(--fg);
+  }
+}
+[data-miniboard][data-flash='you'] {
+  --board-tone: var(--you);
+}
+[data-miniboard][data-flash='done'] {
+  --board-tone: var(--done);
+}
+[data-miniboard][data-flash='work'] {
+  --board-tone: var(--work);
+}
+[data-miniboard][data-flash='idle'] {
+  --board-tone: var(--fg);
+}
+[data-hero]:has([data-signal='work']) [data-miniboard] {
+  --board-tone: var(--work);
+}
+[data-hero]:has([data-signal='done']) [data-miniboard] {
+  --board-tone: var(--done);
+}
+[data-hero]:has([data-signal='fail']) [data-miniboard] {
+  --board-tone: var(--fail);
+}
+[data-miniboard][data-flash],
+[data-hero]:has([data-signal='done'], [data-signal='fail'], [data-signal='work']) [data-miniboard] {
+  border-color: var(--board-tone);
+  --tw-ring-color: color-mix(in srgb, var(--board-tone) 40%, transparent);
+  animation: none;
+}
+
+.glass {
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: saturate(1.6) blur(14px);
+}
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.shimmer {
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--fg) 6%, transparent), transparent);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line) transparent;
+  }
+  button:not(:disabled),
+  [role='button'],
+  [role='switch'],
+  [role='menuitem'],
+  [role='tab'],
+  summary,
+  select,
+  input[type='checkbox']:not(:disabled),
+  label[for],
+  label:has(> input),
+  a[href] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+
+@layer components {
+  .md {
+    font-size: 13.5px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+  .md h1,
+  .md h2,
+  .md h3,
+  .md h4 {
+    font-weight: 650;
+    margin: 1.2em 0 0.5em;
+    letter-spacing: -0.01em;
+  }
+  .md h1 {
+    font-size: 1.45em;
+  }
+  .md h2 {
+    font-size: 1.25em;
+  }
+  .md h3 {
+    font-size: 1.08em;
+  }
+  .md .md-lead,
+  .md .md-label {
+    letter-spacing: 0;
+  }
+  .md .md-lead {
+    font-size: 1.11em;
+    font-weight: 600;
+    margin: 0.9em 0 0.4em;
+  }
+  .md .md-label {
+    font-size: 0.93em;
+    font-weight: 600;
+    margin: 0.8em 0 0.3em;
+  }
+  .md span.md-template {
+    font-weight: 600;
+  }
+  .md p,
+  .md ul,
+  .md ol,
+  .md table,
+  .md-code,
+  .md blockquote {
+    margin: 0.6em 0;
+  }
+  .md ul {
+    list-style: disc;
+    padding-left: 1.4em;
+  }
+  .md ol {
+    list-style: decimal;
+    padding-left: 1.4em;
+  }
+  .md li {
+    margin: 0.2em 0;
+  }
+  .md a {
+    color: var(--accent);
+  }
+  .md code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    padding: 0.1em 0.35em;
+    border-radius: 5px;
+    background: var(--hover);
+  }
+  .md > :first-child {
+    margin-top: 0;
+  }
+  .md > :last-child {
+    margin-bottom: 0;
+  }
+  .md > :is(ul, ol):last-child > li:last-child {
+    margin-bottom: 0;
+  }
+  .md > :is(ul, ol):first-child > li:first-child {
+    margin-top: 0;
+  }
+  .md-code {
+    position: relative;
+    background: var(--raised);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .md pre {
+    margin: 0 32px 0 0;
+    padding: 10px 12px;
+    overflow: auto;
+  }
+  .md pre code {
+    background: none;
+    padding: 0;
+  }
+  .md table {
+    border-collapse: collapse;
+    display: block;
+    overflow: auto;
+  }
+  .md th,
+  .md td {
+    border: 1px solid var(--line);
+    padding: 4px 9px;
+    text-align: left;
+  }
+  .md th {
+    background: var(--raised);
+    font-weight: 600;
+  }
+  .md blockquote {
+    border-left: 3px solid var(--line);
+    padding-left: 12px;
+    color: var(--mute);
+  }
+  .md hr {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 1.2em 0;
+  }
+  .md input[type='checkbox'] {
+    margin-right: 6px;
+    vertical-align: -1px;
+  }
+  .md li.task-list-item {
+    list-style: none;
+  }
+  .md ul.contains-task-list {
+    padding-left: 0.4em;
+  }
+  .md li.task-list-item > ul {
+    padding-left: 1.7em;
+  }
+}
+
+.diff-add {
+  background: color-mix(in srgb, var(--done) 13%, transparent);
+}
+.diff-del {
+  background: color-mix(in srgb, var(--fail) 12%, transparent);
+}
+.diff-add .gut {
+  color: var(--mute);
+  background: color-mix(in srgb, var(--done) 20%, transparent);
+}
+.diff-del .gut {
+  color: var(--mute);
+  background: color-mix(in srgb, var(--fail) 18%, transparent);
+}
+.diff-hunk {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--mute);
+}
+
+/* Critters: pets at their laptops; busy types, asks waves a question, idle sleeps, winding packs up. */
+.dark .critter {
+  --cb: var(--cd);
+}
+
+.critter {
+  --cb: var(--cl);
+  overflow: visible;
+}
+.critter .paw-l,
+.critter .paw-r,
+.critter .body,
+.critter .eyes,
+.critter .bang,
+.critter .zzz {
+  transform-box: fill-box;
+}
+.critter .tail {
+  transform-box: fill-box;
+  transform-origin: 0% 100%;
+}
+.critter .eyes {
+  transform-origin: center;
+}
+.critter .beard {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+}
+.critter.busy .beard {
+  animation: sway 2.2s ease-in-out infinite alternate;
+}
+.critter .body {
+  transform-origin: 50% 100%;
+}
+.critter .zzz,
+.critter .bang {
+  opacity: 0;
+}
+.critter .face-glow {
+  opacity: 0;
+}
+.critter.busy .face-glow {
+  animation: face-glow 1.1s steps(3) infinite;
+}
+
+.critter.busy .paw-l {
+  animation: tap 0.3s steps(2) infinite;
+}
+.critter.busy .paw-r {
+  animation: tap 0.3s steps(2) infinite 0.15s;
+}
+.critter.busy.sage .paw-l,
+.critter.busy.sage .paw-r {
+  animation: bob 2.4s ease-in-out infinite;
+}
+.critter.busy.sage .body {
+  animation: breathe 3s ease-in-out infinite;
+}
+.critter.busy .tail {
+  animation: wag 0.45s ease-in-out infinite alternate;
+}
+.critter.busy .eyes {
+  animation: blink 3.2s infinite;
+}
+.critter.busy .screen {
+  animation: glow 1.1s steps(3) infinite;
+}
+.critter.busy .body {
+  animation: bob 0.6s steps(2) infinite;
+}
+
+.critter.asks .tail,
+.critter.waits .tail {
+  animation: wag 0.7s ease-in-out infinite alternate;
+}
+.critter.asks .eyes,
+.critter.waits .eyes {
+  animation: blink 2.6s infinite;
+}
+.critter.asks .bang {
+  opacity: 1;
+  animation: hop 0.55s ease-in-out infinite alternate;
+}
+.critter.asks .body,
+.critter.waits .body {
+  animation: tilt 1.6s ease-in-out infinite alternate;
+}
+
+.critter.idle .eyes {
+  transform: scaleY(0.15);
+}
+.critter.idle .body {
+  animation: breathe 3s ease-in-out infinite;
+}
+.critter.idle .tail {
+  animation: wag 2.6s ease-in-out infinite alternate;
+}
+.critter.idle .screen {
+  opacity: 0.35;
+}
+.critter.idle .zzz {
+  animation: zzz 2.8s ease-in infinite;
+}
+.critter.idle .zzz.z2 {
+  animation-delay: 1.4s;
+}
+
+.critter.winding .body {
+  animation: tilt 0.9s ease-in-out infinite alternate;
+}
+.critter.winding .tail {
+  animation: wag 0.9s ease-in-out infinite alternate;
+}
+
+/* A posed critter carries a pose as `data-body` and `data-head`: its hero tone's inside a live critter, else its
+   mood's. patrol's robot (`:has(.face-bsod)`) layers its mood class over the tone's pose, as below. */
+.critter:has(.face-bsod)
+  :is(.arm, .face-shut, .face-happy, .face-off, .face-bsod, .light, .pupil, .antenna, .dock, .sparks, .loader) {
+  transform-box: fill-box;
+  transition:
+    transform 0.3s ease-out,
+    opacity 0.3s ease-out,
+    fill 0.3s ease-out;
+}
+.critter:has(.face-bsod) .arm {
+  transform-origin: 50% 0%;
+}
+.critter:has(.face-bsod) .bit {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.critter:has(.face-bsod) .antenna {
+  transform-origin: center;
+}
+.critter:has(.face-bsod) .arm-l {
+  transform: rotate(8deg);
+}
+.critter:has(.face-bsod) .arm-r {
+  transform: rotate(-8deg);
+}
+.critter:has(.face-bsod) :is(.face-shut, .face-happy, .face-off, .face-bsod, .bit, .dock, .sparks, .loader) {
+  opacity: 0;
+}
+.critter[data-body] .zzz {
+  display: none;
+}
+.critter:has(.face-bsod) .light {
+  fill: var(--faint);
+}
+.critter:has(.face-bsod) .eyes {
+  transition: opacity 0.3s ease-out;
+}
+
+/* busy or work: zeros and ones rise off the panel, the lights run blue */
+.critter.busy:has(.face-bsod) .bit,
+.critter[data-body='work']:has(.face-bsod) .bit {
+  animation: bot-bit 1.8s ease-out infinite;
+}
+.critter.busy:has(.face-bsod) .bit.b1,
+.critter[data-body='work']:has(.face-bsod) .bit.b1 {
+  animation-delay: 0.36s;
+}
+.critter.busy:has(.face-bsod) .bit.b2,
+.critter[data-body='work']:has(.face-bsod) .bit.b2 {
+  animation-delay: 0.72s;
+}
+.critter.busy:has(.face-bsod) .bit.b3,
+.critter[data-body='work']:has(.face-bsod) .bit.b3 {
+  animation-delay: 1.08s;
+}
+.critter.busy:has(.face-bsod) .bit.b4,
+.critter[data-body='work']:has(.face-bsod) .bit.b4 {
+  animation-delay: 1.44s;
+}
+.critter.busy:has(.face-bsod) .light,
+.critter[data-body='work']:has(.face-bsod) .light {
+  fill: var(--work);
+  animation: bot-light 1.2s steps(1) infinite;
+}
+.critter.busy:has(.face-bsod) .light.l2,
+.critter[data-body='work']:has(.face-bsod) .light.l2 {
+  animation-delay: 0.4s;
+}
+.critter.busy:has(.face-bsod) .light.l3,
+.critter[data-body='work']:has(.face-bsod) .light.l3 {
+  animation-delay: 0.8s;
+}
+
+/* waits or cheer: on the charging pad, the lights fill green one by one */
+.critter.waits:has(.face-bsod) .dock,
+.critter[data-body='cheer']:has(.face-bsod) .dock {
+  opacity: 1;
+}
+.critter.waits:has(.face-bsod) .dock-led,
+.critter[data-body='cheer']:has(.face-bsod) .dock-led {
+  animation: bot-pulse 2.4s ease-in-out infinite;
+}
+.critter.waits:has(.face-bsod) .light,
+.critter[data-body='cheer']:has(.face-bsod) .light {
+  fill: var(--done);
+  animation: bot-charge 2.4s steps(1) infinite;
+}
+.critter.waits:has(.face-bsod) .light.l2,
+.critter[data-body='cheer']:has(.face-bsod) .light.l2 {
+  animation-name: bot-charge-2;
+}
+.critter.waits:has(.face-bsod) .light.l3,
+.critter[data-body='cheer']:has(.face-bsod) .light.l3 {
+  animation-name: bot-charge-3;
+}
+
+/* stale: it waits on old data, dots turning in a bubble, eyes up, the lights amber */
+.critter.stale:has(.face-bsod) .loader {
+  opacity: 1;
+}
+.critter.stale:has(.face-bsod) .loader .dot {
+  animation: bot-pulse 1.2s ease-in-out infinite;
+}
+.critter.stale:has(.face-bsod) .loader .d1 {
+  animation-delay: 0.2s;
+}
+.critter.stale:has(.face-bsod) .loader .d2 {
+  animation-delay: 0.4s;
+}
+.critter.stale:has(.face-bsod) .pupil {
+  transform: translate(0.6px, -1.2px);
+}
+.critter.stale:has(.face-bsod) .light {
+  fill: var(--gold);
+  animation: bot-pulse 2s ease-in-out infinite;
+}
+
+/* winding: the lights go out one by one */
+.critter.winding:has(.face-bsod) .light {
+  fill: var(--work);
+  animation: bot-off 2.4s steps(1) infinite;
+}
+.critter.winding:has(.face-bsod) .light.l2 {
+  animation-delay: 0.4s;
+}
+.critter.winding:has(.face-bsod) .light.l1 {
+  animation-delay: 0.8s;
+}
+.critter.winding[data-body]:has(.face-bsod) .bit {
+  animation: none;
+}
+
+/* idle: powered off, dark screens, the antenna grey, no breath */
+.critter.idle:has(.face-bsod) .eyes {
+  opacity: 0;
+}
+.critter.idle:has(.face-bsod) .face-off {
+  opacity: 1;
+}
+.critter.idle:has(.face-bsod) .antenna {
+  fill: var(--faint);
+}
+.critter.idle:has(.face-bsod) {
+  filter: saturate(0.35) brightness(0.8);
+}
+.critter.idle:has(.face-bsod) .body {
+  animation: none;
+}
+.critter.idle:has(.face-bsod) .arm-l {
+  transform: rotate(2deg);
+}
+.critter.idle:has(.face-bsod) .arm-r {
+  transform: rotate(-2deg);
+}
+
+/* shut: asleep, the eyes shut, the antenna grey, the arms down */
+.critter[data-head='shut']:has(.face-bsod) .eyes {
+  opacity: 0;
+}
+.critter[data-head='shut']:has(.face-bsod):not(.idle) .face-shut {
+  opacity: 1;
+}
+.critter[data-head='shut']:has(.face-bsod) .antenna {
+  fill: var(--faint);
+}
+.critter[data-head='shut']:has(.face-bsod) .arm-l {
+  transform: rotate(2deg);
+}
+.critter[data-head='shut']:has(.face-bsod) .arm-r {
+  transform: rotate(-2deg);
+}
+
+/* happy: pleased, the eyes happy arcs */
+.critter[data-head='happy']:has(.face-bsod) .eyes {
+  opacity: 0;
+}
+.critter[data-head='happy']:has(.face-bsod) .face-happy {
+  opacity: 1;
+}
+
+/* slump or a fail head: broken, a blue screen with a sad face, an arm hanging loose, sparks off the antenna */
+.critter[data-body='slump']:has(.face-bsod) .eyes,
+.critter[data-head='fail']:has(.face-bsod) .eyes {
+  opacity: 0;
+}
+.critter[data-body='slump']:has(.face-bsod) .face-bsod,
+.critter[data-head='fail']:has(.face-bsod) .face-bsod {
+  opacity: 1;
+}
+.critter[data-body='slump']:has(.face-bsod) .sparks {
+  animation: bot-spark 0.9s steps(1) infinite;
+}
+.critter[data-body='slump']:has(.face-bsod) .antenna {
+  fill: var(--fail);
+  animation: bot-pulse 0.9s steps(2) infinite;
+}
+.critter[data-body='slump']:has(.face-bsod) .arm-l {
+  transform: rotate(-4deg);
+}
+.critter[data-body='slump']:has(.face-bsod) .arm-r {
+  transform: translateY(1.5px) rotate(-3deg);
+}
+.critter[data-body='slump']:has(.face-bsod) .body {
+  rotate: -6deg;
+}
+.critter[data-body='slump']:has(.face-bsod) .light {
+  fill: var(--line);
+}
+.critter[data-body='slump']:has(.face-bsod) .light,
+.critter[data-body='slump']:has(.face-bsod) .light.l2,
+.critter[data-body='slump']:has(.face-bsod) .light.l3 {
+  animation: none;
+}
+.critter[data-body='slump']:has(.face-bsod) .light.l2 {
+  fill: var(--fail);
+  animation: bot-pulse 0.9s steps(2) infinite;
+}
+.critter[data-body='slump']:has(.face-bsod) .dock,
+.critter[data-body='slump']:has(.face-bsod) .loader {
+  opacity: 0;
+}
+.critter[data-body='slump']:has(.face-bsod) .bit {
+  opacity: 0;
+  animation: none;
+}
+
+/* asks or point: one arm up, the question over its head, the lights yellow */
+.critter.asks:has(.face-bsod) .arm-l,
+.critter[data-body='point']:has(.face-bsod) .arm-l {
+  transform: rotate(160deg);
+}
+.critter.asks:has(.face-bsod) .light,
+.critter[data-body='point']:has(.face-bsod) .light {
+  fill: var(--you);
+}
+
+/* The antenna carries the mood on a head too, where the panel and the props are cropped out. */
+.critter.busy:has(.face-bsod) .antenna {
+  fill: var(--work);
+  animation: bot-pulse 0.6s steps(2) infinite;
+}
+.critter.waits:has(.face-bsod) .antenna {
+  fill: var(--done);
+}
+.critter.stale:has(.face-bsod) .antenna {
+  fill: var(--gold);
+  animation: bot-pulse 2s ease-in-out infinite;
+}
+.critter.asks:has(.face-bsod) .antenna {
+  fill: var(--you);
+}
+.critter.winding:has(.face-bsod) .antenna {
+  animation: bot-off 2.4s steps(1) infinite;
+}
+
+/* A rig with pose faces (`:has(.face-brows)`) poses only by its hero tone: the beaver drills, the pelican steers
+   over waves, the chameleon scans; the area critters work their own prop (map, broom, abacus, binoculars, brush, key,
+   torch, sheets, loupe). */
+.critter:has(.face-brows)
+  :is(
+    .face-shut,
+    .face-happy,
+    .face-brows,
+    .face-fail,
+    .dirt-c,
+    .ground,
+    .smoke,
+    .sparkle,
+    .drop,
+    .waves,
+    .scan,
+    .keys,
+    .talk,
+    .glint,
+    .signal,
+    .glow,
+    .imprint,
+    .dust,
+    .binoc-glint,
+    .dab
+  ) {
+  opacity: 0;
+  transition: opacity 0.3s ease-out;
+}
+.critter:has(.face-brows)
+  :is(
+    .drill,
+    .helm,
+    .hardhat,
+    .sailor,
+    .tongue,
+    .pupil,
+    .paw-r,
+    .sparkle,
+    .dirt-c,
+    .puff,
+    .drop,
+    .laptop,
+    .magnifier,
+    .walkie,
+    .lantern,
+    .stamp,
+    .yarn,
+    .steam,
+    .map,
+    .broom,
+    .bead,
+    .binoc,
+    .brush,
+    .audit-key,
+    .torch,
+    .sheets,
+    .loupe-d,
+    .dust,
+    .binoc-glint,
+    .dab,
+    .tape,
+    .clipboard,
+    .net,
+    .scroll
+  ) {
+  transform-box: fill-box;
+  transition:
+    rotate 0.35s ease-out,
+    translate 0.35s ease-out,
+    scale 0.35s ease-out;
+}
+.critter:has(.face-brows) .eyes {
+  transition: opacity 0.3s ease-out;
+}
+.critter:has(.face-brows) .drill {
+  transform-origin: 50% 50%;
+}
+.critter:has(.face-brows) :is(.helm, .sparkle) {
+  transform-origin: center;
+}
+.critter:has(.face-brows) :is(.hardhat, .sailor, .broom, .brush) {
+  transform-origin: 50% 100%;
+}
+.critter:has(.face-brows) :is(.map, .sheets, .scroll) {
+  transform-origin: 0 50%;
+}
+.critter:has(.face-brows) :is(.tape, .clipboard) {
+  transform-origin: 50% 100%;
+}
+.critter:has(.face-brows) :is(.binoc, .torch, .audit-key, .loupe-d, .bead, .net) {
+  transform-origin: center;
+}
+.critter:has(.face-brows) .tongue {
+  transform-origin: 100% 100%;
+}
+.critter:has(.face-brows) :is(.magnifier, .stamp, .walkie, .laptop, .yarn, .steam) {
+  transform-origin: 50% 100%;
+}
+.critter:has(.face-brows) .lantern {
+  transform-origin: 50% 0;
+}
+.critter:has(.face-brows) :is(.key, .tdot, .arc, .glint) {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* work */
+.critter[data-body='work']:has(.face-brows) :is(.keys, .talk, .glint, .signal, .imprint) {
+  opacity: 1;
+}
+.critter[data-body='work']:has(.face-brows) .glow {
+  opacity: 0.8;
+}
+.critter[data-body='work']:has(.face-brows) .magnifier {
+  rotate: -6deg;
+}
+.critter[data-body='work']:has(.face-brows) .stamp {
+  translate: 0 -1px;
+}
+.critter[data-body='work']:has(.face-brows) .walkie {
+  rotate: -4deg;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .critter[data-body='work']:has(.face-brows) .key {
+    animation: lead-key 0.5s ease-in-out infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .key.k1 {
+    animation-delay: 0.17s;
+  }
+  .critter[data-body='work']:has(.face-brows) .key.k2 {
+    animation-delay: 0.34s;
+  }
+  .critter[data-body='work']:has(.face-brows) .tdot {
+    animation: lead-key 0.9s ease-in-out infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .tdot.t1 {
+    animation-delay: 0.15s;
+  }
+  .critter[data-body='work']:has(.face-brows) .tdot.t2 {
+    animation-delay: 0.3s;
+  }
+  .critter[data-body='work']:has(.face-brows) .magnifier {
+    animation: lead-lens 1.8s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .glint {
+    animation: lead-sparkle 1.2s ease-in-out infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .arc {
+    animation: lead-signal 1s ease-out infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .arc.a1 {
+    animation-delay: 0.3s;
+  }
+  .critter[data-body='work']:has(.face-brows) .lantern {
+    animation: lead-sway 1.6s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .glow {
+    animation: lead-glow 1.6s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .stamp {
+    animation: lead-stamp 0.9s ease-in infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .imprint {
+    animation: lead-imprint 0.9s steps(1) infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .steam {
+    animation: lead-steam 1.6s ease-in-out infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .yarn {
+    animation: lead-roll 1.4s ease-in-out infinite alternate;
+  }
+}
+.critter[data-body='work']:has(.face-brows) .dirt-c {
+  animation: lead-chip 0.9s ease-out infinite;
+}
+.critter[data-body='work']:has(.face-brows) .dirt-c.c1 {
+  animation-delay: 0.3s;
+}
+.critter[data-body='work']:has(.face-brows) .dirt-c.c2 {
+  animation-delay: 0.6s;
+}
+.critter[data-body='work']:has(.face-brows) .ground {
+  opacity: 1;
+}
+.critter[data-body='work']:has(.face-brows) .drill {
+  rotate: 90deg;
+  scale: 0.6;
+  translate: -4px -7px;
+  animation: lead-plunge 0.5s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .bit {
+  animation: lead-bit 0.3s linear infinite;
+}
+.critter[data-body='work']:has(.face-brows) .helm {
+  animation: lead-steer 2.4s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .waves {
+  opacity: 1;
+  animation: lead-waves 1.2s linear infinite;
+}
+.critter[data-body='work']:has(.face-brows) .scan {
+  opacity: 0.7;
+  animation: lead-scan 1.6s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .map {
+  animation: lead-unfold 1.6s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .broom {
+  animation: lead-swing 0.7s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .dust {
+  opacity: 1;
+  animation: lead-chip 0.9s ease-out infinite;
+}
+.critter[data-body='work']:has(.face-brows) .bead {
+  animation: lead-slide 1.2s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .bead:nth-child(even) {
+  animation-delay: -0.6s;
+}
+.critter[data-body='work']:has(.face-brows) .binoc {
+  animation: lead-sweep 1.8s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .binoc-glint {
+  opacity: 1;
+  animation: lead-glint 1.2s ease-in-out infinite;
+}
+.critter[data-body='work']:has(.face-brows) .brush {
+  animation: lead-swing 0.5s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .dab {
+  opacity: 1;
+  animation: lead-glint 1.4s ease-in-out infinite;
+}
+.critter[data-body='work']:has(.face-brows) .audit-key {
+  animation: lead-swing 1s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .torch {
+  animation: lead-flicker 0.4s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .sheets {
+  animation: lead-unfold 0.8s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .loupe-d {
+  animation: lead-sweep 1.4s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) :is(.tape, .scroll) {
+  animation: lead-unfold 1.2s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .clipboard {
+  animation: lead-stamp 0.9s ease-in infinite;
+}
+.critter[data-body='work']:has(.face-brows) .net {
+  animation: lead-sweep 1.6s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.tongue) .pupil {
+  animation: lead-look 2.4s ease-in-out infinite;
+}
+.critter[data-body='work']:has(.tongue) .eyes > g + g .pupil {
+  animation-delay: -1.1s;
+}
+
+/* cheer: happy arcs and a sparkle; the beaver raises its drill, the pelican salutes, the chameleon turns green,
+   the area critters lift their props */
+.critter[data-body='cheer']:has(.face-brows) :is(.broom, .brush, .binoc, .torch, .audit-key, .loupe-d) {
+  rotate: 12deg;
+  translate: 0 -3px;
+}
+.critter[data-body='cheer']:has(.face-brows) :is(.map, .sheets, .box, .shield, .clip, .palette) {
+  translate: 0 -2px;
+}
+.critter[data-body='cheer']:has(.face-brows) .eyes,
+.critter[data-body='sleep']:has(.face-brows) .eyes {
+  opacity: 0;
+}
+.critter[data-body='cheer']:has(.face-brows) .face-happy,
+.critter[data-body='sleep']:has(.face-brows) .face-shut {
+  opacity: 1;
+}
+.critter[data-body='cheer']:has(.face-brows) .sparkle {
+  opacity: 1;
+  animation: lead-sparkle 1.6s ease-in-out infinite;
+}
+.critter[data-body='cheer']:has(.face-brows) .drill {
+  rotate: -60deg;
+}
+.critter[data-body='cheer']:has(.sailor) .paw-r {
+  translate: -3px -19px;
+}
+.critter[data-body='cheer']:has(.tongue) {
+  --cb: #4fb36a;
+}
+
+/* slump: worried brows, a sweat drop and each one's own fail face; the beaver lays its drill down smoking, the chameleon flushes
+   red, the area critters let their props sag */
+.critter[data-body='slump']:has(.face-brows) :is(.broom, .brush, .binoc, .torch, .audit-key, .loupe-d) {
+  rotate: -25deg;
+  translate: 0 3px;
+}
+.critter[data-body='slump']:has(.face-brows) :is(.map, .sheets, .box, .shield, .clip, .palette) {
+  translate: 0 3px;
+}
+.critter[data-body='slump']:has(.face-brows) .bead {
+  translate: 0 2px;
+}
+.critter[data-body='slump']:has(.face-brows):not(:has(.fail-cross)) .eyes {
+  opacity: 0;
+}
+.critter[data-body='slump']:has(.fail-cross) .pupil {
+  opacity: 0;
+}
+.critter[data-body='slump']:has(.face-brows) :is(.face-fail, .face-brows) {
+  opacity: 1;
+}
+.critter[data-body='slump']:has(.face-brows) .drop {
+  opacity: 1;
+  animation: lead-drop 1.4s ease-in infinite;
+}
+.critter[data-body='slump']:has(.face-brows) .hardhat {
+  rotate: -14deg;
+  translate: -1px 1px;
+}
+.critter[data-body='slump']:has(.face-brows) .drill {
+  rotate: -4deg;
+  translate: -3px 7px;
+}
+.critter[data-body='slump']:has(.face-brows) .smoke {
+  opacity: 1;
+}
+.critter[data-body='slump']:has(.face-brows) .puff {
+  animation: lead-smoke 1.8s ease-out infinite;
+}
+.critter[data-body='slump']:has(.face-brows) .puff.s1 {
+  animation-delay: 0.6s;
+}
+.critter[data-body='slump']:has(.face-brows) .puff.s2 {
+  animation-delay: 1.2s;
+}
+.critter[data-body='slump']:has(.face-brows) .sailor {
+  rotate: 18deg;
+  translate: 3px -3px;
+}
+.critter[data-body='slump']:has(.face-brows) .helm {
+  animation: lead-spin 0.6s linear infinite;
+}
+.critter[data-body='slump']:has(.tongue) {
+  --cb: #d9534f;
+}
+.critter[data-body='slump']:has(.tongue) .tongue {
+  rotate: -35deg;
+}
+
+/* sleep: the beaver's drill down, the pelican's cap pulled low, the chameleon grey, the area critters' props lowered */
+.critter[data-body='sleep']:has(.face-brows) :is(.broom, .brush, .binoc, .torch, .audit-key, .loupe-d) {
+  rotate: -10deg;
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) :is(.map, .sheets, .box, .shield, .clip, .palette) {
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) .drill {
+  rotate: 8deg;
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) .sailor {
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.tongue) {
+  --cb: #8d9a88;
+}
+
+/* the props of every posed kind but the area's: lifted on cheer, dropped on slump, laid down asleep */
+.critter[data-body='cheer']:has(.face-brows) :is(.magnifier, .walkie, .stamp, .yarn, .tape, .clipboard, .net, .scroll) {
+  translate: 0 -3px;
+}
+.critter[data-body='cheer']:has(.face-brows) .laptop {
+  translate: 0 -1px;
+}
+.critter[data-body='cheer']:has(.face-brows) .glow {
+  opacity: 1;
+}
+.critter[data-body='slump']:has(.face-brows) :is(.magnifier, .walkie, .tape, .clipboard, .net, .scroll) {
+  rotate: -25deg;
+  translate: 0 3px;
+}
+.critter[data-body='slump']:has(.face-brows) .lantern {
+  rotate: 18deg;
+  translate: 0 2px;
+}
+.critter[data-body='slump']:has(.face-brows) .stamp {
+  rotate: -20deg;
+  translate: -2px 3px;
+}
+.critter[data-body='slump']:has(.face-brows) .yarn {
+  translate: -8px 1px;
+}
+.critter[data-body='slump']:has(.face-brows) .steam {
+  opacity: 0;
+}
+.critter[data-body='sleep']:has(.face-brows) :is(.magnifier, .walkie, .stamp, .tape, .clipboard, .net, .scroll) {
+  rotate: -10deg;
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) .lantern {
+  opacity: 0.6;
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) .steam {
+  opacity: 0.3;
+}
+
+/* point, the same for every rig with pose faces: it turns to the your-move row below, eyes down, the cue under it */
+.critter:has(.face-brows) {
+  transition: rotate 0.4s cubic-bezier(0.3, 1.6, 0.5, 1);
+  transform-origin: 50% 100%;
+}
+.critter:has(.face-brows) .point {
+  opacity: 0;
+  transition: opacity 0.3s ease-out;
+}
+.critter[data-body='point']:has(.face-brows) {
+  rotate: 8deg;
+  translate: 0 2px;
+}
+.critter[data-body='point']:has(.face-brows) .pupil {
+  translate: 0.6px 1.4px;
+}
+.critter[data-body='point']:has(.face-brows) .point {
+  opacity: 1;
+  animation: lead-point 0.5s ease-in-out infinite alternate;
+}
+
+/* A poke, each its own: the beaver bonks its hat, the pelican tosses its cap, the chameleon flicks its tongue. */
+.critter-live.poked .critter:has(.face-brows) .drill {
+  animation: lead-bonk 0.5s ease-in-out;
+}
+.critter-live.poked .critter:has(.face-brows) .hardhat {
+  animation: lead-hat-jump 0.5s ease-out 0.15s;
+}
+.critter-live.poked .critter:has(.face-brows) .sailor {
+  animation: lead-toss 0.6s cubic-bezier(0.3, 0.7, 0.4, 1);
+}
+.critter-live.poked .critter:has(.face-brows):has(.tongue) {
+  animation: lead-hue 0.6s linear;
+}
+.critter-live.poked .critter:has(.face-brows) .tongue {
+  animation: lead-flick 0.5s ease-out;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .critter:has(.face-bsod):hover .arm-r {
+    animation: bot-hover-wave 0.8s ease-in-out;
+  }
+}
+@keyframes bot-hover-wave {
+  30%,
+  70% {
+    transform: rotate(-150deg);
+  }
+  50% {
+    transform: rotate(-120deg);
+  }
+}
+@keyframes lead-bonk {
+  40% {
+    rotate: 95deg;
+  }
+}
+@keyframes lead-hat-jump {
+  30% {
+    translate: 0 -4px;
+    rotate: 6deg;
+  }
+}
+@keyframes lead-toss {
+  45% {
+    translate: 0 -12px;
+    rotate: 200deg;
+  }
+  90% {
+    translate: 0 0;
+    rotate: 360deg;
+  }
+  100% {
+    rotate: 360deg;
+  }
+}
+@keyframes lead-hue {
+  to {
+    filter: hue-rotate(360deg);
+  }
+}
+@keyframes lead-flick {
+  40% {
+    scale: 1.6;
+    rotate: 12deg;
+  }
+}
+@keyframes lead-chip {
+  from {
+    opacity: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    translate: var(--dx, 6px) -10px;
+    rotate: 140deg;
+  }
+}
+@keyframes lead-unfold {
+  from {
+    scale: 0.7 1;
+  }
+  to {
+    scale: 1.05 1;
+  }
+}
+@keyframes lead-sweep {
+  from {
+    translate: -3px 0;
+    rotate: -6deg;
+  }
+  to {
+    translate: 3px 0;
+    rotate: 6deg;
+  }
+}
+@keyframes lead-slide {
+  from {
+    translate: -2px 0;
+  }
+  to {
+    translate: 2px 0;
+  }
+}
+@keyframes lead-plunge {
+  from {
+    translate: -4px -7px;
+  }
+  to {
+    translate: -4px -3.5px;
+  }
+}
+@keyframes lead-glint {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes lead-flicker {
+  from {
+    scale: 1;
+  }
+  to {
+    scale: 1.08 1.14;
+  }
+}
+.critter .dirt-c.c0 {
+  --dx: -6px;
+}
+.critter .dirt-c.c1 {
+  --dx: 5px;
+}
+.critter .dirt-c.c2 {
+  --dx: -3px;
+}
+@keyframes lead-bit {
+  to {
+    stroke-dashoffset: -4.2;
+  }
+}
+@keyframes lead-smoke {
+  from {
+    opacity: 0.9;
+    translate: 0 0;
+    scale: 0.7;
+  }
+  to {
+    opacity: 0;
+    translate: 2px -7px;
+    scale: 1.4;
+  }
+}
+@keyframes lead-swing {
+  from {
+    rotate: -6deg;
+  }
+  to {
+    rotate: 22deg;
+  }
+}
+@keyframes lead-steer {
+  from {
+    rotate: -50deg;
+  }
+  to {
+    rotate: 50deg;
+  }
+}
+@keyframes lead-spin {
+  to {
+    rotate: 360deg;
+  }
+}
+@keyframes lead-waves {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: -5px 0;
+  }
+}
+@keyframes lead-scan {
+  from {
+    translate: 0 -3px;
+  }
+  to {
+    translate: 0 3px;
+  }
+}
+@keyframes lead-look {
+  0%,
+  100% {
+    translate: -1px 0;
+  }
+  30% {
+    translate: 1px -0.8px;
+  }
+  60% {
+    translate: 0.6px 1px;
+  }
+}
+@keyframes lead-sparkle {
+  0%,
+  100% {
+    scale: 0.6;
+    rotate: 0deg;
+  }
+  50% {
+    scale: 1.1;
+    rotate: 45deg;
+  }
+}
+@keyframes lead-drop {
+  from {
+    translate: 0 -2px;
+  }
+  to {
+    translate: 0 3px;
+  }
+}
+@keyframes lead-point {
+  to {
+    translate: 0 3px;
+  }
+}
+@keyframes lead-key {
+  0%,
+  100% {
+    translate: 0 0;
+    opacity: 0.4;
+  }
+  50% {
+    translate: 0 1px;
+    opacity: 1;
+  }
+}
+@keyframes lead-lens {
+  from {
+    rotate: -10deg;
+    translate: -3px 0;
+  }
+  to {
+    rotate: 6deg;
+    translate: 4px -1px;
+  }
+}
+@keyframes lead-signal {
+  from {
+    opacity: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    translate: 3px 0;
+  }
+}
+@keyframes lead-sway {
+  from {
+    rotate: -9deg;
+  }
+  to {
+    rotate: 9deg;
+  }
+}
+@keyframes lead-glow {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes lead-stamp {
+  0%,
+  55% {
+    translate: 0 -4px;
+  }
+  70%,
+  100% {
+    translate: 0 1px;
+  }
+}
+@keyframes lead-imprint {
+  0%,
+  65% {
+    opacity: 0;
+  }
+  66%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes lead-steam {
+  0%,
+  100% {
+    translate: 0 0;
+    opacity: 0.7;
+  }
+  50% {
+    translate: 0 -2px;
+    opacity: 0.2;
+  }
+}
+@keyframes lead-roll {
+  from {
+    translate: -3px 0;
+    rotate: -40deg;
+  }
+  to {
+    translate: 2px 0;
+    rotate: 40deg;
+  }
+}
+/* A head opens its session on a click, so it reacts to the pointer instead: the antenna flashes, the eyes blink. */
+@media (prefers-reduced-motion: no-preference) {
+  .critter.head:has(.face-bsod):hover .antenna {
+    animation: bot-flash 0.5s ease-out;
+  }
+  .critter.head:has(.face-bsod):hover .eyes {
+    animation: bot-blink-once 0.3s ease-in-out;
+  }
+  .critter.head.idle:has(.face-bsod):hover .eyes {
+    animation: bot-wake 0.6s ease-in-out;
+  }
+  .critter.head[data-head='fail']:has(.face-bsod):hover .face-bsod {
+    animation: bot-pulse 0.3s steps(2) 2;
+  }
+}
+@keyframes bot-blink-once {
+  50% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes bot-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes bot-charge {
+  0% {
+    opacity: 1;
+  }
+}
+@keyframes bot-charge-2 {
+  0% {
+    opacity: 0.25;
+  }
+  33% {
+    opacity: 1;
+  }
+}
+@keyframes bot-charge-3 {
+  0% {
+    opacity: 0.25;
+  }
+  66% {
+    opacity: 1;
+  }
+}
+@keyframes bot-off {
+  0% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.15;
+  }
+}
+@keyframes bot-spark {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  61%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* The live robot in the hero: gaze and tilt by the pointer (--look-x, --look-y, --head-tilt), blink, breathing, a hop and an antenna flash on a poke. */
+.critter-live {
+  display: inline-block;
+  animation: bot-breathe 3.4s ease-in-out infinite;
+  transform-origin: 50% 100%;
+}
+.critter-live .critter:has(.face-bsod) .pupil {
+  transform: translate(var(--look-x, 0px), var(--look-y, 0px));
+  transition: transform 0.2s ease-out;
+}
+.critter-live .critter.stale:has(.face-bsod) .pupil {
+  transform: translate(calc(var(--look-x, 0px) + 0.6px), calc(var(--look-y, 0px) - 1.2px));
+}
+.critter-live .critter:has(.face-bsod) g.head {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  rotate: var(--head-tilt, 0deg);
+  transition: rotate 0.2s ease-out;
+}
+.critter-live .critter:has(.face-bsod) .eyes {
+  animation: none;
+}
+.critter-live.blink .critter:has(.face-bsod) .eyes {
+  transform: scaleY(0.1);
+  transition:
+    transform 0.07s ease-in,
+    opacity 0.3s ease-out;
+}
+.critter-live.poked {
+  animation: bot-hop 0.5s ease-out;
+}
+/* A poke by state: work bursts its bits, charging jolts off the pad, stale shakes its head, asks waves, off flickers
+   a dim glimmer for a moment, broken shakes and sparks. */
+.critter-live.poked:has(.critter.busy:not([data-body='slump']) .face-bsod) .bit {
+  animation: bot-burst 0.5s ease-out;
+}
+.critter-live.poked:has(.critter.waits:not([data-body='slump']) .face-bsod) .light {
+  fill: #fff;
+}
+.critter-live.poked:has(.critter.stale .face-bsod) {
+  animation: bot-shake 0.5s ease-in-out;
+}
+.critter-live.poked:has(.critter.asks .face-bsod) .arm-l {
+  animation: bot-wave 0.5s ease-in-out;
+}
+.critter-live.poked:has(.critter.idle .face-bsod) {
+  animation: none;
+}
+.critter-live.poked .critter.idle:has(.face-bsod) .eyes {
+  animation: bot-wake 0.6s ease-in-out;
+}
+.critter-live.poked:has(.critter[data-body='slump'] .face-bsod) {
+  animation: bot-jitter 0.5s steps(6);
+}
+.critter-live.poked .critter[data-body='slump']:has(.face-bsod) .sparks {
+  animation: bot-spark 0.15s steps(1) infinite;
+}
+@keyframes bot-burst {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(1.6);
+  }
+}
+@keyframes bot-shake {
+  25% {
+    transform: rotate(-6deg);
+  }
+  75% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes bot-wave {
+  0%,
+  100% {
+    transform: rotate(160deg);
+  }
+  50% {
+    transform: rotate(130deg);
+  }
+}
+@keyframes bot-wake {
+  50% {
+    opacity: 0.2;
+  }
+}
+@keyframes bot-jitter {
+  0% {
+    transform: translateX(-1.5px);
+  }
+  50% {
+    transform: translateX(1.5px);
+  }
+}
+.critter-live.poked .critter:has(.face-bsod) .antenna {
+  animation: bot-flash 0.5s ease-out;
+}
+
+@keyframes bot-bit {
+  0% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-22px);
+  }
+}
+@keyframes bot-light {
+  0%,
+  33% {
+    opacity: 1;
+  }
+  34%,
+  100% {
+    opacity: 0.35;
+  }
+}
+@keyframes bot-breathe {
+  50% {
+    transform: scale(1.025, 1.015);
+  }
+}
+@keyframes bot-hop {
+  30% {
+    transform: translateY(-7px);
+  }
+  60% {
+    transform: translateY(0) scale(1.04, 0.96);
+  }
+}
+@keyframes bot-flash {
+  30% {
+    fill: #fff;
+    transform: scale(1.6);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .critter-live,
+  .critter-live *,
+  .critter[data-body],
+  .critter[data-body] *,
+  .critter[data-head],
+  .critter[data-head] * {
+    animation: none !important;
+    transition: none !important;
+  }
+  .critter-live .critter:has(.face-bsod) .pupil,
+  .critter-live .critter:has(.face-bsod) g.head,
+  .critter-live .critter:has(.face-bsod) .eyes {
+    transform: none !important;
+    rotate: none !important;
+  }
+}
+
+@keyframes tap {
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes wag {
+  from {
+    transform: rotate(-14deg);
+  }
+  to {
+    transform: rotate(16deg);
+  }
+}
+@keyframes blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes glow {
+  0% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.85;
+  }
+}
+@keyframes bob {
+  50% {
+    transform: translateY(-0.8px);
+  }
+}
+@keyframes face-glow {
+  0% {
+    opacity: 0.08;
+  }
+  50% {
+    opacity: 0.18;
+  }
+  100% {
+    opacity: 0.12;
+  }
+}
+@keyframes breathe {
+  50% {
+    transform: scale(1.025, 0.975);
+  }
+}
+@keyframes ring-out {
+  from {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+@keyframes hand-wiggle {
+  from {
+    transform: rotate(-14deg);
+  }
+  to {
+    transform: rotate(14deg);
+  }
+}
+@keyframes flag-wave {
+  from {
+    transform: rotate(-5deg);
+  }
+  to {
+    transform: rotate(5deg);
+  }
+}
+.ring-out {
+  animation: ring-out 1.4s ease-out infinite;
+}
+.hand-wiggle {
+  display: inline-flex;
+  animation: hand-wiggle 0.6s ease-in-out infinite alternate;
+}
+.flag-wave {
+  transform-origin: 10% 100%;
+  animation: flag-wave 0.8s ease-in-out infinite alternate;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ring-out,
+  .hand-wiggle,
+  .flag-wave {
+    animation: none;
+  }
+}
+@keyframes tilt {
+  from {
+    transform: rotate(-4deg);
+  }
+  to {
+    transform: rotate(4deg);
+  }
+}
+@keyframes sway {
+  from {
+    transform: rotate(-4deg);
+  }
+  to {
+    transform: rotate(4deg);
+  }
+}
+@keyframes hop {
+  to {
+    transform: translateY(-3px);
+  }
+}
+.scheme-board {
+  background-color: var(--panel);
+  background-image:
+    linear-gradient(
+      118deg,
+      transparent 12%,
+      color-mix(in srgb, var(--accent) 11%, transparent) 32%,
+      color-mix(in srgb, var(--claude) 9%, transparent) 46%,
+      color-mix(in srgb, var(--done) 8%, transparent) 60%,
+      transparent 82%
+    ),
+    linear-gradient(to right, color-mix(in srgb, var(--fg) 8%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in srgb, var(--fg) 8%, transparent) 1px, transparent 1px),
+    linear-gradient(to right, var(--panel) 3px, transparent 3px),
+    linear-gradient(to bottom, var(--panel) 3px, transparent 3px),
+    linear-gradient(color-mix(in srgb, var(--fg) 6%, var(--panel)), color-mix(in srgb, var(--fg) 6%, var(--panel)));
+  background-size:
+    100% 100%,
+    56px 56px,
+    56px 56px,
+    14px 14px,
+    14px 14px,
+    100% 100%;
+  background-position:
+    0 0,
+    1px 1px,
+    1px 1px,
+    0 0,
+    0 0,
+    0 0;
+  border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent);
+  box-shadow:
+    inset 0 0 0 5px var(--panel),
+    inset 0 0 0 6px color-mix(in srgb, var(--fg) 16%, transparent);
+}
+.scheme-board::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: calc(50% - 10px);
+  width: 20px;
+  height: 6px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--fg) 30%, transparent);
+  border-bottom: 0;
+  border-radius: 6px 6px 0 0;
+  background: var(--bg);
+  pointer-events: none;
+}
+.card .scheme-board::after {
+  background: var(--panel);
+}
+.scheme-board [data-frame]:not([data-lit]) {
+  border-color: color-mix(in srgb, var(--fg) 30%, transparent);
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+}
+/* Unlayered, so these beat the utilities of the chips and their state marks. */
+.scheme-board .chip-body {
+  border-radius: 4px;
+}
+.scheme-board .chip-body::before {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border: 1px solid color-mix(in srgb, var(--fg) 22%, transparent);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.scheme-board [data-node][data-class='custom'] .chip-body::before {
+  border-color: var(--accent);
+}
+.scheme-board [data-node]:not([data-lit]) .chip-body {
+  box-shadow:
+    0 0 0 1px var(--panel),
+    0 2px 0 0 color-mix(in srgb, black 25%, transparent);
+}
+.scheme-board [data-dot] {
+  top: 3px;
+  right: 3px;
+  box-shadow: none;
+}
+.scheme-board [data-now] {
+  top: 3px;
+  left: 3px;
+  box-shadow: none;
+}
+.scheme-board [data-root-mark],
+.scheme-board [data-asleep],
+.scheme-board [data-off] {
+  top: 1px;
+  right: 1px;
+  width: 12px;
+  height: 12px;
+  box-shadow: none;
+}
+.scheme-board [data-held],
+.scheme-board [data-down] {
+  right: 1px;
+  bottom: 1px;
+  width: 12px;
+  height: 12px;
+  box-shadow: none;
+}
+@keyframes chip-pulse {
+  50% {
+    box-shadow: 0 0 16px 4px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+}
+@keyframes critter-wave {
+  20%,
+  60% {
+    transform: translate(2px, -13px) rotate(-22deg);
+  }
+  40%,
+  80% {
+    transform: translate(2px, -13px) rotate(14deg);
+  }
+}
+@keyframes critter-perk {
+  30% {
+    transform: translateY(-2px) scaleY(1.04);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .critter:hover .paw-r {
+    animation: critter-wave 0.8s ease-in-out;
+  }
+  .critter:hover .body {
+    animation: critter-perk 0.8s ease-out;
+  }
+}
+@keyframes zzz {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.6);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(7px, -12px) scale(1.15);
+  }
+}
+
+/* The mechanic scene: four props take a quarter of one 8s cycle each, the head bobs and tilts with each. */
+.mechanic-phase {
+  opacity: 0;
+  animation: mechanic-phase 8s linear infinite;
+}
+.mechanic-phase-1 {
+  animation-delay: 2s;
+}
+.mechanic-phase-2 {
+  animation-delay: 4s;
+}
+.mechanic-phase-3 {
+  animation-delay: 6s;
+}
+.mechanic-head {
+  transform-origin: 50% 90%;
+  animation: mechanic-head 8s ease-in-out infinite;
+}
+@keyframes mechanic-phase {
+  0%,
+  24.9% {
+    opacity: 1;
+  }
+  25%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes mechanic-head {
+  0% {
+    transform: translateY(0) rotate(-8deg);
+  }
+  12.5% {
+    transform: translateY(-1.5px) rotate(-4deg);
+  }
+  25% {
+    transform: translateY(0) rotate(7deg);
+  }
+  37.5% {
+    transform: translateY(-2px) rotate(3deg);
+  }
+  50% {
+    transform: translateY(0) rotate(-6deg);
+  }
+  62.5% {
+    transform: translateY(-1.5px) rotate(6deg);
+  }
+  75% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  81.25% {
+    transform: translateY(-1px) rotate(3deg);
+  }
+  87.5% {
+    transform: translateY(0) rotate(-3deg);
+  }
+  93.75% {
+    transform: translateY(-1px) rotate(3deg);
+  }
+  100% {
+    transform: translateY(0) rotate(-8deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .critter * {
+    animation: none !important;
+  }
+  .dot.pulse {
+    animation: none;
+  }
+  .mechanic-phase,
+  .mechanic-head {
+    animation: none;
+  }
+  .mechanic-phase-0 {
+    opacity: 1;
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-4px);
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.tile .cursor {
+  margin-left: 1px;
+  font-family: var(--font-mono);
+  color: var(--accent);
+  animation: cursor 1s steps(1) infinite;
+}
+.critter .screen {
+  filter: drop-shadow(0 0 2px var(--accent));
+}
+@keyframes cursor {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tile .cursor {
+    animation: none;
+  }
+}
+
+@keyframes widen-glint {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+.widen-glint {
+  animation: widen-glint 1.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .widen-glint {
+    animation: none;
+  }
+}
+
+.mark-pop {
+  animation: mark-pop 0.9s ease-out;
+}
+.mark-burst {
+  animation: burst 0.9s ease-out forwards;
+}
+.robot-rock {
+  transform-origin: 50% 100%;
+  animation: sway 1.6s ease-in-out infinite alternate;
+}
+@keyframes mark-pop {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  25% {
+    transform: scale(2.2);
+  }
+  45% {
+    transform: scale(0.8);
+  }
+  65% {
+    transform: scale(1.7);
+  }
+}
+@keyframes burst {
+  from {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  to {
+    transform: scale(3.4);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mark-pop,
+  .mark-burst,
+  .robot-rock {
+    animation: none;
+  }
+}
+
+.bulb-sway {
+  transform-origin: 50% 0;
+  animation: sway 5s ease-in-out infinite alternate;
+}
+.bulb-glow {
+  transition: opacity 150ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bulb-sway {
+    animation: none;
+  }
+  .bulb-glow {
+    transition: none;
+  }
+}
+
+/* The UI kit's Motion filter stills every CSS animation in its page; its samples also honour reduced motion. */
+[data-motion='off'] * {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-kit-anim] {
+    animation: none !important;
+  }
+}
+
+@keyframes away-steam {
+  0% {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+.away-steam {
+  animation: away-steam 2.4s ease-out infinite;
+}
+.away-puff {
+  animation-duration: 2s;
+}
+@keyframes away-pin {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(1.2);
+  }
+}
+.away-pin {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  animation: away-pin 0.25s ease-out;
+}
+.away-move {
+  transition: height 0.4s ease-in-out;
+}
+@keyframes away-fall {
+  to {
+    opacity: 0;
+    transform: translateY(40px) rotate(40deg);
+  }
+}
+.away-fall {
+  transform-box: fill-box;
+  transform-origin: 50% 0;
+  animation: away-fall 0.8s ease-in forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .away-steam,
+  .away-fall,
+  .away-pin {
+    animation: none;
+  }
+  .away-move {
+    transition: none;
+  }
+}
+
+@keyframes hero-glow-breathe {
+  50% {
+    opacity: 0.6;
+    transform: scale(0.94);
+  }
+}
+@keyframes hero-glow-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@keyframes hero-glow-flicker {
+  0%,
+  86%,
+  100% {
+    opacity: 1;
+  }
+  88% {
+    opacity: 0.35;
+  }
+  91% {
+    opacity: 0.9;
+  }
+  93% {
+    opacity: 0.25;
+  }
+}
+.hero-glow-breathe {
+  animation: hero-glow-breathe 3.2s ease-in-out infinite;
+}
+.hero-glow-pulse {
+  animation: hero-glow-pulse 1.6s ease-in-out infinite;
+}
+.hero-glow-flicker {
+  animation: hero-glow-flicker 5s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-glow-breathe,
+  .hero-glow-pulse,
+  .hero-glow-flicker {
+    animation: none;
+  }
+}

@@ -1,0 +1,103 @@
+Owner: renovator; loads where a brief names it: every issue step and the area runs of keeper, scribe and renovator.
+
+# Architecture
+
+The detail of `CLAUDE.md`'s Map, by the same paths.
+
+- `.run/patrol.db`: sessions, task stages and journal (`patrol task show|log KEY`), card facts and parts, a task's Next
+  items, MR snapshots and events, reviews.
+- `_work/`: ignored by this repo; its `.gitignore` admits only the card files and the agent files listed here.
+  `_work/<feature>/` holds `tasks`, `team`, `issues`, `cmux` or `bus`, `_work/shared/<name>/` `items` or `make`.
+- `_work/tasks/<KEY>/task.md`: patrol renders the header up to `<!-- /patrol -->` from `patrol.db` (`patrol task
+  set`), the prose below is the planner's; the header's `## Next` checklist is the task's Next items in `patrol.db`;
+  `notes-*.md` and the planner's `design.json` beside it. A part's steps keep their files under `_work/shared/items/ID/`.
+- `_work/team/<name>/`: committed by patrol after each run: `notes.md`, which every run of the agent reads in its brief,
+  and `files/`, the files sent with messages, not committed. The renovator's `plans/<slug>.md` are its plans; other
+  sessions read them; its plan items are filed as issues, each with an `after:groom:user` approval. patrol takes a plan item's
+  state from its issue in `patrol.db` and lists it in the renovator's deep brief; it writes no plan file for it.
+- Repo instructions: shown and edited on the page; the planner names the open ones of its repos in the design's parts.
+- `config.yml`: its root keys the feature names; the page's Config section shows every value in effect.
+  `claude.profiles` maps a profile name to its Claude config dir; what changes this repo runs on the profile named
+  `patrol`, what touches the work repos (the planner, chats, part and review steps, rollouts, the foreman and inspector)
+  on the one named `work`, and a name `claude.profiles` lacks runs on Claude's default config dir. A steward issue's
+  proposed config is written by its land once both the landed build and the running `bin/patrol` accept it; one only the
+  running build refuses stays open until the next reload or start, which writes it under the main lock once its new
+  build accepts it.
+- origin holds one signed commit per release tag, each on the last (`patrol-release`, `app/internal/selfrelease`), with a
+  GitHub Release once its check is green; local main is never pushed or rewritten.
+- `bin/patrol`: only start (`scripts/start`) and a reload build and replace it, from HEAD in the build tree
+  `_work/issues/build`; `scripts/patrol` runs it and never builds.
+- `local/`: `claude/` (linked as `.claude/settings.local.json` and `.mcp.json`; `claude/plugin/` is the `local` plugin,
+  whose `local:<skill>` holds a skill's site half), `bin/`, `CLAUDE.md` (linked as `CLAUDE.local.md`),
+  `repositories.yaml` and `repos.md`. `local init` seeds it from `local.example/`.
+- `.claude/worker/`: the `settings.json` template is rendered at each step.
+- `.claude/agents/`: `reviewer.md` reviews every change (issue, part) against its plan and the prose rules, and
+  another person's MR against its description and the repo's rules, its prose only against the repo's own comment
+  rules; `editor.md` writes every text for people from its facts and drafts a part's texts, `sage.md` gives a second
+  opinion on one hard question. patrol's runner drives an issue through `steward.md` (triage), `lead.md` (groom),
+  `architect.md` (plan), `coder.md`, `reviewer.md`, `designer.md` (mockup, design check) and its own checks; a part
+  through the steps `scripts/patrol flow` prints, patrol running the repo's listed checks and `tester.md` the test step,
+  when the design sets `test`; a review item through review, refute, edit and post, the reviewer also answering a user
+  comment with an `answer` that an `answer-edit` passes through the editor.
+- A pull request of patrol's GitHub repository, taken on the page, is an issue with `Shape.Pull` and a row in `item_pull`,
+  on the route review, accept, code by patrol, checks, land (`app/internal/flow/pull.go`). Taking one needs push right on
+  origin. Before the user's accept its code is only fetched under `refs/patrol/` and read as a diff; the accept holds for
+  one head, and the land is one commit authored by its author.
+- Each role keeps one conversation per issue or part: a later code, review, plan, groom, mockup or design round (a part:
+  code, review and plan) resumes its role's previous round under the prompt-cache TTL and `sessions.context_save`
+  (`ChainConversation`, `app/internal/engine/conversation.go`); a fresh launch gets each role's last typed handoff in its
+  brief (`briefHandoffs`, `app/internal/tracker/brief.go`). A code round is followed by quick checks of the changed files
+  (`Output.Quick`).
+- `app/internal/engine` holds the tick and a handler per item kind and imports no flow; `app/internal/partflow`,
+  `app/internal/reviewflow` and the issue flow in `app/internal/issueflow` plug into it, and `issueflow.Build` alone wires
+  them. `engine`, `partflow` and `reviewflow` import neither `issueflow`, nor `gate`, `area` and `preview`, nor each other. `app/internal/flowtest` is the test harness over `engine`
+  alone: the tests of `partflow` and `reviewflow` build on it, never on `issueflow` or each other
+  (`TestFlowPackagesStandApart`). `app/internal/issueflow/checks` runs the check commands of an issue, a land batch and
+  main over `engine`, imports no flow, and `issueflow` wires it through its `Host`. `app/internal/issueflow/land` holds
+  the land ticket, the lands of an issue and a batch and their records over `engine`, reaches the checks through its own
+  interface, and it and `issueflow/checks` import neither each other nor a flow.
+- Chokepoints, one each: git runs through `proc.GitCmd` (`app/internal/proc/git.go`); a worktree is added, listed and
+  removed only in `app/internal/checkout`; a Claude launch's argv is built in `app/internal/claude` and its use recorded
+  in `app/internal/launch`; a write transaction is `store.Tx` (`app/internal/store/query.go`); a forge HTTP call goes
+  through `app/internal/gitlab/client.go`.
+- The page has three entries: the desktop's loopback listener and the `remote` feature's two for phones, the tailnet
+  entry, which `tailscale serve` forwards to, on until the user turns it off or patrol finds Tailscale stopped, and the LAN entry, patrol's own TLS port on
+  the home network, off until the user turns it on; turning `remote` off switches both off. A paired device's token,
+  never a header, is the credential on both. Each route (`app/internal/web/routes.go`) and page command says whether it
+  serves the desktop, the phones or both.
+- A feature is `app/features/<name>/`, importing only `patrol/sdk` (`app/sdk/imports_test.go`): its row, commands,
+  grants, jobs and page sections, over the sdk's services (`app/sdk/<service>/`); a local one registers with
+  `sdk.RegisterLocal`. A module's `Pins` are composed from the sdk's parts (`docs/ui/pages/pins.md`).
+  Adding a built-in: `.claude/skills/feature/SKILL.md`.
+  A local feature's source is `local/features/NAME` or the dir its `path` key in `config.yml` names, absolute or `~/`,
+  which then needs a `sandbox.filesystem.denyWrite` entry and an `Edit(~/DIR/**)` or `Edit(//ABS/**)` deny in
+  `local/claude/settings.json`.
+  `scripts/patrol feature check NAME` vets, tests and lints it. A feature declares its cmux sidebar block through
+  `Module.Sidebar`, the one row API of built-in and local features (`docs/ui/pages/cmux.md`); the user's per-feature
+  switch hides the block. An entry of the sidebar's Features block is a `pin` row on page `sidebar`, published through
+  `Module.SidebarEntries`, which the switch leaves alone. Pins and sidebar rows share one command check,
+  `Registry.CommandWhy`: a feature's own commands, its parent's, and those whose `SentBy` names the feature.
+- The area role (the agents with an `area` block in `app/internal/agents/agents.yml`, intervals overridden by config's
+  `team.agents`): an agent for one part of patrol, with its scope and topics. The jobs are its features': a feature row's
+  `Scripts` (`scripts/jobs/<feature>/<name>`, job id `<feature>/<name>`) and its `Deep` period (job `<feature>/deep`, one
+  feature per agent) go to the area of the row's `Expert`, so swapping the Expert moves them. A feature row has an
+  `Expert` if and only if it has `Scripts` or `Deep`. patrol runs each script on its
+  own period and timeout (exit 0: fine; else stdout holds the facts), kept in `job_run` (`scripts/patrol job runs AGENT`). Its brief's first line names the features it is expert of. patrol runs the agent
+  headless and read-only but for its own `_work/team/<name>/` and the doc files its seat names in `Writes` (exact
+  `docs/*.md`, never one a session always loads; the gate refuses other paths, the sandbox locks them; patrol commits
+  only those files after the run, blocks the commit and files a security issue when the diff holds a secret or a
+  site name, and shows the diff in the agent's banter) (`area:AGENT:N`): on call when a job fails with new
+  output (the agent's standing `job.failed` subscription), a deep pass by interval, an answer to `scripts/patrol area
+  say`; it files the issues and jobs the run returns, files its instructions as proposals the user approves and asks the
+  user in Your move for an action only they can take (`asks`, `scripts/patrol area asks`): the user answers done,
+  refused or with text, and the agent gets the answer as a message. It tells itself what to remember in `notes.md`, and
+  patrol tells it when an issue it filed settles.
+- The area role's code stands in `app/internal/area` (rows, runs, outputs) and its clusters: `areaboard` (the board),
+  `areaout` (outcomes), `areachat` (chats), `areamsg` (message settling), `areabrief` (the prompts, the leaders'
+  share included) and `arearun` (the run lifecycle, deep passes and waits, over small collaborator interfaces). Each
+  imports `area` and a small `Host` interface that `app/internal/patrol/*host.go` implements; only `areamsg` imports
+  another, `areaout`.
+- The leaders `steward` (issues), `foreman` (task parts, `foreman.md`) and `inspector` (reviews, `inspector.md`) also
+  answer typed actions patrol carries out. Their intake is the user's switch on the page or `patrol intake`, off until
+  turned on. An off intake also holds the next step of their auto items in work; the user's Start, Stop or Auto on an
+  item (`item-start|item-stop|item-auto`) outlasts the switch, and a step already running ends.

@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [],
+    "deny": []
+  },
+  "sandbox": {
+    "network": {
+      "allowedDomains": []
+    },
+    "excludedCommands": []
+  }
+}

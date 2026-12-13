@@ -1,0 +1,275 @@
+// Package flow decides an item's next move from its typed state; it does no IO, so every path is a table test.
+package flow
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"patrol/internal/contract"
+	"patrol/internal/session"
+	"patrol/internal/tracker"
+)
+
+// ReviewSessions is what the review flow needs of patrol's sessions.
+type ReviewSessions interface {
+	Get(ctx context.Context, name string) (*session.Session, error)
+	Models() *session.Models
+	FolderProfile(path string) string
+	Transcript(s *session.Session) string
+	OpenReviewChat(ctx context.Context, id int64, cwd, claudeID, profile, prompt string, mdl session.Model) error
+}
+
+// Decision kinds.
+const (
+	Launch  = "launch" // run Step as Role at Tier
+	AskUser = "ask"    // ask the user Ask
+	Land    = "land"   // land the worktree as it stands
+	Ship    = "ship"   // squash and push the part's branch
+	Post    = "post"   // push the part's fixes and post the drafted replies
+	Make    = "make"   // run the make_after_review targets on the part's worktree
+	Await   = "await"  // open Step for the MR or rollout event that ends it
+	Done    = "done"   // settle the part done
+	Drop    = "drop"   // close as wontfix
+	Leader  = "leader" // the kind's leader handles Reason
+	Hold    = "hold"   // a step runs or the user has not answered
+	Accept  = "accept" // take the issue as it stands: review and design are no longer required
+	Wait    = "wait"   // the item waits for the user's action Reason
+)
+
+// Ask kinds: what an ask settles, told by the step it follows.
+const (
+	AskMockup  = "mockup"
+	AskFinal   = "final"
+	AskWontfix = "wontfix"
+	AskGroom   = "groom"
+	AskShip    = "ship"
+	AskThreads = "threads"
+	AskDone    = "done"
+	AskBlocked = "blocked"
+	AskTriage  = "triage"
+	AskCap     = "cap"
+	// AskPull asks to take a reviewed pull request, AskPullStuck what to do with one that cannot go on.
+	AskPull      = "pull"
+	AskPullStuck = "pull-stuck"
+)
+
+const (
+	// ReasonDispute is the amend that puts a check's standing blockers to the lead.
+	ReasonDispute = "dispute"
+	// KeptCard ends the steward's reason when the lead's dispute amend kept the card.
+	KeptCard = "the lead kept the card"
+	// ReasonMainRed holds an issue whose checks fail only as main does, until main moves.
+	ReasonMainRed = "main is red"
+	// ReasonProposals is a part whose code round left proposed files open; it goes on once none is open.
+	ReasonProposals = tracker.RefProposals
+	// ReasonAwaitsBuild holds a landed breakage until patrol runs its commit.
+	ReasonAwaitsBuild = "waits for a reload that runs its landed commit"
+	// ReasonBuildFailed starts the steward's reason for a breakage whose reload failed; the error follows.
+	ReasonBuildFailed = "the reload after its land failed: "
+	// ReasonThreadsAnswered marks the message that relays the user's answer to the leader.
+	ReasonThreadsAnswered = "the user answered the question threads"
+	// ReasonSortReworked starts the leader's reason for the user's Rework of the thread sort; the user's text follows.
+	ReasonSortReworked = "the user reworked the thread sort: "
+	// ReasonReplayRuns holds an issue until the gate replay of its tree is stored.
+	ReasonReplayRuns = "waits for the gate replay of its tree"
+
+	reasonWaiting = "waiting for the user"
+	reasonRuns    = "a step runs"
+	reasonComment = "user comment"
+	reasonDropped = "the user dropped it"
+)
+
+// Resolution is a resolved conflict: the set-aside lane's change hash, and the conflicted files plus those the worktree
+// now patches differently; both empty when the conflicted files are unknown.
+type Resolution struct {
+	Tree  string
+	Files []string
+}
+
+// Input is everything the decision reads.
+type Input struct {
+	Item         tracker.Item
+	Steps        []tracker.Step // the current attempt, oldest first
+	Past         []tracker.Step // the ended review and design steps of earlier attempts
+	Accepted     *tracker.Accepted
+	Groom        *tracker.Step // the newest groomed step of any attempt; its asks go first, its start is when the card was last read
+	RetryStep    string        // the step the steward or the user last asked to rerun
+	RetriedAfter int64         // the newest step when they asked
+	RetrySeq     int64         // the feed seq of that request
+	Asks         []tracker.Ask
+	StepAsks     []tracker.StepAsk // an issue's open asks to the user, each bound to a step
+	Unanswered   []tracker.Comment
+	Changed      []string // the worktree's files against main
+	Tree         string   // the worktree's tree as it stands
+	Base         string   // the main commit an issue's worktree sits on; empty for a part
+	SameReview   int64    // the newest review step whose snapshot, moved onto Base, is the tree with the same local/ edits; 0: none
+	Conflict     []string // the worktree's files still holding a conflict with main
+	Behind       bool     // main is not an ancestor of an issue's worktree HEAD
+	Resolved     *Resolution
+	Approved     []Reason // tap reasons the user's answered Land already covered
+	LandReload   bool     // the newest answered Land had the reload toggle on
+	LevelReload  bool     // the issue's confirm level reloads patrol right after its land
+	Carried      bool     // that Land covered a reviewed tree and only a rebase onto main or a conflict resolution changed it since
+	CardAt       int64    // when the newest groom was stored
+	PlanAt       int64    // when the newest plan was stored
+	WorkAt       int64    // when the newest groom version that added or changed a fix or done_when entry was stored
+	Comments     []tracker.Comment
+	Plain        []string         // the files outside git the land writes
+	Threads      *tracker.Threads // a part's newest threads doc
+	ThreadsAt    int64            // when it was stored
+	Limits       Limits           // zero: DefaultLimits
+	Bare         bool             // a part with no spec; the zero value means it has one
+	Pick         []string         // the names the user must pick one from before a ship
+	Proposals    int              // a part's proposals the user has neither applied nor rejected
+	Moved        []MovedFile      // an issue's waiting proposals of files outside git whose live file changed since
+	RejectedAt   int64            // when the user last rejected one of a part's proposals
+
+	ChecksRetriedAfter int64 // the newest step when a leader's checks retry carried text; 0 for none
+	AcceptRetrySeq     int64 // the feed seq of the newest retry not made by patrol, the only one that voids an accept
+
+	AcceptedNotes []contract.Finding // the findings the user accepted at Ship
+
+	AwaitsBuild bool   // a landed breakage whose commit the running patrol lacks
+	BuildFailed string // the error of the reload after the land, which no later retry has answered
+
+	GateReplay *tracker.GateReplay // the gate replay of Tree; nil when there is none yet
+
+	Pull *tracker.Pull // the pull request the issue lands; nil for none
+
+	Gates Gates // the runner's facts about Next's move, which only Decide reads
+
+	grooms   []tracker.Step // the lead's steps withoutCard took out
+	accepted bool           // an accept stands: the issue goes on as it stands, to the Land question
+}
+
+// AskSpec is a question for the user; the text is written from it, the options are fixed.
+type AskSpec struct {
+	Kind    string           `json:"kind"`
+	Step    int64            `json:"step"`
+	Options []tracker.Option `json:"options"`
+	Shots   bool             `json:"shots"` // before/after or mockup shots go with it
+	Reasons []Reason         `json:"reasons,omitempty"`
+}
+
+// Decision is the next move.
+type Decision struct {
+	Kind   string             `json:"kind"`
+	Step   string             `json:"step,omitempty"`
+	Role   string             `json:"role,omitempty"`
+	Tier   tracker.Tier       `json:"tier,omitzero"` // zero fields take the agent's configured ones
+	Ask    *AskSpec           `json:"ask,omitempty"`
+	Reason string             `json:"reason,omitempty"`
+	Notes  []contract.Finding `json:"notes,omitempty"` // shoulds and nits that ride along, never a round
+	// Dispute is the blockers a dispute amend puts to the lead.
+	Dispute []contract.Finding `json:"dispute,omitempty"`
+	// Refresh moves the worktree onto main before the step: a rerun should see main's fixes.
+	Refresh bool `json:"refresh,omitempty"`
+	Queued  bool `json:"queued,omitempty"` // checks only the land ticket holder runs
+	// Narrow is the files a review launch is limited to: the conflict resolution changed only these.
+	Narrow []string `json:"narrow,omitempty"`
+	// Delta is the newest earlier review round with a verdict a review launch reads; with Whole empty it limits the
+	// review to the change since that round.
+	Delta *Delta `json:"delta,omitempty"`
+	// Reload is a Land that reloads patrol right after it: the user answered Land with the reload toggle on.
+	Reload bool `json:"reload,omitempty"`
+	// UserAsk marks a Hold on an open before:* ask of the user, not an agent's check.
+	UserAsk bool `json:"user_ask,omitempty"`
+	// Bind is the bind of the ask or check a Hold waits on.
+	Bind string `json:"bind,omitempty"`
+	// Moved is the proposed files outside git that changed since, which a code launch in place of a review proposes again.
+	Moved []MovedFile `json:"moved,omitempty"`
+	// PastApproval is a review's Post the user let go out beside their own approval of the head.
+	PastApproval bool `json:"past_approval,omitempty"`
+	// Quick is a checks launch that runs only the quick set before review.
+	Quick bool `json:"quick,omitempty"`
+	// Add is the files the launched plan or groom must name.
+	Add []string `json:"add,omitempty"`
+}
+
+// MovedFile is a waiting proposal of a file outside git whose live file changed since it was proposed.
+type MovedFile struct {
+	Proposal int64
+	Shown    string
+}
+
+// MovedNote is the patrol comment that says the file of the proposal moved; it starts with a prefix naming the proposal.
+func MovedNote(m MovedFile) string {
+	return movedPrefix(m.Proposal) + m.Shown + " changed since it was proposed: propose it again from the live file, " +
+		"or withdraw the proposal."
+}
+
+func movedPrefix(id int64) string { return fmt.Sprintf("Proposal %d: ", id) }
+
+// Delta is the newest earlier review round with a verdict; Base is the main commit that round sat on, Whole why the
+// whole change is reviewed again ("" for a delta review), Back why the change went back to code after that round.
+type Delta struct {
+	Step     int64              `json:"step"`
+	Round    int                `json:"round,omitempty"`
+	Base     string             `json:"base,omitempty"`
+	Findings []contract.Finding `json:"findings"`
+	Removed  []string           `json:"removed,omitempty"`
+	Whole    string             `json:"whole,omitempty"`
+	Back     string             `json:"back,omitempty"`
+	Last     bool               `json:"last,omitempty"` // the launch is the last review round before rounds_steward
+}
+
+// Next is the item's next move.
+func Next(in *Input) Decision {
+	switch in.Item.Kind {
+	case tracker.KindIssue:
+		return nextIssue(in)
+	case tracker.KindPart:
+		return nextPart(in)
+	case tracker.KindReview:
+		return nextReview(in)
+	}
+
+	return Decision{Kind: Hold, Reason: fmt.Sprintf("no flow for a %q item", in.Item.Kind)}
+}
+
+func launch(in *Input, step string) Decision {
+	d := Decision{Kind: Launch, Step: step, Role: roleOf(step)}
+	d.Tier = in.Item.Shape.Tier(d.Role)
+
+	// The editor's configured model serves edit and answer-edit; a part's draft writes its texts anew on opus.
+	if step == tracker.StepDraft {
+		d.Tier.Model = tracker.ReviewOpus
+	}
+
+	return d
+}
+
+// roleOf is the role that runs a step, "" for an unknown step.
+func roleOf(step string) string {
+	return map[string]string{
+		tracker.StepTriage: tracker.RoleSteward, tracker.StepGroom: tracker.RoleLead, tracker.StepPlan: tracker.RoleArchitect,
+		tracker.StepMockup: tracker.RoleDesigner, tracker.StepDesign: tracker.RoleDesigner,
+		tracker.StepCode: tracker.RoleCoder, tracker.StepChecks: tracker.RolePatrol,
+		tracker.StepReview: tracker.RoleReviewer, tracker.StepRefute: tracker.RoleReviewer, tracker.StepAnswer: tracker.RoleReviewer,
+		tracker.StepTest: tracker.RoleTester, tracker.StepDraft: tracker.RoleEditor, tracker.StepEdit: tracker.RoleEditor,
+		tracker.StepAnswerEdit: tracker.RoleEditor, tracker.StepShip: tracker.RolePatrol,
+		tracker.StepPost: tracker.RolePatrol, tracker.StepCI: tracker.RolePatrol,
+		tracker.StepTeamReview: tracker.RolePatrol, tracker.StepMerged: tracker.RolePatrol, tracker.StepRollout: tracker.RolePatrol,
+		tracker.StepMake: tracker.RolePatrol,
+	}[step]
+}
+
+func questionOf(question, report string) string {
+	if strings.TrimSpace(question) != "" {
+		return question
+	}
+
+	return report
+}
+
+// openText is the open plan's report and its options, one line.
+func openText(last *tracker.Step) string {
+	parts := []string{last.Output.Report}
+	if p := last.Output.Plan; p != nil {
+		parts = append(parts, p.Options...)
+	}
+
+	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return strings.TrimSpace(s) == "" }), "; ")
+}

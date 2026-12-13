@@ -1,0 +1,404 @@
+{
+  "argv": [
+    "claude",
+    "-p",
+    "--agent",
+    "architect",
+    "--model",
+    "opus",
+    "--effort",
+    "high",
+    "--disable-slash-commands",
+    "--permission-mode",
+    "auto",
+    "--permission-prompts",
+    "none",
+    "-n",
+    "item:1:architect:1",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--json-schema",
+    "SCHEMA",
+    "--settings",
+    "ROOT/bin/worker-settings-architect.json",
+    "--strict-mcp-config"
+  ],
+  "cwd": "REPOS/svc-T-1",
+  "tools": [
+    "Read",
+    "Grep",
+    "Glob",
+    "Bash",
+    "Write",
+    "StructuredOutput"
+  ],
+  "disallowed_tools": [
+    "Agent",
+    "Edit"
+  ],
+  "plugins": {
+    "cc-plugin-sec-default@builtin": false,
+    "local@patrol-local": false
+  },
+  "deny_write": [
+    "ROOT/local",
+    "ROOT/.git",
+    "ROOT/_work/.git",
+    "~/Library/Caches/patrol-host"
+  ],
+  "deny_read": [
+    "ROOT/.run/patrol.db",
+    "ROOT/.run/patrol.db-wal",
+    "ROOT/.run/patrol.db-shm",
+    "ROOT/.run/backup",
+    "ROOT/.run/devkube-auth",
+    "ROOT/.run/remote-lan"
+  ],
+  "settings": {
+    "$schema": "https://json.schemastore.org/claude-code-settings.json",
+    "autoMode": {
+      "allow": [
+        "$defaults",
+        "Editing files in the worker's working directory (its own git worktree) and committing them there with git add, commit, rm, mv and restore, including changes that grant access, permissions or group membership or change infrastructure configs (e.g. an access-control config): the commit stays local until the user reviews the branch and approves the push. This does not cover writing, moving or deleting Makefile, *.mk, .gitlab-ci.yml, anything under .claude/, CLAUDE.md or CLAUDE.local.md by any means; committing secrets or credentials; amend, rebase, reset, push or fetch; git -C or -c; or any path outside that worktree, except the part's own drafts dir _work/tasks/<task>/proposed-<id> under ROOT, where a whole new file the worker may not write goes to be handed over with patrol propose"
+      ],
+      "environment": [
+        "$defaults",
+        "This session is a worker in its own git worktree of a repo under REPOS; it cannot push, and its commits reach origin only through patrol after the user reviews the branch and approves the push"
+      ]
+    },
+    "disableClaudeAiConnectors": true,
+    "enabledPlugins": {
+      "cc-plugin-sec-default@builtin": false,
+      "claude-md-management@claude-plugins-official": false,
+      "local@patrol-local": false,
+      "plugin-dev@claude-plugins-official": false
+    },
+    "hooks": {
+      "PostToolUse": [
+        {
+          "hooks": [
+            {
+              "command": "[ -z \"$PATROL_SESSION\" ] || ROOT/bin/patrol hook ran",
+              "type": "command"
+            }
+          ],
+          "matcher": "Bash"
+        }
+      ],
+      "PreToolUse": [
+        {
+          "hooks": [
+            {
+              "command": "ROOT/bin/patrol hook bash || { c=$?; [ -z \"$PATROL_SESSION\" ] && exit $c; [ $c -eq 2 ] || echo \"patrol hook bash failed: exit $c\" >&2; exit 2; }",
+              "type": "command"
+            }
+          ],
+          "matcher": "Bash"
+        },
+        {
+          "hooks": [
+            {
+              "command": "ROOT/bin/patrol hook bash || { c=$?; [ -z \"$PATROL_SESSION\" ] && exit $c; [ $c -eq 2 ] || echo \"patrol hook bash failed: exit $c\" >&2; exit 2; }",
+              "type": "command"
+            }
+          ],
+          "matcher": "Write|Edit|NotebookEdit"
+        },
+        {
+          "hooks": [
+            {
+              "command": "ROOT/bin/patrol hook browser",
+              "type": "command"
+            }
+          ],
+          "matcher": "mcp__browser__eval"
+        }
+      ],
+      "SessionEnd": [
+        {
+          "hooks": [
+            {
+              "command": "[ -z \"$PATROL_SESSION\" ] || ROOT/bin/patrol hook session-end",
+              "type": "command"
+            }
+          ]
+        }
+      ],
+      "SessionStart": [
+        {
+          "hooks": [
+            {
+              "command": "[ -z \"$PATROL_SESSION\" ] || ROOT/bin/patrol hook session-start --audit",
+              "timeout": 10,
+              "type": "command"
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "command": "[ -z \"$PATROL_SESSION\" ] || ROOT/bin/patrol hook stop",
+              "type": "command"
+            }
+          ]
+        }
+      ],
+      "StopFailure": [
+        {
+          "hooks": [
+            {
+              "command": "[ -z \"$PATROL_SESSION\" ] || ROOT/bin/patrol hook stop",
+              "type": "command"
+            }
+          ]
+        }
+      ],
+      "UserPromptSubmit": [
+        {
+          "hooks": [
+            {
+              "command": "[ -z \"$PATROL_SESSION\" ] || ROOT/bin/patrol hook prompt",
+              "type": "command"
+            }
+          ]
+        }
+      ]
+    },
+    "permissions": {
+      "allow": [
+        "Bash(go build *)",
+        "Bash(go vet *)",
+        "Bash(go test *)",
+        "Bash(go list *)",
+        "Bash(go mod *)",
+        "Bash(golangci-lint run *)",
+        "Bash(golangci-lint fmt *)",
+        "Bash(scripts/lint)",
+        "Bash(scripts/lint *)",
+        "Bash(scripts/withdrafts *)",
+        "Bash(scripts/onbase *)",
+        "Bash(git diff *)",
+        "Bash(git status *)",
+        "Bash(git log *)",
+        "Bash(git add *)",
+        "Bash(git commit *)",
+        "Bash(git rm *)",
+        "Bash(git mv *)",
+        "Bash(git restore *)",
+        "Bash(ROOT/bin/patrol say *)",
+        "Bash(ROOT/bin/patrol session saved)",
+        "Bash(ROOT/bin/patrol make *)",
+        "Bash(ROOT/bin/patrol propose *)",
+        "Bash(ROOT/bin/patrol worktree import *)",
+        "Bash(ROOT/bin/patrol worktree cherry-pick *)",
+        "Bash(ROOT/bin/patrol devkube *)",
+        "Bash(ROOT/bin/patrol ask *)",
+        "Bash(ROOT/bin/patrol issue add *)",
+        "Bash(ROOT/bin/patrol repos-sync *)",
+        "Bash(ROOT/bin/patrol repos list)",
+        "Bash(ROOT/bin/patrol repos list *)",
+        "Bash(ROOT/bin/patrol repos show *)",
+        "Bash(ROOT/bin/patrol repos tags *)",
+        "Bash(ROOT/bin/patrol checks json)",
+        "Bash(ROOT/bin/patrol repos get *)",
+        "Bash(ROOT/bin/patrol proposal list)",
+        "Bash(ROOT/bin/patrol proposal list *)",
+        "Bash(ROOT/bin/patrol proposal show *)",
+        "Bash(ROOT/bin/patrol area list)",
+        "Bash(ROOT/bin/patrol area list *)",
+        "Bash(ROOT/bin/patrol issue all)",
+        "Bash(ROOT/bin/patrol issue all *)",
+        "Bash(ROOT/bin/patrol issue closed)",
+        "Bash(ROOT/bin/patrol issue closed *)",
+        "Bash(ROOT/bin/patrol issue find *)",
+        "Bash(ROOT/bin/patrol issue groups)",
+        "Bash(ROOT/bin/patrol issue groups *)",
+        "Bash(ROOT/bin/patrol issue list)",
+        "Bash(ROOT/bin/patrol issue list *)",
+        "Bash(ROOT/bin/patrol issue overlap *)",
+        "Bash(ROOT/bin/patrol issue show *)",
+        "Bash(ROOT/bin/patrol issue watch)",
+        "Bash(ROOT/bin/patrol issue watch *)",
+        "Bash(ROOT/bin/patrol item ask *)",
+        "Bash(ROOT/bin/patrol item show *)",
+        "Bash(ROOT/bin/patrol part show *)",
+        "Bash(ROOT/bin/patrol review list)",
+        "Bash(ROOT/bin/patrol review list *)",
+        "Bash(ROOT/bin/patrol review show *)",
+        "Bash(ROOT/bin/patrol checks main)",
+        "Bash(ROOT/bin/patrol checks main *)",
+        "Bash(ROOT/bin/patrol checks times)",
+        "Bash(ROOT/bin/patrol checks times *)",
+        "Bash(ROOT/bin/patrol checks wall)",
+        "Bash(ROOT/bin/patrol checks wall *)",
+        "Edit(/ROOT/_work/tasks/*/proposed-*/**)"
+      ],
+      "deny": [
+        "Bash(git push *)",
+        "Bash(git push)",
+        "Bash(git fetch)",
+        "Bash(git fetch *)",
+        "Bash(git pull)",
+        "Bash(git pull *)",
+        "Bash(git rebase *)",
+        "Bash(git reset *)",
+        "Bash(git worktree *)",
+        "Bash(git switch *)",
+        "Bash(git checkout *)",
+        "Bash(git commit --amend *)",
+        "Bash(git commit -a *)",
+        "Bash(git stash *)",
+        "Bash(git cherry-pick *)",
+        "Bash(git revert *)",
+        "Bash(git merge *)",
+        "Bash(git am *)",
+        "Bash(git branch *)",
+        "Bash(git -C *)",
+        "Bash(git -c *)",
+        "Bash(glab *)",
+        "Bash(gh *)",
+        "Bash(jira *)",
+        "Bash(docker *)",
+        "Bash(docker-compose *)",
+        "Bash(kubectl *)",
+        "Bash(helm install *)",
+        "Bash(helm upgrade *)",
+        "Bash(helm uninstall *)",
+        "Bash(helm rollback *)",
+        "Bash(helm delete *)",
+        "Edit(**/Makefile)",
+        "Edit(**/GNUmakefile)",
+        "Edit(**/makefile)",
+        "Edit(**/*.mk)",
+        "Edit(**/.gitlab-ci.yml)",
+        "Edit(**/.claude/**)",
+        "Edit(**/CLAUDE.md)",
+        "Edit(**/CLAUDE.local.md)",
+        "Edit(/ROOT/.claude/**)",
+        "Edit(/ROOT/.git/**)",
+        "Edit(/ROOT/.github/**)",
+        "Edit(/ROOT/.notes/**)",
+        "Edit(/ROOT/app/**)",
+        "Edit(/ROOT/bin/**)",
+        "Edit(/ROOT/cmux/**)",
+        "Edit(/ROOT/docs/**)",
+        "Edit(/ROOT/local/**)",
+        "Edit(/ROOT/local.example/**)",
+        "Edit(/ROOT/scripts/**)",
+        "Edit(/ROOT/ui/**)",
+        "Edit(/ROOT/node_modules/**)",
+        "Edit(/ROOT/.gitignore)",
+        "Edit(/ROOT/tools/**)",
+        "Edit(/ROOT/.mcp.json)",
+        "Edit(/ROOT/CLAUDE.md)",
+        "Edit(/ROOT/CLAUDE.local.md)",
+        "Edit(/ROOT/README.md)",
+        "Edit(/ROOT/LICENSE)",
+        "Edit(/ROOT/Makefile)",
+        "Edit(/ROOT/config.yml)",
+        "Edit(/ROOT/config.yml.bak)",
+        "Edit(/ROOT/config.example.yml)",
+        "Edit(/ROOT/_work/.git/**)",
+        "Edit(/ROOT/.run/**)",
+        "Edit(/ROOT/_work/tasks/*/task.md)",
+        "Edit(/ROOT/_work/issues/**)",
+        "Edit(/ROOT/_work/shared/items/**)",
+        "Edit(/ROOT_PARENT/CLAUDE.md)",
+        "Edit(/ROOT_PARENT/CLAUDE.local.md)",
+        "Edit(/ROOT_PARENT/**/CLAUDE.md)",
+        "Edit(/ROOT_PARENT/**/CLAUDE.local.md)",
+        "Edit(~/Library/Caches/patrol-host/**)",
+        "Read(/ROOT/.run/patrol.db)",
+        "Read(/ROOT/.run/patrol.db-wal)",
+        "Read(/ROOT/.run/patrol.db-shm)",
+        "Read(/ROOT/.run/backup/**)",
+        "Read(/ROOT/.run/devkube-auth/**)",
+        "Read(/ROOT/.run/remote-lan/**)"
+      ]
+    },
+    "sandbox": {
+      "allowUnsandboxedCommands": false,
+      "enableWeakerNetworkIsolation": true,
+      "excludedCommands": [
+        "ROOT/bin/patrol say *",
+        "ROOT/bin/patrol session saved",
+        "ROOT/bin/patrol make *",
+        "ROOT/bin/patrol propose *",
+        "ROOT/bin/patrol worktree import *",
+        "ROOT/bin/patrol worktree cherry-pick *",
+        "ROOT/bin/patrol devkube *",
+        "ROOT/bin/patrol ask *",
+        "ROOT/bin/patrol issue add *",
+        "ROOT/bin/patrol repos-sync *",
+        "ROOT/bin/patrol repos list",
+        "ROOT/bin/patrol repos list *",
+        "ROOT/bin/patrol repos show *",
+        "ROOT/bin/patrol repos tags *",
+        "ROOT/bin/patrol checks json",
+        "ROOT/bin/patrol repos get *",
+        "ROOT/bin/patrol proposal list",
+        "ROOT/bin/patrol proposal list *",
+        "ROOT/bin/patrol proposal show *",
+        "ROOT/bin/patrol area list",
+        "ROOT/bin/patrol area list *",
+        "ROOT/bin/patrol issue all",
+        "ROOT/bin/patrol issue all *",
+        "ROOT/bin/patrol issue closed",
+        "ROOT/bin/patrol issue closed *",
+        "ROOT/bin/patrol issue find *",
+        "ROOT/bin/patrol issue groups",
+        "ROOT/bin/patrol issue groups *",
+        "ROOT/bin/patrol issue list",
+        "ROOT/bin/patrol issue list *",
+        "ROOT/bin/patrol issue overlap *",
+        "ROOT/bin/patrol issue show *",
+        "ROOT/bin/patrol issue watch",
+        "ROOT/bin/patrol issue watch *",
+        "ROOT/bin/patrol item ask *",
+        "ROOT/bin/patrol item show *",
+        "ROOT/bin/patrol part show *",
+        "ROOT/bin/patrol review list",
+        "ROOT/bin/patrol review list *",
+        "ROOT/bin/patrol review show *",
+        "ROOT/bin/patrol checks main",
+        "ROOT/bin/patrol checks main *",
+        "ROOT/bin/patrol checks times",
+        "ROOT/bin/patrol checks times *",
+        "ROOT/bin/patrol checks wall",
+        "ROOT/bin/patrol checks wall *"
+      ],
+      "filesystem": {
+        "denyRead": [
+          "ROOT/.run/patrol.db",
+          "ROOT/.run/patrol.db-wal",
+          "ROOT/.run/patrol.db-shm",
+          "ROOT/.run/backup",
+          "ROOT/.run/devkube-auth",
+          "ROOT/.run/remote-lan"
+        ],
+        "denyWrite": [
+          "ROOT/local",
+          "ROOT/.git",
+          "ROOT/_work/.git",
+          "~/Library/Caches/patrol-host"
+        ]
+      },
+      "network": {
+        "allowLocalBinding": true,
+        "allowedDomains": [
+          "proxy.golang.org",
+          "sum.golang.org",
+          "buf.build"
+        ]
+      }
+    },
+    "statusLine": {
+      "command": "zsh ROOT/scripts/statusline",
+      "type": "command"
+    },
+    "syncClaudeAiSkills": false
+  }
+}

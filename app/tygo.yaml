@@ -1,0 +1,192 @@
+type_mappings:
+  json.RawMessage: unknown
+  jsontext.Value: unknown
+
+packages:
+  - path: patrol/internal/web
+    output_path: ../ui/src/api/web.ts
+    include_files: [answer.go, banter.go,banter_rows.go, dashboard.go, dump.go, phoneissue.go, pocketrows.go, record.go, settings.go, stream.go, task.go, useracts.go]
+    enum_style: union
+    fallback_type: unknown
+    preserve_comments: none
+    frontmatter: |
+      import type * as area from './area'
+      import type * as bus from './bus'
+      import type * as icon from './icon'
+      import type * as jobrun from './jobrun'
+      import type * as journal from './journal'
+      import type * as profile from './profile'
+      import type * as roster from './roster'
+      import type * as session from './session'
+      import type * as tracker from './tracker'
+      import type * as vitals from './vitals'
+
+      export type Cans = Partial<Record<Can, boolean>>
+    type_mappings:
+      area.Area: area.Area
+      area.Run: area.Run
+      area.Message: area.Message
+      area.StoredAsk: area.StoredAsk
+      bus.Blocks: bus.Blocks
+      bus.Expects: bus.Expects
+      icon.Icon: icon.Icon
+      jobrun.Page: jobrun.Page
+      jobrun.Run: jobrun.Run
+      jobrun.Tick: jobrun.Tick
+      journal.Event: journal.Event
+      profile.Entry: profile.Entry
+      profile.Opened: profile.Opened
+      roster.Dept: roster.Dept
+      session.Kind: session.Kind
+      session.State: session.State
+      tracker.Action: tracker.Action
+      tracker.Comment: tracker.Comment
+      tracker.DocVersion: tracker.DocVersion
+      tracker.ItemSummary: tracker.ItemSummary
+      tracker.ItemView: tracker.ItemView
+      tracker.Option: tracker.Option
+      tracker.StepHead: tracker.StepHead
+      tracker.PartSpec: tracker.PartSpec
+      tracker.Registry: tracker.Registry
+      tracker.RuleCite: tracker.RuleCite
+      tracker.Usage: tracker.Usage
+      vitals.Reading: vitals.Reading
+
+  - path: patrol/features/docker
+    output_path: ../ui/src/api/docker.ts
+    include_files: [views.go]
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/features/machine
+    output_path: ../ui/src/api/machine.ts
+    include_files: [views.go]
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/features/remote
+    output_path: ../ui/src/api/remote.ts
+    include_files: [views.go]
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/features/pins
+    output_path: ../ui/src/api/pins.ts
+    include_files: [views.go]
+    fallback_type: unknown
+    preserve_comments: none
+    frontmatter: |
+      import type * as features from './features'
+    type_mappings:
+      sdk.PinBody: features.PinBody
+      sdk.PinEntry: features.PinEntry
+
+  - path: patrol/internal/features
+    output_path: ../ui/src/api/features.ts
+    include_files: [pin.go]
+    enum_style: union
+    fallback_type: unknown
+    preserve_comments: none
+    frontmatter: |
+      import type * as icon from './icon'
+    type_mappings:
+      icon.Icon: icon.Icon
+
+  - path: patrol/features/events
+    output_path: ../ui/src/api/events.ts
+    include_files: [views.go]
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/internal/icon
+    output_path: ../ui/src/api/icon.ts
+    include_files: [icon.go]
+    enum_style: union
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/internal/journal
+    output_path: ../ui/src/api/journal.ts
+    include_files: [event.go]
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/internal/tracker
+    output_path: ../ui/src/api/tracker.ts
+    include_files: [approval.go, board.go, doc.go, history.go, item.go, kind.go, part.go, registry.go, review.go, route.go, shape.go, state.go, stats.go, step.go, summary.go, talk.go]
+    enum_style: union
+    fallback_type: unknown
+    preserve_comments: none
+    frontmatter: |
+      import type * as bus from './bus'
+      import type * as contract from './contract'
+      import type * as journal from './journal'
+    type_mappings:
+      bus.Blocks: bus.Blocks
+      bus.Expects: bus.Expects
+      bus.Option: bus.Option
+      contract.Finding: contract.Finding
+      contract.Handoff: contract.Handoff
+      contract.OK: contract.OK
+      contract.Plan: contract.Plan
+      contract.Refuted: contract.Refuted
+      contract.Test: contract.Test
+      journal.Event: journal.Event
+
+  - path: patrol/internal/contract
+    output_path: ../ui/src/api/contract.ts
+    include_files: [plan.go, review.go]
+    enum_style: union
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/internal/session
+    output_path: ../ui/src/api/session.ts
+    include_files: [kind.go]
+    enum_style: union
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/internal/roster
+    output_path: ../ui/src/api/roster.ts
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/internal/bus
+    output_path: ../ui/src/api/bus.ts
+    include_files: [blocks.go]
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/internal/area
+    output_path: ../ui/src/api/area.ts
+    include_files: [area.go, run.go, ask.go]
+    enum_style: union
+    fallback_type: unknown
+    preserve_comments: none
+    frontmatter: |
+      import type * as bus from './bus'
+    type_mappings:
+      bus.Answer: bus.Answer
+      bus.Blocks: bus.Blocks
+      bus.Expects: bus.Expects
+      bus.Facts: bus.Facts
+      bus.Ref: bus.Ref
+
+  - path: patrol/internal/jobrun
+    output_path: ../ui/src/api/jobrun.ts
+    include_files: [script.go]
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/internal/profile
+    output_path: ../ui/src/api/profile.ts
+    include_files: [view.go]
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/internal/vitals
+    output_path: ../ui/src/api/vitals.ts
+    include_files: [vitals.go]
+    fallback_type: unknown
+    preserve_comments: none

@@ -1,0 +1,10 @@
+#!/bin/zsh
+# The npm packages of ui/ that have a newer version; exits 0 with the list, non-zero only when npm itself fails.
+cd ${0:A:h:h:h:h}
+out=$(npm --prefix ui outdated)
+rc=$?
+if (( rc == 0 )) || [[ -n $out ]]; then
+  [[ -n $out ]] && print -r -- $out
+  exit 0
+fi
+exit $rc

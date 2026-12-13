@@ -1,0 +1,14 @@
+#!/bin/zsh
+# Usage: withdrafts [--draft PATH=FILE]… W PKG TEST… — runs the named Go tests of worktree W on a copy of it with each
+# draft FILE laid over PATH, as if its proposal were applied; W is only read.
+set -euo pipefail
+args=()
+while [[ ${1-} == --draft ]]; do
+  args+=(--draft "${2%%=*}=${${2#*=}:A}")
+  shift 2
+done
+(( $# >= 3 )) || { print -u2 "usage: withdrafts [--draft PATH=FILE]… W PKG TEST…"; exit 2 }
+lane=${1:A}
+shift
+cd ${0:A:h:h}/app
+GOWORK=off exec go run -trimpath ./cmd/withdrafts $args $lane "$@"

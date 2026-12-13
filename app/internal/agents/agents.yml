@@ -1,0 +1,284 @@
+# The one place an agent is written; config.yml's agents section overrides its models, intervals and settings.
+# scripts/jobs/prompts/nicks keeps every nick out of the other tracked files; `moved` stays the last key, which it reads.
+agents:
+  - name: steward
+    nick: Handyman
+    kind: steward
+    department: leaders
+    what: Triages each new issue, then takes what the flow hands it and reviews the board
+    model: sonnet
+    effort: medium
+    roles: [leader, area, step, expert]
+    area:
+      title: Steward
+      topics: [issues, the board, hand-offs, done-when, landed issues]
+      scope: any
+  - name: foreman
+    nick: Shipman
+    kind: pelican
+    department: leaders
+    what: "Runs the Jira tasks: research and design with you, then the parts, the MR threads and the release"
+    model: sonnet
+    effort: medium
+    roles: [leader, area, expert]
+    area:
+      title: Tasks
+      topics: [tasks, parts, ship, team review, debriefs, transcripts, past tasks, task stages, jira, gitlab, rollouts]
+      scope: repos
+  - name: inspector
+    nick: Squinter
+    kind: chameleon
+    department: leaders
+    what: Reviews other people's MRs by your rules; comments or approves where a rule says so
+    model: sonnet
+    effort: medium
+    roles: [leader, area, expert]
+    area:
+      title: Reviews
+      topics: [reviews, review rules]
+      scope: repos
+  - name: designer
+    nick: Pixelman
+    kind: designer
+    department: areas
+    title: Designer
+    what: Draws the mockup before code and checks the page after it
+    model: sonnet
+    effort: medium
+    roles: [area, step, expert]
+    panels: [kit, docs]
+    brief: {rules: designer, deep: [design], docs: [vocabulary]}
+    area:
+      title: Design
+      topics: [design, ui, layout, page, pins, pocket]
+      scope: patrol
+      paths: [ui/, docs/ui/]
+  - name: renovator
+    nick: Bulldozer
+    kind: tortoise
+    tool: roadmap
+    department: areas
+    model: opus
+    effort: high
+    roles: [area, expert]
+    brief: {rules: renovator, deep: [plans, landed], docs: [architecture, sessions, vocabulary]}
+    area:
+      title: Roadmap
+      topics: [roadmap, plans, refactoring, new features, rewrites]
+      scope: patrol
+  - name: mechanic
+    nick: Greasemonkey
+    kind: monkey
+    tool: audit
+    department: areas
+    model: sonnet
+    effort: medium
+    roles: [area, expert]
+    area:
+      title: Errors
+      topics: [errors, refusals, permissions, patrol log, app]
+      scope: patrol
+      paths: [app/internal/gate/]
+  - name: guard
+    nick: Bouncer
+    kind: badger
+    tool: security
+    department: areas
+    model: sonnet
+    effort: medium
+    roles: [area, expert]
+    panels: [security]
+    area:
+      title: Security
+      topics: [security, secrets, advisories, remote]
+      scope: patrol
+      paths: [.claude/settings.json, .claude/worker/settings.json, local.example/claude/, app/internal/gate/, app/internal/sandboxset/]
+  - name: keeper
+    nick: Janitor
+    kind: squirrel
+    tool: integrity
+    department: areas
+    model: sonnet
+    effort: medium
+    roles: [area, expert]
+    brief: {docs: [architecture]}
+    area:
+      title: Integrity
+      topics: [integrity, database, worktrees, checks, repositories, store]
+      scope: patrol
+      paths: [app/internal/store/]
+  - name: curator
+    nick: Bumpman
+    kind: magpie
+    tool: deps
+    department: areas
+    model: sonnet
+    effort: medium
+    roles: [area, expert]
+    area:
+      title: Dependencies
+      topics: [dependencies, libraries, plugins, deps]
+      scope: patrol
+      paths: [app/go.mod, ui/package.json]
+  - name: treasurer
+    nick: Beancounter
+    kind: lemur
+    tool: lesson
+    department: areas
+    model: sonnet
+    effort: medium
+    roles: [area, expert]
+    area:
+      title: Costs
+      topics: [tokens, costs, models, check time, usage, limits, claude]
+      scope: patrol
+    panels: [usage]
+  - name: scribe
+    nick: Pedant
+    kind: mouse
+    tool: prompts
+    department: areas
+    model: sonnet
+    effort: medium
+    roles: [area, expert]
+    brief: {docs: [vocabulary, architecture]}
+    area:
+      title: Prompts
+      topics: [prompts, skills, CLAUDE.md, vocabulary, docs]
+      scope: patrol
+      paths: [.claude/skills/, .claude/agents/, .claude/worker/, CLAUDE.md, docs/]
+  - name: supervisor
+    nick: Overseer
+    kind: supervisor
+    department: areas
+    model: sonnet
+    effort: medium
+    roles: [area, expert]
+    brief: {deep: [quality], docs: [sessions]}
+    area:
+      title: Quality
+      topics: [agent quality, wontfix share, empty deep passes, unanswered deliveries, bus, sessions, team]
+      scope: patrol
+  - name: lead
+    nick: Tailor
+    kind: lead
+    department: steward
+    title: Lead
+    what: "Grooms a new issue: its cause, the files, the checks, its size"
+    model: sonnet
+    effort: medium
+    roles: [step]
+  - name: architect
+    nick: Mastermind
+    kind: architect
+    department: steward
+    title: Architect
+    what: Plans an issue whose cause or change is not settled
+    model: opus
+    effort: high
+    floor: {model: sonnet, effort: medium}
+    ceiling: {model: opus, effort: high}
+    roles: [step, expert]
+  - name: coder
+    nick: Codemonkey
+    kind: coder
+    department: steward
+    title: Coder
+    what: Codes an issue or a part in its worktree, fixing the last round's blockers
+    model: sonnet
+    effort: medium
+    roles: [step, chat]
+    floor: {model: sonnet, effort: low}
+    ceiling: {model: opus, effort: high}
+  - name: reviewer
+    nick: Nitpicker
+    kind: reviewer
+    department: steward
+    title: Reviewer
+    what: "Reviews a change against its plan: an issue's, a branch, an MR"
+    model: sonnet
+    effort: high
+    roles: [step]
+    floor: {model: sonnet, effort: medium}
+    ceiling: {model: opus, effort: high}
+  - name: tester
+    nick: Prodder
+    kind: tester
+    department: steward
+    title: Tester
+    what: Tries a part's branch in the devkube and checks it
+    model: sonnet
+    effort: medium
+    roles: [step]
+  - name: sage
+    nick: Knowitall
+    kind: sage
+    department: steward
+    title: Sage
+    what: A second opinion on one hard question, for any session through `patrol ask`
+    model: fable
+    effort: high
+    roles: [expert]
+  - name: planner
+    nick: Plotter
+    kind: planner
+    department: tasks
+    title: Planner
+    what: Researches one task and designs its parts up to your approval
+    skill: task-start
+    roles: [planner]
+  - name: chat
+    kind: chat
+    department: tasks
+    title: Chat
+    what: "A conversation without a task; /task-new turns it into one"
+    roles: [chat]
+  - name: editor
+    nick: Redpen
+    kind: editor
+    department: tasks
+    title: Editor
+    what: Writes every text for people before it is posted
+    model: sonnet
+    effort: medium
+    roles: [step]
+  - name: scout
+    kind: scout
+    department: tasks
+    title: Scout
+    what: An Explore subagent sweeping the code for one answer
+  - name: agent
+    kind: kitten
+    department: tasks
+    title: Agent
+    what: Any other subagent; its coat says the model
+  - name: patrol
+    kind: patrol
+    department: patrol
+    title: Patrol
+    what: Refreshes its jobs, runs page commands, acts on MR events before a planner hears of them
+  - name: shell
+    kind: shell
+    department: patrol
+    title: Shell
+    what: A background shell a session started
+  - name: user
+    kind: user
+    department: you
+    title: You
+    what: Answers asks, approves pushes and reviews, taps deploys and merges
+  - name: review
+    kind: review
+    department: reviews
+    title: Review
+    what: The reviewer on an MR's head; at a comment or approve rule a fresh one tries to refute what it found
+  - name: rollout
+    kind: rollout
+    department: rollouts
+    title: Deploy check
+    what: "Watches a deploy: pods, logs, metrics, and says whether it is healthy"
+# Old page routes and the leader page each now opens at.
+moved:
+  handyman: issues
+  shipman: tasks
+  squinter: reviews

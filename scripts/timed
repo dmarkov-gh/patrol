@@ -1,0 +1,9 @@
+#!/bin/sh
+# Usage: timed LABEL CMD... — runs CMD, prints "timed LABEL: Ns" to stderr, exits with CMD's status.
+label=$1
+shift
+start=$(date +%s)
+"$@"
+status=$?
+echo "timed $label: $(($(date +%s) - start))s" >&2
+exit $status

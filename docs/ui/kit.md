@@ -1,0 +1,407 @@
+Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix ui run test -- src/features/page/kit-doc.test.ts -u`, never edited by hand.
+
+# UI kit
+
+## Foundations · Colours
+
+- --bg: page
+- --panel: cards, sidebar
+- --raised: inputs, code, tiles
+- --hover: row hover, chips
+- --line: separators
+- --fg: body text
+- --mute: meta, 4.5:1 on panel
+- --faint: timestamps
+- work: running
+- you: waits for the user
+- fail: failed or destructive
+- done: succeeded
+- claude: Claude's own, review should
+- team: department chips
+- idle: parked, paused, closed
+- accent: links, keys, selection
+
+## Foundations · Type
+
+- body: 13px
+- page title: PageHead
+- row title: 13px font-medium, two-line clamp
+- meta: 11.5px mute, joined by " · "
+- timestamp: 11px faint; ages read 5m, 3h, 2d
+- section title: every small uppercase label
+- mono: keys, ids, repos, refs
+- state word: a state, never a verb
+
+## Foundations · Motion
+
+- pulse: a running row’s one pulse
+- shimmer: a skeleton while loading
+- board-idle: the mini board’s idle border blink
+- pop: tips and menus entrance
+- enter: a page entering
+- cursor: a blinking terminal cursor
+- widen-glint: the narrow screen’s meter glint
+- ring-out: a ring leaving a waiting mark
+- hand-wiggle: a wiggling hand
+- flag-wave: a waving flag
+- tap: critter busy: paws on the keys
+- wag: critter tail
+- blink: critter eyes
+- glow: critter busy: screen
+- face-glow: critter busy: face in the screen light
+- bob: critter busy: body
+- breathe: critter idle: breathing
+- tilt: critter asks and winding: body
+- bot-bit: patrol robot work: a bit rises off the panel
+- bot-light: patrol robot work: the panel lights run
+- bot-pulse: patrol robot: antenna, dots and lights pulse
+- bot-charge: patrol robot done: the first light on the pad
+- bot-charge-2: patrol robot done: the second light fills
+- bot-charge-3: patrol robot done: the third light fills
+- bot-off: patrol robot stopping: the lights go out
+- bot-spark: patrol robot fail: sparks off the antenna
+- bot-breathe: live patrol robot: breathing
+- bot-hop: live patrol robot: a click hops it
+- bot-flash: live patrol robot: the antenna flashes on a click
+- bot-burst: live patrol robot work: the bits burst on a click
+- bot-shake: live patrol robot stale: it shakes its head on a click
+- bot-wave: live patrol robot asks you: the raised arm waves on a click
+- bot-wake: a dark patrol robot glimmers on a click or a hover
+- bot-jitter: live patrol robot fail: it jitters on a click
+- bot-blink-once: patrol robot head: the eyes blink on hover
+- bot-hover-wave: patrol robot: the arm waves on hover
+- lead-chip: steward work: a clod of dirt flies off
+- lead-plunge: steward work: the drill points down and goes up and down into the ground
+- lead-bit: steward work: the auger turns
+- lead-smoke: steward fail: smoke rises off the drill
+- lead-swing: area work: the broom and the brush swing
+- lead-steer: foreman work: the helm turns
+- lead-waves: foreman work: the waves slide
+- lead-scan: inspector work: the scan line sweeps
+- lead-look: inspector work: the pupils wander
+- lead-unfold: area work: the map and the sheets unfold
+- lead-sweep: area work: the binoculars and the loupe sweep
+- lead-slide: area work: the abacus beads slide
+- lead-glint: area work: glints and paint dabs flash
+- lead-flicker: area work: the torch flickers
+- lead-sparkle: a leader done: the sparkle turns
+- lead-drop: a leader fail: the sweat drop falls
+- lead-point: a leader you: the cue under it bobs
+- lead-spin: foreman fail: the helm spins
+- lead-key: planner and chat work: the keys and dots blink
+- lead-lens: review work: the magnifier sweeps
+- lead-signal: rollout work: the signal arcs fade out
+- lead-sway: scout work: the lantern sways
+- lead-glow: scout work: the lantern light pulses
+- lead-stamp: user work: the stamp beats
+- lead-imprint: user work: the imprint shows after the beat
+- lead-steam: user work: the coffee steam rises
+- lead-roll: kitten work: the yarn rolls
+- lead-bonk: steward click: the drill bonks its hat
+- lead-hat-jump: steward click: the hat jumps
+- lead-toss: foreman click: the cap is tossed
+- lead-hue: inspector click: the colour cycles
+- lead-flick: inspector click: the tongue flicks
+- mark-pop: a nav mark flashes a success or a failure
+- burst: a ring bursts off a flashing nav mark
+- sway: critter busy: beard
+- hop: critter asks: the bang
+- chip-pulse: a lit chip of the features scheme glows
+- zzz: critter idle: sleeping
+- critter-wave: a clickable critter waves on hover
+- critter-perk: a critter perks up on hover
+- mechanic-phase: the mechanic scene: a prop shows for a quarter of the cycle
+- mechanic-head: the mechanic scene: the head bobs and tilts
+- away-steam: an away mug’s steam
+- away-pin: a sticker pinned to the board
+- away-fall: the board’s stickers falling off
+- hero-glow-breathe: the hero’s light while working
+- hero-glow-pulse: the hero’s light while it asks you
+- hero-glow-flicker: the hero’s light while not responding
+
+## Components · Actions
+
+- Cmd: sm h-7 · md h-8 · one box in every phase; a failed command’s reason shows as a CommandErrors alert
+- Cmd · solid: one solid primary per row at most
+- Cmd · tone you: Apply arms in you
+- Cmd · frozen step: a held item or part: a Frozen line with the step it waits to start, text only; its task or item has the run control
+- Cmd · run control: an issue’s, review’s or task’s run as one icon, ■ while it runs and ▶ while held; a click opens Stop or Start and Auto (∞, the intake decides) over it, Esc and a click outside close it
+- Menu: the more-menu; Ellipsis only here; Actions draws the buttons of one action list and a ⋯ that lists them first
+- ModeToggle: a view switch, one icon per mode
+- TabStrip: a detail page’s one-line tab strip: label, count, tone; fades only on the hiding edge; arrows, Home, End
+- Switch: an on/off setting: label, then the track; accent while on
+- OpenBtn: an external link as an icon button; its row stays on the page
+
+## Components · Hints and inputs
+
+- Tip: the page layer for every title
+- Composer: a note with files; ⌘↵ sends; locked it shows the reason
+- PlannerQuestion: the planner’s question: a Cmd per option, the answer field on its own line, Send and the planner state below; Write… in the menu; every control inert with the reason while the research chat is open
+- CommandBlock: a command to run: one raised mono block holding the cd and the command in the configured shell, wrapping, with a Copy button that writes exactly that text
+- Blocks: a message body as its blocks: text as markdown, refs as links, facts as key/value, commands with Copy, the meta footer on one line, its text cut from the tail, with the files as one +N files chip and a popover; QuestionAnswer is a question’s options and its text field, a reply option and Send inert until text is typed
+- AgentAsk: an agent’s ask: CommandBlock, then Done, Refuse and the AskReply field below them everywhere, the menu included; an issue’s ask shows #id and its step above the same block; your open approval takes one field over outline Approve, Rework and Wontfix, the last two inert while it is empty; an ask about the page shows its URL as a link or its shots as thumbnails above the command
+- AskReply: the one-line reply field of an ask: Send and Enter post `area-ask ID reply`, the draft lives in localStorage and clears after a send, clicks and keys stay inside a menu row
+- ChatLaunch: the one way to start a chat: a minimal button whose popover has segmented Mode and Browser, two Model and Effort selects, a segmented Conversation choice when an old conversation exists (Continue at every open, Fresh opens a new one), a Starts with block (model with its floor and ceiling, a Fresh start line without an old conversation, MCP, skills in full, context files) and a Cancel / Start footer; ChatLaunchPanel is that body on its own
+- ChatOpen: a task’s research chat: a ChatLaunch with a browser choice, inert while the planner runs; Focus and Close while open
+- CostChip: a head’s usage as one chip of tokens and minutes; hover, click or Enter opens a panel of labelled values with a hint each: tokens, active time, rounds, asks with their wait (an open ask’s still grows), expert calls; none without usage
+- OutcomeToast: a failed command’s toast body: the command and its target, a link for an issue, task or MR; the error cut to one line, Show all opening it whole in a scrolling box
+
+## Components · Marks
+
+- Dot: a state dot; pulse = running
+- Nav marks: count badge top-right, intake dot bottom-right
+- TypeIcon: what a row is, tinted by state
+- Tag: a chip, in a tone or mute
+- Age: now · 5m · 3h · 2d, full date in the tip; Until counts down, RowAge falls back to the server’s text
+- CtxMark: context near the limit: a triangle; planner near the clear: an hourglass
+- ActLine: a command’s state under its row; done only when kept
+- WideMark: what opens in the wide tab
+- Kbd: a key hint
+- Ring: a share of a limit; fail past it, muted when only reported
+
+## Components · Rows
+
+- TaskLine: a task: state, key, planner, repos
+- MRLine: an MR: state, approvals, reviewers, threads
+- MergeTagBody: the Merge & tag window: next patch prefilled, minor as the second choice
+- Merge & tag with a changed version: the window with a typed version and a newer suggestion
+- Stage waits for the head pipeline: an MR row, Stage inert while CI runs
+- A part resolves a rebase: an MR row without Rebase: the part’s step, or the part asking
+- ReleaseLine: a release: tag, pipeline, stage, prod
+- DevkubeLine: a devkube namespace: holder, age, queue; stale reads idle
+- DevkubeWideRow: wide devkube: namespace shrinks, holder and queue stay
+- UnitLine: the power row of a feature: state (awake, asleep, waking, stopping), needs, idle stop; icon idle, working or failed
+- AutoToggle: auto: lit while on, unlit while off, inert with no unit or reading
+- DevkubeStatusLine: a task’s place in a devkube, under its repo row
+- ConfigGroup: a config section: set keys marked, defaults muted; routes and file above
+- ProposalMark: a proposed file under its path in Changes: waiting, open, applied
+
+## Components · Containers
+
+- Section: folded card; fixed on a sub-page
+- MoveBlock: a detail page’s your-move block: the you ring, the author line, an indented body; bare inside a frame the page owns
+- Banter: a detail page’s last section: the one Composer on top, the newest window of rows first, a loading line, an error line or the empty text; ShowMore is the Show more M under a windowed list
+- Widget: a wide card, 15.5rem high; Pane takes its content’s height
+- FullCard: a wide card’s open icon and See all link, and its own page: PageHead, a Skeleton before its request answers, the card in full mode
+- NextBlock: a task’s Next checklist: open, rollout armed, closing as done or dropped, held by the planner, closed items shown by the head icon
+- PageHead: a page’s head, two modes: flat, with back, crumbs, title and buttons on line 1 and meta chips on line 2; stacked, with crumbs, lead and buttons on line 1, the whole title on line 2 and meta chips on line 3
+- ItemHead: an item page’s four-line head: crumbs and buttons with ⋯ last, the whole title, one nowrap line of chips (the kept ones stay, the rest go into the info popover at the line’s end with the totals), the stepper with its facts
+- TextBlock: one of an item’s texts as a banter row at its time: Filed, Groom vN, Spec, Plan vN with its changes since the version before (older ones folded to the head line), Draft, MR, Patch note, a review’s MR description, Summary, Posted and Verdict; TextLinks, the line of links under the head
+- Empty: an empty list
+- Fold: a long text clipped by height: Show all / Show less
+- RecordLink: a reference to a record: its id in mono, the kind muted beside a letter id and said once in a word id (`item 63`); Peek with state and age or a custom `card` (RecordPeek reads a record on open, RecordPeekCard draws its key fields and link counts), above a row target, struck when the record is gone
+- Fields: every field of a record, folded: refs as RecordLink, times as ages, JSON folded with Copy, empty ones behind Show empty N
+- RecordLinks: the references a record holds and the rows that reference it, by table and column, Show more N reading the rest
+- Timeline: an entity’s history: pages, live events, chatter off; each event one banter line with its deliveries, Chatter an icon toggle
+- ListDetail: a record list with its record beside it: the list full width until a row is picked, then a 34rem list column and the record on the right from @5xl; the picked row has a left accent, ↑/↓ move and Esc clears the pick, the pick is the hash anchor, a record gone from the list shows deleted; the panel and a tab narrower than 64rem draw the list only
+
+## Components · Documents
+
+- Viewer: an overlay over attachments: step, zoom an image, Esc closes
+- DiffView: a branch’s diff: cards, bare for a panel, DiffPane in the wide tab
+- FileList: a message’s files: thumbnails, names, one sending
+- UploadThumbs: the files a form will send, each with a remove button
+- Md: markdown: headings, lists, links and a code block with Copy
+- ScrollFade: a fade over the edge a scroll area has more behind
+
+## Components · Shared
+
+- Next spot: a next-kind spot in the leader hero grid: 30 s before a job, deep pass or triage the timer, name and what it does; starting and the elapsed time while it runs; it goes a moment after the end
+- LeaderHero: a leader’s hero in each state word: working, asks you, idle, finishing, stopping; the intake toggle on and paused
+- StageLanes: a Board row in two lines (ref, title, end; run toggle, StageTrack, one wait word), the track with a diamond on its line for each approval; the hero’s parts as a ref and a wordless track, 4 then +N on the mini board; the part rows on the task page as a stage grid
+- RouteStepper · PartLanes: a part’s StageTrack row, and a row per part
+- Leader Board: the hero’s mini board link (counts of the groups, hover statistics); Your move, In work, Queued (Not started, new reviews) and Closed folded to 5 with the search in the head, tickers under it; the held and crowded boards at 430px and wide; the run toggle in its states
+- AskRow: a your-move row of a leader’s hero; every row is one truncated line, an optional stage chip sits between the text and the verb; the idle tone marks a row that is not the user’s move
+- Run spot: the leader on a run, reading a message, or its queue alone
+- You spot: the user’s last act on the leader’s items, for a minute
+- Inbox spot: new issues drop in as cards, 4 then +N; patrol waits while it stops
+- Talk spot: a call to patrol, its answer or refusal, a message in; older lines when the spot is tall
+- CISpot: failed pipelines as chips, else the running ones
+- DeploySpot: rollouts and releases in flight; a rollout choosing its checks pulses
+- CommandsSpot: patrol’s commands in flight on the leader’s items
+- Conversation: the leader’s messages and runs, newest first, with a divider where its context was reset: empty, a failed run, a run going on, long text, a reset by a long name
+- LeaderPage: one leader page: hero with the mini board, banter; wide, the Board card above the banter; the Board page
+
+## Components · Issues
+
+- Hero: the steward’s hero on the board: issue rows, your-move rows, inbox; its crew run and the doers over a stage
+- Lanes: a row per issue in work, its doers over their stage, 4 then +N in work
+- IssueCard: an issue’s page: the four-line head (crumbs and buttons, the whole title, one-line chips with the info popover, the stepper with its facts), the hero with the critter and Talk, your move, links under the head to its Filed, Groom and Patch note texts, which stand in the banter at their time (no Groom or Patch note box), feed with its authors; one that is gone. Its comment form at every ask: plan, triage, groom, mockup, mockup only, mockup with the designer’s chat open (answers inert), cap, wontfix, land with the reload switch absent, off and on; a plain comment in work; Follow up once done; a waiting issue with a stored decision: its reason and age as the hero’s act line, cut to one line with the full reason on hover; in two columns at wide
+- IssueLine: a closed issue on the Board: #id, title, author · kind · state age, comments, Delete menu; the facts under the title at 430px
+- AskLines: the hero’s your-move rows: a question, a stuck issue, 4 then +N more
+- Stepper: an issue’s stages: done, at, asks you, failed, stuck, skipped; compact inline
+- IssueActions: the buttons and the run control in one wrapping row, the rest in its menu, in the issue head; why the issue does not move
+- ControlsTable: the controls table of the issues feature’s Access tab: who may do what to an issue, and what it does
+- IssueDiff: the issue’s change, folded until opened
+- IssueBus: the issue’s deliveries and subscriptions: open rows with record links, settled ones behind Show more
+- IssueForm: a new issue: kind, text, files
+- Board: the steward’s Board page, no kind filter: Your move, In work, Queued, Closed folded to 5 rows with Show all and the head’s search; the tickers (intake off, all done, the steward’s lines, closed totals); the cards of an #id and a stage
+
+## Components · Tasks
+
+- Tasks Your move: the tasks hero’s questions: one TaskMove block per waiting task, headed by the task: a design to approve, the planner’s question, a part’s ask, a release waiting for prod; none: no block
+- DesignBox: a pending design with Approve design and Request changes: pending, the Request changes box open, locked by the research chat
+- RolloutAsk: which checks a served deploy runs: now and 30m picked, Run counts them and is inert with none, Skip; long ref; boxed on a part card
+
+## Components · Reviews
+
+- Rules: the inspector’s rules, a broken one in fail, and the form to add one
+- RuleLine: a rule: who it takes, its level, how many it matched
+- Rule form: authors, repos and a level for a review rule
+- ReviewLine: a closed review on the inspector Board’s Closed group: !IID, title, repo, state word and age; auto for a rule’s close, new for an unseen one
+- Findings: findings by severity; at your pick with checkboxes, drafts, Drop and Post
+- ReviewPage: a review’s page: the shared head (crumbs, ref, run toggle, Open MR and ⋯; the whole title; chips; the stage track with totals; the links line), the hero without a title line in the panel, pick, findings, activity, then the Banter with the MR description, Summary, Posted and Verdict blocks; the skeleton while it loads; its chat: none, open, Close armed, Chat inert while a step runs; the pick with What to look at again, Review again and Post nothing, and with Post nothing alone; a waiting review with a stored decision: its reason and age as the hero’s act line in the panel and as a line under the head at wide, cut to one line with the full reason on hover
+
+## Components · Scene
+
+- PlannerHero: the task’s hero: the open parts as mini rows with the mini board beside them (counts, hover statistics), in place of the task’s stepper, which TaskTrack draws above it at research, design, parts, release and done; the planner asking; the research chat open; off and away
+- TaskPage: the task in the panel: each tab, a part’s route, the skeleton while it loads, the error line
+- TaskWide: the task in the wide tab: activity, chains with the diff, files
+- TaskMove: what waits for the user on a task: the planner’s question, proposed files, messages, a pending design, the parts’ asks, a Release, rollout checks and a prod deploy; chained, without the ones its chains show; named, headed by the task; none: no box
+- TaskTitle · Skeleton: the key and summary of a page title; the shimmer while loading
+- Task activity: the task’s Activity: Write to planner, the planner’s call, the notes and the journal; loading and empty
+- TaskChains: one chain per part with its worktree, MR, release and rollouts and their actions; no part chains; a done part; a part’s own Chain; none
+- Files · FileBody: the card’s files and the one open: the card, markdown, plain text, the spinner while it loads
+- DiffCard: the wide diff: no worktrees, failed, loading, pushed with its scope switch
+
+## Components · Parts
+
+- PartsSection: the parts Board page body: a row per part: working, asks you, failed, waits for another, merged; none filed yet
+- PartCard: a part’s page: the four-line item head (crumbs and actions, title, chips, route stepper, links to Spec, Plan, Draft and MR), the hero (agent, act line, crew) only in the panel, ask, test, diff and the banter holding Spec, Plan versions, Draft and MR as text blocks, in two columns at wide; one that is gone. Its ask: Rework and Drop under What to change, the Ship form with findings, held while the pending design amends it, Resume with no ask; a waiting part with a stored decision: its reason and age as the hero’s act line in the panel and as a line under the head at wide, cut to one line with the full reason on hover
+- PartAsks: the parts’ asks in a task’s questions, each the same body as on the part page: the whole question, Ship with a reviewer, Post the replies, Resume, the other options under What to change, the held hint
+
+## Components · Lists
+
+- TaskLists · TaskListsWide: the Tasks lists in the panel and wide: research, one Jira block of in progress and the Jira groups, not linked; the filter; each wide card in grid and full mode
+- ChatsSection · ChatsWide: the chats: running, busy, parked, a command failing; none: no section; the card in grid and full mode
+- TaskCard: a task in a list with its MRs, releases and deploys folded or open
+- NewBox: a new chat: the prompt and Chat with its modes
+
+## Components · States
+
+- Off: the agent is off: an unlit lamp, Lights out.; its switch lights it, Still nobody.
+- Away: no run for 15 minutes: the role's garage, board or mug answers a click; the state reads away
+- Idle: on hand with nothing to do: All clear
+- Working: On it, the canvas light shimmers in work and the dot after the name pulses
+- Waiting: its turn ended, waiting on another
+- Asks you: Waits only for you, the canvas light pulses in you
+- Finishing: intake paused: the pause mark on its shoulder, On a break
+- Stopping: sessions are saving
+- Not responding: state unavailable, the canvas light interferes in fail
+- Patrol: the live robot by state and tone, its head by state, the page’s hero idle and busy, Watching, Away and Disconnected
+- Live heroes: planner, chat, review, rollout, scout, kitten and user by tone
+- Light: the canvas light in work, you, fail, done and idle
+
+## Components · Critter
+
+- Cast: every kind at a glance, the picked kind in every body and head pose, moods and every kind’s head in its square box
+- Home zone: state marks on the shoulder, guests and an expert along the bottom
+
+## Components · Layout
+
+- Fixed scene: two rows of two: none to four spots
+- Patrol grid: one big, two medium, three and four small, 2+1, 1+2, a lone one, grown to its alone size
+- Mini strip: icons only, from the left: two chips, eight, and +N
+
+## Components · Spots
+
+- Spot kinds: every registry kind of the Patrol, leader and item sets at each size it takes, its max down to its min, then its mini chip; a shrunk size and the chip open the card of the full size; the devkube kind lists the held namespaces with their holders and the tasks waiting; the power kind lists docker and kind in motion, a line each linking to its feature page
+
+## Components · Acts
+
+- Patrol acts: query, planner, steward, idle, paused
+- Steward acts: wrap, sage, review, design, code, duty, idle
+- View acts: task, review, tasks and reviews heroes
+- Reactions: a played event flashes the spot it concerns
+- Events: a run ends: a particle from its spot to the critter, green or red; a your-move row: the critter turns and points; sockets of the slot holders fill and free on a spring; the steward’s groom and land items drop into the outside spot; reduced motion: end state only
+
+## Components · Long text
+
+- Long title line: a long nick, work dot, state, slots, two icon buttons and ⋯ at 430
+- Long state: a long state cut to one line with its tip, the title and two icon buttons kept at 430
+- Long act line: an act line of many #IDs and a wait on you
+- Long spots: spots and says with long text, cut where they must
+
+## Components · Crew
+
+- Helper tiles: crew in pets, list and mini modes, by the fixture: nobody, long names, a failing and an asking helper
+
+## Components · Widgets
+
+- GarageWidget: wide Patrol’s Garage: the root causes, each with its copy button, Garage is empty without one; expanded it stands alone with the collapse icon
+- ActivityWidget: wide Patrol’s Activity: the head `N in work · K stuck` and the Deliveries, Subscriptions and Events link lines, no tabs; the polls never settle here
+- EngineWidget: wide Patrol’s Engine: compact has the count, the status block and the picks; expanded has the Cards/Scheme toggle, the search and every feature
+- RuntimeWidget: wide Patrol’s Runtime: the uptime, the Server tiles beside the pools, the Page tiles of all tabs and this tab’s commits/min, and See all; expanded it has the whole reading and the collapse icon; the reads never settle here
+- GarageNav: the paired panel’s row of Garage: the counts by group, empty without a cause
+- EngineNav: the paired panel’s row of Engine: the feature count
+- RuntimeNav: the paired panel’s row of Runtime: the uptime of one read
+- ActivityNav: the paired panel’s always-open Activity: the head `N in work · K stuck` and the Deliveries, Subscriptions and Events rows with their counts
+- PowerWidget: the wide widget of what patrol powers itself: docker and the kind cluster with their auto, CPU, disk, foreign containers, devkubes and namespaces
+- PatrolWide: Patrol at wide: Garage, Engine, Runtime and Activity in the panel’s order
+- NoticeAlerts: the alerts of a normal state, each in full with Dismiss, outside Garage; empty without one
+- PatrolBlockPage: one Patrol block expanded over the whole area with the collapse icon and no page head; Runtime adds its last 24 hours and captures
+
+## Components · Bodies
+
+- PatrolRow: a Patrol row: lead, title, right slot and lines under it; a failure as a Reason
+- RuntimeReply: Runtime under Engine and on the wide Runtime page: loading, a refused read, a reading with writer holds (listed, none, folded) and with and without busy jobs, long names, saturated pools, the goroutine list folded and open, the Server part over the Page part with the stream and the worst build’s sections or no build, then this tab’s commits/min, section rows (Issues, Tasks, Reviews, Patrol, Shell), top components and storage line from made-up numbers (zero, usual, large); the folded section shows the uptime of one read; below the reading the last 24 hours as sparklines with a mark for each reload
+- Captures: the captures under Runtime: no captures, one without a diff, several with a DB-wait group and long stacks, a read error; the newest is open and a click opens another
+- ActivityView: Activity on the counts it is given: the head `N in work · K stuck` and three link lines, no tabs: Deliveries with stuck, open and in work, Subscriptions with failed and open, Events as a bare link
+- EventsPage: the Events page: the journal Timeline under the family tabs, the Agent menu and the Item or task field; the panel bar drops that field; a fixed journal draws without polling
+- Hold: the line under Update while a land with reload holds new work: the issue it names as a link, or a land with none
+- DeliveryList: the deliveries: from → to, kind and state, the body, every transition time, the cause as a link, one button by state and ⋯ with Delete, in a right-aligned end column with kind · state above them; `more` is the Show more M under a server window; No open deliveries.
+- DeliveriesBody: a polled answer: its error, nothing while loading, else the list; DeliveriesPage reads the server window under a Skeleton, its counts as chips in the page head and its filters; states: past the window with Show more M, the Skeleton and the poll error
+- SubscriptionList: the subscriptions: owner, filter in mono, fired and failures, the closing reason, Cancel on an open row and Retry on a failed one, `more` the Show more M under a server window; SubscriptionsPage reads that window under a Skeleton, its counts as chips in the page head; states: past the window, the Skeleton and the poll error
+- CheckLine: a check: state and age, period, last attempt and features, Run now; its output in every state, muted while up; a chevron opening its History
+- CheckRuns: a check’s History of attempts, newest first: age, a dot and the state word in its tone on a state change, the rest muted, the output; ten at first, then Show more N; no attempts yet; a read error
+- FeaturesBody: the features as a tree by needs; a held one open with its checks, jobs and power
+- FeaturePicks: Engine’s search and at most 4 feature tiles with `See all +N` to the expanded Engine
+- PowerPanel: a feature’s power: docker with CPU, disk and foreign containers, the cluster with its devkubes
+- JobLine: a job’s line: owner, feature, a strip of the last 20 runs (bar height the time, tone the exit) with its N/M ok total and a Peek of each run, state, last run, refresh, Output, History; a failing one’s reason; kit states: all ok, mixed, all failed, no runs
+- JobRuns: a job’s finished runs under a History fold: one line per run with state, took, age and a record link whose Peek shows its key fields; Show more N; no runs yet; a read error
+- JobRefresh: a job’s refresh on another page: at rest, while it runs, nothing for a job the board lacks
+- Disk: the disk classes against their budgets, past budget first; no samples yet
+- Load: the machine page: a line chart per CPU cluster, memory, swap, temperature and power over the last hour with the gap of a missed sample, then the processes now and of the worst minute, item and step linked, the first 10 then Show more N; one line without samples
+- Spark: the sparkline of a numeric series: a line scaled 0..max, a gap for a missing point, no points no line
+- Tables: every schema table: name, owner link or unowned, rows · size, the first 10 then Show more N; a table folds open to its newest rows as RecordLinks; the list is read on mount, which never settles in the kit
+- Cleanup: the reclaim classes with count and size, Clean per class and Clean all finished, each asking first; none counted yet
+- ConfigModeToggle: all values or only those set in the file
+- ConfigBody: the config: file, profiles, sections; the set view; ConfigLoad’s loading and error; ConfigPage
+
+## Components · Areas
+
+- AreaCritter: an agent’s critter, idle or busy, at the sizes the pages use
+- SecurityCount: failing in fail or done, then the checks that are yours
+- SecurityChecks: the security checks, failing first; no run yet
+- UsagePanel: each account’s windows against its threshold, the work a rejected limit holds
+- PatrolSection: Patrol’s pages: the repos, one repo, the config, the instructions
+
+## Components · Repos
+
+- ReposList: the repos with search, sync and kind filters, 8 then Show more
+- RepoCard: one repo: checkout, facts, worktrees, MRs, instructions; No such repo.
+
+## Components · Instructions blocks
+
+- MultiSelect: picked values as chips, the rest filtered by what is typed
+- AgentSelect: an agent picker with its critter, nick and id, narrowed by typing id, nick, role or feature; used by Instructions
+- AgentList: the search input and the agents with their critter, nick and id, the chosen one checked; in the Events Agent menu
+
+## Components · Pins
+
+- PinWidget: a pinned widget on the grid of square cells, 6 columns: every kind at its sizes, the rest in a Peek, the account widget of a claude/NAME profile and the claude summary, a feature’s own pins with a count, a check, a fail mark and a button at rest and inert with its reason; edit mode adds the selection, the size picker, the grip, arrow keys and the trash at rest and armed
+- PinsBlock: Patrol’s Pins block at 430px: a grid of 6 square columns, top or bottom, folding on the PINS head click or static, edit mode with Place, Fold, Done, selection, drag and arrows, the empty block
+- PagePins: the Pins block of a leader page or the task page: only the pins made for that page, the grid and edit mode of Patrol’s block without its Place and Fold, nothing drawn while the page has no pin
+- PinsWidget: the expanded Pins block: a grid of 6 columns, every pin, the collapse icon; edit mode with the selection, size picker, drag and arrows
+- PinPeek: what a Peek on a widget with less room than its content opens: the rest whole and the kind word, an own pin’s feature first instead, no +N and no link
+- SizePicker: the widget’s sizes that fit the grid, the current one marked; inert One size when fewer than two fit
+- PinEditBar: the selected widget’s bar in edit mode: size picker and trash, at rest and armed (two clicks remove)
+- PinCatalog: the Pins section of a feature page and a member page: its widgets in one grid like the Pins block; a click opens the selected widget’s name, size select, page select and Pin icon (disabled when already pinned), no trash
+- PinsSkeleton: the loading block at a fixed height
+
+## Components · Team blocks
+
+- Critters: the list, the gallery, a member, or No such member
+- FeatureCrew: every member of a feature with its actions, then what runs now
+- MemberPage: a member’s page from the roster and the board; No such member
+- Face: a member’s critter: asleep, at work, a stack with ×N past one run

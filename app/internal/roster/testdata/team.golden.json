@@ -1,0 +1,982 @@
+[
+  {
+    "id": "you",
+    "title": "You",
+    "what": "The one everyone waits for, eventually",
+    "members": [
+      {
+        "role": "user",
+        "kind": "user",
+        "title": "You",
+        "what": "Answers asks, approves pushes and reviews, taps deploys and merges"
+      }
+    ]
+  },
+  {
+    "id": "patrol",
+    "title": "Patrol",
+    "what": "The loop that watches Jira, MRs, pipelines and deploys and launches every session",
+    "members": [
+      {
+        "role": "patrol",
+        "kind": "patrol",
+        "title": "Patrol",
+        "what": "Refreshes its jobs, runs page commands, acts on MR events before a planner hears of them"
+      },
+      {
+        "role": "shell",
+        "kind": "shell",
+        "title": "Shell",
+        "what": "A background shell a session started",
+        "many": [
+          "b1",
+          "b2",
+          "b3"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "tasks",
+    "title": "Tasks",
+    "what": "One planner per Jira task up to its design; foreman runs its parts through the flow",
+    "members": [
+      {
+        "role": "planner",
+        "kind": "planner",
+        "title": "Planner",
+        "what": "Researches one task and designs its parts up to your approval",
+        "many": [
+          "DEMO-1",
+          "DEMO-2",
+          "DEMO-5"
+        ],
+        "model": "opus",
+        "effort": "medium",
+        "prompts": [
+          ".claude/skills/task-start/SKILL.md",
+          "CLAUDE.md"
+        ],
+        "roles": [
+          "planner"
+        ]
+      },
+      {
+        "role": "chat",
+        "kind": "chat",
+        "title": "Chat",
+        "what": "A conversation without a task; /task-new turns it into one",
+        "many": [
+          "chat-1",
+          "chat-2",
+          "chat-3"
+        ],
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          "CLAUDE.md",
+          ".claude/skills/task-new/SKILL.md"
+        ],
+        "roles": [
+          "chat"
+        ],
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "browser": "cmux"
+        }
+      },
+      {
+        "role": "editor",
+        "kind": "editor",
+        "title": "Editor",
+        "what": "Writes every text for people before it is posted",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/editor.md"
+        ],
+        "roles": [
+          "step"
+        ],
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "browser": "none"
+        }
+      },
+      {
+        "role": "scout",
+        "kind": "scout",
+        "title": "Scout",
+        "what": "An Explore subagent sweeping the code for one answer"
+      },
+      {
+        "role": "agent",
+        "kind": "kitten",
+        "title": "Agent",
+        "what": "Any other subagent; its coat says the model",
+        "many": [
+          "opus",
+          "sonnet",
+          "haiku"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "reviews",
+    "title": "Reviews",
+    "what": "Reviews of other people's MRs inspector's rules take",
+    "members": [
+      {
+        "role": "review",
+        "kind": "review",
+        "title": "Review",
+        "what": "The reviewer on an MR's head; at a comment or approve rule a fresh one tries to refute what it found",
+        "many": [
+          "review:1",
+          "review:2",
+          "review:3"
+        ],
+        "model": "sonnet",
+        "effort": "high",
+        "prompts": [
+          ".claude/agents/reviewer.md"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "rollouts",
+    "title": "Deploys",
+    "what": "Deploys watched on stage and prod",
+    "members": [
+      {
+        "role": "rollout",
+        "kind": "rollout",
+        "title": "Deploy check",
+        "what": "Watches a deploy: pods, logs, metrics, and says whether it is healthy",
+        "many": [
+          "rollout:svc:prod:v1",
+          "rollout:svc:prod:v2",
+          "rollout:svc:stage:v1"
+        ],
+        "model": "haiku",
+        "effort": "medium",
+        "prompts": [
+          ".claude/skills/rollout-check/SKILL.md"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "leaders",
+    "title": "Leaders",
+    "what": "Each runs one board: takes work by its intake, hands steps to the flow, answers hand-offs",
+    "members": [
+      {
+        "role": "steward",
+        "kind": "steward",
+        "title": "Steward",
+        "what": "Triages each new issue, then takes what the flow hands it and reviews the board",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/steward.md",
+          "CLAUDE.md"
+        ],
+        "roles": [
+          "leader",
+          "area",
+          "step",
+          "expert"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/steward/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "actions",
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "landed_checked",
+          "messages",
+          "subscribe",
+          "triage"
+        ]
+      },
+      {
+        "role": "foreman",
+        "kind": "pelican",
+        "title": "Tasks",
+        "what": "Runs the Jira tasks: research and design with you, then the parts, the MR threads and the release",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/foreman.md"
+        ],
+        "roles": [
+          "leader",
+          "area",
+          "expert"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/foreman/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "actions",
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "messages",
+          "subscribe"
+        ]
+      },
+      {
+        "role": "inspector",
+        "kind": "chameleon",
+        "title": "Reviews",
+        "what": "Reviews other people's MRs by your rules; comments or approves where a rule says so",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/inspector.md"
+        ],
+        "roles": [
+          "leader",
+          "area",
+          "expert"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/inspector/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "actions",
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "messages",
+          "subscribe"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "areas",
+    "title": "Area agents",
+    "what": "Each knows one part of patrol and runs on its own: on call, a deep pass by interval, an answer to a message",
+    "members": [
+      {
+        "role": "designer",
+        "kind": "designer",
+        "title": "Designer",
+        "what": "Draws the mockup before code and checks the page after it",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/designer.md"
+        ],
+        "stage": "mockup · design",
+        "roles": [
+          "area",
+          "step",
+          "expert"
+        ],
+        "panels": [
+          "kit",
+          "docs"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/designer/notes.md"
+          ],
+          "browser": "cmux"
+        },
+        "outputs": [
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "messages",
+          "subscribe"
+        ]
+      },
+      {
+        "role": "renovator",
+        "kind": "tortoise",
+        "title": "Roadmap",
+        "what": "roadmap, plans, refactoring, new features, rewrites",
+        "name": "roadmap",
+        "model": "opus",
+        "effort": "high",
+        "prompts": [
+          ".claude/agents/renovator.md"
+        ],
+        "roles": [
+          "area",
+          "expert"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "opus",
+          "effort": "high",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/renovator/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "deep",
+          "instructions",
+          "issues",
+          "jobs",
+          "message_files",
+          "messages",
+          "subscribe"
+        ]
+      },
+      {
+        "role": "mechanic",
+        "kind": "monkey",
+        "title": "Errors",
+        "what": "errors, refusals, permissions, patrol log, app",
+        "name": "audit",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/mechanic.md"
+        ],
+        "roles": [
+          "area",
+          "expert"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/mechanic/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "asks",
+          "broken",
+          "instructions",
+          "issues",
+          "jobs",
+          "message_files",
+          "messages",
+          "subscribe"
+        ]
+      },
+      {
+        "role": "guard",
+        "kind": "badger",
+        "title": "Security",
+        "what": "security, secrets, advisories, remote",
+        "name": "security",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/guard.md"
+        ],
+        "roles": [
+          "area",
+          "expert"
+        ],
+        "panels": [
+          "security"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/guard/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "messages",
+          "subscribe"
+        ]
+      },
+      {
+        "role": "keeper",
+        "kind": "squirrel",
+        "title": "Integrity",
+        "what": "integrity, database, worktrees, checks, repositories, store",
+        "name": "integrity",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/keeper.md"
+        ],
+        "roles": [
+          "area",
+          "expert"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/keeper/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "messages",
+          "subscribe"
+        ]
+      },
+      {
+        "role": "curator",
+        "kind": "magpie",
+        "title": "Dependencies",
+        "what": "dependencies, libraries, plugins, deps",
+        "name": "deps",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/curator.md"
+        ],
+        "roles": [
+          "area",
+          "expert"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/curator/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "messages",
+          "subscribe"
+        ]
+      },
+      {
+        "role": "treasurer",
+        "kind": "lemur",
+        "title": "Costs",
+        "what": "tokens, costs, models, check time, usage, limits, claude",
+        "name": "lesson",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/treasurer.md"
+        ],
+        "roles": [
+          "area",
+          "expert"
+        ],
+        "panels": [
+          "usage"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/treasurer/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "messages",
+          "subscribe"
+        ]
+      },
+      {
+        "role": "scribe",
+        "kind": "mouse",
+        "title": "Prompts",
+        "what": "prompts, skills, CLAUDE.md, vocabulary, docs",
+        "name": "prompts",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/scribe.md"
+        ],
+        "roles": [
+          "area",
+          "expert"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/scribe/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "messages",
+          "subscribe"
+        ]
+      },
+      {
+        "role": "supervisor",
+        "kind": "supervisor",
+        "title": "Quality",
+        "what": "agent quality, wontfix share, empty deep passes, unanswered deliveries, bus, sessions, team",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/supervisor.md"
+        ],
+        "roles": [
+          "area",
+          "expert"
+        ],
+        "writes": true,
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "files": [
+            "_work/team/supervisor/notes.md"
+          ],
+          "browser": "none"
+        },
+        "outputs": [
+          "asks",
+          "instructions",
+          "issues",
+          "jobs",
+          "messages",
+          "subscribe"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "steward",
+    "title": "Issues",
+    "what": "The flow every issue, part and review runs: groom, plan, code, checks, review and design, then land or ship",
+    "members": [
+      {
+        "role": "lead",
+        "kind": "lead",
+        "title": "Lead",
+        "what": "Grooms a new issue: its cause, the files, the checks, its size",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/lead.md"
+        ],
+        "stage": "plan",
+        "roles": [
+          "step"
+        ],
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "browser": "none"
+        }
+      },
+      {
+        "role": "architect",
+        "kind": "architect",
+        "title": "Architect",
+        "what": "Plans an issue whose cause or change is not settled",
+        "model": "opus",
+        "effort": "high",
+        "prompts": [
+          ".claude/agents/architect.md"
+        ],
+        "stage": "plan",
+        "roles": [
+          "step",
+          "expert"
+        ],
+        "chat": {
+          "model": "opus",
+          "effort": "high",
+          "models": [
+            "sonnet",
+            "opus"
+          ],
+          "efforts": [
+            "medium",
+            "high"
+          ],
+          "browser": "none"
+        }
+      },
+      {
+        "role": "coder",
+        "kind": "coder",
+        "title": "Coder",
+        "what": "Codes an issue or a part in its worktree, fixing the last round's blockers",
+        "many": [
+          "opus",
+          "sonnet",
+          "haiku"
+        ],
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/coder.md"
+        ],
+        "stage": "code",
+        "roles": [
+          "step",
+          "chat"
+        ],
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "sonnet",
+            "opus"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "browser": "none"
+        }
+      },
+      {
+        "role": "reviewer",
+        "kind": "reviewer",
+        "title": "Reviewer",
+        "what": "Reviews a change against its plan: an issue's, a branch, an MR",
+        "model": "sonnet",
+        "effort": "high",
+        "prompts": [
+          ".claude/agents/reviewer.md"
+        ],
+        "stage": "review · refute",
+        "roles": [
+          "step"
+        ],
+        "chat": {
+          "model": "sonnet",
+          "effort": "high",
+          "models": [
+            "sonnet",
+            "opus"
+          ],
+          "efforts": [
+            "medium",
+            "high"
+          ],
+          "browser": "none"
+        }
+      },
+      {
+        "role": "tester",
+        "kind": "tester",
+        "title": "Tester",
+        "what": "Tries a part's branch in the devkube and checks it",
+        "model": "sonnet",
+        "effort": "medium",
+        "prompts": [
+          ".claude/agents/tester.md"
+        ],
+        "stage": "test",
+        "roles": [
+          "step"
+        ],
+        "chat": {
+          "model": "sonnet",
+          "effort": "medium",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "browser": "cmux"
+        }
+      },
+      {
+        "role": "sage",
+        "kind": "sage",
+        "title": "Sage",
+        "what": "A second opinion on one hard question, for any session through `patrol ask`",
+        "model": "fable",
+        "effort": "high",
+        "prompts": [
+          ".claude/agents/sage.md"
+        ],
+        "roles": [
+          "expert"
+        ],
+        "chat": {
+          "model": "fable",
+          "effort": "high",
+          "models": [
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable"
+          ],
+          "efforts": [
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ],
+          "browser": "none"
+        }
+      }
+    ]
+  }
+]

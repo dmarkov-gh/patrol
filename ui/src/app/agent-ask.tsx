@@ -1,0 +1,100 @@
+import { deliveryFileUrl } from '../lib/api'
+import { useBefore } from '../lib/before'
+import { approvalOfAsk } from '../lib/board'
+import { useBoard } from '../lib/store'
+import { AskReply, useAreaHold } from '../ui/ask-reply'
+import { Cmd } from '../ui/cmd'
+import { CommandBlock } from '../ui/command-block'
+
+import type { StoredAsk } from '../api/area'
+
+const UNIT_SECS: Record<string, number> = { h: 3600, m: 60, s: 1 }
+
+// A Go duration as its largest whole unit: `24h` as `1d`, `90m` as `90m`; empty for none.
+const delayLabel = (delay?: string) => {
+  const secs = [...(delay ?? '').matchAll(/(\d+(?:\.\d+)?)([hms])/g)].reduce(
+    (n, [, v, u]) => n + Number(v) * UNIT_SECS[u],
+    0,
+  )
+  if (!secs) return ''
+  if (secs % 86400 === 0) return secs / 86400 + 'd'
+  if (secs % 3600 === 0) return secs / 3600 + 'h'
+  return secs % 60 === 0 ? secs / 60 + 'm' : secs + 's'
+}
+
+// The step an issue's ask holds, as a short label, its delay after it: `after land +1d`.
+export const bindLabel = (bind?: string, delay?: string) =>
+  (bind ?? '').replace(':', ' ') + (delayLabel(delay) ? ' +' + delayLabel(delay) : '')
+
+// An ask: its command, then Done, Refuse and the reply field; one an open approval waits on (`approval` overrides
+// the board's lookup) takes Approve, Rework and Wontfix. `shotUrl` names shot n (from 1); the kit draws its own.
+export function AgentAsk({
+  ask,
+  approval,
+  shotUrl = deliveryFileUrl,
+}: {
+  ask: StoredAsk
+  approval?: boolean
+  shotUrl?: (id: number, n: number) => string
+}) {
+  const before = useBefore()
+  const hold = useAreaHold(ask.id)
+  const board = useBoard()
+  const approving = approval ?? !!approvalOfAsk(board, ask.item, ask.id)
+  const item = !!ask.item && !before
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {item && <span className="font-mono text-[11px] text-faint">{'#' + ask.item + ' · ' + bindLabel(ask.bind)}</span>}
+      {ask.url && (
+        <a
+          href={ask.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-mono text-[12px] break-all text-accent underline"
+        >
+          {ask.url}
+        </a>
+      )}
+      {!!ask.shots && (
+        <div className="flex flex-wrap items-center gap-2">
+          {Array.from({ length: ask.shots }, (_, n) => shotUrl(ask.id, n + 1)).map(url => (
+            <a key={url} href={url} target="_blank" rel="noreferrer">
+              <img
+                src={url}
+                alt="Shot of the page"
+                className="h-24 max-w-48 rounded-md border border-line object-cover"
+              />
+            </a>
+          ))}
+        </div>
+      )}
+      {ask.command && <CommandBlock command={ask.command} dir={ask.dir} />}
+      {ask.tried && <div className="text-[12.5px] leading-relaxed break-words text-mute">{'Tried: ' + ask.tried}</div>}
+      {approving ? (
+        <AskReply id={ask.id} to="the steward" approval />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <Cmd
+              cmd=""
+              onPress={() => void hold.send('area-ask', { id: ask.id, answer: 'done' })}
+              busy={hold.held}
+              label="Done"
+              title={item ? 'The issue goes on' : 'The agent gets done and checks it'}
+              outline
+            />
+            <Cmd
+              cmd=""
+              onPress={() => void hold.send('area-ask', { id: ask.id, answer: 'refused' })}
+              busy={hold.held}
+              label="Refuse"
+              title={item ? 'The steward gets refused' : 'The agent gets refused'}
+              outline
+            />
+          </div>
+          <AskReply id={ask.id} to={item ? 'the steward' : 'the agent'} />
+        </>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,7 @@
+#!/bin/zsh
+# SQLite's integrity check of patrol's database.
+cd ${0:A:h:h:h:h}
+out=$(sqlite3 -readonly .run/patrol.db 'PRAGMA integrity_check' 2>&1)
+[[ $out == ok ]] && exit 0
+print -r -- $out
+exit 1

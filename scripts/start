@@ -1,0 +1,20 @@
+#!/bin/zsh
+# Usage: scripts/start — sets patrol up, builds HEAD into bin/patrol and runs it; needs zsh, git, go and npm.
+set -euo pipefail
+
+root=${0:A:h:h}
+if [[ -n ${PATROL_SESSION:-} ]]; then
+  print -u2 "patrol: a patrol session never starts patrol; the user starts it from the sidebar"
+  exit 1
+fi
+if [[ -z ${HOME:-} ]]; then
+  print -u2 "patrol: HOME is unset, so the build has no host cache dir"
+  exit 1
+fi
+# proc.HostCacheVars(BuildCaches), which no sandbox writes.
+hc=$HOME/Library/Caches/patrol-host/build
+(umask 077 && mkdir -p -- $hc)
+export GOCACHE=$hc/go-build GOMODCACHE=$hc/go-mod npm_config_cache=$hc/npm NPM_CONFIG_CACHE=$hc/npm
+# GOWORK=off: a go.work a worker drops above app/ must not reach the build.
+export GOWORK=off GOFLAGS=-trimpath
+exec go run -C $root/app ./cmd/start $root

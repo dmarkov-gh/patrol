@@ -1,0 +1,17 @@
+{
+  "argv": [
+    "claude",
+    "-p",
+    "/usage",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--safe-mode",
+    "--strict-mcp-config",
+    "--no-session-persistence",
+    "--setting-sources",
+    "",
+    "--tools",
+    ""
+  ]
+}

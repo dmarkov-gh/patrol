@@ -1,0 +1,19 @@
+#!/bin/zsh
+# Applied migrations changed, deleted or renamed in the last 48 hours, deletions of migrations stamped before the newest *_schema.sql and edits of a *_schema.sql apart.
+cd ${0:A:h:h:h:h}
+dir=app/internal/store
+schemas=($dir/migrations/*_schema.sql(N:t))
+schema=${schemas[-1]}
+hashes=$(git log --since=48.hours --format=%h HEAD -- "$dir/migrations/*.sql" 2>&1) || { print -r -- "git log failed: $hashes"; exit 1 }
+bad=()
+for h in ${(f)hashes}; do
+  for line in ${(f)"$(git show --format= --name-status --no-renames --diff-filter=MD $h -- "$dir/migrations/*.sql")"}; do
+    [[ ${line[1]} == D && -n $schema && ${line:t} < $schema ]] && continue
+    [[ ${line:t} == *_schema.sql ]] && continue
+    bad+=("$h $(git log -1 --format=%s $h): $line")
+  done
+done
+(( $#bad == 0 )) && exit 0
+print -r -- 'applied migrations changed, deleted or renamed:'
+print -r -l -- $bad
+exit 1

@@ -1,0 +1,22 @@
+#!/bin/zsh
+# Usage: deadcode [update] — fails on a function only tests reach (deadcode over main) that scripts/deadcode.allow does not list; update rewrites the list
+set -euo pipefail
+cd ${0:A:h:h}
+# cgo files from the shared Go cache keep the absolute path of the worktree that built them
+relative() {
+  local line rest
+  while IFS= read -r line; do
+    rest=$line
+    while [[ $line == /* && $rest == */app/* ]]; do
+      rest=${rest#*/app/}
+      [[ -f app/${rest%%:*} ]] && line=$rest
+    done
+    print -r -- $line
+  done
+}
+found=$(go -C app tool -modfile=../tools/go.mod deadcode -tags=preview ./... | relative | grep -Ev '(test|kubetest|storetest|trackertest|configtest)/|_test\.go' | sed -E 's/:[0-9]+:[0-9]+: unreachable func//' | sort -u)
+if [[ ${1-} == update ]]; then print -r -- $found > scripts/deadcode.allow; exit 0; fi
+new=$(comm -13 <(sort scripts/deadcode.allow) <(print -r -- $found))
+[[ -z $new ]] && exit 0
+print -u2 -r -- "unreachable from main (only tests call it): delete it, or use it:" $new
+exit 1

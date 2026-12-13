@@ -1,0 +1,29 @@
+2026-01-05 10:00:00 +0000
+Assertion status system-wide:
+   BackgroundTask                 0
+   ApplePushServiceTask           0
+   UserIsActive                   1
+   PreventUserIdleDisplaySleep    1
+   SoftwareUpdateTask             0
+   PreventSystemSleep             1
+   PreventSystemSleepSecurityIndicator 0
+   ExternalMedia                  0
+   PreventUserIdleSystemSleep     1
+   NetworkClientActive            0
+Listed by owning process:
+   pid 1234(caffeinate): [0x0005e073000193a4] 02:39:45 PreventUserIdleSystemSleep named: "caffeinate command-line tool"
+	Details: caffeinate asserting forever
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   pid 1234(caffeinate): [0x0005e073000593a5] 02:39:45 PreventUserIdleDisplaySleep named: "caffeinate command-line tool"
+	Details: caffeinate asserting forever
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   pid 1234(caffeinate): [0x0005e073000793a6] 02:39:45 PreventSystemSleep named: "caffeinate command-line tool"
+	Details: caffeinate asserting forever
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   pid 360(powerd): [0x0005e06f0001938e] 02:39:49 PreventUserIdleSystemSleep named: "Powerd - Prevent sleep while display is on"
+   pid 360(powerd): [0x000601c6000998ab] 00:05:40 UserIsActive named: "com.apple.powermanagement.kernel.useractive AppleHIDTransportHIDDevice:kIOHIDSystemActivityTickle nxEvent: 0"
+	Timeout will fire in 259 secs Action=TimeoutActionRelease
+   pid 416(WindowServer): [0x0005ea670009953a] 00:04:59 UserIsActive named: "com.apple.iohideventsystem.queue.tickle serviceID:100001011 service:AppleMultitouchDevice product:Apple Internal Keyboard / Trackpad eventType:11"
+	Timeout will fire in 300 secs Action=TimeoutActionRelease
+Kernel Assertions: 0x100=MAGICWAKE
+   id=591  level=255 0x100=MAGICWAKE creat=01/01/2026, 10:00  mod=02/01/2026, 10:00 description=en0 owner=IOSkywalkNetworkBSDClient

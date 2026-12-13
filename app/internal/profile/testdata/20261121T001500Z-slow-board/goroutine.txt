@@ -1,0 +1,27 @@
+goroutine 1 [running]:
+runtime/pprof.writeGoroutineStacks(0x1234, 0xc000010000)
+	/usr/local/go/src/runtime/pprof/pprof.go:761 +0x6b
+
+goroutine 11 [select, 4 minutes]:
+database/sql.(*DB).conn(0xc000030000, {0x1a2b3c, 0xc000040000}, 0x1)
+	/usr/local/go/src/database/sql/sql.go:1300 +0x2a5
+patrol/internal/store.(*Store).Write(0xc000050000)
+	/app/internal/store/store.go:90 +0x44
+
+goroutine 12 [select, 1 minutes]:
+database/sql.(*DB).conn(0xc000030000, {0x1a2b3c, 0xc000040000}, 0x1)
+	/usr/local/go/src/database/sql/sql.go:1300 +0x2a5
+patrol/internal/store.(*Store).Write(0xc000050000)
+	/app/internal/store/store.go:90 +0x44
+
+goroutine 21 [select]:
+patrol/internal/web.(*Hub).loop(0xc000020000)
+	/app/internal/web/hub.go:40 +0x91
+
+goroutine 22 [select, 3 minutes]:
+patrol/internal/web.(*Hub).loop(0xc000020001)
+	/app/internal/web/hub.go:40 +0x91
+
+goroutine 23 [select, 5 minutes]:
+patrol/internal/web.(*Hub).loop(0xc000020002)
+	/app/internal/web/hub.go:40 +0x91

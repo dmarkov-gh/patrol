@@ -1,0 +1,15 @@
+#!/bin/zsh
+# Groomed issues no one set a level on, and ones queued longer than queued seconds, for the steward's hourly look.
+queued=86400
+cd ${0:A:h:h:h:h}
+db=.run/patrol.db
+if [[ ! -f $db ]]; then
+  print "no $db"
+  exit 1
+fi
+now=$(date +%s)
+out=$(sqlite3 -readonly $db "SELECT '#' || i.id || ' ' || CASE WHEN i.level = '' THEN 'no level' ELSE i.level || ' by ' || i.level_by END || ': ' || i.title FROM item i WHERE i.kind = 'issue' AND i.state = 'groomed' AND i.run != 'stop' AND (i.level_by = '' OR i.updated < $now - $queued) ORDER BY i.id" 2>&1) || { print -r -- "sqlite3 failed on $db: $out"; exit 1 }
+[[ -z $out ]] && exit 0
+print "Groomed issues with no level set, or queued over a day:"
+print -r -- $out
+exit 1

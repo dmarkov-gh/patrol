@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>patrol phone check</title>
+<style nonce="__NONCE__">
+  body { margin: 0; padding: 20px 16px; background: #1e1e2e; color: #cdd6f4; font: 16px/1.4 -apple-system, system-ui, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 20px; font-weight: 500; }
+  p { margin: 0 0 12px; }
+  .mute { color: #a6adc8; }
+  button { display: block; width: 100%; min-height: 52px; margin: 0 0 12px; border: 0; border-radius: 10px; background: #89b4fa; color: #11111b; font: inherit; font-size: 17px; font-weight: 600; }
+  button:disabled { background: #313244; color: #a6adc8; }
+  .step { padding: 8px 0; border-top: 1px solid #45475a; overflow-wrap: anywhere; }
+  .ok { color: #a6e3a1; }
+  .failed { color: #f38ba8; }
+</style>
+</head>
+<body>
+<h1>patrol phone check</h1>
+<p class="mute">A test passkey. No patrol data here.</p>
+<button id="register" disabled>1. Register a passkey</button>
+<button id="assert" disabled>2. Use the passkey</button>
+<div class="step">Passkey registered<div id="register-result" class="mute" role="status">Not run yet</div></div>
+<div class="step">Passkey asserted<div id="assert-result" class="mute" role="status">Not run yet</div></div>
+<p id="note" class="step" role="status"></p>
+<script nonce="__NONCE__">
+'use strict'
+const ES256 = -7
+const REFRESH_MS = 60000
+const el = id => document.getElementById(id)
+const key = location.hash.slice(1)
+history.replaceState(null, '', '/')
+
+const toBytes = text => Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
+const toText = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+
+let step = 'register'
+let credential = null
+let offer = null
+let busy = false
+
+async function post(path, body) {
+  const r = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key, ...body }),
+  })
+  const a = await r.json()
+  if (!r.ok) throw new Error(a.error || r.statusText)
+  return a
+}
+
+function show(name, outcome, text) {
+  const out = el(name + '-result')
+  out.className = outcome
+  out.textContent = text
+}
+
+function draw() {
+  for (const name of ['register', 'assert']) el(name).disabled = busy || name !== step || !offer
+}
+
+// The challenge is drawn ahead of the tap: Safari shows Face ID only within it.
+async function prepare() {
+  offer = null
+  draw()
+  if (step === 'done') return
+  try {
+    const a = await post('/challenge', { kind: step === 'register' ? 'create' : 'get' })
+    offer = { ...a, at: Date.now() }
+    el('note').textContent = ''
+  } catch (e) {
+    el('note').textContent = key ? 'No answer from the Mac: ' + e.message : 'Scan the QR code on the Mac again.'
+  }
+  draw()
+}
+
+async function create() {
+  const c = await navigator.credentials.create({
+    publicKey: {
+      challenge: toBytes(offer.challenge),
+      rp: { id: offer.rp, name: 'patrol' },
+      user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'patrol check', displayName: 'patrol check' },
+      pubKeyCredParams: [{ type: 'public-key', alg: ES256 }],
+      attestation: 'none',
+      authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+    },
+  })
+  const publicKey = c.response.getPublicKey()
+  if (!publicKey) throw new Error('this browser does not give the public key of a passkey')
+  return {
+    raw: c.rawId,
+    body: {
+      credential: toText(c.rawId),
+      client: toText(c.response.clientDataJSON),
+      auth: toText(c.response.getAuthenticatorData()),
+      public_key: toText(publicKey),
+      algorithm: c.response.getPublicKeyAlgorithm(),
+    },
+  }
+}
+
+async function sign() {
+  const c = await navigator.credentials.get({
+    publicKey: {
+      challenge: toBytes(offer.challenge),
+      rpId: offer.rp,
+      allowCredentials: [{ type: 'public-key', id: credential }],
+      userVerification: 'required',
+    },
+  })
+  return {
+    raw: c.rawId,
+    body: {
+      credential: toText(c.rawId),
+      client: toText(c.response.clientDataJSON),
+      auth: toText(c.response.authenticatorData),
+      signature: toText(c.response.signature),
+    },
+  }
+}
+
+async function run(name, ask, next) {
+  busy = true
+  draw()
+  show(name, 'mute', 'Running')
+  let made
+  try {
+    if (!window.PublicKeyCredential) throw new Error('this browser has no passkeys on this page')
+    made = await ask()
+  } catch (e) {
+    const error = e.name + ': ' + e.message
+    show(name, 'failed', error)
+    await post('/fail', { step: name, error }).catch(() => {})
+  }
+  if (made) {
+    try {
+      await post('/' + name, made.body)
+      show(name, 'ok', 'Done')
+      credential = made.raw
+      step = next
+    } catch (e) {
+      show(name, 'failed', e.message)
+    }
+  }
+  busy = false
+  await prepare()
+  if (step === 'done') el('note').textContent = 'All done. You can delete the "patrol check" passkey in Passwords.'
+}
+
+el('register').addEventListener('click', () => run('register', create, 'assert'))
+el('assert').addEventListener('click', () => run('assert', sign, 'done'))
+
+const refresh = () => {
+  if (!busy && !document.hidden && (!offer || Date.now() - offer.at >= REFRESH_MS)) void prepare()
+}
+setInterval(refresh, REFRESH_MS / 4)
+document.addEventListener('visibilitychange', refresh)
+void prepare()
+</script>
+</body>
+</html>

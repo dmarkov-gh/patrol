@@ -1,0 +1,4 @@
+#!/bin/zsh
+# File classes past their budget or retention, item dirs without a row, bytes in no class.
+cd ${0:A:h:h:h:h}
+exec bin/patrol disk check

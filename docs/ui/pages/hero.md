@@ -1,0 +1,119 @@
+Owner: designer; loads when a step works on a page it names.
+
+# Hero, scene and crew
+
+The hero of the leader pages (`#/issues`, `#/tasks`, `#/reviews`), Patrol (`#/patrol`), a task (`#/task/KEY`), a
+review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/critters/NAME`). The scene's spots come from the spot registry
+(`ui/src/scene/spot-kinds.ts`, laid out by `ui/src/scene/scene.tsx`), the band by `ui/src/scene/hero.tsx`.
+
+- A hero is the one `Hero` component, a full-bleed band in the panel (a card elsewhere): scene, title with state word,
+  act line, issue or repo rows, buttons, crew. A wide tab draws no hero: no scene, title line, act line or buttons.
+- An item page (review, issue, part) draws the item hero of the agent at work: the running step's agent, else a working
+  item's newest step's agent, else the kind's idle default (review: the reviewer, issue: the steward, part: the planner
+  of its task). A part waiting on people (team review, the merge) draws the idle default and says its wait in tone
+  `idle`, never `On it`. An item hero goes away after 15 idle minutes like any critter. A leader page draws its leader.
+- Only the page slot (stepper, meta, crew, extra buttons) grows, animated; the rest keeps its size, the act line's
+  included whether it has text or not. Spots shrink and truncate, never clip.
+- The title line holds the name (cut to one line, whole in its tip), the work dot, the state word, the second state (a
+  mute note; a leader's slots show there as sockets, one per slot up to 4, filled only by the items the server counts
+  as holding a slot, dropping in on a spring and leaving at once, `N/M slots` for more; the steward's groom and land
+  fill none), at most 3 icon-only buttons the page picks, each with its text in the tip and `aria-label`, and `⋯`, a
+  button past the third in `⋯` only. The work dot is the nav tab's `NowDot`: on Patrol and the leader pages it takes
+  the tab's state and flash; on task, review and member it reads the hero's tone (pulsing in `work`) and flashes green
+  or red when a step of the task's parts or of the review, or a run of the agent, ends. Away or off, it is still.
+- The act line takes its act's tone (`you` for a wait on the user, `fail` for a failure), else `text-mute`; it is an
+  18 high row, empty when it has no text, absent only on a compact hero. When the state word names the user (`asks
+  you`) the line drops the "waits for you" lead. It is never blank on a member: `working` the act (`#ID · step ·
+  age`), `idle` the last run, `away` when it is back, `off` how to turn it on; a quiet leader reads `intake on · …` or
+  `intake off · …`.
+- A state word is a state, never a verb: `idle`, `working`, `waiting`, `asks you`, `apply`, `finishing`, `stopping`,
+  `off`, `away`, `not responding`; a turn the planner ended with nothing open reads `waiting`. The act line says what
+  runs now and what it waits for, with `#ID`s.
+- Intake is one toggle icon beside the title: held, no issue starts, work in hand goes on, the state reads `finishing`
+  and a pause icon stands beside the critter. A steward start is inert, with its reason, while intake is held or the
+  steward clears; every start is inert while patrol stops; a network start (Start, Start planner, Start all, Review
+  now) is inert with the reason `patrol offline` while patrol is offline.
+- A hold the leader settles has no hero row: it shows in the act line (`<leader> decides #ID`) and on the Board with a
+  stuck mark; `waits for you` never names it. A held issue the user must answer is one hero row, `<leader> asks you` in
+  the you tone with `Answer`; its full reason shows only on the issue page. A held issue with an open question (an
+  ask, or the leader's unanswered comment) reads `asks you` with the `asks` pose; the leader's unanswered comment moves
+  only the hero and the issue page, not the Your move count or filter, since such a comment can be a report.
+- The critter stands centred, unlabelled, on a soft canvas halo in the hero's tone: `work` shimmers, `you` pulses,
+  `fail` interferes, `done` and `idle` stay still, `idle` faintest; it draws only while on screen and the page visible,
+  one frame under reduced motion. An agent off or away leaves an empty scene with no light, which answers a click.
+- The scene shows every live process of its page, each a spot of its set's kinds; a scene may override a kind's label,
+  icon or size (the steward's Patrol spot is the `talk` kind labelled Patrol). The UI kit's Spot kinds draws every kind.
+  The steward's own subagents and shells, and a task's planner experts, stand in the home zone as guests.
+- With no spot, the steward says its state (`All clear`, `On a break`, `On it`, `Waits only for you`, `Not
+  responding`); off, `Lights out.`, then `Still nobody.` once its lamp is lit; away, its empty scene's say; Patrol says
+  `Watching` or `Disconnected`.
+- A spot shows current work only, a result a few seconds at most; it is frameless (`raised` tint, rounded). A say is
+  one block of two lines at most, cut with its whole text in the tip.
+- A spot loses nothing by shrinking: a spot below its full size and every mini chip open a `Peek` holding the spot at
+  full size; the `+N` chip's card lists the hidden spots at full size. A spot at full size has no card, a chip no
+  native title.
+- The Talk spot is one session's exchange with patrol: the command in mono (`› patrol issue list`) and the head `asks`
+  while the envelope flies; then the answer replaces it (`‹ 14 open · 2 working · 1 asking`, head `answered`), held 6 s
+  after it first shows even when a newer call arrives. A refused call shows `✕` and the hook's reason in the fail tone
+  (`denied`). A message to the session shows its sender and text (`says`). The patrol scene's Talk spot names the
+  session and draws its critter, rollout checks included; a pair leaves the scenes after 3 min.
+- The steward's `Outside slots` spot holds a chip per issue at work outside the slots (triage, groom, land), dropping
+  in on a spring and fading out when the work ends; chips that do not fit scroll inside the spot.
+- A leader's hero draws what just happened (reduced motion: the end state only): a run of the leader that ends flies a
+  dot from its run spot to the critter, `done` green or `fail` red, and the critter takes that pose for 1.4 s; a new
+  spot gets a dot from the critter. A step of an item that ends flies a dot from the item's slot socket to the critter
+  and lights the background in its tone, no pose change; a stopped step or closed run draws nothing. A new your-move
+  row turns the critter to `you` with the ⇊ cue for 1.6 s. What the first board holds draws nothing.
+- A critter with nothing busy and no run for 15 minutes is away: its role's empty scene stands in the home zone, the
+  state word reads `away` in `idle`, and the stage says the scene's say. The mechanic's garage rolls its door up on a
+  click (`Tinkering in the garage`); the inspector's board pins a sticker per click and drops them all on the
+  twenty-first (`Pinning notes`); every other role leaves a steaming mug that warms on a click (`Gone for coffee`).
+- A feature not live or not ready lights no critter: a lamp hangs in the home zone with a wall switch, its tip the
+  holder; the stage says `Lights out.`, and the switch lights the lamp in its own warm light, `Still nobody.`.
+- Patrol's robot is alive in its hero: its pupils follow the pointer over the band (the head tilting a little, both
+  returning to centre when it leaves), it blinks every 3–6 s, breathes, and hops on a click with its antenna flashing.
+  Its pose follows the tone with a 300ms transition: `work` types bits off its panel, `fail` is broken (a blue screen,
+  sparks; `rest` is the calm portrait), `done` is pleased on its charging pad, `you` turns an arm up, `idle` sleeps.
+- The steward's, foreman's and inspector's critters are live the same way, each with its props: the beaver gnaws
+  chips, the pelican steers over waves, the chameleon scans; `done` shows happy eyes and a sparkle, `fail` a sweat drop
+  and its fail face, `idle` sleeps, `you` turns toward the page slot with a ⇊ cue. The planner's, chat's, review's,
+  rollout's, scout's, kitten's, coder's and user's critters are live in their heroes too. Away, off or reduced motion
+  stills them. A critter outside its hero (crew, rows, banter) is not live; a head carries the state by its antenna
+  and reacts to hover.
+- A critter reads by its role (its hat) and its kind (its animal). Its pose is a body id (`sit`, `work`, `cheer`,
+  `slump`, `point`, `sleep`) and a head id (`look`, `shut`, `happy`, `worried`, `fail`, `asks`), one vocabulary for
+  every critter. Only a writer (editor, architect, planner, scribe, chat, a part's coder) holds the laptop; every other
+  critter holds its job's prop in both paws at the laptop's size. The issue and part coder is a capuchin in headphones
+  with a laptop, its coat by model; the mechanic is a brown monkey in a hard hat. A subagent acting for a session takes
+  that session's species without its hat. The user is a roster critter: it enters a scene when patrol sees the user
+  act (answer, Apply, approve, comment).
+- Work tied to an issue lives on its stepper row: each doer under its stage; an expert (sage, designer, lead,
+  architect) called on a stage stands under it with a mute dot. The stepper draws patrol's registry stages less those
+  the issue's shape skips; the designer stands under its running step's stage, mockup or design (no dot). Roles,
+  critters and stages come from the registry; the page keeps no copy.
+- A page shows an item's stage once; with a stage in the hero, its rows carry none. The Steward hero carries a lane per
+  issue in work or in groom, at most four, then a `+N in work` link to the Board: `#ID`, then equal stage cells, each
+  its doers (at most 3, 2 below 480px, then `+N`) with their working tool over a track of mark and label. A doer walks
+  to its new stage; an ended step flashes its stage done or fail; a step back draws a return arrow; a repeated stage
+  carries `×N`; a stage links to its last step on the issue page.
+- Stage cells share column tracks across a hero's rows; a stage a row skips is struck through in `text-faint`. A cell's
+  critters may overhang its connector but never widen the row, and a stepper row never overflows the hero at 430,
+  paired included. Outside the hero a stepper is one inline row at the meta size.
+- A stage whose last round failed shows a fail-tone `X` until it runs again; its tip gives round, result, tokens and
+  minutes, then what its step said, cut at 140 characters. Below 480px only the current stage keeps its label. A
+  waiting issue's state names what it waits for (`waits for #12`). A stage with busy doers shows a dot, not a check;
+  the panel and the wide table take the current stage from the task's latest running step.
+- A critter run (stepper row, state word) and every crew share one order: issue first, then the parent link; shells
+  last within each owner group. A pipeline's nested agents stay flat beside it. Runs at 18px or smaller sit `gap-0.5`
+  without overlap and never grow their line box; a shell's robot coat stays apart from Patrol's.
+- Crew shows on every hero, scoped, with the empty text `Nobody is working here.`: Steward its issue steps with their
+  subagents and shells, Reviews all review steps, Tasks the planner and steps of every task, a task its planner and
+  steps, a review item its own steps, Patrol every running top-level session, headless rollout checks included.
+- Three modes switched by one persisted `crew:mode`: `pets` (`#ID · what it does`, the role chip and the model),
+  `list` (one line: role · model · effort · context ring · age) and `mini` (critters, then `+N`, then the mode toggle,
+  no Crew label). A tip reads `#ID · role · what it does` and never says where a click goes; a tip listing members
+  (`+N`) shows each on one line, cut at a word boundary. A hero partner who is a crew member does what its crew row
+  does.
+- A role chip names the role its critter plays (`pipeline`, `sage`, `explore`, `agent`, `shell`), never the agent type;
+  the "what" drops a leading role word. The meta beside it is the model (list: `model · effort`, `med` for medium),
+  11.5px mute; a session's state word is never cut.

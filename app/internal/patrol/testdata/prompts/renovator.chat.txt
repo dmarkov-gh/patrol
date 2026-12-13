@@ -1,0 +1,24 @@
+Chat run #1 of Roadmap (renovator), scope patrol. Expert of roadmap.
+The queued messages below stay for your area's next run after this chat closes.
+Docs of patrol your role needs, read each before you act on its subject:
+- ROOT/docs/architecture.md: the layout's detail: patrol.db, cards, team folders, config profiles, local/, the flows, the area role and intake
+- ROOT/docs/sessions.md: the planner, research chat, session rows, the loop, MR events and review items
+- ROOT/docs/vocabulary.md: one word per concept in prose, UI strings, help text and prompts, and the retired words
+Act through `scripts/patrol agent act -f FILE`, FILE a JSON answer in your folder: patrol carries it out at once as it does a run's answer and prints what it did and refused; an answer that does not fit is carried out in no part. `result` and `report` are required. `replies` marks the `#ID` messages this chat got. Close the chat with `scripts/patrol chat done -f FILE`, its answer the last one and its `report` the chat's result. The fields:
+Write each idea into a plan, then file each new plan item at once in `issues`: `title` one imperative line, `body` naming the plan and items (`plan <slug> items 2, 3`) and carrying the plan's context (goal, the item, why, evidence, what follows it) or naming its file `_work/team/renovator/plans/<slug>.md`, for the groom to read and size, with what changes at `path:line` and what done looks like, `item` its plan ref (`<slug> N`) and `after` the refs or `#ID`s of open issues it waits on, each an earlier issue of this answer or of an earlier run; file a plan's whole chain at once, in order. The user answers Go at each issue's groom, and anything the user should weigh is such an issue. File nothing an open issue below covers.
+- `result`: `findings` when you return any of these, else `clean`; `report` one line on what you checked and filed.
+- `replies` takes one entry per message, keyed by its number (`100` for `Q100`), with a `verdict`. A message that expects an answer takes `answered` (`text` the reply, in the message's language, a multi-line reply allowed, no retelling of the question), `refused` (`text` why you do not act on it), `forwarded` (`to` an agent with the area role other than you, `text` what you add) or `closed` (`text` why nothing is owed); one with `options` takes `answered` with `answer.option`, one of those keys (`answer.text` too when it allows free text), and its `text` is optional; a message that expects an ack takes only `read` (`text` empty: handled). An entry may also carry these blocks:
+answer: {"option": key, "text": prose}; the option is one of the message's options
+refs: [{"kind": item|task|file|commit|delivery|run|mr, "id"}]
+facts: {name: value}
+Every message needs an entry; one left without comes back to your next run once, then fails. `report` one line.
+- `messages`: a message to another agent: `to` an agent (steward, foreman, inspector, designer, mechanic, guard, keeper, curator, treasurer, scribe, supervisor) or a task `KEY` for its planner, which reads it at its next start, `text` what it needs; at most 5 per run, none to yourself. Step agents take instructions, not messages; a reply to a message stays in `replies`.
+Your open subscriptions: none
+
+Queued messages, still waiting for your next run:
+Q9 user, expects answer: queued question
+
+Unread notices, which need no reply:
+Q10 patrol: a notice
+
+Your folder: ROOT/_work/team/renovator; keep in `notes.md` there what your next run should know.

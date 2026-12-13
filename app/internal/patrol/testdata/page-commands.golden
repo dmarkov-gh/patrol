@@ -1,0 +1,130 @@
+agent-chat name:name model:pick? effort:pick? session:pick[new]? text:text?
+agent-sketch name:name model:pick? effort:pick? session:pick[new]?
+area-ask id:id answer:enum[done|refused|reply] text:text?
+area-clear name:name
+area-deep name:name
+card task:task
+cause-seen ids:ids
+chat model:pick? effort:pick? browser:pick[none|chrome|cmux]? text:line?
+check-run name:name
+check-run-all
+cleanup class:slug
+console task:task repo:path branch:path
+db
+delete name:name
+delivery-cancel id:id
+delivery-delete id:id
+delivery-read ids:ids
+delivery-retry id:id
+design-approve task:task hash:digest?
+dismiss name:name
+drop task:task
+dump path:token?
+feature state:enum[on|off|show|hide] name:name
+focus name:name
+force name:name
+home task:task
+intake leader:enum[steward|foreman|inspector] state:enum[on|off]
+issue-close id:id text:text
+issue-delete id:id
+issue-level id:id level:slug note:text?
+issue-reset id:id note:text?
+issue-retry id:id step:enum[triage|groom|plan|mockup|code|checks|review|design] note:text?
+issue-sketch id:id model:pick? effort:pick? session:pick[new]?
+issue-skip id:id step:enum[design|review] text:text
+issue-stop id:id note:text?
+item-accept id:id
+item-auto item:item
+item-resume id:id
+item-start item:item
+item-stop item:item
+kit route:route?
+log
+merge mr:mr sha:sha tag:token? minor:flag?
+mr-draft mr:mr draft:flag?
+mr-reviewers mr:mr names:word?
+open url:url
+page route:route?
+panel mode:enum[dock|hide]
+park name:name
+part-accept id:id
+part-close id:id
+part-reset id:id note:text?
+part-retry id:id step:enum[plan|code|checks|review|test|make|draft|ship|ci|team-review|merged|rollout] note:text?
+part-skip id:id step:enum[review|test|make|ci|team-review|rollout] text:text
+part-stop id:id note:text?
+patrol-release version:version notes:line?
+pin route:route widget:word? size:enum[1x1|1x2|2x1|2x2|3x1|3x2|4x1|4x2]? page:enum[patrol|issues|tasks|reviews|task|sidebar]?
+pin-order ids:ids
+pin-size id:id size:enum[1x1|1x2|2x1|2x2|3x1|3x2|4x1|4x2|s|l]
+pins-fold fold:enum[folds|static]
+pins-place place:enum[top|bottom]
+plugins
+post id:id text:line?
+power action:enum[on|off|start|stop] feature:slug
+prod mr:mr version:version
+profile-capture
+proposal-apply id:id sha256:digest
+proposal-reject id:id
+pull-take number:id
+purge task:task
+rebase mr:mr
+refresh jobs:jobs?
+release task:task
+reload
+remote-lan-check sha256:digest
+remote-lan-make
+remote-lan-off
+remote-lan-on
+remote-lan-remove
+remote-tailnet-off
+remote-tailnet-on
+repo-analyze repo:repo
+repo-sync path:abspath
+repos-chat repos:paths branch:branch? model:pick? effort:pick? browser:pick[cmux|none]?
+research-delete slug:slug
+reset
+restart task:task
+resume name:name
+review-chat id:id model:pick? effort:pick?
+review-console id:id
+review-page name:name
+review-pick ids:ids
+review-refresh id:id
+review-reset id:id note:text?
+review-retry id:id step:enum[review|refute|post] note:text?
+review-seen ids:ids
+review-stop id:id note:text?
+review-take id:id
+review-verdict id:id verdict:enum[approve|need-work]
+rollout-cancel id:id
+rollout-delete id:id
+rollout-extend id:id
+rollout-now id:id
+rollout-run id:id durations:durations
+rollout-shell id:id
+rollout-skip id:id
+rollout-stop id:id
+rule-add level:enum[review|comment|approve] authors:word repos:word
+rule-drop id:id
+rule-edit id:id level:enum[review|comment|approve] authors:word repos:word
+seen task:task upto:id?
+session-stop name:name
+ship id:id reviewer:name?
+stage mr:mr
+start task:task text:text?
+start-all
+stop task:task
+subscription-cancel id:id
+subscription-retry id:id
+tag mr:mr tag:token? minor:flag?
+task-chat task:task model:pick? effort:pick? browser:pick[none|chrome|cmux]?
+task-item-done task:task id:id confirmed:flag?
+task-item-drop task:task id:id confirmed:flag?
+task-resume task:task
+unpin id:id
+untrack mr:mr
+wide route:route?
+wide-close
+worktree-chat branch:branch? model:pick? effort:pick? browser:pick[cmux|none]?
+worktree-remove task:task repo:path branch:path

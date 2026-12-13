@@ -1,0 +1,193 @@
+package checks
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"patrol/internal/flow"
+	"patrol/internal/paths"
+)
+
+// Cmd is one check: the argv to run and the exit codes besides 0 that pass.
+type Cmd struct {
+	Argv []string
+	Pass []int
+}
+
+const (
+	gitBin        = "git"
+	diffWord      = "diff"
+	diffCheckFlag = "--check"
+	localPrefix   = paths.LocalDir + "/"
+	flagPrefix    = "--prefix"
+	argsEnd       = "--"
+)
+
+// inDir is `prog -C wt` with the arguments.
+func inDir(prog, wt string, args ...string) Cmd {
+	return Cmd{Argv: append([]string{prog, flagDir, wt}, args...)}
+}
+
+func makeCheck(wt string, args ...string) Cmd { return inDir("make", wt, args...) }
+
+// makeChecks are whole's parts run one by one, each timed and the first failure stopping the rest; a Makefile
+// without them runs whole.
+func makeChecks(wt, whole string, parts ...string) []Cmd {
+	if len(flow.MakefileTargets(wt, parts)) < len(parts) {
+		return []Cmd{makeCheck(wt, whole)}
+	}
+
+	out := make([]Cmd, len(parts))
+	for k, p := range parts {
+		out[k] = makeCheck(wt, p)
+	}
+
+	return out
+}
+
+// String is the command as a shell line, a word with a special character single-quoted.
+func (c Cmd) String() string {
+	words := make([]string, len(c.Argv))
+
+	for k, a := range c.Argv {
+		words[k] = a
+		if a == "" || strings.ContainsFunc(a, func(r rune) bool { return !isPlainWordRune(r) }) {
+			words[k] = shellQuote(a)
+		}
+	}
+
+	return strings.Join(words, " ")
+}
+
+func isPlainWordRune(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_./=:@%+-", r)
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// flagDir is the flag git, make and go take for the dir they run in.
+const flagDir = "-C"
+
+// testedFile says app/'s tests may read the path: anything in the lane but a doc outside .claude/.
+func testedFile(p string) bool {
+	return !strings.HasPrefix(p, localPrefix) && (!strings.HasSuffix(p, ".md") || strings.HasPrefix(p, ".claude/"))
+}
+
+// apiSource says the path is Go source of a package app/tygo.yaml turns into ui/src/api types.
+func apiSource(wt string) func(string) bool {
+	data, err := os.ReadFile(filepath.Join(wt, "app", "tygo.yaml"))
+	if err != nil {
+		return func(string) bool { return false }
+	}
+
+	var dirs []string
+
+	for l := range strings.Lines(string(data)) {
+		if pkg, ok := strings.CutPrefix(strings.TrimSpace(l), "- path: patrol/"); ok {
+			dirs = append(dirs, "app/"+strings.TrimSpace(pkg)+"/")
+		}
+	}
+
+	return func(p string) bool {
+		return strings.HasSuffix(p, ".go") && !strings.HasSuffix(p, "_test.go") && slices.ContainsFunc(dirs, func(d string) bool {
+			rest, ok := strings.CutPrefix(p, d)
+
+			return ok && !strings.Contains(rest, "/")
+		})
+	}
+}
+
+const (
+	checkUITarget = "check-ui"
+	uiDocs        = "docs/ui/"
+)
+
+// npmUI is `npm --prefix dir/ui run` with the arguments.
+func npmUI(dir string, args ...string) []string {
+	return append([]string{npmBin, flagPrefix, filepath.Join(dir, "ui"), actRun}, args...)
+}
+
+// QuickCommands are the lint and type checks a coder's round is held to before review: vet and lint of the packages of
+// the changed Go files, and the page's lint of the changed files, typecheck and format check; no tests.
+func QuickCommands(wt string, changed []string) []Cmd {
+	var (
+		out  []Cmd
+		pkgs []string
+		ui   []string
+		page bool
+	)
+
+	for _, p := range changed {
+		switch {
+		case strings.HasPrefix(p, "app/") && strings.HasSuffix(p, ".go"):
+			dir := "."
+			if d := filepath.Dir(strings.TrimPrefix(p, "app/")); d != "." {
+				dir = "./" + d
+			}
+
+			if _, err := os.Stat(filepath.Join(wt, "app", dir)); err == nil {
+				pkgs = append(pkgs, dir)
+			}
+		case strings.HasPrefix(p, "ui/"):
+			page = true
+
+			_, err := os.Stat(filepath.Join(wt, p))
+
+			if err == nil && slices.Contains([]string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}, filepath.Ext(p)) {
+				ui = append(ui, strings.TrimPrefix(p, "ui/"))
+			}
+		}
+	}
+
+	slices.Sort(pkgs)
+
+	if pkgs = slices.Compact(pkgs); len(pkgs) > 0 {
+		out = append(out, makeCheck(wt, "app-vet", "app-lint", "PKGS="+strings.Join(pkgs, " ")))
+	}
+
+	if page {
+		npm := func(args ...string) Cmd {
+			return Cmd{Argv: npmUI(wt, args...)}
+		}
+
+		if len(ui) > 0 {
+			out = append(out, npm(append([]string{"lint:files", argsEnd}, ui...)...))
+		}
+
+		out = append(out, npm("typecheck"), npm("format:check"))
+	}
+
+	if len(out) == 0 {
+		out = append(out, inDir(gitBin, wt, diffWord, diffCheckFlag, "main"))
+	}
+
+	return out
+}
+
+// Commands are the checks the changed paths call for, local's after them: Go's for app/, the page's for ui/, a docs/ui
+// path counting as ui/, else the whitespace check of the lane.
+func Commands(wt string, changed []string, local []Cmd) []Cmd {
+	var out []Cmd
+
+	ui := slices.ContainsFunc(changed, func(p string) bool {
+		return strings.HasPrefix(p, "ui/") || strings.HasPrefix(p, uiDocs)
+	})
+	lane := slices.ContainsFunc(changed, func(p string) bool { return !strings.HasPrefix(p, localPrefix) })
+
+	// app/ tests read the whole tree, so all of them run unless only docs outside .claude/ changed.
+	if slices.ContainsFunc(changed, testedFile) {
+		out = append(out, makeChecks(wt, "check-app", "app-vet", "app-test", "app-lint")...)
+	}
+
+	if ui || slices.ContainsFunc(changed, apiSource(wt)) {
+		out = append(out, makeChecks(wt, checkUITarget, "ui-types", "ui-check", "ui-bundle")...)
+	}
+
+	if len(out) == 0 && (lane || len(local) == 0) {
+		out = append(out, inDir(gitBin, wt, diffWord, diffCheckFlag, "main"))
+	}
+
+	return append(out, local...)
+}

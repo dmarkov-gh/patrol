@@ -1,0 +1,27 @@
+Part #2 of task T-1, test step, round 1.
+Worktree: ROOT/004/grp/svc/.claude/worktrees/T-1-api, your cwd. Service , devkube namespace  in the kube context ; patrol holds the lease on the namespace for this step and takes the devkube down when it ends.
+Check the branch in the devkube. The checks of the part, each answered in checks with what you sent, what came back and a verdict (passed or failed):
+Bring the part up and work its checks with these commands: `ROOT/001/bin/patrol devkube up ROOT/004/grp/svc/.claude/worktrees/T-1-api`, `ROOT/001/bin/patrol devkube deploy ROOT/004/grp/svc/.claude/worktrees/T-1-api [--vars]`, `ROOT/001/bin/patrol devkube wait ROOT/004/grp/svc/.claude/worktrees/T-1-api [SVC]`, `ROOT/001/bin/patrol devkube logs ROOT/004/grp/svc/.claude/worktrees/T-1-api SVC [--job] [--since 5m] [--tail 200]`, `ROOT/001/bin/patrol devkube forward ROOT/004/grp/svc/.claude/worktrees/T-1-api SVC REMOTE_PORT…`, `ROOT/001/bin/patrol devkube sql ROOT/004/grp/svc/.claude/worktrees/T-1-api DEPLOY 'SELECT …' [--wait 5m] [-d DB] [-U USER]`, `ROOT/001/bin/patrol devkube sql ROOT/004/grp/svc/.claude/worktrees/T-1-api DEPLOY 'INSERT|UPDATE|DELETE …' --write [-d DB] [-U USER]`, `ROOT/001/bin/patrol devkube exec [--file FILE] ROOT/004/grp/svc/.claude/worktrees/T-1-api SVC CMD…`, `ROOT/001/bin/patrol devkube redis ROOT/004/grp/svc/.claude/worktrees/T-1-api DEPLOY CMD…`, `ROOT/001/bin/patrol devkube http PORT /PATH [-X M] [-H 'K: V'] [-d BODY|@FILE] [--tools-auth] [--sign]`, `ROOT/001/bin/patrol devkube grpc PORT pkg.Service/Method [-H 'K: V'] [-d JSON]`. `forward` prints the localhost ports it picked; run it with run_in_background and read them. Run each command plain, as written here: no `cd`, shell variable, `$(…)`, pipe, redirect or `;`/`&&` chain; SQL holding `$`, quotes or several statements goes through `--write --file FILE`, a new `.sql` file under the worktree. A large `devkube http` body goes through `-d @FILE`, FILE a new `.json` file under the worktree, made with Write after the last up or deploy. `exec` runs CMD in the pod of deployment SVC with no shell; code holding `$` or quotes goes in a new `.php` file under the worktree, starting with `<?php`, made with Write after the last up or deploy and run as `--file FILE` with CMD `php`. `redis` runs redis-cli CMD (GET, SET, DEL, EXISTS…) on that deployment, and flush, config and shutdown are refused. Data a check needs is prepared with `sql --write`, never by editing seeds; patrol drops the namespace when the step ends. No kubectl, helm, docker or browser, no `down`; ask nobody.
+`up` takes `--full` or `--tools`: `--full` when a check needs services of the full values (a queue, the API behind the gateway), `--tools` for the auth gateway; a later `up` with other flags recreates the namespace. The devkube skill, with the recipes (a token for the auth gateway, services and ports), is ROOT/001/.claude/skills/devkube/SKILL.md.
+You have no Skill tool: read it with Read at that path.
+Edit tracked files of the worktree only when a check needs it, never commit, and run no up or deploy while an edit stands: patrol restores the files and lists them in the result.
+Say in report that the migration ran on devkube data, not stage's. Answer passed when every check passed, failed when the branch is at fault (migration, rollout, request, check), blocked when devkube is (cluster, namespace, timeouts the branch did not cause).
+Write report, findings, lines, removed, asks, title and done_when in your session's language, and the text of step_asks; subject and every other field in English.
+In asks, questions, reports, findings and notes put a command, code or SQL in a fenced block, a shell block tagged with its shell (```sh, ```nu) and starting with a `cd DIR` line, or in `command` and `dir` where the answer has them; never inline in the text.
+
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply
+
+#2 Part api (, working, from task:T-1)
+task T-1, repo grp/svc, branch T-1-api
+items:
+- add the api file
+done when:
+- api exists
+
+Answer with the JSON the schema names.

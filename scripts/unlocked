@@ -1,0 +1,31 @@
+#!/bin/zsh
+# Usage: unlocked — prints `locked|console|lid|display` and exits 1, else prints `unlocked`.
+set -euo pipefail
+
+(( $# == 0 )) || { sed -n 2p $0 >&2; exit 2 }
+# A hanging osascript is killed after 3s and counts as the display being on, so the check still ends within its job's timeout.
+asleep() {
+  local state
+  state=$(
+    unsetopt bg_nice
+    osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); $.CGDisplayIsAsleep($.CGMainDisplayID())' 2>/dev/null &
+    pid=$!
+    { sleep 3; kill -KILL $pid } >/dev/null 2>&1 &
+    timer=$!
+    wait $pid 2>/dev/null || true
+    kill $timer 2>/dev/null || true
+  ) || true
+  [[ $state == 1 ]]
+}
+root=$(ioreg -n Root -d1)
+if [[ $root == *'"IOConsoleLocked" = Yes'* ]]; then
+  print locked; exit 1
+elif [[ $root == *'"kCGSSessionOnConsoleKey"=No'* ]]; then
+  print console; exit 1
+elif [[ $(ioreg -r -k AppleClamshellState -d1) == *'"AppleClamshellState" = Yes'* ]]; then
+  print lid; exit 1
+elif asleep; then
+  print display; exit 1
+else
+  print unlocked
+fi

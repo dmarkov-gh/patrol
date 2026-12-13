@@ -1,0 +1,8 @@
+#!/bin/zsh
+# The Go modules app/ requires directly that have a newer version.
+cd ${0:A:h:h:h:h}/app
+out=$(GOWORK=off go list -m -u -f '{{if and .Update (not .Indirect)}}{{.Path}} {{.Version}} -> {{.Update.Version}}{{end}}' all 2>&1) ||
+  { print -r -- $out; exit 1 }
+[[ -z $out ]] && exit 0
+print -r -- $out
+exit 1

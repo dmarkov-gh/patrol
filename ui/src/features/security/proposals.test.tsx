@@ -1,0 +1,193 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { BoardFixture, dropLocks, refId, yourMove } from '../../sdk'
+import { ProposalActions, ProposalMark, ProposalSummary, targetLabel } from './proposals'
+
+import type { Board, Proposal } from '../../sdk'
+
+const runMock = vi.hoisted(() => vi.fn(async () => true))
+vi.mock('../../lib/api', async orig => ({ ...(await orig<typeof import('../../lib/api')>()), run: runMock }))
+
+const prop = (over: Partial<Proposal> = {}): Proposal => ({
+  id: 7,
+  owner: 'patrol',
+  author: 'patrol',
+  target: 'file',
+  path: 'config.yml',
+  why: 'rename models.scratch to models.chat',
+  state: 'open',
+  at: 1,
+  current: 'c'.repeat(64),
+  patch: 'diff --git a/config.yml b/config.yml\n@@ -1 +1 @@\n-    scratch: opus\n+    chat: opus\n',
+  ...over,
+})
+
+beforeEach(() => runMock.mockClear())
+afterEach(cleanup)
+afterEach(() => dropLocks(''))
+
+const press = async (name: string) => {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name }))
+  })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm/ }))
+  })
+}
+
+describe('proposals', () => {
+  it('applies with the hash of the file the page showed', async () => {
+    render(<ProposalActions p={prop()} />)
+    await press('Apply')
+    expect(runMock).toHaveBeenCalledWith('proposal-apply', { id: 7, sha256: 'c'.repeat(64) })
+  })
+
+  it('sends - for a file that does not exist yet', async () => {
+    render(<ProposalActions p={prop({ current: '' })} />)
+    await press('Apply')
+    expect(runMock).toHaveBeenCalledWith('proposal-apply', { id: 7, sha256: '-' })
+  })
+
+  it('asks to delete the file of a deletion and tags the row', async () => {
+    const del = prop({
+      id: 9,
+      delete: true,
+      path: '.claude/agents/retired.md',
+      target: 'repo',
+      repo: 'acme/pay',
+      branch: 'K-1',
+    })
+    render(<ProposalActions p={del} />)
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    })
+    expect(screen.getByRole('button', { name: 'Confirm: Delete .claude/agents/retired.md?' })).toBeTruthy()
+    cleanup()
+    render(<ProposalSummary p={del} />)
+    expect(screen.getByText('delete')).toBeTruthy()
+    cleanup()
+    render(<ProposalMark p={prop({ delete: true, owner: 'issue:3', state: 'waiting', target: 'lane' })} />)
+    expect(screen.getByText('deletes at land')).toBeTruthy()
+  })
+
+  it('blocks Reject with Apply until the proposal leaves', async () => {
+    render(<ProposalActions p={prop()} />)
+    await press('Apply')
+    for (const b of screen.getAllByRole('button')) {
+      expect(b.getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(b)
+    }
+    expect(runMock).toHaveBeenCalledTimes(1)
+  })
+
+  it("shows patrol's reason for a failed Apply of this proposal only", () => {
+    const row = (cmd: string, target: string, error: string) => ({ cmd, target, state: 'failed', error, ts: 1 })
+    const commands = [row('item-resume', '7', 'other'), row('proposal-apply', '7', 'the file changed')]
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    const b = { ...emptyBoard, commands, features: [] } as unknown as Board
+    render(
+      <BoardFixture value={b}>
+        <ProposalActions p={prop()} />
+      </BoardFixture>,
+    )
+    expect(screen.getByRole('alert').textContent).toBe('proposal-apply failed: the file changed')
+  })
+
+  it('leaves a cut patch to the terminal', () => {
+    render(<ProposalActions p={prop({ cut: true })} />)
+    expect(screen.getByRole('button', { name: 'Apply' }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it("names the command on a cut proposal's Apply", () => {
+    render(<ProposalActions p={prop({ cut: true })} />)
+    const tip = screen.getByRole('button', { name: 'Apply' }).getAttribute('title')
+    expect(tip).toContain('scripts/patrol proposal apply 7')
+    expect(tip).toContain('patrol repo root')
+  })
+
+  it('shows no buttons on a proposal that waits for its land', () => {
+    render(<ProposalActions p={prop({ state: 'waiting', owner: 'issue:3' })} />)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('names git and non-git targets', () => {
+    expect(targetLabel(prop({ target: 'repo', repo: 'acme/pay', branch: 'K-1' })).text).toBe('git · pay ⎇ K-1')
+    expect(targetLabel(prop()).text).toBe('no git · .bak')
+    expect(targetLabel(prop({ path: '~/.claude/settings.json' })).text).toBe('no git · .bak · global')
+  })
+
+  it('marks where a proposed file lands, why and by whom', () => {
+    const issue = { owner: 'issue:3', author: 'item:3:coder:1', state: 'waiting' }
+    const { rerender } = render(<ProposalMark p={prop({ ...issue, target: 'lane', path: 'CLAUDE.md' })} />)
+    expect(screen.getByText('proposed')).toBeTruthy()
+    expect(screen.getByText('patrol')).toBeTruthy()
+    expect(screen.getByText('rename models.scratch to models.chat')).toBeTruthy()
+    expect(screen.getByText('coder #3')).toBeTruthy()
+    rerender(<ProposalMark p={prop({ ...issue, target: 'local', path: 'claude/a.md' })} />)
+    expect(screen.getByText('local/')).toBeTruthy()
+    rerender(<ProposalMark p={prop(issue)} />)
+    expect(screen.getByText('no git')).toBeTruthy()
+  })
+
+  it('says a waiting file is written at the land, with no buttons', () => {
+    const issue = { owner: 'issue:3', state: 'waiting' }
+    const { rerender } = render(<ProposalMark p={prop({ ...issue, target: 'lane', path: 'CLAUDE.md' })} />)
+    expect(screen.getByText('writes at land')).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+    rerender(<ProposalMark p={prop({ ...issue, path: '/home/u/patrol/config.yml' })} />)
+    expect(screen.getByText(/writes at land, after the landed build accepts it/)).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('says why a file outside git may not be written as proposed', () => {
+    render(<ProposalMark p={prop({ owner: 'issue:3', state: 'waiting', stale: true, error: 'read: denied' })} />)
+    expect(screen.getByText('the file changed since')).toBeTruthy()
+    expect(screen.getByText('read: denied')).toBeTruthy()
+  })
+
+  it('offers Apply and Reject on a file the land did not write', () => {
+    render(<ProposalMark p={prop({ owner: 'issue:3', failed: 'disk full' })} />)
+    expect(screen.getByText('the land did not write it')).toBeTruthy()
+    expect(screen.getByText('disk full')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Apply' }).hasAttribute('disabled')).toBe(false)
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeTruthy()
+  })
+
+  it('says a landed or applied file is done, with no buttons', () => {
+    const issue = { owner: 'issue:3', state: 'applied' }
+    const { rerender } = render(<ProposalMark p={prop({ ...issue, target: 'lane', path: 'CLAUDE.md' })} />)
+    expect(screen.getByText('landed')).toBeTruthy()
+    rerender(<ProposalMark p={prop(issue)} />)
+    expect(screen.getByText('applied')).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('lists the proposals with an open delivery in Your move, whatever their state', () => {
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    const b = {
+      proposals: [prop({}), prop({ id: 8, state: 'waiting' }), prop({ id: 9, state: 'applied' })],
+      moves: [
+        { id: 3, at: 1, kind: 'proposal', sender: 'keeper', text: 'why', ref: 'proposal:7' },
+        { id: 4, at: 2, kind: 'proposal', sender: 'keeper', text: 'why', ref: 'proposal:9' },
+      ],
+    } as unknown as Board
+    const m = yourMove({ ...emptyBoard, ...b })
+    expect(m.moves.map(x => refId(x.ref))).toEqual([7, 9])
+  })
+})
+
+// eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+const emptyBoard = {
+  groups: [],
+  chats: [],
+  mrs: [],
+  releases: [],
+  reviews: [],
+  rollouts: [],
+  instructions: [],
+  jobs: [],
+  commands: [],
+  steward: { issues: [] },
+} as unknown as Board

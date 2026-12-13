@@ -1,0 +1,249 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"patrol/internal/fsevents"
+	"patrol/internal/machine"
+	"patrol/internal/paths"
+	"patrol/internal/store/storetest"
+)
+
+const testSwapStop = 8
+
+func TestMachineTop(t *testing.T) {
+	t.Parallel()
+
+	db, err := storetest.Open(t, &paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := machine.NewRepository(db)
+	printed := func(top bool) string {
+		t.Helper()
+
+		var out strings.Builder
+
+		if rerr := (&MachineCmd{Top: top}).run(t.Context(), &out, repo, testSwapStop); rerr != nil {
+			t.Fatal(rerr)
+		}
+
+		return out.String()
+	}
+
+	for _, top := range []bool{false, true} {
+		if got := printed(top); !strings.Contains(got, "no samples yet") {
+			t.Errorf("without samples, top %v: %q", top, got)
+		}
+	}
+
+	// A stored sample reads back in the local zone.
+	at := time.UnixMilli(1_767_323_045_000)
+	seedMachine(t, repo, at)
+
+	lines := strings.Split(strings.TrimSpace(printed(true)), "\n")
+	wantTop(t, lines, at)
+	wantStoredPRI(t, repo)
+
+	list := printed(false)
+	for _, part := range []string{at.Add(-time.Minute).Format(machineTime) + "  no host reading",
+		at.Format(machineTime) + "  cpu 50%", "P×12 25% @4380 MHz", "  pressure 26%"} {
+		if !strings.Contains(list, part) {
+			t.Errorf("samples lack %q: %s", part, list)
+		}
+	}
+}
+
+func TestMachineFsevents(t *testing.T) {
+	t.Parallel()
+
+	minute, zero, negative := time.Minute, time.Duration(0), -time.Second
+	for _, c := range []MachineCmd{
+		{Fsevents: &minute, Top: true}, {Fsevents: &minute, Since: "1h"}, {Fsevents: &zero}, {Fsevents: &negative},
+	} {
+		if err := c.Run(&Ctx{}); !errors.Is(err, errUsage) {
+			t.Errorf("%+v: %v, want a usage error", c, err)
+		}
+	}
+
+	trees := []fsevents.Tree{{Name: "lanes", Dirs: []string{"/w/_work/issues/lanes"}}, {Name: ".run", Dirs: []string{"/w/.run"}}}
+
+	var watched string
+
+	fake := func(ctx context.Context, path string, sink func(string, uint32)) error {
+		watched = path
+
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("the watch has no deadline")
+		}
+
+		for _, p := range []string{"/w/_work/issues/lanes/i1/a", "/w/_work/issues/lanes/i2/b", "/u/x/y/f"} {
+			sink(p, 0)
+		}
+
+		sink("/u/x/y/g", fsevents.FlagUserDropped)
+
+		return nil
+	}
+
+	var out strings.Builder
+	if err := (&MachineCmd{Fsevents: &minute}).countEvents(t.Context(), &out, trees, fake); err != nil {
+		t.Fatal(err)
+	}
+
+	if watched != "/" {
+		t.Errorf("watched %q, want /", watched)
+	}
+
+	rows := map[string]string{}
+
+	for line := range strings.SplitSeq(out.String(), "\n") {
+		if f := strings.Fields(line); len(f) == 3 {
+			rows[f[0]] = f[1]
+		}
+	}
+
+	for name, want := range map[string]string{"lanes": "2", ".run": "0", "rest": "2", "/u/x/y": "2"} {
+		if rows[name] != want {
+			t.Errorf("%s = %q, want %s: %s", name, rows[name], want, out.String())
+		}
+	}
+
+	if got := out.String(); !strings.Contains(got, ": 4, ") || !strings.Contains(got, "user dropped 1,") {
+		t.Errorf("total or lost counts missing: %s", got)
+	}
+
+	fail := func(context.Context, string, func(string, uint32)) error { return errors.ErrUnsupported }
+	if err := (&MachineCmd{Fsevents: &minute}).countEvents(t.Context(), &out, trees, fail); !errors.Is(err, errors.ErrUnsupported) {
+		t.Errorf("watcher error: %v", err)
+	}
+}
+
+// wantTop checks the --top lines of seedMachine's sample at at.
+func wantTop(t *testing.T, lines []string, at time.Time) {
+	t.Helper()
+
+	if len(lines) != 6 || lines[0] != "sample of "+at.Format(machineTime) || lines[1] != priLegend ||
+		!strings.Contains(lines[2], "machine_swap_stop, 8 GiB") || !strings.Contains(strings.Join(strings.Fields(lines[3]), "|"), "FOOTPRINT|MiB|RSS|MiB") {
+		t.Fatalf("--top = %q", lines)
+	}
+
+	want := []string{"250.5", "16", "19456", "!", "2560", "1m30s", "#7", "code", "item:7:coder:3", "node", "vitest"}
+	if got := strings.Fields(lines[4]); strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Errorf("top process = %q, want %q", got, want)
+	}
+
+	if got := strings.Fields(lines[5]); len(got) < 4 || got[1] != "-" || got[2] != "unreadable" || got[3] != "1" {
+		t.Errorf("process without a priority or footprint = %q, want - as PRI and unreadable beside RSS", got)
+	}
+}
+
+func wantStoredPRI(t *testing.T, repo *machine.Repository) {
+	t.Helper()
+
+	s, err := repo.Latest(t.Context())
+	if err != nil || s == nil || len(s.Procs) != 2 || s.Procs[0].PRI != 16 || s.Procs[1].PRI != 0 {
+		t.Fatalf("latest sample = %+v, %v, want PRI 16 and 0", s, err)
+	}
+
+	if f := s.Procs[0].Footprint; f == nil || *f != 19<<30 || s.Procs[1].Footprint != nil {
+		t.Errorf("footprints = %v, %v, want 19 GiB and NULL", f, s.Procs[1].Footprint)
+	}
+}
+
+// seedMachine stores a sample without a host a minute before one at at.
+func seedMachine(t *testing.T, repo *machine.Repository, at time.Time) {
+	t.Helper()
+
+	owner := machine.Owner{Name: "item:7:coder:3", Item: 7, Step: "code", Session: "item:7:coder:3"}
+
+	for _, s := range []machine.Sample{
+		{At: at.Add(-time.Minute)},
+		{At: at,
+			Host: &machine.Host{CPUUsage: 0.5, MemPressure: new(26), Tiers: []machine.Tier{{Label: "P", Cores: 12, ActiveRatio: 0.25, FreqMHz: 4380}}},
+			Procs: []machine.Proc{
+				{PID: 2, CPU: 1, RSS: 1 << 20, Command: "idle thing"},
+				{PID: 3, CPU: 250.5, RSS: 2560 << 20, Footprint: new(int64(19 << 30)), Elapsed: 90, PRI: 16,
+					Command: "node vitest", Owner: owner},
+			}},
+	} {
+		if err := repo.Insert(t.Context(), &s); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// sinceOut is the output of `machine --since` on repo.
+func sinceOut(t *testing.T, repo *machine.Repository, since string) string {
+	t.Helper()
+
+	var out strings.Builder
+	if err := (&MachineCmd{Since: since}).run(t.Context(), &out, repo, testSwapStop); err != nil {
+		t.Fatal(err)
+	}
+
+	return out.String()
+}
+
+func insertSample(t *testing.T, repo *machine.Repository, s *machine.Sample) {
+	t.Helper()
+
+	if err := repo.Insert(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMachineSince(t *testing.T) {
+	t.Parallel()
+
+	db, err := storetest.Open(t, &paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := machine.NewRepository(db)
+	now := time.Now().Truncate(time.Second)
+
+	for i, cpu := range []float64{0.1, 0.2, 0.9, 0.4} {
+		s := machine.Sample{At: now.Add(-time.Duration(i) * time.Minute), Host: &machine.Host{CPUUsage: cpu}}
+		if i == 1 {
+			s.Host = nil
+		}
+
+		insertSample(t, repo, &s)
+	}
+
+	insertSample(t, repo, &machine.Sample{At: now.Add(-48 * time.Hour), Host: &machine.Host{CPUUsage: 1}})
+
+	got := sinceOut(t, repo, "1h")
+	for _, part := range []string{"4 samples, 1 without a host reading", "cpu %"} {
+		if !strings.Contains(got, part) {
+			t.Errorf("summary lacks %q: %s", part, got)
+		}
+	}
+
+	if !strings.Contains(strings.Join(strings.Fields(got), " "), "cpu % 10.0 40.0 90.0") {
+		t.Errorf("odd median: %s", got)
+	}
+
+	insertSample(t, repo, &machine.Sample{At: now.Add(-time.Second), Host: &machine.Host{CPUUsage: 0.3}})
+
+	if even := sinceOut(t, repo, "1h"); !strings.Contains(strings.Join(strings.Fields(even), " "), "cpu % 10.0 35.0 90.0") {
+		t.Errorf("even median: %s", even)
+	}
+
+	if empty := sinceOut(t, repo, "2100-01-01 00:00"); !strings.Contains(empty, "no samples since") {
+		t.Errorf("empty period: %q", empty)
+	}
+
+	var out strings.Builder
+	if err = (&MachineCmd{Since: "1h", Top: true}).run(t.Context(), &out, repo, testSwapStop); !errors.Is(err, errUsage) {
+		t.Errorf("--since with --top: %v", err)
+	}
+}

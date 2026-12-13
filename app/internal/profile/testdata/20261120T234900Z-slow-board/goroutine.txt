@@ -1,0 +1,9 @@
+goroutine 1 [running]:
+runtime/pprof.writeGoroutineStacks(0x1234, 0xc000010000)
+	/usr/local/go/src/runtime/pprof/pprof.go:761 +0x6b
+
+goroutine 7 [select, 2 minutes]:
+patrol/internal/web.(*Hub).loop(0xc000020000)
+	/app/internal/web/hub.go:40 +0x91
+created by patrol/internal/web.New in goroutine 1
+	/app/internal/web/web.go:12 +0x55

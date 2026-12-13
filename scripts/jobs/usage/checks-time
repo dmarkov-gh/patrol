@@ -1,0 +1,18 @@
+#!/bin/zsh
+# Fails when the median run time, without the wait for a checks slot, of the last 10 passed full issue checks exceeds
+# 150s or any command of those checks ran longer than 240s.
+n=10
+limit=150
+stepLimit=240
+cd ${0:A:h:h:h:h}
+db=.run/patrol.db
+if [[ ! -f $db ]]; then
+  print "no $db"
+  exit 1
+fi
+out=$(sqlite3 -readonly $db "WITH c AS (SELECT s.ended - s.started - coalesce(json_extract(s.output, '$.waited'), 0) AS wall, (SELECT max(json_extract(r.value, '$.seconds')) FROM json_each(s.output, '$.runs') r) AS cmd FROM item_step s JOIN item i ON i.id = s.item WHERE i.kind = 'issue' AND s.step = 'checks' AND s.role = 'patrol' AND s.result = 'passed' AND s.ended > 0 AND coalesce(json_extract(s.output, '$.quick'), 0) = 0 ORDER BY s.id DESC LIMIT $n) SELECT count(*), (SELECT wall FROM c ORDER BY wall LIMIT 1 OFFSET (SELECT count(*) FROM c) / 2), max(coalesce(cmd, wall)) FROM c" 2>&1) || { print -r -- "sqlite3 failed on $db: $out"; exit 1 }
+parts=(${(s:|:)out})
+(( parts[1] < n )) && exit 0
+(( parts[2] <= limit && parts[3] <= stepLimit )) && exit 0
+print "last $n passed issue checks: median ${parts[2]}s (limit ${limit}s), longest step ${parts[3]}s (limit ${stepLimit}s)"
+exit 1

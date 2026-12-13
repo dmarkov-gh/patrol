@@ -1,0 +1,58 @@
+#!/bin/zsh
+# Usage: marketplace NAME status|update URL [REF] — a profile without a clone gets one from URL (at REF) via claude;
+# status fetches origin and prints the plugins whose version differs between HEAD and origin/HEAD as [{plugin, version, latest}].
+set -euo pipefail
+
+name=${1:?marketplace name}
+mode=${2:-}
+url=${3:-}
+ref=${4:-}
+
+[[ $mode == (status|update) && -n $url ]] || { sed -n 2,3p $0 >&2; exit 2; }
+
+plugins=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins
+clone=$plugins/marketplaces/$name
+added=0
+
+if [[ ! -d $clone ]]; then
+  [[ -n ${CLAUDE_CONFIG_DIR:-} ]] || unset CLAUDE_CONFIG_DIR
+  if ! out=$(claude plugin marketplace add "$url${ref:+#$ref}" 2>&1) || [[ ! -d $clone ]]; then
+    print -u2 "marketplace $name: no clone at $clone and add failed: $out"
+    exit 1
+  fi
+  added=1
+fi
+
+# versions REF prints {plugin: version} of the marketplace at REF: a relative source reads its plugin.json, any other
+# the entry's version, else source.sha, else source.ref; "" for none.
+versions() {
+  local ref=$1 entry rel v
+  git -C $clone show $ref:.claude-plugin/marketplace.json | jq -c '.plugins[] | {plugin: .name,
+      rel: (.source | if type == "string" then . else "" end),
+      version: (.version // (.source | if type == "object" then (.sha // .ref) else null end) // "")}' |
+    while read -r entry; do
+      rel=$(jq -r .rel <<<$entry)
+      if [[ -n $rel ]]; then
+        v=$(git -C $clone show $ref:${rel#./}/.claude-plugin/plugin.json 2>/dev/null | jq -r '.version // empty' || true)
+        entry=$(jq -c --arg v "$v" '.version = $v' <<<$entry)
+      fi
+      print -r -- $entry
+    done | jq -sc 'map({key: .plugin, value: .version}) | from_entries'
+}
+
+case $mode in
+  status)
+    git -C $clone fetch -q origin
+    cur=$(versions HEAD)
+    new=$(versions origin/HEAD)
+    jq -nc --argjson cur "$cur" --argjson new "$new" '[$new | to_entries[]
+      | {plugin: .key, version: ($cur[.key] // ""), latest: .value}
+      | select(.version != "" and .latest != "" and .version != .latest)]'
+    ;;
+  update)
+    if (( ! added )); then
+      [[ -n ${CLAUDE_CONFIG_DIR:-} ]] || unset CLAUDE_CONFIG_DIR
+      claude plugin marketplace update $name
+    fi
+    ;;
+esac

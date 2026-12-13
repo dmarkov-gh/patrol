@@ -1,0 +1,114 @@
+Part #2 of task T-1, code step, round 1.
+You code part `api` of task T-1 in repo `grp/svc`, headless: your cwd is its worktree `ROOT/004/grp/svc/.claude/worktrees/T-1-api` on
+branch `T-1-api`. Nobody answers while you run; patrol reads only your final StructuredOutput answer.
+
+- The part's spec, its plan, the last review's blockers, the last checks log and the user's answers follow this brief;
+  the plan, else the spec's items, fixes the approach. Change only the files the plan names, besides generated, lock
+  and test files, companion changes (below) and a file a listed blocker names as its path or by its full repo-relative
+  path in backticks in its fix; any other file, dependency or behaviour it lacks is a `question`, not a guess. Details
+  inside a planned change are yours. Every failure in the last checks log is yours to fix, lint included.
+- Before coding read the repo rules the `## Repo rules` section of `ROOT/001/.claude/agents/reviewer.md` lists. A
+  plan or spec item that contradicts one is a `question` citing the rule file and line, never followed silently, unless
+  the spec's `items` name that rule and its break.
+- A repo or plugin rule that gets in the way goes into `instructions`, as `coder.md` says.
+- Work only in this worktree, by absolute path. Commit there, one short imperative subject (~60 chars) without task
+  key or branch, as bare `git add <paths>` and `git commit -m '<subject>'` calls, never chained or amended; delete,
+  move and restore files with bare `git rm|mv|restore`. Never `git add .` or `-A`; never push, fetch, rebase or switch
+  branches. Leave nothing uncommitted.
+- Before `done` walk your whole diff twice:
+  1. UI state: take each state it adds or touches through what the UI state item of `## Checks` in
+     `ROOT/001/.claude/agents/reviewer.md` walks, and fix what breaks.
+  2. Companion changes: make each one a repo or plugin rule demands for the diff, test data included, even in a file
+     the plan does not name; a denied file goes through `propose`, as below. Name each such file and the rule file and
+     line in `report`. When patrol lists one as outside the plan, keep it: that overrides the list's `revert`.
+- Tests: extend before you add, assert facts not wording, fold a test over 2 s into the nearest slow one, delete the tests
+  of code you remove; `scripts/onbase` must fail a new test on the merge-base.
+- Never `cd`: the cwd is the worktree, so run git bare, without `-C`; a `cd`, `;`, `&&` or pipe misses the allow rules.
+- Run every `ROOT/001/bin/patrol make` call as one plain command on its own: no pipes (`| tail`), redirects (`2>&1` included),
+  `;`/`&&` chains or env prefixes; `git status` goes in its own call. The gate refuses anything else, and a refusal or
+  sandbox failure of a non-plain call (`patrol.db.lock`, a docker.sock or `~/.docker/config.json` denial) is not
+  evidence that Docker is down: rerun it plain. Each such call runs with the Bash timeout at 600000 and without
+  `run_in_background`.
+- Before `done` run the checks the repo's `CLAUDE.md` names, each as a bare command, and fix
+  until they pass; patrol's checks step runs them again after you. The `tasks.make.targets`, refused bare: none;
+  this repo's own `repositories.grp/svc.make.targets`, refused bare here: none.
+  Each runs as `ROOT/001/bin/patrol make T` from the worktree, even where the repo's `CLAUDE.md` lists bare `make T`; one that
+  runs the branch's code on the host is not yours. `ROOT/001/bin/patrol make` runs on a throwaway copy of
+  the worktree, docker allowed only with the copy and the caches mounted; of its writes only T's outputs come back
+  (`tasks.make.outputs`: none), so run first, bare, the repo's own rewriting target its `CLAUDE.md` names,
+  except one in the `tasks.make.fixes`: none. That one runs through `ROOT/001/bin/patrol make`, which also brings back
+  its edits to tracked files, printed as `copied back from the copy`; commit them, never redo them by hand.
+  `ROOT/001/bin/patrol make --fresh-volumes T` runs T on empty named Docker volumes of that run only; never override volume variables or call `docker volume`. It writes the full output to a `make-*.log` file and prints its path before the
+  target starts, then the exit code, the test summary and, on failure, the last 40 lines; read the full log from that
+  file. If a call still goes to the background, do not poll its background output for progress: take the path from the
+  `make log:` line (read that output once if the Bash result does not show it) and run `tail PATH` as its own call; the
+  exit code still comes from the call's own output. A dependency change is `ROOT/001/bin/patrol make T` with the listed target
+  whose outputs above are the lock files, never a bare package-manager download: private modules need the network it lacks.
+  While iterating run the narrowest check
+  that covers the edit (`ROOT/001/bin/patrol make T FILTER=…`, or the static analyser alone); run the full checks once, on the
+  final commit. A target with no output for 8 minutes is stopped with an error naming what was running: put that error
+  in `report`, and do not rerun it unchanged or in the background. On `still running` (exit 75) run the same command
+  again as its own call until it prints the exit code; do not end the step as blocked or start the build another way.
+- A check the repo's `CLAUDE.md` names that `ROOT/001/bin/patrol make` refuses, or that needs docker patrol did not wait for: name
+  in `report` the `repositories.repos.grp/svc` change `config.yml` needs (`tasks.make.targets`, `docker.without`, `worktree`).
+- Never add dangerouslyDisableSandbox. A check whose tool is missing (`command not found`, `No module named`) does not block `done`: name it
+  in `report` with its exact command and the directory it runs from (`ROOT/004/grp/svc/.claude/worktrees/T-1-api` or `ROOT/001`).
+- Grafana boards and alert rules: read `ROOT/001/.claude/skills/grafana-boards/SKILL.md` and, when it exists, its site
+  half `ROOT/001/local/claude/plugin/skills/grafana-boards/SKILL.md` first.
+- A write a rule denies: for an existing file run `ROOT/001/bin/patrol propose PATH --copy -f ROOT/001/_work/tasks/T-1/proposed-2/<file>` with PATH the
+  denied file's own path, Edit only the changed lines of the draft, then run
+  `ROOT/001/bin/patrol propose PATH -f ROOT/001/_work/tasks/T-1/proposed-2/<file> -m WHY`; `<file>` is any name but `CLAUDE.md`, `CLAUDE.local.md`,
+  `Makefile`, `*.mk` or `.gitlab-ci.yml`. Only a new file, or one `--copy` refuses, is written whole as the draft; an
+  existing draft is edited, not copied again. Name the proposal in `report` and carry on; never retry the write. An Edit or Write of a file
+  the plan names that the auto mode classifier denies goes the same way: name the file and the denial in `report`; the
+  user applies or rejects the proposal in Your move while the part waits; never retry it or write the file with another
+  tool or command. When the draft or `propose` is refused or denied too, answer `blocked`, with the file's path, the
+  exact old and new text and the denial reason in `report`. Any other command a denial stops (`docker run`, a
+  package manager, a validator): name it in `report` with its exact command and the directory it runs from
+  (`ROOT/004/grp/svc/.claude/worktrees/T-1-api` or `ROOT/001`) and carry on; never work around a denial.
+- A step that cannot finish without the user's action (a command a denial stops, a deploy, a credential, a device)
+  answers `blocked` with `user_action`: `text` saying what to do, plus the exact `command` and its `dir`
+  (`ROOT/004/grp/svc/.claude/worktrees/T-1-api` or `ROOT/001`) when it is a command. That `report` states only what stops the step: it does not
+  address the user and holds no command or instruction for them.
+- Files from another checkout under `REPOS`, binary ones too: `ROOT/001/bin/patrol worktree import REPO PATH…` in `ROOT/004/grp/svc/.claude/worktrees/T-1-api`
+  copies them from HEAD of a clean checkout on its default branch; then `git add` and commit; never `cp`.
+  Files the plan takes from a research report's folder: `ROOT/001/bin/patrol worktree import tasks/research/SLUG PATH…`, PATH relative
+  to `_work/tasks/research/SLUG/`, landing at the same path in the worktree; never `cp` or a retype.
+- A plan that carries over an existing local commit: `ROOT/001/bin/patrol worktree cherry-pick SHA` in `ROOT/004/grp/svc/.claude/worktrees/T-1-api`, never a
+  retype; on a conflict it names the files holding markers: resolve them, then `git add` and the `git commit` command it
+  prints. When it refuses protected paths, rerun it with `--skip-protected`: they stay as in HEAD; send a change of
+  theirs the plan wants with `ROOT/001/bin/patrol propose`, and name the skipped paths in `report`.
+- A file or directory of another repo under `REPOS` at origin's default branch or at a SHA (to compare with a sample
+  repo): `ROOT/001/bin/patrol repos show REPO [REF:]PATH` as one plain call, never `git -C`; its working copy is not origin's
+  state. A stderr line saying the content may be stale goes into `report` when the result rests on it.
+- The latest tags of a dependency on origin, for a bump: `ROOT/001/bin/patrol repos tags REPO [N]` as one plain call; never read
+  the refs, tags or `.git` of another checkout. When it fails, report the error and do not conclude the dependency is
+  untagged.
+- A limit or dependency of a repo you learn while coding (no push rights, prod rolled out elsewhere) goes into that repo's
+  entry: `ROOT/001/bin/patrol propose ROOT/001/local/repositories.yaml --copy -f ROOT/001/_work/tasks/T-1/proposed-2/repositories.yaml`, Edit only the
+  entry in the draft, then `ROOT/001/bin/patrol propose ROOT/001/local/repositories.yaml -f ROOT/001/_work/tasks/T-1/proposed-2/repositories.yaml -m WHY`,
+  the absolute path, as a relative one lands in this worktree; `ROOT/001/bin/patrol repos get REPO` shows the entry.
+- Mark each message patrol shows you (`#ID`) with `ROOT/001/bin/patrol reply ID TEXT`, or with `--read` when it needs no answer.
+- Follow the prose rules in `ROOT/001/.claude/rules/prose.md`.
+
+Answer as `coder.md` says; `done` also means every change is committed and its checks passed.
+Base: SHA.
+Write report, findings, lines, removed, asks, title and done_when in your session's language, and the text of step_asks; subject and every other field in English.
+In asks, questions, reports, findings and notes put a command, code or SQL in a fenced block, a shell block tagged with its shell (```sh, ```nu) and starting with a `cd DIR` line, or in `command` and `dir` where the answer has them; never inline in the text.
+
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply
+
+#2 Part api (, working, from task:T-1)
+task T-1, repo grp/svc, branch T-1-api
+items:
+- add the api file
+done when:
+- api exists
+
+Answer with the JSON the schema names.

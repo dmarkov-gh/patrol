@@ -1,0 +1,10 @@
+#!/bin/zsh
+# Usage: patrol COMMAND… — runs bin/patrol, which only scripts/start and a reload build; `patrol` alone lists the commands.
+set -euo pipefail
+
+root=${0:A:h:h}
+if [[ ! -x $root/bin/patrol ]]; then
+  print -u2 "patrol: bin/patrol is missing; start patrol with scripts/start from $root"
+  exit 1
+fi
+exec $root/bin/patrol "$@"

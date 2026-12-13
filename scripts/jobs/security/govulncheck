@@ -1,0 +1,4 @@
+#!/bin/zsh
+# Known vulnerabilities in the Go modules patrol builds with.
+cd ${0:A:h:h:h:h}/app
+GOWORK=off exec govulncheck ./...

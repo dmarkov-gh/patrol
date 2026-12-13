@@ -1,0 +1,26 @@
+#!/bin/zsh
+# Claude Code statusLine: prints context and plan limits, and saves context and the limit windows per patrol session for scripts/patrol.
+set -uo pipefail
+zmodload zsh/files
+
+read -rd '' in
+dir=${0:A:h:h}/.run/usage
+f=$dir/${${PATROL_SESSION:-}//[\/:]/_}.json
+# One jq prints the usage record, a unit separator, then the line.
+out=$(jq -j --arg name "${PATROL_SESSION:-}" --arg dir "${CLAUDE_CONFIG_DIR:-}" 'def pct($l): floor as $p
+    | (if $p < 50 then "32" elif $p < 80 then "33" else "31" end) as $c
+    | "\($l) \u001b[\($c)m\($p)%\u001b[0m";
+  (if $name != "" then {name: $name, ctx: .context_window.used_percentage, dir: $dir, limits: .rate_limits} | tojson else "" end), "\u001f",
+  ([(.context_window.used_percentage // empty | pct("ctx")),
+  (.rate_limits.five_hour.used_percentage // empty | pct("5h")),
+  (.rate_limits.seven_day.used_percentage // empty | pct("7d"))] | join(" · "))' <<<$in) || exit
+rec=${out%%$'\x1f'*}
+if [[ -n $rec ]]; then
+  old=
+  [[ -r $f ]] && old=$(<$f)
+  if [[ $rec != "$old" ]]; then
+    [[ -d $dir ]] || mkdir -p $dir
+    print -r -- $rec > $f.tmp && mv -f $f.tmp $f
+  fi
+fi
+if (( $+commands[claude-statusline] )) && line=$(claude-statusline <<<$in) && [[ -n $line ]]; then print -r -- $line; else print -r -- ${out#*$'\x1f'}; fi

@@ -1,0 +1,26 @@
+#!/bin/zsh
+# Uncommitted paths, except cards of tasks with a row not at stage done and folders of agents with an open area run.
+cd ${0:A:h:h:h:h}
+# Read before git status: in the reverse order a run that commits and ends in between is reported.
+runs=$(sqlite3 -readonly .run/patrol.db "SELECT area FROM area_run WHERE ended = 0" 2>&1) || { print -r -- $runs; exit 1 }
+open=(${(f)runs})
+out=$(git -C _work status --short 2>&1) || { print -r -- $out; exit 1 }
+[[ -z $out ]] && exit 0
+rows=$(sqlite3 -readonly .run/patrol.db "SELECT key FROM task WHERE stage != 'done'" 2>&1) || { print -r -- $rows; exit 1 }
+live=(${(f)rows})
+keep=()
+for line in ${(f)out}; do
+  file=${line:3}
+  key=${${file#tasks/}%%/*}
+  if [[ $file == tasks/*/* ]] && (( ${live[(Ie)$key]} )); then
+    continue
+  fi
+  area=${${file#team/}%%/*}
+  if [[ $file == team/*/* ]] && (( ${open[(Ie)$area]} )); then
+    continue
+  fi
+  keep+=$line
+done
+(( $#keep )) || exit 0
+print -rl -- $keep
+exit 1

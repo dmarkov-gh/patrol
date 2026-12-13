@@ -1,0 +1,468 @@
+# patrol reads this file while config.yml is missing; `patrol local init` seeds config.yml as this file commented out: uncomment only the keys your site sets.
+# Every key is optional and shows its default unless marked "example". Each root key is a feature: the keys it declares,
+# the knobs it tunes, and its jobs and checks; the page's Config section shows what is in effect.
+
+app:
+  log: # the logger
+    level: info # log level: debug, info, warn or error
+  paths: # where the repos and the database live
+    repos: ../repos # the dir holding the work repos, outside this checkout
+    db: .run/patrol.db # the SQLite database file, relative to the repo root
+  languages: # the languages of the texts
+    team: English # the language of Jira, MR and review texts
+    guide: "" # an editor guide file under local/, applied over the editor's own rules
+    user_guide: # guide files under local/ by profile name, all for every session
+      all: "" # the file every session gets
+      patrol: "" # the file the sessions of the patrol profile get
+      work: "" # the file the sessions of the work profile get
+    shell: zsh # the shell of the user's terminal: zsh or nushell
+  job_run_keep: 168h # how long a finished job run stays recorded
+  job_output: 32768 # the bytes of a job script's output kept
+  job_handover_wait: 30s # how long a reload or stop waits for running jobs; a script still running outlives it
+  profile_span: 5s # how long a slow-board capture records the CPU profile
+  profile_gap: 5m # the least time between the starts of two slow-board captures
+  profile_command_span: 60s # how long a user's capture records the CPU profile
+  tick_stale_after: 30s # how late a job's tick may fire, as after a sleep, and still run
+  checks_timeout: 20s # default check timeout; tcp, http and periodic cmd have shorter ones
+  build_timeout: 3m # how long a reload's build may run
+  runtime_reply_wait: 5s # how long one answer on the runtime socket may take
+  start_gap: 300ms # the delay between the starts of jobs run together
+  start_limit: 3 # the most jobs of one batch running at once
+  shutdown_wait: 30s # how long a stop, a reload and a chat's close wait for what still runs
+  loops_wait: 3s # how long a returning run waits for the loops to close their rows
+  schema_retry_base: 30s # the first pause before a reload retries a database ahead of the build
+  schema_retry_max: 10m # the longest pause before that retry
+  dump_timeout: 20s # how long the board dump of a page error may take
+  dump_retry_timeout: 2m # how long the dump's retry may take
+  warm_timeout: 15m # how long the warm of a new build tree may run
+  run_row_timeout: 5s # how long the opening write of a job run's row may take
+  late_row_timeout: 30s # how long the write that ends a job run's row may take
+  local_every: 10m # how often the local features are read again
+  inbox_every: 2s # how often the inbox of messages is polled
+  max_patch: 204800 # the largest patch of a proposal the page carries, in bytes
+jira:
+  site: "" # the Jira site URL; site, project and both commands are needed for Jira, e.g. https://acme.atlassian.net
+  cloud_id: "" # the Atlassian cloud id, when the site needs one
+  project: "" # the project key tasks are read from
+  email_cmd: [] # argv printing the account email, run without a shell
+  token_cmd: [] # argv printing the API token, run without a shell
+  statuses: # the workflow statuses patrol moves a task between
+    start: In Progress # what a started task moves to
+    startable: [To Do] # what a task may be started from
+    released: Done # what a shipped task moves to
+    done: [Done] # statuses that end a task
+    order: [In Progress, To Do] # the task list's group order
+  open_jql: statusCategory != Done # JQL selecting the issues the task list shows
+  timeout: 30s # how long one Jira request may take
+gitlab:
+  host: gitlab.com # the GitLab host
+  token_command: [] # argv printing the API token; empty runs glab config get token for the host
+  timeout: 20s # how long one GitLab request may take
+  parallel: 8 # GitLab requests in flight at once
+  developers: [] # usernames of the whole team; the inspector rules' Authors list
+  reviewers: [] # usernames the user picks a reviewer from at Ship; empty takes developers
+  ci_grace: 10m # how long a ci step waits for an MR head's pipeline; then it ends as no pipeline
+  event_keep: 720h # how long a seen MR event stays
+  gone_grace: 24h # how long the events of a task with no row yet stay
+  pilot_timeout: 2m # how long the follow-up of one MR event may run
+rollouts:
+  kube: # the kube clusters and workloads
+    workload: # how a service's pods are found: ReplicaSets labelled SERVICE_LABEL=service
+      service_label: app # the pod label that names the service
+      tag_suffix: "" # cut from an image tag before it is matched to a release tag
+      container: "" # the app container of a pod; empty takes the first
+    envs: # the env names a branch and a release tag deploy to
+      stage: stage # the env a branch deploys to
+      prod: prod # the env a release tag reaches last
+    # NAME: {env, namespaces, prometheus, allow}; env is stage, prod or "" for a context patrol never watches
+    # allow: logs, port-forward, exec, db or [all]; a db client can shell out; prod: logs, port-forward (metrics)
+    clusters: {} # the kube contexts by name; a cluster without namespaces is not watched
+    # demo-stage: {env: stage, namespaces: [acme-stage], prometheus: prometheus.demo-stage.example, allow: [port-forward, exec]}
+  release: # the release and rollout settings
+    tag_prefix: v # the prefix of a release tag, before its semver
+    title_key: '^\[([A-Z][A-Z0-9]+-\d+)\]' # regexp whose first group is the task key of a commit or MR title
+    deploy_jobs: # CI job name prefixes that deploy to each env
+      stage: "" # the CI job name prefix that deploys to stage; empty matches no job and refuses Stage, example: ship-stage
+      prod: "" # the CI job name prefix that deploys to prod; empty matches no job and refuses Prod, example: ship-prod
+    labels: # the pod template labels that carry an app's version and commit
+      version: app.kubernetes.io/version # the pod label holding the deployed version
+      commit: "" # the pod label holding the deployed commit; empty matches by tag only
+    pipeline_wait: 30m # how long a merge's main pipeline may stay unstarted
+    merge_wait: 20s # how long a merge waits for GitLab to show its merge commit before the tag
+    next_tags_ttl: 20s # how long a project's next tags stay read before the board reads them again
+    rollout: # the checks run after a deploy
+      checks: {tag: [0m, 30m], branch: [0m, 30m], choices: [0m, 30m, 1h, 4h, 12h, 24h], later: [6h, 24h]} # check offsets after a deploy, by tag, branch, choices and later; tag and branch are preselected in the user's pick, choices are on offer, later is what a tap adds
+      parallel: 2 # check sessions running at once
+      timeout: 10m # a check session that runs longer ends
+      stuck: 10m # a deploy not serving by then is flagged
+      keep: 6h # how long a finished rollout stays
+  rollout_ping: 1h # rollout reminder gap after a change; unchanged repeats daily
+  rollout_repeat: 24h # how often the reminder of an unchanged rollout state repeats
+# Every launch is strict about MCP: it gets only its role's built-in servers (the browser where the role drives one)
+# plus the project .mcp.json servers an `mcp: [SERVER, …]` lists, here and on an agent.
+sessions:
+  planner: # the planner's model, effort and MCP servers
+    model: opus # the claude model
+    effort: medium # the claude effort level
+    mcp: [] # project .mcp.json servers added to the built-in set; example: [jira]
+  chat: # the model of new and research chats; an agent's chat takes its agent's model, effort and mcp
+    model: sonnet # the claude model
+    effort: medium # the claude effort level
+    mcp: [] # project .mcp.json servers added to the built-in set; example: [jira]
+  rollout: # the rollout checks' model and effort
+    model: haiku # the claude model
+    effort: medium # the claude effort level
+    mcp: [] # project .mcp.json servers added to the built-in set
+  context_save: 60 # the context percent at which a planner saves its card and clears
+  step_timeout: 60m # a headless step that runs longer is killed
+  start_wait: 10s # how long starting a session waits for its workspace and tab
+  stop_wait: 10s # how long a stop waits for a claude to exit after its signal before it is killed
+  chat_close_delay: 5s # how long the turn that converted a chat may end before its workspace closes
+  hand_in_wait: 5m # how long the headless run that hands in an ended chat's result may take
+  agent_fresh: 15m # how recently a subagent's log must have changed to count as running; a crashed session leaves unfinished ones behind
+  clear_attempts: 3 # how many times a clear is typed before the session is left as it is
+  checks_idle: 30m # a checks command that writes nothing for this long is killed
+  stop_timeout: 5m # how long a stop waits for a session to save
+  limit_grace: 5m # how long a step whose rejected limit names no reset time is held
+  ended_span: 24h # how long an ended session stays under its feature
+  statusline_keep: 168h # how long a session's saved statusline reading stays before the scan deletes it
+  launch_row_keep: 8760h # how long a finished launch row stays
+claude:
+  # NAME: {config_dir}, each on claude's default dir without its row; each NAME gets the feature claude/NAME, checks usage-NAME (90%) and limit-NAME
+  profiles: # the claude profiles by name
+    patrol: # the profile of what changes this repo
+      config_dir: "" # the claude config dir; empty is claude's default
+    work: # the profile of what touches the work repos
+      config_dir: "" # the claude config dir; empty is claude's default, example: ~/.claude-second
+  # - {path, name, profile}; the longest path prefix wins; path is absolute, under ~ or relative to this repo's root; without a row REPOS runs on work, the rest on patrol
+  folders: [] # the folders that run on a profile
+  # - {path: ../repos/grp/mine, name: personal, profile: patrol}
+  usage_threshold: 90 # the percent of a window at which an account counts as limited
+team:
+  # NAME: {model, effort, mcp, deep, jobs, subscriptions, floor, ceiling}
+  # over app/internal/agents/agents.yml's; jobs holds NAME: {every, timeout}; floor and ceiling, {model, effort}, bound the agent's staffing and its chats' picker
+  agents: # the agents' rows by name
+    coder: {effort: medium} # example
+    designer: {deep: 336h} # example; deep: 0s turns the deep pass off, subscriptions: false its subscriptions
+  experts: # the expert calls' limits
+    timeout: 8m # how long one call may run; under the caller's 10m Bash limit
+    tokens: 400000 # a call that reads more tokens than this stops
+  step_log_keep: 168h # how long a closed item's step logs stay whole; then cut to their result line, saved check output removed
+  area_parallel: 1 # deep passes running at once
+  area_timeout: 30m # an agent run that runs longer is stopped
+  leader_daily: 24h # the gap between the leaders' daily passes
+  batch_quiet: 4m # how long a leader's messages are quiet before they go out together
+  batch_max: 30m # the longest a leader holds a message for batching
+  needs_quiet: 2m # batch_quiet once the set holds a needs-you message
+  needs_max: 10m # batch_max once the set holds a needs-you message
+  max_refusals: 20 # the refused calls an agent run's issue body lists
+  first_recheck: 168h # how long after landing the steward first rechecks an issue
+  quality_window: 720h # how far back the supervisor's digest reads
+  dump_keep: 6h # how long a page error's board dump stays
+# Queues go by level (a dep at its waiters' highest), then order; for a slot, takes and Start, then in work by first take, go first. After breakage, Start and a red main's fix with its deps, an issue off the land path of a taking level that open issues wait on goes ahead of that path, where those with passed checks lead at any level, by first pass.
+# main's warm run takes no shared slot but one of checks.parallel, ahead of the issues' waiting checks; the land ticket
+# holder's checks take no shared slot but one of checks.parallel, ahead of the other issues' waiting checks.
+# The user sets a level with `issue level`, which no agent changes; the steward sets one at triage or by its level
+# action, and an issue's creator may propose one. An issue without a level has the default one.
+issues:
+  limits: # how many rounds, failures and send-backs an issue may take before it moves up
+    design_rounds: 2 # design check rounds of an issue
+    check_fails: 3 # failed checks in a row before the steward is told
+    sent_back: 2 # lead send-backs before the steward is told
+    rounds_steward: 3 # review/design rounds with blocker or should since user's answer before steward is told
+    rounds_user: 6 # review/design rounds with blocker or should since user's answer before user is asked
+    should_rounds: 1 # review rounds with only shoulds that send an issue back to the coder
+    checks_blocked: 2 # checks runs in a row that could not run before the steward is told
+  parallel: 0 # the shared slots the issues' steps take; 0 takes 4
+  budget: 75 # percent of the Mac's cores checks commands and step sessions share; 0: 75
+  # NAME: {slot, parallel, batch, cpus}; batch: land only; cpus: checks only; NAME is triage, groom, plan, mockup, code, checks, review, design, make or
+  # land: the land ticket holder's checks, no shared slot but one of checks.parallel, 0 off, 1 max; a checks run starts on the budget's cores / the checks runs then
+  # running (issue, batch, land recheck, main's warm run but its UI), at most checks.cpus (0: no cap); app-test takes 4 of its 10 parts, ui-check 3, every other
+  # command 2, at least 2 cores; it keeps that share, later commands take the new one
+  steps: # each step's limits, else none; land: ticket holder's checks, in checks.parallel; one not named still takes a slot
+    triage: {slot: false, parallel: 1}
+    groom: {slot: false, parallel: 2} # slot: false is valid only for triage and groom
+    mockup: {parallel: 2}
+    checks: {parallel: 2, cpus: 9}
+    land: {parallel: 1, batch: 4} # batch: most ready issues one checks run on a batch from main lands together; 1 off
+    design: {parallel: 2}
+    make: {parallel: 2}
+  # - {name, takes, yields, holds, reload, propose, default}; a level may not both take and yield
+  levels: # the levels, highest first; for a slot, in work goes first unless takes or Start; else an earlier level goes first in every queue
+    - name: breakage
+      takes: true # its issue waiting for a slot gets the one of the most recently taken yielder between its steps
+      yields: false # true: a waiting taker gets its slot between steps; else it keeps it to its land
+      holds: [take, land] # while it is open, other issues are not taken and do not land; the issues it waits on go on
+      reload: true # patrol reloads right after its land; it stays landed until patrol runs its commit
+      propose: true # a creator may propose it too; false leaves it to the user and the steward
+    - {name: next, takes: true, yields: false}
+    - {name: high, takes: false, yields: true}
+    - {name: medium, takes: false, yields: true}
+    - {name: normal, takes: false, yields: true, default: true}
+  order: [category, id] # what orders the issues of one level: category, id; id puts the older first
+  categories: [security, bug, permission, friction, knowledge] # the category order the category key follows
+  # each profile must be that of the matching folders entry (this repo's root for issues, REPOS for tasks and reviews); config check warns on a mismatch
+  needs: [claude/patrol] # the features and checks it needs; claude/patrol is the profile of what changes this repo
+  issue_keep: 168h # how long a closed issue stays on the page before it is deleted
+  preview_life: 15m # life of a hand-started lane preview; a step's serve till it ends
+  preview_ready_wait: 20s # how long a started preview may take to serve its page
+  preview_build_timeout: 5m # how long a preview's page and Go build may run
+  idle_after: 5m # how long an issue may stand with no step before the log says why
+  land_retry_first: 30s # the wait after a land failed for no conflict, doubled per failure
+  land_retry_max: 5m # the longest wait between two tries of a failing land
+  local_git_timeout: 30s # how long one git call on the live local repo may run
+  full_output_bytes: 67108864 # the bytes of a failed check's whole output that are saved
+  local_patch_cap: 100000 # the bytes of the local/ patch a review prompt carries
+  land_files_wait: 5m # how long the writes of a land's files may take
+  head_ttl: 30s # the oldest main head the cards compare with
+tasks:
+  slots: 4 # the tasks the foreman starts on its own
+  part_parallel: 6 # the parts with a step running at once
+  stuck_after: 6h # how long a part may stand unchanged before it is stuck
+  ship_timeout: 20m # how long a ship or post may run; it may wait for a signing prompt
+  watch_long_run: 40m # how long a step may run before the task watch calls it long
+  empty_keep: 24h # how long a task dir stays empty before it is dropped
+  infra_reasons: [runner_system_failure, stuck_or_timeout_failure, scheduler_failure, api_failure, runner_unsupported, helm_release_busy] # the GitLab failure reasons that mean a retry
+  limits: # how many failures a part may take before its leader is told
+    check_fails: 3 # failed checks or make runs in a row before the foreman is told
+    ci_fails: 2 # failed pipelines before the foreman is told
+  make: # what patrol make runs for a part
+    targets: [vendor, deps-update, test, lint] # Makefile targets patrol make runs for a part's coder and checks step; example
+    after_review: [e2e] # targets that run the branch's code on the host, run after a part's review; example
+    outputs: # paths a target's run copies back from the copy, by target; example
+      vendor: [go.mod, go.sum, composer.lock]
+      deps-update: [go.mod, go.sum, composer.lock]
+    caches: [] # git-ignored paths moved back from the copy after any target
+    fixes: [] # targets whose edits to tracked files also come back
+    vars: [FILTER] # variable names patrol make T NAME=VALUE may pass; never SHELL, MAKEFLAGS, PATH or PATROL_MAKE_*; example
+    long: {test: 3h} # targets a part's coder or checks step runs detached, each with its own timeout; never one in fixes; example
+    silence: 8m # how long a make target may print nothing before it is stopped
+    long_wait: 9m # how long a call waits for a detached long build before it hands the wait back
+    stop_timeout: 30s # how long stopping a silent make run's processes and containers may take
+  needs: [claude/work] # the features and checks it needs; claude/work is the profile of what touches the work repos
+  planner_timeout: 5m # how long a planner may leave a note unacked; then the next start retries it
+  call_timeout: 30s # how long a redelivery pass may take
+  mark_keep: 720h # how long a retry, refusal or CI mark stays
+  mark_grace: 24h # how long an MR's marks stay after no part has the MR
+  stall_after: 2m # how long a step with no output may stand before it counts as stalled
+security:
+  probe_timeout: 3s # how long the security check's page request may take
+  repl_timeout: 20s # how long the security check's read of cmux's REPL scope may take
+  gate: # what the gate lets a session run
+    metrics_ports: [] # remote ports a prod port-forward may reach
+    metrics_services: "*-metrics" # glob of the service names a prod port-forward may reach
+    gateways: [] # repo-relative commands, such as local/bin/db, that run plain like scripts/*
+    db_gateway: "" # the gateway that reads a database
+    protected: [.gitlab-ci.yml] # file names a part's coder may not write, on top of the built-in ones
+  sandbox: # what the sandbox allows beyond the built-in lists
+    # NAME: {registries, domains, excluded, marketplaces}; patrol is the repo's settings, part a part step's
+    pins: # what patrol's and a part step's settings may allow beyond the built-in lists
+      patrol:
+        registries: [proxy.golang.org, sum.golang.org, vuln.go.dev, registry.npmjs.org] # package registry hosts; example
+        domains: [] # egress domains
+        excluded: [] # sandbox-excluded commands
+        marketplaces: [] # git marketplaces that may track a branch
+      part:
+        registries: [proxy.golang.org, sum.golang.org, buf.build] # package registry hosts; example
+        domains: [] # egress domains
+        excluded: [] # sandbox-excluded commands
+        marketplaces: [] # git marketplaces that may track a branch
+    deny_read: [] # paths the user's sandbox must deny reading, on top of the kube cache
+plugins:
+  # - {name, url, ref}; ref empty is the remote HEAD
+  marketplaces: [] # git clones whose plugin versions the plugins job tracks in every profile
+  # - {name: acme-marketplace, url: 'https://git.example/acme/marketplace.git', ref: main}
+repositories:
+  # a repo overrides these under repositories.PATH.worktree
+  worktree: # how a new worktree is made
+    copy: [.env, vendor, .npmrc] # ignored names copied in, joined with .worktreeinclude: a new worktree gets these and the names the repo's own .worktreeinclude lists
+    setup: [] # argv that remakes copy[0] when missing or older than after; empty runs nothing, example: [make, env]
+    after: "" # the file the first copy name's age is compared with; empty remakes it only when missing, example: .gitlab-ci.yml
+    refresh: [] # argv lists run in a moved checkout; set per repo only
+  # NAME: {worktree, make, docker}; NAME is the repo path under paths.repos; descriptions, tags, depends and limits live in local/repositories.yaml
+  repos: {} # the repos' own settings by path
+  refresh_timeout: 30m # how long one refresh command of a repo's worktree may run
+  sync_parallel: 12 # how many checkouts a repos sync fetches at once
+  git_timeout: 2m # how long a git call without a deadline of its own may run
+  # group/service: {worktree: {refresh: [[make, env]]}, make: {targets: [check], diff_tests: [check]}, docker: {without: true}}
+reviews:
+  slots: 2 # the reviews a rule takes at once
+  stale_after: 72h # how long a review waits for its author before it is stale
+  modules_timeout: 5m # how long a review's go mod download may run
+  needs: [claude/work] # the features and checks it needs; claude/work is the profile of what touches the work repos
+kind:
+  # NAME: {type, target, run, status, timeout, every, attempts, fail_after, pass_after, hold, hold_max, before, on_fail, profile, threshold}
+  checks: # the feature's checks by name; a row of the same name as a built-in check replaces it
+    kind: {type: cmd, run: [kubectl, --context, kind-kind, wait, --for=condition=Ready, node, --all, --timeout=5s], every: 1m, timeout: 8s} # the kind feature's ready check, needed while its power is managed; the context is kind- + kind.cluster
+  devkube: # the devkube settings
+    lease_max_age: 24h # how long a namespace lease holds before the next claim may take it
+    claim_grace: 2m # how long a part's fresh lease counts as live before its test step opens
+    ports: # the localhost ports a devkube forward may use
+      first: 18080 # the first port of the range
+      last: 18099 # the last port of the range
+    values: "" # the helm values file --tools deploys with; empty refuses --tools, which a devkube host always runs, example: devenv/values.demo.yaml
+    full: "" # the repo's full helm values file --full deploys with; empty refuses --full
+    makefile: # the targets and variables of the repos' Makefiles that devkube runs and sets
+      up: devkube-up # the target that creates the devkube anew
+      deploy: devkube-deploy # the target that deploys into it
+      down: devkube-down # the target that takes it down
+      namespace: DEVKUBE_NAMESPACE # the variable that holds its namespace
+      service: DEVKUBE_SERVICE # the variable that holds the repo's service name
+      values: DEVKUBE_VALUES # the variable --tools and --full set to a helm values file
+      host_path: DEVKUBE_HOST_PATH # the variable --host-path sets to true
+      up_args: DEVKUBE_UP_ARGS # the variable with the helm args of up, which --set adds to
+      deploy_args: DEVKUBE_DEPLOY_ARGS # the variable with the helm args of deploy, which --set adds to
+    retry_wait: "" # the deployment a deploy's retry waits for first; empty waits for none
+    vars: {} # make variables NAME=VALUE per repo that devkube deploy --vars passes, e.g. a template pointing the service at stage
+    # NAME: {repo, image, stub, stub_dirs, builder, install, watch, env, name, ready, sets, service, port, login}; NAME is the UI repo
+    hosts: {} # per UI repo: the repo whose devkube its test step runs on
+    # NAME: {service, args, sql}
+    queries: {} # each a fixed database read: service, args and sql with each {arg} in quotes
+    ui_ready_timeout: 10m # how long devkube wait and ui up wait for a UI build or a deploy
+    down_timeout: 20m # how long taking a part's devkube down may run
+    tools_auth: # the dev login of devkube http --tools-auth
+      login: "" # the login path on the forwarded gateway; empty refuses --tools-auth
+      headers: [] # 'K: V' headers of the login and of every request
+      csrf_cookie: "" # the session cookie that holds the CSRF token
+      csrf_header: "" # the header the CSRF token goes back in
+      ttl: 15m # how long a cached session is reused
+    sign: # the body signature of devkube http --sign
+      header: "" # the header that carries the hex signature; empty with an empty secret refuses --sign
+      secret: "" # the HMAC key
+  cluster: kind # the cluster kind start and stop move; empty: the first kind-* context; example
+  system_namespaces: [kube-system, kube-public, kube-node-lease, local-path-storage] # namespaces kept off the kind panel
+net:
+  target: api.anthropic.com:443 # host:port the internet check connects to
+work-net:
+  # NAME: {type, target, run, status, timeout, every, attempts, fail_after, pass_after, hold, hold_max, before, on_fail, profile, threshold}
+  checks: {} # the feature's checks by name; a row of the same name as a built-in check replaces it
+  # every makes a check periodic: a feature's live or ready must name it, else the config is refused; before: [task-start, devkube, ship-push, poll] with on_fail: stop|warn gates an action instead
+  # work-net: {type: tcp, target: "git.example.com:443", every: 30s, fail_after: 3, pass_after: 2} # target must be the site's git host; gitlab, rollouts, tasks and reviews wait on it
+docker:
+  start: [] # argv that starts docker; both start and stop empty: docker is not managed
+  stop: [] # argv that stops docker
+  status: [docker, info] # the built-in docker check's command; exit 0 is docker up
+  containers: [docker, ps, -q] # prints a line per running container; one, or a failure, keeps docker up
+  ps: [docker, ps, -a, --no-trunc, --format, json] # lists the containers for the Docker panel
+  stats: [docker, stats, --no-stream, --format, json] # reads the containers' CPU and memory
+  df: [docker, system, df, --format, json] # reads the panel's disk use
+  idle: 30m # docker stops after this long with no need
+  start_wait: 3m # how long a start, a stop and a command waiting for a unit take at most
+  retry: 5m # an automatic start or stop that failed is tried again after this
+  probe_wait: 20s # how long one status, containers or panel read may take
+page:
+  addr: 127.0.0.1:7307 # the address the page listens on
+  db_open: [open] # argv the page's Open patrol.db item runs with the database path appended
+  cmux_hooks: ~/.cmuxterm/claude-hook-sessions.json # the file cmux's claude hooks write
+  paint_timeout: 10s # how long one paint step of a refresh may take
+  action_kept: 2m # how long a finished action's result stays on its row
+  failed_kept: 15m # how long a failed action's result stays on its row
+  problem_kept: 15m # how long a failure outside the jobs stays after it last recurred
+  heartbeat: 30s # how often the board goes out unchanged; three missed ones read as a dead patrol
+  publish_throttle: 250ms # the least gap between two board publishes
+  key_life: 1m # how long a one-time page key opens the page
+  preview_key_life: 24h # how long a preview's key opens the page
+  header_timeout: 10s # how long a request may take to send its headers
+  shutdown_timeout: 5s # how long the page waits for its requests at shutdown
+  now_kept: 3m # how long a row's latest journal event stays under it in the sidebar
+  talk_span: 3m # how far back a session's talk, patrol's mail and the ended sessions reach
+  stream_ping: 15s # how often an idle event stream is pinged
+  stamp_every: 2s # how often the sections' stamps are read
+  user_act_keep: 10m # how long a succeeded act of the user stays listed
+  window: 10 # the newest rows one answer of a list holds; the page shows as many
+  dump_records: 50 # the delivery records a page dump holds
+  dump_job_runs: 300 # the job-run records a page dump holds
+  dump_captures: 20 # the newest profile captures a page dump opens
+remote:
+  transport: tailscale-serve # how the tailnet reaches the page: tailscale-serve
+  addr: 127.0.0.1:7306 # the loopback host:port the second listener takes
+  host: "" # the ts.net name serve answers on; empty keeps the tailnet entry off
+  cli: tailscale # the Tailscale CLI; the macOS app's is Contents/MacOS/Tailscale in its bundle
+  lan_interface: "" # the interface of the LAN entry and its phone check, such as en0; empty picks the LAN one
+  lan_port: 7443 # the port the LAN entry and its phone check listen on
+  confirm_minutes: 10 # how long after a passkey confirmation Read and Seen need none; at most 30, 0: always ask
+cmux:
+  notify_timeout: 5s # how long a cmux notification may take
+  cli_timeout: 30s # how long a cmux command with no deadline of its own may run
+  retries: 3 # how often an overloaded or withdrawn cmux request is sent again
+  socket_timeout: 10s # how long one request on the cmux socket may take
+  events_timeout: 5s # how long one read of cmux's events may take
+  events_retry: 10s # the pause before the cmux event stream reconnects
+  dock_every: 5m # the longest the Dock flag goes unchecked without a cmux event
+bus:
+  queued_grace: 2m # how long a delivered message may go unacked before a nudge
+  delivery_attempts: 3 # redeliveries a message gets before it fails
+  delivery_keep: 168h # how long a settled delivery of no item or task stays
+  delivery_failed_keep: 168h # how long a failed delivery of no item or task stays
+  action_ttl: 24h # how long a read session action may stay unanswered
+  subscription_failures: 5 # failed deliveries in a row that end a subscription as failed
+  settled_window: 24h # how far back the bus page lists settled deliveries
+  live_result: 30s # how long a read or failed delivery stays on the board
+  closed_window: 24h # how far back the bus page lists closed subscriptions
+errors:
+  error_repeat: 3 # recurrences in a week before an issue asks to ignore or fix
+  seen_for: 168h # how long an error key and fingerprint count as seen after the newest event
+store:
+  # - {name, root, globs, retention, owner, budget, report_only, clean, trim}; globs match relative to the root
+  # a retention makes a prune job remove entries by age (launch, area-logs, ask-logs, area-shots and make need one)
+  # a clean's {path} is the class's one path
+  # a trim drops the entries of a Go cache that were unused that long, once the class is past its budget
+  disk_classes: # the file classes patrol measures, the first glob match wins
+    - {name: item-logs, root: work, globs: ["shared/items/[0-9]*/steps"], owner: step runner, budget: 3G}
+    - {name: item-shots, root: work, globs: ["shared/items/[0-9]*/shots"], owner: step runner, budget: 1G}
+    - {name: item-files, root: work, globs: ["shared/items/[0-9]*/*"], owner: item cleanup, budget: 500M}
+    - {name: launch, root: run, globs: ["launch/*.zsh", "launch/*.agents.json", "launch/*.instructions.md", "launch/*.settings.json"], retention: 24h, owner: session-prune job, budget: 500M}
+    - {name: area-logs, root: run, globs: ["areas/*.jsonl"], retention: 168h, owner: team-prune job, budget: 400M}
+    - {name: ask-logs, root: run, globs: ["asks/*.jsonl"], retention: 336h, owner: team-prune job, budget: 50M}
+    - {name: task-logs, root: run, globs: ["rollout", "*.log", "*.log.1"], owner: task-prune job, budget: 200M}
+    - {name: database, root: run, globs: ["patrol.db*"], owner: store, budget: 500M}
+    - {name: backups, root: run, globs: ["backup"], owner: backup job, budget: 600M}
+    - {name: make, root: work, globs: ["shared/make/*"], retention: 6h, owner: patrol make, budget: 6G}
+    - {name: lanes, root: work, globs: ["issues/lanes"], owner: steward, budget: 5G}
+    - {name: main-tree, root: work, globs: ["issues/main"], owner: runner, budget: 600M}
+    - {name: build-tree, root: work, globs: ["issues/build"], owner: patrol, budget: 600M}
+    - {name: batch-tree, root: work, globs: ["issues/batch"], owner: runner, budget: 600M}
+    - {name: steward, root: work, globs: ["issues/*"], owner: steward, budget: 100M}
+    - {name: area-shots, root: work, globs: ["team/*/runs/*"], retention: 336h, owner: team-prune job, budget: 800M}
+    - {name: agents, root: work, globs: ["team/*/*", "team/*"], owner: agents, budget: 70M}
+    - {name: cards, root: work, globs: ["tasks/[A-Z]*-[0-9]*", "tasks/research", "tasks/epics", "cmux"], owner: planner, budget: 200M}
+    - {name: profiles, root: run, globs: ["profiles"], owner: profile capture, budget: 500M}
+    - {name: delivery-files, root: work, globs: ["bus/deliveries"], owner: bus-prune job, budget: 200M}
+    - {name: work-misc, root: work, globs: [".git", ".claude", ".gitignore", "tasks/drafts", "tasks/say", "shared/tmp", ".DS_Store", "shared/items/.DS_Store"], owner: patrol, budget: 50M}
+    - {name: shared-misc, root: work, globs: ["shared/*"], owner: patrol, budget: 50M}
+    - {name: run-misc, root: run, globs: ["*", "launch/.DS_Store", "areas/.DS_Store", "asks/.DS_Store"], owner: patrol, budget: 50M}
+    - {name: worktrees, root: repos, globs: [".claude/worktrees/*"], owner: part runner, budget: 30G}
+    - {name: transcripts, root: transcripts, globs: ["*"], owner: claude, budget: 15G, report_only: true}
+    - {name: host-build-go-build, root: caches, globs: [patrol-host/build/go-build], owner: patrol builds, budget: 8G, trim: 3h}
+    - {name: host-checks-go-build, root: caches, globs: [patrol-host/checks/go-build], owner: checks, budget: 48G, trim: 3h}
+    - {name: host-build-go-mod, root: caches, globs: [patrol-host/build/go-mod], owner: patrol builds, budget: 1G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
+    - {name: host-checks-go-mod, root: caches, globs: [patrol-host/checks/go-mod], owner: checks, budget: 1G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
+    - {name: host-build-npm, root: caches, globs: [patrol-host/build/npm], owner: patrol builds, budget: 1G, clean: [npm, cache, clean, --force, --cache, "{path}"]}
+    - {name: host-checks-npm, root: caches, globs: [patrol-host/checks/npm], owner: checks, budget: 1G, clean: [npm, cache, clean, --force, --cache, "{path}"]}
+    - {name: host-checks-golangci-lint, root: caches, globs: [patrol-host/checks/golangci-lint], owner: checks, budget: 2G, trim: 3h}
+    - {name: host-checks-ui, root: caches, globs: [patrol-host/checks/ui], owner: checks, budget: 200M, clean: [rm, -rf, "{path}"]}
+    - {name: go-build, root: caches, globs: [go-build], owner: go, budget: 32G, trim: 3h}
+    - {name: golangci-lint, root: caches, globs: [golangci-lint], owner: golangci-lint, budget: 4G, clean: [golangci-lint, cache, clean]}
+    - {name: goimports, root: caches, globs: [goimports], owner: goimports, budget: 2G}
+    - {name: homebrew, root: caches, globs: [Homebrew], owner: brew, budget: 10G, report_only: true}
+    - {name: yarn, root: caches, globs: [Yarn], owner: yarn, budget: 10G, report_only: true}
+  disk_free_warn: 33 # the free disk share in percent below which the page warns
+  disk_free_stop: 25 # the free disk share in percent below which new work stops: no step, build, patrol make or devkube; asks you in Your move
+  call_keep: 720h # how long a call row stays
+  disk_sample_keep: 2160h # how long a disk sample stays
+  vacuum_free: 0.2 # the share of free pages from which the prune job vacuums the database
+  work_loose_max: 10240 # the KiB of loose objects from which the prune job repacks the work repo
+  backup_keep: 3 # how many dated database copies stay
+usage:
+  usage_probe_timeout: 40s # how long one /usage read of an account may take
+  usage_probe_attempts: 3 # how many times a failed /usage read of an account is tried
+machine:
+  machine_cpu_stop: 95 # the busiest CPU cluster's busy percent that overloads the Mac: above it a step that takes a slot waits unless none runs; the next three limits alike
+  machine_swap_stop: 8 # swap GiB overloading the Mac; a larger footprint marks its row
+  machine_pressure_stop: 70 # the memory pressure in percent above which the Mac is overloaded
+  machine_temp_stop: 95 # the CPU temperature in °C above which the Mac is overloaded
+  machine_sample_keep: 168h # how long a Mac sample and its processes stay
+  macmon_timeout: 5s # how long macmon may take before the sample goes on without it
+events:
+  journal_keep: 720h # how long a settled item's or task's journal line stays
+  chatter_keep: 24h # how long a chatter line stays

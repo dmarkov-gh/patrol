@@ -1,0 +1,1832 @@
+{
+  "agent-chat": {
+    "prompt": "",
+    "notes": "",
+    "model": "",
+    "effort": "",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "architect": {
+    "prompt": ".claude/agents/architect.md",
+    "notes": "",
+    "model": "opus",
+    "effort": "high",
+    "mcp": null,
+    "floor": {
+      "model": "sonnet",
+      "effort": "medium"
+    },
+    "ceiling": {
+      "model": "opus",
+      "effort": "high"
+    },
+    "causes": [
+      "step",
+      "ask",
+      "session"
+    ],
+    "rows": {
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      },
+      "step": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": null
+      }
+    }
+  },
+  "chat": {
+    "prompt": "",
+    "notes": "",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "coder": {
+    "prompt": ".claude/agents/coder.md",
+    "notes": "",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {
+      "model": "sonnet",
+      "effort": "low"
+    },
+    "ceiling": {
+      "model": "opus",
+      "effort": "high"
+    },
+    "causes": [
+      "step",
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      },
+      "step": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": null
+      }
+    }
+  },
+  "curator": {
+    "prompt": ".claude/agents/curator.md",
+    "notes": "_work/team/curator/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "designer": {
+    "prompt": ".claude/agents/designer.md",
+    "notes": "_work/team/designer/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "step",
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      },
+      "step": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": null
+      }
+    }
+  },
+  "editor": {
+    "prompt": ".claude/agents/editor.md",
+    "notes": "",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "step",
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      },
+      "step": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": null
+      }
+    }
+  },
+  "foreman": {
+    "prompt": ".claude/agents/foreman.md",
+    "notes": "_work/team/foreman/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "guard": {
+    "prompt": ".claude/agents/guard.md",
+    "notes": "_work/team/guard/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "inspector": {
+    "prompt": ".claude/agents/inspector.md",
+    "notes": "_work/team/inspector/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "keeper": {
+    "prompt": ".claude/agents/keeper.md",
+    "notes": "_work/team/keeper/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "lead": {
+    "prompt": ".claude/agents/lead.md",
+    "notes": "",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "step",
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      },
+      "step": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": null
+      }
+    }
+  },
+  "mechanic": {
+    "prompt": ".claude/agents/mechanic.md",
+    "notes": "_work/team/mechanic/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "planner": {
+    "prompt": ".claude/skills/task-start/SKILL.md",
+    "notes": "",
+    "model": "opus",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "AskUserQuestion",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "renovator": {
+    "prompt": ".claude/agents/renovator.md",
+    "notes": "_work/team/renovator/notes.md",
+    "model": "opus",
+    "effort": "high",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "repos-chat": {
+    "prompt": "",
+    "notes": "",
+    "model": "",
+    "effort": "",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "research-chat": {
+    "prompt": "",
+    "notes": "",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "review-chat": {
+    "prompt": "",
+    "notes": "",
+    "model": "",
+    "effort": "",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "reviewer": {
+    "prompt": ".claude/agents/reviewer.md",
+    "notes": "",
+    "model": "sonnet",
+    "effort": "high",
+    "mcp": null,
+    "floor": {
+      "model": "sonnet",
+      "effort": "medium"
+    },
+    "ceiling": {
+      "model": "opus",
+      "effort": "high"
+    },
+    "causes": [
+      "step",
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      },
+      "step": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": null
+      }
+    }
+  },
+  "rollout": {
+    "prompt": ".claude/skills/rollout-check/SKILL.md",
+    "notes": "",
+    "model": "haiku",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "sage": {
+    "prompt": ".claude/agents/sage.md",
+    "notes": "",
+    "model": "fable",
+    "effort": "high",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "session"
+    ],
+    "rows": {
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "scribe": {
+    "prompt": ".claude/agents/scribe.md",
+    "notes": "_work/team/scribe/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "steward": {
+    "prompt": ".claude/agents/steward.md",
+    "notes": "_work/team/steward/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "step",
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      },
+      "step": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": null
+      }
+    }
+  },
+  "supervisor": {
+    "prompt": ".claude/agents/supervisor.md",
+    "notes": "_work/team/supervisor/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "tester": {
+    "prompt": ".claude/agents/tester.md",
+    "notes": "",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "step",
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      },
+      "step": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": null,
+        "drop": null
+      }
+    }
+  },
+  "treasurer": {
+    "prompt": ".claude/agents/treasurer.md",
+    "notes": "_work/team/treasurer/notes.md",
+    "model": "sonnet",
+    "effort": "medium",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "ask",
+      "area",
+      "session"
+    ],
+    "rows": {
+      "area": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "NotebookEdit"
+        ]
+      },
+      "ask": {
+        "plugins": null,
+        "skills": null,
+        "deny_skills": null,
+        "drop": [
+          "Agent",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
+  "worktree-chat": {
+    "prompt": "",
+    "notes": "",
+    "model": "",
+    "effort": "",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  }
+}

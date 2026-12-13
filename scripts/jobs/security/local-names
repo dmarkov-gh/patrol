@@ -1,0 +1,108 @@
+#!/bin/zsh
+# Names listed in local/public-names, any letter case, never in the output. No argument: tracked files only, as local
+# commits never reach origin. `commit SHA` and `text` (stdin) exit 0 when clean, 1 on a hit, 2 when git or a read fails.
+setopt extended_glob
+
+mode=$1
+if [[ $mode == text ]]; then
+  input=$(cat) || exit 2
+elif [[ -n $mode && ! ( $mode == commit && -n $2 ) ]]; then
+  exit 2
+fi
+
+cd ${0:A:h:h:h:h} || exit 2
+[[ -d local ]] || exit 0
+
+if [[ -z $mode && ! -e local/public-names && ! -L local/public-names ]]; then
+  print 'local/public-names not found: the names check is not set up'
+  exit 0
+fi
+
+names=()
+if [[ -n $mode && -e local/public-names ]]; then
+  [[ -f local/public-names && -r local/public-names ]] || exit 2
+fi
+if [[ -r local/public-names ]]; then
+  list=$(<local/public-names) || exit 2
+  for l in ${(f)list}; do
+    l=${${l##[[:space:]]#}%%[[:space:]]#}
+    [[ -z $l || $l == '#'* ]] || names+=($l)
+  done
+fi
+if (( ! $#names )); then
+  [[ -n $mode ]] && exit 0
+  print 'local/public-names holds no name'
+  exit 1
+fi
+
+holds() {
+  local text=${(L)1} n
+  for n in $names; do
+    [[ $text == *"${(L)n}"* ]] && return 0
+  done
+  return 1
+}
+
+# check_commit SHA LABEL: only added lines and new paths count; returns 0 clean, 1 on a hit, 2 when git fails.
+check_commit() {
+  local sha=$1 label=$2 subject body added patch l
+  local -i hunk=0 found=0
+  local -a show
+  show=(-c core.quotePath=false -c log.showRoot=true show --no-show-signature --format= --diff-merges=first-parent
+    --find-renames --find-copies -l0 --no-ext-diff --no-textconv --text --no-color --submodule=short)
+
+  subject=$(git show -s --no-show-signature --format=%s $sha 2>/dev/null) || return 2
+  body=$(git show -s --no-show-signature --format=%b $sha 2>/dev/null) || return 2
+  patch=$(git $show --patch --unified=0 $sha 2>/dev/null) || return 2
+  added=$(git $show --name-only --diff-filter=ACR $sha 2>/dev/null) || return 2
+
+  holds $subject && { print -r -- "commit $label: subject holds a name"; found=1 }
+  holds $body && { print -r -- "commit $label: body holds a name"; found=1 }
+
+  for l in ${(f)patch}; do
+    if [[ $l == 'diff --git '* ]]; then
+      hunk=0
+    elif [[ $l == '@@'* ]]; then
+      hunk=1
+    elif (( hunk )) && [[ $l == '+'* ]] && holds ${l[2,-1]}; then
+      print -r -- "commit $label: diff holds a name"
+      found=1
+      break
+    fi
+  done
+
+  holds $added && { print -r -- "commit $label: a path holds a name"; found=1 }
+  return $found
+}
+
+if [[ $mode == text ]]; then
+  holds $input || exit 0
+  print 'text holds a name'
+  exit 1
+fi
+
+if [[ $mode == commit ]]; then
+  sha=$(git rev-parse -q --verify "$2^{commit}" 2>/dev/null) || exit 2
+  short=$(git rev-parse --short $sha 2>/dev/null) || exit 2
+  check_commit $sha $short
+  exit $?
+fi
+
+files=$(git -c core.quotePath=false ls-files 2>/dev/null) || { print 'git ls-files failed'; exit 1 }
+skipped=()
+for p in ${(f)files}; do
+  holds $p && skipped+=($p)
+done
+
+hits=$(git grep -I -i -F -c -f - <<<${(F)names} 2>/dev/null)
+(( $? > 1 )) && { print 'git grep failed'; exit 1 }
+
+bad=0
+for l in ${(f)hits}; do
+  (( ${skipped[(Ie)${l%:*}]} )) && continue
+  print -r -- "${l%:*}: ${l##*:} matching lines"
+  bad=1
+done
+
+(( $#skipped )) && { print "$#skipped tracked paths hold a name"; bad=1 }
+exit $bad

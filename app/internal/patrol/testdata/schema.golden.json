@@ -1,0 +1,4494 @@
+{
+  "curator": {
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "ask_off": {
+        "items": {
+          "properties": {
+            "instruction": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "designer": {
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "ask_off": {
+        "items": {
+          "properties": {
+            "instruction": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "foreman": {
+    "properties": {
+      "actions": {
+        "items": {
+          "properties": {
+            "do": {
+              "enum": [
+                "retry",
+                "close",
+                "comment",
+                "ask",
+                "ask-off",
+                "threads",
+                "hold",
+                "unhold",
+                "rebase"
+              ]
+            },
+            "instruction": {
+              "type": "integer"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "reply": {
+              "type": "integer"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "step": {
+              "enum": [
+                "plan",
+                "code",
+                "checks",
+                "review",
+                "test",
+                "draft",
+                "team-review"
+              ]
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "threads": {
+              "properties": {
+                "threads": {
+                  "items": {
+                    "properties": {
+                      "fix": {
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "note": {
+                        "type": "string"
+                      },
+                      "question": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "threads"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "do",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "answer": {
+        "type": "string"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "instructions": {
+        "items": {
+          "properties": {
+            "agent": {
+              "enum": [
+                "editor"
+              ]
+            },
+            "repo": {
+              "type": "string"
+            },
+            "text": {
+              "maxLength": 500,
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "guard": {
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "ask_off": {
+        "items": {
+          "properties": {
+            "instruction": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "inspector": {
+    "properties": {
+      "actions": {
+        "items": {
+          "properties": {
+            "do": {
+              "enum": [
+                "retry",
+                "close",
+                "comment",
+                "ask",
+                "ask-off"
+              ]
+            },
+            "instruction": {
+              "type": "integer"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "reply": {
+              "type": "integer"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "step": {
+              "enum": [
+                "review",
+                "refute"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "answer": {
+        "type": "string"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "instructions": {
+        "items": {
+          "properties": {
+            "agent": {
+              "enum": [
+                "editor"
+              ]
+            },
+            "repo": {
+              "type": "string"
+            },
+            "text": {
+              "maxLength": 500,
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "keeper": {
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "ask_off": {
+        "items": {
+          "properties": {
+            "instruction": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "mechanic": {
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "ask_off": {
+        "items": {
+          "properties": {
+            "instruction": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "broken": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "renovator": {
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "ask_off": {
+        "items": {
+          "properties": {
+            "instruction": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "deep": {
+        "items": {
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "scribe": {
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "ask_off": {
+        "items": {
+          "properties": {
+            "instruction": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "steward": {
+    "properties": {
+      "actions": {
+        "items": {
+          "properties": {
+            "dep": {
+              "type": "integer"
+            },
+            "do": {
+              "enum": [
+                "retry",
+                "close",
+                "comment",
+                "ask",
+                "ask-off",
+                "reject",
+                "accept",
+                "drop-dep",
+                "dep",
+                "ask-user",
+                "level",
+                "merge"
+              ]
+            },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "instruction": {
+              "type": "integer"
+            },
+            "into": {
+              "type": "integer"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "level": {
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "proposal": {
+              "type": "integer"
+            },
+            "reply": {
+              "type": "integer"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "step": {
+              "enum": [
+                "triage",
+                "groom",
+                "plan",
+                "mockup",
+                "code",
+                "checks",
+                "review",
+                "design"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "do",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "answer": {
+        "type": "string"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "instructions": {
+        "items": {
+          "properties": {
+            "agent": {
+              "enum": [
+                "editor"
+              ]
+            },
+            "repo": {
+              "type": "string"
+            },
+            "text": {
+              "maxLength": 500,
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "landed_checked": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "levels": {
+        "items": {
+          "properties": {
+            "issue": {
+              "type": "integer"
+            },
+            "level": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "issue",
+            "level",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "triage": {
+        "items": {
+          "properties": {
+            "approve": {
+              "items": {
+                "pattern": "^(after:groom|before:[a-z]+):[a-z-]+$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "card_after": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "deps": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "instructions": {
+              "items": {
+                "properties": {
+                  "detail": {
+                    "type": "string"
+                  },
+                  "repo": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "maxLength": 500,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "repo",
+                  "text"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "into": {
+              "type": "integer"
+            },
+            "issue": {
+              "type": "integer"
+            },
+            "level": {
+              "type": "string"
+            },
+            "parts": {
+              "items": {
+                "properties": {
+                  "after": {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "blocks": {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "card_after": {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "deps": {
+                    "items": {
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "level": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "title",
+                  "body",
+                  "deps"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "related": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "report": {
+              "type": "string"
+            },
+            "result": {
+              "enum": [
+                "accept",
+                "merge",
+                "wontfix",
+                "split"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "unsure": {
+              "type": "boolean"
+            },
+            "verified": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "issue",
+            "result",
+            "report"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "supervisor": {
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "ask_off": {
+        "items": {
+          "properties": {
+            "instruction": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  },
+  "treasurer": {
+    "properties": {
+      "answer": {
+        "type": "string"
+      },
+      "ask_off": {
+        "items": {
+          "properties": {
+            "instruction": {
+              "type": "integer"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "repo": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "instruction",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "checks": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            },
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "id": {
+              "type": "integer"
+            },
+            "result": {
+              "enum": [
+                "passed",
+                "failed",
+                "user",
+                "later"
+              ]
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "issues": {
+        "items": {
+          "properties": {
+            "after": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "approve": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "item": {
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "bug",
+                "friction",
+                "permission",
+                "knowledge",
+                "security"
+              ]
+            },
+            "level": {
+              "type": "string"
+            },
+            "refusals": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "body",
+            "kind",
+            "title"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "jobs": {
+        "items": {
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "script": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "script",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "messages": {
+        "items": {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "to"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "replies": {
+        "additionalProperties": {
+          "properties": {
+            "answer": {
+              "properties": {
+                "option": {
+                  "type": "string"
+                },
+                "text": {
+                  "description": "free text",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "facts": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "refs": {
+              "items": {
+                "properties": {
+                  "id": {
+                    "description": "the thing's id",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "item",
+                      "task",
+                      "file",
+                      "commit",
+                      "delivery",
+                      "run",
+                      "mr"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "verdict": {
+              "enum": [
+                "answered",
+                "refused",
+                "forwarded",
+                "closed",
+                "read"
+              ]
+            }
+          },
+          "required": [
+            "verdict"
+          ],
+          "type": "object"
+        },
+        "type": "object"
+      },
+      "report": {
+        "type": "string"
+      },
+      "result": {
+        "enum": [
+          "clean",
+          "findings",
+          "answer"
+        ]
+      },
+      "subscribe": {
+        "items": {
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "delay": {
+              "type": "string"
+            },
+            "expires": {
+              "type": "string"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "match": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "standing": {
+              "type": "boolean"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "unsubscribe": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "result",
+      "report"
+    ],
+    "type": "object"
+  }
+}

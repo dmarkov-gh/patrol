@@ -1,0 +1,18 @@
+Processes: 574 total, 13 running, 561 sleeping, 3198 threads
+2026/01/05 10:00:00
+Load Avg: 33.99, 38.89, 39.24
+CPU usage: 24.34% user, 36.18% sys, 39.47% idle
+SharedLibs: 795M resident, 132M data, 112M linkedit.
+MemRegions: 154535 total, 5890M resident, 335M private, 2050M shared.
+PhysMem: 20G used (3370M wired, 1159M compressor), 2840M unused.
+VM: 265T vsize, 57G framework vsize, 52770123(0) swapins, 56937265(0) swapouts.
+Networks: packets: 23834078/107G in, 22759064/107G out.
+Disks: 384533455/6332G read, 390856188/8277G written.
+
+PID    MEM   USER                  COMMAND
+419    626M  _windowserver         WindowServer
+0      110M  root                  kernel_task
+77890  43M   root                  mds
+500    9312K _networkd             symptomsd
+23861  4560K root                  fseventsd
+588    912K  _driverkit            com.apple.Driver

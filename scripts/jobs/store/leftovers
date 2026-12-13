@@ -1,0 +1,7 @@
+#!/bin/zsh
+# Worktrees left by purged tasks; lists them and removes nothing.
+cd ${0:A:h:h:h:h}
+out=$(bin/patrol worktree prune 2>&1) || { print -r -- $out; exit 1 }
+[[ -z $out ]] && exit 0
+print -r -- $out
+exit 1

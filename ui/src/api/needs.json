@@ -1,0 +1,76 @@
+{
+  "app": [],
+  "bus": [
+    "events"
+  ],
+  "claude": [],
+  "cmux": [],
+  "deps": [],
+  "docker": [],
+  "errors": [],
+  "events": [],
+  "gitlab": [
+    "work-net"
+  ],
+  "issues": [
+    "net",
+    "claude",
+    "store"
+  ],
+  "jira": [
+    "os",
+    "net"
+  ],
+  "kind": [
+    "docker"
+  ],
+  "machine": [],
+  "net": [],
+  "os": [],
+  "page": [
+    "cmux"
+  ],
+  "pins": [
+    "page"
+  ],
+  "plugins": [
+    "os",
+    "net"
+  ],
+  "pocket": [
+    "remote"
+  ],
+  "prompts": [],
+  "remote": [
+    "page"
+  ],
+  "repositories": [],
+  "reviews": [
+    "os",
+    "claude",
+    "gitlab",
+    "store"
+  ],
+  "roadmap": [],
+  "rollouts": [
+    "os",
+    "work-net"
+  ],
+  "security": [],
+  "sessions": [],
+  "store": [],
+  "tasks": [
+    "claude",
+    "jira",
+    "gitlab",
+    "rollouts",
+    "store"
+  ],
+  "team": [],
+  "usage": [
+    "claude"
+  ],
+  "work-net": [
+    "net"
+  ]
+}

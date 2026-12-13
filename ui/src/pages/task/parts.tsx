@@ -1,0 +1,188 @@
+import { roleInfo } from '../../lib/registry'
+import { openAsk, statusLine, totalsOf } from '../../lib/cards'
+import { href } from '../../lib/route'
+import { useLoadedBoard, useNow } from '../../lib/store'
+import { byModel, Critter } from '../../scene/critter'
+import { Empty, Section } from '../../ui/section'
+import { StageTrack } from '../leader/compact'
+import { MiniBoard } from '../leader/mini-board'
+import { FOREMAN } from '../leader/leader'
+import { StageLanes, trackOf, useDoerSize, type CellStatus, type StageLane } from '../leader/lanes'
+import { ToolMark } from '../steward/lanes'
+import { excerpt, stepSaid } from '../steward/shared'
+import {
+  currentStep,
+  depNames,
+  doerStep,
+  doerTone,
+  partLabel,
+  partOpen,
+  partTo,
+  partTone,
+  routeSteps,
+  stepFailed,
+  stepName,
+  waitsOnPeople,
+} from './part-route'
+
+import type { ItemView, Step } from '../../lib/cards'
+
+const BOARD_TILE = 14 // the foreman board's tile size: critter only, as on the issues board
+
+export function Doer({ s, size }: { s: Step; size: number }) {
+  const info = roleInfo(s.role)
+  const kind = info?.critter ?? 'kitten'
+  const tip = [info?.name || s.role, s.step, s.model].filter(Boolean).join(' · ')
+  return (
+    <span title={tip} className="relative flex">
+      <Critter
+        kind={kind}
+        name={byModel(kind) ? s.model || 'sonnet' : s.role}
+        mood="busy"
+        tone={doerTone(s)}
+        size={size}
+      />
+      {size > BOARD_TILE && <ToolMark kind={kind} />}
+    </span>
+  )
+}
+
+type Cell = { step: string; status: string }
+
+const cellStatus = (c: Cell): CellStatus =>
+  c.status === 'current' || c.status === 'done' || c.status === 'skipped' ? c.status : 'todo'
+
+const skipTip = (step: string) => `no ${step} step for this part`
+
+// A step's tip: the open ask, its status line over the current attempt, what its last run said.
+function stepTip(part: ItemView, c: Cell) {
+  const runs = (part.steps ?? []).filter(s => s.step === c.step && s.attempt === part.attempt)
+  const last = runs.at(-1)
+  const why = part.extra?.skips?.[c.step]
+  if (why && (c.status === 'skipped' || last?.result === 'skipped')) return `skipped by you: ${why}`
+  if (c.status === 'skipped') return skipTip(c.step)
+  const said = last ? stepSaid(last.output) : ''
+  const name = c.status === 'current' ? stepName(c.step) : c.step
+  const status = last ? statusLine(name, runs) : `${name} · ${c.status}`
+  const line = said ? `${status}\n\n${said}` : status
+  const ask = c.status === 'current' && part.state === 'asking' ? openAsk(part) : undefined
+  return ask ? `asks you · ${excerpt(ask.question)}\n\n${line}` : line
+}
+
+// A part's lane over `steps`: the doer over the step it runs, a doer's head for the track.
+function partLane(p: ItemView, steps: string[], size: number, clock: number): StageLane {
+  const run = doerStep(p, clock)
+  const now = clock / 1000
+  return {
+    key: String(p.id),
+    refText: partLabel(p),
+    title: [
+      [partLabel(p), p.repo, p.title].filter(Boolean).join(' · '),
+      totalsOf(p.stats, now).filter(Boolean).join(' · '),
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    to: partTo(p.task ?? '', p),
+    at: steps.indexOf(currentStep(p)),
+    label: stepName(currentStep(p)),
+    tone: partTone(p),
+    asks: p.state === 'asking',
+    doers: run && <Doer s={run} size={size} />,
+    head: run && <Doer s={run} size={22} />,
+    reserve: waitsOnPeople(p),
+    status: st => {
+      const c = p.route?.find(r => r.step === st)
+      return c ? cellStatus(c) : 'skipped'
+    },
+    failed: st => stepFailed(p, st),
+    tips: st => {
+      const c = p.route?.find(r => r.step === st)
+      return c ? stepTip(p, c) : skipTip(st)
+    },
+  }
+}
+
+// One part's route as the Board's track: done steps checked, the current one named under its doer, skipped ones
+// struck, each step's tip in its peek.
+export function RouteStepper({ part }: { part: ItemView }) {
+  const route = part.route ?? []
+  const steps = route.map(c => c.step)
+  const l = partLane(part, steps, 22, useNow(1000))
+  return (
+    <StageTrack
+      t={{
+        ...trackOf(l, steps),
+        done: n => route[n].status === 'done',
+        peek: n => <span className="whitespace-pre-line">{stepTip(part, route[n])}</span>,
+      }}
+      head={l.head}
+    />
+  )
+}
+
+// A lane per part over the steps any part's route draws, the doer over the step it runs.
+export function PartLanes({ parts, taskKey }: { parts: ItemView[]; taskKey: string }) {
+  const b = useLoadedBoard()
+  const size = useDoerSize()
+  const clock = useNow(1000)
+  const order = b.registry.routes.find(r => r.kind === 'part')?.steps ?? []
+  const steps = routeSteps(parts, order)
+  const lanes = parts.map(p => ({ ...partLane(p, steps, size, clock), to: partTo(taskKey, p) }))
+  return <StageLanes lanes={lanes} stages={steps} max={lanes.length} />
+}
+
+// The hero's open parts as mini lanes, and the link to the task's parts page.
+export function PartMiniLanes({ parts, taskKey }: { parts: ItemView[]; taskKey: string }) {
+  const b = useLoadedBoard()
+  const size = useDoerSize()
+  const clock = useNow(1000)
+  if (!parts.length) return null
+  const order = b.registry.routes.find(r => r.kind === 'part')?.steps ?? []
+  const open = parts.filter(partOpen)
+  const steps = routeSteps(open, order)
+  const lanes = open.map(p => ({ ...partLane(p, steps, size, clock), to: partTo(taskKey, p) }))
+  return (
+    <div className="flex items-start gap-3">
+      <div className="min-w-0 flex-1">
+        <StageLanes mini lanes={lanes} stages={steps} />
+      </div>
+      <MiniBoard
+        role={FOREMAN}
+        to={href('task', taskKey, 'parts')}
+        rows={[
+          { id: 'work', label: 'In work', n: open.length, tone: 'work' },
+          { id: 'closed', label: 'Merged', n: parts.filter(p => p.state === 'merged').length, tone: 'done' },
+        ]}
+      />
+    </div>
+  )
+}
+
+// Of the open parts, those waiting on another: the section's exception.
+function waitNote(parts: ItemView[]) {
+  const waits = parts.filter(p => p.state === 'waiting' && p.waiting.reason === 'dep')
+  if (!waits.length) return undefined
+  const deps = depNames(
+    waits.map(p => p.waiting.ref ?? ''),
+    parts,
+  )
+  return waits.length === 1 ? `1 waits for ${deps} to merge` : `${waits.length} wait for ${deps} to merge`
+}
+
+export function PartsSection({ parts, taskKey }: { parts: ItemView[]; taskKey: string }) {
+  const note = waitNote(parts)
+  return (
+    <Section id="t-parts" title="Parts" count={parts.length}>
+      {parts.length ? (
+        <div className="pb-2.5">
+          {note && <p className="px-3 pt-2 text-[11.5px] text-mute">{note}</p>}
+          <div className="px-3">
+            <PartLanes parts={parts} taskKey={taskKey} />
+          </div>
+        </div>
+      ) : (
+        <Empty>No parts yet: the approved design files them.</Empty>
+      )}
+    </Section>
+  )
+}

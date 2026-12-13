@@ -1,0 +1,25 @@
+Review #1 of https://h/g/svc/-/merge_requests/1 by ann: MR 1; edit step, round 1.
+Write no file. Write each finding below anew as the comment the MR's author reads, in German: text and fix in German, every path, line, identifier and code span kept. The comments go to a colleague's MR: fix is a proposal to the author, never an order; text leads with the consequence for users or the rollout and gives no verdict; a question asks for a fact without reproach; drop every word about the reviewer or patrol and any rule-file path or line, keeping the MR code's path:line. Answer texts: one {n, text, fix} per finding, n as numbered; fix empty when the finding has none.
+Writing guide; apply it over your rules:
+<guide>
+Prefer the short word.
+</guide>
+1. [should] :0
+text:
+```
+no test for the retry
+```
+Write report in your session's language; texts in the language named above; every other field in English.
+In asks, questions, reports, findings and notes put a command, code or SQL in a fenced block, a shell block tagged with its shell (```sh, ```nu) and starting with a `cd DIR` line, or in `command` and `dir` where the answer has them; never inline in the text.
+
+Only the user's taps, never yours:
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- area: answer, clear
+- issue: accept, drop-dep, hold, level, skip, stop, take, unhold
+- item: answer, resume
+- kind: start, stop
+- proposal: apply
+
+#1 MR 1 (, working, from area:inspector)
+
+Answer with the JSON the schema names.

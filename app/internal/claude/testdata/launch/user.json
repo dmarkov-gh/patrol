@@ -1,0 +1,9 @@
+{
+  "argv": [
+    "claude",
+    "--settings",
+    "SETTINGS",
+    "--resume",
+    "ID"
+  ]
+}
