@@ -384,7 +384,10 @@ export const PIN_OWN_FAIL: PinView = {
 export const PIN_OWN_OFF: PinView = {
   ...PIN_OWN_FAIL,
   id: 84,
-  actions: PIN_OWN_FAIL.actions?.map(a => ({ ...a, off: 'turned off by you: sample' })),
+  actions: PIN_OWN_FAIL.actions?.map(a => ({
+    ...a,
+    off: 'sample lacks git.push: allow it in config.yml under sample.allow',
+  })),
 }
 
 const PIN_OWN_DEFAULT: PinView = {

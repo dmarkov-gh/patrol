@@ -86,36 +86,40 @@ type (
 		Areas        []AreaCard               `json:"areas"`
 		Security     Security                 `json:"security"`
 		Instructions []InstructionRow         `json:"instructions"`
-		// Repos are the repo paths a target can name, `patrol` first.
+		// Repos are the checkouts' paths, `patrol` first.
 		Repos []string `json:"repos"`
 		// Developers are the team's usernames, the rules' Authors list.
 		Developers []string `json:"developers"`
 		// RepoFacts are the repos' branches, state, worktree owners and registrations as the repos job last read them.
 		RepoFacts      []RepoFact       `json:"repo_facts"`
 		InstructionUse []InstructionUse `json:"instruction_use"`
-		Wide           *WideTab         `json:"wide,omitempty"`
-		WideMode       bool             `json:"wide_mode,omitempty"`
-		UserActs       []UserAct        `json:"user_acts,omitempty"`
-		Alerts         []Alert          `json:"alerts"`
-		Causes         []Cause          `json:"causes"`
-		MechanicRun    *MechanicRun     `json:"mechanic_run,omitempty"`
-		Errors         []Cause          `json:"errors,omitempty"` // the `patrol.error` rows no cause matches
-		Jobs           []Job            `json:"jobs"`
-		OtherJobs      []Job            `json:"other_jobs,omitempty"`
-		Groups         []TaskGroup      `json:"groups"`
-		OpenEpics      []OpenEpic       `json:"open_epics"`
-		Chats          []ChatRow        `json:"chats"`
-		Devkubes       []DevkubeRow     `json:"devkubes,omitempty"`
-		Disk           []DiskClass      `json:"disk,omitempty"`
-		Cleanup        []CleanupClass   `json:"cleanup,omitempty"`
-		Reset          *ResetPlan       `json:"reset,omitempty"`
-		Awake          *AwakeView       `json:"awake,omitempty"`
-		Research       []ResearchRow    `json:"research"`
-		Sessions       []SessionRow     `json:"sessions"`
-		MRs            []MRRow          `json:"mrs"`
-		Releases       []ReleaseRow     `json:"releases"`
-		Rollouts       []RolloutRow     `json:"rollouts"`
-		Changes        []ChangeRow      `json:"changes"`
+		// InstructionTargets are the targets the features declare, what an instruction may name.
+		InstructionTargets []InstructionTarget `json:"instruction_targets"`
+		Wide               *WideTab            `json:"wide,omitempty"`
+		WideMode           bool                `json:"wide_mode,omitempty"`
+		UserActs           []UserAct           `json:"user_acts,omitempty"`
+		Alerts             []Alert             `json:"alerts"`
+		Causes             []Cause             `json:"causes"`
+		MechanicRun        *MechanicRun        `json:"mechanic_run,omitempty"`
+		Errors             []Cause             `json:"errors,omitempty"` // the `patrol.error` rows no cause matches
+		Jobs               []Job               `json:"jobs"`
+		OtherJobs          []Job               `json:"other_jobs,omitempty"`
+		Groups             []TaskGroup         `json:"groups"`
+		OpenEpics          []OpenEpic          `json:"open_epics"`
+		TaskQueue          []TaskQueueRow      `json:"task_queue"`
+		Chats              []ChatRow           `json:"chats"`
+		Devkubes           []DevkubeRow        `json:"devkubes,omitempty"`
+		Plugins            []PluginVersion     `json:"plugins,omitempty"`
+		Disk               []DiskClass         `json:"disk,omitempty"`
+		Cleanup            []CleanupClass      `json:"cleanup,omitempty"`
+		Reset              *ResetPlan          `json:"reset,omitempty"`
+		Awake              *AwakeView          `json:"awake,omitempty"`
+		Research           []ResearchRow       `json:"research"`
+		Sessions           []SessionRow        `json:"sessions"`
+		MRs                []MRRow             `json:"mrs"`
+		Releases           []ReleaseRow        `json:"releases"`
+		Rollouts           []RolloutRow        `json:"rollouts"`
+		Changes            []ChangeRow         `json:"changes"`
 		// AgentChats are the agents whose chat holds a conversation to continue.
 		AgentChats []string `json:"agent_chats,omitempty"`
 		// Proposals are the live ones of every owner: an open one waits for the user, a waiting one for its issue's land.
@@ -169,14 +173,27 @@ type (
 		Subject string `json:"subject"`
 	}
 
-	// PatrolRelease is the last release tag, the main commits since it (Subjects newest first) and the next tags.
+	// PatrolRelease is the last release tag, the main commits since it (Subjects newest first), the next tags and the text
+	// editor wrote for them.
 	PatrolRelease struct {
-		Tag      string      `json:"tag,omitempty"`
-		Count    int         `json:"count"`
-		Subjects []string    `json:"subjects,omitempty"`
-		Patch    string      `json:"patch,omitempty"`
-		Minor    string      `json:"minor,omitempty"`
-		Run      *ReleaseRun `json:"run,omitempty"`
+		Tag      string       `json:"tag,omitempty"`
+		Count    int          `json:"count"`
+		Subjects []string     `json:"subjects,omitempty"`
+		Patch    string       `json:"patch,omitempty"`
+		Minor    string       `json:"minor,omitempty"`
+		Run      *ReleaseRun  `json:"run,omitempty"`
+		Text     *ReleaseText `json:"text,omitempty"`
+	}
+
+	// ReleaseText is editor's last try at the next release's text: State is started, written or failed, At is unix seconds.
+	// Text is the newest written one, ID its event, Behind the main commits it lacks.
+	ReleaseText struct {
+		State  string `json:"state"`
+		Why    string `json:"why,omitempty"`
+		At     int64  `json:"at"`
+		ID     int64  `json:"id,omitempty"`
+		Text   string `json:"text,omitempty"`
+		Behind int    `json:"behind,omitempty"`
 	}
 
 	// PatrolPull is an open pull request; Check is pending, running, passed or failed. Issue is the issue that takes it
@@ -411,9 +428,31 @@ type (
 		Text string `json:"text"`
 	}
 
-	// InstructionRow is a standing instruction; Over: an agent it targets lacks room for it. Reason, Asker, Repo: the open ask.
+	// InstructionTarget is a declared target: Does says who reads it, when and what it changes, Repos is none, optional or
+	// required, Request marks work a task takes, Readers are the agents once each, Reads every agent with when it reads.
+	InstructionTarget struct {
+		ID      string              `json:"id"`
+		Title   string              `json:"title"`
+		Does    string              `json:"does"`
+		Repos   string              `json:"repos"`
+		Request bool                `json:"request,omitempty"`
+		Readers []string            `json:"readers"`
+		Reads   []InstructionReader `json:"reads"`
+	}
+
+	// InstructionReader is an agent and At, when it reads: `KIND STEP` of an item, `deep run`, `message run` or `session`.
+	InstructionReader struct {
+		Agent string `json:"agent"`
+		At    string `json:"at"`
+	}
+
+	// InstructionRow is an instruction of target Target (empty: nobody reads it) for the repos of its Marks; Over: a reader
+	// lacks room; Reason, Asker, Repo: the open ask; Start: a task may start from it; Guide: the planner reads it, no area run.
 	InstructionRow struct {
 		ID       int64             `json:"id"`
+		Created  int64             `json:"created,omitempty"`
+		Start    bool              `json:"start,omitempty"`
+		Guide    bool              `json:"guide,omitempty"`
 		Text     string            `json:"text"`
 		Detail   string            `json:"detail,omitempty"`
 		Target   string            `json:"target"`
@@ -428,13 +467,15 @@ type (
 		Marks    []InstructionMark `json:"marks,omitempty"`
 	}
 
-	// InstructionMark is a repo instruction in one repo: open, taken by Task, or done with MR.
+	// InstructionMark is an instruction in one repo: open, held by the open Offer or the running Chat, taken by Task, or done with MR.
 	InstructionMark struct {
-		Repo string `json:"repo"`
-		Task string `json:"task,omitempty"`
-		MR   string `json:"mr,omitempty"`
-		Done bool   `json:"done,omitempty"`
-		Note string `json:"note,omitempty"`
+		Repo  string `json:"repo"`
+		Task  string `json:"task,omitempty"`
+		MR    string `json:"mr,omitempty"`
+		Done  bool   `json:"done,omitempty"`
+		Note  string `json:"note,omitempty"`
+		Offer int64  `json:"offer,omitempty"`
+		Chat  string `json:"chat,omitempty"`
 	}
 
 	// InstructionUse is the bytes of Limit that Agent (page name Nick, critter Kind) is shown; Over: some live one did not fit.
@@ -786,6 +827,19 @@ type (
 		Can     Cans   `json:"can"`
 	}
 
+	// TaskQueueRow is an open task of the user's Jira cache; Created and Updated are unix seconds, 0 when unknown.
+	TaskQueueRow struct {
+		Key      string   `json:"key"`
+		URL      string   `json:"url,omitempty"`
+		Summary  string   `json:"summary"`
+		Status   string   `json:"status"`
+		Priority string   `json:"priority,omitempty"`
+		Created  int64    `json:"created,omitempty"`
+		Updated  int64    `json:"updated,omitempty"`
+		InEpic   *EpicRef `json:"in_epic,omitempty"`
+		Card     bool     `json:"card"`
+	}
+
 	// EpicRef is a task's epic; Led says patrol has a page of it, else URL is its only link.
 	EpicRef struct {
 		Key   string `json:"key"`
@@ -918,6 +972,15 @@ type (
 		Waiting   []DevkubeWaiter `json:"waiting,omitempty"`
 	}
 
+	// PluginVersion is a plugin of a listed marketplace in a profile: the clone's version and its origin's.
+	PluginVersion struct {
+		Marketplace string `json:"marketplace"`
+		Profile     string `json:"profile"`
+		Plugin      string `json:"plugin"`
+		Version     string `json:"version"`
+		Latest      string `json:"latest"`
+	}
+
 	// DiskClass is a file class as the last disk run measured it; Growth is absent while no sample is a day old.
 	DiskClass struct {
 		Name       string `json:"name"`
@@ -928,6 +991,8 @@ type (
 		Retention  string `json:"retention,omitempty"`
 		Growth     *int64 `json:"growth,omitempty"`
 		ReportOnly bool   `json:"report_only,omitempty"`
+		// AwaitsClean holds the journaled budget error while the class's clean is still to come.
+		AwaitsClean bool `json:"awaits_clean,omitempty"`
 	}
 
 	// CleanupClass is a reclaim class as the last disk run counted it: what Clean would drop now.
@@ -1250,11 +1315,12 @@ type (
 
 	// CheckChip is a rollout check; Due is the epoch of a check still to run.
 	CheckChip struct {
-		Name string `json:"name"`
-		Mark string `json:"mark"`
-		Tone Tone   `json:"tone"`
-		Text string `json:"text,omitempty"`
-		Due  int64  `json:"due,omitempty"`
+		Name   string `json:"name"`
+		Mark   string `json:"mark"`
+		Tone   Tone   `json:"tone"`
+		Text   string `json:"text,omitempty"`
+		Report string `json:"report,omitempty"`
+		Due    int64  `json:"due,omitempty"`
 	}
 
 	// ReviewDetail is a review the review page shows; ReviewedSHA is the head its newest review read, Replies the author's

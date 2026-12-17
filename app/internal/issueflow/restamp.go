@@ -204,7 +204,7 @@ func rereference(ctx context.Context, wt, main string, names *strings.Replacer) 
 		return err
 	}
 
-	stages, err := stagedBlobs(ctx, wt)
+	stages, err := proc.UnmergedStages(ctx, wt)
 	if err != nil {
 		return err
 	}

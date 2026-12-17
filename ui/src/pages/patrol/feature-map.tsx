@@ -434,7 +434,7 @@ export function FeaturePicks({ b }: { b: Board }): ReactNode {
       </div>
       <a
         href={href(...ENGINE_ROUTE)}
-        className="block w-fit px-3 py-1.5 text-[12px] text-accent tabular-nums hover:underline"
+        className="block w-fit px-2 py-1.5 text-[12px] text-accent tabular-nums hover:underline"
       >
         {more > 0 ? `See all +${more} →` : 'See all →'}
       </a>

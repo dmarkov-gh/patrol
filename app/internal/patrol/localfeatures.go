@@ -58,6 +58,7 @@ func (p *Patrol) loadLocal(_ context.Context) {
 	}
 
 	p.mods = reg
+	p.setTargets(reg)
 
 	if len(accepted) > 0 {
 		features.PushPins(p)

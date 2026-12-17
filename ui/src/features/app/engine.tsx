@@ -119,6 +119,7 @@ export function EngineNav({ b }: { b: Board }): ReactNode {
       icon={Cog}
       label="Engine"
       note={b.features?.length ? <EngineCount b={b} /> : 'no features'}
+      block
     />
   )
 }

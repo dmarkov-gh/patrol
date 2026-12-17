@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { PatrolFaces, type Fail } from './faces'
+import { PatrolFaces, PoseFaces, type Fail } from './faces'
 import {
   BERET,
   CAPTAIN,
@@ -16,6 +16,7 @@ import {
 } from './hats'
 import {
   AreaProps,
+  Arrow,
   BeaverProps,
   Binoculars,
   Blueprint,
@@ -24,6 +25,7 @@ import {
   ChameleonProps,
   ChatProps,
   Clipboard,
+  Code,
   Coffee,
   Cues,
   Dabs,
@@ -32,10 +34,10 @@ import {
   DutyTool,
   Glints,
   Helm,
-  KittenProps,
   Lantern,
   Loupe,
   Magnifier,
+  Notes,
   Palette,
   PatrolBits,
   PatrolLimbs,
@@ -45,13 +47,16 @@ import {
   Pencil,
   ReviewProps,
   RolloutProps,
+  Scribble,
   Scroll,
   ScoutProps,
   Stamp,
   TapeMeasure,
+  Ticks,
   UserProps,
   WalkieTalkie,
   WriterProps,
+  Yarn,
 } from './props'
 import { sessionKey } from './session'
 import { COATS, hash, SAGE, type Coat, type Species } from './species'
@@ -69,6 +74,7 @@ export type Rig = {
   around?: () => ReactNode
   by?: 'mood' | 'tone'
   fail?: Fail
+  grips?: boolean // the prop draws its own paws
 }
 
 // Shells take the robot coats after patrol's and the pipeline's.
@@ -94,12 +100,13 @@ const many = (kind: string, species: Species, hat: Hat, rig: Partial<Rig> = {}):
 
 const one = (species: Species, rig: Partial<Rig> = {}): Rig => ({ species, laptop: false, ...rig })
 
-const duty = (name: string) => <DutyTool name={name} />
+const duty = (name: string) => <DutyTool name={name} fallback="debriefs" />
 
 // An area kind's own tool when its name picks none.
 const dutyOf = (fallback: string) => (name: string) => <DutyTool name={name} fallback={fallback} />
 
-// Only the writers hold the laptop; every other rig holds its job's prop in both paws at its size.
+// The writers hold the laptop in their own paws, a pencil or a blueprint in the right one; every other rig holds its
+// job's prop in both paws, which its prop draws (`grips`).
 
 export const CAST: Record<string, Rig> = {
   patrol: {
@@ -123,6 +130,8 @@ export const CAST: Record<string, Rig> = {
   pipeline: one('robot', {
     coat: () => 1,
     prop: () => <Clipboard />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'focus', cheer: 'grin', sleep: 'drowse' }} />,
     around: () => <Cues />,
     by: 'tone',
     fail: 'x',
@@ -137,7 +146,7 @@ export const CAST: Record<string, Rig> = {
         <PatrolLimbs c={c} />
       </>
     ),
-    faces: () => <PatrolFaces />,
+    faces: () => <PatrolFaces shell />,
     prop: () => null,
     by: 'mood',
   },
@@ -148,25 +157,53 @@ export const CAST: Record<string, Rig> = {
         <Stamp />
       </>
     ),
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'raised', cheer: 'wink', sleep: 'drowse' }} />,
     around: () => <UserProps />,
     by: 'tone',
     fail: 'x',
   }),
-  scout: one('fox', { prop: () => <Lantern />, around: () => <ScoutProps />, by: 'tone', fail: 'dizzy' }),
-  reviewer: one('meerkat', { prop: () => <Magnifier />, around: () => <ReviewProps />, by: 'tone', fail: 'cross' }),
-  editor: one('hedgehog', {
-    laptop: true,
-    prop: () => <Pencil />,
-    around: () => <WriterProps />,
+  scout: one('fox', {
+    prop: () => <Lantern />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="dizzy" face={{ work: 'focus', cheer: 'wink', sleep: 'drowse' }} />,
+    around: () => <ScoutProps />,
+    by: 'tone',
+    fail: 'dizzy',
+  }),
+  reviewer: one('meerkat', {
+    prop: () => <Magnifier />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'wide', cheer: 'grin' }} />,
+    around: () => <ReviewProps />,
     by: 'tone',
     fail: 'cross',
   }),
-  kitten: one('cat', { coat: modelCoat, around: () => <KittenProps />, by: 'tone', fail: 'cross' }),
+  editor: one('hedgehog', {
+    laptop: true,
+    prop: () => <Pencil />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'focus', cheer: 'wink', sleep: 'drowse' }} />,
+    around: () => <WriterProps work={<Scribble />} />,
+    by: 'tone',
+    fail: 'cross',
+  }),
+  kitten: one('cat', {
+    coat: modelCoat,
+    prop: () => <Yarn />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'wide', cheer: 'wink', sleep: 'drowse' }} />,
+    around: () => <Cues />,
+    by: 'tone',
+    fail: 'cross',
+  }),
   coder: one('capuchin', {
     hat: HEADPHONES,
     coat: modelCoat,
     laptop: true,
-    around: () => <WriterProps />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'wide', cheer: 'grin', sleep: 'drowse' }} />,
+    around: () => <WriterProps work={<Code />} />,
     by: 'tone',
     fail: 'cross',
   }),
@@ -174,22 +211,41 @@ export const CAST: Record<string, Rig> = {
     coat: () => SAGE,
     hat: SAGE_HAT,
     prop: () => <Scroll />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'focus', cheer: 'grin', sleep: 'drowse' }} />,
     around: () => <Cues />,
     by: 'tone',
     fail: 'x',
   }),
-  tester: one('gopher', { prop: () => <BugNet />, around: () => <Cues />, by: 'tone', fail: 'dizzy' }),
+  tester: one('gopher', {
+    prop: () => <BugNet />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="dizzy" face={{ work: 'wide', cheer: 'wink' }} />,
+    around: () => <Cues />,
+    by: 'tone',
+    fail: 'dizzy',
+  }),
   steward: one('beaver', {
     hat: HARD_HAT,
     prop: () => <Drill />,
+    grips: true,
     around: () => <BeaverProps />,
     by: 'tone',
     fail: 'x',
   }),
-  lead: one('bear', { prop: () => <TapeMeasure />, around: () => <Cues />, by: 'tone', fail: 'x' }),
+  lead: one('bear', {
+    prop: () => <TapeMeasure />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'focus', cheer: 'grin' }} />,
+    around: () => <Cues />,
+    by: 'tone',
+    fail: 'x',
+  }),
   architect: one('otter', {
     laptop: true,
     prop: () => <Blueprint />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="dizzy" face={{ work: 'raised', cheer: 'grin', sleep: 'drowse' }} />,
     around: () => <WriterProps />,
     by: 'tone',
     fail: 'dizzy',
@@ -202,68 +258,134 @@ export const CAST: Record<string, Rig> = {
         <Brush />
       </>
     ),
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="dizzy" face={{ work: 'focus', cheer: 'wink', sleep: 'drowse' }} />,
     around: () => <AreaProps work={<Dabs />} />,
     by: 'tone',
     fail: 'dizzy',
   }),
-  badger: one('badger', { prop: dutyOf('security'), around: () => <AreaProps />, by: 'tone', fail: 'x' }),
+  badger: one('badger', {
+    prop: dutyOf('security'),
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'wide', cheer: 'grin' }} />,
+    around: () => <AreaProps />,
+    by: 'tone',
+    fail: 'x',
+  }),
   squirrel: one('squirrel', {
     prop: dutyOf('integrity'),
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="dizzy" face={{ work: 'raised', cheer: 'wink', sleep: 'drowse' }} />,
     around: () => <AreaProps work={<Dust />} />,
     by: 'tone',
     fail: 'dizzy',
   }),
-  magpie: one('magpie', { prop: dutyOf('deps'), around: () => <AreaProps />, by: 'tone', fail: 'x' }),
+  magpie: one('magpie', {
+    prop: dutyOf('deps'),
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'focus', cheer: 'grin' }} />,
+    around: () => <AreaProps />,
+    by: 'tone',
+    fail: 'x',
+  }),
   monkey: one('monkey', {
     hat: MONKEY_HELMET,
     prop: dutyOf('audit'),
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="dizzy" face={{ work: 'wide', cheer: 'wink', sleep: 'drowse' }} />,
     around: () => <AreaProps />,
     by: 'tone',
     fail: 'dizzy',
   }),
-  lemur: one('lemur', { prop: dutyOf('lesson'), around: () => <AreaProps />, by: 'tone', fail: 'cross' }),
-  mouse: one('mouse', { laptop: true, around: () => <AreaProps />, by: 'tone', fail: 'x' }),
-  tortoise: one('tortoise', { prop: dutyOf('roadmap'), around: () => <AreaProps />, by: 'tone', fail: 'x' }),
+  lemur: one('lemur', {
+    prop: dutyOf('lesson'),
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'raised', cheer: 'grin' }} />,
+    around: () => <AreaProps />,
+    by: 'tone',
+    fail: 'cross',
+  }),
+  mouse: one('mouse', {
+    laptop: true,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'raised', cheer: 'grin' }} />,
+    around: () => <WriterProps work={<Arrow />} />,
+    by: 'tone',
+    fail: 'x',
+  }),
+  tortoise: one('tortoise', {
+    prop: dutyOf('roadmap'),
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'focus', cheer: 'wink', sleep: 'drowse' }} />,
+    around: () => <AreaProps />,
+    by: 'tone',
+    fail: 'x',
+  }),
   pelican: one('pelican', {
     hat: SAILOR_CAP,
     prop: () => <Helm />,
+    grips: true,
     around: () => <PelicanProps />,
     by: 'tone',
     fail: 'dizzy',
   }),
-  chameleon: one('chameleon', { prop: () => <Loupe />, around: () => <ChameleonProps />, by: 'tone', fail: 'cross' }),
+  chameleon: one('chameleon', {
+    prop: () => <Loupe />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'wide', cheer: 'grin', sleep: 'drowse' }} />,
+    around: () => <ChameleonProps />,
+    by: 'tone',
+    fail: 'cross',
+  }),
   supervisor: one('giraffe', {
     prop: () => <Binoculars />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'raised', cheer: 'wink' }} />,
     around: () => <AreaProps work={<Glints />} />,
     by: 'tone',
     fail: 'cross',
   }),
   planner: many('planner', 'cat', CAPTAIN, {
     laptop: true,
-    around: () => <WriterProps />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'focus', cheer: 'grin' }} />,
+    around: () => <WriterProps work={<Ticks />} />,
     by: 'tone',
     fail: 'x',
   }),
-  worker: many('worker', 'cat', HEADPHONES, { laptop: true }),
+  worker: many('worker', 'cat', HEADPHONES, {
+    laptop: true,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'raised', cheer: 'wink', sleep: 'drowse' }} />,
+    around: () => <WriterProps work={<Notes />} />,
+    by: 'tone',
+    fail: 'x',
+  }),
   review: many('review', 'dog', DEERSTALKER, {
     prop: () => <Magnifier />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'raised', cheer: 'grin', sleep: 'drowse' }} />,
     around: () => <ReviewProps />,
     by: 'tone',
     fail: 'cross',
   }),
   chat: many('chat', 'parrot', CHAT_CAP, {
     laptop: true,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="dizzy" face={{ work: 'wide', cheer: 'wink', sleep: 'drowse' }} />,
     around: () => <ChatProps />,
     by: 'tone',
     fail: 'dizzy',
   }),
   rollout: many('rollout', 'dog', ROLLOUT_HAT, {
     prop: () => <WalkieTalkie />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="x" face={{ work: 'wide', cheer: 'wink' }} />,
     around: () => <RolloutProps />,
     by: 'tone',
     fail: 'x',
   }),
-  duty: { species: 'cat', laptop: false, prop: duty },
+  duty: { species: 'cat', laptop: false, prop: duty, grips: true },
 }
 
 const STRAY: Rig = { species: 'cat', laptop: false }

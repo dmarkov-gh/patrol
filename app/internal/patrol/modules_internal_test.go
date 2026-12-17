@@ -329,6 +329,7 @@ func useMoved(p *Patrol) {
 	p.Use(storefeature.New(p, &storefeature.Config{Paths: p.paths, DBOpen: p.cfg.UI.DBOpen, DiskClasses: p.cfg.DiskClasses,
 		MakeKeep: p.cfg.Retention(diskuse.ClassMake), CallKeep: p.cfg.CallKeep}).Module())
 	p.Use(errorsfeature.New(p).Module())
+	p.Use(repositories.New(p, repositories.Config{}).Module())
 	useSessions(p)
 	useTeam(p)
 	useWork(p)
@@ -461,7 +462,7 @@ func TestOuterLoopsCarryRuns(t *testing.T) {
 	outer := []string{"publish", "inbox", "events", "journal", dispatch.JobWeb}
 
 	want := append(slices.Insert(slices.Clone(outer), len(outer)-1, dispatch.JobJiraRead, "runtime-read",
-		"agent-act"), remotefeature.JobRemote)
+		"agent-act"), remotefeature.JobRemote, repositories.JobRepoWatch)
 	if got := reg.LoopIDs(); !slices.Equal(got, want) {
 		t.Fatalf("loops %v, want %v", got, want)
 	}
@@ -1221,6 +1222,7 @@ func TestPageCommandArguments(t *testing.T) {
 		{"design-approve", `{"task":"DEMO-1"}`, "DEMO-1"}, {"design-approve", `{"task":"x y"}`, ""},
 		{"design-approve", `{"task":"DEMO-1","hash":"` + strings.Repeat("0a", 32) + `"}`, "DEMO-1 " + strings.Repeat("0a", 32)},
 		{"design-approve", `{"task":"DEMO-1","hash":"latest"}`, ""},
+		{"request-start", `{"id":3}`, "3"}, {"request-decline", `{"id":3,"text":"not now"}`, "3 -- not now"},
 		{"card", `{"task":"NOTASK-x-1"}`, "NOTASK-x-1"},
 		{"merge", `{"mr":` + mr + `,"sha":` + sha + `,"minor":true}`, mr[1:len(mr)-1] + " " + sha[1:41] + " minor"},
 		{"merge", `{"mr":` + mr + `,"sha":` + sha + `,"minor":false}`, mr[1:len(mr)-1] + " " + sha[1:41]},

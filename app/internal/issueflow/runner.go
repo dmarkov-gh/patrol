@@ -20,6 +20,7 @@ import (
 
 	"patrol/internal/area"
 	"patrol/internal/awake"
+	"patrol/internal/checkout"
 	"patrol/internal/cmux"
 	"patrol/internal/contract"
 	"patrol/internal/engine"
@@ -156,6 +157,9 @@ type Runner struct {
 
 	endReader engine.EndReader // readEnd but in tests
 
+	// addLane is checkout.Add but in tests.
+	addLane func(ctx context.Context, repoDir, dir string, k checkout.Kind, branch, start string) error
+
 	claimsRestored bool // a tick read the conflicts and the claim from the step history; under mu
 }
 
@@ -201,6 +205,7 @@ func Build(p *paths.Paths, t *tracker.Store, s Sessions, c *Config) *Runner {
 	r.land.SetProposals(r.proposals)
 	r.laneReader = r.readLane
 	r.endReader = r.readEnd
+	r.addLane = checkout.Add
 	r.setPart(&c.Part)
 	r.review = reviewflow.New(r.ReviewHost(), c.Review)
 	e.Handle(tracker.KindReview, r.review)
@@ -3287,9 +3292,7 @@ func (r *Runner) start(ctx context.Context, i *tracker.Item, d *flow.Decision) e
 	extra += disputePrompt(d) + addPrompt(d) + r.narrowPrompt(ctx, d, id) + delta
 
 	if d.Step == tracker.StepReview {
-		r.toldMu.Lock()
-		r.Resumable[id] = isolated && d.Delta != nil && !d.Delta.Last
-		r.toldMu.Unlock()
+		r.MarkResumable(id, isolated, d.Delta)
 	}
 
 	if d.Step == tracker.StepCode {

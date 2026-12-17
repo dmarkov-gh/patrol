@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"patrol/internal/store"
 )
@@ -54,6 +55,23 @@ func (r *Repository) Stale(ctx context.Context, before int64) (int64, error) {
 	}
 
 	return n, nil
+}
+
+// PastSince is when class's current run of samples past budget began, zero when its newest sample is not past it.
+func (r *Repository) PastSince(ctx context.Context, class string, budget int64) (time.Time, error) {
+	var at int64
+
+	err := r.db.QueryRowContext(ctx, `SELECT COALESCE(MIN(at), 0) FROM disk_sample WHERE class = ?
+		AND at > COALESCE((SELECT MAX(at) FROM disk_sample WHERE class = ? AND bytes <= ?), 0)`, class, class, budget).Scan(&at)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("read past budget since: %w", err)
+	}
+
+	if at == 0 {
+		return time.Time{}, nil
+	}
+
+	return time.Unix(at, 0), nil
 }
 
 // Latest is each class's newest row by class name, with the growth since its newest row at least 24 h older.

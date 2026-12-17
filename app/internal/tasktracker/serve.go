@@ -94,7 +94,10 @@ func Answer(ctx context.Context, c Tracker, r Request) (string, error) {
 		oneLine := strings.NewReplacer("\t", " ", "\n", " ")
 
 		var out strings.Builder
-		for _, i := range issues {
+
+		for n := range issues {
+			i := &issues[n]
+
 			fmt.Fprintf(&out, "%s\t%s\t%s\t%s\n", i.Key, i.Status, i.Assignee, oneLine.Replace(i.Summary))
 		}
 

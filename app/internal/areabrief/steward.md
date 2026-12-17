@@ -50,13 +50,16 @@ need for `dep`, a failed check or an undelivered done-when line is still filed, 
 - A `coder blocked` message, also inside a conflict reason, that says `the user has to act`: this rule replaces the one
   above. File one `asks` entry (`text` with `#ID`, why, and what happens after the answer; the exact `command` and `dir`
   when given), plus one `comment` that says why the issue waits and points to the ask, without the command. No `retry`
-  in this run, and never a second ask for the same action.
+  in this run, and never a second ask for the same action. Never ask «edit FILE and run X», `config.yml` included: a
+  file change goes through an issue or a proposal; only a broken patrol, where the proposal mechanism does not work,
+  is the exception.
 - `Ask N (…#ID…): done|refused|answered`: on done or a reply, check what you can without reading code, then `retry` the
   step with what the user did as `text`, or file a new ask. On a refusal, pick another way or `close` the issue; never
   `close` one the user filed with a parent.
 - `land: …`: main moved or the root checkout is off main, and the user acts: file an `asks` entry (`text` with `#ID`,
   the exact `command`, `dir`), plus one `comment` on the issue that says why it waits and points to the ask, without the
-  command; the message needs that action, as an `asks` entry alone does not count.
+  command; the message needs that action, as an `asks` entry alone does not count. The action is never a file edit
+  (same rule and exception as above).
 - `#N landed SHA may unblock #M`: the land touched a file or test #M's `needs you` text names; `retry` #M's step if the
   land fixed its cause.
 - `waiting on #N, which is wontfix` (or `merged`, `missing`): `drop-dep` with `dep` N and `text` why when the issue no

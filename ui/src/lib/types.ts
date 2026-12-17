@@ -58,7 +58,9 @@ export type {
   UserAct,
   WideTab,
   InstructionMark,
+  InstructionReader,
   InstructionRow,
+  InstructionTarget,
   InstructionUse,
   WorktreeFact,
   WorktreeRow,
@@ -128,4 +130,4 @@ export type IssueRow = {
   grooming?: boolean
 }
 // A file of a banter row; `local` marks the echo of one the user just sent.
-export type Attachment = web.Attachment & { local?: boolean }
+export type Attachment = web.Attachment & { local?: boolean; text?: string } // text: a document with no URL

@@ -1,10 +1,11 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { PairContext } from '../../app/wide-link'
 import { testArea, testBoard } from '../../fixtures/test-board'
 import { STEWARD } from './leader'
 import { TaskLists } from '../../features/tasks'
+import { AskRow } from './hero'
 import { LeaderPage } from './page'
 
 import type { BanterPage } from '../../api/web'
@@ -70,6 +71,17 @@ describe('LeaderPage panel', () => {
   it('paired, highlights the row while the wide tab shows the banter page', () => {
     show(true, 'issues/banter')
     expect(screen.getByRole('link', { name: /Banter/ }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('paired, an ask row takes the panel to its item', () => {
+    render(
+      <PairContext.Provider value={{ paired: true, wideRoute: 'issues/issue/5' }}>
+        <AskRow role={STEWARD} refText="#5" text="Answer it" to={['issues', 'issue', '5']} />
+      </PairContext.Provider>,
+    )
+    fireEvent.click(screen.getByRole('button'))
+    expect(location.hash).toBe('#/issues/issue/5')
+    location.hash = ''
   })
 
   it('has no Board row; the hero holds its link', () => {

@@ -12,12 +12,21 @@ import (
 // syncPath is the sidebar's Sync of one folder the board's repo facts list: a checkout is fetched, fast-forwarded and
 // refreshed as `repos-sync` does, a worktree with no owner fetched and set up. Any other path is refused.
 func (r *Repositories) syncPath(ctx context.Context, path string) error {
-	path = filepath.Clean(path)
+	target, found := r.targetOf(path)
+	if !found {
+		return fmt.Errorf("%q is neither a checkout nor an unowned worktree", filepath.Clean(path))
+	}
 
-	var (
-		target page.SyncTarget
-		found  bool
-	)
+	if target.Kind == page.SyncWorktree {
+		return r.c.Tasks.SyncUnowned(ctx, target.Path)
+	}
+
+	return r.syncCheckout(ctx, target.Repo)
+}
+
+// targetOf is the sync target at path among the board's repo facts.
+func (r *Repositories) targetOf(path string) (target page.SyncTarget, found bool) {
+	path = filepath.Clean(path)
 
 	r.h.Board().View(func(b *page.Board) {
 		for _, t := range page.SyncTargets(b.RepoFacts) {
@@ -29,15 +38,7 @@ func (r *Repositories) syncPath(ctx context.Context, path string) error {
 		}
 	})
 
-	if !found {
-		return fmt.Errorf("%q is neither a checkout nor an unowned worktree", path)
-	}
-
-	if target.Kind == page.SyncWorktree {
-		return r.c.Tasks.SyncUnowned(ctx, target.Path)
-	}
-
-	return r.syncCheckout(ctx, target.Repo)
+	return target, found
 }
 
 // syncCheckout syncs one checkout; its refresh commands run inline when HEAD moved.

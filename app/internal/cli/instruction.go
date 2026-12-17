@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"patrol/internal/app"
@@ -13,16 +14,16 @@ import (
 
 // InstructionCmd is `patrol instruction`; an added instruction's source is the user, or for a session its task or its name.
 type InstructionCmd struct {
-	List   InstructionList   `cmd:"" default:"withargs" help:"the live instructions; with REPOs, the open repo instructions for them with their marks"`
+	List   InstructionList   `cmd:"" default:"withargs" help:"the live instructions; with REPOs, the requests and guides already asked for them (proposed, open, rejected) with their marks"`
 	Show   InstructionShow   `cmd:"" help:"an instruction with its detail and the notes of its marks"`
 	Add    InstructionAdd    `cmd:"" write:"" help:"proposes an instruction to the user; a FILE's first line is the text, the rest its detail"`
-	Take   InstructionTake   `cmd:"" write:"" help:"records that task KEY works on repo instruction ID in REPO; its merge marks it done"`
+	Take   InstructionTake   `cmd:"" write:"" help:"records that task KEY works on request ID in REPO; its merge marks it done"`
 	AskOff InstructionAskOff `cmd:"" write:"" name:"ask-off" help:"asks the user to turn off an instruction marked [may ask off], with the reason"`
 }
 
 // InstructionList is `instruction list`.
 type InstructionList struct {
-	Repos []string `arg:"" optional:"" name:"repo" help:"repos to list the open repo instructions of"`
+	Repos []string `arg:"" optional:"" name:"repo" help:"repos to list the open requests and guides of"`
 }
 
 // Run prints the instructions.
@@ -32,27 +33,16 @@ func (c *InstructionList) Run(k *Ctx) error {
 		return err
 	}
 
-	resolved := make([]string, 0, len(c.Repos))
-
-	for _, r := range c.Repos {
-		path, rerr := resolveRepo(a, r)
-		if rerr != nil {
-			return rerr
-		}
-
-		noteExpanded(r, path)
-
-		resolved = append(resolved, path)
+	resolved, err := resolveRepos(a, c.Repos)
+	if err != nil {
+		return err
 	}
-
-	var list []instruction.Instruction
 
 	if len(resolved) > 0 {
-		list, err = a.Instructions.Open(k.Context, resolved...)
-	} else {
-		list, err = a.Instructions.List(k.Context)
+		return printAsked(k.Context, a, resolved)
 	}
 
+	list, err := a.Instructions.List(k.Context)
 	if err != nil {
 		return err
 	}
@@ -64,6 +54,68 @@ func (c *InstructionList) Run(k *Ctx) error {
 	return nil
 }
 
+// printAsked prints what was asked of repos: open requests and guides, proposed and rejected ones too, with their marks.
+func printAsked(ctx context.Context, a *app.App, repos []string) error {
+	list, err := a.Instructions.Asked(ctx, repos, 0)
+	if err != nil {
+		return err
+	}
+
+	for i := range list {
+		x := &list[i]
+		fmt.Printf("%s [%s] (%s)\n", instruction.AskedLine(x), targetOf(x), x.Source)
+
+		for _, m := range x.Marks {
+			if slices.Contains(repos, m.Repo) {
+				fmt.Printf("    %s: %s\n", m.Repo, markState(&m))
+			}
+		}
+	}
+
+	return nil
+}
+
+const markOpen = "open"
+
+func markState(m *instruction.Mark) string {
+	state := markOpen
+
+	switch {
+	case m.DoneAt != 0:
+		state = strings.TrimSpace("done " + m.MR)
+	case m.Task != "":
+		state = "taken by " + m.Task
+	case m.Offer != 0:
+		state = fmt.Sprintf("offered to the user as task #%d", m.Offer)
+	case m.Chat != "":
+		state = "in chat " + m.Chat
+	}
+
+	if m.Note != "" {
+		state += " — " + m.Note
+	}
+
+	return state
+}
+
+// resolveRepos are the paths under the repos dir of repos given as a path or a unique suffix.
+func resolveRepos(a *app.App, repos []string) ([]string, error) {
+	out := make([]string, 0, len(repos))
+
+	for _, r := range repos {
+		path, err := resolveRepo(a, r)
+		if err != nil {
+			return nil, err
+		}
+
+		noteExpanded(r, path)
+
+		out = append(out, path)
+	}
+
+	return out, nil
+}
+
 func printInstructionLine(x *instruction.Instruction) {
 	fmt.Printf("#%d [%s] [%s] (%s) %s\n", x.ID, x.State, targetOf(x), x.Source, x.Text)
 
@@ -72,14 +124,7 @@ func printInstructionLine(x *instruction.Instruction) {
 	}
 
 	for _, m := range x.Marks {
-		switch {
-		case m.DoneAt != 0:
-			fmt.Printf("    %s: done %s\n", m.Repo, m.MR)
-		case m.Task != "":
-			fmt.Printf("    %s: taken by %s\n", m.Repo, m.Task)
-		default:
-			fmt.Printf("    %s: open\n", m.Repo)
-		}
+		fmt.Printf("    %s: %s\n", m.Repo, markState(&m))
 	}
 }
 
@@ -115,29 +160,16 @@ func (c *InstructionShow) Run(k *Ctx) error {
 	}
 
 	for _, m := range x.Marks {
-		state := "open"
-
-		switch {
-		case m.DoneAt != 0:
-			state = "done " + m.MR
-		case m.Task != "":
-			state = "taken by " + m.Task
-		}
-
-		if m.Note != "" {
-			state += " — " + m.Note
-		}
-
-		fmt.Printf("    %s: %s\n", m.Repo, state)
+		fmt.Printf("    %s: %s\n", m.Repo, markState(&m))
 	}
 
 	return nil
 }
 
-// targetOf is an instruction's target, `everyone` when empty.
+// targetOf is the id of an instruction's target, `no target` when empty.
 func targetOf(x *instruction.Instruction) string {
 	if x.Target == "" {
-		return "everyone"
+		return "no target"
 	}
 
 	return x.Target
@@ -146,7 +178,7 @@ func targetOf(x *instruction.Instruction) string {
 // InstructionAskOff is `instruction ask-off`.
 type InstructionAskOff struct {
 	ID   int64  `arg:"" help:"instruction ID"`
-	Repo string `help:"the repo the work is done in, for a repo instruction: a path under the repos dir, or a unique suffix"`
+	Repo string `help:"the repo the work is done in, for an instruction with repos: a path under the repos dir, or a unique suffix"`
 
 	Message
 }
@@ -196,10 +228,10 @@ func (c *InstructionAskOff) Run(k *Ctx) error {
 	return nil
 }
 
-// askOffRepo is the repo path of an ask-off's --repo, patrol's own as it is.
+// askOffRepo is the repo path of an ask-off's --repo.
 func askOffRepo(a *app.App, repo string) (string, error) {
-	if repo == "" || repo == instruction.RepoPatrol {
-		return repo, nil
+	if repo == "" {
+		return "", nil
 	}
 
 	path, err := resolveRepo(a, repo)
@@ -255,8 +287,9 @@ func (c *InstructionTake) Run(k *Ctx) error {
 
 // InstructionAdd is `instruction add`.
 type InstructionAdd struct {
-	Target string `short:"t" default:"" help:"\"agent:<name> repo:<path>…\" in any mix; agents narrow who reads it, repos where; empty: everyone"`
-	AskOff bool   `help:"lets an agent ask the user to turn it off once its work is done"`
+	Target string   `short:"t" required:"" placeholder:"ID" help:"the declared target that says who reads it and when; an unknown ID lists them"`
+	Repo   []string `short:"r" sep:"none" help:"a repo the target is about, repeated per repo: a path under the repos dir, or a unique suffix"`
+	AskOff bool     `help:"lets an agent ask the user to turn it off once its work is done"`
 
 	Message
 }
@@ -283,7 +316,21 @@ func (c *InstructionAdd) Run(k *Ctx) error {
 		return err
 	}
 
-	id, err := a.Instructions.Add(k.Context, text, detail, c.Target, source, c.AskOff)
+	repos, err := resolveRepos(a, c.Repo)
+	if err != nil {
+		return err
+	}
+
+	agent, err := instructionAgent(k.Context, a)
+	if err != nil {
+		return err
+	}
+
+	if err = a.Instructions.MayPropose(agent, c.Target); err != nil {
+		return exitError{err, exitUsage}
+	}
+
+	id, err := a.Instructions.Add(k.Context, text, detail, c.Target, repos, source, c.AskOff)
 	if err != nil {
 		return exitError{err, exitUsage}
 	}
@@ -296,6 +343,16 @@ func (c *InstructionAdd) Run(k *Ctx) error {
 	fmt.Printf("instruction #%d %s\n", id, x.State)
 
 	return nil
+}
+
+// instructionAgent is the agent the session speaks as, empty for the user outside a session.
+func instructionAgent(ctx context.Context, a *app.App) (string, error) {
+	s, err := runningSession(ctx, a)
+	if err != nil || s == nil {
+		return "", err
+	}
+
+	return instruction.Agent(s), nil
 }
 
 // instructionSource is the user, or for a session its task, `steward` or its name.

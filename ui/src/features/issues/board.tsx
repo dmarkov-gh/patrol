@@ -212,6 +212,7 @@ export function issueTrack(i: IssueRow, list: string[], here: Placed[]): Track {
     steps: list,
     at,
     tone: toneOf(i),
+    asks: i.state === 'asking',
     stuck: !!i.flow?.held,
     round: stageRun(i, stage)?.round,
     skipped: n => skip.includes(list[n]),

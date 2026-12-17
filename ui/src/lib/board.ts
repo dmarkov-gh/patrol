@@ -176,8 +176,27 @@ export function approvalOfAsk(b: Board | null, item: number | undefined, ask: nu
   return a && { bind: a.bind, by: a.by, step: a.step, state: 'open', handed: a.handed }
 }
 
-// The id in a proposal's or instruction's ref (`proposal:4`).
+// The id in a proposal's, instruction's or offer's ref (`proposal:4`).
 export const refId = (ref?: string) => Number(ref?.split(':')[1])
+
+export const isOffer = (m: Move) => !!m.ref?.startsWith('offer:')
+
+// A task an agent offers from the requests whose marks name it.
+export type Offer = { id: number; title: string; why: string; from: string; at: number; requests: InstructionRow[] }
+
+export function offerOf(b: Board, m: Move): Offer {
+  const id = refId(m.ref)
+  return {
+    id,
+    title: m.text,
+    why: m.blocks?.facts?.why ?? '',
+    from: b.areas?.find(x => x.area.agent === m.sender)?.area.name || m.sender,
+    at: m.at,
+    requests: b.instructions.filter(w => w.marks?.some(x => x.offer === id)),
+  }
+}
+
+export const offersOf = (b: Board) => (b.moves ?? []).filter(isOffer).map(m => offerOf(b, m))
 
 // The question the planner of a task waits on.
 export function plannerAskOf(b: Board | null, key: string): PlannerAsk | undefined {

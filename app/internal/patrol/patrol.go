@@ -242,6 +242,8 @@ type (
 		buildMu sync.Mutex
 		// releasing is set while a release of patrol's main runs.
 		releasing atomic.Bool
+		// writingText is set while editor writes a release text.
+		writingText atomic.Bool
 		// focus is the page route to show, focusSeq counts its changes, focusExact marks an explicit show.
 		focusMu    sync.Mutex
 		focus      string
@@ -265,6 +267,8 @@ type (
 		text      *lang.Config
 		// alive replaces Session.Alive for the runner's steps; tests set it.
 		alive func(*session.Session) bool
+		// newChat is Sessions.NewChatFor; tests replace it.
+		newChat func(ctx context.Context, pick session.ChatPick, prompt string, hold func(name string) error) (string, error)
 		// previewStart and previewStop replace the design step's previews; tests set them.
 		previewStart func(ctx context.Context, lane string, beside bool) (url, besideURL string, err error)
 		previewStop  func(ctx context.Context, lane string, beside bool)
@@ -328,6 +332,7 @@ func New(cfg *Config, p *paths.Paths, db, ro *sql.DB, t *tasks.Tasks, c *card.Ca
 		board:  dashboard.NewKeeper(dashboard.BoardPath(p.Run), cfg.Manifest, jobSpecsOf(cfg.Manifest, cfg.Outer)),
 		jobs:   map[string]*scheduledJob{},
 		halted: make(chan error, 1), checksWake: make(chan struct{}, 1), standby: standby.DefaultConfig(), devkube: devkube.DefaultConfig(),
+		newChat: s.NewChatFor,
 	}
 	limits := pt.boardLimits()
 	pt.board.SetLimits(&limits)
@@ -338,6 +343,9 @@ func New(cfg *Config, p *paths.Paths, db, ro *sql.DB, t *tasks.Tasks, c *card.Ca
 	}
 
 	pt.release = release.New(cfg.releaseConfig(), releaseHost{pt}, k, p, c, t, s, gl, w, pt.rollouts)
+	pt.release.SetNoReview(pt.noReview)
+	tr.SetNoReview(pt.noReview)
+	w.SetNoReview(pt.noReview)
 
 	pt.runner = pt.newRunner()
 	pt.superviseAll()
@@ -369,6 +377,8 @@ func New(cfg *Config, p *paths.Paths, db, ro *sql.DB, t *tasks.Tasks, c *card.Ca
 	if err != nil {
 		panic("modules: " + err.Error()) // a build defect every test hits
 	}
+
+	pt.setTargets(reg)
 
 	runs := pt.jobRuns()
 
@@ -565,6 +575,13 @@ func (p *Patrol) Records() dashboard.RecordLog {
 	return dashboard.RecordLog{DB: p.readDB(), Owner: p.modules().TableOwner, Window: p.window(),
 		// argv of every process on the Mac, unmasked: sessions must not read it; a device token's hash names the device.
 		Deny: map[string][]string{"machine_proc": {"command"}, "remote_devices": {"token_hash"}}}
+}
+
+// setTargets hands the targets the modules declare to the instructions.
+func (p *Patrol) setTargets(reg *features.Registry) {
+	if p.instructions != nil {
+		p.instructions.SetTargets(reg.Targets())
+	}
 }
 
 // startPage runs the page's server as a loop; a failure that keeps the page down also reaches the terminal.
@@ -1063,7 +1080,14 @@ func (p *Patrol) startLoops(ctx context.Context) {
 
 // startLoop runs the loop job id in its own goroutine, which endLoops waits for.
 func (p *Patrol) startLoop(ctx context.Context, id string, fn func() error) {
-	p.loops.Go(id, supervise.Loop, func() { p.runLoop(ctx, id, fn) })
+	name := id
+	if p.manifest != nil {
+		if owner := p.manifest.OwnerOfJob(id); owner != "" {
+			name = owner + "/" + id
+		}
+	}
+
+	p.loops.Go(name, supervise.Loop, func() { p.runLoop(ctx, id, fn) })
 }
 
 // reportCmux is the reporter of failed cmux calls; a hang-up after run was cancelled is the stop itself, and so is a

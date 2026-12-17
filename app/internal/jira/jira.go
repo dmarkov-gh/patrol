@@ -61,6 +61,11 @@ type (
 		Name string `json:"name"`
 	}
 
+	priorityRef struct {
+		Name string `json:"name"`
+		ID   string `json:"id"`
+	}
+
 	//nolint:tagliatelle // Jira wire format
 	issueType struct {
 		Name           string `json:"name"`
@@ -72,7 +77,9 @@ type (
 		Status    named  `json:"status"`
 		Assignee  *person
 		Reporter  *person
-		Priority  *named
+		Priority  *priorityRef
+		Created   string `json:"created"`
+		Updated   string `json:"updated"`
 		Labels    []string
 		Project   struct{ Key string }
 		IssueType issueType `json:"issuetype"`
@@ -269,7 +276,7 @@ func (c *Client) Search(ctx context.Context, jql string, limit int) ([]tasktrack
 		return nil, err
 	}
 
-	found, err := c.search(ctx, q+tail, limit, taskFields("parent"))
+	found, err := c.search(ctx, q+tail, limit, taskFields("parent", "priority", "created", "updated"))
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +291,13 @@ func (c *Client) Search(ctx context.Context, jql string, limit int) ([]tasktrack
 
 		issue := tasktracker.Task{
 			Key: f.Key, Status: f.Fields.Status.Name, Summary: f.Fields.Summary, Assignee: orDash(f.Fields.Assignee.DisplayName),
+			Created: parseJiraTime(f.Fields.Created), Updated: parseJiraTime(f.Fields.Updated),
 		}
+		if p := f.Fields.Priority; p != nil {
+			issue.Priority = p.Name
+			issue.PriorityID, _ = strconv.Atoi(p.ID)
+		}
+
 		if p := f.Fields.Parent; p != nil && p.Fields.IssueType.HierarchyLevel >= 1 {
 			issue.EpicKey, issue.EpicSummary = p.Key, p.Fields.Summary
 		}
@@ -293,6 +306,16 @@ func (c *Client) Search(ctx context.Context, jql string, limit int) ([]tasktrack
 	}
 
 	return issues, nil
+}
+
+// parseJiraTime is a Jira timestamp in unix seconds; an empty or malformed one is 0.
+func parseJiraTime(s string) int64 {
+	t, err := time.Parse("2006-01-02T15:04:05.000-0700", s)
+	if err != nil {
+		return 0
+	}
+
+	return t.Unix()
 }
 
 // Type is the issue type name of an issue of mine, and whether it sits above the standard level, as an epic does.
@@ -866,7 +889,7 @@ func name(p *person) string {
 	return orDash(p.DisplayName)
 }
 
-func priority(p *named) string {
+func priority(p *priorityRef) string {
 	if p == nil {
 		return "-"
 	}

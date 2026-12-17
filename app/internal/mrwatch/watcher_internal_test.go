@@ -2,6 +2,8 @@ package mrwatch
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -125,9 +127,79 @@ func TestOpenThreadsKeepsWholeNotes(t *testing.T) {
 		{ID: 2, Author: forge.User{Username: "bob"}, Body: long + "end-two"},
 	}}
 
-	body := thread(d).Body
+	body := thread(d, &d.Notes[1]).Body
 	if !strings.Contains(body, "end-one") || !strings.Contains(body, "end-two") || len(body) < 2*len(long) {
 		t.Fatalf("the thread body was cut: %d bytes", len(body))
+	}
+}
+
+func TestOpenThreads(t *testing.T) {
+	t.Parallel()
+
+	note := func(id int64, who, at string) forge.Note {
+		return forge.Note{ID: id, Author: forge.User{Username: who}, Body: fmt.Sprintf("n%d", id), CreatedAt: at}
+	}
+	system := func(n forge.Note) forge.Note {
+		n.System = true
+
+		return n
+	}
+	diff := func(id string, notes ...forge.Note) forge.Discussion {
+		notes[0].Resolvable = true
+
+		return forge.Discussion{ID: id, Notes: notes}
+	}
+	general := func(id string, notes ...forge.Note) forge.Discussion {
+		return forge.Discussion{ID: id, IndividualNote: len(notes) == 1, Notes: notes}
+	}
+
+	comment := general("g1", note(1, "bob", "10:00"))
+
+	for name, tc := range map[string]struct {
+		in   []forge.Discussion
+		want map[string]int64 // the open discussions and their last notes
+	}{
+		"my later reply in a diff thread":  {[]forge.Discussion{comment, diff("d1", note(2, "bob", "09:00"), note(3, "me", "11:00"))}, map[string]int64{"g1": 1}},
+		"a system note of my later push":   {[]forge.Discussion{comment, general("s1", system(note(2, "me", "11:00")))}, map[string]int64{"g1": 1}},
+		"my later general note":            {[]forge.Discussion{comment, general("g2", note(2, "me", "11:00"))}, map[string]int64{}},
+		"a reply after mine in a general":  {[]forge.Discussion{general("g1", note(1, "bob", "10:00"), note(2, "me", "11:00"), note(3, "bob", "12:00"))}, map[string]int64{"g1": 3}},
+		"my last word in a general":        {[]forge.Discussion{general("g1", note(1, "bob", "10:00"), note(2, "me", "11:00"))}, map[string]int64{}},
+		"a bot and a system general note":  {[]forge.Discussion{general("g1", note(1, "project_7_bot_ab", "10:00")), general("g2", system(note(2, "bob", "10:00")))}, map[string]int64{}},
+		"a bot after a general comment":    {[]forge.Discussion{general("g1", note(1, "bob", "10:00"), note(2, "project_7_bot_ab", "11:00"))}, map[string]int64{"g1": 1}},
+		"my push after a diff thread note": {[]forge.Discussion{diff("d1", note(1, "bob", "10:00"), system(note(2, "me", "11:00")))}, map[string]int64{"d1": 1}},
+	} {
+		got := map[string]int64{}
+
+		for _, o := range OpenThreads(tc.in, "me") {
+			got[o.Discussion] = o.Note
+
+			if o.Last != "bob" || o.Discussion == "d1" && o.Body != "bob: n1" {
+				t.Errorf("%s: last %q, body %q", name, o.Last, o.Body)
+			}
+		}
+
+		if !maps.Equal(got, tc.want) {
+			t.Errorf("%s: open %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+func TestFirstSeenMRReportsThreads(t *testing.T) {
+	t.Parallel()
+
+	m := opened()
+	m.Key, m.ApprovedBy, m.Todo = "DEMO-1", []string{"bob"}, []Thread{{ID: 7, Note: 9, Last: "bob"}}
+	m.Pipeline = nil
+
+	w := &Watcher{}
+
+	got := w.events(t.Context(), []MR{m}, nil, false)[0]
+	if len(got) != 1 || got[0].Kind != KindThread || !got[0].Action {
+		t.Errorf("events of a first-seen MR %+v, want its open thread", got)
+	}
+
+	if got = w.events(t.Context(), []MR{m}, nil, true)[0]; len(got) != 0 {
+		t.Errorf("events of the first run %+v, want none", got)
 	}
 }
 

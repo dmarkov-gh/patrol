@@ -6,7 +6,7 @@ import { useLeaderBeats, useNavNow } from '../../app/nav-marks'
 import { usePair } from '../../app/wide-link'
 import { awayOf, featureOff, leaderTip } from '../../lib/board'
 import { controlTip, tipped } from '../../lib/controls'
-import { go, openWide } from '../../lib/route'
+import { go } from '../../lib/route'
 import { useBoardKey, useNow } from '../../lib/store'
 import { Sockets, type SlotItem } from '../../scene/beats'
 import { Critter, type Pose } from '../../scene/critter'
@@ -92,7 +92,7 @@ export function AskRow({
     <button
       type="button"
       data-ask={refText}
-      onClick={() => (paired ? openWide(...to) : go(...to))}
+      onClick={() => go(...to)}
       title={`${refText} · ${text}`}
       className={clsx(
         't-' + tone,

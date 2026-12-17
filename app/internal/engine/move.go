@@ -259,6 +259,19 @@ func (r *Engine) LaunchMove(ctx context.Context, in *flow.Input, f *flow.Final, 
 		return flow.Launch, nil
 	}
 
+	if i.Kind == tracker.KindPart && d.Step == tracker.StepDraft {
+		wait, err := r.parts.DraftWaits(ctx, i)
+		if err != nil {
+			return flow.Hold, err
+		}
+
+		if wait {
+			f.Reason = ReasonOutsideTick
+
+			return flow.Launch, nil
+		}
+	}
+
 	from = time.Now()
 	held, err := r.ClaimFor(ctx, i, d.Step)
 
@@ -321,12 +334,27 @@ func (r *Engine) start(ctx context.Context, i *tracker.Item, d *flow.Decision) e
 	delta, isolated := r.DeltaPrompt(ctx, d, i, r.partBase)
 
 	if i.Kind == tracker.KindPart && d.Step == tracker.StepReview {
-		r.toldMu.Lock()
-		r.Resumable[i.ID] = isolated && d.Delta != nil && !d.Delta.Last
-		r.toldMu.Unlock()
+		r.MarkResumable(i.ID, isolated, d.Delta)
 	}
 
 	return r.StartStep(ctx, i, d, delta, &Start{Launch: r.launchItem})
+}
+
+// MarkResumable records for the item's starting review round whether it may resume the previous one.
+func (r *Engine) MarkResumable(item int64, isolated bool, d *flow.Delta) {
+	why := ""
+
+	switch {
+	case !isolated || d == nil:
+		why = freshNotIsolated
+	case d.Last:
+		why = freshLastRound
+	}
+
+	r.toldMu.Lock()
+	defer r.toldMu.Unlock()
+
+	r.Resumable[item] = why
 }
 
 // AdvanceOne moves the part or review within its budget, records a failure on its feed and returns the kind of the move.

@@ -34,14 +34,64 @@ import (
 )
 
 // newRunner is the item runner on patrol's sessions, board, previews and task worktrees.
-// stepInstructions is the standing instructions a step of agent on item i reads.
-func (p *Patrol) stepInstructions(ctx context.Context, agent string, i *tracker.Item) string {
-	list, over, err := p.instructions.For(ctx, stepReader(agent, i))
+// stepInstructions is the instructions agent reads at step of item i.
+func (p *Patrol) stepInstructions(ctx context.Context, agent, step string, i *tracker.Item) string {
+	list, over, err := p.instructions.For(ctx, stepReader(agent, step, i))
 	if err != nil {
 		p.board.Errorf(ctx, "step-instructions", "  instructions for %s: %v", agent, err)
 	}
 
-	return instruction.Block(list, instruction.WayStep) + instruction.Over(over)
+	return instruction.Block(list, instruction.WayStep) + instruction.Over(over) + p.proposalBlock(ctx, agent, step, i)
+}
+
+// askedMax is the most lines of the index of what a repo was already asked.
+const askedMax = 10
+
+// proposalBlock tells a part's code step or a part or MR review the targets its agent may propose into, and what its repo was
+// already asked.
+func (p *Patrol) proposalBlock(ctx context.Context, agent, step string, i *tracker.Item) string {
+	partCode := i.Kind == tracker.KindPart && step == tracker.StepCode
+	review := step == tracker.StepReview && (i.Kind == tracker.KindPart || i.Kind == tracker.KindReview)
+	targets := p.instructions.Proposable(agent)
+
+	if !partCode && !review || len(targets) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+
+	b.WriteString("Targets of `instructions` you may propose into, with `repos` as each needs it:\n")
+
+	for k := range targets {
+		fmt.Fprintf(&b, "- `%s` (repos %s): %s\n", targets[k].ID, targets[k].Repos, targets[k].Does)
+	}
+
+	if i.Repo != "" {
+		asked, err := p.instructions.Asked(ctx, []string{i.Repo}, askedMax)
+		if err != nil {
+			p.board.Errorf(ctx, "step-instructions", "  asked in %s: %v", i.Repo, err)
+		}
+
+		b.WriteString(instruction.AskedBlock(asked))
+	}
+
+	return b.String()
+}
+
+// proposableIDs are the ids of the targets agent may propose into.
+func (p *Patrol) proposableIDs(agent string) []string {
+	if p.instructions == nil {
+		return nil
+	}
+
+	list := p.instructions.Proposable(agent)
+	ids := make([]string, len(list))
+
+	for i := range list {
+		ids[i] = list[i].ID
+	}
+
+	return ids
 }
 
 // stepSettings is the settings of a step of role on item: a part's worker settings path when worker.
@@ -90,16 +140,11 @@ func (p *Patrol) repoChecks(repo string) ([]string, error) {
 	return e.Checks, nil
 }
 
-// stepReader is the agent of a step of item i and the repos it works in: a part's own, patrol's for an issue, none for a review.
-func stepReader(agent string, i *tracker.Item) instruction.Reader {
-	r := instruction.Reader{Agent: agent}
-
-	switch i.Kind {
-	case tracker.KindPart:
+// stepReader is agent at step of item i, in the repo of a part or a review.
+func stepReader(agent, step string, i *tracker.Item) *instruction.Reader {
+	r := &instruction.Reader{Agent: agent, Kind: i.Kind, Step: step}
+	if i.Kind != tracker.KindIssue && i.Repo != "" {
 		r.Repos = []string{i.Repo}
-	case tracker.KindIssue:
-		r.Repos = []string{instruction.RepoPatrol}
-	case tracker.KindReview:
 	}
 
 	return r
@@ -242,9 +287,9 @@ func (p *Patrol) checkerOf(ctx context.Context, item int64) string {
 	return tracker.RoleSteward
 }
 
-// stepAskOff asks the user to turn off the instruction a step of item i names, if it reaches the step's agent.
-func (p *Patrol) stepAskOff(ctx context.Context, agent string, i *tracker.Item, a *tracker.AskOff) error {
-	err := p.askOffBy(ctx, stepReader(agent, i), a.Instruction, a.Reason, a.Repo)
+// stepAskOff asks the user to turn off the instruction a step of item i names, if it reaches agent at that step.
+func (p *Patrol) stepAskOff(ctx context.Context, agent, step string, i *tracker.Item, a *tracker.AskOff) error {
+	err := p.askOffBy(ctx, stepReader(agent, step, i), a.Instruction, a.Reason, a.Repo)
 
 	for _, refusal := range []error{instruction.ErrNoInstruction, instruction.ErrNotReader, instruction.ErrNoAskOff,
 		instruction.ErrAskState, instruction.ErrNotRepo, instruction.ErrText, instruction.ErrLong} {
@@ -257,7 +302,7 @@ func (p *Patrol) stepAskOff(ctx context.Context, agent string, i *tracker.Item, 
 }
 
 // askOffBy asks the user to turn off an instruction that reaches r.
-func (p *Patrol) askOffBy(ctx context.Context, r instruction.Reader, id int64, reason, repo string) error {
+func (p *Patrol) askOffBy(ctx context.Context, r *instruction.Reader, id int64, reason, repo string) error {
 	if p.instructions == nil {
 		return errNoInstructions
 	}
@@ -267,13 +312,13 @@ func (p *Patrol) askOffBy(ctx context.Context, r instruction.Reader, id int64, r
 
 var errNoInstructions = errors.New("no instructions")
 
-// stepInstruct proposes a step's instruction for repo; one whose text is already live or proposed is no error.
-func (p *Patrol) stepInstruct(ctx context.Context, source, repo, text, detail string) error {
+// stepInstruct proposes a step's instruction into target for repos; one whose text is already live or proposed is no error.
+func (p *Patrol) stepInstruct(ctx context.Context, agent, source, target string, repos []string, text, detail string) error {
 	if p.instructions == nil {
 		return errNoInstructions
 	}
 
-	_, err := p.instructions.Add(ctx, text, detail, "repo:"+repo, source, false)
+	_, err := p.instructions.Propose(ctx, agent, text, detail, target, repos, source)
 	if errors.Is(err, instruction.ErrSame) {
 		return nil
 	}
@@ -579,7 +624,8 @@ func (p *Patrol) stepAlive(s *session.Session) bool {
 	return s.Alive()
 }
 
-// preview serves main's page beside the lane's, or main's alone for a mockup, and names them for the designer.
+// preview serves main's page beside the lane's, or main's alone, and names them for the designer. Main's page alone is
+// as of the lane's base for a mockup, the running build's without a lane.
 func (p *Patrol) preview(ctx context.Context, lane string, mainOnly bool) (string, error) {
 	if !mainOnly || p.previewStart != nil {
 		after, before, err := p.pages(ctx, lane)
@@ -594,7 +640,12 @@ func (p *Patrol) preview(ctx context.Context, lane string, mainOnly bool) (strin
 		return "", err
 	}
 
-	before, err := p.mainPage(ctx, lane)
+	serve := p.mainPage
+	if lane != "" {
+		serve = p.basePage
+	}
+
+	before, err := serve(ctx, lane)
 
 	return previewLines("", before, true), err
 }

@@ -142,6 +142,24 @@ describe('the banter', () => {
     await waitFor(() => expect(recordMock).toHaveBeenCalledWith('area_run', '2', expect.any(AbortSignal)))
   })
 
+  it('the panel lists a run’s doc diff and a tap opens it wide', () => {
+    location.hash = '#/patrol'
+    const run: Run = {
+      id: 2,
+      area: 'keeper',
+      kind: 'message',
+      started: now - 100,
+      ended: now - 90,
+      result: 'answer',
+      output: { result: 'answer', report: '' },
+      outcome: { doc_commit: 'abcdef0123', doc_diff: 'diff --git a/a.md b/a.md\n@@ -1 +1 @@\n-old\n+in-patch\n' },
+    }
+    render(<Conversation c={testArea('keeper', { runs: [run] })} id="banter" />)
+    fireEvent.click(screen.getByRole('button', { name: /a\.md/ }))
+    expect(screen.queryByText('in-patch')).toBeNull()
+    expect(runMock).toHaveBeenCalledWith('wide', { route: 'patrol%23run-2' })
+  })
+
   it('draws a reset as a divider between the turns before and after it, and hides none', () => {
     const run = (id: number, started: number): Run => ({
       id,

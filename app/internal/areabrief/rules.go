@@ -2,6 +2,7 @@ package areabrief
 
 import (
 	_ "embed"
+	"fmt"
 	"strings"
 
 	"patrol/internal/agents"
@@ -11,7 +12,6 @@ import (
 	"patrol/internal/features"
 	"patrol/internal/flow"
 	"patrol/internal/instruction"
-	"patrol/internal/leader"
 	"patrol/internal/roles"
 	"patrol/internal/sandboxset"
 )
@@ -40,9 +40,9 @@ const (
 	AutomationRule = "- Repeated work: when you do the same manual reading or reaction again, or patrol could do it in code, " +
 		"file an `issues` entry for the code patrol should have (a rule in `app/internal/dashboard/verdicts.go`, a patrol " +
 		"command, a cheaper query), and in a deep pass a job for a check patrol can run; name what it replaces and how often.\n"
-	// findingInstructions is offered to an agent that knows the repos under REPOS only.
-	findingInstructions = "- `instructions`: a standing instruction, `text` one or two lines, for the sessions of `repo` (its path " +
-		"under REPOS), of `agent` (`editor`), or with both of that agent in that repo; it waits for the user's approval.\n"
+	instructionsHead = "- `instructions`: `target` one of the ids below, `text` one or two lines, `detail` optional, `repos` the " +
+		"paths under REPOS the target names (see its `repos`); it waits for the user's approval. A target outside this list is " +
+		"another agent's: send that agent a message, and a step leaves it in `notes`.\n"
 	asksHead = "Keep in your `notes.md` what you need to remember. A fix describable in code is an issue; only an action of the " +
 		"user is an entry of `asks`: `text` what and why in your session's language, `command` the exact command, `dir` " +
 		"where it runs from, `waits` the ids of the issues that cannot go on until the answer, not every issue the text " +
@@ -136,12 +136,27 @@ func RenovatorMessage() string { return MessageAnswer() + renovatorMessageRule }
 
 func MechanicMessage() string { return MessageAnswer() + mechanicMessageRule }
 
-// Findings is the finding rules after head, the instructions rule only for an agent that may file them.
-func Findings(head string, a *area.Area) string {
-	rule := ""
-	if a.MayInstruct() {
-		rule = findingInstructions
+// InstructionRules is the instructions rule with a line per target of the agent, its id, `repos` and what it does; empty
+// for an agent without a target.
+func InstructionRules(targets []features.Target) string {
+	if len(targets) == 0 {
+		return ""
 	}
+
+	var b strings.Builder
+
+	b.WriteString(instructionsHead)
+
+	for i := range targets {
+		fmt.Fprintf(&b, "  - `%s` (repos %s): %s\n", targets[i].ID, targets[i].Repos, targets[i].Does)
+	}
+
+	return b.String()
+}
+
+// Findings is the finding rules after head, the instructions rule only for an agent with targets to propose into.
+func Findings(head string, a *area.Area, targets []features.Target) string {
+	rule := InstructionRules(targets)
 
 	refusals, asks := refusalsRule, AsksRule
 	if a.Rules == agents.RulesDesigner {
@@ -151,23 +166,18 @@ func Findings(head string, a *area.Area) string {
 	return head + findingTail + refusals + "\n" + AutomationRule + rule + asks + resultRule
 }
 
-// AreaReader is the reader of an area run: its scope's repos are patrol's own for the patrol scope and the steward.
-func AreaReader(a *area.Area) instruction.Reader {
-	r := instruction.Reader{Agent: a.Agent}
-	if a.Scope == area.ScopePatrol || a.Agent == leader.Steward {
-		r.Repos = []string{instruction.RepoPatrol}
-	}
-
-	return r
+// AreaReader is the reader of an area run of kind run, over every repo.
+func AreaReader(a *area.Area, run string) *instruction.Reader {
+	return &instruction.Reader{Agent: a.Agent, Run: run, AllRepos: true}
 }
 
 // RuleSet is the rules, the finding rules and the message-run rules the agent's prompt opens with.
-func RuleSet(a *area.Area) (rules, finding, message string) {
-	rules, finding, message = AreaRules, Findings(FindingHead+FindingFind, a), MessageRules()
+func RuleSet(a *area.Area, targets []features.Target) (rules, finding, message string) {
+	rules, finding, message = AreaRules, Findings(FindingHead+FindingFind, a, targets), MessageRules()
 
 	switch a.Rules {
 	case agents.RulesDesigner:
-		rules, finding, message = DesignerRules, Findings(FindingHead, a), QuietMessage(designerAsksRule)
+		rules, finding, message = DesignerRules, Findings(FindingHead, a, targets), QuietMessage(designerAsksRule)
 	case agents.RulesRenovator:
 		rules, finding, message = RenovatorRules, RenovatorDeep, RenovatorMessage()
 	}
@@ -200,10 +210,10 @@ func ExpertClause(man *features.Manifest, agent string) string {
 	return " Expert of " + strings.Join(list, ", ") + "."
 }
 
-// AreaGrants is the grant block of a run of a, its run output bounded by the area row.
-func AreaGrants(tb *roles.Table, a *area.Area) string {
+// AreaGrants is the grant block of a run of a, its run output bounded by the area row; mayPropose says a has a target.
+func AreaGrants(tb *roles.Table, a *area.Area, mayPropose bool) string {
 	row := tb.For(a.Agent, roles.Area)
-	row.Outputs = a.BoundOutputs(row.Outputs)
+	row.Outputs = a.BoundOutputs(row.Outputs, mayPropose)
 
 	return tb.Brief(row)
 }

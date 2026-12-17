@@ -112,7 +112,7 @@ func New(h Host, c Config, d Deps) *Machine {
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: sdk.JobMachine, Rank: 300, Class: sdk.JobClassLocal,
-			Every: 30 * time.Second, Timeout: 10 * time.Second,
+			Every: time.Minute, Timeout: 10 * time.Second,
 			Label: "Machine",
 			Does:  []string{"samples CPU, power and RAM", "names the heaviest processes", "drops samples past 7 days"}})},
 		Sections: []sdk.BoardSection{{Key: KeyMachine, Routes: []string{routePatrol}, Keeper: true, View: (*MachineView)(nil)}},

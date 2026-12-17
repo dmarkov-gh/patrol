@@ -898,11 +898,17 @@ export function kitRollouts(fixture: Fixture): RolloutRow[] {
     status: 'running',
     tone: fixture === 'failing' ? 'fail' : 'work',
     checks: [
-      { name: 'now', mark: '✓', tone: 'done' },
+      {
+        name: 'now',
+        mark: '✓',
+        tone: 'done',
+        ...(long && { text: LONG, report: `- pods: ${LONG}\n- metrics: p95 120ms\n- logs: 0 ERROR` }),
+      },
       fixture === 'failing'
         ? { name: '30m', mark: '✕', tone: 'fail', text: 'error rate 4%' }
         : { name: '30m', mark: '…', tone: 'work' },
     ],
+    ...(long && { verdict: LONG + '. ' + LONG }),
   })
   if (fixture === 'waiting') return [choosing]
   return [rollout(1, { service, ref }), choosing, checks]

@@ -71,6 +71,23 @@ func TestLoadEntriesCIOptional(t *testing.T) {
 	}
 }
 
+func TestLoadEntriesNoReview(t *testing.T) {
+	t.Parallel()
+
+	e, err := loadEntries(t, "grp/a:\n  no_review: true\ngrp/b: {}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if a, _ := e.Of("grp/a"); !a.NoReview {
+		t.Error("no_review: true did not decode")
+	}
+
+	if b, _ := e.Of("grp/b"); b.NoReview {
+		t.Error("an entry without no_review is no_review")
+	}
+}
+
 func TestLoadEntries(t *testing.T) {
 	t.Parallel()
 

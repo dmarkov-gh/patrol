@@ -21,8 +21,8 @@ type (
 	DiskFree = dashboard.DiskFree
 	// BusFailure is one failed delivery the page shows.
 	BusFailure = dashboard.BusFailure
-	// PluginBehind is a plugin behind its marketplace.
-	PluginBehind = dashboard.PluginBehind
+	// PluginVersion is a plugin of a marketplace in a profile.
+	PluginVersion = web.PluginVersion
 	// SyncTarget is a checkout a sync reaches.
 	SyncTarget = dashboard.SyncTarget
 	// BrokenPin is a pin that no longer resolves.
@@ -62,7 +62,7 @@ func DefaultConfig() *Config { return web.DefaultConfig() }
 func WriteDump(path string, d *Dump) error { return web.WriteDump(path, d) }
 
 // PluginLines are the page's lines for the plugins behind their marketplace.
-func PluginLines(list []PluginBehind) []string { return dashboard.PluginLines(list) }
+func PluginLines(list []PluginVersion) []string { return dashboard.PluginLines(list) }
 
 // ShowRoute is the shape of a route the page may be asked to show.
 func ShowRoute() *regexp.Regexp { return dashboard.ShowRoute }

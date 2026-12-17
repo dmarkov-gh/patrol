@@ -15,7 +15,7 @@ app: {build_timeout: 1m, runtime_reply_wait: 2s, start_gap: 100ms, start_limit: 
   run_row_timeout: 3s, late_row_timeout: 12s, local_every: 13m, inbox_every: 1s, max_patch: 1000}
 sessions: {ended_span: 2h}
 issues: {land_files_wait: 3m, head_ttl: 15s}
-tasks: {call_timeout: 14s, mark_keep: 48h, mark_grace: 2h, stall_after: 90s}
+tasks: {call_timeout: 14s, mark_keep: 48h, guide_after: 36h, mark_grace: 2h, stall_after: 90s}
 team: {leader_daily: 12h, batch_quiet: 3m, batch_max: 20m, needs_quiet: 1m, needs_max: 5m, max_refusals: 5,
   first_recheck: 24h, quality_window: 48h, dump_keep: 2h}
 rollouts: {rollout_repeat: 6h}
@@ -45,7 +45,7 @@ func TestWaitsComeFromTheirSections(t *testing.T) {
 		"local_every": {c.LocalEvery, 13 * time.Minute}, "inbox_every": {c.InboxEvery, time.Second},
 		"ended_span": {c.EndedSpan, 2 * time.Hour}, "land_files_wait": {c.LandFilesWait, 3 * time.Minute},
 		"head_ttl": {c.HeadTTL, 15 * time.Second}, "call_timeout": {c.CallTimeout, 14 * time.Second},
-		"mark_keep": {c.MarkKeep, 48 * time.Hour}, "mark_grace": {c.MarkGrace, 2 * time.Hour},
+		"mark_keep": {c.MarkKeep, 48 * time.Hour}, "mark_grace": {c.MarkGrace, 2 * time.Hour}, "guide_after": {c.GuideAfter, 36 * time.Hour},
 		"stall_after": {c.StallAfter, 90 * time.Second}, "leader_daily": {c.LeaderDaily, 12 * time.Hour},
 		"batch_quiet": {c.BatchQuiet, 3 * time.Minute}, "batch_max": {c.BatchMax, 20 * time.Minute},
 		"needs_quiet": {c.NeedsQuiet, time.Minute}, "needs_max": {c.NeedsMax, 5 * time.Minute},

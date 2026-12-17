@@ -32,6 +32,15 @@ describe('StageTrack', () => {
     expect(container.querySelector('[title="code"] svg.lucide-check')).toBeTruthy()
   })
 
+  it("marks a you step with '?' only when it asks", () => {
+    const asking = render(<StageTrack t={track({ tone: 'you', asks: true })} />)
+    expect(asking.container.querySelector('[aria-label="asks you"]')).toBeTruthy()
+    asking.unmount()
+    const { container } = render(<StageTrack t={track({ tone: 'you' })} />)
+    expect(container.querySelector('[aria-label="asks you"]')).toBeNull()
+    expect(container.querySelector('[title="code"] span.bg-you')).toBeTruthy()
+  })
+
   it('lets the lines of a long route shrink to nothing so the steps stay in the track', () => {
     const long = Array.from({ length: 15 }, (_, n) => `step${n}`)
     const { container } = render(<StageTrack t={{ steps: long, at: 3 }} />)

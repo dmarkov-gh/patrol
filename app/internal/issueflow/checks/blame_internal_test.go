@@ -483,6 +483,48 @@ func TestBlameFlakyBodySaysFixInTree(t *testing.T) {
 	})
 }
 
+func TestSleptCommandFilesNoFlakyIssue(t *testing.T) {
+	t.Parallel()
+
+	r, i, _ := blameRunner(t, 0, 0)
+	last := ""
+	r.Exec = func(_ context.Context, _ string, argv []string, out io.Writer) (int, error) {
+		switch last = argv[len(argv)-1]; last {
+		case "app-test":
+			fmt.Fprint(out, earlyFail)
+
+			return 2, nil
+		case "app-after":
+			fmt.Fprint(out, goFail("patrol/internal/cli", "TestLate"))
+
+			return 2, nil
+		}
+
+		return 0, nil
+	}
+	r.Slept = func(time.Time) time.Duration {
+		if last == "app-test" {
+			return time.Minute
+		}
+
+		return 0
+	}
+
+	cmds := makeCmds("app-test", "app-after")
+	end, _ := r.All(t.Context(), i, worktree(r, i.ID), cmds, time.Minute)
+
+	if end.Result != tracker.ResPassed || end.Output.Runs[0].Slept != 60 || end.Output.Runs[1].Slept != 0 {
+		t.Fatalf("end %+v", end)
+	}
+
+	mustContain(t, "report", end.Output.Report, "slept during "+cmds[0].String()+" (1m0s)")
+	mustContain(t, "log", end.Output.Log, "the Mac slept 1m0s during "+cmds[0].String())
+
+	if titles := issueTitles(t, r); !slices.Equal(titles, []string{"a change", "Make TestLate stable under load"}) {
+		t.Errorf("open issues %q", titles)
+	}
+}
+
 func TestCheckAllFlakyIssueShowsLoad(t *testing.T) {
 	t.Parallel()
 

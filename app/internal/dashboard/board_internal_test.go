@@ -297,17 +297,17 @@ func TestKeeperLoadsPreviousBoard(t *testing.T) {
 	}
 
 	k.View(func(n *Board) {
-		if len(n.Tasks) != 1 || n.Tasks[0].Key != "DEMO-1" || len(n.MRs) != 1 || len(n.BehindPlugins) != 0 {
-			t.Errorf("previous board: tasks %v, MRs %v, plugins %v", n.Tasks, n.MRs, n.BehindPlugins)
+		if len(n.Tasks) != 1 || n.Tasks[0].Key != "DEMO-1" || len(n.MRs) != 1 || len(n.Plugins) != 0 {
+			t.Errorf("previous board: tasks %v, MRs %v, plugins %v", n.Tasks, n.MRs, n.Plugins)
 		}
 	})
 }
 
-func TestKeeperLoadsBehindPlugins(t *testing.T) {
+func TestKeeperLoadsPlugins(t *testing.T) {
 	t.Parallel()
 
 	saved := filepath.Join(t.TempDir(), "patrol.json")
-	next := `{"name":"patrol","version":"v2","behind_plugins":[{"marketplace":"acme-market","profile":"work","plugin":"rules",` +
+	next := `{"name":"patrol","version":"v2","plugin_versions":[{"marketplace":"acme-market","profile":"work","plugin":"rules",` +
 		`"version":"1","latest":"2"}]}`
 
 	if err := os.WriteFile(saved, []byte(next), 0o600); err != nil {
@@ -319,11 +319,11 @@ func TestKeeperLoadsBehindPlugins(t *testing.T) {
 		t.Fatal("load failed")
 	}
 
-	want := []PluginBehind{{Marketplace: "acme-market", Profile: "work", Plugin: "rules", Version: "1", Latest: "2"}}
+	want := []web.PluginVersion{{Marketplace: "acme-market", Profile: "work", Plugin: "rules", Version: "1", Latest: "2"}}
 
 	k.View(func(n *Board) {
-		if !slices.Equal(n.BehindPlugins, want) {
-			t.Errorf("restored plugins: %v", n.BehindPlugins)
+		if !slices.Equal(n.Plugins, want) {
+			t.Errorf("restored plugins: %v", n.Plugins)
 		}
 	})
 }

@@ -400,7 +400,7 @@ func (c *makeCopies) vetted(ctx context.Context) (s string, env []string, drop f
 		return "", nil, nil, err
 	}
 
-	if err = devkube.CheckMakeRun(s, c.root, c.base, c.followed, c.applied); err != nil {
+	if err = devkube.CheckMakeRun(ctx, s, c.root, c.base, c.followed, c.applied); err != nil {
 		drop()
 
 		return "", nil, nil, err
@@ -699,14 +699,10 @@ const copyDiffTimeout = 30 * time.Second
 func makeCaches(ctx context.Context) []string {
 	var out []string
 
-	cmd := exec.CommandContext(ctx, "go", "env", "GOMODCACHE", "GOCACHE") //nolint:forbidigo // go env, not git
-	cmd.Env = proc.WithoutHostCaches(os.Environ())
-
-	if goEnv, err := cmd.Output(); err == nil {
-		for line := range strings.SplitSeq(strings.TrimSpace(string(goEnv)), "\n") {
-			if line != "" {
-				out = append(out, line)
-			}
+	dirs := proc.DefaultGoCaches(ctx)
+	for _, k := range []string{"GOMODCACHE", "GOCACHE"} {
+		if d := dirs[k]; d != "" {
+			out = append(out, d)
 		}
 	}
 

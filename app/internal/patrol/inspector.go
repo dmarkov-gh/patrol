@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"patrol/internal/area"
 	"patrol/internal/areabrief"
 	"patrol/internal/bus"
@@ -53,7 +55,7 @@ func (p *Patrol) refreshReviewMRs(ctx context.Context) error {
 		err = errors.Join(err, gerr)
 	}
 
-	err = errors.Join(err, p.forwardReplies(ctx))
+	err = errors.Join(err, p.forwardReplies(ctx, urls))
 
 	p.publishReviews(ctx)
 	p.stepExited()
@@ -92,13 +94,20 @@ func (p *Patrol) applyReviewMR(ctx context.Context, m *tracker.MRReview) error {
 	return p.settleApproved(ctx, &i)
 }
 
-// settleApproved closes a review the user approved by hand, recording the approval unless patrol's own.
+// settleApproved closes a review the user approved by hand, recording the approval unless patrol's own; a review in work
+// that already has an approval's mark was started again under it and goes on.
 func (p *Patrol) settleApproved(ctx context.Context, i *tracker.Item) error {
+	marked := i.Extra.Auto || i.Extra.Verdict == contract.VerdictApprove
+
 	if i.State == tracker.StateWorking || i.State == tracker.StateAsking {
+		if marked {
+			return nil
+		}
+
 		return p.runner.SettleApproved(ctx, i.ID)
 	}
 
-	if !i.Extra.Auto && i.Extra.Verdict != contract.VerdictApprove &&
+	if !marked &&
 		(i.State == tracker.StateNew || i.State == tracker.StateWaiting || i.State == tracker.StateDone) {
 		err := p.tracker.SetExtra(ctx, i.ID, tracker.RolePatrol, func(x *tracker.Extra) { x.Verdict = contract.VerdictApprove })
 		if err != nil {
@@ -173,7 +182,7 @@ func (p *Patrol) refreshReview(ctx context.Context, id int64) error {
 
 	if now, gerr := p.tracker.Get(ctx, id); gerr != nil {
 		err = errors.Join(err, gerr)
-	} else if now.State == tracker.StateWaiting {
+	} else if listed && takesReplies(now.State) {
 		err = errors.Join(err, p.forwardReply(ctx, &now))
 	}
 
@@ -183,37 +192,88 @@ func (p *Patrol) refreshReview(ctx context.Context, id int64) error {
 	return err
 }
 
-// forwardReplies hands the inspector what the authors answered on my threads since the last poll.
-func (p *Patrol) forwardReplies(ctx context.Context) error {
-	waiting, err := p.tracker.List(ctx, tracker.Filter{Kinds: []tracker.Kind{tracker.KindReview},
-		States: []tracker.State{tracker.StateWaiting}})
+// takesReplies says a review's replies are read now; one in work gets them after it.
+func takesReplies(s tracker.State) bool { return s == tracker.StateWaiting || s == tracker.StateDone }
+
+// mrReplies are the new replies on a review's MR and the newest one's time.
+type mrReplies struct {
+	notes  []string
+	newest string
+}
+
+// forwardReplies hands the inspector what the authors of the listed MRs answered since the last poll.
+func (p *Patrol) forwardReplies(ctx context.Context, listed []string) error {
+	items, err := p.tracker.List(ctx, tracker.Filter{Kinds: []tracker.Kind{tracker.KindReview},
+		States: []tracker.State{tracker.StateWaiting, tracker.StateDone}})
 	if err != nil {
 		return err
 	}
 
-	for k := range waiting {
-		err = errors.Join(err, p.forwardReply(ctx, &waiting[k]))
+	items = slices.DeleteFunc(items, func(i tracker.Item) bool { return !slices.Contains(listed, i.MR) })
+	got, errs := make([]mrReplies, len(items)), make([]error, len(items))
+
+	var g errgroup.Group
+
+	g.SetLimit(max(p.reviews.Parallel(), 1))
+
+	for k := range items {
+		g.Go(func() error {
+			got[k], errs[k] = p.readReplies(ctx, &items[k])
+
+			return nil
+		})
 	}
 
-	return err
+	_ = g.Wait()
+
+	for k := range items {
+		errs[k] = errors.Join(errs[k], p.storeReplies(ctx, &items[k], &got[k]))
+	}
+
+	return errors.Join(errs...)
 }
 
-// forwardReply hands the inspector what the author answered on one review since its ReplyAt; a stopped review keeps them.
+// forwardReply is forwardReplies of one review.
 func (p *Patrol) forwardReply(ctx context.Context, i *tracker.Item) error {
-	if i.Run == tracker.RunStop {
-		return nil
-	}
-
-	notes, newest, err := p.reviews.Replies(ctx, i.MR, i.Extra.ReplyAt)
-	if err != nil || len(notes) == 0 {
+	got, err := p.readReplies(ctx, i)
+	if err != nil {
 		return err
 	}
 
-	p.tell(ctx, leader.Inspector, fmt.Sprintf("#%d %s: the author replied:\n- %s", i.ID, i.MR, strings.Join(notes, "\n- ")),
+	return p.storeReplies(ctx, i, &got)
+}
+
+// readReplies is what the author answered on the review since its ReplyAt; none for a stopped one, whose replies wait.
+func (p *Patrol) readReplies(ctx context.Context, i *tracker.Item) (got mrReplies, err error) {
+	if i.Run == tracker.RunStop {
+		return got, nil
+	}
+
+	got.notes, got.newest, err = p.reviews.Replies(ctx, i.MR, i.Extra.Author, i.Extra.ReplyAt)
+	if err != nil {
+		return got, fmt.Errorf("replies of #%d: %w", i.ID, err)
+	}
+
+	return got, nil
+}
+
+// storeReplies tells the inspector the replies got and keeps them on the review, unless it went to work or another read
+// stored them since i was read.
+func (p *Patrol) storeReplies(ctx context.Context, i *tracker.Item, got *mrReplies) error {
+	if len(got.notes) == 0 {
+		return nil
+	}
+
+	now, err := p.tracker.Get(ctx, i.ID)
+	if err != nil || !takesReplies(now.State) || now.Extra.ReplyAt != i.Extra.ReplyAt {
+		return err
+	}
+
+	p.tell(ctx, leader.Inspector, fmt.Sprintf("#%d %s: the author replied:\n- %s", i.ID, i.MR, strings.Join(got.notes, "\n- ")),
 		bus.Topic{Item: i.ID})
 
 	return p.tracker.SetExtra(ctx, i.ID, tracker.RolePatrol, func(x *tracker.Extra) {
-		x.ReplyAt, x.Replies = newest, append(x.Replies, notes...)
+		x.ReplyAt, x.Replies = got.newest, append(x.Replies, got.notes...)
 	})
 }
 

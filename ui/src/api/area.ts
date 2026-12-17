@@ -112,12 +112,18 @@ export interface Output {
   replies?: { [key: string]: Reply};
   landed_checked?: number /* int64 */[];
   deep?: DeepRequest[];
+  tasks?: TaskOffer[];
   triage?: unknown /* tracker.Triaged */[];
   levels?: unknown /* tracker.Leveled */[];
 }
 export interface DeepRequest {
   agent: string;
   reason: string;
+}
+export interface TaskOffer {
+  title: string;
+  why: string;
+  requests: number /* int64 */[];
 }
 export interface Reply {
   verdict: string;
@@ -171,9 +177,10 @@ export interface Issue {
   refusals?: number /* int64 */[];
 }
 export interface Instruction {
-  repo?: string;
-  agent?: string;
+  target: string;
+  repos?: string[];
   text: string;
+  detail?: string;
 }
 export interface Ask {
   text: string;

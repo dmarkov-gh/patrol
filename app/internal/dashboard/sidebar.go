@@ -455,9 +455,22 @@ func compareKeys(a, b string) int {
 	return cmp.Or(cmp.Compare(projectA, projectB), cmp.Compare(numberA, numberB), cmp.Compare(a, b))
 }
 
-// sideListed says the sidebar lists the task: it is active, or done and not yet released.
+// sideListed says the sidebar lists the task: it is done and not yet released with Jira status In Progress,
+// or active with Jira status In Progress or done.
 func sideListed(t *tasks.Task, st *tasktracker.Statuses) bool {
-	return tasks.Active(t) || releaseOpen(t, st)
+	if releaseOpen(t, st) {
+		status, _ := taskStatus(t, st.Start)
+
+		return status == st.Start
+	}
+
+	if !tasks.Active(t) {
+		return false
+	}
+
+	status, _ := taskStatus(t, st.Start)
+
+	return status == st.Start || st.IsDone(status)
 }
 
 func (r *sideTask) fill(n *Board, t *tasks.Task, pending int) {
@@ -510,7 +523,7 @@ func (r *sideTask) keepUnreleased(n *Board, t *tasks.Task) {
 	}
 
 	r.Visible, r.Idle = true, false
-	r.Asks = r.Asks || releaseWaits(t, &n.Statuses, n.Holds[t.Key])
+	r.Asks = r.Asks || releaseWaits(t, &n.Statuses, n.Holds[t.Key]) || nextWaits(n.Holds[t.Key])
 }
 
 func (r *sideTask) route() string { return taskPages + "/" + r.Key }

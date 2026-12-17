@@ -30,9 +30,9 @@ Treat the repo as public. Anything naming the employer, its hosts, repos, servic
   researching again.
 - `_work/team/<name>/` — an area agent's folder, written only by its area runs; the renovator's `plans/<slug>.md`
   change only through `scripts/patrol area say renovator`.
-- Repo instructions (`patrol instruction`) — standing instructions for repos; an out-of-scope cross-repo finding
-  becomes one instead of a fix. An agent working in a repo that meets a rule in its way proposes an instruction for the
-  repo holding the rule, and the step goes on.
+- Instructions (`patrol instruction`) — each names a target a feature declares, which says who reads it and when. An
+  out-of-scope cross-repo finding becomes one in `tasks.request` with its repos instead of a fix, as does a rule in the
+  way of an agent working in a repo, with the repo holding the rule, and the step goes on.
 - `config.yml` — the site's config, gitignored, seeded from `config.example.yml`; sessions cannot write it; a steward
   issue that changes its keys proposes the new file.
 - `local/` — gitignored git repo of what is not published; commit with `scripts/patrol local commit PATH…`.

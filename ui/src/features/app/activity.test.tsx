@@ -2,6 +2,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { director } from '../../sdk'
+import { testBoard } from '../../sdk/testing'
 import { Activity, ActivityNav, ActivityView, ActivityWidget } from './activity'
 
 import type { DeliveryRow, SubscriptionRow } from '../../sdk'
@@ -213,8 +214,10 @@ describe('ActivityNav', () => {
 })
 
 describe('ActivityWidget', () => {
-  it('has the three link lines, no tabs and no open icon', () => {
-    render(<ActivityWidget />)
+  it('has the five link lines, no tabs and no open icon', () => {
+    render(<ActivityWidget b={testBoard()} />)
+    expect(screen.getByRole('link', { name: /^Instructions/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /^Critters/ })).toBeTruthy()
     expect(screen.queryByRole('tablist')).toBeNull()
     expect(screen.getByRole('link', { name: /^Deliveries/ })).toBeTruthy()
     expect(screen.getByRole('link', { name: /^Subscriptions/ })).toBeTruthy()

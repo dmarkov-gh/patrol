@@ -99,6 +99,38 @@ func TestStartable(t *testing.T) {
 	}
 }
 
+func TestQueueRowsOrder(t *testing.T) {
+	t.Parallel()
+
+	b := newKeeper("").b
+	b.Statuses = tasktracker.Statuses{Start: "In Progress", Done: []string{"Done"}}
+	b.Tasks = []tasks.Task{
+		{Key: "DEMO-1", Cached: true, Status: new("To Do"), PriorityID: 3, Priority: "Medium", Created: 100},
+		{Key: "DEMO-2", Cached: true, Status: new("To Do"), Created: 50},
+		{Key: "DEMO-3", Cached: true, Status: new("To Do"), PriorityID: 1, Priority: "High", Created: 300, EpicKey: "DEMO-9", EpicTitle: "E", Card: true},
+		{Key: "DEMO-4", Cached: true, Status: new("To Do"), PriorityID: 1, Priority: "High", Created: 200},
+		{Key: "DEMO-5", Cached: true, Epic: true, Status: new("To Do"), PriorityID: 1, Created: 1},
+		{Key: "DEMO-6", Cached: true, Status: new("Done"), PriorityID: 1, Created: 1},
+		{Key: "DEMO-7", Card: true, Status: new("To Do"), PriorityID: 1, Created: 1},
+		{Key: "DEMO-9", Cached: true, Epic: true, Status: new("In Progress"), Led: true},
+	}
+
+	rows := queueRows(&b, "")
+	keys := make([]string, 0, len(rows))
+
+	for _, r := range rows {
+		keys = append(keys, r.Key)
+	}
+
+	if want := []string{"DEMO-4", "DEMO-3", "DEMO-1", "DEMO-2"}; !slices.Equal(keys, want) {
+		t.Fatalf("queue %v, want %v", keys, want)
+	}
+
+	if e := rows[1].InEpic; e == nil || e.Key != "DEMO-9" || !e.Led || !rows[1].Card || rows[0].InEpic != nil {
+		t.Errorf("rows %+v", rows[:2])
+	}
+}
+
 func TestOpenEpics(t *testing.T) {
 	t.Parallel()
 
@@ -252,7 +284,7 @@ func TestHeldDoneTaskShownInWork(t *testing.T) {
 	t.Parallel()
 
 	viewsOfDone(t, []string{"open MR", "Next item #1, the planner closes or drops it: x"},
-		&doneView{stage: tasks.StageRelease, line: "waits on Next items", tone: toneIdle})
+		&doneView{stage: tasks.StageRelease, line: "tick Next item", tone: toneYou, label: askLabel})
 	viewsOfDone(t, []string{"open MR"},
 		&doneView{stage: tasks.StageRelease, line: "release held", tone: toneIdle})
 	viewsOfDone(t, nil, &doneView{stage: tasks.StageDone, line: tasks.StageDone, label: askLabel, tone: toneDone, release: true,
@@ -276,6 +308,31 @@ func TestTaskRowStageAndLine(t *testing.T) {
 	_, row = taskRow(&b, &task, taskInfo{})
 	if row.Line != "idle" {
 		t.Errorf("line without a stage = %q", row.Line)
+	}
+}
+
+func TestHeldTaskIsNotYourNext(t *testing.T) {
+	t.Parallel()
+
+	b := newKeeper("").b
+	b.Statuses = tasktracker.Statuses{Start: "In Progress", Done: []string{"Done"}}
+	b.Holds = map[string][]string{"DEMO-1": {"Next item #1 open"}}
+	task := tasks.Task{Key: "DEMO-1", Status: new("Hold"), Stage: new(tasks.StageDone), Planner: true, Card: true}
+
+	if _, row := taskRow(&b, &task, taskInfo{}); row.You || row.Tone != toneIdle {
+		t.Errorf("held task: you %v tone %q", row.You, row.Tone)
+	}
+
+	task.Asks = true
+
+	if _, row := taskRow(&b, &task, taskInfo{}); !row.You || !row.Asks {
+		t.Errorf("held task with ask: you %v asks %v", row.You, row.Asks)
+	}
+
+	task.Asks, task.Status = false, new("In Progress")
+
+	if _, row := taskRow(&b, &task, taskInfo{}); !row.You {
+		t.Errorf("started task: you %v", row.You)
 	}
 }
 
@@ -462,21 +519,43 @@ func TestChoosingRolloutRow(t *testing.T) {
 func TestInstructionRows(t *testing.T) {
 	t.Parallel()
 
-	list := []instruction.Instruction{
-		{ID: 1, Text: "a", Target: "", Source: "user", State: instruction.StateOn},
-		{ID: 2, Text: "b", Target: "repo:x", Source: "steward", State: instruction.StateOn, AskOff: true,
-			Marks: []instruction.Mark{{Repo: "x", Task: "A-1"}}},
-		{ID: 3, Text: "c", Target: "agent:planner", Source: "user", State: instruction.StateOff},
-		{ID: 4, Text: strings.Repeat("z", instruction.MaxText), Target: "agent:planner", Source: "user", State: instruction.StateOn},
-		{ID: 5, Text: strings.Repeat("z", instruction.MaxText), Target: "agent:planner", Source: "user", State: instruction.StateOn},
-		{ID: 6, Text: strings.Repeat("z", instruction.MaxText), Target: "agent:planner", Source: "user", State: instruction.StateOn},
-		{ID: 7, Text: strings.Repeat("z", instruction.MaxText), Target: "agent:planner", Source: "user", State: instruction.StateOffAsked,
-			Asker: "planner", Reason: "done", Repo: "x"},
-		{ID: 8, Text: "late", Target: "agent:planner", Source: "user", State: instruction.StateOn, Rejected: "no"},
-		{ID: 9, Text: "proposed", Target: "agent:planner", Source: "area:keeper", State: instruction.StateProposed, Asker: "keeper"},
+	const all, work, ofPlanner = "flow.all", "flow.work", "flow.session"
+
+	targets := []features.Target{
+		{ID: all, Title: "All", Does: "both read it", Repos: features.ReposNone, Lifecycle: features.LifecycleStanding,
+			Readers: []features.TargetReader{{Agent: "coder", Kind: tracker.KindPart, Step: tracker.StepCode},
+				{Agent: "coder", Kind: tracker.KindIssue, Step: tracker.StepCode}, {Agent: "planner"}}},
+		{ID: work, Repos: features.ReposRequired, Lifecycle: features.LifecycleRequest,
+			Readers: []features.TargetReader{{Agent: "foreman", Run: features.RunDeep}}},
+		{ID: ofPlanner, Repos: features.ReposNone, Lifecycle: features.LifecycleStanding, Readers: []features.TargetReader{{Agent: "planner"}}},
 	}
 
-	rows, use := InstructionRows(list)
+	got := InstructionTargets(targets)
+
+	want := web.InstructionTarget{ID: all, Title: "All", Does: "both read it", Repos: "none", Readers: []string{"coder", "planner"},
+		Reads: []web.InstructionReader{{Agent: "coder", At: "part code"}, {Agent: "coder", At: "issue code"}, {Agent: "planner", At: "session"}}}
+	if len(got) != 3 || !reflect.DeepEqual(got[0], want) || !got[1].Request || got[1].Repos != "required" ||
+		!reflect.DeepEqual(got[1].Reads, []web.InstructionReader{{Agent: "foreman", At: "deep run"}}) {
+		t.Errorf("targets %+v", got)
+	}
+
+	list := []instruction.Instruction{
+		{ID: 1, Text: "a", Target: all, Source: "user", State: instruction.StateOn},
+		{ID: 2, Text: "b", Target: work, Source: "steward", State: instruction.StateOn, AskOff: true,
+			Marks: []instruction.Mark{{Repo: "x", Task: "A-1"}}},
+		{ID: 3, Text: "c", Target: ofPlanner, Source: "user", State: instruction.StateOff},
+		{ID: 4, Text: strings.Repeat("z", instruction.MaxText), Target: ofPlanner, Source: "user", State: instruction.StateOn},
+		{ID: 5, Text: strings.Repeat("z", instruction.MaxText), Target: ofPlanner, Source: "user", State: instruction.StateOn},
+		{ID: 6, Text: strings.Repeat("z", instruction.MaxText), Target: ofPlanner, Source: "user", State: instruction.StateOn},
+		{ID: 7, Text: strings.Repeat("z", instruction.MaxText), Target: ofPlanner, Source: "user", State: instruction.StateOffAsked,
+			Asker: "planner", Reason: "done", Repo: "x"},
+		{ID: 8, Text: "late", Target: ofPlanner, Source: "user", State: instruction.StateOn, Rejected: "no"},
+		{ID: 9, Text: "proposed", Target: ofPlanner, Source: "area:keeper", State: instruction.StateProposed, Asker: "keeper"},
+		{ID: 10, Text: "free", Target: work, State: instruction.StateProposed, CreatedAt: 5, Marks: []instruction.Mark{{Repo: "x", Task: "A-1"}, {Repo: "y"}}},
+		{ID: 11, Text: "held", Target: work, State: instruction.StateOn, Marks: []instruction.Mark{{Repo: "x", Offer: 3}, {Repo: "y", Chat: "chat-1"}}},
+	}
+
+	rows, use := InstructionRows(list, targets)
 
 	checkInstructionRows(t, rows)
 	checkInstructionUse(t, use)
@@ -485,7 +564,7 @@ func TestInstructionRows(t *testing.T) {
 func checkInstructionRows(t *testing.T, rows []web.InstructionRow) {
 	t.Helper()
 
-	if len(rows) != 9 || len(rows[1].Marks) != 1 || rows[1].Marks[0].Task != "A-1" || rows[1].Marks[0].Done || !rows[1].AskOff {
+	if len(rows) != 11 || len(rows[1].Marks) != 1 || rows[1].Marks[0].Task != "A-1" || rows[1].Marks[0].Done || !rows[1].AskOff {
 		t.Fatalf("rows %+v", rows)
 	}
 
@@ -495,6 +574,15 @@ func checkInstructionRows(t *testing.T, rows []web.InstructionRow) {
 
 	if got, want := rows[6].Asker+"|"+rows[6].Reason+"|"+rows[6].Repo+"|"+rows[7].Rejected, "planner|done|x|no"; got != want {
 		t.Errorf("ask fields %q, want %q", got, want)
+	}
+
+	if start := []bool{rows[0].Start, rows[1].Start, rows[9].Start, rows[10].Start}; !slices.Equal(start, []bool{false, false, true, false}) ||
+		rows[9].Created != 5 {
+		t.Errorf("start %v, created %d: only a request with a free repo starts a task", start, rows[9].Created)
+	}
+
+	if held := rows[10].Marks; held[0].Offer != 3 || held[1].Chat != "chat-1" {
+		t.Errorf("held marks %+v", held)
 	}
 }
 
@@ -624,7 +712,7 @@ func TestRolloutRowCheckChipDue(t *testing.T) {
 	t.Parallel()
 
 	b := newKeeper("").b
-	b.Rollouts = []*rollouts.Rollout{{ID: 6, Status: "running", DeployAt: 8_000, Checks: []rollouts.Check{{Name: "30m", DueAt: 10_600}}}}
+	b.Rollouts = []*rollouts.Rollout{{ID: 6, Status: "running", DeployAt: 8_000, Checks: []rollouts.Check{{Name: "30m", DueAt: 10_600}, {Name: "0m", Verdict: rollouts.OK, Report: "- pods"}}}}
 	b.Actions = map[string]Action{"DEMO-1": {Cmd: "start", State: ActionRunning, At: 9_000}}
 	b.Problems = map[string]*Problem{"gitlab": {Text: "502", At: 9_500, Count: 1}}
 
@@ -633,6 +721,10 @@ func TestRolloutRowCheckChipDue(t *testing.T) {
 	chip := d.Rollouts[0].Checks[0]
 	if chip.Due != 10_600 || chip.Mark != "" {
 		t.Errorf("chip %+v", chip)
+	}
+
+	if done := d.Rollouts[0].Checks[1]; done.Report != "- pods" {
+		t.Errorf("finished chip %+v", done)
 	}
 
 	if r := d.Rollouts[0]; r.Ts != 8_000 || d.Commands[0].Ts != 9_000 || d.Alerts[0].Ts != 9_500 {
@@ -883,11 +975,13 @@ func TestBuildRepoFacts(t *testing.T) {
 func TestDashboardPluginsName(t *testing.T) {
 	t.Parallel()
 
-	got := PluginLines([]PluginBehind{
+	got := PluginLines([]web.PluginVersion{
 		{Marketplace: "acme-market", Profile: "work", Plugin: "rules", Version: "1.5.0", Latest: "1.6.0"},
 		{Marketplace: "other-market", Profile: "work", Plugin: "tools", Version: "v1", Latest: "v2"},
 		{Marketplace: "acme-market", Profile: "patrol", Plugin: "rules", Version: "1.5.0", Latest: "1.6.0"},
 		{Marketplace: "acme-market", Profile: "patrol", Plugin: "rules", Version: "1.5.0", Latest: "1.6.0"},
+		{Marketplace: "acme-market", Profile: "work", Plugin: "tools", Version: "2.0", Latest: "2.0"},
+		{Marketplace: "acme-market", Profile: "work", Plugin: "snippets"},
 	})
 
 	want := []string{"rules 1.5.0 -> 1.6.0 (acme-market, work, patrol)", "tools v1 -> v2 (other-market, work)"}
@@ -895,7 +989,7 @@ func TestDashboardPluginsName(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 
-	two := PluginLines([]PluginBehind{{Marketplace: "a", Profile: "work", Plugin: "p", Version: "1", Latest: "2"},
+	two := PluginLines([]web.PluginVersion{{Marketplace: "a", Profile: "work", Plugin: "p", Version: "1", Latest: "2"},
 		{Marketplace: "b", Profile: "work", Plugin: "p", Version: "1", Latest: "2"}})
 	if len(two) != 2 {
 		t.Errorf("one plugin in two marketplaces: %q", two)

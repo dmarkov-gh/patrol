@@ -77,7 +77,7 @@ type Engine struct {
 	taking    map[int64]tracker.Kind // parts and reviews whose checkout is created outside the tick; under mu
 	moved     map[MovedKey]string    // reviewed snapshots carried onto a moved base, "" for none; under toldMu
 	synced    map[int64]string       // origin head each part's branch last synced to outside the tick; under toldMu
-	Resumable map[int64]bool         // items whose starting review round may resume the previous one; under toldMu
+	Resumable map[int64]string       // judged review starts: why the round may not resume, "" when it may; under toldMu
 
 	flights  supervise.Node
 	checks   checkStop
@@ -113,8 +113,7 @@ type Engine struct {
 	Waiting   map[int64]string // this tick's items waiting for a slot, with the step each waits to start; under mu
 	Slotless  map[int64]bool   // this tick's issues that started a step booking no slot; under mu
 
-	unmergedSeen sync.Map // each worktree's last indexFiles: unmerged paths live in the index alone
-	indexDiffs   sync.Map // each worktree's last indexDiff: a cached diff reads only the index and base
+	indexDiffs sync.Map // each worktree's last indexDiff: a cached diff reads only the index and base
 
 	// Seams tests swap: the Mac's awake hold, the clock decisions and idle time are read from, when Build built the
 	// engine, the clock sleep is read from and the make run, checks the item whose checks step runs it, else 0.
@@ -149,7 +148,7 @@ func Build(p *paths.Paths, t *tracker.Store, s Sessions, c *Config) *Engine {
 		inflight: map[int64]bool{}, moves: map[int64]LastMove{}, taking: map[int64]tracker.Kind{}, Busy: map[tracker.Kind]int{},
 		ends: map[int64]*StepEnd{}, moved: map[MovedKey]string{}, synced: map[int64]string{},
 		KindSlots: map[tracker.Kind]int{}, SlotWait: map[tracker.Kind][]int64{},
-		Resumable: map[int64]bool{}, ContextSave: c.ContextSave,
+		Resumable: map[int64]string{}, ContextSave: c.ContextSave,
 		Keeper: cmp.Or(c.Awake, awake.NewKeeper(awake.Hold)), Clock: time.Now, Started: time.Now(),
 		Queue: cmp.Or(c.Levels, queue.Default()), StepTimeout: c.StepTimeout,
 	}

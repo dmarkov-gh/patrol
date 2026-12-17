@@ -3,9 +3,11 @@ import clsx from 'clsx'
 import { ChevronRight, History, Mail, Rss } from 'lucide-react'
 
 import {
+  CRITTERS_ROUTE,
   getDeliveries,
   getSubscriptions,
   href,
+  members,
   NavRow,
   pageLabel,
   pageRoute,
@@ -14,8 +16,9 @@ import {
   usePoll,
   Widget,
 } from '../../sdk'
+import { instructionsBrief } from '../../sdk/patrol'
 
-import type { DeliveryRow, SubscriptionRow } from '../../sdk'
+import type { Board, DeliveryRow, SubscriptionRow } from '../../sdk'
 
 const POLL_MS = 10000
 
@@ -80,13 +83,31 @@ const partText = ([n, word, fail]: Part) => (
 )
 
 // A status line that links to the page owning the kind: its name, then its counts.
-function LinkLine({ to, label, parts = [] }: { to: string[]; label: string; parts?: Part[] }) {
+function LinkLine({
+  to,
+  anchor,
+  label,
+  note,
+  parts = [],
+}: {
+  to: string[]
+  anchor?: string
+  label: string
+  note?: ReactNode
+  parts?: Part[]
+}) {
   return (
     <a
-      href={href(...to)}
+      href={href(...to) + (anchor ? '#' + anchor : '')}
       className="flex h-8 min-w-0 items-center gap-x-1.5 border-t border-line px-3 text-[12px] text-mute first:border-t-0 hover:bg-hover hover:text-fg"
     >
       <span className="font-medium text-fg">{label}</span>
+      {note != null && (
+        <span className="flex gap-x-1.5">
+          <span aria-hidden>·</span>
+          <span className="tabular-nums">{note}</span>
+        </span>
+      )}
       {parts.map(p => (
         <span key={p[1]} className="flex gap-x-1.5">
           <span aria-hidden>·</span>
@@ -98,13 +119,14 @@ function LinkLine({ to, label, parts = [] }: { to: string[]; label: string; part
   )
 }
 
-function LinkLines(links: Links) {
+function LinkLines({ children, ...links }: Links & { children?: ReactNode }) {
   const parts = linkParts(links)
   return (
     <div className="flex flex-none flex-col">
       <LinkLine to={pageRoute('deliveries')} label={pageLabel('deliveries')} parts={parts.deliveries} />
       <LinkLine to={pageRoute('subscriptions')} label={pageLabel('subscriptions')} parts={parts.subscriptions} />
       <LinkLine to={pageRoute('events')} label={pageLabel('events')} />
+      {children}
     </div>
   )
 }
@@ -144,7 +166,7 @@ export function ActivityNav(): ReactNode {
   const a = useActivity(links.deliveries)
   const parts = linkParts(links)
   return (
-    <div className="mb-2 flex flex-col border-y border-line">
+    <div className="flex flex-col border-t border-line">
       <h2 className="flex h-9 items-center gap-2 px-3">
         <span className={clsx('flex-none', titleClass(true))}>Activity</span>
         <span className="min-w-0 truncate text-[12px] font-normal text-faint">{a.count}</span>
@@ -169,12 +191,21 @@ export function ActivityNav(): ReactNode {
 }
 
 // Wide Activity.
-export function ActivityWidget(): ReactNode {
+export function ActivityWidget({ b }: { b: Board }): ReactNode {
   const { deliveries, subscriptions } = useLinks()
   const a = useActivity(deliveries)
+  const instructions = instructionsBrief(b.instructions, b.instruction_use ?? [])
   return (
     <Widget id="patrol-activity" title="Activity" count={a.count} span={4} short>
-      <LinkLines deliveries={deliveries} subscriptions={subscriptions} />
+      <LinkLines deliveries={deliveries} subscriptions={subscriptions}>
+        <LinkLine
+          to={pageRoute('instructions')}
+          anchor={instructions.anchor}
+          label="Instructions"
+          note={instructions.note}
+        />
+        <LinkLine to={CRITTERS_ROUTE} label="Critters" note={members().length + ' roles'} />
+      </LinkLines>
     </Widget>
   )
 }

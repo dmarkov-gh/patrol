@@ -2,7 +2,7 @@ Owner: designer; loads when a step works on a page it names.
 
 # UI kit
 
-- UI kit (`#/patrol/feature/page/ui-kit`, its own page outside the panel shell, opened from the designer's `UI kit ⤢`): in cmux its own
+- UI kit (`#/patrol/feature/page/ui-kit`, its own page outside the panel shell, opened from the designer's `UI kit ↗`): in cmux its own
   tab outside wide mode, which never reports its route to patrol, pairs with the sidebar or follows a focus. The
   `UI kit` title with the open group's path and a Designer link, a sticky control panel, then a tree beside the demo. The
   control panel holds Theme (dark or light, painted on the page while it is open), the Motion switch, Fixture (`empty`

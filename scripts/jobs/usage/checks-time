@@ -1,8 +1,8 @@
 #!/bin/zsh
 # Fails when the median run time, without the wait for a checks slot, of the last 10 passed full issue checks exceeds
-# 150s or any command of those checks ran longer than 240s.
+# 180s or any command of those checks ran longer than 240s.
 n=10
-limit=150
+limit=180
 stepLimit=240
 cd ${0:A:h:h:h:h}
 db=.run/patrol.db

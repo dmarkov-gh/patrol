@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"patrol/internal/engine"
+	"patrol/internal/macsleep"
 	"patrol/internal/proc"
 	"patrol/internal/tracker"
 )
@@ -26,7 +27,7 @@ const checkWaitDelay = engine.CheckWaitDelay
 
 // execWithTestFiles runs c with a temp dir for the test files it may write and returns what it wrote.
 func (r *Checks) execWithTestFiles(ctx context.Context, wt string, c *Cmd, out io.Writer) (exit int,
-	took time.Duration, data testData, err error,
+	took, slept time.Duration, data testData, err error,
 ) {
 	var files testFiles
 
@@ -39,16 +40,19 @@ func (r *Checks) execWithTestFiles(ctx context.Context, wt string, c *Cmd, out i
 		}
 	}
 
-	exit, took, err = r.execCheck(withTestFiles(ctx, files), wt, c, out)
+	exit, took, slept, err = r.execCheck(withTestFiles(ctx, files), wt, c, out)
 
-	return exit, took, readTestFiles(files), err
+	return exit, took, slept, readTestFiles(files), err
 }
 
 // distGate is the ctx key of the channel a dist-rewriting command waits on before it starts.
 type distGate struct{}
 
-// execCheck runs c, a dist-rewriting one after its gate closes, unless ctx has ended; took leaves out that wait.
-func (r *Checks) execCheck(ctx context.Context, wt string, c *Cmd, out io.Writer) (exit int, took time.Duration, err error) {
+// execCheck runs c, a dist-rewriting one after its gate closes, unless ctx has ended; took and slept, 0 below
+// macsleep.Floor, leave out that wait.
+func (r *Checks) execCheck(ctx context.Context, wt string, c *Cmd, out io.Writer) (exit int,
+	took, slept time.Duration, err error,
+) {
 	if gate, ok := ctx.Value(distGate{}).(<-chan struct{}); ok && rewritesDist(c) {
 		select {
 		case <-gate:
@@ -62,7 +66,11 @@ func (r *Checks) execCheck(ctx context.Context, wt string, c *Cmd, out io.Writer
 		exit, err = r.checkExec(ctx, wt, c.Argv, out)
 	}
 
-	return exit, time.Since(start), err
+	if slept = r.Slept(start); slept < macsleep.Floor {
+		slept = 0
+	}
+
+	return exit, time.Since(start), slept, err
 }
 
 // checkVerdict is how a command that did not pass ended, its report and the log's line on it.

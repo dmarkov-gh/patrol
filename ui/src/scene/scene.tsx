@@ -1206,6 +1206,17 @@ const LIVE = new Set([
   'kitten',
   'coder',
   'user',
+  'editor',
+  'architect',
+  'scribe',
+  'designer',
+  'renovator',
+  'mechanic',
+  'guard',
+  'keeper',
+  'curator',
+  'treasurer',
+  'supervisor',
 ])
 const GUESTS_CENTER_MAX = 2
 const GUEST_CENTER = 20

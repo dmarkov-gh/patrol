@@ -13,9 +13,11 @@ A limit or dependency of a repo learned while doing the task (no push rights, pr
 needs) goes into that repo's entry: make FILE in the card dir with `scripts/patrol propose local/repositories.yaml
 --copy -f FILE`, edit only the entry in it, then `scripts/patrol propose local/repositories.yaml -f FILE -m WHY`.
 
-Then `scripts/patrol instruction list <repo>…` lists the open repo instructions of those repos; ask them by text in
+Then `scripts/patrol instruction list <repo>…` lists the open requests and guides of those repos; ask them by text in
 one question: a confirm option and the free text for the ids to drop. The chosen ids go into the `instructions` of the
-part in that repo; patrol takes them for the task when the design is approved.
+part in that repo, and patrol takes them for the task when the design is approved. This is the source until the
+design: once the task has parts, the planner's SessionStart block holds the open guides of their repos. The coder does not read them: write
+the text and detail of each (`scripts/patrol instruction show ID`) into the `items` of the part that takes it.
 
 ## Research
 

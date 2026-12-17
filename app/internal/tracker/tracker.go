@@ -87,6 +87,8 @@ type Store struct {
 	ro     *sql.DB
 	now    func() time.Time
 	bounds Bounds
+	// noReview says whether a repo's MRs go without reviewer and approval; nil: none does.
+	noReview func(repo string) bool
 	// watchLong is how long a running step may run before Watch calls it long; 0: watchLongRun.
 	watchLong time.Duration
 	icons     func() (taken, free []string)
@@ -136,6 +138,9 @@ func (s *Store) SetClock(now func() time.Time) { s.now = now }
 
 // SetBounds sets the config's bounds a groom's staffing is clamped to.
 func (s *Store) SetBounds(b Bounds) { s.bounds = b }
+
+// SetNoReview sets the check of a repo whose parts get no team review.
+func (s *Store) SetNoReview(fn func(repo string) bool) { s.noReview = fn }
 
 // SetWatchLongRun sets how long a running step may run before the watch calls it long; 0 is watchLongRun.
 func (s *Store) SetWatchLongRun(d time.Duration) { s.watchLong = d }
@@ -204,6 +209,18 @@ func (s *Store) Retry(ctx context.Context, id int64, actor, step, text string, b
 // and, when detail is not empty, keeps it as the threads the review ends with.
 func (s *Store) RetryTeamReview(ctx context.Context, id int64, actor, text, detail string, before int64) error {
 	return retry(ctx, s, id, actor, StepTeamReview, text, before, func(t *txn) error {
+		return t.reopenTeamReview(ctx, id, detail)
+	})
+}
+
+// ReopenTeamReview stops the part's open wait for a team review that ends with the threads in detail; unlike
+// RetryTeamReview it answers no comment of the user.
+func (s *Store) ReopenTeamReview(ctx context.Context, id int64, detail string) error {
+	return s.change(ctx, func(t *txn) error {
+		if err := t.markRetried(ctx, id, RolePatrol, StepTeamReview); err != nil {
+			return err
+		}
+
 		return t.reopenTeamReview(ctx, id, detail)
 	})
 }
@@ -670,8 +687,9 @@ func (s *Store) Feed(ctx context.Context, item, after int64, limit int) ([]journ
 type txn struct {
 	*sql.Tx
 
-	at     int64
-	bounds Bounds
+	at       int64
+	bounds   Bounds
+	noReview func(repo string) bool
 }
 
 // Accepted is an issue's newest accept: its feed seq, its attempt, the newest step and ask then, who and why.
@@ -1018,7 +1036,7 @@ func (s *Store) ids(ctx context.Context, query string, args ...any) ([]int64, er
 
 func (s *Store) change(ctx context.Context, fn func(*txn) error) error {
 	return store.Tx(ctx, s.db, func(_ context.Context, tx *sql.Tx) error {
-		return fn(&txn{Tx: tx, at: s.now().Unix(), bounds: s.bounds})
+		return fn(&txn{Tx: tx, at: s.now().Unix(), bounds: s.bounds, noReview: s.noReview})
 	})
 }
 

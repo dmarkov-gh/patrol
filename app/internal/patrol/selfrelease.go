@@ -1,6 +1,7 @@
 package patrol
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,11 +10,16 @@ import (
 	"strings"
 	"time"
 
+	"patrol/internal/claude"
+	"patrol/internal/expert"
 	"patrol/internal/journal"
+	"patrol/internal/roles"
 	"patrol/internal/security"
 	"patrol/internal/selfrelease"
+	"patrol/internal/session"
 	"patrol/internal/supervise"
 	"patrol/internal/tracker"
+	"patrol/internal/usage"
 	"patrol/internal/web"
 )
 
@@ -23,11 +29,18 @@ const (
 	releaseCheckFor = 24 * time.Hour
 	releaseEvents   = 50
 	statePushed     = "pushed"
+	stateCutOff     = "failed"
+	whyTextCut      = "cut off before editor answered"
 	// jobReleaseCheck is the issues feature's job that runs CheckRelease.
 	jobReleaseCheck = "release-check"
 )
 
-var errReleaseRunning = errors.New("a release of patrol is running")
+var (
+	errReleaseRunning   = errors.New("a release of patrol is running")
+	errTextRunning      = errors.New("editor is writing the release text")
+	errNothingToRelease = errors.New("no commit since the last release tag")
+	errNoText           = errors.New("editor wrote no release text")
+)
 
 func (p *Patrol) releaser() *selfrelease.Releaser {
 	return &selfrelease.Releaser{
@@ -150,7 +163,10 @@ func (p *Patrol) startRelease(ctx context.Context, tag, notes string) {
 		return
 	}
 
-	if k := slices.IndexFunc(runs, func(r *web.ReleaseRun) bool { return r.Tag == tag && r.Notes != "" }); notes == "" && k >= 0 {
+	// A refused run's text is not published by an empty description.
+	if k := slices.IndexFunc(runs, func(r *web.ReleaseRun) bool {
+		return r.Tag == tag && r.Notes != "" && r.State != "refused"
+	}); notes == "" && k >= 0 {
 		notes = runs[k].Notes
 	}
 
@@ -158,6 +174,91 @@ func (p *Patrol) startRelease(ctx context.Context, tag, notes string) {
 	if p.releaser().Release(ctx, tag, notes) == nil {
 		p.RunNow(jobReleaseCheck)
 	}
+}
+
+// WriteReleaseText has editor write the text of what main holds beyond the last release tag in the background, one text
+// at a time; a reload cuts it.
+func (p *Patrol) WriteReleaseText(ctx context.Context) error {
+	if !p.writingText.CompareAndSwap(false, true) {
+		return errTextRunning
+	}
+
+	s, err := selfrelease.View(ctx, p.paths.Root)
+	if err == nil && (s.Tag == "" || s.Count == 0) {
+		err = errNothingToRelease
+	}
+
+	if err != nil {
+		p.writingText.Store(false)
+
+		return err
+	}
+
+	t := &selfrelease.Text{Tag: s.Tag, Main: s.Main}
+	p.journalSelfRelease(ctx, selfrelease.NewTextEvent(selfrelease.KindTextStarted, t))
+
+	p.goGuarded(ctx, &p.sup, "release text", supervise.Cut, func() {
+		defer p.writingText.Store(false)
+
+		p.writeReleaseText(ctx, p.sessions, t, s.Subjects, session.HeadlessPoll)
+	})
+
+	return nil
+}
+
+// writeReleaseText runs editor through d on subjects and journals t as written or failed.
+func (p *Patrol) writeReleaseText(ctx context.Context, d session.Detacher, t *selfrelease.Text, subjects []string,
+	poll time.Duration,
+) {
+	kind := selfrelease.KindTextWritten
+
+	text, err := p.askReleaseText(ctx, d, selfrelease.TextPrompt(t.Tag, subjects), poll)
+	if t.Text = text; err != nil {
+		kind, t.Why = selfrelease.KindTextFailed, err.Error()
+	}
+
+	p.journalSelfRelease(ctx, selfrelease.NewTextEvent(kind, t))
+}
+
+// askReleaseText is editor's answer to prompt from one headless run within the experts bounds, without a file tool.
+func (p *Patrol) askReleaseText(ctx context.Context, d session.Detacher, prompt string, poll time.Duration) (string, error) {
+	profile := p.agentProfile(tracker.RoleEditor)
+	if until, rejected := p.limitRejected(ctx, profile); rejected {
+		return "", fmt.Errorf("%w until %s: the %s account takes no session", usage.ErrLimited, until.Format("15:04"), profile)
+	}
+
+	now := time.Now().UnixNano()
+	name := fmt.Sprintf("%s:%s:%d", expert.SessionPrefix, tracker.RoleEditor, now)
+	model := p.sessions.Models().AgentProfile(tracker.RoleEditor).Model
+
+	r, err := p.sessions.Resolve(&session.LaunchSpec{Role: tracker.RoleEditor, Kind: roles.Ask, Name: name})
+	if err != nil {
+		return "", fmt.Errorf("release text settings: %w", err)
+	}
+
+	args := claude.Narrow(claude.Launch(p.sessions.Roles(), tracker.RoleEditor, claude.Headless, &claude.Params{Cause: roles.Ask,
+		Model: model.Model, Effort: model.Effort, Name: name, Schema: selfrelease.TextSchema(), Settings: r.Settings, MCP: r.MCP,
+		Stream: true}), "Read")
+
+	out, err := session.RunHeadless(ctx, d,
+		&session.Session{Name: name, Kind: session.KindStep, Cwd: p.paths.Root, Profile: profile}, args, prompt,
+		p.paths.RunPath("asks", fmt.Sprintf("%s-%d.jsonl", tracker.RoleEditor, now)),
+		session.Bounds{Timeout: p.cfg.Experts.Timeout, Poll: poll, Tokens: p.cfg.Experts.Tokens}, nil)
+	if err != nil {
+		return "", err
+	}
+
+	var answer struct {
+		Text string `json:"text"`
+	}
+
+	if out.Result != nil && json.Unmarshal(out.Result.Structured, &answer) == nil {
+		if text := strings.TrimSpace(answer.Text); text != "" {
+			return text, nil
+		}
+	}
+
+	return "", fmt.Errorf("%w: %s", errNoText, cmp.Or(out.End, expert.EndNoAnswer))
 }
 
 // retryPage reads the check of a pushed run again, whatever its age or result, and publishes the run if it passed.
@@ -329,12 +430,62 @@ func (p *Patrol) releaseBoard(ctx context.Context, d *web.Dashboard) {
 
 	cutOff(r.Run, p.releasing.Load())
 
+	r.Text, err = p.boardText(ctx, s)
+	p.sectionErr(keyPatrolRelease+"_text", labeled("patrol release text", err))
+
 	d.PatrolRelease = r
+}
+
+// boardText is the release text of s's tag, nil when none was asked for.
+func (p *Patrol) boardText(ctx context.Context, s *selfrelease.State) (*web.ReleaseText, error) {
+	// Read before the events: a run ends after its last event.
+	running := p.writingText.Load()
+
+	events, err := journal.List(ctx, p.readDB(), &journal.Query{Kinds: selfrelease.TextKinds(), Limit: releaseEvents, Newest: true})
+	if err != nil {
+		return nil, err
+	}
+
+	text, main := releaseText(events, s.Tag, running)
+	if main != "" && main != s.Main {
+		text.Behind, err = selfrelease.Behind(ctx, p.paths.Root, main)
+	}
+
+	return text, err
+}
+
+// releaseText is the state of the newest text event of tag with the newest written text and the main commit it covers;
+// started with no run in this process is failed.
+func releaseText(events []journal.Event, tag string, running bool) (text *web.ReleaseText, main string) {
+	for i := range slices.Backward(events) {
+		e := &events[i]
+
+		var t selfrelease.Text
+		if json.Unmarshal(e.Payload, &t) != nil || t.Tag != tag {
+			continue
+		}
+
+		if text == nil {
+			text = &web.ReleaseText{State: strings.TrimPrefix(e.Kind, "patrol.release-text-"), Why: t.Why, At: e.At}
+
+			if e.Kind == selfrelease.KindTextStarted && !running {
+				text.State, text.Why = stateCutOff, whyTextCut
+			}
+		}
+
+		if e.Kind == selfrelease.KindTextWritten {
+			text.ID, text.Text = e.Seq, t.Text
+
+			return text, t.Main
+		}
+	}
+
+	return text, ""
 }
 
 // cutOff shows a started run no release of this process carries as failed, so the page offers its Retry.
 func cutOff(run *web.ReleaseRun, running bool) {
 	if run != nil && run.State == "started" && !running {
-		run.State, run.Why = "failed", "cut off before it ended; Retry pushes the same commit"
+		run.State, run.Why = stateCutOff, "cut off before it ended; Retry pushes the same commit"
 	}
 }

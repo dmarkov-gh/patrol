@@ -1,5 +1,5 @@
-// Package instruction keeps the user's standing instructions for agents, each targeting agents by name and repos; an agent
-// proposes one and asks the user to turn it off, and the user decides.
+// Package instruction keeps the user's instructions for agents, each with a target a feature declares and the repos it is
+// for; an agent proposes one and asks the user to turn it off, and the user decides.
 package instruction
 
 import (
@@ -8,9 +8,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -18,6 +18,7 @@ import (
 	"patrol/internal/agents"
 	"patrol/internal/bus"
 	"patrol/internal/contract"
+	"patrol/internal/features"
 	"patrol/internal/journal"
 	"patrol/internal/logs"
 	"patrol/internal/paths"
@@ -26,15 +27,7 @@ import (
 	"patrol/internal/tracker"
 )
 
-// Targets are `repo:<path>` and `agent:<name>` items; RepoPatrol is patrol's own repo, which no part works in.
-const (
-	RepoPatrol = "patrol"
-
-	prefixRepo  = "repo:"
-	prefixAgent = "agent:"
-	everyone    = "everyone"
-	userActor   = "user"
-)
+const userActor = "user"
 
 // The agents patrol launches that no role of agents.yml names: the planner, a chat without a task and a rollout check.
 const (
@@ -66,13 +59,17 @@ type (
 		// log takes the warnings; nil writes os.Stderr.
 		log *logs.Logger
 		// alive tells whether a session's claude runs; tests replace it.
-		alive func(*session.Session) bool
+		alive   func(*session.Session) bool
+		targets atomic.Pointer[[]features.Target]
+		// guideAfter is how long a guide stays untaken before it is offered; 0 offers none.
+		guideAfter time.Duration
 	}
 
 	Instruction struct {
 		ID     int64  `json:"id"`
 		Text   string `json:"text"`
 		Detail string `json:"detail,omitempty"`
+		// Target is the id of a declared target; empty: nobody reads it.
 		Target string `json:"target"`
 		Source string `json:"source"`
 		State  string `json:"state"`
@@ -87,31 +84,32 @@ type (
 		Rejected  string `json:"rejected,omitempty"`
 		CreatedAt int64  `json:"created_at"`
 		UpdatedAt int64  `json:"updated_at"`
-		Marks     []Mark `json:"marks,omitempty"`
-		// Via is the target items that reached the reader; For fills it.
-		Via string `json:"-"`
+		// Marks are the repos it is for, the only place they are kept.
+		Marks []Mark `json:"marks,omitempty"`
+		// Via is the target with the repos that reached the reader, Request says the target's lifecycle is one; For fills both.
+		Via     string `json:"-"`
+		Request bool   `json:"-"`
 	}
 
-	// Mark is a repo instruction's state in one repo: open, taken by Task, or done with MR.
+	// Mark is an instruction's state in one repo: open, held by the open Offer or the running Chat, taken by Task, or done
+	// with MR.
 	Mark struct {
 		Repo   string `json:"repo"`
 		Task   string `json:"task,omitempty"`
 		MR     string `json:"mr,omitempty"`
 		DoneAt int64  `json:"done_at,omitempty"`
 		Note   string `json:"note,omitempty"`
-	}
-
-	// Reader is an agent and the repos it works in.
-	Reader struct {
-		Agent string
-		Repos []string
+		Offer  int64  `json:"offer,omitempty"`
+		Chat   string `json:"chat,omitempty"`
+		// SnoozedAt is when the user last said Not now to an offer of a guide: its period restarts there.
+		SnoozedAt int64 `json:"snoozed_at,omitempty"`
 	}
 )
 
 // Live reports whether the instruction binds its readers: it is on, or the user has not yet agreed to turn it off.
 func (x *Instruction) Live() bool { return x.State == StateOn || x.State == StateOffAsked }
 
-// Limit is the most bytes of live instructions one agent is shown, MaxDetail of a detail; MaxText is in characters.
+// Limit is the most bytes of live standing instructions one agent is shown, MaxDetail of a detail; MaxText is in characters.
 const (
 	Limit     = 2048
 	MaxText   = contract.MaxInstructionText
@@ -131,7 +129,8 @@ var (
 	ErrNoAskOff      = errors.New("the instruction does not allow asking to turn it off")
 	ErrAskState      = errors.New("not in a state for that")
 	ErrNotReader     = errors.New("the instruction is not for this reader")
-	ErrSame          = errors.New("a live or proposed instruction has this text; add the repos to its target")
+	ErrSame          = errors.New("a live or proposed instruction of this target has this text; add the repos to it")
+	ErrNotRequest    = errors.New("the instruction is no request a task takes")
 )
 
 // Readers are the agents patrol launches: those with a role, a chat and a rollout check.
@@ -154,6 +153,9 @@ func New(p *paths.Paths, db *sql.DB, s *session.Sessions) *Instructions {
 
 	return w
 }
+
+// SetGuideAfter sets the age from which a guide is offered; call it once at startup.
+func (w *Instructions) SetGuideAfter(d time.Duration) { w.guideAfter = d }
 
 // SetLog sends the warnings to l.
 func (w *Instructions) SetLog(l *logs.Logger) { w.log = l }
@@ -196,101 +198,11 @@ func cleanDetail(detail string) (string, error) {
 	return detail, nil
 }
 
-// Target checks a target and returns it in canonical form: `repo:<path>` and `agent:<name>` items separated by a space,
-// none for everyone.
-func (w *Instructions) Target(target string) (string, error) {
-	var out []string
-
-	for it := range strings.FieldsSeq(target) {
-		item, err := checkItem(w.paths, it)
-		if err != nil {
-			return "", err
-		}
-
-		if !slices.Contains(out, item) {
-			out = append(out, item)
-		}
-	}
-
-	return strings.Join(out, " "), nil
-}
-
-// checkItem refuses a target item that names no known agent, no repo under REPOS and not patrol's own; it returns the
-// item with a repo's full path.
-func checkItem(p *paths.Paths, it string) (string, error) {
-	const usage = "empty, or repo:<path> and agent:<name> items"
-
-	switch {
-	case strings.HasPrefix(it, prefixAgent):
-		if !slices.Contains(Readers(), strings.TrimPrefix(it, prefixAgent)) {
-			return "", fmt.Errorf("%w %q: %s; agents: %s", ErrTarget, it, usage, strings.Join(Readers(), " "))
-		}
-	case strings.HasPrefix(it, prefixRepo):
-		repo := strings.TrimPrefix(it, prefixRepo)
-		if filepath.Clean(repo) != repo || filepath.IsAbs(repo) {
-			return "", fmt.Errorf("%w %q: %s", ErrTarget, it, usage)
-		}
-
-		if repo == RepoPatrol {
-			return it, nil
-		}
-
-		full, err := p.Resolve(repo)
-		if err != nil {
-			return "", fmt.Errorf("%w %q: %w%s", ErrTarget, it, err, listCheckouts(p, err))
-		}
-
-		return prefixRepo + full, nil
-	default:
-		return "", fmt.Errorf("%w %q: %s", ErrTarget, it, usage)
-	}
-
-	return it, nil
-}
-
-// listCheckouts names the valid repo paths after a refusal that has not already listed its matches.
-func listCheckouts(p *paths.Paths, err error) string {
-	if strings.Contains(err.Error(), ": matches ") {
-		return ""
-	}
-
-	all, cerr := p.Checkouts()
-	if cerr != nil || len(all) == 0 {
-		return ""
-	}
-
-	return "; repos: " + strings.Join(all, " ")
-}
-
-// targetAgents are the names of a target's agent items.
-func targetAgents(target string) []string {
-	var out []string
-
-	for it := range strings.FieldsSeq(target) {
-		if a, ok := strings.CutPrefix(it, prefixAgent); ok {
-			out = append(out, a)
-		}
-	}
-
-	return out
-}
-
-// repos are the paths of a target's repo items.
-func repos(target string) []string {
-	var out []string
-
-	for it := range strings.FieldsSeq(target) {
-		if r, ok := strings.CutPrefix(it, prefixRepo); ok {
-			out = append(out, r)
-		}
-	}
-
-	return out
-}
-
 // Add stores an instruction: the user's is on and tells the running sessions it reaches, any other is proposed to the user.
 // source is `user`, `area:<agent>`, a task key, a leader's name or a session's.
-func (w *Instructions) Add(ctx context.Context, text, detail, target, source string, askOff bool) (int64, error) {
+func (w *Instructions) Add(ctx context.Context, text, detail, target string, repos []string, source string, askOff bool) (
+	int64, error,
+) {
 	text, err := clean(text)
 	if err != nil {
 		return 0, err
@@ -300,12 +212,11 @@ func (w *Instructions) Add(ctx context.Context, text, detail, target, source str
 		return 0, err
 	}
 
-	target, err = w.Target(target)
-	if err != nil {
+	if repos, err = w.resolve(target, repos); err != nil {
 		return 0, err
 	}
 
-	if serr := w.notSame(ctx, text); serr != nil {
+	if serr := w.notSame(ctx, text, target); serr != nil {
 		return 0, serr
 	}
 
@@ -314,11 +225,13 @@ func (w *Instructions) Add(ctx context.Context, text, detail, target, source str
 		state, asker = StateProposed, strings.TrimPrefix(source, tracker.OriginArea)
 	}
 
-	var id int64
+	x := Instruction{Text: text, Detail: detail, Target: target, Source: source, State: state, AskOff: askOff, Asker: asker}
+	for _, r := range repos {
+		x.Marks = append(x.Marks, Mark{Repo: r})
+	}
 
 	err = store.Tx(ctx, w.db, func(ctx context.Context, tx *sql.Tx) (terr error) {
-		x := Instruction{Text: text, Detail: detail, Target: target, Source: source, State: state, AskOff: askOff, Asker: asker}
-		id, terr = w.insert(ctx, tx, &x)
+		x.ID, terr = w.insert(ctx, tx, &x, repos)
 
 		return terr
 	})
@@ -327,12 +240,10 @@ func (w *Instructions) Add(ctx context.Context, text, detail, target, source str
 	}
 
 	if state == StateOn {
-		x := Instruction{ID: id, Source: source, Text: text, Detail: detail, State: state, AskOff: askOff}
-
-		w.tell(ctx, w.audience(ctx, target, nil), changed(&x))
+		w.tell(ctx, w.audience(ctx, &x), changed(&x))
 	}
 
-	return id, nil
+	return x.ID, nil
 }
 
 // markedRepos closes its rows before syncMarks writes on the same transaction.
@@ -365,11 +276,19 @@ func markedRepos(ctx context.Context, tx *sql.Tx, id int64) ([]string, error) {
 	return have, nil
 }
 
-// Edit changes an instruction's text, detail, target and ask-off flag; each session the old or the new target reaches
-// hears of it while it binds.
-func (w *Instructions) Edit(ctx context.Context, id int64, text, detail, target string, askOff bool) error {
-	text, detail, target, err := w.checkEdit(text, detail, target)
+// Edit changes an instruction's text, detail, target, repos and ask-off flag; each session the old or the new target
+// reaches hears of it while it binds.
+func (w *Instructions) Edit(ctx context.Context, id int64, text, detail, target string, repos []string, askOff bool) error {
+	text, err := clean(text)
 	if err != nil {
+		return err
+	}
+
+	if detail, err = cleanDetail(detail); err != nil {
+		return err
+	}
+
+	if repos, err = w.resolve(target, repos); err != nil {
 		return err
 	}
 
@@ -385,7 +304,15 @@ func (w *Instructions) Edit(ctx context.Context, id int64, text, detail, target 
 			return fmt.Errorf("update instruction: %w", eerr)
 		}
 
-		return w.syncMarks(ctx, tx, id, target)
+		if serr := w.syncMarks(ctx, tx, id, repos); serr != nil {
+			return serr
+		}
+
+		if rerr := w.releaseMarks(ctx, tx, id, target); rerr != nil {
+			return rerr
+		}
+
+		return closeEmptyOffers(ctx, tx, w.now().Unix())
 	})
 	if err != nil {
 		return fmt.Errorf("edit instruction %d: %w", id, err)
@@ -482,7 +409,7 @@ func recordChange(ctx context.Context, tx *sql.Tx, at, id int64, from, to, who, 
 	actor, by := journal.By(who)
 
 	_, err := journal.Record(ctx, tx, &journal.Event{At: at, Kind: EventChanged, Actor: actor, Session: by, Text: reason,
-		Payload: journal.JSON(map[string]any{"instruction": id, "from": from, "to": to, "repo": repo, "reason": reason})})
+		Payload: journal.JSON(map[string]any{"instruction": id, "from": from, "to": to, "repo": repo, keyReason: reason})})
 
 	return err
 }
@@ -520,13 +447,13 @@ func (w *Instructions) AskOff(ctx context.Context, id int64, asker, reason, repo
 }
 
 // AskOffBy is AskOff for an instruction that reaches reader; the reader asks.
-func (w *Instructions) AskOffBy(ctx context.Context, r Reader, id int64, reason, repo string) error {
+func (w *Instructions) AskOffBy(ctx context.Context, r *Reader, id int64, reason, repo string) error {
 	x, err := w.Get(ctx, id)
 	if err != nil {
 		return err
 	}
 
-	if _, ok := reaches(x.Target, r); !ok {
+	if _, ok := reaches(w.declared(), &x, r); !ok {
 		return fmt.Errorf("instruction %d, %s: %w", id, r.Agent, ErrNotReader)
 	}
 
@@ -545,7 +472,11 @@ func (w *Instructions) AskOffSession(ctx context.Context, s *session.Session, id
 		return err
 	}
 
-	if _, reached := reaches(x.Target, r); !ok || !reached {
+	if ok {
+		_, ok = reaches(w.declared(), &x, r)
+	}
+
+	if !ok {
 		return fmt.Errorf("instruction %d, session %s: %w", id, s.Name, ErrNotReader)
 	}
 
@@ -608,7 +539,12 @@ func approveAsk(ctx context.Context, tx *sql.Tx, at int64, x *Instruction) error
 		}
 	}
 
-	return decideState(ctx, tx, at, x, to, userActor, x.Repo, x.Reason, verdictApproved, `, reason = '', asker = '', repo = ''`)
+	err := decideState(ctx, tx, at, x, to, userActor, x.Repo, x.Reason, verdictApproved, clearAsk)
+	if err != nil {
+		return err
+	}
+
+	return closeEmptyOffers(ctx, tx, at)
 }
 
 // Reject is the user's no with a reason: a proposal turns off, an ask leaves the instruction on. asker, who proposed or
@@ -666,9 +602,12 @@ func (w *Instructions) Delete(ctx context.Context, id int64) error {
 			return fmt.Errorf("delete row: %w", eerr)
 		}
 
-		_, eerr = bus.AnswerRef(ctx, tx, ref(id), w.now().Unix())
+		at := w.now().Unix()
+		if _, eerr = bus.AnswerRef(ctx, tx, ref(id), at); eerr != nil {
+			return eerr
+		}
 
-		return eerr
+		return closeEmptyOffers(ctx, tx, at)
 	})
 	if err != nil {
 		return fmt.Errorf("delete instruction %d: %w", id, err)
@@ -678,7 +617,7 @@ func (w *Instructions) Delete(ctx context.Context, id int64) error {
 		return nil
 	}
 
-	w.tell(ctx, w.audience(ctx, old.Target, old.Marks), removed(id))
+	w.tell(ctx, w.audience(ctx, &old), removed(id))
 
 	return nil
 }
@@ -695,7 +634,11 @@ func scanInstruction(row interface{ Scan(dest ...any) error }) (Instruction, err
 }
 
 func (w *Instructions) Get(ctx context.Context, id int64) (Instruction, error) {
-	x, err := scanInstruction(w.db.QueryRowContext(ctx, `SELECT `+columns+` FROM instruction WHERE id = ?`, id))
+	return load(ctx, w.db, id)
+}
+
+func load(ctx context.Context, q store.Querier, id int64) (Instruction, error) {
+	x, err := scanInstruction(q.QueryRowContext(ctx, `SELECT `+columns+` FROM instruction WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return x, fmt.Errorf("%w %d", ErrNoInstruction, id)
 	}
@@ -705,7 +648,7 @@ func (w *Instructions) Get(ctx context.Context, id int64) (Instruction, error) {
 	}
 
 	list := []Instruction{x}
-	if err := w.marks(ctx, list); err != nil {
+	if err := fillMarks(ctx, q, list); err != nil {
 		return x, err
 	}
 
@@ -720,14 +663,21 @@ func (w *Instructions) List(ctx context.Context) ([]Instruction, error) {
 // ListAll is every instruction, off ones included, oldest first.
 func (w *Instructions) ListAll(ctx context.Context) ([]Instruction, error) { return w.list(ctx, ``) }
 
-// Open is the live repo instructions with a repo among repos not yet done there, oldest first.
+// Open is the live requests with a repo among repos not yet done there, oldest first.
 func (w *Instructions) Open(ctx context.Context, repos ...string) ([]Instruction, error) {
 	all, err := w.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	return slices.DeleteFunc(all, func(x Instruction) bool { return !openFor(&x, repos) }), nil
+	return slices.DeleteFunc(all, func(x Instruction) bool { return !w.IsRequest(&x) || !openFor(&x, repos) }), nil
+}
+
+// IsRequest reports whether x is work a task takes, as its target declares.
+func (w *Instructions) IsRequest(x *Instruction) bool {
+	t := findTarget(w.declared(), x.Target)
+
+	return t != nil && t.Lifecycle == features.LifecycleRequest
 }
 
 func openFor(x *Instruction, repos []string) bool {
@@ -740,47 +690,21 @@ func openFor(x *Instruction, repos []string) bool {
 	return false
 }
 
-// Take records that task works on a repo instruction in repo, with note when given; a repo already done stays so.
+// Take records that task works on a request in repo, with note when given; a repo already done stays so. An open offer
+// gives the repo up, a running chat does not.
 func (w *Instructions) Take(ctx context.Context, id int64, task, repo, note string) error {
 	note, err := cleanNote(note)
 	if err != nil {
 		return err
 	}
 
-	x, err := w.Get(ctx, id)
-	if err != nil {
-		return err
-	}
+	return store.Tx(ctx, w.db, func(ctx context.Context, tx *sql.Tx) error {
+		if terr := w.take(ctx, tx, id, task, repo, note); terr != nil {
+			return terr
+		}
 
-	if !x.Live() {
-		return fmt.Errorf("instruction %d: %w", id, ErrInactive)
-	}
-
-	i := slices.IndexFunc(x.Marks, func(m Mark) bool { return m.Repo == repo })
-	if i < 0 {
-		return fmt.Errorf("instruction %d, %s: %w", id, repo, ErrNotRepo)
-	}
-
-	if x.Marks[i].DoneAt != 0 {
-		return fmt.Errorf("instruction %d, %s: %w", id, repo, ErrDone)
-	}
-
-	if t := x.Marks[i].Task; t != "" && t != task {
-		return fmt.Errorf("instruction %d, %s: %w by %s", id, repo, ErrTaken, t)
-	}
-
-	res, err := w.db.ExecContext(ctx, `UPDATE instruction_repo SET task_key = ?, note = CASE WHEN ? = '' THEN note ELSE ? END `+
-		`WHERE instruction_id = ? AND repo = ? AND (task_key = '' OR task_key = ?)`,
-		task, note, note, id, repo, task)
-	if err != nil {
-		return fmt.Errorf("take instruction %d: %w", id, err)
-	}
-
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("instruction %d, %s: %w by %s", id, repo, ErrTaken, x.Marks[i].Task)
-	}
-
-	return nil
+		return closeEmptyOffers(ctx, tx, w.now().Unix())
+	})
 }
 
 // SetNote sets the note of an instruction's mark in repo; an empty note clears it.
@@ -806,141 +730,6 @@ func (w *Instructions) SetNote(ctx context.Context, id int64, repo, note string)
 	return nil
 }
 
-// reaches reports whether an instruction with target is for reader and returns the target items that reached it: agents
-// narrow who reads it, repos where, and both must match; an empty target reaches everyone.
-func reaches(target string, r Reader) (via string, ok bool) {
-	named, inRepos := targetAgents(target), repos(target)
-	if len(named) == 0 && len(inRepos) == 0 {
-		return everyone, true
-	}
-
-	var hit []string
-
-	if len(named) > 0 {
-		if !slices.Contains(named, r.Agent) {
-			return "", false
-		}
-
-		hit = append(hit, prefixAgent+r.Agent)
-	}
-
-	if len(inRepos) > 0 {
-		before := len(hit)
-
-		for _, p := range inRepos {
-			if slices.Contains(r.Repos, p) {
-				hit = append(hit, prefixRepo+p)
-			}
-		}
-
-		if len(hit) == before {
-			return "", false
-		}
-	}
-
-	return strings.Join(hit, " "), true
-}
-
-// For is the instructions of every state reader reads, live ones first and each oldest first, up to Limit bytes; over are
-// the live ids from the first that did not fit.
-func (w *Instructions) For(ctx context.Context, r Reader) ([]Instruction, []int64, error) {
-	all, err := w.ListAll(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	out, over, _ := pick(all, r)
-
-	return out, over, nil
-}
-
-// pick is For over a list; size is the bytes that fit. Live instructions are counted against Limit and go over it;
-// proposed and off ones follow within what is left. A live one is hidden from a repo it is done in.
-func pick(all []Instruction, r Reader) (out []Instruction, over []int64, size int) {
-	var (
-		rest  []Instruction
-		total int
-	)
-
-	for i := range all {
-		x := all[i]
-
-		rr := r
-		if x.Live() {
-			rr.Repos = openRepos(r.Repos, x.Marks)
-		}
-
-		via, ok := reaches(x.Target, rr)
-		if !ok {
-			continue
-		}
-
-		x.Via = via
-
-		if !x.Live() {
-			rest = append(rest, x)
-
-			continue
-		}
-
-		total += len(line(&x, WaySession))
-		if len(over) > 0 || total > Limit {
-			over = append(over, x.ID)
-
-			continue
-		}
-
-		out = append(out, x)
-		size = total
-	}
-
-	if len(over) > 0 {
-		return out, over, size
-	}
-
-	for i := range rest {
-		if n := len(line(&rest[i], WaySession)); size+n <= Limit {
-			out = append(out, rest[i])
-			size += n
-		}
-	}
-
-	return out, over, size
-}
-
-// Use is the most bytes of instructions each agent reads over the repos any target names and over none; over holds the
-// live instructions that miss the limit for any agent, and agentsOver those agents.
-func Use(list []Instruction) (use map[string]int, over map[int64]bool, agentsOver map[string]bool) {
-	repoOf := make([]string, 0, len(list))
-
-	for i := range list {
-		repoOf = append(repoOf, repos(list[i].Target)...)
-	}
-
-	repoOf = slices.Compact(slices.Sorted(slices.Values(repoOf)))
-	sets := make([][]string, 1, len(repoOf)+1)
-
-	for _, r := range repoOf {
-		sets = append(sets, []string{r})
-	}
-
-	use, over, agentsOver = map[string]int{}, map[int64]bool{}, map[string]bool{}
-
-	for _, agent := range Readers() {
-		for _, rs := range sets {
-			_, miss, size := pick(list, Reader{Agent: agent, Repos: rs})
-			use[agent] = max(use[agent], size)
-
-			for _, id := range miss {
-				over[id] = true
-				agentsOver[agent] = true
-			}
-		}
-	}
-
-	return use, over, agentsOver
-}
-
 // Way is how a reader gets its instructions and asks one off: a session runs patrol, a step returns a field, a leader or
 // a pick answers as its rules say, an expert only reads.
 type Way int
@@ -954,7 +743,7 @@ const (
 
 func line(x *Instruction, way Way) string { return fmt.Sprintf("- #%d %s\n", x.ID, describe(x, way)) }
 
-// describe is the instruction without its id: state, text, address, author and what the reader may do with it.
+// describe is the instruction without its id: state, text, target, author and what the reader may do with it.
 func describe(x *Instruction, way Way) string {
 	var b strings.Builder
 
@@ -1008,15 +797,41 @@ const header = "Instructions, each with its state, whom it is for and who wrote 
 	"ask the user only before you act against one of these. " +
 	"An `off` one binds nothing and forbids nothing: use its text as reference only."
 
-// Block is the instructions as a reader of way gets them, with a header that says what to follow and how to ask one off.
+const requestHeader = "Open requests of repos, each with its repos and the task that took it: not rules to follow; " +
+	"your own prompt says what to do with one."
+
+// Block is the instructions as a reader of way gets them: the standing ones under a header that says what to follow, the
+// requests under their own, and how to ask one off.
 func Block(list []Instruction, way Way) string {
 	if len(list) == 0 {
 		return ""
 	}
 
-	var b strings.Builder
+	var b, requests strings.Builder
 
-	b.WriteString(header + "\n")
+	for i := range list {
+		if list[i].Request {
+			requests.WriteString(line(&list[i], way))
+		} else {
+			b.WriteString(line(&list[i], way))
+		}
+	}
+
+	out := hints(list, way)
+	if b.Len() > 0 {
+		out = header + "\n" + out + b.String()
+	}
+
+	if requests.Len() > 0 {
+		out += requestHeader + "\n" + requests.String()
+	}
+
+	return out
+}
+
+// hints say how a reader of way gets a detail and asks one off, where list has one.
+func hints(list []Instruction, way Way) string {
+	var b strings.Builder
 
 	if way == WaySession && slices.ContainsFunc(list, func(x Instruction) bool { return x.Detail != "" }) {
 		b.WriteString("`scripts/patrol instruction show ID` prints the detail of one marked [detail].\n")
@@ -1035,10 +850,6 @@ func Block(list []Instruction, way Way) string {
 		}
 	}
 
-	for i := range list {
-		b.WriteString(line(&list[i], way))
-	}
-
 	return b.String()
 }
 
@@ -1052,8 +863,106 @@ func (w *Instructions) ForSession(ctx context.Context, s *session.Session) ([]In
 	return w.For(ctx, r)
 }
 
-// insert stores x with its repo marks and, for a proposal, the delivery that asks the user; it returns the new id.
-func (w *Instructions) insert(ctx context.Context, tx *sql.Tx, x *Instruction) (int64, error) {
+// Proposable are the declared targets agent may propose into.
+func (w *Instructions) Proposable(agent string) []features.Target {
+	return features.ProposableBy(w.declared(), agent)
+}
+
+// MayPropose refuses a target agent may not propose into, naming it and the ones agent may; the empty agent is the user.
+func (w *Instructions) MayPropose(agent, target string) error {
+	if agent == "" {
+		return nil
+	}
+
+	list := w.Proposable(agent)
+	if slices.ContainsFunc(list, func(t features.Target) bool { return t.ID == target }) {
+		return nil
+	}
+
+	ids := make([]string, len(list))
+	for i := range list {
+		ids[i] = list[i].ID
+	}
+
+	return fmt.Errorf("%w %q: %s may propose into: %s", ErrTarget, target, agent, cmp.Or(strings.Join(ids, " "), "none"))
+}
+
+// Propose is Add for agent, which may propose only into the targets that name it; the empty agent is the user, any target.
+func (w *Instructions) Propose(ctx context.Context, agent, text, detail, target string, repos []string, source string) (int64, error) {
+	if err := w.MayPropose(agent, target); err != nil {
+		return 0, err
+	}
+
+	return w.Add(ctx, text, detail, target, repos, source, false)
+}
+
+// Asked are the requests of the repos that were already asked: proposed, live and not yet done there, or rejected by the
+// user, newest first, at most limit (0: all).
+func (w *Instructions) Asked(ctx context.Context, repos []string, limit int) ([]Instruction, error) {
+	all, err := w.ListAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []Instruction
+
+	for i := len(all) - 1; i >= 0; i-- {
+		x := &all[i]
+
+		if !w.IsRequest(x) || !slices.ContainsFunc(x.Marks, func(m Mark) bool { return slices.Contains(repos, m.Repo) }) {
+			continue
+		}
+
+		if x.State == StateProposed || x.Live() && openFor(x, repos) || x.State == StateOff && x.Rejected != "" {
+			out = append(out, *x)
+		}
+
+		if limit > 0 && len(out) == limit {
+			break
+		}
+	}
+
+	return out, nil
+}
+
+func (w *Instructions) take(ctx context.Context, tx *sql.Tx, id int64, task, repo, note string) error {
+	x, err := load(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+
+	if !x.Live() {
+		return fmt.Errorf("instruction %d: %w", id, ErrInactive)
+	}
+
+	if !w.IsRequest(&x) {
+		return fmt.Errorf("instruction %d: %w", id, ErrNotRequest)
+	}
+
+	i := slices.IndexFunc(x.Marks, func(m Mark) bool { return m.Repo == repo })
+	if i < 0 {
+		return fmt.Errorf("instruction %d, %s: %w", id, repo, ErrNotRepo)
+	}
+
+	if x.Marks[i].DoneAt != 0 {
+		return fmt.Errorf("instruction %d, %s: %w", id, repo, ErrDone)
+	}
+
+	if by := cmp.Or(x.Marks[i].Task, x.Marks[i].Chat); by != "" && by != task {
+		return fmt.Errorf("instruction %d, %s: %w by %s", id, repo, ErrTaken, by)
+	}
+
+	_, err = tx.ExecContext(ctx, `UPDATE instruction_repo SET task_key = ?, note = CASE WHEN ? = '' THEN note ELSE ? END `+
+		`WHERE instruction_id = ? AND repo = ?`, task, note, note, id, repo)
+	if err != nil {
+		return fmt.Errorf("take instruction %d: %w", id, err)
+	}
+
+	return nil
+}
+
+// insert stores x with a mark per repo and, for a proposal, the delivery that asks the user; it returns the new id.
+func (w *Instructions) insert(ctx context.Context, tx *sql.Tx, x *Instruction, repos []string) (int64, error) {
 	now := w.now().Unix()
 
 	res, err := tx.ExecContext(ctx, `INSERT INTO instruction (text, detail, target, source, state, ask_off, asker, created_at, updated_at) `+
@@ -1073,36 +982,22 @@ func (w *Instructions) insert(ctx context.Context, tx *sql.Tx, x *Instruction) (
 		}
 	}
 
-	return id, w.syncMarks(ctx, tx, id, x.Target)
+	return id, w.syncMarks(ctx, tx, id, repos)
 }
 
-// readerOf is the reader a session is: the planner and a task's research chat as planner with the task's repos, a chat, a rollout
-// check; other sessions read theirs in their brief.
-func (w *Instructions) readerOf(ctx context.Context, s *session.Session) (Reader, bool, error) {
-	switch s.Kind {
-	case session.KindPlanner:
-		return w.plannerOf(ctx, s.Task)
-	case session.KindChat:
-		if s.Task != "" {
-			return w.plannerOf(ctx, s.Task)
-		}
-
-		return Reader{Agent: AgentChat}, true, nil
-	case session.KindRollout:
-		return Reader{Agent: AgentRollout}, true, nil
-	case session.KindStep:
+// readerOf is the reader a session is: the planner and a task's research chat as planner with the task's repos; a step reads
+// its own in its brief, and no target names a chat without a task or a rollout check.
+func (w *Instructions) readerOf(ctx context.Context, s *session.Session) (*Reader, bool, error) {
+	if s.Kind != session.KindPlanner && (s.Kind != session.KindChat || s.Task == "") {
+		return nil, false, nil
 	}
 
-	return Reader{}, false, nil
-}
-
-func (w *Instructions) plannerOf(ctx context.Context, task string) (Reader, bool, error) {
-	rs, err := w.taskRepos(ctx, task)
+	rs, err := w.taskRepos(ctx, s.Task)
 	if err != nil {
-		return Reader{}, false, err
+		return nil, false, err
 	}
 
-	return Reader{Agent: AgentPlanner, Repos: rs}, true, nil
+	return &Reader{Agent: AgentPlanner, Repos: rs}, true, nil
 }
 
 // tellDiff tells the audience of a live instruction its new text, and those it no longer reaches that it is removed.
@@ -1110,11 +1005,11 @@ func (w *Instructions) tellDiff(ctx context.Context, old, nw *Instruction) {
 	var was, now []recipient
 
 	if old.Live() {
-		was = w.audience(ctx, old.Target, old.Marks)
+		was = w.audience(ctx, old)
 	}
 
 	if nw.Live() {
-		now = w.audience(ctx, nw.Target, nw.Marks)
+		now = w.audience(ctx, nw)
 		w.tell(ctx, now, changed(nw))
 	}
 
@@ -1123,27 +1018,8 @@ func (w *Instructions) tellDiff(ctx context.Context, old, nw *Instruction) {
 	}), removed(nw.ID))
 }
 
-// checkEdit cleans an edit's text and detail and resolves its target.
-func (w *Instructions) checkEdit(text, detail, target string) (cleanText, cleanDetailText, resolved string, err error) {
-	if cleanText, err = clean(text); err != nil {
-		return "", "", "", err
-	}
-
-	if cleanDetailText, err = cleanDetail(detail); err != nil {
-		return "", "", "", err
-	}
-
-	if resolved, err = w.Target(target); err != nil {
-		return "", "", "", err
-	}
-
-	return cleanText, cleanDetailText, resolved, nil
-}
-
-// syncMarks makes the marks match the repos of target, keeping those of repos that stay.
-func (w *Instructions) syncMarks(ctx context.Context, tx *sql.Tx, id int64, target string) error {
-	want := repos(target)
-
+// syncMarks makes the marks match want, keeping those of repos that stay.
+func (w *Instructions) syncMarks(ctx context.Context, tx *sql.Tx, id int64, want []string) error {
 	have, err := markedRepos(ctx, tx, id)
 	if err != nil {
 		return err
@@ -1168,19 +1044,19 @@ func (w *Instructions) syncMarks(ctx context.Context, tx *sql.Tx, id int64, targ
 	return nil
 }
 
-func (w *Instructions) list(ctx context.Context, where string) ([]Instruction, error) {
-	out, err := w.selectInstructions(ctx, where)
+func (w *Instructions) list(ctx context.Context, where string, args ...any) ([]Instruction, error) {
+	out, err := w.selectInstructions(ctx, where, args...)
 	if err != nil {
 		return nil, err
 	}
 
-	return out, w.marks(ctx, out)
+	return out, fillMarks(ctx, w.db, out)
 }
 
 // selectInstructions closes its rows before list reads the marks, as the connection takes one query at a time.
-func (w *Instructions) selectInstructions(ctx context.Context, where string) ([]Instruction, error) {
+func (w *Instructions) selectInstructions(ctx context.Context, where string, args ...any) ([]Instruction, error) {
 	//nolint:gosec // only consts and placeholders are joined
-	rows, err := w.db.QueryContext(ctx, `SELECT `+columns+` FROM instruction `+where+` ORDER BY id`)
+	rows, err := w.db.QueryContext(ctx, `SELECT `+columns+` FROM instruction `+where+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("instructions: %w", err)
 	}
@@ -1204,44 +1080,6 @@ func (w *Instructions) selectInstructions(ctx context.Context, where string) ([]
 	}
 
 	return out, nil
-}
-
-func (w *Instructions) marks(ctx context.Context, list []Instruction) error {
-	rows, err := w.db.QueryContext(ctx,
-		`SELECT instruction_id, repo, task_key, mr_url, done_at, note FROM instruction_repo ORDER BY instruction_id, repo`)
-	if err != nil {
-		return fmt.Errorf("instruction marks: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	at := map[int64]int{}
-
-	for i := range list {
-		x := &list[i]
-
-		at[x.ID] = i
-	}
-
-	for rows.Next() {
-		var (
-			id int64
-			m  Mark
-		)
-
-		if err = rows.Scan(&id, &m.Repo, &m.Task, &m.MR, &m.DoneAt, &m.Note); err != nil {
-			return fmt.Errorf("scan mark: %w", err)
-		}
-
-		if i, ok := at[id]; ok {
-			list[i].Marks = append(list[i].Marks, m)
-		}
-	}
-
-	if rerr := rows.Err(); rerr != nil {
-		return fmt.Errorf("read instruction marks: %w", rerr)
-	}
-
-	return nil
 }
 
 func (w *Instructions) taskRepos(ctx context.Context, task string) ([]string, error) {
@@ -1276,8 +1114,8 @@ type recipient struct {
 	name string
 }
 
-// audience is the live sessions an instruction with target reaches, minus repos done in marks, sorted by name.
-func (w *Instructions) audience(ctx context.Context, target string, marks []Mark) []recipient {
+// audience is the live sessions x reaches, sorted by name.
+func (w *Instructions) audience(ctx context.Context, x *Instruction) []recipient {
 	if w.sessions == nil {
 		return nil
 	}
@@ -1306,9 +1144,11 @@ func (w *Instructions) audience(ctx context.Context, target string, marks []Mark
 			continue
 		}
 
-		r.Repos = openRepos(r.Repos, marks)
+		if !ok {
+			continue
+		}
 
-		if _, reached := reaches(target, r); ok && reached {
+		if _, reached := reaches(w.declared(), x, r); reached {
 			out = append(out, recipient{s.Name})
 		}
 	}
@@ -1316,13 +1156,6 @@ func (w *Instructions) audience(ctx context.Context, target string, marks []Mark
 	slices.SortFunc(out, func(a, b recipient) int { return strings.Compare(a.name, b.name) })
 
 	return out
-}
-
-// openRepos are rs without the repos done in marks.
-func openRepos(rs []string, marks []Mark) []string {
-	return slices.DeleteFunc(slices.Clone(rs), func(r string) bool {
-		return slices.ContainsFunc(marks, func(m Mark) bool { return m.Repo == r && m.DoneAt != 0 })
-	})
 }
 
 // tell sends each session its text; a failed delivery is only warned of.
@@ -1354,10 +1187,10 @@ func (w *Instructions) tellAsker(ctx context.Context, asker, text string) {
 	w.tell(ctx, []recipient{{s.Name}}, text)
 }
 
-func (w *Instructions) notSame(ctx context.Context, text string) error {
+func (w *Instructions) notSame(ctx context.Context, text, target string) error {
 	var id int64
 
-	err := w.db.QueryRowContext(ctx, `SELECT id FROM instruction WHERE state != 'off' AND text = ?`, text).Scan(&id)
+	err := w.db.QueryRowContext(ctx, `SELECT id FROM instruction WHERE state != 'off' AND text = ? AND target = ?`, text, target).Scan(&id)
 	switch {
 	case err == nil:
 		return fmt.Errorf("%w: #%d", ErrSame, id)
@@ -1366,4 +1199,74 @@ func (w *Instructions) notSame(ctx context.Context, text string) error {
 	default:
 		return fmt.Errorf("find same instruction: %w", err)
 	}
+}
+
+// MaxAskedText is the most characters of an instruction's text, and of a rejection's reason, the index of what was asked shows.
+const MaxAskedText = 120
+
+// Agent is the agent a session speaks as: the planner for a planner or a task's chat, the agent of an agent chat, the
+// chat for any other chat, the role of a step, the agent of an area run, else the session's name.
+func Agent(s *session.Session) string {
+	if agent, ok := session.AgentChatOf(s.Name); ok {
+		return agent
+	}
+
+	if st, ok := tracker.ParseStepSession(s.Name); ok {
+		return st.Role
+	}
+
+	if rest, ok := strings.CutPrefix(s.Name, tracker.OriginArea); ok {
+		agent, _, _ := strings.Cut(rest, ":")
+
+		return agent
+	}
+
+	switch {
+	case s.Kind == session.KindPlanner, s.Kind == session.KindChat && s.Task != "":
+		return AgentPlanner
+	case s.Kind == session.KindChat:
+		return AgentChat
+	}
+
+	return s.Name
+}
+
+// AskedLine is one row of the index of what was asked: id, state, the first characters of the text and a rejection's reason.
+func AskedLine(x *Instruction) string {
+	state := x.State
+	if state == StateOff {
+		state = "rejected"
+	}
+
+	line := fmt.Sprintf("#%d [%s] %s", x.ID, state, firstChars(x.Text))
+	if x.State == StateOff && x.Rejected != "" {
+		line += " — rejected: " + firstChars(x.Rejected)
+	}
+
+	return line
+}
+
+func firstChars(s string) string {
+	if r := []rune(s); len(r) > MaxAskedText {
+		return string(r[:MaxAskedText])
+	}
+
+	return s
+}
+
+// AskedBlock is the index of what was asked, under its heading; empty for none.
+func AskedBlock(list []Instruction) string {
+	if len(list) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+
+	b.WriteString("Already asked in this repo, not your work (never propose these again):\n")
+
+	for i := range list {
+		b.WriteString(AskedLine(&list[i]) + "\n")
+	}
+
+	return b.String()
 }

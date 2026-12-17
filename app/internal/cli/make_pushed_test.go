@@ -86,7 +86,7 @@ func vetMake(t *testing.T, a *app.App, w string) (base string, err error) {
 		t.Fatal(err)
 	}
 
-	return base, devkube.CheckMakeRun(w, root, makeBase(ctx, root, base), makeBase(ctx, root, followed), applied)
+	return base, devkube.CheckMakeRun(ctx, w, root, makeBase(ctx, root, base), makeBase(ctx, root, followed), applied)
 }
 
 // wantVet fails unless vetMake in w returns base and, when refused, an error naming "differs from".

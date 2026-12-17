@@ -858,13 +858,21 @@
       "instructions": {
         "items": {
           "properties": {
-            "agent": {
-              "enum": [
-                "editor"
-              ]
-            },
-            "repo": {
+            "detail": {
               "type": "string"
+            },
+            "repos": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "target": {
+              "enum": [
+                "tasks.request",
+                "tasks.guide",
+                "tasks.texts"
+              ]
             },
             "text": {
               "maxLength": 500,
@@ -872,6 +880,7 @@
             }
           },
           "required": [
+            "target",
             "text"
           ],
           "type": "object"
@@ -1097,6 +1106,34 @@
           },
           "required": [
             "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "tasks": {
+        "items": {
+          "properties": {
+            "requests": {
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "title": {
+              "maxLength": 500,
+              "type": "string"
+            },
+            "why": {
+              "maxLength": 500,
+              "type": "string"
+            }
+          },
+          "required": [
+            "requests",
+            "title",
+            "why"
           ],
           "type": "object"
         },
@@ -1588,13 +1625,22 @@
       "instructions": {
         "items": {
           "properties": {
-            "agent": {
-              "enum": [
-                "editor"
-              ]
-            },
-            "repo": {
+            "detail": {
               "type": "string"
+            },
+            "repos": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "target": {
+              "enum": [
+                "tasks.request",
+                "tasks.guide",
+                "tasks.review",
+                "reviews.review"
+              ]
             },
             "text": {
               "maxLength": 500,
@@ -1602,6 +1648,7 @@
             }
           },
           "required": [
+            "target",
             "text"
           ],
           "type": "object"
@@ -2294,6 +2341,36 @@
           "required": [
             "id",
             "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "instructions": {
+        "items": {
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "repos": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "target": {
+              "enum": [
+                "errors.triage"
+              ]
+            },
+            "text": {
+              "maxLength": 500,
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
             "text"
           ],
           "type": "object"
@@ -3382,13 +3459,20 @@
       "instructions": {
         "items": {
           "properties": {
-            "agent": {
-              "enum": [
-                "editor"
-              ]
-            },
-            "repo": {
+            "detail": {
               "type": "string"
+            },
+            "repos": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "target": {
+              "enum": [
+                "issues.triage",
+                "tasks.request"
+              ]
             },
             "text": {
               "maxLength": 500,
@@ -3396,6 +3480,7 @@
             }
           },
           "required": [
+            "target",
             "text"
           ],
           "type": "object"
@@ -3682,8 +3767,17 @@
                   "detail": {
                     "type": "string"
                   },
-                  "repo": {
-                    "type": "string"
+                  "repos": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "target": {
+                    "enum": [
+                      "issues.triage",
+                      "tasks.request"
+                    ]
                   },
                   "text": {
                     "maxLength": 500,
@@ -3691,7 +3785,7 @@
                   }
                 },
                 "required": [
-                  "repo",
+                  "target",
                   "text"
                 ],
                 "type": "object"
@@ -3905,6 +3999,36 @@
           "required": [
             "id",
             "result",
+            "text"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "instructions": {
+        "items": {
+          "properties": {
+            "detail": {
+              "type": "string"
+            },
+            "repos": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "target": {
+              "enum": [
+                "issues.triage"
+              ]
+            },
+            "text": {
+              "maxLength": 500,
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
             "text"
           ],
           "type": "object"

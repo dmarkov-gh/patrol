@@ -9,6 +9,8 @@ Owner: designer; loads when a step works on a page it names.
 - An ask an open approval waits on, in Your move and on the issue page, has instead the field `What to change, or why
   wontfix` over outline Approve (green), Rework and Wontfix (red), the last two inert while it is empty; it has no Send,
   and Enter sends Rework. Its Your move row's verb is `Approve, rework or wontfix`.
+- A task offer is a row in Tasks with the same Start, No and requests as on Instructions; a proposed request with a free
+  repo has Start task. Both are the Mac's: the pocket page says so and draws no button.
 - A message to the user stays open until they press Read; opening a page reads nothing. It shows in three places, each
   capped at 5 rows with `Show more N` for the rest, and an open one counts in the `✋ N` counter and the Your move tab.
   In the sender's Banter it is a turn `Sender → You · MESSAGE` with a `you` dot, its text and a Read button under the

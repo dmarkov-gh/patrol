@@ -208,10 +208,8 @@ func nestedLane(t *testing.T) (r *Runner, i tracker.Item, wt string) {
 	return r, i, wt
 }
 
-//nolint:paralleltest // t.Setenv
 func TestLaneNestedRepoRunsNothing(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Parallel()
 
 	for _, gitlink := range []bool{false, true} {
 		for _, p := range nestedPaths() {
@@ -221,6 +219,8 @@ func TestLaneNestedRepoRunsNothing(t *testing.T) {
 			}
 
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
 				r, i, wt := nestedLane(t)
 				put(t, filepath.Join(wt, "ui", "a.js"), "a\n")
 				n := cleanNested(t, wt)
@@ -246,8 +246,7 @@ func TestLaneNestedRepoRunsNothing(t *testing.T) {
 
 // What git without patrol's pins and guard runs from the nested repo, which the test above relies on being armed.
 func TestLaneNestedRepoBaseline(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Parallel()
 
 	_, _, wt := nestedLane(t)
 	n := cleanNested(t, wt)
@@ -273,8 +272,7 @@ func TestLaneNestedRepoBaseline(t *testing.T) {
 
 // A chat worktree's own path into the lane, which stages it before any other git call.
 func TestAdoptChatTreeNestedRepo(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Parallel()
 
 	for _, gitlink := range []bool{false, true} {
 		r, _, _ := newRunner(t)
@@ -304,8 +302,7 @@ func TestAdoptChatTreeNestedRepo(t *testing.T) {
 
 // One command that brings a gitlink into the index meets no guard, so git itself must not enter the repo.
 func TestLaneNestedRepoWithinOneCommand(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Parallel()
 
 	for _, args := range [][]string{
 		{"cherry-pick", "linked"}, {"reset", "--hard", "linked"}, {"checkout", "linked", "--", "x"}, {"rebase", "linked"},
@@ -328,17 +325,16 @@ func TestLaneNestedRepoWithinOneCommand(t *testing.T) {
 }
 
 // A repo with a harmless config passes the guard, so the land itself must keep its gitlink out of main.
-//
-//nolint:paralleltest // t.Setenv
 func TestLandRefusesNestedGitlink(t *testing.T) {
-	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-	t.Setenv("GIT_CONFIG_SYSTEM", "/dev/null")
+	t.Parallel()
 
 	for name, modules := range map[string]string{
 		"undeclared": "",
 		"ignored":    "[submodule \"x\"]\n\tpath = x\n\turl = ./x\n\tignore = all\n",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
 			r, i, wt := nestedLane(t)
 			cleanNested(t, wt)
 

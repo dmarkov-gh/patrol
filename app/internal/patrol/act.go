@@ -169,23 +169,23 @@ func (p *Patrol) applyTriage(ctx context.Context, run *area.Run, o *area.Outcome
 func (p *Patrol) answerOutputs(agent string) []string {
 	own, _ := p.cfg.Areas.Get(agent)
 
-	return boundOutputs(p.Roles(), agent, &own)
+	return boundOutputs(p.Roles(), agent, &own, len(p.proposableIDs(agent)) > 0)
 }
 
-func boundOutputs(tb *roles.Table, agent string, own *area.Area) []string {
+func boundOutputs(tb *roles.Table, agent string, own *area.Area, mayPropose bool) []string {
 	outputs := tb.OutputsOf(agent)
 	if outputs == nil {
 		outputs = []string{features.OutputIssues, features.OutputInstructions, features.OutputMessages}
 	}
 
-	return own.BoundOutputs(outputs)
+	return own.BoundOutputs(outputs, mayPropose)
 }
 
 // answerSchema is the JSON schema of agent's answer, the same for its runs and its chat.
 func (p *Patrol) answerSchema(agent string) string {
 	own, _ := p.cfg.Areas.Get(agent)
 
-	return areaSchema(p.Roles(), agent, &own, p.levels().Names())
+	return areaSchema(p.Roles(), agent, &own, p.levels().Names(), p.proposableIDs(agent))
 }
 
 // checkAnswer is out as agent's schema takes it; a field the schema refuses is the error.
@@ -195,7 +195,7 @@ func (p *Patrol) checkAnswer(agent string, out *area.Output) (area.Output, error
 		return *out, fmt.Errorf("%w: %w", area.ErrAnswer, err)
 	}
 
-	return area.Check(agent, p.answerOutputs(agent), raw, p.levels().Names()...)
+	return area.Check(agent, p.answerOutputs(agent), p.proposableIDs(agent), raw, p.levels().Names()...)
 }
 
 // ChatSchema is the answer schema of agent's open plain chat; "" for a worktree or repos chat, or none open.
@@ -289,7 +289,7 @@ func (p *Patrol) Act(ctx context.Context, req *ActRequest) ActReply {
 		return ActReply{Run: run.ID, Refused: arearun.RefusedText(run.ID, []string{errActSession.Error()})}
 	}
 
-	out, err := area.Check(agent, p.answerOutputs(agent), req.Answer, p.levels().Names()...)
+	out, err := area.Check(agent, p.answerOutputs(agent), p.proposableIDs(agent), req.Answer, p.levels().Names()...)
 	if err != nil {
 		return ActReply{Run: run.ID, Refused: arearun.RefusedText(run.ID, []string{err.Error()})}
 	}

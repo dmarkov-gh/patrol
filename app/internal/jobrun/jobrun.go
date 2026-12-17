@@ -136,12 +136,12 @@ func (r *Repository) CloseRunning(ctx context.Context, jobs []string, at time.Ti
 	return n, nil
 }
 
-// LastDone is the start of the newest done run of job, the zero time without one.
-func (r *Repository) LastDone(ctx context.Context, job string) (time.Time, error) {
+// LastDone is the start of the newest run of job done by the second of before, the zero time without one.
+func (r *Repository) LastDone(ctx context.Context, job string, before time.Time) (time.Time, error) {
 	var started sql.NullInt64
 
-	err := r.db.QueryRowContext(ctx, `SELECT max(started) FROM job_run WHERE job = ? AND status = ?`, job, StatusDone).
-		Scan(&started)
+	err := r.db.QueryRowContext(ctx, `SELECT max(started) FROM job_run WHERE job = ? AND status = ? AND ended <= ?`,
+		job, StatusDone, before.Unix()).Scan(&started)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("last done job run: %w", err)
 	}

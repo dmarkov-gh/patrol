@@ -1,6 +1,9 @@
 package paths
 
 import (
+	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -8,6 +11,7 @@ import (
 	"testing"
 
 	"patrol/internal/proc"
+	"patrol/internal/testkit"
 )
 
 func TestReadCheckoutBehindNeedsAFetch(t *testing.T) {
@@ -101,6 +105,69 @@ func TestReadCheckoutUnchangedRunsOneGit(t *testing.T) {
 
 	gitIn(t, R, "worktree", "add", "-q", "-b", "one", filepath.Join(t.TempDir(), "one"))
 	again("status --porcelain", "rev-parse --show-toplevel", "worktree list --porcelain")
+}
+
+func TestReadCheckoutNoOptionalLocks(t *testing.T) {
+	t.Parallel()
+
+	repos, up := syncFixture(t)
+	R := filepath.Join(repos, "x")
+
+	writeText(t, filepath.Join(up, "f"), "two")
+	gitIn(t, up, "commit", "-q", "-am", "two")
+	gitIn(t, up, "push", "-q", "origin", "main")
+	gitIn(t, R, "fetch", "-q", "origin")
+	gitIn(t, R, "worktree", "add", "-q", "-b", "one", filepath.Join(t.TempDir(), "one"))
+
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	logFile := filepath.Join(t.TempDir(), "calls")
+	ctx := testkit.FakeBin(t.Context(), t, "git",
+		"#!/bin/sh\necho \"${GIT_OPTIONAL_LOCKS-unset} $*\" >> "+logFile+"\nexec "+realGit+" \"$@\"\n")
+
+	if got := ReadCheckout(ctx, R); got.Err != "" || got.Behind != 1 || len(got.Worktrees) != 1 {
+		t.Fatalf("read = %+v", got)
+	}
+
+	data, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var seen bool
+
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		if !strings.Contains(line, "status") {
+			continue
+		}
+
+		seen = true
+
+		if !strings.HasPrefix(line, "0 ") {
+			t.Errorf("git call %q without GIT_OPTIONAL_LOCKS=0", line)
+		}
+	}
+
+	if !seen {
+		t.Error("git status never ran")
+	}
+}
+
+func TestReadCheckoutExpiredContext(t *testing.T) {
+	t.Parallel()
+
+	repos, _ := syncFixture(t)
+	R := filepath.Join(repos, "x")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if got := ReadCheckout(ctx, R); got.Err == "" {
+		t.Errorf("a read under an expired ctx = %+v, want Err", got)
+	}
 }
 
 func TestReadCheckoutNotARepo(t *testing.T) {

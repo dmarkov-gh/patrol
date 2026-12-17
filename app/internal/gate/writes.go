@@ -312,10 +312,33 @@ func scriptWrites(text string, cands []string, from shellState) ([]target, walkE
 	case c.NulEscape:
 		return nil, walkEnd{}, Decision{Verdict: Deny, Reason: nulMsg}
 	case c.CrudeUnread:
-		return nil, walkEnd{}, Decision{Verdict: Deny, Reason: crudeMsg}
+		return nil, walkEnd{}, Decision{Verdict: Deny, Reason: crudeReason(text)}
 	}
 
 	return walkWrites(&c, cands, from)
+}
+
+const crudeSubMsg = "patrol policy: a backtick or `$(` inside double quotes opens a substitution; " +
+	"single-quote such a pattern" + guide
+
+// crudeReason is the refusal of a text the gate cannot read.
+func crudeReason(text string) string {
+	var quote byte
+
+	for i := 0; i < len(text); i++ {
+		switch ch := text[i]; {
+		case ch == '\\' && quote != '\'':
+			i++
+		case ch == quote:
+			quote = 0
+		case quote == 0 && (ch == '\'' || ch == '"'):
+			quote = ch
+		case quote == '"' && (ch == '`' || strings.HasPrefix(text[i:], "$(")):
+			return crudeSubMsg
+		}
+	}
+
+	return crudeMsg
 }
 
 func walkWrites(c *call, cands []string, from shellState) ([]target, walkEnd, Decision) { //nolint:gocyclo,gocognit // one walk

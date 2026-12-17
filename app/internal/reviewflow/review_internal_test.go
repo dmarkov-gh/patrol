@@ -261,6 +261,41 @@ func mrReview(fs ...contract.Finding) answer {
 	return a
 }
 
+func TestReviewItemFilesNoUnrunIssue(t *testing.T) {
+	t.Parallel()
+
+	r, f, fr := newReview(t, tracker.LevelComment)
+	f.Answers[tracker.RoleReviewer] = func(string) (answer, func()) {
+		a := mrReview()
+		a.Result, a.Unrun = contract.VerdictApprove, []tracker.Unrun{
+			{Repo: "g/svc", Check: "make test", Cause: "mode mr: make targets not run"},
+			{Repo: "g/svc", Check: "make lint", Cause: "No MR CI job runs it"},
+		}
+
+		return a, nil
+	}
+
+	id := fileReview(t, r, 1, fr.head)
+
+	r.Ticks(t, 6)
+
+	list, err := r.T.List(t.Context(), tracker.Filter{Kinds: []tracker.Kind{tracker.KindIssue}})
+	noErr(t, err)
+
+	if len(list) != 0 {
+		t.Fatalf("issues %+v, want none for another person's MR", list)
+	}
+
+	s := lastOfReview(t, r, id, tracker.StepReview)
+	if len(s.Output.Unrun) != 2 {
+		t.Fatalf("stored unrun %+v, want both entries", s.Output.Unrun)
+	}
+
+	if !strings.Contains(s.Output.Report, "g/svc `make lint`") || strings.Contains(s.Output.Report, "make test") {
+		t.Fatalf("report %q, want only the check no MR CI job runs", s.Output.Report)
+	}
+}
+
 func TestReviewPrepareStoresDescription(t *testing.T) {
 	t.Parallel()
 
@@ -382,7 +417,7 @@ func TestReviewSlots(t *testing.T) {
 		t.Fatalf("states %v: two slots take two", got)
 	}
 
-	if err := r.TakeReview(ctx, ids[2]); err != nil {
+	if err := r.TakeReview(ctx, ids[2], ""); err != nil {
 		t.Fatal(err)
 	}
 
@@ -989,7 +1024,7 @@ func TestReviewNowStartsGated(t *testing.T) {
 	}
 
 	for _, id := range []int64{draft, running, held} {
-		noErr(t, r.TakeReview(t.Context(), id))
+		noErr(t, r.TakeReview(t.Context(), id, ""))
 	}
 
 	r.E.Flights().Wait()
@@ -1001,6 +1036,47 @@ func TestReviewNowStartsGated(t *testing.T) {
 		if i, _ := r.T.Get(t.Context(), id); i.State != tracker.StateWorking || i.Shape.Level != tracker.LevelReview {
 			t.Fatalf("#%d taken by hand: %s at level %q, want working at review", id, i.State, i.Shape.Level)
 		}
+	}
+}
+
+func TestReviewAgainStartsReview(t *testing.T) {
+	t.Parallel()
+
+	const reply, note = "ann on d1: it is guarded", "look at the lock"
+
+	r, f, fr := newReview(t, tracker.LevelComment)
+	clean := mrReview()
+	clean.Result = contract.VerdictApprove
+	f.Answers[tracker.RoleReviewer] = func(string) (answer, func()) { return clean, nil }
+	id := fileReview(t, r, 1, fr.head)
+
+	r.Ticks(t, 6)
+
+	if i, _ := r.T.Get(t.Context(), id); i.State != tracker.StateDone {
+		t.Fatalf("clean review is %s, want done", i.State)
+	}
+
+	noErr(t, r.T.SetExtra(t.Context(), id, tracker.RolePatrol, func(x *tracker.Extra) { x.Replies = []string{reply} }))
+
+	r.St.OnFrozen = func(context.Context, tracker.Kind) bool { return true }
+	ran := len(f.Prompts[tracker.RoleReviewer])
+
+	noErr(t, r.TakeReview(t.Context(), id, note))
+	r.Ticks(t, 6)
+
+	prompts := f.Prompts[tracker.RoleReviewer][ran:]
+	if len(prompts) != 1 || !strings.Contains(prompts[0], reply) || !strings.Contains(prompts[0], note) ||
+		strings.Contains(prompts[0], "Mode: answer.") {
+		t.Fatalf("prompts %q, want one review with the reply and the note, no answer", prompts)
+	}
+
+	i, _ := r.T.Get(t.Context(), id)
+	if i.State != tracker.StateAsking || i.Shape.Level != tracker.LevelReview || len(i.Extra.Unread()) != 0 {
+		t.Fatalf("started again: %s at %q, unread %q, want the pick asked and the reply read", i.State, i.Shape.Level, i.Extra.Unread())
+	}
+
+	if err := r.TakeReview(t.Context(), id, ""); !errors.Is(err, tracker.ErrState) {
+		t.Fatalf("an asking review taken: %v, want a refusal", err)
 	}
 }
 
@@ -1045,7 +1121,7 @@ func TestByHandApproveAfterFailedPipeline(t *testing.T) {
 		t.Fatalf("failed pipeline: %s, want new until taken by hand", i.State)
 	}
 
-	noErr(t, r.TakeReview(t.Context(), id))
+	noErr(t, r.TakeReview(t.Context(), id, ""))
 	r.Ticks(t, 8)
 
 	if i, _ := r.T.Get(t.Context(), id); i.State != tracker.StateAsking || i.Extra.Auto || fr.approved != 0 {
@@ -1115,7 +1191,7 @@ func TestPushAfterApprovalClearsApproval(t *testing.T) {
 		t.Fatalf("failed head: %s, want waiting on the MR", i.State)
 	}
 
-	noErr(t, r.TakeReview(t.Context(), id))
+	noErr(t, r.TakeReview(t.Context(), id, ""))
 	r.Ticks(t, 8)
 
 	i, _ := r.T.Get(t.Context(), id)
@@ -1433,7 +1509,7 @@ func TestCleanRuleReviewMarksNothing(t *testing.T) {
 	f.Answers[tracker.RoleReviewer] = func(string) (answer, func()) { return clean, nil }
 	id = pollReview(t, r, 1, fr.head, false, "failed")
 
-	noErr(t, r.TakeReview(t.Context(), id))
+	noErr(t, r.TakeReview(t.Context(), id, ""))
 	r.Ticks(t, 8)
 
 	ruleMarks(t, r, id, tracker.StateAsking, false, false, false)

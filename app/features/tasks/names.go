@@ -8,9 +8,14 @@ const (
 	CmdShip           = "ship"
 	CmdPartAccept     = "part-accept"
 	CmdPartSkip       = "part-skip"
+	CmdPartThreads    = "part-threads"
 	CmdWorktreeRemove = "worktree-remove"
 	CmdDesignApprove  = "design-approve"
 	CmdRolloutShell   = "rollout-shell"
+	// CmdRequestStart and CmdRequestDecline answer an offer of the foreman, CmdRequestTask starts a task from one request.
+	CmdRequestStart   = "request-start"
+	CmdRequestDecline = "request-decline"
+	CmdRequestTask    = "request-task"
 )
 
 // The jobs the feature owns.

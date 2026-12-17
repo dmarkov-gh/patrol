@@ -588,15 +588,15 @@ func (d desk) DeliveryFile(id int64, n int) (path, kind string) {
 	return path, kind
 }
 
-func (d desk) AddInstruction(ctx context.Context, text, detail, target string, askOff bool) (int64, error) {
-	id, err := d.p.instructions.Add(ctx, text, detail, target, userName, askOff)
+func (d desk) AddInstruction(ctx context.Context, text, detail, target string, repos []string, askOff bool) (int64, error) {
+	id, err := d.p.instructions.Add(ctx, text, detail, target, repos, userName, askOff)
 	d.p.web.Push()
 
 	return id, err
 }
 
-func (d desk) EditInstruction(ctx context.Context, id int64, text, detail, target string, askOff bool) error {
-	err := d.p.instructions.Edit(ctx, id, text, detail, target, askOff)
+func (d desk) EditInstruction(ctx context.Context, id int64, text, detail, target string, repos []string, askOff bool) error {
+	err := d.p.instructions.Edit(ctx, id, text, detail, target, repos, askOff)
 	d.p.web.Push()
 
 	return err

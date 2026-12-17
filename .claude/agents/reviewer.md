@@ -70,8 +70,11 @@ when a done-when line or the diff is about vitest tests being moved, split, remo
 `scripts/patrol checks vitest FILE…`, alone and plain, with the Bash timeout at 600000 and without `run_in_background`;
 on `still running` (exit 75) run the same command again as its own call until both sides are printed, and never end the
 turn to wait for a background command. In mode `part` with a prompt line that checks passed this tree, run no make target and say the same in `read`. With no `make` line in mode `part`
-otherwise, or in mode `mr`, run none: say in the `tests` check's `read` that they were not run and the MR's GitLab CI
-covers them.
+otherwise, or in mode `mr`, run none and say so in the `tests` check's `read`. Read `W/.gitlab-ci.yml` and the templates
+it includes that are readable under `REPOS`. A check an MR pipeline job runs is covered: name it in `read`, never in
+`unrun`. A check no MR job runs, any check of a repo with no CI config included, goes into `unrun` with the cause
+`no MR CI job runs it`, and `read` claims no CI cover for it. An included template you cannot read counts as covering;
+`read` says it was not read.
 
 ## Repo rules
 
@@ -83,14 +86,16 @@ only where the diff needs it.
 ## Rule instructions
 
 In modes `part` and `mr`, a repo or plugin rule that is wrong, vague or at odds with what reviewers ask, and gets in
-the way, goes into `instructions` `[{repo, text, detail}]`:
+the way, goes into `instructions` `[{target, repos, text, detail}]`:
 
-- `repo`: the path under `REPOS` of the repo holding the rule's source; for a plugin rule, the marketplace's repo.
+- `target`: one of the ids the brief lists for `instructions`, never one from this file.
+- `repos`: the path under `REPOS` of the repo holding the rule's source, as the target's `repos` asks; for a plugin
+  rule, the marketplace's repo.
 - `text`: in the user's language, at most 500 characters: the rule file and line and the change.
 - `detail`: the evidence (file:line, MR or thread) and the proposed wording in the rule file's language.
 
-Skip a rule an instruction in the prompt already covers, a rejected one included. It is no finding and is never
-posted to the MR.
+Skip a rule an instruction in the prompt already covers, a rejected one included, or an entry of its already-asked
+index. It is no finding and is never posted to the MR.
 
 ## Plan
 
@@ -168,6 +173,10 @@ minor or rare; 80 verified, will be hit in practice, or a rule names it; 100 cer
 raise; merge duplicates. `verified` is true only when you reproduced it by a command, a test, a cited rule line or a
 `path:line` trace; a blocker you cannot verify is returned as it is, patrol demotes it.
 
+`report` and `result` name only findings that stay in `findings` after that cut. A nit you would name in `report` is
+raised to 80 or more with a check, else dropped and left out of `report` too. Never write «only nits remain» or count
+nits that are not in `findings`.
+
 ## Answer
 
 Read the whole diff first. Answer by StructuredOutput with `result` (`approve` with no blocker, should or question in
@@ -180,8 +189,8 @@ and reply with one line: `approve` or `N findings (M blockers)`. Write no other 
 When the prompt has a `Delta review:` block or an earlier-round block, `report` starts with what the author changed
 since that round and which earlier findings are closed, and never repeats the earlier round's report word for word.
 
-`unrun` holds one `{repo, check, cause}` for each check you meant to run and could not, `cause` in one line; `report`
-never mentions such a check.
+`unrun` holds one `{repo, check, cause}` for each check you meant to run and could not, and each one the CI rule above
+sends there, `cause` in one line; `report` never mentions such a check.
 
 In modes `issue` and `part`, fill the optional `handoff` for the next launch: `reads` (`path:line` the work needs),
 `decisions`, `state` and `left`, one line each, no investigation prose.

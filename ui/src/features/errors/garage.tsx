@@ -587,7 +587,8 @@ export function Garage({ b }: { b: Board }) {
 // The paired panel's row of Garage: the counts by group, the block itself opens in the wide tab.
 export function GarageNav({ b }: { b: Board }): ReactNode {
   const rows = [...(b.causes ?? []), ...(b.errors ?? [])]
-  return <NavRow to={GARAGE_ROUTE} icon={Wrench} label="Garage" note={garageCount(rows, b.mechanic_run) ?? 'empty'} />
+  const note = garageCount(rows, b.mechanic_run) ?? 'empty'
+  return <NavRow to={GARAGE_ROUTE} icon={Wrench} label="Garage" note={note} block />
 }
 
 export function GarageWidget({ b, mode = 'compact', collapse }: { b: Board; mode?: CardMode; collapse?: string[] }) {

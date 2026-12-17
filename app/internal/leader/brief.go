@@ -106,6 +106,54 @@ func BriefQueue(b *strings.Builder, list []tasks.Task, st *tasktracker.Statuses)
 	fmt.Fprintf(b, "Autostart queue:\n- %s\n", strings.Join(queue, "\n- "))
 }
 
+// BriefEpics lists the led epics with their closed and total tasks and the next task nothing blocks; nothing without one.
+func BriefEpics(b *strings.Builder, list []tasks.Task, st *tasktracker.Statuses) {
+	var out strings.Builder
+
+	for k := range list {
+		t := &list[k]
+		if !t.Epic || !t.Led {
+			continue
+		}
+
+		done := 0
+
+		var next *tasks.EpicChild
+
+		open := 0
+
+		for j := range t.Children {
+			c := &t.Children[j]
+			if st.IsDone(c.Status) {
+				done++
+
+				continue
+			}
+
+			open++
+
+			if next == nil && len(c.BlockedBy) == 0 {
+				next = c
+			}
+		}
+
+		fmt.Fprintf(&out, "- %s %s: %d/%d done\n", t.Key, t.Summary, done, len(t.Children))
+
+		switch {
+		case next != nil:
+			fmt.Fprintf(&out, "  next: %s %s [%s]\n", next.Key, next.Summary, next.Status)
+		case open > 0:
+			out.WriteString("  next: none, every open task is blocked\n")
+		case len(t.Children) > 0:
+			out.WriteString("  all done: offer the user to release the epic\n")
+		}
+	}
+
+	if out.Len() > 0 {
+		b.WriteString("Led epics:\n" + out.String())
+	}
+}
+
 // BriefStuck names the open parts nothing moved for after.
 func BriefStuck(b *strings.Builder, parts map[string][]tracker.Item, now time.Time, after time.Duration) {
 	var stuck []string

@@ -3,17 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dropLocks, instructionWaiting, roleName, setTeam } from '../../sdk'
 import { pickMenu, testArea, testBoard } from '../../sdk/testing'
-import { buildTarget, InstructionForm, Instructions } from './instructions'
+import { InstructionForm, Instructions } from './instructions'
 import { InstructionsRow } from './instructions-cards'
-import { parseTarget } from './target'
 
-import type { Board, InstructionRow, InstructionUse } from '../../sdk'
+import type { Board, InstructionMark, InstructionRow, InstructionTarget, InstructionUse } from '../../sdk'
 
 const api = vi.hoisted(() => ({
   addInstruction: vi.fn(() => Promise.resolve(true)),
   editInstruction: vi.fn(() => Promise.resolve(true)),
   approveInstruction: vi.fn(() => Promise.resolve(true)),
   rejectInstruction: vi.fn(() => Promise.resolve(true)),
+  run: vi.fn(() => Promise.resolve(true)),
 }))
 vi.mock('../../lib/api', async orig => ({ ...(await orig<typeof import('../../lib/api')>()), ...api }))
 
@@ -41,6 +41,47 @@ const AGENTS = [
   meter('planner', 'Plotnick', ['planner'], true),
 ]
 
+const TRIAGE = 'issues.triage'
+const TEXTS = 'tasks.texts'
+const REQUEST = 'tasks.request'
+const PLANS = 'tasks.plans'
+
+const TARGETS: InstructionTarget[] = [
+  {
+    id: TRIAGE,
+    title: 'Issue triage',
+    does: 'the steward reads it',
+    repos: 'none',
+    readers: ['steward'],
+    reads: [{ agent: 'steward', at: 'issue triage' }],
+  },
+  {
+    id: TEXTS,
+    title: 'Team texts',
+    does: 'the coder reads it',
+    repos: 'optional',
+    readers: ['coder'],
+    reads: [{ agent: 'coder', at: 'part code' }],
+  },
+  {
+    id: REQUEST,
+    title: 'Work request',
+    does: 'the steward names it',
+    repos: 'required',
+    request: true,
+    readers: ['steward'],
+    reads: [{ agent: 'steward', at: 'deep run' }],
+  },
+  {
+    id: PLANS,
+    title: 'Plans',
+    does: 'the planner reads it',
+    repos: 'none',
+    readers: ['planner'],
+    reads: [{ agent: 'planner', at: 'session' }],
+  },
+]
+
 function line(id: number) {
   const el = document.getElementById('instruction-' + id)
   if (!el) throw new Error('no line #' + id)
@@ -58,6 +99,7 @@ const row = (target: string, over: Partial<InstructionRow> = {}): InstructionRow
 
 beforeEach(() => {
   localStorage.clear()
+  location.hash = ''
   setTeam([
     {
       id: 'd',
@@ -76,6 +118,7 @@ beforeEach(() => {
   board = testBoard({
     repos: ['group/pictures', 'group/lesson', 'patrol'],
     instruction_use: AGENTS,
+    instruction_targets: TARGETS,
     features: [{ name: 'issues', live: true, ready: true, lead: 'steward' }],
   })
   Object.values(api).forEach(f => f.mockClear())
@@ -87,110 +130,109 @@ afterEach(() => dropLocks(''))
 const form = (instruction?: InstructionRow) =>
   render(<InstructionForm instruction={instruction} onClose={() => undefined} />)
 
-describe('the target of an instruction', () => {
-  it.each([
-    '',
-    'agent:coder',
-    'repo:group/pictures',
-    'repo:group/pictures repo:group/lesson agent:coder agent:reviewer',
-  ])('round-trips %j', target => {
-    const { repos, agents } = parseTarget(target)
-    expect(buildTarget(repos, agents)).toBe(target)
-  })
-
-  it('reads repos and agents apart', () => {
-    expect(parseTarget('agent:coder repo:a/b')).toEqual({ repos: ['a/b'], agents: ['coder'] })
-  })
-})
+const targetField = () => screen.getByLabelText<HTMLSelectElement>(/^Target/)
+const pickTarget = (id: string) => fireEvent.change(targetField(), { target: { value: id } })
+const typeText = (value: string) =>
+  fireEvent.change(screen.getByPlaceholderText('What sessions should do'), { target: { value } })
+const saveBtn = () => screen.getByText('Save').closest('button')
+const inRepos = (...repos: string[]) => ({ marks: repos.map(repo => ({ repo })) })
 
 describe('the instruction form', () => {
-  it('opens a stored repo and agent target with its repos and agents', () => {
-    form(row('repo:group/pictures agent:coder'))
+  it('opens a stored instruction with its target and repos and saves them as they are', async () => {
+    form(row(TEXTS, inRepos('group/pictures')))
+    expect(targetField().value).toBe(TEXTS)
     expect(screen.getByLabelText('Remove group/pictures')).toBeTruthy()
-    expect(screen.getByLabelText('Remove coder')).toBeTruthy()
-  })
-
-  it('opens the everyone case with nothing picked', () => {
-    form(row(''))
-    expect(screen.queryByLabelText(/^Remove /)).toBeNull()
-  })
-
-  it('saves a target it was not asked to change as stored', async () => {
-    form(row('agent:coder repo:group/pictures'))
     fireEvent.click(screen.getByText('Save'))
     await vi.waitFor(() => expect(api.editInstruction).toHaveBeenCalled())
-    expect(api.editInstruction).toHaveBeenCalledWith(1, 'Do it', '', 'agent:coder repo:group/pictures', false)
+    expect(api.editInstruction).toHaveBeenCalledWith(1, 'Do it', '', TEXTS, ['group/pictures'], false)
   })
 
-  it('saves the picked repos and agents as a target', async () => {
+  it('lists every target by its title and says what the picked one does', () => {
     form()
-    fireEvent.change(screen.getByPlaceholderText('What sessions should do'), { target: { value: 'Do it' } })
-    fireEvent.focus(screen.getByLabelText('Every repo'))
+    expect([...targetField().options].map(o => o.textContent)).toEqual(['Pick a target', ...TARGETS.map(t => t.title)])
+    expect(screen.queryByText('the steward reads it')).toBeNull()
+    pickTarget(TRIAGE)
+    expect(screen.getByText('the steward reads it')).toBeTruthy()
+    expect(screen.getByText('reads at issue triage')).toBeTruthy()
+    expect(screen.getByText('standing rule')).toBeTruthy()
+    expect([...targetField().querySelectorAll('optgroup')].map(g => g.label)).toEqual(['issues', 'tasks'])
+    pickTarget(REQUEST)
+    expect(screen.getByText('request, done once')).toBeTruthy()
+  })
+
+  it('saves nothing without a target or a repo its target needs', async () => {
+    form()
+    typeText('Do it')
+    expect(saveBtn()?.title).toBe('Pick a target')
+    fireEvent.click(screen.getByText('Save'))
+    pickTarget(REQUEST)
+    expect(screen.getByText('· required')).toBeTruthy()
+    expect(saveBtn()?.title).toContain('Pick a repo')
+    fireEvent.click(screen.getByText('Save'))
+    expect(api.addInstruction).not.toHaveBeenCalled()
+    fireEvent.focus(screen.getByLabelText('Pick a repo'))
     fireEvent.click(screen.getByText('group/lesson'))
-    fireEvent.focus(screen.getByLabelText('Everyone patrol launches'))
-    fireEvent.click(screen.getByText('Codenick'))
     fireEvent.click(screen.getByText('Save'))
     await vi.waitFor(() => expect(api.addInstruction).toHaveBeenCalled())
-    expect(api.addInstruction).toHaveBeenCalledWith('Do it', '', 'repo:group/lesson agent:coder', false)
+    expect(api.addInstruction).toHaveBeenCalledWith('Do it', '', REQUEST, ['group/lesson'], false)
   })
 
-  it('shows an agent as nick and id, finds it by role or feature and shows no roles', () => {
-    form()
-    const input = screen.getByLabelText('Everyone patrol launches')
-    fireEvent.focus(input)
-    for (const word of ['leader', 'issue']) {
-      fireEvent.change(input, { target: { value: word } })
-      const options = screen.getAllByRole('option')
-      expect(options).toHaveLength(1)
-      expect(options[0].textContent).toMatch(/Stewnick\s*steward$/)
-      expect(options[0].textContent).not.toContain('leader')
-    }
-    fireEvent.change(input, { target: { value: 'gadget' } })
-    expect(screen.getAllByRole('option')[0].textContent).toContain('Inspector Gadget')
+  it('shows the repo picker only for a target that takes repos and sends none otherwise', async () => {
+    form(row(TEXTS, inRepos('group/pictures')))
+    expect(screen.getByText('Repos', { exact: false })).toBeTruthy()
+    pickTarget(TRIAGE)
+    expect(screen.queryByText('Repos', { exact: false })).toBeNull()
+    fireEvent.click(screen.getByText('Save'))
+    await vi.waitFor(() => expect(api.editInstruction).toHaveBeenCalled())
+    expect(api.editInstruction).toHaveBeenCalledWith(1, 'Do it', '', TRIAGE, [], false)
   })
 
-  it('keeps patrol first in the repos list', () => {
+  it('leaves patrol out of the repos list', () => {
     form()
+    pickTarget(TEXTS)
     fireEvent.focus(screen.getByLabelText('Every repo'))
-    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['patrol', 'group/pictures', 'group/lesson'])
+    const repos = screen.getAllByRole('option').map(o => o.textContent)
+    expect(repos).toContain('group/pictures')
+    expect(repos).not.toContain('patrol')
+  })
+
+  it('asks a target of an instruction that has none', () => {
+    form(row('', { state: 'off' }))
+    expect(targetField().value).toBe('')
+    expect(saveBtn()?.title).toBe('Pick a target')
   })
 
   it('counts the text limit in characters, not bytes', async () => {
     form()
+    pickTarget(TRIAGE)
     const field = screen.getByPlaceholderText('What sessions should do')
-    const save = () => screen.getByText('Save').closest('button')
     fireEvent.change(field, { target: { value: 'ы'.repeat(501) } })
     expect(screen.getByText('501 / 500 characters')).toBeTruthy()
-    expect(save()?.title).toBe('Text is over 500 characters')
+    expect(saveBtn()?.title).toBe('Text is over 500 characters')
     fireEvent.click(screen.getByText('Save'))
     expect(api.addInstruction).not.toHaveBeenCalled()
     fireEvent.change(field, { target: { value: 'ы'.repeat(500) } })
     expect(screen.getByText('500 / 500 characters')).toBeTruthy()
     fireEvent.click(screen.getByText('Save'))
-    await vi.waitFor(() => expect(api.addInstruction).toHaveBeenCalledWith('ы'.repeat(500), '', '', false))
-  })
-
-  it('has no role or feature field', () => {
-    form()
-    expect(screen.queryByLabelText('Target')).toBeNull()
-    expect(screen.queryByText(/role:|feature:/)).toBeNull()
+    await vi.waitFor(() => expect(api.addInstruction).toHaveBeenCalledWith('ы'.repeat(500), '', TRIAGE, [], false))
   })
 
   it.each([true, false])('saves the ask-off flag %s on add and edit', async flag => {
-    const { unmount } = form(row('', { ask_off: !flag }))
+    const { unmount } = form(row(TRIAGE, { ask_off: !flag }))
     const box = screen.getByRole('checkbox')
     expect(screen.getByText('Agents may ask to turn it off')).toBeTruthy()
     fireEvent.click(box)
     fireEvent.click(screen.getByText('Save'))
     await vi.waitFor(() => expect(api.editInstruction).toHaveBeenCalled())
-    expect(api.editInstruction).toHaveBeenCalledWith(1, 'Do it', '', '', flag)
+    expect(api.editInstruction).toHaveBeenCalledWith(1, 'Do it', '', TRIAGE, [], flag)
     unmount()
     form()
-    fireEvent.change(screen.getByPlaceholderText('What sessions should do'), { target: { value: 'New' } })
+    typeText('New')
+    pickTarget(TRIAGE)
     if (flag) fireEvent.click(screen.getByRole('checkbox'))
     fireEvent.click(screen.getByText('Save'))
     await vi.waitFor(() => expect(api.addInstruction).toHaveBeenCalled())
-    expect(api.addInstruction).toHaveBeenCalledWith('New', '', '', flag)
+    expect(api.addInstruction).toHaveBeenCalledWith('New', '', TRIAGE, [], flag)
   })
 })
 
@@ -206,14 +248,15 @@ describe('what waits for the user', () => {
 })
 
 const WAITING = [
-  row('agent:coder', {
+  row(TEXTS, {
     id: 2,
     text: 'Quote the job',
     state: 'proposed',
     asker: 'steward',
     reason: 'duplicates keep coming',
   }),
-  row('repo:group/pictures repo:group/lesson', {
+  row(REQUEST, {
+    ...inRepos('group/pictures', 'group/lesson'),
     id: 3,
     text: 'Move the client',
     state: 'off-asked',
@@ -222,7 +265,7 @@ const WAITING = [
     reason: 'done in lesson, pictures still calls it',
     ask_off: true,
   }),
-  row('agent:steward', {
+  row(TRIAGE, {
     id: 4,
     text: 'Take the oldest',
     state: 'off-asked',
@@ -234,9 +277,9 @@ const WAITING = [
 describe('the Instructions page', () => {
   beforeEach(() => {
     board.instructions = [
-      row('', { id: 5, text: 'Be brief' }),
+      row(TEXTS, { ...inRepos('group/pictures'), id: 5, text: 'Be brief' }),
       ...WAITING,
-      row('agent:coder', { id: 6, text: 'Off one', state: 'off' }),
+      row('', { id: 6, text: 'Off one', state: 'off' }),
     ]
   })
 
@@ -251,14 +294,24 @@ describe('the Instructions page', () => {
     expect(screen.getByText(/nothing left/)).toBeTruthy()
   })
 
-  it('shows repo and agent chips, everyone and the ask-off mark', () => {
+  it('shows the target and repo chips and the ask-off mark', () => {
     render(<Instructions />)
-    expect(line(5).getByText('everyone')).toBeTruthy()
-    expect(line(3).getByText('group/pictures')).toBeTruthy()
-    expect(line(3).getByText('group/lesson')).toBeTruthy()
+    expect(line(3).getByText('Work request').closest('[title]')?.getAttribute('title')).toBe('the steward names it')
+    expect(line(3).getByTitle('Repo group/pictures')).toBeTruthy()
+    expect(line(3).getByTitle('Repo group/lesson')).toBeTruthy()
     expect(line(3).getByText('may ask off')).toBeTruthy()
-    expect(line(2).getByText('Codenick')).toBeTruthy()
+    expect(line(5).getByText('Team texts')).toBeTruthy()
+    expect(line(5).getByTitle('Repo group/pictures')).toBeTruthy()
     expect(line(5).queryByText('may ask off')).toBeNull()
+    expect(line(6).getByText('no target')).toBeTruthy()
+  })
+
+  it('shows the marks of a request alone, and the id of a target no feature declares', () => {
+    board.instructions = [...WAITING, row('gone.rule', { ...inRepos('group/lesson'), id: 8 })]
+    render(<Instructions />)
+    expect(line(3).getByText(/^Repos: 2 open/)).toBeTruthy()
+    expect(line(8).queryByText(/^Repos:/)).toBeNull()
+    expect(line(8).getByText('gone.rule')).toBeTruthy()
   })
 
   it('approves a repo done ask', async () => {
@@ -271,6 +324,18 @@ describe('the Instructions page', () => {
     render(<Instructions />)
     fireEvent.click(line(2).getByTitle('Approve'))
     await vi.waitFor(() => expect(api.approveInstruction).toHaveBeenCalledWith(2))
+  })
+
+  it('shows the target of a proposal, lets you change it, and holds Approve while a required repo is missing', () => {
+    board.instructions = [WAITING[0], row(REQUEST, { id: 9, text: 'Move it', state: 'proposed', asker: 'steward' })]
+    render(<Instructions />)
+    expect(line(2).getByText('the coder reads it')).toBeTruthy()
+    expect(line(2).getByText('reads at part code')).toBeTruthy()
+    expect(line(2).getByTitle('Approve').closest('button')?.getAttribute('aria-disabled')).toBeNull()
+    const approve = line(9).getByTitle(/^Pick a repo/)
+    expect(approve.closest('button')?.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(line(9).getByText('Change'))
+    expect(screen.getByText('Edit instruction #9')).toBeTruthy()
   })
 
   it('sends the reason with a reject and blocks an empty one', async () => {
@@ -324,9 +389,9 @@ describe('the Instructions page', () => {
 
   it('shows the limit only as a section error naming the agents past it', () => {
     board.instructions = [
-      row('agent:planner', { id: 7, text: 'Long one', over: true }),
-      row('agent:coder', { id: 8, text: 'Fits' }),
-      row('', { id: 9, text: 'Everyone one', over: true }),
+      row(PLANS, { id: 7, text: 'Long one', over: true }),
+      row(TEXTS, { id: 8, text: 'Over for another', over: true }),
+      row(PLANS, { id: 9, text: 'Long two', over: true }),
     ]
     render(<Instructions />)
     const err = screen.getByRole('alert')
@@ -347,11 +412,11 @@ describe('the Instructions page', () => {
     render(<Instructions />)
     expect(screen.queryByText('Role')).toBeNull()
     expect(screen.getByTitle('State')).toBeTruthy()
-    expect(screen.getByTitle('For')).toBeTruthy()
+    expect(screen.getByTitle('Target')).toBeTruthy()
     expect(screen.getByTitle('Repo')).toBeTruthy()
   })
 
-  it('filters by waiting, off, agent, everyone and repo', async () => {
+  it('filters by waiting, off, target and repo', async () => {
     render(<Instructions />)
     const shown = () => [...document.querySelectorAll('[id^="instruction-"]')].map(e => e.id.slice(12))
     const pick = pickMenu
@@ -360,15 +425,37 @@ describe('the Instructions page', () => {
     await pick('State', /^Waits for you/)
     await expectShown(['2', '3', '4'])
     await pick('State', /^off/)
-    await expectShown(['6'])
+    await expectShown(['2', '3', '4', '6'])
     await pick('State', /^All/)
-    await pick('For', /^Codenick/)
-    await expectShown(['2', '6'])
-    await pick('For', /^everyone/)
-    await expectShown(['3', '5'])
-    await pick('For', /^All/)
+    fireEvent.pointerDown(screen.getByTitle('Target'), { button: 0, ctrlKey: false })
+    expect((await screen.findAllByRole('menuitemradio')).map(i => i.textContent)).toContain('Team texts 2')
+    expect(screen.getByText('issues')).toBeTruthy()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await pick('Target', /^Team texts/)
+    await expectShown(['2', '3', '4', '5'])
+    await pick('Target', /^no target/)
+    await expectShown(['2', '3', '4', '6'])
+    await pick('Target', /^All/)
     await pick('Repo', /^lesson/)
-    await expectShown(['3'])
+    await expectShown(['2', '3', '4'])
+  })
+
+  it('opens a row an anchor names even when the filters hid it', () => {
+    localStorage.setItem('patrol:patrol:instructions:state', JSON.stringify('off'))
+    location.hash = '#/instructions#instruction-5'
+    render(<Instructions />)
+    expect(document.getElementById('instruction-5')).not.toBeNull()
+    location.hash = ''
+  })
+
+  it('shows a waiting row despite persisted filters', () => {
+    localStorage.setItem('patrol:patrol:instructions:state', JSON.stringify('on'))
+    localStorage.setItem('patrol:patrol:instructions:target-id', JSON.stringify(PLANS))
+    localStorage.setItem('patrol:patrol:instructions:repo', JSON.stringify('group/lesson'))
+    localStorage.setItem('patrol:patrol:instructions:author', JSON.stringify('coder'))
+    render(<Instructions />)
+    expect(line(2).getByTitle('Approve')).toBeTruthy()
+    expect(document.getElementById('instruction-5')).toBeNull()
   })
 
   it("names the From menu's authors as the rows do and filters by source", async () => {
@@ -399,6 +486,39 @@ describe('the Instructions page', () => {
   })
 })
 
+describe('a request on the page', () => {
+  const at = (id: number, mark: Partial<InstructionMark>, over: Partial<InstructionRow> = {}) =>
+    row(REQUEST, { id, marks: [{ repo: 'group/pictures', ...mark }], ...over })
+
+  it('starts a task only from a row with start', async () => {
+    board.instructions = [
+      at(4, {}, { start: true }),
+      at(5, { task: 'K-1' }),
+      at(6, {}, { state: 'proposed', start: true }),
+    ]
+    render(<Instructions />)
+    expect(line(5).queryByText('Start task')).toBeNull()
+    expect(line(6).getByText('Start task')).toBeTruthy()
+    fireEvent.click(line(4).getByText('Start task'))
+    await vi.waitFor(() => expect(api.run).toHaveBeenCalledWith('request-task', { id: 4 }))
+  })
+
+  it('shows the offer or the chat that holds it, and the reason of a declined one', () => {
+    board.instructions = [
+      at(4, { offer: 2 }),
+      at(5, { chat: 'chat-7' }),
+      at(6, {}, { state: 'off', rejected: 'not now' }),
+    ]
+    board.moves = [{ id: 9, at: 1, kind: 'instruction', sender: 'foreman', text: 'One upload path', ref: 'offer:2' }]
+    render(<Instructions />)
+    expect(document.getElementById('offer-2')?.textContent).toContain('One upload path')
+    expect(line(4).getByRole('link', { name: 'One upload path' }).getAttribute('href')).toMatch(/#offer-2$/)
+    expect(line(5).getByRole('link', { name: 'chat-7' })).toBeTruthy()
+    expect(line(6).getByText(/not now/)).toBeTruthy()
+    expect(screen.queryByText('Start task')).toBeNull()
+  })
+})
+
 describe('the Patrol row', () => {
   it('counts total, waiting and over', () => {
     render(<InstructionsRow list={[row(''), ...WAITING]} use={AGENTS} />)
@@ -406,7 +526,7 @@ describe('the Patrol row', () => {
   })
 
   it('omits zero counts', () => {
-    render(<InstructionsRow list={[row(''), row('agent:coder')]} use={AGENTS.map(u => ({ ...u, over: false }))} />)
+    render(<InstructionsRow list={[row(''), row(TEXTS)]} use={AGENTS.map(u => ({ ...u, over: false }))} />)
     const text = screen.getByText('Instructions').parentElement?.textContent ?? ''
     expect(text).toContain('2')
     expect(text).not.toMatch(/wait|over/)

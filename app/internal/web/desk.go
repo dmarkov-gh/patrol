@@ -53,8 +53,8 @@ type (
 		PostReplies(ctx context.Context, id int64, replies []tracker.Reply, answer string) error
 		ShipPart(ctx context.Context, id int64, reviewers []string, text string, fix, accept []int, mr tracker.MRText,
 			images, docs []tracker.Blob) error
-		AddInstruction(ctx context.Context, text, detail, target string, askOff bool) (int64, error)
-		EditInstruction(ctx context.Context, id int64, text, detail, target string, askOff bool) error
+		AddInstruction(ctx context.Context, text, detail, target string, repos []string, askOff bool) (int64, error)
+		EditInstruction(ctx context.Context, id int64, text, detail, target string, repos []string, askOff bool) error
 		NoteInstruction(ctx context.Context, id int64, repo, note string) error
 		ApproveInstruction(ctx context.Context, id int64) error
 		RejectInstruction(ctx context.Context, id int64, reason string) error
@@ -512,19 +512,27 @@ func instructionErr(err error) int {
 	return http.StatusInternalServerError
 }
 
-// instructionInput reads an instruction's text, detail, target (empty: everyone) and ask-off flag; ok is false once answered.
-func (s *Server) instructionInput(w http.ResponseWriter, r *http.Request) (text, detail, target string, askOff, ok bool) {
-	text, target = strings.TrimSpace(r.PostFormValue("text")), strings.TrimSpace(r.PostFormValue("target"))
-	detail = strings.TrimSpace(r.PostFormValue("detail"))
+// instructionIn is an instruction as the page posts it.
+type instructionIn struct {
+	text, detail, target string
+	repos                []string
+	askOff               bool
+}
 
-	if text == "" || len(text) > maxSay || !utf8.ValidString(text) || len(target) > maxTarget || !utf8.ValidString(target) ||
-		len(detail) > instruction.MaxDetail || !utf8.ValidString(detail) {
+// instructionInput reads an instruction, its repos separated by spaces; ok is false once answered.
+func (s *Server) instructionInput(w http.ResponseWriter, r *http.Request) (in instructionIn, ok bool) {
+	repos := r.PostFormValue("repos")
+	in = instructionIn{text: strings.TrimSpace(r.PostFormValue("text")), detail: strings.TrimSpace(r.PostFormValue("detail")),
+		target: strings.TrimSpace(r.PostFormValue("target")), repos: strings.Fields(repos), askOff: r.PostFormValue("ask_off") == formTrue}
+
+	if in.text == "" || len(in.text) > maxSay || !utf8.ValidString(in.text) || !validShort(in.target) || !validShort(repos) ||
+		len(in.detail) > instruction.MaxDetail || !utf8.ValidString(in.detail) {
 		s.answer(w, http.StatusBadRequest, "bad instruction")
 
-		return "", "", "", false, false
+		return instructionIn{}, false
 	}
 
-	return text, detail, target, r.PostFormValue("ask_off") == formTrue, true
+	return in, true
 }
 
 // instructionID reads an instruction id; ok is false once the answer is sent.
@@ -551,7 +559,7 @@ func (s *Server) instructionDone(w http.ResponseWriter, err error, flash string)
 }
 
 func (s *Server) instructionPost(w http.ResponseWriter, r *http.Request) {
-	text, detail, target, askOff, ok := s.instructionInput(w, r)
+	in, ok := s.instructionInput(w, r)
 	if !ok {
 		return
 	}
@@ -562,7 +570,7 @@ func (s *Server) instructionPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err := s.desk.AddInstruction(r.Context(), text, detail, target, askOff)
+	_, err := s.desk.AddInstruction(r.Context(), in.text, in.detail, in.target, in.repos, in.askOff)
 	s.instructionDone(w, err, "")
 }
 
@@ -572,7 +580,7 @@ func (s *Server) instructionEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	text, detail, target, askOff, ok := s.instructionInput(w, r)
+	in, ok := s.instructionInput(w, r)
 	if !ok {
 		return
 	}
@@ -583,7 +591,7 @@ func (s *Server) instructionEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.instructionDone(w, s.desk.EditInstruction(r.Context(), id, text, detail, target, askOff), "")
+	s.instructionDone(w, s.desk.EditInstruction(r.Context(), id, in.text, in.detail, in.target, in.repos, in.askOff), "")
 }
 
 func (s *Server) instructionNote(w http.ResponseWriter, r *http.Request) {

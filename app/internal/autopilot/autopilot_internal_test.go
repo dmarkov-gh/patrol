@@ -1,6 +1,7 @@
 package autopilot
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -70,7 +71,10 @@ cd .claude/worktrees/A-1 && echo b > b && git add b && git commit -q -m feature 
 
 	sh(t, p.Work, "git init -q && git add -A && git commit -q -m init")
 
-	return New(p, db, cards, tk, sessions, nil, instruction.New(p, db, sessions)), filepath.Join(dir, "repos", "x"), filepath.Join(dir, "repos", "x", ".claude", "worktrees", "A-1")
+	a = New(p, db, cards, tk, sessions, nil, instruction.New(p, db, sessions))
+	a.traceRetryWait = 0
+
+	return a, filepath.Join(dir, "repos", "x"), filepath.Join(dir, "repos", "x", ".claude", "worktrees", "A-1")
 }
 
 func mr(state string) *mrwatch.MR {
@@ -384,6 +388,69 @@ func TestSaveTraceRedacts(t *testing.T) {
 
 	if want := "step 1\nexport T=[redacted]\nstep 2 " + helmBusy + "\n"; string(got) != want {
 		t.Errorf("saved %q, want %q", got, want)
+	}
+}
+
+func TestSaveTraceRetriesEmpty(t *testing.T) {
+	t.Parallel()
+	a, _, _ := setup(t)
+
+	calls := 0
+	a.gitlab = gitlab.NewWithHTTP(&gitlab.Config{Host: "gitlab.test", TokenCommand: []string{"echo", "t"}, Timeout: time.Minute, Parallel: 1}, &http.Client{Transport: roundTrip(func(string) string {
+		calls++
+		if calls == 1 {
+			return " \n"
+		}
+
+		return "boom"
+	})})
+
+	m := mr("opened")
+	m.ProjectID = 1
+
+	file, _ := a.saveTrace(t.Context(), m, 5)
+	if file == "" || calls != 2 {
+		t.Fatalf("file %q after %d calls", file, calls)
+	}
+
+	if got, err := os.ReadFile(filepath.Join(a.paths.Work, "tasks", "A-1", "ci-5.log")); err != nil || string(got) != "boom" {
+		t.Errorf("saved %q: %v", got, err)
+	}
+}
+
+func TestSaveTraceEmptyNoFile(t *testing.T) {
+	t.Parallel()
+	a, _, _ := setup(t)
+
+	calls := 0
+	a.gitlab = gitlab.NewWithHTTP(&gitlab.Config{Host: "gitlab.test", TokenCommand: []string{"echo", "t"}, Timeout: time.Minute, Parallel: 1}, &http.Client{Transport: roundTrip(func(path string) string {
+		if strings.HasSuffix(path, "/trace") {
+			calls++
+
+			return "  "
+		}
+
+		return `[{"id":5,"name":"build","failure_reason":"script_failure"}]`
+	})})
+
+	var said []string
+
+	a.say = func(format string, args ...any) { said = append(said, fmt.Sprintf(format, args...)) }
+
+	m := mr("opened")
+	m.ProjectID = 1
+
+	names, logs := a.describeJobs(t.Context(), m, []forge.Job{{ID: 5, Name: "build", FailureReason: "script_failure"}})
+	if len(logs) != 0 || calls != traceAttempts || !strings.Contains(names[0], "[trace unavailable]") {
+		t.Errorf("names %q logs %q calls %d", names, logs, calls)
+	}
+
+	if _, err := os.Stat(filepath.Join(a.paths.Work, "tasks", "A-1", "ci-5.log")); err == nil {
+		t.Error("an empty trace was written")
+	}
+
+	if len(said) != 1 || !strings.Contains(said[0], "job 5") {
+		t.Errorf("journal lines %q", said)
 	}
 }
 

@@ -37,7 +37,6 @@ import {
   kilo,
   leaderCritter,
   leaderName,
-  leaderOf,
   LevelApprove,
   LevelReview,
   levelOf,
@@ -62,6 +61,7 @@ import {
   RunControl,
   Section,
   shortRepo,
+  ShowMore,
   Skeleton,
   STAGES,
   StageTrack,
@@ -79,6 +79,7 @@ import {
   useNow,
   usePanel,
   usePoll,
+  useShown,
   WaitMR,
   WaitUserAction,
   type Draft,
@@ -119,13 +120,22 @@ function stepTone(s: Step): Tone | undefined {
   return s.ended ? undefined : 'work'
 }
 
-// The authors' replies patrol handed the inspector for this review.
-function authorReplies(b: Board, id: number) {
-  const tag = `#${id} `
-  return (leaderOf(b, INSPECTOR)?.messages ?? [])
-    .filter(m => m.body.startsWith(tag) && m.body.includes('the author replied'))
-    .map(m => ({ at: m.at, text: m.body.slice(m.body.indexOf('\n') + 1) }))
+type Reply = { n: number; who?: string; text: string; unread: boolean; at?: number }
+
+// The stored replies of the review, newest first; patrol keeps each as `NAME on DISCUSSION: TEXT` and only the newest one's time.
+function repliesOf(c: ItemView): Reply[] {
+  const read = c.extra?.replies_read ?? 0
+  const at = Date.parse(c.extra?.reply_at ?? '') / 1000
+  return (c.extra?.replies ?? [])
+    .map((r, n, all) => {
+      const [, who, text] = /^(\S+) on \S+: (.*)$/s.exec(r) ?? []
+      return { n, who, text: text ?? r, unread: n >= read, at: n === all.length - 1 ? at : undefined }
+    })
+    .reverse()
 }
+
+// Whether the user may start the review again: it is done or waits for its author.
+const mayAgain = (c: ItemView) => c.state === 'done' || (c.state === 'waiting' && c.waiting.reason === 'author')
 
 const openPick = (c: ItemView) => [...(c.asks ?? [])].reverse().find(a => !a.answered) ?? c.ask
 
@@ -325,6 +335,19 @@ function useReviewControls(
       title="Review now: start the review at level review, beyond the slots"
     />
   )
+  const againAct: StepAct | undefined =
+    c && mayAgain(c) ? { cmd: 'review-take', args: { id }, label: 'Review again' } : undefined
+  const again = againAct && (
+    <Cmd
+      cmd=""
+      start="reviews"
+      icon={<RotateCcw className="size-3.5" />}
+      className={ICON_ONLY}
+      ariaLabel="Review again"
+      title="Review again: start the review at level review, with an optional comment"
+      onPress={() => setActing(againAct)}
+    />
+  )
   const byHand = !!c && c.state === 'done' && levelOf(c) === LevelApprove && !c.extra?.auto && !c.extra?.verdict
   const handApprove = byHand && (
     <Cmd
@@ -397,10 +420,14 @@ function useReviewControls(
       }
     />
   )
-  // Of Resume, Retry, Review now and Approve only the first that applies is a button, and none while a chat is open.
-  const lead = [resume && 'resume', retryBtn && 'retry', take && 'take', (handApprove || approve) && 'approve'].find(
-    Boolean,
-  )
+  // Of Resume, Retry, Review now, Review again and Approve only the first that applies is a button, none while a chat is open.
+  const lead = [
+    resume && 'resume',
+    retryBtn && 'retry',
+    take && 'take',
+    again && 'again',
+    (handApprove || approve) && 'approve',
+  ].find(Boolean)
   const only = (key: string, node: ReactNode) => (!chatOpen && lead === key ? node : undefined)
   const levelTag = level !== LevelReview && (
     <Tag key="level" tone={LEVEL_TONE[level] ?? 'idle'} title={LEVEL_DOES[level]}>
@@ -450,6 +477,7 @@ function useReviewControls(
   )
   return {
     idle,
+    again: chatOpen ? undefined : againAct,
     word,
     say: answering ? { ...word, tone: 'work' as const } : word,
     line: s ? (s.agents?.[0]?.desc ?? (answering ? 'answering your comment' : 'reading the change')) : idleLine,
@@ -539,6 +567,18 @@ function useReviewControls(
         start: 'reviews',
         button: only('take', take),
       },
+      !!againAct &&
+        !chatOpen && {
+          label: 'Review again',
+          icon: <RotateCcw className="size-3.5" />,
+          onSelect: () => {
+            picked.current = true
+            setActing(againAct)
+          },
+          sends: true,
+          start: 'reviews',
+          button: only('again', again),
+        },
       !!(handApprove || approve) && {
         label: 'Approve',
         icon: <Check className="size-3.5" />,
@@ -730,21 +770,62 @@ function Steps({ c, pending, err }: { c: ItemView; pending?: boolean; err?: stri
   )
 }
 
-function Replies({ id }: { id: number }) {
-  const b = useLoadedBoard()
+function ReplyRow({ r }: { r: Reply }) {
   const panel = usePanel()
-  const replies = authorReplies(b, id)
+  return (
+    <div className={clsx('border-t border-line first:border-t-0', panel ? 'px-3 py-2' : 'px-4 py-2.5')}>
+      <Fold>
+        <Md className="max-w-[60rem]">{r.text}</Md>
+      </Fold>
+      <Meta items={[r.who, !!r.at && <Age key="age" epoch={r.at} className="text-[11px] text-faint" />]} />
+    </div>
+  )
+}
+
+// The replies no review has read yet, beside the Review again that hands them to the reviewer.
+function UnreadReplies({ c, again, onAct }: { c: ItemView; again?: StepAct; onAct: OnAct }) {
+  const unread = repliesOf(c).filter(r => r.unread)
+  const { shown, hidden, more } = useShown(unread)
+  if (!unread.length) return null
+  return (
+    <Section
+      id="review-unread"
+      title="New replies"
+      count={unread.length}
+      fixed
+      flush
+      right={
+        again && (
+          <Cmd
+            cmd=""
+            start="reviews"
+            icon={<RotateCcw className="size-3.5" />}
+            label="Review again"
+            title="Start the review again, with an optional comment; the reviewer reads these replies"
+            onPress={() => onAct(again)}
+          />
+        )
+      }
+    >
+      {shown.map(r => (
+        <ReplyRow key={r.n} r={r} />
+      ))}
+      <ShowMore hidden={hidden} onShow={more} />
+    </Section>
+  )
+}
+
+// The replies a finished review has read.
+function EarlierReplies({ c }: { c: ItemView }) {
+  const replies = repliesOf(c).filter(r => !r.unread)
+  const { shown, hidden, more } = useShown(replies)
   if (!replies.length) return null
   return (
-    <Section id="review-replies" title="Author replies" count={replies.length} fixed flush>
-      {replies.map(r => (
-        <div key={r.at} className={clsx('border-t border-line first:border-t-0', panel ? 'px-3 py-2' : 'px-4 py-2.5')}>
-          <Fold>
-            <Md className="max-w-[60rem]">{r.text}</Md>
-          </Fold>
-          <Age epoch={r.at} className="text-[11px] text-faint" />
-        </div>
+    <Section id="review-replies" title="Earlier replies" count={replies.length} fixed flush>
+      {shown.map(r => (
+        <ReplyRow key={r.n} r={r} />
       ))}
+      <ShowMore hidden={hidden} onShow={more} />
     </Section>
   )
 }
@@ -793,6 +874,7 @@ export function ReviewPage({
     <>
       {c && !panel && !before && <DecidedLine c={c} />}
       {acting && <StepNote key={actKey(acting)} act={acting} onClose={() => setActing(null)} />}
+      {c && <UnreadReplies c={c} again={ctl.again} onAct={setActing} />}
       {c && asked && (
         <div className={clsx(panel && 'border-b border-line p-3')}>
           <PickBox c={c} />
@@ -812,7 +894,7 @@ export function ReviewPage({
           reload={() => void reload()}
         />
       )}
-      {c && <Replies id={c.id} />}
+      {c && <EarlierReplies c={c} />}
       {c && <Steps c={c} pending={pending} err={fullErr} />}
       <Section id="review-activity" title="Activity">
         <Timeline filter={{ item: Number(id) }} fixed={fixed?.events} />

@@ -869,6 +869,20 @@ func TestDumpWithoutFeedSaysStale(t *testing.T) {
 	}
 }
 
+func TestDumpDeskHoldsNoDiff(t *testing.T) {
+	t.Parallel()
+
+	_, desk := DumpPreview(roundTrip(t, banterDump(t)))
+
+	if d, err := desk.Diff(t.Context(), "DEMO-101", "patrol", "main", ""); !errors.Is(err, errNoDumpDiff) || d != nil {
+		t.Errorf("task diff: %+v, %v; want the no-diff error", d, err)
+	}
+
+	if d, err := desk.IssueDiff(t.Context(), 97); !errors.Is(err, errNoDumpDiff) || d != nil {
+		t.Errorf("issue diff: %+v, %v; want the no-diff error", d, err)
+	}
+}
+
 func TestDumpRoundTrip(t *testing.T) {
 	t.Parallel()
 

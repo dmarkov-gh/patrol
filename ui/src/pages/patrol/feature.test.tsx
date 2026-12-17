@@ -569,6 +569,34 @@ describe('FeaturePage', () => {
     expect(tabNames()).toEqual(['Pins', 'Sidebar', 'History'])
   })
 
+  it('draws a Targets tab with the feature’s own targets, each linking Instructions filtered to it', () => {
+    const target = (id: string, title: string) => ({
+      id,
+      title,
+      does: title + ' does',
+      repos: 'none',
+      readers: ['coder'],
+      reads: [{ agent: 'coder', at: 'part code' }],
+    })
+    show(
+      'net',
+      { instruction_targets: [target('net.rule', 'Net rule'), target('other.rule', 'Other rule')] },
+      undefined,
+      'Targets',
+    )
+    expect(tabNames()).toContain('Targets')
+    expect(screen.getByText('Net rule')).toBeTruthy()
+    expect(screen.queryByText('Other rule')).toBeNull()
+    expect(screen.getByText('reads at part code')).toBeTruthy()
+    const link = screen.getByRole('link', { name: 'Instructions' })
+    expect(link.getAttribute('href')).toBe('#/patrol/instructions')
+    fireEvent.click(link)
+    expect(JSON.parse(localStorage.getItem('patrol:patrol:instructions:target-id') ?? '""')).toBe('net.rule')
+    cleanup()
+    show('net')
+    expect(tabNames()).not.toContain('Targets')
+  })
+
   it('draws an Access tab with grants, grantees, seats and the controls table, none without access', () => {
     const access = feature({
       name: 'acc',
@@ -622,11 +650,36 @@ describe('FeaturePage', () => {
     expect(screen.queryByRole('heading', { name: /^Power/ })).toBeNull()
   })
 
-  it('sends plugins from the Update of a held plugins feature', () => {
+  it('lists the plugin versions and offers Update only while a plugin of a ready plugins feature is behind', () => {
     runMock.mockClear()
-    show('plugins')
+    const plugin = (profile: string, name: string, version: string, latest: string) => ({
+      marketplace: 'acme',
+      profile,
+      plugin: name,
+      version,
+      latest,
+    })
+    const plugins = [
+      plugin('patrol', 'rules', '1.0.0', '1.1.0'),
+      plugin('patrol', 'tools', '2.0.0', '2.0.0'),
+      plugin('work', 'rules', '1.0.0', '1.1.0'),
+    ]
+    const features = [feature({ name: 'plugins' })]
+    const { container } = show('plugins', { features, plugins })
+    const row = (name: string) => container.querySelector(`[data-plugin="${name}"]`)?.textContent
+    expect(row('rules')).toBe('rulespatrol, work1.0.0 -> 1.1.0')
+    expect(row('tools')).toBe('toolspatrol2.0.0')
+    expect(screen.getByText('claude plugin update')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Update' }))
     expect(runMock.mock.calls[0].slice(0, 2)).toEqual(['plugins', undefined])
+    cleanup()
+    show('plugins', { features, plugins: [plugins[1], plugin('patrol', 'unread', '1.0.0', '')] })
+    expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
+    expect(screen.queryByText('claude plugin update')).toBeNull()
+    cleanup()
+    show('plugins', { features: [feature({ name: 'plugins', ready: false, off_by: 'plugins' })], plugins })
+    expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
+    expect(screen.queryByText('claude plugin update')).toBeNull()
     cleanup()
     show('tasks')
     expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()

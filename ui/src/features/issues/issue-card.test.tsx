@@ -3,7 +3,17 @@ import type { ReactElement } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { Before, dropLocks, isGroom, isResult, PanelContext, setRegistry, toIssueRow, Who } from '../../sdk'
+import {
+  Before,
+  dropLocks,
+  isGroom,
+  isResult,
+  PairContext,
+  PanelContext,
+  setRegistry,
+  toIssueRow,
+  Who,
+} from '../../sdk'
 import { HEAD_SIZE, MemberHead, Name, newest, summed, TEST_NICKS, testArea, testBoard } from '../../sdk/testing'
 import { IssueCard } from './issue-card'
 
@@ -411,6 +421,19 @@ describe('an asking issue', () => {
     const { container } = render(<IssueCard id="7" issue={row} />)
     return container.querySelector('textarea')?.getAttribute('placeholder') ?? ''
   }
+
+  it('leaves the ask and the composer to the wide tab on a paired panel', () => {
+    const row = asking('groom', ['Rework'])
+    const { container, getByRole } = render(
+      <PairContext.Provider value={{ paired: true, wideRoute: 'issues/issue/7' }}>
+        <IssueCard id="7" issue={row} />
+      </PairContext.Provider>,
+    )
+    expect(getByRole('heading', { level: 1 })).toBeTruthy()
+    expect(container.querySelector('[data-hero]')).not.toBeNull()
+    expect(container.querySelector('textarea')).toBeNull()
+    expect(container.querySelector('#steward-move')).toBeNull()
+  })
 
   it('shows no Changes and says Answer, not Rework, on a triage ask', () => {
     const row = asking('triage', ['Answer', 'Drop'])
@@ -1554,7 +1577,7 @@ describe('the issue page order', () => {
 
     render(<PanelContext.Provider value={false}>{card}</PanelContext.Provider>)
     const wide = parts()
-    expect(wide.left.nextElementSibling).toBe(wide.right)
+    expect(wide.left.nextElementSibling?.contains(wide.right)).toBe(true)
     expect(wide.right.querySelector('#issue-diff')).toBeNull()
 
     const oneColumn = (ui: ReactElement) => {
@@ -1583,12 +1606,13 @@ describe('the issue page order', () => {
         <IssueCard id="7" issue={asking} />
       </PanelContext.Provider>,
     )
-    const { left, right } = parts()
+    const { right } = parts()
+    const diffBlock = document.getElementById('issue-diff')
     for (const id of ['message-3', 'steward-move']) {
       const block = document.getElementById(id)
-      if (!block) throw new Error('no block ' + id)
-      expect(left.contains(block) || right.contains(block)).toBe(false)
-      expect(block.compareDocumentPosition(left)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      if (!block || !diffBlock) throw new Error('no block ' + id)
+      expect(right.contains(block)).toBe(false)
+      expect(block.compareDocumentPosition(diffBlock)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     }
     held.moves = []
   })

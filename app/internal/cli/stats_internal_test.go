@@ -236,10 +236,10 @@ func TestStatsStoredChainParts(t *testing.T) {
 		if _, eerr := tr.EndStep(ctx, st.ID, &tracker.End{Result: tracker.ResDone}); eerr != nil {
 			t.Fatal(eerr)
 		}
-	}
 
-	if _, uerr := db.ExecContext(ctx, `UPDATE launch SET base_tokens = 5`); uerr != nil {
-		t.Fatal(uerr)
+		if ferr := tr.SetFresh(ctx, st.ID, "ttl"); ferr != nil {
+			t.Fatal(ferr)
+		}
 	}
 
 	_, out, _, err := runStatsStored(t, k, "-b", "chain")
@@ -247,7 +247,7 @@ func TestStatsStoredChainParts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !strings.HasPrefix(out, "part coder") || !strings.Contains(out, "resumed 100.0% (1)") || strings.Contains(out, "landed") {
+	if !strings.HasPrefix(out, "part coder") || !strings.Contains(out, "ttl 1") || strings.Contains(out, "landed") {
 		t.Errorf("chain of a part:\n%s", out)
 	}
 }
@@ -267,6 +267,8 @@ func TestChainGroups(t *testing.T) {
 		{ID: 2, Role: "coder", Round: 2},
 		{ID: 3, Role: "reviewer", Round: 1},
 		{ID: 4, Role: "coder", Round: 1},
+		{ID: 5, Role: "reviewer", Round: 2},
+		{ID: 6, Role: "reviewer", Round: 3},
 	}
 
 	cacheOf := func(n int) *launch.Usage { return &launch.Usage{FirstCacheCreation: &n} }
@@ -281,15 +283,23 @@ func TestChainGroups(t *testing.T) {
 	first := launch.Launch{Session: tracker.StepSession(1, "reviewer", 3), Tokens: 9000, BaseTokens: 5}
 	early := launch.Launch{Session: tracker.StepSession(1, "coder", 4), Tokens: 9000, BaseTokens: 5}
 
+	why := map[int64]string{1: "model", 2: "ttl", 5: "not_isolated"}
+	refused := launch.Launch{Session: tracker.StepSession(1, "reviewer", 5)}
+	unknown := launch.Launch{Session: tracker.StepSession(1, "reviewer", 6)}
+
 	rows := slices.Concat(
 		sizeRows(issues),
-		roleRows(laterRounds(steps, []*launch.Launch{&fresh, &resumed, &first, &early})),
+		roleRows(laterRounds(steps, why, []*launch.Launch{&fresh, &resumed, &first, &early, &refused, &unknown})),
 	)
 
 	want := []string{
 		"S       2 landed · weighted tokens 200.0k · 20.0 min · 2.0 review rounds",
 		"coder           2 rounds ≥2 · resumed 50.0% (1) · first cache creation 12.0k ×2 · " +
-			"fresh ×1 tokens 1.0k requests 10.0 tool calls 4.0 · resumed ×1 tokens 3.0k requests 20.0 tool calls 8.0",
+			"fresh ×1 tokens 1.0k requests 10.0 tool calls 4.0 · resumed ×1 tokens 3.0k requests 20.0 tool calls 8.0 · " +
+			"fresh because model 1",
+		"reviewer        2 rounds ≥2 · resumed 0.0% (0) · first cache creation - · " +
+			"fresh ×2 tokens 0.0k requests 0.0 tool calls 0.0 · resumed ×0 tokens - requests - tool calls - · " +
+			"fresh because not_isolated 1, unrecorded 1",
 	}
 
 	if !slices.Equal(rows, want) {

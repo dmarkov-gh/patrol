@@ -49,7 +49,7 @@ func Declaration() sdk.Module {
 				Service: sdk.ServiceKubernetes, Refresh: true,
 				Does: []string{"follows open rollouts", "publishes their status"}},
 			{ID: sdk.JobDeployedRefs, Rank: 140, Class: sdk.JobClassNetwork,
-				Every: 2 * time.Minute, Timeout: time.Minute,
+				Every: 5 * time.Minute, Timeout: time.Minute,
 				Label:   "Deployed",
 				Service: sdk.ServiceKubernetes, Slot: sdk.SlotMRs, Refresh: true,
 				Does: []string{"reads what each env runs", "fills task run rows"}},

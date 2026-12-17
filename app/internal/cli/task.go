@@ -272,6 +272,8 @@ func checkTaken(ctx context.Context, a *app.App, key string, d *tasks.Design) er
 			switch {
 			case !x.Live():
 				return fmt.Errorf("part %s: instruction %d is %s", s.Name, id, x.State)
+			case !a.Instructions.IsRequest(&x):
+				return fmt.Errorf("part %s: instruction %d: %w", s.Name, id, instruction.ErrNotRequest)
 			case i < 0 || x.Marks[i].DoneAt != 0:
 				return fmt.Errorf("part %s: instruction %d is not open in %s", s.Name, id, s.Repo)
 			case x.Marks[i].Task != "" && x.Marks[i].Task != key:

@@ -390,6 +390,99 @@ func threadsAsked(t *testing.T) (*hist, Decision) {
 	return h, d
 }
 
+// A Post that leaves a question thread unanswered asks again; an answer or no question awaits the team.
+func TestPartFinishQuestionLeftAfterPost(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name     string
+		answer   string
+		question bool
+		resolved bool
+		unread   bool
+		want     move
+	}{
+		{"blank answer", "", true, false, false, move{AskUser, ""}},
+		{"answered", "yes, v2 only", true, false, false, move{Await, tracker.StepTeamReview}},
+		{"no question", "", false, false, false, move{Await, tracker.StepTeamReview}},
+		{"resolved on the MR", "", true, true, false, move{Await, tracker.StepTeamReview}},
+		{"threads unread", "", true, false, true, move{Hold, ""}},
+	} {
+		h, d := threadsAsked(t)
+		h.in.Threads.Threads[0].Question = c.question
+		h.in.ThreadsUnread = c.unread
+
+		if c.resolved {
+			h.in.ResolvedThreads = []string{"d1"}
+		}
+
+		h.asked(d.Ask.Options, "Post")
+		h.in.Asks[len(h.in.Asks)-1].AnswerText = c.answer
+		h.do(tracker.StepPost, tracker.ResPosted)
+		h.in.ThreadsAt = h.next * 10
+
+		got := Next(&h.in)
+		if got.Kind != c.want.kind || got.Step != c.want.step || c.want.kind == AskUser && got.Ask.Kind != AskThreads {
+			t.Errorf("%s: %+v, want %s %s", c.name, got, c.want.kind, c.want.step)
+		}
+	}
+}
+
+// A Post answer with no text after a Post starts no new Post and opens no second ask for the same step; with text it
+// posts and tells the foreman.
+func TestPostReplyNeedsFreshDraft(t *testing.T) {
+	t.Parallel()
+
+	h, d := threadsAsked(t)
+	h.asked(d.Ask.Options, "Post")
+	h.do(tracker.StepPost, tracker.ResPosted)
+	h.in.ThreadsAt = h.next * 10
+
+	if got := Next(&h.in); got.Kind != AskUser || got.Ask.Kind != AskThreads {
+		t.Fatalf("first blank answer: %+v, want the questions ask", got)
+	}
+
+	h.asked(d.Ask.Options, "Post")
+	h.in.Asks[len(h.in.Asks)-1].Step = h.in.Steps[len(h.in.Steps)-1].ID
+
+	if got := Next(&h.in); got.Kind != Hold {
+		t.Fatalf("second blank answer: %+v, want a hold", got)
+	}
+
+	h.in.Asks[len(h.in.Asks)-1].AnswerText = "yes, v2 only"
+
+	if got := Next(&h.in); got.Kind == Hold || got.Step != tracker.StepPost || got.Reason != "yes, v2 only" {
+		t.Fatalf("answer with text: %+v, want Post with the text", got)
+	}
+}
+
+// A Post answer with no text after a code round that changed the tree runs Post to push the head, whatever is left.
+func TestPostAnswerPushesRebasedHead(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name     string
+		question bool
+	}{
+		{"questions left", true},
+		{"no question", false},
+	} {
+		h, d := threadsAsked(t)
+		h.in.Threads.Threads[0].Question = c.question
+		h.asked(d.Ask.Options, "Post")
+		h.do(tracker.StepPost, tracker.ResPosted)
+
+		h.in.Tree = "t2"
+
+		h.do(tracker.StepCode, tracker.ResDone).passed().do(tracker.StepReview, tracker.ResClean).do(tracker.StepDraft, tracker.ResDone)
+		h.in.ThreadsAt = h.next * 10
+		h.asked(d.Ask.Options, "Post")
+		h.in.Asks[len(h.in.Asks)-1].Step = h.in.Steps[len(h.in.Steps)-1].ID
+
+		want(t, c.name, &h.in, move{Post, tracker.StepPost})
+	}
+}
+
 // Ship and threads asks make the step they wait on current; the others leave the newest step.
 func TestPartAskRouteCurrent(t *testing.T) {
 	t.Parallel()

@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"patrol/internal/proc"
 )
 
 const (
@@ -572,7 +574,7 @@ func CheckMake(w string) error {
 
 // CheckMakeRun vets the clone s before make runs outside the sandbox: Makefile, *.mk and symlinks (bar node_modules,
 // vendor) match checkout r or base, a Makefile or *.mk also followed or applied[rel]'s SHA-256; a differing .env* passes envCheck.
-func CheckMakeRun(s, r string, base, followed Base, applied map[string][]string) error {
+func CheckMakeRun(ctx context.Context, s, r string, base, followed Base, applied map[string][]string) error {
 	entries, err := os.ReadDir(s)
 	if err != nil {
 		return bad("worktree", s)
@@ -591,7 +593,7 @@ func CheckMakeRun(s, r string, base, followed Base, applied map[string][]string)
 
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), ".env") && !strings.HasSuffix(e.Name(), ctmplSuffix) {
-			if eerr := checkEnvFile(s, r, e, base, inherited, names); eerr != nil {
+			if eerr := checkEnvFile(ctx, s, r, e, base, inherited, names); eerr != nil {
 				return eerr
 			}
 		}
@@ -600,7 +602,9 @@ func CheckMakeRun(s, r string, base, followed Base, applied map[string][]string)
 	return nil
 }
 
-func checkEnvFile(s, r string, e os.DirEntry, base Base, inherited, names map[string]bool) error {
+func checkEnvFile(ctx context.Context, s, r string, e os.DirEntry, base Base, inherited map[string]string,
+	names map[string]bool,
+) error {
 	if !e.Type().IsRegular() {
 		return fmt.Errorf("%w %s is not a regular file", ErrArg, e.Name())
 	}
@@ -613,7 +617,14 @@ func checkEnvFile(s, r string, e os.DirEntry, base Base, inherited, names map[st
 	want, rerr := os.ReadFile(filepath.Join(r, e.Name()))
 	same := rerr == nil && bytes.Equal(data, want) || baseHolds(base, e.Name(), false, data)
 
-	for i, l := range strings.Split(string(data), "\n") {
+	lines := strings.Split(string(data), "\n")
+
+	known := inherited
+	if !same {
+		known = withGoDefaults(ctx, lines, inherited)
+	}
+
+	for i, l := range lines {
 		k, v, _ := strings.Cut(l, "=")
 		if key := strings.Trim(k, " \t?:"); names[key] {
 			return fmt.Errorf("%w %s line %d: %s names an include", ErrArg, e.Name(), i+1, key)
@@ -621,7 +632,7 @@ func checkEnvFile(s, r string, e os.DirEntry, base Base, inherited, names map[st
 
 		l = strings.TrimSuffix(l, "\r")
 
-		if !same && (envCheck(l, inherited) != nil || envValueUnsafe(l, v)) {
+		if !same && !envSameAsInherited(l, known) && (envCheck(l, inherited) != nil || envValueUnsafe(l, v)) {
 			return fmt.Errorf("%w %s line %d: %q", ErrArg, e.Name(), i+1, l)
 		}
 	}
@@ -848,15 +859,56 @@ func otherMakefile(w string, entries []os.DirEntry) error {
 	return nil
 }
 
-func inheritedEnv() map[string]bool {
-	inherited := map[string]bool{}
+func inheritedEnv() map[string]string {
+	inherited := map[string]string{}
 
 	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		inherited[k] = true
+		k, v, _ := strings.Cut(kv, "=")
+		inherited[k] = v
 	}
 
 	return inherited
+}
+
+// withGoDefaults adds to inherited the Go cache dirs make derives itself, when a line names one it does not inherit.
+func withGoDefaults(ctx context.Context, lines []string, inherited map[string]string) map[string]string {
+	if !slices.ContainsFunc(lines, func(l string) bool {
+		name, _, _ := strings.Cut(l, "=")
+		name = strings.TrimRight(name, " \t?:")
+		_, ok := inherited[name]
+
+		return !ok && (name == "GOCACHE" || name == "GOMODCACHE")
+	}) {
+		return inherited
+	}
+
+	known := proc.DefaultGoCaches(ctx)
+	if known == nil {
+		return inherited
+	}
+
+	maps.Copy(known, inherited)
+
+	return known
+}
+
+// envSameAsInherited reports whether l sets an inherited variable to the value make already gets, quotes included.
+// SHELL, which make ignores from its environment, and the names patrol may override for make never count.
+func envSameAsInherited(l string, inherited map[string]string) bool {
+	m := envLine.FindStringSubmatch(l)
+	if m == nil {
+		return false
+	}
+
+	n := m[1]
+	if n == varShell || n == "PATH" || strings.HasPrefix(n, "MAKE") || strings.HasPrefix(n, "GIT_") ||
+		strings.HasPrefix(n, "PATROL_") {
+		return false
+	}
+
+	v, ok := inherited[n]
+
+	return ok && v == m[2]
 }
 
 // setWords reports whether s is `--set K=V` pairs separated by single spaces.
@@ -883,8 +935,8 @@ func envComment(l string) error {
 	return nil
 }
 
-func envCheck(l string, inherited map[string]bool) error {
-	if strings.TrimSpace(l) == "" {
+func envCheck(l string, inherited map[string]string) error {
+	if strings.TrimSpace(l) == "" || envSameAsInherited(l, inherited) {
 		return nil
 	}
 
@@ -904,7 +956,8 @@ func envCheck(l string, inherited map[string]bool) error {
 		}
 	}
 
-	if n := m[1]; n == varShell || strings.HasPrefix(n, "MAKE") || inherited[n] {
+	n := m[1]
+	if _, ok := inherited[n]; ok || n == varShell || strings.HasPrefix(n, "MAKE") {
 		return ErrArg
 	}
 

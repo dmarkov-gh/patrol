@@ -38,10 +38,12 @@ type Stubs struct {
 	OnCheckStepAsk   func(ctx context.Context, item int64, step string, a *tracker.StepAsk) error
 	OnDropOverturned func(ctx context.Context, item int64) ([]int64, error)
 
-	OnArmChecks    func(ctx context.Context, item int64) error
-	OnArmBound     func(ctx context.Context, item int64, bind string) error
-	OnAskOff       func(ctx context.Context, agent string, i *tracker.Item, a *tracker.AskOff) error
-	OnInstruct     func(ctx context.Context, source, repo, text, detail string) error
+	OnArmChecks func(ctx context.Context, item int64) error
+	OnArmBound  func(ctx context.Context, item int64, bind string) error
+	OnAskOff    func(ctx context.Context, agent string, i *tracker.Item, a *tracker.AskOff) error
+	OnInstruct  func(ctx context.Context, agent, source, target string, repos []string, text, detail string) error
+	// Targets are the ids every agent may propose into.
+	Targets        []string
 	OnInstructions func(ctx context.Context, agent string, i *tracker.Item) string
 
 	OnSettings      func(role string) (string, error)
@@ -213,7 +215,7 @@ func (s *Stubs) ArmBound(ctx context.Context, item int64, bind string) error {
 	return s.OnArmBound(ctx, item, bind)
 }
 
-func (s *Stubs) AskOff(ctx context.Context, agent string, i *tracker.Item, a *tracker.AskOff) error {
+func (s *Stubs) AskOff(ctx context.Context, agent, _ string, i *tracker.Item, a *tracker.AskOff) error {
 	if s.OnAskOff == nil {
 		return nil
 	}
@@ -221,15 +223,17 @@ func (s *Stubs) AskOff(ctx context.Context, agent string, i *tracker.Item, a *tr
 	return s.OnAskOff(ctx, agent, i, a)
 }
 
-func (s *Stubs) Instruct(ctx context.Context, source, repo, text, detail string) error {
+func (s *Stubs) Instruct(ctx context.Context, agent, source, target string, repos []string, text, detail string) error {
 	if s.OnInstruct == nil {
 		return nil
 	}
 
-	return s.OnInstruct(ctx, source, repo, text, detail)
+	return s.OnInstruct(ctx, agent, source, target, repos, text, detail)
 }
 
-func (s *Stubs) Instructions(ctx context.Context, agent string, i *tracker.Item) string {
+func (s *Stubs) Proposable(string) []string { return s.Targets }
+
+func (s *Stubs) Instructions(ctx context.Context, agent, _ string, i *tracker.Item) string {
 	if s.OnInstructions == nil {
 		return ""
 	}

@@ -162,9 +162,9 @@ export function Critter({
       ) : (
         figure
       )}
-      {!head && rig.laptop && <Laptop />}
+      {!head && rig.laptop && <Laptop paws={rig.prop ? 'left' : 'both'} />}
       {!head && (posed || !rig.by) && rig.around?.()}
-      {!head && !bot && (
+      {!head && !bot && !rig.grips && (
         <>
           <ellipse className="paw-l" cx="19" cy="46" rx="3.4" ry="2.3" fill={pawFill(species, c)} />
           <ellipse className="paw-r" cx="45" cy="46" rx="3.4" ry="2.3" fill={pawFill(species, c)} />

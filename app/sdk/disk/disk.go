@@ -65,4 +65,6 @@ type Scanner interface {
 	ScanDisk(ctx context.Context) (*Result, error)
 	// DiskRoots are the dirs the classes' roots live in.
 	DiskRoots() *Roots
+	// DeferredCleans are the clean classes whose clean is still to come.
+	DeferredCleans(ctx context.Context, now time.Time) (map[string]bool, error)
 }

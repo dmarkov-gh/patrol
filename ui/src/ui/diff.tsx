@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 
+import { usePanel } from '../lib/route'
 import { usePersistent } from '../lib/store'
 import { Tag } from './marks'
 import { Pane } from './widget'
@@ -83,8 +84,8 @@ export function patchCounts(patch: string) {
 }
 
 // The files a patch changes, in order.
-export const patchFiles = (patch: string) =>
-  parsePatch(patch).map(({ path, from, status, add, del }) => ({ path, from, status, add, del }))
+const listOf = (files: File[]) => files.map(({ path, from, status, add, del }) => ({ path, from, status, add, del }))
+export const patchFiles = (patch: string) => listOf(parsePatch(patch))
 
 // `+N −N`; a zero is muted.
 export function Counts({ add, del, className }: { add: number; del: number; className?: string }) {
@@ -99,6 +100,113 @@ export function Counts({ add, del, className }: { add: number; del: number; clas
 const statusIcon = { added: FilePlus2, deleted: FileMinus2, renamed: FileDiff, modified: FileDiff }
 const statusTone = { added: 't-done', deleted: 't-fail', renamed: 't-claude', modified: 't-work' }
 const statusTag: Record<File['status'], Tone> = { added: 'done', deleted: 'fail', renamed: 'idle', modified: 'idle' }
+
+type PatchFile = ReturnType<typeof patchFiles>[number]
+export type TreeNode = { name: string; path: string; file?: PatchFile; children: TreeNode[] }
+
+// The files grouped by folder, folders first; a folder holding only one folder joins it as `a/b`.
+export function treeOf(files: PatchFile[]): TreeNode[] {
+  const root: TreeNode = { name: '', path: '', children: [] }
+  for (const file of files) {
+    const parts = file.path.split('/')
+    let at = root
+    parts.slice(0, -1).forEach((name, k) => {
+      const path = parts.slice(0, k + 1).join('/')
+      let dir = at.children.find(c => !c.file && c.path === path)
+      if (!dir) {
+        dir = { name, path, children: [] }
+        at.children.push(dir)
+      }
+      at = dir
+    })
+    at.children.push({ name: parts.at(-1) ?? file.path, path: file.path, file, children: [] })
+  }
+  const order = (nodes: TreeNode[]) => {
+    const kids = nodes.map(join)
+    return [...kids.filter(c => !c.file), ...kids.filter(c => c.file)]
+  }
+  const join = (n: TreeNode): TreeNode => {
+    let cur = n
+    while (!cur.file && cur.children.length === 1 && !cur.children[0].file) {
+      const [only] = cur.children
+      cur = { ...only, name: cur.name + '/' + only.name }
+    }
+    return { ...cur, children: order(cur.children) }
+  }
+  return order(root.children)
+}
+
+function TreeRows({
+  nodes,
+  depth,
+  folded,
+  toggle,
+  pick,
+}: {
+  nodes: TreeNode[]
+  depth: number
+  folded: Record<string, boolean>
+  toggle: (path: string) => void
+  pick: (path: string) => void
+}) {
+  return nodes.map(n => {
+    const pad = { paddingLeft: `${0.5 + depth * 0.75}rem` }
+    if (!n.file)
+      return (
+        <div key={n.path}>
+          <button
+            type="button"
+            aria-expanded={!folded[n.path]}
+            onClick={() => toggle(n.path)}
+            style={pad}
+            title={n.path}
+            className="flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:bg-hover"
+          >
+            <ChevronRight className={clsx('size-3.5 flex-none text-faint', !folded[n.path] && 'rotate-90')} />
+            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-mute">{n.name}</span>
+          </button>
+          {!folded[n.path] && (
+            <TreeRows nodes={n.children} depth={depth + 1} folded={folded} toggle={toggle} pick={pick} />
+          )}
+        </div>
+      )
+    const Icon = statusIcon[n.file.status]
+    return (
+      <button
+        key={n.path}
+        type="button"
+        onClick={() => pick(n.path)}
+        style={pad}
+        title={n.path}
+        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:bg-hover"
+      >
+        <Icon className={clsx('tone size-3.5 flex-none', statusTone[n.file.status])} />
+        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{n.name}</span>
+        <Counts add={n.file.add} del={n.file.del} className="text-[10.5px]" />
+      </button>
+    )
+  })
+}
+
+// A patch's files as a tree of folders; a pick scrolls to the file's card, else calls `onPick`.
+export function FileTree({ files, onPick }: { files: PatchFile[]; onPick?: (path: string) => void }) {
+  const nodes = useMemo(() => treeOf(files), [files])
+  const [folded, setFolded] = useState<Record<string, boolean>>({})
+  const pick =
+    onPick ??
+    ((path: string) => document.getElementById('f:' + path)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  return (
+    <nav className="card max-h-[70vh] overflow-auto p-1.5 @5xl:sticky @5xl:top-2">
+      <TreeRows
+        nodes={nodes}
+        depth={0}
+        folded={folded}
+        toggle={path => setFolded(f => ({ ...f, [path]: !f[path] }))}
+        pick={pick}
+      />
+    </nav>
+  )
+}
 
 function ModeToggle({ mode, onChange }: { mode: 'unified' | 'split'; onChange: (m: 'unified' | 'split') => void }) {
   return (
@@ -159,6 +267,7 @@ export function DiffPane({ diff, scope }: { diff: Diff; scope?: ReactNode }) {
   const files = useMemo(() => parsePatch(diff.patch), [diff.patch])
   const [mode, setMode] = usePersistent<'unified' | 'split'>('diff:mode', 'unified')
   const [folded, setFolded] = useState<Record<string, boolean>>({})
+  const listed = useMemo(() => listOf(files), [files])
   const add = files.reduce((n, f) => n + f.add, 0),
     del = files.reduce((n, f) => n + f.del, 0)
   return (
@@ -188,55 +297,88 @@ export function DiffPane({ diff, scope }: { diff: Diff; scope?: ReactNode }) {
         <DiffTags diff={diff} className="ml-auto" />
       </div>
       {(diff.commits?.length ?? 0) > 0 && <Commits diff={diff} className="gap-1.5 border-b border-line px-3 py-2" />}
-      {files.map(f => (
-        <div key={f.path} id={'f:' + f.path} className="min-w-0 scroll-mt-2 border-b border-line last:border-b-0">
-          <button
-            type="button"
-            onClick={() => setFolded({ ...folded, [f.path]: !folded[f.path] })}
-            className="flex h-9 w-full cursor-pointer items-center gap-2 bg-raised px-3 text-left"
-          >
-            <ChevronRight
-              className={clsx('size-3.5 text-faint transition-transform', !folded[f.path] && 'rotate-90')}
-            />
-            <span className="truncate font-mono text-[12px]">
-              {f.from ? f.from + ' → ' : ''}
-              {f.path}
-            </span>
-            <Tag tone={statusTag[f.status]}>{f.status}</Tag>
-            <span className="flex-1" />
-            <Counts add={f.add} del={f.del} className="text-[11px]" />
-          </button>
-          {!folded[f.path] && <FileBody file={f} mode={mode} />}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 p-3 @5xl:grid-cols-[16rem_minmax(0,1fr)]">
+        {files.length > 0 && <FileTree files={listed} />}
+        <div className="flex min-w-0 flex-col gap-3 @5xl:col-start-2">
+          {files.map(f => (
+            <div
+              key={f.path}
+              id={'f:' + f.path}
+              className="min-w-0 scroll-mt-2 overflow-hidden rounded-lg border border-line"
+            >
+              <button
+                type="button"
+                onClick={() => setFolded({ ...folded, [f.path]: !folded[f.path] })}
+                className="flex h-9 w-full cursor-pointer items-center gap-2 bg-raised px-3 text-left"
+              >
+                <ChevronRight
+                  className={clsx('size-3.5 text-faint transition-transform', !folded[f.path] && 'rotate-90')}
+                />
+                <span className="truncate font-mono text-[12px]">
+                  {f.from ? f.from + ' → ' : ''}
+                  {f.path}
+                </span>
+                <Tag tone={statusTag[f.status]}>{f.status}</Tag>
+                <span className="flex-1" />
+                <Counts add={f.add} del={f.del} className="text-[11px]" />
+              </button>
+              {!folded[f.path] && <FileBody file={f} mode={mode} />}
+            </div>
+          ))}
+          {!files.length && (
+            <p className="px-3 py-6 text-center text-[12.5px] text-faint">No changes against {diff.base}.</p>
+          )}
         </div>
-      ))}
-      {!files.length && (
-        <p className="px-3 py-6 text-center text-[12.5px] text-faint">No changes against {diff.base}.</p>
-      )}
+      </div>
     </Pane>
   )
 }
 
-// `bare` drops the cards for a panel; `hunks` also each file's name line; `mark` notes a file under that line;
-// `fold` starts the files folded.
+// In the panel only the files, a tap calling `onFile`. In the wide tab `bare` drops the cards; `hunks` also each
+// file's name line; `fold` starts the files folded. `mark` notes a file under its name.
 export function DiffView({
   diff,
   bare,
   hunks,
   mark,
   fold,
+  onFile,
 }: {
   diff: Diff
   bare?: boolean
   hunks?: boolean
   mark?: (path: string) => ReactNode
   fold?: boolean
+  onFile?: (path: string) => void
 }) {
+  const panel = usePanel()
   const files = useMemo(() => parsePatch(diff.patch), [diff.patch])
   const [mode, setMode] = usePersistent<'unified' | 'split'>('diff:mode', 'unified')
   const [folded, setFolded] = useState<Record<string, boolean>>({})
   const isFolded = (path: string) => folded[path] ?? !!fold
+  const listed = useMemo(() => listOf(files), [files])
   const add = files.reduce((n, f) => n + f.add, 0),
     del = files.reduce((n, f) => n + f.del, 0)
+  if (panel)
+    return (
+      <div className="flex flex-col gap-1">
+        {files.map(f => (
+          <div key={f.path} className="min-w-0">
+            <button
+              type="button"
+              onClick={() => onFile?.(f.path)}
+              className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-1 text-left font-mono text-[11.5px] text-mute hover:text-fg"
+            >
+              <span className="min-w-0 truncate" title={f.path}>
+                {f.path}
+              </span>
+              <Counts add={f.add} del={f.del} className="flex-none" />
+            </button>
+            <MarkSlot note={mark?.(f.path)} className="pb-1.5" />
+          </div>
+        ))}
+      </div>
+    )
   if ((bare || hunks) && fold && !hunks)
     return (
       <div className="flex flex-col gap-2">
@@ -302,27 +444,8 @@ export function DiffView({
         <DiffTags diff={diff} className="mt-3" />
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @5xl:grid-cols-[15rem_minmax(0,1fr)]">
-        <nav className="card hidden max-h-[70vh] overflow-auto p-2 @5xl:sticky @5xl:top-2 @5xl:block">
-          {files.map(f => {
-            const Icon = statusIcon[f.status]
-            return (
-              <button
-                key={f.path}
-                type="button"
-                onClick={() => {
-                  document.getElementById('f:' + f.path)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                }}
-                className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] hover:bg-hover"
-                title={f.path}
-              >
-                <Icon className={clsx('tone size-3.5 flex-none', statusTone[f.status])} />
-                <span className="flex-1 truncate font-mono text-[11.5px]">{f.path.split('/').pop()}</span>
-                <Counts add={f.add} del={f.del} className="text-[10.5px]" />
-              </button>
-            )
-          })}
-        </nav>
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @5xl:grid-cols-[16rem_minmax(0,1fr)]">
+        <FileTree files={listed} />
         <div className="flex min-w-0 flex-col gap-3">
           {files.map(f => (
             <div key={f.path} id={'f:' + f.path} className="card scroll-mt-16 overflow-hidden">

@@ -72,7 +72,8 @@ type RolloutRecord struct {
 
 	Check   string   `arg:"" help:"the check"`
 	Verdict string   `arg:"" enum:"ok,off" help:"ok or off"`
-	Text    []string `arg:"" help:"what the check found"`
+	Text    []string `arg:"" help:"what the check found, in one or two sentences"`
+	Point   []string `sep:"none" help:"a markdown point of the report, repeatable"`
 }
 
 // Run records the verdict.
@@ -82,7 +83,7 @@ func (c *RolloutRecord) Run(k *Ctx) error {
 		return err
 	}
 
-	if err := a.Rollouts.Record(k.Context, c.ID, c.Check, c.Verdict, strings.Join(c.Text, " "), time.Now()); err != nil {
+	if err := a.Rollouts.Record(k.Context, c.ID, c.Check, c.Verdict, strings.Join(c.Text, " "), time.Now(), c.Point...); err != nil {
 		return err
 	}
 

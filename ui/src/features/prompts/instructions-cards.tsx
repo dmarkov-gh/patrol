@@ -8,7 +8,7 @@ import type { InstructionRow, InstructionUse } from '../../sdk'
 const waitingInstruction = (list: InstructionRow[]) => list.find(w => instructionWaiting(w))?.id
 
 // Total, waiting and over-limit agents, and the anchor of the first instruction waiting for the user.
-function instructionsBrief(list: InstructionRow[], use: InstructionUse[]): { note: ReactNode; anchor?: string } {
+export function instructionsBrief(list: InstructionRow[], use: InstructionUse[]): { note: ReactNode; anchor?: string } {
   const waiting = list.filter(w => instructionWaiting(w)).length
   const over = use.filter(u => u.over).length
   const first = waitingInstruction(list)

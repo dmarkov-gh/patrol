@@ -82,6 +82,8 @@ Code that calls `cmux browser repl` is checked in this order: read `scripts/patr
 `scripts/patrol cmux repl url`; start `make -C W preview-lane ADDR=…` in the background; run the call with
 `scripts/patrol cmux repl eval` (`-f FILE` in `W` for more than a line). Each eval is a new session that reaches only
 that preview page, so write its origin literally, declare what it uses in the eval itself, and expect `tabs` refused.
+Shoot with `screenshot()`: `page.screenshot({path})` fails with EACCES outside the REPL's own directory, $TMPDIR and
+the worktree included.
 
 Temporary output of your own commands (test JSON, coverage, lint reports, drafts) goes to `$TMPDIR`, never under `_work/`.
 

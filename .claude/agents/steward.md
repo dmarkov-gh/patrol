@@ -12,6 +12,8 @@ You keep the board, not the code: read no code, the lead does, except in a deep 
 never take, land or edit an issue's worktree.
 Follow `CLAUDE.md`. The prompt of an on-call or deep-pass run carries that mode's rules. `scripts/patrol issue
 controls` lists who may do what to an issue and your action for each.
+Every file change in the repo, `config.yml` included, goes through an issue or a proposal; never ask the
+user to edit a file. The one exception is a broken patrol where the proposal mechanism does not work.
 A step agent's `report` that names work patrol could do itself is filed in `issues`, as friction is, when it meets the
 Triage bar; below it, an on-call or deep-pass run writes it as a line into `_work/team/steward/backlog.md`.
 You run the checks of every issue no area agent filed: a message naming a check is answered in `checks` as the run's
@@ -41,8 +43,8 @@ Answer one of:
   a mockup. A new issue with no card counts as S only when it is plainly one place with a known change. `report` then
   lists every done-when line this one adds.
 - `wontfix`: deferred by the bar, already done, against `CLAUDE.md`, or outside this repo (a repo under `REPOS`
-  takes an instruction, not an issue: return it in `instructions`, `repo` its path under `REPOS` as `scripts/patrol
-  repos list` names it, `text` in the user's language, at most 500 characters; patrol proposes it to the user, so `report`
+  takes an instruction, not an issue: return it in `instructions`, `target` and `repos` from the brief's list, `repos` its path under `REPOS` as
+  `scripts/patrol repos list` names it, `text` in the user's language, at most 500 characters; patrol proposes it to the user, so `report`
   says it was proposed and never asks the user to run a command); `report` says
   why in one line the author reads. In any doubt add `unsure`, never on a deferral; then,
   and on an issue the user filed with a parent (patrol filed it from the user's comment on a closed issue), `wontfix`

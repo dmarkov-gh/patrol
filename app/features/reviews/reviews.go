@@ -19,8 +19,12 @@ const Name = "reviews"
 
 const (
 	agentInspector = "inspector"
+	agentReviewer  = "reviewer"
 	ruleEvents     = "review_rule.*"
 )
+
+// TargetReview addresses the reviews of other people's MRs.
+const TargetReview = "reviews.review"
 
 // Row is the feature's built-in row.
 func Row() sdk.Entry {
@@ -48,8 +52,8 @@ func Row() sdk.Entry {
 	}
 }
 
-// The review commands: `review-take|refresh|console|post|chat ID`, `review-pick ID N…`, `review-verdict ID V`,
-// `review-seen ID…`, `review-stop|reset ID[ -- TEXT]`, `review-retry ID STEP[ -- TEXT]`,
+// The review commands: `review-refresh|console|post|chat ID`, `review-pick ID N…`, `review-verdict ID V`,
+// `review-seen ID…`, `review-take|stop|reset ID[ -- TEXT]`, `review-retry ID STEP[ -- TEXT]`,
 // `rule-add LEVEL AUTHORS REPOS`, `rule-edit ID LEVEL AUTHORS REPOS`, `rule-drop ID`.
 const (
 	CmdChat     = "review-chat"
@@ -105,6 +109,7 @@ func Declaration() sdk.Module {
 		[]sdk.Command{
 			sdk.PageCommand(sdk.CmdReviewPage, sdk.Field("name", sdk.ArgName)),
 			sdk.PageCommand(CmdRetry, id, sdk.Enum("step", "review", "refute", "post"), sdk.Note()),
+			sdk.PageCommand(CmdTake, id, sdk.Note()),
 			sdk.PageCommand(CmdStop, id, sdk.Note()), sdk.PageCommand(CmdReset, id, sdk.Note()),
 			sdk.PageCommand(CmdChat, id, sdk.Pick("model"), sdk.Pick("effort")),
 			sdk.PageCommand(CmdVerdict, id, sdk.Enum("verdict", "approve", "need-work")),
@@ -112,7 +117,7 @@ func Declaration() sdk.Module {
 			sdk.PageCommand(CmdRuleEdit, append([]sdk.Arg{id}, rule...)...),
 			sdk.PageCommand(CmdPick, ids), sdk.PageCommand(CmdSeen, ids).OnTailnet(),
 		},
-		sdk.PageCommandsWith([]sdk.Arg{id}, CmdTake, CmdRefresh, CmdConsole, CmdRuleDrop))
+		sdk.PageCommandsWith([]sdk.Arg{id}, CmdRefresh, CmdConsole, CmdRuleDrop))
 
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
@@ -134,6 +139,14 @@ func Declaration() sdk.Module {
 			{Key: "rules", Routes: []string{Name}, Kinds: []string{ruleEvents, "item.*"}},
 			{Key: "developers", Routes: []string{Name}, Keeper: true, Reads: []sdk.Topic{sdk.TopicOther}},
 		},
+		Targets: []sdk.Target{{ID: TargetReview, Title: "MR review", Repos: sdk.ReposOptional, Lifecycle: sdk.LifecycleStanding,
+			Does: "The reviewer reads it when it reviews another person's MR, the inspector in its deep pass: it changes what is flagged",
+			Readers: []sdk.TargetReader{
+				{Agent: agentReviewer, Kind: tracker.KindReview, Step: sdk.StepReview},
+				{Agent: agentReviewer, Kind: tracker.KindReview, Step: sdk.StepRefute},
+				{Agent: agentReviewer, Kind: tracker.KindReview, Step: sdk.StepAnswer},
+				{Agent: agentInspector, Run: sdk.RunDeep}},
+			Proposers: []string{agentInspector}}},
 	}
 }
 

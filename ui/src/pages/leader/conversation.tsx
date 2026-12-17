@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 
 import { useAnchorFlash } from '../../app/hooks'
+import { openWideAt } from '../../app/wide-link'
 import { Blocks, isUserMessage } from '../../features/bus'
 import { areaFileUrl, getAreaBanter, sayArea } from '../../lib/api'
 import { kilo } from '../../lib/cards'
@@ -211,6 +212,8 @@ const docDiff = (patch: string): Diff => ({
 })
 
 function Outcome({ run: r }: { run: Run }) {
+  const route = useRoute()
+  const openDiff = () => openWideAt(route.length ? route : ['tasks'], 'run-' + r.id)
   const o = r.outcome
   const issues = o.issues ?? []
   const instructions = o.instructions ?? []
@@ -273,7 +276,7 @@ function Outcome({ run: r }: { run: Run }) {
       <Meta items={parts} />
       {o.doc_diff && (
         <Fold>
-          <DiffView diff={docDiff(o.doc_diff)} bare />
+          <DiffView diff={docDiff(o.doc_diff)} bare onFile={openDiff} />
         </Fold>
       )}
       {errors.map((e, n) => (

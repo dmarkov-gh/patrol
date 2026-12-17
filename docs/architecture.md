@@ -15,7 +15,12 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   and `files/`, the files sent with messages, not committed. The renovator's `plans/<slug>.md` are its plans; other
   sessions read them; its plan items are filed as issues, each with an `after:groom:user` approval. patrol takes a plan item's
   state from its issue in `patrol.db` and lists it in the renovator's deep brief; it writes no plan file for it.
-- Repo instructions: shown and edited on the page; the planner names the open ones of its repos in the design's parts.
+- Instructions: shown and edited on the page; each reaches the readers of its target, which a feature declares in
+  `Module.Targets`. The planner names the open requests of its repos in the design's parts. The foreman's deep pass reads
+  the free requests by repo, and the guides untaken past `tasks.guide_after`, and offers tasks from them (`request_offer`;
+  Not now keeps a guide and restarts its period); Start opens a chat with `/task-new`, and that
+  chat's `chat done KEY` marks the requests taken. An open offer and a running chat hold a request by their state alone,
+  so a chat that ends with no task frees it.
 - `config.yml`: its root keys the feature names; the page's Config section shows every value in effect.
   `claude.profiles` maps a profile name to its Claude config dir; what changes this repo runs on the profile named
   `patrol`, what touches the work repos (the planner, chats, part and review steps, rollouts, the foreman and inspector)
@@ -24,7 +29,8 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   running build refuses stays open until the next reload or start, which writes it under the main lock once its new
   build accepts it.
 - origin holds one signed commit per release tag, each on the last (`patrol-release`, `app/internal/selfrelease`), with a
-  GitHub Release once its check is green; local main is never pushed or rewritten.
+  GitHub Release once its check is green; local main is never pushed or rewritten. The commit and the GitHub Release hold
+  one text, the description of the Release window, which editor writes on the user's tap (`patrol-release-text`).
 - `bin/patrol`: only start (`scripts/start`) and a reload build and replace it, from HEAD in the build tree
   `_work/issues/build`; `scripts/patrol` runs it and never builds.
 - `local/`: `claude/` (linked as `.claude/settings.local.json` and `.mcp.json`; `claude/plugin/` is the `local` plugin,

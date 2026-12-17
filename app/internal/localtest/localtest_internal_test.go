@@ -1,6 +1,7 @@
 package localtest
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -57,7 +58,7 @@ func TestMerge(t *testing.T) {
 func TestRunNoFiles(t *testing.T) {
 	t.Parallel()
 
-	err := Run(t.Context(), t.TempDir(), t.TempDir(), t.TempDir(), "f", "")
+	err := Run(t.Context(), t.TempDir(), t.TempDir(), t.TempDir(), "f", "", &bytes.Buffer{})
 	if !errors.Is(err, ErrNoGoFiles) {
 		t.Fatalf("got %v, want ErrNoGoFiles", err)
 	}
@@ -72,7 +73,7 @@ func TestRunNeedsModule(t *testing.T) {
 	write(t, filepath.Join(live, "g", "go.mod"), "module patrol/g\n\ngo 1.27\n")
 
 	for _, name := range []string{"f", "g"} {
-		if err := Run(t.Context(), t.TempDir(), filepath.Join(live, name), t.TempDir(), name, ""); !errors.Is(err, ErrNoGoMod) {
+		if err := Run(t.Context(), t.TempDir(), filepath.Join(live, name), t.TempDir(), name, "", &bytes.Buffer{}); !errors.Is(err, ErrNoGoMod) {
 			t.Errorf("%s: got %v, want ErrNoGoMod", name, err)
 		}
 	}
@@ -111,7 +112,7 @@ func TestCheck(t *testing.T) {
 	}
 
 	sound := linter("0")
-	if err := check(t.Context(), root, dir, "f", sound); err != nil {
+	if err := check(t.Context(), root, dir, "f", sound, &bytes.Buffer{}); err != nil {
 		t.Errorf("a sound feature: %v", err)
 	}
 
@@ -122,7 +123,7 @@ func TestCheck(t *testing.T) {
 		}
 	}
 
-	if err := check(t.Context(), root, dir, "f", linter("1")); !errors.Is(err, ErrFindings) || strings.Contains(err.Error(), "go ") {
+	if err := check(t.Context(), root, dir, "f", linter("1"), &bytes.Buffer{}); !errors.Is(err, ErrFindings) || strings.Contains(err.Error(), "go ") {
 		t.Errorf("a linter finding: %v, want it alone", err)
 	}
 
@@ -131,7 +132,13 @@ func TestCheck(t *testing.T) {
 
 	last := linter("0")
 
-	err := check(t.Context(), root, dir, "f", last)
+	var out bytes.Buffer
+
+	err := check(t.Context(), root, dir, "f", last, &out)
+	if !strings.Contains(out.String(), "--- FAIL: TestX") {
+		t.Errorf("the output of the checks: %q", out.String())
+	}
+
 	if !errors.Is(err, ErrFindings) || !strings.Contains(err.Error(), "go vet") || !strings.Contains(err.Error(), "go test") {
 		t.Errorf("a vet finding and a failing test: %v", err)
 	}
@@ -141,11 +148,11 @@ func TestCheck(t *testing.T) {
 	}
 
 	gone := filepath.Join(t.TempDir(), "gone")
-	if err = Check(t.Context(), root, gone, "f"); err == nil || !strings.Contains(err.Error(), gone) {
+	if err = Check(t.Context(), root, gone, "f", &out); err == nil || !strings.Contains(err.Error(), gone) {
 		t.Errorf("a missing dir: %v", err)
 	}
 
-	if err = Check(t.Context(), root, dir, "g"); !errors.Is(err, ErrNoGoMod) {
+	if err = Check(t.Context(), root, dir, "g", &out); !errors.Is(err, ErrNoGoMod) {
 		t.Errorf("another feature's module: %v", err)
 	}
 }
@@ -155,15 +162,23 @@ func TestRunWorkspace(t *testing.T) {
 
 	lane, live := feature(t)
 
-	if err := Run(t.Context(), lane, live, t.TempDir(), "f", ""); err != nil {
+	if err := Run(t.Context(), lane, live, t.TempDir(), "f", "", &bytes.Buffer{}); err != nil {
 		t.Fatalf("passing tests: %v", err)
 	}
 
 	prop := t.TempDir()
 	write(t, filepath.Join(prop, "features", "f", "f.go"), "package f\n\nvar X = 2\n")
 
-	var ee *ExitError
-	if err := Run(t.Context(), lane, live, prop, "f", ""); !errors.As(err, &ee) || ee.Code == 0 {
+	var (
+		ee  *ExitError
+		out bytes.Buffer
+	)
+
+	if err := Run(t.Context(), lane, live, prop, "f", "", &out); !errors.As(err, &ee) || ee.Code == 0 {
 		t.Errorf("failing tests: got %v, want an ExitError", err)
+	}
+
+	if !strings.Contains(out.String(), "--- FAIL: TestX") {
+		t.Errorf("the output of the tests: %q", out.String())
 	}
 }

@@ -33,9 +33,10 @@ Take the messages in order.
 - `my approval dropped on a rebase and the review no longer allows approving …`, `approve again failed: …`: the rule or
   the MR's gate stopped patrol giving its auto approval back after a rebase. Read the review; a cause in patrol is a new
   issue, else a `comment` for the user saying the head has no approval.
-- `#ID MR-URL: the author replied: …`: read the threads. A reply that answers a finding needs nothing; one that asks
-  for another look is a `comment` for the user with what changed and whether a new review is due; a push brings the
-  review back by itself.
+- `#ID MR-URL: the author replied: …`: a reply in a thread, resolved or not, or a general comment on the MR, of a
+  review waiting or done. Read the threads. A reply that answers a finding needs nothing; one that asks for another look
+  is a `comment` for the user with what changed and whether a new review is due: only the user starts it, with Review
+  again on the review's page. A push with new changes brings the review back by itself.
 - `user comment`: a comment on a review with no review step, or one its reviewer's `answer` step could not
   answer (blocked, stopped or lost twice; `review show` has the step's report). Answer it with a `comment` whose
   `reply` is the comment's id, acting on the review when it asks you to.

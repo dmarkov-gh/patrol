@@ -19,9 +19,11 @@ Owner: designer; loads when a step works on a page it names.
   hours and captures right (one column when narrow); one Activity block: three link lines, `Deliveries · 3 stuck · 12 open · 2 in work`, `Subscriptions · 2 failed · 9 open`
   (a zero count left out) and `Events` (its label only), to the pages of bus and events, with no tabs; the
   block's head reads `M in work`, then `K stuck` in the fail tone while K deliveries are stuck. In the paired panel
-  Activity is an always-open block that does not fold: that head, no link, and three rows with ⤢ to Deliveries,
-  Subscriptions and Events, flat like the panel's other rows; one line parts the head from the rows, and the group ends
-  with its own line under Events and an 8px gap before Instructions. Activity has no page of its own and its wide card no open icon. A job shows its label (`Items`,
+  Activity is an always-open block that does not fold: that head, no link, and three rows with ↗ to Deliveries,
+  Subscriptions and Events (Instructions and Critters carry ↗ too, while the Garage, Engine and Runtime rows expand
+  and collapse their blocks), flat like the panel's other rows; one line parts the head from the rows, and the
+  Instructions row's line parts them from Events. Activity has no page of its own and its wide card no open icon; that
+  card ends with the lines `Instructions` (total, waiting, over limit) and `Critters` (`N roles`). A job shows its label (`Items`,
   `Missed turns`, `Deployed`, `GitLab · Reviews`), the `refresh` argument being its id; a list row carries what it does as meta under the title, short fragments (at
   least two on a job, none wrapping), each kept whole on its line. A tile's and a wide chip's tip reads the head
   `label · every X · age`, a blank line and one fragment per line; the tile adds a blank line and `Refresh LABEL`, and a
@@ -123,9 +125,12 @@ Owner: designer; loads when a step works on a page it names.
   Pages row of a feature with a single page, a local feature's Status, Power for docker and kind, the only place the power panel is drawn) and a
   `TabStrip` whose one picked tab holds the lists: Crew (the default), Checks (Live and Ready checks), Jobs, Pages (only
   with more than one page), Pins, Sidebar (the block switch, then the rows the feature offers the Features block, each
-  drawn 240 points wide with a switch that adds or removes it at once), History, Events, Settings, then an inline page
+  drawn 240 points wide with a switch that adds or removes it at once), History, Targets (only for a feature that declares
+  instruction targets: each with its card and a link to Instructions filtered to it), Events, Settings, then an inline page
   each (Disk, Cleanup and Tables at the store feature, Garage at errors, open and never folded); a feature lacking a list
-  lacks its tab. Sub-features (features whose `parent` is this one) are a block of
+  lacks its tab. The plugins feature has a first tab Plugins (a row per marketplace plugin with its profiles, clone
+  version and the newer one when behind; empty before the first read). Only while a plugin is behind and the feature is
+  not turned off, Update shows in its head and a line above the rows says what it runs and leaves alone. Sub-features (features whose `parent` is this one) are a block of
   rows, each with icon, name, live/ready word and holder, a click opening its page; Needed by leaves them out, and a sub-feature's Cascade
   starts with a Parent row. The pick is kept per feature
   (`feature:tab:NAME`) and a stored tab the feature lacks opens its first tab; a `#check-…`, `#job-…`, `#seat-…` or `#page-…` anchor opens its tab,

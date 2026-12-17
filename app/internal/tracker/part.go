@@ -332,7 +332,7 @@ func (t *txn) filePart(ctx context.Context, task, actor string, p *PartSpec, byN
 		return 0, fmt.Errorf("part %s: %w", p.Name, err)
 	}
 
-	if _, err = t.shapePart(ctx, id, task, p); err != nil {
+	if _, err = t.shapePart(ctx, id, task, p.Repo, p); err != nil {
 		return 0, err
 	}
 
@@ -358,7 +358,7 @@ func (s *Store) ShapePart(ctx context.Context, id int64) (Shape, error) {
 			return derr
 		}
 
-		sh, err = t.shapePart(ctx, id, i.Task, &spec)
+		sh, err = t.shapePart(ctx, id, i.Task, i.Repo, &spec)
 
 		return err
 	})
@@ -366,7 +366,7 @@ func (s *Store) ShapePart(ctx context.Context, id int64) (Shape, error) {
 	return sh, err
 }
 
-func (t *txn) shapePart(ctx context.Context, id int64, task string, p *PartSpec) (Shape, error) {
+func (t *txn) shapePart(ctx context.Context, id int64, task, repo string, p *PartSpec) (Shape, error) {
 	var shipAuto bool
 
 	err := t.QueryRowContext(ctx, `SELECT ship_auto FROM task WHERE key = ?`, task).Scan(&shipAuto)
@@ -375,6 +375,10 @@ func (t *txn) shapePart(ctx context.Context, id int64, task string, p *PartSpec)
 	}
 
 	sh := DerivePartShape(p, shipAuto, t.bounds)
+	if t.noReview != nil && t.noReview(repo) {
+		sh.TeamReview = false
+	}
+
 	err = t.setShape(ctx, id, &sh)
 
 	return sh, err
@@ -506,7 +510,7 @@ func (t *txn) respec(ctx context.Context, id int64, actor string, spec *PartSpec
 		return i, Shape{}, fmt.Errorf("part %s: %w", spec.Name, err)
 	}
 
-	sh, err := t.shapePart(ctx, id, i.Task, spec)
+	sh, err := t.shapePart(ctx, id, i.Task, i.Repo, spec)
 	if err != nil {
 		return i, sh, err
 	}

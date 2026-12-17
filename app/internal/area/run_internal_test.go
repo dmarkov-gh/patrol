@@ -1298,7 +1298,7 @@ func TestSchemaOffersRefusals(t *testing.T) {
 		} `json:"properties"`
 	}
 
-	if err := json.Unmarshal([]byte(Schema("keeper", outputsOf("keeper"))), &schema); err != nil {
+	if err := json.Unmarshal([]byte(Schema("keeper", outputsOf("keeper"), testTargets)), &schema); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1315,7 +1315,7 @@ func TestSchemaAddsActionsForTheSteward(t *testing.T) {
 		var schema struct {
 			Properties map[string]any `json:"properties"`
 		}
-		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent))), &schema); err != nil {
+		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent), testTargets)), &schema); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1342,7 +1342,7 @@ func TestForemanSchemaRetriesTest(t *testing.T) {
 				} `json:"actions"`
 			} `json:"properties"`
 		}
-		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent))), &schema); err != nil {
+		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent), testTargets)), &schema); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1365,7 +1365,7 @@ func TestSchemaOffersSubscriptionsUnlessOff(t *testing.T) {
 					} `json:"items"`
 				} `json:"properties"`
 			}
-			if err := json.Unmarshal([]byte(Schema(agent, outputsIf(agent, features.OutputSubscribe, on))), &schema); err != nil {
+			if err := json.Unmarshal([]byte(Schema(agent, outputsIf(agent, features.OutputSubscribe, on), testTargets)), &schema); err != nil {
 				t.Fatal(err)
 			}
 
@@ -1389,6 +1389,9 @@ func TestSchemaOffersSubscriptionsUnlessOff(t *testing.T) {
 }
 
 // outputsOf are the base outputs and more, a leader's with actions.
+// testTargets are the targets the schemas of these tests offer.
+var testTargets = []string{"tasks.request", "tasks.texts"}
+
 func outputsOf(agent string, more ...string) []string {
 	out := append(features.BaseOutputs(), more...)
 	if leader.IsLeader(agent) {
@@ -1433,7 +1436,7 @@ func checkBlock(t *testing.T, name string) blockShape {
 		var schema struct {
 			Properties map[string]json.RawMessage `json:"properties"`
 		}
-		if err := json.Unmarshal([]byte(Schema("keeper", outputs)), &schema); err != nil {
+		if err := json.Unmarshal([]byte(Schema("keeper", outputs, testTargets)), &schema); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1478,6 +1481,14 @@ func TestSchemaOffersBrokenToTheMechanicOnly(t *testing.T) {
 	}
 }
 
+func TestSchemaOffersTasksToTheForemanOnly(t *testing.T) {
+	t.Parallel()
+
+	if got := checkBlock(t, features.OutputTasks); got.Type != "array" || got.Items.Type != "object" {
+		t.Errorf("tasks %q of %q, want an array of objects", got.Type, got.Items.Type)
+	}
+}
+
 func TestSchemaOffersMessages(t *testing.T) {
 	t.Parallel()
 
@@ -1489,7 +1500,7 @@ func TestSchemaOffersMessages(t *testing.T) {
 				} `json:"items"`
 			} `json:"properties"`
 		}
-		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent))), &schema); err != nil {
+		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent), testTargets)), &schema); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1611,7 +1622,7 @@ func checkInstructionFields(t *testing.T, agent string, may bool) {
 		} `json:"properties"`
 	}
 
-	if err := json.Unmarshal([]byte(Schema(agent, outputsIf(agent, features.OutputInstructions, may))), &schema); err != nil {
+	if err := json.Unmarshal([]byte(Schema(agent, outputsIf(agent, features.OutputInstructions, may), testTargets)), &schema); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1628,6 +1639,11 @@ func checkInstructionFields(t *testing.T, agent string, may bool) {
 
 	if may {
 		checkInstructionText(t, agent, schema.Properties["instructions"].Items.Properties["text"])
+
+		target, _ := schema.Properties["instructions"].Items.Properties["target"].(map[string]any)
+		if enum, _ := target["enum"].([]any); len(enum) != len(testTargets) {
+			t.Errorf("%s: instructions target %v, want the enum %v", agent, target, testTargets)
+		}
 	}
 
 	if slices.Contains(schema.Required, "ask_off") || slices.Contains(schema.Required, "instructions") {
@@ -1660,7 +1676,7 @@ func TestLeaderSchemaOffersAskOff(t *testing.T) {
 				} `json:"actions"`
 			} `json:"properties"`
 		}
-		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent))), &schema); err != nil {
+		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent), testTargets)), &schema); err != nil {
 			t.Fatal(err)
 		}
 
@@ -1691,7 +1707,7 @@ func TestSchemaOffersRejectToTheStewardOnly(t *testing.T) {
 				} `json:"actions"`
 			} `json:"properties"`
 		}
-		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent))), &schema); err != nil {
+		if err := json.Unmarshal([]byte(Schema(agent, outputsOf(agent), testTargets)), &schema); err != nil {
 			t.Fatal(err)
 		}
 

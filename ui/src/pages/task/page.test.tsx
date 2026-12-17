@@ -7,6 +7,7 @@ import { setTeam } from '../../lib/roster'
 import { useBoard } from '../../lib/store'
 import { PartCard } from '../../features/tasks'
 import { TaskPage } from './page'
+import { TaskMove } from './task-move'
 import { TaskWide } from './wide'
 
 import type { ItemView } from '../../lib/cards'
@@ -133,6 +134,40 @@ describe('the question of a waiting rollout', () => {
     useBoard()?.rollouts.push(waiting('K-1'))
     render(<TaskPage taskKey="K-1" />)
     expect(within(block()).getByText('Run rollout checks?')).toBeTruthy()
+  })
+
+  it('paired, stays out of the panel with the your-move block', () => {
+    useBoard()?.rollouts.push(waiting('K-1'))
+    useBoard()?.moves.push({ id: 9, at: 5, kind: 'question', sender: 'K-1', task: 'K-1', text: 'Tag?', options: [] })
+    try {
+      const { container } = render(
+        <PairContext.Provider value={{ paired: true, wideRoute: 'task/K-1' }}>
+          <TaskPage taskKey="K-1" />
+        </PairContext.Provider>,
+      )
+      expect(container.querySelector('#task-move')).toBeNull()
+      expect(screen.queryByText('Run rollout checks?')).toBeNull()
+    } finally {
+      const b = useBoard()
+      if (b) b.moves.length = 0
+    }
+  })
+
+  it('is drawn once on the wide Changes view, in the gates', () => {
+    useBoard()?.rollouts.push(waiting('K-1'))
+    const t = useBoard()?.groups[0]?.tasks[0]
+    render(
+      <TaskWide
+        gates={<TaskMove t={t} taskKey="K-1" detail={detail} />}
+        t={t}
+        taskKey="K-1"
+        detail={detail}
+        sessions={[]}
+        tab="changes"
+        total={0}
+      />,
+    )
+    expect(screen.getAllByText('Run rollout checks?')).toHaveLength(1)
   })
 
   it('is no question of another task', () => {

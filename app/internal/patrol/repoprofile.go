@@ -11,6 +11,18 @@ import (
 
 func (p *Patrol) entriesPath() string { return filepath.Join(p.paths.Local, repocfg.EntriesFile) }
 
+// noReview reads the entries file on each call; an error or a missing entry is false.
+func (p *Patrol) noReview(repo string) bool {
+	entries, err := repocfg.LoadEntries(p.entriesPath())
+	if err != nil {
+		return false
+	}
+
+	e, _ := entries.Of(repo)
+
+	return e.NoReview
+}
+
 // analysisProfile is the profile of the folders entry for the repo of a bootstrap, new-repo or re-analysis issue, the
 // Repos folder for a bootstrap; "" leaves the routing to the default.
 func (p *Patrol) analysisProfile(ctx context.Context, i *tracker.Item) string {

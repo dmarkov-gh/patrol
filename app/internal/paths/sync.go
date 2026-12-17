@@ -236,9 +236,14 @@ type (
 func ReadCheckout(ctx context.Context, dir string) Checkout {
 	git := func(args ...string) (string, error) { return firstLine(ctx, dir, args...) }
 
-	// First: it fails on a dir that is no repo and checks the config before any ref is read.
-	status, err := git("status", "--porcelain")
+	// First: it fails on a dir that is no repo and checks the config before any ref is read. status alone takes
+	// index.lock, and an env on the other calls would bypass proc's ref caches.
+	status, err := firstLineEnv(ctx, dir, []string{"GIT_OPTIONAL_LOCKS=0"}, "status", "--porcelain")
 	if err != nil {
+		if ctx.Err() != nil {
+			return Checkout{Err: ctx.Err().Error()}
+		}
+
 		return Checkout{Err: status}
 	}
 
@@ -254,6 +259,10 @@ func ReadCheckout(ctx context.Context, dir string) Checkout {
 		}
 	}
 
+	if ctx.Err() != nil {
+		return Checkout{Err: ctx.Err().Error()}
+	}
+
 	if !proc.HasLinkedWorktrees(dir) {
 		return c
 	}
@@ -266,6 +275,10 @@ func ReadCheckout(ctx context.Context, dir string) Checkout {
 	list, err := checkout.List(ctx, dir)
 	if err != nil {
 		return Checkout{Err: err.Error()}
+	}
+
+	if ctx.Err() != nil {
+		return Checkout{Err: ctx.Err().Error()}
 	}
 
 	c.Worktrees = parseWorktrees(list, top)
@@ -316,7 +329,12 @@ func fastForward(git func(...string) (string, error), repo, def string) (line st
 
 // firstLine runs git in dir and returns the first line of its output, or of its error.
 func firstLine(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := proc.Git(ctx, dir, args...)
+	return firstLineEnv(ctx, dir, nil, args...)
+}
+
+// firstLineEnv is firstLine with env on top of the process's own.
+func firstLineEnv(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	out, err := proc.GitEnv(ctx, dir, env, args...)
 	if err != nil {
 		out = err.Error()
 	}

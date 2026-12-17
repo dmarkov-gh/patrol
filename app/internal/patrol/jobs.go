@@ -293,9 +293,9 @@ func (p *Patrol) sweepEmpty(ctx context.Context) string {
 	return sweepText(swept)
 }
 
-// DiskCheck lists the failures of the file classes. A class is judged at its cleaner's last done run, else one prune
-// interval past its retention; a cache budget is not judged while cache-clean is overdue, running or ended since the
-// scan began.
+// DiskCheck lists the failures of the file classes. A class is judged at its cleaner's last run done before the scan,
+// else one prune interval past its retention; a cache budget is not judged while cache-clean is overdue, running or ended since the
+// scan began, nor while a clean class still waits for its clean, up to diskuse.CleanWait.
 func (p *Patrol) DiskCheck(ctx context.Context) ([]string, error) {
 	scanStart := time.Now()
 
@@ -332,7 +332,7 @@ func (p *Patrol) DiskCheck(ctx context.Context) ([]string, error) {
 	return diskuse.Check(res, p.cfg.DiskClasses, largest, orphans, at), nil
 }
 
-// diskJudged reads when the cleaners of the file classes last ran.
+// diskJudged reads when the cleaners of the file classes last ran before the scan.
 func (p *Patrol) diskJudged(ctx context.Context, scanStart time.Time) (diskuse.Judged, error) {
 	at := diskuse.Judged{Now: time.Now(), Grace: p.prunePace(), Pruned: map[string]time.Time{}}
 	runs := jobrun.NewRepository(p.db)
@@ -346,7 +346,7 @@ func (p *Patrol) diskJudged(ctx context.Context, scanStart time.Time) (diskuse.J
 		diskuse.ClassAreaShots: team,
 		diskuse.ClassMake:      "store-prune",
 	} {
-		last, err := runs.LastDone(ctx, job)
+		last, err := runs.LastDone(ctx, job, scanStart)
 		if err != nil {
 			return at, err
 		}
@@ -358,7 +358,7 @@ func (p *Patrol) diskJudged(ctx context.Context, scanStart time.Time) (diskuse.J
 
 	const clean = "cache-clean"
 
-	last, err := runs.LastDone(ctx, clean)
+	last, err := runs.LastDone(ctx, clean, scanStart)
 	if err != nil {
 		return at, err
 	}
@@ -369,7 +369,51 @@ func (p *Patrol) diskJudged(ctx context.Context, scanStart time.Time) (diskuse.J
 		return at, err
 	}
 
-	return at, nil
+	at.Deferred, err = p.DeferredCleans(ctx, at.Now)
+
+	return at, err
+}
+
+// DeferredCleans are the clean classes with no clean since they passed their budget less than diskuse.CleanWait ago.
+func (p *Patrol) DeferredCleans(ctx context.Context, now time.Time) (map[string]bool, error) {
+	samples := diskuse.NewRepository(p.db)
+	deferred := map[string]bool{}
+
+	for i := range p.cfg.DiskClasses {
+		c := &p.cfg.DiskClasses[i]
+		if len(c.Clean) == 0 {
+			continue
+		}
+
+		since, err := samples.PastSince(ctx, c.Name, int64(c.Budget))
+		if err != nil {
+			return nil, err
+		}
+
+		if since.IsZero() {
+			deferred[c.Name] = true
+
+			continue
+		}
+
+		if now.Sub(since) >= diskuse.CleanWait {
+			continue
+		}
+
+		var cleaned bool
+
+		// A skip event carries a reason, a clean does not.
+		err = p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM event WHERE kind = ? AND at >= ?
+			AND json_extract(payload, '$.class') = ? AND json_extract(payload, '$.reason') IS NULL)`,
+			dashboard.PrunedKind("store"), since.Unix(), c.Name).Scan(&cleaned)
+		if err != nil {
+			return nil, fmt.Errorf("read the clean of %s: %w", c.Name, err)
+		}
+
+		deferred[c.Name] = !cleaned
+	}
+
+	return deferred, nil
 }
 
 // prunePace is the longest period of the prune jobs.

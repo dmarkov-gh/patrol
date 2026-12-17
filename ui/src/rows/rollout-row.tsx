@@ -1,8 +1,10 @@
 import clsx from 'clsx'
 import { Clock, Loader2, Rocket } from 'lucide-react'
+import { useState } from 'react'
 
 import { rolloutAnchor } from '../lib/board'
 import { ActLine, RowAge, TypeIcon, Until } from '../ui/marks'
+import { Viewer } from '../ui/viewer'
 import { rolloutActions } from './items'
 import { Meta, RowFrame, TaskKey, ToneText } from './parts'
 
@@ -49,8 +51,17 @@ const CheckMark = ({ mark, due }: { mark: string; due?: number }) => {
   return <>{mark}</>
 }
 
+const finished = (r: RolloutRow) => r.checks.filter(c => c.mark !== '' && c.mark !== '…')
+
+// A section per finished check.
+const report = (r: RolloutRow) =>
+  finished(r)
+    .map(c => [`## ${c.name} ${c.mark}`, c.text, c.report].filter(Boolean).join('\n\n'))
+    .join('\n\n')
+
 export function RolloutLine({ r, hideKey }: { r: RolloutRow; hideKey?: boolean }) {
-  return (
+  const [open, setOpen] = useState(false)
+  const row = (
     <RowFrame
       id={rolloutAnchor(r)}
       lead={<TypeIcon icon={Rocket} tone={r.tone} pulse={r.status === 'running'} title="Deploy check" />}
@@ -60,7 +71,7 @@ export function RolloutLine({ r, hideKey }: { r: RolloutRow; hideKey?: boolean }
           <span className="font-mono text-[12px] font-normal">{r.ref}</span>
         </>
       }
-      acts={rolloutActions(r)}
+      acts={rolloutActions(r, finished(r).length ? () => setOpen(true) : undefined)}
     >
       <Meta
         items={[
@@ -84,12 +95,29 @@ export function RolloutLine({ r, hideKey }: { r: RolloutRow; hideKey?: boolean }
       />
       {r.verdict && (
         <div
-          className={clsx('text-[11.5px] leading-snug break-words', r.tone === 'fail' ? 't-fail tone' : 'text-mute')}
+          className={clsx(
+            'line-clamp-3 text-[11.5px] leading-snug break-words',
+            r.tone === 'fail' ? 't-fail tone' : 'text-mute',
+          )}
         >
           {r.verdict}
         </div>
       )}
       <ActLine act={r.act} />
     </RowFrame>
+  )
+  const name = `${r.service} ${r.env} ${r.ref} · report`
+  return (
+    <>
+      {row}
+      {open && (
+        <Viewer
+          items={[{ kind: 'doc', url: '', name, local: true, text: report(r) }]}
+          n={1}
+          onStep={() => {}}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
   )
 }

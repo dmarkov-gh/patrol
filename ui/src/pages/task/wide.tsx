@@ -1,7 +1,7 @@
 import { FileText } from 'lucide-react'
 import { type ReactNode } from 'react'
 
-import { Counts, DiffView, patchFiles } from '../../ui/diff'
+import { DiffView } from '../../ui/diff'
 import { go } from '../../lib/route'
 import { hasCost } from '../../lib/cards'
 import { useBoard } from '../../lib/store'
@@ -47,34 +47,19 @@ function ChangesWide({
   const trees = chainsOf(b, t, taskKey, detail, parts).flatMap(c => (c.tree && treeId(c.tree) ? [c.tree] : []))
   const shown = trees.find(r => treeId(r) === sel) ? sel : trees[0] && treeId(trees[0])
   const d = useTreeDiff(taskKey, shown)
-  const files = d.diff ? patchFiles(d.diff.patch) : []
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 @3xl:flex-row">
-      <div className="flex flex-col gap-4 @3xl:w-[26rem] @3xl:flex-none">
-        <TaskChains
-          wide
-          t={t}
-          taskKey={taskKey}
-          detail={detail}
-          parts={parts}
-          sessions={sessions}
-          sel={shown}
-          onDiff={id => go('task', taskKey, 'changes', id)}
-        />
-        <Pane title="Files" count={d.diff ? files.length : undefined} className="min-h-[15.5rem] flex-1">
-          {files.map(f => (
-            <WRow
-              key={f.path}
-              onOpen={() => document.getElementById('f:' + f.path)?.scrollIntoView({ block: 'start' })}
-              lead={<FileText className="size-4 text-work" />}
-              title={<span className="font-mono">{f.from ? f.from + ' → ' + f.path : f.path}</span>}
-              tip={f.path}
-              right={<Counts add={f.add} del={f.del} />}
-            />
-          ))}
-          {!files.length && <p className="px-3 py-4 text-[12.5px] text-faint">No changed files.</p>}
-        </Pane>
-      </div>
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <TaskChains
+        wide
+        gated
+        t={t}
+        taskKey={taskKey}
+        detail={detail}
+        parts={parts}
+        sessions={sessions}
+        sel={shown}
+        onDiff={id => go('task', taskKey, 'changes', id)}
+      />
       <DiffCard d={d} empty={!trees.length} />
     </div>
   )

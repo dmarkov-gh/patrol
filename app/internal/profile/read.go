@@ -15,7 +15,8 @@ import (
 const dbConnFrame = "database/sql.(*DB).conn"
 
 var (
-	goroutineHeader = regexp.MustCompile(`^goroutine \d+ (?:gp=\S+ m=\S+ (?:mp=\S+ )?)?\[([^\]]*)\]:`)
+	goroutineHeader = regexp.MustCompile(`^goroutine \d+ (?:gp=\S+ m=\S+ (?:mp=\S+ )?)?\[([^\]]*)\](?: \{([^}]*)\})?:`)
+	taskLabel       = regexp.MustCompile(`"?task"?: ?"?([^",}]+)`)
 	frameOffset     = regexp.MustCompile(` \+0x[0-9a-f]+$`)
 	createdIn       = regexp.MustCompile(` in goroutine \d+$`)
 )
@@ -139,7 +140,7 @@ func Groups(text string) []Group {
 			continue
 		}
 
-		key := g.Wait + "\n" + strings.Join(g.Stack, "\n")
+		key := g.Task + "\n" + g.Wait + "\n" + strings.Join(g.Stack, "\n")
 		if have := byKey[key]; have != nil {
 			have.Count++
 
@@ -181,6 +182,9 @@ func parseBlock(block string) (*Group, bool) {
 	}
 
 	g := &Group{Count: 1, Wait: strings.TrimSpace(strings.Split(m[1], ",")[0])}
+	if t := taskLabel.FindStringSubmatch(m[2]); t != nil {
+		g.Task = t[1]
+	}
 
 	for _, l := range lines[1:] {
 		l = strings.TrimRight(l, " ")

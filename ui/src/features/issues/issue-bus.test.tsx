@@ -61,6 +61,14 @@ describe('IssueBus', () => {
     expect(getByText('S9').closest('a')?.getAttribute('href')).toContain('subscription')
   })
 
+  it('draws a lone settled row without Show more', async () => {
+    served.deliveries = [delivery(4, 'read', 300), delivery(5, 'queued', 100)]
+    const { container, findByText, queryByText } = render(<IssueBus id={7} />)
+    await findByText('D4')
+    expect(container.querySelectorAll('#issue-bus li')).toHaveLength(2)
+    expect(queryByText(/Show more/)).toBeNull()
+  })
+
   it('draws rows as list items under a section with no fold button', async () => {
     served.subs = [sub(8, 'open', 200)]
     const { container, findByText } = render(<IssueBus id={7} />)

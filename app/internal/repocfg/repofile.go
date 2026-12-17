@@ -66,6 +66,8 @@ type (
 		Notes       string   `json:"notes,omitempty"       yaml:"notes,omitempty"`
 		// CIOptional: the repo's MRs may get no pipeline.
 		CIOptional bool `json:"ci_optional,omitempty" yaml:"ci_optional,omitempty"`
+		// NoReview: the repo's MRs go without reviewer and approval.
+		NoReview bool `json:"no_review,omitempty" yaml:"no_review,omitempty"`
 		// Checks are make targets, `run:COMMAND` entries and CheckNone a part's checks step takes when the repo's CLAUDE.md
 		// names none, and CheckJSON, which it runs whatever CLAUDE.md names.
 		Checks []string `json:"checks,omitempty" yaml:"checks,omitempty"`

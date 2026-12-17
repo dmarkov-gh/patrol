@@ -81,11 +81,13 @@ type Asks interface {
 	// ArmBound sets the due time of the issue's checks bound at bind, which the flow holds it on.
 	ArmBound(ctx context.Context, item int64, bind string) error
 	// AskOff asks the user to turn off an instruction the agent of a step of item i names.
-	AskOff(ctx context.Context, agent string, i *tracker.Item, a *tracker.AskOff) error
-	// Instruct proposes to the user an instruction for repo a step returned, as source's.
-	Instruct(ctx context.Context, source, repo, text, detail string) error
-	// Instructions is the block of instructions the agent of a step of item i reads.
-	Instructions(ctx context.Context, agent string, i *tracker.Item) string
+	AskOff(ctx context.Context, agent, step string, i *tracker.Item, a *tracker.AskOff) error
+	// Instruct proposes to the user an instruction a step of agent returned, into target for repos, as source's.
+	Instruct(ctx context.Context, agent, source, target string, repos []string, text, detail string) error
+	// Proposable are the ids of the targets agent may propose into.
+	Proposable(agent string) []string
+	// Instructions is the block of instructions agent reads at step of item i.
+	Instructions(ctx context.Context, agent, step string, i *tracker.Item) string
 }
 
 // Steps are what a step's launch and run read of patrol.
@@ -142,13 +144,20 @@ func (NoAsks) FiledAsks(context.Context, int64) ([]tracker.FiledAsk, error) { re
 func (NoAsks) FileStepAsk(context.Context, int64, int64, *tracker.StepAsk) (int64, error) {
 	return 0, nil
 }
-func (NoAsks) CheckStepAsk(context.Context, int64, string, *tracker.StepAsk) error  { return nil }
-func (NoAsks) DropOverturned(context.Context, int64) ([]int64, error)               { return nil, nil }
-func (NoAsks) ArmChecks(context.Context, int64) error                               { return nil }
-func (NoAsks) ArmBound(context.Context, int64, string) error                        { return nil }
-func (NoAsks) AskOff(context.Context, string, *tracker.Item, *tracker.AskOff) error { return nil }
-func (NoAsks) Instruct(context.Context, string, string, string, string) error       { return nil }
-func (NoAsks) Instructions(context.Context, string, *tracker.Item) string           { return "" }
+func (NoAsks) CheckStepAsk(context.Context, int64, string, *tracker.StepAsk) error { return nil }
+func (NoAsks) DropOverturned(context.Context, int64) ([]int64, error)              { return nil, nil }
+func (NoAsks) ArmChecks(context.Context, int64) error                              { return nil }
+func (NoAsks) ArmBound(context.Context, int64, string) error                       { return nil }
+func (NoAsks) Proposable(string) []string                                          { return nil }
+func (NoAsks) Instructions(context.Context, string, string, *tracker.Item) string  { return "" }
+
+func (NoAsks) Instruct(context.Context, string, string, string, []string, string, string) error {
+	return nil
+}
+
+func (NoAsks) AskOff(context.Context, string, string, *tracker.Item, *tracker.AskOff) error {
+	return nil
+}
 
 // NoSteps route by default, use no docker and wait for it, and read a session's own liveness.
 type NoSteps struct{}

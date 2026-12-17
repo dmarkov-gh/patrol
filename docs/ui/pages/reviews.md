@@ -22,6 +22,10 @@ Owner: designer; loads when a step works on a page it names.
   stays beside an open pick, whose own answer box is the same `Composer` with Review again and Post nothing as its
   buttons. The pick's box shows the ask's question, the review's summary with its line breaks, above the `Composer`;
   the hint `Pick the findings to post below, then Post them.` shows only when the question is empty.
+  A review done or waiting for its author has Review again as its state button and a `⋯` row, Approve then in `⋯`
+  alone; it opens the step note with an optional comment. Replies no review has read stand first, under that note, in
+  `New replies` with a labelled Review again in its head; the read ones stand in `Earlier replies` after the findings. Both run
+  newest first, and the newest reply of the two shows its age.
   Levels: `review` stores the findings for the user's pick; `comment` posts the standing blockers, shoulds and questions;
   `approve` does the same and approves only a head with none of them, nits never standing in its way. A post always
   ends waiting for the author, a blocker or should also requesting changes, a picked should at level `review` included;

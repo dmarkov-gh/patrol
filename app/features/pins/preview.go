@@ -182,7 +182,8 @@ func (p *preview) fill(pv *PinView) {
 		body.Head = sdk.PinHead{Title: pv.Name, Icon: sdk.IconPin}
 
 		if pv.Widget == previewFail {
-			pv.Actions = []PinAction{{Cmd: previewCommand, Label: "Recheck", Off: "turned off by you: " + previewLocal}}
+			off := previewLocal + " lacks git.push: allow it in config.yml under " + previewLocal + ".allow"
+			pv.Actions = []PinAction{{Cmd: previewCommand, Label: "Recheck", Off: off}}
 		}
 	}
 

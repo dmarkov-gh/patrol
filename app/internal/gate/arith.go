@@ -100,12 +100,27 @@ func (a *astSplit) arithFlags(f *syntax.File) (hidden, assigns bool) { //nolint:
 		assigns = assigns || arith && arithAssignsTrusted(s)
 	}
 
+	// zsh parses a subscript as a word, so its arithmetic is text
+	subscript := func(x syntax.ArithmExpr) {
+		if fl, ok := x.(*syntax.FlagsArithm); ok {
+			x = fl.X
+		}
+
+		if w, ok := x.(*syntax.Word); ok {
+			assigns = assigns || arithAssignsTrusted(litText(w))
+		}
+	}
+
 	syntax.Walk(f, func(n syntax.Node) bool {
 		if skip[n] {
 			return false
 		}
 
 		switch n := n.(type) {
+		case *syntax.Assign:
+			subscript(n.Index)
+		case *syntax.ArrayElem:
+			subscript(n.Index)
 		case *syntax.Redirect:
 			if n.Hdoc != nil {
 				skip[n.Hdoc] = true
@@ -139,6 +154,12 @@ func (a *astSplit) arithFlags(f *syntax.File) (hidden, assigns bool) { //nolint:
 			hidden = hidden || litHolds(n)
 		case *syntax.ParamExp:
 			assigns = assigns || paramAssigns(n)
+
+			subscript(n.Index)
+
+			for _, x := range n.Subscripts {
+				subscript(x)
+			}
 		case *syntax.Word:
 			s := litText(n)
 			hidden = hidden || subscriptSubRE.MatchString(s)

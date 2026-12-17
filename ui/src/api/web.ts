@@ -174,6 +174,7 @@ export interface Dashboard {
   developers: string[];
   repo_facts: RepoFact[];
   instruction_use: InstructionUse[];
+  instruction_targets: InstructionTarget[];
   wide?: WideTab;
   wide_mode?: boolean;
   user_acts?: UserAct[];
@@ -185,8 +186,10 @@ export interface Dashboard {
   other_jobs?: Job[];
   groups: TaskGroup[];
   open_epics: OpenEpic[];
+  task_queue: TaskQueueRow[];
   chats: ChatRow[];
   devkubes?: DevkubeRow[];
+  plugins?: PluginVersion[];
   disk?: DiskClass[];
   cleanup?: CleanupClass[];
   reset?: ResetPlan;
@@ -233,6 +236,15 @@ export interface PatrolRelease {
   patch?: string;
   minor?: string;
   run?: ReleaseRun;
+  text?: ReleaseText;
+}
+export interface ReleaseText {
+  state: string;
+  why?: string;
+  at: number /* int64 */;
+  id?: number /* int64 */;
+  text?: string;
+  behind?: number /* int */;
 }
 export interface PatrolPull {
   number: number /* int */;
@@ -416,8 +428,24 @@ export interface MREventRow {
   kind: string;
   text: string;
 }
+export interface InstructionTarget {
+  id: string;
+  title: string;
+  does: string;
+  repos: string;
+  request?: boolean;
+  readers: string[];
+  reads: InstructionReader[];
+}
+export interface InstructionReader {
+  agent: string;
+  at: string;
+}
 export interface InstructionRow {
   id: number /* int64 */;
+  created?: number /* int64 */;
+  start?: boolean;
+  guide?: boolean;
   text: string;
   detail?: string;
   target: string;
@@ -437,6 +465,8 @@ export interface InstructionMark {
   mr?: string;
   done?: boolean;
   note?: string;
+  offer?: number /* int64 */;
+  chat?: string;
 }
 export interface InstructionUse {
   agent: string;
@@ -711,6 +741,17 @@ export interface OpenEpic {
   act?: Act;
   can: Cans;
 }
+export interface TaskQueueRow {
+  key: string;
+  url?: string;
+  summary: string;
+  status: string;
+  priority?: string;
+  created?: number /* int64 */;
+  updated?: number /* int64 */;
+  in_epic?: EpicRef;
+  card: boolean;
+}
 export interface EpicRef {
   key: string;
   title: string;
@@ -815,6 +856,13 @@ export interface DevkubeRow {
   chat?: boolean;
   waiting?: DevkubeWaiter[];
 }
+export interface PluginVersion {
+  marketplace: string;
+  profile: string;
+  plugin: string;
+  version: string;
+  latest: string;
+}
 export interface DiskClass {
   name: string;
   owner: string;
@@ -824,6 +872,7 @@ export interface DiskClass {
   retention?: string;
   growth?: number /* int64 */;
   report_only?: boolean;
+  awaits_clean?: boolean;
 }
 export interface CleanupClass {
   feature: string;
@@ -1090,6 +1139,7 @@ export interface CheckChip {
   mark: string;
   tone: Tone;
   text?: string;
+  report?: string;
   due?: number /* int64 */;
 }
 export interface ReviewDetail {

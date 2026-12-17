@@ -37,6 +37,19 @@ describe('Widget', () => {
     expect(el).toBeTruthy()
     expect(el?.className).toContain('data-[flash]:ring-2')
   })
+
+  it('plays the expand animation only as an expanded block', () => {
+    const { container } = render(
+      <>
+        <Widget id="full" title="A" items={[]} mode="full" collapse={['x']} />
+        <Widget id="compact" title="B" items={[]} collapse={['x']} />
+        <Widget id="plain" title="C" items={[]} mode="full" />
+      </>,
+    )
+    expect(container.querySelector('#full')?.className).toContain('animate-[expand_')
+    expect(container.querySelector('#compact')?.className).not.toContain('animate-[expand_')
+    expect(container.querySelector('#plain')?.className).not.toContain('animate-[expand_')
+  })
 })
 
 describe('open icon and See all', () => {

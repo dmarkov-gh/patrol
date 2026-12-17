@@ -294,6 +294,7 @@ export interface Extra {
   commented?: boolean;
   unseen?: boolean;
   replies?: string[];
+  replies_read?: number /* int */;
   verdict?: string;
   ready?: boolean;
   described?: string;
@@ -551,7 +552,8 @@ export interface BatchRun {
   base: string;
 }
 export interface RepoInstruction {
-  repo: string;
+  target: string;
+  repos?: string[];
   text: string;
   detail?: string;
 }
@@ -593,6 +595,7 @@ export interface CheckRun {
   started?: number /* int64 */;
   cpus?: number /* int */;
   runs?: number /* int */;
+  slept?: number /* int */;
   tests?: TestTime[];
   packages?: PackageTime[];
   files?: FileTime[];

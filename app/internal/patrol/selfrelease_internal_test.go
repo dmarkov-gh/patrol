@@ -2,8 +2,12 @@ package patrol
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -124,6 +128,97 @@ func TestClosePullsRetry(t *testing.T) {
 	}
 	if !once(comments) || !once(patches) {
 		t.Errorf("comments %v, closes %v", comments, patches)
+	}
+}
+
+func TestReleaseText(t *testing.T) {
+	t.Parallel()
+
+	ev := func(seq int64, kind string, text selfrelease.Text) journal.Event {
+		e := selfrelease.NewTextEvent(kind, &text)
+		e.Seq, e.At = seq, seq
+
+		return *e
+	}
+	started := ev(1, selfrelease.KindTextStarted, selfrelease.Text{Tag: "v1.0.1", Main: "a"})
+	written := ev(2, selfrelease.KindTextWritten, selfrelease.Text{Tag: "v1.0.1", Main: "a", Text: "- One"})
+	failed := ev(3, selfrelease.KindTextFailed, selfrelease.Text{Tag: "v1.0.1", Main: "b", Why: "timeout"})
+
+	for _, c := range []struct {
+		name, tag string
+		events    []journal.Event
+		running   bool
+		want      *web.ReleaseText
+		main      string
+	}{
+		{name: "none", tag: "v1.0.1"},
+		{name: "written", tag: "v1.0.1", events: []journal.Event{started, written},
+			want: &web.ReleaseText{State: "written", At: 2, ID: 2, Text: "- One"}, main: "a"},
+		{name: "failed again keeps the text", tag: "v1.0.1", events: []journal.Event{started, written, failed},
+			want: &web.ReleaseText{State: "failed", Why: "timeout", At: 3, ID: 2, Text: "- One"}, main: "a"},
+		{name: "running", tag: "v1.0.1", events: []journal.Event{started}, running: true,
+			want: &web.ReleaseText{State: "started", At: 1}},
+		{name: "cut off", tag: "v1.0.1", events: []journal.Event{started},
+			want: &web.ReleaseText{State: "failed", Why: whyTextCut, At: 1}},
+		{name: "an earlier tag's", tag: "v1.0.2", events: []journal.Event{started, written}},
+	} {
+		got, main := releaseText(c.events, c.tag, c.running)
+		if !reflect.DeepEqual(got, c.want) || main != c.main {
+			t.Errorf("%s: %+v of %q, want %+v", c.name, got, main, c.want)
+		}
+	}
+}
+
+func TestWriteReleaseText(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name string
+		run  askDetacher
+		kind string
+		text string
+	}{
+		{name: "answered", run: askDetacher{log: answerLog(t, map[string]any{"text": "## Board\n\n- Rows\n"})},
+			kind: selfrelease.KindTextWritten, text: "## Board\n\n- Rows"},
+		{name: "no answer", kind: selfrelease.KindTextFailed},
+		{name: "no launch", run: askDetacher{err: errors.New("no launch")}, kind: selfrelease.KindTextFailed},
+	} {
+		p := askingPatrol(t)
+		def := "---\nname: editor\ntools: Read, StructuredOutput\n---\nbody\n"
+		noErr(t, os.WriteFile(filepath.Join(p.paths.Root, ".claude", "agents", "editor.md"), []byte(def), 0o600))
+
+		p.writeReleaseText(t.Context(), &c.run, &selfrelease.Text{Tag: "v1.0.1", Main: "a"}, []string{"Newer", "Older"}, time.Millisecond)
+
+		events, err := journal.List(t.Context(), p.db, &journal.Query{Kinds: append(selfrelease.Kinds(), selfrelease.TextKinds()...)})
+		noErr(t, err)
+
+		if len(events) != 1 || events[0].Kind != c.kind {
+			t.Fatalf("%s: events %+v", c.name, events)
+		}
+
+		var got selfrelease.Text
+
+		noErr(t, json.Unmarshal(events[0].Payload, &got))
+
+		if got.Text != c.text || (got.Why == "") != (c.text != "") || got.Tag != "v1.0.1" || got.Main != "a" {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+
+		k := slices.Index(c.run.args, "--disallowedTools")
+		if k < 0 || k+1 >= len(c.run.args) {
+			t.Fatalf("%s: args %v", c.name, c.run.args)
+		}
+
+		for _, tool := range []string{"Read", "Edit", "Write"} {
+			if !slices.Contains(strings.Split(c.run.args[k+1], ","), tool) {
+				t.Errorf("%s: %s is not dropped: %v", c.name, tool, c.run.args)
+			}
+		}
+
+		newer, older := strings.Index(c.run.prompt, "- Newer"), strings.Index(c.run.prompt, "- Older")
+		if !strings.HasPrefix(c.run.got.Name, "ask:editor:") || newer < 0 || older < newer {
+			t.Errorf("%s: session %+v, prompt %q", c.name, c.run.got, c.run.prompt)
+		}
 	}
 }
 

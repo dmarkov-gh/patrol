@@ -52,6 +52,9 @@ describe('paired Patrol block rows', () => {
     ]
     shown.forEach((route, i) => {
       expect(current(route)).toEqual(only(i))
+      // a shown block row (the first three) collapses back to Patrol
+      const link = screen.getAllByRole('link')[i]
+      expect(link.getAttribute('href')).toBe(i < 3 ? '#/patrol' : '#/' + route)
       cleanup()
     })
   })

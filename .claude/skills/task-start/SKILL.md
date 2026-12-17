@@ -137,10 +137,10 @@ Before every `editor` call for a Jira description, read `jira.md` and pass its p
 - A user's close of a finished task, or patrol's message `Next items: …` → follow `close.md` beside this file.
 - What the user had to explain, or what kept asking for permission → `scripts/patrol issue add -k
   bug|friction|permission|knowledge 'what happened; what would have prevented it'`.
-- A finding outside the task that recurs across repos becomes one `scripts/patrol instruction add -t 'repo:<a>
-  repo:<b>…' -f FILE` (line 1 the instruction, then the recipe), not part of a part.
+- A finding outside the task that recurs across repos becomes one `scripts/patrol instruction add -t
+  tasks.request -r <a> -r <b> -f FILE` (line 1 the instruction, then the recipe), not part of a part.
 - A repo or plugin rule that is wrong, vague or at odds with what reviewers ask, and gets in the way, becomes a
   proposed instruction: check `scripts/patrol instruction list <repo>`, run `scripts/patrol instruction add -t
-  'repo:<path>' -f FILE` and go on without waiting. `<repo>` and `<path>` are the repo holding the rule's source (for
-  a plugin rule, the marketplace's repo). Line 1 is the rule file and line and the change, in your session's language,
+  tasks.request -r <repo> -f FILE` and go on without waiting. `<repo>` is the repo holding the rule's source (for a
+  plugin rule, the marketplace's repo). Line 1 is the rule file and line and the change, in your session's language,
   at most 500 characters; the rest is the evidence and the proposed wording in the rule file's language.

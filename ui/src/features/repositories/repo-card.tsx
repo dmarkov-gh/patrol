@@ -16,7 +16,7 @@ import {
   mrRef,
   PageHead,
   pageRoute,
-  parseTarget,
+  reposOf,
   reviewCard,
   Tag,
   ToneText,
@@ -282,7 +282,7 @@ function Mrs({ b, f }: { b: Board; f: RepoFact }) {
 
 // An instruction is open for the repo while it is not off and the repo's mark is not done.
 const openFor = (w: InstructionRow, repo: string) =>
-  w.state !== 'off' && parseTarget(w.target).repos.includes(repo) && !w.marks?.find(m => m.repo === repo)?.done
+  w.state !== 'off' && !!w.marks?.some(m => m.repo === repo && !m.done)
 
 function Instructions({ b, f }: { b: Board; f: RepoFact }) {
   const list = b.instructions.filter(w => openFor(w, f.repo))
@@ -300,7 +300,7 @@ function Instructions({ b, f }: { b: Board; f: RepoFact }) {
           }
         >
           <span className="flex flex-wrap gap-1.5">
-            {parseTarget(w.target).repos.map(r => (
+            {reposOf(w).map(r => (
               <Tag key={r} mono>
                 {r}
               </Tag>

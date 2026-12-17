@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BoardFixture, dropLocks, PanelContext, useBoard } from '../../sdk'
+import { BoardFixture, dropLocks, PairContext, PanelContext, useBoard } from '../../sdk'
 import { cardBanter, newest, partNow, testBoard } from '../../sdk/testing'
 import { PartCard } from './part-card'
 
@@ -136,6 +136,23 @@ beforeEach(() => {
 afterEach(cleanup)
 afterEach(() => dropLocks(''))
 
+describe('the part card beside a wide tab', () => {
+  it('draws no ask in the paired panel', () => {
+    const part = partOf({ state: 'asking', asks: [{ id: 9, question: 'Which way?', options: [] }] })
+    const show = (paired: boolean) =>
+      render(
+        <PairContext.Provider value={{ paired, wideRoute: '' }}>
+          <PartCard taskKey="K-1" id="5" part={part} parts={[part]} detail={detail} read={cardBanter(part)} />
+        </PairContext.Provider>,
+      )
+    show(false)
+    expect(screen.getByText('Which way?')).toBeTruthy()
+    cleanup()
+    show(true)
+    expect(screen.queryByText('Which way?')).toBeNull()
+  })
+})
+
 describe('the part card Banter', () => {
   it('has no Write to box on a working part and keeps its comments and events', async () => {
     const comments = [{ id: 1, item: 5, at: 10, author: 'user', body: 'see the log' }]
@@ -258,12 +275,29 @@ describe('the part card Spec', () => {
     location.hash = ''
   })
 
-  it('a tap on the chain’s worktree line unfolds and flashes Changes', async () => {
+  it('in the panel a tap on the chain’s worktree line opens Changes in the wide tab', () => {
+    detail.trees.push({ dir: '/r/core', branch: 'K-1', adds: 1, dels: 0 })
+    try {
+      renderPart(partOf({ docs: {} }))
+      const chain = within(document.getElementById('t-chains') ?? document.body)
+      fireEvent.click(chain.getByTitle('Diff (opens in the wide tab)'))
+      expect(api.run).toHaveBeenCalledWith('wide', { route: 'task/K-1/part/5%23part-diff' })
+    } finally {
+      detail.trees.length = 0
+    }
+  })
+
+  it('in the wide tab a tap on the chain’s worktree line unfolds and flashes Changes', async () => {
     setFold.mockClear()
     location.hash = '#/tasks/K-1/part/5'
     detail.trees.push({ dir: '/r/core', branch: 'K-1', adds: 1, dels: 0 })
     try {
-      renderPart(partOf({ docs: {} }))
+      const part = partOf({ docs: {} })
+      render(
+        <PanelContext.Provider value={false}>
+          <PartCard taskKey="K-1" id="5" part={part} parts={[part]} detail={detail} read={cardBanter(part)} />
+        </PanelContext.Provider>,
+      )
       const tap = () => fireEvent.click(within(document.getElementById('t-chains') ?? document.body).getByTitle('Diff'))
       const diff = () => document.getElementById('part-diff')
       tap()
@@ -630,6 +664,25 @@ describe('the part card Ship form', () => {
     await waitFor(() => expect(api.shipPart).toHaveBeenCalledWith(5, [], '', [], [], [], { subject: 'My title' }))
   })
 
+  it('shows no older description once the newest MR texts have none', () => {
+    const draft = {
+      id: 2,
+      item: 5,
+      attempt: 1,
+      step: 'draft',
+      round: 1,
+      role: 'editor',
+      started: 3,
+      ended: 4,
+      result: 'done',
+      output: { subject: 'Add api', description: '- adds it' },
+    }
+    renderPart({ ...shipping(), steps: [draft, { ...draft, id: 3, output: { subject: 'Add api' } }] })
+    expect(document.getElementById('text-draft')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'MR title and description' }))
+    expect(screen.getByLabelText<HTMLTextAreaElement>('MR description').value).toBe('')
+  })
+
   it('drops the part from the Ship form after a confirm', async () => {
     renderPart(shipping())
     const drop = screen.getByRole('button', { name: 'Drop' })
@@ -922,6 +975,7 @@ describe('the part card texts', () => {
     role: 'editor',
     started: 30,
     ended: 31,
+    result: 'done',
     output: { description: 'Retry a poster up to the budget' },
   }
   const docs = (kind: string): DocVersion[] => {
@@ -1245,18 +1299,38 @@ describe('the part card hero', () => {
     expect(screen.getByRole('navigation', { name: 'Texts' }).textContent).toContain('MR !7')
   })
 
-  it('lays the wide body out as two columns: the blocks on the left, the Banter on the right', () => {
+  it('lays the wide body out as the ask across the page over two columns: the blocks, then the Banter', () => {
+    const mr = 'https://git.example/g/-/merge_requests/7'
+    const b = useBoard()
+    b?.mrs.push({
+      name: '!7',
+      url: mr,
+      title: 'MR 7',
+      key: 'K-1',
+      badge: 'review',
+      tone: 'work',
+      sha: 'abc',
+      approvals: 0,
+      threads: 0,
+      behind: 0,
+      draft: false,
+      can: {},
+    })
+    const asks = [{ id: 9, item: 5, at: 5, question: 'Ship it?', options: [] }]
     render(
       <PanelContext.Provider value={false}>
-        <PartCard taskKey="K-1" id="5" part={partOf({})} parts={[]} detail={detail} />
+        <PartCard taskKey="K-1" id="5" part={partOf({ state: 'asking', mr, asks })} parts={[]} detail={detail} />
       </PanelContext.Provider>,
     )
-    const left = document.getElementById('part-diff')?.parentElement
+    if (b) b.mrs.length = 0
     const right = document.getElementById('part-talk')?.parentElement
-    expect(left).not.toBe(right)
-    expect(left?.parentElement).toBe(right?.parentElement)
-    expect(left?.nextElementSibling).toBe(right)
-    expect(right?.querySelector('#part-diff')).toBeNull()
+    const columns = right?.parentElement
+    const left = columns?.firstElementChild
+    expect(columns?.children).toHaveLength(2)
+    expect(left?.querySelector('#part-diff')).not.toBeNull()
+    expect(left?.querySelector('#t-chains')).not.toBeNull()
+    expect(columns?.textContent).not.toContain('Ship it?')
+    expect(columns?.parentElement?.textContent).toContain('Ship it?')
   })
 
   it('lists the part’s step sessions in the hero crew', () => {
@@ -1303,6 +1377,115 @@ describe('the part page order', () => {
       if (!prev || !el) throw new Error('a block is missing')
       expect(prev.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     })
+  })
+})
+
+describe('the unanswered threads of a part', () => {
+  const MR = 'https://git.example/g/-/merge_requests/7'
+  const step = (id: number, name: string, result?: string) => ({
+    id,
+    item: 5,
+    attempt: 1,
+    step: name,
+    round: 1,
+    role: 'patrol',
+    started: 2,
+    ...(result && { ended: 3, result }),
+    output: {},
+  })
+  const onReview = { mr: MR, shape: { team_review: true } }
+
+  let b: ReturnType<typeof testBoard>
+  beforeEach(() => {
+    b = useBoard() ?? testBoard()
+  })
+  afterEach(() => {
+    b.mrs = []
+    b.leaders = []
+    b.groups = []
+  })
+
+  const renderThreads = (over: object, { threads = 2, intake = true, run = '' } = {}) => {
+    const row = { name: '!7', url: MR, title: 'MR 7', badge: '2 threads', tone: 'work' as const, sha: 'abc' }
+    b.mrs = [{ ...row, approvals: 0, threads, behind: 0, draft: false, can: {} }]
+    b.leaders = [{ role: 'foreman', name: 'f', intake, slots: 1, used: 0, busy: 0, cards: [] }]
+    const task = { key: 'K-1', summary: '', status: '', line: '', tone: 'idle' as const, planner: false, run }
+    const tasks = [{ ...task, workers: 0, repos: [], worktrees: [], news: [], can: {} }]
+    b.groups = [{ name: 'Back', open: true, tasks }]
+    return renderPart(partOf(over))
+  }
+  const start = () => screen.queryByRole('button', { name: 'Handle threads' })
+
+  it.each([
+    ['the team review is off', { mr: MR, steps: [step(1, 'merged')] }, {}, /team review is off/],
+    ['the event was missed', { ...onReview, steps: [step(1, 'team-review')] }, {}, /not picked them up/],
+    ['CI runs', { ...onReview, steps: [step(1, 'ci')] }, {}, /once CI passes/],
+    [
+      'the off intake holds the round',
+      { ...onReview, frozen: 'code', steps: [step(1, 'team-review', 'threads')] },
+      { intake: false },
+      /intake is off/,
+    ],
+    [
+      'a stop holds the round',
+      { ...onReview, frozen: 'code', steps: [step(1, 'team-review', 'threads')] },
+      { run: 'stop' },
+      /You stopped the task/,
+    ],
+  ])('shows the count, the reason and the start when %s', (_, over, board, why) => {
+    renderThreads(over, board)
+    expect(document.querySelector('#part-threads')?.textContent).toContain('2')
+    expect(screen.getByText(why)).toBeTruthy()
+    expect(start()).toBeTruthy()
+  })
+
+  it('sends part-threads with the typed comment', async () => {
+    renderThreads({ mr: MR, steps: [step(1, 'merged')] })
+    fireEvent.click(screen.getByRole('button', { name: 'Handle threads' }))
+    const field = screen.getByLabelText('Comment to handle threads')
+    fireEvent.change(field, { target: { value: 'only the naming' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(api.run).toHaveBeenCalledWith('part-threads', { id: 5, note: 'only the naming' }))
+  })
+
+  it('drops the typed comment when the page moves to another part', () => {
+    const over = { mr: MR, steps: [step(1, 'merged')] }
+    const { rerender } = renderThreads(over)
+    fireEvent.click(screen.getByRole('button', { name: 'Handle threads' }))
+    fireEvent.change(screen.getByLabelText('Comment to handle threads'), { target: { value: 'only the naming' } })
+    const other = partOf({ ...over, id: 6 })
+    rerender(<PartCard taskKey="K-1" id="6" part={other} parts={[other]} detail={detail} read={cardBanter(other)} />)
+    expect(start()).toBeTruthy()
+    expect(screen.queryByLabelText('Comment to handle threads')).toBeNull()
+  })
+
+  it.each([
+    ['a code step runs', { ...onReview, steps: [step(1, 'code')] }, /after the code step/],
+    ['the part asks', { ...onReview, state: 'asking', steps: [step(1, 'ci', 'passed')] }, /open question first/],
+  ])('has no start while %s', (_, over, why) => {
+    renderThreads(over)
+    expect(screen.getByText(why)).toBeTruthy()
+    expect(start()).toBeNull()
+  })
+
+  it.each([
+    ['a round is being handled', { ...onReview, steps: [step(1, 'team-review', 'threads'), step(2, 'code')] }, 2],
+    ['the MR has no threads', { mr: MR, steps: [step(1, 'merged')] }, 0],
+    [
+      'a post has just answered them',
+      {
+        ...onReview,
+        steps: [
+          step(1, 'team-review', 'threads'),
+          { ...step(2, 'post', 'posted'), ended: Math.floor(Date.now() / 1000) },
+          step(3, 'team-review'),
+        ],
+      },
+      2,
+    ],
+  ])('has no block when %s', (_, over, threads) => {
+    renderThreads(over, { threads })
+    expect(document.querySelector('#part-threads')).toBeNull()
   })
 })
 

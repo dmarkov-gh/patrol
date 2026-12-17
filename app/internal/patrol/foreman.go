@@ -20,11 +20,13 @@ const (
 		"code change, `question` for one only the user can answer, else a reply the editor drafts; `note` what the coder " +
 		"or the editor should know. `hold` with `task` and `text` why keeps the task's new parts from being taken; " +
 		"`unhold` with `task` lifts it. `rebase` on a pushed part, `text` what the coder should know, has patrol rebase " +
-		"its branch onto fresh origin default before code reruns and ship force-push it.\n"
+		"its branch onto fresh origin default before code reruns and ship force-push it.\n" +
+		"- `tasks`, each a new task to offer the user from free requests: `title`, `why` and `requests`, their ids. Requests " +
+		"of one offer stay out of the next deep pass until the user says No or the chat closes without a task.\n"
 )
 
-// foremanBrief is the foreman's share: the active tasks with their parts and the autostart queue, then stuck parts and
-// Jira drift, and once a day stuck stages and debriefs; deep and daily read what own listed.
+// foremanBrief is the foreman's share: the active tasks with their parts, the autostart queue and the led epics with
+// their next task, then stuck parts and Jira drift, and once a day stuck stages and debriefs; deep and daily read what own listed.
 func (p *Patrol) foremanBrief(ctx context.Context) *areabrief.LeaderBrief {
 	var (
 		list  []tasks.Task
@@ -46,6 +48,7 @@ func (p *Patrol) foremanBrief(ctx context.Context) *areabrief.LeaderBrief {
 
 		leader.BriefTasks(b, list, parts, p.held(), p.intake().On(ctx, leader.Foreman), p.cfg.Leaders.Foreman.Slots)
 		leader.BriefQueue(b, list, &st)
+		leader.BriefEpics(b, list, &st)
 
 		return nil
 	}
@@ -53,6 +56,10 @@ func (p *Patrol) foremanBrief(ctx context.Context) *areabrief.LeaderBrief {
 	deep := func(b *strings.Builder) error {
 		leader.BriefStuck(b, parts, time.Now(), p.cfg.Leaders.Foreman.StuckAfter)
 		leader.BriefDrift(b, list, parts, &st)
+
+		if err := p.briefRequests(ctx, b); err != nil {
+			return err
+		}
 
 		return p.briefMREdits(ctx, b)
 	}

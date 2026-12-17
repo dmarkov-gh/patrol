@@ -129,11 +129,13 @@ func TestSearch(t *testing.T) {
 	t.Parallel()
 
 	result := `{"issues":[
- {"key":"DEMO-1","fields":{"summary":"mine","status":{"name":"To Do"},"assignee":{"accountId":"me1","displayName":"Me"}}},
+ {"key":"DEMO-1","fields":{"summary":"mine","status":{"name":"To Do"},"assignee":{"accountId":"me1","displayName":"Me"},
+  "priority":{"name":"High","id":"2"},"created":"2026-12-01T10:00:00.000+0300","updated":"2026-12-02T10:00:00.000+0000"}},
  {"key":"DEMO-2","fields":{"summary":"theirs","status":{"name":"To Do"},"assignee":{"accountId":"x","displayName":"X"}}},
  {"key":"OT-3","fields":{"summary":"foreign","status":{"name":"To Do"},"assignee":{"accountId":"me1","displayName":"Me"}}},
  {"key":"DEMO-4","fields":{"summary":"none","status":{"name":"To Do"}}},
  {"key":"DEMO-5","fields":{"summary":"in an epic","status":{"name":"To Do"},"assignee":{"accountId":"me1","displayName":"Me"},
+  "priority":{"name":"Custom","id":"x"},"created":"yesterday","updated":"",
   "parent":{"key":"DEMO-9","fields":{"summary":"Epic one","issuetype":{"name":"Epic","hierarchyLevel":1}}}}},
  {"key":"DEMO-6","fields":{"summary":"a subtask","status":{"name":"To Do"},"assignee":{"accountId":"me1","displayName":"Me"},
   "parent":{"key":"DEMO-8","fields":{"summary":"Task","issuetype":{"name":"Task","hierarchyLevel":0}}}}}]}`
@@ -144,9 +146,15 @@ func TestSearch(t *testing.T) {
 		return tasktracker.Task{Key: key, Status: "To Do", Summary: summary, Assignee: "Me", EpicKey: epic, EpicSummary: title}
 	}
 
-	if err != nil || !slices.Equal(got, []tasktracker.Task{
-		mine("DEMO-1", "mine", "", ""), mine("DEMO-5", "in an epic", "DEMO-9", "Epic one"), mine("DEMO-6", "a subtask", "", ""),
-	}) {
+	first := mine("DEMO-1", "mine", "", "")
+	first.Priority, first.PriorityID = "High", 2
+	first.Created = time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC).Unix()
+	first.Updated = time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC).Unix()
+
+	broken := mine("DEMO-5", "in an epic", "DEMO-9", "Epic one")
+	broken.Priority = "Custom"
+
+	if err != nil || !slices.Equal(got, []tasktracker.Task{first, broken, mine("DEMO-6", "a subtask", "", "")}) {
 		t.Fatalf("Search = %+v, %v", got, err)
 	}
 

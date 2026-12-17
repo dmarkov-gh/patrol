@@ -43,9 +43,11 @@ const (
 	keyReport      = "report"
 	keyAgent       = "agent"
 	keyReason      = "reason"
+	keyWhy         = "why"
 	keyCommand     = "command"
 	keyDir         = "dir"
 	jNoExtra       = "additionalProperties"
+	jMaxLength     = "maxLength"
 
 	jType     = "type"
 	jString   = "string"
@@ -68,8 +70,8 @@ type Unfit struct {
 }
 
 // Schema is the JSON schema of an agent run's Output with the blocks outputs names; without actions the run may ask an
-// instruction off.
-func Schema(agent string, outputs []string, levels ...string) string {
+// instruction off. targets are the ids of the targets the agent proposes into, the enum of its instructions' `target`.
+func Schema(agent string, outputs, targets []string, levels ...string) string {
 	type m = map[string]any
 
 	str := m{jType: jString}
@@ -106,16 +108,17 @@ func Schema(agent string, outputs []string, levels ...string) string {
 			m{jShots: strs, keyItem: str, "after": strs, keyLevel: level, "approve": strs, "refusals": ints}),
 		features.OutputAsks: list(m{keyText: str}, m{keyCommand: str, keyDir: str, "look": m{jType: jBool}, "url": str,
 			jShots: strs, "waits": ints}),
-		features.OutputJobs:     list(m{"name": str, "why": str, "script": str}, nil),
-		features.OutputMessages: list(m{keyTo: str, keyText: str}, nil),
-		features.OutputInstructions: list(
-			m{keyText: m{jType: jString, "maxLength": contract.MaxInstructionText}},
-			m{keyRepo: str, keyAgent: enum("editor")}),
+		features.OutputJobs:         list(m{"name": str, keyWhy: str, "script": str}, nil),
+		features.OutputMessages:     list(m{keyTo: str, keyText: str}, nil),
+		features.OutputInstructions: contract.InstructionsSchema(targets),
 		features.OutputSubscribe: list(m{keyText: str}, m{keyKind: str, keyItem: m{jType: jInt}, "task": str, "delay": str,
 			keyAt: str, "expires": str, "match": m{jType: jObject, jNoExtra: strs}, "standing": m{jType: jBool}}),
 		features.OutputBroken:        ints,
 		features.OutputLandedChecked: ints,
 		features.OutputDeep:          list(m{keyAgent: str, keyReason: str}, nil),
+		features.OutputTasks: list(m{keyTitle: m{jType: jString, jMaxLength: contract.MaxInstructionText},
+			keyWhy:     m{jType: jString, jMaxLength: contract.MaxInstructionText},
+			"requests": m{jType: jArray, jItems: m{jType: jInt}, "minItems": 1}}, nil),
 	}
 
 	for name, block := range blocks {
@@ -125,7 +128,7 @@ func Schema(agent string, outputs []string, levels ...string) string {
 	}
 
 	if slices.Contains(outputs, features.OutputTriage) {
-		out[keyTriage], out[keyLevels] = engine.TriagedSchema(levels), engine.LeveledSchema(levels)
+		out[keyTriage], out[keyLevels] = engine.TriagedSchema(levels, targets), engine.LeveledSchema(levels)
 	}
 
 	if slices.Contains(outputs, features.OutputSubscribe) {
@@ -190,10 +193,10 @@ var ErrAnswer = errors.New("answer refused")
 
 // Check decodes raw as agent's answer with the blocks outputs names, against the schema a run of it gets: an unknown
 // field, a block outside outputs, a missing `result` or `report` and a value outside an enum are refused by field.
-func Check(agent string, outputs []string, raw []byte, levels ...string) (Output, error) {
+func Check(agent string, outputs, targets []string, raw []byte, levels ...string) (Output, error) {
 	var schema, value any
 
-	_ = json.Unmarshal([]byte(Schema(agent, outputs, levels...)), &schema)
+	_ = json.Unmarshal([]byte(Schema(agent, outputs, targets, levels...)), &schema)
 
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -234,7 +237,7 @@ func fits(path string, node, value any) error {
 			return fmt.Errorf("%s: want a string", where)
 		}
 
-		if limit, has := s["maxLength"].(float64); has && len([]rune(text)) > int(limit) {
+		if limit, has := s[jMaxLength].(float64); has && len([]rune(text)) > int(limit) {
 			return fmt.Errorf("%s: over %d characters", where, int(limit))
 		}
 	case jInt:

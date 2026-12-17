@@ -73,12 +73,14 @@ Each page's own rules live in its file under `docs/ui/pages/`.
 - `filter-in-step`: A view filter keeps section and bulk-action counts in step with the rows it shows; a destructive
   bulk action acts only on the rows shown. One section name means one item set on a page.
 - `state-persistence`: Two kinds of state. A layout choice the user makes on purpose (a tab, a filter, a query, a mode)
-  keeps across visits. Every Section starts collapsed, its opening in page memory only. A reading expansion
+  keeps across visits. Every Section starts collapsed in the panel and expanded in a wide tab, the user's toggle kept in
+  page memory only. A reading expansion
   (`Show more N`, `Show all`, an unfolded text, an expanded row) resets when the page is left; an anchor behind one opens
   it. History Back and Forward restore each entry's scroll and layout choices; a fresh navigation starts at the top.
 - `no-conversation-page`: No conversation pages: a session with a tab opens it; one without opens the page it sits on
   (its task, issue, review or area) and is inert when it has none; a subagent or shell critter does what its parent
-  does. A clickable critter waves on hover, with no background or ring; keyboard focus keeps the ring.
+  does. A clickable critter waves on hover, a sleeping one half-opens one eye instead, with no background or ring;
+  keyboard focus keeps the ring.
 - `no-repeated-list`: A list the hero already shows is not repeated below it.
 
 ## Separators
@@ -172,7 +174,7 @@ Each page's own rules live in its file under `docs/ui/pages/`.
 - `copy-and-errors`: Copy turns its icon into a `done` Check for 1.5 s, label Copied; a failed copy shows an error
   toast. A failed command's toast names its target, links an issue, task or MR, and cuts the error to one line, the rest
   a click away.
-- `hunks-only`: A diff inside a row shows hunks only. An item's state is derived once and is the same on every view.
+- `hunks-only`: A diff inside a row shows hunks only; in the panel a diff is a list of its files. An item's state is derived once and is the same on every view.
 - `pending-and-empty`: An attachment not yet delivered shows no control that needs the server and carries an inline
   `Loader2`. Empty states use `<Empty>`; loading uses `Skeleton` or an inline `Loader2`.
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -168,6 +169,7 @@ func TestEveryCommandParses(t *testing.T) {
 		"rollout show 3",
 		"rollout record 3 smoke ok all fine",
 		"rollout record 3 smoke off it broke",
+		"rollout record 3 smoke ok all fine --point pods --point logs",
 		"rollout tail 3",
 		"rollout cancel 3",
 		"make target",
@@ -273,9 +275,9 @@ func TestEveryCommandParses(t *testing.T) {
 		"instruction list",
 		"instruction list repo",
 		"instruction show 1",
-		"instruction add some instruction",
-		"instruction add -t agent:planner --ask-off some instruction",
-		"instruction add -f instruction.md",
+		"instruction add -t tasks.request some instruction",
+		"instruction add -t tasks.request -r acme/pictures --ask-off some instruction",
+		"instruction add -t tasks.request -r pictures -r lesson -f instruction.md",
 		"instruction take 1 DEMO-1 repo a note",
 		"instruction ask-off 1 it is done",
 		"instruction ask-off 1 --repo repo it is done",
@@ -343,6 +345,22 @@ func TestEveryCommandParses(t *testing.T) {
 		if kctx, _, err := parse(k, strings.Fields(line)); kctx == nil {
 			t.Errorf("%q: %v", line, err)
 		}
+	}
+}
+
+func TestRolloutRecordPointKeepsComma(t *testing.T) {
+	t.Parallel()
+
+	var cli CLI
+
+	k, err := newParser(&cli)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	args := []string{"rollout", "record", "3", "smoke", "ok", "fine", "--point", "pods: 2, ready", "--point", "logs"}
+	if kctx, _, err := parse(k, args); kctx == nil || !slices.Equal(cli.Rollout.Record.Point, []string{"pods: 2, ready", "logs"}) {
+		t.Fatalf("points %q: %v", cli.Rollout.Record.Point, err)
 	}
 }
 

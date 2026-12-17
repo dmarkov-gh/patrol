@@ -18,6 +18,12 @@ export const SEVERITY_TONE: Record<string, Tone> = {
   question: 'accent',
   nit: 'idle',
 }
+export const SEVERITY_HINT: Record<string, string> = {
+  blocker: 'Must be fixed before the work goes on',
+  should: 'A real gap that sends the work back',
+  question: 'Needs an answer, not a change',
+  nit: 'Minor, safe to leave',
+}
 export const SEVERITIES = ['blocker', 'should', 'question', 'nit']
 
 const draftOf = (f: Finding) => f.comment || f.text
@@ -159,7 +165,9 @@ function Group({ severity, count, lead }: { severity: string; count: number; lea
       )}
     >
       {lead ?? <span aria-hidden className="w-4 flex-none" />}
-      <Tag tone={SEVERITY_TONE[severity] ?? 'idle'}>{severity}</Tag>
+      <Tag tone={SEVERITY_TONE[severity] ?? 'idle'} title={SEVERITY_HINT[severity]}>
+        {severity}
+      </Tag>
       <span className="text-[12px] text-faint tabular-nums">{count}</span>
     </div>
   )

@@ -38,7 +38,7 @@ const (
 // StatsCmd is `patrol stats`.
 type StatsCmd struct {
 	Days int    `short:"d" default:"7" help:"launches started in the last DAYS"`
-	By   string `short:"b" enum:"kind,task,model,profile,session,feature,role-model,cause,chain" default:"kind" help:"kind (a step by role, a call by expert, an agent's run by agent), task, model, profile, session, feature (a manifest feature, or - for none), role-model, cause (area runs by kind and what started them, from their messages, and the runs with no act) or chain (landed issues by size, and per role of issues and parts the share of rounds >= 2 that resumed)"`
+	By   string `short:"b" enum:"kind,task,model,profile,session,feature,role-model,cause,chain" default:"kind" help:"kind (a step by role, a call by expert, an agent's run by agent), task, model, profile, session, feature (a manifest feature, or - for none), role-model, cause (area runs by kind and what started them, from their messages, and the runs with no act) or chain (landed issues by size, and per role of issues and parts the share of rounds >= 2 that resumed and why the fresh ones started fresh)"`
 
 	Recount bool `help:"reread the window's closed launches from their transcripts first"`
 	Daily   bool `help:"split -b cause by the day a run started, in local time"`
@@ -90,7 +90,7 @@ func (c *StatsCmd) Run(k *Ctx) error {
 // StatsStoredCmd is `patrol stats-stored`.
 type StatsStoredCmd struct {
 	Days int    `short:"d" default:"7" help:"launches started in the last DAYS"`
-	By   string `short:"b" enum:"kind,task,model,profile,session,feature,role-model,cause,chain" default:"kind" help:"kind (a step by role, a call by expert, an agent's run by agent), task, model, profile, session, feature (a manifest feature, or - for none), role-model, cause (area runs by kind and what started them, from their messages, and the runs with no act) or chain (landed issues by size, and per role of issues and parts the share of rounds >= 2 that resumed)"`
+	By   string `short:"b" enum:"kind,task,model,profile,session,feature,role-model,cause,chain" default:"kind" help:"kind (a step by role, a call by expert, an agent's run by agent), task, model, profile, session, feature (a manifest feature, or - for none), role-model, cause (area runs by kind and what started them, from their messages, and the runs with no act) or chain (landed issues by size, and per role of issues and parts the share of rounds >= 2 that resumed and why the fresh ones started fresh)"`
 
 	Daily   bool `help:"split -b cause by the day a run started, in local time"`
 	Usage   bool `help:"under each group, the launches' token parts, first prompt and its cache read, tool calls and results, CLI versions and latches; not with -b cause"`

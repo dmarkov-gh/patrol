@@ -68,7 +68,7 @@ describe('TaskWide', () => {
   it('shows each view once, with no tab strip', () => {
     for (const [tab, want] of [
       ['activity', ['Activity']],
-      ['changes', ['Chains', 'Files', 'Diff']],
+      ['changes', ['Chains', 'Diff']],
       ['files', ['Proposed', 'Card', 'Makefile']],
     ] as const) {
       view(tab)

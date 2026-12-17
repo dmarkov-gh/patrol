@@ -143,8 +143,42 @@ func MarkPending(issues []tracker.ItemView, ahead []web.AheadCommit) (pending []
 	return pending, rest
 }
 
-func InstructionRows(list []instruction.Instruction) ([]web.InstructionRow, []web.InstructionUse) {
-	use, over, agentsOver := instruction.Use(list)
+// InstructionTargets are the declared targets as the page picks them, each reader agent once.
+func InstructionTargets(targets []features.Target) []web.InstructionTarget {
+	out := make([]web.InstructionTarget, 0, len(targets))
+
+	for i := range targets {
+		t := &targets[i]
+		row := web.InstructionTarget{ID: t.ID, Title: t.Title, Does: t.Does, Repos: string(t.Repos),
+			Request: t.Lifecycle == features.LifecycleRequest, Reads: []web.InstructionReader{}}
+
+		for _, r := range t.Readers {
+			if !slices.Contains(row.Readers, r.Agent) {
+				row.Readers = append(row.Readers, r.Agent)
+			}
+
+			row.Reads = append(row.Reads, web.InstructionReader{Agent: r.Agent, At: readerAt(&r)})
+		}
+
+		out = append(out, row)
+	}
+
+	return out
+}
+
+func readerAt(r *features.TargetReader) string {
+	switch {
+	case r.Step != "":
+		return string(r.Kind) + " " + r.Step
+	case r.Run != "":
+		return r.Run + " run"
+	}
+
+	return "session"
+}
+
+func InstructionRows(list []instruction.Instruction, targets []features.Target) ([]web.InstructionRow, []web.InstructionUse) {
+	use, over, agentsOver := instruction.Use(list, targets)
 
 	rows := slices.Grow([]web.InstructionRow(nil), len(list))
 
@@ -154,10 +188,13 @@ func InstructionRows(list []instruction.Instruction) ([]web.InstructionRow, []we
 		row := web.InstructionRow{
 			ID: x.ID, Text: x.Text, Detail: x.Detail, Target: x.Target, Source: x.Source, State: x.State, AskOff: x.AskOff,
 			Asker: x.Asker, Reason: x.Reason, Repo: x.Repo, Rejected: x.Rejected, Over: x.Live() && over[x.ID],
+			Created: x.CreatedAt, Start: instruction.Startable(targets, x),
+			Guide: instruction.IsGuide(targets, x),
 		}
 
 		for _, m := range x.Marks {
-			row.Marks = append(row.Marks, web.InstructionMark{Repo: m.Repo, Task: m.Task, MR: m.MR, Done: m.DoneAt != 0, Note: m.Note})
+			row.Marks = append(row.Marks, web.InstructionMark{Repo: m.Repo, Task: m.Task, MR: m.MR, Done: m.DoneAt != 0, Note: m.Note,
+				Offer: m.Offer, Chat: m.Chat})
 		}
 
 		rows = append(rows, row)
@@ -222,10 +259,12 @@ func Build(b *Board, checks map[string][]string, browse string, rc *release.Tagg
 
 	d.Groups = taskGroups(b, ctx, browse)
 	d.OpenEpics = openEpics(b, browse)
+	d.TaskQueue = queueRows(b, browse)
 	d.Chats = chatRows(b)
 	d.Research = researchRows(b)
 	d.AgentChats = slices.Clone(b.AgentChats)
 	d.Devkubes = append([]web.DevkubeRow(nil), b.Devkubes...)
+	d.Plugins = append([]web.PluginVersion(nil), b.Plugins...)
 	d.Disk = append([]web.DiskClass(nil), b.Disk...)
 	d.Cleanup = append([]web.CleanupClass(nil), b.Cleanup...)
 
@@ -284,16 +323,20 @@ func repoFacts(facts []web.RepoFact) (rows []web.RepoFact, names []string) {
 	return rows, names
 }
 
-// PluginLines is one line per plugin, marketplace and version pair, in first-seen order, naming the profiles it is
-// behind in: `example-rules 1.5.0 -> 1.6.0 (acme-marketplace, patrol, work)`.
-func PluginLines(list []PluginBehind) []string {
+// PluginLines is one line per behind plugin, marketplace and version pair, in first-seen order, naming the profiles it
+// is behind in: `example-rules 1.5.0 -> 1.6.0 (acme-marketplace, patrol, work)`.
+func PluginLines(list []web.PluginVersion) []string {
 	var (
-		keys     []PluginBehind
+		keys     []web.PluginVersion
 		profiles [][]string
 	)
 
 	for _, p := range list {
-		key := PluginBehind{Marketplace: p.Marketplace, Plugin: p.Plugin, Version: p.Version, Latest: p.Latest}
+		if p.Version == "" || p.Latest == "" || p.Version == p.Latest {
+			continue
+		}
+
+		key := web.PluginVersion{Marketplace: p.Marketplace, Plugin: p.Plugin, Version: p.Version, Latest: p.Latest}
 
 		i := slices.Index(keys, key)
 		if i < 0 {
@@ -736,7 +779,8 @@ func checkChips(row *web.RolloutRow, r *rollouts.Rollout) (checking, ran, passed
 }
 
 func checkChip(c *rollouts.Check) (chip web.CheckChip, started bool) {
-	chip = web.CheckChip{Name: c.Name, Mark: checkMark()[c.Verdict], Tone: cmp.Or(checkTone()[c.Verdict], toneIdle), Text: c.Text}
+	chip = web.CheckChip{Name: c.Name, Mark: checkMark()[c.Verdict], Text: c.Text, Report: c.Report,
+		Tone: cmp.Or(checkTone()[c.Verdict], toneIdle)}
 
 	switch {
 	case c.Verdict != "":

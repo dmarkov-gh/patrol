@@ -477,15 +477,17 @@ body {
   animation: face-glow 1.1s steps(3) infinite;
 }
 
-.critter.busy .paw-l {
+.critter.busy:where(:not(:has(.drill, .helm, .grip))) .paw-l {
   animation: tap 0.3s steps(2) infinite;
 }
-.critter.busy .paw-r {
+.critter.busy:where(:not(:has(.drill, .helm, .grip))) .paw-r {
   animation: tap 0.3s steps(2) infinite 0.15s;
 }
-.critter.busy.sage .paw-l,
-.critter.busy.sage .paw-r {
-  animation: bob 2.4s ease-in-out infinite;
+.critter.busy:not([data-body]) .laptop .paw-l {
+  animation: tap 0.3s steps(2) infinite;
+}
+.critter.busy:not([data-body]) .laptop .paw-r {
+  animation: tap 0.3s steps(2) infinite 0.15s;
 }
 .critter.busy.sage .body {
   animation: breathe 3s ease-in-out infinite;
@@ -499,7 +501,7 @@ body {
 .critter.busy .screen {
   animation: glow 1.1s steps(3) infinite;
 }
-.critter.busy .body {
+.critter.busy:where(:not(:has(.drill))) .body {
   animation: bob 0.6s steps(2) infinite;
 }
 
@@ -572,7 +574,8 @@ body {
 .critter:has(.face-bsod) .arm-r {
   transform: rotate(-8deg);
 }
-.critter:has(.face-bsod) :is(.face-shut, .face-happy, .face-off, .face-bsod, .bit, .dock, .sparks, .loader) {
+.critter:has(.face-bsod)
+  :is(.face-shut, .face-happy, .face-off, .face-bsod, .face-work, .bit, .dock, .sparks, .loader) {
   opacity: 0;
 }
 .critter[data-body] .zzz {
@@ -618,6 +621,39 @@ body {
 .critter.busy:has(.face-bsod) .light.l3,
 .critter[data-body='work']:has(.face-bsod) .light.l3 {
   animation-delay: 0.8s;
+}
+/* work: the screens narrow to scan bars (the shell's to `>` marks), the hands type, the shell's caret blinks */
+.critter[data-body='work']:has(.face-bsod) .face-work {
+  opacity: 1;
+}
+.critter[data-body='work']:has(.face-bsod) .eyes {
+  opacity: 0;
+}
+.critter:has(.face-bsod) :is(.scanline, .caret) {
+  transform-box: fill-box;
+  transform-origin: 0 50%;
+}
+.critter:is(.idle, [data-body='sleep'], [data-body='slump']):has(.face-bsod) .prompt {
+  opacity: 0.3;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .critter[data-body='work']:has(.face-bsod) .hand {
+    animation: lead-bounce 0.25s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-bsod) .hand.h2 {
+    animation-delay: 0.12s;
+  }
+  .critter[data-body='work']:has(.face-bsod) .scanline {
+    animation: lead-scanbar 0.9s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-bsod) .caret {
+    animation: lead-glint 0.9s steps(1) infinite;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-bsod) .caret {
+    animation:
+      lead-glint 0.9s steps(1) infinite,
+      lead-print 0.5s ease-out;
+  }
 }
 
 /* waits or cheer: on the charging pad, the lights fill green one by one */
@@ -817,6 +853,7 @@ body {
     .sparkle,
     .drop,
     .waves,
+    .splash,
     .scan,
     .keys,
     .talk,
@@ -826,10 +863,33 @@ body {
     .imprint,
     .dust,
     .binoc-glint,
-    .dab
+    .dab,
+    .face-work,
+    .bug,
+    .script,
+    .scribble,
+    .code,
+    .notes,
+    .ticks,
+    .arrow,
+    .sheet,
+    .scr-ok,
+    .scr-bad
   ) {
   opacity: 0;
   transition: opacity 0.3s ease-out;
+}
+.critter .scr-ok,
+.critter .scr-bad {
+  opacity: 0;
+}
+.critter:is([data-body='cheer'], [data-body='slump']):has(.face-brows) .screen {
+  opacity: 0;
+  animation: none;
+}
+.critter[data-body='cheer']:has(.face-brows) .scr-ok,
+.critter[data-body='slump']:has(.face-brows) .scr-bad {
+  opacity: 1;
 }
 .critter:has(.face-brows)
   :is(
@@ -866,13 +926,66 @@ body {
     .tape,
     .clipboard,
     .net,
-    .scroll
+    .scroll,
+    .flame,
+    .lens,
+    .tape-strip,
+    .reel,
+    .coffee,
+    .stalker,
+    .flap,
+    .wiz,
+    .specs,
+    .bug,
+    .script,
+    .glow,
+    .pencil,
+    .blueprint,
+    .lid,
+    .sheet,
+    .thread,
+    .captain,
+    .badge,
+    .chatcap,
+    .cbrim,
+    .hp-band,
+    .hp-cup,
+    .scribble,
+    .code,
+    .note,
+    .tk,
+    .arrow,
+    .talk
   ) {
   transform-box: fill-box;
   transition:
     rotate 0.35s ease-out,
     translate 0.35s ease-out,
     scale 0.35s ease-out;
+}
+.critter:has(.face-brows) :is(.badge, .cbrim, .hp-cup, .code, .note, .arrow, .talk) {
+  transform-origin: center;
+}
+.critter:has(.face-brows) :is(.pencil, .blueprint, .lid, .captain, .chatcap, .hp-band) {
+  transform-origin: 50% 100%;
+}
+.critter:has(.face-brows) :is(.thread, .scribble, .tk) {
+  transform-origin: 0 50%;
+}
+.critter:has(.face-brows) .sheet {
+  transform-origin: 100% 50%;
+}
+.critter:has(.face-brows) :is(.flame, .lens, .tape-strip, .reel, .specs, .bug, .coffee, .glow) {
+  transform-origin: center;
+}
+.critter:has(.face-brows) .flap {
+  transform-origin: 50% 0;
+}
+.critter:has(.face-brows) .script {
+  transform-origin: 0 50%;
+}
+.critter:has(.face-brows) :is(.wiz, .stalker) {
+  transform-origin: 50% 100%;
 }
 .critter:has(.face-brows) .eyes {
   transition: opacity 0.3s ease-out;
@@ -904,14 +1017,33 @@ body {
 .critter:has(.face-brows) .lantern {
   transform-origin: 50% 0;
 }
-.critter:has(.face-brows) :is(.key, .tdot, .arc, .glint) {
+.critter:has(.face-brows) :is(.key, .tdot, .arc, .glint, .wheel, .splash) {
   transform-box: fill-box;
   transform-origin: center;
 }
 
 /* work */
-.critter[data-body='work']:has(.face-brows) :is(.keys, .talk, .glint, .signal, .imprint) {
+.critter[data-body='work']:has(.face-brows)
+  :is(
+    .keys,
+    .talk,
+    .glint,
+    .signal,
+    .imprint,
+    .face-work,
+    .bug,
+    .script,
+    .scribble,
+    .code,
+    .notes,
+    .ticks,
+    .arrow,
+    .sheet
+  ) {
   opacity: 1;
+}
+.critter[data-body='work']:has(.face-brows) .pencil {
+  rotate: -8deg;
 }
 .critter[data-body='work']:has(.face-brows) .glow {
   opacity: 0.8;
@@ -974,24 +1106,93 @@ body {
   .critter[data-body='work']:has(.face-brows) .yarn {
     animation: lead-roll 1.4s ease-in-out infinite alternate;
   }
+  .critter[data-body='work']:has(.face-brows) .thread {
+    animation: lead-write 1.4s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .laptop .paw-l {
+    animation: tap 0.3s steps(2) infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .laptop .paw-r {
+    animation: tap 0.3s steps(2) infinite 0.15s;
+  }
+  .critter[data-body='work']:has(.face-brows) .pencil {
+    animation: lead-sway 0.5s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .scribble {
+    animation: lead-write 1.2s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .sheet {
+    animation: lead-unfold 1.2s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .blueprint {
+    animation: lead-bounce 1.2s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .code {
+    animation: lead-scroll 1s steps(4) infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .hp-band {
+    animation: lead-bounce 0.4s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows):not(:has(.notes)) .hp-cup {
+    animation: lead-gleam 0.6s ease-in-out infinite;
+  }
+  .critter[data-body='work']:has(.face-brows):has(.notes) .hp-cup {
+    animation: lead-bounce 0.5s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .note {
+    animation: lead-note 1.6s ease-out infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .note.n1 {
+    animation-delay: 0.5s;
+  }
+  .critter[data-body='work']:has(.face-brows) .note.n2 {
+    animation-delay: 1s;
+  }
+  .critter[data-body='work']:has(.face-brows) .tk {
+    animation: lead-tick 2.4s infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .tk.k1 {
+    animation-delay: 0.4s;
+  }
+  .critter[data-body='work']:has(.face-brows) .tk.k2 {
+    animation-delay: 0.8s;
+  }
+  .critter[data-body='work']:has(.face-brows) .badge {
+    animation: lead-gleam 1s ease-in-out infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .talk {
+    animation: lead-pop 1.2s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .cbrim {
+    animation: lead-bounce 0.5s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .arrow {
+    animation: lead-cross 1.6s ease-in-out infinite;
+  }
 }
 .critter[data-body='work']:has(.face-brows) .dirt-c {
-  animation: lead-chip 0.9s ease-out infinite;
+  animation: lead-clod 0.9s linear infinite;
 }
 .critter[data-body='work']:has(.face-brows) .dirt-c.c1 {
-  animation-delay: 0.3s;
+  animation-delay: 0.45s;
 }
 .critter[data-body='work']:has(.face-brows) .dirt-c.c2 {
+  animation-delay: 0.15s;
+}
+.critter[data-body='work']:has(.face-brows) .dirt-c.c3 {
   animation-delay: 0.6s;
+}
+.critter[data-body='work']:has(.face-brows) .dirt-c.c4 {
+  animation-delay: 0.3s;
+}
+.critter[data-body='work']:has(.face-brows) .dirt-c.c5 {
+  animation-delay: 0.75s;
 }
 .critter[data-body='work']:has(.face-brows) .ground {
   opacity: 1;
 }
 .critter[data-body='work']:has(.face-brows) .drill {
-  rotate: 90deg;
-  scale: 0.6;
-  translate: -4px -7px;
-  animation: lead-plunge 0.5s ease-in-out infinite alternate;
+  animation: lead-plunge 0.18s ease-in-out infinite alternate;
 }
 .critter[data-body='work']:has(.face-brows) .bit {
   animation: lead-bit 0.3s linear infinite;
@@ -1001,14 +1202,30 @@ body {
 }
 .critter[data-body='work']:has(.face-brows) .waves {
   opacity: 1;
-  animation: lead-waves 1.2s linear infinite;
+  animation: lead-waves 0.9s linear infinite;
+}
+.critter[data-body='work']:has(.face-brows) .waves.w1 {
+  animation-delay: -0.45s;
+}
+.critter[data-body='work']:has(.face-brows) .splash {
+  opacity: 1;
+  animation: lead-splash 0.9s ease-out infinite;
+}
+.critter[data-body='work']:has(.face-brows) .splash.p1 {
+  animation-delay: -0.6s;
+}
+.critter[data-body='work']:has(.face-brows) .splash.p2 {
+  animation-delay: -0.3s;
 }
 .critter[data-body='work']:has(.face-brows) .scan {
   opacity: 0.7;
   animation: lead-scan 1.6s ease-in-out infinite alternate;
 }
 .critter[data-body='work']:has(.face-brows) .map {
-  animation: lead-unfold 1.6s ease-in-out infinite alternate;
+  animation: lead-bounce 0.8s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .route {
+  animation: lead-march 0.8s linear infinite;
 }
 .critter[data-body='work']:has(.face-brows) .broom {
   animation: lead-swing 0.7s ease-in-out infinite alternate;
@@ -1044,25 +1261,172 @@ body {
   animation: lead-flicker 0.4s ease-in-out infinite alternate;
 }
 .critter[data-body='work']:has(.face-brows) .sheets {
-  animation: lead-unfold 0.8s ease-in-out infinite alternate;
+  animation: lead-bounce 0.4s ease-in-out infinite alternate;
 }
 .critter[data-body='work']:has(.face-brows) .loupe-d {
   animation: lead-sweep 1.4s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) :is(.tape, .scroll) {
+.critter[data-body='work']:has(.face-brows) .scroll {
   animation: lead-unfold 1.2s ease-in-out infinite alternate;
 }
 .critter[data-body='work']:has(.face-brows) .clipboard {
   animation: lead-stamp 0.9s ease-in infinite;
 }
 .critter[data-body='work']:has(.face-brows) .net {
-  animation: lead-sweep 1.6s ease-in-out infinite alternate;
+  animation: lead-swoop 1.6s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .bug {
+  animation: lead-scurry 0.45s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .flame {
+  animation: lead-flicker 0.4s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .lens {
+  animation: lead-zoom 1.8s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .tape-strip {
+  animation: lead-pull 1.4s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .reel {
+  animation: lead-spin 1.2s linear infinite;
+}
+.critter[data-body='work']:has(.face-brows) .script {
+  animation: lead-write 1.2s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows) .wiz {
+  animation: lead-hat-sway 2s ease-in-out infinite alternate;
+}
+.critter[data-body='work']:has(.face-brows):has(.stalker) .magnifier {
+  animation: lead-sniff 1.1s ease-in-out infinite;
+}
+.critter[data-body='work']:has(.face-brows) .flap {
+  animation: lead-wiggle 0.5s ease-in-out infinite alternate;
 }
 .critter[data-body='work']:has(.tongue) .pupil {
   animation: lead-look 2.4s ease-in-out infinite;
 }
 .critter[data-body='work']:has(.tongue) .eyes > g + g .pupil {
   animation-delay: -1.1s;
+}
+
+/* The area critters, the pipeline and the rollout hold their prop in their own paws: each works its own and wears a hat
+   that lifts on cheer, tilts on slump and sinks asleep */
+.critter:has(.face-brows)
+  :is(
+    .palette,
+    .loupe,
+    .abacus,
+    .shield,
+    .box,
+    .clip,
+    .whip,
+    .ck,
+    .beret,
+    .mhelmet,
+    .rhat,
+    .lamp,
+    .pom,
+    .beacon,
+    .hstripe,
+    .dab
+  ) {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    rotate 0.35s ease-out,
+    translate 0.35s ease-out,
+    scale 0.35s ease-out;
+}
+.critter:has(.face-brows) :is(.beret, .mhelmet, .rhat, .whip) {
+  transform-origin: 50% 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .critter[data-body='work']:has(.face-brows) .pom {
+    animation: lead-bounce 0.4s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .lamp {
+    animation: lead-glow 0.3s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .beacon {
+    animation: lead-glint 0.8s steps(1) infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .whip {
+    animation: lead-sway 0.5s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .shield {
+    animation: lead-gleam 1s ease-in-out infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .box {
+    animation: lead-sway 1.1s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .clip,
+  .critter[data-body='work']:has(.face-brows) .palette {
+    animation: lead-bounce 0.5s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .loupe {
+    animation: lead-sweep 1.6s ease-in-out infinite alternate;
+  }
+  .critter[data-body='work']:has(.face-brows) .ck {
+    animation: lead-check 2.4s infinite;
+  }
+  .critter[data-body='work']:has(.face-brows) .ck.c1 {
+    animation-delay: 0.4s;
+  }
+  .critter[data-body='work']:has(.face-brows) .ck.c2 {
+    animation-delay: 0.8s;
+  }
+}
+.critter[data-body='cheer']:has(.face-brows) :is(.beret, .mhelmet, .rhat, .loupe, .abacus) {
+  translate: 0 -2px;
+}
+.critter[data-body='cheer']:has(.face-brows) .pom {
+  scale: 1.4;
+}
+.critter[data-body='cheer']:has(.face-brows) .lamp {
+  scale: 1.35;
+}
+.critter[data-body='cheer']:has(.face-brows) .beacon {
+  scale: 1.2;
+}
+.critter[data-body='cheer']:has(.face-brows) .whip {
+  rotate: 14deg;
+}
+.critter[data-body='slump']:has(.face-brows) .beret {
+  rotate: -12deg;
+  translate: -1px 1px;
+}
+.critter[data-body='slump']:has(.face-brows) .mhelmet {
+  rotate: 9deg;
+  translate: 1px 1px;
+}
+.critter[data-body='slump']:has(.face-brows) .rhat {
+  rotate: -8deg;
+  translate: -1px 1px;
+}
+.critter[data-body='slump']:has(.face-brows) :is(.lamp, .beacon) {
+  opacity: 0.5;
+}
+.critter[data-body='slump']:has(.face-brows) .loupe {
+  rotate: -20deg;
+  translate: 0 3px;
+}
+.critter[data-body='slump']:has(.face-brows) .abacus {
+  translate: 0 3px;
+}
+.critter[data-body='slump']:has(.face-brows) .whip {
+  rotate: -40deg;
+}
+.critter[data-body='sleep']:has(.face-brows) :is(.beret, .mhelmet, .rhat) {
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) :is(.pom, .lamp, .beacon) {
+  opacity: 0.45;
+}
+.critter[data-body='sleep']:has(.face-brows) :is(.loupe, .abacus) {
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) .whip {
+  rotate: -20deg;
 }
 
 /* cheer: happy arcs and a sparkle; the beaver raises its drill, the pelican salutes, the chameleon turns green,
@@ -1087,10 +1451,11 @@ body {
   animation: lead-sparkle 1.6s ease-in-out infinite;
 }
 .critter[data-body='cheer']:has(.face-brows) .drill {
-  rotate: -60deg;
+  rotate: -20deg;
+  translate: 0 -2px;
 }
 .critter[data-body='cheer']:has(.sailor) .paw-r {
-  translate: -3px -19px;
+  translate: 0 -17.5px;
 }
 .critter[data-body='cheer']:has(.tongue) {
   --cb: #4fb36a;
@@ -1126,8 +1491,8 @@ body {
   translate: -1px 1px;
 }
 .critter[data-body='slump']:has(.face-brows) .drill {
-  rotate: -4deg;
-  translate: -3px 7px;
+  rotate: -40deg;
+  translate: -3px 4px;
 }
 .critter[data-body='slump']:has(.face-brows) .smoke {
   opacity: 1;
@@ -1145,7 +1510,7 @@ body {
   rotate: 18deg;
   translate: 3px -3px;
 }
-.critter[data-body='slump']:has(.face-brows) .helm {
+.critter[data-body='slump']:has(.face-brows) .helm .wheel {
   animation: lead-spin 0.6s linear infinite;
 }
 .critter[data-body='slump']:has(.tongue) {
@@ -1165,7 +1530,7 @@ body {
 }
 .critter[data-body='sleep']:has(.face-brows) .drill {
   rotate: 8deg;
-  translate: 0 2px;
+  translate: 0 1px;
 }
 .critter[data-body='sleep']:has(.face-brows) .sailor {
   translate: 0 2px;
@@ -1175,7 +1540,8 @@ body {
 }
 
 /* the props of every posed kind but the area's: lifted on cheer, dropped on slump, laid down asleep */
-.critter[data-body='cheer']:has(.face-brows) :is(.magnifier, .walkie, .stamp, .yarn, .tape, .clipboard, .net, .scroll) {
+.critter[data-body='cheer']:has(.face-brows)
+  :is(.magnifier, .walkie, .stamp, .yarn, .tape, .clipboard, .net, .scroll, .pencil, .blueprint) {
   translate: 0 -3px;
 }
 .critter[data-body='cheer']:has(.face-brows) .laptop {
@@ -1184,7 +1550,8 @@ body {
 .critter[data-body='cheer']:has(.face-brows) .glow {
   opacity: 1;
 }
-.critter[data-body='slump']:has(.face-brows) :is(.magnifier, .walkie, .tape, .clipboard, .net, .scroll) {
+.critter[data-body='slump']:has(.face-brows)
+  :is(.magnifier, .walkie, .tape, .clipboard, .net, .scroll, .pencil, .blueprint) {
   rotate: -25deg;
   translate: 0 3px;
 }
@@ -1202,7 +1569,8 @@ body {
 .critter[data-body='slump']:has(.face-brows) .steam {
   opacity: 0;
 }
-.critter[data-body='sleep']:has(.face-brows) :is(.magnifier, .walkie, .stamp, .tape, .clipboard, .net, .scroll) {
+.critter[data-body='sleep']:has(.face-brows)
+  :is(.magnifier, .walkie, .stamp, .tape, .clipboard, .net, .scroll, .pencil, .blueprint, .yarn) {
   rotate: -10deg;
   translate: 0 2px;
 }
@@ -1212,6 +1580,74 @@ body {
 }
 .critter[data-body='sleep']:has(.face-brows) .steam {
   opacity: 0.3;
+}
+
+/* the hats and mug of the scout, reviewer, review, lead, tester, user and sage: the hat lifts and the spectacles gleam
+   on cheer, the flaps droop and the wizard hat tilts on slump, the hats sink and the spectacles slip asleep */
+.critter[data-body='cheer']:has(.face-brows) :is(.stalker, .wiz) {
+  translate: 0 -2px;
+}
+.critter[data-body='cheer']:has(.face-brows) .coffee {
+  translate: 0 -2px;
+}
+.critter[data-body='slump']:has(.face-brows) .flap-l {
+  rotate: 28deg;
+}
+.critter[data-body='slump']:has(.face-brows) .flap-r {
+  rotate: -28deg;
+}
+.critter[data-body='slump']:has(.face-brows) .wiz {
+  rotate: 12deg;
+  translate: 1px 1px;
+}
+.critter[data-body='slump']:has(.face-brows) .stalker {
+  rotate: -6deg;
+  translate: 0 1px;
+}
+.critter[data-body='slump']:has(.face-brows) .coffee {
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) .wiz {
+  rotate: -8deg;
+  translate: 0 3px;
+}
+.critter[data-body='sleep']:has(.face-brows) .stalker {
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) .specs {
+  translate: 0 1.5px;
+}
+.critter[data-body='sleep']:has(.face-brows) .coffee {
+  translate: 0 1px;
+}
+
+/* the writers' hats: the cap and the headphones lift on cheer, slide on slump and sink asleep with the lid closed and the
+   cup leds dimmed */
+.critter[data-body='cheer']:has(.face-brows) :is(.captain, .chatcap, .hp-band, .hp-cup) {
+  translate: 0 -2px;
+}
+.critter[data-body='slump']:has(.face-brows) .captain {
+  rotate: -10deg;
+  translate: -1px 1px;
+}
+.critter[data-body='slump']:has(.face-brows) .chatcap {
+  rotate: 8deg;
+  translate: 1px 1px;
+}
+.critter[data-body='slump']:has(.face-brows) :is(.hp-band, .hp-cup) {
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) :is(.captain, .chatcap, .hp-band) {
+  translate: 0 2px;
+}
+.critter[data-body='sleep']:has(.face-brows) .hp-cup {
+  translate: 0 3px;
+}
+.critter[data-body='sleep']:has(.face-brows) .led {
+  opacity: 0.3;
+}
+.critter[data-body='sleep']:has(.face-brows) .lid {
+  scale: 1 0.12;
 }
 
 /* point, the same for every rig with pose faces: it turns to the your-move row below, eyes down, the cue under it */
@@ -1235,7 +1671,13 @@ body {
   animation: lead-point 0.5s ease-in-out infinite alternate;
 }
 
-/* A poke, each its own: the beaver bonks its hat, the pelican tosses its cap, the chameleon flicks its tongue. */
+/* A poke, each its own: the beaver bonks its hat, the pelican tosses its cap and at work yanks its helm, the
+   chameleon flicks its tongue. */
+.critter-live.poked .critter[data-body='work']:has(.face-brows) .helm {
+  animation:
+    lead-steer 2.4s ease-in-out infinite alternate,
+    lead-yank 0.5s ease-in-out;
+}
 .critter-live.poked .critter:has(.face-brows) .drill {
   animation: lead-bonk 0.5s ease-in-out;
 }
@@ -1252,7 +1694,7 @@ body {
   animation: lead-flick 0.5s ease-out;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .critter:has(.face-bsod):hover .arm-r {
+  .critter:has(.face-bsod):not(:where(.idle, [data-head='shut'])):hover .arm-r {
     animation: bot-hover-wave 0.8s ease-in-out;
   }
 }
@@ -1265,9 +1707,571 @@ body {
     transform: rotate(-120deg);
   }
 }
+/* A poke at work, each its own and the work motion going on after it: the scout raises its lantern and flares the
+   light, the reviewer zooms its lens in, the review drops its lens and flaps its ears, the lead snaps the strip out,
+   the tester swats the net down, the user thumps the stamp twice, the sage rolls the scroll out in full. Asleep,
+   cheering or slumped, the seven and their hats flourish, shiver or nudge. */
+@media (prefers-reduced-motion: no-preference) {
+  .critter[data-body='cheer']:has(.face-brows) .specs {
+    animation: lead-gleam 1.6s ease-in-out infinite;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .lantern {
+    animation:
+      lead-sway 1.6s ease-in-out infinite alternate,
+      lead-raise 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .glow {
+    animation:
+      lead-glow 1.6s ease-in-out infinite alternate,
+      lead-flare 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows):not(:has(.stalker)) .magnifier {
+    animation:
+      lead-lens 1.8s ease-in-out infinite alternate,
+      lead-zoom-in 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.stalker) .magnifier {
+    animation:
+      lead-sniff 1.1s ease-in-out infinite,
+      lead-dip 0.5s ease-in-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.stalker) .flap {
+    animation:
+      lead-wiggle 0.5s ease-in-out infinite alternate,
+      lead-wiggle 0.1s ease-in-out 5 alternate;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .tape-strip {
+    animation:
+      lead-pull 1.4s ease-in-out infinite alternate,
+      lead-snap 0.4s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .net {
+    animation:
+      lead-swoop 1.6s ease-in-out infinite alternate,
+      lead-swat 0.5s ease-in;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .stamp {
+    animation:
+      lead-stamp 0.9s ease-in infinite,
+      lead-thump 0.6s ease-in-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .scroll {
+    animation:
+      lead-unfold 1.2s ease-in-out infinite alternate,
+      lead-roll-out 0.6s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .pencil {
+    animation:
+      lead-sway 0.5s ease-in-out infinite alternate,
+      lead-flip 0.5s ease-in-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .sheet {
+    animation:
+      lead-unfold 1.2s ease-in-out infinite alternate,
+      lead-snap 0.4s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.code) .laptop .paw-l {
+    animation:
+      tap 0.3s steps(2) infinite,
+      lead-slam 0.4s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.code) .laptop .paw-r {
+    animation:
+      tap 0.3s steps(2) infinite 0.15s,
+      lead-slam 0.4s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.code) .lid {
+    animation: lead-flash 0.4s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .captain {
+    animation: lead-tip 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.notes) .hp-cup {
+    animation:
+      lead-bounce 0.5s ease-in-out infinite alternate,
+      lead-jolt 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .talk {
+    animation:
+      lead-pop 1.2s ease-in-out infinite alternate,
+      lead-squawk 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .arrow {
+    animation:
+      lead-cross 1.6s ease-in-out infinite,
+      lead-dblclick 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .yarn {
+    animation:
+      lead-roll 1.4s ease-in-out infinite alternate,
+      lead-hop 0.5s ease-out;
+  }
+  .critter-live.poked
+    .critter[data-body='cheer']:has(.face-brows)
+    :is(
+      .lantern,
+      .magnifier,
+      .tape,
+      .net,
+      .coffee,
+      .stamp,
+      .scroll,
+      .stalker,
+      .wiz,
+      .pencil,
+      .blueprint,
+      .laptop,
+      .yarn,
+      .captain,
+      .chatcap,
+      .hp-cup
+    ) {
+    animation: lead-flourish 0.6s ease-out;
+  }
+  .critter-live.poked
+    .critter[data-body='slump']:has(.face-brows)
+    :is(
+      .lantern,
+      .magnifier,
+      .tape,
+      .net,
+      .coffee,
+      .stamp,
+      .scroll,
+      .stalker,
+      .wiz,
+      .pencil,
+      .blueprint,
+      .laptop,
+      .yarn,
+      .captain,
+      .chatcap,
+      .hp-cup
+    ) {
+    animation: lead-shiver 0.5s ease-in-out;
+  }
+  .critter-live.poked
+    .critter[data-body='sleep']:has(.face-brows)
+    :is(
+      .lantern,
+      .magnifier,
+      .tape,
+      .net,
+      .coffee,
+      .stamp,
+      .scroll,
+      .stalker,
+      .wiz,
+      .pencil,
+      .blueprint,
+      .laptop,
+      .yarn,
+      .captain,
+      .chatcap,
+      .hp-cup
+    ) {
+    animation: lead-nudge 0.5s ease-out;
+  }
+}
+/* A poke at work for the area critters, the chameleon, supervisor, pipeline and rollout, each its own and the work
+   motion going on after it: the designer splats its dabs, the badger bashes with its shield, the squirrel swishes the
+   broom wide, the magpie hops its box and zooms the loupe in, the monkey twists the key and flashes its lamp, the lemur
+   rattles the beads, the tortoise snaps the map out, the chameleon zooms its loupe in, the supervisor lifts the
+   binoculars and glints, the pipeline stamps every check at once, the rollout flashes its beacon and bursts its arcs.
+   Cheering, slumped or asleep, their props and hats flourish, shiver or nudge. */
+@media (prefers-reduced-motion: no-preference) {
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .dab {
+    animation:
+      lead-glint 1.4s ease-in-out infinite,
+      lead-splat 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .shield {
+    animation:
+      lead-gleam 1s ease-in-out infinite,
+      lead-bash 0.5s ease-in;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .broom {
+    animation:
+      lead-swing 0.7s ease-in-out infinite alternate,
+      lead-swish 0.6s ease-in-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .box {
+    animation:
+      lead-sway 1.1s ease-in-out infinite alternate,
+      lead-hop 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .loupe-d {
+    animation:
+      lead-sweep 1.4s ease-in-out infinite alternate,
+      lead-zoom-in 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .audit-key {
+    animation:
+      lead-swing 1s ease-in-out infinite alternate,
+      lead-twist 0.5s ease-in-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .lamp {
+    animation:
+      lead-glow 0.3s ease-in-out infinite alternate,
+      lead-flare 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .bead {
+    animation:
+      lead-slide 1.2s ease-in-out infinite alternate,
+      lead-rattle 0.5s ease-in-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .bead:nth-child(even) {
+    animation-delay: -0.6s, 0s;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .map {
+    animation:
+      lead-bounce 0.8s ease-in-out infinite alternate,
+      lead-snap 0.4s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .loupe {
+    animation:
+      lead-sweep 1.6s ease-in-out infinite alternate,
+      lead-zoom-in 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .binoc {
+    animation:
+      lead-sweep 1.8s ease-in-out infinite alternate,
+      lead-raise 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .binoc-glint {
+    animation:
+      lead-glint 1.2s ease-in-out infinite,
+      lead-flare 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .ck {
+    animation:
+      lead-check 2.4s infinite,
+      lead-stampok 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .ck.c1 {
+    animation-delay: 0.4s, 0s;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .ck.c2 {
+    animation-delay: 0.8s, 0s;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .beacon {
+    animation:
+      lead-glint 0.8s steps(1) infinite,
+      lead-flare 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .arc {
+    animation:
+      lead-signal 1s ease-out infinite,
+      lead-burst 0.5s ease-out;
+  }
+  .critter-live.poked .critter[data-body='work']:has(.face-brows) .arc.a1 {
+    animation-delay: 0.3s, 0s;
+  }
+  .critter-live.poked
+    .critter[data-body='cheer']:has(.face-brows)
+    :is(
+      .loupe,
+      .abacus,
+      .shield,
+      .box,
+      .clip,
+      .palette,
+      .brush,
+      .broom,
+      .binoc,
+      .torch,
+      .audit-key,
+      .loupe-d,
+      .map,
+      .walkie,
+      .clipboard,
+      .beret,
+      .mhelmet,
+      .rhat
+    ) {
+    animation: lead-flourish 0.6s ease-out;
+  }
+  .critter-live.poked
+    .critter[data-body='slump']:has(.face-brows)
+    :is(
+      .loupe,
+      .abacus,
+      .shield,
+      .box,
+      .clip,
+      .palette,
+      .brush,
+      .broom,
+      .binoc,
+      .torch,
+      .audit-key,
+      .loupe-d,
+      .map,
+      .walkie,
+      .clipboard,
+      .beret,
+      .mhelmet,
+      .rhat
+    ) {
+    animation: lead-shiver 0.5s ease-in-out;
+  }
+  .critter-live.poked
+    .critter[data-body='sleep']:has(.face-brows)
+    :is(
+      .loupe,
+      .abacus,
+      .shield,
+      .box,
+      .clip,
+      .palette,
+      .brush,
+      .broom,
+      .binoc,
+      .torch,
+      .audit-key,
+      .loupe-d,
+      .map,
+      .walkie,
+      .clipboard,
+      .beret,
+      .mhelmet,
+      .rhat
+    ) {
+    animation: lead-nudge 0.5s ease-out;
+  }
+}
+@keyframes lead-splat {
+  40% {
+    scale: 2.4;
+  }
+}
+@keyframes lead-bash {
+  45% {
+    translate: 6px 0;
+    scale: 1.15;
+  }
+}
+@keyframes lead-swish {
+  40% {
+    rotate: 55deg;
+  }
+  75% {
+    rotate: -35deg;
+  }
+}
+@keyframes lead-twist {
+  50% {
+    rotate: 150deg;
+  }
+}
+@keyframes lead-rattle {
+  20%,
+  60% {
+    translate: -4px 0;
+  }
+  40%,
+  80% {
+    translate: 4px 0;
+  }
+}
+@keyframes lead-stampok {
+  40% {
+    scale: 1.9;
+  }
+}
+@keyframes lead-burst {
+  40% {
+    scale: 1.8;
+    opacity: 1;
+  }
+}
+@keyframes lead-check {
+  0% {
+    scale: 0;
+  }
+  12% {
+    scale: 1.4;
+  }
+  20%,
+  85% {
+    scale: 1;
+  }
+  100% {
+    scale: 0;
+  }
+}
+@keyframes lead-march {
+  to {
+    stroke-dashoffset: -4.4;
+  }
+}
+@keyframes lead-scanbar {
+  to {
+    translate: 13px 0;
+  }
+}
+@keyframes lead-print {
+  70% {
+    scale: 4 1;
+  }
+}
+@keyframes lead-pull {
+  from {
+    scale: 0.9 1;
+  }
+  to {
+    scale: 1.06 1;
+  }
+}
+@keyframes lead-snap {
+  40% {
+    scale: 1.22 1;
+  }
+}
+@keyframes lead-sniff {
+  0%,
+  100% {
+    translate: 0 -1px;
+  }
+  35% {
+    translate: 0 3px;
+  }
+  60% {
+    translate: 0 0;
+  }
+  80% {
+    translate: 0 3px;
+  }
+}
+@keyframes lead-dip {
+  45% {
+    translate: 0 9px;
+    rotate: 20deg;
+  }
+}
+@keyframes lead-wiggle {
+  from {
+    rotate: -14deg;
+  }
+  to {
+    rotate: 14deg;
+  }
+}
+@keyframes lead-swoop {
+  from {
+    translate: -4px -2px;
+    rotate: -22deg;
+  }
+  to {
+    translate: 4px 2px;
+    rotate: 22deg;
+  }
+}
+@keyframes lead-swat {
+  45% {
+    translate: 0 8px;
+    rotate: 40deg;
+  }
+}
+@keyframes lead-scurry {
+  from {
+    translate: -2px 0;
+    rotate: -20deg;
+  }
+  to {
+    translate: 2px 1px;
+    rotate: 20deg;
+  }
+}
+@keyframes lead-write {
+  from {
+    scale: 0.2 1;
+  }
+  to {
+    scale: 1 1;
+  }
+}
+@keyframes lead-roll-out {
+  45% {
+    scale: 1.2 1;
+  }
+}
+@keyframes lead-hat-sway {
+  from {
+    rotate: -4deg;
+  }
+  to {
+    rotate: 4deg;
+  }
+}
+@keyframes lead-zoom {
+  from {
+    scale: 1;
+  }
+  to {
+    scale: 1.12;
+  }
+}
+@keyframes lead-zoom-in {
+  45% {
+    scale: 1.35;
+  }
+}
+@keyframes lead-raise {
+  45% {
+    translate: 0 -6px;
+  }
+}
+@keyframes lead-flare {
+  45% {
+    scale: 1.4;
+    opacity: 1;
+  }
+}
+@keyframes lead-thump {
+  25%,
+  65% {
+    translate: 0 4px;
+  }
+  45% {
+    translate: 0 -3px;
+  }
+}
+@keyframes lead-gleam {
+  0%,
+  100% {
+    scale: 1;
+  }
+  50% {
+    scale: 1.1;
+  }
+}
+@keyframes lead-flourish {
+  40% {
+    translate: 0 -6px;
+    rotate: 14deg;
+  }
+}
+@keyframes lead-shiver {
+  20%,
+  60% {
+    translate: -1.5px 0;
+  }
+  40%,
+  80% {
+    translate: 1.5px 0;
+  }
+}
+@keyframes lead-nudge {
+  40% {
+    translate: 0 -2px;
+    rotate: 6deg;
+  }
+}
 @keyframes lead-bonk {
   40% {
-    rotate: 95deg;
+    rotate: -20deg;
+    translate: 0 -16px;
   }
 }
 @keyframes lead-hat-jump {
@@ -1339,10 +2343,26 @@ body {
 }
 @keyframes lead-plunge {
   from {
-    translate: -4px -7px;
+    translate: -0.6px -1.5px;
   }
   to {
-    translate: -4px -3.5px;
+    translate: 0.6px 1.5px;
+  }
+}
+@keyframes lead-clod {
+  from {
+    opacity: 1;
+    translate: 0 0;
+  }
+  45% {
+    translate: calc(var(--dx) * 0.65) var(--dy);
+  }
+  80% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    translate: var(--dx) -3px;
   }
 }
 @keyframes lead-glint {
@@ -1363,13 +2383,28 @@ body {
   }
 }
 .critter .dirt-c.c0 {
-  --dx: -6px;
+  --dx: -26px;
+  --dy: -12px;
 }
 .critter .dirt-c.c1 {
-  --dx: 5px;
+  --dx: 26px;
+  --dy: -11px;
 }
 .critter .dirt-c.c2 {
-  --dx: -3px;
+  --dx: -24px;
+  --dy: -17px;
+}
+.critter .dirt-c.c3 {
+  --dx: 25px;
+  --dy: -16px;
+}
+.critter .dirt-c.c4 {
+  --dx: -23px;
+  --dy: -6px;
+}
+.critter .dirt-c.c5 {
+  --dx: 23px;
+  --dy: -7px;
 }
 @keyframes lead-bit {
   to {
@@ -1409,12 +2444,39 @@ body {
     rotate: 360deg;
   }
 }
+@keyframes lead-yank {
+  35%,
+  50% {
+    transform: rotate(140deg);
+  }
+}
 @keyframes lead-waves {
   from {
-    translate: 0 0;
+    opacity: 0;
+    translate: 4px 1px;
+  }
+  35%,
+  65% {
+    opacity: 1;
   }
   to {
-    translate: -5px 0;
+    opacity: 0;
+    translate: -7px 0;
+  }
+}
+@keyframes lead-splash {
+  from {
+    opacity: 0;
+    translate: 2px 5px;
+    scale: 0.6;
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    translate: -5px -8px;
+    scale: 1.1;
   }
 }
 @keyframes lead-scan {
@@ -1549,16 +2611,131 @@ body {
     rotate: 40deg;
   }
 }
+@keyframes lead-scroll {
+  from {
+    translate: 0 3px;
+    opacity: 0.2;
+  }
+  to {
+    translate: 0 -3px;
+    opacity: 1;
+  }
+}
+@keyframes lead-note {
+  from {
+    translate: 0 2px;
+    opacity: 1;
+  }
+  to {
+    translate: 0 -9px;
+    opacity: 0;
+  }
+}
+@keyframes lead-tick {
+  0% {
+    scale: 0 1;
+  }
+  15%,
+  85% {
+    scale: 1 1;
+  }
+  100% {
+    scale: 0 1;
+  }
+}
+@keyframes lead-cross {
+  0%,
+  10% {
+    translate: 0 0;
+    scale: 1;
+  }
+  55% {
+    translate: 18px 3px;
+    scale: 1;
+  }
+  65% {
+    translate: 18px 3px;
+    scale: 0.7;
+  }
+  75% {
+    translate: 18px 3px;
+    scale: 1;
+  }
+  100% {
+    translate: 0 0;
+  }
+}
+@keyframes lead-bounce {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 0 -1.5px;
+  }
+}
+@keyframes lead-pop {
+  from {
+    scale: 0.88;
+  }
+  to {
+    scale: 1;
+  }
+}
+@keyframes lead-flip {
+  45% {
+    rotate: -140deg;
+    translate: 0 -5px;
+  }
+}
+@keyframes lead-flash {
+  45% {
+    opacity: 0.3;
+  }
+}
+@keyframes lead-slam {
+  40% {
+    translate: 0 3px;
+  }
+}
+@keyframes lead-tip {
+  45% {
+    rotate: 16deg;
+    translate: 2px -1px;
+  }
+}
+@keyframes lead-jolt {
+  40% {
+    scale: 1.3;
+    translate: 0 -2px;
+  }
+}
+@keyframes lead-squawk {
+  45% {
+    scale: 1.5;
+  }
+}
+@keyframes lead-dblclick {
+  20%,
+  60% {
+    scale: 0.65;
+  }
+  40%,
+  80% {
+    scale: 1.1;
+  }
+}
+@keyframes lead-hop {
+  45% {
+    translate: 0 -9px;
+  }
+}
 /* A head opens its session on a click, so it reacts to the pointer instead: the antenna flashes, the eyes blink. */
 @media (prefers-reduced-motion: no-preference) {
-  .critter.head:has(.face-bsod):hover .antenna {
+  .critter.head:has(.face-bsod):not(:where(.idle, [data-head='shut'])):hover .antenna {
     animation: bot-flash 0.5s ease-out;
   }
-  .critter.head:has(.face-bsod):hover .eyes {
+  .critter.head:has(.face-bsod):not(:where(.idle, [data-head='shut'])):hover .eyes {
     animation: bot-blink-once 0.3s ease-in-out;
-  }
-  .critter.head.idle:has(.face-bsod):hover .eyes {
-    animation: bot-wake 0.6s ease-in-out;
   }
   .critter.head[data-head='fail']:has(.face-bsod):hover .face-bsod {
     animation: bot-pulse 0.3s steps(2) 2;
@@ -2020,12 +3197,66 @@ body {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .critter:hover .paw-r {
+  .critter:not(
+      :where(
+        .idle:not([data-body]),
+        .idle:has(.face-bsod),
+        [data-body='sleep'][data-head='shut'],
+        [data-head='shut']:has(.face-bsod)
+      )
+    ):hover
+    .paw-r {
     animation: critter-wave 0.8s ease-in-out;
   }
-  .critter:hover .body {
+  .critter:not(
+      :where(
+        .idle:not([data-body]),
+        .idle:has(.face-bsod),
+        [data-body='sleep'][data-head='shut'],
+        [data-head='shut']:has(.face-bsod)
+      )
+    ):hover
+    .body {
     animation: critter-perk 0.8s ease-out;
   }
+}
+/* A sleeping critter peeks on hover: its second eye half-opens. */
+.critter:is(
+    .idle:not([data-body]),
+    .idle:has(.face-bsod),
+    [data-body='sleep'][data-head='shut'],
+    [data-head='shut']:has(.face-bsod)
+  ):hover
+  .eyes {
+  opacity: 1;
+  transform: none;
+}
+.critter:is(
+    .idle:not([data-body]),
+    .idle:has(.face-bsod),
+    [data-body='sleep'][data-head='shut'],
+    [data-head='shut']:has(.face-bsod)
+  ):hover
+  .eyes
+  > g {
+  transform-box: fill-box;
+  transform-origin: center;
+  scale: 1 0.15;
+}
+.critter:is(
+    .idle:not([data-body]),
+    .idle:has(.face-bsod),
+    [data-body='sleep'][data-head='shut'],
+    [data-head='shut']:has(.face-bsod)
+  ):hover
+  .eyes
+  > g
+  + g {
+  scale: 1 0.5;
+}
+.critter:is([data-body='sleep'][data-head='shut'], [data-head='shut']:has(.face-bsod), .idle:has(.face-bsod)):hover
+  :is(.eyes > g:first-child, .face-shut path + path, .face-off rect + rect) {
+  opacity: 0;
 }
 @keyframes zzz {
   0% {
@@ -2130,6 +3361,13 @@ body {
   from {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+@keyframes expand {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+    transform-origin: top right;
   }
 }
 

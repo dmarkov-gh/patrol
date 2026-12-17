@@ -73,6 +73,43 @@ func TestListKeepsOnlyOwnSessions(t *testing.T) {
 	}
 }
 
+func TestRefreshJiraStoresAge(t *testing.T) {
+	t.Parallel()
+
+	tk := listFixture(t)
+	ctx := t.Context()
+
+	batch := issueBatch{open: true, issues: []tasktracker.Task{
+		{Key: "K-1", Status: "To Do", Priority: "High", PriorityID: 2, Created: 100, Updated: 200},
+		{Key: "K-2", Status: "To Do"},
+	}}
+	if err := tk.storeIssues(ctx, []issueBatch{batch}, map[string]issue{}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	known, err := tk.issues(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := known["K-1"]; got.priority != "High" || got.priorityID != 2 || got.created != 100 || got.updated != 200 {
+		t.Errorf("K-1 cached %+v", got)
+	}
+
+	if got := known["K-2"]; got.priority != "" || got.priorityID != 0 || got.created != 0 || got.updated != 0 {
+		t.Errorf("K-2 cached %+v", got)
+	}
+
+	list, err := tk.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := list[0]; got.Key != "K-1" || got.Priority != "High" || got.PriorityID != 2 || got.Created != 100 || got.Updated != 200 {
+		t.Errorf("K-1 listed %+v", got)
+	}
+}
+
 func sessionNames(task *Task) []string {
 	names := make([]string, 0, len(task.Sessions))
 	for i := range task.Sessions {

@@ -11,6 +11,7 @@ type Group struct {
 	Wait   string   `json:"wait"`
 	Stack  []string `json:"stack"`
 	DBWait bool     `json:"db_wait"`
+	Task   string   `json:"-"` // the pprof task label
 }
 
 // PoolDiff is one pool stat of a capture against the previous one; Prev and Delta are zero without a previous capture.

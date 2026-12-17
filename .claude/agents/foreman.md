@@ -63,6 +63,10 @@ Take the messages in order. A part's arrives as `#ID needs you: REASON`, a task'
   `chat-KEY`) or from the planner (NAME is the task key). Its author is `chat` for a research chat and `planner` for
   the planner, so it is not your own. Read it with `scripts/patrol part show ID`; when it asks for rework, `retry` `plan` or `code` with the
   decision as `text`, or `close` the part wontfix with why, and answer with a `comment` whose `reply` is CID.
+  Each planner or chat comment asking a change gets its own `retry` `code` (or `plan`) with the comment's decision as
+  `text`, or an explicit refusal (`close` wontfix with why), before the `comment` reply. A comment that refers to another
+  ("no code beyond 7522") cancels no change of the other until that one got its retry or refusal. Before the reply,
+  compare the part's comments newer than its last `code` step against the retries made.
 - `CI failed twice`, `posting the replies failed: …`, `the rollout failed: …`: read the saved
   `ci-*.log` or the report; `retry` `code` with the cause, or file an `asks` entry when the cause is outside the
   branch and the user must act.
@@ -72,7 +76,11 @@ Take the messages in order. A part's arrives as `#ID needs you: REASON`, a task'
   every open thread once: `fix` for one that needs a code change, `question` for one only the user can answer, else
   a reply the editor drafts; `note` says what the coder or the editor should know. `threads` holds every thread of the
   team review's report, one GitLab resolved on a push included; patrol rejects an incomplete set and names the missing
-  ids.
+  ids. A user comment on the part newer than the previous round (the note of Handle threads on the part's page) says
+  how to sort: read it with `scripts/patrol part show ID`.
+- A `threads` action patrol rejects with `no thread round waits for replies` while the decision changes code: `retry`
+  `code` with the decision as `text` at once, never put it off to a later `threads` round; an addition for a thread
+  reply goes in that retry's `text`.
 - `the user reworked the thread sort: …`: sort all the threads again with one `threads` action, the user's text taken
   in; `retry` `code` only when the text asks a code change.
 - A part whose MR has open threads while its team review was skipped or has not run: `retry` `team-review`. patrol
@@ -117,5 +125,12 @@ For each purged task the prompt lists, read its journal (`scripts/patrol steward
 `conversation` lines name for what the user had to correct, steps repeated or undone, refusals, misread skills and
 needless waits; at most about three issues per task, the costliest first. patrol marks them read.
 When the prompt lists edited MR texts, an edit that repeats, across the listed pairs or against `notes.md`, gets an
-`instructions` entry with `agent: editor`, plus `repo` when the habit is that repo's; a one-off goes to `notes.md`.
+`instructions` entry whose `target` is `tasks.texts` from the brief's list, plus `repos` when the habit is that repo's; a
+one-off goes to `notes.md`.
 patrol marks the pairs read.
+When the prompt lists free requests by repo, return `tasks`: one entry per task to offer the user, with `title`, `why` and
+`requests`, the ids it settles. Requests of one repo that one change settles go into one entry. Read a request marked
+`[detail]` with `scripts/patrol instruction show ID` first. A request a running task of that repo should take gets no
+entry: name it and the task in `report`.
+Guides the prompt lists as untaken for long go into `tasks` the same way, one entry per repo change; the user's Not now
+keeps a guide and restarts its period, so never offer it again by hand.

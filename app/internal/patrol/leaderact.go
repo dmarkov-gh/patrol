@@ -113,7 +113,7 @@ func (p *Patrol) leaderAction(ctx context.Context, run *area.Run, x *area.Action
 	who := run.Area
 
 	if x.Do == area.DoAskOff {
-		if err := p.askOffBy(ctx, p.areaBrief().ReaderOfAgent(who), x.Instruction, x.Text, x.Repo); err != nil {
+		if err := p.askOffBy(ctx, p.areaBrief().ReaderOfAgent(who, run.Kind), x.Instruction, x.Text, x.Repo); err != nil {
 			return "", err
 		}
 
@@ -416,21 +416,31 @@ func (p *Patrol) retryTeamReview(ctx context.Context, run *area.Run, x *area.Act
 		return err
 	}
 
+	lines, err := p.openThreadLines(ctx, &it)
+	if err != nil {
+		return err
+	}
+
+	return p.tracker.RetryTeamReview(ctx, x.Item, run.Area, x.Text, lines, run.Started)
+}
+
+// openThreadLines is a ThreadLine per open thread of the part's MR, "" for none.
+func (p *Patrol) openThreadLines(ctx context.Context, it *tracker.Item) (string, error) {
 	switch {
 	case it.Kind != tracker.KindPart:
-		return fmt.Errorf("%w: #%d is a %s", errKind, x.Item, it.Kind)
+		return "", fmt.Errorf("%w: #%d is a %s", errKind, it.ID, it.Kind)
 	case it.MR == "":
-		return fmt.Errorf("%w: #%d has no MR", errNoMR, x.Item)
+		return "", fmt.Errorf("%w: #%d has no MR", errNoMR, it.ID)
 	}
 
 	me, err := p.gitlab.CurrentUser(ctx)
 	if err != nil {
-		return fmt.Errorf("gitlab user: %w", err)
+		return "", fmt.Errorf("gitlab user: %w", err)
 	}
 
 	discussions, err := p.gitlab.Discussions(ctx, it.MR)
 	if err != nil {
-		return fmt.Errorf("discussions of %s: %w", it.MR, err)
+		return "", fmt.Errorf("discussions of %s: %w", it.MR, err)
 	}
 
 	open := mrwatch.OpenThreads(discussions, me)
@@ -440,7 +450,69 @@ func (p *Patrol) retryTeamReview(ctx context.Context, run *area.Run, x *area.Act
 		lines = append(lines, partflow.ThreadLine(t.Discussion, t.Last, t.Path, t.Line, t.Body))
 	}
 
-	return p.tracker.RetryTeamReview(ctx, x.Item, run.Area, x.Text, strings.Join(lines, "\n"), run.Started)
+	return strings.Join(lines, "\n"), nil
+}
+
+// startThreads runs `part-threads ID[ -- TEXT]`: the part's team review ends with the open threads of its MR, and its
+// task starts when a stop or the foreman's off intake holds it.
+func (p *Patrol) startThreads(ctx context.Context, arg string) error {
+	id, note, err := idNote(arg)
+	if err != nil {
+		return err
+	}
+
+	it, err := p.tracker.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	if it.Kind != tracker.KindPart {
+		return fmt.Errorf("#%d is a %s, not a part", id, it.Kind)
+	}
+
+	if refused := p.threadsMayStart(ctx, &it); refused != nil {
+		return refused
+	}
+
+	lines, err := p.openThreadLines(ctx, &it)
+	if err != nil {
+		return err
+	}
+
+	if lines == "" {
+		return fmt.Errorf("%s has no open threads", it.MR)
+	}
+
+	if err := p.tracker.RetryTeamReview(ctx, id, tracker.AuthorUser, note, lines, 0); err != nil {
+		return err
+	}
+
+	run := p.taskRun(ctx, it.Task)
+	if run == tracker.RunStop || run == tracker.RunAuto && !p.readIntake().On(ctx, leader.Foreman) {
+		return p.setTaskRun(ctx, it.Task, tracker.RunStart)
+	}
+
+	return nil
+}
+
+// threadsMayStart refuses a part that is not working or runs a step no MR event ends.
+func (p *Patrol) threadsMayStart(ctx context.Context, it *tracker.Item) error {
+	if it.State != tracker.StateWorking {
+		return fmt.Errorf("%w: #%d is %s: answer its question or resume it first", tracker.ErrState, it.ID, it.State)
+	}
+
+	steps, err := p.tracker.Steps(ctx, it.ID, 0)
+	if err != nil {
+		return err
+	}
+
+	for k := range steps {
+		if s := &steps[k]; s.Ended == 0 && !partflow.Awaited(s.Step) {
+			return fmt.Errorf("%w: the %s step of #%d runs: its threads go to the foreman after it", tracker.ErrState, s.Step, it.ID)
+		}
+	}
+
+	return nil
 }
 
 // foremanAction carries out the foreman's own actions; false for any other.
@@ -534,8 +606,8 @@ func (p *Patrol) sortThreads(ctx context.Context, id int64, th *tracker.Threads)
 		return err
 	}
 
-	if ids := partflow.MissingThreads(th, detail); len(ids) > 0 {
-		return fmt.Errorf("%w: %s", errThreadsMissing, strings.Join(ids, ", "))
+	if lines := partflow.MissingThreads(th, detail); len(lines) > 0 {
+		return fmt.Errorf("%w:\n%s", errThreadsMissing, strings.Join(lines, "\n"))
 	}
 
 	partflow.PlaceThreads(th, detail)
@@ -546,7 +618,7 @@ func (p *Patrol) sortThreads(ctx context.Context, id int64, th *tracker.Threads)
 var (
 	errThreadsMissing = errors.New("threads without every thread of the team review")
 	errNoThreads      = errors.New("threads without the sorted threads")
-	errNoRound        = errors.New("no thread round waits for replies: retry team-review first")
+	errNoRound        = errors.New("no thread round waits for replies: retry team-review first, or retry code when the decision changes code")
 	errHoldWhy        = errors.New("hold needs its reason in text")
 	errNoMR           = errors.New("no MR to read the threads of")
 	errAskUser        = errors.New("a step's question goes to the user as ask-user with options, or retry the step with your answer")

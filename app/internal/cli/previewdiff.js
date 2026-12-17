@@ -63,6 +63,9 @@ await (async args => {
 
   const tree = async base => {
     const url = base + args.route
+    await page.goto(url)
+    // A tab picked earlier stays in the origin's storage.
+    await page.locator('body').evaluateAll(() => localStorage.clear())
     // A change of the hash alone would keep the document.
     await page.goto('about:blank')
     await page.goto(url)

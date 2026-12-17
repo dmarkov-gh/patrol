@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import { resetFolds, setFold } from '../lib/fold'
+import { PanelContext } from '../lib/panel'
 import { Section } from './section'
 
 const view = () => (
@@ -25,6 +26,13 @@ describe('Section', () => {
     render(view())
     expect(screen.queryByText('body')).toBeNull()
     expect(localStorage.length).toBe(0)
+  })
+
+  it('starts expanded in a wide tab and closes on a click', () => {
+    render(<PanelContext.Provider value={false}>{view()}</PanelContext.Provider>)
+    expect(screen.getByText('body')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Block/ }))
+    expect(screen.queryByText('body')).toBeNull()
   })
 
   it('opens from setFold before render', () => {

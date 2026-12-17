@@ -1,9 +1,9 @@
 import { roleInfo } from '../../lib/registry'
 import { openAsk, statusLine, totalsOf } from '../../lib/cards'
-import { href } from '../../lib/route'
+import { href, usePanel } from '../../lib/route'
 import { useLoadedBoard, useNow } from '../../lib/store'
 import { byModel, Critter } from '../../scene/critter'
-import { Empty, Section } from '../../ui/section'
+import { Empty } from '../../ui/section'
 import { StageTrack } from '../leader/compact'
 import { MiniBoard } from '../leader/mini-board'
 import { FOREMAN } from '../leader/leader'
@@ -169,13 +169,22 @@ function waitNote(parts: ItemView[]) {
   return waits.length === 1 ? `1 waits for ${deps} to merge` : `${waits.length} wait for ${deps} to merge`
 }
 
+// The parts page's two head chips: the state, then the count.
+export function partsChips(parts: ItemView[]) {
+  const open = parts.filter(partOpen).length
+  const state = open ? `${open} in work` : 'none open'
+  return [state, `${parts.length} total`]
+}
+
+// The parts page's only list: a card without a header at wide, bare rows in the panel.
 export function PartsSection({ parts, taskKey }: { parts: ItemView[]; taskKey: string }) {
+  const panel = usePanel()
   const note = waitNote(parts)
   return (
-    <Section id="t-parts" title="Parts" count={parts.length}>
+    <section id="t-parts" className={panel ? undefined : 'card overflow-hidden'}>
       {parts.length ? (
-        <div className="pb-2.5">
-          {note && <p className="px-3 pt-2 text-[11.5px] text-mute">{note}</p>}
+        <div className="py-2.5">
+          {note && <p className="px-3 pb-2 text-[11.5px] text-mute">{note}</p>}
           <div className="px-3">
             <PartLanes parts={parts} taskKey={taskKey} />
           </div>
@@ -183,6 +192,6 @@ export function PartsSection({ parts, taskKey }: { parts: ItemView[]; taskKey: s
       ) : (
         <Empty>No parts yet: the approved design files them.</Empty>
       )}
-    </Section>
+    </section>
   )
 }

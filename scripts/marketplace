@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Usage: marketplace NAME status|update URL [REF] — a profile without a clone gets one from URL (at REF) via claude;
-# status fetches origin and prints the plugins whose version differs between HEAD and origin/HEAD as [{plugin, version, latest}].
+# status fetches origin and prints every plugin of HEAD as [{plugin, version, latest}], latest from origin/HEAD.
 set -euo pipefail
 
 name=${1:?marketplace name}
@@ -45,9 +45,8 @@ case $mode in
     git -C $clone fetch -q origin
     cur=$(versions HEAD)
     new=$(versions origin/HEAD)
-    jq -nc --argjson cur "$cur" --argjson new "$new" '[$new | to_entries[]
-      | {plugin: .key, version: ($cur[.key] // ""), latest: .value}
-      | select(.version != "" and .latest != "" and .version != .latest)]'
+    jq -nc --argjson cur "$cur" --argjson new "$new" '[$cur | to_entries[]
+      | {plugin: .key, version: .value, latest: ($new[.key] // "")}]'
     ;;
   update)
     if (( ! added )); then

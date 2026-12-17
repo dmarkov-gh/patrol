@@ -81,7 +81,7 @@ func checkKind(ctx context.Context, t *tracker.Store, id int64, kind tracker.Kin
 // ShowArgs are the arguments of every group's show.
 type ShowArgs struct {
 	JSON  bool      `help:"print JSON"`
-	Docs  bool      `xor:"view" help:"print every version of the groom, plan and result with what each groom changed, the latest plan's files, every expert call with its answer, and every team review thread with its posted reply"`
+	Docs  bool      `xor:"view" help:"print every version of the groom, plan and result with what each groom changed, the latest plan's files, and every expert call with its answer"`
 	Steps bool      `xor:"view" help:"print only each step's id, item, step, round, attempt, result, start, end, tree and base"`
 	IDs   []IssueID `arg:"" name:"id" help:"items to show"`
 }
@@ -517,7 +517,7 @@ type issueDetail struct {
 
 	Proposals []proposalRef `json:"proposals,omitempty"`
 
-	docs bool // --docs: printIssue also prints the plan's files, the expert calls and the team review threads
+	docs bool // --docs: printIssue also prints the plan's files and the expert calls
 }
 
 type proposalRef struct {
@@ -647,10 +647,7 @@ func printIssue(v *issueDetail) {
 	}
 
 	printTalk(v)
-
-	if v.docs {
-		printThreads(v.Steps)
-	}
+	printThreads(v.Steps)
 }
 
 // printHistory prints every version of the groom, plan and result, a groom's with its changes.

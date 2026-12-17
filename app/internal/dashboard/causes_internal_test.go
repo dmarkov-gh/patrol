@@ -166,7 +166,7 @@ func TestJournaledCausesDiskAndAction(t *testing.T) {
 	b := &Board{
 		man: testMan,
 		Disk: []web.DiskClass{{Name: "logs", Bytes: 9, Budget: 1}, {Name: "make", Bytes: 1, Budget: 2},
-			{Name: "transcripts", Bytes: 9, Budget: 1, ReportOnly: true}},
+			{Name: "transcripts", Bytes: 9, Budget: 1, ReportOnly: true}, {Name: "gomod", Bytes: 9, Budget: 1, AwaitsClean: true}},
 		Actions: map[string]Action{"mr": {Cmd: "merge", State: ActionFailed, Error: "conflict\nmore"}, "ok": {Cmd: "merge", State: ActionDone}},
 	}
 
@@ -181,7 +181,7 @@ func TestJournaledCausesDiskAndAction(t *testing.T) {
 	}
 
 	for _, c := range causesOf(b, jobRows(b)) {
-		if c.Kind == causeDisk && c.Journal != "disk:logs" || c.Kind == causeAction && c.Journal != "action:mr" {
+		if c.Kind == causeDisk && c.Journal != "disk:"+c.What || c.Kind == causeAction && c.Journal != "action:mr" {
 			t.Errorf("cause %+v lacks its journal key", c)
 		}
 	}

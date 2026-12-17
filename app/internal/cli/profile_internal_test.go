@@ -84,7 +84,7 @@ func TestProfileShowOutput(t *testing.T) {
 	}
 
 	got = out.String()
-	for _, want := range []string{"cpu 3s over 10s: 30.0% of a core", "top by flat time\n  3s  spin\n", "top by cumulative time\n  3s  main\n  3s  spin\n"} {
+	for _, want := range []string{"cpu 3s over 10s: 30.0% of a core", "top by flat time\n  3s  spin\n", "top by cumulative time\n  3s  main\n  3s  spin\n", "cpu by task\n  3s  0s  -\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output lacks %q:\n%s", want, got)
 		}

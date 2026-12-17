@@ -5,8 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"path/filepath"
+	"runtime/pprof"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,10 +152,75 @@ func TestEntrySkipsSupervisor(t *testing.T) {
 
 	<-started
 
-	_, funcs := goroutines()
+	_, funcs, _ := goroutines()
 	if slices.ContainsFunc(funcs, func(f Func) bool { return strings.HasPrefix(f.Name, "supervise.") }) ||
 		!slices.ContainsFunc(funcs, func(f Func) bool { return strings.HasPrefix(f.Name, "vitals.TestEntrySkipsSupervisor") }) {
 		t.Fatalf("funcs = %+v, want the parked closure and no supervisor wrapper", funcs)
+	}
+}
+
+func TestFeatureOf(t *testing.T) {
+	t.Parallel()
+
+	for task, want := range map[string]string{
+		"":                  "-",
+		"loops/alpha/tick":  "alpha",
+		"commands/sage ask": "commands",
+		"web":               "web",
+		"loops":             "loops",
+		"loops/warm build":  "loops",
+	} {
+		if got := featureOf(task); got != want {
+			t.Errorf("featureOf(%q) = %q, want %q", task, got, want)
+		}
+	}
+}
+
+func TestReadingGroupsGoroutinesByFeature(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+
+	var started sync.WaitGroup
+
+	park := func(task string, n int) {
+		labels := pprof.Labels()
+		if task != "" {
+			labels = pprof.Labels("task", task)
+		}
+
+		for range n {
+			started.Add(1)
+
+			go pprof.Do(t.Context(), labels, func(context.Context) {
+				started.Done()
+				<-release
+			})
+		}
+	}
+
+	park("loops/featuretest/tick", 3)
+	park("commands/x", 2)
+	park("", 1)
+	started.Wait()
+
+	defer close(release)
+
+	total, _, features := goroutines()
+
+	sum, by := 0, map[string]int{}
+
+	for _, f := range features {
+		sum += f.Goroutines
+		by[f.Name] = f.Goroutines
+	}
+
+	if sum != total || by["featuretest"] != 3 || by["commands"] < 2 || by["-"] < 1 {
+		t.Fatalf("features %+v, total %d", features, total)
+	}
+
+	if !slices.IsSortedFunc(features, func(a, b Feature) int { return cmp.Compare(b.Goroutines, a.Goroutines) }) {
+		t.Fatalf("features not sorted: %+v", features)
 	}
 }
 

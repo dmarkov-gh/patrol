@@ -75,7 +75,8 @@ func (r *Repository) Snapshots(ctx context.Context) (map[string]Snapshot, error)
 	return out, nil
 }
 
-// ReplaceSnapshots keeps only this run's MRs plus the keep urls that failed to load; one that drops out and returns starts without events.
+// ReplaceSnapshots keeps only this run's MRs plus the keep urls that failed to load; one that drops out and returns
+// reports its open threads and a finished pipeline, like one seen for the first time.
 func (r *Repository) ReplaceSnapshots(ctx context.Context, tx *sql.Tx, mrs []MR, keep []string) error {
 	kept, err := json.Marshal(nonNil(keep))
 	if err != nil {

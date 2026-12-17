@@ -17,7 +17,11 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
 - deep: an agent's analysis pass over its whole zone, queued by its feature's deep job `FEATURE/deep` on its `Deep` interval, the
   user's ▶ or the renovator's `deep` block.
 - planner: the task's agent for research and design (session kind `planner`).
-- instruction: a standing instruction for sessions (`patrol instruction`).
+- instruction: a text for the readers of its target (`patrol instruction`).
+- target: whom an instruction is for, declared by a feature with its readers, whether it takes repos and its
+  lifecycle: standing (a rule while it is on) or request (work a task takes and finishes per repo); never a slot.
+- offer: a task the foreman proposes to the user from free requests, answered Start or No (Not now, which keeps the guide, for guides only); a proposal is a file's or an
+  instruction's. A request is free while no task, open offer or running chat holds it.
 - task: Jira work, "Jira issue" only where Jira is meant; issue: an item of the steward (patrol's own work).
 - epic: a Jira epic; one the user leads has an epic card, child tasks and a planner that splits it into tasks, and no
   parts or worktrees; its children stay tasks.

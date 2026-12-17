@@ -56,6 +56,11 @@ type (
 		// EpicKey and EpicSummary are the parent epic; empty without one.
 		EpicKey     string
 		EpicSummary string
+		// Priority is the priority's name and PriorityID its numeric id; Created and Updated are unix seconds. 0: unknown.
+		Priority   string
+		PriorityID int
+		Created    int64
+		Updated    int64
 	}
 
 	// Detail is the head of a task: `KEY [Type] Status — Summary` and an optional parent.

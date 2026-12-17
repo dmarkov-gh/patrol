@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ const (
 	RefPending   = "refs/patrol/release-pending"
 	mainRef      = "refs/heads/main"
 	gitUpdateRef = "update-ref"
+	actor        = "patrol"
 	// NamesWait bounds the names check of a release commit, whose diff spans every change since the last release.
 	NamesWait = 10 * time.Minute
 )
@@ -44,11 +46,63 @@ const (
 	KindPublishFailed = "patrol.release-publish-failed"
 	// KindPullClosed is one released pull request closed; not a state of a run, so not among Kinds.
 	KindPullClosed = "patrol.release-pull-closed"
+	// KindTextStarted, KindTextWritten and KindTextFailed are of the text editor writes; not states of a run, so not among
+	// Kinds.
+	KindTextStarted = "patrol.release-text-started"
+	KindTextWritten = "patrol.release-text-written"
+	KindTextFailed  = "patrol.release-text-failed"
 )
 
 // Kinds are the journal kinds of a release, in the order a run writes them.
 func Kinds() []string {
 	return []string{KindStarted, KindRefused, KindFailed, KindPushed, KindChecked, KindPublished, KindPublishFailed}
+}
+
+// TextKinds are the journal kinds of a release text.
+func TextKinds() []string { return []string{KindTextStarted, KindTextWritten, KindTextFailed} }
+
+// Text is the payload of a release text event: Tag is the last release tag, Main the main commit the text covers.
+type Text struct {
+	Tag  string `json:"tag"`
+	Main string `json:"main"`
+	Text string `json:"text,omitempty"`
+	Why  string `json:"why,omitempty"`
+}
+
+// NewTextEvent is the release text event of kind with t as its payload.
+func NewTextEvent(kind string, t *Text) *journal.Event {
+	text := fmt.Sprintf("release text since %s %s", t.Tag, strings.TrimPrefix(kind, "patrol.release-text-"))
+	if t.Why != "" {
+		text += ": " + t.Why
+	}
+
+	return &journal.Event{Kind: kind, Actor: actor, Text: text, Payload: journal.JSON(t)}
+}
+
+// TextPrompt is what editor reads to write the release text: the last release tag and the subjects since it.
+func TextPrompt(tag string, subjects []string) string {
+	return fmt.Sprintf("Write patrol's release text by the release-text rules of your agent file and answer `text`.\n\n"+
+		"Commit subjects since %s, newest first:\n\n- %s\n", tag, strings.Join(subjects, "\n- "))
+}
+
+// TextSchema is the JSON schema of editor's release text.
+func TextSchema() string {
+	return `{"type":"object","required":["text"],"properties":{"text":{"type":"string"}}}`
+}
+
+// Behind counts main's commits after sha.
+func Behind(ctx context.Context, root, sha string) (int, error) {
+	out, err := git(ctx, root, "rev-list", "--count", since(sha, mainRef))
+	if err != nil {
+		return 0, err
+	}
+
+	n, err := strconv.Atoi(out)
+	if err != nil {
+		return 0, fmt.Errorf("commits after %s: %w", sha, err)
+	}
+
+	return n, nil
 }
 
 // Run is the payload of a release event: Check and URL are the GitHub check of the pushed commit, Notes the description
@@ -93,12 +147,13 @@ func InSpan(ctx context.Context, root, span string, landed []Landed) ([]Landed, 
 	return in, nil
 }
 
-// State is what main holds beyond the last release tag: Released is the main commit that tag published, "" unknown.
+// State is what Main, main's commit, holds beyond the last release tag: Released is the main commit that tag published,
+// "" unknown.
 type State struct {
-	Tag, TagSHA, Released string
-	Count                 int
-	Subjects              []string
-	Patch, Minor          string
+	Tag, TagSHA, Released, Main string
+	Count                       int
+	Subjects                    []string
+	Patch, Minor                string
 }
 
 // Releaser releases the checkout at Root. Names runs the names check, Secrets lists secret-like lines of a commit's
@@ -126,7 +181,7 @@ func NewEvent(kind string, run *Run) *journal.Event {
 		text += ": " + run.Why
 	}
 
-	return &journal.Event{Kind: kind, Actor: "patrol", Text: text, Payload: journal.JSON(run)}
+	return &journal.Event{Kind: kind, Actor: actor, Text: text, Payload: journal.JSON(run)}
 }
 
 func tagging() *release.Tagging { return &release.Tagging{} }
@@ -188,7 +243,11 @@ func View(ctx context.Context, root string) (*State, error) {
 		return nil, err
 	}
 
-	span := since(s.Released)
+	if s.Main, err = git(ctx, root, "rev-parse", "--verify", mainRef); err != nil {
+		return nil, err
+	}
+
+	span := since(s.Released, s.Main)
 
 	count, err := git(ctx, root, "rev-list", "--count", span)
 	if err != nil {
@@ -202,17 +261,28 @@ func View(ctx context.Context, root string) (*State, error) {
 		return nil, err
 	}
 
-	s.Subjects = lines(subjects)
+	s.Subjects = unbranched(lines(subjects))
 
 	return s, nil
 }
 
-func since(released string) string {
-	if released == "" {
-		return mainRef
+var branchPrefix = regexp.MustCompile(`^\[[^\]\s]+\] `)
+
+// unbranched strips each subject's `[branch] ` prefix in place.
+func unbranched(subjects []string) []string {
+	for i, s := range subjects {
+		subjects[i] = branchPrefix.ReplaceAllString(s, "")
 	}
 
-	return released + ".." + mainRef
+	return subjects
+}
+
+func since(released, main string) string {
+	if released == "" {
+		return main
+	}
+
+	return released + ".." + main
 }
 
 func lines(out string) []string {
@@ -248,10 +318,15 @@ func released(ctx context.Context, root, tag string) (string, error) {
 	return "", nil
 }
 
-// Release pushes main's tree as one signed, tagged commit on the last release; notes "" is the subjects since it.
-// It refuses with ErrRefused before any tag or push; a failed push keeps RefPending, which the same tag pushes again.
+// Release pushes main's tree as one signed, tagged commit on the last release; notes "" publishes the tag alone. It
+// refuses with ErrRefused before any tag or push; a failed push keeps RefPending, which the same tag and notes push again.
 func (r *Releaser) Release(ctx context.Context, tag, notes string) error {
 	run := &Run{Tag: tag}
+
+	// The tag as notes is a run without notes tried again.
+	if notes = strings.TrimSpace(notes); notes == tag {
+		notes = ""
+	}
 
 	prev, err := lastTag(ctx, r.Root)
 	if err != nil {
@@ -284,19 +359,19 @@ func (r *Releaser) Release(ctx context.Context, tag, notes string) error {
 		return r.refuse(ctx, run, fmt.Errorf("main holds nothing beyond %s", prev))
 	}
 
-	subjects, trailers, err := r.since(ctx, run, prev, main)
+	trailers, err := r.since(ctx, run, prev, main)
 	if err != nil {
 		return r.fail(ctx, run, err)
 	}
 
-	notes = cmp.Or(notes, subjects, tag)
-	if err = r.vetNotes(ctx, notes); err != nil {
+	published := cmp.Or(notes, tag)
+	if err = r.vetNotes(ctx, published); err != nil {
 		return r.refuse(ctx, run, fmt.Errorf("description: %w", err))
 	}
 
-	run.Notes = notes
+	run.Notes = published
 
-	if run.SHA, err = r.commit(ctx, tag, parent, mainTree, subjects, trailers); err != nil {
+	if run.SHA, err = r.commit(ctx, tag, parent, mainTree, notes, trailers); err != nil {
 		return r.fail(ctx, run, err)
 	}
 
@@ -311,23 +386,17 @@ func (r *Releaser) Release(ctx context.Context, tag, notes string) error {
 	return r.push(ctx, run, main)
 }
 
-// since reads what main holds beyond the release tag prev: its commit subjects, one co-author trailer per author of its
-// landed pull requests, whose numbers go into run; nothing when prev's main commit is unknown.
-func (r *Releaser) since(ctx context.Context, run *Run, prev, main string) (subjects, trailers string, err error) {
+// since is one co-author trailer per author of the pull requests landed on main after the release tag prev, whose
+// numbers go into run; nothing when prev's main commit is unknown.
+func (r *Releaser) since(ctx context.Context, run *Run, prev, main string) (trailers string, err error) {
 	from, err := released(ctx, r.Root, prev)
 	if err != nil || from == "" {
-		return "", "", err
+		return "", err
 	}
 
-	span := from + ".." + main
-
-	if subjects, err = git(ctx, r.Root, "log", "--no-show-signature", "--format=%s", span); err != nil {
-		return "", "", err
-	}
-
-	landed, err := r.Landed(ctx, span)
+	landed, err := r.Landed(ctx, since(from, main))
 	if err != nil {
-		return "", "", fmt.Errorf("landed pull requests: %w", err)
+		return "", fmt.Errorf("landed pull requests: %w", err)
 	}
 
 	var authors []string
@@ -342,7 +411,7 @@ func (r *Releaser) since(ctx context.Context, run *Run, prev, main string) (subj
 		}
 	}
 
-	return subjects, strings.Join(authors, "\n"), nil
+	return strings.Join(authors, "\n"), nil
 }
 
 // vetNotes runs the names and secrets checks on the description, which GitHub shows to anyone.
@@ -363,32 +432,28 @@ func (r *Releaser) vetNotes(ctx context.Context, notes string) error {
 	return nil
 }
 
-// commit is the pending release commit when it carries tag, tree and parent, else a new one signed as the user's git
-// config says, its message the tag, subjects and trailers.
-func (r *Releaser) commit(ctx context.Context, tag, parent, tree, subjects, trailers string) (string, error) {
+// commit is the pending release commit when its tree, parent and whole message match, else a new one signed as the
+// user's git config says; the message is the tag, notes and trailers.
+func (r *Releaser) commit(ctx context.Context, tag, parent, tree, notes, trailers string) (string, error) {
 	pending, err := ref(ctx, r.Root, RefPending)
 	if err != nil {
 		return "", err
 	}
 
+	message := strings.Join(slices.DeleteFunc([]string{tag, notes, trailers}, func(s string) bool { return s == "" }), "\n\n")
+
 	if pending != "" {
-		head, herr := git(ctx, r.Root, "show", "-s", "--no-show-signature", "--format=%s%x00%T%x00%P", pending)
+		head, herr := git(ctx, r.Root, "show", "-s", "--no-show-signature", "--format=%T%x00%P%x00%B", pending)
 		if herr != nil {
 			return "", herr
 		}
 
-		if head == strings.Join([]string{tag, tree, parent}, "\x00") {
+		if head == strings.Join([]string{tree, parent, message}, "\x00") {
 			return pending, nil
 		}
 	}
 
-	args := []string{"commit-tree", tree, "-p", parent, "-m", tag}
-
-	for _, paragraph := range []string{subjects, trailers} {
-		if paragraph != "" {
-			args = append(args, "-m", paragraph)
-		}
-	}
+	args := []string{"commit-tree", tree, "-p", parent, "-m", message}
 
 	// commit-tree signs only with -S, whatever commit.gpgsign says.
 	sign, err := git(ctx, r.Root, "config", "--bool", "--default", "false", "commit.gpgsign")

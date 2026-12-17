@@ -125,7 +125,7 @@ func (r *Land) landReady(ctx context.Context, id int64) error {
 		return ErrQueued
 	}
 
-	branch, err := proc.Git(ctx, r.paths.Root, "symbolic-ref", "--short", "HEAD")
+	branch, err := proc.ShortSymref(ctx, r.paths.Root, "HEAD")
 	if err != nil {
 		return err
 	}
@@ -444,7 +444,7 @@ func (r *Land) RemoveBatch(ctx context.Context) error {
 		return fmt.Errorf("batch worktree: %w", err)
 	}
 
-	if _, err := proc.Git(ctx, r.paths.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+BatchBranch); err == nil {
+	if _, err := proc.VerifyRef(ctx, r.paths.Root, "refs/heads/"+BatchBranch); err == nil {
 		if _, err = proc.Git(ctx, r.paths.Root, "branch", "-D", BatchBranch); err != nil {
 			return fmt.Errorf("batch branch: %w", err)
 		}

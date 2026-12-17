@@ -49,6 +49,9 @@ func New(p *paths.Paths, gl forge.Forge) *Reviews {
 	return &Reviews{paths: p, gitlab: gl, remotesTTL: time.Hour, missTTL: time.Minute}
 }
 
+// Parallel is how many calls to the forge may run at once.
+func (r *Reviews) Parallel() int { return r.gitlab.Parallel() }
+
 // ToReview is the MRs I am a reviewer of; Repo is the MR's checkout under REPOS, else its project path.
 func (r *Reviews) ToReview(ctx context.Context) ([]tracker.MRReview, error) {
 	mrs, err := r.gitlab.MRsToReview(ctx)
@@ -169,8 +172,9 @@ func pipelineOf(mr *forge.MergeRequest) string {
 	return p.Status
 }
 
-// Replies is the notes others left on my open threads after since, and the newest one's time.
-func (r *Reviews) Replies(ctx context.Context, mr, since string) (notes []string, newest string, err error) {
+// Replies is what others wrote after since in the discussions I wrote in, resolved or not, and the general comments of
+// the MR's author after my first note on it, with the newest one's time.
+func (r *Reviews) Replies(ctx context.Context, mr, author, since string) (notes []string, newest string, err error) {
 	me, err := r.gitlab.CurrentUser(ctx)
 	if err != nil {
 		return nil, "", err
@@ -182,29 +186,79 @@ func (r *Reviews) Replies(ctx context.Context, mr, since string) (notes []string
 	}
 
 	newest = since
+	mine := ""
 
 	for k := range discussions {
-		got, at := replies(&discussions[k], me, since)
+		mine = earliest(mine, firstBy(&discussions[k], me, true))
+	}
+
+	for k := range discussions {
+		got, at := replies(&discussions[k], me, author, since, mine)
 		notes, newest = append(notes, got...), max(newest, at)
 	}
 
 	return notes, newest, nil
 }
 
-// replies is what others wrote after since on my open thread d, and the newest one's time.
-func replies(d *forge.Discussion, me, since string) (notes []string, newest string) {
-	if len(d.Notes) == 0 || d.Notes[0].Author.Username != me || !d.Notes[0].Resolvable || d.Notes[0].Resolved {
-		return nil, ""
-	}
+// firstBy is the time of user's first note in d, "" for none; a system note, an approval's, counts only with system.
+func firstBy(d *forge.Discussion, user string, system bool) string {
+	at := ""
 
-	for _, n := range d.Notes[1:] {
-		if n.Author.Username != me && !n.System && n.CreatedAt > since {
-			notes = append(notes, fmt.Sprintf("%s on %s: %s", n.Author.Username, d.ID, firstLine(n.Body)))
-			newest = max(newest, n.CreatedAt)
+	for k := range d.Notes {
+		if n := &d.Notes[k]; n.Author.Username == user && (system || !n.System) {
+			at = earliest(at, n.CreatedAt)
 		}
 	}
 
+	return at
+}
+
+// earliest is the earlier of two times; "" is none.
+func earliest(a, b string) string {
+	if a == "" || b == "" {
+		return cmp.Or(a, b)
+	}
+
+	return min(a, b)
+}
+
+// replies is what d holds for me after since, and the newest one's time: others' notes after my first one in it; where I
+// wrote none, the author's general comment after mine, the time of my first note on the MR, "" for none.
+func replies(d *forge.Discussion, me, author, since, mine string) (notes []string, newest string) {
+	after := firstBy(d, me, false)
+	general := after == ""
+
+	if general {
+		after = mine
+	}
+
+	if after == "" {
+		return nil, ""
+	}
+
+	for k := range d.Notes {
+		n := &d.Notes[k]
+		if n.Author.Username == me || n.System || n.CreatedAt <= max(since, after) ||
+			general && (n.Author.Username != author || n.Position != nil) {
+			continue
+		}
+
+		notes = append(notes, fmt.Sprintf("%s on %s: %s", n.Author.Username, d.ID, replyLine(n.Body)))
+		newest = max(newest, n.CreatedAt)
+	}
+
 	return notes, newest
+}
+
+// replyLine is the first line of body that quotes nothing, else its first line.
+func replyLine(body string) string {
+	for line := range strings.Lines(body) {
+		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, ">") {
+			return line
+		}
+	}
+
+	return firstLine(body)
 }
 
 var hunkHeader = regexp.MustCompile(`(?m)^@@ -\d+(,\d+)? \+\d+(,\d+)? @@`)

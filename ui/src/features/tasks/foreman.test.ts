@@ -148,18 +148,21 @@ describe('foremanGroups', () => {
     const releasable = task('done', { key: 'K-7', row: row({ key: 'K-7', can: { release: true } }) })
     const held = task('release', {
       key: 'K-8',
-      row: row({ key: 'K-8', line: 'waits on Next items', hold: ['Next item #1'] }),
+      row: row({ key: 'K-8', line: 'tick Next item', hold: ['Next item #1'] }),
     })
-    const groups = foremanGroups([releasable, held])
+    const heldMR = task('release', { key: 'K-9', row: row({ key: 'K-9', line: 'release held', hold: ['open MR'] }) })
+    const groups = foremanGroups([releasable, held, heldMR])
     expect(groups.map(g => [g.id, g.n])).toEqual([
-      ['yours', 1],
+      ['yours', 2],
       ['work', 1],
     ])
+    expect(tileLine(heldMR)).toEqual({ text: 'release held', tone: 'idle' })
     expect(shipAsks([releasable, held]).map(a => [a.key, a.verb, a.text])).toEqual([
       ['K-7:release', 'Release', 'Release · Retry the poster'],
     ])
-    expect(tileLine(held)).toEqual({ text: 'waits on Next items', tone: 'idle' })
-    expect(lane(held).meta).toBe('waits on Next items')
+    expect(tileLine(held)).toEqual({ text: 'tick Next item', tone: 'you' })
+    expect(lane(held).meta).toBeUndefined()
+    expect(lane(heldMR).meta).toBe('release held')
     expect(actLine([held])).toBe('')
     expect(shipAsks([task('done', { row: row({ hold: ['open MR'] }) })])).toEqual([])
   })
@@ -306,6 +309,18 @@ describe('a task lane on the Board', () => {
     expect(end?.className).toContain('truncate')
     expect(end?.getAttribute('title')).toBe('vm-notification-sender-off · resume')
     expect(end?.textContent).toBe('vm-notification-sender-off · resume')
+  })
+
+  it('asks only on an open question', () => {
+    const resumable: ItemView = { ...part('waiting'), waiting: { reason: WaitUserAction } }
+    const silent = [
+      task('release', { row: row({ line: 'tick Next item', hold: ['Next item #1'] }) }),
+      task('done', { row: row({ can: { release: true } }) }),
+      task('parts', { parts: [resumable] }),
+    ]
+    expect(silent.map(t => lane(t).asks)).toEqual([false, false, false])
+    const asking = [task('research', { asks: true }), task('parts', { parts: [part('asking')] })]
+    expect(asking.map(t => lane(t).asks)).toEqual([true, true])
   })
 
   it('has no end for a task that runs or is idle, and says its line as the meta unless it is the stage', () => {

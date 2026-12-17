@@ -20,6 +20,8 @@ import (
 
 	errorsfeature "patrol/features/errors"
 	issuesfeature "patrol/features/issues"
+	reviewsfeature "patrol/features/reviews"
+	tasksfeature "patrol/features/tasks"
 	"patrol/internal/agents"
 	"patrol/internal/area"
 	"patrol/internal/areaboard"
@@ -220,119 +222,130 @@ func TestStepAskOffWiring(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := instructionPatrol(t), t.Context()
-	coder := addFlagged(t, p, "the coder does it", "agent:coder")
-	all := addFlagged(t, p, "everyone does it", "")
-	lead := addFlagged(t, p, "the lead in patrol does it", "agent:lead repo:patrol")
+	inPart := addFlagged(t, p, "flag it in a part", targetPartReview, "a")
+	inIssue := addFlagged(t, p, "flag it in an issue", targetIssueReview)
 
-	part := &tracker.Item{Kind: tracker.KindPart, Repo: "r"}
+	part, issue := &tracker.Item{Kind: tracker.KindPart, Repo: "a"}, &tracker.Item{Kind: tracker.KindIssue}
 
-	if err := p.stepAskOff(ctx, tracker.RoleCoder, part, &tracker.AskOff{Instruction: coder, Reason: "done by the coder"}); err != nil {
-		t.Fatal(err)
+	for _, c := range []struct {
+		what, agent, step string
+		item              *tracker.Item
+		id                int64
+		refusal           error
+	}{
+		{"another agent", tracker.RoleCoder, tracker.StepCode, part, inPart, instruction.ErrNotReader},
+		{"another item", tracker.RoleReviewer, tracker.StepReview, issue, inPart, instruction.ErrNotReader},
+		{"another repo", tracker.RoleReviewer, tracker.StepReview, &tracker.Item{Kind: tracker.KindPart, Repo: "b"}, inPart, instruction.ErrNotReader},
+		{"an unknown instruction", tracker.RoleReviewer, tracker.StepReview, part, 99999, instruction.ErrNoInstruction},
+		{"the part's reviewer", tracker.RoleReviewer, tracker.StepReview, part, inPart, nil},
+		{"the issue's reviewer", tracker.RoleReviewer, tracker.StepReview, issue, inIssue, nil},
+	} {
+		err := p.stepAskOff(ctx, c.agent, c.step, c.item, &tracker.AskOff{Instruction: c.id, Reason: "done"})
+		if !errors.Is(err, c.refusal) || errors.Is(err, issueflow.ErrAskOffRefused) != (c.refusal != nil) {
+			t.Errorf("%s: %v, want %v", c.what, err, c.refusal)
+		}
 	}
 
-	if err := p.stepAskOff(ctx, tracker.RoleReviewer, part, &tracker.AskOff{Instruction: coder, Reason: "wrong agent"}); !errors.Is(err, instruction.ErrNotReader) || !errors.Is(err, issueflow.ErrAskOffRefused) {
-		t.Errorf("a reviewer step asked off the coder's instruction: %v", err)
-	}
-
-	if err := p.stepAskOff(ctx, tracker.RoleReviewer, &tracker.Item{Kind: tracker.KindReview}, &tracker.AskOff{Instruction: all, Reason: "done by the review"}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := p.stepAskOff(ctx, tracker.RoleLead, part, &tracker.AskOff{Instruction: lead, Reason: "a part is no patrol issue"}); !errors.Is(err, instruction.ErrNotReader) || !errors.Is(err, issueflow.ErrAskOffRefused) {
-		t.Errorf("a lead step of a part asked off an instruction for patrol's repo: %v", err)
-	}
-
-	if err := p.stepAskOff(ctx, tracker.RoleLead, &tracker.Item{Kind: tracker.KindIssue}, &tracker.AskOff{Instruction: lead, Reason: "groomed"}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := p.stepAskOff(ctx, tracker.RoleCoder, part, &tracker.AskOff{Instruction: 99999, Reason: "none"}); !errors.Is(err, issueflow.ErrAskOffRefused) {
-		t.Errorf("an unknown instruction: %v, want a refusal", err)
-	}
-
-	if x, _ := p.instructions.Get(ctx, coder); x.State != instruction.StateOffAsked || x.Reason != "done by the coder" || x.Asker != tracker.RoleCoder {
-		t.Errorf("coder instruction %+v", x)
+	if x := wantState(t, p, inPart, instruction.StateOffAsked); x.Reason != "done" || x.Asker != tracker.RoleReviewer {
+		t.Errorf("the part's instruction %+v", x)
 	}
 }
 
 func instructedPatrol(t *testing.T) *Patrol {
 	t.Helper()
 
-	p := areaPatrol(t)
-	p.instructions = instruction.New(p.paths, p.db, nil)
-	p.paths.Repos = filepath.Join(p.paths.Root, "repos")
+	p := instruct(t, areaPatrol(t))
 	p.cfg.Areas = append(p.cfg.Areas, area.Area{Agent: "scribe", Title: "Docs", Scope: area.ScopeRepos, Deep: time.Hour})
-
-	noErr(t, os.MkdirAll(filepath.Join(p.paths.Repos, "a", ".git"), 0o755))
 
 	return p
 }
 
-func TestAreaPromptEveryRunKindHasInstructions(t *testing.T) {
+func TestAreaPromptHasItsInstructions(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := instructedPatrol(t), t.Context()
-	addFlagged(t, p, "Keeper only.", "agent:keeper")
-	addFlagged(t, p, "Patrol's repo.", "repo:patrol")
-	addFlagged(t, p, "The coder only.", "agent:coder")
+	mechanic := area.Area{Agent: "mechanic", Title: "Failures", Scope: area.ScopePatrol, Deep: time.Hour}
+	p.cfg.Areas = append(p.cfg.Areas, mechanic)
 
-	for _, kind := range []string{area.KindCall, area.KindDeep, area.KindMessage} {
-		prompt, err := p.areaBrief().Prompt(ctx, &p.cfg.Areas[0], &area.Run{ID: 1, Area: "keeper", Kind: kind}, []area.Message{{ID: 1, Author: "user", Body: "hi"}})
-		if err != nil {
-			t.Fatalf("%s: %v", kind, err)
-		}
+	addFlagged(t, p, "Mechanic only.", targetErrors)
+	addFlagged(t, p, "The steward only.", targetIssueTriage)
 
-		for _, want := range []string{"- #1 [on] Keeper only. (to agent:keeper, by user) [may ask off]",
-			"- #2 [on] Patrol's repo. (to repo:patrol, by user) [may ask off]", "follow those `on` and `off-asked`", "`ask_off`"} {
-			if !strings.Contains(prompt, want) {
-				t.Errorf("%s run lacks %q:\n%s", kind, want, prompt)
+	prompt := func(a *area.Area, kind string) string {
+		t.Helper()
+
+		out, err := p.areaBrief().Prompt(ctx, a, &area.Run{ID: 1, Area: a.Agent, Kind: kind}, []area.Message{{ID: 1, Author: "user", Body: "hi"}})
+		noErr(t, err)
+
+		return out
+	}
+
+	for _, kind := range []string{area.KindDeep, area.KindMessage} {
+		got := prompt(&mechanic, kind)
+
+		for _, want := range []string{"- #1 [on] Mechanic only. (to errors.triage, by user) [may ask off]", "`ask_off`"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s run lacks %q:\n%s", kind, want, got)
 			}
 		}
 
-		if strings.Contains(prompt, "The coder only.") {
-			t.Errorf("%s run reads the coder's instruction:\n%s", kind, prompt)
+		if strings.Contains(got, "The steward only.") {
+			t.Errorf("%s run reads the steward's instruction:\n%s", kind, got)
 		}
 	}
 
-	scribe, err := p.areaBrief().Prompt(ctx, &p.cfg.Areas[1], &area.Run{ID: 2, Area: "scribe", Kind: area.KindCall}, nil)
-	if err != nil || strings.Contains(scribe, "Keeper only.") || strings.Contains(scribe, "Patrol's repo.") {
-		t.Errorf("a repos scope reads patrol's own instructions:\n%s\n%v", scribe, err)
+	if got := prompt(&p.cfg.Areas[0], area.KindDeep); strings.Contains(got, "[may ask off]") {
+		t.Errorf("an agent no target names reads an instruction:\n%s", got)
 	}
 }
 
-func TestPatrolScopeHasNoInstructionsRule(t *testing.T) {
+func TestInstructionsRuleFollowsProposers(t *testing.T) {
 	t.Parallel()
 
 	p := instructedPatrol(t)
 
-	for _, a := range []*area.Area{&p.cfg.Areas[0], &p.cfg.Areas[1]} {
+	for i := range p.cfg.Areas {
 		for _, kind := range []string{area.KindCall, area.KindDeep} {
-			checkInstructionsRule(t, p, a, kind)
+			checkInstructionsRule(t, p, &p.cfg.Areas[i], kind)
 		}
 	}
 
+	targets := p.areaBrief().Targets(tracker.RoleForeman)
+	if len(targets) == 0 {
+		t.Fatal("the foreman has no target")
+	}
+
 	for _, head := range []string{areabrief.FindingHead + areabrief.FindingFind, areabrief.FindingHead} {
-		if strings.Contains(areabrief.Findings(head, &area.Area{Scope: area.ScopePatrol}), "`instructions`") ||
-			!strings.Contains(areabrief.Findings(head, &area.Area{Scope: area.ScopeAny}), "`instructions`") {
+		got := areabrief.Findings(head, &area.Area{}, targets)
+
+		if strings.Contains(areabrief.Findings(head, &area.Area{}, nil), "`instructions`") || !strings.Contains(got, "`instructions`") {
 			t.Errorf("rules after %q", head)
+		}
+
+		for i := range targets {
+			if !strings.Contains(got, "`"+targets[i].ID+"` (repos "+string(targets[i].Repos)+"): "+targets[i].Does) {
+				t.Errorf("rules after %q lack the line of %s", head, targets[i].ID)
+			}
 		}
 	}
 }
 
 var retiredPromptWords = regexp.MustCompile(`\bHQ\b|[Rr]obot|\b[Ww]ake|patrol page|dev env|Area run|your area|an area\b`)
 
-// checkInstructionsRule: a run of a on kind reads the instructions rule, with its approval, and a schema field only if a may file them.
+// checkInstructionsRule: a run of a on kind reads the instructions rule, with its approval, and a schema field only if a
+// proposes into some target.
 func checkInstructionsRule(t *testing.T, p *Patrol, a *area.Area, kind string) {
 	t.Helper()
+
+	may := len(p.proposableIDs(a.Agent)) > 0
 
 	prompt, err := p.areaBrief().Prompt(t.Context(), a, &area.Run{ID: 1, Area: a.Agent, Kind: kind}, nil)
 	noErr(t, err)
 
-	if got := strings.Contains(prompt, "- `instructions`:"); got != a.MayInstruct() {
+	if got := strings.Contains(prompt, "- `instructions`:"); got != may {
 		t.Errorf("%s %s: rule in the prompt %t", a.Agent, kind, got)
 	}
 
-	if a.MayInstruct() && !strings.Contains(prompt, "waits for the user's approval") {
+	if may && !strings.Contains(prompt, "waits for the user's approval") {
 		t.Errorf("%s %s: the rule does not say the instruction waits for approval", a.Agent, kind)
 	}
 
@@ -344,9 +357,9 @@ func checkInstructionsRule(t *testing.T, p *Patrol, a *area.Area, kind string) {
 		Properties map[string]any `json:"properties"`
 	}
 
-	noErr(t, json.Unmarshal([]byte(areaSchema(rolestest.Must(), a.Agent, a, nil)), &schema))
+	noErr(t, json.Unmarshal([]byte(areaSchema(rolestest.Must(), a.Agent, a, nil, p.proposableIDs(a.Agent))), &schema))
 
-	if _, has := schema.Properties["instructions"]; has != a.MayInstruct() {
+	if _, has := schema.Properties["instructions"]; has != may {
 		t.Errorf("%s: instructions in the schema %t", a.Agent, has)
 	}
 }
@@ -409,38 +422,47 @@ func TestMessageLineExpects(t *testing.T) {
 	}
 }
 
-func TestAreaProposesOnlyWhenItKnowsRepos(t *testing.T) {
+func TestAreaProposesOnlyIntoItsTargets(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := instructedPatrol(t), t.Context()
 
-	run := area.Run{Area: "keeper", Kind: area.KindDeep, Output: area.Output{Instructions: []area.Instruction{{Repo: "a", Text: "x"}}}}
-	if o := p.carryOut(ctx, &run); len(o.Instructions) != 0 || len(o.Errors) != 1 || !strings.Contains(o.Errors[0], "knows this repo only") {
-		t.Fatalf("a patrol scope proposed: %+v", o)
+	propose := func(agent string, in ...area.Instruction) area.Outcome {
+		run := area.Run{Area: agent, Kind: area.KindDeep, Output: area.Output{Instructions: in}}
+
+		return p.carryOut(ctx, &run)
 	}
 
-	run = area.Run{Area: "scribe", Kind: area.KindDeep, Output: area.Output{Instructions: []area.Instruction{{Repo: "a", Text: "x"}}}}
-
-	o := p.carryOut(ctx, &run)
-	if len(o.Instructions) != 1 || len(o.Errors) != 0 {
-		t.Fatalf("a repos scope proposed: %+v", o)
+	o := propose("keeper", area.Instruction{Target: tasksfeature.TargetRequest, Repos: []string{"a"}, Text: "x"})
+	if len(o.Instructions) != 0 || len(o.Errors) != 1 || !strings.Contains(o.Errors[0], tasksfeature.TargetRequest) {
+		t.Fatalf("an agent outside the proposers proposed: %+v", o)
 	}
 
-	if x, _ := p.instructions.Get(ctx, o.Instructions[0]); x.State != instruction.StateProposed || x.Asker != "scribe" || x.Target != "repo:a" {
-		t.Errorf("the proposal %+v", x)
+	o = propose(tracker.RoleForeman, area.Instruction{Target: tasksfeature.TargetRequest, Repos: []string{"a"}, Text: "x", Detail: "y.go:1"},
+		area.Instruction{Target: tasksfeature.TargetTexts, Text: "y"}, area.Instruction{Target: tasksfeature.TargetTexts, Repos: []string{"a"}, Text: "z"},
+		area.Instruction{Target: tasksfeature.TargetRequest, Text: "no repo"}, area.Instruction{Target: reviewsfeature.TargetReview, Repos: []string{"a"}, Text: "w"})
+
+	if len(o.Instructions) != 3 || len(o.Errors) != 2 {
+		t.Fatalf("the foreman's proposals: %+v", o)
 	}
 
-	run.Output.Instructions = []area.Instruction{{Agent: "editor", Text: "y"}, {Agent: "editor", Repo: "a", Text: "z"}, {Text: "w"}}
-
-	o = p.carryOut(ctx, &run)
-	if len(o.Instructions) != 2 || len(o.Errors) != 1 {
-		t.Fatalf("editor targets: %+v", o)
-	}
-
-	for k, target := range []string{"agent:editor", "repo:a agent:editor"} {
-		if x, _ := p.instructions.Get(ctx, o.Instructions[k]); x.State != instruction.StateProposed || x.Target != target {
-			t.Errorf("the proposal %+v, want target %q", x, target)
+	for k, want := range []struct {
+		target string
+		repos  int
+	}{{tasksfeature.TargetRequest, 1}, {tasksfeature.TargetTexts, 0}, {tasksfeature.TargetTexts, 1}} {
+		x, _ := p.instructions.Get(ctx, o.Instructions[k])
+		if x.State != instruction.StateProposed || x.Asker != tracker.RoleForeman || x.Target != want.target || len(x.Marks) != want.repos {
+			t.Errorf("the proposal %+v, want %s with %d repos", x, want.target, want.repos)
 		}
+	}
+
+	if !strings.Contains(o.Errors[0], "field repos") || !strings.Contains(o.Errors[1], reviewsfeature.TargetReview) {
+		t.Errorf("refusals %q, want the field and the target named", o.Errors)
+	}
+
+	o = propose(tracker.RoleInspector, area.Instruction{Target: reviewsfeature.TargetReview, Repos: []string{"a"}, Text: "x"})
+	if len(o.Instructions) != 1 {
+		t.Fatalf("the inspector's: %+v", o)
 	}
 }
 
@@ -448,17 +470,17 @@ func TestExpertReadsItsInstructions(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := instructedPatrol(t), t.Context()
-	addFlagged(t, p, "Keeper only.", "agent:keeper")
-	addFlagged(t, p, "Sage in repo a.", "agent:sage repo:a")
-	addFlagged(t, p, "Patrol's repo.", "repo:patrol")
+	addFlagged(t, p, "Mechanic only.", targetErrors)
+	addFlagged(t, p, "Reviews in repo a.", targetReview, "a")
 
 	for _, tc := range []struct {
 		agent, repo string
 		want, lack  []string
 	}{
-		{"keeper", "", []string{"Keeper only.", "Patrol's repo."}, []string{"Sage in repo a."}},
-		{"sage", "a", []string{"Sage in repo a."}, []string{"Keeper only.", "Patrol's repo."}},
-		{"sage", "", nil, []string{"Sage in repo a.", "Keeper only.", "Patrol's repo."}},
+		{"mechanic", "", []string{"Mechanic only."}, []string{"Reviews in repo a."}},
+		{"inspector", "a", []string{"Reviews in repo a."}, []string{"Mechanic only."}},
+		{"inspector", "", nil, []string{"Reviews in repo a.", "Mechanic only."}},
+		{"sage", "a", nil, []string{"Reviews in repo a.", "Mechanic only."}},
 	} {
 		got, err := p.expertInstructions(ctx, tc.agent, tc.repo)
 		noErr(t, err)
@@ -485,13 +507,13 @@ func TestAreaRunAsksOff(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := instructedPatrol(t), t.Context()
-	mine := addFlagged(t, p, "Keeper does it.", "agent:keeper")
-	plain, err := p.instructions.Add(ctx, "Keeper always.", "", "agent:keeper", "user", false)
+	mine := addFlagged(t, p, "Mechanic does it.", targetErrors)
+	plain, err := p.instructions.Add(ctx, "Mechanic always.", "", targetErrors, nil, "user", false)
 	noErr(t, err)
 
-	other := addFlagged(t, p, "Not the keeper's.", "agent:coder")
+	other := addFlagged(t, p, "Not the mechanic's.", targetIssueTriage)
 
-	run := area.Run{Area: "keeper", Kind: area.KindDeep, Output: area.Output{AskOff: []tracker.AskOff{
+	run := area.Run{Area: "mechanic", Kind: area.KindDeep, Output: area.Output{AskOff: []tracker.AskOff{
 		{Instruction: mine, Reason: "done"}, {Instruction: plain, Reason: "no flag"}, {Instruction: other, Reason: "not mine"}}}}
 
 	o := p.carryOut(ctx, &run)
@@ -500,7 +522,7 @@ func TestAreaRunAsksOff(t *testing.T) {
 		t.Fatalf("outcome %+v", o)
 	}
 
-	if x, _ := p.instructions.Get(ctx, mine); x.State != instruction.StateOffAsked || x.Asker != "keeper" || x.Reason != "done" {
+	if x, _ := p.instructions.Get(ctx, mine); x.State != instruction.StateOffAsked || x.Asker != "mechanic" || x.Reason != "done" {
 		t.Errorf("instruction %+v", x)
 	}
 }
@@ -1463,8 +1485,9 @@ func TestAreaPromptHasGrants(t *testing.T) {
 		prompt, err := p.areaBrief().Prompt(ctx, a, &area.Run{ID: 1, Area: a.Agent, Kind: area.KindCall}, nil)
 		noErr(t, err)
 
+		may := len(p.proposableIDs(a.Agent)) > 0
 		row := rolestest.Must().For(a.Agent, roles.Area)
-		row.Outputs = a.BoundOutputs(row.Outputs)
+		row.Outputs = a.BoundOutputs(row.Outputs, may)
 
 		if want := rolestest.Must().Brief(row); !strings.Contains(prompt, want) {
 			t.Errorf("%s prompt lacks its grants:\n%s", a.Agent, prompt)
@@ -1473,7 +1496,7 @@ func TestAreaPromptHasGrants(t *testing.T) {
 		_, rest, _ := strings.Cut(prompt, "Your run output: ")
 		line, _, _ := strings.Cut(rest, "\n")
 
-		for name, want := range map[string]bool{"instructions,": a.MayInstruct(), "subscribe": !a.NoSubscriptions} {
+		for name, want := range map[string]bool{"instructions,": may, "subscribe": !a.NoSubscriptions} {
 			if strings.Contains(line, name) != want {
 				t.Errorf("%s run output %q: %s %t", a.Agent, line, name, !want)
 			}
@@ -1756,7 +1779,7 @@ func TestRenovatorPromptsOfferNoAsks(t *testing.T) {
 		}
 	}
 
-	for name, s := range map[string]string{"finding rules": areabrief.Findings(areabrief.FindingHead+areabrief.FindingFind, &area.Area{Scope: area.ScopeAny}),
+	for name, s := range map[string]string{"finding rules": areabrief.Findings(areabrief.FindingHead+areabrief.FindingFind, &area.Area{Scope: area.ScopeAny}, nil),
 		"message rules": areabrief.MessageRules(), "leader rules": areabrief.LeaderRules} {
 		if !strings.Contains(s, "entry of `asks`") || strings.Contains(s, "`notes`:") {
 			t.Errorf("%s: asks rule missing or a notes key left:\n%s", name, s)
@@ -2123,7 +2146,7 @@ func TestAreaBriefAutomationRule(t *testing.T) {
 	a := &p.cfg.Areas[0]
 
 	for _, head := range []string{areabrief.FindingHead + areabrief.FindingFind, areabrief.FindingHead} {
-		if got := strings.Count(areabrief.Findings(head, a), areabrief.AutomationRule); got != 1 {
+		if got := strings.Count(areabrief.Findings(head, a, nil), areabrief.AutomationRule); got != 1 {
 			t.Fatalf("findings(%q) holds the rule %d times", head, got)
 		}
 	}

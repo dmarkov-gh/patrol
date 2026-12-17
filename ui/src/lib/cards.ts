@@ -255,9 +255,17 @@ export function retryStep(
   return ['failed', 'stopped', 'lost', 'blocked', 'question'].includes(last.result ?? '') ? last.step : undefined
 }
 
+// The newest done draft that wrote MR texts; its description may be blank.
+export function mrTextsDraft<T extends Pick<api.Step, 'step' | 'result' | 'output'>>(steps: T[]): T | undefined {
+  return steps.findLast(
+    s => s.step === 'draft' && s.result === 'done' && !!(s.output.subject?.trim() || s.output.description?.trim()),
+  )
+}
+
 // A step action of a leader's item: a page command with an optional comment of the user; `required` makes the comment mandatory.
 export type StepAct = {
-  cmd: `${keyof typeof RESET_STEP}-${'stop' | 'retry' | 'skip' | 'reset'}` | 'issue-close'
+  cmd:
+    `${keyof typeof RESET_STEP}-${'stop' | 'retry' | 'skip' | 'reset'}` | 'issue-close' | 'review-take' | 'part-threads'
   args: { id: number; step?: string }
   label: string
   required?: boolean

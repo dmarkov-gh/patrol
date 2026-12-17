@@ -1,10 +1,10 @@
 import { askOf, stepOf } from '../scene/critter'
-import { forOf } from '../features/prompts'
+import { readBy } from '../features/prompts'
 import { jobState, KIND_TEXT, openRun } from './areas/areas'
 import { pastBudget } from '../features/store'
 
 import type { Member } from '../api/roster'
-import type { DeliveryRow, DiskClass, FeatureRow, InstructionRow } from '../api/web'
+import type { DeliveryRow, DiskClass, FeatureRow, InstructionRow, InstructionTarget } from '../api/web'
 import type { AreaCard, SessionRow } from '../lib/types'
 
 // A running session of a member and what it does.
@@ -82,7 +82,7 @@ export function garageCount(
 
 const LIVE = ['on', 'off-asked']
 
-// The instructions in force that name the agent or everyone.
-export function reaching(rows: InstructionRow[], agent: string): InstructionRow[] {
-  return rows.filter(w => LIVE.includes(w.state) && forOf(w).some(a => a === agent || a === 'everyone'))
+// The instructions in force whose target the agent reads.
+export function reaching(rows: InstructionRow[], targets: InstructionTarget[], agent: string): InstructionRow[] {
+  return rows.filter(w => LIVE.includes(w.state) && readBy(targets, w, agent))
 }

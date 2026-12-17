@@ -87,6 +87,7 @@ import {
   useItemDocs,
   useLoadedBoard,
   useNow,
+  usePair,
   usePanel,
   useRoute,
   useSteward,
@@ -660,6 +661,7 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
   const [cview, setCview] = useState<{ items: Files; n: number } | null>(null)
   const [acting, setActing] = useState<StepAct | null>(null)
   const panel = usePanel()
+  const { paired } = usePair()
   const before = useBefore()
   const route = useRoute()
   const itemId = i?.id ?? 0
@@ -772,6 +774,15 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
   else if (docsPending) loading = 'Loading the texts'
   else if (!win.ready) loading = 'Loading the banter'
   const wide = !panel && !before
+  const diff = !triage && (i.state === 'working' || i.state === 'asking' || !!i.note) && (
+    <IssueDiff
+      id={i.id}
+      landed={i.note}
+      rev={boardProposals(b, 'issue:' + i.id)
+        .map(p => p.id + p.state)
+        .join(',')}
+    />
+  )
   const onSent = (text: string, sentFiles: Files) =>
     setPending(p => [...p, { id: i.id, text, files: sentFiles, seen: userComments }])
   const bantered = ({ key, x, local }: Bantered) => {
@@ -823,8 +834,8 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
     </>
   )
 
-  return (
-    <div className="flex min-w-0 flex-col">
+  const head = (
+    <>
       {before ? (
         <PageHead
           stack
@@ -852,7 +863,7 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
           accept={canAccept}
           onAct={setActing}
           now={now}
-          texts={textLinks && <TextLinks links={textLinks} />}
+          texts={!paired && textLinks && <TextLinks links={textLinks} />}
         />
       )}
       {acting && (
@@ -860,31 +871,51 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
           <StepNote key={actKey(acting)} act={acting} onClose={() => setActing(null)} />
         </div>
       )}
+    </>
+  )
+  const status = (
+    <>
+      {before && lane(i)}
+      {(before || (!panel && !i.flow?.held_for?.length)) && <WaitLine i={i} />}
+      {panel && !before && !closed(i) && <IssueHero i={i} />}
+      {!closed(i) && heldLine(i)}
+      <CommandErrors target={String(i.id)} />
+
+      {!closed(i) && i.flow?.held && (
+        <Box tone="fail" title="Stuck">
+          <Fold>
+            <div className="max-w-[60rem] text-[13px] leading-relaxed break-words whitespace-pre-wrap">
+              {i.flow.held}
+            </div>
+          </Fold>
+          <div className="mt-1.5 text-[12px] text-mute">
+            {stewardAsked(i)
+              ? `${leaderName(b, STEWARD)} asks you in the comments: reply ${paired ? 'in the wide tab' : 'below'}`
+              : `${leaderName(b, STEWARD)} decides; nothing needed from you`}
+          </div>
+        </Box>
+      )}
+    </>
+  )
+
+  // Paired, the wide tab holds everything below the hero and the hold.
+  if (paired)
+    return (
+      <div className="flex min-w-0 flex-col">
+        {head}
+        <div className="flex min-w-0 flex-col gap-3">{status}</div>
+      </div>
+    )
+
+  return (
+    <div className="flex min-w-0 flex-col">
+      {head}
       <Body
         wide={wide}
         talk={talk}
         lead={
           <>
-            {before && lane(i)}
-            {(before || (!panel && !i.flow?.held_for?.length)) && <WaitLine i={i} />}
-            {panel && !before && !closed(i) && <IssueHero i={i} />}
-            {!closed(i) && heldLine(i)}
-            <CommandErrors target={String(i.id)} />
-
-            {!closed(i) && i.flow?.held && (
-              <Box tone="fail" title="Stuck">
-                <Fold>
-                  <div className="max-w-[60rem] text-[13px] leading-relaxed break-words whitespace-pre-wrap">
-                    {i.flow.held}
-                  </div>
-                </Fold>
-                <div className="mt-1.5 text-[12px] text-mute">
-                  {stewardAsked(i)
-                    ? `${leaderName(b, STEWARD)} asks you in the comments: reply below`
-                    : `${leaderName(b, STEWARD)} decides; nothing needed from you`}
-                </div>
-              </Box>
-            )}
+            {status}
 
             <Approvals i={i} />
             {!before && (wide ? <IssueMessages id={i.id} /> : <IssueBus id={i.id} />)}
@@ -977,6 +1008,7 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
             ))}
 
             {openFiles.length > 0 && <IssueFiles files={openFiles} />}
+            {wide && diff}
           </>
         }
       >
@@ -1037,15 +1069,7 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
           </Box>
         )}
 
-        {!triage && (i.state === 'working' || i.state === 'asking' || !!i.note) && (
-          <IssueDiff
-            id={i.id}
-            landed={i.note}
-            rev={boardProposals(b, 'issue:' + i.id)
-              .map(p => p.id + p.state)
-              .join(',')}
-          />
-        )}
+        {!wide && diff}
 
         {related.length > 0 &&
           (panel ? (

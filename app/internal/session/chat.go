@@ -199,6 +199,11 @@ func (m *Sessions) freeChatName(ctx context.Context) (string, error) {
 
 // NewChat opens a chat without a task in the repo root on pick, the cmux browser by default, with prompt as its first message.
 func (m *Sessions) NewChat(ctx context.Context, pick ChatPick, prompt string) (string, error) {
+	return m.NewChatFor(ctx, pick, prompt, nil)
+}
+
+// NewChatFor is NewChat that gives hold the chat's name before the launch; an error of hold stops it.
+func (m *Sessions) NewChatFor(ctx context.Context, pick ChatPick, prompt string, hold func(name string) error) (string, error) {
 	chat := m.Models().AgentProfile(roles.Chat)
 
 	mdl, err := chat.Pick(pick.Tier)
@@ -221,7 +226,18 @@ func (m *Sessions) NewChat(ctx context.Context, pick ChatPick, prompt string) (s
 		return "", err
 	}
 
-	return name, m.Start(ctx, s, &Launch{Args: args, Focus: true}, prompt)
+	if hold != nil {
+		if herr := hold(name); herr != nil {
+			return "", herr
+		}
+	}
+
+	err = m.Start(ctx, s, &Launch{Args: args, Focus: true}, prompt)
+	if err != nil && !errors.Is(err, ErrRunning) {
+		_, _ = m.StopIfDead(context.WithoutCancel(ctx), name, 0)
+	}
+
+	return name, err
 }
 
 // OpenTaskChat opens the research chat of task key on pick, with no browser by default and prompt as its first message,

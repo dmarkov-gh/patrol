@@ -9,7 +9,7 @@ import type { BlockView, Board } from '../../sdk'
 
 const BACK = ['patrol']
 
-// Patrol at wide: Garage, Engine, Runtime and Activity in the panel's order.
+// Patrol at wide: Garage, Engine, Runtime and Activity in the panel's order; Activity ends with Instructions and Critters.
 export function PatrolWide({ b }: { b: Board }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
@@ -20,7 +20,7 @@ export function PatrolWide({ b }: { b: Board }) {
       </WideGrid>
       <WideGrid stretch>
         <RuntimeWidget />
-        <ActivityWidget />
+        <ActivityWidget b={b} />
       </WideGrid>
     </div>
   )

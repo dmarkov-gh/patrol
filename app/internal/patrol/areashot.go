@@ -15,33 +15,10 @@ import (
 	"patrol/internal/tracker"
 )
 
-var (
-	errAreaScope = errors.New("outside the area's scope")
-	errNoTarget  = errors.New("an instruction needs a repo or an agent")
-)
-
-// areaInstruction files a run's instruction for a repo, an agent or both as a proposal; only an agent that knows the
-// repos may.
+// areaInstruction files a run's instruction as a proposal under the target it names; a target without the run's agent among
+// its proposers is refused.
 func (p *Patrol) areaInstruction(ctx context.Context, run *area.Run, in *area.Instruction) (int64, error) {
-	if a, _ := p.cfg.Areas.Get(run.Area); !a.MayInstruct() {
-		return 0, fmt.Errorf("%w: %s knows this repo only", errAreaScope, run.Area)
-	}
-
-	var target []string
-	if in.Repo != "" {
-		target = append(target, "repo:"+in.Repo)
-	}
-
-	if in.Agent != "" {
-		target = append(target, "agent:"+in.Agent)
-	}
-
-	// An empty target reaches everyone.
-	if len(target) == 0 {
-		return 0, errNoTarget
-	}
-
-	return p.instructions.Add(ctx, in.Text, "", strings.Join(target, " "), tracker.OriginArea+run.Area, false)
+	return p.instructions.Propose(ctx, run.Area, in.Text, in.Detail, in.Target, in.Repos, tracker.OriginArea+run.Area)
 }
 
 func (p *Patrol) areaAsk(ctx context.Context, run *area.Run, a *area.Ask) (int64, error) {

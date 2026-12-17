@@ -47,7 +47,7 @@ func TestApplyTriageSetsTitle(t *testing.T) {
 func TestTriageSchemaTitle(t *testing.T) {
 	t.Parallel()
 
-	s, err := json.Marshal(engine.TriagedSchema(nil))
+	s, err := json.Marshal(engine.TriagedSchema(nil, testTargets))
 	noErr(t, err)
 
 	if !strings.Contains(string(s), `"title"`) {

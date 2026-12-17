@@ -13,7 +13,9 @@ import (
 
 	"patrol/internal/app"
 	"patrol/internal/card"
+	"patrol/internal/containers"
 	"patrol/internal/devkube"
+	"patrol/internal/dockercli"
 	"patrol/internal/gate"
 	"patrol/internal/session"
 	"patrol/internal/tasks"
@@ -175,12 +177,20 @@ func wantRefusal(t *testing.T, what string, err, target error, text string) {
 	}
 }
 
+// quietContainers keeps devkube tests off the host's docker and its `ui-watch` container.
+type quietContainers struct{ containers.Runtime }
+
+func (quietContainers) RemoveArgv(*devkube.Host) []string { return []string{"true"} }
+
+func (quietContainers) LogsArgv(*devkube.Host) []string { return []string{"true"} }
+
 // uiUpApp is an app with a host entry for svc/core and two worktrees of a task, each a git repo.
 func uiUpApp(t *testing.T) (a *app.App, wt, elsewhere string) {
 	t.Helper()
 
 	ctx := t.Context()
 	a = stewardApp(t, "")
+	a.Containers = quietContainers{dockercli.Runtime{}}
 	a.Paths.Repos = t.TempDir()
 	a.Cards = card.New(&card.Config{}, a.Paths, a.DB)
 	a.Tasks = tasks.New(a.Paths, a.DB, a.Sessions, nil, a.Cards)

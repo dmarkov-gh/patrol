@@ -53,7 +53,9 @@ part-reset id:id note:text?
 part-retry id:id step:enum[plan|code|checks|review|test|make|draft|ship|ci|team-review|merged|rollout] note:text?
 part-skip id:id step:enum[review|test|make|ci|team-review|rollout] text:text
 part-stop id:id note:text?
+part-threads id:id note:text?
 patrol-release version:version notes:line?
+patrol-release-text
 pin route:route widget:word? size:enum[1x1|1x2|2x1|2x2|3x1|3x2|4x1|4x2]? page:enum[patrol|issues|tasks|reviews|task|sidebar]?
 pin-order ids:ids
 pin-size id:id size:enum[1x1|1x2|2x1|2x2|3x1|3x2|4x1|4x2|s|l]
@@ -82,6 +84,9 @@ remote-tailnet-on
 repo-analyze repo:repo
 repo-sync path:abspath
 repos-chat repos:paths branch:branch? model:pick? effort:pick? browser:pick[cmux|none]?
+request-decline id:id text:text
+request-start id:id
+request-task id:id
 research-delete slug:slug
 reset
 restart task:task
@@ -95,7 +100,7 @@ review-reset id:id note:text?
 review-retry id:id step:enum[review|refute|post] note:text?
 review-seen ids:ids
 review-stop id:id note:text?
-review-take id:id
+review-take id:id note:text?
 review-verdict id:id verdict:enum[approve|need-work]
 rollout-cancel id:id
 rollout-delete id:id

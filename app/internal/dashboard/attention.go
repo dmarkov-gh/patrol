@@ -132,11 +132,19 @@ func shownStage(stage string, holds []string) (shown, line string) {
 		return stage, ""
 	}
 
-	if slices.ContainsFunc(holds, func(h string) bool { return strings.HasPrefix(h, "Next item #") }) {
-		return tasks.StageRelease, "waits on Next items"
+	if nextWaits(holds) {
+		return tasks.StageRelease, nextLine
 	}
 
 	return tasks.StageRelease, "release held"
+}
+
+// nextLine is the line of a done task held by open Next items: the user's tick is due.
+const nextLine = "tick Next item"
+
+// nextWaits says an open Next item holds the task.
+func nextWaits(holds []string) bool {
+	return slices.ContainsFunc(holds, func(h string) bool { return strings.HasPrefix(h, "Next item #") })
 }
 
 // releaseWaits says the user's Release click is due: the release is open and nothing holds it.

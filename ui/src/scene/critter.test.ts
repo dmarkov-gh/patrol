@@ -6,7 +6,8 @@ import { Before } from '../lib/before'
 import { setRegistry } from '../lib/registry'
 import { setTeam } from '../lib/roster'
 import { awakeHead, CAST, Critter, messageMood, poseOf, PoseTone, rigOf, sessionCritter, toneOfMood } from './critter'
-import { PoseFaces } from './critter/faces'
+import { PoseFaces, type Face } from './critter/faces'
+import { DUTY_TOOLS } from './critter/props'
 import { HEAD_BOX, HEAD_EXTENT, union, type Box } from './critter/species'
 
 import type { Tone } from '../lib/types'
@@ -148,7 +149,7 @@ describe('CAST', () => {
     const writers = ['editor', 'architect', 'mouse', 'planner', 'chat', 'worker', 'coder']
     for (const [kind, rig] of Object.entries(CAST)) expect(rig.laptop, kind).toBe(writers.includes(kind))
     for (const [kind, rig] of Object.entries(CAST))
-      if (!rig.laptop && kind !== 'patrol' && kind !== 'kitten') expect(rig.prop, kind).toBeDefined()
+      if (!rig.laptop && kind !== 'patrol') expect(rig.prop, kind).toBeDefined()
     for (const [kind, name] of [
       ['steward', 'steward'],
       ['pipeline', 'pipeline'],
@@ -203,14 +204,41 @@ describe('toneOfMood', () => {
 
 describe('PoseFaces', () => {
   const shut = (species: 'beaver' | 'pelican' | 'chameleon' | 'owl') =>
-    render(createElement('svg', null, createElement(PoseFaces, { species, fail: 'x' })))
-      .container.querySelector('.face-shut path')
-      ?.getAttribute('d')
+    [
+      ...render(
+        createElement('svg', null, createElement(PoseFaces, { species, fail: 'x' })),
+      ).container.querySelectorAll('.face-shut path'),
+    ]
+      .map(p => p.getAttribute('d'))
+      .join(' ')
 
   it("keeps the leaders' faces and widens them for bigger eyes", () => {
     for (const species of ['beaver', 'pelican', 'chameleon'] as const)
       expect(shut(species)).toBe('M24 21.5 Q26.5 23 29 21.5 M35 21.5 Q37.5 23 40 21.5')
     expect(shut('owl')).toMatch(/^M23\.1 21\.5 Q26\.5 23 29\.9 21\.5 /)
+  })
+
+  it("adds the rig's own work brows and swaps its happy and shut eyes only with a face", () => {
+    const look = (face?: Face) => {
+      const { container } = render(
+        createElement('svg', null, createElement(PoseFaces, { species: 'fox', fail: 'x', face })),
+      )
+      const d = (sel: string) => container.querySelector(`${sel} path`)?.getAttribute('d')
+      return {
+        work: container.querySelector('.face-work'),
+        happy: d('.face-happy'),
+        shut: d('.face-shut'),
+        shutPaths: container.querySelectorAll('.face-shut path').length,
+      }
+    }
+    const plain = look()
+    const own = look({ work: 'focus', cheer: 'wink', sleep: 'drowse' })
+    expect(plain.shutPaths).toBe(2)
+    expect(own.shutPaths).toBe(2)
+    expect(plain.work).toBeNull()
+    expect(own.work).not.toBeNull()
+    expect(own.happy).not.toBe(plain.happy)
+    expect(own.shut).not.toBe(plain.shut)
   })
 })
 
@@ -308,6 +336,78 @@ describe('Critter', () => {
     }
   })
 
+  it.each([
+    ['steward', '.drill', '.drill'],
+    ['pelican', '.helm', '.helm'],
+    ['scout', '.lantern', '.lantern'],
+    ['reviewer', '.magnifier', '.magnifier'],
+    ['review', '.magnifier', '.magnifier'],
+    ['lead', '.tape', '.tape'],
+    ['tester', '.net', '.net'],
+    ['user', '.coffee', '.stamp'],
+    ['sage', '.scroll', '.scroll'],
+    ['editor', '.laptop', '.pencil'],
+    ['architect', '.laptop', '.blueprint'],
+    ['coder', '.laptop', '.laptop'],
+    ['planner', '.laptop', '.laptop'],
+    ['worker', '.laptop', '.laptop'],
+    ['chat', '.laptop', '.laptop'],
+    ['mouse', '.laptop', '.laptop'],
+    ['kitten', '.yarn', '.yarn'],
+    ['designer', '.palette', '.brush'],
+    ['badger', '.shield', '.torch'],
+    ['squirrel', '.broom', '.broom'],
+    ['magpie', '.box', '.loupe-d'],
+    ['monkey', '.clip', '.audit-key'],
+    ['lemur', '.abacus', '.abacus'],
+    ['tortoise', '.map', '.map'],
+    ['chameleon', '.loupe', '.loupe'],
+    ['supervisor', '.binoc', '.binoc'],
+    ['pipeline', '.clipboard', '.clipboard'],
+    ['rollout', '.walkie', '.walkie'],
+  ])("makes the %s's paws part of its props", (kind, left, right) => {
+    const { container } = render(createElement(Critter, { kind, name: kind, mood: 'busy' }))
+    for (const [paw, prop] of [
+      ['.paw-l', left],
+      ['.paw-r', right],
+    ]) {
+      expect(container.querySelectorAll(paw)).toHaveLength(1)
+      expect(container.querySelector(`${prop} ${paw}`)).not.toBeNull()
+    }
+  })
+
+  it('draws every duty tool with its own paws', () => {
+    for (const name of DUTY_TOOLS) {
+      const { container } = render(createElement(Critter, { kind: 'duty', name, mood: 'busy' }))
+      expect(container.querySelectorAll('.paw-l'), name).toHaveLength(1)
+      expect(container.querySelectorAll('.paw-r'), name).toHaveLength(1)
+      expect(container.querySelector('.tool .paw-l'), name).not.toBeNull()
+      expect(container.querySelector('.tool .paw-r'), name).not.toBeNull()
+    }
+  })
+
+  it('gives the sage and the review hat parts to animate', () => {
+    const draw = (kind: string) => render(createElement(Critter, { kind, name: kind, mood: 'busy' })).container
+    const sage = draw('sage')
+    expect(sage.querySelector('.wiz')).not.toBeNull()
+    expect(sage.querySelector('.specs')).not.toBeNull()
+    const review = draw('review')
+    expect(review.querySelector('.stalker')).not.toBeNull()
+    expect(review.querySelectorAll('.flap')).toHaveLength(2)
+    for (const kind of ['coder', 'worker']) {
+      const phones = draw(kind)
+      expect(phones.querySelector('.hp-band'), kind).not.toBeNull()
+      expect(phones.querySelectorAll('.hp-cup'), kind).toHaveLength(2)
+    }
+    const planner = draw('planner')
+    expect(planner.querySelector('.captain .badge')).not.toBeNull()
+    const chat = draw('chat')
+    expect(chat.querySelector('.chatcap .cbrim')).not.toBeNull()
+    expect(draw('designer').querySelector('.beret .pom')).not.toBeNull()
+    expect(draw('monkey').querySelector('.mhelmet .lamp')).not.toBeNull()
+    expect(draw('rollout').querySelector('.rhat .beacon')).not.toBeNull()
+  })
+
   it('poses a leader only under a tone and patrol by its mood', () => {
     const svgOf = (el: ReturnType<typeof createElement>) => render(el).container.querySelector('svg')
     const steward = createElement(Critter, { kind: 'steward', name: 'steward', mood: 'busy' })
@@ -334,7 +434,7 @@ describe('Critter', () => {
     ] as const
     const svgOf = (el: ReturnType<typeof createElement>) => render(el).container.querySelector('svg')
     const kinds = ['planner', 'chat', 'review', 'rollout', 'scout', 'kitten', 'user']
-    kinds.push('lead', 'architect', 'pipeline', 'reviewer', 'tester', 'editor', 'sage', 'coder')
+    kinds.push('lead', 'architect', 'pipeline', 'reviewer', 'tester', 'editor', 'sage', 'coder', 'worker', 'mouse')
     for (const kind of kinds) {
       const el = createElement(Critter, { kind, name: kind, mood: 'busy' })
       expect(svgOf(el)?.hasAttribute('data-body'), kind).toBe(false)
@@ -384,7 +484,7 @@ describe('Critter', () => {
     ).container.querySelector('svg')
     expect(rest?.hasAttribute('data-body')).toBe(false)
     const plain = render(
-      createElement(Critter, { kind: 'worker', name: 'worker', mood: 'busy', tone: 'fail' }),
+      createElement(Critter, { kind: 'duty', name: 'duty', mood: 'busy', tone: 'fail' }),
     ).container.querySelector('svg')
     expect(plain?.hasAttribute('data-body')).toBe(false)
     expect(plain?.hasAttribute('data-head')).toBe(false)
@@ -402,10 +502,34 @@ describe('Critter', () => {
       ['lead', '.tape'],
       ['pipeline', '.clipboard'],
       ['tester', '.net'],
+      ['tester', '.bug'],
       ['sage', '.scroll'],
+      ['sage', '.script'],
       ['reviewer', '.glint'],
+      ['editor', '.scribble'],
+      ['architect', '.sheet'],
+      ['coder', '.code'],
+      ['worker', '.notes'],
+      ['planner', '.ticks'],
+      ['chat', '.talk'],
+      ['mouse', '.arrow'],
+      ['kitten', '.thread'],
+      ['designer', '.dab'],
+      ['squirrel', '.dust'],
+      ['supervisor', '.binoc-glint'],
+      ['pipeline', '.ck'],
+      ['chameleon', '.scan'],
     ]
     for (const [kind, sel] of props) expect(work(kind)?.querySelector(sel), kind).not.toBeNull()
+    const robots: [string, string][] = [
+      ['shell', '.caret'],
+      ['patrol', '.scanline'],
+    ]
+    for (const [kind, sel] of robots) {
+      const svg = render(createElement(Critter, { kind, name: kind, mood: 'busy' })).container.querySelector('svg')
+      expect(svg?.querySelector('.face-work'), kind).not.toBeNull()
+      expect(svg?.querySelector(sel), kind).not.toBeNull()
+    }
   })
 
   it('sets only data-head on a head with a tone', () => {

@@ -285,7 +285,7 @@ function OpenEpicLine({ e }: { e: OpenEpic }) {
 
 // The epics not taken, folded to one line with their count.
 export function OpenEpics({ rows }: { rows: OpenEpic[] }) {
-  const [open, setOpen] = useFold('tasks-epics-open')
+  const [open, setOpen] = useFold('tasks-epics-open', false)
   const panel = usePanel()
   const { shown, hidden, more } = useShown(rows)
   if (!rows.length) return null

@@ -119,6 +119,18 @@ describe('PatrolPage', () => {
     expect(screen.getByRole('link', { name: 'Collapse Runtime' })).toBeTruthy()
   })
 
+  it('draws the whole Patrol page, without Pins, for the pins view in a wide tab', () => {
+    window.history.replaceState({}, '', '/?wide')
+    shown.pins = pinsOf(1)
+    try {
+      const { container } = render(<PatrolPage view="pins" />)
+      expect(container.querySelector('section#patrol-garage')).toBeTruthy()
+      expect(container.querySelector('section#patrol-pins')).toBeNull()
+    } finally {
+      window.history.replaceState({}, '', '/')
+    }
+  })
+
   it('flashes the anchored cause of the expanded Garage once its card has loaded', async () => {
     window.history.replaceState({}, '', '/#/patrol/garage#garage-problem:thing')
     const scroll = vi.fn()
@@ -209,15 +221,18 @@ describe('PatrolHero page menu', () => {
 })
 
 describe('PatrolPage notices', () => {
-  it.each([
-    ['unpaired', <PatrolPage key="u" />],
-    ['paired', paired(<PatrolPage />)],
-  ])('lists a notice alert with Dismiss in the %s panel', (_, ui) => {
+  it('draws no notice in the paired panel', () => {
+    shown.alerts = [{ id: 'usage:work', text: 'work account: 91%', notice: true }]
+    render(paired(<PatrolPage />))
+    expect(screen.queryByText('work account: 91%')).toBeNull()
+  })
+
+  it('lists a notice alert with Dismiss in the unpaired panel', () => {
     shown.alerts = [
       { id: 'usage:work', text: 'work account: 91%', notice: true },
       { id: 'gitlab', text: 'gitlab: 502' },
     ]
-    const { container } = render(ui)
+    const { container } = render(<PatrolPage />)
     const text = screen.getByText('work account: 91%')
     expect(container.querySelector('#patrol-garage')?.contains(text) ?? false).toBe(false)
     expect(text.closest('[class*="line-clamp"]')).toBeNull()
@@ -325,7 +340,7 @@ describe('PatrolPage pins', () => {
   it('paired panel draws the pins block before Garage at top, a broken pin left out, no Pins row', () => {
     shown.pins = pinsOf(3, { items: [pin(1), pin(2, { broken: 'gone' }), pin(3)] })
     const { container } = render(paired(<PatrolPage />))
-    expect(labels(block(container))).toEqual(['Open Pins', 'pin 1', 'pin 3'])
+    expect(labels(block(container))).toEqual(['pin 1', 'pin 3'])
     expect(follows(at(container, '[data-place]'), at(container, 'a.border-t'))).toBe(true)
     expect(navRows(container)).toEqual([
       'Garage',

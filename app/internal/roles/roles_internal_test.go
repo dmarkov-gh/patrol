@@ -114,6 +114,7 @@ func TestOutputsOf(t *testing.T) {
 			func(o string) bool { return o == features.OutputAsks }),
 		"mechanic": with(features.OutputBroken, features.OutputMessageFiles),
 		"steward":  with(features.OutputLandedChecked, features.OutputActions, features.OutputTriage),
+		"foreman":  with(features.OutputActions, features.OutputTasks),
 		"keeper":   base,
 		"coder":    nil,
 	} {
@@ -329,7 +330,7 @@ func TestForStep(t *testing.T) {
 		t.Errorf("reviewer verbs %v", reviewer)
 	}
 
-	if got := testTable(t).For("coder", Step).Verbs; !slices.Equal(got, sortedSet(append(slices.Clone(read), "propose", "reply", "worktree import", "worktree cherry-pick", "worktree rm", "worktree mv", "worktree chmod", "worktree restore", "worktree replace", "worktree fmt", "sidebar shot demo", "testoverlap", "localtest", "feature generate", "checks times", "checks profile", "checks vitest", "checks sample", "checks stress", "checks lint", "tests touched", "sdk needs", "repos show", "log", "repos tags", "cmux repl guide", "cmux repl url", "cmux repl eval", "prompt render"))) {
+	if got := testTable(t).For("coder", Step).Verbs; !slices.Equal(got, sortedSet(append(slices.Clone(read), "propose", "reply", "worktree import", "worktree cherry-pick", "worktree rm", "worktree mv", "worktree chmod", "worktree restore", "worktree replace", "worktree fmt", "sidebar shot demo", "testoverlap", "localtest", "feature generate", "checks times", "checks profile", "checks vitest", "checks sample", "checks stress", "checks lint", "checks wall", "area asks", "instruction list", "instruction show", "tests touched", "sdk needs", "repos show", "log", "repos tags", "cmux repl guide", "cmux repl url", "cmux repl eval", "prompt render"))) {
 		t.Errorf("coder verbs %v", got)
 	}
 

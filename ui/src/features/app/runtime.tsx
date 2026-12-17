@@ -7,6 +7,7 @@ import {
   clockTime,
   Empty,
   errorText,
+  featureHref,
   isDry,
   NavRow,
   OpenLink,
@@ -412,6 +413,65 @@ function useJobLabels(): (id: string) => string {
   return id => labels.get(id) ?? id
 }
 
+type FeatureLine = { name: string; goroutines: number; busy: string[] }
+
+// A row per feature: its goroutines and the busy jobs it owns, the busiest first; "-" holds the unlabelled goroutines
+// and the busy jobs no feature owns. The top few until `expanded` or Show more opens them all.
+export function FeatureTable({ r, expanded }: { r: Reading; expanded?: boolean }) {
+  const b = useBoard()
+  const label = useJobLabels()
+  const [open, setOpen] = useState(false)
+  const listed = r.features ?? []
+  if (listed.length === 0) return null
+  const known = new Set((b?.features ?? []).map(f => f.name))
+  const ownerOf = (id: string) => (b?.features ?? []).find(f => f.jobs?.includes(id))?.name ?? '-'
+  const lines = new Map<string, FeatureLine>(
+    listed.map(f => [f.name, { name: f.name, goroutines: f.goroutines, busy: [] }]),
+  )
+  for (const id of r.busy) {
+    const name = ownerOf(id)
+    const line = lines.get(name) ?? { name, goroutines: 0, busy: [] }
+    line.busy.push(label(id))
+    lines.set(name, line)
+  }
+  const rows = [...lines.values()].sort((a, c) => c.goroutines - a.goroutines || a.name.localeCompare(c.name))
+  const all = !!expanded || open
+  const shown = all ? rows : rows.slice(0, TOP)
+  const top = Math.max(1, ...rows.map(f => f.goroutines))
+  return (
+    <div>
+      <div className={heading}>Goroutines by feature · {r.goroutines}</div>
+      {shown.map(f => (
+        <div key={f.name} className={rowClass}>
+          {known.has(f.name) ? (
+            <a href={featureHref(f.name)} className={clsx(labelClass, 'text-accent hover:underline')}>
+              {f.name}
+            </a>
+          ) : (
+            <span className={labelClass}>{f.name}</span>
+          )}
+          <span className={extrasClass}>
+            <span aria-hidden className="h-1 w-20 flex-none overflow-hidden rounded-full bg-line">
+              <span className="block h-full rounded-full bg-mute" style={{ width: (f.goroutines / top) * 100 + '%' }} />
+            </span>
+            <span className="w-8 flex-none text-right text-mute tabular-nums">{f.goroutines}</span>
+            {f.busy.length > 0 && <span className="min-w-0 text-mute">busy · {f.busy.join(' · ')}</span>}
+          </span>
+        </div>
+      ))}
+      {rows.length > TOP && (
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          className="inline-flex min-h-6 cursor-pointer items-center text-[12px] text-accent hover:underline"
+        >
+          {all ? 'Show less' : `Show more ${rows.length - TOP}`}
+        </button>
+      )}
+    </div>
+  )
+}
+
 const poolsOf = (r: Reading) => Object.entries(r.pools).sort(([a], [b]) => a.localeCompare(b))
 
 function Tiles({ r }: { r: Reading }) {
@@ -542,6 +602,7 @@ function RuntimeBody({ r, tab, expanded }: BodyProps): ReactNode {
           <span className="text-[12px] text-faint">no job running</span>
         )}
       </div>
+      <FeatureTable r={r} expanded={expanded} />
       <Funcs
         heading="Goroutines by function"
         rows={r.funcs.map(f => ({ key: f.name, name: f.name, count: f.count }))}
@@ -858,6 +919,7 @@ export function RuntimeNav(): ReactNode {
       icon={Timer}
       label="Runtime"
       note={r.reading ? 'up ' + upNow(r.reading, r.seen) : null}
+      block
     />
   )
 }

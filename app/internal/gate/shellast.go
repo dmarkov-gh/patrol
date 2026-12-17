@@ -74,7 +74,7 @@ func splitDepth(s string, depth int) call { //nolint:gocyclo,gocognit // one pas
 		f, err = z, nil
 	}
 
-	if err != nil || control {
+	if err != nil || control || unclosedHeredoc(f) || groupedSub(f) {
 		return crudeSplit(s) // zsh runs an unterminated heredoc, and mvdan may refuse what zsh takes
 	}
 
@@ -120,6 +120,43 @@ func splitDepth(s string, depth int) call { //nolint:gocyclo,gocognit // one pas
 	}
 
 	return a.c
+}
+
+// unclosedHeredoc: some heredoc of f ends at EOF or a backquote, so its Hdoc has no delimiter line.
+func unclosedHeredoc(f *syntax.File) (found bool) {
+	syntax.Walk(f, func(n syntax.Node) bool {
+		r, ok := n.(*syntax.Redirect)
+		found = found || ok && (r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc) && !r.ClosePos.IsValid()
+
+		return true
+	})
+
+	return found
+}
+
+// groupedSub: some unquoted zsh `(…)` group, which mvdan keeps as one literal, holds a substitution.
+func groupedSub(f *syntax.File) (found bool) {
+	var skip *syntax.Word
+
+	syntax.Walk(f, func(n syntax.Node) bool {
+		switch n := n.(type) {
+		case *syntax.Redirect:
+			if n.Hdoc != nil {
+				skip = n.Hdoc // a heredoc body is text
+			}
+		case *syntax.Word:
+			found = found || n != skip && slices.ContainsFunc(n.Parts, func(p syntax.WordPart) bool {
+				l, ok := p.(*syntax.Lit)
+
+				return ok && strings.HasPrefix(l.Value, "(") &&
+					(holdsSub(l.Value) || strings.Contains(l.Value, "<(") || strings.Contains(l.Value, ">("))
+			})
+		}
+
+		return true
+	})
+
+	return found
 }
 
 func (a *astSplit) text() string {
@@ -470,20 +507,18 @@ func (a *astSplit) compound(st *syntax.Stmt, sep string, n syntax.Command) { //n
 		a.scan(n.Loop)
 
 		if it, ok := n.Loop.(*syntax.WordIter); ok {
-			head := command{Sep: sep, Words: []word{{Text: wordFor}, {Text: it.Name.Value}}}
-			if n.Select {
-				head.Words[0].Text = wordSelect
-			}
-
-			for _, w := range it.Items {
-				head.Words = append(head.Words, a.word(w))
-			}
-
-			a.c.Cmds = append(a.c.Cmds, head)
-			sep = ";"
+			sep = a.forHeads(it, n.Select, sep)
 		}
 
 		a.list(n.Do, sep)
+	case *syntax.RepeatClause:
+		a.c.Complex, a.c.Loop = true, true
+		a.scan(n.Count)
+		a.list(n.Do, sep)
+	case *syntax.TryClause:
+		a.c.Complex, a.c.Group = true, true
+		a.list(n.Try.Stmts, sep)
+		a.list(n.Always.Stmts, ";")
 	case *syntax.CaseClause:
 		a.c.Complex = true
 		a.scan(n.Word)
@@ -498,6 +533,10 @@ func (a *astSplit) compound(st *syntax.Stmt, sep string, n syntax.Command) { //n
 	case *syntax.FuncDecl:
 		a.c.Complex = true
 		a.stmt(n.Body, sep)
+
+		for _, w := range n.Args {
+			a.scan(w)
+		}
 	case *syntax.TimeClause:
 		a.c.Complex = true
 
@@ -536,6 +575,32 @@ func (a *astSplit) compound(st *syntax.Stmt, sep string, n syntax.Command) { //n
 	}
 }
 
+// forHeads adds one head command per loop name, zsh's `for a b in` having several, and returns the body's separator.
+func (a *astSplit) forHeads(it *syntax.WordIter, sel bool, sep string) string {
+	names := it.Names
+	if it.Name != nil {
+		names = []*syntax.Lit{it.Name}
+	}
+
+	items := make([]word, len(it.Items))
+	for i, w := range it.Items {
+		items[i] = a.word(w)
+	}
+
+	verb := wordFor
+	if sel {
+		verb = wordSelect
+	}
+
+	for _, name := range names {
+		words := append([]word{{Text: verb}, {Text: name.Value}}, items...)
+		a.c.Cmds = append(a.c.Cmds, command{Sep: sep, Words: words})
+		sep = ";"
+	}
+
+	return sep
+}
+
 func (a *astSplit) ifClause(n *syntax.IfClause, sep string) {
 	a.c.Complex = true
 	a.list(n.Cond, sep)
@@ -550,6 +615,7 @@ func (a *astSplit) declClause(n *syntax.DeclClause, sep string) {
 	a.c.Complex = true
 
 	cmd := command{Sep: sep, Words: []word{{Text: n.Variant.Value}}}
+	a.assigns(&cmd, n.Assigns)
 
 	for _, as := range n.Args {
 		if as.Name == nil && as.Value != nil && literalWord(as.Value) {
@@ -574,11 +640,7 @@ func (a *astSplit) declClause(n *syntax.DeclClause, sep string) {
 func (a *astSplit) callExpr(n *syntax.CallExpr, redirs []*syntax.Redirect, sep string) {
 	cmd := command{Sep: sep, Redir: len(redirs) > 0}
 
-	for _, as := range n.Assigns {
-		_, text := a.assign(as)
-		cmd.Assigns = true
-		cmd.Vars = append(cmd.Vars, text)
-	}
+	a.assigns(&cmd, n.Assigns)
 
 	for i, arg := range n.Args {
 		a.extra = nil
@@ -608,6 +670,15 @@ func (a *astSplit) callExpr(n *syntax.CallExpr, redirs []*syntax.Redirect, sep s
 
 	if len(cmd.Words) > 0 || cmd.Assigns || cmd.Redirects {
 		a.c.Cmds = append(a.c.Cmds, cmd)
+	}
+}
+
+// assigns records a command's prefix assignments.
+func (a *astSplit) assigns(cmd *command, list []*syntax.Assign) {
+	for _, as := range list {
+		_, text := a.assign(as)
+		cmd.Assigns = true
+		cmd.Vars = append(cmd.Vars, text)
 	}
 }
 

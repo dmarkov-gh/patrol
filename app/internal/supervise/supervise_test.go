@@ -1,9 +1,12 @@
 package supervise_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"runtime/pprof"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -42,6 +45,53 @@ func TestNodeRunsAndWaits(t *testing.T) {
 		none.Go("cli", supervise.Cut, func() { close(ran) })
 		<-ran
 	})
+}
+
+func TestGoLabelsTask(t *testing.T) {
+	t.Parallel()
+
+	var root supervise.Node
+
+	release, started := make(chan struct{}), make(chan struct{}, 3)
+
+	root.Child("labelloops").Go("events/play", supervise.Loop, func() {
+		go func() {
+			started <- struct{}{}
+
+			<-release
+		}()
+
+		started <- struct{}{}
+
+		<-release
+	})
+	root.Go("labeltop", supervise.Loop, func() {
+		started <- struct{}{}
+
+		<-release
+	})
+
+	for range 3 {
+		<-started
+	}
+
+	var buf bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&buf, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	close(release)
+	root.Wait()
+	root.Child("labelloops").Wait()
+
+	got := buf.String()
+	if n := strings.Count(got, `"task":"labelloops/events/play"`); n < 2 {
+		t.Errorf("goroutines labelled labelloops/events/play = %d, want the task and its child", n)
+	}
+
+	if !strings.Contains(got, `"task":"labeltop"`) {
+		t.Errorf("goroutine profile lacks the label labeltop:\n%s", got)
+	}
 }
 
 func TestNodeRunningListsSubtree(t *testing.T) {

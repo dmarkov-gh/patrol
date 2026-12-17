@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -54,7 +55,7 @@ func ScratchTree(ctx context.Context, wt string) (string, error) {
 
 // ScratchIndex is the env naming a copy of the worktree's index with the whole worktree added, until cleanup.
 func ScratchIndex(ctx context.Context, wt string) (env []string, cleanup func(), err error) {
-	index, err := proc.Git(ctx, wt, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	index, err := proc.GitDirPath(ctx, wt, "index")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -224,51 +225,10 @@ func runTreeDiff(ctx context.Context, wt, base string, cached bool) (changed []s
 
 // Unmerged are the worktree's files the index holds unmerged.
 func (r *Engine) Unmerged(ctx context.Context, wt string) []string {
-	stamp, stamped := proc.IndexStamp(wt)
-	if files, ok := r.seenUnmerged(wt, stamp); ok && stamped {
-		return files
-	}
-
-	out, err := proc.GitRaw(ctx, wt, "diff", "--name-only", "-z", "--diff-filter=U")
+	stages, err := proc.UnmergedStages(ctx, wt)
 	if err != nil {
 		return nil
 	}
 
-	var files []string
-
-	for p := range strings.SplitSeq(out, "\x00") {
-		if p != "" {
-			files = append(files, p)
-		}
-	}
-
-	// An index rewritten while git read it is not cached: the stamp must name what git saw.
-	if after, ok := proc.IndexStamp(wt); stamped && ok && after == stamp {
-		r.unmergedSeen.Store(wt, indexFiles{stamp: stamp, files: slices.Clone(files)})
-	}
-
-	return files
-}
-
-// SeenMerged records that the worktree's index at stamp holds no unmerged file.
-func (r *Engine) SeenMerged(wt, stamp string) { r.unmergedSeen.Store(wt, indexFiles{stamp: stamp}) }
-
-func (r *Engine) seenUnmerged(wt, stamp string) ([]string, bool) {
-	v, ok := r.unmergedSeen.Load(wt)
-	if !ok {
-		return nil, false
-	}
-
-	seen, ok := v.(indexFiles)
-	if !ok || seen.stamp != stamp {
-		return nil, false
-	}
-
-	return slices.Clone(seen.files), true
-}
-
-// indexFiles is what Unmerged found for an index as its stamp names it.
-type indexFiles struct {
-	stamp string
-	files []string
+	return slices.Sorted(maps.Keys(stages))
 }

@@ -16,8 +16,9 @@ import (
 	"patrol/internal/tracker"
 )
 
-// Page commands of the reviews: `review-take|refresh|console|post|chat ID`, `review-pick ID N…`, `review-verdict ID V`,
-// `review-seen ID…`, `rule-add LEVEL AUTHORS REPOS` (comma lists, `-` for none), `rule-edit ID LEVEL AUTHORS REPOS`, `rule-drop ID`.
+// Page commands of the reviews: `review-take ID[ -- TEXT]`, `review-refresh|console|post|chat ID`, `review-pick ID N…`,
+// `review-verdict ID V`, `review-seen ID…`, `rule-add LEVEL AUTHORS REPOS` (comma lists, `-` for none),
+// `rule-edit ID LEVEL AUTHORS REPOS`, `rule-drop ID`.
 const (
 	cmdReviewChat    = "review-chat"
 	cmdReviewTake    = "review-take"
@@ -40,7 +41,7 @@ func (p *Patrol) reviewCommand(ctx context.Context, cmd, arg string) (bool, erro
 
 	switch cmd {
 	case cmdReviewTake:
-		err = withID(f, func(id int64) error { return p.runner.TakeReview(ctx, id) })
+		return true, p.after(p.takeReview(ctx, arg), dispatch.JobItemSteps, dispatch.JobReviewMRs)
 	case cmdReviewRefresh, cmdReviewConsole:
 		return true, withID(f, func(id int64) error { return p.reviewOne(ctx, cmd, id) })
 	case cmdReviewPick:
@@ -58,6 +59,56 @@ func (p *Patrol) reviewCommand(ctx context.Context, cmd, arg string) (bool, erro
 	}
 
 	return true, p.after(err, dispatch.JobReviewMRs)
+}
+
+// takeReview runs `review-take ID[ -- TEXT]`.
+func (p *Patrol) takeReview(ctx context.Context, arg string) error {
+	id, note, err := idNote(arg)
+	if err != nil {
+		return err
+	}
+
+	i, err := p.tracker.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	if i.Again() {
+		if err := p.mayReviewAgain(ctx, &i); err != nil {
+			return err
+		}
+	}
+
+	return p.runner.TakeReview(ctx, id, note)
+}
+
+// mayReviewAgain refuses a review whose MR is not open with me among its reviewers, and brings the approval's mark in line
+// with the MR: settleApproved takes a marked approval for the old one and an unmarked one for a new one.
+func (p *Patrol) mayReviewAgain(ctx context.Context, i *tracker.Item) error {
+	m, listed, err := p.reviews.One(ctx, i.MR)
+	if err != nil {
+		return err
+	}
+
+	if !listed {
+		return fmt.Errorf("#%d: %s is closed or merged, or you are no longer its reviewer", i.ID, i.MR)
+	}
+
+	if m.Approved {
+		return p.settleApproved(ctx, i)
+	}
+
+	if !i.Extra.Auto && i.Extra.Verdict != contract.VerdictApprove {
+		return nil
+	}
+
+	return p.tracker.SetExtra(ctx, i.ID, tracker.RolePatrol, func(x *tracker.Extra) {
+		x.Auto = false
+
+		if x.Verdict == contract.VerdictApprove {
+			x.Verdict = ""
+		}
+	})
 }
 
 // reviewOne runs the page command cmd, a refresh or a console, on one review.

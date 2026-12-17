@@ -120,11 +120,12 @@ type BatchRun struct {
 	Base    string  `json:"base"`
 }
 
-// RepoInstruction is a standing instruction for the sessions of one repo, its path under REPOS.
+// RepoInstruction is an instruction a step proposes into Target, for Repos (paths under REPOS) when the target takes them.
 type RepoInstruction struct {
-	Repo   string `json:"repo"`
-	Text   string `json:"text"`
-	Detail string `json:"detail,omitempty"`
+	Target string   `json:"target"`
+	Repos  []string `json:"repos,omitempty"`
+	Text   string   `json:"text"`
+	Detail string   `json:"detail,omitempty"`
 }
 
 // UserAction is an action only the user can take; Command and Dir are set when it is a command.
@@ -187,6 +188,8 @@ type CheckRun struct {
 	// command and for runs recorded before the fields.
 	CPUs int `json:"cpus,omitempty"`
 	Runs int `json:"runs,omitempty"`
+	// Slept are the seconds the Mac slept during the command's last attempt, 0 below macsleep.Floor.
+	Slept int `json:"slept,omitempty"`
 	// Tests are the slowest go tests of the command, Packages the build, link and run seconds of each package whose tests ran.
 	Tests    []TestTime    `json:"tests,omitempty"`
 	Packages []PackageTime `json:"packages,omitempty"`
@@ -439,6 +442,46 @@ func (s *Store) SetSession(ctx context.Context, stepID int64, session string, pi
 	}
 
 	return nil
+}
+
+// SetFresh records why a step started without its role's previous conversation.
+func (s *Store) SetFresh(ctx context.Context, stepID int64, why string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE item_step SET fresh = ? WHERE id = ?`, why, stepID); err != nil {
+		return fmt.Errorf("step %d fresh: %w", stepID, err)
+	}
+
+	return nil
+}
+
+// FreshWhy is the recorded reason of each of the item's steps that has one, by step id.
+func (s *Store) FreshWhy(ctx context.Context, item int64) (map[int64]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, fresh FROM item_step WHERE item = ? AND fresh != ''`, item)
+	if err != nil {
+		return nil, fmt.Errorf("fresh steps of #%d: %w", item, err)
+	}
+
+	defer func() { _ = rows.Close() }()
+
+	out := map[int64]string{}
+
+	for rows.Next() {
+		var (
+			id  int64
+			why string
+		)
+
+		if err := rows.Scan(&id, &why); err != nil {
+			return nil, fmt.Errorf("fresh steps of #%d: %w", item, err)
+		}
+
+		out[id] = why
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("fresh steps of #%d: %w", item, err)
+	}
+
+	return out, nil
 }
 
 // SetStepOutput records what a running step has done so far, which a restart that cuts it off keeps.

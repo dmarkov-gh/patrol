@@ -174,6 +174,7 @@ type (
 		Sections      []BoardSection
 		Pins          []Pin // the feature's own pins; its row takes its Widgets from them
 		Subscriptions []Subscription
+		Targets       []Target // what an instruction may be addressed to
 		Sidebar       func(context.Context) []SidebarRow
 		OnPublish     func(context.Context) // runs on each publish of the sidebar
 		Reclaim       []Reclaim
@@ -193,6 +194,7 @@ type (
 		// classes are the Reclaim classes by name.
 		classes            map[string]Reclaim
 		subNames, subKinds map[string]bool
+		targets            map[string]bool // the taken target ids
 	}
 )
 
@@ -204,7 +206,7 @@ var ErrModule = errors.New("module")
 func NewRegistry(man *Manifest, mods []Module, jobOrder []string) (*Registry, error) {
 	set := man.current()
 	r := &Registry{man: man, order: slices.Clone(jobOrder), jobs: map[string]Job{}, cmds: map[string]Command{}, classes: map[string]Reclaim{},
-		subNames: map[string]bool{}, subKinds: map[string]bool{}}
+		subNames: map[string]bool{}, subKinds: map[string]bool{}, targets: map[string]bool{}}
 	keys, routes := map[string]bool{}, knownRoutes(set)
 
 	for i := range mods {
@@ -297,7 +299,7 @@ func (r *Registry) Bind(
 	reclaims map[string]Reclaim,
 ) (*Registry, error) {
 	b := &Registry{man: r.man, order: r.order, jobs: maps.Clone(r.jobs), cmds: maps.Clone(r.cmds), classes: maps.Clone(r.classes),
-		subNames: maps.Clone(r.subNames), subKinds: maps.Clone(r.subKinds)}
+		subNames: maps.Clone(r.subNames), subKinds: maps.Clone(r.subKinds), targets: maps.Clone(r.targets)}
 
 	if err := b.setRuns(jobs, cmds, reclaims); err != nil {
 		return nil, err
@@ -354,7 +356,7 @@ func (r *Registry) Subscriptions() []Subscription {
 func (r *Registry) With(mods []Module) (*Registry, error) {
 	set := r.man.current()
 	b := &Registry{man: r.man, mods: slices.Clone(r.mods), order: slices.Clone(r.order), jobs: maps.Clone(r.jobs), cmds: maps.Clone(r.cmds),
-		classes: maps.Clone(r.classes), subNames: maps.Clone(r.subNames), subKinds: maps.Clone(r.subKinds)}
+		classes: maps.Clone(r.classes), subNames: maps.Clone(r.subNames), subKinds: maps.Clone(r.subKinds), targets: maps.Clone(r.targets)}
 	keys, routes := map[string]bool{}, knownRoutes(set)
 
 	for i := range r.mods {
@@ -654,6 +656,10 @@ func (r *Registry) add(m *Module, keys, routes map[string]bool) error {
 		return err
 	}
 
+	if err := r.addTargets(m); err != nil {
+		return err
+	}
+
 	return addSections(m, keys, routes)
 }
 
@@ -876,6 +882,7 @@ func (r *Registry) checkOrder() error {
 func (r *Registry) bound(m *Module) Module {
 	out := *m
 	out.Subscriptions = slices.Clone(m.Subscriptions)
+	out.Targets = slices.Clone(m.Targets)
 	out.Jobs = make([]Job, len(m.Jobs))
 	out.Commands = make([]Command, len(m.Commands))
 	out.Reclaim = make([]Reclaim, len(m.Reclaim))

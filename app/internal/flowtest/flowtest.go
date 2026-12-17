@@ -45,7 +45,11 @@ var roleTable = sync.OnceValue(func() *roles.Table { //nolint:gochecknoglobals /
 func Roles() *roles.Table { return roleTable() }
 
 // Repos are the template's committed repo, and a part repo's bare origin and its seeded clone.
-type Repos struct{ Repo, Origin, Clone string }
+type Repos struct {
+	Repo, Origin, Clone string
+
+	lane laneTemplate
+}
 
 var template Repos //nolint:gochecknoglobals // one template per test binary, read-only after Main builds it
 
@@ -59,10 +63,10 @@ const (
 	fileA = "a\n"
 )
 
-// Main keeps the user's git config, and its commit signer, out of the tests, with no auto maintenance, whose lock file
-// races the template copy; it builds the template, runs m and returns its exit code.
+// Main keeps the user's and the system's git config, and a commit signer, out of the tests, with no auto maintenance,
+// whose lock file races the template copy; it builds the template, runs m and returns its exit code.
 func Main(m *testing.M) int {
-	if err := setenv("GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_COUNT=3",
+	if err := setenv("GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull, "GIT_CONFIG_COUNT=3",
 		"GIT_CONFIG_KEY_0=commit.gpgsign", "GIT_CONFIG_VALUE_0=false",
 		"GIT_CONFIG_KEY_1=maintenance.auto", "GIT_CONFIG_VALUE_1=false",
 		"GIT_CONFIG_KEY_2=gc.auto", "GIT_CONFIG_VALUE_2=0",
@@ -121,6 +125,10 @@ func runWithTemplate(m *testing.M) (int, error) {
 	}
 
 	if err := commitAll(ctx, template.Repo); err != nil {
+		return 0, err
+	}
+
+	if err := buildLane(ctx, dir); err != nil {
 		return 0, err
 	}
 

@@ -59,6 +59,13 @@ func TestPagesServeMainFromTheLaneBase(t *testing.T) {
 		t.Errorf("a current page restarted: %q then %q", url, again)
 	}
 
+	mockup, err := p.preview(ctx, "i1", true)
+	noErr(t, err)
+
+	if mockup != previewLines("", url, true) || !maps.Equal(pids, preview.LivePreviews(p.paths.Work)) {
+		t.Errorf("the mockup got %q, want the base page %q and no second one", mockup, url)
+	}
+
 	treeGit(t, root, "commit", "-q", "--allow-empty", "-m", "newer")
 	newer := treeGit(t, root, "rev-parse", "HEAD")
 	treeGit(t, wt, "merge", "-q", "--ff-only", "main")

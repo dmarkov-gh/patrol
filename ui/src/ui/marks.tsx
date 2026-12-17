@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 import clsx from 'clsx'
-import { Hourglass, Loader2, Maximize2, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, Hourglass, Loader2, TriangleAlert, type LucideIcon } from 'lucide-react'
 
 import { useBoard, usePageClock } from '../lib/store'
 
@@ -154,7 +154,11 @@ export function ActLine({ act, keepDone }: { act?: CommandAct; keepDone?: boolea
 
 // Marks what opens in the wide tab.
 export const WideMark = ({ className }: { className?: string }) => (
-  <Maximize2 role="img" aria-label="opens in the wide tab" className={clsx('size-3 flex-none text-faint', className)} />
+  <ArrowUpRight
+    role="img"
+    aria-label="opens in the wide tab"
+    className={clsx('size-3 flex-none text-faint', className)}
+  />
 )
 
 export const Kbd = ({ children }: { children: ReactNode }) => (

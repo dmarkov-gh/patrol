@@ -204,6 +204,8 @@ func (r *Checks) recordMain(ctx context.Context, head string, end *tracker.End) 
 	line := fmt.Sprintf("main %s checks %s in %s", short, end.Result, runsTime(end.Output.Runs))
 	if end.Result != tracker.ResPassed {
 		line += ": " + end.Output.Report
+	} else {
+		line += sleptNote(&end.Output)
 	}
 
 	r.e.Sayf("steward: %s", line)
@@ -350,6 +352,8 @@ func (r *Checks) runOnMain(
 		end.Result, end.Output.Report = tracker.ResBlocked, setup.Error()
 	}
 
+	end.Output.Report += sleptNote(&end.Output)
+
 	return end
 }
 
@@ -388,7 +392,9 @@ func (r *Checks) mainRun(
 		}
 
 		if len(cleared) > 0 {
-			found = append(found, &flakyFound{names: cleared, out: out, events: events})
+			if end.Output.Runs[len(runs)+at].Slept == 0 {
+				found = append(found, &flakyFound{names: cleared, out: out, events: events})
+			}
 
 			runs, flaky = end.Output.Runs[:len(runs)+at+1], append(flaky, cleared...)
 			runs[len(runs)-1].Result = tracker.ResPassed

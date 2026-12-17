@@ -220,7 +220,8 @@ func asksUser(result string, unsure bool) bool {
 }
 
 // CheckQuestions joins the refusals of the texts a step's answer puts to the user: the question rule for a groom's
-// asks and a question or unsure wontfix report, its batch's other issues' included, the ask rule for a user action's text.
+// asks, its split parts' included, and a question or unsure wontfix report, its batch's other issues' included, the ask
+// rule for a user action's text.
 func CheckQuestions(end *tracker.End) error {
 	var errs []error
 
@@ -235,6 +236,14 @@ func CheckQuestions(end *tracker.End) error {
 	if out.Groom != nil {
 		for _, a := range out.Groom.Asks {
 			question("asks", a)
+		}
+	}
+
+	for k := range out.Parts {
+		if p := &out.Parts[k]; p.Groom != nil {
+			for _, a := range p.Groom.Asks {
+				question(fmt.Sprintf("asks of part %q", p.Title), a)
+			}
 		}
 	}
 

@@ -42,6 +42,31 @@ func TestGroupsDBWaitFirst(t *testing.T) {
 	}
 }
 
+func TestGroupsLabelledHeader(t *testing.T) {
+	t.Parallel()
+
+	const body = "\na.run()\n\ta.go:1 +0x1"
+
+	dump := "goroutine 7 [chan receive] {task: events/play}:" + body + "\n\n" +
+		"goroutine 8 [chan receive] {\"task\":\"web/stream\"}:" + body + "\n\n" +
+		"goroutine 9 [chan receive]:" + body
+
+	groups := profile.Groups(dump)
+	tasks := make([]string, 0, len(groups))
+
+	for _, g := range groups {
+		if g.Count != 1 || g.Wait != "chan receive" {
+			t.Errorf("group = %+v, want one goroutine waiting on chan receive", g)
+		}
+
+		tasks = append(tasks, g.Task)
+	}
+
+	if want := []string{"events/play", "web/stream", ""}; !slices.Equal(tasks, want) {
+		t.Errorf("group tasks = %q, want %q", tasks, want)
+	}
+}
+
 func TestDiffAgainstPrevious(t *testing.T) {
 	t.Parallel()
 

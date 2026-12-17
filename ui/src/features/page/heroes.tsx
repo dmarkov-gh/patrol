@@ -315,7 +315,28 @@ const BOT_POSES: [Pose, Tone, string][] = [
   ['idle', 'idle', 'away · off'],
   ['waits', 'fail', 'fail · broken'],
 ]
-const LIVE_HEROES = ['planner', 'chat', 'review', 'rollout', 'scout', 'kitten', 'user']
+const LIVE_HEROES = [
+  'planner',
+  'chat',
+  'review',
+  'rollout',
+  'scout',
+  'kitten',
+  'user',
+  'editor',
+  'architect',
+  'designer',
+  'tortoise',
+  'monkey',
+  'badger',
+  'squirrel',
+  'magpie',
+  'lemur',
+  'supervisor',
+  'chameleon',
+  'pipeline',
+  'shell',
+]
 const LIVE_TONES: Tone[] = ['work', 'done', 'idle', 'you', 'fail']
 const BOT_HEADS = BOT_POSES.filter(([m, t], i) => t === 'fail' || BOT_POSES.findIndex(p => p[0] === m) === i)
 

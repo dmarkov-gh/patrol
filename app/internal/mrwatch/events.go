@@ -47,10 +47,14 @@ type (
 		Unresolved int `json:"-"`
 		// Own marks a head that patrol's own GitLab rebase made.
 		Own bool `json:"-"`
+		// NoReview marks an MR of a repo that needs no approval.
+		NoReview bool `json:"-"`
 	}
 
 	Thread struct {
+		// ID is the discussion's first note, Note its last one.
 		ID         int64  `json:"id"`
+		Note       int64  `json:"-"`
 		Discussion string `json:"discussion"`
 		Last       string `json:"last"`
 		Path       string `json:"path,omitempty"`
@@ -66,8 +70,9 @@ type (
 		Pipeline    *string  `json:"pipeline"`
 		MergeStatus string   `json:"merge_status"`
 		ApprovedBy  []string `json:"approved_by"`
-		Todo        []int64  `json:"todo"`
-		PipelineID  int64    `json:"-"`
+		// Todo are the last note ids of the open threads.
+		Todo       []int64 `json:"todo"`
+		PipelineID int64   `json:"-"`
 	}
 
 	Event struct {
@@ -93,7 +98,7 @@ const (
 func (m *MR) Snapshot() Snapshot {
 	todo := make([]int64, 0, len(m.Todo))
 	for _, t := range m.Todo {
-		todo = append(todo, t.ID)
+		todo = append(todo, t.Note)
 	}
 
 	return Snapshot{
@@ -121,11 +126,11 @@ func (m *MR) NeedRebase() bool {
 }
 
 func (m *MR) Ready() bool {
-	return m.State == StateOpened && m.MergeStatus == mergeStatusMergeable && len(m.ApprovedBy) > 0
+	return m.State == StateOpened && m.MergeStatus == mergeStatusMergeable && (len(m.ApprovedBy) > 0 || m.NoReview)
 }
 
-func (s *Snapshot) ready() bool {
-	return s.State == StateOpened && s.MergeStatus == mergeStatusMergeable && len(s.ApprovedBy) > 0
+func (s *Snapshot) ready(noReview bool) bool {
+	return s.State == StateOpened && s.MergeStatus == mergeStatusMergeable && (len(s.ApprovedBy) > 0 || noReview)
 }
 
 // Name is `!IID project`.
@@ -154,6 +159,8 @@ func (m *MR) Badge() string {
 		return "draft"
 	case m.CIRunning():
 		return "CI running"
+	case m.NoReview && m.Ready():
+		return "ready"
 	default:
 		return "review"
 	}
@@ -210,9 +217,16 @@ func (m *MR) reviewEvents(prev *Snapshot, name string) []Event {
 	var events []Event
 
 	for _, t := range m.Todo {
-		if !slices.Contains(prev.Todo, t.ID) {
-			events = append(events, Event{Action: true, Kind: KindThread, Text: name + " new thread from " + t.Last})
+		if slices.Contains(prev.Todo, t.Note) {
+			continue
 		}
+
+		what := " new reply from "
+		if t.Note == t.ID {
+			what = " new thread from "
+		}
+
+		events = append(events, Event{Action: true, Kind: KindThread, Text: name + what + t.Last})
 	}
 
 	var approvers []string
@@ -227,7 +241,7 @@ func (m *MR) reviewEvents(prev *Snapshot, name string) []Event {
 		events = append(events, Event{Kind: KindApproved, Text: name + " approved by " + strings.Join(approvers, ", ")})
 	}
 
-	if m.Ready() && !prev.ready() {
+	if m.Ready() && !prev.ready(m.NoReview) {
 		events = append(events, Event{Kind: KindReady, Text: name + " ready to merge"})
 	}
 

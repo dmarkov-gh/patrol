@@ -15,14 +15,18 @@ import {
   errorText,
   flashTo,
   Fold,
+  FOREMAN,
   getDiff,
   GroomChangeList,
+  intakeOn,
   ItemHead,
   ItemHero,
   ItemTalk,
   Md,
   MrBadge,
+  mrTextsDraft,
   OpenBtn,
+  openWideAt,
   PageHead,
   PartAskBlock,
   partLabel,
@@ -31,9 +35,11 @@ import {
   PlanBody,
   repoName,
   RouteStepper,
+  runningStep,
   Section,
   SpecBody,
   stateLabel,
+  stepLabel,
   StepNote,
   TaskChains,
   TaskFixture,
@@ -47,6 +53,7 @@ import {
   useItemDocs,
   useLoadedBoard,
   useNow,
+  usePair,
   usePanel,
   waitSay,
   waitsFor,
@@ -58,6 +65,7 @@ import {
 } from '../../sdk'
 import { partActs } from './foreman'
 import { ICON_ONLY } from './task-hero'
+import { everyTask } from './tasks'
 
 import type { Diff, DocVersion, MenuItem, PartSpec, Plan, ReadWindow, TaskDetail, Tone } from '../../sdk'
 
@@ -102,6 +110,61 @@ function TestBox({ step }: { step: Step }) {
   )
 }
 
+// The steps an MR or rollout event ends.
+const EVENT_STEPS = ['ci', 'team-review', 'merged', 'rollout']
+
+// Seconds after a post when the MR row may still count the threads the post answered.
+const POST_LAG = 300
+
+// Why nobody sorts the part's threads and whether the user may start it; undefined while a round of them is in progress.
+function threadsWait(part: ItemView, run: string | undefined, intake: boolean, now: number) {
+  const steps = part.steps ?? []
+  const working = part.state === 'working'
+  const round = steps.findLast(s => s.step === 'team-review' && s.result !== 'stopped')
+  const posted = steps.findLast(s => s.step === 'post' && s.result === 'posted')
+  let held = ''
+  if (part.frozen && run === 'stop') held = 'You stopped the task.'
+  else if (part.frozen && run !== 'start' && !intake) held = 'The foreman’s intake is off.'
+  if (round?.result === 'threads' && !(posted && posted.id > round.id))
+    return held && working ? { why: held, start: true } : undefined
+  if (part.state === 'asking') return { why: 'Answer the open question first.' }
+  if (!working) return { why: 'They go to the foreman once the part goes on.' }
+  const open = runningStep(part)?.step
+  if (open && !EVENT_STEPS.includes(open)) return { why: `They go to the foreman after the ${stepLabel(open)} step.` }
+  if (held) return { why: held, start: true }
+  if (!part.shape?.team_review) return { why: 'The team review is off for this part.', start: true }
+  if (open === 'ci') return { why: 'Sorting starts once CI passes.', start: true }
+  if (posted?.ended && now - posted.ended < POST_LAG) return undefined
+  return { why: 'patrol has not picked them up yet.', start: true }
+}
+
+// The threads of the part's open MR that nobody sorts, why, and the user's own start with an optional comment.
+function PartThreads({ part, now }: { part: ItemView; now: number }) {
+  const b = useLoadedBoard()
+  const [noting, setNoting] = useState(false)
+  const count = part.mr ? (b.mrs.find(m => m.url === part.mr)?.threads ?? 0) : 0
+  if (!count || !partOpen(part)) return null
+  const run = everyTask(b).find(t => t.key === part.task)?.run
+  const wait = threadsWait(part, run, intakeOn(b, FOREMAN), now)
+  if (!wait) return null
+  return (
+    <Section id="part-threads" title="Unanswered threads" count={count} fixed flush>
+      <div className="flex min-w-0 flex-col gap-2 px-3 py-2.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <span className="min-w-0 text-[12.5px] text-mute">{wait.why}</span>
+          {wait.start && !noting && <Cmd cmd="" label="Handle threads" size="sm" onPress={() => setNoting(true)} />}
+        </div>
+        {wait.start && noting && (
+          <StepNote
+            act={{ cmd: 'part-threads', args: { id: part.id }, label: 'Handle threads' }}
+            onClose={() => setNoting(false)}
+          />
+        )}
+      </div>
+    </Section>
+  )
+}
+
 const BEFORE_CODE = ['plan', 'groom']
 
 // Why the part shows no diff: no code yet, settled, or its worktree not on disk.
@@ -111,6 +174,10 @@ function noTree(c: ItemView) {
   if (!c.branch || BEFORE_CODE.includes(step)) return 'No changes yet: code comes after the plan.'
   return `No worktree on disk for ${c.branch}.`
 }
+
+const DIFF = 'part-diff'
+
+const openDiff = (taskKey: string, part: ItemView) => openWideAt(['task', taskKey, 'part', String(part.id)], DIFF)
 
 // The part's branch against its base, from its worktree.
 function PartDiff({ taskKey, part, detail }: { taskKey: string; part: ItemView; detail: TaskDetail | null }) {
@@ -153,7 +220,7 @@ function PartDiff({ taskKey, part, detail }: { taskKey: string; part: ItemView; 
       {tree ? (
         <div className={panel ? 'px-3 py-2.5' : 'px-4 py-3'}>
           {cur?.err && <div className="text-[13px] text-fail">{cur.err}</div>}
-          {cur?.diff && <DiffView diff={cur.diff} bare={panel} />}
+          {cur?.diff && <DiffView diff={cur.diff} onFile={() => openDiff(taskKey, part)} />}
           {!cur && <div className="shimmer h-4 w-2/3 rounded" />}
         </div>
       ) : (
@@ -363,7 +430,7 @@ function usePartTexts(part: ItemView, panel: boolean) {
   let plans = versionsOf(planGot, part.docs?.plan, part.updated).filter(d => isPlan(d.body))
   if (!plans.length && !pending && planStep?.output.plan)
     plans = [{ version: 1, at: planStep.ended ?? planStep.started, actor: planStep.role, body: planStep.output.plan }]
-  const draft = steps.findLast(s => s.step === 'draft' && !!s.output.description)
+  const draft = mrTextsDraft(steps)
   const mrAt = steps.findLast(s => s.step === 'ship' && !!s.ended)?.ended ?? part.updated
   const rows: TextRow[] = []
   const links: { label: string; anchor: string }[] = []
@@ -414,7 +481,7 @@ function usePartTexts(part: ItemView, panel: boolean) {
       ),
     })
   })
-  if (draft?.output.description) {
+  if (draft?.output.description?.trim()) {
     links.push({ label: 'Draft', anchor: textAnchor('draft') })
     rows.push({
       ts: draft.ended ?? draft.started,
@@ -489,15 +556,13 @@ export function PartCard({
   return <PartPage taskKey={taskKey} part={part} parts={parts} detail={detail} onSent={onSent} read={read} />
 }
 
-const DIFF = 'part-diff'
-
 // The Section an anchor opens first: the diff's own, or the Banter for a text.
 function talkFold(anchor: string) {
   if (anchor === DIFF) return DIFF
   return /^(text-.+|step-\d+|(message|run|said)-\d+)$/.test(anchor) ? 'part-talk' : undefined
 }
 
-// Unfolds, scrolls to and flashes the part's Changes on every tap, leaving the URL as it is.
+// In the wide tab: unfolds, scrolls to and flashes the part's Changes on every tap, leaving the URL as it is.
 const showDiff = () => {
   flashTo(DIFF, DIFF)
 }
@@ -519,20 +584,34 @@ function PartPage({
 }) {
   const now = useNow(5000) / 1000
   const panel = usePanel()
+  const { paired } = usePair()
   const [acting, setActing] = useState<StepAct | null>(null)
   const { rows, links, pending } = usePartTexts(part, panel)
   const win = useItemBanter(part, rows, read)
   useAnchorFlash(talkFold, !pending && win.ready)
   const acts = partActs(part)
   const tested = (part.steps ?? []).findLast(s => s.step === 'test' && !!s.ended)
-  const blocks = (
+  const moves = (
     <>
       {!panel && partOpen(part) && <DecidedLine c={part} />}
       {acting && acts.some(a => actKey(a) === actKey(acting)) && (
         <StepNote key={actKey(acting)} act={acting} onClose={() => setActing(null)} />
       )}
-      <PartAskBlock part={part} detail={detail} onSent={onSent} />
-      <TaskChains taskKey={taskKey} part={part} parts={parts} detail={detail} sessions={[]} onDiff={showDiff} />
+      {!paired && <PartAskBlock part={part} detail={detail} onSent={onSent} />}
+      <PartThreads key={part.id} part={part} now={now} />
+    </>
+  )
+  const blocks = (
+    <>
+      <TaskChains
+        taskKey={taskKey}
+        part={part}
+        parts={parts}
+        detail={detail}
+        sessions={[]}
+        onDiff={panel ? () => openDiff(taskKey, part) : showDiff}
+        gated={paired}
+      />
       {tested && <TestBox step={tested} />}
       <PartDiff taskKey={taskKey} part={part} detail={detail} />
     </>
@@ -546,13 +625,17 @@ function PartPage({
       {panel && <PartHero part={part} parts={parts} taskKey={taskKey} />}
       {panel ? (
         <div className="flex min-w-0 flex-col gap-3 px-3 pt-3">
+          {moves}
           {blocks}
           {talk}
         </div>
       ) : (
-        <div className="grid min-w-0 items-start gap-3 pt-3 @5xl:grid-cols-2">
-          <div className="flex min-w-0 flex-col gap-3">{blocks}</div>
-          <div className="min-w-0">{talk}</div>
+        <div className="flex min-w-0 flex-col gap-3 pt-3">
+          {moves}
+          <div className="grid min-w-0 items-start gap-3 @5xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <div className="flex min-w-0 flex-col gap-3">{blocks}</div>
+            <div className="min-w-0">{talk}</div>
+          </div>
         </div>
       )}
     </div>

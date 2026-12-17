@@ -200,7 +200,7 @@ describe('TaskChains', () => {
     expect(sec.getByText('MR 7')).toBeTruthy()
     expect(sec.getByText('svc2')).toBeTruthy()
     expect(sec.getByTitle('K-1')).toBeTruthy()
-    expect(sec.getByTitle('Diff')).toBeTruthy()
+    expect(sec.getByTitle(/^Diff/)).toBeTruthy()
     expect(screen.queryByText('MR 8')).toBeNull()
     expect(screen.queryByText('svc3')).toBeNull()
     expect(screen.queryByText('svc4')).toBeNull()
@@ -285,6 +285,18 @@ describe('TaskChains', () => {
     const block = within(chains() ?? document.body)
     expect(block.getByText('Run rollout checks?')).toBeTruthy()
     expect(block.getByRole('button', { name: 'Run 1 check' })).toBeTruthy()
+  })
+
+  it('gated, omits the check pick and the manual release, keeping the MR and rollout lines', () => {
+    const b = useBoard()
+    b?.mrs.push(mrOf(MR7))
+    b?.releases.push(relOf(MR7))
+    put(rolloutOf(2, { status: 'choosing', tone: 'you', offer: ['0m'], pick: ['0m'] }))
+    show({ parts: [partOf({ steps: [] })], gated: true })
+    expect(screen.queryByText('Run rollout checks?')).toBeNull()
+    expect(screen.queryByText('Release 7')).toBeNull()
+    expect(screen.getByText('MR 7')).toBeTruthy()
+    expect(screen.getByText('svc2')).toBeTruthy()
   })
 
   it('gives an acceptable part with no rollout row its own Accept', async () => {

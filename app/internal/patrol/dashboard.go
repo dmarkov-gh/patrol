@@ -616,7 +616,7 @@ func (p *Patrol) boardTail(ctx context.Context, d *web.Dashboard, want web.Want,
 
 	p.areaSections(ctx, d, want, secs)
 
-	if wantAny(want, "instructions", "instruction_use") {
+	if wantAny(want, keyInstructions, keyInstructionUse, keyInstructionTargets) {
 		lap := time.Now()
 		err := p.instructionBoard(ctx, d)
 
@@ -776,7 +776,9 @@ func (p *Patrol) instructionBoard(ctx context.Context, d *web.Dashboard) error {
 		return err
 	}
 
-	d.Instructions, d.InstructionUse = dashboard.InstructionRows(list)
+	targets := p.modules().Targets()
+	d.Instructions, d.InstructionUse = dashboard.InstructionRows(list, targets)
+	d.InstructionTargets = dashboard.InstructionTargets(targets)
 
 	return nil
 }

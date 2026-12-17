@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -180,6 +181,72 @@ func TestOwnGroupCancel(t *testing.T) {
 
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+}
+
+// TestOwnGroupCancelTerm: a cancelled group gets SIGTERM first and SIGKILL only after cancelGrace.
+func TestOwnGroupCancelTerm(t *testing.T) {
+	t.Parallel()
+
+	marker := filepath.Join(t.TempDir(), "term")
+
+	for _, tc := range []struct {
+		name, script string
+		killed       bool
+	}{
+		{"handles TERM", `trap 'echo x > ` + marker + `; exit 0' TERM; echo ready; sleep 60 & wait`, false},
+		{"ignores TERM", `trap '' TERM; echo ready; sleep 60 & wait`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pr.Close()
+
+			cmd := exec.CommandContext(ctx, "sh", "-c", tc.script)
+			OwnGroup(cmd)
+
+			cmd.Stdout = pw
+
+			err = cmd.Start()
+			_ = pw.Close()
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			r := bufio.NewReader(pr)
+			if _, err = r.ReadString('\n'); err != nil {
+				t.Fatal(err)
+			}
+
+			start := time.Now()
+
+			cancel()
+
+			if err = cmd.Wait(); err == nil {
+				t.Error("Wait of a cancelled command = nil")
+			}
+
+			if late := time.Since(start) >= cancelGrace; late != tc.killed {
+				t.Errorf("exit after %v, killed after the grace = %v, want %v", time.Since(start), late, tc.killed)
+			}
+
+			// EOF: no process of the group holds the pipe any more.
+			if _, err = io.ReadAll(r); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err = os.Stat(marker); !tc.killed && err != nil {
+				t.Errorf("the TERM trap did not run: %v", err)
+			}
+		})
 	}
 }
 
@@ -1297,10 +1364,20 @@ func TestMergeBaseFollowsMovedRefs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ctx := With(t.Context(), NewHost())
+	host := NewHost()
+	ctx := With(t.Context(), host)
+
+	var spawned int
+
+	stop := host.TraceGit(func(string, []string) { spawned++ })
+	defer stop()
 
 	for range 2 {
 		mergeBaseIs(ctx, t, dir, first, 1)
+	}
+
+	if spawned != 1 {
+		t.Errorf("merge-base twice and is-ancestor started %d git processes, want 1", spawned)
 	}
 
 	run("branch", "-f", "side", "main")
@@ -1310,7 +1387,47 @@ func TestMergeBaseFollowsMovedRefs(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	spawned = 0
+
 	mergeBaseIs(ctx, t, dir, head, 0)
+
+	if spawned != 0 {
+		t.Errorf("equal branches started %d git processes, want 0", spawned)
+	}
+
+	// side is now main's parent: the base of the same two commits answers is-ancestor in both orders.
+	run("commit", "-q", "--allow-empty", "-m", "third")
+
+	spawned = 0
+
+	for _, ends := range [][2]string{{"side", "main"}, {"main", "side"}} {
+		if _, err = Git(ctx, dir, "merge-base", ends[0], ends[1]); err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = Git(ctx, dir, "merge-base", "--is-ancestor", ends[0], ends[1])
+		if want := map[string]int{"side": 0, "main": 1}[ends[0]]; max(ExitCode(err), 0) != want {
+			t.Errorf("is-ancestor %v: err %v, want exit %d", ends, err, want)
+		}
+	}
+
+	if spawned != 2 {
+		t.Errorf("two merge-bases and two is-ancestor started %d git processes, want 2", spawned)
+	}
+
+	// A sha may name a tag object, which only git peels.
+	run("tag", "-a", "-m", "t", "obj", "main")
+
+	tag, err := Git(ctx, dir, "rev-parse", "obj")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	spawned = 0
+
+	if _, err = Git(ctx, dir, "merge-base", "--is-ancestor", tag, tag); err != nil || spawned != 1 {
+		t.Errorf("is-ancestor of a tag object: err %v after %d git processes, want none after 1", err, spawned)
+	}
 }
 
 // mergeBaseIs checks main and side's merge base and the exit of main --is-ancestor side.

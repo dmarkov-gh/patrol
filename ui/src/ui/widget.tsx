@@ -79,16 +79,24 @@ export function OpenLink({
   label,
   anchor,
   expand,
+  active,
 }: {
   to: string[]
   label: string
   anchor?: string
   expand?: boolean
+  active?: boolean // the wide tab shows the page
 }) {
   const text = 'Open ' + label
   const Icon = expand ? Maximize : ArrowUpRight
   return (
-    <a href={href(...to) + (anchor ? '#' + anchor : '')} aria-label={text} title={text} className={HEAD_LINK}>
+    <a
+      href={href(...to) + (anchor ? '#' + anchor : '')}
+      aria-label={text}
+      aria-current={active ? 'page' : undefined}
+      title={text}
+      className={clsx(HEAD_LINK, active && 'bg-hover')}
+    >
       <Icon className="size-3.5" />
     </a>
   )
@@ -217,7 +225,7 @@ export function Widget({
         'flex min-w-0 flex-col overflow-hidden',
         alone && panel ? 'border-b border-line' : 'card',
         alone
-          ? 'shrink-0 grow'
+          ? 'shrink-0 grow motion-safe:animate-[expand_.18s_cubic-bezier(.2,.8,.2,1)]'
           : ['grow basis-[calc((100%_+_1rem)*var(--span)/12_-_1rem)]', all ? SPAN[12] : SPAN[span]],
         !all && !short && HEIGHT[tall ? 'tall' : 'plain'],
       )}

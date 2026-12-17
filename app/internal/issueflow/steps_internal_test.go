@@ -113,7 +113,7 @@ func TestStepArgsCarryConfiguredModelAndEffort(t *testing.T) {
 	m := session.NewModels().WithRoles(flowtest.Roles())
 
 	for _, role := range []string{tracker.RoleLead, tracker.RoleCoder} {
-		args := engine.StepArgs(flowtest.Roles(), tracker.KindIssue, &tracker.Step{Role: role, Step: tracker.StepGroom}, "s.json", m.AgentProfile(role).Model, nil)
+		args := engine.StepArgs(flowtest.Roles(), tracker.KindIssue, &tracker.Step{Role: role, Step: tracker.StepGroom}, "s.json", m.AgentProfile(role).Model, nil, nil)
 		want := m.AgentProfile(role).Model
 
 		if got := flagAfter(args, "--model"); got == "" || got != want.Model {
@@ -130,7 +130,7 @@ func TestStepArgsModelOnTheStepWins(t *testing.T) {
 	t.Parallel()
 
 	args := engine.StepArgs(flowtest.Roles(), tracker.KindIssue, &tracker.Step{Role: tracker.RoleLead, Step: tracker.StepGroom, Model: "opus"}, "s.json",
-		session.Model{Model: "sonnet", Effort: "high"}, nil)
+		session.Model{Model: "sonnet", Effort: "high"}, nil, nil)
 
 	if got := flagAfter(args, "--model"); got != "opus" {
 		t.Fatalf("--model %q, want opus", got)
@@ -141,7 +141,7 @@ func TestStepArgsModelOnTheStepWins(t *testing.T) {
 	}
 
 	args = engine.StepArgs(flowtest.Roles(), tracker.KindIssue, &tracker.Step{Role: tracker.RoleCoder, Step: tracker.StepCode, Model: "opus", Effort: "low"}, "s.json",
-		session.Model{Model: "sonnet", Effort: "high"}, nil)
+		session.Model{Model: "sonnet", Effort: "high"}, nil, nil)
 	if got := flagAfter(args, "--effort"); got != "low" {
 		t.Fatalf("--effort %q, want the step's low", got)
 	}

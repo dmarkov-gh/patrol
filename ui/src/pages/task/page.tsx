@@ -23,7 +23,7 @@ import { openProposals } from '../../features/security'
 import { TaskFixture, useTaskTotals } from './shared'
 import { TaskMove } from './task-move'
 import { NextBlock } from './next'
-import { PartsSection } from './parts'
+import { PartsSection, partsChips } from './parts'
 import { TaskWide } from './wide'
 import { ACTIVITY, CHANGES, FILES, PART, PARTS, RENAMED } from './tabs'
 
@@ -100,7 +100,12 @@ export function TaskPage({ taskKey, tab: routeTab, sub }: { taskKey: string; tab
   if (routeTab === PARTS)
     return (
       <div className={panel ? 'px-3 pt-2' : undefined}>
-        <PageHead stack lead={<span className="font-mono text-[13px] text-accent">{taskKey}</span>} title="Parts" />
+        <PageHead
+          stack
+          lead={<span className="font-mono text-[13px] text-accent">{taskKey}</span>}
+          title="Parts"
+          meta={<HeadChips items={partsChips(parts)} />}
+        />
         <PartsSection parts={parts} taskKey={taskKey} />
       </div>
     )
@@ -140,7 +145,7 @@ export function TaskPage({ taskKey, tab: routeTab, sub }: { taskKey: string; tab
         <TaskTrack t={t} taskKey={taskKey} parts={parts} />
         <PlannerHero t={t} taskKey={taskKey} parts={parts} />
         <PagePins page="task" />
-        {move}
+        {!paired && move}
         <div className="flex flex-col empty:hidden">
           <NextBlock
             taskKey={taskKey}
@@ -158,6 +163,7 @@ export function TaskPage({ taskKey, tab: routeTab, sub }: { taskKey: string; tab
             sel={sel}
             onDiff={id => open(CHANGES, id)}
             land={asked === CHANGES}
+            gated={paired}
           />
         </div>
 

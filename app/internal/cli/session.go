@@ -431,7 +431,25 @@ func (c *ChatDone) handOver(k *Ctx, a *app.App, s *session.Session) (func() erro
 		return nil, err
 	}
 
+	if err := takeChatRequests(k.Context, a, s.Name, string(c.Key)); err != nil {
+		return nil, err
+	}
+
 	return func() error { return session.DeleteLater(s.Name, a.Sessions.CloseDelay()) }, nil
+}
+
+// takeChatRequests marks the requests the chat holds taken by task key and prints them.
+func takeChatRequests(ctx context.Context, a *app.App, chat, key string) error {
+	ids, err := a.Instructions.TakeChat(ctx, chat, key)
+	if err != nil {
+		return err
+	}
+
+	for _, id := range ids {
+		fmt.Printf("request #%d taken by %s\n", id, key)
+	}
+
+	return nil
 }
 
 func commitChatCard(ctx context.Context, a *app.App, key string) error {

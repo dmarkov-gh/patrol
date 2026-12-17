@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"patrol/internal/proc"
 )
 
 func readText(t *testing.T, file string) string {
@@ -117,7 +119,7 @@ func TestRestampKeepsNonASCIIConflicts(t *testing.T) {
 		t.Errorf("conflict without markers rewritten: %q", got)
 	}
 
-	stages, err := stagedBlobs(t.Context(), wt)
+	stages, err := proc.UnmergedStages(t.Context(), wt)
 	noErr(t, err)
 
 	for _, p := range []string{marked, bare} {

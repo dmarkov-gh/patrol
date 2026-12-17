@@ -296,7 +296,8 @@
           "issues",
           "jobs",
           "messages",
-          "subscribe"
+          "subscribe",
+          "tasks"
         ]
       },
       {

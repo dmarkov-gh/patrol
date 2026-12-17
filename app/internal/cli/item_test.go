@@ -697,6 +697,20 @@ func TestPartShowDocsThreads(t *testing.T) { //nolint:paralleltest // captureStd
 	}
 }
 
+func TestPrintIssueThreads(t *testing.T) { //nolint:paralleltest // captureStdout swaps os.Stdout
+	lines := []string{"- discussion d1 by ann at a.go:3: use the budget", "- discussion d2 by bob: rename it"}
+	v := &issueDetail{Steps: []tracker.Step{{Step: tracker.StepTeamReview, Attempt: 1, Round: 1, Result: tracker.ResThreads,
+		Output: tracker.Output{Report: strings.Join(lines, "\n")}}}}
+
+	out := captureStdout(t, func() { printIssue(v) })
+
+	for _, want := range lines {
+		if !strings.Contains(out, "\n"+want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+}
+
 func TestCommentAuthorOnlyResearchChatSignsChat(t *testing.T) {
 	t.Parallel()
 

@@ -16,7 +16,7 @@ type closing struct {
 	target  string
 	state   string
 	askRepo string
-	done    []Mark
+	marks   []Mark // as they were before the merge
 	off     bool
 }
 
@@ -45,23 +45,23 @@ func (w *Instructions) Merged(ctx context.Context, task, repo, mr string) error 
 			}
 		}
 
-		return nil
+		return closeEmptyOffers(ctx, tx, at)
 	})
 	if err != nil {
 		return fmt.Errorf("mark instructions of %s in %s: %w", task, repo, err)
 	}
 
 	for _, c := range off {
-		w.tell(ctx, w.audience(ctx, c.target, c.done), removed(c.id))
+		w.tell(ctx, w.audience(ctx, &Instruction{Target: c.target, State: c.state, Marks: c.marks}), removed(c.id))
 	}
 
 	return nil
 }
 
-// settle marks c's repo done by a merge at time at; c.done holds the marks done before this one.
+// settle marks c's repo done by a merge at time at.
 func settle(ctx context.Context, tx *sql.Tx, at int64, c *closing, task, repo, mr string) error {
 	var err error
-	if c.done, err = doneMarks(ctx, tx, c.id); err != nil {
+	if c.marks, err = marksOf(ctx, tx, c.id); err != nil {
 		return err
 	}
 
@@ -126,10 +126,10 @@ func closingBy(ctx context.Context, tx *sql.Tx, task, repo string) ([]closing, e
 	return out, nil
 }
 
-func doneMarks(ctx context.Context, tx *sql.Tx, id int64) ([]Mark, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT repo, done_at FROM instruction_repo WHERE instruction_id = ? AND done_at != 0`, id)
+func marksOf(ctx context.Context, tx *sql.Tx, id int64) ([]Mark, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT repo, done_at FROM instruction_repo WHERE instruction_id = ?`, id)
 	if err != nil {
-		return nil, fmt.Errorf("select done marks: %w", err)
+		return nil, fmt.Errorf("select marks: %w", err)
 	}
 
 	defer func() { _ = rows.Close() }()
@@ -139,14 +139,14 @@ func doneMarks(ctx context.Context, tx *sql.Tx, id int64) ([]Mark, error) {
 	for rows.Next() {
 		var m Mark
 		if err = rows.Scan(&m.Repo, &m.DoneAt); err != nil {
-			return nil, fmt.Errorf("scan done mark: %w", err)
+			return nil, fmt.Errorf("scan mark: %w", err)
 		}
 
 		out = append(out, m)
 	}
 
 	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("read done marks: %w", err)
+		return nil, fmt.Errorf("read marks: %w", err)
 	}
 
 	return out, nil

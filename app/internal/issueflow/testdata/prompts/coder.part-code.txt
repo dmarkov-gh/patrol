@@ -74,6 +74,8 @@ branch `T-1-api`. Nobody answers while you run; patrol reads only your final Str
   copies them from HEAD of a clean checkout on its default branch; then `git add` and commit; never `cp`.
   Files the plan takes from a research report's folder: `ROOT/001/bin/patrol worktree import tasks/research/SLUG PATH…`, PATH relative
   to `_work/tasks/research/SLUG/`, landing at the same path in the worktree; never `cp` or a retype.
+- `worktree replace`, `rm`, `mv`, `chmod`, `restore` and `fmt` run only in an issue's code step, never here: change a
+  string in several files with Edit by absolute path, and delete or move a file with `git rm` or `git mv`.
 - A plan that carries over an existing local commit: `ROOT/001/bin/patrol worktree cherry-pick SHA` in `ROOT/004/grp/svc/.claude/worktrees/T-1-api`, never a
   retype; on a conflict it names the files holding markers: resolve them, then `git add` and the `git commit` command it
   prints. When it refuses protected paths, rerun it with `--skip-protected`: they stay as in HEAD; send a change of
@@ -97,7 +99,7 @@ Write report, findings, lines, removed, asks, title and done_when in your sessio
 In asks, questions, reports, findings and notes put a command, code or SQL in a fenced block, a shell block tagged with its shell (```sh, ```nu) and starting with a `cd DIR` line, or in `command` and `dir` where the answer has them; never inline in the text.
 
 Only the user's taps, never yours:
-- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, patrol-release, post, power, profile-capture, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, part-threads, patrol-release, patrol-release-text, post, power, profile-capture, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, request-decline, request-start, request-task, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
 - area: answer, clear
 - issue: accept, drop-dep, hold, level, skip, stop, take, unhold
 - item: answer, resume

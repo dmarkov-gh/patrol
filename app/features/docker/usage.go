@@ -19,6 +19,9 @@ const (
 
 	usageKey = "docker-usage"
 	diskKey  = "docker-disk"
+
+	// readReserve is the part of a job's time a read leaves unused: one in readReserve.
+	readReserve = 3
 )
 
 // running says the docker feature is ready; the usage jobs start nothing, take no need and leave every idle clock.
@@ -68,6 +71,18 @@ func (d *Docker) down(ctx context.Context, feature string) bool {
 	return true
 }
 
+// readContext ends before ctx, so a hung read leaves down the time to run the checks.
+func readContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return context.WithCancel(ctx)
+	}
+
+	left := time.Until(deadline)
+
+	return context.WithTimeout(ctx, left-left/readReserve)
+}
+
 // refreshUsage reads the containers, their CPU and memory, and the kind namespaces. With docker down it clears what it
 // showed.
 func (d *Docker) refreshUsage(ctx context.Context) error {
@@ -86,8 +101,11 @@ func (d *Docker) refreshUsage(ctx context.Context) error {
 	units := d.powerUnits()
 	v := &DockerUsageView{Up: true, At: now}
 
-	containersErr := d.readContainers(ctx, units, v)
-	namespacesErr := d.readNamespaces(ctx, units, &v.Namespaces)
+	rctx, cancel := readContext(ctx)
+	defer cancel()
+
+	containersErr := d.readContainers(rctx, units, v)
+	namespacesErr := d.readNamespaces(rctx, units, &v.Namespaces)
 
 	if (containersErr != nil || namespacesErr != nil) && d.down(ctx, Name) {
 		d.showUsageDown(now)
@@ -249,7 +267,10 @@ func (d *Docker) refreshDisk(ctx context.Context) error {
 	if d.running() {
 		v.Up = true
 
-		switch err = d.readDisk(ctx, v); {
+		rctx, cancel := readContext(ctx)
+		defer cancel()
+
+		switch err = d.readDisk(rctx, v); {
 		case err == nil:
 		case d.down(ctx, Name):
 			v.Up, err = false, nil

@@ -1,8 +1,9 @@
 import * as DM from '@radix-ui/react-dropdown-menu'
 import clsx from 'clsx'
-import { CircleArrowUp, Hand as HandIcon, Loader2, Tag as TagIcon } from 'lucide-react'
+import { CircleArrowUp, Hand as HandIcon, Loader2, PenLine, Tag as TagIcon } from 'lucide-react'
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 
+import { fixtureState } from '../fixtures/fixture'
 import { checksOf } from '../lib/board'
 import { Bullets, first, stateLabel, stateTone } from '../pages/steward/shared'
 import { href, NARROW_AT, usePanel, useWindowWidth } from '../lib/route'
@@ -144,6 +145,26 @@ function inert(r: Release, retry: string, pushing: boolean): string {
   return pushing ? 'A release is running' : ''
 }
 
+type ReleaseText = NonNullable<Release['text']>
+
+const WRITING = 'Editor is writing the text'
+
+// The release text of the preview's ?state=release-writing and release-failed.
+const FIXTURE_TEXT: Record<string, Pick<ReleaseText, 'state' | 'why'> | undefined> = {
+  'release-writing': { state: 'started' },
+  'release-failed': { state: 'failed', why: 'editor wrote no release text: timeout' },
+}
+
+function shownText(text?: ReleaseText): ReleaseText | undefined {
+  const over = FIXTURE_TEXT[fixtureState() ?? '']
+  return over ? { at: 0, ...text, ...over } : text
+}
+
+function writeLabel(text?: ReleaseText): string {
+  if (text?.state === 'failed') return 'Retry'
+  return text?.id ? 'Write again' : 'Write with editor'
+}
+
 // The release block at the foot of Updates: commits since the last tag, the last run and Release, or Retry after a
 // failed push with its tag.
 export function ReleaseBlock({ r }: { r: Release }) {
@@ -153,7 +174,13 @@ export function ReleaseBlock({ r }: { r: Release }) {
   const [value, setValue] = useState(r.patch ?? '')
   const [at, setAt] = useState({ next: r.patch ?? '', minor: r.minor ?? '' })
   const tag = retry || value.trim()
-  const [notes, setNotes] = useState('')
+  const text = shownText(r.text)
+  const textId = text?.id ?? 0
+  // The user's edit holds for the text it was made on; a newer text replaces it.
+  const [edit, setEdit] = useState<{ id: number; value: string }>()
+  const notes = edit?.id === textId ? edit.value : (text?.text ?? (r.subjects ?? []).join('\n'))
+  const write = useAction('patrol-release-text')
+  const writing = text?.state === 'started' || write.busy
   const a = useAction('patrol-release', retry ? { version: tag } : { version: tag, notes })
   const page = useAction('patrol-release', { version: run?.tag ?? '' })
   const pushing = run?.state === 'started' || a.busy
@@ -164,7 +191,7 @@ export function ReleaseBlock({ r }: { r: Release }) {
     if (retry) return void a.fire()
     setAt({ next: r.patch ?? '', minor: r.minor ?? '' })
     setValue(r.patch ?? '')
-    setNotes((r.subjects ?? []).join('\n'))
+    setEdit(undefined)
     setOpen(true)
   }
   return (
@@ -234,22 +261,48 @@ export function ReleaseBlock({ r }: { r: Release }) {
             value={value}
             onValue={setValue}
             verb="Release"
-            note="Pushes one signed commit and the tag to origin."
+            busy={writing}
+            note={writing ? WRITING : 'Pushes one signed commit and the tag to origin.'}
             onCancel={() => setOpen(false)}
             onConfirm={() => {
               setOpen(false)
               void a.fire()
             }}
           >
-            <div className="mt-2 pb-1 text-[11.5px] text-faint">Description</div>
+            <div className="mt-2 flex items-center pb-1 text-[11.5px] text-faint">
+              Description
+              <button
+                type="button"
+                aria-disabled={writing || undefined}
+                title={writing ? WRITING : undefined}
+                onClick={() => {
+                  if (!writing) void write.fire()
+                }}
+                className={clsx(RELEASE_BTN, 'ml-auto text-fg', writing && 'cursor-progress')}
+              >
+                {writing ? <Loader2 className="size-3.5 animate-spin" /> : <PenLine className="size-3.5" />}
+                {writeLabel(text)}
+              </button>
+            </div>
             <textarea
               aria-label="Description"
               value={notes}
-              rows={5}
-              onChange={e => setNotes(e.target.value)}
+              rows={10}
+              readOnly={writing}
+              onChange={e => setEdit({ id: textId, value: e.target.value })}
               onKeyDown={keepKeys}
               className="block w-full min-w-0 rounded-lg border border-line bg-bg px-2 py-1 text-[12px] outline-none focus:border-accent/60"
             />
+            {!writing && text?.state === 'failed' && (
+              <div className="mt-1 text-[11.5px] break-words">
+                <ToneText tone="fail">{text.why}</ToneText>
+              </div>
+            )}
+            {!writing && !!text?.behind && (
+              <div className="mt-1 text-[11.5px] text-mute">
+                {text.behind === 1 ? '1 newer commit is' : `${text.behind} newer commits are`} not in the text
+              </div>
+            )}
           </MergeTagBody>
         </div>
       )}

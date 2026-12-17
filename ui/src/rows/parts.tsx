@@ -1,4 +1,5 @@
 import clsx from 'clsx'
+import { FileText } from 'lucide-react'
 import { Fragment, isValidElement, useState, type ReactNode } from 'react'
 
 import { refName } from '../lib/board'
@@ -15,6 +16,23 @@ import type { TaskRow, Tone } from '../lib/types'
 
 function InlineAct({ a, merging, onMerging }: { a: Inline; merging: boolean; onMerging: (open: boolean) => void }) {
   if (a.merge) return <MergeTag m={a.merge} open={merging} onOpenChange={onMerging} />
+  if (a.view) {
+    const { title, onOpen } = a.view
+    return (
+      <button
+        type="button"
+        title={title}
+        aria-label={title}
+        onClick={e => {
+          e.stopPropagation()
+          onOpen()
+        }}
+        className="inline-flex size-7 flex-none cursor-pointer items-center justify-center rounded-lg text-mute transition-colors hover:bg-hover hover:text-fg"
+      >
+        <FileText className="size-3.5" />
+      </button>
+    )
+  }
   if (a.link) {
     const { href: to, title, ci } = a.link
     if (!ci) return <OpenBtn href={to} title={title} />

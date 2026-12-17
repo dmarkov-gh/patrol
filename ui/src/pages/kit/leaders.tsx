@@ -534,9 +534,17 @@ function sharedDemo(name: string, fixture: Fixture): ReactNode {
       return (
         <Frame>
           <StageTrack
-            t={{ steps: PART, at: 1, tone: 'you', skipped: n => ROUTE[n] === 'skipped', failed: n => n === 2 }}
+            t={{
+              steps: PART,
+              at: 1,
+              tone: 'you',
+              asks: true,
+              skipped: n => ROUTE[n] === 'skipped',
+              failed: n => n === 2,
+            }}
             head={stepDoers}
           />
+          <StageTrack t={{ steps: PART, at: 1, tone: 'you', label: 'resume' }} />
           <StageTrack t={{ steps: PART, at: 2, label: 'checks' }} head={stepDoers} />
           <StageLanes
             lanes={[

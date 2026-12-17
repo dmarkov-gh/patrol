@@ -87,6 +87,58 @@ func TestCopyIgnoredRefresh(t *testing.T) {
 	}
 }
 
+func TestCopyIgnoredMirror(t *testing.T) {
+	t.Parallel()
+	repos, W := t.TempDir(), t.TempDir()
+	R := filepath.Join(repos, "grp", "svc")
+
+	if err := os.MkdirAll(R, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	sh(t, R, "git init -q -b main && printf 'rules/\\nkeep/\\nabsent/\\n' | tee .worktreeinclude > .gitignore")
+
+	for _, p := range []string{"rules/stale", "keep/old"} {
+		writeAt(t, filepath.Join(R, p), "r", time.Now())
+	}
+
+	writeAt(t, filepath.Join(repos, "src", "rules", "new"), "s", time.Now())
+	writeAt(t, filepath.Join(W, "rules", "stale"), "w", time.Now())
+
+	var errOut bytes.Buffer
+
+	tk := &Tasks{paths: &paths.Paths{Repos: repos}, stderr: &errOut, worktree: DefaultWorktree()}
+	tk.worktree.Mirror = []repocfg.Mirror{
+		{Path: "rules", From: "src/rules"},
+		{Path: "absent", From: "src/rules"},
+		{Path: "keep", From: "src/none"},
+	}
+
+	if err := tk.copyIgnored(t.Context(), R, W); err != nil {
+		t.Fatal(err)
+	}
+
+	for path, want := range map[string]string{
+		"rules/new":   "s",
+		"rules/stale": "<missing>",
+		"absent":      "<missing>",
+		"keep/old":    "r",
+	} {
+		data, err := os.ReadFile(filepath.Join(W, path))
+		if err != nil {
+			data = []byte("<missing>")
+		}
+
+		if string(data) != want {
+			t.Errorf("%s = %q, want %q", path, data, want)
+		}
+	}
+
+	if !strings.Contains(errOut.String(), "src/none") {
+		t.Errorf("no warning for the missing source: %q", errOut.String())
+	}
+}
+
 func TestCopyIgnoredFillsMissing(t *testing.T) {
 	t.Parallel()
 	R, W, away := t.TempDir(), t.TempDir(), t.TempDir()
@@ -843,8 +895,22 @@ func TestWorktreeRefreshValidate(t *testing.T) {
 func TestWorktreeSetupOf(t *testing.T) {
 	t.Parallel()
 
+	global := []repocfg.Mirror{{Path: "g", From: "g/src"}}
+	own := []repocfg.Mirror{{Path: "o", From: "o/src"}}
 	tk := &Tasks{paths: &paths.Paths{Repos: "/r"}, worktree: DefaultWorktree(),
-		repositories: repocfg.Config{"x": {Worktree: WorktreeSetup{Setup: []string{"make", "dev"}}}}}
+		repositories: repocfg.Config{
+			"x": {Worktree: WorktreeSetup{Setup: []string{"make", "dev"}}},
+			"m": {Worktree: WorktreeSetup{Mirror: own}},
+		}}
+	tk.worktree.Mirror = global
+
+	if got, _ := tk.WorktreeSetupOf("m"); !slices.Equal(got.Mirror, own) {
+		t.Errorf("repo m mirror: %+v", got.Mirror)
+	}
+
+	if got, _ := tk.WorktreeSetupOf("x"); !slices.Equal(got.Mirror, global) {
+		t.Errorf("repo x mirror: %+v", got.Mirror)
+	}
 
 	got, by := tk.WorktreeSetupOf("y")
 	if want := DefaultWorktree().WorktreeSetup; !slices.Equal(got.Copy, want.Copy) || !slices.Equal(got.Setup, want.Setup) ||

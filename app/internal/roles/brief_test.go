@@ -23,7 +23,7 @@ func areaRow(t *testing.T, tb *roles.Table, agent string) *roles.Row {
 	}
 
 	row := tb.For(agent, roles.Area)
-	row.Outputs = a.BoundOutputs(row.Outputs)
+	row.Outputs = a.BoundOutputs(row.Outputs, a.Scope != area.ScopePatrol)
 
 	return row
 }

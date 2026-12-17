@@ -155,10 +155,13 @@ type LineProps = {
   sel?: string
   onDiff: (tree: string) => void
   toWide: boolean
+  gated?: boolean
 }
 
 // The chain's lines: worktree, MR, release, then rollouts with the check pick and the part's rollout taps.
-function ChainLines({ c, ...p }: LineProps & { c: Chain }) {
+function ChainLines({ c, gated, ...p }: LineProps & { c: Chain }) {
+  // The task's own check pick and prod deploy, which the your-move block holds.
+  const held = (key?: string) => !!gated && key === p.taskKey
   const owner = c.part
   const tapAt = owner && tapsOf(owner) ? c.ro.find(failed) : undefined
   const alone = owner && rolloutAcceptable(owner) && !tapAt
@@ -173,9 +176,9 @@ function ChainLines({ c, ...p }: LineProps & { c: Chain }) {
         </div>
       )}
       {c.mr && <MRLine m={c.mr} hideKey />}
-      {c.rel && <ReleaseLine r={c.rel} hideKey />}
+      {c.rel && !(c.rel.prod === 'manual' && held(c.rel.key)) && <ReleaseLine r={c.rel} hideKey />}
       {c.ro.map(r => {
-        const choosing = rolloutChoosing(r)
+        const choosing = rolloutChoosing(r) && !held(r.key)
         const taps = owner && r === tapAt
         return (
           <Fragment key={r.id}>
@@ -241,6 +244,7 @@ export function TaskChains({
   onDiff,
   wide,
   land,
+  gated,
 }: {
   t?: TaskRow
   taskKey: string
@@ -252,6 +256,7 @@ export function TaskChains({
   onDiff: (tree: string) => void
   wide?: boolean
   land?: boolean // scrolls to and flashes the Section once a chain renders
+  gated?: boolean // a your-move block holds the check pick and prod deploy
 }) {
   const b = useBoard()
   const panel = usePanel()
@@ -260,9 +265,9 @@ export function TaskChains({
   useEffect(() => {
     if (land && shown) return flashTo('t-chains')
   }, [land, shown])
-  // Only the task page in the panel opens a diff in the wide tab; the part page scrolls to its own Changes.
-  const toWide = panel && !part && !wide
-  const lp = { taskKey, detail, sel, onDiff, toWide }
+  // In the panel a diff opens in the wide tab.
+  const toWide = panel && !wide
+  const lp = { taskKey, detail, sel, onDiff, toWide, gated }
   if (part) {
     const own = all.find(c => c.part?.id === part.id)
     if (!own) return null

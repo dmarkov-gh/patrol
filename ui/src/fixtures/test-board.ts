@@ -56,6 +56,7 @@ export function testBoard({ steward, ...rest }: Over = {}): Board {
     repos: [],
     repo_facts: [],
     instruction_use: [],
+    instruction_targets: [],
     alerts: [],
     causes: [],
     jobs: [],

@@ -133,7 +133,7 @@ func TestOutsideMatchesMigrationPlaceholder(t *testing.T) {
 
 	const dir = "app/internal/store/migrations/"
 
-	for _, name := range []string{"<timestamp>_x.sql", "<new timestamp>_x.sql", "<new>_x.sql"} {
+	for _, name := range []string{"<timestamp>_x.sql", "<new timestamp>_x.sql", "<new>_x.sql", "YYYYMMDDHHMMSS_x.sql"} {
 		if out := Outside([]string{dir + "20261114184439_x.sql"}, []string{dir + name}, nil); out != nil {
 			t.Errorf("%s: %+v", name, out)
 		}
@@ -147,6 +147,7 @@ func TestOutsideBlocksPlaceholderOtherMigration(t *testing.T) {
 
 	for _, tc := range []struct{ planned, changed string }{
 		{dir + "<timestamp>_y.sql", dir + "20261114184439_x.sql"},
+		{dir + "YYYYMMDDHHMMSS_y.sql", dir + "20261114184439_x.sql"},
 		{dir + "<timestamp>_x.sql", "other/dir/20261114184439_x.sql"},
 		{dir + "<timestamp>_x.sql", dir + "x.sql"},
 		{dir + "<timestamp>_x.sql", dir + "<timestamp>_x.sql"},
@@ -447,6 +448,39 @@ func TestDesignLayoutNameAsCheck(t *testing.T) {
 	}
 }
 
+func TestInstructionsSchemaIsFlat(t *testing.T) {
+	t.Parallel()
+
+	raw, err := json.Marshal(InstructionsSchema([]string{"a.b", "c.d"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var s struct {
+		Items struct {
+			Required   []string `json:"required"`
+			Properties map[string]struct {
+				Enum []string `json:"enum"`
+			} `json:"properties"`
+		} `json:"items"`
+	}
+
+	if err = json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.Contains(string(raw), "oneOf") || !slices.Equal(s.Items.Properties["target"].Enum, []string{"a.b", "c.d"}) ||
+		!slices.Equal(s.Items.Required, []string{"target", "text"}) {
+		t.Errorf("instructions schema %s, want one flat object with the target enum and target, text required", raw)
+	}
+
+	for _, mode := range []Mode{ModePart, ModeMR} {
+		if strings.Contains(Schema(mode, nil), `"instructions"`) {
+			t.Errorf("%s without targets has instructions", mode)
+		}
+	}
+}
+
 func TestSchema(t *testing.T) {
 	t.Parallel()
 
@@ -467,7 +501,7 @@ func TestSchema(t *testing.T) {
 			} `json:"properties"`
 		}
 
-		if err := json.Unmarshal([]byte(Schema(mode)), &s); err != nil {
+		if err := json.Unmarshal([]byte(Schema(mode, []string{"a.b"})), &s); err != nil {
 			t.Fatal(err)
 		}
 
@@ -515,7 +549,7 @@ func TestSchemaListsUnrun(t *testing.T) {
 			} `json:"properties"`
 		}
 
-		if err := json.Unmarshal([]byte(Schema(mode)), &s); err != nil {
+		if err := json.Unmarshal([]byte(Schema(mode, nil)), &s); err != nil {
 			t.Fatal(err)
 		}
 

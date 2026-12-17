@@ -7,6 +7,10 @@ export interface Func {
   name: string;
   count: number /* int */;
 }
+export interface Feature {
+  name: string;
+  goroutines: number /* int */;
+}
 export interface Pool {
   max: number /* int */;
   open: number /* int */;
@@ -53,6 +57,7 @@ export interface Reading {
   uptime_s: number /* int64 */;
   goroutines: number /* int */;
   funcs: Func[];
+  features: Feature[];
   pools: { [key: string]: Pool};
   queries: { [key: string]: Query[]};
   heap_live: number /* uint64 */;

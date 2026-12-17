@@ -320,6 +320,24 @@ export const EVENT_KINDS = {
     ],
     "keys": []
   },
+  "patrol.release-text-failed": {
+    "features": [
+      "issues"
+    ],
+    "keys": []
+  },
+  "patrol.release-text-started": {
+    "features": [
+      "issues"
+    ],
+    "keys": []
+  },
+  "patrol.release-text-written": {
+    "features": [
+      "issues"
+    ],
+    "keys": []
+  },
   "patrol.restarted": {
     "features": [
       "app"
@@ -842,6 +860,12 @@ export const BOARD_SECTIONS = {
       "pocket"
     ]
   },
+  "instruction_targets": {
+    "feature": "prompts",
+    "routes": [
+      "*"
+    ]
+  },
   "instruction_use": {
     "feature": "prompts",
     "routes": [
@@ -972,6 +996,12 @@ export const BOARD_SECTIONS = {
       "*"
     ]
   },
+  "plugins": {
+    "feature": "plugins",
+    "routes": [
+      "patrol"
+    ]
+  },
   "power": {
     "feature": "docker",
     "routes": [
@@ -1087,6 +1117,12 @@ export const BOARD_SECTIONS = {
     "routes": [
       "issues",
       "patrol",
+      "tasks"
+    ]
+  },
+  "task_queue": {
+    "feature": "tasks",
+    "routes": [
       "tasks"
     ]
   },
@@ -1778,6 +1814,17 @@ export const PAGE_COMMANDS = {
       "optional": true
     }
   ],
+  "part-threads": [
+    {
+      "name": "id",
+      "kind": "id"
+    },
+    {
+      "name": "note",
+      "kind": "text",
+      "optional": true
+    }
+  ],
   "patrol-release": [
     {
       "name": "version",
@@ -1789,6 +1836,7 @@ export const PAGE_COMMANDS = {
       "optional": true
     }
   ],
+  "patrol-release-text": [],
   "pin": [
     {
       "name": "route",
@@ -2018,6 +2066,28 @@ export const PAGE_COMMANDS = {
       "optional": true
     }
   ],
+  "request-decline": [
+    {
+      "name": "id",
+      "kind": "id"
+    },
+    {
+      "name": "text",
+      "kind": "text"
+    }
+  ],
+  "request-start": [
+    {
+      "name": "id",
+      "kind": "id"
+    }
+  ],
+  "request-task": [
+    {
+      "name": "id",
+      "kind": "id"
+    }
+  ],
   "research-delete": [
     {
       "name": "slug",
@@ -2129,6 +2199,11 @@ export const PAGE_COMMANDS = {
     {
       "name": "id",
       "kind": "id"
+    },
+    {
+      "name": "note",
+      "kind": "text",
+      "optional": true
     }
   ],
   "review-verdict": [
@@ -2505,7 +2580,9 @@ export type CommandArgs = {
   "part-retry": { id: number; step: "plan" | "code" | "checks" | "review" | "test" | "make" | "draft" | "ship" | "ci" | "team-review" | "merged" | "rollout"; note?: string }
   "part-skip": { id: number; step: "review" | "test" | "make" | "ci" | "team-review" | "rollout"; text: string }
   "part-stop": { id: number; note?: string }
+  "part-threads": { id: number; note?: string }
   "patrol-release": { version: string; notes?: string }
+  "patrol-release-text": Record<string, never>
   "pin": { route: string; widget?: string; size?: "1x1" | "1x2" | "2x1" | "2x2" | "3x1" | "3x2" | "4x1" | "4x2"; page?: "patrol" | "issues" | "tasks" | "reviews" | "task" | "sidebar" }
   "pin-order": { ids: number[] }
   "pin-size": { id: number; size: "1x1" | "1x2" | "2x1" | "2x2" | "3x1" | "3x2" | "4x1" | "4x2" | "s" | "l" }
@@ -2534,6 +2611,9 @@ export type CommandArgs = {
   "repo-analyze": { repo: string }
   "repo-sync": { path: string }
   "repos-chat": { repos: string[]; branch?: string; model?: string; effort?: string; browser?: "cmux" | "none" }
+  "request-decline": { id: number; text: string }
+  "request-start": { id: number }
+  "request-task": { id: number }
   "research-delete": { slug: string }
   "reset": Record<string, never>
   "restart": { task: string }
@@ -2547,7 +2627,7 @@ export type CommandArgs = {
   "review-retry": { id: number; step: "review" | "refute" | "post"; note?: string }
   "review-seen": { ids: number[] }
   "review-stop": { id: number; note?: string }
-  "review-take": { id: number }
+  "review-take": { id: number; note?: string }
   "review-verdict": { id: number; verdict: "approve" | "need-work" }
   "rollout-cancel": { id: number }
   "rollout-delete": { id: number }
@@ -2755,7 +2835,13 @@ export const PAGE_COMMAND_ENTRIES = {
   "part-stop": [
     "loopback"
   ],
+  "part-threads": [
+    "loopback"
+  ],
   "patrol-release": [
+    "loopback"
+  ],
+  "patrol-release-text": [
     "loopback"
   ],
   "pin": [
@@ -2840,6 +2926,15 @@ export const PAGE_COMMAND_ENTRIES = {
     "loopback"
   ],
   "repos-chat": [
+    "loopback"
+  ],
+  "request-decline": [
+    "loopback"
+  ],
+  "request-start": [
+    "loopback"
+  ],
+  "request-task": [
     "loopback"
   ],
   "research-delete": [

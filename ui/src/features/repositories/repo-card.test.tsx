@@ -92,9 +92,10 @@ const review = (over: Partial<ItemView>): ItemView => ({
 const instruction = (over: Partial<InstructionRow>): InstructionRow => ({
   id: 11,
   text: 'Move the client',
-  target: 'repo:g/p repo:g/other',
+  target: 'tasks.request',
   source: 'user',
   state: 'on',
+  marks: [{ repo: 'g/p' }, { repo: 'g/other' }],
   ...over,
 })
 
@@ -306,8 +307,8 @@ describe('MRs, reviews and instructions', () => {
         instruction({}),
         instruction({ id: 12, text: 'Off one', state: 'off' }),
         instruction({ id: 13, text: 'Done here', marks: [{ repo: 'g/p', done: true }] }),
-        instruction({ id: 14, text: 'Elsewhere', target: 'repo:g/other' }),
-        instruction({ id: 15, text: 'Everyone', target: '' }),
+        instruction({ id: 14, text: 'Elsewhere', marks: [{ repo: 'g/other' }] }),
+        instruction({ id: 15, text: 'In every repo', target: 'tasks.texts', marks: undefined }),
       ],
     })
     render(<RepoCard repo="g/p" />)
@@ -316,7 +317,7 @@ describe('MRs, reviews and instructions', () => {
       '#/patrol/feature/prompts/instructions#instruction-11',
     )
     expect(i.getByText('g/other')).toBeTruthy()
-    expect(i.queryByText(/Off one|Done here|Elsewhere|Everyone/)).toBeNull()
+    expect(i.queryByText(/Off one|Done here|Elsewhere|In every repo/)).toBeNull()
   })
 
   it('says there are none', () => {

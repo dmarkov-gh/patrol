@@ -46,3 +46,4 @@ runtime-read|loop|Runtime reads|||refresh=false stop=false busy=false quiet=fals
 agent-act|loop|Agent acts|||refresh=false stop=false busy=false quiet=false own=false gated=false|listens on the act socket; carries out a chat's answer
 web|loop|Web|||refresh=false stop=false busy=false quiet=false own=false gated=false|serves the page; pushes board changes
 remote|loop|Remote|||refresh=false stop=false busy=false quiet=false own=false gated=false|listens on remote.addr; serves paired phones; reads tailscale serve status; turns tailscale serve on and off; checks the LAN certificate; serves paired phones on the LAN
+repo-watch|loop|Repo watch|||refresh=false stop=false busy=false quiet=false own=false gated=false|watches worktrees and fetches; re-reads only changed repos

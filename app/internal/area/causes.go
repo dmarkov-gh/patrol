@@ -32,7 +32,7 @@ type Cause struct {
 func noop(out *Output) bool {
 	if len(out.Actions)+len(out.Issues)+len(out.Instructions)+len(out.AskOff)+len(out.Asks)+len(out.Checks)+
 		len(out.Messages)+len(out.Deep)+len(out.Subscribe)+len(out.Unsubscribe)+len(out.Jobs)+len(out.Broken)+
-		len(out.Triage)+len(out.Levels)+len(out.LandedChecked) > 0 {
+		len(out.Triage)+len(out.Levels)+len(out.LandedChecked)+len(out.Tasks) > 0 {
 		return false
 	}
 

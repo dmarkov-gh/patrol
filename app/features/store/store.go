@@ -427,6 +427,11 @@ func (s *Store) measureLocked(ctx context.Context) error {
 		return err
 	}
 
+	deferred, err := s.h.DeferredCleans(ctx, now)
+	if err != nil {
+		return err
+	}
+
 	byClass := map[string]disk.Sample{}
 	for _, sample := range samples {
 		byClass[sample.Class] = sample
@@ -439,7 +444,7 @@ func (s *Store) measureLocked(ctx context.Context) error {
 		sample := byClass[c.Name]
 
 		row := page.DiskClass{Name: c.Name, Owner: c.Owner, Bytes: sample.Bytes, Files: sample.Files, Budget: int64(c.Budget),
-			Growth: sample.Growth, ReportOnly: c.ReportOnly}
+			Growth: sample.Growth, ReportOnly: c.ReportOnly, AwaitsClean: deferred[c.Name]}
 		if c.Retention > 0 {
 			row.Retention = page.ShortDuration(c.Retention)
 		}

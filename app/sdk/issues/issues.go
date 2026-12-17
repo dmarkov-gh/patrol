@@ -23,6 +23,8 @@ type Service interface {
 	// last pushed release while it is unsettled.
 	Release(ctx context.Context, tag, notes string) error
 	CheckRelease(ctx context.Context) error
+	// WriteReleaseText has editor write the text of the next release in the background; it releases nothing.
+	WriteReleaseText(ctx context.Context) error
 	// CheckPulls reads the open pull requests of patrol's GitHub repository.
 	CheckPulls(ctx context.Context) error
 	// TakePull files the pull request number of that repository as an issue.

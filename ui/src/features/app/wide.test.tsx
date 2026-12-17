@@ -39,7 +39,7 @@ afterEach(() => {
 const row = (id: number, over: Partial<InstructionRow> = {}): InstructionRow => ({
   id,
   text: `Text of ${id}`,
-  target: '',
+  target: 'tasks.texts',
   source: 'user',
   state: 'on',
   ...over,
@@ -83,13 +83,16 @@ describe('PatrolWide widgets', () => {
     expect(heads().map(t => t?.replace(/\d.*$/, ''))).toEqual(['Garage', 'Engine', 'Runtime', 'Activity'])
   })
 
-  it('draws no Pins and no Instructions, with pins and instructions on the board', () => {
-    const { container } = render(<PatrolWide b={testBoard({ pins: pinsView(3), instructions: [row(1)] })} />)
+  it('links Instructions at the first waiting one and Critters, and draws no Pins', () => {
+    const instructions = [row(1), row(2, { state: 'proposed' })]
+    const { container } = render(<PatrolWide b={testBoard({ pins: pinsView(3), instructions })} />)
+    expect(screen.getByRole('link', { name: /^Instructions/ }).getAttribute('href')).toBe(
+      '#/patrol/feature/prompts/instructions#instruction-2',
+    )
+    expect(screen.getByRole('link', { name: /^Critters/ }).getAttribute('href')).toBe('#/patrol/critters')
     expect(container.querySelector('section#patrol-pins')).toBeNull()
     expect(container.querySelector('[aria-busy]')).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Pins' })).toBeNull()
-    expect(screen.queryByRole('heading', { name: 'Instructions' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Open Instructions' })).toBeNull()
   })
 
   it('draws no Team, Jobs, Power or Areas widget', () => {

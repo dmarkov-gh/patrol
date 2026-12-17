@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NextDue, RolloutLine, rolloutState } from './rollout-row'
@@ -30,6 +30,28 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+})
+
+describe('the report', () => {
+  it('opens one report of all finished checks', () => {
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    const r = rowOf({
+      checks: [
+        { name: '0m', mark: '✓', tone: 'done', text: 'old long record' },
+        { name: '15m', mark: '✕', tone: 'fail', text: 'errors up', report: '- pods: 2\n- metrics: p95 up' },
+        { name: '30m', mark: '…', tone: 'work' },
+        { name: '1h', mark: '', tone: 'idle' },
+      ],
+    })
+    render(<RolloutLine r={r} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Report' }))
+    const doc = screen.getByRole('dialog')
+    expect([...doc.querySelectorAll('h2')].map(h => h.textContent)).toEqual(['0m ✓', '15m ✕'])
+    expect(doc.textContent).toContain('old long record')
+    expect([...doc.querySelectorAll('li')].map(l => l.textContent)).toEqual(['pods: 2', 'metrics: p95 up'])
+    expect(fetched).not.toHaveBeenCalled()
+    fetched.mockRestore()
+  })
 })
 
 describe('a check that is due', () => {

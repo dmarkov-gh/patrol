@@ -247,6 +247,14 @@ func GitEnv(ctx context.Context, dir string, env []string, args ...string) (stri
 	h := From(ctx)
 	ctx = With(ctx, h)
 
+	if out, ok, err := mergeBaseFromFiles(ctx, &h.mergeBases, dir, env, args); ok {
+		if cerr := checkBeforeAnswer(ctx, dir); cerr != nil {
+			return "", cerr
+		}
+
+		return out, err
+	}
+
 	return cachedMergeBase(&h.mergeBases, dir, env, args, func() (string, error) {
 		out, err := gitEnv(ctx, dir, env, "", args...)
 

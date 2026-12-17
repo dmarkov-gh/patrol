@@ -24,10 +24,12 @@ type Extra struct {
 	// Commented says patrol posted under a comment rule; Unseen, that a rule acted and the user has not seen it.
 	Commented bool `json:"commented,omitempty"`
 	Unseen    bool `json:"unseen,omitempty"`
-	// Replies are the author's answers on my threads, oldest first; Verdict is the user's approve or need-work.
-	Replies []string `json:"replies,omitempty"`
-	Verdict string   `json:"verdict,omitempty"`
-	Ready   bool     `json:"ready,omitempty"` // a part's MR is out of draft
+	// Replies are the answers on my threads and the author's comments, oldest first; RepliesRead, which SetExtra does not
+	// write, is how many of them a finished review step has covered.
+	Replies     []string `json:"replies,omitempty"`
+	RepliesRead int      `json:"replies_read,omitempty"`
+	Verdict     string   `json:"verdict,omitempty"` // the user's approve or need-work
+	Ready       bool     `json:"ready,omitempty"`   // a part's MR is out of draft
 	// Described is the description patrol last wrote to a part's MR.
 	Described string `json:"described,omitempty"`
 	// Reviewer is the comma-joined usernames a part's MR goes to, or NoReviewer: picked from a pool by code, else by
@@ -53,6 +55,11 @@ func (x *Extra) Reviewers() []string {
 	}
 
 	return names
+}
+
+// Unread are the replies no finished review step has covered.
+func (x *Extra) Unread() []string {
+	return x.Replies[min(max(x.RepliesRead, 0), len(x.Replies)):]
 }
 
 // ReviewerText is names as Extra.Reviewer stores them.
@@ -285,6 +292,64 @@ func (t *txn) restart(ctx context.Context, i *Item) error {
 	return t.log(ctx, EventState, RolePatrol, i.ID, 0, map[string]any{keyFrom: i.State, keyTo: StateWorking, keyWaiting: Waiting{}})
 }
 
+// ReviewAgain is the user's new attempt at level review of a review that is done or waits for its author. Auto and an
+// approve verdict stay: they mark an approval that stands on the MR.
+func (s *Store) ReviewAgain(ctx context.Context, id int64, note string) error {
+	return s.change(ctx, func(t *txn) error {
+		i, err := scanItem(t.QueryRowContext(ctx, `SELECT `+itemColumns+` FROM item WHERE id = ?`, id))
+		if err != nil {
+			return fmt.Errorf("item %d: %w", id, err)
+		}
+
+		if !i.Again() {
+			return fmt.Errorf("%w: #%d is a %s, not a review done or waiting for its author", ErrState, id,
+				strings.TrimSpace(fmt.Sprintf("%s %s %s", i.Kind, i.State, i.Waiting.Reason)))
+		}
+
+		i.Shape.Level = LevelReview
+		if serr := t.setShape(ctx, id, &i.Shape); serr != nil {
+			return serr
+		}
+
+		if _, err = t.ExecContext(ctx, `UPDATE item SET commented = 0, unseen = 0,
+			verdict = CASE WHEN verdict = ? THEN '' ELSE verdict END WHERE id = ?`, contract.VerdictNeedWork, id); err != nil {
+			return fmt.Errorf("review %d: %w", id, err)
+		}
+
+		if serr := t.setState(ctx, id, AuthorUser, StateWorking, Waiting{}); serr != nil {
+			return serr
+		}
+
+		return t.startByHand(ctx, id, note)
+	})
+}
+
+// Again says the user may start the review again: it is done or waits for its author.
+func (i *Item) Again() bool {
+	return i.Kind == KindReview && (i.State == StateDone || i.waitsFor(WaitAuthor))
+}
+
+// StartByHand pins a review the user took against the intake and keeps their note, when any, answered by patrol.
+func (s *Store) StartByHand(ctx context.Context, id int64, note string) error {
+	return s.change(ctx, func(t *txn) error { return t.startByHand(ctx, id, note) })
+}
+
+func (t *txn) startByHand(ctx context.Context, id int64, note string) error {
+	if _, err := t.ExecContext(ctx, `UPDATE item SET run = ?, updated = ? WHERE id = ?`, RunStart, t.at, id); err != nil {
+		return fmt.Errorf("review %d: %w", id, err)
+	}
+
+	if err := t.log(ctx, EventControl, AuthorUser, id, 0, map[string]any{keyRun: RunStart}); err != nil {
+		return err
+	}
+
+	if note = strings.TrimSpace(note); note == "" {
+		return nil
+	}
+
+	return t.answerRetry(ctx, id, AuthorUser, StepReview, note, 0)
+}
+
 // reviewedAfter is the head the review read once the poll's head came: a rebase that kept the patches keeps it read.
 func reviewedAfter(i *Item, m *MRReview) string {
 	if m.Rebased && i.SHA != "" && i.SHA == i.Extra.Head {
@@ -392,9 +457,11 @@ func (s *Store) SetExtra(ctx context.Context, id int64, actor string, fn func(*E
 	})
 }
 
-// setReviewed records the head a review step read: the next one reviews only what came after it.
+// setReviewed records the head and the replies a review step read: the next one reviews only what came after them. No
+// reply is stored while a review is in work, so the step read all there are.
 func (t *txn) setReviewed(ctx context.Context, id int64, sha string) error {
-	if _, err := t.ExecContext(ctx, `UPDATE item SET sha = ?, updated = ? WHERE id = ? AND kind = 'review'`, sha, t.at, id); err != nil {
+	if _, err := t.ExecContext(ctx, `UPDATE item SET sha = ?, replies_read = json_array_length(replies), updated = ?
+		WHERE id = ? AND kind = 'review'`, sha, t.at, id); err != nil {
 		return fmt.Errorf("review %d: %w", id, err)
 	}
 

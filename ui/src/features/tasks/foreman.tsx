@@ -4,6 +4,7 @@ import { type ReactNode, useState } from 'react'
 
 import {
   askAction,
+  AskRow,
   Crew,
   Critter,
   currentStep,
@@ -38,6 +39,7 @@ import {
   RunControl,
   runningStep,
   setPersistent,
+  shipAsks,
   shipTasks,
   skippableSteps,
   StageLanes,
@@ -51,6 +53,7 @@ import {
   useJournal,
   useLoadedBoard,
   useNow,
+  usePair,
   usePersistent,
   useUserAct,
   WideGrid,
@@ -116,7 +119,11 @@ function partsStep(t: TaskCard) {
   return p ? stepName(currentStep(p)) : ''
 }
 
-const WAITING_LINES = ['waits on Next items', 'release held']
+const NEXT_LINE = 'tick Next item'
+const WAITING_LINES = [NEXT_LINE, 'release held']
+
+// A done task held by open Next items: the user's tick is due.
+const nextWaits = (t: ShipTask) => t.stage === 'release' && t.row?.line === NEXT_LINE
 
 // The line of a task at release with nothing deploying: an open research chat, or a hold on a task whose parts are done.
 function waitingLine(t: ShipTask) {
@@ -150,7 +157,9 @@ export function tileLine(t: ShipTask): { text: string; tone: Tone } | undefined 
     }
     case 'release': {
       const waiting = waitingLine(t)
-      return waiting ? { text: waiting, tone: 'idle' } : { text: partsStep(t) || 'release', tone: 'work' }
+      return waiting
+        ? { text: waiting, tone: nextWaits(t) ? 'you' : 'idle' }
+        : { text: partsStep(t) || 'release', tone: 'work' }
     }
   }
   return undefined
@@ -180,12 +189,15 @@ function LaneDoers({ t }: { t: TaskCard }) {
   return <Doers t={t} size={useDoerSize()} />
 }
 
-const waitsOnUser = (t: ShipTask) => yourMove(t) || releaseWaits(t) || prodWaits(t)
+const waitsOnUser = (t: ShipTask) => yourMove(t) || releaseWaits(t) || prodWaits(t) || nextWaits(t)
 
 function laneTone(t: ShipTask): Tone {
   if (!t.stage) return 'idle'
   return waitsOnUser(t) ? 'you' : 'work'
 }
+
+const openQuestion = (t: ShipTask) =>
+  !!t.asks || !!t.design || t.parts.some(p => p.state === 'asking' || !!t.partMoves?.some(m => m.item === p.id))
 
 const afterParts = (t: TaskCard) => t.stage === 'release' || t.stage === 'done'
 
@@ -270,7 +282,7 @@ export const lane = (t: TaskCard, act?: ReactNode): StageLane => {
     to: href('task', t.key),
     at: t.stage ? Math.max(TASK_STAGES.indexOf(t.stage), 0) : -1,
     tone: laneTone(t),
-    asks: waitsOnUser(t),
+    asks: openQuestion(t),
     doers: hasDoer(t) && <LaneDoers t={t} />,
     unlabeled: !t.stage,
     act,
@@ -396,6 +408,7 @@ export function Foreman({ view, sub, q, setQ }: { view?: string; sub?: string; q
   const [reposOpen, setReposOpen] = useState(false)
   const can = useAvailable()
   const now = useNow(5000) / 1000
+  const { paired } = usePair()
   const mrEvents = useJournal(MR_EVENTS).events
   const tasks = shipTasks(b)
   const groups = foremanGroups(tasks, intakeOn(b, FOREMAN))
@@ -406,7 +419,9 @@ export function Foreman({ view, sub, q, setQ }: { view?: string; sub?: string; q
   const lanes = inWork.map(t => lane(t))
   const word = leaderWord(b, leaderOf(b, FOREMAN), inWork.filter(hasDoer).length)
   const stage = tasksStage(b, everyTask(b), you, now)
-  const asks = movingTasks(b).map(t => <LoadedTaskMove key={t.key} taskKey={t.key} />)
+  // Paired, the questions are answered in the wide tab; the hero keeps a row for each.
+  const asks = paired ? [] : movingTasks(b).map(t => <LoadedTaskMove key={t.key} taskKey={t.key} />)
+  const rows = paired ? shipAsks(tasks) : []
   const events = mrEvents.map(mrEventTurn)
   const toggle = (
     <button
@@ -464,6 +479,12 @@ export function Foreman({ view, sub, q, setQ }: { view?: string; sub?: string; q
             REFRESH,
           ]}
           form={box}
+          asks={
+            rows.length > 0 &&
+            rows.map(a => (
+              <AskRow key={a.key} role={FOREMAN} refText={a.refText} text={a.text} to={a.to} verb={a.verb} />
+            ))
+          }
           crew={<Crew scope={{ kind: 'tasks' }} />}
         />
       }

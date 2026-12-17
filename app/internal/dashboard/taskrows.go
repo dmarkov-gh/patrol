@@ -176,7 +176,12 @@ func taskRow(b *Board, t *tasks.Task, in taskInfo) (string, web.TaskRow) {
 	}
 
 	if waits != "" {
+		held := status != b.Statuses.Start && !b.Statuses.IsDone(status)
 		row.Tone = toneIdle
+
+		if waits == nextLine && !held {
+			row.Tone = toneYou
+		}
 	}
 
 	if t.Chat != "" {

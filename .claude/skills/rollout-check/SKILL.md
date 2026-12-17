@@ -38,7 +38,7 @@ the ref, none → `git -C REPOS/<repo> describe --tags --abbrev=0 <ref>^`. Then 
 
 Off: a crash loop, a failed migration, a WARN/ERROR group that is off by the rule below, error rate or p95 clearly
 above the old window, or a signal not met that waits on no unclosed part. A `waiting on #N` signal is never off: its
-record line names the MR, the signal and #N, and the other MRs' signals and groups are judged and written as usual, so
+point names the MR, the signal and #N, and the other MRs' signals and groups are judged and written as usual, so
 one waiting signal never fails another task's MR. Too little traffic to judge a signal is not off: say so. The rollout gone,
 or the env serving another tag
 `<tag>`: `git -C REPOS/<repo> merge-base --is-ancestor <ref> <tag>` after the `repos-sync`. Exit 0 → `ok 'superseded by
@@ -49,18 +49,23 @@ WARN/ERROR rule, per group. A group is in the diff only when its message text is
 of `<prev>..<ref>` (a branch: `origin/<ref>`), or its call site lies in a hunk or in the body of a function that a hunk
 changes; a changed file alone does not count. Read hunks with `git -C REPOS/<repo> diff <prev> <ref> -- PATH` and the
 function's bounds in `git -C REPOS/<repo> show <ref>:PATH` (a branch: `origin/<ref>` in both): a hunk header's function
-name and context lines are no proof. The record line of a group in the diff names the hunk: file and `@@` range.
+name and context lines are no proof. The point of a group in the diff names the hunk: file and `@@` range.
 
 A group whose message is the behaviour an MR's subject or signals name outright (a rate limit's 429, say) is `ok`, in
 the diff or new on prod alike, only while error rate, p95 and pods are all within the old window, else it is off; its
-record line carries the message, its count and the MR line it matches. Any other group is off when it is in the diff,
+point carries the message, its count and the MR line it matches. Any other group is off when it is in the diff,
 whether or not it can be shown as new; or, from pods the service's selector picks, it is shown new against the previous
-release's logs or is a burst with numbers. On stage, `ok` with the message and its count in the record line: a message
+release's logs or is a burst with numbers. On stage, `ok` with the message and its count in a point: a message
 from pods outside the selector; a group not in the diff with no earlier logs to compare. On prod a new message, or a
 burst of a known one, is off.
 
 End with exactly one command, never printing secrets:
 
 ```
-scripts/patrol rollout record ID CHECK ok|off 'one line: what you checked and the numbers, per MR; for off, what is off'
+scripts/patrol rollout record ID CHECK ok|off 'summary' --point 'pods: …' --point '…'
 ```
+
+The summary is the verdict's reason in one or two sentences; for off it names what is off. One `--point` per topic (pods,
+each MR signal, metrics, each WARN/ERROR group), its numbers in markdown. Summary and points are in the user's language
+(Claude's `language` setting). Each is a single-quoted literal on the one command line, with no `$`, backtick, `<(`,
+`>(` or apostrophe inside; mark a name with **bold**.

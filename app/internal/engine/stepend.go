@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -32,7 +33,13 @@ func (r *Engine) stepRead(ctx context.Context, st *tracker.Step, i *tracker.Item
 		return r.issues.StepRead(ctx, st, i, stop)
 	}
 
-	return r.ReadEnd(ctx, st, i, stop, func(ctx context.Context, f *EndFound) { r.ReadReviewed(ctx, st, i, f) })
+	return r.ReadEnd(ctx, st, i, stop, func(ctx context.Context, f *EndFound) {
+		r.ReadReviewed(ctx, st, i, f)
+
+		if i.Kind == tracker.KindPart && st.Step == tracker.StepDraft {
+			r.parts.ReadDraft(ctx, st, i)
+		}
+	})
 }
 
 // ReadReviewed reads into f the commit an issue's or part's answered review round reviewed.
@@ -72,10 +79,32 @@ func (r *Engine) stepCheck(ctx context.Context, st *tracker.Step, kind tracker.K
 	return CheckQuestions(end), r.Apply(ctx, st, kind, end)
 }
 
-// stepFile files a review's unrun checks.
-func (r *Engine) stepFile(ctx context.Context, st *tracker.Step, _ tracker.Kind, end *tracker.End) {
-	if st.Step == tracker.StepReview {
-		r.FileUnrun(ctx, st, end.Output.Unrun)
+// stepFile lists in a review's report the unrun checks no MR CI job runs, and files the others unless the item is
+// another person's MR.
+func (r *Engine) stepFile(ctx context.Context, st *tracker.Step, kind tracker.Kind, end *tracker.End) {
+	if st.Step != tracker.StepReview {
+		return
+	}
+
+	var (
+		other []tracker.Unrun
+		noCI  strings.Builder
+	)
+
+	for _, u := range end.Output.Unrun {
+		if strings.Contains(strings.ToLower(u.Cause), strings.ToLower(contract.UnrunNoCI)) {
+			fmt.Fprintf(&noCI, "\n- %s `%s`: %s", strings.TrimSpace(u.Repo), strings.TrimSpace(u.Check), contract.UnrunNoCI)
+		} else {
+			other = append(other, u)
+		}
+	}
+
+	if noCI.Len() > 0 {
+		end.Output.Report += "\n" + noCI.String()
+	}
+
+	if kind != tracker.KindReview {
+		r.FileUnrun(ctx, st, other)
 	}
 }
 

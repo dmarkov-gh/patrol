@@ -20,6 +20,7 @@ type Section struct {
 	PlannerTimeout time.Duration     `yaml:"planner_timeout" doc:"how long a planner may leave a note unacked"`
 	CallTimeout    time.Duration     `yaml:"call_timeout" doc:"how long a redelivery pass may take"`
 	MarkKeep       time.Duration     `yaml:"mark_keep" doc:"how long a retry, refusal or CI mark stays"`
+	GuideAfter     time.Duration     `yaml:"guide_after" doc:"how long a design guide stays untaken before the foreman offers it"`
 	MarkGrace      time.Duration     `yaml:"mark_grace" doc:"how long an MR's marks stay after no part has the MR"`
 	StallAfter     time.Duration     `yaml:"stall_after" doc:"how long a step with no output may stand before it counts as stalled"`
 

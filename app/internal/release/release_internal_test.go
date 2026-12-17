@@ -278,6 +278,8 @@ func TestMergeAndTagWithoutPipeline(t *testing.T) {
 		{"CI project", noPipelineGitLab{pipelines: `[{"id":1}]`, tags: tagged, approved: approved}, "v1.0.1", "it has no pipeline", nil, false},
 		{"query fails", noPipelineGitLab{pipelinesCode: http.StatusForbidden, tags: tagged, approved: approved}, "v1.0.1", "GET projects/5/pipelines", nil, false},
 		{"not approved", noPipelineGitLab{pipelines: `[]`, tags: tagged, approved: `[]`}, "v1.0.1", "nobody approved it", nil, false},
+		{"not approved, no_review repo", noPipelineGitLab{pipelines: `[]`, tags: tagged, approved: `[]`}, "v1.0.1", "",
+			[]string{"merge", `tag {"ref":"abc","tag_name":"v1.0.1"}`}, false},
 	}
 
 	for _, tt := range tests {
@@ -288,6 +290,7 @@ func TestMergeAndTagWithoutPipeline(t *testing.T) {
 			g.pipelinesCode, g.created = cmp.Or(g.pipelinesCode, http.StatusOK), `[]`
 
 			p := noPipelineReleaser(t, &g)
+			p.SetNoReview(func(repo string) bool { return repo == "gitlab/x/pictures" && strings.Contains(tt.name, "no_review") })
 
 			err := p.MergeAndTag(t.Context(), deployNotesURL, "a", tt.tag)
 			if (err == nil) != (tt.wantErr == "") || err != nil && !strings.Contains(err.Error(), tt.wantErr) {
@@ -302,6 +305,47 @@ func TestMergeAndTagWithoutPipeline(t *testing.T) {
 				checkReleased(t, p)
 			}
 		})
+	}
+}
+
+func TestMergeBlockersNoReview(t *testing.T) {
+	t.Parallel()
+
+	good := func() *forge.MergeRequest {
+		mr := &forge.MergeRequest{State: "opened", SHA: "abc", DetailedMergeStatus: "mergeable"}
+		mr.HeadPipeline = &struct {
+			ID     int64  `json:"id"`
+			SHA    string `json:"sha"`
+			Status string `json:"status"`
+			WebURL string `json:"web_url"`
+		}{SHA: "abc", Status: forge.StatusSuccess}
+
+		return mr
+	}
+	none := &forge.Approvals{}
+
+	if why := mergeBlockers(good(), none, "abc", false, false); !slices.Contains(why, "nobody approved it") {
+		t.Errorf("blockers %q, want nobody approved it without the flag", why)
+	}
+
+	if why := mergeBlockers(good(), none, "abc", false, true); len(why) > 0 {
+		t.Errorf("blockers %q, want none for a no_review repo", why)
+	}
+
+	draft := good()
+	draft.Draft = true
+
+	red := good()
+	red.HeadPipeline.Status = "failed"
+
+	for name, mr := range map[string]*forge.MergeRequest{"draft": draft, "red": red} {
+		if why := mergeBlockers(mr, none, "abc", false, true); len(why) == 0 {
+			t.Errorf("%s: no blocker for a no_review repo", name)
+		}
+	}
+
+	if why := mergeBlockers(good(), none, "other", false, true); len(why) == 0 {
+		t.Error("another head: no blocker for a no_review repo")
 	}
 }
 

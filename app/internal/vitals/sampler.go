@@ -85,7 +85,7 @@ func (m *Sampler) Read() Reading {
 	m.lastAt, m.lastAllo, m.lastGC, m.lastCPU = now, allocs, gc, cpu
 	m.mu.Unlock()
 
-	r.Goroutines, r.Funcs = goroutines()
+	r.Goroutines, r.Funcs, r.Features = goroutines()
 
 	for name, db := range m.src.DBs {
 		if db == nil {
@@ -129,8 +129,8 @@ func queries(db *sql.DB) []Query {
 	return out
 }
 
-// goroutines is the goroutine total and the entry functions counted, the biggest first.
-func goroutines() (total int, funcs []Func) {
+// goroutines is the goroutine total, the entry functions and the features counted, the biggest first.
+func goroutines() (total int, funcs []Func, features []Feature) {
 	buf := make([]byte, stackStart)
 
 	for {
@@ -145,12 +145,22 @@ func goroutines() (total int, funcs []Func) {
 	}
 
 	all := profile.Groups(string(bytes.TrimSpace(buf)))
-	byFunc := map[string]int{}
+	byFunc, byFeature := map[string]int{}, map[string]int{}
 
 	for _, g := range all {
 		total += g.Count
 		byFunc[entry(g.Stack)] += g.Count
+		byFeature[featureOf(g.Task)] += g.Count
 	}
+
+	features = make([]Feature, 0, len(byFeature))
+	for name, n := range byFeature {
+		features = append(features, Feature{Name: name, Goroutines: n})
+	}
+
+	slices.SortFunc(features, func(a, b Feature) int {
+		return cmp.Or(cmp.Compare(b.Goroutines, a.Goroutines), strings.Compare(a.Name, b.Name))
+	})
 
 	for name, n := range byFunc {
 		funcs = append(funcs, Func{Name: name, Count: n})
@@ -160,7 +170,22 @@ func goroutines() (total int, funcs []Func) {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.Name, b.Name))
 	})
 
-	return total, funcs
+	return total, funcs, features
+}
+
+// featureOf is the feature a task label belongs to: OWNER of "loops/OWNER/ID", else the label's first segment ("loops"
+// for an ownerless loop), "-" for none.
+func featureOf(task string) string {
+	if task == "" {
+		return "-"
+	}
+
+	parts := strings.Split(task, "/")
+	if parts[0] == "loops" && len(parts) > 2 && parts[1] != "" {
+		return parts[1]
+	}
+
+	return parts[0]
 }
 
 // entry is the function a goroutine started in: the outermost frame of its stack past the supervisor's and a

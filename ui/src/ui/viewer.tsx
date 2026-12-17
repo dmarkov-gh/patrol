@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Maximize2, X } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, ExternalLink, Loader2, X } from 'lucide-react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -35,8 +35,10 @@ function DocBody({ url }: { url: string }) {
     }
   }, [url])
   if (text === null) return <Loader2 className="m-auto size-5 animate-spin text-mute" />
-  return <Md className="w-full px-4 py-3 text-[13px]">{text}</Md>
+  return <Doc text={text} />
 }
+
+const Doc = ({ text }: { text: string }) => <Md className="w-full px-4 py-3 text-[13px]">{text}</Md>
 
 // An in-page overlay over an issue's attachments; n is 1-based, `onStep` and `onClose` change the route.
 export function Viewer(props: ViewerProps) {
@@ -132,7 +134,7 @@ function DeskHead({
           cmd="wide"
           args={{ route: wideArg }}
           size="md"
-          icon={<Maximize2 className="size-4" />}
+          icon={<ArrowUpRight className="size-4" />}
           label="Open wide"
           ariaLabel="Open wide"
           title="Open this view as a wide tab"
@@ -282,7 +284,7 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone }: ViewerProps) 
             </button>
           ) : (
             <div className="mx-auto flex min-h-24 w-full max-w-3xl rounded-lg border border-line bg-panel">
-              <DocBody key={it.url} url={it.url} />
+              {it.text === undefined ? <DocBody key={it.url} url={it.url} /> : <Doc text={it.text} />}
             </div>
           )}
         </div>

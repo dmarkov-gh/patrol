@@ -7,6 +7,7 @@ import {
   deploySpot,
   DevkubeSpot,
   garageMoves,
+  isOffer,
   liveOf,
   moodOf,
   moodText,
@@ -48,7 +49,9 @@ function moveNames(b: Board): string[] {
       ...m.ro.map(r => `${r.service} ${r.env}`),
       ...m.issues.map(i => '#' + i.id),
       ...m.moves.filter(x => x.kind === 'question' && x.item_kind === 'issue').map(x => '#' + x.item),
-      ...m.moves.filter(x => x.kind === 'instruction').map(x => 'instruction #' + refId(x.ref)),
+      ...m.moves
+        .filter(x => x.kind === 'instruction')
+        .map(x => (isOffer(x) ? 'task offer #' : 'instruction #') + refId(x.ref)),
       ...garageMoves(b).map(c => c.what),
     ]),
   ]

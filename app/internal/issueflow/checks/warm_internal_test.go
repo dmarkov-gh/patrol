@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"patrol/internal/engine"
 	"patrol/internal/queue"
@@ -111,6 +112,34 @@ func TestWarmMainFlakyUnderGotestsum(t *testing.T) {
 	r.flights.Wait()
 
 	mustContain(t, "body", issueBody(t, r, "Make TestEarly stable under load"), "--- FAIL: TestEarly", "early_test.go:9: boom")
+}
+
+func TestWarmMainSleptFilesNoFlakyIssue(t *testing.T) {
+	t.Parallel()
+
+	runs := 0
+	r, _ := warmRunner(t, func() int {
+		// The first run is app-test, the next its rerun.
+		runs++
+		if runs == 1 {
+			return 1
+		}
+
+		return 0
+	})
+	r.Slept = func(time.Time) time.Duration { return time.Minute }
+
+	r.warmStart(t.Context(), false)
+	r.flights.Wait()
+
+	if titles := issueTitles(t, r); len(titles) != 0 {
+		t.Errorf("open issues %q", titles)
+	}
+
+	if lines := mainLines(t, r); len(lines) != 1 || !strings.Contains(lines[0], "checks passed") ||
+		!strings.Contains(lines[0], "app-test (1m0s)") {
+		t.Errorf("main events %q", lines)
+	}
 }
 
 func TestWarmMainRunsOncePerHead(t *testing.T) {

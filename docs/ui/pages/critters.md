@@ -46,6 +46,6 @@ Owner: designer; loads when a step works on a page it names.
   The disk classes are a block of the store feature page, not a keeper tab; so is Tables, every schema table with its owner,
   rows and size, listed 10 at a time with `Show more M`, each opening to its newest 10 rows as RecordLinks, `Show more N` adding the next 10; the expansion resets
   when the page is left; at wide a row, anchored `#row-TABLE-ID`, picks its record on the right (`ListDetail`). A member holding the `kit` panel ends its
-  tabs with a `UI kit ⤢` link to `#/patrol/feature/page/ui-kit`, which in cmux opens the kit as its own tab, its tip
+  tabs with a `UI kit ↗` link to `#/patrol/feature/page/ui-kit`, which in cmux opens the kit as its own tab, its tip
   the groups and items it holds. Switching a tab or a Memory file keeps the scroll place: the tab body is at least a
   viewport tall.

@@ -293,9 +293,9 @@ func Named(findings []Finding, file string) bool {
 
 var stampPrefix = regexp.MustCompile(`^\d{8}_?\d{6}_`)
 
-var plannedPrefix = regexp.MustCompile(`^(?:\d{8}_?\d{6}|<[^>/]*>)_`)
+var plannedPrefix = regexp.MustCompile(`^(?:\d{8}_?\d{6}|YYYYMMDD_?HHMMSS|<[^>/]*>)_`)
 
-// isPlanned tells a file the plan names, or one differing from a planned file only in its timestamp or `<placeholder>_`.
+// isPlanned tells a file the plan names, or one differing only in its timestamp, `YYYYMMDDHHMMSS_` or `<placeholder>_`.
 func isPlanned(f string, paths []string) bool {
 	if slices.Contains(paths, f) {
 		return true

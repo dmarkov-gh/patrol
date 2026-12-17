@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -148,6 +149,18 @@ func (h *fakeHost) RolloutCommand(_ context.Context, cmd, arg string) error {
 
 func (h *fakeHost) PickRollout(_ context.Context, arg string) error {
 	return h.record("PickRollout", arg)
+}
+
+func (h *fakeHost) StartOffer(_ context.Context, id int64) error {
+	return h.record("StartOffer", strconv.FormatInt(id, 10))
+}
+
+func (h *fakeHost) DeclineOffer(_ context.Context, id int64, reason string) error {
+	return h.record("DeclineOffer", strconv.FormatInt(id, 10), reason)
+}
+
+func (h *fakeHost) StartRequest(_ context.Context, id int64) error {
+	return h.record("StartRequest", strconv.FormatInt(id, 10))
 }
 
 func (h *fakeHost) SweepEmpty(context.Context) string {
@@ -403,6 +416,7 @@ func TestCommandsReachTheHost(t *testing.T) {
 		{dispatch.CmdPartReset, "7", "PartCommand part-reset 7", part},
 		{dispatch.CmdPartClose, "7", "PartCommand part-close 7", part},
 		{CmdPartAccept, "7", "PartCommand part-accept 7", part},
+		{CmdPartThreads, "7 -- look at d1", "PartCommand part-threads 7 -- look at d1", part},
 		{CmdPartSkip, "7 ci -- why", "SkipPart 7 ci -- why", part},
 		{dispatch.CmdPartRetry, "7 ci", "RetryPart 7 ci", part},
 		{dispatch.CmdStage, "u", "ReleaseCommand stage u", nil},
@@ -421,6 +435,9 @@ func TestCommandsReachTheHost(t *testing.T) {
 		{dispatch.CmdRolloutExtend, "4", "RolloutCommand rollout-extend 4", nil},
 		{dispatch.CmdRolloutSkip, "4", "RolloutCommand rollout-skip 4", nil},
 		{dispatch.CmdRolloutRun, "4 5m", "PickRollout 4 5m", nil},
+		{CmdRequestStart, "4", "StartOffer 4", session},
+		{CmdRequestTask, "4", "StartRequest 4", session},
+		{CmdRequestDecline, "4 -- not now", "DeclineOffer 4 not now", nil},
 	}
 
 	covered := map[string]bool{}
@@ -435,6 +452,15 @@ func TestCommandsReachTheHost(t *testing.T) {
 	for _, c := range Declaration().Commands {
 		if !covered[c.Name] {
 			t.Errorf("command %s has no case", c.Name)
+		}
+	}
+
+	h := &fakeHost{}
+	m := New(h, Config{}).Module()
+
+	for _, arg := range []string{"4", "4 -- ", "x -- why"} {
+		if _, err := commandOf(t, &m, CmdRequestDecline).Run(t.Context(), arg); err == nil || len(h.calls) != 0 {
+			t.Errorf("%s %q: %v, calls %v; want it refused", CmdRequestDecline, arg, err, h.calls)
 		}
 	}
 }

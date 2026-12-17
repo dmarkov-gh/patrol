@@ -350,9 +350,15 @@ func TestProposeEpicDesign(t *testing.T) {
 		t.Errorf("parts design on an epic: %v", err)
 	}
 
+	if _, err := tk.Ask(ctx, "DEMO-9", "Split?", askOptions); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := tk.ProposeEpicDesign(ctx, "DEMO-9", ok); err != nil {
 		t.Fatal(err)
 	}
+
+	checkAskClosed(t, tk, "DEMO-9")
 
 	if st, err := tk.Stage(ctx, "DEMO-9"); err != nil || st != StageDesign {
 		t.Fatalf("stage %q %v", st, err)
@@ -361,6 +367,32 @@ func TestProposeEpicDesign(t *testing.T) {
 	if got, diff, err := tk.PendingDesign(ctx, "DEMO-9"); err != nil || len(got.Tasks) != 2 || !diff.Empty() {
 		t.Fatalf("pending %+v %+v %v", got, diff, err)
 	}
+}
+
+func checkAskClosed(t *testing.T, tk *Tasks, key string) {
+	t.Helper()
+
+	all, err := tk.Asks(t.Context(), key)
+	if err != nil || len(all) != 1 || all[0].AnswerKey != tracker.AnswerClosed {
+		t.Errorf("asks %+v %v, want one closed unanswered", all, err)
+	}
+}
+
+func TestProposeDesignClosesAsk(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	tk, specs := emptyDesignTasks(t)
+
+	if _, err := tk.Ask(ctx, "K-1", "Split?", askOptions); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := tk.ProposeDesign(ctx, "K-1", &Design{Parts: specs[:1]}); err != nil {
+		t.Fatal(err)
+	}
+
+	checkAskClosed(t, tk, "K-1")
 }
 
 func TestProposeEmptyDesignClearsPending(t *testing.T) {

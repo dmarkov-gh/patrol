@@ -65,6 +65,7 @@ var unjournaled = map[string]string{
 	"proposal":         "Go: proposal.go",
 	"subscription":     "Go: bus/subscription.go",
 	"instruction_repo": "Go: instruction.go",
+	"request_offer":    "Go: instruction/requests.go",
 	"remote_devices":   "Go: remote.Devices",
 	"task_item_dep":    "Go: the task_item trigger journals the item",
 }

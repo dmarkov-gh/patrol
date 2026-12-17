@@ -72,6 +72,7 @@ func Declaration() sdk.Module {
 			Every: time.Hour, Timeout: 2 * time.Minute,
 			Label: "Plugins", Refresh: true, Does: []string{"reads the marketplaces", "counts plugins behind"}})},
 		Commands: []sdk.Command{sdk.PageCommand(sdk.CmdPlugins)},
+		Sections: []sdk.BoardSection{{Key: "plugins", Routes: []string{"patrol"}, Keeper: true}},
 	}
 }
 
@@ -103,38 +104,52 @@ func marketplaceEnv(dir string) []string {
 	return append(env, "CLAUDE_CONFIG_DIR="+dir)
 }
 
-// refresh publishes what the pairs that answered found; a failed pair is named in the error.
+// published is the rows the board holds for a marketplace in a profile.
+func (p *Plugins) published(marketplace, profile string) (rows []page.PluginVersion) {
+	p.h.Board().View(func(n *page.Board) {
+		for _, r := range n.Plugins {
+			if r.Marketplace == marketplace && r.Profile == profile {
+				rows = append(rows, r)
+			}
+		}
+	})
+
+	return rows
+}
+
+// refresh publishes what each pair found; a failed pair keeps its rows and is named in the error.
 func (p *Plugins) refresh(ctx context.Context) error {
 	var (
-		behind = []page.PluginBehind{}
-		errs   []error
+		all  = []page.PluginVersion{}
+		errs []error
 	)
 
 	for _, m := range p.c.Marketplaces {
 		for _, prof := range p.d.Sessions.NamedProfiles() {
-			list, err := p.behind(ctx, m, prof)
+			list, err := p.versions(ctx, m, prof)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("marketplace %s, profile %s: %w", m.Name, prof.Name, err))
-
-				continue
+				list = p.published(m.Name, prof.Name)
 			}
 
-			behind = append(behind, list...)
+			all = append(all, list...)
 		}
 	}
 
 	same := false
 
-	p.h.Board().View(func(n *page.Board) { same = slices.Equal(n.BehindPlugins, behind) })
+	p.h.Board().View(func(n *page.Board) { same = slices.Equal(n.Plugins, all) })
 
 	if !same {
-		p.h.Board().Update(func(n *page.Board) { n.BehindPlugins = behind })
+		p.h.Board().Update(func(n *page.Board) { n.Plugins = all })
 	}
 
-	if len(behind) > 0 || len(errs) == 0 {
+	lines := page.PluginLines(all)
+
+	if len(lines) > 0 || len(errs) == 0 {
 		now := time.Now()
 
-		if p.h.CheckRegistry().Feed(sdk.CheckPlugins, len(behind) == 0, strings.Join(page.PluginLines(behind), "; "), now) {
+		if p.h.CheckRegistry().Feed(sdk.CheckPlugins, len(lines) == 0, strings.Join(lines, "; "), now) {
 			errs = append(errs, p.h.ApplyChecks(ctx, now))
 		}
 	}
@@ -142,13 +157,13 @@ func (p *Plugins) refresh(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (p *Plugins) behind(ctx context.Context, m Marketplace, prof session.NamedProfile) ([]page.PluginBehind, error) {
+func (p *Plugins) versions(ctx context.Context, m Marketplace, prof session.NamedProfile) ([]page.PluginVersion, error) {
 	out, err := proc.OutputEnv(ctx, marketplaceEnv(prof.Dir), p.scriptPath(), m.scriptArgs("status")...)
 	if err != nil {
 		return nil, err
 	}
 
-	var list []page.PluginBehind
+	var list []page.PluginVersion
 
 	err = json.Unmarshal(out, &list)
 	if err != nil {

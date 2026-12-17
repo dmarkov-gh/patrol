@@ -299,6 +299,10 @@ func (t *Tasks) ProposeDesign(ctx context.Context, key string, d *Design) (Desig
 		return diff, err
 	}
 
+	if err := t.CloseAsks(ctx, key); err != nil {
+		return diff, err
+	}
+
 	if lerr := t.Log(ctx, key, "design", "proposed: "+diff.String()); lerr != nil {
 		return diff, lerr
 	}
@@ -349,6 +353,10 @@ func (t *Tasks) ProposeEpicDesign(ctx context.Context, key string, d *Design) er
 	}
 
 	if err := t.storeDesign(ctx, key, d); err != nil {
+		return err
+	}
+
+	if err := t.CloseAsks(ctx, key); err != nil {
 		return err
 	}
 

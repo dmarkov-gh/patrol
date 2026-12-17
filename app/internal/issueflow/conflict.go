@@ -101,7 +101,7 @@ func (r *Runner) settleConflict(ctx context.Context, id int64) (settled bool, er
 func (r *Runner) resolveConflict(ctx context.Context, id int64) ([]string, error) {
 	wt := r.Worktree(id)
 
-	stages, err := stagedBlobs(ctx, wt)
+	stages, err := proc.UnmergedStages(ctx, wt)
 	if err != nil {
 		return nil, err
 	}
@@ -159,7 +159,7 @@ func (r *Runner) resolveConflict(ctx context.Context, id int64) ([]string, error
 func (r *Runner) choiceFiles(ctx context.Context, id int64) []string {
 	wt := r.Worktree(id)
 
-	stages, err := stagedBlobs(ctx, wt)
+	stages, err := proc.UnmergedStages(ctx, wt)
 	if err != nil {
 		return nil
 	}
@@ -174,33 +174,6 @@ func (r *Runner) choiceFiles(ctx context.Context, id int64) []string {
 	}
 
 	return out
-}
-
-// stagedBlobs maps each unmerged path to its blob ids by index stage: 1 base, 2 main, 3 the lane.
-func stagedBlobs(ctx context.Context, wt string) (map[string]map[int]string, error) {
-	out, err := proc.Git(ctx, wt, "ls-files", "-u", "-z")
-	if err != nil {
-		return nil, err
-	}
-
-	stages := map[string]map[int]string{}
-
-	for entry := range strings.SplitSeq(out, "\x00") {
-		meta, p, ok := strings.Cut(entry, "\t")
-
-		fields := strings.Fields(meta)
-		if !ok || len(fields) != 3 {
-			continue
-		}
-
-		if stages[p] == nil {
-			stages[p] = map[int]string{}
-		}
-
-		stages[p][int(fields[2][0]-'0')] = fields[1]
-	}
-
-	return stages, nil
 }
 
 // binaryProbe is how much of a file git reads to tell it binary.

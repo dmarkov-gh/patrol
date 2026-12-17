@@ -28,6 +28,7 @@ import type { DeliveryRow, MREventRow } from '../api/web'
 import type { Board, CommandAct, MRRow, ReleaseRow, RolloutRow, TalkRow, TaskRow } from '../lib/types'
 
 const CHIPS = 4
+const CHIP_LINE = 18
 const ANSWER_HOLD_S = 6
 const OLDER_LINE = 16
 const DEPLOY_LINE = 16
@@ -54,24 +55,40 @@ export function liveOf(b: Board, tasks: TaskRow[], mrs: MRRow[], keep: (key?: st
 const ciText = (failed: number, running: number) =>
   [failed && failed + ' failed', running && running + ' running'].filter(Boolean).join(' · ')
 
+// Off the grid the chips wrap; in a cell they share as many rows as it holds, at least one.
+function FailedChips({ failed }: { failed: MRRow[] }) {
+  const room = useSpotRoom(CHIP_LINE)
+  const shown = failed.slice(0, CHIPS)
+  const cols = room === undefined ? undefined : Math.ceil(shown.length / Math.max(1, room))
+  return (
+    <span
+      className={clsx(
+        'min-w-0 flex-1 items-center gap-1 pb-0.5',
+        cols === undefined ? 'flex flex-wrap' : 'grid justify-start',
+      )}
+      style={cols === undefined ? undefined : { gridTemplateColumns: `repeat(${cols}, minmax(0, max-content))` }}
+    >
+      {shown.map(m => (
+        <a
+          key={m.url}
+          href={m.pipeline_url ?? m.url}
+          target="_blank"
+          rel="noreferrer"
+          title={[m.name, m.title].filter(Boolean).join('\n\n')}
+          className="t-fail chip-t max-w-full min-w-0 truncate rounded-md px-1.5 font-mono text-[11px] leading-[18px] hover:underline"
+        >
+          {m.name}
+        </a>
+      ))}
+    </span>
+  )
+}
+
 export function CISpot({ failed, running, wide }: { failed: MRRow[]; running: MRRow[]; wide?: boolean }) {
   return (
     <Spot key="ci" icon={Workflow} label="CI" text={ciText(failed.length, running.length)} wide={wide}>
       {failed.length > 0 ? (
-        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1 pb-0.5">
-          {failed.slice(0, CHIPS).map(m => (
-            <a
-              key={m.url}
-              href={m.pipeline_url ?? m.url}
-              target="_blank"
-              rel="noreferrer"
-              title={m.title}
-              className="t-fail chip-t rounded-md px-1.5 font-mono text-[11px] leading-[18px] hover:underline"
-            >
-              {m.name}
-            </a>
-          ))}
-        </span>
+        <FailedChips failed={failed} />
       ) : (
         <Lines rows={running.map(m => ({ key: m.url, text: m.name, go: true, tip: m.title }))} icon={Workflow} />
       )}

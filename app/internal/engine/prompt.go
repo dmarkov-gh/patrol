@@ -107,9 +107,9 @@ func (r *Engine) guideProfile(ctx context.Context, i *tracker.Item) string {
 	return r.sessions.FolderProfile(r.paths.Root)
 }
 
-// InstructionBlock is the instructions that name the step's agent, a part's repo ones included.
+// InstructionBlock is the instructions whose target the step reads.
 func (r *Engine) InstructionBlock(ctx context.Context, st *tracker.Step, i *tracker.Item) string {
-	if block := r.asks.Instructions(ctx, BriefRole(st), i); block != "" {
+	if block := r.asks.Instructions(ctx, BriefRole(st), st.Step, i); block != "" {
 		return "\n" + block
 	}
 

@@ -5,6 +5,7 @@ import {
   DiffView,
   errorText,
   getIssueDiff,
+  openWideAt,
   patchFiles,
   ProposalMark,
   proposalDiff,
@@ -54,7 +55,7 @@ export function IssueDiff({ id, landed, rev }: { id: number; landed?: string; re
     >
       <div className={panel ? 'px-3 py-2.5' : 'px-4 py-3'}>
         {cur?.err && <div className="text-[13px] text-fail">{cur.err}</div>}
-        {cur?.diff && <Changes diff={cur.diff} bare={panel} />}
+        {cur?.diff && <Changes diff={cur.diff} id={id} />}
         {!cur && <div className="shimmer h-4 w-2/3 rounded" />}
       </div>
     </Section>
@@ -62,7 +63,8 @@ export function IssueDiff({ id, landed, rev }: { id: number; landed?: string; re
 }
 
 // The diff with each proposed file marked under its name; a row whose file the patch lacks stands above it.
-function Changes({ diff, bare }: { diff: Diff; bare: boolean }) {
+function Changes({ diff, id }: { diff: Diff; id: number }) {
+  const onFile = () => openWideAt(['issues', 'issue', String(id)], 'issue-diff')
   const rows = diff.proposed ?? []
   const inPatch = new Set(patchFiles(diff.patch).map(f => f.path))
   const apart = rows.filter(p => !inPatch.has(p.file ?? p.path))
@@ -70,7 +72,7 @@ function Changes({ diff, bare }: { diff: Diff; bare: boolean }) {
     <div className="flex flex-col gap-2">
       {apart.map(p =>
         p.patch ? (
-          <DiffView key={p.id} bare fold diff={proposalDiff(p)} mark={() => <ProposalMark p={p} />} />
+          <DiffView key={p.id} bare fold diff={proposalDiff(p)} mark={() => <ProposalMark p={p} />} onFile={onFile} />
         ) : (
           <div key={p.id} className="flex min-w-0 flex-col gap-0.5">
             <span className="min-w-0 truncate font-mono text-[11.5px] text-mute" title={p.path}>
@@ -82,8 +84,8 @@ function Changes({ diff, bare }: { diff: Diff; bare: boolean }) {
       )}
       <DiffView
         diff={diff}
-        bare={bare}
         fold
+        onFile={onFile}
         mark={path => {
           const p = rows.find(r => r.file === path)
           return p && <ProposalMark p={p} />

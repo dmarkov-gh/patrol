@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { ChevronRight, Loader2, Maximize2, Play, ScrollText, ShieldCheck, Square, type LucideIcon } from 'lucide-react'
+import { ChevronRight, Loader2, Play, ScrollText, ShieldCheck, Square, type LucideIcon } from 'lucide-react'
 import { useCallback, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 
 import designer from '../../../.claude/agents/designer.md?raw'
@@ -57,6 +57,7 @@ import type {
   DeliveryRow,
   FeatureRow,
   InstructionRow,
+  InstructionTarget,
   InstructionUse,
   Job as WebJob,
   Security,
@@ -98,6 +99,7 @@ export type MemberData = {
   deliveriesTotal?: number
   deliveriesMore?: ReactNode
   instructions: InstructionRow[]
+  targets: InstructionTarget[]
   use?: InstructionUse
   asks: StoredAsk[]
   accounts?: AccountUsage[]
@@ -494,7 +496,7 @@ function FileList({ m, sel }: { m: Member; sel?: number }) {
         >
           <ScrollText className="size-4 flex-none text-faint" />
           <span className="min-w-0 flex-1 truncate font-mono">{p}</span>
-          {panel && <Maximize2 className="size-3.5 flex-none text-faint" />}
+          {panel && <WideMark />}
         </a>
       ))}
     </div>
@@ -819,7 +821,7 @@ function tabsOf(d: MemberData, file: number, showFile: boolean, memoryText?: str
   const asks = d.asks.filter(a => a.agent === m.role)
   const subs = card?.subscriptions ?? []
   const jobs = card?.jobs ?? []
-  const reached = reaching(d.instructions, m.role)
+  const reached = reaching(d.instructions, d.targets, m.role)
   const panels = (m.panels ?? []).flatMap(p => {
     const panel = PANELS[p]
     if (!panel) return []
@@ -1004,6 +1006,7 @@ export function MemberPage({ role, part }: { role: string; part?: string }) {
       deliveriesTotal={win.total}
       deliveriesMore={<ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />}
       instructions={b.instructions}
+      targets={b.instruction_targets ?? []}
       use={b.instruction_use?.find(u => u.agent === role)}
       asks={agentMovesOf(b, role).map(askOf)}
       accounts={b.accounts ?? []}

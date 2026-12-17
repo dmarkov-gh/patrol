@@ -12,6 +12,7 @@ import (
 	"patrol/internal/features"
 	"patrol/internal/journal"
 	"patrol/internal/store"
+	"patrol/internal/tracker"
 )
 
 func spec(id string, class features.JobClass) features.Job {
@@ -403,6 +404,85 @@ func TestRegistryRefusesDuplicateKeys(t *testing.T) {
 				t.Fatalf("got %v, want ErrModule", err)
 			}
 		})
+	}
+}
+
+// goodTarget is a target of feature with one reader at a step and one in an area run.
+func goodTarget(feature string) features.Target {
+	return features.Target{ID: feature + ".rule", Title: "Rule", Does: "the reviewer reads it",
+		Repos: features.ReposOptional, Lifecycle: features.LifecycleStanding, Proposers: []string{"steward"},
+		Readers: []features.TargetReader{{Agent: "reviewer", Kind: tracker.KindPart, Step: tracker.StepReview},
+			{Agent: "foreman", Run: features.RunDeep}}}
+}
+
+func TestRegistryRefusesTargets(t *testing.T) {
+	t.Parallel()
+
+	man := manifestFixture(t)
+
+	for why, change := range map[string]func(*features.Target){
+		"":                      func(*features.Target) {},
+		"an id twice":           func(x *features.Target) { x.ID = "store.taken" },
+		"an id outside":         func(x *features.Target) { x.ID = "docker.rule" },
+		"an id without a name":  func(x *features.Target) { x.ID = "store." },
+		"no title":              func(x *features.Target) { x.Title = " " },
+		"no description":        func(x *features.Target) { x.Does = "" },
+		"unknown repos":         func(x *features.Target) { x.Repos = "some" },
+		"unknown lifecycle":     func(x *features.Target) { x.Lifecycle = "" },
+		"no reader":             func(x *features.Target) { x.Readers = nil },
+		"an unknown agent":      func(x *features.Target) { x.Readers[0].Agent = "nobody" },
+		"an unknown proposer":   func(x *features.Target) { x.Proposers = []string{"nobody"} },
+		"an unknown step":       func(x *features.Target) { x.Readers[0].Step = "nap" },
+		"a step of other items": func(x *features.Target) { x.Readers[0].Step = tracker.StepTriage },
+		"an unknown run":        func(x *features.Target) { x.Readers[1].Run = "nap" },
+		"a run and a step":      func(x *features.Target) { x.Readers[0].Run = features.RunDeep },
+	} {
+		mods, order := fixture()
+		taken, x := goodTarget("store"), goodTarget("store")
+		taken.ID = "store.taken"
+
+		change(&x)
+
+		mods[1].Targets = []features.Target{taken, x}
+
+		if _, err := features.NewRegistry(man, mods, order); errors.Is(err, features.ErrModule) != (why != "") {
+			t.Errorf("%q: got %v", why, err)
+		}
+	}
+}
+
+func TestRegistryKeepsTargets(t *testing.T) {
+	t.Parallel()
+
+	ids := func(reg *features.Registry) []string {
+		list := reg.Targets()
+
+		out := make([]string, len(list))
+		for i := range list {
+			out[i] = list[i].ID
+		}
+
+		return out
+	}
+
+	base := localBase(t)
+
+	local := localModule()
+	local.Targets = []features.Target{goodTarget("sample")}
+
+	reg, err := base.With([]features.Module{local})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ids(reg); !slices.Equal(got, []string{"sample.rule"}) || len(ids(base)) != 0 {
+		t.Errorf("targets with the local feature %q, before it %q", got, ids(base))
+	}
+
+	local.Targets = append(local.Targets, goodTarget("sample"))
+
+	if _, err = base.With([]features.Module{local}); !errors.Is(err, features.ErrModule) {
+		t.Errorf("a local target twice: got %v, want ErrModule", err)
 	}
 }
 

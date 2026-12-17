@@ -1,5 +1,4 @@
-import clsx from 'clsx'
-import { ChevronRight, FileText, FolderGit2, Play, Search } from 'lucide-react'
+import { FileText, FolderGit2, Play, Search } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import {
@@ -11,7 +10,6 @@ import {
   CHATS_ANCHOR,
   ChatWRow,
   Cmd,
-  Dot,
   Empty,
   href,
   Kbd,
@@ -43,6 +41,7 @@ import {
   type CardMode,
 } from '../../sdk'
 import { Epics, OpenEpics } from './epics'
+import { Queue } from './queue'
 
 import type { Board, TaskGroup, TaskRow } from '../../sdk'
 
@@ -111,25 +110,6 @@ export function FilterInput({ q, setQ }: { q: string; setQ: (q: string) => void 
   )
 }
 
-function AlertsLine({ alerts }: { alerts: Board['alerts'] }) {
-  const panel = usePanel()
-  if (!alerts.length) return null
-  return (
-    <a
-      href={href('patrol')}
-      className={clsx(
-        't-fail flex items-center gap-2 rounded-xl border border-fail/30 bg-fail/8 py-2 text-[13px] text-fg',
-        panel ? 'mx-3 my-2 px-3' : 'px-4',
-      )}
-    >
-      <Dot tone="fail" />
-      <span className="min-w-0 flex-1 truncate">{alerts[0].text}</span>
-      {alerts.length > 1 && <span className="flex-none text-faint">+{alerts.length - 1}</span>}
-      <ChevronRight className="size-4 flex-none text-faint" />
-    </a>
-  )
-}
-
 const LOOSE = 'loose'
 const IN_PROGRESS = 'In Progress'
 
@@ -157,6 +137,9 @@ export const ledEpicRows = (b: Board) => (b.groups.find(g => g.name === 'Epics')
 const epicRows = (b: Board, keep: (t: TaskRow) => boolean) => ledEpicRows(b).filter(keep)
 
 const openEpicRows = (b: Board, q: string) => (b.open_epics ?? []).filter(e => match(q, e.key, e.summary, e.status))
+
+const queueRows = (b: Board, q: string) =>
+  (b.task_queue ?? []).filter(r => match(q, r.key, r.summary, r.status, r.priority, r.in_epic?.key, r.in_epic?.title))
 
 // A task key, LOOSE for a row without a task, '' for none.
 function anchorOwner(b: Board, anchor: string): string {
@@ -259,6 +242,7 @@ export function TaskLists({ q, setQ }: { q: string; setQ: (q: string) => void })
   const groups = jiraGroups(b.groups, keep)
   const epics = epicRows(b, keep)
   const openEpics = openEpicRows(b, q)
+  const queue = queueRows(b, q)
   const progress = b.groups.find(g => g.name === IN_PROGRESS)?.tasks ?? []
   const startKeys = progress.filter(t => t.can.begin).map(t => t.key)
   const startable = startKeys.length
@@ -283,7 +267,6 @@ export function TaskLists({ q, setQ }: { q: string; setQ: (q: string) => void })
   const shown = armed && startAll ? mine.filter(t => startKeys.includes(t.key)) : mine
   return (
     <>
-      <AlertsLine alerts={b.alerts} />
       <Section
         id={JIRA_SECTION}
         title="Jira"
@@ -322,6 +305,7 @@ export function TaskLists({ q, setQ }: { q: string; setQ: (q: string) => void })
               ))}
             </Section>
           ))}
+          <Queue rows={queue} />
         </div>
       </Section>
       {reports.length > 0 && (
@@ -472,6 +456,7 @@ export function JiraCard({ q = '' }: { q?: string }) {
   const groups = jiraGroups(b.groups, keeps(q))
   const epics = epicRows(b, keeps(q))
   const openEpics = openEpicRows(b, q)
+  const queue = queueRows(b, q)
   const total = epics.length + openEpics.length + working.length + groups.reduce((n, g) => n + g.tasks.length, 0)
   return (
     <Widget id={JIRA_SECTION} title="Jira" count={total} span={12} short>
@@ -498,6 +483,7 @@ export function JiraCard({ q = '' }: { q?: string }) {
           <JiraColumn key={g.name} title={g.name} to={cardRoute('group', g.name)} tasks={g.tasks} />
         ))}
       </div>
+      <Queue rows={queue} />
     </Widget>
   )
 }

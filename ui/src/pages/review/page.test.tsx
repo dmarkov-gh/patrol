@@ -677,9 +677,10 @@ describe('the review pick', () => {
   it('keeps Approve and Request changes on a waiting review after Post nothing', async () => {
     hold.cards = [review({ state: 'waiting', waiting: { reason: 'author' }, steps: [step('review', 5)] })]
     render(<ReviewPage id="7" />)
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Review again' })).toBeTruthy()
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
     expect(await screen.findByText('Request changes')).toBeTruthy()
+    expect(screen.getByText('Approve')).toBeTruthy()
   })
 })
 

@@ -187,15 +187,16 @@ export function IssueDeliveries({ id }: { id: number }) {
   if (!data?.length) return null
   const open = data.filter(l => l.open)
   const settled = data.filter(l => !l.open)
+  const fold = settled.length > 1
   const rows = (
     <>
       <ul className="divide-y divide-line">
         {open.map(l => (
           <BusLine key={l.table + l.id} l={l} panel={panel} />
         ))}
-        {all && settled.map(l => <BusLine key={l.table + l.id} l={l} panel={panel} />)}
+        {(all || !fold) && settled.map(l => <BusLine key={l.table + l.id} l={l} panel={panel} />)}
       </ul>
-      {!all && <ShowMore hidden={settled.length} onShow={() => setAll(true)} />}
+      {!all && fold && <ShowMore hidden={settled.length} onShow={() => setAll(true)} />}
     </>
   )
   return (

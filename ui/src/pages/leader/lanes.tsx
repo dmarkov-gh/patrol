@@ -290,6 +290,7 @@ export const trackOf = (l: StageLane, stages: string[]): Track => {
     steps: stages,
     at: settled ? -1 : l.at,
     tone: dotTone(l),
+    asks: l.asks,
     label: l.label,
     done: settled ? n => l.status?.(stages[n], n) === 'done' : undefined,
     skipped: n => l.status?.(stages[n], n) === 'skipped',

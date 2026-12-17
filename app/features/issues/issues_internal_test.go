@@ -112,6 +112,8 @@ func (h *fakeHost) Release(_ context.Context, tag, notes string) error {
 	return h.command("Release", strings.TrimSpace(tag+" "+notes))
 }
 
+func (h *fakeHost) WriteReleaseText(context.Context) error { return h.command("WriteReleaseText", "") }
+
 func (h *fakeHost) CheckRelease(context.Context) error {
 	h.calls = append(h.calls, "CheckRelease")
 
@@ -349,6 +351,7 @@ func TestCommandsRunTheirJobs(t *testing.T) {
 		{CmdLevel, "7 high -- urgent", "IssueCommand issue-level 7 high -- urgent", withItems},
 		{CmdSketch, "7", "AgentLaunch issue-sketch 7", sessionJobs},
 		{CmdRelease, "v1.0.2 Add b\nAdd c", "Release v1.0.2 Add b\nAdd c", nil},
+		{CmdReleaseText, "", "WriteReleaseText ", nil},
 	} {
 		for _, failing := range []bool{false, true} {
 			h, _ := newHost(t)

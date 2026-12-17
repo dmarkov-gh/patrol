@@ -36,6 +36,7 @@ land_files_wait: 5m
 head_ttl: 30s
 call_timeout: 30s
 mark_keep: 720h
+guide_after: 720h
 mark_grace: 24h
 stall_after: 2m
 leader_daily: 24h
@@ -117,9 +118,9 @@ disk_classes:
   - {name: worktrees, root: repos, globs: [".claude/worktrees/*"], owner: part runner, budget: 30G}
   - {name: transcripts, root: transcripts, globs: ["*"], owner: claude, budget: 15G, report_only: true}
   - {name: host-build-go-build, root: caches, globs: [patrol-host/build/go-build], owner: patrol builds, budget: 8G, trim: 3h}
-  - {name: host-checks-go-build, root: caches, globs: [patrol-host/checks/go-build], owner: checks, budget: 48G, trim: 3h}
+  - {name: host-checks-go-build, root: caches, globs: [patrol-host/checks/go-build], owner: checks, budget: 64G, trim: 3h}
   - {name: host-build-go-mod, root: caches, globs: [patrol-host/build/go-mod], owner: patrol builds, budget: 1G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
-  - {name: host-checks-go-mod, root: caches, globs: [patrol-host/checks/go-mod], owner: checks, budget: 1G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
+  - {name: host-checks-go-mod, root: caches, globs: [patrol-host/checks/go-mod], owner: checks, budget: 4G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
   - {name: host-build-npm, root: caches, globs: [patrol-host/build/npm], owner: patrol builds, budget: 1G, clean: [npm, cache, clean, --force, --cache, "{path}"]}
   - {name: host-checks-npm, root: caches, globs: [patrol-host/checks/npm], owner: checks, budget: 1G, clean: [npm, cache, clean, --force, --cache, "{path}"]}
   - {name: host-checks-golangci-lint, root: caches, globs: [patrol-host/checks/golangci-lint], owner: checks, budget: 2G, trim: 3h}

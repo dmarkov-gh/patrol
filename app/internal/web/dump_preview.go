@@ -18,7 +18,10 @@ import (
 	"patrol/internal/tracker"
 )
 
-var errStaleDump = errors.New("the dump is stale: it holds no banter feed of item")
+var (
+	errStaleDump  = errors.New("the dump is stale: it holds no banter feed of item")
+	errNoDumpDiff = errors.New("the dump holds no diff")
+)
 
 // dumpDesk serves a dump's details and leaves the rest to the fixture desk, which drops what the page sends.
 type dumpDesk struct {
@@ -114,6 +117,15 @@ func (k dumpDesk) Task(_ context.Context, key string) (*TaskDetail, error) {
 	}
 
 	return nil, fmt.Errorf("%w: %s", errNoFixture, key)
+}
+
+func (k dumpDesk) Diff(context.Context, string, string, string, string) (*Diff, error) {
+	return nil, errNoDumpDiff
+}
+
+// IssueDiff is overridden too: the fixture's calls the fixture's Diff.
+func (k dumpDesk) IssueDiff(context.Context, int64) (*Diff, error) {
+	return nil, errNoDumpDiff
 }
 
 func (k dumpDesk) IssueView(_ context.Context, id int64) (tracker.ItemView, error) {

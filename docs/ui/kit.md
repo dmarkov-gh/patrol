@@ -39,6 +39,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - board-idle: the mini board’s idle border blink
 - pop: tips and menus entrance
 - enter: a page entering
+- expand: an expanded block opening
 - cursor: a blinking terminal cursor
 - widen-glint: the narrow screen’s meter glint
 - ring-out: a ring leaving a waiting mark
@@ -66,20 +67,23 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - bot-burst: live patrol robot work: the bits burst on a click
 - bot-shake: live patrol robot stale: it shakes its head on a click
 - bot-wave: live patrol robot asks you: the raised arm waves on a click
-- bot-wake: a dark patrol robot glimmers on a click or a hover
+- bot-wake: a dark patrol robot glimmers on a click
 - bot-jitter: live patrol robot fail: it jitters on a click
 - bot-blink-once: patrol robot head: the eyes blink on hover
 - bot-hover-wave: patrol robot: the arm waves on hover
-- lead-chip: steward work: a clod of dirt flies off
-- lead-plunge: steward work: the drill points down and goes up and down into the ground
+- lead-chip: area work: the broom's dust flies off
+- lead-clod: steward work: clods of dirt arc out of the hole
+- lead-plunge: steward work: the big drill and the paws on it shake down into the ground
 - lead-bit: steward work: the auger turns
-- lead-smoke: steward fail: smoke rises off the drill
+- lead-smoke: steward fail: smoke rises off the toppled drill
 - lead-swing: area work: the broom and the brush swing
-- lead-steer: foreman work: the helm turns
-- lead-waves: foreman work: the waves slide
+- lead-steer: foreman work: the helm turns with the paws on it
+- lead-waves: foreman work: the bow waves roll outwards
+- lead-splash: foreman work: the splashes fly up
+- lead-yank: foreman click at work: one sharp turn of the helm
 - lead-scan: inspector work: the scan line sweeps
 - lead-look: inspector work: the pupils wander
-- lead-unfold: area work: the map and the sheets unfold
+- lead-unfold: area and architect work: the map, the sheets and the blueprint unfold
 - lead-sweep: area work: the binoculars and the loupe sweep
 - lead-slide: area work: the abacus beads slide
 - lead-glint: area work: glints and paint dabs flash
@@ -87,29 +91,74 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - lead-sparkle: a leader done: the sparkle turns
 - lead-drop: a leader fail: the sweat drop falls
 - lead-point: a leader you: the cue under it bobs
-- lead-spin: foreman fail: the helm spins
-- lead-key: planner and chat work: the keys and dots blink
-- lead-lens: review work: the magnifier sweeps
+- lead-spin: foreman fail: the wheel spins under the paws
+- lead-key: writer work: the keys and the chat dots blink
+- lead-lens: reviewer work: the magnifier sweeps with the paws on it
 - lead-signal: rollout work: the signal arcs fade out
-- lead-sway: scout work: the lantern sways
+- lead-sway: scout and editor work: the lantern and the pencil sway in the paws
 - lead-glow: scout work: the lantern light pulses
-- lead-stamp: user work: the stamp beats
+- lead-stamp: user work: the stamp beats with the paw on its knob
+- lead-pull: lead work: the strip runs out and back between the paws
+- lead-sniff: review work: the lens dips and rises
+- lead-wiggle: review work: the deerstalker flaps wiggle
+- lead-swoop: tester work: the net swoops
+- lead-scurry: tester work: the beetle scurries in the net
+- lead-write: sage, editor and kitten work: the ink, the pencil trail and the thread write out
+- lead-hat-sway: sage work: the wizard hat tip sways
+- lead-zoom: reviewer work: the lens swells and shrinks
+- lead-gleam: sage done, coder work and planner work: the spectacles, the cups and the badge gleam
+- lead-raise: scout click at work: the lantern lifts
+- lead-flare: scout click at work: the light flares
+- lead-zoom-in: reviewer click at work: the lens zooms in
+- lead-dip: review click at work: the lens drops
+- lead-snap: lead and architect click at work: the strip and the blueprint snap out to full length
+- lead-swat: tester click at work: the net swats down
+- lead-thump: user click at work: the stamp thumps twice
+- lead-roll-out: sage click at work: the scroll rolls out in full
+- lead-flourish: click on a cheering critter: the prop and hat flourish
+- lead-shiver: click on a slumped critter: the prop and hat shiver
+- lead-nudge: click on a sleeping critter: the prop and hat nudge
 - lead-imprint: user work: the imprint shows after the beat
 - lead-steam: user work: the coffee steam rises
 - lead-roll: kitten work: the yarn rolls
+- lead-scroll: coder work: the code lines scroll up the screen
+- lead-note: worker work: the music notes rise off the headphones
+- lead-tick: planner work: the checklist ticks appear one by one
+- lead-cross: mouse work: the pointer crosses the screen and clicks
+- lead-bounce: writer work: the headphones, the visor and the blueprint bounce
+- lead-pop: chat work: the speech bubble pops
+- lead-flip: editor click at work: the pencil flips
+- lead-slam: coder click at work: both paws slam the keys
+- lead-flash: coder click at work: the screen flashes
+- lead-tip: planner click at work: the captain cap tips
+- lead-jolt: worker click at work: the headphone cups jolt
+- lead-squawk: chat click at work: the bubble swells
+- lead-dblclick: mouse click at work: the pointer double-clicks
+- lead-hop: kitten click at work: the yarn hops
 - lead-bonk: steward click: the drill bonks its hat
 - lead-hat-jump: steward click: the hat jumps
 - lead-toss: foreman click: the cap is tossed
 - lead-hue: inspector click: the colour cycles
 - lead-flick: inspector click: the tongue flicks
+- lead-splat: designer click at work: the dabs splat
+- lead-bash: badger click at work: the shield bashes
+- lead-swish: squirrel click at work: the broom swishes wide
+- lead-twist: monkey click at work: the key twists
+- lead-rattle: lemur click at work: the beads rattle across
+- lead-stampok: pipeline click at work: every check stamps at once
+- lead-burst: rollout click at work: the signal arcs burst
+- lead-check: pipeline work: the checks appear one by one
+- lead-march: tortoise work: the route marches along the map
+- lead-scanbar: patrol work: the scan bar runs across its screens
+- lead-print: shell click at work: the caret prints a line
 - mark-pop: a nav mark flashes a success or a failure
 - burst: a ring bursts off a flashing nav mark
 - sway: critter busy: beard
 - hop: critter asks: the bang
 - chip-pulse: a lit chip of the features scheme glows
 - zzz: critter idle: sleeping
-- critter-wave: a clickable critter waves on hover
-- critter-perk: a critter perks up on hover
+- critter-wave: a clickable awake critter waves on hover; a sleeping one half-opens one eye, with no motion
+- critter-perk: an awake critter perks up on hover
 - mechanic-phase: the mechanic scene: a prop shows for a quarter of the cycle
 - mechanic-head: the mechanic scene: the head bobs and tilts
 - away-steam: an away mug’s steam
@@ -155,7 +204,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - Age: now · 5m · 3h · 2d, full date in the tip; Until counts down, RowAge falls back to the server’s text
 - CtxMark: context near the limit: a triangle; planner near the clear: an hourglass
 - ActLine: a command’s state under its row; done only when kept
-- WideMark: what opens in the wide tab
+- WideMark: a page that opens in the wide tab
 - Kbd: a key hint
 - Ring: a share of a limit; fail past it, muted when only reported
 
@@ -178,7 +227,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 ## Components · Containers
 
-- Section: folded card; fixed on a sub-page
+- Section: card collapsed in the panel, expanded in a wide tab, fixed on a sub-page
 - MoveBlock: a detail page’s your-move block: the you ring, the author line, an indented body; bare inside a frame the page owns
 - Banter: a detail page’s last section: the one Composer on top, the newest window of rows first, a loading line, an error line or the empty text; ShowMore is the Show more M under a windowed list
 - Widget: a wide card, 15.5rem high; Pane takes its content’s height
@@ -198,7 +247,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 ## Components · Documents
 
 - Viewer: an overlay over attachments: step, zoom an image, Esc closes
-- DiffView: a branch’s diff: cards, bare for a panel, DiffPane in the wide tab
+- DiffView: a branch’s diff at full width: a file tree beside the cards, bare inside a row, a file list in the panel, DiffPane in the wide tab
 - FileList: a message’s files: thumbnails, names, one sending
 - UploadThumbs: the files a form will send, each with a remove button
 - Md: markdown: headings, lists, links and a code block with Copy
@@ -232,7 +281,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - Stepper: an issue’s stages: done, at, asks you, failed, stuck, skipped; compact inline
 - IssueActions: the buttons and the run control in one wrapping row, the rest in its menu, in the issue head; why the issue does not move
 - ControlsTable: the controls table of the issues feature’s Access tab: who may do what to an issue, and what it does
-- IssueDiff: the issue’s change, folded until opened
+- IssueDiff: the issue’s change, folded until opened in the panel
 - IssueBus: the issue’s deliveries and subscriptions: open rows with record links, settled ones behind Show more
 - IssueForm: a new issue: kind, text, files
 - Board: the steward’s Board page, no kind filter: Your move, In work, Queued, Closed folded to 5 rows with Show all and the head’s search; the tickers (intake off, all done, the steward’s lines, closed totals); the cards of an #id and a stage
@@ -289,7 +338,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - Stopping: sessions are saving
 - Not responding: state unavailable, the canvas light interferes in fail
 - Patrol: the live robot by state and tone, its head by state, the page’s hero idle and busy, Watching, Away and Disconnected
-- Live heroes: planner, chat, review, rollout, scout, kitten and user by tone
+- Live heroes: planner, chat, review, rollout, scout, kitten, user, the area critters, the chameleon, supervisor, pipeline and shell by tone
 - Light: the canvas light in work, you, fail, done and idle
 
 ## Components · Critter
@@ -329,15 +378,15 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 ## Components · Widgets
 
 - GarageWidget: wide Patrol’s Garage: the root causes, each with its copy button, Garage is empty without one; expanded it stands alone with the collapse icon
-- ActivityWidget: wide Patrol’s Activity: the head `N in work · K stuck` and the Deliveries, Subscriptions and Events link lines, no tabs; the polls never settle here
+- ActivityWidget: wide Patrol’s Activity: the head `N in work · K stuck` and the Deliveries, Subscriptions, Events, Instructions and Critters link lines, no tabs; the polls never settle here
 - EngineWidget: wide Patrol’s Engine: compact has the count, the status block and the picks; expanded has the Cards/Scheme toggle, the search and every feature
 - RuntimeWidget: wide Patrol’s Runtime: the uptime, the Server tiles beside the pools, the Page tiles of all tabs and this tab’s commits/min, and See all; expanded it has the whole reading and the collapse icon; the reads never settle here
-- GarageNav: the paired panel’s row of Garage: the counts by group, empty without a cause
-- EngineNav: the paired panel’s row of Engine: the feature count
-- RuntimeNav: the paired panel’s row of Runtime: the uptime of one read
+- GarageNav: the paired panel’s row of Garage: the counts by group, empty without a cause; it expands the block in the wide tab and collapses it
+- EngineNav: the paired panel’s row of Engine: the feature count; it expands the block in the wide tab and collapses it
+- RuntimeNav: the paired panel’s row of Runtime: the uptime of one read; it expands the block in the wide tab and collapses it
 - ActivityNav: the paired panel’s always-open Activity: the head `N in work · K stuck` and the Deliveries, Subscriptions and Events rows with their counts
 - PowerWidget: the wide widget of what patrol powers itself: docker and the kind cluster with their auto, CPU, disk, foreign containers, devkubes and namespaces
-- PatrolWide: Patrol at wide: Garage, Engine, Runtime and Activity in the panel’s order
+- PatrolWide: Patrol at wide: Garage, Engine, Runtime and Activity in the panel’s order; Activity ends with the Instructions and Critters lines
 - NoticeAlerts: the alerts of a normal state, each in full with Dismiss, outside Garage; empty without one
 - PatrolBlockPage: one Patrol block expanded over the whole area with the collapse icon and no page head; Runtime adds its last 24 hours and captures
 
@@ -384,7 +433,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 ## Components · Instructions blocks
 
 - MultiSelect: picked values as chips, the rest filtered by what is typed
-- AgentSelect: an agent picker with its critter, nick and id, narrowed by typing id, nick, role or feature; used by Instructions
+- AgentSelect: an agent picker with its critter, nick and id, narrowed by typing id, nick, role or feature
 - AgentList: the search input and the agents with their critter, nick and id, the chosen one checked; in the Events Agent menu
 
 ## Components · Pins

@@ -142,6 +142,19 @@ func printCPU(out io.Writer, cpu *profile.CPU) {
 	printFuncs(out, "top by flat time", cpu.Flat)
 	printFuncs(out, "top by cumulative time", cpu.Cum)
 	printSQLCallers(out, cpu)
+	printTasks(out, cpu)
+}
+
+func printTasks(out io.Writer, cpu *profile.CPU) {
+	_, _ = fmt.Fprintln(out, "cpu by task")
+
+	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // column padding
+
+	for _, t := range cpu.Tasks {
+		_, _ = fmt.Fprintf(tw, "  %s\t%s\t%s\n", t.CPU.Round(time.Millisecond), t.SQL.Round(time.Millisecond), t.Name)
+	}
+
+	_ = tw.Flush()
 }
 
 func printSQLCallers(out io.Writer, cpu *profile.CPU) {
@@ -199,6 +212,10 @@ func printGroups(out io.Writer, cur *profile.Capture) {
 		mark := ""
 		if g.DBWait {
 			mark = " [waiting on database connection]"
+		}
+
+		if g.Task != "" {
+			mark += " task " + g.Task
 		}
 
 		_, _ = fmt.Fprintf(out, "\n%d x [%s]%s\n%s\n", g.Count, g.Wait, mark, strings.Join(g.Stack, "\n"))

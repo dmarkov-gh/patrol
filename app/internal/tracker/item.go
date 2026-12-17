@@ -582,7 +582,8 @@ func checkKind(kind Kind, n *NewItem) error {
 const itemColumns = `id, created, updated, kind, category, origin, coalesce(parent, 0), task, name, repo, branch, mr, transcript,
 	title, body, state, waiting_reason, waiting_ref, size, shape, files, attempt, coalesce(merged_into, 0), sha, move, closed,
 	author, head, base, reply_at, replies, verdict, auto, commented, unseen, ready, draft, pipeline, reviewer, described, skips,
-	level, level_by, run, verified_deps, approvals, main_red, flaky, filed_by, filed_step, gate_replay, from_phone`
+	level, level_by, run, verified_deps, approvals, main_red, flaky, filed_by, filed_step, gate_replay, from_phone,
+	replies_read`
 
 func scanItem(row interface{ Scan(dest ...any) error }) (Item, error) {
 	var (
@@ -596,7 +597,7 @@ func scanItem(row interface{ Scan(dest ...any) error }) (Item, error) {
 		&i.Attempt, &i.MergedInto, &i.SHA, &i.Move, &i.Closed, &i.Extra.Author, &i.Extra.Head, &i.Extra.Base, &i.Extra.ReplyAt,
 		&replies, &i.Extra.Verdict, &i.Extra.Auto, &i.Extra.Commented, &i.Extra.Unseen, &i.Extra.Ready, &i.Extra.Draft,
 		&i.Extra.Pipeline, &i.Extra.Reviewer, &i.Extra.Described, &skips, &i.Level, &i.LevelBy, &i.Run, &verified, &approvals,
-		&mainRed, &flaky, &i.FiledBy, &i.FiledStep, &gateReplay, &i.FromPhone)
+		&mainRed, &flaky, &i.FiledBy, &i.FiledStep, &gateReplay, &i.FromPhone, &i.Extra.RepliesRead)
 	if err != nil {
 		return i, err
 	}
@@ -882,13 +883,16 @@ func (t *txn) closeOnMove(ctx context.Context, id int64, to State, fresh bool) e
 	return nil
 }
 
+// keyRun is the run in an EventControl payload.
+const keyRun = "run"
+
 // SetRun sets the user's run of an open item: start or stop pin it against its leader's intake, auto gives it back.
 func (s *Store) SetRun(ctx context.Context, id int64, actor string, run Run) error {
 	if !run.Valid() {
 		return invalid("run %q", run)
 	}
 
-	return s.setControl(ctx, id, actor, `run = ?`, string(run), map[string]any{"run": run})
+	return s.setControl(ctx, id, actor, `run = ?`, string(run), map[string]any{keyRun: run})
 }
 
 // RetryPending says the user's newest rerun of the item names step and no step has started since.

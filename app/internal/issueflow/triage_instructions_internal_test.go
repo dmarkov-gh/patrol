@@ -17,11 +17,17 @@ import (
 	"patrol/internal/tracker"
 )
 
+// testTargets are the targets the schemas of these tests offer.
+var testTargets = []string{targetRequest}
+
+const targetRequest = "tasks.request"
+
 func TestSchemaInstructions(t *testing.T) {
 	t.Parallel()
 
-	item := `"instructions":{"items":{"properties":{"detail":{"type":"string"},"repo":{"type":"string"},` +
-		`"text":{"maxLength":500,"type":"string"}},"required":["repo","text"],"type":"object"},"type":"array"}`
+	item := `"instructions":{"items":{"properties":{"detail":{"type":"string"},"repos":{"items":{"type":"string"},"type":"array"},` +
+		`"target":{"enum":["tasks.request"]},"text":{"maxLength":500,"type":"string"}},"required":["target","text"],"type":"object"},` +
+		`"type":"array"}`
 
 	for _, c := range []struct {
 		kind tracker.Kind
@@ -36,7 +42,7 @@ func TestSchemaInstructions(t *testing.T) {
 		{tracker.KindIssue, tracker.StepReview, 0},
 		{tracker.KindIssue, tracker.StepDesign, 0},
 	} {
-		schema := engine.Schema(c.kind, c.step)
+		schema := engine.Schema(c.kind, c.step, testTargets)
 		if got := strings.Count(schema, item); got != c.want || strings.Count(schema, `"instructions":`) != c.want {
 			t.Errorf("%s %s offers instructions %d times, want %d: %s", c.kind, c.step, got, c.want, schema)
 		}
@@ -52,7 +58,7 @@ func TestSchemaInstructions(t *testing.T) {
 		}
 	}
 
-	triage, err := json.Marshal(engine.TriagedSchema(nil))
+	triage, err := json.Marshal(engine.TriagedSchema(nil, testTargets))
 	noErr(t, err)
 
 	if got := strings.Count(string(triage), item); got != 1 {
@@ -91,24 +97,24 @@ func (c *instructCase) check(t *testing.T, r *Runner) {
 		refusal     error
 	)
 
-	stub(r).instruct = func(_ context.Context, source, repo, text, detail string) error {
-		filed = append(filed, strings.Join([]string{source, repo, text, detail}, "|"))
+	stub(r).instruct = func(_ context.Context, agent, source, target string, repos []string, text, detail string) error {
+		filed = append(filed, strings.Join([]string{agent, source, target, strings.Join(repos, " "), text, detail}, "|"))
 
 		return refusal
 	}
 	stub(r).tell = func(_ context.Context, to, text string, _ bus.Topic) { told = append(told, to+": "+text) }
 	keys, _ := sinkKeys(r)
 
-	list := []tracker.RepoInstruction{{Repo: "a", Text: "stub the client", Detail: "x.go:1"}}
+	list := []tracker.RepoInstruction{{Target: targetRequest, Repos: []string{"a"}, Text: "stub the client", Detail: "x.go:1"}}
 	plain := c.end(t, r, nil)
 	got := c.end(t, r, list)
 
 	from := fmt.Sprintf("From #%d %s, step %s.", c.id, c.role, c.step)
-	if want := []string{c.leader + "|a|stub the client|x.go:1\n" + from}; !slices.Equal(filed, want) || len(told) != 0 {
+	if want := []string{c.role + "|" + c.leader + "|" + targetRequest + "|a|stub the client|x.go:1\n" + from}; !slices.Equal(filed, want) || len(told) != 0 {
 		t.Errorf("%s %s: filed %q, told %q, want %q", c.kind, c.step, filed, told, want)
 	}
 
-	refusal = fmt.Errorf("%w: no checkout", instruction.ErrTarget)
+	refusal = fmt.Errorf("%w: target %s needs field repos", instruction.ErrTarget, targetRequest)
 	refused := c.end(t, r, list)
 
 	for _, e := range []*tracker.End{&got, &refused} {
@@ -136,8 +142,8 @@ func (c *instructCase) checkRefusals(t *testing.T, keys, told []string) {
 		t.Fatalf("%s %s: told %q, want two", c.kind, c.step, told)
 	}
 
-	for i, reason := range []string{"no checkout", instruction.ErrLong.Error()} {
-		for _, want := range []string{c.leader + ": ", "for a refused", "stub the client", "x.go:1", reason} {
+	for i, reason := range []string{"target " + targetRequest + " needs field repos", instruction.ErrLong.Error()} {
+		for _, want := range []string{c.leader + ": ", "for " + targetRequest + " refused", "stub the client", "x.go:1", reason} {
 			if !strings.Contains(told[i], want) {
 				t.Errorf("%s %s: told %q lacks %q", c.kind, c.step, told[i], want)
 			}
@@ -172,13 +178,39 @@ func TestStepInstructions(t *testing.T) {
 		c.check(t, r)
 	}
 
-	stub(r).instruct = func(context.Context, string, string, string, string) error {
+	stub(r).instruct = func(context.Context, string, string, string, []string, string, string) error {
 		t.Error("instructAll filed a triage's instruction")
 
 		return nil
 	}
 	r.InstructAll(t.Context(), &tracker.Step{Item: part, Step: tracker.StepTriage}, tracker.KindIssue,
-		[]tracker.RepoInstruction{{Repo: "a", Text: "stub the client"}})
+		[]tracker.RepoInstruction{{Target: targetRequest, Repos: []string{"a"}, Text: "stub the client"}})
+}
+
+func TestInstructAllKeepsResult(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	part := filePart(t, r, "notes", "S").ID
+	told := []string{}
+
+	stub(r).instruct = func(context.Context, string, string, string, []string, string, string) error {
+		return fmt.Errorf("%w: target %s needs field repos", instruction.ErrTarget, targetRequest)
+	}
+	stub(r).tell = func(_ context.Context, to, text string, _ bus.Topic) { told = append(told, to+": "+text) }
+
+	c := instructCase{part, tracker.KindPart, tracker.StepCode, tracker.RoleCoder, tracker.ResQuestion,
+		tracker.Output{Report: "?"}, tracker.RoleForeman}
+	plain := c.end(t, r, nil)
+	refused := c.end(t, r, []tracker.RepoInstruction{{Target: targetRequest, Text: "stub the client"}})
+
+	if refused.Result != plain.Result || refused.Output.Report != plain.Output.Report {
+		t.Errorf("a refused proposal ended %s %q, want %s %q", refused.Result, refused.Output.Report, plain.Result, plain.Output.Report)
+	}
+
+	if len(told) != 1 || !strings.Contains(told[0], targetRequest) || !strings.Contains(told[0], "field repos") {
+		t.Errorf("the leader was told %q, want the target and the field named", told)
+	}
 }
 
 func TestTriageFilesInstructions(t *testing.T) {
@@ -188,22 +220,22 @@ func TestTriageFilesInstructions(t *testing.T) {
 
 	var filed []string
 
-	stub(r).instruct = func(_ context.Context, source, repo, text, _ string) error {
-		filed = append(filed, source+" "+repo+": "+text)
+	stub(r).instruct = func(_ context.Context, agent, source, _ string, repos []string, text, _ string) error {
+		filed = append(filed, agent+"/"+source+" "+strings.Join(repos, " ")+": "+text)
 
 		return nil
 	}
 
 	id, other := fileIssue(t, r), fileIssue(t, r)
 	end := &tracker.End{Result: tracker.ResWontfix, Output: tracker.Output{Report: "proposed",
-		Instructions: []tracker.RepoInstruction{{Repo: "a", Text: "stub the client"}}}}
+		Instructions: []tracker.RepoInstruction{{Target: targetRequest, Repos: []string{"a"}, Text: "stub the client"}}}}
 	noErr(t, r.applyTriage(t.Context(), &tracker.Step{Item: id, Step: tracker.StepTriage}, end))
 
 	batched := tracker.Triaged{Issue: other, Result: tracker.ResWontfix, Report: "proposed too",
-		Instructions: []tracker.RepoInstruction{{Repo: "b", Text: "pin the tool"}}}
+		Instructions: []tracker.RepoInstruction{{Target: targetRequest, Repos: []string{"b"}, Text: "pin the tool"}}}
 	noErr(t, r.triageOther(t.Context(), &batched))
 
-	if want := []string{"steward a: stub the client", "steward b: pin the tool"}; !slices.Equal(filed, want) {
+	if want := []string{"steward/steward a: stub the client", "steward/steward b: pin the tool"}; !slices.Equal(filed, want) {
 		t.Errorf("filed %q, want %q", filed, want)
 	}
 
@@ -221,7 +253,7 @@ func TestTriageRefusedInstructionAsksUser(t *testing.T) {
 
 	var refusal error
 
-	stub(r).instruct = func(context.Context, string, string, string, string) error { return refusal }
+	stub(r).instruct = func(context.Context, string, string, string, []string, string, string) error { return refusal }
 	keys, _ := sinkKeys(r)
 
 	for _, c := range []struct {
@@ -236,14 +268,14 @@ func TestTriageRefusedInstructionAsksUser(t *testing.T) {
 
 		id := fileIssue(t, r)
 		end := &tracker.End{Result: tracker.ResWontfix, Output: tracker.Output{Report: "outside this repo",
-			Instructions: []tracker.RepoInstruction{{Repo: "nope", Text: "stub the client"}}}}
+			Instructions: []tracker.RepoInstruction{{Target: targetRequest, Repos: []string{"nope"}, Text: "stub the client"}}}}
 		noErr(t, r.applyTriage(t.Context(), &tracker.Step{Item: id, Step: tracker.StepTriage}, end))
 
 		if got := stateOf(t, r, id); got == tracker.StateWontfix || end.Result != tracker.ResWontfix || !end.Output.Unsure {
 			t.Errorf("#%d %s, end %s unsure %v, want an open unsure wontfix", id, got, end.Result, end.Output.Unsure)
 		}
 
-		for _, want := range []string{"outside this repo", "nope", "stub the client", c.reason} {
+		for _, want := range []string{"outside this repo", targetRequest, "stub the client", c.reason} {
 			if !strings.Contains(end.Output.Report, want) {
 				t.Errorf("report %q lacks %q", end.Output.Report, want)
 			}

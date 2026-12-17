@@ -53,15 +53,16 @@ const usageLine = "commands: start KEY, task-chat KEY [model=M] [effort=E] [brow
 	"stop|restart|task-resume|drop|purge|release|seen|home|card KEY, focus NAME, " +
 	"force KEY, console KEY REPO BRANCH, worktree-remove KEY REPO BRANCH, review MR-URL, chat [model=M] [effort=E] [browser=B] [PROMPT…], " +
 	"park|resume|delete NAME, session-stop NAME, item-resume|item-accept ID, item-start|item-stop|item-auto ID|KEY, " +
-	"part-close|part-accept ID, part-stop|part-reset|review-stop|review-reset|issue-stop|issue-reset ID [-- TEXT], " +
+	"part-close|part-accept ID, part-stop|part-reset|part-threads|review-stop|review-reset|issue-stop|issue-reset ID [-- TEXT], " +
 	"part-skip ID STEP -- REASON, part-retry|review-retry|issue-retry ID STEP [-- TEXT], task-item-done|task-item-drop KEY ID [confirmed], " +
 	"issue-delete ID, issue-level ID LEVEL, repo-analyze REPO, repo-sync PATH, " +
 	"issue-close ID -- REASON, issue-skip ID design|review -- REASON, pull-take NUMBER, " +
-	"review-page|approve|need-work|skip|review-take|review-refresh|review-post ID, review-pick ID N…, review-verdict ID approve|need-work, " +
-	"review-seen ID…, delivery-read ID…, review-chat ID [model=M] [effort=E], " +
+	"review-page|approve|need-work|skip|review-refresh|review-post ID, review-take ID [-- TEXT], review-pick ID N…, " +
+	"review-verdict ID approve|need-work, review-seen ID…, delivery-read ID…, review-chat ID [model=M] [effort=E], " +
 	"rule-add LEVEL AUTHORS|- REPOS|-, rule-edit ID LEVEL AUTHORS|- REPOS|-, rule-drop ID, stage MR-URL, rebase MR-URL, " +
 	"merge MR-URL SHA [minor], tag MR-URL [minor], mr-draft MR-URL [draft], mr-reviewers MR-URL [NAME,NAME…], " +
 	"untrack MR-URL, prod MR-URL TAG, rollout-now|stop|cancel|delete|extend|shell|skip ID, rollout-run ID OFFSET…, " +
+	"request-start|request-task ID, request-decline ID -- REASON, " +
 	"copy TEXT, browse KEY|ID|WORKSPACE|PAGE URL, " +
 	"wide ROUTE, wide-close, show ROUTE, main-page ROUTE, panel dock|hide, " +
 	"area-clear AGENT, area-deep AGENT, area-ask ID done|refused|reply [-- TEXT], " +
@@ -415,10 +416,15 @@ func (p *Patrol) skipPart(ctx context.Context, arg string) error {
 	return p.runner.SkipStep(ctx, id, strings.TrimSpace(step), reason)
 }
 
-// partCommand runs part-stop, part-reset, part-close and part-accept on the part ID.
+const cmdPartThreads = "part-threads"
+
+// partCommand runs part-stop, part-reset, part-threads ID [-- TEXT], part-close and part-accept on the part ID.
 func (p *Patrol) partCommand(ctx context.Context, cmd, arg string) error {
-	if cmd == dispatch.CmdPartStop || cmd == dispatch.CmdPartReset {
+	switch cmd {
+	case dispatch.CmdPartStop, dispatch.CmdPartReset:
 		return p.stepCommand(ctx, tracker.KindPart, cmd, arg)
+	case cmdPartThreads:
+		return p.startThreads(ctx, arg)
 	}
 
 	id, err := strconv.ParseInt(arg, 10, 64)

@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -471,6 +472,84 @@ func noAskOpen(t *testing.T, s *Store, id int64) {
 	for k := range asks {
 		if asks[k].Answered == 0 {
 			t.Fatalf("ask %+v left open", asks[k])
+		}
+	}
+}
+
+func TestReviewAgain(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"done", "author"} {
+		for verdict, kept := range map[string]string{contract.VerdictApprove: contract.VerdictApprove, contract.VerdictNeedWork: ""} {
+			s, ctx := newStore(t), t.Context()
+			id, _ := poll(t, s, "a1", false, "success")
+			noErr(t, s.SetShape(ctx, id, &Shape{Level: LevelComment}))
+			reachState(t, s, id, name)
+			noErr(t, s.SetExtra(ctx, id, RolePatrol, func(x *Extra) {
+				x.Auto, x.Commented, x.Unseen, x.Verdict = true, true, true, verdict
+			}))
+
+			before := reviewAt(t, s, id)
+
+			noErr(t, s.ReviewAgain(ctx, id, " look at the lock "))
+
+			i := reviewAt(t, s, id)
+			if i.State != StateWorking || i.Attempt != before.Attempt+1 || i.Shape.Level != LevelReview || i.Run != RunStart {
+				t.Errorf("%s: %s attempt %d level %q run %q, want a new attempt in work at review, started", name, i.State,
+					i.Attempt, i.Shape.Level, i.Run)
+			}
+
+			if x := i.Extra; !x.Auto || x.Commented || x.Unseen || x.Verdict != kept {
+				t.Errorf("%s: marks %+v, want only the standing approval's", name, x)
+			}
+
+			cs, err := s.Comments(ctx, id)
+			if err != nil || len(cs) != 2 || cs[0].Author != AuthorUser || cs[0].Body != "look at the lock" ||
+				len(Unanswered(cs)) != 0 {
+				t.Errorf("%s: comments %+v %v, want the user's note answered", name, cs, err)
+			}
+		}
+	}
+
+	for _, name := range []string{"working", "asking", "mr"} {
+		s := newStore(t)
+		id, _ := poll(t, s, "a1", false, "success")
+		reachState(t, s, id, name)
+
+		if name == "mr" {
+			poll(t, s, "b2", false, "running")
+		}
+
+		if err := s.ReviewAgain(t.Context(), id, ""); !errors.Is(err, ErrState) {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+	}
+}
+
+func TestReviewCoversReplies(t *testing.T) {
+	t.Parallel()
+
+	for result, unread := range map[string]int{ResClean: 0, ResFindings: 0, ResLost: 2} {
+		s, ctx := newStore(t), t.Context()
+		id, _ := poll(t, s, "a1", false, "success")
+
+		noErr(t, s.SetExtra(ctx, id, RolePatrol, func(x *Extra) { x.Replies = []string{"one", "two"} }))
+		noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
+
+		st, err := s.StartStep(ctx, id, StepReview, RoleReviewer, Tier{})
+		noErr(t, err)
+		_, err = s.EndReview(ctx, &st, &End{Result: result, Tree: "a1"})
+		noErr(t, err)
+
+		i := reviewAt(t, s, id)
+		if got := len(i.Extra.Unread()); got != unread || len(i.Extra.Replies) != 2 {
+			t.Errorf("%s: %d unread of %q, want %d", result, got, i.Extra.Replies, unread)
+		}
+
+		noErr(t, s.SetExtra(ctx, id, RolePatrol, func(x *Extra) { x.Replies = append(x.Replies, "three") }))
+
+		if i = reviewAt(t, s, id); len(i.Extra.Unread()) != unread+1 {
+			t.Errorf("%s: a later reply leaves %q unread", result, i.Extra.Unread())
 		}
 	}
 }

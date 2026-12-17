@@ -3,7 +3,9 @@ package supervise
 
 import (
 	"context"
+	"runtime/pprof"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -44,6 +46,7 @@ type Task struct {
 type Node struct {
 	mu       sync.Mutex
 	parent   *Node
+	name     string // the name n was adopted under
 	tasks    map[uint64]Task
 	last     uint64
 	names    []string
@@ -71,11 +74,19 @@ func (n *Node) Go(name string, class Class, fn func()) {
 
 	n.notify()
 
+	label, task := setTask, n.path(name)
+
 	go func() {
 		defer n.end(id)
 
+		label(task)
 		fn()
 	}()
+}
+
+// setTask labels the calling goroutine and the ones it starts with the pprof label task.
+func setTask(task string) {
+	pprof.SetGoroutineLabels(pprof.WithLabels(context.Background(), pprof.Labels("task", task)))
 }
 
 // Child creates or returns the child node named name.
@@ -102,6 +113,7 @@ func (n *Node) Adopt(name string, child *Node) {
 
 	child.mu.Lock()
 	child.parent = n
+	child.name = name
 	child.mu.Unlock()
 
 	n.mu.Lock()
@@ -169,6 +181,27 @@ func (n *Node) Draining() (names []string, changed <-chan struct{}) {
 	}
 
 	return names, changed
+}
+
+// path joins the names of the nodes from the root down to n with name.
+func (n *Node) path(name string) string {
+	parts := []string{name}
+
+	for at := n; at != nil; {
+		at.mu.Lock()
+		own, next := at.name, at.parent
+		at.mu.Unlock()
+
+		if own != "" {
+			parts = append(parts, own)
+		}
+
+		at = next
+	}
+
+	slices.Reverse(parts)
+
+	return strings.Join(parts, "/")
 }
 
 func (n *Node) end(id uint64) {

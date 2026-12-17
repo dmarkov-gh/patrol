@@ -141,7 +141,8 @@ func storeEpics(ctx context.Context, tx *sql.Tx, led []string, epics map[string]
 func openBlockers(c *tasktracker.Child, st *tasktracker.Statuses) []string {
 	out := []string{}
 
-	for _, b := range c.Blockers {
+	for i := range c.Blockers {
+		b := &c.Blockers[i]
 		if !st.IsDone(b.Status) {
 			out = append(out, b.Key)
 		}

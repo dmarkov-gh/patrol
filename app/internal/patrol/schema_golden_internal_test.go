@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"patrol/internal/area"
+	"patrol/internal/features"
 	"patrol/internal/roles/rolestest"
 )
 
@@ -21,9 +22,16 @@ func TestAreaSchemaGolden(t *testing.T) {
 
 	got := map[string]json.RawMessage{}
 
+	declared := testRegistry(t).Targets()
+
 	areas := area.Builtin()
 	for i := range areas {
-		got[areas[i].Agent] = json.RawMessage(areaSchema(rolestest.Must(), areas[i].Agent, &areas[i], nil))
+		var targets []string
+		for _, tg := range features.ProposableBy(declared, areas[i].Agent) {
+			targets = append(targets, tg.ID)
+		}
+
+		got[areas[i].Agent] = json.RawMessage(areaSchema(rolestest.Must(), areas[i].Agent, &areas[i], nil, targets))
 	}
 
 	raw, err := json.MarshalIndent(got, "", "  ")

@@ -90,11 +90,11 @@ func (v stubReviewer) to() Reviewer {
 	return v.s.reviewer
 }
 
-func (r *rig) TakeReview(ctx context.Context, id int64) error {
+func (r *rig) TakeReview(ctx context.Context, id int64, note string) error {
 	r.mu().Lock()
 	defer r.mu().Unlock()
 
-	return r.f.Take(ctx, id)
+	return r.f.Take(ctx, id, note)
 }
 
 func (r *rig) Verdict(ctx context.Context, id int64, verdict string) error {

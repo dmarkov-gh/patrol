@@ -844,7 +844,7 @@ func (r *Engine) AskOffAll(ctx context.Context, st *tracker.Step, asks []tracker
 	}
 
 	for k := range asks {
-		err = r.asks.AskOff(ctx, BriefRole(st), &i, &asks[k])
+		err = r.asks.AskOff(ctx, BriefRole(st), st.Step, &i, &asks[k])
 		if errors.Is(err, ErrAskOffRefused) {
 			r.WarnfFor("runner-ask-off", st.Item, i.Task,
 				"%s #%d %s: patrol refused only the ask-off of instruction #%d, the step result is kept: %v",
@@ -873,12 +873,13 @@ func (r *Engine) InstructAll(ctx context.Context, st *tracker.Step, kind tracker
 	for _, in := range list {
 		from := fmt.Sprintf("From #%d %s, step %s.", st.Item, BriefRole(st), st.Step)
 
-		err := r.asks.Instruct(ctx, tracker.LeaderOf(kind), in.Repo, in.Text, strings.TrimSpace(in.Detail+"\n"+from))
+		err := r.asks.Instruct(ctx, BriefRole(st), tracker.LeaderOf(kind), in.Target, in.Repos, in.Text,
+			strings.TrimSpace(in.Detail+"\n"+from))
 		if err == nil {
 			continue
 		}
 
-		r.InstructFailedf(ctx, err, "#%d %s: instruction for %s: %v", st.Item, st.Step, in.Repo, err)
+		r.InstructFailedf(ctx, err, "#%d %s: instruction for %s: %v", st.Item, st.Step, in.Target, err)
 
 		i, gerr := r.t.Get(ctx, st.Item)
 		if gerr != nil {
@@ -888,7 +889,7 @@ func (r *Engine) InstructAll(ctx context.Context, st *tracker.Step, kind tracker
 		}
 
 		r.TellStep(ctx, &i, st, fmt.Sprintf("#%d %s instruction for %s refused: %v\n%s\n%s",
-			i.ID, BriefRole(st), in.Repo, err, in.Text, in.Detail))
+			i.ID, BriefRole(st), in.Target, err, in.Text, in.Detail))
 	}
 }
 

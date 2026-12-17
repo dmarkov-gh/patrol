@@ -107,8 +107,8 @@ func CheckMRText(t tracker.MRText) error {
 	return nil
 }
 
-// replacedThreads are the kept ThreadLines missing from sorted, with the MR's open threads when the newest team review
-// wait was stopped. Read them before a push, which drops the kept ones and may resolve a thread.
+// replacedThreads are the unsorted kept ThreadLines, with the MR's open threads when the newest team review wait was
+// stopped. Read them before a push, which drops the kept ones and may resolve a thread.
 func (f *Flow) replacedThreads(ctx context.Context, i *tracker.Item, sorted *tracker.Threads) (string, error) {
 	if i.MR == "" {
 		return "", nil
@@ -142,16 +142,22 @@ func (f *Flow) replacedThreads(ctx context.Context, i *tracker.Item, sorted *tra
 	return unsortedLines(lines, sorted), nil
 }
 
-// unsortedLines are the lines of threads missing from sorted, all of them when it is nil.
+// unsortedLines are the lines of threads missing from sorted or with another text than the sorted one, which holds a
+// newer reply; all of them when sorted is nil.
 func unsortedLines(lines string, sorted *tracker.Threads) string {
 	if sorted == nil {
 		return lines
 	}
 
 	unsorted := slices.DeleteFunc(strings.Split(lines, "\n"), func(l string) bool {
-		_, ok := sorted.Thread(threadOf(l))
+		m := threadLine.FindStringSubmatch(l)
+		if m == nil {
+			return false
+		}
 
-		return ok
+		x, ok := sorted.Thread(m[1])
+
+		return ok && (x.Text == "" || x.Text == m[5])
 	})
 
 	return strings.Join(unsorted, "\n")
@@ -189,6 +195,27 @@ func (f *Flow) keepReplaced(ctx context.Context, id int64, lines string) {
 			f.h.Problem(ctx, id, "pushed, then: "+err.Error())
 		}
 	})
+}
+
+// dropSorted leaves only the unsorted lines in the threads kept for the next team review; a kept approval stays.
+func (f *Flow) dropSorted(ctx context.Context, id int64, sorted *tracker.Threads) (err error) {
+	f.h.Locked(func() {
+		var kept string
+		if kept, err = f.keptThreads(ctx, id); err != nil {
+			return
+		}
+
+		switch lines := unsortedLines(kept, sorted); lines {
+		case kept:
+		case "":
+			_, _, err = f.db().TakeEarly(ctx, id, tracker.StepTeamReview)
+		default:
+			err = f.db().KeepEarly(ctx, id, tracker.StepTeamReview,
+				&tracker.End{Result: tracker.ResThreads, Output: tracker.Output{Report: lines}})
+		}
+	})
+
+	return err
 }
 
 // settleLanded records the sha an earlier ship squashed, which the default branch already holds, as the part's merge.
@@ -286,11 +313,12 @@ func MRDraft(steps []tracker.Step) *tracker.Step {
 	return nil
 }
 
-// DescDraft is the newest done draft that wrote an MR description, a reply draft after a fix round included.
+// DescDraft is the newest done draft that wrote MR texts, a fix-reply draft included; its description may be blank.
 func DescDraft(steps []tracker.Step) *tracker.Step {
 	for k := range slices.Backward(steps) {
 		s := &steps[k]
-		if s.Step == tracker.StepDraft && s.Result == tracker.ResDone && strings.TrimSpace(s.Output.Description) != "" {
+		if s.Step == tracker.StepDraft && s.Result == tracker.ResDone &&
+			strings.TrimSpace(s.Output.Subject+s.Output.Description) != "" {
 			return s
 		}
 	}
@@ -305,7 +333,7 @@ func mrText(d *tracker.Step, key string, siblingOpen bool) string {
 		word = "Refs"
 	}
 
-	return strings.TrimSpace(d.Output.Description) + "\n\n" + word + " " + key
+	return strings.TrimSpace(strings.TrimSpace(d.Output.Description) + "\n\n" + word + " " + key)
 }
 
 // pushedDraft is descDraft once a ship pushed and a pushed ship or posted post follows the last code step, else nil.
@@ -442,10 +470,12 @@ func (f *Flow) Post(ctx context.Context, in *flow.Input, step int64) tracker.End
 		}
 
 		f.keepReplaced(ctx, i.ID, mergeThreadLines(replaced, unsortedLines(late, in.Threads)))
+	} else if err := f.dropSorted(ctx, i.ID, in.Threads); err != nil {
+		return tracker.End{Result: tracker.ResFailed, Output: tracker.Output{Report: "post: kept threads: " + err.Error()}}
 	}
 
 	var replies []tracker.Reply
-	if d := flow.LastEnded(in.Steps, tracker.StepDraft); d != nil {
+	if d := flow.LastEnded(in.Steps, tracker.StepDraft); d != nil && !flow.RepliesStale(in, d) {
 		replies = d.Output.Replies
 	}
 
@@ -631,8 +661,11 @@ func ShipQuestion(in *flow.Input, d *flow.Decision) string {
 			reviewer = textNone
 		}
 
-		fmt.Fprintf(&b, "\n\n%s %s\n%s %s\n\n%s", flow.Template("Commit:"), o.Subject, flow.Template("Reviewer:"), reviewer,
-			cmp.Or(o.Description, "(no description)"))
+		fmt.Fprintf(&b, "\n\n%s %s\n%s %s", flow.Template("Commit:"), o.Subject, flow.Template("Reviewer:"), reviewer)
+
+		if desc := strings.TrimSpace(cmp.Or(DescDraft(in.Steps), dr).Output.Description); desc != "" {
+			b.WriteString("\n\n" + desc)
+		}
 
 		switch {
 		case chosenNone:
@@ -649,6 +682,27 @@ func ShipQuestion(in *flow.Input, d *flow.Decision) string {
 // page's form shows the drafted replies.
 func (f *Flow) ThreadsQuestion(ctx context.Context, in *flow.Input, d *flow.Decision) string {
 	var b strings.Builder
+
+	if th := in.Threads; th != nil && th.Questions() && slices.ContainsFunc(in.Steps, func(s tracker.Step) bool {
+		return s.ID == d.Ask.Step && s.Step == tracker.StepPost
+	}) {
+		q := &tracker.Threads{}
+
+		for _, x := range th.Threads {
+			if x.Question {
+				q.Threads = append(q.Threads, x)
+			}
+		}
+
+		fmt.Fprintf(&b, "The Post of %s left questions for you; the reply box answers them and goes to the foreman.\n\nThe questions:%s",
+			cmp.Or(in.Item.MR, in.Item.Branch), threadLines(q))
+
+		for _, n := range d.Notes {
+			b.WriteString("\n- " + n.Text)
+		}
+
+		return b.String()
+	}
 
 	fmt.Fprintf(&b, "Post the answers to the review threads of %s?", cmp.Or(in.Item.MR, in.Item.Branch))
 
@@ -710,7 +764,12 @@ func (f *Flow) DraftPrompt(ctx context.Context, i *tracker.Item, wt string) (str
 	b.WriteString(flow.GuideBlock(tx.Guide))
 
 	if th != nil {
-		RepliesPrompt(ctx, &b, steps, th, wt, &tx)
+		settled, err := f.settledFor(ctx, i.ID, flow.ThreadRound(steps).ID, i.MR)
+		if err != nil {
+			return "", err
+		}
+
+		RepliesPrompt(ctx, &b, steps, th, settled, wt, &tx)
 
 		return b.String(), nil
 	}
@@ -720,12 +779,19 @@ func (f *Flow) DraftPrompt(ctx context.Context, i *tracker.Item, wt string) (str
 	return b.String(), nil
 }
 
+// mrDescriptionRule is the MR description's shape, shared by the MR and the fix-reply drafts.
+const mrDescriptionRule = "only what the task, the subject and the diff do not already tell, such as a non-obvious " +
+	"consequence for users or the rollout, or a caveat. Usually there is nothing: then leave description empty. Never " +
+	"why the task exists, the subject restated, what was missing before or that nothing else changes. When there is " +
+	"something, a `- ` list of three short items at most, one line each; no endpoint, field, function or config key " +
+	"names and no logic; no retelling of files or commits; never what was tried or reversed."
+
 func MRPrompt(ctx context.Context, steps []tracker.Step, wt string, tx *flow.Texts) string {
 	var b strings.Builder
 
 	fmt.Fprintf(&b, "Write the MR texts of the branch: subject, the one commit's subject in English, one short imperative "+
-		"line of at most 60 characters naming the main change, with no task key or branch; description, in %s, what the "+
-		"change does and why as a `- ` list of three items at most, never what was tried or reversed.\n", tx.Team)
+		"line of at most 60 characters naming the main change, with no task key or branch; description, in %s, "+
+		mrDescriptionRule+"\n", tx.Team)
 	b.WriteString("No thread takes a reply in this draft: leave replies empty, whatever the coder's lines or comments ask; " +
 		"patrol asks for replies after a team review names the threads.\n")
 
@@ -746,20 +812,27 @@ func MRPrompt(ctx context.Context, steps []tracker.Step, wt string, tx *flow.Tex
 	return b.String()
 }
 
-func RepliesPrompt(ctx context.Context, b *strings.Builder, steps []tracker.Step, th *tracker.Threads, wt string, tx *flow.Texts) {
+// RepliesPrompt asks for the replies to the sorted threads not settled on the MR.
+func RepliesPrompt(ctx context.Context, b *strings.Builder, steps []tracker.Step, th *tracker.Threads,
+	settled map[string]bool, wt string, tx *flow.Texts,
+) {
 	fmt.Fprintf(b, "Write replies: one per thread below that is no question, its thread's discussion id and its body in the "+
 		"thread's own language, else %s. Each body is one or two sentences, no longer than the comment it answers; a "+
 		"fixed thread names the change in one line. Leave the question threads out: the user answers them. ", tx.Team)
 
 	if th.Fixes() {
 		fmt.Fprintf(b, "Also write subject, the English one-line subject of the fix commit, and description, the MR "+
-			"description in %s from the branch's current commits and diff stat below, as the MR texts are written: what the "+
-			"change does and why as a `- ` list of three items at most, never what was tried or reversed.", tx.Team)
+			"description in %s from the branch's current commits and diff stat below, as the MR texts are written: "+
+			mrDescriptionRule, tx.Team)
 	}
 
 	b.WriteString("\nReply to no thread outside the list below.\nThreads, as the foreman sorted them:\n")
 
 	for _, x := range th.Threads {
+		if settled[x.ID] {
+			continue
+		}
+
 		kind := "reply"
 
 		switch {
@@ -789,8 +862,8 @@ func RepliesPrompt(ctx context.Context, b *strings.Builder, steps []tracker.Step
 	}
 }
 
-// ApplyDraft checks the draft against what it was for: replies to every sorted thread but the questions, or the MR
-// texts.
+// ApplyDraft checks the draft against what it was for: replies to every sorted thread but the questions and the
+// settled ones, which get a skipped reply in place of a written one, or the MR texts.
 func (f *Flow) ApplyDraft(ctx context.Context, st *tracker.Step, end *tracker.End) error {
 	steps, err := f.db().Steps(ctx, st.Item, 0)
 	if err != nil {
@@ -810,10 +883,42 @@ func (f *Flow) ApplyDraft(ctx context.Context, st *tracker.Step, end *tracker.En
 	}
 
 	if th != nil {
-		return CheckReplies(th, out)
+		return f.applyReplies(ctx, st, th, out)
 	}
 
 	return checkMRTexts(steps, out)
+}
+
+func (f *Flow) applyReplies(ctx context.Context, st *tracker.Step, th *tracker.Threads, out *tracker.Output) error {
+	i, err := f.db().Get(ctx, st.Item)
+	if err != nil {
+		return err
+	}
+
+	settled, err := f.settledFor(ctx, st.Item, st.ID, i.MR)
+	if err != nil {
+		return err
+	}
+
+	out.Replies = slices.DeleteFunc(out.Replies, func(r tracker.Reply) bool { return settled[r.Thread] })
+
+	// Without fixes a stray subject would make this the newest MR texts and blank the description.
+	if !th.Fixes() {
+		out.Subject, out.Description = "", ""
+	}
+
+	if err := CheckReplies(th, settled, out); err != nil {
+		return err
+	}
+
+	// The skipped reply marks the thread answered once posted, so Ship does not refuse it.
+	for _, x := range th.Threads {
+		if settled[x.ID] {
+			out.Replies = append(out.Replies, tracker.Reply{Thread: x.ID, Skip: true})
+		}
+	}
+
+	return nil
 }
 
 // checkMRTexts checks a draft of MR texts: it needs a subject, and no thread round may wait for replies.
@@ -834,24 +939,21 @@ func checkMRTexts(steps []tracker.Step, out *tracker.Output) error {
 	return nil
 }
 
-func CheckReplies(th *tracker.Threads, out *tracker.Output) error {
+// CheckReplies requires a reply to every sorted thread that is neither a question nor settled.
+func CheckReplies(th *tracker.Threads, settled map[string]bool, out *tracker.Output) error {
 	got, err := replied(th, out.Replies)
 	if err != nil {
 		return err
 	}
 
 	for _, x := range th.Threads {
-		if !x.Question && !got[x.ID] {
+		if !x.Question && !settled[x.ID] && !got[x.ID] {
 			return fmt.Errorf("%w: no reply to thread %s", flow.ErrNoResult, x.ID)
 		}
 	}
 
 	if th.Fixes() && out.Subject == "" {
 		return fmt.Errorf("%w: fixes without a commit subject", flow.ErrNoResult)
-	}
-
-	if th.Fixes() && strings.TrimSpace(out.Description) == "" {
-		return fmt.Errorf("%w: fixes without an MR description", flow.ErrNoResult)
 	}
 
 	return nil

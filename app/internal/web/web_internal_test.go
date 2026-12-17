@@ -1183,8 +1183,8 @@ func (f *fakeDesk) IssueView(_ context.Context, id int64) (tracker.ItemView, err
 	}, nil
 }
 
-func (f *fakeDesk) AddInstruction(_ context.Context, text, detail, target string, askOff bool) (int64, error) {
-	f.said = append(f.said, fmt.Sprintf("instruction %q %q %q %t", text, detail, target, askOff))
+func (f *fakeDesk) AddInstruction(_ context.Context, text, detail, target string, repos []string, askOff bool) (int64, error) {
+	f.said = append(f.said, fmt.Sprintf("instruction %q %q %q %q %t", text, detail, target, repos, askOff))
 
 	if target == "nope" {
 		return 0, fmt.Errorf("%w %q", instruction.ErrTarget, target)
@@ -1193,8 +1193,8 @@ func (f *fakeDesk) AddInstruction(_ context.Context, text, detail, target string
 	return 3, nil
 }
 
-func (f *fakeDesk) EditInstruction(_ context.Context, id int64, text, detail, target string, _ bool) error {
-	f.said = append(f.said, fmt.Sprintf("edit %d %q %q %q", id, text, detail, target))
+func (f *fakeDesk) EditInstruction(_ context.Context, id int64, text, detail, target string, repos []string, _ bool) error {
+	f.said = append(f.said, fmt.Sprintf("edit %d %q %q %q %q", id, text, detail, target, repos))
 
 	if id == 404 {
 		return instruction.ErrNoInstruction
@@ -1956,6 +1956,8 @@ func TestWideMode(t *testing.T) {
 	}
 }
 
+const targetTexts = "tasks.texts"
+
 func TestDeskInstructions(t *testing.T) {
 	t.Parallel()
 	s := seeded(t)
@@ -1969,19 +1971,19 @@ func TestDeskInstructions(t *testing.T) {
 		v    url.Values
 		code int
 	}{
-		{"instruction", url.Values{"text": {"be brief"}, "target": {"agent:coder"}, "ask_off": {"true"}}, http.StatusOK},
+		{"instruction", url.Values{"text": {"be brief"}, "target": {targetTexts}, "repos": {"a  b"}, "ask_off": {"true"}}, http.StatusOK},
 		{"instruction", url.Values{"text": {"be brief"}, "target": {"nope"}}, http.StatusBadRequest},
-		{"instruction", url.Values{"text": {" "}, "target": {"agent:coder"}}, http.StatusBadRequest},
-		{"instruction", url.Values{"text": {"x"}, "target": {""}}, http.StatusOK},
-		{"instruction", url.Values{"text": {long}, "target": {"agent:coder"}}, http.StatusBadRequest},
+		{"instruction", url.Values{"text": {" "}, "target": {targetTexts}}, http.StatusBadRequest},
+		{"instruction", url.Values{"text": {long}, "target": {targetTexts}}, http.StatusBadRequest},
 		{"instruction", url.Values{"text": {"x"}, "target": {strings.Repeat("r", maxTarget+1)}}, http.StatusBadRequest},
-		{"instruction", url.Values{"text": {"x"}, "target": {strings.Repeat("repo:a ", 100)}}, http.StatusOK},
-		{"instruction", url.Values{"text": {"\xff"}, "target": {"agent:coder"}}, http.StatusBadRequest},
-		{"instruction/edit", url.Values{"id": {"2"}, "text": {"y"}, "target": {"agent:planner"}}, http.StatusOK},
-		{"instruction/edit", url.Values{"id": {"404"}, "text": {"y"}, "target": {"agent:planner"}}, http.StatusNotFound},
-		{"instruction/edit", url.Values{"id": {"x"}, "text": {"y"}, "target": {"agent:planner"}}, http.StatusBadRequest},
-		{"instruction", url.Values{"text": {"x"}, "detail": {strings.Repeat("d", instruction.MaxDetail+1)}, "target": {"agent:coder"}}, http.StatusBadRequest},
-		{"instruction/edit", url.Values{"id": {"2"}, "text": {"y"}, "detail": {"## more"}, "target": {"agent:planner"}}, http.StatusOK},
+		{"instruction", url.Values{"text": {"x"}, "target": {targetTexts}, "repos": {strings.Repeat("r", maxTarget+1)}}, http.StatusBadRequest},
+		{"instruction", url.Values{"text": {"x"}, "target": {targetTexts}, "repos": {strings.Repeat("group/a ", 100)}}, http.StatusOK},
+		{"instruction", url.Values{"text": {"\xff"}, "target": {targetTexts}}, http.StatusBadRequest},
+		{"instruction/edit", url.Values{"id": {"2"}, "text": {"y"}, "target": {"tasks.request"}, "repos": {"a"}}, http.StatusOK},
+		{"instruction/edit", url.Values{"id": {"404"}, "text": {"y"}, "target": {targetTexts}}, http.StatusNotFound},
+		{"instruction/edit", url.Values{"id": {"x"}, "text": {"y"}, "target": {targetTexts}}, http.StatusBadRequest},
+		{"instruction", url.Values{"text": {"x"}, "detail": {strings.Repeat("d", instruction.MaxDetail+1)}, "target": {targetTexts}}, http.StatusBadRequest},
+		{"instruction/edit", url.Values{"id": {"2"}, "text": {"y"}, "detail": {"## more"}, "target": {targetTexts}}, http.StatusOK},
 		{"instruction/note", url.Values{"id": {"2"}, "repo": {"a"}, "note": {"later"}}, http.StatusOK},
 		{"instruction/note", url.Values{"id": {"2"}, "repo": {""}, "note": {"later"}}, http.StatusBadRequest},
 		{"instruction/note", url.Values{"id": {"2"}, "repo": {"a"}, "note": {"\xff"}}, http.StatusBadRequest},
@@ -2028,7 +2030,8 @@ func TestDeskInstructions(t *testing.T) {
 		}
 	}
 
-	if len(f.said) != 17 {
+	if len(f.said) != 16 || f.said[0] != `instruction "be brief" "" "tasks.texts" ["a" "b"] true` ||
+		!slices.Contains(f.said, `edit 2 "y" "" "tasks.request" ["a"]`) {
 		t.Errorf("reached the desk: %q", f.said)
 	}
 }
@@ -2519,8 +2522,8 @@ func TestInstructionSavedQuietly(t *testing.T) {
 		ok    bool
 		flash string
 	}{
-		{"instruction", url.Values{"text": {"be brief"}, "target": {"agent:coder"}}, true, ""},
-		{"instruction/edit", url.Values{"id": {"2"}, "text": {"y"}, "target": {"agent:planner"}}, true, ""},
+		{"instruction", url.Values{"text": {"be brief"}, "target": {targetTexts}}, true, ""},
+		{"instruction/edit", url.Values{"id": {"2"}, "text": {"y"}, "target": {targetTexts}}, true, ""},
 		{"instruction", url.Values{"text": {"x"}, "target": {"nope"}}, false, "invalid target"},
 	} {
 		tc.v.Set("t", s.token)

@@ -33,6 +33,7 @@ import { CostChip, CostPanel } from '../../ui/cost-chip'
 import { totalsRows, type Totals } from '../../lib/cards'
 import { useNow } from '../../lib/store'
 import { DiffPane, DiffView } from '../../ui/diff'
+import { PanelContext } from '../../lib/route'
 import { FileList } from '../../ui/file-list'
 import { Fields, type Field } from '../../ui/fields'
 import { Fold } from '../../ui/fold'
@@ -1127,16 +1128,25 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
     case 'DiffView':
       return (
         <div className="flex min-w-0 flex-col gap-4">
-          <Cell name="DiffView">
-            <div className="w-full min-w-0">
-              <DiffView diff={DEMO_DIFF} />
-            </div>
-          </Cell>
-          <Cell name="bare, for a panel">
-            <div className="w-full min-w-0">
-              <DiffView diff={DEMO_DIFF} bare />
-            </div>
-          </Cell>
+          <PanelContext.Provider value={false}>
+            <Cell name="DiffView">
+              <div className="w-full min-w-0">
+                <DiffView diff={DEMO_DIFF} />
+              </div>
+            </Cell>
+            <Cell name="bare, inside a row">
+              <div className="w-full min-w-0">
+                <DiffView diff={DEMO_DIFF} bare />
+              </div>
+            </Cell>
+          </PanelContext.Provider>
+          <PanelContext.Provider value>
+            <Cell name="file list, the panel">
+              <div className="w-full min-w-0">
+                <DiffView diff={DEMO_DIFF} />
+              </div>
+            </Cell>
+          </PanelContext.Provider>
           <Cell name="DiffPane, the wide tab">
             <div className="flex w-full min-w-0">
               <DiffPane diff={DEMO_DIFF} />

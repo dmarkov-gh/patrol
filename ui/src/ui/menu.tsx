@@ -150,7 +150,10 @@ export function Menu({
             opened.current = false
           }}
           onClick={e => e.stopPropagation()}
-          className="z-50 min-w-56 rounded-xl border border-line bg-panel p-1.5 shadow-2xl shadow-black/20 data-[state=open]:animate-[pop_.12s_ease-out]"
+          className={clsx(
+            'z-50 min-w-56 rounded-xl border border-line bg-panel p-1.5 shadow-2xl shadow-black/20 data-[state=open]:animate-[pop_.12s_ease-out]',
+            !panel && 'max-w-[min(20rem,var(--radix-dropdown-menu-content-available-width))]',
+          )}
         >
           {panel
             ? panel(() => setOpen(false))
@@ -194,7 +197,7 @@ function MenuRow({ it, onPick }: { it: MenuItem; onPick: () => void }) {
     )
   const cls = clsx(
     'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] outline-none select-none',
-    'data-[highlighted]:bg-hover',
+    'data-[highlighted]:bg-hover [&>svg]:flex-none',
     it.tone ? ['t-' + it.tone, 'tone'] : armed && 't-fail',
     armed && '!bg-[var(--t)] !text-[var(--on-t)]',
   )

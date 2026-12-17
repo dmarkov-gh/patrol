@@ -72,8 +72,8 @@ design step's prompt lists the worktree's changed files.
 
 In a step, deep pass or expert call, Bash runs one plain command, with literal arguments and no pipe, chain or `$`:
 the sidebar shot (in a step only), `scripts/patrol preview diff [--only] [--out DIR] BEFORE AFTER [ROUTE...]` (see `main-diff`),
-`scripts/patrol preview shift PAGE ROUTE...`, `grep OPTS PATTERN PATH…` in the main checkout's `ui/`, `docs/ui` and
-`_work/team/designer/`, and, in an issue's mockup and design steps, `grep` in the prompt's worktree, the issue's own
+`scripts/patrol preview shift PAGE ROUTE...`, `grep OPTS PATTERN PATH…` in the main checkout's `ui/`, `docs/ui`,
+`docs/vocabulary.md` and `_work/team/designer/`, and, in an issue's mockup and design steps, `grep` in the prompt's worktree, the issue's own
 sweep dir `_work/issues/sweeps/i<N>/` and dump dir `_work/issues/dumps/i<N>/`, and
 `git -C WORKTREE diff|status|log|show|grep ARGS`. A deep pass also runs `git diff|log|show ARGS -- PATHS` in the main
 checkout, PATHS under `ui/` and `docs/ui` only. The main checkout's `app/` is not grepped: grep the worktree's copy in
@@ -108,12 +108,12 @@ names the checks run.
   what the mockup lost the same way.
 - Blank screenshot or motion elements stuck at opacity 0 after `preview diff` or a viewport change: close the tab with
   the browser `reset` tool, open the page again, set the viewport and timeouts again and retake the shot before judging
-  the page.
+  the page. After a `goto` that changes only the hash (the dump page), call `page.reload()` before shooting.
 - `shift`: read the `preview shift` output the prompt holds; for each route `main-diff` runs by hand, and after a
   `No sweep report` line also each route that diff lists, run `scripts/patrol preview shift PAGE 'ROUTE'…` (the changed
-  page, Bash timeout 600000) instead of an eval per route: it reads the box of every panel (`section[id]`, on a page with none each id inside `main`) right after the load
+  page, Bash timeout 600000) instead of an eval per route: it reads the box of every panel (`section[id]`, on a page with none each id inside `main`) once the page's data has loaded
   and again once the page settled, and lists each panel that moved or resized by more than 1px; any listed panel is a
-  `blocker`. It does not cover an `unmeasured` route (read its key blocks' boxes in `eval` after the load and once
+  `blocker`. It does not cover an `unmeasured` route (read its key blocks' boxes in `eval` once its data has loaded and once
   settled), two origins (main against the change) or states only a click reaches: after each such
   state change (open and close, armed, filter, expand) read `getBoundingClientRect` of the key blocks in `eval`; a block
   that moves on a state change that does not concern it (a neighbour's menu opens and the stepper or a column jumps) is a

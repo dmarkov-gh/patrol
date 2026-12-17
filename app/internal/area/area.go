@@ -71,13 +71,11 @@ type (
 	Areas []Area
 )
 
-// MayInstruct reports whether the area may propose instructions: those name a repo under REPOS, which a patrol-scoped area has not.
-func (x *Area) MayInstruct() bool { return x.Scope != ScopePatrol }
-
-// BoundOutputs is a copy of outputs without those the row bars: subscribe when off, instructions unless it MayInstruct.
-func (x *Area) BoundOutputs(outputs []string) []string {
+// BoundOutputs is a copy of outputs without those the row bars: subscribe when off, instructions unless mayPropose, which
+// says the agent is a proposer of some target.
+func (x *Area) BoundOutputs(outputs []string, mayPropose bool) []string {
 	return slices.DeleteFunc(slices.Clone(outputs), func(o string) bool {
-		return o == features.OutputSubscribe && x.NoSubscriptions || o == features.OutputInstructions && !x.MayInstruct()
+		return o == features.OutputSubscribe && x.NoSubscriptions || o == features.OutputInstructions && !mayPropose
 	})
 }
 

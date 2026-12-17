@@ -26,7 +26,7 @@ func TestConfig(t *testing.T) {
 
 	c, err := read(t, `repositories:
   grp/svc:
-    worktree: {refresh: [[make, env]]}
+    worktree: {refresh: [[make, env]], mirror: [{path: .claude/rules/acme, from: grp/acme/rules}]}
     make: {targets: [check], diff_tests: [check]}
     docker: {without: true}
 `)
@@ -35,7 +35,7 @@ func TestConfig(t *testing.T) {
 	}
 
 	r := c.Of("grp/svc/")
-	if len(r.Worktree.Refresh) != 1 || r.Make.Targets[0] != "check" || len(r.Make.DiffTests) != 1 || !r.Docker.Without {
+	if len(r.Worktree.Refresh) != 1 || r.Worktree.Mirror[0] != (Mirror{Path: ".claude/rules/acme", From: "grp/acme/rules"}) || r.Make.Targets[0] != "check" || len(r.Make.DiffTests) != 1 || !r.Docker.Without {
 		t.Errorf("Of = %+v", r)
 	}
 
@@ -44,14 +44,17 @@ func TestConfig(t *testing.T) {
 	}
 
 	for name, doc := range map[string]string{
-		"non-local path": "repositories: {../x: {docker: {without: true}}}",
-		"absolute path":  "repositories: {/x: {docker: {without: true}}}",
-		"bad target":     "repositories: {grp/svc: {make: {targets: [Check]}}}",
-		"target path":    "repositories: {grp/svc: {make: {targets: ['a/b']}}}",
-		"bad diff test":  "repositories: {grp/svc: {make: {diff_tests: ['a/b']}}}",
-		"setup no copy":  "repositories: {grp/svc: {worktree: {setup: [make, env]}}}",
-		"empty refresh":  "repositories: {grp/svc: {worktree: {refresh: [[]]}}}",
-		"copy outside":   "repositories: {grp/svc: {worktree: {copy: ['../x']}}}",
+		"non-local path":        "repositories: {../x: {docker: {without: true}}}",
+		"absolute path":         "repositories: {/x: {docker: {without: true}}}",
+		"bad target":            "repositories: {grp/svc: {make: {targets: [Check]}}}",
+		"target path":           "repositories: {grp/svc: {make: {targets: ['a/b']}}}",
+		"bad diff test":         "repositories: {grp/svc: {make: {diff_tests: ['a/b']}}}",
+		"setup no copy":         "repositories: {grp/svc: {worktree: {setup: [make, env]}}}",
+		"empty refresh":         "repositories: {grp/svc: {worktree: {refresh: [[]]}}}",
+		"copy outside":          "repositories: {grp/svc: {worktree: {copy: ['../x']}}}",
+		"mirror non-local path": "repositories: {grp/svc: {worktree: {mirror: [{path: '../x', from: a/b}]}}}",
+		"mirror empty from":     "repositories: {grp/svc: {worktree: {mirror: [{path: x}]}}}",
+		"mirror absolute from":  "repositories: {grp/svc: {worktree: {mirror: [{path: x, from: /a/b}]}}}",
 	} {
 		if _, err = read(t, doc); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: err = %v, want ErrConfig", name, err)

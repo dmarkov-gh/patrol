@@ -5,12 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"patrol/internal/contract"
 	"patrol/internal/engine"
 	"patrol/internal/queue"
+	"patrol/internal/session"
 	"patrol/internal/tracker"
 )
 
@@ -301,6 +306,115 @@ func TestGroomSplitIgnoresCardAfter(t *testing.T) {
 	}
 }
 
+// groomSplit is a groom split answer whose first part's card holds asks and step_asks, its second part having none.
+func groomSplit(bind string) *answer {
+	g := groomed("docs/a.md").Groom
+	g.Asks = []string{"fix b.md too?"}
+	g.StepAsks = []tracker.StepAsk{{Text: "look", Bind: bind}}
+
+	return &answer{Result: tracker.ResSplit, Report: "two", Parts: []tracker.Split{
+		{Title: "part a", Body: "a", Groom: g}, {Title: "part b", Body: "b"}}}
+}
+
+func TestGroomSplitAsksOfParts(t *testing.T) {
+	t.Parallel()
+
+	r, f, st := openGroom(t)
+	f.rows = stepRow(&st, session.StateRunning, os.Getpid(), time.Now())
+
+	filed := map[int64][]string{}
+	stub(r).fileStepAsk = func(_ context.Context, item, _ int64, a *tracker.StepAsk) (int64, error) {
+		filed[item] = append(filed[item], a.Bind+" "+a.Text)
+
+		return int64(len(filed)), nil
+	}
+	stub(r).checkStepAsk = func(context.Context, int64, string, *tracker.StepAsk) error { return nil }
+
+	settleGroom(t, r, f, &st, groomSplit("before:code"))
+
+	p := partsByTitle(t, r, st.Item)
+	if len(p) != 2 {
+		t.Fatalf("parts %v, want two", p)
+	}
+
+	a, b := p[0].ID, p[1].ID
+	if want := map[int64][]string{a: {"before:code look"}}; !maps.EqualFunc(filed, want, slices.Equal) {
+		t.Errorf("step asks filed %v, want %v", filed, want)
+	}
+
+	if got := stepSeq(t, r, b); got != "" {
+		t.Errorf("part without a card ran %q", got)
+	}
+
+	f.rows = nil
+	f.answers[tracker.RoleCoder] = ans(tracker.ResQuestion, &tracker.Output{Report: "?"})
+
+	ticks(t, r, 4)
+
+	asks, err := r.t.Asks(t.Context(), a)
+	noErr(t, err)
+
+	if len(asks) != 1 || !strings.Contains(asks[0].Question, "fix b.md") {
+		t.Errorf("asks of part a %+v, want its card's", asks)
+	}
+
+	steps, err := r.t.AllSteps(t.Context(), a)
+	noErr(t, err)
+
+	if len(steps) != 1 || steps[0].Step != tracker.StepGroom {
+		t.Errorf("part a ran %+v, want no work step before the answer", steps)
+	}
+}
+
+func TestGroomSplitRefusesPartStepAsk(t *testing.T) {
+	t.Parallel()
+
+	r, f, st := openGroom(t)
+	f.rows = stepRow(&st, session.StateRunning, os.Getpid(), time.Now())
+	stub(r).checkStepAsk = func(context.Context, int64, string, *tracker.StepAsk) error { return errKongKey }
+
+	settleGroom(t, r, f, &st, groomSplit(tracker.BindAfterLand))
+
+	got := onlyStep(t, r, st.Item)
+	if got.Result != tracker.ResLost || !strings.Contains(got.Output.Report, errKongKey.Error()) {
+		t.Errorf("step %q %q, want lost with the refusal", got.Result, got.Output.Report)
+	}
+
+	if p := childrenOf(t, r, st.Item); len(p) != 0 {
+		t.Errorf("filed %v, want no part", p)
+	}
+}
+
+func TestGroomSplitKeepsPartTexts(t *testing.T) {
+	t.Parallel()
+
+	r, f, st := openGroom(t)
+	f.rows = stepRow(&st, session.StateRunning, os.Getpid(), time.Now())
+	tells := told(r)
+
+	store := &stepAskStore{}
+	stub(r).fileStepAsk = store.file
+	stub(r).checkStepAsk = func(context.Context, int64, string, *tracker.StepAsk) error {
+		return fmt.Errorf("areas: %w: cmux get", contract.ErrCommandText)
+	}
+
+	a := groomSplit(tracker.BindAfterLand)
+	a.Parts[0].Groom.Asks = []string{"Запусти scripts/patrol cmux get tree и пришли вывод."}
+	settleGroom(t, r, f, &st, a)
+
+	if p := childrenOf(t, r, st.Item); len(p) != 2 {
+		t.Fatalf("parts %v, want two", p)
+	}
+
+	if len(store.open) != 1 || !store.open[0].AsIs {
+		t.Errorf("step asks filed %+v, want the part's one as is", store.open)
+	}
+
+	if toldCount(tells, `"part a"`) != 1 {
+		t.Errorf("tells %q, want the refusal naming the part", *tells)
+	}
+}
+
 // partsByTitle are the issues split from id, in title order.
 func partsByTitle(t *testing.T, r *Runner, id int64) []tracker.Item {
 	t.Helper()
@@ -435,7 +549,7 @@ func TestTriageCardAfterSchema(t *testing.T) {
 		Properties map[string]node `json:"properties"`
 	}
 
-	raw, err := json.Marshal(engine.TriagedSchema(nil))
+	raw, err := json.Marshal(engine.TriagedSchema(nil, testTargets))
 	noErr(t, err)
 
 	var s node
@@ -464,7 +578,7 @@ func TestTriageCardAfterSchema(t *testing.T) {
 		}
 	}
 
-	g := engine.Schema(tracker.KindIssue, tracker.StepGroom)
+	g := engine.Schema(tracker.KindIssue, tracker.StepGroom, testTargets)
 	if strings.Contains(g, "card_after") {
 		t.Errorf("groom schema offers card_after: %s", g)
 	}

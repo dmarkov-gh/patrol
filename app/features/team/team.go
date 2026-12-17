@@ -52,18 +52,18 @@ func Row() sdk.Entry {
 		Expert: agentSupervisor,
 		Deep:   168 * time.Hour,
 		Grants: grants(),
-		Seats:  []sdk.Seat{{Agent: "lead"}},
+		Seats:  []sdk.Seat{{Agent: "lead"}, {Agent: "coder"}},
 	}
 }
 
 func grants() []sdk.Grant {
 	read, expert, session := sdk.GrantSet(sdk.SetRead), sdk.GrantSet(sdk.SetExpert), sdk.GrantSet(sdk.SetSession)
-	lead := sdk.GrantSeat("lead", Name)
+	lead, coder := sdk.GrantSeat("lead", Name), sdk.GrantSeat("coder", Name)
 	agentChat, worktreeChat := sdk.GrantSession(sdk.SessionAgentChat), sdk.GrantSession(sdk.SessionWorktreeChat)
 
 	return []sdk.Grant{
 		{Verb: "ask", To: []string{read, session, sdk.GrantKind(sdk.LaunchArea)}},
-		{Verb: "area asks", To: []string{expert, lead}},
+		{Verb: "area asks", To: []string{expert, lead, coder}},
 		{Verb: "area list", To: []string{read, expert}},
 		{Verb: "area say", To: []string{session}},
 		{Verb: "area show", To: []string{expert, session, lead}},

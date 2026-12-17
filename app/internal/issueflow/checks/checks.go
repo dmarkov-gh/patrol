@@ -21,6 +21,7 @@ import (
 
 	"patrol/internal/checkprofile"
 	"patrol/internal/engine"
+	"patrol/internal/macsleep"
 	"patrol/internal/paths"
 	"patrol/internal/proc"
 	"patrol/internal/session"
@@ -58,9 +59,10 @@ type Host interface {
 
 // Checks runs the check commands over the engine and keeps main's runs.
 type Checks struct {
-	// Seams tests swap: a command's run and the stress run.
+	// Seams tests swap: a command's run, the stress run and how long the Mac slept since a command's start.
 	Exec   func(ctx context.Context, wt string, argv []string, out io.Writer) (exit int, err error)
 	Stress func(ctx context.Context, o checkprofile.StressOptions, w io.Writer) error
+	Slept  func(start time.Time) time.Duration
 
 	e       *engine.Engine
 	host    Host
@@ -93,7 +95,7 @@ func New(e *engine.Engine, h Host, idle time.Duration) *Checks {
 	sh := e.Shared()
 	r := &Checks{e: e, host: h, paths: sh.Paths, t: sh.Store, board: sh.Board, tun: sh.Tunables, flights: sh.Flights,
 		idle: idle, mainRuns: map[string]bool{}, mainReds: map[string]mainFailed{}, warmed: map[string]bool{},
-		warmAgain: map[string]bool{}, Stress: checkprofile.Stress}
+		warmAgain: map[string]bool{}, Stress: checkprofile.Stress, Slept: macsleep.Since}
 	r.Exec = r.RunArgv
 
 	return r
@@ -122,12 +124,39 @@ func (r *Checks) Lane(ctx context.Context, i *tracker.Item, wt string, cmds []Cm
 		r.stressTouched(ctx, wt, &end)
 	}
 
+	end.Output.Report += sleptNote(&end.Output)
+
 	return end
 }
 
 // All runs the checks of a land batch's tip as Lane does, without the stress; it returns the go tests that failed again.
 func (r *Checks) All(ctx context.Context, i *tracker.Item, wt string, cmds []Cmd, timeout time.Duration) (tracker.End, []Broken) {
-	return r.checkAll(ctx, i, wt, cmds, timeout)
+	end, broken := r.checkAll(ctx, i, wt, cmds, timeout)
+	end.Output.Report += sleptNote(&end.Output)
+
+	return end, broken
+}
+
+// sleptNote is a report's suffix naming the commands the Mac slept during, "" for none.
+func sleptNote(out *tracker.Output) string {
+	var slept []string
+
+	for k := range out.Runs {
+		if s := out.Runs[k].Slept; s > 0 {
+			slept = append(slept, fmt.Sprintf("%s (%s)", out.Runs[k].Cmd, time.Duration(s)*time.Second))
+		}
+	}
+
+	if len(slept) == 0 {
+		return ""
+	}
+
+	note := "; the Mac slept during " + strings.Join(slept, ", ")
+	if len(out.Flaky) > 0 {
+		note += "; their failures cleared by a rerun file no flaky issue"
+	}
+
+	return note
 }
 
 const (
@@ -387,7 +416,7 @@ func (r *Checks) checkRun1(
 			flaky = r.uiRerun(ctx, wt, out, at, &end)
 		}
 
-		if flaky != nil {
+		if flaky != nil && end.Output.Runs[at].Slept == 0 {
 			found = append(found, flaky)
 		}
 
@@ -500,6 +529,13 @@ func (r *Checks) runChecks(ctx context.Context, i *tracker.Item, wt string, cmds
 		runs[k].Started = began.Unix()
 		runs[k].Scripts = scriptRuns(data.ui)
 
+		if ex.slept > 0 {
+			runs[k].Slept = int(ex.slept.Round(time.Second) / time.Second)
+			line := fmt.Sprintf("the Mac slept %s during %s", ex.slept.Round(time.Second), c)
+			fmt.Fprintln(&log, line)
+			r.sayChecks(i, line)
+		}
+
 		if err == nil && ctx.Err() == nil && (exit == 0 || slices.Contains(c.Pass, exit)) {
 			runs[k].Result = tracker.ResPassed
 
@@ -555,7 +591,7 @@ func (r *Checks) execRetrying(ctx context.Context, wt string, c *Cmd, log *strin
 
 		var one time.Duration
 
-		res.exit, one, res.data, res.err = r.execWithTestFiles(ctx, wt, c, res.tail)
+		res.exit, one, res.slept, res.data, res.err = r.execWithTestFiles(ctx, wt, c, res.tail)
 		res.took += one
 
 		lost := res.err == nil && ctx.Err() == nil && res.exit != 0 && !slices.Contains(c.Pass, res.exit) &&
@@ -575,6 +611,7 @@ type execResult struct {
 	tail  *tailBuffer
 	exit  int
 	took  time.Duration
+	slept time.Duration
 	data  testData
 	tries int
 	err   error

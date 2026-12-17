@@ -73,8 +73,9 @@ Owner: designer; loads when a step works on a page it names.
   PAGE`), no trash and no unpin. A widget already on the picked page has the icon disabled with the tip `Already in PAGE`. A click pins that widget at the size picked; a feature may have several pins, one per widget.
   The size and order of the Patrol pin are the Patrol block's own.
 - The Patrol panel always draws the Pins block, paired or not, with the Instructions and Critters rows and no Pins nav
-  row; the wide Patrol page draws only Garage, Engine and Activity. The grid is never cut by rows; the `Maximize` icon after
-  the pencil opens the block alone at `#/patrol/pins` (6 square columns, every pin). While the pins load, both are a
+  row; the wide Patrol page draws only Garage, Engine, Runtime and Activity. The grid is never cut by rows. In the
+  unpaired panel a `Maximize` icon after the pencil opens the block alone at `#/patrol/pins` (6 square columns, every
+  pin); paired, Pins has no open link, and a wide tab never draws Pins alone. While the pins load, the block is a
   skeleton of one fixed height, so the page below does not jump.
 - A widget is pinned from the Pins section of a feature or member page, never from the page menu `⋯`, which has no pin
   item. A pin is taken off only in Patrol's Pins block. Only features, members and their widgets and pages are pinned:

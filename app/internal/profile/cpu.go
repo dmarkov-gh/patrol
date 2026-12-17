@@ -32,12 +32,22 @@ type SQLCaller struct {
 	Time       time.Duration
 }
 
+// unlabeled names the samples without a task label.
+const unlabeled = "-"
+
+// Task is the CPU and SQLite time of the samples labelled with the task Name.
+type Task struct {
+	Name     string
+	CPU, SQL time.Duration
+}
+
 // CPU is the cut of a capture's CPU profile: the time sampled over the recorded duration, the top functions by
-// their own time (Flat) and by the time of the stacks holding them (Cum), and the SQLite time with its top callers.
+// their own time (Flat) and cumulative time (Cum), the SQLite time with its top callers, the top Tasks.
 type CPU struct {
 	Total, Duration, SQL time.Duration
 	Flat, Cum            []Func
 	SQLCallers           []SQLCaller
+	Tasks                []Task
 	cum                  map[string]time.Duration
 }
 
@@ -79,6 +89,7 @@ func LoadCPU(dir string, top int) (*CPU, error) {
 	flat, cum := map[string]time.Duration{}, map[string]time.Duration{}
 
 	callers := map[SQLCaller]time.Duration{}
+	tasks := map[string]*Task{}
 
 	for _, s := range p.Sample {
 		d := time.Duration(s.Value[value])
@@ -86,8 +97,22 @@ func LoadCPU(dir string, top int) (*CPU, error) {
 		seen := map[string]bool{}
 		names := stack(s)
 
+		name := unlabeled
+		if v := s.Label["task"]; len(v) > 0 && v[0] != "" {
+			name = v[0]
+		}
+
+		t := tasks[name]
+		if t == nil {
+			t = &Task{Name: name}
+			tasks[name] = t
+		}
+
+		t.CPU += d
+
 		if slices.ContainsFunc(names, isSQLite) {
 			out.SQL += d
+			t.SQL += d
 			callers[sqlCaller(names)] += d
 		}
 
@@ -105,8 +130,20 @@ func LoadCPU(dir string, top int) (*CPU, error) {
 
 	out.Flat, out.Cum, out.cum = topFuncs(flat, top), topFuncs(cum, top), cum
 	out.SQLCallers = topCallers(callers, top)
+	out.Tasks = topTasks(tasks, top)
 
 	return out, nil
+}
+
+func topTasks(tasks map[string]*Task, top int) []Task {
+	out := make([]Task, 0, len(tasks))
+	for _, t := range tasks {
+		out = append(out, *t)
+	}
+
+	slices.SortFunc(out, func(a, b Task) int { return cmp.Or(cmp.Compare(b.CPU, a.CPU), cmp.Compare(a.Name, b.Name)) })
+
+	return out[:min(len(out), top)]
 }
 
 func isSQLite(name string) bool { return strings.HasPrefix(name, "modernc.org/sqlite") }

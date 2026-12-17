@@ -148,6 +148,7 @@ type (
 		HeadTTL              time.Duration   `yaml:"head_ttl" doc:"the oldest main head the cards compare with"`
 		CallTimeout          time.Duration   `yaml:"call_timeout" doc:"how long a redelivery pass may take"`
 		MarkKeep             time.Duration   `yaml:"mark_keep" doc:"how long a retry, refusal or CI mark stays"`
+		GuideAfter           time.Duration   `yaml:"guide_after" doc:"how long a design guide stays untaken before the foreman offers it"`
 		MarkGrace            time.Duration   `yaml:"mark_grace" doc:"how long an MR's marks stay after no part has the MR"`
 		StallAfter           time.Duration   `yaml:"stall_after" doc:"how long a step with no output may stand before it counts as stalled"`
 		LeaderDaily          time.Duration   `yaml:"leader_daily" doc:"the gap between the leaders' daily passes"`
@@ -684,7 +685,8 @@ func (c *Config) validateWaits() error {
 		"cmux.events_timeout": c.EventsTimeout, "cmux.events_retry": c.EventsRetry, "cmux.dock_every": c.DockEvery,
 		"sessions.ended_span": c.EndedSpan, "issues.land_files_wait": c.LandFilesWait,
 		"issues.head_ttl": c.HeadTTL, "tasks.call_timeout": c.CallTimeout, "tasks.mark_keep": c.MarkKeep,
-		"tasks.mark_grace": c.MarkGrace, "tasks.stall_after": c.StallAfter, "team.leader_daily": c.LeaderDaily,
+		"tasks.guide_after": c.GuideAfter,
+		"tasks.mark_grace":  c.MarkGrace, "tasks.stall_after": c.StallAfter, "team.leader_daily": c.LeaderDaily,
 		"team.batch_quiet": c.BatchQuiet, "team.batch_max": c.BatchMax, "team.needs_quiet": c.NeedsQuiet,
 		"team.needs_max": c.NeedsMax, "team.first_recheck": c.FirstRecheck, "team.quality_window": c.QualityWindow,
 		"team.dump_keep": c.DumpKeep, "rollouts.rollout_repeat": c.RolloutRepeat, "errors.seen_for": c.SeenFor,

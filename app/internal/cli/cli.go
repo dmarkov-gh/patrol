@@ -204,7 +204,7 @@ type CLI struct {
 	Issue       IssueCmd       `cmd:"" help:"the steward's issues with this repo itself"`
 	Part        PartCmd        `cmd:"" help:"a task's parts: show, comment, retry"`
 	Item        ItemCmd        `cmd:"" help:"answers an ask, resumes an item waiting for the user, any kind"`
-	Instruction InstructionCmd `cmd:"" help:"standing instructions for sessions and repos"`
+	Instruction InstructionCmd `cmd:"" help:"instructions, each for the readers of its target"`
 	Security    SecurityCmd    `cmd:"" help:"runs the security checks and stores them; exit 1 when one that is not the user's own files fails; to read the stored results use security-stored"`
 
 	SecurityStored SecurityStoredCmd `cmd:"" name:"security-stored" help:"prints the stored results of security and when they ran; runs no check and writes nothing"`

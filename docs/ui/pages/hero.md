@@ -74,16 +74,46 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
   returning to centre when it leaves), it blinks every 3–6 s, breathes, and hops on a click with its antenna flashing.
   Its pose follows the tone with a 300ms transition: `work` types bits off its panel, `fail` is broken (a blue screen,
   sparks; `rest` is the calm portrait), `done` is pleased on its charging pad, `you` turns an arm up, `idle` sleeps.
-- The steward's, foreman's and inspector's critters are live the same way, each with its props: the beaver gnaws
-  chips, the pelican steers over waves, the chameleon scans; `done` shows happy eyes and a sparkle, `fail` a sweat drop
-  and its fail face, `idle` sleeps, `you` turns toward the page slot with a ⇊ cue. The planner's, chat's, review's,
-  rollout's, scout's, kitten's, coder's and user's critters are live in their heroes too. Away, off or reduced motion
-  stills them. A critter outside its hero (crew, rows, banter) is not live; a head carries the state by its antenna
-  and reacts to hover.
+- The steward's, foreman's and inspector's critters are live the same way, each with its props: the beaver drills the
+  ground with a two-handed drill, the pelican steers a big wheel with both paws between bow waves and splashes (a click
+  yanks the wheel once), the chameleon scans; `done` shows happy eyes and a sparkle, `fail` a sweat drop and its fail face, `idle` sleeps, `you` turns toward the page slot with a ⇊ cue. The planner's, chat's, review's,
+  rollout's, scout's, kitten's, coder's, user's, editor's, architect's and scribe's critters and the area roles' (designer,
+  renovator, mechanic, guard, keeper, curator, treasurer, supervisor) are live in their heroes too. Away, off or reduced motion stills them; a critter outside its hero (crew, rows, banter) is not live.
+- The scout, reviewer, review, lead, tester, user and sage hold their prop in both paws, which move with it. At work
+  each acts: the scout swings its lantern and flares the light, the reviewer sweeps its lens, the review sniffs with
+  its lens and wiggles its flaps, the lead runs the tape out and back with the reel turning, the tester swoops its net
+  at a beetle, the user beats the stamp over steaming coffee, the sage rolls the scroll out and writes. A click at
+  work gives each its own sharp move and the work goes on; in `done`, `fail` and `idle` a click flourishes, shivers or
+  nudges the prop and hat. Faces differ by critter in `work`, `done` and `idle`; the review's flaps and the sage's
+  wizard hat lift on `done`, droop on `fail` and sink asleep.
+- The editor, kitten, coder, architect, planner, worker, chat and mouse hold their prop in their own paws too: the
+  laptop's paws sit on its base, the editor's and the architect's right paw holds a pencil or a blueprint roll, the
+  kitten's two paws hold a ball of yarn. At work each acts: the editor scribbles with the pencil, the kitten rolls the
+  yarn and unwinds the thread, the coder hammers the keys under scrolling code with the headphones bouncing, the
+  architect unrolls the sheet, the planner ticks a checklist under a gleaming badge, the worker sends music notes off
+  bobbing cups, the chat pops a bubble under a bobbing visor, the mouse moves a pointer over the screen and clicks. A
+  click at work gives each its own sharp move within half a second and the work goes on (the pencil flips, the sheet
+  snaps open, the keys slam with a screen flash, the cap tips, the cups jolt, the bubble swells, the pointer
+  double-clicks, the yarn hops); in `done`, `fail` and `idle` a click flourishes, shivers or nudges the prop and hat.
+  Caps and headphones lift on `done`, slide on `fail` and sink asleep, the lid closes and the cup lights dim. Faces
+  differ by critter in `work`, `done` and `idle`. At reduced motion the pose stands still.
+- The area critters (designer, badger, squirrel, magpie, monkey, lemur, tortoise, duty), the chameleon, supervisor,
+  pipeline, rollout, patrol and shell hold their prop in their own paws, which move with it; nothing hangs beside the
+  body. At work each acts: the designer brushes dabs off its palette, the badger pulses its shield and flickers the
+  torch, the squirrel sweeps dust, the magpie rocks its box and sweeps the loupe, the monkey turns the key under a
+  flickering lamp, the lemur slides the beads, the tortoise walks its route along the map, the chameleon sweeps its
+  loupe under the scan line, the supervisor sweeps the binoculars with glints, the pipeline ticks its checks one by one,
+  the rollout sways its whip antenna under a blinking beacon and fading arcs, patrol types under a running scan bar and
+  the shell blinks its caret. A click at work gives each its own sharp move within 0.6 seconds and the work goes on
+  (splat, bash, swish, hop, twist, rattle, snap, zoom, lift, stamp, burst, a printed prompt line). Faces and hats
+  differ by state: the beret's pom, the helmet's lamp and the rollout's beacon bob or blink at work, the hats lift on
+  `done`, tilt on `fail` and sink asleep with the lamp and beacon dimmed. At reduced motion the pose stands still.
+- A head carries the state by its antenna and reacts to hover. A sleeping critter does not wave on hover: it peeks with
+  one eye.
 - A critter reads by its role (its hat) and its kind (its animal). Its pose is a body id (`sit`, `work`, `cheer`,
   `slump`, `point`, `sleep`) and a head id (`look`, `shut`, `happy`, `worried`, `fail`, `asks`), one vocabulary for
-  every critter. Only a writer (editor, architect, planner, scribe, chat, a part's coder) holds the laptop; every other
-  critter holds its job's prop in both paws at the laptop's size. The issue and part coder is a capuchin in headphones
+  every critter. Only a writer (editor, architect, planner, scribe, chat, worker, a part's coder) holds the laptop, in
+  its own paws; every other critter holds its job's prop in both paws at the laptop's size. The issue and part coder is a capuchin in headphones
   with a laptop, its coat by model; the mechanic is a brown monkey in a hard hat. A subagent acting for a session takes
   that session's species without its hat. The user is a roster critter: it enters a scene when patrol sees the user
   act (answer, Apply, approve, comment).

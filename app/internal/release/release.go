@@ -69,6 +69,8 @@ type Releaser struct {
 	gitlab   forge.Forge
 	watcher  *mrwatch.Watcher
 	rollouts *rollouts.Repository
+	// noReview says whether a repo's MRs need no approval to merge; nil: none does.
+	noReview func(repo string) bool
 	// create opens a workspace; tests replace cmux's.
 	create func(ctx context.Context, w *cmux.NewWorkspace) (string, error)
 
@@ -96,6 +98,9 @@ func New(cfg *Config, h Host, k *kube.Config, p *paths.Paths, c *card.Cards, t *
 		flows: map[int]flow{}, stages: map[int64]bool{}, rebasePoll: rebaseEvery, rebasePolls: rebaseTries,
 	}
 }
+
+// SetNoReview sets the check of a repo whose MRs merge without approval.
+func (p *Releaser) SetNoReview(fn func(repo string) bool) { p.noReview = fn }
 
 const (
 	deployDone    = "done"
@@ -447,22 +452,25 @@ func (p *Releaser) DeployProd(ctx context.Context, url, tag string) error {
 
 // JournalMR notes the user's act on the MR in the journal of the task it belongs to, else patrol-wide.
 func (p *Releaser) JournalMR(ctx context.Context, url, text string) {
+	key, _, _ := p.cardOf(ctx, url)
+	p.host.Note(ctx, key, text)
+}
+
+// cardOf is the key of the task card and the repo of the row holding the MR url; "" for an unknown MR.
+func (p *Releaser) cardOf(ctx context.Context, url string) (key, repo string, err error) {
 	cards, err := p.cards.Load(ctx)
 	if err != nil {
-		return
+		return "", "", err
 	}
 
-	key := ""
-
 	for i := range cards {
-		if slices.ContainsFunc(slices.Concat(cards[i].Worktrees, cards[i].Done), func(r card.Row) bool { return r.URL == url }) {
-			key = cards[i].Key
-
-			break
+		j := slices.IndexFunc(slices.Concat(cards[i].Worktrees, cards[i].Done), func(r card.Row) bool { return r.URL == url })
+		if j >= 0 {
+			return cards[i].Key, slices.Concat(cards[i].Worktrees, cards[i].Done)[j].Repo, nil
 		}
 	}
 
-	p.host.Note(ctx, key, text)
+	return "", "", nil
 }
 
 // waitMergeCommit rereads the MR until it has its merge commit, as GitLab may answer before it exists.
@@ -1182,8 +1190,8 @@ func (p *Releaser) checkTag(ctx context.Context, projectID int, tag string) erro
 	return nil
 }
 
-// mergeable refuses a draft, an unapproved MR, a missing (in a project with pipelines), red or stale pipeline, or a
-// head other than sha: GitLab alone would take them.
+// mergeable refuses a draft, an unapproved MR (unless its repo is no_review), a missing (in a project with pipelines),
+// red or stale pipeline, or a head other than sha: GitLab alone would take them.
 func (p *Releaser) mergeable(ctx context.Context, url, sha string) error {
 	mr, err := p.gitlab.MR(ctx, url)
 	if err != nil {
@@ -1207,14 +1215,22 @@ func (p *Releaser) mergeable(ctx context.Context, url, sha string) error {
 		noCI = latest == nil
 	}
 
-	if why := mergeBlockers(mr, approvals, sha, noCI); len(why) > 0 {
+	noReview := false
+
+	if p.noReview != nil {
+		if _, repo, err := p.cardOf(ctx, url); err == nil {
+			noReview = repo != "" && p.noReview(repo)
+		}
+	}
+
+	if why := mergeBlockers(mr, approvals, sha, noCI, noReview); len(why) > 0 {
 		return fmt.Errorf("%w: not merging %s: %s", errRelease, url, strings.Join(why, ", "))
 	}
 
 	return nil
 }
 
-func mergeBlockers(mr *forge.MergeRequest, approvals *forge.Approvals, sha string, noCI bool) []string {
+func mergeBlockers(mr *forge.MergeRequest, approvals *forge.Approvals, sha string, noCI, noReview bool) []string {
 	var why []string
 
 	switch {
@@ -1232,7 +1248,7 @@ func mergeBlockers(mr *forge.MergeRequest, approvals *forge.Approvals, sha strin
 		why = append(why, "GitLab says "+mr.DetailedMergeStatus)
 	}
 
-	if len(approvals.ApprovedBy) == 0 {
+	if len(approvals.ApprovedBy) == 0 && !noReview {
 		why = append(why, "nobody approved it")
 	}
 

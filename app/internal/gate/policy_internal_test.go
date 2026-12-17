@@ -683,6 +683,15 @@ func TestEvaluate(t *testing.T) { //nolint:maintidx // one table of cases
 		{"scripts/x git push origin main", Deny, "pushed by patrol's ship step"},
 		// substitutions and line continuations
 		{"echo $(git push)", Deny, "pushed by patrol's ship step"},
+		{"X=$(git push) export Y", Deny, "pushed by patrol's ship step"},
+		{"for a b in 1 2; do git push; done", Deny, "pushed by patrol's ship step"},
+		{"repeat 2 do git push; done", Deny, "pushed by patrol's ship step"},
+		{"{ git push } always { true }", Deny, "pushed by patrol's ship step"},
+		{"() { true; } $(git push)", Deny, "pushed by patrol's ship step"},
+		{"echo (a|$(git push))", Deny, "pushed by patrol's ship step"},
+		{"echo x(a|$(git push))", Deny, "pushed by patrol's ship step"},
+		{"echo (a|<(git push))", Deny, "pushed by patrol's ship step"},
+		{"echo x(a|>(git push))", Deny, "pushed by patrol's ship step"},
 		{"echo \"$(git push origin x)\"", Deny, "pushed by patrol's ship step"},
 		{"echo `git push`", Deny, "pushed by patrol's ship step"},
 		{"echo \"x`git push`\"", Deny, "pushed by patrol's ship step"},
@@ -1551,7 +1560,7 @@ func TestEvaluateCrudeUnread(t *testing.T) {
 
 		for _, cmd := range []string{
 			"git log ${R} --output=f\r",
-			"git log \"{\" --output=f\r", "git log \"`\" --output=f\r", `git log ${R} --output=f "`,
+			"git log \"{\" --output=f\r", `git log ${R} --output=f "`,
 			"bash <<'E'\ngit log \"(\" --output=f \"\nE\n",
 			"git log \";\" --output=f\r", "git log \"|\" --output=f\r", "git log \"&\" --output=f\r",
 			"git log \"\n\" --output=f\r", "git log \\; --output=f\r", "git log \\\n --output=f\r",
@@ -1592,6 +1601,26 @@ func TestEvaluateCrudeUnread(t *testing.T) {
 			if d := Evaluate(cmd, env); d.Reason == crudeMsg {
 				t.Errorf("%q: got %+v, want no crudeMsg", cmd, d)
 			}
+		}
+
+		wantCrudeReasons(t, &env)
+	}
+}
+
+func wantCrudeReasons(t *testing.T, env *Env) {
+	t.Helper()
+
+	for cmd, want := range map[string]string{
+		`grep -rnF "$(" dir`:             crudeSubMsg,
+		"git grep -n \"label: `\" -- ui": crudeSubMsg,
+		"git log \"`\" --output=f\r":     crudeSubMsg,
+		`sh -c 'grep -F "$(" dir'`:       crudeSubMsg,
+		`grep -F '$(' dir "`:             crudeMsg,
+		"grep '`' dir \"":                crudeMsg,
+		`grep "\$(" dir "`:               crudeMsg,
+	} {
+		if d := Evaluate(cmd, *env); d.Verdict != Deny || d.Reason != want {
+			t.Errorf("%q: got %+v, want %s", cmd, d, want)
 		}
 	}
 }

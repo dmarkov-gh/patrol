@@ -838,7 +838,7 @@ var errBesideExited = errors.New("beside preview exited")
 
 var besideURL = regexp.MustCompile(`http://\S+/patrol`)
 
-// StartBeside returns main's page URL, reusing the running preview unless main's commit moved.
+// StartBeside returns main's page URL, reusing the running preview unless main's commit moved or bin was rebuilt.
 func (s *Host) StartBeside(ctx context.Context, bin string) (string, error) {
 	dir := stewardRun(s.paths.Work)
 	logPath := besideLog(s.paths.Work)
@@ -849,9 +849,16 @@ func (s *Host) StartBeside(ctx context.Context, bin string) (string, error) {
 		return "", err
 	}
 
+	info, err := os.Stat(bin)
+	if err != nil {
+		return "", fmt.Errorf("preview binary: %w", err)
+	}
+
+	served := head + " " + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+
 	if previewHeld(besideLock(s.paths.Work)) {
 		url := besideURL.FindString(readFile(logPath))
-		if url != "" && strings.TrimSpace(readFile(commitPath)) == head {
+		if url != "" && strings.TrimSpace(readFile(commitPath)) == served {
 			return url, nil
 		}
 
@@ -864,7 +871,7 @@ func (s *Host) StartBeside(ctx context.Context, bin string) (string, error) {
 
 	url, err := s.runBeside(ctx, bin, besideLock(s.paths.Work), logPath, "preview", "--beside", "--keep")
 	if err == nil {
-		_ = os.WriteFile(commitPath, []byte(head+"\n"), newFileMode)
+		_ = os.WriteFile(commitPath, []byte(served+"\n"), newFileMode)
 	}
 
 	return url, err

@@ -1,4 +1,4 @@
-// Package prompts is the prompts feature: the standing instructions for sessions and where they are used.
+// Package prompts is the prompts feature: the instructions and where they are used.
 package prompts
 
 import (
@@ -12,15 +12,17 @@ const Name = "prompts"
 
 // Board keys of the module's sections.
 const (
-	KeyInstructions   = "instructions"
-	KeyInstructionUse = "instruction_use"
+	KeyInstructions       = "instructions"
+	KeyInstructionUse     = "instruction_use"
+	KeyInstructionTargets = "instruction_targets"
 )
 
-// kindsInstruction are the journal kinds that move both keys.
+// kindsInstruction are the journal kinds that move the keys.
 const kindsInstruction = "instruction.*"
 
 const (
 	agentScribe      = "scribe"
+	routePatrol      = "patrol"
 	pageInstructions = "instructions"
 )
 
@@ -43,13 +45,14 @@ func Row() sdk.Entry {
 	}
 }
 
-// Declaration is the module with no run bound; the core's board builds and stamps both keys.
+// Declaration is the module with no run bound; the core's board builds and stamps the keys.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(),
-		Keeps: sdk.Owned{Tables: []string{"instruction", "instruction_repo"}},
+		Keeps: sdk.Owned{Tables: []string{"instruction", "instruction_repo", "request_offer"}},
 		Sections: []sdk.BoardSection{
 			{Key: KeyInstructions, Routes: []string{sdk.AllRoutes, "pocket"}, Kinds: []string{kindsInstruction}},
-			{Key: KeyInstructionUse, Routes: []string{"patrol", pageInstructions}, Kinds: []string{kindsInstruction}},
+			{Key: KeyInstructionUse, Routes: []string{routePatrol, pageInstructions}, Kinds: []string{kindsInstruction}},
+			{Key: KeyInstructionTargets, Routes: []string{sdk.AllRoutes}, Kinds: []string{kindsInstruction}},
 		},
 	}
 }

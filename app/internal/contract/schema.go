@@ -11,6 +11,7 @@ const (
 	keyCheck    = "check"
 	keyCause    = "cause"
 	keyRepo     = "repo"
+	keyTarget   = "target"
 	keyPath     = "path"
 	keyResult   = "result"
 	keyReport   = "report"
@@ -22,6 +23,9 @@ const (
 	typeInteger = "integer"
 	typeString  = "string"
 )
+
+// UnrunNoCI is the cause of an `unrun` entry that goes into the review report and files no issue.
+const UnrunNoCI = "no MR CI job runs it"
 
 // MaxInstructionText is the most characters (Unicode code points) of an instruction's text.
 const MaxInstructionText = 500
@@ -43,8 +47,9 @@ func object(props obj, optional ...string) obj {
 
 func enum[T ~string](v ...T) obj { return obj{"enum": v} }
 
-// Schema is the JSON schema of a reviewer's answer in a mode.
-func Schema(mode Mode) string {
+// Schema is the JSON schema of a reviewer's answer in a mode; targets are those the reviewer may propose into, none:
+// no instructions.
+func Schema(mode Mode, targets []string) string {
 	checks := enum(Checks(mode)...)
 
 	props := obj{
@@ -64,8 +69,8 @@ func Schema(mode Mode) string {
 		extra["handoff"] = HandoffSchema()
 	}
 
-	if mode == ModePart || mode == ModeMR {
-		extra["instructions"] = InstructionsSchema()
+	if (mode == ModePart || mode == ModeMR) && len(targets) > 0 {
+		extra["instructions"] = InstructionsSchema(targets)
 	}
 
 	switch mode {
@@ -73,7 +78,9 @@ func Schema(mode Mode) string {
 		extra["removed"] = strs()
 		extra["unrun"] = unrunSchema()
 	case ModeMR:
-		extra["unrun"] = unrunSchema()
+		unrun := unrunSchema()
+		unrun["description"] = "Only a check no MR CI job runs belongs here, with the cause `" + UnrunNoCI + "`."
+		extra["unrun"] = unrun
 	case ModeDesign:
 		extra["rules"], extra["shots"] = strs(), strs()
 	case ModeRefute:
@@ -106,11 +113,12 @@ func AskOffSchema() map[string]any {
 	return list(object(obj{"instruction": obj{keyType: typeInteger}, keyReason: str(), keyRepo: str()}, keyRepo))
 }
 
-// InstructionsSchema is the optional list of instructions a step proposes, each for one repo under REPOS.
-func InstructionsSchema() map[string]any {
+// InstructionsSchema is the optional list of instructions a step proposes: the target, one of targets, with the repos
+// under REPOS it needs, the text and a detail.
+func InstructionsSchema(targets []string) map[string]any {
 	text := obj{keyType: typeString, "maxLength": MaxInstructionText}
 
-	return list(object(obj{keyRepo: str(), keyText: text, "detail": str()}, "detail"))
+	return list(object(obj{keyTarget: enum(targets...), "repos": strs(), keyText: text, "detail": str()}, "repos", "detail"))
 }
 
 // NotesSchema is the optional list of bugs in patrol itself a step met: a kind and a text.

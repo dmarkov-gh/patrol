@@ -602,8 +602,42 @@ func TestStartBesideRestartsWhenMainMoved(t *testing.T) {
 		t.Fatalf("%d starts, want a restart", n)
 	}
 
-	if got := strings.TrimSpace(readFile(filepath.Join(state, "preview-beside.commit"))); got != head {
+	got, _, _ := strings.Cut(readFile(filepath.Join(state, "preview-beside.commit")), " ")
+	if got != head {
 		t.Fatalf("recorded commit %q, want %q", got, head)
+	}
+}
+
+func TestStartBesideRestartsOnRebuiltBinary(t *testing.T) {
+	t.Parallel()
+
+	s, bin, state := besideFixture(t, true)
+	ctx := t.Context()
+
+	self, err := os.Executable()
+	noErr(t, err)
+
+	s.ps = fakePs(self, "patrol preview --beside --keep")
+
+	_, err = s.StartBeside(ctx, bin)
+	noErr(t, err)
+
+	// The fixture's cleanup kills only the last pid.
+	pid := fakePid(t, state)
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	holdUntilDead(t, func() (*os.File, func(), error) {
+		return acquirePreview(ctx, besideLock(s.paths.Work), "main", io.Discard)
+	}, "main")
+
+	rebuilt := time.Now().Add(time.Hour)
+	noErr(t, os.Chtimes(bin, rebuilt, rebuilt))
+
+	_, err = s.StartBeside(ctx, bin)
+	noErr(t, err)
+
+	if n := starts(state); n != 2 {
+		t.Fatalf("%d starts, want a restart", n)
 	}
 }
 

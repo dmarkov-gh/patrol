@@ -1,6 +1,7 @@
 package repositories
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 
 const (
 	repoWalkParallel = 4
+	repoReadTimeout  = 30 * time.Second
 	repoEntriesKey   = "repos-file"
 )
 
@@ -112,12 +114,12 @@ func (r *Repositories) readRepos(ctx context.Context, names []string, entries re
 
 	for k, name := range names {
 		g.Go(func() error {
-			dir := r.c.Paths.Root
-			if name != selfRepo {
-				dir = filepath.Join(r.c.Paths.Repos, name)
-			}
+			dir := r.repoDir(name)
 
-			c := paths.ReadCheckout(ctx, dir)
+			rctx, cancel := context.WithTimeout(ctx, cmp.Or(r.readTimeout, repoReadTimeout))
+			defer cancel()
+
+			c := paths.ReadCheckout(rctx, dir)
 			facts[k] = r.repoFact(name, dir, &c, entries, owners, leases, at)
 
 			return nil
@@ -127,6 +129,37 @@ func (r *Repositories) readRepos(ctx context.Context, names []string, entries re
 	_ = g.Wait()
 
 	return facts
+}
+
+// repoDir is the checkout of repo name.
+func (r *Repositories) repoDir(name string) string {
+	if name == selfRepo {
+		return r.c.Paths.Root
+	}
+
+	return filepath.Join(r.c.Paths.Repos, name)
+}
+
+// refreshRepos re-reads only the named repos and replaces their facts on the board; a repo not there waits for the
+// hourly job.
+func (r *Repositories) refreshRepos(ctx context.Context, names ...string) error {
+	if r.c.Paths == nil || len(names) == 0 {
+		return nil
+	}
+
+	entries, entriesErr := repos.LoadEntries(r.entriesPath())
+	owners, ownersErr := r.worktreeOwners(ctx)
+	fresh := r.readRepos(proc.Utility(ctx), names, entries, owners, r.leasedWorktrees(), time.Now().Unix())
+
+	r.h.Board().UpdateOf(sdk.TopicRepos, func(b *page.Board) {
+		for k := range fresh {
+			if i := slices.IndexFunc(b.RepoFacts, func(f page.RepoFact) bool { return f.Repo == fresh[k].Repo }); i >= 0 {
+				b.RepoFacts[i] = fresh[k]
+			}
+		}
+	})
+
+	return errors.Join(entriesErr, ownersErr)
 }
 
 // repoFact joins a checkout's state with the repo's entry and its worktrees' owners and leases.

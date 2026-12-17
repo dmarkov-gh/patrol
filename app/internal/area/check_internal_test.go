@@ -1175,7 +1175,7 @@ func TestSchemaHasChecks(t *testing.T) {
 	t.Parallel()
 
 	for _, agent := range []string{"keeper", Steward, Renovator} {
-		s := Schema(agent, outputsOf(agent))
+		s := Schema(agent, outputsOf(agent), testTargets)
 		if !strings.Contains(s, `"checks"`) || !strings.Contains(s, `"passed","failed","user","later"`) || !strings.Contains(s, `"at"`) {
 			t.Errorf("%s schema lacks checks: %s", agent, s)
 		}

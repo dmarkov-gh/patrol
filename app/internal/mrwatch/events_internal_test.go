@@ -2,6 +2,7 @@ package mrwatch
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -42,6 +43,10 @@ func TestEvents(t *testing.T) {
 	failedLegacy := failedPrev
 	failedLegacy.PipelineID = 0
 
+	known := opened()
+	known.Todo = []Thread{{ID: 7, Note: 8, Last: "bob"}}
+	threadPrev := known.Snapshot()
+
 	tests := []struct {
 		name   string
 		mutate func(*MR)
@@ -74,8 +79,11 @@ func TestEvents(t *testing.T) {
 			m.SHA, m.Local = "bbb", "bbb"
 			m.Pipeline, m.PipelineID, m.PipelineSHA, m.FullSHA = new("failed"), 11, "aaa", "bbb"
 		}, prev: &failedPrev, want: nil},
-		{name: "new thread", mutate: func(m *MR) { m.Todo = []Thread{{ID: 7, Last: "bob"}} }, prev: &prev,
+		{name: "new thread", mutate: func(m *MR) { m.Todo = []Thread{{ID: 7, Note: 7, Last: "bob"}} }, prev: &prev,
 			want: []Event{{Action: true, Kind: KindThread, Text: "!12 pictures new thread from bob"}}},
+		{name: "new reply in a known thread", mutate: func(m *MR) { m.Todo = []Thread{{ID: 7, Note: 9, Last: "bob"}} }, prev: &threadPrev,
+			want: []Event{{Action: true, Kind: KindThread, Text: "!12 pictures new reply from bob"}}},
+		{name: "known last note", mutate: func(m *MR) { m.Todo = []Thread{{ID: 7, Note: 8, Last: "bob"}} }, prev: &threadPrev, want: nil},
 		{name: "approved and ready", mutate: func(m *MR) { m.ApprovedBy, m.MergeStatus = []string{"bob"}, "mergeable" }, prev: &prev,
 			want: []Event{{Kind: KindApproved, Text: "!12 pictures approved by bob"}, {Kind: KindReady, Text: "!12 pictures ready to merge"}}},
 	}
@@ -91,6 +99,37 @@ func TestEvents(t *testing.T) {
 				t.Fatalf("events %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestReadyNoReview(t *testing.T) {
+	t.Parallel()
+
+	m := opened()
+	m.MergeStatus = mergeStatusMergeable
+
+	if m.Ready() {
+		t.Fatal("an MR with no approval is ready without no_review")
+	}
+
+	m.NoReview = true
+
+	if !m.Ready() || m.Badge() != "ready" {
+		t.Fatalf("ready %v, badge %q; want ready", m.Ready(), m.Badge())
+	}
+
+	m.Draft = true
+	m.Pipeline = new("running")
+
+	if got := m.Badge(); got != "draft" {
+		t.Errorf("badge %q, want draft", got)
+	}
+
+	m.Draft = false
+
+	prev := Snapshot{State: m.State, MergeStatus: mergeStatusMergeable}
+	if slices.ContainsFunc(m.Events(&prev), func(e Event) bool { return e.Kind == KindReady }) {
+		t.Error("an MR ready before raised ready again")
 	}
 }
 

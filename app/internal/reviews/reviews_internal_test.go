@@ -85,18 +85,57 @@ func TestPrepareBadURL(t *testing.T) {
 func TestReplies(t *testing.T) {
 	t.Parallel()
 
-	note := func(who, at string) gitlab.Note {
-		return gitlab.Note{Author: gitlab.User{Username: who}, CreatedAt: at, Body: "body of " + at, Resolvable: true}
-	}
-	mine := gitlab.Discussion{ID: "d1", Notes: []gitlab.Note{note("me", "1"), note("author", "3"), note("me", "4"), note("author", "5")}}
-	theirs := gitlab.Discussion{ID: "d2", Notes: []gitlab.Note{note("other", "1"), note("author", "6")}}
+	const approval = `{"id":"d0","notes":[{"author":{"username":"me"},"system":true,"created_at":"2","body":"approved"}]}`
 
-	if notes, at := replies(&mine, "me", "3"); len(notes) != 1 || notes[0] != "author on d1: body of 5" || at != "5" {
-		t.Fatalf("mine: %q %q", notes, at)
+	note := func(who, at, rest string) string {
+		return fmt.Sprintf(`{"author":{"username":%q},"created_at":%q%s}`, who, at, rest)
 	}
+	thread := func(notes ...string) string { return `{"id":"d1","notes":[` + strings.Join(notes, ",") + `]}` }
 
-	if notes, _ := replies(&theirs, "me", ""); notes != nil {
-		t.Fatalf("a thread I did not open: %q", notes)
+	const (
+		body     = `,"body":"hi"`
+		resolved = `,"body":"hi","resolvable":true,"resolved":true`
+		onLine   = `,"body":"hi","position":{"new_path":"a.go","new_line":1}`
+	)
+
+	for name, c := range map[string]struct {
+		discussions []string
+		since       string
+		want        []string
+		newest      string
+	}{
+		"my open thread": {[]string{thread(note("me", "1", body), note("ann", "3", body), note("me", "4", body), note("ann", "5", body))},
+			"3", []string{"ann on d1: hi"}, "5"},
+		"my resolved thread": {[]string{thread(note("me", "1", resolved), note("ann", "3", resolved))}, "", []string{"ann on d1: hi"}, "3"},
+		"another's thread I wrote in": {[]string{thread(note("bob", "1", onLine), note("me", "2", onLine), note("bob", "3", onLine))},
+			"", []string{"bob on d1: hi"}, "3"},
+		"a thread without my note": {[]string{approval, thread(note("bob", "3", onLine), note("ann", "4", onLine))}, "", nil, ""},
+		"the author's comment after my approval": {[]string{thread(note("ann", "3", body)), approval}, "",
+			[]string{"ann on d1: hi"}, "3"},
+		"the author's comment before my first note": {[]string{thread(note("ann", "1", body)), approval}, "", nil, ""},
+		"an MR without my note":                     {[]string{thread(note("ann", "3", body))}, "", nil, ""},
+		"a third person's comment":                  {[]string{approval, thread(note("bob", "3", body))}, "", nil, ""},
+		"a system note":                             {[]string{approval, thread(note("ann", "3", body+`,"system":true`))}, "", nil, ""},
+		"a reply under a quote": {[]string{approval, thread(note("ann", "3", `,"body":"> fix it\n\ndone\nmore"`))}, "",
+			[]string{"ann on d1: done"}, "3"},
+		"only a quote": {[]string{approval, thread(note("ann", "3", `,"body":"> fix it"`))}, "", []string{"ann on d1: > fix it"}, "3"},
+	} {
+		r := reviewsOver(t.TempDir(), func(q *http.Request) (*http.Response, error) {
+			rec := httptest.NewRecorder()
+
+			if strings.HasSuffix(q.URL.Path, "/user") {
+				_, _ = rec.WriteString(`{"username":"me"}`)
+			} else {
+				_, _ = rec.WriteString("[" + strings.Join(c.discussions, ",") + "]")
+			}
+
+			return rec.Result(), nil
+		})
+
+		got, newest, err := r.Replies(t.Context(), glMR+"1", "ann", c.since)
+		if err != nil || !slices.Equal(got, c.want) || newest != c.newest {
+			t.Errorf("%s: %q at %q, %v; want %q at %q", name, got, newest, err, c.want, c.newest)
+		}
 	}
 }
 

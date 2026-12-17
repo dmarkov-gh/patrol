@@ -145,6 +145,7 @@ const (
 	OutputMessageFiles  = features.OutputMessageFiles
 	OutputDeep          = features.OutputDeep
 	OutputTriage        = features.OutputTriage
+	OutputTasks         = features.OutputTasks
 
 	SessionPlanner      = roles.Planner
 	SessionChat         = roles.Chat
@@ -187,6 +188,32 @@ type (
 	Owned        = features.Owned
 	Subscription = features.Subscription
 	Topic        = features.Topic
+)
+
+// What an instruction is addressed to, from Module.Targets.
+type (
+	// Target is FEATURE.NAME with its Title, what it Does for the user, its Repos, Readers, Proposers and Lifecycle.
+	Target = features.Target
+	// TargetReader is an agent at a Step of an item Kind, in an area Run, or, with none of them, in its session.
+	TargetReader = features.TargetReader
+)
+
+const (
+	ReposNone     = features.ReposNone
+	ReposOptional = features.ReposOptional
+	ReposRequired = features.ReposRequired
+
+	LifecycleStanding = features.LifecycleStanding
+	LifecycleRequest  = features.LifecycleRequest
+
+	RunDeep    = features.RunDeep
+	RunMessage = features.RunMessage
+
+	StepTriage = tracker.StepTriage
+	StepReview = tracker.StepReview
+	StepRefute = tracker.StepRefute
+	StepAnswer = tracker.StepAnswer
+	StepDraft  = tracker.StepDraft
 )
 
 // A feature's own rows in the cmux sidebar, from Module.Sidebar; docs/ui/pages/cmux.md says what each field draws.

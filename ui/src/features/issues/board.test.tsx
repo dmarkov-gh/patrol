@@ -260,6 +260,8 @@ describe('the steward groups in the Compare look', () => {
     expect(track(working(2, [step({ step: 'checks' })])).tone).toBe('work')
     expect(track(working(4, [step({ step: 'checks' })], { run: 'stop' })).tone).toBe('idle')
     expect(track(working(5, [step({ step: 'checks' })], { held: 'failed' })).tone).toBe('fail')
+    expect(track(issue(6, 'asking')).asks).toBe(true)
+    expect(track(working(7, [step({ step: 'checks' })])).asks).toBe(false)
   })
 
   it('puts each approval mark before its step, after the plan cell for after groom', () => {

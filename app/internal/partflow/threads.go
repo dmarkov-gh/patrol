@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"patrol/internal/flow"
 	forgepkg "patrol/internal/forge"
+	"patrol/internal/mrwatch"
 	"patrol/internal/tracker"
 )
 
@@ -53,18 +55,18 @@ func PlaceThreads(th *tracker.Threads, detail string) {
 	}
 }
 
-// MissingThreads lists the discussions of the ThreadLines in detail that th lacks, in the report's order.
+// MissingThreads lists the ThreadLines in detail whose discussion th lacks, one per discussion, in the report's order.
 func MissingThreads(th *tracker.Threads, detail string) []string {
 	var missing []string
 
 	for l := range strings.SplitSeq(detail, "\n") {
-		m := threadLine.FindStringSubmatch(l)
-		if m == nil {
+		id := threadOf(l)
+		if id == "" {
 			continue
 		}
 
-		if _, ok := th.Thread(m[1]); !ok && !slices.Contains(missing, m[1]) {
-			missing = append(missing, m[1])
+		if _, ok := th.Thread(id); !ok && !slices.ContainsFunc(missing, func(m string) bool { return threadOf(m) == id }) {
+			missing = append(missing, l)
 		}
 	}
 
@@ -139,6 +141,87 @@ func (f *Flow) unansweredThreads(ctx context.Context, i *tracker.Item) ([]string
 	}
 
 	return openThreadIDs(steps, named, docs, discussions, me)
+}
+
+// settledThreads judges each discussion alone: over the whole MR one general note answers every older general comment.
+func (f *Flow) settledThreads(ctx context.Context, mr string) (map[string]bool, error) {
+	settled := map[string]bool{}
+	if mr == "" {
+		return settled, nil
+	}
+
+	me, discussions, err := f.mrDiscussions(ctx, mr)
+	if err != nil {
+		return nil, err
+	}
+
+	for k := range discussions {
+		if len(mrwatch.OpenThreads(discussions[k:k+1], me)) == 0 {
+			settled[discussions[k].ID] = true
+		}
+	}
+
+	return settled, nil
+}
+
+// draftRound is the thread round the part's next or open draft replies to; false when it needs no MR read.
+func (f *Flow) draftRound(ctx context.Context, i *tracker.Item) (round int64, ok bool, err error) {
+	steps, err := f.db().Steps(ctx, i.ID, 0)
+	if err != nil {
+		return 0, false, err
+	}
+
+	th, err := f.openThreads(ctx, i.ID, steps)
+	if err != nil || th == nil || i.MR == "" {
+		return 0, false, err
+	}
+
+	return flow.ThreadRound(steps).ID, true, nil
+}
+
+// DraftWaits says the next draft replies to threads and the MR is not read for it yet.
+func (f *Flow) DraftWaits(ctx context.Context, i *tracker.Item) (bool, error) {
+	round, ok, err := f.draftRound(ctx, i)
+	if !ok {
+		return false, err
+	}
+
+	f.threadsMu.Lock()
+
+	// A dropped answer makes an unchanged refresh count as new, which wakes the runner.
+	if e := f.threadsEntry(i.ID); e.step == round && e.err == nil && time.Since(e.at) >= threadsFresh {
+		e.at, e.settled = time.Time{}, nil
+	}
+
+	f.threadsMu.Unlock()
+
+	_, read, err := f.resolvedThreads(ctx, i, round)
+
+	return !read, err
+}
+
+// ReadDraft reads the settled threads for the ended draft st, which ApplyDraft takes.
+func (f *Flow) ReadDraft(ctx context.Context, st *tracker.Step, i *tracker.Item) {
+	if _, ok, err := f.draftRound(ctx, i); !ok || err != nil {
+		return // ApplyDraft meets the same error
+	}
+
+	settled, err := f.settledThreads(ctx, i.MR)
+
+	f.threadsMu.Lock()
+	defer f.threadsMu.Unlock()
+
+	e := f.threadsEntry(i.ID)
+	*e = threadsRead{step: st.ID, at: time.Now(), settled: settled, err: err, flying: e.flying}
+}
+
+// settledFor is the settled threads read aside for step, read from the forge without them.
+func (f *Flow) settledFor(ctx context.Context, id, step int64, mr string) (map[string]bool, error) {
+	if settled, ok, err := f.takeThreads(id, step); ok {
+		return settled, err
+	}
+
+	return f.settledThreads(ctx, mr)
 }
 
 // openThreadIDs are the named threads still on the MR that nothing answers.

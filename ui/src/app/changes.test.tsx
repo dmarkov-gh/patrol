@@ -323,6 +323,58 @@ describe('the release block', () => {
     expect(runMock).toHaveBeenLastCalledWith('patrol-release', { version: 'v1.0.2', notes: 'Add c\n\nAdd b' })
   })
 
+  const board = (r: Release) => <Changes b={testBoard({ built_at: 1000, patrol_release: r })} />
+  const field = () => screen.getByLabelText<HTMLTextAreaElement>('Description')
+
+  it('asks editor for the release text and fills the description', async () => {
+    vi.useFakeTimers()
+    const subjects = ['Add c', 'Add b']
+    const { rerender, unmount } = openUpdates(release({ subjects }))
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Release' }))
+      await confirm('Write with editor')
+      expect(runMock.mock.calls).toEqual([['patrol-release-text', undefined]])
+
+      rerender(board(release({ subjects, text: { state: 'started', at: 1 } })))
+      act(() => void vi.runAllTimers())
+      expect(field().readOnly).toBe(true)
+      await confirm('Write with editor')
+      expect(screen.getByRole('button', { name: 'Release v1.0.2' }).hasAttribute('disabled')).toBe(true)
+      expect(screen.getByText('Editor is writing the text')).toBeTruthy()
+      await confirm('Release v1.0.2')
+      expect(runMock).toHaveBeenCalledTimes(1)
+
+      rerender(board(release({ subjects, text: { state: 'written', at: 2, id: 5, text: '## Board\n\n- Rows' } })))
+      expect(field().readOnly).toBe(false)
+      expect(field().value).toBe('## Board\n\n- Rows')
+      fireEvent.change(field(), { target: { value: '- Rows' } })
+      await confirm('Release v1.0.2')
+      expect(runMock).toHaveBeenLastCalledWith('patrol-release', { version: 'v1.0.2', notes: '- Rows' })
+    } finally {
+      // The store holds a fired command for a moment after its button is gone.
+      unmount()
+      vi.runAllTimers()
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the written text after the window closes and offers a retry after a failure', async () => {
+    const text = { state: 'written', at: 2, id: 5, text: '- Rows', behind: 2 }
+    const { rerender } = openUpdates(release({ subjects: ['Add b'], text }))
+    fireEvent.click(screen.getByRole('button', { name: 'Release' }))
+    expect(screen.getByText('2 newer commits are not in the text')).toBeTruthy()
+    fireEvent.change(field(), { target: { value: 'mine' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Release' }))
+    expect(field().value).toBe('- Rows')
+
+    rerender(board(release({ text: { ...text, state: 'failed', why: 'no answer', at: 3 } })))
+    expect(screen.getByText('no answer')).toBeTruthy()
+    expect(field().value).toBe('- Rows')
+    await confirm('Retry')
+    expect(runMock).toHaveBeenLastCalledWith('patrol-release-text', undefined)
+  })
+
   it('links the GitHub Release of a published run', () => {
     const page = 'https://github.com/example/patrol/releases/tag/v1.0.1'
     openUpdates(release({ run: { tag: 'v1.0.1', state: 'pushed', check: 'passed', page, at: 900 } }))

@@ -99,6 +99,40 @@ func pickDB(t *testing.T) *sql.DB {
 	return db
 }
 
+func TestPickSkipsBlocked(t *testing.T) {
+	t.Parallel()
+
+	ctx, db := t.Context(), pickDB(t)
+
+	if err := (&Intake{DB: db}).Set(ctx, Foreman, true, "user"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := db.ExecContext(ctx, `INSERT INTO jira_epic_child (key, epic, summary, status, mine, blocked_by, rank)
+		VALUES ('P-5', 'E-1', '', 'To Do', 1, '["P-0"]', 0)`); err != nil {
+		t.Fatal(err)
+	}
+
+	p := &Picker{DB: db, Startable: func(s string) bool { return s == "To Do" || s == "In Progress" },
+		Start: func(ctx context.Context, key string) error {
+			_, err := db.ExecContext(ctx, `INSERT INTO task (key) VALUES (?)`, key)
+
+			return err
+		}}
+
+	if got, err := p.Pick(ctx, 2); err != nil || !slices.Equal(got, []string{"P-2"}) {
+		t.Fatalf("blocked pick %v %v", got, err)
+	}
+
+	if _, err := db.ExecContext(ctx, `UPDATE jira_epic_child SET blocked_by = '[]'`); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := p.Pick(ctx, 3); err != nil || !slices.Equal(got, []string{"P-5"}) {
+		t.Fatalf("unblocked pick %v %v", got, err)
+	}
+}
+
 func TestPickIgnoresStoppedTasks(t *testing.T) {
 	t.Parallel()
 

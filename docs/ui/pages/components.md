@@ -22,7 +22,7 @@ The rules of one shared component, on whatever page draws it; each is in the UI 
   Section of prose or of items without a leading icon is `flush`. A sub-page's only list `Section` is named for what
   its items are, never "List" nor the PageHead title. A sub-page whose only list is what its title names drops the
   Section header (headerless card at wide, bare rows at 430) and shows two chips, the state (as the overview nav row's
-  note) and the count; the `task/KEY/parts` page keeps its folding `Parts` Section.
+  note) and the count.
 - Row: full view `px-4 py-2.5` (`gap-x-3`), panel `px-3 py-2` (`gap-x-2`), compact `py-1.5`; every row of a view uses
   the same padding and height. Text after a leading icon starts at `pl-11` (full view) or `pl-9` (panel); indented
   dividers and nested labels align to it. A row that opens an app page makes its title the stretched whole-row target
@@ -56,7 +56,7 @@ The rules of one shared component, on whatever page draws it; each is in the UI 
   render; a zero shows as a mute `0`; a tab with nothing to count has no slot. Activity reads `<unseen> · <total>`, the
   unseen number in accent and left out at 0, each capped at `99+`. A tab body repeats no head: its only `Section` is
   headerless. Feature tab order: Crew, Checks, Jobs, Pages, History, Events, Settings, then the inline pages (Disk,
-  Cleanup, Tables at store); member: Banter, History, Memory, Instructions, Prompt, its registry panels, `UI kit ⤢`. A
+  Cleanup, Tables at store); member: Banter, History, Memory, Instructions, Prompt, its registry panels, `UI kit ↗`. A
   member's other features are an `also in` line of plain links; a Crew member's are bare icons with a `Peek`.
 - `Fold`: a long text over ~320px clips to ~240px with a mask fade, and `Show all` / `Show less` below it; `Show less`
   scrolls the block back into view. Documents the user opened (a picked file, Viewer, Team, area docs), an open ask
@@ -71,7 +71,7 @@ The rules of one shared component, on whatever page draws it; each is in the UI 
 - The land split button: a land ask with a reload choice is one 86 px button, Land then a ⟳ `switch` segment muted off
   and filled like Land on; a required reload is on and `aria-disabled`, its title saying the land reloads patrol.
 - `Cmd`: every action, `h-7` (sm) or `h-8` (md), one box size in every phase; a page-local action that only switches a
-  tab is a `Cmd` with `onPress`; a ⤢ cue is its `cue`, a sibling of the label, so it stays when the label hides.
+  tab is a `Cmd` with `onPress`; a ↗ cue is its `cue`, a sibling of the label, so it stays when the label hides.
 - `ChatLaunch`: every chat starts from it, a minimal outline button with a chevron whose popover lists what the chat
   starts with (model and effort with floor and ceiling, MCP, skills in full, context files, the agent's fixed
   browser). Mode and Browser are segmented controls (Browser: None, Chrome, cmux browser), Model and Effort two selects

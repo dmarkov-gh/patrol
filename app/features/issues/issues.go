@@ -22,12 +22,13 @@ import (
 const Name = "issues"
 
 const (
-	agentSteward   = "steward"
-	agentArchitect = "architect"
-	agentCoder     = "coder"
-	agentLead      = "lead"
-	agentReviewer  = "reviewer"
-	agentDesigner  = "designer"
+	agentSteward    = "steward"
+	agentArchitect  = "architect"
+	agentCoder      = "coder"
+	agentLead       = "lead"
+	agentReviewer   = "reviewer"
+	agentDesigner   = "designer"
+	agentSupervisor = "supervisor"
 	// subUnblocks hears an issue landing, which unblocks the issues after it, and settling; keyTo is the item.state key.
 	subUnblocks = "unblocks"
 	keyTo       = "to"
@@ -188,11 +189,12 @@ func controls() []sdk.Control {
 	}
 }
 
-// The issue commands, `issue-close ID -- TEXT` and the like, `pull-take NUMBER`, which files a pull request, and
-// `patrol-release TAG NOTES`, which releases patrol's main.
+// The issue commands, `issue-close ID -- TEXT` and the like, `pull-take NUMBER`, which files a pull request,
+// `patrol-release TAG NOTES`, which releases patrol's main, and `patrol-release-text`, which has editor write its notes.
 const (
 	CmdPullTake     = "pull-take"
 	CmdRelease      = "patrol-release"
+	CmdReleaseText  = "patrol-release-text"
 	CmdDelete       = "issue-delete"
 	CmdStop         = "issue-stop"
 	CmdReset        = "issue-reset"
@@ -260,6 +262,7 @@ func commands() []sdk.Command {
 		sdk.PageCommand(CmdDelete, id),
 		sdk.PageCommand(CmdPullTake, sdk.Field("number", sdk.ArgID)),
 		sdk.PageCommand(CmdRelease, sdk.Field("version", sdk.ArgVersion), sdk.Field("notes", sdk.ArgLine).Opt()),
+		sdk.PageCommand(CmdReleaseText),
 	}
 }
 
@@ -274,10 +277,11 @@ const (
 	kindPullLanded = "patrol.pull-landed"
 )
 
-// releaseKinds are the events of a release of patrol's main.
+// releaseKinds are the events of a release of patrol's main and of its text.
 func releaseKinds() []string {
 	return []string{"patrol.release-started", "patrol.release-refused", "patrol.release-failed", "patrol.release-pushed",
-		"patrol.release-checked", "patrol.release-published", "patrol.release-publish-failed", "patrol.release-pull-closed"}
+		"patrol.release-checked", "patrol.release-published", "patrol.release-publish-failed", "patrol.release-pull-closed",
+		"patrol.release-text-started", "patrol.release-text-written", "patrol.release-text-failed"}
 }
 
 // Declaration is the module with no run bound.
@@ -324,6 +328,26 @@ func Declaration() sdk.Module {
 			Match: map[string][]string{keyTo: {string(tracker.StateLanded), string(tracker.StateDone), string(tracker.StateWontfix),
 				string(tracker.StateMerged)}}}},
 		Commands: commands(),
+		Targets:  targets(),
+	}
+}
+
+// The targets of the feature.
+const (
+	TargetTriage = "issues.triage"
+	TargetReview = "issues.review"
+)
+
+func targets() []sdk.Target {
+	return []sdk.Target{
+		{ID: TargetTriage, Title: "Issue triage", Repos: sdk.ReposNone, Lifecycle: sdk.LifecycleStanding,
+			Does: "The steward reads it when it triages a new patrol issue or a message: it changes what it takes into work and how",
+			Readers: []sdk.TargetReader{{Agent: agentSteward, Kind: tracker.KindIssue, Step: sdk.StepTriage},
+				{Agent: agentSteward, Run: sdk.RunMessage}},
+			Proposers: []string{agentSteward, agentSupervisor}},
+		{ID: TargetReview, Title: "Issue review", Repos: sdk.ReposNone, Lifecycle: sdk.LifecycleStanding,
+			Does:    "The reviewer reads it when it reviews the code of a patrol issue: it changes what it flags",
+			Readers: []sdk.TargetReader{{Agent: agentReviewer, Kind: tracker.KindIssue, Step: sdk.StepReview}}},
 	}
 }
 
@@ -367,6 +391,8 @@ func (i *Issues) run(ctx context.Context, name, arg string) error {
 		tag, notes, _ := strings.Cut(strings.TrimSpace(arg), " ")
 
 		return i.h.Release(ctx, tag, notes)
+	case CmdReleaseText:
+		return i.h.WriteReleaseText(ctx)
 	}
 
 	return i.after(i.h.IssueCommand(ctx, name, arg), sdk.JobSessionUpkeep, sdk.JobWorkspacesDock, sdk.JobItemSteps)

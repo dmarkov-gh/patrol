@@ -276,6 +276,7 @@ type depStubs struct {
 	deploys     func(ctx context.Context, repo string) (deploys, known bool)
 	repoTargets func(repo string) []string
 	repoChecks  func(repo string) ([]string, error)
+	noReview    func(repo string) bool
 	reviewers   func() []string
 	kubeContext func() (string, error)
 	nsExists    func(ctx context.Context, kctx, ns string) (bool, error)
@@ -410,6 +411,10 @@ func (r stubRepos) Checks(repo string) ([]string, error) {
 	}
 
 	return r.s.repoChecks(repo)
+}
+
+func (r stubRepos) NoReview(repo string) bool {
+	return r.s.noReview != nil && r.s.noReview(repo)
 }
 
 func (r stubRepos) Reviewers() []string {

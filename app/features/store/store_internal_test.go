@@ -43,6 +43,12 @@ type fakeHost struct {
 	released int
 	// scan, when set, answers ScanDisk.
 	scan func() *diskuse.Result
+	// deferred answers DeferredCleans.
+	deferred map[string]bool
+}
+
+func (h *fakeHost) DeferredCleans(context.Context, time.Time) (map[string]bool, error) {
+	return h.deferred, nil
 }
 
 // The retentions and limits a test site sets; a zero one is filled in by withKeeps.
@@ -689,6 +695,8 @@ func TestCleanCachesMeasuresAfterOlderScan(t *testing.T) {
 		return &diskuse.Result{Classes: []diskuse.Usage{{Class: "trimmed", Bytes: size}}}
 	}
 
+	h.deferred = map[string]bool{"trimmed": true}
+
 	sampled, trimmed := make(chan error, 1), make(chan struct{})
 
 	var trimErr error
@@ -733,7 +741,7 @@ func TestCleanCachesMeasuresAfterOlderScan(t *testing.T) {
 	h.board.View(func(n *dashboard.Board) { rows = n.Disk })
 
 	i := slices.IndexFunc(rows, func(r web.DiskClass) bool { return r.Name == "trimmed" })
-	if i < 0 || rows[i].Bytes != 0 {
+	if i < 0 || rows[i].Bytes != 0 || !rows[i].AwaitsClean {
 		t.Errorf("board rows %+v, want trimmed at the size after the trim", rows)
 	}
 }

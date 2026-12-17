@@ -1,6 +1,18 @@
 import * as DM from '@radix-ui/react-dropdown-menu'
 import clsx from 'clsx'
-import { FileDiff, GitPullRequest, HandHelping, Mail, Rocket, Sparkles, Tag, TriangleAlert, Wrench } from 'lucide-react'
+import {
+  FileDiff,
+  GitPullRequest,
+  HandHelping,
+  Mail,
+  Power,
+  Rocket,
+  Sparkles,
+  Tag,
+  TriangleAlert,
+  Wrench,
+  X,
+} from 'lucide-react'
 import { type ReactNode, useRef, useState } from 'react'
 
 import {
@@ -10,23 +22,27 @@ import {
   garageAnchor,
   garageMoves,
   instructionWaiting,
+  isOffer,
   moveOf,
   mrAnchor,
+  offerOf,
   refId,
   releaseAnchor,
   rolloutAnchor,
   yourMove,
   yourState,
 } from '../lib/board'
-import { answerAsk } from '../lib/api'
+import { answerAsk, run } from '../lib/api'
 import { areaLabel } from '../lib/names'
 import { releaseState } from '../lib/release'
 import { designAct } from '../features/pocket'
+import { titleOf } from '../features/prompts'
 import { taskMoves } from '../features/tasks'
 import { leaderName, STEWARD } from '../pages/leader/leader'
 import { GARAGE_ROUTE } from '../pages/patrol/feature-pages'
 import { first } from '../pages/steward/shared'
 import { href } from '../lib/route'
+import { useBoard, usePersistent } from '../lib/store'
 import { mrState, mrTitle } from '../rows/mr-row'
 import { Meta, RefText, ToneText } from '../rows/parts'
 import { NextDue, rolloutState } from '../rows/rollout-row'
@@ -35,6 +51,7 @@ import { MOVE_ANCHOR, PlannerQuestion } from '../pages/task/planner-ask'
 import { Blocks, QuestionAnswer, isUserMessage, MESSAGE_CAP } from '../features/bus'
 import { Cmd } from '../ui/cmd'
 import { copyText } from '../ui/command-block'
+import { useHeld, useHeldCommand } from '../ui/held'
 import { Age, Dot, RowAge, TypeIcon } from '../ui/marks'
 import { AgentAsk, bindLabel } from './agent-ask'
 import { targetLabel } from '../features/security'
@@ -42,6 +59,7 @@ import { goHash, usePair } from './wide-link'
 
 import type * as bus from '../api/bus'
 import type { PocketAct } from '../features/pocket'
+import type { Offer } from '../lib/board'
 import type { Board, InstructionRow, IssueRow, Move, PlannerAsk, Proposal, TaskRow, Tone } from '../lib/types'
 
 type TaskAsk = ReturnType<typeof taskMoves>['asks'][number]
@@ -228,6 +246,201 @@ function fileEntry(b: Board, m: Move): MoveEntry {
   }
 }
 
+const halt = (e: { stopPropagation: () => void }) => e.stopPropagation()
+
+// Keeps typing and clicks inside, so in a menu row they never select the row or start typeahead.
+const Inside = ({ className, children }: { className?: string; children: ReactNode }) => (
+  <div
+    role="presentation"
+    className={className}
+    onClick={halt}
+    onPointerDown={halt}
+    onPointerMove={halt}
+    onPointerUp={halt}
+    onKeyDown={halt}
+  >
+    {children}
+  </div>
+)
+
+export const requestCount = (n: number) => n + (n === 1 ? ' request' : ' requests')
+
+const REASON_MAX = 500
+const oneLine = (s: string) => s.trim().replace(/\s+/g, ' ')
+
+function closes(n: number) {
+  if (n === 1) return 'the request'
+  return n === 2 ? 'both requests' : `all ${n} requests`
+}
+
+// Start opens the task's chat; No closes the offer's requests and waits for a reason; Not now keeps an offer of guides.
+export function OfferAnswer({ offer }: { offer: Offer }) {
+  const hold = useHeldCommand('offer:' + offer.id, String(offer.id))
+  const draft = 'offer-' + offer.id
+  const [text, setText] = usePersistent('draft:' + draft, '')
+  const [open, setOpen] = useState(false)
+  const shown = hold.kept?.text ?? text
+  const reason = oneLine(shown)
+  const what = closes(offer.requests.length)
+  const guides = offer.requests.length > 0 && offer.requests.every(w => w.guide)
+  return (
+    <Inside className="t-you rounded-lg border border-[var(--t)]/40 px-2 py-1 text-[12.5px]">
+      <div className="flex items-center gap-x-2">
+        <span className="min-w-0 flex-1 truncate font-medium text-[var(--t)]" title={`${offer.from} proposes a task`}>
+          {offer.from} proposes a task
+        </span>
+        <Cmd
+          cmd=""
+          start="tasks"
+          onPress={() => void hold.send('request-start', { id: offer.id })}
+          icon={<Power className="size-3.5" />}
+          label="Start"
+          title="Open a chat that files the task"
+          busy={hold.held}
+        />
+        {guides ? (
+          <Cmd
+            cmd=""
+            onPress={() => void hold.send('request-decline', { id: offer.id, text: 'not now' })}
+            icon={<X className="size-3.5" />}
+            label="Not now"
+            title="Keep the guide and offer it again after the period"
+            busy={hold.held}
+          />
+        ) : (
+          <Cmd
+            cmd=""
+            onPress={() => setOpen(!open)}
+            local
+            icon={<X className="size-3.5" />}
+            label="No"
+            title={`Close ${what} with a reason`}
+            busy={hold.held}
+          />
+        )}
+      </div>
+      {(open || hold.kept?.text !== undefined) && (
+        <div className="mt-1.5 mb-0.5 flex flex-col items-start gap-1.5">
+          <textarea
+            value={shown}
+            readOnly={hold.held}
+            onChange={e => setText(e.target.value)}
+            rows={2}
+            maxLength={REASON_MAX}
+            placeholder={`Why not — closes ${what} with this reason`}
+            aria-label="Why not"
+            className="w-full min-w-0 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-[13px] text-fg outline-none focus:border-accent"
+          />
+          <span className="flex flex-wrap items-center gap-2">
+            <Cmd
+              cmd=""
+              onPress={() => void hold.send('request-decline', { id: offer.id, text: reason }, { text: shown }, draft)}
+              label="Send"
+              title={reason ? `Close ${what}` : 'Write a reason first'}
+              inert={!reason}
+              busy={hold.held}
+            />
+            {!reason && <span className="text-mute">Write a reason first</span>}
+          </span>
+        </div>
+      )}
+    </Inside>
+  )
+}
+
+const shortRepoPath = (repo: string) => repo.replace(/^[^/]+\/[^/]+\//, '')
+
+// The requests of an offer, each a link to its row with the repos the offer holds and its age.
+export function OfferRequests({ offer }: { offer: Offer }) {
+  return (
+    <ul className="flex flex-col gap-0.5 text-[12px]">
+      {offer.requests.map(w => (
+        <li key={w.id} className="break-words">
+          <a
+            href={href('patrol', 'instructions') + '#instruction-' + w.id}
+            onClick={halt}
+            className="font-mono text-accent hover:underline"
+          >
+            #{w.id}
+          </a>{' '}
+          {w.text}{' '}
+          <span className="font-mono text-[11.5px] text-mute">
+            {(w.marks ?? [])
+              .filter(m => m.offer === offer.id)
+              .map(m => shortRepoPath(m.repo))
+              .join(' ')}
+          </span>{' '}
+          {!!w.created && <Age epoch={w.created} className="text-[11px] text-faint" />}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// Starts a task from one request; held until the request's row loses `start` or a new run of the command fails.
+export function StartTask({ w, note }: { w: InstructionRow; note?: string }) {
+  const hold = useHeld('request-task:' + w.id)
+  const board = useBoard()
+  const failed = (b: Board | null) =>
+    b?.commands?.find(c => c.cmd === 'request-task' && c.target === String(w.id) && c.state === 'failed')?.ts
+  const press = () => {
+    const seen = failed(board)
+    const over = (b: Board) => {
+      const ts = failed(b)
+      return Promise.resolve(!b.instructions.find(x => x.id === w.id)?.start || (ts !== undefined && ts !== seen))
+    }
+    void hold.send(() => run('request-task', { id: w.id }), undefined, over)
+  }
+  return (
+    <Inside className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <Cmd
+        cmd=""
+        start="tasks"
+        onPress={press}
+        icon={<Power className="size-3.5" />}
+        label="Start task"
+        title="Open a chat that files a task from this request"
+        busy={hold.held}
+      />
+      <span className="text-[11.5px] text-mute">
+        {!!w.created && (
+          <>
+            asked <Age epoch={w.created} />
+          </>
+        )}
+        {note && (w.created ? ' · ' : '') + note}
+      </span>
+    </Inside>
+  )
+}
+
+// A task an agent offers, as a row holding its answer.
+function offerEntry(b: Board, m: Move): MoveEntry {
+  const offer = offerOf(b, m)
+  return {
+    key: 'offer' + offer.id,
+    title: offer.title,
+    tone: 'you',
+    icon: <TypeIcon icon={Sparkles} tone="you" title="Task offer" />,
+    verb: 'Start or decline the task',
+    meta: [
+      state('you', 'task offered'),
+      'from ' + offer.from,
+      requestCount(offer.requests.length),
+      <Age key="at" epoch={m.at} className="text-[11px] text-faint" />,
+    ],
+    to: href('patrol', 'instructions') + '#offer-' + offer.id,
+    below: (
+      <div className="flex flex-col gap-1.5 pt-1">
+        {offer.why && <div className="break-words text-mute">{offer.why}</div>}
+        <OfferAnswer offer={offer} />
+        <OfferRequests offer={offer} />
+      </div>
+    ),
+    card: { mac: 'a task offer is started or declined there' },
+  }
+}
+
 // An instruction waiting for the user as a row; the instruction itself may have left the board.
 function instructionEntry(b: Board, m: Move): MoveEntry {
   const id = refId(m.ref)
@@ -241,9 +454,17 @@ function instructionEntry(b: Board, m: Move): MoveEntry {
     meta: [
       state('you', (w && instructionWaiting(w)) ?? ''),
       mono('id', '#' + id, true),
+      ...(w
+        ? [titleOf(b.instruction_targets ?? [], w.target) + (w.marks?.length ? ` · ${w.marks.length} repos` : '')]
+        : []),
       [w?.asker ?? m.sender, w?.reason].filter(Boolean).join(': '),
     ],
     to: href('patrol', 'instructions') + '#instruction-' + id,
+    below: w?.start && w.state === 'proposed' && (
+      <div className="pt-1.5">
+        <StartTask w={w} note="skips Approve and the next deep pass" />
+      </div>
+    ),
     card: { mac: 'an instruction is changed there' },
   }
 }
@@ -399,6 +620,7 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
             card: { act: seenAct(t), mac: "a task's move is made there" },
           }
         }),
+        ...waiting.filter(isOffer).map(m => offerEntry(b, m)),
       ],
     ],
     ['Files', waiting.filter(m => m.kind === 'proposal').map(m => fileEntry(b, m))],
@@ -502,7 +724,7 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
             below: <AskMoveAction move={m} />,
             card: askCard(b, m),
           })),
-        ...waiting.filter(m => m.kind === 'instruction').map(m => instructionEntry(b, m)),
+        ...waiting.filter(m => m.kind === 'instruction' && !isOffer(m)).map(m => instructionEntry(b, m)),
       ],
     ],
     [
@@ -558,7 +780,7 @@ function MoveGroup({ label, items }: { label: string; items: MoveEntry[] }) {
     <>
       <DM.Label className={HEAD}>{label}</DM.Label>
       {(folds ? items.slice(0, MESSAGE_CAP) : items).map(e => (
-        <DM.Item key={e.key} className={ROW} title={e.tip} onSelect={select(e, paired)}>
+        <DM.Item key={e.key} className={ROW} onSelect={select(e, paired)}>
           <span className="mt-0.5 flex size-4 flex-none items-center justify-center">{e.icon}</span>
           <div className="min-w-0 flex-1">
             <span className="line-clamp-2">

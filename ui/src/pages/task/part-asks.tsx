@@ -3,7 +3,7 @@ import { ChevronRight, Play, RotateCcw, Rocket, Send } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
 import { answerAsk, postReplies, shipPart } from '../../lib/api'
-import { openAsk, type AskOption, type ItemView } from '../../lib/cards'
+import { mrTextsDraft, openAsk, type AskOption, type ItemView } from '../../lib/cards'
 import { setPersistent, useLoadedBoard, usePersistent } from '../../lib/store'
 import { Md } from '../../ui/chat'
 import { Cmd } from '../../ui/cmd'
@@ -14,7 +14,7 @@ import { Age, Tag } from '../../ui/marks'
 import { MoveBlock } from '../../ui/move-block'
 import { ReviewerMenu } from '../../rows/reviewer-menu'
 import { FOREMAN, leaderCritter, leaderName } from '../leader/leader'
-import { SEVERITY_TONE } from '../review/findings'
+import { SEVERITY_HINT, SEVERITY_TONE } from '../review/findings'
 import { askAction, partLabel, partTo, resumable, waitsForYou } from './part-route'
 
 import type { Finding } from '../../api/contract'
@@ -89,8 +89,10 @@ const NOT_MET = 'not met: '
 
 function whereOf(f: Finding) {
   if (f.path) return f.path + (f.line ? ':' + String(f.line) : '')
-  return f.text.startsWith(NOT_MET) ? 'not met' : ''
+  return f.text.startsWith(NOT_MET) ? 'done-when not met' : ''
 }
+
+const isNotMet = (f: Finding) => !f.path && f.text.startsWith(NOT_MET)
 
 function shipTitle(rework: boolean, stray: boolean) {
   if (stray) return 'Files go with a comment · write it or pick a finding to fix'
@@ -116,7 +118,12 @@ function FindingRow({
   return (
     <li className="flex min-w-0 flex-col gap-1 border-t border-line px-3 py-2 first:border-t-0">
       <div className="flex min-w-0 items-center gap-2">
-        <Tag tone={SEVERITY_TONE[f.severity ?? ''] ?? 'idle'}>{f.severity ?? 'note'}</Tag>
+        <Tag
+          tone={SEVERITY_TONE[f.severity ?? ''] ?? 'idle'}
+          title={isNotMet(f) ? 'A done-when line the checks did not confirm' : SEVERITY_HINT[f.severity ?? '']}
+        >
+          {f.severity ?? 'note'}
+        </Tag>
         <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-mute" title={at}>
           {at}
         </span>
@@ -155,7 +162,7 @@ function draftedTexts(part: ItemView) {
   const drafts = (part.steps ?? []).filter(s => s.step === 'draft' && s.result === 'done')
   const subject = drafts.filter(s => s.output.subject && !s.output.replies?.length).at(-1)?.output.subject
   if (!subject) return
-  return { subject, description: drafts.filter(s => s.output.description?.trim()).at(-1)?.output.description ?? '' }
+  return { subject, description: mrTextsDraft(drafts)?.output.description ?? '' }
 }
 
 // The edits that differ from the drafted texts; undefined when none does.

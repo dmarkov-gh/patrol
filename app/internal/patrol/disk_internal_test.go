@@ -12,6 +12,7 @@ import (
 	"patrol/internal/dashboard"
 	"patrol/internal/diskuse"
 	"patrol/internal/jobrun"
+	"patrol/internal/journal"
 	"patrol/internal/roles/rolestest"
 	"patrol/internal/session"
 	"patrol/internal/tasks"
@@ -190,6 +191,31 @@ func TestDiskCheckAfterSleep(t *testing.T) {
 	}
 }
 
+func TestDiskCheckPruneDuringScan(t *testing.T) {
+	t.Parallel()
+
+	p := diskTestPatrol(t)
+	ctx, dir := t.Context(), filepath.Join(p.paths.Work, "shared", "make", "copy")
+	runs := jobrun.NewRepository(p.db)
+
+	touch(t, filepath.Join(dir, "x"), 0)
+
+	keep := p.cfg.Retention(diskuse.ClassMake)
+	stale := time.Now().Add(-2 * keep)
+	noErrT(t, os.Chtimes(dir, stale, stale))
+
+	for _, at := range []time.Time{stale.Add(keep / 2), time.Now().Add(time.Hour)} {
+		noErrT(t, runs.Add(ctx, "store-prune", "patrol", "store", jobrun.StatusDone, "", at, at))
+	}
+
+	lines, err := p.DiskCheck(ctx)
+	noErrT(t, err)
+
+	if len(lines) != 0 {
+		t.Errorf("lines %q, want none", lines)
+	}
+}
+
 func TestDiskCheckDuringClean(t *testing.T) {
 	t.Parallel()
 
@@ -234,6 +260,73 @@ func TestDiskCheckDuringClean(t *testing.T) {
 			noErrT(t, err)
 
 			if got := strings.Contains(strings.Join(lines, "\n"), budget); got != tc.want {
+				t.Errorf("budget line present %v, want %v: %q", got, tc.want, lines)
+			}
+		})
+	}
+}
+
+func TestDiskCheckDeferredClean(t *testing.T) {
+	t.Parallel()
+
+	const past, under = 2, 0
+
+	type sample struct {
+		ago   time.Duration
+		bytes int64
+	}
+
+	for _, tc := range []struct {
+		name    string
+		samples []sample
+		cleaned []time.Duration
+		skipped bool
+		want    bool
+	}{
+		{name: "no sample"},
+		{name: "only skipped", samples: []sample{{time.Hour, past}}, skipped: true},
+		{name: "cleaned before the streak", samples: []sample{{3 * time.Hour, past}, {2 * time.Hour, under}, {time.Hour, past}},
+			cleaned: []time.Duration{150 * time.Minute}},
+		{name: "cleaned in the streak", samples: []sample{{2 * time.Hour, past}}, cleaned: []time.Duration{time.Hour}, want: true},
+		{name: "never cleaned", samples: []sample{{diskuse.CleanWait + time.Hour, past}}, skipped: true, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			p := diskTestPatrol(t)
+			ctx, dir := t.Context(), filepath.Join(p.paths.Work, "shared", "make", "copy")
+
+			i := slices.IndexFunc(p.cfg.DiskClasses, func(c diskuse.Class) bool { return c.Name == diskuse.ClassMake })
+			p.cfg.DiskClasses[i].Budget, p.cfg.DiskClasses[i].Clean = 1, []string{"true"}
+
+			touch(t, filepath.Join(dir, "x"), 0)
+			noErrT(t, os.WriteFile(filepath.Join(dir, "x"), []byte("xx"), 0o600))
+
+			repo := diskuse.NewRepository(p.db)
+			for _, s := range tc.samples {
+				noErrT(t, repo.Insert(ctx, time.Now().Add(-s.ago).Unix(), []diskuse.Usage{{Class: diskuse.ClassMake, Bytes: s.bytes}}))
+			}
+
+			event := func(ago time.Duration, payload map[string]string) {
+				t.Helper()
+
+				_, err := journal.Record(ctx, p.db, &journal.Event{Kind: dashboard.PrunedKind("store"), Actor: "patrol",
+					At: time.Now().Add(-ago).Unix(), Payload: journal.JSON(payload)})
+				noErrT(t, err)
+			}
+
+			for _, ago := range tc.cleaned {
+				event(ago, map[string]string{"class": diskuse.ClassMake})
+			}
+
+			if tc.skipped {
+				event(time.Minute, map[string]string{"class": diskuse.ClassMake, "reason": "a step is open"})
+			}
+
+			lines, err := p.DiskCheck(ctx)
+			noErrT(t, err)
+
+			if got := strings.Contains(strings.Join(lines, "\n"), "disk class make"); got != tc.want {
 				t.Errorf("budget line present %v, want %v: %q", got, tc.want, lines)
 			}
 		})

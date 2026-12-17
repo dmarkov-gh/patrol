@@ -509,6 +509,10 @@ func (t *Tasks) copyIgnored(ctx context.Context, repoDir, wtDir string) error {
 		}
 	}
 
+	if err := t.mirrorDirs(ctx, repoDir, wtDir, ws); err != nil {
+		return err
+	}
+
 	return t.refreshMade(ctx, wtDir, ws)
 }
 

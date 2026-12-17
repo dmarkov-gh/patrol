@@ -92,6 +92,12 @@ func (r *Engine) runPartChecks(ctx context.Context, i *tracker.Item, wt string, 
 				return ended(tracker.ResBlocked, append(lines, staleLine(wt, p, c.target)), strings.Join(logs, "\n"))
 			}
 
+			if notFound(err) {
+				return ended(tracker.ResBlocked, append(lines, fmt.Sprintf("command not found (exit 127): %s in repo %s: "+
+					"update its `checks` in local/repositories.yaml or tasks.make.targets / its make.targets in config.yml, "+
+					"or install the tool, then retry checks", c.name, p.Repo)), strings.Join(logs, "\n"))
+			}
+
 			return ended(tracker.ResFailed, lines, strings.Join(logs, "\n"))
 		}
 	}
@@ -166,6 +172,13 @@ func noRule(out, target string) bool {
 	t := regexp.QuoteMeta(target)
 
 	return regexp.MustCompile("(?m)^g?make: \\*\\*\\* No rule to make target [`']" + t + `'\.  Stop\.\r?$`).MatchString(out)
+}
+
+// notFound reports a command that ended with exit 127, the shell's command not found.
+func notFound(err error) bool {
+	ee, ok := errors.AsType[*exec.ExitError](err)
+
+	return ok && ee.ExitCode() == 127
 }
 
 // staleLine names failed and every other target of p the worktree Makefile lacks, and the configs listing them.

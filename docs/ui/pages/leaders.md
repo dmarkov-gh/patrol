@@ -10,7 +10,7 @@ Owner: designer; loads when a step works on a page it names.
   with pages left, links too and loads pages down to it first, a message in no page opening its delivery record; any other
   stays text);
   paired, the panel shows Banter as a nav row
-  (count, ⤢) opening the section's Banter page `#/<page>/banter` in the wide tab, with no composer. That page is a
+  (count, ↗) opening the section's Banter page `#/<page>/banter` in the wide tab, with no composer. That page is a
   PageHead with a crumb to the section over the composer and feed; `#/tasks/banter` holds the MR events too.
 - A leader's Board (`#/issues/board`, `#/tasks/board`, `#/reviews/board`) is the items in work as an expanded
   stepper in the groups Your move, In work and Queued, in that order, and Closed last on the steward's and the inspector's; it has no bulk
@@ -23,7 +23,8 @@ Owner: designer; loads when a step works on a page it names.
   with the draft, pipeline and `auto` facts), never cut: where it does not fit beside the track it wraps under it. A
   task's open parts sit under line 2; the Board never scrolls sideways at 430px or at wide. A task whose release waits
   for the prod deploy is in Your move, and its line 1 ends with its `tileLine` `ready for prod`.
-- `StageTrack` is the stages as marks (done ✓, current dot, ✕ failed, ⊘ skipped) on lines of one fixed width that shrink to nothing on a long route,
+- `StageTrack` is the stages as marks (done ✓, current dot, ✕ failed, ⊘ skipped, `?` on the current step only while a
+  question is open; a `you` step without one keeps the dot) on lines of one fixed width that shrink to nothing on a long route,
   so every row ends at one x. It has two densities: `mini` in a hero lane (no word) and `row` (only the
   current stage named, with what it does now: `ask`, `stuck`, `wait`, the running step, `parts 1/3`, and `×N` for round
   N), the one of a Board and of every item page (issue, part, review, task). The doers stand over the current dot, three at most. A hover or
@@ -83,11 +84,13 @@ Owner: designer; loads when a step works on a page it names.
 - The issues hero shows at most 4 your-move rows, then one `+N more` link to Your move on the Board page; its tip
   lists the hidden ones.
 - A leader's nav badge counts only the your-move rows its hero shows; each item it stands for has one visible row or
-  stands in `+N more`. On `#/tasks` those rows are the `TaskMove` blocks, the badge counting their asks.
+  stands in `+N more`. On `#/tasks` those rows are the `TaskMove` blocks, paired the panel's one-line ask rows, the badge
+  counting their asks.
 - The tasks Banter holds the MR events among its messages and runs at their time, within the loaded window.
 - An item route stepper (part, review) draws the stages its leader's lanes and Board use.
 - A running step's doer shows on every view of its item: leader lane, task parts lane, item stepper.
 - A Design row with Approve shows only while a design is pending; its target page shows Approve design.
 - A task's Your move is one block (`TaskMove`), the same on the task page and on `#/tasks`: the planner's question,
   proposed files, messages, a pending design, the parts' asks, then a waiting Release, the rollout checks and the
-  prod deploy, which the task page's panel leaves to its hero and chains.
+  prod deploy, which the task page's panel leaves to its hero and chains. Paired, the panel draws no `TaskMove`, and its
+  task chains no rollout check or prod deploy.

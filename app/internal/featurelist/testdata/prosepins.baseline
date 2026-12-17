@@ -43,7 +43,7 @@ internal/partflow/devkube_host_internal_test.go 3
 internal/partflow/ship_internal_test.go 7
 internal/partflow/tick_internal_test.go 2
 internal/paths/links_internal_test.go 1
-internal/patrol/areas_internal_test.go 19
+internal/patrol/areas_internal_test.go 18
 internal/patrol/commands_internal_test.go 2
 internal/patrol/config_internal_test.go 1
 internal/patrol/dashboard_internal_test.go 1

@@ -18,6 +18,7 @@ import {
   ServerCmd,
   Widget,
   useBoard,
+  usePair,
   type Act,
   type CardMode,
 } from '../../sdk'
@@ -546,6 +547,7 @@ export function PinsBlock({
   page?: PinPage // the page the block sits on; its place and fold settings are Patrol's alone
 }) {
   useEsc(editing, onDone)
+  const { paired } = usePair()
   return (
     <div data-place={place} data-page={page} className="min-w-0">
       <Section
@@ -558,7 +560,7 @@ export function PinsBlock({
           ) : (
             <>
               {pencilBtn(onEdit)}
-              {page === 'patrol' && <OpenLink to={['patrol', 'pins']} label="Pins" expand />}
+              {page === 'patrol' && !paired && <OpenLink to={['patrol', 'pins']} label="Pins" expand />}
             </>
           )
         }

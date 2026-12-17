@@ -9,6 +9,9 @@ import (
 	"patrol/internal/journal"
 )
 
+// CleanWait is how long a class past its budget may wait for its clean before it is reported.
+const CleanWait = 24 * time.Hour
+
 // Judged is when Check judges a scan.
 type Judged struct {
 	Now   time.Time
@@ -19,6 +22,8 @@ type Judged struct {
 	CleanMissed bool
 	// CleanBusy skips the same budget rule while a cache clean runs or ended during the scan.
 	CleanBusy bool
+	// Deferred skips the budget rule of the classes whose clean is still to come.
+	Deferred map[string]bool
 }
 
 // old says an entry modified at oldest is past c's retention.
@@ -42,7 +47,7 @@ func Check(r *Result, classes []Class, largest map[string][]Entry, orphans []int
 		}
 
 		cleaned := c.Trim > 0 || len(c.Clean) > 0
-		if u.Bytes > int64(c.Budget) && ((!at.CleanMissed && !at.CleanBusy) || !cleaned) {
+		if u.Bytes > int64(c.Budget) && !at.Deferred[c.Name] && ((!at.CleanMissed && !at.CleanBusy) || !cleaned) {
 			lines = append(lines, budgetLine(c, u.Bytes, largest[c.Name]))
 		}
 

@@ -70,7 +70,7 @@ func grants() []sdk.Grant {
 		{Verb: "checks profile", To: []string{architect, coder}},
 		{Verb: "checks times", To: []string{area, architect, coder, lead}},
 		{Verb: "checks vitest", To: []string{coder, lead, step("reviewer")}},
-		{Verb: "checks wall", To: []string{area, architect, lead}},
+		{Verb: "checks wall", To: []string{area, architect, coder, lead}},
 		{Verb: "config check", To: []string{area}},
 		{Verb: "feature show", To: []string{expert, session}},
 		{Verb: "flow", To: []string{read, expert, session, rollout}},

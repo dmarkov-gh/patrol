@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { beaconWide, isDry, reportWide } from '../lib/api'
-import { openWide, replaceRoute } from '../lib/route'
+import { go, openWide, replaceRoute } from '../lib/route'
+import { isBlockView } from '../pages/patrol/feature-pages'
 
 import type { Board } from '../lib/types'
 
@@ -19,7 +20,8 @@ export const isWideTab = () => new URLSearchParams(location.search).has('wide')
 // A `?wide` tab tells patrol which route it shows; only pagehide clears it.
 export function useWideReport(route: string[], panel: boolean, ready: boolean) {
   const [id] = useState(() => crypto.randomUUID().replace(/-/g, '').slice(0, 16))
-  const path = routePath(route)
+  // An empty report means the tab is gone, so the start page reports its name.
+  const path = routePath(route) || 'tasks'
   const active = !panel && isWideTab() && ready
   useEffect(() => {
     if (!active) return
@@ -41,18 +43,12 @@ export function useWideReport(route: string[], panel: boolean, ready: boolean) {
   }, [active, id, path])
 }
 
-// The panel is paired while wide mode is on: it stays on the main pages and items open in the wide tabs; a planner's task
-// page stays in it, the wide tab showing that task's views.
+// The panel is paired while wide mode is on: a page picked in either tab opens in both, a block view in the wide one only.
 export function useWidePair(b: Board | null, panel: boolean): Pair {
   const paired = panel && !!b?.wide_mode
   const wideRoute = paired ? (b?.wide?.route ?? '') : ''
   return useMemo(() => ({ paired, wideRoute }), [paired, wideRoute])
 }
-
-const MAIN_OF: Record<string, string> = { task: 'tasks', session: 'tasks' }
-
-// The main page an item route belongs to.
-const mainOf = (route: string[]) => MAIN_OF[route[0]] ?? route[0]
 
 const withAnchor = (route: string[], anchor?: string) =>
   anchor ? [...route.slice(0, -1), route[route.length - 1] + '#' + anchor] : route
@@ -68,27 +64,31 @@ export const plainClick = (e: {
   altKey: boolean
 }) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
 
-// The parts of an item hash, which opens wide; null for a main page, which the panel shows.
-const wideParts = (hash: string) => {
-  if (!hash.startsWith('#/')) return null
-  const [path = '', ...rest] = hash.slice(2).split('#')
-  try {
-    const parts = path.split('/').map(decodeURIComponent)
-    return parts.length > 1 ? withAnchor(parts, rest.join('#')) : null
-  } catch {
-    return null
-  }
+// The page a route path belongs to: a task's tabs are the task's page; '' for a block view.
+function pageOf(path: string) {
+  const [head, a, b] = path.split('/')
+  if (head === 'patrol' && isBlockView(a)) return ''
+  if (head === 'task' && a && b !== 'part' && b !== 'parts') return `task/${a}`
+  return path
 }
 
-// Paired, an item hash opens in the wide tab; else the panel navigates.
+// Opens a block view's hash wide; false for any other hash.
+function openBlock(hash: string) {
+  if (!hash.startsWith('#/')) return false
+  const [path = '', ...rest] = hash.slice(2).split('#')
+  const parts = path.split('/')
+  if (parts[0] !== 'patrol' || !isBlockView(parts[1])) return false
+  openWideAt(parts, rest.join('#'))
+  return true
+}
+
+// Paired, a block view's hash opens in the wide tab alone; else the panel navigates and useWideSync follows.
 export function goHash(to: string, paired: boolean) {
   if (isDry()) return
-  const parts = paired ? wideParts(to) : null
-  if (parts) openWide(...parts)
-  else location.hash = to
+  if (!paired || !openBlock(to)) location.hash = to
 }
 
-// Paired, a tap on an item link opens the wide tab without the panel visiting the item.
+// Paired, a tap on a block view's link opens the wide tab without the panel visiting it.
 export function useWideClicks(paired: boolean) {
   useEffect(() => {
     if (!paired) return
@@ -96,10 +96,7 @@ export function useWideClicks(paired: boolean) {
       if (e.defaultPrevented || !plainClick(e) || !(e.target instanceof Element)) return
       const a = e.target.closest('a')
       if (!a || a.hasAttribute('target') || a.hasAttribute('download')) return
-      const parts = wideParts(a.getAttribute('href') ?? '')
-      if (!parts) return
-      e.preventDefault()
-      openWide(...parts)
+      if (openBlock(a.getAttribute('href') ?? '')) e.preventDefault()
     }
     document.addEventListener('click', onClick, true)
     return () => document.removeEventListener('click', onClick, true)
@@ -109,32 +106,55 @@ export function useWideClicks(paired: boolean) {
 // Whether the panel follows a focus change to `focus`: always unpaired; paired, only to a task's planner.
 export const followsFocus = (paired: boolean, focus?: string) => !paired || (focus ?? '').startsWith('task/')
 
-const shows = (wideRoute: string, path: string) => wideRoute === path || wideRoute.startsWith(path + '/')
-
-// Paired, an item the panel gets opens wide and the panel returns to its main page, except a task, which stays in the
-// panel; a new main page moves the wide tab.
+// Paired, a page the panel reaches opens wide and a page the wide tab reaches moves the panel; a block view stays wide.
 export function useWideSync({ paired, wideRoute }: Pair, route: string[], anchor: string) {
-  const path = routePath(route)
-  const synced = useRef<string | null>(null)
+  const path = routePath(route) || 'tasks'
+  const last = useRef<string | null>(null)
+  // The pages this panel sent wide: their late reports must not move it back.
+  const sent = useRef<{ path: string; at: number }[]>([])
+  const seen = useRef('')
   useEffect(() => {
     if (!paired) {
-      synced.current = null
+      last.current = null
+      sent.current = []
+      seen.current = ''
       return
     }
-    if (route[0] === 'task' && route.length > 1) {
-      if (!shows(wideRoute, path)) openWide(...withAnchor(route, anchor))
-      synced.current = 'tasks'
+    const first = last.current === null
+    const moved = last.current !== path
+    last.current = path
+    const parts = route.length ? route : ['tasks']
+    if (parts[0] === 'patrol' && isBlockView(parts[1])) {
+      openWideAt(parts, anchor)
+      last.current = 'patrol'
+      replaceRoute('patrol')
       return
     }
-    if (route.length > 1) {
-      const main = mainOf(route)
-      openWide(...withAnchor(route, anchor))
-      synced.current = main
-      replaceRoute(main)
-      return
-    }
-    if (synced.current !== null && synced.current !== path) openWide(...route)
-    synced.current = path
+    // When pairing starts the wide tab's page wins.
+    if (first && (wideRoute || route.length < 2)) return
+    if (!moved && !anchor) return
+    const target = sent.current.at(-1)?.path ?? wideRoute
+    if (!anchor && (target === path || pageOf(target) === path)) return
+    openWideAt(parts, anchor)
+    sent.current.push({ path, at: Date.now() })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paired, path, anchor])
+  useEffect(() => {
+    const prev = seen.current
+    if (!wideRoute || prev === wideRoute) return
+    seen.current = wideRoute
+    const page = pageOf(wideRoute)
+    const live = sent.current.filter(s => Date.now() - s.at < REPORT_MS)
+    const own = live.findIndex(s => pageOf(s.path) === page)
+    if (own >= 0) {
+      sent.current = live.slice(own + 1)
+      return
+    }
+    sent.current = []
+    if (!page || page === pageOf(prev) || page === pageOf(path)) return
+    // Collapsing a block view picks no page.
+    if (page === 'patrol' && !pageOf(prev) && prev) return
+    go(...page.split('/').map(decodeURIComponent))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wideRoute])
 }

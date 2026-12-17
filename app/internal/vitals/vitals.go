@@ -11,6 +11,12 @@ type (
 		Count int    `json:"count"`
 	}
 
+	// Feature is the goroutines running under one feature's task label; "-" is the unlabelled ones.
+	Feature struct {
+		Name       string `json:"name"`
+		Goroutines int    `json:"goroutines"`
+	}
+
 	// Pool is one database pool's sql.DBStats.
 	Pool struct {
 		Max    int   `json:"max"`
@@ -74,6 +80,7 @@ type (
 		UptimeS    int64              `json:"uptime_s"`
 		Goroutines int                `json:"goroutines"`
 		Funcs      []Func             `json:"funcs"`
+		Features   []Feature          `json:"features"`
 		Pools      map[string]Pool    `json:"pools"`
 		Queries    map[string][]Query `json:"queries"`
 		HeapLive   uint64             `json:"heap_live"`

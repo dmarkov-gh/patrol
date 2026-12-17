@@ -34,6 +34,12 @@ type Commands interface {
 	ShellRollout(ctx context.Context, arg string) error
 	RolloutCommand(ctx context.Context, cmd, arg string) error
 	PickRollout(ctx context.Context, arg string) error
+	// StartOffer opens the chat that files the task of offer id.
+	StartOffer(ctx context.Context, id int64) error
+	// DeclineOffer closes the requests of offer id with the reason.
+	DeclineOffer(ctx context.Context, id int64, reason string) error
+	// StartRequest opens the chat that files a task from the request id alone, approving a proposed one.
+	StartRequest(ctx context.Context, id int64) error
 }
 
 // Marks are the empty card dirs and the old marks the prune job drops.

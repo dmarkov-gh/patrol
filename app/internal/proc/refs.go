@@ -56,9 +56,9 @@ func mergeBaseArgs(args []string) (mode string, revs []string, ok bool) {
 		return "", nil, false
 	}
 
-	mode, revs = "base", args[1:]
+	mode, revs = baseMode, args[1:]
 	if args[1] == "--is-ancestor" {
-		mode, revs = "ancestor", args[2:]
+		mode, revs = ancestorMode, args[2:]
 	}
 
 	if len(revs) != 2 || strings.HasPrefix(revs[0], "-") || strings.HasPrefix(revs[1], "-") {
@@ -85,6 +85,63 @@ func countArgs(args []string) (mode string, revs []string, ok bool) {
 	}
 
 	return countMode, []string{a, b}, true
+}
+
+// mergeBaseFromFiles answers `merge-base [--is-ancestor] A B` without git from equal commits or the cached base of the
+// same two; a sha or tag literal may be a tag object, so a negative or equal answer needs A or B to be HEAD or a branch.
+func mergeBaseFromFiles(ctx context.Context, mergeBases *sync.Map, dir string, env, args []string) (out string, answered bool, err error) {
+	mode, revs, ok := mergeBaseArgs(args)
+	if !ok || len(env) > 0 {
+		return "", false, nil
+	}
+
+	gitDir, common, ok := refFiles(dir)
+	if !ok {
+		return "", false, nil
+	}
+
+	a, aok := resolveRef(gitDir, common, revs[0])
+	b, bok := resolveRef(gitDir, common, revs[1])
+
+	if !aok || !bok {
+		return "", false, nil
+	}
+
+	commitA := branchRev(revs[0])
+
+	switch {
+	case a == b && (commitA || branchRev(revs[1])) && mode == ancestorMode:
+		return "", true, nil
+	case a == b && (commitA || branchRev(revs[1])):
+		return a, true, nil
+	case mode != ancestorMode:
+		return "", false, nil
+	}
+
+	v, _ := mergeBases.Load(strings.Join([]string{common, baseMode, a, b}, "\x00"))
+
+	answer, hit := v.(gitAnswer)
+
+	switch {
+	case !hit:
+		return "", false, nil
+	case answer.err == nil && answer.out == a:
+		return "", true, nil
+	case commitA && (answer.err == nil || ExitCode(answer.err) == 1):
+		return "", true, exitOne(ctx, dir, args)
+	}
+
+	return "", false, nil
+}
+
+const (
+	baseMode     = "base"
+	ancestorMode = "ancestor"
+)
+
+// branchRev is true for HEAD, a full branch ref or a short name resolveRef reads as a branch: each names a commit.
+func branchRev(rev string) bool {
+	return rev == headRef || strings.HasPrefix(rev, "refs/heads/") || (!isSHA(rev) && !strings.HasPrefix(rev, "refs/"))
 }
 
 // cachedMergeBase answers a merge-base or count call from mergeBases, or runs it and keeps an answer git gives for good:
@@ -387,6 +444,36 @@ func VerifyRef(ctx context.Context, dir, ref string) (string, error) {
 	}
 
 	return "", exitOne(ctx, dir, args)
+}
+
+// GitDirPath is the absolute path of dir's per-worktree git file name (the index, a cherry-pick, merge or rebase
+// marker), joined to the git dir the files give; any other name, or a dir only git can read, runs `rev-parse --git-path`.
+func GitDirPath(ctx context.Context, dir, name string) (string, error) {
+	switch name {
+	case "index", "CHERRY_PICK_HEAD", "MERGE_HEAD", "rebase-merge", "rebase-apply":
+		if gitDir, _, ok := refFiles(dir); ok {
+			if err := checkBeforeAnswer(ctx, dir); err != nil {
+				return "", err
+			}
+
+			return filepath.Join(gitDir, name), nil
+		}
+	}
+
+	return Git(ctx, dir, revParseCmd, "--path-format=absolute", "--git-path", name)
+}
+
+// checkBeforeAnswer is the config check git runs before each call, for an answer given without it: a nested repo with
+// a program key is refused as git would.
+func checkBeforeAnswer(ctx context.Context, dir string) error {
+	ctx, cancel := GitDeadline(With(ctx, From(ctx)))
+	defer cancel()
+
+	if err := CheckConfig(ctx, dir); err != nil {
+		return Report(ctx, err)
+	}
+
+	return nil
 }
 
 // DropRefs deletes the full refs in one git process, none for no refs; a missing ref is no error.

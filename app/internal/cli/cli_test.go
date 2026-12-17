@@ -61,6 +61,7 @@ import (
 	"patrol/internal/dockercli"
 	"patrol/internal/gate"
 	"patrol/internal/gitlab"
+	"patrol/internal/instruction"
 	"patrol/internal/jira"
 	"patrol/internal/journal"
 	"patrol/internal/kindcli"
@@ -351,6 +352,60 @@ func TestResolveDesign(t *testing.T) {
 
 		if !strings.Contains(res, c.want) || (err != nil) != strings.Contains(c.want, " ") || out != c.wantOut {
 			t.Errorf("%s: result %q, stderr %q", c.name, res, out)
+		}
+	}
+}
+
+// instructApp gives a the instructions of the tasks and reviews targets and a checkout of repo.
+func instructApp(t *testing.T, a *app.App, repo string) {
+	t.Helper()
+
+	a.Paths.Repos = t.TempDir()
+
+	if err := os.MkdirAll(filepath.Join(a.Paths.Repos, repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	a.Instructions = instruction.New(a.Paths, a.DB, a.Sessions)
+	a.Instructions.SetTargets(slices.Concat(tasksfeature.Declaration().Targets, reviewsfeature.Declaration().Targets))
+}
+
+func TestMarkState(t *testing.T) {
+	t.Parallel()
+
+	for want, m := range map[string]instruction.Mark{
+		markOpen:                         {},
+		"taken by DEMO-1":                {Task: "DEMO-1"},
+		"done u — tidied":                {Task: "DEMO-1", DoneAt: 1, MR: "u", Note: "tidied"},
+		"offered to the user as task #2": {Offer: 2},
+		"in chat chat-a":                 {Chat: "chat-a"},
+	} {
+		if got := markState(&m); got != want {
+			t.Errorf("%+v is %q, want %q", m, got, want)
+		}
+	}
+}
+
+func TestCheckTakenRefusesARule(t *testing.T) {
+	t.Parallel()
+
+	const repo = "gl/team/core"
+
+	ctx, a := t.Context(), stewardApp(t, "")
+	instructApp(t, a, repo)
+
+	for _, c := range []struct {
+		target string
+		want   error
+	}{{tasksfeature.TargetRequest, nil}, {reviewsfeature.TargetReview, instruction.ErrNotRequest}} {
+		id, err := a.Instructions.Add(ctx, "tidy", "", c.target, []string{repo}, "user", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		d := &tasks.Design{Parts: []tracker.PartSpec{{Name: "a", Repo: repo, Instructions: []int64{id}}}}
+		if err = checkTaken(ctx, a, "DEMO-1", d); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.target, err, c.want)
 		}
 	}
 }
@@ -3065,11 +3120,27 @@ func TestChatDoneHandsResearchChatToTask(t *testing.T) {
 func TestChatDonePlainChat(t *testing.T) {
 	t.Parallel()
 
+	const repo = "team/core"
+
 	a := chatApp(t, false)
+	instructApp(t, a, repo)
+
+	held, err := a.Instructions.Add(t.Context(), "tidy", "", tasksfeature.TargetRequest, []string{repo}, "user", false)
+	if err == nil {
+		err = a.Instructions.StartRequest(t.Context(), held, "chat-a")
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	writeFiles(t, map[string]string{filepath.Join(a.Paths.Work, "tasks", "DEMO-1", "notes-origin.md"): "origin"})
 	handOverOf(t, a, &ChatDone{Key: "DEMO-1"}, "chat-a")
 	wantCommitted(t, a, "tasks/DEMO-1/notes-origin.md")
+
+	if x, xerr := a.Instructions.Get(t.Context(), held); xerr != nil || x.Marks[0].Task != "DEMO-1" {
+		t.Errorf("the chat's request %+v, %v; want it taken by DEMO-1", x.Marks, xerr)
+	}
 
 	events, err := a.Tasks.Journal(t.Context(), "DEMO-1", 20)
 	if err != nil || !slices.ContainsFunc(events, func(e tasks.Event) bool { return strings.Contains(e.Text, "from chat-a") }) {

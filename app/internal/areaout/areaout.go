@@ -45,10 +45,11 @@ type Host interface {
 	Sessions() *session.Sessions
 	Previews() *preview.Host
 	Levels() *queue.Config
-	ReaderOfAgent(agent string) instruction.Reader
-	AskOffBy(ctx context.Context, r instruction.Reader, id int64, reason, repo string) error
+	ReaderOfAgent(agent, run string) *instruction.Reader
+	AskOffBy(ctx context.Context, r *instruction.Reader, id int64, reason, repo string) error
 	AreaAsk(ctx context.Context, run *area.Run, a *area.Ask) (int64, error)
 	AreaInstruction(ctx context.Context, run *area.Run, in *area.Instruction) (int64, error)
+	OfferTask(ctx context.Context, run *area.Run, t *area.TaskOffer) (int64, error)
 	AttachShot(ctx context.Context, id int64, run *area.Run, shot string) error
 	QualityRange(run *area.Run) (from, until int64)
 }
@@ -76,7 +77,7 @@ func (f *Filer) MarkLanded(ctx context.Context, run *area.Run, o *area.Outcome) 
 	}
 }
 
-// FileOutput files the run's issues and jobs and adds its instructions.
+// FileOutput files the run's issues and jobs, adds its instructions and offers its tasks.
 func (f *Filer) FileOutput(ctx context.Context, run *area.Run, o *area.Outcome) {
 	keep := func(list *[]int64, id int64, err error) {
 		if err != nil {
@@ -106,8 +107,10 @@ func (f *Filer) FileOutput(ctx context.Context, run *area.Run, o *area.Outcome) 
 		keep(&o.Instructions, id, err)
 	}
 
+	f.offerTasks(ctx, run, o)
+
 	for _, ask := range run.Output.AskOff {
-		if err := f.h.AskOffBy(ctx, f.h.ReaderOfAgent(run.Area), ask.Instruction, ask.Reason, ask.Repo); err != nil {
+		if err := f.h.AskOffBy(ctx, f.h.ReaderOfAgent(run.Area, run.Kind), ask.Instruction, ask.Reason, ask.Repo); err != nil {
 			o.Errors = append(o.Errors, fmt.Sprintf("instruction #%d ask-off: %v", ask.Instruction, err))
 
 			continue
@@ -374,6 +377,30 @@ func (f *Filer) ApplySubscriptions(ctx context.Context, run *area.Run, o *area.O
 		}
 
 		o.Subscribe = append(o.Subscribe, id)
+	}
+}
+
+// offerTasks puts the tasks of a run with the tasks output to the user; a refused one leaves the others.
+func (f *Filer) offerTasks(ctx context.Context, run *area.Run, o *area.Outcome) {
+	if len(run.Output.Tasks) == 0 {
+		return
+	}
+
+	if !hasOutput(f.h.Sessions().Roles(), run.Area, features.OutputTasks) {
+		o.Errors = append(o.Errors, run.Area+" tasks are not accepted")
+
+		return
+	}
+
+	for i := range run.Output.Tasks {
+		id, err := f.h.OfferTask(ctx, run, &run.Output.Tasks[i])
+		if err != nil {
+			o.Errors = append(o.Errors, strings.ReplaceAll(err.Error(), "\n", "; "))
+
+			continue
+		}
+
+		o.Actions = append(o.Actions, fmt.Sprintf("offered task #%d", id))
 	}
 }
 

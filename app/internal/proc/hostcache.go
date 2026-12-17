@@ -1,9 +1,13 @@
 package proc
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -99,6 +103,21 @@ func WithoutHostCaches(env []string) []string {
 
 		return slices.Contains(hostCacheKeys, k) && underRoot(root, v)
 	})
+}
+
+// DefaultGoCaches is GOMODCACHE and GOCACHE as go resolves them without the host caches; empty when go fails.
+func DefaultGoCaches(ctx context.Context) map[string]string {
+	cmd := exec.CommandContext(ctx, "go", "env", "-json", "GOMODCACHE", "GOCACHE")
+	cmd.Env = WithoutHostCaches(os.Environ())
+
+	dirs := map[string]string{}
+	if out, err := cmd.Output(); err != nil || json.Unmarshal(out, &dirs) != nil {
+		return nil
+	}
+
+	maps.DeleteFunc(dirs, func(_, v string) bool { return v == "" })
+
+	return dirs
 }
 
 // UnsetHostCaches unsets the process's cache variables valued under the host cache root.

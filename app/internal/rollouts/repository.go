@@ -81,6 +81,7 @@ type (
 		Attempts  int    `json:"attempts,omitempty"`
 		Verdict   string `json:"verdict,omitempty"`
 		Text      string `json:"text,omitempty"`
+		Report    string `json:"report,omitempty"`
 		At        int64  `json:"at,omitempty"`
 		Routed    bool   `json:"-"`
 	}
@@ -377,7 +378,7 @@ func (r *Repository) RunNow(ctx context.Context, id int64, now time.Time) error 
 			`UPDATE rollout SET status = 'deploying', deploy_at = ?2, base = '' WHERE id = ?1`)
 	case o.Status == Stopped:
 		return r.exec(ctx, what, []any{id, now.Unix()},
-			`UPDATE rollout_check SET verdict = '', text = '', at = 0, started_at = 0, attempts = 0, routed = 0, due_at = ?2
+			`UPDATE rollout_check SET verdict = '', text = '', report = '', at = 0, started_at = 0, attempts = 0, routed = 0, due_at = ?2
 			 WHERE rollout_id = ?1 AND verdict IN ('off', 'error', 'stopped')`,
 			`UPDATE rollout SET status = 'running' WHERE id = ?1`)
 	}
@@ -396,24 +397,36 @@ func (r *Repository) Start(ctx context.Context, id int64, name string, now time.
 	return nil
 }
 
-// Record stores the verdict of a started check, on one line: the sidebar types it into patrol's terminal. ok schedules
-// the next check, off stops the deploy.
-func (r *Repository) Record(ctx context.Context, id int64, name, verdict, text string, now time.Time) error {
-	if !slices.Contains(verdicts(), verdict) {
-		return fmt.Errorf("record check %d %s: %w %q", id, name, ErrVerdict, verdict)
-	}
-
-	text = strings.Join(strings.Fields(strings.Map(func(c rune) rune {
+// oneLine drops control characters and newlines.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(strings.Map(func(c rune) rune {
 		if unicode.IsControl(c) {
 			return ' '
 		}
 
 		return c
-	}, text)), " ")
+	}, s)), " ")
+}
+
+// Record stores the verdict of a started check: text on one line, as the sidebar types it into patrol's terminal, and
+// points as the report's markdown list. ok schedules the next check, off stops the deploy.
+func (r *Repository) Record(ctx context.Context, id int64, name, verdict, text string, now time.Time, points ...string) error {
+	if !slices.Contains(verdicts(), verdict) {
+		return fmt.Errorf("record check %d %s: %w %q", id, name, ErrVerdict, verdict)
+	}
+
+	var report []string
+
+	for _, p := range points {
+		if p = oneLine(p); p != "" {
+			report = append(report, "- "+p)
+		}
+	}
 
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE rollout_check SET verdict = ?, text = ?, at = ? WHERE rollout_id = ? AND name = ? AND verdict = '' AND started_at > 0`,
-		verdict, text, now.Unix(), id, name)
+		`UPDATE rollout_check SET verdict = ?, text = ?, report = ?, at = ?
+		 WHERE rollout_id = ? AND name = ? AND verdict = '' AND started_at > 0`,
+		verdict, oneLine(text), strings.Join(report, "\n"), now.Unix(), id, name)
 	if err != nil {
 		return fmt.Errorf("record check %d %s: %w", id, name, err)
 	}
@@ -844,7 +857,7 @@ func (r *Repository) fill(ctx context.Context, o *Rollout) error {
 	}
 
 	rows, err = r.db.QueryContext(ctx,
-		`SELECT rollout_id, name, delay, due_at, started_at, attempts, verdict, text, at, routed FROM rollout_check
+		`SELECT rollout_id, name, delay, due_at, started_at, attempts, verdict, text, report, at, routed FROM rollout_check
 		 WHERE rollout_id = ? ORDER BY delay, due_at`, o.ID)
 	if err != nil {
 		return fmt.Errorf("select rollout checks: %w", err)
@@ -854,7 +867,7 @@ func (r *Repository) fill(ctx context.Context, o *Rollout) error {
 	for rows.Next() {
 		var c Check
 		if err = rows.Scan(&c.RolloutID, &c.Name, &c.Delay, &c.DueAt, &c.StartedAt, &c.Attempts,
-			&c.Verdict, &c.Text, &c.At, &c.Routed); err != nil {
+			&c.Verdict, &c.Text, &c.Report, &c.At, &c.Routed); err != nil {
 			return fmt.Errorf("scan rollout check: %w", err)
 		}
 

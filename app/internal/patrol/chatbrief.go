@@ -42,7 +42,7 @@ func (p *Patrol) chatBrief(ctx context.Context, agent string, run int64) (brief 
 	if leads {
 		b.WriteString(areabrief.LeaderRules + lb.Rules + areabrief.AnswerRules())
 	} else {
-		_, finding, _ := areabrief.RuleSet(&a)
+		_, finding, _ := areabrief.RuleSet(&a, p.areaBrief().Targets(a.Agent))
 		b.WriteString(finding + areabrief.AnswerRules())
 	}
 

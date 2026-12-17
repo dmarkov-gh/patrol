@@ -202,14 +202,15 @@ func withStepAsks(schema string) string {
 	return string(raw)
 }
 
-// Schema is the JSON schema of the final answer of a step of an item of kind.
-func Schema(kind tracker.Kind, step string) string {
+// Schema is the JSON schema of the final answer of a step of an item of kind; targets are those the step's agent may
+// propose instructions into, none: the answer has no instructions.
+func Schema(kind tracker.Kind, step string, targets []string) string {
 	if mode, ok := ReviewMode(kind, step); ok {
 		if step == tracker.StepDesign {
-			return withStepAsks(contract.Schema(mode))
+			return withStepAsks(contract.Schema(mode, targets))
 		}
 
-		return contract.Schema(mode)
+		return contract.Schema(mode, targets)
 	}
 
 	if step == tracker.StepRefute {
@@ -217,8 +218,8 @@ func Schema(kind tracker.Kind, step string) string {
 	}
 
 	props := fields(step)
-	if kind == tracker.KindPart && step == tracker.StepCode {
-		props[keyInstructions] = contract.InstructionsSchema()
+	if kind == tracker.KindPart && step == tracker.StepCode && len(targets) > 0 {
+		props[keyInstructions] = contract.InstructionsSchema(targets)
 	}
 
 	if kind == tracker.KindIssue && step == tracker.StepPlan {
@@ -243,15 +244,20 @@ func Schema(kind tracker.Kind, step string) string {
 }
 
 // TriagedSchema is a triage run's decisions on the new issues handed to it, each a triage answer with its issue; levels
-// are the names a level takes.
-func TriagedSchema(levels []string) map[string]any {
-	return obj{jType: jArray, jItems: object([]string{keyIssue, keyResult, keyReport}, obj{
+// are the names a level takes, targets those the triaging agent may propose into.
+func TriagedSchema(levels, targets []string) map[string]any {
+	props := obj{
 		keyIssue: obj{jType: jInteger}, keyResult: obj{jEnum: Results(tracker.StepTriage)}, keyReport: str(),
 		keyInto: obj{jType: jInteger}, keyDeps: ids(), keyVerified: ids(), keyRelated: ids(), keyTitle: str(),
 		keyLevel: levelSchema(levels), keyUnsure: obj{jType: jBoolean}, keyApprove: approvals(),
 		keyCardAfter: ids(), keyParts: parts(obj{keyLevel: levelSchema(levels), keyCardAfter: ids()}),
-		keyInstructions: contract.InstructionsSchema(),
-	})}
+	}
+
+	if len(targets) > 0 {
+		props[keyInstructions] = contract.InstructionsSchema(targets)
+	}
+
+	return obj{jType: jArray, jItems: object([]string{keyIssue, keyResult, keyReport}, props)}
 }
 
 // approvals are a step's approvals to add, each BIND:BY.

@@ -432,6 +432,7 @@ func (a *App) buildParts(s *sections) {
 
 	a.Tasks = tasks.New(p, db, a.Sessions, a.GitLab, a.Cards)
 	a.Instructions = instruction.New(p, db, a.Sessions)
+	a.Instructions.SetGuideAfter(s.patrol.GuideAfter)
 	a.Proposals = proposal.New(db)
 	a.Watcher = mrwatch.New(p, a.Cards, a.GitLab, mrwatch.NewRepository(db), db)
 	a.Reviews = reviews.New(p, a.GitLab)

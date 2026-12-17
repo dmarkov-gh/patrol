@@ -153,10 +153,10 @@ func (r *Engine) LaunchStep(ctx context.Context, st *tracker.Step, l *Launch) er
 
 // StepArgs is a step's claude argv: the role's agent, the step's model and effort else the configured ones, no
 // permission prompts, the MCP flags mcp.
-func StepArgs(tb *roles.Table, kind tracker.Kind, st *tracker.Step, settings string, cfg session.Model, mcp []string,
+func StepArgs(tb *roles.Table, kind tracker.Kind, st *tracker.Step, settings string, cfg session.Model, mcp, targets []string,
 ) []string {
 	return claude.Launch(tb, st.Role, claude.Headless, &claude.Params{Cause: roles.Step, Model: cmp.Or(st.Model, cfg.Model),
-		Effort: cmp.Or(st.Effort, cfg.Effort), Name: SessionName(st), Schema: Schema(kind, st.Step),
+		Effort: cmp.Or(st.Effort, cfg.Effort), Name: SessionName(st), Schema: Schema(kind, st.Step, targets),
 		Settings: settings, MCP: mcp, Stream: true})
 }
 
@@ -176,7 +176,7 @@ func (r *Engine) StepArgv(ctx context.Context, kind tracker.Kind, st *tracker.St
 		return nil, err
 	}
 
-	return StepArgs(r.sessions.Models().Roles(), kind, st, settings, cfg, mcp), nil
+	return StepArgs(r.sessions.Models().Roles(), kind, st, settings, cfg, mcp, r.asks.Proposable(BriefRole(st))), nil
 }
 
 // ItemSession is StepSession on the CPUs the levels give a step.

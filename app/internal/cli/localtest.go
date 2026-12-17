@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -96,7 +97,7 @@ func (c *LocalTestCmd) Run(k *Ctx) error {
 		return terr
 	}
 
-	err = localtest.Run(k.Context, lane, live, issueflow.ProposedLocalDir(a.Paths.Work, id), c.Name, c.Pattern)
+	err = localtest.Run(k.Context, lane, live, issueflow.ProposedLocalDir(a.Paths.Work, id), c.Name, c.Pattern, os.Stdout)
 
 	if ee, ok := errors.AsType[*localtest.ExitError](err); ok {
 		return exitError{err, ee.Code}

@@ -525,6 +525,10 @@ func (r *Runner) settlePart(ctx context.Context, st *tracker.Step, id int64, p *
 		if err = r.triageLinks(ctx, id, p.Groom); err == nil {
 			err = r.t.PutGroom(ctx, id, tracker.RoleLead, p.Groom)
 		}
+
+		if err == nil {
+			err = r.groomPart(ctx, st, id, p.Groom)
+		}
 	case st.Step == tracker.StepTriage:
 		if err = r.acceptPart(ctx, st, id); err == nil {
 			err = r.holdGroom(ctx, id, p.CardAfter, nil)
@@ -579,14 +583,14 @@ func (r *Runner) applyTriage(ctx context.Context, st *tracker.Step, end *tracker
 // makes the answer unsure, so a wontfix does not drop it.
 func (r *Runner) fileInstructions(ctx context.Context, id int64, out *tracker.Output) {
 	for _, in := range out.Instructions {
-		err := r.asks.Instruct(ctx, tracker.RoleSteward, in.Repo, in.Text, in.Detail)
+		err := r.asks.Instruct(ctx, tracker.RoleSteward, tracker.RoleSteward, in.Target, in.Repos, in.Text, in.Detail)
 		if err == nil {
 			continue
 		}
 
-		r.InstructFailedf(ctx, err, "#%d: instruction for %s: %v", id, in.Repo, err)
+		r.InstructFailedf(ctx, err, "#%d: instruction for %s: %v", id, in.Target, err)
 
-		refused := fmt.Sprintf("instruction for %s refused: %v: %s", in.Repo, err, in.Text)
+		refused := fmt.Sprintf("instruction for %s refused: %v: %s", in.Target, err, in.Text)
 		r.note(ctx, id, refused)
 
 		out.Report += "; " + refused

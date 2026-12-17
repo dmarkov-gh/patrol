@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"patrol/internal/bus"
@@ -73,6 +75,8 @@ type Repos interface {
 	Checks(repo string) ([]string, error)
 	// Reviewers are the names the user picks the MR's reviewer from at Ship; none: the MR stays a draft.
 	Reviewers() []string
+	// NoReview says whether the repo's MRs go without reviewer and approval.
+	NoReview(repo string) bool
 }
 
 // Deps are what the part flow reads of patrol besides its host.
@@ -92,6 +96,8 @@ type Deps struct {
 	EnvWait                      time.Duration       // how long a merged part waits for patrol to read where its service runs; zero: an hour
 	// RemoveWatch is the argv that removes a UI host's watch container; nil: no container runtime.
 	RemoveWatch func(h *devkube.Host) ([]string, error)
+	// Lost reports that the part's MR merged without its latest changes; an error keeps the merge event; nil: no-op.
+	Lost func(ctx context.Context, i *tracker.Item, text string) error
 }
 
 // Host is what the part flow calls back in the runner that drives it; the runner holds its lock around each call.
@@ -164,10 +170,14 @@ type Flow struct {
 	fixes       []string
 	envWait     time.Duration
 	removeWatch func(h *devkube.Host) ([]string, error)
+	lost        func(ctx context.Context, i *tracker.Item, text string) error
 
 	DevDowns   map[int64]bool  // parts whose devkube is being taken down
 	chatDowns  map[string]bool // tasks whose research chat's devkube is being taken down
 	describing map[int64]bool  // parts whose MR text is being written
+
+	threadsMu sync.Mutex
+	threads   map[int64]*threadsRead // by part
 
 	// DevDown runs the down target in a worktree; ExecDown runs a down's argv. Tests swap them.
 	DevDown  func(ctx context.Context, wt, repo string, flags []string, log io.Writer) error
@@ -179,8 +189,8 @@ func New(h Host, d *Deps) *Flow {
 	f := &Flow{h: h, forge: d.Forge, worktrees: d.Worktrees, kube: d.Kube, worker: d.Worker, repos: d.Repos, leases: d.Leases,
 		devCfg: d.Devkube, targets: d.MakeTargets, after: d.MakeAfterReview, envWait: d.EnvWait,
 		outputs: d.MakeOutputs, fixes: d.MakeFixes,
-		removeWatch: d.RemoveWatch, DevDowns: map[int64]bool{}, chatDowns: map[string]bool{},
-		describing: map[int64]bool{}, ExecDown: runArgv}
+		removeWatch: d.RemoveWatch, lost: d.Lost, DevDowns: map[int64]bool{}, chatDowns: map[string]bool{},
+		describing: map[int64]bool{}, threads: map[int64]*threadsRead{}, ExecDown: runArgv}
 	f.DevDown = f.makeDown
 
 	if f.forge == nil {
@@ -278,6 +288,7 @@ func (NoRepos) Deploys(context.Context, string) (deploys, known bool) { return f
 func (NoRepos) Targets(string) []string                               { return nil }
 func (NoRepos) Checks(string) ([]string, error)                       { return nil, nil }
 func (NoRepos) Reviewers() []string                                   { return nil }
+func (NoRepos) NoReview(string) bool                                  { return false }
 
 // Held shapes the part as a move needs.
 func (f *Flow) Held(ctx context.Context, i *tracker.Item) (bool, error) { return f.Shape(ctx, i) }
@@ -317,6 +328,23 @@ func (f *Flow) ReadInput(ctx context.Context, in *flow.Input) error {
 
 	if in.Threads, in.ThreadsAt, err = f.ThreadsDoc(ctx, in.Item.ID); err != nil {
 		return err
+	}
+
+	if tr, p := flow.ThreadRound(in.Steps), flow.LastEnded(in.Steps, tracker.StepPost); tr != nil && p != nil &&
+		p.ID > tr.ID && in.Steps[len(in.Steps)-1].ID == p.ID && in.Threads != nil && in.Threads.Questions() &&
+		in.Item.MR != "" {
+		settled, read, rerr := f.resolvedThreads(ctx, &in.Item, p.ID)
+		if rerr != nil {
+			return rerr
+		}
+
+		in.ThreadsUnread = !read
+
+		for _, t := range in.Threads.Threads {
+			if settled[t.ID] {
+				in.ResolvedThreads = append(in.ResolvedThreads, t.ID)
+			}
+		}
 	}
 
 	_, spec, err := f.db().Spec(ctx, in.Item.ID)
@@ -393,3 +421,92 @@ func (f *Flow) db() *tracker.Store { return f.h.Store() }
 
 // patrolBin is the patrol binary the step prompts name.
 func (f *Flow) patrolBin() string { return filepath.Join(f.h.Paths().Root, "bin", "patrol") }
+
+// threadsFresh is how long a read of a part's MR threads stands.
+const threadsFresh = time.Minute
+
+// threadsRead is the last read of the MR threads of a part; its fields are under threadsMu.
+type threadsRead struct {
+	step    int64     // what it is for: a post, a thread round or an ended draft
+	at      time.Time // of the last answer; zero: none
+	settled map[string]bool
+	err     error
+	flying  bool
+}
+
+// resolvedThreads are the discussions settled on the MR as last read aside of the tick; read is false before the first
+// answer for step.
+func (f *Flow) resolvedThreads(ctx context.Context, i *tracker.Item, step int64) (ids map[string]bool, read bool, err error) {
+	f.threadsMu.Lock()
+	defer f.threadsMu.Unlock()
+
+	e := f.threadsEntry(i.ID)
+	if e.step != step {
+		*e = threadsRead{step: step, flying: e.flying}
+	}
+
+	if !e.flying && time.Since(e.at) >= threadsFresh {
+		id, mr := i.ID, i.MR
+
+		var settled map[string]bool
+
+		e.flying = f.h.Aside(ctx, fmt.Sprintf("threads #%d", id), func(wctx context.Context) (werr error) {
+			settled, werr = f.settledThreads(wctx, mr)
+
+			return werr
+		}, func(_ context.Context, werr error) {
+			f.threadsDone(id, step, settled, werr)
+		})
+	}
+
+	return e.settled, !e.at.IsZero(), e.err
+}
+
+// threadsEntry is the part's entry, under threadsMu.
+func (f *Flow) threadsEntry(id int64) *threadsRead {
+	e := f.threads[id]
+	if e == nil {
+		e = &threadsRead{}
+		f.threads[id] = e
+	}
+
+	return e
+}
+
+// takeThreads consumes the answer stored for step; ok is false without one.
+func (f *Flow) takeThreads(id, step int64) (settled map[string]bool, ok bool, err error) {
+	f.threadsMu.Lock()
+	defer f.threadsMu.Unlock()
+
+	e := f.threads[id]
+	if e == nil || e.step != step || e.at.IsZero() {
+		return nil, false, nil
+	}
+
+	settled, err = e.settled, e.err
+	*e = threadsRead{flying: e.flying}
+
+	return settled, true, err
+}
+
+// threadsDone stores a read's answer and wakes the runner on a new or changed one; an answer for an older step is dropped.
+func (f *Flow) threadsDone(id, step int64, settled map[string]bool, err error) {
+	f.threadsMu.Lock()
+	defer f.threadsMu.Unlock()
+
+	e := f.threads[id]
+	e.flying = false
+
+	if e.step != step {
+		f.h.Wake()
+
+		return
+	}
+
+	changed := err == nil && (e.at.IsZero() || e.err != nil || !maps.Equal(e.settled, settled))
+	e.at, e.settled, e.err = time.Now(), settled, err
+
+	if changed {
+		f.h.Wake()
+	}
+}

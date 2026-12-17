@@ -22,6 +22,7 @@ import (
 	"patrol/internal/session"
 	"patrol/internal/testkit"
 	"patrol/sdk"
+	"patrol/sdk/page"
 )
 
 // fakeHost is the core the module reads: the board and the checks are real, the rest is what the test counts.
@@ -196,20 +197,25 @@ func sharedProfiles(dir string) *session.Profiles {
 	return &session.Profiles{Dirs: map[string]session.Profile{"patrol": {ConfigDir: dir}, "work": {ConfigDir: dir}}}
 }
 
-func behindPlugins(h *fakeHost) []dashboard.PluginBehind {
-	var got []dashboard.PluginBehind
+func published(h *fakeHost) []page.PluginVersion {
+	var got []page.PluginVersion
 
-	h.board.View(func(n *dashboard.Board) { got = slices.Clone(n.BehindPlugins) })
+	h.board.View(func(n *dashboard.Board) { got = slices.Clone(n.Plugins) })
 
 	return got
 }
 
-func wantBehind(t *testing.T, h *fakeHost, want ...dashboard.PluginBehind) {
+func wantPublished(t *testing.T, h *fakeHost, want ...page.PluginVersion) {
 	t.Helper()
 
-	if got := behindPlugins(h); !slices.Equal(got, want) {
-		t.Errorf("behind plugins %+v, want %+v", got, want)
+	if got := published(h); !slices.Equal(got, want) {
+		t.Errorf("published plugins %+v, want %+v", got, want)
 	}
+}
+
+// atAcme is a plugin of the marketplace acme in a profile.
+func atAcme(profile, plugin, version, latest string) page.PluginVersion {
+	return page.PluginVersion{Marketplace: "acme", Profile: profile, Plugin: plugin, Version: version, Latest: latest}
 }
 
 func bump(plugin, version string) map[string]string {
@@ -243,7 +249,7 @@ func TestPluginsJobReadmeCommit(t *testing.T) {
 
 	p, h := pluginRig(t, sharedProfiles(dir), market("acme"))
 	noErr(t, p.refresh(t.Context()))
-	wantBehind(t, h)
+	wantPublished(t, h, atAcme("patrol", "rules", "1.0.0", "1.0.0"), atAcme("patrol", "tools", "1.0.0", "1.0.0"))
 
 	if state, _ := pluginsCheck(h); state != checks.Up {
 		t.Errorf("nothing behind: plugins check %q, want up", state)
@@ -260,7 +266,7 @@ func TestPluginsJobBump(t *testing.T) {
 
 	p, h := pluginRig(t, sharedProfiles(dir), market("acme"))
 	noErr(t, p.refresh(t.Context()))
-	wantBehind(t, h, dashboard.PluginBehind{Marketplace: "acme", Profile: "patrol", Plugin: "rules", Version: "1.0.0", Latest: "1.1.0"})
+	wantPublished(t, h, atAcme("patrol", "rules", "1.0.0", "1.1.0"), atAcme("patrol", "tools", "1.0.0", "1.0.0"))
 
 	state, out := pluginsCheck(h)
 	if state != checks.Down || out != "rules 1.0.0 -> 1.1.0 (acme, patrol)" {
@@ -270,6 +276,14 @@ func TestPluginsJobBump(t *testing.T) {
 	if h.applied != 1 {
 		t.Errorf("the checks applied %d times, want once", h.applied)
 	}
+
+	noErr(t, os.RemoveAll(r.origin))
+
+	if err := p.refresh(t.Context()); err == nil {
+		t.Fatal("a fetch from a removed origin succeeded")
+	}
+
+	wantPublished(t, h, atAcme("patrol", "rules", "1.0.0", "1.1.0"), atAcme("patrol", "tools", "1.0.0", "1.0.0"))
 }
 
 func TestPluginsJobNonRelativeSource(t *testing.T) {
@@ -290,10 +304,8 @@ func TestPluginsJobNonRelativeSource(t *testing.T) {
 
 	p, h := pluginRig(t, sharedProfiles(dir), market("acme"))
 	noErr(t, p.refresh(t.Context()))
-	wantBehind(t, h,
-		dashboard.PluginBehind{Marketplace: "acme", Profile: "patrol", Plugin: "withversion", Version: "1.0", Latest: "2.0"},
-		dashboard.PluginBehind{Marketplace: "acme", Profile: "patrol", Plugin: "withsha", Version: "aaa", Latest: "bbb"},
-		dashboard.PluginBehind{Marketplace: "acme", Profile: "patrol", Plugin: "withref", Version: "v1", Latest: "v2"})
+	wantPublished(t, h, atAcme("patrol", "withversion", "1.0", "2.0"), atAcme("patrol", "withsha", "aaa", "bbb"),
+		atAcme("patrol", "withref", "v1", "v2"), atAcme("patrol", "withnone", "", ""))
 }
 
 func TestPluginsJobMissingCloneAdded(t *testing.T) {
@@ -305,7 +317,7 @@ func TestPluginsJobMissingCloneAdded(t *testing.T) {
 
 	p, h := pluginRig(t, sharedProfiles(dir), r.source("main"))
 	noErr(t, p.refresh(ctx))
-	wantBehind(t, h)
+	wantPublished(t, h, atAcme("patrol", "rules", "1.0.0", "1.0.0"), atAcme("patrol", "tools", "1.0.0", "1.0.0"))
 
 	want := dir + " plugin marketplace add file://" + r.origin + "#main\n"
 
@@ -315,7 +327,7 @@ func TestPluginsJobMissingCloneAdded(t *testing.T) {
 
 	r.commit("bump rules", bump("rules", "1.1.0"))
 	noErr(t, p.refresh(ctx))
-	wantBehind(t, h, dashboard.PluginBehind{Marketplace: "acme", Profile: "patrol", Plugin: "rules", Version: "1.0.0", Latest: "1.1.0"})
+	wantPublished(t, h, atAcme("patrol", "rules", "1.0.0", "1.1.0"), atAcme("patrol", "tools", "1.0.0", "1.0.0"))
 
 	if log, _ := os.ReadFile(logPath); string(log) != want {
 		t.Errorf("claude calls %q, want the one add", log)
@@ -345,7 +357,7 @@ func TestPluginsJobAddFails(t *testing.T) {
 		t.Errorf("a missing clone is a network error: %v", err)
 	}
 
-	wantBehind(t, h, dashboard.PluginBehind{Marketplace: "acme", Profile: "patrol", Plugin: "rules", Version: "1.0.0", Latest: "1.1.0"})
+	wantPublished(t, h, atAcme("patrol", "rules", "1.0.0", "1.1.0"), atAcme("patrol", "tools", "1.0.0", "1.0.0"))
 }
 
 func TestPluginsJobTwoMarketplacesTwoProfiles(t *testing.T) {
@@ -366,13 +378,15 @@ func TestPluginsJobTwoMarketplacesTwoProfiles(t *testing.T) {
 	profiles := &session.Profiles{Dirs: map[string]session.Profile{"patrol": {ConfigDir: patrolDir}, "work": {ConfigDir: workDir}}}
 	p, h := pluginRig(t, profiles, market("acme"), market("beta"))
 	noErr(t, p.refresh(t.Context()))
-	wantBehind(t, h,
-		dashboard.PluginBehind{Marketplace: "acme", Profile: "patrol", Plugin: "rules", Version: "1.0.0", Latest: "1.1.0"},
-		dashboard.PluginBehind{Marketplace: "acme", Profile: "patrol", Plugin: "tools", Version: "1.0.0", Latest: "1.1.0"},
-		dashboard.PluginBehind{Marketplace: "acme", Profile: "work", Plugin: "rules", Version: "1.0.0", Latest: "1.1.0"},
-		dashboard.PluginBehind{Marketplace: "acme", Profile: "work", Plugin: "tools", Version: "1.0.0", Latest: "1.1.0"},
-		dashboard.PluginBehind{Marketplace: "beta", Profile: "patrol", Plugin: "tools", Version: "1.0.0", Latest: "3.0.0"},
-		dashboard.PluginBehind{Marketplace: "beta", Profile: "work", Plugin: "tools", Version: "1.0.0", Latest: "3.0.0"})
+	wantPublished(t, h,
+		atAcme("patrol", "rules", "1.0.0", "1.1.0"),
+		atAcme("patrol", "tools", "1.0.0", "1.1.0"),
+		atAcme("work", "rules", "1.0.0", "1.1.0"),
+		atAcme("work", "tools", "1.0.0", "1.1.0"),
+		page.PluginVersion{Marketplace: "beta", Profile: "patrol", Plugin: "rules", Version: "1.0.0", Latest: "1.0.0"},
+		page.PluginVersion{Marketplace: "beta", Profile: "patrol", Plugin: "tools", Version: "1.0.0", Latest: "3.0.0"},
+		page.PluginVersion{Marketplace: "beta", Profile: "work", Plugin: "rules", Version: "1.0.0", Latest: "1.0.0"},
+		page.PluginVersion{Marketplace: "beta", Profile: "work", Plugin: "tools", Version: "1.0.0", Latest: "3.0.0"})
 }
 
 func TestPluginsJobDefaultProfileDir(t *testing.T) {
@@ -384,7 +398,7 @@ func TestPluginsJobDefaultProfileDir(t *testing.T) {
 	r.clone(dir, "acme")
 	r.commit("bump rules", bump("rules", "1.1.0"))
 
-	want := dashboard.PluginBehind{Marketplace: "acme", Profile: "patrol", Plugin: "rules", Version: "1.0.0", Latest: "1.1.0"}
+	want := []page.PluginVersion{atAcme("patrol", "rules", "1.0.0", "1.1.0"), atAcme("patrol", "tools", "1.0.0", "1.0.0")}
 
 	for name, profiles := range map[string]*session.Profiles{
 		"both empty":     {},
@@ -393,8 +407,8 @@ func TestPluginsJobDefaultProfileDir(t *testing.T) {
 		p, h := pluginRig(t, profiles, market("acme"))
 		noErr(t, p.refresh(t.Context()))
 
-		if got := behindPlugins(h); !slices.Equal(got, []dashboard.PluginBehind{want}) {
-			t.Errorf("%s: behind plugins %+v, want one for the shared dir", name, got)
+		if got := published(h); !slices.Equal(got, want) {
+			t.Errorf("%s: published plugins %+v, want one profile for the shared dir", name, got)
 		}
 	}
 }
@@ -404,11 +418,11 @@ func TestPluginsJobEmptyList(t *testing.T) {
 
 	p, h := pluginRig(t, &session.Profiles{})
 	h.board.Update(func(n *dashboard.Board) {
-		n.BehindPlugins = []dashboard.PluginBehind{{Marketplace: "acme", Plugin: "rules"}}
+		n.Plugins = []page.PluginVersion{{Marketplace: "acme", Plugin: "rules"}}
 	})
 
 	noErr(t, p.refresh(t.Context()))
-	wantBehind(t, h)
+	wantPublished(t, h)
 }
 
 func TestPluginsCommand(t *testing.T) {
@@ -427,8 +441,8 @@ func TestPluginsCommand(t *testing.T) {
 	p, h := pluginRig(t, &session.Profiles{Dirs: map[string]session.Profile{"work": {ConfigDir: workDir}}}, r.source("main"))
 	noErr(t, p.refresh(ctx))
 
-	if got := behindPlugins(h); len(got) != 2 {
-		t.Fatalf("before the update: %+v, want a line for each profile", got)
+	if got := published(h); len(got) != 4 {
+		t.Fatalf("before the update: %+v, want both plugins in each profile", got)
 	}
 
 	noErr(t, runCommand(ctx, t, p))
@@ -445,7 +459,10 @@ func TestPluginsCommand(t *testing.T) {
 	}
 
 	noErr(t, p.refresh(ctx))
-	wantBehind(t, h)
+
+	if state, out := pluginsCheck(h); state != checks.Up {
+		t.Errorf("after the update: plugins check %q %q, want up", state, out)
+	}
 }
 
 func TestPluginsCommandEmptyList(t *testing.T) {

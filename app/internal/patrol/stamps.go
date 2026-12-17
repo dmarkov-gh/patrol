@@ -13,19 +13,20 @@ import (
 
 // The board keys a stamp moves.
 const (
-	keyAreas          = "areas"
-	keyMechanicRun    = "mechanic_run"
-	keyOtherJobs      = "other_jobs"
-	keyCauses         = "causes"
-	keyErrors         = "errors"
-	keyTalk           = "talk"
-	keyMail           = "mail"
-	keyEnded          = "ended"
-	keySecurity       = "security"
-	keyInstructions   = "instructions"
-	keyInstructionUse = "instruction_use"
-	keyProposals      = "proposals"
-	keyMoves          = "moves"
+	keyAreas              = "areas"
+	keyMechanicRun        = "mechanic_run"
+	keyOtherJobs          = "other_jobs"
+	keyCauses             = "causes"
+	keyErrors             = "errors"
+	keyTalk               = "talk"
+	keyMail               = "mail"
+	keyEnded              = "ended"
+	keySecurity           = "security"
+	keyInstructions       = "instructions"
+	keyInstructionUse     = "instruction_use"
+	keyInstructionTargets = "instruction_targets"
+	keyProposals          = "proposals"
+	keyMoves              = "moves"
 )
 
 // boardSections are the modules' sections with the stamp of each key that reads a table no journal kind covers.
@@ -34,8 +35,8 @@ func (p *Patrol) boardSections() []features.BoardSection {
 	stamps := map[string]func(context.Context) (string, error){
 		keyAreas: areas, keyMechanicRun: areas, keyOtherJobs: areas, keyCauses: areas, keyErrors: areas,
 		keyTalk: p.talkStamp, keyMail: p.mailStamp, keyEnded: p.endedStamp, keySecurity: p.securityStamp,
-		keyInstructions: p.instructionStamp, keyInstructionUse: p.instructionStamp, keyProposals: p.proposalStamp,
-		keyMoves: p.movesStamp,
+		keyInstructions: p.instructionStamp, keyInstructionUse: p.instructionStamp, keyInstructionTargets: p.instructionStamp,
+		keyProposals: p.proposalStamp, keyMoves: p.movesStamp,
 	}
 
 	var secs []features.BoardSection
@@ -169,11 +170,14 @@ func (p *Patrol) endedStamp(ctx context.Context) (string, error) {
 	return p.stampOf(ctx, `SELECT COUNT(*) || ':' || COALESCE(MAX(ended_at), 0) FROM session WHERE `+p.talkWindow("ended_at"))
 }
 
-// instructionStamp moves with the instructions and their repos' marks, which `Take` writes with no journal event.
+// instructionStamp moves with the instructions, their repos' marks, which `Take` writes with no journal event, the offers
+// and the chats that hold them.
 func (p *Patrol) instructionStamp(ctx context.Context) (string, error) {
 	return p.stampOf(ctx, `SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), 0) FROM instruction`,
 		`SELECT COUNT(*) || ':' || COALESCE(MAX(done_at), 0) || ':' || COALESCE(SUM(length(task_key) + length(mr_url) + length(note)), 0)
-			FROM instruction_repo`)
+			|| ':' || COALESCE(SUM(offer), 0) FROM instruction_repo`,
+		`SELECT COUNT(*) || ':' || COALESCE(MAX(updated_at), 0) || ':' || COALESCE(SUM(o.state = 'open'), 0) || ':' ||
+			COALESCE(SUM(s.name IS NOT NULL), 0) FROM request_offer o LEFT JOIN session s ON s.name = o.session AND s.state = 'running'`)
 }
 
 // proposalStamp moves with the proposals and their states.

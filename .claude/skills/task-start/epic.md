@@ -19,7 +19,7 @@ team texts through the `editor`. Store it with `scripts/patrol task design EPIC 
 the user approves on the page, and end the turn.
 
 E3. **Create**, on patrol's message that the design is approved: each task through the Jira MCP under the epic, without
-an assignee, then one `Blocks` link per `after` edge (the `after` task blocks the new one). Keep the existing
+an assignee, then one `Link Jira issues` call per `after` edge, type `Blocks` (the `after` task blocks the new one). Keep the existing
 children. Then `scripts/patrol epic sync EPIC` and `scripts/patrol work commit _work/tasks/epics/EPIC/epic.md`.
 
 E4. **Lead.** Pick among the open children with an empty `Blocked by` that are the user's or unassigned, first in the

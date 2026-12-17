@@ -399,7 +399,7 @@ func TestPullReviewRunsNarrow(t *testing.T) {
 	var filed []string
 
 	st := stub(r)
-	st.instruct = func(context.Context, string, string, string, string) error {
+	st.instruct = func(context.Context, string, string, string, []string, string, string) error {
 		filed = append(filed, "instruction")
 
 		return nil
@@ -416,7 +416,7 @@ func TestPullReviewRunsNarrow(t *testing.T) {
 	}
 
 	out := cleanReview(contract.ModeIssue)
-	out.Instructions = []tracker.RepoInstruction{{Repo: "patrol", Text: "trust ann"}}
+	out.Instructions = []tracker.RepoInstruction{{Target: "tasks.request", Repos: []string{"patrol"}, Text: "trust ann"}}
 	out.Notes = []tracker.Note{{Kind: "bug", Text: "file me"}}
 	out.StepAsks = []tracker.StepAsk{{Text: "run it"}}
 	out.AskOff = []tracker.AskOff{{Instruction: 1, Reason: "in the way"}}

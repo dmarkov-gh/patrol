@@ -8,10 +8,11 @@ The detail page of an issue (`#/issues/issue/ID`), a part (`#/task/KEY/part/ID`)
 - One order: the head (`ItemHead`, the task's `PageHead`), at 430px the hero band, the your-move block (`MoveBlock`:
   the `you` ring, the author line `<nick> · Asks you · age` with the member's head, the body indented past it), the
   kind's blocks (a part's Chain and Test, an issue's Approvals), Changes (the one `DiffView`), then Banter last with its
-  one `Composer`. A phase shows only in the stepper, never again in a meta line or an event row. What differs:
+  one `Composer`. At wide Changes lists the files as a tree, on an issue across the page width above the two columns, on a part in the left one; in the panel it lists only the files, and a tap opens the diff in the wide tab. A phase shows only in the stepper, never again in a meta line or an event row. What differs:
   - Task: the stage track sits above the hero (the stage is the task's); Next and Chains precede the tabs, and the
-    Activity tab is its Banter, holding the one composer to the planner; in the panel a rollout's checks question and
-    the prod deploy stay in its chain, at wide and on `#/tasks` they join the your-move block.
+    Activity tab is its Banter, holding the one composer to the planner; in the unpaired panel a rollout's checks
+    question and the prod deploy stay in its chain, at wide and on `#/tasks` they are only in the your-move block, the
+    wide part page keeping them in its chain. Paired, the panel task and part pages draw no ask.
   - Task, part and `#/tasks`: a part's ask is one body on all three (`PartAsk`): the whole question, Ship, Post or
     Resume, the other options under the comment box, the held hint. The Ship form edits the MR title and description.
   - Task and part, wide tab: no hero, the part's route stepper in its place.
@@ -20,7 +21,9 @@ The detail page of an issue (`#/issues/issue/ID`), a part (`#/task/KEY/part/ID`)
   - Part: Banter has no box of its own; the ask's `Composer` is the part's one box, to the foreman.
   - Review: Banter's box stays beside the open pick's box, which writes to the inspector.
 - At 430px the page is one column. At wide the head, with the route stepper and the links, stands above two columns:
-  the your-move block, the kind's blocks and Changes on the left, the Banter on the right; no hero.
+  the your-move block and the kind's blocks on the left, the Banter on the right; no hero. An issue and a part put the
+  your-move blocks full width above the columns; a part's left column holds Changes and is wider than its Banter.
+- Paired (wide mode on), the panel issue page holds only the head, the hero and the hold state.
 - The hero in the panel has no title line: the critter (the running step's agent, else the kind's idle default), the
   act line, Talk and the crew; the head holds the title, the buttons, ⋯ and the stepper. A closed issue has no hero.
 - Every item and task head shows the same totals (tokens, minutes, rounds, asks with their wait, expert calls), drawn

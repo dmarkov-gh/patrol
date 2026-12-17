@@ -16,6 +16,7 @@ import (
 	"patrol/internal/repotest"
 	"patrol/internal/session"
 	"patrol/internal/tasks"
+	"patrol/internal/tasktracker"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
@@ -267,6 +268,26 @@ func TestTaskRows(t *testing.T) {
 
 	if want := []features.SidebarAction{{Label: "Open in a terminal", Icon: features.ActionTerminal, Command: "console A-9 grp/api A-9-api"}}; !slices.Equal(rows[2].Menu, want) || len(rows[3].Menu) != 0 {
 		t.Errorf("part menus %+v and %+v, want %+v and none", rows[2].Menu, rows[3].Menu, want)
+	}
+
+	st := tasktracker.Statuses{Start: "In Progress", Done: []string{"Released"}}
+	status := func(s string) *string { return &s }
+
+	for _, c := range []struct {
+		key    string
+		status *string
+		stage  string
+		want   bool
+	}{
+		{"H-1", status("Hold"), tasks.StageParts, false}, {"H-2", status("In Progress"), tasks.StageParts, true},
+		{"H-3", nil, tasks.StageParts, true}, {"H-4", status("Released"), tasks.StageParts, true},
+		{"H-5", status("Hold"), tasks.StageDone, false}, {"H-6", status("In Progress"), tasks.StageDone, true},
+		{"H-7", nil, tasks.StageDone, true},
+	} {
+		task := &tasks.Task{Key: c.key, Stage: &c.stage, Status: c.status}
+		if got := sideListed(task, &st); got != c.want {
+			t.Errorf("sideListed %s (%v) = %v, want %v", c.key, c.status, got, c.want)
+		}
 	}
 }
 

@@ -471,17 +471,25 @@ describe('reaching', () => {
     state,
   })
 
-  it('keeps what names the agent or everyone and is in force', () => {
+  const target = (id: string, ...readers: string[]) => ({ id, title: id, does: id, repos: 'none', readers, reads: [] })
+
+  it('keeps what the agent reads by its target and is in force', () => {
     const rows = [
-      w(1, 'agent:keeper'),
-      w(2, 'agent:guard'),
+      w(1, 'store.one'),
+      w(2, 'store.other'),
       w(3, ''),
-      w(4, 'agent:keeper', 'proposed'),
-      w(5, 'agent:keeper', 'off-asked'),
-      w(6, 'agent:keeper', 'off'),
-      w(7, 'repo:a/b agent:guard agent:keeper'),
+      w(4, 'store.one', 'proposed'),
+      w(5, 'store.one', 'off-asked'),
+      w(6, 'store.one', 'off'),
+      w(7, 'store.both'),
+      w(8, 'store.gone'),
     ]
-    expect(reaching(rows, 'keeper').map(r => r.id)).toEqual([1, 3, 5, 7])
+    const targets = [
+      target('store.one', 'keeper'),
+      target('store.other', 'guard'),
+      target('store.both', 'guard', 'keeper'),
+    ]
+    expect(reaching(rows, targets, 'keeper').map(r => r.id)).toEqual([1, 5, 7])
   })
 })
 

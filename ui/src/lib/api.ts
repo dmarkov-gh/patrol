@@ -358,10 +358,24 @@ export const answerAsk = (ask: number, key: string, text: string, files: File[] 
 export const answerTaskAsk = (key: string, id: number, option: string, text: string, files: File[] = []) =>
   quiet(taskAskPath(key, id), { key: option, text }, files)
 
-export const addInstruction = (text: string, detail: string, target: string, askOff: boolean) =>
-  act('/patrol/api/instruction', { text, detail, target, ask_off: String(askOff) })
-export const editInstruction = (id: number, text: string, detail: string, target: string, askOff: boolean) =>
-  act('/patrol/api/instruction/edit', { id: String(id), text, detail, target, ask_off: String(askOff) })
+export const addInstruction = (text: string, detail: string, target: string, repos: string[], askOff: boolean) =>
+  act('/patrol/api/instruction', { text, detail, target, repos: repos.join(' '), ask_off: String(askOff) })
+export const editInstruction = (
+  id: number,
+  text: string,
+  detail: string,
+  target: string,
+  repos: string[],
+  askOff: boolean,
+) =>
+  act('/patrol/api/instruction/edit', {
+    id: String(id),
+    text,
+    detail,
+    target,
+    repos: repos.join(' '),
+    ask_off: String(askOff),
+  })
 export const noteInstruction = (id: number, repo: string, note: string) =>
   act('/patrol/api/instruction/note', { id: String(id), repo, note })
 export const approveInstruction = (id: number) => act('/patrol/api/instruction/approve', { id: String(id) })

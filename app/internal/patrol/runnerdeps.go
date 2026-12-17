@@ -8,6 +8,7 @@ import (
 
 	"patrol/internal/bus"
 	"patrol/internal/clusters"
+	"patrol/internal/cmux"
 	"patrol/internal/containers"
 	"patrol/internal/devkube"
 	"patrol/internal/flow"
@@ -16,6 +17,7 @@ import (
 	"patrol/internal/repocfg"
 	"patrol/internal/reviewflow"
 	"patrol/internal/session"
+	"patrol/internal/taskitem"
 	"patrol/internal/tracker"
 )
 
@@ -158,16 +160,18 @@ func (a runnerAsks) ArmBound(ctx context.Context, item int64, bind string) error
 	return a.p.areaRuns().ArmBound(ctx, item, bind)
 }
 
-func (a runnerAsks) AskOff(ctx context.Context, agent string, i *tracker.Item, off *tracker.AskOff) error {
-	return a.p.stepAskOff(ctx, agent, i, off)
+func (a runnerAsks) AskOff(ctx context.Context, agent, step string, i *tracker.Item, off *tracker.AskOff) error {
+	return a.p.stepAskOff(ctx, agent, step, i, off)
 }
 
-func (a runnerAsks) Instruct(ctx context.Context, source, repo, text, detail string) error {
-	return a.p.stepInstruct(ctx, source, repo, text, detail)
+func (a runnerAsks) Instruct(ctx context.Context, agent, source, target string, repos []string, text, detail string) error {
+	return a.p.stepInstruct(ctx, agent, source, target, repos, text, detail)
 }
 
-func (a runnerAsks) Instructions(ctx context.Context, agent string, i *tracker.Item) string {
-	return a.p.stepInstructions(ctx, agent, i)
+func (a runnerAsks) Proposable(agent string) []string { return a.p.proposableIDs(agent) }
+
+func (a runnerAsks) Instructions(ctx context.Context, agent, step string, i *tracker.Item) string {
+	return a.p.stepInstructions(ctx, agent, step, i)
 }
 
 type runnerSteps struct{ p *Patrol }
@@ -255,6 +259,8 @@ func (r partRepos) Targets(repo string) []string {
 
 func (r partRepos) Checks(repo string) ([]string, error) { return r.p.repoChecks(repo) }
 
+func (r partRepos) NoReview(repo string) bool { return r.p.noReview(repo) }
+
 func (r partRepos) Reviewers() []string {
 	if r.p.gitlab == nil || r.p.tasks == nil {
 		return nil
@@ -276,7 +282,7 @@ func (p *Patrol) partDeps() partflow.Deps {
 		RemoveWatch: func(h *devkube.Host) ([]string, error) { return containers.RemoveArgv(p.containers, h) }}
 
 	if p.tasks != nil {
-		d.Worktrees = p.tasks
+		d.Worktrees, d.Lost = p.tasks, p.lostChanges
 	}
 
 	if p.tasks != nil && p.gitlab != nil {
@@ -294,6 +300,31 @@ func (p *Patrol) partDeps() partflow.Deps {
 	}
 
 	return d
+}
+
+// lostChanges files text on the part's task and, when newly filed, tells its planner and the user.
+func (p *Patrol) lostChanges(ctx context.Context, i *tracker.Item, text string) error {
+	items, err := p.tasks.Items(ctx, i.Task)
+	if err != nil {
+		return err
+	}
+
+	if slices.ContainsFunc(items, func(x taskitem.Item) bool { return x.State == taskitem.StateOpen && x.Text == text }) {
+		return nil
+	}
+
+	if _, err := p.tasks.AddItem(ctx, i.Task, &taskitem.Item{Text: text}); err != nil {
+		return err
+	}
+
+	// a retry would find the item and skip both, so a failed message only shows on the board
+	if _, err := p.sessions.Say(ctx, i.Task, patrolName, text); err != nil {
+		p.board.ErrorfFor(ctx, "lost-changes", i.ID, i.Task, "%s: tell the planner: %v", i.Task, err)
+	}
+
+	_ = cmux.Notify(ctx, patrolName, i.Task, text, "")
+
+	return nil
 }
 
 func (p *Patrol) reviewDeps() reviewflow.Deps {

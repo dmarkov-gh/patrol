@@ -25,7 +25,7 @@ func schemaReply(t *testing.T) replyEntry {
 		} `json:"properties"`
 	}
 
-	if err := json.Unmarshal([]byte(Schema("keeper", outputsOf("keeper"))), &got); err != nil {
+	if err := json.Unmarshal([]byte(Schema("keeper", outputsOf("keeper"), testTargets)), &got); err != nil {
 		t.Fatal(err)
 	}
 

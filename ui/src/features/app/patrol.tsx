@@ -127,7 +127,8 @@ export function PatrolPage({ view }: { view?: BlockView }) {
   const b = useBoard()
   const panel = usePanel()
   const { paired } = usePair()
-  const expanded = view && !(panel && paired) ? view : undefined
+  // A wide tab never draws Pins alone.
+  const expanded = view && (panel ? !paired : view !== 'pins') ? view : undefined
   // The expanded Garage flashes its own anchor after its card loads; flashing here would drop it first.
   useAnchorFlash(foldOf, !!b && expanded !== 'garage')
   const [editing, setEditing] = useState(false)
@@ -158,7 +159,6 @@ export function PatrolPage({ view }: { view?: BlockView }) {
     return (
       <div className="flex flex-col">
         <PatrolHero b={b} />
-        <NoticeAlerts b={b} />
         {place === 'top' && drawn}
         <div className="flex flex-col border-b border-line">
           <GarageNav b={b} />

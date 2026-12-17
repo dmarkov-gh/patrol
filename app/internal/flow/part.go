@@ -3,6 +3,7 @@ package flow
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"patrol/internal/contract"
 	"patrol/internal/tracker"
@@ -328,11 +329,14 @@ func afterMR(in *Input, last *tracker.Step) Decision {
 	return Decision{Kind: Leader, Reason: "no move follows a " + last.Step + " step"}
 }
 
-// afterPost awaits the team review again once the replies are posted, or the merge when it was skipped.
+// afterPost awaits the team review again once the replies are posted, or the merge when it was skipped; question
+// threads the user has not answered ask first.
 func afterPost(in *Input, last *tracker.Step) Decision {
 	switch {
 	case last.Result != tracker.ResPosted:
 		return Decision{Kind: Leader, Reason: "posting the replies failed: " + last.Output.Report}
+	case questionsLeft(in):
+		return questionsAsk(in)
 	case in.Item.Shape.TeamReview:
 		return partLaunch(in, tracker.StepTeamReview)
 	}
@@ -416,8 +420,45 @@ func threadsOpen(in *Input) bool {
 	return threadsUnposted(in) && in.Threads != nil && in.ThreadsAt >= tr.Ended
 }
 
-// repliesStale says no draft follows the newest thread round and code round, so it holds no replies to post.
-func repliesStale(in *Input, draft *tracker.Step) bool {
+// questionsLeft says the newest post posted over question threads of the newest thread round and the newest answered
+// Post ask held no answer text, so none reached the foreman.
+func questionsLeft(in *Input) bool {
+	tr, p := ThreadRound(in.Steps), LastEnded(in.Steps, tracker.StepPost)
+
+	if !in.Item.Shape.TeamReview || tr == nil || tr.Result != tracker.ResThreads || p == nil || p.ID < tr.ID ||
+		p.Result != tracker.ResPosted || in.Threads == nil || in.ThreadsAt < tr.Ended || !in.Threads.Questions() {
+		return false
+	}
+
+	if !slices.ContainsFunc(in.Threads.Threads, func(t tracker.Thread) bool {
+		return t.Question && !slices.Contains(in.ResolvedThreads, t.ID)
+	}) {
+		return false
+	}
+
+	for k := range slices.Backward(in.Asks) {
+		a := &in.Asks[k]
+		if a.Answered != 0 && answerAction(a) == tracker.ActPost {
+			return strings.TrimSpace(a.AnswerText) == ""
+		}
+	}
+
+	return true
+}
+
+// questionsAsk asks the user for the question threads a Post left open, and holds while the MR's are unread.
+func questionsAsk(in *Input) Decision {
+	if in.ThreadsUnread {
+		return Decision{Kind: Hold, Reason: "reading the MR's threads"}
+	}
+
+	last := LastEnded(in.Steps, "")
+
+	return Decision{Kind: AskUser, Notes: notesOf(in), Ask: &AskSpec{Kind: AskThreads, Step: last.ID, Options: threadsOptions()}}
+}
+
+// RepliesStale says no draft follows the newest thread round and code round, so it holds no replies to post.
+func RepliesStale(in *Input, draft *tracker.Step) bool {
 	tr, c := ThreadRound(in.Steps), LastEnded(in.Steps, tracker.StepCode)
 
 	return draft == nil || tr != nil && draft.ID < tr.ID || c != nil && draft.ID < c.ID
@@ -476,6 +517,10 @@ func partFinish(in *Input) Decision {
 		return errUnsorted()
 	}
 
+	if questionsLeft(in) {
+		return questionsAsk(in)
+	}
+
 	switch {
 	case draft == nil || staleTexts(in):
 		return launch(in, tracker.StepDraft)
@@ -512,7 +557,7 @@ func staleRound(in *Input) (Decision, bool) {
 	return Decision{}, false
 }
 
-func delivered(s *tracker.Step) bool {
+func Delivered(s *tracker.Step) bool {
 	return s.Step == tracker.StepShip && s.Result == tracker.ResPushed ||
 		s.Step == tracker.StepPost && s.Result == tracker.ResPosted
 }
@@ -527,7 +572,7 @@ func Unpushed(steps []tracker.Step) bool {
 	var pushed int64
 
 	for k := range steps {
-		if delivered(&steps[k]) {
+		if Delivered(&steps[k]) {
 			pushed = max(pushed, steps[k].ID)
 		}
 	}
@@ -551,7 +596,7 @@ func Unpushed(steps []tracker.Step) bool {
 
 // repliesFinish drafts the replies to the sorted threads, again after a code round, then asks the user once for the batch.
 func repliesFinish(in *Input, draft, last *tracker.Step) Decision {
-	if repliesStale(in, draft) {
+	if RepliesStale(in, draft) {
 		return launch(in, tracker.StepDraft)
 	}
 
@@ -587,6 +632,8 @@ func partAfterAsk(in *Input, a *tracker.Ask) Decision {
 		return rework(in, a)
 	case act == tracker.ActLand || !ready(in):
 		return partFinish(in)
+	case act == tracker.ActShip && questionsLeft(in):
+		return questionsAsk(in)
 	case act == tracker.ActShip && !threadsUnposted(in):
 		return partLaunch(in, tracker.StepShip)
 	}
@@ -601,8 +648,24 @@ func postReplies(in *Input, a *tracker.Ask) Decision {
 			return errUnsorted()
 		}
 
-		if draft := LastEnded(in.Steps, tracker.StepDraft); repliesStale(in, draft) {
+		if draft := LastEnded(in.Steps, tracker.StepDraft); RepliesStale(in, draft) {
 			return repliesFinish(in, draft, LastEnded(in.Steps, ""))
+		}
+	} else if strings.TrimSpace(a.AnswerText) == "" {
+		last, p := LastEnded(in.Steps, ""), LastEnded(in.Steps, tracker.StepPost)
+
+		if draft := LastEnded(in.Steps, tracker.StepDraft); threadsOpen(in) && RepliesStale(in, draft) {
+			return repliesFinish(in, draft, last)
+		}
+
+		switch {
+		case threadsUnposted(in) || p == nil || Unpushed(in.Steps):
+		case !questionsLeft(in):
+			return afterPost(in, p)
+		case a.Step == last.ID && !in.ThreadsUnread:
+			return Decision{Kind: Hold, Reason: reasonWaiting}
+		default:
+			return questionsAsk(in)
 		}
 	}
 

@@ -101,7 +101,7 @@ func (r *Runner) createWorktree(ctx context.Context, i *tracker.Item) error {
 		return fmt.Errorf("lanes dir: %w", err)
 	}
 
-	if err := checkout.Add(ctx, r.paths.Root, wt, checkout.ResetBranch, Branch(i.ID), mainBranch); err != nil {
+	if err := r.addLane(ctx, r.paths.Root, wt, checkout.ResetBranch, Branch(i.ID), mainBranch); err != nil {
 		return fmt.Errorf("worktree of #%d: %w", i.ID, err)
 	}
 
@@ -425,7 +425,7 @@ func (r *Runner) laneGone(ctx context.Context, id int64) bool {
 		return false
 	}
 
-	_, err := proc.Git(ctx, r.paths.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+Branch(id))
+	_, err := proc.VerifyRef(ctx, r.paths.Root, "refs/heads/"+Branch(id))
 
 	return err != nil
 }
@@ -492,7 +492,7 @@ func (r *Runner) CheckChatBranch(ctx context.Context, branch string) error {
 		return fmt.Errorf("%w: %q is no branch name", ErrChatBranch, branch)
 	}
 
-	if _, err := proc.Git(ctx, r.paths.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+	if _, err := proc.VerifyRef(ctx, r.paths.Root, "refs/heads/"+branch); err == nil {
 		return fmt.Errorf("%w: branch %s already exists", ErrChatBranch, branch)
 	}
 
@@ -506,7 +506,7 @@ func (r *Runner) sketchBranch(ctx context.Context, run int64) string {
 		return SketchBranch(run)
 	}
 
-	out, err := proc.Git(ctx, wt, "symbolic-ref", "--quiet", "--short", "HEAD")
+	out, err := proc.ShortSymref(ctx, wt, "HEAD")
 	if b := strings.TrimSpace(out); err == nil && b != "" {
 		return b
 	}
@@ -531,7 +531,7 @@ func (r *Runner) RemoveSketch(ctx context.Context, run int64) error {
 
 // dropBranch deletes branch when it exists; one gone meanwhile is no error.
 func (r *Runner) dropBranch(ctx context.Context, branch string) error {
-	if _, err := proc.Git(ctx, r.paths.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+	if _, err := proc.VerifyRef(ctx, r.paths.Root, "refs/heads/"+branch); err != nil {
 		return nil //nolint:nilerr // no branch, nothing to drop
 	}
 
@@ -1899,11 +1899,6 @@ func (r *Runner) laneChange(ctx context.Context, wt string) (changed []string, d
 		return nil, "", err
 	}
 
-	// A passed `add -A` leaves no unmerged entry, and its index rewrite would miss unmerged's cache.
-	if stamp, ok := proc.IndexStamp(wt); ok {
-		r.SeenMerged(wt, stamp)
-	}
-
 	base, err := proc.Git(ctx, wt, "merge-base", mainBranch, "HEAD")
 	if err != nil {
 		return nil, "", err
@@ -2061,28 +2056,10 @@ func abortStaleOp(ctx context.Context, wt string) (op string, err error) {
 		{"rebase-apply", rebase},
 	}
 
-	args := make([]string, 1, 1+2*len(ops))
-	args[0] = "rev-parse"
-
 	for _, s := range ops {
-		args = append(args, "--git-path", s.marker)
-	}
-
-	out, perr := proc.Git(ctx, wt, args...)
-	if perr != nil {
-		return "", perr
-	}
-
-	paths := strings.Split(out, "\n")
-	if len(paths) != len(ops) {
-		return "", fmt.Errorf("git paths of %s: %q, want %d lines", wt, out, len(ops))
-	}
-
-	for k, s := range ops {
-		p := paths[k]
-
-		if !filepath.IsAbs(p) {
-			p = filepath.Join(wt, p)
+		p, perr := proc.GitDirPath(ctx, wt, s.marker)
+		if perr != nil {
+			return "", perr
 		}
 
 		if _, serr := os.Stat(p); serr != nil {

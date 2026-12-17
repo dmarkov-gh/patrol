@@ -345,24 +345,36 @@ func TestLeaderAskOffAction(t *testing.T) {
 
 	p := instructionPatrol(t)
 
-	for who, next := range map[string]string{leader.Steward: leader.Foreman, leader.Foreman: leader.Inspector,
-		leader.Inspector: leader.Steward} {
-		checkLeaderAskOff(t, p, who, next)
+	for _, c := range []struct{ who, kind, target, next string }{
+		{leader.Steward, area.KindMessage, targetIssueTriage, targetRequest},
+		{leader.Foreman, area.KindDeep, targetRequest, targetReview},
+		{leader.Inspector, area.KindDeep, targetReview, targetRequest},
+	} {
+		checkLeaderAskOff(t, p, c.who, c.kind, c.target, c.next)
 	}
 }
 
-// checkLeaderAskOff: who asks off its flagged instruction, is refused one without the flag and one for next, and reads the ask.
-func checkLeaderAskOff(t *testing.T, p *Patrol, who, next string) {
+// checkLeaderAskOff: who, in a run of kind, asks off its flagged instruction of target, is refused one without the flag and one
+// of next, and reads the ask.
+func checkLeaderAskOff(t *testing.T, p *Patrol, who, kind, target, next string) {
 	t.Helper()
 
+	repos := func(target string) []string {
+		if target == targetIssueTriage {
+			return nil
+		}
+
+		return []string{"a"}
+	}
+
 	ctx := t.Context()
-	flagged := addFlagged(t, p, who+" does it", "agent:"+who)
-	plain, err := p.instructions.Add(ctx, who+" always", "", "agent:"+who, "user", false)
+	flagged := addFlagged(t, p, who+" does it", target, repos(target)...)
+	plain, err := p.instructions.Add(ctx, who+" always", "", target, repos(target), "user", false)
 	noErr(t, err)
 
-	other := addFlagged(t, p, "not "+who, "agent:"+next)
+	other := addFlagged(t, p, "not "+who, next, repos(next)...)
 
-	run := area.Run{Area: who, Kind: area.KindMessage, Output: area.Output{Actions: []area.Action{
+	run := area.Run{Area: who, Kind: kind, Output: area.Output{Actions: []area.Action{
 		{Do: area.DoAskOff, Instruction: flagged, Text: "did it"},
 		{Do: area.DoAskOff, Instruction: plain, Text: "no flag"},
 		{Do: area.DoAskOff, Instruction: other, Text: "not mine"},
@@ -380,7 +392,11 @@ func checkLeaderAskOff(t *testing.T, p *Patrol, who, next string) {
 
 	var b strings.Builder
 
-	noErr(t, p.areaBrief().Instructions(ctx, &b, instruction.Reader{Agent: who}, instruction.WayRules))
+	noErr(t, p.areaBrief().Instructions(ctx, &b, p.areaBrief().ReaderOfAgent(who, kind), instruction.WayRules))
+
+	if who == leader.Foreman {
+		noErr(t, p.briefRequests(ctx, &b))
+	}
 
 	if !strings.Contains(b.String(), "[off-asked] "+who+" does it") || strings.Contains(b.String(), "not "+who) {
 		t.Errorf("%s: brief\n%s", who, b.String())
@@ -1207,25 +1223,25 @@ func TestDeepPromptsCarryLastReport(t *testing.T) {
 func TestLeaderReadsItsInstructions(t *testing.T) {
 	t.Parallel()
 
-	p, ctx := stewardPatrol(t), t.Context()
-	addInstructions(t, p)
+	p, ctx := instructionPatrol(t), t.Context()
+	addFlagged(t, p, "Name the area.", targetIssueTriage)
+	addFlagged(t, p, "Drop the old client.", targetRequest, "a")
 
 	msg, err := p.areaBrief().Prompt(ctx, &p.cfg.Areas[1], &area.Run{ID: 3, Area: area.Steward, Kind: area.KindMessage},
 		[]area.Message{{ID: 1, Author: patrolName, Body: "hi"}})
-	if err != nil || !strings.Contains(msg, "- #1 [on] Name the area. (to agent:steward, by user)") ||
-		!strings.Contains(msg, "- #3 [on] Be brief. (to everyone, by user)") || strings.Contains(msg, "Fridays") {
+	if err != nil || !strings.Contains(msg, "- #1 [on] Name the area. (to issues.triage, by user)") || strings.Contains(msg, "old client") {
 		t.Fatalf("the steward's instructions:\n%s\n%v", msg, err)
 	}
-}
 
-func addInstructions(t *testing.T, p *Patrol) {
-	t.Helper()
+	p = instruct(t, foremanPatrol(t))
+	foreman, _ := p.cfg.Areas.Get(leader.Foreman)
 
-	p.instructions = instruction.New(p.paths, p.db, nil)
-	for _, x := range [][2]string{{"agent:steward", "Name the area."}, {"agent:foreman", "Hold on Fridays."}, {"", "Be brief."}} {
-		if _, err := p.instructions.Add(t.Context(), x[1], "", x[0], "user", false); err != nil {
-			t.Fatal(err)
-		}
+	addFlagged(t, p, "Drop the old client.", targetRequest, "a", "b")
+	addFlagged(t, p, "Name the area.", targetIssueTriage)
+
+	deep, err := p.areaBrief().Prompt(ctx, &foreman, &area.Run{ID: 4, Area: leader.Foreman, Kind: area.KindDeep}, nil)
+	if err != nil || !strings.Contains(deep, "a:\n- #1 [on] Drop the old client.") || strings.Contains(deep, "Name the area.") {
+		t.Fatalf("the foreman's deep pass:\n%s\n%v", deep, err)
 	}
 }
 
@@ -1351,6 +1367,97 @@ func wantKept(t *testing.T, p *Patrol, report string) {
 
 	if got := kept[0].End.Output.Report; got != report {
 		t.Errorf("report %q, want %q", got, report)
+	}
+}
+
+func TestPartThreadsCommand(t *testing.T) {
+	t.Parallel()
+
+	const open = `[{"id":"d1","notes":[{"id":1,"author":{"username":"anna"},"resolvable":true,"created_at":"2026-01-01T00:00:00Z",
+		"body":"why retry?","position":{"new_path":"lesson/retry.go","new_line":42}}]}]`
+
+	for name, tc := range map[string]struct {
+		discussions string
+		intake      bool
+		before      func(ctx context.Context, p *Patrol, part int64) error
+		refused     bool
+		run         tracker.Run
+	}{
+		"intake off": {discussions: open, run: tracker.RunStart},
+		"intake on":  {discussions: open, intake: true, run: tracker.RunAuto},
+		"stopped task": {discussions: open, intake: true, run: tracker.RunStart, before: func(ctx context.Context, p *Patrol, _ int64) error {
+			return p.tasks.SetRun(ctx, "DEMO-1", tracker.RunStop, userName)
+		}},
+		"no open thread": {discussions: `[]`, refused: true, run: tracker.RunAuto},
+		"code runs": {discussions: open, refused: true, run: tracker.RunAuto, before: func(ctx context.Context, p *Patrol, part int64) error {
+			_, err := p.tracker.StartStep(ctx, part, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
+
+			return err
+		}},
+		"part asks": {discussions: open, refused: true, run: tracker.RunAuto, before: func(ctx context.Context, p *Patrol, part int64) error {
+			return p.tracker.SetState(ctx, part, tracker.RolePatrol, tracker.StateAsking, tracker.Waiting{})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			p, part := teamReviewPart(t, true, tc.discussions)
+			ctx := t.Context()
+
+			if err := p.intake().Set(ctx, leader.Foreman, tc.intake, userName); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := p.tasks.SetRun(ctx, "DEMO-1", tracker.RunAuto, userName); err != nil {
+				t.Fatal(err)
+			}
+
+			if tc.before != nil {
+				if err := tc.before(ctx, p, part); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := p.PartCommand(ctx, cmdPartThreads, fmt.Sprintf("%d -- look at d1", part)); (err != nil) != tc.refused {
+				t.Fatalf("part-threads: %v, want refused %v", err, tc.refused)
+			}
+
+			if run := p.taskRun(ctx, "DEMO-1"); run != tc.run {
+				t.Errorf("task run %q, want %q", run, tc.run)
+			}
+
+			wantThreadsStarted(t, p, part, !tc.refused)
+		})
+	}
+}
+
+// wantThreadsStarted checks the part's team review, kept threads and user comment after part-threads: all or none of them.
+func wantThreadsStarted(t *testing.T, p *Patrol, part int64, started bool) {
+	t.Helper()
+
+	i, err := p.tracker.Get(t.Context(), part)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cs, err := p.tracker.Comments(t.Context(), part)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	noted := slices.ContainsFunc(cs, func(c tracker.Comment) bool { return c.Author == tracker.AuthorUser && c.Body == "look at d1" })
+	if i.Shape.TeamReview != started || noted != started {
+		t.Errorf("team review %v, comments %+v; want both %v", i.Shape.TeamReview, cs, started)
+	}
+
+	if started {
+		wantKept(t, p, partflow.ThreadLine("d1", "anna", "lesson/retry.go", 42, "anna: why retry?"))
+
+		return
+	}
+
+	if kept, err := p.tracker.KeptEvents(t.Context()); err != nil || len(kept) != 0 {
+		t.Errorf("kept %+v %v, want none", kept, err)
 	}
 }
 
@@ -1515,8 +1622,10 @@ func TestForemanThreadsMissingRejected(t *testing.T) {
 	}}}
 
 	o := p.carryOut(ctx, &run)
-	if len(o.Errors) != 1 || !strings.Contains(o.Errors[0], errThreadsMissing.Error()+": d2") {
-		t.Fatalf("outcome %+v, want the set refused naming d2", o)
+	want := errThreadsMissing.Error() + ":\n" + partflow.ThreadLine("d2", "otto", "b.go", 2, "two")
+
+	if len(o.Errors) != 1 || !strings.Contains(o.Errors[0], want) {
+		t.Fatalf("outcome %+v, want the set refused with d2's line", o)
 	}
 
 	if _, err = p.tracker.LatestDoc(ctx, part, tracker.DocThreads); err == nil {
@@ -2285,7 +2394,7 @@ func TestLeaderAskOffActJournaled(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := instructionPatrol(t), t.Context()
-	flagged := addFlagged(t, p, "steward does it", "agent:"+leader.Steward)
+	flagged := addFlagged(t, p, "steward does it", targetIssueTriage)
 
 	run := area.Run{Area: leader.Steward, Session: "area:steward:8", Kind: area.KindMessage, Output: area.Output{Actions: []area.Action{
 		{Do: area.DoAskOff, Instruction: flagged, Text: "did it"},

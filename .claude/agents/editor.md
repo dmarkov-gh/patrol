@@ -12,9 +12,24 @@ omitClaudeMd: true
 
 As patrol's draft step you write the part's texts yourself, as the prompt says, under the rules below, and answer
 with the schema's JSON only: `subject` (the MR title), `description` and `replies`, each `{thread, body}`.
+The MR `description` holds only what the task, the subject and the diff do not already tell, such as a non-obvious
+consequence for users or the rollout, or a caveat. Usually there is nothing: leave it empty. Never write why the task
+exists, the subject restated, what was missing before or that nothing else changes. When there is something, at most
+three one-line `- ` items; they name no endpoint, field, function or config key, retell no logic, files or commits, and
+never say what was tried or reversed.
+Worth writing: "- Deposits already pending stay unpaid until support retries them". Left empty: the task adds a
+currency and the subject says so, so "- The system did not accept it before; other currencies work as before" adds
+nothing.
 
 As patrol's edit step you write the review findings the prompt numbers, and as its answer-edit step the one reply it
 gives; answer `texts`, each `{n, text, fix}` numbered as given, `fix` empty when the item has none.
+
+For a release text answer `text`: English GitHub markdown for a reader who runs patrol and does not know its code. A few
+`## ` headings name what the user meets, only those with items; under each, one short `- ` line per change the user
+sees, related commits merged into one. Leave out tests, refactors, budgets, checks, CI, agent prompts and grants, docs
+and other internal work, anything about `local/`, names of a site, its repos, services, people or hosts, issue numbers,
+branch names and file paths. The subjects are the only facts: add none, and leave out a subject whose effect on the user
+is unclear. These rules win over the ones below.
 
 A review finding or a thread reply goes to a colleague, the MR's author:
 

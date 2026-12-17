@@ -6185,6 +6185,25 @@ func TestAmendPartAfterItems(t *testing.T) {
 	}
 }
 
+func TestShapePartNoReview(t *testing.T) {
+	t.Parallel()
+	s, ctx := newStore(t), t.Context()
+
+	s.SetNoReview(func(repo string) bool { return repo == "g/api" })
+
+	ids, err := s.FileParts(ctx, "K-1", "planner", []PartSpec{partSpec("api"), partSpec("ui")})
+	noErr(t, err)
+
+	for k, want := range []bool{false, true} {
+		i, gerr := s.Get(ctx, ids[k])
+		noErr(t, gerr)
+
+		if i.Shape.TeamReview != want {
+			t.Errorf("part %d: team review %v, want %v", k, i.Shape.TeamReview, want)
+		}
+	}
+}
+
 // A part filed after others waits on those not done; names, cycles and unknown deps are refused before any filing.
 func TestFilePartsDeps(t *testing.T) {
 	t.Parallel()
@@ -7031,6 +7050,37 @@ func TestRetryTeamReviewKeepsThreads(t *testing.T) {
 	if len(kept) != 1 || kept[0].Item != withThreads || kept[0].Step != StepTeamReview || kept[0].End.Result != ResThreads ||
 		kept[0].End.Output.Report != "- discussion d1 by a at f.go:3: x" {
 		t.Errorf("kept %+v, want the threads of the second part only", kept)
+	}
+}
+
+func TestReopenTeamReviewKeepsUserComments(t *testing.T) {
+	t.Parallel()
+
+	w := waitRig{t: t, s: newStore(t)}
+	ctx := t.Context()
+	id := w.part("wait")
+
+	w.open(id, StepMerged)
+
+	_, err := w.s.AddComment(ctx, id, AuthorUser, "why so slow?", 0)
+	noErr(t, err)
+
+	const line = "- discussion d1 by a: x"
+	noErr(t, w.s.ReopenTeamReview(ctx, id, line))
+
+	if s := w.steps(id)[StepMerged]; s.Result != ResStopped {
+		t.Errorf("merged step %+v, want stopped", s)
+	}
+
+	kept, err := w.s.KeptEvents(ctx)
+	noErr(t, err)
+
+	if len(kept) != 1 || kept[0].Step != StepTeamReview || kept[0].End.Output.Report != line {
+		t.Errorf("kept %+v, want the threads", kept)
+	}
+
+	if open := openComments(t, w.s, id); len(open) != 1 {
+		t.Errorf("open comments %+v, want the user's one", open)
 	}
 }
 

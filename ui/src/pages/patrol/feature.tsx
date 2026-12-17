@@ -9,7 +9,9 @@ import { getFeatureSessions, getJournal, phoneWhy } from '../../lib/api'
 import { span } from '../../lib/cards'
 import { memberOf } from '../../lib/roster'
 import { href, openKit, useAnchor, usePanel } from '../../lib/route'
-import { useAvailable, useBoard, usePersistent } from '../../lib/store'
+import { setPersistent, useAvailable, useBoard, usePersistent } from '../../lib/store'
+import { featureOf, TargetCard } from '../../features/prompts'
+import { isBehind, PluginVersions } from '../../features/plugins'
 import { Cmd, useAction } from '../../ui/cmd'
 import { clockTime, Dot, fullDate, RowAge } from '../../ui/marks'
 import { HeadChips, PageHead } from '../../ui/page-head'
@@ -64,7 +66,7 @@ import { partTo } from '../task/part-route'
 import type { Event } from '../../api/journal'
 import type { Member } from '../../api/roster'
 import type { CheckRow, EndedRow, FeatureRow } from '../../api/web'
-import type { Board, Job, Tone } from '../../lib/types'
+import type { Board, InstructionTarget, Job, Tone } from '../../lib/types'
 
 const jobAnchor = (name: string) => 'job-' + name.replace(/\W+/g, '-')
 
@@ -825,9 +827,42 @@ type FeatureTab = { id: string; label: string; count?: number; body: ReactNode }
 
 type Feed = { transitions?: Event[]; history?: JournalPages; events?: Event[]; ended?: EndedRow[]; err?: string }
 
-// The feature's lists in tab order: Crew, Checks, Jobs, Access, Pages (over one), Pins, Sidebar, History, Events, Settings, inline pages.
+// The instruction targets the feature declares, each linking to Instructions filtered to it.
+function FeatureTargets({ targets }: { targets: InstructionTarget[] }) {
+  return (
+    <ul className="flex flex-col gap-3">
+      {targets.map(t => (
+        <li key={t.id} className="card flex flex-col gap-1.5 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="text-[13px] font-medium">{t.title}</span>
+            <span className="font-mono text-[11.5px] text-faint">{t.id}</span>
+            <a
+              href={href('patrol', 'instructions')}
+              onClick={() => setPersistent('patrol:instructions:target-id', t.id)}
+              className="ml-auto text-[12px] text-accent hover:underline"
+            >
+              Instructions
+            </a>
+          </div>
+          <TargetCard target={t} />
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+// The feature's lists in tab order: Plugins (of the plugins feature), Crew,Checks, Jobs, Access, Pages (over one), Pins, Sidebar, History, Targets, Events, Settings, inline pages.
 function featureTabs(f: FeatureRow, b: Board, jobs: Job[], feed: Feed = {}): FeatureTab[] {
   const tabs: FeatureTab[] = []
+  if (f.name === 'plugins') {
+    const list = b.plugins ?? []
+    tabs.push({
+      id: 'plugins',
+      label: 'Plugins',
+      count: new Set(list.map(p => p.marketplace + '/' + p.plugin)).size,
+      body: <PluginVersions list={list} off={!!f.off_by} />,
+    })
+  }
   const crew = featureMembers(f).length
   const running = f.now?.some(n => b.sessions.some(s => s.name === n))
   if (crew || running || feed.ended?.length || feed.err)
@@ -886,6 +921,9 @@ function featureTabs(f: FeatureRow, b: Board, jobs: Job[], feed: Feed = {}): Fea
     label: 'History',
     body: <History f={f} b={b} events={feed.transitions} pages={feed.history} />,
   })
+  const targets = (b.instruction_targets ?? []).filter(t => featureOf(t.id) === f.name)
+  if (targets.length)
+    tabs.push({ id: 'targets', label: 'Targets', count: targets.length, body: <FeatureTargets targets={targets} /> })
   if (f.publishes?.length || f.hears?.length)
     tabs.push({
       id: 'events',
@@ -1104,7 +1142,11 @@ export function FeaturePage({
               ]}
             />
           }
-          right={f.action === 'plugins' && <Cmd cmd={f.action} label="Update" title="Update the marketplace plugins" />}
+          right={
+            f.name === 'plugins' &&
+            !f.off_by &&
+            b.plugins?.some(isBehind) && <Cmd cmd="plugins" label="Update" title="Update the marketplaces" />
+          }
         />
         {f.what && <p className="pb-2 text-[12.5px] text-mute">{f.what}</p>}
         {!f.expert && (

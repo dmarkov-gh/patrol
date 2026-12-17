@@ -236,7 +236,7 @@ func TestRecordKeepsOneLine(t *testing.T) {
 	}
 
 	if err == nil {
-		err = repo.Record(ctx, id, "15m", Off, "errors up\nprod https://x v1\x1b[0m", now)
+		err = repo.Record(ctx, id, "15m", Off, "errors up\nprod https://x v1\x1b[0m", now, "pods: 2, ready\nx\x1b", " ", "p95 up")
 	}
 
 	if err != nil {
@@ -244,8 +244,8 @@ func TestRecordKeepsOneLine(t *testing.T) {
 	}
 
 	o, err := repo.Get(ctx, id)
-	if err != nil || o.Checks[0].Text != "errors up prod https://x v1 [0m" {
-		t.Fatalf("%q %v", o.Checks[0].Text, err)
+	if err != nil || o.Checks[0].Text != "errors up prod https://x v1 [0m" || o.Checks[0].Report != "- pods: 2, ready x\n- p95 up" {
+		t.Fatalf("%q %q %v", o.Checks[0].Text, o.Checks[0].Report, err)
 	}
 }
 

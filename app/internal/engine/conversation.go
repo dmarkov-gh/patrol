@@ -22,12 +22,32 @@ func Chained(step string) bool {
 	return false
 }
 
+// Why a step starts a conversation of its own, as stored on it.
+const (
+	freshNoPrevious  = "no_previous"
+	freshModel       = "model"
+	freshTTL         = "ttl"
+	freshContextSave = "context_save"
+	freshNotIsolated = "not_isolated"
+	freshLastRound   = "last_round"
+)
+
 // ChainConversation is the conversation and profile of the previous round of the step's role (the attempt's code round,
-// the item's review round); none when full or past the cache TTL.
+// the item's review round); none when full or past the cache TTL, and the step records why.
 func (r *Engine) ChainConversation(ctx context.Context, st *tracker.Step) (claudeID, profile string, err error) {
+	claudeID, profile, why, err := r.chain(ctx, st)
+	if err != nil || why == "" {
+		return claudeID, profile, err
+	}
+
+	return "", "", r.t.SetFresh(ctx, st.ID, why)
+}
+
+// chain is ChainConversation with why it has none; "" for a review start patrol did not judge.
+func (r *Engine) chain(ctx context.Context, st *tracker.Step) (claudeID, profile, why string, err error) {
 	steps, err := r.t.AllSteps(ctx, st.Item)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 
 	k := slices.IndexFunc(steps, func(s tracker.Step) bool { return s.ID == st.ID })
@@ -39,30 +59,36 @@ func (r *Engine) ChainConversation(ctx context.Context, st *tracker.Step) (claud
 
 	switch st.Step {
 	case tracker.StepReview:
-		prev = r.previousReview(steps[:k], st)
+		prev, why = r.previousReview(steps[:k], st)
 	case tracker.StepMockup, tracker.StepDesign, tracker.StepGroom, tracker.StepPlan:
-		prev = previousRoleStep(steps[:k], st)
+		prev, why = previousRoleStep(steps[:k], st)
 	default:
-		if prev = PreviousStep(steps[:k], tracker.StepCode, st.Attempt); prev != nil && !session.SameModel(prev.Model, st.Model) {
-			prev = nil
+		switch prev = PreviousStep(steps[:k], tracker.StepCode, st.Attempt); {
+		case prev == nil:
+			why = freshNoPrevious
+		case !session.SameModel(prev.Model, st.Model):
+			prev, why = nil, freshModel
 		}
 	}
 
 	if prev == nil {
-		return "", "", nil
+		return "", "", why, nil
 	}
 
 	row, err := r.sessions.Get(ctx, SessionName(prev))
-	if err != nil || row == nil || row.ClaudeID == "" {
-		return "", "", err
+
+	switch {
+	case err != nil:
+		return "", "", "", err
+	case row == nil || row.ClaudeID == "":
+		return "", "", freshNoPrevious, nil
+	case st.Started-prev.Ended >= int64(promptCacheTTL/time.Second):
+		return "", "", freshTTL, nil
+	case r.sessions.ContextPercent(row, r.StepLog(prev)) >= r.ContextSave:
+		return "", "", freshContextSave, nil
 	}
 
-	if st.Started-prev.Ended >= int64(promptCacheTTL/time.Second) ||
-		r.sessions.ContextPercent(row, r.StepLog(prev)) >= r.ContextSave {
-		return "", "", nil
-	}
-
-	return row.ClaudeID, row.Profile, nil
+	return row.ClaudeID, row.Profile, "", nil
 }
 
 // roleSteps groups the steps one agent role runs; a step resumes the newest ended step of its group.
@@ -76,8 +102,8 @@ func roleSteps(step string) []string {
 }
 
 // previousRoleStep is the item's newest ended step of st's role group, any attempt, when it ran on the same model;
-// nil otherwise.
-func previousRoleStep(steps []tracker.Step, st *tracker.Step) *tracker.Step {
+// else nil and why.
+func previousRoleStep(steps []tracker.Step, st *tracker.Step) (prev *tracker.Step, why string) {
 	group := roleSteps(st.Step)
 
 	for k := range slices.Backward(steps) {
@@ -87,36 +113,38 @@ func previousRoleStep(steps []tracker.Step, st *tracker.Step) *tracker.Step {
 		}
 
 		if !session.SameModel(s.Model, st.Model) {
-			return nil
+			return nil, freshModel
 		}
 
-		return s
+		return s, ""
 	}
 
-	return nil
+	return nil, freshNoPrevious
 }
 
 // previousReview is the item's newest ended review round when the starting round may resume it and ran on the same
-// model; nil otherwise.
-func (r *Engine) previousReview(steps []tracker.Step, st *tracker.Step) *tracker.Step {
+// model; else nil and why.
+func (r *Engine) previousReview(steps []tracker.Step, st *tracker.Step) (prev *tracker.Step, why string) {
 	r.toldMu.Lock()
-	ok := r.Resumable[st.Item]
+	refused, judged := r.Resumable[st.Item]
 	delete(r.Resumable, st.Item)
 	r.toldMu.Unlock()
 
-	if !ok {
-		return nil
-	}
-
 	for k := range slices.Backward(steps) {
-		if s := &steps[k]; s.Step == tracker.StepReview && s.Ended != 0 {
-			if !session.SameModel(s.Model, st.Model) {
-				return nil
-			}
-
-			return s
+		s := &steps[k]
+		if s.Step != tracker.StepReview || s.Ended == 0 {
+			continue
 		}
+
+		switch {
+		case !judged || refused != "":
+			return nil, refused
+		case !session.SameModel(s.Model, st.Model):
+			return nil, freshModel
+		}
+
+		return s, ""
 	}
 
-	return nil
+	return nil, freshNoPrevious
 }

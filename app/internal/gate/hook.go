@@ -1918,7 +1918,7 @@ const (
 
 const designerRest = "`scripts/patrol preview diff [--only] [--out DIR] BEFORE AFTER [ROUTE...]` (routes quoted), " +
 	"`scripts/patrol preview shift PAGE ROUTE...`, `git -C WORKTREE diff|status|log|show|grep ARGS` inside the prompt's " +
-	"worktree, or `grep OPTS PATTERN PATH…` there and in the main checkout's `ui/`, `docs/ui` and " +
+	"worktree, or `grep OPTS PATTERN PATH…` there and in the main checkout's `ui/`, `docs/ui`, `docs/vocabulary.md` and " +
 	"`" + sandboxset.AgentsDir + "/" + agentDesigner + "/` (a mockup or design step's `grep` also reads its issue's " +
 	"sweep dir `_work/issues/sweeps/i<N>/` and dump dir `_work/issues/dumps/i<N>/`; a deep pass also runs " +
 	"`git diff|log|show ARGS -- PATHS` in the main checkout with PATHS under `ui/` and `docs/ui`; the main checkout's " +
@@ -1950,8 +1950,12 @@ func designerCall(cmd, name string, env *Env) (Decision, bool) {
 	_, step := stepRole(name)
 
 	c := split(cmd)
-	if step && plainSidebarShot(&c) || plainPreviewDiff(&c) || plainPreviewShift(&c) || plainLaneRead(&c, env) {
+	if step && plainSidebarShot(&c) || plainPreviewDiff(&c) || plainPreviewShift(&c) {
 		return Decision{Verdict: Allow}, true
+	}
+
+	if d := plainLaneRead(&c, env); d.Verdict != "" {
+		return d, true
 	}
 
 	if s, ok := tracker.ParseSession(name); ok && s.Kind == tracker.SessionArea && plainMainGit(&c, env) {
@@ -1989,20 +1993,25 @@ const (
 )
 
 // plainLaneRead is one plain read-only `grep` of the designer's readable paths, or `git` inside its lane.
-func plainLaneRead(c *call, env *Env) bool {
+// The zero Decision is not a lane read.
+func plainLaneRead(c *call, env *Env) Decision {
 	words, ok := plainWords(c)
 	if !ok || len(words) == 0 {
-		return false
+		return Decision{}
 	}
 
 	switch words[0] {
 	case toolGit:
-		return env.DesignLane != "" && laneGit(c.Cmds[0].Words, env)
+		if env.DesignLane != "" {
+			return laneGit(c.Cmds[0].Words, env)
+		}
 	case toolGrep:
-		return laneGrep(words[1:], env)
+		if laneGrep(words[1:], env) {
+			return Decision{Verdict: Allow}
+		}
 	}
 
-	return false
+	return Decision{}
 }
 
 // plainMainGit is one plain `git diff|log|show` in the main checkout, limited by `--` to pathspecs in ui/ or docs/ui.
@@ -2050,10 +2059,11 @@ func uiPathspec(p string, env *Env) bool {
 }
 
 // laneGit is a read-only git whose directory lies in the designer's lane and whose operands name no path outside it.
-func laneGit(words []word, env *Env) bool {
+// The zero Decision is outside the lane; a Deny keeps judgeGit's reason.
+func laneGit(words []word, env *Env) Decision {
 	dir, i, ok := laneGitDir(words, env.Cwd)
 	if !ok || i >= len(words) || dir == "" || !within(dir, env.DesignLane) {
-		return false
+		return Decision{}
 	}
 
 	args := make([]string, 0, len(words)-i-1)
@@ -2064,17 +2074,21 @@ func laneGit(words []word, env *Env) bool {
 	switch words[i].Text {
 	case toolGrep:
 		if !laneGitGrep(args, env) {
-			return false
+			return Decision{}
 		}
 	case subDiff, subStatus, subLog, subShow:
 		if slices.ContainsFunc(args, func(a string) bool { return !strings.HasPrefix(a, "-") && !laneOperand(a, env) }) {
-			return false
+			return Decision{}
 		}
 	default:
-		return false
+		return Decision{}
 	}
 
-	return judgeGit(words[1:], env, env.Cwd, false, true).Verdict != Deny
+	if d := judgeGit(words[1:], env, env.Cwd, false, true); d.Verdict == Deny {
+		return d
+	}
+
+	return Decision{Verdict: Allow}
 }
 
 // laneGitGrep is a `git grep` with known options and a pattern, every revision and pathspec inside the lane.
@@ -2265,7 +2279,7 @@ func (g *grepScan) operand(a string) bool {
 }
 
 // designFile is a path, relative to the cwd, that lies in the designer's lane or its issue's sweep or dump dir, the
-// main checkout's ui/ or docs/ui, or its own folder.
+// main checkout's ui/, docs/ui or docs/vocabulary.md, or its own folder.
 func designFile(p string, env *Env) bool {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(env.Cwd, p)
@@ -2273,6 +2287,7 @@ func designFile(p string, env *Env) bool {
 
 	return within(p, env.DesignLane) || within(p, env.DesignSweep) || within(p, env.DesignDump) ||
 		within(p, filepath.Join(env.Root, "ui")) || within(p, filepath.Join(env.Root, "docs", "ui")) ||
+		within(p, filepath.Join(env.Root, "docs", "vocabulary.md")) ||
 		within(p, filepath.Join(env.Root, sandboxset.AgentDir(agentDesigner)))
 }
 

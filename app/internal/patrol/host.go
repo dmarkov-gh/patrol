@@ -688,7 +688,7 @@ func (p *Patrol) RemoveWorktree(ctx context.Context, arg string) error {
 // TapPart answers the open ask of the part in arg with the option that cmd, ship or post, names.
 func (p *Patrol) TapPart(ctx context.Context, cmd, arg string) error { return p.tapPart(ctx, cmd, arg) }
 
-// PartCommand runs part-stop, part-reset, part-close or part-accept on the part in arg.
+// PartCommand runs part-stop, part-reset, part-threads, part-close or part-accept on the part in arg.
 func (p *Patrol) PartCommand(ctx context.Context, cmd, arg string) error {
 	return p.partCommand(ctx, cmd, arg)
 }

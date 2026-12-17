@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -39,6 +41,8 @@ type Autopilot struct {
 	fail         func(ctx context.Context, key, format string, args ...any)
 	parts        Parts
 	infra        []string
+	// traceRetryWait is the pause between tries to download a job's trace.
+	traceRetryWait time.Duration
 
 	mu sync.Mutex
 	// seen holds, per MR, the head and blocker of its last decisive catch-up check.
@@ -61,9 +65,14 @@ const (
 )
 
 const (
-	maxTraces = 5
-	removed   = "worktree and branch removed"
+	maxTraces     = 5
+	traceAttempts = 3
+
+	traceRetryPause = 2 * time.Second
+	removed         = "worktree and branch removed"
 )
+
+var errEmptyTrace = errors.New("empty trace")
 
 // reasonHelmBusy marks a job whose log shows helmBusy, which GitLab reports as a script failure.
 const (
@@ -93,7 +102,7 @@ func New(
 	p *paths.Paths, db *sql.DB, c *card.Cards, t *tasks.Tasks, s *session.Sessions, gl forge.Forge, ins *instruction.Instructions,
 ) *Autopilot {
 	return &Autopilot{paths: p, db: db, cards: c, tasks: t, sessions: s, gitlab: gl, instructions: ins,
-		say: func(string, ...any) {}, fail: func(context.Context, string, string, ...any) {}}
+		say: func(string, ...any) {}, fail: func(context.Context, string, string, ...any) {}, traceRetryWait: traceRetryPause}
 }
 
 // Parts takes a task MR's events into its part's steps; false leaves an event to the planner path.
@@ -731,20 +740,27 @@ func (a *Autopilot) ciFailed(ctx context.Context, m *mrwatch.MR) (note string, s
 
 // describeJobs names each failed job and saves the logs of the first maxTraces.
 func (a *Autopilot) describeJobs(ctx context.Context, m *mrwatch.MR, jobs []forge.Job) (names, logs []string) {
-	for i, j := range jobs {
-		names = append(names, j.Name+" ["+or(j.FailureReason, "failed")+"]")
+	for i := range jobs {
+		j := &jobs[i]
+		name := j.Name + " [" + or(j.FailureReason, "failed") + "]"
 
 		if i >= maxTraces {
+			names = append(names, name)
+
 			continue
 		}
 
 		f, busy := a.saveTrace(ctx, m, j.ID)
 		if f != "" {
 			logs = append(logs, f)
+		} else {
+			name += " [trace unavailable]"
 		}
 
+		names = append(names, name)
+
 		if busy {
-			jobs[i].FailureReason = reasonHelmBusy
+			j.FailureReason = reasonHelmBusy
 		}
 	}
 
@@ -782,11 +798,37 @@ func failedIDs(jobs []forge.Job) string {
 	return strings.Join(parts, ",")
 }
 
+// fetchTrace downloads a job's log, up to traceAttempts tries; an empty log counts as a failed try.
+func (a *Autopilot) fetchTrace(ctx context.Context, m *mrwatch.MR, job int64) (trace []byte, err error) {
+	for i := range traceAttempts {
+		if i > 0 && a.traceRetryWait > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("trace of job %d: %w", job, ctx.Err())
+			case <-time.After(a.traceRetryWait):
+			}
+		}
+
+		trace, err = a.gitlab.Trace(ctx, m.ProjectID, job)
+		if err == nil && len(bytes.TrimSpace(trace)) == 0 {
+			err = errEmptyTrace
+		}
+
+		if err == nil || ctx.Err() != nil {
+			return trace, err
+		}
+	}
+
+	return nil, err
+}
+
 // saveTrace writes a job's log to the card dir and returns its path from the checkout root, or "" when it could not; busy says the
-// log shows a helm release another operation holds.
+// log shows a helm release another operation holds. A log that stays empty or unreadable is journaled, never written.
 func (a *Autopilot) saveTrace(ctx context.Context, m *mrwatch.MR, job int64) (file string, busy bool) {
-	trace, err := a.gitlab.Trace(ctx, m.ProjectID, job)
+	trace, err := a.fetchTrace(ctx, m, job)
 	if err != nil {
+		a.log(ctx, m.Key, "autopilot", "job "+strconv.FormatInt(job, 10)+": trace unavailable: "+err.Error())
+
 		return "", false
 	}
 

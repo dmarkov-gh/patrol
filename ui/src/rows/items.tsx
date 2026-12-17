@@ -39,12 +39,14 @@ export type Inline = {
   cmd?: CmdProps
   link?: { href: string; title: string; ci?: boolean }
   merge?: MRRow // the Merge & tag button, which opens its window
+  view?: { title: string; onOpen: () => void } // a quiet document icon
 }
 
 export type Acts = { inline: Inline[]; menu: (MenuItem | false | undefined | '')[] }
 
 // An inline act as a `⋯` item; false for one with nothing to run or open.
-export function inlineItem({ cmd, link, merge }: Inline, onMerge?: () => void): MenuItem | false {
+export function inlineItem({ cmd, link, merge, view }: Inline, onMerge?: () => void): MenuItem | false {
+  if (view) return { label: view.title, icon: <FileText className={i} />, onSelect: view.onOpen, opens: true }
   if (merge)
     return {
       label: 'Merge & tag',
@@ -359,7 +361,7 @@ export function releaseActions(r: ReleaseRow): Acts {
   }
 }
 
-export function rolloutActions(r: RolloutRow): Acts {
+export function rolloutActions(r: RolloutRow, onReport?: () => void): Acts {
   const id = r.id
   return {
     inline: some<Inline>([
@@ -383,6 +385,7 @@ export function rolloutActions(r: RolloutRow): Acts {
           title: 'End the running check',
         },
       },
+      onReport && { key: 'report', view: { title: 'Report', onOpen: onReport } },
       ...ci(r.job_url),
       r.mr_url && { key: 'open', link: { href: r.mr_url, title: "Open the deploy's MR" } },
     ]),

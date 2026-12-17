@@ -75,8 +75,8 @@ func (p *Patrol) areaLog(run *area.Run) string {
 }
 
 // areaSchema is the run schema of agent: its outputs as its area row own bounds them.
-func areaSchema(tb *roles.Table, agent string, own *area.Area, levels []string) string {
-	return area.Schema(agent, boundOutputs(tb, agent, own), levels...)
+func areaSchema(tb *roles.Table, agent string, own *area.Area, levels, targets []string) string {
+	return area.Schema(agent, boundOutputs(tb, agent, own, len(targets) > 0), targets, levels...)
 }
 
 // hasOutput reports whether the run of agent may return the output.

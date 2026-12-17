@@ -10,7 +10,7 @@ import { CardHead, FLASH } from './widget'
 export const titleClass = (panel?: boolean) =>
   panel ? 'text-[11px] font-semibold tracking-wide text-mute uppercase' : 'text-[13px] font-semibold'
 
-// A card that starts collapsed; in a panel a flat list under a small heading.
+// A card, expanded at first in a wide tab; in a panel a flat list under a small heading, collapsed at first.
 export function Section({
   id,
   title,

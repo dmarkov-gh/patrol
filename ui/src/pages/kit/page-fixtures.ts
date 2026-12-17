@@ -35,7 +35,7 @@ import type {
   SubscriptionRow,
 } from '../../api/web'
 import type { Say } from '../../scene/spots'
-import type { Board, InstructionRow, InstructionUse, SessionRow } from '../../lib/types'
+import type { Board, InstructionRow, InstructionTarget, InstructionUse, SessionRow } from '../../lib/types'
 import type { DirectoryMember } from '../team'
 
 const now = () => Math.floor(Date.now() / 1000)
@@ -967,15 +967,93 @@ const INSTRUCTION_USE: InstructionUse[] = [
     used: 1200,
     limit: 8192,
   },
-  { agent: 'coder', kind: 'coder', roles: ['coder', 'step'], used: 8600, limit: 8192, over: true },
-  { agent: 'designer', kind: 'designer', roles: ['designer', 'area', 'step'], used: 3100, limit: 8192 },
+  { agent: 'reviewer', kind: 'reviewer', roles: ['reviewer', 'step'], used: 8600, limit: 8192, over: true },
+  { agent: 'editor', kind: 'editor', roles: ['editor', 'step'], used: 3100, limit: 8192 },
+]
+
+const INSTRUCTION_TARGETS: InstructionTarget[] = [
+  {
+    id: 'issues.triage',
+    title: 'Issue triage',
+    does: 'The steward reads it when it triages a new patrol issue or a message',
+    repos: 'none',
+    readers: ['steward'],
+    reads: [
+      { agent: 'steward', at: 'issue triage' },
+      { agent: 'steward', at: 'message run' },
+    ],
+  },
+  {
+    id: 'issues.review',
+    title: 'Issue review',
+    does: 'The reviewer reads it when it reviews the code of a patrol issue',
+    repos: 'none',
+    readers: ['reviewer'],
+    reads: [{ agent: 'reviewer', at: 'issue review' }],
+  },
+  {
+    id: 'errors.triage',
+    title: 'Error triage',
+    does: 'The mechanic reads it when it answers a message and in its deep pass',
+    repos: 'none',
+    readers: ['mechanic'],
+    reads: [
+      { agent: 'mechanic', at: 'message run' },
+      { agent: 'mechanic', at: 'deep run' },
+    ],
+  },
+  {
+    id: 'tasks.request',
+    title: 'Work request',
+    does: 'Work asked of a repo: the foreman reads it in its deep pass',
+    repos: 'required',
+    request: true,
+    readers: ['foreman'],
+    reads: [{ agent: 'foreman', at: 'deep run' }],
+  },
+  {
+    id: 'tasks.guide',
+    title: 'Design guide',
+    does: 'A small improvement of a repo: the planner reads it when it designs a task there',
+    repos: 'required',
+    request: true,
+    readers: ['planner'],
+    reads: [{ agent: 'planner', at: 'session' }],
+  },
+  {
+    id: 'tasks.texts',
+    title: 'Team texts',
+    does: "The editor reads it when it drafts a part's MR texts and replies",
+    repos: 'optional',
+    readers: ['editor'],
+    reads: [{ agent: 'editor', at: 'session' }],
+  },
+  {
+    id: 'tasks.review',
+    title: 'Part review',
+    does: 'The reviewer reads it when it reviews a part of our own task',
+    repos: 'optional',
+    readers: ['reviewer'],
+    reads: [{ agent: 'reviewer', at: 'part review' }],
+  },
+  {
+    id: 'reviews.review',
+    title: 'MR review',
+    does: "The reviewer reads it when it reviews another person's MR, the inspector in its deep pass",
+    repos: 'optional',
+    readers: ['reviewer', 'inspector'],
+    reads: [
+      { agent: 'reviewer', at: 'review pass' },
+      { agent: 'inspector', at: 'deep run' },
+    ],
+  },
 ]
 
 const INSTRUCTION_ROWS: InstructionRow[] = [
   {
     id: 41,
     text: 'Name every config key a change adds in the MR description',
-    target: '',
+    target: 'tasks.texts',
     source: 'user',
     state: 'on',
   },
@@ -983,7 +1061,7 @@ const INSTRUCTION_ROWS: InstructionRow[] = [
     id: 44,
     text: 'Read the steward board before you file an issue: most are already open',
     detail: 'List `patrol issue list` first, then file only what no open issue covers.',
-    target: 'repo:patrol agent:designer agent:architect',
+    target: 'issues.triage',
     source: 'area:steward',
     state: 'proposed',
     ask_off: true,
@@ -993,7 +1071,7 @@ const INSTRUCTION_ROWS: InstructionRow[] = [
   {
     id: 37,
     text: 'Drop the legacy health endpoint once every caller moved',
-    target: 'repo:pictures repo:lesson',
+    target: 'tasks.request',
     source: 'user',
     state: 'off-asked',
     ask_off: true,
@@ -1008,19 +1086,19 @@ const INSTRUCTION_ROWS: InstructionRow[] = [
   {
     id: 39,
     text: 'Use ages, never clock times, in rows',
-    target: 'repo:patrol agent:designer agent:coder',
+    target: '',
     source: 'user',
     state: 'off',
-    over: true,
-    rejected: 'rows still read clock times in two places',
+    rejected: 'it has no target',
   },
   {
     id: 29,
     text: 'Ask before a migration that rewrites a table',
-    target: 'repo:lesson agent:coder agent:architect',
+    target: 'tasks.review',
     source: 'user',
     state: 'on',
     over: true,
+    marks: [{ repo: 'lesson' }],
   },
 ]
 
@@ -1200,6 +1278,15 @@ const RUNTIME_READING: Reading = {
     { name: 'web.(*Server).stream', count: 14 },
     { name: 'cmux.(*Client).listen', count: 9 },
   ],
+  features: [
+    { name: 'items', goroutines: 150 },
+    { name: 'commands', goroutines: 110 },
+    { name: 'web', goroutines: 60 },
+    { name: '-', goroutines: 40 },
+    { name: 'sessions', goroutines: 25 },
+    { name: 'jobs', goroutines: 18 },
+    { name: 'runner', goroutines: 9 },
+  ],
   pools: {
     writer: { max: 1, open: 1, in_use: 1, idle: 0, waits: 3, wait_ms: 12 },
     read: { max: 8, open: 6, in_use: 2, idle: 4, waits: 0, wait_ms: 0 },
@@ -1319,6 +1406,10 @@ export function patrolRuntime(f: Fixture): { reading: Reading | null; err: strin
           stream_per_min: 0,
           builds: { count: 0 },
           funcs: r.funcs.slice(0, 3),
+          features: [
+            { name: 'items', goroutines: 20 },
+            { name: '-', goroutines: 10 },
+          ],
           goroutines: 30,
           queries: { writer: [], read: [] },
         },
@@ -2014,24 +2105,31 @@ function patrolRepos(f: Fixture): RepoFact[] {
   return REPO_FACTS
 }
 
-function patrolInstructions(f: Fixture): Pick<Board, 'instructions' | 'instruction_use'> {
-  if (blank(f)) return { instructions: [], instruction_use: [] }
+function patrolInstructions(f: Fixture): Pick<Board, 'instructions' | 'instruction_use' | 'instruction_targets'> {
+  const board = {
+    instructions: INSTRUCTION_ROWS,
+    instruction_use: INSTRUCTION_USE,
+    instruction_targets: INSTRUCTION_TARGETS,
+  }
+  if (blank(f)) return { ...board, instructions: [], instruction_use: [] }
   if (f === 'long')
     return {
+      ...board,
       instructions: [
-        { ...INSTRUCTION_ROWS[0], id: 51, text: LONG_TEXT, detail: LONG_TEXT, target: 'repo:acme/' + LONG_NAME },
+        {
+          ...INSTRUCTION_ROWS[0],
+          id: 51,
+          text: LONG_TEXT,
+          detail: LONG_TEXT,
+          marks: [{ repo: 'acme/' + LONG_NAME }],
+        },
         ...INSTRUCTION_ROWS,
       ],
-      instruction_use: INSTRUCTION_USE,
     }
   if (f === 'failing')
-    return {
-      instructions: INSTRUCTION_ROWS,
-      instruction_use: INSTRUCTION_USE.map(u => ({ ...u, used: 9000, over: true })),
-    }
-  if (f === 'waiting')
-    return { instructions: INSTRUCTION_ROWS.filter(w => w.state !== 'on'), instruction_use: INSTRUCTION_USE }
-  return { instructions: INSTRUCTION_ROWS, instruction_use: INSTRUCTION_USE }
+    return { ...board, instruction_use: INSTRUCTION_USE.map(u => ({ ...u, used: 9000, over: true })) }
+  if (f === 'waiting') return { ...board, instructions: INSTRUCTION_ROWS.filter(w => w.state !== 'on') }
+  return board
 }
 
 const areaAs = (agent: string, kind: string) => {

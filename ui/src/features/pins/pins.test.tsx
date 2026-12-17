@@ -59,7 +59,7 @@ import {
   reordered,
   SizePicker,
 } from './pins'
-import { BoardFixture } from '../../sdk'
+import { BoardFixture, PairContext } from '../../sdk'
 import { testBoard } from '../../sdk/testing'
 
 import type { PinBody, PinPart, PinsView, PinView as Served } from '../../sdk'
@@ -408,7 +408,7 @@ describe('own pins', () => {
   })
 
   it.each([
-    ['the server refuses', PIN_OWN_OFF, 'turned off by you: sample', ''],
+    ['the server refuses', PIN_OWN_OFF, 'sample lacks git.push: allow it in config.yml under sample.allow', ''],
     ['a phone may not send', PIN_OWN_FAIL, 'Act on the Mac for now', 'tailnet'],
   ])('keeps a button %s inert, its reason on the pin, in the Peek and in ⋯', async (_, pin, off, entry) => {
     const meta = document.createElement('meta')
@@ -435,7 +435,9 @@ describe('own pins', () => {
   it('writes the reason on its own line where no part takes text', () => {
     const meter: PinPart = { kind: 'meter', gauges: [{ label: 'done', percent: 40, tone: 'work' }] }
     render(<PinWidget pin={withBody(sized(PIN_OWN_OFF, '4x1'), { parts: [meter] })} />)
-    expect(within(screen.getByRole('link')).getByText('turned off by you: sample')).toBeTruthy()
+    expect(
+      within(screen.getByRole('link')).getByText('sample lacks git.push: allow it in config.yml under sample.allow'),
+    ).toBeTruthy()
   })
 
   it('writes a clock and an age after their text', () => {
@@ -1260,6 +1262,11 @@ describe('PinsBlock', () => {
     render(block({ onEdit }))
     fireEvent.click(screen.getByRole('button', { name: 'Edit pins' }))
     expect(onEdit).toHaveBeenCalledTimes(1)
+  })
+
+  it('draws no Pins open link when paired', () => {
+    render(<PairContext.Provider value={{ paired: true, wideRoute: '' }}>{block()}</PairContext.Provider>)
+    expect(screen.queryByRole('link', { name: 'Open Pins' })).toBeNull()
   })
 
   it('lays the pins out on a grid of 6 square columns with col-span and row-span', () => {

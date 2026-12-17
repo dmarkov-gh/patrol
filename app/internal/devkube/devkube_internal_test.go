@@ -22,6 +22,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"patrol/internal/proc"
 )
 
 var errBoom = errors.New("boom")
@@ -1025,7 +1027,7 @@ func TestCheckMakeSmuggling(t *testing.T) {
 			m := newMakeRepo(t)
 			put(t, m.w, n, b)
 
-			if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+			if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 				t.Errorf("CheckMakeRun %s %q accepted: %v", n, b, err)
 			}
 		}
@@ -1066,13 +1068,13 @@ func TestCheckMakeRunEnv(t *testing.T) {
 	t.Parallel()
 
 	m := newMakeRepo(t)
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); err != nil {
 		t.Fatalf("clean: %v", err)
 	}
 
 	put(t, m.w, ".env", "A=rel/path\n")
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); err != nil {
 		t.Errorf("relative .env: %v", err)
 	}
 
@@ -1082,7 +1084,7 @@ func TestCheckMakeRunEnv(t *testing.T) {
 	} {
 		put(t, m.w, ".env", e+"\n")
 
-		if err := CheckMakeRun(m.w, m.r, nil, nil, nil); err != nil {
+		if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); err != nil {
 			t.Errorf("%q refused: %v", e, err)
 		}
 	}
@@ -1094,9 +1096,67 @@ func TestCheckMakeRunEnv(t *testing.T) {
 	} {
 		put(t, m.w, ".env", e+"\n")
 
-		if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+		if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 			t.Errorf("%q accepted", e)
 		}
+	}
+}
+
+func TestCheckMakeEnvInheritedValue(t *testing.T) {
+	const path = "/var/cache/go-build"
+
+	hostPath := os.Getenv("PATH")
+
+	t.Setenv("GOCACHE", path)
+
+	for _, n := range []string{"PATH", "SHELL", "MAKEFLAGS", "GIT_DIR", "PATROL_X"} {
+		t.Setenv(n, path)
+	}
+
+	m := newMakeRepo(t)
+
+	for _, c := range []struct {
+		line string
+		ok   bool
+	}{
+		{"GOCACHE=" + path, true},
+		{"GOCACHE=/var/cache/other", false},
+		{`GOCACHE="` + path + `"`, false},
+		{"PATH=" + path, false},
+		{"SHELL=" + path, false},
+		{"MAKEFLAGS=" + path, false},
+		{"GIT_DIR=" + path, false},
+		{"PATROL_X=" + path, false},
+	} {
+		put(t, m.w, ".env", c.line+"\n")
+
+		for name, err := range map[string]error{
+			"CheckMake":    CheckMake(m.w),
+			"CheckMakeRun": CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil),
+		} {
+			if c.ok && err != nil || !c.ok && !errors.Is(err, ErrArg) {
+				t.Errorf("%s %q: %v", name, c.line, err)
+			}
+		}
+	}
+
+	t.Setenv("PATH", hostPath)
+
+	if err := os.Unsetenv("GOCACHE"); err != nil {
+		t.Fatal(err)
+	}
+
+	def := proc.DefaultGoCaches(t.Context())["GOCACHE"]
+	put(t, m.w, ".env", "GOCACHE="+def+"\n")
+
+	if err := errors.Join(CheckMake(m.w), CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil)); def == "" || err != nil {
+		t.Errorf("go default %q: %v", def, err)
+	}
+
+	put(t, m.w, ".env", "GOCACHE="+path+"\n")
+
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+		t.Errorf("unset GOCACHE, other path: %v", err)
 	}
 }
 
@@ -1111,7 +1171,7 @@ func TestCheckMakeRunEnvFiles(t *testing.T) {
 		m := newMakeRepo(t)
 		put(t, m.w, c.name, c.body)
 
-		if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+		if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 			t.Errorf("%s %q accepted: %v", c.name, c.body, err)
 		}
 	}
@@ -1119,7 +1179,7 @@ func TestCheckMakeRunEnvFiles(t *testing.T) {
 	m := newMakeRepo(t)
 	put(t, m.w, ".env.ci", "X=ok\n")
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); err != nil {
 		t.Errorf("good .env.ci: %v", err)
 	}
 
@@ -1133,13 +1193,13 @@ func TestCheckMakeRunEnvFiles(t *testing.T) {
 
 		put(t, mi.w, ".env.ci", "ENV_CI_FILE_PATH=sub/x\n")
 
-		if err := CheckMakeRun(mi.w, mi.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+		if err := CheckMakeRun(t.Context(), mi.w, mi.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 			t.Errorf("%q with ENV_CI_FILE_PATH accepted: %v", inc, err)
 		}
 
 		put(t, mi.w, ".env.ci", "X=ok\n")
 
-		if err := CheckMakeRun(mi.w, mi.r, nil, nil, nil); err != nil {
+		if err := CheckMakeRun(t.Context(), mi.w, mi.r, nil, nil, nil); err != nil {
 			t.Errorf("%q with X=ok: %v", inc, err)
 		}
 	}
@@ -1149,7 +1209,7 @@ func TestCheckMakeRunEnvFiles(t *testing.T) {
 		put(t, d, "Makefile", "include Makefile.base\n")
 	}
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("include Makefile.base accepted: %v", err)
 	}
 }
@@ -1162,33 +1222,33 @@ func TestCheckMakeRunEnvSameAsCheckout(t *testing.T) {
 		put(t, d, ".env.example", "SESSION_PATH=/\n")
 	}
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); err != nil {
 		t.Errorf("identical .env.example: %v", err)
 	}
 
 	put(t, m.w, ".env.example", "SESSION_PATH=/\nOTHER=/x\n")
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("changed .env.example accepted: %v", err)
 	}
 
 	put(t, m.w, ".env.example", "SESSION_PATH=/\nA=b\n")
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("differing .env.example accepted: %v", err)
 	}
 
 	n := newMakeRepo(t)
 	put(t, n.w, ".env.example", "SESSION_PATH=/\n")
 
-	if err := CheckMakeRun(n.w, n.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), n.w, n.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("worktree-only .env.example accepted: %v", err)
 	}
 
 	o := newMakeRepo(t)
 	put(t, o.w, ".env", "A=/x\n")
 
-	if err := CheckMakeRun(o.w, o.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), o.w, o.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("worktree-only .env accepted: %v", err)
 	}
 }
@@ -1201,7 +1261,7 @@ func TestCheckMakeRunEnvSameSkipsLineRules(t *testing.T) {
 		put(t, d, ".env", "A=b c\n")
 	}
 
-	if err := CheckMakeRun(p.w, p.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), p.w, p.r, nil, nil, nil); err != nil {
 		t.Errorf("identical .env refused: %v", err)
 	}
 
@@ -1212,20 +1272,20 @@ func TestCheckMakeRunEnvSameSkipsLineRules(t *testing.T) {
 		put(t, d, ".env.example", ref)
 	}
 
-	if err := CheckMakeRun(q.w, q.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), q.w, q.r, nil, nil, nil); err != nil {
 		t.Errorf("identical .env.example with ${VAR} refused: %v", err)
 	}
 
 	put(t, q.w, ".env.example", ref+"A=b\n")
 
-	if err := CheckMakeRun(q.w, q.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), q.w, q.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("changed .env.example with ${VAR} accepted: %v", err)
 	}
 
 	u := newMakeRepo(t)
 	put(t, u.w, ".env.example", ref)
 
-	if err := CheckMakeRun(u.w, u.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), u.w, u.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("worktree-only .env.example with ${VAR} accepted: %v", err)
 	}
 
@@ -1235,7 +1295,7 @@ func TestCheckMakeRunEnvSameSkipsLineRules(t *testing.T) {
 		put(t, d, ".env.ci", "ENV_CI_FILE_PATH=sub/x\n")
 	}
 
-	if err := CheckMakeRun(v.w, v.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), v.w, v.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("identical .env.ci naming an include accepted: %v", err)
 	}
 }
@@ -1247,13 +1307,13 @@ func TestCheckMakeRunCtmpl(t *testing.T) {
 	put(t, m.w, ".env.demo.ctmpl", "{{- with $service := secret \"a/data/b\" }}\n")
 	put(t, m.w, ".env.demo.local.ctmpl", "{{- with $service := secret \"a/data/b\" }}\n")
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); err != nil {
 		t.Errorf(".ctmpl templates: %v", err)
 	}
 
 	put(t, m.w, ".env.local", "X=/abs\n")
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("bad .env.local beside .ctmpl accepted: %v", err)
 	}
 
@@ -1262,7 +1322,7 @@ func TestCheckMakeRunCtmpl(t *testing.T) {
 		put(t, d, "Makefile", "include .env.demo.ctmpl\n")
 	}
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("include .env.demo.ctmpl accepted: %v", err)
 	}
 }
@@ -1275,7 +1335,7 @@ func TestCheckMakeRunLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("link out accepted: %v", err)
 	}
 
@@ -1289,7 +1349,7 @@ func TestCheckMakeRunLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); err != nil {
 		t.Errorf("link also in root: %v", err)
 	}
 }
@@ -1304,21 +1364,21 @@ func TestCheckMakeRunDeps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); err != nil {
 		t.Errorf("node_modules link: %v", err)
 	}
 
 	put(t, m.w, "vendor/a/Makefile", "c:\n")
 	put(t, m.w, "vendor/a/b.mk", "c:\n")
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); err != nil {
 		t.Errorf("vendor Makefile refused: %v", err)
 	}
 
 	put(t, m.w, "Makefile", "include vendor/a/b.mk\n")
 	put(t, m.r, "Makefile", "include vendor/a/b.mk\n")
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("include of vendor accepted: %v", err)
 	}
 }
@@ -1330,7 +1390,7 @@ func TestCheckMakeRunSources(t *testing.T) {
 	m := newMakeRepo(t)
 	put(t, m.w, "Makefile", "a:\n\tid\n")
 
-	err := CheckMakeRun(m.w, m.r, nil, nil, nil)
+	err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil)
 	if !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), "Makefile") {
 		t.Errorf("tampered Makefile accepted: %v", err)
 	}
@@ -1338,7 +1398,7 @@ func TestCheckMakeRunSources(t *testing.T) {
 	put(t, m.w, "Makefile", "a:\n")
 	put(t, m.w, "sub/y.mk", "c:\n")
 
-	err = CheckMakeRun(m.w, m.r, nil, nil, nil)
+	err = CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil)
 	if !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), m.r) || !strings.Contains(err.Error(), "y.mk") {
 		t.Errorf("extra .mk accepted: %v", err)
 	}
@@ -1349,7 +1409,7 @@ func TestCheckMakeRunSources(t *testing.T) {
 
 	put(t, m.w, "sub/Makefile", "d:\n")
 
-	err = CheckMakeRun(m.w, m.r, nil, nil, nil)
+	err = CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil)
 	if !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), "Makefile") {
 		t.Errorf("sub/Makefile accepted: %v", err)
 	}
@@ -1374,24 +1434,24 @@ func TestCheckMakeRunApplied(t *testing.T) {
 		"x.mk":     {blobHash("b:\n\techo bumped\n")},
 	}
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, applied); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, applied); err != nil {
 		t.Errorf("applied Makefile and x.mk refused: %v", err)
 	}
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("unrecorded Makefile accepted: %v", err)
 	}
 
 	put(t, m.w, "Makefile", "a:\n\techo worker\n")
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, applied); !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), "differs") {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, applied); !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), "differs") {
 		t.Errorf("edited after apply accepted: %v", err)
 	}
 
 	put(t, m.w, "Makefile", "a:\n\techo bumped\n")
 
 	wrongRel := map[string][]string{"x.mk": {blobHash("a:\n\techo bumped\n")}}
-	if err := CheckMakeRun(m.w, m.r, nil, nil, wrongRel); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, wrongRel); !errors.Is(err, ErrArg) {
 		t.Errorf("hash recorded for another path accepted: %v", err)
 	}
 }
@@ -1403,7 +1463,7 @@ func TestCheckMakeRunAppliedIncludes(t *testing.T) {
 	body := "include evil.sh\na:\n"
 	put(t, m.w, "Makefile", body)
 
-	err := CheckMakeRun(m.w, m.r, nil, nil, map[string][]string{"Makefile": {blobHash(body)}})
+	err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, map[string][]string{"Makefile": {blobHash(body)}})
 	if !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), "unvetted") {
 		t.Errorf("applied Makefile with an unvetted include accepted: %v", err)
 	}
@@ -1437,11 +1497,11 @@ func TestCheckMakeRunFollowed(t *testing.T) {
 	}
 
 	m := fresh()
-	if err := CheckMakeRun(m.w, m.r, nil, followed, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, followed, nil); err != nil {
 		t.Errorf("followed files refused: %v", err)
 	}
 
-	if err := CheckMakeRun(m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Errorf("accepted without the followed tip: %v", err)
 	}
 
@@ -1460,7 +1520,7 @@ func TestCheckMakeRunFollowed(t *testing.T) {
 		m = fresh()
 		change(m.w)
 
-		if err := CheckMakeRun(m.w, m.r, nil, followed, nil); !errors.Is(err, ErrArg) {
+		if err := CheckMakeRun(t.Context(), m.w, m.r, nil, followed, nil); !errors.Is(err, ErrArg) {
 			t.Errorf("%s accepted: %v", name, err)
 		}
 	}
@@ -1469,7 +1529,7 @@ func TestCheckMakeRunFollowed(t *testing.T) {
 	held["Makefile"] = "include evil.sh\na:\n"
 	put(t, m.w, "Makefile", held["Makefile"])
 
-	if err := CheckMakeRun(m.w, m.r, nil, followed, nil); !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), "unvetted") {
+	if err := CheckMakeRun(t.Context(), m.w, m.r, nil, followed, nil); !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), "unvetted") {
 		t.Errorf("followed Makefile with an unvetted include accepted: %v", err)
 	}
 }
@@ -1570,11 +1630,11 @@ func TestCheckMakeRunBaseAheadOfCheckout(t *testing.T) {
 	b := newBaseRepo(t)
 	s := b.snap(t)
 
-	if err := CheckMakeRun(s, b.root, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), s, b.root, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Fatalf("the checkout alone accepted: %v", err)
 	}
 
-	if err := CheckMakeRun(s, b.root, b.base(t, b.head), nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), s, b.root, b.base(t, b.head), nil, nil); err != nil {
 		t.Fatalf("files of the base refused: %v", err)
 	}
 }
@@ -1605,7 +1665,7 @@ func TestCheckMakeRunBaseBranchEdit(t *testing.T) {
 		s := b.snap(t)
 		edit(s)
 
-		if err := CheckMakeRun(s, b.root, base, nil, nil); !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), filepath.Base(name)) {
+		if err := CheckMakeRun(t.Context(), s, b.root, base, nil, nil); !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), filepath.Base(name)) {
 			t.Errorf("edit of %s accepted: %v", name, err)
 		}
 	}
@@ -1621,7 +1681,7 @@ func TestCheckMakeRunBaseMovedRef(t *testing.T) {
 	s := b.snap(t)
 	put(t, s, "Makefile", forgedMakefile)
 
-	if err := CheckMakeRun(s, b.root, b.base(t, b.head), nil, nil); !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), "Makefile") {
+	if err := CheckMakeRun(t.Context(), s, b.root, b.base(t, b.head), nil, nil); !errors.Is(err, ErrArg) || !strings.Contains(err.Error(), "Makefile") {
 		t.Fatalf("Makefile of the moved ref accepted: %v", err)
 	}
 }
@@ -1682,7 +1742,7 @@ func TestGitBaseForgedObject(t *testing.T) {
 			s := b.snap(t)
 			put(t, s, "Makefile", forgedMakefile)
 
-			if err = CheckMakeRun(s, b.root, base, nil, nil); !errors.Is(err, ErrArg) {
+			if err = CheckMakeRun(t.Context(), s, b.root, base, nil, nil); !errors.Is(err, ErrArg) {
 				t.Fatalf("Makefile of the forged object accepted: %v", err)
 			}
 		})
@@ -1697,17 +1757,17 @@ func TestCheckMakeRunBaseEnvSame(t *testing.T) {
 	s := b.snap(t)
 	put(t, s, ".env", "A=b c\n")
 
-	if err := CheckMakeRun(s, b.root, nil, nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), s, b.root, nil, nil, nil); !errors.Is(err, ErrArg) {
 		t.Fatalf(".env accepted without the base: %v", err)
 	}
 
-	if err := CheckMakeRun(s, b.root, b.base(t, b.head), nil, nil); err != nil {
+	if err := CheckMakeRun(t.Context(), s, b.root, b.base(t, b.head), nil, nil); err != nil {
 		t.Fatalf(".env of the base refused: %v", err)
 	}
 
 	put(t, s, ".env", "A=b d\n")
 
-	if err := CheckMakeRun(s, b.root, b.base(t, b.head), nil, nil); !errors.Is(err, ErrArg) {
+	if err := CheckMakeRun(t.Context(), s, b.root, b.base(t, b.head), nil, nil); !errors.Is(err, ErrArg) {
 		t.Fatalf("edited .env accepted: %v", err)
 	}
 }

@@ -525,6 +525,110 @@ func TestRefreshReviewForwardsReplies(t *testing.T) {
 	}
 }
 
+func TestForwardRepliesOfDoneReview(t *testing.T) {
+	t.Parallel()
+
+	const replied = `[{"id":"d1","notes":[
+		{"author":{"username":"me"},"resolvable":true,"resolved":true,"created_at":"2026-01-01T00:00:00Z","body":"fix"},
+		{"author":{"username":"ann"},"created_at":"2026-01-02T00:00:00Z","body":"done"}]}]`
+
+	gl := &fakeGL{discussions: map[string]string{"1": replied, "2": replied, "3": replied}}
+	p := reviewPatrol(t, gl)
+	done := []tracker.State{tracker.StateWorking, tracker.StateDone}
+	listed := fileMR(t, p, "1", "a1", "success", done...)
+	gone := fileMR(t, p, "2", "a1", "success", done...)
+	stopped := fileMR(t, p, "3", "a1", "success", waitingStates...)
+
+	noErr(t, p.tracker.SetRun(t.Context(), stopped, tracker.AuthorUser, tracker.RunStop))
+
+	for range 2 {
+		noErr(t, p.forwardReplies(t.Context(), []string{glWeb + "1", glWeb + "3"}))
+	}
+
+	for id, want := range map[int64]int{listed: 1, gone: 0, stopped: 0} {
+		if i, err := p.tracker.Get(t.Context(), id); err != nil || len(i.Extra.Replies) != want || len(i.Extra.Unread()) != want {
+			t.Errorf("#%d keeps %q %v, want %d", id, i.Extra.Replies, err, want)
+		}
+	}
+
+	msgs, err := p.areaRuns().Messages(t.Context(), leader.Inspector, 10, false)
+	if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Body, "d1: done") {
+		t.Fatalf("messages %+v %v, want the listed review's reply told once", msgs, err)
+	}
+}
+
+func TestPollKeepsReviewStartedAgain(t *testing.T) {
+	t.Parallel()
+
+	gl := &fakeGL{
+		mrs:       map[string]string{"1": mrJSON("a1", "opened", "success", false, "me")},
+		approvals: map[string]string{"1": `{"approved_by":[{"user":{"username":"me"}}]}`},
+	}
+	p := reviewPatrol(t, gl)
+	p.runner = issueflow.Build(p.paths, p.tracker, p.sessions, &issueflow.Config{})
+
+	// No poll has seen the approval yet, so the command marks it.
+	id := fileMR(t, p, "1", "a1", "success", tracker.StateWorking, tracker.StateDone)
+	arg := strconv.FormatInt(id, 10)
+
+	if _, err := p.command(t.Context(), cmdReviewTake, arg+" -- look at the lock"); err != nil {
+		t.Fatal(err)
+	}
+
+	noErr(t, p.refreshReview(t.Context(), id))
+
+	if i := wantItem(t, p, id, tracker.StateWorking, "a1"); i.Extra.Verdict != contract.VerdictApprove {
+		t.Errorf("verdict %q, want the standing approval's mark", i.Extra.Verdict)
+	}
+
+	cs, err := p.tracker.Comments(t.Context(), id)
+	if err != nil || len(cs) == 0 || cs[0].Body != "look at the lock" {
+		t.Errorf("comments %+v %v, want the note", cs, err)
+	}
+}
+
+func TestNewApprovalSettlesReviewStartedAgain(t *testing.T) {
+	t.Parallel()
+
+	gl := &fakeGL{mrs: map[string]string{"1": mrJSON("a1", "opened", "success", false, "me")}}
+	p := reviewPatrol(t, gl)
+	p.runner = issueflow.Build(p.paths, p.tracker, p.sessions, &issueflow.Config{})
+
+	// The marks outlived an approval the MR no longer has.
+	id := fileMR(t, p, "1", "a1", "success", tracker.StateWorking, tracker.StateDone)
+	noErr(t, p.tracker.SetExtra(t.Context(), id, tracker.RolePatrol, func(x *tracker.Extra) {
+		x.Auto, x.Verdict = true, contract.VerdictApprove
+	}))
+
+	if _, err := p.command(t.Context(), cmdReviewTake, strconv.FormatInt(id, 10)); err != nil {
+		t.Fatal(err)
+	}
+
+	if i := wantItem(t, p, id, tracker.StateWorking, "a1"); i.Extra.Auto || i.Extra.Verdict != "" {
+		t.Errorf("auto %t, verdict %q, want no mark of the dropped approval", i.Extra.Auto, i.Extra.Verdict)
+	}
+
+	gl.approvals = map[string]string{"1": `{"approved_by":[{"user":{"username":"me"}}]}`}
+
+	noErr(t, p.refreshReview(t.Context(), id))
+	wantItem(t, p, id, tracker.StateDone, "a1")
+}
+
+func TestTakeRefusesClosedMR(t *testing.T) {
+	t.Parallel()
+
+	p := reviewPatrol(t, &fakeGL{mrs: map[string]string{"1": mrJSON("a1", "merged", "success", false, "me")}})
+	p.runner = issueflow.Build(p.paths, p.tracker, p.sessions, &issueflow.Config{})
+	id := fileMR(t, p, "1", "a1", "success", tracker.StateWorking, tracker.StateDone)
+
+	_, err := p.command(t.Context(), cmdReviewTake, strconv.FormatInt(id, 10))
+	if err == nil || !strings.Contains(err.Error(), "closed or merged") {
+		t.Fatalf("err %v, want the closed MR named", err)
+	}
+
+	wantItem(t, p, id, tracker.StateDone, "a1")
+}
+
 func TestInspectorDeepListsNewFindings(t *testing.T) {
 	t.Parallel()
 

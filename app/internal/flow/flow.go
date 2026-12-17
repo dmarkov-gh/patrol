@@ -119,12 +119,16 @@ type Input struct {
 	Plain        []string         // the files outside git the land writes
 	Threads      *tracker.Threads // a part's newest threads doc
 	ThreadsAt    int64            // when it was stored
-	Limits       Limits           // zero: DefaultLimits
-	Bare         bool             // a part with no spec; the zero value means it has one
-	Pick         []string         // the names the user must pick one from before a ship
-	Proposals    int              // a part's proposals the user has neither applied nor rejected
-	Moved        []MovedFile      // an issue's waiting proposals of files outside git whose live file changed since
-	RejectedAt   int64            // when the user last rejected one of a part's proposals
+	// ResolvedThreads are the ids of the doc's threads settled on the MR, read only once a Post follows the thread round.
+	ResolvedThreads []string
+	// ThreadsUnread says the question threads' state on the MR is not read yet.
+	ThreadsUnread bool
+	Limits        Limits      // zero: DefaultLimits
+	Bare          bool        // a part with no spec; the zero value means it has one
+	Pick          []string    // the names the user must pick one from before a ship
+	Proposals     int         // a part's proposals the user has neither applied nor rejected
+	Moved         []MovedFile // an issue's waiting proposals of files outside git whose live file changed since
+	RejectedAt    int64       // when the user last rejected one of a part's proposals
 
 	ChecksRetriedAfter int64 // the newest step when a leader's checks retry carried text; 0 for none
 	AcceptRetrySeq     int64 // the feed seq of the newest retry not made by patrol, the only one that voids an accept

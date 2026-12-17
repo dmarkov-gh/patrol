@@ -358,6 +358,24 @@ func (r *Runner) fileStepAsks(ctx context.Context, st *tracker.Step, kind tracke
 	}
 }
 
+// groomPart records a groom split's part as groomed by the split's own groom, which puts its card's asks and step asks.
+func (r *Runner) groomPart(ctx context.Context, st *tracker.Step, id int64, g *tracker.Groom) error {
+	part, err := r.t.StartStep(ctx, id, tracker.StepGroom, tracker.RoleLead, tracker.Tier{Model: st.Model, Effort: st.Effort})
+	if err != nil {
+		return err
+	}
+
+	end := tracker.End{Result: tracker.ResGroomed,
+		Output: tracker.Output{Report: fmt.Sprintf("Split from #%d by its groom.", st.Item), Groom: g}}
+	if _, err = r.t.EndStep(ctx, part.ID, &end); err != nil {
+		return err
+	}
+
+	r.fileStepAsks(ctx, &part, tracker.KindIssue, &end)
+
+	return nil
+}
+
 // dropOverturned closes what an amended card no longer files, before its lines are filed or added to a stale check.
 func (r *Runner) dropOverturned(ctx context.Context, st *tracker.Step) {
 	ids, err := r.asks.DropOverturned(ctx, st.Item)
@@ -432,25 +450,35 @@ func (r *Runner) readAskShot(st *tracker.Step, run string, rerr error, p string)
 	return data, nil
 }
 
-// checkStepAsks joins the refusals of the issue step's asks, so the step ends lost with them; an ask refused only for a
-// command in its text is marked AsIs instead, its refusal in refused.
+// checkStepAsks joins the refusals of the issue step's asks, a groom split's parts' included, so the step ends lost with
+// them; an ask refused only for a command in its text is marked AsIs instead, its refusal in refused.
 func (r *Runner) checkStepAsks(ctx context.Context, st *tracker.Step, end *tracker.End) (refused, err error) {
-	asks := stepAsksOf(st, tracker.KindIssue, end)
+	lists := [][]tracker.StepAsk{stepAsksOf(st, tracker.KindIssue, end)}
 
-	errs := []error{r.askShots(st, asks)}
+	if st.Step == tracker.StepGroom && end.Result == tracker.ResSplit {
+		for k := range end.Output.Parts {
+			if g := end.Output.Parts[k].Groom; g != nil {
+				lists = append(lists, g.StepAsks)
+			}
+		}
+	}
 
-	var texts []error
+	var errs, texts []error
 
-	for k := range asks {
-		err := r.asks.CheckStepAsk(ctx, st.Item, st.Step, &asks[k])
+	for _, asks := range lists {
+		errs = append(errs, r.askShots(st, asks))
 
-		switch {
-		case err == nil:
-		case errors.Is(err, contract.ErrCommandText):
-			asks[k].AsIs = true
-			texts = append(texts, fmt.Errorf("step ask %q: %w", asks[k].Text, err))
-		default:
-			errs = append(errs, fmt.Errorf("step ask %q: %w", asks[k].Text, err))
+		for k := range asks {
+			err := r.asks.CheckStepAsk(ctx, st.Item, st.Step, &asks[k])
+
+			switch {
+			case err == nil:
+			case errors.Is(err, contract.ErrCommandText):
+				asks[k].AsIs = true
+				texts = append(texts, fmt.Errorf("step ask %q: %w", asks[k].Text, err))
+			default:
+				errs = append(errs, fmt.Errorf("step ask %q: %w", asks[k].Text, err))
+			}
 		}
 	}
 

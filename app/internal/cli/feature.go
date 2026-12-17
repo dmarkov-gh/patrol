@@ -133,7 +133,7 @@ func (c *FeatureCheckCmd) Run(k *Ctx) error {
 		return terr
 	}
 
-	if err = localtest.Check(k.Context, a.Paths.Root, dir, c.Name); err != nil {
+	if err = localtest.Check(k.Context, a.Paths.Root, dir, c.Name, os.Stdout); err != nil {
 		return exitError{err, 1}
 	}
 

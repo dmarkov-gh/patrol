@@ -17,13 +17,14 @@ func builtCPU(t *testing.T) string {
 	t.Helper()
 
 	return writeCPU(t,
-		cpuStack{3 * time.Second, []string{"spin", "work", "work", "main"}},
-		cpuStack{time.Second, []string{"idle", "main"}})
+		cpuStack{3 * time.Second, []string{"spin", "work", "work", "main"}, ""},
+		cpuStack{time.Second, []string{"idle", "main"}, ""})
 }
 
 type cpuStack struct {
 	d         time.Duration
 	leafFirst []string
+	task      string
 }
 
 // writeCPU writes a capture dir whose CPU profile holds the stacks.
@@ -38,6 +39,9 @@ func writeCPU(t *testing.T, stacks ...cpuStack) string {
 
 	for _, st := range stacks {
 		s := &pprofile.Sample{Value: []int64{1, int64(st.d)}}
+		if st.task != "" {
+			s.Label = map[string][]string{"task": {st.task}}
+		}
 
 		for _, name := range st.leafFirst {
 			if locs[name] == nil {
@@ -71,6 +75,32 @@ func writeCPU(t *testing.T, stacks ...cpuStack) string {
 	return dir
 }
 
+func TestLoadCPUTasks(t *testing.T) {
+	t.Parallel()
+
+	const step = "modernc.org/sqlite/lib.Xsqlite3_step"
+
+	dir := writeCPU(t,
+		cpuStack{2 * time.Second, []string{step, "a"}, "events/play"},
+		cpuStack{time.Second, []string{"a"}, "events/play"},
+		cpuStack{5 * time.Second, []string{"b"}, ""},
+		cpuStack{time.Second, []string{"c"}, "web/stream"})
+
+	got, err := profile.LoadCPU(dir, 10)
+	if err != nil || got == nil {
+		t.Fatalf("LoadCPU = %v, %v", got, err)
+	}
+
+	want := []profile.Task{
+		{Name: "-", CPU: 5 * time.Second},
+		{Name: "events/play", CPU: 3 * time.Second, SQL: 2 * time.Second},
+		{Name: "web/stream", CPU: time.Second},
+	}
+	if !slices.Equal(got.Tasks, want) {
+		t.Errorf("Tasks = %v, want %v", got.Tasks, want)
+	}
+}
+
 func TestLoadCPUSQLiteCallers(t *testing.T) {
 	t.Parallel()
 
@@ -85,11 +115,11 @@ func TestLoadCPUSQLiteCallers(t *testing.T) {
 	)
 
 	dir := writeCPU(t,
-		cpuStack{3 * time.Second, []string{step, held, query, sdk, list, "runtime.x", page, "patrol/internal/cli.run"}},
-		cpuStack{2 * time.Second, []string{next, list, page}},
-		cpuStack{4 * time.Second, []string{next, page}},
-		cpuStack{time.Second, []string{step, held, query}},
-		cpuStack{8 * time.Second, []string{"patrol/internal/dashboard.render", page}})
+		cpuStack{3 * time.Second, []string{step, held, query, sdk, list, "runtime.x", page, "patrol/internal/cli.run"}, ""},
+		cpuStack{2 * time.Second, []string{next, list, page}, ""},
+		cpuStack{4 * time.Second, []string{next, page}, ""},
+		cpuStack{time.Second, []string{step, held, query}, ""},
+		cpuStack{8 * time.Second, []string{"patrol/internal/dashboard.render", page}, ""})
 
 	got, err := profile.LoadCPU(dir, 1)
 	if err != nil || got == nil {
@@ -106,8 +136,8 @@ func TestCPUMatch(t *testing.T) {
 	t.Parallel()
 
 	dir := writeCPU(t,
-		cpuStack{3 * time.Second, []string{"a.read.func1", "a.read.func1", "main"}},
-		cpuStack{time.Second, []string{"a.readAll", "main"}})
+		cpuStack{3 * time.Second, []string{"a.read.func1", "a.read.func1", "main"}, ""},
+		cpuStack{time.Second, []string{"a.readAll", "main"}, ""})
 
 	got, err := profile.LoadCPU(dir, 1)
 	if err != nil || got == nil {

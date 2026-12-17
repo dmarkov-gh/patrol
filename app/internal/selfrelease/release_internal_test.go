@@ -135,12 +135,14 @@ func TestReleasePushesOneCommit(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t, true)
-	f.commit("Add b", "b.txt")
+	f.commit("[issue/1-b] Add b", "b.txt")
 	f.git(f.root, "branch", "lane")
-	main := f.commit("Add c", "c.txt")
+	main := f.commit("[lane] Add c", "c.txt")
 	lane := f.git(f.root, "rev-parse", "lane")
 
-	if err := f.releaser().Release(f.ctx(), "v1.0.1", ""); err != nil {
+	const notes = "## Board\n\n- Rows open faster\n\n## Updates\n\n- The text is yours to edit"
+
+	if err := f.releaser().Release(f.ctx(), "v1.0.1", "\n"+notes+"\n"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -151,7 +153,7 @@ func TestReleasePushesOneCommit(t *testing.T) {
 		t.Errorf("origin:\n%s", f.refs(f.origin))
 	}
 
-	if msg := f.git(f.origin, "log", "-1", "--format=%B", "main"); msg != "v1.0.1\n\nAdd c\nAdd b" {
+	if msg := f.git(f.origin, "log", "-1", "--format=%B", "main"); msg != "v1.0.1\n\n"+notes {
 		t.Errorf("message %q", msg)
 	}
 
@@ -164,7 +166,7 @@ func TestReleasePushesOneCommit(t *testing.T) {
 		t.Errorf("local:\n%s", f.refs(f.root))
 	}
 
-	if !slices.Equal(f.kinds, []string{KindStarted, KindPushed}) || f.runs[1].SHA != pushed || f.runs[1].Notes != "Add c\nAdd b" {
+	if !slices.Equal(f.kinds, []string{KindStarted, KindPushed}) || f.runs[1].SHA != pushed || f.runs[1].Notes != notes {
 		t.Errorf("journal %v %+v", f.kinds, f.runs)
 	}
 
@@ -198,11 +200,11 @@ func TestReleaseCoAuthors(t *testing.T) {
 	land(3, "bob <bob@x>", "c.txt")
 	land(4, "ann <ann@x>", "d.txt")
 
-	if err := f.releaser().Release(f.ctx(), "v1.0.2", ""); err != nil {
+	if err := f.releaser().Release(f.ctx(), "v1.0.2", "- Files\n- More files"); err != nil {
 		t.Fatal(err)
 	}
 
-	want := "v1.0.2\n\nAdd d.txt\nAdd c.txt\nAdd b.txt\n\nCo-authored-by: ann <ann@x>\nCo-authored-by: bob <bob@x>"
+	want := "v1.0.2\n\n- Files\n- More files\n\nCo-authored-by: ann <ann@x>\nCo-authored-by: bob <bob@x>"
 	if msg := f.git(f.origin, "log", "-1", "--format=%B", "main"); msg != want {
 		t.Errorf("message %q", msg)
 	}
@@ -217,8 +219,8 @@ func TestReleaseCoAuthors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if msg := f.git(f.origin, "log", "-1", "--format=%B", "main"); msg != "v1.0.3\n\nAdd e" {
-		t.Errorf("message without pull requests %q", msg)
+	if msg := f.git(f.origin, "log", "-1", "--format=%B", "main"); msg != "v1.0.3" {
+		t.Errorf("message without notes and pull requests %q", msg)
 	}
 }
 
@@ -343,29 +345,45 @@ func TestReleaseSignsAsConfigured(t *testing.T) {
 func TestReleaseResumesPush(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t, true)
-	f.commit("Add b", "b.txt")
-	f.git(f.root, "remote", "set-url", "origin", f.origin+"-gone")
+	const notes = "## Board\n\n- Rows open faster"
 
-	err := f.releaser().Release(f.ctx(), "v1.0.1", "")
-	pending, _ := ref(f.ctx(), f.root, RefPending)
+	for _, c := range []struct {
+		name, first, again, message string
+		same                        bool
+	}{
+		{name: "same notes", first: notes, again: notes, message: "v1.0.1\n\n" + notes, same: true},
+		{name: "other notes", first: notes, again: "- Rows", message: "v1.0.1\n\n- Rows"},
+		{name: "no notes", again: "v1.0.1", message: "v1.0.1", same: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 
-	if err == nil || errors.Is(err, ErrRefused) || f.kinds[len(f.kinds)-1] != KindFailed || pending == "" {
-		t.Fatalf("err %v, journal %v, pending %q", err, f.kinds, pending)
-	}
+			f := newFixture(t, true)
+			f.commit("Add b", "b.txt")
+			f.git(f.root, "remote", "set-url", "origin", f.origin+"-gone")
 
-	f.git(f.root, "remote", "set-url", "origin", f.origin)
+			err := f.releaser().Release(f.ctx(), "v1.0.1", c.first)
+			pending, _ := ref(f.ctx(), f.root, RefPending)
 
-	if err = f.releaser().Release(f.ctx(), "v1.0.1", ""); err != nil {
-		t.Fatal(err)
-	}
+			if err == nil || errors.Is(err, ErrRefused) || f.kinds[len(f.kinds)-1] != KindFailed || pending == "" {
+				t.Fatalf("err %v, journal %v, pending %q", err, f.kinds, pending)
+			}
 
-	if got := f.git(f.origin, "rev-parse", "main"); got != pending {
-		t.Errorf("pushed %s, want the pending %s", got, pending)
-	}
+			f.git(f.root, "remote", "set-url", "origin", f.origin)
 
-	if left, _ := ref(f.ctx(), f.root, RefPending); left != "" {
-		t.Errorf("pending %s left", left)
+			if err = f.releaser().Release(f.ctx(), "v1.0.1", c.again); err != nil {
+				t.Fatal(err)
+			}
+
+			got, msg := f.git(f.origin, "rev-parse", "main"), f.git(f.origin, "log", "-1", "--format=%B", "main")
+			if (got == pending) != c.same || msg != c.message {
+				t.Errorf("pushed %s with %q, pending %s", got, msg, pending)
+			}
+
+			if left, _ := ref(f.ctx(), f.root, RefPending); left != "" {
+				t.Errorf("pending %s left", left)
+			}
+		})
 	}
 }
 
@@ -376,8 +394,8 @@ func TestReleaseFirstFromTagTree(t *testing.T) {
 	shipped := f.commit("Add b", "b.txt")
 	root := f.git(f.root, "commit-tree", "main^{tree}", "-m", "v1.0.0")
 	f.git(f.root, "tag", "v1.0.0", root)
-	f.commit("Add c", "c.txt")
-	f.commit("Add d", "d.txt")
+	f.commit("[lane] Add c", "c.txt")
+	f.commit("[issue/2-d] Add d", "d.txt")
 
 	s, err := View(f.ctx(), f.root)
 	if err != nil || s.Released != shipped || s.TagSHA != root || s.Count != 2 || !slices.Equal(s.Subjects, []string{"Add d", "Add c"}) {

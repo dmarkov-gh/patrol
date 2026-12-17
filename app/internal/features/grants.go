@@ -69,6 +69,8 @@ const (
 	OutputDeep          = "deep"
 	// OutputTriage has a run decide the new issues handed to it (`triage`) and level groomed ones (`levels`).
 	OutputTriage = "triage"
+	// OutputTasks has a run propose tasks to the user from the open requests of repos.
+	OutputTasks = "tasks"
 	// OutputMessageFiles has a message run file issues, jobs and instructions; no block of the schema.
 	OutputMessageFiles = "message_files"
 )
@@ -80,7 +82,8 @@ func BaseOutputs() []string {
 
 // KnownOutputs are all the outputs of an area run.
 func KnownOutputs() []string {
-	return append(BaseOutputs(), OutputBroken, OutputLandedChecked, OutputActions, OutputMessageFiles, OutputDeep, OutputTriage)
+	return append(BaseOutputs(), OutputBroken, OutputLandedChecked, OutputActions, OutputMessageFiles, OutputDeep, OutputTriage,
+		OutputTasks)
 }
 
 // The first word of a grantee, before its `:`.

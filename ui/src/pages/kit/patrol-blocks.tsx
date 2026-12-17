@@ -707,7 +707,7 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
     case 'ActivityWidget':
       return (
         <Wide>
-          <ActivityWidget />
+          <ActivityWidget b={b} />
         </Wide>
       )
     case 'EngineWidget':

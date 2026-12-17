@@ -68,6 +68,10 @@ type PartHandler interface {
 	// Base is the worktree's base on origin's default branch.
 	Base(ctx context.Context, wt string) (string, error)
 	ApplyDraft(ctx context.Context, st *tracker.Step, end *tracker.End) error
+	// DraftWaits says the next draft needs the MR threads, not read yet.
+	DraftWaits(ctx context.Context, i *tracker.Item) (bool, error)
+	// ReadDraft reads what ApplyDraft needs of the forge for the ended draft st; it runs outside the tick.
+	ReadDraft(ctx context.Context, st *tracker.Step, i *tracker.Item)
 	Describe(ctx context.Context, i *tracker.Item)
 	// ReadInput adds the part's proposals, threads, spec and reviewer pick to in; ReadProposals the proposals alone.
 	ReadInput(ctx context.Context, in *flow.Input) error

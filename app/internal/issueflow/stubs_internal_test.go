@@ -76,7 +76,8 @@ type stubs struct {
 	armChecks    func(ctx context.Context, item int64) error
 	armBound     func(ctx context.Context, item int64, bind string) error
 	askOff       func(ctx context.Context, agent string, i *tracker.Item, a *tracker.AskOff) error
-	instruct     func(ctx context.Context, source, repo, text, detail string) error
+	instruct     func(ctx context.Context, agent, source, target string, repos []string, text, detail string) error
+	targets      []string
 	instructions func(ctx context.Context, agent string, i *tracker.Item) string
 
 	settings      func(role string) (string, error)
@@ -510,7 +511,7 @@ func (s *stubs) ArmBound(ctx context.Context, item int64, bind string) error {
 	return s.armBound(ctx, item, bind)
 }
 
-func (s *stubs) AskOff(ctx context.Context, agent string, i *tracker.Item, a *tracker.AskOff) error {
+func (s *stubs) AskOff(ctx context.Context, agent, _ string, i *tracker.Item, a *tracker.AskOff) error {
 	if s.askOff == nil {
 		return nil
 	}
@@ -518,15 +519,17 @@ func (s *stubs) AskOff(ctx context.Context, agent string, i *tracker.Item, a *tr
 	return s.askOff(ctx, agent, i, a)
 }
 
-func (s *stubs) Instruct(ctx context.Context, source, repo, text, detail string) error {
+func (s *stubs) Instruct(ctx context.Context, agent, source, target string, repos []string, text, detail string) error {
 	if s.instruct == nil {
 		return nil
 	}
 
-	return s.instruct(ctx, source, repo, text, detail)
+	return s.instruct(ctx, agent, source, target, repos, text, detail)
 }
 
-func (s *stubs) Instructions(ctx context.Context, agent string, i *tracker.Item) string {
+func (s *stubs) Proposable(string) []string { return s.targets }
+
+func (s *stubs) Instructions(ctx context.Context, agent, _ string, i *tracker.Item) string {
 	if s.instructions == nil {
 		return ""
 	}
@@ -755,6 +758,8 @@ func (r stubRepos) Checks(repo string) ([]string, error) {
 
 	return r.s.repoChecks(repo)
 }
+
+func (stubRepos) NoReview(string) bool { return false }
 
 func (r stubRepos) Reviewers() []string {
 	if r.s.reviewers == nil {

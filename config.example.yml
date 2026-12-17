@@ -243,6 +243,7 @@ tasks:
   planner_timeout: 5m # how long a planner may leave a note unacked; then the next start retries it
   call_timeout: 30s # how long a redelivery pass may take
   mark_keep: 720h # how long a retry, refusal or CI mark stays
+  guide_after: 720h # how long a design guide stays untaken before the foreman offers it
   mark_grace: 24h # how long an MR's marks stay after no part has the MR
   stall_after: 2m # how long a step with no output may stand before it counts as stalled
 security:
@@ -279,6 +280,8 @@ repositories:
     setup: [] # argv that remakes copy[0] when missing or older than after; empty runs nothing, example: [make, env]
     after: "" # the file the first copy name's age is compared with; empty remakes it only when missing, example: .gitlab-ci.yml
     refresh: [] # argv lists run in a moved checkout; set per repo only
+    # - {path, from}; path is inside the repo, from is under paths.repos
+    mirror: [] # ignored dirs replaced from a dir under the repos dir; example: [{path: .claude/rules/acme, from: group/plugins/acme/rules}]
   # NAME: {worktree, make, docker}; NAME is the repo path under paths.repos; descriptions, tags, depends and limits live in local/repositories.yaml
   repos: {} # the repos' own settings by path
   refresh_timeout: 30m # how long one refresh command of a repo's worktree may run
@@ -434,9 +437,9 @@ store:
     - {name: worktrees, root: repos, globs: [".claude/worktrees/*"], owner: part runner, budget: 30G}
     - {name: transcripts, root: transcripts, globs: ["*"], owner: claude, budget: 15G, report_only: true}
     - {name: host-build-go-build, root: caches, globs: [patrol-host/build/go-build], owner: patrol builds, budget: 8G, trim: 3h}
-    - {name: host-checks-go-build, root: caches, globs: [patrol-host/checks/go-build], owner: checks, budget: 48G, trim: 3h}
+    - {name: host-checks-go-build, root: caches, globs: [patrol-host/checks/go-build], owner: checks, budget: 64G, trim: 3h}
     - {name: host-build-go-mod, root: caches, globs: [patrol-host/build/go-mod], owner: patrol builds, budget: 1G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
-    - {name: host-checks-go-mod, root: caches, globs: [patrol-host/checks/go-mod], owner: checks, budget: 1G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
+    - {name: host-checks-go-mod, root: caches, globs: [patrol-host/checks/go-mod], owner: checks, budget: 4G, clean: [env, "GOMODCACHE={path}", go, clean, -modcache]}
     - {name: host-build-npm, root: caches, globs: [patrol-host/build/npm], owner: patrol builds, budget: 1G, clean: [npm, cache, clean, --force, --cache, "{path}"]}
     - {name: host-checks-npm, root: caches, globs: [patrol-host/checks/npm], owner: checks, budget: 1G, clean: [npm, cache, clean, --force, --cache, "{path}"]}
     - {name: host-checks-golangci-lint, root: caches, globs: [patrol-host/checks/golangci-lint], owner: checks, budget: 2G, trim: 3h}

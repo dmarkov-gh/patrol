@@ -175,7 +175,7 @@ const delivery = (over: Partial<DeliveryRow> = {}): DeliveryRow => ({
 const instruction = (over: Partial<InstructionRow>): InstructionRow => ({
   id: 1,
   text: 'Name every key',
-  target: '',
+  target: 'store.rule',
   source: 'user',
   state: 'on',
   ...over,
@@ -187,6 +187,24 @@ const data = (over: Partial<MemberData> = {}): MemberData => ({
   runs: [],
   deliveries: [],
   instructions: [],
+  targets: [
+    {
+      id: 'store.rule',
+      title: 'Store rule',
+      does: 'the keeper reads it',
+      repos: 'none',
+      readers: ['keeper'],
+      reads: [],
+    },
+    {
+      id: 'security.rule',
+      title: 'Security rule',
+      does: 'the guard reads it',
+      repos: 'none',
+      readers: ['guard'],
+      reads: [],
+    },
+  ],
   asks: hold.asks,
   security: testBoard().security,
   rollouts: [],
@@ -797,7 +815,7 @@ describe('MemberView tabs', () => {
         jobs: [{ id: 1, job: 'keeper/check', owner: 'keeper', started: now - 60, ended: now - 50, exit: 0 }],
         subscriptions: [{ id: 7, kind: 'job.failed', text: 'look' }],
       }),
-      instructions: [instruction({ target: 'agent:keeper' })],
+      instructions: [instruction({})],
     })
     expect(tabNames()).toEqual(['Banter', 'Inbox', 'Jobs', 'Memory', 'Instructions', 'Pins', 'Prompt'])
     expect(tabNames()).not.toContain('Features')
@@ -1106,9 +1124,7 @@ describe('MemberView tabs', () => {
   })
 
   it('draws ten instructions and the rest on Show more 1', () => {
-    const instructions = Array.from({ length: 11 }, (_, i) =>
-      instruction({ id: i + 1, text: 'Rule ' + (i + 1), target: 'agent:keeper' }),
-    )
+    const instructions = Array.from({ length: 11 }, (_, i) => instruction({ id: i + 1, text: 'Rule ' + (i + 1) }))
     const { container } = view({ instructions })
     openTab('Instructions')
     const list = container.querySelector('#st-area-instructions')
@@ -1120,11 +1136,11 @@ describe('MemberView tabs', () => {
   it('lists the instructions that reach the member with its share of the limit', () => {
     const { container } = view({
       instructions: [
-        instruction({ id: 1, text: 'Named for keeper', target: 'agent:keeper' }),
-        instruction({ id: 2, text: 'Named for guard', target: 'agent:guard' }),
-        instruction({ id: 3, text: 'For everyone', target: '' }),
-        instruction({ id: 4, text: 'Still proposed', target: 'agent:keeper', state: 'proposed' }),
-        instruction({ id: 5, text: 'Asked off', target: 'agent:keeper', state: 'off-asked' }),
+        instruction({ id: 1, text: 'Named for keeper' }),
+        instruction({ id: 2, text: 'Named for guard', target: 'security.rule' }),
+        instruction({ id: 3, text: 'For nobody', target: '' }),
+        instruction({ id: 4, text: 'Still proposed', state: 'proposed' }),
+        instruction({ id: 5, text: 'Asked off', state: 'off-asked' }),
       ],
       use: { agent: 'keeper', used: 2458, limit: 2048, over: true },
     })
@@ -1133,7 +1149,6 @@ describe('MemberView tabs', () => {
     expect(list?.querySelector('h2')).toBeNull()
     expect([...(list?.querySelectorAll('li') ?? [])].map(li => li.textContent)).toEqual([
       expect.stringContaining('Named for keeper'),
-      expect.stringContaining('For everyone'),
       expect.stringContaining('Asked off'),
     ])
     expect(list?.textContent).toContain('2.4 of 2 KB')

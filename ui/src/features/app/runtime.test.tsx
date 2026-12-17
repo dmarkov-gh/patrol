@@ -11,7 +11,10 @@ import type { Entry, Opened, Reading } from '../../sdk'
 vi.mock('../../lib/store', async orig => {
   const real = await orig<typeof import('../../lib/store')>()
   const b = () =>
-    testBoard({ jobs: [{ name: 'items', label: 'Items', owner: 'patrol', does: [], state: 'ok', every: '5m' }] })
+    testBoard({
+      jobs: [{ name: 'items', label: 'Items', owner: 'patrol', does: [], state: 'ok', every: '5m' }],
+      features: [{ name: 'items', live: true, ready: true, jobs: ['items'] }],
+    })
   return { ...real, useBoard: b, useLoadedBoard: b }
 })
 
@@ -36,6 +39,7 @@ const reading: Reading = {
   uptime_s: 3 * 3600 + 5,
   goroutines: 412,
   funcs,
+  features: [],
   pools: {
     writer: { max: 1, open: 1, in_use: 1, idle: 0, waits: 3, wait_ms: 12 },
     read: { max: 8, open: 4, in_use: 2, idle: 4, waits: 0, wait_ms: 0 },
@@ -230,6 +234,30 @@ describe('RuntimeSection', () => {
     expect(screen.queryByText('pkg.fn5')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Show more 3' }))
     expect(screen.getByText('pkg.fn7')).toBeTruthy()
+  })
+
+  it('tables the goroutines by feature with their busy jobs, the biggest first', async () => {
+    const features = [
+      ...['a', 'b', 'c', 'd'].map((name, i) => ({ name, goroutines: 50 - i })),
+      { name: 'items', goroutines: 40 },
+      { name: '-', goroutines: 4 },
+    ]
+    serve({ ...reading, features, goroutines: 190 })
+    render(<RuntimeWidget mode="full" />)
+    await settle()
+    expect(screen.getByText('Goroutines by feature · 190')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'items' }).getAttribute('href')).toContain('items')
+    expect(screen.getByText('busy · Items')).toBeTruthy()
+    expect(screen.queryByText('-')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show more 1' }))
+    expect(screen.getByText('-')).toBeTruthy()
+    expect(screen.getByText('busy · online-state')).toBeTruthy()
+  })
+
+  it('draws no feature table without features', async () => {
+    render(<RuntimeWidget mode="full" />)
+    await settle()
+    expect(screen.queryByText(/Goroutines by feature/)).toBeNull()
   })
 
   it('lists the stream bytes of the full board and of a narrowed route set', async () => {

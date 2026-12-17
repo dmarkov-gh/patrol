@@ -284,7 +284,7 @@ func evaluate(cmd string, env *Env, nested bool, cands []string) Decision { //no
 	}
 
 	if c.CrudeUnread {
-		return Decision{Verdict: Deny, Reason: crudeMsg}
+		return Decision{Verdict: Deny, Reason: crudeReason(cmd)}
 	}
 
 	if c.Complex || c.Redirect || len(c.Cmds) == 0 {

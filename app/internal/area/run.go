@@ -93,6 +93,8 @@ type (
 
 		Deep []DeepRequest `json:"deep,omitempty"`
 
+		Tasks []TaskOffer `json:"tasks,omitempty"`
+
 		// Triage decides the new issues handed over; Levels sets or revises the levels of groomed ones.
 		Triage []tracker.Triaged `json:"triage,omitempty"`
 		Levels []tracker.Leveled `json:"levels,omitempty"`
@@ -102,6 +104,13 @@ type (
 	DeepRequest struct {
 		Agent  string `json:"agent"`
 		Reason string `json:"reason"`
+	}
+
+	// TaskOffer is a task proposed to the user from the requests of those ids.
+	TaskOffer struct {
+		Title    string  `json:"title"`
+		Why      string  `json:"why"`
+		Requests []int64 `json:"requests"`
 	}
 
 	// Reply is a run's verdict on one message: Text the answer or the reason, To a forward's agent, Answer, Refs and Facts its blocks.
@@ -170,11 +179,12 @@ type (
 		Refusals []int64 `json:"refusals,omitempty"`
 	}
 
-	// Instruction is a standing instruction for the sessions of a repo, of an agent, or of an agent in a repo.
+	// Instruction is a proposal into Target, for Repos when the target takes them.
 	Instruction struct {
-		Repo  string `json:"repo,omitempty"`
-		Agent string `json:"agent,omitempty"`
-		Text  string `json:"text"`
+		Target string   `json:"target"`
+		Repos  []string `json:"repos,omitempty"`
+		Text   string   `json:"text"`
+		Detail string   `json:"detail,omitempty"`
 	}
 
 	// Ask is an action only the user can take: Text what and why, Command what to run, Dir where it runs from, Waits the
@@ -734,7 +744,7 @@ func (o *Output) add(out *Output) {
 	o.Broken, o.Messages, o.Jobs = append(o.Broken, out.Broken...), append(o.Messages, out.Messages...), append(o.Jobs, out.Jobs...)
 	o.Actions, o.Subscribe = append(o.Actions, out.Actions...), append(o.Subscribe, out.Subscribe...)
 	o.Unsubscribe, o.Deep = append(o.Unsubscribe, out.Unsubscribe...), append(o.Deep, out.Deep...)
-	o.LandedChecked = append(o.LandedChecked, out.LandedChecked...)
+	o.LandedChecked, o.Tasks = append(o.LandedChecked, out.LandedChecked...), append(o.Tasks, out.Tasks...)
 	o.Triage, o.Levels = append(o.Triage, out.Triage...), append(o.Levels, out.Levels...)
 
 	for k, v := range out.Replies {

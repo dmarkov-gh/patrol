@@ -73,6 +73,8 @@ branch `{{BRANCH}}`. Nobody answers while you run; patrol reads only your final 
   copies them from HEAD of a clean checkout on its default branch; then `git add` and commit; never `cp`.
   Files the plan takes from a research report's folder: `{{PATROL}} worktree import tasks/research/SLUG PATH…`, PATH relative
   to `_work/tasks/research/SLUG/`, landing at the same path in the worktree; never `cp` or a retype.
+- `worktree replace`, `rm`, `mv`, `chmod`, `restore` and `fmt` run only in an issue's code step, never here: change a
+  string in several files with Edit by absolute path, and delete or move a file with `git rm` or `git mv`.
 - A plan that carries over an existing local commit: `{{PATROL}} worktree cherry-pick SHA` in `{{WORKTREE}}`, never a
   retype; on a conflict it names the files holding markers: resolve them, then `git add` and the `git commit` command it
   prints. When it refuses protected paths, rerun it with `--skip-protected`: they stay as in HEAD; send a change of

@@ -17,6 +17,7 @@ import (
 	"patrol/internal/agents"
 	"patrol/internal/area"
 	"patrol/internal/bus"
+	"patrol/internal/features"
 	"patrol/internal/instruction"
 	"patrol/internal/leader"
 	"patrol/internal/sandboxset"
@@ -31,11 +32,12 @@ func (p *Brief) Prompt(ctx context.Context, a *area.Area, run *area.Run, msgs []
 
 	var b strings.Builder
 
-	rules, finding, message := RuleSet(a)
+	targets := p.Targets(a.Agent)
+	rules, finding, message := RuleSet(a, targets)
 
 	fmt.Fprintf(&b, "Run #%d of %s (%s), scope %s: a %s run.%s\n%s",
 		run.ID, a.Title, a.Agent, a.Scope, run.Kind, ExpertClause(p.Manifest(), a.Agent), rules)
-	b.WriteString(AreaGrants(p.Roles(), a))
+	b.WriteString(AreaGrants(p.Roles(), a, len(targets) > 0))
 	b.WriteString(agents.DocsLine(p.Root(), a.Docs))
 	b.WriteString(docWritesLine(p.Roles(), a.Agent))
 
@@ -43,7 +45,7 @@ func (p *Brief) Prompt(ctx context.Context, a *area.Area, run *area.Run, msgs []
 		return "", err
 	}
 
-	if err := p.Instructions(ctx, &b, AreaReader(a), instruction.WayStep); err != nil {
+	if err := p.Instructions(ctx, &b, AreaReader(a, run.Kind), instruction.WayStep); err != nil {
 		return "", err
 	}
 
@@ -380,12 +382,9 @@ func (p *Brief) briefSection(ctx context.Context, b *strings.Builder, section st
 	return nil
 }
 
-// ReaderOfAgent is AreaReader of an agent's area, or of the bare agent when it has none.
-func (p *Brief) ReaderOfAgent(agent string) instruction.Reader {
-	a, _ := p.Areas().Get(agent)
-	a.Agent = agent
-
-	return AreaReader(&a)
+// ReaderOfAgent is AreaReader of an agent by its name.
+func (p *Brief) ReaderOfAgent(agent, run string) *instruction.Reader {
+	return AreaReader(&area.Area{Agent: agent}, run)
 }
 
 // Clip cuts s to at most n bytes on a rune start and marks the cut.
@@ -736,9 +735,11 @@ func (p *Brief) leaderRun(ctx context.Context, a *area.Area, run *area.Run, msgs
 ) {
 	var b strings.Builder
 
+	targets := p.Targets(a.Agent)
+
 	fmt.Fprintf(&b, "%s run #%d: a %s run.%s\n%s%s%s%s", lb.Name, run.ID, run.Kind, ExpertClause(p.Manifest(), a.Agent), LeaderRules,
-		lb.Rules, Findings(FindingHead+FindingFind, a), AnswerRules())
-	b.WriteString(AreaGrants(p.Roles(), a))
+		lb.Rules, Findings(FindingHead+FindingFind, a, targets), AnswerRules())
+	b.WriteString(AreaGrants(p.Roles(), a, len(targets) > 0))
 
 	if lb.Sections != "" {
 		b.WriteString("\n" + lb.Sections)
@@ -746,7 +747,7 @@ func (p *Brief) leaderRun(ctx context.Context, a *area.Area, run *area.Run, msgs
 
 	steps := []func(*strings.Builder) error{
 		func(b *strings.Builder) error {
-			return p.Instructions(ctx, b, AreaReader(a), instruction.WayRules)
+			return p.Instructions(ctx, b, AreaReader(a, run.Kind), instruction.WayRules)
 		},
 		func(b *strings.Builder) error { return p.OpenIssues(ctx, b, a) }, lb.Own}
 	for _, f := range steps {
@@ -890,8 +891,17 @@ func (p *Brief) DailyDue(ctx context.Context, agent string) (due bool, err error
 	return !ok || time.Since(time.Unix(last.Started, 0)) >= p.LeaderDaily(), nil
 }
 
+// Targets are the targets agent may propose instructions into; none without an instruction store.
+func (p *Brief) Targets(agent string) []features.Target {
+	if p.InstructionStore() == nil {
+		return nil
+	}
+
+	return p.InstructionStore().Proposable(agent)
+}
+
 // Instructions lists the instructions reader reads, worded for the way it asks one off.
-func (p *Brief) Instructions(ctx context.Context, b *strings.Builder, r instruction.Reader, way instruction.Way) error {
+func (p *Brief) Instructions(ctx context.Context, b *strings.Builder, r *instruction.Reader, way instruction.Way) error {
 	if p.InstructionStore() == nil {
 		return nil
 	}

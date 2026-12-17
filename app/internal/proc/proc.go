@@ -143,13 +143,20 @@ func OwnSession(cmd *exec.Cmd) {
 	cancelGroup(cmd)
 }
 
-// cancelGroup makes cancel kill the group cmd leads.
+// cancelGrace is how long a cancelled group has to exit on SIGTERM before SIGKILL.
+const cancelGrace = 2 * time.Second
+
+// cancelGroup makes cancel send SIGTERM to the group cmd leads, then SIGKILL after cancelGrace.
 func cancelGroup(cmd *exec.Cmd) {
 	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		pgid := cmd.Process.Pid
+
+		err := syscall.Kill(-pgid, syscall.SIGTERM)
 		if errors.Is(err, syscall.ESRCH) {
 			return os.ErrProcessDone
 		}
+
+		time.AfterFunc(cancelGrace, func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
 
 		return err //nolint:wrapcheck // exec wraps what Cancel returns
 	}

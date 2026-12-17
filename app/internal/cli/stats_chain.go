@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,6 +26,7 @@ type chainFacts struct {
 // roleFacts is one launch of a step's round >= 2; cacheCreation is nil when the launch does not know it.
 type roleFacts struct {
 	role                        string
+	why                         string // why its step started fresh; "" when unrecorded
 	resumed                     bool
 	cacheCreation               *int
 	tokens, requests, toolCalls int
@@ -63,7 +65,12 @@ func (c *StatsCmd) printChains(ctx context.Context, list []launch.Launch, tr *tr
 			return err
 		}
 
-		later := laterRounds(steps, byItem[id])
+		why, err := tr.FreshWhy(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		later := laterRounds(steps, why, byItem[id])
 
 		if item.Kind == tracker.KindPart {
 			for i := range later {
@@ -112,7 +119,7 @@ func weighted(l *launch.Launch) int {
 }
 
 // laterRounds are the launches of an item's steps of round >= 2, by the role of their step.
-func laterRounds(steps []tracker.Step, launches []*launch.Launch) []roleFacts {
+func laterRounds(steps []tracker.Step, why map[int64]string, launches []*launch.Launch) []roleFacts {
 	round := map[int64]tracker.Step{}
 	for i := range steps {
 		round[steps[i].ID] = steps[i]
@@ -131,7 +138,7 @@ func laterRounds(steps []tracker.Step, launches []*launch.Launch) []roleFacts {
 			continue
 		}
 
-		r := roleFacts{role: s.Role, resumed: hasBase(l), tokens: l.Tokens}
+		r := roleFacts{role: s.Role, why: why[s.ID], resumed: hasBase(l), tokens: l.Tokens}
 
 		if l.Usage != nil {
 			r.cacheCreation, r.requests, r.toolCalls = l.Usage.FirstCacheCreation, l.Usage.Requests, l.Usage.ToolCalls
@@ -200,7 +207,7 @@ func sizeRows(facts []chainFacts) []string {
 }
 
 // roleRows is a line per role of the rounds >= 2: the share that resumed, the first request's cache creation, and the
-// means of fresh and resumed launches.
+// means of fresh and resumed launches, and the fresh ones by reason.
 func roleRows(rows []roleFacts) []string {
 	groups := map[string][]roleFacts{}
 	for _, r := range rows {
@@ -237,11 +244,31 @@ func roleRows(rows []roleFacts) []string {
 			cacheText = fmt.Sprintf("%s ×%d", meanK(cache, known), known)
 		}
 
-		out = append(out, strings.TrimSpace(fmt.Sprintf("%-12s %4d rounds ≥2 · resumed %s%% (%d) · first cache creation %s · fresh %s · resumed %s",
-			role, len(group), mean(resumed*percent, len(group)), resumed, cacheText, roleMeans(fresh), roleMeans(again))))
+		out = append(out, strings.TrimSpace(fmt.Sprintf("%-12s %4d rounds ≥2 · resumed %s%% (%d) · first cache creation %s · fresh %s · resumed %s%s",
+			role, len(group), mean(resumed*percent, len(group)), resumed, cacheText, roleMeans(fresh), roleMeans(again),
+			freshReasons(fresh))))
 	}
 
 	return out
+}
+
+// freshReasons counts the fresh launches by reason, sorted by name; "" for none.
+func freshReasons(fresh []roleFacts) string {
+	counts := map[string]int{}
+	for _, r := range fresh {
+		counts[cmp.Or(r.why, "unrecorded")]++
+	}
+
+	parts := make([]string, 0, len(counts))
+	for _, why := range slices.Sorted(maps.Keys(counts)) {
+		parts = append(parts, fmt.Sprintf("%s %d", why, counts[why]))
+	}
+
+	if len(parts) == 0 {
+		return ""
+	}
+
+	return " · fresh because " + strings.Join(parts, ", ")
 }
 
 func roleMeans(group []roleFacts) string {

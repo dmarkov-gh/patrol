@@ -98,12 +98,12 @@ func (r *Runner) Reapprove(ctx context.Context, id int64) error {
 	return r.review.Reapprove(ctx, id)
 }
 
-// TakeReview starts a review at level review whatever the slots and the intake: the user's take.
-func (r *Runner) TakeReview(ctx context.Context, id int64) error {
+// TakeReview starts a review, or starts it again, at level review whatever the slots and the intake, with the user's note.
+func (r *Runner) TakeReview(ctx context.Context, id int64, note string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	return r.review.Take(ctx, id)
+	return r.review.Take(ctx, id, note)
 }
 
 // Verdict is the user's ✓ or ✗ on a review: approve settles it done, need-work requests changes and waits for the author.

@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"patrol/sdk"
@@ -23,12 +25,17 @@ import (
 const Name = "tasks"
 
 const (
-	agentForeman  = "foreman"
-	agentCoder    = "coder"
-	agentLead     = "lead"
-	agentReviewer = "reviewer"
-	agentTester   = "tester"
-	routePocket   = "pocket"
+	agentForeman   = "foreman"
+	agentCoder     = "coder"
+	agentLead      = "lead"
+	agentReviewer  = "reviewer"
+	agentTester    = "tester"
+	agentPlanner   = "planner"
+	agentChat      = "chat"
+	agentSteward   = "steward"
+	agentInspector = "inspector"
+	agentEditor    = "editor"
+	routePocket    = "pocket"
 )
 
 // The event kinds the row and the board sections share.
@@ -51,8 +58,8 @@ func Row() sdk.Entry {
 		Publishes: sdk.Kinds("tasks.pruned", eventAnswered, plannerEvents, nextEvents, "devkube.*",
 			"adopt", "autopilot", "card", "chat", "comment", "conversation", "design", "devkube", "hold", "patrol", "purge",
 			"retitle", "review", "task.session", "share", "stage", "steward", "worktree"),
-		Settings: []string{"planner_timeout", "call_timeout", "mark_keep", "mark_grace", "stall_after", "ship_timeout", "watch_long_run",
-			"empty_keep", "infra_reasons"},
+		Settings: []string{"planner_timeout", "call_timeout", "mark_keep", "guide_after", "mark_grace", "stall_after", "ship_timeout",
+			"watch_long_run", "empty_keep", "infra_reasons"},
 		Lead:   agentForeman,
 		Expert: agentForeman,
 		Scripts: []sdk.Script{
@@ -66,6 +73,7 @@ func Row() sdk.Entry {
 			{Agent: agentReviewer, Sets: []string{sdk.SetRead}},
 			{Agent: agentTester, Plugins: []string{"local@patrol-local"}, Sets: []string{sdk.SetRead}},
 			{Agent: agentLead},
+			{Agent: agentForeman, Outputs: []string{sdk.OutputTasks}},
 		},
 	}
 }
@@ -220,6 +228,13 @@ func taskCommands() []sdk.Command {
 	)
 }
 
+func requestCommands() []sdk.Command {
+	id := sdk.Field("id", sdk.ArgID)
+
+	return append(sdk.PageCommandsWith([]sdk.Arg{id}, CmdRequestStart, CmdRequestTask),
+		sdk.PageCommand(CmdRequestDecline, id, sdk.Field("text", sdk.ArgText)))
+}
+
 func rolloutCommands() []sdk.Command {
 	id := sdk.Field("id", sdk.ArgID)
 
@@ -241,7 +256,7 @@ func partCommands() []sdk.Command {
 			sdk.PageCommand(CmdPartSkip, id, sdk.Enum("step", tracker.PartSkipSteps()...), sdk.Field("text", sdk.ArgText)),
 			sdk.PageCommand(sdk.CmdPartRetry, id, sdk.Enum("step", tracker.PartRouteSteps()...), sdk.Note()),
 		},
-		sdk.PageCommandsWith([]sdk.Arg{id, sdk.Note()}, sdk.CmdPartStop, sdk.CmdPartReset),
+		sdk.PageCommandsWith([]sdk.Arg{id, sdk.Note()}, sdk.CmdPartStop, sdk.CmdPartReset, CmdPartThreads),
 		sdk.PageCommandsWith([]sdk.Arg{id}, sdk.CmdPartClose, CmdPartAccept),
 	)
 }
@@ -270,7 +285,7 @@ func Declaration() sdk.Module {
 			Tables:  []string{"task_item_dep", "worktree_base", "worktree_rebase", "devkube_lease", "devkube_wait", "mr_text"},
 			Entries: []string{"tasks/epics", "tasks/research", ".run/devkube-auth", ".run/devkube-deploy"},
 		},
-		Commands: slices.Concat(taskCommands(), rolloutCommands(), partCommands()),
+		Commands: slices.Concat(taskCommands(), requestCommands(), rolloutCommands(), partCommands()),
 		Sections: []sdk.BoardSection{
 			{Key: "tasks", Routes: []string{sdk.AllRoutes, routePocket}, Kinds: sectionKinds(), Keeper: true,
 				Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks, sdk.TopicSessions}},
@@ -280,9 +295,42 @@ func Declaration() sdk.Module {
 				Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks, sdk.TopicSessions}},
 			{Key: "open_epics", Routes: []string{Name}, Kinds: sectionKinds(), Keeper: true,
 				Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks, sdk.TopicSessions}},
+			{Key: "task_queue", Routes: []string{Name}, Kinds: sectionKinds(), Keeper: true,
+				Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks, sdk.TopicSessions}},
 			{Key: "chats", Routes: []string{Name}, Keeper: true, Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicSessions}},
 			{Key: "research", Routes: []string{Name}, Keeper: true, Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicSessions}},
 		},
+		Targets: targets(),
+	}
+}
+
+// The targets of the feature.
+const (
+	TargetRequest = "tasks.request"
+	TargetGuide   = "tasks.guide"
+	TargetTexts   = "tasks.texts"
+	TargetReview  = "tasks.review"
+)
+
+func targets() []sdk.Target {
+	return []sdk.Target{
+		{ID: TargetRequest, Title: "Work request", Repos: sdk.ReposRequired, Lifecycle: sdk.LifecycleRequest,
+			Does:    "Work asked of a repo: the foreman's deep pass proposes a task from it, and the task's MR marks it done",
+			Readers: []sdk.TargetReader{{Agent: agentForeman, Run: sdk.RunDeep}},
+			Proposers: []string{agentPlanner, agentChat, agentCoder, agentReviewer, agentSteward, agentForeman,
+				agentInspector}},
+		{ID: TargetGuide, Title: "Design guide", Repos: sdk.ReposRequired, Lifecycle: sdk.LifecycleRequest,
+			Does:      "A small improvement of a repo: the planner reads it when it designs a task there and may add it to a part",
+			Readers:   []sdk.TargetReader{{Agent: agentPlanner}},
+			Proposers: []string{agentPlanner, agentForeman, agentInspector}},
+		{ID: TargetTexts, Title: "Team texts", Repos: sdk.ReposOptional, Lifecycle: sdk.LifecycleStanding,
+			Does:      "The editor reads it when it drafts a part's MR texts and replies: it changes their wording",
+			Readers:   []sdk.TargetReader{{Agent: agentEditor, Kind: tracker.KindPart, Step: sdk.StepDraft}},
+			Proposers: []string{agentForeman}},
+		{ID: TargetReview, Title: "Part review", Repos: sdk.ReposOptional, Lifecycle: sdk.LifecycleStanding,
+			Does:      "The reviewer reads it when it reviews a part of our own task: it changes what it flags",
+			Readers:   []sdk.TargetReader{{Agent: agentReviewer, Kind: tracker.KindPart, Step: sdk.StepReview}},
+			Proposers: []string{agentInspector}},
 	}
 }
 
@@ -338,6 +386,7 @@ func (t *Tasks) runs() runMap {
 	m := runMap{}
 
 	t.taskRuns(m)
+	t.requestRuns(m)
 	t.partRuns(m)
 	t.releaseRuns(m)
 
@@ -383,6 +432,47 @@ func (t *Tasks) taskRuns(m runMap) {
 	}
 }
 
+var errRequestArg = errors.New("bad argument")
+
+// requestArg splits `ID[ -- TEXT]`.
+func requestArg(arg string) (id int64, text string, err error) {
+	head, text, _ := strings.Cut(arg, " -- ")
+
+	id, err = strconv.ParseInt(head, 10, 64)
+	if err != nil {
+		return 0, "", fmt.Errorf("%w %q", errRequestArg, arg)
+	}
+
+	return id, strings.TrimSpace(text), nil
+}
+
+func (t *Tasks) requestRuns(m runMap) {
+	start := func(run func(context.Context, int64) error) func(context.Context, string) error {
+		return func(ctx context.Context, arg string) error {
+			id, _, err := requestArg(arg)
+			if err != nil {
+				return err
+			}
+
+			return t.after(run(ctx, id), sessionJobs()...)
+		}
+	}
+
+	m[CmdRequestStart], m[CmdRequestTask] = start(t.h.StartOffer), start(t.h.StartRequest)
+	m[CmdRequestDecline] = func(ctx context.Context, arg string) error {
+		id, reason, err := requestArg(arg)
+		if err != nil {
+			return err
+		}
+
+		if reason == "" {
+			return fmt.Errorf("%w %q: no reason", errRequestArg, arg)
+		}
+
+		return t.h.DeclineOffer(ctx, id, reason)
+	}
+}
+
 func (t *Tasks) partRuns(m runMap) {
 	h := t.h
 	partJobs := []string{sdk.JobSessionUpkeep, sdk.JobWorkspacesDock, sdk.JobItemSteps}
@@ -392,7 +482,7 @@ func (t *Tasks) partRuns(m runMap) {
 	}, CmdShip, sdk.CmdPost)
 	m.each(func(ctx context.Context, cmd, arg string) error {
 		return t.after(h.PartCommand(ctx, cmd, arg), partJobs...)
-	}, sdk.CmdPartStop, sdk.CmdPartReset, sdk.CmdPartClose, CmdPartAccept)
+	}, sdk.CmdPartStop, sdk.CmdPartReset, sdk.CmdPartClose, CmdPartAccept, CmdPartThreads)
 	m[CmdPartSkip] = func(ctx context.Context, arg string) error { return t.after(h.SkipPart(ctx, arg), partJobs...) }
 	m[sdk.CmdPartRetry] = func(ctx context.Context, arg string) error { return t.after(h.RetryPart(ctx, arg), partJobs...) }
 }

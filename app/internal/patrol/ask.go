@@ -196,19 +196,15 @@ func (p *Patrol) fileAskIssues(ctx context.Context, c *expert.Call) {
 	}
 }
 
-// expertInstructions is the expert's instructions block, read-only: an expert neither proposes nor asks one off.
+// expertInstructions is the block of every target the expert reads, read-only: an expert neither proposes nor asks one off.
 func (p *Patrol) expertInstructions(ctx context.Context, agent, repo string) (string, error) {
 	if p.instructions == nil {
 		return "", nil
 	}
 
-	r := instruction.Reader{Agent: agent}
-
-	switch a, ok := p.cfg.Areas.Get(agent); {
-	case repo != "":
+	r := &instruction.Reader{Agent: agent, AnyPlace: true}
+	if repo != "" {
 		r.Repos = []string{repo}
-	case ok && a.Scope == area.ScopePatrol:
-		r.Repos = []string{instruction.RepoPatrol}
 	}
 
 	list, over, err := p.instructions.For(ctx, r)

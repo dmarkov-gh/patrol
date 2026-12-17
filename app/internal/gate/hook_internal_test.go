@@ -1718,6 +1718,18 @@ func TestDesignerLaneGitRead(t *testing.T) {
 	}
 }
 
+func TestDesignerLaneGitDenyRuleHint(t *testing.T) {
+	t.Parallel()
+
+	env, lane := designerLaneEnv(t)
+	env.BashDenies = []string{"Bash(git -C * pull *)"}
+
+	d := judgeCall("git -C "+lane+` grep -n -e "pull request" -- ui/src`, "item:5:designer:1", env)
+	if d.Verdict != Deny || !strings.Contains(d.Reason, env.BashDenies[0]) || !strings.Contains(d.Reason, "p[u]ll") {
+		t.Errorf("%+v", d)
+	}
+}
+
 func TestDesignerRefusalNamesTools(t *testing.T) {
 	t.Parallel()
 
@@ -1851,6 +1863,8 @@ func TestDesignerGrepUIAndOwnFolder(t *testing.T) {
 			"grep -n armed " + root + "/ui/src/fixtures/fixture.ts",
 			"grep -n X " + root + "/docs/ui/design.md",
 			"grep -n X docs/ui/ux.md",
+			"grep -n X docs/vocabulary.md",
+			"grep -n X " + root + "/docs/vocabulary.md",
 			"grep -rn X ui/src --include=*.ts",
 			`grep -c '"state":"landed"' ` + root + "/_work/team/designer/runs/step-11427/dump.json",
 			"grep -c X _work/team/designer/runs/step-11427/dump.json",
@@ -1963,7 +1977,7 @@ func TestDesignerLaneDenied(t *testing.T) {
 
 	for _, cmd := range []string{
 		"grep -n X ui | head", "git diff main -- ui | head", "git status && ls", "grep -n $HOME ui", "git diff $(pwd)",
-		"git diff > f", "git -C " + lane + " checkout x", "git diff --output=f", "git diff --no-index /etc/a /etc/b",
+		"git diff > f", "git -C " + lane + " checkout x", "git diff --no-index /etc/a /etc/b",
 		"git -C /other diff", "git -c core.pager=x diff", "git -C " + lane + " push", "git diff ../x", "git -C .. status",
 		"git --git-dir=/x diff", "GIT_DIR=x git diff", "git diff /etc/passwd", "git blame ui/x.ts",
 		"git grep -O X", "git grep -nO X -- ui", "git grep --open-files-in-pager=vi X", "git grep --no-index X ui",
@@ -1975,6 +1989,11 @@ func TestDesignerLaneDenied(t *testing.T) {
 		if d := judgeCall(cmd, "item:5:designer:1", env); d.Verdict != Deny || !strings.Contains(d.Reason, "designer") {
 			t.Errorf("ran %q: %+v", cmd, d)
 		}
+	}
+
+	// judgeGit's own refusal stands, without the designer's text.
+	if d := judgeCall("git diff --output=f", "item:5:designer:1", env); d.Verdict != Deny {
+		t.Errorf("ran git diff --output=f: %+v", d)
 	}
 }
 
@@ -2536,7 +2555,8 @@ func TestProposalApplyIsTheUsers(t *testing.T) {
 		"scripts/patrol send task-chat DEMO-1", "scripts/patrol send task-chat DEMO-1 browser",
 		"scripts/patrol send area-clear keeper", "scripts/patrol area clear keeper", "scripts/patrol send area-deep keeper",
 		"scripts/patrol send area-ask 1 done", "scripts/patrol area answer 1 done",
-		"scripts/patrol send repo-analyze grp/svc", "scripts/patrol send repo-sync /x/grp/svc", "scripts/patrol send cleanup all"} {
+		"scripts/patrol send repo-analyze grp/svc", "scripts/patrol send repo-sync /x/grp/svc", "scripts/patrol send cleanup all",
+		"scripts/patrol send request-start 1", "scripts/patrol send request-decline 1 -- why", "scripts/patrol send request-task 4"} {
 		if d := judgeApply(testRoles, cmd); d.Verdict != Deny {
 			t.Errorf("%s: %+v", cmd, d)
 		}
@@ -4261,6 +4281,7 @@ func TestStepTrustedBuiltins(t *testing.T) {
 			"export 'HOME[1]'", "typeset 'HOME[1]'", "readonly 'HOME[1]'", "local 'HOME[1]'", "declare -i x=HOME=1", "let HOME=1",
 			"let x=HOME=1", "((HOME+=1))", "((HOME++))", "((--HOME))", ": $((TMPDIR=1))", "read 'a[HOME=1]'", "echo ${HOME:=/x}",
 			"echo $((GOFLAGS=1))", "sh -c '((HOME=1))'", "integer x=HOME=1", "(( TMPDIR[1] <<= 2 ))",
+			"echo ${(U)x} ${x[HOME=1]}", "echo ${(U)x}; x[HOME=1]=2", "echo ${(U)x}; x=([HOME++]=2)",
 		} {
 			if d := judgeCall(cmd, session, env); d.Verdict != Deny || d.Reason != trustedEnvMsg {
 				t.Errorf("%s: %q got %+v, want trustedEnvMsg", session, cmd, d)

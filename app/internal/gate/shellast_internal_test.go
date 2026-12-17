@@ -247,7 +247,9 @@ func TestSplitNamesTmpdir(t *testing.T) {
 func TestSplitUnparsed(t *testing.T) {
 	t.Parallel()
 
-	for _, in := range []string{"cat <<'EOF'\ngit push", "echo hi #'\ngit push\n'", "a 'unclosed; git push"} {
+	for _, in := range []string{
+		"cat <<'EOF'\ngit push", "echo hi #'\ngit push\n'", "a 'unclosed; git push", "bash <<E\nls\ngit push",
+	} {
 		if c := split(in); !c.Complex || !hasCmd(&c, "git") {
 			t.Errorf("%q: an unparsed text still shows its commands: %+v", in, c)
 		}

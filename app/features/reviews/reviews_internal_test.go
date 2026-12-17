@@ -198,6 +198,7 @@ func TestCommandsReachTheHost(t *testing.T) {
 		{dispatch.CmdReviewPage, "ab", "ShowReview ab", nil},
 		{CmdChat, "7", "ReviewChat 7", nil},
 		{CmdTake, "7", "ReviewCommand review-take 7", nil},
+		{CmdTake, "7 -- look at the lock", "ReviewCommand review-take 7 -- look at the lock", nil},
 		{CmdRuleAdd, "comment a b", "ReviewCommand rule-add comment a b", nil},
 		{CmdRuleEdit, "3 comment a b", "ReviewCommand rule-edit 3 comment a b", nil},
 		{CmdRetry, "7 post", "RetryReview 7 post", []string{dispatch.JobSessionUpkeep, dispatch.JobWorkspacesDock, dispatch.JobItemSteps}},

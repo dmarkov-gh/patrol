@@ -35,6 +35,8 @@ type (
 		db     *sql.DB
 		pilot  Pilot
 		now    func() time.Time
+		// noReview says whether a repo's MRs need no approval; nil: none does.
+		noReview func(repo string) bool
 
 		// own maps an MR url to the head patrol's own rebase made.
 		own   map[string]string
@@ -125,6 +127,9 @@ var (
 func New(p *paths.Paths, c *card.Cards, gl forge.Forge, repo *Repository, db *sql.DB) *Watcher {
 	return &Watcher{paths: p, cards: c, gitlab: gl, repo: repo, db: db, now: time.Now, own: map[string]string{}}
 }
+
+// SetNoReview sets the check of a repo whose MRs need no approval; nil: none does.
+func (w *Watcher) SetNoReview(fn func(repo string) bool) { w.noReview = fn }
 
 // Own records sha as the head patrol's own rebase made on the MR, so its arrival raises no foreign-commits event.
 func (w *Watcher) Own(url, sha string) {
@@ -350,6 +355,7 @@ func (w *Watcher) fetch(ctx context.Context, t *target, me string) (*MR, error) 
 		URL:         t.URL,
 		Key:         t.Key,
 		Repo:        t.Repo,
+		NoReview:    w.noReview != nil && w.noReview(t.Repo),
 		Branch:      branch,
 		Local:       w.localTip(ctx, t.Repo, t.Branch),
 		Title:       mr.Title,
@@ -384,8 +390,7 @@ func (w *Watcher) fetch(ctx context.Context, t *target, me string) (*MR, error) 
 	return m, nil
 }
 
-// todo lists unresolved threads and general comments newer than my last note: those whose last note is not mine
-// wait for me, the others for their author.
+// todo lists the threads that wait for me and the first note ids of those that wait for their author.
 func todo(discussions []forge.Discussion, me string) (pending []Thread, waits []int64) {
 	return OpenThreads(discussions, me), waiting(discussions, me)
 }
@@ -394,8 +399,8 @@ func todo(discussions []forge.Discussion, me string) (pending []Thread, waits []
 func unresolved(discussions []forge.Discussion) int {
 	n := 0
 
-	for _, d := range discussions {
-		if len(d.Notes) > 0 && d.Notes[0].Resolvable && !d.Notes[0].Resolved {
+	for k := range discussions {
+		if unresolvedThread(&discussions[k]) {
 			n++
 		}
 	}
@@ -403,29 +408,37 @@ func unresolved(discussions []forge.Discussion) int {
 	return n
 }
 
-// OpenThreads is the unresolved threads and general comments newer than my last note whose last note is not mine.
+// OpenThreads is the unresolved threads whose last note is not mine, and the general discussions whose last note is
+// someone else's and newer than my last general one.
 func OpenThreads(discussions []forge.Discussion, me string) []Thread {
-	replied := lastReply(discussions, me)
+	replied := lastGeneral(discussions, me)
 
 	out := []Thread{}
 
-	for _, d := range discussions {
-		if len(d.Notes) > 0 && isOpen(&d, replied) && d.Notes[len(d.Notes)-1].Author.Username != me {
-			out = append(out, thread(&d))
+	for k := range discussions {
+		d := &discussions[k]
+
+		last := lastNote(d)
+		if last == nil || last.Author.Username == me {
+			continue
+		}
+
+		if unresolvedThread(d) || general(d) && last.CreatedAt > replied {
+			out = append(out, thread(d, last))
 		}
 	}
 
 	return out
 }
 
-// waiting is the first note ids of the open threads whose last note is mine.
+// waiting is the first note ids of the unresolved threads whose last note is mine.
 func waiting(discussions []forge.Discussion, me string) []int64 {
-	replied := lastReply(discussions, me)
-
 	out := []int64{}
 
-	for _, d := range discussions {
-		if len(d.Notes) > 0 && isOpen(&d, replied) && d.Notes[len(d.Notes)-1].Author.Username == me {
+	for k := range discussions {
+		d := &discussions[k]
+
+		if last := lastNote(d); last != nil && unresolvedThread(d) && last.Author.Username == me {
 			out = append(out, d.Notes[0].ID)
 		}
 	}
@@ -433,13 +446,18 @@ func waiting(discussions []forge.Discussion, me string) []int64 {
 	return out
 }
 
-// lastReply is when I last wrote a note in any of the discussions.
-func lastReply(discussions []forge.Discussion, me string) string {
+// lastGeneral is when I last wrote a note in a general discussion.
+func lastGeneral(discussions []forge.Discussion, me string) string {
 	replied := ""
 
-	for _, d := range discussions {
+	for k := range discussions {
+		d := &discussions[k]
+		if !general(d) {
+			continue
+		}
+
 		for _, n := range d.Notes {
-			if n.Author.Username == me && n.CreatedAt > replied {
+			if !n.System && n.Author.Username == me && n.CreatedAt > replied {
 				replied = n.CreatedAt
 			}
 		}
@@ -448,32 +466,46 @@ func lastReply(discussions []forge.Discussion, me string) string {
 	return replied
 }
 
-func isOpen(d *forge.Discussion, replied string) bool {
-	first := d.Notes[0]
-
-	return (first.Resolvable && !first.Resolved) ||
-		(d.IndividualNote && !first.System && first.CreatedAt > replied && !botAuthor.MatchString(first.Author.Username))
+func unresolvedThread(d *forge.Discussion) bool {
+	return len(d.Notes) > 0 && d.Notes[0].Resolvable && !d.Notes[0].Resolved
 }
 
-func thread(d *forge.Discussion) Thread {
-	first, last := d.Notes[0], d.Notes[len(d.Notes)-1]
+// general says nobody can resolve the discussion: a comment on the MR as a whole.
+func general(d *forge.Discussion) bool {
+	return len(d.Notes) > 0 && !d.Notes[0].Resolvable && !d.Notes[0].System
+}
 
-	t := Thread{ID: first.ID, Discussion: d.ID, Last: last.Author.Username}
+// lastNote is the discussion's newest note, nil for none: GitLab adds system notes of a push to a diff thread, and a
+// bot's note in a general discussion is no reply.
+func lastNote(d *forge.Discussion) *forge.Note {
+	for k := range slices.Backward(d.Notes) {
+		n := &d.Notes[k]
+		if !n.System && (!general(d) || !botAuthor.MatchString(n.Author.Username)) {
+			return n
+		}
+	}
+
+	return nil
+}
+
+// thread is the discussion with last as its last note; its body holds no system note.
+func thread(d *forge.Discussion, last *forge.Note) Thread {
+	first := d.Notes[0]
+
+	t := Thread{ID: first.ID, Note: last.ID, Discussion: d.ID, Last: last.Author.Username}
 	if first.Position != nil {
 		t.Path, t.Line = first.Position.NewPath, first.Position.NewLine
 	}
 
-	var b strings.Builder
+	var notes []string
 
-	for i, n := range d.Notes {
-		if i > 0 {
-			b.WriteString("\n---\n")
+	for _, n := range d.Notes {
+		if !n.System {
+			notes = append(notes, n.Author.Username+": "+n.Body)
 		}
-
-		b.WriteString(n.Author.Username + ": " + n.Body)
 	}
 
-	t.Body = b.String()
+	t.Body = strings.Join(notes, "\n---\n")
 
 	return t
 }
@@ -552,9 +584,9 @@ func (w *Watcher) events(ctx context.Context, mrs []MR, prev map[string]Snapshot
 		if s, ok := prev[mrs[i].URL]; ok {
 			p = &s
 		} else if !empty {
-			// A pipeline that finished before the first sight still reports; threads and approvals do not.
+			// Open threads and a pipeline that finished before the first sight still report; approvals do not.
 			s := mrs[i].Snapshot()
-			s.Pipeline = nil
+			s.Pipeline, s.Todo = nil, nil
 			p = &s
 		}
 

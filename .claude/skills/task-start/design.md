@@ -10,7 +10,8 @@ The design is `_work/tasks/KEY/design.json`, `{"parts": [spec…]}`, one spec pe
   lines: split the part).
 - `after` the names of the parts whose merge it waits for; `after_items` the ids of the Next items whose close (done
   or dropped) it waits for; `team_review` false when the team does not review its MR;
-  `instructions` the ids from Repositories (`research.md`). Before a design with several parts in one repo, run
+  `instructions` the ids from Repositories (`research.md`) or the guides of the SessionStart block; the approval marks
+  them taken. Before a design with several parts in one repo, run
   `scripts/patrol repos get REPO`: with `merge_method: ff`, each next part of that repo names the previous one in
   `after`, even with no code dependency, because after each merge the other MRs would need a rebase and a new pipeline;
   with `unknown`, chain them the same way and say at the Gate that the merge method could not be read.

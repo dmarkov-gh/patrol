@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BoardFixture } from '../../sdk'
+import { BoardFixture, PairContext } from '../../sdk'
 import { testBoard } from '../../sdk/testing'
 import { Foreman } from './foreman'
 import { ChatsCard, GroupCard, InProgressCard, JiraCard, LooseCard, ResearchCard, TaskLists } from './tasks'
@@ -110,6 +110,34 @@ describe('the foreman hero row', () => {
     fireEvent.pointerDown(screen.getAllByRole('button', { name: 'More' })[0], { button: 0, ctrlKey: false })
     fireEvent.click(within(await screen.findByRole('menu')).getByText('Repos chat'))
     expect(await screen.findByLabelText('Repos chat launch')).toBeTruthy()
+  })
+})
+
+describe('the foreman hero beside a wide tab', () => {
+  it('draws one row per ask and no question block, the row opening its task', () => {
+    history.replaceState(null, '', '/')
+    const t = board.groups[0].tasks[0]
+    t.asks = true
+    board.moves?.push({ id: 9, at: 5, kind: 'question', sender: 'K-0', task: 'K-0', text: 'Tag?', options: [] })
+    const show = (paired: boolean) =>
+      render(
+        <PairContext.Provider value={{ paired, wideRoute: 'tasks' }}>
+          <Foreman q="" setQ={() => {}} />
+        </PairContext.Provider>,
+      ).container
+    try {
+      expect(show(false).querySelector('[id^="task-move"]')).not.toBeNull()
+      cleanup()
+      const container = show(true)
+      const rows = container.querySelectorAll('[data-ask]')
+      expect([...rows].map(r => r.getAttribute('title'))).toEqual(['K-0 · Tag?'])
+      expect(container.querySelector('[id^="task-move"]')).toBeNull()
+      fireEvent.click(rows[0])
+      expect(location.hash).toBe('#/task/K-0')
+    } finally {
+      delete t.asks
+      if (board.moves) board.moves.length = 0
+    }
   })
 })
 

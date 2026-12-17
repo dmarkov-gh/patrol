@@ -724,7 +724,7 @@ describe('proposals and instructions in Your move', () => {
   const instruction = (id: number, over: Partial<InstructionRow> = {}): InstructionRow => ({
     id,
     text: `rule ${id}`,
-    target: 'agent:coder',
+    target: 'tasks.texts',
     source: 'user',
     state: 'on',
     ...over,
@@ -736,6 +736,9 @@ describe('proposals and instructions in Your move', () => {
 
   it('shows the rows that have an open delivery, whatever their state', () => {
     const b = testBoard({
+      instruction_targets: [
+        { id: 'tasks.texts', title: 'Team texts', does: 'x', repos: 'optional', readers: [], reads: [] },
+      ],
       proposals: [proposal(1), proposal(2, { state: 'applied' })],
       instructions: [instruction(3, { state: 'proposed' }), instruction(4, { state: 'on' })],
       moves: [
@@ -747,6 +750,88 @@ describe('proposals and instructions in Your move', () => {
     })
     expect(titles(b, 'Files')).toEqual(['f1.yml: why', 'f2.yml: why'])
     expect(titles(b, leaderName(b, STEWARD))).toEqual(['rule 3', 'rule 4'])
+    const entries = moveGroups(b).find(([l]) => l === leaderName(b, STEWARD))?.[1] ?? []
+    expect(entries.every(e => e.meta.includes('Team texts'))).toBe(true)
+  })
+
+  it('offers a task with its requests, sends Start and No only with a reason', async () => {
+    const held = { target: 'tasks.request', created: now, marks: [{ repo: 'group/pictures', offer: 2 }] }
+    const b = testBoard({
+      instructions: [instruction(4, held), instruction(5, held), instruction(6)],
+      moves: [
+        move({
+          id: 9,
+          kind: 'instruction',
+          sender: 'foreman',
+          text: 'One upload path',
+          ref: 'offer:2',
+          blocks: { facts: { why: 'one change settles both' } },
+        }),
+      ],
+    })
+    expect(titles(b, leaderName(b, STEWARD))).toEqual([])
+    const entry = moveGroups(b).find(([l]) => l === 'Tasks')?.[1][0]
+    expect([entry?.title, entry?.to, entry?.card?.act]).toEqual([
+      'One upload path',
+      '#/patrol/instructions#offer-2',
+      undefined,
+    ])
+    runMock.mockClear()
+    localStorage.clear()
+    render(<>{entry?.below}</>)
+    expect(screen.getByText('one change settles both')).toBeTruthy()
+    expect(screen.getAllByRole('link').map(a => a.textContent)).toEqual(['#4', '#5'])
+    fireEvent.click(screen.getByText('No'))
+    fireEvent.click(screen.getByText('Send'))
+    expect(runMock).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Why not'), { target: { value: ' not\nnow ' } })
+    fireEvent.click(screen.getByText('Send'))
+    await waitFor(() => expect(runMock).toHaveBeenCalledWith('request-decline', { id: 2, text: 'not now' }))
+    dropLocks('')
+    runMock.mockClear()
+    fireEvent.click(await screen.findByText('Start'))
+    await waitFor(() => expect(runMock).toHaveBeenCalledWith('request-start', { id: 2 }))
+  })
+
+  it('answers an offer of guides with Not now and no reason', async () => {
+    const held = { target: 'tasks.guide', guide: true, created: now, marks: [{ repo: 'group/pictures', offer: 3 }] }
+    const b = testBoard({
+      instructions: [instruction(4, held), instruction(5, held)],
+      moves: [
+        move({
+          id: 9,
+          kind: 'instruction',
+          sender: 'foreman',
+          text: 'Two guides',
+          ref: 'offer:3',
+          blocks: { facts: { why: 'untaken for long' } },
+        }),
+      ],
+    })
+    const entry = moveGroups(b).find(([l]) => l === 'Tasks')?.[1][0]
+    runMock.mockClear()
+    localStorage.clear()
+    render(<>{entry?.below}</>)
+    expect(screen.queryByText('No')).toBeNull()
+    expect(screen.queryByLabelText('Why not')).toBeNull()
+    fireEvent.click(screen.getByText('Not now'))
+    await waitFor(() => expect(runMock).toHaveBeenCalledWith('request-decline', { id: 3, text: 'not now' }))
+  })
+
+  it('starts a task from a proposed request that has a free repo', async () => {
+    const b = testBoard({
+      instructions: [instruction(3, { state: 'proposed', start: true }), instruction(4, { state: 'proposed' })],
+      moves: [
+        move({ id: 7, kind: 'instruction', ref: 'instruction:3' }),
+        move({ id: 8, kind: 'instruction', ref: 'instruction:4' }),
+      ],
+    })
+    const entries = moveGroups(b).find(([l]) => l === leaderName(b, STEWARD))?.[1] ?? []
+    expect(entries.map(e => !!e.below)).toEqual([true, false])
+    runMock.mockClear()
+    render(<>{entries[0].below}</>)
+    fireEvent.click(screen.getByText('Start task'))
+    await waitFor(() => expect(runMock).toHaveBeenCalledWith('request-task', { id: 3 }))
   })
 
   it('leads a file row to its task or issue on a board without proposals', () => {
@@ -795,7 +880,7 @@ describe('every delivery to the user in Your move', () => {
           current: '',
         },
       ],
-      instructions: [{ id: 3, text: 'rule 3', target: 'agent:coder', source: 'user', state: 'proposed' }],
+      instructions: [{ id: 3, text: 'rule 3', target: 'tasks.texts', source: 'user', state: 'proposed' }],
       moves: [
         plannerQuestion('K-1', 10),
         move({

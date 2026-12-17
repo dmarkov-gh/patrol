@@ -67,15 +67,6 @@ type (
 		Stop    int `json:"stop"`
 	}
 
-	// PluginBehind is a plugin of a listed marketplace whose version on the marketplace's origin differs from the clone's.
-	PluginBehind struct {
-		Marketplace string `json:"marketplace"`
-		Profile     string `json:"profile"`
-		Plugin      string `json:"plugin"`
-		Version     string `json:"version"`
-		Latest      string `json:"latest"`
-	}
-
 	// Board is what patrol knows, saved as patrol.json for the page; the sidebar reads its Sidebar projection.
 	Board struct {
 		Name  string `json:"name"`
@@ -103,11 +94,11 @@ type (
 		Jobs     map[string]*JobState `json:"jobs"`
 		Tasks    []tasks.Task         `json:"tasks"`
 		Reviews  []Review             `json:"reviews"`
-		// BehindPlugins are the plugins of a listed marketplace whose version on its origin differs from its clone's.
-		BehindPlugins []PluginBehind    `json:"behind_plugins"`
-		Usage         usage.Usage       `json:"usage"`
-		Watch         []mrwatch.TaskOut `json:"watch"`
-		MRs           []mrwatch.MROut   `json:"mrs"`
+		// Plugins are the plugins of the listed marketplaces in each profile, at the clone's version and its origin's.
+		Plugins []web.PluginVersion `json:"plugin_versions"`
+		Usage   usage.Usage         `json:"usage"`
+		Watch   []mrwatch.TaskOut   `json:"watch"`
+		MRs     []mrwatch.MROut     `json:"mrs"`
 		// Releases are the merged MRs on their way to prod.
 		Releases []release.Release `json:"releases"`
 		// Running is what each env runs of the services of listed MRs, by service and env.
@@ -427,7 +418,7 @@ func NewKeeper(saved string, man *features.Manifest, jobs []features.JobSpec) *K
 		Statuses: defaultStatuses(),
 		Name:     patrolName, Version: build.String(), State: stateIdle, Problems: map[string]*Problem{},
 		Errors: map[string]string{SlotTasks: "", SlotReviews: "", SlotMRs: ""},
-		Jobs:   map[string]*JobState{}, Tasks: []tasks.Task{}, Reviews: []Review{}, BehindPlugins: []PluginBehind{},
+		Jobs:   map[string]*JobState{}, Tasks: []tasks.Task{}, Reviews: []Review{}, Plugins: []web.PluginVersion{},
 		Watch: []mrwatch.TaskOut{}, MRs: []mrwatch.MROut{}, Releases: []release.Release{}, Actions: map[string]Action{},
 		Sessions: []session.Session{}, Parked: []session.Session{}, Research: []ResearchReport{}, jobs: slices.Clone(jobs), man: man}}
 
@@ -458,7 +449,7 @@ func (b *Keeper) Load() (string, bool) {
 	}
 
 	b.Update(func(n *Board) {
-		n.Tasks, n.Reviews, n.Watch, n.MRs, n.BehindPlugins = prev.Tasks, prev.Reviews, prev.Watch, prev.MRs, prev.BehindPlugins
+		n.Tasks, n.Reviews, n.Watch, n.MRs, n.Plugins = prev.Tasks, prev.Reviews, prev.Watch, prev.MRs, prev.Plugins
 		n.Releases, n.Disk, n.Cleanup, n.Reset = prev.Releases, prev.Disk, prev.Cleanup, prev.Reset
 		n.BusFailures = prev.BusFailures
 	})

@@ -3,6 +3,7 @@ package partflow
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"patrol/internal/contract"
@@ -92,7 +93,7 @@ func wantRound(t *testing.T, f *flowtest.Sessions, role string, n int, resumed b
 }
 
 // reviewedPart runs a part whose review keeps finding a blocker until the coder and the reviewer each ran rounds times.
-func reviewedPart(t *testing.T, name string, spoil, rounds int) *flowtest.Sessions {
+func reviewedPart(t *testing.T, name string, spoil, rounds int) (*rig, *flowtest.Sessions, int64) {
 	t.Helper()
 
 	r, f := resumeRig(t, name, spoil)
@@ -133,11 +134,11 @@ func reviewedPart(t *testing.T, name string, spoil, rounds int) *flowtest.Sessio
 		r.Ticks(t, 1)
 	}
 
-	return f
+	return r, f, i.ID
 }
 
 // replannedPart runs a part's plan twice, the second on the foreman's retry.
-func replannedPart(t *testing.T, spoil int) *flowtest.Sessions {
+func replannedPart(t *testing.T, spoil int) (*rig, *flowtest.Sessions, int64) {
 	t.Helper()
 
 	r, f := resumeRig(t, tracker.StepPlan, spoil)
@@ -149,7 +150,30 @@ func replannedPart(t *testing.T, spoil int) *flowtest.Sessions {
 	noErr(t, r.T.Retry(t.Context(), i.ID, tracker.RoleForeman, tracker.StepPlan, "Plan it again.", 0))
 	r.Ticks(t, 3)
 
-	return f
+	return r, f, i.ID
+}
+
+// wantWhy asserts the reasons recorded on the item's first rounds of step, "" for a resumed one.
+func wantWhy(t *testing.T, r *rig, item int64, step string, want ...string) {
+	t.Helper()
+
+	steps, err := r.T.AllSteps(t.Context(), item)
+	noErr(t, err)
+
+	why, err := r.T.FreshWhy(t.Context(), item)
+	noErr(t, err)
+
+	var got []string
+
+	for k := range steps {
+		if steps[k].Step == step && len(got) < len(want) {
+			got = append(got, why[steps[k].ID])
+		}
+	}
+
+	if !slices.Equal(got, want) {
+		t.Errorf("%s rounds recorded %q, want %q", step, got, want)
+	}
 }
 
 func TestPartRoundsResume(t *testing.T) {
@@ -158,42 +182,51 @@ func TestPartRoundsResume(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		spoil int
+		why   string
 	}{
-		{"under the TTL", spoilNone},
-		{"past the TTL", spoilTTL},
-		{"past context_save", spoilFull},
-		{"model changed", spoilModel},
+		{"under the TTL", spoilNone, ""},
+		{"past the TTL", spoilTTL, "ttl"},
+		{"past context_save", spoilFull, "context_save"},
+		{"model changed", spoilModel, "model"},
 	} {
 		resumed := c.spoil == spoilNone
 
 		t.Run("code/"+c.name, func(t *testing.T) {
 			t.Parallel()
 
-			wantRound(t, reviewedPart(t, tracker.StepCode, c.spoil, 2), tracker.RoleCoder, 1, resumed)
+			r, f, id := reviewedPart(t, tracker.StepCode, c.spoil, 2)
+			wantRound(t, f, tracker.RoleCoder, 1, resumed)
+			wantWhy(t, r, id, tracker.StepCode, "no_previous", c.why)
 		})
 		t.Run("review/"+c.name, func(t *testing.T) {
 			t.Parallel()
 
-			wantRound(t, reviewedPart(t, tracker.StepReview, c.spoil, 2), tracker.RoleReviewer, 1, resumed)
+			r, f, id := reviewedPart(t, tracker.StepReview, c.spoil, 2)
+			wantRound(t, f, tracker.RoleReviewer, 1, resumed)
+			wantWhy(t, r, id, tracker.StepReview, "no_previous", c.why)
 		})
 		t.Run("plan/"+c.name, func(t *testing.T) {
 			t.Parallel()
 
-			wantRound(t, replannedPart(t, c.spoil), tracker.RoleArchitect, 1, resumed)
+			r, f, id := replannedPart(t, c.spoil)
+			wantRound(t, f, tracker.RoleArchitect, 1, resumed)
+			wantWhy(t, r, id, tracker.StepPlan, "no_previous", c.why)
 		})
 	}
 
 	t.Run("review/not isolated", func(t *testing.T) {
 		t.Parallel()
 
-		f := reviewedPart(t, tracker.StepReview, spoilDelta, 2)
+		r, f, id := reviewedPart(t, tracker.StepReview, spoilDelta, 2)
 		wantRound(t, f, tracker.RoleReviewer, 1, false)
+		wantWhy(t, r, id, tracker.StepReview, "no_previous", "not_isolated")
 	})
 	t.Run("review/last round", func(t *testing.T) {
 		t.Parallel()
 
-		f := reviewedPart(t, tracker.StepReview, spoilNone, 3)
+		r, f, id := reviewedPart(t, tracker.StepReview, spoilNone, 3)
 		wantRound(t, f, tracker.RoleReviewer, 1, true)
 		wantRound(t, f, tracker.RoleReviewer, 2, false)
+		wantWhy(t, r, id, tracker.StepReview, "no_previous", "", "last_round")
 	})
 }

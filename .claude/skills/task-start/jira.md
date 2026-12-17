@@ -22,6 +22,13 @@ Every write goes through the Jira MCP after the user's yes in the gate it belong
   set KEY status <that status>`, one comment with the reason under 3 lines; stopping the planner is the user's call.
 - statuses: in-work by patrol, the done status (`CLAUDE.local.md`) by `scripts/patrol task release KEY` on the user's
   close.
+- Issue links (`Blocks` and others) are set with `Link Jira issues` and removed with `Unlink Jira issues`
+  (`CLAUDE.local.md` names them), unlink only after the user's yes; never by hand or through `update_issue`.
+- The assignee is set only with `Assign Jira issue`, never through `update_issue`, and only after the user's yes or as
+  the follow-up rule below says.
+- `Append to Jira issue description` adds to the description's end; the text still takes the block form (`hook jira`).
+- `Attach file to Jira issue` only when the user asks.
+- Comments and attachments are read with `List Jira comments` and `Download Jira attachment` (`CLAUDE.local.md`).
 - A follow-up issue is created without `assignee` and left in its first status, unless the user said otherwise or the
   draft shown at the gate states assignee and status; this wins over the site's new-issue recipe.
 

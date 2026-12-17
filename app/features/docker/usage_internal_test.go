@@ -50,14 +50,22 @@ type usageDocker struct {
 	up                             bool
 	nodes, ps, stats, df, ns, pods string
 	fail                           map[string]bool
+	// hang is a prefix whose calls block until their ctx ends.
+	hang string
 }
 
-func (f *usageDocker) exec(_ context.Context, argv []string) ([]byte, error) {
+func (f *usageDocker) exec(ctx context.Context, argv []string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	line := strings.Join(argv, " ")
 	f.calls = append(f.calls, line)
+
+	if f.hang != "" && strings.HasPrefix(line, f.hang) {
+		<-ctx.Done()
+
+		return nil, ctx.Err()
+	}
 
 	for prefix := range f.fail {
 		if strings.HasPrefix(line, prefix) {
@@ -304,6 +312,48 @@ func TestRefreshUsageFailures(t *testing.T) {
 			[4]bool{v.Error != "", disk.Error != "", problems[usageKey] != "", problems[diskKey] != ""},
 			[4]bool{true, true, true, true})
 	})
+}
+
+func TestRefreshUsageHungRead(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, hang, key string
+		job             func(*Docker) func(context.Context) error
+	}{
+		{"usage", "docker ps -a --no-trunc", usageKey, func(d *Docker) func(context.Context) error { return d.refreshUsage }},
+		{"disk", "docker system df", diskKey, func(d *Docker) func(context.Context) error { return d.refreshDisk }},
+	} {
+		for _, up := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, docker up %t", tc.name, up), func(t *testing.T) {
+				t.Parallel()
+
+				r, f := usageRig(t, false)
+				r.f.set(func(checked *fakeDocker) { checked.up = up })
+				f.hang = tc.hang
+
+				ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+				defer cancel()
+
+				noErr(t, tc.job(r.d)(ctx))
+
+				usage, disk, problems := usageViews(r)
+
+				var shownUp bool
+
+				var shownErr string
+
+				if tc.key == usageKey {
+					shownUp, shownErr = usage.Up, usage.Error
+				} else {
+					shownUp, shownErr = disk.Up, disk.Error
+				}
+
+				same(t, "up, error on the panel and in Problems", [3]bool{shownUp, shownErr != "", problems[tc.key] != ""},
+					[3]bool{up, up, up})
+			})
+		}
+	}
 }
 
 func TestRefreshUsageStoppedMidRead(t *testing.T) {

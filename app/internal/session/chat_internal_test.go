@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -241,42 +240,33 @@ func TestResumeRefusesNonChat(t *testing.T) {
 	}
 }
 
-func TestTwoChatsInOneMinuteStayListed(t *testing.T) {
+func TestFailedChatsInOneMinuteEnd(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	f := newFake(t)
+	f := taskChatFake(t)
 	f.m.now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 
 	n := 0
 	f.m.create = func(context.Context, *cmux.NewWorkspace) (string, error) {
 		n++
 
-		return fmt.Sprintf("ws:%d", n), nil
-	}
-	f.m.surfaces = func(context.Context, string) ([]cmux.Surface, error) { return nil, nil }
+		if n == 1 {
+			return "", errCmux
+		}
 
-	if err := os.MkdirAll(filepath.Join(f.m.paths.Root, ".claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(filepath.Join(f.m.paths.Root, ".claude", "settings.json"), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
+		return "ws:1", nil
 	}
 
-	for range 2 {
-		if _, err := f.m.NewChat(ctx, ChatPick{}, ""); err != nil && !errors.Is(err, ErrStart) {
-			t.Fatal(err)
+	for _, want := range []error{errCmux, ErrStart} {
+		if _, err := f.m.NewChat(ctx, ChatPick{}, ""); !errors.Is(err, want) {
+			t.Fatalf("launch: %v, want %v", err, want)
 		}
 	}
 
-	got, err := f.m.List(ctx, `state = ? AND workspace != ''`, StateRunning)
+	got, err := f.m.List(ctx, `state = ?`, StateEnded)
 	if err != nil {
 		t.Fatal(err)
-	}
-
-	if len(got) != 2 {
-		t.Fatalf("running chats with a workspace: %d, want 2", len(got))
 	}
 
 	assertChats(t, got, "chat-0102-0304", "chat-0102-0304-2")

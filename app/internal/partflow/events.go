@@ -43,8 +43,8 @@ func eventStep(kind string) (step, result string, ok bool) {
 	return "", "", false
 }
 
-// MREvent ends the part's open step the event on its MR settles; false when no part has the MR or the kind is not
-// the runner's, so the event takes its old path.
+// MREvent ends the part's open step the event on its MR settles; false, so the event stays an action of the task, when no
+// part has the MR, the kind is not the runner's or threads come on a settled part.
 func (f *Flow) MREvent(ctx context.Context, url, kind, detail string) bool {
 	step, result, ok := eventStep(kind)
 	if !ok && kind != EventForeign {
@@ -57,7 +57,7 @@ func (f *Flow) MREvent(ctx context.Context, url, kind, detail string) bool {
 	}
 
 	if !slices.Contains(tracker.OpenStates(), i.State) {
-		return true
+		return kind != EventThreads
 	}
 
 	if kind == EventForeign {
@@ -288,7 +288,7 @@ func (f *Flow) SettleEvent(ctx context.Context, i *tracker.Item, step string, en
 }
 
 // closeAwait ends the open step the event settles; one not open yet keeps the event for it. A merge or close ends the
-// MR's other waits, as nothing will end them now.
+// MR's other waits, as nothing will end them now; threads reopen the team review of a part that waits for the merge.
 func (f *Flow) closeAwait(ctx context.Context, i *tracker.Item, step string, end *tracker.End) error {
 	steps, err := f.db().Steps(ctx, i.ID, 0)
 	if err != nil {
@@ -307,6 +307,11 @@ func (f *Flow) closeAwait(ctx context.Context, i *tracker.Item, step string, end
 		}
 	}
 
+	if open != nil && open.Step == tracker.StepMerged && i.Shape.TeamReview &&
+		step == tracker.StepTeamReview && end.Result == tracker.ResThreads {
+		return f.reopenTeamReview(ctx, i, end)
+	}
+
 	if open == nil || open.Step != step {
 		if step == tracker.StepCI && end.Result == tracker.ResPassed {
 			f.markReady(ctx, i)
@@ -316,6 +321,25 @@ func (f *Flow) closeAwait(ctx context.Context, i *tracker.Item, step string, end
 	}
 
 	return f.EndAwait(ctx, i, open, end)
+}
+
+// reopenTeamReview stops the part's merge wait for a team review that the next tick opens and ends with the threads of
+// end, which takes the kept ones in.
+func (f *Flow) reopenTeamReview(ctx context.Context, i *tracker.Item, end *tracker.End) error {
+	kept, err := f.keptThreads(ctx, i.ID)
+	if err != nil {
+		return err
+	}
+
+	end.Output.Report = mergeThreadLines(kept, end.Output.Report)
+
+	if err := f.db().ReopenTeamReview(ctx, i.ID, end.Output.Report); err != nil {
+		return err
+	}
+
+	f.h.Wake()
+
+	return nil
 }
 
 // mergedStep is the merged step a merge or close ends; a merge settles the part from any step and state.
@@ -342,10 +366,15 @@ func (f *Flow) mergedStep(ctx context.Context, i *tracker.Item, open *tracker.St
 	return &st, err
 }
 
-// beforeMerged stops the open agent steps, closes the asks and puts a part not in working back to it.
+// beforeMerged reports changes the MR missed, stops the open agent steps, closes the asks and puts a part not in
+// working back to it.
 func (f *Flow) beforeMerged(ctx context.Context, i *tracker.Item) error {
 	steps, err := f.db().Steps(ctx, i.ID, 0)
 	if err != nil {
+		return err
+	}
+
+	if err := f.reportLost(ctx, i, steps); err != nil {
 		return err
 	}
 
@@ -362,6 +391,73 @@ func (f *Flow) beforeMerged(ctx context.Context, i *tracker.Item) error {
 	}
 
 	return flow.BackToWork(ctx, f.db(), i)
+}
+
+// reportLost tells of the changes and comments the merged MR of the part never got.
+func (f *Flow) reportLost(ctx context.Context, i *tracker.Item, steps []tracker.Step) error {
+	lost, err := f.lostChanges(ctx, i, steps)
+	if err != nil || !lost {
+		return err
+	}
+
+	comments, err := f.db().Comments(ctx, i.ID)
+	if err != nil {
+		return err
+	}
+
+	var since int64
+
+	for k := range steps {
+		if flow.Delivered(&steps[k]) {
+			since = max(since, steps[k].Ended)
+		}
+	}
+
+	var ids []string
+
+	for k := range comments {
+		if comments[k].At >= since {
+			ids = append(ids, fmt.Sprintf("#%d", comments[k].ID))
+		}
+	}
+
+	missed := ""
+	if len(ids) > 0 {
+		missed = " and comments " + strings.Join(ids, ", ")
+	}
+
+	line := fmt.Sprintf("#%d: %s merged without the latest changes%s; read them with `scripts/patrol part show %d` "+
+		"and move them to a new part or drop them", i.ID, i.MR, missed, i.ID)
+
+	if f.lost != nil {
+		if err := f.lost(ctx, i, line); err != nil {
+			return fmt.Errorf("report lost changes: %w", err)
+		}
+	}
+
+	f.h.Tell(ctx, i, line)
+
+	return nil
+}
+
+// lostChanges says the part holds work its MR lacks: an open code or plan step, an unpushed code step, or a code or
+// plan retry that no done code step or push followed.
+func (f *Flow) lostChanges(ctx context.Context, i *tracker.Item, steps []tracker.Step) (bool, error) {
+	open := slices.ContainsFunc(steps, func(s tracker.Step) bool {
+		return s.Ended == 0 && (s.Step == tracker.StepCode || s.Step == tracker.StepPlan)
+	})
+	if open || flow.Unpushed(steps) {
+		return true, nil
+	}
+
+	step, after, _, err := f.db().Retried(ctx, i.ID)
+	if err != nil || step != tracker.StepCode && step != tracker.StepPlan {
+		return false, err
+	}
+
+	return !slices.ContainsFunc(steps, func(s tracker.Step) bool {
+		return s.ID > after && (s.Step == tracker.StepCode && s.Result == tracker.ResDone || flow.Delivered(&s))
+	}), nil
 }
 
 // SettleLostMerges settles each open part with a merge commit and no merged step, whose merge event was lost.
@@ -390,9 +486,10 @@ func (f *Flow) SettleLostMerges(ctx context.Context) {
 }
 
 // keepEarly holds an event for the step that waits for it, adding threads to those kept; a failed CI no step waits for
-// goes to the leader.
+// and threads no team review will take go to the leader.
 func (f *Flow) keepEarly(ctx context.Context, i *tracker.Item, step string, end *tracker.End, open *tracker.Step) error {
-	if step == tracker.StepTeamReview && end.Result == tracker.ResThreads {
+	threads := step == tracker.StepTeamReview && end.Result == tracker.ResThreads
+	if threads {
 		kept, err := f.keptThreads(ctx, i.ID)
 		if err != nil {
 			return err
@@ -405,6 +502,10 @@ func (f *Flow) keepEarly(ctx context.Context, i *tracker.Item, step string, end 
 
 	if err := f.db().KeepEarly(ctx, i.ID, step, end); err != nil {
 		return err
+	}
+
+	if threads && !i.Shape.TeamReview {
+		f.h.Tell(ctx, i, fmt.Sprintf("#%d: %s has open threads while its team review is off", i.ID, i.MR))
 	}
 
 	if step == tracker.StepCI && end.Result == tracker.ResFailed && open != nil {
@@ -533,7 +634,7 @@ func (f *Flow) markReady(ctx context.Context, i *tracker.Item) {
 
 // ready takes the part's MR out of draft and records it did.
 func (f *Flow) ready(ctx context.Context, i *tracker.Item) {
-	if i.Extra.Reviewer == "" {
+	if i.Extra.Reviewer == "" && !f.repos.NoReview(i.Repo) {
 		f.warn(ctx, i, "no reviewer picked: "+i.MR+" stays a draft")
 
 		return

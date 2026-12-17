@@ -24,6 +24,7 @@ import (
 
 	"patrol/internal/awake"
 	"patrol/internal/bus"
+	"patrol/internal/checkout"
 	"patrol/internal/contract"
 	"patrol/internal/devkube"
 	"patrol/internal/engine"
@@ -35,6 +36,7 @@ import (
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
 	"patrol/internal/queue"
+	"patrol/internal/repotest"
 	"patrol/internal/session"
 	"patrol/internal/store/storetest"
 	"patrol/internal/testkit"
@@ -42,7 +44,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(flowtest.Main(m))
+	os.Exit(repotest.InTwo(func() int { return flowtest.Main(m) }))
 }
 
 // git runs git outside proc's config gate, stderr in its output.
@@ -291,6 +293,7 @@ func newRunner(tb testing.TB) (r *Runner, f *fakeSessions, root string) {
 	f.r = r
 	stub(r).steward = f.Triage
 	r.checks.Exec = passMake
+	r.addLane = flowtest.AddLane
 
 	return r, f, root
 }
@@ -745,7 +748,7 @@ func TestSchemaStepAsks(t *testing.T) {
 		{tracker.KindPart, tracker.StepPlan, false},
 		{tracker.KindIssue, tracker.StepCode, false},
 	} {
-		got := strings.Contains(engine.Schema(c.kind, c.step), `"step_asks"`)
+		got := strings.Contains(engine.Schema(c.kind, c.step, testTargets), `"step_asks"`)
 		if got != c.want {
 			t.Errorf("%s %s: step_asks present %v, want %v", c.kind, c.step, got, c.want)
 		}
@@ -760,7 +763,7 @@ func TestSchemaStepAsks(t *testing.T) {
 			Properties map[string]any `json:"properties"`
 		}
 
-		noErr(t, json.Unmarshal([]byte(engine.Schema(c.kind, c.step)), &s))
+		noErr(t, json.Unmarshal([]byte(engine.Schema(c.kind, c.step, testTargets)), &s))
 
 		if _, ok := s.Properties["patrol_notes"]; !ok || slices.Contains(s.Required, "patrol_notes") {
 			t.Errorf("%s %s: patrol_notes missing or required: %v", c.kind, c.step, s)
@@ -768,7 +771,7 @@ func TestSchemaStepAsks(t *testing.T) {
 	}
 
 	for _, step := range []string{tracker.StepGroom, tracker.StepPlan} {
-		s := engine.Schema(tracker.KindIssue, step)
+		s := engine.Schema(tracker.KindIssue, step, testTargets)
 		for _, want := range []string{"before:code", "after:land", "after:reload", `"delay"`} {
 			if !strings.Contains(s, want) {
 				t.Errorf("%s schema lacks %s: %s", step, want, s)
@@ -789,7 +792,7 @@ func TestSchemaUserAction(t *testing.T) {
 			} `json:"properties"`
 		}
 
-		noErr(t, json.Unmarshal([]byte(engine.Schema(kind, tracker.StepCode)), &s))
+		noErr(t, json.Unmarshal([]byte(engine.Schema(kind, tracker.StepCode, testTargets)), &s))
 
 		a := s.Properties["user_action"]
 		if !slices.Equal(a.Required, []string{"text"}) || len(a.Properties) != 3 || slices.Contains(s.Required, "user_action") {
@@ -12941,7 +12944,7 @@ func TestStopReviewStartsAgain(t *testing.T) {
 	tells := told(r)
 	id := fileReview(t, r, 1, fr.head)
 
-	noErr(t, r.TakeReview(ctx, id))
+	noErr(t, r.TakeReview(ctx, id, ""))
 	r.flights.Wait()
 
 	st := openStepOf(t, r, id, tracker.StepReview, tracker.RoleReviewer)
@@ -15191,18 +15194,20 @@ func TestIssueReviewRoundResumesOnDeltaOnly(t *testing.T) {
 	hour := int64(time.Hour / time.Second)
 
 	for _, c := range []struct {
-		name      string
-		resumable bool
-		percent   int
-		wait      int64
-		model     string
-		want      string
+		name    string
+		refused string
+		percent int
+		wait    int64
+		model   string
+		want    string
+		why     string
 	}{
-		{"isolated delta", true, 30, 10, "sonnet", "r1"},
-		{"not isolated or last round", false, 30, 10, "sonnet", ""},
-		{"past the cache TTL", true, 30, hour, "sonnet", ""},
-		{"past context_save", true, 60, 10, "sonnet", ""},
-		{"model changed", true, 30, 10, "opus", ""},
+		{"isolated delta", "", 30, 10, "sonnet", "r1", ""},
+		{"not isolated", "not_isolated", 30, 10, "sonnet", "", "not_isolated"},
+		{"last round", "last_round", 30, 10, "sonnet", "", "last_round"},
+		{"past the cache TTL", "", 30, hour, "sonnet", "", "ttl"},
+		{"past context_save", "", 60, 10, "sonnet", "", "context_save"},
+		{"model changed", "", 30, 10, "opus", "", "model"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -15227,20 +15232,27 @@ func TestIssueReviewRoundResumesOnDeltaOnly(t *testing.T) {
 			f.rows = map[string]*session.Session{name: {Name: name, ClaudeID: "r1", Profile: "work"}}
 			f.percent = map[string]int{name: c.percent}
 
-			next := prev
-			next.ID++
-			next.Started = prev.Ended + c.wait
+			next, err := r.t.StartStep(t.Context(), id, tracker.StepReview, tracker.RoleReviewer, tracker.Tier{})
+			noErr(t, err)
 
+			next.Started = prev.Ended + c.wait
 			next.Model = c.model
-			r.Resumable[id] = c.resumable
+			r.Resumable[id] = c.refused
 
 			cid, profile, cerr := r.ChainConversation(t.Context(), &next)
 			if cerr != nil || cid != c.want || c.want != "" && profile != "work" {
 				t.Errorf("round 2 resumed %q on %q, %v; want %q", cid, profile, cerr, c.want)
 			}
 
-			if r.Resumable[id] {
+			if _, kept := r.Resumable[id]; kept {
 				t.Error("the resume flag outlived the round's session")
+			}
+
+			why, err := r.t.FreshWhy(t.Context(), id)
+			noErr(t, err)
+
+			if why[next.ID] != c.why {
+				t.Errorf("round 2 recorded %q, want %q", why[next.ID], c.why)
 			}
 		})
 	}
@@ -16592,27 +16604,48 @@ func TestReviewStoresUnrun(t *testing.T) {
 func TestReviewFilesUnrunOnce(t *testing.T) {
 	t.Parallel()
 
-	r, f, fr := reviewRunner(t, tracker.LevelComment)
-	unrunReview(f,
-		tracker.Unrun{Repo: "g/svc", Check: "make test", Cause: "no docker"},
-		tracker.Unrun{Repo: " g/svc", Check: "make lint", Cause: "no docker "},
-	)
+	r, f, _ := newRunner(t)
+	f.answers[tracker.RoleSteward] = ans(tracker.ResWontfix, &tracker.Output{Report: "later", Unsure: true})
+	out := cleanReview(contract.ModeIssue)
+	out.Report = "read it"
+	out.Unrun = []tracker.Unrun{
+		{Repo: "g/svc", Check: "make test", Cause: "no docker"},
+		{Repo: " g/svc", Check: "make lint", Cause: "no docker "},
+		{Repo: "g/svc", Check: "make e2e", Cause: contract.UnrunNoCI},
+	}
+	f.answers[tracker.RoleReviewer] = ans(contract.VerdictApprove, &out)
 
-	id := fileReview(t, r, 1, fr.head)
+	review := func() int64 {
+		id := takeLane(t, r)
+		put(t, filepath.Join(r.Worktree(id), "docs", "a.md"), "b\n")
 
-	ticks(t, r, 6)
+		_, tree, err := r.state(t.Context(), id)
+		noErr(t, err)
+
+		endRound(t, r, id, tracker.StepGroom, tracker.RoleLead, tracker.ResGroomed, "", groomed("docs/a.md"))
+		endRound(t, r, id, tracker.StepCode, tracker.RoleCoder, tracker.ResDone, "", &tracker.Output{Subject: "Fix docs typo"})
+		endRound(t, r, id, tracker.StepChecks, tracker.RolePatrol, tracker.ResPassed, tree, &tracker.Output{})
+		ticks(t, r, 4)
+
+		return id
+	}
+
+	id := review()
 
 	got := unrunIssues(t, r)
 	if len(got) != 1 || got[0].Title != "Let the reviewer run its checks in g/svc: no docker" ||
 		got[0].Category != tracker.CategoryFriction || got[0].Origin != tracker.OriginSteward ||
 		!strings.Contains(got[0].Body, "make test") || !strings.Contains(got[0].Body, "make lint") ||
-		!strings.Contains(got[0].Body, fmt.Sprintf("#%d", id)) {
+		strings.Contains(got[0].Body, "make e2e") || !strings.Contains(got[0].Body, fmt.Sprintf("#%d", id)) {
 		t.Fatalf("issues %+v, want one friction issue naming repo, cause and both checks", got)
 	}
 
-	fileReview(t, r, 2, fr.head)
+	if s := lastStep(t, r, id, tracker.StepReview); !strings.Contains(s.Output.Report, "g/svc `make e2e`") ||
+		strings.Contains(s.Output.Report, "make lint") {
+		t.Fatalf("report %q, want only the check no MR CI job runs", s.Output.Report)
+	}
 
-	ticks(t, r, 6)
+	review()
 
 	if got = unrunIssues(t, r); len(got) != 1 {
 		t.Fatalf("second review left %d issues while the first is open, want 1", len(got))
@@ -16788,13 +16821,14 @@ func TestAnswerLeavesTheReviewAsItStands(t *testing.T) {
 }
 
 // laneGitCeilings: git per tick of steward, lead, worktree, coder, checks, land, the lane key and main head read from
-// the ref files. Land's 20 counts the read the checks flight no longer makes, forwardMain's `rev-parse --verify` and the gitlink `diff-tree`.
-var laneGitCeilings = [...]int{0, 0, 1, 7, 9, 20}
+// the ref files. Land's 14 counts forwardMain's `rev-parse --verify` and the gitlink `diff-tree`.
+var laneGitCeilings = [...]int{0, 0, 1, 2, 5, 14}
 
 func TestLaneGitCallsPerStep(t *testing.T) {
 	t.Parallel()
 
 	r, f, root := newRunner(t)
+	r.addLane = checkout.Add // the ceilings count its call
 
 	id, err := r.t.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo in docs"})
 	noErr(t, err)

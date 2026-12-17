@@ -734,7 +734,7 @@ func TestPreviewAddInstruction(t *testing.T) {
 	view, desk := Preview(testRoles, testMan, testAreas)
 	before := len(view().Instructions)
 
-	id, err := desk.AddInstruction(t.Context(), "be brief", "", "agent:coder", true)
+	id, err := desk.AddInstruction(t.Context(), "be brief", "", previewTexts, []string{"group/lesson"}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -744,11 +744,12 @@ func TestPreviewAddInstruction(t *testing.T) {
 		t.Fatalf("instructions %d, want %d", len(got), before+1)
 	}
 
-	if w := got[len(got)-1]; w.ID != id || w.Text != "be brief" || w.Target != "agent:coder" || !w.AskOff || w.State != "on" {
+	if w := got[len(got)-1]; w.ID != id || w.Text != "be brief" || w.Target != previewTexts || !w.AskOff || w.State != "on" ||
+		!slices.Equal(w.Marks, []InstructionMark{{Repo: "group/lesson"}}) {
 		t.Errorf("new instruction %+v", w)
 	}
 
-	if next, _ := desk.AddInstruction(t.Context(), "again", "", "", false); next == id {
+	if next, _ := desk.AddInstruction(t.Context(), "again", "", previewTriage, nil, false); next == id {
 		t.Errorf("id %d reused", next)
 	}
 }
@@ -759,13 +760,13 @@ func TestPreviewEditInstruction(t *testing.T) {
 	view, desk := Preview(testRoles, testMan, testAreas)
 	before := stewardUse(view().InstructionUse)
 
-	if err := desk.EditInstruction(t.Context(), 2, "Keep it short.", "recipe", "", true); err != nil {
+	if err := desk.EditInstruction(t.Context(), 2, "Keep it short.", "recipe", previewTriage, nil, true); err != nil {
 		t.Fatal(err)
 	}
 
 	got := view()
 
-	if w := got.Instructions[1]; w.Text != "Keep it short." || w.Detail != "recipe" || w.Target != "" || !w.AskOff {
+	if w := got.Instructions[1]; w.Text != "Keep it short." || w.Detail != "recipe" || w.Target != previewTriage || !w.AskOff {
 		t.Errorf("edited instruction %+v", w)
 	}
 
@@ -773,8 +774,16 @@ func TestPreviewEditInstruction(t *testing.T) {
 		t.Errorf("steward use %d, want %d", stewardUse(got.InstructionUse), want)
 	}
 
-	if err := desk.EditInstruction(t.Context(), 99, "x", "", "", false); err == nil {
+	if err := desk.EditInstruction(t.Context(), 99, "x", "", previewTriage, nil, false); err == nil {
 		t.Error("an unknown instruction saved")
+	}
+
+	if err := desk.EditInstruction(t.Context(), 4, "x", "", previewRequest, []string{"gitlab/acme/go/lesson"}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if m := view().Instructions[3].Marks; len(m) != 1 || m[0].Task != "DEMO-101" {
+		t.Errorf("marks after an edit that keeps one repo: %+v", m)
 	}
 }
 

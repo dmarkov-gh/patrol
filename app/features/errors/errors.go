@@ -19,6 +19,9 @@ const Name = "errors"
 
 const agentMechanic = "mechanic"
 
+// TargetTriage addresses the mechanic's triage of failures.
+const TargetTriage = "errors.triage"
+
 // Row is the feature's built-in row.
 func Row() sdk.Entry {
 	const order = 140
@@ -92,6 +95,11 @@ func Declaration() sdk.Module {
 			{Key: "errors", Routes: pocket, Kinds: kinds(), Keeper: true},
 			{Key: "mechanic_run", Routes: pocket, Kinds: kinds()},
 		},
+		Targets: []sdk.Target{{ID: TargetTriage, Title: "Error triage", Repos: sdk.ReposNone, Lifecycle: sdk.LifecycleStanding,
+			Does: "The mechanic reads it when it answers a message and in its deep pass: it changes which failures it files and how",
+			Readers: []sdk.TargetReader{{Agent: agentMechanic, Run: sdk.RunMessage},
+				{Agent: agentMechanic, Run: sdk.RunDeep}},
+			Proposers: []string{agentMechanic}}},
 	}
 }
 

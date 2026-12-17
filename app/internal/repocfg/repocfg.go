@@ -28,6 +28,13 @@ type (
 		Setup   []string   `json:"setup,omitempty"   yaml:"setup,omitempty"   doc:"argv that remakes copy[0] when missing or older than after"`
 		After   string     `json:"after,omitempty"   yaml:"after,omitempty"   doc:"the file the first copy name's age is compared with"`
 		Refresh [][]string `json:"refresh,omitempty" yaml:"refresh,omitempty" doc:"argv lists run in a moved checkout; set per repo only"`
+		Mirror  []Mirror   `json:"mirror,omitempty"  yaml:"mirror,omitempty"  doc:"ignored dirs replaced from a dir under the repos dir"`
+	}
+
+	// Mirror: the ignored dir Path of the repo is replaced in a worktree by the dir From under the repos dir.
+	Mirror struct {
+		Path string `json:"path" yaml:"path" doc:"the ignored dir inside the repo"`
+		From string `json:"from" yaml:"from" doc:"the dir under the repos dir that replaces it"`
 	}
 
 	Make struct {
@@ -87,6 +94,16 @@ func (w *Worktree) Validate() error {
 	for _, argv := range w.Refresh {
 		if len(argv) == 0 {
 			return errors.New("refresh holds an empty command")
+		}
+	}
+
+	for _, m := range w.Mirror {
+		if !filepath.IsLocal(m.Path) {
+			return fmt.Errorf("mirror path %q is not a path inside the repo", m.Path)
+		}
+
+		if !filepath.IsLocal(m.From) {
+			return fmt.Errorf("mirror from %q is not a path under the repos dir", m.From)
 		}
 	}
 

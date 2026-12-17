@@ -1,15 +1,17 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { setFold } from '../../sdk'
+import { PanelContext, setFold } from '../../sdk'
 import { IssueDiff } from './issue-diff'
 
 import type { Diff, Proposal } from '../../sdk'
 
 const diffMock = vi.hoisted(() => vi.fn<(id: number) => Promise<Diff>>())
+const runMock = vi.hoisted(() => vi.fn((..._: unknown[]) => Promise.resolve(true)))
 vi.mock('../../lib/api', async orig => ({
   ...(await orig<typeof import('../../lib/api')>()),
   getIssueDiff: diffMock,
+  run: runMock,
 }))
 
 const patchOf = (path: string, line: string) =>
@@ -49,12 +51,33 @@ describe('IssueDiff Changes', () => {
   afterEach(() => {
     cleanup()
     diffMock.mockReset()
+    runMock.mockClear()
+  })
+
+  const renderWide = () =>
+    render(
+      <PanelContext.Provider value={false}>
+        <IssueDiff id={7} />
+      </PanelContext.Provider>,
+    )
+
+  it('the panel lists files without diff lines and a tap opens the wide tab', async () => {
+    const apart = lane({ patch: patchOf('CLAUDE.md', 'from-proposal') })
+    diffMock.mockResolvedValue(diff({ proposed: [apart] }))
+    render(<IssueDiff id={7} />)
+    fireEvent.click(await screen.findByRole('button', { name: /a\.txt/ }))
+    fireEvent.click(screen.getByRole('button', { name: /CLAUDE\.md\+/ }))
+    expect(screen.queryByText('in-patch')).toBeNull()
+    expect(screen.queryByText('from-proposal')).toBeNull()
+    expect(screen.getByText(/say it once/)).toBeTruthy()
+    const wide = ['wide', { route: 'issues/issue/7%23issue-diff' }]
+    expect(runMock.mock.calls).toEqual([wide, wide])
   })
 
   it('folds each file and unfolds it on a click', async () => {
     diffMock.mockResolvedValue(diff())
-    render(<IssueDiff id={7} />)
-    const name = await screen.findByRole('button', { name: /a\.txt/ })
+    renderWide()
+    const name = await screen.findByRole('button', { name: /a\.txt.*modified/ })
     expect(screen.queryByText('in-patch')).toBeNull()
     fireEvent.click(name)
     expect(screen.getByText('in-patch')).toBeTruthy()
@@ -64,7 +87,7 @@ describe('IssueDiff Changes', () => {
 
   it('folds a proposal outside the patch and keeps its mark under the name', async () => {
     diffMock.mockResolvedValue(diff({ proposed: [lane({ patch: patchOf('CLAUDE.md', 'from-proposal') })] }))
-    render(<IssueDiff id={7} />)
+    renderWide()
     const name = await screen.findByRole('button', { name: /CLAUDE\.md/ })
     expect(screen.queryByText('from-proposal')).toBeNull()
     expect(screen.getByText(/say it once/)).toBeTruthy()

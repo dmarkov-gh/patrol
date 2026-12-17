@@ -115,9 +115,15 @@ type (
 		Run       tracker.Run `json:"run,omitempty"`     // the user's start or stop of the task, its planner and parts
 		Chat      string      `json:"chat,omitempty"`    // the running research chat's session, which holds the task
 		Led       bool        `json:"led,omitempty"`     // an epic card exists
+		Cached    bool        `json:"-"`                 // the Jira cache holds the issue
 		// EpicKey and EpicTitle are the task's epic, from Jira or else the card.
 		EpicKey   string `json:"epic_key,omitempty"`
 		EpicTitle string `json:"epic_title,omitempty"`
+		// Priority is Jira's priority name and PriorityID its id; Created and Updated are unix seconds. Zero: unknown.
+		Priority   string `json:"priority,omitempty"`
+		PriorityID int    `json:"priority_id,omitempty"`
+		Created    int64  `json:"created,omitempty"`
+		Updated    int64  `json:"updated,omitempty"`
 		// Children are a led epic's cached children in rank order.
 		Children []EpicChild `json:"children,omitempty"`
 		// Sessions are the task's planner, research chat and workers, live or not.
@@ -136,6 +142,10 @@ type (
 		epic            bool
 		epicKey         string
 		epicTitle       string
+		priority        string
+		priorityID      int
+		created         int64
+		updated         int64
 	}
 )
 
@@ -220,8 +230,8 @@ type issueBatch struct {
 // closedIssues fetches the issues of the cards that are not among my open ones.
 func closedIssues(ctx context.Context, tt tasktracker.Tracker, open []tasktracker.Task, cards []card.Card) ([]tasktracker.Task, error) {
 	found := map[string]tasktracker.Task{}
-	for _, i := range open {
-		found[i.Key] = i
+	for idx := range open {
+		found[open[idx].Key] = open[idx]
 	}
 
 	var missing []string
@@ -248,7 +258,8 @@ func issueTypes(ctx context.Context, tt tasktracker.Tracker, batches []issueBatc
 	types := map[string]issue{}
 
 	for _, b := range batches {
-		for _, i := range b.issues {
+		for idx := range b.issues {
+			i := &b.issues[idx]
 			k := known[i.Key]
 			// Only a cardless issue needs its type, to tell an epic from the sidebar's task list.
 			if !k.typ.Valid && !slices.ContainsFunc(cards, func(c card.Card) bool { return c.Key == i.Key }) {
@@ -330,8 +341,8 @@ func epicHeads(led []string, epics map[string]*tasktracker.Epic, batches []issue
 	have := map[string]bool{}
 
 	for _, b := range batches {
-		for _, i := range b.issues {
-			have[i.Key] = true
+		for idx := range b.issues {
+			have[b.issues[idx].Key] = true
 		}
 	}
 
@@ -347,7 +358,8 @@ func epicHeads(led []string, epics map[string]*tasktracker.Epic, batches []issue
 			types[k] = issue{typ: sql.NullString{String: e.Type, Valid: e.Type != ""}, epic: true}
 		} else if i, ok := known[k]; ok {
 			heads.issues = append(heads.issues, tasktracker.Task{Key: k, Status: i.status, Summary: i.summary,
-				EpicKey: i.epicKey, EpicSummary: i.epicTitle})
+				EpicKey: i.epicKey, EpicSummary: i.epicTitle, Priority: i.priority, PriorityID: i.priorityID,
+				Created: i.created, Updated: i.updated})
 			types[k] = i
 		}
 	}
@@ -400,13 +412,14 @@ func (t *Tasks) storeIssues(ctx context.Context, batches []issueBatch, types map
 		rank := 0
 
 		for _, b := range batches {
-			for _, i := range b.issues {
+			for idx := range b.issues {
+				i := &b.issues[idx]
 				rank++
 
 				_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO jira_issue
-					(key, status, summary, type, is_epic, open, rank, epic_key, epic_title)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, i.Key, i.Status, i.Summary, types[i.Key].typ, types[i.Key].epic,
-					b.open && !st.IsDone(i.Status), rank, i.EpicKey, i.EpicSummary)
+					(key, status, summary, type, is_epic, open, rank, epic_key, epic_title, priority, priority_id, created, updated)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, i.Key, i.Status, i.Summary, types[i.Key].typ, types[i.Key].epic,
+					b.open && !st.IsDone(i.Status), rank, i.EpicKey, i.EpicSummary, i.Priority, i.PriorityID, i.Created, i.Updated)
 				if err != nil {
 					return fmt.Errorf("insert issue: %w", err)
 				}
@@ -422,7 +435,9 @@ func (t *Tasks) followStatus(ctx context.Context, batches []issueBatch, cards []
 	var errs []error
 
 	for _, b := range batches {
-		for _, i := range b.issues {
+		for n := range b.issues {
+			i := &b.issues[n]
+
 			for idx := range cards {
 				c := &cards[idx]
 
@@ -467,7 +482,7 @@ func taskKeys(issues map[string]issue, cards []card.Card) (keys []string, byKey 
 
 // taskOf is the task of key from its cached issue and its card, either of which may be missing.
 func (t *Tasks) taskOf(k string, i *issue, hasIssue bool, c *card.Card, hasCard bool) Task {
-	task := Task{Key: k, Card: hasCard, Steps: []string{}, Worktrees: []Worktree{}}
+	task := Task{Key: k, Card: hasCard, Cached: hasIssue, Steps: []string{}, Worktrees: []Worktree{}}
 
 	for _, w := range c.Worktrees {
 		if p := t.Worktree(w.Repo, w.Branch); dirExists(p) {
@@ -489,6 +504,8 @@ func (t *Tasks) taskOf(k string, i *issue, hasIssue bool, c *card.Card, hasCard 
 		task.Type = &i.typ.String
 		task.Epic = i.epic
 	}
+
+	task.Priority, task.PriorityID, task.Created, task.Updated = i.priority, i.priorityID, i.created, i.updated
 
 	task.EpicKey, task.EpicTitle = i.epicKey, i.epicTitle
 	if task.EpicKey == "" {
@@ -521,9 +538,12 @@ func (task *Task) mark(s *session.Session) {
 }
 
 func (t *Tasks) issues(ctx context.Context) (map[string]issue, error) {
-	return readKeyed(ctx, t.db, `SELECT key, status, summary, type, is_epic, epic_key, epic_title FROM jira_issue`,
+	return readKeyed(ctx, t.db, `SELECT key, status, summary, type, is_epic, epic_key, epic_title, priority, priority_id, created, updated
+		FROM jira_issue`,
 		[3]string{"select issues", "scan issue", "read issues"},
-		func(i *issue) []any { return []any{&i.status, &i.summary, &i.typ, &i.epic, &i.epicKey, &i.epicTitle} })
+		func(i *issue) []any {
+			return []any{&i.status, &i.summary, &i.typ, &i.epic, &i.epicKey, &i.epicTitle, &i.priority, &i.priorityID, &i.created, &i.updated}
+		})
 }
 
 // readKeyed reads a query whose first column is a key into a map; cols points at the rest of a row's columns, and

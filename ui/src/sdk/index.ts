@@ -7,7 +7,8 @@ export { pillOf } from '../app/header'
 export { flashTo, useAnchorFlash } from '../app/hooks'
 export { useItemFlash, useNavNow } from '../app/nav-marks'
 export { NavRow } from '../app/nav-row'
-export { goHash, PairContext, usePair } from '../app/wide-link'
+export { goHash, openWideAt, PairContext, usePair } from '../app/wide-link'
+export { OfferAnswer, OfferRequests, requestCount, StartTask } from '../app/your-move'
 
 export { Crew, StopBtn } from '../crew/crew-section'
 export { issueOf, openSession, ownerOrder, sessionPage } from '../crew/families'
@@ -15,7 +16,7 @@ export { agentTip, listTip, modelLine, moodText, sessionLabel, shellTip, tipOf }
 
 export { isUserMessage } from '../features/bus'
 export { Author, authorName, MENU_BTN, MenuLabel } from '../features/issues'
-export { parseTarget } from '../features/prompts'
+export { reposOf } from '../features/prompts'
 export {
   boardProposals,
   isOpen,
@@ -103,6 +104,8 @@ export {
   match,
   moveOf,
   mrAnchor,
+  isOffer,
+  offersOf,
   openIssueGroups,
   phaseOf,
   plannerAskOf,
@@ -117,7 +120,7 @@ export {
   onUser,
   waitingMoves,
 } from '../lib/board'
-export type { ApprovalState, ApprovalView, IssueGroups } from '../lib/board'
+export type { ApprovalState, ApprovalView, IssueGroups, Offer } from '../lib/board'
 export {
   actKey,
   blockersOf,
@@ -126,6 +129,7 @@ export {
   isGroom,
   isResult,
   kilo,
+  mrTextsDraft,
   openAsk,
   RETRY_STEPS,
   retryStep,
@@ -194,7 +198,9 @@ export type {
   CommandRow,
   Diff,
   InstructionMark,
+  InstructionReader,
   InstructionRow,
+  InstructionTarget,
   InstructionUse,
   FeedComment,
   FeedLine,
@@ -222,7 +228,7 @@ export type {
   WorktreeSetupFact,
 } from '../lib/types'
 
-export type { OpenEpic } from '../api/web'
+export type { OpenEpic, TaskQueueRow } from '../api/web'
 export { director } from '../live/director'
 export { useJournal } from '../live/journal'
 export { moodWith, useLiveMoods } from '../live/reactions'
@@ -564,6 +570,7 @@ export type {
   PhoneReview,
   PhoneShot,
   PhoneStep,
+  PluginVersion,
   SubscriptionPage,
   SubscriptionRow,
   TableInfo,

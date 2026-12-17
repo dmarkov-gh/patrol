@@ -111,6 +111,10 @@ func (t *Tasks) WorktreeSetupOf(repo string) (WorktreeSetup, WorktreeOverride) {
 		out.Refresh = r.Refresh
 	}
 
+	if r.Mirror != nil {
+		out.Mirror = r.Mirror
+	}
+
 	return out, by
 }
 

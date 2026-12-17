@@ -49,10 +49,38 @@ commands, `patrol run` the loop.
 - patrol acts on MR events itself: it links new MRs into parts, records merges and removes their clean worktrees,
   follows GitLab rebases, saves failed CI logs and retries infrastructure failures, and moves each part's flow and the
   task's stage; what needs judgement goes to the foreman as a message.
+- Replies on the MR of the user's part are sorted by the foreman into a `fix`, a question for the user or a drafted
+  reply.
+  - A reply is every new note of someone else in an unresolved thread, an already sorted one included; someone else's
+    general comment newer than the user's last general one, which the user's thread replies and pushes do not close; and
+    each open thread of an MR patrol sees for the first time. No Request changes is needed. A comment with a like is an
+    ordinary comment; a like alone, a bot's general comment and a system note are no reply.
+  - With the part's team review on, sorting starts by itself: at once while the part waits for the team review or the
+    merge, an approved MR included; once CI passes while it runs; after the running step or the user's answer otherwise.
+    With the team review off, the foreman is told and decides.
+  - The foreman sorts even with its intake off. A `fix` goes to code when the intake is on or the user started the task,
+    the task is not stopped and a slot is free. Fixes and replies reach the MR only on the user's Post. A question thread left after a Post with a blank reply box opens an ask at once; its reply goes
+    to the foreman.
+  - By hand: while nobody sorts the threads, the part's page shows how many wait and why. Its `Handle threads`, with an
+    optional comment, starts sorting with the team review or the intake off too; when the off intake or the user's Stop
+    holds the task, it starts the whole task, other parts included. The button is absent while another step runs or the
+    part waits for the user's answer.
 - A task done or dropped (stage done with every rollout finished, or its Jira status done) with Next items still open
   sends its planner one message, to check how the task stands and close or drop each item that names finished work;
   patrol closes a rollout item itself when its rollout passes. The planner never releases or purges on it: Release
   is the user's button, shown once every item is closed.
 - Each MR the user reviews is a review item (`patrol review list`); a rule (`patrol review rule`, the user's) takes
   it at level review (findings for the user's pick), comment (the standing findings posted) or approve. The page's ✓
-  and ✗ are the user's verdict.
+  and ✗ are the user's verdict. An MR is clear when it is no draft and its head's pipeline has finished and not failed,
+  or it has none.
+  - The first review starts by itself when all hold: the MR is open and clear, the user is its reviewer, a rule
+    matches, the inspector's intake is on and a slot is free.
+  - The next one starts by itself at the review's level only after a push that changes the diff, once the MR is clear;
+    with the intake off, only when the user started the review by hand. A rebase with the same patches, an author's
+    reply and a like start nothing.
+  - By hand, whatever the slots and the intake, at level review: Review now on a new review or one waiting on its MR;
+    Review again, with an optional comment, on one done or waiting for its author, while the MR is open and the user
+    its reviewer.
+  - A reply in a discussion the user wrote in, resolved or not, and the author's general comment after the user's first
+    note go to the review's page and the inspector once the review waits or is done, and to the next review step. A like
+    without text is not read.

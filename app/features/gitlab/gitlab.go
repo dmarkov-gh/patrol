@@ -40,7 +40,7 @@ func Declaration() sdk.Module {
 				Slot: sdk.SlotMRs, Refresh: true,
 				Does: []string{"reads MRs and CI", "moves part flows", "undrafts passed drafts", "purges done tasks"}},
 			{ID: sdk.JobReleaseRows, Rank: 120, Class: sdk.JobClassNetwork,
-				Every: 2 * time.Minute, Timeout: time.Minute,
+				Every: 5 * time.Minute, Timeout: time.Minute,
 				Label:   "Releases",
 				Service: sdk.ServiceGitLab, Slot: sdk.SlotMRs, Refresh: true,
 				Does: []string{"builds release rows", "updates holds"}},

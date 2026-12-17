@@ -4,6 +4,7 @@ package repositories
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -53,8 +54,8 @@ func grants() []sdk.Grant {
 		{Verb: "repos-sync", To: []string{session, step("architect"), step("lead"), rollout}},
 		{Verb: "instruction add", To: []string{session}},
 		{Verb: "instruction ask-off", To: []string{session, rollout}},
-		{Verb: "instruction list", To: []string{expert, session, step("lead"), step("steward"), reviewChat}},
-		{Verb: "instruction show", To: []string{expert, session, step("lead"), reviewChat, rollout}},
+		{Verb: "instruction list", To: []string{expert, session, step("lead"), step("steward"), step("coder"), reviewChat}},
+		{Verb: "instruction show", To: []string{expert, session, step("lead"), step("coder"), reviewChat, rollout}},
 		{Verb: "instruction take", To: []string{sdk.GrantSet(sdk.SetTask)}},
 		{Verb: "repos", Group: true, To: append([]string{
 			sdk.GrantKind(sdk.LaunchStep), sdk.GrantKind(sdk.LaunchAsk), sdk.GrantKind(sdk.LaunchArea), reviewChat,
@@ -96,6 +97,9 @@ type Config struct {
 type Repositories struct {
 	h Host
 	c Config
+
+	// readTimeout bounds one repo's read; zero means repoReadTimeout.
+	readTimeout time.Duration
 }
 
 // New is the module over h.
@@ -107,9 +111,11 @@ func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: sdk.JobRepoFacts, Rank: 330, Class: sdk.JobClassLocal,
-			Every: 2 * time.Minute, Timeout: 30 * time.Second,
+			Every: time.Hour, Timeout: 5 * time.Minute,
 			Label: "Repos", Refresh: true, Gated: true, Does: []string{"reads checkouts and worktrees", "maps worktrees to owners",
-				"files new and gone repo issues"}})},
+				"files new and gone repo issues"}}),
+			job(&sdk.JobSpec{ID: JobRepoWatch, Rank: 460, Class: sdk.JobClassLoop, Label: "Repo watch",
+				Does: []string{"watches worktrees and fetches", "re-reads only changed repos"}})},
 		Commands: []sdk.Command{
 			sdk.PageCommand(CmdAnalyze, sdk.Field("repo", sdk.ArgRepo)),
 			sdk.PageCommand(CmdRepoSync, sdk.Field("path", sdk.ArgAbsPath)),
@@ -125,18 +131,29 @@ func Declaration() sdk.Module {
 func (r *Repositories) Module() sdk.Module {
 	m := Declaration()
 	m.Jobs[0].Run = r.refresh
-
-	runs := map[string]func(context.Context, string) error{CmdAnalyze: r.analyze, CmdRepoSync: r.syncPath}
-	after := map[string]string{CmdAnalyze: sdk.JobItemSteps, CmdRepoSync: sdk.JobRepoFacts}
+	m.Jobs[1].Run = r.watch
 
 	for i := range m.Commands {
-		name := m.Commands[i].Name
-		m.Commands[i].Run = func(ctx context.Context, arg string) (bool, error) {
-			err := runs[name](ctx, arg)
+		switch m.Commands[i].Name {
+		case CmdAnalyze:
+			m.Commands[i].Run = func(ctx context.Context, arg string) (bool, error) {
+				err := r.analyze(ctx, arg)
 
-			r.h.RunNow(after[name])
+				r.h.RunNow(sdk.JobItemSteps)
 
-			return false, err
+				return false, err
+			}
+		case CmdRepoSync:
+			m.Commands[i].Run = func(ctx context.Context, arg string) (bool, error) {
+				target, found := r.targetOf(arg)
+				err := r.syncPath(ctx, arg)
+
+				if found {
+					err = errors.Join(err, r.refreshRepos(ctx, target.Repo))
+				}
+
+				return false, err
+			}
 		}
 	}
 

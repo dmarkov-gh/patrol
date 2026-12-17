@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -169,7 +170,7 @@ func goVersion(app string) string {
 
 // Run tests local feature name on lane's code, its files those of the dir live under those of
 // proposedLocal/features/name, as a module beside lane's app in a throwaway go.work; run narrows them like -run.
-func Run(ctx context.Context, lane, live, proposedLocal, name, run string) error {
+func Run(ctx context.Context, lane, live, proposedLocal, name, run string, out io.Writer) error {
 	tmp, err := os.MkdirTemp("", "localtest-")
 	if err != nil {
 		return fmt.Errorf("make temp dir: %w", err)
@@ -205,7 +206,7 @@ func Run(ctx context.Context, lane, live, proposedLocal, name, run string) error
 	test := exec.CommandContext(ctx, goWord, append(args, everyPkg)...)
 	test.Dir = dir
 	test.Env = append(os.Environ(), "GOWORK="+work, "PWD="+dir)
-	test.Stdout, test.Stderr = os.Stdout, os.Stderr
+	test.Stdout, test.Stderr = out, out
 
 	err = test.Run()
 
@@ -222,7 +223,7 @@ func Run(ctx context.Context, lane, live, proposedLocal, name, run string) error
 
 // Check vets, tests and lints the files in dir of local feature name beside root's app, with the golangci-lint that
 // root's tools/go.mod pins.
-func Check(ctx context.Context, root, dir, name string) error {
+func Check(ctx context.Context, root, dir, name string, out io.Writer) error {
 	target, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return fmt.Errorf("the files of %s in %s: %w", name, dir, err)
@@ -242,15 +243,17 @@ func Check(ctx context.Context, root, dir, name string) error {
 	linter := filepath.Join(tmp, linterName)
 	tools := filepath.Join(root, "tools")
 
-	if err = attached(ctx, tools, "off", goWord, "build", "-o", linter, "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"); err != nil {
+	const linterPkg = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
+
+	if err = attached(ctx, out, tools, "off", goWord, "build", "-o", linter, linterPkg); err != nil {
 		return fmt.Errorf("build %s: %w", linterName, err)
 	}
 
-	return check(ctx, root, target, name, linter)
+	return check(ctx, root, target, name, linter, out)
 }
 
 // check runs vet, the tests and linter on the module in dir in a throwaway go.work, each whatever the others found.
-func check(ctx context.Context, root, dir, name, linter string) error {
+func check(ctx context.Context, root, dir, name, linter string, out io.Writer) error {
 	tmp, err := os.MkdirTemp("", "featurecheck-")
 	if err != nil {
 		return fmt.Errorf("make temp dir: %w", err)
@@ -273,7 +276,7 @@ func check(ctx context.Context, root, dir, name, linter string) error {
 		{"go test", []string{goWord, testWord, noCache, everyPkg}},
 		{linterName, []string{linter, "run", "--config", filepath.Join(app, ".golangci.yml"), "--path-mode=abs", everyPkg}},
 	} {
-		if err = attached(ctx, dir, work, c.argv[0], c.argv[1:]...); err != nil {
+		if err = attached(ctx, out, dir, work, c.argv[0], c.argv[1:]...); err != nil {
 			failed = append(failed, fmt.Sprintf("%s: %v", c.what, err))
 		}
 	}
@@ -285,12 +288,12 @@ func check(ctx context.Context, root, dir, name, linter string) error {
 	return nil
 }
 
-// attached runs a command in dir under the go.work work, its output on the terminal.
-func attached(ctx context.Context, dir, work, name string, args ...string) error {
+// attached runs a command in dir under the go.work work, its stdout and stderr to out.
+func attached(ctx context.Context, out io.Writer, dir, work, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GOWORK="+work, "PWD="+dir, "GOFLAGS=-trimpath")
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	cmd.Stdout, cmd.Stderr = out, out
 
 	return cmd.Run() //nolint:wrapcheck // the callers name the command
 }
