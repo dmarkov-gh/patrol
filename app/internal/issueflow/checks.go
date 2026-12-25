@@ -18,7 +18,7 @@ func (r *Runner) checkIssue(ctx context.Context, item *tracker.Item, retry strin
 	tree, base, changed := r.treeAndBase(ctx, &i)
 	timeout := r.OwnTimeout()
 
-	err := r.FlyFor(ctx, &i, tracker.StepChecks, 0, func(wctx context.Context, _ int64) tracker.End {
+	work := func(wctx context.Context, _ int64) tracker.End {
 		end := checks.Timed(wctx, timeout, func(rctx context.Context) tracker.End {
 			return r.issueChecks(rctx, &i, wt, changed, timeout, quick)
 		})
@@ -32,7 +32,16 @@ func (r *Runner) checkIssue(ctx context.Context, item *tracker.Item, retry strin
 		end.Tree, end.Base, end.Output.Changed = tree, base, changed
 
 		return end
-	}, nil, func() { r.land.DropChecks(i.ID, tracker.StepChecks) })
+	}
+	release := func() { r.land.DropChecks(i.ID, tracker.StepChecks) }
+
+	var err error
+	if quick {
+		err = r.FlyQuick(ctx, &i, work, release)
+	} else {
+		err = r.FlyFor(ctx, &i, tracker.StepChecks, 0, work, nil, release)
+	}
+
 	if errors.Is(err, errHeld) {
 		return nil
 	}
@@ -63,7 +72,7 @@ func (r *Runner) issueChecks(
 	}
 
 	if quick {
-		return r.checks.Lane(ctx, i, wt, checks.QuickCommands(wt, changed), timeout)
+		return r.checks.Lane(checks.WithQuick(ctx), i, wt, checks.QuickCommands(wt, changed), timeout)
 	}
 
 	edits, err := r.localEdits(ctx, i.ID)
@@ -90,14 +99,16 @@ func (h checksHost) MainHead(ctx context.Context) (string, error) { return h.r.m
 func (h checksHost) LaneBase(ctx context.Context, wt string) (string, error) {
 	return h.r.laneBase(ctx, wt)
 }
-func (h checksHost) ReloadPending() bool { return h.r.lands.ReloadPending() }
+func (h checksHost) ReloadPending() bool                { return h.r.lands.ReloadPending() }
+func (h checksHost) Hot(ctx context.Context) bool       { return h.r.lands.Hot(ctx) }
+func (h checksHost) DockerUp(ctx context.Context) error { return h.r.steps.DockerUp(ctx) }
 
-// Wanted says an issue waits for checks, or the open checks fill their limit. Under mu.
+// Wanted says an issue waits for full checks, or the open ones fill their limit. Under mu.
 func (h checksHost) Wanted(ctx context.Context) bool {
 	r := h.r
 
 	for id, waits := range r.LimitWait {
-		if waits && r.Waiting[id] == tracker.StepChecks {
+		if waits && r.Waiting[id] == tracker.StepChecks && !r.quickWait(id) {
 			return true
 		}
 	}

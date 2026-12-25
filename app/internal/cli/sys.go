@@ -26,6 +26,7 @@ import (
 	"patrol/internal/config"
 	"patrol/internal/dashboard"
 	"patrol/internal/gate"
+	"patrol/internal/journal"
 	"patrol/internal/logs"
 	"patrol/internal/paths"
 	"patrol/internal/patrol"
@@ -261,9 +262,14 @@ func (c *ReposRefreshCmd) Run(k *Ctx) error {
 
 // AuditCmd is `patrol audit`.
 type AuditCmd struct {
-	Args     []string `arg:"" optional:"" name:"[all|allow|replay|judge|groups] [N]" help:"all, every judged call; allow, the allowed; replay, the last N calls judged again by the current policy (500); judge, the calls on stdin as JSON judged by this build, their verdicts printed as JSON, without the database; groups, the last N refusals by role and reason (100); N, how many (20)"`
+	Args     []string `arg:"" optional:"" name:"[all|allow|replay|judge|groups] [N]" help:"all, every judged call and every finished MCP call; allow, the allowed; replay, the last N calls judged again by the current policy (500); judge, the calls on stdin as JSON judged by this build, their verdicts printed as JSON, without the database; groups, the last N refusals by role and reason (100); N, how many (20)"`
 	Session  string   `help:"only the calls of session NAME"`
 	Item     int64    `help:"only the calls of the steps of item ID"`
+	Agent    string   `help:"only the calls of AGENT's sessions, its chats included"`
+	Kind     string   `help:"only the calls of one kind: kubernetes, database, logs, forge, git, patrol or other"`
+	Target   string   `help:"only the calls on this kube context, database, repo or gateway"`
+	Status   string   `help:"only the calls that ended ok, failed, interrupted, background or unknown"`
+	Text     string   `help:"only the calls whose command holds TEXT"`
 	Took     bool     `help:"the hook's run time by session, median and p90, instead of the calls"`
 	Days     int      `default:"1" help:"with --took, the last N days"`
 	Settings string   `help:"with judge, the Claude settings file whose Bash deny rules replace the root's"`
@@ -282,7 +288,7 @@ func (c *AuditCmd) Run(k *Ctx) error {
 	}
 
 	if word == auditJudgeWord {
-		if len(c.Args) > 1 || c.Session != "" || c.Item != 0 {
+		if len(c.Args) > 1 || c.Session != "" || c.Item != 0 || c.filtered() {
 			return errUsage
 		}
 
@@ -306,9 +312,19 @@ func (c *AuditCmd) Run(k *Ctx) error {
 		verdict = gate.Deny
 		n, err = replayArgs(c.Args[1:], auditGroups)
 	default:
-		verdict, n, err = auditArgs(c.Args)
+		def := gate.Deny
+		if c.filtered() {
+			def = ""
+		}
+
+		verdict, n, err = auditArgs(c.Args, def)
 	}
 
+	if err != nil {
+		return err
+	}
+
+	filter, err := c.filter(verdict)
 	if err != nil {
 		return err
 	}
@@ -318,12 +334,7 @@ func (c *AuditCmd) Run(k *Ctx) error {
 		return err
 	}
 
-	var prefix string
-	if c.Item > 0 {
-		prefix = fmt.Sprintf("item:%d:", c.Item)
-	}
-
-	calls, err := a.Audit.ListBy(k.Context, verdict, c.Session, prefix, n)
+	calls, err := a.Audit.ListBy(k.Context, filter, n)
 	if err != nil {
 		return err
 	}
@@ -339,12 +350,34 @@ func (c *AuditCmd) Run(k *Ctx) error {
 	case auditGroupsWord:
 		printRefusalGroups(os.Stdout, gate.GroupRefusals(calls))
 	default:
-		for _, c := range slices.Backward(calls) {
-			printAuditCall(&c)
+		for i := range slices.Backward(calls) {
+			printAuditCall(&calls[i])
 		}
 	}
 
 	return nil
+}
+
+// filtered says a filter that searches all calls, not only refusals, is set.
+func (c *AuditCmd) filtered() bool { return c.Agent+c.Kind+c.Target+c.Status+c.Text != "" }
+
+// filter is the calls the flags name, with verdict.
+func (c *AuditCmd) filter(verdict string) (gate.CallFilter, error) {
+	statuses := []string{"", gate.StatusOK, gate.StatusFailed, gate.StatusInterrupted, gate.StatusBackground, gate.StatusUnknown}
+	if c.Kind != "" && !slices.Contains(gate.Kinds(), c.Kind) || !slices.Contains(statuses, c.Status) {
+		return gate.CallFilter{}, errUsage
+	}
+
+	f := gate.CallFilter{Verdict: verdict, Session: c.Session, Kind: c.Kind, Target: c.Target, Status: c.Status, Text: c.Text}
+	if c.Item > 0 {
+		f.Prefix = fmt.Sprintf("item:%d:", c.Item)
+	}
+
+	if c.Agent != "" {
+		f.Who = func(session string) bool { return journal.Member(session) == c.Agent }
+	}
+
+	return f, nil
 }
 
 // printRefusalGroups prints per group its count, role and capped reason, then its call ids.
@@ -367,7 +400,7 @@ func printRefusalGroups(w io.Writer, groups []gate.RefusalGroup) {
 }
 
 func (c *AuditCmd) printTook(k *Ctx) error {
-	if len(c.Args) > 0 || c.Session != "" || c.Item != 0 || c.Days <= 0 {
+	if len(c.Args) > 0 || c.Session != "" || c.Item != 0 || c.filtered() || c.Days <= 0 {
 		return errUsage
 	}
 
@@ -487,7 +520,7 @@ func printReplay(w io.Writer, res gate.ReplayResult) {
 		}
 	}
 
-	fmt.Fprintf(w, "total %d, skipped %d (redacted), no snapshot %d\n", res.Total, res.Skipped, res.NoSnapshot)
+	fmt.Fprintf(w, "total %d, skipped %d (redacted or not Bash), no snapshot %d\n", res.Total, res.Skipped, res.NoSnapshot)
 }
 
 func verdictName(v string) string {
@@ -498,8 +531,8 @@ func verdictName(v string) string {
 	return v
 }
 
-func auditArgs(args []string) (verdict string, n int, err error) {
-	verdict, n = gate.Deny, auditTail
+func auditArgs(args []string, def string) (verdict string, n int, err error) {
+	verdict, n = def, auditTail
 
 	for _, arg := range args {
 		switch arg {
@@ -530,18 +563,43 @@ func fprintAuditCall(w io.Writer, c *gate.Call) {
 		who = "-"
 	}
 
-	v := verdictName(c.Verdict)
+	v, prompt := verdictName(c.Verdict), "$ "
+	if c.Tool != "" && c.Tool != toolBash {
+		v, prompt = "mcp", ""
+	}
 
 	took := "-"
 	if c.TookMS.Valid {
 		took = fmt.Sprintf("%dms", c.TookMS.Int64)
 	}
 
-	fmt.Fprintf(w, "%s %-5s %s %s #%d\n  $ %s\n", time.Unix(c.At, 0).Format("01-02 15:04"), v, who, took, c.ID, c.Command)
+	kind := cmp.Or(c.Kind, "-")
+	if c.Target != "" {
+		kind += " " + c.Target
+	}
+
+	fmt.Fprintf(w, "%s %-5s %s %s #%d %s\n  %s%s\n", time.Unix(c.At, 0).Format("01-02 15:04"), v, who, took, c.ID, kind, prompt, c.Command)
 
 	if c.Verdict == gate.Deny {
 		fmt.Fprintf(w, "  %s\n", c.Reason)
+
+		return
 	}
+
+	outcome := cmp.Or(c.Status, "unknown")
+	if c.ExitCode.Valid {
+		outcome += fmt.Sprintf(" · exit %d", c.ExitCode.Int64)
+	}
+
+	if c.RunMS.Valid {
+		outcome += fmt.Sprintf(" · ran %dms", c.RunMS.Int64)
+	}
+
+	if c.InputBytes.Valid {
+		outcome += fmt.Sprintf(" · input %dB", c.InputBytes.Int64)
+	}
+
+	fmt.Fprintf(w, "  %s\n", outcome)
 }
 
 // SecurityCmd is `patrol security`.
@@ -579,7 +637,7 @@ func (c *SecurityCmd) Run(k *Ctx) error {
 	}
 
 	results := security.Run(k.Context, &security.Env{
-		Gate: genv, Home: home, Bin: bin, Pins: a.Security.Pins, DBGateway: a.Gate.DBGateway,
+		Gate: genv, Home: home, Bin: bin, Pins: a.Security.Pins,
 		Derived:  map[string][]string{security.PinRoot: append([]string{host}, a.Kube.Prometheus()...), security.PinWorker: {host}},
 		DenyRead: a.Security.DenyRead, Protected: a.Gate.Protected, ClaudeDirs: a.Sessions.ConfigDirs(),
 		REPL: "/Applications/cmux.app/Contents/Resources/browser-repl", ProbeTimeout: a.Security.ProbeTimeout, ReplTimeout: a.Security.ReplTimeout,
@@ -652,7 +710,7 @@ type ChecksCmd struct {
 
 	Run    ChecksRun    `cmd:"" default:"1" help:"runs every checks check and prints each that fails; exit 1 when one does"`
 	Times  ChecksTimes  `cmd:"" help:"medians and maxima of N issue checks steps (the last, or with --oldest the first) per Go package, Go test and vitest file, slowest first; --after or --oldest reads passed steps only; ran is the steps with a time out of the steps read: a vitest file counts every step where it ran in a passed command (steps recorded before files were all kept hold only the 10 slowest files), a Go test only the hits in each command's slowest-tests list"`
-	Wall   ChecksWall   `cmd:"" help:"one line per passed issue checks step (wall, waited, the checks runs running at its start when recorded, seconds of each command with its cores as /Nc when recorded, and seconds and peak MiB of the ui-check scripts typecheck, lint, format and test), the median per make target, other command and script and the reload times; --pkg adds one Go package's build, link and run to each step line; --triggers, with --pkg, adds each step's changed Go packages and the package's test deps they touched, then ranks the deps by the reruns they triggered, a batch run counted once; the deps are those of the current checkout, and files marked landed are the final commit's, an approximation of the step's; --after and --before split at a time, --after also names the first reload after it"`
+	Wall   ChecksWall   `cmd:"" help:"one line per passed issue checks step (wall, waited, the run's peak memory, the checks runs running at its start when recorded, seconds of each command with its cores as /Nc when recorded and its peak memory, and seconds and peak MiB of the ui-check scripts typecheck, lint, format and test), the median seconds and peak per make target and other command, the run's median peak and each script's medians, the reload times and the last changes of the issues and machine settings; --pkg adds one Go package's build, link and run to each step line; --triggers, with --pkg, adds each step's changed Go packages and the package's test deps they touched, then ranks the deps by the reruns they triggered, a batch run counted once; the deps are those of the current checkout, and files marked landed are the final commit's, an approximation of the step's; --after and --before split at a time, --after also names the first reload after it"`
 	Stress ChecksStress `cmd:"" help:"an issue's code step only: runs the whole Go package of the worktree under load, --count times with --parallel tests at once (--race builds with the race detector), and shows the runs, failures and first failure output only of the tests --tests names or --run matches, with the number of other failed tests; an unfinished run is a failure shown with its cause and log; run it with the Bash timeout at 600000, lower --count when it does not fit; one stress run at a time on the Mac"`
 	Lint   ChecksLint   `cmd:"" help:"an issue's code step only: runs app-vet and app-lint of the worktree on the named app/ packages outside the sandbox; run it with the Bash timeout at 600000; a run longer than the call's wait goes on detached, and exit 75 means run the same command again"`
 	Sample ChecksSample `cmd:"" help:"the sample of the job treasurer/checks-time: the newest passed issue checks steps run by patrol, each with its run time without the wait for a slot, then the median and max; --started-after or --after-land keeps only checks started from then on, and the output says how many of the wanted N came"`
@@ -815,6 +873,13 @@ func (c *ChecksWall) Run(k *Ctx) error {
 
 	printWall(os.Stdout, lines, medians, scripts, restarts, after, c.Oldest, pkg)
 
+	changes, err := a.WallSettingChanges(k.Context, wallSettings)
+	if err != nil {
+		return err
+	}
+
+	printSettingChanges(os.Stdout, changes)
+
 	if report != nil {
 		printTriggers(os.Stdout, pkg, report)
 	}
@@ -822,8 +887,22 @@ func (c *ChecksWall) Run(k *Ctx) error {
 	return nil
 }
 
+func printSettingChanges(w io.Writer, changes []tracker.SettingChange) {
+	_, _ = fmt.Fprintln(w, "\nsetting changes of issues and machine, newest first:")
+
+	if len(changes) == 0 {
+		_, _ = fmt.Fprintln(w, "  none")
+	}
+
+	for _, c := range changes {
+		_, _ = fmt.Fprintf(w, "  %s %s.%s %s → %s (%s)\n",
+			time.Unix(c.At, 0).Format("2006-01-02 15:04:05"), c.Section, c.Key, c.Old, c.New, c.Source)
+	}
+}
+
 const (
 	wallRestarts = 10
+	wallSettings = 10
 	unknownLabel = "unknown"
 )
 
@@ -886,6 +965,8 @@ func printWall(w io.Writer, lines []tracker.WallLine, medians map[string]float64
 				if sh, ok := l.Shares[cmd]; ok {
 					_, _ = fmt.Fprintf(&b, "/%dc", sh.CPUs)
 				}
+
+				_, _ = fmt.Fprintf(&b, "/%s", peakText(l.Peaks[cmd]))
 			}
 		}
 
@@ -902,7 +983,8 @@ func printWall(w io.Writer, lines []tracker.WallLine, medians map[string]float64
 			runs = fmt.Sprintf(" runs=%d", l.Runs)
 		}
 
-		_, _ = fmt.Fprintf(w, "  #%d %s wall=%d waited=%d%s%s\n", l.Item, stamp(l.Ended), l.Wall, l.Waited, runs, b.String())
+		_, _ = fmt.Fprintf(w, "  #%d %s wall=%d waited=%d peak=%s%s%s\n",
+			l.Item, stamp(l.Ended), l.Wall, l.Waited, peakText(l.Peak), runs, b.String())
 
 		if l.Trigger != nil {
 			_, _ = fmt.Fprintln(w, triggerText(l.Trigger))
@@ -911,9 +993,13 @@ func printWall(w io.Writer, lines []tracker.WallLine, medians map[string]float64
 
 	_, _ = fmt.Fprintf(w, "\nmedian over %d steps:\n", len(lines))
 
+	peaks, runPeak := tracker.WallPeaks(lines)
+
 	for _, cmd := range cmds {
-		_, _ = fmt.Fprintf(w, "  %s %.1f\n", cmd, medians[cmd])
+		_, _ = fmt.Fprintf(w, "  %s %.1f peak %s\n", cmd, medians[cmd], peakText(peaks[cmd]))
 	}
+
+	_, _ = fmt.Fprintf(w, "  run peak %s\n", peakText(runPeak))
 
 	eachScript(scripts, func(name string, s tracker.ScriptRun) {
 		_, _ = fmt.Fprintf(w, "  %s %.1f peak %s\n", name, s.Seconds, peakText(s.PeakMiB))

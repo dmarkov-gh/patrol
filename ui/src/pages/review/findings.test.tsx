@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { OutwardConfirm } from '../../ui/cmd'
 import { Findings } from './findings'
 
 import type { Finding } from '../../lib/types'
@@ -41,6 +42,7 @@ const show = (pick: boolean) =>
   render(<Findings id="7" findings={findings} mr={mr} sha="abc" pick={pick} reload={reload} />)
 
 beforeEach(() => {
+  localStorage.clear()
   api.post.mockClear()
   api.edit.mockClear()
 })
@@ -85,6 +87,27 @@ describe('Findings', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('7', { 3: 'Why call it twice?' }, [3]))
   })
 
+  it('on a desk posts on the second press, and a changed pick or text asks for it anew', async () => {
+    render(
+      <OutwardConfirm.Provider value>
+        <Findings id="7" findings={findings} mr={mr} sha="abc" pick reload={reload} />
+      </OutwardConfirm.Provider>,
+    )
+    const post = () => screen.getByRole('button', { name: /^(Post \d|Confirm: Post)/ })
+    const field = screen.getByLabelText('Comment for finding 3')
+    fireEvent.click(screen.getByLabelText('Pick finding 3'))
+    fireEvent.click(post())
+    expect(post().getAttribute('aria-label')).toBe('Confirm: Post 1 comment to !41?')
+    fireEvent.click(screen.getByLabelText('Pick finding 1'))
+    fireEvent.click(post())
+    expect(post().getAttribute('aria-label')).toBe('Confirm: Post 2 comments to !41?')
+    fireEvent.change(field, { target: { value: 'Why?' } })
+    fireEvent.click(post())
+    expect(api.post).not.toHaveBeenCalled()
+    fireEvent.click(post())
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('7', { 1: 'Name it.', 3: 'Why?' }, [3, 1]))
+  })
+
   it('keeps Post inert with nothing picked', () => {
     show(true)
     fireEvent.click(screen.getByText('Post 0'))
@@ -97,6 +120,19 @@ describe('Findings', () => {
     await waitFor(() => expect(api.edit).toHaveBeenCalledWith('7', 1, { status: 'dropped' }))
     fireEvent.click(screen.getByLabelText('Reopen finding 4'))
     await waitFor(() => expect(api.edit).toHaveBeenCalledWith('7', 4, { status: 'open' }))
+  })
+
+  it('keeps a comment whose save failed across a remount', async () => {
+    const field = () => screen.getByLabelText<HTMLTextAreaElement>('Comment for finding 3')
+    api.edit.mockResolvedValueOnce(false)
+    const first = show(true)
+    fireEvent.change(field(), { target: { value: 'Why?' } })
+    fireEvent.blur(field())
+    first.unmount()
+    show(true)
+    expect(field().value).toBe('Why?')
+    fireEvent.blur(field())
+    await waitFor(() => expect(localStorage.getItem('patrol:draft:findings:7:')).toBeNull())
   })
 
   it('starts with the findings already picked', () => {

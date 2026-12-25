@@ -12,12 +12,12 @@ const link = 'font-mono text-accent'
 function Key({ r }: { r: TaskQueueRow }) {
   if (r.card)
     return (
-      <a href={href('task', r.key)} className={link}>
+      <a data-list-row href={href('task', r.key)} className={link}>
         {r.key}
       </a>
     )
   return r.url ? (
-    <a href={r.url} target="_blank" rel="noopener noreferrer" className={link}>
+    <a data-list-row href={r.url} target="_blank" rel="noopener noreferrer" className={link}>
       {r.key} ↗
     </a>
   ) : (
@@ -79,10 +79,10 @@ function QueueLine({ r }: { r: TaskQueueRow }) {
         <Dot tone="idle" title={r.priority || 'No priority'} />
       </span>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-medium" title={r.summary}>
+        <div className="truncate text-title font-medium" title={r.summary}>
           {r.summary}
         </div>
-        <div className="flex min-w-0 items-baseline gap-x-1.5 overflow-hidden text-[11.5px] whitespace-nowrap text-mute">
+        <div className="flex min-w-0 items-baseline gap-x-1.5 overflow-hidden text-meta whitespace-nowrap text-mute">
           {meta.map((x, n) => (
             <span key={n} title={x.title} className={clsx(x.shrink ? 'min-w-0 truncate' : 'flex-none')}>
               {n > 0 && '· '}
@@ -97,7 +97,7 @@ function QueueLine({ r }: { r: TaskQueueRow }) {
 
 // The open tasks of the user's cache, folded to one line with their count; highest priority first, then the older.
 export function Queue({ rows }: { rows: TaskQueueRow[] }) {
-  const [open, setOpen] = useFold('tasks-queue-open', false)
+  const [open, setOpen] = useFold('tasks-queue-open')
   const panel = usePanel()
   const { shown, hidden, more } = useShown(rows)
   if (!rows.length) return null
@@ -108,15 +108,13 @@ export function Queue({ rows }: { rows: TaskQueueRow[] }) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         className={clsx(
-          'flex h-9 w-full cursor-pointer items-center gap-2 text-left text-[11px] font-semibold tracking-wide text-mute uppercase hover:bg-hover/60',
+          'flex h-9 w-full cursor-pointer items-center gap-2 text-left text-label font-semibold tracking-wide text-mute uppercase hover:bg-hover/60',
           panel ? 'px-3' : 'px-4',
         )}
       >
         <ChevronRight className={clsx('size-4 flex-none text-faint transition-transform', open && 'rotate-90')} />
         Queue
-        <span className="text-[12px] font-normal tracking-normal text-faint normal-case tabular-nums">
-          {rows.length}
-        </span>
+        <span className="text-12 font-normal tracking-normal text-faint normal-case tabular-nums">{rows.length}</span>
       </button>
       {open && (
         <ul className="border-t border-line">

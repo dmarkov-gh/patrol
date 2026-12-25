@@ -3,7 +3,15 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
+	"time"
 )
 
 const (
@@ -39,7 +47,9 @@ type Record struct {
 	Version   string `json:"version"`
 	ATIS      string `json:"atis"`
 	TurnMS    int64  `json:"durationMs"` // a transcript's turn_duration record
-	Message   struct {
+	// Content is a transcript system record's text; other records may hold a non-string here.
+	Content json.RawMessage `json:"content"`
+	Message struct {
 		ID      string          `json:"id"`
 		Model   string          `json:"model"`
 		Usage   TokenUsage      `json:"usage"`
@@ -108,6 +118,70 @@ func ParseLine(line []byte) (Record, bool) {
 	}
 
 	return r, true
+}
+
+// imageMin is the shortest base64 value DropImages takes for an image.
+const imageMin = 1024
+
+var imageValue = regexp.MustCompile(`("(?:data|base64)"\s*:\s*")([A-Za-z0-9+/]+={0,2})"`)
+
+// DropImages empties the long base64 strings under `data` and `base64`, leaving every other byte.
+func DropImages(data []byte) []byte {
+	return imageValue.ReplaceAllFunc(data, func(m []byte) []byte {
+		g := imageValue.FindSubmatch(m)
+		if len(g[2]) < imageMin {
+			return m
+		}
+
+		return append(slices.Clip(g[1]), '"')
+	})
+}
+
+// DropLogImages runs DropImages over the log at path, keeping its mode and modification time; a missing log is fine.
+func DropLogImages(path string) error {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("drop images: %w", err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("drop images: %w", err)
+	}
+
+	// DropImages only removes bytes.
+	out := DropImages(data)
+	if len(out) == len(data) {
+		return nil
+	}
+
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("drop images: %w", err)
+	}
+
+	defer func() { _ = os.Remove(f.Name()) }() // gone once renamed
+
+	_, err = f.Write(out)
+
+	err = errors.Join(err, f.Chmod(info.Mode()), f.Close())
+	if err == nil {
+		err = os.Chtimes(f.Name(), time.Time{}, info.ModTime())
+	}
+
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+
+	if err != nil {
+		return fmt.Errorf("drop images: %w", err)
+	}
+
+	return nil
 }
 
 // LastResult is the last `result` record of a log and its line.

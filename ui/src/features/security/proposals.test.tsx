@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BoardFixture, dropLocks, refId, yourMove } from '../../sdk'
-import { ProposalActions, ProposalMark, ProposalSummary, targetLabel } from './proposals'
+import { ProposalActions, ProposalMark, ProposalSummary, SettingAdvice, targetLabel } from './proposals'
 
 import type { Board, Proposal } from '../../sdk'
 
@@ -39,6 +39,8 @@ const press = async (name: string) => {
 describe('proposals', () => {
   it('applies with the hash of the file the page showed', async () => {
     render(<ProposalActions p={prop()} />)
+    const rows = screen.getAllByRole('button').map(el => el.closest('[data-act-row]')?.getAttribute('data-act-name'))
+    expect(rows).toEqual(['config.yml', 'config.yml'])
     await press('Apply')
     expect(runMock).toHaveBeenCalledWith('proposal-apply', { id: 7, sha256: 'c'.repeat(64) })
   })
@@ -69,6 +71,43 @@ describe('proposals', () => {
     cleanup()
     render(<ProposalMark p={prop({ delete: true, owner: 'issue:3', state: 'waiting', target: 'lane' })} />)
     expect(screen.getByText('deletes at land')).toBeTruthy()
+  })
+
+  const setting = {
+    agent: 'keeper',
+    key: 'issues.parallel',
+    value: '3',
+    now: '2',
+    why: 'w',
+    reading: 'r',
+    expect: 'e',
+    risk: 'x',
+    read_after: '24h',
+  }
+
+  it('asks to reject by key and value', async () => {
+    const ask = async (p: Proposal, name: string) => {
+      render(<ProposalActions p={p} />)
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+      })
+      expect(screen.getByRole('button', { name })).toBeTruthy()
+      cleanup()
+    }
+    await ask(prop({ setting }), 'Confirm: Reject issues.parallel → 3?')
+    await ask(prop(), 'Confirm: Reject config.yml?')
+  })
+
+  it('turns Apply off on a refused recommendation and says why', () => {
+    const p = prop({ setting, error: 'would also change x' })
+    render(
+      <>
+        <SettingAdvice p={p} />
+        <ProposalActions p={p} />
+      </>,
+    )
+    expect(screen.getByRole('alert').textContent).toContain('would also change x')
+    expect(screen.getByRole('button', { name: 'Apply' }).getAttribute('aria-disabled')).toBe('true')
   })
 
   it('blocks Reject with Apply until the proposal leaves', async () => {

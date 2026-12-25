@@ -1,6 +1,7 @@
 import { SeverityBlocker } from '../api/contract'
 import { StateWorking } from '../api/tracker'
 import { ageOf } from '../ui/marks'
+import { plural } from '../ui/text'
 import { stepStage } from './registry'
 
 import type * as api from '../api/tracker'
@@ -160,7 +161,7 @@ export const openAsk = (c: ItemView) => (c.asks ?? []).find(a => !a.answered)
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 export const isGroom = (v: unknown): v is api.Groom => isObject(v) && 'cause' in v && 'fix' in v && 'done_when' in v
-export const isResult = (v: unknown): v is api.Result => isObject(v) && 'lines' in v
+export const isResult = (v: unknown): v is api.Result => isObject(v) && 'lines' in v && Array.isArray(v.lines)
 
 // The groom as text; only a full record holds its doc.
 function groomText(c: IssueFlow) {
@@ -223,6 +224,8 @@ export function toIssueRow(c: IssueFlow, now = Math.floor(Date.now() / 1000)): I
     groom: groomText(c),
     result: resultText(c),
     result_plain: resultText(c)?.replaceAll('- ', ''),
+    changed_note: c.changed_note,
+    awaits_build: c.awaits_build,
     size: c.size,
     merged_into: c.merged_into,
     stage: stageOf(c),
@@ -260,6 +263,47 @@ export function mrTextsDraft<T extends Pick<api.Step, 'step' | 'result' | 'outpu
   return steps.findLast(
     s => s.step === 'draft' && s.result === 'done' && !!(s.output.subject?.trim() || s.output.description?.trim()),
   )
+}
+
+const ANSWER_CONFIRMS = new Map([
+  ['part drop', 'Drop the part?'],
+  ['part land', 'Ship with the blockers?'],
+  ['issue drop', 'Close the issue?'],
+])
+
+// What leaves patrol and takes a second press where a key can press it, by the key the answer sends.
+const DESK_CONFIRMS = new Map([
+  ['issue land Land', 'Land it on main?'],
+  ['issue land Land and reload', 'Land it on main and reload patrol?'],
+  ['issue approve Accept', 'Accept the pull request?'],
+  ['issue close Close as wontfix', 'Close it as wontfix?'],
+])
+
+// What a desk sends now: the option's `key`; of a review also the comments to post, its MR's ref and its open blockers.
+type DeskAnswer = { key: string; n?: number; mr?: string; blockers?: number }
+
+function reviewConfirm(action: string | undefined, { n, mr = 'the MR', blockers = 0 }: DeskAnswer) {
+  switch (action) {
+    case 'post':
+      return `Post ${n === undefined ? 'the findings' : plural(n, 'comment')} to ${mr}?`
+    case 'approve':
+      return blockers > 0 ? `Approve ${mr} with ${plural(blockers, 'blocker')} open?` : `Approve ${mr}?`
+    case 'need-work':
+      return `Request changes on ${mr}?`
+    case 'retry':
+      return `Run Post again? It posts the comments to ${mr}.`
+  }
+  return undefined
+}
+
+// The second-press text of an ask's option; a review's Done is `drop` too and takes one press. `desk` adds the
+// options that ask for it on a desk alone.
+export function answerConfirm(kind: string | undefined, action: string | undefined, desk?: DeskAnswer) {
+  const always = ANSWER_CONFIRMS.get(`${kind} ${action}`)
+  if (always || !desk) return always
+  if (kind === 'review') return reviewConfirm(action, desk)
+  if (kind === 'issue' && action === 'accept') return 'Skip to Land?'
+  return DESK_CONFIRMS.get(`${kind} ${action} ${desk.key}`)
 }
 
 // A step action of a leader's item: a page command with an optional comment of the user; `required` makes the comment mandatory.

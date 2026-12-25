@@ -34,6 +34,14 @@ const (
 	size4x2 = "4x2"
 
 	sampleTotal = 3
+
+	previewMachine     = "patrol/feature/machine"
+	widgetTemperature  = "temperature"
+	previewTemp        = 67
+	previewTempNear    = 88
+	previewTempOver    = 97
+	previewTempStop    = 95
+	previewTempPercent = 100
 )
 
 // preview composes the fixture pins as the module does, without a host.
@@ -41,6 +49,77 @@ type preview struct {
 	man      *sdk.Manifest
 	now      int64
 	sessions []session.Session
+}
+
+// temperatures are the machine's temperature pins, one per state; ids follow after.
+func (p *preview) temperatures(after int) []PinView {
+	states := []struct {
+		page       string
+		cols, rows int
+		temp       int
+		fans       bool
+	}{
+		{cols: 4, rows: 2, temp: previewTemp, fans: true},
+		{cols: 1, rows: 1, temp: previewTempNear, fans: true},
+		{cols: 2, rows: 1, temp: previewTempOver, fans: true},
+		{cols: 4, rows: 2, temp: previewTemp},
+		{cols: 4, rows: 2},
+		{page: pageSidebar, cols: 1, rows: 1, temp: previewTemp, fans: true},
+	}
+
+	out := make([]PinView, 0, len(states))
+
+	for _, s := range states {
+		pv := PinView{ID: int64(after + len(out) + 1), Page: s.page, Route: previewMachine, Kind: kindFeature,
+			Widget: widgetTemperature, Cols: s.cols, Rows: s.rows}
+		p.fill(&pv)
+
+		body := p.temperature(s.temp, s.fans)
+		pv.setEntry(&body)
+		pv.Body = &body
+		out = append(out, pv)
+	}
+
+	return out
+}
+
+// temperature is the temperature pin at temp °C, with no current reading at 0.
+func (p *preview) temperature(temp int, fans bool) sdk.PinBody {
+	const age, power = 720, "system 14 W"
+
+	head := sdk.PinHead{Icon: sdk.IconActivity, Title: "CPU"}
+
+	if temp == 0 {
+		return sdk.PinBody{Tone: sdk.ToneIdle, Head: head, Parts: []sdk.PinPart{sdk.PinText("no reading"),
+			sdk.PinLine(sdk.PinSpan{Text: "last reading ", Age: p.now - age}).Muted()}}
+	}
+
+	tone := ""
+
+	switch {
+	case temp > previewTempStop:
+		tone = sdk.ToneFail
+	case temp >= previewTempNear:
+		tone = sdk.ToneWork
+	}
+
+	parts := []sdk.PinPart{
+		sdk.PinLine(sdk.PinSpan{Text: fmt.Sprintf("%d°C", temp), Tone: tone}).On(size2x1, size4x2),
+		sdk.PinCount(temp, tone, "°C").On(size1x1),
+		sdk.PinMeter(sdk.PinGauge{Label: fmt.Sprintf("of %d°C", previewTempStop),
+			Percent: min(temp*previewTempPercent/previewTempStop, previewTempPercent), Tone: tone}),
+	}
+
+	if fans {
+		parts = append(parts, sdk.PinText("fans 3414 · 3696 rpm"))
+	}
+
+	return sdk.PinBody{Tone: tone, Head: head, Parts: append(parts, sdk.PinText(power), seenLine(p.now))}
+}
+
+// seenLine is the age of what a pin shows, in its Peek.
+func seenLine(at int64) sdk.PinPart {
+	return sdk.PinLine(sdk.PinSpan{Text: "seen ", Age: at}).Muted().InPeek()
 }
 
 // Preview is the module's sections with fixture views, for the page's preview.
@@ -93,7 +172,7 @@ func (p *preview) view() *PinsView {
 		p.fill(&items[i])
 	}
 
-	return &PinsView{Place: defaultPlace, Fold: defaultFold, Items: items}
+	return &PinsView{Place: defaultPlace, Fold: defaultFold, Items: slices.Concat(items, p.temperatures(len(items)))}
 }
 
 func (p *preview) catalog() []PinView {
@@ -122,6 +201,10 @@ func (p *preview) catalog() []PinView {
 			widgets = append(widgets, widgetAccount)
 		}
 
+		if name == "machine" {
+			widgets = append(widgets, widgetTemperature)
+		}
+
 		add("patrol/feature/"+name, kindFeature, widgets...)
 	}
 
@@ -138,6 +221,8 @@ func (p *preview) widget(kind, name string) sdk.Widget {
 	switch name {
 	case widgetAccount:
 		return p.man.WidgetsOf("claude")[0]
+	case widgetTemperature:
+		return p.man.WidgetsOf("machine")[0]
 	case previewCount, previewDone, previewFail, previewError, previewGone:
 		return sdk.Widget{Name: name, Sizes: []string{size1x1, size2x1, size4x1}}
 	}
@@ -174,6 +259,8 @@ func (p *preview) fill(pv *PinView) {
 		body = recordBody(pv.Label, parts[5], "queued")
 	case pv.Widget == widgetAccount:
 		pv.Label, body = name, p.account(name)
+	case pv.Widget == widgetTemperature:
+		pv.Label, body = name+" · "+pv.Widget, p.temperature(previewTemp, true)
 	case pv.Widget == kindFeature:
 		down := []string{"store", previewWork, previewExtra, "dotfiles", "dotfiles-sync"}
 		pv.Label, body = name, featureBody(name, !slices.Contains(down, name))
@@ -305,6 +392,6 @@ func (p *preview) usage(x *previewProfile) sdk.PinBody {
 		sdk.PinRings(x.gauges...).On(size2x1), sdk.PinLine(words...).On(size2x1, size4x2), sdk.PinLine(line...).On(size4x1),
 	}, bars, []sdk.PinPart{
 		sdk.PinLine(sdk.PinSpan{Text: "7d resets ", Clock: p.now + resetIn}).Muted(),
-		sdk.PinLine(sdk.PinSpan{Text: "seen ", Age: p.now}).Muted().InPeek(),
+		seenLine(p.now),
 	})}
 }

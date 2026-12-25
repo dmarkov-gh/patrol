@@ -35,20 +35,22 @@ type call struct {
 	Cmds        []command
 	Complex     bool
 	Redirect    bool
-	Targets     []word   // the files Redirect names
-	AnyRedirect bool     // /dev/null and 2>&1 included
-	CrudeUnread bool     // a crudeSplit text has a redirect, paren, brace, backtick, or quote or `\` plus a separator or newline
-	Background  bool     // a command ends in &
-	DashDup     bool     // an unquoted `-word` follows `>&` or `<&`
-	NulEscape   bool     // a $'…' escape is or may be a NUL
-	Group       bool     // a paren subshell or brace group
-	Loop        bool     // holds a for, select, while or until loop
-	NamesTmpdir bool     // the identifier TMPDIR occurs other than as $TMPDIR or ${TMPDIR}
-	HiddenSub   bool     // a substitution kept as text in a subscript or arithmetic that a builtin evaluates
-	ArithAssign bool     // arithmetic that assigns a trusted variable
-	Coprocs     []word   // the names of coproc clauses
-	Subs        []string // the commands of $(…) and `…`, judged on their own
-	Text        string   // the source without the data heredoc bodies
+	Targets     []word            // the files Redirect names
+	AnyRedirect bool              // /dev/null and 2>&1 included
+	CrudeUnread bool              // a crudeSplit text has a redirect, paren, brace, backtick, or quote or `\` plus a separator or newline
+	Background  bool              // a command ends in &
+	DashDup     bool              // an unquoted `-word` follows `>&` or `<&`
+	NulEscape   bool              // a $'…' escape is or may be a NUL
+	Group       bool              // a paren subshell or brace group
+	Loop        bool              // holds a for, select, while or until loop
+	NamesTmpdir bool              // the identifier TMPDIR occurs other than as $TMPDIR or ${TMPDIR}
+	HiddenSub   bool              // a substitution kept as text in a subscript or arithmetic that a builtin evaluates
+	ArithAssign bool              // arithmetic that assigns a trusted variable
+	Coprocs     []word            // the names of coproc clauses
+	Subs        []string          // the commands of $(…) and `…`, judged on their own
+	CmdDocs     map[int]string    // the index in Cmds of a command split out of a heredoc body to that heredoc's reader
+	SubDocs     map[string]string // the same for a Subs entry
+	Text        string            // the source without the data heredoc bodies
 }
 
 func keywords() map[string]bool {
@@ -150,10 +152,8 @@ func isDigits(s string) bool {
 const unknownArg = "$UNKNOWN"
 
 // unwrap peels the wrappers that run the command after them: the commands they run, an env -S line to split again,
-// or drops when env takes PATROL_SESSION away.
-//
-
-func unwrap(texts []string) (bodies [][]string, line string, drops bool) {
+// or drops when env takes PATROL_SESSION away; unnamed, for a session with no name, peels that env too.
+func unwrap(texts []string, unnamed bool) (bodies [][]string, line string, drops bool) {
 	for len(texts) > 0 {
 		base, rest := path.Base(texts[0]), texts[1:]
 
@@ -167,7 +167,7 @@ func unwrap(texts []string) (bodies [][]string, line string, drops bool) {
 		case "ionice":
 			texts = texts[ioniceCmd(rest)+1:]
 		case cmdEnv:
-			if envDrops(rest) {
+			if !unnamed && envDrops(rest) {
 				return nil, "", true
 			}
 
@@ -180,7 +180,7 @@ func unwrap(texts []string) (bodies [][]string, line string, drops bool) {
 		case "xargs":
 			texts = xargsCmd(rest)
 		case "find":
-			return findBodies(rest)
+			return findBodies(rest, unnamed)
 		default:
 			return [][]string{texts}, "", false
 		}
@@ -268,9 +268,9 @@ func withUnknown(args []string, repl string) []string {
 }
 
 // findBodies unwraps each command find runs.
-func findBodies(args []string) (bodies [][]string, line string, drops bool) {
+func findBodies(args []string, unnamed bool) (bodies [][]string, line string, drops bool) {
 	for _, e := range findExecs(args) {
-		b, l, d := unwrap(e)
+		b, l, d := unwrap(e, unnamed)
 		if d || l != "" {
 			return nil, l, d
 		}
@@ -371,14 +371,19 @@ func isURL(t string) bool {
 	return first == m[1]+":"
 }
 
-// isPatrolPath is a path word naming the binary; a URL, a `pages/patrol` directory and a word ending in `/` are not.
+// isPatrolPath is a path word naming the binary; a URL, a `pages/patrol` or `features/patrol` directory and a word ending in `/` are not.
 func isPatrolPath(t string) bool {
-	return t != unknownArg && !isURL(t) && strings.Contains(t, "/") && !strings.HasSuffix(t, "/") &&
-		isPatrolName(path.Base(t)) && path.Base(path.Dir(t)) != "pages"
+	if t == unknownArg || isURL(t) || !strings.Contains(t, "/") || strings.HasSuffix(t, "/") {
+		return false
+	}
+
+	parent := path.Base(path.Dir(t))
+
+	return isPatrolName(path.Base(t)) && parent != "pages" && parent != "features"
 }
 
 func isPatrolName(base string) bool {
 	pid, next := strings.CutPrefix(base, patrolNext)
 
-	return slices.Contains([]string{patrolBin, patrolPrev, patrolPreview, patrolBase}, base) || next && isDigits(pid)
+	return slices.Contains([]string{patrolBin, patrolPrev, patrolPreview, patrolBase, patrolLanded}, base) || next && isDigits(pid)
 }

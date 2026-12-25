@@ -27,6 +27,7 @@ var proseFuncs = map[string]bool{"Contains": true, "HasPrefix": true, "HasSuffix
 // TestNoProsePins holds each test file's count of strings.Contains-like calls over a literal of four words or more
 // at or under the baseline, which only shrinks. PATROL_UPDATE_PROSEPINS=1 rewrites it.
 func TestNoProsePins(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	got := scanProsePins(t)

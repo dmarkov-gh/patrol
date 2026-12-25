@@ -27,7 +27,7 @@ type WorktreeCmd struct {
 	Rm         WorktreeRm         `cmd:"rm" write:"" help:"an issue coder deletes named files of its own worktree, tracked, staged or untracked; a protected file goes through patrol propose"`
 	Mv         WorktreeMv         `cmd:"mv" write:"" help:"an issue coder renames one file of its own worktree, tracked, staged or untracked; a protected file goes through patrol propose"`
 	Chmod      WorktreeChmod      `cmd:"chmod" write:"" help:"an issue coder sets the executable bit (+x) on regular files of its own worktree"`
-	Restore    WorktreeRestore    `cmd:"restore" write:"" help:"an issue coder returns named files of its own worktree to HEAD and out of the index, a file not in HEAD only unstaged; --main returns protected files to main's"`
+	Restore    WorktreeRestore    `cmd:"restore" write:"" help:"a part's step or an issue coder returns named files of its own worktree to HEAD and out of the index, a file not in HEAD only unstaged; --main, an issue coder only, returns protected files to main's"`
 	Replace    WorktreeReplace    `cmd:"replace" write:"" help:"an issue coder replaces a literal string in named files of its own worktree; a protected file goes through patrol propose"`
 	Fmt        WorktreeFmt        `cmd:"fmt" write:"" help:"an issue coder formats the changed Go files of its own worktree"`
 }
@@ -38,24 +38,45 @@ type WorktreeRestore struct {
 	Main  bool     `help:"return protected files to main's"`
 }
 
-// Run returns the files of the issue coder's worktree to HEAD, or with --main to main's.
+// Run returns the files of a part step's or the issue coder's worktree to HEAD, or the coder's with --main to main's.
 func (c *WorktreeRestore) Run(k *Ctx) error {
 	a, err := k.App()
 	if err != nil {
 		return err
 	}
 
-	lane, err := laneStepDir(k.Context, a, k.caller())
+	who := k.caller()
+
+	s, err := a.Sessions.Get(k.Context, who.session)
+	if err != nil {
+		return err
+	}
+
+	var (
+		dir     string
+		restore = lanes.Restore
+	)
+
+	switch {
+	case !isPartStep(s):
+		if dir, err = laneStepDir(k.Context, a, who); c.Main {
+			restore = lanes.RestoreMain
+		}
+	case c.Main:
+		err = fmt.Errorf("%w: --main runs only in an issue's code step", errUsage)
+	default:
+		restore = lanes.RestorePart
+
+		if dir, err = stepMakeDir(k.Context, a, who); err == nil {
+			err = proc.CheckLane(dir)
+		}
+	}
+
 	if err != nil {
 		return laneExit(err)
 	}
 
-	restore := lanes.Restore
-	if c.Main {
-		restore = lanes.RestoreMain
-	}
-
-	lines, err := restore(k.Context, a.Gate, lane, c.Paths)
+	lines, err := restore(k.Context, a.Gate, dir, c.Paths)
 	for _, l := range lines {
 		fmt.Println(l)
 	}
@@ -217,7 +238,7 @@ func laneStepDir(ctx context.Context, a *app.App, who caller) (string, error) {
 		return "", err
 	}
 
-	if s != nil && s.Kind == session.KindStep && s.Repo != "" && s.Cwd != "" {
+	if isPartStep(s) {
 		return "", errOnly
 	}
 
@@ -231,6 +252,11 @@ func laneStepDir(ctx context.Context, a *app.App, who caller) (string, error) {
 	}
 
 	return lane, nil
+}
+
+// isPartStep says whether s is a part's step.
+func isPartStep(s *session.Session) bool {
+	return s != nil && s.Kind == session.KindStep && s.Repo != "" && s.Cwd != ""
 }
 
 // WorktreeCherryPick is `worktree cherry-pick`.
@@ -250,7 +276,7 @@ func ownWorktree(ctx context.Context, a *app.App, who caller) (own string, part 
 
 	var dir string
 
-	if part = s != nil && s.Kind == session.KindStep && s.Repo != "" && s.Cwd != ""; part {
+	if part = isPartStep(s); part {
 		dir = s.Cwd
 	} else if dir, err = laneStepDir(ctx, a, who); err != nil {
 		if !errors.Is(err, errUsage) {
@@ -412,10 +438,15 @@ func (c *WorktreeAdd) Run(k *Ctx) error {
 type WorktreeForget struct {
 	Row
 	Worktree bool `help:"remove the clean worktree first; the local branch stays"`
+	Discard  bool `help:"with --worktree, remove the worktree with its uncommitted edits"`
 }
 
 // Run forgets the row.
 func (c *WorktreeForget) Run(k *Ctx) error {
+	if c.Discard && !c.Worktree {
+		return exitError{fmt.Errorf("%w: forget: --discard needs --worktree", errUsage), exitUsage}
+	}
+
 	a, err := k.App()
 	if err != nil {
 		return err
@@ -427,7 +458,12 @@ func (c *WorktreeForget) Run(k *Ctx) error {
 	}
 
 	if c.Worktree {
-		if derr := a.Tasks.DropRowWorktree(k.Context, string(c.Key), repo, c.Branch); derr != nil {
+		drop := a.Tasks.DropRowWorktree
+		if c.Discard {
+			drop = a.Tasks.DiscardRowWorktree
+		}
+
+		if derr := drop(k.Context, string(c.Key), repo, c.Branch); derr != nil {
 			return derr
 		}
 	}

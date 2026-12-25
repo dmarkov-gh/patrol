@@ -109,6 +109,8 @@ type (
 		Holds map[string][]string `json:"holds"`
 		// Rollouts are the deploys patrol checks: running ones and those finished lately.
 		Rollouts []*rollouts.Rollout `json:"rollouts"`
+		// RolloutChats are the done or stopped rollouts whose conversation can be resumed.
+		RolloutChats map[int64]bool `json:"-"`
 		// Actions are the sidebar's last command per target (review id, task key or MR URL), for feedback on its row.
 		Actions map[string]Action `json:"actions"`
 		// Sessions are the running sessions patrol launched, which the sidebar places by workspace.
@@ -133,6 +135,8 @@ type (
 		RepoFacts []web.RepoFact `json:"repo_facts,omitempty"`
 		// BusFailures are the failed delivery and subscription rows the last bus run read.
 		BusFailures []BusFailure `json:"bus_failures,omitempty"`
+		// ConfigPending are the config.yml keys, section.key, that differ from the running ones.
+		ConfigPending []string `json:"config_pending,omitempty"`
 		// JobFaults are the agent jobs whose latest run is a fault; patrol syncs them from the job runs.
 		JobFaults []JobFault `json:"job_faults,omitempty"`
 		// BrokenPins are the pins whose target is gone, as the pins module last read them.
@@ -164,11 +168,12 @@ type (
 		Surface string `json:"surface,omitempty"`
 		// NoDockPage is set when the right sidebar is not the Dock or the Dock lacks patrol's page.
 		NoDockPage bool `json:"no_dock_page,omitempty"`
-		// Page is the route the Dock page reports it shows; unlike focus, it asks the page for nothing.
+		// Page is the route the Dock or Bridge tab reports it shows; unlike focus, it asks the page for nothing.
 		Page string `json:"page,omitempty"`
-		// Wide is wide mode, in which pages open in `patrol wide`; WideRoute is the route its tab shows.
-		Wide      bool   `json:"wide,omitempty"`
-		WideRoute string `json:"wide_route,omitempty"`
+		// BridgeTab is set while patrol's workspace holds the Bridge tab; with NoDockPage it means Bridge is on.
+		BridgeTab bool `json:"bridge_tab,omitempty"`
+		// BridgeSurface is the Bridge tab's surface id; empty until cmux lists the tab.
+		BridgeSurface string `json:"bridge_surface,omitempty"`
 		// Stale is set when main moved app/ since this build, so the sidebar offers a reload.
 		Stale bool `json:"stale,omitempty"`
 		// Ahead lists the commits touching reloadPaths that main has beyond this build; empty unless Stale.
@@ -197,6 +202,8 @@ type (
 		Title string   `json:"title"`
 		At    int64    `json:"at"`
 		Files []string `json:"files"`
+		// Continue: the conversation that wrote it can be resumed.
+		Continue bool `json:"continue,omitempty"`
 	}
 
 	Problem struct {
@@ -481,6 +488,17 @@ func (b *Keeper) View(fn func(*Board)) {
 	fn(&b.b)
 }
 
+// MRTitle is the cached title of the MR at url, "" when unknown.
+func (b *Keeper) MRTitle(url string) (title string) {
+	b.View(func(n *Board) {
+		if i := slices.IndexFunc(n.MRs, func(m mrwatch.MROut) bool { return m.URL == url }); i >= 0 {
+			title = n.MRs[i].Title
+		}
+	})
+
+	return title
+}
+
 const (
 	publishRetry = 2 * time.Second
 	// publishGrace is how long publishes may keep timing out before it is a failure.
@@ -677,6 +695,17 @@ func (b *Keeper) SetBusFailures(list []BusFailure) {
 
 	if !same {
 		b.Update(func(v *Board) { v.BusFailures = list })
+	}
+}
+
+// SetConfigPending records the config.yml keys that wait for a reload; a repeat publishes nothing.
+func (b *Keeper) SetConfigPending(keys []string) {
+	same := false
+
+	b.View(func(v *Board) { same = slices.Equal(v.ConfigPending, keys) })
+
+	if !same {
+		b.Update(func(v *Board) { v.ConfigPending = keys })
 	}
 }
 
@@ -1529,7 +1558,7 @@ func (b *Keeper) publishOnce(ctx context.Context, beatAt int64, last, lastFull s
 		b.summarize(n)
 		data, _ = json.Marshal(n)
 		s := sidebarOf(n)
-		s.Features = shownRows(n, rows, shownPage(&s))
+		s.Features = shownRows(n, rows, s.Page)
 		s.Garage = GarageCounts(d)
 		sideData, _ = json.Marshal(s)
 		causes = journaledCauses(n, jobRows(n))

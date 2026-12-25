@@ -365,6 +365,7 @@ describe('Critter', () => {
     ['supervisor', '.binoc', '.binoc'],
     ['pipeline', '.clipboard', '.clipboard'],
     ['rollout', '.walkie', '.walkie'],
+    ['deputy', '.ledger', '.quill'],
   ])("makes the %s's paws part of its props", (kind, left, right) => {
     const { container } = render(createElement(Critter, { kind, name: kind, mood: 'busy' }))
     for (const [paw, prop] of [
@@ -373,6 +374,27 @@ describe('Critter', () => {
     ]) {
       expect(container.querySelectorAll(paw)).toHaveLength(1)
       expect(container.querySelector(`${prop} ${paw}`)).not.toBeNull()
+    }
+  })
+
+  it('dresses the deputy by its level, and its moment draws one pair of paws', () => {
+    const draw = (name: string) => render(createElement(Critter, { kind: 'deputy', name, mood: 'busy' })).container
+    const looks = ['off', 'trial', '1', '2', '3'].map(name => draw(name).querySelector('svg')?.innerHTML)
+    expect(new Set(looks).size).toBe(5)
+    expect(['off', '1', '2', '3'].map(name => !!draw(name).querySelector('.robe'))).toEqual([false, true, true, true])
+    expect(['1', '2', '3'].map(name => !!draw(name).querySelector('.aura'))).toEqual([false, false, true])
+    for (const [moment, sel] of [
+      ['judging', '.decree .script'],
+      ['verdict', '.decree .sealing'],
+      ['rework', '.decree .ember'],
+    ]) {
+      const c = draw('2 ' + moment)
+      expect(c.querySelector(sel), moment).not.toBeNull()
+      for (const paw of ['.paw-l', '.paw-r']) expect(c.querySelectorAll(paw), moment).toHaveLength(1)
+      const top = draw('3 ' + moment)
+      const [held, medallion] = [top.querySelector(sel), top.querySelector('.aura')]
+      if (!held || !medallion) throw new Error('no medallion or item: ' + moment)
+      expect(held.compareDocumentPosition(medallion) & Node.DOCUMENT_POSITION_FOLLOWING, moment).toBeTruthy()
     }
   })
 
@@ -435,6 +457,7 @@ describe('Critter', () => {
     const svgOf = (el: ReturnType<typeof createElement>) => render(el).container.querySelector('svg')
     const kinds = ['planner', 'chat', 'review', 'rollout', 'scout', 'kitten', 'user']
     kinds.push('lead', 'architect', 'pipeline', 'reviewer', 'tester', 'editor', 'sage', 'coder', 'worker', 'mouse')
+    kinds.push('deputy')
     for (const kind of kinds) {
       const el = createElement(Critter, { kind, name: kind, mood: 'busy' })
       expect(svgOf(el)?.hasAttribute('data-body'), kind).toBe(false)
@@ -621,6 +644,7 @@ describe('Critter', () => {
       { kind: 'coder', name: 'opus' },
       { kind: 'worker', name: 'worker' },
       { kind: 'rollout', name: 'rollout:svc:prod:v1' },
+      { kind: 'deputy', name: '3' },
     ]
     const box = (svg: SVGElement) => (svg.getAttribute('viewBox') ?? '').split(' ').map(Number)
 

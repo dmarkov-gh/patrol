@@ -1,10 +1,14 @@
 {
   "app": [],
+  "autorebase": [
+    "tasks"
+  ],
   "bus": [
     "events"
   ],
   "claude": [],
   "cmux": [],
+  "db": [],
   "deps": [],
   "docker": [],
   "errors": [],
@@ -36,9 +40,6 @@
   "plugins": [
     "os",
     "net"
-  ],
-  "pocket": [
-    "remote"
   ],
   "prompts": [],
   "remote": [

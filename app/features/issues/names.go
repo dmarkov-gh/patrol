@@ -5,4 +5,5 @@ const (
 	JobIssuePrune   = "issue-prune"
 	JobReleaseCheck = "release-check"
 	JobPulls        = "pulls-check"
+	JobDeputy       = "deputy"
 )

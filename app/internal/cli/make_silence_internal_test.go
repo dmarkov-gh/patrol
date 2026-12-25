@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -22,7 +23,7 @@ import (
 	"patrol/internal/testkit"
 )
 
-// fakeMakeRuntime lists c1 and c2 for any run, recording the runs listed and the ids killed under dir.
+// fakeMakeRuntime lists c1 (n1) and c2 (n2) for any run, recording the runs listed and the ids killed under dir.
 type fakeMakeRuntime struct {
 	dockercli.Runtime
 
@@ -35,7 +36,7 @@ func (f fakeMakeRuntime) MakeListArgv(run string) []string {
 		return []string{"sh", "-c", "echo daemon down >&2; exit 1"}
 	}
 
-	return []string{"sh", "-c", `echo "$1" >> "$0"; printf 'c1\nc2\n'`, filepath.Join(f.dir, "listed"), run}
+	return []string{"sh", "-c", `echo "$1" >> "$0"; printf 'c1 n1\nc2 n2\n'`, filepath.Join(f.dir, "listed"), run}
 }
 
 func (fakeMakeRuntime) TopArgv(id string) []string {
@@ -143,6 +144,57 @@ func wantRecorded(t *testing.T, dir, name string, want ...string) {
 	}
 }
 
+func TestMakeKillsLeftContainers(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		script string
+		cancel bool
+	}{
+		"success":   {script: "true"},
+		"failure":   {script: "exit 3"},
+		"cancelled": {script: "echo up; sleep 3600; :", cancel: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			q := makeQuiet{target: "t", run: "copy-1", limit: time.Hour, stopWait: time.Hour, rt: fakeMakeRuntime{dir: dir}}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			var out bytes.Buffer
+
+			stdout := writerFunc(func(p []byte) (int, error) {
+				if c.cancel {
+					cancel()
+				}
+
+				return len(p), nil
+			})
+
+			err := q.attached(ctx, stdout, &out, nil, []string{"sh", "-c", c.script})
+			if (err != nil) != (c.script != "true") {
+				t.Errorf("err = %v", err)
+			}
+
+			wantRecorded(t, dir, "listed", "copy-1")
+			wantRecorded(t, dir, "killed", "c1", "c2")
+
+			for _, want := range []string{"n1", "n2"} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("%q lacks %q", out.String(), want)
+				}
+			}
+		})
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
 func TestMakeSilenceListFails(t *testing.T) {
 	t.Parallel()
 
@@ -205,7 +257,7 @@ func TestMakeSilenceResetsOnOutput(t *testing.T) {
 		t.Errorf("stdout = %q", stdout.String())
 	}
 
-	if _, err := runLogged(t.Context(), q, t.TempDir(), nil, []string{"sh", "-c", chattyScript}); err != nil {
+	if _, err := runLogged(t.Context(), &q, t.TempDir(), nil, []string{"sh", "-c", chattyScript}); err != nil {
 		t.Fatal(err)
 	}
 

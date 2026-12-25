@@ -91,13 +91,12 @@ describe('QueuedRows', () => {
   })
 })
 
-describe('the wide Board', () => {
-  beforeEach(() => history.replaceState(null, '', '/?wide'))
-  afterEach(() => history.replaceState(null, '', '/'))
+describe('the Bridge Board', () => {
+  beforeEach(() => Reflect.set(globalThis, 'innerWidth', 1280))
 
   it('is one Board section that opens the Board page', () => {
     render(<StepperCard prefix="t" groups={groups} open={['issues', 'board']} />)
-    expect(screen.getAllByRole('heading', { name: 'Board' })).toHaveLength(1)
+    expect(screen.getAllByRole('heading', { name: /^Board/ })).toHaveLength(1)
     expect(screen.getByLabelText('Open Board').getAttribute('href')).toBe('#/issues/board')
   })
 
@@ -107,14 +106,14 @@ describe('the wide Board', () => {
     expect(container.querySelectorAll('.card')).toHaveLength(1)
   })
 
-  it('puts `right` in the page head and in the card head', () => {
+  it('puts `right` in the page head and in the block head', () => {
     const page = render(<StepperPage prefix="t" groups={groups} right={<button>Kind</button>} />)
     const head = page.container.querySelector('h1')?.parentElement?.parentElement
     expect(head?.contains(screen.getByText('Kind'))).toBe(true)
     page.unmount()
     render(<StepperCard prefix="t" groups={groups} open={['issues', 'board']} right={<button>Kind</button>} />)
-    const card = screen.getByRole('heading', { name: 'Board' }).parentElement
-    expect(card?.contains(screen.getByText('Kind'))).toBe(true)
+    const block = screen.getByRole('heading', { name: /^Board/ }).closest('header')
+    expect(block?.contains(screen.getByText('Kind'))).toBe(true)
   })
 })
 

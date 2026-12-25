@@ -3,10 +3,13 @@ import { GitPullRequestDraft } from 'lucide-react'
 import { useMemo, type ComponentProps, type ReactNode } from 'react'
 
 import { ColNew, RunStart, RunStop, type Run } from '../../api/tracker'
-import { PanelContext } from '../../lib/route'
+import { LayoutContext, PanelContext } from '../../lib/route'
 import { roleName } from '../../lib/names'
 import { BoardFixture, useLoadedBoard } from '../../lib/store'
 import { Critter } from '../../scene/critter'
+import { HeroBand } from '../../scene/hero'
+import { Crew } from '../../crew/crew-section'
+import { spotOf } from '../../scene/spot-kinds'
 import { FullSpot, GridSpots, SpotCell } from '../../scene/spots'
 import { YouSpot } from '../../scene/you-spot'
 import { TypeIcon } from '../../ui/marks'
@@ -23,7 +26,7 @@ import { FOREMAN, INSPECTOR, LEADERS, STEWARD, intakeOn, leaderCard, type Word }
 import { LeaderBoardPage, LeaderConversation, LeaderPage } from '../leader/page'
 import { RunToggle } from '../leader/run-control'
 import { leaderRunSpot } from '../leader/run-spot'
-import { CISpot, CommandsSpot, DeploySpot, TalkSpot } from '../live-spots'
+import { CISpot, CommandsSpot, DeploySpot, TalkSpot, ciChip, talkChip } from '../live-spots'
 import { useStewardGroups, StewardStage } from '../../features/issues'
 import { ToolMark } from '../steward/lanes'
 import { StuckMark } from '../steward/shared'
@@ -44,7 +47,8 @@ import {
 import { Caption } from './item'
 import { KIT_DECK, KIT_DECK_TIP } from './page-fixtures'
 
-import type { Board, LeaderCard, TaskCard, UserAct } from '../../lib/types'
+import type { SceneAct } from '../../scene/scene'
+import type { AreaCard, Board, LeaderCard, SessionRow, TaskCard, UserAct } from '../../lib/types'
 
 const TASK = ['research', 'design', 'parts', 'release', 'done']
 const PART = ['plan', 'code', 'checks', 'review', 'make', 'draft', 'ship', 'ci', 'team-review', 'merged']
@@ -266,6 +270,7 @@ const WORDS: Word[] = [
   { state: 'idle', tone: 'idle' },
   { state: 'finishing', tone: 'work' },
   { state: 'stopping', tone: 'work' },
+  { state: 'resting', tone: 'idle' },
 ]
 
 // The idle leader with a deck, away with the tip first and off with the fact first: the lines its scenes say.
@@ -288,6 +293,55 @@ const NEXT_VIEWS: [string, NextView][] = [
   ['ended under 5 s after its start: held, then gone', { run: NEXT.job, state: 'done', left: 0 }],
 ]
 
+const WIDE = { kind: 'bridge' } as const
+const FOLDED = { slot: () => {}, report: () => {}, folded: true }
+
+const ROW_CREW: SessionRow[] = Array.from({ length: 5 }, (_, n) => ({
+  name: `item:${310 + n}:coder:1`,
+  kind: 'step',
+  item: 'part',
+  task: 'DEMO-101',
+  state: 'running',
+  busy: true,
+}))
+
+function rowSpots(fixture: Fixture) {
+  const flights = kitFlights('default')
+  const talk = kitTalk('default')
+  const { failed } = kitMrs('failing')
+  const { running } = kitMrs('default')
+  return [
+    spotOf('talk', <TalkSpot rows={talk} />, { chip: talkChip(talk) }),
+    spotOf('ci', <CISpot failed={failed} running={running} />, { chip: ciChip({ failed, running }) }),
+    fixture !== 'empty' &&
+      spotOf('acts', <CommandsSpot flights={flights} />, { busy: true, chip: { text: String(flights.length) } }),
+  ]
+}
+
+function FoldedHero({ act, lanes, crew }: { act: SceneAct; lanes: StageLane[]; crew?: ReactNode }) {
+  return (
+    <div className="card overflow-x-auto">
+      <div className="min-w-[80rem]">
+        <PanelContext.Provider value={false}>
+          <LayoutContext.Provider value={WIDE}>
+            <HeroBand.Provider value={FOLDED}>
+              <LeaderHero
+                role={FOREMAN}
+                act={act}
+                word={WORDS[0]}
+                mood={leaderMood(WORDS[0])}
+                lanes={<StageLanes mini lanes={lanes} stages={TASK} />}
+                crew={crew}
+                demo
+              />
+            </HeroBand.Provider>
+          </LayoutContext.Provider>
+        </PanelContext.Provider>
+      </div>
+    </div>
+  )
+}
+
 function Heroes({ fixture }: { fixture: Fixture }) {
   const b = kitLeaderBoard(fixture)
   const paused = { ...b, leaders: (b.leaders ?? []).map(l => ({ ...l, intake: false })) }
@@ -296,7 +350,7 @@ function Heroes({ fixture }: { fixture: Fixture }) {
       {WORDS.map((w, n) => {
         const role = LEADERS[n % LEADERS.length]
         const act = quietAct(w)
-        return (
+        const state = (
           <State key={w.state} name={`${roleName(role)} · ${w.state}`}>
             <div className="card overflow-hidden">
               <LeaderHero
@@ -314,6 +368,13 @@ function Heroes({ fixture }: { fixture: Fixture }) {
             </div>
           </State>
         )
+        return w.state === 'resting' ? (
+          <OnBoard key={w.state} b={paused}>
+            {state}
+          </OnBoard>
+        ) : (
+          state
+        )
       })}
       {DECK_SCENES.map(([name, scene]) => (
         <State key={name} name={`${roleName(STEWARD)} · ${name}`}>
@@ -329,6 +390,18 @@ function Heroes({ fixture }: { fixture: Fixture }) {
           </div>
         </State>
       ))}
+      <State name="folded in Bridge">
+        <FoldedHero act={quietAct(WORDS[0])} lanes={lanesOf(fixture)} />
+      </State>
+      <OnBoard b={{ ...b, sessions: ROW_CREW }}>
+        <State name="folded in Bridge: stages, spots with a failure, crew">
+          <FoldedHero
+            act={{ kind: 'node', id: 'stage', node: <GridSpots spots={rowSpots(fixture)} /> }}
+            lanes={lanesOf(fixture)}
+            crew={<Crew scope={{ kind: 'tasks' }} />}
+          />
+        </State>
+      </OnBoard>
       <div className="flex gap-3">
         <State name="intake on">
           <IntakeToggle role={STEWARD} />
@@ -351,23 +424,25 @@ function RunSpot({ role }: { role: string }) {
 function RunSpots({ fixture }: { fixture: Fixture }) {
   const b = kitLeaderBoard(fixture)
   const { runs } = kitBanter('waiting')
-  const leaders = (over: Partial<LeaderCard>) => (b.leaders ?? []).map(l => ({ ...l, ...over }))
+  const board = (over: Partial<LeaderCard>, own: AreaCard['runs'] = []): Board => ({
+    ...b,
+    leaders: (b.leaders ?? []).map(l => ({ ...l, ...over })),
+    areas: b.areas.map(a => ({ ...a, runs: own })),
+  })
   const boards: [string, Board][] = [
-    ['on a run', { ...b, leaders: leaders({ runs: [], running: true, queued: fixture === 'long' ? 12 : 0 }) }],
-    ['reading a message', { ...b, leaders: leaders({ runs, queued: 2 }) }],
-    ['queued only', { ...b, leaders: leaders({ runs: [], running: false, queued: 3 }) }],
+    ['on a run', board({ running: true, queued: fixture === 'long' ? 12 : 0 })],
+    ['reading a message', board({ queued: 2 }, runs)],
+    ['queued only', board({ running: false, queued: 3 })],
   ]
   return (
     <Spots2>
-      {(fixture === 'empty' ? [['idle', { ...b, leaders: leaders({ runs: [] }) }] as const] : boards).map(
-        ([name, x]) => (
-          <OnBoard key={name} b={x}>
-            <State name={name}>
-              <RunSpot role={STEWARD} />
-            </State>
-          </OnBoard>
-        ),
-      )}
+      {(fixture === 'empty' ? [['idle', board({})] as const] : boards).map(([name, x]) => (
+        <OnBoard key={name} b={x}>
+          <State name={name}>
+            <RunSpot role={STEWARD} />
+          </State>
+        </OnBoard>
+      ))}
     </Spots2>
   )
 }

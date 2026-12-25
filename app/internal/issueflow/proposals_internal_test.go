@@ -1,11 +1,13 @@
 package issueflow
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"patrol/internal/flow"
+	"patrol/internal/proc"
 	"patrol/internal/proposal"
 	"patrol/internal/tracker"
 )
@@ -65,6 +67,52 @@ func TestPartWaitsForItsProposalsApplied(t *testing.T) {
 	if !checksRan(t, r, i.ID) || stateOf(t, r, i.ID) != tracker.StateWorking {
 		t.Errorf("ran %v, part %s; want the checks on the applied file", f.ran, stateOf(t, r, i.ID))
 	}
+
+	if n := coderRuns(f); n != 1 {
+		t.Errorf("ran %v; want the coder once", f.ran)
+	}
+}
+
+func TestPartAppliedProposalInStoppedRebaseGoesToCoder(t *testing.T) {
+	t.Parallel()
+
+	r, f, _, i, p := proposingPart(t)
+
+	wt := r.checkout(tracker.KindPart).Dir(&i)
+	commit := func(text string) {
+		put(t, filepath.Join(wt, "x.txt"), text)
+		git(t, wt, "add", "x.txt")
+		git(t, wt, "commit", "-q", "-m", text)
+	}
+
+	git(t, wt, "checkout", "-q", "-b", "side")
+	commit("theirs")
+	git(t, wt, "checkout", "-q", "-B", i.Branch, "HEAD~1")
+	commit("mine")
+
+	if _, err := proc.Git(t.Context(), wt, "rebase", "side"); err == nil {
+		t.Fatal("the rebase did not stop")
+	}
+
+	_, err := storeOf(t, r).Apply(t.Context(), p.ID, p.Base, proposal.Hooks{})
+	noErr(t, err)
+
+	in := flow.Input{Item: i}
+	noErr(t, r.Parts().ReadProposals(t.Context(), &in))
+
+	if in.AppliedAt != 0 {
+		t.Errorf("AppliedAt %d during a stopped rebase, want 0", in.AppliedAt)
+	}
+
+	ticks(t, r, 2)
+
+	if n := coderRuns(f); n != 2 {
+		t.Errorf("ran %v; want the coder again to continue the rebase", f.ran)
+	}
+}
+
+func coderRuns(f *fakeSessions) int {
+	return len(slices.DeleteFunc(slices.Clone(f.ran), func(role string) bool { return role != tracker.RoleCoder }))
 }
 
 func TestPartWaitsForItsProposalsRejected(t *testing.T) {

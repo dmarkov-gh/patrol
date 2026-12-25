@@ -64,8 +64,8 @@ const usageLine = "commands: start KEY, task-chat KEY [model=M] [effort=E] [brow
 	"untrack MR-URL, prod MR-URL TAG, rollout-now|stop|cancel|delete|extend|shell|skip ID, rollout-run ID OFFSET…, " +
 	"request-start|request-task ID, request-decline ID -- REASON, " +
 	"copy TEXT, browse KEY|ID|WORKSPACE|PAGE URL, " +
-	"wide ROUTE, wide-close, show ROUTE, main-page ROUTE, panel dock|hide, " +
-	"area-clear AGENT, area-deep AGENT, area-ask ID done|refused|reply [-- TEXT], " +
+	"bridge ROUTE, lookout ROUTE, show ROUTE, main-page ROUTE, panel dock|hide, " +
+	"area-clear AGENT, area-deep AGENT, area-ask ID done|refused|reply|option KEY [-- TEXT], " +
 	"agent-chat NAME [model=M] [effort=E] [session=new], agent-sketch NAME [model=M] [effort=E] [session=new], " +
 	"issue-sketch ID [model=M] [effort=E] [session=new], worktree-chat [BRANCH] [model=M] [effort=E] [browser=cmux|none], " +
 	"repos-chat REPO[,REPO…] [BRANCH] [model=M] [effort=E] [browser=cmux|none], " +
@@ -117,76 +117,6 @@ func (p *Patrol) tapPart(ctx context.Context, cmd, arg string) error {
 	return p.tapAsk(ctx, id, action, text)
 }
 
-// openAsk is the newest unanswered ask holding an option of action, and that option.
-func openAsk(asks []tracker.Ask, action string) (tracker.Ask, tracker.Option, bool) {
-	for k := range slices.Backward(asks) {
-		if asks[k].Answered != 0 {
-			continue
-		}
-
-		if i := slices.IndexFunc(asks[k].Options, func(o tracker.Option) bool { return o.Action == action }); i >= 0 {
-			return asks[k], asks[k].Options[i], true
-		}
-	}
-
-	return tracker.Ask{}, tracker.Option{}, false
-}
-
-// ShipPart is the part's Ship form. A text or a fix finding reworks the part with both as the coder's brief, else the
-// part ships with the user's edits of the MR texts; a finding picked neither way is accepted.
-func (d desk) ShipPart(
-	ctx context.Context, id int64, reviewers []string, text string, fix, accept []int, mr tracker.MRText,
-	images, docs []tracker.Blob,
-) error {
-	if err := tracker.CheckUploads(images, docs); err != nil {
-		return err
-	}
-
-	asks, err := d.p.tracker.Asks(ctx, id)
-	if err != nil {
-		return err
-	}
-
-	ask, ship, ok := openAsk(asks, tracker.ActShip)
-	if !ok {
-		return fmt.Errorf("#%d has no open ask to %s", id, tracker.ActShip)
-	}
-
-	fixed, accepted, err := pickFindings(ask.Findings, fix, accept)
-	if err != nil {
-		return err
-	}
-
-	text = strings.TrimSpace(text)
-
-	if text == "" && len(fixed) == 0 {
-		if len(images)+len(docs) > 0 {
-			return fmt.Errorf("#%d: files go with a comment", id)
-		}
-
-		if rerr := d.p.refuseAmended(ctx, id, tracker.ActShip); rerr != nil {
-			return rerr
-		}
-
-		if eerr := d.editMRText(ctx, id, mr); eerr != nil {
-			return eerr
-		}
-
-		names := make([]string, 0, len(reviewers))
-		for _, name := range reviewers {
-			if name = strings.TrimSpace(name); name != "" {
-				names = append(names, name)
-			}
-		}
-
-		_, err = d.p.tracker.AnswerPicked(ctx, ask.ID, ship.Key, tracker.ReviewerText(names), accepted)
-
-		return d.p.after(err, dispatch.JobItemSteps)
-	}
-
-	return d.p.after(d.rework(ctx, &ask, reworkText(text, fixed), accepted, uploads(images, docs)), dispatch.JobItemSteps)
-}
-
 // editMRText writes the user's edits of the MR texts onto the part's drafts.
 func (d desk) editMRText(ctx context.Context, id int64, mr tracker.MRText) error {
 	if mr == (tracker.MRText{}) {
@@ -210,24 +140,6 @@ func (d desk) editMRText(ctx context.Context, id int64, mr tracker.MRText) error
 	return d.p.tracker.EditMRText(ctx, id, draft.ID, cmp.Or(partflow.DescDraft(steps), draft).ID, mr)
 }
 
-// rework answers the ask with its reply option, then attaches the uploads to the answer.
-func (d desk) rework(ctx context.Context, ask *tracker.Ask, text string, accepted []contract.Finding, ups []bus.Upload) error {
-	_, opt, ok := openAsk([]tracker.Ask{*ask}, tracker.ActReply)
-	if !ok {
-		return fmt.Errorf("ask %d has no option to send it back", ask.ID)
-	}
-
-	if _, err := d.p.tracker.AnswerPicked(ctx, ask.ID, opt.Key, text, accepted); err != nil {
-		return err
-	}
-
-	if len(ups) == 0 {
-		return nil
-	}
-
-	return d.attachAnswer(ctx, ask.ID, ups)
-}
-
 // reworkText is the user's text, then the fix findings after a blank line.
 func reworkText(text string, fixed []contract.Finding) string {
 	if len(fixed) == 0 {
@@ -240,36 +152,6 @@ func reworkText(text string, fixed []contract.Finding) string {
 	}
 
 	return text + "\n\n" + list
-}
-
-// pickFindings splits the findings by the picked indices, each in range and picked once; the rest are accepted.
-func pickFindings(all []contract.Finding, fix, accept []int) (fixed, accepted []contract.Finding, err error) {
-	seen := map[int]bool{}
-	isFix := map[int]bool{}
-
-	for _, picks := range [][]int{fix, accept} {
-		for _, n := range picks {
-			if n < 0 || n >= len(all) || seen[n] {
-				return nil, nil, fmt.Errorf("finding %d: out of range or picked twice", n)
-			}
-
-			seen[n] = true
-		}
-	}
-
-	for _, n := range fix {
-		isFix[n] = true
-	}
-
-	for n, f := range all {
-		if isFix[n] {
-			fixed = append(fixed, f)
-		} else {
-			accepted = append(accepted, f)
-		}
-	}
-
-	return fixed, accepted, nil
 }
 
 // PostReplies is the part's Post tap from the page's form: the user's edits go onto the draft's replies first.
@@ -727,11 +609,12 @@ func exclusive(cmd, arg string) bool {
 // target's commands run one at a time. force skips the lock, which the stop it ends holds.
 func actionKey(cmd, arg string) (key string, lock bool) {
 	switch cmd {
-	case dispatch.CmdDismiss, dispatch.CmdCauseSeen, dispatch.CmdBrowse, dispatch.CmdOpen, dispatch.CmdWide, dispatch.CmdWideClose,
+	case dispatch.CmdDismiss, dispatch.CmdCauseSeen, dispatch.CmdBrowse, dispatch.CmdOpen, dispatch.CmdBridge, dispatch.CmdLookout,
 		dispatch.CmdKit, dispatch.CmdShow, dispatch.CmdPage, dispatch.CmdPanel, dispatch.CmdReviewPage, dispatch.CmdFocus,
 		dispatch.CmdMainPage, dispatch.CmdError:
 		return "", false
-	case dispatch.CmdAreaAsk, dispatch.CmdAreaClear, dispatch.CmdAreaDeep, dispatch.CmdIntake, cmdPower, dispatch.CmdCleanup:
+	case dispatch.CmdAreaAsk, dispatch.CmdAreaClear, dispatch.CmdAreaDeep, dispatch.CmdIntake, cmdPower, dispatch.CmdCleanup,
+		dispatch.CmdAwakeMode:
 		return cmd, false
 	case cmdReviewSeen, dispatch.CmdDeliveryRead:
 		return "", false
@@ -751,6 +634,16 @@ func actionKey(cmd, arg string) (key string, lock bool) {
 // run executes one command, acknowledging it at once and reporting its progress under its key; a failure also
 // shows a banner, as the row it lands on may be folded away.
 func (p *Patrol) run(ctx context.Context, cmd, arg string) {
+	// runWith has settled the error.
+	_ = p.runWith(ctx, cmd, arg, func(ctx context.Context) error {
+		_, err := p.command(ctx, cmd, arg)
+
+		return err
+	})
+}
+
+// runWith is run with exec as the command's work, whose error it returns.
+func (p *Patrol) runWith(ctx context.Context, cmd, arg string, exec func(context.Context) error) error {
 	key, lock := actionKey(cmd, arg)
 
 	p.board.Begin()
@@ -767,7 +660,7 @@ func (p *Patrol) run(ctx context.Context, cmd, arg string) {
 		if !ok {
 			p.board.Sayf("%s %s: lock is a %T, not a mutex", cmd, key, v)
 
-			return
+			return nil
 		}
 
 		mu.Lock()
@@ -778,9 +671,11 @@ func (p *Patrol) run(ctx context.Context, cmd, arg string) {
 		p.board.Action(key, cmd, dashboard.ActionRunning, nil)
 	}
 
-	_, err := p.command(ctx, cmd, arg)
+	err := exec(ctx)
 
 	p.settle(ctx, cmd, key, err)
+
+	return err
 }
 
 // settle records how a command ended; a focus on a session that has ended is no failure.
@@ -984,25 +879,6 @@ func (p *Patrol) guarded(ctx context.Context, cmd, arg string) (bool, error) {
 	return p.runCommand(ctx, cmd, arg)
 }
 
-// commandIDKey is the ctx key of a page command's id.
-type commandIDKey struct{}
-
-// withCommandID is ctx carrying the id the page's command got, "" for none.
-func withCommandID(ctx context.Context, id string) context.Context {
-	if id == "" {
-		return ctx
-	}
-
-	return context.WithValue(ctx, commandIDKey{}, id)
-}
-
-// commandID is the id of the page command ctx runs, "" for a line of the sidebar or the inbox.
-func commandID(ctx context.Context) string {
-	id, _ := ctx.Value(commandIDKey{}).(string)
-
-	return id
-}
-
 // journalAct records a command that touches state as `act.CMD`, its refusal or failure as the outcome, with the page's
 // command id when it has one; navigation is recorded only when a page command of it fails.
 func (p *Patrol) journalAct(ctx context.Context, cmd, arg string, err error) {
@@ -1147,29 +1023,6 @@ func (p *Patrol) shellRollout(ctx context.Context, arg string) error {
 	return p.release.ShellRollout(ctx, id)
 }
 
-func (p *Patrol) answerAsk(ctx context.Context, arg string) error {
-	head, text, _ := strings.Cut(arg, " -- ")
-
-	idText, verdict, ok := strings.Cut(head, " ")
-
-	id, err := strconv.ParseInt(idText, 10, 64)
-	if err != nil || !ok {
-		return fmt.Errorf("bad argument %q", arg)
-	}
-
-	ask, err := p.areaRuns().AskByID(ctx, id)
-	if err != nil {
-		return err
-	}
-
-	answer := func(ctx context.Context) error { return p.areaRuns().Answer(ctx, id, verdict, text) }
-	if ask.Item == 0 {
-		return answer(ctx)
-	}
-
-	return p.runner.AnswerItemAsk(ctx, ask.Item, id, ask.Bind, verdict, strings.TrimSpace(text), answer)
-}
-
 func (p *Patrol) areaClear(ctx context.Context, agent string) error {
 	if _, ok := p.cfg.Areas.Get(agent); !ok {
 		return fmt.Errorf("%w: no agent %q", area.ErrAreas, agent)
@@ -1237,6 +1090,12 @@ func (p *Patrol) untrack(ctx context.Context, arg string) error {
 			n.Releases = slices.DeleteFunc(slices.Clone(n.Releases), func(r release.Release) bool { return r.URL == arg })
 		})
 		p.board.Sayf("untrack %s: done", arg)
+
+		if p.runner != nil {
+			p.runner.RolloutSkipped(ctx, arg, "the user untracked the MR")
+		}
+
+		err = p.release.DropProdRollout(ctx, arg, "the user untracked the MR")
 	}
 
 	return p.after(err, dispatch.JobReleaseRows)
@@ -1367,7 +1226,50 @@ func (p *Patrol) quit(ctx context.Context) error {
 		p.board.Errorf(ctx, "clear-wind", "clear stop marks: %v", err)
 	}
 
-	return cmux.CloseWorkspace(ctx, p.workspace)
+	return p.closeOwn(ctx)
+}
+
+// closeOwn closes patrol's workspace; with running sessions in it only its other tabs close, patrol's own last, which
+// ends this process, and the workspace stays theirs.
+func (p *Patrol) closeOwn(ctx context.Context) error {
+	list, err := p.sessions.List(ctx, "workspace = ? AND state = ?", p.workspace, session.StateRunning)
+	if err != nil {
+		return err
+	}
+
+	if p.workspace == "" || len(list) == 0 {
+		return cmux.CloseWorkspace(ctx, p.workspace)
+	}
+
+	tabs, err := cmux.Surfaces(ctx, p.workspace)
+	if err != nil {
+		return err
+	}
+
+	rest := slices.DeleteFunc(slices.Clone(tabs), func(t cmux.Surface) bool {
+		return slices.ContainsFunc(list, func(s session.Session) bool { return s.Surface == t.ID })
+	})
+	if len(rest) == len(tabs) {
+		return cmux.CloseWorkspace(ctx, p.workspace)
+	}
+
+	errs := []error{cmux.Rename(ctx, p.workspace, cmux.ChatsTitle)}
+	own := os.Getenv("CMUX_SURFACE_ID")
+
+	for _, t := range rest {
+		if t.ID != own {
+			errs = append(errs, cmux.SurfaceClose(ctx, t.ID))
+		}
+	}
+
+	// Last before the own tab: a beat of the board would write the description again.
+	p.board.Clear(ctx)
+
+	if slices.ContainsFunc(rest, func(t cmux.Surface) bool { return t.ID == own }) {
+		errs = append(errs, cmux.SurfaceClose(ctx, own))
+	}
+
+	return errors.Join(errs...)
 }
 
 // after runs the jobs a command changed, whether or not it failed.

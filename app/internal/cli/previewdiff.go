@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"crypto/rand"
-	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -21,17 +20,13 @@ import (
 	"unicode"
 
 	"patrol/internal/cmux"
+	"patrol/internal/preview"
 	"patrol/internal/sandboxset"
 	"patrol/internal/session"
 	"patrol/internal/tracker"
 )
 
 var (
-	//go:embed previewdiff.js
-	diffScript string
-	//go:embed previewdiff_routes.txt
-	diffRoutesList string
-
 	errPagesDiffer = errors.New("preview diff: not every route is the same")
 	errNoPayload   = errors.New("no payload between this call's markers")
 	errEmptyTree   = errors.New("the page is empty")
@@ -510,7 +505,7 @@ func diffRouteShape(r string) bool {
 func defaultDiffRoutes() []string {
 	var routes []string
 
-	for line := range strings.Lines(diffRoutesList) {
+	for line := range strings.Lines(preview.DiffRoutes) {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "# ") {
 			routes = append(routes, line)
 		}
@@ -731,12 +726,12 @@ func readTrees(ctx context.Context, repl, before, after, route string, gauge sle
 	return raw, trees, nil
 }
 
-// diffCode is diffScript without full-line comments and indentation, applied to args: the cmux CLI drops requests
+// diffCode is preview.DiffScript without full-line comments and indentation, applied to args: the cmux CLI drops requests
 // over 4 KB.
 func diffCode(args []byte) string {
 	var b strings.Builder
 
-	for line := range strings.Lines(diffScript) {
+	for line := range strings.Lines(preview.DiffScript) {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "//") {
 			b.WriteString(line + "\n")
 		}

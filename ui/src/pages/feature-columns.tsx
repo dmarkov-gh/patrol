@@ -1,0 +1,536 @@
+import type { ReactNode } from 'react'
+
+import clsx from 'clsx'
+import { ChevronRight, Loader2 } from 'lucide-react'
+import { Fragment, useEffect, useState } from 'react'
+
+import { ExitLost } from '../api/jobrun'
+import { useAnchorFlash } from '../app/hooks'
+import { whyOff } from '../app/key-echo'
+import { getJobRuns } from '../lib/api'
+import { errorText } from '../lib/error'
+import { goHash, href, useAnchor } from '../lib/route'
+import { useBoard, useHealth } from '../lib/store'
+import { ToneText } from '../rows/parts'
+import { Cmd } from '../ui/cmd'
+import { Columns, useColumnPicks, type Column, type ColumnKey, type ColumnRow } from '../ui/columns'
+import { recordKey, type DeskAct } from '../ui/desk'
+import { Age, Dot, fullDate } from '../ui/marks'
+import { RecordLink, recordHref } from '../ui/record-link'
+import { Empty } from '../ui/section'
+import { Skeleton } from '../ui/skeleton'
+import { JOB_TONE, jobState } from './areas/areas'
+import { goColumn, HOME, RowLine, useFoldKey } from './columns-parts'
+import {
+  anchorTab,
+  dependantsOf,
+  ErrorsGo,
+  failingFirst,
+  featureActs,
+  FeatureBlocks,
+  featureMeta,
+  featureTabs,
+  jobAnchor,
+  NotReady,
+  PluginsUpdate,
+  TurnOff,
+  useFeatureSessions,
+  type FeatureTab,
+} from './patrol/feature'
+import { useJournalPages } from './patrol/feature-events'
+import { featureHref, featureJobs, Gates, jobTone } from './patrol/feature-map'
+import { tookOf, useJobRuns } from './patrol/job-runs'
+import { JobStrip } from './patrol/job-strip'
+import { jobMeta, jobWhy, nextRun, RefreshButton, refreshAct, stateTone, stateWord } from './patrol/jobs'
+
+import type { Run } from '../api/jobrun'
+import type { FeatureRow } from '../api/web'
+import type { Board, Job, Tone } from '../lib/types'
+
+const FEATURE_REM = 24
+const MORE = 'more'
+const OVERVIEW = 'overview'
+const DIGITS = /^\d+$/
+
+const into = <ChevronRight className="size-3.5" />
+
+const tabHref = (name: string, tab: string) => href('patrol', 'feature', name, 'tab', tab)
+const jobHref = (name: string, job: string, ...run: string[]) => href('patrol', 'feature', name, 'job', job, ...run)
+
+const Dotted = ({ items }: { items: ReactNode[] }) =>
+  items.filter(Boolean).map((x, n) => (
+    <Fragment key={n}>
+      {n > 0 && ' · '}
+      {x}
+    </Fragment>
+  ))
+
+const Group = ({ title, count, line }: { title: string; count?: number; line?: boolean }) => (
+  <h3 className={clsx('px-3 pt-2 pb-1 text-label tracking-wide text-mute uppercase', line && 'border-t border-line')}>
+    {title}
+    {count !== undefined && ' ' + count}
+  </h3>
+)
+
+const Title = ({ children, meta }: { children: string; meta?: ReactNode[] }) => (
+  <div className="flex min-w-0 items-center gap-2">
+    <h2 title={children} className="min-w-0 truncate text-prose font-medium">
+      {children}
+    </h2>
+    {meta && (
+      <span className="flex-none text-12 text-mute">
+        <Dotted items={meta} />
+      </span>
+    )}
+  </div>
+)
+
+const Failed = ({ children }: { children: ReactNode }) => (
+  <p className="t-fail tone px-3 py-2 text-12h break-words">{children}</p>
+)
+
+// Presses the drawn button of `letter`, arming one that asks for a second press; answers why it cannot.
+function pressCap(letter: string, act: DeskAct, column: string): string | undefined {
+  const button = document.querySelector<HTMLElement>(`[data-column] [data-press="${letter}"] button`)
+  if (!button) return `${act.label} from the ${column} column`
+  if (button.getAttribute('aria-disabled')) return whyOff(button)
+  const asks = act.confirm && button.dataset.armed === undefined
+  button.click()
+  return asks ? `${act.confirm}: ${letter} again` : undefined
+}
+
+function FeatureSwitching({ f, b }: { f: FeatureRow; b: Board }) {
+  const held = dependantsOf(b.features ?? [], f.name)
+  const holds = held.length > 0 && <span data-holds>holds {held.join(', ')}</span>
+  if (f.off_by && f.off_by !== f.name)
+    return (
+      <span>
+        Off because you turned off{' '}
+        <a href={featureHref(f.off_by)} className="text-accent hover:underline">
+          {f.off_by}
+        </a>
+      </span>
+    )
+  if (f.off_by)
+    return (
+      <>
+        <span data-press="x">
+          <Cmd cmd="feature" args={{ state: 'on', name: f.name }} label="Turn on" cue={recordKey('x')} track={false} />
+        </span>
+        <span>
+          <Dotted items={['turned off by you', holds]} />
+        </span>
+      </>
+    )
+  return (
+    f.switch && (
+      <>
+        <span data-press="x">
+          <TurnOff name={f.name} held={held} track={false} cue={recordKey('x')} />
+        </span>
+        {holds}
+      </>
+    )
+  )
+}
+
+const FeatureHead = ({ f, b }: { f: FeatureRow; b: Board }) => (
+  <div className="flex flex-col gap-2 px-3 py-2">
+    <Title meta={featureMeta(f, b)}>{f.name}</Title>
+    <div className="text-12h text-mute empty:hidden">
+      {f.what && <p>{f.what}</p>}
+      {!f.expert && (
+        <p>
+          <ErrorsGo />
+        </p>
+      )}
+    </div>
+    <div className="font-sans">
+      <Gates f={f} b={b} />
+    </div>
+    <div className="flex flex-wrap items-center gap-2 text-12 text-mute empty:hidden">
+      <FeatureSwitching f={f} b={b} />
+      <PluginsUpdate f={f} b={b} cue={recordKey('p')} />
+    </div>
+    <NotReady f={f} b={b} />
+  </div>
+)
+
+function jobRow(name: string, j: Job): ColumnRow {
+  const word = j.state === 'ok' && !j.paused ? '' : stateWord(j)
+  return {
+    key: 'job:' + j.name,
+    title: j.label,
+    href: jobHref(name, j.name),
+    line: (
+      <span className="flex h-7 items-center gap-2 px-3">
+        <Dot tone={jobTone(j)} />
+        <span className="min-w-0 flex-1 truncate">{j.label}</span>
+        {word && (
+          <span className="flex-none text-12">
+            <ToneText tone={stateTone(j)}>{word}</ToneText>
+          </span>
+        )}
+        <span className="flex-none text-12 text-faint tabular-nums">{j.ran ? <Age epoch={j.ran} /> : 'never'}</span>
+        <span className="flex w-4 flex-none justify-center text-faint">{into}</span>
+      </span>
+    ),
+  }
+}
+
+// The jobs of the feature, then what its page holds above its tabs and the tabs.
+function featureRows(f: FeatureRow, jobs: Job[], tabs: FeatureTab[]): ColumnRow[] {
+  const jobRows = jobs.map((j, n) => ({
+    ...jobRow(f.name, j),
+    head: n === 0 && <Group title="Jobs" count={jobs.length} />,
+  }))
+  const tabRows = [{ id: OVERVIEW, label: 'Overview', count: undefined }, ...tabs].map((t, n) => ({
+    key: 'tab:' + t.id,
+    title: t.label,
+    href: tabHref(f.name, t.id),
+    line: <RowLine title={t.label} count={t.count} mark={into} />,
+    head: n === 0 && <Group title="Feature" line={jobs.length > 0} />,
+  }))
+  return [...jobRows, ...tabRows]
+}
+
+// A tab's cards; an anchor into it flashes.
+function TabBody({ children }: { children: ReactNode }) {
+  useAnchorFlash()
+  return (
+    <div className="p-3 font-sans">
+      <div className="peer flex min-w-0 flex-col gap-3 empty:hidden">{children}</div>
+      <div className="hidden peer-empty:block">
+        <Empty>Nothing here now.</Empty>
+      </div>
+    </div>
+  )
+}
+
+const JobHead = ({ j, b }: { j: Job; b: Board }) => {
+  const why = jobWhy(j)
+  const next = j.state !== 'overdue' && nextRun(j)
+  return (
+    <div className="flex flex-col gap-2 px-3 py-2">
+      <Title
+        meta={[
+          <ToneText key="s" tone={stateTone(j)}>
+            {stateWord(j)}
+          </ToneText>,
+          j.ran ? <Age key="a" epoch={j.ran} /> : 'never',
+        ]}
+      >
+        {j.label}
+      </Title>
+      {!j.no_refresh && (
+        <span data-press="r">
+          <RefreshButton j={j} cue={recordKey('r')} />
+        </span>
+      )}
+      <div className="text-12 text-mute">
+        <p>
+          <Dotted items={[...jobMeta(j, b.areas), next]} />
+        </p>
+        <p>{j.does.join(' · ')}</p>
+      </div>
+      <JobStrip ticks={j.recent} />
+      {why && <div className="t-fail tone text-12h break-words">{why}</div>}
+      {j.output && (
+        <details>
+          <summary className="cursor-pointer text-12 text-mute hover:text-fg">Output</summary>
+          <pre className="mt-1 font-mono text-meta break-words whitespace-pre-wrap text-mute">{j.output}</pre>
+        </details>
+      )}
+    </div>
+  )
+}
+
+// A run's state: one that ended with an error and no exit code of its own reads `error`.
+function runState(r: Run): { word: string; tone: Tone } {
+  const state = jobState(r)
+  return state === 'ok' && r.error ? { word: 'error', tone: 'fail' } : { word: state, tone: JOB_TONE[state] }
+}
+
+const exitOf = (r: Run) => (r.exit === 0 || r.exit === ExitLost ? '' : 'exit ' + r.exit)
+
+function RunLine({ r }: { r: Run }) {
+  const { word, tone } = runState(r)
+  return (
+    <span className="flex h-7 items-center gap-2 px-3">
+      <ToneText tone={tone}>{word}</ToneText>
+      {exitOf(r) && <span className="flex-none text-mute">{exitOf(r)}</span>}
+      <span className="flex-none text-mute tabular-nums">{tookOf(r)}</span>
+      <span className="min-w-0 flex-1 truncate text-mute">{r.error || r.output}</span>
+      <Age epoch={r.started} className="flex-none text-12 text-faint tabular-nums" />
+      <span className="flex w-4 flex-none justify-center text-faint">{into}</span>
+    </span>
+  )
+}
+
+const RunHead = ({ r, job }: { r: Run; job: string }) => {
+  const { word, tone } = runState(r)
+  return (
+    <div className="flex flex-col gap-2 px-3 py-2">
+      <Title
+        meta={[
+          <ToneText key="s" tone={tone}>
+            {word}
+          </ToneText>,
+          <Age key="a" epoch={r.started} />,
+        ]}
+      >
+        {'run ' + r.id}
+      </Title>
+      <p className="text-12 text-mute">
+        <Dotted items={[job, 'took ' + tookOf(r), exitOf(r)]} />
+      </p>
+    </div>
+  )
+}
+
+const PRE = 'px-3 pb-1 font-mono text-meta break-words whitespace-pre-wrap'
+
+const RunBody = ({ r }: { r: Run }) => (
+  <>
+    <dl className="grid grid-cols-[4.5rem_1fr] gap-x-3 gap-y-1 px-3 py-2 text-12">
+      <dt className="text-mute">Started</dt>
+      <dd>{fullDate(r.started)}</dd>
+      <dt className="text-mute">Ended</dt>
+      <dd>{fullDate(r.ended)}</dd>
+    </dl>
+    {r.error && (
+      <>
+        <Group title="Error" />
+        <pre className={clsx(PRE, 'text-fail')}>{r.error}</pre>
+      </>
+    )}
+    <Group title="Output" />
+    {r.output ? <pre className={PRE}>{r.output}</pre> : <p className="px-3 pb-1 text-12 text-faint">No output.</p>}
+    <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-line px-3 py-2 text-12">
+      <span className="inline-flex items-center gap-3">
+        <RecordLink kind="job_run" id={r.id} href={recordHref('job_run', r.id)} bare />
+        {recordKey('o')}
+      </span>
+      {!!r.area_run && <RecordLink kind="run" id={r.area_run} href={recordHref('area_run', r.area_run)} bare />}
+    </div>
+  </>
+)
+
+type LoneRun = { of: string; run?: Run; err?: string }
+
+// The run `id` of the job, read by itself where the read pages (`ready`) have none; `settled` once it is known.
+function useLoneRun(job: string | undefined, id: number | undefined, ready: boolean) {
+  const [held, setHeld] = useState<LoneRun>()
+  const of = job && id ? `${job} ${id}` : undefined
+  const settled = held?.of === of
+  useEffect(() => {
+    if (!job || !id || !of || !ready || settled) return
+    const ac = new AbortController()
+    getJobRuns(job, id + 1, ac.signal).then(
+      ({ runs }) => {
+        if (!ac.signal.aborted) setHeld({ of, run: runs.find(r => r.id === id) })
+      },
+      (e: unknown) => {
+        if (!ac.signal.aborted) setHeld({ of, err: errorText(e) })
+      },
+    )
+    return () => ac.abort()
+  }, [job, id, of, ready, settled])
+  return { settled, ...(settled && { run: held?.run, err: held?.err }) }
+}
+
+// The runs of the job, newest first, the one `wanted` names among them wherever it stands.
+function useRunsOf(j: Job | undefined, wanted: string | undefined) {
+  const pages = useJobRuns(j?.name, { stamp: j?.ran })
+  const id = wanted && DIGITS.test(wanted) ? Number(wanted) : undefined
+  const ready = pages.read || !!pages.err
+  const found = !!id && pages.runs.some(r => r.id === id)
+  const lone = useLoneRun(j?.name, id, ready && !found)
+  const runs = lone.run && !found ? [...pages.runs, lone.run].sort((x, y) => y.id - x.id) : pages.runs
+  return { ...pages, runs, ready, seeking: !ready || (!!id && !found && !lone.settled), loneErr: lone.err }
+}
+
+// Where an anchor of the feature's page leads: a job its column, a row of a tab or a block above the tabs its content.
+function anchorHref(name: string, anchor: string, jobs: Job[], tabs: FeatureTab[]): string {
+  if (anchor.startsWith('job-')) {
+    const job = jobs.find(j => jobAnchor(j.name) === anchor)
+    return job ? jobHref(name, job.name) : featureHref(name)
+  }
+  const tab = anchorTab(anchor)
+  if (tab && !tabs.some(t => t.id === tab)) return featureHref(name)
+  return `${tabHref(name, tab ?? OVERVIEW)}#${anchor}`
+}
+
+// A feature, its job or tab and the job's run as columns under Patrol's hero; `route` is what follows the feature
+// page's own.
+export function FeatureColumns({ route: [name, kind, id, run] }: { route: string[] }) {
+  const b = useBoard()
+  const { gone } = useHealth()
+  const anchor = useAnchor()
+  const fold = useFoldKey()
+  const history = useJournalPages(new URLSearchParams({ kind: 'feature.state', feature: name }).toString())
+  const sessions = useFeatureSessions(name)
+  const f = b?.features?.find(x => x.name === name)
+  const jobs = b && f ? failingFirst(featureJobs(f, b)) : []
+  const tabs = b && f ? featureTabs(f, b, [], { transitions: history.events, history, ...sessions }) : []
+  const rows = f ? featureRows(f, jobs, tabs) : []
+
+  const featureId = 'feature:' + name
+  const runsId = (job: string) => `runs:${name}:${job}`
+  const told = kind && id ? `${kind}:${id}` : undefined
+  const { picks, pick, hold } = useColumnPicks({
+    [featureId]: told,
+    ...(kind === 'job' && id && { [runsId(id)]: run }),
+  })
+  const row = told ?? (rows.find(r => r.key === picks[featureId]) ?? rows.at(0))?.key ?? ''
+  const j = jobs.find(x => 'job:' + x.name === row)
+  const { runs, total, hidden, busy, err, more, ready, seeking, loneErr } = useRunsOf(j, j && picks[runsId(j.name)])
+
+  const to = anchor && f && !told ? anchorHref(name, anchor, jobs, tabs) : undefined
+  useEffect(() => {
+    if (to) location.replace(to)
+  }, [to])
+
+  const shared = { home: HOME, picks, onPick: pick, onShow: hold, onGo: goColumn, keys: !gone }
+  if (!b || !f) {
+    const body = b ? <Empty>No such feature.</Empty> : <Skeleton />
+    return (
+      <Columns {...shared} at={0} columns={[{ id: featureId, name, title: name, href: featureHref(name), body }]} />
+    )
+  }
+
+  const own = featureActs(f, b)
+  const refresh = j && refreshAct(j)
+  const flip = own.find(a => a.letter === 'x')
+  const update = own.find(a => a.letter === 'p')
+  // The keys of the buttons in the feature's head.
+  const headKeys = (hint = false): ColumnKey[] => [
+    ...(flip
+      ? [{ letter: 'x', label: f.off_by ? 'turn on' : 'turn off', hint, run: () => pressCap('x', flip, f.name) }]
+      : []),
+    ...(update ? [{ letter: 'p', label: 'update', hint, run: () => pressCap('p', update, f.name) }] : []),
+  ]
+  const refreshKey = (hint = false): ColumnKey[] =>
+    refresh ? [{ letter: 'r', label: 'refresh', hint, run: () => pressCap('r', refresh, j.label) }] : []
+
+  const feature: Column = {
+    id: featureId,
+    name: f.name,
+    title: f.name,
+    href: featureHref(name),
+    rem: FEATURE_REM,
+    head: <FeatureHead f={f} b={b} />,
+    rows,
+    keys: [...headKeys(true), ...refreshKey(), fold],
+    acts: [...(refresh ? [refresh] : []), ...own],
+    actsOf: f.name,
+    loading: sessions.loading,
+  }
+
+  const tabColumn = (tab: string): Column => {
+    const found = tabs.find(t => t.id === tab)
+    const label = tab === OVERVIEW ? 'Overview' : (found?.label ?? tab)
+    return {
+      id: `tab:${name}:${tab}`,
+      name: tab,
+      title: label,
+      href: tabHref(name, tab),
+      head: (
+        <div className="px-3 py-2">
+          <Title>{label}</Title>
+        </div>
+      ),
+      body: <TabBody key={tab}>{tab === OVERVIEW ? <FeatureBlocks f={f} b={b} /> : found?.body}</TabBody>,
+      keys: [...headKeys(), fold],
+      acts: own,
+      actsOf: f.name,
+    }
+  }
+
+  const runColumn = (of: Job, key: string | undefined): Column => {
+    const r = runs.find(x => String(x.id) === key)
+    const base = { id: `run:${name}:${of.name}`, name: 'run', href: key ? jobHref(name, of.name, key) : '' }
+    const keys = [...refreshKey(), ...headKeys(), fold]
+    if (key === MORE)
+      return { ...base, title: 'Show more', href: '', body: <Empty>Enter reads the next runs.</Empty>, keys }
+    const title = key ? 'run ' + key : 'run'
+    if (!r) {
+      const none = loneErr ? <Failed>{loneErr}</Failed> : <Empty>No such run.</Empty>
+      return { ...base, title, body: seeking ? <Skeleton /> : none, keys }
+    }
+    const open = () => goHash(recordHref('job_run', r.id))
+    return {
+      ...base,
+      title,
+      head: <RunHead r={r} job={of.label} />,
+      body: <RunBody r={r} />,
+      keys: [{ letter: 'o', label: 'open record', hint: true, run: open }, ...keys],
+    }
+  }
+
+  const jobColumns = (of: Job): Column[] => {
+    const list = runs.map((r, n): ColumnRow => ({
+      key: String(r.id),
+      title: 'run ' + r.id,
+      href: jobHref(name, of.name, String(r.id)),
+      line: <RunLine r={r} />,
+      head: n === 0 && <Group title="Runs" count={total} />,
+    }))
+    const label = 'Show more ' + hidden
+    if (hidden > 0)
+      list.push({
+        key: MORE,
+        title: label,
+        href: jobHref(name, of.name),
+        line: (
+          <span className="flex h-7 items-center gap-2 px-3 text-mute">
+            {label}
+            {busy && <Loader2 className="size-3.5 animate-spin" />}
+          </span>
+        ),
+        away: () => void more().then(first => first && pick(runsId(of.name), String(first.id))),
+      })
+    const none = ready ? <p className="px-3 py-2 text-12 text-mute">no runs yet</p> : <Skeleton />
+    const key = run ?? (list.find(r => r.key === picks[runsId(of.name)]) ?? list.at(0))?.key
+    const shown = runs.find(r => String(r.id) === key)
+    const column: Column = {
+      id: runsId(of.name),
+      name: of.label,
+      title: of.label,
+      href: jobHref(name, of.name),
+      head: <JobHead j={of} b={b} />,
+      rows: list.length || !ready ? list : undefined,
+      loading: seeking,
+      body: err ? <Failed>{err}</Failed> : !list.length && none,
+      keys: [
+        ...refreshKey(true),
+        ...headKeys(),
+        ...(shown ? [{ letter: 'o', label: 'open record', run: () => goHash(recordHref('job_run', shown.id)) }] : []),
+        fold,
+      ],
+      acts: refresh ? [refresh] : [],
+      actsOf: of.label,
+    }
+    return told && (key !== undefined || !ready) ? [column, runColumn(of, key)] : [column]
+  }
+
+  const next = (): Column[] => {
+    if (j) return jobColumns(j)
+    if (kind !== 'job') return [tabColumn(row.slice('tab:'.length))]
+    const missing = id ?? ''
+    return [
+      {
+        id: runsId(missing),
+        name: missing,
+        title: missing,
+        href: jobHref(name, missing),
+        body: <Empty>No such job.</Empty>,
+        keys: [...headKeys(), fold],
+      },
+    ]
+  }
+
+  const columns = [feature, ...next()]
+  const depth = [told, run].filter(x => x !== undefined).length
+  return <Columns {...shared} columns={columns} at={Math.min(depth, columns.length - 1)} />
+}

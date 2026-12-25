@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BoardFixture, dropLocks, PairContext, PanelContext, useBoard } from '../../sdk'
+import { BoardFixture, dropLocks, PanelContext, useBoard } from '../../sdk'
 import { cardBanter, newest, partNow, testBoard } from '../../sdk/testing'
 import { PartCard } from './part-card'
 
@@ -124,6 +124,7 @@ const drop = (box: HTMLElement, file: File) =>
   fireEvent.drop(box, { dataTransfer: { types: ['Files'], files: [file] } })
 
 beforeEach(() => {
+  localStorage.clear()
   hold.sessions = []
   api.run.mockClear()
   api.commentIssue.mockClear()
@@ -136,20 +137,11 @@ beforeEach(() => {
 afterEach(cleanup)
 afterEach(() => dropLocks(''))
 
-describe('the part card beside a wide tab', () => {
-  it('draws no ask in the paired panel', () => {
+describe('the part card ask', () => {
+  it('draws in the panel', () => {
     const part = partOf({ state: 'asking', asks: [{ id: 9, question: 'Which way?', options: [] }] })
-    const show = (paired: boolean) =>
-      render(
-        <PairContext.Provider value={{ paired, wideRoute: '' }}>
-          <PartCard taskKey="K-1" id="5" part={part} parts={[part]} detail={detail} read={cardBanter(part)} />
-        </PairContext.Provider>,
-      )
-    show(false)
+    render(<PartCard taskKey="K-1" id="5" part={part} parts={[part]} detail={detail} read={cardBanter(part)} />)
     expect(screen.getByText('Which way?')).toBeTruthy()
-    cleanup()
-    show(true)
-    expect(screen.queryByText('Which way?')).toBeNull()
   })
 })
 
@@ -275,14 +267,32 @@ describe('the part card Spec', () => {
     location.hash = ''
   })
 
-  it('in the panel a tap on the chain’s worktree line opens Changes in the wide tab', () => {
+  it('in the panel a tap on the chain’s worktree line opens Changes in Bridge', () => {
     detail.trees.push({ dir: '/r/core', branch: 'K-1', adds: 1, dels: 0 })
     try {
       renderPart(partOf({ docs: {} }))
       const chain = within(document.getElementById('t-chains') ?? document.body)
-      fireEvent.click(chain.getByTitle('Diff (opens in the wide tab)'))
-      expect(api.run).toHaveBeenCalledWith('wide', { route: 'task/K-1/part/5%23part-diff' })
+      fireEvent.click(chain.getByTitle('Diff (opens in Bridge)'))
+      expect(api.run).toHaveBeenCalledWith('bridge', { route: 'task/K-1/part/5%23part-diff' })
     } finally {
+      detail.trees.length = 0
+    }
+  })
+
+  it('on a full phone the chain’s worktree line has no Diff button', () => {
+    detail.trees.push({ dir: '/r/core', branch: 'K-1', adds: 1, dels: 0 })
+    const metas = [
+      ['patrol-entry', 'tailnet'],
+      ['patrol-transport', 'serve'],
+      ['patrol-token', 'tok'],
+    ].map(([name, content]) => Object.assign(document.createElement('meta'), { name, content }))
+    document.head.append(...metas)
+    try {
+      renderPart(partOf({ docs: {} }))
+      const chain = within(document.getElementById('t-chains') ?? document.body)
+      expect(chain.queryByRole('button', { name: /^Diff/ })).toBeNull()
+    } finally {
+      metas.forEach(m => m.remove())
       detail.trees.length = 0
     }
   })
@@ -418,16 +428,16 @@ describe('the part card stored decision', () => {
     expect(screen.getAllByText(reason)).toHaveLength(1)
   })
 
-  it('says it in one line under the head on the wide page', () => {
+  it('says it once in the hero act line in Bridge too', () => {
     render(
       <PanelContext.Provider value={false}>
         <PartCard taskKey="K-1" id="5" part={waiting()} parts={[]} detail={detail} />
       </PanelContext.Provider>,
     )
-    expect(document.querySelector('[data-hero]')).toBeNull()
-    const text = screen.getByText(reason)
-    expect(text.getAttribute('title')).toBe(reason)
-    expect(text.parentElement?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(at * 1000).toISOString())
+    const line = document.querySelector('[data-hero] [data-act]')
+    expect(line?.textContent).toContain(reason)
+    expect(line?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(at * 1000).toISOString())
+    expect(screen.getAllByText(reason)).toHaveLength(1)
   })
 
   const usersMove: [string, Partial<ItemView>][] = [
@@ -607,6 +617,27 @@ describe('the part card Ship form', () => {
     await waitFor(() => expect(api.shipPart).toHaveBeenCalledWith(5, [], '', [], [], []))
   })
 
+  it('keeps the MR a draft by the switch, set as the last ship left it and gone once ready', async () => {
+    const part = shipping()
+    renderPart({ ...part, extra: { ...part.extra, keep_draft: true } })
+    const keep = screen.getByRole('switch', { name: 'Keep draft' })
+    expect(keep.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /^Ship/ }))
+    await waitFor(() => expect(api.shipPart).toHaveBeenCalledWith(5, [], '', [], [], [], {}, true))
+
+    cleanup()
+    api.shipPart.mockClear()
+    renderPart({ ...part, asks: part.asks?.map(a => ({ ...a, id: a.id + 1 })) })
+    expect(screen.getByRole('switch', { name: 'Keep draft' }).getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(screen.getByRole('switch', { name: 'Keep draft' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Ship/ }))
+    await waitFor(() => expect(api.shipPart).toHaveBeenCalledWith(5, [], '', [], [], [], {}, true))
+
+    cleanup()
+    renderPart({ ...part, extra: { ...part.extra, ready: true } })
+    expect(screen.queryByRole('switch', { name: 'Keep draft' })).toBeNull()
+  })
+
   it('turns into Rework as soon as one finding is picked fix', async () => {
     renderPart(shipping())
     fireEvent.click(screen.getByRole('button', { name: 'Fix finding 1' }))
@@ -660,8 +691,17 @@ describe('the part card Ship form', () => {
     expect(api.shipPart).not.toHaveBeenCalled()
 
     fireEvent.change(title, { target: { value: 'My title' } })
+    fireEvent.change(screen.getByLabelText('MR description'), { target: { value: '' } })
+    expect(screen.queryByText(/is empty/, { selector: 'p' })).toBeNull()
+    // A new ask on the same draft, as after Later and Resume, keeps the edits.
+    cleanup()
+    const part = shipping()
+    renderPart({ ...part, asks: part.asks?.map(a => ({ ...a, id: a.id + 1 })), steps: [draft] })
+    expect(screen.getByLabelText<HTMLInputElement>('MR title').value).toBe('My title')
     fireEvent.click(screen.getByRole('button', { name: /^Ship/ }))
-    await waitFor(() => expect(api.shipPart).toHaveBeenCalledWith(5, [], '', [], [], [], { subject: 'My title' }))
+    await waitFor(() =>
+      expect(api.shipPart).toHaveBeenCalledWith(5, [], '', [], [], [], { subject: 'My title', description: '' }),
+    )
   })
 
   it('shows no older description once the newest MR texts have none', () => {
@@ -748,6 +788,7 @@ describe('the part card Post form', () => {
             replies: [
               { thread: 'd1', body: 'Capped at 5 attempts.' },
               { thread: 'd2', body: 'Renamed.' },
+              { thread: 'd3', body: 'Only the last one.', open: true, skip: true },
             ],
           },
         },
@@ -770,17 +811,18 @@ describe('the part card Post form', () => {
       },
     })
 
-  it('has one row per drafted reply, Resolve checked', () => {
+  it('has one row per thread, a question off by default', () => {
     renderPart(posting())
     expect(screen.getByLabelText('Reply to #1')).toHaveProperty('value', 'Capped at 5 attempts.')
     expect(screen.getByLabelText('Reply to #2')).toHaveProperty('value', 'Renamed.')
-    expect(screen.queryByLabelText('Reply to #3')).toBeNull()
+    expect(screen.getByLabelText('Reply to #3')).toHaveProperty('value', 'Only the last one.')
+    expect(screen.queryByLabelText('Resolve #3')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Reply #3' })).toBeTruthy()
     expect(screen.getByLabelText('Resolve #1')).toHaveProperty('checked', true)
     expect(screen.getByLabelText('Resolve #2')).toHaveProperty('checked', true)
     expect(screen.getByText('Why retry forever?')).toBeTruthy()
     expect(screen.getByText('rename sum to total')).toBeTruthy()
     expect(screen.getByText('Keep failed attempts?')).toBeTruthy()
-    expect(screen.getByText('no reply · stays open')).toBeTruthy()
     expect(screen.getByLabelText(/questions$/)).toBeTruthy()
     expect(screen.getByRole('button', { name: /Post 2/ })).toBeTruthy()
   })
@@ -803,6 +845,8 @@ describe('the part card Post form', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Skip #2' }))
     expect(screen.queryByLabelText('Reply to #2')).toBeNull()
     fireEvent.change(screen.getByLabelText(/questions$/), { target: { value: ' only the last ' } })
+    const kept = () => localStorage.getItem('patrol:draft:part:5:replies:2')
+    expect(kept()).toContain('Capped at 5.')
     fireEvent.click(screen.getByRole('button', { name: /Post 1/ }))
     await waitFor(() =>
       expect(api.postReplies).toHaveBeenCalledWith(
@@ -810,10 +854,63 @@ describe('the part card Post form', () => {
         [
           { thread: 'd1', body: 'Capped at 5.', open: true, skip: false },
           { thread: 'd2', body: 'Renamed.', open: false, skip: true },
+          { thread: 'd3', body: 'Only the last one.', open: true, skip: true },
         ],
         'only the last',
       ),
     )
+    await waitFor(() => expect(kept()).toBeNull())
+  })
+
+  it('turns a question reply on by typing', async () => {
+    renderPart(posting())
+    fireEvent.change(screen.getByLabelText('Reply to #3'), { target: { value: 'Yes.' } })
+    expect(screen.getByLabelText('Resolve #3')).toHaveProperty('checked', false)
+    fireEvent.click(screen.getByRole('button', { name: /Post 3/ }))
+    await waitFor(() =>
+      expect(api.postReplies).toHaveBeenCalledWith(
+        5,
+        expect.arrayContaining([{ thread: 'd3', body: 'Yes.', open: true, skip: false }]),
+        '',
+      ),
+    )
+  })
+
+  it('says why a row is skipped and leaves a posted thread alone', async () => {
+    const part = posting()
+    const [draft] = part.steps ?? []
+    if (!draft) throw new Error('no draft step')
+    const replies = [
+      { thread: 'd1', body: 'Capped at 5 attempts.' },
+      { thread: 'd2', body: '', skip: true },
+    ]
+    const post = { ...draft, id: 3, step: 'post', output: { replies: replies.slice(0, 1) } }
+    renderPart({ ...part, steps: [{ ...draft, output: { replies } }, post] })
+    expect(screen.getByText('reply posted')).toBeTruthy()
+    expect(screen.queryByText(/Waits for you:/)).toBeTruthy()
+    expect(screen.queryByLabelText('Reply to #1')).toBeNull()
+    expect(screen.getByText('already answered or resolved on the MR')).toBeTruthy()
+    expect(screen.getByText('no reply · stays open')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Post 0/ }))
+    await waitFor(() =>
+      expect(api.postReplies).toHaveBeenCalledWith(5, [{ thread: 'd2', body: '', open: false, skip: true }], ''),
+    )
+  })
+
+  it('tells a posted or settled question from one that waits', () => {
+    const part = posting()
+    const [draft] = part.steps ?? []
+    if (!draft) throw new Error('no draft step')
+    const replies = [{ thread: 'd3', body: '', skip: true }]
+    renderPart({ ...part, steps: [{ ...draft, output: { replies } }] })
+    expect(screen.getByText('already answered or resolved on the MR')).toBeTruthy()
+    expect(screen.queryByText(/Waits for you:/)).toBeNull()
+    expect(screen.queryByText('not posted')).toBeNull()
+    cleanup()
+    const sent = [{ thread: 'd3', body: 'Yes.' }]
+    renderPart({ ...part, steps: [{ ...draft, id: 3, step: 'post', output: { replies: sent } }] })
+    expect(screen.getByText('reply posted')).toBeTruthy()
+    expect(screen.queryByText(/Waits for you:/)).toBeNull()
   })
 })
 
@@ -1274,63 +1371,6 @@ describe('the part card hero', () => {
     fireEvent.click(await screen.findByText('Skip review'))
     const field = await screen.findByLabelText('Reason to skip review')
     await waitFor(() => expect(document.activeElement).toBe(field))
-  })
-
-  it('is not drawn in the wide tab: the head keeps the actions, the route stepper and the links', () => {
-    const route = [
-      { step: 'code', status: 'current' },
-      { step: 'review', status: 'todo' },
-    ]
-    const mr = 'https://git.example/g/-/merge_requests/7'
-    render(
-      <PanelContext.Provider value={false}>
-        <PartCard
-          taskKey="K-1"
-          id="5"
-          part={partOf({ route, steps: [step('code', { role: 'coder' })], mr })}
-          parts={[]}
-          detail={detail}
-        />
-      </PanelContext.Provider>,
-    )
-    expect(document.querySelector('[data-hero]')).toBeNull()
-    expect(line1().querySelector('button[title*="Stop"]')).not.toBeNull()
-    expect(document.querySelector('[data-testid="head-stepper"] [data-track]')).not.toBeNull()
-    expect(screen.getByRole('navigation', { name: 'Texts' }).textContent).toContain('MR !7')
-  })
-
-  it('lays the wide body out as the ask across the page over two columns: the blocks, then the Banter', () => {
-    const mr = 'https://git.example/g/-/merge_requests/7'
-    const b = useBoard()
-    b?.mrs.push({
-      name: '!7',
-      url: mr,
-      title: 'MR 7',
-      key: 'K-1',
-      badge: 'review',
-      tone: 'work',
-      sha: 'abc',
-      approvals: 0,
-      threads: 0,
-      behind: 0,
-      draft: false,
-      can: {},
-    })
-    const asks = [{ id: 9, item: 5, at: 5, question: 'Ship it?', options: [] }]
-    render(
-      <PanelContext.Provider value={false}>
-        <PartCard taskKey="K-1" id="5" part={partOf({ state: 'asking', mr, asks })} parts={[]} detail={detail} />
-      </PanelContext.Provider>,
-    )
-    if (b) b.mrs.length = 0
-    const right = document.getElementById('part-talk')?.parentElement
-    const columns = right?.parentElement
-    const left = columns?.firstElementChild
-    expect(columns?.children).toHaveLength(2)
-    expect(left?.querySelector('#part-diff')).not.toBeNull()
-    expect(left?.querySelector('#t-chains')).not.toBeNull()
-    expect(columns?.textContent).not.toContain('Ship it?')
-    expect(columns?.parentElement?.textContent).toContain('Ship it?')
   })
 
   it('lists the part’s step sessions in the hero crew', () => {

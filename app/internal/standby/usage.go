@@ -18,6 +18,9 @@ var ErrReply = errors.New("unreadable reply")
 // MakeLabelKey is the label key `patrol make` puts on its containers.
 const MakeLabelKey = "dev.patrol.make"
 
+// MakeRunLabelKey is the label key naming the `patrol make` run of a container.
+const MakeRunLabelKey = "patrol.make.run"
+
 // Owner tells patrol's own containers from the rest: Label is the key `patrol make` puts on its containers, Cluster
 // the managed kind cluster, empty while kind is unmanaged.
 type Owner struct{ Cluster, Label string }
@@ -27,6 +30,7 @@ type (
 	// kind cluster (Kind). Cluster names the kind cluster a node belongs to, whoever's.
 	Container struct {
 		ID, Name, Image, State, Cluster string
+		Run                             string // the `patrol make` run labelled on it
 		Created                         int64
 		Running, Mine, Kind             bool
 	}
@@ -115,7 +119,7 @@ func ParseContainers(data []byte, o Owner) ([]Container, error) {
 
 		labels := parseLabels(r.Labels)
 		c := Container{ID: r.ID, Name: strings.Split(r.Names, ",")[0], Image: r.Image, State: r.State, Running: r.State == stateRunning}
-		c.Cluster = labels[kindClusterLabel]
+		c.Cluster, c.Run = labels[kindClusterLabel], labels[MakeRunLabelKey]
 		c.Kind = c.Cluster != "" && c.Cluster == o.Cluster
 		_, labelled := labels[o.Label]
 		c.Mine = c.Kind || o.Label != "" && labelled

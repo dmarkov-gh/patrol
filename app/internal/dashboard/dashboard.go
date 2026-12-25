@@ -390,6 +390,11 @@ func dashboardHead(b *Board, d *web.Dashboard) {
 		d.Alerts = append(d.Alerts, web.Alert{Text: "publish: " + b.PublishError})
 	}
 
+	if len(b.ConfigPending) > 0 {
+		d.Alerts = append(d.Alerts, web.Alert{Notice: true,
+			Text: "config.yml: " + strings.Join(b.ConfigPending, ", ") + " wait for the next reload"})
+	}
+
 	for _, k := range sortedKeys(b.Problems) {
 		p := b.Problems[k]
 		d.Alerts = append(d.Alerts, web.Alert{ID: k, Text: p.Text, Ts: p.At, Notice: p.Alert})
@@ -578,7 +583,8 @@ func researchRows(b *Board) []web.ResearchRow {
 	rows := make([]web.ResearchRow, 0, len(b.Research))
 
 	for _, r := range b.Research {
-		rows = append(rows, web.ResearchRow{Slug: r.Slug, Title: r.Title, At: r.At, Files: r.Files, Act: actOf(b.Actions, r.Slug)})
+		rows = append(rows, web.ResearchRow{Slug: r.Slug, Title: r.Title, At: r.At, Files: r.Files, Act: actOf(b.Actions, r.Slug),
+			Can: map[web.Can]bool{web.CanContinue: r.Continue, web.CanFresh: true}})
 	}
 
 	return rows
@@ -597,7 +603,8 @@ func sessionRows(b *Board, ctx map[string]int) []web.SessionRow {
 
 		rows = append(rows, web.SessionRow{Name: s.Name, Kind: s.Kind, Task: s.Task, Repo: s.Repo, State: s.State,
 			Wind: s.Wind, Busy: s.State == session.StateRunning && s.Busy(),
-			Epoch: s.StartedAt, Ctx: ctx[s.Name], Clear: s.Clear})
+			Epoch: s.StartedAt, Ctx: ctx[s.Name], Clear: s.Clear, Profile: s.Profile})
+		rows[len(rows)-1].SetRemote(s)
 	}
 
 	return rows
@@ -622,10 +629,13 @@ func mrRow(b *Board, m *mrwatch.MROut) web.MRRow {
 		act = nil
 	}
 
+	team, _ := teamState(m)
+
 	return web.MRRow{Name: m.Name, URL: m.URL, Title: mrTitle(m.Title), Key: m.Key, Repo: m.Repo, Badge: badge, Tone: tone,
 		PipelineURL: m.PipelineURL, SHA: m.SHA, Approvals: m.Approvals, Threads: m.Threads, Behind: m.Behind, Draft: m.Draft,
 		NextTag: m.NextTag, NextMinor: m.NextMinor, Reviewers: m.Reviewers, ReviewerPick: m.ReviewerPick,
-		Act: act, Can: mrCan(m, &a, free, merge), StageWait: m.StageWait && !m.Rebase && free, CIRunning: m.CIRunning()}
+		Act: act, Can: mrCan(m, &a, free, merge), StageWait: m.StageWait && !m.Rebase && free, CIRunning: m.CIRunning(),
+		Blocked: mergeBlock(m), ApprovalReset: team == labelApprovalReset}
 }
 
 func sortMRs(rows []web.MRRow) {
@@ -721,10 +731,12 @@ func rolloutRow(b *Board, r *rollouts.Rollout, checks map[string][]string, rc *r
 
 	row.Tone = cmp.Or(row.Tone, toneWork)
 	row.Can = map[web.Can]bool{"now": r.Status == rollouts.Stopped || r.Status == rollouts.Running && !checking, dispatch.CmdStop: checking,
-		"cancel": r.Status != rollouts.Done, "delete": r.Status == rollouts.Done, dispatch.CmdShell: ran,
-		web.CanRun: r.Status == rollouts.Choosing, web.CanSkip: r.Status == rollouts.Choosing}
+		"cancel": r.Status != rollouts.Done, "delete": r.Status == rollouts.Done || r.Status == rollouts.Stopped, dispatch.CmdShell: ran,
+		web.CanRun: r.Status == rollouts.Choosing, web.CanSkip: r.Status == rollouts.Choosing,
+		web.CanContinue: (r.Status == rollouts.Done || r.Status == rollouts.Stopped) && b.RolloutChats[r.ID],
+		web.CanFresh:    slices.ContainsFunc(r.Checks, func(c rollouts.Check) bool { return c.Verdict != "" })}
 
-	if rc.IsTag(r.Ref) && len(later) > 0 && r.RunAt > 0 && passed && !hasCheck(r.Checks, later) && !replaced(b.Rollouts, r) {
+	if rc.For(r.Repo).IsTag(r.Ref) && len(later) > 0 && r.RunAt > 0 && passed && !hasCheck(r.Checks, later) && !replaced(b.Rollouts, r) {
 		row.Can["extend"] = true
 	}
 
@@ -746,7 +758,7 @@ func rolloutAsk(row *web.RolloutRow, r *rollouts.Rollout, checks map[string][]st
 	}
 
 	kind := "branch"
-	if rc.IsTag(r.Ref) {
+	if rc.For(r.Repo).IsTag(r.Ref) {
 		kind = "tag"
 	}
 

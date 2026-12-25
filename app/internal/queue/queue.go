@@ -63,6 +63,7 @@ type (
 		Parallel int   `yaml:"parallel,omitempty" doc:"most of the step at once; 0: only the slots bound it; land: 1, or 0 for off"`
 		Batch    int   `yaml:"batch,omitempty"    doc:"land only: most one run lands, 1 off"`
 		CPUs     int   `yaml:"cpus,omitempty"     doc:"checks only: the most cores one run's command takes; 0: no cap"`
+		Commands int   `yaml:"commands,omitempty" doc:"checks only: check commands patrol runs at once; 0: no limit"`
 	}
 
 	// Level is one level: Holds bars the others while one of its issues is open.
@@ -160,6 +161,9 @@ func (c *Config) ChecksCPUs(cores, running int) int {
 
 	return max(minCPUs, share)
 }
+
+// CommandLimit is the checks step's commands, 0 for no limit.
+func (c *Config) CommandLimit() int { return c.Steps[tracker.StepChecks].Commands }
 
 // StepCPUs is the share of the budget's cores, split between the shared slots, of a step session and of main's warm UI
 // commands.
@@ -326,19 +330,19 @@ func checkStep(name string, s *Step) error {
 		return fmt.Errorf("%w: steps.%s: slot: false is valid only for triage and groom", ErrConfig, name)
 	}
 
-	return checkStepCap(name, s.CPUs)
+	return checkStepCap(name, s)
 }
 
-func checkStepCap(name string, cpus int) error {
-	if cpus < 0 || cpus != 0 && name != tracker.StepChecks {
-		return fmt.Errorf("%w: steps.%s: cpus is 0 or more, and only checks takes it", ErrConfig, name)
+func checkStepCap(name string, s *Step) error {
+	if min(s.CPUs, s.Commands) < 0 || (s.CPUs != 0 || s.Commands != 0) && name != tracker.StepChecks {
+		return fmt.Errorf("%w: steps.%s: cpus and commands are 0 or more, and only checks takes them", ErrConfig, name)
 	}
 
 	return nil
 }
 
 func checkLandStep(s *Step) error {
-	if s.Parallel < 0 || s.Parallel > 1 || s.Slot != nil || s.Batch < 0 || s.CPUs != 0 {
+	if s.Parallel < 0 || s.Parallel > 1 || s.Slot != nil || s.Batch < 0 || s.CPUs != 0 || s.Commands != 0 {
 		return fmt.Errorf("%w: steps.%s takes parallel 0 or 1, batch 0 or more and no other key", ErrConfig, StepLand)
 	}
 

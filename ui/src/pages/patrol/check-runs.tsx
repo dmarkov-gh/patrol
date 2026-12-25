@@ -19,8 +19,8 @@ const STEP = 20
 function RunRow({ r }: { r: CheckRun }) {
   const tone = TONE[r.state] ?? 'idle'
   return (
-    <li className="grid min-w-0 grid-cols-[2.5rem_0.75rem_3rem_1fr] items-baseline gap-x-2 py-0.5 text-[12px]">
-      <Age epoch={r.at} className="text-[11px] text-faint tabular-nums" />
+    <li className="grid min-w-0 grid-cols-[2.5rem_0.75rem_3rem_1fr] items-baseline gap-x-2 py-0.5 text-12">
+      <Age epoch={r.at} className="text-time text-faint tabular-nums" />
       <span className="flex justify-center text-faint">
         {r.changed ? <Dot tone={tone} title="state changed" /> : '·'}
       </span>
@@ -82,9 +82,9 @@ export function CheckRuns({
   }
   return (
     <div className="mt-1 min-w-0 border-t border-line pt-1.5">
-      <div className="text-[11px] font-medium tracking-wide text-mute uppercase">History</div>
-      {err && <div className="text-[12px] text-fail">{err}</div>}
-      {page && !runs.length && <div className="text-[12px] text-mute">no attempts yet</div>}
+      <div className="text-label font-medium tracking-wide text-mute uppercase">History</div>
+      {err && <div className="text-12 text-fail">{err}</div>}
+      {page && !runs.length && <div className="text-12 text-mute">no attempts yet</div>}
       {visible.length > 0 && (
         <ul className="mt-1 flex flex-col">
           {visible.map(r => (
@@ -97,7 +97,7 @@ export function CheckRuns({
           type="button"
           disabled={busy}
           onClick={more}
-          className="mt-1 cursor-pointer text-[12px] text-mute hover:text-fg disabled:cursor-default disabled:opacity-60"
+          className="mt-1 cursor-pointer text-12 text-mute hover:text-fg disabled:cursor-default disabled:opacity-60"
         >
           Show more {hidden}
         </button>

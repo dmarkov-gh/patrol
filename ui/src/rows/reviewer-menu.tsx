@@ -48,7 +48,7 @@ export function ReviewerMenu({
 }
 
 const ROW =
-  'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] outline-none select-none data-[highlighted]:bg-hover'
+  'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-body outline-none select-none data-[highlighted]:bg-hover'
 
 function Choice({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: () => void }) {
   return (
@@ -98,7 +98,7 @@ export function ReviewersWindow({ m, onClose }: { m: MRRow; onClose: () => void 
           aria-labelledby={undefined}
           className="z-50 w-64 rounded-xl border border-line bg-panel p-1.5 shadow-2xl shadow-black/20 data-[state=open]:animate-[pop_.12s_ease-out]"
         >
-          <DM.Label className="px-2.5 py-1.5 text-[11px] tracking-wide text-mute uppercase">Reviewers</DM.Label>
+          <DM.Label className="px-2.5 py-1.5 text-label tracking-wide text-mute uppercase">Reviewers</DM.Label>
           <div className="max-h-64 overflow-y-auto">
             <Choice label="No reviewer" checked={chosen.length === 0} onToggle={() => setChosen([])} />
             {names.map(u => (
@@ -106,13 +106,11 @@ export function ReviewersWindow({ m, onClose }: { m: MRRow; onClose: () => void 
             ))}
           </div>
           <div className="mt-1.5 flex items-center gap-2 border-t border-line pt-1.5">
-            <span className={clsx('flex-none px-2.5 text-[12px] text-faint', !changed && 'invisible')}>
-              not sent yet
-            </span>
+            <span className={clsx('flex-none px-2.5 text-12 text-faint', !changed && 'invisible')}>not sent yet</span>
             <DM.Item
               disabled={!changed}
               onSelect={() => void run('mr-reviewers', { mr: m.url, names: chosen.join(',') || undefined })}
-              className="flex h-7 flex-1 cursor-pointer items-center justify-center rounded-lg border border-line px-2.5 text-[12px] text-accent outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:text-mute data-[highlighted]:bg-hover"
+              className="flex h-7 flex-1 cursor-pointer items-center justify-center rounded-lg border border-line px-2.5 text-12 text-accent outline-none select-none data-[disabled]:cursor-not-allowed data-[disabled]:text-mute data-[highlighted]:bg-hover"
             >
               {applyLabel(chosen.length)}
             </DM.Item>

@@ -35,7 +35,6 @@ const (
 	defaultAddr  = "127.0.0.1:7307"
 	issueNewPath = "/patrol/api/issue/new"
 	chatNewPath  = "/patrol/api/chat/new"
-	reviewPage   = "/patrol?in=cmux&wide"
 
 	tokenBytes = 16
 	keyParam   = "k"
@@ -76,10 +75,12 @@ type (
 		open   bool
 		locked bool
 		epoch  func() string
-		keyMu  sync.Mutex
-		keys   map[string]time.Time
+		keys   *keyring
+		ro     readOnlyView
 		tail   tailnet
 		phone  *phoneLimit
+		// seenAt is the last beat of a page the user was on, in Unix nanoseconds.
+		seenAt atomic.Int64
 		// challenges counts the passkey routes' requests.
 		challenges *phoneLimit
 		// phoneIssues and phoneComments count an hour's new issues and comments from a phone.
@@ -100,18 +101,15 @@ type (
 
 		dashboard func(Want) Dashboard
 		run       func(cmd, arg, id string)
+		phoneRun  func(cmd, arg, id string)
 		// cmdBoot and cmdSeq make a page command's id: the server's start and a counter.
-		cmdBoot  string
-		cmdSeq   atomic.Int64
-		refused  func(cmd, text string)
-		pageErr  func(message, text string)
-		desk     Desk
-		journal  Journal
-		wideMu   sync.Mutex
-		wideMode bool
-		wides    map[string]wideSeen
-		onWide   func(on bool, route string)
-		ready    func()
+		cmdBoot string
+		cmdSeq  atomic.Int64
+		refused func(cmd, text string)
+		pageErr func(message, text string)
+		desk    Desk
+		journal Journal
+		ready   func()
 		// readJournal is the read pool's journal for the hub, stream, `/journal` and user acts; the writer's serves where none is set.
 		readJournal Journal
 		// done closes when Run's context ends, so streams let the shutdown through.
@@ -121,6 +119,7 @@ type (
 		deliveries      Deliveries
 		subscriptions   Subscriptions
 		records         Records
+		calls           Calls
 		jobRuns         JobRuns
 		checkRuns       CheckRuns
 		tables          Tables
@@ -277,9 +276,12 @@ func New(cfg *Config, r Reviews) (*Server, error) {
 		page = embed.FS{}
 	}
 
+	limits := cfg.Filled()
+
 	s := &Server{
-		ui: bundleName(page), page: page, addr: addr, port: port, token: token, secret: secret, open: cfg.Open, keys: map[string]time.Time{},
-		reviews: r, done: make(chan struct{}), themes: cmux.Themes, epoch: cfg.Epoch, limits: cfg.Filled(),
+		ui: bundleName(page), page: page, addr: addr, port: port, token: token, secret: secret, open: cfg.Open,
+		keys: newKeyring(limits.KeyLife), ro: readOnlyView{keys: newKeyring(limits.KeyLife)},
+		reviews: r, done: make(chan struct{}), themes: cmux.Themes, epoch: cfg.Epoch, limits: limits,
 		cmdBoot: strconv.FormatInt(time.Now().UnixMilli(), 36), man: cfg.Manifest, roles: cfg.Roles,
 		phone:         newPhoneLimit(phoneActs, phoneWindow, limitMinute),
 		challenges:    newPhoneLimit(phoneChallenges, phoneWindow, limitMinute),
@@ -288,7 +290,7 @@ func New(cfg *Config, r Reviews) (*Server, error) {
 	}
 	if cfg.Key != "" {
 		s.locked = true
-		s.keys[cfg.Key] = time.Now().Add(s.limits.PreviewKeyLife)
+		s.keys.add(cfg.Key, limits.PreviewKeyLife)
 	}
 
 	s.hub = newHub(s)
@@ -300,11 +302,6 @@ func (s *Server) Addr() string { return s.addr }
 
 // SetReviews sets what the review page reads and does.
 func (s *Server) SetReviews(r Reviews) { s.reviews = r }
-
-// ReviewURL is the review's page in its own workspace.
-func (s *Server) ReviewURL(id string) string {
-	return "http://" + s.addr + reviewPage + "#/reviews/" + url.PathEscape(id)
-}
 
 // Run serves until ctx ends.
 func (s *Server) Run(ctx context.Context) error {
@@ -322,24 +319,36 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		s.ready()
 	}
 
-	srv := &http.Server{
-		Handler: s.handler(features.EntryLoopback), ReadHeaderTimeout: s.limits.HeaderTimeout,
-		// A request in flight outlives ctx until Shutdown ends it.
-		BaseContext: func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
-	}
+	srv := s.httpServer(ctx, features.EntryLoopback)
 
 	s.Sup.Go("hub", supervise.Loop, func() { s.hub.run(ctx) })
 
 	s.Sup.Go("shutdown", supervise.Loop, func() {
 		<-ctx.Done()
 		close(s.done)
-
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.limits.ShutdownTimeout)
-		defer cancel()
-
-		_ = srv.Shutdown(sctx)
+		s.shutdown(ctx, srv)
 	})
 
+	return serveOn(srv, ln)
+}
+
+func (s *Server) httpServer(ctx context.Context, entry features.EntryPoint) *http.Server {
+	return &http.Server{
+		Handler: s.handler(entry), ReadHeaderTimeout: s.limits.HeaderTimeout,
+		// A request in flight outlives ctx until Shutdown ends it.
+		BaseContext: func(net.Listener) context.Context { return context.WithoutCancel(ctx) },
+	}
+}
+
+// shutdown lets srv's requests in flight end for ShutdownTimeout past the ended ctx.
+func (s *Server) shutdown(ctx context.Context, srv *http.Server) {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.limits.ShutdownTimeout)
+	defer cancel()
+
+	_ = srv.Shutdown(sctx)
+}
+
+func serveOn(srv *http.Server, ln net.Listener) error {
 	err := srv.Serve(ln)
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve %s: %w", ln.Addr(), err)
@@ -455,7 +464,8 @@ func (s *Server) partPost(w http.ResponseWriter, r *http.Request) {
 	s.said(w, true, "")
 }
 
-// partShip is the part's Ship form: the reviewers, the user's text with its files, and the findings picked fix and accept.
+// partShip is the part's Ship form: the reviewers, the draft switch, the user's text with its files, and the findings
+// picked fix and accept.
 func (s *Server) partShip(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	text, textOK := formText(r.PostFormValue("text"))
@@ -496,7 +506,8 @@ func (s *Server) partShip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err = s.desk.ShipPart(r.Context(), id, reviewers, text, fix, accept, mr, images, docs); err != nil {
+	draft := r.PostFormValue("draft") == "true"
+	if err = s.desk.ShipPart(r.Context(), id, reviewers, draft, text, fix, accept, mr, images, docs); err != nil {
 		s.said(w, false, "error: "+err.Error())
 
 		return
@@ -515,14 +526,13 @@ func formText(v string) (string, bool) {
 	return v, len(v) <= maxSay && utf8.ValidString(v)
 }
 
-// formMRText is the edited MR texts, an absent field unchanged; blank names a posted field with no text.
+// formMRText is the edited MR texts, an absent field unchanged and a blank description cleared; blank names a posted
+// title with no text.
 func formMRText(f url.Values) (mr tracker.MRText, blank string, ok bool) {
-	const description = "description"
-
 	for _, field := range []struct {
-		key, name string
-		into      *string
-	}{{"subject", "title", &mr.Subject}, {description, description, &mr.Description}} {
+		key  string
+		into *string
+	}{{"subject", &mr.Subject}, {"description", &mr.Description}} {
 		if !f.Has(field.key) {
 			continue
 		}
@@ -532,11 +542,14 @@ func formMRText(f url.Values) (mr tracker.MRText, blank string, ok bool) {
 			return mr, "", false
 		}
 
-		if v == "" {
-			return mr, field.name, true
+		switch {
+		case v != "":
+			*field.into = v
+		case field.into == &mr.Subject:
+			return mr, "title", true
+		default:
+			mr.NoDescription = true
 		}
-
-		*field.into = v
 	}
 
 	return mr, "", true

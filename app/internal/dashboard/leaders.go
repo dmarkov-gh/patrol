@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"patrol/internal/area"
 	"patrol/internal/leader"
 	"patrol/internal/tasks"
 	"patrol/internal/tasktracker"
@@ -47,7 +46,7 @@ func TaskCards(list []tasks.Task, st *tasktracker.Statuses, holds map[string][]s
 			parts = []tracker.ItemView{}
 		}
 
-		stage, _ := shownStage(deref(t.Stage), holds[t.Key])
+		stage, _ := shownStage(t, st, holds[t.Key])
 
 		c := web.TaskCard{Key: t.Key, Summary: t.Summary, Stage: stage, Hold: t.Hold, Asks: t.Asks, Planner: t.Planner, Parts: parts}
 		if t.StageAt != nil {
@@ -92,14 +91,8 @@ func RuleRows(rules []leader.Rule, cards []tracker.ItemView) []web.RuleRow {
 	return out
 }
 
-// LeaderRuns are a leader's newest runs and messages.
-type LeaderRuns struct {
-	Runs     []area.Run
-	Messages []area.Message
-}
-
-// FillLeaders gives the three leaders' cards, in Leaders order, the sidebar's counts, their runs and messages from runs, and talk.
-func FillLeaders(side []SideLeader, d *web.Dashboard, runs map[string]LeaderRuns, on func(role string) bool) {
+// FillLeaders gives the three leaders' cards, in Leaders order, the sidebar's counts and talk.
+func FillLeaders(side []SideLeader, d *web.Dashboard, on func(role string) bool) {
 	for _, role := range leader.Leaders() {
 		c := d.Leader(role)
 		c.Name, c.Intake = RoleName(role), on(role)
@@ -111,7 +104,6 @@ func FillLeaders(side []SideLeader, d *web.Dashboard, runs map[string]LeaderRuns
 			}
 		}
 
-		c.Runs, c.Messages = runs[role].Runs, runs[role].Messages
 		c.Talk = leaderTalk(d.Talk, role)
 	}
 
@@ -133,8 +125,8 @@ func TakenTasks(list []tasks.Task) []string {
 	return keys
 }
 
-// AsksYou counts the foreman's your-move rows as the page does: per open task its waiting design, the planner's question and each
-// part waiting for the user, and a done task still waiting for its release; a held done task counts as one in work.
+// AsksYou counts the foreman's your-move rows as the page does: per open or held task its waiting design, each part waiting
+// for the user and the planner's question or a due tick as one; a done task or finished epic waiting for its release.
 func AsksYou(list []tasks.Task, designs map[string]bool, partAsks map[string]int, holds map[string][]string,
 	st *tasktracker.Statuses,
 ) int {
@@ -148,7 +140,8 @@ func AsksYou(list []tasks.Task, designs map[string]bool, partAsks map[string]int
 			continue
 		}
 
-		n += boolN(t.Asks) + boolN(designs[t.Key]) + partAsks[t.Key]
+		n += boolN(t.EpicFinished(st) && len(holds[t.Key]) == 0)
+		n += boolN(t.Asks || tickDue(t, st, holds[t.Key])) + boolN(designs[t.Key]) + partAsks[t.Key]
 	}
 
 	return n

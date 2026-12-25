@@ -1,4 +1,13 @@
-import { currentStep, PartDoer as Doer, partLabel, partTo, partTone, stepLabel, ToneText, workingStep } from '../../sdk'
+import {
+  PartDoer as Doer,
+  partLabel,
+  partStepLabel,
+  partTo,
+  partTone,
+  ToneText,
+  useBoard,
+  workingStep,
+} from '../../sdk'
 
 import type { ItemView, TaskCard } from '../../sdk'
 
@@ -21,13 +30,13 @@ export function partsTree(parts: ItemView[]): { p: ItemView; depth: number }[] {
 }
 
 function PartRow({ p, depth }: { p: ItemView; depth: number }) {
-  const step = stepLabel(currentStep(p)) || p.state
+  const step = partStepLabel(p, useBoard()?.mrs) || p.state
   const run = workingStep(p)
   const label = partLabel(p)
   return (
     <li
       title={`${label} · ${step}`}
-      className="flex min-w-0 items-center gap-1.5 text-[11.5px]"
+      className="flex min-w-0 items-center gap-1.5 text-meta"
       style={{ paddingLeft: depth * 14 }}
     >
       {depth > 0 && (

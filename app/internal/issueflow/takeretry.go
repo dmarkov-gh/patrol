@@ -31,10 +31,14 @@ func (r *Runner) dropTakeDelay(id int64) {
 	delete(r.takeDelays, id)
 }
 
-// takeDelayed says the take of the issue, not in work, failed and its next attempt is not due yet.
+// takeDelayed says the issue, not in work, is being taken, or its take failed and the next is not due yet.
 func (r *Runner) takeDelayed(i *tracker.Item) bool {
 	if i.State == tracker.StateWorking {
 		return false
+	}
+
+	if i.Kind == tracker.KindIssue && r.Taken(i.ID) {
+		return true
 	}
 
 	r.toldMu.Lock()

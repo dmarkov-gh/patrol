@@ -14,10 +14,10 @@ import (
 )
 
 // ReasonCacheClean is why no tick advances an item while a cache clean runs.
-const ReasonCacheClean = "a cache clean runs"
+const ReasonCacheClean = flow.ReasonCacheClean
 
 // ReasonStepEnding is why no tick advances an item whose step's end is read outside it.
-const ReasonStepEnding = "its step's end is read outside the tick"
+const ReasonStepEnding = flow.ReasonStepEnding
 
 // Tick settles ended steps, then, for the ready kinds, moves each item in work, grooms, takes the next and warms main.
 func (r *Engine) Tick(ctx context.Context) {
@@ -147,6 +147,7 @@ func (r *Engine) StartTick(ctx context.Context) (list []tracker.Item, hold map[t
 
 	if r.IsReady(tracker.KindPart) && r.parts != nil {
 		timed("releaseFeatures", func() { r.ReleaseFeatures(sctx) })
+		timed("releaseDeferred", func() { r.ReleaseDeferred(sctx) })
 		timed("releaseParts", func() { r.parts.Release(sctx) })
 		timed("releaseProposals", func() { r.ReleaseProposals(sctx) })
 	}

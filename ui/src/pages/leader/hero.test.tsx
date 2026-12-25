@@ -103,6 +103,18 @@ describe('the leader hero on the live board', () => {
   })
 })
 
+describe('a leader with no recent run', () => {
+  it('stays on its page while resting and goes away when idle', () => {
+    const away = (state: string) => {
+      render(<LeaderHero role={STEWARD} act={{ kind: 'alone' }} word={{ state, tone: 'idle' }} mood="idle" />)
+      return drawn.hero.mock.lastCall?.[0].away
+    }
+    expect(away('resting')).toBe(false)
+    cleanup()
+    expect(away('idle')).toBe(true)
+  })
+})
+
 describe('the leader hero menu', () => {
   it('ends its actions with the page items', () => {
     render(

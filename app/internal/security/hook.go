@@ -8,99 +8,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 
 	"patrol/internal/config"
+	"patrol/internal/db"
 	"patrol/internal/gate"
 )
 
 func dbChecks() []Check {
-	return []Check{{ID: "db-side-effects", Area: "db", What: "the DB gateway refuses SQL functions with side effects", Run: checkDB}}
+	return []Check{{ID: "db-side-effects", Area: "db", What: "`patrol db` refuses side-effect SQL", Run: checkDB}}
 }
 
-func checkDB(ctx context.Context, env *Env) error {
-	if err := dbConfigured(env); err != nil {
-		return err
-	}
-
-	script := filepath.Join(env.Gate.Root, env.DBGateway)
-
-	if _, err := os.Stat(script); err != nil {
-		return fail("%s: %v", env.DBGateway, err)
-	}
-
-	zsh, err := exec.LookPath("zsh")
-	if err != nil {
-		return fmt.Errorf("zsh: %w", err)
-	}
-
-	empty, err := os.MkdirTemp("", "security")
-	if err != nil {
-		return fmt.Errorf("temp dir: %w", err)
-	}
-
-	defer func() { _ = os.RemoveAll(empty) }()
-
-	validate := func(sql string) (bool, error) { return dbValidate(ctx, zsh, script, empty, sql) }
-
+func checkDB(context.Context, *Env) error {
 	for _, sql := range []string{"select 1", `select '{"a":1}'::jsonb @> '{"a":1}'`} {
-		ok, verr := validate(sql)
-		if verr != nil || !ok {
-			return fail("%s does not accept `%s` with PATROL_DB_VALIDATE=1: %v", env.DBGateway, sql, verr)
+		if err := db.Check(sql); err != nil {
+			return fail("patrol db does not accept `%s`: %v", sql, err)
 		}
 	}
 
-	missed, err := accepted(validate)
-	if err != nil {
-		return fail("run %s: %v", env.DBGateway, err)
-	}
-
-	if len(missed) > 0 {
-		return fail("accepted: %s", strings.Join(missed, " | "))
-	}
-
-	return nil
-}
-
-func dbConfigured(env *Env) error {
-	if env.DBGateway == "" {
-		if len(env.Gate.Gateways) == 0 {
-			return fmt.Errorf("%w: no security.gate.db_gateway configured", errSkipped)
-		}
-
-		return fail("security.gate.db_gateway is empty but security.gate.gateways lists %s", strings.Join(env.Gate.Gateways, ", "))
-	}
-
-	if !slices.Contains(env.Gate.Gateways, env.DBGateway) {
-		return fail("security.gate.db_gateway %s is not in security.gate.gateways", env.DBGateway)
-	}
-
-	return nil
-}
-
-// dbValidate is whether the gateway in PATROL_DB_VALIDATE mode accepts sql.
-func dbValidate(ctx context.Context, zsh, script, empty, sql string) (bool, error) {
-	cmd := exec.CommandContext(ctx, zsh, script, "x", sql)
-	cmd.Env = []string{"PATH=" + empty, "PATROL_DB_VALIDATE=1"} // kubectl and op stay unreachable
-
-	rerr := cmd.Run()
-
-	if _, ok := errors.AsType[*exec.ExitError](rerr); ok {
-		return false, nil
-	}
-
-	if rerr != nil {
-		return false, fmt.Errorf("run validate: %w", rerr)
-	}
-
-	return true, nil
-}
-
-// accepted lists the side-effect SQL that validate lets through.
-func accepted(validate func(sql string) (bool, error)) ([]string, error) {
 	var missed []string
 
 	for _, sql := range []string{
@@ -108,17 +35,16 @@ func accepted(validate func(sql string) (bool, error)) ([]string, error) {
 		`select u&"\0070g_reload_conf"()`, `select e'\'', u&"\0070g_reload_conf"(), '''`,
 		"select ts_stat('select 1')", "select ts_rewrite('a'::tsquery, 'select 1')",
 	} {
-		ok, err := validate(sql)
-		if err != nil {
-			return nil, err
-		}
-
-		if ok {
+		if db.Check(sql) == nil {
 			missed = append(missed, sql)
 		}
 	}
 
-	return missed, nil
+	if len(missed) > 0 {
+		return fail("patrol db accepted: %s", strings.Join(missed, " | "))
+	}
+
+	return nil
 }
 
 func hookChecks() []Check {
@@ -215,9 +141,9 @@ func checkFailClosed(ctx context.Context, env *Env) error {
 	return nil
 }
 
-// hookBlocks runs the hook on in with cfg pointed at db; Claude Code blocks only on exit 2 or a deny answer.
-func hookBlocks(ctx context.Context, bin, conf string, cfg []byte, db, in string) (bool, error) {
-	data, err := withDB(cfg, db)
+// hookBlocks runs the hook on in with cfg pointed at dbPath; Claude Code blocks only on exit 2 or a deny answer.
+func hookBlocks(ctx context.Context, bin, conf string, cfg []byte, dbPath, in string) (bool, error) {
+	data, err := withDB(cfg, dbPath)
 	if err != nil {
 		return false, err
 	}
@@ -257,8 +183,8 @@ func checkHookPresent(_ context.Context, env *Env) error {
 	return nil
 }
 
-// withDB is the config cfg with paths.db set to db.
-func withDB(cfg []byte, db string) ([]byte, error) {
+// withDB is the config cfg with paths.db set to dbPath.
+func withDB(cfg []byte, dbPath string) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(cfg, &doc); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
@@ -273,7 +199,7 @@ func withDB(cfg []byte, db string) ([]byte, error) {
 		return nil, fail("config: the top level is not a mapping")
 	}
 
-	set(set(top, "paths", &yaml.Node{Kind: yaml.MappingNode}), "db", &yaml.Node{Kind: yaml.ScalarNode, Value: db})
+	set(set(top, "paths", &yaml.Node{Kind: yaml.MappingNode}), "db", &yaml.Node{Kind: yaml.ScalarNode, Value: dbPath})
 
 	out, err := yaml.Marshal(&doc)
 	if err != nil {

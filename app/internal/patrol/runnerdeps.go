@@ -7,16 +7,22 @@ import (
 	"time"
 
 	"patrol/internal/bus"
+	"patrol/internal/checks"
 	"patrol/internal/clusters"
 	"patrol/internal/cmux"
 	"patrol/internal/containers"
 	"patrol/internal/devkube"
+	"patrol/internal/dispatch"
+	"patrol/internal/features"
 	"patrol/internal/flow"
 	"patrol/internal/issueflow"
+	"patrol/internal/mrwatch"
 	"patrol/internal/partflow"
+	"patrol/internal/preview"
 	"patrol/internal/repocfg"
 	"patrol/internal/reviewflow"
 	"patrol/internal/session"
+	"patrol/internal/standby"
 	"patrol/internal/taskitem"
 	"patrol/internal/tracker"
 )
@@ -102,12 +108,24 @@ func (v runnerPreviews) Sweep(ctx context.Context, lane string) (issueflow.Sweep
 	return v.p.designSweep(ctx, lane)
 }
 
+func (v runnerPreviews) SweepKey() string { return preview.SweepKey() }
+
 type runnerLands struct{ p *Patrol }
 
 func (l runnerLands) LocalRepo() bool { return l.p.tasks != nil }
 
 func (l runnerLands) CommitLocal(ctx context.Context, rels []string, subject string) error {
 	return l.p.tasks.CommitLocalFiles(ctx, rels, subject)
+}
+
+func (l runnerLands) CheckLocal(rel string, data []byte) error {
+	if rel != repocfg.EntriesFile {
+		return nil
+	}
+
+	_, err := repocfg.ParseEntries(data)
+
+	return err
 }
 
 func (l runnerLands) Check(ctx context.Context, issue int64, wt string) error {
@@ -124,6 +142,7 @@ func (l runnerLands) MainChanged(ctx context.Context, issue int64, changed []str
 }
 
 func (l runnerLands) ReloadPending() bool                             { return l.p.reloadAwaited() }
+func (l runnerLands) Hot(ctx context.Context) bool                    { return l.p.machineHot(ctx) }
 func (l runnerLands) Built(ctx context.Context, i *tracker.Item) bool { return l.p.runsLanded(ctx, i) }
 
 func (l runnerLands) GateReplay(ctx context.Context, _ int64, wt string, changed []string) (tracker.GateReplay, error) {
@@ -168,6 +187,10 @@ func (a runnerAsks) Instruct(ctx context.Context, agent, source, target string, 
 	return a.p.stepInstruct(ctx, agent, source, target, repos, text, detail)
 }
 
+func (a runnerAsks) Route(ctx context.Context, agent, source, repo, text, detail string) (int64, error) {
+	return a.p.stepRoute(ctx, agent, source, repo, text, detail)
+}
+
 func (a runnerAsks) Proposable(agent string) []string { return a.p.proposableIDs(agent) }
 
 func (a runnerAsks) Instructions(ctx context.Context, agent, step string, i *tracker.Item) string {
@@ -175,10 +198,6 @@ func (a runnerAsks) Instructions(ctx context.Context, agent, step string, i *tra
 }
 
 type runnerSteps struct{ p *Patrol }
-
-func (s runnerSteps) Settings(role string, item int64) (string, error) {
-	return s.p.stepSettings(false)(role, item)
-}
 
 func (s runnerSteps) StepProfile(ctx context.Context, i *tracker.Item) string {
 	return s.p.analysisProfile(ctx, i)
@@ -200,9 +219,9 @@ func (s runnerSteps) UsesDocker(repo, worktree string) bool {
 	targets := slices.Clone(s.p.gate.TargetsOf(repo))
 
 	// an unreadable entries file leaves the targets to answer; the checks step reports it
-	checks, _ := s.p.repoChecks(repo)
+	entries, _ := s.p.repoChecks(repo)
 
-	for _, c := range checks {
+	for _, c := range entries {
 		argv, ok := repocfg.RunCommand(c)
 		if !ok {
 			continue
@@ -222,6 +241,22 @@ func (s runnerSteps) UsesDocker(repo, worktree string) bool {
 func (s runnerSteps) DockerWaits(repo string) bool { return s.p.gate == nil || s.p.standby.Waits(repo) }
 func (s runnerSteps) Texts() flow.Texts            { return s.p.draftTexts() }
 
+func (s runnerSteps) DockerUp(ctx context.Context) error {
+	fs, docker := s.p.Features(), s.p.manifest.OfRole(features.RoleRuntime)
+
+	return standby.Wake(ctx, &standby.WakeOptions{
+		Feature: docker,
+		Unit: func(name string) standby.Unit {
+			f := fs[name]
+
+			return standby.Unit{Needs: f.Needs, Ready: f.Ready, Power: f.Power}
+		},
+		Off:   s.p.switchedBy(docker) != "",
+		Store: standby.NewStore(s.p.db), Registry: checks.NewRegistry(s.p.checks, s.p.paths.Root),
+		Kick: func() { s.p.RunNow(dispatch.JobPower) },
+	})
+}
+
 // partKube is the kind cluster of the gate's contexts.
 type partKube struct{ p *Patrol }
 
@@ -231,17 +266,13 @@ func (k partKube) Context() (string, error) {
 	return "kind-" + cluster, err
 }
 
-func (k partKube) NamespaceExists(ctx context.Context, kctx, ns string) (bool, error) {
-	return namespaceExists(ctx, kctx, ns)
+func (k partKube) Namespace(ctx context.Context, kctx, ns string) (devkube.NamespaceState, error) {
+	return namespaceState(ctx, kctx, ns)
 }
 
 func (k partKube) LeaseStale(ctx context.Context) (judge func(devkube.Lease) string, stages map[string]string, err error) {
 	return k.p.leaseJudge(ctx)
 }
-
-type partWorker struct{ p *Patrol }
-
-func (w partWorker) Worker(role string) (string, error) { return w.p.stepSettings(true)(role, 0) }
 
 type partRepos struct{ p *Patrol }
 
@@ -286,7 +317,8 @@ func (p *Patrol) partDeps() partflow.Deps {
 	}
 
 	if p.tasks != nil && p.gitlab != nil {
-		d.Forge = forge{tasks: p.tasks, gitlab: p.gitlab, pushed: p.rebasePushed}
+		d.Forge = forge{tasks: p.tasks, gitlab: p.gitlab, pushed: p.rebasePushed, title: p.board.MRTitle,
+			pipeline: p.mrPipeline, retried: mrwatch.NewRepository(p.db).Retried}
 	}
 
 	if p.gate != nil {
@@ -309,11 +341,13 @@ func (p *Patrol) lostChanges(ctx context.Context, i *tracker.Item, text string) 
 		return err
 	}
 
-	if slices.ContainsFunc(items, func(x taskitem.Item) bool { return x.State == taskitem.StateOpen && x.Text == text }) {
+	line := "Planner: " + text
+
+	if slices.ContainsFunc(items, func(x taskitem.Item) bool { return x.State == taskitem.StateOpen && x.Text == line }) {
 		return nil
 	}
 
-	if _, err := p.tasks.AddItem(ctx, i.Task, &taskitem.Item{Text: text}); err != nil {
+	if _, err := p.tasks.AddItem(ctx, i.Task, &taskitem.Item{Text: line}); err != nil {
 		return err
 	}
 

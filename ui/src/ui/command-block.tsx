@@ -30,7 +30,7 @@ export function CommandBlock({ command, dir, className }: { command: string; dir
   return (
     <div className={clsx('min-w-0', className)}>
       <div className="relative">
-        <pre className="m-0 overflow-x-auto rounded-lg border border-line bg-raised py-1.5 pr-9 pl-2.5 font-mono text-[12px] leading-snug break-all whitespace-pre-wrap">
+        <pre className="m-0 overflow-x-auto rounded-lg border border-line bg-raised py-1.5 pr-9 pl-2.5 font-mono text-12 leading-snug break-all whitespace-pre-wrap">
           {text}
         </pre>
         <button

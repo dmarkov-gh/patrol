@@ -308,7 +308,7 @@ export function TilesDemo({ fixture }: { fixture?: Fixture }) {
         <div inert className="card w-[430px] max-w-full p-3">
           {(['pets', 'list', 'mini'] as const).map(mode => (
             <div key={mode} className="mb-3 last:mb-0">
-              <div className="mb-1 font-mono text-[11px] text-faint">{mode}</div>
+              <div className="mb-1 font-mono text-time text-faint">{mode}</div>
               <CrewList entries={entries} mode={mode} />
             </div>
           ))}

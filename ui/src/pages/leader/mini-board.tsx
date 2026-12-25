@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Check, Clock, Hand, Play, type LucideIcon } from 'lucide-react'
+import { Check, Clock, Hand, Hourglass, Play, type LucideIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { href } from '../../lib/route'
@@ -11,7 +11,13 @@ import type { StepperGroup } from './board'
 // One fact of the mini board: a group's count and its note, shown on hover.
 export type MiniRow = { id?: StepperGroup['id']; label: string; n: number; tone?: Tone; note?: string }
 
-const GROUP_ICON: Record<StepperGroup['id'], LucideIcon> = { yours: Hand, work: Play, queued: Clock, closed: Check }
+const GROUP_ICON: Record<StepperGroup['id'], LucideIcon> = {
+  yours: Hand,
+  work: Play,
+  queued: Clock,
+  landed: Hourglass,
+  closed: Check,
+}
 
 export const capCount = (n: number): string => (n > 99 ? '99+' : String(n))
 
@@ -19,6 +25,7 @@ const GROUP_TONE: Record<StepperGroup['id'], Tone | undefined> = {
   yours: 'you',
   work: 'work',
   queued: undefined,
+  landed: 'work',
   closed: 'done',
 }
 
@@ -74,9 +81,9 @@ export function MiniBoard({ role, rows = [], to }: { role: string; rows?: MiniRo
       aria-label="Open the Board"
       data-miniboard
       data-flash={flash}
-      className="group relative mt-2 flex w-30 max-w-full flex-none flex-col gap-1 rounded-xl border border-line bg-bg/60 px-3 py-2 text-[12px] transition-[color,background-color,border-color,box-shadow] hover:border-accent/50 hover:bg-hover/60 focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:outline-none data-[flash]:ring-2 motion-reduce:transition-none"
+      className="group relative mt-2 flex w-30 max-w-full flex-none flex-col gap-1 rounded-xl border border-line bg-bg/60 px-3 py-2 text-12 transition-[color,background-color,border-color,box-shadow] hover:border-accent/50 hover:bg-hover/60 focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:outline-none data-[flash]:ring-2 motion-reduce:transition-none phone:min-h-[44px] phone:w-full phone:flex-row phone:flex-wrap phone:items-center phone:gap-4"
     >
-      <span className="text-[10px] font-semibold tracking-wide text-faint uppercase">Board</span>
+      <span className="text-10 font-semibold tracking-wide text-faint uppercase">Board</span>
       {any ? (
         rows.map(r => {
           const Icon = r.id ? GROUP_ICON[r.id] : undefined
@@ -103,7 +110,7 @@ export function MiniBoard({ role, rows = [], to }: { role: string; rows?: MiniRo
       )}
       <span
         role="tooltip"
-        className="pointer-events-none absolute top-0 right-full z-30 mr-1 hidden w-max max-w-[80vw] flex-col gap-1 rounded-lg border border-line bg-panel p-2.5 text-[11.5px] shadow-lg shadow-black/30 group-hover:flex group-focus-visible:flex"
+        className="pointer-events-none absolute top-0 right-full z-30 mr-1 hidden w-max max-w-[80vw] flex-col gap-1 rounded-lg border border-line bg-panel p-2.5 text-meta shadow-lg shadow-black/30 group-hover:flex group-focus-visible:flex"
       >
         {rows.map(r => (
           <span key={r.label} className="flex flex-col">

@@ -78,7 +78,7 @@ function SubscriptionDetail({ s }: { s: SubscriptionRow }) {
   if (!firings.length) head = 'No firings'
   else if (capped) head = `Firings, newest ${firings.length} of ${s.fired_count}`
   return (
-    <div className="mt-1 mb-1 flex flex-col gap-2 text-[11.5px] text-mute">
+    <div className="mt-1 mb-1 flex flex-col gap-2 text-meta text-mute">
       <Fields id={'subscription-' + s.id + ':fields'} fields={fields} />
       <div>
         {capped ? (
@@ -128,7 +128,7 @@ function SubscriptionLine({ s }: { s: SubscriptionRow }) {
       }
       right={
         <>
-          <span className="text-[11.5px] leading-snug">
+          <span className="text-meta leading-snug">
             <ToneText tone={tone}>{s.state}</ToneText>
           </span>
           <div className="flex items-center gap-1.5">
@@ -173,15 +173,15 @@ function SubscriptionLine({ s }: { s: SubscriptionRow }) {
         </>
       }
     >
-      <div className="font-mono text-[12px] break-words text-fg" title={s.filter}>
+      <div className="font-mono text-12 break-words text-fg" title={s.filter}>
         {s.filter || 'any event'}
       </div>
       {s.text && (
-        <div className="mt-0.5 line-clamp-2 text-[12px] break-words text-mute" title={s.text}>
+        <div className="mt-0.5 line-clamp-2 text-12 break-words text-mute" title={s.text}>
           {s.text}
         </div>
       )}
-      <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[11.5px] text-mute">
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-meta text-mute">
         <span className="tabular-nums">fired {s.fired_count}</span>
         {s.last_fired_at ? <Age epoch={s.last_fired_at} className="text-faint" /> : null}
         {s.failures > 0 && <span className="t-fail tone tabular-nums">{s.failures} failures</span>}
@@ -198,7 +198,7 @@ function SubscriptionLine({ s }: { s: SubscriptionRow }) {
         </button>
       </div>
       {s.state !== 'open' && s.reason && (
-        <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 text-[11.5px] text-mute">
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 text-meta text-mute">
           <Tag tone={failed ? 'fail' : undefined}>{s.reason}</Tag>
           {s.closed_at ? <Age epoch={s.closed_at} className="text-faint" /> : null}
         </div>
@@ -262,7 +262,7 @@ export function SubscriptionsPage() {
       />
       <div className="flex min-w-0 flex-col gap-3">
         {loaded || win.err ? (
-          <div className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
+          <div data-sub-block="Subscriptions" className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
             {loaded ? (
               <SubscriptionList
                 rows={win.entries}

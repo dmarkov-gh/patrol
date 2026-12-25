@@ -13,6 +13,7 @@ import (
 	"patrol/internal/contract"
 	"patrol/internal/dashboard"
 	"patrol/internal/leader"
+	"patrol/internal/proposal"
 	"patrol/internal/scheduler"
 	"patrol/internal/session"
 	"patrol/internal/tasks"
@@ -170,14 +171,10 @@ func TestApproveDesignHash(t *testing.T) {
 		noErrT(t, err)
 	}
 	shown := func() string {
-		stage := tasks.StageDesign
+		d, diff, err := p.tasks.PendingDesign(ctx, "DEMO-1")
+		noErrT(t, err)
 
-		views, err := p.designViews(ctx, []tasks.Task{{Key: "DEMO-1", Stage: &stage}})
-		if err != nil || views["DEMO-1"].Hash == "" {
-			t.Fatalf("board designs %+v %v, want a hash", views, err)
-		}
-
-		return views["DEMO-1"].Hash
+		return tasks.DesignHash(d, &diff)
 	}
 	refused := func(why, hash string) {
 		before := partsByName(t, p)
@@ -540,6 +537,34 @@ func TestTapShipRefusedWhileAmended(t *testing.T) {
 
 	if err = d.Answer(ctx, ask, "Rework", "again", nil, nil); err != nil {
 		t.Errorf("rework while amended: %v", err)
+	}
+}
+
+func TestTapShipRefusedWhileProposed(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := designPatrol(t), t.Context()
+	p.web = &web.Server{}
+	p.proposals = proposal.New(p.db)
+	d := desk{p: p}
+	id, ask := askingPart(t, p)
+
+	_, err := p.proposals.Add(ctx, &proposal.Draft{Task: "DEMO-1", Author: "coder", Target: proposal.Repo, Repo: "svc/api",
+		Branch: "DEMO-1-api", Root: t.TempDir(), Path: "Makefile", Why: "test", Data: []byte("x:\n")})
+	noErrT(t, err)
+
+	const want = "apply or reject it first"
+
+	if err = d.Answer(ctx, ask, "Ship", "", nil, nil); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("answer Ship while proposed: %v", err)
+	}
+
+	if err = p.tapAsk(ctx, id, tracker.ActShip, ""); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("ship tap while proposed: %v", err)
+	}
+
+	if err = d.Answer(ctx, ask, "Rework", "again", nil, nil); err != nil {
+		t.Errorf("rework while proposed: %v", err)
 	}
 }
 

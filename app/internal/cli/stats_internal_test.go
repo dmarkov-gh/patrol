@@ -252,6 +252,54 @@ func TestStatsStoredChainParts(t *testing.T) {
 	}
 }
 
+//nolint:paralleltest // swaps os.Stdout and os.Stderr
+func TestStatsStoredChainReviews(t *testing.T) {
+	k, db := statsStore(t)
+	ctx := t.Context()
+	tr := tracker.New(db)
+
+	ids, err := tr.FileParts(ctx, "T-1", "planner", []tracker.PartSpec{{Name: "api", Repo: "grp/svc", Branch: "T-1-api",
+		Title: "Part api", Items: []string{"add the api file"}, DoneWhen: []string{"api exists"}, Size: tracker.SizeS}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, uerr := db.ExecContext(ctx, `UPDATE item SET state = 'working', kind = 'review', task = ''`); uerr != nil {
+		t.Fatal(uerr)
+	}
+
+	for _, step := range []string{tracker.StepReview, tracker.StepRefute, tracker.StepReview} {
+		st, serr := tr.StartStep(ctx, ids[0], step, tracker.RoleReviewer, tracker.Tier{})
+		if serr != nil {
+			t.Fatal(serr)
+		}
+
+		name := tracker.StepSession(ids[0], tracker.RoleReviewer, st.ID)
+		if nerr := launch.New(db).Note(ctx, &launch.Launch{Session: name, Kind: "step", ClaudeID: name}); nerr != nil {
+			t.Fatal(nerr)
+		}
+
+		if _, eerr := tr.EndStep(ctx, st.ID, &tracker.End{Result: tracker.ResFindings}); eerr != nil {
+			t.Fatal(eerr)
+		}
+
+		// the next step is of a new attempt
+		if _, uerr := db.ExecContext(ctx, `UPDATE item SET attempt = attempt + 1`); uerr != nil {
+			t.Fatal(uerr)
+		}
+	}
+
+	_, out, _, err := runStatsStored(t, k, "-b", "chain")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	row := strings.Fields(out)
+	if strings.Join(row[:min(3, len(row))], " ") != "review reviewer 1" || strings.Contains(out, "landed") {
+		t.Errorf("chain of a review:\n%s", out)
+	}
+}
+
 func TestChainGroups(t *testing.T) {
 	t.Parallel()
 

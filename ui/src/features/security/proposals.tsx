@@ -1,5 +1,5 @@
 import { Check, X } from 'lucide-react'
-import { Fragment } from 'react'
+import { Fragment, type ReactNode } from 'react'
 
 import { actorOf, Age, Cmd, patchCounts, Tag, useBoard, useHeldCommand, DiffCounts as Counts } from '../../sdk'
 
@@ -58,6 +58,8 @@ export function ProposalCounts({ p }: { p: Proposal }) {
 }
 
 function applyConfirm(p: Proposal) {
+  // Apply of a setting keeps the file's other edits.
+  if (p.setting) return 'Set ' + p.setting.key + ' to ' + p.setting.value + '?'
   if (p.delete) return p.stale ? 'The file changed since; delete ' + p.path + '?' : 'Delete ' + p.path + '?'
   return p.stale ? 'The file changed since; write ' + p.path + ' over it?' : 'Write ' + p.path + '?'
 }
@@ -69,24 +71,25 @@ function ProposalError({ id }: { id: number }) {
   )
   if (!failed) return null
   return (
-    <span role="alert" className="tone t-fail min-w-0 text-[12.5px] break-words">
+    <span role="alert" className="tone t-fail min-w-0 text-12h break-words">
       {failed.cmd} failed: {failed.error}
     </span>
   )
 }
 
 // Apply sends the hash of the file the page showed, so a file changed since is refused instead of overwritten.
-export function ProposalActions({ p }: { p: Proposal }) {
+export function ProposalActions({ p, cues }: { p: Proposal; cues?: { apply: ReactNode; reject: ReactNode } }) {
   const hold = useHeldCommand('proposal:' + p.id, String(p.id))
   if (!isOpen(p)) return null
   const apply = { id: p.id, sha256: p.current || '-' }
   return (
-    <>
+    <span data-act-row data-act-name={p.path} className="contents">
       <Cmd
         cmd=""
         onPress={() => void hold.send('proposal-apply', apply)}
         busy={hold.held}
         icon={<Check className="size-3.5" />}
+        cue={cues?.apply}
         label="Apply"
         tone="you"
         disabled={!!p.error || p.cut}
@@ -102,20 +105,68 @@ export function ProposalActions({ p }: { p: Proposal }) {
         onPress={() => void hold.send('proposal-reject', { id: p.id })}
         busy={hold.held}
         icon={<X className="size-3.5" />}
+        cue={cues?.reject}
         label="Reject"
         tone="fail"
-        confirm={'Reject ' + p.path + '?'}
+        confirm={'Reject ' + (p.setting ? p.setting.key + ' → ' + p.setting.value : p.path) + '?'}
         title="Drop the proposal and tell its author"
       />
       <ProposalError id={p.id} />
-    </>
+    </span>
+  )
+}
+
+const changedLines = (patch: string) => patch.split('\n').filter(l => /^[+-](?![+-]{2} )/.test(l))
+
+// A recommendation's diff and the agent's case for it, drawn as plain text: patrol checks none of it.
+export function SettingAdvice({ p }: { p: Proposal }) {
+  const s = p.setting
+  if (!s) return null
+  const texts = [
+    ['why', s.why],
+    ['reading', s.reading],
+    ['expected gain', s.expect],
+    ['risk', s.risk],
+    ['read after', s.read_after],
+  ]
+  const lines = changedLines(p.patch ?? '')
+  return (
+    <div className="flex min-w-0 flex-col gap-2 pt-1.5 pb-2">
+      {lines.length > 0 && (
+        <div className="overflow-hidden rounded-lg border border-line font-mono text-12">
+          <div className="px-2 py-0.5 text-mute">{p.path.slice(p.path.lastIndexOf('/') + 1)}</div>
+          {lines.map((l, i) => (
+            <div key={i} className={'tone flex gap-3 px-2 ' + (l.startsWith('+') ? 't-done' : 't-fail')}>
+              <span aria-hidden>{l[0]}</span>
+              <span className="min-w-0 break-words whitespace-pre-wrap">{l.slice(1)}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="t-claude border-l-2 border-[var(--t)] pl-2.5">
+        <div className="text-label tracking-wide text-mute uppercase">{s.agent} writes · not checked by patrol</div>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4">
+          {texts.map(([name, text]) => (
+            <Fragment key={name}>
+              <dt className="text-mute">{name}</dt>
+              <dd className="break-words">{text}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      </div>
+      {p.error && (
+        <span role="alert" className="tone t-fail break-words">
+          cannot apply: {p.error}
+        </span>
+      )}
+    </div>
   )
 }
 
 // One line of the proposal: where it goes, the file, why and its state.
 export function ProposalSummary({ p }: { p: Proposal }) {
   return (
-    <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-[13px]">
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-body">
       <TargetTag p={p} />
       <span className="font-mono">{p.path}</span>
       {p.delete && <Tag tone="fail">delete</Tag>}
@@ -172,7 +223,7 @@ export function ProposalMark({ p }: { p: Proposal }) {
   return (
     <div
       id={'proposal-' + p.id}
-      className="t-claude flex min-w-0 flex-col gap-1 border-l-2 border-[var(--t)] py-1 pl-2.5 text-[12.5px]"
+      className="t-claude flex min-w-0 flex-col gap-1 border-l-2 border-[var(--t)] py-1 pl-2.5 text-12h"
     >
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
         <Tag tone="claude">proposed</Tag>
@@ -181,10 +232,10 @@ export function ProposalMark({ p }: { p: Proposal }) {
         </Tag>
         <span className="min-w-0 break-words text-mute">{p.why}</span>
       </div>
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-[11.5px] text-mute">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-meta text-mute">
         <MarkState p={p} />
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-mute">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-meta text-mute">
         <span>{authorLabel(p)}</span>
         <span>·</span>
         <Age epoch={p.at} className="text-faint" />

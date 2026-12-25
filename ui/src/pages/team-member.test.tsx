@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { pageBlocks } from '../app/blocks'
 import { testArea, testBoard } from '../fixtures/test-board'
 import { GROUPS, KIT_ITEMS } from '../features/page'
 import { PanelContext } from '../lib/route'
@@ -12,7 +13,7 @@ import { memberLine, MemberPage, MemberView, tabOfAnchor, type MemberData } from
 
 import type { Run, StoredAsk } from '../api/area'
 import type { Member } from '../api/roster'
-import type { CommandRow, DeckLine, DeliveryPage, DeliveryRow, FeatureRow, InstructionRow } from '../api/web'
+import type { Cans, CommandRow, DeckLine, DeliveryPage, DeliveryRow, FeatureRow, InstructionRow } from '../api/web'
 import type { AreaCard, Move, Said, SessionRow } from '../lib/types'
 
 const hold = vi.hoisted(
@@ -38,6 +39,12 @@ vi.mock('../lib/store', async orig => {
   const b = () =>
     testBoard({
       areas: hold.areas,
+      steward: {
+        issues: [{ id: 12, category: 'bug', text: 'T', source: 'user', age: '1h', at: 1, state: 'landed' }],
+        busy: 0,
+        slots: 1,
+        in_work: 0,
+      },
       agent_chats: hold.chats,
       moves: [
         ...hold.asks.map(a => ({
@@ -214,7 +221,7 @@ const data = (over: Partial<MemberData> = {}): MemberData => ({
 
 const view = (
   over: Partial<MemberData> = {},
-  extra: { file?: number; showFile?: boolean; opens?: string; memoryText?: string } = {},
+  extra: { file?: number; showFile?: boolean; opens?: string; memoryText?: string; memoryFile?: string } = {},
 ) => render(<MemberView {...data(over)} file={0} showFile={false} {...extra} />)
 
 const tabButtons = () => [...(screen.queryByRole('tablist')?.querySelectorAll('button') ?? [])]
@@ -747,18 +754,15 @@ describe('MemberView wide', () => {
       </PanelContext.Provider>,
     )
 
-  it('draws no hero: no scene, title line, feature chips, meta or Message, Chat buttons', () => {
+  it('draws the hero with the head in its band: one scene, title line and feature chips', () => {
     const features: FeatureRow[] = [{ name: 'issues', live: true, ready: true, lead: 'keeper' }]
     const { container } = wide({ m: member({ prompts: ['.claude/agents/keeper.md'] }), features })
-    expect(container.querySelector('[data-testid="scene"]')).toBeNull()
-    expect(container.querySelector('[data-testid="title-buttons"]')).toBeNull()
-    expect(container.querySelector('[data-testid="page-slot"]')).toBeNull()
-    expect(screen.queryByRole('group', { name: 'Actions' })).toBeNull()
-    expect(screen.queryByRole('group', { name: 'Features' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /^(Message|Deep pass|Chat)/ })).toBeNull()
-    expect(screen.queryByRole('link', { name: /^Message/ })).toBeNull()
-    expect(container.textContent).not.toContain('read-only')
-    expect(container.textContent).not.toContain('scope patrol')
+    const hero = container.querySelector('[data-hero]')
+    expect(container.querySelectorAll('[data-hero]')).toHaveLength(1)
+    expect(hero?.querySelectorAll('[data-testid="scene"]')).toHaveLength(1)
+    expect(hero?.querySelector('[data-testid="title-buttons"]')).not.toBeNull()
+    expect(hero?.contains(screen.getByRole('heading', { level: 1 }))).toBe(true)
+    expect(screen.getAllByRole('group', { name: 'Features' })).toHaveLength(1)
   })
 
   it('keeps the head, the agent’s failed command alert once, History and the tabs', () => {
@@ -797,12 +801,13 @@ describe('MemberView page menu item', () => {
     expect([...screen.getByRole('menu').children].map(i => i.textContent)).toEqual(['Message', 'Copy link'])
   })
 
-  it('shows it once at wide, in the head’s ⋯', () => {
-    pinned(false)
+  it('shows it once in Bridge too, in the hero’s ⋯', () => {
+    const { container } = pinned(false)
     const more = screen.getAllByRole('button', { name: 'More' })
     expect(more).toHaveLength(1)
+    expect(container.querySelector('[data-testid="title-buttons"]')?.contains(more[0])).toBe(true)
     open(more[0])
-    expect([...screen.getByRole('menu').children].map(i => i.textContent)).toEqual(['Copy link'])
+    expect([...screen.getByRole('menu').children].map(i => i.textContent)).toEqual(['Message', 'Copy link'])
   })
 })
 
@@ -973,6 +978,7 @@ describe('MemberView tabs', () => {
     expect(subs?.textContent).toContain('Listens to')
     expect(subs?.textContent).toContain('#7')
     expect(subs?.textContent).toContain('item.state · item 12')
+    expect(subs?.querySelector('li')?.textContent).toContain('landed')
     expect(subs?.textContent).toContain('after 24h')
     expect(subs?.textContent).toContain('standing')
     expect(subs?.textContent).toContain('read patrol.log for slow board builds')
@@ -1001,6 +1007,18 @@ describe('MemberView tabs', () => {
     expect(await screen.findByText('job 30')).toBeTruthy()
     expect(tabButton('Inbox')?.textContent).toContain('35')
     expect(screen.getByRole('button', { name: 'Show more 5' })).toBeTruthy()
+  })
+
+  it('opens the tab its address names, and another one when the address moves', async () => {
+    const { rerender } = render(<MemberPage {...{ role: 'keeper', part: 'pins' }} />)
+    expect(activeTab()).toBe('Pins')
+    rerender(<MemberPage {...{ role: 'keeper', part: 'banter' }} />)
+    await waitFor(() => expect(activeTab()).toBe('Banter'))
+  })
+
+  it('opens the Memory file its address names', async () => {
+    view({ memory: ['notes.md', 'plans/a.md'] }, { opens: 'memory', memoryFile: 'plans/a.md' })
+    await waitFor(() => expect(memoryFileMock.mock.calls.at(-1)?.slice(0, 2)).toEqual(['keeper', 'plans/a.md']))
   })
 
   it('links the Deliveries of the Inbox to the member’s Deliveries page', () => {
@@ -1084,6 +1102,31 @@ describe('MemberView tabs', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Run steward/deep' }))
     })
     expect(runMock).toHaveBeenCalledWith('area-deep', { name: 'steward' })
+  })
+
+  it('opens the last deep run as a chat, Continue only with its conversation kept', async () => {
+    const deep = (can: Cans) => ({
+      name: 'store/deep',
+      label: 'deep',
+      owner: 'keeper',
+      does: [],
+      state: 'ok' as const,
+      every: '1d',
+      ran: now - 60,
+      area_run: 12,
+      can,
+    })
+    const first = view({ card: keeper({ deep: deep({ fresh: true }) }) })
+    openTab('Jobs')
+    expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Fresh' })).toBeTruthy()
+    first.unmount()
+    view({ card: keeper({ deep: deep({ continue: true, fresh: true }) }) })
+    openTab('Jobs')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    })
+    expect(runMock).toHaveBeenCalledWith('result-chat', { id: 'area:keeper:12', kind: 'deep' })
   })
 
   it('folds each job’s run history and reads it by the job’s name', async () => {
@@ -1501,9 +1544,83 @@ describe('MemberView banter', () => {
     ])
   })
 
+  it('walks Asks and Banter as blocks of their own, in the drawn order', () => {
+    view({ asks: [ask({ id: 7, text: 'Decide the retry budget' })] })
+    const names = pageBlocks().map(b => b.name)
+    expect(names.filter(n => /asks|banter/.test(n))).toEqual(['asks', 'banter'])
+    expect(document.querySelector('[data-sub-block="Banter"] #st-area-asks')).toBeNull()
+  })
+
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])('passes Escape from the reply field on to the page in Bridge alone (panel %s)', (panel, times) => {
+    const onKey = vi.fn()
+    addEventListener('keydown', onKey)
+    render(
+      <PanelContext.Provider value={panel}>
+        <MemberView {...data({ asks: [ask({ id: 7, text: 'Decide the retry budget' })] })} file={0} showFile={false} />
+      </PanelContext.Provider>,
+    )
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Reply to ask 7' }), { key: 'Escape' })
+    removeEventListener('keydown', onKey)
+    expect(onKey).toHaveBeenCalledTimes(times)
+  })
+
   it('shows no Asks section while the member has no open asks', () => {
     const { container } = view({ asks: [ask({ id: 9, agent: 'guard', text: 'Other agent ask' })] })
     expect(container.querySelector('#st-area-asks')).toBeNull()
+  })
+})
+
+// Stays above every test that opens Design: it covers a rule anchor arriving before the tab's lazy module.
+describe('MemberView rule anchor', () => {
+  it('opens Design on a rule anchor', async () => {
+    const resizes: (() => void)[] = []
+    const observer = globalThis.ResizeObserver
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(run: () => void) {
+          resizes.push(run)
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    )
+    const scrolled: Element[] = []
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this)
+    }
+    try {
+      location.hash = '#/team/designer#rule-tones'
+      const { container } = render(
+        <PanelContext.Provider value={true}>
+          <MemberView
+            {...data({ m: withPanels('designer', ['kit', 'docs']), card: testArea('designer') })}
+            file={0}
+            showFile={false}
+          />
+        </PanelContext.Provider>,
+      )
+      expect(activeTab()).toBe('Design')
+      const heading = await waitFor(() => {
+        const found = container.querySelector('#rule-tones')
+        expect(found).not.toBeNull()
+        return found
+      })
+      await waitFor(() => expect(scrolled).toContain(heading))
+      const landed = scrolled.length
+      act(() => resizes.forEach(run => run()))
+      expect(resizes.length).toBeGreaterThan(0)
+      expect(scrolled).toHaveLength(landed)
+      expect(scrolled.at(-1)).toBe(heading)
+    } finally {
+      Element.prototype.scrollIntoView = original
+      vi.stubGlobal('ResizeObserver', observer)
+    }
   })
 })
 
@@ -1520,12 +1637,16 @@ describe('MemberView panels', () => {
     await waitFor(() => expect(kitLink().getAttribute('title')).toBe(`${GROUPS.length} groups · ${KIT_ITEMS} items`))
   })
 
-  it('links the UI kit and opens the docs/ui anchors from the docs panel', () => {
+  it('links the UI kit and opens the docs/ui anchors from the docs panel', async () => {
     const { container } = view({ m: withPanels('designer', ['kit', 'docs']), card: testArea('designer') })
     expect(tabNames()).toEqual(['Banter', 'Pins', 'Design'])
     expect(kitLink().textContent).toBe('UI kit')
     expect(kitLink().querySelector('svg')).not.toBeNull()
     openTab('Design')
+    await waitFor(() => expect(container.querySelector('#st-area-agent')).not.toBeNull())
+    expect([...container.querySelectorAll('[id^="st-area-"]')].map(e => e.id)).toEqual(
+      expect.arrayContaining(['st-area-rule-cites', 'st-area-rules', 'st-area-pages', 'st-area-ux', 'st-area-agent']),
+    )
     const ids = ['rule-tones', 'rule-controls', 'rule-motion-and-themes', 'rule-type', 'rule-layout', 'rule-pages']
     for (const id of [...ids, 'rule-leader-pages']) {
       expect(container.querySelector('#' + id), id).not.toBeNull()
@@ -1539,14 +1660,14 @@ describe('MemberView panels', () => {
     expect(container.textContent).not.toMatch(/Owner:/)
   })
 
-  it.each(['/?in=cmux', '/?in=cmux&wide'])('opens the UI kit as its own tab from %s, never wide', url => {
+  it.each(['/?in=cmux', '/?in=cmux&bridge'])('opens the UI kit as its own tab from %s, never Bridge', url => {
     history.replaceState(null, '', url)
     view({ m: withPanels('designer', ['kit']), card: testArea('designer') })
     const click = new MouseEvent('click', { bubbles: true, cancelable: true })
     kitLink().dispatchEvent(click)
     expect(click.defaultPrevented).toBe(true)
     expect(runMock).toHaveBeenCalledWith('kit', { route: 'patrol/feature/page/ui-kit' })
-    expect(runMock).not.toHaveBeenCalledWith('wide', expect.anything())
+    expect(runMock).not.toHaveBeenCalledWith('bridge', expect.anything())
     history.replaceState(null, '', '/')
   })
 
@@ -1583,50 +1704,6 @@ describe('MemberView panels', () => {
 })
 
 describe('MemberView anchors', () => {
-  it('opens Design on a rule anchor', async () => {
-    const resizes: (() => void)[] = []
-    const observer = globalThis.ResizeObserver
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(run: () => void) {
-          resizes.push(run)
-        }
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    )
-    const scrolled: Element[] = []
-    const original = Element.prototype.scrollIntoView
-    Element.prototype.scrollIntoView = function (this: Element) {
-      scrolled.push(this)
-    }
-    try {
-      location.hash = '#/team/designer#rule-tones'
-      const { container } = render(
-        <PanelContext.Provider value={true}>
-          <MemberView
-            {...data({ m: withPanels('designer', ['kit', 'docs']), card: testArea('designer') })}
-            file={0}
-            showFile={false}
-          />
-        </PanelContext.Provider>,
-      )
-      expect(activeTab()).toBe('Design')
-      const heading = container.querySelector('#rule-tones')
-      await waitFor(() => expect(scrolled).toContain(heading))
-      const landed = scrolled.length
-      act(() => resizes.forEach(run => run()))
-      expect(resizes.length).toBeGreaterThan(0)
-      expect(scrolled).toHaveLength(landed)
-      expect(scrolled.at(-1)).toBe(heading)
-    } finally {
-      Element.prototype.scrollIntoView = original
-      vi.stubGlobal('ResizeObserver', observer)
-    }
-  })
-
   it('scrolls the page to the tab strip on a panel anchor', async () => {
     const scrolled: Element[] = []
     const original = Element.prototype.scrollIntoView

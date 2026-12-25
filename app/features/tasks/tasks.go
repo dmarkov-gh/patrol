@@ -35,7 +35,6 @@ const (
 	agentSteward   = "steward"
 	agentInspector = "inspector"
 	agentEditor    = "editor"
-	routePocket    = "pocket"
 )
 
 // The event kinds the row and the board sections share.
@@ -64,6 +63,7 @@ func Row() sdk.Entry {
 		Expert: agentForeman,
 		Scripts: []sdk.Script{
 			{Name: "stuck", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
+			{Name: "health", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 		},
 		Deep:   24 * time.Hour,
 		Route:  Name,
@@ -108,7 +108,7 @@ func grants() []sdk.Grant {
 
 	return append(out, []sdk.Grant{
 		{Verb: "chat done", To: []string{chat, research, agentChat, worktreeChat, reposChat}},
-		{Verb: "chat research", To: []string{chat}},
+		{Verb: "chat research", To: []string{chat, research}},
 		{Verb: "check", To: []string{task, chat, worktreeChat, reposChat}},
 		{Verb: "epic sync", To: []string{task, chat}},
 		{Verb: "mr", To: []string{task, chat}},
@@ -209,8 +209,8 @@ func taskCommands() []sdk.Command {
 		[]sdk.Command{
 			sdk.PageCommand(sdk.CmdStart, task, sdk.Field("text", sdk.ArgText).Opt()), sdk.PageCommand(sdk.CmdStartAll),
 			sdk.PageCommand(sdk.CmdTaskChat, slices.Concat([]sdk.Arg{task}, tier, []sdk.Arg{sdk.Pick("browser", "none", "chrome", "cmux")})...),
-			sdk.PageCommand(sdk.CmdSeen, task, sdk.Field("upto", sdk.ArgID).Opt()).OnTailnet(),
-			sdk.PageCommand(CmdDesignApprove, task, sdk.Field("hash", sdk.ArgDigest).Opt()).OnTailnet(),
+			sdk.PageCommand(sdk.CmdSeen, task, sdk.Field("upto", sdk.ArgID).Opt()),
+			sdk.PageCommand(CmdDesignApprove, task, sdk.Field("hash", sdk.ArgDigest).Opt()),
 			sdk.PageCommand(CmdReposChat, slices.Concat([]sdk.Arg{sdk.Field("repos", sdk.ArgPaths), sdk.Field("branch", sdk.ArgBranch).Opt()},
 				tier, []sdk.Arg{sdk.Pick("browser", "cmux", "none")})...),
 			sdk.PageCommand(sdk.CmdMerge, mr, sdk.Field("sha", sdk.ArgSHA), releaseTag, sdk.Flag("minor")),
@@ -287,11 +287,9 @@ func Declaration() sdk.Module {
 		},
 		Commands: slices.Concat(taskCommands(), requestCommands(), rolloutCommands(), partCommands()),
 		Sections: []sdk.BoardSection{
-			{Key: "tasks", Routes: []string{sdk.AllRoutes, routePocket}, Kinds: sectionKinds(), Keeper: true,
+			{Key: "tasks", Routes: []string{sdk.AllRoutes}, Kinds: sectionKinds(), Keeper: true,
 				Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks, sdk.TopicSessions}},
-			{Key: "designs", Routes: []string{routePocket}, Kinds: sectionKinds(), Keeper: true,
-				Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks, sdk.TopicSessions}},
-			{Key: "groups", Routes: []string{sdk.AllRoutes, routePocket}, Kinds: sectionKinds(), Keeper: true,
+			{Key: "groups", Routes: []string{sdk.AllRoutes}, Kinds: sectionKinds(), Keeper: true,
 				Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks, sdk.TopicSessions}},
 			{Key: "open_epics", Routes: []string{Name}, Kinds: sectionKinds(), Keeper: true,
 				Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks, sdk.TopicSessions}},

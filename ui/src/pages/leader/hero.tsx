@@ -3,18 +3,18 @@ import { ChevronRight, CirclePause, CirclePlay, Hand } from 'lucide-react'
 import { useContext, useMemo, type ReactNode } from 'react'
 
 import { useLeaderBeats, useNavNow } from '../../app/nav-marks'
-import { usePair } from '../../app/wide-link'
+import { WalkContext, type DeskPage } from '../../app/walk'
 import { awayOf, featureOff, leaderTip } from '../../lib/board'
 import { controlTip, tipped } from '../../lib/controls'
-import { go } from '../../lib/route'
+import { go, href, usePanel } from '../../lib/route'
 import { useBoardKey, useNow } from '../../lib/store'
 import { Sockets, type SlotItem } from '../../scene/beats'
 import { Critter, type Pose } from '../../scene/critter'
-import { Hero, toSays } from '../../scene/hero'
+import { Hero, HeroBand, toSays } from '../../scene/hero'
 import { Spots, type Face, type Say } from '../../scene/spots'
 import { Cmd } from '../../ui/cmd'
-import { WideMark } from '../../ui/marks'
 import { PageMenuContext } from '../../ui/page-head'
+import { LaneRow } from './compact'
 import { MiniBoard, type MiniRow } from './mini-board'
 import { working } from './next-run'
 import {
@@ -26,6 +26,7 @@ import {
   leaderMeta,
   leaderName,
   leaderOf,
+  runsOf,
   STEWARD,
   type Word,
 } from './leader'
@@ -74,6 +75,7 @@ export function AskRow({
   mood = 'asks',
   lead,
   step,
+  desk,
 }: {
   role: string
   // Also names the row for the hero, which turns its critter to a new one.
@@ -85,14 +87,18 @@ export function AskRow({
   mood?: Pose
   lead?: ReactNode
   step?: string
+  // The row it stands for: where that desk is drawn a click picks the row instead of opening `to`.
+  desk?: { page: DeskPage; of: string }
 }) {
-  const { paired } = usePair()
   const c = useCritter(role)
+  const walk = useContext(WalkContext)
   return (
     <button
       type="button"
       data-ask={refText}
-      onClick={() => go(...to)}
+      onClick={() => {
+        if (!(desk && walk?.pick?.(desk.page, desk.of))) go(...to)
+      }}
       title={`${refText} · ${text}`}
       className={clsx(
         't-' + tone,
@@ -103,12 +109,12 @@ export function AskRow({
         <Critter kind={c.kind} name={c.name} mood={mood} size={30} />
       </span>
       {lead && <span className="flex flex-none items-center">{lead}</span>}
-      <span className="tone flex-none font-mono text-[12px]">{refText}</span>
-      <span className="min-w-0 flex-1 truncate text-[12.5px]">{text}</span>
-      {step && <span className="flex-none rounded bg-hover px-1.5 py-px text-[11px] text-mute">{step}</span>}
-      <span className="tone flex flex-none items-center text-[12px] font-medium transition-all group-hover:gap-0.5">
+      <span className="tone flex-none font-mono text-12">{refText}</span>
+      <span className="min-w-0 flex-1 truncate text-12h">{text}</span>
+      {step && <span className="flex-none rounded bg-hover px-1.5 py-px text-time text-mute">{step}</span>}
+      <span className="tone flex flex-none items-center text-12 font-medium transition-all group-hover:gap-0.5">
         {verb}
-        {paired ? <WideMark className="ml-1 text-current" /> : <ChevronRight className="size-3.5" />}
+        <ChevronRight className="size-3.5" />
       </span>
     </button>
   )
@@ -123,9 +129,11 @@ const SAY: Record<string, string> = { work: 'On it', you: 'Waits for you', idle:
 
 export const leaderMood = (w: Word): Pose => MOOD[w.tone] ?? 'idle'
 
-// What the leader says with no spot to show; finishing names itself.
+const OWN_SAY: Record<string, string> = { finishing: 'Finishing', resting: 'Resting' }
+
+// What the leader says with no spot to show; finishing and resting name themselves.
 export const quietSay = (w: Word) => ({
-  text: w.state === 'finishing' ? 'Finishing' : (SAY[w.tone] ?? w.state),
+  text: OWN_SAY[w.state] ?? SAY[w.tone] ?? w.state,
   tone: w.tone,
 })
 
@@ -155,6 +163,7 @@ type LeaderHeroProps = {
   form?: ReactNode
   asks?: ReactNode
   crew?: ReactNode
+  deputy?: ReactNode // as in Hero
   // A UI kit demo: no intake control, no icons; the scene and deck come from `away`, `off` and `deck`.
   demo?: boolean
   // Read only with `demo`.
@@ -192,12 +201,17 @@ export function LeaderHero({
   form,
   asks,
   crew,
+  deputy,
   demo,
   deck: deckProp,
   away: awayProp,
   off: offProp,
 }: LeaderHeroProps) {
   const now = useNow(30_000)
+  // Bridge draws the Board block on the page, so the hero keeps no mini board.
+  const panel = usePanel()
+  const band = useContext(HeroBand)
+  const folded = !panel && !!band?.folded
   const pageMenu = useContext(PageMenuContext)
   const navNow = useNavNow(LEADER_PAGE[role])
   const beats = useLeaderBeats(role)
@@ -207,13 +221,14 @@ export function LeaderHero({
   const featured = useBoardKey(b => featureOff(b, role))
   const offTip = useBoardKey(b => leaderTip(b, role))
   const lines = useBoardKey(b => b.decks?.[role])
-  const runs = useBoardKey(b => leaderOf(b, role)?.runs)
+  const runs = useBoardKey(b => runsOf(b, role))
   const startRuns = useBoardKey(b => working(leaderOf(b, role)?.next))
   const held = useBoardKey(b => leaderOf(b, role)?.holders)
   const total = useBoardKey(b => leaderOf(b, role)?.slots ?? 0)
   const autoMeta = useBoardKey(b => leaderMeta(leaderOf(b, role)))
   const poseMood = (pose: Tone) => (pose === word.tone ? mood : (POSE_MOOD[pose] ?? mood))
-  const away = demo ? !!awayProp : awayOf(runs, word.tone !== 'idle' || mood === 'busy', now)
+  const present = word.tone !== 'idle' || word.state === 'resting' || mood === 'busy'
+  const away = demo ? !!awayProp : awayOf(runs, present, now)
   const off = demo ? offProp : featured
   const deck = useMemo(() => (demo ? deckProp : toSays(lines)), [demo, deckProp, lines])
   const meta = demo ? '' : autoMeta
@@ -246,7 +261,6 @@ export function LeaderHero({
   const quiet = on ? `intake on · waiting for new ${INTAKE_NOUN[role] ?? 'work'}` : 'intake off · nothing starts'
   return (
     <Hero
-      band
       who={role}
       act={act.line ? act : { ...act, line: quiet }}
       mascot={(size, pose) => (
@@ -263,22 +277,29 @@ export function LeaderHero({
       title={nick}
       tone={word.tone}
       now={demo ? undefined : navNow}
-      state={<StateWord word={word} />}
+      state={folded ? word.state : <StateWord word={word} />}
       note={note}
       actions={demo ? [] : [...actions, intakeItem(role, on), ...pageMenu]}
       form={form}
       stepper={
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">{lanes}</div>
-          <MiniBoard role={role} rows={board} />
-        </div>
+        folded ? (
+          lanes && <LaneRow.Provider value={href(LEADER_PAGE[role] ?? '', 'board')}>{lanes}</LaneRow.Provider>
+        ) : (
+          <div className="flex items-start gap-3 phone:flex-col phone:items-stretch">
+            <div className="min-w-0 flex-1">{lanes}</div>
+            {panel && <MiniBoard role={role} rows={board} />}
+          </div>
+        )
       }
       extra={
-        <>
-          {asks && <div className="relative mt-2.5 flex flex-col gap-1">{asks}</div>}
-          {crew}
-        </>
+        asks && (
+          <div data-page-block={band ? 'asks' : undefined} className="relative mt-2.5 flex flex-col gap-1">
+            {asks}
+          </div>
+        )
       }
+      crew={crew}
+      deputy={deputy}
     />
   )
 }

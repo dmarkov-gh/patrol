@@ -68,6 +68,8 @@ type (
 		CIOptional bool `json:"ci_optional,omitempty" yaml:"ci_optional,omitempty"`
 		// NoReview: the repo's MRs go without reviewer and approval.
 		NoReview bool `json:"no_review,omitempty" yaml:"no_review,omitempty"`
+		// NoRebase: patrol never rebases the repo's MRs on its own.
+		NoRebase bool `json:"no_rebase,omitempty" yaml:"no_rebase,omitempty"`
 		// Checks are make targets, `run:COMMAND` entries and CheckNone a part's checks step takes when the repo's CLAUDE.md
 		// names none, and CheckJSON, which it runs whatever CLAUDE.md names.
 		Checks []string `json:"checks,omitempty" yaml:"checks,omitempty"`

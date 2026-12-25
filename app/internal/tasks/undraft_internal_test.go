@@ -25,6 +25,11 @@ func fakeDraftGitLab(draft *string, discussions string, puts *[]string) *gitlab.
 
 // fakeReviewedGitLab is fakeDraftGitLab whose MR lists *reviewers; an empty *reviewers fails the MR read.
 func fakeReviewedGitLab(draft, reviewers *string, discussions string, puts *[]string) *gitlab.Client {
+	return fakeTitledGitLab(draft, reviewers, new("Draft: t"), discussions, puts)
+}
+
+// fakeTitledGitLab is fakeReviewedGitLab whose MR is titled *title.
+func fakeTitledGitLab(draft, reviewers, title *string, discussions string, puts *[]string) *gitlab.Client {
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPut:
@@ -40,7 +45,7 @@ func fakeReviewedGitLab(draft, reviewers *string, discussions string, puts *[]st
 		case strings.HasSuffix(r.URL.Path, "/merge_requests/1") && *reviewers == "":
 			w.WriteHeader(http.StatusNotFound)
 		case strings.HasSuffix(r.URL.Path, "/merge_requests/1"):
-			_, _ = w.Write([]byte(`{"state":"opened","title":"Draft: t","draft":` + *draft + `,"reviewers":` + *reviewers + `}`))
+			_, _ = w.Write([]byte(`{"state":"opened","title":"` + *title + `","draft":` + *draft + `,"reviewers":` + *reviewers + `}`))
 		default:
 			_, _ = w.Write([]byte("[]"))
 		}
@@ -127,6 +132,41 @@ func TestPushUndrafts(t *testing.T) {
 	}
 }
 
+// A push onto a reviewed MR retitles a title equal to any pushed subject and keeps another one.
+func TestPushRetitlesPatrolTitle(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ title, kept, put string }{
+		{"Draft: one", "", `"title":"Draft: three"`},
+		{"Draft: by hand", "by hand", ""},
+	} {
+		var puts []string
+
+		tk, dir := mrTasks(t, fakeTitledGitLab(new("true"), new("[]"), new(tc.title), reviewerNote, &puts))
+		ctx := t.Context()
+		w := tk.Worktree("x", "A-1")
+
+		sh(t, w, "echo g > g && git add g && git commit -q -m two && git push -q && echo h > h && git add h && git commit -q -m three")
+
+		if kept, err := tk.KeptTitle(ctx, "x", "A-1", tc.title); err != nil || kept != tc.kept {
+			t.Errorf("%s: kept %q, %v", tc.title, kept, err)
+		}
+
+		tip, _ := git(ctx, dir+"/repos/x", "rev-parse", "origin/A-1")
+		if err := tk.Log(ctx, "A-1", "push", "x A-1 "+strings.TrimSpace(tip)); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := tk.Push(ctx, "A-1", "x", "A-1", ""); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := strings.Join(puts, " "); (tc.put == "") != (got == "") || !strings.Contains(got, tc.put) {
+			t.Errorf("%s: PUTs %s, want %s", tc.title, got, tc.put)
+		}
+	}
+}
+
 // A ready MR drafted by a push whose CI failed is undrafted after the fix push.
 func TestFixPushKeepsWasReady(t *testing.T) {
 	t.Parallel()
@@ -190,7 +230,6 @@ func TestUndraftKeepsCurrentReviewers(t *testing.T) {
 
 	head, _ := git(ctx, w, "rev-parse", "HEAD")
 	draft, reviewers = "true", ""
-	puts = nil // the push retitles
 
 	if ok, err := tk.Undraft(ctx, "A-1", testMR, strings.TrimSpace(head)); err == nil || ok || len(puts) != 0 {
 		t.Fatalf("failed read: %v %v, PUTs %v", ok, err, puts)
@@ -244,7 +283,6 @@ func TestUndraftAfterUserChange(t *testing.T) {
 
 		head, _ := git(ctx, w, "rev-parse", "HEAD")
 		draft = "true"
-		puts = nil // the push retitles
 
 		ok, err := tk.Undraft(ctx, "A-1", testMR, strings.TrimSpace(head))
 		if err != nil || ok != tc.want || strings.Contains(strings.Join(puts, " "), "reviewer_ids") {

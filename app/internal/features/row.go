@@ -101,11 +101,13 @@ type (
 	}
 
 	// SidebarWorkspace is the cmux workspace ID in one Mode and Stop, the target whose pending or overdue stop the row marks;
-	// an empty ID leaves the stop marks alone.
+	// an empty ID leaves the stop marks alone. Surface is the tab of the session the row stands for, empty for the
+	// workspace's own terminal.
 	SidebarWorkspace struct {
-		ID   string `json:"id,omitempty"`
-		Mode string `json:"mode,omitempty"`
-		Stop string `json:"stop,omitempty"`
+		ID      string `json:"id,omitempty"`
+		Mode    string `json:"mode,omitempty"`
+		Stop    string `json:"stop,omitempty"`
+		Surface string `json:"surface,omitempty"`
 	}
 )
 

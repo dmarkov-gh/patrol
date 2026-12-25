@@ -6,35 +6,73 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"patrol/internal/features"
 	"patrol/internal/remote"
 )
 
+// keyring holds one-time keys until they are taken or their life ends.
+type keyring struct {
+	life time.Duration
+	mu   sync.Mutex
+	keys map[string]time.Time
+}
+
+func newKeyring(life time.Duration) *keyring {
+	return &keyring{life: life, keys: map[string]time.Time{}}
+}
+
+// mint adds a new key and drops the expired ones.
+func (k *keyring) mint() (string, error) {
+	key, err := randomHex()
+	if err != nil {
+		return "", err
+	}
+
+	k.add(key, k.life)
+
+	return key, nil
+}
+
+func (k *keyring) add(key string, life time.Duration) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	now := time.Now()
+
+	maps.DeleteFunc(k.keys, func(_ string, at time.Time) bool { return now.After(at) })
+	k.keys[key] = now.Add(life)
+}
+
+// take removes key and says whether it was live.
+func (k *keyring) take(key string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	at, ok := k.keys[key]
+	delete(k.keys, key)
+
+	return ok && time.Now().Before(at)
+}
+
 // KeyURL adds a one-time key to u, before any fragment; opening it sets the page's cookie.
 func (s *Server) KeyURL(u string) string {
-	k, err := randomHex()
+	k, err := s.keys.mint()
 	if err != nil {
 		return u
 	}
 
-	now := time.Now()
+	return withKey(u, k)
+}
 
-	s.keyMu.Lock()
-
-	for old, at := range s.keys {
-		if now.After(at) {
-			delete(s.keys, old)
-		}
-	}
-
-	s.keys[k] = now.Add(s.limits.KeyLife)
-	s.keyMu.Unlock()
-
+// withKey is u with k as its only key, before any fragment.
+func withKey(u, k string) string {
 	base, frag, hasFrag := strings.Cut(u, "#")
 
 	path, query, _ := strings.Cut(base, "?")
@@ -63,16 +101,6 @@ func randomHex() (string, error) {
 	}
 
 	return hex.EncodeToString(raw), nil
-}
-
-func (s *Server) takeKey(k string) bool {
-	s.keyMu.Lock()
-	defer s.keyMu.Unlock()
-
-	at, ok := s.keys[k]
-	delete(s.keys, k)
-
-	return ok && time.Now().Before(at)
 }
 
 func (s *Server) cookieName() string { return "patrol-" + s.port }
@@ -173,7 +201,7 @@ func (s *Server) cookieOK(w http.ResponseWriter, r *http.Request, entry features
 
 	if k := r.URL.Query().Get(keyParam); entry == features.EntryLoopback && r.Method == http.MethodGet && k != "" {
 		switch {
-		case s.takeKey(k):
+		case s.keys.take(k):
 			//nolint:gosec // loopback http cannot carry Secure
 			http.SetCookie(w, &http.Cookie{
 				Name: s.cookieName(), Value: s.secret, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,

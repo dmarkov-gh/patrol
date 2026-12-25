@@ -55,7 +55,7 @@ func (r *Land) Issue(ctx context.Context, in *flow.Input, d *flow.Decision) (str
 
 		// Before the main lock: it asks GitHub.
 		if err = r.host.PullHeld(ctx, in.Item.ID); err == nil {
-			sha, earlier, err = r.landAgain(ctx, in.Item.ID, subject, flow.PassedChecks(in), flow.PhoneTree(in))
+			sha, earlier, err = r.landAgain(ctx, in.Item.ID, subject, flow.PassedChecks(in), flow.BoundTree(in))
 		}
 
 		took = time.Since(started).Round(time.Second)
@@ -94,12 +94,12 @@ func (r *Land) Issue(ctx context.Context, in *flow.Input, d *flow.Decision) (str
 	return d.Kind, r.CloseLanded(ctx, in, d)
 }
 
-// landAgain is land that also returns the files of the main commit an earlier land of the issue stored. A seen tree, the
-// one a phone's Land holds for, must be the checked one.
-func (r *Land) landAgain(ctx context.Context, id int64, subject string, checked *tracker.Step, seen string,
+// landAgain is land that also returns the files of the main commit an earlier land of the issue stored. A bound tree, the
+// one the approval holds for, must be the checked one.
+func (r *Land) landAgain(ctx context.Context, id int64, subject string, checked *tracker.Step, bound string,
 ) (sha string, earlier []string, err error) {
-	if seen != "" && (checked == nil || checked.Tree != seen) {
-		return "", nil, fmt.Errorf("%w: not the change the phone showed, %s", ErrStale, seen)
+	if bound != "" && (checked == nil || checked.Tree != bound) {
+		return "", nil, fmt.Errorf("%w: its tree differs from the approved one, %s", ErrStale, bound)
 	}
 
 	full, err := r.mainLanded(ctx, id)
@@ -259,8 +259,12 @@ func (r *Land) resumeLanding(ctx context.Context, li tracker.LandIntent) error {
 	}
 
 	sha := engine.LocalSHAPrefix + li.Local
-	if li.SHA != "" {
+
+	switch {
+	case li.SHA != "":
 		sha = r.shortCommit(ctx, li.SHA)
+	case li.Local == "":
+		sha = r.shortCommit(ctx, mainBranch)
 	}
 
 	d := r.resumedDecision(ctx, in)
@@ -274,7 +278,8 @@ func (r *Land) resumedDecision(ctx context.Context, in *flow.Input) flow.Decisio
 
 	for k := range slices.Backward(in.Steps) {
 		if c := &in.Steps[k]; c.Step == tracker.StepChecks && c.Result == tracker.ResPassed {
-			at.Tree, at.Base, at.Behind = c.Tree, c.Base, false
+			// DeputyVoid was judged against a main that holds the land, where its change reads as empty.
+			at.Tree, at.Base, at.Behind, at.DeputyVoid = c.Tree, c.Base, false, false
 			at.Approved, at.Carried = r.host.Approved(ctx, &at)
 
 			if at.GateReplay == nil { // the land is on main already: a replay no longer holds it
@@ -362,7 +367,7 @@ func (r *Land) LandedFiles(ctx context.Context, li tracker.LandIntent, edits []L
 		}
 	}
 
-	commits := []string{li.Local}
+	commits := strings.Fields(li.Local)
 
 	if li.Phase != tracker.LandPhaseLocal {
 		files = append(files, LocalNames(edits)...)
@@ -499,7 +504,8 @@ func (r *Land) closeLanded(ctx context.Context, in *flow.Input) (breakage bool, 
 }
 
 // landWaits is true when the land waits for the next tick: another issue is on the land path, main moved, the worktree
-// differs from what the checks passed on, a stop cut its command, or a live local/ file has an uncommitted edit.
+// differs from what the checks passed on, the deputy's Land is held, a stop cut its command, or a live local/ file has
+// an uncommitted edit.
 func (r *Land) landWaits(ctx context.Context, id int64, err error) (bool, error) {
 	if errors.Is(err, proc.ErrStopped) {
 		return true, ErrWaits
@@ -516,7 +522,7 @@ func (r *Land) landWaits(ctx context.Context, id int64, err error) (bool, error)
 
 	r.ClearDirty(ctx, id)
 
-	if errors.Is(err, ErrStale) {
+	if errors.Is(err, ErrStale) || errors.Is(err, ErrHeld) {
 		r.Sayf("steward: #%d did not land: %v", id, err)
 
 		return true, nil
@@ -816,9 +822,21 @@ func (r *Land) landedOutside(ctx context.Context, id int64, sha string) error {
 
 // landedDocs writes what changed for the user and the notes left as they are.
 func (r *Land) landedDocs(ctx context.Context, id int64, subject string, code *tracker.Step, notes []contract.Finding) error {
-	if code != nil && len(code.Output.Lines) > 0 {
-		if err := r.t.PutDoc(ctx, id, tracker.RolePatrol, &tracker.Result{Subject: subject, Lines: code.Output.Lines}); err != nil {
-			return err
+	note, err := r.t.ChangedNote(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	// Lines is stored as an array, never null: the page reads no result without one.
+	lines := []string{}
+	if code != nil {
+		lines = append(lines, code.Output.Lines...)
+	}
+
+	if len(lines) > 0 || note != "" {
+		res := &tracker.Result{Subject: subject, Lines: lines, ChangedNote: note}
+		if perr := r.t.PutDoc(ctx, id, tracker.RolePatrol, res); perr != nil {
+			return perr
 		}
 	}
 
@@ -826,12 +844,12 @@ func (r *Land) landedDocs(ctx context.Context, id int64, subject string, code *t
 		return nil
 	}
 
-	lines := make([]string, 0, len(notes))
-	for _, n := range notes {
-		lines = append(lines, "- "+n.Text)
+	left := make([]string, 0, len(notes))
+	for i := range notes {
+		left = append(left, "- "+notes[i].Text)
 	}
 
-	_, err := r.t.AddCommentKind(ctx, id, tracker.RoleSteward, tracker.CmtLeftAsIs, nil, strings.Join(lines, "\n"))
+	_, err = r.t.AddCommentKind(ctx, id, tracker.RoleSteward, tracker.CmtLeftAsIs, nil, strings.Join(left, "\n"))
 
 	return err
 }

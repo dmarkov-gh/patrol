@@ -117,17 +117,11 @@ func runtimeText(r *vitals.Reading) string {
 		b.WriteString("streams: none\n")
 	}
 
-	fmt.Fprintf(&b, "stream total: %.1f KiB/min\n", float64(r.StreamPerMin)/kib)
+	fmt.Fprintf(&b, "stream total without first boards: %.1f KiB/min\n", float64(r.StreamPerMin)/kib)
 	writeBuilds(&b, &r.Builds)
 
-	for _, s := range r.Streams {
-		routes := strings.Join(s.Routes, ", ")
-		if routes == features.AllRoutes {
-			routes = "full board"
-		}
-
-		fmt.Fprintf(&b, "stream %s: %.1f KiB/min, %.1f KiB in the last hour, open %d\n",
-			routes, float64(s.PerMin)/kib, float64(s.Bytes)/kib, s.Open)
+	for i := range r.Streams {
+		printRate(&b, &r.Streams[i])
 	}
 
 	b.WriteString("goroutines by function:\n")
@@ -145,6 +139,37 @@ func runtimeText(r *vitals.Reading) string {
 	}
 
 	return b.String()
+}
+
+func printRate(b *strings.Builder, s *vitals.StreamRate) {
+	routes := strings.Join(s.Routes, ", ")
+	if routes == features.AllRoutes {
+		routes = "full board"
+	}
+
+	if s.Phone {
+		routes = "phone " + routes
+	}
+
+	fmt.Fprintf(b, "stream %s: %.1f KiB/min after the first board, %.1f KiB sent in the last hour, open %d\n",
+		routes, float64(s.PerMin)/kib, float64(s.Bytes)/kib, s.Open)
+	fmt.Fprintf(b, "  open time %s, opened %d, first boards %.1f KiB sent, opened with a patch %d, %.1f KiB sent\n",
+		time.Duration(s.OpenS)*time.Second, s.Opens, float64(s.FirstBytes)/kib,
+		s.PatchedOpens, float64(s.PatchedBytes)/kib)
+
+	if len(s.Keys) > 0 {
+		keys := make([]string, 0, len(s.Keys))
+		for _, k := range s.Keys {
+			keys = append(keys, fmt.Sprintf("%s %.1f KiB", k.Key, float64(k.Bytes)/kib))
+		}
+
+		fmt.Fprintf(b, "  patches raw, before gzip: %s; all keys %.1f KiB\n",
+			strings.Join(keys, ", "), float64(s.PatchBytes)/kib)
+	}
+
+	for _, w := range s.Wire {
+		fmt.Fprintf(b, "    %s: %.1f KiB, sends %d\n", w.Key, float64(w.Bytes)/kib, w.Sends)
+	}
 }
 
 func writeBuilds(b *strings.Builder, builds *vitals.Builds) {

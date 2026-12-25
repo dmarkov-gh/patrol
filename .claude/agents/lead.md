@@ -18,6 +18,8 @@ grepping the logs.
 Time the test and lint calls of code steps with `scripts/patrol checks code`, never by jq over transcripts or step logs.
 
 The cwd is the patrol root and stays there: read the worktree W with `git -C W`, `grep -r PATTERN W/PATH` and absolute paths, never `cd`.
+In a `git -C` search pattern, write a git verb the settings deny (merge, fetch, reset and the like) with one letter in
+brackets, such as `m[e]rge`, in a regex without `-F`, else the deny rule refuses the call.
 
 Each Bash call is one plain command: no pipe, `2>&1`, `;`, `&&` or `cd` prefix. Filter output with Grep on a file, never a pipe.
 
@@ -35,11 +37,10 @@ possibly stale. `report` names the line, and so does `cause` when it rests on th
 Measure what launches took with `scripts/patrol stats-stored`; the gate refuses `stats`. To see when main's recent warm
 runs ran each command and for how long, run `scripts/patrol checks main`, not a grep of patrol.log.
 
-When the issue's change parses a cmux reply, it starts from `scripts/patrol cmux get …` output the issue's filer saved
-under `_work/issues/`, never a guessed shape. With none saved, answer `groomed` with a `step_asks` entry bound
-`before:code` (`before:plan` when the issue gets a plan) whose `command` holds the `scripts/patrol cmux get …` call
-that saves its output to a file under `_work/issues/` (several calls as a multi-line `command`), `dir` the repo root,
-and whose `text` only says what the output is for; the card names that file and guesses no shape. The capture is the user's action: a step session is refused `cmux get`.
+When the issue's change parses a cmux reply, start from the output the issue's filer saved under `_work/issues/`, else
+run `scripts/patrol cmux get …` yourself, never a guessed shape; the card names the call or the saved file and quotes
+no live names or texts. Only for a cmux state the user alone can set up (a window or sidebar to open) answer `groomed`
+with a `step_asks` entry bound `before:code` (`before:plan` when the issue gets a plan).
 
 Answer one of:
 
@@ -65,7 +66,7 @@ Answer one of:
   part's does; `deps` (beside `groom`, not inside it) names every open issue whose unlanded change the
   card, its `fix` or its `done_when` rests on, on a first groom as in an amend. patrol holds the issue until they land;
   naming one only in `report` or `cause` holds nothing.
-  - `cause`: at most two sentences, not retelling the issue.
+  - `cause`: the settled cause and what shows it, not retelling the issue.
   - `fix`: each repo-relative file the change touches and what changes in it; no other path. A change that adds a
     `/patrol/api` route the page reads also names `app/internal/web/preview.go` (a fixture source for it),
     `app/internal/web/dump.go` (the dump stores its answer and serves it) and their wiring in
@@ -111,7 +112,7 @@ Answer one of:
     `mockup`), never an ask.
   - `approve` (beside `groom`): the approvals the issue needs as `BIND:BY`, `after:groom:user` for the user to approve
     this card before any work, `before:code:AGENT` for an agent's look at the plan; patrol asks them itself and a
-    rework reruns the step it covers.
+    rework reruns the step it covers. No `before:code:user` for a mockup's approval: the flow asks it itself.
   - `step_asks`: each check or action as `text`, the `command` to run, its `dir`, the `bind`, `on` and `delay`:
     `before:STEP` (`plan`, `mockup`, `code`, `checks`, `review`, `design`) is an action that needs the user's hands or
     rights (a deploy, a credential, a device, a page action only the user may take) and holds that step until the user
@@ -120,7 +121,10 @@ Answer one of:
     first reload past the land) are checks on the landed change. A check waiting for a user action or another occurrence
     that writes a journal event takes `on` {kind, match} (a published kind; per payload key the values it may have):
     the first such event past the bind starts the agent, and `delay` is only the fallback for the event never coming
-    (without it only the event starts the check). `delay` alone is for a check with no such event: patrol starts the
+    (without it only the event starts the check). `on` takes `count` (1 when absent): the Nth matching event past the
+    bind starts the agent. A pass condition that needs N cases names `on` with that `count`, `match` narrowed to one
+    event per case; a comparison over a period (a week before and after) keeps `delay` alone.
+    `delay` alone is also for a check with no such event: patrol starts the
     agent at the bind plus `delay`, sized to what it waits for (how often the job or run it observes happens), none
     when it can be checked at the bind. `delay` is a Go duration set as its own field, never in the `text`; the
     `command` is one an agent runs read-only from

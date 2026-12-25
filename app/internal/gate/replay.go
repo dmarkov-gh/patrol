@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 
@@ -75,11 +76,12 @@ func (s *Snapshot) Apply(env *Env) {
 	env.Unsandboxed = s.Unsandboxed
 }
 
-// Judgeable are the calls a replay judges: neither redacted nor without a snapshot; skipped and noSnapshot count the rest.
+// Judgeable are the calls a replay judges: Bash ones, neither redacted nor without a snapshot; noSnapshot counts those
+// without one, skipped the rest.
 func Judgeable(calls []Call) (judged []Call, skipped, noSnapshot int) {
 	for i := range calls {
 		switch {
-		case calls[i].Command == secret.Redacted:
+		case calls[i].Command == secret.Redacted || cmp.Or(calls[i].Tool, toolBash) != toolBash:
 			skipped++
 		case calls[i].Env == nil:
 			noSnapshot++

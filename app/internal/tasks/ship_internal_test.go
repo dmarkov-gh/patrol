@@ -288,7 +288,7 @@ func wantPushed(t *testing.T, tk *Tasks, dir, head string) {
 		t.Fatalf("origin A-1 at %s, want %s", remote, head)
 	}
 
-	if asked, err := tk.rebaseRequested(t.Context(), "x", "A-1"); asked || err != nil {
+	if asked, err := tk.RebaseRequested(t.Context(), "x", "A-1"); asked || err != nil {
 		t.Fatalf("request after the push: %v, %v", asked, err)
 	}
 }

@@ -133,38 +133,50 @@ func (r *Land) localLandedPath(id int64) string {
 	return filepath.Join(r.ItemDir(id), "local-landed")
 }
 
-// landLocal writes the proposed files into the live local repo and commits them as one commit with the subject; it
-// returns the short commit id, noted for the landed diff. A failure leaves the live files as they were.
+// landLocal commits the proposed files CheckLocal accepts into the live local repo and returns the short commit id, noted
+// for the landed diff, "" for none. A failure leaves the live files as they were.
 func (r *Land) landLocal(ctx context.Context, id int64, edits []LocalEdit, subject string) (string, error) {
-	rels := make([]string, 0, len(edits))
-
 	for k := range edits {
 		if err := CheckLocalRel(edits[k].Rel); err != nil {
 			return "", err
 		}
-
-		rels = append(rels, edits[k].Rel)
 	}
+
+	written := make([]LocalEdit, 0, len(edits))
+	rels := make([]string, 0, len(edits))
 
 	for k := range edits {
 		data, err := os.ReadFile(filepath.Join(ProposedLocalDir(r.paths.Work, id), filepath.FromSlash(edits[k].Rel)))
 		if err != nil {
-			r.restoreLive(ctx, edits[:k])
+			r.restoreLive(ctx, written)
 
 			return "", fmt.Errorf("read proposed %s: %w", LocalPrefix+edits[k].Rel, err)
 		}
 
+		if cerr := r.lands.CheckLocal(edits[k].Rel, data); cerr != nil {
+			r.Sayf("steward: #%d leaves %s unwritten: %v", id, LocalPrefix+edits[k].Rel, cerr)
+
+			continue
+		}
+
 		if werr := r.writeLive(edits[k].Rel, data, edits[k].Exec); werr != nil {
-			r.restoreLive(ctx, edits[:k])
+			r.restoreLive(ctx, written)
 
 			return "", werr
 		}
+
+		written = append(written, edits[k])
+		rels = append(rels, edits[k].Rel)
+	}
+
+	if len(written) == 0 {
+		return "", nil
 	}
 
 	if err := r.lands.CommitLocal(ctx, rels, subject); err != nil {
-		r.restoreLive(ctx, edits)
+		r.restoreLive(ctx, written)
 
-		return "", fmt.Errorf("commit %s: %w", strings.Join(LocalNames(edits), ", "), err)
+		return "", fmt.Errorf("commit %s: %w", strings.Join(LocalNames(written), ", "), err)
 	}
 
 	sha, err := proc.Git(ctx, r.localDir(), "rev-parse", "--short", "HEAD")

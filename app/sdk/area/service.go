@@ -6,7 +6,7 @@ import "context"
 type Runs interface {
 	// TickAreas settles the area runs that ended and, with start, starts what each idle area has waiting.
 	TickAreas(ctx context.Context, start bool) error
-	// AnswerAsk answers an agent's ask: `ID done|refused|reply[ -- TEXT]`.
+	// AnswerAsk answers an agent's ask: `ID done|refused|reply|option KEY[ -- TEXT]`.
 	AnswerAsk(ctx context.Context, arg string) error
 	// AreaClear hides an agent's conversation on the page and in its next brief.
 	AreaClear(ctx context.Context, agent string) error
@@ -14,6 +14,8 @@ type Runs interface {
 	AreaDeep(ctx context.Context, agent string) error
 	// ServeAgentActs carries out the answers agent chats send on the act socket until ctx ends.
 	ServeAgentActs(ctx context.Context) error
+	// ServeLandedPages serves an expert call the pages with a land and before it on the landed socket until ctx ends.
+	ServeLandedPages(ctx context.Context) error
 	// SetIntake turns a leader's intake on or off: `LEADER on|off`.
 	SetIntake(ctx context.Context, arg string) error
 }

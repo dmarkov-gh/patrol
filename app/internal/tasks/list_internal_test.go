@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -70,6 +71,46 @@ func TestListKeepsOnlyOwnSessions(t *testing.T) {
 
 	if !got[0].PlannerRan || got[1].PlannerRan {
 		t.Errorf("PlannerRan: K-1 %v, K-2 %v", got[0].PlannerRan, got[1].PlannerRan)
+	}
+}
+
+func TestSetHoldQueued(t *testing.T) {
+	t.Parallel()
+
+	tk := listFixture(t)
+	ctx := t.Context()
+
+	hold := func() string {
+		t.Helper()
+
+		list, err := tk.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		i := slices.IndexFunc(list, func(x Task) bool { return x.Key == "K-1" })
+
+		return list[i].Hold
+	}
+
+	for _, reason := range []string{"why", "", ""} {
+		if err := tk.SetHold(ctx, "K-1", reason, "user"); err != nil {
+			t.Fatalf("hold %q: %v", reason, err)
+		}
+
+		if got := hold(); got != reason {
+			t.Fatalf("held %q, want %q", got, reason)
+		}
+	}
+
+	if rows, err := tk.StageMap(ctx); err != nil || len(rows) != 0 {
+		t.Fatalf("task rows %v %v", rows, err)
+	}
+
+	for _, reason := range []string{"why", ""} {
+		if err := tk.SetHold(ctx, "K-7", reason, "user"); !errors.Is(err, ErrNoTask) {
+			t.Fatalf("unknown key, hold %q: %v", reason, err)
+		}
 	}
 }
 

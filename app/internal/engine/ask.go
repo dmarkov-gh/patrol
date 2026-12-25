@@ -17,11 +17,16 @@ const (
 	textRemoves  = "The change takes out:"
 	TextOther    = "Not landing on my own because:"
 	TextDecide   = "Land merges it into main, Rework sends it back with your comment, Drop discards it."
-	TextReport   = "The last step reports:"
-	textCap      = "Continue goes on and counts the rounds anew; Skip to Land stops review and design, checks still run, " +
+	// TextDecideUnchecked closes a final ask put before the full checks.
+	TextDecideUnchecked = "Land runs the full checks and merges it into main once they pass, " +
+		"Rework sends it back with your comment, Drop discards it."
+	TextReport = "The last step reports:"
+	textCap    = "Continue goes on and counts the rounds anew; Skip to Land stops review and design, checks still run, " +
 		"and the findings go to a new issue."
 	TextStands = "Blockers still standing:"
 	TextDemo   = "The page after the change:"
+
+	textCIAccess = "CI failed on a job token refusal the coder cannot fix."
 
 	TextForeignDone = "The branch is pushed to an origin off GitLab; patrol tracks nothing there and the rest is yours. " +
 		"Tap Done once it is merged. While a pending design amends this part, Done is hidden until that design is approved or dropped."
@@ -31,7 +36,7 @@ const (
 func ReasonTexts() map[string]string {
 	return map[string]string{
 		flow.ReasonProtected: "Protected files changed:",
-		flow.ReasonRisky:     "Policy files changed (gate, sandbox, worker, scripts):",
+		flow.ReasonRisky:     "Policy files changed (gate, store, sandbox, worker, scripts, land and review rules):",
 		flow.ReasonLandTap:   "This issue was set to land only on your approval.",
 		flow.ReasonMockup:    "The mockup needs your approval.",
 		flow.ReasonReload:    "The lead marked this change as needing patrol reloaded: the reload toggle on Land starts on.",
@@ -58,6 +63,8 @@ func (r *Engine) Ask(ctx context.Context, in *flow.Input, d *flow.Decision, page
 		q = capQuestion(d)
 	case flow.AskDone:
 		q = flow.Lead(TextForeignDone)
+	case flow.AskCI:
+		q = ciQuestion(in, d)
 	}
 
 	if d.Ask.Shots {
@@ -88,6 +95,30 @@ func capQuestion(d *flow.Decision) string {
 	return b.String()
 }
 
+// ciQuestion names the job token refusal of the ask's ci step, the project to open and the setting to change there.
+func ciQuestion(in *flow.Input, d *flow.Decision) string {
+	var access string
+
+	for k := range in.Steps {
+		if in.Steps[k].ID == d.Ask.Step {
+			access = in.Steps[k].Output.Access
+		}
+	}
+
+	line, url, _ := strings.Cut(access, "\n")
+	_, rest, _ := strings.Cut(line, " not allowed from ")
+	from, project, _ := strings.Cut(strings.TrimSuffix(rest, "."), " to project ")
+
+	if url != "" {
+		project = strings.TrimSuffix(strings.TrimSuffix(url, "/"), ".git") + " (" + project + ")"
+	}
+
+	return flow.Lead(textCIAccess) + "\n\n```\n" + line + "\n```\n\n" +
+		flow.Template("Refused project:") + " " + project + "\n\n" +
+		flow.Template("In it open Settings, CI/CD, Job token permissions and add to the allowlist:") + " " + from + "\n\n" +
+		flow.Template("Retry makes patrol rerun the failed jobs.")
+}
+
 // Question is an ask's text: a final ask waiting for a tap leads with the decision, a plain one with the report.
 func Question(in *flow.Input, d *flow.Decision) string {
 	var b strings.Builder
@@ -96,8 +127,15 @@ func Question(in *flow.Input, d *flow.Decision) string {
 		b.WriteString(flow.Lead(fmt.Sprintf("Review round %d.", in.Item.Attempt)) + "\n\n")
 	}
 
+	unchecked := d.Ask.Kind == flow.AskFinal && flow.PassedChecks(in) == nil
+
 	if d.Ask.Kind == flow.AskFinal && len(d.Ask.Reasons) > 0 {
-		b.WriteString(reasonBlock(d.Ask.Reasons) + "\n\n" + flow.Template(TextReport) + "\n\n")
+		decide := TextDecide
+		if unchecked {
+			decide = TextDecideUnchecked
+		}
+
+		b.WriteString(reasonBlock(d.Ask.Reasons, decide) + "\n\n" + flow.Template(TextReport) + "\n\n")
 		writeReport(&b, in, d)
 
 		return b.String()
@@ -115,14 +153,18 @@ func Question(in *flow.Input, d *flow.Decision) string {
 		}
 	}
 
+	if unchecked {
+		b.WriteString("\n\n" + flow.Template(TextDecideUnchecked))
+	}
+
 	return b.String()
 }
 
 func writeReport(b *strings.Builder, in *flow.Input, d *flow.Decision) {
 	b.WriteString(askHead(in, d))
 
-	for _, n := range d.Notes {
-		b.WriteString("\n- " + listItem(n.Text))
+	for i := range d.Notes {
+		b.WriteString("\n- " + listItem(d.Notes[i].Text))
 	}
 }
 
@@ -139,7 +181,7 @@ func writeItems(b *strings.Builder, heading string, items []string) {
 }
 
 // reasonBlock is a final ask's lead line, the reviewer's removals, the coder's, the other reasons, then the options.
-func reasonBlock(reasons []flow.Reason) string {
+func reasonBlock(reasons []flow.Reason, decide string) string {
 	var b strings.Builder
 
 	b.WriteString(flow.Lead(TextNeedsYou))
@@ -173,7 +215,7 @@ func reasonBlock(reasons []flow.Reason) string {
 		}
 	}
 
-	b.WriteString("\n\n" + flow.Template(TextDecide))
+	b.WriteString("\n\n" + flow.Template(decide))
 
 	return b.String()
 }

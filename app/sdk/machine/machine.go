@@ -2,6 +2,8 @@
 package machine
 
 import (
+	"context"
+
 	"patrol/internal/features"
 	"patrol/internal/machine"
 )
@@ -13,6 +15,8 @@ type (
 	Host = machine.Host
 	// Tier is a process's weight class.
 	Tier = machine.Tier
+	// Fan is one fan's speed.
+	Fan = machine.Fan
 	// Proc is one process.
 	Proc = machine.Proc
 	// Owner is what a process belongs to.
@@ -28,6 +32,15 @@ func NewRepository(db features.Conn) *Repository {
 
 // MacmonArgs is the macmon command line.
 func MacmonArgs() []string { return machine.MacmonArgs() }
+
+// StaleAfter is the age from which a sample is no current reading.
+const StaleAfter = machine.StaleAfter
+
+// LastHost is the newest sample of list, oldest first, that has a host; nil without one.
+func LastHost(list []Sample) *Sample { return machine.LastHost(list) }
+
+// HottestCPU is the hottest CPU sensor in °C.
+func HottestCPU(ctx context.Context) (float64, error) { return machine.HottestCPU(ctx) }
 
 // PSArgs is the ps command line.
 func PSArgs() []string { return machine.PSArgs() }

@@ -211,7 +211,7 @@ describe('TaskChains', () => {
   it('opens the worktree’s diff by its Diff button only, marked wide only where it opens wide', () => {
     const onDiff = vi.fn()
     const t = taskOf({ repo: 'core', branch: 'K-1' })
-    const mark = () => screen.queryByRole('img', { name: 'opens in the wide tab' })
+    const mark = () => screen.queryByRole('img', { name: 'opens in Bridge' })
     const view = (wide: boolean) => (
       <TaskChains t={t} taskKey="K-1" detail={null} parts={[]} sessions={[]} onDiff={onDiff} wide={wide} />
     )

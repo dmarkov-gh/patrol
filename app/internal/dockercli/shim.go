@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"patrol/internal/containers"
+	"patrol/internal/standby"
 )
 
 const (
@@ -99,7 +100,7 @@ func shimCall(args []string, getenv func(string) string, tty bool) (target strin
 // makeRunOf is the `patrol make` run labelled on the container, "" without one, as the real docker says.
 func makeRunOf(docker, path, container string) (string, error) {
 	cmd := exec.CommandContext(context.Background(), docker, "container", verbInspect, //nolint:forbidigo // the real docker, not git
-		"--format", `{{index .Config.Labels "`+makeRunLabelKey+`"}}`, container)
+		"--format", `{{index .Config.Labels "`+standby.MakeRunLabelKey+`"}}`, container)
 
 	cmd.Env = append(os.Environ(), "PATH="+path)
 

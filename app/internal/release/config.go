@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"patrol/internal/rollouts"
 )
@@ -77,12 +79,15 @@ type (
 		Prod  string `yaml:"prod"  doc:"the CI job name prefix that deploys to prod"`
 	}
 
-	// Tagging: a release tag is TagPrefix and a semver.
+	// Tagging: a release tag is TagPrefix and a semver; a project in TagPrefixes has only its own prefix (For),
+	// so its TagPrefix tags are not releases.
 	Tagging struct {
-		TagPrefix string `yaml:"tag_prefix" doc:"the prefix of a release tag, before its semver"`
-		TitleKey  string `yaml:"title_key"  doc:"regexp whose first group is the task key of a commit or MR title"`
+		TagPrefix   string            `yaml:"tag_prefix"   doc:"the prefix of a release tag, before its semver"`
+		TagPrefixes map[string]string `yaml:"tag_prefixes" doc:"release tag prefix by GitLab project path, replacing tag_prefix for all its tags"`
+		TitleKey    string            `yaml:"title_key"    doc:"regexp whose first group is the task key of a commit or MR title"`
 
 		version, ref, titleKey *regexp.Regexp
+		projects               map[string]*Tagging
 	}
 )
 
@@ -207,13 +212,13 @@ func (c *Config) Offsets(kind string) ([]rollouts.Offset, error) {
 	return out, nil
 }
 
-func (c *Config) rolloutChecks(ref string) []string {
-	return c.RolloutChecks[c.refKind(ref)]
+func (c *Config) rolloutChecks(repo, ref string) []string {
+	return c.RolloutChecks[c.refKind(repo, ref)]
 }
 
-// refKind: a release tag is the ref of a release, as the CI rules match it; any other ref is an MR branch.
-func (c *Config) refKind(ref string) string {
-	if c.Release.IsTag(ref) {
+// refKind: a release tag of repo's project is the ref of a release, as the CI rules match it; any other ref is an MR branch.
+func (c *Config) refKind(repo, ref string) string {
+	if c.Release.For(repo).IsTag(ref) {
 		return refTag
 	}
 
@@ -289,8 +294,24 @@ func (r *Tagging) Key(title string) string {
 	return ""
 }
 
+// For is the Tagging of the project where names: a GitLab project path, a repo path under REPOS or an MR URL.
+// The longest tag_prefixes key equal to it or its `/`-bounded suffix wins; no key matching gives r.
+func (r *Tagging) For(where string) *Tagging {
+	where, _, _ = strings.Cut(where, "/-/")
+	where = strings.TrimSuffix(where, "/")
+	best, out := -1, r
+
+	for key, t := range r.projects {
+		if len(key) > best && (where == key || strings.HasSuffix(where, "/"+key)) {
+			best, out = len(key), t
+		}
+	}
+
+	return out
+}
+
 func (r *Tagging) Compile() error {
-	if r.TagPrefix == "" || strings.ContainsAny(r.TagPrefix, " /") {
+	if !validPrefix(r.TagPrefix) {
 		return fmt.Errorf("%w: rollouts.release.tag_prefix %q must be a non-empty ref part", ErrConfig, r.TagPrefix)
 	}
 
@@ -299,10 +320,37 @@ func (r *Tagging) Compile() error {
 		return fmt.Errorf("%w: rollouts.release.title_key %q must be a regexp with a group", ErrConfig, r.TitleKey)
 	}
 
+	r.titleKey = key
+	r.compilePrefix()
+	r.projects = nil
+
+	for _, path := range slices.Sorted(maps.Keys(r.TagPrefixes)) {
+		prefix := r.TagPrefixes[path]
+		if path == "" || strings.HasPrefix(path, "/") || strings.HasSuffix(path, "/") || !validPrefix(prefix) {
+			return fmt.Errorf("%w: rollouts.release.tag_prefixes.%s %q must be a project path and a non-empty ref part", ErrConfig, path, prefix)
+		}
+
+		t := &Tagging{TagPrefix: prefix, TitleKey: r.TitleKey, titleKey: key}
+		t.compilePrefix()
+
+		if r.projects == nil {
+			r.projects = map[string]*Tagging{}
+		}
+
+		r.projects[path] = t
+	}
+
+	return nil
+}
+
+func (r *Tagging) compilePrefix() {
 	p := regexp.QuoteMeta(r.TagPrefix)
 	r.version = regexp.MustCompile(`^` + p + `(\d+)\.(\d+)\.(\d+)$`)
 	r.ref = regexp.MustCompile(`^` + p + `\d+\.\d+\.\d+`)
-	r.titleKey = key
+}
 
-	return nil
+// validPrefix: a tag prefix may hold `/` between its parts, as external/go/v does.
+func validPrefix(p string) bool {
+	return p != "" && !strings.ContainsFunc(p, unicode.IsSpace) && !strings.HasPrefix(p, "/") && !strings.HasSuffix(p, "/") &&
+		!strings.Contains(p, "//")
 }

@@ -11,7 +11,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useMemo, useState } from 'react'
 
-import { usePanel } from '../lib/route'
+import { useOpensWide } from '../lib/route'
 import { usePersistent } from '../lib/store'
 import { Tag } from './marks'
 import { Pane } from './widget'
@@ -163,7 +163,7 @@ function TreeRows({
             className="flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:bg-hover"
           >
             <ChevronRight className={clsx('size-3.5 flex-none text-faint', !folded[n.path] && 'rotate-90')} />
-            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-mute">{n.name}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-meta text-mute">{n.name}</span>
           </button>
           {!folded[n.path] && (
             <TreeRows nodes={n.children} depth={depth + 1} folded={folded} toggle={toggle} pick={pick} />
@@ -181,8 +181,8 @@ function TreeRows({
         className="flex w-full cursor-pointer items-center gap-1.5 rounded-md py-1 pr-2 text-left hover:bg-hover"
       >
         <Icon className={clsx('tone size-3.5 flex-none', statusTone[n.file.status])} />
-        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{n.name}</span>
-        <Counts add={n.file.add} del={n.file.del} className="text-[10.5px]" />
+        <span className="min-w-0 flex-1 truncate font-mono text-meta">{n.name}</span>
+        <Counts add={n.file.add} del={n.file.del} className="text-10h" />
       </button>
     )
   })
@@ -232,11 +232,11 @@ function Commits({ diff, className }: { diff: Diff; className?: string }) {
   return (
     <ol className={clsx('flex flex-col', className)}>
       {diff.commits.map(c => (
-        <li key={c.sha} className="flex items-center gap-2 text-[12.5px]">
+        <li key={c.sha} className="flex items-center gap-2 text-12h">
           <GitCommitHorizontal className="size-3.5 text-faint" />
-          <span className="font-mono text-[11.5px] text-accent">{c.sha}</span>
+          <span className="font-mono text-meta text-accent">{c.sha}</span>
           <span className="truncate">{c.subject}</span>
-          <span className="ml-auto text-[11.5px] whitespace-nowrap text-faint">{c.author}</span>
+          <span className="ml-auto text-meta whitespace-nowrap text-faint">{c.author}</span>
         </li>
       ))}
     </ol>
@@ -274,6 +274,7 @@ export function DiffPane({ diff, scope }: { diff: Diff; scope?: ReactNode }) {
     <Pane
       className="min-h-[15.5rem] flex-1"
       title="Diff"
+      wrap
       count={
         <>
           <span className="font-mono text-mute">{diff.repo.slice(diff.repo.lastIndexOf('/') + 1)}</span>{' '}
@@ -287,7 +288,7 @@ export function DiffPane({ diff, scope }: { diff: Diff; scope?: ReactNode }) {
         </>
       }
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2 text-[12px]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-line px-3 py-2 text-12">
         <span className="font-mono text-mute">
           {diff.repo} ⎇ {diff.branch}
         </span>
@@ -297,51 +298,69 @@ export function DiffPane({ diff, scope }: { diff: Diff; scope?: ReactNode }) {
         <DiffTags diff={diff} className="ml-auto" />
       </div>
       {(diff.commits?.length ?? 0) > 0 && <Commits diff={diff} className="gap-1.5 border-b border-line px-3 py-2" />}
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 p-3 @5xl:grid-cols-[16rem_minmax(0,1fr)]">
-        {files.length > 0 && <FileTree files={listed} />}
-        <div className="flex min-w-0 flex-col gap-3 @5xl:col-start-2">
-          {files.map(f => (
-            <div
-              key={f.path}
-              id={'f:' + f.path}
-              className="min-w-0 scroll-mt-2 overflow-hidden rounded-lg border border-line"
-            >
-              <button
-                type="button"
-                onClick={() => setFolded({ ...folded, [f.path]: !folded[f.path] })}
-                className="flex h-9 w-full cursor-pointer items-center gap-2 bg-raised px-3 text-left"
+      <div className="@container min-w-0">
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-3 p-3 @5xl:grid-cols-[16rem_minmax(0,1fr)]">
+          {files.length > 0 && <FileTree files={listed} />}
+          <div className="flex min-w-0 flex-col gap-3 @5xl:col-start-2">
+            {files.map(f => (
+              <div
+                key={f.path}
+                id={'f:' + f.path}
+                className="min-w-0 scroll-mt-2 overflow-hidden rounded-lg border border-line"
               >
-                <ChevronRight
-                  className={clsx('size-3.5 text-faint transition-transform', !folded[f.path] && 'rotate-90')}
-                />
-                <span className="truncate font-mono text-[12px]">
-                  {f.from ? f.from + ' → ' : ''}
-                  {f.path}
-                </span>
-                <Tag tone={statusTag[f.status]}>{f.status}</Tag>
-                <span className="flex-1" />
-                <Counts add={f.add} del={f.del} className="text-[11px]" />
-              </button>
-              {!folded[f.path] && <FileBody file={f} mode={mode} />}
-            </div>
-          ))}
-          {!files.length && (
-            <p className="px-3 py-6 text-center text-[12.5px] text-faint">No changes against {diff.base}.</p>
-          )}
+                <button
+                  type="button"
+                  onClick={() => setFolded({ ...folded, [f.path]: !folded[f.path] })}
+                  className="flex h-9 w-full cursor-pointer items-center gap-2 bg-raised px-3 text-left"
+                >
+                  <ChevronRight
+                    className={clsx('size-3.5 text-faint transition-transform', !folded[f.path] && 'rotate-90')}
+                  />
+                  <span className="truncate font-mono text-12">
+                    {f.from ? f.from + ' → ' : ''}
+                    {f.path}
+                  </span>
+                  <Tag tone={statusTag[f.status]}>{f.status}</Tag>
+                  <span className="flex-1" />
+                  <Counts add={f.add} del={f.del} className="text-time" />
+                </button>
+                {!folded[f.path] && <FileBody file={f} mode={mode} />}
+              </div>
+            ))}
+            {!files.length && (
+              <p className="px-3 py-6 text-center text-12h text-faint">No changes against {diff.base}.</p>
+            )}
+          </div>
         </div>
       </div>
     </Pane>
   )
 }
 
-// In the panel only the files, a tap calling `onFile`. In the wide tab `bare` drops the cards; `hunks` also each
-// file's name line; `fold` starts the files folded. `mark` notes a file under its name.
+const HEAD_FOCUS =
+  'outline-none focus-visible:bg-[color-mix(in_oklab,var(--color-accent)_12%,var(--color-raised))] focus-visible:shadow-[inset_2px_0_0_var(--color-accent)]'
+
+// A path on one line whose folders give way before the file's name.
+function FoldedPath({ path, from }: { path: string; from?: string }) {
+  const full = (from ? from + ' → ' : '') + path
+  const cut = full.lastIndexOf('/') + 1
+  return (
+    <span className="flex min-w-0 font-mono text-12" title={full}>
+      <span className="min-w-0 truncate">{full.slice(0, cut)}</span>
+      <span className="max-w-full flex-none truncate">{full.slice(cut)}</span>
+    </span>
+  )
+}
+
+// Where a diff opens in Bridge only the files, a tap calling `onFile`. Else `bare` drops the cards; `hunks` also each
+// file's name line; `fold` starts the files folded. `mark` notes a file under its name; `stepped` suits a desk's file keys.
 export function DiffView({
   diff,
   bare,
   hunks,
   mark,
   fold,
+  stepped,
   onFile,
 }: {
   diff: Diff
@@ -349,9 +368,10 @@ export function DiffView({
   hunks?: boolean
   mark?: (path: string) => ReactNode
   fold?: boolean
+  stepped?: boolean
   onFile?: (path: string) => void
 }) {
-  const panel = usePanel()
+  const filesOnly = useOpensWide()
   const files = useMemo(() => parsePatch(diff.patch), [diff.patch])
   const [mode, setMode] = usePersistent<'unified' | 'split'>('diff:mode', 'unified')
   const [folded, setFolded] = useState<Record<string, boolean>>({})
@@ -359,7 +379,7 @@ export function DiffView({
   const listed = useMemo(() => listOf(files), [files])
   const add = files.reduce((n, f) => n + f.add, 0),
     del = files.reduce((n, f) => n + f.del, 0)
-  if (panel)
+  if (filesOnly)
     return (
       <div className="flex flex-col gap-1">
         {files.map(f => (
@@ -367,7 +387,7 @@ export function DiffView({
             <button
               type="button"
               onClick={() => onFile?.(f.path)}
-              className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-1 text-left font-mono text-[11.5px] text-mute hover:text-fg"
+              className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-1 text-left font-mono text-meta text-mute hover:text-fg"
             >
               <span className="min-w-0 truncate" title={f.path}>
                 {f.path}
@@ -388,7 +408,7 @@ export function DiffView({
               type="button"
               aria-expanded={!isFolded(f.path)}
               onClick={() => setFolded({ ...folded, [f.path]: !isFolded(f.path) })}
-              className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-1 text-left font-mono text-[11.5px] text-mute"
+              className="flex w-full min-w-0 cursor-pointer items-center gap-1.5 py-1 text-left font-mono text-meta text-mute"
             >
               <ChevronRight
                 className={clsx('size-3.5 flex-none text-faint transition-transform', !isFolded(f.path) && 'rotate-90')}
@@ -411,7 +431,7 @@ export function DiffView({
         {files.map(f => (
           <div key={f.path} className="min-w-0">
             {!hunks && (
-              <div className="flex min-w-0 items-baseline gap-2 py-1 font-mono text-[11.5px] text-mute">
+              <div className="flex min-w-0 items-baseline gap-2 py-1 font-mono text-meta text-mute">
                 <span className="min-w-0 truncate" title={f.path}>
                   {f.path}
                 </span>
@@ -428,14 +448,14 @@ export function DiffView({
     <div className="flex flex-col gap-4">
       <div className="card p-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-[12px] text-mute">
+          <span className="font-mono text-12 text-mute">
             {diff.repo} ⎇ {diff.branch}
           </span>
-          <span className="text-[12px] text-faint">
+          <span className="text-12 text-faint">
             {diff.scope === 'round' ? 'since push' : 'from'} {diff.base}
           </span>
           <span className="flex-1" />
-          <span className="font-mono text-[12px]">
+          <span className="font-mono text-12">
             <Counts add={add} del={del} /> · {files.length} files
           </span>
           <ModeToggle mode={mode} onChange={setMode} />
@@ -444,34 +464,63 @@ export function DiffView({
         <DiffTags diff={diff} className="mt-3" />
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @5xl:grid-cols-[16rem_minmax(0,1fr)]">
-        <FileTree files={listed} />
-        <div className="flex min-w-0 flex-col gap-3">
-          {files.map(f => (
-            <div key={f.path} id={'f:' + f.path} className="card scroll-mt-16 overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setFolded({ ...folded, [f.path]: !isFolded(f.path) })}
-                className="sticky top-0 z-[1] flex h-9 w-full cursor-pointer items-center gap-2 border-b border-line bg-raised px-3 text-left"
+      <div className="@container min-w-0">
+        <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 @5xl:grid-cols-[16rem_minmax(0,1fr)]">
+          <FileTree files={listed} />
+          <div className="flex min-w-0 flex-col gap-3">
+            {files.map((f, k) => (
+              <div
+                key={f.path}
+                id={'f:' + f.path}
+                data-diff-file={stepped || undefined}
+                // A hidden overflow would keep the head from sticking to the record's body.
+                className={clsx('card scroll-mt-16', stepped ? 'overflow-clip' : 'overflow-hidden')}
               >
-                <ChevronRight
-                  className={clsx('size-3.5 text-faint transition-transform', !isFolded(f.path) && 'rotate-90')}
-                />
-                <span className="truncate font-mono text-[12px]">
-                  {f.from ? f.from + ' → ' : ''}
-                  {f.path}
-                </span>
-                <Tag tone={statusTag[f.status]}>{f.status}</Tag>
-                <span className="flex-1" />
-                <Counts add={f.add} del={f.del} className="text-[11px]" />
-              </button>
-              <MarkSlot note={mark?.(f.path)} className="border-b border-line px-3 py-1.5" />
-              {!isFolded(f.path) && <FileBody file={f} mode={mode} />}
-            </div>
-          ))}
-          {!files.length && (
-            <div className="card px-4 py-10 text-center text-faint">No changes against {diff.base}.</div>
-          )}
+                <button
+                  type="button"
+                  data-diff-head={stepped || undefined}
+                  onClick={() => setFolded({ ...folded, [f.path]: !isFolded(f.path) })}
+                  className={clsx(
+                    'sticky top-0 z-[1] flex h-9 w-full cursor-pointer items-center gap-2 border-b border-line bg-raised px-3 text-left',
+                    stepped && HEAD_FOCUS,
+                  )}
+                >
+                  <ChevronRight
+                    className={clsx(
+                      'size-3.5 flex-none text-faint transition-transform',
+                      !isFolded(f.path) && 'rotate-90',
+                    )}
+                  />
+                  {stepped ? (
+                    <>
+                      <span className="flex-none font-mono text-12 text-mute tabular-nums">
+                        {k + 1}/{files.length}
+                      </span>
+                      <FoldedPath path={f.path} from={f.from} />
+                      <span className="hidden flex-none [@container_detail_(min-width:28rem)]:inline-flex">
+                        <Tag tone={statusTag[f.status]}>{f.status}</Tag>
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="truncate font-mono text-12">
+                        {f.from ? f.from + ' → ' : ''}
+                        {f.path}
+                      </span>
+                      <Tag tone={statusTag[f.status]}>{f.status}</Tag>
+                    </>
+                  )}
+                  <span className="flex-1" />
+                  <Counts add={f.add} del={f.del} className="text-time" />
+                </button>
+                <MarkSlot note={mark?.(f.path)} className="border-b border-line px-3 py-1.5" />
+                {!isFolded(f.path) && <FileBody file={f} mode={mode} />}
+              </div>
+            ))}
+            {!files.length && (
+              <div className="card px-4 py-10 text-center text-faint">No changes against {diff.base}.</div>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -494,12 +543,12 @@ const sign: Partial<Record<Line['kind'], string>> = { add: '+', del: '−' }
 function Unified({ lines, wrap }: { lines: Line[]; wrap?: boolean }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full border-collapse font-mono text-[12px] leading-[1.55]">
+      <table className="w-full border-collapse font-mono text-12 leading-[1.55]">
         <tbody>
           {lines.map((l, i) =>
             l.kind === 'hunk' || l.kind === 'note' ? (
               <tr key={i} className="diff-hunk">
-                <td colSpan={3} className="px-3 py-0.5 text-[11.5px]">
+                <td colSpan={3} className="px-3 py-0.5 text-meta">
                   {l.text}
                 </td>
               </tr>
@@ -565,7 +614,7 @@ function Split({ lines }: { lines: Line[] }) {
   )
   return (
     <div className="overflow-x-auto">
-      <table className="w-full table-fixed border-collapse font-mono text-[12px] leading-[1.55]">
+      <table className="w-full table-fixed border-collapse font-mono text-12 leading-[1.55]">
         <colgroup>
           <col className="w-[3.2rem]" />
           <col />
@@ -576,7 +625,7 @@ function Split({ lines }: { lines: Line[] }) {
           {rows.map((r, i) =>
             r.hunk !== undefined ? (
               <tr key={i} className="diff-hunk">
-                <td colSpan={4} className="px-3 py-0.5 text-[11.5px]">
+                <td colSpan={4} className="px-3 py-0.5 text-meta">
                   {r.hunk}
                 </td>
               </tr>

@@ -125,38 +125,6 @@ func pendingView(d *tasks.Design, diff *tasks.DesignDiff) web.PendingDesign {
 	return out
 }
 
-// designViews are the waiting designs of list by task key; an unreadable one is left out and its error returned.
-func (p *Patrol) designViews(ctx context.Context, list []tasks.Task) (map[string]web.PendingDesign, error) {
-	out := map[string]web.PendingDesign{}
-
-	var errs []error
-
-	for k := range list {
-		t := &list[k]
-		if t.Stage == nil || *t.Stage != tasks.StageDesign {
-			continue
-		}
-
-		waits, err := p.designWaits(ctx, t.Key)
-		if err != nil || !waits {
-			errs = append(errs, err)
-
-			continue
-		}
-
-		d, diff, err := p.tasks.PendingDesign(ctx, t.Key)
-		if err != nil {
-			errs = append(errs, err)
-
-			continue
-		}
-
-		out[t.Key] = pendingView(d, &diff)
-	}
-
-	return out, errors.Join(errs...)
-}
-
 // designTasks are an epic design's tasks as the task page shows them.
 func designTasks(d *tasks.Design) []web.DesignTask {
 	out := make([]web.DesignTask, 0, len(d.Tasks))
@@ -357,8 +325,12 @@ func (p *Patrol) amendedBy(ctx context.Context, id int64) (bool, error) {
 	return slices.ContainsFunc(diff.Amend, func(a tasks.Amend) bool { return a.ID == id }), nil
 }
 
-// refuseAmended refuses a ship, land or done answer on a part the pending design amends.
+// refuseAmended refuses a ship, land or done answer on a part the pending design amends, and what refuseProposed does.
 func (p *Patrol) refuseAmended(ctx context.Context, id int64, action string) error {
+	if err := p.refuseProposed(ctx, id, action); err != nil {
+		return err
+	}
+
 	if action != tracker.ActShip && action != tracker.ActLand && action != tracker.ActDone {
 		return nil
 	}
@@ -373,6 +345,20 @@ func (p *Patrol) refuseAmended(ctx context.Context, id int64, action string) err
 	}
 
 	return nil
+}
+
+// CheckAnswer refuses what the page refuses of an ask's option, for an answer given outside it.
+func (p *Patrol) CheckAnswer(ctx context.Context, ask int64, key string) error {
+	return p.mayAnswer(ctx, ask, key)
+}
+
+// mayAnswer refuses the option of an ask that a pending design or an open proposal holds, or whose Sketch is open.
+func (p *Patrol) mayAnswer(ctx context.Context, ask int64, key string) error {
+	if err := p.refuseAmendedAnswer(ctx, ask, key); err != nil {
+		return err
+	}
+
+	return p.areaChats().RefuseSketchAnswer(ctx, ask)
 }
 
 // refuseAmendedAnswer refuses the ask's option key when it ships, lands or finishes a part the pending design amends.

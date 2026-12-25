@@ -6,7 +6,7 @@ import { ChatLaunch, ChatLaunchPanel } from './chat-launch'
 import type { ChatLaunch as Launch } from '../api/roster'
 
 const runMock = vi.hoisted(() => vi.fn(async () => true))
-const startChatMock = vi.hoisted(() => vi.fn(async () => true))
+const startChatMock = vi.hoisted(() => vi.fn(async () => ({ ok: true })))
 vi.mock('../lib/api', async orig => ({
   ...(await orig<typeof import('../lib/api')>()),
   run: runMock,
@@ -88,7 +88,8 @@ describe('ChatLaunch', () => {
     render(<ChatLaunch cmd="chat" args={{ text: 'read' }} label="Chat" launch={launch} />)
     open()
     await start()
-    expect(startChatMock).toHaveBeenCalledTimes(1)
+    expect(startChatMock).toHaveBeenLastCalledWith({ text: 'read', model: 'opus', effort: 'high' }, [])
+    expect(runMock).not.toHaveBeenCalled()
   })
 
   it('picks model and effort in two selects and starts with them', async () => {
@@ -171,7 +172,7 @@ describe('ChatLaunch', () => {
     render(view())
     open()
     expect(picks()).toEqual(kept)
-    runMock.mockResolvedValueOnce(false)
+    startChatMock.mockResolvedValueOnce({ ok: false })
     await start('Start research')
     open()
     expect(picks()).toEqual(kept)
@@ -185,6 +186,25 @@ describe('ChatLaunch', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     open()
     expect(picks()).toEqual(defaults)
+  })
+
+  it('keeps a Start button after the popover is dismissed', async () => {
+    render(<ChatLaunch cmd="chat" label="Chat" launch={launch} modes={['', '/research']} keep="test:outer" />)
+    const outer = () => screen.queryByRole('button', { name: /^Start / })
+    const dismiss = () => fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    expect(outer()).toBeNull()
+    open()
+    pick('research')
+    select('Model', 'sonnet')
+    dismiss()
+    startChatMock.mockResolvedValueOnce({ ok: false })
+    await start('Start research')
+    expect(startChatMock).toHaveBeenCalledWith({ model: 'sonnet', effort: 'high' }, [])
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(outer()).not.toBeNull()
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(outer()).toBeNull()
   })
 
   it('puts the picked mode into the arg and names it on Start', async () => {
@@ -203,12 +223,10 @@ describe('ChatLaunch', () => {
     pick('research')
     expect(checked('Mode')).toEqual(['research'])
     await start('Start research')
-    expect(runMock).toHaveBeenCalledWith('chat', {
-      text: '/research hi',
-      model: 'opus',
-      effort: 'high',
-      browser: 'none',
-    })
+    expect(startChatMock).toHaveBeenCalledWith(
+      { text: '/research hi', model: 'opus', effort: 'high', browser: 'none' },
+      [],
+    )
   })
 
   it('sends the typed name, trimmed, as the arg and only the browsers asked for', async () => {

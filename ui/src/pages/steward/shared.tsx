@@ -3,8 +3,8 @@ import { ArrowLeftRight, Check, CircleHelp, TriangleAlert, X } from 'lucide-reac
 import { motion } from 'motion/react'
 import { useMemo, type ReactNode } from 'react'
 
-import { WaitDep, WaitFeature, WaitSlot } from '../../api/tracker'
-import { byQueue, closed, inWork, yourState, yours, youIssues } from '../../lib/board'
+import { RefProposals, WaitDep, WaitFeature, WaitSlot } from '../../api/tracker'
+import { byQueue, closed, inWork, openIssueGroups, yourState, yours, youIssues } from '../../lib/board'
 import { listTip } from '../../crew/tiles'
 import { stages, stepStage } from '../../lib/registry'
 import { href } from '../../lib/route'
@@ -21,7 +21,7 @@ export const STATE_TONE: Record<string, Tone> = {
   new: 'claude',
   asking: 'you',
   working: 'work',
-  landed: 'done',
+  landed: 'work',
   open: 'idle',
   done: 'done',
   wontfix: 'idle',
@@ -30,13 +30,38 @@ export const STATE_TONE: Record<string, Tone> = {
 }
 export { closed, inWork, yours }
 export const first = (t: string) => t.split('\n')[0]
+// A landed change in one sentence, with `needs reload` while the running build lacks it.
+export function ChangedNote({
+  i,
+  muted,
+  className,
+}: {
+  i: Pick<IssueRow, 'changed_note' | 'awaits_build'>
+  muted?: boolean
+  className?: string
+}) {
+  if (!i.changed_note) return null
+  return (
+    <span
+      className={clsx('block min-w-0 text-12 leading-snug break-words', muted ? 'text-mute' : 'text-fg', className)}
+    >
+      {i.changed_note}
+      {i.awaits_build && (
+        <>
+          {' · '}
+          <ToneText tone="work">needs reload</ToneText>
+        </>
+      )}
+    </span>
+  )
+}
 export function Bullets({ text, className }: { text: string; className?: string }) {
   const lines = text
     .split('\n')
     .map(l => l.trim())
     .filter(Boolean)
   return (
-    <ul className={clsx('flex flex-col gap-0.5 text-[12px] leading-snug text-fg', className)}>
+    <ul className={clsx('flex flex-col gap-0.5 text-12 leading-snug text-fg', className)}>
       {lines.map((l, n) => (
         <li key={n} className="flex min-w-0 gap-1.5">
           <span className="flex-none text-done">•</span>
@@ -55,12 +80,7 @@ export const heldHead = (i: IssueRow) => {
   return line.split(':')[0].trim() || line
 }
 
-// Held, and the user's answer is due: an open ask, move user, or the steward's last comment unanswered and kindless (a kind is patrol-written).
-export const stewardAsked = (i: IssueRow) => {
-  if (!i.flow?.held) return false
-  const last = i.flow.comments?.at(-1)
-  return yours(i) || (last?.author === 'steward' && !last.reply_to && !last.kind)
-}
+export const stewardAsked = (i: IssueRow) => !!i.flow?.held && yours(i)
 
 export type Counts = Pick<StewardView, 'busy' | 'slots'>
 
@@ -95,6 +115,7 @@ export const stateLabel = (i: IssueRow, c?: Counts) => {
   if (i.flow?.state === 'waiting' && w?.reason === WaitFeature && w.ref) return `waits · ${w.ref}`
   if (i.flow?.state === 'waiting' && w?.reason === WaitSlot) return SLOT_WAIT
   if (i.flow?.state === 'waiting' && w?.reason === WaitDep) return 'waits'
+  if (i.flow?.state === 'waiting' && w?.ref === RefProposals) return w.ref
   if (i.flow?.state === 'waiting' && w?.reason) return `waits for ${w.ref || w.reason.replace('_', ' ')}`
   if (i.grooming) return 'grooming'
   if (i.flow?.state === 'groomed') return 'groomed'
@@ -134,9 +155,10 @@ export const relatedOf = (i: IssueRow, all: IssueRow[]) => {
   })
 }
 
-export const idLink = (i: IssueRow, title?: string) => (
+export const idLink = (i: IssueRow, title?: string, row?: boolean) => (
   <a
     key={i.id}
+    data-list-row={row || undefined}
     title={title}
     href={href('issues', 'issue', String(i.id))}
     className="relative z-10 font-mono text-accent hover:underline"
@@ -174,9 +196,8 @@ export function boardColumns(issues: IssueRow[]) {
     todo: rest.filter(i => !i.grooming && (i.state === 'new' || i.state === 'open')).sort(byQueue),
     work: rest.filter(inWork),
     yours: mine,
-    closed: issues
-      .filter(i => closed(i) || i.state === 'landed')
-      .sort((x, y) => (y.closed_at ?? y.at) - (x.closed_at ?? x.at)),
+    landed: openIssueGroups(issues).landed,
+    closed: issues.filter(closed).sort((x, y) => (y.closed_at ?? y.at) - (x.closed_at ?? x.at)),
   }
 }
 
@@ -309,7 +330,7 @@ export function Stepper({
       className={clsx(
         'flex',
         align,
-        inline ? 'flex-none leading-none' : 'min-w-0 flex-wrap gap-y-1 text-[11.5px] leading-[18px]',
+        inline ? 'flex-none leading-none' : 'min-w-0 flex-wrap gap-y-1 text-meta leading-[18px]',
       )}
     >
       {list.map((st, n) => {
@@ -403,6 +424,7 @@ export function AskLine({ i, laned }: { i: IssueRow; laned?: boolean }) {
       refText={'#' + i.id}
       text={first(i.text)}
       to={['issues', 'issue', String(i.id)]}
+      desk={{ page: 'issues', of: String(i.id) }}
       step={laned ? undefined : stepText(i) || undefined}
     />
   )
@@ -419,6 +441,7 @@ export function StuckLine({ i, laned }: { i: IssueRow; laned?: boolean }) {
       text={asked ? `${name} asks you · ${heldHead(i)}` : `stuck · ${first(i.flow?.held ?? '').trim()}`}
       verb={asked ? 'Answer' : 'Open'}
       to={['issues', 'issue', String(i.id)]}
+      desk={{ page: 'issues', of: String(i.id) }}
       lead={<StuckMark />}
       step={laned ? undefined : stepText(i) || undefined}
     />
@@ -440,7 +463,7 @@ export function AskLines({ rows, laned }: { rows: IssueRow[]; laned: Set<number>
         <a
           href={href('issues', 'board') + '#st-board-yours'}
           title={listTip(hidden.map(i => '#' + i.id + ' ' + first(i.text)))}
-          className="block w-fit text-[11.5px] text-mute hover:text-fg"
+          className="block w-fit text-meta text-mute hover:text-fg"
         >
           +{hidden.length} more
         </a>

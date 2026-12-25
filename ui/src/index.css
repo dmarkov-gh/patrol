@@ -2,6 +2,7 @@
 @source '../../local/features';
 
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant phone (&:where(html[data-phone] *));
 
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
@@ -23,6 +24,23 @@
   --color-done: var(--done);
   --color-idle: var(--idle);
   --color-accent: var(--accent);
+  --text-body: calc(13px * var(--text-scale, 1));
+  --text-title: calc(13px * var(--text-scale, 1));
+  --text-meta: calc(11.5px * var(--text-scale, 1));
+  --text-time: calc(11px * var(--text-scale, 1));
+  --text-label: calc(11px * var(--text-scale, 1));
+  --text-prose: calc(13.5px * var(--text-scale, 1));
+  --text-9: calc(9px * var(--text-scale, 1));
+  --text-9h: calc(9.5px * var(--text-scale, 1));
+  --text-10: calc(10px * var(--text-scale, 1));
+  --text-10h: calc(10.5px * var(--text-scale, 1));
+  --text-12: calc(12px * var(--text-scale, 1));
+  --text-12h: calc(12.5px * var(--text-scale, 1));
+  --text-14: calc(14px * var(--text-scale, 1));
+  --text-15: calc(15px * var(--text-scale, 1));
+  --text-18: calc(18px * var(--text-scale, 1));
+  --text-40: calc(40px * var(--text-scale, 1));
+  --container-page: 108rem;
 }
 
 :root {
@@ -102,10 +120,193 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
+/* A paired phone. Unlayered, so these beat the size and truncation utilities. */
+html[data-phone] {
+  font-size: 17px;
+}
+/* Only iOS: macOS sizes the keyword at 13px. */
+@supports (-webkit-touch-callout: none) {
+  html[data-phone] {
+    font: -apple-system-body;
+  }
+}
+html[data-phone] {
+  font-family: var(--font-sans);
+  line-height: 1.45;
+  --text-body: 1rem;
+  --text-title: 1rem;
+  --text-meta: 0.885rem;
+  --text-time: 0.846rem;
+  --text-label: 0.846rem;
+  --text-prose: 1.038rem;
+  --text-9: 0.692rem;
+  --text-9h: 0.731rem;
+  --text-10: 0.769rem;
+  --text-10h: 0.808rem;
+  --text-12: 0.923rem;
+  --text-12h: 0.962rem;
+  --text-14: 1.077rem;
+  --text-15: 1.154rem;
+  --text-18: 1.385rem;
+  --text-40: 3.077rem;
+}
+/* The scene, its spots and the stage stepper keep the Mac's metrics. */
+html[data-phone] :is([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]) {
+  --spacing: 4px;
+  --text-body: 13px;
+  --text-title: 13px;
+  --text-meta: 11.5px;
+  --text-time: 11px;
+  --text-label: 11px;
+  --text-prose: 13.5px;
+  --text-9: 9px;
+  --text-9h: 9.5px;
+  --text-10: 10px;
+  --text-10h: 10.5px;
+  --text-12: 12px;
+  --text-12h: 12.5px;
+  --text-14: 14px;
+  --text-15: 15px;
+  --text-18: 18px;
+  --text-40: 40px;
+}
+/* Not `[data-track]`: unlayered, this would beat its `text-12`. */
+html[data-phone] :is([data-testid='scene'], [data-testid='spot-card'], [data-stepper]) {
+  font-size: 13px;
+}
+html[data-phone] :is(input, textarea, select) {
+  font-size: max(16px, 1rem);
+}
+html[data-phone]
+  :is(button, [role='button'], [role='tab'], [role='menuitem'], [role='switch'], summary, select):not(
+    [aria-hidden='true'],
+    [data-stretched],
+    :where(button.absolute:is(.size-4, .size-6)),
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]),
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]) *
+  ) {
+  min-width: 44px;
+  min-height: 44px;
+}
+/* A small button lying over content keeps its size: its hit area widens past it. */
+html[data-phone] button.absolute:is(.size-4, .size-6)::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 22px);
+  left: calc(50% - 22px);
+  width: 44px;
+  height: 44px;
+}
+/* A copy button's block leaves room for that area. */
+html[data-phone] :has(> button.absolute.size-6),
+html[data-phone] :has(> button.absolute.size-6) pre {
+  min-height: 46px;
+}
+html[data-phone] :has(> button.absolute.size-6) pre {
+  padding-right: 3rem;
+}
+html[data-phone] button.absolute.size-6 {
+  top: 10px;
+  right: 10px;
+}
+html[data-phone] div:has(> div > button.absolute.size-4) {
+  gap: 1rem;
+  margin-top: 0.75rem;
+  padding-right: 1.25rem;
+}
+html[data-phone] section > header:has(> h2) {
+  height: auto;
+  min-height: 44px;
+}
+/* A one-line list row grows with its buttons and wrapped title. */
+html[data-phone] li .h-7:has(button, .truncate),
+html[data-phone] li button.h-7,
+html[data-phone] button:is(.h-8, .h-9):has(.truncate),
+html[data-phone] .h-\[34px\]:has(.truncate),
+html[data-phone] header:is(.h-8, .h-9):has(.truncate) {
+  height: auto;
+  min-height: 44px;
+}
+html[data-phone] label:has(> input[type='checkbox']) {
+  min-height: 44px;
+}
+html[data-phone]
+  a:has(> svg:only-child):not(
+    .md a,
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]) *
+  ) {
+  min-width: 44px;
+  min-height: 44px;
+}
+html[data-phone]
+  a:has(> svg:only-child):not(
+    .md a,
+    .flex,
+    .inline-flex,
+    .grid,
+    .block,
+    .hidden,
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]) *
+  ) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+html[data-phone]
+  button[aria-label]
+  > svg.lucide:only-child:not(
+    .hidden,
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]) *
+  ) {
+  display: inline-block;
+}
+html[data-phone]
+  :is(button, [role='button'], [role='tab'], [role='menuitem'], a:not(.md a))
+  svg.lucide:not(
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]) *,
+    :where(button.absolute:is(.size-4, .size-6)) *,
+    [data-nav-pause]
+  ) {
+  min-width: 20px;
+  min-height: 20px;
+}
+html[data-phone] header nav svg.lucide:not([data-nav-pause]) {
+  min-width: 24px;
+  min-height: 24px;
+}
+/* The scene, its spots, stepper, pin tiles and crumbs have no room to grow: they keep one line. */
+html[data-phone]
+  .truncate:not(
+    a.font-mono,
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]),
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]) *,
+    [data-testid='spot'] *,
+    [class*='auto-rows-'] *,
+    [aria-label='Breadcrumbs'] *
+  ) {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+/* The crumbs stay on one line: the head's buttons move under them instead. */
+html[data-phone] :has(> div > nav[aria-label='Breadcrumbs']) {
+  flex-wrap: wrap;
+}
+html[data-phone] div:has(> nav[aria-label='Breadcrumbs']) {
+  flex-basis: auto;
+  max-width: 100%;
+}
+html[data-phone]
+  :is(.line-clamp-1, .line-clamp-2):not(
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]),
+    :where([data-testid='scene'], [data-testid='spot-card'], [data-track], [data-stepper]) *
+  ) {
+  -webkit-line-clamp: 4;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--accent) 35%, transparent);
 }
@@ -192,6 +393,33 @@ body {
   }
 }
 
+/* Scene packets: the outer span flies along X (ease-in), the inner along Y (ease-out) and fades. */
+.packet-x {
+  animation: packet-x 1.2s ease-in infinite backwards;
+}
+.packet-y {
+  animation: packet-y 1.2s ease-out infinite backwards;
+}
+@keyframes packet-x {
+  to {
+    transform: translateX(var(--dx));
+  }
+}
+@keyframes packet-y {
+  0% {
+    opacity: 0;
+    transform: translateY(0);
+  }
+  15%,
+  85% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(var(--dy));
+  }
+}
+
 /* The mini board's border: a hero dot's tone, else its own flash, else a blink. */
 @media (prefers-reduced-motion: no-preference) {
   [data-miniboard] {
@@ -253,6 +481,16 @@ body {
     background-position: -200% 0;
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse {
+    animation: none;
+  }
+  /* The resting gradient is almost invisible. */
+  .shimmer {
+    animation: none;
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+  }
+}
 
 @layer base {
   * {
@@ -275,11 +513,139 @@ body {
   button:disabled {
     cursor: not-allowed;
   }
+  /* Inset: a card's overflow-hidden clips an outer outline. */
+  [data-list-row]:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: -2px;
+  }
+  /* Important: a row's own background is a utility. */
+  [data-record-row] {
+    outline: none;
+    transition:
+      background-color 0.12s ease-out,
+      box-shadow 0.12s ease-out;
+  }
+  [data-record-row]:is(:focus-visible, [data-menu-open]) {
+    background-color: color-mix(in oklab, var(--color-accent) 12%, transparent) !important;
+    box-shadow: inset 2px 0 0 var(--color-accent) !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    [data-record-row] {
+      transition: none;
+    }
+  }
+  /* The frame of a page block, inset where the hero, a clip or a neighbour would cut it. */
+  :is([data-page-block], [data-block-root], [data-sub-block], [data-page-head]) {
+    outline: 2px solid transparent;
+    outline-offset: -2px;
+    transition: outline-color 0.15s ease-out;
+  }
+  :is([data-page-block], [data-block-root], [data-sub-block], [data-page-head])[data-framed] {
+    outline-color: var(--color-accent);
+  }
+  [data-page-block='asks'] {
+    border-radius: 6px;
+    outline-offset: 3px;
+  }
+  [data-page-block='crew'] {
+    border-radius: 2px;
+    outline-offset: 5px;
+  }
+  [data-desk] [data-page-block='list'] {
+    border-radius: 4px;
+    outline-offset: 3px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :is([data-page-block], [data-block-root], [data-sub-block], [data-page-head]) {
+      transition: none;
+    }
+  }
+  /* An armed control and what a key waits on, Bridge's alone. Important in this layer beats a caller's `!` utility.
+     No `:is()` over these lists: it would outrank the `.armed > button` of a split control. */
+  .armed,
+  [data-waits] {
+    --armed: var(--fail);
+    --on-armed: var(--on-fail);
+  }
+  .armed.t-you,
+  [data-waits='you'] {
+    --armed: var(--you);
+    --on-armed: var(--on-you);
+  }
+  .armed,
+  button[data-waits]:not([data-list-row]) {
+    background-color: var(--armed) !important;
+    background-image: repeating-linear-gradient(-45deg, transparent 0 6px, rgb(0 0 0 / 0.2) 6px 12px) !important;
+    background-size: 16.97px 16.97px !important;
+    color: var(--on-armed) !important;
+    box-shadow: none !important;
+    outline: 2px solid var(--armed) !important;
+    outline-offset: 2px !important;
+    transition: none !important;
+  }
+  .armed :not(kbd),
+  button[data-waits]:not([data-list-row]) :not(kbd) {
+    color: inherit !important;
+  }
+  .armed kbd,
+  button[data-waits]:not([data-list-row]) kbd {
+    background: var(--raised) !important;
+    border-color: var(--line) !important;
+    color: var(--fg) !important;
+  }
+  /* Inset: a menu row, and a segment of a group whose overflow cuts the ring. */
+  [role^='menuitem'].armed,
+  [role='group'] > .armed,
+  [role='group'] > button[data-waits] {
+    outline-offset: -2px !important;
+  }
+  /* The halves of a split control show their wrapper's look. */
+  .armed > button {
+    background: transparent !important;
+    outline: none !important;
+  }
+  .armed > [aria-checked='false'] svg {
+    opacity: 0.55;
+  }
+  /* Inset: a record frame's clip-path and a pane's overflow cut an outer outline. A pin's opaque tile covers its
+     wrapper, so the wrapper's `::after` carries the mark. */
+  [data-waits][data-list-row],
+  [data-waits][data-waits]:not(button, [data-pin]),
+  [data-pin][data-waits]::after {
+    background-color: color-mix(in srgb, var(--armed) 16%, transparent) !important;
+    outline: 2px dashed var(--armed) !important;
+    outline-offset: -2px !important;
+  }
+  [data-pin][data-waits] {
+    position: relative;
+  }
+  [data-pin][data-waits]::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .armed,
+    button[data-waits]:not([data-list-row]) {
+      animation: armed-run 0.8s linear infinite;
+    }
+    .armed > button {
+      animation: none;
+    }
+  }
+}
+@keyframes armed-run {
+  to {
+    background-position: 16.97px 0;
+  }
 }
 
 @layer components {
   .md {
-    font-size: 13.5px;
+    font-size: var(--text-prose);
     line-height: 1.6;
     overflow-wrap: anywhere;
   }
@@ -1650,6 +2016,45 @@ body {
   scale: 1 0.12;
 }
 
+/* The deputy: its hat sinks over the eyes asleep, the seal lands on a verdict, a rework burns the parchment and the
+   medallion glows; with no motion each stands in its end pose. */
+.critter:has(.slouch) :is(.slouch, .sealing, .ember, .aura) {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition:
+    rotate 0.35s ease-out,
+    translate 0.35s ease-out,
+    scale 0.35s ease-out;
+}
+.critter:has(.slouch) .ember {
+  transform-origin: 50% 100%;
+}
+.critter[data-body='cheer'] .slouch {
+  translate: 0 -2px;
+}
+.critter[data-body='slump'] .slouch {
+  rotate: 10deg;
+  translate: 1px 1px;
+}
+.critter[data-body='sleep'] .slouch {
+  rotate: -4deg;
+  translate: 0 7px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .critter[data-body] .sealing {
+    animation: lead-seal 0.6s ease-in;
+  }
+  .critter[data-body] .ember {
+    animation: lead-ember 0.7s ease-in-out infinite alternate;
+  }
+  .critter[data-body] .ember.e1 {
+    animation-delay: -0.35s;
+  }
+  .critter[data-body] .aura {
+    animation: lead-aura 1.8s ease-in-out infinite alternate;
+  }
+}
+
 /* point, the same for every rig with pose faces: it turns to the your-move row below, eyes down, the cue under it */
 .critter:has(.face-brows) {
   transition: rotate 0.4s cubic-bezier(0.3, 1.6, 0.5, 1);
@@ -2729,6 +3134,38 @@ body {
     translate: 0 -9px;
   }
 }
+@keyframes lead-seal {
+  from {
+    opacity: 0;
+    translate: 0 -12px;
+    scale: 1.6;
+  }
+  60% {
+    opacity: 1;
+    translate: 0 1px;
+    scale: 0.9;
+  }
+}
+@keyframes lead-ember {
+  from {
+    opacity: 0.75;
+    scale: 1 0.8;
+  }
+  to {
+    opacity: 1;
+    scale: 1 1.12;
+  }
+}
+@keyframes lead-aura {
+  from {
+    opacity: 0.25;
+    scale: 0.9;
+  }
+  to {
+    opacity: 0.6;
+    scale: 1.15;
+  }
+}
 /* A head opens its session on a click, so it reacts to the pointer instead: the antenna flashes, the eyes blink. */
 @media (prefers-reduced-motion: no-preference) {
   .critter.head:has(.face-bsod):not(:where(.idle, [data-head='shut'])):hover .antenna {
@@ -3371,6 +3808,69 @@ body {
   }
 }
 
+/* The flash of the block that became the active one, drawn inside where the page's edge or a neighbour would cut it. */
+@keyframes lit {
+  from {
+    box-shadow:
+      0 0 0 2px var(--color-accent),
+      0 0 18px 5px color-mix(in oklab, var(--color-accent) 45%, transparent);
+  }
+}
+@keyframes lit-in {
+  from {
+    outline: 5px solid var(--color-accent);
+    outline-offset: -5px;
+    box-shadow: inset 0 0 18px 8px color-mix(in oklab, var(--color-accent) 45%, transparent);
+  }
+}
+/* What stands at an edge gives way toward the key, its border thick on that side. */
+@keyframes nudge {
+  0%,
+  60% {
+    box-shadow: inset var(--nudge-bar, 0 -5px) 0 var(--color-accent);
+  }
+  40% {
+    translate: var(--nudge, 0 4px);
+  }
+}
+@keyframes brighten {
+  from {
+    filter: brightness(1.4);
+  }
+}
+:is([data-page-block], [data-block-root], [data-sub-block], [data-page-head])[data-lit] {
+  animation: lit-in 0.3s ease-out;
+}
+[data-desk] [data-on][data-lit],
+:is([data-page-block='asks'], [data-page-block='crew'], [data-desk] [data-page-block])[data-lit] {
+  animation: lit 0.3s ease-out;
+}
+[data-nudge] {
+  animation: nudge 0.15s ease-out;
+}
+[data-nudge='up'] {
+  --nudge: 0 -4px;
+  --nudge-bar: 0 5px;
+}
+[data-nudge='down'] {
+  --nudge: 0 4px;
+  --nudge-bar: 0 -5px;
+}
+[data-nudge='left'] {
+  --nudge: -4px 0;
+  --nudge-bar: 5px 0;
+}
+[data-nudge='right'] {
+  --nudge: 4px 0;
+  --nudge-bar: -5px 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is([data-page-block], [data-block-root], [data-sub-block], [data-page-head], [data-desk] [data-on])[data-lit],
+  [data-nudge] {
+    animation-name: brighten !important;
+  }
+}
+
 .tile .cursor {
   margin-left: 1px;
   font-family: var(--font-mono);
@@ -3411,9 +3911,6 @@ body {
 .mark-pop {
   animation: mark-pop 0.9s ease-out;
 }
-.mark-burst {
-  animation: burst 0.9s ease-out forwards;
-}
 .robot-rock {
   transform-origin: 50% 100%;
   animation: sway 1.6s ease-in-out infinite alternate;
@@ -3424,28 +3921,17 @@ body {
     transform: scale(1);
   }
   25% {
-    transform: scale(2.2);
+    transform: scale(0.5);
   }
   45% {
-    transform: scale(0.8);
+    transform: scale(1);
   }
   65% {
-    transform: scale(1.7);
-  }
-}
-@keyframes burst {
-  from {
-    transform: scale(1);
-    opacity: 0.9;
-  }
-  to {
-    transform: scale(3.4);
-    opacity: 0;
+    transform: scale(0.6);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .mark-pop,
-  .mark-burst,
   .robot-rock {
     animation: none;
   }

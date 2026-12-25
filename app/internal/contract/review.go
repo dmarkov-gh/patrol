@@ -54,6 +54,9 @@ type Finding struct {
 	Confidence int      `json:"confidence,omitempty"`
 	Verified   bool     `json:"verified,omitempty"`
 	Shot       string   `json:"shot,omitempty"`
+	// Routed is the repo under REPOS or `#ID` of the part that fixes it, Instruction the request filed for it.
+	Routed      string `json:"routed,omitempty"`
+	Instruction int64  `json:"instruction,omitempty"`
 }
 
 // OK is a check that found nothing, with what was read or run for it.
@@ -120,13 +123,25 @@ func Normalize(mode Mode, findings []Finding, ok []OK, waived ...string) (kept, 
 		return nil, nil, err
 	}
 
+	findings = slices.Clone(findings)
+
+	for k := range findings {
+		switch f := &findings[k]; {
+		case mode != ModePart: // only a part's review routes
+			f.Routed, f.Instruction = "", 0
+		case f.Routed != "":
+			f.Severity = SeverityNit
+		}
+	}
+
 	if !slices.ContainsFunc(findings, func(f Finding) bool { return f.settles() }) {
 		if err := errMissing(missing); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	for _, f := range findings {
+	for i := range findings {
+		f := findings[i]
 		if f.Severity == SeverityBlocker && !f.Verified {
 			f.Severity = SeverityShould
 		}
@@ -184,11 +199,11 @@ func Refute(findings []Finding, refuted []Refuted) (kept, dropped []Finding, err
 		gone[r.N] = true
 	}
 
-	for k, f := range findings {
+	for k := range findings {
 		if gone[k+1] {
-			dropped = append(dropped, f)
+			dropped = append(dropped, findings[k])
 		} else {
-			kept = append(kept, f)
+			kept = append(kept, findings[k])
 		}
 	}
 
@@ -252,7 +267,7 @@ func (f *Finding) check(mode Mode, checks []string) error {
 }
 
 func (f *Finding) sameSpot(g *Finding) bool {
-	return f.Path != "" && f.Check == g.Check && f.Path == g.Path && f.Line == g.Line
+	return f.Path != "" && f.Check == g.Check && f.Path == g.Path && f.Line == g.Line && f.Routed == g.Routed
 }
 
 // SameFinding says two findings are one point of the user's: severity, path and text match, the line may have moved.
@@ -274,6 +289,7 @@ func (f *Finding) merge(g *Finding) {
 	f.Verified = f.Verified || g.Verified
 	f.Fix = cmp.Or(f.Fix, g.Fix)
 	f.Shot = cmp.Or(f.Shot, g.Shot)
+	f.Instruction = cmp.Or(f.Instruction, g.Instruction)
 }
 
 func rank(s Severity) int {
@@ -284,9 +300,9 @@ func rank(s Severity) int {
 func Only(findings []Finding, sevs ...Severity) []Finding {
 	var out []Finding
 
-	for _, f := range findings {
-		if slices.Contains(sevs, f.Severity) {
-			out = append(out, f)
+	for i := range findings {
+		if slices.Contains(sevs, findings[i].Severity) {
+			out = append(out, findings[i])
 		}
 	}
 
@@ -297,8 +313,10 @@ func Only(findings []Finding, sevs ...Severity) []Finding {
 func Lines(fs []Finding) []string {
 	out := make([]string, 0, len(fs))
 
-	for _, f := range fs {
+	for i := range fs {
+		f := &fs[i]
 		at := f.Path
+
 		if f.Line > 0 {
 			at = fmt.Sprintf("%s:%d", f.Path, f.Line)
 		}
@@ -327,7 +345,9 @@ func Blocking(findings []Finding) bool {
 func PlanOnly(findings []Finding) []string {
 	var paths []string
 
-	for _, f := range Only(findings, SeverityBlocker) {
+	blockers := Only(findings, SeverityBlocker)
+	for i := range blockers {
+		f := &blockers[i]
 		if f.Check != CheckPlan || f.Path == "" {
 			return nil
 		}

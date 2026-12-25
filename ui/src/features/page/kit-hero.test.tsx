@@ -113,11 +113,11 @@ describe('Kit Hero pages', () => {
     expect(glows.every(g => g.tagName === 'CANVAS')).toBe(true)
   })
 
-  it('grows a lone Patrol spot to its alone size on Layout', () => {
+  it('keeps a lone Patrol spot at its max size on Layout', () => {
     const { container } = render(<Kit {...hero('layout')} />)
-    const grid = item(container, 'Patrol grid')
-    const cells = [...(grid?.querySelectorAll<HTMLElement>('[style*="grid-column"]') ?? [])]
-    expect(cells.some(c => c.style.gridRow === '1 / span 4' && c.style.gridColumn === '1 / span 4')).toBe(true)
+    const lone = within(item(container, 'Patrol grid') ?? container).getByText('a lone one').parentElement
+    const cell = lone?.querySelector<HTMLElement>('[style*="grid-column"]')
+    expect([cell?.style.gridColumn, cell?.style.gridRow]).toEqual(['1 / span 2', '1 / span 2'])
   })
 
   it('draws every registry kind of each set at its alone size first, then down to its min, then its chip', () => {

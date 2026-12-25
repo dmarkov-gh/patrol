@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"patrol/internal/featurelist"
-	"patrol/internal/web"
 )
 
 const outMode = os.FileMode(0o600)
@@ -18,7 +17,7 @@ func main() {
 		src  func() ([]byte, error)
 	}{
 		{"../ui/src/api/needs.json", featurelist.NeedsJSON},
-		{"../ui/src/api/manifest.ts", func() ([]byte, error) { return featurelist.ManifestTS(web.PhoneWindowCommands()) }},
+		{"../ui/src/api/manifest.ts", featurelist.ManifestTS},
 	} {
 		src, err := out.src()
 		if err == nil {

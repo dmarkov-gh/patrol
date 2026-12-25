@@ -3,7 +3,7 @@ import { FileText, Loader2 } from 'lucide-react'
 import type { Attachment } from '../lib/types'
 
 const fileCls =
-  'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-[12px] hover:bg-hover'
+  'inline-flex h-7 max-w-full items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-12 hover:bg-hover'
 
 // A message's files under it. With `link` each opens through the routed href it gives for its index; else `onView`
 // opens it in place among the viewable ones. A local document is only the sending state.
@@ -43,7 +43,7 @@ export function FileList({
           return f.caption ? (
             <figure key={k} className="flex flex-col gap-1">
               {thumb}
-              <figcaption className="text-[11px] text-mute">{f.caption}</figcaption>
+              <figcaption className="text-time text-mute">{f.caption}</figcaption>
             </figure>
           ) : (
             thumb

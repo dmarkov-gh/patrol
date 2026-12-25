@@ -208,12 +208,12 @@ describe('sidebar on the demo', () => {
     })
   })
 
-  it('opens pages in the wide tab in wide mode', () => {
+  it('opens pages in the Bridge tab while Bridge is on, without the Dock', () => {
     const { root, demo } = boot()
-    demo.board.wide = true
-    demo.publish()
+    demo.cmux('surface.send_text', { text: 'bridge tasks' })
+    demo.calls.length = 0
     tap(row(root(), 'DEMO-101'))
-    expect(sent(demo)).toEqual(['wide task/DEMO-101'])
+    expect(sent(demo)).toEqual(['bridge task/DEMO-101'])
   })
 
   type Published = { key: string; feature: string; entry?: boolean } & Record<string, unknown>
@@ -561,6 +561,15 @@ describe('sidebar on the demo', () => {
     expect(edged(root())).toHaveLength(1)
   })
 
+  it('lights the page the Bridge tab reports while the Dock is closed', () => {
+    const { root, demo } = boot()
+    demo.cmux('surface.send_text', { text: 'bridge reviews' })
+    expect(edge(row(root(), 'Reviews'))).toBe('#6366F1')
+    demo.board.bridge_tab = false
+    demo.publish()
+    expect(edge(row(root(), 'Reviews'))).toBeNull()
+  })
+
   it('moves only the border when another page opens and only the fill when another workspace is selected', () => {
     const { root, demo } = boot()
     tap(row(root(), 'DEMO-102 shop/gateway'))
@@ -613,25 +622,25 @@ describe('sidebar on the demo', () => {
     const closes = (demo: Demo) =>
       demo.calls.filter(c => c.method === 'workspace.close').map(c => c.params.workspace_id)
     const focuses = (demo: Demo) => demo.calls.filter(c => c.method === 'surface.focus').map(c => c.params.surface_id)
-    const openWide = (demo: Demo, route = 'tasks') => {
-      demo.cmux('surface.send_text', { text: 'wide ' + route })
+    const toBridge = (demo: Demo, route = 'tasks') => {
+      demo.cmux('surface.send_text', { text: 'bridge ' + route })
       demo.calls.length = 0
     }
 
     it('nests them under the patrol row, not under Workspaces', () => {
       const { root, demo } = boot()
       expect(nested(root())).toEqual(['app', 'browser'])
-      openWide(demo)
+      toBridge(demo)
       demo.cmux('workspace.create', { cwd: '/demo/x', title: 'patrol browser' })
-      expect(nested(root())).toEqual(['app', 'wide', 'browser', 'browser'])
+      expect(nested(root())).toEqual(['app', 'browser', 'browser'])
       expect(listed(root())).toEqual(['W-planner', 'W-term', 'W-tree'])
     })
 
     it('keeps a row for each when patrol is dead', () => {
       const { root, demo } = boot()
-      openWide(demo)
+      toBridge(demo)
       die(demo)
-      expect(nested(root())).toEqual(['app', 'wide', 'browser'])
+      expect(nested(root())).toEqual(['app', 'browser'])
       expect(listed(root())).toEqual(['W-planner', 'W-term', 'W-tree', 'W-chat'])
     })
 
@@ -639,10 +648,99 @@ describe('sidebar on the demo', () => {
       const { root, demo } = boot()
       tap(patrolTap(root()))
       expect(sent(demo)).toEqual(['show patrol'])
-      openWide(demo)
+      toBridge(demo)
       tap(patrolTap(root()))
-      expect(sent(demo)).toEqual(['wide patrol'])
+      expect(sent(demo)).toEqual(['bridge patrol'])
       expect(selects(demo)).toEqual([])
+    })
+
+    it('switches between Lookout and Bridge on the page on screen from the menu', () => {
+      const { root, demo } = boot()
+      demo.board.page = 'reviews'
+      demo.publish()
+      menuItem(root(), 'Switch to Bridge')
+      expect(sent(demo)).toEqual(['bridge reviews'])
+      demo.calls.length = 0
+      menuItem(root(), 'Switch to Lookout')
+      expect(sent(demo)).toEqual(['lookout reviews'])
+      expect(demo.board.no_dock_page).toBe(false)
+    })
+
+    it('names where the patrol row’s button leads in all four states', () => {
+      const { root, demo } = boot()
+      // The row's button and the menu's switch item, each with what a click sends.
+      const state = () => {
+        const button = must(
+          walk(patrolRow(root())).find(
+            x => x.kind === 'Image' && ['macwindow', 'sidebar.right'].includes(String(value(x.args[0]))),
+          ),
+          'button',
+        )
+        const items = walk(root()).filter(x => x.kind === 'Button')
+        const item = must(
+          items.find(x => /Switch to|Show Bridge/.test(String(value(x.args[0])))),
+          'switch item',
+        )
+        const sends = (run: () => unknown) => {
+          demo.calls.length = 0
+          run()
+          return sent(demo)
+        }
+        expect(button.mods.showOnHover).toBeUndefined()
+        return {
+          icon: value(button.args[0]),
+          item: String(value(item.args[0])).replace(/^\S+\s+/, ''),
+          hide: items.some(x => String(value(x.args[0])).includes('Hide the Dock')),
+          click: sends(() => tap(button)),
+          menu: sends(() => call(item.args[1])),
+        }
+      }
+      demo.fail('surface.send_text') // so a click leaves the state as it was
+      demo.board.page = 'issues/issue/7#issue-diff'
+      demo.publish()
+      const route = 'issues/issue/7%23issue-diff'
+      expect(state()).toEqual({
+        icon: 'macwindow',
+        item: 'Switch to Bridge',
+        hide: true,
+        click: ['bridge ' + route],
+        menu: ['bridge ' + route],
+      })
+
+      demo.board.no_dock_page = true
+      demo.publish()
+      expect(state()).toEqual({
+        icon: 'sidebar.right',
+        item: 'Switch to Bridge',
+        hide: false,
+        click: ['show patrol', 'panel dock'],
+        menu: ['bridge ' + route],
+      })
+
+      Object.assign(demo.board, { bridge_tab: true, bridge_surface: 'S-bridge' })
+      demo.publish()
+      demo.cmux('workspace.select', { workspace_id: 'W-patrol' })
+      demo.cmux('surface.focus', { workspace_id: 'W-patrol', surface_id: 'S-bridge' })
+      expect(state()).toEqual({
+        icon: 'sidebar.right',
+        item: 'Switch to Lookout',
+        hide: false,
+        click: ['lookout ' + route],
+        menu: ['lookout ' + route],
+      })
+
+      const away = { icon: 'macwindow', item: 'Show Bridge', hide: false, click: ['bridge'], menu: ['bridge'] }
+      demo.cmux('surface.focus', { workspace_id: 'W-patrol', surface_id: 'S-patrol' })
+      expect(state()).toEqual(away)
+      demo.cmux('surface.focus', { workspace_id: 'W-patrol', surface_id: 'S-bridge' })
+      demo.cmux('workspace.select', { workspace_id: 'W-term' })
+      expect(state()).toEqual(away)
+
+      demo.board.no_dock_page = false
+      demo.publish()
+      demo.calls.length = 0
+      menuItem(root(), 'Hide the Dock')
+      expect(sent(demo)).toEqual(['panel hide'])
     })
 
     it('selects each workspace from its row', () => {
@@ -656,36 +754,104 @@ describe('sidebar on the demo', () => {
       expect(focuses(demo)).toEqual(['S-patrol'])
       expect(fill(row(root(), 'browser'))).toBe(FILL)
 
-      openWide(demo, 'reviews/42')
+      toBridge(demo, 'reviews/42')
       tap(row(root(), 'app'))
       expect(sent(demo)).toEqual([])
-      tap(row(root(), 'wide'))
-      expect(sent(demo)).toEqual(['wide reviews/42'])
-      expect(focuses(demo)).toEqual(['S-patrol'])
-
-      die(demo)
-      tap(row(root(), 'wide'))
-      expect(selects(demo)).toEqual(['W-patrol', 'W-wide'])
-      expect(focuses(demo)).toEqual(['S-patrol'])
+      expect(selects(demo)).toEqual(['W-patrol'])
     })
 
-    it('closes wide and browser from the hover button', () => {
+    it('opens an agent chat’s terminal in its own workspace from Bridge', () => {
+      const { root, demo } = boot()
+      demo.board.sessions = [{ name: 'chat-agent-designer', kind: 'chat', workspace: 'W-chat', surface: 'S-chat' }]
+      demo.publish()
+      toBridge(demo)
+      tap(row(root(), 'designer'))
+      expect(selects(demo)).toEqual(['W-chat'])
+      expect(focuses(demo)).toEqual(['S-chat'])
+      expect(sent(demo)).toEqual([])
+      expect(images(row(root(), 'designer'))).not.toContain('hourglass')
+    })
+
+    it('opens a published, Workspaces or tab row’s terminal in its own workspace from Bridge', () => {
+      const { root, demo } = boot()
+      const planner = { id: 'W-planner', surface: 'S-planner' }
+      const taps = (text: string, inside = root()) => {
+        demo.calls.length = 0
+        tap(row(inside, text))
+        return { sent: sent(demo), selects: selects(demo), focuses: focuses(demo) }
+      }
+      const opens = (workspace: string, surface: string) => ({ sent: [], selects: [workspace], focuses: [surface] })
+      demo.board.features = [taskOf('DEMO-101', 'you', { workspace: { ...planner, mode: 'row' } })]
+      demo.publish()
+      toBridge(demo)
+      expect(taps('DEMO-101')).toEqual(opens('W-planner', 'S-planner'))
+      expect(taps('How does the search index work?')).toEqual(opens('W-chat', 'S-chat'))
+      expect(taps('DEMO-102 shop/gateway')).toEqual(opens('W-tree', 'S-tree1'))
+      expect(taps('fix the retry test')).toEqual(opens('W-tree', 'S-tree1'))
+
+      demo.board.features = [taskOf('DEMO-101', 'you', { workspace: { ...planner, mode: 'bell' } })]
+      demo.publish()
+      expect(taps('DEMO-101', find(root(), 'Reorderable'))).toEqual(opens('W-planner', 'S-planner'))
+    })
+
+    // Puts the chats, each on the tab of its name, beside patrol in its workspace.
+    const beside = (demo: Demo, chats: Record<string, string>) => {
+      const names = Object.keys(chats)
+      demo.board.sessions = names.map(name => ({ name, kind: 'chat', workspace: 'W-patrol', surface: 'S-' + name }))
+      demo.publish()
+      const own = must(
+        demo.data.workspaces().find(w => w.id === 'W-patrol'),
+        'patrol workspace',
+      )
+      Object.assign(own, {
+        unread: 1,
+        tabs: ['patrol', ...names].map(name => ({ surfaceId: 'S-' + name, title: name, type: 'terminal' })),
+        agents: names.map(name => ({ status: chats[name], surfaceId: 'S-' + name, title: 'about ' + name })),
+      })
+    }
+
+    it('opens a moved chat’s own tab in Lookout', () => {
+      const { root, demo } = boot()
+      beside(demo, { 'chat-1': 'needs_input', 'chat-2': 'idle' })
+      expect(images(row(root(), 'about chat-1'))).toContain('bell.fill')
+      expect(images(row(root(), 'about chat-2'))).not.toContain('bell.fill')
+      demo.fail('surface.send_text') // a sent `show` would publish patrol's workspace anew, without the chats
+      tap(row(root(), 'about chat-1'))
+      tap(row(root(), 'about chat-2'))
+      expect(selects(demo)).toEqual(['W-patrol', 'W-patrol'])
+      expect(focuses(demo)).toEqual(['S-chat-1', 'S-chat-2'])
+    })
+
+    it('starts patrol without closing the chats in its old workspace', () => {
+      const start = (status: string) => {
+        const { root, demo } = boot()
+        demo.board.beat = 100
+        beside(demo, { 'chat-1': status })
+        tap(find(root(), 'Image', 'power'))
+        expect(demo.calls.at(-1)?.method).toBe('workspace.create')
+        return {
+          closes: closes(demo),
+          tabs: demo.calls.filter(c => c.method === 'surface.close').map(c => c.params),
+          demo,
+        }
+      }
+      const live = start('idle')
+      expect(live.closes).toEqual([])
+      expect(live.tabs).toEqual([{ surface_id: 'S-patrol' }])
+      expect(live.demo.data.workspaces().find(w => w.id === 'W-patrol')).toMatchObject({
+        title: 'chats',
+        description: '',
+      })
+      expect(start('ended').closes).toEqual(['W-patrol'])
+    })
+
+    it('closes browser from the hover button', () => {
       const { root, demo } = boot()
       const close = (label: string) => tap(find(row(root(), label), 'Image', 'xmark'))
-      openWide(demo)
       expect(walk(row(root(), 'app')).some(x => x.kind === 'Image' && x.args[0] === 'xmark')).toBe(false)
-      close('wide')
-      expect(sent(demo)).toEqual(['wide-close'])
-      expect(closes(demo)).toEqual([])
       close('browser')
       expect(closes(demo)).toEqual(['W-browser'])
       expect(nested(root())).toEqual(['app'])
-
-      openWide(demo)
-      die(demo)
-      close('wide')
-      expect(sent(demo)).toEqual([])
-      expect(closes(demo)).toEqual(['W-wide'])
     })
   })
 

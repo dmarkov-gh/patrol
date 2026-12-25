@@ -3,6 +3,7 @@ package patrol
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net"
@@ -415,11 +416,6 @@ func TestDashboardSectionsInParallel(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run, err := p.areaRuns().Start(ctx, leader.Steward, area.KindDeep, "h", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	d := p.dashboard(t.Context(), nil)
 
 	if cards := d.Leader(leader.Steward).Cards; len(cards) != 1 || cards[0].Title != "filed" {
@@ -434,38 +430,10 @@ func TestDashboardSectionsInParallel(t *testing.T) {
 		t.Errorf("areas %+v lack the steward's", d.Areas)
 	}
 
-	if runs := d.Leader(leader.Steward).Runs; len(runs) != 1 || runs[0].ID != run.ID {
-		t.Errorf("steward runs %+v, want run %d", runs, run.ID)
-	}
-
 	for _, name := range []string{"tracker.Board", "areas", "security", "leaderBoard"} {
 		if n := countSections(d.Sections, name); n != 1 {
 			t.Errorf("section %s appears %d times in %+v, want once", name, n, d.Sections)
 		}
-	}
-}
-
-// A build wanting `leaders` without `areas` still fills each leader card's runs.
-func TestBoardLeadersWithoutAreasHaveRuns(t *testing.T) {
-	t.Parallel()
-
-	p, ctx := pauseTestPatrol(t), t.Context()
-	p.tracker, p.sessions = tracker.New(p.db), session.New(p.paths, p.db).WithRoles(rolestest.Must())
-	p.instructions = instruction.New(p.paths, p.db, p.sessions)
-
-	run, err := p.areaRuns().Start(ctx, leader.Steward, area.KindDeep, "h", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	d := p.dashboard(t.Context(), func(key string) bool { return key == "leaders" })
-
-	if len(d.Areas) != 0 {
-		t.Errorf("areas %+v built for the leaders key", d.Areas)
-	}
-
-	if runs := d.Leader(leader.Steward).Runs; len(runs) != 1 || runs[0].ID != run.ID {
-		t.Errorf("steward runs %+v, want run %d", runs, run.ID)
 	}
 }
 
@@ -922,8 +890,8 @@ func TestLiveSessionsListsSteps(t *testing.T) {
 
 	p := &Patrol{manifest: testManifest(), cfg: &Config{Tuning: *DefaultTuning()}, sessions: session.New(&paths.Paths{Root: t.TempDir()}, nil).WithRoles(rolestest.Must())}
 	live := []session.Session{
-		{Name: "chat-1", Kind: session.KindChat, State: session.StateRunning, Workspace: "workspace:1"},
-		{Name: "item:7:coder:3", Kind: session.KindStep, State: session.StateRunning, Item: "issue"},
+		{Name: "chat-1", Kind: session.KindChat, State: session.StateRunning, Workspace: "workspace:1", Profile: "work"},
+		{Name: "item:7:coder:3", Kind: session.KindStep, State: session.StateRunning, Item: "issue", Profile: "patrol"},
 	}
 	d := &web.Dashboard{Sessions: []web.SessionRow{{Name: "chat-1", Kind: session.KindChat}}}
 
@@ -931,6 +899,10 @@ func TestLiveSessionsListsSteps(t *testing.T) {
 
 	if len(d.Sessions) != 2 || d.Sessions[1].Name != "item:7:coder:3" || d.Sessions[1].Kind != session.KindStep {
 		t.Fatalf("sessions %+v", d.Sessions)
+	}
+
+	if d.Sessions[0].Profile != "work" || d.Sessions[1].Profile != "patrol" {
+		t.Errorf("profiles %q, %q", d.Sessions[0].Profile, d.Sessions[1].Profile)
 	}
 
 	if want := p.sessions.Models().AgentProfile("coder").Model.Model; d.Sessions[1].Model != want {
@@ -1019,6 +991,82 @@ func TestLiveSessionsListsOnCallHQ(t *testing.T) {
 	}
 }
 
+func TestFillLaunches(t *testing.T) {
+	t.Parallel()
+
+	p := pauseTestPatrol(t)
+	for _, l := range []struct {
+		session, claude, model string
+		tokens, done           int
+	}{
+		{"K-1", "c1", "old", 10, 0},
+		{"K-1", "c2", "new", 20, 0},
+		{"K-1", "c3", "gone", 30, 1},
+		{"K-2", "c4", "opus", 40, 0},
+		{"K-3", "c5", "opus", 50, 1},
+	} {
+		if _, err := p.db.ExecContext(t.Context(), `INSERT INTO launch (session, kind, claude_id, transcript, model, tokens, done, started)
+			VALUES (?, 'planner', ?, '', ?, ?, ?, 1)`, l.session, l.claude, l.model, l.tokens, l.done); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	d := &web.Dashboard{Sessions: []web.SessionRow{{Name: "K-1"}, {Name: "K-2", Model: "sonnet"}, {Name: "K-3"}, {Name: "K-4"}}}
+	p.fillLaunches(t.Context(), d)
+
+	for i, want := range []struct {
+		tokens int
+		model  string
+	}{{20, "new"}, {40, "sonnet"}, {0, ""}, {0, ""}} {
+		if got := d.Sessions[i]; got.Tokens != want.tokens || got.Model != want.model {
+			t.Errorf("%s: %d tokens, model %q; want %+v", got.Name, got.Tokens, got.Model, want)
+		}
+	}
+}
+
+// pushSecretsHidden fails when a record or a row of the push tables serves the endpoint, a key of the phone or the VAPID
+// key.
+func pushSecretsHidden(t *testing.T, p *Patrol, l *dashboard.RecordLog) {
+	t.Helper()
+
+	for _, q := range []string{`INSERT INTO remote_push_key (id, private_key) VALUES (1, CAST('vapid-secret' AS BLOB))`,
+		`INSERT INTO remote_push (device_id, endpoint, p256dh, auth) SELECT id, 'https://web.push.apple.com/endpoint-secret',
+			CAST('point-secret' AS BLOB), CAST('auth-secret' AS BLOB) FROM remote_devices`} {
+		if _, err := p.db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for table, columns := range map[string][]string{"remote_push": {"endpoint", "p256dh", "auth"}, "remote_push_key": {"private_key"}} {
+		rec, err := l.Record(t.Context(), table, "1")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rows, err := l.TableRows(t.Context(), table, "")
+		if err != nil || len(rows.Rows) != 1 {
+			t.Fatalf("%s: rows %+v, %v", table, rows, err)
+		}
+
+		served, err := json.Marshal([]any{rec, rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, secret := range []string{"vapid-secret", "endpoint-secret", "point-secret", "auth-secret"} {
+			if strings.Contains(string(served), secret) || strings.Contains(string(served), base64.StdEncoding.EncodeToString([]byte(secret))) {
+				t.Errorf("%s serves %s: %s", table, secret, served)
+			}
+		}
+
+		for _, c := range columns {
+			if _, err = l.SelectRows(t.Context(), table, dashboard.RowQuery{Columns: []string{c}}); !errors.Is(err, web.ErrNoRecord) {
+				t.Errorf("%s.%s: %v, want ErrNoRecord", table, c, err)
+			}
+		}
+	}
+}
+
 func TestRecordsHideProcessCommands(t *testing.T) {
 	t.Parallel()
 
@@ -1035,10 +1083,14 @@ func TestRecordsHideProcessCommands(t *testing.T) {
 	}
 
 	l := p.Records()
+	verdict := []string{"result", "pick", "action", "note", "decides", "reason", "facts", "end_why"}
+
 	if !slices.Equal(l.Deny["machine_proc"], []string{"command"}) || !slices.Equal(l.Deny["remote_devices"], []string{"token_hash"}) ||
-		len(l.Deny) != 2 {
+		!slices.Equal(l.Deny["deputy_verdict"], verdict) || len(l.Deny) != 5 {
 		t.Fatalf("deny %v", l.Deny)
 	}
+
+	pushSecretsHidden(t, p, &l)
 
 	rec, err := l.Record(t.Context(), "remote_devices", "1")
 	if err != nil {

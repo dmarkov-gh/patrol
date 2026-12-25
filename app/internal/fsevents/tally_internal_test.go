@@ -91,6 +91,39 @@ func treeName(c *Counts) string {
 	return "rest"
 }
 
+func TestTallySplit(t *testing.T) {
+	t.Parallel()
+
+	tally := NewTally([]Tree{
+		{Name: "tmp", Dirs: []string{"/t"}, Split: true},
+		{Name: "cache", Dirs: []string{"/t/cache"}},
+	})
+
+	for _, p := range []string{
+		"/t/TestX123/001/a", "/t/TestX9", "/System/Volumes/Data/t/TestX4/b", "/t/go-build456/c", "/t/789/d",
+		"/t", "/t/cache/e", "/u/TestX1/f",
+	} {
+		tally.Add(p, 0)
+	}
+
+	want := []Count{{"Test*", 3}, {"TestX", 3}, {"789", 1}, {"go-build", 1}}
+	if got := tally.Counts().SplitDirs; !slices.Equal(got, want) {
+		t.Errorf("split dirs %v, want %v", got, want)
+	}
+
+	for i := range restShown {
+		tally.Add(fmt.Sprintf("/t/busy-%c/f", 'a'+i), 0)
+		tally.Add(fmt.Sprintf("/t/busy-%c/g", 'a'+i), 0)
+	}
+
+	tally.Add("/t/TestY1/f", 0)
+
+	got := tally.Counts().SplitDirs
+	if len(got) != restShown+1 || got[0] != (Count{"Test*", 4}) || slices.Contains(got, Count{"TestY", 1}) {
+		t.Errorf("split dirs %v, want Test* summing TestY, outside the %d busiest", got, restShown)
+	}
+}
+
 func TestTallyDropped(t *testing.T) {
 	t.Parallel()
 

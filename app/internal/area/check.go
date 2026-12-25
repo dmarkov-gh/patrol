@@ -40,6 +40,9 @@ type StoredCheck struct {
 	Bind    string
 	Delay   string
 	On      *tracker.EventBind
+	// Seen counts the events of On that came; after is the journal seq at the bind.
+	Seen  int
+	after int64
 }
 
 // checkPayload is what a check's delivery carries in its payload; Command and Dir are read from its command block.
@@ -52,6 +55,10 @@ type checkPayload struct {
 	// On is the event the check waits for; Armed says its subscription is stored.
 	On    *tracker.EventBind `json:"on,omitempty"`
 	Armed bool               `json:"armed,omitempty"`
+	// After is the journal seq at the arm, Sub the standing subscription of a count, Seen the seqs counted.
+	After int64   `json:"after,omitempty"`
+	Sub   int64   `json:"sub,omitempty"`
+	Seen  []int64 `json:"seen,omitempty"`
 	// Approval marks an approval's check, which takes no other text.
 	Approval bool `json:"approval,omitempty"`
 }
@@ -158,7 +165,7 @@ func sameEvent(list []bus.CheckDup, on *tracker.EventBind) ([]bus.CheckDup, erro
 			return on != other
 		}
 
-		return on.Kind != other.Kind || !maps.EqualFunc(on.Match, other.Match, slices.Equal)
+		return on.Kind != other.Kind || max(on.Count, 1) != max(other.Count, 1) || !maps.EqualFunc(on.Match, other.Match, slices.Equal)
 	})
 
 	return list, errors.Join(errs...)
@@ -213,7 +220,7 @@ func checkCheck(agent string, a *tracker.StepAsk) error {
 	switch {
 	case strings.TrimSpace(a.Text) == "":
 		return fmt.Errorf("%w: a check needs text", ErrAreas)
-	case !tracker.ValidBind(a.Bind):
+	case !bindFits(a):
 		return fmt.Errorf("%w: a check binds %s, not %q", ErrAreas, strings.Join(tracker.Binds(), ", "), a.Bind)
 	case agents.Of(agent).Area == nil:
 		return fmt.Errorf("%w: %q has no area role to run a check", ErrAreas, agent)
@@ -237,6 +244,8 @@ func checkOn(a *tracker.StepAsk) error {
 		return fmt.Errorf("%w: `on` is for after:land and after:reload, not %q", ErrAreas, a.Bind)
 	case a.On.Kind == "":
 		return fmt.Errorf("%w: `on` needs a kind", ErrAreas)
+	case a.On.Count < 0:
+		return fmt.Errorf("%w: `on` takes a count of zero or more, not %d", ErrAreas, a.On.Count)
 	}
 
 	return nil
@@ -273,7 +282,7 @@ func checkUserAsk(a *tracker.StepAsk) error {
 }
 
 // CheckStepAsk refuses what filing a would, a duplicate apart, and a page look for the user when design is set; a
-// before:* ask for the user is checked for a command in its text last, so an ErrCommandText refusal is its only fault.
+// before:* ask for the user is also checked for a command in its text.
 func (r *Runs) CheckStepAsk(ctx context.Context, item int64, agent string, a *tracker.StepAsk, design bool) error {
 	if design && designBind(a.Bind) {
 		return fmt.Errorf("%w: the design step checks how the page looks; put the check into the plan's design_checks, "+
@@ -389,6 +398,7 @@ func (r *Runs) checks(ctx context.Context, q store.Querier, where string, args .
 		}
 
 		c.Command, c.Dir, c.Bind, c.Delay, c.Due, c.On = p.Command, p.Dir, p.Bind, p.Delay, p.Due, p.On
+		c.Seen, c.after = len(p.Seen), p.After
 
 		list = append(list, c)
 	}
@@ -527,8 +537,8 @@ func (r *Runs) arm(ctx context.Context, bind, where string, arg any) error {
 	})
 }
 
-// armCheck sets the due time of c to now plus its delay; one waiting for an event gets its one-shot subscription, and a
-// due time only with a delay.
+// armCheck sets the due time of c to now plus its delay; one waiting for an event gets its subscription, standing for a
+// count, and a due time only with a delay.
 func armCheck(ctx context.Context, tx *sql.Tx, c *StoredCheck, now time.Time) error {
 	delay, err := parseDelay(c.Delay)
 	if err != nil {
@@ -536,12 +546,7 @@ func armCheck(ctx context.Context, tx *sql.Tx, c *StoredCheck, now time.Time) er
 	}
 
 	if c.On != nil {
-		s := &bus.Subscription{Subscriber: bus.SubscriberPatrol, Kind: c.On.Kind, Match: c.On.Match, Text: handlerCheckEvent}
-		if _, err = bus.SubscribeOn(ctx, tx, s, now.Unix()); err != nil {
-			return fmt.Errorf("check %d: %w", c.ID, err)
-		}
-
-		if err = bus.ArmCheck(ctx, tx, c.ID); err != nil {
+		if err = subscribeCheck(ctx, tx, c, now.Unix()); err != nil {
 			return fmt.Errorf("check %d: %w", c.ID, err)
 		}
 
@@ -553,7 +558,29 @@ func armCheck(ctx context.Context, tx *sql.Tx, c *StoredCheck, now time.Time) er
 	return scheduleCheck(ctx, tx, c, now.Add(delay).Unix())
 }
 
-// onCheckEvent makes due now each armed check waiting for e that is unbound or due later.
+// subscribeCheck stores the subscription to the event c waits for.
+func subscribeCheck(ctx context.Context, tx *sql.Tx, c *StoredCheck, now int64) error {
+	s := &bus.Subscription{Subscriber: bus.SubscriberPatrol, Kind: c.On.Kind, Match: c.On.Match, Text: handlerCheckEvent,
+		Standing: c.On.Count > 1}
+
+	after, err := journal.Last(ctx, tx)
+	if err != nil {
+		return err
+	}
+
+	sub, err := bus.SubscribeOn(ctx, tx, s, now)
+	if err != nil {
+		return err
+	}
+
+	if !s.Standing {
+		sub = 0
+	}
+
+	return bus.ArmCheck(ctx, tx, c.ID, after, sub)
+}
+
+// onCheckEvent makes due now each armed check waiting for e, or its Nth such event, that is unbound or due later.
 func (r *Runs) onCheckEvent(ctx context.Context, q store.Querier, e *journal.Event) error {
 	list, err := r.checks(ctx, q, `AND json_extract(payload, '$.armed') = 1 ORDER BY id`)
 	if err != nil {
@@ -566,14 +593,40 @@ func (r *Runs) onCheckEvent(ctx context.Context, q store.Querier, e *journal.Eve
 
 	for i := range list {
 		c := &list[i]
-		if c.On == nil || c.Due != 0 && c.Due <= now || !bus.EventFits(c.On.Kind, c.On.Match, e) {
+		if c.On == nil || e.Seq <= c.after || !bus.EventFits(c.On.Kind, c.On.Match, e) {
 			continue
 		}
 
-		errs = append(errs, scheduleCheck(ctx, q, c, now))
+		errs = append(errs, checkEventCame(ctx, q, c, e.Seq, now))
 	}
 
+	errs = append(errs, bus.CancelSpentCheckSubs(ctx, q, handlerCheckEvent, now))
+
 	return errors.Join(errs...)
+}
+
+// checkEventCame counts the event seq for c and schedules c at now once it has all it waits for.
+func checkEventCame(ctx context.Context, q store.Querier, c *StoredCheck, seq, now int64) error {
+	if n := c.On.Count; n > 1 {
+		if c.Seen >= n {
+			return nil
+		}
+
+		seen, err := bus.CountCheck(ctx, q, c.ID, seq)
+		if err != nil {
+			return fmt.Errorf("check %d: %w", c.ID, err)
+		}
+
+		if seen < n {
+			return nil
+		}
+	}
+
+	if c.Due != 0 && c.Due <= now {
+		return nil
+	}
+
+	return scheduleCheck(ctx, q, c, now)
 }
 
 // scheduleCheck queues c for its agent's run from due on.
@@ -602,10 +655,53 @@ func checkMessage(c *StoredCheck) string {
 			"and that call in the result; if the check still cannot be run, answer `failed` or `user` with the refusal, never `passed`.")
 	}
 
+	if c.On != nil && c.On.Count > 1 {
+		fmt.Fprintf(&b, "\n%d of %d %s events came since the bind; do not count them again.", c.Seen, c.On.Count, c.On.Kind)
+	}
+
 	fmt.Fprintf(&b, "\nRun it yourself, read-only, and answer in `checks` with `id` %d", c.ID)
+
+	if tracker.IsAfter(c.Bind) && c.Agent != tracker.RoleDesigner {
+		fmt.Fprintf(&b, "\nA browser look at the landed change goes to `scripts/patrol ask designer --issue %d -f FILE`, one "+
+			"issue per call; the call gets the page with the land and the page before it.", c.Item)
+	}
+
 	b.WriteString("\nOn `user`, put what the user must run in `command` and `dir`, else leave both empty; the check's is not copied.")
 
 	return b.String()
+}
+
+// addDesignerAnswers ends each check message with the designer's answers its agent got on the issue since the check fell due.
+func (r *Runs) addDesignerAnswers(ctx context.Context, msgs []Message) error {
+	for i := range msgs {
+		m := &msgs[i]
+		if m.CheckBind == "" {
+			continue
+		}
+
+		calls, err := bus.CheckCalls(ctx, r.DB, m.checkItem, m.Area, tracker.RoleDesigner, m.checkDue)
+		if err != nil {
+			return fmt.Errorf("check %d: %w", m.ID, err)
+		}
+
+		if len(calls) == 0 {
+			continue
+		}
+
+		var b strings.Builder
+
+		b.WriteString(m.Body)
+		b.WriteString("\n\nThe designer already answered these calls on the issue since the check fell due; " +
+			"ask only about the points these answers do not judge.")
+
+		for _, c := range calls {
+			fmt.Fprintf(&b, "\n\nQuestion: %s\nAnswer: %s", c.Question, c.Answer)
+		}
+
+		m.Body = b.String()
+	}
+
+	return nil
 }
 
 // CloseCheck closes an open check of agent with its result and returns its issue; a user result also asks the user (0

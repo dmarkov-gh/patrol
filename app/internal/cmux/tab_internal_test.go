@@ -354,22 +354,27 @@ func TestBrowseOpening(t *testing.T) {
 	const clean, keyed = "http://x/patrol?in=cmux#/a", "http://x/patrol?in=cmux&k=1#/a"
 
 	for _, c := range []struct {
-		name, tabs, want, not string
+		name, tabs, want, not, focused string
 	}{
-		{"open tab", `{"tabs":[{"id":"t","url":"http://x/patrol?in=cmux#/b"}]}`, `"surface_id":"t","url":"` + clean, "surface.create"},
-		{"no tab", `{"tabs":[]}`, `k=1#/a`, `"url":"` + clean},
+		{"open tab", `{"tabs":[{"id":"t","url":"http://x/patrol?in=cmux#/b"}]}`, `"surface_id":"t","url":"` + clean, "surface.create", "t"},
+		{"no tab", `{"tabs":[]}`, `k=1#/a`, `"url":"` + clean, "n"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx, log := fakeCmux(t, "[ \"$2\" = browser.tab.list ] && echo '"+c.tabs+"'\n[ \"$2\" = surface.list ] && echo '{\"surfaces\":[]}'")
+			ctx, log := fakeCmux(t, "[ \"$2\" = browser.tab.list ] && echo '"+c.tabs+"'\n"+
+				"[ \"$2\" = surface.list ] && { s=; grep -q '^rpc surface.create' \"$log\" && s='{\"id\":\"n\",\"type\":\"browser\"}'; "+
+				"echo \"{\\\"surfaces\\\":[$s]}\"; }")
 
 			if err := BrowseOpening(ctx, "ws", clean, keyed); err != nil {
 				t.Fatal(err)
 			}
 
 			calls, _ := os.ReadFile(log)
-			if !strings.Contains(string(calls), c.want) || strings.Contains(string(calls), c.not) {
+			focused := `surface.focus {"surface_id":"` + c.focused + `","workspace_id":"ws"}`
+
+			if !strings.Contains(string(calls), c.want) || strings.Contains(string(calls), c.not) ||
+				!strings.Contains(string(calls), focused) {
 				t.Errorf("calls: %s", calls)
 			}
 		})
@@ -409,52 +414,5 @@ func TestCurrentWorkspace(t *testing.T) {
 	got, err := CurrentWorkspace(ctx)
 	if err != nil || got != "ws-1" {
 		t.Fatalf("CurrentWorkspace = %q, %v; want ws-1", got, err)
-	}
-}
-
-func TestCloseExtraTabs(t *testing.T) {
-	t.Parallel()
-
-	const page = "http://x/patrol/?in=cmux&wide"
-
-	for _, c := range []struct {
-		name, tabs string
-		want       int
-	}{
-		{"two", `{"tabs":[{"id":"a","url":"` + page + `#/steward"},{"id":"b","url":"` + page + `#/steward/1"}]}`, 1},
-		{"one", `{"tabs":[{"id":"a","url":"http://x/other"},{"id":"b","url":"` + page + `"}]}`, 0},
-		{"none", `{"tabs":[{"id":"a","url":"http://x/other"}]}`, 0},
-		{"dock", `{"tabs":[{"id":"d","url":"http://x/patrol/?in=cmux#/steward"},{"id":"a","url":"` + page + `"},{"id":"b","url":"` + page + `#/steward"}]}`, 1},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctx, log := fakeCmux(t, "[ \"$2\" = browser.tab.list ] && echo '"+c.tabs+"'")
-
-			defer func() {
-				calls, _ := os.ReadFile(log)
-				if !strings.Contains(string(calls), `browser.tab.list {"workspace_id":"ws"}`) {
-					t.Errorf("list call not scoped to the workspace: %s", calls)
-				}
-
-				if strings.Contains(string(calls), `"surface_id":"d"`) {
-					t.Errorf("Dock tab closed: %s", calls)
-				}
-			}()
-
-			got, err := CloseExtraTabs(ctx, "ws", page)
-			if err != nil || got != c.want {
-				t.Fatalf("CloseExtraTabs = %v, %v; want %v", got, err, c.want)
-			}
-
-			calls, _ := os.ReadFile(log)
-			if n := strings.Count(string(calls), "surface.close"); n != c.want {
-				t.Errorf("close calls %d, want %d: %s", n, c.want, calls)
-			}
-
-			if strings.Contains(string(calls), `"surface_id":"a"`) {
-				t.Errorf("first tab closed: %s", calls)
-			}
-		})
 	}
 }

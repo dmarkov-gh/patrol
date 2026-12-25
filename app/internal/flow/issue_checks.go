@@ -32,15 +32,16 @@ func quick(in *Input) Decision {
 	return d
 }
 
-// quickDue says the done code step last still owes its quick checks: it changed Go or page files, no full pass stands on
-// this tree and no quick round ran since.
+// quickDue says the done code step last still owes its quick checks: it changed app/ (docs aside), .claude/ or page
+// files, no full pass stands on this tree and no quick round ran since.
 func quickDue(in *Input, last *tracker.Step) bool {
 	if in.Carried || PassedChecks(in) != nil {
 		return false
 	}
 
 	if !slices.ContainsFunc(in.Changed, func(p string) bool {
-		return strings.HasPrefix(p, "app/") && strings.HasSuffix(p, ".go") || strings.HasPrefix(p, "ui/")
+		return strings.HasPrefix(p, "app/") && !strings.HasSuffix(p, ".md") ||
+			strings.HasPrefix(p, ".claude/") || strings.HasPrefix(p, "ui/")
 	}) {
 		return false
 	}
@@ -65,6 +66,10 @@ func issueAfterChecks(in *Input, last *tracker.Step) Decision {
 
 	if d, ok := tooManyFails(in); ok {
 		return d
+	}
+
+	if n := in.limits().CheckFails; fullFailsInRow(in) >= n {
+		return Decision{Kind: Leader, Reason: fmt.Sprintf("full checks failed %d times in a row", n)}
 	}
 
 	return launch(in, tracker.StepCode)

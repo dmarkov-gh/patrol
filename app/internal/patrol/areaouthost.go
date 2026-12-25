@@ -22,6 +22,7 @@ func (h outHost) Tracker() *tracker.Store     { return h.p.tracker }
 func (h outHost) Runs() *area.Runs            { return h.p.areaRuns() }
 func (h outHost) ReadDB() *sql.DB             { return h.p.readDB() }
 func (h outHost) Areas() area.Areas           { return h.p.cfg.Areas }
+func (h outHost) Root() string                { return h.p.paths.Root }
 func (h outHost) MaxRefusals() int            { return h.p.cfg.MaxRefusals }
 func (h outHost) Runner() *issueflow.Runner   { return h.p.runner }
 func (h outHost) Sessions() *session.Sessions { return h.p.sessions }
@@ -42,6 +43,10 @@ func (h outHost) AreaAsk(ctx context.Context, run *area.Run, a *area.Ask) (int64
 
 func (h outHost) AreaInstruction(ctx context.Context, run *area.Run, in *area.Instruction) (int64, error) {
 	return h.p.areaInstruction(ctx, run, in)
+}
+
+func (h outHost) AreaSetting(ctx context.Context, run *area.Run, s *area.SettingAdvice) (int64, error) {
+	return h.p.recommend(ctx, run, s)
 }
 
 func (h outHost) OfferTask(ctx context.Context, run *area.Run, t *area.TaskOffer) (int64, error) {

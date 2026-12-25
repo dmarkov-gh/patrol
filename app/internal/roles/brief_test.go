@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"patrol/internal/area"
+	"patrol/internal/repotest"
 	"patrol/internal/roles"
 )
 
@@ -29,6 +30,7 @@ func areaRow(t *testing.T, tb *roles.Table, agent string) *roles.Row {
 }
 
 func TestBriefGolden(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	tb := builtinTable(t)

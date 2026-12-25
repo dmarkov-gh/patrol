@@ -1,16 +1,31 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import clsx from 'clsx'
-import { AnimatePresence, MotionConfig, motion } from 'motion/react'
+import { LayoutGrid } from 'lucide-react'
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
 
 import { NowDot, type Flash, type HeroBeat } from '../app/nav-marks'
 import { Meta } from '../rows/parts'
 import { Actions, type ActList } from '../ui/menu'
+import { BottomFade, TopFade, useEdges } from '../ui/scroll-fade'
+import { memberTip } from '../lib/roster'
 import { usePanel } from '../lib/route'
-import { awaySay } from './away'
+import { AwayScene, awaySay } from './away'
 import { Signals, useAskTurn } from './beats'
+import { BulbScene } from './bulb'
 import { Halo } from './halo'
-import { HomeZone, Scene, type SceneAct } from './scene'
-import { Spots, type Face, type Say } from './spots'
+import { BIG_H, HomeZone, Scene, type SceneAct } from './scene'
+import { RowShare, useRowShare } from './row-share'
+import { BigScene, Spots, SpotsOpener, type Face, type Say } from './spots'
 
 import type { DeckLine } from '../api/web'
 import type { Now } from '../lib/board'
@@ -28,17 +43,102 @@ export const Pop = ({ i = 0, children }: { i?: number; children: ReactNode }) =>
 )
 
 export const headBtn =
-  'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors'
+  'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg border text-12 font-medium whitespace-nowrap cursor-pointer transition-colors'
 
 // A square icon-only title button; the caller adds its border colours and the text as title and aria-label.
 export const headIcon =
-  'inline-flex size-7 items-center justify-center rounded-lg border text-[12px] font-medium cursor-pointer transition-colors'
+  'inline-flex size-7 items-center justify-center rounded-lg border text-12 font-medium cursor-pointer transition-colors'
 
 export const headPressed =
   'border-line bg-panel hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent/15 aria-pressed:text-accent'
 
-const HERO_W = 430
 const TITLE_BUTTONS = 3
+
+// The page head a Bridge hero draws in its text column (PageTop).
+export const HeroHead = createContext<ReactNode>(null)
+
+// Where a Bridge hero's crew draws, under the text in its column; null until it mounts, undefined in Lookout, where the
+// crew stays in the page slot.
+export const CrewSlot = createContext<HTMLElement | null | undefined>(undefined)
+
+// What a Bridge hero draws under its scene and deputy; the folded row and Lookout leave it out.
+export const HeroUnder = createContext<ReactNode>(null)
+
+// The kept choice of every desk page: its hero folded to one row.
+export const HERO_FOLD = 'hero:folded'
+
+// The Bridge shell's: `slot` takes the box the header stands in, `report` the hero's actions, `folded` draws the hero as
+// one row. Null in Lookout and the UI kit.
+export const HeroBand = createContext<{
+  slot: (el: HTMLElement | null) => void
+  report: (acts: ActList) => void
+  folded?: boolean
+} | null>(null)
+
+// Runs from the band's left edge over its top padding into the column gap; the folded `row` has neither. It and the row
+// stick to the top of a desk's hero box (`data-hero-box`) that scrolls.
+const BarSlot = ({ take, row }: { take: (el: HTMLElement | null) => void; row?: boolean }) => (
+  <div
+    ref={take}
+    className={clsx(
+      'relative z-10 h-12',
+      row
+        ? 'flex-none'
+        : '-mt-4 -mr-5 -ml-6 in-[[data-hero-box]]:sticky in-[[data-hero-box]]:top-0 in-[[data-hero-box]]:bg-bg',
+    )}
+  />
+)
+
+// A desk page's box of the hero and what stands under it: it gives way to the desk and scrolls, its hidden edges faded.
+// The scroll padding keeps a focused block and its frame clear of the bar and the fade.
+export function HeroBox({ children }: { children: ReactNode }) {
+  const { ref, top, bottom } = useEdges()
+  return (
+    <div ref={ref} data-hero-box className="min-h-0 flex-initial scroll-pt-12 scroll-pb-8 overflow-y-auto">
+      <TopFade show={top} page />
+      {children}
+      <BottomFade show={bottom} page />
+    </div>
+  )
+}
+
+// overflow-hidden here would be the scroll box its bar sticks to.
+const BAND = 'relative overflow-clip border-b border-line'
+const BAND_PAD = 'relative px-6 py-4'
+const ROW = 'sticky top-0 z-10 flex h-12 items-center gap-3 bg-bg pr-3'
+const TWO_COLUMNS = 'grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] items-start gap-8'
+
+// The band of a Bridge page whose hero is still loading: it holds the header where the hero will.
+export function HeroStandIn() {
+  const band = useContext(HeroBand)
+  if (!band) return null
+  if (band.folded)
+    return (
+      <div className={BAND} data-testid="hero-stand-in">
+        <div className={ROW}>
+          <BarSlot take={band.slot} row />
+        </div>
+      </div>
+    )
+  return (
+    <div className={BAND} data-testid="hero-stand-in">
+      <div className={BAND_PAD}>
+        <div className={TWO_COLUMNS}>
+          <div className="min-w-0">
+            <BarSlot take={band.slot} />
+            <div className="shimmer rounded-lg" style={{ height: BIG_H.low }} />
+          </div>
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="shimmer h-8 w-1/2 rounded" />
+            <div className="shimmer h-4 w-4/5 rounded" />
+            <div className="shimmer h-4 w-2/3 rounded" />
+            <div className="shimmer h-14 rounded-lg" />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 type HeroProps = {
   act: SceneAct
@@ -63,7 +163,6 @@ type HeroProps = {
   deck?: Say[]
   // The off lamp's state on mount; its switch flips it.
   lit?: boolean
-  band?: boolean
   compact?: boolean
   // Drops the whole title line (title, state, note, buttons, `⋯`), for a page whose head draws them; then `title` and `actions` may go.
   untitled?: boolean
@@ -87,6 +186,11 @@ type HeroProps = {
   stepper?: ReactNode
   meta?: ReactNode[]
   extra?: ReactNode
+  // Under `extra`; the folded row draws it too.
+  crew?: ReactNode
+  // The deputy's tile: under the scene, and after the stages in the folded row, where its box is `group/deputy` with
+  // `data-row`.
+  deputy?: ReactNode
   tiles?: { key: string; node: ReactNode }[]
   // Since when the act line holds, kept whole after the cut text.
   since?: ReactNode
@@ -140,6 +244,114 @@ const Tiles = ({
     </div>
   )
 
+const FOLD_MS = 180
+
+// Plays a turn of `folded` in `box`: its height goes from the last one to the new content's, not under reduced motion,
+// and each `data-enter` part but the header fades in. It waits for `slot` in the box: the crew is drawn there a render late.
+function useFoldPlay(box: RefObject<HTMLElement | null>, slot: HTMLElement | null, folded: boolean, on: boolean) {
+  const calm = useReducedMotion()
+  const seen = useRef(folded)
+  const tall = useRef(0)
+  const run = useRef<Animation>(undefined)
+  useEffect(() => {
+    const el = box.current
+    if (!on || !el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => (tall.current = el.offsetHeight))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [box, on])
+  useLayoutEffect(() => {
+    const el = box.current
+    if (seen.current === folded || !el || !slot || !el.contains(slot)) return
+    seen.current = folded
+    run.current?.cancel()
+    const parts = el.querySelectorAll('[data-enter]')
+    parts.forEach(part => part.animate?.({ opacity: [0, 1] }, { duration: FOLD_MS }))
+    if (calm || !tall.current) return
+    const from = `${tall.current}px`
+    // The crew's tiles mount in renders that follow this effect, all before paint and before a microtask.
+    queueMicrotask(() => {
+      const height = [from, `${el.offsetHeight}px`]
+      run.current = el.animate?.({ height }, { duration: FOLD_MS, easing: 'ease-out' })
+    })
+  }, [box, slot, folded, calm])
+}
+
+const CRITTER = 28
+
+// The critter of the folded row, or what stands in for it, at its size.
+function RowCritter({ who, away, off, offTip, lit, onLit, children }: RowCritterProps) {
+  if (off)
+    return (
+      <span data-enter title={offTip ?? off.replace('-', ' ')} className="flex-none">
+        <BulbScene lit={lit} onToggle={onLit} warm />
+      </span>
+    )
+  if (away)
+    return (
+      <span data-enter className="block h-[26px] w-7 flex-none">
+        <span className="block w-16 origin-top-left scale-[.4375]">
+          <AwayScene role={who ?? ''} />
+        </span>
+      </span>
+    )
+  return (
+    <span data-enter title={who && memberTip(who)} className="block flex-none">
+      {children}
+    </span>
+  )
+}
+
+type RowCritterProps = Pick<HeroProps, 'who' | 'away' | 'off' | 'offTip'> & {
+  lit: boolean
+  onLit: () => void
+  children: ReactNode
+}
+
+// Mounted while the hero is folded: divides the room of `tail` among the row's parts, the crew's portal included.
+function SharedRow({ tail, deputyAt, children }: SharedRowProps) {
+  return <RowShare.Provider value={useRowShare(tail, deputyAt)}>{children}</RowShare.Provider>
+}
+
+type SharedRowProps = {
+  tail: RefObject<HTMLDivElement | null>
+  deputyAt: HTMLDivElement | null
+  children: ReactNode
+}
+
+type RowTailProps = {
+  box: RefObject<HTMLDivElement | null>
+  stepper?: ReactNode
+  deputy?: ReactNode
+  deputySlot: (el: HTMLDivElement | null) => void
+  crewSlot: (el: HTMLDivElement | null) => void
+  children: ReactNode // the spots
+}
+
+// The in-work chip, the deputy, then the spots and the crew, all at the right end, a divider between the last two only
+// when both are there. Without the chip it keeps the room of its least, so a long state word is cut first.
+function RowTail({ box, stepper, deputy, deputySlot, crewSlot, children }: RowTailProps) {
+  const least = useContext(RowShare)?.least
+  return (
+    <div
+      ref={box}
+      data-enter
+      className="flex min-w-0 flex-1 basis-0 items-center justify-end gap-3"
+      style={{ minWidth: stepper ? undefined : least }}
+    >
+      {stepper && <div className="flex-none empty:hidden">{stepper}</div>}
+      {deputy && (
+        <div ref={deputySlot} data-row className="group/deputy flex-none">
+          {deputy}
+        </div>
+      )}
+      <div className="peer flex-none empty:hidden">{children}</div>
+      <span aria-hidden className="h-6 w-px flex-none bg-line peer-empty:hidden [&:has(+:empty)]:hidden" />
+      <div ref={crewSlot} className="flex-none empty:hidden" />
+    </div>
+  )
+}
+
 // The one hero of every page that has one: scene, title line, act line, then the page's slot, the only part that grows.
 export function Hero({
   act,
@@ -155,7 +367,6 @@ export function Hero({
   offTip,
   deck,
   lit: litAtStart,
-  band: bandAsked,
   compact,
   untitled,
   title,
@@ -171,14 +382,45 @@ export function Hero({
   stepper,
   meta,
   extra,
+  crew,
+  deputy,
   tiles,
   since,
 }: HeroProps) {
   const panel = usePanel()
+  const head = useContext(HeroHead)
+  const under = useContext(HeroUnder)
+  const band = useContext(HeroBand)
+  const folded = !panel && !!band?.folded
+  // The text column's first row, 32px high, centres on the header bar's line.
+  const level = !!band
+  const [openSpots, setOpenSpots] = useState<() => void>()
+  const takeSpots = useCallback((open?: () => void) => setOpenSpots(() => open), [])
+  const acts: ActList =
+    folded && openSpots
+      ? [
+          {
+            label: 'Open spots',
+            letter: 'o',
+            icon: <LayoutGrid className="size-3.5" />,
+            opens: true,
+            onSelect: openSpots,
+          },
+          ...actions,
+        ]
+      : actions
+  useEffect(() => band?.report(acts))
+  useEffect(() => () => band?.report([]), [band])
+  const tail = useRef<HTMLDivElement>(null)
+  const [crewAt, setCrewAt] = useState<HTMLDivElement | null>(null)
+  const [deputyAt, setDeputyAt] = useState<HTMLDivElement | null>(null)
   const root = useRef<HTMLDivElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useFoldPlay(box, crewAt, folded, !panel && !!band)
   const [lit, setLit] = useState(!!litAtStart)
   const [react, setReact] = useState<{ tone: Tone }>()
-  const turned = useAskTurn(root, still)
+  const calm = still || folded
+  const turned = useAskTurn(root, calm)
   const line = useDeckLine(deck)
   const pose = react?.tone ?? (turned ? 'you' : tone)
   const posed = useCallback((kind: Flash) => setReact({ tone: kind === 'ok' ? 'done' : 'fail' }), [])
@@ -206,92 +448,205 @@ export function Hero({
     }
   const reason = off ? (offTip ?? 'off · turn on in its feature') : 'back when work comes'
   const said = (gone || off) && (act.line == null || act.line === false || act.line === '') ? reason : act.line
-  const band = bandAsked ?? panel
-  return (
-    <div ref={root} data-hero className={clsx('relative overflow-hidden', band ? 'border-b border-line' : 'card')}>
-      {deep && <Halo tone={tone} />}
-      <Signals beats={beats} root={root} onPose={posed} still={still} />
-      <div className="relative p-3" style={{ maxWidth: HERO_W }}>
-        <Scene
-          act={shown}
-          home={
-            <HomeZone
-              who={who}
-              mascot={mascot}
-              tone={pose}
-              icons={icons}
-              guests={guests}
-              expert={expert}
-              away={away}
-              off={off}
-              offTip={offTip}
-              lit={lit}
-              onLit={() => setLit(v => !v)}
-              onPoke={line?.next}
-            />
-          }
+  const scene = (
+    <Scene
+      act={shown}
+      home={
+        <HomeZone
+          who={who}
+          mascot={mascot}
+          tone={pose}
+          icons={icons}
+          guests={guests}
+          expert={expert}
+          away={away}
+          off={off}
+          offTip={offTip}
+          lit={lit}
+          onLit={() => setLit(v => !v)}
+          onPoke={line?.next}
         />
-        <div aria-hidden className="h-1" />
-        {!untitled && (
-          <div className="flex items-center gap-1.5 text-[14px] font-semibold">
-            <div
-              className={clsx('min-w-0 truncate', bare ? 'flex-1' : 'max-w-[60%] shrink-0')}
-              title={typeof title === 'string' ? title : undefined}
-            >
-              {title}
-            </div>
-            {!bare && (
-              <NowDot now={gone || off ? 'sleep' : (now ?? (tone === 'work' ? 'busy' : 'sleep'))} loop={loop} />
-            )}
-            {!bare && (gone || state) && (
-              <span
-                title={!gone && typeof state === 'string' ? state : undefined}
-                className={clsx(
-                  't-' + (gone ? 'idle' : tone),
-                  'tone min-w-0 shrink-[999] truncate text-[12px] font-medium whitespace-nowrap',
-                )}
-              >
-                {gone ? 'away' : state}
-              </span>
-            )}
-            {note && <span className="min-w-0 truncate text-[11.5px] font-normal text-mute">{note}</span>}
-            <div className="ml-auto flex flex-none items-center gap-1.5" data-testid="title-buttons">
-              <Actions acts={actions} max={TITLE_BUTTONS} always onMenuClose={onMenuClose} />
-            </div>
-          </div>
-        )}
-        {!compact && (
+      }
+    />
+  )
+  const dot = <NowDot now={gone || off ? 'sleep' : (now ?? (tone === 'work' ? 'busy' : 'sleep'))} loop={loop} />
+  const row = () => {
+    const tips = [gone ? 'away' : state, act.title ?? said].filter(x => x && typeof x === 'string')
+    return (
+      <SharedRow tail={tail} deputyAt={deputyAt}>
+        <div className={ROW} data-hero-row data-testid="hero-row">
+          {band && <BarSlot take={band.slot} row />}
+          <span aria-hidden className="h-6 w-px flex-none bg-line" />
+          <RowCritter who={who} away={away} off={off} offTip={offTip} lit={lit} onLit={() => setLit(v => !v)}>
+            {mascot(CRITTER, pose)}
+          </RowCritter>
           <div
-            data-act
-            title={act.title ?? (typeof said === 'string' ? said : undefined)}
-            className={clsx(
-              untitled ? 'mt-0.5' : 'mt-1.5',
-              'h-[18px] text-[12.5px] leading-[18px]',
-              since ? 'flex min-w-0 items-baseline gap-1' : 'truncate',
-              act.tone ? 't-' + act.tone + ' tone' : 'text-mute',
-            )}
+            data-enter
+            className={clsx('flex items-center gap-1.5 text-14 font-semibold', stepper ? 'flex-none' : 'min-w-0')}
           >
-            {since ? (
-              <>
-                <span className="min-w-0 truncate">{said}</span>
-                <span className="shrink-0 text-mute">·</span>
-                <span className="shrink-0 text-[11px] text-faint">{since}</span>
-              </>
-            ) : (
-              said
+            <span className="max-w-40 min-w-0 truncate" title={typeof title === 'string' ? title : undefined}>
+              {title}
+            </span>
+            {dot}
+            <span
+              title={tips.join(' · ') || undefined}
+              className={clsx(
+                't-' + (gone ? 'idle' : tone),
+                'tone text-12 font-medium whitespace-nowrap',
+                stepper ? 'flex-none' : 'min-w-0 truncate',
+              )}
+            >
+              {gone ? 'away' : state}
+            </span>
+          </div>
+          <RowTail box={tail} stepper={stepper} deputy={deputy} deputySlot={setDeputyAt} crewSlot={setCrewAt}>
+            {deep && act.kind === 'node' && (
+              <SpotsOpener.Provider value={takeSpots}>
+                <BigScene.Provider value="row">{act.node}</BigScene.Provider>
+              </SpotsOpener.Provider>
             )}
+          </RowTail>
+          <div data-enter data-key-acts className="flex flex-none items-center">
+            <Actions acts={acts} max={0} always onMenuClose={onMenuClose} />
+          </div>
+        </div>
+        {form && (
+          <div data-enter className="px-6 pt-1 pb-4 empty:hidden">
+            {form}
           </div>
         )}
-        <MotionConfig reducedMotion="user">
+        {crew}
+      </SharedRow>
+    )
+  }
+  const text = (
+    <>
+      {!untitled && (
+        <div
+          className={clsx(
+            'flex items-center gap-1.5 text-14 font-semibold phone:flex-wrap',
+            level && !head && 'min-h-8',
+          )}
+        >
+          <div
+            className={clsx('min-w-0 truncate', bare ? 'flex-1' : 'max-w-[60%] shrink-0')}
+            title={typeof title === 'string' ? title : undefined}
+          >
+            {title}
+          </div>
+          {!bare && dot}
+          {!bare && (gone || state) && (
+            <span
+              title={!gone && typeof state === 'string' ? state : undefined}
+              className={clsx(
+                't-' + (gone ? 'idle' : tone),
+                'tone min-w-0 truncate text-12 font-medium whitespace-nowrap',
+              )}
+            >
+              {gone ? 'away' : state}
+            </span>
+          )}
+          {note && <span className="min-w-0 shrink-[999] truncate text-meta font-normal text-mute">{note}</span>}
+          <div className="ml-auto flex flex-none items-center gap-1.5" data-testid="title-buttons" data-key-acts>
+            <Actions acts={actions} max={TITLE_BUTTONS} always onMenuClose={onMenuClose} />
+          </div>
+        </div>
+      )}
+      {!compact && (
+        <div
+          data-act
+          title={act.title ?? (typeof said === 'string' ? said : undefined)}
+          className={clsx(
+            untitled ? 'mt-0.5' : 'mt-1.5',
+            'h-[18px] text-12h leading-[18px] phone:h-auto phone:min-h-[18px]',
+            since ? 'flex min-w-0 items-baseline gap-1' : 'truncate',
+            act.tone ? 't-' + act.tone + ' tone' : 'text-mute',
+          )}
+        >
+          {since ? (
+            <>
+              <span className="min-w-0 truncate">{said}</span>
+              <span className="shrink-0 text-mute">·</span>
+              <span className="shrink-0 text-time text-faint">{since}</span>
+            </>
+          ) : (
+            said
+          )}
+        </div>
+      )}
+      <MotionConfig reducedMotion="user">
+        <div className="flow-root [clip-path:inset(-0.25rem_-100vmax_-100vmax)]">
           <motion.div layout transition={{ duration: 0.3, ease: 'easeInOut' }} data-testid="page-slot">
             {form && <div className={stepper ? 'mt-2.5 mb-2.5' : 'mt-2.5'}>{form}</div>}
             {stepper}
             {meta && <Meta className={stepper ? 'mt-2' : 'mt-1'} items={meta} />}
             {extra}
+            {crew}
             <Tiles tiles={tiles} className="mt-2 border-t border-line pt-2.5" />
           </motion.div>
-        </MotionConfig>
-      </div>
+        </div>
+      </MotionConfig>
+    </>
+  )
+  return (
+    <div
+      ref={root}
+      data-hero
+      data-page-block={band ? 'hero' : undefined}
+      data-own-keys={band ? 'ArrowUp ArrowDown ArrowLeft ArrowRight Enter NumpadEnter Space Escape' : undefined}
+      className={BAND}
+    >
+      {deep && !band && <Halo tone={tone} place={panel ? undefined : 'left'} />}
+      <Signals beats={beats} root={root} onPose={posed} still={calm} />
+      {panel ? (
+        <div className="relative p-3">
+          {scene}
+          {deputy && <div className="group/deputy mt-2">{deputy}</div>}
+          <div aria-hidden className="h-1" />
+          {text}
+        </div>
+      ) : (
+        <CrewSlot.Provider value={crewAt}>
+          <div ref={box}>
+            {folded ? (
+              row()
+            ) : (
+              <div className={BAND_PAD}>
+                <div className={TWO_COLUMNS}>
+                  <div data-enter className={clsx('min-w-0', level && '-mt-2')}>
+                    {head}
+                    {text}
+                    <div ref={setCrewAt} />
+                  </div>
+                  <BigScene.Provider value={band ? 'low' : 'tall'}>
+                    <div className="order-first min-w-0 self-stretch">
+                      {band && <BarSlot take={band.slot} />}
+                      {band ? (
+                        <div data-enter className="relative">
+                          {deep && <Halo tone={tone} place="scene" />}
+                          {scene}
+                        </div>
+                      ) : (
+                        scene
+                      )}
+                      {deputy && (
+                        <div data-enter className="group/deputy relative mt-2">
+                          {deputy}
+                        </div>
+                      )}
+                      {under && (
+                        <div data-enter className="relative">
+                          {under}
+                        </div>
+                      )}
+                    </div>
+                  </BigScene.Provider>
+                </div>
+              </div>
+            )}
+          </div>
+        </CrewSlot.Provider>
+      )}
     </div>
   )
 }

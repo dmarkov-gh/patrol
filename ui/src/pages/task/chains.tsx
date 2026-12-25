@@ -6,7 +6,8 @@ import { flashTo } from '../../app/hooks'
 import { rolloutChoosing, rolloutDone, serviceOf } from '../../lib/board'
 import { RETRY_STEPS, retryStep, type ItemView } from '../../lib/cards'
 import { devkubeLines, type DevkubeLine } from '../../lib/devkube'
-import { usePanel } from '../../lib/route'
+import { fullPhone } from '../../lib/entry'
+import { useOpensWide } from '../../lib/route'
 import { useBoard } from '../../lib/store'
 import { MRLine } from '../../rows/mr-row'
 import { ToneText } from '../../rows/parts'
@@ -16,7 +17,7 @@ import { DevkubeStatusLine } from '../../rows/status-line'
 import { Cmd } from '../../ui/cmd'
 import { Section } from '../../ui/section'
 import { Pane } from '../../ui/widget'
-import { currentStep, partLabel, partTo, partTone, repoName, rolloutAcceptable, stepLabel } from './part-route'
+import { partLabel, partStepLabel, partTo, partTone, repoName, rolloutAcceptable, stepLabel } from './part-route'
 import { TreeLine, WorkerCritter, workerOf, type Repo } from './repos'
 import { RolloutAsk } from './rollout-ask'
 import { treesOf, type Sessions } from './shared'
@@ -147,7 +148,7 @@ const ActRow = ({ children }: { children: ReactNode }) => (
   <div className="flex min-w-0 flex-col gap-2 px-3 pt-1.5 pb-1 pl-9">{children}</div>
 )
 
-const stateOf = (p: ItemView) => stepLabel(currentStep(p)) || p.state
+const stateOf = (p: ItemView, mr?: MRRow) => partStepLabel(p, mr && [mr]) || p.state
 
 type LineProps = {
   taskKey: string
@@ -198,7 +199,7 @@ function ChainLines({ c, gated, ...p }: LineProps & { c: Chain }) {
       })}
       {alone && (
         <div className="flex min-w-0 flex-wrap items-center gap-2 px-3 pt-1.5 pb-1 pl-9">
-          <span className="min-w-0 flex-1 basis-32 text-[12.5px] text-mute">rollout failed</span>
+          <span className="min-w-0 flex-1 basis-32 text-12h text-mute">rollout failed</span>
           <RolloutTaps part={owner} />
         </div>
       )}
@@ -209,21 +210,21 @@ function ChainLines({ c, gated, ...p }: LineProps & { c: Chain }) {
 // One chain on the task page: its head (worker, part or repo, state) and its lines.
 function ChainBlock({ c, sessions, ...p }: LineProps & { c: Chain; sessions: Sessions }) {
   const label = c.part ? partLabel(c.part) : c.repo || 'devkube'
-  const state = c.part ? <ToneText tone={partTone(c.part)}>{stateOf(c.part)}</ToneText> : 'no part'
+  const state = c.part ? <ToneText tone={partTone(c.part)}>{stateOf(c.part, c.mr)}</ToneText> : 'no part'
   return (
     <div data-chain={label} className="min-w-0 border-t border-line py-2.5 first:border-t-0">
       <div className="flex min-w-0 items-center gap-2 px-3 py-1">
         {c.part ? (
           <>
             <WorkerCritter worker={workerOf(sessions, p.taskKey, c.repo)} repo={c.repo} size={18} />
-            <a href={partTo(p.taskKey, c.part)} className="min-w-0 truncate font-mono text-[13px] text-accent">
+            <a href={partTo(p.taskKey, c.part)} className="min-w-0 truncate font-mono text-body text-accent">
               {label}
             </a>
           </>
         ) : (
-          <span className="min-w-0 truncate font-mono text-[13px]">{label}</span>
+          <span className="min-w-0 truncate font-mono text-body">{label}</span>
         )}
-        <span className={clsx('ml-auto flex-none text-[12px]', !c.part && 'text-mute')}>{state}</span>
+        <span className={clsx('ml-auto flex-none text-12', !c.part && 'text-mute')}>{state}</span>
       </div>
       <div className="mt-1 ml-[21px] min-w-0 border-l border-line">
         <ChainLines c={c} {...p} />
@@ -259,14 +260,14 @@ export function TaskChains({
   gated?: boolean // a your-move block holds the check pick and prod deploy
 }) {
   const b = useBoard()
-  const panel = usePanel()
+  const opensWide = useOpensWide()
   const all = chainsOf(b, t, taskKey, detail, part ? [part] : parts)
   const shown = all.length > 0
   useEffect(() => {
     if (land && shown) return flashTo('t-chains')
   }, [land, shown])
-  // In the panel a diff opens in the wide tab.
-  const toWide = panel && !wide
+  // A full phone may not switch to Bridge.
+  const toWide = opensWide && !wide && !fullPhone()
   const lp = { taskKey, detail, sel, onDiff, toWide, gated }
   if (part) {
     const own = all.find(c => c.part?.id === part.id)
@@ -292,7 +293,7 @@ export function TaskChains({
     return (
       <Pane title="Chains" count={all.length} className="flex-none">
         {blocks}
-        {!all.length && <p className="px-3 py-4 text-[12.5px] text-faint">No chains yet.</p>}
+        {!all.length && <p className="px-3 py-4 text-12h text-faint">No chains yet.</p>}
       </Pane>
     )
   if (!all.length) return null

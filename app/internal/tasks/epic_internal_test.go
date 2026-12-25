@@ -20,9 +20,14 @@ var errEpicDown = errors.New("jira down")
 
 // epicTracker answers my open issues, the types of cardless ones and the epics it holds; others fail the read.
 type epicTracker struct {
-	open  []tasktracker.Task
-	epics map[string]*tasktracker.Epic
-	read  []string
+	open   []tasktracker.Task
+	others []tasktracker.Task
+	epics  map[string]*tasktracker.Epic
+	read   []string
+}
+
+func (f *epicTracker) Lookup(_ context.Context, keys []string) ([]tasktracker.Task, error) {
+	return slices.DeleteFunc(slices.Clone(f.others), func(t tasktracker.Task) bool { return !slices.Contains(keys, t.Key) }), nil
 }
 
 func (f *epicTracker) Me(context.Context) (string, error) { return "Me", nil }
@@ -92,6 +97,37 @@ func wantEpics(t *testing.T, byKey map[string]Task, want map[string][2]string) {
 	}
 }
 
+// wantOpen checks each key is cached open, with the foreign flag in want.
+func wantOpen(t *testing.T, tk *Tasks, byKey map[string]Task, want map[string]bool) {
+	t.Helper()
+
+	for key, foreign := range want {
+		var open bool
+		if err := tk.db.QueryRowContext(t.Context(), `SELECT open FROM jira_issue WHERE key = ?`, key).Scan(&open); err != nil {
+			t.Fatal(err)
+		}
+
+		if !open || byKey[key].Foreign != foreign {
+			t.Fatalf("%s: open %v, foreign %v", key, open, byKey[key].Foreign)
+		}
+	}
+}
+
+// wantCached checks a foreign epic keeps its three children and its owner.
+func wantCached(t *testing.T, tk *Tasks, key string) {
+	t.Helper()
+
+	children, err := tk.epicChildren(t.Context())
+	if err != nil || len(children[key]) != 3 {
+		t.Fatalf("children after a failed read = %+v, %v", children, err)
+	}
+
+	issues, err := tk.issues(t.Context())
+	if err != nil || !issues[key].foreign {
+		t.Fatalf("%s cached = %+v, %v", key, issues[key], err)
+	}
+}
+
 // A carded epic is read with its children, cached and its card rewritten with the notes kept; an assigned epic without
 // a card is not led; a failed read keeps the cached children and returns the error.
 func TestRefreshJiraLeadsEpics(t *testing.T) {
@@ -114,8 +150,12 @@ func TestRefreshJiraLeadsEpics(t *testing.T) {
 			{Key: "DEMO-21", Status: "To Do", Summary: "cardless", EpicKey: "DEMO-10", EpicSummary: "Move core"},
 			{Key: "DEMO-22", Status: "To Do", Summary: "carded"},
 		},
+		others: []tasktracker.Task{
+			{Key: "DEMO-23", Status: "To Do", Summary: "reassigned", Foreign: true},
+			{Key: "DEMO-24", Status: "To Do", Summary: "reported"},
+		},
 		epics: map[string]*tasktracker.Epic{"DEMO-10": {
-			Task: tasktracker.Task{Key: "DEMO-10", Status: "In Progress", Summary: "Move core"}, Type: "Epic",
+			Task: tasktracker.Task{Key: "DEMO-10", Status: "In Progress", Summary: "Move core", Foreign: true}, Type: "Epic",
 			Children: []tasktracker.Child{
 				{Key: "DEMO-11", Status: "In Progress", Summary: "mine", Assignee: "Me", Mine: true},
 				{Key: "DEMO-12", Status: "To Do", Summary: "nobody's", Blockers: []tasktracker.Task{{Key: "DEMO-11", Status: "In Progress"}}},
@@ -130,6 +170,12 @@ func TestRefreshJiraLeadsEpics(t *testing.T) {
 	ctx := t.Context()
 	if cerr := tk.cards.Create(ctx, &card.Card{Key: "DEMO-22", Status: "To Do", Epic: "DEMO-40", EpicTitle: "From the card"}, ""); cerr != nil {
 		t.Fatal(cerr)
+	}
+
+	for _, key := range []string{"DEMO-23", "DEMO-24"} {
+		if cerr := tk.cards.Create(ctx, &card.Card{Key: key, Status: "To Do"}, ""); cerr != nil {
+			t.Fatal(cerr)
+		}
 	}
 
 	epicCard := func(key, text string) string {
@@ -179,6 +225,8 @@ func TestRefreshJiraLeadsEpics(t *testing.T) {
 		t.Fatalf("assigned epic without a card = %+v", a)
 	}
 
+	wantOpen(t, tk, byKey, map[string]bool{"DEMO-23": true, "DEMO-24": false})
+
 	epicCard("DEMO-30", "# DEMO-30\n")
 	delete(f.epics, "DEMO-10")
 
@@ -186,8 +234,5 @@ func TestRefreshJiraLeadsEpics(t *testing.T) {
 		t.Fatalf("failed read: %v", err)
 	}
 
-	children, err := tk.epicChildren(ctx)
-	if err != nil || len(children["DEMO-10"]) != 3 {
-		t.Fatalf("children after a failed read = %+v, %v", children, err)
-	}
+	wantCached(t, tk, "DEMO-10")
 }

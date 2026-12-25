@@ -131,6 +131,8 @@ func (h *fakeHost) AgentLaunch(_ context.Context, cmd, arg string) error {
 
 func (*fakeHost) ServeAgentActs(context.Context) error { return nil }
 
+func (*fakeHost) ServeLandedPages(context.Context) error { return nil }
+
 func (h *fakeHost) SetIntake(_ context.Context, arg string) error { return h.command("SetIntake", arg) }
 
 func (h *fakeHost) ResumeItem(_ context.Context, arg string) error {

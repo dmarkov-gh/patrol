@@ -29,12 +29,22 @@ func resumeRig(t *testing.T, name string, spoil int) (r *rig, f *flowtest.Sessio
 
 	r, f = newRig(t)
 	partRepos(t, r)
+	spoilRig(t, r, name, spoil)
+
+	return r, f
+}
+
+// spoilRig gives r's sessions conversation rows and spoils each ended step of name.
+func spoilRig(t *testing.T, r *rig, name string, spoil int) {
+	t.Helper()
+
+	f := r.F
 	r.E.ContextSave = 60
 	f.Rows, f.Percent = map[string]*session.Session{}, map[string]int{}
 
 	set := map[int]string{spoilTTL: "ended = ended - 3600", spoilModel: "model = 'haiku'"}[spoil]
 	if set == "" {
-		return r, f
+		return
 	}
 
 	db, err := storetest.Open(t, r.Paths)
@@ -44,8 +54,6 @@ func resumeRig(t *testing.T, name string, spoil int) (r *rig, f *flowtest.Sessio
 	_, err = db.ExecContext(t.Context(), "CREATE TRIGGER spoil AFTER UPDATE OF ended ON item_step WHEN NEW.step = '"+name+
 		"' AND OLD.ended = 0 BEGIN UPDATE item_step SET "+set+" WHERE id = NEW.id; END")
 	noErr(t, err)
-
-	return r, f
 }
 
 // kept answers as a, keeping the step's conversation row, full past context_save when the case spoils it.
@@ -176,6 +184,94 @@ func wantWhy(t *testing.T, r *rig, item int64, step string, want ...string) {
 	}
 }
 
+// A part's second test round resumes the tester past a test step patrol ended itself.
+func TestPartTestRoundResumes(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name  string
+		spoil int
+		why   string
+	}{
+		{"under the TTL", spoilNone, ""},
+		{"past the TTL", spoilTTL, "ttl"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := devkubeRig(t)
+			spoilRig(t, r, tracker.StepTest, c.spoil)
+
+			f := r.F
+			part := devkubePart(t, r, "api")
+			wt := r.f.Dir(&part)
+			commits := 0
+
+			f.Answers[tracker.RoleCoder] = func(string) (answer, func()) {
+				commits++
+
+				return answer{Result: tracker.ResDone, Subject: "Add api", Report: "done"}, func() {
+					put(t, filepath.Join(wt, fmt.Sprintf("api%d.txt", commits)), "api\n")
+					flowtest.Git(t, wt, "add", "-A")
+					flowtest.Git(t, wt, "commit", "-q", "-m", "Add api")
+				}
+			}
+			f.Answers[tracker.RoleReviewer] = cleanPartReview()
+			f.Answers[tracker.RoleTester] = kept(f, c.spoil, ans(tracker.ResFailed, &tracker.Output{Report: "500"}))
+			f.Answers[tracker.RoleEditor] = ans(tracker.ResDone, &tracker.Output{Report: "texts", Subject: "Add api",
+				Description: "- adds api"})
+
+			tested := func() bool {
+				steps, err := r.T.AllSteps(t.Context(), part.ID)
+				noErr(t, err)
+
+				return slices.ContainsFunc(steps, func(s tracker.Step) bool { return s.Step == tracker.StepTest && s.Ended != 0 })
+			}
+
+			// runUntil ticks to done, answering each open Ship ask on the way.
+			runUntil := func(done func() bool) {
+				for k := 0; k < 24 && !done(); k++ {
+					if !shipAskOpen(t, r, part.ID) {
+						r.Ticks(t, 1)
+
+						continue
+					}
+
+					if len(launchesOf(f, tracker.RoleTester)) == 0 {
+						mustContain(t, "ship ask", openAsk(t, r, part.ID, tracker.ActShip).Question, "test step")
+					}
+
+					tap(t, r, part.ID, tracker.ActShip, "")
+				}
+			}
+
+			runUntil(tested)
+			noErr(t, r.f.endDevkube(t.Context(), &part, tracker.ResFailed, "cut"))
+			runUntil(func() bool { return len(launchesOf(f, tracker.RoleTester)) >= 2 })
+
+			wantRound(t, f, tracker.RoleTester, 1, c.spoil == spoilNone)
+
+			steps, err := r.T.AllSteps(t.Context(), part.ID)
+			noErr(t, err)
+
+			why, err := r.T.FreshWhy(t.Context(), part.ID)
+			noErr(t, err)
+
+			var got []string
+
+			for k := range steps {
+				if steps[k].Step == tracker.StepTest && steps[k].Role == tracker.RoleTester && len(got) < 2 {
+					got = append(got, why[steps[k].ID])
+				}
+			}
+
+			if want := []string{"no_previous", c.why}; !slices.Equal(got, want) {
+				t.Errorf("test rounds recorded %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestPartRoundsResume(t *testing.T) {
 	t.Parallel()
 
@@ -214,12 +310,57 @@ func TestPartRoundsResume(t *testing.T) {
 		})
 	}
 
-	t.Run("review/not isolated", func(t *testing.T) {
+	t.Run("review/no snapshot", func(t *testing.T) {
 		t.Parallel()
 
 		r, f, id := reviewedPart(t, tracker.StepReview, spoilDelta, 2)
 		wantRound(t, f, tracker.RoleReviewer, 1, false)
-		wantWhy(t, r, id, tracker.StepReview, "no_previous", "not_isolated")
+		wantWhy(t, r, id, tracker.StepReview, "no_previous", "no_snapshot")
+	})
+	t.Run("review/after Rework", func(t *testing.T) {
+		t.Parallel()
+
+		r, f := resumeRig(t, tracker.StepReview, spoilNone)
+		id := filePart(t, r, "api", tracker.SizeS).ID
+		wt := gitWorktrees{repos: r.Paths.Repos}.Worktree(partRepo, "T-1-api")
+		commits := 0
+
+		f.Answers[tracker.RoleCoder] = func(string) (answer, func()) {
+			commits++
+
+			return answer{Result: tracker.ResDone, Subject: "Add api", Report: "done"}, func() {
+				put(t, filepath.Join(wt, fmt.Sprintf("api%d.txt", commits)), "api\n")
+				flowtest.Git(t, wt, "add", "-A")
+				flowtest.Git(t, wt, "commit", "-q", "-m", "Add api")
+			}
+		}
+		f.Answers[tracker.RoleReviewer] = kept(f, spoilNone, cleanPartReview())
+		f.Answers[tracker.RoleEditor] = ans(tracker.ResDone, &tracker.Output{Report: "texts", Subject: "Add api",
+			Description: "Adds it."})
+
+		for range 16 {
+			asks, err := r.T.Asks(t.Context(), id)
+			noErr(t, err)
+
+			if len(asks) > 0 {
+				break
+			}
+
+			r.Ticks(t, 1)
+		}
+
+		tap(t, r, id, tracker.ActReply, "Rename it")
+
+		for range 16 {
+			if len(launchesOf(f, tracker.RoleReviewer)) >= 2 {
+				break
+			}
+
+			r.Ticks(t, 1)
+		}
+
+		wantRound(t, f, tracker.RoleReviewer, 1, true)
+		wantWhy(t, r, id, tracker.StepReview, "no_previous", "")
 	})
 	t.Run("review/last round", func(t *testing.T) {
 		t.Parallel()

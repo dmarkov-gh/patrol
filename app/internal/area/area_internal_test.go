@@ -9,7 +9,21 @@ import (
 
 	"patrol/internal/agents"
 	"patrol/internal/features"
+	"patrol/internal/repotest"
 )
+
+func TestBuiltinAreaPathsExist(t *testing.T) {
+	t.Parallel()
+
+	areas := Builtin()
+	for i := range areas {
+		for _, p := range areas[i].Paths {
+			if _, err := os.Stat(repotest.Path(p)); err != nil {
+				t.Errorf("%s: %v", areas[i].Agent, err)
+			}
+		}
+	}
+}
 
 func good() Area {
 	return Area{Agent: "guard", Name: "Nickname", Title: "Security", Critter: Critter{Kind: "duty"}, Scope: ScopePatrol, Paths: []string{"app/"},

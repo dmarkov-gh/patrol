@@ -123,7 +123,7 @@ func TestView(t *testing.T) {
 		"team.reviewers":                   " []",
 		"devkube.ports.first":              " 18080",
 		"docker.start":                     "*[vm, start]",
-		"docker.status":                    " [docker, info]",
+		"docker.status":                    " [docker, info, --format, '{{.ServerVersion}}']",
 		"docker.idle":                      " 30m",
 		"docker.start_wait":                " 3m",
 		"docker.retry":                     " 5m",
@@ -512,11 +512,14 @@ func TestViewProfileRows(t *testing.T) {
 func TestViewLeaderLimitsByFeature(t *testing.T) {
 	t.Parallel()
 
-	rows := viewRows(viewOf(t, "issues: {parallel: 7}\ntasks: {slots: 3, part_parallel: 5, stuck_after: 2h}\nreviews: {slots: 1, stale_after: 24h}\n"))
+	rows := viewRows(viewOf(t, "issues: {parallel: 7}\n"+
+		"tasks: {slots: 3, part_parallel: 5, stuck_after: 2h, steps: {test: {parallel: 1}}}\n"+
+		"reviews: {slots: 1, stale_after: 24h, steps: {review: {parallel: 2}}}\n"))
 
 	for key, want := range map[string]string{
 		"issues.parallel": "*7", "tasks.slots": "*3", "tasks.part_parallel": "*5", "tasks.stuck_after": "*2h",
 		"reviews.slots": "*1", "reviews.stale_after": "*24h",
+		"tasks.steps.test.parallel": "*1", "reviews.steps.review.parallel": "*2",
 	} {
 		if rows[key] != want {
 			t.Errorf("%s = %q, want %q", key, rows[key], want)

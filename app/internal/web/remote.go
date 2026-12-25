@@ -235,7 +235,7 @@ func (s *Server) recordEvent(ctx context.Context, e *journal.Event) {
 func (s *Server) TailnetToken(t remote.TransportName) string { return s.tail.via(t).token }
 
 // tailnetGuard admits a paired device's request, or any to an open route, on the entry's routes; a POST also needs a
-// form without files, the transport's origin and page token and, for an action, the phone's passkey.
+// form phoneFormOK reads, the transport's origin and page token and, for an action, the phone's passkey or open window.
 func (s *Server) tailnetGuard(w http.ResponseWriter, r *http.Request, mux *http.ServeMux, served map[string]features.Entries) {
 	ctx := r.Context()
 
@@ -277,22 +277,31 @@ func (s *Server) tailnetGuard(w http.ResponseWriter, r *http.Request, mux *http.
 		return
 	}
 
-	if r.Method == http.MethodPost {
-		// Ahead of the page token, whose read parses the form.
-		if isMultipart(r) {
-			s.refuseTailnet(w, r, remote.RefusedAction)
-
-			return
-		}
-
-		r.Body = http.MaxBytesReader(w, r.Body, phoneBody)
-
-		if !s.tailnetPostOK(w, r, &via, open) || !open && !s.phonePostOK(w, r, &dev, pattern) {
-			return
-		}
+	if r.Method == http.MethodPost && (!s.tailnetPostOK(w, r, &via, open) || !open && !s.phonePostOK(w, r, &dev, pattern)) {
+		return
 	}
 
 	mux.ServeHTTP(w, r.WithContext(withEntry(ctx, features.EntryTailnet)))
+}
+
+// phoneFormOK caps a phone's POST body and reads it ahead of the page token: files only to a paired device on an upload
+// path, under the desktop's cap; false once it has answered.
+func (s *Server) phoneFormOK(w http.ResponseWriter, r *http.Request, open bool) bool {
+	if !isMultipart(r) {
+		r.Body = http.MaxBytesReader(w, r.Body, phoneBody)
+
+		return true
+	}
+
+	if open || !isUpload(r.URL.Path) {
+		s.refuseTailnet(w, r, remote.RefusedAction)
+
+		return false
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxIssueUpload)
+
+	return s.readUpload(w, r)
 }
 
 // deviceOf is the device of the request's cookie and of the login via names, or why there is none.
@@ -308,11 +317,16 @@ func (s *Server) deviceOf(r *http.Request, via *transport) (dev remote.Device, r
 	return s.tail.devices.Auth(context.WithoutCancel(r.Context()), via.Transport, c.Value, login)
 }
 
-// tailnetPostOK wants the https origin of via's host and, past the open routes, via's page token.
+// tailnetPostOK wants the https origin of via's host, a form phoneFormOK reads and, past the open routes, via's page
+// token.
 func (s *Server) tailnetPostOK(w http.ResponseWriter, r *http.Request, via *transport, open bool) bool {
 	if r.Header.Get("Origin") != "https://"+via.Host {
 		http.Error(w, "forbidden", http.StatusForbidden)
 
+		return false
+	}
+
+	if !s.phoneFormOK(w, r, open) {
 		return false
 	}
 

@@ -87,8 +87,18 @@ func TestRuntimeText(t *testing.T) {
 			"read":   manyQueries(topQueries + 2),
 		},
 		Streams: []vitals.StreamRate{
-			{Routes: []string{"*"}, Open: 1, Bytes: 600 << 10, PerMin: 10 << 10},
+			{
+				Routes: []string{"*"}, Open: 1, Opens: 3, Bytes: 600 << 10, FirstBytes: 500 << 10, OpenS: 5400,
+				PatchedOpens: 2, PatchedBytes: 3 << 10,
+				PerMin: 10 << 10, PatchBytes: 20 << 10,
+				Keys: []vitals.KeyBytes{{Key: "tasks", Bytes: 12 << 10}, {Key: "areas", Bytes: 3 << 10}},
+				Wire: []vitals.WireKey{
+					{Key: "tasks/A-1", Bytes: 9 << 10, Sends: 40},
+					{Key: "areas", Bytes: 3 << 10, Sends: 2},
+				},
+			},
 			{Routes: []string{"engine", "mrs"}, Bytes: 3 << 9, PerMin: 1 << 9},
+			{Routes: []string{"engine", "mrs"}, Phone: true, Bytes: 1 << 10, PerMin: 1 << 8},
 		},
 		StreamPerMin: 12 << 10,
 		Builds: vitals.Builds{
@@ -109,13 +119,18 @@ func TestRuntimeText(t *testing.T) {
 	}
 
 	for _, want := range []string{
-		"stream total: 12.0 KiB/min\n",
+		"stream total without first boards: 12.0 KiB/min\n",
 		"board build last: 38ms at 2026-01-01 12:00:05\n",
 		"board builds last hour: 4, worst 1.039s at 2026-01-01 11:30:00: areas 878ms, encode 400µs\n",
 		"uptime 3h0m0s", "goroutines 120", "heap 64.0 MiB", "alloc rate 2.0 MiB/s", "gc cpu 2.5%",
 		"pool read: open 4, in use 0, idle 4, max 0", "pool writer: open 1, in use 1", "writer hold: tracker.Save for 250ms",
-		"stream full board: 10.0 KiB/min, 600.0 KiB in the last hour, open 1\n",
-		"stream engine, mrs: 0.5 KiB/min, 1.5 KiB in the last hour, open 0\n",
+		"stream full board: 10.0 KiB/min after the first board, 600.0 KiB sent in the last hour, open 1\n" +
+			"  open time 1h30m0s, opened 3, first boards 500.0 KiB sent, opened with a patch 2, 3.0 KiB sent\n" +
+			"  patches raw, before gzip: tasks 12.0 KiB, areas 3.0 KiB; all keys 20.0 KiB\n" +
+			"    tasks/A-1: 9.0 KiB, sends 40\n    areas: 3.0 KiB, sends 2\n",
+		"stream engine, mrs: 0.5 KiB/min after the first board, 1.5 KiB sent in the last hour, open 0\n" +
+			"  open time 0s, opened 0, first boards 0.0 KiB sent, opened with a patch 0, 0.0 KiB sent\n" +
+			"stream phone engine, mrs: 0.2 KiB/min",
 		"busy: refresh, mr-flows", "9\tweb.(*Server).stream",
 		"queries writer:\n  7\t2.5ms\t900µs\ttracker.Save\n", "queries read:\n  1\t1ms\t1ms\tcaller0\n",
 	} {

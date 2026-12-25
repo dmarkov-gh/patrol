@@ -58,6 +58,10 @@ func gitIn(t *testing.T, dir string, args ...string) {
 func writeText(t *testing.T, path, text string) {
 	t.Helper()
 
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -176,10 +180,6 @@ func plantedCheckout(t *testing.T) (repos, marker string) {
 	repos, up := syncFixture(t)
 	R := filepath.Join(repos, "x")
 	marker = filepath.Join(t.TempDir(), "hooked")
-
-	if err := os.MkdirAll(filepath.Join(R, ".git", "hooks"), 0o750); err != nil {
-		t.Fatal(err)
-	}
 
 	for _, hook := range []string{"reference-transaction", "post-merge", "post-checkout", "pre-commit", "commit-msg"} {
 		path := filepath.Join(R, ".git", "hooks", hook)

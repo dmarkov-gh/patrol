@@ -15,6 +15,7 @@ import (
 	"patrol/internal/issueflow"
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
+	"patrol/internal/repocfg"
 )
 
 var errFileMoved = errors.New("changed since the coder proposed it")
@@ -156,10 +157,10 @@ func (p *Patrol) filesLanded(ctx context.Context, issue int64) {
 }
 
 // errAfterReload is a landed config.yml the running build refuses: the binary changes only by a reload or start.
-var errAfterReload = errors.New("the running bin/patrol refuses it; the next reload or start writes it once its new " +
-	"build accepts it")
+var errAfterReload = errors.New(proposal.AfterReload)
 
-// runningAccepts tells the installed bin/patrol accepts the landed config.yml pr; a refusal leaves pr open with a note.
+// runningAccepts tells the installed bin/patrol accepts the landed config.yml pr; a refusal leaves pr open with a note
+// and is no failure: the next reload or start writes it.
 func (p *Patrol) runningAccepts(ctx context.Context, issue int64, pr *proposal.Proposal) bool {
 	data, err := p.proposals.Content(ctx, pr)
 	if err == nil {
@@ -173,6 +174,13 @@ func (p *Patrol) runningAccepts(ctx context.Context, issue int64, pr *proposal.P
 		return false
 	case errors.Is(err, config.ErrRefused):
 		err = fmt.Errorf("%w: %w", errAfterReload, err)
+		if ferr := p.proposals.Fail(ctx, pr.ID, err.Error()); ferr != nil {
+			p.failLanded(ctx, issue, errors.Join(err, ferr))
+		} else {
+			p.board.Sayf("#%d: bin/patrol does not take the landed config.yml yet; the next reload or start writes it", issue)
+		}
+
+		return false
 	}
 
 	p.failLanded(ctx, issue, errors.Join(err, p.proposals.Fail(ctx, pr.ID, err.Error())))
@@ -189,30 +197,40 @@ func (p *Patrol) checkRunning(ctx context.Context, data []byte) error {
 	return config.CheckWith(ctx, filepath.Join(p.paths.Root, "bin", "patrol"), data)
 }
 
-// pendingConfig is the landed config.yml a reload or start writes: the first open plain proposal of an issue's land for the
-// root's config.yml, not moved since, that the running build refuses and the build at built accepts; nil for none.
-func (p *Patrol) pendingConfig(ctx context.Context, built string) (*proposal.Proposal, []byte, error) {
+// landedConfigs are the open proposals of the root's config.yml a land decided, not moved since, oldest first.
+func (p *Patrol) landedConfigs(ctx context.Context) ([]*proposal.Proposal, error) {
 	if p.proposals == nil || p.paths == nil {
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	list, err := p.proposals.List(ctx, proposal.Filter{States: []proposal.State{proposal.Open}})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	slices.SortFunc(list, func(a, b *proposal.Proposal) int { return cmp.Compare(a.ID, b.ID) })
 
-	for _, pr := range list {
+	return slices.DeleteFunc(list, func(pr *proposal.Proposal) bool {
 		// A land decides the proposal it opens; a direct one is never written by a reload or start.
 		if pr.Target != proposal.Plain || !p.siteConfig(pr) || pr.Issue == 0 || pr.DecidedAt == 0 {
-			continue
+			return true
 		}
 
-		if moved, _ := pr.Moved(); moved {
-			continue
-		}
+		moved, _ := pr.Moved()
 
+		return moved
+	}), nil
+}
+
+// pendingConfig is the landed config.yml a reload or start writes: the first of landedConfigs that the running build
+// refuses and the build at built accepts; nil for none.
+func (p *Patrol) pendingConfig(ctx context.Context, built string) (*proposal.Proposal, []byte, error) {
+	list, err := p.landedConfigs(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for _, pr := range list {
 		data, cerr := p.proposals.Content(ctx, pr)
 		if cerr != nil {
 			return nil, nil, cerr
@@ -247,6 +265,86 @@ func (p *Patrol) writePendingConfig(ctx context.Context, staged string) error {
 	p.board.Sayf("wrote the landed config.yml of #%d", pr.Issue)
 
 	return nil
+}
+
+// recoverRuns writes the pending entries before the runner resumes a step that reads them.
+func (p *Patrol) recoverRuns(ctx context.Context) {
+	p.writePendingEntries(ctx)
+	p.reportRefusedConfig(ctx)
+	p.runner.Recover(ctx)
+}
+
+// reportRefusedConfig fails each landed config.yml the started build still refuses.
+func (p *Patrol) reportRefusedConfig(ctx context.Context) {
+	list, err := p.landedConfigs(ctx)
+	if err != nil {
+		p.failLanded(ctx, 0, err)
+
+		return
+	}
+
+	for _, pr := range list {
+		data, err := p.proposals.Content(ctx, pr)
+		if err != nil {
+			p.failLanded(ctx, pr.Issue, err)
+
+			continue
+		}
+
+		cctx, cancel := context.WithTimeout(ctx, p.cfg.LandFilesWait)
+		err = p.checkRunning(cctx, data)
+		stopped := errors.Is(err, proc.ErrStopped) || cctx.Err() != nil
+
+		cancel()
+
+		if !stopped && errors.Is(err, config.ErrRefused) {
+			p.failLanded(ctx, pr.Issue, errors.Join(err, p.proposals.Fail(ctx, pr.ID, err.Error())))
+		}
+	}
+}
+
+// writePendingEntries writes each repositories.yaml a land left open that this build accepts.
+func (p *Patrol) writePendingEntries(ctx context.Context) {
+	if p.proposals == nil || p.paths == nil {
+		return
+	}
+
+	list, err := p.proposals.List(ctx, proposal.Filter{States: []proposal.State{proposal.Open}})
+	if err != nil {
+		p.failLanded(ctx, 0, err)
+
+		return
+	}
+
+	for _, pr := range list {
+		// A land decides the proposal it opens; a direct one is the user's to apply.
+		if pr.Target != proposal.Local || pr.Root != p.paths.Local || pr.Path != repocfg.EntriesFile ||
+			pr.Issue == 0 || pr.DecidedAt == 0 {
+			continue
+		}
+
+		if moved, _ := pr.Moved(); moved {
+			continue
+		}
+
+		p.writePendingEntry(ctx, pr)
+	}
+}
+
+func (p *Patrol) writePendingEntry(ctx context.Context, pr *proposal.Proposal) {
+	unlock, err := issueflow.LockMain(p.paths.Work)
+	if err != nil {
+		p.failLanded(ctx, pr.Issue, err)
+
+		return
+	}
+
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, p.cfg.LandFilesWait)
+	defer cancel()
+
+	p.applyLanded(ctx, pr.Issue, pr)
 }
 
 // applyLanded writes one file of the land; one whose check a stop cut stays open without a failure.

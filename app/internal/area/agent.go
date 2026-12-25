@@ -44,6 +44,8 @@ const (
 	keyAgent       = "agent"
 	keyReason      = "reason"
 	keyWhy         = "why"
+	keyKey         = "key"
+	keyLabel       = "label"
 	keyCommand     = "command"
 	keyDir         = "dir"
 	jNoExtra       = "additionalProperties"
@@ -102,12 +104,19 @@ func Schema(agent string, outputs, targets []string, levels ...string) string {
 			m{keyAt: str, keyTitle: str, keyBody: str, keyCommand: str, keyDir: str}),
 	}
 	ints := m{jType: jArray, jItems: m{jType: jInt}}
+
+	kinds := make([]string, 0, len(tracker.Categories()))
+	for _, c := range tracker.Categories() {
+		kinds = append(kinds, string(c))
+	}
+
 	blocks := m{
 		features.OutputIssues: list(
-			m{keyKind: enum("bug", "friction", "permission", "knowledge", "security"), keyTitle: str, keyBody: str},
+			m{keyKind: enum(kinds...), keyTitle: str, keyBody: str},
 			m{jShots: strs, keyItem: str, "after": strs, keyLevel: level, "approve": strs, "refusals": ints}),
 		features.OutputAsks: list(m{keyText: str}, m{keyCommand: str, keyDir: str, "look": m{jType: jBool}, "url": str,
-			jShots: strs, "waits": ints}),
+			jShots: strs, "waits": ints, "replaces": m{jType: jInt}, "options": list(m{keyKey: str, keyLabel: str}, nil),
+			"pick": str, "landed": m{jType: jInt}}),
 		features.OutputJobs:         list(m{"name": str, keyWhy: str, "script": str}, nil),
 		features.OutputMessages:     list(m{keyTo: str, keyText: str}, nil),
 		features.OutputInstructions: contract.InstructionsSchema(targets),
@@ -116,6 +125,8 @@ func Schema(agent string, outputs, targets []string, levels ...string) string {
 		features.OutputBroken:        ints,
 		features.OutputLandedChecked: ints,
 		features.OutputDeep:          list(m{keyAgent: str, keyReason: str}, nil),
+		features.OutputSettings: list(m{keyKey: str, "value": str, keyWhy: str, "reading": str, "expect": str, "risk": str,
+			"read_after": str}, nil),
 		features.OutputTasks: list(m{keyTitle: m{jType: jString, jMaxLength: contract.MaxInstructionText},
 			keyWhy:     m{jType: jString, jMaxLength: contract.MaxInstructionText},
 			"requests": m{jType: jArray, jItems: m{jType: jInt}, "minItems": 1}}, nil),
@@ -177,7 +188,7 @@ func actionSchema(agent string, level map[string]any) map[string]any {
 		do = append(do, DoReject, DoAccept, DoDropDep, DoDep, DoAskUser, DoLevel, DoMerge)
 		props["proposal"], props["dep"], props[keyLevel] = m{jType: jInt}, m{jType: jInt}, level
 		props["into"] = m{jType: jInt}
-		key, label := "key", "label"
+		key, label := keyKey, keyLabel
 		props["options"] = m{jType: jArray, jItems: m{jType: jObject, jRequired: []string{key, label},
 			jProps: m{key: str, label: str}}}
 		props["files"] = m{jType: jArray, jItems: str}

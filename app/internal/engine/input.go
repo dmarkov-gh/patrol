@@ -114,13 +114,28 @@ func (r *Engine) cardOf(ctx context.Context, in *flow.Input) error {
 	return err
 }
 
-// treeOf reads a part's or review's checkout as it stands: its conflict, else its change.
+// treeOf reads a part's or review's checkout as it stands; a part's read is kept.
 func (r *Engine) treeOf(ctx context.Context, in *flow.Input) error {
-	i := &in.Item
-
-	if i.State == tracker.StateLanded {
+	if in.Item.State == tracker.StateLanded {
 		return nil
 	}
+
+	if in.Item.Kind != tracker.KindPart {
+		return r.readTree(ctx, in)
+	}
+
+	r.awaitTree(in.Item.ID)
+
+	err := r.readTree(ctx, in)
+	r.keepTree(in, err)
+
+	return err
+}
+
+// readTree sets the checkout's conflict, else its change.
+func (r *Engine) readTree(ctx context.Context, in *flow.Input) error {
+	i := &in.Item
+	in.Conflict, in.Changed, in.Tree = nil, nil, ""
 
 	co := r.Checkout(i.Kind)
 	if in.Conflict = r.Unmerged(ctx, co.Dir(i)); len(in.Conflict) > 0 {
@@ -137,6 +152,10 @@ func (r *Engine) treeOf(ctx context.Context, in *flow.Input) error {
 // Retries reads who retried the item's steps and since when.
 func Retries(ctx context.Context, t *tracker.Store, in *flow.Input) (err error) {
 	if in.AcceptRetrySeq, err = t.RetriedByOthers(ctx, in.Item.ID); err != nil {
+		return err
+	}
+
+	if in.OthersRetriedAfter, err = t.RetriedByOthersAfter(ctx, in.Item.ID); err != nil {
 		return err
 	}
 

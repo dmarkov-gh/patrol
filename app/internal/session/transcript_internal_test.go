@@ -85,6 +85,51 @@ func TestInterrupted(t *testing.T) {
 	}
 }
 
+func TestRemoteClosed(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	config := t.TempDir()
+	f.m.profiles = &Profiles{Dirs: map[string]Profile{"work": {ConfigDir: config}}}
+
+	const started = 1_700_000_000
+
+	rec := func(kind, subtype, content string, at int64) string {
+		return `{"type":"` + kind + `","subtype":"` + subtype + `","content":"` + content +
+			`","timestamp":"` + time.Unix(at, 0).UTC().Format(time.RFC3339Nano) + `"}`
+	}
+	closed := rec("system", "informational", "disconnected (code 4090)", started+10)
+	later := `{"type":"assistant","message":{"content":"` + strings.Repeat("x", transcriptTail) + `"}}`
+
+	cases := []struct {
+		name  string
+		lines []string
+		want  bool
+	}{
+		{"closed", []string{closed}, true},
+		{"far back", []string{closed, later}, true},
+		{"reconnected", []string{closed, rec("system", "bridge_status", "active", started+20)}, false},
+		{"before the start", []string{rec("system", "informational", "disconnected (code 4090)", started-10)}, false},
+		{"quoted", []string{rec("user", "", "(code 4090)", started+10)}, false},
+	}
+
+	for _, c := range cases {
+		s := Session{Name: c.name, Kind: KindChat, Profile: "work", Cwd: "/tmp/" + c.name, ClaudeID: "id", StartedAt: started}
+		path := s.TranscriptPath(filepath.Join(config, "projects"))
+
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, []byte(strings.Join(c.lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := f.m.RemoteClosed(&s); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 func TestContextPercent(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)

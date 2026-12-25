@@ -32,7 +32,17 @@ func (r *Runner) intakeNext(ctx context.Context, list []tracker.Item, p *pool) {
 			continue
 		}
 
-		r.intakeAct(ctx, i, &d, p)
+		// Read after the steps: a triage closes the item before it ends its step.
+		now, err := r.t.Get(ctx, i.ID)
+		if err != nil {
+			r.errorf(ctx, "runner-intake", err, "steward #%d intake: %v", i.ID, err)
+
+			continue
+		}
+
+		if now.State == tracker.StateNew {
+			r.intakeAct(ctx, &now, &d, p)
+		}
 	}
 }
 
@@ -193,8 +203,8 @@ func (r *Runner) mainRed() bool {
 	return len(r.mainHeld) > 0
 }
 
-// pruneMainHeld drops the holds, land paths, land ticket, claim and unseated marks of issues out of work, seatedRun,
-// landYield, solo marks and land delays of closed ones.
+// pruneMainHeld drops the holds, land paths, land ticket, claim and unseated marks of issues out of work and not being
+// taken, seatedRun, landYield, solo marks and land delays of closed ones.
 func (r *Runner) pruneMainHeld(list []tracker.Item) {
 	r.toldMu.Lock()
 	defer r.toldMu.Unlock()
@@ -203,9 +213,11 @@ func (r *Runner) pruneMainHeld(list []tracker.Item) {
 		return slices.ContainsFunc(list, func(i tracker.Item) bool { return i.ID == id && i.State == tracker.StateWorking })
 	}
 
-	for _, marks := range []map[int64]bool{r.mainHeld, r.unseated, r.breakHeld} {
+	for _, marks := range []map[int64]bool{r.mainHeld, r.breakHeld} {
 		maps.DeleteFunc(marks, func(id int64, _ bool) bool { return !working(id) })
 	}
+
+	maps.DeleteFunc(r.unseated, func(id int64, _ bool) bool { return !working(id) && !r.Taken(id) })
 
 	closed := func(id int64) bool {
 		return !slices.ContainsFunc(list, func(i tracker.Item) bool { return i.ID == id })
@@ -291,21 +303,24 @@ func (r *Runner) idleOut(i *tracker.Item) bool {
 	return r.land.OnPathLocked(i.ID) || i.Run == tracker.RunStop || r.breakHeld[i.ID] || r.askWait[i.ID] != ""
 }
 
-// takeOne takes the item and says whether it went to work.
+// takeOne takes the item and says whether it went to work, for an issue whether its checkout is being created.
 func (r *Runner) takeOne(ctx context.Context, i *tracker.Item) bool {
 	if i.Kind != tracker.KindIssue {
 		return r.TakeOne(ctx, i)
 	}
 
-	failed := false
+	r.takeOrAway(ctx, i, r.takeFail(i))
 
-	r.takeOrAway(ctx, i, func(ctx context.Context, err error) {
-		failed = true
+	return r.Taken(i.ID)
+}
 
-		r.takeFailedf(ctx, i, err, "%s #%d take: %v", tracker.LeaderOf(i.Kind), i.ID, err)
-	})
+// takeFail handles the failed take of i as it is now.
+func (r *Runner) takeFail(i *tracker.Item) func(context.Context, error) {
+	item := *i
 
-	return !failed
+	return func(ctx context.Context, err error) {
+		r.takeFailedf(ctx, &item, err, "%s #%d take: %v", tracker.LeaderOf(item.Kind), item.ID, err)
+	}
 }
 
 // takeFailedf is the engine's TakeFailedf that first delays an issue's next take.

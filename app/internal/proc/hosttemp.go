@@ -11,6 +11,18 @@ import (
 
 var errHostTemp = errors.New("no per-user temp dir")
 
+// ChecksVolume holds the checks' temp files while mounted; a short constant, for unix socket paths and go test's cache.
+const ChecksVolume = "/Volumes/patrol-tmp"
+
+// TempVars points TMPDIR and GOTMPDIR at dir, or is nil when dir is no directory.
+func TempVars(dir string) []string {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil
+	}
+
+	return []string{"TMPDIR=" + dir, "GOTMPDIR=" + dir}
+}
+
 // UseHostTemp points TMPDIR at the per-user temp dir and unsets GOTMPDIR: a sandboxed caller may write the inherited ones.
 func UseHostTemp(ctx context.Context) error {
 	return useHostTemp(ctx, func(ctx context.Context) (string, error) {

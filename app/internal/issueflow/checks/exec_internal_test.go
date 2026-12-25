@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"patrol/internal/engine"
+	"patrol/internal/machine"
 	"patrol/internal/proc"
 	"patrol/internal/tracker"
 )
@@ -37,6 +38,38 @@ func TestGoCacheLost(t *testing.T) {
 		if got := goCacheLost(tc.out); got != tc.want {
 			t.Errorf("goCacheLost(%q) = %v, want %v", tc.out, got, tc.want)
 		}
+	}
+}
+
+func TestRunPeakMemory(t *testing.T) {
+	t.Parallel()
+
+	if _, ok := machine.Footprint(os.Getpid()); !ok {
+		t.Skip("no footprint on this platform")
+	}
+
+	r, _, root := newChecks(t)
+	r.Exec = r.RunArgv
+	id := groomedIssue(t, r)
+
+	item, err := r.t.Get(t.Context(), id)
+	noErr(t, err)
+
+	const held = 200
+
+	end, _ := r.All(t.Context(), &item, root, []Cmd{
+		{Argv: []string{"sh", "-c", `perl -e 'my $n = 200 << 20; my $x = "a" x $n; sleep 2'; true`}},
+		{Argv: []string{"true"}},
+	}, time.Minute)
+
+	runs := end.Output.Runs
+	if end.Result != tracker.ResPassed || len(runs) != 2 {
+		t.Fatalf("%s: %s", end.Result, end.Output.Log)
+	}
+
+	if runs[0].PeakMiB < held || end.Output.PeakMiB < held || runs[1].PeakMiB != 0 {
+		t.Fatalf("peaks %d and %d, run %d; want the first and the run at least %d, the second 0",
+			runs[0].PeakMiB, runs[1].PeakMiB, end.Output.PeakMiB, held)
 	}
 }
 

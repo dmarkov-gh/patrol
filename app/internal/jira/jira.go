@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -276,7 +277,7 @@ func (c *Client) Search(ctx context.Context, jql string, limit int) ([]tasktrack
 		return nil, err
 	}
 
-	found, err := c.search(ctx, q+tail, limit, taskFields("parent", "priority", "created", "updated"))
+	found, err := c.search(ctx, q+tail, limit, taskFields(listFields()...))
 	if err != nil {
 		return nil, err
 	}
@@ -289,23 +290,73 @@ func (c *Client) Search(ctx context.Context, jql string, limit int) ([]tasktrack
 			continue
 		}
 
-		issue := tasktracker.Task{
-			Key: f.Key, Status: f.Fields.Status.Name, Summary: f.Fields.Summary, Assignee: orDash(f.Fields.Assignee.DisplayName),
-			Created: parseJiraTime(f.Fields.Created), Updated: parseJiraTime(f.Fields.Updated),
-		}
-		if p := f.Fields.Priority; p != nil {
-			issue.Priority = p.Name
-			issue.PriorityID, _ = strconv.Atoi(p.ID)
+		issues = append(issues, listed(f))
+	}
+
+	return issues, nil
+}
+
+// Lookup is the project's issues among the keys, whoever they are assigned to; other keys are skipped.
+func (c *Client) Lookup(ctx context.Context, keys []string) ([]tasktracker.Task, error) {
+	if err := c.check(); err != nil {
+		return nil, err
+	}
+
+	keys = slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return c.requireKey(k) != nil })
+	if len(keys) == 0 {
+		return nil, nil
+	}
+
+	me, err := c.myself(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	found, err := c.search(ctx, "project = "+c.cfg.Project+" AND key in ("+strings.Join(keys, ",")+")", len(keys),
+		taskFields(append(listFields(), "reporter")...))
+	if err != nil {
+		return nil, err
+	}
+
+	var issues []tasktracker.Task
+
+	for i := range found {
+		f := &found[i]
+		if !strings.HasPrefix(f.Key, c.cfg.Project+"-") {
+			continue
 		}
 
-		if p := f.Fields.Parent; p != nil && p.Fields.IssueType.HierarchyLevel >= 1 {
-			issue.EpicKey, issue.EpicSummary = p.Key, p.Fields.Summary
-		}
-
+		issue := listed(f)
+		issue.Foreign = !owns(f, me.AccountID)
 		issues = append(issues, issue)
 	}
 
 	return issues, nil
+}
+
+func listFields() []string { return []string{"parent", "priority", "created", "updated"} }
+
+func listed(f *raw) tasktracker.Task {
+	issue := tasktracker.Task{
+		Key: f.Key, Status: f.Fields.Status.Name, Summary: f.Fields.Summary, Assignee: name(f.Fields.Assignee),
+		Created: parseJiraTime(f.Fields.Created), Updated: parseJiraTime(f.Fields.Updated),
+	}
+	if p := f.Fields.Priority; p != nil {
+		issue.Priority = p.Name
+		issue.PriorityID, _ = strconv.Atoi(p.ID)
+	}
+
+	if p := f.Fields.Parent; p != nil && p.Fields.IssueType.HierarchyLevel >= 1 {
+		issue.EpicKey, issue.EpicSummary = p.Key, p.Fields.Summary
+	}
+
+	return issue
+}
+
+// owns: the account is the assignee or the reporter.
+func owns(r *raw, account string) bool {
+	return slices.ContainsFunc([]*person{r.Fields.Assignee, r.Fields.Reporter},
+		func(p *person) bool { return p != nil && p.AccountID == account })
 }
 
 // parseJiraTime is a Jira timestamp in unix seconds; an empty or malformed one is 0.
@@ -390,7 +441,7 @@ func (c *Client) Epic(ctx context.Context, key string) (*tasktracker.Epic, error
 		return nil, err
 	}
 
-	r, err := c.issue(ctx, key, "summary,status,issuetype,assignee,project")
+	r, err := c.issue(ctx, key, "summary,status,issuetype,assignee,reporter,project")
 	if err != nil {
 		return nil, err
 	}
@@ -416,6 +467,7 @@ func (c *Client) Epic(ctx context.Context, key string) (*tasktracker.Epic, error
 
 	e := &tasktracker.Epic{Type: r.Fields.IssueType.Name}
 	e.Key, e.Status, e.Summary, e.Assignee = r.Key, r.Fields.Status.Name, r.Fields.Summary, assignee(r.Fields.Assignee)
+	e.Foreign = !owns(r, me.AccountID)
 
 	for i := range found {
 		e.Children = append(e.Children, child(&found[i], me.AccountID))
@@ -844,10 +896,8 @@ func (c *Client) mine(ctx context.Context, key string) error {
 		return err
 	}
 
-	for _, p := range []*person{r.Fields.Assignee, r.Fields.Reporter} {
-		if p != nil && p.AccountID == me.AccountID {
-			return nil
-		}
+	if owns(r, me.AccountID) {
+		return nil
 	}
 
 	return fmt.Errorf("%s: neither assigned to nor reported by you: %w", key, ErrNotMine)

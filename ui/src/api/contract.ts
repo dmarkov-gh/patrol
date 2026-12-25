@@ -65,6 +65,8 @@ export interface Finding {
   confidence?: number /* int */;
   verified?: boolean;
   shot?: string;
+  routed?: string;
+  instruction?: number /* int64 */;
 }
 export interface OK {
   check: string;

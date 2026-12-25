@@ -43,6 +43,14 @@ type (
 	}
 )
 
+// ChatsTitle is the title of the workspace a quit patrol leaves to the sessions in it; cmux/patrol.js holds a copy.
+const ChatsTitle = "chats"
+
+// Patrol says the workspace is patrol's or one it left to its sessions, which no session owns alone.
+func (w *Workspace) Patrol() bool {
+	return strings.HasPrefix(w.Description, `{"name":"patrol"`) || w.Title == ChatsTitle
+}
+
 var (
 	ErrNoWorkspace = errors.New("no such workspace")
 	ErrPath        = errors.New("path a shell cd cannot take")
@@ -77,6 +85,8 @@ const (
 	keyType          = "type"
 	flagNoFocus      = "--no-focus"
 	flagName         = "--name"
+	flagSurface      = "--surface"
+	flagFocus        = "--focus"
 	surfaceBrowser   = "browser"
 	sidebarPatrol    = "patrol"
 )
@@ -391,9 +401,12 @@ func CurrentWorkspace(ctx context.Context) (string, error) {
 	return reply.Focused.Workspace, nil
 }
 
+// OwnWorkspace is the id of the workspace the caller's process started in, "" outside cmux.
+func OwnWorkspace() string { return os.Getenv("CMUX_WORKSPACE_ID") }
+
 // SetDescription describes the caller's own workspace over the socket: the cmux CLI drops a third of requests over 4 KB.
 func SetDescription(ctx context.Context, description string) error {
-	ws := os.Getenv("CMUX_WORKSPACE_ID")
+	ws := OwnWorkspace()
 	if ws == "" {
 		return ErrNoWorkspace
 	}
@@ -499,7 +512,7 @@ func Rename(ctx context.Context, workspace, title string) error {
 }
 
 func RenameTab(ctx context.Context, workspace, surface, title string) error {
-	_, err := run(ctx, "rename-tab", "--workspace", workspace, "--surface", surface, title)
+	_, err := run(ctx, "rename-tab", "--workspace", workspace, flagSurface, surface, title)
 
 	return err
 }
@@ -546,7 +559,7 @@ func stripControl(s string) string {
 func Type(ctx context.Context, workspace, surface, text string) error {
 	at := []string{flagWorkspace, workspace}
 	if surface != "" {
-		at = append(at, "--surface", surface)
+		at = append(at, flagSurface, surface)
 	}
 
 	_, err := run(ctx, append(append([]string{"send"}, at...), text)...)
@@ -633,7 +646,7 @@ func Create(ctx context.Context, w *NewWorkspace) (string, error) {
 	}
 
 	if w.Focus {
-		args = append(args, "--focus", "true")
+		args = append(args, flagFocus, "true")
 	}
 
 	out, err := run(ctx, args...)
@@ -839,9 +852,16 @@ func surfaceList(ctx context.Context, workspace string) ([]Surface, error) {
 
 // DockHasPage reports whether a Dock browser tab of workspace shows page.
 func DockHasPage(ctx context.Context, workspace, page string) (bool, error) {
+	all, err := dockSurfaces(ctx, workspace)
+
+	return HasDockPage(all, page), err
+}
+
+// dockSurfaces lists the workspace's surfaces with the address of each Dock browser tab filled in.
+func dockSurfaces(ctx context.Context, workspace string) ([]Surface, error) {
 	all, err := surfaceList(ctx, workspace)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
 	for i := range all {
@@ -857,25 +877,72 @@ func DockHasPage(ctx context.Context, workspace, page string) (bool, error) {
 		all[i].URL = strings.TrimSpace(string(out))
 	}
 
-	return HasDockPage(all, page), nil
+	return all, nil
 }
 
-// EnsureDockPage opens page in a new Dock browser tab, without focus, unless a Dock tab already shows it.
-func EnsureDockPage(ctx context.Context, workspace, page, url string) error {
-	has, err := DockHasPage(ctx, workspace, page)
-	if err != nil || has {
-		return err
+// EnsureDockPage opens page in a new Dock browser tab, without focus, unless a Dock tab already shows it, and returns
+// that tab's id, empty when cmux does not list the new one.
+func EnsureDockPage(ctx context.Context, workspace, page, url string) (string, error) {
+	before, err := dockSurfaces(ctx, workspace)
+	if err != nil {
+		return "", err
+	}
+
+	if i := dockPageIndex(before, page); i >= 0 {
+		return before[i].ID, nil
 	}
 
 	_, err = run(ctx, "new-surface", "--type", surfaceBrowser, "--placement", dockMode, "--workspace", workspace,
-		"--url", url, "--focus", "false")
+		"--url", url, flagFocus, "false")
+	if err != nil {
+		return "", err
+	}
 
-	return err
+	after, err := surfaceList(ctx, workspace)
+
+	return newBrowser(before, after, true), err
+}
+
+// FocusDockTab focuses the Dock tab surface, which cmux takes without a workspace.
+func FocusDockTab(ctx context.Context, surface string) error {
+	return RPC(ctx, "surface.focus", map[string]any{keySurfaceID: surface}, nil)
+}
+
+// newBrowser is the id of the browser surface of after that before lacks, in the Dock or out of it, else empty.
+func newBrowser(before, after []Surface, dock bool) string {
+	for _, s := range after {
+		if s.Type == surfaceBrowser && (s.Dock != "") == dock &&
+			!slices.ContainsFunc(before, func(b Surface) bool { return b.ID == s.ID }) {
+			return s.ID
+		}
+	}
+
+	return ""
+}
+
+// RekeyDock navigates the workspace's Dock browser tabs whose URL is under page to key(URL).
+func RekeyDock(ctx context.Context, w io.Writer, workspace, page string, key func(string) string) error {
+	all, err := surfaceList(ctx, workspace)
+	if err != nil {
+		return err
+	}
+
+	for i := range all {
+		if all[i].Dock != "" && all[i].Type == surfaceBrowser {
+			rekeyTab(ctx, w, workspace, &all[i], []string{page}, key, map[string]bool{})
+		}
+	}
+
+	return nil
 }
 
 // HasDockPage reports whether a Dock surface of tabs shows page or a route of it.
 func HasDockPage(tabs []Surface, page string) bool {
-	return slices.ContainsFunc(tabs, func(s Surface) bool { return s.Dock != "" && underURL(s.URL, page) })
+	return dockPageIndex(tabs, page) >= 0
+}
+
+func dockPageIndex(tabs []Surface, page string) int {
+	return slices.IndexFunc(tabs, func(s Surface) bool { return s.Dock != "" && underURL(s.URL, page) })
 }
 
 // underURL reports whether u is base or a path, query or fragment of it.
@@ -983,19 +1050,35 @@ func openTab(ctx context.Context, workspace, url string) error {
 		mixed[t.Pane] = mixed[t.Pane] || t.Type != surfaceBrowser
 	}
 
-	for pane, m := range mixed {
-		if !m {
-			return RPC(ctx, "surface.create",
-				map[string]any{keyType: surfaceBrowser, keyURL: url, keyWorkspaceID: workspace, "pane_id": pane, keyFocus: true}, nil)
-		}
-	}
-
 	params := map[string]any{keyType: surfaceBrowser, keyURL: url, keyWorkspaceID: workspace, keyFocus: true}
 	if pane, _ := MainPane(tabs); pane != "" {
 		params["pane_id"] = pane
 	}
 
-	return RPC(ctx, "surface.create", params, nil)
+	for pane, m := range mixed {
+		if !m {
+			params["pane_id"] = pane
+
+			break
+		}
+	}
+
+	err = RPC(ctx, "surface.create", params, nil)
+	if err != nil {
+		return err
+	}
+
+	// surface.create's focus does not hand the new page the keyboard.
+	after, err := Surfaces(ctx, workspace)
+	if err != nil {
+		return err
+	}
+
+	if id := newBrowser(tabs, after, false); id != "" {
+		return FocusSurface(ctx, workspace, id)
+	}
+
+	return nil
 }
 
 // tabOn is the id and address of the workspace's browser tab on url or below it, else empty.
@@ -1021,47 +1104,21 @@ func tabOn(ctx context.Context, workspace, url string) (id, at string, err error
 	return "", "", nil
 }
 
-// CloseExtraTabs closes every browser tab of the workspace on url or below it except the first; it returns the count.
-func CloseExtraTabs(ctx context.Context, workspace, url string) (int, error) {
-	var list struct {
-		Tabs []struct {
-			ID  string `json:"id"`
-			URL string `json:"url"`
-		} `json:"tabs"`
-	}
-
-	if err := RPC(ctx, "browser.tab.list", map[string]any{keyWorkspaceID: workspace}, &list); err != nil {
-		return 0, err
-	}
-
-	closed, seen := 0, false
-
-	for _, t := range list.Tabs {
-		if !underURL(t.URL, url) {
-			continue
-		}
-
-		if !seen {
-			seen = true
-
-			continue
-		}
-
-		if err := SurfaceClose(ctx, t.ID); err != nil {
-			return closed, err
-		}
-
-		closed++
-	}
-
-	return closed, nil
-}
-
-// HasTab reports whether the workspace has a browser tab on url or below it.
-func HasTab(ctx context.Context, workspace, url string) (bool, error) {
+// TabID is the surface id of the workspace's browser tab on url or below it, empty when none.
+func TabID(ctx context.Context, workspace, url string) (string, error) {
 	id, _, err := tabOn(ctx, workspace, url)
 
-	return id != "", err
+	return id, err
+}
+
+// CloseTab closes the workspace's browser tab on url or below it; no tab is no error.
+func CloseTab(ctx context.Context, workspace, url string) error {
+	id, _, err := tabOn(ctx, workspace, url)
+	if err != nil || id == "" {
+		return err
+	}
+
+	return RPC(ctx, "surface.close", map[string]any{keyWorkspaceID: workspace, keySurfaceID: id}, nil)
 }
 
 func SurfaceClose(ctx context.Context, surface string) error {

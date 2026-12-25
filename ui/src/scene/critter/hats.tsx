@@ -196,6 +196,18 @@ export function Beard() {
   )
 }
 
+// The deputy's wide-brimmed hat; its pose rules key on `slouch`.
+function SlouchHat() {
+  return (
+    <g className="slouch">
+      <path d="M21.5 12.5 L24 3 Q32 -1 40 3 L42.5 12.5 Z" fill="#8f6ba2" />
+      <path d="M22.4 9 L41.6 9 L42.5 12.5 L21.5 12.5 Z" fill="#c9a45c" />
+      <ellipse cx="32" cy="12.5" rx="19" ry="3.2" fill="#7d5d8f" />
+    </g>
+  )
+}
+
+export const SLOUCH_HAT: Hat = { draw: () => <SlouchHat />, box: [13, -1, 38, 16.7] }
 export const CAPTAIN: Hat = { draw: () => <CaptainHat />, box: [19, 4.5, 26, 12.9] }
 export const HEADPHONES: Hat = { draw: () => <Headphones />, box: [13.6, 5.5, 36.8, 21.5] }
 export const CHAT_CAP: Hat = { draw: () => <ChatCap />, box: [19, 4.2, 31, 10.2] }

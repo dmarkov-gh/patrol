@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TaskPage } from './page'
-import { PartAsks, PartTaps } from './part-asks'
+import { PartAskBlock, PartAsks, PartTaps } from './part-asks'
 import { askAction, partLabel, partNow, partsLine, routeSteps, stepName, workingStep } from './part-route'
 import { SeverityBlocker, type Finding } from '../../api/contract'
 import { RefProposals } from '../../api/tracker'
@@ -12,7 +12,7 @@ import { Doer, PartLanes, PartsSection, RouteStepper } from './parts'
 import { shipAsks, workerLabel } from '../../features/tasks'
 
 import type { ItemView, Step } from '../../lib/cards'
-import type { PlannerAsk, SessionRow, TaskDetail, TaskRow } from '../../lib/types'
+import type { PlannerAsk, Proposal, SessionRow, TaskDetail, TaskRow } from '../../lib/types'
 
 const api = vi.hoisted(() => {
   const detail: { current: unknown } = { current: null }
@@ -459,6 +459,19 @@ describe('part step doers and marks', () => {
     }
   })
 
+  it('takes a chip’s said and blockers from its trail', async () => {
+    const run = ended('code')
+    const p = part({
+      attempt: 1,
+      route: [{ step: 'code', status: 'current' }],
+      steps: [run],
+      trail: [{ ...run, said: 'Fixed the row', blockers: 1 }],
+    })
+    const [stepper, lanes] = both(p)
+    for (const { container } of [stepper, lanes]) expect(marked(container, 'code', '.lucide-x')).toBe(true)
+    expect(await peek(stepper.container, 'code')).toContain('Fixed the row')
+  })
+
   it('draws no doer without a running step', () => {
     const p = part({ attempt: 1, route: [{ step: 'code', status: 'current' }], steps: [ended('code')] })
     for (const { container } of both(p)) {
@@ -857,6 +870,62 @@ describe('part route', () => {
     await waitFor(() => expect(api.ship).toHaveBeenCalledWith(83, [], 'one more thing', [], [], []))
   })
 
+  it('shows a routed finding with its link, no pick, and leaves it out of the count', () => {
+    const asking = part({
+      id: 84,
+      task: 'K-1',
+      repo: 'x/api',
+      state: 'asking',
+      asks: [
+        {
+          id: 8,
+          item: 84,
+          at: 1,
+          question: 'Ship?',
+          options: [{ key: 'Ship', label: 'ship', action: 'ship' }],
+          findings: [
+            { severity: 'nit', path: 'a.go', text: 'rename' },
+            { severity: 'nit', path: 'b.md', text: 'no log line', routed: 'x/docs', instruction: 7 },
+          ],
+        },
+      ],
+    })
+    render(<PartTaps part={asking} />)
+    expect(screen.queryByRole('button', { name: 'Fix finding 2' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Accept finding 2' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'instruction #7' }).getAttribute('href')).toContain('#instruction-7')
+    expect(screen.getByText('1 of 1 accepted')).toBeTruthy()
+  })
+
+  it('offers Accept only on a not-checked line, Fix and Accept on a not-met one', () => {
+    const asking = part({
+      id: 85,
+      repo: 'x/api',
+      state: 'asking',
+      asks: [
+        {
+          id: 9,
+          item: 85,
+          at: 1,
+          question: 'Ship?',
+          options: [{ key: 'Ship', label: 'ship', action: 'ship' }],
+          findings: [
+            { severity: 'should', text: 'not checked: tone' },
+            { severity: 'should', text: 'not met: budget' },
+          ],
+        },
+      ],
+    })
+    render(<PartTaps part={asking} />)
+    expect(screen.getByText('done-when not checked')).toBeTruthy()
+    expect(screen.getByText(/Ship takes it unchecked/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Fix finding 1' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Accept finding 1' })).toBeTruthy()
+    expect(screen.getByText('done-when not met')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Fix finding 2' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Accept finding 2' })).toBeTruthy()
+  })
+
   describe('after a tap', () => {
     const shipAsk = (id: number) =>
       part({
@@ -951,6 +1020,34 @@ describe('part route', () => {
     render(<PartAsks taskKey="K-1" parts={[asking]} />)
     expect(screen.getByRole('button', { name: /Ship/ })).toBeTruthy()
     expect(screen.queryByText(hint)).toBeNull()
+  })
+
+  const proposed = (id: number, branch: string, path: string): Proposal =>
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    ({ id, target: 'repo', repo: 'x/api', branch, path, state: 'open', at: 1 }) as unknown as Proposal
+  const shipping = (over: Partial<ItemView>) => part({ id: 82, repo: 'x/api', branch: 'K-1-api', ...over })
+
+  it('PartAsks holds Ship for an open proposal', () => {
+    const asking = shipping({
+      state: 'asking',
+      asks: [{ id: 6, item: 82, at: 1, question: 'Ship?', options: [{ key: 'Ship', label: 'ship', action: 'ship' }] }],
+    })
+    render(<PartAsks taskKey="K-1" parts={[asking]} proposals={[proposed(1, 'K-1-api', 'Makefile')]} />)
+    expect(screen.getByText(/^Ship is hidden while a proposed file is open/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Ship/ })).toBeNull()
+    expect(screen.queryByText('Makefile')).toBeNull()
+  })
+
+  it("PartAskBlock lists the part's proposals", () => {
+    const detail = {
+      ...detailOf('parts', false),
+      proposals: [proposed(1, 'K-1-api', 'Makefile'), proposed(2, 'K-1-other', 'go.mod')],
+    }
+    render(<PartAskBlock part={shipping({ state: 'working' })} detail={detail} />)
+    expect(screen.getByText('your move')).toBeTruthy()
+    expect(screen.getAllByText('Makefile').length).toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: /Apply/ })).toBeTruthy()
+    expect(screen.queryByText('go.mod')).toBeNull()
   })
 
   it('PartAsks draws the whole question and the other options under What to change', () => {

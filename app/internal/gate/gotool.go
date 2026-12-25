@@ -3,6 +3,7 @@ package gate
 import (
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -171,9 +172,10 @@ func goTestTargets(args []word, dir string) []string {
 	return out
 }
 
-// goModTargets are what `go mod init|tidy|edit|vendor` writes: the dir, an edit's file operands, a vendor's -o dir.
+// goModTargets are what `go mod init|tidy|edit|vendor` writes: the dir, an edit's file operands, a vendor's -o dir;
+// tidy -diff writes nothing.
 func goModTargets(args []word, dir string) []string {
-	if len(args) == 0 {
+	if len(args) == 0 || args[0].Text == "tidy" && goDiffOnly(args[1:]) {
 		return nil
 	}
 
@@ -204,6 +206,25 @@ func goModTargets(args []word, dir string) []string {
 	}
 
 	return out
+}
+
+// goDiffOnly is the value of the last -diff or --diff flag.
+func goDiffOnly(args []word) bool {
+	on := false
+
+	for _, a := range args {
+		name, v, eq := strings.Cut(a.Text, "=")
+		if name != "-diff" && name != "--diff" {
+			continue
+		}
+
+		on = !eq
+		if eq {
+			on, _ = strconv.ParseBool(v)
+		}
+	}
+
+	return on
 }
 
 // goWorkTargets are the dir and the path operands of `go work init|use|edit|sync|vendor`.

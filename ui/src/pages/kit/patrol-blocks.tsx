@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { Suspense, useMemo, useState, type ReactNode } from 'react'
 
 import { Hold } from '../../app/changes'
 import { testBoard } from '../../fixtures/test-board'
@@ -15,27 +15,25 @@ import { AreaCritter } from '../areas/areas'
 import { PatrolSection } from '../areas/page'
 import { SecurityChecks, SecurityCount } from '../../features/security'
 import { UsagePanel } from '../areas/usage'
+import { Critters } from '../team'
 import { MultiSelect } from '../instructions/multi-select'
 import { AgentList, AgentSelect } from '../../ui/agent-select'
 import {
-  ActivityNav,
   ActivityView,
   ActivityWidget,
   ConfigBody,
   ConfigLoad,
   ConfigModeToggle,
   ConfigPage,
-  EngineNav,
   EngineWidget,
   Captures,
   DayBlock,
-  RuntimeNav,
+  LazyPatrolDesk,
   RuntimeReply,
   RuntimeSection,
   RuntimeWidget,
   NoticeAlerts,
   PatrolBlockPage,
-  PatrolWide,
   type ConfigMode,
 } from '../../features/app'
 import { CheckLine } from '../patrol/checks'
@@ -48,7 +46,7 @@ import { Load } from '../../features/machine'
 import { PowerPanel, PowerWidget } from '../../features/docker'
 import { FeaturesBody } from '../patrol/features'
 import { FeaturePicks } from '../patrol/feature-map'
-import { GarageNav, GarageWidget } from '../../features/errors'
+import { GarageWidget } from '../../features/errors'
 import { ExitLost } from '../../api/jobrun'
 import { ListDetail, PickHint } from '../../ui/list-detail'
 import { RecordLink } from '../../ui/record-link'
@@ -107,6 +105,7 @@ import {
   PAGE_EVENTS,
   pageDeliveries,
   pageSubscriptions,
+  PAGE_CAUSES,
   patrolBoard,
   patrolCaptures,
   patrolConfig,
@@ -429,7 +428,7 @@ function PatrolRows({ fixture }: { fixture: Fixture }) {
     <Box>
       <PatrolRow lead={<Dot tone="done" />} title={title} right={<span className="text-mute">ok</span>} />
       <PatrolRow lead={<Dot tone="work" pulse />} title={title} titleClass="font-mono" right="running">
-        <div className="text-[12px] text-mute">every 30m · keeper</div>
+        <div className="text-12 text-mute">every 30m · keeper</div>
       </PatrolRow>
       {(fixture === 'failing' || long) && (
         <PatrolRow lead={<Dot tone="fail" />} title={title} right="error">
@@ -457,7 +456,7 @@ const pinsOf = (fixture: Fixture) => {
 
 // A stand-in for the Garage row the block sits above or below.
 const GarageStandIn = () => (
-  <div className="flex h-9 items-center border-b border-line px-3 text-[12px] font-semibold tracking-wide text-mute uppercase">
+  <div className="flex h-9 items-center border-b border-line px-3 text-12 font-semibold tracking-wide text-mute uppercase">
     Garage
   </div>
 )
@@ -510,6 +509,70 @@ const pagePin = (id: number, page: string, name: string, cols: number): ServedPi
 })
 
 const PAGE_PINS = [pagePin(1, 'issues', 'issues', 2), pagePin(2, 'patrol', 'tasks', 1)]
+
+const DESK_PINS: ServedPin[] = [
+  pagePin(11, 'patrol', 'tasks', 1),
+  { ...pagePin(12, 'patrol', 'store', 2), actions: [{ cmd: 'refresh', args: { jobs: ['free'] }, label: 'Refresh' }] },
+  { ...pagePin(13, 'patrol', 'bus', 2), rows: 2 },
+  pagePin(14, 'patrol', 'reviews', 2),
+]
+
+const HERO_ACTS = [{ label: 'Restart', confirm: 'Rebuild patrol?', onSelect: () => {} }]
+
+function DeskOn({ name, b, pick }: { name: string; b: Board; pick?: string }) {
+  const [q, setQ] = useState('')
+  return (
+    <State name={name}>
+      <OnBoard b={b}>
+        <div className="@container flex h-[40rem] min-w-0 flex-col">
+          <Suspense fallback={<Skeleton />}>
+            <LazyPatrolDesk
+              q={q}
+              setQ={setQ}
+              heroActs={HERO_ACTS}
+              critters={<Critters desk />}
+              keys={false}
+              pick={pick}
+            />
+          </Suspense>
+        </div>
+      </OnBoard>
+    </State>
+  )
+}
+
+function DeskDemo({ fixture }: { fixture: Fixture }) {
+  const boards = useMemo(() => {
+    const b = patrolBoard(fixture)
+    const pins = (place: PinPlace, items: ServedPin[]) => ({ place, fold: 'folds', items })
+    const calm = { causes: [], errors: [], alerts: [], checks: [], jobs: [], other_jobs: [] }
+    const causes = Array.from({ length: 6 }, (_, n) => PAGE_CAUSES.map((c, k) => ({ ...c, id: `kit-${n}-${k}` })))
+    return {
+      full: { ...b, pins: pins('top', fixture === 'empty' ? [] : DESK_PINS) },
+      calm: { ...b, ...calm, features: (b.features ?? []).filter(f => f.ready), pins: pins('top', []) },
+      bottom: { ...b, pins: pins('bottom', DESK_PINS) },
+      long: { ...b, causes: causes.flat(), pins: pins('top', DESK_PINS) },
+    }
+  }, [fixture])
+  return (
+    <PanelContext.Provider value={false}>
+      <div className="flex min-w-0 flex-col gap-3">
+        <DeskOn name="the views, a picked Garage row with its actions and its feed" b={boards.full} />
+        <DeskOn
+          name="Pins picked: every pin as a widget, with and without actions"
+          b={boards.full}
+          pick="section:pins"
+        />
+        <DeskOn name="Pins picked with nothing pinned" b={boards.calm} pick="section:pins" />
+        <DeskOn name="Instructions picked" b={boards.full} pick="section:instructions" />
+        <DeskOn name="Critters picked" b={boards.full} pick="section:critters" />
+        <DeskOn name="no problem" b={boards.calm} />
+        <DeskOn name="Pages at the bottom, by the pins' Place" b={boards.bottom} />
+        <DeskOn name="a long Garage behind Show more" b={boards.long} />
+      </div>
+    </PanelContext.Provider>
+  )
+}
 
 function PagePinsStates() {
   const draw = (items: ServedPin[]) => (
@@ -740,30 +803,6 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
           </State>
         </>
       )
-    case 'RuntimeNav':
-      return (
-        <Box>
-          <RuntimeNav />
-        </Box>
-      )
-    case 'GarageNav':
-      return (
-        <Box>
-          <GarageNav b={b} />
-        </Box>
-      )
-    case 'EngineNav':
-      return (
-        <Box>
-          <EngineNav b={b} />
-        </Box>
-      )
-    case 'ActivityNav':
-      return (
-        <Box>
-          <ActivityNav />
-        </Box>
-      )
     case 'PinWidget':
       return <PinWidgetStates fixture={fixture} />
     case 'PinsBlock':
@@ -883,12 +922,6 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
           <PowerWidget b={b} />
         </Wide>
       )
-    case 'PatrolWide':
-      return (
-        <div className="flex h-[52rem] max-w-6xl min-w-0 flex-col">
-          <PatrolWide b={b} />
-        </div>
-      )
     case 'NoticeAlerts':
       return (
         <Box>
@@ -912,6 +945,8 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
           <PatrolBlockPage view="engine" />
         </div>
       )
+    case 'PatrolDesk':
+      return <DeskDemo fixture={fixture} />
     case 'PatrolRow':
       return <PatrolRows fixture={fixture} />
     case 'ActivityView':
@@ -1080,7 +1115,7 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
           <State name="job_run 9: the Peek card of a run, hover or focus shows it">
             <div className="flex flex-col gap-2">
               <RecordLink kind="job_run" id={9} bare href="#" />
-              <div className="w-80 rounded-xl border border-line bg-panel p-3 text-[12px]">
+              <div className="w-80 rounded-xl border border-line bg-panel p-3 text-12">
                 <RecordPeekCard rec={rec} />
               </div>
             </div>
@@ -1154,7 +1189,7 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
       )
     case 'SecurityCount':
       return (
-        <span className="text-[12px]">
+        <span className="text-12">
           <SecurityCount sec={b.security} />
         </span>
       )
@@ -1183,7 +1218,7 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
           {views.map(([label, rest]) => (
             <State key={label} name={label}>
               <Page>
-                <PatrolSection view="feature" rest={rest} />
+                <PatrolSection view="feature" rest={rest} q="" setQ={() => {}} />
               </Page>
             </State>
           ))}

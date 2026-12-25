@@ -16,9 +16,11 @@ import (
 	"unicode/utf8"
 
 	appfeature "patrol/features/app"
+	"patrol/features/autorebase"
 	busfeature "patrol/features/bus"
 	claudefeature "patrol/features/claude"
 	cmuxfeature "patrol/features/cmux"
+	dbfeature "patrol/features/db"
 	"patrol/features/docker"
 	errorsfeature "patrol/features/errors"
 	"patrol/features/events"
@@ -49,6 +51,7 @@ import (
 	"patrol/internal/features"
 	"patrol/internal/paths"
 	"patrol/internal/release"
+	"patrol/internal/repotest"
 	"patrol/internal/rollouts"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
@@ -179,6 +182,7 @@ func golden(t *testing.T, name string) string {
 }
 
 func TestRegistryJobsMatchGolden(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	var b strings.Builder
@@ -194,6 +198,7 @@ func TestRegistryJobsMatchGolden(t *testing.T) {
 }
 
 func TestDefaultJobsMatchGolden(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	jobs := DefaultJobs(testManifest(), featurelist.Declarations()...)
@@ -310,7 +315,7 @@ func useOuter(p *Patrol) {
 	p.Use(kind.Declaration())
 	p.Use(machinefeature.New(p, machinefeature.Config{}, machinefeature.Deps{}).Module())
 	p.Use(plugins.New(p, &plugins.Config{}, plugins.Deps{}).Module())
-	p.Use(prompts.Declaration())
+	p.Use(prompts.New(p, "").Module())
 	p.Use(repositories.New(p, repositories.Config{}).Module())
 	p.Use(security.New(p, security.Deps{}).Module())
 	p.Use(sessionsfeature.New(p, sessionsfeature.Config{}).Module())
@@ -346,6 +351,7 @@ func useWork(p *Patrol) {
 	p.Use(jirafeature.Declaration())
 	p.Use(gitlabfeature.Declaration())
 	p.Use(rolloutsfeature.Declaration())
+	p.Use(autorebase.Declaration())
 
 	p.Use(issuesfeature.New(p, issuesfeature.Config{Work: pp.Work, IssueKeep: cfg.IssueKeep}).Module())
 	p.Use(reviewsfeature.New(p, reviewsfeature.Config{Work: pp.Work, IssueKeep: cfg.IssueKeep}).Module())
@@ -388,13 +394,14 @@ func useSessions(p *Patrol) {
 		LaunchKeep: p.cfg.Retention(diskuse.ClassLaunch)}).Module())
 }
 
-// useLoop has p use the cmux, page, remote and app modules, the cmux one reading the hook log at hooks.
+// useLoop has p use the cmux, page, remote, db and app modules, the cmux one reading the hook log at hooks.
 func useLoop(p *Patrol, hooks string) {
 	_, pp := p.reclaimEnv()
 	cm := cmuxfeature.New(p, cmuxfeature.Config{Hooks: hooks})
 	p.Use(cm.Module())
 	p.Use(pagefeature.New(p, cm).Module())
 	p.Use(remotefeature.New(p, nil, pp.Run).Module())
+	p.Use(dbfeature.New(p, nil, DBSocket).Module())
 	p.Use(appfeature.New(p).Module())
 }
 
@@ -462,7 +469,7 @@ func TestOuterLoopsCarryRuns(t *testing.T) {
 	outer := []string{"publish", "inbox", "events", "journal", dispatch.JobWeb}
 
 	want := append(slices.Insert(slices.Clone(outer), len(outer)-1, dispatch.JobJiraRead, "runtime-read",
-		"agent-act"), remotefeature.JobRemote, repositories.JobRepoWatch)
+		"agent-act", "landed-pages"), remotefeature.JobRemote, dbfeature.JobQueries, repositories.JobRepoWatch)
 	if got := reg.LoopIDs(); !slices.Equal(got, want) {
 		t.Fatalf("loops %v, want %v", got, want)
 	}
@@ -767,10 +774,10 @@ func TestTopicsMarkSections(t *testing.T) {
 	t.Parallel()
 
 	byTopic := map[features.Topic]struct{ marked, unmarked []string }{
-		features.TopicTasks:    {[]string{"leaders", "tasks", "designs", "groups"}, []string{"sessions", "chats", "research"}},
-		features.TopicSessions: {[]string{"sessions", "chats", "research", "tasks", "designs", "groups"}, []string{"leaders"}},
-		features.TopicDevkubes: {nil, []string{"leaders", "tasks", "designs", "groups", "sessions", "chats", "research"}},
-		features.TopicRepos:    {[]string{"repo_facts", "repos"}, []string{"leaders", "tasks", "designs", "groups", "sessions", "chats", "research"}},
+		features.TopicTasks:    {[]string{"leaders", "tasks", "groups"}, []string{"sessions", "chats", "research"}},
+		features.TopicSessions: {[]string{"sessions", "chats", "research", "tasks", "groups"}, []string{"leaders"}},
+		features.TopicDevkubes: {nil, []string{"leaders", "tasks", "groups", "sessions", "chats", "research"}},
+		features.TopicRepos:    {[]string{"repo_facts", "repos"}, []string{"leaders", "tasks", "groups", "sessions", "chats", "research"}},
 	}
 
 	for topic, want := range byTopic {
@@ -814,6 +821,11 @@ func TestPublishAwakeSkipsSame(t *testing.T) {
 		{"a 5 s drift", view(160, 56, "caffeinate"), 2},
 		{"another holder", view(190, 56, "other"), 3},
 		{"an error", &web.AwakeView{At: 220, Error: "pmset failed"}, 4},
+		{"a mode", &web.AwakeView{At: 250, Error: "pmset failed", Mode: "system"}, 5},
+		{"its end", &web.AwakeView{At: 280, Error: "pmset failed", Mode: "system", Until: 900}, 6},
+		{"locked", &web.AwakeView{At: 310, Error: "pmset failed", Mode: "system", Until: 900, Locked: true}, 7},
+		{"screen off", &web.AwakeView{At: 340, Error: "pmset failed", Mode: "system", Until: 900, Locked: true, DisplayOff: true}, 8},
+		{"only At", &web.AwakeView{At: 370, Error: "pmset failed", Mode: "system", Until: 900, Locked: true, DisplayOff: true}, 8},
 	} {
 		publishAwake(p.board, c.v)
 
@@ -852,7 +864,7 @@ func TestCoreDeclaresNoMovedFeature(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{dispatch.CmdDB, dispatch.CmdDismiss, dispatch.CmdCauseSeen, dispatch.CmdError, dispatch.CmdWide,
+	for _, name := range []string{dispatch.CmdDB, dispatch.CmdDismiss, dispatch.CmdCauseSeen, dispatch.CmdError, dispatch.CmdBridge,
 		dispatch.CmdShow, dispatch.CmdBrowse, dispatch.CmdRefresh, dispatch.CmdQuit, dispatch.CmdLog, dispatch.CmdFocus,
 		dispatch.CmdPark, dispatch.CmdResume, "delete", dispatch.CmdChat, sessionsfeature.CmdStop,
 		dispatch.CmdAreaAsk, dispatch.CmdAreaClear, dispatch.CmdAreaDeep, dispatch.CmdAgentChat, dispatch.CmdAgentSketch,
@@ -1190,6 +1202,19 @@ func TestResearchDeleteArg(t *testing.T) {
 	}
 }
 
+func TestResultChatArg(t *testing.T) {
+	t.Parallel()
+
+	re := pageCmd(t, "result-chat")
+
+	for arg, ok := range map[string]bool{"queue-lag research": true, "8 rollout session=new": true, "area:keeper:12 deep": true,
+		"queue-lag epic": false, "queue-lag": false, "8 rollout session=old": false} {
+		if re.Accepts(arg) != ok {
+			t.Errorf("%q: want %v", arg, ok)
+		}
+	}
+}
+
 // TestPageCommandArguments: the page's commands accept and refuse these arguments, and the commands the page may not post
 // are no page commands.
 func TestPageCommandArguments(t *testing.T) {
@@ -1290,6 +1315,7 @@ func TestJobsNameFeatureAndKeepLoopsLast(t *testing.T) {
 }
 
 func TestJobDoesFitsTheMeta(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	for _, spec := range testSpecs() {

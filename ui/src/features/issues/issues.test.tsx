@@ -28,6 +28,7 @@ vi.mock('../../lib/store', async orig => {
         pull(13, { issue: 112, state: 'asking', step: 'review', result: 'clean' }),
         pull(9, { issue: 113, state: 'asking', step: 'checks', result: 'failed', stuck: true }),
         pull(8, { issue: 114, state: 'landed', step: 'checks', result: 'passed', sha: '4f2a9c1aaaa' }),
+        pull(7, { issue: 115, state: 'done', step: 'checks', result: 'passed', sha: '9e1b0d2bbbb' }),
       ],
     })
   return { ...real, useBoard: b, useLoadedBoard: b, useBoardKey: (pick: (x: Board) => unknown) => pick(b()) }
@@ -51,6 +52,6 @@ it('takes a pull request and links a taken one', () => {
   expect(screen.getByRole('link', { name: /T12/ }).getAttribute('href')).toBe('https://github.com/octo/patrol/pull/12')
   expect(screen.queryByRole('link', { name: 'Open #12' })).toBeNull()
 
-  for (const state of ['check passed', 'check running', 'asks you', 'checks failed', 'landed 4f2a9c1'])
+  for (const state of ['check passed', 'check running', 'asks you', 'checks failed', 'landed 4f2a9c1', 'done 9e1b0d2'])
     expect(screen.getByText(state)).toBeTruthy()
 })

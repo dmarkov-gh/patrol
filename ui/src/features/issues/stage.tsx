@@ -13,6 +13,7 @@ import {
   SpotCell,
   spotOf,
   STEWARD,
+  talkChip,
   TalkSpot,
   useEdges,
   useLoadedBoard,
@@ -63,13 +64,13 @@ export function InboxSpot({ fresh }: { fresh: IssueRow[] }) {
               animate={{ y: 0, opacity: 1, rotate: 0 }}
               exit={{ opacity: 0, transition: { duration: 0.15 } }}
               transition={{ type: 'spring', bounce: 0.45, duration: 0.6 }}
-              className="rounded border border-line bg-panel px-1 font-mono text-[11px] leading-[16px] text-accent shadow-sm"
+              className="rounded border border-line bg-panel px-1 font-mono text-time leading-[16px] text-accent shadow-sm"
             >
               #{i.id}
             </motion.a>
           ))}
         </AnimatePresence>
-        {fresh.length > shown.length && <span className="text-[11px] text-mute">+{fresh.length - shown.length}</span>}
+        {fresh.length > shown.length && <span className="text-time text-mute">+{fresh.length - shown.length}</span>}
       </span>
     </Spot>
   )
@@ -103,7 +104,7 @@ export function OutsideSpot({ items, wide }: { items: SlotItem[]; wide?: boolean
               title={[it.id, it.note].filter(Boolean).join(' ')}
               className={clsx(
                 't-' + it.tone,
-                'chip-t ring-t inline-flex h-[18px] items-center gap-1 rounded-md px-1.5 font-mono text-[11px]',
+                'chip-t ring-t inline-flex h-[18px] items-center gap-1 rounded-md px-1.5 font-mono text-time',
               )}
               initial={calm ? false : { y: -18, opacity: 0, rotate: -8 }}
               animate={{ y: 0, opacity: 1, rotate: 0 }}
@@ -111,7 +112,7 @@ export function OutsideSpot({ items, wide }: { items: SlotItem[]; wide?: boolean
               transition={calm ? { duration: 0 } : { type: 'spring', bounce: 0.45, duration: 0.6 }}
             >
               {it.id}
-              {it.note && <span className="font-sans text-[10.5px] opacity-80">{it.note}</span>}
+              {it.note && <span className="font-sans text-10h opacity-80">{it.note}</span>}
             </motion.span>
           ))}
         </AnimatePresence>
@@ -152,15 +153,19 @@ export function StewardStage({
         leaderRunSpot(b, STEWARD),
         next,
         you && youSpot(you),
-        fresh.length > 0 && spotOf('inbox', <InboxSpot key="inbox" fresh={fresh} />),
-        !!outside?.length && spotOf('outside', <OutsideSpot key="outside" items={outside} />),
+        fresh.length > 0 &&
+          spotOf('inbox', <InboxSpot key="inbox" fresh={fresh} />, { chip: { text: `${fresh.length} new` } }),
+        !!outside?.length &&
+          spotOf('outside', <OutsideSpot key="outside" items={outside} />, {
+            chip: { text: String(outside.length) },
+          }),
         stopping &&
           spotOf(
             'stop',
             <Spot key="stop" icon={Bot} label="Patrol" text="stopping, waits for the steward">
               <Critter kind="patrol" name="patrol" mood="busy" size={28} />
             </Spot>,
-            { label: 'Patrol', icon: Bot, busy: true },
+            { label: 'Patrol', icon: Bot, busy: true, chip: { text: 'stopping' } },
           ),
         !stopping &&
           !!talk?.length &&
@@ -173,7 +178,7 @@ export function StewardStage({
               icon={Bot}
               end={<Critter kind="patrol" name="patrol" mood="busy" size={28} />}
             />,
-            { label: 'Patrol', icon: Bot },
+            { label: 'Patrol', icon: Bot, chip: talkChip(talk) },
           ),
       ]}
     />

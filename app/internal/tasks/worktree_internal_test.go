@@ -1641,7 +1641,8 @@ func handTasks(t *testing.T) (tk *Tasks, dir, x string) {
 	}
 
 	x = tk.Worktree("x", "chat-7")
-	sh(t, dir, `printf '#!/bin/sh\nexit 1\n' > repos/x/.git/hooks/pre-commit && chmod +x repos/x/.git/hooks/pre-commit
+	sh(t, dir, `mkdir -p repos/x/.git/hooks
+printf '#!/bin/sh\nexit 1\n' > repos/x/.git/hooks/pre-commit && chmod +x repos/x/.git/hooks/pre-commit
 cp repos/x/.git/hooks/pre-commit repos/x/.git/hooks/commit-msg && echo new > `+x+`/new`)
 
 	return tk, dir, x

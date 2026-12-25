@@ -32,12 +32,12 @@ entry naming the class or the dir, with the cleanup `command` and its `dir`; an 
 `disk_classes` change. Bytes in no class are a `bug` against `disk_classes`: a path the list lacks.
 
 A `migrations-edited` failure is a `bug` naming the commit and the file, unless the commit shows that no applied schema
-changed or that patrol never ran the earlier version of the migration. If the write is refused, send the edit as a
-proposal.
+changed or that patrol never ran the earlier version of the migration.
 
 ## Deep pass
 
-For a failure's key (`check-ui`, `disk`, the database) read its lines with `scripts/patrol log --key KEY --since 24h`.
+For a failing job (`check-ui`, `disk`, `db-integrity`) read its runs and their output with
+`scripts/patrol job runs store/JOB`, e.g. `scripts/patrol job runs store/disk`.
 
 Read the migrations and store code changed since the last pass: a Down that does not undo its Up, a query that
 outlives its column, a table no code reads.

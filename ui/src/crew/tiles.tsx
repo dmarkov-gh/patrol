@@ -1,10 +1,11 @@
 import clsx from 'clsx'
-import { GalleryHorizontalEnd, LayoutGrid, List } from 'lucide-react'
+import { GalleryHorizontalEnd, LayoutGrid, List, Users } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { agentKind, askOf, moodOf, stepOf, type Mood } from '../scene/critter'
 import { useBoard, usePersistent } from '../lib/store'
 import { ModeToggle } from '../ui/mode-toggle'
+import { plural } from '../ui/text'
 import { agentName, roleName } from '../lib/names'
 import { roleByCritter } from '../lib/registry'
 import { noteUpdate } from '../lib/update-trail'
@@ -45,25 +46,37 @@ export type CrewItem = {
   tip: string
   icon: ReactNode
   idle?: boolean
-  open?: () => void
-  inert?: boolean
+  open?: (el: HTMLElement) => void
+  expanded?: boolean // its card is open
+  carded?: boolean // its card stands in for the tip
 }
 
-export const NO_PAGE = 'No page to open'
+// The marks of an agent's button in every mode.
+export const agentMarks = (key: string, expanded?: boolean) =>
+  ({ 'data-crew-agent': key, 'aria-haspopup': 'menu', 'aria-expanded': !!expanded }) as const
 
-const HIT = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset'
+// The ring of an agent's button: on the keyboard's focus and while its card, which takes the focus, is open.
+const HIT = 'ring-accent ring-inset focus-visible:outline-none focus-visible:ring-2 aria-expanded:ring-2'
 
 const CHIP = 28
 const CHIP_GAP = 6
 
-// Critters only; what does not fit folds into a +N.
-export function CrewMini({ items }: { items: CrewItem[] }) {
+type CrewMiniProps = {
+  items: CrewItem[]
+  heads?: number // how many to draw, in place of as many as fit
+  onMore?: () => void // makes the `+N` a button
+  more?: boolean // what `onMore` opens is open
+}
+
+// Critters only; the rest fold into a +N, which carries the crew's icon where it stands for them all.
+export function CrewMini({ items, heads, onMore, more }: CrewMiniProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState(items.length)
   const measured = useRef(items.length)
+  const given = heads !== undefined
   useLayoutEffect(() => {
     const el = ref.current
-    if (!el) return
+    if (!el || given) return
     const measure = () => {
       const next = Math.max(1, Math.floor((el.clientWidth + CHIP_GAP) / (CHIP + CHIP_GAP)))
       if (next !== measured.current) noteUpdate('CrewMini')
@@ -74,37 +87,24 @@ export function CrewMini({ items }: { items: CrewItem[] }) {
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
-  const over = items.length > fit
-  const shown = over ? Math.max(0, fit - 1) : items.length
+  }, [given])
+  const own = items.length > fit ? Math.max(0, fit - 1) : items.length
+  const shown = Math.min(heads ?? own, items.length)
   const hidden = items.slice(shown)
+  const tip = listTip(hidden.map(i => i.tip))
   return (
-    <div ref={ref} className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+    <div ref={ref} className={clsx('flex items-center gap-1.5', given ? 'flex-none' : 'min-w-0 overflow-hidden')}>
       {items.slice(0, shown).map(i => {
         const cls = clsx('grid size-7 flex-none place-items-center', i.idle && 'opacity-50')
-        if (i.open && i.inert)
-          return (
-            <button
-              key={i.key}
-              type="button"
-              onClick={i.open}
-              aria-disabled="true"
-              title={tipOf(i.tip, NO_PAGE)}
-              className={clsx(cls, HIT, 'cursor-default')}
-            >
-              {i.icon}
-              <span className="sr-only">
-                {i.tip} ({NO_PAGE})
-              </span>
-            </button>
-          )
-        return i.open ? (
+        const open = i.open
+        return open ? (
           <button
             key={i.key}
             type="button"
-            onClick={i.open}
+            {...agentMarks(i.key, i.expanded)}
+            onClick={e => open(e.currentTarget)}
             aria-label={i.tip}
-            title={i.tip}
+            title={i.carded ? undefined : i.tip}
             className={clsx(cls, HIT, 'cursor-pointer')}
           >
             {i.icon}
@@ -115,14 +115,36 @@ export function CrewMini({ items }: { items: CrewItem[] }) {
           </span>
         )
       })}
-      {over && (
-        <span className="flex-none font-mono text-[11px] text-mute" title={listTip(hidden.map(i => i.tip))}>
+      {hidden.length > 0 && onMore && (
+        <button
+          type="button"
+          data-crew-more
+          aria-haspopup="dialog"
+          aria-expanded={!!more}
+          aria-label={plural(hidden.length, 'more agent')}
+          title={tip}
+          onClick={onMore}
+          className={rowMore(!shown)}
+        >
+          {!shown && <Users className="size-3.5 flex-none" />}+{hidden.length}
+        </button>
+      )}
+      {hidden.length > 0 && !onMore && (
+        <span className="flex-none font-mono text-time text-mute" title={tip}>
           +{hidden.length}
         </span>
       )}
     </div>
   )
 }
+
+// The `+N` of a group in the folded hero's row, wider with the group's icon where no item is drawn.
+export const rowMore = (icon: boolean, fail = false) =>
+  clsx(
+    'flex h-7 flex-none cursor-pointer items-center justify-center gap-1 rounded-lg border px-1 text-meta tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-accent aria-expanded:bg-hover',
+    icon ? 'min-w-14' : 'min-w-9',
+    fail ? 'border-fail/60 text-fail' : 'border-line text-mute hover:text-fg',
+  )
 
 export const moodText = (s: SessionRow, mood: Mood) =>
   ({ busy: 'working', asks: 'waits for you', waits: 'waits for you', idle: 'asleep', winding: s.wind })[mood]
@@ -165,24 +187,25 @@ export const agentWhat = (a: AgentRow) => {
 
 const issueTag = (issue: string) => issue && '#' + issue
 
-// `#ID · role · what`; the issue is the agent's own or its parent's.
-export const agentTip = (a: AgentRow, issue = '') => tipOf(issueTag(issue), agentRole(a), agentWhat(a))
+// `#ID · role · feature · what`; the issue is the agent's own or its parent's.
+export const agentTip = (a: AgentRow, issue = '', feature?: string) =>
+  tipOf(issueTag(issue), agentRole(a), feature, agentWhat(a))
 
 export const shellName = (sh: ShellRow) => (sh.desc === 'shell' && sh.cmd) || sh.desc
 
-export const shellTip = (sh: ShellRow, issue = '') =>
-  tipOf(issueTag(issue), 'shell', shellName(sh), sh.cmd && sh.cmd !== shellName(sh) && '$ ' + sh.cmd)
+export const shellTip = (sh: ShellRow, issue = '', feature?: string) =>
+  tipOf(issueTag(issue), 'shell', feature, shellName(sh), sh.cmd && sh.cmd !== shellName(sh) && '$ ' + sh.cmd)
 
 export function useSessionTip() {
   const board = useBoard()
-  return (s: SessionRow) => tipOf(sessionLabel(s), moodText(s, moodOf(s, board)))
+  return (s: SessionRow, feature?: string) => tipOf(sessionLabel(s), feature, moodText(s, moodOf(s, board)))
 }
 
 export const moodTone = (mood: Mood) =>
   ({ busy: 'text-work', winding: 'text-work', asks: 'text-you', waits: 'text-you', idle: 'text-faint' })[mood]
 
-export const CREW_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] items-start gap-1.5'
-export const TILES = 'grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-1.5'
+export const CREW_GRID = 'grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-1.5 phone:grid-cols-1'
+export const TILES = 'grid grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] gap-1.5 phone:grid-cols-1'
 
 const MODEL_TONES: [RegExp, string][] = [
   [/opus/i, 't-claude'],
@@ -193,7 +216,7 @@ const MODEL_TONES: [RegExp, string][] = [
 const modelTone = (m: string) => MODEL_TONES.find(([re]) => re.test(m))?.[1] ?? 't-idle'
 
 export const TILE =
-  'tile relative flex items-center gap-2 h-11 min-w-0 rounded-xl border border-line bg-raised pl-1.5 pr-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent'
+  'tile relative flex items-center gap-2 h-full min-h-11 min-w-0 rounded-xl border border-line bg-raised py-1 pl-1.5 pr-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent phone:min-h-13'
 
 export const TILE_LIVE = 'cursor-pointer hover:border-accent hover:bg-hover'
 
@@ -207,6 +230,7 @@ export function TileBody({
   end,
   tip,
   whole,
+  foot,
 }: {
   critter: ReactNode
   title: ReactNode
@@ -217,6 +241,7 @@ export function TileBody({
   end?: ReactNode
   tip?: string
   whole?: boolean
+  foot?: ReactNode
 }) {
   return (
     <>
@@ -224,14 +249,11 @@ export function TileBody({
       <span className="flex min-w-0 flex-1 flex-col gap-px" title={tip}>
         <span className="flex min-w-0 items-center gap-1">
           <span
-            className={clsx(
-              'min-w-0 flex-1 truncate text-[12.5px] leading-[16px] font-semibold',
-              since && !end && 'pr-6',
-            )}
+            className={clsx('min-w-0 flex-1 truncate text-12h leading-[16px] font-semibold', since && !end && 'pr-6')}
           >
             {title}
           </span>
-          {end && since && <span className="flex-none text-[11px] leading-[16px] text-faint">{since}</span>}
+          {end && since && <span className="flex-none text-time leading-[16px] text-faint">{since}</span>}
         </span>
         <span className="flex min-w-0 items-center gap-1.5">
           {chip && (
@@ -239,7 +261,7 @@ export function TileBody({
               className={clsx(
                 'chip-t',
                 chipTone ?? modelTone(chip),
-                'rounded-full px-1.5 font-mono text-[10px] leading-[15px]',
+                'rounded-full px-1.5 font-mono text-10 leading-[15px]',
                 whole ? 'min-w-0 truncate' : 'flex-none',
               )}
             >
@@ -249,7 +271,7 @@ export function TileBody({
           {desc && (
             <span
               className={clsx(
-                'text-[11.5px] leading-[15px] text-mute',
+                'text-meta leading-[15px] text-mute',
                 whole ? 'flex-none whitespace-nowrap' : 'min-w-0 flex-1 truncate',
               )}
             >
@@ -261,8 +283,9 @@ export function TileBody({
       {end ? (
         <span className="flex flex-none items-center">{end}</span>
       ) : (
-        since && <span className="absolute top-1 right-2 text-[11px] leading-[16px] text-faint">{since}</span>
+        since && <span className="absolute top-1 right-2 text-time leading-[16px] text-faint">{since}</span>
       )}
+      {foot && <span className="min-w-0 basis-full truncate text-meta leading-[15px] text-mute">{foot}</span>}
     </>
   )
 }

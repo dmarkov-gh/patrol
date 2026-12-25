@@ -53,7 +53,7 @@ func (r *Runner) final(ctx context.Context, in *flow.Input, d *flow.Decision, fr
 
 	if f.Move.Kind == flow.Launch {
 		taking := f.Move.Queued && flow.DecideMove(in, d).Effects.Ticket == flow.TicketTake
-		in.Gates.Slot = r.slotGate(ctx, in, f.Move.Step, free, taking)
+		in.Gates.Slot = r.slotGate(ctx, in, &f.Move, free, taking)
 	}
 
 	return flow.DecideMove(in, d)
@@ -79,12 +79,23 @@ func (r *Runner) gates(ctx context.Context, in *flow.Input, d *flow.Decision) fl
 }
 
 // slotGate reads what lets the item's step start now; taking says its queued checks take the land ticket first.
-func (r *Runner) slotGate(ctx context.Context, in *flow.Input, step string, free, taking bool) flow.SlotGate {
-	i := &in.Item
+func (r *Runner) slotGate(ctx context.Context, in *flow.Input, d *flow.Decision, free, taking bool) flow.SlotGate {
+	i, step := &in.Item, d.Step
 	slotless := r.booksNoSlot(i, step) || taking && r.land.ChecksOpen(step)
+
+	if d.Quick {
+		slotless = !r.lvl().TakesSlot(step)
+	}
+
 	s := flow.SlotGate{Free: free, Slotless: slotless, Mac: r.MacHolds(ctx, step), UpdateHolds: r.heldStep(step)}
 
-	if (free || slotless) && (r.stepFull(ctx, step) || r.limitAhead(ctx, i.ID, step)) {
+	switch {
+	case !free && !slotless:
+	case d.Quick:
+		if holds := r.quickHolders(ctx); len(holds) > 0 {
+			s.LimitFull, s.LimitBusy, s.StepLimit, s.LimitHolders = true, len(holds), 1, HolderList(holds)
+		}
+	case r.stepFull(ctx, step) || r.limitAhead(ctx, i.ID, step):
 		holds := r.holdersFor(ctx, i.ID, step)
 		s.LimitFull, s.LimitBusy, s.StepLimit, s.LimitHolders = true, len(holds), r.lvl().StepLimit(step), HolderList(holds)
 	}
@@ -161,7 +172,7 @@ func (r *Runner) applyDecision(ctx context.Context, in *flow.Input, f *flow.Fina
 
 	if a := e.Approval; a != nil {
 		if cover := coverOf(in, a.Cover); cover != nil {
-			r.askApproval(ctx, i, i.Approving(a.Bind), cover)
+			r.askApproval(ctx, i, i.Approving(a.Bind), cover, a.Tree)
 		}
 	}
 
@@ -240,10 +251,10 @@ func (r *Runner) waiterReason(ctx context.Context, i *tracker.Item) string {
 	}
 
 	busy, limit, holders := r.slotsNow(tracker.KindIssue)
-	why := "waits for a slot: " + flow.SlotsText(busy, limit, holders, r.keptSlots(i))
+	why := flow.SlotWait + flow.SlotsText(busy, limit, holders, r.keptSlots(i))
 
 	if i.Run == tracker.RunStart {
-		return "started by you: takes the next free slot ahead of the queue; " + why
+		return flow.StartedNext + why
 	}
 
 	return why
@@ -252,8 +263,8 @@ func (r *Runner) waiterReason(ctx context.Context, i *tracker.Item) string {
 // stopReason names what holds a held item: the user's Stop, else its leader.
 func (r *Runner) stopReason(ctx context.Context, i *tracker.Item) string {
 	if r.runOf(ctx, i) == tracker.RunStop {
-		return "the user's Stop"
+		return flow.HeldByStop
 	}
 
-	return "an off intake or a waiting reload land"
+	return flow.HeldByIntake
 }

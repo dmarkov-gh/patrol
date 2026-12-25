@@ -2,9 +2,10 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testBoard } from '../../fixtures/test-board'
+import { PanelContext } from '../../lib/route'
 import { NextBlock } from './next'
 
-import type { CommandRow, TaskItem } from '../../api/web'
+import type { CommandRow, TaskItem, TaskRow } from '../../api/web'
 import type { ItemView } from '../../lib/cards'
 
 const runMock = vi.hoisted(() => vi.fn(async () => true))
@@ -157,6 +158,97 @@ describe('the Next block', () => {
     await click('Confirm: patrol checks this Next item itself. Close it by hand?')
     expect(runMock).toHaveBeenCalledWith('task-item-drop', { task: 'K-1', id: 2, confirmed: true })
   })
+})
+
+const HELD_TASK: TaskRow = {
+  key: 'K-1',
+  summary: 'Retry the poster',
+  status: 'In Progress',
+  line: 'tick Next item',
+  tone: 'you',
+  planner: false,
+  workers: 0,
+  repos: [],
+  worktrees: [],
+  news: [],
+  can: {},
+  hold: ['Next item #61, tick or drop it: a'],
+}
+
+describe('the keys of a Next item', () => {
+  const button = (name: string) => screen.getByRole('button', { name })
+  const press = (code: string, more?: { repeat?: boolean; metaKey?: boolean }) =>
+    act(async () => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { code, ...more })
+    })
+  const block = (items: TaskItem[], panel = false, t?: TaskRow) => (
+    <PanelContext value={panel}>
+      <NextBlock t={t} taskKey="K-1" items={items} canEdit />
+    </PanelContext>
+  )
+
+  it('keeps the focus on the block after the last item closes', async () => {
+    const last = item({ id: 56, text: 'last' })
+    const free = { ...HELD_TASK, hold: undefined }
+    const view = render(block([last], false, HELD_TASK))
+    button('Done: last').focus()
+    await press('KeyG')
+    const head = document.querySelector('#t-next [data-block-head]')
+    expect(head).toBeTruthy()
+    expect(document.activeElement).toBe(head)
+    view.rerender(block([last], false, free))
+    expect(document.activeElement).toBe(head)
+    view.rerender(block([{ ...last, state: 'done', closed_by: 'user' }], false, free))
+    expect(document.activeElement).toBe(head)
+  })
+
+  it('closes the focused item by g and h', async () => {
+    const items = [51, 52, 53].map(id => item({ id, text: `item ${id}` }))
+    const view = render(block(items))
+    button('Done: item 52').focus()
+    await press('KeyG', { metaKey: true })
+    expect(runMock).not.toHaveBeenCalled()
+    await press('KeyG')
+    expect(runMock).toHaveBeenLastCalledWith('task-item-done', { task: 'K-1', id: 52 })
+    expect(document.activeElement).toBe(button('Done: item 53'))
+    await press('KeyH')
+    expect(runMock).toHaveBeenLastCalledWith('task-item-drop', { task: 'K-1', id: 53 })
+    expect(document.activeElement).toBe(button('Done: item 51'))
+    await press('KeyG')
+    expect(document.activeElement?.hasAttribute('data-block-head')).toBe(true)
+    expect(runMock).toHaveBeenCalledTimes(3)
+
+    view.rerender(block([item({ id: 54, text: 'item 54' })], true))
+    button('Done: item 54').focus()
+    await press('KeyG')
+    expect(runMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('takes a second key press for a rollout item', async () => {
+    render(block([{ ...rollout, id: 55 }]))
+    button('Done: logs on').focus()
+    await press('KeyG')
+    await press('KeyG', { repeat: true })
+    expect(runMock).not.toHaveBeenCalled()
+    await press('KeyG')
+    expect(runMock).toHaveBeenCalledWith('task-item-done', { task: 'K-1', id: 55, confirmed: true })
+  })
+})
+
+it('holds Release while Next items are open', () => {
+  const t = HELD_TASK
+  const items = [item({ id: 61, text: 'a' }), item({ id: 62, text: 'b' })]
+  const release = () => screen.queryByRole('button', { name: /^Release/ })
+  const view = render(<NextBlock t={t} taskKey="K-1" items={items} canEdit />)
+  expect(release()?.getAttribute('aria-disabled')).toBe('true')
+  expect(release()?.title).toContain('2 open Next items')
+  expect(screen.queryByRole('button', { name: /^Next/ })).toBeNull()
+  view.rerender(<NextBlock t={{ ...t, closed: true }} taskKey="K-1" items={items} canEdit />)
+  expect(release()).toBeNull()
+  expect(screen.getByText(/2 open Next items left/)).toBeTruthy()
+  const closed = items.map(i => ({ ...i, state: 'done' as const, closed_by: 'user' }))
+  view.rerender(<NextBlock t={t} taskKey="K-1" items={closed} canEdit />)
+  expect(release()).toBeNull()
 })
 
 describe('a Next item being closed', () => {

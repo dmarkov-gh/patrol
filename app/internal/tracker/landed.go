@@ -2,8 +2,11 @@ package tracker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+
+	"patrol/internal/journal"
 )
 
 // Landed is a landed issue with the done_when lines of its latest groom.
@@ -83,4 +86,53 @@ func (s *Store) MarkLandedChecked(ctx context.Context, id int64) error {
 	}
 
 	return nil
+}
+
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// ChangedNote is the newest sentence a done code step of the item's current attempt gave; "" for none.
+func (s *Store) ChangedNote(ctx context.Context, id int64) (string, error) {
+	return changedNote(ctx, s.readDB(), id)
+}
+
+func changedNote(ctx context.Context, q rowQuerier, id int64) (string, error) {
+	var note string
+
+	err := q.QueryRowContext(ctx, `SELECT trim(json_extract(output, '$.changed_note'), char(9, 10, 13, 32))
+		FROM item_step WHERE item = ? AND attempt = (SELECT attempt FROM item WHERE id = ?) AND step = ? AND result = ?
+			AND trim(coalesce(json_extract(output, '$.changed_note'), ''), char(9, 10, 13, 32)) != ''
+		ORDER BY id DESC LIMIT 1`, id, id, StepCode, ResDone).Scan(&note)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("item %d changed note: %w", id, err)
+	}
+
+	return note, nil
+}
+
+// logLanded journals the land; the text is the changed note, else the title.
+func (t *txn) logLanded(ctx context.Context, id int64, sha string) error {
+	var (
+		title  string
+		reload bool
+	)
+
+	err := t.QueryRowContext(ctx, `SELECT title, awaits_build FROM item WHERE id = ?`, id).Scan(&title, &reload)
+	if err != nil {
+		return fmt.Errorf("item %d landed: %w", id, err)
+	}
+
+	note, err := changedNote(ctx, t, id)
+	if err != nil {
+		return err
+	}
+
+	text := note
+	if text == "" {
+		text = title
+	}
+
+	return t.record(ctx, &journal.Event{At: t.at, Kind: EventLanded, Actor: RolePatrol, Item: id, Text: text},
+		map[string]any{"sha": sha, "reload": reload, "changed_note": note})
 }

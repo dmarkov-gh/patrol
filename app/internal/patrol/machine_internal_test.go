@@ -16,6 +16,45 @@ import (
 	"patrol/internal/tracker"
 )
 
+func TestMachineHot(t *testing.T) {
+	t.Parallel()
+
+	near := &machine.Host{CPUTemp: 60, CPUMax: 85}
+
+	for name, tc := range map[string]struct {
+		// hosts are the samples' hosts, newest first and a second apart.
+		hosts []*machine.Host
+		age   time.Duration
+		want  bool
+	}{
+		"10 under the stop":        {[]*machine.Host{near}, 0, true},
+		"below":                    {[]*machine.Host{{CPUTemp: 60, CPUMax: 84}}, 0, false},
+		"cooled":                   {[]*machine.Host{{CPUTemp: 60, CPUMax: 70}, near}, 0, false},
+		"old":                      {[]*machine.Host{near}, machine.StaleAfter, false},
+		"no sample":                {nil, 0, false},
+		"the newest has no host":   {[]*machine.Host{nil, near}, 0, true},
+		"no maximum, the average":  {[]*machine.Host{{CPUTemp: 90}}, 0, true},
+		"no sample here has hosts": {[]*machine.Host{nil, nil}, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			p := areaPatrol(t)
+			p.cfg.MachineTempStop = 95
+			repo := machine.NewRepository(p.db)
+
+			for i, h := range tc.hosts {
+				noErrT(t, repo.Insert(t.Context(),
+					&machine.Sample{At: time.Now().Add(-tc.age - time.Duration(i)*time.Second), Host: h}))
+			}
+
+			if got := p.machineHot(t.Context()); got != tc.want {
+				t.Errorf("hot = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMachineOwners(t *testing.T) {
 	t.Parallel()
 

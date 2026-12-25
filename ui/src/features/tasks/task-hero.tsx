@@ -1,6 +1,7 @@
 import { MessageSquareText, Play, SquareTerminal, X } from 'lucide-react'
 
 import {
+  Actions,
   asleepOf,
   askWord,
   awaySince,
@@ -9,6 +10,7 @@ import {
   Crew,
   Critter,
   Crowd,
+  Dot,
   GridSpots,
   Hero,
   inlineItem,
@@ -28,6 +30,7 @@ import {
   STATE_WORD,
   TASK_STAGES,
   taskActions,
+  ToneText,
   trackOf,
   useItemFlash,
   useLoadedBoard,
@@ -37,10 +40,11 @@ import {
   type Say,
   type ShipTask,
 } from '../../sdk'
+import { finishedEpic } from './asks'
 import { lane } from './foreman'
 import { taskSay, useTaskStage } from './task-stage'
 
-import type { ItemView, SessionRow, TaskRow } from '../../sdk'
+import type { ActList, ItemView, SessionRow, TaskRow } from '../../sdk'
 
 export const ICON_ONLY = 'size-7 justify-center !px-0'
 
@@ -132,24 +136,25 @@ const ownCard = (t: TaskRow, key: string, parts: ItemView[]): ShipTask => ({
 // The task's own stepper over the stages, right under the page head.
 export function TaskTrack({ t, taskKey, parts }: { t?: TaskRow; taskKey: string; parts: ItemView[] }) {
   const b = useLoadedBoard()
+  const panel = usePanel()
   const found = shipTasks(b).find(x => x.key === taskKey)
-  const own = t && lane({ ...(found ?? ownCard(t, taskKey, parts)), stage: t.stage || found?.stage || '' })
+  const stage = t && finishedEpic(t) ? 'done' : t?.stage || found?.stage || ''
+  const own = t && lane({ ...(found ?? ownCard(t, taskKey, parts)), stage })
   if (!own) return null
   return (
-    <div className="px-3">
+    <div className={panel ? 'px-3' : 'pb-1'}>
       <StageTrack t={trackOf(own, TASK_STAGES)} head={own.head} />
     </div>
   )
 }
 
-// The task's hero: the planner over its parts, CI, deploys, commands and mail; the open parts as mini lanes.
-export function PlannerHero({ t, taskKey, parts = [] }: { t?: TaskRow; taskKey: string; parts?: ItemView[] }) {
-  const panel = usePanel()
-  const b = useLoadedBoard()
-  const { stage, planner, move, acts, moodTone, word, state, headTone } = usePlanner(t, taskKey)
-  const say = t?.chat && !t.you ? CHAT_SAY : taskSay(t, planner, move.why)
-  const line = partsLine(parts, asleepOf(b.features)) || (stage.busy ? say.sub : phaseOf(t)) || 'no part in work'
-  const open = !planner && !t?.asks && t?.can.start && (
+// The planner's buttons and `⋯` rows.
+function plannerActs(
+  { planner, acts }: ReturnType<typeof usePlanner>,
+  t: TaskRow | undefined,
+  taskKey: string,
+): ActList {
+  const start = !planner && !t?.asks && t?.can.start && (
     <Cmd
       cmd="start"
       args={{ task: taskKey }}
@@ -162,6 +167,65 @@ export function PlannerHero({ t, taskKey, parts = [] }: { t?: TaskRow; taskKey: 
   )
   const inline = acts.inline
   const inlineItems = inline.map(a => inlineItem(a))
+  return [
+    !!start && {
+      label: 'Start planner',
+      icon: <Play className="size-3.5" />,
+      cmd: 'start',
+      args: { task: taskKey },
+      start: 'tasks',
+      button: start,
+    },
+    ...inlineItems.map(
+      (item, n) => item && (n === 0 ? { ...item, id: 'run', button: <InlineBtn a={inline[n]} /> } : item),
+    ),
+    !!t?.chat && {
+      label: 'Focus research chat',
+      icon: <SquareTerminal className="size-3.5" />,
+      cmd: 'focus',
+      args: { name: t.chat },
+    },
+    !!t?.chat && {
+      label: 'Close research chat',
+      icon: <X className="size-3.5" />,
+      cmd: 'session-stop',
+      args: { name: t.chat },
+      confirm:
+        'Close the chat? It is asked to hand in its result with /chat-done, and after 30 seconds it is closed anyway.',
+      tone: 'fail',
+    },
+    ...acts.menu.filter(m => !m || !inlineItems.some(i => i && i.label === m.label)),
+  ]
+}
+
+export const usePlannerActs = (t: TaskRow | undefined, taskKey: string) =>
+  plannerActs(usePlanner(t, taskKey), t, taskKey)
+
+// The planner's line in a head: its state, the research chat and its actions.
+export function PlannerFacts({ t, taskKey }: { t?: TaskRow; taskKey: string }) {
+  const p = usePlanner(t, taskKey)
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 font-sans text-body">
+      <span className="font-medium">Planner</span>
+      <Dot tone={p.headTone} />
+      <ToneText tone={p.headTone}>{p.state}</ToneText>
+      <span className="ml-auto flex flex-wrap items-center gap-1.5">
+        <span data-task-chat className="contents">
+          <ChatOpen t={t} taskKey={taskKey} />
+        </span>
+        <Actions acts={plannerActs(p, t, taskKey)} spacer={false} />
+      </span>
+    </div>
+  )
+}
+
+// The task's hero: the planner over its parts, CI, deploys, commands and mail; the open parts as mini lanes.
+export function PlannerHero({ t, taskKey, parts = [] }: { t?: TaskRow; taskKey: string; parts?: ItemView[] }) {
+  const b = useLoadedBoard()
+  const p = usePlanner(t, taskKey)
+  const { stage, planner, move, moodTone, word, state, headTone } = p
+  const say = t?.chat && !t.you ? CHAT_SAY : taskSay(t, planner, move.why)
+  const line = partsLine(parts, asleepOf(b.features), b.mrs) || (stage.busy ? say.sub : phaseOf(t)) || 'no part in work'
   const chat = !!t && (!!t.chat || !!t.can['task-chat'] || t.planner)
   const now = useNow(30_000)
   const flash = useItemFlash({ items: parts.map(p => p.id) })
@@ -169,7 +233,6 @@ export function PlannerHero({ t, taskKey, parts = [] }: { t?: TaskRow; taskKey: 
   const away = !!t && !planner && !t.chat && !t.asks && !t.you && awaySince(last, now)
   return (
     <Hero
-      band={panel}
       who="planner"
       mascot={size => (
         <Critter kind="planner" name={taskKey} mood={leaderMood({ state: word, tone: moodTone })} size={size} />
@@ -183,35 +246,7 @@ export function PlannerHero({ t, taskKey, parts = [] }: { t?: TaskRow; taskKey: 
       now={flash}
       state={state}
       stepper={<PartMiniLanes parts={parts} taskKey={taskKey} />}
-      actions={[
-        !!open && {
-          label: 'Start planner',
-          icon: <Play className="size-3.5" />,
-          cmd: 'start',
-          args: { task: taskKey },
-          start: 'tasks',
-          button: open,
-        },
-        ...inlineItems.map(
-          (item, n) => item && (n === 0 ? { ...item, id: 'run', button: <InlineBtn a={inline[n]} /> } : item),
-        ),
-        !!t?.chat && {
-          label: 'Focus research chat',
-          icon: <SquareTerminal className="size-3.5" />,
-          cmd: 'focus',
-          args: { name: t.chat },
-        },
-        !!t?.chat && {
-          label: 'Close research chat',
-          icon: <X className="size-3.5" />,
-          cmd: 'session-stop',
-          args: { name: t.chat },
-          confirm:
-            'Close the chat? It is asked to hand in its result with /chat-done, and after 30 seconds it is closed anyway.',
-          tone: 'fail',
-        },
-        ...acts.menu.filter(m => !m || !inlineItems.some(i => i && i.label === m.label)),
-      ]}
+      actions={plannerActs(p, t, taskKey)}
       extra={
         <>
           {chat && (

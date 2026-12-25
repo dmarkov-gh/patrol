@@ -25,6 +25,8 @@ const (
 	KindForgot  = "remote.forgot"
 	KindAct     = "remote.act"
 	KindPasskey = "remote.passkey"
+	// KindPush is a phone's notifications turned on, switched or dropped, or one sent or failed.
+	KindPush = "remote.push"
 	// KindLANCheck is one step of a phone check.
 	KindLANCheck = "remote.lan-check"
 	// KindLANUp and KindLANDown are the LAN entry's port opening and closing.
@@ -122,7 +124,7 @@ func ServeRefusal(host string) Refuse {
 			return RefusedHost
 		case r.Method != http.MethodGet && r.Method != http.MethodHead && r.Header.Get("Origin") != "https://"+host:
 			return RefusedOrigin
-		case r.Header.Get("X-Forwarded-Proto") != "https":
+		case r.Header.Get("X-Forwarded-Proto") != schemeHTTPS:
 			return RefusedProto
 		case r.Header.Get("Tailscale-User-Login") == "":
 			return RefusedLogin
@@ -156,7 +158,7 @@ func ActEvent(d *Device, action, target, outcome, id string) *journal.Event {
 
 	return &journal.Event{
 		Kind: KindAct, Actor: actorUser, Text: strings.TrimSpace(from + action + " " + target),
-		Payload: journal.JSON(map[string]any{"action": action, "target": target, "outcome": outcome, keyID: id,
+		Payload: journal.JSON(map[string]any{keyAction: action, "target": target, "outcome": outcome, keyID: id,
 			"device": d.ID, keyLogin: d.Login, keyNode: d.Node, keyTransport: d.Transport}),
 	}
 }

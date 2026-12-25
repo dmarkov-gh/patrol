@@ -23,9 +23,24 @@ import { fixtureState } from '../fixtures/fixture'
 import { GONE_MS, handWhy, linkState } from './board'
 import { onTailnet, tailnetToken } from './entry'
 
-import type { ItemSummary } from '../api/tracker'
+import type { CommandArgs } from '../api/manifest'
+import type { ItemSummary, ItemView } from '../api/tracker'
 import type { Event } from '../api/journal'
-import type { CommandRow, Dashboard, LeaderCard } from '../api/web'
+import type { Run } from '../api/area'
+import type {
+  AreaCard,
+  CommandRow,
+  Dashboard,
+  DeputyBoard,
+  DeputyDecision,
+  DeputyDialogue,
+  FeatureRow,
+  Job,
+  LeaderCard,
+  TaskCard,
+  TaskGroup,
+  TaskRow,
+} from '../api/web'
 import type { Board, IssueRow, StewardView } from './types'
 
 type Live = { board: Board | null; connected: boolean; at: number; lostAt: number }
@@ -97,7 +112,7 @@ export function normalize(b: RawBoard): Board {
   setTeam(b.team)
   const pending = card.pending ?? []
   // A `new` issue a running step session works on is grooming; every view reads this mark.
-  // A pocket stream carries no sessions, so there an unended step marks it.
+  // A board without sessions marks it by an unended step.
   const stepping = new Set(
     b.sessions
       ? b.sessions.flatMap(s => (s.state === 'running' && stepOf(s)?.item) || [])
@@ -119,33 +134,182 @@ export function normalize(b: RawBoard): Board {
   return { ...b, steward }
 }
 
-// A leader as the stream's keys hold it: its card ids in order, each card under `leaders/<role>/<id>`.
+// The stream's keys (wireKeys in wire.go): heads and lists name their rows by id or name, each under its own key,
+// a feature row's now and recent under features/NAME:work.
 type Head = Omit<LeaderCard, 'cards'> & { cards: (number | ItemSummary)[] }
+type FeatureWork = Pick<FeatureRow, 'now' | 'recent'>
+type TaskHead = Omit<TaskCard, 'parts'> & { parts: (number | ItemView)[] }
+type Role = CommandArgs['intake']['leader']
 const CARD_KEYS = 'leaders/'
-type CardKey = `${typeof CARD_KEYS}${string}`
-type Wire = Omit<RawBoard, 'leaders'> & { leaders?: Head[] } & { [key: CardKey]: ItemSummary | undefined }
+const PART_KEYS = 'tasks/'
+const AREA_KEYS = 'areas/'
+const JOB_KEYS = 'jobs/'
+const FEATURE_KEYS = 'features/'
+const GROUP_KEYS = 'groups/'
+const DEPUTY_KEYS = 'deputy/'
+type GroupHead = Omit<TaskGroup, 'tasks'> & { tasks: (string | TaskRow)[] }
+type AreaMessage = NonNullable<AreaCard['messages']>[number]
+type AreaSent = NonNullable<AreaCard['sent']>[number]
+type AreaHead = Omit<AreaCard, 'runs' | 'messages' | 'sent'> & {
+  runs?: (number | Run)[]
+  messages?: (number | AreaMessage)[]
+  sent?: (number | AreaSent)[]
+}
+type DeputyHead = Omit<DeputyBoard, 'history' | 'decisions'> & {
+  history?: (number | DeputyDialogue)[]
+  decisions?: (string | DeputyDecision)[]
+}
+type Wire = Omit<RawBoard, 'leaders' | 'tasks' | 'areas' | 'jobs' | 'features' | 'groups' | 'deputy'> & {
+  groups?: GroupHead[]
+  deputy?: DeputyHead
+  leaders?: (Role | Head)[]
+  tasks?: TaskHead[]
+  areas?: (string | AreaHead)[]
+  jobs?: (string | Job)[]
+  features?: (string | FeatureRow)[]
+} & Partial<Record<`${typeof CARD_KEYS}${Role}`, Head>> & {
+    [key: `${typeof CARD_KEYS}${string}/${number}`]: ItemSummary | undefined
+  } & {
+    [key: `${typeof PART_KEYS}${string}`]: ItemView | undefined
+  } & { [key: `${typeof AREA_KEYS}${string}`]: AreaHead | undefined } & {
+    [key: `${typeof AREA_KEYS}${string}/${number}`]: Run | undefined
+  } & { [key: `${typeof AREA_KEYS}${string}/messages/${number}`]: AreaMessage | undefined } & {
+    [key: `${typeof AREA_KEYS}${string}/sent/${number}`]: AreaSent | undefined
+  } & {
+    [key: `${typeof GROUP_KEYS}${string}`]: TaskRow | undefined
+  } & { [key: `${typeof DEPUTY_KEYS}${number}`]: DeputyDialogue | undefined } & {
+    [key: `${typeof DEPUTY_KEYS}decisions/${string}`]: DeputyDecision | undefined
+  } & {
+    [key: `${typeof JOB_KEYS}${string}`]: Job | undefined
+  } & { [key: `${typeof FEATURE_KEYS}${string}`]: FeatureRow | undefined } & {
+    [key: `${typeof FEATURE_KEYS}${string}:work`]: FeatureWork | undefined
+  }
 const headOf = new WeakMap<LeaderCard, Head>()
+const workedRow = new WeakMap<FeatureWork, { row: FeatureRow; out: FeatureRow }>()
+
+function featureOf(name: string, keys: Wire): FeatureRow | undefined {
+  const row = keys[`${FEATURE_KEYS}${name}`]
+  const work = keys[`${FEATURE_KEYS}${name}:work`]
+  if (!row || !work) return row
+  const was = workedRow.get(work)
+  if (was?.row === row) return was.out
+  const out = { ...row, ...work }
+  workedRow.set(work, { row, out })
+  return out
+}
+
+// The elements a head names, each looked up by its id; an inline one is taken as is.
+function listed<Id extends string | number, T extends object>(ids: (Id | T)[], at: (id: Id) => T | undefined): T[] {
+  const out: T[] = []
+  for (const x of ids) {
+    const v = typeof x === 'object' ? x : at(x)
+    if (v) out.push(v)
+  }
+  return out
+}
+
+const kept = <T>(old: T[] | undefined, next: T[]) => (old && sameList(old, next) ? old : next)
 
 function leaderOf(h: Head, keys: Wire, old: LeaderCard | undefined): LeaderCard {
-  const cards: ItemSummary[] = []
-  for (const c of h.cards) {
-    const v = typeof c === 'number' ? keys[`${CARD_KEYS}${h.role}/${c}`] : c
-    if (v) cards.push(v)
-  }
-  const same = !!old && old.role === h.role && sameList(old.cards, cards)
+  const cards = listed(h.cards, (id: number) => keys[`${CARD_KEYS}${h.role}/${id}`])
+  const same = !!old && sameList(old.cards, cards)
   if (same && headOf.get(old) === h) return old
   const l: LeaderCard = { ...h, cards: same ? old.cards : cards }
   headOf.set(l, h)
   return l
 }
 
-// The board of the stream's keys; a leader whose head and cards a patch left alone stays the object of prev.
+// Old when every field of next is the same as its own.
+function unchanged<T extends object>(old: T | undefined, next: T): T {
+  if (!old) return next
+  const was = new Map<string, unknown>(Object.entries(old))
+  const now = Object.entries(next)
+  return now.length === was.size && now.every(([k, v]) => was.get(k) === v) ? old : next
+}
+
+const keptList = <Id extends string | number, T extends object>(
+  old: T[] | undefined,
+  ids: (Id | T)[] | undefined,
+  at: (id: Id) => T | undefined,
+) => ids && kept(old, listed(ids, at))
+
+// Every head arrives anew when one of them changes, so a task, a group, an agent and the deputy are compared by fields.
+function taskOf(h: TaskHead, keys: Wire, old: TaskCard | undefined): TaskCard {
+  const next = listed(h.parts, id => keys[`${PART_KEYS}${h.key}/${id}`])
+  return unchanged<TaskCard>(old, { ...h, parts: kept(old?.parts, next) })
+}
+
+function groupOf(h: GroupHead, keys: Wire, old: TaskGroup | undefined): TaskGroup {
+  const next = listed(h.tasks, (key: string) => keys[`${GROUP_KEYS}${key}`])
+  return unchanged<TaskGroup>(old, { ...h, tasks: kept(old?.tasks, next) })
+}
+
+function areaOf(h: AreaHead, keys: Wire, old: AreaCard | undefined): AreaCard {
+  const at = (id: number) => keys[`${AREA_KEYS}${h.area.agent}/${id}`]
+  return unchanged<AreaCard>(old, {
+    ...h,
+    runs: keptList(old?.runs, h.runs, at),
+    messages: keptList(old?.messages, h.messages, (id: number) => keys[`${AREA_KEYS}${h.area.agent}/messages/${id}`]),
+    sent: keptList(old?.sent, h.sent, (id: number) => keys[`${AREA_KEYS}${h.area.agent}/sent/${id}`]),
+  })
+}
+
+function deputyOf(h: DeputyHead, keys: Wire, old: DeputyBoard | undefined): DeputyBoard {
+  return unchanged<DeputyBoard>(old, {
+    ...h,
+    history: keptList(old?.history, h.history, (id: number) => keys[`${DEPUTY_KEYS}${id}`]),
+    decisions: keptList(old?.decisions, h.decisions, (id: string) => keys[`${DEPUTY_KEYS}decisions/${id}`]),
+  })
+}
+
+// The board of the stream's keys; a row a patch left alone stays the object of prev.
 export function assemble(keys: Wire, prev: RawBoard | null): RawBoard {
-  const { leaders: heads, ...rest } = keys
-  for (const k of Object.keys(rest)) if (k.startsWith(CARD_KEYS)) Reflect.deleteProperty(rest, k)
-  const old = prev?.leaders ?? []
-  const leaders = (heads ?? []).map((h, n) => leaderOf(h, keys, old[n]))
-  return { ...rest, leaders: prev && sameList(old, leaders) ? old : leaders }
+  const {
+    leaders: heads,
+    tasks: taskHeads,
+    areas: names,
+    jobs: jobNames,
+    features: featureNames,
+    groups: groupHeads,
+    deputy: deputyHead,
+    ...rest
+  } = keys
+  const elements = [CARD_KEYS, PART_KEYS, AREA_KEYS, JOB_KEYS, FEATURE_KEYS, GROUP_KEYS, DEPUTY_KEYS]
+  for (const k of Object.keys(rest)) if (elements.some(p => k.startsWith(p))) Reflect.deleteProperty(rest, k)
+  const old = new Map((prev?.leaders ?? []).map(l => [l.role, l]))
+  const oldTasks = new Map((prev?.tasks ?? []).map(t => [t.key, t]))
+  const leaders = listed(heads ?? [], (role: Role) => keys[`${CARD_KEYS}${role}`]).map(h =>
+    leaderOf(h, keys, old.get(h.role)),
+  )
+  const tasks = (taskHeads ?? []).map(h => taskOf(h, keys, oldTasks.get(h.key)))
+  const oldAreas = new Map((prev?.areas ?? []).map(a => [a.area.agent, a]))
+  const areas = listed(names ?? [], (agent: string) => keys[`${AREA_KEYS}${agent}`]).map(h =>
+    areaOf(h, keys, oldAreas.get(h.area.agent)),
+  )
+  const oldGroups = new Map((prev?.groups ?? []).map(g => [g.name, g]))
+  const groups =
+    groupHeads &&
+    kept(
+      prev?.groups,
+      groupHeads.map(h => groupOf(h, keys, oldGroups.get(h.name))),
+    )
+  // Destructured: TestFrameKeysReachEveryRoute takes a dotted read of it for a frame key.
+  const { deputy: oldDeputy }: Partial<RawBoard> = prev ?? {}
+  const deputy = deputyHead && deputyOf(deputyHead, keys, oldDeputy)
+  const jobs = listed(jobNames ?? [], name => keys[`${JOB_KEYS}${name}`])
+  const features = featureNames && listed(featureNames, (name: string) => featureOf(name, keys))
+  const board: RawBoard = {
+    ...rest,
+    groups: groups ?? [],
+    leaders: kept(prev?.leaders, leaders),
+    tasks: kept(prev?.tasks, tasks),
+    areas: kept(prev?.areas, areas),
+    jobs: kept(prev?.jobs, jobs),
+    ...(features && { features: kept(prev?.features, features) }),
+    ...(deputy && { deputy }),
+  }
+  if (!groups) Reflect.deleteProperty(board, 'groups')
+  return board
 }
 
 // The entry script the document loaded, to compare with the one patrol serves; null in the dev server.
@@ -158,7 +322,7 @@ export const OWN_UI: string | null = import.meta.env.DEV ? null : entryName(docu
 
 type UpdatePhase = 'building' | 'restarting' | 'reloading'
 type UpdateCmd = 'reload' | 'reset'
-type Update = { token: string; cmd: UpdateCmd; phase: UpdatePhase; seen: boolean }
+type Update = { boot: string; cmd: UpdateCmd; phase: UpdatePhase; seen: boolean }
 
 const UPDATE_CMDS: UpdateCmd[] = ['reload', 'reset']
 const IDLE_DETAIL: Record<string, string> = { reload: 'building', reset: 'draining' }
@@ -195,13 +359,13 @@ export const updating = () => update !== null
 // Restarts patrol, a reload after a rebuild, a reset after a fresh start; any other `which` is a reload.
 export function startUpdate(which?: UpdateCmd) {
   const b = live.board
-  if (update || !b?.token) return
+  if (update || !b?.boot) return
   const cmd: UpdateCmd = which === 'reset' ? 'reset' : 'reload'
-  const mine: Update = { token: b.token, cmd, phase: 'building', seen: false }
+  const mine: Update = { boot: b.boot, cmd, phase: 'building', seen: false }
   setUpdate(mine)
   clearTimeout(updateTimer)
   const expire = () => {
-    if (update?.token !== mine.token) return
+    if (update?.boot !== mine.boot) return
     if (updateLapses(live.board)) setUpdate(null)
     else updateTimer = setTimeout(expire, UPDATE_TIMEOUT_MS)
   }
@@ -213,10 +377,10 @@ export function startUpdate(which?: UpdateCmd) {
 
 function followUpdate(raw: RawBoard, prev: string | undefined) {
   if (!update) {
-    if (!import.meta.env.DEV && OWN_UI && raw.ui && raw.ui !== OWN_UI && prev && raw.token !== prev) location.reload()
+    if (!import.meta.env.DEV && OWN_UI && raw.ui && raw.ui !== OWN_UI && prev && raw.boot !== prev) location.reload()
     return
   }
-  if (raw.token !== update.token) {
+  if (raw.boot !== update.boot) {
     setUpdate({ ...update, phase: 'reloading' })
     location.reload()
     return
@@ -240,13 +404,16 @@ export const issuePulseKind = (id: number) => issueLast(id)?.kind ?? ''
 export const covers = (b: Pick<Board, 'routes'>, routes: string[]) =>
   b.routes.includes('*') || routes.every(r => b.routes.includes(r))
 
-// The whole board comes on (re)connect, then `patch` events of the keys that changed.
+// A stream starts with the whole board, or with a `patch` onto the snapshot `have` names; then patches follow.
 let source: EventSource | undefined
 let routes = streamRoutes(routeOf(location.hash))
 let lastSeq = 0
 let unsentDue = true // the next frame reports the presses held while the stream was lost
 const RETRY_MIN_MS = 1000
 const RETRY_MAX_MS = 30_000
+const RETRY_LOST_MAX_MS = 4000
+// The last snapshot applied whole, which a new stream names to get only what changed since.
+let held: { id: string; keys: Wire; raw: RawBoard } | null = null
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let retryMs = RETRY_MIN_MS
 const closedSources = new WeakSet<EventSource>()
@@ -264,12 +431,17 @@ function connect(after = 0) {
   if (onTailnet() && !tailnetToken()) return // the tailnet refuses an unpaired phone's stream, one journal event each
   const query = new URLSearchParams(routes.map(r => ['route', r]))
   if (after) query.set('after', String(after))
+  // Taken as of now: the old stream's later patches must not move the base of this one.
+  const base = held
+  if (base) query.set('have', base.id)
   const es = new EventSource('/patrol/api/stream?' + query.toString())
   source = es
   openSources.push(es)
   // The stream's keys as merged so far and the board they gave; a patch replaces only the keys it names.
-  let keys: Wire | null = null
-  let raw: RawBoard | null = null
+  let keys: Wire | null = base?.keys ?? null
+  let raw: RawBoard | null = base?.raw ?? null
+  // False after a torn or failed frame until the next whole one: `keys` then matches no snapshot.
+  let synced = !!base
   // The text of the last whole frame and the keys it gave; a patch since then replaces `keys`.
   let lastText = ''
   let lastKeys: Wire | null = null
@@ -281,7 +453,7 @@ function connect(after = 0) {
   const apply = (next: Wire) => {
     keys = next
     raw = assemble(next, raw)
-    const prev = live.board?.token
+    const prev = live.board?.boot
     set({ board: overlay(normalize(raw)), connected: true, at: Date.now(), lostAt: 0 })
     flushDue()
     followUpdate(raw, prev)
@@ -302,6 +474,7 @@ function connect(after = 0) {
     if (closedSources.has(es)) return
     // A frame equal to the last one keeps the board its subscribers already read.
     if (keys && ev.data === lastText && keys === lastKeys) {
+      synced = true
       set({ connected: true, at: Date.now(), lostAt: 0 })
       flushDue()
       return
@@ -310,9 +483,11 @@ function connect(after = 0) {
     try {
       next = JSON.parse(ev.data)
     } catch {
+      synced = false
       return // a torn frame is followed by the next one
     }
-    if (!accept(next)) return
+    synced = accept(next)
+    if (!synced) return
     lastText = ev.data
     lastKeys = next
   }
@@ -324,9 +499,14 @@ function connect(after = 0) {
       next = { ...keys, ...p.set }
       for (const k of p.del ?? []) Reflect.deleteProperty(next, k)
     } catch {
+      synced = false
       return // a torn patch is followed by the next one
     }
-    accept(next)
+    if (!accept(next)) synced = false
+  })
+  es.addEventListener('snapshot', ev => {
+    if (closedSources.has(es) || !synced || !keys || !raw) return
+    held = { id: String(ev.data), keys, raw }
   })
   es.addEventListener('event', ev => {
     if (source !== es) return
@@ -345,17 +525,25 @@ function connect(after = 0) {
   }
   es.onerror = () => {
     if (closedSources.has(es)) return
+    if (source !== es) {
+      closeSource(es)
+      return
+    }
     set({ connected: false, lostAt: live.lostAt || Date.now() })
     unsentDue = true
     if (update?.phase === 'building') setUpdate({ ...update, phase: 'restarting' })
-    // A source that is CLOSED after an HTTP error never retries itself; a CONNECTING one is the browser's own retry.
-    if (source === es && es.readyState === EventSource.CLOSED) {
-      retryTimer = setTimeout(() => {
+    // The browser's own retry repeats the old URL, so the stream is reopened here; CLOSED is an HTTP error.
+    const cap = es.readyState === EventSource.CLOSED ? RETRY_MAX_MS : RETRY_LOST_MAX_MS
+    es.close()
+    clearTimeout(retryTimer)
+    retryTimer = setTimeout(
+      () => {
         closeSource(es)
         connect(lastSeq)
-      }, retryMs)
-      retryMs = Math.min(retryMs * 2, RETRY_MAX_MS)
-    }
+      },
+      Math.min(retryMs, cap),
+    )
+    retryMs = Math.min(retryMs * 2, RETRY_MAX_MS)
   }
 }
 // A preview state's overlay loads before the stream opens, so its first frame already carries it.
@@ -375,7 +563,7 @@ addEventListener('hashchange', () => {
   connect(lastSeq)
 })
 
-// Reopens the stream on the current routes; the browser's own retry stops after a failed response.
+// Reopens the stream on the current routes at once.
 export function reconnect() {
   openSources.slice().forEach(closeSource)
   retryMs = RETRY_MIN_MS
@@ -560,6 +748,8 @@ export function setPersistent<T>(key: string, v: T) {
   else localStorage.setItem(k, JSON.stringify(v))
   persistListeners.get(k)?.forEach(l => l())
 }
+
+export const hasPersistent = (key: string) => localStorage.getItem('patrol:' + key) !== null
 
 export function usePersistent<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)) => void] {
   const k = 'patrol:' + key

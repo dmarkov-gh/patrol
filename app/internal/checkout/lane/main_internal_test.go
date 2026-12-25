@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"patrol/internal/repotest"
 	"patrol/internal/session"
 )
 
@@ -25,5 +26,5 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	os.Exit(m.Run())
+	os.Exit(repotest.Run(m))
 }

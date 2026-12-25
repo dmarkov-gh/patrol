@@ -49,6 +49,8 @@ type (
 		next int64
 		// busy and pending are guarded by Scheduler.mu: a run is going, and a RunNow came during it.
 		busy, pending bool
+		// through has the current or pending run pass a hold; guarded by Scheduler.mu.
+		through bool
 		// catchUp has a stale tick run once instead of being skipped.
 		catchUp bool
 		// skipped is the next tick set when the last stale one was dropped; guarded by Scheduler.mu.
@@ -134,18 +136,46 @@ func (s *Scheduler) RunNow(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.ctx.Err() != nil {
-		return fmt.Errorf("run %s: %w", id, ErrStopped)
-	}
-
-	j := s.find(id)
-	if j == nil {
-		return fmt.Errorf("run %s: %w", id, ErrUnknown)
+	j, err := s.runnable(id)
+	if err != nil {
+		return err
 	}
 
 	s.execute(j, true)
 
 	return nil
+}
+
+// RunThrough is RunNow that also starts, or reruns, the job under a hold.
+func (s *Scheduler) RunThrough(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	j, err := s.runnable(id)
+	if err != nil {
+		return err
+	}
+
+	j.through = true
+	s.launch(j, true)
+
+	return nil
+}
+
+// Through lists the busy jobs whose run passes a hold.
+func (s *Scheduler) Through() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var ids []string
+
+	for _, j := range s.jobs {
+		if j.busy && j.through {
+			ids = append(ids, j.id)
+		}
+	}
+
+	return ids
 }
 
 // RunEach starts each job once as RunNow does, in order, each at least gap after the previous and never while limit
@@ -191,7 +221,7 @@ func (s *Scheduler) Start() {
 	s.start.Do(func() { s.running.Child("loop").Go("scheduler", supervise.Loop, s.loop) })
 }
 
-// Hold starts no run until Release, and cancels none.
+// Hold starts no run but RunThrough's until Release, and cancels none.
 func (s *Scheduler) Hold() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -305,6 +335,20 @@ func (s *Scheduler) startEach(batch []*job, gap time.Duration, limit int) {
 	}
 }
 
+// runnable is the job RunNow and RunThrough start. Callers hold s.mu.
+func (s *Scheduler) runnable(id string) (*job, error) {
+	if s.ctx.Err() != nil {
+		return nil, fmt.Errorf("run %s: %w", id, ErrStopped)
+	}
+
+	j := s.find(id)
+	if j == nil {
+		return nil, fmt.Errorf("run %s: %w", id, ErrUnknown)
+	}
+
+	return j, nil
+}
+
 // sleep waits d, false when Stop came first.
 func (s *Scheduler) sleep(d time.Duration) bool {
 	t := time.NewTimer(d)
@@ -402,6 +446,11 @@ func (s *Scheduler) execute(j *job, rerun bool) {
 		return
 	}
 
+	s.launch(j, rerun)
+}
+
+// launch is execute past a hold. Callers hold s.mu.
+func (s *Scheduler) launch(j *job, rerun bool) {
 	if j.busy {
 		j.pending = j.pending || rerun
 
@@ -417,7 +466,7 @@ func (s *Scheduler) execute(j *job, rerun bool) {
 
 			s.mu.Lock()
 
-			if j.pending && s.ctx.Err() == nil && !s.held {
+			if j.pending && s.ctx.Err() == nil && (!s.held || j.through) {
 				j.pending = false
 
 				s.mu.Unlock()
@@ -427,6 +476,7 @@ func (s *Scheduler) execute(j *job, rerun bool) {
 
 			j.busy = false
 			j.pending = false
+			j.through = false
 
 			s.idle.Broadcast()
 			s.mu.Unlock()

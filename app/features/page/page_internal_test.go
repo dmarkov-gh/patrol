@@ -2,8 +2,10 @@ package page
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -18,10 +20,13 @@ import (
 	"patrol/internal/checks"
 	"patrol/internal/dashboard"
 	"patrol/internal/dispatch"
+	"patrol/internal/paths"
+	"patrol/internal/store/storetest"
 	"patrol/internal/testkit"
 	"patrol/internal/web"
 	"patrol/sdk"
 	"patrol/sdk/cmux"
+	"patrol/sdk/sdktest"
 )
 
 // fakeHost is the core the module reads: the web server is real, the focus and the workspace routes are the test's.
@@ -38,6 +43,9 @@ type fakeHost struct {
 
 	captured   int
 	captureErr error
+
+	db     *sql.DB
+	pushed []string
 }
 
 func (h *fakeHost) CaptureProfile(context.Context) error {
@@ -50,12 +58,18 @@ func newFakeHost(srv *web.Server, routes map[string]string) *fakeHost {
 	return &fakeHost{web: srv, board: dashboard.NewKeeper("", nil, nil), routes: routes}
 }
 
-func (*fakeHost) Store(string) *sdk.Store                       { return nil }
+func (h *fakeHost) Store(string) *sdk.Store {
+	if h.db == nil {
+		return nil
+	}
+
+	return sdktest.OwnStore(Name, h.db)
+}
 func (*fakeHost) CheckRegistry() *checks.Registry               { return nil }
 func (*fakeHost) Ready(string) bool                             { return true }
 func (*fakeHost) Failf(context.Context, string, string, ...any) {}
 func (*fakeHost) Dismiss(string)                                {}
-func (*fakeHost) Push(...string)                                {}
+func (h *fakeHost) Push(keys ...string)                         { h.pushed = append(h.pushed, keys...) }
 func (*fakeHost) RunNow(...string)                              {}
 func (*fakeHost) ApplyChecks(context.Context, time.Time) error  { return nil }
 func (h *fakeHost) Board() *dashboard.Keeper                    { return h.board }
@@ -136,7 +150,7 @@ func TestPageEncodedRoutes(t *testing.T) {
 			}
 		}
 
-		if err := pg.page(raw); err != nil {
+		if err := pg.page(t.Context(), raw); err != nil {
 			t.Fatal(err)
 		}
 
@@ -152,7 +166,7 @@ func TestPageEncodedRoutes(t *testing.T) {
 	pg, _ := newPage(&web.Server{}, nil)
 
 	for _, raw := range []string{"patrol/a%20b", "patrol/a%zz"} {
-		if err := pg.page(raw); err == nil {
+		if err := pg.page(t.Context(), raw); err == nil {
 			t.Errorf("page(%q) accepted", raw)
 		}
 	}
@@ -209,29 +223,29 @@ func TestSeedFocus(t *testing.T) {
 func TestFollowPatrol(t *testing.T) {
 	t.Parallel()
 
-	ctx, pg, log := wideFixture(t, true, "")
-	h, ok := pg.h.(*fakeHost)
+	for _, c := range []struct {
+		name, workspace   string
+		bridgeTab, noDock bool
+		want              string
+	}{
+		{"Lookout", "P", false, false, "patrol"},
+		{"Bridge tab behind the Dock", "P", true, false, "patrol"},
+		{"Bridge", "P", true, true, "task/X-1"},
+		{"session's workspace in Bridge", "S", true, true, "task/X-1"},
+	} {
+		pg, h := newPage(&web.Server{}, map[string]string{"P": "patrol", "S": "task/X-2"})
 
-	if !ok {
-		t.Fatal("not the fake host")
-	}
+		h.Board().Update(func(b *dashboard.Board) { b.BridgeTab, b.NoDockPage = c.bridgeTab, c.noDock })
+		h.SetFocus("task/X-1", true)
 
-	h.routes = map[string]string{"P": "patrol"}
+		_, before, _ := h.Focused()
 
-	pg.setWideHome("W")
-	h.web.SetWideMode(true)
-	h.SetFocus("task/X-1", true)
+		pg.onEvent(t.Context(), selected(c.workspace, false))
 
-	_, before, _ := h.Focused()
-
-	pg.onEvent(ctx, selected("P", false))
-
-	if route, got, exact := h.Focused(); route != "patrol" || got != before+1 || exact {
-		t.Errorf("patrol selected: focus %q seq %d exact %v, want patrol %d false", route, got, exact, before+1)
-	}
-
-	if calls, _ := os.ReadFile(log); strings.Contains(string(calls), "workspace.select") {
-		t.Errorf("patrol selected: selected another workspace: %s", calls)
+		route, got, _ := h.Focused()
+		if route != c.want || (got > before) != (c.want == "patrol") {
+			t.Errorf("%s: focus %q seq %d -> %d, want %q", c.name, route, before, got, c.want)
+		}
 	}
 }
 
@@ -278,54 +292,345 @@ func TestShowSetsExactFocus(t *testing.T) {
 	}
 }
 
-func TestWide(t *testing.T) {
+// bridgeFixture fakes cmux with patrol's workspace P holding a Bridge tab on steward, or none when tab is false, and
+// failing every tab list with fail when set; it returns the context that names the fake and the call log.
+func bridgeFixture(t *testing.T, tab bool, fail string) (ctx context.Context, pg *Page, h *fakeHost, log string) {
+	t.Helper()
+
+	srv, err := web.New(&web.Config{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list := `{"tabs":[]}`
+	if tab {
+		list = `{"tabs":[{"id":"b","url":"` + srv.DashboardURL() + `?in=cmux&bridge#/steward"}]}`
+	}
+
+	var script string
+	if fail != "" {
+		script = "[ \"$2\" = browser.tab.list ] && echo 'Error: " + fail + "' >&2 && exit 1\n"
+	}
+
+	ctx, log = fakeCmux(t, script+"[ \"$2\" = browser.tab.list ] && echo '"+list+"'\n"+
+		// A new tab is listed only once it is created.
+		"[ \"$2\" = surface.list ] && { s=; "+
+		"grep -q '^new-surface' \"$log\" && s='{\"id\":\"nd\",\"type\":\"browser\",\"dock_scope\":\"workspace\"}'; "+
+		"grep -q '^rpc surface.create' \"$log\" && s='{\"id\":\"nb\",\"type\":\"browser\"}'; "+
+		"echo \"{\\\"surfaces\\\":[$s]}\"; }\n")
+	pg, h = newPage(srv, nil)
+
+	return ctx, pg, h, log
+}
+
+func bridgeTab(h *fakeHost) bool {
+	on := false
+
+	h.Board().View(func(b *dashboard.Board) { on = b.BridgeTab })
+
+	return on
+}
+
+func bridgeSurface(h *fakeHost) string {
+	id := ""
+
+	h.Board().View(func(b *dashboard.Board) { id = b.BridgeSurface })
+
+	return id
+}
+
+func TestBridge(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct {
-		name, listed string
-		creates      bool
+		name, opens, focused string
+		tab                  bool
 	}{
-		{"created", "", true},
-		{"reused", `,{"id":"W","title":"patrol wide"}`, false},
+		{"opened", "surface.create", "nb", false},
+		{"reused", "browser.navigate", "b", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx, log := fakeCmux(t, `case "$*" in
-new-workspace*) echo 'OK workspace:2';;
-'--json workspace list')
-  n=''
-  grep -q new-workspace "$log" && n=',{"id":"W","ref":"workspace:2","title":"patrol wide"}'
-  echo '{"workspaces":[{"id":"P","title":"patrol"}`+c.listed+`'"$n"']}';;
-*browser.tab.list*) echo '{"tabs":[]}';;
-*surface.list*) echo '{"surfaces":[]}';;
-esac
-`)
+			ctx, pg, h, log := bridgeFixture(t, c.tab, "")
 
-			srv, err := web.New(&web.Config{}, nil)
-			if err != nil {
-				t.Fatal(err)
+			if err := pg.bridge(ctx, "tasks?x"); err == nil {
+				t.Error("a bad route accepted")
 			}
 
-			pg, _ := newPage(srv, nil)
-
-			if err := pg.wide(ctx, "steward"); err != nil {
+			if err := pg.bridge(ctx, "issues/issue/7%23issue-diff"); err != nil {
 				t.Fatal(err)
 			}
 
 			calls, _ := os.ReadFile(log)
-			if strings.Contains(string(calls), "new-workspace --name "+wideTitle) != c.creates {
-				t.Errorf("created want %v: %s", c.creates, calls)
-			}
-
-			for _, want := range []string{`workspace.select {"workspace_id":"W"}`, "surface.create", "#/steward"} {
+			for _, want := range []string{`workspace.select {"workspace_id":"P"}`, c.opens, `?in=cmux\u0026bridge`,
+				"#/issues/issue/7%23issue-diff", "right-sidebar hide",
+				`surface.focus {"surface_id":"` + c.focused + `","workspace_id":"P"}`} {
 				if !strings.Contains(string(calls), want) {
 					t.Errorf("calls lack %q: %s", want, calls)
 				}
 			}
 
-			if !srv.WideMode() || pg.wideHome() != "W" {
-				t.Errorf("mode %v, home %q; want on in W", srv.WideMode(), pg.wideHome())
+			if c.tab && strings.Contains(string(calls), "surface.create") {
+				t.Errorf("a second Bridge tab opened: %s", calls)
+			}
+
+			if !bridgeTab(h) {
+				t.Error("the board lacks the Bridge tab")
+			}
+
+			if c.tab {
+				checkBridgeBack(ctx, t, pg, h, log)
+			}
+		})
+	}
+}
+
+// checkBridgeBack reports the Bridge tab's page, then returns to that tab with no route.
+func checkBridgeBack(ctx context.Context, t *testing.T, pg *Page, h *fakeHost, log string) {
+	t.Helper()
+
+	if err := pg.page(ctx, "issues"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := bridgeSurface(h); got != "b" {
+		t.Errorf("Bridge surface %q after the tab's page report, want b", got)
+	}
+
+	if err := os.Truncate(log, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := pg.bridge(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	calls, _ := os.ReadFile(log)
+	if !strings.Contains(string(calls), "surface.focus") || strings.Contains(string(calls), "browser.navigate") {
+		t.Errorf("no route must focus the tab without navigating it: %s", calls)
+	}
+}
+
+// hidingDock is a cmux module whose Dock check finds the Dock hidden.
+type hidingDock struct{ h *fakeHost }
+
+func (hidingDock) Subscribe([]string, func(context.Context, cmux.Signal)) {}
+func (d hidingDock) CheckDock(context.Context, bool) {
+	d.h.Board().Update(func(b *dashboard.Board) { b.NoDockPage = true })
+}
+
+func TestBridgeKeepsRouteOnSelect(t *testing.T) {
+	t.Parallel()
+
+	srv, err := web.New(&web.Config{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	selectedAt, release := filepath.Join(dir, "selected"), filepath.Join(dir, "release")
+	ctx, _ := fakeCmux(t, "[ \"$2\" = workspace.select ] && touch '"+selectedAt+"' && "+
+		"while [ ! -f '"+release+"' ]; do sleep 0.01; done\n"+
+		"[ \"$2\" = browser.tab.list ] && echo '{\"tabs\":[]}'\n")
+	h := newFakeHost(srv, map[string]string{"P": "patrol"})
+	pg := New(h, hidingDock{h})
+
+	h.SetFocus("task/X-1", true)
+
+	done := make(chan error, 1)
+
+	go func() { done <- pg.bridge(ctx, "task/X-1") }()
+
+	testkit.Eventually(t, "workspace.select", func() bool {
+		_, err := os.Stat(selectedAt)
+
+		return err == nil
+	})
+	pg.onEvent(ctx, selected("P", false))
+
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if testkit.Await(t, "bridge", done) {
+		if route, _, _ := h.Focused(); route != "task/X-1" {
+			t.Errorf("focus %q after selecting P mid-bridge, want task/X-1", route)
+		}
+	}
+}
+
+// checkDockRekey looks out to a Dock that already holds the page and checks whether its tab is navigated to a keyed URL.
+func checkDockRekey(t *testing.T, bridged bool, route, want string) {
+	t.Helper()
+
+	srv, err := web.New(&web.Config{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list := `{"surfaces":[{"id":"d","type":"browser","dock_scope":"workspace","url":"` +
+		srv.DashboardURL() + `?in=cmux#/issues"}]}`
+	ctx, log := fakeCmux(t, "[ \"$2\" = surface.list ] && echo '"+list+"'\n"+
+		"[ \"$2\" = browser.tab.list ] && echo '{\"tabs\":[]}'\n")
+	pg, h := newPage(srv, nil)
+	h.Board().Update(func(b *dashboard.Board) { b.BridgeTab = bridged })
+
+	if err := pg.lookout(ctx, route); err != nil {
+		t.Fatal(err)
+	}
+
+	calls, _ := os.ReadFile(log)
+	_, params, navigated := strings.Cut(string(calls), "browser.navigate ")
+	params, _, _ = strings.Cut(params, "\n")
+
+	if navigated != bridged || strings.Contains(string(calls), "new-surface") {
+		t.Fatalf("navigated %v, want %v: %s", navigated, bridged, calls)
+	}
+
+	if !strings.Contains(string(calls), `surface.focus {"surface_id":"d"}`) {
+		t.Errorf("the Dock tab is not focused: %s", calls)
+	}
+
+	if bridged && (!strings.Contains(params, `"surface_id":"d"`) || !strings.Contains(params, "k=") ||
+		!strings.Contains(params, want+`"`)) {
+		t.Errorf("not a keyed URL with its route: %s", params)
+	}
+}
+
+func TestLookout(t *testing.T) {
+	t.Parallel()
+
+	ctx, pg, h, log := bridgeFixture(t, true, "")
+	h.Board().Update(func(b *dashboard.Board) { b.BridgeTab, b.BridgeSurface = true, "b" })
+
+	if err := pg.lookout(ctx, "a b"); err == nil {
+		t.Error("a bad route accepted")
+	}
+
+	if err := pg.lookout(ctx, "task/X-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	if route, _, exact := h.Focused(); route != "task/X-1" || !exact {
+		t.Errorf("focus %q exact %v, want task/X-1 exact", route, exact)
+	}
+
+	calls, _ := os.ReadFile(log)
+	for _, want := range []string{"right-sidebar set dock", "new-surface --type browser --placement dock --workspace P",
+		"#/task/X-1 --focus false"} {
+		if !strings.Contains(string(calls), want) {
+			t.Errorf("calls lack %q: %s", want, calls)
+		}
+	}
+
+	_, after, _ := strings.Cut(string(calls), "new-surface --type browser --placement dock")
+	if !strings.Contains(after, `surface.close {"surface_id":"b","workspace_id":"P"}`) || bridgeTab(h) || bridgeSurface(h) != "" {
+		t.Errorf("the Bridge tab stays open: %s", calls)
+	}
+
+	if _, closed, _ := strings.Cut(after, "surface.close"); !strings.Contains(closed, `surface.focus {"surface_id":"nd"}`) {
+		t.Errorf("the new Dock tab is not focused after the Bridge tab closes: %s", calls)
+	}
+
+	for _, c := range []struct {
+		bridged     bool
+		route, want string
+	}{
+		{true, "", "#/issues"},
+		{true, "task/X-1", "#/task/X-1"},
+		{false, "task/X-1", ""},
+	} {
+		t.Run(fmt.Sprintf("Dock tab, Bridge %v, route %q", c.bridged, c.route), func(t *testing.T) {
+			t.Parallel()
+			checkDockRekey(t, c.bridged, c.route, c.want)
+		})
+	}
+
+	for _, c := range []struct {
+		name, fail string
+		kept       bool
+	}{
+		{name: "no tab"},
+		{name: "workspace gone", fail: "not_found"},
+		{name: "cmux fails", fail: "internal: boom", kept: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, pg, h, log := bridgeFixture(t, false, c.fail)
+			h.Board().Update(func(b *dashboard.Board) { b.BridgeTab = true })
+
+			if err := pg.panel(ctx, "dock"); (err != nil) != c.kept {
+				t.Errorf("error %v, want one %v", err, c.kept)
+			}
+
+			if bridgeTab(h) != c.kept {
+				t.Errorf("Bridge tab flag %v, want %v", bridgeTab(h), c.kept)
+			}
+
+			calls, _ := os.ReadFile(log)
+			if strings.Contains(string(calls), "surface.close") {
+				t.Errorf("closed a tab: %s", calls)
+			}
+
+			if strings.Contains(string(calls), "surface.focus") {
+				t.Errorf("panel dock took the focus: %s", calls)
+			}
+		})
+	}
+}
+
+func TestBridgeTabFollowsCmux(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name, fail string
+		tab, was   bool
+		want       bool
+	}{
+		{"tab left open", "", true, false, true},
+		{"tab closed", "", false, true, false},
+		{"workspace closed", "not_found: Workspace not found", false, true, false},
+		{"cmux failure", "internal: boom", false, true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			for _, check := range []func(context.Context, *Page){
+				func(ctx context.Context, pg *Page) { pg.checkBridge(ctx) },
+				func(ctx context.Context, pg *Page) {
+					pg.onEvent(ctx, cmux.Signal{Name: cmux.SurfaceClosed, Workspace: "P"})
+				},
+				func(ctx context.Context, pg *Page) { pg.onEvent(ctx, cmux.Signal{Name: cmux.WorkspaceClosed}) },
+			} {
+				ctx, pg, h, _ := bridgeFixture(t, c.tab, c.fail)
+
+				was := ""
+				if c.was {
+					was = "old"
+				}
+
+				h.Board().Update(func(b *dashboard.Board) { b.BridgeTab, b.BridgeSurface = c.was, was })
+
+				check(ctx, pg)
+
+				if bridgeTab(h) != c.want {
+					t.Errorf("Bridge tab %v, want %v", bridgeTab(h), c.want)
+				}
+
+				want := ""
+
+				switch {
+				case c.tab:
+					want = "b"
+				case c.want:
+					want = was
+				}
+
+				if got := bridgeSurface(h); got != want {
+					t.Errorf("Bridge surface %q, want %q", got, want)
+				}
 			}
 		})
 	}
@@ -358,146 +663,8 @@ func TestKit(t *testing.T) {
 		t.Errorf("kit tab not opened: %s", calls)
 	}
 
-	if strings.Contains(string(calls), `wide`) {
-		t.Errorf("kit touched the wide tab: %s", calls)
-	}
-
-	if srv.WideMode() || pg.wideHome() != "" {
-		t.Error("kit turned wide mode on")
-	}
-}
-
-// closeCall is the logged cmux call that closes a workspace, up to its id.
-const closeCall = "workspace close --workspace "
-
-// wideFixture fakes cmux with two `patrol wide` workspaces holding one wide tab, or none when tabs is false, and
-// failing every call on the workspace W with fail when set; it returns the context that names the fake and the call log.
-func wideFixture(t *testing.T, tabs bool, fail string) (ctx context.Context, pg *Page, log string) {
-	t.Helper()
-
-	list := `{"tabs":[]}`
-	if tabs {
-		list = `{"tabs":[{"id":"b","url":"http:///patrol?in=cmux&wide#/steward"}]}`
-	}
-
-	var script string
-	if fail != "" {
-		script = "case \"$*\" in *'\"W\"'*|*'--workspace W '*) echo 'Error: " + fail + "' >&2; exit 1;; esac\n"
-	}
-
-	ctx, log = fakeCmux(t, script+"[ \"$2\" = browser.tab.list ] && echo '"+list+"'\n"+
-		"[ \"$2 $3\" = 'workspace list' ] && echo '{\"workspaces\":[{\"id\":\"P\",\"title\":\"patrol\"},"+
-		"{\"id\":\"W\",\"title\":\"patrol wide\"},{\"id\":\"V\",\"title\":\"patrol wide\"}]}'\n")
-	pg, _ = newPage(&web.Server{}, nil)
-
-	return ctx, pg, log
-}
-
-func TestWideClose(t *testing.T) {
-	t.Parallel()
-
-	for _, c := range []struct{ name, fail, want string }{
-		{"closed", "", ""},
-		{"one already gone", "not_found: Workspace not found", ""},
-		{"cmux failure", "internal: boom", "boom"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctx, pg, log := wideFixture(t, true, c.fail)
-			srv := pg.h.Web()
-
-			if err := pg.wideClose(ctx, "steward"); err == nil {
-				t.Error("a route accepted")
-			}
-
-			pg.setWideHome("W")
-			srv.SetWideMode(true)
-			srv.ReportWide("ab1", "reviews/4")
-
-			err := pg.wideClose(ctx, "")
-			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
-				t.Errorf("error = %v, want %q", err, c.want)
-			}
-
-			calls, _ := os.ReadFile(log)
-			if !strings.Contains(string(calls), closeCall+"V") ||
-				strings.Contains(string(calls), "--workspace P") || strings.Contains(string(calls), "new-workspace") {
-				t.Errorf("calls: %s", calls)
-			}
-
-			if srv.WideMode() || srv.WideRoute() != "" || pg.wideHome() != "" {
-				t.Error("wide kept after close")
-			}
-		})
-	}
-}
-
-func TestRestoreWide(t *testing.T) {
-	t.Parallel()
-
-	for _, c := range []struct {
-		name   string
-		tabs   bool
-		home   string
-		closes []string
-	}{
-		{"tab left open", true, "W", []string{"V"}},
-		{"no tab", false, "", []string{"W", "V"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctx, pg, log := wideFixture(t, c.tabs, "")
-
-			pg.restoreWide(ctx)
-
-			if pg.wideHome() != c.home || pg.h.Web().WideMode() != (c.home != "") {
-				t.Errorf("home %q, mode %v; want %q", pg.wideHome(), pg.h.Web().WideMode(), c.home)
-			}
-
-			calls, _ := os.ReadFile(log)
-			for _, ws := range []string{"P", "W", "V"} {
-				closed := strings.Contains(string(calls), closeCall+ws)
-				if closed != slices.Contains(c.closes, ws) {
-					t.Errorf("%s closed %v: %s", ws, closed, calls)
-				}
-			}
-		})
-	}
-}
-
-func TestDropGoneWide(t *testing.T) {
-	t.Parallel()
-
-	for _, c := range []struct {
-		name, fail   string
-		tabs         bool
-		keeps, close bool
-	}{
-		{"tab open", "", true, true, false},
-		{"tab closed by hand", "", false, false, true},
-		{"workspace closed", "not_found: Workspace not found", false, false, false},
-		{"cmux failure", "internal: boom", false, true, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctx, pg, log := wideFixture(t, c.tabs, c.fail)
-
-			pg.setWideHome("W")
-			pg.h.Web().SetWideMode(true)
-			pg.onEvent(ctx, cmux.Signal{Name: cmux.SurfaceClosed, Workspace: "W"})
-
-			if pg.h.Web().WideMode() != c.keeps || (pg.wideHome() == "W") != c.keeps {
-				t.Errorf("mode %v, home %q; want kept %v", pg.h.Web().WideMode(), pg.wideHome(), c.keeps)
-			}
-
-			calls, _ := os.ReadFile(log)
-			if strings.Contains(string(calls), closeCall+"W") != c.close {
-				t.Errorf("close want %v: %s", c.close, calls)
-			}
-		})
+	if strings.Contains(string(calls), `bridge`) || strings.Contains(string(calls), "right-sidebar") {
+		t.Errorf("kit touched the Bridge tab or the Dock: %s", calls)
 	}
 }
 
@@ -574,6 +741,53 @@ func TestProfileCaptureCommand(t *testing.T) {
 
 	if _, err := cmds[i].Run(t.Context(), ""); !errors.Is(err, h.captureErr) || h.captured != 1 {
 		t.Errorf("run = %v after %d captures, want the host's error after one", err, h.captured)
+	}
+}
+
+func TestTextSize(t *testing.T) {
+	t.Parallel()
+
+	db, err := storetest.Open(t, &paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pg, h := newPage(&web.Server{}, nil)
+	h.db = db
+	m := pg.Module()
+
+	i := slices.IndexFunc(m.Commands, func(c sdk.Command) bool { return c.Name == CmdTextSize })
+	if i < 0 {
+		t.Fatal("no text-size command")
+	}
+
+	shown := func() string {
+		v, err := m.Sections[0].Build(t.Context())
+		view, ok := v.(*TextSizeView)
+
+		if err != nil || !ok {
+			t.Fatalf("section = %v, %v", v, err)
+		}
+
+		return view.Size
+	}
+
+	if got := shown(); got != "default" {
+		t.Errorf("no row shows %q, want default", got)
+	}
+
+	for _, size := range []string{"large", "larger"} {
+		if _, err := m.Commands[i].Run(t.Context(), size); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := shown(); got != size {
+			t.Errorf("shows %q, want %q", got, size)
+		}
+	}
+
+	if !slices.Equal(h.pushed, []string{"text_size", "text_size"}) {
+		t.Errorf("pushed %v", h.pushed)
 	}
 }
 

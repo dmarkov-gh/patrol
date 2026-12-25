@@ -71,11 +71,16 @@ func (r *Engine) runPartChecks(ctx context.Context, i *tracker.Item, wt string, 
 	var lines, logs []string
 
 	for _, c := range r.partCommands(i, wt, p) {
+		taken := r.takePass(ctx, i, wt, &c)
 		log := filepath.Join(dir, fmt.Sprintf("checks-%s-%s-%d.log", cmp.Or(i.Name, "part"), c.file, step))
 		out, err := r.runPartCheck(ctx, i, step, log, &c)
 		rel, _ := filepath.Rel(r.paths.Root, log)
 
 		lines = append(lines, fmt.Sprintf("%s: %s, log %s", c.name, exitText(err), rel))
+		if taken != "" {
+			lines = append(lines, taken)
+		}
+
 		lines = append(lines, narrowedLines(out)...)
 
 		kept := strings.TrimRight(out, "\n")
@@ -104,6 +109,41 @@ func (r *Engine) runPartChecks(ctx context.Context, i *tracker.Item, wt string, 
 
 	return tracker.End{Result: tracker.ResPassed,
 		Output: tracker.Output{Report: strings.Join(append(lines, notes...), "\n"), Log: strings.Join(logs, "\n")}}
+}
+
+// takePass turns a make target of c that the item's coder passed on this very tree into a copy of that run's log, and
+// returns the report line saying so; "" leaves c to run.
+func (r *Engine) takePass(ctx context.Context, i *tracker.Item, wt string, c *partCheck) string {
+	if c.target == "" {
+		return ""
+	}
+
+	pass, ok, err := r.t.MakePass(ctx, i.ID, c.target)
+	if err != nil || !ok {
+		return ""
+	}
+
+	if tree, terr := ScratchTree(ctx, wt); terr != nil || tree != pass.Tree {
+		return ""
+	}
+
+	data, err := os.ReadFile(pass.Log)
+	if err != nil {
+		return ""
+	}
+
+	from := fmt.Sprintf("code step #%d (round %d)", pass.Step, pass.Round)
+	rel, _ := filepath.Rel(r.paths.Root, pass.Log)
+	line := fmt.Sprintf("%s: took the pass of %s on the same tree, its log %s", c.name, from, rel)
+
+	c.printed = false
+	c.run = func(_ context.Context, out io.Writer) error {
+		_, werr := fmt.Fprintf(out, "%s\n%s", line, data)
+
+		return werr //nolint:wrapcheck // the log's own write
+	}
+
+	return line
 }
 
 // partCommands are the commands of p in the order they run.

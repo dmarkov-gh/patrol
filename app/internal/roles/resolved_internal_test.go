@@ -37,6 +37,7 @@ type resolvedRow struct {
 	Verbs              []string `json:"verbs"`
 	Groups             []string `json:"groups"`
 	DisableSlash       bool     `json:"disable_slash"`
+	Writes             []string `json:"writes,omitempty"`
 }
 
 func resolve(r *Row) resolvedRow {
@@ -63,7 +64,12 @@ func resolvedOf(t *Table) map[string]resolvedRow {
 
 	for _, agent := range slices.Sorted(maps.Keys(t.Agents)) {
 		for _, kind := range []Kind{Step, Ask, Area} {
-			out[string(kind)+" "+agent] = resolve(t.For(agent, kind))
+			row := resolve(t.For(agent, kind))
+			if kind == Area {
+				row.Writes = t.WritesOf(agent)
+			}
+
+			out[string(kind)+" "+agent] = row
 		}
 
 		out[chatKey+" "+agent] = resolve(t.For(agent, Session))

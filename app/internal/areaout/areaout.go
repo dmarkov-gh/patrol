@@ -6,11 +6,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"patrol/internal/area"
+	"patrol/internal/areaplan"
 	"patrol/internal/bus"
 	"patrol/internal/features"
 	"patrol/internal/gate"
@@ -40,6 +42,7 @@ type Host interface {
 	Runs() *area.Runs
 	ReadDB() *sql.DB
 	Areas() area.Areas
+	Root() string
 	MaxRefusals() int
 	Runner() *issueflow.Runner
 	Sessions() *session.Sessions
@@ -49,6 +52,7 @@ type Host interface {
 	AskOffBy(ctx context.Context, r *instruction.Reader, id int64, reason, repo string) error
 	AreaAsk(ctx context.Context, run *area.Run, a *area.Ask) (int64, error)
 	AreaInstruction(ctx context.Context, run *area.Run, in *area.Instruction) (int64, error)
+	AreaSetting(ctx context.Context, run *area.Run, s *area.SettingAdvice) (int64, error)
 	OfferTask(ctx context.Context, run *area.Run, t *area.TaskOffer) (int64, error)
 	AttachShot(ctx context.Context, id int64, run *area.Run, shot string) error
 	QualityRange(run *area.Run) (from, until int64)
@@ -98,7 +102,10 @@ func (f *Filer) FileOutput(ctx context.Context, run *area.Run, o *area.Outcome) 
 	home, _ := f.h.Areas().Get(run.Area)
 
 	for _, j := range run.Output.Jobs {
-		id, err := f.h.Tracker().File(ctx, area.JobIssue(&home, &j))
+		issue := area.JobIssue(&home, &j)
+		issue.Once = true
+
+		id, err := f.h.Tracker().File(ctx, issue)
 		keep(&o.Issues, id, err)
 	}
 
@@ -117,6 +124,49 @@ func (f *Filer) FileOutput(ctx context.Context, run *area.Run, o *area.Outcome) 
 		}
 
 		o.Actions = append(o.Actions, fmt.Sprintf("asked the user to turn instruction #%d off", ask.Instruction))
+	}
+}
+
+// FilePlanned files the run's issues that are items of the agent's own plans and refuses each other one.
+func (f *Filer) FilePlanned(ctx context.Context, run *area.Run, o *area.Outcome) {
+	run.Output.Issues = slices.DeleteFunc(slices.Clone(run.Output.Issues), func(is area.Issue) bool {
+		if areaplan.Has(f.h.Root(), run.Area, is.Item) {
+			return false
+		}
+
+		o.Errors = append(o.Errors, fmt.Sprintf("issue %q not filed: a message run files only items of your own plans, "+
+			"`item` `<slug> N` with the file `plans/<slug>.md`", is.Title))
+
+		return true
+	})
+
+	f.fileAreaIssues(ctx, run, o, tracker.OriginArea+run.Area)
+}
+
+// FileSettings files the run's setting recommendations; a refused one names its reason and leaves the others.
+func (f *Filer) FileSettings(ctx context.Context, run *area.Run, o *area.Outcome) {
+	if len(run.Output.Settings) == 0 {
+		return
+	}
+
+	if !hasOutput(f.h.Sessions().Roles(), run.Area, features.OutputSettings) {
+		o.Errors = append(o.Errors, run.Area+" settings are not accepted")
+
+		return
+	}
+
+	for i := range run.Output.Settings {
+		s := &run.Output.Settings[i]
+
+		id, err := f.h.AreaSetting(ctx, run, s)
+		if err != nil {
+			o.Errors = append(o.Errors, fmt.Sprintf("setting %s: %v", s.Key, err))
+
+			continue
+		}
+
+		o.Settings = append(o.Settings, id)
+		o.Actions = append(o.Actions, fmt.Sprintf("recommended %s = %s (proposal %d)", s.Key, s.Value, id))
 	}
 }
 
@@ -139,7 +189,12 @@ func (f *Filer) CloseApproval(ctx context.Context, run *area.Run, c *area.CheckR
 		return false
 	}
 
-	_, ask, err := f.h.Runs().CloseCheck(ctx, run.Area, run.ID, c)
+	res := *c
+	if body := strings.TrimSpace(c.Body); c.Result == area.CheckFailed && body != "" {
+		res.Text += "\n\n" + body
+	}
+
+	_, ask, err := f.h.Runs().CloseCheck(ctx, run.Area, run.ID, &res)
 	if err != nil {
 		o.Errors = append(o.Errors, err.Error())
 
@@ -151,7 +206,7 @@ func (f *Filer) CloseApproval(ctx context.Context, run *area.Run, c *area.CheckR
 	if c.Result == area.CheckUser {
 		f.handApproval(ctx, &k, c.Command, ask, o)
 	} else {
-		f.h.Runner().CheckApproval(ctx, k.Item, k.Bind, run.Area, c.Result, c.Text)
+		f.h.Runner().CheckApproval(ctx, k.Item, k.Bind, run.Area, res.Result, res.Text)
 	}
 
 	return true
@@ -501,6 +556,26 @@ func (f *Filer) closeCheck(ctx context.Context, run *area.Run, c *area.CheckResu
 	if err != nil {
 		o.Errors = append(o.Errors, fmt.Sprintf("check %d follow-up: %v", c.ID, err))
 	}
+
+	if err = f.tellPlanOwner(ctx, item, c, id); err != nil {
+		o.Errors = append(o.Errors, fmt.Sprintf("check %d plan owner: %v", c.ID, err))
+	}
+}
+
+// tellPlanOwner starts a run of the owner of the plan item belongs to with the failed check c and its follow-up issue.
+func (f *Filer) tellPlanOwner(ctx context.Context, item int64, c *area.CheckResult, followUp int64) error {
+	it, ok, err := f.h.Tracker().PlanItemOf(ctx, f.h.ReadDB(), item)
+	if err != nil || !ok || !areaplan.Has(f.h.Root(), it.Owner(), it.Ref) {
+		return err
+	}
+
+	if _, known := f.h.Areas().Get(it.Owner()); !known {
+		return nil
+	}
+
+	_, err = f.h.Runs().SayOnce(ctx, it.Owner(), patrolName, areaplan.CheckFailed(&it, c.ID, followUp, c.Text), bus.Topic{})
+
+	return err
 }
 
 // checkFollowUp files the issue a failed check of item asks for and has the agent told when it settles.
@@ -598,21 +673,13 @@ func (f *Filer) fileAreaIssues(ctx context.Context, run *area.Run, o *area.Outco
 	}
 
 	for k, id := range ids {
-		var errs []error
-
-		for _, shot := range issues[k].Shots {
-			errs = append(errs, f.h.AttachShot(ctx, id, run, shot))
-		}
-
-		if err = errors.Join(errs...); err != nil {
-			o.Errors = append(o.Errors, err.Error())
-
-			continue
-		}
-
 		o.Issues = append(o.Issues, id)
 
-		if run.Area == area.Renovator && chain[k].PlanRef != "" {
+		if err = f.attachShots(ctx, run, id, chain[k].Found, issues[k].Shots); err != nil {
+			o.Errors = append(o.Errors, fmt.Sprintf("#%d filed, shot not attached: %v", id, err))
+		}
+
+		if chain[k].Found || areaplan.Has(f.h.Root(), run.Area, chain[k].PlanRef) {
 			continue
 		}
 
@@ -620,6 +687,34 @@ func (f *Filer) fileAreaIssues(ctx context.Context, run *area.Run, o *area.Outco
 			o.Errors = append(o.Errors, err.Error())
 		}
 	}
+}
+
+// attachShots attaches the answer's shots to issue id; an issue filed before gets only the names it holds no shot of.
+func (f *Filer) attachShots(ctx context.Context, run *area.Run, id int64, found bool, shots []string) error {
+	held := map[string]bool{}
+
+	if found && len(shots) > 0 {
+		arts, err := f.h.Tracker().Artifacts(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		for i := range arts {
+			if arts[i].Kind == tracker.ArtShot {
+				held[arts[i].Label] = true
+			}
+		}
+	}
+
+	var errs []error
+
+	for _, shot := range shots {
+		if !held[filepath.Base(shot)] {
+			errs = append(errs, f.h.AttachShot(ctx, id, run, shot))
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 // refusedBlock is the whole commands of the refused calls with the audit ids, for an issue body; a command that looks
@@ -677,7 +772,7 @@ func (f *Filer) areaChain(run *area.Run, o *area.Outcome, origin string) []track
 	for k := range issues {
 		is := &issues[k]
 		item := tracker.ChainItem{Category: tracker.Category(is.Kind), Origin: origin, Title: is.Title,
-			Body: is.Body, PlanRef: is.Item, After: is.After}
+			Body: is.Body, PlanRef: is.Item, After: is.After, Once: true}
 
 		switch {
 		case is.Level == "":

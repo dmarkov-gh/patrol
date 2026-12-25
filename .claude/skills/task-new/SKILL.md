@@ -1,6 +1,6 @@
 ---
 name: task-new
-description: Turn a problem into a Jira issue, or an epic when it needs several tasks, and start it — research it through agents, draft summary and description, create the issue through the Jira MCP once the user confirms, and open its planner; a chat hands its findings over and closes. Use for `/task-new <problem>`, or when asked to file or start a task from a problem.
+description: Turn a problem into a Jira issue, or an epic when it needs several tasks, and start it — research it, draft summary and description, create the issue through the Jira MCP once the user confirms, and open its planner; a chat hands its findings over and closes. Use for `/task-new <problem>`, or when asked to file or start a task from a problem.
 argument-hint: <problem in your own words>
 ---
 
@@ -12,8 +12,8 @@ task is a follow-up: that chat stays open and runs no `chat done`. In the repos 
 `--trees DIR…`) the conversation and the code in its worktrees are part of it; the new task takes each worktree as a
 part, and its work starts now. Create nothing in Jira before step 3's answer.
 
-1. **Research**, after `scripts/patrol repos-sync` of the repos it reads, through parallel agents as the `research`
-   skill does: the code (Explore; what each repo is, its tags, dependencies and limits: `scripts/patrol repos list`, `repos get REPO`), stage state (`k8s` skill), and duplicates among
+1. **Research**, after `scripts/patrol repos-sync` of the repos it reads, as step 2 of the `research`
+   skill says: the code (Explore; what each repo is, its tags, dependencies and limits: `scripts/patrol repos list`, `repos get REPO`), stage state (`k8s` skill), and duplicates among
    unclosed issues (a Jira MCP search, `text ~ "<words>" AND statusCategory != Done`). Skip what the chat already
    established, and what a `_work/tasks/research/<slug>/report.md` the user names holds: read it instead. Collect where
    the problem lives, the evidence, the repos it touches. A likely duplicate → ask whether to start it instead.

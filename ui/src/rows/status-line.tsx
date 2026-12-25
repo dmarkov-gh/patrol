@@ -29,7 +29,7 @@ function StatusLine({
   return (
     <a
       href={to}
-      className="relative z-10 mt-0.5 flex w-fit max-w-full items-start gap-1.5 text-[11.5px] leading-snug text-mute hover:text-fg"
+      className="relative z-10 mt-0.5 flex w-fit max-w-full items-start gap-1.5 text-meta leading-snug text-mute hover:text-fg phone:[&_.whitespace-nowrap]:whitespace-normal"
     >
       <span className="flex size-4 flex-none items-center justify-center">
         <TypeIcon small icon={icon} tone={tone} title={title} />

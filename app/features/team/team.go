@@ -139,7 +139,8 @@ func commands() []sdk.Command {
 
 	return slices.Concat(
 		[]sdk.Command{
-			sdk.PageCommand(sdk.CmdAreaAsk, id, sdk.Enum("answer", "done", "refused", "reply"), answer).OnTailnet(),
+			sdk.PageCommand(sdk.CmdAreaAsk, id, sdk.Enum("answer", "done", "refused", "reply", "option"),
+				sdk.Field("option", sdk.ArgSlug).Opt(), answer),
 			sdk.PageCommand(sdk.CmdAgentChat, append(slices.Clone(launch), sdk.Field("text", sdk.ArgText).Opt())...),
 			sdk.PageCommand(sdk.CmdAgentSketch, launch...),
 			sdk.PageCommand(sdk.CmdIntake, sdk.Enum("leader", "steward", "foreman", "inspector"), sdk.Enum("state", "on", "off")).
@@ -153,7 +154,7 @@ func commands() []sdk.Command {
 
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
-	everywhere := []string{sdk.AllRoutes, "pocket"}
+	everywhere := []string{sdk.AllRoutes}
 
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
@@ -176,6 +177,8 @@ func Declaration() sdk.Module {
 				OwnDeadline: true, Does: []string{"settles ended area runs", "starts what area agents wait for"}}),
 			job(&sdk.JobSpec{ID: JobAgentAct, Rank: 430, Class: sdk.JobClassLoop, Label: "Agent acts",
 				Does: []string{"listens on the act socket", "carries out a chat's answer"}}),
+			job(&sdk.JobSpec{ID: JobLandedPages, Rank: 435, Class: sdk.JobClassLoop, Label: "Landed pages",
+				Does: []string{"listens on the landed socket", "serves pages to expert calls"}}),
 		},
 		Commands: commands(),
 		Reclaim: []sdk.Reclaim{
@@ -210,6 +213,7 @@ func (t *Team) Module() sdk.Module {
 		JobRuleCites:     t.h.CountRuleCites,
 		sdk.JobAreas:     t.areas,
 		JobAgentAct:      t.h.ServeAgentActs,
+		JobLandedPages:   t.h.ServeLandedPages,
 	}
 
 	for i := range m.Jobs {

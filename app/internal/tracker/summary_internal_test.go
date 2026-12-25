@@ -56,8 +56,8 @@ func TestSummarize(t *testing.T) {
 			Asks: []Ask{{ID: 1, Answered: 250, AnswerKey: "Rework", Options: land}}}, nil, false},
 		{"cause and result", ItemView{Docs: map[string]json.RawMessage{
 			DocGroom:  json.RawMessage(`{"cause":"the cause","fix":[],"done_when":[]}`),
-			DocResult: json.RawMessage(`{"subject":"s","lines":["one","two"]}`)}}, func(s *ItemSummary) bool {
-			return s.Cause == "the cause" && slices.Equal(s.Result, []string{"one", "two"})
+			DocResult: json.RawMessage(`{"subject":"s","lines":["one","two"],"changed_note":"now it works"}`)}}, func(s *ItemSummary) bool {
+			return s.Cause == "the cause" && slices.Equal(s.Result, []string{"one", "two"}) && s.ChangedNote == "now it works"
 		}, false},
 		{"settled after dropLean", ItemView{State: StateDone, Steps: []Step{code}},
 			func(s *ItemSummary) bool { return s.Trail == nil }, false},

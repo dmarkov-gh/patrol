@@ -481,7 +481,7 @@ const reclaimText = (r: DiskRow) => decimal(r.reclaimable) + (r.percent == null 
 
 function DiskTable({ rows }: { rows: DiskRow[] }) {
   return (
-    <div className="mt-1 grid w-fit grid-cols-[auto_auto_auto_auto] gap-x-4 gap-y-0.5 text-[11.5px] text-mute tabular-nums">
+    <div className="mt-1 grid w-fit grid-cols-[auto_auto_auto_auto] gap-x-4 gap-y-0.5 text-meta text-mute tabular-nums">
       {rows.map(r => (
         <Fragment key={r.type}>
           <span>{typeName(r.type)}</span>
@@ -568,7 +568,33 @@ function ForeignLine({ c }: { c: ContainerRow }) {
   )
 }
 
-const foreignOf = (b: Board) => (b.docker_usage?.up && !b.docker_usage.error ? (b.docker_usage.foreign ?? []) : [])
+// A running container of a `patrol make` run.
+function OwnLine({ c }: { c: ContainerRow }) {
+  return (
+    <PatrolRow lead={<Box className="size-4 text-faint" aria-hidden />} title={c.name} titleClass={MONO}>
+      <Meta
+        items={[
+          'running',
+          c.run ? (
+            <span key="r">
+              patrol make run <span className={MONO}>{c.run}</span>
+            </span>
+          ) : (
+            'patrol make'
+          ),
+          <span key="i" className={MONO}>
+            {c.image}
+          </span>,
+          c.since ? <Age key="a" epoch={c.since} /> : null,
+        ]}
+      />
+    </PatrolRow>
+  )
+}
+
+const usageRead = (b: Board) => (b.docker_usage?.up && !b.docker_usage.error ? b.docker_usage : undefined)
+const foreignOf = (b: Board) => usageRead(b)?.foreign ?? []
+const ownOf = (b: Board) => usageRead(b)?.own ?? []
 
 // The namespaces by name, while the cluster reads up.
 function namespaceMap(b: Board): Map<string, NamespaceRow> {
@@ -605,6 +631,9 @@ export function PowerPanel({ b, name }: { b: Board; name: string }) {
         <div className={CHILDREN}>
           <UseLine b={b} />
           <DiskLine b={b} />
+          {ownOf(b).map(c => (
+            <OwnLine key={c.name} c={c} />
+          ))}
           {foreign.map(c => (
             <ForeignLine key={c.name} c={c} />
           ))}
@@ -649,7 +678,7 @@ export function PowerSpot({ b, units, wide }: { b: Board; units: PowerUnit[]; wi
               key={u.name}
               href={featureHref(u.name)}
               title={[nameOf(u), ...items.map(f => f.text)].join(' · ')}
-              className="min-w-0 truncate font-mono text-[11px] hover:underline"
+              className="min-w-0 truncate font-mono text-time hover:underline"
             >
               {nameOf(u)}
               {items.map((f, n) => (
@@ -757,6 +786,16 @@ export function PowerWidget({ b }: { b: Board }) {
               </div>,
             ]
           : []),
+        ...ownOf(b).map(c => (
+          <div key={'o-' + c.name} className={CHILDREN}>
+            <WRow
+              lead={<Box className="size-3.5 text-faint" aria-hidden />}
+              refText={c.name}
+              title={`${c.run ? `patrol make run ${c.run}` : 'patrol make'} · ${c.image}`}
+              right={c.since ? <Age epoch={c.since} className="text-faint" /> : null}
+            />
+          </div>
+        )),
         ...foreignOf(b).map(c => (
           <div key={'c-' + c.name} className={CHILDREN}>
             <WRow

@@ -88,7 +88,7 @@ func PhoneLand(in *Input, a *tracker.Ask) error {
 // hasDir ignores letter case, as the file system may.
 func hasDir(p, dir string) bool { return strings.HasPrefix(strings.ToLower(p), dir) }
 
-// phoneLandMoved says the worktree no longer holds the change the ask was put on and, once answered, the phone showed.
+// phoneLandMoved says the worktree no longer holds the change the ask was put on and, once answered, the Land names.
 func phoneLandMoved(in *Input, a *tracker.Ask) bool {
 	k := slices.IndexFunc(in.Steps, func(s tracker.Step) bool { return s.ID == a.Step })
 
@@ -109,8 +109,8 @@ func NewestAnswer(asks []tracker.Ask) *tracker.Ask {
 	return newest
 }
 
-// phoneLand is the phone's Land of this attempt no other answer came after, nil for none.
-func phoneLand(in *Input) *tracker.Ask {
+// boundLand is the phone's or the deputy's Land of this attempt no other answer came after, nil for none.
+func boundLand(in *Input) *tracker.Ask {
 	a := NewestAnswer(in.Asks)
 	if a == nil || a.Tree == "" || answerAction(a) != tracker.ActLand ||
 		!slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.ID == a.Step }) {
@@ -120,18 +120,31 @@ func phoneLand(in *Input) *tracker.Ask {
 	return a
 }
 
-// PhoneTree is the change hash the issue's newest answer, a phone's Land, holds for; empty for any other answer.
-func PhoneTree(in *Input) string {
-	if a := phoneLand(in); a != nil {
+// BoundTree is the one change hash the issue may land: that of its newest answer, a phone's or the deputy's Land, else
+// of its given before:land approval; empty when neither binds it.
+func BoundTree(in *Input) string {
+	if a := boundLand(in); a != nil {
+		return a.Tree
+	}
+
+	if a := in.Item.Approving(tracker.BindBeforeLand); a != nil && !a.Open && a.Answer == tracker.ApprovalGiven {
 		return a.Tree
 	}
 
 	return ""
 }
 
-// PhoneLandVoid says the issue's newest answer is a phone's Land that no longer holds, so the land is asked again.
-func PhoneLandVoid(in *Input) bool {
-	a := phoneLand(in)
+// LandVoid says the issue's newest answer is a phone's or the deputy's Land that no longer holds, so the land is asked
+// again.
+func LandVoid(in *Input) bool {
+	a := boundLand(in)
 
-	return a != nil && PhoneLand(in, a) != nil
+	switch {
+	case a == nil:
+		return false
+	case a.By == tracker.AuthorDeputy:
+		return len(in.Conflict) > 0 || phoneLandMoved(in, a) || in.DeputyVoid
+	}
+
+	return PhoneLand(in, a) != nil
 }

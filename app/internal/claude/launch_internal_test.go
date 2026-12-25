@@ -36,6 +36,18 @@ func TestRoleArgs(t *testing.T) {
 	}
 }
 
+func TestOnly(t *testing.T) {
+	t.Parallel()
+
+	argv := []string{"claude", "--print", "--settings", "s"}
+	want := []string{"claude", "--tools", "Read,Grep", "--no-session-persistence", "--print", "--settings", "s"}
+	was := slices.Clone(argv)
+
+	if got := Only(argv, "Read", "Grep"); !slices.Equal(got, want) || !slices.Equal(argv, was) {
+		t.Errorf("%v: %v, want %v", was, got, want)
+	}
+}
+
 func TestNarrow(t *testing.T) {
 	t.Parallel()
 

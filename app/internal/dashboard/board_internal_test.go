@@ -777,10 +777,13 @@ func TestSidebarReleaseWaits(t *testing.T) {
 
 	start, done, released := "In Progress", "done", "Finished"
 	b := &Board{man: testMan, Statuses: tasktracker.Statuses{Start: start, Done: []string{released}},
-		Tasks: []tasks.Task{{Key: "A-1", Summary: "open", Status: &start, Stage: &done}, {Key: "A-2", Status: &released, Stage: &done}}}
+		Tasks: []tasks.Task{{Key: "A-1", Summary: "open", Status: &start, Stage: &done}, {Key: "A-2", Status: &released, Stage: &done},
+			{Key: "A-3", Status: &released, Stage: &done}},
+		Holds: map[string][]string{"A-3": {"Next item #1, tick or drop it: x"}}}
 
+	asks := features.SidebarWord{Text: askLabel, Tone: features.ToneYou}
 	got := TaskRows(b)[1:]
-	want := []features.SidebarRow{taskRowOf("A-1", features.ToneYou, features.SidebarWord{Text: askLabel, Tone: features.ToneYou})}
+	want := []features.SidebarRow{taskRowOf("A-1", features.ToneYou, asks), taskRowOf("A-3", features.ToneYou, asks)}
 
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("task rows\n got %+v\nwant %+v", got, want)
@@ -833,7 +836,7 @@ func TestSidebarFitsOneEvent(t *testing.T) {
 		key, shown, chat := fmt.Sprintf("DEMO-%d", 100+i), i < 10, i == 8 || i == 9
 		row := tasks.Task{Key: key, Summary: long, Status: &start, Stage: &research, PlannerRan: true}
 		s := session.Session{Name: key, Kind: session.KindPlanner, Task: key,
-			Workspace: "0F221057-0320-41B7-8CB3-083C8D927D95", Surface: "83F4E6A4-5246-4DB8-A412-9CE7B059FA6C", Title: key}
+			Workspace: fmt.Sprintf("0F221057-0320-41B7-8CB3-083C8D927D%02d", i), Surface: "83F4E6A4-5246-4DB8-A412-9CE7B059FA6C", Title: key}
 
 		b.Watch = append(b.Watch, mrwatch.TaskOut{Key: key, Events: []string{long, long}, Fresh: []string{long}})
 
@@ -876,7 +879,7 @@ func TestSidebarFitsOneEvent(t *testing.T) {
 			rows[i].Feature = feature
 		}
 
-		s.Features = append(s.Features, shownRows(b, rows, shownPage(&s))...)
+		s.Features = append(s.Features, shownRows(b, rows, s.Page)...)
 	}
 
 	if !slices.ContainsFunc(s.Features, func(r features.SidebarRow) bool { return r.Key == "p:951" && r.Lit == nil }) {
@@ -1422,6 +1425,32 @@ func TestAlertfListsWithoutJournal(t *testing.T) {
 	})
 }
 
+func TestConfigPendingAlert(t *testing.T) {
+	t.Parallel()
+
+	b, _ := journaled(t)
+	alerts := func() []web.Alert {
+		d := &web.Dashboard{}
+
+		b.View(func(n *Board) { dashboardHead(n, d) })
+
+		return d.Alerts
+	}
+
+	b.SetConfigPending([]string{"issues.cpus"})
+
+	got := alerts()
+	if len(got) != 1 || got[0].ID != "" || !got[0].Notice || !strings.Contains(got[0].Text, "issues.cpus") {
+		t.Fatalf("alerts %+v, want one notice without id naming the key", got)
+	}
+
+	b.SetConfigPending(nil)
+
+	if got = alerts(); len(got) != 0 {
+		t.Errorf("alerts %+v, want none", got)
+	}
+}
+
 func TestFailfRecordsOneEventPerFingerprint(t *testing.T) {
 	t.Parallel()
 
@@ -1603,18 +1632,15 @@ func TestPublishSidebarRows(t *testing.T) {
 	})
 
 	for _, c := range []struct {
-		page, wide string
-		on, shown  bool
+		page  string
+		shown bool
 	}{
 		{page: "patrol/feature/backups/runs", shown: true},
 		{page: "patrol/feature/backups-old"},
 		{page: "tasks"},
-		{page: "patrol/feature/backups", on: true, wide: "tasks"},
-		{page: "tasks", on: true, wide: "patrol/feature/backups", shown: true},
-		{page: "patrol/feature/backups", on: true, shown: true},
-		{page: "tasks", wide: "patrol/feature/backups"},
+		{page: "patrol/feature/backups", shown: true},
 	} {
-		b.Update(func(n *Board) { n.Page, n.Wide, n.WideRoute = c.page, c.on, c.wide })
+		b.Update(func(n *Board) { n.Page = c.page })
 		b.publishOnce(t.Context(), 4, "", "")
 
 		if strings.Contains(got, `"paged"`) != c.shown {

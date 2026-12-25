@@ -344,6 +344,8 @@ func (s *Sections) leaderRows() *leader.Rows {
 	r.Foreman.StuckAfter, _ = fieldOf[*time.Duration](s.by["tasks"], "stuck_after")
 	r.Inspector.Slots, _ = fieldOf[*int](s.by["reviews"], "slots")
 	r.Inspector.StaleAfter, _ = fieldOf[*time.Duration](s.by["reviews"], "stale_after")
+	r.Foreman.Steps, _ = fieldOf[map[string]leader.StepLimit](s.by["tasks"], "steps")
+	r.Inspector.Steps, _ = fieldOf[map[string]leader.StepLimit](s.by["reviews"], "steps")
 
 	return &r
 }

@@ -125,7 +125,7 @@ export function RuleLine({ r }: { r: RuleRow }) {
               </span>
             ) : null,
             matched,
-            <Age key="age" epoch={r.created} className="text-[11px] text-faint" />,
+            <Age key="age" epoch={r.created} className="text-time text-faint" />,
           ]}
         />
       )}
@@ -138,7 +138,7 @@ const toggle = (list: string[], name: string) => (list.includes(name) ? list.fil
 const PICK_LIMIT = 3
 const SEARCH_LIMIT = 10
 
-const NOTE = 'px-2.5 py-1.5 font-mono text-[11.5px] text-faint'
+const NOTE = 'px-2.5 py-1.5 font-mono text-meta text-faint'
 
 // Picks first, then unpicked matches: PICK_LIMIT for an empty query, else SEARCH_LIMIT; `more` counts the rest.
 export function pickShown(all: string[], picked: string[], query: string): { shown: string[]; more: number } {
@@ -175,7 +175,7 @@ function PickPanel({
           value={query}
           onValueChange={setQuery}
           placeholder={`Search ${name.toLowerCase()}…`}
-          className="mb-1 h-8 w-full rounded-lg border border-line bg-transparent px-2.5 text-[13px] outline-none"
+          className="mb-1 h-8 w-full rounded-lg border border-line bg-transparent px-2.5 text-body outline-none"
         />
         <Command.List>
           {all.length ? (
@@ -185,7 +185,7 @@ function PickPanel({
                 value={x}
                 data-checked={picked.includes(x)}
                 onSelect={() => onPick(toggle(picked, x))}
-                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] outline-none select-none data-[selected=true]:bg-hover"
+                className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-body outline-none select-none data-[selected=true]:bg-hover"
               >
                 <Check className={clsx('size-3.5 flex-none', !picked.includes(x) && 'invisible')} />
                 {x}
@@ -300,7 +300,7 @@ export function AddRule() {
   return (
     <form className="flex flex-col gap-1.5 border-t border-line px-3 py-2" onSubmit={e => e.preventDefault()}>
       <RuleForm />
-      <p className="text-[11.5px] text-mute">{PRECEDENCE}</p>
+      <p className="text-meta text-mute">{PRECEDENCE}</p>
     </form>
   )
 }

@@ -41,7 +41,10 @@ func syncFacts() []web.RepoFact {
 func TestFillMergeBlocked(t *testing.T) {
 	t.Parallel()
 
-	const url = "https://git.example/g/r/-/merge_requests/1"
+	const (
+		url     = "https://git.example/g/r/-/merge_requests/1"
+		running = "https://git.example/g/r/-/merge_requests/3"
+	)
 
 	n := &Board{
 		man: testMan,
@@ -50,8 +53,12 @@ func TestFillMergeBlocked(t *testing.T) {
 			{ID: 2, Step: "code", MR: url},
 			{ID: 3, Step: labelAwaitMerge, MR: "https://git.example/g/r/-/merge_requests/2"},
 			{ID: 4, Step: labelAwaitMerge},
+			{ID: 5, Step: labelAwaitMerge, MR: running},
 		}},
-		MRs: []mrwatch.MROut{{URL: url, MergeStatus: "discussions_not_resolved", Unresolved: 4}},
+		MRs: []mrwatch.MROut{
+			{URL: url, MergeStatus: "discussions_not_resolved", Unresolved: 4},
+			{URL: running, Pipeline: new("running")},
+		},
 	}
 
 	var row sideTask
@@ -63,8 +70,12 @@ func TestFillMergeBlocked(t *testing.T) {
 		got[k] = p.Blocked
 	}
 
-	if want := []string{"no approval · 4 open threads", "", "", ""}; !slices.Equal(got, want) {
+	if want := []string{"no approval · 4 open threads", "", "", "", "ci"}; !slices.Equal(got, want) {
 		t.Errorf("blocked %q, want %q", got, want)
+	}
+
+	if tone := row.PartRows[4].Tone; tone != features.ToneWork {
+		t.Errorf("tone %q, want %q", tone, features.ToneWork)
 	}
 
 	if b := n.PartRows["K-1"][0].Blocked; b != "" {
@@ -203,6 +214,10 @@ func TestTaskRows(t *testing.T) {
 	asks := SidePart{ID: 4, Name: "ops", Step: "asks you", Class: ClassYou}
 	stalled := SidePart{ID: 5, Name: "ci", Step: tracker.StepPlan, Class: ClassStalled}
 
+	draft := SidePart{ID: 6, Name: "app", Step: tracker.StepTeamReview, Class: ClassAway, MR: "https://git.example/g/r/-/merge_requests/2"}
+
+	replies := SidePart{ID: 7, Name: "post", Step: tracker.StepTeamReview, Class: ClassYou, MR: "https://git.example/g/r/-/merge_requests/3"}
+
 	n := &Board{man: testMan, Browse: "https://x/browse/",
 		Tasks: []tasks.Task{
 			{Key: "A-10", Stage: new(tasks.StageParts)},
@@ -211,12 +226,16 @@ func TestTaskRows(t *testing.T) {
 			{Key: "B-2", Stage: new(tasks.StageResearch), Chat: "chat-B-2"},
 			{Key: "B-3", Stage: new(tasks.StageResearch)},
 			{Key: "B-4", Stage: new(tasks.StageParts), Asks: true},
+			{Key: "C-1", Stage: new(tasks.StageParts), Epic: true, Led: true, Children: []tasks.EpicChild{
+				{Key: "C-2", Status: "Released"}, {Key: "C-3", BlockedBy: []string{"C-4"}}, {Key: "C-4"}, {Key: "C-5"}}},
 		},
+		Statuses: tasktracker.Statuses{Done: []string{"Released"}},
 		PartAsks: map[string]int{"B-4": 1},
-		PartRows: map[string][]SidePart{"A-9": {code, team, merge, stalled}, "A-10": {team}, "B-1": {code}, "B-4": {asks}},
-		MRs:      []mrwatch.MROut{{URL: merge.MR}},
-		Sessions: []session.Session{{Name: "A-9", Kind: session.KindPlanner, Task: "A-9", Workspace: "WS-9"},
-			{Name: "chat-B-2", Kind: session.KindChat, Task: "B-2", Workspace: "WS-C"}, {Name: "B-4", Kind: session.KindPlanner, Task: "B-4"}}}
+		PartRows: map[string][]SidePart{"A-9": {code, team, merge, stalled}, "A-10": {team, draft}, "B-1": {code}, "B-4": {asks, replies}},
+		MRs:      []mrwatch.MROut{{URL: merge.MR}, {URL: draft.MR, Draft: true}, {URL: replies.MR, Reviewers: []string{"ann"}}},
+		Sessions: []session.Session{{Name: "A-9", Kind: session.KindPlanner, Task: "A-9", Workspace: "WS-9", Surface: "S-9"},
+			{Name: "chat-1", Kind: session.KindChat, Workspace: "WS-9", Surface: "S-1"},
+			{Name: "chat-B-2", Kind: session.KindChat, Task: "B-2", Workspace: "WS-C", Surface: "S-C"}, {Name: "B-4", Kind: session.KindPlanner, Task: "B-4"}}}
 
 	lines := func(rows []features.SidebarRow) (out []string) {
 		for i := range rows {
@@ -225,6 +244,10 @@ func TestTaskRows(t *testing.T) {
 
 			if w := r.Workspace; w != nil {
 				line += "|" + w.ID + "," + w.Mode + "," + w.Stop
+
+				if w.Surface != "" {
+					line += "," + w.Surface
+				}
 			}
 
 			if len(r.Right) > 0 {
@@ -238,14 +261,21 @@ func TestTaskRows(t *testing.T) {
 	}
 
 	head := "l:foreman|leader|idle|Tasks|||tasks"
-	shown := []string{head, "t:A-9|task|work|A-9|||task/A-9|WS-9,bell,A-9", "p:2|part|team|web|team-review||task/A-9/part/2",
-		"p:3|part|done|docs|awaits merge|no approval|task/A-9/part/3", "p:5|part|fail|ci|plan||task/A-9/part/5",
+	shown := []string{head, "t:A-9|task|work|A-9|||task/A-9|WS-9,bell,A-9,S-9", "p:2|part|team|web|team-review||task/A-9/part/2",
+		"p:3|part|team|docs|no approval||task/A-9/part/3", "p:5|part|fail|ci|plan||task/A-9/part/5",
 		"t:A-10|task|idle|A-10|||task/A-10|,,A-10", "p:2|part|team|web|team-review||task/A-10/part/2",
+		"p:6|part|you|app|MR draft||task/A-10/part/6",
 		"t:B-2|task|work|B-2|||task/B-2|,,B-2", "x:chat-B-2|||Research chat|||task/B-2|WS-C,row,",
-		"t:B-4|task|you|B-4|||task/B-4|,,B-4|[{asks you you}]", "p:4|part|you|ops|asks you||task/B-4/part/4"}
+		"t:B-4|task|you|B-4|||task/B-4|,,B-4|[{asks you you}]", "p:4|part|you|ops|asks you||task/B-4/part/4",
+		"p:7|part|you|post|team-review||task/B-4/part/7",
+		"t:C-1|task|idle|C-1|||task/C-1|,,C-1|[{1/4 idle} {next 4 idle}]"}
 
 	if got := lines(shownRows(n, TaskRows(n), "")); !slices.Equal(got, shown) {
 		t.Errorf("rows\n got %s\nwant %s", strings.Join(got, "\n     "), strings.Join(shown, "\n     "))
+	}
+
+	if got := sharedTab(n, taskSession(n, session.KindChat, "B-2"), "WS-C"); got != "S-C" {
+		t.Errorf("tab of a chat in patrol's workspace %q, want S-C", got)
 	}
 
 	for page, want := range map[string][]string{
@@ -285,8 +315,23 @@ func TestTaskRows(t *testing.T) {
 		{"H-7", nil, tasks.StageDone, true},
 	} {
 		task := &tasks.Task{Key: c.key, Stage: &c.stage, Status: c.status}
-		if got := sideListed(task, &st); got != c.want {
+		if got := sideListed(task, &st, nil); got != c.want {
 			t.Errorf("sideListed %s (%v) = %v, want %v", c.key, c.status, got, c.want)
+		}
+	}
+
+	for _, task := range []*tasks.Task{
+		{Key: "H-9", Status: status("Released"), Stage: status(tasks.StageDone)}, {Key: "H-10", Status: status("Released"), Epic: true, Led: true},
+	} {
+		if sideListed(task, &st, nil) || !sideListed(task, &st, []string{"Next item #1, tick or drop it: x"}) {
+			t.Errorf("%s, closed in Jira, is not listed by its open Next item alone", task.Key)
+		}
+	}
+
+	for child, want := range map[string]bool{"Released": true, "To Do": false} {
+		epic := &tasks.Task{Key: "H-8", Epic: true, Led: true, Status: status("Hold"), Children: []tasks.EpicChild{{Status: child}}}
+		if got := sideListed(epic, &st, nil); got != want {
+			t.Errorf("sideListed epic with a %s child = %v, want %v", child, got, want)
 		}
 	}
 }
@@ -325,7 +370,13 @@ func TestSidebarFieldsMatchTheScript(t *testing.T) {
 func TestSidebarSyncs(t *testing.T) {
 	t.Parallel()
 
-	s := sidebarOf(&Board{man: testMan, RepoFacts: syncFacts()})
+	b := &Board{man: testMan, RepoFacts: syncFacts()}
+	b.BridgeSurface = "S-bridge"
+
+	s := sidebarOf(b)
+	if s.BridgeSurface != "S-bridge" {
+		t.Errorf("bridge surface %q, want S-bridge", s.BridgeSurface)
+	}
 
 	want := []string{"/r/patrol/_work/spare", "/r/grp/svc", "/r/grp/svc/.claude/worktrees/stray"}
 	if !slices.Equal(s.Syncs, want) {

@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	"patrol/internal/dispatch"
 	"patrol/internal/features"
 )
 
@@ -37,9 +38,14 @@ func (p *Patrol) modules() *features.Registry {
 	p.modOnce.Do(func() {
 		reg, err := Registry(p.manifest, p.outer...)
 		if err == nil {
-			jobs, reclaims := p.jobRuns(), p.reclaimRuns()
+			jobs, cmds, reclaims := p.jobRuns(), p.commandRuns(), p.reclaimRuns()
 			maps.DeleteFunc(jobs, func(id string, _ func(context.Context) error) bool {
 				_, ok := reg.Job(id)
+
+				return !ok
+			})
+			maps.DeleteFunc(cmds, func(name string, _ func(context.Context, string) (bool, error)) bool {
+				_, ok := reg.Command(name)
 
 				return !ok
 			})
@@ -49,7 +55,7 @@ func (p *Patrol) modules() *features.Registry {
 				return !ok
 			})
 
-			reg, err = reg.Bind(jobs, p.commandRuns(), reclaims)
+			reg, err = reg.Bind(jobs, cmds, reclaims)
 		}
 
 		if err != nil {
@@ -101,7 +107,9 @@ func rankKey(s *features.JobSpec) int {
 	return s.Rank
 }
 
-// commandRuns are the run of every command the core binds, by name; it binds none.
+// commandRuns are the run of every command the core binds, by name.
 func (p *Patrol) commandRuns() map[string]func(context.Context, string) (bool, error) {
-	return map[string]func(context.Context, string) (bool, error){}
+	return map[string]func(context.Context, string) (bool, error){
+		dispatch.CmdAwakeMode: p.setAwakeMode,
+	}
 }

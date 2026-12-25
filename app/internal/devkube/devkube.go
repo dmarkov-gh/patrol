@@ -70,7 +70,7 @@ type (
 		Full    string              `yaml:"full"   doc:"the repo's full helm values file --full deploys with; empty refuses --full"`
 		Vars    map[string][]string `yaml:"vars"   doc:"make variables NAME=VALUE per repo that devkube deploy --vars passes"`
 		Hosts   map[string]Host     `yaml:"hosts"  doc:"per UI repo: the repo whose devkube its test step runs on"`
-		Queries map[string]Query    `yaml:"queries" doc:"each a fixed database read: service, args and sql with each {arg} in quotes"`
+		Queries map[string]Query    `yaml:"queries" doc:"each a fixed database read: target, service, args and sql with each {arg} in quotes"`
 
 		Makefile  Makefile `yaml:"makefile"   doc:"the targets and variables of the repos' Makefiles that devkube runs and sets"`
 		RetryWait string   `yaml:"retry_wait" doc:"the deployment a deploy's retry waits for first; empty waits for none"`
@@ -107,6 +107,7 @@ type (
 	// Query is one fixed SELECT: Service names the database, Args the values a caller gives, in order, SQL the statement
 	// with each arg written as '{arg}'.
 	Query struct {
+		Target  string   `yaml:"target"  doc:"the db.targets entry it runs on"`
 		Service string   `yaml:"service" doc:"the service whose database it reads"`
 		Args    []string `yaml:"args"    doc:"the names of the values a caller gives, in order"`
 		SQL     string   `yaml:"sql"     doc:"one SELECT, each arg written as '{arg}'"`
@@ -1368,7 +1369,7 @@ func (c *Config) QueryNames() []string {
 }
 
 // Query renders the named query with values, one per arg, each a lower-case word.
-func (c *Config) Query(name string, values []string) (service, sql string, err error) {
+func (c *Config) Query(name string, values []string) (target, sql string, err error) {
 	q, ok := c.Queries[name]
 	if !ok {
 		return "", "", fmt.Errorf("%w: no query %q; configured: %s", ErrArg, name, strings.Join(c.QueryNames(), "; "))
@@ -1376,6 +1377,10 @@ func (c *Config) Query(name string, values []string) (service, sql string, err e
 
 	if len(values) != len(q.Args) {
 		return "", "", fmt.Errorf("%w: query %s takes %s", ErrArg, name, strings.Join(q.Args, " "))
+	}
+
+	if q.Target == "" {
+		return "", "", fmt.Errorf("%w: query %s: its target is empty", ErrArg, name)
 	}
 
 	sql = q.SQL
@@ -1388,7 +1393,7 @@ func (c *Config) Query(name string, values []string) (service, sql string, err e
 		sql = strings.ReplaceAll(sql, "{"+q.Args[k]+"}", v)
 	}
 
-	return q.Service, sql, nil
+	return q.Target + "/" + q.Service, sql, nil
 }
 
 func (c *Config) validateQueries() error {
@@ -1397,6 +1402,10 @@ func (c *Config) validateQueries() error {
 
 		if !queryName.MatchString(name) || !queryName.MatchString(q.Service) {
 			return fmt.Errorf("%w: queries: %q and its service %q are lower-case words", ErrArg, name, q.Service)
+		}
+
+		if q.Target != "" && !queryName.MatchString(q.Target) {
+			return fmt.Errorf("%w: queries %s: target %q is not a lower-case word", ErrArg, name, q.Target)
 		}
 
 		used := map[string]bool{}

@@ -31,7 +31,7 @@ import (
 type ItemCmd struct {
 	Show   ItemShow   `cmd:"" help:"an issue, part or review with its groom, steps, asks, conversation and files"`
 	Ask    ItemAsk    `cmd:"" help:"one ask by its id with its full text and options, without the item's history"`
-	Answer ItemAnswer `cmd:"" write:"" help:"the user's option on an ask; refused in a session"`
+	Answer ItemAnswer `cmd:"" write:"" help:"the user's option on an ask; your own terminal only"`
 	Resume ItemResume `cmd:"" write:"" help:"puts an item waiting for the user back into its flow; refused in a session"`
 }
 
@@ -120,6 +120,10 @@ func showOne(k *Ctx, a *app.App, kind tracker.Kind, id int64, args ShowArgs) err
 	}
 
 	if v.Proposals, err = proposalRefs(k.Context, a.Proposals, id); err != nil {
+		return err
+	}
+
+	if v.Checks, err = checkRefs(k.Context, a, id); err != nil {
 		return err
 	}
 
@@ -431,13 +435,17 @@ type ItemAnswer struct {
 
 // Run records the answer.
 func (c *ItemAnswer) Run(k *Ctx) error {
-	if k.caller().session != "" {
-		return exitError{errors.New("only the user answers an ask: the page, or item answer in your own terminal"), exitUsage}
+	if err := k.ownTerminal("answers an ask"); err != nil {
+		return err
 	}
 
 	a, err := k.App()
 	if err != nil {
 		return err
+	}
+
+	if err = a.Patrol.CheckAnswer(k.Context, int64(c.Ask), c.Key); err != nil {
+		return issueExit(err)
 	}
 
 	opt, err := a.Tracker.Answer(k.Context, int64(c.Ask), c.Key, strings.Join(c.Text, " "))
@@ -516,8 +524,65 @@ type issueDetail struct {
 	Calls []journal.Event `json:"calls,omitempty"`
 
 	Proposals []proposalRef `json:"proposals,omitempty"`
+	Checks    []checkRef    `json:"checks,omitempty"`
 
 	docs bool // --docs: printIssue also prints the plan's files and the expert calls
+}
+
+type checkRef struct {
+	ID    int64              `json:"id"`
+	Bind  string             `json:"bind"`
+	Delay string             `json:"delay,omitempty"`
+	Due   int64              `json:"due,omitempty"`
+	On    *tracker.EventBind `json:"on,omitempty"`
+	// Seen is `N of M` events for a count above 1.
+	Seen string `json:"seen,omitempty"`
+}
+
+// checkRefs are the item's open checks, oldest first.
+func checkRefs(ctx context.Context, a *app.App, id int64) ([]checkRef, error) {
+	list, err := (&area.Runs{DB: a.DB, Now: time.Now}).OpenChecksOfItem(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("open checks of #%d: %w", id, err)
+	}
+
+	out := make([]checkRef, 0, len(list))
+
+	for i := range list {
+		c := &list[i]
+		r := checkRef{ID: c.ID, Bind: c.Bind, Delay: c.Delay, Due: c.Due, On: c.On}
+
+		if c.On != nil && c.On.Count > 1 {
+			r.Seen = fmt.Sprintf("%d of %d", c.Seen, c.On.Count)
+		}
+
+		out = append(out, r)
+	}
+
+	return out, nil
+}
+
+// checkLine is c as `show` prints it.
+func checkLine(c *checkRef) string {
+	line := fmt.Sprintf("check %d %s", c.ID, c.Bind)
+
+	if c.Delay != "" {
+		line += ", delay " + c.Delay
+	}
+
+	if c.Due != 0 {
+		line += ", due " + stamp(c.Due)
+	}
+
+	if c.On != nil {
+		line += ", on " + c.On.String()
+	}
+
+	if c.Seen != "" {
+		line += ", " + c.Seen
+	}
+
+	return line
 }
 
 type proposalRef struct {
@@ -769,6 +834,9 @@ func printTalk(v *issueDetail) {
 			answer = fmt.Sprintf("closed by attempt %d", closingAttempt(v, ask))
 		case ask.Answered != 0:
 			answer = "answered " + ask.AnswerKey + " " + ask.AnswerText
+			if ask.By == tracker.AuthorDeputy {
+				answer = "answered by " + ask.AnsweredBy() + " " + ask.AnswerKey + " " + ask.AnswerText
+			}
 		}
 
 		fmt.Printf("ask %d: %s — %s\n", ask.ID, firstLine(ask.Question), answer)
@@ -789,6 +857,10 @@ func printTalk(v *issueDetail) {
 
 	for _, p := range v.Proposals {
 		fmt.Printf("proposal %d %s %s\n", p.ID, p.State, p.Path)
+	}
+
+	for i := range v.Checks {
+		fmt.Println(checkLine(&v.Checks[i]))
 	}
 }
 

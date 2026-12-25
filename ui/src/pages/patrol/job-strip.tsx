@@ -27,7 +27,7 @@ export function JobStrip({ ticks }: { ticks?: Tick[] }): ReactNode {
   const ok = runs.filter(t => t.status === 'ok').length
   const width = runs.length * (BAR_W + GAP) - GAP
   const card = (
-    <ul className="space-y-0.5 font-mono text-[11.5px]">
+    <ul className="space-y-0.5 font-mono text-meta">
       {ticks.map(t => (
         <li key={t.id} className="flex justify-between gap-3">
           <span>run {t.id}</span>
@@ -50,7 +50,7 @@ export function JobStrip({ ticks }: { ticks?: Tick[] }): ReactNode {
             )
           })}
         </svg>
-        <span className="text-[11.5px] text-faint tabular-nums">
+        <span className="text-meta text-faint tabular-nums">
           {ok}/{runs.length} ok
         </span>
       </span>

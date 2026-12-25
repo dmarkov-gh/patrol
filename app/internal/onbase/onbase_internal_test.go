@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"patrol/internal/proc"
 )
 
 func put(t *testing.T, dir, rel, text string) {
@@ -138,6 +140,103 @@ func TestRunBuildFails(t *testing.T) {
 	err := Run(t.Context(), &Options{Lane: dir, Pkg: "./p", Tests: []string{"TestNewFile"}}, &out)
 	if !errors.Is(err, ErrNoBuild) || !strings.Contains(out.String(), "undefined: Triple") || !strings.Contains(out.String(), "no test ran") {
 		t.Errorf("err %v, output:\n%s", err, out.String())
+	}
+}
+
+// rootRepo is a repo on branch with its module at the root and a wrong Double.
+func rootRepo(t *testing.T, branch string) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	put(t, dir, "go.mod", "module m\n\ngo 1.21\n")
+	put(t, dir, "p/p.go", baseCode)
+	git(t, dir, "init", "-q", "-b", branch)
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "init")
+
+	return dir
+}
+
+const doubleTest = "package p\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n" +
+	"func TestDouble(t *testing.T) {\n\tb, err := os.ReadFile(\"testdata/x.txt\")\n\tif err != nil {\n\t\tt.Fatal(err)\n\t}\n\n" +
+	"\tif Double(2) != 4 {\n\t\tt.Fatal(\"Double(2) is not 4 with\", string(b))\n\t}\n}\n"
+
+func TestRunRootModule(t *testing.T) {
+	t.Parallel()
+
+	dir := rootRepo(t, "master")
+	git(t, dir, "update-ref", "refs/remotes/origin/master", "HEAD")
+	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+
+	put(t, dir, "p/p.go", "package p\n\nfunc Double(n int) int { return 2 * n }\n")
+	put(t, dir, "p/p_test.go", doubleTest)
+	put(t, dir, "p/testdata/x.txt", "new")
+
+	var out bytes.Buffer
+
+	if err := Run(t.Context(), &Options{Lane: dir, Pkg: "./p", Tests: []string{"TestDouble"}}, &out); err != nil {
+		t.Fatalf("the test fails on base: %v\n%s", err, out.String())
+	}
+
+	got := out.String()
+	for _, want := range []string{"taken from the worktree: p/p_test.go", "taken from the worktree: p/testdata/x.txt",
+		"Double(2) is not 4 with new"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output lacks %q:\n%s", want, got)
+		}
+	}
+
+	if strings.Contains(got, "worktree: p/p.go") {
+		t.Errorf("code was laid over base:\n%s", got)
+	}
+}
+
+func TestRunNearestBase(t *testing.T) {
+	t.Parallel()
+
+	dir := rootRepo(t, "main")
+	git(t, dir, "update-ref", "refs/remotes/origin/main", "HEAD")
+	git(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
+	put(t, dir, "p/testdata/x.txt", "local")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "local")
+
+	head, err := exec.CommandContext(t.Context(), "git", "-C", dir, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	put(t, dir, "p/p_test.go", doubleTest)
+
+	var out bytes.Buffer
+
+	if err = Run(t.Context(), &Options{Lane: dir, Pkg: "./p", Tests: []string{"TestDouble"}}, &out); err != nil {
+		t.Fatalf("the test fails on base: %v\n%s", err, out.String())
+	}
+
+	if want := "base " + string(head); !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, out.String())
+	}
+}
+
+func TestRunNoModule(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	put(t, dir, "p/p.go", baseCode)
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "add", "-A")
+	git(t, dir, "commit", "-q", "-m", "init")
+
+	err := Run(t.Context(), &Options{Lane: dir, Pkg: "./p", Tests: []string{"TestDouble"}}, &bytes.Buffer{})
+	if err == nil || errors.Is(err, ErrNoBuild) || !strings.Contains(err.Error(), "go.mod") {
+		t.Errorf("err %v, want the missing go.mod named", err)
+	}
+
+	err = Run(t.Context(), &Options{Lane: t.TempDir(), Pkg: "./p", Tests: []string{"TestDouble"}}, &bytes.Buffer{})
+	if proc.ExitCode(err) != 128 {
+		t.Errorf("err %v, want git's own refusal of a dir outside a repo", err)
 	}
 }
 

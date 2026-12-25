@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -330,29 +331,44 @@ func removeLaneFiles(work, lane string) error {
 // SweepDir holds the lane's preview-diff.txt of the sweep before its design step.
 func SweepDir(work, lane string) string { return filepath.Join(work, "issues", "sweeps", lane) }
 
-// Sweep runs `PREVIEW diff --out SweepDir before after`, then `PREVIEW shift after`, in root, PREVIEW being the argv of
-// patrol's preview command; each output, stderr included, comes back on a failed exit too, as both exit 1 on a change.
-func Sweep(ctx context.Context, root, work, lane string, previewCmd []string, before, after string) (
-	diff, shift []byte, diffErr, shiftErr error,
-) {
-	diff, diffErr = runSweep(ctx, root, previewCmd, "diff", "--out", SweepDir(work, lane), before, after)
-	shift, shiftErr = runSweep(ctx, root, previewCmd, "shift", after)
-
-	return diff, shift, diffErr, shiftErr
+// SweepRun is one command of a sweep: its output, stderr included, its failure and how long it took.
+type SweepRun struct {
+	Out  []byte
+	Err  error
+	Took time.Duration
 }
 
-func runSweep(ctx context.Context, root string, previewCmd []string, args ...string) ([]byte, error) {
+// Sweep runs `PREVIEW diff --out SweepDir before after` and `PREVIEW shift after` side by side in root, PREVIEW being the
+// argv of patrol's preview command; each output comes back on a failed exit too, as both exit 1 on a change.
+func Sweep(ctx context.Context, root, work, lane string, previewCmd []string, before, after string) (diff, shift SweepRun) {
+	var wg sync.WaitGroup
+
+	wg.Go(func() {
+		diff = runSweep(ctx, root, previewCmd, "diff", "--out", SweepDir(work, lane), before, after)
+	})
+
+	shift = runSweep(ctx, root, previewCmd, "shift", after)
+
+	wg.Wait()
+
+	return diff, shift
+}
+
+func runSweep(ctx context.Context, root string, previewCmd []string, args ...string) SweepRun {
 	cmd := exec.CommandContext(ctx, previewCmd[0], slices.Concat(previewCmd[1:], args)...)
 	cmd.Dir = root
 	cmd.WaitDelay = time.Second
 	proc.OwnGroup(cmd)
 
+	start := time.Now()
 	out, err := cmd.CombinedOutput()
+	run := SweepRun{Out: out, Took: time.Since(start)}
+
 	if err != nil {
-		return out, fmt.Errorf("%s: %w", args[0], err)
+		run.Err = fmt.Errorf("%s: %w", args[0], err)
 	}
 
-	return out, nil
+	return run
 }
 
 // orphanLaneNames are the lanes with a preview, dump preview or base page log or lock and no worktree dir.
@@ -869,7 +885,7 @@ func (s *Host) StartBeside(ctx context.Context, bin string) (string, error) {
 
 	_ = os.Remove(commitPath)
 
-	url, err := s.runBeside(ctx, bin, besideLock(s.paths.Work), logPath, "preview", "--beside", "--keep")
+	url, err := s.runBeside(ctx, bin, besideLock(s.paths.Work), logPath, nil, "preview", "--beside", "--keep")
 	if err == nil {
 		_ = os.WriteFile(commitPath, []byte(served+"\n"), newFileMode)
 	}
@@ -877,7 +893,7 @@ func (s *Host) StartBeside(ctx context.Context, bin string) (string, error) {
 	return url, err
 }
 
-// StartBesideDump returns the URL of main's page on the dump; a held one is stopped first, never reused.
+// StartBesideDump returns the keyed URL of main's page on the dump; a held one is stopped first, never reused.
 func (s *Host) StartBesideDump(ctx context.Context, bin, dump string) (string, error) {
 	if previewHeld(besideDumpLock(s.paths.Work)) {
 		if err := stopBesideDump(ctx, s.paths.Work, s.ps, io.Discard); err != nil {
@@ -887,11 +903,27 @@ func (s *Host) StartBesideDump(ctx context.Context, bin, dump string) (string, e
 
 	logPath := filepath.Join(stewardRun(s.paths.Work), "preview-beside-dump.log")
 
-	return s.runBeside(ctx, bin, besideDumpLock(s.paths.Work), logPath, "preview", "--beside", "--dump", dump, "--keep")
+	var query string
+
+	keyed := func(cmd *exec.Cmd) (err error) {
+		query, err = keyDump(cmd, "")
+
+		return err
+	}
+
+	url, err := s.runBeside(ctx, bin, besideDumpLock(s.paths.Work), logPath, keyed,
+		"preview", "--beside", "--dump", dump, "--keep")
+	if err != nil {
+		return "", err
+	}
+
+	return url + query, nil
 }
 
-// runBeside starts bin detached on the slot at lock and returns the URL it logs.
-func (s *Host) runBeside(ctx context.Context, bin, lock, logPath string, args ...string) (string, error) {
+// runBeside starts bin detached on the slot at lock and returns the URL it logs; prepare, if any, sets up the command.
+func (s *Host) runBeside(
+	ctx context.Context, bin, lock, logPath string, prepare func(*exec.Cmd) error, args ...string,
+) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(logPath), newDirMode); err != nil {
 		return "", fmt.Errorf("preview log: %w", err)
 	}
@@ -906,6 +938,14 @@ func (s *Host) runBeside(ctx context.Context, bin, lock, logPath string, args ..
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	s.withEpoch(cmd)
 	proc.UtilityCmd(cmd)
+
+	if prepare != nil {
+		if err = prepare(cmd); err != nil {
+			_ = logf.Close()
+
+			return "", err
+		}
+	}
 
 	err = cmd.Start()
 	_ = logf.Close()
@@ -1048,7 +1088,7 @@ func isPreview(ctx context.Context, o stopOpts, pid int) bool {
 		ps = psField
 	}
 
-	names := []string{filepath.Base(self), "patrol", fixtureBinName, baseBinName}
+	names := []string{filepath.Base(self), "patrol", fixtureBinName, baseBinName, landedBinName}
 
 	return slices.Contains(names, filepath.Base(ps(ctx, pid, "comm="))) &&
 		slices.Contains(strings.Fields(ps(ctx, pid, "args=")), "preview")
@@ -1065,7 +1105,8 @@ func psField(ctx context.Context, pid int, field string) string {
 
 // LivePreviews are the holders of the held preview locks under work, by pid.
 func LivePreviews(work string) map[int]string {
-	paths := []string{previewLock(work), besideLock(work), besideDumpLock(work), devLock(work)}
+	paths := []string{previewLock(work), besideLock(work), besideDumpLock(work), devLock(work),
+		landedLock(work, LandedAfter), landedLock(work, LandedBefore)}
 
 	for _, pattern := range []string{laneLock(work, "*"), dumpLock(work, "*"), baseLock(work, "*")} {
 		found, _ := filepath.Glob(pattern)

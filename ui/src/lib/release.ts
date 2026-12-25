@@ -11,6 +11,9 @@ const STEP_TONES: Record<string, Extract<Tone, 'work' | 'done' | 'fail' | 'you'>
 export const stepTone = (v: string): Extract<Tone, 'work' | 'done' | 'fail' | 'you'> | undefined =>
   isLive(v) ? 'work' : STEP_TONES[v]
 
+// A `created` job still waits for earlier stages.
+const isDeploying = (v: string) => v === 'pending' || v === 'running'
+
 export const releaseState = (r: ReleaseRow) => {
   const failed = (['pipeline', 'stage', 'prod'] as const).find(k => r[k] === 'failed')
   if (r.tag === 'not tagged') {
@@ -19,9 +22,9 @@ export const releaseState = (r: ReleaseRow) => {
   }
   if (failed) return failed + ' failed'
   if (r.prod === 'manual') return 'ready for prod'
-  if (isLive(r.prod)) return 'deploying to prod'
+  if (isDeploying(r.prod)) return 'deploying to prod'
   if (r.prod === 'success') return 'on prod'
-  if (isLive(r.stage)) return 'deploying to stage'
+  if (isDeploying(r.stage)) return 'deploying to stage'
   if (isLive(r.pipeline)) return 'building the tag'
   return r.stage === 'success' ? 'on stage' : 'tagged'
 }

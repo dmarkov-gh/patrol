@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { WaitFeature } from '../../api/tracker'
@@ -121,7 +121,7 @@ beforeEach(() => {
   getFeatureSessions.mockReset()
   getFeatureSessions.mockResolvedValue([])
   localStorage.clear()
-  history.replaceState(null, '', '/?wide')
+  Reflect.set(globalThis, 'innerWidth', 1280)
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW * 1000)
 })
@@ -162,12 +162,12 @@ describe('FeaturePage', () => {
   it('shows what as the subtitle and nothing for a feature without it', () => {
     const features = [
       feature({ name: 'issues', what: 'The steward’s work' }),
-      feature({ name: 'os', expert: 'keeper' }),
+      feature({ name: 'docker', expert: 'keeper' }),
     ]
     show('issues', { features })
     expect(screen.getByText('The steward’s work').tagName).toBe('P')
     cleanup()
-    const { container } = show('os', { features })
+    const { container } = show('docker', { features })
     expect(container.querySelector('p')).toBeNull()
   })
 
@@ -485,7 +485,7 @@ describe('FeaturePage', () => {
     })
 
     it('opens the window to a job row an anchor names past it', () => {
-      history.replaceState(null, '', '/?wide#/patrol/feature/many#job-j10')
+      history.replaceState(null, '', '/#/patrol/feature/many#job-j10')
       show('many', many, undefined, 'Jobs')
       expect(section('Jobs')?.querySelector('#job-j10')).not.toBeNull()
       expect(screen.queryByRole('button', { name: /^Show more/ })).toBeNull()
@@ -502,7 +502,7 @@ describe('FeaturePage', () => {
     it('draws ten checks and opens the window to one an anchor names', () => {
       const checks = names.map(n => check({ name: n, target: n + ':1' }))
       const features = [feature({ name: 'many', live_checks: names })]
-      history.replaceState(null, '', '/?wide#/patrol/feature/many#check-j10')
+      history.replaceState(null, '', '/#/patrol/feature/many#check-j10')
       show('many', { checks, features }, undefined, 'Checks')
       expect(section('Live checks')?.querySelector('#check-j10')).not.toBeNull()
       cleanup()
@@ -1071,7 +1071,7 @@ describe('FeaturePage', () => {
 
   it('lands on the devkube row of kind named by the anchor', async () => {
     Element.prototype.scrollIntoView = vi.fn()
-    history.replaceState(null, '', '/?wide#/patrol/feature/kind#' + devkubeAnchor('pictures'))
+    history.replaceState(null, '', '/#/patrol/feature/kind#' + devkubeAnchor('pictures'))
     const { container } = show('kind', {
       power: { units: [{ name: 'kind', on: true, managed: true }] },
       devkubes: [{ context: 'kind-dev', namespace: 'pictures', holder: 'DEMO-101', worktree: '/w', since: NOW - 7200 }],
@@ -1195,21 +1195,21 @@ describe('FeaturePage tabs', () => {
     })
 
     it('opens the Jobs tab for a job anchor and flashes the row', async () => {
-      history.replaceState(null, '', '/?wide#/patrol/feature/tasks#job-mrs')
+      history.replaceState(null, '', '/#/patrol/feature/tasks#job-mrs')
       show('tasks', { jobs: JOBS })
       await waitFor(() => expect(flashed('job-mrs')).toBe(true))
       expect(screen.getByRole('button', { name: 'Jobs' }).getAttribute('aria-current')).toBe('true')
     })
 
     it('opens the Checks tab for a check anchor and flashes the row', async () => {
-      history.replaceState(null, '', '/?wide#/patrol/feature/tasks#check-work-net')
+      history.replaceState(null, '', '/#/patrol/feature/tasks#check-work-net')
       show('tasks')
       await waitFor(() => expect(flashed('check-work-net')).toBe(true))
       expect(screen.getByRole('button', { name: 'Checks' }).getAttribute('aria-current')).toBe('true')
     })
 
     it('opens the tab of an inline page for a page anchor', async () => {
-      history.replaceState(null, '', '/?wide#/patrol/feature/store#page-tables')
+      history.replaceState(null, '', '/#/patrol/feature/store#page-tables')
       show('store', { features: [feature({ name: 'store', pages: ['disk', 'tables'] })] })
       await waitFor(() => expect(flashed('page-tables')).toBe(true))
       expect(screen.getByRole('button', { name: 'Tables' }).getAttribute('aria-current')).toBe('true')
@@ -1249,13 +1249,6 @@ describe('FeaturePage pages', () => {
     show('app', { features: [...FEATURES, feature({ name: 'app', route: 'patrol', pages: ['config'] })] })
     pick('Pages')
     expect(rows()).toEqual(['#/patrol', '#/patrol/feature/app/config'])
-  })
-
-  it('opens the pocket page apart from the panel', () => {
-    show('pocket', { features: [...PAGED, feature({ name: 'pocket', pages: ['pocket'] })] })
-    const link = screen.getByRole('link', { name: /Pocket/ })
-    expect(link.getAttribute('href')).toBe('#/patrol/feature/pocket/pocket')
-    expect(link.getAttribute('target')).toBe('_blank')
   })
 
   it('draws no Pages block for a feature without pages', () => {
@@ -1303,6 +1296,27 @@ describe('FeaturePage pages', () => {
     expect(screen.queryByRole('heading', { name: /^Members/ })).toBeNull()
     expect(screen.queryByRole('heading', { name: /^Pages/ })).toBeNull()
     expect(section('Crew')?.querySelector('a[href="#/patrol/critters/supervisor"]')).not.toBeNull()
+  })
+
+  it('draws the This phone block on the remote page of a paired phone and not on the desktop', () => {
+    const over = { features: [feature({ name: 'remote' })] }
+    show('remote', over)
+    expect(screen.queryByRole('region', { name: 'This phone' })).toBeNull()
+    cleanup()
+    const metas = [
+      ['patrol-entry', 'tailnet'],
+      ['patrol-token', 't'],
+      ['patrol-push-key', 'k'],
+    ].map(([name, content]) => Object.assign(document.createElement('meta'), { name, content }))
+    document.head.append(...metas)
+    try {
+      show('remote', over)
+      const block = screen.getByRole('region', { name: 'This phone' })
+      expect(block.querySelector('[data-push]')).not.toBeNull()
+      expect(within(block).getByRole('button', { name: 'Forget this device' })).toBeTruthy()
+    } finally {
+      metas.forEach(m => m.remove())
+    }
   })
 
   it('opens the UI kit tab from its row in cmux and its route in a browser', () => {

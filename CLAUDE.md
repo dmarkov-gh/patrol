@@ -7,7 +7,8 @@ Working scope: this repo plus every repo and worktree under `REPOS`.
 A checkout there stays clean on its default branch; branches and edits live only in its worktrees.
 Before reading code, pick the checkouts and `scripts/patrol repos-sync REPO…` only those; a `dirty` or `off default`
 line it prints → stop and ask the user what to do with that checkout. A lead or architect step does not stop: it
-follows its agent file and names the line in its report.
+follows its agent file and names the line in its report. A rollout check does not stop either: it names the line in its
+verdict.
 
 Treat the repo as public. Anything naming the employer, its hosts, repos, services, people or Jira project lives in
 `local/`, `config.yml` or `CLAUDE.local.md`; tracked files, examples and commit messages stay site-neutral.
@@ -61,7 +62,9 @@ Detail: `docs/architecture.md`.
 - An expert, the sage or an agent with the area role, answers through `scripts/patrol ask AGENT -f FILE`, never the Agent tool:
   headless, read-only, one typed answer within `team.experts.timeout` and `team.experts.tokens`, recorded on the caller's item or
   task.
-- Work for an existing task goes to it with `scripts/patrol task start KEY 'what'`, never a pointer to a page button.
+- Work for an existing task goes to it, never as a pointer to a page button: a chat uses
+  `scripts/patrol task start KEY 'what'`, a planner `scripts/patrol say KEY TEXT`, which starts KEY's planner only while
+  KEY has an open part and otherwise waits for its next run.
 - Comments reach an MR only through the review flow's post step.
 - Run `scripts/*` and the gateways under `local/bin/` by relative path from the repo root, else `excludedCommands`
   misses them; reach repos with `git -C`, never `cd`, which moves the session's cwd.
@@ -114,9 +117,17 @@ Every text has one of three languages:
   comments on someone else's MR and replies in a thread on the user's MR (a reply takes its thread's language first).
 - User: Claude's `language` setting — everything the user reads in a session or on the page: chat replies,
   questions and options, reports, asks, findings, notes, and the titles and done-when lines of issues and parts.
-- English: everything else that is stored or published — code, code comments, commits, branch names, cards, research
-  reports, plans, prompts and logs. A text that is both shown and published, such as an issue title that becomes a
-  commit subject, keeps an English copy for the publication.
+- English: everything else that is stored or published — code, code comments, commits, branch names, cards (Next items
+  aside), research reports, plans, prompts and logs. A text that is both shown and published, such as an issue title
+  that becomes a commit subject, keeps an English copy for the publication.
+
+A task's Next items are User texts, though they show in its card: one short line each, the first word saying whose move
+it is, `Planner:` or the User language's word for "you" with a colon. `user asked: <their words>` stays verbatim and is
+the planner's move; a rollout item's signals take the language but no first word; the items patrol files itself keep
+fixed English text.
+
+A rule from outside this file asking for English on disk binds only what git publishes; an unpublished text takes its
+language from the list above, the user's included.
 
 Every team text goes through the `editor` agent, with the writing guide SessionStart names, before the user sees it in
 a question, and is posted as the agent returned it; several texts for one question go in one call. The session hands

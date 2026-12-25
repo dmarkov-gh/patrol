@@ -100,6 +100,22 @@ type (
 		// Cut says the patch is too long for the page, so Apply is the terminal's.
 		Cut   bool   `json:"cut,omitempty"`
 		Error string `json:"error,omitempty"`
+		// Setting is set on an agent's recommendation of a config.yml value.
+		Setting *ProposalSetting `json:"setting,omitempty"`
+	}
+
+	// ProposalSetting is a recommendation as the page shows it: Now the value in effect as the row is built, the other
+	// texts the agent's own.
+	ProposalSetting struct {
+		Agent     string `json:"agent"`
+		Key       string `json:"key"`
+		Now       string `json:"now"`
+		Value     string `json:"value"`
+		Why       string `json:"why"`
+		Reading   string `json:"reading"`
+		Expect    string `json:"expect"`
+		Risk      string `json:"risk"`
+		ReadAfter string `json:"read_after"`
 	}
 
 	// Tree counts the lines a worktree adds and deletes against its fork; Dir and Branch name it as WorktreeRow does.

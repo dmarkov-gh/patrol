@@ -64,7 +64,7 @@ export function Fold({ count, inset, children }: { count?: number; inset?: boole
           type="button"
           aria-expanded={open}
           onClick={toggle}
-          className={clsx('mt-1 cursor-pointer text-[12px] text-accent hover:underline', inset && 'px-3 pb-2')}
+          className={clsx('mt-1 cursor-pointer text-12 text-accent hover:underline', inset && 'px-3 pb-2')}
         >
           {open ? 'Show less' : 'Show all' + (count ? ' ' + count : '')}
         </button>

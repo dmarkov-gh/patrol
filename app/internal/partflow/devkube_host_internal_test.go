@@ -6,7 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -105,7 +107,7 @@ func TestDevkubeTargetHost(t *testing.T) {
 func checkFreshHostClaim(t *testing.T, r *rig, ui *tracker.Item, fresh string) {
 	t.Helper()
 
-	held, err := r.f.ClaimDevkube(t.Context(), ui)
+	held, err := r.claim(t.Context(), ui)
 	if err != nil || held {
 		t.Fatalf("claim: held %v, %v", held, err)
 	}
@@ -180,35 +182,159 @@ func TestSettleDevkubeChat(t *testing.T) {
 	}
 }
 
-// stoppedSetup is Worktrees whose setup a stop cuts.
-type stoppedSetup struct{ Worktrees }
+// failedSetup is Worktrees whose setup ends with err.
+type failedSetup struct {
+	Worktrees
 
-func (stoppedSetup) CreateWorktree(context.Context, string, string) (dir, base string, behind int, err error) {
-	return "", "", 0, fmt.Errorf("make setup: %w", proc.ErrStopped)
+	err error
 }
 
+func (s failedSetup) CreateWorktree(context.Context, string, string) (dir, base string, behind int, err error) {
+	return "", "", 0, fmt.Errorf("make setup: %w", s.err)
+}
+
+// A host worktree that is not made frees the lease; only a setup no stop cut blocks the step.
 func TestStoppedHostSetupNoBlock(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name    string
+		err     error
+		results []string
+	}{
+		{"stopped", proc.ErrStopped, nil},
+		{"failed", os.ErrPermission, []string{tracker.ResBlocked}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := hostRig(t)
+			ctx := t.Context()
+			ui := uiPart(t, r, "ui", "")
+			r.st.worktrees = failedSetup{r.st.worktrees, c.err}
+
+			held, err := r.claim(ctx, &ui)
+			if err != nil || !held {
+				t.Fatalf("claim: held %v, %v", held, err)
+			}
+
+			if l, _ := r.f.leases.Holder(ctx, "kind-dev", "core"); l != nil {
+				t.Errorf("lease left behind: %+v", l)
+			}
+
+			steps, err := r.T.AllSteps(ctx, ui.ID)
+			noErr(t, err)
+
+			results := make([]string, 0, len(steps))
+			for k := range steps {
+				results = append(results, steps[k].Result)
+			}
+
+			if !slices.Equal(results, c.results) {
+				t.Errorf("step results %q, want %q", results, c.results)
+			}
+		})
+	}
+}
+
+func TestClaimDevkubeRunsNoCommand(t *testing.T) {
+	t.Parallel()
+
+	r := devkubeRig(t)
+	ctx := t.Context()
+	part := devkubePart(t, r, "api")
+
+	if !r.f.ClaimWaits(ctx, &part) {
+		t.Fatal("a claim with nothing read does not wait")
+	}
+
+	r.E.Flights().Wait()
+
+	r.st.namespace = func(context.Context, string, string) (devkube.NamespaceState, error) {
+		t.Error("the claim read the namespace")
+
+		return devkube.NamespaceState{}, nil
+	}
+	noErr(t, os.Remove(filepath.Join(r.f.Dir(&part), "Makefile")))
+
+	held, err := r.f.ClaimDevkube(ctx, &part)
+	if err != nil || held {
+		t.Fatalf("claim: held %v, %v", held, err)
+	}
+
+	if l, _ := r.f.leases.Holder(ctx, "kind-dev", "core"); l == nil || l.Part != part.ID {
+		t.Fatalf("lease %+v, want the part's", l)
+	}
+}
+
+// gatedSetup is Worktrees whose setup runs once gate closes.
+type gatedSetup struct {
+	Worktrees
+
+	gate chan struct{}
+}
+
+func (s gatedSetup) CreateWorktree(ctx context.Context, repo, branch string) (dir, base string, behind int, err error) {
+	<-s.gate
+
+	return s.Worktrees.CreateWorktree(ctx, repo, branch)
+}
+
+// The host worktree is made with the runner's lock free, and the part keeps its lease until the claim after it.
+func TestHostMadeOutsideTick(t *testing.T) {
 	t.Parallel()
 
 	r := hostRig(t)
 	ctx := t.Context()
 	ui := uiPart(t, r, "ui", "")
-	r.st.worktrees = stoppedSetup{r.st.worktrees}
+	fresh := r.st.worktrees.Worktree(partRepo, "T-1-devkube")
+
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+
+	t.Cleanup(release)
+
+	r.st.worktrees = gatedSetup{r.st.worktrees, gate}
+
+	r.f.ClaimWaits(ctx, &ui)
+	r.E.Flights().Wait()
 
 	held, err := r.f.ClaimDevkube(ctx, &ui)
 	if err != nil || !held {
 		t.Fatalf("claim: held %v, %v", held, err)
 	}
 
-	if l, _ := r.f.leases.Holder(ctx, "kind-dev", "core"); l != nil {
-		t.Errorf("lease left behind: %+v", l)
+	if !r.mu().TryLock() {
+		t.Fatal("the runner lock is held while the host worktree is made")
 	}
 
-	steps, err := r.T.AllSteps(ctx, ui.ID)
-	noErr(t, err)
+	waits := r.f.ClaimWaits(ctx, &ui)
+	r.f.SettleDevkube(ctx)
+	r.mu().Unlock()
 
-	if len(steps) != 0 {
-		t.Errorf("steps %+v, want no test step ended", steps)
+	if l, _ := r.f.leases.Holder(ctx, "kind-dev", "core"); !waits || l == nil || len(r.f.DevDowns) != 0 {
+		t.Fatalf("while the host is made: waits %v, lease %+v, downs %v", waits, l, r.f.DevDowns)
+	}
+
+	release()
+	r.E.Flights().Wait()
+	r.f.SettleDevkube(ctx)
+	r.E.Flights().Wait()
+
+	if r.f.ClaimWaits(ctx, &ui) {
+		t.Fatal("the claim after the host is made reads again")
+	}
+
+	if held, err = r.f.ClaimDevkube(ctx, &ui); err != nil || held {
+		t.Fatalf("claim after the host: held %v, %v", held, err)
+	}
+
+	if l, _ := r.f.leases.Holder(ctx, "kind-dev", "core"); l == nil || l.Host != fresh || !l.HostAdded {
+		t.Fatalf("lease %+v, want the host %s added", l, fresh)
+	}
+
+	if _, serr := os.Stat(fresh); serr != nil {
+		t.Fatalf("the host worktree: %v", serr)
 	}
 }
 
@@ -247,7 +373,7 @@ func TestStopChecksKeepsDevkubeLease(t *testing.T) {
 		return ctx.Err()
 	}
 
-	held, err := r.f.ClaimDevkube(ctx, &part)
+	held, err := r.claim(ctx, &part)
 	if err != nil || held {
 		t.Fatalf("claim: held %v, %v", held, err)
 	}
@@ -288,7 +414,7 @@ func TestClaimDevkubeWaitsForChat(t *testing.T) {
 	ui := uiPart(t, r, "ui", "")
 	chatHostLease(t, r, &ui)
 
-	held, err := r.f.ClaimDevkube(ctx, &ui)
+	held, err := r.claim(ctx, &ui)
 	if err != nil || !held {
 		t.Fatalf("claim: held %v, %v", held, err)
 	}
@@ -303,7 +429,7 @@ func TestClaimDevkubeWaitsForChat(t *testing.T) {
 	_, err = r.f.leases.Release(ctx, "kind-dev", "core", "T-1", 0, map[string]string{"T-1": "parts"})
 	noErr(t, err)
 
-	if held, err = r.f.ClaimDevkube(ctx, &ui); err != nil || held {
+	if held, err = r.claim(ctx, &ui); err != nil || held {
 		t.Fatalf("claim after release: held %v, %v", held, err)
 	}
 }
@@ -346,7 +472,7 @@ func TestCleanDevkubeHost(t *testing.T) {
 	ui := uiPart(t, r, "ui", "")
 	fresh := r.st.worktrees.Worktree(partRepo, "T-1-devkube")
 
-	held, err := r.f.ClaimDevkube(ctx, &ui)
+	held, err := r.claim(ctx, &ui)
 	if err != nil || held {
 		t.Fatalf("claim: held %v, %v", held, err)
 	}
@@ -396,7 +522,7 @@ func TestCleanDevkubeHostKeepsSibling(t *testing.T) {
 	coreWT := r.f.Dir(&core)
 	ui := uiPart(t, r, "ui", "core")
 
-	held, err := r.f.ClaimDevkube(ctx, &ui)
+	held, err := r.claim(ctx, &ui)
 	if err != nil || held {
 		t.Fatalf("claim: held %v, %v", held, err)
 	}
@@ -420,8 +546,156 @@ func TestCleanDevkubeHostKeepsSibling(t *testing.T) {
 	}
 }
 
-// A host part's prompt names the UI build, the service to forward, the login and the shots dir; a plain part's still bans
-// the browser.
+// releasedPart files a part whose worktree holds the devkube Makefile and whose test opens the released UI of the repo ui.
+func releasedPart(t *testing.T, r *rig, ui string) tracker.Item {
+	t.Helper()
+
+	ids, err := r.T.FileParts(t.Context(), "T-1", "planner", []tracker.PartSpec{{Name: "api", Repo: partRepo, Branch: "T-1-api",
+		Title: "Part api", Items: []string{"add api"}, DoneWhen: []string{"api exists"}, Size: tracker.SizeS,
+		Test: []string{"the picker shows the secrets"}, UI: ui}})
+	noErr(t, err)
+
+	i := r.take(t, ids[0])
+	put(t, filepath.Join(r.f.Dir(&i), "Makefile"), devkubeMakefile)
+
+	return i
+}
+
+// A part with a released UI hosts the devkube in its own worktree; its claim makes the UI worktree anew, and the step's
+// end removes that worktree and the watch container, also when the down fails, and keeps the part's own.
+func TestDevkubeReleasedUI(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name string
+		down error
+	}{{"down", nil}, {"failed down", os.ErrPermission}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			r := hostRig(t)
+			ctx := t.Context()
+			part := releasedPart(t, r, partRepo)
+			wt, uiDir := r.f.Dir(&part), r.st.worktrees.Worktree(partRepo, "T-1-devkube")
+
+			_, _, _, err := r.st.worktrees.CreateWorktree(ctx, partRepo, "T-1-devkube")
+			noErr(t, err)
+			put(t, filepath.Join(uiDir, "left.txt"), "left\n")
+
+			held, err := r.claim(ctx, &part)
+			if err != nil || held {
+				t.Fatalf("claim: held %v, %v", held, err)
+			}
+
+			l, _ := r.f.leases.Holder(ctx, "kind-dev", "core")
+			if l == nil || l.Host != wt || l.HostAdded || l.UI != partRepo {
+				t.Fatalf("lease %+v, want the part's own worktree %s as host and the UI repo", l, wt)
+			}
+
+			if _, serr := os.Stat(filepath.Join(uiDir, "a.txt")); serr != nil {
+				t.Fatalf("the UI worktree after the claim: %v", serr)
+			}
+
+			if _, serr := os.Stat(filepath.Join(uiDir, "left.txt")); !os.IsNotExist(serr) {
+				t.Errorf("the leftover UI worktree was kept: %v", serr)
+			}
+
+			noErr(t, r.f.leases.SetValues(ctx, "kind-dev", "core", "T-1", part.ID, true, false, nil))
+
+			var cmds []string
+
+			r.f.ExecDown = func(_ context.Context, argv []string, _ io.Writer) error {
+				cmds = append(cmds, strings.Join(argv, " "))
+				if argv[0] == "make" {
+					return c.down
+				}
+
+				return nil
+			}
+
+			l, _ = r.f.leases.Holder(ctx, "kind-dev", "core")
+			cleanDown(ctx, r, l)
+			r.E.Flights().Wait()
+
+			if len(cmds) != 2 || cmds[0] != "docker rm -f ui-watch" || !strings.Contains(cmds[1], wt) ||
+				!strings.Contains(cmds[1], "DEVKUBE_VALUES="+toolsConfig().Values) {
+				t.Errorf("down ran %q, want the watch container's removal and a down with --tools in %s", cmds, wt)
+			}
+
+			if _, serr := os.Stat(uiDir); !os.IsNotExist(serr) {
+				t.Errorf("the UI worktree stays: %v", serr)
+			}
+
+			if _, serr := os.Stat(wt); serr != nil {
+				t.Errorf("the part's own worktree after the step: %v", serr)
+			}
+		})
+	}
+}
+
+// A released UI that kind.devkube.hosts does not put on the part's repo blocks the step.
+func TestDevkubeReleasedUIBlocked(t *testing.T) {
+	t.Parallel()
+
+	r := hostRig(t)
+	part := releasedPart(t, r, "grp/other")
+
+	held, err := r.claim(t.Context(), &part)
+	if err != nil || !held {
+		t.Fatalf("claim: held %v, %v", held, err)
+	}
+
+	steps, err := r.T.AllSteps(t.Context(), part.ID)
+	noErr(t, err)
+
+	if len(steps) != 1 || steps[0].Result != tracker.ResBlocked {
+		t.Fatalf("steps %+v, want one blocked", steps)
+	}
+}
+
+// A leftover UI branch with own commits blocks the step and keeps them, even when its upstream has them.
+func TestDevkubeReleasedUIAhead(t *testing.T) {
+	t.Parallel()
+
+	r := hostRig(t)
+	ctx := t.Context()
+	part := releasedPart(t, r, partRepo)
+
+	uiDir, _, _, err := r.st.worktrees.CreateWorktree(ctx, partRepo, "T-1-devkube")
+	noErr(t, err)
+	put(t, filepath.Join(uiDir, "own.txt"), "own\n")
+
+	for _, args := range [][]string{{"add", "own.txt"}, {"commit", "-m", "own"}, {"push", "-u", "origin", "T-1-devkube"}} {
+		_, err = proc.Git(ctx, uiDir, args...)
+		noErr(t, err)
+	}
+
+	tip, err := proc.Git(ctx, uiDir, "rev-parse", "HEAD")
+	noErr(t, err)
+
+	held, err := r.claim(ctx, &part)
+	if err != nil || !held {
+		t.Fatalf("claim: held %v, %v", held, err)
+	}
+
+	steps, err := r.T.AllSteps(ctx, part.ID)
+	noErr(t, err)
+
+	if len(steps) != 1 || steps[0].Result != tracker.ResBlocked || !strings.Contains(steps[0].Output.Report, "T-1-devkube") {
+		t.Fatalf("steps %+v, want one blocked naming the branch", steps)
+	}
+
+	if got, gerr := proc.Git(ctx, uiDir, "rev-parse", "refs/heads/T-1-devkube"); gerr != nil || got != tip {
+		t.Errorf("the branch is at %q (%v), want %s", got, gerr, tip)
+	}
+
+	if l, _ := r.f.leases.Holder(ctx, "kind-dev", "core"); l != nil {
+		t.Errorf("lease left behind: %+v", l)
+	}
+}
+
+// A host part's prompt names the UI build, the service to forward, the login and the shots dir, a released UI's with
+// the part's own worktree; a plain part's still bans the browser.
 func TestDevkubePromptHost(t *testing.T) {
 	t.Parallel()
 
@@ -437,6 +711,19 @@ func TestDevkubePromptHost(t *testing.T) {
 
 	if strings.Contains(prompt, "or browser") {
 		t.Errorf("a host part is told to use no browser:\n%s", prompt)
+	}
+
+	api := releasedPart(t, r, partRepo)
+	wt = r.f.Dir(&api)
+
+	prompt, err = r.f.DevkubePrompt(t.Context(), &api, wt)
+	noErr(t, err)
+
+	wantPrompt(t, prompt, "devkube ui-up "+wt, "service ui port 80", filepath.Join(r.E.ItemDir(api.ID), "steps"),
+		r.st.worktrees.Worktree(partRepo, "T-1-devkube"))
+
+	if strings.Contains(prompt, "or browser") {
+		t.Errorf("a part with a released UI is told to use no browser:\n%s", prompt)
 	}
 
 	plain := devkubeRig(t)

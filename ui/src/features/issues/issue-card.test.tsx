@@ -1,19 +1,9 @@
 import type { ReactElement } from 'react'
 
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  Before,
-  dropLocks,
-  isGroom,
-  isResult,
-  PairContext,
-  PanelContext,
-  setRegistry,
-  toIssueRow,
-  Who,
-} from '../../sdk'
+import { Before, dropLocks, isGroom, isResult, PanelContext, setRegistry, toIssueRow, Who } from '../../sdk'
 import { HEAD_SIZE, MemberHead, Name, newest, summed, TEST_NICKS, testArea, testBoard } from '../../sdk/testing'
 import { IssueCard } from './issue-card'
 
@@ -214,13 +204,20 @@ describe('an issue an open breakage holds', () => {
     expect(runMock).not.toHaveBeenCalled()
   })
 
-  it('says a held_for wait once on the wide page', () => {
-    const { getAllByText } = render(
-      <PanelContext.Provider value={false}>
-        <IssueCard id="7" issue={heldRow({ wait: REASON })} />
-      </PanelContext.Provider>,
-    )
-    expect(getAllByText(REASON)).toHaveLength(1)
+  it('says a held_for wait in the hero act line, in Bridge only there, in Lookout under the actions too', () => {
+    for (const [panel, times] of [
+      [true, 2],
+      [false, 1],
+    ] as const) {
+      render(
+        <PanelContext.Provider value={panel}>
+          <IssueCard id="7" issue={heldRow({ wait: REASON })} />
+        </PanelContext.Provider>,
+      )
+      expect(screen.getAllByText(REASON)).toHaveLength(times)
+      expect(document.querySelector('[data-hero] [data-act]')?.textContent).toContain(REASON)
+      cleanup()
+    }
   })
 })
 
@@ -332,21 +329,40 @@ describe('a waiting issue page', () => {
     expect(line?.querySelector('time')).toBeNull()
   })
 
-  it('draws no hero on the wide page and says the wait once with its age', () => {
-    const { container, getAllByText } = render(
+  it('says the wait once with its age in the Bridge hero too', () => {
+    const { container } = render(
       <PanelContext.Provider value={false}>
         <IssueCard id="7" issue={waiting(reason)} />
       </PanelContext.Provider>,
     )
-    expect(container.querySelector('[data-hero]')).toBeNull()
-    const lines = getAllByText(reason, { exact: false })
-    expect(lines).toHaveLength(1)
-    expect(lines[0].querySelector('time')?.getAttribute('datetime')).toBe(new Date(at * 1000).toISOString())
+    const line = container.querySelector('[data-hero] [data-act]')
+    expect(line?.textContent).toContain(reason)
+    expect(line?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(at * 1000).toISOString())
+    expect(container.querySelectorAll('[data-act]')).toHaveLength(1)
+  })
+
+  it.each([
+    ['checks', 'patrol', 'checks running'],
+    ['code', 'coder', 'code step, no session'],
+  ])('says in the Bridge hero what the open %s step with no session does', (step, role, said) => {
+    const row = issueRow()
+    const trail = [{ id: 1, attempt: row.flow?.attempt ?? 0, step, round: 1, role, started: at }]
+    const issue: IssueRow = {
+      ...row,
+      state: 'working',
+      flow: row.flow && { ...row.flow, state: 'working', wait: undefined, trail },
+    }
+    const { container } = render(
+      <PanelContext.Provider value={false}>
+        <IssueCard id="7" issue={issue} />
+      </PanelContext.Provider>,
+    )
+    expect(container.querySelector('[data-hero] [data-act]')?.textContent).toBe(said)
   })
 })
 
 describe('the comment box', () => {
-  const settled = (state: 'done' | 'wontfix' | 'merged'): IssueRow => {
+  const settled = (state: 'landed' | 'done' | 'wontfix' | 'merged'): IssueRow => {
     const row = issueRow()
     return { ...row, state, flow: row.flow && { ...row.flow, state } }
   }
@@ -356,8 +372,8 @@ describe('the comment box', () => {
     expect(container.querySelector('textarea')).toBeNull()
   })
 
-  it('reads Follow up on a done and a wontfix issue, with no asking', () => {
-    for (const state of ['done', 'wontfix'] as const) {
+  it('reads Follow up on a landed, a done and a wontfix issue, with no asking', () => {
+    for (const state of ['landed', 'done', 'wontfix'] as const) {
       const { container, getByText, queryByText, unmount } = render(<IssueCard id="7" issue={settled(state)} />)
       const area = container.querySelector('textarea')
       expect(getByText('Follow up')).toBeTruthy()
@@ -422,19 +438,6 @@ describe('an asking issue', () => {
     return container.querySelector('textarea')?.getAttribute('placeholder') ?? ''
   }
 
-  it('leaves the ask and the composer to the wide tab on a paired panel', () => {
-    const row = asking('groom', ['Rework'])
-    const { container, getByRole } = render(
-      <PairContext.Provider value={{ paired: true, wideRoute: 'issues/issue/7' }}>
-        <IssueCard id="7" issue={row} />
-      </PairContext.Provider>,
-    )
-    expect(getByRole('heading', { level: 1 })).toBeTruthy()
-    expect(container.querySelector('[data-hero]')).not.toBeNull()
-    expect(container.querySelector('textarea')).toBeNull()
-    expect(container.querySelector('#steward-move')).toBeNull()
-  })
-
   it('shows no Changes and says Answer, not Rework, on a triage ask', () => {
     const row = asking('triage', ['Answer', 'Drop'])
     const { queryByText } = render(<IssueCard id="7" issue={row} />)
@@ -463,6 +466,15 @@ describe('an asking issue', () => {
     answerMock.mockClear()
     fireEvent.click(getByText('Rework'))
     await waitFor(() => expect(answerMock).toHaveBeenCalledWith(9, 'Rework', 'why this?', []))
+  })
+
+  it('answers Drop on the second press', async () => {
+    const { getByText, getByRole } = render(<IssueCard id="7" issue={asking('groom', ['Go', 'Drop'])} />)
+    answerMock.mockClear()
+    fireEvent.click(getByText('Drop'))
+    expect(answerMock).not.toHaveBeenCalled()
+    fireEvent.click(getByRole('button', { name: 'Confirm: Close the issue?' }))
+    await waitFor(() => expect(answerMock).toHaveBeenCalledWith(9, 'Drop', '', []))
   })
 
   it('keeps Send on a cap ask', () => {
@@ -731,6 +743,13 @@ describe('the asks block', () => {
     for (const name of ['Done', 'Refuse', 'Reply…']) expect(queryByRole('button', { name })).toBeNull()
   })
 
+  it('says how many of the counted events of a check have come', () => {
+    const row = checked()
+    const actions = (row.flow?.actions ?? []).map(a => ({ ...a, on: { kind: 'preview.prepared', count: 10 }, seen: 4 }))
+    const { getByText } = render(<IssueCard id="7" issue={{ ...row, flow: row.flow && { ...row.flow, actions } }} />)
+    expect(getByText('· 4 of 10 preview.prepared')).toBeTruthy()
+  })
+
   it('draws no check line in the old look of the UI kit Compare', () => {
     const { queryByText } = render(
       <Before.Provider value>
@@ -746,7 +765,11 @@ describe('the asks block', () => {
       ...row,
       state: 'landed',
       stage: 'land',
-      flow: row.flow && { ...row.flow, state: 'landed' },
+      flow: row.flow && {
+        ...row.flow,
+        state: 'landed',
+        actions: [{ id: 5, at: 1, text: 'Apply the migration', state: 'open', bind: 'after:land' }],
+      },
     }
     held.moves = [itemAsk({ bind: 'after:land', item_state: 'landed', tried: 'no access to stage' })]
     held.issues = [landed]
@@ -754,6 +777,7 @@ describe('the asks block', () => {
     const block = container.querySelector<HTMLElement>('#steward-move')
     if (!block) throw new Error('no your-move block')
     expect(container.textContent).toContain('landed')
+    expect(getByText('Waits for you').classList).toContain('t-you')
     expect(container.querySelector('.bg-work')).toBeNull()
     expect(within(block).getByRole('textbox', { name: 'Reply to ask 5' })).toBeTruthy()
     expect(within(block).getByText('asks you')).toBeTruthy()
@@ -762,6 +786,15 @@ describe('the asks block', () => {
     expect(getByRole('button', { name: 'Refuse' })).toBeTruthy()
     expect(getByText('Tried: no access to stage')).toBeTruthy()
     expect(queryByText('after land +1d')).toBeNull()
+    expect(queryByText('Follow up')).toBeNull()
+  })
+
+  it('says landed on the scene of a landed issue with no user check, not in the done tone', () => {
+    const row = issueRow()
+    const landed: IssueRow = { ...row, state: 'landed', flow: row.flow && { ...row.flow, state: 'landed' } }
+    held.issues = [landed]
+    const { container } = render(<IssueCard id="7" issue={landed} />)
+    expect(container.querySelector('span.tone[title="landed"]')?.classList).toContain('t-idle')
   })
 })
 
@@ -1099,7 +1132,7 @@ describe('the issue page stepper', () => {
       moved: {},
     }),
   )
-  beforeEach(() => history.replaceState(null, '', '/?wide'))
+  beforeEach(() => Reflect.set(globalThis, 'innerWidth', 1280))
   afterEach(() => {
     history.replaceState(null, '', '/')
     cleanup()
@@ -1463,6 +1496,28 @@ describe('the detail of a settled issue', () => {
     expect(queryByText('groomed', { exact: false })).toBeNull()
   })
 
+  it('draws a result with a changed note and no lines as the Patch note', async () => {
+    issueMock.mockResolvedValue(full)
+    docsMock.mockImplementation((_id, kind) =>
+      Promise.resolve(
+        kind === 'result'
+          ? [{ version: 1, at: 6, actor: '', body: { subject: 's', lines: [], changed_note: 'CHANGED-NOTE' } }]
+          : [],
+      ),
+    )
+    const { findByText, getByText } = render(<IssueCard id="7" issue={settled(true)} />)
+    expect(await findByText('CHANGED-NOTE')).toBeTruthy()
+    expect(getByText('Patch note', { selector: 'span' })).toBeTruthy()
+  })
+
+  it('says a landed issue s changed note under the head, the banter left folded', async () => {
+    issueMock.mockResolvedValue(full)
+    const row = settled(true)
+    const flow = row.flow && { ...row.flow, changed_note: 'HEAD-NOTE' }
+    const { findByText } = render(<IssueCard id="7" issue={{ ...row, changed_note: 'HEAD-NOTE', flow }} />)
+    expect(await findByText('HEAD-NOTE')).toBeTruthy()
+  })
+
   it('shows the body and steps of a lean row sent without them', async () => {
     issueMock.mockResolvedValue(full)
     const row = settled(true)
@@ -1565,26 +1620,27 @@ describe('the issue page order', () => {
     held.issues = []
   })
 
-  it('lays the wide body out as two columns, the panel and the Compare look as one', () => {
+  it('lays the Bridge body out as two columns, the panel and the Compare look as one', () => {
     const row: IssueRow = { ...issueRow(), state: 'working' }
     const card = <IssueCard id="7" issue={row} />
-    const parts = () => {
-      const diff = document.getElementById('issue-diff')
-      const banter = document.getElementById('steward-timeline')
-      if (!diff?.parentElement || !banter?.parentElement) throw new Error('a block is missing')
-      return { left: diff.parentElement, right: banter.parentElement }
-    }
+    const columns = () => [
+      ...document.querySelectorAll('[data-page-block]:is([data-page-block="list"], [data-page-block="activity"])'),
+    ]
 
     render(<PanelContext.Provider value={false}>{card}</PanelContext.Provider>)
-    const wide = parts()
-    expect(wide.left.nextElementSibling?.contains(wide.right)).toBe(true)
-    expect(wide.right.querySelector('#issue-diff')).toBeNull()
+    const [left, right] = columns()
+    expect(right.contains(document.getElementById('steward-timeline'))).toBe(true)
+    const wideDiff = document.getElementById('issue-diff')
+    expect(wideDiff).not.toBeNull()
+    expect(left.contains(wideDiff) || right.contains(wideDiff)).toBe(false)
 
     const oneColumn = (ui: ReactElement) => {
       cleanup()
       render(ui)
-      const { left, right } = parts()
-      expect(left).toBe(right)
+      expect(columns()).toHaveLength(0)
+      const diff = document.getElementById('issue-diff')
+      const banter = document.getElementById('steward-timeline')
+      expect(diff?.parentElement).toBe(banter?.parentElement)
     }
     oneColumn(card)
     oneColumn(
@@ -1606,12 +1662,12 @@ describe('the issue page order', () => {
         <IssueCard id="7" issue={asking} />
       </PanelContext.Provider>,
     )
-    const { right } = parts()
+    const [, talk] = columns()
     const diffBlock = document.getElementById('issue-diff')
     for (const id of ['message-3', 'steward-move']) {
       const block = document.getElementById(id)
       if (!block || !diffBlock) throw new Error('no block ' + id)
-      expect(right.contains(block)).toBe(false)
+      expect(talk.contains(block)).toBe(false)
       expect(block.compareDocumentPosition(diffBlock)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     }
     held.moves = []
@@ -1821,6 +1877,16 @@ describe('the issue banter window', () => {
     rerender(<IssueCard id="7" issue={bumped(row)} />)
     await findByText('NOTE-26')
     expect(queryAllByText(/^NOTE-/)).toHaveLength(26)
+  })
+
+  it('unfolds the Banter for a text link', async () => {
+    const { resetFolds, useFold } = await vi.importActual<typeof import('../../lib/fold')>('../../lib/fold')
+    resetFolds()
+    bantMock.mockImplementation(async () => page(6, 25, 25))
+    location.hash = '#/issues/issue/7#text-filed'
+    const fold = renderHook(() => useFold('steward-timeline'))
+    render(<IssueCard id="7" issue={issueRow()} />)
+    await waitFor(() => expect(fold.result.current[0]).toBe(true))
   })
 
   it('reads pages down to a step a link names, then scrolls to it', async () => {

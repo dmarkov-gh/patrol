@@ -6,7 +6,6 @@ import {
   answerAsk,
   answerTaskAsk,
   approvePairing,
-  beaconWide,
   claimPairing,
   commentIssue,
   commentTask,
@@ -22,13 +21,7 @@ import {
   rejectInstruction,
   reportPage,
   reportPageError,
-  reportWide,
   run,
-  sendAnswer,
-  sendCommand,
-  sendComment,
-  sendIssue,
-  sendTaskAnswer,
   sentByMe,
 } from './api'
 import { keepConfirm } from './entry'
@@ -133,8 +126,28 @@ describe('the unsent queue', () => {
   it('does not queue a silent post', async () => {
     vi.stubGlobal('fetch', down())
     await reportPageError('boom', 'detail')
-    expect(await reportWide('w', 'issues')).toBe(false)
     expect(held()).toEqual([])
+  })
+})
+
+describe('the read-only view', () => {
+  it('refuses a press with a toast and sends nothing', async () => {
+    const entry = document.createElement('meta')
+    entry.name = 'patrol-entry'
+    entry.content = 'view'
+    document.head.append(entry)
+    vi.mocked(toast.error).mockClear()
+    const fetchMock = reply(true)
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      expect(await run('stage', { mr: MR })).toBe(false)
+      expect(toast.error).toHaveBeenCalledTimes(1)
+      expect(await answerAsk(1, 'ok', '')).toBe(false)
+      expect(await reportPage('issues')).toBe(false)
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      entry.remove()
+    }
   })
 })
 
@@ -151,8 +164,16 @@ describe('the tailnet entry', () => {
     document.head.append(m)
   }
 
-  it('sends an opened command and both ask answers once with the tailnet page token', async () => {
+  const passkey = () => {
+    const m = document.createElement('meta')
+    m.name = 'patrol-passkey'
+    m.content = 'on'
+    document.head.append(m)
+  }
+
+  it('sends a command, both ask answers and an issue with the tailnet page token in the confirm window', async () => {
     enter()
+    passkey()
     const tok = document.createElement('meta')
     tok.name = 'patrol-token'
     tok.content = 'tail-tok'
@@ -162,69 +183,72 @@ describe('the tailnet entry', () => {
     )
     vi.stubGlobal('fetch', fetchMock)
     try {
-      expect(await sendCommand('delivery-read', { ids: [4] })).toMatchObject({ ok: true, id: 'b1-9' })
+      keepConfirm(600)
+      expect(await run('delivery-read', { ids: [4] })).toBe(true)
       expect(sentByMe('b1-9')).toBe(true)
-      expect((await sendAnswer(17, 'Go', '')).ok).toBe(true)
-      expect((await sendTaskAnswer('K-1', 9, '', 'yes')).ok).toBe(true)
+      expect(await answerAsk(17, 'Go', '')).toBe(true)
+      expect(await answerTaskAsk('K-1', 9, '', 'yes')).toBe(true)
+      expect(await run('stage', { mr: MR })).toBe(true)
       expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
         '/patrol/delivery-read',
         '/patrol/api/ask/17',
         '/patrol/api/task/K-1/ask/9',
+        '/patrol/stage',
       ])
       for (const [, init] of fetchMock.mock.calls)
         expect(new URLSearchParams(String(init?.body)).get('t')).toBe('tail-tok')
     } finally {
+      keepConfirm(0)
       tok.remove()
+      document.querySelector('meta[name="patrol-passkey"]')?.remove()
     }
   })
 
-  it('refuses a closed command and a send with files without a fetch', async () => {
+  it('refuses a Mac-only command, and any action without a passkey, without a fetch', async () => {
     enter()
     const fetchMock = reply(true)
     vi.stubGlobal('fetch', fetchMock)
     const file = new File(['x'], 'x.png', { type: 'image/png' })
-    expect((await sendCommand('stage', { mr: MR })).ok).toBe(false)
-    expect((await sendCommand('review-pick', { ids: [1] })).ok).toBe(false)
+    expect(await run('remote-lan-on')).toBe(false)
+    expect(await run('delivery-read', { ids: [4] })).toBe(false)
     expect(await answerAsk(1, 'ok', '', [file])).toBe(false)
-    expect(await answerTaskAsk('K-1', 9, '', 'yes', [file])).toBe(false)
+    expect(await newIssue('bug', 'text')).toBe(false)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('leaves nothing to send later of a press that never reached patrol', async () => {
     enter()
-    vi.mocked(toast.error).mockClear()
+    passkey()
     const fetchMock = vi.fn(async () => {
       throw new Error('Failed to fetch')
     })
     vi.stubGlobal('fetch', fetchMock)
-    expect(await sendAnswer(17, 'Go', '')).toMatchObject({ ok: false, down: true })
-    expect(await sendCommand('delivery-read', { ids: [4] })).toMatchObject({ ok: false, down: true })
-    expect(toast.error).not.toHaveBeenCalled()
-    expect(await run('delivery-read', { ids: [4] })).toBe(false)
-    expect(await answerAsk(17, 'Go', '')).toBe(false)
-    expect(sessionStorage.getItem('patrol:unsent')).toBeNull()
-    await flushUnsent()
-    expect(fetchMock).toHaveBeenCalledTimes(4)
+    try {
+      keepConfirm(600)
+      expect(await run('delivery-read', { ids: [4] })).toBe(false)
+      expect(await answerAsk(17, 'Go', '')).toBe(false)
+      expect(sessionStorage.getItem('patrol:unsent')).toBeNull()
+      await flushUnsent()
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    } finally {
+      keepConfirm(0)
+      document.querySelector('meta[name="patrol-passkey"]')?.remove()
+    }
   })
 
-  it('sends no closed POST or beacon and holds nothing as unsent', async () => {
+  it('sends no Mac-only POST and holds nothing as unsent', async () => {
     enter()
     const unsent = [{ message: 'patrol not answering: /patrol/stage', detail: 'x' }]
     sessionStorage.setItem('patrol:unsent', JSON.stringify(unsent))
     const fetchMock = reply(true)
-    const beacon = vi.fn(() => true)
     vi.stubGlobal('fetch', fetchMock)
-    vi.stubGlobal('navigator', { ...navigator, sendBeacon: beacon })
 
-    expect(await run('stage', { mr: MR })).toBe(false)
-    expect(await reportWide('w', 'issues')).toBe(false)
+    expect(await run('remote-lan-on')).toBe(false)
     expect(await reportPage('issues')).toBe(false)
     await reportPageError('boom', 'detail')
-    expect(beaconWide('w', 'issues')).toBe(false)
     await flushUnsent()
 
     expect(fetchMock).not.toHaveBeenCalled()
-    expect(beacon).not.toHaveBeenCalled()
     expect(JSON.parse(sessionStorage.getItem('patrol:unsent') ?? '[]')).toEqual(unsent)
   })
 
@@ -281,10 +305,7 @@ describe('the tailnet entry', () => {
     }
     const phone = () => {
       enter()
-      const m = document.createElement('meta')
-      m.name = 'patrol-passkey'
-      m.content = 'on'
-      document.head.append(m)
+      passkey()
     }
     const credentials = (answer: () => Promise<object>) => {
       const calls = { get: vi.fn(answer), create: vi.fn(answer) }
@@ -303,8 +324,11 @@ describe('the tailnet entry', () => {
         }
         return new Response(JSON.stringify(over[url] ?? given))
       })
-    const posted = (f: ReturnType<typeof patrol>) =>
-      f.mock.calls.map(([url, init]) => [url, Object.fromEntries(new URLSearchParams(String(init?.body)))])
+    const fields = (body: unknown) =>
+      body instanceof FormData
+        ? Object.fromEntries([...body].map(([k, v]) => [k, typeof v === 'string' ? v : v.name]))
+        : Object.fromEntries(new URLSearchParams(String(body)))
+    const posted = (f: ReturnType<typeof patrol>) => f.mock.calls.map(([url, init]) => [url, fields(init?.body)])
     const dismissed = () => Promise.reject(new DOMException('dismissed', 'NotAllowedError'))
 
     afterEach(() => {
@@ -312,16 +336,17 @@ describe('the tailnet entry', () => {
       vi.unstubAllGlobals()
     })
 
-    it.each([undefined, { shots: 'h1' }, { tree: 't1' }])('signs what the phone showed: %o', async seen => {
+    it('signs an action outside the confirm window, its files going with the signed send', async () => {
       phone()
       const fetchMock = patrol()
       vi.stubGlobal('fetch', fetchMock)
       const { get } = credentials(async () => signature)
-      const done = sendAnswer(17, 'Go', 'yes', seen)
+      const file = new File(['x'], 'x.png', { type: 'image/png' })
+      const done = answerAsk(17, 'Go', 'yes', [file])
       // Safari counts the tap only when nothing was awaited ahead of the first fetch.
       expect(fetchMock).toHaveBeenCalledTimes(1)
-      expect((await done).ok).toBe(true)
-      const form = { t: '', key: 'Go', text: 'yes', ...seen }
+      expect(await done).toBe(true)
+      const form = { t: '', key: 'Go', text: 'yes' }
       expect(posted(fetchMock)).toEqual([
         [BASE + 'challenge', { ...form, passkey_path: '/patrol/api/ask/17' }],
         [
@@ -332,6 +357,7 @@ describe('the tailnet entry', () => {
             passkey_client: ab('client'),
             passkey_auth: ab('auth'),
             passkey_signature: ab('signed'),
+            image: 'x.png',
           },
         ],
       ])
@@ -345,26 +371,26 @@ describe('the tailnet entry', () => {
       const fetchMock = patrol()
       vi.stubGlobal('fetch', fetchMock)
       credentials(dismissed)
-      expect(await sendAnswer(17, 'Go', '')).toMatchObject({ ok: false, cancelled: true })
+      expect(await answerAsk(17, 'Go', '')).toBe(false)
       credentials(() => Promise.reject(new Error('no key')))
-      const failed = await sendAnswer(17, 'Go', '')
-      expect(failed).toMatchObject({ ok: false, flash: expect.stringContaining('no key') })
-      expect(failed.down).toBeUndefined()
+      expect(await answerAsk(17, 'Go', '')).toBe(false)
+      expect(toast.error).toHaveBeenLastCalledWith(expect.stringContaining('no key'))
       expect(posted(fetchMock).map(([url]) => url)).toEqual([BASE + 'challenge', BASE + 'challenge'])
 
       const refusing = patrol({ [BASE + 'challenge']: { ok: false, flash: 'no passkey' } })
       vi.stubGlobal('fetch', refusing)
       const { get } = credentials(async () => signature)
-      expect(await sendAnswer(17, 'Go', '')).toEqual({ ok: false, flash: 'no passkey' })
+      expect(await answerAsk(17, 'Go', '')).toBe(false)
       expect(refusing).toHaveBeenCalledTimes(1)
       expect(get).not.toHaveBeenCalled()
     })
 
-    it('sends a read mark unsigned while the confirm window is open, and any other action signed', async () => {
+    it('sends every action unsigned while the confirm window is open, and signs again once it ends', async () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       phone()
       const read = '/patrol/delivery-read'
-      const fetchMock = patrol()
+      const filing = '/patrol/api/issue/new'
+      const fetchMock = patrol({ [filing]: { ok: true, flash: '', issue: 96 } })
       vi.stubGlobal('fetch', fetchMock)
       const { get } = credentials(async () => signature)
       const urls = () => {
@@ -372,31 +398,35 @@ describe('the tailnet entry', () => {
         fetchMock.mockClear()
         return list
       }
-      const mark = () => sendCommand('delivery-read', { ids: [4] })
+      const mark = () => run('delivery-read', { ids: [4] })
+      const file = new File(['x'], 'x.png', { type: 'image/png' })
       try {
         await mark()
         expect(urls()).toEqual([BASE + 'challenge', read])
 
-        fetchMock.mockImplementation(
+        fetchMock.mockImplementationOnce(
           async () => new Response(JSON.stringify({ ok: true, flash: '' }), { headers: { 'Patrol-Confirm': '600' } }),
         )
-        await sendAnswer(17, 'Go', '')
+        await answerAsk(17, 'Go', '')
         expect(urls()).toEqual([BASE + 'challenge', '/patrol/api/ask/17'])
         get.mockClear()
 
-        fetchMock.mockImplementation(patrol())
-        expect((await mark()).ok).toBe(true)
+        expect(await mark()).toBe(true)
         expect(posted(fetchMock)).toEqual([[read, { t: '', args: '{"ids":[4]}' }]])
         fetchMock.mockClear()
-        await sendCommand('review-seen', { ids: [1] })
-        await sendCommand('seen', { task: 'K-1', upto: 3 })
-        expect(urls()).toEqual(['/patrol/review-seen', '/patrol/seen'])
+        await answerAsk(17, 'Go', '')
+        await run('area-ask', { id: 4, answer: 'refused' })
+        expect(await newIssue('bug', 'Title\nbody', [file])).toBe(96)
+        expect(await commentIssue(7, 'more')).toBe(true)
+        expect(await commentTask('K-1', 'text')).toBe(true)
+        expect(urls()).toEqual([
+          '/patrol/api/ask/17',
+          '/patrol/area-ask',
+          filing,
+          '/patrol/api/issue/7/comment',
+          '/patrol/api/task/K-1/comment',
+        ])
         expect(get).not.toHaveBeenCalled()
-
-        await sendAnswer(17, 'Go', '')
-        await sendCommand('area-ask', { id: 4, answer: 'refused' })
-        expect(urls()).toEqual([BASE + 'challenge', '/patrol/api/ask/17', BASE + 'challenge', '/patrol/area-ask'])
-        expect(get).toHaveBeenCalledTimes(2)
 
         vi.setSystemTime(Date.now() + 600_000)
         await mark()
@@ -407,7 +437,7 @@ describe('the tailnet entry', () => {
       }
     })
 
-    it('signs a read mark patrol refused because the window closed, and no other refusal', async () => {
+    it('signs an action patrol refused because the window closed, and no other refusal', async () => {
       phone()
       const read = '/patrol/delivery-read'
       const refusing = (left: string) => {
@@ -423,49 +453,19 @@ describe('the tailnet entry', () => {
         keepConfirm(600)
         const limited = refusing('500')
         vi.stubGlobal('fetch', limited)
-        expect(await sendCommand('delivery-read', { ids: [4] })).toMatchObject({ ok: false, flash: 'no' })
+        expect(await run('delivery-read', { ids: [4] })).toBe(false)
         expect(limited).toHaveBeenCalledTimes(1)
         expect(get).not.toHaveBeenCalled()
 
         const closed = refusing('0')
         vi.stubGlobal('fetch', closed)
-        expect((await sendCommand('delivery-read', { ids: [4] })).ok).toBe(true)
+        expect(await run('delivery-read', { ids: [4] })).toBe(true)
         expect(posted(closed).map(([url]) => url)).toEqual([read, BASE + 'challenge', read])
         expect(get).toHaveBeenCalledTimes(1)
 
         closed.mockClear()
-        await sendCommand('delivery-read', { ids: [4] })
+        await run('delivery-read', { ids: [4] })
         expect(posted(closed).map(([url]) => url)).toEqual([BASE + 'challenge', read])
-      } finally {
-        keepConfirm(0)
-      }
-    })
-
-    it('signs a new issue and a comment even while the confirm window is open', async () => {
-      phone()
-      const filing = '/patrol/api/issue/new'
-      const comment = '/patrol/api/issue/7/comment'
-      const fetchMock = patrol({ [filing]: { ok: true, flash: '', issue: 96 } })
-      vi.stubGlobal('fetch', fetchMock)
-      const { get } = credentials(async () => signature)
-      try {
-        keepConfirm(600)
-        expect(await sendIssue('bug', 'Title\nbody')).toMatchObject({ ok: true, issue: 96 })
-        expect((await sendComment(7, 'more')).ok).toBe(true)
-        expect(posted(fetchMock)).toEqual([
-          [BASE + 'challenge', { t: '', kind: 'bug', text: 'Title\nbody', passkey_path: filing }],
-          [filing, expect.objectContaining({ kind: 'bug', text: 'Title\nbody', passkey_signature: ab('signed') })],
-          [BASE + 'challenge', { t: '', text: 'more', passkey_path: comment }],
-          [comment, expect.objectContaining({ text: 'more', passkey_signature: ab('signed') })],
-        ])
-        expect(get).toHaveBeenCalledTimes(2)
-
-        fetchMock.mockClear()
-        const file = new File(['x'], 'x.png', { type: 'image/png' })
-        expect(await newIssue('bug', 'text', [file])).toBe(false)
-        expect(await commentIssue(7, 'text', [file])).toBe(false)
-        expect(await commentTask('K-1', 'text')).toBe(false)
-        expect(fetchMock).not.toHaveBeenCalled()
       } finally {
         keepConfirm(0)
       }

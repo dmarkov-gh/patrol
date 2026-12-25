@@ -305,7 +305,7 @@ func (r *Runner) removeWorktree(ctx context.Context, id int64) error {
 	}
 
 	if err := proc.DropRefs(ctx, r.paths.Root,
-		conflictRef(id), conflictMark(id), markersRef(id), reviewedRef(id), unrelatedRef(id)); err != nil {
+		conflictRef(id), conflictMark(id), markersRef(id), reviewedRef(id), unrelatedRef(id), answeredRef(id)); err != nil {
 		return fmt.Errorf("drop conflict ref of #%d: %w", id, err)
 	}
 
@@ -919,6 +919,9 @@ func (r *Runner) DropLanePreview(ctx context.Context, id int64) error {
 
 func conflictRef(id int64) string { return "refs/patrol/conflict/" + Lane(id) }
 
+// answeredRef is the lane commit of an answered Land a refresh set aside.
+func answeredRef(id int64) string { return "refs/patrol/answered/" + Lane(id) }
+
 // markersRef points at the worktree as a conflict's pick left it, conflict markers in, on the main it was picked onto;
 // its commit body lists the conflicted files.
 func markersRef(id int64) string { return "refs/patrol/markers/" + Lane(id) }
@@ -1036,7 +1039,8 @@ func movedReview(in *flow.Input) *tracker.Step {
 	return nil
 }
 
-// movedMatches says round c's snapshot moved onto in.Base is the index, and its change with edits hashes to c.Tree.
+// movedMatches says round c's change with edits hashes to c.Tree and its snapshot moved onto in.Base is the index, or,
+// for a change adding a migration, changes in.Base as the index does but for the stamp.
 func (r *Runner) movedMatches(ctx context.Context, in *flow.Input, c *tracker.Step, edits []localEdit) (bool, error) {
 	wt, ref := r.Worktree(in.Item.ID), reviewedRef(in.Item.ID)
 
@@ -1050,16 +1054,30 @@ func (r *Runner) movedMatches(ctx context.Context, in *flow.Input, c *tracker.St
 	}
 
 	now, err := proc.Git(ctx, wt, "write-tree")
-	if err != nil || now != moved {
-		return false, err
-	}
-
-	_, diff, err := rawDiff(ctx, wt, c.Base, ref)
 	if err != nil {
 		return false, err
 	}
 
-	return changeHash(diff, edits) == c.Tree, nil
+	_, diff, err := rawDiff(ctx, wt, c.Base, ref)
+	if err != nil || changeHash(diff, edits) != c.Tree {
+		return false, err
+	}
+
+	if now == moved {
+		return true, nil
+	}
+
+	_, carried, err := rawDiff(ctx, wt, in.Base, moved)
+	if err != nil || stampless(carried) == carried {
+		return false, err
+	}
+
+	_, here, err := rawDiff(ctx, wt, in.Base, now)
+	if err != nil {
+		return false, err
+	}
+
+	return changeHash(carried, edits) == changeHash(here, edits), nil
 }
 
 // conflictMark points at the lane commit a real conflict set aside; a clean land rebase moves conflictRef off it.
@@ -1199,42 +1217,6 @@ func conflictCommit(ctx context.Context, wt string, id int64) string {
 	return sha
 }
 
-// unchangedSince says a conflict or a clean rebase at landing set a lane commit aside after since and each path
-// changes against main in the worktree as in that commit.
-func (r *Runner) unchangedSince(ctx context.Context, id, since int64, files []string) bool {
-	wt := r.Worktree(id)
-
-	sha, err := proc.VerifyRef(ctx, wt, conflictRef(id))
-	if err != nil {
-		return false
-	}
-
-	if at, terr := r.commitTime(ctx, wt, sha); terr != nil || at < since {
-		return false
-	}
-
-	if len(files) == 0 {
-		return true
-	}
-
-	key, keyed := patchKey(ctx, wt, sha, files)
-	if same, seen := r.seenUnchanged(id, key); keyed && seen {
-		return same
-	}
-
-	before, after, err := r.commitAndLanePatches(ctx, wt, sha)
-	if err != nil {
-		return false
-	}
-
-	same := !slices.ContainsFunc(files, func(p string) bool { return patchID(before[p]) != patchID(after[p]) })
-	if keyed {
-		r.keepUnchanged(id, key, same)
-	}
-
-	return same
-}
-
 // commitTime is the commit time of sha in wt, read by git once per sha.
 func (r *Runner) commitTime(ctx context.Context, wt, sha string) (int64, error) {
 	r.toldMu.Lock()
@@ -1348,6 +1330,8 @@ type Proposals interface {
 	Landed(ctx context.Context, issue int64, sha string) error
 	Drop(ctx context.Context, f proposal.Filter, note string) error
 	RejectLane(ctx context.Context, issue, id int64, note string, restore func(*proposal.Proposal) error) (
+		*proposal.Proposal, error)
+	WithdrawLane(ctx context.Context, issue, id int64, restore func(*proposal.Proposal) error) (
 		*proposal.Proposal, error)
 	Supersede(ctx context.Context, id int64, actor, note string) error
 	Repropose(ctx context.Context, id int64, note, base string, data []byte, del, exec bool) (*proposal.Proposal, error)
@@ -1832,6 +1816,10 @@ func (r *Runner) readLane(ctx context.Context, in *flow.Input) error {
 		return err
 	}
 
+	if in.Stops, err = r.pinStops(ctx, id, in.Base, in.Changed); err != nil {
+		return err
+	}
+
 	_, aerr := proc.Git(ctx, wt, "merge-base", "--is-ancestor", mainBranch, "HEAD")
 	in.Behind = aerr != nil
 
@@ -1878,11 +1866,11 @@ func changeOf(files []string, diff string, edits []localEdit) (changed []string,
 	return files, changeHash(diff, edits)
 }
 
-// changeHash is the hash of a change: its patch without main's drift and the local edits.
+// changeHash is the hash of a change: its patch without main's drift and added migrations' stamps, and the local edits.
 func changeHash(diff string, edits []localEdit) string {
 	var input strings.Builder
 
-	input.WriteString(patchID(diff))
+	input.WriteString(stampless(patchID(diff)))
 
 	for k := range edits {
 		input.WriteString("\x00" + edits[k].Rel + "\n" + edits[k].Patch)
@@ -2006,6 +1994,11 @@ func (r *Runner) RefreshSketch(ctx context.Context, id int64) error {
 
 // refreshOnto is refresh, returning the main head the lane now sits on.
 func (r *Runner) refreshOnto(ctx context.Context, id int64) (string, error) {
+	return r.refreshKeeping(ctx, id, "")
+}
+
+// refreshKeeping is refreshOnto, pointing keep, when set, at the lane commit a rebase sets aside.
+func (r *Runner) refreshKeeping(ctx context.Context, id int64, keep string) (string, error) {
 	wt := r.Worktree(id)
 
 	op, err := abortStaleOp(ctx, wt)
@@ -2036,6 +2029,12 @@ func (r *Runner) refreshOnto(ctx context.Context, id int64) (string, error) {
 
 	if _, err = proc.GitEnv(ctx, wt, proc.Unsigned(), "commit", "--quiet", "--allow-empty", "-m", "rerun"); err != nil {
 		return main, err
+	}
+
+	if keep != "" {
+		if _, err = proc.Git(ctx, wt, "update-ref", keep, "HEAD"); err != nil {
+			return main, err
+		}
 	}
 
 	if err = r.rebaseOnto(ctx, id, wt, main); !errors.Is(err, ErrMoved) {

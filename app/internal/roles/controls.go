@@ -43,15 +43,16 @@ func (t *Table) PageControls() []string {
 
 // userTaps are the page commands besides the controls' that only the user's tap sends.
 func userTaps() []string {
-	return []string{"ship", "post", "item-resume", "power", "feature", "design-approve", "review-take", "review-pick",
-		"review-post", "review-verdict", "review-seen", "delivery-read", "rule-add", "rule-drop", "rule-edit", "part-stop", "part-reset",
-		"review-stop", "review-reset", "part-close", "part-accept", "part-skip", "part-retry", "part-threads", "review-retry",
+	return []string{"ship", "post", "item-resume", "power", "awake-mode", "feature", "design-approve", "review-take",
+		"review-pick", "review-post", "review-verdict", "review-seen", "delivery-read", "rule-add", "rule-drop", "rule-edit", "part-stop",
+		"part-reset", "review-stop", "review-reset", "part-close", "part-accept", "part-skip", "part-retry", "part-threads", "review-retry",
 		"session-stop", "worktree-remove", "task-chat", "agent-chat", "review-chat", "agent-sketch", "repos-chat", "worktree-chat",
 		"area-clear", "area-deep", "area-ask", "task-item-done", "task-item-drop", "repo-analyze", "repo-sync",
 		"rollout-run", "rollout-skip", "request-start", "request-decline", "request-task", "cleanup", "reset",
 		"delivery-retry", "delivery-cancel", "delivery-delete", "subscription-retry", "subscription-cancel",
 		"profile-capture", "patrol-release", "patrol-release-text", "remote-lan-make", "remote-lan-remove",
-		"remote-lan-check", "remote-lan-on", "remote-lan-off", "remote-tailnet-on", "remote-tailnet-off"}
+		"remote-lan-check", "remote-lan-on", "remote-lan-off", "remote-tailnet-on", "remote-tailnet-off",
+		"proposal-apply", "proposal-reject"}
 }
 
 // UserTaps are the page commands only the user's tap sends, the issue controls' among them.

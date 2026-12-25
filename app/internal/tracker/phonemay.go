@@ -85,5 +85,5 @@ func (s *Store) AnswerTree(ctx context.Context, askID int64, key, tree string) (
 		return Option{}, invalid("a phone's land names no tree")
 	}
 
-	return s.answer(ctx, askID, &answerOf{key: key, tree: tree})
+	return s.answer(ctx, askID, &answerOf{by: AuthorUser, key: key, tree: tree})
 }

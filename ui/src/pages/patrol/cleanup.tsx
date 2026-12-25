@@ -12,7 +12,7 @@ import { PatrolRow, Reason } from './row'
 import type { CleanupClass, ResetPlan } from '../../api/web'
 
 const NO_COUNTS = 'Nothing counted yet. The first count comes with the Disk job.'
-const LABEL = 'text-[11px] font-semibold tracking-wide text-mute uppercase'
+const LABEL = 'text-label font-semibold tracking-wide text-mute uppercase'
 const COUNT_COL = 'w-24 text-right'
 
 const entries = (n: number) => `${n} ${n === 1 ? 'entry' : 'entries'}`
@@ -114,7 +114,7 @@ function Tally({ title, children }: { title: string; children: ReactNode }) {
 }
 
 const TallyLine = ({ name, mono, value }: { name: string; mono?: boolean; value: string }) => (
-  <div className="flex justify-between gap-3 text-[13px]">
+  <div className="flex justify-between gap-3 text-body">
     <span className={clsx('truncate', mono && 'font-mono')}>{name}</span>
     <span className="flex-none text-mute tabular-nums">{value}</span>
   </div>

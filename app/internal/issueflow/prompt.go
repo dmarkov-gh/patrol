@@ -176,9 +176,12 @@ func (r *Runner) codePrompt(ctx context.Context, st *tracker.Step, wt string) (s
 		"`scripts/patrol propose PATH --delete -m WHY`, the new file proposed as usual. %s is not protected: edit it in the worktree.\n"+
 		"`scripts/patrol propose` refuses a draft lacking lines main added; its `--drop-main` flag is only for an intended "+
 		"removal.\n"+
+		"A waiting proposal the card no longer wants is taken back with `scripts/patrol proposal withdraw ID` (ids: "+
+		"`scripts/patrol proposal list %d`), which returns a worktree file to main's: never restore that file by hand, and "+
+		"never ask the user to reject a waiting proposal, which they cannot.\n"+
 		"patrol stages and commits the worktree at land, so run no `git add` or `git commit`; leave the edits in the worktree "+
 		"and answer done.\n",
-		wt, r.proposedDir(st.Item), r.localDir(), tracker.WorkerBrief)
+		wt, r.proposedDir(st.Item), r.localDir(), tracker.WorkerBrief, st.Item)
 	b.WriteString(readyChecks(wt))
 
 	item, err := r.t.Get(ctx, st.Item)
@@ -303,27 +306,30 @@ func (r *Runner) mainRedPrompt(ctx context.Context, id int64) (string, error) {
 	return "Known failures on main, each with the issue that fixes it; leave them alone:\n" + list.String() + rule, nil
 }
 
-// groomPlanNotes is a plan step's filedAsksPrompt, then proposalsPrompt and lostPrompt for a groom or plan step; "" for
-// any other.
+// groomPlanNotes is a plan step's filedAsksPrompt, a groom or plan step's proposalsPrompt, then lostPrompt, which a
+// mockup or design step gets alone; "" for any other.
 func (r *Runner) groomPlanNotes(ctx context.Context, st *tracker.Step) (string, error) {
-	if st.Step != tracker.StepGroom && st.Step != tracker.StepPlan {
-		return "", nil
-	}
+	var (
+		asks, list string
+		err        error
+	)
 
-	var asks string
-
-	if st.Step == tracker.StepPlan {
-		var err error
-
+	switch st.Step {
+	case tracker.StepPlan:
 		asks, err = r.filedAsksPrompt(ctx, st.Item)
 		if err != nil {
 			return "", err
 		}
-	}
 
-	list, err := r.proposalsPrompt(ctx, st.Item, "")
-	if err != nil {
-		return "", err
+		fallthrough
+	case tracker.StepGroom:
+		list, err = r.proposalsPrompt(ctx, st.Item, "")
+		if err != nil {
+			return "", err
+		}
+	case tracker.StepMockup, tracker.StepDesign:
+	default:
+		return "", nil
 	}
 
 	steps, err := r.t.Steps(ctx, st.Item, st.Attempt)
@@ -501,7 +507,7 @@ func (r *Runner) narrowPrompt(ctx context.Context, d *flow.Decision, id int64) s
 }
 
 // deltaPrompt is the engine's DeltaPrompt on an issue's lane base.
-func (r *Runner) deltaPrompt(ctx context.Context, d *flow.Decision, i *tracker.Item) (string, bool) {
+func (r *Runner) deltaPrompt(ctx context.Context, d *flow.Decision, i *tracker.Item) (text, fresh string) {
 	return r.DeltaPrompt(ctx, d, i, r.laneBase)
 }
 
@@ -615,7 +621,8 @@ func (r *Runner) proposalsPrompt(ctx context.Context, id int64, wt string) (stri
 
 	var b strings.Builder
 
-	b.WriteString("The issue's proposals; each file named here holds the stored proposed bytes:\n")
+	b.WriteString("The issue's proposals; each file named here holds the stored proposed bytes. The coder takes back a " +
+		"waiting one the change no longer wants (`proposal withdraw ID`); no report asks the user to reject it:\n")
 
 	for _, p := range list {
 		line, lerr := r.proposalLine(ctx, p, dir, wt)
@@ -764,7 +771,7 @@ func (r *Runner) amendNews(ctx context.Context, id int64) (string, error) {
 		return none, err
 	}
 
-	retries, err := r.t.GroomRetries(ctx, id, card.ID)
+	retries, err := r.t.Reruns(ctx, id, tracker.StepGroom, card.ID)
 	if err != nil {
 		return "", err
 	}
@@ -806,7 +813,7 @@ func answerNews(asks []tracker.Ask, since int64) string {
 	for k := range asks {
 		a := &asks[k]
 		if a.Answered > since && a.AnswerKey != tracker.AnswerClosed && strings.TrimSpace(a.AnswerText) != "" {
-			fmt.Fprintf(&b, "- answer to ask %d (%s): %s\n", a.ID, a.AnswerKey, a.AnswerText)
+			fmt.Fprintf(&b, "- answer to ask %d (%s)%s: %s\n", a.ID, a.AnswerKey, deputyTag(a), a.AnswerText)
 		}
 	}
 

@@ -23,6 +23,7 @@ export interface Option {
 export interface QuestionBlock {
   text: string;
   options?: Option[];
+  pick?: string;
   required?: boolean;
   free?: boolean;
 }

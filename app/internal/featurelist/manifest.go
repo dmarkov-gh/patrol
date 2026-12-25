@@ -30,8 +30,8 @@ type (
 )
 
 // ManifestTS is ui/src/api/manifest.ts: the built-in features' event kinds, board sections, routes, pages and page
-// commands with their fields' types, and phoneWindow, the commands an open confirm window passes.
-func ManifestTS(phoneWindow []string) ([]byte, error) {
+// commands with their fields' types and entry points.
+func ManifestTS() ([]byte, error) {
 	man, err := Manifest(nil)
 	if err != nil {
 		return nil, err
@@ -79,13 +79,6 @@ func ManifestTS(phoneWindow []string) ([]byte, error) {
 
 	fmt.Fprintf(out, "\nexport type EntryPoint = %q | %q\n\nexport const PAGE_COMMAND_ENTRIES = %s as const\n",
 		features.EntryLoopback, features.EntryTailnet, entries)
-
-	window, err := json.MarshalIndent(phoneWindow, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("manifest PHONE_WINDOW_COMMANDS: %w", err)
-	}
-
-	fmt.Fprintf(out, "\nexport const PHONE_WINDOW_COMMANDS = %s as const\n", window)
 
 	return out.Bytes(), nil
 }

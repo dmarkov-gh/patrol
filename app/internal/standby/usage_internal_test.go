@@ -31,7 +31,7 @@ func psFixture() string {
 	return psLine(idTools, "tools-watch", "registry.example/node-builder:1", "exited", "") +
 		psLine(idPlane, "dev-control-plane", "kindest/node:v1.35.1", "running", "io.x-k8s.kind.cluster=dev,io.x-k8s.kind.role=control-plane") +
 		psLine(idWorker, "dev-worker", "kindest/node:v1.35.1", "running", "io.x-k8s.kind.cluster=dev,io.x-k8s.kind.role=worker") +
-		psLine(idMake, "make-tests", "golang:1", "running", "com.example.team=back,dev.patrol.make=1") +
+		psLine(idMake, "make-tests", "golang:1", "running", "com.example.team=back,dev.patrol.make=1,patrol.make.run=copy-1") +
 		psLine(idHand, "hand-redis", "redis:7.4", "running", "") +
 		psLine(idOther, "legacy-control-plane", "kindest/node:v1.35.1", "running", "io.x-k8s.kind.cluster=legacy,io.x-k8s.kind.role=control-plane")
 }
@@ -120,6 +120,10 @@ func TestParseContainersFields(t *testing.T) {
 
 	if c.Created != 1792586573 { // 2026-10-21 12:42:53 UTC
 		t.Errorf("created %d", c.Created)
+	}
+
+	if got := byName(list)["make-tests"].Run; got != "copy-1" {
+		t.Errorf("run = %q", got)
 	}
 }
 

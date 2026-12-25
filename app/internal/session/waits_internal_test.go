@@ -25,7 +25,7 @@ func TestConfigureSetsTheWaitsAndNewTakesTheDefaults(t *testing.T) {
 	m.Configure(c)
 
 	want := Waits{Start: time.Second, Stop: 2 * time.Second, CloseDelay: 3 * time.Second, HandIn: 4 * time.Second,
-		AgentFresh: 5 * time.Second, ClearAttempts: 6}
+		AgentFresh: 5 * time.Second, Settle: startSettle, ClearAttempts: 6}
 	if m.waits != want || m.CloseDelay() != 3*time.Second || m.HandInWait() != 4*time.Second {
 		t.Errorf("waits %+v, want %+v", m.waits, want)
 	}

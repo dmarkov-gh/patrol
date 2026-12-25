@@ -23,7 +23,7 @@ const AGENT_KEY = 'activity:events:agent'
 const POLL_MS = 10000
 
 const FIELD =
-  'inline-flex h-6 items-center rounded-md border border-line bg-panel px-2 text-[12px] text-fg placeholder:text-faint'
+  'inline-flex h-6 items-center rounded-md border border-line bg-panel px-2 text-12 text-fg placeholder:text-faint'
 
 // `12` or `#12` is an item, `ABC-1` a task; blank applies no filter, null is no reference.
 export function refFilter(text: string): { item?: number; task?: string } | null {
@@ -84,7 +84,15 @@ export function EventsPage({ events, agent: forced }: { events?: Event[]; agent?
           value={text}
           onChange={e => setText(e.target.value)}
           onBlur={commit}
-          onKeyDown={e => e.key === 'Enter' && commit()}
+          data-page-search
+          onKeyDown={e => {
+            if (e.key === 'Enter') commit()
+            // The rows are not found yet, so this ↓ only applies the filter.
+            else if (e.code === 'ArrowDown' && !e.shiftKey && text !== applied) {
+              e.preventDefault()
+              commit()
+            }
+          }}
           className={clsx(FIELD, 'w-28', ref === null && 'border-fail')}
         />
       )}

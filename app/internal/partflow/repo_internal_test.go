@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"patrol/internal/devkube"
 	"patrol/internal/flowtest"
 	"patrol/internal/session"
 	"patrol/internal/tracker"
@@ -262,7 +263,7 @@ func TestDevkubeClaimSkips(t *testing.T) {
 
 	bare := devkubeBare(t, r, "bare")
 
-	held, err := r.f.ClaimDevkube(ctx, &bare)
+	held, err := r.claim(ctx, &bare)
 	if err != nil || !held {
 		t.Fatalf("a worktree without the targets: held %v, %v; want held", held, err)
 	}
@@ -287,7 +288,7 @@ func TestDevkubeClaimQueues(t *testing.T) {
 	first := devkubePart(t, r, "first")
 	second := devkubePart(t, r, "second")
 
-	held, err := r.f.ClaimDevkube(ctx, &first)
+	held, err := r.claim(ctx, &first)
 	if err != nil || held {
 		t.Fatalf("a free namespace: held %v, %v", held, err)
 	}
@@ -296,7 +297,7 @@ func TestDevkubeClaimQueues(t *testing.T) {
 		t.Fatalf("lease %+v, want part %d's", h, first.ID)
 	}
 
-	if held, err = r.f.ClaimDevkube(ctx, &second); err != nil || !held {
+	if held, err = r.claim(ctx, &second); err != nil || !held {
 		t.Fatalf("a second part of the task: held %v, %v; want queued", held, err)
 	}
 
@@ -343,7 +344,7 @@ func checkQueuedPartRuns(t *testing.T, r *rig, first, second *tracker.Item) {
 		t.Fatalf("the queued part after the holder left: %s, want working", got.State)
 	}
 
-	if held, cerr := r.f.ClaimDevkube(ctx, second); cerr != nil || held {
+	if held, cerr := r.claim(ctx, second); cerr != nil || held {
 		t.Fatalf("the queued part claims the free namespace: held %v, %v", held, cerr)
 	}
 }
@@ -365,10 +366,10 @@ func TestDevkubeClaimLeavesAnExistingNamespace(t *testing.T) {
 		return werr
 	}
 
-	exists := true
-	r.st.nsExists = func(context.Context, string, string) (bool, error) { return exists, nil }
+	ns := devkube.NamespaceState{Exists: true, Created: "2026-01-02T03:04:05Z"}
+	r.st.namespace = func(context.Context, string, string) (devkube.NamespaceState, error) { return ns, nil }
 
-	held, err := r.f.ClaimDevkube(ctx, &part)
+	held, err := r.claim(ctx, &part)
 	if err != nil || !held {
 		t.Fatalf("an existing namespace: held %v, %v", held, err)
 	}
@@ -376,6 +377,10 @@ func TestDevkubeClaimLeavesAnExistingNamespace(t *testing.T) {
 	got, _ := r.T.Get(ctx, part.ID)
 	if got.State != tracker.StateWaiting || got.Waiting.Reason != tracker.WaitUserAction || !HeldForDevkube(&got) {
 		t.Fatalf("part %s %+v, want waiting for the user", got.State, got.Waiting)
+	}
+
+	if !strings.Contains(got.Waiting.Ref, "(core, created "+ns.Created+"; no patrol lease holds it)") {
+		t.Fatalf("ref %q, want the namespace, its creation time and no lease", got.Waiting.Ref)
 	}
 
 	if h, _ := r.deps.Leases.Holder(ctx, "kind-dev", "core"); h != nil {
@@ -395,12 +400,60 @@ func TestDevkubeClaimLeavesAnExistingNamespace(t *testing.T) {
 		t.Fatalf("released while the namespace exists: %s", got.State)
 	}
 
-	exists = false
+	ns = devkube.NamespaceState{}
 
 	r.f.ReleaseDevkube(ctx)
 	r.E.Flights().Wait()
 
 	if got, _ = r.T.Get(ctx, part.ID); got.State != tracker.StateWorking {
+		t.Fatalf("the namespace is gone: %s, want working", got.State)
+	}
+}
+
+func TestDevkubeClaimWaitsOutATerminatingNamespace(t *testing.T) {
+	t.Parallel()
+
+	r := devkubeRig(t)
+	ctx := t.Context()
+	part := devkubePart(t, r, "api")
+
+	ns := devkube.NamespaceState{Exists: true, Terminating: true}
+	r.st.namespace = func(context.Context, string, string) (devkube.NamespaceState, error) { return ns, nil }
+
+	claimWaits := func(when string) {
+		t.Helper()
+
+		held, err := r.claim(ctx, &part)
+		if err != nil || !held {
+			t.Fatalf("%s: held %v, %v", when, held, err)
+		}
+
+		got, _ := r.T.Get(ctx, part.ID)
+		if got.State != tracker.StateWaiting || got.Waiting.Reason != tracker.WaitDevkube ||
+			got.Waiting.Ref != "core is being deleted" {
+			t.Fatalf("%s: part %s %+v, want waiting out the deletion", when, got.State, got.Waiting)
+		}
+
+		if h, _ := r.deps.Leases.Holder(ctx, "kind-dev", "core"); h != nil {
+			t.Fatalf("%s: the part keeps a lease: %+v", when, h)
+		}
+	}
+
+	claimWaits("a terminating namespace")
+
+	r.f.ReleaseDevkube(ctx)
+	r.E.Flights().Wait()
+
+	if got, _ := r.T.Get(ctx, part.ID); got.State != tracker.StateWaiting {
+		t.Fatalf("released while the namespace terminates: %s", got.State)
+	}
+
+	ns = devkube.NamespaceState{}
+
+	r.f.ReleaseDevkube(ctx)
+	r.E.Flights().Wait()
+
+	if got, _ := r.T.Get(ctx, part.ID); got.State != tracker.StateWorking {
 		t.Fatalf("the namespace is gone: %s, want working", got.State)
 	}
 }

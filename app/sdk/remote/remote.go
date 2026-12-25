@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"time"
 
+	"patrol/internal/bus"
 	"patrol/internal/journal"
 	"patrol/internal/remote"
 	"patrol/internal/store"
@@ -27,6 +28,8 @@ type (
 	Device = remote.Device
 	// DeviceStore keeps the devices.
 	DeviceStore = remote.DeviceStore
+	// PushStore keeps the VAPID key and the phones' push subscriptions.
+	PushStore = remote.PushStore
 	// DevicesView is the device list and the pairing.
 	DevicesView = remote.DevicesView
 	// PairingView is the pairing as the desktop page shows it.
@@ -54,6 +57,24 @@ type (
 	// Scutil runs scutil with stdin as its commands.
 	Scutil = remote.Scutil
 )
+
+// Row is a row that waits for the user's answer.
+type Row = remote.Row
+
+// Waiting is every row that waits for the user's answer, oldest first.
+func Waiting(ctx context.Context, q store.Querier) ([]Row, error) {
+	rows, err := bus.Waiting(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]Row, len(rows))
+	for i := range rows {
+		out[i] = Row(rows[i])
+	}
+
+	return out, nil
+}
 
 // LANNets are the interfaces with a private IPv4 address.
 func LANNets() ([]LANNet, error) { return remote.LANNets() }
@@ -104,6 +125,7 @@ const (
 	KindForgot  = remote.KindForgot
 	KindAct     = remote.KindAct
 	KindPasskey = remote.KindPasskey
+	KindPush    = remote.KindPush
 
 	KindLANCheck = remote.KindLANCheck
 	KindLANUp    = remote.KindLANUp
@@ -119,6 +141,9 @@ func NewDevices(st DeviceStore, record func(context.Context, *journal.Event), ch
 func SQLDevices(w func() TxQuerier, r func() store.Querier) DeviceStore {
 	return remote.SQLDevices(w, r)
 }
+
+// SQLPush is the PushStore over `remote_push` and `remote_push_key`.
+func SQLPush(w func() TxQuerier, r func() store.Querier) PushStore { return remote.SQLPush(w, r) }
 
 // The verdicts on serve's status.
 const (

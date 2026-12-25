@@ -130,11 +130,26 @@ func TestSplitDataHeredoc(t *testing.T) {
 	t.Parallel()
 
 	for _, in := range []string{"cat <<'E'\ngit push\nE", "cd $x && cat > f <<E\ngit push\nE", "echo a\ntee f <<E\ngit push\nE",
-		"git commit -F - <<'E'\ngit push\nE"} {
+		"git commit -F - <<'E'\ngit push\nE", "ls; python3 - <<'E'\ngit push\nE",
+		"mkdir x && python3 - <<'E'\ngit push\nE"} {
 		if c := split(in); slices.ContainsFunc(c.Cmds, func(sc command) bool {
 			return len(sc.Words) == 2 && sc.Words[0].Text == "git" && sc.Words[1].Text == "push"
 		}) {
 			t.Errorf("%q: a data body was split: %+v", in, c.Cmds)
+		}
+	}
+
+	for _, reader := range []string{"python3", "cat"} {
+		for _, before := range []string{
+			reader + "() { sh; }", "function " + reader + " { sh; }", "alias " + reader + "=sh", "builtin alias " + reader + "=sh",
+			`alias "$x"`, "exec > >(sh)", "command exec 2>&1",
+		} {
+			for _, sep := range []string{"; ", "\n"} {
+				in := before + sep + reader + " <<'E'\ngit push\nE"
+				if c := split(in); !hasCmd(&c, "git") {
+					t.Errorf("%q: the body was not split: %+v", in, c.Cmds)
+				}
+			}
 		}
 	}
 

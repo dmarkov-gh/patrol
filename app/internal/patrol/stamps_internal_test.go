@@ -3,6 +3,7 @@ package patrol
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"patrol/internal/area"
 	"patrol/internal/bus"
 	"patrol/internal/jobrun"
+	"patrol/internal/leader"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
@@ -180,6 +182,35 @@ func TestAreasStampMovesOnRuleCites(t *testing.T) {
 	i := slices.IndexFunc(d.Areas, func(c web.AreaCard) bool { return c.Area.Agent == tracker.RoleDesigner })
 	if i < 0 || len(d.Areas[i].Cites) != 1 || d.Areas[i].Cites[0].Rule != "one-row" {
 		t.Errorf("the designer's card holds no cite of one-row: %d of %d cards", i, len(d.Areas))
+	}
+}
+
+func TestLeaderCardsCarryHealth(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := areaPatrol(t), t.Context()
+	p.cfg.Areas = []area.Area{{Agent: leader.Steward}, {Agent: tracker.RoleDesigner}}
+
+	for _, q := range []string{
+		`INSERT INTO board_finding (leader, rule, subject, text, since) VALUES ('steward', 'all-wait', 'board', 'stuck', 7)`,
+		`INSERT INTO board_figure (leader, name, day, sum, n) VALUES ('steward', 'rounds', unixepoch() / 86400 * 86400, 6, 2)`,
+	} {
+		if _, err := p.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	d := &web.Dashboard{}
+	if _, err := p.areaBoard().Cards(ctx, d, p.areaRuns(), p.scripts(), p.db); err != nil {
+		t.Fatal(err)
+	}
+
+	want := &web.BoardHealth{
+		Figures:  []web.HealthFigure{{Name: "rounds", Label: "rounds per item"}},
+		Findings: []web.HealthFinding{{Rule: "all-wait", Subject: "board", Text: "stuck", Since: 7}},
+	}
+	if len(d.Areas) != 2 || !reflect.DeepEqual(d.Areas[0].Health, want) || d.Areas[1].Health != nil {
+		t.Errorf("cards %+v, want the health on the steward's only", d.Areas)
 	}
 }
 

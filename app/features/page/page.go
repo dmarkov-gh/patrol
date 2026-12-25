@@ -1,4 +1,4 @@
-// Package page is the page feature: the web server's loop, the page's commands, the wide and kit tabs, and the focus
+// Package page is the page feature: the web server's loop, the page's commands, the Bridge and kit tabs, and the focus
 // that follows the workspace on screen through the cmux events.
 package page
 
@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"patrol/sdk"
@@ -41,6 +40,8 @@ const (
 func Row() sdk.Entry {
 	const order = 100
 
+	chats := []string{sdk.GrantSession(sdk.SessionAgentChat)}
+
 	return sdk.Entry{
 		Caps:   []sdk.Capability{sdk.CapStoreOwn, sdk.CapStoreRead},
 		Order:  order,
@@ -52,6 +53,7 @@ func Row() sdk.Entry {
 		Expert: agentDesigner,
 		Deep:   336 * time.Hour,
 		Pages:  []string{"ui-kit"},
+		Grants: []sdk.Grant{{Verb: "page view", To: chats}, {Verb: Name, Group: true, To: chats}},
 	}
 }
 
@@ -82,10 +84,6 @@ type Cmux interface {
 type Page struct {
 	h  Host
 	cm Cmux
-
-	// wideWs is the workspace of the open wide tab, "" when none.
-	wideMu sync.Mutex
-	wideWs string
 }
 
 // New is the module over h; it follows the workspace on screen through cm's events.
@@ -104,17 +102,20 @@ func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: sdk.JobWeb, Rank: 440, Class: sdk.JobClassLoop, Label: "Web",
 			Does: []string{"serves the page", "pushes board changes"}})},
+		Keeps:    sdk.Owned{Tables: []string{"text_size"}},
+		Sections: []sdk.BoardSection{{Key: keyTextSize, Routes: []string{sdk.AllRoutes}, Keeper: true, View: (*TextSizeView)(nil)}},
 		Reclaim: []sdk.Reclaim{{Class: classProfiles, What: "captures of the runtime profiler", OnRequest: true,
 			Owns: sdk.Owned{Entries: []string{".run/profiles"}}}},
 		Commands: slices.Concat(
-			sdk.PageCommandsWith([]sdk.Arg{sdk.Field("route", sdk.ArgRoute).Opt()}, sdk.CmdWide, sdk.CmdKit, sdk.CmdPage),
+			sdk.PageCommandsWith([]sdk.Arg{sdk.Field("route", sdk.ArgRoute).Opt()},
+				sdk.CmdBridge, sdk.CmdLookout, sdk.CmdKit, sdk.CmdPage),
 			[]sdk.Command{
-				sdk.PageCommand(sdk.CmdWideClose),
 				sdk.PageCommand(sdk.CmdPanel, sdk.Enum("mode", "dock", "hide")),
 				sdk.PageCommand(sdk.CmdOpen, sdk.Field("url", sdk.ArgURL)),
 				{Name: sdk.CmdShow}, {Name: sdk.CmdMainPage}, {Name: sdk.CmdBrowse},
 				sdk.PageCommand(sdk.CmdDump, sdk.Field("path", sdk.ArgToken).Opt()),
 				sdk.PageCommand(sdk.CmdProfileCapture),
+				sdk.PageCommand(CmdTextSize, sdk.Enum("size", sizeDefault, "large", "larger")),
 			}),
 	}
 }
@@ -124,16 +125,17 @@ func (pg *Page) Module() sdk.Module {
 	m := Declaration()
 	m.Jobs[0].Run = pg.serve
 	runs := map[string]func(context.Context, string) error{
-		sdk.CmdWide:      pg.wide,
-		sdk.CmdWideClose: pg.wideClose,
-		sdk.CmdKit:       pg.kit,
-		sdk.CmdPage:      func(_ context.Context, arg string) error { return pg.page(arg) },
-		sdk.CmdPanel:     pg.panel,
-		sdk.CmdOpen:      openURL,
-		sdk.CmdShow:      func(_ context.Context, arg string) error { return pg.show(arg) },
-		sdk.CmdMainPage:  func(_ context.Context, arg string) error { return pg.show(arg) },
-		sdk.CmdBrowse:    pg.browse,
-		sdk.CmdDump:      pg.dump,
+		sdk.CmdBridge:   pg.bridge,
+		sdk.CmdLookout:  pg.lookout,
+		sdk.CmdKit:      pg.kit,
+		sdk.CmdPage:     pg.page,
+		sdk.CmdPanel:    pg.panel,
+		sdk.CmdOpen:     openURL,
+		sdk.CmdShow:     func(_ context.Context, arg string) error { return pg.show(arg) },
+		sdk.CmdMainPage: func(_ context.Context, arg string) error { return pg.show(arg) },
+		sdk.CmdBrowse:   pg.browse,
+		sdk.CmdDump:     pg.dump,
+		CmdTextSize:     pg.setTextSize,
 
 		sdk.CmdProfileCapture: func(ctx context.Context, _ string) error { return pg.h.CaptureProfile(ctx) },
 	}
@@ -142,6 +144,8 @@ func (pg *Page) Module() sdk.Module {
 		run := runs[m.Commands[i].Name]
 		m.Commands[i].Run = func(ctx context.Context, arg string) (bool, error) { return false, run(ctx, arg) }
 	}
+
+	m.Sections[0].Build = pg.textSize
 
 	m.Reclaim[0].Held = func(ctx context.Context, now time.Time, keep time.Duration) (sdk.Held, error) {
 		files := pg.captures(now, keep)
@@ -171,7 +175,7 @@ func (pg *Page) captures(now time.Time, keep time.Duration) []string {
 
 // serve runs the web server until ctx ends; a failure is a problem.
 func (pg *Page) serve(ctx context.Context) error {
-	pg.restoreWide(ctx)
+	pg.checkBridge(ctx)
 
 	err := pg.h.Web().Run(ctx)
 	if err != nil {
@@ -181,7 +185,7 @@ func (pg *Page) serve(ctx context.Context) error {
 	return err
 }
 
-// onEvent follows a selected workspace and ends wide mode when a closed tab or workspace took the wide tab along.
+// onEvent follows a selected workspace and checks the Bridge tab when a tab or workspace closed.
 func (pg *Page) onEvent(ctx context.Context, ev cmux.Signal) {
 	if ev.Name == cmux.Selected {
 		pg.follow(ctx, ev.Workspace, ev.Seed)
@@ -189,20 +193,18 @@ func (pg *Page) onEvent(ctx context.Context, ev cmux.Signal) {
 		return
 	}
 
-	pg.dropGoneWide(ctx)
+	pg.checkBridge(ctx)
 }
 
 // follow records the page route of the workspace on screen; one patrol does not own leaves the page where it was.
-// A seed leaves an unchanged route alone.
+// A seed leaves an unchanged route alone, and while Bridge is on every workspace leaves the Bridge tab's.
 func (pg *Page) follow(ctx context.Context, workspace string, seed bool) {
 	route := pg.h.WorkspaceRoute(ctx, workspace)
 	if cur, _, _ := pg.h.Focused(); seed && route == cur {
 		return
 	}
 
-	pg.dropGoneWide(ctx)
-
-	if route == "" {
+	if route == "" || pg.bridgeOn() {
 		return
 	}
 
@@ -217,45 +219,101 @@ func badArg(arg string) error {
 	return fmt.Errorf("bad argument %q", arg)
 }
 
-// wideTitle is the workspace of the wide tab.
-const wideTitle = "patrol wide"
-
-// wide turns wide mode on and shows the route as the wide tab in the `patrol wide` workspace. `wide` in its URL keeps
-// that tab apart from the Dock's, which browse would otherwise move.
-func (pg *Page) wide(ctx context.Context, route string) error {
+// bridge switches to Bridge: it shows the route in the Bridge tab of patrol's workspace, reusing an open one, and hides
+// the Dock. Bridge is on before the workspace is selected, else follow would move the focus to patrol's own route.
+func (pg *Page) bridge(ctx context.Context, route string) error {
 	if !pageRoute.MatchString(route) {
 		return badRoute(route)
 	}
 
-	ws, err := cmux.Named(ctx, wideTitle)
+	was, surface := false, ""
+
+	pg.h.Board().View(func(b *page.Board) { was, surface = b.BridgeTab, b.BridgeSurface })
+	pg.setBridge(true, surface)
+
+	hideErr := cmux.HideRightSidebar(ctx)
+	pg.cm.CheckDock(ctx, false)
+
+	ws := pg.h.Workspace()
+
+	link := pg.bridgeURL()
+	if route != "" {
+		link += "#/" + route
+	}
+
+	err := cmux.Select(ctx, ws)
+	if err == nil {
+		err = cmux.BrowseOpening(ctx, ws, link, pg.h.Web().KeyURL(link))
+	}
+
 	if err != nil {
+		pg.setBridge(was, surface)
+
 		return err
 	}
 
-	if err := cmux.Select(ctx, ws); err != nil {
-		return err
-	}
-
-	if _, err := cmux.CloseExtraTabs(ctx, ws, pg.wideURL()); err != nil {
-		fmt.Fprintln(pg.h.Stderr(), "patrol: close extra wide tabs:", err)
-	}
-
-	link := pg.wideURL() + "#/" + route
-	if err := cmux.BrowseOpening(ctx, ws, link, pg.h.Web().KeyURL(link)); err != nil {
-		return err
-	}
-
-	// Recorded only now: dropGoneWide would drop a workspace whose tab is not open yet.
-	pg.setWideHome(ws)
-	pg.h.Web().SetWideMode(true)
-
-	return nil
+	return hideErr
 }
 
-func (pg *Page) wideURL() string { return pg.h.Web().DashboardURL() + "?in=cmux&wide" }
+// bridgeURL is the Bridge tab's page; `bridge` keeps it apart from the Dock's and the kit's tabs.
+func (pg *Page) bridgeURL() string { return pg.h.Web().DashboardURL() + "?in=cmux&bridge" }
+
+// lookout switches back to Lookout: the Dock shows again, on the route when one is given, and the Bridge tab closes.
+func (pg *Page) lookout(ctx context.Context, raw string) error {
+	route, err := url.PathUnescape(raw)
+	if err != nil || !page.ShowRoute().MatchString(route) {
+		return badRoute(raw)
+	}
+
+	if route != "" {
+		pg.h.SetFocus(route, true)
+	}
+
+	return pg.dock(ctx, raw, true)
+}
+
+// checkBridge publishes the Bridge tab of patrol's workspace; a failed check leaves what is published.
+func (pg *Page) checkBridge(ctx context.Context) {
+	ws := pg.h.Workspace()
+	if ws == "" {
+		return
+	}
+
+	id, err := cmux.TabID(ctx, ws, pg.bridgeURL())
+	if err != nil && !errors.Is(err, cmux.ErrNotFound) {
+		fmt.Fprintln(pg.h.Stderr(), "patrol: check the Bridge tab:", err)
+
+		return
+	}
+
+	if err != nil {
+		id = ""
+	}
+
+	pg.setBridge(id != "", id)
+}
+
+func (pg *Page) setBridge(open bool, surface string) {
+	same := false
+
+	pg.h.Board().View(func(b *page.Board) { same = b.BridgeTab == open && b.BridgeSurface == surface })
+
+	if !same {
+		pg.h.Board().Update(func(b *page.Board) { b.BridgeTab, b.BridgeSurface = open, surface })
+	}
+}
+
+// bridgeOn reports whether Bridge is on: the Bridge tab open and the Dock closed.
+func (pg *Page) bridgeOn() bool {
+	on := false
+
+	pg.h.Board().View(func(b *page.Board) { on = b.BridgeTab && b.NoDockPage })
+
+	return on
+}
 
 // kit shows the route as the UI kit's own tab in patrol's workspace, reusing it if open. Its URL is under neither the
-// wide nor the Dock URL, so it leaves wide mode as it is and no wide close or sweep touches it.
+// Bridge nor the Dock URL, so it leaves Bridge as it is.
 func (pg *Page) kit(ctx context.Context, route string) error {
 	if !pageRoute.MatchString(route) {
 		return badRoute(route)
@@ -273,116 +331,7 @@ func (pg *Page) kit(ctx context.Context, route string) error {
 
 func (pg *Page) kitURL() string { return pg.h.Web().DashboardURL() + "?in=cmux&kit" }
 
-// wideClose turns wide mode off and closes every `patrol wide` workspace.
-func (pg *Page) wideClose(ctx context.Context, arg string) error {
-	if arg != "" {
-		return fmt.Errorf("wide-close takes no route, got %q", arg)
-	}
-
-	pg.endWide()
-
-	all, err := cmux.Workspaces(ctx)
-	if err != nil {
-		return err
-	}
-
-	var errs []error
-
-	for _, w := range all {
-		if w.Title == wideTitle {
-			errs = append(errs, closeWide(ctx, w.ID))
-		}
-	}
-
-	return errors.Join(errs...)
-}
-
-// closeWide closes the workspace; one already gone is no error.
-func closeWide(ctx context.Context, ws string) error {
-	if err := cmux.CloseWorkspace(ctx, ws); !errors.Is(err, cmux.ErrNotFound) {
-		return err
-	}
-
-	return nil
-}
-
-// endWide turns wide mode off and forgets the wide tab's workspace, before closing it sends its events.
-func (pg *Page) endWide() {
-	pg.setWideHome("")
-	pg.h.Web().SetWideMode(false)
-}
-
-func (pg *Page) wideHome() string {
-	pg.wideMu.Lock()
-	defer pg.wideMu.Unlock()
-
-	return pg.wideWs
-}
-
-func (pg *Page) setWideHome(ws string) {
-	pg.wideMu.Lock()
-	defer pg.wideMu.Unlock()
-
-	pg.wideWs = ws
-}
-
-// restoreWide takes up the wide tab an earlier run left open and closes every other `patrol wide` workspace.
-func (pg *Page) restoreWide(ctx context.Context) {
-	all, err := cmux.Workspaces(ctx)
-	if err != nil {
-		fmt.Fprintln(pg.h.Stderr(), "patrol: restore wide:", err)
-
-		return
-	}
-
-	for _, w := range all {
-		if w.Title != wideTitle || w.ID == pg.wideHome() {
-			continue
-		}
-
-		open, err := cmux.HasTab(ctx, w.ID, pg.wideURL())
-
-		switch {
-		case err != nil:
-		case open && pg.wideHome() == "":
-			pg.setWideHome(w.ID)
-			pg.h.Web().SetWideMode(true)
-		default:
-			err = closeWide(ctx, w.ID)
-		}
-
-		if err != nil {
-			fmt.Fprintln(pg.h.Stderr(), "patrol: restore wide:", err)
-		}
-	}
-}
-
-// dropGoneWide ends wide mode when its workspace is gone or has no wide tab, and closes the one left without it.
-func (pg *Page) dropGoneWide(ctx context.Context) {
-	ws := pg.wideHome()
-	if ws == "" {
-		return
-	}
-
-	open, err := cmux.HasTab(ctx, ws, pg.wideURL())
-	gone := errors.Is(err, cmux.ErrNotFound)
-
-	if !gone && (err != nil || open) {
-		return
-	}
-
-	pg.endWide()
-
-	if gone {
-		return
-	}
-
-	if err := closeWide(ctx, ws); err != nil {
-		pg.h.Board().Errorf(ctx, "follow", "close %s: %v", wideTitle, err)
-	}
-}
-
-// panel shows the Dock with the page in it, or hides it, and checks the Dock again.
+// panel shows the Dock with the page in it and closes the Bridge tab, or hides the Dock, and checks the Dock again.
 func (pg *Page) panel(ctx context.Context, arg string) error {
 	if arg == "hide" {
 		err := cmux.HideRightSidebar(ctx)
@@ -395,16 +344,62 @@ func (pg *Page) panel(ctx context.Context, arg string) error {
 		return badArg(arg)
 	}
 
-	if err := cmux.RightSidebar(ctx, arg); err != nil {
+	return pg.dock(ctx, "", false)
+}
+
+// dock shows the Dock with the page in it, on route when one is given, and closes the Bridge tab; focus gives the
+// page the keyboard.
+func (pg *Page) dock(ctx context.Context, route string, focus bool) error {
+	fromBridge := false
+
+	pg.h.Board().View(func(b *page.Board) { fromBridge = b.BridgeTab })
+
+	if err := cmux.RightSidebar(ctx, "dock"); err != nil {
 		return err
 	}
 
 	dash := pg.h.Web().DashboardURL()
+	open, rekey := dash+"?in=cmux", pg.h.Web().KeyURL
 
-	err := cmux.EnsureDockPage(ctx, pg.h.Workspace(), dash, pg.h.Web().KeyURL(dash+"?in=cmux"))
+	// A reloaded page takes the pushed focus as already seen, so the route goes into its URL.
+	if route != "" {
+		open += "#/" + route
+		rekey = func(string) string { return pg.h.Web().KeyURL(open) }
+	}
+
+	// The Dock tab may have lost its cookie while hidden; a new one opens keyed below.
+	if fromBridge {
+		if err := cmux.RekeyDock(ctx, pg.h.Stderr(), pg.h.Workspace(), dash, rekey); err != nil {
+			fmt.Fprintln(pg.h.Stderr(), "patrol: rekey the Dock page:", err)
+		}
+	}
+
+	tab, err := cmux.EnsureDockPage(ctx, pg.h.Workspace(), dash, pg.h.Web().KeyURL(open))
 	pg.cm.CheckDock(ctx, true)
 
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Closing the focused Bridge tab moves the focus, so the Dock takes it afterwards.
+	if err := pg.closeBridge(ctx); err != nil || !focus || tab == "" {
+		return err
+	}
+
+	return cmux.FocusDockTab(ctx, tab)
+}
+
+// closeBridge closes the Bridge tab of patrol's workspace; a failed close leaves the flag as it is.
+func (pg *Page) closeBridge(ctx context.Context) error {
+	if ws := pg.h.Workspace(); ws != "" {
+		if err := cmux.CloseTab(ctx, ws, pg.bridgeURL()); err != nil && !errors.Is(err, cmux.ErrNotFound) {
+			return err
+		}
+	}
+
+	pg.setBridge(false, "")
+
+	return nil
 }
 
 // show asks the page to open a route.
@@ -418,8 +413,9 @@ func (pg *Page) show(route string) error {
 	return nil
 }
 
-// page records the route the page reports; it asks the page for nothing.
-func (pg *Page) page(raw string) error {
+// page records the route the page reports; it asks the page for nothing. A Bridge tab still without its surface id is
+// looked up: a new tab is listed under its URL only once it has loaded.
+func (pg *Page) page(ctx context.Context, raw string) error {
 	// The decoded route must pass ShowRoute.
 	route, err := url.PathUnescape(raw)
 	if err != nil || !page.ShowRoute().MatchString(route) {
@@ -427,6 +423,14 @@ func (pg *Page) page(raw string) error {
 	}
 
 	pg.h.Board().SetPage(route)
+
+	unlisted := false
+
+	pg.h.Board().View(func(b *page.Board) { unlisted = b.BridgeTab && b.BridgeSurface == "" })
+
+	if unlisted {
+		pg.checkBridge(ctx)
+	}
 
 	return nil
 }

@@ -6,11 +6,12 @@ import "patrol/internal/flow"
 type LastMove struct {
 	Kind, Step, Hold string
 	Queued           bool // checks only the land ticket holder runs
+	Quick            bool // a quick checks round
 }
 
 // KeepMove records d as the item's last move; under mu.
 func (r *Engine) KeepMove(id int64, d *flow.Decision) {
-	m := LastMove{Kind: d.Kind, Step: d.Step, Queued: d.Queued}
+	m := LastMove{Kind: d.Kind, Step: d.Step, Queued: d.Queued, Quick: d.Quick}
 	if d.Kind == flow.Hold {
 		m.Hold = d.Reason
 	}

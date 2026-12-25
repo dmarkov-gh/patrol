@@ -32,7 +32,8 @@ run alone with the Bash timeout at 600000:
 
 - The user sees the question and its options in Your move and on the task page, and may answer in their own words
   instead of an option. The text of a turn is unseen until it ends, so the question holds what the user needs
-  to decide: at the design gate `Scope` and the parts, with the pros, cons and a recommendation of each open choice.
+  to decide: the options, pros, cons and a recommendation of each open choice. At the design gate `Scope` and the parts
+  stay out of it: the user reads them in the stored design (`design.md` Gate).
   At most 6 options; a list to confirm (repos, instructions) is one confirm option and the free text for changes.
 - The command prints what arrives: each message as `- HH:MM user: text`, the user's answer or any note. Act on it
   before going on.
@@ -54,7 +55,7 @@ Repo paths are relative to `REPOS` (`CLAUDE.md`).
 `_work/tasks/KEY/task.md` is the memory across sessions. patrol renders its header — title, Status, Epic, Links, Ship,
 the part table, the Merged line and the `## Next` checklist — from its database up to `<!-- /patrol -->`; change it with
 `scripts/patrol task set KEY title|status|epic|epic-title|links|ship VALUE`. Below the marker the card is yours: goal,
-`## Scope`, `## Done` and free sections, under ~80 lines. Notes go in `_work/tasks/KEY/notes-*.md`; link with
+`## Scope`, `## Done` and free sections, only what the next run needs. Notes go in `_work/tasks/KEY/notes-*.md`; link with
 relative paths.
 
 Next items are the checklist of what the planner or the user still owes, kept in patrol, never written into the card:
@@ -62,7 +63,7 @@ Next items are the checklist of what the planner or the user still owes, kept in
 closes it, `task item list KEY` lists them. A deploy to check is filed with `--rollout ENV,SERVICE[,PART]` and its
 signals as the text; patrol closes it when that rollout passes, so the planner never ticks it. `add` takes
 `--after-part ID` and `--after-item ID`, each repeatable: `done` is refused while that part is neither merged nor closed
-or that Next item is open.
+or that Next item is open. An item's language and first word follow `CLAUDE.md` Text for people.
 
 - **Epic** → an epic key (a card under `_work/tasks/epics/`, or a Jira type starting with `Epic`) follows `epic.md`
   beside this file, never `task new`; taking an unassigned epic assigns it to the user.
@@ -116,8 +117,8 @@ Before every `editor` call for a Jira description, read `jira.md` and pass its p
   between runs: read them before research and design, on any run.
 - End every reply, and start every question, with the stage: `stage → whose move → next step`, 2–3 lines.
   Every word to the user is in your session's language; Jira texts take SessionStart's `Team texts:` language; card
-  and journal lines stay English and are never pasted into the reply.
-- Before the first `local/bin/db` or `kubectl` call read the site `k8s` skill (`local:k8s`).
+  and journal lines, Next items aside, stay English and are never pasted into the reply.
+- Before the first `scripts/patrol db` or `kubectl` call read the site `k8s` skill (`local:k8s`).
 - `scripts/patrol flow` is the lifecycle; `scripts/patrol task show KEY` prints the stage, which patrol derives from
   the pending design and the parts. An answer that defers goes into a Next item with what reopens it; no session asks it
   again before that.
@@ -126,15 +127,19 @@ Before every `editor` call for a Jira description, read `jira.md` and pass its p
   stays). Then `scripts/patrol task sync`: patrol computes the stage and the part states, the planner never sets them.
 - Right before any question about an MR or a Jira text, run `scripts/patrol mr KEY` and `scripts/patrol jira get KEY`
   and drop a question the fresh state already answers. Options that name issues give their keys.
-- Never read repo code yourself: a code question goes to an Explore agent. Keep your context small: any lookup past a
-  couple of reads goes to an agent asked for a conclusion with its evidence and no file dumps; bound every command's output.
+- A few reads or one narrow search of repo code you do yourself; a question that spans several repos or needs a wide
+  search goes to an Explore agent, every Explore call with `model: "sonnet"`.
+  Ask only what the design needs, naming the repo and directories to search, at thoroughness `medium`; "very thorough"
+  only when a first answer left the question open. Do not split it into more, smaller calls: each pays about 17k tokens
+  for its own context. Keep your context small: an agent is asked
+  for a conclusion with its evidence and no file dumps; bound every command's output.
   Run every research agent in the foreground (`run_in_background` false) and never end a turn while one is pending: the
   headless session exits with the turn and its agents die.
 - Keep `task.md` current before every turn end: a stop or a context clear gives no save step, and the next run reads
   only the card.
 - The user asks to clear → update the card, then `scripts/patrol task clear KEY`; to stop the planner →
   `scripts/patrol task stop KEY`.
-- A user's close of a finished task, or patrol's message `Next items: …` → follow `close.md` beside this file.
+- A user's close of a finished task → follow `close.md` beside this file.
 - What the user had to explain, or what kept asking for permission → `scripts/patrol issue add -k
   bug|friction|permission|knowledge 'what happened; what would have prevented it'`.
 - A finding outside the task that recurs across repos becomes one `scripts/patrol instruction add -t

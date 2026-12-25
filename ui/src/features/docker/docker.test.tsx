@@ -75,7 +75,7 @@ const child = (c: HTMLElement, sel: string) => c.querySelector(sel)?.closest('.b
 
 beforeEach(() => {
   localStorage.clear()
-  history.replaceState(null, '', '/?wide')
+  Reflect.set(globalThis, 'innerWidth', 1280)
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW * 1000)
   runMock.mockClear()
@@ -606,6 +606,17 @@ describe('Docker containers', () => {
     expect(text).toContain('legacy-control-plane')
     expect(text).toContain('node of kind cluster legacy')
     expect(text).not.toContain('3 containers')
+  })
+
+  it('name a running container of a make run with its run and age, in the panel and the widget', () => {
+    const own = [{ name: 'quirky_hopper', image: 'golang:1.26', run: 'copy-4821', since: NOW - 2 * 86400 }]
+    const b = full({ docker_usage: usage({ own, foreign: undefined }) })
+    const panel = render(<Both b={b} />).container.textContent
+    expect(panel).toMatch(/quirky_hopper.*patrol make run copy-4821.*2d/)
+    cleanup()
+    const { container } = render(<PowerWidget b={b} />)
+    fireEvent.click(screen.getByText(/All$/))
+    expect(container.textContent).toMatch(/quirky_hopper.*patrol make run copy-4821.*2d/)
   })
 
   it('name no one while patrol started every running one', () => {

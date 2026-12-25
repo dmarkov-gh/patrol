@@ -272,6 +272,7 @@ describe('issue menu', () => {
     expect(await skips({ shape: SHAPE, steps: [running(1, 'review')] })).toEqual(['Skip review'])
     expect(await skips({ shape: design, steps: [done(1, 'review'), running(2, 'design')] })).toEqual(['Skip design'])
     expect(await skips({ shape: design, steps: [running(1, 'review')] })).toEqual(['Skip review'])
+    expect(await skips({ shape: { ...SHAPE, review: 'none' }, steps: [running(1, 'review')] })).toEqual(['Skip review'])
   })
 
   it('offers no Skip of a check that passed or was skipped', async () => {

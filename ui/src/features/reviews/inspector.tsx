@@ -1,8 +1,9 @@
 import { GitPullRequest, GitPullRequestDraft, RefreshCw, Users } from 'lucide-react'
-import { type ReactNode } from 'react'
+import { Suspense, type ReactNode } from 'react'
 
 import {
   AskRow,
+  busyStep,
   closedCards,
   ColAuthor,
   ColCommented,
@@ -43,6 +44,7 @@ import {
   RunControl,
   sessionCritter,
   shortRepo,
+  DeskSkeleton,
   Spot,
   spotOf,
   StageLanes,
@@ -67,12 +69,13 @@ import {
   type Word,
 } from '../../sdk'
 import { leaderRunSpot, useNextSpot } from '../../sdk/patrol'
+import { LazyReviewDesk } from './lazy'
 import { Rules } from './rules'
 import { closedReviewLines, ReviewLine, useSeenOnOpen } from './settled'
 
 import type { Board, ItemView, SceneAct, SessionRow, Tone, UserAct } from '../../sdk'
 
-const PREFIX = 'sq-board'
+export const PREFIX = 'sq-board'
 
 const cardTo = (c: ItemView) => href('reviews', String(c.id))
 
@@ -298,14 +301,14 @@ function scene(b: Board, word: Word, next: GridSpot | false, you?: UserAct): Sce
                       key={c.id}
                       href={cardTo(c)}
                       title={c.title}
-                      className="rounded bg-hover px-1.5 py-0.5 font-mono text-[11px] text-accent hover:underline"
+                      className="rounded bg-hover px-1.5 py-0.5 font-mono text-time text-accent hover:underline"
                     >
                       {mrRef(c)}
                     </a>
                   ))}
                 </span>
               </Spot>,
-              { icon: GitPullRequest },
+              { icon: GitPullRequest, chip: { text: `${fresh.length} new` } },
             ),
           doers.length > 0 &&
             spotOf(
@@ -313,7 +316,7 @@ function scene(b: Board, word: Word, next: GridSpot | false, you?: UserAct): Sce
               <Spot key="desk" icon={Users} label="Desk">
                 <Crowd faces={doers.map(face)} />
               </Spot>,
-              { busy: true },
+              { busy: true, chip: { text: String(doers.length) } },
             ),
         ]}
         say={quietSay(word)}
@@ -322,19 +325,30 @@ function scene(b: Board, word: Word, next: GridSpot | false, you?: UserAct): Sce
   }
 }
 
-// `reviewing !92 pictures · waits for you · pick findings on !41`
-function actLine(cards: ItemView[]) {
-  const working = cards.filter(c => c.column === ColReviewing)
+export const runningReviews = (cards: ItemView[]) => cards.filter(c => !!busyStep(c))
+
+const answering = (c: ItemView) => ['answer', 'answer-edit'].includes(busyStep(c)?.step ?? '')
+
+const named = (cards: ItemView[]) => cards.map(c => `${mrRef(c)} ${shortRepo(c.repo)}`).join(', ')
+
+// `reviewing !92 pictures · answering !77 core · waits !17 · waits for you · pick findings on !41`
+export function actLine(cards: ItemView[]) {
+  const running = runningReviews(cards)
+  const working = running.filter(c => c.column !== ColPick && !answering(c))
+  const replies = running.filter(answering)
+  const waiting = cards.filter(c => c.column === ColReviewing && !running.includes(c))
   const picks = cards.filter(c => c.column === ColPick)
   return [
-    working.length > 0 && 'reviewing ' + working.map(c => `${mrRef(c)} ${shortRepo(c.repo)}`).join(', '),
+    working.length > 0 && 'reviewing ' + named(working),
+    replies.length > 0 && 'answering ' + named(replies),
+    waiting.length > 0 && 'waits ' + waiting.map(mrRef).join(', '),
     picks.length > 0 && 'waits for you · pick findings on ' + picks.map(mrRef).join(', '),
   ]
     .filter(Boolean)
     .join(' · ')
 }
 
-export function Inspector({ view }: { view?: string }) {
+export function Inspector({ view, q, setQ }: { view?: string; q: string; setQ: (q: string) => void }) {
   const b = useBoardKey(pick, INSPECTOR_READS)
   const you = useUserAct(t => t === 'area:inspector')
   const next = useNextSpot(b, INSPECTOR)
@@ -343,7 +357,7 @@ export function Inspector({ view }: { view?: string }) {
   if (view === 'banter') return <LeaderBanterPage role={INSPECTOR} />
   const cards = reviewCards(b)
   const lanes = reviewLanes(b)
-  const word = leaderWord(b, leaderOf(b, INSPECTOR), cards.filter(c => c.column === ColReviewing).length)
+  const word = leaderWord(b, leaderOf(b, INSPECTOR), runningReviews(cards).length)
   const picks = cards.filter(c => c.column === ColPick)
   const act = scene(b, word, next, you)
   const line = actLine(cards)
@@ -378,11 +392,17 @@ export function Inspector({ view }: { view?: string }) {
                 refText={mrRef(c)}
                 text={[shortRepo(c.repo), findingCounts(c) || 'findings'].join(' · ') + ' to pick and post'}
                 to={['reviews', String(c.id)]}
+                desk={{ page: 'reviews', of: String(c.id) }}
                 verb="Pick"
               />
             ))
           }
         />
+      }
+      desk={
+        <Suspense fallback={<DeskSkeleton />}>
+          <LazyReviewDesk q={q} setQ={setQ} />
+        </Suspense>
       }
     >
       <Rules />

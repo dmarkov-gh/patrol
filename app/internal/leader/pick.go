@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+
+	"patrol/internal/tasks"
 )
 
 // Picker starts the foreman's next tasks: the user's open Jira issues in a startable status with no task row.
@@ -60,11 +62,13 @@ func (p *Picker) Pick(ctx context.Context, slots int) ([]string, error) {
 	return started, failed
 }
 
-// queue is the startable issues with no task row and no open blocker, in Jira order.
+// queue is the startable issues with no task row, no autostart hold and no open blocker, in Jira order.
 func (p *Picker) queue(ctx context.Context) ([]string, error) {
 	rows, err := p.DB.QueryContext(ctx, `SELECT key, status FROM jira_issue
 		WHERE open = 1 AND is_epic = 0 AND key NOT IN (SELECT key FROM task)
-			AND key NOT IN (SELECT key FROM jira_epic_child WHERE blocked_by NOT IN ('', '[]', 'null')) ORDER BY rank, key`)
+			AND NOT EXISTS (SELECT 1 FROM mark WHERE name = ? || jira_issue.key)
+			AND key NOT IN (SELECT key FROM jira_epic_child WHERE blocked_by NOT IN ('', '[]', 'null')) ORDER BY rank, key`,
+		tasks.AutostartHoldMark)
 	if err != nil {
 		return nil, fmt.Errorf("autostart queue: %w", err)
 	}

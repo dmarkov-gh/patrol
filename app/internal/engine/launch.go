@@ -142,13 +142,26 @@ func (r *Engine) LaunchStep(ctx context.Context, st *tracker.Step, l *Launch) er
 		return err
 	}
 
-	if derr := r.sessions.Detached(ctx, s, args, prompt, r.StepLog(st), r.Wake); derr != nil {
+	log, step, bg := r.StepLog(st), *st, context.WithoutCancel(ctx)
+	exited := func() {
+		r.dropLogImages(bg, &step, log)
+		r.Wake()
+	}
+
+	if derr := r.sessions.Detached(ctx, s, args, prompt, log, exited); derr != nil {
 		return derr
 	}
 
 	r.notePID(ctx, st, s.Name)
 
 	return nil
+}
+
+// dropLogImages empties the images in the step's log; a failure leaves the step's end as it is.
+func (r *Engine) dropLogImages(ctx context.Context, st *tracker.Step, log string) {
+	if err := claude.DropLogImages(log); err != nil {
+		r.Errorf(ctx, "runner-step", err, "#%d %s: %v", st.Item, st.Step, err)
+	}
 }
 
 // StepArgs is a step's claude argv: the role's agent, the step's model and effort else the configured ones, no
@@ -194,12 +207,12 @@ func (r *Engine) launchItem(ctx context.Context, st *tracker.Step, extra string)
 	})
 }
 
-// resumedSession is ItemSession, a part's step resuming its role's previous conversation.
+// resumedSession is ItemSession, a part's or review's chained step resuming its role's previous conversation.
 func (r *Engine) resumedSession(ctx context.Context, st *tracker.Step, i *tracker.Item, cwd string,
 ) (*session.Session, error) {
 	s, err := r.ItemSession(ctx, st, i, cwd)
 
-	if err == nil && i.Kind == tracker.KindPart && Chained(st.Step) {
+	if err == nil && (i.Kind == tracker.KindPart || i.Kind == tracker.KindReview) && Chained(st.Step) {
 		s.ClaudeID, s.Profile, err = r.ChainConversation(ctx, st)
 	}
 

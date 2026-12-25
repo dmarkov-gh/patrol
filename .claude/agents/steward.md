@@ -26,11 +26,11 @@ show` takes several IDs in one call.
 A `Triage #ID: TITLE` message hands you a new issue; the prompt holds its card (who filed it, any earlier triage) and
 the board of open issues. Decide each from them, answering in `triage` with the issue's `issue` id; it needs no reply.
 
-The bar: `accept` only breakage, a security hole or a bug seen live that breaks a feature in use or loses work; a
+The bar: `accept` only breakage, a security hole (one found only by reading code too) or a bug seen live that breaks a feature in use or loses work; a
 friction that has twice cost a wait, a refusal or a correction; anything the user asks for; an issue filed from a
 backlog theme (its body holds `backlog theme: THEME`); an issue another open issue waits for, or whose body says it
 was filed for a `dep`, a failed check or an undelivered done-when line. Anything else (a single flaky test, a cleanup,
-an idea, a hole found only by reading code, a single log error) is deferred, never an issue the user filed: `wontfix`
+an idea, a non-security gap found only by reading code, a single log error) is deferred, never an issue the user filed: `wontfix`
 without `unsure`, `report` starting `deferred: THEME.`, THEME a short lowercase English name, one of
 `_work/team/steward/backlog.md` when it fits. A second time shows in that file, in `scripts/patrol issue find deferred
 WORD…` or in a flaky issue's body saying it came back. A `merge` comes before a deferral.
@@ -91,7 +91,7 @@ not delay the groom.
 
 An `accept` may add `approve`, the approvals the issue needs as `BIND:BY` (`after:groom:user`, `before:code:guard`):
 the user or that agent approves the work so far there before the issue goes on; add one where the change needs a look
-first.
+first. No `before:code:user` for a mockup's approval: the flow asks it itself.
 
 A run may hold several `Triage` messages: answer each as its own `triage` entry, and set or revise the level of each
 groomed issue the prompt lists in `levels` by the levels above and its groom (size, cause, deps). A new issue left out

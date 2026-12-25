@@ -20,6 +20,7 @@ import (
 	"patrol/internal/paths"
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
+	"patrol/internal/repocfg"
 	"patrol/internal/store/storetest"
 	"patrol/internal/tasks"
 	"patrol/internal/tracker"
@@ -197,8 +198,15 @@ func TestConfigRefusedByRunningBuildStaysOpen(t *testing.T) {
 	got, _ := os.ReadFile(cfg)
 	old, _ := os.ReadFile(bin)
 
-	if !failed || string(got) != "app: {}\n" || string(old) != "old\n" {
+	if failed || string(got) != "app: {}\n" || string(old) != "old\n" {
 		t.Errorf("problem %t, config.yml %q, bin/patrol %q", failed, got, old)
+	}
+
+	p.reportRefusedConfig(ctx)
+	p.board.View(func(b *dashboard.Board) { failed = b.Problems["files-land"] != nil })
+
+	if !failed {
+		t.Error("a build that still refuses at start raised no problem")
 	}
 }
 
@@ -607,6 +615,73 @@ func TestIssueDiffCarriesWhyTheLandDidNotWriteAFile(t *testing.T) {
 		diff.Proposed[0].Error != "" {
 		t.Fatalf("proposed %+v", diff.Proposed)
 	}
+}
+
+func TestEntriesLeftByTheLandAreWrittenAtStart(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	p := pauseTestPatrol(t)
+	p.paths.Local = filepath.Join(p.paths.Root, "local")
+	p.paths.Work = t.TempDir()
+	p.SetProposals(proposal.New(p.db), func(*proposal.Proposal) proposal.Hooks {
+		return proposal.Hooks{Check: func(context.Context, *proposal.Proposal, []byte) error { return errRefused }}
+	})
+
+	if err := os.MkdirAll(p.paths.Local, 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	lands := runnerLands{p}
+	if lands.CheckLocal(repocfg.EntriesFile, []byte("a/b:\n  no_such_key: 1\n")) == nil {
+		t.Fatal("an unknown key was accepted")
+	}
+
+	file := filepath.Join(p.paths.Local, repocfg.EntriesFile)
+	writeConfig(t, file, "old\n")
+
+	add := func(issue int64, direct bool) int64 {
+		t.Helper()
+
+		pr, err := p.proposals.Add(ctx, &proposal.Draft{Issue: issue, Author: "coder", Target: proposal.Local, Root: p.paths.Local,
+			Path: repocfg.EntriesFile, Why: "key", Data: []byte("new\n"), Direct: direct})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return pr.ID
+	}
+
+	want := func(id int64, state proposal.State, text string) {
+		t.Helper()
+
+		pr, err := p.proposals.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got, _ := os.ReadFile(file); pr.State != state || string(got) != text {
+			t.Fatalf("proposal %s, file %q", pr.State, got)
+		}
+	}
+
+	direct := add(0, true)
+
+	p.writePendingEntries(ctx)
+	want(direct, proposal.Open, "old\n")
+
+	left := add(5, false)
+
+	if err := p.proposals.Landed(ctx, 5, "abc"); err != nil {
+		t.Fatal(err)
+	}
+
+	p.writePendingEntries(ctx)
+	want(left, proposal.Open, "old\n")
+
+	p.SetProposals(p.proposals, func(*proposal.Proposal) proposal.Hooks { return proposal.Hooks{} })
+	p.writePendingEntries(ctx)
+	want(left, proposal.Applied, "new\n")
 }
 
 func TestLandedDiffKeepsTheAppliedPlainFile(t *testing.T) {

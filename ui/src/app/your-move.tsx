@@ -13,7 +13,9 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { type ReactNode, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
 import {
   allTasks,
@@ -35,13 +37,12 @@ import {
 import { answerAsk, run } from '../lib/api'
 import { areaLabel } from '../lib/names'
 import { releaseState } from '../lib/release'
-import { designAct } from '../features/pocket'
 import { titleOf } from '../features/prompts'
 import { taskMoves } from '../features/tasks'
 import { leaderName, STEWARD } from '../pages/leader/leader'
 import { GARAGE_ROUTE } from '../pages/patrol/feature-pages'
 import { first } from '../pages/steward/shared'
-import { href } from '../lib/route'
+import { goHash, href } from '../lib/route'
 import { useBoard, usePersistent } from '../lib/store'
 import { mrState, mrTitle } from '../rows/mr-row'
 import { Meta, RefText, ToneText } from '../rows/parts'
@@ -50,36 +51,22 @@ import { chatLock } from '../pages/task/chat-open'
 import { MOVE_ANCHOR, PlannerQuestion } from '../pages/task/planner-ask'
 import { Blocks, QuestionAnswer, isUserMessage, MESSAGE_CAP } from '../features/bus'
 import { Cmd } from '../ui/cmd'
-import { copyText } from '../ui/command-block'
 import { useHeld, useHeldCommand } from '../ui/held'
-import { Age, Dot, RowAge, TypeIcon } from '../ui/marks'
+import { Age, Dot, Kbd, RowAge, TypeIcon } from '../ui/marks'
 import { AgentAsk, bindLabel } from './agent-ask'
-import { targetLabel } from '../features/security'
-import { goHash, usePair } from './wide-link'
+import { ProposalActions, SettingAdvice, targetLabel } from '../features/security'
+import { useInsideKeys, usePanel } from '../lib/panel'
 
 import type * as bus from '../api/bus'
-import type { PocketAct } from '../features/pocket'
 import type { Offer } from '../lib/board'
-import type { Board, InstructionRow, IssueRow, Move, PlannerAsk, Proposal, TaskRow, Tone } from '../lib/types'
-
-type TaskAsk = ReturnType<typeof taskMoves>['asks'][number]
+import type { ItemView } from '../lib/cards'
+import type { Board, InstructionRow, Move, PlannerAsk, Proposal, Tone } from '../lib/types'
 
 const ROW =
-  'flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-[12.5px] outline-none cursor-pointer data-[highlighted]:bg-hover'
-const HEAD = 'px-2.5 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-mute'
-
-// A row's short card on the pocket page, in place of the menu's `below` and `action`.
-export type MoveCard = {
-  options?: string[]
-  commands?: string[] // as Copy writes them, the `cd` included
-  facts?: bus.Facts
-  refs?: string[]
-  act?: PocketAct // only the pocket page draws it
-  mac?: string // why the phone does not take the row, or not all of it
-}
+  'flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-12h outline-none cursor-pointer data-[highlighted]:bg-hover'
+const HEAD = 'px-2.5 pt-2 pb-1 text-label font-semibold uppercase tracking-wide text-mute'
 
 export type MoveEntry = {
-  card?: MoveCard
   key: string | number
   title: string
   tip?: string
@@ -90,85 +77,18 @@ export type MoveEntry = {
   to: string
   action?: ReactNode // sits at the row's end; a Cmd's own click never selects the row
   below?: ReactNode // sits under the row's meta
+  stay?: boolean // no page shows the row: selecting it goes nowhere, the walk opens it in Your move
+  mono?: boolean // the title is code
   fold?: boolean // a group of folding rows shows MESSAGE_CAP of them, the rest on Show more
   tally?: false // the row stands for others already counted, so the Your move counter skips it
+  rows?: number[] // the delivery ids it stands for
+  desk?: { page: 'tasks' | 'issues' | 'reviews'; of: string; ask?: string } // its desk row, `ask` in the ask book
 }
 
-const select = (e: MoveEntry, paired: boolean) => () => goHash(e.to, paired)
+// The window event that opens Your move.
+export const OPEN_MOVES = 'patrol:your-move'
 
-function moveCard(m: Move | undefined, shell: string | undefined): MoveCard | undefined {
-  if (!m) return undefined
-  const b = m.blocks ?? {}
-  const commands = [...(m.command ? [{ command: m.command, dir: m.dir }] : []), ...(b.commands ?? [])]
-  return {
-    options: (b.question?.options ?? m.options ?? []).map(o => o.label),
-    commands: commands.map(c => copyText(c.command, c.dir, shell)),
-    facts: b.facts,
-    refs: b.refs?.map(r => r.name ?? r.kind + ' ' + r.id),
-  }
-}
-
-// The options of a planner's question a phone may answer by; patrol refuses it any other.
-const onPhone = (o: bus.Option) => ['', 'approve', 'reply'].includes(o.action ?? '')
-
-function plannerAct(task: string, title: string, ask: PlannerAsk, locked?: string): PocketAct {
-  const rest = ask.options.filter(o => !onPhone(o))
-  return {
-    kind: 'answer',
-    ask: ask.id,
-    task,
-    question: ask.question.trim() === title ? undefined : ask.question,
-    options: ask.options.filter(onPhone).map(o => ({ key: o.key, label: o.label, reply: o.action === 'reply' })),
-    mac: rest.map(o => o.label).join(', ') || undefined,
-    locked,
-  }
-}
-
-// What an issue's question is about, by its step and its options' actions.
-function askLead(step: string | undefined, options: bus.Option[] = []): string {
-  const has = (action: string) => options.some(o => o.action === action)
-  if (step === 'groom') return 'Groom'
-  if (has('land')) return 'Land'
-  if (step === 'mockup' && has('approve')) return 'Mockup'
-  return has('continue') ? 'Rounds cap' : 'Question'
-}
-
-// The question of an issue; patrol says with the issue what of it a phone may answer.
-function issueAct(b: Board, m: Move): PocketAct | undefined {
-  if (!m.item) return undefined
-  const step = b.steward.issues.find(i => i.id === m.item)?.flow?.trail?.find(s => s.id === m.step)?.step
-  const lead = `${askLead(step, m.blocks?.question?.options ?? m.options)} of #${m.item}`
-  return { kind: 'issue', ask: m.id, issue: m.item, lead, question: m.text }
-}
-
-// The card of an issue that waits for the user with no delivery of its question, which its own row holds.
-function askingCard(i: IssueRow): MoveCard {
-  const ask = i.flow?.ask
-  if (!ask || ask.answered) return { mac: 'its question is answered there' }
-  const lead = `${askLead(i.flow?.trail?.at(-1)?.step, ask.options)} of #${i.id}`
-  return { act: { kind: 'issue', ask: ask.id, issue: i.id, lead, question: ask.question } }
-}
-
-// An agent's action; one an open approval waits on is the Mac's, as refusing it closes the issue.
-function askCard(b: Board, m: Move): MoveCard {
-  const card = moveCard(m, b.shell)
-  if (approvalOfAsk(b, m.item, m.id)) return { ...card, mac: 'an approval allows a command there' }
-  const act = { kind: 'ask', ask: m.id, to: m.item ? 'the steward' : 'the agent' } as const
-  if (m.command) return { ...card, act: { ...act, done: false, hint: 'Run it on the Mac, then mark it done there.' } }
-  if (m.bind) return { ...card, act: { ...act, done: false, hint: 'Mark it done on the Mac.' } }
-  return { ...card, act: { ...act, done: true } }
-}
-
-const seenAct = (t: TaskRow): PocketAct | undefined =>
-  t.fresh && t.seen_id
-    ? { kind: 'read', label: 'Seen', call: { cmd: 'seen', args: { task: t.key, upto: t.seen_id } } }
-    : undefined
-
-const readAct = (cmd: 'delivery-read' | 'review-seen', id: number): PocketAct => ({
-  kind: 'read',
-  label: 'Read',
-  call: { cmd, args: { ids: [id] } },
-})
+const select = (e: MoveEntry) => (ev: Event) => (e.stay ? ev.preventDefault() : goHash(e.to))
 
 // The planner's question in the menu: a button per option, and Write…, which selects the row to land on the task page's field.
 function PlannerMoveAction({ taskKey, ask, chat }: { taskKey: string; ask: PlannerAsk; chat?: string }) {
@@ -227,11 +147,44 @@ function fileHref(m: Move) {
   return m.item && m.item_kind === 'issue' ? href('issues', 'issue', String(m.item)) : href('patrol')
 }
 
+// The issue whose desk row draws the file.
+function fileIssue(m: Move, p?: Proposal) {
+  if (!p) return m.item && m.item_kind === 'issue' && !m.task ? String(m.item) : undefined
+  const [kind, id] = p.owner.split(':')
+  return kind === 'issue' ? id : undefined
+}
+
 // A proposal waiting for the user as a row; the proposal itself may be off the board.
 function fileEntry(b: Board, m: Move): MoveEntry {
   const p = b.proposals?.find(x => x.id === refId(m.ref))
+  const issue = fileIssue(m, p)
+  const s = p?.setting
+  if (p && s) {
+    // An empty value beside an error is unknown, not unset.
+    const now = s.now || (p.error ? '' : 'unset')
+    return {
+      key: 'proposal' + p.id,
+      rows: [m.id],
+      title: s.key + (now && ' ' + now) + ' → ' + s.value,
+      mono: true,
+      tone: 'you',
+      icon: <TypeIcon icon={FileDiff} tone="you" title="Recommended setting" />,
+      verb: 'Apply or reject',
+      meta: [
+        state('you', 'setting'),
+        p.stale && 'changed since',
+        mono('author', s.agent),
+        <Age key="at" epoch={p.at} className="text-time text-faint" />,
+      ],
+      to: '',
+      stay: true,
+      below: <SettingMove p={p} />,
+    }
+  }
   return {
+    desk: issue ? { page: 'issues', of: issue, ask: 'files' } : undefined,
     key: 'proposal' + (p?.id ?? m.id),
+    rows: [m.id],
     title: p ? p.path + ': ' + p.why : m.text,
     tone: 'you',
     icon: <TypeIcon icon={FileDiff} tone="you" title="Proposed file" />,
@@ -242,26 +195,65 @@ function fileEntry(b: Board, m: Move): MoveEntry {
       mono('author', p?.author ?? m.sender),
     ],
     to: p ? proposalHref(p) : fileHref(m),
-    card: { mac: 'a proposed file is applied there' },
   }
 }
 
 const halt = (e: { stopPropagation: () => void }) => e.stopPropagation()
 
-// Keeps typing and clicks inside, so in a menu row they never select the row or start typeahead.
-const Inside = ({ className, children }: { className?: string; children: ReactNode }) => (
-  <div
-    role="presentation"
-    className={className}
-    onClick={halt}
-    onPointerDown={halt}
-    onPointerMove={halt}
-    onPointerUp={halt}
-    onKeyDown={halt}
-  >
-    {children}
-  </div>
+// Keeps typing and clicks inside, so in a menu row they never select the row or start typeahead; on a Bridge page the
+// keys pass on to the page.
+function Inside({ className, children }: { className?: string; children: ReactNode }) {
+  const keys = useInsideKeys()
+  return (
+    <div
+      role="presentation"
+      className={className}
+      onClick={halt}
+      onPointerDown={halt}
+      onPointerMove={halt}
+      onPointerUp={halt}
+      onKeyDown={keys}
+    >
+      {children}
+    </div>
+  )
+}
+
+// A key cap on the highlighted row only.
+const cap = (key: string) => (
+  <span aria-hidden data-cap={key} className="invisible inline-flex font-normal [[data-highlighted]_&]:visible">
+    <Kbd>{key}</Kbd>
+  </span>
 )
+
+// In Bridge `a` and `r` on the row press Apply and Reject, which arm first and act on the second press.
+function SettingMove({ p }: { p: Proposal }) {
+  const box = useRef<HTMLDivElement>(null)
+  const keys = !usePanel()
+  useEffect(() => {
+    const row = box.current?.closest<HTMLElement>('[role=menuitem]')
+    if (!keys || !row) return
+    const press = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || (e.code !== 'KeyA' && e.code !== 'KeyR')) return
+      const key = e.code === 'KeyA' ? 'a' : 'r'
+      e.preventDefault()
+      e.stopPropagation()
+      if (!e.repeat) box.current?.querySelector<HTMLElement>(`[data-cap="${key}"]`)?.closest('button')?.click()
+    }
+    row.addEventListener('keydown', press)
+    return () => row.removeEventListener('keydown', press)
+  }, [keys])
+  return (
+    <>
+      <SettingAdvice p={p} />
+      <div ref={box}>
+        <Inside className="flex flex-wrap items-center gap-2">
+          <ProposalActions p={p} cues={keys ? { apply: cap('a'), reject: cap('r') } : undefined} />
+        </Inside>
+      </div>
+    </>
+  )
+}
 
 export const requestCount = (n: number) => n + (n === 1 ? ' request' : ' requests')
 
@@ -284,7 +276,7 @@ export function OfferAnswer({ offer }: { offer: Offer }) {
   const what = closes(offer.requests.length)
   const guides = offer.requests.length > 0 && offer.requests.every(w => w.guide)
   return (
-    <Inside className="t-you rounded-lg border border-[var(--t)]/40 px-2 py-1 text-[12.5px]">
+    <Inside className="t-you rounded-lg border border-[var(--t)]/40 px-2 py-1 text-12h">
       <div className="flex items-center gap-x-2">
         <span className="min-w-0 flex-1 truncate font-medium text-[var(--t)]" title={`${offer.from} proposes a task`}>
           {offer.from} proposes a task
@@ -329,7 +321,7 @@ export function OfferAnswer({ offer }: { offer: Offer }) {
             maxLength={REASON_MAX}
             placeholder={`Why not — closes ${what} with this reason`}
             aria-label="Why not"
-            className="w-full min-w-0 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-[13px] text-fg outline-none focus:border-accent"
+            className="w-full min-w-0 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-body text-fg outline-none focus:border-accent"
           />
           <span className="flex flex-wrap items-center gap-2">
             <Cmd
@@ -353,7 +345,7 @@ const shortRepoPath = (repo: string) => repo.replace(/^[^/]+\/[^/]+\//, '')
 // The requests of an offer, each a link to its row with the repos the offer holds and its age.
 export function OfferRequests({ offer }: { offer: Offer }) {
   return (
-    <ul className="flex flex-col gap-0.5 text-[12px]">
+    <ul className="flex flex-col gap-0.5 text-12">
       {offer.requests.map(w => (
         <li key={w.id} className="break-words">
           <a
@@ -364,13 +356,13 @@ export function OfferRequests({ offer }: { offer: Offer }) {
             #{w.id}
           </a>{' '}
           {w.text}{' '}
-          <span className="font-mono text-[11.5px] text-mute">
+          <span className="font-mono text-meta text-mute">
             {(w.marks ?? [])
               .filter(m => m.offer === offer.id)
               .map(m => shortRepoPath(m.repo))
               .join(' ')}
           </span>{' '}
-          {!!w.created && <Age epoch={w.created} className="text-[11px] text-faint" />}
+          {!!w.created && <Age epoch={w.created} className="text-time text-faint" />}
         </li>
       ))}
     </ul>
@@ -402,7 +394,7 @@ export function StartTask({ w, note }: { w: InstructionRow; note?: string }) {
         title="Open a chat that files a task from this request"
         busy={hold.held}
       />
-      <span className="text-[11.5px] text-mute">
+      <span className="text-meta text-mute">
         {!!w.created && (
           <>
             asked <Age epoch={w.created} />
@@ -419,6 +411,7 @@ function offerEntry(b: Board, m: Move): MoveEntry {
   const offer = offerOf(b, m)
   return {
     key: 'offer' + offer.id,
+    rows: [m.id],
     title: offer.title,
     tone: 'you',
     icon: <TypeIcon icon={Sparkles} tone="you" title="Task offer" />,
@@ -427,7 +420,7 @@ function offerEntry(b: Board, m: Move): MoveEntry {
       state('you', 'task offered'),
       'from ' + offer.from,
       requestCount(offer.requests.length),
-      <Age key="at" epoch={m.at} className="text-[11px] text-faint" />,
+      <Age key="at" epoch={m.at} className="text-time text-faint" />,
     ],
     to: href('patrol', 'instructions') + '#offer-' + offer.id,
     below: (
@@ -437,7 +430,6 @@ function offerEntry(b: Board, m: Move): MoveEntry {
         <OfferRequests offer={offer} />
       </div>
     ),
-    card: { mac: 'a task offer is started or declined there' },
   }
 }
 
@@ -447,6 +439,7 @@ function instructionEntry(b: Board, m: Move): MoveEntry {
   const w = b.instructions.find(x => x.id === id)
   return {
     key: 'instruction' + id,
+    rows: [m.id],
     title: w?.text ?? m.text,
     tone: 'you',
     icon: <TypeIcon icon={Sparkles} tone="you" title="Instruction" />,
@@ -465,7 +458,6 @@ function instructionEntry(b: Board, m: Move): MoveEntry {
         <StartTask w={w} note="skips Approve and the next deep pass" />
       </div>
     ),
-    card: { mac: 'an instruction is changed there' },
   }
 }
 
@@ -475,7 +467,13 @@ function answerBelow(m?: Move) {
   if (!m || !asked || asked.options?.some(o => o.switch || o.pick?.length)) return undefined
   return (
     <div className="pt-1.5">
-      <QuestionAnswer key={m.id} ask={m.id} question={asked} send={(option, said) => answerAsk(m.id, option, said)} />
+      <QuestionAnswer
+        key={m.id}
+        ask={m.id}
+        kind={m.item_kind}
+        question={asked}
+        send={(option, said) => answerAsk(m.id, option, said)}
+      />
     </div>
   )
 }
@@ -484,23 +482,13 @@ function answerBelow(m?: Move) {
 const partQuestionOf = (waiting: Move[], key: string) =>
   waiting.find(m => m.kind === 'question' && m.item_kind === 'part' && key.endsWith(':' + m.item))
 
-// The card of a task row: the planner's question, the waiting design, else the part's question.
-function taskCard(b: Board, a: TaskAsk, part: Move | undefined, locked?: string): MoveCard {
-  if (a.ask) return { act: plannerAct(a.refText, a.text, a.ask, locked) }
-  if (a.key === a.refText + ':design') {
-    const act = designAct(b, a.refText, locked)
-    return act ? { act } : { mac: 'this design is approved there' }
-  }
-  return { ...moveCard(part, b.shell), mac: 'a part is answered there' }
-}
-
 // An issue's open question as a row, titled by the issue; one that expects an answer holds its options or text field.
 function issueQuestionEntry(b: Board, m: Move, stewardName: string): MoveEntry {
   const text = b.steward.issues.find(i => i.id === m.item)?.text ?? m.text
   return {
     below: answerBelow(m),
-    card: { ...moveCard(m, b.shell), act: issueAct(b, m) },
     key: 'issue' + m.item,
+    rows: [m.id],
     title: first(text),
     tip: text.includes('\n') ? '#' + m.item + ' · ' + text : undefined,
     tone: 'you',
@@ -508,6 +496,7 @@ function issueQuestionEntry(b: Board, m: Move, stewardName: string): MoveEntry {
     verb: 'Answer ' + stewardName,
     meta: [state('you', 'asks you'), mono('id', '#' + m.item, true)],
     to: href('issues', 'issue', String(m.item)),
+    desk: { page: 'issues', of: String(m.item), ask: String(m.id) },
   }
 }
 
@@ -532,13 +521,12 @@ function messageGroups(b: Board, waiting: Move[]): [string, MoveEntry[]][] {
     else if (m.task) to = href('task', m.task) + '#message-' + m.id
     else if (m.item_kind === 'issue') to = href('issues', 'issue', String(m.item)) + '#message-' + m.id
     const entry: MoveEntry = {
-      card: { ...moveCard(m, b.shell), act: readAct('delivery-read', m.id) },
       key: 'message' + m.id,
       title: blocks.text?.markdown ?? m.text,
       tone: 'you',
       icon: <TypeIcon icon={Mail} tone="you" title="Message" />,
       verb: 'Read',
-      meta: more ? [] : ['message', <Age key="at" epoch={m.at} className="text-[11px] text-faint" />],
+      meta: more ? [] : ['message', <Age key="at" epoch={m.at} className="text-time text-faint" />],
       below: more && (
         <Blocks rest lead="message" blocks={{ ...blocks, meta: { at: m.at, ...blocks.meta } }} className="pt-0.5" />
       ),
@@ -569,11 +557,16 @@ function inboxEntry(waiting: Move[]): [string, MoveEntry[]] | undefined {
         verb: 'Open',
         meta: [],
         to: href('team', 'user') + '#panel-messages',
-        card: { mac: 'the Messages tab is there, and each unread one has its own row here' },
         tally: false,
       },
     ],
   ]
+}
+
+// As the Reviews desk names the ask in its book.
+function reviewAsk(c: ItemView) {
+  const ask = c.asks?.findLast(a => !a.answered) ?? c.ask
+  return ask && String(ask.id)
 }
 
 export function moveGroups(b: Board): [string, MoveEntry[]][] {
@@ -589,6 +582,7 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
       [
         ...moves.asks.map(a => ({
           key: a.key,
+          rows: [a.ask?.id, partQuestionOf(waiting, a.key)?.id].filter(id => id !== undefined),
           title: a.text,
           tone: 'you' as const,
           icon: <Dot tone="you" />,
@@ -597,10 +591,10 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
             state('you', 'your move'),
             taskKey(a.refText),
             a.ask && !a.planner && 'Planner starts on your answer',
-            a.ask && <Age key="at" epoch={a.ask.at} className="text-[11px] text-faint" />,
+            a.ask && <Age key="at" epoch={a.ask.at} className="text-time text-faint" />,
           ],
           to: href(...a.to) + (a.ask ? '#' + MOVE_ANCHOR : ''),
-          card: taskCard(b, a, partQuestionOf(waiting, a.key), chatLock({ chat: chatOf(a.refText) })),
+          desk: { page: 'tasks' as const, of: a.refText, ask: a.key.slice(a.key.lastIndexOf(':') + 1) },
           below: a.ask ? (
             <PlannerMoveAction taskKey={a.refText} ask={a.ask} chat={chatOf(a.refText)} />
           ) : (
@@ -617,7 +611,7 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
             verb: m.verb,
             meta: [state(t.tone, t.line), taskKey(t.key), m.why !== t.line && m.why],
             to: href('task', t.key),
-            card: { act: seenAct(t), mac: "a task's move is made there" },
+            desk: { page: 'tasks' as const, of: t.key },
           }
         }),
         ...waiting.filter(isOffer).map(m => offerEntry(b, m)),
@@ -634,7 +628,6 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
         verb: moveOf(m).verb,
         meta: [state(m.tone, mrState(m)), <RefText key="ref" name={m.name} />],
         to: deliveryTo(mrAnchor(m)),
-        card: { mac: 'an MR is fixed and merged there' },
       })),
     ],
     [
@@ -647,23 +640,20 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
         verb: moveOf(r).verb,
         meta: [state(r.tone, releaseState(r)), <RefText key="ref" name={r.name} />, mono('tag', r.tag, true)],
         to: deliveryTo(releaseAnchor(r)),
-        card: { mac: 'a release is tagged and deployed there' },
       })),
     ],
     [
       'Reviews',
       rev.map(c => ({
         key: 'review' + c.id,
+        rows: [reviewAsk(c)].filter(Boolean).map(Number),
         title: c.title,
         tone: 'you' as const,
         icon: <TypeIcon icon={GitPullRequest} tone="you" title="Review" />,
         verb: 'Pick findings',
         meta: [state('you', 'your pick'), c.extra?.author, c.repo && mono('repo', c.repo.split('/').pop() ?? c.repo)],
         to: href('reviews', String(c.id)),
-        card: {
-          act: c.extra?.unseen ? readAct('review-seen', c.id) : undefined,
-          mac: 'picking findings needs the diff',
-        },
+        desk: { page: 'reviews' as const, of: String(c.id), ask: reviewAsk(c) },
       })),
     ],
     [
@@ -686,7 +676,6 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
           <RowAge key="at" ts={r.ts} />,
         ],
         to: deliveryTo(rolloutAnchor(r)),
-        card: { mac: 'a deploy is checked there' },
       })),
     ],
     [
@@ -704,12 +693,13 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
           verb: 'Answer ' + stewardName,
           meta: [state('you', yourState(i)), mono('id', '#' + i.id, true)],
           to: href('issues', 'issue', String(i.id)),
-          card: askingCard(i),
+          desk: { page: 'issues' as const, of: String(i.id), ask: i.ask && String(i.ask.id) },
         })),
         ...waiting
           .filter(m => m.kind === 'action' && m.item)
           .map(m => ({
             key: 'ask' + m.id,
+            rows: [m.id],
             title: m.text,
             tone: 'you' as const,
             icon: <TypeIcon icon={HandHelping} tone="you" title="Ask" />,
@@ -718,11 +708,11 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
               state('you', 'asks you'),
               mono('id', '#' + m.item, true),
               bindLabel(m.bind),
-              <Age key="at" epoch={m.at} className="text-[11px] text-faint" />,
+              <Age key="at" epoch={m.at} className="text-time text-faint" />,
             ],
             to: href('issues', 'issue', String(m.item)),
+            desk: { page: 'issues' as const, of: String(m.item), ask: 'step-' + m.id },
             below: <AskMoveAction move={m} />,
-            card: askCard(b, m),
           })),
         ...waiting.filter(m => m.kind === 'instruction' && !isOffer(m)).map(m => instructionEntry(b, m)),
       ],
@@ -733,20 +723,21 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
         .filter(m => m.kind === 'action' && !m.item)
         .map(m => {
           const from = b.areas?.find(x => x.area.agent === m.sender)?.area
+          const todo = m.command ? 'Run the command' : 'Do what the agent asks'
           return {
             key: 'ask' + m.id,
+            rows: [m.id],
             title: m.text,
             tone: 'you' as const,
             icon: <TypeIcon icon={HandHelping} tone="you" title="Ask" />,
-            verb: m.command ? 'Run the command' : 'Do what the agent asks',
+            verb: m.options?.length ? 'Pick an option' : todo,
             meta: [
               state('you', 'asks you'),
               from ? areaLabel(from) : m.sender,
-              <Age key="at" epoch={m.at} className="text-[11px] text-faint" />,
+              <Age key="at" epoch={m.at} className="text-time text-faint" />,
             ],
-            to: from ? href('team', m.sender) : href('patrol'),
+            to: from ? href('team', m.sender) + '#st-area-asks' : href('patrol'),
             below: <AskMoveAction move={m} />,
-            card: askCard(b, m),
           }
         }),
     ],
@@ -762,32 +753,39 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
         verb: 'Fix in Garage',
         meta: [state('you', 'your fix'), c.feature],
         to: href(...GARAGE_ROUTE) + '#' + garageAnchor(c),
-        card: { mac: 'the Garage fixes it there' },
       })),
     ],
   ]
 }
 
-export const moveCount = (groups: [string, MoveEntry[]][]) =>
-  groups.reduce((n, [, items]) => n + items.filter(e => e.tally !== false).length, 0)
+// The menu's entries in its order, each waiting item once.
+export const moveStops = (groups: [string, MoveEntry[]][]): MoveEntry[] =>
+  groups.flatMap(([, items]) => items.filter(e => e.tally !== false))
+
+export const moveCount = (groups: [string, MoveEntry[]][]) => moveStops(groups).length
 
 // One group of the menu; a group of folding rows shows MESSAGE_CAP of them, the rest behind Show more N.
 function MoveGroup({ label, items }: { label: string; items: MoveEntry[] }) {
-  const { paired } = usePair()
   const [all, setAll] = useState(false)
   const folds = !all && items.length > MESSAGE_CAP && items.every(e => e.fold)
   return (
     <>
       <DM.Label className={HEAD}>{label}</DM.Label>
       {(folds ? items.slice(0, MESSAGE_CAP) : items).map(e => (
-        <DM.Item key={e.key} className={ROW} onSelect={select(e, paired)}>
+        <DM.Item key={e.key} data-stop={e.key} className={ROW} onSelect={select(e)}>
           <span className="mt-0.5 flex size-4 flex-none items-center justify-center">{e.icon}</span>
           <div className="min-w-0 flex-1">
             <span className="line-clamp-2">
               <span className="font-medium">
                 <ToneText tone={e.tone}>{e.verb}</ToneText>
               </span>{' '}
-              {e.title}
+              {e.mono ? (
+                <span className="font-mono">{e.title}</span>
+              ) : (
+                <Markdown remarkPlugins={[remarkGfm]} allowedElements={[]} unwrapDisallowed>
+                  {e.title}
+                </Markdown>
+              )}
             </span>
             <Meta items={e.meta} />
             {e.below}

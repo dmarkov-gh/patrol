@@ -41,6 +41,7 @@ func Row() sdk.Entry {
 		Expert:    agentInspector,
 		Scripts: []sdk.Script{
 			{Name: "stuck", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
+			{Name: "health", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 		},
 		Deep:  168 * time.Hour,
 		Route: Name,
@@ -115,7 +116,7 @@ func Declaration() sdk.Module {
 			sdk.PageCommand(CmdVerdict, id, sdk.Enum("verdict", "approve", "need-work")),
 			sdk.PageCommand(CmdRuleAdd, rule...), {Name: CmdPost},
 			sdk.PageCommand(CmdRuleEdit, append([]sdk.Arg{id}, rule...)...),
-			sdk.PageCommand(CmdPick, ids), sdk.PageCommand(CmdSeen, ids).OnTailnet(),
+			sdk.PageCommand(CmdPick, ids), sdk.PageCommand(CmdSeen, ids),
 		},
 		sdk.PageCommandsWith([]sdk.Arg{id}, CmdRefresh, CmdConsole, CmdRuleDrop))
 

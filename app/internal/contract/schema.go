@@ -52,15 +52,26 @@ func enum[T ~string](v ...T) obj { return obj{"enum": v} }
 func Schema(mode Mode, targets []string) string {
 	checks := enum(Checks(mode)...)
 
+	const keyLine, keyFix, keyShot, keyRouted, keyInstruction = "line", "fix", "shot", "routed", "instruction"
+
+	finding := obj{
+		keyCheck: checks, "severity": enum(severities(mode)...), keyPath: str(), keyLine: obj{keyType: typeInteger},
+		keyText: str(), keyFix: str(), "confidence": obj{keyType: typeInteger, keyMinimum: 0, "maximum": maxConfidence},
+		"verified": obj{keyType: "boolean"}, keyShot: str(),
+	}
+	optional := []string{keyPath, keyLine, keyFix, keyShot}
+
+	if mode == ModePart {
+		finding[keyRouted], finding[keyInstruction] = str(), obj{keyType: typeInteger}
+
+		optional = append(optional, keyRouted, keyInstruction)
+	}
+
 	props := obj{
-		keyResult: enum(VerdictApprove, VerdictNeedWork),
-		keyReport: str(),
-		"ok":      list(object(obj{keyCheck: checks, "read": str()})),
-		"findings": list(object(obj{
-			keyCheck: checks, "severity": enum(severities(mode)...), keyPath: str(), "line": obj{keyType: typeInteger},
-			keyText: str(), "fix": str(), "confidence": obj{keyType: typeInteger, keyMinimum: 0, "maximum": maxConfidence},
-			"verified": obj{keyType: "boolean"}, "shot": str(),
-		}, keyPath, "line", "fix", "shot")),
+		keyResult:  enum(VerdictApprove, VerdictNeedWork),
+		keyReport:  str(),
+		"ok":       list(object(obj{keyCheck: checks, "read": str()})),
+		"findings": list(object(finding, optional...)),
 	}
 
 	extra := obj{keyAskOff: AskOffSchema(), keyNotes: NotesSchema()}

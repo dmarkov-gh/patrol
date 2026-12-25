@@ -1,13 +1,12 @@
 import clsx from 'clsx'
 import { FolderGit2, Plus, RefreshCw } from 'lucide-react'
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, Suspense, useState } from 'react'
 
 import {
   askAction,
-  AskRow,
+  busyStep,
   Crew,
   Critter,
-  currentStep,
   FOREMAN,
   foremanYourMove as yourMove,
   FullCard,
@@ -31,6 +30,7 @@ import {
   PartDoer as Doer,
   partLabel,
   partOpen,
+  partStep,
   QueuedFold,
   releaseWaits,
   resumable,
@@ -39,13 +39,12 @@ import {
   RunControl,
   runningStep,
   setPersistent,
-  shipAsks,
   shipTasks,
+  DeskSkeleton,
   skippableSteps,
   StageLanes,
   stepActs,
   StepMenu,
-  stepName,
   TASK_STAGES,
   ToneText,
   useAvailable,
@@ -53,12 +52,11 @@ import {
   useJournal,
   useLoadedBoard,
   useNow,
-  usePair,
   usePersistent,
   useUserAct,
-  WideGrid,
   workingStep,
   type MenuItem,
+  type SessionRow,
   type ShipTask,
   type StageLane,
   type StepAct,
@@ -68,9 +66,7 @@ import { tasksAct, tasksStage } from './stage'
 import {
   ChatsCard,
   ChatsSection,
-  ChatsWide,
   everyTask,
-  FilterInput,
   reposChatBlock,
   reposChatButton,
   GroupCard,
@@ -78,9 +74,9 @@ import {
   LooseCard,
   ResearchCard,
   TaskLists,
-  TaskListsWide,
 } from './tasks'
-import { movingTasks, prodWaits } from './asks'
+import { movingTasks, NEXT_LINE, prodWaits } from './asks'
+import { LazyDesk } from './lazy'
 import { PartsTree, partsSummary } from './parts-tree'
 import { mrEventTurn } from './sections'
 
@@ -113,13 +109,12 @@ const PREFIX = 'sh-board'
 const MR_EVENTS = { kinds: ['mr.changed'] }
 
 // The step the task's parts are at: the first working part's, else the first open one's.
-function partsStep(t: TaskCard) {
+function partsStep(t: ShipTask) {
   const open = t.parts.filter(partOpen)
   const p = open.find(x => x.state === 'working') ?? open[0]
-  return p ? stepName(currentStep(p)) : ''
+  return p ? partStep(p, t.mrs) : ''
 }
 
-const NEXT_LINE = 'tick Next item'
 const WAITING_LINES = [NEXT_LINE, 'release held']
 
 // A done task held by open Next items: the user's tick is due.
@@ -189,7 +184,7 @@ function LaneDoers({ t }: { t: TaskCard }) {
   return <Doers t={t} size={useDoerSize()} />
 }
 
-const waitsOnUser = (t: ShipTask) => yourMove(t) || releaseWaits(t) || prodWaits(t) || nextWaits(t)
+export const waitsOnUser = (t: ShipTask) => yourMove(t) || releaseWaits(t) || prodWaits(t) || nextWaits(t)
 
 function laneTone(t: ShipTask): Tone {
   if (!t.stage) return 'idle'
@@ -202,14 +197,16 @@ const openQuestion = (t: ShipTask) =>
 const afterParts = (t: TaskCard) => t.stage === 'release' || t.stage === 'done'
 
 // Held: the user stopped the task, or, unless they started it, a part waits at its step or the intake is off with no planner running.
-const held = (t: ShipTask, intake: boolean) => {
+export const held = (t: ShipTask, intake: boolean) => {
   const run = t.row?.run
   if (run === 'stop') return true
   if (run === 'start') return false
   return t.parts.some(p => !!p.frozen) || (!intake && !t.planner)
 }
 
-const runOf = (t: ShipTask, intake: boolean) => <RunControl target={t.key} run={t.row?.run} held={held(t, intake)} />
+export const runOf = (t: ShipTask, intake: boolean) => (
+  <RunControl target={t.key} run={t.row?.run} held={held(t, intake)} />
+)
 
 // 0 for a part that asks, 1 for one that works, 2 for the rest.
 const partRank = (p: ItemView) => {
@@ -220,22 +217,22 @@ const partRank = (p: ItemView) => {
 const PART_TONE = ['text-you', 'text-work', 'text-faint']
 
 // A task's open parts, the ones asking or working first, at most three; the rest and the merged ones as one count line.
-function OpenParts({ t }: { t: TaskCard }) {
+function OpenParts({ t }: { t: ShipTask }) {
   const open = t.parts.filter(p => partOpen(p) && !p.sha)
   const shown = [...open].sort((a, b) => partRank(a) - partRank(b)).slice(0, 3)
   const rest = open.length - shown.length
   const done = t.parts.length - open.length
   return (
-    <div className="mt-0.5 ml-0.5 flex flex-col border-l-2 border-line pl-2.5 text-[11.5px]">
+    <div className="mt-0.5 ml-0.5 flex flex-col border-l-2 border-line pl-2.5 text-meta">
       {shown.map(p => (
-        <div key={p.id} className="flex h-[18px] min-w-0 items-center gap-2">
+        <div key={p.id} className="flex h-[18px] min-w-0 items-center gap-2 phone:h-auto">
           <a
             href={href('task', t.key, 'part', String(p.id))}
             className="flex min-w-0 flex-1 items-center gap-2 hover:text-fg"
           >
             <span className="min-w-0 truncate text-mute">{partLabel(p)}</span>
             <span className={clsx('flex-none', PART_TONE[partRank(p)])}>
-              {askAction(p) || stepName(currentStep(p)) || p.state}
+              {askAction(p) || partStep(p, t.mrs) || p.state}
             </span>
           </a>
           <StepMenu acts={partActs(p)} compact />
@@ -253,12 +250,12 @@ function OpenParts({ t }: { t: TaskCard }) {
 const ATTENTION: Tone[] = ['you', 'fail']
 
 // The muted words after the track: a lone part's step at the parts stage (several parts name theirs below), else the line unless it only repeats the stage.
-function laneMeta(t: TaskCard, line?: { text: string }): string | undefined {
+function laneMeta(t: ShipTask, line?: { text: string }): string | undefined {
   if (t.stage === 'parts') return t.parts.length > 1 ? undefined : partsStep(t)
   return line?.text === t.stage ? undefined : line?.text
 }
 
-export const lane = (t: TaskCard, act?: ReactNode): StageLane => {
+export const lane = (t: ShipTask, act?: ReactNode): StageLane => {
   const line = tileLine(t)
   const loud = !!line && ATTENTION.includes(line.tone)
   return {
@@ -290,7 +287,7 @@ export const lane = (t: TaskCard, act?: ReactNode): StageLane => {
     grow: t.stage === 'parts' && t.parts.length > 0 ? <PartsTree parts={t.parts} /> : undefined,
     badge: (stage: string) =>
       stage === 'parts' && afterParts(t) && t.parts.length > 0 ? (
-        <span className="text-[11px] text-mute">{partsSummary(t)}</span>
+        <span className="text-time text-mute">{partsSummary(t)}</span>
       ) : undefined,
   }
 }
@@ -334,16 +331,55 @@ export function foremanGroups(tasks: ShipTask[], intake = true): StepperGroup[] 
 
 const VERB: Record<string, string> = { research: 'researching', design: 'designing', release: 'deploying' }
 
-// What runs now across the tasks in work, the user's moves last.
-export function actLine(tasks: ShipTask[]): string {
-  const run = tasks
-    .filter(t => !yourMove(t) && t.stage && t.stage !== 'done' && !t.hold && !waitingLine(t))
-    .map(t => `${t.stage === 'parts' ? partsStep(t) || 'parts' : VERB[t.stage] || t.stage} ${t.key}`)
-  const mine = tasks.filter(yourMove).map(t => `${t.design ? 'design' : 'asks'} ${t.key}`)
-  return [...run, ...(mine.length ? ['waits for you · ' + mine.join(', ')] : [])].join(' · ')
+const planning = (t: ShipTask, sessions: SessionRow[]) =>
+  sessions.some(s => s.kind === 'planner' && s.state === 'running' && !!s.busy && s.task === t.key)
+
+// The tasks where something runs: a part's step or the planner's turn.
+export const runningTasks = (tasks: ShipTask[], sessions: SessionRow[]) =>
+  tasks.filter(t => t.parts.some(p => !!busyStep(p)) || planning(t, sessions))
+
+const WAITS: Record<string, string> = {
+  'team-review': 'waits for team review',
+  merged: 'waits for the merge',
+  ci: 'waits for CI',
+  rollout: 'waits for the rollout',
 }
 
-const REFRESH: MenuItem = {
+// What a task with nothing running waits for.
+function waitOf(t: ShipTask) {
+  const waits = t.parts.filter(partOpen).flatMap(p => {
+    const wait = WAITS[runningStep(p)?.step ?? '']
+    if (!wait) return []
+    const why = partStep(p, t.mrs)
+    return [{ wait, why: why === partStep(p) ? '' : why }]
+  })
+  const found = waits.find(w => w.why) ?? waits[0]
+  if (found) return found.why ? `${found.wait} (${found.why})` : found.wait
+  const word = partsStep(t) || t.stage
+  return `${word} ${word === 'parts' ? 'wait' : 'waits'}`
+}
+
+// What runs now across the tasks in work, then what the others wait for, the user's moves last.
+export function actLine(tasks: ShipTask[], sessions: SessionRow[] = []): string {
+  const run: string[] = []
+  const waits = new Map<string, string[]>()
+  for (const t of tasks) {
+    if (yourMove(t) || !t.stage || t.stage === 'done' || t.hold || waitingLine(t)) continue
+    const busy = t.parts.find(p => !!busyStep(p))
+    if (busy) run.push(`${partStep(busy, t.mrs) || 'parts'} ${t.key}`)
+    else if (planning(t, sessions)) run.push(`${VERB[t.stage] ?? 'planning'} ${t.key}`)
+    else if (t.stage === 'release') run.push(`${VERB.release} ${t.key}`)
+    else waits.set(waitOf(t), [...(waits.get(waitOf(t)) ?? []), t.key])
+  }
+  const mine = tasks.filter(yourMove).map(t => `${t.design ? 'design' : 'asks'} ${t.key}`)
+  return [
+    ...run,
+    ...[...waits].map(([wait, keys]) => `${wait} ${keys.join(', ')}`),
+    ...(mine.length ? ['waits for you · ' + mine.join(', ')] : []),
+  ].join(' · ')
+}
+
+export const REFRESH: MenuItem = {
   label: 'Refresh Jira & MRs',
   icon: <RefreshCw className="size-3.5" />,
   cmd: 'refresh',
@@ -400,7 +436,15 @@ function CardPage({ view, sub }: { view: string; sub?: string }) {
   }
 }
 
-export function Foreman({ view, sub, q, setQ }: { view?: string; sub?: string; q: string; setQ: (q: string) => void }) {
+type ForemanProps = {
+  view?: string
+  sub?: string
+  q: string
+  setQ: (q: string) => void
+  path?: ReactNode // in Bridge the columns under the hero in place of the desk
+}
+
+export function Foreman({ view, sub, q, setQ, path }: ForemanProps) {
   const b = useLoadedBoard()
   const you = useUserAct(t => tasksAct(t) || t === 'area:foreman')
   const next = useNextSpot(b, FOREMAN)
@@ -408,7 +452,6 @@ export function Foreman({ view, sub, q, setQ }: { view?: string; sub?: string; q
   const [reposOpen, setReposOpen] = useState(false)
   const can = useAvailable()
   const now = useNow(5000) / 1000
-  const { paired } = usePair()
   const mrEvents = useJournal(MR_EVENTS).events
   const tasks = shipTasks(b)
   const groups = foremanGroups(tasks, intakeOn(b, FOREMAN))
@@ -417,11 +460,9 @@ export function Foreman({ view, sub, q, setQ }: { view?: string; sub?: string; q
   if (view && TASK_VIEWS.includes(view)) return <CardPage view={view} sub={sub} />
   const inWork = tasks.filter(t => t.stage !== 'done')
   const lanes = inWork.map(t => lane(t))
-  const word = leaderWord(b, leaderOf(b, FOREMAN), inWork.filter(hasDoer).length)
+  const word = leaderWord(b, leaderOf(b, FOREMAN), runningTasks(inWork, b.sessions).length)
   const stage = tasksStage(b, everyTask(b), you, now)
-  // Paired, the questions are answered in the wide tab; the hero keeps a row for each.
-  const asks = paired ? [] : movingTasks(b).map(t => <LoadedTaskMove key={t.key} taskKey={t.key} />)
-  const rows = paired ? shipAsks(tasks) : []
+  const asks = movingTasks(b).map(t => <LoadedTaskMove key={t.key} taskKey={t.key} />)
   const events = mrEvents.map(mrEventTurn)
   const toggle = (
     <button
@@ -452,7 +493,7 @@ export function Foreman({ view, sub, q, setQ }: { view?: string; sub?: string; q
             kind: 'node',
             id: 'stage',
             node: <GridSpots spots={[leaderRunSpot(b, FOREMAN), next, ...stage.spots]} say={stage.say} />,
-            line: actLine(inWork) || stage.line,
+            line: actLine(inWork, b.sessions) || stage.line,
           }}
           word={word}
           mood={leaderMood(word)}
@@ -479,25 +520,13 @@ export function Foreman({ view, sub, q, setQ }: { view?: string; sub?: string; q
             REFRESH,
           ]}
           form={box}
-          asks={
-            rows.length > 0 &&
-            rows.map(a => (
-              <AskRow key={a.key} role={FOREMAN} refText={a.refText} text={a.text} to={a.to} verb={a.verb} />
-            ))
-          }
           crew={<Crew scope={{ kind: 'tasks' }} />}
         />
       }
+      desk={<Suspense fallback={<DeskSkeleton />}>{path ?? <LazyDesk q={q} setQ={setQ} />}</Suspense>}
       asks={asks.length > 0 && <div className="flex flex-col gap-2.5">{asks}</div>}
       events={events}
       after={<ChatsSection q={q} />}
-      above={<FilterInput q={q} setQ={setQ} />}
-      between={
-        <WideGrid>
-          <TaskListsWide q={q} />
-        </WideGrid>
-      }
-      cardsAfter={<ChatsWide q={q} />}
     >
       <TaskLists q={q} setQ={setQ} />
     </LeaderPage>

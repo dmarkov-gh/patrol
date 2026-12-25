@@ -19,13 +19,13 @@ Every write goes through the Jira MCP after the user's yes in the gate it belong
 - the design gate, and any later redesign: update the issue's description, then `jira-synced`.
 - After the parts merged, a result that departs from the description → the same, offered to the user.
 - On hold, on the user's decision: the issue to the status `CLAUDE.local.md` names for it, then `scripts/patrol task
-  set KEY status <that status>`, one comment with the reason under 3 lines; stopping the planner is the user's call.
+  set KEY status <that status>`, one comment with only the reason; stopping the planner is the user's call.
 - statuses: in-work by patrol, the done status (`CLAUDE.local.md`) by `scripts/patrol task release KEY` on the user's
   close.
 - Issue links (`Blocks` and others) are set with `Link Jira issues` and removed with `Unlink Jira issues`
   (`CLAUDE.local.md` names them), unlink only after the user's yes; never by hand or through `update_issue`.
-- The assignee is set only with `Assign Jira issue`, never through `update_issue`, and only after the user's yes or as
-  the follow-up rule below says.
+- On an existing issue the assignee is set only with `Assign Jira issue`, never through `update_issue`, and only after
+  the user's yes. A new issue the user takes into work gets it at creation, by the site's new-issue recipe.
 - `Append to Jira issue description` adds to the description's end; the text still takes the block form (`hook jira`).
 - `Attach file to Jira issue` only when the user asks.
 - Comments and attachments are read with `List Jira comments` and `Download Jira attachment` (`CLAUDE.local.md`).

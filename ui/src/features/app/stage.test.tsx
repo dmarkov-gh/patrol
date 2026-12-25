@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   aloneFit,
   deploySpot,
+  FullSpot,
   gridLayout,
   GridSpots,
   MiniStrip,
@@ -77,6 +78,11 @@ function Stage({ b }: { b: Board }) {
   return usePatrolStage(b).node
 }
 
+// Each spot of the stage at its full size, as its hover card draws it.
+function Full({ b }: { b: Board }) {
+  return usePatrolStage(b).spots.map(s => <FullSpot key={s.key} spot={s} />)
+}
+
 describe('Update spot', () => {
   it('counts the pending issues and the ahead commits, the pending first', () => {
     const issues = [issue(7, 'Pending change'), issue(8, 'Installed change')]
@@ -86,7 +92,7 @@ describe('Update spot', () => {
       ahead: [{ sha: 'abcdef1234', subject: 'Tweak the loop' }],
       steward: { issues, pending: [7] },
     })
-    render(<Stage b={b} />)
+    render(<Full b={b} />)
     expect(screen.getByText(/2 behind main/)).toBeTruthy()
     const lines = [screen.getByText('#7 Pending change'), screen.getByText('Tweak the loop')]
     expect(lines.map(l => l.getAttribute('title'))).toEqual(['#7 Pending change', 'Tweak the loop'])
@@ -96,7 +102,7 @@ describe('Update spot', () => {
 
   it('lists the pending issues and ahead commits per line when Update is alone', () => {
     const ahead = (n: number) => Array.from({ length: n }, (_, i) => ({ sha: 'abc' + i, subject: 'Commit ' + i }))
-    const many = render(<Stage b={testBoard({ stale: true, ahead: ahead(4) })} />)
+    const many = render(<Full b={testBoard({ stale: true, ahead: ahead(4) })} />)
     expect(screen.getAllByText(/^Commit \d$/).map(l => l.getAttribute('title'))).toEqual([
       'Commit 0',
       'Commit 1',
@@ -104,7 +110,7 @@ describe('Update spot', () => {
       'Commit 3',
     ])
     many.unmount()
-    render(<Stage b={testBoard({ stale: true, ahead: ahead(1) })} />)
+    render(<Full b={testBoard({ stale: true, ahead: ahead(1) })} />)
     expect(screen.getAllByText(/^Commit \d$/)).toHaveLength(1)
     expect(screen.getByText('Commit 0').getAttribute('title')).toBe('Commit 0')
   })
@@ -141,7 +147,7 @@ describe('Power spot', () => {
   })
 })
 
-describe('Spots alone on the stage', () => {
+describe('Spots at full size', () => {
   const now = () => Math.floor(Date.now() / 1000)
   const cmds = (n: number): CommandRow[] =>
     Array.from({ length: n }, (_, i) => ['cmd' + i, i] as const).map(([cmd, i]) => ({
@@ -151,19 +157,18 @@ describe('Spots alone on the stage', () => {
       at: '1m',
     }))
   const change = (text: string): ChangeRow => ({ at: now(), text, tone: 'done' })
-  const rowsOf = (c: HTMLElement) => c.querySelector<HTMLElement>('.grid')?.style.gridTemplateRows
 
   it('shows more commands at the alone size than at max', () => {
-    const alone = render(<Stage b={testBoard({ commands: cmds(6) })} />)
+    const full = render(<Full b={testBoard({ commands: cmds(6) })} />)
     expect(screen.getAllByText(/^cmd\d$/).length).toBeGreaterThan(3)
-    alone.unmount()
-    render(<Stage b={testBoard({ commands: cmds(6), changes: [change('merged a change')] })} />)
+    full.unmount()
+    render(<Stage b={testBoard({ commands: cmds(6) })} />)
     expect(screen.getAllByText(/^cmd\d$/)).toHaveLength(3)
   })
 
-  it('shows older talk rows beneath the current one when alone', () => {
+  it('shows older talk rows beneath the current one at full size', () => {
     const talk: TalkRow[] = ['c', 'b', 'a'].map((text, i) => ({ at: now() - i, session: 'DEMO-1', text }))
-    const { container, unmount } = render(<Stage b={testBoard({ talk })} />)
+    const { container, unmount } = render(<Full b={testBoard({ talk })} />)
     const text = container.textContent ?? ''
     expect(text).toContain('› patrol c')
     expect(text.indexOf('› patrol c')).toBeLessThan(text.indexOf('› b'))
@@ -186,8 +191,8 @@ describe('Spots alone on the stage', () => {
     expect(container.querySelectorAll('svg.critter')).toHaveLength(6)
   })
 
-  it('shows more changes of its own when alone', () => {
-    render(<Stage b={testBoard({ changes: [1, 2, 3, 4].map(i => change('change ' + i)) })} />)
+  it('shows more changes of its own at full size', () => {
+    render(<Full b={testBoard({ changes: [1, 2, 3, 4].map(i => change('change ' + i)) })} />)
     expect(screen.getAllByText(/^change \d$/)).toHaveLength(4)
   })
 
@@ -196,8 +201,6 @@ describe('Spots alone on the stage', () => {
     expect(aloneFit(FIT.cmds, 2, 20, 3).alone).toEqual([4, 2])
     expect(aloneFit(FIT.update, 1, 16, 1).alone).toEqual([2, 2])
     expect(aloneFit(FIT.cmds, 4, 20, 3).alone).toEqual([4, 4])
-    const { container } = render(<Stage b={testBoard({ commands: cmds(2) })} />)
-    expect(rowsOf(container)).toBe('repeat(2, 30px)')
   })
 
   it('sizes the lone Deploy spot by its lines', () => {
@@ -373,7 +376,7 @@ describe('Deliveries and MR events spots', () => {
   })
 
   it('draws the open deliveries, a stuck one in the fail tone', () => {
-    render(<Stage b={testBoard({ deliveries: [delivery(1, 'steward', true), delivery(2, 'K-2')] })} />)
+    render(<Full b={testBoard({ deliveries: [delivery(1, 'steward', true), delivery(2, 'K-2')] })} />)
     expect(screen.getByText('Deliveries')).toBeTruthy()
     expect(screen.getByText(/1 stuck/)).toBeTruthy()
     expect(screen.getByText('steward · queued · 2m').className).toContain('text-fail')
@@ -389,7 +392,7 @@ describe('Deliveries and MR events spots', () => {
   it('shows a read delivery with its result, then drops it', () => {
     vi.useFakeTimers()
     const read = { ...delivery(1, 'steward'), transport: 'read', state: 'read', ended: now() }
-    render(<Stage b={testBoard({ deliveries: [read] })} />)
+    render(<Full b={testBoard({ deliveries: [read] })} />)
     expect(screen.getByText('steward · read')).toBeTruthy()
     act(() => {
       vi.advanceTimersByTime(15000)
@@ -400,7 +403,7 @@ describe('Deliveries and MR events spots', () => {
 
   it('draws recent MR events newest first and drops old ones', () => {
     const rows = [mrEvent(now(), 'svc!2 merged'), mrEvent(now() - 10, 'svc!1 linked'), mrEvent(now() - 999, 'old')]
-    const { container } = render(<Stage b={testBoard({ mrevents: rows })} />)
+    const { container } = render(<Full b={testBoard({ mrevents: rows })} />)
     expect(screen.getByText('MR events')).toBeTruthy()
     const text = container.textContent ?? ''
     expect(text.indexOf('K-1 svc!2 merged')).toBeLessThan(text.indexOf('K-1 svc!1 linked'))
@@ -664,13 +667,13 @@ describe('MiniStrip', () => {
 })
 
 describe('GridSpots', () => {
-  it('spans a lone narrow spot over the whole grid width', () => {
+  it('gives a lone narrow spot its own size', () => {
     const { container } = render(<GridSpots spots={[gridSpot('solo', fit([1, 2], [2, 2], 1))]} />)
     const root = container.firstElementChild
     expect(root?.className).toContain('items-center')
-    expect(root?.firstElementChild?.getAttribute('style')).toContain('repeat(4, minmax(0, 74px))')
+    expect(root?.firstElementChild?.getAttribute('style')).toContain('repeat(4, minmax(0, 1fr))')
     expect(screen.getByText('body solo').closest<HTMLElement>('[style*="grid-column"]')?.style.gridColumn).toBe(
-      '1 / span 4',
+      '1 / span 2',
     )
     expect(screen.getByText('body solo')).toBeTruthy()
   })

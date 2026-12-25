@@ -4,7 +4,6 @@ import { WaitUserAction } from '../../api/tracker'
 import { useItemFlash } from '../../app/nav-marks'
 import { awaySince } from '../../lib/board'
 import { roleInfo, stepRole } from '../../lib/registry'
-import { usePanel } from '../../lib/route'
 import { useLoadedBoard, useNow } from '../../lib/store'
 import { Critter, messageMood, sessionCritter, stepOf } from '../../scene/critter'
 import { Hero } from '../../scene/hero'
@@ -53,12 +52,12 @@ export function DecidedLine({ c }: { c: ItemSummary & Partial<Pick<ItemView, 'st
   const d = decidedWait(c)
   if (!d) return null
   return (
-    <div className="flex min-w-0 items-baseline gap-1 text-[12.5px] text-mute">
+    <div className="flex min-w-0 items-baseline gap-1 text-12h text-mute">
       <span className="min-w-0 truncate" title={d.reason}>
         {d.reason}
       </span>
       <span className="shrink-0">·</span>
-      <Age epoch={d.at} className="shrink-0 text-[11px] text-faint" />
+      <Age epoch={d.at} className="shrink-0 text-time text-faint" />
     </div>
   )
 }
@@ -117,7 +116,6 @@ export function ItemHero({
   bare?: boolean
 }) {
   const b = useLoadedBoard()
-  const panel = usePanel()
   const flash = useItemFlash({ items: c ? [c.id] : [] })
   const s = c ? doersOf(b, c.id)[0] : undefined
   const d = s ? undefined : decidedWait(c)
@@ -143,13 +141,12 @@ export function ItemHero({
   else if (!s && say.tone === 'work') said = { text: say.state, tone: 'idle' }
   return (
     <Hero
-      band={panel}
       who={role}
       act={{
         kind: 'node',
         id: 'stage',
         node: <GridSpots spots={spots} say={said} />,
-        line: line || (waits ? '' : 'no step running'),
+        line: line || (s || waits || steps.some(x => !x.ended) ? '' : 'no step running'),
       }}
       mascot={size => (
         <Critter

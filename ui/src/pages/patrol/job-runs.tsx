@@ -12,24 +12,24 @@ import { JOB_TONE, jobState } from '../areas/areas'
 
 import type { Page, Run } from '../../api/jobrun'
 
-const tookOf = (r: Run) => {
+export const tookOf = (r: Run) => {
   const s = Math.max(0, r.ended - r.started)
   if (s < 60) return s + 's'
   if (s < 3600) return Math.floor(s / 60) + 'm ' + (s % 60) + 's'
   return Math.floor(s / 3600) + 'h ' + Math.floor((s % 3600) / 60) + 'm'
 }
 
-const FOLD = 'inline-flex cursor-pointer list-none items-center gap-1 text-[11.5px] text-mute select-none hover:text-fg'
+const FOLD = 'inline-flex cursor-pointer list-none items-center gap-1 text-meta text-mute select-none hover:text-fg'
 
 function RunRow({ r }: { r: Run }) {
   const state = jobState(r)
   return (
     <li className="min-w-0 border-t border-line py-1 first:border-t-0">
-      <div className="flex min-w-0 items-center gap-2 text-[12px]">
+      <div className="flex min-w-0 items-center gap-2 text-12">
         <ToneText tone={JOB_TONE[state]}>{state}</ToneText>
         {(state === 'failed' || state === 'finding') && <span className="text-mute">exit {r.exit}</span>}
         {r.ended > 0 && <span className="text-mute tabular-nums">{tookOf(r)}</span>}
-        <Age epoch={r.started} className="text-[11px] text-faint" />
+        <Age epoch={r.started} className="text-time text-faint" />
         {state === 'ok' && r.output && <span className="min-w-0 truncate text-mute">{r.output}</span>}
         <span className="ml-auto flex flex-none items-center gap-2">
           {!!r.area_run && <RecordLink kind="run" id={r.area_run} href={recordHref('area_run', r.area_run)} bare />}
@@ -46,46 +46,91 @@ function RunRow({ r }: { r: Run }) {
   )
 }
 
-// A job's finished runs, newest first, read when the fold first opens; `Show more N` reads the rest, 20 at a time.
+type Load = (before: number, signal?: AbortSignal) => Promise<Page>
+
+// The newest page over the read ones, which stay below it while the two meet.
+function withNewest(was: Page | undefined, next: Page): Page {
+  const last = next.runs.at(-1)
+  if (!last || !was?.runs.some(r => r.id === last.id)) return next
+  return { runs: [...next.runs, ...was.runs.filter(r => r.id < last.id)], total: next.total }
+}
+
+// A job's finished runs, newest first: the newest page once `on`, read again over the shown ones when `stamp` changes;
+// `more` reads the next one and answers with its first run. The pages of each job stay read.
+export function useJobRuns(
+  job: string | undefined,
+  { on = true, stamp, load }: { on?: boolean; stamp?: number; load?: Load } = {},
+) {
+  const [held, setHeld] = useState<Partial<Record<string, { page: Page; stamp?: number }>>>({})
+  const [busyOf, setBusyOf] = useState<string>()
+  const [failed, setFailed] = useState<{ job: string; err: string }>()
+  const mine = job === undefined ? undefined : held[job]
+  const fresh = !!mine && mine.stamp === stamp
+  useEffect(() => {
+    if (!on || !job || fresh) return
+    const ac = new AbortController()
+    const first = load ? load(0, ac.signal) : getJobRuns(job, 0, ac.signal)
+    first.then(
+      next => {
+        if (ac.signal.aborted) return
+        setHeld(was => ({ ...was, [job]: { page: withNewest(was[job]?.page, next), stamp } }))
+        setFailed(undefined)
+      },
+      (e: unknown) => {
+        if (!ac.signal.aborted) setFailed({ job, err: errorText(e) })
+      },
+    )
+    return () => ac.abort()
+  }, [on, fresh, job, stamp, load])
+  const runs = mine?.page.runs ?? []
+  const busy = !!job && busyOf === job
+  const more = async (): Promise<Run | undefined> => {
+    if (!job || busy) return undefined
+    const before = runs.at(-1)?.id ?? 0
+    setBusyOf(job)
+    setFailed(undefined)
+    return (load ? load(before) : getJobRuns(job, before)).then(
+      next => {
+        setHeld(was => {
+          const now = was[job]
+          if (!now || now.page.runs.at(-1)?.id !== before) return was
+          const all = [...now.page.runs, ...next.runs]
+          return { ...was, [job]: { ...now, page: { runs: all, total: next.runs.length ? next.total : all.length } } }
+        })
+        setBusyOf(undefined)
+        return next.runs.at(0)
+      },
+      (e: unknown) => {
+        setFailed({ job, err: errorText(e) })
+        setBusyOf(undefined)
+        return undefined
+      },
+    )
+  }
+  const total = mine?.page.total ?? 0
+  return {
+    runs,
+    read: !!mine,
+    total,
+    hidden: total - runs.length,
+    busy,
+    err: failed?.job === job ? failed?.err : undefined,
+    more,
+  }
+}
+
+// A job's finished runs, read when the fold first opens; `Show more N` reads the rest, 20 at a time.
 export function JobRuns({
   job,
   load,
   defaultOpen = false,
 }: {
   job: string
-  load?: (before: number, signal?: AbortSignal) => Promise<Page>
+  load?: Load
   defaultOpen?: boolean
 }): ReactNode {
   const [open, setOpen] = useState(defaultOpen)
-  const [page, setPage] = useState<Page>()
-  const [busy, setBusy] = useState(false)
-  const [err, setErr] = useState('')
-  const read = (before: number) => (load ? load(before) : getJobRuns(job, before))
-  useEffect(() => {
-    if (!open || page) return
-    const ac = new AbortController()
-    const first = load ? load(0, ac.signal) : getJobRuns(job, 0, ac.signal)
-    first.then(setPage, (e: unknown) => {
-      if (!ac.signal.aborted) setErr(errorText(e))
-    })
-    return () => ac.abort()
-  }, [open, page, job, load])
-  const runs = page?.runs ?? []
-  const hidden = (page?.total ?? 0) - runs.length
-  const more = () => {
-    setBusy(true)
-    setErr('')
-    read(runs[runs.length - 1]?.id ?? 0).then(
-      next => {
-        setPage({ runs: [...runs, ...next.runs], total: next.runs.length ? next.total : runs.length })
-        setBusy(false)
-      },
-      (e: unknown) => {
-        setErr(errorText(e))
-        setBusy(false)
-      },
-    )
-  }
+  const { runs, read, hidden, busy, err, more } = useJobRuns(job, { on: open, load })
   return (
     <div className="mt-1 min-w-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={FOLD}>
@@ -94,8 +139,8 @@ export function JobRuns({
       </button>
       {open && (
         <div className="mt-1 pl-4">
-          {err && <div className="text-[12px] text-fail">{err}</div>}
-          {page && !runs.length && <div className="text-[12px] text-mute">no runs yet</div>}
+          {err && <div className="text-12 text-fail">{err}</div>}
+          {read && !runs.length && <div className="text-12 text-mute">no runs yet</div>}
           {runs.length > 0 && (
             <ul className="flex flex-col">
               {runs.map(r => (
@@ -107,8 +152,8 @@ export function JobRuns({
             <button
               type="button"
               disabled={busy}
-              onClick={more}
-              className="mt-1 cursor-pointer text-[12px] text-mute hover:text-fg disabled:cursor-default disabled:opacity-60"
+              onClick={() => void more()}
+              className="mt-1 cursor-pointer text-12 text-mute hover:text-fg disabled:cursor-default disabled:opacity-60"
             >
               Show more {hidden}
             </button>

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testBoard } from '../../sdk/testing'
-import { PatrolBlockPage, PatrolWide } from './wide'
+import { PatrolBlockPage } from './wide'
 
 import type { Board, InstructionRow, PinsView } from '../../sdk'
 
@@ -53,89 +53,7 @@ const board = () =>
     ],
   })
 
-describe('PatrolWide head', () => {
-  it('draws no title line, state or buttons above its cards', () => {
-    render(<PatrolWide b={board()} />)
-    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
-  })
-})
-
-const cardOf = (name: string) => {
-  const section = screen.getByRole('heading', { level: 2, name }).closest('section')
-  if (!section) throw new Error(`no card around the ${name} head`)
-  return section
-}
-
 const heads = () => screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)
-
-describe('PatrolWide notices', () => {
-  it('lists a notice alert with Dismiss outside the Garage card', () => {
-    render(<PatrolWide b={testBoard({ alerts: [{ id: 'usage:work', text: 'work account: 91%', notice: true }] })} />)
-    expect(cardOf('Garage').contains(screen.getByText('work account: 91%'))).toBe(false)
-    expect(cardOf('Garage').contains(screen.getByRole('button', { name: 'Dismiss' }))).toBe(false)
-  })
-})
-
-describe('PatrolWide widgets', () => {
-  it('draws Garage, Engine, Runtime, Activity in the panel’s order', () => {
-    render(<PatrolWide b={board()} />)
-    expect(heads().map(t => t?.replace(/\d.*$/, ''))).toEqual(['Garage', 'Engine', 'Runtime', 'Activity'])
-  })
-
-  it('links Instructions at the first waiting one and Critters, and draws no Pins', () => {
-    const instructions = [row(1), row(2, { state: 'proposed' })]
-    const { container } = render(<PatrolWide b={testBoard({ pins: pinsView(3), instructions })} />)
-    expect(screen.getByRole('link', { name: /^Instructions/ }).getAttribute('href')).toBe(
-      '#/patrol/feature/prompts/instructions#instruction-2',
-    )
-    expect(screen.getByRole('link', { name: /^Critters/ }).getAttribute('href')).toBe('#/patrol/critters')
-    expect(container.querySelector('section#patrol-pins')).toBeNull()
-    expect(container.querySelector('[aria-busy]')).toBeNull()
-    expect(screen.queryByRole('heading', { name: 'Pins' })).toBeNull()
-  })
-
-  it('draws no Team, Jobs, Power or Areas widget', () => {
-    render(<PatrolWide b={board()} />)
-    for (const name of ['Team', 'Jobs', 'Areas', 'Features', 'Checks', 'Power', 'Crew'])
-      expect(screen.queryByRole('heading', { name })).toBeNull()
-  })
-
-  it('draws Garage, Engine, Runtime and Activity under their anchors', () => {
-    const features = [
-      { name: 'store', live: true, ready: true },
-      { name: 'tasks', live: true, ready: false },
-    ]
-    const { container } = render(<PatrolWide b={testBoard({ features })} />)
-    for (const id of ['patrol-garage', 'patrol-engine', 'patrol-runtime', 'patrol-activity'])
-      expect(container.querySelector('section#' + id)).toBeTruthy()
-    expect(container.querySelector('section#patrol-engine [data-node]')).toBeNull()
-    expect([...container.querySelectorAll('section#patrol-engine .grid a')].map(a => a.getAttribute('href'))).toEqual([
-      '#/patrol/feature/tasks',
-      '#/patrol/feature/store',
-    ])
-  })
-
-  it('leaves the Checks rows out of Engine', () => {
-    const checks = [{ name: 'internet', type: 'tcp', state: 'up' }]
-    const { container } = render(<PatrolWide b={testBoard({ checks })} />)
-    expect(container.querySelector('section#patrol-engine')?.textContent).not.toContain('internet')
-  })
-
-  it('draws Garage empty', () => {
-    const { container } = render(<PatrolWide b={testBoard({ causes: [], errors: [], mechanic_run: undefined })} />)
-    expect(container.querySelector('section#patrol-garage')?.textContent).toContain('Garage is empty.')
-  })
-
-  it('draws Runtime on 8 columns beside Activity on 4', () => {
-    render(<PatrolWide b={board()} />)
-    expect(cardOf('Runtime').className).toContain('@7xl:[--span:8]')
-    expect(cardOf('Activity').className).toContain('@7xl:[--span:4]')
-    expect(cardOf('Runtime').parentElement).toBe(cardOf('Activity').parentElement)
-    expect(cardOf('Runtime').parentElement?.className).toContain('items-stretch')
-    expect(cardOf('Activity').className).not.toContain('min-h-[28rem]')
-  })
-})
 
 describe('PatrolBlockPage', () => {
   const view = (v: 'garage' | 'engine' | 'runtime', b = board()) => {

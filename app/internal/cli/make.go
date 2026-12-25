@@ -46,7 +46,7 @@ var makeFailRe = regexp.MustCompile(`^(test result: FAILED|FAIL(\s|$)|--- FAIL|F
 
 // runLogged runs argv into a new file under stepDir and returns the output. It prints the path before the run (a long
 // run also gets it through logged), then the exit code and summarizeMake of the output.
-func runLogged(ctx context.Context, q makeQuiet, stepDir string, env, argv []string) (out string, err error) {
+func runLogged(ctx context.Context, q *makeQuiet, stepDir string, env, argv []string) (out string, err error) {
 	if err = os.MkdirAll(stepDir, 0o750); err != nil {
 		return "", exitError{err, 2}
 	}
@@ -57,6 +57,10 @@ func runLogged(ctx context.Context, q makeQuiet, stepDir string, env, argv []str
 	}
 
 	fmt.Printf("make log: %s\n", f.Name())
+
+	if q.opened != nil {
+		q.opened(f.Name())
+	}
 
 	if q.long != nil && q.long.logged != nil {
 		q.long.logged(f.Name())
@@ -165,7 +169,7 @@ func (c *MakeCmd) Run(k *Ctx) error {
 		return uerr
 	}
 
-	ctx, stop := signal.NotifyContext(k.Context, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, stop := signal.NotifyContext(k.Context, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
 	// The first signal cancels the build; a second one then kills the process.
@@ -241,6 +245,10 @@ func makeCmd(ctx context.Context, a *app.App, who caller, args []string, fresh b
 	})
 	if err != nil {
 		return err
+	}
+
+	if step, ok := passStep(a.Gate.MakeLong, args[0], a.Paths.Work, who, vars, fresh); ok {
+		attached = keepingPass(ctx, a.Tracker, step, args[0], w, &waits, attached)
 	}
 
 	r := makeRuns{target: args[0], sess: who.key(), sets: sets, list: list, attached: attached,
@@ -434,7 +442,8 @@ type makeWaits struct {
 	log           *logs.Logger
 	gate          *gate.Config
 	rt            containers.Runtime
-	fresh         bool // the run gets named volumes of its own
+	fresh         bool             // the run gets named volumes of its own
+	passed        func(log string) // told the log of a clean logged pass; nil when none is kept
 }
 
 func makeWaitsOf(a *app.App) makeWaits {
@@ -473,6 +482,10 @@ func makeInCopy(ctx context.Context, who caller, w, root, target string, vars, f
 
 	q := makeQuiet{target: target, run: containers.RunID(s), limit: cmp.Or(waits.silence, gate.DefaultMakeSilence), stopWait: waits.stop, rt: waits.rt, long: long.withCopy(filepath.Dir(s))}
 
+	var opened []string
+
+	q.opened = func(path string) { opened = append(opened, path) }
+
 	runErr := q.runRetrying(ctx, stepDir, copies, env, argv, vars, retry)
 	if stoppedByPatrol(runErr) {
 		return exitError{runErr, 2}
@@ -490,11 +503,16 @@ func makeInCopy(ctx context.Context, who caller, w, root, target string, vars, f
 		moveCaches(ctx, s, w, caches)
 	}
 
+	// A second log is a rerun after a timeout: no single log shows that pass.
+	if waits.passed != nil && runErr == nil && diffErr == nil && len(opened) == 1 && copyMatches(ctx, s, w) {
+		waits.passed(opened[0])
+	}
+
 	return makeResult(runErr, diffErr)
 }
 
 // runIn runs argv attached, or logged under a non-empty stepDir, and returns its output.
-func (q makeQuiet) runIn(ctx context.Context, stepDir string, env, argv []string) (out string, err error) {
+func (q *makeQuiet) runIn(ctx context.Context, stepDir string, env, argv []string) (out string, err error) {
 	if stepDir != "" {
 		return runLogged(ctx, q, stepDir, env, argv)
 	}
@@ -693,7 +711,7 @@ func makeResult(runErr, diffErr error) error {
 
 const makefileName = "Makefile"
 
-const copyDiffTimeout = 30 * time.Second
+const copyDiffTimeout = 5 * time.Minute
 
 // makeCaches are the host dirs a container of `patrol make` may mount besides the copy: the Go caches and the lint ones.
 func makeCaches(ctx context.Context) []string {
@@ -1006,9 +1024,9 @@ func dropFiles(out []byte, s, w string, paths []string) []byte {
 	return []byte(strings.Join(kept, "\n"))
 }
 
-// trackedPaths are the files git tracks in w; none when w is no git worktree.
-func trackedPaths(ctx context.Context, w string) map[string]bool {
-	cmd, cancel := hostGit(ctx, w, "ls-files", "-z")
+// trackedPaths are the files git tracks in w, or those `ls-files which` lists; none when w is no git worktree.
+func trackedPaths(ctx context.Context, w string, which ...string) map[string]bool {
+	cmd, cancel := hostGit(ctx, w, append([]string{"ls-files", "-z"}, which...)...)
 	defer cancel()
 
 	out, err := cmd.Output()

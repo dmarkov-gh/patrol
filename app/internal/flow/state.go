@@ -24,13 +24,13 @@ func checkRounds(steps []tracker.Step, check string, from int64, keep func(*trac
 	return out
 }
 
-// roundsOf is a check's rounds with a blocker or should, earlier attempts included, since the user last answered an
-// ask, a retry or a new card regardless; nil when its newest verdict round has neither.
+// roundsOf is a check's rounds with a blocker or should, earlier attempts included, since the last answer that
+// recounts, a retry or a new card regardless; nil when its newest verdict round has neither.
 func roundsOf(in *Input, step string) []tracker.Step {
 	var at int64
 
 	for k := range in.Asks {
-		if a := &in.Asks[k]; a.Answered > at && a.AnswerKey != tracker.AnswerClosed {
+		if a := &in.Asks[k]; a.Answered > at && a.AnswerKey != tracker.AnswerClosed && recounts(a) {
 			at = a.Answered
 		}
 	}
@@ -45,22 +45,15 @@ func roundsOf(in *Input, step string) []tracker.Step {
 	return checkRounds(verdicts, step, at, counted)
 }
 
+// recounts says the answer starts a round count anew: any of the user's, and the deputy's Continue of a capped check.
+func recounts(a *tracker.Ask) bool {
+	return a.By != tracker.AuthorDeputy || answerAction(a) == tracker.ActContinue
+}
+
 func blocking(s *tracker.Step) bool { return contract.Blocking(s.Output.Findings) }
 
 func verdict(s *tracker.Step) bool {
 	return s.Result == tracker.ResClean || s.Result == tracker.ResFindings
-}
-
-// acceptStands says an accept stands: of this attempt, with no retry after it but patrol's own and no reply to a question asked since.
-func acceptStands(in *Input) bool {
-	a := in.Accepted
-	if a == nil || a.Attempt != in.Item.Attempt || in.AcceptRetrySeq > a.Seq {
-		return false
-	}
-
-	return !slices.ContainsFunc(in.Asks, func(k tracker.Ask) bool {
-		return k.ID > a.Ask && k.Answered != 0 && answerAction(&k) == tracker.ActReply
-	})
 }
 
 // StandingChecks is every finding of the newest review and design rounds after the newest finished code round.
@@ -85,13 +78,14 @@ func StandingChecks(steps []tracker.Step) []contract.Finding {
 	return out
 }
 
-// since is the steps after the newest answered ask of the attempt and, with retry, after a leader's retry: either
-// starts a round count anew.
+// since is the steps after the newest answer of the attempt that recounts and, with retry, after a leader's retry:
+// either starts a round count anew.
 func since(in *Input, retry bool) []tracker.Step {
 	var at int64
 
 	for k := range in.Asks {
-		if a := &in.Asks[k]; a.Answered > at && slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.ID == a.Step }) {
+		if a := &in.Asks[k]; a.Answered > at && recounts(a) &&
+			slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.ID == a.Step }) {
 			at = a.Answered
 		}
 	}
@@ -205,16 +199,30 @@ func cleanOn(in *Input, c *tracker.Step, tree string) bool {
 	return verdict(c) && !contract.Blocking(c.Output.Findings) && c.Tree == tree && c.Started >= in.CardAt
 }
 
-// untouchedSince says no answer but Land, Ship or Post, no user comment and no code or review retry came after the round.
+// untouchedSince says no answer but Land, Ship, Post or Later, no user comment and no code or review retry came after the round.
 func untouchedSince(in *Input, c *tracker.Step) bool {
+	return quietSince(in, c, passing)
+}
+
+// passing is an answer that sends nothing back to code.
+func passing(a *tracker.Ask) bool {
+	return slices.Contains([]string{tracker.ActLand, tracker.ActShip, tracker.ActPost, tracker.ActDefer}, answerAction(a))
+}
+
+// recode is the Rework of a land or ship ask.
+func recode(a *tracker.Ask) bool {
+	return answerAction(a) == tracker.ActReply && slices.ContainsFunc(a.Options, func(o tracker.Option) bool {
+		return o.Action == tracker.ActLand || o.Action == tracker.ActShip
+	})
+}
+
+// quietSince says every answer after the round passes, with no user comment and no code or review retry.
+func quietSince(in *Input, c *tracker.Step, pass func(*tracker.Ask) bool) bool {
 	if in.RetriedAfter >= c.ID && (in.RetryStep == tracker.StepCode || in.RetryStep == tracker.StepReview) {
 		return false
 	}
 
-	passes := []string{tracker.ActLand, tracker.ActShip, tracker.ActPost}
-	answered := slices.ContainsFunc(in.Asks, func(a tracker.Ask) bool {
-		return a.Answered > c.Ended && !slices.Contains(passes, answerAction(&a))
-	})
+	answered := slices.ContainsFunc(in.Asks, func(a tracker.Ask) bool { return a.Answered > c.Ended && !pass(&a) })
 	commented := slices.ContainsFunc(in.Comments, func(m tracker.Comment) bool { return m.Author == tracker.AuthorUser && m.At > c.Ended })
 
 	return !answered && !commented
@@ -236,21 +244,67 @@ func deltaOf(in *Input) *Delta {
 		return nil
 	}
 
-	d := &Delta{Step: c.ID, Round: c.Round, Base: c.Base, Findings: c.Output.Findings, Removed: c.Output.Removed,
-		Back: backAfter(in, c), Last: len(roundsOf(in, tracker.StepReview)) >= in.roundsFor(tracker.StepReview).steward-1}
+	d := &Delta{Step: c.ID, Round: c.Round, Base: c.Base, Findings: unrouted(c.Output.Findings), Routed: routedOf(in.Steps),
+		Removed: c.Output.Removed, Back: backAfter(in, c),
+		Last: len(roundsOf(in, tracker.StepReview)) >= in.roundsFor(tracker.StepReview).steward-1}
+
+	if c.Started < in.CardAt {
+		d.CardSince = c.Started
+	}
 
 	switch {
-	case c.Started < in.CardAt:
-		d.Whole = "the card changed after that round"
-	case !untouchedSince(in, c):
-		d.Whole = "a rework answer, a user comment or a code or review retry came after that round"
 	case in.Resolved != nil || len(in.Conflict) > 0:
-		d.Whole = "a conflict with main was resolved or is open since that round"
+		d.Cause, d.Whole = CauseConflict, "a conflict with main was resolved or is open since that round"
 	case c.Base == "":
-		d.Whole = "that round recorded no main commit"
+		d.Cause, d.Whole = CauseNoBase, "that round recorded no main commit"
+	case d.CardSince != 0:
+		d.Cause, d.Whole = CauseCard, "the card changed after that round"
+	case !quietSince(in, c, func(a *tracker.Ask) bool { return passing(a) || recode(a) }):
+		d.Cause = CauseAnswer
+		d.Whole = "an answer other than a land or ship Rework, a user comment or a code or review retry came after that round"
 	}
 
 	return d
+}
+
+// SameRoute says two routed findings are one: path and route match, and the text or a line of a file.
+func SameRoute(a, b *contract.Finding) bool {
+	return a.Path == b.Path && a.Routed == b.Routed && (a.Text == b.Text || a.Path != "" && a.Line > 0 && a.Line == b.Line)
+}
+
+// routedOf are the routed findings of every ended review round, each once: the newest, with the earliest instruction.
+func routedOf(steps []tracker.Step) []contract.Finding {
+	var out []contract.Finding
+
+	for i := range steps {
+		s := &steps[i]
+		if s.Step != tracker.StepReview || s.Ended == 0 || !verdict(s) {
+			continue
+		}
+
+		for n := range s.Output.Findings {
+			f := s.Output.Findings[n]
+			if f.Routed == "" {
+				continue
+			}
+
+			k := slices.IndexFunc(out, func(g contract.Finding) bool { return SameRoute(&f, &g) })
+			if k < 0 {
+				out = append(out, f)
+
+				continue
+			}
+
+			f.Instruction = cmp.Or(out[k].Instruction, f.Instruction)
+			out[k] = f
+		}
+	}
+
+	return out
+}
+
+func unrouted(findings []contract.Finding) []contract.Finding {
+	return slices.DeleteFunc(slices.Clone(findings), func(f contract.Finding) bool { return f.Routed != "" })
 }
 
 // lastVerdict is the newest ended review step that answered clean or findings.
@@ -264,9 +318,34 @@ func lastVerdict(steps []tracker.Step) *tracker.Step {
 	return nil
 }
 
-// backAfter is why the change went back to code after review round c: a design round's or the checks' failure, c's
-// own findings, else a retry; "" when none of them is known.
+// backAfter is why the change went back to code after review round c, and the Rework texts since; "" when
+// none is known.
 func backAfter(in *Input, c *tracker.Step) string {
+	var why []string
+
+	if w := sentBack(in, c); w != "" {
+		why = append(why, w)
+	}
+
+	for k := range in.Asks {
+		if a := &in.Asks[k]; a.Answered > c.Ended && recode(a) && strings.TrimSpace(a.AnswerText) != "" {
+			why = append(why, reworkBy(a)+", which the change must satisfy: "+a.AnswerText)
+		}
+	}
+
+	return strings.Join(why, "\n")
+}
+
+func reworkBy(a *tracker.Ask) string {
+	if a.By != tracker.AuthorDeputy {
+		return "the user's Rework"
+	}
+
+	return "the deputy's Rework" + strings.TrimPrefix(a.AnsweredBy(), tracker.AuthorDeputy)
+}
+
+// sentBack is a design round's or the checks' failure after round c, else c's own findings, else a retry.
+func sentBack(in *Input, c *tracker.Step) string {
 	if why := failedAfter(in.Steps, c); why != "" {
 		return why
 	}
@@ -320,171 +399,25 @@ func needsDesign(in *Input) bool {
 	return d != nil && contract.Blocking(d.Output.Findings)
 }
 
-// Tap reason kinds: why a change waits for the user's tap.
-const (
-	ReasonProtected = "protected"
-	ReasonRisky     = "risky"
-	ReasonLandTap   = "land-tap"
-	ReasonMockup    = "mockup"
-	ReasonUnmet     = "unmet"
-	ReasonRemoved   = "removed"
-	ReasonUnasked   = "unasked"
-	ReasonPlain     = "plain"
-	ReasonAccepted  = "accepted"
-	ReasonReload    = "reload"
-
-	ReasonGateReplay = "gate-replay"
-)
-
-const (
-	gateReplayListMax = 20 // how many commands of each gate replay list the ask names
-	verdictDeny       = "deny"
-	verdictAllow      = "allow"
-)
-
-// ReplayNeeded says an issue's change holds a non-test file under app/, which any gate verdict may rest on.
-func ReplayNeeded(in *Input) bool {
-	return in.Item.Kind == tracker.KindIssue && slices.ContainsFunc(in.Changed, func(p string) bool {
-		return strings.HasPrefix(p, "app/") && !strings.HasSuffix(p, "_test.go") && !strings.Contains(p, "/testdata/")
-	})
-}
-
-// ReplayPending says the change needs a gate replay of its tree and has none yet.
-func ReplayPending(in *Input) bool { return in.GateReplay == nil && in.Tree != "" && ReplayNeeded(in) }
-
-// gateReplayReason is the replay's tap reason: always for a change under app/internal/gate/, else only when a verdict
-// changed, the replay failed or judged no call.
-func gateReplayReason(in *Input) (Reason, bool) {
-	g := in.GateReplay
-	if g == nil || !ReplayNeeded(in) {
-		return Reason{}, false
-	}
-
-	gateDiff := slices.ContainsFunc(in.Changed, func(p string) bool { return strings.HasPrefix(p, "app/internal/gate/") })
-	if !gateDiff && g.Error == "" && g.Judged > 0 && len(g.NewlyAllowed)+len(g.NewlyRefused) == 0 {
-		return Reason{}, false
-	}
-
-	return Reason{Kind: ReasonGateReplay, Items: gateReplayItems(g)}, true
-}
-
-// gateReplayItems are the replay's lines: the error, else both lists capped, then the counts, the builds and the tree,
-// so an approval covers only the tree it judged.
-func gateReplayItems(g *tracker.GateReplay) []string {
-	var out []string
-
-	if g.Error != "" {
-		out = append(out, "the replay failed, its lists say nothing: "+g.Error)
-	} else {
-		for _, l := range []struct {
-			title   string
-			drifts  []tracker.GateDrift
-			allowed bool
-		}{{"newly allowed", g.NewlyAllowed, true}, {"newly refused", g.NewlyRefused, false}} {
-			out = append(out, fmt.Sprintf("%s: %d", l.title, len(l.drifts)))
-
-			for _, d := range l.drifts[:min(len(l.drifts), gateReplayListMax)] {
-				was := cmp.Or(d.Was, "rules")
-				if l.allowed && d.Now != verdictAllow {
-					was += ", now " + cmp.Or(d.Now, "rules")
-				}
-
-				line := fmt.Sprintf("%#q (was %s)", d.Command, was)
-				if d.Now == verdictDeny && d.Reason != "" {
-					line += ": " + d.Reason
-				}
-
-				out = append(out, line)
-			}
-
-			if n := len(l.drifts) - gateReplayListMax; n > 0 {
-				out = append(out, fmt.Sprintf("and %d more", n))
-			}
-		}
-	}
-
-	return append(out, fmt.Sprintf("%d recent calls judged, %d skipped (redacted or without session facts)", g.Judged, g.Skipped),
-		fmt.Sprintf("the worktree's build against the running build %s, tree %s", cmp.Or(g.Commit, "of unknown commit"), g.Tree))
-}
-
-// Reason is one cause of a tap; Items are the paths, lines or removed features it lists.
-type Reason struct {
-	Kind  string   `json:"kind"`
-	Items []string `json:"items,omitempty"`
-}
-
-// uncovered are the reasons no approved reason of the same kind covers, item for item.
-func uncovered(reasons, approved []Reason) []Reason {
-	return slices.DeleteFunc(slices.Clone(reasons), func(r Reason) bool {
-		return slices.ContainsFunc(approved, func(a Reason) bool {
-			return a.Kind == r.Kind && !slices.ContainsFunc(r.Items, func(it string) bool { return !slices.Contains(a.Items, it) })
-		})
-	})
-}
-
-// TapReasons are why only the user's tap lands the change, one per kind; none when it lands alone.
-func TapReasons(in *Input) []Reason {
-	var out []Reason
-
-	if paths := slices.DeleteFunc(slices.Clone(in.Changed), func(p string) bool { return !tracker.Protected(p) }); len(paths) > 0 {
-		out = append(out, Reason{Kind: ReasonProtected, Items: paths})
-	}
-
-	if paths := slices.DeleteFunc(slices.Clone(in.Changed), func(p string) bool { return !tracker.Risky(p) }); len(paths) > 0 {
-		out = append(out, Reason{Kind: ReasonRisky, Items: paths})
-	}
-
-	if len(in.Plain) > 0 {
-		out = append(out, Reason{Kind: ReasonPlain, Items: in.Plain})
-	}
-
-	if in.Item.Shape.Design == tracker.DesignMockup {
-		out = append(out, Reason{Kind: ReasonMockup})
-	}
-
-	unasked := UnaskedOf(in)
-	if len(unasked) > 0 {
-		out = append(out, Reason{Kind: ReasonUnasked, Items: slices.Clone(unasked)})
-	}
-
-	removed := slices.DeleteFunc(slices.Clone(RemovedOf(in)), func(it string) bool { return slices.Contains(unasked, it) })
-	if len(removed) > 0 {
-		out = append(out, Reason{Kind: ReasonRemoved, Items: removed})
-	}
-
-	if acceptStands(in) {
-		line := in.Accepted.Actor
-		if in.Accepted.Text != "" {
-			line += ": " + in.Accepted.Text
-		}
-
-		out = append(out, Reason{Kind: ReasonAccepted, Items: []string{line}})
-	}
-
-	if in.Item.Shape.Reload {
-		out = append(out, Reason{Kind: ReasonReload})
-	}
-
-	if r, ok := gateReplayReason(in); ok {
-		out = append(out, r)
-	}
-
-	return out
-}
-
-// unmetOf is the last code round's unmet lines, plus design lines no skip, carried Land or clean design round covers.
+// unmetOf is the last code round's unmet lines, then its unchecked ones.
 func unmetOf(in *Input) []string {
 	c := LastEnded(in.Steps, tracker.StepCode)
 	if c == nil {
 		return nil
 	}
 
-	if len(c.Output.DesignLines) == 0 || in.Carried || in.Item.Extra.Skips[tracker.StepDesign] != "" ||
+	return append(slices.Clone(c.Output.Unmet), uncheckedOf(in)...)
+}
+
+// uncheckedOf is the last code round's design lines no skip, carried Land or clean design round covers.
+func uncheckedOf(in *Input) []string {
+	c := LastEnded(in.Steps, tracker.StepCode)
+	if c == nil || in.Carried || in.Item.Extra.Skips[tracker.StepDesign] != "" ||
 		cleanFor(in, tracker.StepDesign) || resolvedCarry(in, tracker.StepDesign) {
-		return c.Output.Unmet
+		return nil
 	}
 
-	return append(slices.Clone(c.Output.Unmet), c.Output.DesignLines...)
+	return c.Output.DesignLines
 }
 
 // askOf is the attempt's ask on the last step, nil when the last step has none.
@@ -515,18 +448,25 @@ func kindOf(in *Input, a *tracker.Ask) string {
 	return AskFinal
 }
 
-// notesOf is the shoulds and nits of the newest review and design rounds, less those the user accepted at Ship.
+// notesOf is the shoulds and nits of the newest review and design rounds, less those the user accepted at Ship, then
+// every routed finding.
 func notesOf(in *Input) []contract.Finding {
 	var out []contract.Finding
 
-	for _, u := range unmetOf(in) {
-		out = append(out, contract.Finding{Severity: contract.SeverityShould, Text: "not met: " + u})
+	if c := LastEnded(in.Steps, tracker.StepCode); c != nil {
+		for _, u := range c.Output.Unmet {
+			out = append(out, contract.Finding{Severity: contract.SeverityShould, Text: "not met: " + u})
+		}
+	}
+
+	for _, u := range uncheckedOf(in) {
+		out = append(out, contract.Finding{Severity: contract.SeverityShould, Text: "not checked: " + u})
 	}
 
 	if !acceptStands(in) {
 		for _, step := range []string{tracker.StepReview, tracker.StepDesign} {
 			if c := LastEnded(in.Steps, step); c != nil {
-				out = append(out, contract.Only(c.Output.Findings, contract.SeverityShould, contract.SeverityNit)...)
+				out = append(out, contract.Only(unrouted(c.Output.Findings), contract.SeverityShould, contract.SeverityNit)...)
 			}
 		}
 	}
@@ -539,7 +479,7 @@ func notesOf(in *Input) []contract.Finding {
 		}
 	}
 
-	return kept
+	return append(kept, routedOf(in.Steps)...)
 }
 
 func acceptedAtShip(in *Input, f *contract.Finding) bool {
@@ -641,7 +581,7 @@ func capOptions() []tracker.Option {
 		{Key: "Continue", Label: "Go on with the rounds: the count starts anew", Action: tracker.ActContinue},
 		{
 			Key: keySkip, Action: tracker.ActAccept,
-			Label: "Stop review and design: the findings go to a new issue, checks still run, then you tap Land",
+			Label: "Stop review and design: the findings go to a new issue, you tap Land, then the full checks run",
 		},
 	}
 }
@@ -651,32 +591,4 @@ func wontfixOptions() []tracker.Option {
 		{Key: "Close", Label: "Close it: there is nothing to fix", Action: tracker.ActDrop},
 		{Key: "Plan", Label: "Plan it anyway: the reply box says what to do", Action: tracker.ActReply},
 	}
-}
-
-// RemovedOf is what the newest code round that ended done says the branch takes out.
-func RemovedOf(in *Input) []string {
-	for k := range slices.Backward(in.Steps) {
-		s := &in.Steps[k]
-		if s.Step == tracker.StepCode && s.Ended != 0 && s.Result == tracker.ResDone {
-			return s.Output.Removed
-		}
-	}
-
-	return nil
-}
-
-// UnaskedOf is what the newest review says the diff takes out, none once a code round ended done after it.
-func UnaskedOf(in *Input) []string {
-	for k := range slices.Backward(in.Steps) {
-		s := &in.Steps[k]
-		if s.Step == tracker.StepCode && s.Ended != 0 && s.Result == tracker.ResDone {
-			return nil
-		}
-
-		if s.Step == tracker.StepReview && s.Ended != 0 {
-			return s.Output.Removed
-		}
-	}
-
-	return nil
 }

@@ -113,7 +113,7 @@ func (m *Sessions) insertWith(ctx context.Context, ups []bus.Upload,
 func (m *Sessions) handOver(ctx context.Context, id int64, target, sender, text string) (bool, error) {
 	s, err := m.Get(ctx, target)
 	// A stop or a pending clear holds; the session gets its messages after its next start.
-	if err != nil || s == nil || !m.alive(s) || s.Workspace == "" || held(s) {
+	if err != nil || s == nil || !m.alive(s) || s.Workspace == "" || Held(s) {
 		return false, err
 	}
 
@@ -177,8 +177,8 @@ func (m *Sessions) Deliver(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// held: a stop, or a clear set to run; a clear patrol only asked for leaves messages flowing.
-func held(s *Session) bool { return s.Wind != "" || s.Clear == clearReady || s.Clear == clearClearing }
+// Held: a stop, or a clear set to run; a clear patrol only asked for leaves messages flowing.
+func Held(s *Session) bool { return s.Wind != "" || s.Clear == clearReady || s.Clear == clearClearing }
 
 // reachable is the named session when it runs in a workspace and is not held, else nil.
 func (m *Sessions) reachable(ctx context.Context, name string) (*Session, error) {
@@ -187,7 +187,7 @@ func (m *Sessions) reachable(ctx context.Context, name string) (*Session, error)
 		return nil, err
 	}
 
-	if s != nil && (!m.alive(s) || s.Workspace == "" || held(s)) {
+	if s != nil && (!m.alive(s) || s.Workspace == "" || Held(s)) {
 		s = nil
 	}
 

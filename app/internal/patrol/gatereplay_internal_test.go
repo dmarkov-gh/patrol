@@ -52,14 +52,15 @@ func replayPatrol(t *testing.T) (p *Patrol, wt string) {
 
 	snap := &gate.Snapshot{Cwd: root}
 
-	for _, call := range []gate.Call{
+	calls := []gate.Call{
 		{Session: "item:1:coder:1", Command: replayDrop, Verdict: gate.Deny, Env: snap},
 		{Session: "item:2:coder:1", Command: replayDrop, Verdict: gate.Deny, Env: snap},
 		{Session: "chat-agent-coder", Command: replayStatus, Verdict: gate.Allow, Env: snap},
 		{Session: "chat-agent-coder", Command: replayPush, Verdict: gate.Deny, Env: snap},
 		{Session: "DEMO-1", Command: replayPush, Verdict: gate.Allow},
-	} {
-		if err = gate.NewAudit(db).Record(t.Context(), call); err != nil {
+	}
+	for i := range calls {
+		if err = gate.NewAudit(db).Record(t.Context(), calls[i]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -83,8 +84,8 @@ func replayJudge(p *Patrol, reply func([]gate.Verdict) []gate.Verdict, settings 
 		}
 
 		out := make([]gate.Verdict, 0, len(calls))
-		for _, call := range calls {
-			out = append(out, gate.Verdict{ID: call.ID, Verdict: by[call.Command]})
+		for i := range calls {
+			out = append(out, gate.Verdict{ID: calls[i].ID, Verdict: by[calls[i].Command]})
 		}
 
 		if bin != running && reply != nil {

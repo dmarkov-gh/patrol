@@ -1,13 +1,14 @@
 import clsx from 'clsx'
 import { Infinity as AutoIcon, Play, Square } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 
 import { run as send } from '../../lib/api'
 import { useBefore } from '../../lib/before'
 import { tipped, useControlTip } from '../../lib/controls'
 import { useAvailable } from '../../lib/store'
 import { Cmd } from '../../ui/cmd'
+import { HaltCap, recordKey } from '../../ui/desk'
 import { SwitchButton } from '../../ui/switch'
 
 // The control's width in px: the Stop or Start segment and the Auto one, the same on every lane.
@@ -44,6 +45,9 @@ export function RunControl({
 }
 
 type Align = 'left' | 'right' // which edge of the toggle the opened pair hangs from
+
+// Set by a row that knows where its toggle stands; it beats the `align` prop.
+export const RunAlign = createContext<Align | undefined>(undefined)
 
 const modeOf = (auto: boolean, held: boolean) => {
   if (auto) return 'auto'
@@ -82,8 +86,11 @@ export function RunToggle({
   tip?: string
 }) {
   const [open, setOpen] = useState(!!shown)
+  const side = useContext(RunAlign) ?? align
   const can = useAvailable()
   const startOff = can.reason ?? blocked
+  const halt = useContext(HaltCap)
+  const cap = !held && halt && recordKey(halt)
   const auto = !run
   const mode = modeOf(auto, held) + (blocked ? ' · ' + blocked : '')
   const pick = (cmd: RunCmd) => {
@@ -96,14 +103,16 @@ export function RunToggle({
   return (
     <span
       role="presentation"
-      className="relative flex size-6"
+      className={clsx('relative flex phone:size-11', cap ? 'h-6' : 'size-6')}
       // WebKit does not focus a clicked button: without this a press blurs the pair and folds it before the click
       onMouseDown={e => e.preventDefault()}
       onBlur={e => {
         if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false)
       }}
       onKeyDown={e => {
-        if (e.key === 'Escape') setOpen(false)
+        if (e.key !== 'Escape' || !open) return
+        e.preventDefault()
+        setOpen(false)
       }}
     >
       <button
@@ -115,8 +124,14 @@ export function RunToggle({
         onClick={() => {
           if (can.ok || open) setOpen(!open)
         }}
-        className={clsx(btn, 'border', can.ok ? faceOf(auto, held) : ['border-line', OFF])}
+        className={clsx(
+          btn,
+          'border',
+          !!cap && '!w-auto gap-1 px-1',
+          can.ok ? faceOf(auto, held) : ['border-line', OFF],
+        )}
       >
+        {cap}
         {held ? <Play className="size-3" /> : <Square className="size-2.5" />}
       </button>
       <AnimatePresence>
@@ -126,10 +141,10 @@ export function RunToggle({
             animate={{ opacity: 1, scaleX: 1 }}
             exit={{ opacity: 0, scaleX: 0.6 }}
             transition={{ duration: 0.14, ease: 'easeOut' }}
-            style={{ originX: align === 'right' ? 1 : 0 }}
+            style={{ originX: side === 'right' ? 1 : 0 }}
             className={clsx(
               'absolute top-0 z-20 flex gap-0.5 rounded-lg border border-line bg-panel p-px shadow-lg shadow-black/30',
-              align === 'right' ? 'right-0 flex-row-reverse' : 'left-0',
+              side === 'right' ? 'right-0 flex-row-reverse' : 'left-0',
             )}
           >
             {held ? (
@@ -194,6 +209,8 @@ function RunSegments({
 }) {
   const [busy, setBusy] = useState(false)
   const can = useAvailable()
+  const halt = useContext(HaltCap)
+  const cap = halt && recordKey(halt)
   const auto = !run
   const pin = held ? 'item-stop' : 'item-start'
   const pick = async (cmd: RunCmd) => {
@@ -207,7 +224,7 @@ function RunSegments({
       role="group"
       aria-label="Run"
       className="inline-flex h-7 flex-none divide-x divide-line overflow-hidden rounded-lg border border-line bg-panel"
-      style={{ width: RUN_SLOT }}
+      style={{ width: cap ? RUN_SLOT + 24 : RUN_SLOT }}
     >
       {held ? (
         <Cmd
@@ -223,7 +240,12 @@ function RunSegments({
         <Cmd
           cmd="item-stop"
           args={{ item: target }}
-          icon={<Square className="size-2.5" />}
+          icon={
+            <>
+              {cap}
+              <Square className="size-2.5" />
+            </>
+          }
           label="Stop"
           title={tipped('Stop · the running step ends, no new one starts', tip)}
           className={clsx(SEGMENT, 'min-w-0 flex-1 justify-center !px-1.5')}
@@ -242,7 +264,7 @@ function RunSegments({
         )}
         onClick={() => void pick(auto ? pin : 'item-auto')}
         className={clsx(
-          'w-[46px] flex-none cursor-pointer text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset disabled:cursor-default disabled:opacity-40',
+          'w-[46px] flex-none cursor-pointer text-12 outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset disabled:cursor-default disabled:opacity-40',
           auto ? 'bg-accent/15 font-medium text-accent' : 'text-mute hover:bg-hover hover:text-fg',
           !can.ok && '!cursor-default !bg-transparent !text-faint',
         )}

@@ -34,12 +34,27 @@ function hasAgentFile(m: Member): boolean {
 }
 
 const BTN =
-  'inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-line bg-panel text-[12px] font-medium whitespace-nowrap text-fg hover:bg-hover'
+  'inline-flex h-7 items-center justify-center gap-1.5 rounded-lg border border-line bg-panel text-12 font-medium whitespace-nowrap text-fg hover:bg-hover'
 
 const ICON = 'size-3.5'
 const SQUARE = 'size-7 justify-center !px-0'
 
-function ActionLink({ to, icon, label, iconOnly }: { to: string; icon: ReactNode; label: string; iconOnly?: boolean }) {
+// The key drawn beside an action's label; without it a hero's buttons are icons, launches only in its title slots.
+type CapOf = (label: string) => ReactNode
+
+function ActionLink({
+  to,
+  icon,
+  label,
+  iconOnly,
+  cap,
+}: {
+  to: string
+  icon: ReactNode
+  label: string
+  iconOnly?: boolean
+  cap?: ReactNode
+}) {
   return (
     <a
       href={to}
@@ -49,16 +64,19 @@ function ActionLink({ to, icon, label, iconOnly }: { to: string; icon: ReactNode
     >
       {icon}
       {!iconOnly && label}
+      {!iconOnly && cap}
     </a>
   )
 }
 
-type Launch = { open?: boolean; onOpenChange?: (open: boolean) => void; anchor?: boolean }
+type OnClose = (cancelled: boolean) => void
+
+type Launch = { open?: boolean; onOpenChange?: (open: boolean) => void; onClose?: OnClose; anchor?: boolean }
 
 type MemberAct = MenuItem & { draw: (iconOnly?: boolean, launch?: Launch) => ReactNode }
 
 // The actions of a member that both its hero and its feature row offer, each only where it applies.
-function useMemberActs(m: Member, card?: AreaCard) {
+function useMemberActs(m: Member, card?: AreaCard, capOf?: CapOf) {
   const b = useBoard()
   const nick = m.nick || m.title
   const chat = hasAgentFile(m)
@@ -72,7 +90,9 @@ function useMemberActs(m: Member, card?: AreaCard) {
     label: 'Message',
     icon: talkIcon,
     href: talkTo,
-    draw: iconOnly => <ActionLink to={talkTo} icon={talkIcon} label="Message" iconOnly={iconOnly} />,
+    draw: iconOnly => (
+      <ActionLink to={talkTo} icon={talkIcon} label="Message" iconOnly={iconOnly} cap={capOf?.('Message')} />
+    ),
   }
 
   const goIcon = <SquareTerminal className={ICON} />
@@ -88,6 +108,7 @@ function useMemberActs(m: Member, card?: AreaCard) {
           args={{ name: chatName }}
           icon={goIcon}
           label={iconOnly ? undefined : 'Go to chat'}
+          cue={iconOnly ? undefined : capOf?.('Go to chat')}
           ariaLabel="Go to chat"
           title={`Bring the chat with ${nick} forward`}
           className={iconOnly ? SQUARE : undefined}
@@ -126,6 +147,7 @@ function useMemberActs(m: Member, card?: AreaCard) {
     draw: (iconOnly, launch) => (
       <ChatLaunch
         {...launch}
+        cap={capOf?.(label)}
         cmd={cmd}
         args={{ name: m.role }}
         icon={icon}
@@ -170,8 +192,14 @@ function useLaunch(cmd: 'agent-chat' | 'agent-sketch', m: Member, act: MemberAct
 }
 
 // The hero's actions behind `stop`, the one live run's; a launch past the title slots keeps a hidden anchor for its `⋯` row.
-export function useMemberHeroActs(m: Member, card?: AreaCard, stop?: Act): ActList {
-  const acts = useMemberActs(m, card)
+export function useMemberHeroActs(
+  m: Member,
+  card?: AreaCard,
+  stop?: Act,
+  capOf?: CapOf,
+  onLaunchClose?: OnClose,
+): ActList {
+  const acts = useMemberActs(m, card, capOf)
   const chat = useLaunch('agent-chat', m, acts.chat)
   const sketch = useLaunch('agent-sketch', m, acts.sketch)
   const launches = new Map([
@@ -186,15 +214,20 @@ export function useMemberHeroActs(m: Member, card?: AreaCard, stop?: Act): ActLi
     : [acts.message, acts.go, acts.close, acts.chat, acts.sketch]
   const list = order.filter((a): a is MemberAct => !!a)
   if (closes && acts.sketch) list.push(acts.sketch)
-  const slots = TITLE_SLOTS - ahead
+  const slots = capOf ? list.length : TITLE_SLOTS - ahead
   const held = list.findIndex(a => launches.get(a.label)?.at === true)
   if (held >= slots) list.splice(slots - 1, 0, ...list.splice(held, 1))
   const own = list.map(({ draw, ...a }, i): Act => {
     const launch = launches.get(a.label)
-    if (!launch) return { ...a, button: draw(true) }
+    if (!launch) return { ...a, button: draw(!capOf) }
     const inTitle = launch.at ?? i < slots
     const setOpen = (open: boolean) => launch.setAt(open ? inTitle : undefined)
-    const node = draw(true, { open: launch.at !== undefined, onOpenChange: setOpen, anchor: !inTitle })
+    const node = draw(!capOf, {
+      open: launch.at !== undefined,
+      onOpenChange: setOpen,
+      onClose: onLaunchClose,
+      anchor: !inTitle,
+    })
     const place = inTitle ? { button: node } : { anchor: node }
     const disabled = a.disabled ?? (launch.busy ? 'starting' : undefined)
     return { ...a, ...place, disabled, sends: true, onSelect: () => setOpen(true), opens: true }
@@ -261,13 +294,13 @@ export function MemberHistory({ card }: { card: AreaCard }) {
             <li key={r.id} className="border-t border-line first:border-t-0">
               <a
                 href={memberHref(card.area.agent) + '#run-' + r.id}
-                className="flex min-w-0 flex-wrap items-baseline gap-x-2 px-3 py-1.5 text-[12.5px] hover:bg-hover/70"
+                className="flex min-w-0 flex-wrap items-baseline gap-x-2 px-3 py-1.5 text-12h hover:bg-hover/70"
               >
                 <span className="flex-none">{KIND_TEXT[r.kind] ?? r.kind}</span>
                 <ToneText tone={v.tone}>{v.text}</ToneText>
-                {!!r.tokens && <span className="text-[11.5px] text-mute">{kilo(r.tokens)} tokens</span>}
-                {!!r.minutes && <span className="text-[11.5px] text-mute">{r.minutes} min</span>}
-                <Age epoch={r.started} className="ml-auto flex-none text-[11px] text-faint" />
+                {!!r.tokens && <span className="text-meta text-mute">{kilo(r.tokens)} tokens</span>}
+                {!!r.minutes && <span className="text-meta text-mute">{r.minutes} min</span>}
+                <Age epoch={r.started} className="ml-auto flex-none text-time text-faint" />
               </a>
             </li>
           )

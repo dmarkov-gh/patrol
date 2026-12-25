@@ -59,6 +59,8 @@ func (d *Device) Until() time.Time {
 type DevicesView struct {
 	Devices []Device
 	Pairing PairingView
+	// Pushed holds the devices with a push subscription.
+	Pushed map[int64]PushDevice
 }
 
 // TxQuerier is a write connection that runs a transaction.
@@ -216,6 +218,7 @@ type Devices struct {
 	record  func(context.Context, *journal.Event)
 	changed func()
 	now     func() time.Time
+	push    *pushes // nil until SetPush
 
 	mu         sync.Mutex
 	p          pairing
@@ -501,10 +504,15 @@ func (d *Devices) View(ctx context.Context) (DevicesView, error) {
 		return DevicesView{}, err
 	}
 
+	pushed, err := d.pushed(ctx)
+	if err != nil {
+		return DevicesView{}, err
+	}
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	return DevicesView{Devices: list, Pairing: d.p.view(d.now())}, nil
+	return DevicesView{Devices: list, Pairing: d.p.view(d.now()), Pushed: pushed}, nil
 }
 
 // live is the device of token when it is known, not forgotten and within life and idle, else the reason.

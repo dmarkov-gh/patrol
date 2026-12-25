@@ -175,6 +175,41 @@ describe('TailnetBlock', () => {
     expect(posted(fetchMock)).toEqual([{ url: '/patrol/api/remote/forget', form: { t: '', id: '7' } }])
   })
 
+  it('sends a test to a phone with notifications on, not to an expired one', async () => {
+    const fetchMock = ok()
+    vi.stubGlobal('fetch', fetchMock)
+    const phones = [
+      phoneOn(7, 'serve'),
+      { ...phoneOn(8, 'serve'), push: true },
+      { ...phoneOn(9, 'serve'), push: true, until: 1 },
+    ]
+    render(<TailnetBlock view={view({ devices: phones })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send a test' }))
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    expect(posted(fetchMock)).toEqual([{ url: '/patrol/api/remote/push/test', form: { t: '', id: '8' } }])
+  })
+
+  it('on a phone a row Forget and Pair phone are inert with the Mac reason', () => {
+    const fetchMock = ok()
+    vi.stubGlobal('fetch', fetchMock)
+    const meta = document.createElement('meta')
+    meta.name = 'patrol-fixture'
+    document.head.append(meta)
+    history.replaceState(null, '', '/patrol?state=tailnet')
+    try {
+      render(<TailnetBlock view={view({ devices: [{ ...phoneOn(7, 'serve'), name: 'iPhone' }] })} />)
+      for (const name of [/^Forget/, /^Pair phone/]) {
+        const b = screen.getByRole('button', { name })
+        expect([b.getAttribute('aria-disabled'), b.getAttribute('title')]).toEqual(['true', 'Do this on the Mac'])
+        fireEvent.click(b)
+      }
+      expect(fetchMock).not.toHaveBeenCalled()
+    } finally {
+      meta.remove()
+      history.replaceState(null, '', '/')
+    }
+  })
+
   it('lists a desktop device by its name and kind with Forget', async () => {
     const fetchMock = ok()
     vi.stubGlobal('fetch', fetchMock)

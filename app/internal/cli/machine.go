@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,6 +27,7 @@ const (
 	noSamples    = "no samples yet: patrol run's machine job records them"
 	gib          = 1 << 30
 	machinePad   = 2
+	topTimeout   = 5 * time.Second
 	priLegend    = "PRI: 31 default priority (busy and idle); 4 seen under background, 16 busy or 20 idle under utility; other values not measured"
 )
 
@@ -33,10 +35,19 @@ const (
 type MachineCmd struct {
 	Top      bool           `help:"the latest sample's processes, most CPU first, with each one's priority and who started it"`
 	Since    string         `help:"min, median and max of each value over the samples of a period: a duration (24h) or a time"`
-	Fsevents *time.Duration `help:"watch the file events of / for that long and print their counts by tree" name:"fsevents" placeholder:"DURATION"`
+	Fsevents *time.Duration `help:"watch the file events of / for that long and print their counts by tree with fseventsd's CPU time and memory" name:"fsevents" placeholder:"DURATION"`
 }
 
 type watchFunc func(ctx context.Context, path string, sink func(string, uint32)) error
+
+// fseventsdReading is fseventsd at At; Footprint is nil when top gave none, with FootprintErr why.
+type fseventsdReading struct {
+	machine.Usage
+
+	At           time.Time
+	Footprint    *int64
+	FootprintErr error
+}
 
 // Run prints the samples, or with --fsevents counts file events.
 func (c *MachineCmd) Run(k *Ctx) error {
@@ -106,17 +117,54 @@ func (c *MachineCmd) runFsevents(k *Ctx) error {
 	roots := a.Patrol.DiskRoots()
 	trees := []fsevents.Tree{
 		{Name: "lanes", Dirs: []string{filepath.Join(roots.Work, "issues", "lanes")}},
-		{Name: "check TMPDIR (the whole per-user temp dir, other apps too)", Dirs: []string{tmp}},
+		{Name: "check TMPDIR (the whole per-user temp dir, other apps too)", Dirs: []string{tmp}, Split: true},
+		{Name: "check volume " + proc.ChecksVolume, Dirs: []string{proc.ChecksVolume}, Split: true},
 		{Name: "check GOCACHE", Dirs: []string{filepath.Join(cache, string(proc.ChecksCaches))}},
 		{Name: ".run", Dirs: []string{roots.Run}},
 		{Name: "Claude transcripts", Dirs: roots.Transcripts},
 	}
 
-	return c.countEvents(k.Context, os.Stdout, trees, fsevents.Watch)
+	return c.countEvents(k.Context, os.Stdout, trees, fsevents.Watch, readFseventsd)
 }
 
-func (c *MachineCmd) countEvents(ctx context.Context, w io.Writer, trees []fsevents.Tree, watch watchFunc) error {
+func readFseventsd(ctx context.Context) (fseventsdReading, error) {
+	env := append(proc.Environ("LC_ALL"), "LC_ALL=C")
+
+	out, err := proc.OutputEnv(ctx, env, "ps", machine.FSEventsDArgs()...)
+	if err != nil {
+		return fseventsdReading{}, err
+	}
+
+	r := fseventsdReading{At: time.Now()}
+	if r.Usage, err = machine.ParseFSEventsD(out); err != nil {
+		return fseventsdReading{}, err
+	}
+
+	tctx, cancel := context.WithTimeout(ctx, topTimeout)
+	defer cancel()
+
+	var byPID map[int]int64
+
+	if out, err = proc.OutputEnv(tctx, env, "/usr/bin/top", machine.TopArgs()...); err == nil {
+		byPID, err = machine.ParseTop(out)
+	}
+
+	if size, ok := byPID[r.PID]; ok {
+		r.Footprint = &size
+	} else if err == nil {
+		err = errors.New("top lists no size for it")
+	}
+
+	r.FootprintErr = err
+
+	return r, nil
+}
+
+func (c *MachineCmd) countEvents(ctx context.Context, w io.Writer, trees []fsevents.Tree, watch watchFunc,
+	read func(context.Context) (fseventsdReading, error),
+) error {
 	tally := fsevents.NewTally(trees)
+	before, berr := read(ctx)
 
 	wctx, cancel := context.WithTimeout(ctx, *c.Fsevents)
 	defer cancel()
@@ -128,6 +176,8 @@ func (c *MachineCmd) countEvents(ctx context.Context, w io.Writer, trees []fseve
 	if err != nil {
 		return fmt.Errorf("watch file events: %w", err)
 	}
+
+	after, aerr := read(ctx)
 
 	n := tally.Counts()
 	secs := max(end.Sub(start).Seconds(), 1e-9) //nolint:mnd // no division by zero
@@ -150,10 +200,15 @@ func (c *MachineCmd) countEvents(ctx context.Context, w io.Writer, trees []fseve
 		fmt.Fprintf(tw, "%s\t%d\t%.1f%%\n", t.Name, t.Events, share(t.Events))
 	}
 
-	fmt.Fprintln(tw, "REST DIRECTORY\tEVENTS\tSHARE")
+	for _, s := range []struct {
+		title string
+		dirs  []fsevents.Count
+	}{{"TMPDIR ENTRY", n.SplitDirs}, {"REST DIRECTORY", n.RestDirs}} {
+		fmt.Fprintln(tw, s.title+"\tEVENTS\tSHARE")
 
-	for _, d := range n.RestDirs {
-		fmt.Fprintf(tw, "%s\t%d\t%.1f%%\n", d.Name, d.Events, share(d.Events))
+		for _, d := range s.dirs {
+			fmt.Fprintf(tw, "%s\t%d\t%.1f%%\n", d.Name, d.Events, share(d.Events))
+		}
 	}
 
 	if err = tw.Flush(); err != nil {
@@ -162,8 +217,37 @@ func (c *MachineCmd) countEvents(ctx context.Context, w io.Writer, trees []fseve
 
 	fmt.Fprintf(w, "lost: must scan subdirs %d, user dropped %d, kernel dropped %d\n", n.MustScanSubDirs, n.UserDropped,
 		n.KernelDropped)
+	printFseventsd(w, &before, &after, errors.Join(berr, aerr))
 
 	return nil
+}
+
+func printFseventsd(w io.Writer, before, after *fseventsdReading, err error) {
+	if err != nil {
+		fmt.Fprintf(w, "fseventsd CPU and memory cannot be read: %v\n", err)
+
+		return
+	}
+
+	if before.PID != after.PID {
+		fmt.Fprintf(w, "fseventsd restarted (pid %d, then %d): no CPU time for the window\n", before.PID, after.PID)
+	} else {
+		used, over := after.CPUTime-before.CPUTime, after.At.Sub(before.At)
+		fmt.Fprintf(w, "fseventsd CPU time: %s in %s, %.1f%% of one core\n", used.Round(time.Millisecond),
+			over.Round(time.Second), used.Seconds()/max(over.Seconds(), 1e-9)*percent) //nolint:mnd // no division by zero
+	}
+
+	for _, r := range []struct {
+		when string
+		*fseventsdReading
+	}{{"start", before}, {"end", after}} {
+		footprint := fmt.Sprintf("unreadable: %v", r.FootprintErr)
+		if r.Footprint != nil {
+			footprint = fmt.Sprintf("%.1f MiB", float64(*r.Footprint)/mib)
+		}
+
+		fmt.Fprintf(w, "fseventsd memory at %s: RSS %.1f MiB, footprint %s\n", r.when, float64(r.RSS)/mib, footprint)
+	}
 }
 
 func (c *MachineCmd) run(ctx context.Context, w io.Writer, repo *machine.Repository, swapStop int) error {
@@ -283,10 +367,14 @@ func addHost(add func(string, float64), h *machine.Host) {
 		val  float64
 	}{
 		{"power W", h.AllPower}, {"power cpu W", h.CPUPower}, {"power gpu W", h.GPUPower}, {"power ane W", h.ANEPower},
-		{"power ram W", h.RAMPower}, {"power sys W", h.SysPower}, {"cpu temp C", h.CPUTemp}, {"gpu temp C", h.GPUTemp},
+		{"power ram W", h.RAMPower}, {"power sys W", h.SysPower}, {"cpu temp avg C", h.CPUTemp}, {"gpu temp C", h.GPUTemp},
 		{"ram used GiB", float64(h.RAMUsed) / gib}, {"swap used GiB", float64(h.SwapUsed) / gib},
 	} {
 		add(v.name, v.val)
+	}
+
+	if h.CPUMax > 0 {
+		add("cpu temp hottest C", h.Hottest())
 	}
 
 	if h.MemPressure != nil {
@@ -309,7 +397,14 @@ func hostLine(h *machine.Host) string {
 
 	fmt.Fprintf(&b, "  power %.1f W (cpu %.1f, gpu %.1f, ane %.1f, ram %.1f, sys %.1f)", h.AllPower, h.CPUPower, h.GPUPower,
 		h.ANEPower, h.RAMPower, h.SysPower)
-	fmt.Fprintf(&b, "  temp cpu %.0f°C gpu %.0f°C", h.CPUTemp, h.GPUTemp)
+
+	b.WriteString("  temp cpu ")
+
+	if h.CPUMax > 0 {
+		fmt.Fprintf(&b, "hottest %.0f°C ", h.Hottest())
+	}
+
+	fmt.Fprintf(&b, "avg %.0f°C gpu %.0f°C", h.CPUTemp, h.GPUTemp)
 	fmt.Fprintf(&b, "  ram %.1f/%.1f GiB  swap %.1f/%.1f GiB", float64(h.RAMUsed)/gib, float64(h.RAMTotal)/gib,
 		float64(h.SwapUsed)/gib, float64(h.SwapTotal)/gib)
 

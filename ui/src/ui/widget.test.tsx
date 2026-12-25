@@ -1,14 +1,13 @@
 import { render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { Section } from './section'
 import { WRow, Widget } from './widget'
 
 beforeEach(() => {
   localStorage.clear()
-  history.replaceState(null, '', '/?wide')
+  Reflect.set(globalThis, 'innerWidth', 1280)
 })
-afterEach(() => history.replaceState(null, '', '/'))
 
 describe('card head', () => {
   it('is the same on a Widget and an overview Section', () => {

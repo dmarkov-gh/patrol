@@ -68,6 +68,9 @@ func Needed(nodes []Node) map[string][]string { return standby.Needed(nodes) }
 // ReadsUp reports whether the checks names read the unit as up.
 func ReadsUp(reg *checks.Registry, names []string) bool { return standby.ReadsUp(reg, names) }
 
+// ReadsDown reports whether some check of names reads down.
+func ReadsDown(reg *checks.Registry, names []string) bool { return standby.ReadsDown(reg, names) }
+
 // RunChecks runs the checks names.
 func RunChecks(ctx context.Context, reg *checks.Registry, names []string) {
 	standby.RunChecks(ctx, reg, names)

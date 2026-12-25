@@ -58,6 +58,16 @@ func (r *Engine) TakeOrAway(ctx context.Context, i *tracker.Item, fail func(cont
 		}
 	}
 
+	r.TakeAway(ctx, i, func(ctx context.Context, i *tracker.Item) error {
+		return r.t.SetState(ctx, i.ID, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{})
+	}, fail)
+}
+
+// TakeAway creates the item's checkout outside mu, then under mu runs move on the item re-read, unless finishTake drops
+// it; fail handles an error. Under mu.
+func (r *Engine) TakeAway(
+	ctx context.Context, i *tracker.Item, move func(context.Context, *tracker.Item) error, fail func(context.Context, error),
+) {
 	item, id := *i, i.ID
 	r.inflight[id], r.taking[id] = true, i.Kind
 	free := context.WithoutCancel(ctx)
@@ -76,7 +86,7 @@ func (r *Engine) TakeOrAway(ctx context.Context, i *tracker.Item, fail func(cont
 
 		took := false
 		if err == nil {
-			took, err = r.finishTake(free, &item)
+			took, err = r.finishTake(free, &item, move)
 		}
 
 		if err != nil {
@@ -126,15 +136,17 @@ func (r *Engine) TakeUser(ctx context.Context, i *tracker.Item) error {
 	return first
 }
 
-// finishTake moves the item whose checkout was created to working; one that left the state it was taken from stays
-// as it is, and its checkout goes when it closed.
-func (r *Engine) finishTake(ctx context.Context, was *tracker.Item) (took bool, err error) {
+// finishTake runs move on the item whose checkout was created; one that left the state it was taken from, or an issue
+// that now waits for another reason, stays as it is, and its checkout goes when it closed.
+func (r *Engine) finishTake(
+	ctx context.Context, was *tracker.Item, move func(context.Context, *tracker.Item) error,
+) (took bool, err error) {
 	i, err := r.t.Get(ctx, was.ID)
 	if err != nil {
 		return false, err
 	}
 
-	if i.State != was.State {
+	if i.State != was.State || i.Kind == tracker.KindIssue && i.Waiting.Reason != was.Waiting.Reason {
 		if !slices.Contains(tracker.OpenStates(), i.State) {
 			err = r.Checkout(i.Kind).Remove(ctx, &i)
 		}
@@ -142,7 +154,7 @@ func (r *Engine) finishTake(ctx context.Context, was *tracker.Item) (took bool, 
 		return false, err
 	}
 
-	return true, r.t.SetState(ctx, i.ID, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{})
+	return true, move(ctx, &i)
 }
 
 // TakeOne takes the part or review and says whether it went to work.
@@ -321,6 +333,32 @@ func (r *Engine) ReleaseProposals(ctx context.Context) {
 		}
 
 		if in.Proposals == 0 {
+			r.takeAgain(ctx, p)
+		}
+	}
+}
+
+// ReleaseDeferred puts back to work each deferred part whose named item or task is closed.
+func (r *Engine) ReleaseDeferred(ctx context.Context) {
+	if r.parts == nil {
+		return
+	}
+
+	parts := r.waitingParts(ctx)
+	for k := range parts {
+		p := &parts[k]
+		if p.Waiting.Reason != tracker.WaitDeferred {
+			continue
+		}
+
+		over, err := r.t.DeferOver(ctx, p.Waiting.Ref)
+		if err != nil {
+			r.Errorf(ctx, "runner-release", err, "runner: #%d: %v", p.ID, err)
+
+			continue
+		}
+
+		if over {
 			r.takeAgain(ctx, p)
 		}
 	}

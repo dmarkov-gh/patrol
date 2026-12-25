@@ -57,6 +57,8 @@ type ItemSummary struct {
 	Landing bool     `json:"landing,omitempty"`
 	Cause   string   `json:"cause,omitempty"`  // the groom's cause
 	Result  []string `json:"result,omitempty"` // the result's lines
+
+	ChangedNote string `json:"changed_note,omitempty"` // the result's one sentence
 }
 
 // StepHead is a step without its output, session and tree; Said is the first thing it said, Blockers its blocker count.
@@ -104,7 +106,7 @@ func Summarize(v *ItemView) {
 	}
 
 	v.Landing = landing(v)
-	v.Cause, v.Result = "", nil
+	v.Cause, v.Result, v.ChangedNote = "", nil, ""
 
 	var g struct {
 		Cause string `json:"cause"`
@@ -116,7 +118,7 @@ func Summarize(v *ItemView) {
 
 	var r Result
 	if raw, ok := v.Docs[DocResult]; ok && json.Unmarshal(raw, &r) == nil {
-		v.Result = r.Lines
+		v.Result, v.ChangedNote = r.Lines, r.ChangedNote
 	}
 }
 

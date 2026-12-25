@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -72,6 +73,28 @@ func TestParseTop(t *testing.T) {
 	}
 }
 
+func TestParseFSEventsD(t *testing.T) {
+	t.Parallel()
+
+	const path = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Support/fseventsd"
+
+	got, err := ParseFSEventsD([]byte("    1   0:01.00   2048 /sbin/launchd\n  321 754:03.25  4096 " + path + "\n"))
+	if want := (Usage{PID: 321, CPUTime: 754*time.Minute + 3250*time.Millisecond, RSS: 4096 * 1024}); err != nil || got != want {
+		t.Errorf("ParseFSEventsD = %+v, %v, want %+v", got, err, want)
+	}
+
+	got, err = ParseFSEventsD([]byte("7 1-02:03:04 1 fseventsd\n"))
+	if want := 26*time.Hour + 3*time.Minute + 4*time.Second; err != nil || got.CPUTime != want {
+		t.Errorf("ParseFSEventsD with days = %+v, %v, want %s", got, err, want)
+	}
+
+	for _, bad := range []string{"1 0:01.00 2048 /sbin/launchd", "321 x 4096 " + path, "321 0:01.x 4096 " + path, ""} {
+		if u, perr := ParseFSEventsD([]byte(bad + "\n")); perr == nil {
+			t.Errorf("ParseFSEventsD(%q) = %+v, want an error", bad, u)
+		}
+	}
+}
+
 func TestParseHost(t *testing.T) {
 	t.Parallel()
 
@@ -93,6 +116,7 @@ func TestParseHost(t *testing.T) {
 		CPUUsage: 0.999955, AllPower: 58.457722, CPUPower: 48.51516, GPUPower: 0.558399, RAMPower: 2.626565,
 		SysPower: 96.418396, CPUTemp: 81.291359, GPUTemp: 67.771202,
 		RAMUsed: 13854736384, RAMTotal: 25769803776, SwapUsed: 719650816, SwapTotal: 2147483648, MemPressure: new(26),
+		Fans: []Fan{{Name: "fan0", RPM: 3414, MaxRPM: 5349}, {Name: "fan1", RPM: 3696, MaxRPM: 5777}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ParseHost = %+v, want %+v", got, want)
@@ -101,6 +125,11 @@ func TestParseHost(t *testing.T) {
 	without := strings.Replace(string(data), `"pressure_percent":`, `"no_pressure_percent":`, 1)
 	if h, perr := ParseHost([]byte(without)); perr != nil || h.MemPressure != nil {
 		t.Errorf("ParseHost without pressure_percent = %v, %v, want no pressure", h.MemPressure, perr)
+	}
+
+	without = strings.Replace(string(data), `"fans":`, `"no_fans":`, 1)
+	if h, perr := ParseHost([]byte(without)); perr != nil || h.Fans != nil {
+		t.Errorf("ParseHost without fans = %v, %v, want none", h.Fans, perr)
 	}
 
 	for _, key := range []string{"cpu_tiers", "memory", "temp"} {
@@ -125,8 +154,12 @@ func TestRepositoryPressure(t *testing.T) {
 
 	repo := NewRepository(db)
 
+	fans := [][]Fan{{{Name: "fan0", RPM: 1200, MaxRPM: 5000}}, nil}
+
+	hot := []float64{99.5, 0}
+
 	for i, want := range []*int{new(41), nil} {
-		s := &Sample{At: time.UnixMilli(int64(i + 1)), Host: &Host{MemPressure: want}}
+		s := &Sample{At: time.UnixMilli(int64(i + 1)), Host: &Host{MemPressure: want, Fans: fans[i], CPUTemp: 70, CPUMax: hot[i]}}
 		if err = repo.Insert(t.Context(), s); err != nil {
 			t.Fatal(err)
 		}
@@ -134,6 +167,39 @@ func TestRepositoryPressure(t *testing.T) {
 		got, lerr := repo.Latest(t.Context())
 		if lerr != nil || got.Host == nil || !reflect.DeepEqual(got.Host.MemPressure, want) {
 			t.Errorf("pressure %v reads back as %+v, %v", want, got, lerr)
+		} else if !reflect.DeepEqual(got.Host.Fans, fans[i]) {
+			t.Errorf("fans %v read back as %v", fans[i], got.Host.Fans)
+		} else if got.Host.CPUMax != hot[i] || got.Host.CPUTemp != 70 {
+			t.Errorf("CPU %v°C over 70°C reads back as %v over %v", hot[i], got.Host.CPUMax, got.Host.CPUTemp)
+		}
+	}
+}
+
+func TestHottestCPU(t *testing.T) {
+	t.Parallel()
+
+	for key, want := range map[string]bool{"Tp01": true, "Te05": true, "Ts0S": true, "Ts0P": false, "Tg0f": false, "TB1T": false,
+		"PSTR": false} {
+		if got := isCPUKey(key); got != want {
+			t.Errorf("isCPUKey(%s) = %v, want %v", key, got, want)
+		}
+	}
+
+	odd := []float64{math.NaN(), math.Inf(1), -5, 0, 10, 150.5}
+	if got, err := hottest(append(odd, 70, 99.5, 81)); err != nil || got != 99.5 {
+		t.Errorf("hottest = %v, %v, want 99.5", got, err)
+	}
+
+	if got, err := hottest(odd); err == nil {
+		t.Errorf("hottest without a plausible value = %v, want an error", got)
+	}
+
+	for _, tc := range []struct {
+		host Host
+		want float64
+	}{{Host{CPUTemp: 70, CPUMax: 99}, 99}, {Host{CPUTemp: 70}, 70}} {
+		if got := tc.host.Hottest(); got != tc.want {
+			t.Errorf("Hottest of %v over %v = %v, want %v", tc.host.CPUMax, tc.host.CPUTemp, got, tc.want)
 		}
 	}
 }

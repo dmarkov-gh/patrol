@@ -21,7 +21,7 @@ var goroutineAllowlist = map[string]string{
 	"internal/proc/held.go:EndHeld":                "the waiter of a bounded select",
 	"internal/engine/hold.go:StopChecks":           "the waiter of a bounded select",
 	"internal/issueflow/checks/checks.go:checkAll": "joined before return",
-	"internal/awake/awake.go:hold":                 "joined by the release execRun calls",
+	"internal/awake/awake.go:hold":                 "cmd.Wait of a hold that is released or ends by itself",
 	"internal/cmux/scene.go:watchHeap":             "joined by the stop it returns",
 	"internal/proc/held.go:heldRegistry.wg":        "counts commands run in their callers' goroutines",
 	"internal/engine/hold.go:checkStop.wg":         "counts commands run in their callers' goroutines",

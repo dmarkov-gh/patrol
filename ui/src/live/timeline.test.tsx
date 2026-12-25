@@ -44,6 +44,15 @@ describe('Timeline', () => {
     expect(screen.queryByText('other')).toBeNull()
   })
 
+  it('mounts fresh rows when the filter names another subject', () => {
+    getJournal.mockResolvedValue([])
+    const row = (key: string, ts: number) => ({ key, ts, seq: 0, run: '', family: 'all', node: <div>{key}</div> })
+    const { rerender } = render(<Timeline filter={{ task: 'K-1' }} fixed={[]} extra={[row('c0', 1)]} />)
+    const before = screen.getByText('c0')
+    rerender(<Timeline filter={{ task: 'K-2' }} fixed={[]} extra={[row('c0', 1), row('c1', 2)]} />)
+    expect(screen.getByText('c0')).not.toBe(before)
+  })
+
   it('draws the actor of a row as a head', async () => {
     getJournal.mockResolvedValue([ev(1, { text: 'first' })])
     const { container } = render(<Timeline filter={{ task: 'K-1' }} />)
@@ -250,7 +259,7 @@ describe('Timeline', () => {
     const events = [ev(1, { text: 'sent', actor: 'steward', task: undefined })]
     render(<Timeline filter={{}} fixed={events} />)
     const block = screen.getByText('sent').closest('div')
-    expect(block?.className).toContain('text-[12px]')
+    expect(block?.className).toContain('text-12')
     expect(block?.textContent).toContain('steward')
     expect(block?.textContent).not.toContain('mr.changed')
     expect(block?.querySelector('time, [data-age], span.text-faint')).toBeTruthy()

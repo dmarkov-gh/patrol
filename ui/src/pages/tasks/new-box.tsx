@@ -1,12 +1,12 @@
 import clsx from 'clsx'
 import { MessageSquareText } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { clearDraft } from '../../lib/drafts'
 import { memberOf } from '../../lib/roster'
 import { href } from '../../lib/route'
 import { usePersistent } from '../../lib/store'
-import { ChatLaunch } from '../../ui/chat-launch'
+import { ChatLaunch, useChatSending } from '../../ui/chat-launch'
 import { UploadThumbs } from '../../ui/uploads'
 import { FormShell, IssueForm, area, grow, useUploads } from '../steward/issue-form'
 
@@ -25,18 +25,24 @@ export function NewBox({ onStarted, onClose }: { onStarted: () => void; onClose:
   const [text, setText] = usePersistent('draft:chat', '')
   const { files, setFiles, thumbs, paste, drop } = useUploads(true, 'chat')
   const [filing, setFiling] = useState(false)
+  const filingNow = useRef(false) // the `onDone` of a send was drawn before New issue was swapped in
+  const sending = useChatSending('chat:picks')
+  const file = (on: boolean) => {
+    filingNow.current = on
+    setFiling(on)
+  }
   const filed = (id: number) => {
-    setFiling(false)
+    file(false)
     if (id) location.hash = href('issues', 'board') + '#st-board-row-' + id
   }
-  if (filing) return <IssueForm onClose={() => setFiling(false)} onFiled={filed} />
+  if (filing) return <IssueForm onClose={() => file(false)} onFiled={filed} />
   return (
-    <FormShell title="New chat" onClose={onClose} onDrop={drop}>
-      <div className="-mt-1 flex flex-wrap items-center gap-x-1 text-[11.5px] text-mute">
+    <FormShell title="New chat" onClose={onClose} onDrop={sending ? e => e.preventDefault() : drop}>
+      <div className="-mt-1 flex flex-wrap items-center gap-x-1 text-meta text-mute">
         <span>For work questions and tools. To change patrol:</span>
         <button
           type="button"
-          onClick={() => setFiling(true)}
+          onClick={() => file(true)}
           className="inline-flex h-6 cursor-pointer items-center text-accent hover:underline"
         >
           New issue
@@ -47,13 +53,19 @@ export function NewBox({ onStarted, onClose }: { onStarted: () => void; onClose:
           id={NEW_BOX_ID}
           value={text}
           onChange={e => setText(e.target.value)}
-          onPaste={paste}
+          onPaste={sending ? undefined : paste}
+          readOnly={sending}
           rows={3}
           aria-label="New chat"
           placeholder="A prompt or /command — /task-new <problem> files a task, /research <question> digs in"
           className={clsx(area, grow)}
         />
-        <UploadThumbs files={files} thumbs={thumbs} onRemove={f => setFiles(files.filter(g => g !== f))} />
+        <fieldset
+          disabled={sending}
+          className="min-w-0 disabled:[&_button]:cursor-not-allowed disabled:[&_button]:opacity-50 disabled:[&_button]:hover:text-mute"
+        >
+          <UploadThumbs files={files} thumbs={thumbs} onRemove={f => setFiles(files.filter(g => g !== f))} />
+        </fieldset>
         <div className="flex items-center gap-3">
           <ChatLaunch
             cmd="chat"
@@ -73,7 +85,7 @@ export function NewBox({ onStarted, onClose }: { onStarted: () => void; onClose:
               setText('')
               setFiles([])
               void clearDraft('chat')
-              onStarted()
+              if (!filingNow.current) onStarted()
             }}
           />
         </div>

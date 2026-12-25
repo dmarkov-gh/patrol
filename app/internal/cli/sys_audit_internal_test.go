@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -61,6 +62,39 @@ func TestAuditGroupsOutput(t *testing.T) {
 	for _, bad := range []string{"secretcmd", "rerun-me", "TAIL"} {
 		if strings.Contains(got, bad) {
 			t.Errorf("output holds %q:\n%s", bad, got)
+		}
+	}
+}
+
+func TestAuditCallOutcome(t *testing.T) {
+	t.Parallel()
+
+	num := func(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: true} }
+
+	for _, c := range []struct {
+		name string
+		call gate.Call
+		want string
+	}{
+		{"unanswered", gate.Call{Verdict: gate.Allow}, "unknown"},
+		{"answered", gate.Call{Status: gate.StatusFailed, ExitCode: num(2), RunMS: num(31)}, "failed · exit 2 · ran 31ms"},
+		{"no exit code", gate.Call{Status: gate.StatusBackground, RunMS: num(5)}, "background · ran 5ms"},
+		{"denied", gate.Call{Verdict: gate.Deny, Reason: "nope"}, "nope"},
+		{"mcp", gate.Call{Tool: "mcp__x__y", Status: gate.StatusOK, RunMS: num(4), InputBytes: num(12)}, "ok · ran 4ms · input 12B"},
+	} {
+		var out strings.Builder
+
+		c.call.Command = "cmd"
+		fprintAuditCall(&out, &c.call)
+
+		got := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if strings.TrimSpace(got[len(got)-1]) != c.want {
+			t.Errorf("%s: %q, want last line %q", c.name, got, c.want)
+		}
+
+		mcp := c.call.Tool != ""
+		if strings.Contains(got[0], " mcp ") != mcp || strings.Contains(out.String(), "$ cmd") == mcp {
+			t.Errorf("%s: %q", c.name, got)
 		}
 	}
 }
@@ -209,8 +243,103 @@ func TestAuditArgs(t *testing.T) {
 		verdict string
 		n       int
 	}{{nil, gate.Deny, auditTail}, {[]string{"all", "5"}, "", 5}, {[]string{"allow"}, gate.Allow, auditTail}} {
-		if v, n, err := auditArgs(tc.args); err != nil || v != tc.verdict || n != tc.n {
+		if v, n, err := auditArgs(tc.args, gate.Deny); err != nil || v != tc.verdict || n != tc.n {
 			t.Errorf("%v: %q %d %v", tc.args, v, n, err)
 		}
+	}
+}
+
+func TestAuditFilters(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		cmd  AuditCmd
+		want gate.CallFilter
+		bad  bool
+	}{
+		{cmd: AuditCmd{Kind: "logs", Target: "a"}, want: gate.CallFilter{Kind: "logs", Target: "a"}},
+		{cmd: AuditCmd{Status: "unknown", Text: "x"}, want: gate.CallFilter{Status: "unknown", Text: "x"}},
+		{cmd: AuditCmd{Session: "s", Item: 7}, want: gate.CallFilter{Session: "s", Prefix: "item:7:"}},
+		{cmd: AuditCmd{Kind: "helm"}, bad: true},
+		{cmd: AuditCmd{Status: "done"}, bad: true},
+	} {
+		got, err := c.cmd.filter("")
+		if errors.Is(err, errUsage) != c.bad || got.Kind != c.want.Kind || got.Target != c.want.Target ||
+			got.Status != c.want.Status || got.Text != c.want.Text || got.Session != c.want.Session || got.Prefix != c.want.Prefix {
+			t.Errorf("%+v: %+v %v", c.cmd, got, err)
+		}
+	}
+
+	for agent, session := range map[string]string{"coder": "chat-agent-coder", "planner": "DEMO-1"} {
+		f, err := (&AuditCmd{Agent: agent}).filter("")
+		if err != nil || f.Who == nil || !f.Who(session) || f.Who("item:1:reviewer:1") {
+			t.Errorf("--agent %s misses %s: %v", agent, session, err)
+		}
+	}
+
+	for _, c := range []AuditCmd{{Agent: "coder"}, {Kind: "git"}, {Target: "a"}, {Status: "ok"}, {Text: "x"}} {
+		if !c.filtered() {
+			t.Errorf("%+v searches only refusals", c)
+		}
+
+		c.Took, c.Days = true, 1
+		if err := c.Run(nil); !errors.Is(err, errUsage) {
+			t.Errorf("--took with %+v: %v", c, err)
+		}
+
+		c.Took, c.Args = false, []string{auditJudgeWord}
+		if err := c.Run(nil); !errors.Is(err, errUsage) {
+			t.Errorf("judge with %+v: %v", c, err)
+		}
+	}
+
+	if (&AuditCmd{Session: "s", Item: 1}).filtered() {
+		t.Error("--session and --item alone search all calls")
+	}
+}
+
+func TestAuditCallKind(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		call gate.Call
+		want string
+	}{
+		{gate.Call{Kind: "logs", Target: "test-stage"}, "#1 logs test-stage\n"},
+		{gate.Call{Kind: "patrol"}, "#1 patrol\n"},
+		{gate.Call{}, "#1 -\n"},
+	} {
+		var out strings.Builder
+
+		c.call.ID = 1
+		fprintAuditCall(&out, &c.call)
+
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("%q lacks %q", out.String(), c.want)
+		}
+	}
+
+	root, parser := judgeRoot(t)
+
+	h, err := openHookConfig(root, parser)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	addr, err := h.web.Address()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	env, log := judgeEnv(t.Context(), h, addr, "s"), &callLog{}
+	in := `{"tool_name":"Bash","tool_input":{"command":"scripts/patrol db stage/billing 'select 1'"}}`
+
+	var o, e bytes.Buffer
+	if err = gate.BashHook(t.Context(), strings.NewReader(in), &o, &e, log, env, "s", func() string { return root }); err != nil {
+		t.Fatal(err)
+	}
+
+	if c := log.calls[0]; c.Kind != gate.KindDatabase || c.Target != "stage/billing" {
+		t.Errorf("recorded %q %q", c.Kind, c.Target)
 	}
 }

@@ -22,8 +22,8 @@ func Row() sdk.Entry {
 		Icon:   sdk.IconCompass,
 		Expert: agentRenovator,
 		Deep:   168 * time.Hour,
-		Seats: []sdk.Seat{{Agent: agentRenovator, NoOutputs: []string{sdk.OutputAsks},
-			Outputs: []string{sdk.OutputMessageFiles, sdk.OutputDeep}, Writes: []string{"docs/architecture.md"}}},
+		Seats: []sdk.Seat{{Agent: agentRenovator,
+			Outputs: []string{sdk.OutputDeep}, Writes: []string{"docs/architecture.md"}}},
 	}
 }
 

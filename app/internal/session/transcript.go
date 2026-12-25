@@ -14,6 +14,7 @@ import (
 
 const (
 	transcriptTail = 256 << 10
+	recSystem      = "system"
 	// interruptGrace keeps a turn end that the Stop hook may still be recording out of Interrupted.
 	interruptGrace = time.Minute
 )
@@ -73,6 +74,37 @@ func interruptedAt(path string) time.Time {
 	}
 
 	return turnEnd(data)
+}
+
+// remoteClosedCode marks claude's record of a Remote Control chat ended or archived from another device or app.
+const remoteClosedCode = "(code 4090)"
+
+// RemoteClosed is whether the Claude app ended or archived s's chat since it started and no Remote Control connection
+// followed.
+func (m *Sessions) RemoteClosed(s *Session) bool {
+	// The whole file: a long turn after the disconnect would push the record out of a tail.
+	data, err := os.ReadFile(m.Transcript(s))
+	if err != nil || !bytes.Contains(data, []byte(remoteClosedCode)) {
+		return false
+	}
+
+	for _, line := range slices.Backward(bytes.Split(data, []byte("\n"))) {
+		rec, ok := claude.ParseLine(line)
+		if !ok || rec.Type != recSystem {
+			continue
+		}
+
+		closed := rec.Subtype == "informational" && bytes.Contains(rec.Content, []byte(remoteClosedCode))
+		if !closed && rec.Subtype != "bridge_status" {
+			continue
+		}
+
+		at, err := time.Parse(time.RFC3339Nano, rec.Timestamp)
+
+		return closed && err == nil && at.Unix() >= s.StartedAt
+	}
+
+	return false
 }
 
 // tail is the last transcriptTail bytes of the file at path, nil when it cannot be read.
@@ -172,7 +204,7 @@ func turnEnd(data []byte) time.Time {
 		switch {
 		case rec.Type == "user" || rec.Type == recAssistant:
 			return ended
-		case rec.Type != "system":
+		case rec.Type != recSystem:
 		case rec.Subtype == "stop_hook_summary":
 			return time.Time{}
 		case rec.Subtype == "turn_duration" && ended.IsZero():

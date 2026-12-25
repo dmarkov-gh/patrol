@@ -107,7 +107,12 @@ func (p *Patrol) releaseCommand(ctx context.Context, cmd string, args []string) 
 		p.journalRelease(ctx, cmd, args)
 	}
 
-	return p.after(err, dispatch.JobMRFlows, dispatch.JobReleaseRows)
+	// Past a reload's hold too, else the row offers the done step until the exec.
+	for _, id := range []string{dispatch.JobMRFlows, dispatch.JobReleaseRows} {
+		_ = p.sched.RunThrough(id)
+	}
+
+	return err
 }
 
 // setMRDraft toggles the MR's draft and has patrol's own undraft paths follow it.
@@ -170,9 +175,9 @@ func (p *Patrol) releaseArity(cmd string, args []string) bool {
 	case dispatch.CmdMerge:
 		return p.mergeArity(args)
 	case dispatch.CmdTag:
-		return len(args) == 1 || len(args) == 2 && (args[1] == dispatch.CmdMinor || p.cfg.Release.Version(args[1]) != nil)
+		return len(args) == 1 || len(args) == 2 && (args[1] == dispatch.CmdMinor || p.cfg.Release.For(args[0]).Version(args[1]) != nil)
 	case dispatch.CmdProd:
-		return len(args) == 2 && p.cfg.Release.Version(args[1]) != nil
+		return len(args) == 2 && p.cfg.Release.For(args[0]).Version(args[1]) != nil
 	case dispatch.CmdMRDraft:
 		return len(args) == 1 || len(args) == 2 && args[1] == argDraft
 	case dispatch.CmdMRReviewers:
@@ -188,7 +193,7 @@ func (p *Patrol) mergeArity(args []string) bool {
 		return false
 	}
 
-	return sha.MatchString(args[1]) && (len(args) == mergeTagAt || p.cfg.Release.Version(args[mergeTagAt]) != nil)
+	return sha.MatchString(args[1]) && (len(args) == mergeTagAt || p.cfg.Release.For(args[0]).Version(args[mergeTagAt]) != nil)
 }
 
 func (p *Patrol) extendRollout(ctx context.Context, id int64) error {
@@ -197,7 +202,7 @@ func (p *Patrol) extendRollout(ctx context.Context, id int64) error {
 		return err
 	}
 
-	if !p.cfg.Release.IsTag(o.Ref) {
+	if !p.cfg.Release.For(o.Repo).IsTag(o.Ref) {
 		return fmt.Errorf("%w: rollout %d deploys branch %s", rollouts.ErrState, id, o.Ref)
 	}
 

@@ -145,6 +145,10 @@ func (h PartHost) DescribeFailure(ctx context.Context, id int64, text string) bo
 	return h.r.DescribeFailure(ctx, id, text)
 }
 
+func (h PartHost) ReadyFailure(ctx context.Context, id int64, text string) bool {
+	return h.r.ReadyFailure(ctx, id, text)
+}
+
 func (h PartHost) Unmerged(ctx context.Context, wt string) []string { return h.r.Unmerged(ctx, wt) }
 
 func (h PartHost) TreeDiff(ctx context.Context, wt, base string, cached bool) (changed []string, diff string, err error) {

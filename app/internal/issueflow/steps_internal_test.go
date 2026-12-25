@@ -54,7 +54,7 @@ func TestMockupStepAskLook(t *testing.T) {
 	}
 
 	end := ask(filepath.Join(dir, "a.png"))
-	if _, err := r.checkStepAsks(t.Context(), mockup, end); err != nil {
+	if err := r.checkStepAsks(t.Context(), mockup, end); err != nil {
 		t.Fatalf("a shot of the run dir: %v", err)
 	}
 
@@ -92,7 +92,7 @@ func refusedShots(t *testing.T, r *Runner, mockup *tracker.Step, dir, root strin
 			c.end.Result = tracker.ResPlan
 		}
 
-		if _, err := r.checkStepAsks(t.Context(), c.st, c.end); (err == nil) != c.want {
+		if err := r.checkStepAsks(t.Context(), c.st, c.end); (err == nil) != c.want {
 			t.Errorf("%s: err %v, want ok %v", name, err, c.want)
 		}
 	}
@@ -1325,6 +1325,36 @@ func TestSettleEndsAStepWithItsLogAfterTheStartWindow(t *testing.T) {
 
 	if got := onlyStep(t, r, st.Item); got.Result != tracker.ResGroomed {
 		t.Fatalf("step ended %q %q, want %q", got.Result, got.Output.Report, tracker.ResGroomed)
+	}
+}
+
+func TestEndedStepLogDropsImages(t *testing.T) {
+	t.Parallel()
+
+	r, f, st := openGroom(t)
+	image := strings.Repeat("A", 4096)
+
+	out, err := json.Marshal(answer{Result: tracker.ResGroomed, Output: *groomed("docs/a.md")})
+	noErr(t, err)
+
+	line, err := json.Marshal(map[string]any{"type": "result", "result": "", "structured_output": json.RawMessage(out),
+		"usage": map[string]int{"input_tokens": 5, "output_tokens": 7}})
+	noErr(t, err)
+
+	put(t, r.stepLog(&st), `{"type":"system","subtype":"init","model":"m-1"}`+"\n"+
+		`{"type":"user","source":{"type":"base64","data":"`+image+`"}}`+"\n"+string(line)+"\n")
+
+	f.rows = stepRow(&st, session.StateEnded, 0, time.Now())
+
+	r.settle(t.Context(), false)
+
+	got := onlyStep(t, r, st.Item)
+	if got.Result != tracker.ResGroomed || got.Tokens != 12 || got.Model != "m-1" {
+		t.Fatalf("step %q, %d tokens, model %q", got.Result, got.Tokens, got.Model)
+	}
+
+	if strings.Contains(fileText(t, r.stepLog(&st)), image) {
+		t.Error("the log keeps the image")
 	}
 }
 

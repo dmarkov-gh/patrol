@@ -12,8 +12,8 @@ need for `dep`, a failed check or an undelivered done-when line is still filed, 
   It needs no reply and comes first.
 - `#ID needs you: user comment`: a `comment` with `reply` the comment's id; patrol then has the lead take it into the
   card. A design choice it teaches becomes, through an issue, a lint or test first, else a rule in its page's
-  `docs/ui/pages/` file, in `docs/ui/design.md` only when every page shares it. For a comment on a done or wontfix issue patrol itself files a child issue and sends no such
-  message; a merged or open issue still gets it. A child
+  `docs/ui/pages/` file, in `docs/ui/design.md` only when every page shares it. For a comment on a landed, done or wontfix issue patrol itself files a child issue and sends
+  no such message; a merged or other open issue still gets it. A child
   you file by hand from a user's message on a closed issue is an `issues` entry of your answer, its `body` holding the
   comment text and the old id. A user's request to land the change as it stands ("land the current variant") is
   the `accept` action below, not a `comment`; a comment on an issue taken that way starts no lead and gets a reply from
@@ -36,12 +36,12 @@ need for `dep`, a failed check or an undelivered done-when line is still filed, 
   much, or `accept` with `text` why to land as it stands; `accept` when the lines named are only ones a clean design
   round since the code round already met, `text` saying so.
 - `… still blocked after N rounds …; the lead kept the card`: an `ask` puts the dispute to the sage, its answer comes
-  back as `#ID sage: …`. Then `retry`, or ask the user: an `asks` entry (`text` with `#ID`, the options and your pick),
+  back as `#ID sage: …`. Then `retry`, or ask the user: an `asks` entry (`text` with `#ID`, `options` and `pick`),
   plus one `comment` that points to the ask.
 - `review reached N rounds …`, `design reached N rounds …`: the first cap of a check's rounds since the user's last
   answer. `retry` `code` with what the blockers need to go on with the next rounds, or `accept` with `text` why when
   the standing findings are not worth more rounds: review and design are no longer required, the findings go to a
-  child issue, checks still run and the user taps Land. At the second cap patrol refuses your `retry` of that check
+  child issue, the user taps Land, then the full checks run. At the second cap patrol refuses your `retry` of that check
   and of the steps that answer its blockers and asks the user Continue or Skip to Land; wait for the answer.
 - `coder blocked`, `checks failed three times`, `checks could not run twice in a row: …`, `… stopped`, `… gave no
   result twice`, `the card update ended …`: find the cause in the step's report and log (`_work/shared/items/ID/steps/`). A
@@ -63,7 +63,7 @@ need for `dep`, a failed check or an undelivered done-when line is still filed, 
 - `#N landed SHA may unblock #M`: the land touched a file or test #M's `needs you` text names; `retry` #M's step if the
   land fixed its cause.
 - `waiting on #N, which is wontfix` (or `merged`, `missing`): `drop-dep` with `dep` N and `text` why when the issue no
-  longer needs #N; else `close` it, or ask the user: an `asks` entry (`text` with `#ID`, the options and your pick), plus
+  longer needs #N; else `close` it, or ask the user: an `asks` entry (`text` with `#ID`, `options` and `pick`), plus
   one `comment` that points to the ask. A `retry` does not lift it.
 - `dep cycle: #A → #B → … → #A`: `drop-dep` on the edge that is wrong, with `item` the waiting issue, `dep` the next one
   in the cycle and `text` why. A `retry` does not lift it.

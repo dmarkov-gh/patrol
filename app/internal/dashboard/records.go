@@ -25,26 +25,29 @@ type RefTarget struct{ Table, Column string }
 // References maps each reference column, "table.column", to its target; 0 and the empty string are the schema's none.
 var References = referencesTo(map[string][]string{ //nolint:gochecknoglobals // read-only schema map
 	"area_run.id": {"area_cleared.run", "delivery.about_run", "delivery.taken_by_run", "run_first_output.run"},
-	"delivery.id": {"delivery.cause_command", "delivery.cause_delivery", "delivery.reply_to", "item_artifact.ask",
-		"item_artifact.comment"},
+	"call.id":     {"db_query.call_id"},
+	"delivery.id": {"delivery.cause_command", "delivery.cause_delivery", "delivery.reply_to", "deputy_told.ask", "deputy_verdict.ask",
+		"item_artifact.ask", "item_artifact.comment", "remote_push_row.delivery_id"},
 	"event.seq":      {"delivery.cause_event", "subscription.seq"},
 	"instruction.id": {"instruction_repo.instruction_id"},
 	"item_step.id": {"delivery.cause_step", "event.step", "item_artifact.step", "item_finding.step",
-		"step_cut.step", "step_retry.step", "step_sleep.step", "unsent.step", "mr_text.step"},
-	"item.id": {"area_run.item", "delivery.item", "devkube_lease.part", "devkube_wait.part", "event.item", "item_artifact.item",
-		"item_doc.item", "item_early.item", "item_finding.item", "item_land.item", "item_land_batch.item", "item_land_wait.item",
-		"item_flight.item", "item_pull.item",
-		"item_failed_run.item", "item_failure.item", "main_filed.item", "step_cut.item",
-		"item_slot_wait.item", "item_decision.item", "land_intent.item", "item_step.item", "item.merged_into", "item.parent", "machine_proc.item",
-		"mr_text.item", "notice.item", "proposal.item", "subscription.item", "task_item_dep.part", "unsent.item"},
-	"mr.url":           {"instruction_repo.mr_url", "item.mr", "rollout_mr.mr_url"},
-	"request_offer.id": {"instruction_repo.offer"},
-	"rollout.id":       {"rollout_check.rollout_id", "rollout_mr.rollout_id"},
-	"session.name": {"area_run.session", "call.session", "devkube_lease.session", "devkube_wait.session", "event.session",
-		"item_step.session", "launch.session", "machine_proc.session", "request_offer.session"},
+		"step_cut.step", "step_retry.step", "step_sleep.step", "unsent.step", "mr_text.step", "make_pass.step"},
+	"item.id": {"area_run.item", "board_finding.item", "delivery.item", "devkube_lease.part", "devkube_wait.part", "event.item",
+		"item_artifact.item", "item_doc.item", "item_early.item", "item_finding.item", "item_land.item",
+		"item_land_batch.item", "item_land_wait.item", "item_flight.item", "item_pull.item", "item_sweep.item",
+		"deputy_told.item", "deputy_verdict.item", "item_failed_run.item", "item_failure.item",
+		"main_filed.item", "step_cut.item", "item_slot_wait.item", "item_decision.item", "land_intent.item", "item_step.item",
+		"item.merged_into", "item.parent", "machine_proc.item", "mr_text.item", "notice.item", "proposal.item",
+		"subscription.item", "task_item_dep.part", "unsent.item"},
+	"mr.url":            {"instruction_repo.mr_url", "item.mr", "rollout_mr.mr_url"},
+	"remote_devices.id": {"remote_push.device_id"},
+	"request_offer.id":  {"instruction_repo.offer"},
+	"rollout.id":        {"rollout_check.rollout_id", "rollout_mr.rollout_id"},
+	"session.name": {"area_run.session", "call.session", "db_query.session", "devkube_lease.session", "devkube_wait.session",
+		"event.session", "item_step.session", "launch.session", "machine_proc.session", "request_offer.session"},
 	"subscription.id": {"delivery.cause_subscription"},
 	"task_item.id":    {"task_item_dep.item", "task_item_dep.on_item"},
-	"task.key": {"debrief.task_key", "delivery.task", "devkube_lease.task", "devkube_wait.task", "event.task",
+	"task.key": {"db_query.task", "debrief.task_key", "delivery.task", "devkube_lease.task", "devkube_wait.task", "event.task",
 		"instruction_repo.task_key", "item.task", "launch.task_key", "mr_event.task_key", "mr_text.task", "proposal.task", "rollout_mr.task_key",
 		"session.task_key", "subscription.task", "task_item.task_key", "unsent.task"},
 })
@@ -246,6 +249,15 @@ func (l RecordLog) Record(ctx context.Context, table, id string) (*web.RecordVie
 
 	if rec.In, err = l.in(ctx, table, byName); err != nil {
 		return nil, err
+	}
+
+	if session, ok := byName["session"].(string); ok && table == "call" {
+		owners, oerr := callOwners(ctx, l.DB, []string{session})
+		if oerr != nil {
+			return nil, oerr
+		}
+
+		rec.Links = owners[session].links()
 	}
 
 	return rec, nil

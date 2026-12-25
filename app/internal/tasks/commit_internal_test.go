@@ -154,18 +154,34 @@ func TestDeleteResearch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tk := &Tasks{paths: &paths.Paths{Work: work}}
+	p := &paths.Paths{Work: work, DB: filepath.Join(t.TempDir(), "patrol.db")}
+
+	db, err := storetest.Open(t, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tk := &Tasks{paths: p, sessions: session.New(p, db)}
 	ctx := t.Context()
 
-	if err := tk.CommitPath(ctx, "tasks/research/x", "Update research x"); err != nil {
+	if err = tk.CommitPath(ctx, "tasks/research/x", "Update research x"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := tk.DeleteResearch(ctx, "x"); err != nil {
+	if err = tk.sessions.KeepReport(ctx, "x", &session.Session{Name: "chat-a", Kind: session.KindChat, ClaudeID: "conv-1"}); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+	if err = tk.DeleteResearch(ctx, "x"); err != nil {
+		t.Fatal(err)
+	}
+
+	var kept int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM report_chat`).Scan(&kept); err != nil || kept != 0 {
+		t.Errorf("%d report conversations left, %v", kept, err)
+	}
+
+	if _, err = os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("dir still there: %v", err)
 	}
 

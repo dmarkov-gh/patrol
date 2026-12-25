@@ -35,9 +35,10 @@ par-%:
 
 check-app: app-vet app-test app-lint
 
+# app-lint's govet vets the preview, cgo-off build of PKGS; this vets the packages holding files it does not read.
+VET_PKGS ?= ./internal/cli ./internal/fsevents ./internal/machine
 app-vet:
-	cd app && ../scripts/timed app-vet go vet $(PKGS)
-	cd app && ../scripts/timed app-vet-preview go vet -tags preview $(PKGS)
+	cd app && ../scripts/timed app-vet go vet $(VET_PKGS)
 
 # gotestsum ends the output with the failed tests; the checks step sets PATROL_TEST_JSON and PATROL_TEST_TRACE for test JSON and a go build trace.
 # -timeout pairs with goTestTimeout in app/internal/issueflow/checks/blame.go; the checks step SIGQUITs a binary silent past sessions.checks_idle.
@@ -46,7 +47,7 @@ TEST_PARALLEL ?= 4
 # go test keys its cache on the env tests read; a sandbox's proxy URL changes per command.
 NO_PROXY_ENV := env -u HTTP_PROXY -u HTTPS_PROXY -u NO_PROXY -u http_proxy -u https_proxy -u no_proxy -u ALL_PROXY -u all_proxy
 app-test:
-	cd app && ../scripts/timed app-test $(NO_PROXY_ENV) go tool -modfile=../tools/go.mod gotestsum --format standard-quiet $(if $(PATROL_TEST_JSON),--jsonfile $(PATROL_TEST_JSON)) -- -tags preview -vet=off -parallel $(TEST_PARALLEL) -timeout 14m $(if $(PATROL_CPUS),-p $(PATROL_CPUS)) $(if $(PATROL_TEST_TRACE),-debug-trace=$(PATROL_TEST_TRACE)) $(PKGS)
+	cd app && ../scripts/timed app-test $(NO_PROXY_ENV) GIT_TEMPLATE_DIR= ../scripts/appkeys go tool -modfile=../tools/go.mod gotestsum --format standard-quiet $(if $(PATROL_TEST_JSON),--jsonfile $(PATROL_TEST_JSON)) -- -tags preview -vet=off -parallel $(TEST_PARALLEL) -timeout 14m $(if $(PATROL_CPUS),-p $(PATROL_CPUS)) $(if $(PATROL_TEST_TRACE),-debug-trace=$(PATROL_TEST_TRACE)) $(if $(TEST_RUN),-run '$(TEST_RUN)') $(PKGS)
 
 app-lint:
 	$(MAKE) --no-print-directory -j -k app-lint-par

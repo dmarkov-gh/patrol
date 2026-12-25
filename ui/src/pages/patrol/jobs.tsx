@@ -4,7 +4,7 @@ import clsx from 'clsx'
 import { Check, Loader2, RefreshCw, X } from 'lucide-react'
 
 import { useLoadedBoard } from '../../lib/store'
-import { useAction, useFlash } from '../../ui/cmd'
+import { Cmd, useAction, useFlash } from '../../ui/cmd'
 import { Age, ageOf, fullDate } from '../../ui/marks'
 import { jobDown } from '../../lib/board'
 import { Critter } from '../../scene/critter'
@@ -14,6 +14,7 @@ import { JobStrip } from './job-strip'
 import { PatrolRow, Reason } from './row'
 
 import type { AreaCard, Job, Tone } from '../../lib/types'
+import type { DeskAct } from '../../ui/desk'
 
 const jobRefresh = (j: Job) => {
   if (!j.paused) return 'Refresh ' + j.label
@@ -61,12 +62,12 @@ function GhostRefresh({ a, title }: { a: Action; title: string }) {
 // Why a refresh button ignores taps: the job runs, a rerun the scheduler queued included.
 const jobBusyTip = (j: Job) => j.label + ' is running; refresh opens again when the run ends'
 
-// The last and next run in full, for a tip; a paused job has no next run.
+// The next run in full; a paused job has none.
+export const nextRun = (j: Job) => (j.due && !j.paused ? 'next ' + fullDate(j.due) : '')
+
+// The last and next run in full, for a tip.
 function jobDates(j: Job): string[] {
-  const dates = []
-  if (j.ran) dates.push('last ' + fullDate(j.ran))
-  if (j.due && !j.paused) dates.push('next ' + fullDate(j.due))
-  return dates
+  return [j.ran ? 'last ' + fullDate(j.ran) : '', nextRun(j)].filter(Boolean)
 }
 
 // A job that missed its run: `overdue` and how long ago it was due.
@@ -120,24 +121,62 @@ function RowRefresh({ j }: { j: Job }) {
 
 const OWNER_PATROL = { kind: 'patrol', name: 'patrol' }
 
-function stateTone(j: Job): Tone | undefined {
+export function stateTone(j: Job): Tone | undefined {
   if (jobDown(j)) return 'fail'
   if (j.state === 'finding') return 'claude'
   if (j.state === 'running') return 'work'
   return j.paused ? 'idle' : undefined
 }
 
-const stateWord = (j: Job) => (j.paused ? heldWord(j) : j.state)
+export const stateWord = (j: Job) => (j.paused ? heldWord(j) : j.state)
+
+const ownerOf = (j: Job, areas: AreaCard[]) => areas.find(a => a.area.agent === j.owner)?.area
+
+// Whose job it is, the feature it waits for and how often it runs.
+export function jobMeta(j: Job, areas: AreaCard[]) {
+  const own = j.feature === j.owner ? '' : j.feature
+  return [ownerOf(j, areas)?.name || j.owner, j.net ? jobFeature(j) : own, j.every ? 'every ' + short(j.every) : 'loop']
+}
+
+// Why a failing job fails; none where its state says it all.
+export function jobWhy(j: Job): ReactNode {
+  if (!jobDown(j)) return null
+  if (!j.error && j.state === 'overdue' && j.due) return <Overdue due={j.due} />
+  const why = j.error ?? j.state
+  return why === stateWord(j) ? null : why
+}
+
+// The refresh of a job in a desk's menu; none for one the page cannot refresh.
+export const refreshAct = (j: Job): DeskAct | undefined =>
+  j.no_refresh
+    ? undefined
+    : {
+        label: 'Refresh ' + j.label,
+        letter: 'r',
+        icon: <RefreshCw className="size-3.5" />,
+        cmd: 'refresh',
+        args: { jobs: [j.name] },
+        disabled: j.state === 'running' ? jobBusyTip(j) : undefined,
+      }
+
+// The labelled refresh button of a job's column; `cue` is its key.
+export const RefreshButton = ({ j, cue }: { j: Job; cue: ReactNode }) => (
+  <Cmd
+    cmd="refresh"
+    args={{ jobs: [j.name] }}
+    track={false}
+    busy={j.state === 'running'}
+    label="Refresh"
+    cue={cue}
+    title={j.state === 'running' ? jobBusyTip(j) : jobRefresh(j)}
+  />
+)
 
 // A job's row: owner, feature, the strip of its last runs, state, last run, refresh unless `no_refresh`, Output, History, and why a failing one failed.
 export function JobLine({ j, areas }: { j: Job; areas: AreaCard[] }) {
   const flash = useFlash(j.ran)
-  const owner = areas.find(a => a.area.agent === j.owner)?.area
-  const critter = owner?.critter ?? OWNER_PATROL
-  const own = j.feature === j.owner ? '' : j.feature
-  const feature = j.net ? jobFeature(j) : own
-  const overdue = !j.error && j.state === 'overdue' && !!j.due
-  const why = overdue && j.due ? <Overdue due={j.due} /> : (j.error ?? j.state)
+  const critter = ownerOf(j, areas)?.critter ?? OWNER_PATROL
+  const why = jobWhy(j)
   return (
     <PatrolRow
       className={flash ? 't-done bg-t-soft' : undefined}
@@ -150,19 +189,19 @@ export function JobLine({ j, areas }: { j: Job; areas: AreaCard[] }) {
         <>
           <JobStrip ticks={j.recent} />
           <ToneText tone={stateTone(j)}>{stateWord(j)}</ToneText>
-          <span className="text-[11.5px] text-faint tabular-nums" title={jobDates(j).join(' · ')}>
+          <span className="text-meta text-faint tabular-nums" title={jobDates(j).join(' · ')}>
             {j.ran ? <Age epoch={j.ran} /> : 'never'}
           </span>
           {!j.no_refresh && <RowRefresh j={j} />}
         </>
       }
     >
-      <Meta items={[owner?.name || j.owner, feature, j.every ? 'every ' + short(j.every) : 'loop']} />
-      {jobDown(j) && (overdue || why !== stateWord(j)) && <Reason>{why}</Reason>}
+      <Meta items={jobMeta(j, areas)} />
+      {why && <Reason>{why}</Reason>}
       {j.output && (
         <details className="mt-1">
-          <summary className="cursor-pointer text-[12px] text-mute hover:text-fg">Output</summary>
-          <pre className="mt-1 font-mono text-[11.5px] break-words whitespace-pre-wrap text-mute">{j.output}</pre>
+          <summary className="cursor-pointer text-12 text-mute hover:text-fg">Output</summary>
+          <pre className="mt-1 font-mono text-meta break-words whitespace-pre-wrap text-mute">{j.output}</pre>
         </details>
       )}
       <JobRuns job={j.name} />

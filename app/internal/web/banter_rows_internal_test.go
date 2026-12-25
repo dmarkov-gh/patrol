@@ -203,6 +203,15 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 			&FeedComment{ID: feedAnswer + 5, TS: 1200, Who: tracker.AuthorUser, Kind: kindAnswered, Text: "A — Land · waited 1m\ngo", View: 1,
 				Files: []Attachment{shotFile(6, "You · Screenshot 1", "")}},
 		},
+		"answer: the deputy's is signed deputy with its grounds, its uploads too": {
+			feedItem(func(v *tracker.ItemView) {
+				v.Asks = []tracker.Ask{ask(func(a *tracker.Ask) { a.By, a.Basis = tracker.AuthorDeputy, []string{"guard"} })}
+				v.Artifacts = []tracker.Artifact{{ID: 6, Item: 7, Ask: 5, Kind: tracker.ArtShot, Path: "y.png"}}
+			}),
+			func(p *BanterPage) any { return rowAt(p, "ask-reply:5") },
+			&FeedComment{ID: feedAnswer + 5, TS: 1200, Who: tracker.AuthorDeputy, Kind: kindAnswered,
+				Text: "A — Land · waited 1m · on guard's verdict\ngo", View: 1, Files: []Attachment{shotFile(6, "deputy · Screenshot 1", "")}},
+		},
 		"answer: none for a closed ask": {
 			feedItem(func(v *tracker.ItemView) {
 				v.Asks = []tracker.Ask{ask(func(a *tracker.Ask) { a.AnswerKey = tracker.AnswerClosed })}
@@ -300,6 +309,8 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 			feedLine("waits for", "you: REF-1", ToneYou, "working → waiting")},
 		"event: each dep with #": {waits(tracker.WaitDep, "4, #5"), func(p *BanterPage) any { return lineAt(p, "event:1").Text }, "#4 #5"},
 		"event: a Next dep":      {waits(tracker.WaitDep, "#4 next:7"), func(p *BanterPage) any { return lineAt(p, "event:1").Text }, "#4 Next #7"},
+		"event: granted files": {withEvents(tracker.KindPart, feedEvent(1, tracker.EventGranted, `{"files":["a.go","b.go"]}`, "")),
+			func(p *BanterPage) any { return lineAt(p, "event:1").Text }, "a.go · b.go"},
 		"event: a feature":       {waits(tracker.WaitFeature, ""), func(p *BanterPage) any { return lineAt(p, "event:1").Text }, "a feature"},
 		"event: a named feature": {waits(tracker.WaitFeature, "kind"), func(p *BanterPage) any { return lineAt(p, "event:1").Text }, "kind"},
 		"event: an asleep feature wakes": {waits(tracker.WaitFeature, "kind"), func(p *BanterPage) any { return lineAt(p, "event:1") },

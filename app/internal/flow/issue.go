@@ -172,7 +172,7 @@ func askReason(a *tracker.StepAsk) string {
 }
 
 // issueLaunchFlags refreshes plan, code, checks and review onto main unless a conflict is open, queues for the land checks
-// with no uncovered tap reason, and gives a review the earlier verdict round, narrowed to what a conflict resolution changed.
+// with no tap reason or approval left open, and gives a review the earlier verdict round, narrowed to what a conflict resolution changed.
 func issueLaunchFlags(in *Input, d *Decision) Decision {
 	if d.Kind != Launch {
 		return *d
@@ -180,7 +180,7 @@ func issueLaunchFlags(in *Input, d *Decision) Decision {
 
 	switch d.Step {
 	case tracker.StepChecks:
-		d.Refresh, d.Queued = true, !d.Quick && !ReplayPending(in) && !PhoneLandVoid(in) &&
+		d.Refresh, d.Queued = true, !d.Quick && !ReplayPending(in) && !LandVoid(in) && !landUnapproved(in) &&
 			len(uncovered(TapReasons(in), in.Approved)) == 0
 	case tracker.StepPlan, tracker.StepCode:
 		d.Refresh = true
@@ -301,7 +301,12 @@ func landable(in *Input) string {
 		return "checks have not passed on this tree"
 	}
 
-	if in.Item.Shape.Review != tracker.ReviewNone && !reviewedOrCarried(in, tracker.StepReview) {
+	return judged(in)
+}
+
+// judged says why the review, design or gate replay of the tree is missing, "" for none.
+func judged(in *Input) string {
+	if in.shape().Review != tracker.ReviewNone && !reviewedOrCarried(in, tracker.StepReview) {
 		return "no clean review of this tree"
 	}
 
@@ -316,6 +321,15 @@ func landable(in *Input) string {
 	return ""
 }
 
+// Passed says the clean review and design it needs and the gate replay stand on the tree itself, none carried by a
+// Land; the full checks are the land's own requirement.
+func Passed(in *Input) bool {
+	own := *in
+	own.Carried = false
+
+	return judged(&own) == ""
+}
+
 // groomAsks says g waits for the user: an issue the user approves after its groom and no groom ask was answered on,
 // or a question no answered ask held; a reply to a Go ask is the lead's card amendment, not a reason to ask again.
 func groomAsks(in *Input, g *tracker.Step) bool {
@@ -328,14 +342,14 @@ func groomAsks(in *Input, g *tracker.Step) bool {
 		slices.ContainsFunc(g.Output.Groom.Asks, func(q string) bool { return !slices.Contains(asked, q) })
 }
 
-// answeredAsks says a groomed groom before g had its ask answered, and the questions those grooms asked.
+// answeredAsks says the user answered the ask of a groomed groom before g, and the questions those with an answer asked.
 func answeredAsks(in *Input, g *tracker.Step) (answered bool, asked []string) {
 	grooms := groomSteps(in)
 
 	for k := range grooms {
 		s := &grooms[k]
 		if a := askOf(in, s); s.ID < g.ID && s.Result == tracker.ResGroomed && a != nil && a.Answered > 0 {
-			answered = true
+			answered = answered || a.By != tracker.AuthorDeputy
 
 			if s.Output.Groom != nil {
 				asked = append(asked, s.Output.Groom.Asks...)
@@ -451,9 +465,11 @@ func issueAfterStep(in *Input, last *tracker.Step) Decision {
 }
 
 // codeBounce is the move after a done code step: files outside the plan send it back to the coder, the same files
-// twice in a row to the leader, else an issue goes on to its review and a part to its checks.
+// twice in a row to the leader, else an issue goes on to its review and a part to its checks. A file named since that
+// step no longer counts.
 func codeBounce(in *Input, last *tracker.Step) Decision {
-	paths := contract.PlanOnly(last.Output.Findings)
+	paths := tracker.StillOutside(contract.PlanOnly(last.Output.Findings), slices.Concat(in.Steps, in.grooms),
+		in.Item.Files, last.ID)
 	if len(paths) == 0 {
 		if in.Item.Kind == tracker.KindIssue {
 			if quickDue(in, last) {
@@ -560,7 +576,7 @@ func issueReviewNext(in *Input) Decision {
 		return issueFinish(in)
 	}
 
-	if in.Item.Shape.Review == tracker.ReviewNone || reviewHolds(in) {
+	if in.shape().Review == tracker.ReviewNone || reviewHolds(in) {
 		return issueDesignOrFinish(in)
 	}
 
@@ -603,11 +619,11 @@ func issueDesignOrFinish(in *Input) Decision {
 	return issueFinish(in)
 }
 
-// issueFinish ends clean rounds: a missing review, design or done-when line first (code older than the card reruns), then
-// the checks this tree and base lack, then an ask for a tap-worthy change or a void phone Land (behind main: checks), else land.
+// issueFinish ends clean rounds: missing review, design, done-when, gate replay, then a tap-worthy or void Land's ask
+// (a quick round first behind main or on an unseen tree), then missing checks, else land.
 func issueFinish(in *Input) Decision {
 	switch {
-	case in.Item.Shape.Review != tracker.ReviewNone && !reviewedOrCarried(in, tracker.StepReview):
+	case in.shape().Review != tracker.ReviewNone && !reviewedOrCarried(in, tracker.StepReview):
 		return launch(in, tracker.StepReview)
 	case needsDesign(in) && !reviewedOrCarried(in, tracker.StepDesign):
 		return launch(in, tracker.StepDesign)
@@ -617,13 +633,9 @@ func issueFinish(in *Input) Decision {
 		return afterUnmet(in, unmet)
 	}
 
-	if checksStale(in) {
-		return launch(in, tracker.StepChecks)
-	}
-
 	if ReplayPending(in) {
 		if in.Behind {
-			return launch(in, tracker.StepChecks)
+			return quick(in)
 		}
 
 		return Decision{Kind: Hold, Reason: ReasonReplayRuns}
@@ -631,15 +643,19 @@ func issueFinish(in *Input) Decision {
 
 	notes := notesOf(in)
 
-	if reasons := uncovered(TapReasons(in), in.Approved); len(reasons) > 0 || PhoneLandVoid(in) {
-		if in.Behind {
-			return launch(in, tracker.StepChecks)
-		}
-
+	if reasons := uncovered(TapReasons(in), in.Approved); len(reasons) > 0 || LandVoid(in) {
+		// An ask on a step of another tree never counts as answered on this one.
 		last := LastEnded(in.Steps, "")
+		if in.Behind || last.Tree != in.Tree {
+			return quick(in)
+		}
 
 		return Decision{Kind: AskUser, Notes: notes, Ask: &AskSpec{Kind: AskFinal, Step: last.ID, Shots: needsDesign(in),
 			Options: landOptions(in), Reasons: reasons}}
+	}
+
+	if checksStale(in) {
+		return launch(in, tracker.StepChecks)
 	}
 
 	return Decision{Kind: Land, Notes: notes, Reload: autoReload(in)}
@@ -749,7 +765,7 @@ func issueAfterAsk(in *Input, a *tracker.Ask) Decision {
 		return Decision{Kind: Drop, Reason: reasonDropped}
 	case tracker.ActLand:
 		// The approval was of another tree: the stale check reruns and the user is asked again.
-		if landable(in) != "" || PhoneLandVoid(in) {
+		if landable(in) != "" || LandVoid(in) {
 			return issueFinish(in)
 		}
 
@@ -877,7 +893,7 @@ func replan(in *Input, d *Decision) bool {
 		in.PlanAt > 0 && in.CardAt > in.PlanAt
 }
 
-// newsAt is when the newest thing the card may not hold was said: a user's answer with text or comment, or a merge.
+// newsAt is when the newest thing the card may not hold was said: an answer with text, a user's comment or a merge.
 func newsAt(in *Input) int64 {
 	var at int64
 

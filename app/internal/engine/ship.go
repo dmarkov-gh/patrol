@@ -30,6 +30,26 @@ func (r *Engine) Fly(ctx context.Context, i *tracker.Item, step string, work fun
 func (r *Engine) FlyFor(ctx context.Context, i *tracker.Item, step string, timeout time.Duration,
 	work func(context.Context, int64) tracker.End, after func(context.Context, *tracker.End), release func(),
 ) error {
+	start := func() (tracker.Step, error) {
+		return r.t.StartStep(ctx, i.ID, step, tracker.RolePatrol, tracker.Tier{})
+	}
+
+	return r.fly(ctx, i, step, start, timeout, work, after, release)
+}
+
+// FlyQuick is FlyFor of a quick checks round, its open step marked quick and work bounding itself.
+func (r *Engine) FlyQuick(ctx context.Context, i *tracker.Item, work func(context.Context, int64) tracker.End,
+	release func(),
+) error {
+	start := func() (tracker.Step, error) { return r.t.StartQuickChecks(ctx, i.ID) }
+
+	return r.fly(ctx, i, tracker.StepChecks, start, 0, work, nil, release)
+}
+
+func (r *Engine) fly(ctx context.Context, i *tracker.Item, step string, open func() (tracker.Step, error),
+	timeout time.Duration, work func(context.Context, int64) tracker.End, after func(context.Context, *tracker.End),
+	release func(),
+) error {
 	if release == nil {
 		release = func() {}
 	}
@@ -44,7 +64,7 @@ func (r *Engine) FlyFor(ctx context.Context, i *tracker.Item, step string, timeo
 		return ErrHeld
 	}
 
-	st, err := r.t.StartStep(ctx, i.ID, step, tracker.RolePatrol, tracker.Tier{})
+	st, err := open()
 	if err != nil {
 		release()
 
@@ -54,18 +74,25 @@ func (r *Engine) FlyFor(ctx context.Context, i *tracker.Item, step string, timeo
 	r.inflight[i.ID] = true
 	free := context.WithoutCancel(ctx)
 
+	wctx, cancel := context.WithCancel(free)
+	if timeout > 0 {
+		wctx, cancel = context.WithTimeout(free, timeout)
+	}
+
+	// Kept before the flight starts, so a StopStep right after finds it.
+	if step == tracker.StepChecks {
+		r.checkCancels.Store(st.ID, cancel)
+	}
+
 	r.flights.Go(fmt.Sprintf("%s #%d", step, i.ID), supervise.Drain, func() {
 		defer r.Keeper.Hold()()
+		defer r.Keeper.Linger()
 
-		wctx, cancel := context.WithCancel(free)
-		if timeout > 0 {
-			wctx, cancel = context.WithTimeout(free, timeout)
-		}
-
-		wctx, cut := WithCut(wctx)
+		cutCtx, cut := WithCut(wctx)
 		start := time.Now()
-		end := work(wctx, st.ID)
+		end := work(cutCtx, st.ID)
 
+		r.checkCancels.Delete(st.ID)
 		cancel()
 
 		if end.Minutes == 0 {
@@ -156,24 +183,34 @@ func Minutes(d time.Duration, started int64) int {
 
 // DescribeFailure remembers the failure last reported of the part's describe, "" for none; true when text is a new one.
 func (r *Engine) DescribeFailure(ctx context.Context, id int64, text string) bool {
+	return r.lastFailure(ctx, tracker.NoticeDescribed, r.described, id, text)
+}
+
+// ReadyFailure is DescribeFailure for taking the part's MR out of draft.
+func (r *Engine) ReadyFailure(ctx context.Context, id int64, text string) bool {
+	return r.lastFailure(ctx, tracker.NoticeUnready, r.unready, id, text)
+}
+
+// lastFailure keeps text as the item's last failure in told, a notice map of kind.
+func (r *Engine) lastFailure(ctx context.Context, kind tracker.NoticeKind, told map[int64]string, id int64, text string) bool {
 	r.RestoreNotices(ctx)
 
 	r.toldMu.Lock()
 
 	if text == "" {
-		delete(r.described, id)
+		delete(told, id)
 		r.toldMu.Unlock()
-		r.DropNotices(ctx, id, tracker.NoticeDescribed)
+		r.DropNotices(ctx, id, kind)
 
 		return false
 	}
 
-	same := r.described[id] == text
-	r.described[id] = text
+	same := told[id] == text
+	told[id] = text
 	r.toldMu.Unlock()
 
 	if !same {
-		r.StoreNotice(ctx, tracker.NoticeDescribed, id, text)
+		r.StoreNotice(ctx, kind, id, text)
 	}
 
 	return !same

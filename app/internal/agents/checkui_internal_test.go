@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -107,6 +108,56 @@ func TestCheckUIPrintsFinishedSteps(t *testing.T) {
 		}
 
 		if cmd.ProcessState.ExitCode() != 1 || string(out) != strings.Join(want, "\n")+"\n" {
+			t.Fatalf("a red run: err %v, out %q", err, out)
+		}
+	})
+
+	t.Run("names", func(t *testing.T) {
+		t.Parallel()
+
+		_, cmd := newCheckUITree(t, `red() { printf '\033[31m%s\033[39m\n' "$1"; }
+red ' FAIL  src/a.test.ts > suite > one'
+red ' FAIL  src/a.test.ts > suite > one'
+red ' FAIL  src/b.test.ts [ src/b.test.ts ]'
+red '/w/ui/src/c.ts'
+red '  1:5  error    no-unused  rule'
+red '  12:1  warning  no-console  rule'
+red ''
+red 'src/d.ts(3,7): error TS2322: bad type'
+red '+++ src/e.ts'
+i=1
+while [ $i -le 50 ]; do echo "  <div $i>"; i=$((i+1)); done
+exit 1
+`)
+
+		out, err := cmd.Output()
+
+		_, got, _ := strings.Cut(string(out), "  <div 50>\nfailed:\n")
+		want := []string{
+			" FAIL  src/a.test.ts > suite > one",
+			" FAIL  src/b.test.ts [ src/b.test.ts ]",
+			"/w/ui/src/c.ts:1:5  error    no-unused  rule",
+			"/w/ui/src/c.ts:12:1  warning  no-console  rule",
+			"src/d.ts(3,7): error TS2322: bad type",
+			"+++ src/e.ts",
+		}
+
+		if cmd.ProcessState.ExitCode() != 1 || got != strings.Join(want, "\n")+"\n" {
+			t.Fatalf("a red run: err %v, out %q", err, out)
+		}
+	})
+
+	t.Run("cap", func(t *testing.T) {
+		t.Parallel()
+
+		_, cmd := newCheckUITree(t, "i=1\nwhile [ $i -le 205 ]; do echo \" FAIL  a.test.ts > $i\"; i=$((i+1)); done\nexit 1\n")
+
+		out, err := cmd.Output()
+
+		got := strings.Split(string(out), "\n")
+		want := []string{" FAIL  a.test.ts > 200", "… 5 more", ""}
+
+		if cmd.ProcessState.ExitCode() != 1 || !slices.Equal(got[max(0, len(got)-len(want)):], want) {
 			t.Fatalf("a red run: err %v, out %q", err, out)
 		}
 	})

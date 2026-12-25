@@ -248,7 +248,10 @@ func (p *Patrol) purgeDone(ctx context.Context) {
 }
 
 func purgeable(t *tasks.Task, st *tasktracker.Statuses) bool {
-	return t.Card && !t.Planner && t.Chat == "" && len(t.Steps) == 0 && t.Status != nil && st.IsDone(*t.Status) &&
+	// An epic with open tasks would cost a Jira read per tick only for Purge to refuse it.
+	ledDone := t.Led && (t.Foreign || !slices.ContainsFunc(t.Children, func(c tasks.EpicChild) bool { return !st.IsDone(c.Status) }))
+
+	return (ledDone || !t.Led && t.Card) && !t.Planner && t.Chat == "" && len(t.Steps) == 0 && t.Status != nil && st.IsDone(*t.Status) &&
 		!slices.ContainsFunc(t.Sessions, func(s session.Session) bool { return s.Kind == session.KindPlanner && s.Alive() })
 }
 

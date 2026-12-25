@@ -116,6 +116,7 @@ func TestPhoneMayOptionSets(t *testing.T) {
 		{"pullStuckOptions", tracker.StepCode, pullStuckOptions(tracker.StepCode), []string{"Retry"}},
 		{"pullStuckOptions", tracker.StepChecks, pullStuckOptions(tracker.StepChecks), []string{"Retry checks"}},
 		{"shipOptions", tracker.StepDraft, shipOptions([]string{"anna"}), nil},
+		{"ciOptions", tracker.StepCI, ciOptions(), nil},
 		{"doneOptions", tracker.StepReview, doneOptions(), nil},
 		{"threadsOptions", tracker.StepDraft, threadsOptions(), nil},
 		{"blockedOptions", tracker.StepReview, blockedOptions(), nil},
@@ -123,7 +124,7 @@ func TestPhoneMayOptionSets(t *testing.T) {
 		{"pickOptions", tracker.StepReview, pickOptions(), nil},
 	}
 
-	parts := []string{"shipOptions", "doneOptions", "threadsOptions", "blockedOptions", "approvedOptions", "pickOptions"}
+	parts := []string{"shipOptions", "doneOptions", "threadsOptions", "blockedOptions", "approvedOptions", "pickOptions", "ciOptions"}
 	named := map[string]bool{}
 
 	for _, set := range sets {
@@ -155,7 +156,7 @@ func TestPhoneMayOptionSets(t *testing.T) {
 	}
 }
 
-const phoneFile = "app/internal/flow/issue.go"
+const phoneFile = "app/internal/flow/state.go"
 
 // landAsked is an issue of shape sh reviewed clean on files and waiting for its Land.
 func landAsked(sh *tracker.Shape, files ...string) *hist {
@@ -240,7 +241,8 @@ func TestPhoneLandRefusals(t *testing.T) {
 	}
 }
 
-// TestVoidedPhoneLandAsksAgain: a phone's Land that no longer holds is no answer; the Mac's on the same change is one.
+// TestVoidedPhoneLandAsksAgain: a phone's or the deputy's Land that no longer holds is no answer, each by its own rules;
+// the Mac's on the same change is one.
 func TestVoidedPhoneLandAsksAgain(t *testing.T) {
 	t.Parallel()
 
@@ -275,10 +277,10 @@ func TestVoidedPhoneLandAsksAgain(t *testing.T) {
 			t.Errorf("%s: %+v, want a new land ask", name, got)
 		}
 
-		h.in.Base = "b2"
+		h.in.Base, h.in.Behind = "b2", true
 
-		if got = Next(&h.in); got.Kind != Launch || got.Step != tracker.StepChecks || got.Queued {
-			t.Errorf("%s on a new base: %+v, want checks off the queue", name, got)
+		if got = Next(&h.in); got.Step != tracker.StepChecks || !got.Quick || got.Queued {
+			t.Errorf("%s behind main: %+v, want a quick round", name, got)
 		}
 
 		mac := landed().with(edit)
@@ -288,9 +290,37 @@ func TestVoidedPhoneLandAsksAgain(t *testing.T) {
 	}
 
 	voidedByChange(t, landed)
+	deputyVoided(t, landed, voids)
 }
 
-// voidedByChange checks a phone's Land after its tree moved and after a blocker came.
+// deputyVoided checks the deputy's Land on what voids a phone's one, which leaves it standing, and on its own voids.
+func deputyVoided(t *testing.T, landed func() *hist, voids map[string]func(in *Input)) {
+	t.Helper()
+
+	deputys := func() *hist {
+		return landed().with(func(in *Input) { in.Asks[0].By, in.Asks[0].Basis = tracker.AuthorDeputy, []string{tracker.RoleSage} })
+	}
+
+	for name, edit := range voids {
+		if got := Next(&deputys().with(edit).in); got.Kind != Land {
+			t.Errorf("%s: the deputy's Land gives %+v, want Land", name, got)
+		}
+	}
+
+	void := deputys().with(func(in *Input) { in.DeputyVoid = true })
+	if got := Next(&void.in); got.Kind != AskUser || got.Ask.Kind != AskFinal {
+		t.Errorf("the deputy's Land the rules no longer give: %+v, want a new land ask", got)
+	}
+
+	void.in.Base, void.in.Behind = "b2", true
+	if got := Next(&void.in); got.Step != tracker.StepChecks || !got.Quick || got.Queued {
+		t.Errorf("a void Land of the deputy behind main: %+v, want a quick round", got)
+	}
+
+	voidedByChange(t, deputys)
+}
+
+// voidedByChange checks a phone's or the deputy's Land after its tree moved and after a blocker came.
 func voidedByChange(t *testing.T, landed func() *hist) {
 	t.Helper()
 

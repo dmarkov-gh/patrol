@@ -27,11 +27,11 @@ function Lines({ label, lines }: { label?: string; lines?: string[] }) {
   if (!lines?.length) return null
   return (
     <>
-      {label && <div className="text-[11.5px] text-mute">{label}</div>}
+      {label && <div className="text-meta text-mute">{label}</div>}
       <ul className="ml-4 flex min-w-0 list-disc flex-col gap-1.5">
         {lines.map(x => (
           <li key={x} className="min-w-0">
-            <Md className="text-[13px] leading-relaxed">{x}</Md>
+            <Md className="text-body leading-relaxed">{x}</Md>
           </li>
         ))}
       </ul>
@@ -51,14 +51,15 @@ function DesignPart({ p, whole }: { p: PartSpec; whole?: boolean }) {
       p.instructions?.length && 'instructions ' + numbers(p.instructions),
       p.branch && 'branch ' + p.branch,
       p.host && 'test host ' + p.host,
+      p.ui && 'released UI ' + p.ui,
     )
   return (
     <li className="flex min-w-0 flex-col gap-0.5">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        <span className="font-mono text-[12px] text-accent">{p.name}</span>
-        <span className="min-w-0 text-[13px] font-medium">{p.title}</span>
+        <span className="font-mono text-12 text-accent">{p.name}</span>
+        <span className="min-w-0 text-title font-medium">{p.title}</span>
       </div>
-      <div className="text-[11.5px] break-words text-mute">{meta.filter(Boolean).join(' · ')}</div>
+      <div className="text-meta break-words text-mute">{meta.filter(Boolean).join(' · ')}</div>
       <Lines lines={p.items} />
       {whole && (
         <>
@@ -74,11 +75,11 @@ function DesignTaskItem({ t }: { t: DesignTask }) {
   return (
     <li className="flex min-w-0 flex-col gap-0.5">
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-        <span className="font-mono text-[12px] text-accent">{t.name}</span>
-        <span className="min-w-0 text-[13px] font-medium">{t.summary}</span>
+        <span className="font-mono text-12 text-accent">{t.name}</span>
+        <span className="min-w-0 text-title font-medium">{t.summary}</span>
       </div>
-      {!!t.after?.length && <div className="text-[11.5px] text-mute">after {t.after.join(', ')}</div>}
-      <Md className="text-[13px] leading-relaxed">{t.description}</Md>
+      {!!t.after?.length && <div className="text-meta text-mute">after {t.after.join(', ')}</div>}
+      <Md className="text-body leading-relaxed">{t.description}</Md>
     </li>
   )
 }
@@ -111,7 +112,7 @@ export function DesignSplit({ design }: { design: PendingDesign }) {
   return (
     <div className="flex min-w-0 flex-col gap-2 text-fg">
       <DesignList design={design} whole />
-      {what && <span className="text-[11.5px] text-mute">{what}</span>}
+      {what && <span className="text-meta text-mute">{what}</span>}
     </div>
   )
 }
@@ -179,6 +180,7 @@ export function DesignBox({
           args={{ task: taskKey }}
           icon={<Check className="size-3.5" />}
           label="Approve design"
+          outward="Approve the design?"
           tone="you"
           outline
           size="md"
@@ -208,7 +210,7 @@ export function DesignBox({
           onPress={() => setOpenFor(open ? undefined : key)}
           title={waits ?? locked ?? 'Tell the planner what to change'}
         />
-        {what && <span className="text-[11.5px] text-mute">{what}</span>}
+        {what && <span className="text-meta text-mute">{what}</span>}
       </div>
       {open && (
         <Composer
@@ -228,7 +230,7 @@ export function DesignBox({
           }}
         />
       )}
-      {sent && <span className="text-[11.5px] text-mute">Sent to the planner · it reworks the design</span>}
+      {sent && <span className="text-meta text-mute">Sent to the planner · it reworks the design</span>}
     </MoveBlock>
   )
 }

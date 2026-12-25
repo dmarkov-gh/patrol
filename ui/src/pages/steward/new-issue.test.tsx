@@ -3,9 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Header } from '../../app/header'
 import { NavFlashContext } from '../../app/nav-marks'
-import { PairContext } from '../../app/wide-link'
+import { CategoryBug, CategoryFriction, CategorySecurity } from '../../api/tracker'
 import { testBoard } from '../../fixtures/test-board'
-import { ISSUE_CATEGORIES } from '../../lib/types'
 import { BoardFixture } from '../../lib/store'
 import { StewardHero, Overview } from '../../features/issues'
 import { IssueForm } from './issue-form'
@@ -62,13 +61,11 @@ describe('the steward hero', () => {
     expect(hero?.getAttribute('data-now')).toBe('ok')
   })
 
-  it('opens New issue in the panel hero when paired', () => {
+  it('opens New issue in the panel hero', () => {
     render(
-      <PairContext.Provider value={{ paired: true, wideRoute: '' }}>
-        <BoardFixture value={testBoard()}>
-          <Overview />
-        </BoardFixture>
-      </PairContext.Provider>,
+      <BoardFixture value={testBoard()}>
+        <Overview q="" setQ={() => {}} />
+      </BoardFixture>,
     )
     fireEvent.click(screen.getByRole('button', { name: 'New issue' }))
     const slot = screen.getByTestId('page-slot')
@@ -79,16 +76,41 @@ describe('the steward hero', () => {
 
 describe('the New issue draft', () => {
   const field = () => screen.getByPlaceholderText<HTMLTextAreaElement>(/What is wrong/)
-  const kind = ISSUE_CATEGORIES[1]
+  const select = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Other kind' })
+  const radio = (name: string) => screen.getByRole('radio', { name })
+  const checked = (name: string) => radio(name).getAttribute('aria-checked')
+
+  it.each([
+    ['friction by default despite a stale stored bug', () => {}, CategoryFriction],
+    ['bug by one click', () => fireEvent.click(radio(CategoryBug)), CategoryBug],
+    [
+      'another kind from the select',
+      () => fireEvent.change(select(), { target: { value: CategorySecurity } }),
+      CategorySecurity,
+    ],
+  ])('sends %s', async (_, pick, sent) => {
+    localStorage.setItem('patrol:draft:issue:new:kind', JSON.stringify(CategoryBug))
+    api.newIssue.mockResolvedValueOnce(true)
+    render(
+      <BoardFixture value={testBoard()}>
+        <IssueForm onClose={() => {}} />
+      </BoardFixture>,
+    )
+    fireEvent.change(field(), { target: { value: 'the form loses my text' } })
+    expect(field().compareDocumentPosition(radio(CategoryFriction)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    pick()
+    fireEvent.click(screen.getByRole('button', { name: 'File issue' }))
+    await waitFor(() => expect(api.newIssue).toHaveBeenCalledWith(sent, 'the form loses my text', []))
+  })
 
   it('keeps text and kind over a remount, clears them after a send that went and keeps them after one that did not', async () => {
-    localStorage.setItem('patrol:draft:issue:new:kind', JSON.stringify(kind))
     const first = render(
       <BoardFixture value={testBoard()}>
         <IssueForm onClose={() => {}} />
       </BoardFixture>,
     )
     fireEvent.change(field(), { target: { value: 'the form loses my text' } })
+    fireEvent.click(radio(CategoryBug))
     first.unmount()
 
     const onClose = vi.fn()
@@ -98,7 +120,7 @@ describe('the New issue draft', () => {
       </BoardFixture>,
     )
     expect(field().value).toBe('the form loses my text')
-    expect(screen.getByRole('button', { name: /Kind/ }).textContent).toContain(kind)
+    expect(checked(CategoryBug)).toBe('true')
 
     let answer: (went: boolean) => void = () => {}
     api.newIssue.mockReturnValueOnce(new Promise<boolean>(resolve => (answer = resolve)))
@@ -116,7 +138,7 @@ describe('the New issue draft', () => {
     await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1)
       expect(field().value).toBe('')
-      expect(screen.getByRole('button', { name: /Kind/ }).textContent).toContain(ISSUE_CATEGORIES[0])
+      expect(checked(CategoryFriction)).toBe('true')
     })
     expect(localStorage.getItem('patrol:draft:issue:new')).toBeNull()
   })
@@ -124,7 +146,7 @@ describe('the New issue draft', () => {
   it('marks New issue pressed while the form is open', () => {
     render(
       <BoardFixture value={testBoard()}>
-        <Overview />
+        <Overview q="" setQ={() => {}} />
       </BoardFixture>,
     )
     const btn = screen.getByRole('button', { name: 'New issue' })
@@ -138,7 +160,7 @@ describe('the New issue draft', () => {
   it('reopens the form after a remount until Close', () => {
     const first = render(
       <BoardFixture value={testBoard()}>
-        <Overview />
+        <Overview q="" setQ={() => {}} />
       </BoardFixture>,
     )
     fireEvent.click(screen.getByRole('button', { name: 'New issue' }))
@@ -147,7 +169,7 @@ describe('the New issue draft', () => {
 
     const again = render(
       <BoardFixture value={testBoard()}>
-        <Overview />
+        <Overview q="" setQ={() => {}} />
       </BoardFixture>,
     )
     expect(screen.queryByPlaceholderText(/What is wrong/)).not.toBeNull()
@@ -156,7 +178,7 @@ describe('the New issue draft', () => {
 
     render(
       <BoardFixture value={testBoard()}>
-        <Overview />
+        <Overview q="" setQ={() => {}} />
       </BoardFixture>,
     )
     expect(screen.queryByPlaceholderText(/What is wrong/)).toBeNull()

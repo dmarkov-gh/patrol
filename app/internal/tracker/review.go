@@ -19,7 +19,7 @@ type Extra struct {
 	Author  string `json:"author,omitempty"`
 	Head    string `json:"head,omitempty"`     // the MR's head as the last poll saw it
 	Base    string `json:"base,omitempty"`     // where the head left the target branch, at the last prepare
-	ReplyAt string `json:"reply_at,omitempty"` // the newest author reply already told the inspector
+	ReplyAt string `json:"reply_at,omitempty"` // the newest reply read: told the inspector or given a review step
 	Auto    bool   `json:"auto,omitempty"`     // patrol approved it under an approve rule
 	// Commented says patrol posted under a comment rule; Unseen, that a rule acted and the user has not seen it.
 	Commented bool `json:"commented,omitempty"`
@@ -30,6 +30,8 @@ type Extra struct {
 	RepliesRead int      `json:"replies_read,omitempty"`
 	Verdict     string   `json:"verdict,omitempty"` // the user's approve or need-work
 	Ready       bool     `json:"ready,omitempty"`   // a part's MR is out of draft
+	// KeepDraft holds a part's MR in draft until the user marks it ready.
+	KeepDraft bool `json:"keep_draft,omitempty"`
 	// Described is the description patrol last wrote to a part's MR.
 	Described string `json:"described,omitempty"`
 	// Reviewer is the comma-joined usernames a part's MR goes to, or NoReviewer: picked from a pool by code, else by
@@ -447,9 +449,9 @@ func (s *Store) SetExtra(ctx context.Context, id int64, actor string, fn func(*E
 		x := &i.Extra
 		if _, err = t.ExecContext(ctx, `UPDATE item SET author = ?, head = ?, base = ?, reply_at = ?, replies = ?, verdict = ?,
 			auto = ?, commented = ?, unseen = ?, ready = ?, draft = ?, pipeline = ?, reviewer = ?, described = ?, skips = ?,
-			gate_replay = ?, updated = ? WHERE id = ?`, x.Author, x.Head, x.Base, x.ReplyAt, repliesJSON(x), x.Verdict, x.Auto,
-			x.Commented, x.Unseen, x.Ready, x.Draft, x.Pipeline, x.Reviewer, x.Described, skipsJSON(x), gateReplayJSON(x), t.at,
-			id); err != nil {
+			gate_replay = ?, keep_draft = ?, updated = ? WHERE id = ?`, x.Author, x.Head, x.Base, x.ReplyAt, repliesJSON(x), x.Verdict,
+			x.Auto, x.Commented, x.Unseen, x.Ready, x.Draft, x.Pipeline, x.Reviewer, x.Described, skipsJSON(x), gateReplayJSON(x),
+			x.KeepDraft, t.at, id); err != nil {
 			return fmt.Errorf("item %d extra: %w", id, err)
 		}
 
@@ -457,8 +459,8 @@ func (s *Store) SetExtra(ctx context.Context, id int64, actor string, fn func(*E
 	})
 }
 
-// setReviewed records the head and the replies a review step read: the next one reviews only what came after them. No
-// reply is stored while a review is in work, so the step read all there are.
+// setReviewed records the head and the replies a review step read: the next one reviews only what came after them. The
+// step's brief stored its replies before the step read them.
 func (t *txn) setReviewed(ctx context.Context, id int64, sha string) error {
 	if _, err := t.ExecContext(ctx, `UPDATE item SET sha = ?, replies_read = json_array_length(replies), updated = ?
 		WHERE id = ? AND kind = 'review'`, sha, t.at, id); err != nil {
@@ -541,19 +543,33 @@ func (s *Store) SettleReview(ctx context.Context, i *Item) error {
 	return nil
 }
 
-// putFindings stores a review step's findings, numbered after the item's stored ones.
+// putFindings replaces the item's unposted open findings with a review step's. A number is never reused, and one the
+// user or a refute settled is not stored again.
 func (t *txn) putFindings(ctx context.Context, id, step int64, fs []contract.Finding) error {
 	var n int
 	if err := t.QueryRowContext(ctx, `SELECT coalesce(max(n), 0) FROM item_finding WHERE item = ?`, id).Scan(&n); err != nil {
 		return fmt.Errorf("findings of %d: %w", id, err)
 	}
 
+	if _, err := t.ExecContext(ctx, `DELETE FROM item_finding WHERE item = ? AND status IN ('', 'picked')`, id); err != nil {
+		return fmt.Errorf("findings of %d: %w", id, err)
+	}
+
+	settled, err := t.settledFindings(ctx, id)
+	if err != nil {
+		return err
+	}
+
 	for k := range fs {
 		f := &fs[k]
 
+		if slices.ContainsFunc(settled, func(g contract.Finding) bool { return contract.SameFinding(f, &g) }) {
+			continue
+		}
+
 		n++
 
-		_, err := t.ExecContext(ctx, `INSERT INTO item_finding (item, n, step, "check", severity, path, line, text, fix,
+		_, err = t.ExecContext(ctx, `INSERT INTO item_finding (item, n, step, "check", severity, path, line, text, fix,
 			confidence, verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, n, step, f.Check, f.Severity, f.Path, f.Line,
 			f.Text, f.Fix, f.Confidence, f.Verified)
 		if err != nil {
@@ -562,6 +578,32 @@ func (t *txn) putFindings(ctx context.Context, id, step int64, fs []contract.Fin
 	}
 
 	return nil
+}
+
+// settledFindings is what SameFinding reads of the item's posted, dropped and refuted findings.
+func (t *txn) settledFindings(ctx context.Context, id int64) ([]contract.Finding, error) {
+	rows, err := t.QueryContext(ctx, `SELECT severity, path, text FROM item_finding WHERE item = ?`, id)
+	if err != nil {
+		return nil, fmt.Errorf("findings of %d: %w", id, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []contract.Finding
+
+	for rows.Next() {
+		var f contract.Finding
+		if err = rows.Scan(&f.Severity, &f.Path, &f.Text); err != nil {
+			return nil, fmt.Errorf("findings of %d: %w", id, err)
+		}
+
+		out = append(out, f)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("findings of %d: %w", id, err)
+	}
+
+	return out, nil
 }
 
 // Findings is a review's stored findings in order; step 0 takes every step's.

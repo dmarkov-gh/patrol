@@ -47,6 +47,11 @@ func (p *Patrol) baseBinary(ctx context.Context, rev string) (string, error) {
 	return p.buildFixture(ctx, preview.BaseBin(p.paths.Root), rev)
 }
 
+// landedBaseBinary is the fixture binary of rev that serves the page before a land; the caller holds buildMu.
+func (p *Patrol) landedBaseBinary(ctx context.Context, rev string) (string, error) {
+	return p.buildFixture(ctx, preview.LandedBaseBin(p.paths.Root), rev)
+}
+
 // buildFixture builds rev to bin unless bin is of rev already; the caller holds buildMu.
 func (p *Patrol) buildFixture(ctx context.Context, bin, rev string) (string, error) {
 	if builtFrom(bin, rev) {

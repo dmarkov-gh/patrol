@@ -21,16 +21,16 @@ type MovedKey struct {
 	was, now string
 }
 
-// DeltaPrompt tells a review what the earlier round found: a `Delta review:` header (isolated) limits it to the diff
-// since that round, any other text asks for the whole change; "" with no earlier round. base reads the worktree's base.
-func (r *Engine) DeltaPrompt(ctx context.Context, d *flow.Decision, i *tracker.Item, base BaseReader) (text string, isolated bool) {
+// DeltaPrompt tells a review what the earlier round found: a `Delta review:` header limits it to the diff since then.
+// fresh is why it may not resume that round's conversation, "" when it may; base reads the worktree's base.
+func (r *Engine) DeltaPrompt(ctx context.Context, d *flow.Decision, i *tracker.Item, base BaseReader) (text, fresh string) {
 	if d.Delta == nil {
-		return "", false
+		return "", freshNoPrevious
 	}
 
 	earlier := earlierPrompt(d.Delta)
 	if len(d.Narrow) > 0 {
-		return earlier, false
+		return earlier, freshConflict
 	}
 
 	var diff, status string
@@ -40,10 +40,17 @@ func (r *Engine) DeltaPrompt(ctx context.Context, d *flow.Decision, i *tracker.I
 		diff, status, why = r.deltaCommands(ctx, i, since)
 	}
 
+	switch {
+	case d.Delta.Cause == flow.CauseConflict || d.Delta.Cause == flow.CauseNoBase:
+		fresh = string(d.Delta.Cause)
+	case why != "":
+		fresh = freshNoSnapshot
+	}
+
 	if why == "" && d.Delta.Whole == "" {
 		return "Delta review: the change since the earlier review round is `" + diff + "` (`" + status + "` lists new files). " +
 			"Check each earlier finding is settled and review that change. A new finding outside that change counts only " +
-			"as a verified `blocker`, citing file and line.\n" + earlier, true
+			"as a verified `blocker`, citing file and line.\n" + earlier, fresh
 	}
 
 	out := "The change since the earlier review round is not isolated: " + cmp.Or(d.Delta.Whole, why) +
@@ -57,7 +64,29 @@ func (r *Engine) DeltaPrompt(ctx context.Context, d *flow.Decision, i *tracker.I
 		out += " The tree that round read is `" + ReviewedRefOf(i) + "`, no diff base for this review."
 	}
 
-	return out + "\n" + earlier, false
+	if d.Delta.CardSince != 0 {
+		out += "\n" + r.cardChange(ctx, i.ID, d.Delta.CardSince)
+	}
+
+	return out + "\n" + earlier, fresh
+}
+
+// cardChange is how the card changed since the earlier round.
+func (r *Engine) cardChange(ctx context.Context, item, since int64) string {
+	lines, stored, err := r.t.CardDiff(ctx, item, since)
+	if err != nil {
+		r.Errorf(ctx, "card-diff", err, "card diff of #%d", item)
+	}
+
+	switch {
+	case err != nil || !stored:
+		return "The card changed after that round; its diff is unavailable."
+	case len(lines) == 0:
+		return "The reviewed card fields did not change since that round."
+	}
+
+	return "The card changed since that round (`-` then, `+` now). Check the whole change against the changed card, " +
+		"not only what changed in the code:\n" + strings.Join(lines, "\n")
 }
 
 // deltaSince is the ref the change since the earlier round is diffed from, for a whole review too, or why there is none.
@@ -114,6 +143,22 @@ func earlierPrompt(dl *flow.Delta) string {
 		b.WriteString("\n")
 	} else {
 		b.WriteString(" left nothing to settle.\n")
+	}
+
+	if len(dl.Routed) > 0 {
+		b.WriteString("Routed out of this part; do not check or raise these again:")
+
+		for k, line := range contract.Lines(dl.Routed) {
+			fmt.Fprintf(&b, "\n- routed to %s", dl.Routed[k].Routed)
+
+			if id := dl.Routed[k].Instruction; id != 0 {
+				fmt.Fprintf(&b, ", instruction #%d", id)
+			}
+
+			b.WriteString(": " + line)
+		}
+
+		b.WriteString("\n")
 	}
 
 	if dl.Back != "" {

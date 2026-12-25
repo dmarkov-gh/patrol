@@ -134,6 +134,54 @@ func TestChoosingDisplacedOrOvertaken(t *testing.T) {
 	}
 }
 
+// A tag deploy replaced by a tag lacking its ref ends done when its MR is held, else stops off.
+func TestOvertakenByTagLackingRef(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name                    string
+		mergedInTag             bool
+		rolledOut, failed, held bool
+	}{
+		{"the tag holds the merge", true, false, false, true},
+		{"another rollout took the MR", false, true, false, true},
+		{"another rollout of the MR failed", false, true, true, false},
+		{"neither", false, false, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, p := t.Context(), waitingPatrol(t, tt.mergedInTag)
+
+			if tt.rolledOut {
+				old := waiting(t, p, "v0").ID
+				if tt.failed {
+					noErr(t, p.rollouts.Stall(ctx, old, rollouts.Off, "errors", time.Now(), true))
+				} else {
+					noErr(t, p.rollouts.Overtaken(ctx, old, "closed without checks", time.Now()))
+				}
+			}
+
+			o := waiting(t, p, "v2")
+			// Done, keeping its off check.
+			noErr(t, p.rollouts.Supersede(ctx, o.Env, o.Service, o.ID, time.Now()))
+			noErr(t, p.overtaken(ctx, o, "v1", time.Now()))
+
+			got := getRollout(t, p, o.ID)
+			off := slices.ContainsFunc(got.Checks, func(c rollouts.Check) bool { return c.Verdict == rollouts.Off })
+
+			want := rollouts.Stopped
+			if tt.held {
+				want = rollouts.Done
+			}
+
+			if got.Status != want || off == tt.held {
+				t.Errorf("rollout %+v, want %s", got, want)
+			}
+		})
+	}
+}
+
 // A waiting branch deploy replaced by a tag lacking its merge stops off.
 func TestChoosingDisplacedByTagLackingMerge(t *testing.T) {
 	t.Parallel()
@@ -145,6 +193,55 @@ func TestChoosingDisplacedByTagLackingMerge(t *testing.T) {
 
 	if got := getRollout(t, p, branch.ID); got.Status != rollouts.Stopped || got.RunAt != 0 {
 		t.Errorf("displaced by a tag lacking the merge %+v", got)
+	}
+}
+
+// A waiting stage tag pick ends once prod runs that version or a newer one, and its stage Next item is dropped.
+func TestChoosingReleasedOnProd(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, env, ref string
+		runs           Runs
+		ends           bool
+	}{
+		{"the same tag", "stage", "v1.2.0", Runs{Tag: "v1.2.0"}, true},
+		{"a newer tag", "stage", "v1.2.0", Runs{Version: "v1.10.0"}, true},
+		{"an older tag", "stage", "v1.2.0", Runs{Tag: "v1.1.9"}, false},
+		{"a rolling workload", "stage", "v1.2.0", Runs{Tag: "v1.2.0", Rolling: true}, false},
+		{"a branch ref", "stage", "DEMO-1", Runs{Tag: "v1.2.0"}, false},
+		{"a prod pick", "prod", "v1.2.0", Runs{Tag: "v1.2.0"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, p := t.Context(), skipPatrol(t)
+
+			item, err := p.tasks.AddItem(ctx, "DEMO-1", &taskitem.Item{Kind: taskitem.KindRollout, Env: tt.env, Service: "pictures", Text: "logs"})
+			noErr(t, err)
+
+			id := openDeploy(t, p, tt.env, tt.ref, time.Now())
+			noErr(t, p.rollouts.Wait(ctx, id))
+			noErr(t, p.endReleasedPicks(ctx, time.Now(), map[string]map[string][]Runs{"pictures": {p.kube.Envs.Prod: {tt.runs}}}))
+
+			want := rollouts.Choosing
+			if tt.ends {
+				want = rollouts.Done
+
+				wantDropped(t, p, item)
+			}
+
+			if got := getRollout(t, p, id); got.Status != want {
+				t.Errorf("rollout %+v, want %s", got, want)
+			}
+
+			items, err := p.tasks.Items(ctx, "DEMO-1")
+			noErr(t, err)
+
+			if len(items) != 1 || (items[0].State == taskitem.StateDropped) != tt.ends {
+				t.Errorf("items %+v, dropped want %t", items, tt.ends)
+			}
+		})
 	}
 }
 

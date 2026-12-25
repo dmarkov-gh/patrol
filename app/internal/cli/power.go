@@ -25,8 +25,6 @@ type PowerCmd struct {
 	Feature *string `arg:"" optional:"" help:"a feature with power, docker or kind"`
 }
 
-const powerPoll = 2 * time.Second
-
 // Run prints each feature's switch, or sets one or taps a start or stop.
 func (c *PowerCmd) Run(k *Ctx) error {
 	if c.Action == nil {
@@ -123,70 +121,28 @@ func powerWait(ctx context.Context, a *app.App, feature string) error {
 		return nil
 	}
 
-	chain := append(powerNeeds(a, feature, nil), feature)
+	unit := func(name string) standby.Unit {
+		f := a.Features[name]
+
+		return standby.Unit{Needs: f.Needs, Ready: f.Ready, Power: f.Power}
+	}
 
 	off := features.UserOff(ctx, a.DB)
 	by := features.SwitchedBy(a.Features, off)
 
-	for _, name := range chain {
+	for _, name := range standby.Chain(unit, feature) {
 		if root, ok := by[name]; ok {
 			return fmt.Errorf("%s is turned off by you (%s); `patrol feature on %s`", name, root, root)
 		}
 	}
 
-	for _, name := range chain {
-		if err := store.Want(ctx, name); err != nil {
-			return err
-		}
+	err := standby.Wake(ctx, &standby.WakeOptions{Feature: feature, Unit: unit, Store: store,
+		Registry: checks.NewRegistry(a.Checks, a.Paths.Root), Kick: func() { _ = patrol.Send("refresh " + dispatch.JobPower) }})
+	if errors.Is(err, standby.ErrTimeout) {
+		return fmt.Errorf("%w; `patrol run` starts it", err)
 	}
 
-	_ = patrol.Send("refresh " + dispatch.JobPower)
-
-	reg := checks.NewRegistry(a.Checks, a.Paths.Root)
-
-	for _, name := range chain {
-		f := a.Features[name]
-		if err := waitReady(ctx, reg, name, &f); err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
-// powerNeeds are the managed features with power the feature needs, through their needs too, deepest first.
-func powerNeeds(a *app.App, feature string, out []string) []string {
-	for _, need := range a.Features[feature].Needs {
-		if f := a.Features[need]; !f.Power.Managed() || slices.Contains(out, need) {
-			continue
-		}
-
-		out = append(powerNeeds(a, need, out), need)
-	}
-
-	return out
-}
-
-func waitReady(ctx context.Context, reg *checks.Registry, name string, f *patrol.Feature) error {
-	ctx, cancel := context.WithTimeout(ctx, f.Power.StartWait)
-	defer cancel()
-
-	t := time.NewTicker(powerPoll)
-	defer t.Stop()
-
-	for {
-		standby.RunChecks(ctx, reg, f.Ready)
-
-		if standby.ReadsUp(reg, f.Ready) {
-			return nil
-		}
-
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("%s: %w within %s; `patrol run` starts it", name, standby.ErrTimeout, f.Power.StartWait)
-		case <-t.C:
-		}
-	}
+	return err
 }
 
 // powerWaitDevkube waits for the kind cluster, else for docker, before a devkube command.

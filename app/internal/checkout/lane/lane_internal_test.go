@@ -1708,7 +1708,7 @@ func TestLaneRestoreSwapped(t *testing.T) {
 					lanetest.Git(t, lane, "add", "--", "d/n")
 				}
 
-				rels, inHead, err := restorable(t.Context(), gate.DefaultConfig(), lane, []string{"d/n"})
+				rels, inHead, err := restorable(t.Context(), lane, []string{"d/n"}, gate.DefaultConfig().LaneHeld, "")
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -203,7 +203,7 @@ func tryFlights(t *testing.T, r *Runner, i, rev *tracker.Item) []string {
 			t.Errorf("land batch under hold: %v, want errHeld", err)
 		}
 
-		if err := r.takeUser(ctx, &tracker.Item{ID: rev.ID + 1, Kind: tracker.KindReview}); !errors.Is(err, errHeld) {
+		if err := r.TakeUser(ctx, &tracker.Item{ID: rev.ID + 1, Kind: tracker.KindReview}); !errors.Is(err, errHeld) {
 			t.Errorf("user's take under hold: %v, want errHeld", err)
 		}
 

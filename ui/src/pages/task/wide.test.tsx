@@ -2,6 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testBoard } from '../../fixtures/test-board'
+import { TaskChains } from './chains'
 import { TaskWide } from './wide'
 
 import type { TaskDetail, TaskRow } from '../../lib/types'
@@ -58,37 +59,24 @@ const detail = {
 
 const titles = () => screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)
 
-const view = (tab: string, sub?: string) =>
-  render(<TaskWide t={task} taskKey="K-1" detail={detail} sessions={[]} tab={tab} sub={sub} total={0} />)
+const view = (tab: 'changes' | 'files', sub?: string) =>
+  render(<TaskWide t={task} taskKey="K-1" detail={detail} tab={tab} sub={sub} />)
 
 beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
 describe('TaskWide', () => {
-  it('shows each view once, with no tab strip', () => {
+  it('shows each view once, with no tab strip, chains, epic or cost', () => {
     for (const [tab, want] of [
-      ['activity', ['Activity']],
-      ['changes', ['Chains', 'Diff']],
+      ['changes', ['Diff']],
       ['files', ['Proposed', 'Card', 'Makefile']],
     ] as const) {
       view(tab)
       expect(titles()).toEqual(want)
       expect(document.querySelectorAll('button[aria-label="Activity"], button[aria-label="Changes"]')).toHaveLength(0)
+      expect(screen.queryByText(/tokens/)).toBeNull()
       cleanup()
     }
-  })
-
-  it('links the task epic and lists the tasks of an epic', () => {
-    const child = { key: 'K-7', url: '', summary: 'Child task', status: 'To Do', assignee: '', blocked_by: [] }
-    const t: TaskRow = {
-      ...task,
-      in_epic: { key: 'E-1', title: 'Posters', led: true },
-      epic: { done: 0, total: 1, children: [{ ...child, mine: false, working: false, done: false, card: true }] },
-    }
-    render(<TaskWide t={t} taskKey="K-1" detail={detail} sessions={[]} tab="activity" total={0} />)
-    expect(screen.getByRole('link', { name: 'E-1' }).getAttribute('href')).toBe('#/task/E-1')
-    expect(titles()).toEqual(['Tasks', 'Activity'])
-    expect(screen.getByText('Child task')).toBeTruthy()
   })
 
   it('opens the proposal first and its ask with Apply and Reject', () => {
@@ -112,7 +100,7 @@ describe('TaskWide', () => {
         { repo: 'pictures', dir: '/r/b', branch: 'hotfix' },
       ],
     } as unknown as TaskRow
-    render(<TaskWide t={two} taskKey="K-1" detail={detail} sessions={[]} tab="changes" total={0} />)
+    render(<TaskChains t={two} taskKey="K-1" detail={detail} parts={[]} sessions={[]} onDiff={() => {}} />)
     const rows = [...document.querySelectorAll('span.font-mono')].map(e => e.textContent)
     expect(rows).toContain('pictures · retry')
     expect(rows).toContain('pictures · hotfix')

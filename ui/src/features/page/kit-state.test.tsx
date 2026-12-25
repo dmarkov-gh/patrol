@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { NARROW_AT, WIDE_MIN, setSearch } from '../../sdk'
+import { NARROW_AT, BRIDGE_AT, setSearch } from '../../sdk'
 import {
   BLOCKS,
   COLOURS,
@@ -107,7 +107,7 @@ describe('Kit modes', () => {
     const { container } = render(<Kit {...ROWS} />)
     const cols = [...container.querySelectorAll<HTMLElement>('[data-kit-column]')]
     expect(cols.map(c => c.dataset.kitColumn)).toEqual(['wide', 'sidebar'])
-    expect(cols[0].parentElement?.style.flex).toBe(`1 1 ${WIDE_MIN}px`)
+    expect(cols[0].parentElement?.style.flex).toBe(`1 1 ${BRIDGE_AT}px`)
     expect(cols[1].parentElement?.style.flex).toBe(`0 0 ${NARROW_AT}px`)
     expect(cols[0].parentElement?.parentElement?.className).toContain('flex-wrap')
     expect(padded(cols[0])).toContain('px-4')

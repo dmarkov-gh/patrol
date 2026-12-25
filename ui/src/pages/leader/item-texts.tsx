@@ -92,19 +92,19 @@ export function TextBlock({
         )}
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="min-h-4 text-[12px] leading-4">
+        <div className="min-h-4 text-12 leading-4">
           {who && <span className="mr-2 font-medium">{who}</span>}
           <span
             className={clsx(
               who
-                ? 'text-[11px] tracking-wide text-mute uppercase'
+                ? 'text-label tracking-wide text-mute uppercase'
                 : clsx('font-medium', DONE_KINDS.includes(kind) ? 'text-done' : 'text-accent'),
             )}
           >
             {label}
           </span>
-          {meta && <span className="ml-2 text-[11px] tracking-wide text-mute uppercase">{meta}</span>}
-          {at ? <Age epoch={at} className="ml-2 text-[11px] text-faint" /> : null}
+          {meta && <span className="ml-2 text-label tracking-wide text-mute uppercase">{meta}</span>}
+          {at ? <Age epoch={at} className="ml-2 text-time text-faint" /> : null}
         </div>
         {open && children}
       </div>
@@ -117,7 +117,7 @@ export function GroomBody({ groom }: { groom: Groom }) {
   const fix = groom.fix.map(f => `- \`${f.path}\`: ${f.change}`).join('\n')
   const done = groom.done_when.map(d => `- ${d}`).join('\n')
   return (
-    <Md issueLinks className="max-w-[60rem] text-[12.5px]">
+    <Md issueLinks className="max-w-[60rem] text-12h">
       {`**Cause** ${groom.cause}\n\n**Fix**\n${fix}\n\n**Done when**\n${done}`}
     </Md>
   )
@@ -143,7 +143,7 @@ export function SpecBody({ spec }: { spec: PartSpec }) {
   ]
     .filter(Boolean)
     .join('\n\n')
-  return <Md className="max-w-[60rem] text-[12.5px]">{text}</Md>
+  return <Md className="max-w-[60rem] text-12h">{text}</Md>
 }
 
 // A plan as markdown: its cause, the fix per path, the tests or why none, and what it leaves out.
@@ -160,7 +160,7 @@ export function PlanBody({ plan }: { plan: Plan }) {
   ]
     .filter(Boolean)
     .join('\n\n')
-  return <Md className="max-w-[60rem] text-[12.5px]">{text}</Md>
+  return <Md className="max-w-[60rem] text-12h">{text}</Md>
 }
 
 const FIELDS: Record<string, string> = {
@@ -194,7 +194,7 @@ function ChangeLine({ c }: { c: GroomChange }) {
         {c.key && (
           <>
             {' '}
-            <code className="font-mono text-[11.5px]">{c.key}</code>
+            <code className="font-mono text-meta">{c.key}</code>
           </>
         )}
         :{' '}
@@ -214,8 +214,8 @@ function ChangeLine({ c }: { c: GroomChange }) {
 export function GroomChangeList({ changes, since }: { changes: GroomChange[]; since?: number }) {
   if (!changes.length) return null
   return (
-    <div className="max-w-[60rem] rounded-lg bg-fg/5 px-2.5 py-2 text-[12px] leading-snug">
-      <div className="mb-1 text-[11px] tracking-wide text-mute uppercase">
+    <div className="max-w-[60rem] rounded-lg bg-fg/5 px-2.5 py-2 text-12 leading-snug">
+      <div className="mb-1 text-label tracking-wide text-mute uppercase">
         {since ? `Changed since v${since}` : 'Changed'}
       </div>
       <ul className="flex flex-col gap-1">
@@ -232,7 +232,7 @@ export function TextLinks({ links }: { links: { label: string; anchor: string }[
   const route = useRoute()
   if (!links.length) return null
   return (
-    <nav aria-label="Texts" className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-[12px] text-accent">
+    <nav aria-label="Texts" className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-12 text-accent">
       {links.map((l, n) => (
         <Fragment key={l.anchor}>
           {n > 0 && (

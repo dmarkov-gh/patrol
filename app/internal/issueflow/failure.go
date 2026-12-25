@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 
+	"patrol/internal/engine"
 	"patrol/internal/flow"
 	"patrol/internal/proc"
 	"patrol/internal/tracker"
@@ -64,15 +65,24 @@ func (r *Runner) refreshDue(ctx context.Context, in *flow.Input) (due, ok bool) 
 	r.moving[id] = true
 	r.holdFlight(ctx, id, flightMove)
 
+	var keep string
+	if landAnsweredLast(in) && in.Carried {
+		keep = answeredRef(id)
+	}
+
 	r.prepAway(ctx, id, func(pctx context.Context) bool {
-		main, rerr := r.refreshOnto(pctx, id)
+		main, rerr := r.refreshKeeping(pctx, id, keep)
 		if _, conflict := errors.AsType[*ConflictError](rerr); conflict {
 			return true
 		}
 
 		if rerr != nil {
 			f.main = cmp.Or(main, f.main)
-			r.failed(pctx, id, kindRerun, &f, rerr)
+
+			bctx, cancel := engine.BoundedCtx(pctx)
+			defer cancel()
+
+			r.failed(bctx, id, kindRerun, &f, rerr)
 
 			// A stop's cut keeps the ticket for the reload.
 			if !errors.Is(rerr, proc.ErrStopped) {

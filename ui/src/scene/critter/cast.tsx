@@ -12,6 +12,7 @@ import {
   ROLLOUT_HAT,
   SAGE_HAT,
   SAILOR_CAP,
+  SLOUCH_HAT,
   type Hat,
 } from './hats'
 import {
@@ -29,6 +30,8 @@ import {
   Coffee,
   Cues,
   Dabs,
+  DeputyOutfit,
+  DeputyProp,
   Drill,
   Dust,
   DutyTool,
@@ -71,11 +74,14 @@ export type Rig = {
   laptop: boolean
   body?: (c: Coat) => ReactNode
   faces?: (species: Species) => ReactNode
-  around?: () => ReactNode
+  around?: (name: string) => ReactNode
   by?: 'mood' | 'tone'
   fail?: Fail
   grips?: boolean // the prop draws its own paws
 }
+
+// The deputy is an owl darker than the sage in both themes.
+const DEPUTY_COAT: Coat = { body: '#80634a', dark: '#4f3a2b', light: '#ecd9bd' }
 
 // Shells take the robot coats after patrol's and the pipeline's.
 const SHELL_COATS = 2
@@ -216,6 +222,21 @@ export const CAST: Record<string, Rig> = {
     around: () => <Cues />,
     by: 'tone',
     fail: 'x',
+  }),
+  deputy: one('owl', {
+    coat: () => DEPUTY_COAT,
+    hat: SLOUCH_HAT,
+    prop: name => <DeputyProp name={name} />,
+    grips: true,
+    faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'focus', cheer: 'grin', sleep: 'drowse' }} />,
+    around: name => (
+      <>
+        <DeputyOutfit name={name} />
+        <Cues />
+      </>
+    ),
+    by: 'tone',
+    fail: 'cross',
   }),
   tester: one('gopher', {
     prop: () => <BugNet />,

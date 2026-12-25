@@ -39,10 +39,11 @@ type Option struct {
 	Required bool     `json:"required,omitempty"`
 }
 
-// QuestionBlock asks the recipient to pick an option, write text (Free), or both.
+// QuestionBlock asks the recipient to pick an option, write text (Free), or both; Pick is the key the sender recommends.
 type QuestionBlock struct {
 	Text     string   `json:"text"`
 	Options  []Option `json:"options,omitempty"`
+	Pick     string   `json:"pick,omitempty"`
 	Required bool     `json:"required,omitempty"`
 	Free     bool     `json:"free,omitempty"`
 }
@@ -187,6 +188,10 @@ func (q QuestionBlock) Validate() error {
 		}
 
 		seen[q.Options[i].Key] = true
+	}
+
+	if q.Pick != "" && !seen[q.Pick] {
+		return bad("pick %q is not among the question's options", q.Pick)
 	}
 
 	return nil

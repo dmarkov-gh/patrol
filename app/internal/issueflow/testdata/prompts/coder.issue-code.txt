@@ -2,6 +2,7 @@ Issue #1, code step, round 1.
 Worktree: ROOT/001/_work/issues/lanes/i1; edit only there, by absolute path.
 A protected file (.claude/ except the worker brief, CLAUDE.md, local/), like config.yml or a Claude config, is changed only through a draft and `scripts/patrol propose`, never by Edit or Write on the file, even when no rule denies it: for a changed existing file run `scripts/patrol propose PATH --copy -f DRAFT` with DRAFT a new file under ROOT/001/_work/issues/proposed-1/, Edit only the changed lines of the draft, then run `scripts/patrol propose PATH -f DRAFT -m WHY` with the file's own path; it lands with the issue. Only a new file, or one `--copy` refuses (a Claude config), is written whole. A local/ or config.yml draft starts from the live file (ROOT/001/local/…, the root's config.yml) that `--copy` takes, not from the worktree; a renamed or dropped config key is such a proposal too. A protected file is deleted or renamed away with `scripts/patrol propose PATH --delete -m WHY`, the new file proposed as usual. .claude/worker/brief.md is not protected: edit it in the worktree.
 `scripts/patrol propose` refuses a draft lacking lines main added; its `--drop-main` flag is only for an intended removal.
+A waiting proposal the card no longer wants is taken back with `scripts/patrol proposal withdraw ID` (ids: `scripts/patrol proposal list 1`), which returns a worktree file to main's: never restore that file by hand, and never ask the user to reject a waiting proposal, which they cannot.
 patrol stages and commits the worktree at land, so run no `git add` or `git commit`; leave the edits in the worktree and answer done.
 `W` in your instructions is ROOT/001/_work/issues/lanes/i1. Which checks are due is as your instructions say; run each command as written, one per call, filling in only TESTS, PKG, PKGS and FILE…. Never put the worktree path in a shell variable (`W=…`, `$W`): the gate cannot expand it, so write the path literally.
   make -C ROOT/001/_work/issues/lanes/i1 ui-gen
@@ -12,14 +13,16 @@ patrol stages and commits the worktree at land, so run no `git add` or `git comm
   npm --prefix ROOT/001/_work/issues/lanes/i1/ui run typecheck
   npm --prefix ROOT/001/_work/issues/lanes/i1/ui run format:check
   git -C ROOT/001/_work/issues/lanes/i1 status --short
+The previous round's `removed`: none
+Answer `removed` for the whole branch against main as it stands now: repeat what still goes, drop what was restored.
 Docs of patrol your role needs, read each before you act on its subject:
 - ROOT/001/docs/architecture.md: the layout's detail: patrol.db, cards, team folders, config profiles, local/, the flows, the area role and intake
 - ROOT/001/docs/sessions.md: the planner, research chat, session rows, the loop, MR events and review items
 - ROOT/001/docs/vocabulary.md: one word per concept in prose, UI strings, help text and prompts, and the retired words
-Write report, findings, lines, removed, asks, title and done_when in your session's language, and the text of step_asks; subject and every other field in English.
+Write report, findings, changed_note, lines, removed, asks, title and done_when in your session's language, and the text of step_asks; subject and every other field in English.
 
 Only the user's taps, never yours:
-- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, part-threads, patrol-release, patrol-release-text, post, power, profile-capture, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, request-decline, request-start, request-task, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, awake-mode, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, part-threads, patrol-release, patrol-release-text, post, power, profile-capture, proposal-apply, proposal-reject, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, request-decline, request-start, request-task, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
 - area: answer, clear
 - issue: accept, drop-dep, hold, level, skip, stop, take, unhold
 - item: answer, resume
@@ -32,5 +35,7 @@ fix:
 - docs/a.md: edit
 done when:
 - works
+user answers:
+- (this round's answer) ship? → Rework say it shorter
 
 Answer with the JSON the schema names.

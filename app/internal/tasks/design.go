@@ -281,8 +281,15 @@ func (t *Tasks) ProposeDesign(ctx context.Context, key string, d *Design) (Desig
 	}
 
 	for k := range d.Parts {
-		if r := d.Parts[k].Repo; !dirExists(filepath.Join(t.paths.Repos, r)) {
-			return DesignDiff{}, designErr("part %s: no repo %s under REPOS", d.Parts[k].Name, r)
+		p := &d.Parts[k]
+		if !dirExists(filepath.Join(t.paths.Repos, p.Repo)) {
+			return DesignDiff{}, designErr("part %s: no repo %s under REPOS", p.Name, p.Repo)
+		}
+
+		// EqualFold: macOS paths ignore case.
+		if strings.EqualFold(p.Branch, tracker.HostBranch(key)) {
+			return DesignDiff{}, designErr("part %s: branch %s is reserved for the worktree patrol makes and removes for a test step",
+				p.Name, p.Branch)
 		}
 	}
 
@@ -665,7 +672,10 @@ func (t *Tasks) syncStage(ctx context.Context, key string) error {
 	return nil
 }
 
-// SetHold holds the task's parts not yet taken with reason, or lifts the hold with "".
+// AutostartHoldMark plus a key names the mark that holds a queued task, which has no task row, out of the autostart.
+const AutostartHoldMark = "autostart-hold:"
+
+// SetHold holds the task's parts not yet taken, or a queued task's autostart, with reason, or lifts the hold with "".
 func (t *Tasks) SetHold(ctx context.Context, key, reason, by string) error {
 	res, err := t.db.ExecContext(ctx, `UPDATE task SET hold = ? WHERE key = ?`, reason, key)
 	if err != nil {
@@ -673,7 +683,9 @@ func (t *Tasks) SetHold(ctx context.Context, key, reason, by string) error {
 	}
 
 	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("%w %s", ErrNoTask, key)
+		if err := t.holdQueued(ctx, key, reason); err != nil {
+			return err
+		}
 	}
 
 	text := "lifted"
@@ -682,6 +694,44 @@ func (t *Tasks) SetHold(ctx context.Context, key, reason, by string) error {
 	}
 
 	return t.LogAs(ctx, key, "hold", by, text)
+}
+
+// holdQueued is SetHold for a key with no task row: ErrNoTask unless it is marked or an open non-epic issue.
+func (t *Tasks) holdQueued(ctx context.Context, key, reason string) error {
+	const queued = `FROM jira_issue WHERE key = ? AND open = 1 AND is_epic = 0`
+
+	var (
+		res sql.Result
+		err error
+	)
+
+	if reason != "" {
+		res, err = t.db.ExecContext(ctx, `INSERT OR REPLACE INTO mark (name, value, at) SELECT ?, ?, ? `+queued,
+			AutostartHoldMark+key, reason, t.now().Unix(), key)
+	} else {
+		res, err = t.db.ExecContext(ctx, `DELETE FROM mark WHERE name = ?`, AutostartHoldMark+key)
+	}
+
+	if err != nil {
+		return fmt.Errorf("hold %s: %w", key, err)
+	}
+
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+
+	if reason == "" {
+		var n int
+		if err = t.db.QueryRowContext(ctx, `SELECT count(*) `+queued, key).Scan(&n); err != nil {
+			return fmt.Errorf("hold %s: %w", key, err)
+		}
+
+		if n > 0 {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("%w %s", ErrNoTask, key)
 }
 
 // SetRun sets the user's run of the task, which governs its planner and all its parts.

@@ -56,6 +56,10 @@ func TestWorktreeImportRefusesSource(t *testing.T) {
 	refused("linked", "gl/linked")
 
 	exclude := filepath.Join(src, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := os.WriteFile(exclude, []byte(".claude/\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +109,17 @@ func TestWorktreeImportRefusesSource(t *testing.T) {
 
 	if _, err := lanes.ImportFiles(t.Context(), gate.DefaultConfig(), src, src, []string{"good.txt"}); !errors.Is(err, errUsage) {
 		t.Errorf("source equal to the worktree: %v", err)
+	}
+}
+
+func TestWorktreeForgetDiscard(t *testing.T) {
+	t.Parallel()
+
+	c := &WorktreeForget{Discard: true}
+
+	var ec exitError
+	if err := c.Run(&Ctx{Context: t.Context()}); !errors.As(err, &ec) || ec.code != exitUsage {
+		t.Errorf("--discard without --worktree: %v, want a usage error", err)
 	}
 }
 
@@ -290,6 +305,62 @@ func TestLaneStepDirOnlyIssueCoder(t *testing.T) {
 		if got, err := laneStepDir(t.Context(), a, caller{session: name}); !errors.Is(err, errUsage) || got != "" {
 			t.Errorf("%q: %q, %v, want a usage error", name, got, err)
 		}
+	}
+}
+
+func TestWorktreeRestorePartStep(t *testing.T) {
+	t.Parallel()
+
+	const rule = ".claude/rules/a.md"
+
+	wt, _ := lanetest.Protected(t)
+	a := stewardApp(t, "")
+	elsewhere := lanetest.Dir(t)
+
+	putSessions(t, a.Sessions, session.Session{Name: "item:5:coder:1", Kind: session.KindStep, Task: "T-1", Repo: "r",
+		Branch: "T-1", Cwd: wt, State: session.StateRunning})
+
+	for _, f := range []string{"a.txt", rule} {
+		lanetest.Content(t, filepath.Join(wt, f), "mine\n", 0o600)
+	}
+
+	lanetest.Git(t, wt, "add", "a.txt", rule)
+
+	status := lanetest.Git(t, wt, "status", "--porcelain")
+
+	run := func(cwd string, main bool, paths ...string) error {
+		return (&WorktreeRestore{Main: main, Paths: paths}).Run(&Ctx{Context: t.Context(), app: a,
+			as: &caller{session: "item:5:coder:1", dir: cwd}})
+	}
+
+	for _, c := range []struct {
+		name, cwd, path string
+		main            bool
+	}{
+		{"--main", wt, rule, true},
+		{"protected", wt, rule, false},
+		{"cwd outside", elsewhere, "a.txt", false},
+	} {
+		var ec exitError
+		if err := run(c.cwd, c.main, c.path); !errors.As(err, &ec) || ec.code != exitUsage {
+			t.Errorf("%s: %v, want a usage error", c.name, err)
+		}
+
+		if got := lanetest.Git(t, wt, "status", "--porcelain"); got != status {
+			t.Errorf("%s: status %q, want %q", c.name, got, status)
+		}
+	}
+
+	if err := run(wt, false, "a.txt"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := lanetest.Read(t, filepath.Join(wt, "a.txt")); got != "base\n" {
+		t.Errorf("a.txt holds %q", got)
+	}
+
+	if got := lanetest.Git(t, wt, "status", "--porcelain", "--", "a.txt"); got != "" {
+		t.Errorf("a.txt status %q", got)
 	}
 }
 

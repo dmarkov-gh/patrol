@@ -33,6 +33,7 @@ import (
 	"patrol/internal/localfeatures"
 	"patrol/internal/paths"
 	"patrol/internal/release"
+	"patrol/internal/repotest"
 	"patrol/internal/roles/rolestest"
 	"patrol/internal/rollouts"
 	"patrol/internal/scheduler"
@@ -394,6 +395,7 @@ func TestFeatureRowsCarryManifest(t *testing.T) {
 }
 
 func TestFeatureRowsNeededBy(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	cfg := &Config{Tuning: *DefaultTuning(), Features: testManifest().Builtin()}
@@ -413,8 +415,8 @@ func TestFeatureRowsNeededBy(t *testing.T) {
 		t.Errorf("net needed by %v, want %v", got["net"].NeededBy, want)
 	}
 
-	if got["tasks"].NeededBy != nil {
-		t.Errorf("tasks needed by %v, want none", got["tasks"].NeededBy)
+	if want := []string{"autorebase"}; !slices.Equal(got["tasks"].NeededBy, want) {
+		t.Errorf("tasks needed by %v, want %v", got["tasks"].NeededBy, want)
 	}
 }
 
@@ -553,7 +555,7 @@ func TestFeatureCrewDeclared(t *testing.T) {
 
 	for name, want := range map[string][]string{
 		"kind": {"tester"}, "app": {"architect", "coder", "designer", "lead", "reviewer"},
-		"docker": nil, "errors": nil, "store": {"lead"},
+		"docker": nil, "errors": nil, "store": {"lead", "reviewer"},
 	} {
 		if r := crews[name]; r.Lead != "" || !slices.Equal(slices.Sorted(slices.Values(r.Team)), want) {
 			t.Errorf("%s crew %q %v, want no lead and %v", name, r.Lead, r.Team, want)
@@ -583,6 +585,7 @@ func crewRows() map[string]web.FeatureRow {
 
 func TestFeatureRowsDuties(t *testing.T) {
 	t.Parallel()
+	repotest.Contract(t)
 
 	row := web.FeatureRow{
 		Name:  "tasks",
@@ -599,8 +602,8 @@ func TestFeatureRowsDuties(t *testing.T) {
 		{Agent: "architect", Text: "plans its parts"},
 		{Agent: "coder", Text: "codes its parts"},
 		{Agent: "reviewer", Text: "reviews its parts"},
-		{Agent: "tester", Text: "tests its parts"},
 		{Agent: "editor", Text: "drafts its parts"},
+		{Agent: "tester", Text: "tests its parts"},
 		{Agent: "idle", Text: "seat, no commands", Seat: true},
 		{Agent: "user", Text: "uses 1 command", Seat: true},
 		{Agent: "planner", Text: "plans its tasks"},
@@ -750,7 +753,7 @@ func TestValidateFeaturesNamesCycle(t *testing.T) {
 		}, "docker → kind → docker"},
 		"three": {func(fs map[string]Feature) {
 			fs["page"], fs["tasks"] = Feature{Needs: []string{"tasks"}}, Feature{Needs: []string{"page"}}
-		}, "page → tasks → page"},
+		}, "tasks → page → tasks"},
 		"a self need": {func(fs map[string]Feature) { fs["issues"] = Feature{Needs: []string{"issues"}} }, "issues → issues"},
 	} {
 		tu := NewConfig(testManifest())

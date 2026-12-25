@@ -76,7 +76,7 @@ existing namespace that is not the part's is patrol's to hold for the user. `dev
 refuse a worktree that differs from where the step started. The step has no Skill tool: it reads this skill and the site
 half (`local:devkube`) with Read at the paths its prompt names; the services and ports to forward are in the site half,
 including a service whose HTTP front is a separate proxy service. Run only `devkube` verbs, never kubectl, helm or
-docker, and the browser only in a host part below:
+docker, and the browser only in a host part or a part with `ui`, both below:
 
 - `devkube wait W [SVC]` first waits for the running `up` or `deploy` of `W` to end, then is the rollout status of `SVC`, else of every deployment.
 - `devkube logs W SVC [--job] [--since 5m] [--tail 200]` reads the logs; `--job` reads job `SVC`, such as a failed
@@ -93,9 +93,10 @@ docker, and the browser only in a host part below:
   in WHERE or HAVING, since a bare `count(*)` always returns a row. Set the Bash call's timeout above the wait.
 - `devkube exec W SVC CMD…` runs CMD in a pod of deployment `SVC` of the lease's namespace, without a shell or
   `-c`, and exits with CMD's code; CMD's own `--flag=value` words reach the pod, as in
-  `devkube exec W api bin/console cache:clear --env=dev`. Only a `kind-*` lease runs it.
-  `devkube exec --file FILE W SVC CMD…` feeds FILE, a script under `W` such as a `.php` file for `php`, to CMD's stdin,
-  which is empty without it.
+  `devkube exec W api docker-php-entrypoint bin/console cache:clear --env=dev`. Only a `kind-*` lease runs it.
+  `devkube exec --file FILE W SVC CMD…` feeds FILE, a script under `W`, to CMD's stdin, which is empty without it, as in
+  `devkube exec --file FILE W api docker-php-entrypoint php`. In a PHP service whose app env the image entrypoint
+  renders, prefix the command with `docker-php-entrypoint`: a bare `exec` lacks that env (`missing key requested`).
 - `devkube redis W DEPLOY CMD…` runs `redis-cli CMD` on that deployment, such as `EXISTS key`, `GET key`,
   `SET key val NX EX 60` or `DEL key` for a lock-key check; flushall, flushdb, config, shutdown and other destructive or
   blocking commands are refused. Only a `kind-*` lease runs it.
@@ -120,6 +121,9 @@ container, takes the devkube down and removes a host worktree it made. The step 
 - `devkube forward W SVC PORT` for the UI service the prompt names, then the browser on that localhost port only: sign
   in, open each page of the checks, read what it shows and save `page.screenshot` files under the steps dir the prompt
   names. The watch build rebuilds on a save; reload the page after one.
+
+A part whose design sets `ui` runs the same steps with `W` its own worktree, which hosts the devkube. patrol makes the
+UI worktree from the UI repo's default branch and removes it with the watch container on the step's end.
 
 Answer per check what was sent and what came back, or what the page showed; say the migration ran on devkube data,
 not stage's.

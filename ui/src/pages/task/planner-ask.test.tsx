@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { dropLocks } from '../../ui/held'
-import { PlannerQuestion } from './planner-ask'
+import { AskBook, newAskBook, PlannerQuestion } from './planner-ask'
 
 import type { PlannerAsk } from '../../lib/types'
 
@@ -79,5 +79,27 @@ describe('the planner answer with files', () => {
     await attach(log)
     fireEvent.click(screen.getByRole('button', { name: /^Tag now/ }))
     await waitFor(() => expect(answerMock).toHaveBeenCalledWith('K-1', 9, 'now', 'see the log', [log]))
+  })
+
+  it('sends them with a choice pressed through the book, once', async () => {
+    const book = newAskBook()
+    const { unmount } = render(
+      <AskBook.Provider value={book}>
+        <PlannerQuestion taskKey="K-1" ask={ask} />
+      </AskBook.Provider>,
+    )
+    const log = new File(['ok'], 'run.log', { type: 'text/plain' })
+    await attach(log)
+    const live = book.get('planner')
+    expect(live?.draft).toBe('see the log · 1 file')
+    await act(async () => {
+      live?.choices[0].press()
+      live?.choices[0].press()
+    })
+    book.get('planner')?.choices[0].press()
+    expect(answerMock.mock.calls).toEqual([['K-1', 9, 'now', 'see the log', [log]]])
+    expect(book.get('planner')?.blocked).toBe('Answer sent')
+    unmount()
+    expect(book.get('planner')).toBeUndefined()
   })
 })

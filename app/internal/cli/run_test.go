@@ -21,24 +21,31 @@ var errNoConfig = errors.New("no config in this test")
 func runArgs(t *testing.T, a *app.App, args ...string) error {
 	t.Helper()
 
-	return runCaller(t.Context(), t, a, nil, args...)
+	return runCaller(t.Context(), t, a, nil, nil, args...)
 }
 
 // runArgsCtx is runArgs under ctx.
 func runArgsCtx(ctx context.Context, t *testing.T, a *app.App, args ...string) error {
 	t.Helper()
 
-	return runCaller(ctx, t, a, nil, args...)
+	return runCaller(ctx, t, a, nil, nil, args...)
 }
 
 // runAs is runArgs in the session, "" for none, whatever PATROL_SESSION says.
 func runAs(t *testing.T, a *app.App, sess string, args ...string) error {
 	t.Helper()
 
-	return runCaller(t.Context(), t, a, &caller{session: sess}, args...)
+	return runCaller(t.Context(), t, a, &caller{session: sess}, nil, args...)
 }
 
-func runCaller(ctx context.Context, t *testing.T, a *app.App, as *caller, args ...string) error {
+// runOwn is runArgs in the user's own terminal, whatever runs the test.
+func runOwn(t *testing.T, a *app.App, args ...string) error {
+	t.Helper()
+
+	return runCaller(t.Context(), t, a, &caller{}, &terminal{tty: true}, args...)
+}
+
+func runCaller(ctx context.Context, t *testing.T, a *app.App, as *caller, term *terminal, args ...string) error {
 	t.Helper()
 
 	var cli CLI
@@ -53,7 +60,7 @@ func runCaller(ctx context.Context, t *testing.T, a *app.App, as *caller, args .
 		return exitError{fmt.Errorf("%w: %w (exit %d)", errUsage, err, code), exitUsage}
 	}
 
-	kctx.Bind(&Ctx{Context: ctx, app: a, as: as, Parser: func() (*config.YAML, error) { return nil, errNoConfig }}, &cli.Steward)
+	kctx.Bind(&Ctx{Context: ctx, app: a, as: as, term: term, Parser: func() (*config.YAML, error) { return nil, errNoConfig }}, &cli.Steward)
 
 	return kctx.Run()
 }
@@ -137,6 +144,7 @@ func TestEveryCommandParses(t *testing.T) {
 		"worktree add " + row,
 		"worktree forget " + row,
 		"worktree forget " + row + " --worktree",
+		"worktree forget " + row + " --worktree --discard",
 		"worktree prune",
 		"worktree prune --apply",
 		"worktree prune --apply --discard a --discard b",
@@ -220,6 +228,8 @@ func TestEveryCommandParses(t *testing.T) {
 		"audit",
 		"audit all",
 		"audit allow 5",
+		"audit --agent coder --kind logs",
+		"audit all --target test-stage --status unknown --text kubectl",
 		"calls sidebar shot demo",
 		"calls sidebar shot demo --limit 5",
 		"log",
@@ -324,6 +334,8 @@ func TestEveryCommandParses(t *testing.T) {
 		"steward debrief DEMO-1",
 		"steward debrief DEMO-1 done",
 		"intake",
+		"health steward",
+		"health steward --job",
 		"intake foreman on",
 		"task design DEMO-1 -f _work/tasks/DEMO-1/design.json",
 		"intake steward off",

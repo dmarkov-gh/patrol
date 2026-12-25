@@ -1,15 +1,17 @@
 import clsx from 'clsx'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { useAnchorFlash } from '../../app/hooks'
+import { flashTo, useAnchorFlash } from '../../app/hooks'
 import { Blocks, isUserMessage } from '../../features/bus'
 import { openProposals, ProposalActions, ProposalCounts, ProposalSummary } from '../../features/security'
 import { fixtureState } from '../../fixtures/fixture'
 import { plannerAskOf } from '../../lib/board'
-import { dropAnchor, href, openWide, useAnchor, usePanel } from '../../lib/route'
+import { fullPhone } from '../../lib/entry'
+import { dropAnchor, href, openWide, useAnchor, useOpensWide, usePanel } from '../../lib/route'
 import { useBoard } from '../../lib/store'
 import { Md } from '../../ui/chat'
 import { Cmd } from '../../ui/cmd'
+import { RecordBox } from '../../ui/desk-keys'
 import { Age, WideMark } from '../../ui/marks'
 import { MoveBlock, MoveFrame } from '../../ui/move-block'
 import { chatLock } from './chat-open'
@@ -19,29 +21,45 @@ import type { Proposal, TaskDetail, TaskRow } from '../../lib/types'
 
 export const proposalRoute = (p: Proposal) => 'proposal-' + p.id
 
-// A file the task proposed: one line that opens the diff wide, and its buttons.
-function ProposalLine({ taskKey, p }: { taskKey: string; p: Proposal }) {
+export const PROPOSAL_ANCHOR = 't-proposal'
+
+// A file the task proposed: one line that opens its diff off a full phone, and its buttons.
+export function ProposalLine({ taskKey, p }: { taskKey: string; p: Proposal }) {
+  const opensWide = useOpensWide()
+  const diff = () => {
+    // The route the page is on fires no hashchange, so the scroll is repeated here.
+    if (!opensWide && location.hash === href('task', taskKey, 'files', proposalRoute(p))) flashTo(PROPOSAL_ANCHOR)
+    else openWide('task', taskKey, 'files', proposalRoute(p))
+  }
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
+    <RecordBox className="flex min-w-0 flex-col gap-1.5">
       <div className="flex min-w-0 items-start gap-1.5">
         <ProposalSummary p={p} />
-        <Age epoch={p.at} className="flex-none text-[11px] text-faint" />
+        <Age epoch={p.at} className="flex-none text-time text-faint" />
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => openWide('task', taskKey, 'files', proposalRoute(p))}
-          title="Diff (opens in the wide tab)"
-          className="inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 font-mono text-[12px] text-mute hover:bg-hover hover:text-fg"
-        >
-          <span className="truncate">{p.path}</span>
-          <ProposalCounts p={p} />
-          <WideMark />
-        </button>
-        <span className="flex-1" />
-        <ProposalActions p={p} />
+        {fullPhone() ? (
+          <span className="inline-flex h-7 min-w-0 items-center gap-1.5 px-1.5 font-mono text-12 text-mute">
+            <span className="truncate">{p.path}</span>
+            <ProposalCounts p={p} />
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={diff}
+            title={opensWide ? 'Diff (opens in Bridge)' : 'Diff'}
+            className="inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 font-mono text-12 text-mute hover:bg-hover hover:text-fg"
+          >
+            <span className="truncate">{p.path}</span>
+            <ProposalCounts p={p} />
+            {opensWide && <WideMark />}
+          </button>
+        )}
+        <span className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1.5">
+          <ProposalActions p={p} />
+        </span>
       </div>
-    </div>
+    </RecordBox>
   )
 }
 
@@ -92,8 +110,8 @@ export function MoveBox({
   return (
     <MoveFrame ref={box} id={frameId} className={clsx('flex flex-col gap-2.5', panel && !named && 'mx-3')}>
       {named && (
-        <a href={href('task', taskKey)} className="group flex min-w-0 items-baseline gap-2 text-[13px]">
-          <span className="flex-none font-mono text-[12px] text-accent">{taskKey}</span>
+        <a data-list-row href={href('task', taskKey)} className="group flex min-w-0 items-baseline gap-2 text-body">
+          <span className="flex-none font-mono text-12 text-accent">{taskKey}</span>
           {summary && (
             <span className="min-w-0 flex-1 truncate font-medium group-hover:underline" title={summary}>
               {summary}
@@ -111,8 +129,8 @@ export function MoveBox({
           gap={3}
         >
           {ask && (
-            <div className="flex min-w-0 flex-col gap-2">
-              <Md breaks className="max-w-[60rem] text-[13px] leading-relaxed break-words">
+            <RecordBox row={{ ask: 'planner' }} className="flex min-w-0 flex-col gap-2">
+              <Md breaks className="max-w-[60rem] text-body leading-relaxed break-words">
                 {ask.question}
               </Md>
               <PlannerQuestion
@@ -122,7 +140,7 @@ export function MoveBox({
                 locked={chatLock(t, detail)}
                 live={detail ? detail.call === 'running' || detail.call === 'waiting' : !!t?.planner}
               />
-            </div>
+            </RecordBox>
           )}
           {props.map(p => (
             <ProposalLine key={p.id} taskKey={taskKey} p={p} />
@@ -135,18 +153,20 @@ export function MoveBox({
           id={named ? undefined : 'message-' + m.id}
           className="rounded-xl data-[flash]:outline-2 data-[flash]:outline-accent/60"
         >
-          <MoveBlock bare critter={{ kind: 'planner', name: m.sender }} nick={m.sender} head="messages you" at={m.at}>
-            <Blocks blocks={m.blocks} fallback={m.text} time={false} />
-            <div className="flex justify-end">
-              <Cmd
-                cmd="delivery-read"
-                args={{ ids: [m.id] }}
-                label="Read"
-                title="Mark the message read"
-                track={false}
-              />
-            </div>
-          </MoveBlock>
+          <RecordBox loose row={{ acts: [{ label: 'Read', cmd: 'delivery-read', args: { ids: [m.id] } }] }}>
+            <MoveBlock bare critter={{ kind: 'planner', name: m.sender }} nick={m.sender} head="messages you" at={m.at}>
+              <Blocks blocks={m.blocks} fallback={m.text} time={false} />
+              <div data-row-acts className="flex justify-end">
+                <Cmd
+                  cmd="delivery-read"
+                  args={{ ids: [m.id] }}
+                  label="Read"
+                  title="Mark the message read"
+                  track={false}
+                />
+              </div>
+            </MoveBlock>
+          </RecordBox>
         </div>
       ))}
       {(planner || messages.length > 0) && gates && <div className="-mx-3 border-t border-line" />}

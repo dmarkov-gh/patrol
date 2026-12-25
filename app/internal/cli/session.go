@@ -18,6 +18,7 @@ import (
 	"patrol/internal/issueflow"
 	"patrol/internal/session"
 	"patrol/internal/tasks"
+	"patrol/internal/tracker"
 )
 
 // SessionCmd is `patrol session`.
@@ -321,6 +322,10 @@ func sayTarget(ctx context.Context, a *app.App, target string) (*session.Session
 		return nil, exitError{fmt.Errorf("no session %s", target), exitUsage}
 	}
 
+	if s.Caller == tracker.AuthorDeputy {
+		return nil, exitError{fmt.Errorf("%s judges an ask for the deputy and takes no messages", target), exitUsage}
+	}
+
 	return s, nil
 }
 
@@ -342,7 +347,7 @@ func saySender(ctx context.Context, a *app.App, who caller) (string, error) {
 // ChatCmd is `patrol chat`.
 type ChatCmd struct {
 	Done     ChatDone     `cmd:"" write:"" help:"closes the chat after this turn: -f FILE in a research chat hands the result to the task, -f FILE in an agent chat shows it in the agent's banter, KEY in a chat that became task KEY commits the task's card and ends it (a repos chat: the second such call), nothing in any other chat parks it"`
-	Research ChatResearch `cmd:"" write:"" help:"inside a chat that wrote _work/tasks/research/SLUG/report.md: names the chat \"research: SLUG\" and keeps it open"`
+	Research ChatResearch `cmd:"" write:"" help:"inside a chat that wrote _work/tasks/research/SLUG/report.md: links the report to this chat's conversation, which the page's Continue opens; a chat without a task is also named \"research: SLUG\" and stays open"`
 }
 
 func chatName(who caller) (string, error) {
@@ -532,26 +537,13 @@ func (c *ChatDone) result(a *app.App, task string) (string, error) {
 	return (&Message{File: c.File}).required(a.Paths.Work)
 }
 
-// plainChat refuses the research chat of a task, which closes through `chat done -f FILE`.
-func plainChat(ctx context.Context, a *app.App, name string) error {
-	s, err := a.Sessions.Get(ctx, name)
-	if err != nil {
-		return err
-	}
-
-	if s != nil && s.Task != "" {
-		return exitError{fmt.Errorf("%s is the research chat of %s: close it with chat done -f FILE", name, s.Task), exitUsage}
-	}
-
-	return nil
-}
-
 // ChatResearch is `chat research`.
 type ChatResearch struct {
 	Slug Slug `arg:"" help:"the report's directory name"`
 }
 
-// Run names the chat after the report.
+// Run keeps the calling chat's conversation as the report's and names the chat after it; a task's research chat keeps
+// its title.
 func (c *ChatResearch) Run(k *Ctx) error {
 	n, err := chatName(k.caller())
 	if err != nil {
@@ -563,13 +555,24 @@ func (c *ChatResearch) Run(k *Ctx) error {
 		return err
 	}
 
-	if err := plainChat(k.Context, a, n); err != nil {
+	if _, serr := os.Stat(filepath.Join(a.Paths.Work, "tasks", "research", string(c.Slug), "report.md")); serr != nil {
+		return exitError{fmt.Errorf("no report: %w", serr), exitUsage}
+	}
+
+	s, err := a.Sessions.Get(k.Context, n)
+	if err != nil {
 		return err
 	}
 
-	if _, err := os.Stat(filepath.Join(a.Paths.Work, "tasks", "research", string(c.Slug), "report.md")); err != nil {
-		return exitError{fmt.Errorf("no report: %w", err), exitUsage}
+	if s == nil {
+		return exitError{fmt.Errorf("no chat %s", n), exitUsage}
 	}
 
-	return a.Sessions.Retitle(k.Context, n, "research: "+string(c.Slug))
+	if s.Task == "" || s.Name != session.TaskChatName(s.Task) {
+		if err := a.Sessions.Retitle(k.Context, n, "research: "+string(c.Slug)); err != nil {
+			return err
+		}
+	}
+
+	return a.Sessions.KeepReport(k.Context, string(c.Slug), s)
 }

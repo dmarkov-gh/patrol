@@ -87,7 +87,7 @@ export function MRLine({ m, hideKey }: { m: MRRow; hideKey?: boolean }) {
         ]}
       />
       {m.part?.rebase && (
-        <div className="t-work tone mt-0.5 text-[12px] break-words">
+        <div className="t-work tone mt-0.5 text-12 break-words">
           patrol resolves the rebase locally · {partState(m.part)}
         </div>
       )}

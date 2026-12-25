@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"patrol/internal/bus"
@@ -33,6 +32,8 @@ type (
 		ResearchFile(slug, name string) (string, error)
 		Diff(ctx context.Context, key, repo, branch, scope string) (*Diff, error)
 		IssueDiff(ctx context.Context, id int64) (*Diff, error)
+		// ReviewDiff is the MR of review id against its target; it only reads.
+		ReviewDiff(ctx context.Context, id int64) (*Diff, error)
 		IssueView(ctx context.Context, id int64) (tracker.ItemView, error)
 		IssueBanter(ctx context.Context, id int64, before string) (*BanterPage, error)
 		IssueFeed(ctx context.Context, id int64) (*BanterFeed, error)
@@ -41,30 +42,23 @@ type (
 		CommentTask(ctx context.Context, key, text string, images, docs []tracker.Blob) error
 		SharedFile(key, name string) (path string, image bool)
 		Question(ctx context.Context, id int64) (bus.QuestionBlock, error)
-		// PhoneAsk is the stored ask a phone answers; tracker.ErrNoAsk for an id that is no ask to the user.
-		PhoneAsk(ctx context.Context, id int64) (PhoneAsk, error)
-		// PhoneLand is the change an issue's open land ask would land.
-		PhoneLand(ctx context.Context, ask int64) (PhoneLand, error)
-		// AnswerLand stores a phone's Land for the change hash tree; a tracker.PhoneError stores nothing.
-		AnswerLand(ctx context.Context, ask int64, key, tree string) error
 		Answer(ctx context.Context, ask int64, key, text string, images, docs []tracker.Blob) error
 		AnswerTask(ctx context.Context, key string, id int64, option, text string, images, docs []tracker.Blob) error
 		DeliveryFile(id int64, n int) (path, kind string)
 		PostReplies(ctx context.Context, id int64, replies []tracker.Reply, answer string) error
-		ShipPart(ctx context.Context, id int64, reviewers []string, text string, fix, accept []int, mr tracker.MRText,
-			images, docs []tracker.Blob) error
+		ShipPart(ctx context.Context, id int64, reviewers []string, draft bool, text string, fix, accept []int,
+			mr tracker.MRText, images, docs []tracker.Blob) error
 		AddInstruction(ctx context.Context, text, detail, target string, repos []string, askOff bool) (int64, error)
 		EditInstruction(ctx context.Context, id int64, text, detail, target string, repos []string, askOff bool) error
 		NoteInstruction(ctx context.Context, id int64, repo, note string) error
 		ApproveInstruction(ctx context.Context, id int64) error
 		RejectInstruction(ctx context.Context, id int64, reason string) error
 		DeleteInstruction(ctx context.Context, id int64) error
-		NewIssue(ctx context.Context, kind tracker.Category, text string, images, docs []tracker.Blob) (int64, error)
+		// NewIssue marks the issue filed from the phone when phone is true.
+		NewIssue(ctx context.Context, kind tracker.Category, text string, images, docs []tracker.Blob, phone bool) (int64, error)
 		IssueFile(id, aid int64) (path, kind string)
-		CommentIssue(ctx context.Context, id int64, text string, images, docs []tracker.Blob) (int64, error)
-		FilePhoneIssue(ctx context.Context, kind tracker.Category, text string) (int64, error)
-		// CommentFromPhone answers tracker.ErrState for an item that is no open issue.
-		CommentFromPhone(ctx context.Context, id int64, text string) error
+		// CommentIssue marks the comment written on the phone when phone is true.
+		CommentIssue(ctx context.Context, id int64, text string, images, docs []tracker.Blob, phone bool) (int64, error)
 		SayArea(ctx context.Context, agent, text string, images, docs []tracker.Blob) error
 		AreaFile(id int64, n int) (path, kind string)
 		ChatFiles(images, docs []tracker.Blob) ([]string, error)
@@ -83,8 +77,6 @@ const (
 )
 
 var (
-	wideID     = regexp.MustCompile(`^[a-z0-9]{1,32}$`)
-	wideRoute  = regexp.MustCompile(`^[A-Za-z0-9:._/%-]*$`)
 	repoArg    = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 	taskKeyArg = regexp.MustCompile(`^` + taskArg + `$`)
 	areaArg    = regexp.MustCompile(`^[a-z][a-z-]*$`)
@@ -241,247 +233,6 @@ func (s *Server) diffJSON(w http.ResponseWriter, r *http.Request) {
 	s.reply(w, r, func(ctx context.Context) (any, error) {
 		return s.desk.Diff(ctx, r.PathValue("key"), repo, branch, scope)
 	})
-}
-
-// widePost records the route a wide tab shows; an empty route from the same tab clears it.
-func (s *Server) widePost(w http.ResponseWriter, r *http.Request) {
-	id, route := r.PostFormValue("id"), r.PostFormValue("route")
-	if !wideID.MatchString(id) || !wideRoute.MatchString(route) {
-		s.answer(w, http.StatusBadRequest, "bad route")
-
-		return
-	}
-
-	s.ReportWide(id, route)
-	s.answer(w, http.StatusOK, answerOK)
-}
-
-type wideSeen struct {
-	route string
-	at    time.Time
-}
-
-// ReportWide records the route the wide tab id shows; an empty route clears that tab.
-func (s *Server) ReportWide(id, route string) {
-	s.wideMu.Lock()
-
-	was, had := s.wides[id]
-	changed := had && was.route != route || !had && route != ""
-
-	if route == "" {
-		delete(s.wides, id)
-	} else {
-		if s.wides == nil {
-			s.wides = map[string]wideSeen{}
-		}
-
-		s.wides[id] = wideSeen{route: route, at: time.Now()}
-	}
-
-	s.wideMu.Unlock()
-
-	if changed {
-		s.wideChanged()
-	}
-}
-
-// OnWide has f told the wide mode and route on each change.
-func (s *Server) OnWide(f func(on bool, route string)) { s.onWide = f }
-
-func (s *Server) wideChanged() {
-	s.Push()
-
-	if s.onWide != nil {
-		s.onWide(s.WideMode(), s.WideRoute())
-	}
-}
-
-// WideRoute is the route the wide tab reported last, "" when none.
-func (s *Server) WideRoute() string {
-	if t := s.wideTab(); t != nil {
-		return t.Route
-	}
-
-	return ""
-}
-
-// SetWideMode turns the page's wide mode on or off; off forgets every wide tab, as patrol closes them.
-func (s *Server) SetWideMode(on bool) {
-	s.wideMu.Lock()
-	changed := s.wideMode != on || !on && len(s.wides) > 0
-	s.wideMode = on
-
-	if !on {
-		s.wides = nil
-	}
-	s.wideMu.Unlock()
-
-	if changed {
-		s.wideChanged()
-	}
-}
-
-// WideMode reports whether the page's wide mode is on.
-func (s *Server) WideMode() bool {
-	s.wideMu.Lock()
-	defer s.wideMu.Unlock()
-
-	return s.wideMode
-}
-
-func (s *Server) wideTab() *WideTab {
-	s.wideMu.Lock()
-	defer s.wideMu.Unlock()
-
-	var last wideSeen
-
-	for _, w := range s.wides {
-		if w.at.After(last.at) {
-			last = w
-		}
-	}
-
-	if last.route == "" {
-		return nil
-	}
-
-	return &WideTab{Route: last.route, At: last.at.Unix()}
-}
-
-// askAnswer is the user's option on an ask; the CLI refuses it in sessions, so no session answers for the user, and
-// phoneAnswer narrows a phone's.
-func (s *Server) askAnswer(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	key, text := r.PostFormValue("key"), strings.TrimSpace(r.PostFormValue("text"))
-
-	if err != nil || id <= 0 || key == "" || len(text) > maxSay || !utf8.ValidString(text) {
-		s.answer(w, http.StatusBadRequest, "bad answer")
-
-		return
-	}
-
-	if s.desk == nil {
-		s.answer(w, http.StatusServiceUnavailable, errNoDesk.Error())
-
-		return
-	}
-
-	if onPhone(r.Context()) {
-		land, perr := s.phoneAnswer(r.Context(), id, key, text, r.PostFormValue("shots"))
-
-		switch {
-		case perr != nil:
-			s.refusePhoneFor(w, r, perr)
-
-			return
-		case land:
-			s.answerPhoneLand(w, r, id, key)
-
-			return
-		}
-	}
-
-	if status, msg := s.checkAnswer(r.Context(), id, key, text); status != http.StatusOK {
-		s.answer(w, status, msg)
-
-		return
-	}
-
-	images, docs, err := uploadedBlobs(r)
-	if err != nil {
-		s.answer(w, http.StatusBadRequest, err.Error())
-
-		return
-	}
-
-	err = s.desk.Answer(r.Context(), id, key, text, images, docs)
-	s.notePhoneAnswer(r.Context(), onAsk+strconv.FormatInt(id, 10), err)
-
-	if err != nil {
-		s.answer(w, answerStatus(err), err.Error())
-
-		return
-	}
-
-	s.noteUserAct(r.Context(), "answer", onAsk+strconv.FormatInt(id, 10))
-
-	s.answer(w, http.StatusOK, fmt.Sprintf("ask %d answered %s", id, key))
-}
-
-// checkAnswer holds the user's answer to the stored question block as an agent's is: 404 for none, 400 for a refusal.
-func (s *Server) checkAnswer(ctx context.Context, id int64, option, text string) (status int, msg string) {
-	q, err := s.desk.Question(ctx, id)
-	if err != nil {
-		return answerStatus(err), err.Error()
-	}
-
-	if err = q.Check(bus.Answer{Option: option, Text: text}); err != nil {
-		return http.StatusBadRequest, err.Error()
-	}
-
-	return http.StatusOK, ""
-}
-
-// taskAsk is the user's answer to the planner's open question: an option key, free text, or both.
-func (s *Server) taskAsk(w http.ResponseWriter, r *http.Request) {
-	key, id, option, text, ok := taskAskForm(r)
-	if !ok {
-		s.answer(w, http.StatusBadRequest, "bad answer")
-
-		return
-	}
-
-	if s.desk == nil {
-		s.answer(w, http.StatusServiceUnavailable, errNoDesk.Error())
-
-		return
-	}
-
-	if onPhone(r.Context()) {
-		if status, msg := s.phoneTaskAnswer(r.Context(), key, id, option, text); status != http.StatusOK {
-			s.refusePhone(w, r, status, msg)
-
-			return
-		}
-	}
-
-	if status, msg := s.checkAnswer(r.Context(), id, option, text); status != http.StatusOK {
-		s.answer(w, status, msg)
-
-		return
-	}
-
-	images, docs, err := uploadedBlobs(r)
-	if err != nil {
-		s.answer(w, http.StatusBadRequest, err.Error())
-
-		return
-	}
-
-	err = s.desk.AnswerTask(r.Context(), key, id, option, text, images, docs)
-	s.notePhoneAnswer(r.Context(), onTask+key, err)
-
-	if err != nil {
-		s.answer(w, answerStatus(err), err.Error())
-
-		return
-	}
-
-	s.noteUserAct(r.Context(), "answer", onTask+key)
-
-	s.answer(w, http.StatusOK, key+": answer sent to the planner")
-}
-
-// taskAskForm reads and checks an answer to the planner's question; ok is false for a form that cannot be one.
-func taskAskForm(r *http.Request) (key string, id int64, option, text string, ok bool) {
-	key = r.PathValue("key")
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	option, text = r.PostFormValue("key"), strings.TrimSpace(r.PostFormValue("text"))
-
-	ok = err == nil && id > 0 && taskKeyArg.MatchString(key) && (option != "" || text != "") &&
-		len(option) <= maxTarget && len(text) <= maxSay && utf8.ValidString(text) && utf8.ValidString(option)
-
-	return key, id, option, text, ok
 }
 
 func answerStatus(err error) int {
@@ -670,12 +421,6 @@ func (s *Server) instructionDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) issueNew(w http.ResponseWriter, r *http.Request) {
-	if onPhone(r.Context()) {
-		s.phoneIssueNew(w, r)
-
-		return
-	}
-
 	kind, text := tracker.Category(r.PostFormValue("kind")), strings.TrimSpace(r.PostFormValue("text"))
 	if !slices.Contains(tracker.Categories(), kind) || text == "" || len(text) > maxSay || !utf8.ValidString(text) {
 		s.answer(w, http.StatusBadRequest, "bad issue")
@@ -696,7 +441,18 @@ func (s *Server) issueNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id, err := s.desk.NewIssue(r.Context(), kind, text, images, docs)
+	phone := onPhone(r.Context())
+	if phone && !s.phoneWrites(w, r, s.phoneIssues) {
+		return
+	}
+
+	id, err := s.desk.NewIssue(r.Context(), kind, text, images, docs, phone)
+	if id != 0 {
+		s.notePhoneOutcome(r.Context(), actNewIssue, onIssue+strconv.FormatInt(id, 10), nil)
+	} else {
+		s.notePhoneOutcome(r.Context(), actNewIssue, "", err)
+	}
+
 	if err != nil && id != 0 {
 		err = fmt.Errorf("issue #%d filed; uploads: %w", id, err)
 	}
@@ -708,6 +464,12 @@ func (s *Server) issueNew(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.filed(w, id)
+}
+
+// filed answers a new issue with its id.
+func (s *Server) filed(w http.ResponseWriter, id int64) {
+	w.Header().Set("Content-Type", "application/json")
+	s.writeJSON(w, IssueReply{OK: true, Flash: fmt.Sprintf("issue #%d filed", id), Issue: id})
 }
 
 // chatNew runs the `chat` page command with the uploads stored and their paths added to its text.
@@ -768,7 +530,7 @@ func (s *Server) chatNew(w http.ResponseWriter, r *http.Request) {
 		args["text"] = raw
 	}
 
-	s.runCommand(w, cmd, &c, args)
+	s.runCommand(w, cmd, &c, args, onPhone(r.Context()))
 }
 
 // posted answers a post: bad uploads are the user's, other errors patrol's.
@@ -785,12 +547,6 @@ func (s *Server) posted(w http.ResponseWriter, err error, done string) {
 
 // issueComment is the user's comment on an issue, with screenshots (image) and documents (doc).
 func (s *Server) issueComment(w http.ResponseWriter, r *http.Request) {
-	if onPhone(r.Context()) {
-		s.phoneIssueComment(w, r)
-
-		return
-	}
-
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	text := strings.TrimSpace(r.PostFormValue("text"))
 
@@ -813,7 +569,13 @@ func (s *Server) issueComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err = s.desk.CommentIssue(r.Context(), id, text, images, docs)
+	phone := onPhone(r.Context())
+	if phone && !s.phoneWrites(w, r, s.phoneComments) {
+		return
+	}
+
+	_, err = s.desk.CommentIssue(r.Context(), id, text, images, docs, phone)
+	s.notePhoneOutcome(r.Context(), actComment, onIssue+strconv.FormatInt(id, 10), err)
 	s.commentDone(w, r, id, err)
 }
 
@@ -823,6 +585,8 @@ func (s *Server) commentDone(w http.ResponseWriter, r *http.Request, id int64, e
 		s.answer(w, http.StatusNotFound, err.Error())
 	case isCommentInput(err), errors.Is(err, tracker.ErrInvalid):
 		s.answer(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, tracker.ErrState):
+		s.answer(w, http.StatusConflict, err.Error())
 	case err != nil:
 		s.answer(w, http.StatusInternalServerError, err.Error())
 	default:
@@ -954,6 +718,17 @@ func (s *Server) issueDiff(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.reply(w, r, func(ctx context.Context) (any, error) { return s.desk.IssueDiff(ctx, id) })
+}
+
+func (s *Server) reviewDiff(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.Error(w, "bad review", http.StatusBadRequest)
+
+		return
+	}
+
+	s.reply(w, r, func(ctx context.Context) (any, error) { return s.desk.ReviewDiff(ctx, id) })
 }
 
 func (s *Server) issueView(w http.ResponseWriter, r *http.Request) {

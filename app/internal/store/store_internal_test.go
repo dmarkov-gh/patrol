@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -742,6 +743,78 @@ func TestOpenAheadOpens(t *testing.T) {
 
 	if got := countOf(t, again, `SELECT count(*) FROM gorp_migrations WHERE id = '99999999999999_x.sql'`); got != 1 {
 		t.Fatalf("unknown id count = %d, want it kept", got)
+	}
+}
+
+// Only the renovator rule's approval goes: an open renovator issue loses the user's after:groom unless a step added it.
+func TestRenovatorApprovalsMigration(t *testing.T) {
+	t.Parallel()
+
+	db, err := OpenUnmigrated(&paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = db.Close() }()
+
+	all := embedded(t)
+	k := slices.IndexFunc(all, func(m migration) bool { return strings.HasSuffix(m.ID, "_renovator_approvals.sql") })
+
+	if err = applyMigrations(t.Context(), db, all[:k]); err != nil {
+		t.Fatal(err)
+	}
+
+	const (
+		rule = `{"bind":"after:groom","by":"user"}`
+		code = `{"bind":"before:code","by":"user"}`
+	)
+
+	items := []struct {
+		id                    int
+		origin, state         string
+		approvals, want, step string
+	}{
+		{id: 1, origin: "area:renovator", state: "waiting", approvals: "[" + rule + "," + code + "]", want: "[" + code + "]"},
+		{id: 2, origin: "area:renovator", state: "new", approvals: "[" + rule + "]", want: "[]"},
+		{id: 3, origin: "user", state: "new", approvals: "[" + rule + "]"},
+		{id: 4, origin: "area:renovator", state: "new", approvals: "[" + rule + "]", step: `{"approve":["after:groom:user"]}`},
+		{id: 5, origin: "area:renovator", state: "new", approvals: "[" + rule + "]",
+			step: `{"others":[{"issue":5,"approve":["after:groom:user"]}]}`},
+		{id: 6, origin: "area:renovator", state: "groomed", approvals: "[" + rule + "]", want: "[]"},
+		{id: 7, origin: "area:renovator", state: "asking", approvals: "[" + rule + "]"},
+		{id: 8, origin: "area:renovator", state: "wontfix", approvals: "[" + rule + "]"},
+	}
+
+	for _, i := range items {
+		if _, err = db.ExecContext(t.Context(), `INSERT INTO item (id, kind, origin, state, category, title, body, approvals, created, updated, waiting_reason)
+			VALUES (?1, 'issue', ?2, ?3, 'friction', 't', '', ?4, 1, 1, iif(?3 = 'waiting', 'dep', ''))`,
+			i.id, i.origin, i.state, i.approvals); err != nil {
+			t.Fatal(err)
+		}
+
+		if i.step == "" {
+			continue
+		}
+
+		if _, err = db.ExecContext(t.Context(), `INSERT INTO item_step (item, attempt, step, round, role, started, ended, result, output)
+			VALUES (?, 0, 'triage', 1, 'steward', 1, 2, 'accept', ?)`, i.id, i.step); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err = applyMigrations(t.Context(), db, all[:k+1]); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, i := range items {
+		var got string
+		if err = db.QueryRowContext(t.Context(), `SELECT approvals FROM item WHERE id = ?`, i.id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+
+		if want := cmp.Or(i.want, i.approvals); got != want {
+			t.Errorf("#%d approvals = %s, want %s", i.id, got, want)
+		}
 	}
 }
 

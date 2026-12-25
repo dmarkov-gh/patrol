@@ -1,11 +1,13 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Menu, PageMenuContext, PairContext, type MenuItem } from '../../sdk'
+import { BoardFixture, Menu, PageMenuContext, PanelContext, type MenuItem } from '../../sdk'
 import { testBoard } from '../../sdk/testing'
-import { PatrolPage, patrolActions } from './patrol'
+import { PatrolPage as FindPage, patrolActions } from './patrol'
 
-import type { Board, PinBody, PinsView, PinView } from '../../sdk'
+import type { BlockView, Board, PinBody, PinsView, PinView } from '../../sdk'
+
+const PatrolPage = ({ view }: { view?: BlockView }) => <FindPage view={view} q="" setQ={() => {}} />
 
 const runMock = vi.hoisted(() => vi.fn(async () => true))
 const updateMock = vi.hoisted(() => vi.fn())
@@ -87,14 +89,6 @@ const labels = (el: Element | null) =>
     a => a.getAttribute('aria-label') ?? a.querySelector('.truncate')?.textContent,
   )
 
-const paired = (ui: React.ReactNode) => (
-  <PairContext.Provider value={{ paired: true, wideRoute: 'patrol' }}>{ui}</PairContext.Provider>
-)
-const navRows = (c: HTMLElement) =>
-  [...c.querySelectorAll('a')]
-    .filter(a => a.classList.contains('border-t'))
-    .map(a => a.querySelector('span')?.textContent)
-
 const open = async () => {
   render(<Menu items={patrolActions(testBoard({ version: 'v1.2' }))} />)
   fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
@@ -112,23 +106,43 @@ describe('PatrolPage', () => {
     ])
   })
 
-  it('draws the expanded block alone for a block view in an unpaired panel', () => {
+  it('draws the expanded block alone for a block view in the panel', () => {
     window.history.replaceState({}, '', '/')
     render(<PatrolPage view="runtime" />)
     expect(screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)).toEqual(['Runtime'])
     expect(screen.getByRole('link', { name: 'Collapse Runtime' })).toBeTruthy()
   })
 
-  it('draws the whole Patrol page, without Pins, for the pins view in a wide tab', () => {
-    window.history.replaceState({}, '', '/?wide')
+  it('draws the Pins block alone for the pins view in Bridge', () => {
     shown.pins = pinsOf(1)
-    try {
-      const { container } = render(<PatrolPage view="pins" />)
-      expect(container.querySelector('section#patrol-garage')).toBeTruthy()
-      expect(container.querySelector('section#patrol-pins')).toBeNull()
-    } finally {
-      window.history.replaceState({}, '', '/')
-    }
+    const { container } = render(
+      <PanelContext.Provider value={false}>
+        <PatrolPage view="pins" />
+      </PanelContext.Provider>,
+    )
+    expect(container.querySelector('section#patrol-pins')).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Collapse Pins' }).getAttribute('href')).toBe('#/patrol')
+    expect(container.querySelector('section#patrol-garage')).toBeNull()
+  })
+
+  it('draws the desk under the whole hero in Bridge, and none of Lookout’s blocks', async () => {
+    shown.pins = pinsOf(1)
+    await import('./desk')
+    const { container } = render(
+      <BoardFixture.Provider value={testBoard({ pins: shown.pins })}>
+        <PanelContext.Provider value={false}>
+          <PatrolPage />
+        </PanelContext.Provider>
+      </BoardFixture.Provider>,
+    )
+    const desk = await screen.findByRole('region', { name: 'Desk' })
+    const hero = at(container, '[data-hero]')
+    expect(hero.querySelector('[data-testid="title-buttons"]')).toBeTruthy()
+    expect(hero.textContent).toMatch(/crew/i)
+    expect(follows(hero, desk)).toBe(true)
+    expect(container.querySelectorAll('section#patrol-pins')).toHaveLength(1)
+    for (const id of ['patrol-engine', 'patrol-activity']) expect(container.querySelector('section#' + id)).toBeNull()
+    expect(block(container)).toBeNull()
   })
 
   it('flashes the anchored cause of the expanded Garage once its card has loaded', async () => {
@@ -151,28 +165,6 @@ describe('PatrolPage', () => {
       expect(screen.getByRole('link', { name: 'Open ' + name }).getAttribute('href')).toBe(
         '#/patrol/' + name.toLowerCase(),
       )
-  })
-
-  it('draws nav rows, not blocks, beside a wide tab', () => {
-    const { container } = render(
-      <PairContext.Provider value={{ paired: true, wideRoute: 'patrol' }}>
-        <PatrolPage />
-      </PairContext.Provider>,
-    )
-    for (const id of ['patrol-garage', 'patrol-engine', 'patrol-runtime', 'patrol-activity'])
-      expect(container.querySelector('section#' + id)).toBeNull()
-    const rows = [...container.querySelectorAll('a')].filter(a => a.classList.contains('border-t'))
-    expect(rows.map(a => a.querySelector('span')?.textContent)).toEqual([
-      'Garage',
-      'Engine',
-      'Runtime',
-      'Deliveries',
-      'Subscriptions',
-      'Events',
-      'Instructions',
-      'Critters',
-    ])
-    expect(rows[0]?.textContent).toContain('1 new')
   })
 
   it('leads the Config and Instructions rows to their feature pages and Critters to its page', () => {
@@ -221,20 +213,16 @@ describe('PatrolHero page menu', () => {
 })
 
 describe('PatrolPage notices', () => {
-  it('draws no notice in the paired panel', () => {
-    shown.alerts = [{ id: 'usage:work', text: 'work account: 91%', notice: true }]
-    render(paired(<PatrolPage />))
-    expect(screen.queryByText('work account: 91%')).toBeNull()
-  })
-
-  it('lists a notice alert with Dismiss in the unpaired panel', () => {
+  it('lists a notice alert with Dismiss in the panel', () => {
     shown.alerts = [
       { id: 'usage:work', text: 'work account: 91%', notice: true },
       { id: 'gitlab', text: 'gitlab: 502' },
     ]
     const { container } = render(<PatrolPage />)
+    const block = at(container, '#patrol-notices')
+    expect(block.querySelector('h2')?.textContent).toBe('Notices1')
+    expect(follows(block, at(container, '#patrol-garage'))).toBe(true)
     const text = screen.getByText('work account: 91%')
-    expect(container.querySelector('#patrol-garage')?.contains(text) ?? false).toBe(false)
     expect(text.closest('[class*="line-clamp"]')).toBeNull()
     expect(screen.queryByText('gitlab: 502')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
@@ -335,33 +323,6 @@ describe('PatrolPage pins', () => {
     for (const id of ['patrol-garage', 'patrol-engine', 'patrol-activity'])
       expect(container.querySelector('section#' + id)).toBeTruthy()
     expect(String(reported.mock.calls[0]?.[0])).toMatch(/^pin:9: /)
-  })
-
-  it('paired panel draws the pins block before Garage at top, a broken pin left out, no Pins row', () => {
-    shown.pins = pinsOf(3, { items: [pin(1), pin(2, { broken: 'gone' }), pin(3)] })
-    const { container } = render(paired(<PatrolPage />))
-    expect(labels(block(container))).toEqual(['pin 1', 'pin 3'])
-    expect(follows(at(container, '[data-place]'), at(container, 'a.border-t'))).toBe(true)
-    expect(navRows(container)).toEqual([
-      'Garage',
-      'Engine',
-      'Runtime',
-      'Deliveries',
-      'Subscriptions',
-      'Events',
-      'Instructions',
-      'Critters',
-    ])
-  })
-
-  it('paired panel draws the pins block after Critters at bottom, a skeleton while loading', () => {
-    shown.pins = pinsOf(2, { place: 'bottom' })
-    const { container, unmount } = render(paired(<PatrolPage />))
-    expect(follows(at(container, 'a[href="#/patrol/critters"]'), at(container, '[data-place]'))).toBe(true)
-    unmount()
-    shown.pins = undefined
-    const loading = render(paired(<PatrolPage />))
-    expect(loading.container.querySelector('[aria-busy]')).toBeTruthy()
   })
 })
 

@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +16,7 @@ import (
 )
 
 // freeAddr is a loopback address nothing listens on.
-func freeAddr(t *testing.T) (addr string, port int) {
+func freeAddr(t *testing.T) string {
 	t.Helper()
 
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -25,20 +24,9 @@ func freeAddr(t *testing.T) (addr string, port int) {
 		t.Skipf("no local port in this sandbox: %v", err)
 	}
 
-	addr = l.Addr().String()
-	_ = l.Close()
+	defer func() { _ = l.Close() }()
 
-	_, p, err := net.SplitHostPort(addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	port, err = strconv.Atoi(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return addr, port
+	return l.Addr().String()
 }
 
 func TestRemoteEntry(t *testing.T) {
@@ -46,8 +34,8 @@ func TestRemoteEntry(t *testing.T) {
 
 	const host = "patrol.tail0.ts.net"
 
-	page, _ := freeAddr(t)
-	raddr, _ := freeAddr(t)
+	page := freeAddr(t)
+	raddr := freeAddr(t)
 	hosts, ports := remoteGate(host, raddr)
 
 	for _, c := range []struct {
@@ -187,11 +175,25 @@ func serveTailnet(t *testing.T, addr, host string) {
 func TestLoopbackEntry(t *testing.T) {
 	t.Parallel()
 
-	addr, port := freeAddr(t)
+	addr := freeAddr(t)
+	checkUnserved(t, addr, loopbackEntry(addr))
+}
+
+func TestViewEntry(t *testing.T) {
+	t.Parallel()
+
+	addr := freeAddr(t)
+	checkUnserved(t, addr, viewEntry(addr))
+}
+
+// checkUnserved holds entry e of the page at addr, which nothing serves, to the page checks: only the probe of its
+// listener is skipped.
+func checkUnserved(t *testing.T, addr string, e security.Entry) { //nolint:gocritic // a test's value
+	t.Helper()
 
 	env := &security.Env{
-		Gate:    gate.Env{Root: t.TempDir(), Web: addr, WebPorts: []int{port}},
-		Entries: []security.Entry{loopbackEntry(addr)},
+		Gate:    gate.Env{Root: t.TempDir(), Web: addr, WebPorts: pagePorts(addr)},
+		Entries: []security.Entry{e},
 	}
 
 	for _, c := range security.PageChecks() {

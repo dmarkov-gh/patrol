@@ -107,7 +107,7 @@ type (
 // DefaultConfig is what the docker section decodes over: nothing managed.
 func DefaultConfig() *Config {
 	return &Config{
-		Status: []string{dockerCLI, "info"}, Containers: []string{dockerCLI, psCmd, "-q"},
+		Status: strings.Fields("docker info --format {{.ServerVersion}}"), Containers: []string{dockerCLI, psCmd, "-q"},
 		Ps:    strings.Fields("docker ps -a --no-trunc --format json"),
 		Stats: strings.Fields("docker stats --no-stream --format json"),
 		Df:    strings.Fields("docker system df --format json"),
@@ -205,6 +205,13 @@ func ReadsUp(reg *checks.Registry, names []string) bool {
 	}
 
 	return true
+}
+
+// ReadsDown says some named check reads down in reg; an unanswered or missing one does not.
+func ReadsDown(reg *checks.Registry, names []string) bool {
+	return slices.ContainsFunc(reg.Statuses(), func(s checks.Status) bool {
+		return s.State == checks.Down && slices.Contains(names, s.Name)
+	})
 }
 
 // RunChecks runs the named checks now, resting ones too.
@@ -589,7 +596,7 @@ type Row struct {
 	TriedAt   time.Time
 	Requested string
 	Error     string
-	// SleptAt is when patrol stopped the feature on purpose; zero while it is up.
+	// SleptAt is when patrol stopped the feature or found it down and unneeded; zero while it is up.
 	SleptAt time.Time
 }
 

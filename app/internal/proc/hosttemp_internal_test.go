@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -12,6 +13,27 @@ var errNoGetconf = errors.New("no getconf")
 
 func lookupTemp(out string, err error) func(context.Context) (string, error) {
 	return func(context.Context) (string, error) { return out, err }
+}
+
+func TestTempVars(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{filepath.Join(dir, "none"), file} {
+		if got := TempVars(path); got != nil {
+			t.Errorf("%s: got %v", path, got)
+		}
+	}
+
+	if got, want := TempVars(dir), []string{"TMPDIR=" + dir, "GOTMPDIR=" + dir}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
 }
 
 func TestUseHostTemp(t *testing.T) {

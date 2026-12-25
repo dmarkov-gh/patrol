@@ -91,6 +91,7 @@ function RepoLine({ f, mrs }: { f: RepoFact; mrs: number }) {
   ].filter(Boolean)
   return (
     <a
+      data-list-row
       href={repoHref(f.repo)}
       className={clsx(
         'flex min-w-0 items-center border-t border-line first:border-t-0 hover:bg-hover',
@@ -99,8 +100,8 @@ function RepoLine({ f, mrs }: { f: RepoFact; mrs: number }) {
     >
       <FolderGit2 className="size-4 flex-none text-mute" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate font-mono text-[14px]">{f.repo}</span>
-        <span className="block text-[12px] break-words text-mute">{line.join(' · ')}</span>
+        <span className="block truncate font-mono text-14">{f.repo}</span>
+        <span className="block text-12 break-words text-mute">{line.join(' · ')}</span>
       </span>
       <Tag tone={syncTone(sync)}>{sync}</Tag>
       <ChevronRight className="size-3.5 flex-none text-faint" />
@@ -178,7 +179,7 @@ export function ReposList() {
         />
       </div>
       <div className="flex min-w-0 flex-col gap-3">
-        <div className={clsx('flex min-w-0 flex-wrap items-center gap-2', panel && 'px-3')}>
+        <div data-sub-block="Filters" className={clsx('flex min-w-0 flex-wrap items-center gap-2', panel && 'px-3')}>
           <div className="relative max-w-60 min-w-32 flex-1">
             <Search className="absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-faint" />
             <input
@@ -187,7 +188,8 @@ export function ReposList() {
               placeholder="Search repo or tag"
               aria-label="Search repo or tag"
               type="search"
-              className="h-7 w-full rounded-lg border border-line bg-panel pr-2 pl-8 text-[13px] outline-none focus:border-accent/60"
+              data-page-search
+              className="h-7 w-full rounded-lg border border-line bg-panel pr-2 pl-8 text-body outline-none focus:border-accent/60"
             />
           </div>
           {menu('Sync', sync, setSync, [
@@ -207,7 +209,7 @@ export function ReposList() {
             ]),
           ])}
         </div>
-        <div className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
+        <div data-sub-block="Repos" className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
           {visible.map(f => (
             <RepoLine key={f.repo} f={f} mrs={Object.values(repoWork(b, f.repo)).reduce((n, l) => n + l.length, 0)} />
           ))}
@@ -215,7 +217,7 @@ export function ReposList() {
             <button
               type="button"
               onClick={() => setMore(true)}
-              className="cursor-pointer border-t border-line px-3 py-2.5 text-left text-[13px] text-accent hover:bg-hover"
+              className="cursor-pointer border-t border-line px-3 py-2.5 text-left text-body text-accent hover:bg-hover"
             >
               Show more {shown.length - visible.length}
             </button>

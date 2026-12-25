@@ -1,4 +1,4 @@
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TEST_NICKS, testBoard } from '../fixtures/test-board'
@@ -6,7 +6,6 @@ import { updateTrail } from '../lib/update-trail'
 import { freezeTrailClock } from '../test-clock'
 import { Header } from './header'
 import { NAV, navActive } from './nav'
-import { PairContext } from './wide-link'
 
 import type { Cause, FeatureRow, Job } from '../api/web'
 import type { Board, IssueRow } from '../lib/types'
@@ -30,8 +29,91 @@ describe('Header', () => {
       'Reviews',
       'Available',
       'Command palette (⌘K)',
-      'Wide mode',
+      'Switch to Bridge',
     ])
+  })
+
+  it('draws the keycaps of its keys in Bridge only, and answers none while still', () => {
+    const at = (panel: boolean, still?: boolean) => {
+      const { container, unmount } = render(
+        <Header panel={panel} still={still} route={['tasks']} b={testBoard()} link={LINK} onPalette={() => {}} />,
+      )
+      const caps = [...container.querySelectorAll('kbd')].map(k => k.textContent)
+      fireEvent.keyDown(document.body, { key: 'u', code: 'KeyU' })
+      const open = !!screen.queryByRole('menu')
+      unmount()
+      return { caps, open }
+    }
+    expect(at(true)).toEqual({ caps: [], open: false })
+    const live = at(false)
+    expect(live.caps.slice(0, 4)).toEqual(['1', '2', '3', '4'])
+    expect(live.caps).toContain('u')
+    expect(live.open).toBe(true)
+    expect(at(false, true).open).toBe(false)
+  })
+
+  describe('the Lookout and Bridge switch', () => {
+    beforeEach(() => runMock.mockClear())
+    afterEach(() => {
+      history.replaceState(null, '', '/')
+      document.head.querySelectorAll('meta[name^="patrol-"]').forEach(m => m.remove())
+    })
+
+    const tapSwitch = (panel: boolean) => {
+      const { container, unmount } = render(
+        <Header panel={panel} route={['task', 'K-1']} b={testBoard()} link={LINK} onPalette={() => {}} />,
+      )
+      const button = container.querySelector<HTMLButtonElement>('[aria-label^="Switch to"]')
+      button?.click()
+      unmount()
+      return button?.getAttribute('aria-label') ?? null
+    }
+
+    it('switches Lookout to Bridge on the route', () => {
+      expect(tapSwitch(true)).toBe('Switch to Bridge')
+      expect(runMock).toHaveBeenCalledWith('bridge', { route: 'task/K-1' })
+    })
+
+    it('switches the Bridge tab back to Lookout on the route', () => {
+      history.replaceState(null, '', '/?in=cmux&bridge')
+      expect(tapSwitch(false)).toBe('Switch to Lookout')
+      expect(runMock).toHaveBeenCalledWith('lookout', { route: 'task/K-1' })
+    })
+
+    it('draws none in Bridge outside the Bridge tab or on a full phone', () => {
+      expect(tapSwitch(false)).toBeNull()
+      for (const [name, content] of [
+        ['patrol-entry', 'tailnet'],
+        ['patrol-transport', 'serve'],
+        ['patrol-token', 'tok'],
+      ]) {
+        const meta = document.createElement('meta')
+        meta.name = name
+        meta.content = content
+        document.head.append(meta)
+      }
+      expect(tapSwitch(true)).toBeNull()
+      history.replaceState(null, '', '/?in=cmux&bridge')
+      expect(tapSwitch(false)).toBeNull()
+      expect(runMock).not.toHaveBeenCalled()
+    })
+
+    it('draws no label on the current tab of a full phone, keeping its name', () => {
+      for (const [name, content] of [
+        ['patrol-entry', 'tailnet'],
+        ['patrol-transport', 'serve'],
+        ['patrol-token', 'tok'],
+      ]) {
+        const meta = document.createElement('meta')
+        meta.name = name
+        meta.content = content
+        document.head.append(meta)
+      }
+      const { container } = render(<Header panel route={['tasks']} b={testBoard()} link={LINK} onPalette={() => {}} />)
+      const current = container.querySelector('nav a[aria-current="page"]')
+      expect(current?.textContent).not.toContain('Tasks')
+      expect(current && label(current)).toBe('Tasks')
+    })
   })
 
   it('reads the feature labels before the board loads', () => {
@@ -173,32 +255,6 @@ describe('Header', () => {
     })
   })
 
-  describe('wide return', () => {
-    const tapWide = (paired: boolean, route: string[], href: string) => {
-      const pair = { paired, wideRoute: 'issues/board' }
-      const { container } = render(
-        <PairContext.Provider value={pair}>
-          <Header panel route={route} b={testBoard()} link={LINK} onPalette={() => {}} />
-        </PairContext.Provider>,
-      )
-      const link = container.querySelector(`a[href="${href}"]`)
-      if (link) fireEvent.click(link)
-    }
-
-    beforeEach(() => runMock.mockClear())
-
-    it('returns the wide tab to the current section on a tap of its link', () => {
-      tapWide(true, ['issues'], '#/issues')
-      expect(runMock).toHaveBeenCalledWith('wide', { route: 'issues' })
-    })
-
-    it('leaves another section and the unpaired panel alone', () => {
-      tapWide(true, ['tasks'], '#/issues')
-      tapWide(false, ['issues'], '#/issues')
-      expect(runMock).not.toHaveBeenCalledWith('wide', expect.anything())
-    })
-  })
-
   describe('still and flash', () => {
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
 
@@ -271,5 +327,26 @@ describe('Header in the update trail', () => {
     act(fire)
     expect(noted('Header')).toBe(before + 1)
     scroll.mockRestore()
+  })
+
+  it('masks the nav at 390px only while a link lies past its right edge', () => {
+    firingResize()
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(500)
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(390)
+    try {
+      const { container } = render(
+        <Header panel route={['reviews']} b={testBoard()} link={LINK} onPalette={() => {}} />,
+      )
+      const nav = container.querySelector('nav')
+      if (!nav) throw new Error('no nav')
+      const masked = () => nav.className.includes('mask-image')
+      expect(masked()).toBe(true)
+      nav.scrollLeft = 110
+      act(() => void nav.dispatchEvent(new Event('scroll')))
+      expect(masked()).toBe(false)
+    } finally {
+      scroll.mockRestore()
+      client.mockRestore()
+    }
   })
 })

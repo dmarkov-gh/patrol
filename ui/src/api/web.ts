@@ -138,10 +138,52 @@ export interface FeedLine {
 }
 
 //////////
+// source: calls.go
+
+export interface CallRow {
+  id: number /* int64 */;
+  at: number /* int64 */;
+  session: string;
+  who: string;
+  tool: string;
+  kind: string;
+  target: string;
+  command: string;
+  status: string;
+  run_ms?: number /* int64 */;
+  item?: number /* int64 */;
+  item_kind?: string;
+  task?: string;
+}
+export interface CallPage {
+  entries: CallRow[];
+  total: number /* int */;
+  before?: string;
+  window: number /* int */;
+  kinds: string[];
+  statuses: string[];
+  bare?: boolean;
+}
+export const CallDenied = "denied";
+export interface CallFilter {
+  Session: string;
+  Agent: string;
+  Task: string;
+  Kind: string;
+  Target: string;
+  Status: string;
+  Item: number /* int64 */;
+  From: number /* int64 */;
+  To: number /* int64 */;
+}
+export type Calls = unknown;
+
+//////////
 // source: dashboard.go
 
 export interface Dashboard {
   token: string;
+  boot: string;
   state: string;
   tone: Tone;
   step?: string;
@@ -165,7 +207,6 @@ export interface Dashboard {
   controls: ControlRow[];
   leaders: LeaderCard[];
   tasks: TaskCard[];
-  designs?: { [key: string]: PendingDesign};
   rules: RuleRow[];
   areas: AreaCard[];
   security: Security;
@@ -175,8 +216,6 @@ export interface Dashboard {
   repo_facts: RepoFact[];
   instruction_use: InstructionUse[];
   instruction_targets: InstructionTarget[];
-  wide?: WideTab;
-  wide_mode?: boolean;
   user_acts?: UserAct[];
   alerts: Alert[];
   causes: Cause[];
@@ -216,6 +255,7 @@ export interface Dashboard {
   ahead?: AheadCommit[];
   patrol_release?: PatrolRelease;
   patrol_pulls?: PatrolPull[];
+  deputy?: DeputyBoard;
   built_at?: number /* int64 */;
   routes: string[];
 }
@@ -260,6 +300,97 @@ export interface PatrolPull {
   sha?: string;
   stuck?: boolean;
 }
+export interface DeputyBoard {
+  level: string;
+  trial?: boolean;
+  levels: DeputyLevelRow[];
+  judging?: DeputyRun[];
+  decisions?: DeputyDecision[];
+  today_tokens: number /* int64 */;
+  left?: DeputyLeft[];
+  history?: DeputyDialogue[];
+  standing?: DeputyStandingRow[];
+}
+export interface DeputyLevelRow {
+  level: string;
+  does: string;
+  tokens?: number /* int64 */;
+  measured?: boolean;
+}
+export interface DeputyRun {
+  ask: number /* int64 */;
+  item: number /* int64 */;
+  title: string;
+  approver: string;
+  since: number /* int64 */;
+}
+export interface DeputyDecision {
+  id?: number /* int64 */;
+  ask?: number /* int64 */;
+  item: number /* int64 */;
+  title: string;
+  step?: string;
+  act: string;
+  outcome: string;
+  hidden?: boolean;
+  pick?: string;
+  result?: string;
+  by?: string[];
+  why?: string;
+  tokens?: number /* int64 */;
+  at: number /* int64 */;
+}
+export interface DeputyLeft {
+  id: number /* int64 */;
+  ask?: number /* int64 */;
+  item: number /* int64 */;
+  title: string;
+  step?: string;
+  question?: string;
+  act: string;
+  why: string;
+  at: number /* int64 */;
+}
+export interface DeputyDialogue {
+  ask: number /* int64 */;
+  item: number /* int64 */;
+  title: string;
+  step?: string;
+  question?: string;
+  asked?: number /* int64 */;
+  verdicts?: DeputyVerdict[];
+  told?: string;
+  why?: string;
+  answered?: number /* int64 */;
+  by?: string;
+  grounds?: string;
+  answer?: string;
+  text?: string;
+  tokens?: number /* int64 */;
+  outcome: string;
+}
+export interface DeputyVerdict {
+  approver: string;
+  level: number /* int */;
+  started: number /* int64 */;
+  ended?: number /* int64 */;
+  tokens?: number /* int64 */;
+  hidden?: boolean;
+  result?: string;
+  pick?: string;
+  note?: string;
+  reason?: string;
+  facts?: DeputyFact[];
+}
+export interface DeputyFact {
+  path: string;
+  fact: string;
+}
+export interface DeputyStandingRow {
+  id: number /* int64 */;
+  decision: string;
+  at: number /* int64 */;
+}
 export interface ReleaseRun {
   tag: string;
   sha?: string;
@@ -270,10 +401,6 @@ export interface ReleaseRun {
   page?: string;
   page_why?: string;
   page_retry?: boolean;
-  at: number /* int64 */;
-}
-export interface WideTab {
-  route: string;
   at: number /* int64 */;
 }
 export interface Alert {
@@ -318,8 +445,6 @@ export interface LeaderCard {
   running?: boolean;
   debriefs?: number /* int */;
   last?: string;
-  runs?: area.Run[];
-  messages?: area.Message[];
   talk?: TalkRow[];
   cards: tracker.ItemSummary[];
   holders?: string[];
@@ -477,6 +602,23 @@ export interface InstructionUse {
   limit: number /* int */;
   over?: boolean;
 }
+export interface BoardHealth {
+  figures?: HealthFigure[];
+  findings?: HealthFinding[];
+}
+export interface HealthFigure {
+  name: string;
+  label: string;
+  value?: string;
+  usual?: string;
+  off?: boolean;
+}
+export interface HealthFinding {
+  rule: string;
+  subject: string;
+  text: string;
+  since: number /* int64 */;
+}
 export interface AreaCard {
   area: area.Area;
   profile?: string;
@@ -495,6 +637,7 @@ export interface AreaCard {
   oldest?: number /* int64 */;
   cites?: tracker.RuleCite[];
   wait?: AreaWait;
+  health?: BoardHealth;
 }
 export interface AreaWait {
   reason?: string;
@@ -719,6 +862,7 @@ export interface Job {
   paused?: boolean;
   held?: string;
   area_run?: number /* int64 */;
+  can?: Cans;
   queued_by?: string;
   queued_why?: string;
   net?: boolean;
@@ -737,6 +881,7 @@ export interface OpenEpic {
   key: string;
   url?: string;
   summary: string;
+  why?: string;
   status: string;
   act?: Act;
   can: Cans;
@@ -768,6 +913,7 @@ export interface TaskRow {
   tone: Tone;
   planner: boolean;
   no_card?: boolean;
+  closed?: boolean;
   you?: boolean;
   asks?: boolean;
   stopping?: string;
@@ -1025,6 +1171,10 @@ export interface AwakeView {
   at?: number /* int64 */;
   error?: string;
   holders?: AwakeHolder[];
+  mode?: string;
+  until?: number /* int64 */;
+  locked?: boolean;
+  display_off?: boolean;
 }
 export interface AwakeHolder {
   pid: number /* int */;
@@ -1038,6 +1188,7 @@ export interface ResearchRow {
   title: string;
   at: number /* int64 */;
   files: string[];
+  can?: Cans;
   act?: Act;
 }
 export interface SessionRow {
@@ -1049,6 +1200,7 @@ export interface SessionRow {
   wind?: string;
   busy?: boolean;
   ctx?: number /* int */;
+  tokens?: number /* int */;
   clear?: string;
   call?: boolean;
   item?: string;
@@ -1058,6 +1210,10 @@ export interface SessionRow {
   epoch?: number /* int64 */;
   agents?: AgentRow[];
   shells?: ShellRow[];
+  profile?: string;
+  remote?: boolean;
+  title?: string;
+  bridge?: string;
 }
 export interface AgentRow {
   id: string;
@@ -1098,6 +1254,8 @@ export interface MRRow {
   ci_running?: boolean;
   act?: Act;
   part?: tracker.MRPart;
+  blocked?: string;
+  approval_reset?: boolean;
 }
 export interface ReleaseRow {
   name: string;
@@ -1237,7 +1395,9 @@ export const CanPage = "page";
 export const CanApprove = "approve";
 export const CanNeedWork = "need-work";
 export const CanResumable = "resumable";
-export type Can = typeof CanStart | typeof CanBegin | typeof CanStop | typeof CanRestart | typeof CanTaskResume | typeof CanTaskChat | typeof CanForce | typeof CanCard | typeof CanSeen | typeof CanDrop | typeof CanPurge | typeof CanRelease | typeof CanStage | typeof CanRebase | typeof CanMerge | typeof CanTags | typeof CanDraft | typeof CanReviewers | typeof CanTag | typeof CanUntrack | typeof CanProd | typeof CanNow | typeof CanCancel | typeof CanDelete | typeof CanShell | typeof CanExtend | typeof CanRun | typeof CanSkip | typeof CanPage | typeof CanApprove | typeof CanNeedWork | typeof CanResumable;
+export const CanContinue = "continue";
+export const CanFresh = "fresh";
+export type Can = typeof CanStart | typeof CanBegin | typeof CanStop | typeof CanRestart | typeof CanTaskResume | typeof CanTaskChat | typeof CanForce | typeof CanCard | typeof CanSeen | typeof CanDrop | typeof CanPurge | typeof CanRelease | typeof CanStage | typeof CanRebase | typeof CanMerge | typeof CanTags | typeof CanDraft | typeof CanReviewers | typeof CanTag | typeof CanUntrack | typeof CanProd | typeof CanNow | typeof CanCancel | typeof CanDelete | typeof CanShell | typeof CanExtend | typeof CanRun | typeof CanSkip | typeof CanPage | typeof CanApprove | typeof CanNeedWork | typeof CanResumable | typeof CanContinue | typeof CanFresh;
 export const ActStateQueued = "queued";
 export const ActStateRunning = "running";
 export const ActStateDone = "done";
@@ -1263,10 +1423,12 @@ export interface Dump {
   issues: { [key: number /* int64 */]: tracker.ItemView};
   tasks: { [key: string]: TaskDetail | undefined};
   reviews: { [key: string]: ReviewDetail | undefined};
+  review_diffs?: { [key: string]: Diff | undefined};
   deliveries: DeliveryRow[];
   subscriptions: SubscriptionRow[];
   records?: { [key: string]: RecordView | undefined};
   record_pages?: { [key: string]: RecordPage | undefined};
+  calls?: CallPage;
   job_runs?: { [key: string]: jobrun.Page | undefined};
   check_runs?: { [key: string]: CheckRunPage | undefined};
   banter?: { [key: string]: BanterPage | undefined};
@@ -1283,236 +1445,6 @@ export interface Dump {
 }
 
 //////////
-// source: phoneissue.go
-
-export interface PhoneIssue {
-  id: number /* int64 */;
-  title: string;
-  body?: string;
-  category?: string;
-  size?: string;
-  state: string;
-  step?: string;
-  wait?: string;
-  created: number /* int64 */;
-  from_phone?: boolean;
-  triage?: PhoneReport;
-  groom?: PhoneReport;
-  done_when: string[];
-  steps: PhoneStep[];
-  asks: PhoneQuestion[];
-  comments: PhoneComment[];
-  shots: PhoneShot[];
-}
-export interface PhoneReport {
-  at: number /* int64 */;
-  result: string;
-  text: string;
-}
-export interface PhoneStep {
-  id: number /* int64 */;
-  step: string;
-  attempt: number /* int */;
-  round: number /* int */;
-  result?: string;
-  started: number /* int64 */;
-  ended?: number /* int64 */;
-}
-export interface PhoneQuestion {
-  id: number /* int64 */;
-  at: number /* int64 */;
-  step?: number /* int64 */;
-  question: string;
-  options: PhoneOption[];
-  answered?: number /* int64 */;
-  answer_key?: string;
-  answer_text?: string;
-  refused?: string;
-  shots_hash?: string;
-  land?: PhoneLand;
-}
-export interface PhoneOption {
-  key: string;
-  label: string;
-  reply?: boolean;
-  refused?: string;
-}
-export interface PhoneLand {
-  tree: string;
-  behind?: boolean;
-  files: string[];
-  report?: PhoneReport;
-  checks?: PhoneReport;
-  review?: PhoneReview;
-}
-export interface PhoneReview {
-  at: number /* int64 */;
-  blockers: number /* int */;
-  shoulds: number /* int */;
-  nits: number /* int */;
-}
-export interface PhoneComment {
-  id: number /* int64 */;
-  at: number /* int64 */;
-  author: string;
-  body: string;
-  reply_to?: number /* int64 */;
-  from_phone?: boolean;
-}
-export interface PhoneShot {
-  id: number /* int64 */;
-  kind: string;
-  step?: number /* int64 */;
-  at: number /* int64 */;
-  name?: string;
-}
-export interface PhoneRefusedReply extends Reply {
-  moved?: boolean;
-}
-
-//////////
-// source: pocketrows.go
-
-export interface PocketHead {
-  role: string;
-  name: string;
-  intake: boolean;
-  cards: number /* int64 */[];
-}
-export interface PocketCard {
-  id: number /* int64 */;
-  kind: string;
-  category: string;
-  origin: string;
-  title: string;
-  repo?: string;
-  size?: string;
-  created: number /* int64 */;
-  updated: number /* int64 */;
-  state: string;
-  waiting: PocketWaiting;
-  attempt: number /* int */;
-  column?: string;
-  extra?: PocketExtra;
-  held?: string;
-  held_for?: number /* int64 */[];
-  frozen?: string;
-  slot_wait?: boolean;
-  queue?: number /* int */;
-  next_step?: string;
-  preparing?: string;
-  move?: string;
-  landing?: boolean;
-  approvals?: PocketApproval[];
-  ask?: PocketAsk;
-  trail?: PocketStep[];
-}
-export interface PocketWaiting {
-  reason?: string;
-  ref?: string;
-}
-export interface PocketExtra {
-  author?: string;
-  unseen?: boolean;
-}
-export interface PocketApproval {
-  bind: string;
-  by: string;
-  step?: string;
-  ask?: number /* int64 */;
-  open?: boolean;
-  handed?: boolean;
-}
-export interface PocketAsk {
-  id: number /* int64 */;
-  question: string;
-  options: PocketOption[];
-  answered?: number /* int64 */;
-}
-export interface PocketOption {
-  key: string;
-  label: string;
-  action?: string;
-}
-export interface PocketStep {
-  id: number /* int64 */;
-  attempt: number /* int */;
-  step: string;
-  round: number /* int */;
-  result?: string;
-  started: number /* int64 */;
-  ended?: number /* int64 */;
-}
-export interface PocketTask {
-  key: string;
-  summary: string;
-  stage: string;
-  asks?: boolean;
-  design?: boolean;
-  planner?: boolean;
-  parts: PocketPart[];
-}
-export interface PocketPart {
-  id: number /* int64 */;
-  name?: string;
-  repo?: string;
-  title: string;
-  state: string;
-  waiting: PocketWaiting;
-  asks?: PocketAsk[];
-}
-export interface PocketTaskGroup {
-  name: string;
-  open: boolean;
-  tasks: PocketTaskRow[];
-}
-export interface PocketTaskRow {
-  key: string;
-  summary: string;
-  line: string;
-  stage?: string;
-  tone: Tone;
-  planner: boolean;
-  you?: boolean;
-  asks?: boolean;
-  stopping?: string;
-  chat?: string;
-  news: string[];
-  fresh?: boolean;
-  seen_id?: number /* int64 */;
-  can: Cans;
-  epic?: PocketEpic;
-}
-export interface PocketEpic {
-  design?: boolean;
-}
-export interface PocketArea {
-  area: PocketAgent;
-}
-export interface PocketAgent {
-  agent: string;
-  name: string;
-  title: string;
-  critter: PocketCritter;
-}
-export interface PocketCritter {
-  kind: string;
-  name?: string;
-}
-export interface PocketProposal {
-  id: number /* int64 */;
-  owner: string;
-  author: string;
-  target: string;
-  repo?: string;
-  branch?: string;
-  path: string;
-  why: string;
-  state: string;
-  stale?: boolean;
-}
-
-//////////
 // source: record.go
 
 export interface RecordView {
@@ -1520,6 +1452,7 @@ export interface RecordView {
   id: string;
   owner: string;
   fields: RecordField[];
+  links?: RecordRef[];
   in: RecordIn[];
 }
 export interface RecordIn {
@@ -1671,6 +1604,18 @@ export interface Proposal {
   patch?: string;
   cut?: boolean;
   error?: string;
+  setting?: ProposalSetting;
+}
+export interface ProposalSetting {
+  agent: string;
+  key: string;
+  now: string;
+  value: string;
+  why: string;
+  reading: string;
+  expect: string;
+  risk: string;
+  read_after: string;
 }
 export interface Tree {
   dir: string;

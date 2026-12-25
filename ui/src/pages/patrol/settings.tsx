@@ -4,8 +4,11 @@ import { useState } from 'react'
 
 import { AutoToggle } from '../../features/docker'
 import { pinsFold, pinsPlace, PinsSettings, SEG_BOX, segCls } from '../../features/pins'
+import { run } from '../../lib/api'
+import { fullPhone } from '../../lib/entry'
 import { href, usePanel } from '../../lib/route'
 import { useAvailable, useBoard, usePersistent } from '../../lib/store'
+import { textSize } from '../../lib/text-size'
 import { parseTheme, type Theme } from '../../lib/theme'
 import { useAction } from '../../ui/cmd'
 import { PageHead } from '../../ui/page-head'
@@ -25,14 +28,14 @@ const THEMES: [Theme, string][] = [
   ['light', 'Light'],
 ]
 
-const ROW = 'flex min-w-0 items-center gap-2 border-t border-line px-3 py-2 text-[13px] first:border-t-0'
+const ROW = 'flex min-w-0 items-center gap-2 border-t border-line px-3 py-2 text-body first:border-t-0'
 
 // The theme is the browser's own: the app shell follows the same stored key.
 function ThemeBlock() {
   const [stored, setTheme] = usePersistent<unknown>('theme', 'system')
   const theme = parseTheme(stored)
   return (
-    <Block title="Theme">
+    <Block id="settings-theme" title="Theme">
       {/* Keeps the row's `first:` match under the heading. */}
       <div>
         <div className={ROW}>
@@ -44,13 +47,47 @@ function ThemeBlock() {
                 role="radio"
                 aria-checked={theme === id}
                 onClick={() => setTheme(id)}
-                className={clsx('h-7 cursor-pointer px-2.5 text-[12px] font-medium', segCls(theme === id))}
+                className={clsx('h-7 cursor-pointer px-2.5 text-12 font-medium', segCls(theme === id))}
               >
                 {label}
               </button>
             ))}
           </span>
-          <span className="text-[11.5px] text-mute">this browser</span>
+          <span className="text-meta text-mute">this browser</span>
+        </div>
+      </div>
+    </Block>
+  )
+}
+
+const TEXT_SIZES: ['default' | 'large' | 'larger', string][] = [
+  ['default', 'Default'],
+  ['large', 'Large'],
+  ['larger', 'Larger'],
+]
+
+function TextSizeBlock({ size }: { size: string }) {
+  const { ok, reason } = useAvailable()
+  return (
+    <Block id="settings-text-size" title="Text size">
+      <div>
+        <div className={ROW}>
+          <span role="radiogroup" aria-label="Text size" className={SEG_BOX}>
+            {TEXT_SIZES.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={size === id}
+                disabled={!ok}
+                title={reason ?? undefined}
+                onClick={() => void run('text-size', { size: id })}
+                className={clsx('h-7 cursor-pointer px-2.5 text-12 font-medium', segCls(size === id))}
+              >
+                {label}
+              </button>
+            ))}
+          </span>
         </div>
       </div>
     </Block>
@@ -67,7 +104,7 @@ function IntakeRow({ b, role }: { b: Board; role: string }) {
     <div className={ROW}>
       <span className="min-w-0 flex-1">
         <span className="block truncate">{role}</span>
-        <span className="block truncate text-[11.5px] text-mute">
+        <span className="block truncate text-meta text-mute">
           {on ? leaderName(b, role) + ' takes new work' : 'paused'}
         </span>
       </span>
@@ -97,7 +134,7 @@ function FeaturesBlock({ features }: { features: FeatureRow[] }) {
   const rows = switchRows(features)
   const { shown, hidden, more } = useShown(rows)
   return (
-    <Block title="Features" count={rows.length}>
+    <Block id="settings-features" title="Features" count={rows.length}>
       <div>
         {shown.map(f => (
           <FeatureSwitch
@@ -105,7 +142,7 @@ function FeaturesBlock({ features }: { features: FeatureRow[] }) {
             f={f}
             features={features}
             lead={
-              <a href={featureHref(f.name)} className="flex min-w-0 items-center gap-2 text-[13px] hover:underline">
+              <a href={featureHref(f.name)} className="flex min-w-0 items-center gap-2 text-body hover:underline">
                 <FeatureIcon f={f} className="size-3.5 flex-none text-mute" />
                 <span className="truncate">{f.name}</span>
               </a>
@@ -120,10 +157,10 @@ function FeaturesBlock({ features }: { features: FeatureRow[] }) {
 
 function LinkRow({ to, label, meta }: { to: string; label: string; meta: string }) {
   return (
-    <a href={to} className={clsx(ROW, 'hover:bg-hover')}>
+    <a data-list-row href={to} className={clsx(ROW, 'hover:bg-hover')}>
       <span className="min-w-0 flex-1">
         <span className="block truncate">{label}</span>
-        <span className="block text-[11.5px] text-mute">{meta}</span>
+        <span className="block text-meta text-mute">{meta}</span>
       </span>
       <ChevronRight className="size-3.5 flex-none text-faint" />
     </a>
@@ -144,7 +181,8 @@ export function SettingsPage() {
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] items-start gap-3 @3xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-3">
           <ThemeBlock />
-          <Block title="Intake">
+          {!fullPhone() && <TextSizeBlock size={textSize(b.text_size?.size)} />}
+          <Block id="settings-intake" title="Intake">
             <div>
               {LEADERS.map(role => (
                 <IntakeRow key={role} b={b} role={role} />
@@ -152,7 +190,7 @@ export function SettingsPage() {
             </div>
           </Block>
           {units.length > 0 && (
-            <Block title="Power">
+            <Block id="settings-power" title="Power">
               <div>
                 {units.map(u => (
                   <div key={u.name} className={ROW}>
@@ -164,11 +202,11 @@ export function SettingsPage() {
             </Block>
           )}
           {b.pins && (
-            <Block title="Pins">
+            <Block id="settings-pins" title="Pins">
               <PinsSettings place={pinsPlace(b.pins)} fold={pinsFold(b.pins)} />
             </Block>
           )}
-          <Block title="More">
+          <Block id="settings-more" title="More">
             <div>
               <LinkRow to={href(...pageRoute('config'))} label="Config" meta="config.yml in effect, read only" />
               <LinkRow to={href(...pageRoute('instructions'))} label="Instructions" meta="For repos and agents" />

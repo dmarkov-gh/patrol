@@ -50,7 +50,7 @@ agents:
     brief: {rules: designer, deep: [design], docs: [vocabulary]}
     area:
       title: Design
-      topics: [design, ui, layout, page, pins, pocket]
+      topics: [design, ui, layout, page, pins]
       scope: patrol
       paths: [ui/, docs/ui/]
   - name: renovator
@@ -61,7 +61,7 @@ agents:
     model: opus
     effort: high
     roles: [area, expert]
-    brief: {rules: renovator, deep: [plans, landed], docs: [architecture, sessions, vocabulary]}
+    brief: {rules: renovator, deep: [landed], docs: [architecture, sessions, vocabulary]}
     area:
       title: Roadmap
       topics: [roadmap, plans, refactoring, new features, rewrites]
@@ -277,6 +277,12 @@ agents:
     department: rollouts
     title: Deploy check
     what: "Watches a deploy: pods, logs, metrics, and says whether it is healthy"
+  - name: deputy
+    nick: Inquisitor
+    kind: deputy
+    department: steward
+    title: Deputy
+    what: Answers issue asks in the user's place up to the level the user chose, by rule or on an approver's verdict
 # Old page routes and the leader page each now opens at.
 moved:
   handyman: issues

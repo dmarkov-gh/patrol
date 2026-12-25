@@ -127,7 +127,7 @@ func Declaration() sdk.Module {
 		},
 		Commands: append(sdk.PageCommandsWith([]sdk.Arg{sdk.Field("id", sdk.ArgID)}, CmdDeliveryRetry, CmdDeliveryCancel,
 			CmdDeliveryDelete, CmdSubscriptionRetry, CmdSubscriptionCancel),
-			sdk.PageCommand(sdk.CmdDeliveryRead, sdk.Field("ids", sdk.ArgIDs)).OnTailnet()),
+			sdk.PageCommand(sdk.CmdDeliveryRead, sdk.Field("ids", sdk.ArgIDs))),
 		Sections: []sdk.BoardSection{{Key: pageDeliveries, Routes: []string{routePatrol}, Kinds: []string{journal.Say, kindsSay}}},
 	}
 }

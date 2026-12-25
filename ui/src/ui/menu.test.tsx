@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { Hammer } from 'lucide-react'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -77,6 +77,32 @@ describe('Actions', () => {
     openMenu()
     expect(items()[0].getAttribute('title')).toBe('Busy')
     expect(items()[0].hasAttribute('data-disabled')).toBe(true)
+  })
+
+  it('keeps the menuitem role on a plain command row and the check roles on the others', () => {
+    render(
+      <Actions
+        acts={[{ label: 'Rest' }, { label: 'Box', checked: true }, { label: 'One', checked: false, radio: true }]}
+      />,
+    )
+    openMenu()
+    expect(items().map(i => i.getAttribute('role'))).toEqual(['menuitem', 'menuitemcheckbox', 'menuitemradio'])
+  })
+
+  it('disarms a row when the highlight leaves it', () => {
+    let sent = 0
+    render(<Actions acts={[{ label: 'Drop', confirm: 'Drop?', onSelect: () => sent++ }, { label: 'Rest' }]} />)
+    openMenu()
+    const [drop, rest] = screen.getAllByRole('menuitem')
+    const enter = () => fireEvent.keyDown(drop, { key: 'Enter' })
+    act(() => drop.focus())
+    enter()
+    act(() => rest.focus())
+    act(() => drop.focus())
+    enter()
+    expect(sent).toBe(0)
+    enter()
+    expect(sent).toBe(1)
   })
 
   it('renders only ⋯ for acts without a button', () => {

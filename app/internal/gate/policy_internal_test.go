@@ -524,6 +524,15 @@ func TestEvaluate(t *testing.T) { //nolint:maintidx // one table of cases
 		{"glab api -X POST projects/1/x", Deny, "writes"},
 		{"glab api projects/1/variables", Deny, "credentials"},
 		{"glab api projects/1/%76ariables", Deny, "credentials"},
+		{`glab api "projects/acme%2Ftools%2Fcc/job_token_scope" --hostname git.example`, Allow, ""},
+		{`glab api "projects/acme%2Ftools%2Fcc/job_token_scope/allowlist?per_page=50" --hostname git.example`, Allow, ""},
+		{`glab api "projects/acme%2Ftools%2Fcc/job_token_scope/groups_allowlist?per_page=50" --hostname git.example`, Allow, ""},
+		{"glab api projects/1/access_tokens", Deny, "credentials"},
+		{"glab api projects/1/deploy_tokens", Deny, "credentials"},
+		{"glab api projects/1/runners", Deny, "credentials"},
+		{"glab api projects/1/job_token_scope/../access_tokens", Deny, "credentials"},
+		{`glab api "projects/1/job_token_scope?private_token=x"`, Deny, "credentials"},
+		{"glab api -X POST projects/1/job_token_scope/allowlist", Deny, "writes"},
 		{"glab api projects/acme%2Ftools%2Fcc/merge_requests/10/pipelines", Allow, ""},
 		{"glab api projects/1/%2576ariables", Deny, "once"},
 		{"glab api --hostname other.host projects/1/x", Deny, "configured host"},
@@ -692,6 +701,10 @@ func TestEvaluate(t *testing.T) { //nolint:maintidx // one table of cases
 		{"echo x(a|$(git push))", Deny, "pushed by patrol's ship step"},
 		{"echo (a|<(git push))", Deny, "pushed by patrol's ship step"},
 		{"echo x(a|>(git push))", Deny, "pushed by patrol's ship step"},
+		{"echo @(a|$(git push))", Deny, "pushed by patrol's ship step"},
+		{"echo @(a|<(git push))", Deny, "pushed by patrol's ship step"},
+		{"echo (a')'$(git push)'(')", Deny, "pushed by patrol's ship step"},
+		{"echo @(a')'$(git push)'(')", Deny, "pushed by patrol's ship step"},
 		{"echo \"$(git push origin x)\"", Deny, "pushed by patrol's ship step"},
 		{"echo `git push`", Deny, "pushed by patrol's ship step"},
 		{"echo \"x`git push`\"", Deny, "pushed by patrol's ship step"},
@@ -1039,6 +1052,14 @@ func TestSplitHeredocBodies(t *testing.T) {
 func TestEvaluateWorkerGit(t *testing.T) {
 	t.Parallel()
 	env := testEnv(t)
+
+	// A symlinked TMPDIR makes the cwd differ from its real path as a string, which hides a subdirectory refusal.
+	repos, err := filepath.EvalSymlinks(env.Repos)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	env.Repos = repos
 	env.Cwd = filepath.Join(env.Repos, "pictures", ".claude", "worktrees", "b")
 
 	for _, cmd := range []string{"git commit -m x --amend", "git commit -am x --amend", "git commit --fixup=amend:HEAD", "cd ../../.. && git checkout main"} {

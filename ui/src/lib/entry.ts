@@ -11,6 +11,9 @@ const PAIRED_FIXTURES = new Map<string, PasskeyState>([
   ['passkey-add', 'add'],
   ['passkey-late', 'late'],
   ['installed', 'on'],
+  ['push-off', 'on'],
+  ['push-on', 'on'],
+  ['push-none', 'on'],
 ])
 
 // The preview states that draw the page as the app on the home screen.
@@ -31,6 +34,9 @@ export const pairFixture = () => ['pair', 'pair-lan', 'pair-installed'].includes
 // The page came in on an entry for a phone: patrol's head tag says so, or a fixture state of a phone.
 export const onTailnet = () => meta('patrol-entry') === 'tailnet' || !!pairedFixture() || pairFixture()
 
+// The page is the read-only view a chat opens: patrol refuses its posts.
+export const onView = () => meta('patrol-entry') === 'view'
+
 // How a phone reaches patrol: through tailscale serve, or over the home network.
 export type Transport = 'serve' | 'lan'
 
@@ -40,6 +46,9 @@ export const entryTransport = (): Transport =>
 
 // The page token patrol gives a paired device's page.
 export const tailnetToken = () => meta('patrol-token') ?? (pairedFixture() ? 'fixture' : '')
+
+// A paired phone, on either transport: it draws the full page.
+export const fullPhone = () => onTailnet() && !!tailnetToken()
 
 // The login a paired device is paired as, or its browser's name on the LAN.
 export const tailnetLogin = () => meta('patrol-login') ?? (pairedFixture() ? 'alice@example.com' : '')
@@ -54,6 +63,51 @@ export function passkeyState(): PasskeyState {
   if (!state) return ''
   if (state === 'on') return 'on'
   return Number(state) * 1000 > Date.now() ? 'add' : 'late'
+}
+
+// Declarative Web Push without a service worker: iOS 18.4 and up, only in the app on the home screen.
+export function pushManager(): PushManager | undefined {
+  const w: Window & { pushManager?: PushManager } = window
+  return w.pushManager
+}
+
+// A paired phone's notifications: '' where patrol offers none, 'none' on a phone that cannot subscribe.
+export type PushState = '' | 'off' | 'on' | 'none'
+
+const PUSH_FIXTURES = new Map<string, PushState>([
+  ['push-off', 'off'],
+  ['push-on', 'on'],
+  ['push-none', 'none'],
+])
+
+// The key the phone subscribes with, base64url; patrol names it only on the tailnet entry.
+export const pushKey = () => meta('patrol-push-key') ?? ''
+
+export function pushState(): PushState {
+  const fixture = PUSH_FIXTURES.get(fixtureState() ?? '')
+  if (fixture) return fixture
+  if (!pushKey()) return ''
+  if (!pushManager()) return 'none'
+  return meta('patrol-push') === 'on' ? 'on' : 'off'
+}
+
+// Marks the notifications on in their head tag, which patrol writes only when the page loads.
+export function keepPush() {
+  let tag = document.querySelector<HTMLMetaElement>('meta[name="patrol-push"]')
+  if (!tag) {
+    tag = document.head.appendChild(document.createElement('meta'))
+    tag.name = 'patrol-push'
+  }
+  tag.content = 'on'
+}
+
+// Where the row a tapped notification names waits out a second load of the page.
+export const PUSH_ROW = 'patrol:push-row'
+
+// The row the query names, digits only.
+export const rowOf = (search: string) => {
+  const row = new URLSearchParams(search).get('row') ?? ''
+  return /^\d+$/.test(row) ? row : ''
 }
 
 // When the phone's confirm window ends, in epoch ms: the head tag's end until an action's answer says another.

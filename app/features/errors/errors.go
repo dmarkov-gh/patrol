@@ -82,7 +82,7 @@ func New(h Host) *Errors { return &Errors{h: h} }
 
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
-	pocket := []string{sdk.AllRoutes, "pocket"}
+	every := []string{sdk.AllRoutes}
 
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Commands: []sdk.Command{
@@ -91,9 +91,9 @@ func Declaration() sdk.Module {
 			{Name: sdk.CmdError},
 		},
 		Sections: []sdk.BoardSection{
-			{Key: "causes", Routes: pocket, Kinds: kinds(), Keeper: true},
-			{Key: "errors", Routes: pocket, Kinds: kinds(), Keeper: true},
-			{Key: "mechanic_run", Routes: pocket, Kinds: kinds()},
+			{Key: "causes", Routes: every, Kinds: kinds(), Keeper: true},
+			{Key: "errors", Routes: every, Kinds: kinds(), Keeper: true},
+			{Key: "mechanic_run", Routes: every, Kinds: kinds()},
 		},
 		Targets: []sdk.Target{{ID: TargetTriage, Title: "Error triage", Repos: sdk.ReposNone, Lifecycle: sdk.LifecycleStanding,
 			Does: "The mechanic reads it when it answers a message and in its deep pass: it changes which failures it files and how",

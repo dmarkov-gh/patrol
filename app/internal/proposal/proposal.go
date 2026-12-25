@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -85,6 +87,8 @@ var (
 	ErrMoved      = errors.New("the file changed since the page showed it; look at the new diff")
 	ErrNotFile    = errors.New("not a regular file")
 	ErrGone       = errors.New("the target is gone; reject the proposal")
+	ErrOpenKey    = errors.New("a recommendation of the key is open")
+	ErrClosedKey  = errors.New("a recommendation of the key was rejected in the last 14 days")
 )
 
 type Proposal struct {
@@ -106,7 +110,24 @@ type Proposal struct {
 	Note      string `json:"note,omitempty"`
 	CreatedAt int64  `json:"created_at"`
 	DecidedAt int64  `json:"decided_at,omitempty"`
+	// Setting is the dotted config.yml key of a recommendation, "" for a proposed file.
+	Setting        string          `json:"setting,omitempty"`
+	Recommendation *Recommendation `json:"recommendation,omitempty"`
 }
+
+// Recommendation is an agent's case for a setting's value, each text in its own words.
+type Recommendation struct {
+	Agent     string `json:"agent"`
+	Value     string `json:"value"`
+	Why       string `json:"why"`
+	Reading   string `json:"reading"`
+	Expect    string `json:"expect"`
+	Risk      string `json:"risk"`
+	ReadAfter string `json:"read_after"`
+}
+
+// SettingClosed is how long a rejected recommendation closes its key.
+const SettingClosed = 14 * 24 * time.Hour
 
 // Draft is a proposal before it is stored; Base and SHA are read, not given.
 type Draft struct {
@@ -122,6 +143,9 @@ type Draft struct {
 	Delete       bool
 	// Direct keeps an issue's proposal Open for the user instead of waiting for the issue's land.
 	Direct bool
+
+	Setting        string
+	Recommendation *Recommendation
 }
 
 // Deletes says the proposal removes its file: its hash is "", what Current gives for a missing file.
@@ -270,7 +294,7 @@ func (s *Store) Add(ctx context.Context, d *Draft) (*Proposal, error) {
 	p := &Proposal{
 		Task: d.Task, Issue: d.Issue, Author: d.Author, Target: d.Target, Repo: d.Repo, Branch: d.Branch,
 		Root: d.Root, Path: rel, Why: why, SHA: Sum(d.Data), Base: base, Fork: d.Fork, Exec: d.Exec, State: Open,
-		CreatedAt: s.now().Unix(),
+		CreatedAt: s.now().Unix(), Setting: d.Setting, Recommendation: d.Recommendation,
 	}
 
 	content := d.Data
@@ -296,19 +320,54 @@ func (s *Store) Add(ctx context.Context, d *Draft) (*Proposal, error) {
 }
 
 const columns = `id, task, item, author, target, repo, branch, root, path, why, sha, base, exec, state, note,
-	created_at, decided_at, fork`
+	created_at, decided_at, fork, setting, recommendation`
 
 func scan(sc store.Scanner) (*Proposal, error) {
-	var p Proposal
+	var (
+		p   Proposal
+		rec string
+	)
 
 	err := sc.Scan(&p.ID, &p.Task, &p.Issue, &p.Author, &p.Target, &p.Repo, &p.Branch, &p.Root, &p.Path, &p.Why,
-		&p.SHA, &p.Base, &p.Exec, &p.State, &p.Note, &p.CreatedAt, &p.DecidedAt, &p.Fork)
+		&p.SHA, &p.Base, &p.Exec, &p.State, &p.Note, &p.CreatedAt, &p.DecidedAt, &p.Fork, &p.Setting, &rec)
 	if err != nil {
 		return nil, fmt.Errorf("scan proposal: %w", err)
 	}
 
+	if rec != "" {
+		if err = json.Unmarshal([]byte(rec), &p.Recommendation); err != nil {
+			return nil, fmt.Errorf("recommendation of proposal %d: %w", p.ID, err)
+		}
+	}
+
 	return &p, nil
 }
+
+// SettingBlocked refuses a key with an open recommendation, or one rejected within SettingClosed.
+func (s *Store) SettingBlocked(ctx context.Context, q store.Querier, key string) error {
+	states, err := store.All(ctx, q, func(sc store.Scanner) (State, error) {
+		var st State
+
+		err := sc.Scan(&st)
+
+		return st, err
+	}, `SELECT state FROM proposal WHERE setting = ? AND (state IN ('open', 'waiting') OR state = 'rejected' AND decided_at > ?)`,
+		key, s.now().Add(-SettingClosed).Unix())
+
+	switch {
+	case err != nil:
+		return fmt.Errorf("recommendations of %s: %w", key, err)
+	case slices.Contains(states, Open) || slices.Contains(states, Waiting):
+		return ErrOpenKey
+	case len(states) > 0:
+		return ErrClosedKey
+	}
+
+	return nil
+}
+
+// Querier is the store's database, for a read outside a transaction.
+func (s *Store) Querier() store.Querier { return s.db }
 
 func (s *Store) Get(ctx context.Context, id int64) (*Proposal, error) {
 	p, err := store.One(ctx, s.db, scan, `SELECT `+columns+` FROM proposal WHERE id = ?`, id)
@@ -424,7 +483,7 @@ func (s *Store) Reject(ctx context.Context, id int64, note string) (*Proposal, e
 	return p, s.decide(ctx, p, Rejected, "user", strings.TrimSpace(note), Open)
 }
 
-// Withdraw is the author's own no to its live proposal; a lane file the runner already wrote stays, so it is refused.
+// Withdraw is the author's own no to its live proposal; a lane one is refused, as WithdrawLane restores its file.
 func (s *Store) Withdraw(ctx context.Context, id int64, owner string) (*Proposal, error) {
 	p, err := s.Get(ctx, id)
 	if err != nil {
@@ -442,38 +501,58 @@ func (s *Store) Withdraw(ctx context.Context, id int64, owner string) (*Proposal
 func (s *Store) RejectLane(ctx context.Context, issue, id int64, note string, restore func(*Proposal) error) (
 	*Proposal, error,
 ) {
-	p, err := s.Get(ctx, id)
+	p, err := s.restoreLane(ctx, issue, id, restore)
 	if err != nil {
 		return nil, err
-	}
-
-	if p.Issue != issue || p.Target != Lane {
-		return nil, fmt.Errorf("%w: proposal %d is not a lane proposal of issue %d", ErrOwner, id, issue)
-	}
-
-	if p.State != Waiting {
-		return nil, fmt.Errorf("%w: proposal %d is %s", ErrDecided, id, p.State)
-	}
-
-	if rerr := restore(p); rerr != nil {
-		return nil, rerr
 	}
 
 	return p, s.decide(ctx, p, Rejected, "steward", strings.TrimSpace(note), Waiting)
 }
 
-// Landed settles an issue's waiting proposals at its land: the lane and local/ ones were written by it, the rest opens
-// for the user.
+// WithdrawLane is RejectLane by the proposal's own author.
+func (s *Store) WithdrawLane(ctx context.Context, issue, id int64, restore func(*Proposal) error) (*Proposal, error) {
+	p, err := s.restoreLane(ctx, issue, id, restore)
+	if err != nil {
+		return nil, err
+	}
+
+	return p, s.decide(ctx, p, Rejected, p.Author, "withdrawn", Waiting)
+}
+
+// AfterReload is the note of a landed file the running build refuses.
+const AfterReload = "the running bin/patrol refuses it; the next reload or start writes it once its new build accepts it"
+
+// Landed settles an issue's waiting proposals at its land: the lane ones and the local/ ones it wrote are applied, the
+// rest opens for the user.
 func (s *Store) Landed(ctx context.Context, issue int64, sha string) error {
 	list, err := s.List(ctx, Filter{Issue: issue, States: []State{Waiting}})
 	if err != nil {
 		return err
 	}
 
+	unwritten := map[int64]bool{}
+
+	for _, p := range list {
+		if p.Target != Local {
+			continue
+		}
+
+		_, cur, cerr := Current(p.Root, p.Path)
+		if cerr != nil {
+			return cerr
+		}
+
+		unwritten[p.ID] = cur == p.Base && cur != p.SHA
+	}
+
 	return store.Tx(ctx, s.db, func(ctx context.Context, tx *sql.Tx) error {
 		for _, p := range list {
 			to, note := Open, ""
-			if p.Target == Lane || p.Target == Local {
+
+			switch {
+			case unwritten[p.ID]:
+				note = AfterReload
+			case p.Target == Lane || p.Target == Local:
 				to, note = Applied, "landed "+sha
 			}
 
@@ -512,13 +591,17 @@ func (s *Store) Drop(ctx context.Context, f Filter, note string) error {
 	})
 }
 
-const settled = `FROM proposal WHERE state IN ('applied', 'rejected', 'superseded') AND decided_at > 0 AND decided_at < ?`
+// A rejected recommendation stays while it closes its key.
+const settled = `FROM proposal WHERE state IN ('applied', 'rejected', 'superseded') AND decided_at > 0 AND decided_at < ?
+	AND NOT (setting != '' AND state = 'rejected' AND decided_at > ?)`
+
+func settledArgs(before int64) []any { return []any{before, time.Now().Add(-SettingClosed).Unix()} }
 
 // StaleSettled counts the decided proposals decided before the unix time, which PruneSettled drops.
 func StaleSettled(ctx context.Context, db *sql.DB, before int64) (int64, error) {
 	var n int64
 
-	if err := db.QueryRowContext(ctx, `SELECT count(*) `+settled, before).Scan(&n); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT count(*) `+settled, settledArgs(before)...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count settled proposals: %w", err)
 	}
 
@@ -527,7 +610,7 @@ func StaleSettled(ctx context.Context, db *sql.DB, before int64) (int64, error) 
 
 // PruneSettled drops the applied, rejected and superseded proposals decided before the unix time and returns how many.
 func PruneSettled(ctx context.Context, db *sql.DB, before int64) (int64, error) {
-	res, err := db.ExecContext(ctx, `DELETE `+settled, before)
+	res, err := db.ExecContext(ctx, `DELETE `+settled, settledArgs(before)...)
 	if err != nil {
 		return 0, fmt.Errorf("prune settled proposals: %w", err)
 	}
@@ -630,24 +713,61 @@ func (s *Store) Files(ctx context.Context, issue int64, target Target) ([]File, 
 	return out, nil
 }
 
-// insert supersedes the live proposals of p's file, stores p and asks the user about it when it is Open.
-func (s *Store) insert(ctx context.Context, tx *sql.Tx, p *Proposal, content []byte) error {
-	const same = `state IN ('open', 'waiting') AND task = ? AND item = ? AND target = ? AND root = ? AND path = ?`
+// restoreLane runs restore on a waiting lane proposal of issue.
+func (s *Store) restoreLane(ctx context.Context, issue, id int64, restore func(*Proposal) error) (*Proposal, error) {
+	p, err := s.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 
-	old, err := store.All(ctx, tx, scan, `SELECT `+columns+` FROM proposal WHERE `+same, p.Task, p.Issue, p.Target, p.Root, p.Path)
+	if p.Issue != issue || p.Target != Lane {
+		return nil, fmt.Errorf("%w: proposal %d is not a lane proposal of issue %d", ErrOwner, id, issue)
+	}
+
+	if p.State != Waiting {
+		return nil, fmt.Errorf("%w: proposal %d is %s", ErrDecided, id, p.State)
+	}
+
+	return p, restore(p)
+}
+
+// insert supersedes the live proposals of p's file and setting, stores p and asks the user about it when it is Open. A
+// recommendation of a blocked key is refused instead.
+func (s *Store) insert(ctx context.Context, tx *sql.Tx, p *Proposal, content []byte) error {
+	const same = `state IN ('open', 'waiting') AND task = ? AND item = ? AND target = ? AND root = ? AND path = ?
+		AND setting = ?`
+
+	rec := ""
+
+	if p.Setting != "" {
+		if err := s.SettingBlocked(ctx, tx, p.Setting); err != nil {
+			return err
+		}
+
+		raw, err := json.Marshal(p.Recommendation)
+		if err != nil {
+			return fmt.Errorf("add proposal: %w", err)
+		}
+
+		rec = string(raw)
+	}
+
+	old, err := store.All(ctx, tx, scan, `SELECT `+columns+` FROM proposal WHERE `+same,
+		p.Task, p.Issue, p.Target, p.Root, p.Path, p.Setting)
 	if err != nil {
 		return fmt.Errorf("supersede: %w", err)
 	}
 
 	if _, err = store.Exec(ctx, tx, `UPDATE proposal SET state = 'superseded', decided_at = ? WHERE `+same,
-		p.CreatedAt, p.Task, p.Issue, p.Target, p.Root, p.Path); err != nil {
+		p.CreatedAt, p.Task, p.Issue, p.Target, p.Root, p.Path, p.Setting); err != nil {
 		return fmt.Errorf("supersede: %w", err)
 	}
 
 	res, err := store.Exec(ctx, tx, `INSERT INTO proposal (task, item, author, target, repo, branch, root, path, why,
-		content, sha, base, fork, exec, state, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		content, sha, base, fork, exec, state, created_at, setting, recommendation)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.Task, p.Issue, p.Author, p.Target, p.Repo, p.Branch, p.Root, p.Path, p.Why, content, p.SHA, p.Base,
-		p.Fork, p.Exec, p.State, p.CreatedAt)
+		p.Fork, p.Exec, p.State, p.CreatedAt, p.Setting, rec)
 	if err != nil {
 		return fmt.Errorf("add proposal: %w", err)
 	}

@@ -34,8 +34,8 @@ const SPACE = /\s/
 function Block({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
   const panel = usePanel()
   return (
-    <section className={clsx('flex min-w-0 flex-col', !panel && 'card overflow-hidden')}>
-      <h2 className="border-b border-line px-3 pt-3 pb-1.5 text-[11px] font-semibold tracking-wide text-mute uppercase">
+    <section data-sub-block={title} className={clsx('flex min-w-0 flex-col', !panel && 'card overflow-hidden')}>
+      <h2 className="border-b border-line px-3 pt-3 pb-1.5 text-label font-semibold tracking-wide text-mute uppercase">
         {title}
         {count !== undefined && <span className="ml-2 normal-case tabular-nums">{count}</span>}
       </h2>
@@ -46,7 +46,7 @@ function Block({ title, count, children }: { title: string; count?: number; chil
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 gap-3 border-b border-line px-3 py-2 text-[13px] last:border-b-0">
+    <div className="flex min-w-0 gap-3 border-b border-line px-3 py-2 text-body last:border-b-0">
       <div className="w-24 flex-none text-mute">{label}</div>
       <div className="min-w-0 flex-1 break-words">{children}</div>
     </div>
@@ -61,8 +61,9 @@ function CopyError({ text }: { text: string }) {
     <button
       type="button"
       aria-label="Copy"
+      data-page-act
       onClick={() => void copyToClipboard(text, flash)}
-      className="inline-flex h-7 flex-none cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-[12px] hover:bg-hover"
+      className="inline-flex h-7 flex-none cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-12 hover:bg-hover"
     >
       {copied ? <Check className="size-3.5 text-done" /> : <Copy className="size-3.5" />}
       {copied ? 'Copied' : 'Copy'}
@@ -93,7 +94,7 @@ function Checkout({ f }: { f: RepoFact }) {
       {broken && (
         <div
           role="alert"
-          className="t-fail m-3 flex items-start gap-3 rounded-lg border border-[var(--t)]/40 px-3 py-2 text-[12px]"
+          className="t-fail m-3 flex items-start gap-3 rounded-lg border border-[var(--t)]/40 px-3 py-2 text-12"
         >
           <span className="min-w-0 flex-1 font-mono break-words">
             <span className="font-sans font-medium text-[var(--t)]">Error</span> · {f.error}
@@ -123,12 +124,12 @@ function About({ f }: { f: RepoFact }) {
       <Field label="Kind">{f.kind || DASH}</Field>
       <Field label="Tags">{f.tags.length ? <Chips items={f.tags} /> : 'none'}</Field>
       {!f.registered && (
-        <div className="px-3 py-2 text-[13px] text-mute">
+        <div className="px-3 py-2 text-body text-mute">
           No entry in <Mono>local/repositories.yaml</Mono>.
         </div>
       )}
       {emptyEntry(f) && (
-        <div className="px-3 py-2 text-[13px] text-mute">
+        <div className="px-3 py-2 text-body text-mute">
           The entry in <Mono>local/repositories.yaml</Mono> is <Mono>{'{}'}</Mono>: no description, kind or limits.
         </div>
       )}
@@ -206,10 +207,10 @@ function Worktrees({ b, f }: { b: Board; f: RepoFact }) {
         <div key={w.path} className="flex min-w-0 items-start gap-2 border-b border-line px-3 py-2 last:border-b-0">
           <GitBranch className="mt-0.5 size-4 flex-none text-mute" />
           <div className="min-w-0 flex-1">
-            <div className="truncate font-mono text-[14px]" title={w.path}>
+            <div className="truncate font-mono text-14" title={w.path}>
               {w.branch && w.branch !== 'DETACHED' ? w.branch : basename(w.path)}
             </div>
-            <div className="text-[12px] break-words text-mute">
+            <div className="text-12 break-words text-mute">
               <Owner b={b} w={w} />
               {w.devkube && (
                 <>
@@ -236,8 +237,8 @@ function Row({ to, icon, title, children }: RowProps) {
     >
       <span className="mt-0.5 flex-none text-mute">{icon}</span>
       <span className="min-w-0 flex-1">
-        <span className="block text-[14px] break-words">{title}</span>
-        <span className="block text-[12px] break-words text-mute">{children}</span>
+        <span className="block text-14 break-words">{title}</span>
+        <span className="block text-12 break-words text-mute">{children}</span>
       </span>
     </a>
   )

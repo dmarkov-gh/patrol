@@ -95,23 +95,23 @@ func TestCheckMount(t *testing.T) {
 	}
 }
 
-// A lease keeps the host worktree and whether patrol made it, in Take, Status and Holder.
+// A lease keeps the host worktree, whether patrol made it and the released UI's repo, in Take, Status and Holder.
 func TestLeaseKeepsHost(t *testing.T) {
 	t.Parallel()
 
 	m, _ := leasesAt(t)
 	c := claim("A-1", "core")
-	c.Host, c.HostAdded = "/repos/core/wt", true
+	c.Host, c.HostAdded, c.UI = "/repos/core/wt", true, "grp/ui"
 
 	mustTake(t, m, c, live)
 
 	list := mustStatus(t, m)
-	if len(list) != 1 || list[0].Host != "/repos/core/wt" || !list[0].HostAdded {
-		t.Fatalf("status = %+v, want the host and its added mark", list)
+	if len(list) != 1 || list[0].Host != "/repos/core/wt" || !list[0].HostAdded || list[0].UI != "grp/ui" {
+		t.Fatalf("status = %+v, want the host, its added mark and the UI repo", list)
 	}
 
 	h, err := m.Holder(t.Context(), "kind-dev", "core")
-	if err != nil || h == nil || h.Host != "/repos/core/wt" || !h.HostAdded {
+	if err != nil || h == nil || h.Host != "/repos/core/wt" || !h.HostAdded || h.UI != "grp/ui" {
 		t.Fatalf("holder = %+v, %v", h, err)
 	}
 }

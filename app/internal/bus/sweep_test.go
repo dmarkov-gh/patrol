@@ -237,23 +237,6 @@ func TestSweepClosesDoneTaskRowsBeforeStageAt(t *testing.T) {
 	}
 }
 
-func TestSweepKeepsTidyMessageOfDoneTask(t *testing.T) {
-	t.Parallel()
-
-	db := open(t)
-	l := lookup{sessions: map[string]bool{"K-2": true}, tasks: map[string]taskAt{"K-2": {stage: "done", at: sweepNow}}}
-
-	tidy := ins(t, db, &bus.Row{Channel: bus.ChannelSession, Recipient: "K-2", Sender: "patrol", Task: "K-2",
-		Blocks: bus.TextBlocks("Next items: Jira status of K-2 is now Done. Check how the task stands"), Transport: bus.TransportDelivered,
-		At: sweepOld})
-
-	counts := sweep(t, db, l)
-
-	if counts[bus.ReasonTaskDone] != 0 || !isOpen(t, db, tidy) {
-		t.Errorf("counts %v, tidy row %q; want the Next items message kept open", counts, ended(t, db, tidy))
-	}
-}
-
 func TestSweepKeepsRolloutRowsOfDoneTask(t *testing.T) {
 	t.Parallel()
 

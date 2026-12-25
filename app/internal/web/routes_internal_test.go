@@ -106,15 +106,16 @@ func TestSecondEntryRefusesPosts(t *testing.T) {
 	t.Parallel()
 
 	s := tailnetSeeded(t)
-	s.SetModules([]features.Command{features.PageCommand("local"), features.PageCommand("remote").OnTailnet(),
-		features.PageCommand(cmdReviewSeen).OnTailnet(), features.PageCommand("review-pick"), {Name: "unnamed", Page: true}}, nil)
+	s.SetModules([]features.Command{features.PageCommand("local").MacOnly(), features.PageCommand("remote"),
+		features.PageCommand(cmdReviewSeen), features.PageCommand("review-pick"), {Name: "unnamed", Page: true}}, nil)
 
 	wildcard := regexp.MustCompile(`\{[^}]+\}`)
 	phoneOnly := []string{"POST " + claimPath, "POST " + pollPath, "POST " + webauthnOptionsPath, "POST " + webauthnRegisterPath,
-		"POST " + webauthnChallengePath}
-	tailnet := slices.Concat(phoneOnly, []string{"GET /patrol", "GET /patrol/assets/", "GET /patrol/theme.css", "GET /patrol/api/stream",
-		"POST " + forgetPath, "POST /patrol/api/ask/{id}", "POST /patrol/api/task/{key}/ask/{id}", "GET /patrol/api/phone/issue/{id}",
-		"GET /patrol/api/phone/issue/{id}/file/{aid}", "POST /patrol/api/issue/new", "POST /patrol/api/issue/{id}/comment"})
+		"POST " + webauthnChallengePath, "POST " + pushSubscribePath}
+	// What a paired phone never reaches: pairing on the Mac, the page's error posts, and board and dump, which carry the
+	// desktop's page token.
+	desktopOnly := []string{"POST " + pairPath, "POST " + approvePath, "POST " + cancelPath, "GET /patrol/api/board",
+		"GET /patrol/api/dump", "POST /patrol/api/page-error"}
 
 	for _, rt := range s.routes() {
 		method, path, _ := strings.Cut(rt.pattern, " ")
@@ -123,7 +124,7 @@ func TestSecondEntryRefusesPosts(t *testing.T) {
 		}
 
 		path = wildcard.ReplaceAllString(path, "1")
-		want := !slices.Contains(tailnet, rt.pattern)
+		want := slices.Contains(desktopOnly, rt.pattern)
 
 		if w := onEntry(t, s, features.EntryTailnet, method, path); refusedEntry(w) != want {
 			t.Errorf("tailnet %s %s: %d %q, refused want %v", method, path, w.Code, w.Body.String(), want)
@@ -140,7 +141,7 @@ func TestSecondEntryRefusesPosts(t *testing.T) {
 	}{
 		{"/patrol/local", true}, {"/patrol/unnamed", true}, {"/patrol/unknown", true}, {"/patrol/remote%2Fx", true},
 		{"/patrol/remote", false}, {"/patrol/page", true}, {"/patrol/review-seen", false},
-		{"/patrol/review-pick", true},
+		{"/patrol/review-pick", false},
 	} {
 		if w := onEntry(t, s, features.EntryTailnet, http.MethodPost, c.path); refusedEntry(w) != c.want {
 			t.Errorf("tailnet POST %s: %d %q, refused want %v", c.path, w.Code, w.Body.String(), c.want)

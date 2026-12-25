@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"patrol/internal/contract"
 	"patrol/internal/tracker"
 )
 
@@ -64,11 +65,33 @@ func TestStepPromptGolden(t *testing.T) {
 	noErr(t, err)
 
 	wantStepPrompts(t, r, root, &issue, tracker.StepGroom, tracker.StepPlan, tracker.StepMockup,
-		tracker.StepCode, tracker.StepReview, tracker.StepDesign)
+		tracker.StepReview, tracker.StepDesign)
 
 	part := takePart(t, r)
-	wantStepPrompts(t, r, root, &part, tracker.StepPlan, tracker.StepCode, tracker.StepReview, tracker.StepTest,
-		tracker.StepDraft)
+	wantStepPrompts(t, r, root, &part, tracker.StepPlan, tracker.StepReview, tracker.StepTest, tracker.StepDraft)
+
+	nit := contract.Finding{Severity: contract.SeverityNit, Path: "api.txt", Line: 1, Text: "a short name",
+		Fix: "rename it, or leave it if the rule exception is accepted"}
+
+	answerRework(t, r, part.ID, "Fix these findings:\n- "+contract.Lines([]contract.Finding{nit})[0], nit)
+	wantStepPrompts(t, r, root, &part, tracker.StepCode)
+
+	answerRework(t, r, issue.ID, "say it shorter")
+	noErr(t, r.t.ResumeSlot(ctx, issue.ID))
+	wantStepPrompts(t, r, root, &issue, tracker.StepCode)
+}
+
+// answerRework ends a done code step of the item, then answers an ask with Rework and the picked findings.
+func answerRework(t *testing.T, r *Runner, id int64, text string, fixed ...contract.Finding) {
+	t.Helper()
+
+	endStep(t, r, id, tracker.StepCode, tracker.RoleCoder, &tracker.End{Result: tracker.ResDone})
+
+	ask, err := r.t.AskUser(t.Context(), &tracker.Ask{Item: id, Question: "ship?",
+		Options: []tracker.Option{{Key: "Rework", Label: "rework", Action: tracker.ActReply}}})
+	noErr(t, err)
+	_, err = r.t.AnswerPicked(t.Context(), ask, "Rework", text, fixed, nil)
+	noErr(t, err)
 }
 
 // wantReviewPrompts compares the prompts a review run through its comment rule and one answer launched with their goldens.

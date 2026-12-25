@@ -1,3 +1,4 @@
+import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 
 import { noteUpdate } from '../lib/update-trail'
@@ -46,20 +47,24 @@ export function useEdges() {
   return { ref, ...edges }
 }
 
+// `page`: on the page's background, over positioned content and under a bar at z-10.
+type FadeProps = { show: boolean; page?: boolean }
+const ground = (page?: boolean) => (page ? 'z-[5] from-bg' : 'from-panel')
+
 // First child of the scroll area; it sticks to the top edge.
-export const TopFade = ({ show }: { show: boolean }) =>
+export const TopFade = ({ show, page }: FadeProps) =>
   show ? (
     <div
       aria-hidden
-      className="pointer-events-none sticky top-0 -mb-8 h-8 bg-gradient-to-b from-panel to-transparent"
+      className={clsx('pointer-events-none sticky top-0 -mb-8 h-8 bg-gradient-to-b to-transparent', ground(page))}
     />
   ) : null
 
 // Last child of the scroll area; it sticks to the bottom edge.
-export const BottomFade = ({ show }: { show: boolean }) =>
+export const BottomFade = ({ show, page }: FadeProps) =>
   show ? (
     <div
       aria-hidden
-      className="pointer-events-none sticky bottom-0 -mt-8 h-8 bg-gradient-to-t from-panel to-transparent"
+      className={clsx('pointer-events-none sticky bottom-0 -mt-8 h-8 bg-gradient-to-t to-transparent', ground(page))}
     />
   ) : null

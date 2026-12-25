@@ -26,9 +26,9 @@ jobs:
           - part: test-flows
             pkgs: awk '/^patrol\/internal\/(issue|part)flow(\/|$)/'
           - part: test-odd
-            pkgs: awk '!/^patrol\/internal\/(issue|part)flow(\/|$)/ && ++n % 2 == 1'
+            pkgs: awk '!/^patrol\/internal\/((issue|part)flow(\/|$)|db$)/ && ++n % 2 == 1'
           - part: test-even
-            pkgs: awk '!/^patrol\/internal\/(issue|part)flow(\/|$)/ && ++n % 2 == 0'
+            pkgs: awk '!/^patrol\/internal\/((issue|part)flow(\/|$)|db$)/ && ++n % 2 == 0'
           - part: lint
             targets: app-vet app-lint
           - part: ui
@@ -70,3 +70,20 @@ jobs:
       - name: make ${{ matrix.targets }}
         if: matrix.targets
         run: make ${{ matrix.targets }}
+
+  docker:
+    name: test-docker
+    # The macOS runners have no docker.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: app/go.mod
+          cache-dependency-path: |
+            app/go.sum
+            tools/go.sum
+      - run: make app-test PKGS=./internal/db
+        env:
+          PATROL_CHECKS: "1"

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -20,6 +22,7 @@ import (
 	"patrol/internal/bus"
 	"patrol/internal/cmux"
 	"patrol/internal/config"
+	pgdb "patrol/internal/db"
 	"patrol/internal/gate"
 	"patrol/internal/instruction"
 	"patrol/internal/issueflow"
@@ -45,6 +48,8 @@ const (
 	sourceClear   = "clear"
 	clearReady    = "ready"
 	fieldClear    = "clear"
+	toolBash      = "Bash"
+	eventFailure  = "PostToolUseFailure"
 )
 
 // HookCmd is `patrol hook`: Claude Code hooks, which read their input on stdin.
@@ -55,7 +60,7 @@ type HookCmd struct {
 	Stop         HookStop         `cmd:"" help:"Stop: the turn ended"`
 	Bash         HookBash         `cmd:"" help:"PreToolUse of Bash: the policy of every session here"`
 	Browser      HookBrowser      `cmd:"" help:"PreToolUse of the browser tool: the policy of every session here"`
-	Ran          HookRan          `cmd:"" hidden:"" help:"PostToolUse of Bash: keeps a one-line summary of a patrol call"`
+	Ran          HookRan          `cmd:"" hidden:"" help:"PostToolUse and PostToolUseFailure of Bash and MCP tools: keeps how a call ended"`
 	Jira         HookJira         `cmd:"" hidden:"" help:"PostToolUse of a Jira write: journals it on the task"`
 	ClearNow     HookClearNow     `cmd:"" name:"clear-now" hidden:"" help:"clears a session's context now"`
 }
@@ -69,7 +74,7 @@ func (c *HookBash) Run(k *Ctx) error { return hookBash(k.Context, k.Root, k.Pars
 // HookRan is `hook ran`.
 type HookRan struct{}
 
-// Run keeps the summary of a finished patrol call.
+// Run keeps the outcome of a finished Bash or MCP call.
 func (c *HookRan) Run(k *Ctx) error { return hookRan(k.Context, k.Root, k.Parser) }
 
 // HookBrowser is `hook browser`.
@@ -217,11 +222,23 @@ type HookPrompt struct{}
 
 // Run marks a turn started.
 func (c *HookPrompt) Run(k *Ctx) error {
-	return withSession(k, os.Getenv(session.Env), func(a *app.App, name string, _ *session.Session) error {
+	return withSession(k, k.caller().session, func(a *app.App, name string, s *session.Session) error {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 
-		return errors.Join(a.Sessions.TurnStarted(k.Context, name), a.Sessions.Read(k.Context, name))
+		return errors.Join(noteBridge(k.Context, a, s), a.Sessions.TurnStarted(k.Context, name), a.Sessions.Read(k.Context, name))
 	})
+}
+
+// noteBridge stores the Remote Control session id claude gives its hooks on a remote session's row.
+func noteBridge(ctx context.Context, a *app.App, s *session.Session) error {
+	bridge := os.Getenv("CLAUDE_CODE_BRIDGE_SESSION_ID")
+	if !s.Remote || bridge == "" || bridge == s.Bridge {
+		return nil
+	}
+
+	s.Bridge = bridge
+
+	return a.Sessions.SetBridge(ctx, s.Name, bridge)
 }
 
 // HookStop is `hook stop`.
@@ -285,8 +302,7 @@ func gateEnv(ctx context.Context, tb *roles.Table, p *paths.Paths, g *gate.Confi
 
 	return gate.Env{
 		Roles: tb, Root: p.Root, Repos: p.Repos, Prod: g.Prod, Other: g.Contexts, Web: webAddr, WebPorts: pagePorts(webAddr),
-		MetricsPorts: g.MetricsPorts, MetricsServices: g.MetricsServices, Gateways: g.Gateways,
-		MakeTargets: g.MakeTargets, MakeAfterReview: g.MakeAfterReview, Repositories: g.Repositories,
+		MetricsPorts: g.MetricsPorts, MetricsServices: g.MetricsServices, Gateways: g.Gateways, MakeTargets: g.MakeTargets, MakeAfterReview: g.MakeAfterReview, Repositories: g.Repositories,
 		State: state, BashDenies: bashDenies(filepath.Join(p.Root, ".claude", "settings.json")), Proc: proc.From(ctx),
 		Protected: g.Protected, KubeGrants: g.KubeGrants,
 	}
@@ -312,15 +328,19 @@ func bashDenies(path string) []string {
 	return slices.DeleteFunc(s.Permissions.Deny, func(r string) bool { return !strings.HasPrefix(r, "Bash(") })
 }
 
-// pagePorts are the ports a session may not name: the page's and every dump preview's, the main dump's last.
+// pagePorts are the ports a session may not name: the page's, its read-only view's and every dump preview's, the main
+// dump's last.
 func pagePorts(addr string) []int {
 	port := pagePort(addr)
 	if port == 0 {
 		return nil
 	}
 
-	return append([]int{port}, designerPorts(addr)...)
+	return append([]int{port, viewPort(addr)}, designerPorts(addr)...)
 }
+
+// viewPort is the port of the read-only view of the page at addr.
+func viewPort(addr string) int { return pagePort(addr) + preview.PageViewPort }
 
 // designerPorts are the dump preview ports beside the page, which the designer may open.
 func designerPorts(addr string) []int {
@@ -352,7 +372,7 @@ func pagePort(addr string) int {
 	return port
 }
 
-// deniedPorts are the ports session's calls and evals may not name: the page's, and for a designer not its dump previews.
+// deniedPorts are the ports session's calls and evals may not name: pagePorts, for a designer without its dump previews.
 func deniedPorts(addr, name string) []int {
 	if !isDesigner(name) {
 		return pagePorts(addr)
@@ -377,8 +397,8 @@ func isDesigner(name string) bool {
 }
 
 // judgeEval judges a browser eval: a tester step's by the forwarded devkube ports, any other session's by the web ports
-// and the ports, names and addresses of the entries for a phone.
-func judgeEval(a *app.App, code, name string) gate.Decision {
+// and the ports, names and addresses of the entries for a phone; pageView opens the read-only view's port alone.
+func judgeEval(a *app.App, code, name string, pageView bool) gate.Decision {
 	if n, ok := tracker.ParseStepSession(name); ok && n.Role == tracker.RoleTester {
 		return gate.JudgeTesterBrowser(code, a.Devkube.Ports.First, a.Devkube.Ports.Last)
 	}
@@ -388,7 +408,14 @@ func judgeEval(a *app.App, code, name string) gate.Decision {
 		return gate.Decision{Verdict: gate.Deny, Reason: "patrol policy: the remote config does not read: " + err.Error()}
 	}
 
-	return gate.JudgeBrowser(code, append(deniedPorts(a.Web.Addr(), name), ports...), hosts...)
+	addr := a.Web.Addr()
+	denied := deniedPorts(addr, name)
+
+	if pageView {
+		denied = slices.DeleteFunc(denied, func(p int) bool { return p == viewPort(addr) })
+	}
+
+	return gate.JudgeBrowser(code, append(denied, ports...), hosts...)
 }
 
 // browserHook refuses unreadable input and a failed page lock; else it passes the allowed eval shapes.
@@ -405,7 +432,16 @@ func browserHook(ctx context.Context, a *app.App, by caller) error {
 	ws := os.Getenv("CMUX_WORKSPACE_ID")
 	name := by.session
 
-	d := judgeEval(a, in.ToolInput.Code, name)
+	var row *session.Session
+
+	if name != "" {
+		var err error
+		if row, err = a.Sessions.Get(ctx, name); err != nil {
+			return deny("the session is unreadable: " + err.Error())
+		}
+	}
+
+	d := judgeEval(a, in.ToolInput.Code, name, row != nil && row.ViewsPage())
 	if d.Verdict != "" {
 		return printJSON(gate.HookAnswer(gate.ForSession(a.Roles, d, name)))
 	}
@@ -414,17 +450,12 @@ func browserHook(ctx context.Context, a *app.App, by caller) error {
 		return nil
 	}
 
-	row, gerr := a.Sessions.Get(ctx, name)
-	if gerr != nil {
-		return deny("the session is unreadable: " + gerr.Error())
-	}
-
 	scope := ""
 
 	switch {
 	case row == nil:
 	case row.Kind == session.KindPlanner:
-		scope = ws
+		scope = cmp.Or(row.Workspace, ws) // a terminal moved beside Bridge keeps the environment of its closed workspace
 	case row.Kind == session.KindStep || row.Kind == session.KindRollout:
 		scope, _ = cmux.BrowserWorkspace(ctx) // the lock still runs without it
 	}
@@ -518,7 +549,15 @@ func hookSessionStart(ctx context.Context, a *app.App, sink errorSink, name stri
 		return err
 	}
 
+	if err := noteBridge(ctx, a, s); err != nil {
+		return err
+	}
+
 	auditStart(ctx, a, sink, s, &in)
+
+	if s.Caller == tracker.AuthorDeputy {
+		return nil // its prompt is all it is told
+	}
 
 	if s.Kind != session.KindStep {
 		list, over, werr := a.Instructions.ForSession(ctx, s)
@@ -529,6 +568,10 @@ func hookSessionStart(ctx context.Context, a *app.App, sink errorSink, name stri
 		fmt.Print(instruction.Block(list, instruction.WaySession), instruction.Over(over))
 		fmt.Println("Run scripts/patrol as one plain command from the repo root: no cd, ;, &&, pipes or redirects.")
 		printGrants(os.Stdout, a.Roles, name, chatTreeOf(ctx, a.DB, a.Paths.Work, name), chatTreesOf(ctx, a.DB, a.Paths, name))
+
+		if s.ViewsPage() {
+			fmt.Println(pageViewLine)
+		}
 	}
 
 	printBuild(os.Stdout)
@@ -552,6 +595,9 @@ func printGrants(w io.Writer, tb *roles.Table, name, tree string, trees []string
 const plainChatScope = "This chat is for work questions and tools: repos under REPOS, tasks, research, incidents.\n" +
 	"It does not change patrol, only files it with `scripts/patrol issue add`; Write/Edit of this repo outside `_work/` " +
 	"and `local/` is refused.\n"
+
+const pageViewLine = "This chat may look at patrol's page: `scripts/patrol page view` prints a one-time URL of its read-only " +
+	"view to open in the cmux browser; no button there acts."
 
 // printBuild names the commit and time bin/patrol was built from, `+` after the commit when its tree was dirty.
 func printBuild(w io.Writer) { _, _ = fmt.Fprintf(w, "patrol build: %s\n", version.String()) }
@@ -721,6 +767,10 @@ func hookStop(ctx context.Context, a *app.App, name string, s *session.Session, 
 
 	_ = json.NewDecoder(stdin).Decode(&in)
 
+	if err := noteBridge(ctx, a, s); err != nil {
+		return err
+	}
+
 	if holdsTurn(s, in.BackgroundTasks) {
 		return nil
 	}
@@ -730,7 +780,42 @@ func hookStop(ctx context.Context, a *app.App, name string, s *session.Session, 
 		return err
 	}
 
+	blocked, err = deliverPending(ctx, a, name, s, in.LastMessage, stdout)
+	if err != nil || blocked {
+		return err
+	}
+
 	return endStopTurn(ctx, a, name, s, in.LastMessage)
+}
+
+// deliverPending journals last and blocks a planner's stop with its queued messages, unless it is held.
+func deliverPending(ctx context.Context, a *app.App, name string, s *session.Session, last string,
+	stdout io.Writer,
+) (blocked bool, err error) {
+	if s.Kind != session.KindPlanner || session.Held(s) {
+		return false, nil
+	}
+
+	pending, err := a.Sessions.Pending(ctx, name)
+	if err != nil || len(pending) == 0 {
+		return false, err
+	}
+
+	if err := plannerAnswered(ctx, a, name, s, last); err != nil {
+		return false, err
+	}
+
+	lines := make([]string, 0, len(pending))
+
+	for _, e := range pending {
+		if err := a.Sessions.Delivered(ctx, e.ID); err != nil {
+			return false, err
+		}
+
+		lines = append(lines, fmt.Sprintf("%s: %s", e.Sender, e.Tagged()))
+	}
+
+	return blockStop(stdout, "These messages arrived during this run:\n"+strings.Join(lines, "\n"))
 }
 
 // answerTurn takes the messages a planner's last message answers, and the rows beside them, to read, and blocks the stop
@@ -765,9 +850,12 @@ func answerTurn(ctx context.Context, a *app.App, s *session.Session, in *hookInp
 			"when it needs no answer, then end your turn."
 	}
 
-	reason := "You read messages you have not marked:\n" + strings.Join(left, "\n") + how
+	return blockStop(stdout, "You read messages you have not marked:\n"+strings.Join(left, "\n")+how)
+}
 
-	if err = json.NewEncoder(stdout).Encode(map[string]string{"decision": "block", "reason": reason}); err != nil {
+// blockStop answers a Stop hook so the turn goes on with reason.
+func blockStop(stdout io.Writer, reason string) (bool, error) {
+	if err := json.NewEncoder(stdout).Encode(map[string]string{"decision": "block", "reason": reason}); err != nil {
 		return false, fmt.Errorf("block the stop: %w", err)
 	}
 
@@ -1170,70 +1258,197 @@ func openHookConfig(root string, parser func() (*config.YAML, error)) (*bashHook
 	return h, nil
 }
 
-// ranSummary is the command of a finished patrol call on in and the one-line summary of what it printed; ok is false for
-// a session patrol did not launch, any other command or input that is not a Bash result.
-func ranSummary(in io.Reader, name, root string) (command, summary string, ok bool) {
-	if name == "" {
-		return "", "", false
-	}
-
+// ranOutcome is how the finished Bash call on in ended; ok is false for a session patrol did not launch and for input that
+// is not a Bash result with a tool use id. Result is set for a patrol command only: no other output is kept.
+func ranOutcome(in io.Reader, name, root string) (toolUseID string, o gate.Outcome, ok bool) {
 	var req struct {
+		Event     string `json:"hook_event_name"`
 		ToolName  string `json:"tool_name"`
+		ToolUseID string `json:"tool_use_id"`
 		ToolInput struct {
 			Command string `json:"command"`
 		} `json:"tool_input"`
 		ToolResponse json.RawMessage `json:"tool_response"`
+		Error        string          `json:"error"`
+		IsInterrupt  bool            `json:"is_interrupt"`
+		DurationMS   *int64          `json:"duration_ms"`
 	}
 
-	if json.NewDecoder(in).Decode(&req) != nil || req.ToolName != "Bash" || !patrolCall(req.ToolInput.Command, root) {
-		return "", "", false
+	if name == "" || json.NewDecoder(in).Decode(&req) != nil || req.ToolName != toolBash || req.ToolUseID == "" {
+		return "", o, false
 	}
 
 	var resp struct {
-		Stdout string `json:"stdout"`
-		Stderr string `json:"stderr"`
+		Stdout                   string `json:"stdout"`
+		Stderr                   string `json:"stderr"`
+		Interrupted              bool   `json:"interrupted"`
+		BackgroundTaskID         string `json:"backgroundTaskId"`         //nolint:tagliatelle // Claude Code's field
+		ReturnCodeInterpretation string `json:"returnCodeInterpretation"` //nolint:tagliatelle // Claude Code's field
+		PersistedOutputSize      int64  `json:"persistedOutputSize"`      //nolint:tagliatelle // Claude Code's field
 	}
 
 	if json.Unmarshal(req.ToolResponse, &resp) != nil {
 		_ = json.Unmarshal(req.ToolResponse, &resp.Stdout)
 	}
 
-	return req.ToolInput.Command, gate.Summary(req.ToolInput.Command, resp.Stdout, resp.Stderr), true
+	failure := req.Event == eventFailure
+
+	switch {
+	case req.IsInterrupt || resp.Interrupted:
+		o.Status = gate.StatusInterrupted
+	case resp.BackgroundTaskID != "":
+		o.Status = gate.StatusBackground
+	case failure:
+		o.Status = gate.StatusFailed
+	default:
+		o.Status = gate.StatusOK
+	}
+
+	if req.DurationMS != nil {
+		o.RunMS = sql.NullInt64{Int64: *req.DurationMS, Valid: true}
+	}
+
+	code, printed, coded := cutExitCode(req.Error)
+
+	// A returnCodeInterpretation marks a non-zero exit reported as success, its code unknown.
+	switch {
+	case o.Status == gate.StatusOK && resp.ReturnCodeInterpretation == "":
+		o.ExitCode = sql.NullInt64{Valid: true}
+	case o.Status == gate.StatusFailed && coded:
+		o.ExitCode = sql.NullInt64{Int64: code, Valid: true}
+	}
+
+	if o.Status == gate.StatusBackground {
+		return req.ToolUseID, o, true
+	}
+
+	if !failure {
+		o.OutputBytes = sql.NullInt64{Int64: cmp.Or(resp.PersistedOutputSize, int64(len(resp.Stdout)+len(resp.Stderr))), Valid: true}
+		printed = resp.Stdout
+	}
+
+	if patrolCall(req.ToolInput.Command, root) {
+		o.Result = gate.Summary(req.ToolInput.Command, printed, resp.Stderr)
+	}
+
+	return req.ToolUseID, o, true
+}
+
+// cutExitCode splits the `Exit code N` first line off a failed call's error; without one rest is the whole text.
+func cutExitCode(text string) (code int64, rest string, ok bool) {
+	first, after, _ := strings.Cut(text, "\n")
+
+	n, found := strings.CutPrefix(strings.TrimSpace(first), "Exit code ")
+	if !found {
+		return 0, text, false
+	}
+
+	code, err := strconv.ParseInt(n, 10, 64)
+	if err != nil {
+		return 0, text, false
+	}
+
+	return code, after, true
 }
 
 func patrolCall(command, root string) bool {
 	return strings.HasPrefix(command, "scripts/patrol ") || strings.HasPrefix(command, root+"/bin/patrol ")
 }
 
-// hookRan is the PostToolUse Bash hook: it keeps a one-line summary of a patrol call's output with the call.
+// ranMCP is the row of the finished MCP call in in; ok is false for a session patrol did not launch and for input that
+// is not an MCP result with a tool use id. Neither the response nor the error text is read.
+func ranMCP(in []byte, name string) (gate.Call, bool) {
+	var req struct {
+		Event       string          `json:"hook_event_name"`
+		ToolName    string          `json:"tool_name"`
+		ToolUseID   string          `json:"tool_use_id"`
+		ToolInput   json.RawMessage `json:"tool_input"`
+		IsInterrupt bool            `json:"is_interrupt"`
+		DurationMS  *int64          `json:"duration_ms"`
+	}
+
+	if name == "" || json.Unmarshal(in, &req) != nil || !strings.HasPrefix(req.ToolName, "mcp__") || req.ToolUseID == "" {
+		return gate.Call{}, false
+	}
+
+	c := gate.Call{
+		At: time.Now().Unix(), Session: name, Tool: req.ToolName, ToolUseID: req.ToolUseID, Status: gate.StatusOK,
+		Command:    gate.MCPCommand(req.ToolName, req.ToolInput),
+		InputBytes: sql.NullInt64{Int64: int64(len(req.ToolInput)), Valid: true},
+	}
+
+	switch {
+	case req.IsInterrupt:
+		c.Status = gate.StatusInterrupted
+	case req.Event == eventFailure:
+		c.Status = gate.StatusFailed
+	}
+
+	if req.DurationMS != nil {
+		c.RunMS = sql.NullInt64{Int64: *req.DurationMS, Valid: true}
+	}
+
+	return c, true
+}
+
+// hookRan is the PostToolUse and PostToolUseFailure hook of Bash and MCP tools: it keeps how a call ended.
 // It never blocks: a failure goes to stderr and the exit is 0.
 func hookRan(ctx context.Context, root string, parser func() (*config.YAML, error)) error {
 	name := os.Getenv(session.Env)
 
-	command, summary, ok := ranSummary(os.Stdin, name, root)
-	if !ok {
+	in, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "patrol: answer:", err)
+
 		return nil
 	}
 
-	if err := answerCall(ctx, root, parser, name, command, summary); err != nil {
+	if toolUseID, o, ok := ranOutcome(bytes.NewReader(in), name, root); ok {
+		err = withStore(root, parser, func(conn *sql.DB) error { return answerCall(ctx, conn, name, toolUseID, &o) })
+	} else if c, isMCP := ranMCP(in, name); isMCP {
+		err = withStore(root, parser, func(conn *sql.DB) error { return gate.NewAudit(conn).Record(ctx, c) })
+	}
+
+	if err != nil {
 		_, _ = fmt.Fprintln(os.Stderr, "patrol: answer:", err)
 	}
 
 	return nil
 }
 
-func answerCall(ctx context.Context, root string, parser func() (*config.YAML, error), name, command, summary string) error {
+// withStore opens the database alone, as it runs after every Bash and MCP call.
+func withStore(root string, parser func() (*config.YAML, error), write func(*sql.DB) error) error {
 	cfg, err := parser()
 	if err != nil {
 		return err
 	}
 
-	b, err := app.OpenBase(root, cfg)
+	pc, err := config.ReadOptional(cfg, "app:paths", paths.DefaultConfig())
+	if err != nil {
+		return err
+	}
+
+	p, err := paths.New(paths.Root(root), pc)
+	if err != nil {
+		return err
+	}
+
+	conn, err := store.Open(p)
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)
 	}
 
-	defer func() { _ = b.Close() }()
+	defer func() { _ = conn.Close() }()
 
-	return gate.NewAudit(b.DB).Answer(ctx, name, command, summary)
+	return write(conn)
+}
+
+// answerCall keeps how the call ended; a `patrol db` call's result is its query's, which gate.Summary leaves empty.
+func answerCall(ctx context.Context, conn *sql.DB, name, toolUseID string, o *gate.Outcome) error {
+	var err error
+	if o.Result == "" {
+		o.Result, err = pgdb.NewRepository(conn).ResultOf(ctx, name, toolUseID)
+	}
+
+	return errors.Join(err, gate.NewAudit(conn).Answer(ctx, name, toolUseID, o))
 }

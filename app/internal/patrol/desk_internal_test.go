@@ -17,6 +17,7 @@ import (
 	"patrol/internal/issueflow"
 	"patrol/internal/partflow"
 	"patrol/internal/proc"
+	"patrol/internal/reviews"
 	"patrol/internal/scheduler"
 	"patrol/internal/session"
 	"patrol/internal/store/storetest"
@@ -109,7 +110,7 @@ func TestNewIssueKeepsWholeText(t *testing.T) {
 		{"only line", "only line", "only line"},
 		{long + "\nrest", strings.Repeat("я", titleRunes), long + "\nrest"},
 	} {
-		id, err := d.NewIssue(t.Context(), tracker.CategoryBug, tc.text, nil, nil)
+		id, err := d.NewIssue(t.Context(), tracker.CategoryBug, tc.text, nil, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -139,7 +140,7 @@ func TestCommentWithOnlyFilesLands(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cid, err := d.CommentIssue(ctx, id, "", nil, notes)
+	cid, err := d.CommentIssue(ctx, id, "", nil, notes, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +175,7 @@ func TestEmptyCommentIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err = (desk{p}).CommentIssue(t.Context(), id, " ", nil, nil); err == nil {
+	if _, err = (desk{p}).CommentIssue(t.Context(), id, " ", nil, nil, false); err == nil {
 		t.Error("an empty comment landed")
 	}
 }
@@ -198,7 +199,7 @@ func TestFileOnlyCommentDoesNotAnswerAReplyAsk(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err = d.CommentIssue(ctx, id, "", nil, []tracker.Blob{{Name: "n.md", Data: []byte("x")}}); err == nil {
+	if _, err = d.CommentIssue(ctx, id, "", nil, []tracker.Blob{{Name: "n.md", Data: []byte("x")}}, false); err == nil {
 		t.Fatal("a lone file answered the ask")
 	}
 
@@ -308,7 +309,7 @@ func TestCommentIssueAnswersLandedAfterLandAsk(t *testing.T) {
 	p, id, ask := commentPatrol(t, tracker.BindAfterLand, tracker.StateGroomed, tracker.StateWorking, tracker.StateLanded)
 	ctx := t.Context()
 
-	if _, err := (desk{p}).CommentIssue(ctx, id, " applied it ", nil, nil); err != nil {
+	if _, err := (desk{p}).CommentIssue(ctx, id, " applied it ", nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -337,7 +338,7 @@ func TestCommentIssueSkipsChecks(t *testing.T) {
 	_, err := p.areaRuns().AddItemCheck(ctx, id, 0, tracker.RoleSteward, &tracker.StepAsk{Text: "apply it", Bind: tracker.BindAfterLand})
 	noErr(t, err)
 
-	if _, err = (desk{p}).CommentIssue(ctx, id, "applied it", nil, nil); err != nil {
+	if _, err = (desk{p}).CommentIssue(ctx, id, "applied it", nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -358,7 +359,7 @@ func TestCommentIssueAnswersBeforeAsk(t *testing.T) {
 	p, id, ask := commentPatrol(t, "before:code", tracker.StateGroomed, tracker.StateWorking)
 	ctx := t.Context()
 
-	if _, err := (desk{p}).CommentIssue(ctx, id, "not now", nil, nil); err != nil {
+	if _, err := (desk{p}).CommentIssue(ctx, id, "not now", nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -380,7 +381,7 @@ func TestCommentIssueStepAskFirst(t *testing.T) {
 		Options: []tracker.Option{{Key: "Answer", Label: "reply", Action: tracker.ActReply}}})
 	noErr(t, err)
 
-	if _, err = (desk{p}).CommentIssue(ctx, id, "this one", nil, nil); err != nil {
+	if _, err = (desk{p}).CommentIssue(ctx, id, "this one", nil, nil, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -612,6 +613,136 @@ func TestTreeCountsEdit(t *testing.T) {
 	}
 }
 
+// reviewRepo is a review of an MR in a repo whose main holds a.txt and whose branch adds text to it; `git` runs there.
+type reviewRepo struct {
+	p          *Patrol
+	id         int64
+	base, head string
+	git        func(args ...string) string
+}
+
+func diffReview(t *testing.T, text string) reviewRepo {
+	t.Helper()
+
+	p, ctx := pauseTestPatrol(t), t.Context()
+	p.tracker = tracker.New(p.db)
+	p.paths.Repos = filepath.Join(p.paths.Root, "repos")
+	p.reviews = reviews.New(p.paths, nil)
+	repo := filepath.Join(p.paths.Repos, "svc")
+
+	noErr(t, os.MkdirAll(repo, 0o750))
+
+	git := func(args ...string) string {
+		t.Helper()
+
+		out, err := proc.Git(ctx, repo, append([]string{"-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
+		noErr(t, err)
+
+		return out
+	}
+	commit := func(body string) string {
+		noErr(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte(body), 0o600))
+		git("add", "a.txt")
+		git("commit", "-q", "-m", "change a")
+
+		return git("rev-parse", "HEAD")
+	}
+
+	git("init", "-q")
+
+	base := commit("one\n")
+	head := commit("one\n" + text)
+
+	git("reset", "-q", "--hard", base)
+
+	id, err := p.tracker.File(ctx, &tracker.NewItem{Kind: tracker.KindReview, Repo: "svc", Origin: tracker.OriginUser,
+		Title: "t"})
+	noErr(t, err)
+	noErr(t, p.tracker.SetExtra(ctx, id, tracker.RolePatrol, func(x *tracker.Extra) { x.Base = base }))
+
+	_, err = p.db.ExecContext(ctx, `UPDATE item SET mr = ?, sha = ? WHERE id = ?`,
+		"https://gitlab.example/g/svc/-/merge_requests/5", head, id)
+	noErr(t, err)
+
+	return reviewRepo{p: p, id: id, base: base, head: head, git: git}
+}
+
+func TestReviewDiffReadsOnly(t *testing.T) {
+	t.Parallel()
+
+	r := diffReview(t, "two\n")
+	p, id, base, head, git := r.p, r.id, r.base, r.head, r.git
+	index := filepath.Join(p.paths.Repos, "svc", ".git", "index")
+	state := func() string {
+		raw, err := os.ReadFile(index)
+		noErr(t, err)
+
+		return git("rev-parse", "HEAD") + git("for-each-ref") + string(raw) + git("status", "--porcelain")
+	}
+	read := func(want string) {
+		t.Helper()
+
+		was := state()
+
+		d, err := desk{p: p}.ReviewDiff(t.Context(), id)
+		noErr(t, err)
+
+		if !strings.Contains(d.Patch, want) || !strings.HasPrefix(base, d.Base) || len(d.Commits) == 0 || d.Truncated {
+			t.Errorf("diff %+v, want %q since %s", d, want, base)
+		}
+
+		if state() != was {
+			t.Error("the read changed the checkout")
+		}
+	}
+
+	read("+two")
+
+	wt := filepath.Join(p.paths.Repos, "svc", ".claude", "worktrees", "review-5")
+	git("worktree", "add", "-q", "--detach", wt, head)
+	noErr(t, os.WriteFile(filepath.Join(wt, "a.txt"), []byte("one\nthree\n"), 0o600))
+
+	git("-C", wt, "commit", "-q", "-am", "three")
+	read("+three")
+}
+
+func TestReviewDiffCut(t *testing.T) {
+	t.Parallel()
+
+	r := diffReview(t, strings.Repeat("a long line of the change\n", maxDiff/20))
+
+	d, err := desk{p: r.p}.ReviewDiff(t.Context(), r.id)
+	noErr(t, err)
+
+	if len(d.Patch) != maxDiff || !d.Truncated {
+		t.Errorf("a patch of %d bytes, truncated %t; want %d and true", len(d.Patch), d.Truncated, maxDiff)
+	}
+}
+
+func TestReviewDiffUnreadable(t *testing.T) {
+	t.Parallel()
+
+	r := diffReview(t, "two\n")
+	p, id, d, ctx := r.p, r.id, desk{p: r.p}, t.Context()
+
+	issue, err := p.tracker.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "t"})
+	noErr(t, err)
+
+	for _, other := range []int64{issue, 999} {
+		if _, err = d.ReviewDiff(ctx, other); !errors.Is(err, tracker.ErrNoItem) {
+			t.Errorf("item %d: %v, want no such item", other, err)
+		}
+	}
+
+	for base, want := range map[string]error{"": errNoReviewBase, strings.Repeat("ab", 20): errNoReviewCommit} {
+		noErr(t, p.tracker.SetExtra(ctx, id, tracker.RolePatrol, func(x *tracker.Extra) { x.Base = base }))
+
+		if _, err = d.ReviewDiff(ctx, id); !errors.Is(err, want) || !strings.Contains(err.Error(), base[:min(len(base), shortSHA)]) {
+			t.Errorf("base %q: %v, want %v", base, err, want)
+		}
+	}
+}
+
 func TestTaskCall(t *testing.T) {
 	t.Parallel()
 
@@ -683,14 +814,16 @@ var shipFindings = []contract.Finding{
 	{Severity: contract.SeverityNit, Path: "b.go", Line: 9, Text: "rename"},
 }
 
-// findingsAsk is a part asking Ship with the two findings.
-func findingsAsk(t *testing.T) (p *Patrol, id int64) {
+var routedShipFinding = contract.Finding{Severity: contract.SeverityNit, Path: "c.md", Line: 19, Text: "log it", Routed: "docs"}
+
+// findingsAsk is a part asking Ship with the two findings, then extra.
+func findingsAsk(t *testing.T, extra ...contract.Finding) (p *Patrol, id int64) {
 	t.Helper()
 
 	p = designPatrol(t)
 	p.web = &web.Server{}
 	p.sched = scheduler.New(t.Context())
-	id, _ = askingPartWith(t, p, shipFindings)
+	id, _ = askingPartWith(t, p, slices.Concat(shipFindings, extra))
 
 	return p, id
 }
@@ -698,15 +831,16 @@ func findingsAsk(t *testing.T) (p *Patrol, id int64) {
 func TestShipPartReworkCarriesTextAndFixFindings(t *testing.T) {
 	t.Parallel()
 
-	p, id := findingsAsk(t)
-	noErr(t, desk{p: p}.ShipPart(t.Context(), id, []string{"anna"}, "also add a test", []int{0}, []int{1}, tracker.MRText{}, nil, nil))
+	p, id := findingsAsk(t, routedShipFinding)
+	noErr(t, desk{p: p}.ShipPart(t.Context(), id, []string{"anna"}, false, "also add a test", []int{0}, []int{1}, tracker.MRText{}, nil, nil))
 
 	asks, err := p.tracker.Asks(t.Context(), id)
 	noErr(t, err)
 
 	a := asks[len(asks)-1]
 	if a.AnswerKey != "Rework" || !strings.HasPrefix(a.AnswerText, "also add a test\n\nFix these findings:\n- ") ||
-		!strings.Contains(a.AnswerText, "a.go:4 — read once") || strings.Contains(a.AnswerText, "rename") {
+		!strings.Contains(a.AnswerText, "a.go:4 — read once") || strings.Contains(a.AnswerText, "rename") ||
+		strings.Contains(a.AnswerText, routedShipFinding.Path) {
 		t.Errorf("answer %q %q, want Rework with the text and only the fix finding", a.AnswerKey, a.AnswerText)
 	}
 
@@ -716,13 +850,20 @@ func TestShipPartReworkCarriesTextAndFixFindings(t *testing.T) {
 	if !slices.Equal(got, shipFindings[1:]) {
 		t.Errorf("accepted %+v, want the nit", got)
 	}
+
+	required, err := p.tracker.RequiredFindings(t.Context(), id, nil)
+	noErr(t, err)
+
+	if !slices.Equal(required, shipFindings[:1]) {
+		t.Errorf("required %+v, want the fix pick", required)
+	}
 }
 
 func TestShipPartTextOnlyReworks(t *testing.T) {
 	t.Parallel()
 
 	p, id := findingsAsk(t)
-	noErr(t, desk{p: p}.ShipPart(t.Context(), id, nil, "  rename it first  ", nil, nil, tracker.MRText{}, nil, nil))
+	noErr(t, desk{p: p}.ShipPart(t.Context(), id, nil, false, "  rename it first  ", nil, nil, tracker.MRText{}, nil, nil))
 
 	asks, err := p.tracker.Asks(t.Context(), id)
 	noErr(t, err)
@@ -743,7 +884,25 @@ func TestShipPartUnpickedShips(t *testing.T) {
 	t.Parallel()
 
 	p, id := findingsAsk(t)
-	noErr(t, desk{p: p}.ShipPart(t.Context(), id, []string{"anna"}, "", nil, nil, tracker.MRText{}, nil, nil))
+	noErr(t, desk{p: p}.ShipPart(t.Context(), id, []string{"anna"}, true, "", nil, nil, tracker.MRText{}, nil, nil))
+
+	it, err := p.tracker.Get(t.Context(), id)
+	noErr(t, err)
+
+	if !it.Extra.KeepDraft {
+		t.Error("the draft choice was not stored")
+	}
+
+	other, otherID := findingsAsk(t)
+	noErr(t, other.tracker.SetExtra(t.Context(), otherID, tracker.AuthorUser, func(x *tracker.Extra) { x.KeepDraft = true }))
+	noErr(t, desk{p: other}.ShipPart(t.Context(), otherID, []string{"anna"}, false, "", nil, nil, tracker.MRText{}, nil, nil))
+
+	it, err = other.tracker.Get(t.Context(), otherID)
+	noErr(t, err)
+
+	if it.Extra.KeepDraft {
+		t.Error("a ship with the switch off kept the draft")
+	}
 
 	asks, err := p.tracker.Asks(t.Context(), id)
 	noErr(t, err)
@@ -776,7 +935,7 @@ func TestShipPartEditsMRText(t *testing.T) {
 
 	d := desk{p: p}
 	for _, subject := range []string{"two\nlines", strings.Repeat("я", 73)} {
-		if err = d.ShipPart(ctx, id, nil, "", nil, nil, tracker.MRText{Subject: subject}, nil, nil); err == nil {
+		if err = d.ShipPart(ctx, id, nil, false, "", nil, nil, tracker.MRText{Subject: subject}, nil, nil); err == nil {
 			t.Errorf("subject %q accepted", subject)
 		}
 	}
@@ -793,7 +952,7 @@ func TestShipPartEditsMRText(t *testing.T) {
 
 	draft := partflow.MRDraft(steps).ID
 	noErr(t, p.tracker.EditMRText(ctx, id, draft, draft, tracker.MRText{Subject: "First edit"}))
-	noErr(t, d.ShipPart(ctx, id, []string{"anna"}, "", nil, nil, tracker.MRText{Description: "- mine"}, nil, nil))
+	noErr(t, d.ShipPart(ctx, id, []string{"anna"}, false, "", nil, nil, tracker.MRText{Description: "- mine"}, nil, nil))
 
 	steps, err = p.tracker.Steps(ctx, id, 0)
 	noErr(t, err)
@@ -810,23 +969,39 @@ func TestShipPartEditsMRText(t *testing.T) {
 	if want := [4]string{"Add api", "- adds it", "First edit", "- mine"}; got != want {
 		t.Errorf("mr_text %q, want %q", got, want)
 	}
+
+	noErr(t, p.tracker.EditMRText(ctx, id, draft, draft, tracker.MRText{NoDescription: true}))
+
+	steps, err = p.tracker.Steps(ctx, id, 0)
+	noErr(t, err)
+
+	if o := partflow.MRDraft(steps).Output; o.Subject != "First edit" || o.Description != "" {
+		t.Errorf("draft %q %q after a clear", o.Subject, o.Description)
+	}
+
+	noErr(t, p.db.QueryRowContext(ctx, `SELECT subject, description FROM mr_text WHERE step = ?`, draft).Scan(&got[2], &got[3]))
+
+	if got[2] != "First edit" || got[3] != "" {
+		t.Errorf("mr_text %q after a clear", got)
+	}
 }
 
 func TestShipPartRefusals(t *testing.T) {
 	t.Parallel()
 
-	p, id := findingsAsk(t)
+	p, id := findingsAsk(t, routedShipFinding)
 	d := desk{p: p}
 
 	for name, c := range map[string]struct {
 		fix, accept []int
 		docs        []tracker.Blob
 	}{
-		"out of range":         {nil, []int{0, 2}, nil},
+		"out of range":         {nil, []int{0, 3}, nil},
+		"a routed fix":         {[]int{2}, nil, nil},
 		"picked twice":         {[]int{0}, []int{0, 1}, nil},
 		"files without a note": {nil, nil, []tracker.Blob{{Name: "a.md", Data: []byte("x")}}},
 	} {
-		if err := d.ShipPart(t.Context(), id, nil, "", c.fix, c.accept, tracker.MRText{}, nil, c.docs); err == nil {
+		if err := d.ShipPart(t.Context(), id, nil, false, "", c.fix, c.accept, tracker.MRText{}, nil, c.docs); err == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}

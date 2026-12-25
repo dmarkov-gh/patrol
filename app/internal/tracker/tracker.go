@@ -57,9 +57,12 @@ const (
 	EventStarted   = "step.started"
 	EventEnded     = "step.ended"
 	EventCited     = "step.cited"
+	EventGranted   = "item.files_granted"
 	EventRestarted = "patrol.restarted"
 	EventMainRun   = "patrol.main-checked"
 	EventExpert    = "expert.call"
+	// EventPrepared is an ended preview preparation of a step, a kind checks count.
+	EventPrepared = "preview.prepared"
 
 	keyFrom     = "from"
 	keyTo       = "to"
@@ -75,6 +78,7 @@ const (
 	keyShape    = "shape"
 	keyWaiting  = "waiting"
 	keyAttempt  = "attempt"
+	keyOutcome  = "outcome"
 )
 
 // Roles are the agents a brief is written for.
@@ -160,11 +164,17 @@ func (s *Store) OnReadDB(ro *sql.DB) { s.ro = ro }
 // EventBuildFailed sends a landed breakage back to work: the reload after its land failed.
 const EventBuildFailed = "item.build_failed"
 
+// EventConfigChanged is a setting whose value differs from the one the last start ran.
+const EventConfigChanged = "config.changed"
+
+// EventLanded is a land: the text is its changed note or title, the payload sha, reload and changed_note.
+const EventLanded = "item.landed"
+
 // events are the kinds the tracker journals.
 func events() []string {
 	return []string{EventFiled, EventGroomed, EventState, EventComment, EventAsked, EventAnswered, EventArtifact,
 		EventDoc, EventRetried, EventAccepted, EventFindings, EventProblem, EventRebased, EventStarted, EventEnded, EventRestarted,
-		EventMainRun, EventMR, EventBuildFailed, EventCited}
+		EventMainRun, EventMR, EventBuildFailed, EventCited, EventGranted, EventConfigChanged, EventLanded}
 }
 
 // retryAllowed: any step of an item in work or of a part waiting for the user, a regroom of a groomed or waiting one,
@@ -412,13 +422,13 @@ type Rerun struct {
 	Actor, Text string
 }
 
-// GroomRetries is the item's groom reruns asked for when the newest step was `after` or a later one, oldest first.
-func (s *Store) GroomRetries(ctx context.Context, id, after int64) ([]Rerun, error) {
+// Reruns is the item's reruns of step asked for when the newest step was `after` or a later one, oldest first.
+func (s *Store) Reruns(ctx context.Context, id int64, step string, after int64) ([]Rerun, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT actor, coalesce(payload ->> 'text', '') FROM event
 		WHERE item = ? AND kind = ? AND payload ->> 'step' = ? AND coalesce(payload ->> 'after', 0) >= ? ORDER BY seq`,
-		id, EventRetried, StepGroom, after)
+		id, EventRetried, step, after)
 	if err != nil {
-		return nil, fmt.Errorf("groom retries of #%d: %w", id, err)
+		return nil, fmt.Errorf("%s retries of #%d: %w", step, id, err)
 	}
 
 	defer func() { _ = rows.Close() }()
@@ -429,14 +439,14 @@ func (s *Store) GroomRetries(ctx context.Context, id, after int64) ([]Rerun, err
 		var re Rerun
 
 		if err := rows.Scan(&re.Actor, &re.Text); err != nil {
-			return nil, fmt.Errorf("groom retries of #%d: %w", id, err)
+			return nil, fmt.Errorf("%s retries of #%d: %w", step, id, err)
 		}
 
 		out = append(out, re)
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("groom retries of #%d: %w", id, err)
+		return nil, fmt.Errorf("%s retries of #%d: %w", step, id, err)
 	}
 
 	return out, nil
@@ -682,6 +692,17 @@ func (s *Store) SetWarmLint(ctx context.Context, head string, at int64) error {
 // Feed is the item events of the item (0: every item) after seq, oldest first, at most limit (0: all).
 func (s *Store) Feed(ctx context.Context, item, after int64, limit int) ([]journal.Event, error) {
 	return journal.List(ctx, s.db, &journal.Query{After: after, Item: item, Kinds: events(), Limit: limit})
+}
+
+// Prepared journals an ended preview preparation of the item's step.
+func (s *Store) Prepared(ctx context.Context, item int64, step, outcome string) error {
+	_, err := journal.Record(ctx, s.db, &journal.Event{At: s.now().Unix(), Kind: EventPrepared, Actor: RolePatrol, Item: item,
+		Payload: journal.JSON(map[string]string{keyStep: step, keyOutcome: outcome})})
+	if err != nil {
+		return fmt.Errorf("item %d: %w", item, err)
+	}
+
+	return nil
 }
 
 type txn struct {
@@ -1141,8 +1162,17 @@ func (t *txn) markRetriedText(ctx context.Context, id int64, actor, step, text s
 		return fmt.Errorf("item %d: %w", id, err)
 	}
 
+	var ship []int64
+
 	if !retryAllowed(c.kind, step, c.state, c.reason) {
-		return fmt.Errorf("%w: %s does not run on #%d while it is %s", ErrState, step, id, strings.TrimSpace(string(c.state)+" "+c.reason))
+		if ship, err = t.replaceableShip(ctx, id, actor, step, &c); err != nil {
+			return err
+		}
+
+		if len(ship) == 0 {
+			return fmt.Errorf("%w: %s does not run on #%d while it is %s", ErrState, step, id,
+				strings.TrimSpace(string(c.state)+" "+c.reason))
+		}
 	}
 
 	if rerr := t.refuseOpenChecks(ctx, id, step); rerr != nil {
@@ -1155,6 +1185,10 @@ func (t *txn) markRetriedText(ctx context.Context, id int64, actor, step, text s
 
 	if berr := t.backToTriage(ctx, id, actor, step, &c); berr != nil {
 		return berr
+	}
+
+	if rerr := t.replaceShip(ctx, id, actor, step, ship); rerr != nil {
+		return rerr
 	}
 
 	var after int64
@@ -1174,6 +1208,59 @@ func (t *txn) markRetriedText(ctx context.Context, id int64, actor, step, text s
 	}
 
 	return t.log(ctx, EventRetried, actor, id, 0, payload)
+}
+
+// replaceableShip is the open asks a foreman's plan or code retry of an asking part replaces: none unless all offer Ship.
+func (t *txn) replaceableShip(ctx context.Context, id int64, actor, step string, c *retryOf) ([]int64, error) {
+	if actor != RoleForeman || c.kind != KindPart || c.state != StateAsking || step != StepPlan && step != StepCode {
+		return nil, nil
+	}
+
+	rows, err := bus.ItemQuestions(ctx, t, id)
+	if err != nil {
+		return nil, fmt.Errorf("asks of #%d: %w", id, err)
+	}
+
+	var ship []int64
+
+	for i := range rows {
+		a, aerr := askOfQuestion(&rows[i])
+		if aerr != nil {
+			return nil, fmt.Errorf("asks of #%d: %w", id, aerr)
+		}
+
+		if a.Answered != 0 {
+			continue
+		}
+
+		if !slices.ContainsFunc(a.Options, func(o Option) bool { return o.Action == ActShip }) {
+			return nil, nil
+		}
+
+		ship = append(ship, a.ID)
+	}
+
+	return ship, nil
+}
+
+// replaceShip closes the Ship asks a retry of step replaces and puts the part back to work.
+func (t *txn) replaceShip(ctx context.Context, id int64, actor, step string, asks []int64) error {
+	for _, ask := range asks {
+		if _, err := bus.Close(ctx, t, ask, "a retry of "+step+" replaced it", actor, t.at); err != nil {
+			return fmt.Errorf("close ask %d: %w", ask, err)
+		}
+
+		body := fmt.Sprintf("The retry of %s replaced Ship ask %d: the old diff is not shipped.", step, ask)
+		if _, err := t.addComment(ctx, id, RolePatrol, body, 0); err != nil {
+			return err
+		}
+	}
+
+	if len(asks) == 0 {
+		return nil
+	}
+
+	return t.setState(ctx, id, actor, StateWorking, Waiting{})
 }
 
 // refuseOpenChecks refuses a retry of checks while the item's checks run: nothing cancels the open step.

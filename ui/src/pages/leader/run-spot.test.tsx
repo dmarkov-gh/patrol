@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
 import { KindDeep, KindMessage } from '../../api/area'
-import { testBoard } from '../../fixtures/test-board'
+import { testArea, testBoard } from '../../fixtures/test-board'
 import { GridSpots } from '../../scene/spots'
 import { YouSpot } from '../../scene/you-spot'
 import { FOREMAN } from './leader'
@@ -21,9 +21,10 @@ const run = (kind: string, ended?: number): Run => ({
   outcome: {},
 })
 
-const board = (over: Partial<LeaderCard> = {}): Board =>
+const board = ({ runs, ...over }: Partial<LeaderCard> & { runs?: Run[] } = {}): Board =>
   testBoard({
     leaders: [{ role: FOREMAN, name: 'Foreknick', intake: true, slots: 0, used: 0, busy: 0, cards: [], ...over }],
+    areas: runs ? [testArea(FOREMAN, { runs })] : [],
   })
 
 describe('leaderRunSpot', () => {

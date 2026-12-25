@@ -70,8 +70,26 @@ describe('IssueDiff Changes', () => {
     expect(screen.queryByText('in-patch')).toBeNull()
     expect(screen.queryByText('from-proposal')).toBeNull()
     expect(screen.getByText(/say it once/)).toBeTruthy()
-    const wide = ['wide', { route: 'issues/issue/7%23issue-diff' }]
-    expect(runMock.mock.calls).toEqual([wide, wide])
+    const bridge = ['bridge', { route: 'issues/issue/7%23issue-diff' }]
+    expect(runMock.mock.calls).toEqual([bridge, bridge])
+  })
+
+  it('opens nothing on a tap from a full phone', async () => {
+    const metas = [
+      ['patrol-entry', 'tailnet'],
+      ['patrol-transport', 'serve'],
+      ['patrol-token', 'tok'],
+    ].map(([name, content]) => Object.assign(document.createElement('meta'), { name, content }))
+    document.head.append(...metas)
+    try {
+      diffMock.mockResolvedValue(diff())
+      render(<IssueDiff id={7} />)
+      fireEvent.click(await screen.findByRole('button', { name: /a\.txt/ }))
+      expect(runMock).not.toHaveBeenCalled()
+      expect(location.hash).not.toContain('issue-diff')
+    } finally {
+      metas.forEach(m => m.remove())
+    }
   })
 
   it('folds each file and unfolds it on a click', async () => {

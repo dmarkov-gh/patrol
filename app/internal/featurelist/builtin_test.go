@@ -457,9 +457,9 @@ func TestNamesFollowManifest(t *testing.T) {
 	}
 
 	want := []string{
-		"os", "machine", "net", "claude", "work-net", "events", "bus", "sessions", "cmux", "app", "page", "remote", "pocket", "pins", "store", "team",
+		"os", "machine", "net", "claude", "work-net", "events", "bus", "sessions", "cmux", "app", "page", "remote", "pins", "store", "db", "team",
 		"errors", "security", "usage", "deps", "prompts", "roadmap", "issues", "jira", "gitlab",
-		"rollouts", "tasks", "reviews", "docker", "kind", "plugins", "repositories",
+		"rollouts", "tasks", "autorebase", "reviews", "docker", "kind", "plugins", "repositories",
 	}
 	if !slices.Equal(names, want) {
 		t.Errorf("Names() %v, want the page order %v", names, want)
@@ -535,15 +535,15 @@ func TestPagesOwnTheKit(t *testing.T) {
 	}
 }
 
-// TestPageCommandsOnTailnet: the commands a paired phone may post; each has its check in web's phoneact.go.
-func TestPageCommandsOnTailnet(t *testing.T) {
+// TestPageCommandsMacOnly: a paired phone posts every page command but those that manage phone access.
+func TestPageCommandsMacOnly(t *testing.T) {
 	t.Parallel()
 
 	var got []string
 
 	for _, m := range featurelist.Declarations() {
 		for _, c := range m.Commands {
-			if c.Entries.Serves(features.EntryTailnet) {
+			if c.Page && !c.Entries.Serves(features.EntryTailnet) {
 				got = append(got, c.Name)
 			}
 		}
@@ -551,8 +551,10 @@ func TestPageCommandsOnTailnet(t *testing.T) {
 
 	slices.Sort(got)
 
-	if want := []string{"area-ask", "delivery-read", "design-approve", "review-seen", "seen"}; !slices.Equal(got, want) {
-		t.Errorf("the tailnet entry serves %q, want %q", got, want)
+	want := []string{"remote-lan-check", "remote-lan-make", "remote-lan-off", "remote-lan-on", "remote-lan-remove",
+		"remote-tailnet-off", "remote-tailnet-on"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the page commands off the tailnet entry are %q, want %q", got, want)
 	}
 }
 
@@ -675,8 +677,8 @@ func TestBuiltinManifestDecodes(t *testing.T) {
 
 	got := man.Builtin()
 
-	want := []string{"app", "bus", "claude", "cmux", "deps", "docker", "errors", "events", "gitlab", "issues",
-		"jira", "kind", "machine", "net", "os", "page", "pins", "plugins", "pocket", "prompts", "remote", "repositories", "reviews", "roadmap", "rollouts", "security",
+	want := []string{"app", "autorebase", "bus", "claude", "cmux", "db", "deps", "docker", "errors", "events", "gitlab", "issues",
+		"jira", "kind", "machine", "net", "os", "page", "pins", "plugins", "prompts", "remote", "repositories", "reviews", "roadmap", "rollouts", "security",
 		"sessions", "store", "tasks", "team", "usage", "work-net"}
 	if names := slices.Sorted(maps.Keys(got)); !slices.Equal(names, want) {
 		t.Fatalf("features %v, want %v", names, want)

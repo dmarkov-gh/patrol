@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"patrol/internal/flow"
 	"patrol/internal/session"
 	"patrol/internal/tracker"
 )
@@ -15,7 +16,8 @@ const promptCacheTTL = time.Hour
 // Chained says whether a step may resume its role's previous conversation.
 func Chained(step string) bool {
 	switch step {
-	case tracker.StepCode, tracker.StepReview, tracker.StepMockup, tracker.StepDesign, tracker.StepGroom, tracker.StepPlan:
+	case tracker.StepCode, tracker.StepReview, tracker.StepTest, tracker.StepMockup, tracker.StepDesign, tracker.StepGroom,
+		tracker.StepPlan:
 		return true
 	}
 
@@ -28,7 +30,9 @@ const (
 	freshModel       = "model"
 	freshTTL         = "ttl"
 	freshContextSave = "context_save"
-	freshNotIsolated = "not_isolated"
+	freshConflict    = string(flow.CauseConflict)
+	freshNoBase      = string(flow.CauseNoBase)
+	freshNoSnapshot  = "no_snapshot"
 	freshLastRound   = "last_round"
 )
 
@@ -60,7 +64,7 @@ func (r *Engine) chain(ctx context.Context, st *tracker.Step) (claudeID, profile
 	switch st.Step {
 	case tracker.StepReview:
 		prev, why = r.previousReview(steps[:k], st)
-	case tracker.StepMockup, tracker.StepDesign, tracker.StepGroom, tracker.StepPlan:
+	case tracker.StepTest, tracker.StepMockup, tracker.StepDesign, tracker.StepGroom, tracker.StepPlan:
 		prev, why = previousRoleStep(steps[:k], st)
 	default:
 		switch prev = PreviousStep(steps[:k], tracker.StepCode, st.Attempt); {
@@ -101,14 +105,14 @@ func roleSteps(step string) []string {
 	}
 }
 
-// previousRoleStep is the item's newest ended step of st's role group, any attempt, when it ran on the same model;
-// else nil and why.
+// previousRoleStep is the item's newest ended agent step of st's role group, any attempt, when it ran on the same
+// model; else nil and why.
 func previousRoleStep(steps []tracker.Step, st *tracker.Step) (prev *tracker.Step, why string) {
 	group := roleSteps(st.Step)
 
 	for k := range slices.Backward(steps) {
 		s := &steps[k]
-		if s.Ended == 0 || !slices.Contains(group, s.Step) {
+		if s.Ended == 0 || s.Role == tracker.RolePatrol || !slices.Contains(group, s.Step) {
 			continue
 		}
 

@@ -39,4 +39,4 @@ the agent as a message: the leader of the item the chat is bound to (a designer'
 worktree chat on an issue), else the agent of an agent chat, the planner of a research chat. A chat with none of these
 is refused a `Question:`. One question per result, and none when the research chat's task already has one open.
 
-Write the result in the language of the user's latest message. The chat closes after this turn: say so and end it.
+Write the result in your session's language (the `language` setting). The chat closes after this turn: say so and end it.

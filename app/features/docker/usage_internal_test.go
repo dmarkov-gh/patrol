@@ -4,9 +4,13 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -32,15 +36,56 @@ const (
 )
 
 func usagePs() string {
-	row := func(id, name, state, labels string) string {
-		return fmt.Sprintf(`{"ID":%q,"Image":"img:1","Labels":%q,"Names":%q,"State":%q,"CreatedAt":"2026-10-21 12:42:53 +0000 UTC"}`+"\n",
-			id, labels, name, state)
+	return psLine("aaaa", "dev-control-plane", "running", "io.x-k8s.kind.cluster=dev,io.x-k8s.kind.role=control-plane") +
+		psLine("bbbb", "hand-redis", "running", "") +
+		psLine("cccc", "make-tests", "running", "dev.patrol.make=1,patrol.make.run=copy-1") +
+		psLine("dddd", "old-job", "exited", "")
+}
+
+func psLine(id, name, state, labels string) string {
+	return fmt.Sprintf(`{"ID":%q,"Image":"img:1","Labels":%q,"Names":%q,"State":%q,"CreatedAt":"2026-10-21 12:42:53 +0000 UTC"}`+"\n",
+		id, labels, name, state)
+}
+
+// psRow is a running container named by its id.
+func psRow(id, labels string) string { return psLine(id, id, "running", labels) }
+
+func TestSweepOrphans(t *testing.T) {
+	t.Parallel()
+
+	r := standbyRig(t, false, nil)
+
+	const made = "dev.patrol.make=1,patrol.make.run="
+
+	r.f.set(func(f *fakeDocker) {
+		f.up = true
+		f.ps = psRow("dead", made+"dead") + psRow("live", made+"live") + psRow("hand", "patrol.make.run=dead") +
+			psRow("norun", "dev.patrol.make=1") + psRow("node", "io.x-k8s.kind.cluster=other,"+made+"dead") +
+			psLine("done", "done", "exited", made+"dead")
+	})
+
+	locks := filepath.Join(r.h.work, "shared", "make", ".locks")
+	noErr(t, os.MkdirAll(locks, 0o700))
+
+	held, err := os.Create(filepath.Join(locks, "live"))
+	noErr(t, err)
+	t.Cleanup(func() { _ = held.Close() })
+	noErr(t, syscall.Flock(int(held.Fd()), syscall.LOCK_EX))
+
+	now := time.Now()
+	r.d.sweepOrphans(t.Context(), now)
+	r.d.sweepOrphans(t.Context(), now.Add(orphanGrace-time.Second))
+
+	kills := func() []string {
+		return slices.DeleteFunc(slices.Clone(r.f.calls), func(c string) bool { return !strings.HasPrefix(c, "docker kill") })
 	}
 
-	return row("aaaa", "dev-control-plane", "running", "io.x-k8s.kind.cluster=dev,io.x-k8s.kind.role=control-plane") +
-		row("bbbb", "hand-redis", "running", "") +
-		row("cccc", "make-tests", "running", "dev.patrol.make=1") +
-		row("dddd", "old-job", "exited", "")
+	same(t, "kills within the grace", len(kills()), 0)
+
+	r.d.sweepOrphans(t.Context(), now.Add(orphanGrace))
+
+	same(t, "kills", kills(), []string{"docker kill dead"})
+	same(t, "problem", r.h.problem(orphanKey), "")
 }
 
 // usageDocker answers what the usage jobs run; a prefix in fail makes the calls that start with it fail.
@@ -172,6 +217,7 @@ func TestRefreshUsage(t *testing.T) {
 	// A node of the managed cluster and a make container are patrol's.
 	same(t, "counts", [2]int{v.Running, v.Stopped}, [2]int{3, 1})
 	same(t, "foreign", v.Foreign, []ContainerRow{{Name: "hand-redis", Image: "img:1", Since: 1792586573}})
+	same(t, "own", v.Own, []ContainerRow{{Name: "make-tests", Image: "img:1", Run: "copy-1", Since: 1792586573}})
 	same(t, "use", [6]int64{int64(v.CPU * 10), int64(v.KindCPU * 10), v.Mem, v.KindMem, int64(v.KindNodes), v.MemLimit},
 		[6]int64{40, 15, 150 << 20, 100 << 20, 1, 8 << 30})
 	same(t, "namespaces", v.Namespaces,
@@ -332,10 +378,24 @@ func TestRefreshUsageHungRead(t *testing.T) {
 				r.f.set(func(checked *fakeDocker) { checked.up = up })
 				f.hang = tc.hang
 
-				ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
-				defer cancel()
+				run := func() {
+					ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+					defer cancel()
 
-				noErr(t, tc.job(r.d)(ctx))
+					noErr(t, tc.job(r.d)(ctx))
+				}
+
+				run()
+
+				// The first disk timeout in a row is silent.
+				if tc.key == diskKey && up {
+					_, disk, problems := usageViews(r)
+					if disk != nil || len(problems) != 0 {
+						t.Fatalf("first timeout: disk %+v, problems %v", disk, problems)
+					}
+
+					run()
+				}
 
 				usage, disk, problems := usageViews(r)
 
@@ -462,6 +522,25 @@ func TestRefreshDiskDockerDown(t *testing.T) {
 
 	same(t, "view", *d, DockerDiskView{At: d.At})
 	same(t, "calls", len(f.calls), 0)
+}
+
+func TestRefreshDiskTimeoutReset(t *testing.T) {
+	t.Parallel()
+
+	r, f := usageRig(t, false)
+
+	for _, hang := range []string{"docker system df", "", "docker system df"} {
+		f.hang = hang
+
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		noErr(t, r.d.refreshDisk(ctx))
+		cancel()
+	}
+
+	_, d, problems := usageViews(r)
+	if d == nil || d.Error != "" || d.Rows == nil || len(problems) != 0 {
+		t.Errorf("disk %+v, problems %v: the good read stays", d, problems)
+	}
 }
 
 func TestRefreshDiskFailures(t *testing.T) {

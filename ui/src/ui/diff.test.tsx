@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PanelContext } from '../lib/route'
-import { DiffView, FileTree, treeOf } from './diff'
+import { DiffPane, DiffView, FileTree, treeOf } from './diff'
 
 import type { Diff } from '../lib/types'
 
@@ -71,6 +71,15 @@ describe('DiffView', () => {
     expect(container.querySelector('[id="f:app/a/x.go"]')).not.toBeNull()
   })
 
+  it('lays the file tree out by the diff’s own column', () => {
+    for (const ui of [<DiffView key="v" diff={diff} />, <DiffPane key="p" diff={diff} />]) {
+      render(<PanelContext.Provider value={false}>{ui}</PanelContext.Provider>)
+      const grid = screen.getByText('app/a').closest('nav')?.parentElement
+      expect(grid?.parentElement?.classList.contains('@container')).toBe(true)
+      cleanup()
+    }
+  })
+
   it('lists only files in the panel', () => {
     const { container } = render(
       <PanelContext.Provider value={true}>
@@ -79,5 +88,20 @@ describe('DiffView', () => {
     )
     expect(screen.queryByText('app/a')).toBeNull()
     expect(container.querySelector('[id="f:app/a/x.go"]')).toBeNull()
+  })
+
+  it('shows the lines in a Bridge tab narrower than Bridge, not in Lookout of the same width', () => {
+    vi.stubGlobal('innerWidth', 864)
+    try {
+      render(<DiffView diff={diff} />)
+      expect(screen.queryByText('two')).toBeNull()
+      cleanup()
+      history.replaceState(null, '', '/?in=cmux&bridge')
+      render(<DiffView diff={diff} />)
+      expect(screen.getByText('two')).toBeTruthy()
+    } finally {
+      history.replaceState(null, '', '/')
+      vi.unstubAllGlobals()
+    }
   })
 })

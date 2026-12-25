@@ -33,10 +33,27 @@ export interface Hold {
 }
 export interface StreamRate {
   routes: string[];
+  phone?: boolean;
   open: number /* int */;
+  opens: number /* int */;
   bytes: number /* int64 */;
+  first_bytes: number /* int64 */;
+  patched_opens: number /* int */;
+  patched_bytes: number /* int64 */;
   open_s: number /* int64 */;
   per_min: number /* int64 */;
+  patch_bytes: number /* int64 */;
+  keys: KeyBytes[];
+  wire: WireKey[];
+}
+export interface WireKey {
+  key: string;
+  bytes: number /* int64 */;
+  sends: number /* int64 */;
+}
+export interface KeyBytes {
+  key: string;
+  bytes: number /* int64 */;
 }
 export interface BuildSection {
   name: string;

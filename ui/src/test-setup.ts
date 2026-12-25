@@ -30,12 +30,21 @@ if (typeof window !== 'undefined') {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
   // Set outright, so a test's unstubAllGlobals leaves the stream stub a hash change reopens.
   Reflect.set(globalThis, 'EventSource', EventSourceStub)
+  // A render with no layout provider is Lookout, in a window that folds no hero; afterEach resets a test's size.
+  const resetWindow = () => {
+    Reflect.set(globalThis, 'innerWidth', 430)
+    Reflect.set(globalThis, 'innerHeight', 800)
+  }
+  resetWindow()
   Element.prototype.scrollIntoView = () => {}
   HTMLCanvasElement.prototype.getContext = () => null
 
   const { resetFolds } = await import('./lib/fold')
+  const { forgetPicks } = await import('./lib/desk-picks')
   afterEach(() => {
     cleanup()
     resetFolds()
+    forgetPicks()
+    resetWindow()
   })
 }

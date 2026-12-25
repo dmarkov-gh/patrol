@@ -63,7 +63,7 @@ func RunHeadless(ctx context.Context, d Detacher, s *Session, args []string, pro
 	}
 
 	end := waitHeadless(ctx, d, s.Name, log, b, done)
-	out := readOutcome(log)
+	out := ReadOutcome(log)
 	out.End = end
 
 	return out, nil
@@ -84,7 +84,7 @@ func waitHeadless(ctx context.Context, d Detacher, name, log string, b Bounds, d
 		case <-done:
 			return ""
 		case <-tick.C:
-			if o := readOutcome(log); b.Tokens > 0 && o.Tokens > b.Tokens && o.Result == nil {
+			if o := ReadOutcome(log); b.Tokens > 0 && o.Tokens > b.Tokens && o.Result == nil {
 				end = EndTokens
 			}
 		case <-deadline.C:
@@ -104,8 +104,8 @@ func waitHeadless(ctx context.Context, d Detacher, name, log string, b Bounds, d
 	return end
 }
 
-// readOutcome takes the log's model and result record; the tokens are the result's, else the messages' once per id.
-func readOutcome(log string) Outcome {
+// ReadOutcome takes the log's model and result record; the tokens are the result's, else the messages' once per id.
+func ReadOutcome(log string) Outcome {
 	var o Outcome
 
 	data, err := os.ReadFile(log)

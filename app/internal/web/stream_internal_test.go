@@ -2,9 +2,11 @@ package web
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -18,8 +20,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	"patrol/internal/area"
 	"patrol/internal/features"
 	"patrol/internal/journal"
+	"patrol/internal/remote"
 	"patrol/internal/testkit"
 	"patrol/internal/tracker"
 )
@@ -187,6 +191,11 @@ func closed(c <-chan struct{}) bool {
 	}
 }
 
+// cardKey is the wire key of a leader's card.
+func cardKey(role string, id int64) string {
+	return fmt.Sprintf("%s/%s/%d", leadersKey, role, id)
+}
+
 // wireOf is the wire keys of a board whose steward leads cards and whose inspector leads review 9.
 func wireOf(t *testing.T, cards ...tracker.ItemSummary) (keys, wire boardKeys) {
 	t.Helper()
@@ -216,14 +225,19 @@ func TestWireKeysSplitsLeaderCards(t *testing.T) {
 	card := func(id int64, title string) tracker.ItemSummary { return tracker.ItemSummary{ID: id, Title: title} }
 	keys, base := wireOf(t, card(1, "a"), card(2, "b"))
 
-	var heads []struct {
-		Role  string  `json:"role"`
-		Cards []int64 `json:"cards"`
+	var roles []string
+	if err := json.Unmarshal(base[leadersKey], &roles); err != nil || !slices.Equal(roles, []string{"steward", "inspector"}) {
+		t.Fatalf("leaders %s, %v; want the roles in order", base[leadersKey], err)
 	}
 
-	if err := json.Unmarshal(base[leadersKey], &heads); err != nil || len(heads) != 2 ||
-		!slices.Equal(heads[0].Cards, []int64{1, 2}) || !slices.Equal(heads[1].Cards, []int64{9}) {
-		t.Fatalf("heads %s, %v; want steward [1 2] and inspector [9]", base[leadersKey], err)
+	for role, want := range map[string][]int64{"steward": {1, 2}, "inspector": {9}} {
+		var head struct {
+			Cards []int64 `json:"cards"`
+		}
+
+		if err := json.Unmarshal(base["leaders/"+role], &head); err != nil || !slices.Equal(head.Cards, want) {
+			t.Fatalf("head %s holds %s, %v; want %v", role, base["leaders/"+role], err, want)
+		}
 	}
 
 	var one tracker.ItemSummary
@@ -241,9 +255,10 @@ func TestWireKeysSplitsLeaderCards(t *testing.T) {
 		set, del []string
 	}{
 		{"changed", []tracker.ItemSummary{card(1, "a2"), card(2, "b")}, []string{"leaders/steward/1"}, nil},
-		{"added", []tracker.ItemSummary{card(1, "a"), card(2, "b"), card(3, "c")}, []string{leadersKey, "leaders/steward/3"}, nil},
-		{"removed", []tracker.ItemSummary{card(1, "a")}, []string{leadersKey}, []string{"leaders/steward/2"}},
-		{"moved", []tracker.ItemSummary{card(2, "b"), card(1, "a")}, []string{leadersKey}, nil},
+		{"added", []tracker.ItemSummary{card(1, "a"), card(2, "b"), card(3, "c")},
+			[]string{"leaders/steward", "leaders/steward/3"}, nil},
+		{"removed", []tracker.ItemSummary{card(1, "a")}, []string{"leaders/steward"}, []string{"leaders/steward/2"}},
+		{"moved", []tracker.ItemSummary{card(2, "b"), card(1, "a")}, []string{"leaders/steward"}, nil},
 		{"same", []tracker.ItemSummary{card(1, "a"), card(2, "b")}, nil, nil},
 	} {
 		_, cur := wireOf(t, tc.cards...)
@@ -252,6 +267,381 @@ func TestWireKeysSplitsLeaderCards(t *testing.T) {
 		if set := slices.Sorted(maps.Keys(p.Set)); !slices.Equal(set, tc.set) || !slices.Equal(p.Del, tc.del) {
 			t.Errorf("%s: set %v del %v, want %v and %v", tc.name, set, p.Del, tc.set, tc.del)
 		}
+	}
+
+	raw, err := encode(Dashboard{State: "a", Leaders: []LeaderCard{
+		{Role: "steward", Cards: []tracker.ItemSummary{card(1, "a"), card(2, "b")}},
+		{Role: "inspector", Last: "done", Cards: []tracker.ItemSummary{{ID: 9, Kind: tracker.KindReview}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := splitKeys(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cur, err := wireKeys(changed, &snapshot{keys: keys, wire: base})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if set := slices.Sorted(maps.Keys(diffKeys(base, cur).Set)); !slices.Equal(set, []string{"leaders/inspector"}) {
+		t.Errorf("a changed head sets %v, want its own key alone", set)
+	}
+}
+
+func TestWireKeysSplitsTasksAndAreas(t *testing.T) {
+	t.Parallel()
+
+	part := func(id int64, title string) tracker.ItemView {
+		return tracker.ItemView{ID: id, Title: title}
+	}
+	task := func(stage string, parts ...tracker.ItemView) []TaskCard {
+		return []TaskCard{{Key: "A-1", Stage: stage, Parts: parts}}
+	}
+	agent := func(name, profile string, runs ...area.Run) AreaCard {
+		return AreaCard{Area: area.Area{Agent: name}, Profile: profile, Runs: runs}
+	}
+	run := func(id int64, kind string) area.Run { return area.Run{ID: id, Kind: kind} }
+	split := func(tasks []TaskCard, areas ...AreaCard) (keys, wire boardKeys) {
+		t.Helper()
+
+		raw, err := encode(Dashboard{Tasks: tasks, Areas: areas})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if keys, err = splitKeys(raw); err != nil {
+			t.Fatal(err)
+		}
+
+		if wire, err = wireKeys(keys, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		return keys, wire
+	}
+
+	parts := []tracker.ItemView{part(1, "a"), part(2, "b")}
+	runs := []area.Run{run(5, "a"), run(6, "b")}
+	agents := []AreaCard{agent("guard", "", runs...), agent("scribe", "", run(7, "c"))}
+	keys, base := split(task("new", parts...), agents...)
+
+	for _, k := range []string{"tasks/A-1/1", "tasks/A-1/2", "areas/guard", "areas/scribe", "areas/guard/5"} {
+		if base[k] == nil {
+			t.Fatalf("no key %s", k)
+		}
+	}
+
+	if again, err := wireKeys(keys, &snapshot{keys: keys, wire: base}); err != nil || !maps.EqualFunc(again, base, sameJSON) {
+		t.Errorf("unchanged keys gave another split, %v", err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		tasks    []TaskCard
+		areas    []AreaCard
+		set, del []string
+	}{
+		{"part changed", task("new", part(1, "a2"), part(2, "b")), agents, []string{"tasks/A-1/1"}, nil},
+		{"task changed", task("done", parts...), agents, []string{tasksKey}, nil},
+		{"part added", task("new", part(1, "a"), part(2, "b"), part(3, "c")), agents,
+			[]string{tasksKey, "tasks/A-1/3"}, nil},
+		{"part removed", task("new", part(1, "a")), agents, []string{tasksKey}, []string{"tasks/A-1/2"}},
+		{"part moved", task("new", part(2, "b"), part(1, "a")), agents, []string{tasksKey}, nil},
+		{"agent changed", task("new", parts...), []AreaCard{agent("guard", "work", runs...), agents[1]},
+			[]string{"areas/guard"}, nil},
+		{"run changed", task("new", parts...), []AreaCard{agent("guard", "", run(5, "a2"), runs[1]), agents[1]},
+			[]string{"areas/guard/5"}, nil},
+		{"run added", task("new", parts...), []AreaCard{agent("guard", "", run(5, "a"), runs[1], run(8, "d")), agents[1]},
+			[]string{"areas/guard", "areas/guard/8"}, nil},
+		{"run removed", task("new", parts...), []AreaCard{agent("guard", "", runs[0]), agents[1]},
+			[]string{"areas/guard"}, []string{"areas/guard/6"}},
+		{"agent added", task("new", parts...), append(slices.Clone(agents), agent("sage", "")),
+			[]string{areasKey, "areas/sage"}, nil},
+		{"agent removed", task("new", parts...), agents[:1], []string{areasKey}, []string{"areas/scribe", "areas/scribe/7"}},
+		{"agent moved", task("new", parts...), []AreaCard{agents[1], agents[0]}, []string{areasKey}, nil},
+	} {
+		_, cur := split(tc.tasks, tc.areas...)
+
+		p := diffKeys(base, cur)
+		if set := slices.Sorted(maps.Keys(p.Set)); !slices.Equal(set, tc.set) || !slices.Equal(p.Del, tc.del) {
+			t.Errorf("%s: set %v del %v, want %v and %v", tc.name, set, p.Del, tc.set, tc.del)
+		}
+	}
+
+	if bytes.Contains(base["areas/guard"], []byte(`"sent"`)) {
+		t.Errorf("an absent list became %s", base["areas/guard"])
+	}
+}
+
+func TestWireKeysSplitsAreaMessages(t *testing.T) {
+	t.Parallel()
+
+	message := func(id int64, body string) area.Message { return area.Message{ID: id, Body: body} }
+	said := func(id int64, text string) Said { return Said{ID: id, Text: text} }
+	mail := func(messages []area.Message, sent ...Said) AreaCard {
+		return AreaCard{Area: area.Area{Agent: "guard"}, Messages: messages, Sent: sent}
+	}
+	wireOf := func(card AreaCard) boardKeys {
+		t.Helper()
+
+		raw, err := encode(Dashboard{Areas: []AreaCard{card}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		keys, err := splitKeys(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		wire, err := wireKeys(keys, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return wire
+	}
+
+	messages := []area.Message{message(1, "a"), message(2, "b")}
+	sent := []Said{said(3, "c"), said(4, "d")}
+	base := wireOf(mail(messages, sent...))
+
+	for _, tc := range []struct {
+		name     string
+		card     AreaCard
+		set, del []string
+	}{
+		{"message changed", mail([]area.Message{message(1, "a2"), messages[1]}, sent...),
+			[]string{"areas/guard/messages/1"}, nil},
+		{"message added", mail(append(slices.Clone(messages), message(5, "e")), sent...),
+			[]string{"areas/guard", "areas/guard/messages/5"}, nil},
+		{"message removed", mail(messages[:1], sent...), []string{"areas/guard"}, []string{"areas/guard/messages/2"}},
+		{"message moved", mail([]area.Message{messages[1], messages[0]}, sent...), []string{"areas/guard"}, nil},
+		{"sent changed", mail(messages, said(3, "c2"), sent[1]), []string{"areas/guard/sent/3"}, nil},
+		{"sent added", mail(messages, sent[0], sent[1], said(6, "f")),
+			[]string{"areas/guard", "areas/guard/sent/6"}, nil},
+		{"sent removed", mail(messages, sent[0]), []string{"areas/guard"}, []string{"areas/guard/sent/4"}},
+		{"sent moved", mail(messages, sent[1], sent[0]), []string{"areas/guard"}, nil},
+	} {
+		p := diffKeys(base, wireOf(tc.card))
+		if set := slices.Sorted(maps.Keys(p.Set)); !slices.Equal(set, tc.set) || !slices.Equal(p.Del, tc.del) {
+			t.Errorf("%s: set %v del %v, want %v and %v", tc.name, set, p.Del, tc.set, tc.del)
+		}
+	}
+
+	long := strings.Repeat("я", 1500)
+
+	longMessages := make([]area.Message, 0, 10)
+	longSent := make([]Said, 0, 10)
+
+	for id := range int64(10) {
+		longMessages = append(longMessages, message(id+1, long))
+		longSent = append(longSent, said(id+1, long))
+	}
+
+	base = wireOf(mail(longMessages, longSent...))
+	head := mail(longMessages, longSent...)
+	head.Profile = "work"
+	oneMessage := slices.Clone(longMessages)
+	oneMessage[0].Body += "!"
+	oneSent := slices.Clone(longSent)
+	oneSent[0].Text += "!"
+
+	for name, card := range map[string]AreaCard{
+		"head":    head,
+		"message": mail(oneMessage, longSent...),
+		"sent":    mail(longMessages, oneSent...),
+	} {
+		var n int
+		for _, v := range diffKeys(base, wireOf(card)).Set {
+			n += len(v)
+		}
+
+		if n == 0 || n >= 8<<10 {
+			t.Errorf("a changed %s sends %d bytes, want under 8 KiB", name, n)
+		}
+	}
+}
+
+func TestWireKeysSplitsGroupsAndDeputy(t *testing.T) {
+	t.Parallel()
+
+	row := func(key, line string) TaskRow { return TaskRow{Key: key, Line: line} }
+	groups := func(work, done []TaskRow) []TaskGroup {
+		return []TaskGroup{{Name: "work", Tasks: work}, {Name: "done", Tasks: done}}
+	}
+	dialogue := func(ask int64, why string) DeputyDialogue { return DeputyDialogue{Ask: ask, Why: why} }
+	decision := func(ask, id int64, act string) DeputyDecision { return DeputyDecision{Ask: ask, ID: id, Act: act} }
+	deputy := func(history []DeputyDialogue, decisions ...DeputyDecision) *DeputyBoard {
+		return &DeputyBoard{Level: "low", History: history, Decisions: decisions}
+	}
+	split := func(g []TaskGroup, d *DeputyBoard) (keys, wire boardKeys) {
+		t.Helper()
+
+		raw, err := encode(Dashboard{Groups: g, Deputy: d})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if keys, err = splitKeys(raw); err != nil {
+			t.Fatal(err)
+		}
+
+		if wire, err = wireKeys(keys, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		return keys, wire
+	}
+
+	work, done := []TaskRow{row("A-1", "a"), row("A-2", "b")}, []TaskRow{row("A-3", "c")}
+	history := []DeputyDialogue{dialogue(1, "a"), dialogue(2, "b")}
+	decided := []DeputyDecision{decision(4, 0, "a"), decision(0, 9, "b")}
+	keys, base := split(groups(work, done), deputy(history, decided...))
+
+	for _, k := range []string{"groups/A-1", "groups/A-3", "deputy/1", "deputy/decisions/4",
+		"deputy/decisions/record-9"} {
+		if base[k] == nil {
+			t.Fatalf("no key %s", k)
+		}
+	}
+
+	if again, err := wireKeys(keys, &snapshot{keys: keys, wire: base}); err != nil || !maps.EqualFunc(again, base, sameJSON) {
+		t.Errorf("unchanged keys gave another split, %v", err)
+	}
+
+	same := groups(work, done)
+
+	for _, tc := range []struct {
+		name     string
+		groups   []TaskGroup
+		deputy   *DeputyBoard
+		set, del []string
+	}{
+		{"row changed", groups([]TaskRow{row("A-1", "a2"), work[1]}, done), deputy(history, decided...),
+			[]string{"groups/A-1"}, nil},
+		{"row removed", groups(work[:1], done), deputy(history, decided...),
+			[]string{groupsKey}, []string{"groups/A-2"}},
+		{"row moved", groups(work[:1], append(slices.Clone(done), work[1])), deputy(history, decided...),
+			[]string{groupsKey}, nil},
+		{"dialogue changed", same, deputy([]DeputyDialogue{dialogue(1, "a2"), history[1]}, decided...),
+			[]string{"deputy/1"}, nil},
+		{"dialogue added", same, deputy(append(slices.Clone(history), dialogue(5, "c")), decided...),
+			[]string{deputyKey, "deputy/5"}, nil},
+		{"dialogue removed", same, deputy(history[:1], decided...), []string{deputyKey}, []string{"deputy/2"}},
+		{"dialogues moved", same, deputy([]DeputyDialogue{history[1], history[0]}, decided...),
+			[]string{deputyKey}, nil},
+		{"decision changed", same, deputy(history, decision(4, 0, "a2"), decided[1]),
+			[]string{"deputy/decisions/4"}, nil},
+		{"record changed", same, deputy(history, decided[0], decision(0, 9, "b2")),
+			[]string{"deputy/decisions/record-9"}, nil},
+	} {
+		_, cur := split(tc.groups, tc.deputy)
+
+		p := diffKeys(base, cur)
+		if set := slices.Sorted(maps.Keys(p.Set)); !slices.Equal(set, tc.set) || !slices.Equal(p.Del, tc.del) {
+			t.Errorf("%s: set %v del %v, want %v and %v", tc.name, set, p.Del, tc.set, tc.del)
+		}
+	}
+
+	_, empty := split(nil, &DeputyBoard{})
+
+	var head map[string]any
+	if err := json.Unmarshal(empty[deputyKey], &head); err != nil || head["history"] != nil || head["decisions"] != nil {
+		t.Errorf("absent lists became %s, %v", empty[deputyKey], err)
+	}
+}
+
+func TestWireKeysSplitsJobsAndFeatures(t *testing.T) {
+	t.Parallel()
+
+	job := func(name string, state JobState) Job { return Job{Name: name, State: state} }
+	feature := func(name string, now ...string) FeatureRow { return FeatureRow{Name: name, Now: now} }
+	split := func(jobs []Job, features ...FeatureRow) (keys, wire boardKeys) {
+		t.Helper()
+
+		raw, err := encode(Dashboard{Jobs: jobs, Features: features})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if keys, err = splitKeys(raw); err != nil {
+			t.Fatal(err)
+		}
+
+		if wire, err = wireKeys(keys, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		return keys, wire
+	}
+
+	jobs := []Job{job("mr/poll", ""), job("jira/sync", "")}
+	rows := []FeatureRow{feature("mr"), feature("jira")}
+	keys, base := split(jobs, rows...)
+
+	for _, k := range []string{"jobs/mr/poll", "jobs/jira/sync", "features/mr", "features/jira"} {
+		if base[k] == nil {
+			t.Fatalf("no key %s", k)
+		}
+	}
+
+	if again, err := wireKeys(keys, &snapshot{keys: keys, wire: base}); err != nil || !maps.EqualFunc(again, base, sameJSON) {
+		t.Errorf("unchanged keys gave another split, %v", err)
+	}
+
+	if _, none := split(jobs); none[featuresKey] != nil {
+		t.Errorf("absent features are sent as %s", none[featuresKey])
+	}
+
+	running := []Job{job("mr/poll", "running"), jobs[1]}
+	busy := []FeatureRow{feature("mr", "mr/poll"), rows[1]}
+	ended := []FeatureRow{{Name: "mr", Recent: []EndedRow{{Name: "coder:1"}}}, rows[1]}
+	described := []FeatureRow{{Name: "mr", What: "merge requests"}, rows[1]}
+
+	for _, tc := range []struct {
+		name     string
+		jobs     []Job
+		features []FeatureRow
+		set, del []string
+	}{
+		{"job starts", running, busy, []string{"features/mr:work", "jobs/mr/poll"}, nil},
+		{"recent changed", jobs, ended, []string{"features/mr:work"}, nil},
+		{"static field changed", jobs, described, []string{"features/mr"}, nil},
+		{"job added", append(slices.Clone(jobs), job("mr/sweep", "")), rows, []string{jobsKey, "jobs/mr/sweep"}, nil},
+		{"job removed", jobs[:1], rows, []string{jobsKey}, []string{"jobs/jira/sync"}},
+		{"job moved", []Job{jobs[1], jobs[0]}, rows, []string{jobsKey}, nil},
+		{"feature added", jobs, append(slices.Clone(rows), feature("ci")), []string{featuresKey, "features/ci"}, nil},
+		{"feature removed", jobs, rows[:1], []string{featuresKey}, []string{"features/jira"}},
+		{"feature moved", jobs, []FeatureRow{rows[1], rows[0]}, []string{featuresKey}, nil},
+	} {
+		_, cur := split(tc.jobs, tc.features...)
+
+		p := diffKeys(base, cur)
+		if set := slices.Sorted(maps.Keys(p.Set)); !slices.Equal(set, tc.set) || !slices.Equal(p.Del, tc.del) {
+			t.Errorf("%s: set %v del %v, want %v and %v", tc.name, set, p.Del, tc.set, tc.del)
+		}
+
+		// A job's end is its start undone, and drops the emptied work key.
+		if tc.name == "job starts" {
+			p := diffKeys(cur, base)
+			set := slices.Sorted(maps.Keys(p.Set))
+
+			if !slices.Equal(set, []string{"jobs/mr/poll"}) || !slices.Equal(p.Del, []string{"features/mr:work"}) {
+				t.Errorf("job ends: set %v del %v", set, p.Del)
+			}
+		}
+	}
+
+	_, was := split(jobs, busy...)
+	_, cur := split(jobs, rows[1])
+
+	if del := diffKeys(was, cur).Del; !slices.Equal(del, []string{"features/mr", "features/mr:work"}) {
+		t.Errorf("busy feature removed: del %v", del)
 	}
 }
 
@@ -1229,8 +1619,19 @@ func (w *syncRecorder) String() string {
 func openStream(t *testing.T, s *Server, entry features.EntryPoint, query string) (out *syncRecorder, stop func()) {
 	t.Helper()
 
-	ctx, cancel := context.WithCancel(withEntry(t.Context(), entry))
+	return openStreamCtx(t.Context(), s, entry, query)
+}
+
+// openStreamCtx is openStream for a request whose context already holds its device and transport; accept is its
+// Accept-Encoding.
+func openStreamCtx(parent context.Context, s *Server, entry features.EntryPoint, query string, accept ...string) (out *syncRecorder, stop func()) {
+	ctx, cancel := context.WithCancel(withEntry(parent, entry))
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/patrol/api/stream?"+query, nil)
+
+	for _, a := range accept {
+		req.Header.Add("Accept-Encoding", a)
+	}
+
 	out, done := &syncRecorder{}, make(chan struct{})
 
 	go func() {
@@ -1241,6 +1642,22 @@ func openStream(t *testing.T, s *Server, entry features.EntryPoint, query string
 	return out, func() {
 		cancel()
 		<-done
+	}
+}
+
+// wantFullFrame checks a full phone's first frame: the desktop's keys without its page token.
+func wantFullFrame(t *testing.T, body string) {
+	t.Helper()
+
+	whole := firstFrame(t, body)
+	for _, k := range []string{"controls", "state", "rules"} {
+		if _, ok := whole[k]; !ok {
+			t.Errorf("the full phone's frame lacks %q", k)
+		}
+	}
+
+	if _, ok := whole[tokenKey]; ok {
+		t.Error("the full phone's frame holds the desktop token")
 	}
 }
 
@@ -1331,12 +1748,20 @@ func TestStreamIssuesOnlySkipsSections(t *testing.T) {
 	}
 }
 
-// A stream opening on another route gets its keys, the open stream gets them as a patch, and they go when it leaves.
+// A stream opening on another route gets its keys; the open stream of the old route never does.
 func TestStreamNewRouteGetsItsKeys(t *testing.T) {
 	t.Parallel()
 
+	var state atomic.Value
+
+	state.Store("a")
+
 	s := seeded(t)
-	s.OnDashboard(func(Want) Dashboard { return Dashboard{State: "a", Rules: []RuleRow{{ID: 1}}} }, nil)
+	s.OnDashboard(func(Want) Dashboard {
+		now, _ := state.Load().(string)
+
+		return Dashboard{State: now, Rules: []RuleRow{{ID: 1}}, Security: Security{OK: 1}}
+	}, nil)
 	s.SetModules(nil, routeSections())
 	s.OnJournal(&headJournal{})
 
@@ -1347,11 +1772,8 @@ func TestStreamNewRouteGetsItsKeys(t *testing.T) {
 
 	testkit.Eventually(t, "the issues frame", func() bool { return strings.Contains(issues.String(), "data: ") })
 
-	if _, ok := firstFrame(t, issues.String())["rules"]; ok {
-		t.Fatal("the issues stream got rules")
-	}
-
 	reviews, stopReviews := openStream(t, s, features.EntryLoopback, "route=reviews")
+	defer stopReviews()
 
 	testkit.Eventually(t, "the reviews frame", func() bool { return strings.Contains(reviews.String(), "data: ") })
 
@@ -1359,47 +1781,79 @@ func TestStreamNewRouteGetsItsKeys(t *testing.T) {
 		t.Fatal("the reviews stream's first frame lacks rules")
 	}
 
-	testkit.Eventually(t, "rules patched to the issues stream", func() bool { return lastPatch(t, issues.String()).Set["rules"] != nil })
+	state.Store("b")
+	s.Push()
 
-	stopReviews()
+	for name, out := range map[string]*syncRecorder{"issues": issues, "reviews": reviews} {
+		testkit.Eventually(t, name+" patch", func() bool { return lastPatch(t, out.String()).Set["state"] != nil })
+	}
 
-	testkit.Eventually(t, "rules dropped from the issues stream", func() bool { return slices.Contains(lastPatch(t, issues.String()).Del, "rules") })
+	if got := issues.String(); strings.Contains(got, `"rules"`) || strings.Contains(got, `"security"`) {
+		t.Errorf("the issues stream got another page's keys: %q", got)
+	}
+
+	if got := reviews.String(); strings.Contains(got, `"security"`) {
+		t.Errorf("the reviews stream got another page's keys: %q", got)
+	}
 }
 
-// A tailnet stream reads the pocket route whatever it asks: in its first frame and its patches only the keys whose
-// sections name pocket, and no journal event, while a loopback stream gets them all.
-func TestTailnetStreamCarriesOnlyPocket(t *testing.T) {
+// Each stream holds its routes' keys, their elements and the shared ones, and names its routes; one with no route or an
+// unknown one holds every key.
+func TestStreamSendsItsOwnRoutes(t *testing.T) {
 	t.Parallel()
-
-	// What the board holds: intake on from 1, fields no phone gets from 2, a step of issue 11 running from 3.
-	var phase atomic.Int64
 
 	s := seeded(t)
 	s.OnDashboard(func(Want) Dashboard {
-		at := phase.Load()
-		lead := LeaderCard{Role: tracker.RoleSteward, Intake: at > 0, Cards: []tracker.ItemSummary{
-			{ID: 11, Kind: tracker.KindIssue, State: tracker.StateWorking}, {ID: 12, Kind: tracker.KindIssue, State: tracker.StateNew}}}
-
-		if at > 1 {
-			lead.Busy, lead.Cards[0].Lane, lead.Cards[1].LiveTokens = 1, "/lanes/i11", 40
-		}
-
-		if at > 2 {
-			lead.Cards[0].Trail = []tracker.StepHead{{ID: 3, Step: tracker.StepCode, Started: 5}}
-		}
-
-		return Dashboard{State: "a", Controls: []ControlRow{{}}, Commands: []CommandRow{{Cmd: "refresh"}},
-			Leaders: []LeaderCard{lead}, Rules: []RuleRow{{ID: 1}}}
+		return Dashboard{State: "a", Rules: []RuleRow{{ID: 1}}, Security: Security{OK: 1},
+			Areas: []AreaCard{{Area: area.Area{Agent: "guard"}}}}
 	}, nil)
+	s.SetModules(nil, append(routeSections(), features.BoardSection{Key: areasKey, Routes: []string{"patrol"}}))
 
-	outcomes := []map[string]string{{"id": "b-1", "cmd": "merge"}, {"id": "b-2", "cmd": "seen"}, {"id": "b-3", "cmd": "gone"}}
+	paged := []string{"rules", "security", areasKey, areasKey + "/guard"}
 
-	s.SetModules([]features.Command{features.PageCommand("merge"), features.PageCommand("seen").OnTailnet()}, []features.BoardSection{
-		{Key: outcomesKey, Routes: []string{features.AllRoutes, pocketRoute},
-			Build: func(context.Context) (any, error) { return outcomes, nil }},
-		{Key: "commands", Routes: []string{features.AllRoutes}},
+	// The all-keys streams open first, so the later ones narrow a snapshot of every key.
+	for _, tc := range []struct {
+		query, routes string
+		holds         []string
+	}{
+		{"", `["*"]`, paged},
+		{"route=ui-kit", `["*"]`, paged},
+		{"route=tasks", `["tasks"]`, nil},
+		{"route=patrol", `["patrol"]`, []string{"security", areasKey, areasKey + "/guard"}},
+		{"route=reviews&route=issues", `["issues","reviews"]`, []string{"rules"}},
+	} {
+		out, stop := openStream(t, s, features.EntryLoopback, tc.query)
+		t.Cleanup(stop)
+		testkit.Eventually(t, tc.query, func() bool { return strings.Contains(out.String(), "event: snapshot") })
+
+		frame := firstFrame(t, out.String())
+		if got := string(frame[routesKey]); got != tc.routes {
+			t.Errorf("%q: routes %s, want %s", tc.query, got, tc.routes)
+		}
+
+		if frame["state"] == nil || frame[tokenKey] == nil {
+			t.Errorf("%q: lacks a shared key", tc.query)
+		}
+
+		for _, k := range paged {
+			if _, ok := frame[k]; ok != slices.Contains(tc.holds, k) {
+				t.Errorf("%q: holds %q %v, want %v", tc.query, k, ok, !ok)
+			}
+		}
+	}
+}
+
+// A paired phone on serve and on the LAN reads the stream of the route it asks, with journal events, without the
+// desktop's page token; a loopback stream keeps the token.
+func TestPairedPhoneGetsFullStream(t *testing.T) {
+	t.Parallel()
+
+	s := seeded(t)
+	s.OnDashboard(func(Want) Dashboard {
+		return Dashboard{State: "a", Controls: []ControlRow{{}}, Rules: []RuleRow{{ID: 1}}}
+	}, nil)
+	s.SetModules(nil, []features.BoardSection{
 		{Key: "state", Routes: []string{features.AllRoutes}},
-		{Key: "leaders", Routes: []string{features.AllRoutes, pocketRoute}},
 		{Key: "rules", Routes: []string{"tasks"}},
 	})
 
@@ -1408,71 +1862,293 @@ func TestTailnetStreamCarriesOnlyPocket(t *testing.T) {
 
 	go s.hub.run(t.Context())
 
-	desk, stopDesk := openStream(t, s, features.EntryLoopback, "")
+	desk, stopDesk := openStream(t, s, features.EntryLoopback, "route=tasks")
 	defer stopDesk()
 
-	phone, stopPhone := openStream(t, s, features.EntryTailnet, "route=tasks")
-	defer stopPhone()
+	phones := map[remote.TransportName]*syncRecorder{}
 
-	testkit.Eventually(t, "both first frames", func() bool {
-		return strings.Contains(desk.String(), "data: ") && strings.Contains(phone.String(), "data: ")
+	for _, via := range []remote.TransportName{remote.TransportServe, remote.TransportLAN} {
+		paired := withTransport(withDevice(t.Context(), &remote.Device{ID: 1}), via)
+		out, stop := openStreamCtx(paired, s, features.EntryTailnet, "route=tasks")
+		t.Cleanup(stop)
+
+		phones[via] = out
+	}
+
+	testkit.Eventually(t, "the first frames", func() bool {
+		return strings.Contains(desk.String(), "data: ") && strings.Contains(phones[remote.TransportServe].String(), "data: ") &&
+			strings.Contains(phones[remote.TransportLAN].String(), "data: ")
 	})
 
-	first := firstFrame(t, phone.String())
-	if got := string(first["routes"]); got != `["pocket"]` || first["leaders"] == nil {
-		t.Errorf("tailnet routes %s, leaders %s", got, first["leaders"])
+	if _, ok := firstFrame(t, desk.String())[tokenKey]; !ok {
+		t.Error("the loopback frame lacks the page token")
 	}
 
-	if got := string(first[outcomesKey]); got != `[{"cmd":"seen","id":"b-2"}]` {
-		t.Errorf("tailnet outcomes %s, want the opened command's alone", got)
-	}
-
-	if got := string(firstFrame(t, desk.String())[outcomesKey]); strings.Count(got, `"cmd"`) != len(outcomes) {
-		t.Errorf("loopback outcomes %s, want all", got)
-	}
-
-	for _, k := range []string{"token", "controls", "state", "rules", "commands"} {
-		if _, ok := first[k]; ok {
-			t.Errorf("the tailnet frame holds %q", k)
-		}
-
-		if _, ok := firstFrame(t, desk.String())[k]; !ok {
-			t.Errorf("the loopback frame lacks %q", k)
-		}
-	}
-
-	phase.Store(1)
 	j.emit("item.moved")
 	s.Push()
 
-	testkit.Eventually(t, "the event on loopback and leaders patched on tailnet", func() bool {
-		return strings.Contains(desk.String(), "event: event") && lastPatch(t, phone.String()).Set["leaders"] != nil
-	})
+	for via, out := range phones {
+		wantFullFrame(t, out.String())
 
-	if p := lastPatch(t, phone.String()); len(p.Set) != 1 || len(p.Del) != 0 {
-		t.Errorf("tailnet patch set %v del %v, want leaders alone", slices.Sorted(maps.Keys(p.Set)), p.Del)
+		frame := firstFrame(t, out.String())
+		if got := string(frame[routesKey]); got != `["tasks"]` {
+			t.Errorf("%s: routes %s, want the asked one", via, got)
+		}
+
+		if frame["boot"] == nil || frame[tokenKey] != nil {
+			t.Errorf("%s: want boot and no page token", via)
+		}
+
+		testkit.Eventually(t, string(via)+" journal event", func() bool { return strings.Contains(out.String(), "event: event") })
 	}
 
-	phase.Store(2)
-	s.Push()
+	// The desktop's snapshot holds the token, which a phone's patch from it neither sets nor deletes.
+	paired := withTransport(withDevice(t.Context(), &remote.Device{ID: 1}), remote.TransportLAN)
+	again, stopAgain := openStreamCtx(paired, s, features.EntryTailnet, "route=tasks&have="+snapshotID(t, desk.String()))
+	t.Cleanup(stopAgain)
 
-	testkit.Eventually(t, "the withheld fields patched on loopback", func() bool {
-		return lastPatch(t, desk.String()).Set[cardKey(tracker.RoleSteward, 12)] != nil
-	})
+	testkit.Eventually(t, "the phone's patched start", func() bool { return strings.Contains(again.String(), "event: snapshot") })
 
-	phase.Store(3)
-	s.Push()
-
-	card := cardKey(tracker.RoleSteward, 11)
-
-	testkit.Eventually(t, "the step's start on tailnet", func() bool { return lastPatch(t, phone.String()).Set[card] != nil })
-
-	if p := lastPatch(t, phone.String()); len(p.Set) != 1 || len(p.Del) != 0 || strings.Count(phone.String(), "event: patch") != 2 {
-		t.Errorf("tailnet patches %s, want the head's and then %s alone", phone.String(), card)
+	if !strings.HasPrefix(again.String(), "event: patch\n") {
+		t.Fatalf("the phone's stream did not start with a patch: %q", again.String())
 	}
 
-	if strings.Contains(phone.String(), "event: event") {
-		t.Error("the tailnet stream got a journal event")
+	if p := lastPatch(t, again.String()); p.Set[tokenKey] != nil || slices.Contains(p.Del, tokenKey) {
+		t.Errorf("the phone's patch names the page token: %+v", p)
+	}
+}
+
+// snapshotID is the id of the newest `snapshot` event of a stream's body.
+func snapshotID(t *testing.T, body string) string {
+	t.Helper()
+
+	const event = "event: snapshot\ndata: "
+
+	_, rest, ok := strings.CutLast(body, event)
+	if !ok {
+		t.Fatalf("no snapshot event in %q", body)
+	}
+
+	id, _, _ := strings.Cut(rest, "\n")
+
+	return id
+}
+
+// A stream naming a snapshot, of another route set too, starts with a patch that gives the whole board.
+func TestStreamStartsFromNamedSnapshot(t *testing.T) {
+	t.Parallel()
+
+	s := seeded(t)
+	s.OnDashboard(func(Want) Dashboard { return Dashboard{State: "a", Rules: []RuleRow{{ID: 1}}} }, nil)
+	s.SetModules(nil, routeSections())
+	s.OnJournal(&headJournal{})
+
+	go s.hub.run(t.Context())
+
+	// open is a stream on query once it has named a snapshot.
+	open := func(query string) (string, func()) {
+		out, stop := openStream(t, s, features.EntryLoopback, query)
+		testkit.Eventually(t, query, func() bool { return strings.Contains(out.String(), "event: snapshot") })
+
+		return out.String(), stop
+	}
+
+	issues, stopIssues := open("route=issues")
+	defer stopIssues()
+
+	patched, stopPatched := open("route=reviews&have=" + snapshotID(t, issues))
+	defer stopPatched()
+
+	if !strings.HasPrefix(patched, "event: patch\n") || strings.Contains(patched, "id: ") {
+		t.Fatalf("want a patch without an SSE id first, got %q", patched)
+	}
+
+	whole, stopWhole := open("route=reviews")
+	defer stopWhole()
+
+	board := firstFrame(t, issues)
+	p := lastPatch(t, patched)
+	maps.Copy(board, p.Set)
+
+	for _, k := range p.Del {
+		delete(board, k)
+	}
+
+	if want := firstFrame(t, whole); !maps.EqualFunc(board, want, sameJSON) {
+		t.Errorf("base plus patch = %v, want %v", board, want)
+	}
+
+	same, stopSame := open("route=reviews&have=" + snapshotID(t, whole))
+	defer stopSame()
+
+	if empty := lastPatch(t, same); !strings.HasPrefix(same, "event: patch\n") || len(empty.Set)+len(empty.Del) != 0 {
+		t.Errorf("an unchanged board: %q, want an empty patch and its snapshot", same)
+	}
+
+	// Both routes are open, so these two share a build.
+	shared, stopShared := open("route=issues")
+
+	name, other := snapshotID(t, shared), snapshotID(t, whole)
+	build, _, _ := strings.Cut(name, ":")
+
+	if name == other || !strings.HasPrefix(other, build+":") {
+		t.Fatalf("snapshot names %q and %q, want one build named twice", name, other)
+	}
+
+	stopShared()
+
+	again, stopAgain := open("route=reviews&have=" + name)
+	defer stopAgain()
+
+	board = firstFrame(t, shared)
+	p = lastPatch(t, again)
+	maps.Copy(board, p.Set)
+
+	for _, k := range p.Del {
+		delete(board, k)
+	}
+
+	if want := firstFrame(t, whole); !maps.EqualFunc(board, want, sameJSON) {
+		t.Errorf("closed stream's base plus patch = %v, want %v", board, want)
+	}
+}
+
+func TestStreamUnknownSnapshotGetsWholeBoard(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	var k keptSnapshots
+
+	end := func(at time.Time, ids ...string) {
+		s := k.stream()
+		for _, id := range ids {
+			s.add(id, boardKeys{"state": []byte(`"a"`)})
+		}
+
+		s.end(at)
+	}
+
+	end(now, "boot.1")
+
+	for i := range keptClosed {
+		end(now, "boot."+strconv.Itoa(i+2))
+	}
+
+	big := k.stream()
+	big.add("boot.big", boardKeys{"state": make([]byte, keptBytes+1)})
+
+	for _, tc := range []struct {
+		id    string
+		after time.Duration
+		kept  bool
+	}{
+		{"boot.3", 0, true},
+		{"boot.big", keptAge + time.Second, true},
+		{"", 0, false},
+		{"other.3", 0, false},
+		{"boot.1", 0, false},
+		{"boot.3", keptAge + time.Second, false},
+	} {
+		if _, ok := k.lookup(tc.id, now.Add(tc.after)); ok != tc.kept {
+			t.Errorf("%q after %s: kept %v, want %v", tc.id, tc.after, ok, tc.kept)
+		}
+	}
+
+	big.end(now)
+
+	if _, ok := k.lookup("boot.big", now); ok {
+		t.Error("a closed snapshot over the size limit is kept")
+	}
+
+	s := seeded(t)
+	s.OnDashboard(func(Want) Dashboard { return Dashboard{State: "a"} }, nil)
+
+	out, stop := openStream(t, s, features.EntryLoopback, "have=other.1")
+	defer stop()
+
+	testkit.Eventually(t, "the frame", func() bool { return strings.Contains(out.String(), "event: snapshot") })
+
+	if !strings.HasPrefix(out.String(), "data: ") {
+		t.Errorf("an unknown snapshot: %q, want the whole board", out.String())
+	}
+}
+
+// A paired phone that accepts gzip reads each frame while the stream is open; every other stream stays plain, and the
+// meter counts the phones apart, as sent.
+func TestPairedPhoneGzip(t *testing.T) {
+	t.Parallel()
+
+	var patched atomic.Bool
+
+	s := seeded(t)
+	s.limits.StreamPing = 10 * time.Millisecond
+	s.OnDashboard(func(Want) Dashboard { return Dashboard{State: strconv.FormatBool(patched.Load())} }, nil)
+	s.SetModules(nil, []features.BoardSection{{Key: "state", Routes: []string{features.AllRoutes}}})
+
+	j := &headJournal{}
+	s.OnJournal(j)
+
+	go s.hub.run(t.Context())
+
+	paired := withTransport(withDevice(t.Context(), &remote.Device{ID: 1}), remote.TransportLAN)
+	zipped, stopZipped := openStreamCtx(paired, s, features.EntryTailnet, "route=tasks", "br, gzip")
+	bare, stopBare := openStreamCtx(paired, s, features.EntryTailnet, "route=tasks")
+	refused, stopRefused := openStreamCtx(paired, s, features.EntryTailnet, "route=tasks", "gzip;q=0")
+	desk, stopDesk := openStreamCtx(t.Context(), s, features.EntryLoopback, "route=tasks", "gzip")
+
+	// What the client can decode of a stream that has not ended.
+	decoded := func() string {
+		zr, err := gzip.NewReader(strings.NewReader(zipped.String()))
+		if err != nil {
+			return ""
+		}
+
+		b, _ := io.ReadAll(zr)
+
+		return string(b)
+	}
+
+	testkit.Eventually(t, "the board frame", func() bool { return strings.Contains(decoded(), "data: ") })
+
+	patched.Store(true)
+	j.emit("item.moved")
+	s.Push()
+
+	for _, frame := range []string{"event: patch\ndata: ", "event: event\ndata: ", ": ping\n\n"} {
+		testkit.Eventually(t, frame, func() bool { return strings.Contains(decoded(), frame) })
+	}
+
+	for _, out := range []*syncRecorder{bare, refused, desk} {
+		testkit.Eventually(t, "a plain board frame", func() bool { return strings.HasPrefix(out.String(), "data: ") })
+	}
+
+	stopZipped()
+	stopBare()
+	stopRefused()
+	stopDesk()
+
+	if got := zipped.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Errorf("Content-Encoding %q, want gzip", got)
+	}
+
+	for _, out := range []*syncRecorder{bare, refused, desk} {
+		if got := out.Header().Get("Content-Encoding"); got != "" {
+			t.Errorf("a plain stream has Content-Encoding %q", got)
+		}
+	}
+
+	rows := s.StreamRates()
+	phone := int64(len(zipped.String()) + len(bare.String()) + len(refused.String()))
+
+	if len(rows) != 2 || rows[0].Phone || rows[0].Bytes != int64(len(desk.String())) || !rows[1].Phone || rows[1].Bytes != phone {
+		t.Errorf("rates = %+v, want the Mac's %d bytes, then the phones' %d", rows, len(desk.String()), phone)
+	}
+
+	// The zipped first board is some of the phones' bytes: all they sent over the two plain first boards.
+	zippedFirst := rows[1].FirstBytes - firstWrite(bare.String()) - firstWrite(refused.String())
+	if rows[0].FirstBytes != firstWrite(desk.String()) || zippedFirst <= 0 || zippedFirst >= int64(len(zipped.String())) {
+		t.Errorf("first bytes: rates = %+v, zipped %d", rows, zippedFirst)
 	}
 }
 

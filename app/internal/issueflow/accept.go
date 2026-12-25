@@ -18,7 +18,7 @@ var errNoCodeRound = errors.New("the attempt has no finished code round")
 const titleMax = 100
 
 // Accept takes an issue as it stands for actor: its steps stop, the user's comments from before `before` (0: all) are
-// answered and the standing findings go to a child issue. Checks still pass on the final tree before the Land question.
+// answered and the standing findings go to a child issue. Checks still pass on the final tree before the land.
 func (r *Runner) Accept(ctx context.Context, id int64, actor, text string, before int64) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -17,6 +17,7 @@ import (
 	"golang.org/x/tools/go/packages"
 
 	"patrol/internal/features"
+	"patrol/internal/repotest"
 )
 
 const (
@@ -695,6 +696,7 @@ func coreFiles(fset *token.FileSet) (map[string][]*ast.File, error) {
 }
 
 func TestCoreNamesNoFeature(t *testing.T) {
+	repotest.Contract(t)
 	man := newManifest(t)
 	t.Parallel()
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,6 +49,8 @@ func (f *fakeTracker) Search(_ context.Context, query string, limit int) ([]Task
 
 	return []Task{{Key: "DEMO-1", Status: "To Do", Summary: "tab\there\nline", Assignee: "Me"}}, nil
 }
+
+func (f *fakeTracker) Lookup(context.Context, []string) ([]Task, error) { return nil, errUnused }
 
 func (f *fakeTracker) Type(context.Context, string) (name string, epic bool, err error) {
 	return "", false, errUnused
@@ -95,15 +98,15 @@ func (f *fakeTracker) refuse(key string) error {
 }
 
 // serveOn serves c until the test ends, over an in-process network: the sandbox forbids binding a unix socket.
-func serveOn(t *testing.T, c Tracker) (w Wire, path string) {
+func serveOn(t *testing.T, c Tracker) (w sock.Wire, path string) {
 	t.Helper()
 
 	n := trackertest.New()
-	w = Wire{Listen: n.Listen, Dial: n.Dial}
+	w = sock.Wire{Listen: n.Listen, Dial: n.Dial}
 	path = filepath.Join(t.TempDir(), "s")
 	done := make(chan error, 1)
 
-	go func() { done <- w.Serve(t.Context(), path, c, 0) }()
+	go func() { done <- Serve(t.Context(), w, path, c, 0) }()
 
 	t.Cleanup(func() {
 		if err := <-done; err != nil {
@@ -129,7 +132,7 @@ func serveOn(t *testing.T, c Tracker) (w Wire, path string) {
 }
 
 // rawAsk is the reply's bytes as they cross the socket; the line is written aside, as the server may stop reading it.
-func rawAsk(t *testing.T, w Wire, path, line string) []byte {
+func rawAsk(t *testing.T, w sock.Wire, path, line string) []byte {
 	t.Helper()
 
 	conn, err := w.Dial(t.Context(), path)
@@ -169,7 +172,7 @@ func TestServeAnswersReads(t *testing.T) {
 			t.Fatalf("Answer %+v = %q, %v", r, want, err)
 		}
 
-		if got, err := w.Ask(t.Context(), path, r); err != nil || got != want {
+		if got, err := Ask(t.Context(), w, path, r); err != nil || got != want {
 			t.Errorf("Ask %+v = %q, %v; want %q", r, got, err, want)
 		}
 	}
@@ -190,7 +193,7 @@ func TestServeRefusals(t *testing.T) {
 			r := Request{Op: op, Key: key}
 			_, direct := Answer(t.Context(), c, r)
 
-			_, err := w.Ask(t.Context(), path, r)
+			_, err := Ask(t.Context(), w, path, r)
 			if !errors.Is(err, want) || direct == nil || err.Error() != direct.Error() {
 				t.Errorf("%s %s: %v, want %v as %v", op, key, err, want, direct)
 			}
@@ -211,7 +214,7 @@ func TestServeRefusesOtherOps(t *testing.T) {
 		`{"op":"search","max":0}` + "\n",
 		`{"op":"search","max":101}` + "\n",
 		"not json\n",
-		`{"op":"me","jql":"` + strings.Repeat("x", maxRequest) + `"}` + "\n",
+		`{"op":"me","jql":"` + strings.Repeat("x", sock.MaxRequest) + `"}` + "\n",
 	} {
 		var rep reply
 		if err := json.Unmarshal(rawAsk(t, w, path, line), &rep); err != nil || rep.Error == "" || rep.Out != "" {
@@ -267,7 +270,9 @@ func TestServeUnixSocket(t *testing.T) {
 
 	done := make(chan error, 1)
 
-	go func() { done <- serve(t.Context(), l, &fakeTracker{}, 0) }()
+	w := sock.Wire{Listen: func(context.Context, string) (net.Listener, error) { return l, nil }}
+
+	go func() { done <- Serve(t.Context(), w, path, &fakeTracker{}, 0) }()
 
 	t.Cleanup(func() {
 		if serr := <-done; serr != nil {
@@ -293,7 +298,8 @@ func TestServeUnixSocket(t *testing.T) {
 func TestAskNoServer(t *testing.T) {
 	t.Parallel()
 
-	if _, err := Ask(t.Context(), filepath.Join(t.TempDir(), "none"), Request{Op: OpMe}); !errors.Is(err, ErrNoServer) {
+	_, err := Ask(t.Context(), sock.Wire{}, filepath.Join(t.TempDir(), "none"), Request{Op: OpMe})
+	if !errors.Is(err, sock.ErrNoServer) {
 		t.Fatalf("Ask = %v, want ErrNoServer", err)
 	}
 }

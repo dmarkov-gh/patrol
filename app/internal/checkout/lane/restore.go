@@ -18,7 +18,18 @@ import (
 // Restore checks every path, then returns each file in HEAD to HEAD's content and out of the index; a file
 // outside HEAD but in the index is only removed from the index and stays on disk.
 func Restore(ctx context.Context, g *gate.Config, lane string, paths []string) ([]string, error) {
-	rels, inHead, err := restorable(ctx, g, lane, paths)
+	return restore(ctx, lane, paths, g.LaneHeld, "return it to main's with `scripts/patrol worktree restore --main FILE…`; "+
+		"it changes otherwise only through `scripts/patrol propose`")
+}
+
+// RestorePart is Restore in a part's worktree.
+func RestorePart(ctx context.Context, g *gate.Config, wt string, paths []string) ([]string, error) {
+	return restore(ctx, wt, paths, g.ProtectedPath, "it changes only through `patrol propose`")
+}
+
+// restore refuses a held file with refusal.
+func restore(ctx context.Context, lane string, paths []string, held func(rel string) bool, refusal string) ([]string, error) {
+	rels, inHead, err := restorable(ctx, lane, paths, held, refusal)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +402,9 @@ func mainRestorable(ctx context.Context, g *gate.Config, lane, p string) (import
 }
 
 // restorable checks every path and returns the distinct lane-relative files, in order, and which of them HEAD holds.
-func restorable(ctx context.Context, g *gate.Config, lane string, paths []string) (rels []string, inHead map[string]bool, err error) {
+func restorable(ctx context.Context, lane string, paths []string, held func(rel string) bool,
+	refusal string,
+) (rels []string, inHead map[string]bool, err error) {
 	inHead = map[string]bool{}
 
 	for _, p := range paths {
@@ -400,9 +413,8 @@ func restorable(ctx context.Context, g *gate.Config, lane string, paths []string
 			return nil, nil, err
 		}
 
-		if g.LaneHeld(rel) {
-			return nil, nil, fmt.Errorf("%w: %s is protected: return it to main's with `scripts/patrol worktree restore --main FILE…`; "+
-				"it changes otherwise only through `scripts/patrol propose`", ErrUsage, rel)
+		if held(rel) {
+			return nil, nil, fmt.Errorf("%w: %s is protected: %s", ErrUsage, rel, refusal)
 		}
 
 		if slices.Contains(rels, rel) {

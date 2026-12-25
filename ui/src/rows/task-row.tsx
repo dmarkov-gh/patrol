@@ -1,21 +1,51 @@
-import type { ReactNode } from 'react'
-
 import { Layers } from 'lucide-react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 
-import { go, href } from '../lib/route'
-import { taskState } from '../lib/board'
+import { go, href, usePanel } from '../lib/route'
+import { plannerAskOf, taskState } from '../lib/board'
+import { useBoard } from '../lib/store'
 import { ActLine, Dot } from '../ui/marks'
 import { taskActions } from './items'
 import { PlannerLabel, Meta, RowFrame, ToneText } from './parts'
 
 import type { TaskRow } from '../lib/types'
 
+const AskSheet = /* @__PURE__ */ lazy(() => import('../ui/ask-sheet').then(m => ({ default: m.AskSheet })))
+
+// The row's state word; in Lookout "asks you" opens the planner's question as a sheet.
+function StateWord({ t, state }: { t: TaskRow; state: NonNullable<ReturnType<typeof taskState>> }) {
+  const panel = usePanel()
+  const board = useBoard()
+  const [opened, setOpened] = useState<number>() // the ask's id, so the next question stays closed
+  const ask = panel && t.asks && !t.stopping ? plannerAskOf(board, t.key) : undefined
+  if (!ask) return <ToneText tone={state.tone}>{state.text}</ToneText>
+  return (
+    <>
+      <button
+        type="button"
+        data-stretched
+        aria-haspopup="dialog"
+        title="Answer the planner"
+        onClick={() => setOpened(ask.id)}
+        className="t-you tone relative z-10 cursor-pointer rounded px-1 ring-1 ring-[var(--t)] ring-inset after:absolute after:-inset-x-1 after:-inset-y-1 after:content-[''] hover:bg-hover phone:after:-inset-y-3.5"
+      >
+        {state.text} <span aria-hidden>›</span>
+      </button>
+      {opened === ask.id && (
+        <Suspense fallback={null}>
+          <AskSheet t={t} ask={ask} onClose={() => setOpened(undefined)} />
+        </Suspense>
+      )}
+    </>
+  )
+}
+
 // A task's epic: its page when led, else its Jira issue in a new tab.
 export function EpicRefLink({ e }: { e: NonNullable<TaskRow['in_epic']> }) {
   const to = e.led ? href('task', e.key) : e.url
   const key = 'relative z-10 flex-none font-mono'
   return (
-    <span className="flex max-w-full min-w-0 items-center gap-1.5 text-[11.5px] text-mute">
+    <span className="flex max-w-full min-w-0 items-center gap-1.5 text-meta text-mute">
       <Layers className="size-3 flex-none" aria-label="epic" />
       {to ? (
         <a
@@ -66,11 +96,7 @@ export function TaskLine({
               Stopped
             </ToneText>
           ),
-          state && (
-            <ToneText key="state" tone={state.tone}>
-              {state.text}
-            </ToneText>
-          ),
+          state && <StateWord key="state" t={t} state={state} />,
           <span key="k" className="font-mono">
             {t.key}
           </span>,

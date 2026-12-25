@@ -350,7 +350,7 @@ func (d desk) Diff(ctx context.Context, key, repo, branch, scope string) (*web.D
 
 	out.Base = base[:min(len(base), shortSHA)]
 
-	err = commitsSince(ctx, W, base, out)
+	err = commitsSince(ctx, W, base, "HEAD", out)
 	if err != nil {
 		return nil, err
 	}
@@ -451,7 +451,7 @@ func (d desk) IssueDiff(ctx context.Context, id int64) (*web.Diff, error) {
 	base = strings.TrimSpace(base)
 	out.Base = base[:min(len(base), shortSHA)]
 
-	if cerr := commitsSince(ctx, wt, base, out); cerr != nil {
+	if cerr := commitsSince(ctx, wt, base, "HEAD", out); cerr != nil {
 		return nil, cerr
 	}
 
@@ -557,27 +557,6 @@ func (d desk) Question(ctx context.Context, id int64) (bus.QuestionBlock, error)
 	return q, err
 }
 
-// Answer records the user's option on an ask and has the runner act on it now.
-// Answer stores the uploads before waking the runner, so the next step's brief lists them.
-func (d desk) Answer(ctx context.Context, ask int64, key, text string, images, docs []tracker.Blob) error {
-	if err := tracker.CheckUploads(images, docs); err != nil {
-		return err
-	}
-
-	if err := d.mayAnswer(ctx, ask, key); err != nil {
-		return err
-	}
-
-	_, err := d.p.tracker.Answer(ctx, ask, key, text)
-	if err == nil && len(images)+len(docs) > 0 {
-		err = d.attachAnswer(ctx, ask, uploads(images, docs))
-	}
-
-	d.answered()
-
-	return err
-}
-
 // DeliveryFile is the stored path and kind of file n (from 1) of delivery id; empty when there is none.
 func (d desk) DeliveryFile(id int64, n int) (path, kind string) {
 	path, kind, err := bus.FileAt(context.Background(), d.p.db, d.p.paths.Work, id, n)
@@ -643,7 +622,7 @@ func (d desk) DeleteInstruction(ctx context.Context, id int64) error {
 const titleRunes = 80
 
 // userIssue is the user's issue of text: the whole of it the body, a cut of its first line a placeholder title.
-func userIssue(kind tracker.Category, text string) *tracker.NewItem {
+func userIssue(kind tracker.Category, text string, phone bool) *tracker.NewItem {
 	body := strings.TrimSpace(text)
 	title, _, _ := strings.Cut(body, "\n")
 
@@ -651,16 +630,16 @@ func userIssue(kind tracker.Category, text string) *tracker.NewItem {
 		title = string(r[:titleRunes])
 	}
 
-	return &tracker.NewItem{Category: kind, Origin: tracker.OriginUser, Title: title, Body: body}
+	return &tracker.NewItem{Category: kind, Origin: tracker.OriginUser, Title: title, Body: body, FromPhone: phone}
 }
 
-// NewIssue files the user's issue with its uploads.
-func (d desk) NewIssue(ctx context.Context, kind tracker.Category, text string, images, docs []tracker.Blob) (int64, error) {
+// NewIssue files the user's issue with its uploads, marked as from the phone when phone is true.
+func (d desk) NewIssue(ctx context.Context, kind tracker.Category, text string, images, docs []tracker.Blob, phone bool) (int64, error) {
 	if err := tracker.CheckUploads(images, docs); err != nil {
 		return 0, err
 	}
 
-	id, err := d.p.tracker.File(ctx, userIssue(kind, text))
+	id, err := d.p.tracker.File(ctx, userIssue(kind, text, phone))
 	if err == nil {
 		err = d.p.tracker.Attach(ctx, d.p.paths.Work, id, tracker.Owner{}, images, docs)
 	}
@@ -725,85 +704,6 @@ func (d desk) AreaFile(id int64, n int) (path, kind string) {
 	f := files[n-1]
 
 	return filepath.Join(area.FilesDir(d.p.paths.Work, agent), filepath.Base(f.File)), f.Kind
-}
-
-// CommentIssue answers a waiting step ask, else the oldest ask asked now, else holds the issue for the steward.
-func (d desk) CommentIssue(ctx context.Context, id int64, text string, images, docs []tracker.Blob) (int64, error) {
-	if err := tracker.CheckUploads(images, docs); err != nil {
-		return 0, err
-	}
-
-	asks, err := d.p.tracker.Asks(ctx, id)
-	if err != nil {
-		return 0, err
-	}
-
-	if ask, key := replyOption(asks); ask != 0 {
-		return 0, d.Answer(ctx, ask, key, text, images, docs)
-	}
-
-	if reply := strings.TrimSpace(text); reply != "" {
-		ask, ok, derr := d.p.dueItemAsk(ctx, id)
-		if derr != nil {
-			return 0, derr
-		}
-
-		if ok {
-			answer := func(ctx context.Context) error { return d.p.areaRuns().Answer(ctx, ask.ID, area.VerdictReply, reply) }
-			err = d.p.runner.AnswerItemAsk(ctx, id, ask.ID, ask.Bind, area.VerdictReply, reply, answer)
-
-			d.p.web.Push()
-
-			return 0, err
-		}
-	}
-
-	if strings.TrimSpace(text) == "" && len(images)+len(docs) > 0 {
-		text = filesOnly
-	}
-
-	cid, err := d.p.tracker.AddComment(ctx, id, tracker.AuthorUser, text, 0)
-	if err == nil {
-		err = d.p.tracker.Attach(ctx, d.p.paths.Work, id, tracker.Owner{Comment: cid}, images, docs)
-	}
-
-	d.p.web.Push()
-
-	return cid, err
-}
-
-// dueItemAsk is the oldest open ask of the issue to the user; a check is its agent's and no ask.
-func (p *Patrol) dueItemAsk(ctx context.Context, item int64) (tracker.StepAsk, bool, error) {
-	asks, err := p.openStepAsks(ctx, item)
-	if err != nil {
-		return tracker.StepAsk{}, false, err
-	}
-
-	k := slices.IndexFunc(asks, func(a tracker.StepAsk) bool { return a.Agent == "" })
-	if k < 0 {
-		return tracker.StepAsk{}, false, nil
-	}
-
-	return asks[k], true, nil
-}
-
-// replyOption is the waiting ask and the key of its reply option; 0 when no ask waits or it has none.
-func replyOption(asks []tracker.Ask) (ask int64, key string) {
-	for k := range slices.Backward(asks) {
-		if asks[k].Answered != 0 {
-			continue
-		}
-
-		for _, o := range asks[k].Options {
-			if o.Action == tracker.ActReply {
-				return asks[k].ID, o.Key
-			}
-		}
-
-		return 0, ""
-	}
-
-	return 0, ""
 }
 
 func (d desk) IssueFile(id, aid int64) (path, kind string) {
@@ -914,8 +814,8 @@ func treeStatus(ctx context.Context, wt string, out *web.Diff) error {
 	return nil
 }
 
-func commitsSince(ctx context.Context, wt, base string, out *web.Diff) error {
-	log, err := proc.Git(ctx, wt, "log", "--no-merges", "--format=%h%x09%an%x09%at%x09%s", base+"..HEAD")
+func commitsSince(ctx context.Context, wt, base, head string, out *web.Diff) error {
+	log, err := proc.Git(ctx, wt, "log", "--no-merges", "--format=%h%x09%an%x09%at%x09%s", base+".."+head)
 	if err != nil {
 		return err
 	}

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -113,6 +112,8 @@ func effective(sh *shared, s *sections) map[string]any {
 	secs.Put("tasks", "stuck_after", &c.Leaders.Foreman.StuckAfter)
 	secs.Put("reviews", "slots", &c.Leaders.Inspector.Slots)
 	secs.Put("reviews", "stale_after", &c.Leaders.Inspector.StaleAfter)
+	secs.Put("tasks", "steps", &c.Leaders.Foreman.Steps)
+	secs.Put("reviews", "steps", &c.Leaders.Inspector.Steps)
 	secs.Put("gitlab", "", s.gitlab)
 	secs.Put("gitlab", "", s.team)
 	secs.Put("rollouts", "release", &c.Release)
@@ -380,7 +381,7 @@ func flatten(n *yaml.Node, key string, keep func(key string) bool, row func(key,
 			flatten(c, key+"["+strconv.Itoa(i)+"]", keep, row)
 		}
 	case n.Kind == yaml.ScalarNode:
-		row(key, short(n.Value))
+		row(key, config.Short(n.Value))
 	default:
 		n.Style = yaml.FlowStyle
 
@@ -465,23 +466,6 @@ func guideRows(c *lang.Config, profiles []string) *lang.Config {
 	maps.Copy(out.UserGuide, c.UserGuide)
 
 	return &out
-}
-
-// short drops a duration's zero minutes and seconds: 24h, not 24h0m0s.
-func short(v string) string {
-	if _, err := time.ParseDuration(v); err != nil || v == "0s" {
-		return v
-	}
-
-	if strings.HasSuffix(v, "m0s") {
-		v = strings.TrimSuffix(v, "0s")
-	}
-
-	if strings.HasSuffix(v, "h0m") {
-		v = strings.TrimSuffix(v, "0m")
-	}
-
-	return v
 }
 
 func blank(n *yaml.Node) bool {

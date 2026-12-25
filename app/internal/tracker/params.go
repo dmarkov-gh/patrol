@@ -98,6 +98,8 @@ type NewItem struct {
 	MainRed                         []string // the failed names a main-red fix is filed for
 	Flaky                           []string // the flaky names the issue is filed for
 	FromPhone                       bool     // the user filed it from a paired phone
+	Once                            bool     `json:"-"` // an open issue of the same origin, title and body is returned instead
+	Found                           bool     `json:"-"` // set by filing: Once returned that issue
 }
 
 // ChainItem is a NewItem of a chain; After names the earlier plan refs or `#ID`s of open issues it waits on.

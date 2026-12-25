@@ -2,6 +2,7 @@ package issueflow
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,10 +33,12 @@ import (
 	"patrol/internal/flow"
 	"patrol/internal/flowtest"
 	"patrol/internal/issueflow/land"
+	"patrol/internal/journal"
 	"patrol/internal/paths"
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
 	"patrol/internal/queue"
+	"patrol/internal/repocfg"
 	"patrol/internal/repotest"
 	"patrol/internal/session"
 	"patrol/internal/store/storetest"
@@ -399,6 +402,29 @@ func TestHostCtxKeepsRunnerHost(t *testing.T) {
 	}
 }
 
+func TestIntakeSkipsAnIssueClosedSinceTheList(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := hostCtx(t, r)
+
+	id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo in docs"})
+	noErr(t, err)
+
+	stale, err := r.t.Get(ctx, id)
+	noErr(t, err)
+	noErr(t, r.triageOther(ctx, &tracker.Triaged{Issue: id, Result: tracker.ResWontfix, Report: "repeat"}))
+
+	r.intakeNext(ctx, []tracker.Item{stale}, &pool{})
+
+	got, err := r.t.Get(ctx, id)
+	noErr(t, err)
+
+	if p := problems(t, r, id); got.State != tracker.StateWontfix || len(p) > 0 {
+		t.Fatalf("#%d %s with problems %q, want wontfix and none", id, got.State, p)
+	}
+}
+
 // ticksIn is ticks under ctx.
 func ticksIn(ctx context.Context, tb testing.TB, r *Runner, n int) {
 	tb.Helper()
@@ -436,7 +462,7 @@ func TestRunsAnIssueToLand(t *testing.T) {
 
 	f.answers["lead"] = ans(tracker.ResGroomed, groomed("docs/a.md"))
 	f.answers["coder"] = func(string) (answer, func()) {
-		return answer{Result: tracker.ResDone, Subject: "Fix docs typo", Lines: []string{"docs read right"}},
+		return answer{Result: tracker.ResDone, Subject: "Fix docs typo", ChangedNote: "docs read right"},
 			func() { put(t, filepath.Join(r.Worktree(id), "docs", "a.md"), "b\n") }
 	}
 
@@ -472,7 +498,7 @@ func (s *stepAskStore) file(_ context.Context, item, _ int64, a *tracker.StepAsk
 
 	s.item = item
 	id := int64(len(s.open) + 1)
-	s.open = append(s.open, tracker.StepAsk{ID: id, Text: a.Text, Command: a.Command, Dir: a.Dir, Bind: a.Bind, Agent: a.Agent, Approval: a.Approval, AsIs: a.AsIs})
+	s.open = append(s.open, tracker.StepAsk{ID: id, Text: a.Text, Command: a.Command, Dir: a.Dir, Bind: a.Bind, Agent: a.Agent, Approval: a.Approval})
 
 	return id, nil
 }
@@ -748,9 +774,11 @@ func TestSchemaStepAsks(t *testing.T) {
 		{tracker.KindPart, tracker.StepPlan, false},
 		{tracker.KindIssue, tracker.StepCode, false},
 	} {
-		got := strings.Contains(engine.Schema(c.kind, c.step, testTargets), `"step_asks"`)
-		if got != c.want {
-			t.Errorf("%s %s: step_asks present %v, want %v", c.kind, c.step, got, c.want)
+		schema := engine.Schema(c.kind, c.step, testTargets)
+		got := strings.Contains(schema, `"step_asks"`)
+
+		if got != c.want || got && !strings.Contains(schema, `"count"`) {
+			t.Errorf("%s %s: step_asks present %v with a count, want %v", c.kind, c.step, got, c.want)
 		}
 	}
 
@@ -1097,7 +1125,7 @@ func checkLanded(t *testing.T, r *Runner, root string, id int64) {
 	}
 
 	var res tracker.Result
-	if err = r.t.LatestInto(t.Context(), id, tracker.DocResult, &res); err != nil || res.Lines[0] != "docs read right" {
+	if err = r.t.LatestInto(t.Context(), id, tracker.DocResult, &res); err != nil || !slices.Contains(append(res.Lines, res.ChangedNote), "docs read right") {
 		t.Fatalf("result %+v %v", res, err)
 	}
 }
@@ -1180,7 +1208,7 @@ func TestAnsweredLandSurvivesMainMove(t *testing.T) {
 			func() { proposeLane(t, r, id, ".claude/agents/coder.md", "rule\n") }
 	}
 
-	ticks(t, r, 6)
+	ticks(t, r, 8)
 
 	asks, err := r.t.Asks(ctx, id)
 	if err != nil || len(asks) != 1 || stateOf(t, r, id) != tracker.StateAsking {
@@ -1199,6 +1227,156 @@ func TestAnsweredLandSurvivesMainMove(t *testing.T) {
 
 	if got := git(t, root, "show", "main:.claude/agents/coder.md"); got != "rule" {
 		t.Fatalf("the answered Land did not land after main moved: %q", got)
+	}
+
+	if asks, _ = r.t.Asks(ctx, id); len(asks) != 1 {
+		t.Fatalf("Land was asked again: %d asks", len(asks))
+	}
+}
+
+func TestAnsweredLandSurvivesShiftedContext(t *testing.T) {
+	t.Parallel()
+
+	const shifted, clashing = "one\n2\n3\n4\n5\n", "1\n2\nmain\n4\n5\n"
+
+	const both = "1\n2\nboth\n4\n5\n"
+
+	for name, c := range map[string]landCase{
+		"passed checks":                   {main: shifted, landed: true},
+		"failed checks and a fix":         {main: shifted, fails: true, coder: []string{"1\n2\nfixed\n4\n5\n"}},
+		"a conflict, then checks and fix": {main: clashing, fails: true, coder: []string{both, "1\n2\nfixed\n4\n5\n"}},
+		"a conflict, patrol's retry":      {main: clashing, coder: []string{both}, retry: tracker.RolePatrol, landed: true},
+		"a conflict, a retry and a new file": {main: clashing, coder: []string{both}, retry: tracker.RoleSteward,
+			added: "docs/e.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			answeredLandAfterMainMoved(t, &c)
+		})
+	}
+}
+
+type landCase struct {
+	main         string
+	fails        bool     // the first full checks after Land
+	coder        []string // docs/d.md as each code round after the first leaves it
+	retry, added string   // who retries code after Land; the file the next code round adds
+	landed       bool
+}
+
+// answeredLandAfterMainMoved answers Land, moves main's docs/d.md and fails unless the change lands with that one ask
+// when landed, else is asked about again with main untouched.
+func answeredLandAfterMainMoved(t *testing.T, c *landCase) {
+	t.Helper()
+
+	r, f, root := newRunner(t)
+	ctx := t.Context()
+
+	put(t, filepath.Join(root, "docs", "d.md"), "1\n2\n3\n4\n5\n")
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "doc")
+
+	id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "agent rule"})
+	noErr(t, err)
+
+	i, err := r.t.Get(ctx, id)
+	noErr(t, err)
+
+	i.Shape.Review = tracker.ReviewSonnet
+	noErr(t, r.t.SetShape(ctx, id, &i.Shape))
+
+	f.answers["lead"] = ans(tracker.ResGroomed, groomed(".claude/agents/coder.md", "docs/d.md"))
+	f.answers["reviewer"] = ans(tracker.ResClean, &tracker.Output{})
+
+	docs := append([]string{"1\n2\nthree\n4\n5\n"}, c.coder...)
+	f.answers["coder"] = func(string) (answer, func()) {
+		return answer{Result: tracker.ResDone, Subject: "Tell the coder its worktree"}, func() {
+			put(t, filepath.Join(r.Worktree(id), "docs", "d.md"), docs[0])
+			docs = docs[1:]
+
+			if len(docs) == len(c.coder) {
+				proposeLane(t, r, id, ".claude/agents/coder.md", "rule\n")
+			} else if c.added != "" {
+				put(t, filepath.Join(r.Worktree(id), c.added), "new\n")
+			}
+		}
+	}
+
+	ticks(t, r, 8)
+
+	asks, err := r.t.Asks(ctx, id)
+	if err != nil || len(asks) != 1 || stateOf(t, r, id) != tracker.StateAsking {
+		logSteps(t, r, id)
+		t.Fatalf("asks %v %v, state %s", asks, err, stateOf(t, r, id))
+	}
+
+	var failing atomic.Bool
+
+	failing.Store(c.fails)
+
+	r.checks.Exec = func(_ context.Context, wt string, _ []string, _ io.Writer) (int, error) {
+		if wt == r.Worktree(id) && failing.CompareAndSwap(true, false) {
+			return 1, nil
+		}
+
+		return 0, nil
+	}
+
+	_, err = r.t.Answer(ctx, asks[0].ID, "Land", "")
+	noErr(t, err)
+
+	put(t, filepath.Join(root, "docs", "d.md"), c.main)
+	git(t, root, "add", "-A")
+	git(t, root, "commit", "-q", "-m", "user commit")
+
+	head := git(t, root, "rev-parse", "main")
+
+	if c.retry != "" {
+		noErr(t, r.t.Retry(ctx, id, c.retry, tracker.StepCode, "go on", 0))
+	}
+
+	ticks(t, r, 12)
+
+	if !c.landed {
+		asks = asksOf(t, r, id)
+		if len(asks) != 2 || asks[1].Answered != 0 || git(t, root, "rev-parse", "main") != head {
+			logSteps(t, r, id)
+			t.Fatalf("asks %+v, want a second Land question and main untouched", asks)
+		}
+
+		steps, err := r.t.Steps(ctx, id, 100)
+		noErr(t, err)
+		slices.SortFunc(steps, func(a, b tracker.Step) int { return cmp.Compare(a.ID, b.ID) })
+
+		last := func(step string) int64 {
+			var at int64
+
+			for k := range steps {
+				if steps[k].Step == step && steps[k].Ended != 0 {
+					at = steps[k].ID
+				}
+			}
+
+			return at
+		}
+
+		if last(tracker.StepReview) < last(tracker.StepCode) {
+			logSteps(t, r, id)
+			t.Fatal("asked again with no review of the new code")
+		}
+
+		return
+	}
+
+	want := "one\n2\nthree\n4\n5"
+	if len(c.coder) > 0 {
+		want = strings.TrimSuffix(c.coder[len(c.coder)-1], "\n")
+	}
+
+	if got := git(t, root, "show", "main:docs/d.md"); got != want {
+		logSteps(t, r, id)
+		t.Fatalf("the answered Land did not land after the context moved: %q", got)
 	}
 
 	if asks, _ = r.t.Asks(ctx, id); len(asks) != 1 {
@@ -1279,7 +1457,8 @@ func TestFinalQuestionLeadsWithReasons(t *testing.T) {
 	want := []string{flow.Lead("This change needs your decision."), flow.Template("The review found removals nobody asked for:") + "\n- dropped rule",
 		flow.Template("The change takes out:") + "\n- old check", flow.Template("Not landing on my own because:"),
 		"Protected files changed:" + flow.TemplateMark + "\n  - .claude/a.md",
-		"only on your approval", "mockup needs", "Done-when lines not met:" + flow.TemplateMark + "\n  - fresh clone", "Land merges it",
+		"only on your approval", "mockup needs", "Done-when lines not met:" + flow.TemplateMark + "\n  - fresh clone",
+		flow.Template(engine.TextDecideUnchecked),
 		flow.Template("The last step reports:") + "\n\nall done-when met, no notes"}
 	got := engine.Question(in, d)
 
@@ -1321,9 +1500,16 @@ func TestFinalAskMarksTemplate(t *testing.T) {
 	}}}
 	got := engine.Question(in, d)
 
+	passed := *in
+	passed.Steps = append(slices.Clone(in.Steps), tracker.Step{ID: 6, Step: tracker.StepChecks, Result: tracker.ResPassed})
+	mustContain(t, "after passed checks", engine.Question(&passed, d), flow.Template(engine.TextDecide))
+
+	bare := &flow.Decision{Ask: &flow.AskSpec{Kind: flow.AskFinal, Step: 5}}
+	mustContain(t, "a question with no reasons", engine.Question(in, bare), flow.Template(engine.TextDecideUnchecked))
+
 	mustContain(t, "marked phrases", got,
 		flow.Lead(engine.TextNeedsYou), flow.Template(engine.TextUnasked), flow.Template(engine.TextOther),
-		flow.Template(engine.TextDecide), flow.Template(engine.TextReport),
+		flow.Template(engine.TextDecideUnchecked), flow.Template(engine.TextReport),
 		flow.Template(engine.ReasonTexts()[flow.ReasonUnmet]))
 
 	for _, plain := range []string{"dropped rule", "fresh clone", "all done-when met"} {
@@ -4438,7 +4624,7 @@ func TestSweepLanesCountsWhenPreviewDropFails(t *testing.T) {
 }
 
 func issueRefs(id int64) []string {
-	return []string{conflictRef(id), conflictMark(id), markersRef(id), reviewedRef(id), unrelatedRef(id)}
+	return []string{conflictRef(id), conflictMark(id), markersRef(id), reviewedRef(id), unrelatedRef(id), answeredRef(id)}
 }
 
 // leftovers gives the issue refs and proposed dirs, and returns the paths of the dirs.
@@ -4684,6 +4870,7 @@ func TestDeltaPromptNamesRefAndFindings(t *testing.T) {
 	id := takeLane(t, r)
 	wt := r.Worktree(id)
 	delta := &flow.Decision{Delta: &flow.Delta{Step: 5, Round: 1, Removed: []string{"the old flag"}, Back: "the checks failed",
+		Routed:   []contract.Finding{{Path: "b.md", Line: 19, Text: "no log line", Routed: "docs", Instruction: 7}},
 		Findings: []contract.Finding{{Severity: contract.SeverityShould, Path: "a.go", Line: 3, Text: "nil deref"}}}}
 
 	i := &tracker.Item{ID: id, Kind: tracker.KindIssue}
@@ -4691,13 +4878,14 @@ func TestDeltaPromptNamesRefAndFindings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, isolated := r.deltaPrompt(ctx, delta, i)
-	if !isolated {
-		t.Error("a delta review is not reported isolated")
+	got, fresh := r.deltaPrompt(ctx, delta, i)
+	if fresh != "" {
+		t.Errorf("a delta review starts fresh: %q", fresh)
 	}
 
 	for _, want := range []string{"Delta review:", "git -C " + wt + " diff " + reviewedRef(id), "- should: a.go:3 — nil deref",
-		"Why the change went back to code after it: the checks failed", "- the old flag"} {
+		"Why the change went back to code after it: the checks failed", "- the old flag",
+		"- routed to docs, instruction #7: b.md:19 — no log line"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, got)
 		}
@@ -4722,12 +4910,13 @@ func TestDeltaPromptAsksForTheWholeChange(t *testing.T) {
 
 	const noneRemoved = "Its `removed` is empty, so yours starts from an empty list"
 
-	if got, isolated := r.deltaPrompt(ctx, delta, i); isolated || strings.Contains(got, "Delta review:") ||
+	if got, fresh := r.deltaPrompt(ctx, delta, i); fresh != "no_snapshot" || strings.Contains(got, "Delta review:") ||
 		!strings.Contains(got, "Review the whole change") || !strings.Contains(got, "nil deref") {
-		t.Errorf("a ref of another round: %q, want the whole change with the earlier findings", got)
+		t.Errorf("a ref of another round: %q (%q), want the whole change with the earlier findings", got, fresh)
 	}
 
 	delta.Delta.Step, delta.Delta.Whole, delta.Delta.Findings = 5, "the card changed after that round", nil
+	delta.Delta.Cause = flow.CauseCard
 
 	got, _ := r.deltaPrompt(ctx, delta, i)
 	wantWholeReview(t, got, "the card changed after that round", reviewedRef(id)+"`, no diff base",
@@ -4739,9 +4928,13 @@ func TestDeltaPromptAsksForTheWholeChange(t *testing.T) {
 
 	delta.Delta.Base = base
 
-	got, _ = r.deltaPrompt(ctx, delta, i)
+	got, fresh := r.deltaPrompt(ctx, delta, i)
 	wantWholeReview(t, got, "`git -C "+wt+" diff "+reviewedRef(id)+"`", "`git -C "+wt+" status` lists new files",
 		"does not limit the review")
+
+	if fresh != "" {
+		t.Errorf("a changed card with a snapshot starts fresh: %q", fresh)
+	}
 
 	if strings.Contains(got, "no diff base") {
 		t.Errorf("a whole review with a base denies its diff:\n%s", got)
@@ -4749,10 +4942,51 @@ func TestDeltaPromptAsksForTheWholeChange(t *testing.T) {
 
 	delta.Narrow = []string{"a.go"}
 
-	if got, _ = r.deltaPrompt(ctx, delta, i); strings.Contains(got, "Review the whole change") || !strings.Contains(got, "Earlier review round 1") ||
-		!strings.Contains(got, noneRemoved) {
-		t.Errorf("a narrowed review: %q, want only the earlier round and its empty `removed`", got)
+	if got, fresh = r.deltaPrompt(ctx, delta, i); fresh != "conflict" || strings.Contains(got, "Review the whole change") ||
+		!strings.Contains(got, "Earlier review round 1") || !strings.Contains(got, noneRemoved) {
+		t.Errorf("a narrowed review: %q (%q), want only the earlier round and its empty `removed`", got, fresh)
 	}
+}
+
+func TestDeltaPromptShowsTheCardDiff(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := t.Context()
+	id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo"})
+	noErr(t, err)
+
+	i := &tracker.Item{ID: id, Kind: tracker.KindIssue}
+
+	at := time.Now().Add(time.Hour)
+	groom := func(done string) {
+		at = at.Add(time.Minute)
+
+		r.t.SetClock(func() time.Time { return at })
+		noErr(t, r.t.PutGroom(ctx, id, tracker.RoleLead, &tracker.Groom{Size: tracker.SizeS, Cause: "same cause",
+			Fix: []tracker.Fix{{Path: "a.go", Change: "fix it"}}, DoneWhen: []string{done}}))
+	}
+
+	groom("the old line")
+
+	delta := &flow.Decision{Delta: &flow.Delta{Step: 5, Round: 1, Whole: "the card changed after that round",
+		Cause: flow.CauseCard, CardSince: at.Unix()}}
+
+	groom("the new line")
+
+	got, _ := r.deltaPrompt(ctx, delta, i)
+	wantWholeReview(t, got, "- done when: the old line", "+ done when: the new line")
+
+	if strings.Contains(got, "same cause") {
+		t.Errorf("an unchanged field is shown:\n%s", got)
+	}
+
+	delta.Delta.CardSince = at.Unix()
+
+	groom("the new line")
+
+	got, _ = r.deltaPrompt(ctx, delta, i)
+	wantWholeReview(t, got, "did not change")
 }
 
 func wantWholeReview(t *testing.T, prompt string, wants ...string) {
@@ -5338,6 +5572,40 @@ func retryAfterCode(t *testing.T, r *Runner, id int64) {
 	}
 }
 
+func TestInputKeepsOthersRetryUnderPatrolRetry(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := t.Context()
+
+	id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo"})
+	noErr(t, err)
+
+	noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tracker.StateGroomed, tracker.Waiting{}))
+	noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
+	retryAfterCode(t, r, id)
+
+	i, err := r.t.Get(ctx, id)
+	noErr(t, err)
+	before, err := r.Input(ctx, &i)
+	noErr(t, err)
+
+	steward := before.Steps[len(before.Steps)-1].ID
+
+	st, err := r.t.StartStep(ctx, id, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
+	noErr(t, err)
+	_, err = r.t.EndStep(ctx, st.ID, &tracker.End{Result: tracker.ResDone})
+	noErr(t, err)
+	noErr(t, r.t.MarkRetried(ctx, id, tracker.RolePatrol, tracker.StepCode))
+
+	in, err := r.Input(ctx, &i)
+	noErr(t, err)
+
+	if in.OthersRetriedAfter != steward || in.RetriedAfter != st.ID {
+		t.Fatalf("others %d, any %d; want %d and %d", in.OthersRetriedAfter, in.RetriedAfter, steward, st.ID)
+	}
+}
+
 func TestRetryOnAConflictLaunchesTheCoder(t *testing.T) {
 	t.Parallel()
 
@@ -5630,6 +5898,29 @@ func TestApprovedOfKeepsALandAcrossCleanRounds(t *testing.T) {
 
 	if got, carried := approved(); len(got) != 1 || !carried {
 		t.Fatalf("a Land lost to a round without blockers: %+v %t", got, carried)
+	}
+
+	afterLand(in, 9, tracker.StepChecks, tracker.ResFailed)
+	in.Steps[len(in.Steps)-1].Output.MainRed = "red"
+	afterLand(in, 10, tracker.StepCode, tracker.ResDone)
+	in.Steps[len(in.Steps)-1].Output.Conflict = []string{"docs/a.md"}
+
+	if got, carried := approved(); len(got) != 1 || !carried {
+		t.Fatalf("a Land lost to a red main and a conflict resolution: %+v %t", got, carried)
+	}
+
+	in.CardAt = 2
+
+	if got, carried := approved(); len(got) != 0 || carried {
+		t.Fatalf("a Land crossed a code step under a newer card: %+v %t", got, carried)
+	}
+
+	in.CardAt = 0
+
+	afterLand(in, 11, tracker.StepCode, tracker.ResDone)
+
+	if got, carried := approved(); len(got) != 0 || carried {
+		t.Fatalf("a Land crossed a code step with no conflict: %+v %t", got, carried)
 	}
 }
 
@@ -6019,7 +6310,7 @@ func TestApprovedOfNeedsAnAnsweredLandForACleanRebase(t *testing.T) {
 func TestApprovedOfIgnoresARefreshRebase(t *testing.T) {
 	t.Parallel()
 
-	r, id, _, moveMain, approved := rebaseLane(t)
+	r, id, in, moveMain, approved := rebaseLane(t)
 
 	moveMain("docs/a.md")
 
@@ -6029,6 +6320,21 @@ func TestApprovedOfIgnoresARefreshRebase(t *testing.T) {
 
 	if got, carried := approved(); len(got) != 0 || carried {
 		t.Fatalf("a rerun rebase carried an answer over: %+v %t", got, carried)
+	}
+
+	moveMain("docs/b.md")
+
+	_, err := r.refreshKeeping(t.Context(), id, answeredRef(id))
+	noErr(t, err)
+
+	if got, carried := approved(); len(got) == 0 || !carried {
+		t.Fatalf("a kept answered change carried nothing: %+v %t", got, carried)
+	}
+
+	in.Steps = append(in.Steps, tracker.Step{ID: 6, Step: tracker.StepCode, Result: tracker.ResDone})
+
+	if got, carried := approved(); len(got) != 0 || carried {
+		t.Fatalf("a code step after the ask kept the answer: %+v %t", got, carried)
 	}
 }
 
@@ -6076,8 +6382,10 @@ func laneInput(t *testing.T, r *Runner, id int64) *flow.Input {
 
 // landsOrAsks is a land, or the Land question a change that needs the user's tap gets.
 func landsOrAsks(d *flow.Decision) bool {
-	return d.Kind == flow.Land || d.Kind == flow.AskUser && d.Ask.Kind == flow.AskFinal
+	return d.Kind == flow.Land || asksFinal(d)
 }
+
+func asksFinal(d *flow.Decision) bool { return d.Kind == flow.AskUser && d.Ask.Kind == flow.AskFinal }
 
 func launchesChecks(d *flow.Decision) bool {
 	return d.Kind == flow.Launch && d.Step == tracker.StepChecks
@@ -6108,8 +6416,8 @@ func TestLandMovedKeepsTreeAndChangesBase(t *testing.T) {
 		t.Fatalf("tree %q then %q, base %q then %q", before.Tree, after.Tree, before.Base, after.Base)
 	}
 
-	if d := flow.Next(after); !launchesChecks(&d) {
-		t.Fatalf("a rebased lane did not rerun checks: %+v", d)
+	if d := flow.Next(after); flow.PassedChecks(after) != nil || d.Kind == flow.Land {
+		t.Fatalf("a rebased lane kept its checks: %+v", d)
 	}
 
 	endLaneStep(t, r, id, tracker.StepChecks, tracker.RolePatrol, tracker.ResPassed)
@@ -6160,9 +6468,10 @@ func wantRecheckOnly(t *testing.T, r *Runner, id int64) {
 
 	next := laneInput(t, r, id)
 	next.Item.Shape.Review = tracker.ReviewNone
+	next.Item.Extra.Skips = map[string]string{tracker.StepReview: "not under test"}
 
-	if d := flow.Next(next); !launchesChecks(&d) {
-		t.Fatalf("next decision %+v, want checks", d)
+	if d := flow.Next(next); !launchesChecks(&d) && !asksFinal(&d) {
+		t.Fatalf("next decision %+v, want checks or the Land question", d)
 	}
 }
 
@@ -7184,6 +7493,90 @@ func TestStopEndsServedPreview(t *testing.T) {
 	}
 }
 
+func TestBuildAwayLogsParts(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		outcome string
+		build   error
+		cut     bool
+		parts   string
+	}{
+		{outcome: "ready", parts: "pages 2s, diff 3s, shift 4s"},
+		{outcome: "failed", build: errNoAnswer, parts: "pages 0s, diff 0s, shift 0s"},
+		{outcome: "cut", cut: true, parts: "pages 0s, diff 0s, shift 0s"},
+	} {
+		t.Run(tc.outcome, func(t *testing.T) {
+			t.Parallel()
+
+			r, f, _ := newRunner(t)
+			id := uiIssue(t, r, f)
+
+			var (
+				mu   sync.Mutex
+				said []string
+			)
+
+			stub(r).say = func(format string, args ...any) {
+				mu.Lock()
+				defer mu.Unlock()
+
+				if line := fmt.Sprintf(format, args...); strings.HasPrefix(line, "preview prep") {
+					said = append(said, line)
+				}
+			}
+			stub(r).buildPreview = func(ctx context.Context, _ string) error {
+				if tc.cut {
+					<-ctx.Done()
+
+					return context.Cause(ctx)
+				}
+
+				return tc.build
+			}
+			stub(r).sweep = func(context.Context, string) (Sweep, error) {
+				return Sweep{Pages: 2 * time.Second, Diff: 3 * time.Second, Shift: 4 * time.Second}, errNoAnswer
+			}
+
+			r.mu.Lock()
+			i, err := r.t.Get(t.Context(), id)
+			noErr(t, err)
+			r.buildAway(t.Context(), &i, tracker.StepDesign, &previewDelay{})
+			r.mu.Unlock()
+
+			if tc.cut {
+				r.stopBuild(t.Context(), id)
+			}
+
+			r.flights.Wait()
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			head := fmt.Sprintf("preview prep #%d %s %s:", id, tracker.StepDesign, tc.outcome)
+			if len(said) != 1 || !strings.HasPrefix(said[0], head) || !strings.Contains(said[0], tc.parts) {
+				t.Errorf("preparation lines %q, want one %q with %q", said, head, tc.parts)
+			}
+
+			db, err := storetest.Open(t, r.paths)
+			noErr(t, err)
+
+			events, err := journal.List(t.Context(), db, &journal.Query{Item: id, Kinds: []string{tracker.EventPrepared}})
+			noErr(t, err)
+
+			got := make([]string, 0, len(events))
+			for k := range events {
+				got = append(got, string(events[k].Payload))
+			}
+
+			want := fmt.Sprintf(`{"outcome":%q,"step":%q}`, tc.outcome, tracker.StepDesign)
+			if !slices.Equal(got, []string{want}) {
+				t.Errorf("preparation events %q of #%d, want %s", got, id, want)
+			}
+		})
+	}
+}
+
 func TestPreviewDueSkipsConflictedMockup(t *testing.T) {
 	t.Parallel()
 
@@ -7621,7 +8014,7 @@ func answeredLand(t *testing.T) (r *Runner, root string, id int64, tells *[]stri
 			func() { proposeLane(t, r, id, ".claude/agents/coder.md", "rule\n") }
 	}
 
-	ticks(t, r, 6)
+	ticks(t, r, 8)
 
 	asks, err := r.t.Asks(ctx, id)
 	if err != nil || len(asks) != 1 {
@@ -8459,6 +8852,93 @@ func TestLandWritesALocalOnlyChangeIntoTheLocalRepo(t *testing.T) {
 	landed, err := r.LandedLocalPatch(ctx, 7)
 	noErr(t, err)
 	mustContain(t, "landed patch", landed, "+++ b/local/claude/a.md", "+new")
+}
+
+func TestLandLeavesARefusedLocalFile(t *testing.T) {
+	t.Parallel()
+
+	const old = "gitlab/a/b:\n  checks: ['" + repocfg.CheckNone + "']\n"
+
+	for name, others := range map[string]bool{"beside another file": true, "the only change": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, _, root := newRunner(t)
+			ctx := t.Context()
+
+			soloLands(r)
+
+			local := localRepo(t, r, root, map[string]string{"claude/a.md": "old\n", repocfg.EntriesFile: old})
+			stub(r).checkLocalFn = func(rel string, data []byte) error {
+				if rel != repocfg.EntriesFile {
+					return nil
+				}
+
+				_, err := repocfg.ParseEntries(data)
+
+				return err
+			}
+			head := git(t, local, "rev-parse", "HEAD")
+
+			id := takeLane(t, r)
+			noErr(t, r.recordLocalBase(ctx, id))
+
+			entries := proposeLocal(t, r, id, repocfg.EntriesFile, old+"  no_such_key: true\n")
+
+			var other int64
+			if others {
+				other = proposeLocal(t, r, id, "claude/a.md", "new\n")
+			}
+
+			reviewClean(t, r, id)
+
+			mainHead := git(t, root, "rev-parse", "main")
+
+			faultAt(r, "land-local", 1)
+			ticks(t, r, 3)
+
+			asks, err := r.t.Asks(ctx, id)
+			if err != nil || len(asks) != 1 {
+				t.Fatalf("asks %v %v", asks, err)
+			}
+
+			_, err = r.t.Answer(ctx, asks[0].ID, "Land", "")
+			noErr(t, err)
+			ticks(t, r, 2)
+			reloadLand(t, r)
+			r.land.ClearDelay(id)
+			ticks(t, r, 4)
+
+			_, err = repocfg.LoadEntries(filepath.Join(local, repocfg.EntriesFile))
+			noErr(t, err)
+
+			i, err := r.t.Get(ctx, id)
+			noErr(t, err)
+
+			p, err := store(t, r).Get(ctx, entries)
+			noErr(t, err)
+
+			if i.State != tracker.StateDone || p.State != proposal.Open || p.Note != proposal.AfterReload {
+				t.Fatalf("#%d %s, proposal %s %q", id, i.State, p.State, p.Note)
+			}
+
+			commits := git(t, local, "rev-list", "--count", head+"..HEAD")
+			if !others {
+				if commits != "0" || git(t, root, "rev-parse", i.SHA) != mainHead {
+					t.Fatalf("%s local commits, recorded as %q", commits, i.SHA)
+				}
+
+				return
+			}
+
+			applied, err := store(t, r).Get(ctx, other)
+			noErr(t, err)
+
+			if commits != "1" || git(t, local, "show", "HEAD:claude/a.md") != "new" || applied.State != proposal.Applied {
+				t.Fatalf("%s local commits, the other proposal %s", commits, applied.State)
+			}
+		})
+	}
 }
 
 func TestLandRefusesAMovedLocalFile(t *testing.T) {
@@ -9558,7 +10038,7 @@ func landAskedBesideBusy(t *testing.T) (r *Runner, root string, id, busy, ask in
 			func() { proposeLane(t, r, id, ".claude/agents/coder.md", "rule\n") }
 	}
 
-	ticks(t, r, 6)
+	ticks(t, r, 8)
 
 	asks, err := r.t.Asks(ctx, id)
 	if err != nil || len(asks) != 1 || stateOf(t, r, id) != tracker.StateAsking {
@@ -9637,8 +10117,7 @@ func TestLandStaleChecksWaitsForSeat(t *testing.T) {
 
 	_, err := r.t.Answer(ctx, ask, "Land", "")
 	noErr(t, err)
-
-	put(t, filepath.Join(r.Worktree(id), "docs", "d.md"), "d\n")
+	unqueue(t, r, id) // the land path's checks take no slot
 
 	ticks(t, r, 2)
 
@@ -9664,9 +10143,11 @@ func TestLandStaleChecksWaitsForSeat(t *testing.T) {
 	steps, err := r.t.Steps(ctx, id, 0)
 	noErr(t, err)
 
-	checks := slices.DeleteFunc(steps, func(s tracker.Step) bool { return s.Step != tracker.StepChecks || s.Result != tracker.ResPassed })
-	if len(checks) != 2 || stateOf(t, r, id) != tracker.StateAsking {
-		t.Fatalf("passed checks %d, #%d %s; want the changed tree rechecked and asked again", len(checks), id, stateOf(t, r, id))
+	checks := slices.DeleteFunc(steps, func(s tracker.Step) bool {
+		return s.Step != tracker.StepChecks || s.Result != tracker.ResPassed || s.Output.Quick
+	})
+	if len(checks) != 1 || stateOf(t, r, id) == tracker.StateDone {
+		t.Fatalf("passed checks %d, #%d %s; want one full run and the land held for its approval", len(checks), id, stateOf(t, r, id))
 	}
 }
 
@@ -10002,13 +10483,17 @@ func TestRunsALocalOnlyIssueToTheLocalRepo(t *testing.T) {
 
 	mustContain(t, "coder prompt", f.prompts["coder"][0], "the live file ("+local+"/…")
 
-	if len(checked) != 1 || !strings.HasPrefix(checked[0], "git diff --no-index --check "+filepath.Join(local, "claude", "a.md")+" ") {
-		t.Fatalf("checks %q", checked)
+	if len(checked) != 0 {
+		t.Fatalf("checks %q before the Land answer", checked)
 	}
 
 	_, err = r.t.Answer(ctx, asks[0].ID, "Land", "")
 	noErr(t, err)
-	ticks(t, r, 2)
+	ticks(t, r, 4)
+
+	if len(checked) != 1 || !strings.HasPrefix(checked[0], "git diff --no-index --check "+filepath.Join(local, "claude", "a.md")+" ") {
+		t.Fatalf("checks %q", checked)
+	}
 
 	if got := git(t, local, "log", "-1", "--format=%s"); got != "Tell the rule" {
 		t.Fatalf("local head %q", got)
@@ -11004,7 +11489,7 @@ func TestManualMergeCard(t *testing.T) {
 	noErr(t, err)
 
 	noErr(t, r.t.AddApprovals(ctx, source, []tracker.Approval{{Bind: "before:code", By: "keeper"}}))
-	noErr(t, r.t.OpenApproval(ctx, source, "before:code", 1, tracker.StepPlan, 77))
+	noErr(t, r.t.OpenApproval(ctx, source, "before:code", 1, tracker.StepPlan, 77, ""))
 
 	stub(r).stepAsks = func(_ context.Context, id int64) ([]tracker.StepAsk, error) {
 		if id != source {
@@ -11053,6 +11538,38 @@ func TestManualMergeApprovals(t *testing.T) {
 		checkApprovalsMoved(t)
 	})
 
+	t.Run("before:land past the checks", func(t *testing.T) {
+		t.Parallel()
+
+		r, _, _ := newRunner(t)
+		ctx := t.Context()
+		into, source := fileBug(t, r, "keep"), fileBug(t, r, "small")
+		guards := []tracker.Approval{{Bind: tracker.BindBeforeLand, By: "guard"}}
+
+		codeStep(t, r, source)
+		noErr(t, r.t.AddApprovals(ctx, source, guards))
+		noErr(t, r.t.OpenApproval(ctx, source, tracker.BindBeforeLand, 1, tracker.StepCode, 77, "t1"))
+
+		code := codeStep(t, r, into)
+		_, err := r.t.EndStep(ctx, code.ID, &tracker.End{Result: tracker.ResQuestion})
+		noErr(t, err)
+		checks, err := r.t.StartStep(ctx, into, tracker.StepChecks, tracker.RolePatrol, tracker.Tier{})
+		noErr(t, err)
+		_, err = r.t.EndStep(ctx, checks.ID, &tracker.End{Result: tracker.ResFailed})
+		noErr(t, err)
+		_, err = r.t.StartStep(ctx, into, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
+		noErr(t, err)
+
+		noErr(t, r.Merge(ctx, source, into, tracker.AuthorUser))
+
+		got, err := r.t.Get(ctx, into)
+		noErr(t, err)
+
+		if !slices.Equal(got.Approvals, guards) {
+			t.Errorf("approvals %+v, want guard's unasked before the land", got.Approvals)
+		}
+	})
+
 	for name, c := range map[string]refusedApproval{
 		"another approver":   {bind: "before:code", by: "keeper", targetBy: tracker.ApproveUser},
 		"passed before:plan": {bind: "before:plan", by: "keeper", step: tracker.StepPlan},
@@ -11074,7 +11591,7 @@ func checkApprovalsMoved(t *testing.T) {
 	into, source := fileBug(t, r, "keep"), fileBug(t, r, "small")
 	both := []tracker.Approval{{Bind: tracker.BindAfterGroom, By: tracker.ApproveUser}, {Bind: "before:code", By: "keeper"}}
 	noErr(t, r.t.AddApprovals(ctx, source, both))
-	noErr(t, r.t.OpenApproval(ctx, source, "before:code", 1, tracker.StepPlan, 77))
+	noErr(t, r.t.OpenApproval(ctx, source, "before:code", 1, tracker.StepPlan, 77, ""))
 	noErr(t, r.t.AddApprovals(ctx, into, both[1:]))
 
 	for _, state := range []tracker.State{tracker.StateGroomed, tracker.StateWorking} {
@@ -12253,6 +12770,60 @@ func TestRejectProposalRefusedWhileBusy(t *testing.T) {
 	if gerr != nil || got.State != proposal.Waiting || !exists(filepath.Join(r.Worktree(id), ".claude", "agents", "a.md")) ||
 		!exists(filepath.Join(r.Worktree(other), ".claude", "agents", "b.md")) {
 		t.Fatalf("a refused reject changed %+v %v", got, gerr)
+	}
+}
+
+func TestWithdrawProposalRestoresTheFile(t *testing.T) {
+	t.Parallel()
+
+	r, _, root := newRunner(t)
+	mainWith(t, root, map[string]string{".claude/agents/coder.md": "main\n"})
+
+	ctx := t.Context()
+	id := takeLane(t, r)
+	wt := r.Worktree(id)
+	prop := propose(t, r, id, proposal.Lane, ".claude/agents/coder.md", "rule\n", false)
+	commitWorktree(t, r, id)
+
+	review, err := r.t.StartStep(ctx, id, tracker.StepReview, tracker.RoleReviewer, tracker.Tier{})
+	noErr(t, err)
+
+	if err = r.WithdrawProposal(ctx, id, prop); !errors.Is(err, errStepRunning) {
+		t.Fatalf("a review step: %v", err)
+	}
+
+	_, err = r.t.EndStep(ctx, review.ID, &tracker.End{Result: tracker.ResStopped})
+	noErr(t, err)
+
+	_, err = r.t.StartStep(ctx, id, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
+	noErr(t, err)
+	noErr(t, r.WithdrawProposal(ctx, id, prop))
+	noErr(t, r.syncProposed(ctx, id))
+
+	file := filepath.Join(wt, ".claude", "agents", "coder.md")
+	if got, rerr := os.ReadFile(file); rerr != nil || string(got) != "main\n" {
+		t.Fatalf("file %q %v", got, rerr)
+	}
+
+	// The file itself unmerged.
+	commitWorktree(t, r, id)
+
+	again := propose(t, r, id, proposal.Lane, ".claude/agents/coder.md", "rule\n", false)
+	commitWorktree(t, r, id)
+	mainWith(t, root, map[string]string{".claude/agents/coder.md": "moved\n"})
+
+	merge := exec.CommandContext(ctx, "git", "-C", wt, "-c", "user.name=t", "-c", "user.email=t@example.com",
+		"-c", "commit.gpgsign=false", "merge", "main")
+	if out, merr := merge.CombinedOutput(); merr == nil {
+		t.Fatalf("merged: %s", out)
+	}
+
+	if err = r.WithdrawProposal(ctx, id, again); !errors.Is(err, errTreeConflict) {
+		t.Fatalf("a conflict: %v", err)
+	}
+
+	if got, gerr := store(t, r).Get(ctx, again); gerr != nil || got.State != proposal.Waiting {
+		t.Fatalf("a refused withdraw left %+v %v", got, gerr)
 	}
 }
 
@@ -13539,6 +14110,45 @@ func TestReleaseFeatureWaiters(t *testing.T) {
 	}
 }
 
+func TestReleaseDeferredParts(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	partRepos(t, r)
+	ctx := t.Context()
+
+	i := filePart(t, r, "api", tracker.SizeS)
+	dep := filePart(t, r, "web", tracker.SizeS)
+
+	release := func(ref string) tracker.State {
+		t.Helper()
+
+		noErr(t, r.t.SetState(ctx, i.ID, tracker.RolePatrol, tracker.StateWaiting,
+			tracker.Waiting{Reason: tracker.WaitDeferred, Ref: ref}))
+		r.ReleaseDeferred(ctx)
+		r.flights.Wait()
+
+		return stateOf(t, r, i.ID)
+	}
+
+	open := fmt.Sprintf("#%d", dep.ID)
+	for _, ref := range []string{"", open} {
+		if got := release(ref); got != tracker.StateWaiting {
+			t.Fatalf("ref %q: %s, want waiting", ref, got)
+		}
+	}
+
+	noErr(t, r.t.SetState(ctx, dep.ID, tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
+
+	for _, ref := range []string{open, "DEMO-404"} {
+		if got := release(ref); got != tracker.StateWorking {
+			t.Errorf("ref %q: %s, want working", ref, got)
+		}
+
+		noErr(t, r.t.SetState(ctx, i.ID, tracker.RolePatrol, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitDeferred}))
+	}
+}
+
 // makeRoute is a part whose code and checks ran with docker up and whose next move is make; ran collects the targets made.
 func makeRoute(t *testing.T, down *bool, withTarget bool) (r *Runner, tells *[]string, i tracker.Item, ran *[]string) {
 	t.Helper()
@@ -13786,14 +14396,8 @@ func TestAcceptedTreeChecks(t *testing.T) {
 	noErr(t, r.Accept(ctx, same, tracker.AuthorUser, "", 0))
 	ticks(t, r, 1)
 
-	if got := runs[r.Worktree(same)]; got != 1 || len(asksOf(t, r, same)) != 0 {
-		t.Fatalf("a rebase keeping the tree id: checks ran %d, asks %d; want only the checks", got, len(asksOf(t, r, same)))
-	}
-
-	ticks(t, r, 2)
-
-	if got := runs[r.Worktree(same)]; got != 1 || len(asksOf(t, r, same)) != 1 {
-		t.Fatalf("after the rerun checks: checks ran %d, asks %d; want the Land question", got, len(asksOf(t, r, same)))
+	if got := runs[r.Worktree(same)]; got != 0 || len(asksOf(t, r, same)) != 1 {
+		t.Fatalf("a rebase keeping the tree id: checks ran %d, asks %d; want only the Land question", got, len(asksOf(t, r, same)))
 	}
 
 	changed := reviewedLane(t, r, 1)
@@ -14027,6 +14631,116 @@ func TestResumedHoldsTheQueue(t *testing.T) {
 	ticks(t, r, 1)
 
 	wantState(t, r, queued, tracker.StateWorking)
+}
+
+// slowLane blocks each worktree add of r until release is closed; started gets its branch.
+func slowLane(r *Runner) (started chan string, release chan struct{}) {
+	started, release = make(chan string, 4), make(chan struct{})
+	add := r.addLane
+	r.addLane = func(ctx context.Context, repoDir, dir string, k checkout.Kind, branch, start string) error {
+		started <- branch
+
+		<-release
+
+		return add(ctx, repoDir, dir, k, branch, start)
+	}
+
+	return started, release
+}
+
+func TestIssueTakeOffLock(t *testing.T) {
+	t.Parallel()
+
+	r, _, ids := groomedRunner(t, 2)
+	r.KindSlots[tracker.KindIssue] = 1
+	started, release := slowLane(r)
+
+	r.Tick(hostCtx(t, r))
+	<-started
+	r.Tick(hostCtx(t, r))
+
+	if len(started) != 0 {
+		t.Errorf("%d more worktree adds while the one slot is being taken", len(started))
+	}
+
+	close(release)
+	r.flights.Wait()
+
+	if got := workingIDs(t, r, ids); !slices.Equal(got, ids[:1]) {
+		t.Errorf("working %v, want #%d alone", got, ids[0])
+	}
+
+	list, err := r.t.List(t.Context(), openItems())
+	noErr(t, err)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if p := r.slotHolders(t.Context(), list); !p.holds(ids[0]) {
+		t.Errorf("slot holders %v, want #%d", p.ids, ids[0])
+	}
+}
+
+func TestIssueTakeDroppedMidway(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		from, to tracker.State
+		was, now tracker.Waiting
+		kept     bool
+	}{
+		"closed": {from: tracker.StateGroomed, to: tracker.StateWontfix},
+		"waits for another reason": {
+			from: tracker.StateWaiting, to: tracker.StateWaiting, kept: true,
+			was: tracker.Waiting{Reason: tracker.WaitSlot}, now: tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, _, ids := groomedRunner(t, 1)
+			ctx, id := t.Context(), ids[0]
+
+			if tc.from != tracker.StateGroomed {
+				noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tc.from, tc.was))
+			}
+
+			started, release := slowLane(r)
+
+			r.Tick(hostCtx(t, r))
+			<-started
+			noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tc.to, tc.now))
+			close(release)
+			r.flights.Wait()
+
+			wantState(t, r, id, tc.to)
+
+			if _, err := os.Stat(r.Worktree(id)); (err == nil) != tc.kept {
+				t.Errorf("worktree kept %t, want %t", err == nil, tc.kept)
+			}
+		})
+	}
+}
+
+func TestResumeTakesOffLock(t *testing.T) {
+	t.Parallel()
+
+	r, _, ids := groomedRunner(t, 1)
+	ctx, id := t.Context(), ids[0]
+	started, release := slowLane(r)
+
+	noErr(t, r.t.SetState(ctx, id, tracker.AuthorUser, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"}))
+	noErr(t, r.Resume(ctx, id))
+	<-started
+	r.Tick(hostCtx(t, r))
+	close(release)
+	r.flights.Wait()
+
+	wantState(t, r, id, tracker.StateWorking)
+
+	if !r.unseated[id] {
+		t.Error("the resumed issue holds a slot before a step")
+	}
 }
 
 func TestCapAsksTheUserAndAcceptReachesTheQuestion(t *testing.T) {
@@ -14318,7 +15032,7 @@ func TestStepAsksRefusedLoseStep(t *testing.T) {
 
 	plan := &tracker.End{Result: tracker.ResPlan, Output: tracker.Output{StepAsks: out.Groom.StepAsks}}
 
-	_, err := r.checkStepAsks(t.Context(), &tracker.Step{Item: st.Item, Step: tracker.StepPlan}, plan)
+	err := r.checkStepAsks(t.Context(), &tracker.Step{Item: st.Item, Step: tracker.StepPlan}, plan)
 	if !errors.Is(err, errKongKey) {
 		t.Fatalf("plan step asks: %v, want %v", err, errKongKey)
 	}
@@ -14347,7 +15061,7 @@ func TestStepQuestionRule(t *testing.T) {
 		t.Fatalf("tells %q, want one note with the refusal", *tells)
 	}
 
-	testStepAskAsIs(t)
+	testStepAskTextRefused(t)
 
 	fenced := "Запусти:\n\n```nu\ncd /repo\nscripts/patrol cmux get tree\n```"
 
@@ -14382,13 +15096,12 @@ func TestStepQuestionRule(t *testing.T) {
 	}
 }
 
-// testStepAskAsIs: a groom's before:code step ask refused only for its text is filed as is and the step stays groomed.
-func testStepAskAsIs(t *testing.T) {
+// testStepAskTextRefused: a groom's before:code step ask refused only for its text loses the step and files nothing.
+func testStepAskTextRefused(t *testing.T) {
 	t.Helper()
 
 	r, f, st := openGroom(t)
 	f.rows = stepRow(&st, session.StateRunning, os.Getpid(), time.Now())
-	tells := told(r)
 
 	store := &stepAskStore{}
 	stub(r).fileStepAsk = store.file
@@ -14400,12 +15113,13 @@ func testStepAskAsIs(t *testing.T) {
 	out.Groom.StepAsks = []tracker.StepAsk{{Text: "Запусти:\n\nscripts/patrol cmux get tree", Bind: "before:code"}}
 	settleGroom(t, r, f, &st, &answer{Result: tracker.ResGroomed, Output: *out})
 
-	if got := onlyStep(t, r, st.Item); got.Result != tracker.ResGroomed || len(store.open) != 1 || !store.open[0].AsIs {
-		t.Fatalf("step %q, asks filed %+v, want groomed and the ask filed as is", got.Result, store.open)
+	got := onlyStep(t, r, st.Item)
+	if got.Result != tracker.ResLost || len(store.open) != 0 {
+		t.Fatalf("step %q, asks filed %+v, want lost and no ask", got.Result, store.open)
 	}
 
-	if len(*tells) != 1 {
-		t.Fatalf("tells %q, want one note with the refusal", *tells)
+	if rep := got.Output.Report; !strings.Contains(rep, "step asks refused") || !strings.Contains(rep, contract.ErrCommandText.Error()) {
+		t.Fatalf("report %q, want the refusal", rep)
 	}
 }
 
@@ -14468,6 +15182,29 @@ func TestLostPromptNamesRefusal(t *testing.T) {
 		if got := lostPrompt(steps, now); got != "" {
 			t.Errorf("%s: %q, want none", name, got)
 		}
+	}
+}
+
+func TestLostMockupDesignPrompt(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := t.Context()
+	id := takeLane(t, r)
+
+	for step, report := range map[string]string{tracker.StepMockup: "mockup boom", tracker.StepDesign: "design boom"} {
+		lost, err := r.t.StartStep(ctx, id, step, tracker.RoleDesigner, tracker.Tier{})
+		noErr(t, err)
+
+		_, err = r.t.EndStep(ctx, lost.ID, &tracker.End{Result: tracker.ResLost, Output: tracker.Output{Report: report}})
+		noErr(t, err)
+
+		next, err := r.t.StartStep(ctx, id, step, tracker.RoleDesigner, tracker.Tier{})
+		noErr(t, err)
+
+		prompt, err := r.prompt(ctx, &next, &tracker.Item{ID: id, Kind: tracker.KindIssue}, "")
+		noErr(t, err)
+		mustContain(t, step+" prompt", prompt, report)
 	}
 }
 
@@ -15203,7 +15940,7 @@ func TestIssueReviewRoundResumesOnDeltaOnly(t *testing.T) {
 		why     string
 	}{
 		{"isolated delta", "", 30, 10, "sonnet", "r1", ""},
-		{"not isolated", "not_isolated", 30, 10, "sonnet", "", "not_isolated"},
+		{"after a conflict", "conflict", 30, 10, "sonnet", "", "conflict"},
 		{"last round", "last_round", 30, 10, "sonnet", "", "last_round"},
 		{"past the cache TTL", "", 30, hour, "sonnet", "", "ttl"},
 		{"past context_save", "", 60, 10, "sonnet", "", "context_save"},
@@ -15684,6 +16421,7 @@ func TestMainRedTakesOnlyTheFix(t *testing.T) {
 
 	r.holdForMain(held.ID, true)
 	r.takeIssueNext(ctx, list, true, func(int64) bool { return true }, nil)
+	r.flights.Wait()
 
 	for id, want := range map[int64]tracker.State{
 		other.ID: tracker.StateGroomed, named.ID: tracker.StateGroomed, fix.ID: tracker.StateWorking,
@@ -15906,11 +16644,17 @@ func TestFlightAndLandHoldAwake(t *testing.T) {
 
 	var held atomic.Bool
 
-	r.Keeper = awake.NewKeeper(func(int) (func(), error) {
-		held.Store(true)
+	// Each phase has its own Keeper: a pending linger would leak into the next.
+	fresh := func() {
+		held.Store(false)
 
-		return func() { held.Store(false) }, nil
-	})
+		r.Keeper = awake.NewKeeper(func(int) (func(), error) {
+			held.Store(true)
+
+			return func() { held.Store(false) }, nil
+		})
+	}
+	fresh()
 
 	id := fileIssue(t, r)
 	noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tracker.StateGroomed, tracker.Waiting{}))
@@ -15931,11 +16675,12 @@ func TestFlightAndLandHoldAwake(t *testing.T) {
 	}, nil, nil))
 	r.flights.Wait()
 
-	if !during.Load() || held.Load() {
-		t.Fatalf("flight: held during %v, after %v", during.Load(), held.Load())
+	if !during.Load() || !held.Load() {
+		t.Fatalf("flight: held during %v, lingering %v", during.Load(), held.Load())
 	}
 
 	during.Store(false)
+	fresh()
 
 	stub(r).errSink = func(context.Context, string, int64, string, string, ...any) { during.Store(held.Load()) }
 
@@ -15947,6 +16692,7 @@ func TestFlightAndLandHoldAwake(t *testing.T) {
 	}
 
 	during.Store(false)
+	fresh()
 
 	stub(r).sweep = func(context.Context, string) (Sweep, error) {
 		during.Store(held.Load())
@@ -15957,8 +16703,8 @@ func TestFlightAndLandHoldAwake(t *testing.T) {
 	r.buildAway(ctx, &tracker.Item{ID: 998, Kind: tracker.KindIssue}, tracker.StepDesign, &previewDelay{})
 	r.flights.Wait()
 
-	if !during.Load() || held.Load() {
-		t.Fatalf("sweep: held during %v, after %v", during.Load(), held.Load())
+	if !during.Load() || !held.Load() {
+		t.Fatalf("preview build: held during %v, lingering %v", during.Load(), held.Load())
 	}
 }
 
@@ -16470,6 +17216,128 @@ func TestLandRechecksRestampedMigration(t *testing.T) {
 	}
 
 	wantRestamped(t, wt)
+}
+
+func TestRestampKeepsVerdictsAndLand(t *testing.T) {
+	t.Parallel()
+
+	r, root, id := oldMigrationLane(t)
+	ctx := t.Context()
+	item := tracker.Item{ID: id, Kind: tracker.KindIssue, State: tracker.StateWorking,
+		Shape: tracker.Shape{Review: tracker.ReviewSonnet, Rounds: 1, Design: tracker.DesignNone, Land: tracker.LandTap}}
+	read := func(steps []tracker.Step, asks ...tracker.Ask) *flow.Input {
+		t.Helper()
+
+		in := &flow.Input{Item: item, Steps: steps, Asks: asks, GateReplay: &tracker.GateReplay{}}
+		noErr(t, r.treeFrom(ctx, in, r.readLane))
+		in.Approved, in.Carried = r.approvedOf(ctx, in)
+
+		return in
+	}
+
+	before := read(nil)
+	ended := func(sid int64, step, result string) tracker.Step {
+		return tracker.Step{ID: sid, Step: step, Result: result, Round: 1, Started: sid, Ended: sid,
+			Tree: before.Tree, Base: before.Base}
+	}
+	code := ended(4, tracker.StepCode, tracker.ResDone)
+	code.Output.DesignLines = []string{"the page"}
+	steps := append(make([]tracker.Step, 0, 5), code, ended(5, tracker.StepChecks, tracker.ResPassed),
+		ended(6, tracker.StepDesign, tracker.ResClean), ended(7, tracker.StepReview, tracker.ResClean))
+	answered := landOn(1, 7, 100, "")
+
+	if _, err := r.land.Commit(ctx, id, "Add a migration", laneChecks(t, r, id)); !errors.Is(err, ErrMoved) {
+		t.Fatalf("land %v, want ErrMoved", err)
+	}
+
+	wantRestamped(t, r.Worktree(id))
+
+	after := read(steps, answered)
+	if after.Tree != before.Tree || after.Base != git(t, root, "rev-parse", mainBranch) {
+		t.Fatalf("tree %q then %q on base %q", before.Tree, after.Tree, after.Base)
+	}
+
+	if d := flow.Next(after); !launchesChecks(&d) {
+		t.Fatalf("after the restamp %+v, want checks", d)
+	}
+
+	again := ended(8, tracker.StepChecks, tracker.ResPassed)
+	again.Base = after.Base
+
+	if d := flow.Next(read(append(steps, again), answered)); d.Kind != flow.Land {
+		t.Fatalf("after the checks %+v, want Land", d)
+	}
+}
+
+func TestChangeHashIgnoresMigrationStamp(t *testing.T) {
+	t.Parallel()
+
+	patch := func(stamp, mode, body, ref string) string {
+		name := migrationsDir + stamp + "_lane.sql"
+
+		return "diff --git a/" + name + " b/" + name + "\n" + mode + "\n+++ b/" + name + "\n@@\n+" + body + "\n" +
+			"diff --git a/x.go b/x.go\n@@\n+// " + ref + stamp + "_lane\n"
+	}
+
+	const added, changed = "new file mode 100644", "index 1..2"
+
+	base := changeHash(patch("20190101000000", added, "a", ""), nil)
+
+	for name, tc := range map[string]struct {
+		patch string
+		same  bool
+	}{
+		"another stamp":       {patch("20200101000000", added, "a", ""), true},
+		"another body":        {patch("20200101000000", added, "b", ""), false},
+		"another referencing": {patch("20200101000000", added, "a", "see "), false},
+	} {
+		if got := changeHash(tc.patch, nil) == base; got != tc.same {
+			t.Errorf("%s: same hash %t, want %t", name, got, tc.same)
+		}
+	}
+
+	old := patch("20190101000000", changed, "a", "")
+	if got := stampless(old); got != old {
+		t.Errorf("a patch adding no migration changed: %q", got)
+	}
+}
+
+func TestSameReviewAcrossARestamp(t *testing.T) {
+	t.Parallel()
+
+	r, _, root := newRunner(t)
+	ctx := t.Context()
+	lines := func(third, fifth string) string { return "1\n2\n" + third + "\n4\n" + fifth + "\n6\n7\n8\n9\n" }
+
+	moveMain(t, root, "docs/ctx.md", lines("3", "5"))
+
+	id := takeLane(t, r)
+	wt := r.Worktree(id)
+	put(t, filepath.Join(wt, "docs", "ctx.md"), lines("3", "lane"))
+	put(t, filepath.Join(wt, migrationsDir, oldStamp), "-- lane\n")
+
+	i, err := r.t.Get(ctx, id)
+	noErr(t, err)
+
+	tree, base, _ := r.treeAndBase(ctx, &i)
+	noErr(t, r.MarkReviewed(ctx, &i, 5))
+
+	review := tracker.Step{ID: 5, Step: tracker.StepReview, Result: tracker.ResClean, Round: 1, Tree: tree, Base: base, Ended: 1}
+
+	put(t, filepath.Join(root, migrationsDir, mainStamp), "-- main\n")
+	moveMain(t, root, "docs/ctx.md", lines("main", "5"))
+	noErr(t, r.refresh(ctx, id))
+
+	if names := laneMigrations(t, wt); slices.Contains(names, oldStamp) {
+		t.Fatalf("migrations %q, want a restamp", names)
+	}
+
+	in := &flow.Input{Item: i, Steps: []tracker.Step{review}}
+	noErr(t, r.treeFrom(ctx, in, r.readLane))
+
+	if in.Tree == tree || in.SameReview != review.ID {
+		t.Fatalf("moved context and restamp: tree changed %t, same review %d", in.Tree != tree, in.SameReview)
+	}
 }
 
 func TestLimitsOfKind(t *testing.T) {

@@ -1,5 +1,5 @@
 # One entry per repo, keyed by its path under the repos dir; an entry, even an empty one, registers the repo.
-# kind: work | personal. depends: keys of other repos. limits: short lines on what is not allowed. Also: tags, notes, ci_optional (true: the repo's MRs may get no pipeline), no_review (true: the repo's MRs need no reviewer and no approval).
+# kind: work | personal. depends: keys of other repos. limits: short lines on what is not allowed. Also: tags, notes, ci_optional (true: the repo's MRs may get no pipeline), no_review (true: the repo's MRs need no reviewer and no approval), no_rebase (true: patrol never rebases the repo's MRs on its own).
 # checks: make targets (in make.targets or the repo's own), "run:COMMAND" (no shell, in the worktree), "patrol:none" (no local checks) run when CLAUDE.md names none; "patrol:json" parses the changed JSON and always runs.
 group/service:
   description: Backend service behind the public API

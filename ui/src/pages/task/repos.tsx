@@ -1,8 +1,12 @@
+import type { ReactNode } from 'react'
+
 import { GitBranch, SquareTerminal, Trash2 } from 'lucide-react'
+import { createContext, useContext } from 'react'
 
 import { Counts } from '../../ui/diff'
 import { TypeIcon, WideMark } from '../../ui/marks'
 import { type DevkubeLine } from '../../lib/devkube'
+import { fullPhone } from '../../lib/entry'
 import { Critter, moodOf } from '../../scene/critter'
 import { moodWith, useLiveMoods, usePlayingMatch } from '../../live/reactions'
 import { RowFrame } from '../../rows/parts'
@@ -79,6 +83,9 @@ export function worktreeMenu(r: Repo, taskKey: string, detail: TaskDetail | null
 
 export const treeId = (r: Pick<Repo, 'dir' | 'branch'>) => (r.dir && r.branch ? r.dir + ':' + r.branch : '')
 
+// The cap of the key that presses the Diff button under it.
+export const DiffCap = createContext<ReactNode>(null)
+
 // A worktree's line: `repo · branch suffix`, its size, menu and devkube lines; its Diff button shows the diff.
 export function TreeLine({
   r,
@@ -95,10 +102,11 @@ export function TreeLine({
   sel?: string
   onDiff: (tree: string) => void
   devkubes: DevkubeLine[]
-  toWide: boolean // the Diff button opens the wide tab
+  toWide: boolean // the Diff button opens Bridge
 }) {
   const touched = usePlayingMatch('repo', e => e.task === taskKey && concerns(e, r.repo))
   const count = detail?.trees.find(x => x.dir === r.dir && x.branch === r.branch)
+  const cap = useContext(DiffCap)
   const tree = treeId(r)
   const suffix = r.branch?.startsWith(taskKey + '-') ? r.branch.slice(taskKey.length + 1) : (r.branch ?? '')
   return (
@@ -112,18 +120,21 @@ export function TreeLine({
           {suffix && <span className="text-mute"> · {suffix}</span>}
         </span>
       }
-      titleClass="text-[12.5px] font-normal"
+      titleClass="text-12h font-normal"
       end={
         <>
-          {count && <Counts add={count.adds} del={count.dels} className="text-[12px]" />}
-          {tree && (
+          {count && <Counts add={count.adds} del={count.dels} className="text-12" />}
+          {tree && (toWide || !fullPhone()) && (
             <button
               type="button"
               onClick={() => onDiff(tree)}
-              title={toWide ? 'Diff (opens in the wide tab)' : 'Diff'}
-              className="inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-md border border-line px-1.5 text-[12px] text-mute hover:bg-hover hover:text-fg"
+              title={toWide ? 'Diff (opens in Bridge)' : 'Diff'}
+              data-page-act
+              data-diff-open={tree}
+              className="inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-md border border-line px-1.5 text-12 text-mute hover:bg-hover hover:text-fg"
             >
               Diff
+              {cap}
               {toWide && <WideMark />}
             </button>
           )}

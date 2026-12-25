@@ -92,7 +92,8 @@ func fixes() obj {
 // stepAsks is the checks and actions of the user, each bound to a step of an issue's flow; delay is a Go duration, `on`
 // is the journal event an after:land or after:reload check waits for.
 func stepAsks() obj {
-	on := object([]string{keyKind}, obj{keyKind: str(), "match": obj{jType: jObject, "additionalProperties": strs()}})
+	on := object([]string{keyKind}, obj{keyKind: str(), "match": obj{jType: jObject, "additionalProperties": strs()},
+		"count": obj{jType: jInteger}})
 
 	return obj{jType: jArray, jItems: object([]string{keyText, keyBind}, obj{
 		keyText: str(), keyCommand: str(), keyDir: str(), "delay": str(), keyBind: obj{jEnum: tracker.Binds()}, "on": on,
@@ -162,7 +163,9 @@ func fields(step string) obj {
 	case tracker.StepPlan:
 		return obj{keyPlan: contract.PlanSchema()}
 	case tracker.StepCode:
-		return obj{keySubject: str(), "lines": strs(), "unmet": strs(), "design_lines": strs(), keyRemoved: strs(), "needs": strs(),
+		return obj{keySubject: str(), "lines": strs(), "changed_note": str(), "unmet": strs(),
+			"design_lines": strs(), keyRemoved: strs(), "needs": strs(),
+			"extra_files": obj{jType: jArray, jItems: object([]string{keyPath, keyWhy}, obj{keyPath: str(), keyWhy: str()})},
 			"user_action": object([]string{keyText}, obj{keyText: str(), keyCommand: str(), keyDir: str()})}
 	case tracker.StepTest:
 		return obj{keyLog: str(), "checks": obj{jType: jArray, jItems: object([]string{keyCheck, keySent, keyGot, keyVerdict},
@@ -173,7 +176,7 @@ func fields(step string) obj {
 		return obj{"texts": obj{jType: jArray, jItems: object([]string{"n", keyText},
 			obj{"n": obj{jType: jInteger}, keyText: str(), keyFix: str()})}}
 	case tracker.StepDraft:
-		return obj{keySubject: str(), "description": str(),
+		return obj{keySubject: str(), "description": str(), "gaps": strs(),
 			"replies": obj{jType: jArray, jItems: object([]string{keyThread, keyBody}, obj{keyThread: str(), keyBody: str()})}}
 	}
 

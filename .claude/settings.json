@@ -63,11 +63,40 @@
         ]
       },
       {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook ran"
+          }
+        ]
+      },
+      {
         "matcher": "mcp__.*__jira_.*",
         "hooks": [
           {
             "type": "command",
             "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook jira"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook ran"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$PATROL_SESSION\" ] || \"$CLAUDE_PROJECT_DIR/bin/patrol\" hook ran"
           }
         ]
       }

@@ -34,8 +34,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -284,6 +311,44 @@
           "findings",
           "answer"
         ]
+      },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "subscribe": {
         "items": {
@@ -377,8 +442,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -627,6 +719,44 @@
           "findings",
           "answer"
         ]
+      },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "subscribe": {
         "items": {
@@ -784,8 +914,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -1067,6 +1224,44 @@
           "answer"
         ]
       },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "subscribe": {
         "items": {
           "properties": {
@@ -1187,8 +1382,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -1438,6 +1660,44 @@
           "answer"
         ]
       },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "subscribe": {
         "items": {
           "properties": {
@@ -1551,8 +1811,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -1835,6 +2122,44 @@
           "answer"
         ]
       },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "subscribe": {
         "items": {
           "properties": {
@@ -1927,8 +2252,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -2178,6 +2530,44 @@
           "answer"
         ]
       },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "subscribe": {
         "items": {
           "properties": {
@@ -2270,8 +2660,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -2557,6 +2974,44 @@
           "answer"
         ]
       },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "subscribe": {
         "items": {
           "properties": {
@@ -2635,6 +3090,71 @@
           "required": [
             "instruction",
             "reason"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "asks": {
+        "items": {
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "dir": {
+              "type": "string"
+            },
+            "landed": {
+              "type": "integer"
+            },
+            "look": {
+              "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
+            },
+            "shots": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "waits": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "text"
           ],
           "type": "object"
         },
@@ -2880,6 +3400,44 @@
           "answer"
         ]
       },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "subscribe": {
         "items": {
           "properties": {
@@ -2972,8 +3530,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -3223,6 +3808,44 @@
           "answer"
         ]
       },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "subscribe": {
         "items": {
           "properties": {
@@ -3385,8 +4008,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -3695,6 +4345,44 @@
           "answer"
         ]
       },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "subscribe": {
         "items": {
           "properties": {
@@ -3934,8 +4622,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -4215,6 +4930,44 @@
           "answer"
         ]
       },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "subscribe": {
         "items": {
           "properties": {
@@ -4307,8 +5060,35 @@
             "dir": {
               "type": "string"
             },
+            "landed": {
+              "type": "integer"
+            },
             "look": {
               "type": "boolean"
+            },
+            "options": {
+              "items": {
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "key",
+                  "label"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pick": {
+              "type": "string"
+            },
+            "replaces": {
+              "type": "integer"
             },
             "shots": {
               "items": {
@@ -4557,6 +5337,44 @@
           "findings",
           "answer"
         ]
+      },
+      "settings": {
+        "items": {
+          "properties": {
+            "expect": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "read_after": {
+              "type": "string"
+            },
+            "reading": {
+              "type": "string"
+            },
+            "risk": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expect",
+            "key",
+            "read_after",
+            "reading",
+            "risk",
+            "value",
+            "why"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "subscribe": {
         "items": {

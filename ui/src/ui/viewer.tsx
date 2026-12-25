@@ -38,7 +38,7 @@ function DocBody({ url }: { url: string }) {
   return <Doc text={text} />
 }
 
-const Doc = ({ text }: { text: string }) => <Md className="w-full px-4 py-3 text-[13px]">{text}</Md>
+const Doc = ({ text }: { text: string }) => <Md className="w-full px-4 py-3 text-body">{text}</Md>
 
 // An in-page overlay over an issue's attachments; n is 1-based, `onStep` and `onClose` change the route.
 export function Viewer(props: ViewerProps) {
@@ -57,7 +57,7 @@ type ViewerProps = {
 type Steps = { prev?: () => void; next?: () => void }
 
 const phoneStep =
-  'flex min-h-11 cursor-pointer items-center gap-1 px-1 text-[14px] text-accent aria-disabled:cursor-default aria-disabled:text-faint'
+  'flex min-h-11 cursor-pointer items-center gap-1 px-1 text-14 text-accent aria-disabled:cursor-default aria-disabled:text-faint'
 
 function PhoneBar({ prev, next }: Steps) {
   return (
@@ -81,7 +81,7 @@ function PhoneBar({ prev, next }: Steps) {
 function PhoneHead({ name, at, onClose }: { name: string; at: string; onClose: () => void }) {
   return (
     <div className="flex min-h-11 flex-none items-center gap-2 border-b border-line pt-[var(--safe-top)] pr-1 pl-3">
-      <span className="flex min-w-0 flex-1 font-mono text-[12px] text-mute">
+      <span className="flex min-w-0 flex-1 font-mono text-12 text-mute">
         <span className="min-w-0 truncate">{name}</span>
         <span className="flex-none tabular-nums">&nbsp;· {at}</span>
       </span>
@@ -117,7 +117,7 @@ function DeskHead({
       >
         <ChevronLeft className="size-4" />
       </button>
-      <span className="flex-none text-[12px] text-mute tabular-nums">{at}</span>
+      <span className="flex-none text-12 text-mute tabular-nums">{at}</span>
       <button
         type="button"
         title="Next"
@@ -128,16 +128,16 @@ function DeskHead({
       >
         <ChevronRight className="size-4" />
       </button>
-      <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium">{it.name}</span>
+      <span className="min-w-0 flex-1 truncate text-12h font-medium">{it.name}</span>
       {wideArg && (
         <Cmd
-          cmd="wide"
+          cmd="bridge"
           args={{ route: wideArg }}
           size="md"
           icon={<ArrowUpRight className="size-4" />}
-          label="Open wide"
-          ariaLabel="Open wide"
-          title="Open this view as a wide tab"
+          label="Bridge"
+          ariaLabel="Open in Bridge"
+          title="Open this view in Bridge"
         />
       )}
       {!it.local && (

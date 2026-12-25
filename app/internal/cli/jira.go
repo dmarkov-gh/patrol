@@ -13,6 +13,7 @@ import (
 	"patrol/internal/app"
 	"patrol/internal/patrol"
 	"patrol/internal/session"
+	"patrol/internal/sock"
 	"patrol/internal/tasktracker"
 )
 
@@ -62,8 +63,8 @@ func jiraRead(k *Ctx, r tasktracker.Request) (string, error) {
 	}
 
 	if path, err := socket(); err == nil {
-		out, err := k.wire.Ask(k.Context, path, r)
-		if !errors.Is(err, tasktracker.ErrNoServer) {
+		out, err := tasktracker.Ask(k.Context, k.wire, path, r)
+		if !errors.Is(err, sock.ErrNoServer) {
 			return out, err
 		}
 	}

@@ -44,6 +44,7 @@ func previewUsage(now int64) *DockerUsageView {
 			{Name: "legacy-control-plane", Image: "kindest/node:v1.35.1", Cluster: "legacy", Since: now - 14*86400},
 			{Name: "mock-redis", Image: "redis:7.4", Since: now - 3*86400},
 		},
+		Own: []ContainerRow{{Name: "quirky_hopper", Image: "golang:1.26", Run: "copy-4821", Since: now - 900}},
 		CPU: 4.1, Mem: 545 * mib, MemLimit: 12 * gib, KindCPU: 4.1, KindMem: 545 * mib, KindNodes: 2,
 		Namespaces: NamespacesView{State: "up", Rows: []NamespaceRow{
 			{Name: "gate", Pods: 3}, {Name: "lesson-reconciliation-sandbox-eu-central", Pods: 4}, {Name: "monitoring", Pods: 7, NotReady: 2},

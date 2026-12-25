@@ -22,6 +22,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react'
 
@@ -32,7 +33,7 @@ import { noteUpdate } from '../lib/update-trail'
 import { AwayScene } from './away'
 import { BulbScene } from './bulb'
 import { LiveCritter } from './live-critter'
-import { Crowd, roomOf, SpotCell, type Face } from './spots'
+import { BigScene, Crowd, roomOf, SpotCell, type Face } from './spots'
 
 import type { Tone } from '../lib/types'
 
@@ -144,7 +145,7 @@ function useBox<T extends HTMLElement>() {
 const Bubble = ({ children, className }: { children: ReactNode; className?: string }) => (
   <span
     className={clsx(
-      'block max-w-full truncate rounded-xl border border-line bg-raised px-2.5 py-0.5 text-[11.5px] leading-[18px] shadow-sm',
+      'block max-w-full truncate rounded-xl border border-line bg-raised px-2.5 py-0.5 text-meta leading-[18px] shadow-sm',
       className,
     )}
   >
@@ -278,7 +279,7 @@ function Waving({ label }: { label: string }) {
     <span
       className={clsx(
         !calm && 'flag-wave',
-        't-work chip-t ring-t inline-flex h-[18px] items-center gap-1 rounded-md px-1.5 text-[10.5px] font-medium whitespace-nowrap',
+        't-work chip-t ring-t inline-flex h-[18px] items-center gap-1 rounded-md px-1.5 text-10h font-medium whitespace-nowrap',
       )}
     >
       <Flag className="size-3" />
@@ -506,7 +507,7 @@ function Typing({ partners, more }: { partners: SceneAct['partners']; more?: num
             )
           })}
         </AnimatePresence>
-        {!!more && <span className="mb-1 font-mono text-[11px] text-mute">+{more}</span>}
+        {!!more && <span className="mb-1 font-mono text-time text-mute">+{more}</span>}
       </div>
     </>
   )
@@ -528,7 +529,7 @@ export function YouPartner({ count, still }: { count?: number; still?: boolean }
       {count !== undefined && (
         <span
           className={clsx(
-            'absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-semibold tabular-nums',
+            'absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-time font-semibold tabular-nums',
             still ? 'border border-line bg-raised text-mute' : 'bg-you text-white',
           )}
         >
@@ -595,8 +596,8 @@ function RailNode({ s }: { s: RailStation }) {
           <Mark className="size-4" strokeWidth={s.tone === 'done' || s.tone === 'fail' ? 3 : 2} />
         </motion.span>
       </span>
-      <span className="mt-1 max-w-full truncate text-[11px] leading-[14px]">{s.label}</span>
-      <span className="h-3 max-w-full truncate font-mono text-[10px] leading-3 text-faint">{s.sub}</span>
+      <span className="mt-1 max-w-full truncate text-time leading-[14px]">{s.label}</span>
+      <span className="h-3 max-w-full truncate font-mono text-10 leading-3 text-faint">{s.sub}</span>
     </div>
   )
 }
@@ -696,7 +697,7 @@ function CritterRow({ partners, more }: { partners: SceneAct['partners']; more?:
             )
           })}
         </AnimatePresence>
-        {!!more && <span className="mb-1 font-mono text-[11px] text-mute">+{more}</span>}
+        {!!more && <span className="mb-1 font-mono text-time text-mute">+{more}</span>}
       </div>
     </div>
   )
@@ -799,7 +800,7 @@ function Idle({ stations }: { stations: SceneStation[] }) {
               key={key}
               title={label}
               className={clsx(
-                'inline-flex items-center gap-1 text-[11.5px] leading-[18px] text-faint',
+                'inline-flex items-center gap-1 text-meta leading-[18px] text-faint',
                 paused && 'opacity-50',
               )}
             >
@@ -813,40 +814,30 @@ function Idle({ stations }: { stations: SceneStation[] }) {
   )
 }
 
+function packetVars(dx: number, dy: number, n: number): CSSProperties & Record<'--dx' | '--dy', string> {
+  return { '--dx': `${dx}px`, '--dy': `${dy}px`, animationDelay: `${n * 0.4}s` }
+}
+
 function Packets({ pos, calm }: { pos: Pos; calm: boolean }) {
   const { dx, dy } = pos
   return (
     <span className="pointer-events-none absolute top-1/2 left-1 size-0" aria-hidden>
-      {[0, 1, 2].map(n => (
-        <motion.span
-          key={n}
-          className="absolute -mt-[3px] -ml-[3px] size-1.5 rounded-full bg-work"
-          initial={false}
-          animate={
-            calm
-              ? { x: dx * (0.3 + n * 0.25), y: dy * (0.3 + n * 0.25), opacity: 0.8 }
-              : { x: [0, dx], y: [0, dy], opacity: [0, 1, 1, 0] }
-          }
-          transition={
-            calm
-              ? { duration: 0 }
-              : {
-                  duration: 1.2,
-                  repeat: Infinity,
-                  delay: n * 0.4,
-                  x: { duration: 1.2, repeat: Infinity, delay: n * 0.4, ease: 'easeIn' },
-                  y: { duration: 1.2, repeat: Infinity, delay: n * 0.4, ease: 'easeOut' },
-                  opacity: {
-                    duration: 1.2,
-                    repeat: Infinity,
-                    delay: n * 0.4,
-                    ease: 'linear',
-                    times: [0, 0.15, 0.85, 1],
-                  },
-                }
-          }
-        />
-      ))}
+      {[0, 1, 2].map(n =>
+        calm ? (
+          <span
+            key={n}
+            className="absolute -mt-[3px] -ml-[3px] size-1.5 rounded-full bg-work opacity-80"
+            style={{ transform: `translate(${dx * (0.3 + n * 0.25)}px, ${dy * (0.3 + n * 0.25)}px)` }}
+          />
+        ) : (
+          <span key={n} className="packet-x absolute" style={packetVars(dx, dy, n)}>
+            <span
+              className="packet-y absolute -mt-[3px] -ml-[3px] size-1.5 rounded-full bg-work"
+              style={{ animationDelay: `${n * 0.4}s` }}
+            />
+          </span>
+        ),
+      )}
     </span>
   )
 }
@@ -883,7 +874,7 @@ function QueryChip({
       animate={{ opacity: 1, scale: 1, transition: { duration: 0.15, ease: 'easeOut' } }}
       exit={{ opacity: 0, scale: 0.85, transition: { duration: 0.15 } }}
       className={clsx(
-        'ring-t relative inline-flex h-5 w-[116px] max-w-full items-center gap-1 overflow-hidden rounded-md px-1.5 text-[11px]',
+        'ring-t relative inline-flex h-5 w-[116px] max-w-full items-center gap-1 overflow-hidden rounded-md px-1.5 text-time',
         CHIP_TONE[phase],
       )}
     >
@@ -1054,7 +1045,7 @@ export function Query({ jobs }: { jobs: SceneJob[] }) {
         {hidden.length > 0 && (
           <span
             style={cell(cap, one)}
-            className="self-center font-mono text-[11px] text-mute"
+            className="self-center font-mono text-time text-mute"
             title={hidden.map(c => c.job.label).join('\n')}
           >
             +{hidden.length}
@@ -1074,7 +1065,7 @@ function StationBox({ w, big }: { w: StationWork; big: boolean }) {
   const Icon = w.icon
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-line bg-raised/60 px-2 py-1.5">
-      <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-[16px] text-mute">
+      <span className="flex min-w-0 items-center gap-1.5 text-meta leading-[16px] text-mute">
         <Icon className="size-3.5 flex-none" />
         <span className="flex-none">{w.label}</span>
         <span className="truncate">· {w.text}</span>
@@ -1120,8 +1111,8 @@ function Stations({ work }: { work: StationWork[] }) {
 function Alone({ text, sub }: { text?: string; sub?: string }) {
   return (
     <div className="flex min-w-0 flex-col justify-center gap-0.5 pl-2">
-      <span className="text-[15px] font-medium text-you">{text}</span>
-      {sub && <span className="truncate text-[12px] text-mute">{sub}</span>}
+      <span className="text-15 font-medium text-you">{text}</span>
+      {sub && <span className="truncate text-12 text-mute">{sub}</span>}
     </div>
   )
 }
@@ -1151,10 +1142,12 @@ function Body({ act }: { act: SceneAct }) {
 const actKey = (a: SceneAct) => a.kind + (a.id ? ':' + a.id : '')
 
 const SCENE_H = 188
+export const BIG_H = { tall: 232, low: 200 }
 
 // patrol's live robot stands a tenth over the 64px the other critters are drawn at.
 const MASCOT = 64
 const ROBOT = 70
+const BIG = 1.3
 
 type HomeProps = {
   // The roster role whose nick, title and job the critter's tip shows.
@@ -1238,7 +1231,8 @@ export function HomeZone({
 }: HomeProps) {
   const before = useBefore()
   const live = LIVE.has(who ?? '') && !away && !off && !before
-  const size = live && who === 'patrol' ? ROBOT : MASCOT
+  const scale = useContext(BigScene) ? BIG : 1
+  const size = Math.round((live && who === 'patrol' ? ROBOT : MASCOT) * scale)
   let body: ReactNode
   if (off) body = <Lamp tip={offTip ?? off.replace('-', ' ')} lit={!!lit} onToggle={() => onLit?.()} />
   else if (away) body = <AwayScene role={who ?? ''} onPoke={onPoke} />
@@ -1291,8 +1285,13 @@ export function HomeZone({
 
 export function Scene({ home, act }: { home: ReactNode; act: SceneAct }) {
   const flow = act.kind === 'stations' || act.kind === 'alone' || act.kind === 'node'
+  const big = useContext(BigScene)
   return (
-    <div data-testid="scene" className="grid grid-cols-[84px_8px_minmax(0,1fr)]" style={{ height: SCENE_H }}>
+    <div
+      data-testid="scene"
+      className={clsx('grid', big ? 'grid-cols-[112px_12px_minmax(0,1fr)]' : 'grid-cols-[84px_8px_minmax(0,1fr)]')}
+      style={{ height: big && big !== 'row' ? BIG_H[big] : SCENE_H }}
+    >
       <div className="min-w-0">{home}</div>
       <div aria-hidden className="mx-auto my-3 w-px bg-gradient-to-b from-transparent via-faint/50 to-transparent" />
       <div className="relative min-w-0 overflow-hidden">

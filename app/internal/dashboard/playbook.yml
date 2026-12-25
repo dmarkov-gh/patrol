@@ -44,3 +44,13 @@ fixes:
     note: docker did not answer within 5s
     how: check that Docker Desktop is running and responsive
     fix: {kind: check, name: docker}
+  - fingerprint: "09ad8165900aab43"
+    note: the database copies do not fit the budget of the backups disk class
+    how: raise the class budget or lower the number of copies, through an issue
+  - fingerprint: "ca275f573ce9b600"
+    note: the database copies do not fit the budget of the backups disk class
+    how: raise the class budget or lower the number of copies, through an issue
+  - fingerprint: "3f0f1f4dcf654eda"
+    note: the steward class is past its budget, usually because of the flaky check logs
+    how: check the size of _work/issues/flaky; issue-prune drops logs older than 14 days
+    fix: {kind: panel, name: disk}

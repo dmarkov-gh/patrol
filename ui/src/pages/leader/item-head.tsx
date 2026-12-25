@@ -54,7 +54,7 @@ export function ItemHead({
       {(stepper || facts.length > 0 || texts) && (
         <div className="flex min-w-0 flex-col gap-1.5" data-testid="head-stepper">
           {stepper}
-          {facts.length > 0 && <div className="min-w-0 text-[11.5px] break-words text-mute">{facts.join(' · ')}</div>}
+          {facts.length > 0 && <div className="min-w-0 text-meta break-words text-mute">{facts.join(' · ')}</div>}
           {texts}
         </div>
       )}

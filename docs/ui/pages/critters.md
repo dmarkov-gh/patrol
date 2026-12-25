@@ -2,11 +2,26 @@ Owner: designer; loads when a step works on a page it names.
 
 # Critters and member page
 
+- Bridge draws both as columns under Patrol's hero (`CrittersColumns`, `nested-columns` in `docs/ui/design.md`), Lookout
+  and the phone as the pages below. Column by column: Critters (26rem, its search and switch on top), the agent (24rem),
+  then a tab's content, or for Memory and Prompt the files (18rem) and the picked file's text.
+  - The addresses are `#/patrol/critters`, `/NAME`, `/NAME/TAB`, `/NAME/memory/FILE` and `/NAME/N` for a prompt file by
+    its number; Lookout opens the same tab and file from them. An anchor of a tab puts the tab into the address.
+  - The agent's column holds the hero's facts without a scene: the face, the state, every action as a labelled
+    button, Stop as its icon, the meta line, what it is and does now, its features and failed commands, then its tabs as rows with their counts and `UI kit ↗`,
+    which only Enter opens.
+  - Keys: ↑↓ and j/k pick a row, all four arrows a tile of the gallery, a stop of the content or a spine, Enter goes a
+    column deeper and Esc one back, `/` finds an agent, `g` turns the gallery, `i` goes to the message field, `t` opens a
+    chat, `d` a sketch, `z` folds the hero, Space opens the actions of the agent, of a file its path to copy, and in a
+    content those of the row with the focus. Where the agent's column is a spine, `t` and `d` first go back to it, and Esc
+    or Cancel in that launch returns to the depth they left. A memory file that has gone says `No such file`.
 - Critters (`#/patrol/critters`, a page inside Patrol opened from its Critters row, no nav section) is the page of every
   member and nothing else: a PageHead `Critters` with a gallery/list switch kept across visits (`critters:view`, list
   by default). The gallery draws every critter large, one tile per member, a member of many swapping its variants in a
   box of fixed size (still under reduced motion), with only its nick and role under it, each opening the member's page.
   The UI kit shows the critter's poses and sizes.
+- Patrol's desk draws the same list or gallery without the PageHead: the counts and the switch (`g`) stand in the
+  record's head.
 - A role of many (planner, worker, chat, review, rollout) is one animal in its role's hat: planner a cat, chat a
   parrot, review a hound, rollout a dog in a hard hat; the coat varies by session key, never the species. A role of one
   has its own species.
@@ -28,8 +43,8 @@ Owner: designer; loads when a step works on a page it names.
   stands first in the title line, then Message and Go to chat. Several live runs are listed under what the member is, each
   with its Stop; an area agent has one run, the rest queued. The features whose crew holds it (lead, expert, step
   agent, seat agent or planner) follow on their own `also in` line, lead ones first in the accent, each opening its page. The agent's failed commands show under the hero as
-  `CMD failed: reason` alerts with patrol's reason. Only the hero stands above the tabs; the wide tab draws no hero,
-  only the PageHead and the failed-command alerts. Tabs, an empty one not drawn: Banter
+  `CMD failed: reason` alerts with patrol's reason. Only the hero stands above the tabs, in Bridge holding the
+  PageHead in its band. Tabs, an empty one not drawn: Banter
   (Asks, the agent's open asks as in Your move, then the shared multi-line `Composer` on top writing to the member, messages and runs by time, newest first,
   a message showing its `Q<id>` and files, a `Q<id>` in a run's report or answer linking to it, a run showing its kind,
   result (or why it has none), report, answer, what patrol did and tokens and minutes, an open run reading `running`,
@@ -37,9 +52,10 @@ Owner: designer; loads when a step works on a page it names.
   Queue (why it waits, then its waiting deliveries in the dispatcher's order, each linking its record;
   `#st-area-queue` opens it), History (the card's runs, newest first, each with kind, result, tokens, minutes and age,
   linking its run in Banter, ten shown and `Show more M` for the rest; `#st-area-history` opens it),
-  Inbox (Listens to, its subscriptions, then its open deliveries, whose Deliveries head links to that member's
+  Inbox (Listens to, its subscriptions, one on an issue with that issue's current state, then its open deliveries, whose Deliveries head links to that member's
   Deliveries page), Jobs (the latest result of each with a strip of its last 20 runs, a total `N/M ok` and a `Peek` of each run's time and exit, a bar opening the run's record; a failed one folds
-  its output, each folding `History` with no count: its runs newest first, `Show more N` for the rest, each run one line whose `job_run N` `RecordLink` goes to the record route with a `Peek` of its status, exit, started, ended, took and error), Memory (the agent folder's top-level `*.md` and
+  its output, each folding `History` with no count: its runs newest first, `Show more N` for the rest, each run one line whose `job_run N` `RecordLink` goes to the record route with a `Peek` of its status, exit, started, ended, took and error;
+  the deep job's ended last run has Continue, while its conversation can be resumed, and Fresh, when it left a report), Memory (the agent folder's top-level `*.md` and
   `plans/*.md` files, the picked file's text read-only, the old text staying until the new one has loaded), Instructions (the live ones that reach it and its share of the limit), Prompt (its files: wide shows
   the chosen file's text, the panel lists them and opens one wide), then one tab per panel of its registry row: the
   docs/ui rules (`#rule-…` anchors) with the agent's text at the designer and the security checks link at the guard.

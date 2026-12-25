@@ -32,7 +32,7 @@ func (r *Repository) WithGoneGrace(d time.Duration) *Repository {
 }
 
 func (r *Repository) Snapshots(ctx context.Context) (map[string]Snapshot, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT url, state, sha, pipeline, merge_status, approved_by, todo, pipeline_id FROM mr`)
+	rows, err := r.db.QueryContext(ctx, `SELECT url, state, sha, pipeline, merge_status, approved_by, unapproved, todo, pipeline_id FROM mr`)
 	if err != nil {
 		return nil, fmt.Errorf("select mr: %w", err)
 	}
@@ -42,12 +42,12 @@ func (r *Repository) Snapshots(ctx context.Context) (map[string]Snapshot, error)
 
 	for rows.Next() {
 		var (
-			url, approved, todo string
-			pipeline            sql.NullString
-			s                   Snapshot
+			url, approved, lost, todo string
+			pipeline                  sql.NullString
+			s                         Snapshot
 		)
 
-		err = rows.Scan(&url, &s.State, &s.SHA, &pipeline, &s.MergeStatus, &approved, &todo, &s.PipelineID)
+		err = rows.Scan(&url, &s.State, &s.SHA, &pipeline, &s.MergeStatus, &approved, &lost, &todo, &s.PipelineID)
 		if err != nil {
 			return nil, fmt.Errorf("scan mr: %w", err)
 		}
@@ -57,6 +57,10 @@ func (r *Repository) Snapshots(ctx context.Context) (map[string]Snapshot, error)
 		}
 
 		err = json.Unmarshal([]byte(approved), &s.ApprovedBy)
+		if err == nil {
+			err = json.Unmarshal([]byte(lost), &s.Unapproved)
+		}
+
 		if err == nil {
 			err = json.Unmarshal([]byte(todo), &s.Todo)
 		}
@@ -93,11 +97,16 @@ func (r *Repository) ReplaceSnapshots(ctx context.Context, tx *sql.Tx, mrs []MR,
 
 		s := m.Snapshot()
 
-		var approved, todo []byte
+		var approved, lost, todo []byte
 
 		approved, err = json.Marshal(nonNil(s.ApprovedBy))
 		if err != nil {
 			return fmt.Errorf("encode approved_by %s: %w", m.URL, err)
+		}
+
+		lost, err = json.Marshal(nonNil(s.Unapproved))
+		if err != nil {
+			return fmt.Errorf("encode unapproved %s: %w", m.URL, err)
 		}
 
 		todo, err = json.Marshal(nonNil(s.Todo))
@@ -106,12 +115,21 @@ func (r *Repository) ReplaceSnapshots(ctx context.Context, tx *sql.Tx, mrs []MR,
 		}
 
 		_, err = tx.ExecContext(ctx,
-			`INSERT OR REPLACE INTO mr (url, state, sha, pipeline, merge_status, approved_by, todo, pipeline_id)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			m.URL, s.State, s.SHA, s.Pipeline, s.MergeStatus, string(approved), string(todo), s.PipelineID)
+			`INSERT OR REPLACE INTO mr (url, state, sha, pipeline, merge_status, approved_by, unapproved, todo, pipeline_id)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			m.URL, s.State, s.SHA, s.Pipeline, s.MergeStatus, string(approved), string(lost), string(todo), s.PipelineID)
 		if err != nil {
 			return fmt.Errorf("insert mr %s: %w", m.URL, err)
 		}
+	}
+
+	return nil
+}
+
+// Retried marks the MR's pipeline running, so a rerun that fails on the same pipeline id still fires ci-failed.
+func (r *Repository) Retried(ctx context.Context, url string) error {
+	if _, err := r.db.ExecContext(ctx, `UPDATE mr SET pipeline = 'running' WHERE url = ?`, url); err != nil {
+		return fmt.Errorf("mark retried %s: %w", url, err)
 	}
 
 	return nil

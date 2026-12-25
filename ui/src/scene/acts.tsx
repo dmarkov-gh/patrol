@@ -13,7 +13,7 @@ export const MRGlyph = ({ count }: { count?: number }) => (
   <span className="relative flex size-[52px] items-center justify-center rounded-full bg-raised text-mute">
     <GitPullRequest className="size-6" />
     {count !== undefined && (
-      <span className="absolute -top-1 -right-1 min-w-5 rounded-full bg-claude px-1 text-center text-[11px] leading-5 font-semibold text-white">
+      <span className="absolute -top-1 -right-1 min-w-5 rounded-full bg-claude px-1 text-center text-time leading-5 font-semibold text-white">
         {count}
       </span>
     )}
@@ -29,7 +29,7 @@ const MAX_ROW = 6
 export const AsksBadge = ({ title, children }: { title?: string; children: ReactNode }) => (
   <span title={title} className="relative block">
     {children}
-    <span className="absolute -top-3 -right-1 rounded-full border border-line bg-raised px-1.5 text-[11px] leading-[16px] font-semibold shadow-sm">
+    <span className="absolute -top-3 -right-1 rounded-full border border-line bg-raised px-1.5 text-time leading-[16px] font-semibold shadow-sm">
       ?
     </span>
   </span>

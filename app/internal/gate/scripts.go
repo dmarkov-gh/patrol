@@ -19,7 +19,17 @@ func scriptsPlain(c *call, cmd string, env *Env, nested bool) (Decision, bool) {
 			continue
 		}
 
-		if t := skipWrappers(sc.Words); t > 0 && t < len(sc.Words) && rootTool(sc.Words[t].Text, env) {
+		t := skipWrappers(sc.Words)
+		if absScriptsPatrol(sc, t, env) {
+			d := absPatrolDeny(sc, t, env, scriptPatrol)
+			if realPath(env.Cwd) != realPath(env.Root) {
+				d.Reason = strings.TrimSuffix(d.Reason, guide) + ". Run `cd " + env.Root + "` as its own call first" + guide
+			}
+
+			return d, false
+		}
+
+		if t > 0 && t < len(sc.Words) && rootTool(sc.Words[t].Text, env) {
 			return plainDeny(c, cmd, sc, env), false
 		}
 
@@ -47,55 +57,6 @@ func scriptDecision(c *call, cmd string, sc command, env *Env, nested bool) Deci
 	}
 
 	return outsideRoot(sc.Words[0].Text, env)
-}
-
-// workerPlain refuses a call of the worker's bin/patrol that is not one plain command, in cmd or in a substitution.
-func workerPlain(cmd string, env *Env, depth int) Decision {
-	if depth > maxApplyDepth {
-		return Decision{Verdict: Deny, Reason: plainMsg}
-	}
-
-	c := split(cmd)
-
-	for _, sub := range c.Subs {
-		if d := workerPlain(sub, env, depth+1); d.Verdict == Deny {
-			return d
-		}
-	}
-
-	for _, sc := range c.Cmds {
-		if d := workerCmd(&c, cmd, sc, env, depth); d.Verdict == Deny {
-			return d
-		}
-	}
-
-	return Decision{}
-}
-
-// workerCmd is the verdict on one command of a call: only a bin/patrol command can be refused.
-func workerCmd(c *call, cmd string, sc command, env *Env, depth int) Decision {
-	t := skipWrappers(sc.Words)
-	if t >= len(sc.Words) || sc.Words[t].Text != env.Root+"/bin/"+patrolBin {
-		return Decision{}
-	}
-
-	single := len(c.Cmds) == 1 && !c.AnyRedirect && !sc.Assigns
-
-	return workerDecision(c, cmd, single, single && depth == 0 && t == 0)
-}
-
-// workerDecision refuses a bin/patrol command; single: nothing else in the call, plain: also unwrapped at its top.
-func workerDecision(c *call, cmd string, single, plain bool) Decision {
-	switch {
-	case plain && len(c.Subs) == 0 && (strings.Contains(cmd, "$") || sandboxMarked(cmd)):
-		return Decision{Verdict: Deny, Reason: sandboxReason(cmd)}
-	case plain && !c.Complex:
-		return Decision{}
-	case single && len(c.Subs) > 0:
-		return Decision{Verdict: Deny, Reason: substReason(cmd)}
-	}
-
-	return Decision{Verdict: Deny, Reason: plainMsg}
 }
 
 // rootTool reports scripts/patrol or a gateway, the tools that run unsandboxed from the root.

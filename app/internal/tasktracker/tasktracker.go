@@ -20,6 +20,8 @@ type (
 		Text(ctx context.Context, key string) (string, error)
 		// Search is my tasks matching query.
 		Search(ctx context.Context, query string, limit int) ([]Task, error)
+		// Lookup is the project's issues among the keys, whoever they are assigned to.
+		Lookup(ctx context.Context, keys []string) ([]Task, error)
 		// Type is the task type name and whether it sits above the standard level, as an epic does.
 		Type(ctx context.Context, key string) (name string, epic bool, err error)
 		// Status reads the status name of a project task, whoever it is assigned to.
@@ -53,6 +55,8 @@ type (
 		Status   string
 		Summary  string
 		Assignee string
+		// Foreign: the user is neither assignee nor reporter; false also when unknown.
+		Foreign bool
 		// EpicKey and EpicSummary are the parent epic; empty without one.
 		EpicKey     string
 		EpicSummary string
@@ -140,6 +144,14 @@ func Search(ctx context.Context, t Tracker, query string, limit int) ([]Task, er
 	}
 
 	return t.Search(ctx, query, limit)
+}
+
+func Lookup(ctx context.Context, t Tracker, keys []string) ([]Task, error) {
+	if t == nil {
+		return nil, ErrConfig
+	}
+
+	return t.Lookup(ctx, keys)
 }
 
 func Type(ctx context.Context, t Tracker, key string) (name string, epic bool, err error) {

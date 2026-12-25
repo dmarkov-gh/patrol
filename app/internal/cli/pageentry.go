@@ -18,6 +18,7 @@ import (
 	"patrol/internal/app"
 	"patrol/internal/gate"
 	"patrol/internal/journal"
+	"patrol/internal/preview"
 	"patrol/internal/remote"
 	"patrol/internal/security"
 	"patrol/internal/web"
@@ -47,7 +48,7 @@ func pageEntries(a *app.App, env *gate.Env) ([]security.Entry, error) {
 		return nil, err
 	}
 
-	return []security.Entry{loopbackEntry(a.Web.Addr()), remoteEntry(addr, host, hosts),
+	return []security.Entry{loopbackEntry(a.Web.Addr()), viewEntry(a.Web.Addr()), remoteEntry(addr, host, hosts),
 		lanEntry(lanAddr, lanDirOf(a.Paths.Run), lanPort, lanHosts)}, nil
 }
 
@@ -62,6 +63,35 @@ func loopbackEntry(addr string) security.Entry {
 			}
 
 			return &security.Twin{Handler: s.Handler(), KeyURL: s.KeyURL("http://" + addr + "/patrol")}, nil
+		},
+	}
+}
+
+// viewEntry is the read-only view of the page at addr.
+func viewEntry(addr string) security.Entry {
+	view := web.Offset(addr, preview.PageViewPort)
+
+	return security.Entry{
+		Name: "view", Addr: view, Host: view, ReadOnly: true,
+		Twin: func() (*security.Twin, error) {
+			s, err := twinPage(addr)
+			if err != nil {
+				return nil, err
+			}
+
+			s.OnDashboard(func(web.Want) web.Dashboard { return web.Dashboard{} }, func(string, string, string) {})
+
+			err = s.SetView(view)
+			if err != nil {
+				return nil, err
+			}
+
+			key, err := s.ViewKeyURL()
+			if err != nil {
+				return nil, err
+			}
+
+			return &security.Twin{Handler: s.ViewHandler(), KeyURL: key, Main: s.Handler(), MainKeyURL: s.KeyURL(web.PageURL(addr))}, nil
 		},
 	}
 }

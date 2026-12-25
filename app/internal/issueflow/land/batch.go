@@ -253,6 +253,7 @@ func short(sha string) string { return sha[:min(len(sha), shortSHA)] }
 // runBatch runs the batch's checks, ends each member's step, lands the batch on a pass and frees the ticket.
 func (r *Land) runBatch(ctx context.Context, b *Batch) {
 	defer r.Keeper.Hold()()
+	defer r.Keeper.Linger()
 
 	timeout := r.host.OwnTimeout()
 	wctx, cut := engine.WithCut(ctx)

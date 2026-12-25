@@ -47,8 +47,8 @@ function whenOf({ state, left }: NextView) {
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
-// The next run as a spot. Wide: head «Stuck • Next run 0:23». Narrow: head «Stuck», the clock on its own first row;
-// a one-row cell has no body, so its head is the clock alone. Then «kind · name» (the name once when equal) and what it does.
+// The next run as a spot. Wide (the hover card): head «Stuck • Next run 0:23», «kind · name» (the name once when equal)
+// and what it does. Narrow (the grid): head «Stuck», the clock on its own first row; in one row the head is the clock.
 export function NextCards({ views }: { views: NextView[] }) {
   const cell = useContext(SpotCell)
   const room = useSpotRoom(16)
@@ -58,15 +58,15 @@ export function NextCards({ views }: { views: NextView[] }) {
   let label = `${cap(first.run.name)} • Next run ${when}`
   if (narrow) label = cell.rows === 1 ? when : cap(first.run.name)
   const clockRow = narrow && cell.rows > 1 && (
-    <span key="when" className="shrink-0 text-[11.5px] font-medium whitespace-nowrap">
+    <span key="when" className="shrink-0 text-meta font-medium whitespace-nowrap">
       {when}
     </span>
   )
   const rows = views.flatMap(v => [
-    <span key={v.run.kind + v.run.name} className="truncate text-[11.5px] font-medium">
+    <span key={v.run.kind + v.run.name} className="truncate text-meta font-medium">
       {v.run.kind === v.run.name ? v.run.name : `${v.run.kind} · ${v.run.name}`}
     </span>,
-    <span key={v.run.kind + v.run.name + 'does'} className="truncate text-[11px] text-mute" title={v.run.does}>
+    <span key={v.run.kind + v.run.name + 'does'} className="truncate text-time text-mute" title={v.run.does}>
       {v.run.does}
     </span>,
   ])
@@ -89,7 +89,10 @@ export function NextCards({ views }: { views: NextView[] }) {
 }
 
 export const nextSpotOf = (views: NextView[]): GridSpot =>
-  spotOf('next', <NextCards key="next" views={views} />, { busy: views.some(v => v.state === 'running') })
+  spotOf('next', <NextCards key="next" views={views} />, {
+    busy: views.some(v => v.state === 'running'),
+    chip: { text: views[0].state === 'counting' ? clock(views[0].left) : views[0].state },
+  })
 
 // The leader's next run: none while nothing is near.
 export function leaderNextSpot(b: Board, role: string, now: number): GridSpot | false {

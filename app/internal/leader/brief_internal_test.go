@@ -8,6 +8,23 @@ import (
 	"patrol/internal/tasktracker"
 )
 
+func TestBriefQueueHeld(t *testing.T) {
+	t.Parallel()
+
+	status := "To Do"
+
+	var b strings.Builder
+
+	BriefQueue(&b, []tasks.Task{{Key: "T-1", Status: &status, Hold: "waits for T-2"}},
+		&tasktracker.Statuses{Startable: []string{status}})
+
+	for _, w := range []string{"T-1", "waits for T-2"} {
+		if !strings.Contains(b.String(), w) {
+			t.Errorf("missing %q in %q", w, b.String())
+		}
+	}
+}
+
 func TestBriefEpics(t *testing.T) {
 	t.Parallel()
 
@@ -41,6 +58,18 @@ func TestBriefEpics(t *testing.T) {
 			[]string{"2/2 done", "all done: offer the user to release the epic"},
 		},
 	} {
+		if tc.name == "all done" {
+			foreign := tc.list[0]
+			foreign.Foreign = true
+
+			var b strings.Builder
+			BriefEpics(&b, []tasks.Task{foreign}, st)
+
+			if strings.Contains(b.String(), "release") {
+				t.Errorf("foreign epic offered: %q", b.String())
+			}
+		}
+
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 

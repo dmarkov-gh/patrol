@@ -6,9 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
-	"strings"
 
 	"patrol/internal/store"
 )
@@ -171,12 +169,6 @@ type Conn struct {
 
 var _ store.Querier = Conn{}
 
-const verbDelete = "delete"
-
-var writeVerbs = []string{verbDelete, "insert", "update", "replace", "create", "drop", "alter"} //nolint:gochecknoglobals // a fixed list
-
-var tableRef = regexp.MustCompile(`(?i)\b(?:from|join|into|update|table|exists)\s+(?:if\s+(?:not\s+)?exists\s+)?([a-z_][a-z0-9_]*)`)
-
 // ExecContext runs a statement the feature may run.
 func (c Conn) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	if err := c.check(ctx, query); err != nil {
@@ -246,22 +238,23 @@ func (c Conn) check(ctx context.Context, query string) error {
 		return c.report(ctx, c.denied)
 	}
 
-	verb, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(query)), " ")
-	del, writes := verb == verbDelete, slices.Contains(writeVerbs, verb)
+	st := scan(query)
 
-	if writes && !c.write {
+	if (st.writes || st.engine) && !c.write {
 		return c.report(ctx, c.s.denial(CapStoreOwn, "(read connection)"))
 	}
 
-	for _, m := range tableRef.FindAllStringSubmatch(query, -1) {
-		table := m[1]
+	if st.engine && !c.s.has(CapStoreWrite) {
+		return c.report(ctx, c.s.denial(CapStoreWrite, ""))
+	}
 
+	for _, table := range st.tables {
 		switch {
-		case writes && !c.s.owns(table) && !c.s.has(CapStoreWrite):
+		case st.writes && !c.s.owns(table) && !c.s.has(CapStoreWrite):
 			return c.report(ctx, c.s.denial(CapStoreWrite, table))
-		case del && !c.s.owns(table) && !c.s.has(CapStoreDelete):
+		case st.deletes && !c.s.owns(table) && !c.s.has(CapStoreDelete):
 			return c.report(ctx, c.s.denial(CapStoreDelete, table))
-		case !writes && !c.s.owns(table) && !c.s.has(CapStoreRead):
+		case !st.writes && !c.s.owns(table) && !c.s.has(CapStoreRead):
 			return c.report(ctx, c.s.denial(CapStoreRead, table))
 		}
 	}

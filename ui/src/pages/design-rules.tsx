@@ -24,7 +24,7 @@ function Rule({ id, text, cite }: { id: string; text: string; cite?: RuleCite })
   const cites = cite?.cites ?? 0
   return (
     <li data-rule={id} className="min-w-0 border-t border-line first:border-t-0">
-      <div className={clsx('flex min-w-0 items-baseline gap-2 text-[12.5px]', panel ? 'px-3 py-2' : 'px-4 py-2.5')}>
+      <div className={clsx('flex min-w-0 items-baseline gap-2 text-12h', panel ? 'px-3 py-2' : 'px-4 py-2.5')}>
         <button
           type="button"
           aria-expanded={open}
@@ -40,10 +40,10 @@ function Rule({ id, text, cite }: { id: string; text: string; cite?: RuleCite })
           <span className="hidden min-w-0 flex-1 truncate text-mute @2xl:block">{text.replaceAll('`', '')}</span>
         </button>
         {cite && (
-          <span className="flex flex-none items-baseline gap-2 text-[11.5px]">
+          <span className="flex flex-none items-baseline gap-2 text-meta">
             {!!cite.item && <RecordLink kind="issue" id={cite.item} href={recordHref('item', cite.item)} />}
             <a href={recordHref('event', cite.seq)} title="Last finding" className="hover:underline">
-              <Age epoch={cite.last} className="text-[11px] text-faint" />
+              <Age epoch={cite.last} className="text-time text-faint" />
             </a>
           </span>
         )}
@@ -54,7 +54,7 @@ function Rule({ id, text, cite }: { id: string; text: string; cite?: RuleCite })
           {cites}
         </span>
       </div>
-      {open && <Md className={clsx('pb-2.5 text-[13px]', panel ? 'px-3' : 'px-4')}>{text}</Md>}
+      {open && <Md className={clsx('pb-2.5 text-body', panel ? 'px-3' : 'px-4')}>{text}</Md>}
     </li>
   )
 }

@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { Check } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { MultiSelect } from '../pages/instructions/multi-select'
 import { memberFeatures } from '../pages/patrol/feature-map'
@@ -15,7 +15,7 @@ export function AgentLabel({ agent, id }: { agent: string; id?: boolean }) {
   const m = memberOf(agent)
   const nick = m?.nick && m.nick !== agent ? m.nick : ''
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-[12.5px]">
+    <span className="flex min-w-0 items-center gap-1.5 text-12h">
       <Critter kind={m?.kind ?? ''} name={agent} mood="rest" size={16} />
       {nick || agent}
       {id && nick && <span className="truncate text-faint">{agent}</span>}
@@ -72,7 +72,8 @@ export function AgentSelect({
   )
 }
 
-// A search input over the agents, the chosen one checked; `''` is the choice of none and reads `empty`.
+// A search input over the agents, Enter picking the first match, the chosen one checked; `''` is the choice of none and
+// reads `empty`.
 export function AgentList({
   items,
   picked,
@@ -86,24 +87,21 @@ export function AgentList({
 }) {
   const features = useFeatures()
   const [q, setQ] = useState('')
-  const input = useRef<HTMLInputElement>(null)
-  // A Menu focuses its content after mount; the timer runs after that.
-  useEffect(() => {
-    const t = setTimeout(() => input.current?.focus())
-    return () => clearTimeout(t)
-  }, [])
   const needle = q.trim().toLowerCase()
   const shown = items.filter(a => !needle || agentText(a, features).toLowerCase().includes(needle))
   return (
     <div className="flex w-64 flex-col gap-1">
       <input
-        ref={input}
         value={q}
         onChange={e => setQ(e.target.value)}
-        onKeyDown={e => e.stopPropagation()}
+        onKeyDown={e => {
+          if (e.key !== 'Enter' || e.nativeEvent.isComposing || !needle || !shown.length) return
+          e.preventDefault()
+          onPick(shown[0])
+        }}
         placeholder="Search agents"
         aria-label="Search agents"
-        className="h-7 rounded-md border border-line bg-raised px-2 text-[12.5px] outline-none placeholder:text-faint"
+        className="h-7 rounded-md border border-line bg-raised px-2 text-12h outline-none placeholder:text-faint"
       />
       <div className="flex max-h-64 flex-col overflow-y-auto">
         {shown.map(a => (
@@ -116,10 +114,10 @@ export function AgentList({
             className="flex h-7 flex-none cursor-pointer items-center gap-2 rounded-md px-1.5 text-left hover:bg-hover"
           >
             <Check className={clsx('size-3.5 flex-none', a !== picked && 'invisible')} />
-            {a ? <AgentLabel agent={a} id /> : <span className="text-[12.5px]">{empty}</span>}
+            {a ? <AgentLabel agent={a} id /> : <span className="text-12h">{empty}</span>}
           </button>
         ))}
-        {shown.length === 0 && <div className="px-1.5 py-1 text-[12px] text-faint">No agent matches.</div>}
+        {shown.length === 0 && <div className="px-1.5 py-1 text-12 text-faint">No agent matches.</div>}
       </div>
     </div>
   )

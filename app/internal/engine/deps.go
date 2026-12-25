@@ -84,6 +84,8 @@ type Asks interface {
 	AskOff(ctx context.Context, agent, step string, i *tracker.Item, a *tracker.AskOff) error
 	// Instruct proposes to the user an instruction a step of agent returned, into target for repos, as source's.
 	Instruct(ctx context.Context, agent, source, target string, repos []string, text, detail string) error
+	// Route proposes a request of repo for a routed finding and returns its id, 0 when that text is already asked.
+	Route(ctx context.Context, agent, source, repo, text, detail string) (int64, error)
 	// Proposable are the ids of the targets agent may propose into.
 	Proposable(agent string) []string
 	// Instructions is the block of instructions agent reads at step of item i.
@@ -106,6 +108,8 @@ type Steps interface {
 	UsesDocker(repo, worktree string) bool
 	// DockerWaits says a step of a part in repo waits for docker.
 	DockerWaits(repo string) bool
+	// DockerUp starts docker as `patrol power` may and waits until it answers; its error is a docker that stays down.
+	DockerUp(ctx context.Context) error
 	// Texts are the languages and guides of the texts a step writes.
 	Texts() flow.Texts
 }
@@ -155,6 +159,10 @@ func (NoAsks) Instruct(context.Context, string, string, string, []string, string
 	return nil
 }
 
+func (NoAsks) Route(context.Context, string, string, string, string, string) (int64, error) {
+	return 0, nil
+}
+
 func (NoAsks) AskOff(context.Context, string, string, *tracker.Item, *tracker.AskOff) error {
 	return nil
 }
@@ -170,4 +178,5 @@ func (NoSteps) Alive(s *session.Session) bool                         { return s
 func (NoSteps) LongBuildWait(string, time.Time) (time.Duration, bool) { return 0, false }
 func (NoSteps) UsesDocker(string, string) bool                        { return false }
 func (NoSteps) DockerWaits(string) bool                               { return true }
+func (NoSteps) DockerUp(context.Context) error                        { return nil }
 func (NoSteps) Texts() flow.Texts                                     { return flow.Texts{} }

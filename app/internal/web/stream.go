@@ -57,11 +57,13 @@ type boardPatch struct {
 
 // snapshot is one build of the board and the journal head it saw; wire is keys as the stream sends them.
 type snapshot struct {
+	// id names the snapshot to a later stream: the server's boot and a counter.
+	id         string
 	keys, wire boardKeys
 	head       int64
 }
 
-// hub builds the board once per change, whatever process made it, and hands every open page the same snapshot.
+// hub builds the board once per change, whatever process made it; each open page's stream sends its routes' keys of it.
 type hub struct {
 	s *Server
 	// poke wakes the hub for a Push or a move of the in-memory board, which pushed and keeperMoved tell apart.
@@ -80,6 +82,9 @@ type hub struct {
 	mu    sync.Mutex
 	snap  *snapshot
 	fresh chan struct{} // closes when snap is replaced
+	// published counts the snapshots for their ids; kept are the sent ones.
+	published int64
+	kept      keptSnapshots
 
 	// buf is the board's encoding, kept across builds; bufMu guards it and the keys split from it.
 	bufMu sync.Mutex
@@ -933,6 +938,8 @@ func (h *hub) publish(next *snapshot, stamps map[string]string, full bool) {
 	}
 
 	next.wire = wire
+	h.published++
+	next.id = h.s.cmdBoot + "." + strconv.FormatInt(h.published, 10)
 	h.snap = next
 	close(h.fresh)
 	h.fresh = make(chan struct{})
@@ -1090,7 +1097,34 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 
-	s.streamTo(r.Context(), w, fl, s.journalStart(r), entryRoutes(r.Context(), streamRoutes(r)))
+	zip := pairedPhone(r.Context()) && acceptsGzip(r)
+	if zip {
+		w.Header().Set("Content-Encoding", "gzip")
+	}
+
+	s.streamTo(r.Context(), w, fl, s.journalStart(r), streamRoutes(r), r.URL.Query().Get("have"), zip)
+}
+
+func acceptsGzip(r *http.Request) bool {
+	for _, v := range r.Header.Values("Accept-Encoding") {
+		for part := range strings.SplitSeq(v, ",") {
+			name, param, _ := strings.Cut(part, ";")
+			if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+				continue
+			}
+
+			q, ok := strings.CutPrefix(strings.TrimSpace(param), "q=")
+			if !ok {
+				return true
+			}
+
+			weight, err := strconv.ParseFloat(q, 64)
+
+			return err != nil || weight > 0
+		}
+	}
+
+	return false
 }
 
 // journalStart is the seq the stream's events follow: the one a reconnect names (Last-Event-ID, else `after`), else the
@@ -1105,35 +1139,67 @@ func (s *Server) journalStart(r *http.Request) int64 {
 	return s.hub.head(r.Context())
 }
 
-func (s *Server) streamTo(ctx context.Context, w http.ResponseWriter, fl http.Flusher, seq int64, routes []string) {
+// streamTo starts with a patch from the snapshot have names while it is kept, else with the whole board.
+func (s *Server) streamTo(ctx context.Context, w http.ResponseWriter, fl http.Flusher, seq int64, routes []string,
+	have string, zip bool,
+) {
 	s.hub.subscribe(routes)
 	defer s.hub.unsubscribe(routes)
 
-	s.hub.meter.open(routes, s.hub.now())
-	defer func() { s.hub.meter.close(routes, s.hub.now()) }()
+	phone := pairedPhone(ctx)
 
-	metered := &meteredWriter{ResponseWriter: w, meter: &s.hub.meter, routes: routes, now: s.hub.now}
+	s.hub.meter.open(routes, phone, s.hub.now())
+	defer func() { s.hub.meter.close(routes, phone, s.hub.now()) }()
+
+	metered := &meteredWriter{ResponseWriter: w, meter: &s.hub.meter, routes: routes, phone: phone, now: s.hub.now}
+
+	var out http.ResponseWriter = metered
+
+	if zip {
+		zs := newGzipStream(out, fl)
+		// The client may be gone, so the trailer's error says nothing.
+		defer func() { _ = zs.zw.Close() }()
+
+		out, fl = zs, zs
+	}
 
 	ping := time.NewTicker(s.limits.StreamPing)
 	defer ping.Stop()
 
 	var last boardKeys
 
-	view, events := s.streamView(routes)
+	view, own := s.streamView(ctx), s.routeView(routes)
+	if base, ok := s.hub.kept.lookup(have, s.hub.now()); ok {
+		last = view(base)
+	}
+
+	kept := s.hub.kept.stream()
+	defer func() { kept.end(s.hub.now()) }()
+
+	first := true
 
 	for {
 		snap, fresh := s.hub.current(ctx)
 
 		if snap != nil {
-			wire := view(snap.wire)
-			if !sendBoard(metered, fl, last, wire) {
+			narrow := own.narrow(snap.wire)
+			wire := view(narrow)
+			// Kept before the write, so the page cannot name it sooner.
+			name := func() string {
+				id := own.name(snap.id)
+				kept.add(id, narrow)
+
+				return id
+			}
+
+			if !metered.sendBoard(out, fl, last, wire, first, name) {
 				return
 			}
 
-			last = wire
+			last, first = wire, false
 
 			var sent bool
-			if seq, sent = events(ctx, metered, fl, seq, snap.head); !sent {
+			if seq, sent = s.sendEvents(ctx, out, fl, seq, snap.head); !sent {
 				return
 			}
 		}
@@ -1144,7 +1210,7 @@ func (s *Server) streamTo(ctx context.Context, w http.ResponseWriter, fl http.Fl
 		case <-s.done:
 			return
 		case <-ping.C:
-			if !sendPing(w, fl) {
+			if !sendPing(out, fl) {
 				return
 			}
 		case <-fresh:
@@ -1152,38 +1218,44 @@ func (s *Server) streamTo(ctx context.Context, w http.ResponseWriter, fl http.Fl
 	}
 }
 
-// sendBoard sends the whole board first, then a `patch` of the keys that changed since last; false when the client is gone.
-func sendBoard(w http.ResponseWriter, fl http.Flusher, last, cur boardKeys) bool {
+// sendBoard sends the board, or a `patch` since last (empty only when first), with a `snapshot` event of name's id in
+// the same write. set is the patch's keys, wrote says a frame went out, ok is false when the client is gone.
+func sendBoard(w http.ResponseWriter, fl http.Flusher, last, cur boardKeys, first bool,
+	name func() string,
+) (set boardKeys, wrote, ok bool) {
 	var frame []byte
 
 	if last == nil {
 		b, err := encode(cur)
 		if err != nil {
-			return true
+			return nil, false, true
 		}
 
 		frame = append([]byte("data: "), b...)
 	} else {
 		p := diffKeys(last, cur)
-		if len(p.Set)+len(p.Del) == 0 {
-			return true
+		if !first && len(p.Set)+len(p.Del) == 0 {
+			return nil, false, true
 		}
 
 		b, err := encode(p)
 		if err != nil {
-			return true
+			return nil, false, true
 		}
 
 		frame = append([]byte("event: patch\ndata: "), b...)
+		set = p.Set
 	}
 
-	if _, err := w.Write(append(frame, '\n', '\n')); err != nil {
-		return false
+	// No SSE id: those are journal seqs.
+	frame = append(frame, "\n\nevent: snapshot\ndata: "+name()+"\n\n"...)
+	if _, err := w.Write(frame); err != nil {
+		return nil, false, false
 	}
 
 	fl.Flush()
 
-	return true
+	return set, true, true
 }
 
 func sameJSON(a, b json.RawMessage) bool { return bytes.Equal(a, b) }

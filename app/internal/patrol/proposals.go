@@ -2,11 +2,15 @@ package patrol
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 
+	"patrol/internal/partflow"
 	"patrol/internal/proposal"
 	"patrol/internal/tasks"
+	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
 
@@ -26,8 +30,59 @@ type patchKey struct {
 }
 
 type patchCache struct {
-	mu sync.Mutex
-	m  map[patchKey]*proposal.View
+	mu  sync.Mutex
+	m   map[patchKey]*proposal.View
+	now map[patchKey]settingNow
+}
+
+// settingNow is a recommendation's key in effect and, for an open one, why Apply would refuse it.
+type settingNow struct{ value, refusal string }
+
+// valueNow reads settingNow of the file whose hash is current, once per such file.
+func (c *patchCache) valueNow(h proposal.Hooks, pr *proposal.Proposal, current string) (value, refusal string, err error) {
+	k := patchKey{pr.ID, current}
+
+	c.mu.Lock()
+	v, ok := c.now[k]
+	c.mu.Unlock()
+
+	if ok {
+		return v.value, v.refusal, nil
+	}
+
+	data, sum, err := proposal.Current(pr.Root, pr.Path)
+	if err != nil {
+		return "", "", err
+	}
+
+	if v.value, err = h.ValueIn(data, pr.Setting); err != nil {
+		return "", "", err
+	}
+
+	if pr.State == proposal.Open {
+		_, _, err = h.Set(data, pr.Setting, pr.Recommendation.Value)
+
+		switch {
+		case errors.Is(err, proposal.ErrOtherSetting):
+			v.refusal = err.Error()
+		case err != nil:
+			return "", "", err
+		}
+	}
+
+	if sum != current {
+		return v.value, v.refusal, nil
+	}
+
+	c.mu.Lock()
+	if c.now == nil || len(c.now) > 200 {
+		c.now = map[patchKey]settingNow{}
+	}
+
+	c.now[k] = v
+	c.mu.Unlock()
+
+	return v.value, v.refusal, nil
 }
 
 func (c *patchCache) view(ctx context.Context, s *proposal.Store, pr *proposal.Proposal) (*proposal.View, error) {
@@ -91,11 +146,24 @@ func (p *Patrol) proposalRow(ctx context.Context, pr *proposal.Proposal) web.Pro
 		Path: pr.Display(), Why: pr.Why, State: string(pr.State), Note: pr.Note, At: pr.CreatedAt, Delete: pr.Deletes(),
 	}
 
+	if r := pr.Recommendation; r != nil {
+		row.Setting = &web.ProposalSetting{Agent: r.Agent, Key: pr.Setting, Value: r.Value, Why: r.Why, Reading: r.Reading,
+			Expect: r.Expect, Risk: r.Risk, ReadAfter: r.ReadAfter}
+	}
+
 	v, err := p.patches.view(ctx, p.proposals, pr)
 	if err != nil {
 		row.Error = err.Error()
 
 		return row
+	}
+
+	if row.Setting != nil {
+		if row.Setting.Now, row.Error, err = p.patches.valueNow(p.proposalHooks(pr), pr, v.Current); err != nil {
+			row.Error = err.Error()
+
+			return row
+		}
 	}
 
 	row.Current, row.Stale, row.Held, row.Patch = v.Current, v.Stale, v.Held, v.Patch
@@ -196,6 +264,33 @@ func (p *Patrol) proposalBoard(ctx context.Context, d *web.Dashboard) error {
 	}
 
 	return err
+}
+
+// refuseProposed refuses a ship, post or land answer on a part with an open proposal on its worktree.
+func (p *Patrol) refuseProposed(ctx context.Context, id int64, action string) error {
+	if p.proposals == nil || action != tracker.ActShip && action != tracker.ActPost && action != tracker.ActLand {
+		return nil
+	}
+
+	i, err := p.tracker.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	if i.Kind != tracker.KindPart || i.Task == "" {
+		return nil
+	}
+
+	list, err := p.proposals.List(ctx, proposal.Filter{Task: i.Task, States: []proposal.State{proposal.Open}})
+	if err != nil {
+		return err
+	}
+
+	if open, _ := partflow.CountProposals(list, &i); open > 0 {
+		return fmt.Errorf("#%d has a proposed file open on its branch; apply or reject it first", id)
+	}
+
+	return nil
 }
 
 // TellOwner tells the task's planner what the user decided, or journals it once the task is past design.

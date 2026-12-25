@@ -1,0 +1,7 @@
+-- +migrate Up
+ALTER TABLE call ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE call ADD COLUMN target TEXT NOT NULL DEFAULT '';
+
+-- +migrate Down
+ALTER TABLE call DROP COLUMN target;
+ALTER TABLE call DROP COLUMN kind;

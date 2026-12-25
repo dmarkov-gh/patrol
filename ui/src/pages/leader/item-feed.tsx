@@ -13,6 +13,7 @@ import { Composer } from '../../ui/composer'
 import { FileList } from '../../ui/file-list'
 import { Fold } from '../../ui/fold'
 import { Age } from '../../ui/marks'
+import { Empty } from '../../ui/section'
 import { Viewer } from '../../ui/viewer'
 import { banterOrder, ShowMore, useWindow, type ReadWindow } from '../../ui/windowed-list'
 import { byModel, Critter, HEAD_SLOT, MemberHead } from '../../scene/critter'
@@ -37,7 +38,7 @@ export function Name({ who }: { who: string }) {
 
 function Head({ who, what, at, inline }: { who: string; what?: ReactNode; at?: number; inline?: ReactNode }) {
   return (
-    <div className="min-h-4 text-[12px] leading-4">
+    <div className="min-h-4 text-12 leading-4">
       {isKey(who) ? (
         <a href={href('task', who)} className="font-mono text-accent">
           {who}
@@ -47,9 +48,9 @@ function Head({ who, what, at, inline }: { who: string; what?: ReactNode; at?: n
           <Name who={who} />
         </span>
       )}
-      {what && <span className="ml-2 text-[11px] tracking-wide text-mute uppercase">{what}</span>}
+      {what && <span className="ml-2 text-label tracking-wide text-mute uppercase">{what}</span>}
       {inline && <span className="ml-2 text-mute">{inline}</span>}
-      {at ? <Age epoch={at} className="ml-2 text-[11px] text-faint" /> : null}
+      {at ? <Age epoch={at} className="ml-2 text-time text-faint" /> : null}
     </div>
   )
 }
@@ -59,13 +60,13 @@ export function Event({ e, panel }: { e: FeedLine; panel?: boolean }) {
   const text = e.text && (e.tone ? <ToneText tone={e.tone}>{e.text}</ToneText> : e.text)
   return (
     <Item slot={<Who who={e.who} head />} panel={panel}>
-      <div className="min-h-5 min-w-0 flex-1 text-[12px] leading-5 break-words">
+      <div className="min-h-5 min-w-0 flex-1 text-12 leading-5 break-words">
         <span className="font-medium">
           <Name who={e.who} />
         </span>{' '}
         <span className="text-mute">{e.what}</span> {text}
-        {e.note && <span className="ml-1 text-[11px] text-faint">({e.note})</span>}
-        <Age epoch={e.ts} className="ml-2 text-[11px] text-faint" />
+        {e.note && <span className="ml-1 text-time text-faint">({e.note})</span>}
+        <Age epoch={e.ts} className="ml-2 text-time text-faint" />
       </div>
     </Item>
   )
@@ -177,7 +178,7 @@ export function CommentView({
             fallback={text}
             issueLinks
             time={false}
-            className="max-w-[60rem] text-[13px] leading-relaxed break-words"
+            className="max-w-[60rem] text-body leading-relaxed break-words"
           />
         </Fold>
       )}
@@ -235,7 +236,8 @@ export function useItemBanter(item: ItemView | undefined, texts: TextRow[], read
 }
 
 // The Banter section of a part or review: the box to `to` on top when given, then the window of the item's comments,
-// answers and events with the `texts` rows among them, the newest first, with their files.
+// answers and events with the `texts` rows among them, the newest first, with their files. `bare` leaves the section to
+// the caller.
 export function ItemTalk({
   item,
   id,
@@ -243,6 +245,7 @@ export function ItemTalk({
   pending,
   texts = [],
   win,
+  bare,
 }: {
   item: ItemView
   id: string
@@ -250,6 +253,7 @@ export function ItemTalk({
   pending?: boolean
   texts?: TextRow[]
   win: ReturnType<typeof useItemBanter>
+  bare?: boolean
 }) {
   const panel = usePanel()
   const [view, setView] = useState<{ items: Attachment[]; n: number } | null>(null)
@@ -270,27 +274,39 @@ export function ItemTalk({
   let loading: string | undefined
   if (pending) loading = 'Loading the comments'
   else if (!win.ready) loading = 'Loading the banter'
+  const count = win.total + mine.length
+  const more = <ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />
+  const error = win.err && `Banter did not load: ${win.err}`
+  const composer = to && (
+    <Composer
+      tight={bare}
+      draft={`part:${item.id}:comment`}
+      label={'Write to ' + to}
+      onSend={(text, files) => commentIssue(item.id, text, files)}
+    />
+  )
+  const nodes = !loading && rows.map(r => r.node)
+  const empty = 'Nothing said yet.'
   return (
     <>
-      <Banter
-        id={id}
-        count={win.total + mine.length}
-        more={<ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />}
-        error={win.err && `Banter did not load: ${win.err}`}
-        composer={
-          to && (
-            <Composer
-              draft={`part:${item.id}:comment`}
-              label={'Write to ' + to}
-              onSend={(text, files) => commentIssue(item.id, text, files)}
-            />
-          )
-        }
-        loading={loading}
-        empty="Nothing said yet."
-      >
-        {!loading && rows.map(r => r.node)}
-      </Banter>
+      {bare ? (
+        <>
+          {composer}
+          {loading && (
+            <div className="px-3 py-2.5">
+              <div className="shimmer h-4 w-2/3 rounded" role="status" aria-label={loading} />
+            </div>
+          )}
+          {error && <p className="px-3 py-2.5 text-body text-fail">{error}</p>}
+          <ol className="flex flex-col gap-4 px-3 py-2.5 empty:hidden">{nodes}</ol>
+          {more}
+          {!count && !loading && <Empty compact>{empty}</Empty>}
+        </>
+      ) : (
+        <Banter id={id} count={count} more={more} error={error} composer={composer} loading={loading} empty={empty}>
+          {nodes}
+        </Banter>
+      )}
       {view && (
         <Viewer items={view.items} n={view.n} onClose={() => setView(null)} onStep={n => setView({ ...view, n })} />
       )}

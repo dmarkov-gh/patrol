@@ -42,6 +42,8 @@ type (
 
 	Dashboard struct {
 		Token string `json:"token"`
+		// Boot changes on each restart; a paired phone gets it without the token.
+		Boot string `json:"boot"`
 		// State is the header's state word, Tone its color; Step and Last are what patrol does and printed.
 		State   string `json:"state"`
 		Tone    Tone   `json:"tone"`
@@ -79,13 +81,11 @@ type (
 		// Leaders are the steward, foreman and inspector in that order.
 		Leaders []LeaderCard `json:"leaders"`
 		// Tasks is the foreman's board: the tasks in the start status with their parts.
-		Tasks []TaskCard `json:"tasks"`
-		// Designs are the designs that wait for the user's approval, by task key.
-		Designs      map[string]PendingDesign `json:"designs,omitempty"`
-		Rules        []RuleRow                `json:"rules"`
-		Areas        []AreaCard               `json:"areas"`
-		Security     Security                 `json:"security"`
-		Instructions []InstructionRow         `json:"instructions"`
+		Tasks        []TaskCard       `json:"tasks"`
+		Rules        []RuleRow        `json:"rules"`
+		Areas        []AreaCard       `json:"areas"`
+		Security     Security         `json:"security"`
+		Instructions []InstructionRow `json:"instructions"`
 		// Repos are the checkouts' paths, `patrol` first.
 		Repos []string `json:"repos"`
 		// Developers are the team's usernames, the rules' Authors list.
@@ -95,8 +95,6 @@ type (
 		InstructionUse []InstructionUse `json:"instruction_use"`
 		// InstructionTargets are the targets the features declare, what an instruction may name.
 		InstructionTargets []InstructionTarget `json:"instruction_targets"`
-		Wide               *WideTab            `json:"wide,omitempty"`
-		WideMode           bool                `json:"wide_mode,omitempty"`
 		UserActs           []UserAct           `json:"user_acts,omitempty"`
 		Alerts             []Alert             `json:"alerts"`
 		Causes             []Cause             `json:"causes"`
@@ -149,6 +147,8 @@ type (
 		PatrolRelease *PatrolRelease `json:"patrol_release,omitempty"`
 		// PatrolPulls are the open pull requests of patrol's GitHub repository, newest first.
 		PatrolPulls []PatrolPull `json:"patrol_pulls,omitempty"`
+		// Deputy is what the deputy may answer, did and left to the user.
+		Deputy *DeputyBoard `json:"deputy,omitempty"`
 		// BuiltAt is the running build's commit time, unix seconds.
 		BuiltAt int64 `json:"built_at,omitempty"`
 		// Routes are the page routes this build holds the keys of; AllRoutes: every key.
@@ -213,6 +213,120 @@ type (
 		Stuck  bool   `json:"stuck,omitempty"`
 	}
 
+	// DeputyBoard is the deputy at Level, "" while the user chose none and the Trial only records; times are unix seconds
+	// and every list is newest first but Standing, oldest first.
+	DeputyBoard struct {
+		Level       string              `json:"level"`
+		Trial       bool                `json:"trial,omitempty"`
+		Levels      []DeputyLevelRow    `json:"levels"`
+		Judging     []DeputyRun         `json:"judging,omitempty"`
+		Decisions   []DeputyDecision    `json:"decisions,omitempty"`
+		TodayTokens int64               `json:"today_tokens"`
+		Left        []DeputyLeft        `json:"left,omitempty"`
+		History     []DeputyDialogue    `json:"history,omitempty"`
+		Standing    []DeputyStandingRow `json:"standing,omitempty"`
+	}
+
+	// DeputyLevelRow is a level the user may choose: what it answers beyond the one below, and what a day of it costs in
+	// Tokens, unknown until Measured.
+	DeputyLevelRow struct {
+		Level    string `json:"level"`
+		Does     string `json:"does"`
+		Tokens   int64  `json:"tokens,omitempty"`
+		Measured bool   `json:"measured,omitempty"`
+	}
+
+	// DeputyRun is a run of an approver in progress.
+	DeputyRun struct {
+		Ask      int64  `json:"ask"`
+		Item     int64  `json:"item"`
+		Title    string `json:"title"`
+		Approver string `json:"approver"`
+		Since    int64  `json:"since"`
+	}
+
+	// DeputyDecision is what was decided on an ask or in the record ID: Act is answer, retry or idle, Outcome did, would, left,
+	// held, judged for an ask it only had judged, or closed for one that then closed; Result is of an approver that did not pass.
+	DeputyDecision struct {
+		ID      int64    `json:"id,omitempty"`
+		Ask     int64    `json:"ask,omitempty"`
+		Item    int64    `json:"item"`
+		Title   string   `json:"title"`
+		Step    string   `json:"step,omitempty"`
+		Act     string   `json:"act"`
+		Outcome string   `json:"outcome"`
+		Hidden  bool     `json:"hidden,omitempty"`
+		Pick    string   `json:"pick,omitempty"`
+		Result  string   `json:"result,omitempty"`
+		By      []string `json:"by,omitempty"`
+		Why     string   `json:"why,omitempty"`
+		Tokens  int64    `json:"tokens,omitempty"`
+		At      int64    `json:"at"`
+	}
+
+	// DeputyLeft is the record ID of what waits for the user: an ask by its Step and Question, or a stall or idle of an
+	// issue.
+	DeputyLeft struct {
+		ID       int64  `json:"id"`
+		Ask      int64  `json:"ask,omitempty"`
+		Item     int64  `json:"item"`
+		Title    string `json:"title"`
+		Step     string `json:"step,omitempty"`
+		Question string `json:"question,omitempty"`
+		Act      string `json:"act"`
+		Why      string `json:"why"`
+		At       int64  `json:"at"`
+	}
+
+	// DeputyDialogue is the deputy's way with one ask: By is who answered, Grounds what the deputy's answer rests on, and
+	// Outcome open, landed, reworked, otherwise (the user answered against it) or closed.
+	DeputyDialogue struct {
+		Ask      int64           `json:"ask"`
+		Item     int64           `json:"item"`
+		Title    string          `json:"title"`
+		Step     string          `json:"step,omitempty"`
+		Question string          `json:"question,omitempty"`
+		Asked    int64           `json:"asked,omitempty"`
+		Verdicts []DeputyVerdict `json:"verdicts,omitempty"`
+		Told     string          `json:"told,omitempty"` // the outcome of its newest record, with Why
+		Why      string          `json:"why,omitempty"`
+		Answered int64           `json:"answered,omitempty"`
+		By       string          `json:"by,omitempty"`
+		Grounds  string          `json:"grounds,omitempty"`
+		Answer   string          `json:"answer,omitempty"`
+		Text     string          `json:"text,omitempty"`
+		Tokens   int64           `json:"tokens,omitempty"`
+		Outcome  string          `json:"outcome"`
+	}
+
+	// DeputyVerdict is an approver's run on an ask; while Hidden its verdict waits for the user's answer.
+	DeputyVerdict struct {
+		Approver string       `json:"approver"`
+		Level    int          `json:"level"`
+		Started  int64        `json:"started"`
+		Ended    int64        `json:"ended,omitempty"`
+		Tokens   int64        `json:"tokens,omitempty"`
+		Hidden   bool         `json:"hidden,omitempty"`
+		Result   string       `json:"result,omitempty"`
+		Pick     string       `json:"pick,omitempty"`
+		Note     string       `json:"note,omitempty"`
+		Reason   string       `json:"reason,omitempty"`
+		Facts    []DeputyFact `json:"facts,omitempty"`
+	}
+
+	// DeputyFact is what an approver read at Path.
+	DeputyFact struct {
+		Path string `json:"path"`
+		Fact string `json:"fact"`
+	}
+
+	// DeputyStandingRow is a standing decision of the user.
+	DeputyStandingRow struct {
+		ID       int64  `json:"id"`
+		Decision string `json:"decision"`
+		At       int64  `json:"at"`
+	}
+
 	// ReleaseRun is the last release run: State is started, refused, failed or pushed; Check is pending, running,
 	// passed or failed once pushed, URL its GitHub link; At is unix seconds. Page is the GitHub Release's link.
 	ReleaseRun struct {
@@ -227,12 +341,6 @@ type (
 		PageRetry bool   `json:"page_retry,omitempty"`
 		Notes     string `json:"-"`
 		At        int64  `json:"at"`
-	}
-
-	// WideTab is the route a visible wide tab reports; At is epoch seconds of its last report.
-	WideTab struct {
-		Route string `json:"route"`
-		At    int64  `json:"at"`
 	}
 
 	// Alert is a banner; one with an ID is a problem `dismiss ID` clears.
@@ -272,7 +380,7 @@ type (
 	}
 
 	// LeaderCard is a leader's head and board: its intake, Used of Slots (issues or reviews in work, active unheld
-	// tasks), Busy steps running, its newest runs, messages and talk, and Cards, the items it leads that are open or
+	// tasks), Busy steps running, its talk, and Cards, the items it leads that are open or
 	// settled within issue_keep (issues, reviews; the foreman's parts sit in Tasks).
 	LeaderCard struct {
 		Role     string                `json:"role"`
@@ -290,8 +398,6 @@ type (
 		Running  bool                  `json:"running,omitempty"`
 		Debriefs int                   `json:"debriefs,omitempty"`
 		Last     string                `json:"last,omitempty"` // the last run's report
-		Runs     []area.Run            `json:"runs,omitempty"`
-		Messages []area.Message        `json:"messages,omitempty"`
 		Talk     []TalkRow             `json:"talk,omitempty"`
 		Cards    []tracker.ItemSummary `json:"cards"` // the full records are at /patrol/api/issue/{id}
 		// Holders are the refs of the items holding a slot: issue and review ids, task keys.
@@ -489,6 +595,28 @@ type (
 		Over  bool     `json:"over,omitempty"`
 	}
 
+	// BoardHealth is a leader's board figures and its standing findings, oldest first.
+	BoardHealth struct {
+		Figures  []HealthFigure  `json:"figures,omitempty"`
+		Findings []HealthFinding `json:"findings,omitempty"`
+	}
+
+	// HealthFigure is a figure of the last week beside its usual level; both are empty while the data is too little.
+	HealthFigure struct {
+		Name  string `json:"name"`
+		Label string `json:"label"`
+		Value string `json:"value,omitempty"`
+		Usual string `json:"usual,omitempty"`
+		Off   bool   `json:"off,omitempty"`
+	}
+
+	HealthFinding struct {
+		Rule    string `json:"rule"`
+		Subject string `json:"subject"`
+		Text    string `json:"text"`
+		Since   int64  `json:"since"`
+	}
+
 	// AreaCard is an agent of the registry with its jobs' last results, its newest runs and its messages, oldest first.
 	AreaCard struct {
 		Area area.Area `json:"area"`
@@ -517,6 +645,8 @@ type (
 		Cites []tracker.RuleCite `json:"cites,omitempty"`
 		// Wait is the agent's queue and why the dispatcher has not started it; nil for an empty queue.
 		Wait *AreaWait `json:"wait,omitempty"`
+		// Health is set on a leader's card only.
+		Health *BoardHealth `json:"health,omitempty"`
 	}
 
 	// AreaWait is why the dispatcher holds an agent's queue: Reason, else Next, the kind of run it starts next.
@@ -797,6 +927,8 @@ type (
 		// Held is why a paused job waits; AreaRun is the area run a deep job's last run started.
 		Held    string `json:"held,omitempty"`
 		AreaRun int64  `json:"area_run,omitempty"`
+		// Can is what the ended AreaRun offers: continue, fresh.
+		Can Cans `json:"can,omitempty"`
 		// QueuedBy is the agent that queued the waiting deep pass, QueuedWhy its reason.
 		QueuedBy  string `json:"queued_by,omitempty"`
 		QueuedWhy string `json:"queued_why,omitempty"`
@@ -822,6 +954,7 @@ type (
 		Key     string `json:"key"`
 		URL     string `json:"url,omitempty"`
 		Summary string `json:"summary"`
+		Why     string `json:"why,omitempty"` // why patrol cannot start it
 		Status  string `json:"status"`
 		Act     *Act   `json:"act,omitempty"`
 		Can     Cans   `json:"can"`
@@ -860,6 +993,8 @@ type (
 		Planner bool   `json:"planner"`
 		NoCard  bool   `json:"no_card,omitempty"`
 		NoTask  bool   `json:"-"`
+		// Closed: done in Jira, so patrol purges the task itself and offers no Release.
+		Closed bool `json:"closed,omitempty"`
 		// You: the row waits for the user, a question or MR news.
 		You bool `json:"you,omitempty"`
 		// Asks: its planner waits for the user's answer.
@@ -991,7 +1126,7 @@ type (
 		Retention  string `json:"retention,omitempty"`
 		Growth     *int64 `json:"growth,omitempty"`
 		ReportOnly bool   `json:"report_only,omitempty"`
-		// AwaitsClean holds the journaled budget error while the class's clean is still to come.
+		// AwaitsClean holds the class's budget cause and its error while a clean or trim is still to come.
 		AwaitsClean bool `json:"awaits_clean,omitempty"`
 	}
 
@@ -1179,11 +1314,16 @@ type (
 		Since int64  `json:"since"`
 	}
 
-	// AwakeView is the last `pmset -g assertions` read; Error is set when it failed.
+	// AwakeView is the last `pmset -g assertions` read, Error set when a read failed; Mode is the user's awake mode
+	// ("" off, system, display) until Until (0: no end); Locked and DisplayOff are the session's lock and the main display.
 	AwakeView struct {
-		At      int64         `json:"at,omitempty"`
-		Error   string        `json:"error,omitempty"`
-		Holders []AwakeHolder `json:"holders,omitempty"`
+		At         int64         `json:"at,omitempty"`
+		Error      string        `json:"error,omitempty"`
+		Holders    []AwakeHolder `json:"holders,omitempty"`
+		Mode       string        `json:"mode,omitempty"`
+		Until      int64         `json:"until,omitempty"`
+		Locked     bool          `json:"locked,omitempty"`
+		DisplayOff bool          `json:"display_off,omitempty"`
 	}
 
 	// AwakeHolder is a process holding sleep assertions; Kinds are pmset's names, Since is 0 when its age is unknown.
@@ -1201,27 +1341,34 @@ type (
 		Title string   `json:"title"`
 		At    int64    `json:"at"`
 		Files []string `json:"files"`
+		Can   Cans     `json:"can,omitempty"`
 		Act   *Act     `json:"act,omitempty"`
 	}
 
 	SessionRow struct {
-		Name   string        `json:"name"`
-		Kind   session.Kind  `json:"kind"`
-		Task   string        `json:"task,omitempty"`
-		Repo   string        `json:"repo,omitempty"` // a part's step: the repo it works in
-		State  session.State `json:"state"`
-		Wind   string        `json:"wind,omitempty"`
-		Busy   bool          `json:"busy,omitempty"`
-		Ctx    int           `json:"ctx,omitempty"`
-		Clear  string        `json:"clear,omitempty"`  // set while the session waits to be cleared
-		Call   bool          `json:"call,omitempty"`   // a session without a tab
-		Item   string        `json:"item,omitempty"`   // a step's item kind: issue, part, review
-		Caller string        `json:"caller,omitempty"` // an expert call's calling session
-		Model  string        `json:"model,omitempty"`
-		Effort string        `json:"effort,omitempty"`
-		Epoch  int64         `json:"epoch,omitempty"` // the session's start
-		Agents []AgentRow    `json:"agents,omitempty"`
-		Shells []ShellRow    `json:"shells,omitempty"`
+		Name    string        `json:"name"`
+		Kind    session.Kind  `json:"kind"`
+		Task    string        `json:"task,omitempty"`
+		Repo    string        `json:"repo,omitempty"` // a part's step: the repo it works in
+		State   session.State `json:"state"`
+		Wind    string        `json:"wind,omitempty"`
+		Busy    bool          `json:"busy,omitempty"`
+		Ctx     int           `json:"ctx,omitempty"`
+		Tokens  int           `json:"tokens,omitempty"` // what the session's current conversation spent
+		Clear   string        `json:"clear,omitempty"`  // set while the session waits to be cleared
+		Call    bool          `json:"call,omitempty"`   // a session without a tab
+		Item    string        `json:"item,omitempty"`   // a step's item kind: issue, part, review
+		Caller  string        `json:"caller,omitempty"` // an expert call's calling session
+		Model   string        `json:"model,omitempty"`
+		Effort  string        `json:"effort,omitempty"`
+		Epoch   int64         `json:"epoch,omitempty"` // the session's start
+		Agents  []AgentRow    `json:"agents,omitempty"`
+		Shells  []ShellRow    `json:"shells,omitempty"`
+		Profile string        `json:"profile,omitempty"`
+		// Remote: a chat with Remote Control; Title and Bridge, its claude.ai/code session id, are set only with it.
+		Remote bool   `json:"remote,omitempty"`
+		Title  string `json:"title,omitempty"`
+		Bridge string `json:"bridge,omitempty"`
 	}
 
 	AgentRow struct {
@@ -1274,6 +1421,10 @@ type (
 		Act       *Act `json:"act,omitempty"`
 		// Part is the open part that holds the MR.
 		Part *tracker.MRPart `json:"part,omitempty" tstype:"tracker.MRPart"`
+		// Blocked is why the open MR cannot merge yet.
+		Blocked string `json:"blocked,omitempty"`
+		// ApprovalReset says a part in team review reads the lost approval.
+		ApprovalReset bool `json:"approval_reset,omitempty"`
 	}
 
 	ReleaseRow struct {
@@ -1435,6 +1586,8 @@ const (
 	CanApprove    Can = "approve"
 	CanNeedWork   Can = "need-work"
 	CanResumable  Can = "resumable"
+	CanContinue   Can = "continue"
+	CanFresh      Can = "fresh"
 )
 
 const (
@@ -1672,21 +1825,14 @@ const (
 	taskArg = card.TaskKey
 )
 
-// CoreSections are the board keys the server fills in itself, which every route reads; the pocket page reads those
-// that name its route.
+// CoreSections are the board keys the server fills in itself, which every route reads.
 func CoreSections() []features.BoardSection {
-	keys := []string{"token", "ui", "wide", "wide_mode", "user_acts", "registry", "controls", "team", routesKey, //nolint:goconst // board keys
-		keyWindow}
-	pocket := []string{"registry", "team", routesKey, keyWindow}
+	keys := []string{"token", "boot", "ui", "user_acts", "registry", "controls", "team", //nolint:goconst // board keys
+		routesKey, keyWindow}
 	out := make([]features.BoardSection, 0, len(keys))
 
 	for _, k := range keys {
-		routes := []string{features.AllRoutes}
-		if slices.Contains(pocket, k) {
-			routes = append(routes, pocketRoute)
-		}
-
-		out = append(out, features.BoardSection{Key: k, Routes: routes})
+		out = append(out, features.BoardSection{Key: k, Routes: []string{features.AllRoutes}})
 	}
 
 	return out
@@ -1731,6 +1877,16 @@ func (s *Server) SetModules(cmds []features.Command, sections []features.BoardSe
 
 	s.hub.sections = slices.Concat(CoreSections(), sections)
 }
+
+// SetRemote copies what the page shows of s's Remote Control.
+func (r *SessionRow) SetRemote(s *session.Session) {
+	if s.Remote {
+		r.Remote, r.Title, r.Bridge = true, s.Title, s.Bridge
+	}
+}
+
+// OnPhoneRun sets what runs a page command a phone posts, in place of OnDashboard's run.
+func (s *Server) OnPhoneRun(run func(cmd, arg, id string)) { s.phoneRun = run }
 
 // OnDashboard sets what the page shows and what runs one of its page commands under its id.
 func (s *Server) OnDashboard(view func(Want) Dashboard, run func(cmd, arg, id string)) {
@@ -1816,10 +1972,9 @@ func (s *Server) fill(ctx context.Context, d *Dashboard, routes []string) {
 	lap = time.Now()
 	d.Routes = routes
 	d.Token = s.token
+	d.Boot = s.cmdBoot
 	d.Window = s.limits.Window
 	d.UI = s.ui
-	d.Wide = s.wideTab()
-	d.WideMode = s.WideMode()
 	d.Registry = tracker.Reg()
 
 	if s.roles != nil {
@@ -1843,13 +1998,18 @@ func controlRows(list []features.Control) []ControlRow {
 	return out
 }
 
-// boardJSON is the page's data for scripts; its token lets them post the page's commands.
+// boardJSON is the page's data for scripts; its token, which the read-only view leaves out, lets them post the page's
+// commands.
 func (s *Server) boardJSON(w http.ResponseWriter, r *http.Request) {
 	d, ok := s.view(r.Context(), nil, []string{features.AllRoutes})
 	if !ok {
 		http.Error(w, "patrol is not running", http.StatusServiceUnavailable)
 
 		return
+	}
+
+	if entryPointOf(r.Context()) == entryView {
+		d.Token = ""
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -1887,20 +2047,18 @@ func (s *Server) commandPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if onPhone(r.Context()) {
-		if err := s.phoneCommand(r.Context(), cmd, args); err != nil {
-			s.refusePhone(w, r, http.StatusForbidden, err.Error())
-
-			return
-		}
+	if s.refuseAccessOff(w, r, cmd, args) {
+		return
 	}
 
-	s.notePhoneCommand(r.Context(), cmd, s.runCommand(w, cmd, &c, args), args)
+	s.notePhoneCommand(r.Context(), cmd, s.runCommand(w, cmd, &c, args, onPhone(r.Context())), args)
 }
 
 // runCommand renders args through the command's fields and runs the line under a new id, which the answer carries and it
 // returns; "" when nothing ran.
-func (s *Server) runCommand(w http.ResponseWriter, cmd string, c *features.Command, args map[string]json.RawMessage) string {
+func (s *Server) runCommand(w http.ResponseWriter, cmd string, c *features.Command, args map[string]json.RawMessage,
+	phone bool,
+) string {
 	arg, err := c.Line(args)
 
 	limit := maxArg
@@ -1926,7 +2084,13 @@ func (s *Server) runCommand(w http.ResponseWriter, cmd string, c *features.Comma
 	}
 
 	id := s.cmdBoot + "-" + strconv.FormatInt(s.cmdSeq.Add(1), 10)
-	s.run(cmd, arg, id)
+
+	run := s.run
+	if phone && s.phoneRun != nil {
+		run = s.phoneRun
+	}
+
+	run(cmd, arg, id)
 
 	w.Header().Set("Content-Type", "application/json")
 	s.writeJSON(w, Reply{OK: true, ID: id, Flash: strings.TrimSpace(cmd+" "+echo(arg)) + " sent"})

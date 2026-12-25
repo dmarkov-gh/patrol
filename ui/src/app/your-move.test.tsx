@@ -1,42 +1,21 @@
 import * as DM from '@radix-ui/react-dropdown-menu'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { BOARD_SECTIONS } from '../api/manifest'
 import { ColPick, WaitUserAction } from '../api/tracker'
-import { TEST_NICKS, testArea, testBoard } from '../fixtures/test-board'
-import { garageAnchor, openIssueGroups, waitingMoves, yourMove } from '../lib/board'
-import { normalize } from '../lib/store'
+import { testArea, testBoard } from '../fixtures/test-board'
+import { garageAnchor, waitingMoves, yourMove } from '../lib/board'
 import { shipAsks, shipTasks, tasksStage } from '../features/tasks'
 import { leaderName, STEWARD } from '../pages/leader/leader'
-import { stateLabel, stepText } from '../pages/steward/shared'
 import { PlannerQuestion } from '../pages/task/planner-ask'
 import { GridSpots } from '../scene/spots'
 import { dropLocks } from '../ui/held'
-import { moveCount, moveGroups, YourMoveList } from './your-move'
+import { PanelContext } from '../lib/panel'
+import { moveCount, moveGroups, OfferAnswer, YourMoveList } from './your-move'
 
 import type * as bus from '../api/bus'
 import type { State } from '../api/tracker'
-import type {
-  Cause,
-  PocketAgent,
-  PocketApproval,
-  PocketArea,
-  PocketAsk,
-  PocketCard,
-  PocketCritter,
-  PocketEpic,
-  PocketExtra,
-  PocketHead,
-  PocketOption,
-  PocketPart,
-  PocketProposal,
-  PocketStep,
-  PocketTask,
-  PocketTaskGroup,
-  PocketTaskRow,
-  PocketWaiting,
-} from '../api/web'
+import type { Cause } from '../api/web'
 import type { ItemView } from '../lib/cards'
 import type { Board, InstructionRow, IssueRow, Move, Proposal, TaskRow } from '../lib/types'
 
@@ -100,6 +79,7 @@ const row = (key: string, over: Partial<TaskRow> = {}): TaskRow =>
     line: 'working',
     tone: 'work',
     planner: false,
+    can: {},
     ...over,
   }) as TaskRow
 
@@ -389,9 +369,8 @@ describe('issue asks in Your move', () => {
     expect(entries.find(e => e.title === 'Run the deploy')?.verb).toBe('Approve, rework or wontfix')
   })
 
-  it('shows the dir and the command in the block, with Done and Refuse, and the card holds it as plain text', () => {
+  it('shows the dir and the command in the block, with Done and Refuse', () => {
     const entry = group(leaderName(testBoard(), STEWARD)).find(e => e.title === 'Run the deploy')
-    expect(entry?.card?.commands).toEqual(['cd /repo && make deploy'])
     render(<>{entry?.below}</>)
     expect(screen.getByText('cd /repo && make deploy').tagName).toBe('PRE')
     expect(screen.getByRole('button', { name: 'Done' })).toBeTruthy()
@@ -405,306 +384,6 @@ describe('issue asks in Your move', () => {
   it('lists an after:land ask an agent filed on its landed issue', () => {
     const titles = moveGroups(withIssueAsk('landed')).flatMap(([, entries]) => entries.map(e => e.title))
     expect(titles).toContain('Run the deploy')
-  })
-})
-
-describe('pocket actions of each row', () => {
-  const actOf = (b: Board, key: string) =>
-    moveGroups(b)
-      .flatMap(([, entries]) => entries)
-      .find(e => e.key === key)?.card?.act
-  const options = ['approve', 'reply', 'drop', 'land', 'ship', 'post'].map(action => ({
-    key: action,
-    label: action + ' it',
-    action,
-  }))
-  const keysOf = (act: ReturnType<typeof actOf>) => (act?.kind === 'answer' ? act.options.map(o => o.key) : undefined)
-
-  it.each([
-    ['groom', ['approve', 'reply', 'drop'], 'Groom of #7'],
-    ['mockup', ['approve', 'reply', 'drop'], 'Mockup of #7'],
-    ['mockup', ['reply', 'drop'], 'Question of #7'],
-    ['review', ['continue', 'accept'], 'Rounds cap of #7'],
-    ['review', ['land', 'reply', 'drop'], 'Land of #7'],
-  ])('gives an issue ask of the %s step with %j its act, named %s', (step, actions, lead) => {
-    const issue = issueRow('asking')
-    const trail = [{ id: 70, attempt: 1, step, round: 1, role: 'lead', started: 1 }]
-    const asked = actions.map(action => ({ key: action, label: action, action }))
-    const b = testBoard({
-      steward: { issues: issue.flow ? [{ ...issue, flow: { ...issue.flow, trail } }] : [] },
-      moves: [
-        move({ id: 17, kind: 'question', sender: 'steward', item: 7, item_kind: 'issue', step: 70, options: asked }),
-      ],
-    })
-    expect(actOf(b, 'issue7')).toEqual({ kind: 'issue', ask: 17, issue: 7, lead, question: 'ask' })
-  })
-
-  it('gives a planner question its options but land, ship, post and drop, and a text', () => {
-    const b = testBoard({
-      tasks: [{ key: 'K-7', summary: 'K-7 summary', stage: 'design', parts: [] }],
-      moves: [{ ...plannerQuestion('K-7'), options: [...hqOptions, ...options] }],
-    })
-    const act = actOf(b, 'K-7:planner')
-    const mac = 'drop it, land it, ship it, post it'
-    expect(act).toMatchObject({ kind: 'answer', ask: 9, task: 'K-7', mac, question: hqText })
-    expect(keysOf(act)).toEqual(['now', 'wait', 'approve', 'reply'])
-  })
-
-  it('gives a part question, a proposal and an instruction none, each with its own reason', () => {
-    const b = testBoard({
-      tasks: [{ key: 'K-1', summary: 'K-1 summary', stage: 'parts', parts: [part(8, { state: 'asking' })] }],
-      moves: [
-        move({ id: 11, kind: 'question', sender: 'foreman', item: 8, item_kind: 'part', task: 'K-1', options }),
-        move({ id: 15, kind: 'proposal', ref: 'proposal:1' }),
-        move({ id: 16, kind: 'instruction', ref: 'instruction:3' }),
-      ],
-    })
-    const entries = moveGroups(b).flatMap(([, list]) => list)
-    expect(entries.map(e => e.key)).toEqual(['K-1:8', 'proposal15', 'instruction3'])
-    expect(entries.map(e => e.card?.act)).toEqual([undefined, undefined, undefined])
-    expect(new Set(entries.map(e => e.card?.mac).filter(Boolean)).size).toBe(3)
-  })
-
-  it('gives an action Done only with no command and no bind, and an approval ask none', () => {
-    const issue = issueRow('working')
-    const approvals = [{ bind: 'before:code', by: 'user', asked: 1, step: 'plan', ask: 4, open: true }]
-    const b = testBoard({
-      steward: { issues: issue.flow ? [{ ...issue, flow: { ...issue.flow, approvals } }] : [] },
-      moves: [
-        move({ id: 1 }),
-        move({ id: 2, command: 'make prune' }),
-        move({ id: 3, item: 7, item_kind: 'issue', bind: 'after:land' }),
-        move({ id: 4, item: 7, item_kind: 'issue', bind: 'before:code' }),
-      ],
-    })
-    expect(actOf(b, 'ask1')).toMatchObject({ kind: 'ask', ask: 1, done: true })
-    expect(actOf(b, 'ask2')).toMatchObject({ kind: 'ask', ask: 2, done: false })
-    expect(actOf(b, 'ask3')).toMatchObject({ kind: 'ask', ask: 3, done: false })
-    expect(actOf(b, 'ask4')).toBeUndefined()
-  })
-
-  it('marks a message, an unseen review and fresh news read, the news up to the last one shown', () => {
-    const b = testBoard({
-      groups: [
-        {
-          name: 'Backlog',
-          open: true,
-          tasks: [
-            row('K-4', { you: true, fresh: true, seen_id: 12, news: ['MR merged'] }),
-            row('K-5', { you: true, fresh: true, news: [] }),
-          ],
-        },
-      ],
-      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-      leaders: [
-        { role: 'inspector', cards: [{ id: 9, title: 'Review', column: ColPick, extra: { unseen: true } }] },
-      ] as unknown as Board['leaders'],
-      moves: [move({ id: 5, kind: 'message' })],
-    })
-    const call = (key: string) => {
-      const act = actOf(b, key)
-      return act?.kind === 'read' ? act.call : undefined
-    }
-    expect(call('K-4')).toEqual({ cmd: 'seen', args: { task: 'K-4', upto: 12 } })
-    expect(call('K-5')).toBeUndefined()
-    expect(call('review9')).toEqual({ cmd: 'review-seen', args: { ids: [9] } })
-    expect(call('message5')).toEqual({ cmd: 'delivery-read', args: { ids: [5] } })
-  })
-
-  it('approves a design only with its split and hash on the board', () => {
-    const b = movesBoard()
-    const api = {
-      name: 'api',
-      title: 'Add the query',
-      repo: 'g/lesson',
-      branch: 'api',
-      items: [],
-      done_when: [],
-      size: 'S',
-    }
-    const design = { parts: [api] }
-    expect(actOf(b, 'K-1:design')).toBeUndefined()
-    expect(actOf({ ...b, designs: { 'K-1': design } }, 'K-1:design')).toBeUndefined()
-    const whole = { ...design, hash: 'a1' }
-    expect(actOf({ ...b, designs: { 'K-1': whole } }, 'K-1:design')).toEqual({
-      kind: 'design',
-      task: 'K-1',
-      hash: 'a1',
-      design: whole,
-      locked: undefined,
-    })
-  })
-})
-
-// Cuts a value to the keys of a generated pocket type; a key the type gains or loses fails to compile.
-const cut =
-  <T,>(keys: { [K in keyof T]-?: 1 | ((v: unknown) => unknown) }) =>
-  (v: unknown): unknown => {
-    const of = new Map<string, unknown>(Object.entries(keys))
-    const one = (x: unknown) =>
-      Object.fromEntries(
-        Object.entries(x ?? {})
-          .filter(([k]) => of.has(k))
-          .map(([k, f]) => {
-            const deeper = of.get(k)
-            return [k, typeof deeper === 'function' && f !== undefined ? deeper(f) : f]
-          }),
-      )
-    return Array.isArray(v) ? v.map(one) : one(v)
-  }
-
-const pocketWaiting = cut<PocketWaiting>({ reason: 1, ref: 1 })
-const pocketAsk = cut<PocketAsk>({
-  id: 1,
-  question: 1,
-  options: cut<PocketOption>({ key: 1, label: 1, action: 1 }),
-  answered: 1,
-})
-const pocketCard = cut<PocketCard>({
-  ...{ id: 1, kind: 1, category: 1, origin: 1, title: 1, repo: 1, size: 1, created: 1, updated: 1, state: 1 },
-  ...{ attempt: 1, column: 1, held: 1, held_for: 1, frozen: 1, slot_wait: 1, queue: 1, next_step: 1 },
-  ...{ preparing: 1, move: 1, landing: 1, waiting: pocketWaiting, ask: pocketAsk },
-  extra: cut<PocketExtra>({ author: 1, unseen: 1 }),
-  approvals: cut<PocketApproval>({ bind: 1, by: 1, step: 1, ask: 1, open: 1, handed: 1 }),
-  trail: cut<PocketStep>({ id: 1, attempt: 1, step: 1, round: 1, result: 1, started: 1, ended: 1 }),
-})
-const POCKET_CUTS: Record<string, (v: unknown) => unknown> = {
-  leaders: cut<PocketHead>({ role: 1, name: 1, intake: 1, cards: pocketCard }),
-  tasks: cut<PocketTask>({
-    ...{ key: 1, summary: 1, stage: 1, asks: 1, design: 1, planner: 1 },
-    parts: cut<PocketPart>({ id: 1, name: 1, repo: 1, title: 1, state: 1, waiting: pocketWaiting, asks: pocketAsk }),
-  }),
-  groups: cut<PocketTaskGroup>({
-    ...{ name: 1, open: 1 },
-    tasks: cut<PocketTaskRow>({
-      ...{ key: 1, summary: 1, line: 1, stage: 1, tone: 1, planner: 1, you: 1, asks: 1, stopping: 1, chat: 1 },
-      ...{ news: 1, fresh: 1, seen_id: 1, can: 1, epic: cut<PocketEpic>({ design: 1 }) },
-    }),
-  }),
-  areas: cut<PocketArea>({
-    area: cut<PocketAgent>({ agent: 1, name: 1, title: 1, critter: cut<PocketCritter>({ kind: 1, name: 1 }) }),
-  }),
-  proposals: cut<PocketProposal>({
-    ...{ id: 1, owner: 1, author: 1, target: 1, repo: 1, branch: 1, path: 1, why: 1, state: 1, stale: 1 },
-  }),
-}
-
-// The core keys the server names pocket itself (CoreSections), then the modules' ones.
-const onPocket = (key: string) =>
-  ['registry', 'team', 'routes', 'window', 'leaders'].includes(key) ||
-  Object.entries(BOARD_SECTIONS).some(([k, s]) => k === key && s.routes.some((r: string) => r === 'pocket'))
-
-describe('the rows of a pocket stream', () => {
-  const issue = (id: number, state: State, over: object = {}) => ({
-    ...issueRow(state).flow,
-    ...{ id, state, title: 'issue ' + id, tree: '/t', base: 'abc', files: ['a.go'] },
-    ...over,
-  })
-  const step = (id: number, name: string, ended?: number) => ({
-    ...{ id, attempt: 1, step: name, round: 1, role: 'lead', started: now - 60, ended, session: 'item:7:lead:1' },
-  })
-  const options = [{ key: 'Go', label: 'Go', action: 'approve' }]
-  const cards = [
-    issue(1, 'asking', { trail: [step(70, 'groom', now)] }),
-    issue(2, 'working', {
-      trail: [step(71, 'code')],
-      approvals: [{ bind: 'before:code', by: 'user', ask: 4, open: true }],
-    }),
-    issue(3, 'new', { trail: [step(72, 'triage')] }),
-    issue(4, 'waiting', { waiting: { reason: 'dep', ref: '#2' } }),
-    issue(5, 'groomed', { queue: 2 }),
-    issue(6, 'working', { slot_wait: true }),
-    issue(18, 'landed', { ask: { id: 90, at: now, question: 'Look at it?', options } }),
-    issue(9, 'landed'),
-    issue(10, 'working', { held: 'lost its lane: twice' }),
-  ]
-  const head = { intake: true, slots: 2, used: 1, busy: 1 }
-  const review = { ...issue(20, 'working'), title: 'Review', column: ColPick, repo: 'g/lesson' }
-  const full = () =>
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-    testBoard({
-      ...movesBoard(),
-      steward: undefined,
-      areas: board().areas,
-      groups: [
-        ...movesBoard().groups,
-        {
-          name: 'Epics',
-          open: false,
-          tasks: [row('E-1', { you: true, line: 'design', epic: { design: true, done: 0, total: 0, children: [] } })],
-        },
-        {
-          name: 'Ready',
-          open: true,
-          tasks: [row('K-6', { you: true, fresh: true, seen_id: 12, news: ['MR merged'] })],
-        },
-      ].map(g => ({ ...g, tasks: g.tasks.map(t => Object.assign({ can: {}, news: [] }, t)) })),
-      sessions: [{ name: 'item:3:lead:1', kind: 'step', state: 'running' }],
-      leaders: [
-        { ...head, role: 'steward', name: TEST_NICKS.steward, cards },
-        {
-          ...head,
-          role: 'inspector',
-          name: TEST_NICKS.inspector,
-          cards: [{ ...review, extra: { author: 'anna', unseen: true } }],
-        },
-      ],
-      proposals: [
-        {
-          id: 1,
-          owner: 'issue:2',
-          author: 'keeper',
-          target: 'file',
-          path: 'f1.yml',
-          why: 'why',
-          state: 'open',
-          at: now,
-        },
-      ],
-      moves: [
-        plannerQuestion('K-3'),
-        move({ id: 4, item: 2, item_kind: 'issue', bind: 'before:code' }),
-        move({ id: 11, kind: 'question', sender: 'foreman', item: 8, item_kind: 'part', task: 'K-2', options }),
-        move({ id: 12, kind: 'question', sender: 'steward', item: 1, item_kind: 'issue', step: 70, options }),
-        move({ id: 14, sender: 'keeper', command: 'make prune', dir: '/repo' }),
-        move({ id: 15, kind: 'proposal', ref: 'proposal:1' }),
-        move({ id: 16, kind: 'message', sender: 'guard' }),
-      ],
-    } as unknown as Parameters<typeof testBoard>[0])
-  const pocket = () =>
-    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-    Object.fromEntries(
-      Object.entries(full())
-        .filter(([k]) => onPocket(k))
-        .map(([k, v]) => [k, POCKET_CUTS[k]?.(v) ?? v]),
-    ) as unknown as Board
-  // What the phone draws of a row: the menu's own blocks stay out.
-  const drawn = (b: Board) =>
-    moveGroups(b).map(([label, entries]) => [label, entries.map(e => ({ ...e, below: undefined, action: undefined }))])
-
-  it('match the full board’s, actions included, and each has an action or a reason', () => {
-    const rows = drawn(normalize(pocket()))
-    expect(rows).toEqual(drawn(normalize(full())))
-    const mute = moveGroups(normalize(full())).flatMap(([, entries]) =>
-      entries.filter(e => !e.card?.act && !e.card?.mac),
-    )
-    expect(mute.map(e => e.key)).toEqual([])
-    const keys = rows.flatMap(([, entries]) => (Array.isArray(entries) ? entries.map(e => String(e.key)) : []))
-    for (const key of ['K-1:design', 'K-2:7', 'K-2:8', 'K-3:planner', 'E-1:design', 'K-6', 'proposal1', 'review20'])
-      expect(keys).toContain(key)
-    for (const key of ['issue1', 'issue18', 'ask4', 'ask14', 'message16']) expect(keys).toContain(key)
-  })
-
-  it('put every other open issue in its group in the same words, a step without sessions grooming it', () => {
-    const groups = (b: Board) =>
-      Object.entries(openIssueGroups(b.steward.issues)).map(([k, issues]) => [
-        k,
-        issues.map(i => [i.id, stateLabel(i), stepText(i)]),
-      ])
-    const b = normalize(pocket())
-    expect(groups(b)).toEqual(groups(normalize(full())))
-    expect(openIssueGroups(b.steward.issues).work.map(i => i.id)).toContain(3)
-    expect(b.steward.issues.filter(i => i.grooming).map(i => i.id)).toEqual([3])
   })
 })
 
@@ -733,6 +412,44 @@ describe('proposals and instructions in Your move', () => {
     moveGroups(b)
       .find(([l]) => l === label)?.[1]
       .map(e => e.title) ?? []
+
+  it('shows a recommended setting with Apply and Reject inside its row', () => {
+    const setting = {
+      agent: 'renovator',
+      key: 'issues.parallel',
+      now: '2',
+      value: '3',
+      why: 'slots wait',
+      reading: '14 queued',
+      expect: 'shorter wait',
+      risk: 'more memory',
+      read_after: '24h',
+    }
+    const patch = '--- a/config.yml\n+++ b/config.yml\n@@ -1 +1 @@\n-  parallel: 2\n+  parallel: 3\n'
+    const b = testBoard({
+      proposals: [proposal(1, { path: 'config.yml', current: 'abc', patch, setting })],
+      moves: [move({ id: 5, kind: 'proposal', ref: 'proposal:1' })],
+    })
+    const entry = moveGroups(b).find(([l]) => l === 'Files')?.[1][0]
+    expect([entry?.title, entry?.stay, entry?.rows]).toEqual(['issues.parallel 2 → 3', true, [5]])
+    const refused = { ...b, proposals: [proposal(1, { setting, error: 'would also change x' })] }
+    expect(titles(refused, 'Files')).toEqual(['issues.parallel 2 → 3'])
+    const picked = vi.fn()
+    const { container } = render(
+      <div role="menuitem" tabIndex={-1} onClick={picked} onKeyDown={picked}>
+        {entry?.below}
+      </div>,
+    )
+    for (const text of ['14 queued', 'shorter wait', 'more memory', 'parallel: 3']) {
+      expect(container.textContent).toContain(text)
+    }
+    fireEvent.click(screen.getByRole('button', { name: /Reject/ }))
+    expect(screen.queryByRole('button', { name: /issues\.parallel → 3\?/ })).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Apply/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Confirm(?!.*Reject)/ }))
+    expect(picked).not.toHaveBeenCalled()
+    expect(runMock).toHaveBeenCalledWith('proposal-apply', { id: 1, sha256: 'abc' })
+  })
 
   it('shows the rows that have an open delivery, whatever their state', () => {
     const b = testBoard({
@@ -771,11 +488,7 @@ describe('proposals and instructions in Your move', () => {
     })
     expect(titles(b, leaderName(b, STEWARD))).toEqual([])
     const entry = moveGroups(b).find(([l]) => l === 'Tasks')?.[1][0]
-    expect([entry?.title, entry?.to, entry?.card?.act]).toEqual([
-      'One upload path',
-      '#/patrol/instructions#offer-2',
-      undefined,
-    ])
+    expect([entry?.title, entry?.to]).toEqual(['One upload path', '#/patrol/instructions#offer-2'])
     runMock.mockClear()
     localStorage.clear()
     render(<>{entry?.below}</>)
@@ -791,6 +504,25 @@ describe('proposals and instructions in Your move', () => {
     runMock.mockClear()
     fireEvent.click(await screen.findByText('Start'))
     await waitFor(() => expect(runMock).toHaveBeenCalledWith('request-start', { id: 2 }))
+  })
+
+  it.each([
+    ['Bridge', false, undefined, 1],
+    ['the panel', true, undefined, 0],
+    ['a menu in Bridge', false, 'menu', 0],
+  ])("passes the keys of an offer's buttons to the page in Bridge only: %s", (_, panel, role, reached) => {
+    const onKey = vi.fn()
+    addEventListener('keydown', onKey)
+    onTestFinished(() => removeEventListener('keydown', onKey))
+    render(
+      <PanelContext value={panel}>
+        <div role={role}>
+          <OfferAnswer offer={{ id: 2, title: 'One upload path', why: '', from: 'foreman', at: now, requests: [] }} />
+        </div>
+      </PanelContext>,
+    )
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Start/ }), { key: 'ArrowRight', code: 'ArrowRight' })
+    expect(onKey).toHaveBeenCalledTimes(reached)
   })
 
   it('answers an offer of guides with Not now and no reason', async () => {
@@ -934,7 +666,7 @@ describe('every delivery to the user in Your move', () => {
           slots: 1,
           used: 1,
           busy: 0,
-          cards: [{ id: 9, title: 'Review', column: ColPick }],
+          cards: [{ id: 9, title: 'Review', column: ColPick, asks: [{ id: 3, answered: false }] }],
         },
       ],
       moves: [move({ id: 3, kind: 'question', sender: 'inspector', item: 9, item_kind: 'review' })],
@@ -943,6 +675,7 @@ describe('every delivery to the user in Your move', () => {
       .filter(([, entries]) => entries.length)
       .map(([label]) => label)
     expect(labels).toEqual(['MRs', 'Reviews', 'Deploys'])
+    expect(moveGroups(b).find(([label]) => label === 'Reviews')?.[1][0]?.rows).toEqual([3])
     expect(yourMove(b).moves).toEqual([])
     expect(moveCount(moveGroups(b))).toBe(3)
     const verbs = moveGroups(b).flatMap(([, entries]) => entries.map(e => e.verb))
@@ -1025,6 +758,14 @@ describe('messages to the user in Your move', () => {
     render(<>{entry.action}</>)
     fireEvent.click(screen.getByRole('button', { name: /Read/ }))
     expect(runMock).toHaveBeenCalledWith('delivery-read', { ids: [5] })
+  })
+
+  it('draws a markdown title as plain text', () => {
+    const b = board()
+    b.moves = [message(5, { text: '**Deploy** of `core` failed' })]
+    const { container } = menu(b)
+    expect(container.ownerDocument.body.textContent).toContain('Deploy of core failed')
+    expect(container.ownerDocument.body.textContent).not.toContain('**')
   })
 
   it('links a reply from a non-area sender to its task or issue', () => {
@@ -1139,6 +880,32 @@ describe('messages to the user in Your move', () => {
     expect(screen.queryByRole('button', { name: /^Ship it/ })).toBeNull()
   })
 
+  it("ships a part's blockers question on the second press", async () => {
+    const options = [{ key: 'Ship', label: 'Ship it with the blockers', action: 'land' }]
+    const b = testBoard({
+      tasks: [{ key: 'K-1', summary: 'K-1 summary', stage: 'parts', parts: [part(8, { state: 'asking' })] }],
+      moves: [
+        move({
+          id: 31,
+          kind: 'question',
+          sender: 'foreman',
+          item: 8,
+          item_kind: 'part',
+          task: 'K-1',
+          text: 'Blockers are open',
+          expects: 'answer',
+          blocks: { question: { text: 'Blockers are open', options } },
+        }),
+      ],
+    })
+    answerAskMock.mockClear()
+    menu(b)
+    fireEvent.click(screen.getByRole('button', { name: /^Ship it/ }))
+    expect(answerAskMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm: Ship with the blockers?' }))
+    await waitFor(() => expect(answerAskMock).toHaveBeenCalledWith(31, 'Ship', ''))
+  })
+
   it('groups by sender, the newest first', () => {
     const b = board()
     b.moves = [message(3, { sender: 'keeper' }), message(2), message(1)]
@@ -1186,7 +953,7 @@ describe('agent asks in Your move', () => {
 
   it('lists them in the Area agents group with the agent and a link to its page', () => {
     expect(entries().map(e => e.title)).toEqual(['Bash(*) is allowed everywhere', 'Prune the worktrees'])
-    expect(entries().map(e => e.to)).toEqual(['#/team/guard', '#/team/keeper'])
+    expect(entries().map(e => e.to)).toEqual(['#/team/guard#st-area-asks', '#/team/keeper#st-area-asks'])
     expect(entries().map(e => e.verb)).toEqual(['Do what the agent asks', 'Run the command'])
     expect(entries().map(e => e.tone)).toEqual(['you', 'you'])
     const { container } = render(<>{entries()[1].meta}</>)
@@ -1204,6 +971,33 @@ describe('agent asks in Your move', () => {
     expect(container.querySelector('pre')).toBeNull()
     expect(screen.getByRole('textbox', { name: 'Reply to ask 1' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Reply…' })).toBeNull()
+  })
+
+  it('draws the options, the page link and the shots of a decision', () => {
+    const b = board()
+    const options = [
+      { key: 'keep', label: 'Keep' },
+      { key: 'drop', label: 'Drop' },
+    ]
+    const file = (id: string) => ({ kind: 'file', id })
+    b.moves = [
+      move({
+        id: 4,
+        options,
+        blocks: {
+          question: { text: 'ask', options, pick: 'keep', free: true },
+          facts: { page: 'http://localhost:5173/board' },
+          refs: [file('1-a.png'), file('2-b.png'), { kind: 'item', id: '5' }],
+        },
+      }),
+    ]
+    const [entry] = entries(b)
+    expect(entry.verb).toBe('Pick an option')
+    const { container } = render(<>{entry.below}</>)
+    expect(screen.getByRole('button', { name: /^Keep.*pick$/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Drop' })).toBeTruthy()
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('http://localhost:5173/board')
+    expect(screen.getAllByAltText('Shot of the page')).toHaveLength(2)
   })
 
   it('links an ask from a subscription to the Patrol page and shows its name', () => {

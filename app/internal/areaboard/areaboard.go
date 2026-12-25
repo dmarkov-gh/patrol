@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"patrol/internal/area"
+	"patrol/internal/boardhealth"
 	"patrol/internal/bus"
 	"patrol/internal/dashboard"
 	"patrol/internal/features"
 	"patrol/internal/jobrun"
 	"patrol/internal/journal"
+	"patrol/internal/leader"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
@@ -163,11 +165,42 @@ func (b *Board) Cards(ctx context.Context, d *web.Dashboard, runs *area.Runs, sc
 			c.Cites = *p
 		}
 
+		if leader.IsLeader(a.Agent) {
+			if c.Health, err = health(ctx, ro, a.Agent); err != nil {
+				return nil, err
+			}
+		}
+
 		jobs[a.Agent] = c.Jobs
 		d.Areas = append(d.Areas, c)
 	}
 
 	return jobs, b.h.AreaWaits(ctx, d, runs)
+}
+
+func health(ctx context.Context, ro *sql.DB, who string) (*web.BoardHealth, error) {
+	found, err := boardhealth.Standing(ctx, ro, who)
+	if err != nil {
+		return nil, err
+	}
+
+	read, err := boardhealth.Readings(ctx, ro, who, time.Now())
+	if err != nil {
+		return nil, err
+	}
+
+	out := &web.BoardHealth{}
+
+	for i := range read {
+		out.Figures = append(out.Figures, web.HealthFigure(read[i]))
+	}
+
+	for i := range found {
+		f := &found[i]
+		out.Findings = append(out.Findings, web.HealthFinding{Rule: f.Rule, Subject: f.Subject, Text: f.Text, Since: f.Since})
+	}
+
+	return out, nil
 }
 
 // banterPages is the windows a banter page reads of each source: one and the rows at the cursor's own time.

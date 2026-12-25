@@ -143,15 +143,25 @@ func TestOpenEpics(t *testing.T) {
 		{Key: "DEMO-4", Epic: true, Status: new("In Progress"), PlannerRan: true, Asks: true},
 		{Key: "DEMO-5", Epic: true, Status: new("In Progress"), PlannerRan: true},
 		{Key: "DEMO-6", Epic: true, Status: new("In Progress")},
+		{Key: "DEMO-7", Epic: true, Status: new("To Do")},
+		{Key: "DEMO-8", Epic: true, Status: new("To Do"), Chat: "chat-1"},
 	}
 	b.Actions = map[string]Action{"DEMO-6": {Cmd: "start", State: "queued"}}
+	b.Sessions = []session.Session{{Name: "DEMO-7", Task: "DEMO-7", Wind: session.WindAsked}}
 
-	open := map[string]bool{}
+	open := map[string]string{}
+
 	for _, e := range openEpics(&b, "") {
-		open[e.Key] = e.Can[dispatch.CmdStart]
+		open[e.Key] = e.Why
+
+		if e.Can[dispatch.CmdStart] != (e.Why == "") {
+			t.Errorf("%s: can %v, why %q", e.Key, e.Can, e.Why)
+		}
 	}
 
-	if want := map[string]bool{"DEMO-1": true, "DEMO-5": true, "DEMO-6": false}; !maps.Equal(open, want) {
+	want := map[string]string{"DEMO-1": "", "DEMO-5": "", "DEMO-6": "start is queued",
+		"DEMO-7": "stopping: DEMO-7 saving", "DEMO-8": "its research chat is open"}
+	if !maps.Equal(open, want) {
 		t.Errorf("open epics %v, want %v", open, want)
 	}
 
@@ -225,10 +235,67 @@ func TestEndCanRelease(t *testing.T) {
 		t.Errorf("holds: can %v hold %q", row.Can[dispatch.CmdRelease], row.Hold)
 	}
 
-	task.Stage = new(tasks.StageParts)
+	b.Holds, task.Foreign = nil, true
+
+	if _, row := taskRow(&b, &task, taskInfo{}); row.Can[dispatch.CmdRelease] {
+		t.Errorf("foreign task: can %v", row.Can)
+	}
+
+	done := tasks.Task{Key: "DEMO-1", Status: new("In Progress"), Stage: new(tasks.StageDone), Card: true, Foreign: true}
+	if n := AsksYou([]tasks.Task{done}, nil, nil, nil, &b.Statuses); n != 0 {
+		t.Errorf("foreign done task: %d asks", n)
+	}
+
+	task.Stage, task.Foreign = new(tasks.StageParts), false
+	b.Holds = map[string][]string{}
 
 	if _, row := taskRow(&b, &task, taskInfo{}); row.Can[dispatch.CmdRelease] || len(row.Hold) != 0 {
 		t.Errorf("unreleasable stage: can %v hold %q", row.Can[dispatch.CmdRelease], row.Hold)
+	}
+
+	epicCanRelease(t)
+}
+
+// epicCanRelease checks the release and purge buttons of epic rows and the ask a finished one adds.
+func epicCanRelease(t *testing.T) {
+	t.Helper()
+
+	done, open := []tasks.EpicChild{{Status: "Done"}}, []tasks.EpicChild{{Status: "Done"}, {Status: "To Do"}}
+
+	for name, c := range map[string]struct {
+		status, stage  string
+		led            bool
+		children       []tasks.EpicChild
+		holds          []string
+		release, purge bool
+		asks           int
+		foreign        bool
+	}{
+		"all done":       {status: "In Progress", led: true, children: done, release: true, asks: 1},
+		"foreign":        {status: "In Progress", led: true, children: done, foreign: true},
+		"foreign closed": {status: "Done", led: true, children: open, foreign: true, purge: true},
+		"open child":     {status: "In Progress", led: true, children: open},
+		"no children":    {status: "In Progress", led: true},
+		"pending design": {status: "In Progress", stage: tasks.StageDesign, led: true, children: done},
+		"held":           {status: "In Progress", led: true, children: done, holds: []string{"Next item #1"}, asks: 1},
+		"closed in Jira": {status: "Done", led: true, children: done, purge: true},
+		"closed, held":   {status: "Done", led: true, children: done, holds: []string{"Next item #1"}, asks: 1},
+		"unled":          {status: "Done", children: done},
+	} {
+		st := tasktracker.Statuses{Start: "In Progress", Done: []string{"Done"}}
+		epic := tasks.Task{Key: "DEMO-10", Epic: true, Led: c.led, Status: &c.status, Stage: &c.stage, Children: c.children, Planner: c.status != "Done", Foreign: c.foreign}
+
+		b := newKeeper("").b
+		b.Statuses, b.Holds = st, map[string][]string{"DEMO-10": c.holds}
+
+		_, row := taskRow(&b, &epic, taskInfo{})
+		if row.Can[dispatch.CmdRelease] != c.release || row.Can[dispatch.CmdPurge] != c.purge {
+			t.Errorf("%s: can %v", name, row.Can)
+		}
+
+		if n := AsksYou([]tasks.Task{epic}, nil, nil, b.Holds, &st); n != c.asks {
+			t.Errorf("%s: %d asks, want %d", name, n, c.asks)
+		}
 	}
 }
 
@@ -283,12 +350,31 @@ func viewsOfDone(t *testing.T, holds []string, want *doneView) {
 func TestHeldDoneTaskShownInWork(t *testing.T) {
 	t.Parallel()
 
-	viewsOfDone(t, []string{"open MR", "Next item #1, the planner closes or drops it: x"},
-		&doneView{stage: tasks.StageRelease, line: "tick Next item", tone: toneYou, label: askLabel})
+	viewsOfDone(t, []string{"open MR", "Next item #1, tick or drop it: x"},
+		&doneView{stage: tasks.StageRelease, line: "tick Next item", tone: toneYou, label: askLabel, asks: 1})
 	viewsOfDone(t, []string{"open MR"},
 		&doneView{stage: tasks.StageRelease, line: "release held", tone: toneIdle})
 	viewsOfDone(t, nil, &doneView{stage: tasks.StageDone, line: tasks.StageDone, label: askLabel, tone: toneDone, release: true,
 		purge: true, asks: 1})
+
+	b := newKeeper("").b
+	b.Statuses = tasktracker.Statuses{Start: "In Progress", Done: []string{"Done"}}
+	b.Holds = map[string][]string{"DEMO-1": {"Next item #1, tick or drop it: x"}}
+	closed := tasks.Task{Key: "DEMO-1", Status: new("Done"), Stage: new(tasks.StageParts), Card: true}
+
+	_, row := taskRow(&b, &closed, taskInfo{})
+	if row.Stage != tasks.StageRelease || row.Line != nextLine || !row.You || !row.Closed || len(row.Hold) != 1 ||
+		row.Can[dispatch.CmdRelease] || row.Can[dispatch.CmdPurge] {
+		t.Errorf("closed in Jira: row %+v", row)
+	}
+
+	for _, asks := range []bool{false, true} {
+		closed.Asks = asks
+
+		if n := AsksYou([]tasks.Task{closed}, nil, nil, b.Holds, &b.Statuses); n != 1 {
+			t.Errorf("closed in Jira, planner asks %v: %d asks, want 1", asks, n)
+		}
+	}
 }
 
 // The row carries the stage, which its line shows; a task with no row reads idle.
@@ -940,13 +1026,42 @@ func TestDashboardResearch(t *testing.T) {
 	t.Parallel()
 
 	b := Board{
-		Research: []ResearchReport{{Slug: "queue-lag", Title: "Why it lags", At: 5, Files: []string{"report.md"}}},
-		Actions:  map[string]Action{"queue-lag": {Cmd: "research-delete", State: ActionRunning}},
+		Research: []ResearchReport{{Slug: "queue-lag", Title: "Why it lags", At: 5, Files: []string{"report.md"}},
+			{Slug: "retries", Continue: true}},
+		Actions: map[string]Action{"queue-lag": {Cmd: "research-delete", State: ActionRunning}},
 	}
 
 	d := Build(&b, nil, "", &release.Tagging{})
-	if len(d.Research) != 1 || d.Research[0].Slug != "queue-lag" || d.Research[0].Title != "Why it lags" || d.Research[0].Act == nil {
+	if len(d.Research) != 2 || d.Research[0].Slug != "queue-lag" || d.Research[0].Title != "Why it lags" || d.Research[0].Act == nil {
 		t.Fatalf("research rows: %+v", d.Research)
+	}
+
+	for i, kept := range []bool{false, true} {
+		if can := d.Research[i].Can; can[web.CanContinue] != kept || !can[web.CanFresh] {
+			t.Errorf("%s can %v, want continue %v and fresh", d.Research[i].Slug, can, kept)
+		}
+	}
+}
+
+func TestRolloutRowResult(t *testing.T) {
+	t.Parallel()
+
+	checked := []rollouts.Check{{Name: "0m", Verdict: rollouts.OK}}
+	b := &Board{man: testMan, RolloutChats: map[int64]bool{1: true, 2: true, 4: true, 5: true}, Rollouts: []*rollouts.Rollout{
+		{ID: 1, Service: "a", Status: rollouts.Done, Checks: checked},
+		{ID: 2, Service: "b", Status: rollouts.Stopped, Checks: checked},
+		{ID: 3, Service: "c", Status: rollouts.Done, Checks: checked},
+		{ID: 4, Service: "d", Status: rollouts.Running, Checks: append(slices.Clone(checked), rollouts.Check{Name: "30m"})},
+		{ID: 5, Service: "e", Status: rollouts.Running, Checks: []rollouts.Check{{Name: "0m"}}},
+	}}
+
+	want := map[int64][3]bool{1: {true, true, true}, 2: {true, true, true}, 3: {false, true, true},
+		4: {false, true, false}, 5: {false, false, false}}
+
+	for _, r := range Build(b, nil, "", &release.Tagging{}).Rollouts {
+		if got := [3]bool{r.Can[web.CanContinue], r.Can[web.CanFresh], r.Can["delete"]}; got != want[r.ID] {
+			t.Errorf("rollout %d continue, fresh, delete: %v, want %v", r.ID, got, want[r.ID])
+		}
 	}
 }
 
@@ -1103,8 +1218,14 @@ func TestMRRowRepo(t *testing.T) {
 	t.Parallel()
 
 	m := &mrwatch.MROut{URL: "https://gitlab.test/g/x/-/merge_requests/7", Repo: "g/x", Reviewers: []string{"ann", "bob"}}
-	if row := mrRow(&Board{man: testMan}, m); row.Repo != "g/x" || !slices.Equal(row.Reviewers, []string{"ann", "bob"}) {
+	row := mrRow(&Board{man: testMan}, m)
+
+	if row.Repo != "g/x" || !slices.Equal(row.Reviewers, []string{"ann", "bob"}) {
 		t.Errorf("repo %q, reviewers %v; want g/x with ann and bob", row.Repo, row.Reviewers)
+	}
+
+	if row.Blocked != "no approval" {
+		t.Errorf("blocked %q, want no approval", row.Blocked)
 	}
 }
 

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { recordHref } from './record-link'
 import { PEEK_FIELDS, RecordLinks, RecordPeek, RecordPeekCard } from './record-links'
 
 import type { RecordField, RecordRef, RecordView } from '../api/web'
@@ -55,6 +56,23 @@ describe('RecordLinks', () => {
     render(<RecordLinks id="links" rec={rec} />)
     expect(screen.queryByRole('button', { expanded: true })).toBeNull()
     expect(screen.getByText('Links')).toBeTruthy()
+  })
+
+  it("links a call's session, item and task", () => {
+    const rec: RecordView = {
+      table: 'call',
+      id: '7',
+      owner: 'store',
+      fields: [field('session', 'TEXT', 'item:5:coder:1', ref('session', 'name', 'item:5:coder:1'))],
+      in: [],
+      links: [ref('item', 'id', '5'), ref('task', 'key', 'DEMO-1')],
+    }
+    const { container } = render(<RecordLinks id="links" rec={rec} />)
+    expect([...container.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual([
+      recordHref('session', 'item:5:coder:1'),
+      recordHref('item', '5'),
+      '#/task/DEMO-1',
+    ])
   })
 
   it("draws a group's first page and reads the next on Show more M", async () => {

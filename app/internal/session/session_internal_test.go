@@ -322,6 +322,51 @@ func TestStartDropsOldSurface(t *testing.T) {
 	}
 }
 
+// patrolCmux is a cmux with patrol's workspace P, holding its own terminal and the tab mine, and a workspace w; log is
+// its call log.
+func patrolCmux(t *testing.T) (ctx context.Context, log string) {
+	t.Helper()
+
+	log = filepath.Join(t.TempDir(), "calls")
+
+	return testkit.FakeBin(t.Context(), t, "cmux", `#!/bin/sh
+echo "$*" >> '`+log+`'
+case "$*" in
+'--json workspace list') echo '[{"id":"P","title":"patrol","description":"{\"name\":\"patrol\",\"beat\":1}"},{"id":"w","title":"w"}]';;
+*surface.list*) echo '{"surfaces":[{"id":"app","type":"terminal"},{"id":"mine","type":"terminal"}]}';;
+esac
+`), log
+}
+
+func TestCloseViewKeepsPatrol(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name     string
+		s        Session
+		closed   string
+		noCloses bool
+	}{
+		{"chat", Session{Kind: KindChat, Workspace: "P", Surface: "mine"}, `surface.close {"surface_id":"mine"}`, false},
+		{"planner", Session{Kind: KindPlanner, Workspace: "P", Surface: "mine"}, `surface.close {"surface_id":"mine"}`, false},
+		{"tab unknown", Session{Kind: KindChat, Workspace: "P"}, "", true},
+		{"tab unknown in its own workspace", Session{Kind: KindChat, Workspace: "w"}, "workspace close --workspace w", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, log := patrolCmux(t)
+			newFake(t).m.closeView(ctx, &c.s)
+
+			calls, _ := os.ReadFile(log)
+			if strings.Contains(string(calls), "close --workspace P") || !strings.Contains(string(calls), c.closed) ||
+				c.noCloses && strings.Contains(string(calls), "close") {
+				t.Errorf("calls: %s", calls)
+			}
+		})
+	}
+}
+
 // The tab the launch script reports survives Start's closing write when the new workspace's tabs cannot be listed.
 func TestStartKeepsReportedSurface(t *testing.T) { //nolint:paralleltest // sets env
 	ctx := t.Context()
@@ -393,11 +438,13 @@ func TestDetachedHoldsAwake(t *testing.T) {
 
 	var held, released []int
 
-	m.holdPID = func(pid int) (func(), error) {
+	take := func(pid int) (func(), error) {
 		held = append(held, pid)
 
 		return func() { released = append(released, pid) }, nil
 	}
+	m.holdRun = take
+	m.holdPID = func(int) (func(), error) { return nil, os.ErrInvalid }
 
 	s := &Session{Name: "item:1:coder:1", Kind: KindStep, Cwd: t.TempDir()}
 	pidFile := filepath.Join(t.TempDir(), "pid")
@@ -408,11 +455,12 @@ func TestDetachedHoldsAwake(t *testing.T) {
 
 	waitExit(t, exited)
 
-	if pid := readPID(t, pidFile); !slices.Equal(held, []int{pid}) || !slices.Equal(released, held) {
+	if pid := readPID(t, pidFile); !slices.Equal(held, []int{pid}) || released != nil {
 		t.Fatalf("pid %d: held %v, released %v", pid, held, released)
 	}
 
 	held, released = nil, nil
+	m.holdPID, m.holdRun = take, nil
 
 	if err := m.Exec(t.Context(), &Session{Name: "chat-x", Kind: KindChat, Cwd: t.TempDir()}, []string{"sh", "-c", "exit 1"}, "p"); err == nil {
 		t.Fatal("a failed command ran fine")
@@ -422,7 +470,7 @@ func TestDetachedHoldsAwake(t *testing.T) {
 		t.Fatalf("exec: held %v, released %v", held, released)
 	}
 
-	m.holdPID = func(int) (func(), error) { return nil, os.ErrNotExist }
+	m.holdRun = func(int) (func(), error) { return nil, os.ErrNotExist }
 
 	if err := m.Detached(t.Context(), s, []string{"sh", "-c", "exit 0"}, "prompt", log, onExit); err != nil {
 		t.Fatal(err)
@@ -479,6 +527,31 @@ func TestDetachedLongPrompt(t *testing.T) {
 
 	if got, want := strings.Fields(string(out)), []string{"1", strconv.Itoa(len(prompt))}; !slices.Equal(got, want) {
 		t.Fatalf("args and stdin bytes %q, want %q", got, want)
+	}
+}
+
+func TestStartArgsSeparatesPrompt(t *testing.T) {
+	t.Parallel()
+
+	m := newSessions(t)
+
+	for _, prompt := range []string{"-p --help", ""} {
+		started := m.startArgs(t.Context(), &Session{Name: "s", Kind: KindChat, Cwd: t.TempDir()}, []string{"claude"}, prompt)
+		headless, stdin := withPrompt([]string{"claude"}, prompt)
+
+		for _, args := range [][]string{started, headless} {
+			if prompt == "" {
+				if slices.Contains(args, "--") || slices.Contains(args, "") {
+					t.Errorf("empty prompt: %q", args)
+				}
+			} else if !slices.Equal(args[len(args)-2:], []string{"--", prompt}) {
+				t.Errorf("prompt %q: %q", prompt, args)
+			}
+		}
+
+		if stdin != "" {
+			t.Errorf("stdin %q", stdin)
+		}
 	}
 }
 

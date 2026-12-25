@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PanelContext } from '../lib/panel'
 import { AskReply } from './ask-reply'
 import { dropLocks } from './held'
 
@@ -40,6 +41,8 @@ describe('AskReply', () => {
   it('sends with Enter', async () => {
     render(<AskReply id={5} to="the agent" />)
     type('again')
+    fireEvent.keyDown(box(), { key: 'Enter', repeat: true })
+    expect(runMock).not.toHaveBeenCalled()
     await act(async () => {
       fireEvent.keyDown(box(), { key: 'Enter' })
     })
@@ -94,16 +97,20 @@ describe('AskReply', () => {
     const onPointerMove = vi.fn()
     const onKeyDown = vi.fn()
     render(
-      <div
-        role="menuitem"
-        tabIndex={-1}
-        onClick={onClick}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onKeyDown={onKeyDown}
-      >
-        <AskReply id={5} to="the agent" />
-      </div>,
+      <PanelContext.Provider value={false}>
+        <div role="menu">
+          <div
+            role="menuitem"
+            tabIndex={-1}
+            onClick={onClick}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onKeyDown={onKeyDown}
+          >
+            <AskReply id={5} to="the agent" />
+          </div>
+        </div>
+      </PanelContext.Provider>,
     )
     fireEvent.pointerDown(box())
     fireEvent.pointerMove(box())

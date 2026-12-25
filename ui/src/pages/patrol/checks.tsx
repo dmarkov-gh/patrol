@@ -46,7 +46,18 @@ const FEATURE: Record<ReturnType<typeof featureKind>, { word: string; tone: Tone
   down: { word: 'not live', tone: 'fail', does: 'takes nothing new · its jobs stop' },
 }
 
-export const featureWord = (f: FeatureRow) => FEATURE[featureKind(f)].word
+const UNLOCKED: Record<string, string> = { locked: 'locked', lid: 'lid closed', console: 'not on console' }
+
+// The word of a feature that is not live: a down `os` is named by its `unlocked` check's output.
+export function downWord(f: FeatureRow, checks: CheckRow[]) {
+  const c = f.name === 'os' && f.holder === 'unlocked' ? checks.find(k => k.name === f.holder) : undefined
+  return (c?.state === 'down' && UNLOCKED[c.output ?? '']) || FEATURE.down.word
+}
+
+export const featureWord = (f: FeatureRow, checks: CheckRow[]) => {
+  const kind = featureKind(f)
+  return kind === 'down' ? downWord(f, checks) : FEATURE[kind].word
+}
 
 export const featureTone = (f: FeatureRow): Tone => FEATURE[featureKind(f)].tone
 
@@ -63,7 +74,7 @@ export function holderOf(f: FeatureRow, checks: CheckRow[]) {
 // The last attempt's age: `tried now`, `tried 5m`.
 const Tried = ({ at }: { at: number }) => (
   <span>
-    tried <RowAge ts={at} className="text-[11px] text-faint" />
+    tried <RowAge ts={at} className="text-time text-faint" />
   </span>
 )
 
@@ -90,10 +101,10 @@ export function CheckLine({
       title={c.name}
       right={
         <>
-          <span className="text-[11.5px] text-mute tabular-nums">
+          <span className="text-meta text-mute tabular-nums">
             <ToneText tone={c.state === 'up' && !c.resting ? undefined : checkTone(c)}>{stateWord(c)}</ToneText>
             {stateAge(c) ? ' · ' : ''}
-            <RowAge ts={stateAge(c)} className="text-[11px] text-faint" />
+            <RowAge ts={stateAge(c)} className="text-time text-faint" />
           </span>
           {c.every ? (
             <Cmd
@@ -145,7 +156,7 @@ export function CheckLine({
         (down ? (
           <Reason>{c.output}</Reason>
         ) : (
-          <div className="text-[11.5px] leading-snug break-words text-mute">{c.output}</div>
+          <div className="text-meta leading-snug break-words text-mute">{c.output}</div>
         ))}
     </PatrolRow>
   )

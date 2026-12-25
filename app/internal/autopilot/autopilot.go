@@ -180,7 +180,7 @@ func partEvent(m *mrwatch.MR, e *mrwatch.Event, logs []string) (kind, detail str
 		if e.Action {
 			return partflow.EventForeign, e.Text
 		}
-	case mrwatch.KindReady:
+	case mrwatch.KindReady, mrwatch.KindUnapproved:
 	}
 
 	return "", ""

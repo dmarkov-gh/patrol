@@ -40,7 +40,7 @@ func Row() sdk.Entry {
 		Icon:      sdk.IconScrollText,
 		Publishes: sdk.Kinds("events.pruned", "act.*"),
 		Settings:  []string{"journal_keep", "chatter_keep"},
-		Pages:     []string{"events"},
+		Pages:     []string{"events", "calls"},
 		Grants: []sdk.Grant{{Verb: "log", To: []string{
 			sdk.GrantSet(sdk.SetExpert), sdk.GrantSet(sdk.SetSession), sdk.GrantSeat("coder", Name),
 			sdk.GrantSeat("lead", Name), sdk.GrantSeat("steward", Name), sdk.GrantSeat("architect", Name),
@@ -97,7 +97,7 @@ func Declaration() sdk.Module {
 		},
 		Sections: []sdk.BoardSection{
 			{Key: "changes", Routes: []string{routePatrol}, Kinds: []string{"item.*"}, KindsFrom: page.FeedKinds},
-			{Key: keyOutcomes, Routes: []string{sdk.AllRoutes, "pocket"}, Kinds: []string{kindsAct}, View: []Outcome(nil)},
+			{Key: keyOutcomes, Routes: []string{sdk.AllRoutes}, Kinds: []string{kindsAct}, View: []Outcome(nil)},
 		},
 	}
 }

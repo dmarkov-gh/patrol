@@ -2,11 +2,12 @@ import type { ReactNode, RefObject } from 'react'
 
 import clsx from 'clsx'
 import { Check, ExternalLink, Loader2, X } from 'lucide-react'
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { PAGE_COMMANDS, type CommandArgs, type CommandName } from '../api/manifest'
 import { phoneWhy, run, runNamed } from '../lib/api'
 import { fixtureState } from '../fixtures/fixture'
+import { usePanel } from '../lib/route'
 import { markFiring, useAvailable, useBoard, useFiredByOthers, type StartScope } from '../lib/store'
 
 import type { Tone } from '../lib/types'
@@ -69,7 +70,7 @@ export function shortTarget(key: string): string {
 export const boardTarget = <C extends CmdName>(cmd: C, args?: ArgsOf<C>): string | null => targetOf(cmd, args)
 
 function targetOf(cmd: string, args?: object): string | null {
-  if (['dismiss', 'browse', 'wide', 'wide-close', 'show', 'panel', 'review-page', 'focus'].includes(cmd)) return null
+  if (['dismiss', 'browse', 'bridge', 'lookout', 'show', 'panel', 'review-page', 'focus'].includes(cmd)) return null
   if (['chat', 'refresh', 'copy', 'plugins', 'db', 'cleanup'].includes(cmd)) return ''
   return shortTarget(firstWord(cmd, args))
 }
@@ -165,7 +166,7 @@ function useSend(cmd: string, args?: object, opts: ActionOpts = {}) {
 
 // A second click within ARM_MS confirms a command that asks for one.
 // The fixture's ?state=armed shows every confirm armed; a click still arms first.
-// A press outside `within` disarms it.
+// A press outside `within` disarms it, and so does a `disarm` event sent to it.
 export function useArm(confirm?: string, forced?: boolean, within?: RefObject<HTMLElement | null>) {
   const [armed, setArmed] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -175,8 +176,17 @@ export function useArm(confirm?: string, forced?: boolean, within?: RefObject<HT
     const away = (e: PointerEvent) => {
       if (!(e.target instanceof Node) || !within.current?.contains(e.target)) setArmed(false)
     }
+    const drop = (e: Event) => {
+      e.preventDefault()
+      setArmed(false)
+    }
+    const el = within.current
+    el?.addEventListener('disarm', drop)
     document.addEventListener('pointerdown', away)
-    return () => document.removeEventListener('pointerdown', away)
+    return () => {
+      el?.removeEventListener('disarm', drop)
+      document.removeEventListener('pointerdown', away)
+    }
   }, [armed, within])
   const arm = () => {
     setArmed(true)
@@ -187,10 +197,27 @@ export function useArm(confirm?: string, forced?: boolean, within?: RefObject<HT
   return { armed: show, needs: !!confirm && !armed, arm, disarm: () => setArmed(false) }
 }
 
+// The tone of an armed control in Bridge: `fail` for a destructive act, and for one with neither a tone nor `safe`.
+export const armedTone = (tone?: Tone, safe?: boolean): Tone => (tone !== 'fail' && (tone || safe) ? 'you' : 'fail')
+
+// Disarms every drawn armed button under `root`; true when one took it.
+export function disarmDrawn(root: ParentNode = document) {
+  let took = false
+  for (const el of root.querySelectorAll('[data-armed]'))
+    if (!el.dispatchEvent(new Event('disarm', { cancelable: true }))) took = true
+  return took
+}
+
 // One page command with its typed args; over every name it is the union a list of buttons or items holds.
 export type CommandCall<C extends CmdName = CommandName> = C extends CmdName ? { cmd: C; args?: ArgsOf<C> } : never
 
 export type CmdProps<C extends CmdName = CmdName> = CommandCall<C> & BtnProps
+
+// True on a desk, whose keys press its buttons: an `outward` one asks for a second press, a click's included.
+export const OutwardConfirm = createContext(false)
+
+// True on a Bridge sub-page: an `outward` button asks a key for a second press and runs on one mouse click.
+export const KeyOutward = createContext(false)
 
 type BtnProps = {
   label?: ReactNode
@@ -199,7 +226,9 @@ type BtnProps = {
   icon?: ReactNode
   tone?: Tone
   confirm?: string
+  outward?: string // the confirm of an act that leaves patrol, asked only under OutwardConfirm or KeyOutward
   armed?: boolean // shows the armed look without a click: the UI kit
+  safe?: boolean // destroys nothing: armed in Bridge it is `you`, at rest unchanged
   title?: string
   ariaLabel?: string
   solid?: boolean
@@ -215,7 +244,7 @@ type BtnProps = {
   onDone?: (ok: boolean) => void
   onArm?: (on: boolean) => void
   onPress?: () => void // runs instead of the command
-  local?: boolean // an onPress that sends nothing to patrol: stays active while patrol is unreachable
+  local?: boolean // an onPress that sends no page action: stays active while patrol is unreachable and on a phone
 }
 
 const TINT = 'chip-t border border-[color-mix(in_srgb,var(--t)_40%,transparent)]'
@@ -264,10 +293,9 @@ function Glyph({ phase, busy, icon }: { phase: Phase; busy: boolean; icon?: Reac
 
 export const Cmd = <C extends CmdName>(p: CmdProps<C>) => <Btn {...p} />
 
-// A command patrol sent as data, a local feature's included; inert while `off` or the phone's limits say why it may not run.
+// A command patrol sent as data, a local feature's included; inert while `off` says why it may not run.
 export function ServerCmd({ off, title, ...p }: BtnProps & { cmd: string; args?: object; off?: string }) {
-  const why = off || phoneWhy(p.cmd)
-  return <Btn {...p} inert={!!why} title={why || title} />
+  return <Btn {...p} inert={!!off} title={off || title} />
 }
 
 function Btn({
@@ -278,8 +306,10 @@ function Btn({
   doneLabel,
   icon,
   tone,
-  confirm,
+  confirm: ownConfirm,
+  outward,
   armed: armedProp,
+  safe,
   title,
   ariaLabel,
   solid,
@@ -299,9 +329,17 @@ function Btn({
 }: BtnProps & { cmd: string; args?: object }) {
   const avail = useAvailable(start)
   const can: { ok: boolean; reason?: string } = local && onPress && !start ? { ok: true } : avail
-  const inert = !!inertProp || !can.ok
+  const phone = local ? undefined : phoneWhy(cmd)
+  const inert = !!inertProp || !can.ok || !!phone
   if (!can.ok) title = can.reason
+  // A button inert by its own prop keeps its own reason, such as the Mac's for pairing.
+  if (phone && !inertProp) title = phone
   const btn = useRef<HTMLButtonElement>(null)
+  const twice = useContext(OutwardConfirm)
+  const byKey = useContext(KeyOutward)
+  const always = ownConfirm ?? (twice ? outward : undefined)
+  const confirm = always ?? (byKey ? outward : undefined)
+  const keyOnly = !always && !!confirm
   const { armed: armedNow, needs, arm, disarm } = useArm(confirm, armedProp, btn)
   const armed = armedNow && !inert
   const report = useEffectEvent((on: boolean) => onArm?.(on))
@@ -316,7 +354,8 @@ function Btn({
   const off = !!(inert || disabled || a.busy)
   const result = a.phase === 'ok' || a.phase === 'fail'
   const filled = solid && !inert
-  const eff = effTone(armed, a.phase, tone)
+  const striped = !usePanel() && armed
+  const eff = striped ? armedTone(tone, solid || safe) : effTone(armed, a.phase, tone)
   const shown = a.phase === 'ok' && doneLabel != null ? doneLabel : label
   // With no icon to swap, the busy and result glyphs lie over the hidden label, so the box keeps its size.
   const over = !icon && label != null && (a.busy || (result && shown === label))
@@ -333,20 +372,27 @@ function Btn({
       title={armed ? confirm : title}
       aria-label={armed ? 'Confirm: ' + confirm : (ariaLabel ?? (label == null ? title : undefined))}
       aria-disabled={off || undefined}
+      data-page-act
+      data-outward={ownConfirm ? undefined : outward}
+      data-armed={armed || undefined}
+      data-main-act={(always && tone !== 'fail') || undefined}
       aria-describedby={describedBy}
       className={clsx(
         'relative inline-flex items-center gap-1.5 rounded-lg font-medium whitespace-nowrap transition-all select-none',
         cursorOf(off, a.busy),
         className,
         disabled && 'opacity-60',
-        size === 'sm' ? 'h-7 px-2.5 text-[12px]' : 'h-8 px-3 text-[13px]',
+        size === 'sm' ? 'h-7 px-2.5 text-12' : 'h-8 px-3 text-body',
         eff && 't-' + eff,
         lookOf({ armed, result, solid, outline, filled, off }, inert, tone),
+        striped && 'armed',
       )}
+      onBlur={keyOnly ? disarm : undefined}
       onClick={e => {
         e.stopPropagation()
         if (off) return
-        if (needs) return arm()
+        // A key's click has the detail 0.
+        if (needs && !(keyOnly && e.detail > 0)) return arm()
         disarm()
         if (onPress) return onPress()
         void a.fire().then(ok => onDone?.(ok))
@@ -379,6 +425,7 @@ export function OpenBtn({ href, title = 'Open', className }: { href: string; tit
       rel="noopener noreferrer"
       title={title}
       aria-label={title}
+      data-page-act
       onClick={e => e.stopPropagation()}
       className={clsx(
         'inline-flex size-7 flex-none items-center justify-center rounded-lg text-mute transition-colors hover:bg-hover hover:text-fg',

@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { Timer } from 'lucide-react'
 
 import {
   Age,
@@ -9,7 +8,6 @@ import {
   errorText,
   featureHref,
   isDry,
-  NavRow,
   OpenLink,
   RUNTIME_ROUTE,
   Section,
@@ -32,7 +30,7 @@ const TOP = 5
 
 // The latest reading and when it came: polled while `on`, else read once for the header's uptime. The tab's numbers
 // are set with the reading, so they add no commit.
-function useRuntime(on: boolean) {
+export function useRuntime(on: boolean) {
   const [got, setGot] = useState<{ reading: Reading; seen: number; tab: TabReading | null } | null>(null)
   const [err, setErr] = useState('')
   const have = useRef(false)
@@ -71,7 +69,19 @@ export function upText(s: number): string {
 }
 
 // The uptime as of now: the reading's, plus the time since it came.
-const upNow = (r: Reading, seen: number) => upText(r.uptime_s + Math.max(0, Math.floor((Date.now() - seen) / 1000)))
+export const upNow = (r: Reading, seen: number) =>
+  upText(r.uptime_s + Math.max(0, Math.floor((Date.now() - seen) / 1000)))
+
+export type RuntimePart = { id: 'server' | 'tabs' | 'tab'; title: string; line: string }
+
+// The parts of a reading, each with its main gauge; `line` is empty before the reading, and this tab's before a poll.
+export function runtimeParts(r: Reading | null, tab: TabReading | null): RuntimePart[] {
+  return [
+    { id: 'server', title: 'Server', line: r ? mib(r.heap_live) + ' heap' : '' },
+    { id: 'tabs', title: 'Page · all tabs', line: r ? bytesText(r.stream_per_min) + '/min changes' : '' },
+    { id: 'tab', title: 'Page · this tab', line: tab ? tab.commits.perMin + ' commits/min' : '' },
+  ]
+}
 
 const ageText = (ms: number) => (ms < 1000 ? ms + 'ms' : Math.round(ms / 100) / 10 + 's')
 
@@ -134,7 +144,7 @@ function DayRow({
   const max = Math.max(...values.filter(v => v !== undefined), 1)
   const last = values.length - 1
   return (
-    <div className="flex items-center gap-2 text-[12px]">
+    <div className="flex items-center gap-2 text-12">
       <span className="w-24 flex-none text-mute">{label}</span>
       <div className="relative min-w-0 flex-1">
         <Spark points={bucketed(values, HISTORY_BUCKETS)} max={max} label={label + ' over the last day'} />
@@ -201,8 +211,8 @@ function PoolRow({ name, p }: { name: string; p: Pool }) {
   const used = p.max > 0 ? Math.min(100, (p.in_use / p.max) * 100) : 0
   return (
     <div>
-      <div className="flex items-baseline gap-2 text-[12px]">
-        <span className="font-mono text-[12.5px] font-medium">{name}</span>
+      <div className="flex items-baseline gap-2 text-12">
+        <span className="font-mono text-12h font-medium">{name}</span>
         <span className="min-w-0 flex-1 truncate text-mute">
           {p.in_use} in use · {p.idle} idle · max {p.max}
         </span>
@@ -226,9 +236,9 @@ function PoolRow({ name, p }: { name: string; p: Pool }) {
 
 type FuncRow = { key: string; name: string; count: number; mark?: boolean; stack?: string[] }
 
-const rowClass = 'flex w-full flex-col items-stretch py-0.5 text-left text-[12px]'
+const rowClass = 'flex w-full flex-col items-stretch py-0.5 text-left text-12'
 const stackRowClass =
-  'flex min-h-6 w-full cursor-pointer flex-col items-stretch py-0.5 text-left text-[12px] hover:bg-hover/60'
+  'flex min-h-6 w-full cursor-pointer flex-col items-stretch py-0.5 text-left text-12 hover:bg-hover/60'
 const labelClass = 'min-w-0 font-mono break-all'
 const extrasClass = 'flex items-center gap-2'
 
@@ -249,7 +259,7 @@ function Funcs({ heading: title, rows, expanded }: { heading: string; rows: Func
             <span className={labelClass}>{f.name}</span>
             <span className={extrasClass}>
               {f.mark && (
-                <span className="flex-none rounded border border-line px-1 text-[10px] font-medium tracking-wide text-accent uppercase">
+                <span className="flex-none rounded border border-line px-1 text-10 font-medium tracking-wide text-accent uppercase">
                   db wait
                 </span>
               )}
@@ -273,7 +283,7 @@ function Funcs({ heading: title, rows, expanded }: { heading: string; rows: Func
               {cells}
             </button>
             {shownStack && (
-              <pre className="overflow-x-auto py-1 pl-3 font-mono text-[11px] text-mute">{f.stack.join('\n')}</pre>
+              <pre className="overflow-x-auto py-1 pl-3 font-mono text-time text-mute">{f.stack.join('\n')}</pre>
             )}
           </div>
         )
@@ -282,7 +292,7 @@ function Funcs({ heading: title, rows, expanded }: { heading: string; rows: Func
         <button
           type="button"
           onClick={() => setOpen(!open)}
-          className="inline-flex min-h-6 cursor-pointer items-center text-[12px] text-accent hover:underline"
+          className="inline-flex min-h-6 cursor-pointer items-center text-12 text-accent hover:underline"
         >
           {all ? 'Show less' : `Show more ${rows.length - TOP}`}
         </button>
@@ -299,13 +309,11 @@ function Holds({ list, expanded }: { list: Reading['writer']; expanded?: boolean
     <div>
       <div className={heading}>Writer holds · {list.length}</div>
       {shown.map((h, i) => (
-        <div key={i} className="flex flex-col py-0.5 text-[12px]">
+        <div key={i} className="flex flex-col py-0.5 text-12">
           <span className={labelClass}>{h.label}</span>
           <span className={extrasClass}>
             {h.open && (
-              <span className="flex-none rounded-md border border-line bg-panel px-1.5 text-[11px] text-fail">
-                open
-              </span>
+              <span className="flex-none rounded-md border border-line bg-panel px-1.5 text-time text-fail">open</span>
             )}
             <span className="flex-none whitespace-nowrap text-mute tabular-nums">{ageText(h.age_ms)}</span>
             <span className="flex-none whitespace-nowrap text-faint tabular-nums">
@@ -314,12 +322,12 @@ function Holds({ list, expanded }: { list: Reading['writer']; expanded?: boolean
           </span>
         </div>
       ))}
-      {list.length === 0 && <span className="text-[12px] text-faint">none over 100ms</span>}
+      {list.length === 0 && <span className="text-12 text-faint">none over 100ms</span>}
       {list.length > TOP && (
         <button
           type="button"
           onClick={() => setOpen(!open)}
-          className="inline-flex min-h-6 cursor-pointer items-center text-[12px] text-accent hover:underline"
+          className="inline-flex min-h-6 cursor-pointer items-center text-12 text-accent hover:underline"
         >
           {all ? 'Show less' : `Show more ${list.length - TOP}`}
         </button>
@@ -343,9 +351,9 @@ function Queries({ pool, list, expanded }: { pool: string; list: Query[]; expand
   return (
     <div>
       <div className={heading}>Queries by caller · {pool}</div>
-      {list.length === 0 && <span className="text-[12px] text-faint">none</span>}
+      {list.length === 0 && <span className="text-12 text-faint">none</span>}
       {shown.map(q => (
-        <div key={q.label} className="flex flex-col py-0.5 text-[12px]">
+        <div key={q.label} className="flex flex-col py-0.5 text-12">
           <span className={labelClass}>{q.label}</span>
           <span className={extrasClass}>
             <span aria-hidden className="h-1 w-20 flex-none overflow-hidden rounded-full bg-line">
@@ -362,7 +370,7 @@ function Queries({ pool, list, expanded }: { pool: string; list: Query[]; expand
         <button
           type="button"
           onClick={() => setOpen(!open)}
-          className="inline-flex min-h-6 cursor-pointer items-center text-[12px] text-accent hover:underline"
+          className="inline-flex min-h-6 cursor-pointer items-center text-12 text-accent hover:underline"
         >
           {all ? 'Show less' : `Show more ${list.length - TOP}`}
         </button>
@@ -381,15 +389,46 @@ function Streams({ list, expanded }: { list: Reading['streams']; expanded?: bool
   return (
     <div>
       <div className={heading}>Stream · last hour</div>
-      {list.length === 0 && <span className="text-[12px] text-faint">no stream in the last hour</span>}
+      {list.length === 0 && <span className="text-12 text-faint">no stream in the last hour</span>}
       {shown.map(s => {
         const routes = s.routes.join(', ')
+        const name = routes === '*' ? 'full board' : routes
+        const label = s.phone ? `phone · ${name}` : name
         return (
-          <div key={routes} className="flex flex-col py-0.5 text-[12px]">
-            <span className={labelClass}>{routes === '*' ? 'full board' : routes}</span>
+          <div key={label} className="flex flex-col py-0.5 text-12">
+            <span className={labelClass}>{label}</span>
             <span className="text-mute tabular-nums">
-              {bytesText(s.per_min)}/min · {bytesText(s.bytes)} total · {s.open} open
+              {bytesText(s.per_min)}/min after the first board · {bytesText(s.bytes)} sent · {s.open} open
             </span>
+            <span className="text-mute tabular-nums">
+              {upText(s.open_s)} open time · {s.opens} opened · first boards {bytesText(s.first_bytes)} sent
+            </span>
+            {!!s.patched_opens && (
+              <span className="text-mute tabular-nums">
+                {s.patched_opens} opened with a patch · {bytesText(s.patched_bytes)} sent
+              </span>
+            )}
+            {!!s.keys?.length && (
+              <span className="break-words text-faint tabular-nums">
+                patches raw, before gzip:{' '}
+                {s.keys.map(k => (
+                  <Fragment key={k.key}>
+                    <span className="inline-block max-w-full">
+                      {k.key} {bytesText(k.bytes)} ·
+                    </span>{' '}
+                  </Fragment>
+                ))}
+                <span className="inline-block max-w-full">all keys {bytesText(s.patch_bytes)}</span>
+              </span>
+            )}
+            {s.wire?.map(w => (
+              <span key={w.key} className="pl-3 text-faint tabular-nums">
+                <span className="break-all">{w.key}</span>{' '}
+                <span className="whitespace-nowrap">
+                  {bytesText(w.bytes)} · sends {w.sends}
+                </span>
+              </span>
+            ))}
           </div>
         )
       })}
@@ -397,7 +436,7 @@ function Streams({ list, expanded }: { list: Reading['streams']; expanded?: bool
         <button
           type="button"
           onClick={() => setOpen(!open)}
-          className="inline-flex min-h-6 cursor-pointer items-center text-[12px] text-accent hover:underline"
+          className="inline-flex min-h-6 cursor-pointer items-center text-12 text-accent hover:underline"
         >
           {all ? 'Show less' : `Show more ${list.length - TOP}`}
         </button>
@@ -463,7 +502,7 @@ export function FeatureTable({ r, expanded }: { r: Reading; expanded?: boolean }
         <button
           type="button"
           onClick={() => setOpen(!open)}
-          className="inline-flex min-h-6 cursor-pointer items-center text-[12px] text-accent hover:underline"
+          className="inline-flex min-h-6 cursor-pointer items-center text-12 text-accent hover:underline"
         >
           {all ? 'Show less' : `Show more ${rows.length - TOP}`}
         </button>
@@ -497,7 +536,7 @@ function Pools({ r }: { r: Reading }) {
 
 function PartHead({ title, note }: { title: string; note?: string }) {
   return (
-    <h3 className="text-[13px] font-semibold">
+    <h3 className="text-body font-semibold">
       {title}
       {note && <span className="font-normal text-mute"> · {note}</span>}
     </h3>
@@ -516,7 +555,7 @@ function PageTiles({ r }: { r: Reading }) {
   const { last, worst } = r.builds
   return (
     <div className="grid grid-cols-3 gap-1.5">
-      <Tile value={bytesText(r.stream_per_min)} label="stream/min" />
+      <Tile value={bytesText(r.stream_per_min)} label="changes/min" />
       <Tile value={last ? usText(last.took_us) : '—'} label={last ? buildLabel('last build', last.at) : 'last build'} />
       <Tile value={worst ? usText(worst.took_us) : '—'} label={worst ? buildLabel('worst', worst.at) : 'worst build'} />
     </div>
@@ -533,9 +572,9 @@ function WorstBuild({ worst, expanded }: { worst: Reading['builds']['worst']; ex
   return (
     <div>
       <div className={heading}>Worst build · last hour</div>
-      {!worst && <span className="text-[12px] text-faint">no build in the last hour</span>}
+      {!worst && <span className="text-12 text-faint">no build in the last hour</span>}
       {shown.map(s => (
-        <div key={s.name} className="flex flex-col py-0.5 text-[12px]">
+        <div key={s.name} className="flex flex-col py-0.5 text-12">
           <span className={labelClass}>{s.name}</span>
           <span className={extrasClass}>
             <span aria-hidden className="h-1 w-20 flex-none overflow-hidden rounded-full bg-line">
@@ -549,7 +588,7 @@ function WorstBuild({ worst, expanded }: { worst: Reading['builds']['worst']; ex
         <button
           type="button"
           onClick={() => setOpen(!open)}
-          className="inline-flex min-h-6 cursor-pointer items-center text-[12px] text-accent hover:underline"
+          className="inline-flex min-h-6 cursor-pointer items-center text-12 text-accent hover:underline"
         >
           {all ? 'Show less' : `Show more ${list.length - TOP}`}
         </button>
@@ -567,11 +606,13 @@ function TabPart({ tab, expanded }: { tab: TabReading; expanded?: boolean }) {
         <CommitsTile tab={tab} />
       </div>
       <SectionRows tab={tab} />
-      <Funcs
-        heading={`Components · last ${commits} ${commits === 1 ? 'commit' : 'commits'}`}
-        rows={top.map(([name, count]) => ({ key: name, name, count }))}
-        expanded={expanded}
-      />
+      <div data-live>
+        <Funcs
+          heading={`Components · last ${commits} ${commits === 1 ? 'commit' : 'commits'}`}
+          rows={top.map(([name, count]) => ({ key: name, name, count }))}
+          expanded={expanded}
+        />
+      </div>
       <StorageLine tab={tab} />
     </div>
   )
@@ -593,13 +634,13 @@ function RuntimeBody({ r, tab, expanded }: BodyProps): ReactNode {
         {r.busy.length > 0 ? (
           <div className="flex flex-wrap gap-1.5">
             {r.busy.map(id => (
-              <span key={id} className="rounded-md border border-line bg-panel px-2 py-0.5 text-[12px]">
+              <span key={id} className="rounded-md border border-line bg-panel px-2 py-0.5 text-12">
                 {label(id)}
               </span>
             ))}
           </div>
         ) : (
-          <span className="text-[12px] text-faint">no job running</span>
+          <span className="text-12 text-faint">no job running</span>
         )}
       </div>
       <FeatureTable r={r} expanded={expanded} />
@@ -668,7 +709,7 @@ export function RuntimeReply({
 }): ReactNode {
   if (reading)
     return compact ? <Gauges r={reading} tab={tab} /> : <RuntimeBody r={reading} tab={tab} expanded={expanded} />
-  return err ? <div className="px-3 py-3 text-[12.5px] text-fail">{err}</div> : <Empty compact>Loading…</Empty>
+  return err ? <div className="px-3 py-3 text-12h text-fail">{err}</div> : <Empty compact>Loading…</Empty>
 }
 
 const getJSON = <T,>(path: string, signal: AbortSignal): Promise<T> =>
@@ -722,7 +763,7 @@ function deltaText(field: string, v: number): string {
   return (v > 0 ? '+' : '') + (field === 'WaitDuration' ? duration(v) : v)
 }
 
-const POOL_GRID = 'grid items-baseline gap-x-3 py-0.5 pl-3 text-[12px]'
+const POOL_GRID = 'grid items-baseline gap-x-3 py-0.5 pl-3 text-12'
 
 // Pools of the capture, a row per pool and under it a row per field; the columns of the capture before it only when there is one.
 function PoolTable({ opened }: { opened: Opened }) {
@@ -736,7 +777,7 @@ function PoolTable({ opened }: { opened: Opened }) {
       </div>
       {pools.map(pool => (
         <div key={pool}>
-          <div className="pt-1 font-mono text-[12.5px] font-medium">{pool}</div>
+          <div className="pt-1 font-mono text-12h font-medium">{pool}</div>
           {opened.pools
             .filter(p => p.pool === pool)
             .map(p => (
@@ -772,14 +813,14 @@ export function Captures({
   onOpen: (name: string) => void
 }): ReactNode {
   const [more, setMore] = useState(false)
-  const fail = err && <div className="text-[12.5px] text-fail">{err}</div>
+  const fail = err && <div className="text-12h text-fail">{err}</div>
   if (!list) return <div className="border-t border-line px-3 py-2.5">{fail || <Empty compact>Loading…</Empty>}</div>
   const shown = more ? list : list.slice(0, TOP)
   return (
     <div className="flex flex-col gap-3 border-t border-line px-3 py-2.5">
       <div>
         <div className={heading}>Captures · {list.length}</div>
-        {list.length === 0 && <span className="text-[12px] text-faint">no captures</span>}
+        {list.length === 0 && <span className="text-12 text-faint">no captures</span>}
         {shown.map(c => (
           <button
             key={c.name}
@@ -787,7 +828,7 @@ export function Captures({
             aria-pressed={opened?.name === c.name}
             onClick={() => onOpen(c.name)}
             className={clsx(
-              'flex h-8 w-full cursor-pointer items-center gap-2 text-left text-[12px] hover:bg-hover/60',
+              'flex h-8 w-full cursor-pointer items-center gap-2 text-left text-12 hover:bg-hover/60',
               opened?.name === c.name && 'font-semibold',
             )}
           >
@@ -799,7 +840,7 @@ export function Captures({
           <button
             type="button"
             onClick={() => setMore(!more)}
-            className="inline-flex min-h-6 cursor-pointer items-center text-[12px] text-accent hover:underline"
+            className="inline-flex min-h-6 cursor-pointer items-center text-12 text-accent hover:underline"
           >
             {more ? 'Show less' : `Show more ${list.length - TOP}`}
           </button>
@@ -826,19 +867,9 @@ export function Captures({
   )
 }
 
-// The reading, the last day and the captures, in two columns with `columns` where the card is wide enough; one error
-// line when the runtime and captures reads both fail.
-function RuntimeDetails({
-  reading,
-  tab,
-  err,
-  columns,
-}: {
-  reading: Reading | null
-  tab: TabReading | null
-  err: string
-  columns?: boolean
-}) {
+// The reading, the last day and the captures, in two columns where the card is wide enough; one error line when the
+// runtime and captures reads both fail.
+function RuntimeDetails({ reading, tab, err }: { reading: Reading | null; tab: TabReading | null; err: string }) {
   const caps = useCaptures()
   const day = useDay()
   const runtimeFailed = !reading && !!err
@@ -850,13 +881,6 @@ function RuntimeDetails({
       )}
     </>
   )
-  if (!columns)
-    return (
-      <>
-        <RuntimeReply reading={reading} err={err} tab={tab} />
-        {history}
-      </>
-    )
   return (
     <div className="@container">
       <div className="grid grid-cols-[minmax(0,1fr)] @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -880,7 +904,7 @@ export function RuntimeSection(): ReactNode {
       count={r.reading ? 'up ' + upNow(r.reading, r.seen) : undefined}
       right={<OpenLink to={RUNTIME_ROUTE} label="Runtime" expand />}
     >
-      <RuntimeDetails reading={r.reading} tab={r.tab} err={r.err} />
+      <RuntimeReply reading={r.reading} tab={r.tab} err={r.err} compact />
     </Section>
   )
 }
@@ -902,24 +926,10 @@ export function RuntimeWidget({ mode = 'compact', collapse }: { mode?: CardMode;
       short
     >
       {mode === 'full' ? (
-        <RuntimeDetails reading={r.reading} tab={r.tab} err={r.err} columns />
+        <RuntimeDetails reading={r.reading} tab={r.tab} err={r.err} />
       ) : (
         <RuntimeReply reading={r.reading} tab={r.tab} err={r.err} compact />
       )}
     </Widget>
-  )
-}
-
-// The paired panel's row of Runtime: the uptime of one read, the block itself opens in the wide tab.
-export function RuntimeNav(): ReactNode {
-  const r = useRuntime(false)
-  return (
-    <NavRow
-      to={RUNTIME_ROUTE}
-      icon={Timer}
-      label="Runtime"
-      note={r.reading ? 'up ' + upNow(r.reading, r.seen) : null}
-      block
-    />
   )
 }

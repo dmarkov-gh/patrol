@@ -16,7 +16,7 @@ const (
 	HeldIntake = "intake"
 )
 
-// What a launch waits for: a slot, its step's own limit, the Mac to cool down.
+// What a launch waits for: a slot, its step's own limit, the Mac's load or heat.
 const (
 	SlotWaits  = "slot"
 	LimitWaits = "limit"
@@ -31,6 +31,51 @@ const (
 	TicketDelayed = "delayed" // a failed land's delay runs or its dirty local/ edit remains
 	TicketAhead   = "ahead"   // an issue ahead in the queue may take it first
 )
+
+// The fixed parts of the reasons KnownWait reads; the writers of a reason word it with them.
+const (
+	HeldByStop   = "the user's Stop"
+	HeldByIntake = "an off intake or a waiting reload land"
+	SlotWait     = "waits for a slot: "
+	StartedNext  = "started by you: takes the next free slot ahead of the queue; "
+	NotReady     = "s are not ready: " // after the item's kind
+
+	// ReasonOutsideTick is the decision of an item whose worktree patrol works on outside the tick.
+	ReasonOutsideTick = "patrol works on its worktree outside the tick"
+	// ReasonCacheClean is why no tick advances an item while a cache clean runs.
+	ReasonCacheClean = "a cache clean runs"
+	// ReasonStepEnding is why no tick advances an item whose step's end is read outside it.
+	ReasonStepEnding = "its step's end is read outside the tick"
+
+	limitWaits = "waits for its own limit: "
+	macWaits   = "waits for the Mac: "
+	updateHold = "an update holds patrol's own "
+	ticketWait = "the land waits for the land ticket of "
+	landDelay  = "the land waits for its next attempt"
+	landAhead  = "the land waits for an issue ahead of it in the queue"
+)
+
+// KnownWait says the stored reason is a wait that ends by itself: a slot, a step's own limit, the Mac, an update, an off
+// intake or a reload, a feature not ready, the land ticket or patrol's own work on the item.
+func KnownWait(reason string) bool {
+	switch reason {
+	case ReasonOutsideTick, ReasonCacheClean, ReasonStepEnding, landDelay, landAhead:
+		return true
+	}
+
+	starts := []string{HeldByIntake, SlotWait, StartedNext + SlotWait, updateHold, ticketWait}
+	for _, k := range tracker.Kinds() {
+		starts = append(starts, string(k)+NotReady)
+	}
+
+	// "the STEP step waits for …"
+	const parts = 4
+	if w := strings.SplitN(reason, " ", parts); len(w) == parts && w[0] == "the" && w[2] == "step" {
+		reason, starts = w[3], []string{SlotWait, limitWaits, macWaits}
+	}
+
+	return slices.ContainsFunc(starts, func(s string) bool { return strings.HasPrefix(reason, s) })
+}
 
 // Gates are the runner's facts about the move Next returns, read before Decide.
 type Gates struct {
@@ -98,10 +143,11 @@ type Effects struct {
 	Ticket    string // the land ticket's outcome, "" for a move that needs none
 }
 
-// ApprovalAsk is the approval to ask at Bind for the work of the step Cover.
+// ApprovalAsk is the approval to ask at Bind for the work of the step Cover, a before:land one on the change hash Tree.
 type ApprovalAsk struct {
 	Bind  string
 	Cover int64
+	Tree  string
 }
 
 // DecideMove is the item's final decision for the move d, Next's: the holds and gates of in.Gates over it.
@@ -233,10 +279,10 @@ func stopHold(in *Input, f *Final) bool {
 
 func heldBy(held string) string {
 	if held == HeldStop {
-		return "the user's Stop"
+		return HeldByStop
 	}
 
-	return "an off intake or a waiting reload land"
+	return HeldByIntake
 }
 
 // waits applies a feature that is not ready and a wait for the user's action.
@@ -257,19 +303,10 @@ func waits(in *Input, f *Final) bool {
 	return true
 }
 
-// approvalHolds holds an issue's launch at an approval the work so far lacks, asking it when it is not open yet. A rerun
-// of the intake is no work step to approve.
+// approvalHolds holds an issue's launch, land or land ask at an approval the work so far lacks, asking it when it is not
+// open yet.
 func approvalHolds(in *Input, f *Final) bool {
-	if !approvable(in, &f.Move) {
-		return false
-	}
-
-	binds := []string{tracker.BindAfterGroom}
-	if !f.Move.Quick {
-		binds = append(binds, tracker.BindBefore+f.Move.Step)
-	}
-
-	for _, bind := range binds {
+	for _, bind := range approvalBinds(in, &f.Move) {
 		a, cover := lacking(in, bind)
 		if a == nil {
 			continue
@@ -277,6 +314,9 @@ func approvalHolds(in *Input, f *Final) bool {
 
 		if !a.Open {
 			f.Effects.Approval = &ApprovalAsk{Bind: bind, Cover: cover}
+			if bind == tracker.BindBeforeLand {
+				f.Effects.Approval.Tree = in.Tree
+			}
 		}
 
 		reason, user := a.Wait(), a.By == tracker.ApproveUser
@@ -292,28 +332,66 @@ func approvalHolds(in *Input, f *Final) bool {
 	return false
 }
 
-// approvable says d launches a work step of an issue with approvals.
-func approvable(in *Input, d *Decision) bool {
-	return in.Item.Kind == tracker.KindIssue && d.Kind == Launch && len(in.Item.Approvals) > 0 &&
-		d.Step != tracker.StepTriage && d.Step != tracker.StepGroom
+// approvalBinds are the binds whose approvals the move d waits for. A rerun of the intake is no work step to approve.
+func approvalBinds(in *Input, d *Decision) []string {
+	switch {
+	case in.Item.Kind != tracker.KindIssue || len(in.Item.Approvals) == 0:
+		return nil
+	case d.Kind == Land || d.Kind == AskUser && d.Ask != nil && d.Ask.Kind == AskFinal:
+		return []string{tracker.BindBeforeLand}
+	case d.Kind != Launch || d.Step == tracker.StepTriage || d.Step == tracker.StepGroom:
+		return nil
+	case d.Quick:
+		return []string{tracker.BindAfterGroom}
+	}
+
+	return []string{tracker.BindAfterGroom, tracker.BindBefore + d.Step}
 }
 
 // lacking is the issue's approval at bind the work so far lacks, with the id of the step it covers; nil for none. The
 // user's after:groom one is the flow's groom ask.
 func lacking(in *Input, bind string) (a *tracker.Approval, cover int64) {
 	a, step := in.Item.Approving(bind), ApprovalCover(in, bind)
-	if a == nil || step == nil || !a.Open && a.Asked >= step.ID || a.Bind == tracker.BindAfterGroom && a.By == tracker.ApproveUser {
+	if a == nil || step == nil || settled(in, a, step) || a.Bind == tracker.BindAfterGroom && a.By == tracker.ApproveUser {
+		return nil, 0
+	}
+
+	if a.Bind == tracker.BindBefore+tracker.StepCode && a.By == tracker.ApproveUser && !a.Open && mockupApproves(in, step) {
 		return nil, 0
 	}
 
 	return a, step.ID
 }
 
-// ApprovalCover is the step whose work the approval at bind covers: for a check of the change its newest done code,
-// else the newest plan before the bound step, else the groom.
+// mockupApproves says the user's mockup Approve covers the work of cover: a plan newer than the mockup is not covered.
+func mockupApproves(in *Input, cover *tracker.Step) bool {
+	if mockupDue(in) {
+		return false
+	}
+
+	m := LastEnded(in.Steps, tracker.StepMockup)
+
+	return askOf(in, m).By != tracker.AuthorDeputy && (cover.Step != tracker.StepPlan || cover.ID < m.ID)
+}
+
+// settled says the approval was answered on the work of step and, before the land, given on the tree as it stands.
+func settled(in *Input, a *tracker.Approval, step *tracker.Step) bool {
+	return !a.Open && a.Asked >= step.ID &&
+		(a.Bind != tracker.BindBeforeLand || a.Answer == tracker.ApprovalGiven && a.Tree == in.Tree)
+}
+
+// landUnapproved says the issue still lacks its before:land approval.
+func landUnapproved(in *Input) bool {
+	a, _ := lacking(in, tracker.BindBeforeLand)
+
+	return a != nil
+}
+
+// ApprovalCover is the step whose work the approval at bind covers: for a check of the change or its land its newest
+// done code, else the newest plan before the bound step, else the groom.
 func ApprovalCover(in *Input, bind string) *tracker.Step {
 	change := slices.Contains([]string{tracker.BindBefore + tracker.StepChecks, tracker.BindBefore + tracker.StepReview,
-		tracker.BindBefore + tracker.StepDesign}, bind)
+		tracker.BindBefore + tracker.StepDesign, tracker.BindBeforeLand}, bind)
 	plan := bind != tracker.BindAfterGroom && bind != tracker.BindBefore+tracker.StepPlan
 
 	for k := len(in.Steps) - 1; k >= 0; k-- {
@@ -339,9 +417,19 @@ func gated(in *Input, f *Final) {
 		}
 	}
 
-	if d.Kind == Launch {
+	switch {
+	case d.Kind == Launch:
 		slot(in, f)
+	case d.Kind == Make && in.Gates.Slot.LimitFull:
+		limitWait(in, f)
 	}
+}
+
+func limitWait(in *Input, f *Final) {
+	s := &in.Gates.Slot
+	f.Effects.Slot = LimitWaits
+	f.Reason = fmt.Sprintf("the %s step "+limitWaits+"%d of %d busy, held by %s", f.Move.Step, s.LimitBusy,
+		s.StepLimit, s.LimitHolders)
 }
 
 func ticket(in *Input, f *Final) {
@@ -351,13 +439,13 @@ func ticket(in *Input, f *Final) {
 	case l.ClaimBars != "":
 		f.Effects.Ticket, f.Reason = TicketBarred, l.ClaimBars
 	case l.Queued != "":
-		f.Effects.Ticket, f.Reason = TicketQueued, "the land waits for the land ticket of "+l.Queued
+		f.Effects.Ticket, f.Reason = TicketQueued, ticketWait+l.Queued
 	case l.Delayed:
-		f.Effects.Ticket, f.Reason = TicketDelayed, "the land waits for its next attempt"
+		f.Effects.Ticket, f.Reason = TicketDelayed, landDelay
 	case l.Dirty != "":
 		f.Effects.Ticket, f.Reason = TicketDelayed, "the land waits for the uncommitted live local/ edit of "+l.Dirty
 	case l.Ahead:
-		f.Effects.Ticket, f.Reason = TicketAhead, "the land waits for an issue ahead of it in the queue"
+		f.Effects.Ticket, f.Reason = TicketAhead, landAhead
 	default:
 		f.Effects.Ticket = TicketTake
 	}
@@ -366,24 +454,37 @@ func ticket(in *Input, f *Final) {
 func slot(in *Input, f *Final) {
 	s, step := &in.Gates.Slot, f.Move.Step
 	noSlot := !s.Free && !s.Slotless
-	f.Effects.LimitMark = in.Item.Kind == tracker.KindIssue && !noSlot && s.LimitFull
+	limited := !noSlot && s.LimitFull
+	f.Effects.LimitMark = in.Item.Kind == tracker.KindIssue && limited
 
 	switch {
 	case s.Mac != "":
 		f.Effects.Slot = MacWaits
-		f.Reason = fmt.Sprintf("the %s step waits for the Mac to cool down: %s is down", step, s.Mac)
-	case f.Effects.LimitMark:
-		f.Effects.Slot = LimitWaits
-		f.Reason = fmt.Sprintf("the %s step waits for its own limit: %d of %d busy, held by %s", step, s.LimitBusy, s.StepLimit,
-			s.LimitHolders)
+		f.Reason = fmt.Sprintf("the %s step "+macWaits+"%s", step, macOver(s.Mac))
+	case limited:
+		limitWait(in, f)
 	case noSlot:
 		f.Effects.Slot = SlotWaits
-		f.Reason = fmt.Sprintf("the %s step waits for a slot: %s", step, slotsOf(in.Item.Kind, s))
+		f.Reason = fmt.Sprintf("the %s step "+SlotWait+"%s", step, slotsOf(in.Item.Kind, s))
 	case s.UpdateHolds:
-		f.Reason = "an update holds patrol's own " + step + " step"
+		f.Reason = updateHold + step + " step"
 	}
 
 	f.Effects.Slotless = f.Effects.Slot == "" && s.Slotless
+}
+
+// macOver says what of the Mac is over its limit, by the machine check that is down.
+func macOver(check string) string {
+	switch check {
+	case "cpu":
+		return "the CPU is over its limit"
+	case "memory":
+		return "memory is over its limit"
+	case "thermal":
+		return "the Mac is too hot"
+	default:
+		return check + " is down"
+	}
 }
 
 // slotsOf names the busy slots of the kind, an issue's with their holders.

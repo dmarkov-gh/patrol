@@ -110,13 +110,12 @@ func TestOutputsOf(t *testing.T) {
 	with := func(more ...string) []string { return sortedSet(append(slices.Clone(base), more...)) }
 
 	for agent, want := range map[string][]string{
-		"renovator": slices.DeleteFunc(with(features.OutputMessageFiles, features.OutputDeep),
-			func(o string) bool { return o == features.OutputAsks }),
-		"mechanic": with(features.OutputBroken, features.OutputMessageFiles),
-		"steward":  with(features.OutputLandedChecked, features.OutputActions, features.OutputTriage),
-		"foreman":  with(features.OutputActions, features.OutputTasks),
-		"keeper":   base,
-		"coder":    nil,
+		"renovator": with(features.OutputDeep),
+		"mechanic":  with(features.OutputBroken, features.OutputMessageFiles),
+		"steward":   with(features.OutputLandedChecked, features.OutputActions, features.OutputTriage),
+		"foreman":   with(features.OutputActions, features.OutputTasks),
+		"keeper":    base,
+		"coder":     nil,
 	} {
 		if got := testTable(t).OutputsOf(agent); !slices.Equal(got, want) {
 			t.Errorf("%s outputs %v, want %v", agent, got, want)
@@ -181,7 +180,7 @@ func TestForChat(t *testing.T) {
 	tb := testTable(t)
 	base := tb.For(AgentChat, Session)
 
-	if want := []string{"agent act", "chat done"}; !slices.Equal(base.Verbs, want) {
+	if want := []string{"agent act", "chat done", "page view"}; !slices.Equal(base.Verbs, want) {
 		t.Errorf("agent chat's own verbs %v, want %v", base.Verbs, want)
 	}
 
@@ -196,7 +195,7 @@ func TestForChat(t *testing.T) {
 		}
 	}
 
-	if got := tb.For("designer", Session).Verbs; !slices.Equal(got, []string{"agent act", "chat done", "preview diff", "preview shift"}) {
+	if got := tb.For("designer", Session).Verbs; !slices.Equal(got, []string{"agent act", "chat done", "issue show", "page view", "preview diff", "preview shift"}) {
 		t.Errorf("designer chat verbs %v", got)
 	}
 
@@ -324,13 +323,14 @@ func TestForStep(t *testing.T) {
 	t.Parallel()
 
 	reviewer := testTable(t).For("reviewer", Step).Verbs
-	read := slices.DeleteFunc(slices.Clone(reviewer), func(v string) bool { return v == "checks vitest" || v == "repos show" })
+	own := []string{"checks vitest", "repos show", "record rows", "record show", "record tables"}
+	read := slices.DeleteFunc(slices.Clone(reviewer), func(v string) bool { return slices.Contains(own, v) })
 
-	if len(read) != len(reviewer)-2 {
+	if len(read) != len(reviewer)-len(own) {
 		t.Errorf("reviewer verbs %v", reviewer)
 	}
 
-	if got := testTable(t).For("coder", Step).Verbs; !slices.Equal(got, sortedSet(append(slices.Clone(read), "propose", "reply", "worktree import", "worktree cherry-pick", "worktree rm", "worktree mv", "worktree chmod", "worktree restore", "worktree replace", "worktree fmt", "sidebar shot demo", "testoverlap", "localtest", "feature generate", "checks times", "checks profile", "checks vitest", "checks sample", "checks stress", "checks lint", "checks wall", "area asks", "instruction list", "instruction show", "tests touched", "sdk needs", "repos show", "log", "repos tags", "cmux repl guide", "cmux repl url", "cmux repl eval", "prompt render"))) {
+	if got := testTable(t).For("coder", Step).Verbs; !slices.Equal(got, sortedSet(append(slices.Clone(read), "propose", "proposal withdraw", "reply", "worktree import", "worktree cherry-pick", "worktree rm", "worktree mv", "worktree chmod", "worktree restore", "worktree replace", "worktree fmt", "sidebar shot demo", "testoverlap", "localtest", "feature generate", "checks times", "checks profile", "checks vitest", "checks sample", "checks stress", "checks lint", "checks wall", "area asks", "instruction list", "instruction show", "tests touched", "sdk needs", "repos show", "log", "repos tags", "cmux repl guide", "cmux repl url", "cmux repl eval", "prompt render"))) {
 		t.Errorf("coder verbs %v", got)
 	}
 
@@ -415,6 +415,7 @@ func TestLeadReadVerbs(t *testing.T) {
 		{"reviewer", []string{"stats-stored"}, false},
 		{"coder", []string{"stats-stored"}, false},
 		{"architect", []string{"stats-stored"}, false},
+		{"coder", []string{"runtime"}, false},
 		{"architect", []string{"repos", "show", "repo", "a"}, true},
 		{"coder", []string{"repos", "show", "repo", "a"}, true},
 		{"reviewer", []string{"repos", "show", "repo", "a"}, true},
@@ -449,7 +450,7 @@ func TestForSessionVerbs(t *testing.T) {
 		{Planner, []string{"task"}, true},
 		{ResearchChat, []string{"chat", "done"}, true},
 		{ResearchChat, []string{"task", "chat-done", "K-1"}, false},
-		{ResearchChat, []string{"chat", "research", "slug"}, false},
+		{ResearchChat, []string{"chat", "research", "slug"}, true},
 		{Chat, []string{"chat", "done"}, true},
 		{ResearchChat, []string{"task", "ask", "K-1"}, false},
 		{Chat, []string{"task", "start", "K-1"}, true},
@@ -503,6 +504,7 @@ func TestExpertReadVerbs(t *testing.T) {
 			{[]string{"instruction", "list"}, true},
 			{[]string{"issue", "watch"}, true},
 			{[]string{"item", "ask", "1"}, true},
+			{[]string{"runtime"}, true},
 			{[]string{"instruction", "show", "2"}, true},
 			{[]string{"review", "list"}, true},
 			{[]string{"proposal", "list", "--all"}, true},

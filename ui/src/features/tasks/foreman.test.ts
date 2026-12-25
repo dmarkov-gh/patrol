@@ -5,9 +5,9 @@ import { describe, expect, it } from 'vitest'
 import { AskRow, BoardFixture, shipAsks, shipTasks, TASK_STAGES, WaitUserAction } from '../../sdk'
 import { testBoard, type State } from '../../sdk/testing'
 import { movingTasks } from './asks'
-import { actLine, foremanGroups, lane, tileLine } from './foreman'
+import { actLine, foremanGroups, lane, runningTasks, tileLine } from './foreman'
 
-import type { ItemView, ShipTask, TaskRow } from '../../sdk'
+import type { ItemView, MRRow, SessionRow, ShipTask, TaskRow } from '../../sdk'
 
 const row = (over: Partial<TaskRow> = {}): TaskRow => ({
   key: 'K-1',
@@ -48,6 +48,55 @@ const task = (stage: string, over: Partial<ShipTask> = {}): ShipTask => ({
   ...over,
 })
 
+const planner = (key: string, busy: boolean) =>
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  ({ name: key, kind: 'planner', task: key, state: 'running', busy }) as SessionRow
+
+const atStep = (step: string, role: string): ItemView => ({
+  ...part('working'),
+  route: [{ step, status: 'current' }],
+  steps: [{ id: 1, item: 1, attempt: 1, step, round: 1, role, started: 1, output: {} }],
+})
+
+describe('what runs', () => {
+  const review = task('parts', { key: 'K-1', parts: [atStep('team-review', 'patrol')] })
+  const merge = task('parts', { key: 'K-2', parts: [atStep('merged', 'patrol')] })
+  const frozen = task('parts', {
+    key: 'K-3',
+    parts: [{ ...part('working'), frozen: 'code', route: [{ step: 'code', status: 'current' }] }],
+  })
+  const idle = task('research', { key: 'K-4', planner: true })
+  const coding = task('parts', { key: 'K-5', parts: [atStep('code', 'coder')] })
+  const checking = task('parts', { key: 'K-6', parts: [atStep('checks', 'patrol')] })
+
+  const making = task('parts', { key: 'K-8', parts: [atStep('make', 'patrol')] })
+
+  it('counts a code step, checks, make or a busy planner turn, no wait', () => {
+    const tasks = [review, merge, frozen, idle, coding, checking, making]
+    expect(runningTasks(tasks, [planner('K-4', false)]).map(t => t.key)).toEqual(['K-5', 'K-6', 'K-8'])
+    expect(runningTasks(tasks, [planner('K-4', true)]).map(t => t.key)).toEqual(['K-4', 'K-5', 'K-6', 'K-8'])
+  })
+
+  it('names waiting tasks as waits', () => {
+    expect(actLine([review, merge, frozen, { ...review, key: 'K-7' }])).toBe(
+      'waits for team review K-1, K-7 · waits for the merge K-2 · code waits K-3',
+    )
+  })
+
+  it('names why a part waits, and the parts fallback', () => {
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    const mrs = [
+      { url: 'a', approval_reset: true },
+      { url: 'b', blocked: 'no approval' },
+    ] as unknown as MRRow[]
+    const reset = { ...review, parts: [{ ...atStep('team-review', 'patrol'), mr: 'a' }], mrs }
+    const blocked = { ...merge, parts: [...review.parts, { ...atStep('merged', 'patrol'), mr: 'b' }], mrs }
+    expect(actLine([reset, blocked, task('parts', { key: 'K-9' })])).toBe(
+      'waits for team review (approval reset) K-1 · waits for the merge (no approval) K-2 · parts wait K-9',
+    )
+  })
+})
+
 describe('tileLine', () => {
   it('reads Stopped in the idle tone for a stopped task at any stage', () => {
     for (const stage of ['research', 'design', 'parts', 'release'])
@@ -76,6 +125,9 @@ describe('tileLine', () => {
   it('says awaits merge for a part at the merged step', () => {
     const waiting = { ...part('working'), route: [{ step: 'merged', status: 'current' }] }
     expect(tileLine(task('parts', { parts: [waiting], row: row() }))?.text).toBe('0/1 · awaits merge')
+    const mr = { url: 'u', blocked: 'no approval' } as unknown as MRRow // eslint-disable-line @typescript-eslint/consistent-type-assertions
+    const [shipped] = shipTasks(testBoard({ tasks: [task('parts', { parts: [{ ...waiting, mr: 'u' }] })], mrs: [mr] }))
+    expect(tileLine(shipped)?.text).toBe('0/1 · no approval')
   })
 
   it('reads not started in the idle tone for a task without a stage', () => {
@@ -98,7 +150,7 @@ describe('not started task', () => {
   })
 
   it('is absent from the act line', () => {
-    expect(actLine([unstarted, researching])).toBe('researching K-3')
+    expect(actLine([unstarted, researching], [planner('K-3', true)])).toBe('researching K-3')
   })
 
   it('has its own Board group, absent without such a task', () => {
@@ -165,6 +217,40 @@ describe('foremanGroups', () => {
     expect(lane(heldMR).meta).toBe('release held')
     expect(actLine([held])).toBe('')
     expect(shipAsks([task('done', { row: row({ hold: ['open MR'] }) })])).toEqual([])
+  })
+
+  it('gives a releasable epic the Release row and lane, an unfinished one none', () => {
+    const epic = (key: string, done: number, can: TaskRow['can']) =>
+      row({ key, can, epic: { done, total: 1, children: [] } })
+    const tasks = shipTasks(
+      testBoard({
+        groups: [{ name: 'Epics', open: true, tasks: [epic('E-1', 1, { release: true }), epic('E-2', 0, {})] }],
+      }),
+    )
+    expect(shipAsks(tasks).map(a => [a.key, a.verb])).toEqual([['E-1:release', 'Release']])
+    expect(foremanGroups(tasks).map(g => [g.id, g.n])).toEqual([
+      ['yours', 1],
+      ['work', 0],
+    ])
+  })
+
+  it('lists a task closed in Jira and an epic that wait for a tick under Your move', () => {
+    const due = { line: 'tick Next item', stage: 'release', tone: 'you' as const, you: true, hold: ['Next item #1'] }
+    const closed = row({ key: 'K-1', status: 'Finished', closed: true, ...due })
+    const epic = row({ key: 'E-1', epic: { done: 1, total: 1, children: [] }, ...due })
+    const tasks = shipTasks(
+      testBoard({
+        groups: [
+          { name: 'Finished', open: false, tasks: [closed, row({ key: 'K-2', status: 'Finished', closed: true })] },
+          { name: 'Epics', open: false, tasks: [epic] },
+        ],
+      }),
+    )
+    expect(foremanGroups(tasks).map(g => [g.id, g.refs])).toEqual([
+      ['yours', ['K-1', 'E-1']],
+      ['work', []],
+    ])
+    expect(tasks.map(t => tileLine(t)?.text)).toEqual(['tick Next item', 'tick Next item'])
   })
 
   it('puts a task with a pending prod deploy in Your move', () => {

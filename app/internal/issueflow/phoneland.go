@@ -13,8 +13,8 @@ type PhoneLand struct {
 	Refused              error
 	Tree                 string
 	Files                []string
-	Behind               bool // main moved on since the checks: they run again before the land
-	Code, Checks, Review *tracker.Step
+	Behind               bool          // main moved on: checks run on the new base before the land
+	Code, Checks, Review *tracker.Step // Checks: nil while the full checks have not passed
 }
 
 // PhoneLand reads the land ask for a phone from the issue's kept lane.

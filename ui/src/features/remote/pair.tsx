@@ -11,8 +11,11 @@ import {
   pairFixture,
   passkeyState,
   pollPairing,
+  PUSH_ROW,
+  rowOf,
   tailnetLogin,
   ToneText,
+  useConfirmUntil,
 } from '../../sdk'
 
 export const POLL_MS = 2000
@@ -26,12 +29,33 @@ function keyOf(hash: string): string {
   return /[#&]pair=([^&]+)/.exec(hash)?.[1] ?? ''
 }
 
-// The phone's page before it is paired: it claims the key from the QR, shows the code the user types on the Mac and
-// waits for the approval, then reloads as the paired pocket page.
 const reloadPage = () => location.reload()
 
-export function PairPage({ onPaired = reloadPage }: { onPaired?: () => void }) {
+// iOS may leave the Strict device cookie out when a tapped notification opens the page; a navigation of the page itself
+// sends it.
+const openPage = (path: string) => location.replace(path)
+
+const fromPush = () => new URLSearchParams(location.search).get('from') === 'push'
+
+// The phone's page before it is paired: it claims the key from the QR, shows the code the user types on the Mac and
+// waits for the approval, then reloads as the full page.
+export function PairPage({
+  onPaired = reloadPage,
+  onReopen = openPage,
+}: {
+  onPaired?: () => void
+  onReopen?: (path: string) => void
+}) {
   const [key] = useState(() => keyOf(location.hash))
+  const [reopens] = useState(() => !key && fromPush())
+  const reopened = useRef(false)
+  useEffect(() => {
+    if (!reopens || reopened.current) return
+    reopened.current = true
+    const row = rowOf(location.search)
+    if (row) sessionStorage.setItem(PUSH_ROW, row)
+    onReopen('/patrol')
+  }, [reopens, onReopen])
   const fixture = pairFixture()
   const block = entryTransport() === 'lan' ? 'LAN' : 'Tailnet'
   const [phase, setPhase] = useState<Phase>(() => {
@@ -59,23 +83,25 @@ export function PairPage({ onPaired = reloadPage }: { onPaired?: () => void }) {
     return () => clearInterval(t)
   }, [waiting, onPaired])
 
+  if (reopens) return null
+
   // The app has its own cookies, so pairing in Safari does not reach it.
   const app = phase.at === 'unpaired' && installed()
 
   return (
     <main className="mx-auto w-full max-w-[430px] pt-[var(--safe-top)] pb-[calc(1.5rem+var(--safe-bottom))]">
-      <h1 className="border-b border-line px-3 pt-4 pb-2 text-[15px] font-semibold text-fg">
+      <h1 className="border-b border-line px-3 pt-4 pb-2 text-15 font-semibold text-fg">
         {app ? 'Pair this app' : 'Pair this phone'}
       </h1>
-      <div className="flex flex-col gap-3 px-3 pt-3 text-[13px]">
+      <div className="flex flex-col gap-3 px-3 pt-3 text-body">
         {phase.at === 'claiming' && <p className="text-mute">Claiming the pairing…</p>}
         {phase.at === 'code' && (
           <>
             <p className="text-mute">Type this code on your computer</p>
-            <p className="font-mono text-[40px] font-semibold tracking-[0.2em] text-fg tabular-nums" data-pair-code>
+            <p className="font-mono text-40 font-semibold tracking-[0.2em] text-fg tabular-nums" data-pair-code>
               {phase.code}
             </p>
-            <p className="text-[11.5px] text-mute">
+            <p className="text-meta text-mute">
               Waiting for Approve in the {block} block of the Patrol page. This page opens once you approve.
             </p>
           </>
@@ -124,14 +150,14 @@ export function PasskeyBlock({ onAdded = reloadPage }: { onAdded?: () => void })
     setRefused(a.flash)
   }
   return (
-    <div className="flex flex-col items-start gap-2 border-b border-line px-3 py-3 text-[13px]" data-passkey={state}>
+    <div className="flex flex-col items-start gap-2 border-b border-line px-3 py-3 text-body" data-passkey={state}>
       <p className="font-medium">
         <ToneText tone="you">No passkey on this phone</ToneText>
       </p>
       <p className="text-mute">
         {state === 'add'
-          ? 'Reading works without it. To answer and approve, add one within 10 minutes of pairing.'
-          : 'The 10 minutes to add one have passed. Press Forget this device at the end of the page, then pair again from the Mac.'}
+          ? 'Reading works without it. To act from this phone, add one within 10 minutes of pairing.'
+          : 'The 10 minutes to add one have passed. Press Forget this device in the This phone block of the remote feature, then pair again from the Mac.'}
       </p>
       {state === 'add' && (
         <Cmd
@@ -142,6 +168,7 @@ export function PasskeyBlock({ onAdded = reloadPage }: { onAdded?: () => void })
           tone="you"
           outline
           busy={busy}
+          local
           onPress={() => void add()}
         />
       )}
@@ -151,6 +178,26 @@ export function PasskeyBlock({ onAdded = reloadPage }: { onAdded?: () => void })
         </p>
       )}
     </div>
+  )
+}
+
+const minuteOf = (ms: number) =>
+  new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+
+// Until when the phone's actions pass without Face ID.
+export function ConfirmLine() {
+  const until = useConfirmUntil()
+  if (passkeyState() !== 'on') return null
+  return (
+    <p className="text-meta text-mute" data-confirm={until ? 'open' : 'closed'}>
+      {until ? (
+        <>
+          Actions need no Face ID until <span className="tabular-nums">{minuteOf(until)}</span>
+        </>
+      ) : (
+        'The next action asks Face ID'
+      )}
+    </p>
   )
 }
 
@@ -165,7 +212,7 @@ export function ForgetDevice({ children }: { children?: ReactNode }) {
   }
   return (
     <div className="flex flex-col items-start gap-2 border-t border-line px-3 py-4">
-      <p className="text-[11.5px] text-mute">
+      <p className="text-meta text-mute">
         {entryTransport() === 'lan' ? (
           'Paired over LAN'
         ) : (
@@ -183,6 +230,7 @@ export function ForgetDevice({ children }: { children?: ReactNode }) {
           tone="fail"
           busy={busy}
           confirm="Forget this device? Pair it again from the Mac to read the page."
+          local
           onPress={() => void forget()}
         />
       </div>

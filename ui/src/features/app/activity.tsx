@@ -1,6 +1,6 @@
-import { Fragment, type ReactNode } from 'react'
+import { type ReactNode } from 'react'
 import clsx from 'clsx'
-import { ChevronRight, History, Mail, Rss } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 
 import {
   CRITTERS_ROUTE,
@@ -8,11 +8,9 @@ import {
   getSubscriptions,
   href,
   members,
-  NavRow,
   pageLabel,
   pageRoute,
   Section,
-  titleClass,
   usePoll,
   Widget,
 } from '../../sdk'
@@ -43,10 +41,10 @@ function useActivity(deliveries: DeliveryRow[] | null): { count: ReactNode } {
   return { count }
 }
 
-type Links = { deliveries: DeliveryRow[] | null; subscriptions: SubscriptionRow[] | null }
+export type Links = { deliveries: DeliveryRow[] | null; subscriptions: SubscriptionRow[] | null }
 
 // The open deliveries and the subscriptions, polled at block level: a folded Section unmounts its body.
-function useLinks(): Links {
+export function useLinks(): Links {
   const d = usePoll('', (_k, signal) => getDeliveries({}, signal), POLL_MS)
   const s = usePoll('', (_k, signal) => getSubscriptions(signal), POLL_MS)
   return { deliveries: d.data, subscriptions: s.data }
@@ -55,7 +53,7 @@ function useLinks(): Links {
 type Part = [number, string, boolean?]
 
 // The counts above zero of each page, the red ones marked.
-function linkParts({ deliveries, subscriptions }: Links): { deliveries: Part[]; subscriptions: Part[] } {
+export function linkParts({ deliveries, subscriptions }: Links): { deliveries: Part[]; subscriptions: Part[] } {
   const above = (parts: Part[]) => parts.filter(([n]) => n > 0)
   return {
     deliveries: above(
@@ -98,8 +96,9 @@ function LinkLine({
 }) {
   return (
     <a
+      data-list-row
       href={href(...to) + (anchor ? '#' + anchor : '')}
-      className="flex h-8 min-w-0 items-center gap-x-1.5 border-t border-line px-3 text-[12px] text-mute first:border-t-0 hover:bg-hover hover:text-fg"
+      className="flex h-8 min-w-0 items-center gap-x-1.5 border-t border-line px-3 text-12 text-mute first:border-t-0 hover:bg-hover hover:text-fg"
     >
       <span className="font-medium text-fg">{label}</span>
       {note != null && (
@@ -150,44 +149,6 @@ export function ActivityView({
 export function Activity(): ReactNode {
   const links = useLinks()
   return <ActivityView deliveries={links.deliveries} subscriptions={links.subscriptions} />
-}
-
-const rowNote = (parts: Part[]): ReactNode =>
-  parts.map((p, i) => (
-    <Fragment key={p[1]}>
-      {i > 0 && ' · '}
-      {partText(p)}
-    </Fragment>
-  ))
-
-// The paired panel's Activity: a head that neither links nor folds, then a row to each of its pages.
-export function ActivityNav(): ReactNode {
-  const links = useLinks()
-  const a = useActivity(links.deliveries)
-  const parts = linkParts(links)
-  return (
-    <div className="flex flex-col border-t border-line">
-      <h2 className="flex h-9 items-center gap-2 px-3">
-        <span className={clsx('flex-none', titleClass(true))}>Activity</span>
-        <span className="min-w-0 truncate text-[12px] font-normal text-faint">{a.count}</span>
-      </h2>
-      <div className="flex flex-col border-t border-line">
-        <NavRow
-          to={pageRoute('deliveries')}
-          icon={Mail}
-          label={pageLabel('deliveries')}
-          note={rowNote(parts.deliveries)}
-        />
-        <NavRow
-          to={pageRoute('subscriptions')}
-          icon={Rss}
-          label={pageLabel('subscriptions')}
-          note={rowNote(parts.subscriptions)}
-        />
-        <NavRow to={pageRoute('events')} icon={History} label={pageLabel('events')} note={null} />
-      </div>
-    </div>
-  )
 }
 
 // Wide Activity.

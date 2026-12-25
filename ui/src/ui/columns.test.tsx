@@ -1,0 +1,374 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import { watchKeys } from '../app/key-echo'
+import { testBoard } from '../fixtures/test-board'
+import { PanelContext } from '../lib/route'
+import { BoardFixture } from '../lib/store'
+import { Columns, firstWhole, useColumnPicks, type Column, type ColumnRow } from './columns'
+
+const sent = vi.hoisted(() => vi.fn())
+
+const rowsOf = (base: string, names: string[]): ColumnRow[] =>
+  names.map(name => ({ key: name, title: name, href: `${base}/${name}`, line: name }))
+
+const POND = ['heron', 'newt', 'frog']
+
+// Pond → a bird → its files → a file, at the depth of `path`; `loading` leaves out what the picked row opens.
+function Pond({ start = [], loading = false }: { start?: string[]; loading?: boolean }) {
+  const [path, setPath] = useState(start)
+  const [q, setQ] = useState('')
+  const [bird, , file] = path
+  const { picks, pick } = useColumnPicks({ pond: bird, bird: path[1], files: file })
+  const at = (...rest: string[]) => ['#pond', ...rest].join('/')
+  const names = POND.filter(x => x.includes(q))
+  const shown = bird ?? names.find(x => x === picks.pond) ?? names.at(0) ?? ''
+  const all: Column[] = [
+    {
+      id: 'pond',
+      name: 'pond',
+      title: 'Pond',
+      href: at(),
+      rows: rowsOf(at(), names),
+      find: { q, setQ },
+      acts: [{ label: 'Feed', onSelect: sent }],
+      head: (
+        <div data-find>
+          <input aria-label="Find" value={q} onChange={e => setQ(e.target.value)} />
+        </div>
+      ),
+    },
+    { id: 'bird', name: shown, title: 'Bird', href: at(shown), rem: 24, rows: rowsOf(at(shown), ['files']) },
+    {
+      id: 'files',
+      name: 'files',
+      title: 'Files',
+      href: at(shown, 'files'),
+      rem: 18,
+      rows: rowsOf(at(shown, 'files'), ['a.md', 'b.md']),
+    },
+    {
+      id: 'text',
+      name: file ?? 'text',
+      title: 'Text',
+      href: at(shown, 'files', file ?? 'a.md'),
+      body: (
+        <>
+          <button type="button">One</button>
+          <textarea aria-label="Draft" />
+        </>
+      ),
+    },
+  ]
+  return (
+    <PanelContext.Provider value={false}>
+      <BoardFixture.Provider value={testBoard()}>
+        <output>{path.join('/')}</output>
+        <Columns
+          columns={all.slice(0, Math.min(all.length, path.length + (loading ? 1 : 2)))}
+          at={path.length}
+          home={{ label: 'home', href: '#home' }}
+          picks={picks}
+          onPick={pick}
+          onGo={href => setPath(href.split('/').slice(1))}
+        />
+      </BoardFixture.Provider>
+    </PanelContext.Provider>
+  )
+}
+
+beforeEach(() => {
+  sessionStorage.clear()
+  sent.mockClear()
+})
+afterEach(cleanup)
+
+const press = (code: string, key = code) => fireEvent.keyDown(document.activeElement ?? document.body, { code, key })
+// The browser clicks a link on an Enter the page leaves to it.
+const enter = () => press('Enter') && fireEvent.click(document.activeElement ?? document.body)
+const at = () => document.querySelector('output')?.textContent
+const foot = () => screen.getByRole('contentinfo').textContent
+const spines = () => [...document.querySelectorAll('[data-spine]')].map(x => x.getAttribute('data-spine'))
+const columns = () => [...document.querySelectorAll('[data-column]')].map(x => x.getAttribute('data-column'))
+const picked = () =>
+  document.querySelector('[data-page-block="list"] [aria-current]')?.getAttribute('data-column-row') ?? undefined
+const closing = () =>
+  [...document.querySelectorAll('[data-closing]')].map(
+    x => x.getAttribute('data-spine') ?? x.getAttribute('data-column') ?? '',
+  )
+const spine = (title: string) => document.querySelector(`[data-spine="${title}"]`) ?? document.body
+
+it('goes deeper and back by key with the footer naming both', () => {
+  render(<Pond />)
+  expect(foot()).toMatch(/^[^→]*⏎.*heron.*esc.*home/)
+  press('KeyJ', 'j')
+  press('ArrowDown')
+  press('KeyK', 'k')
+  expect(picked()).toBe('newt')
+  expect(document.activeElement?.getAttribute('data-column-row')).toBe('newt')
+  for (const code of ['ArrowRight', 'ArrowLeft']) press(code)
+  expect(at()).toBe('')
+  enter()
+  expect([at(), spines(), columns()]).toEqual(['newt', ['home', 'Pond'], ['newt', 'files']])
+  expect(foot()).toMatch(/⏎.*files.*esc.*Pond/)
+  enter()
+  expect(at()).toBe('newt/files')
+  enter()
+  expect(at()).toBe('newt/files/a.md')
+  expect(foot()).toMatch(/esc.*Files/)
+  for (const code of ['ArrowRight', 'ArrowLeft']) press(code)
+  expect(at()).toBe('newt/files/a.md')
+  for (const path of ['newt/files', 'newt', '']) {
+    press('Escape')
+    expect(at()).toBe(path)
+  }
+  expect(picked()).toBe('newt')
+})
+
+it('moves the row from the search, which Escape clears before it is left', () => {
+  render(<Pond />)
+  press('Slash', '/')
+  expect(document.activeElement).toBe(screen.getByLabelText('Find'))
+  press('ArrowDown')
+  expect(picked()).toBe('newt')
+  fireEvent.change(screen.getByLabelText('Find'), { target: { value: 'fr' } })
+  expect(picked()).toBe('frog')
+  press('Escape')
+  expect(screen.getByLabelText<HTMLInputElement>('Find').value).toBe('')
+  press('Escape')
+  expect(document.activeElement?.getAttribute('data-column-row')).toBe('newt')
+  expect(at()).toBe('')
+})
+
+it('answers a key that moves nothing', () => {
+  const unwatch = watchKeys(() => true)
+  const nudged = () => {
+    const el = document.querySelector('[data-nudge]')
+    return [el?.getAttribute('data-column-row') ?? el?.getAttribute('data-column'), el?.getAttribute('data-nudge')]
+  }
+  render(<Pond />)
+  press('ArrowUp')
+  expect(nudged()).toEqual(['heron', 'up'])
+  cleanup()
+  render(<Pond start={['newt', 'files', 'a.md']} />)
+  press('ArrowRight')
+  expect(nudged()).toEqual(['a.md', 'right'])
+  cleanup()
+  render(<Pond start={['newt']} />)
+  press('Space', ' ')
+  expect(document.querySelector('footer [data-echo] kbd')?.textContent).toBe('space')
+  unwatch()
+})
+
+it('keeps each column’s row and scroll over a remount', () => {
+  const box = () => document.querySelector('[data-page-block="list"] .overflow-y-auto:last-child') ?? document.body
+  const first = render(<Pond />)
+  press('ArrowDown')
+  box().scrollTop = 40
+  fireEvent.scroll(box())
+  first.unmount()
+  render(<Pond />)
+  expect(picked()).toBe('newt')
+  expect(box().scrollTop).toBe(40)
+})
+
+it('returns through a spine and dims what it closes', () => {
+  render(<Pond start={['newt', 'files', 'b.md']} />)
+  expect(spines()).toEqual(['home', 'Pond', 'Bird'])
+  expect(closing()).toEqual([])
+  fireEvent.mouseEnter(spine('Pond'))
+  expect(closing()).toEqual(['Bird', 'files', 'b.md'])
+  fireEvent.mouseLeave(spine('Pond'))
+  expect(closing()).toEqual([])
+  const back = spine('Bird')
+  if (back instanceof HTMLElement) act(() => back.focus())
+  expect(closing()).toEqual(['files', 'b.md'])
+  expect(foot()).toMatch(/⏎.*Bird/)
+  fireEvent.mouseEnter(screen.getByText('a.md'))
+  expect(closing()).toEqual(['b.md'])
+  fireEvent.click(spine('Pond'))
+  expect([at(), closing()]).toEqual(['', []])
+  expect(picked()).toBe('newt')
+})
+
+it('keeps a column active after Enter on a spine the mouse left', () => {
+  render(<Pond start={['newt', 'files']} />)
+  const pond = spine('Pond')
+  if (pond instanceof HTMLElement) act(() => pond.focus())
+  fireEvent.mouseEnter(pond)
+  fireEvent.mouseLeave(pond)
+  // Enter on a link clicks it.
+  fireEvent.click(pond)
+  expect(at()).toBe('')
+  expect(document.querySelector('[data-column] [data-on]')).toBeTruthy()
+  enter()
+  expect(at()).toBe('newt')
+  press('Escape')
+  expect(at()).toBe('')
+})
+
+it('walks the spines with the arrows and leaves them by Escape', () => {
+  render(<Pond start={['newt', 'files']} />)
+  spines().forEach((title, n) => {
+    spine(title ?? '').getBoundingClientRect = () => new DOMRect(n * 40, 0, 32, 400)
+  })
+  const pond = spine('Pond')
+  if (pond instanceof HTMLElement) act(() => pond.focus())
+  press('ArrowLeft')
+  expect(document.activeElement).toBe(spine('home'))
+  press('ArrowLeft')
+  expect(document.activeElement).toBe(spine('home'))
+  press('Escape')
+  expect([at(), document.activeElement?.getAttribute('data-column-row')]).toEqual(['newt/files', 'a.md'])
+})
+
+it('opens a row’s own buttons by Space and holds one overlay', async () => {
+  render(<Pond />)
+  press('Space', ' ')
+  const menu = await screen.findByRole('menu')
+  press('ArrowRight')
+  expect(at()).toBe('')
+  press('Space', ' ')
+  expect(screen.getAllByRole('menu')).toHaveLength(1)
+  fireEvent.click(within(menu).getByRole('menuitem', { name: /Feed/ }))
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  expect(sent).toHaveBeenCalledTimes(1)
+})
+
+it('slides on a move, not as the first width is measured or a column loads', () => {
+  const slides = vi.fn()
+  Object.defineProperty(Element.prototype, 'animate', { configurable: true, value: slides })
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1700)
+  vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) {
+    return [...document.querySelectorAll('[data-column]')].indexOf(this) * 100
+  })
+  try {
+    const { rerender } = render(<Pond start={['newt', 'files']} loading />)
+    expect(columns()).toEqual(['pond', 'newt', 'files'])
+    rerender(<Pond />)
+    expect(columns()).toEqual(['newt', 'files', 'text'])
+    expect(slides).not.toHaveBeenCalled()
+    press('Escape')
+    expect(columns()).toEqual(['pond', 'newt', 'files'])
+    expect(slides).toHaveBeenCalled()
+  } finally {
+    Reflect.deleteProperty(Element.prototype, 'animate')
+    vi.restoreAllMocks()
+  }
+})
+
+it('leaves a draft in a content’s field by Escape and keeps it', () => {
+  render(<Pond start={['newt', 'files', 'a.md']} />)
+  const draft = screen.getByLabelText<HTMLTextAreaElement>('Draft')
+  draft.focus()
+  fireEvent.change(draft, { target: { value: 'half a word' } })
+  press('ArrowLeft')
+  expect(foot()).toMatch(/esc.*leave the field/)
+  press('Escape')
+  expect(foot()).not.toContain('leave the field')
+  expect(at()).toBe('newt/files/a.md')
+  expect(document.activeElement).not.toBe(draft)
+  expect(draft.value).toBe('half a word')
+})
+
+// A list and its content, whose Ship is drawn once `ready`; `deep` opens the content after it, which stands alone.
+function Dock({ at, ready = true, deep = false }: { at: number; ready?: boolean; deep?: boolean }) {
+  const columns: Column[] = [
+    { id: 'dock', name: 'dock', title: 'Dock', href: '#dock', rem: 28, rows: rowsOf('#dock', ['boat']) },
+    {
+      id: 'boat',
+      name: 'boat',
+      title: 'Boat',
+      href: '#dock/boat',
+      main: ['[data-ship]', '[data-hold]'],
+      deeper: '[data-hold]',
+      body: (
+        <>
+          <button type="button">Paint</button>
+          {ready && (
+            <button type="button" data-ship>
+              Ship
+            </button>
+          )}
+          <button type="button" data-hold disabled={!ready}>
+            Hold
+          </button>
+        </>
+      ),
+    },
+    { id: 'hold', name: 'hold', title: 'Hold', href: '#dock/boat/hold', alone: true, body: 'crates' },
+  ]
+  return (
+    <PanelContext.Provider value={false}>
+      <BoardFixture.Provider value={testBoard()}>
+        <Columns
+          columns={deep ? columns : columns.slice(0, 2)}
+          at={at}
+          home={{ label: 'home', href: '#home' }}
+          picks={{ dock: 'boat' }}
+          onPick={sent}
+          onGo={sent}
+        />
+      </BoardFixture.Provider>
+    </PanelContext.Provider>
+  )
+}
+
+it('enters a content at its main action, one drawn late too, and leaves the focus alone after a key', async () => {
+  const held = () => document.activeElement?.textContent
+  const view = render(<Dock at={0} />)
+  view.rerender(<Dock at={1} />)
+  expect(held()).toBe('Ship')
+  await waitFor(() => expect(foot()).toMatch(/⏎ ?Ship/))
+  view.rerender(<Dock at={2} deep />)
+  expect([spines(), columns()]).toEqual([['home', 'Dock', 'Boat'], ['hold']])
+  view.rerender(<Dock at={1} />)
+  expect(held()).toBe('Hold')
+  cleanup()
+  for (const [key, name] of [
+    [false, 'Ship'],
+    [true, 'boat'],
+  ] as const) {
+    const late = render(<Dock at={1} ready={false} />)
+    const pane = document.activeElement
+    expect(pane?.getAttribute('data-column')).toBe('boat')
+    if (key) press('KeyQ', 'q')
+    late.rerender(<Dock at={1} />)
+    await act(() => new Promise(r => requestAnimationFrame(r)))
+    if (key) expect(document.activeElement).toBe(pane)
+    else expect(held()).toBe(name)
+    cleanup()
+  }
+})
+
+it('keeps the main action in sight while the content is still drawn, until a key', async () => {
+  render(<Dock at={1} />)
+  const ship = screen.getByRole('button', { name: 'Ship' })
+  expect(document.activeElement).toBe(ship)
+  const shown = vi.fn()
+  ship.scrollIntoView = shown
+  const grow = () =>
+    act(async () => {
+      ship.before(document.createElement('p'))
+      await Promise.resolve()
+    })
+  await grow()
+  expect(shown).toHaveBeenCalled()
+  press('KeyQ', 'q')
+  shown.mockClear()
+  await grow()
+  expect(shown).not.toHaveBeenCalled()
+})
+
+it.each([
+  [1280, 1, 2],
+  [1488, 1, 2],
+  [1728, 0, 1],
+])('at %i px draws whole from column %i of three and %i of four, and one that stands alone', (px, three, four) => {
+  const strip = (px - 24) / 16
+  expect(firstWhole([{ rem: 26 }, { rem: 24 }, {}], strip)).toBe(three)
+  expect(firstWhole([{ rem: 26 }, { rem: 24 }, { rem: 18 }, {}], strip)).toBe(four)
+  expect(firstWhole([{ rem: 28 }, {}, { alone: true }], strip)).toBe(2)
+  expect(firstWhole([{ rem: 28 }, { alone: true }], strip)).toBe(1)
+})

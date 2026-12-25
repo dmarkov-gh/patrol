@@ -39,8 +39,10 @@ type (
 		noReview func(repo string) bool
 
 		// own maps an MR url to the head patrol's own rebase made.
-		own   map[string]string
-		ownMu sync.Mutex
+		own map[string]string
+		// resolved maps an MR url to the head of patrol's last conflict rebase.
+		resolved map[string]string
+		ownMu    sync.Mutex
 
 		// keep and pilotWait are how long a seen event stays and the follow-up of one event may run; zero takes the defaults.
 		keep, pilotWait time.Duration
@@ -109,6 +111,10 @@ type (
 		// Branch and PipelineSHA name the rollout a stage deploy of the head pipeline opens.
 		Branch      string `json:"-"`
 		PipelineSHA string `json:"-"`
+		// NoReview marks an MR of a repo that needs no approval.
+		NoReview bool `json:"-"`
+		// Unapproved marks an MR that lost its approval and has none.
+		Unapproved bool `json:"-"`
 	}
 
 	target struct {
@@ -125,7 +131,8 @@ var (
 )
 
 func New(p *paths.Paths, c *card.Cards, gl forge.Forge, repo *Repository, db *sql.DB) *Watcher {
-	return &Watcher{paths: p, cards: c, gitlab: gl, repo: repo, db: db, now: time.Now, own: map[string]string{}}
+	return &Watcher{paths: p, cards: c, gitlab: gl, repo: repo, db: db, now: time.Now,
+		own: map[string]string{}, resolved: map[string]string{}}
 }
 
 // SetNoReview sets the check of a repo whose MRs need no approval; nil: none does.
@@ -145,6 +152,22 @@ func (w *Watcher) Owns(url, sha string) bool {
 	defer w.ownMu.Unlock()
 
 	return sha != "" && w.own[url] == sha
+}
+
+// Resolved records sha as the head patrol pushed after resolving the conflicts of the MR's rebase.
+func (w *Watcher) Resolved(url, sha string) {
+	w.ownMu.Lock()
+	defer w.ownMu.Unlock()
+
+	w.resolved[url] = sha
+}
+
+// Resolves tells whether sha is the head recorded by Resolved for the MR.
+func (w *Watcher) Resolves(url, sha string) bool {
+	w.ownMu.Lock()
+	defer w.ownMu.Unlock()
+
+	return sha != "" && w.resolved[url] == sha
 }
 
 // Tune sets how long a seen event stays, how long the events of a task with no row yet stay, and how long the
@@ -576,10 +599,6 @@ func (w *Watcher) events(ctx context.Context, mrs []MR, prev map[string]Snapshot
 	events := make([][]Event, len(mrs))
 
 	for i := range mrs {
-		if mrs[i].Key == "" {
-			continue
-		}
-
 		var p *Snapshot
 		if s, ok := prev[mrs[i].URL]; ok {
 			p = &s
@@ -590,7 +609,16 @@ func (w *Watcher) events(ctx context.Context, mrs []MR, prev map[string]Snapshot
 			p = &s
 		}
 
+		if p != nil && len(mrs[i].ApprovedBy) == 0 {
+			mrs[i].Unapproved = slices.Concat(p.Unapproved, p.ApprovedBy)
+		}
+
+		if mrs[i].Key == "" {
+			continue
+		}
+
 		mrs[i].Own = w.Owns(mrs[i].URL, mrs[i].FullSHA)
+		mrs[i].Resolved = w.Resolves(mrs[i].URL, mrs[i].FullSHA)
 		events[i] = mrs[i].Events(p)
 
 		if w.pilot != nil {
@@ -644,7 +672,8 @@ func (w *Watcher) output(ctx context.Context, cards []card.Card, mrs []MR, runEv
 				Rebase: m.NeedRebase(), Behind: m.Behind, Approvals: len(m.ApprovedBy),
 				Threads: len(m.Todo), Reviewers: m.Reviewers, MergeStatus: m.MergeStatus, Unresolved: m.Unresolved, SHA: m.FullSHA,
 				ProjectID: m.ProjectID, PipelineID: m.PipelineID,
-				Branch: m.Branch, PipelineSHA: m.PipelineSHA, ReviewerPick: pick,
+				Branch: m.Branch, PipelineSHA: m.PipelineSHA, ReviewerPick: pick, NoReview: m.NoReview,
+				Unapproved: len(m.Unapproved) > 0,
 			})
 		}
 	}

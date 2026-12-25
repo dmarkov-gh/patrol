@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"patrol/internal/area"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
@@ -13,26 +12,15 @@ import (
 func TestPhonePostsReachTheSteward(t *testing.T) {
 	t.Parallel()
 
-	p, asked, stepAsk := commentPatrol(t, "before:code", tracker.StateGroomed, tracker.StateWorking)
+	p, _, _ := commentPatrol(t, "before:code", tracker.StateGroomed, tracker.StateWorking)
 	ctx, d := t.Context(), desk{p}
+	shot := []tracker.Blob{{Name: "shot.png", Data: []byte("\x89PNG\r\n\x1a\n")}}
 
-	reply, err := p.tracker.AskUser(ctx, &tracker.Ask{Item: asked, Question: "which?",
-		Options: []tracker.Option{{Key: "Answer", Label: "reply", Action: tracker.ActReply}}})
+	id, err := d.NewIssue(ctx, tracker.CategoryFriction, " The bar hides a row\nat 390px ", shot, nil, true)
 	noErr(t, err)
-	noErr(t, d.CommentFromPhone(ctx, asked, " this one "))
 
-	asks, err := p.tracker.Asks(ctx, asked)
-	if err != nil || len(asks) != 1 || asks[0].ID != reply || asks[0].Answered != 0 {
-		t.Errorf("asks %+v, %v, want the ask open", asks, err)
-	}
-
-	if got, aerr := p.areaRuns().AskByID(ctx, stepAsk); aerr != nil || got.State != area.AskOpen {
-		t.Errorf("step ask %+v, %v, want it open", got, aerr)
-	}
-
-	id, err := d.FilePhoneIssue(ctx, tracker.CategoryFriction, " The bar hides a row\nat 390px ")
+	cid, err := d.CommentIssue(ctx, id, "and at 430px", nil, []tracker.Blob{{Name: "n.md", Data: []byte("x")}}, true)
 	noErr(t, err)
-	noErr(t, d.CommentFromPhone(ctx, id, "and at 430px"))
 
 	brief, err := p.tracker.Brief(ctx, id, tracker.RoleSteward)
 	noErr(t, err)
@@ -45,8 +33,13 @@ func TestPhonePostsReachTheSteward(t *testing.T) {
 
 	v, err := d.IssueView(ctx, id)
 	if err != nil || !v.FromPhone || v.Origin != tracker.OriginUser || v.Body != "The bar hides a row\nat 390px" || len(v.Comments) != 1 ||
-		!v.Comments[0].FromPhone || v.Comments[0].Author != tracker.AuthorUser {
+		!v.Comments[0].FromPhone || v.Comments[0].Author != tracker.AuthorUser || v.Comments[0].ID != cid {
 		t.Errorf("issue %+v, %v, want the user's, from a phone with its comment", v, err)
+	}
+
+	arts, err := p.tracker.Artifacts(ctx, id)
+	if err != nil || len(arts) != 2 || arts[0].Comment+arts[1].Comment != cid {
+		t.Errorf("artifacts %+v, %v, want the issue's shot and the comment's doc", arts, err)
 	}
 
 	wantMarkedBanter(t, d, id)
@@ -88,7 +81,7 @@ func wantNoPhoneComment(t *testing.T, d desk, name string, item int64) {
 	before, err := d.p.tracker.Comments(t.Context(), item)
 	noErr(t, err)
 
-	if err = d.CommentFromPhone(t.Context(), item, "late"); !errors.Is(err, tracker.ErrState) {
+	if _, err = d.CommentIssue(t.Context(), item, "late", nil, nil, true); !errors.Is(err, tracker.ErrState) {
 		t.Errorf("%s: %v, want ErrState", name, err)
 	}
 

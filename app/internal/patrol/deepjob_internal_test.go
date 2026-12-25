@@ -15,6 +15,7 @@ import (
 	"patrol/internal/leader"
 	"patrol/internal/proc"
 	"patrol/internal/tracker"
+	"patrol/internal/web"
 )
 
 // reviewFinding leaves a review whose review step just stored a finding.
@@ -361,6 +362,48 @@ func TestNextAreaRunHoldsLeaderDeepWhileIntakeOff(t *testing.T) {
 		if kind, _, err := p.areaRunner().NextRun(ctx, a); err != nil || kind != tc.want {
 			t.Errorf("queued by %s, intake on %v: next %q %v, want %q", tc.sender, tc.on, kind, err, tc.want)
 		}
+	}
+}
+
+func TestDeepJobRowResult(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		log, open bool
+		want      web.Cans
+	}{
+		"kept conversation": {log: true, want: web.Cans{web.CanContinue: true, web.CanFresh: true}},
+		"no transcript":     {want: web.Cans{web.CanFresh: true}},
+		"open run":          {log: true, open: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			p, ctx := resultPatrol(t), t.Context()
+			a, _ := p.areaRunner().DeepJobOwner("store/" + area.DeepJob)
+			noErr(t, p.areaRunner().RunDeepJob(ctx, a, false))
+
+			run := launchedDeep(t, p, "the event table grows")
+
+			_, err := p.db.ExecContext(ctx, `UPDATE delivery SET taken_by_run = ? WHERE kind = ?`, run.ID, bus.KindDeep)
+			noErr(t, err)
+
+			if tc.log {
+				writeTranscript(t, p, "conv-d")
+			}
+
+			if tc.open {
+				_, err = p.db.ExecContext(ctx, `UPDATE area_run SET ended = 0, result = '' WHERE id = ?`, run.ID)
+				noErr(t, err)
+			}
+
+			row, err := p.areaRunner().DeepJobRow(ctx, p.scripts(), p.areaRuns(), a)
+			noErr(t, err)
+
+			if row.AreaRun != run.ID || row.Can[web.CanContinue] != tc.want[web.CanContinue] || row.Can[web.CanFresh] != tc.want[web.CanFresh] {
+				t.Errorf("row of run %d can %v, want run %d and %v", row.AreaRun, row.Can, run.ID, tc.want)
+			}
+		})
 	}
 }
 

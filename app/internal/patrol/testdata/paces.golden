@@ -1,5 +1,6 @@
 agent-act|patrol|0s|0s|0s|0s
 areas|patrol|30s|30s|0s|0s
+auto-rebase|patrol|30m0s|1m0s|0s|0s
 awake|patrol|1m0s|10s|0s|0s
 backup|patrol|1h0m0s|2m0s|0s|0s
 bus|patrol|1m0s|30s|0s|0s
@@ -7,10 +8,12 @@ bus-prune|patrol|10m0s|30s|0s|0s
 cache-clean|patrol|1h0m0s|30m0s|0s|0s
 config-check|patrol|1m0s|30s|0s|0s
 context|patrol|1m0s|5s|0s|0s
+db-queries|patrol|0s|0s|0s|0s
 deployed|patrol|5m0s|1m0s|0s|0s
+deputy|patrol|5m0s|1m0s|0s|0s
 disk|patrol|1h0m0s|5m0s|0s|0s
 disk-free|patrol|1m0s|10s|0s|0s
-docker-disk|patrol|1h0m0s|2m0s|0s|0s
+docker-disk|patrol|1h0m0s|31m0s|0s|0s
 docker-usage|patrol|2m0s|30s|0s|0s
 events|patrol|0s|0s|0s|0s
 inbox|patrol|0s|0s|0s|0s
@@ -20,12 +23,14 @@ jira|patrol|15m0s|1m30s|0s|0s
 jira-read|patrol|0s|0s|0s|0s
 journal|patrol|0s|0s|0s|0s
 journal-prune|patrol|10m0s|30s|0s|0s
+landed-pages|patrol|0s|0s|0s|0s
 launches|patrol|1m0s|5s|0s|0s
 layout|patrol|5m0s|10s|0s|0s
 machine|patrol|1m0s|10s|0s|0s
 mrs|patrol|5m0s|30s|1m0s|15m0s
 plugins|patrol|1h0m0s|2m0s|0s|0s
 power|patrol|30s|5m0s|0s|0s
+prompt-audit|patrol|1h0m0s|30s|0s|0s
 publish|patrol|0s|0s|0s|0s
 pulls-check|patrol|5m0s|1m0s|0s|0s
 release-check|patrol|1m0s|1m0s|0s|0s

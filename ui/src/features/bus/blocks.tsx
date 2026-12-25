@@ -2,11 +2,23 @@ import clsx from 'clsx'
 import { Send } from 'lucide-react'
 import { Fragment, useState, type ReactNode } from 'react'
 
-import { Age, Cmd, CommandBlock, Md, Peek, RecordLink, recordHref, useHeld, type MessageHref } from '../../sdk'
+import {
+  Age,
+  answerConfirm,
+  Cmd,
+  CommandBlock,
+  Md,
+  Peek,
+  RecordLink,
+  recordHref,
+  useHeld,
+  useInsideKeys,
+  type MessageHref,
+} from '../../sdk'
 
 import type { BusBlocks, BusMeta, BusRef, QuestionBlock } from '../../sdk'
 
-const CHIP = 'inline-block max-w-[9rem] truncate rounded-md bg-hover px-1.5 font-mono text-[11px] align-bottom'
+const CHIP = 'inline-block max-w-[9rem] truncate rounded-md bg-hover px-1.5 font-mono text-time align-bottom'
 
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
 const tokens = (n: number) => (n >= 1000 ? Math.round(n / 1000) + 'k' : String(n))
@@ -19,7 +31,7 @@ function RefChip({ r }: { r: BusRef }) {
         <a
           href={recordHref('item', r.id)}
           onClick={stop}
-          className="relative z-10 font-mono text-[11.5px] text-accent hover:underline"
+          className="relative z-10 font-mono text-meta text-accent hover:underline"
         >
           #{r.id}
         </a>
@@ -30,11 +42,11 @@ function RefChip({ r }: { r: BusRef }) {
     case 'run':
       return <RecordLink kind="run" id={r.id} href={recordHref('area_run', r.id)} bare />
     case 'mr':
-      return <span className="font-mono text-[11.5px] text-mute">!{r.id}</span>
+      return <span className="font-mono text-meta text-mute">!{r.id}</span>
     case 'commit':
-      return <span className="font-mono text-[11.5px] text-mute">{r.id.slice(0, 8)}</span>
+      return <span className="font-mono text-meta text-mute">{r.id.slice(0, 8)}</span>
     default:
-      return <span className="font-mono text-[11.5px] text-mute">{r.name || r.id}</span>
+      return <span className="font-mono text-meta text-mute">{r.name || r.id}</span>
   }
 }
 
@@ -55,7 +67,7 @@ function MetaFooter({ meta, lead, time }: { meta?: BusMeta; lead?: ReactNode; ti
   ].filter(Boolean)
   if (!items.length && !files.length) return null
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-[11.5px] leading-snug whitespace-nowrap text-mute">
+    <div className="flex min-w-0 items-center gap-1.5 text-meta leading-snug whitespace-nowrap text-mute">
       <span className="min-w-0 flex-1 truncate">
         {items.map((x, n) => (
           <Fragment key={n}>
@@ -67,7 +79,7 @@ function MetaFooter({ meta, lead, time }: { meta?: BusMeta; lead?: ReactNode; ti
       {files.length > 0 && (
         <Peek
           card={
-            <ul className="m-0 flex list-none flex-col gap-0.5 p-0 font-mono text-[11.5px] break-all">
+            <ul className="m-0 flex list-none flex-col gap-0.5 p-0 font-mono text-meta break-all">
               {files.map(f => (
                 <li key={f}>{f}</li>
               ))}
@@ -128,7 +140,7 @@ export function Blocks({
             {b.question.text}
           </Md>
           {!!b.question.options?.length && (
-            <ul className="m-0 mt-0.5 flex list-none flex-col gap-0.5 p-0 text-[12.5px] text-mute">
+            <ul className="m-0 mt-0.5 flex list-none flex-col gap-0.5 p-0 text-12h text-mute">
               {b.question.options.map(o => (
                 <li key={o.key}>
                   <span className="font-mono">{o.key}</span> {o.label}
@@ -146,7 +158,7 @@ export function Blocks({
         </div>
       )}
       {facts.length > 0 && (
-        <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[12px]">
+        <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-12">
           {facts.map(([k, v]) => (
             <div key={k} className="contents">
               <dt className="font-mono text-mute">{k}</dt>
@@ -170,13 +182,16 @@ export function QuestionAnswer({
   send,
   locked,
   ask,
+  kind,
 }: {
   question: QuestionBlock
   send: (option: string, text: string) => Promise<boolean>
   locked?: string
   ask?: number // the open question's id: an ok answer holds every control until it changes
+  kind?: string // the asking item's kind, which picks the options that take a second press
 }) {
   const [text, setText] = useState('')
+  const keys = useInsideKeys()
   const { held, kept, send: hold } = useHeld(ask)
   const typed = text.trim()
   const options = question.options ?? []
@@ -190,12 +205,13 @@ export function QuestionAnswer({
       onPointerDown={stop}
       onPointerMove={stop}
       onPointerUp={stop}
-      onKeyDown={stop}
+      onKeyDown={keys}
     >
       {options.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {options.map(o => {
             const needs = o.action === 'reply' && !typed
+            const confirm = answerConfirm(kind, o.action)
             return (
               <Cmd
                 key={o.key}
@@ -205,6 +221,8 @@ export function QuestionAnswer({
                 className="max-w-full min-w-0"
                 busy={held}
                 inert={!!locked || needs}
+                confirm={confirm}
+                tone={confirm && o.action === 'drop' ? 'fail' : undefined}
                 onPress={() => void go(o.key)}
                 local
               />
@@ -223,7 +241,7 @@ export function QuestionAnswer({
             }}
             placeholder="Answer in your own words"
             aria-label="Answer"
-            className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-raised px-3 text-[13px] outline-none focus:border-accent"
+            className="h-8 min-w-0 flex-1 rounded-lg border border-line bg-raised px-3 text-body outline-none focus:border-accent"
           />
           {question.free && (
             <Cmd

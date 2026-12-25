@@ -47,6 +47,26 @@ func resultsOf(step string) []string {
 	}[step]
 }
 
+// ExtraFile is a file outside the plan the coder's done answer asks for.
+type ExtraFile struct {
+	Path string `json:"path"`
+	Why  string `json:"why"`
+}
+
+// The sources of a FileGrant: the briefed finding that named the file, or the coder's own answer.
+const (
+	GrantBlocker = "blocker"
+	GrantPicked  = "user's pick"
+	GrantShould  = "should"
+	GrantCoder   = "coder"
+)
+
+// FileGrant is why patrol allowed a file outside the plan.
+type FileGrant struct {
+	By  string `json:"by"`
+	Why string `json:"why"`
+}
+
 // Output is what a step returned, each field set by the steps it belongs to.
 type Output struct {
 	Report  string `json:"report,omitempty"`
@@ -54,10 +74,11 @@ type Output struct {
 	// Description is a draft's MR text; Replies its answers to sorted threads, or a post's posted ones.
 	Description string             `json:"description,omitempty"`
 	Replies     []Reply            `json:"replies,omitempty"`
+	Gaps        []string           `json:"gaps,omitempty"` // draft: the weaknesses the change leaves
 	Unmet       []string           `json:"unmet,omitempty"`
 	DesignLines []string           `json:"design_lines,omitempty"` // code: done-when lines only the design step meets
 	Removed     []string           `json:"removed,omitempty"`
-	Granted     []string           `json:"granted,omitempty"`  // code: the files outside the plan a briefed blocker named
+	Granted     []string           `json:"granted,omitempty"`  // code: the files outside the plan patrol allowed
 	Findings    []contract.Finding `json:"findings,omitempty"` // review and design: normalized, blockers first
 	OK          []contract.OK      `json:"ok,omitempty"`
 	Dropped     []contract.Finding `json:"dropped,omitempty"` // below the contract's confidence, or refuted
@@ -65,17 +86,20 @@ type Output struct {
 	Rules       []string           `json:"rules,omitempty"`
 	Unrun       []Unrun            `json:"unrun,omitempty"` // review: the checks it meant to run and could not
 	Question    string             `json:"question,omitempty"`
-	Needs       []string           `json:"needs,omitempty"`     // code question: the repo-relative files outside the plan the coder needs
-	Log         string             `json:"log,omitempty"`       // checks: the failing output, trimmed, or a pass's timings
-	MainRed     string             `json:"main_red,omitempty"`  // checks: the main commit that fails the same tests
-	Flaky       []string           `json:"flaky,omitempty"`     // checks: the tests that failed and passed on their rerun
-	Runs        []CheckRun         `json:"runs,omitempty"`      // checks: each command patrol ran itself
-	Waited      int                `json:"waited,omitempty"`    // checks: seconds the step waited for a checks slot
-	Changed     []string           `json:"changed,omitempty"`   // checks: the files a checks step patrol ran was checking
-	Lines       []string           `json:"lines,omitempty"`     // code: what works differently for the user
-	Conflict    []string           `json:"conflict,omitempty"`  // code: the files conflicting with main it was launched on
-	SetAside    string             `json:"set_aside,omitempty"` // code: the change hash of the lane a resolved conflict set aside
-	Repatched   []string           `json:"repatched,omitempty"` // code: the files the resolution patches differently
+	Needs       []string           `json:"needs,omitempty"`        // code question: the repo-relative files outside the plan the coder needs
+	Access      string             `json:"access,omitempty"`       // ci: the job token refusal, then the URL it could not access
+	Log         string             `json:"log,omitempty"`          // checks: the failing output, trimmed, or a pass's timings
+	MainRed     string             `json:"main_red,omitempty"`     // checks: the main commit that fails the same tests
+	Flaky       []string           `json:"flaky,omitempty"`        // checks: the tests that failed and passed on their rerun
+	Runs        []CheckRun         `json:"runs,omitempty"`         // checks: each command patrol ran itself
+	Waited      int                `json:"waited,omitempty"`       // checks: seconds the step waited for a checks slot
+	PeakMiB     int                `json:"peak_mib,omitempty"`     // checks: peak footprint of the commands running at once, 0 unknown
+	Changed     []string           `json:"changed,omitempty"`      // checks: the files a checks step patrol ran was checking
+	Lines       []string           `json:"lines,omitempty"`        // code: what works differently for the user
+	ChangedNote string             `json:"changed_note,omitempty"` // code: the whole change in one sentence
+	Conflict    []string           `json:"conflict,omitempty"`     // code: the files conflicting with main it was launched on
+	SetAside    string             `json:"set_aside,omitempty"`    // code: the change hash of the lane a resolved conflict set aside
+	Repatched   []string           `json:"repatched,omitempty"`    // code: the files the resolution patches differently
 	Shots       []string           `json:"shots,omitempty"`
 	Groom       *Groom             `json:"groom,omitempty"`
 	Plan        *Plan              `json:"plan,omitempty"`
@@ -108,6 +132,9 @@ type Output struct {
 	UserAction *UserAction `json:"user_action,omitempty"` // code: what a blocked step needs the user to do
 	Batch      *BatchRun   `json:"batch,omitempty"`       // checks: the land batch run the step stands for
 	Quick      bool        `json:"quick,omitempty"`       // checks: the quick round before review, not a full pass
+
+	ExtraFiles []ExtraFile          `json:"extra_files,omitempty"` // code: the coder's files outside the plan
+	GrantedBy  map[string]FileGrant `json:"granted_by,omitempty"`  // code: patrol's source and reason of each granted path
 
 	// triage, a part's code step, a part or MR review: the repo instructions it proposes
 	Instructions []RepoInstruction `json:"instructions,omitempty"`
@@ -190,6 +217,8 @@ type CheckRun struct {
 	Runs int `json:"runs,omitempty"`
 	// Slept are the seconds the Mac slept during the command's last attempt, 0 below macsleep.Floor.
 	Slept int `json:"slept,omitempty"`
+	// PeakMiB is the peak footprint of the command's process tree, 0 when unknown.
+	PeakMiB int `json:"peak_mib,omitempty"`
 	// Tests are the slowest go tests of the command, Packages the build, link and run seconds of each package whose tests ran.
 	Tests    []TestTime    `json:"tests,omitempty"`
 	Packages []PackageTime `json:"packages,omitempty"`
@@ -331,11 +360,25 @@ type Step struct {
 
 // StartStep claims the next round of a step of a working item's current attempt.
 func (s *Store) StartStep(ctx context.Context, id int64, step, role string, tier Tier) (Step, error) {
+	return s.startStep(ctx, id, step, role, tier, false)
+}
+
+// StartQuickChecks is StartStep of patrol's checks, marked quick while open.
+func (s *Store) StartQuickChecks(ctx context.Context, id int64) (Step, error) {
+	return s.startStep(ctx, id, StepChecks, RolePatrol, Tier{}, true)
+}
+
+func (s *Store) startStep(ctx context.Context, id int64, step, role string, tier Tier, quick bool) (Step, error) {
 	if resultsOf(step) == nil {
 		return Step{}, invalid("step %q", step)
 	}
 
-	var st Step
+	st := Step{Output: Output{Quick: quick}}
+
+	raw, merr := json.Marshal(&st.Output)
+	if merr != nil {
+		return Step{}, fmt.Errorf("start %s: %w", step, merr)
+	}
 
 	err := s.change(ctx, func(t *txn) error {
 		var state State
@@ -360,8 +403,8 @@ func (s *Store) StartStep(ctx context.Context, id int64, step, role string, tier
 		}
 
 		res, err := t.ExecContext(ctx,
-			`INSERT INTO item_step (item, attempt, step, round, role, model, effort, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			id, st.Attempt, step, st.Round, role, tier.Model, tier.Effort, t.at)
+			`INSERT INTO item_step (item, attempt, step, round, role, model, effort, started, output) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, st.Attempt, step, st.Round, role, tier.Model, tier.Effort, t.at, string(raw))
 		if err != nil {
 			return fmt.Errorf("start %s: %w", step, err)
 		}
@@ -555,7 +598,12 @@ func editReplies(item int64, draft, edits []Reply) error {
 		}
 
 		d := &draft[k]
-		d.Body, d.Open, d.Skip = rep.Body, rep.Open, rep.Skip
+		d.Open, d.Skip = rep.Open, rep.Skip
+
+		// A skipped reply with no body means its thread is settled on the MR.
+		if !rep.Skip || strings.TrimSpace(rep.Body) != "" {
+			d.Body = rep.Body
+		}
 	}
 
 	return nil
@@ -631,6 +679,13 @@ func (t *txn) endStep(ctx context.Context, stepID int64, e *End) (bool, error) {
 		}
 	}
 
+	if step == StepCode && e.Result == ResDone && len(e.Output.Granted) > 0 {
+		gerr := t.log(ctx, EventGranted, role, item, stepID, map[string]any{"files": e.Output.Granted})
+		if gerr != nil {
+			return true, gerr
+		}
+	}
+
 	return true, t.log(ctx, EventEnded, role, item, stepID, map[string]any{keyStep: step, "result": e.Result,
 		"blockers": len(contract.Only(e.Output.Findings, contract.SeverityBlocker)), "tokens": e.Tokens, "minutes": e.Minutes})
 }
@@ -679,29 +734,6 @@ func (s *Store) Steps(ctx context.Context, id int64, attempt int) ([]Step, error
 	}
 
 	return s.stepList(ctx, `item = ? AND attempt = ?`, id, attempt)
-}
-
-// PlannedPaths is the paths every plan step with a plan names, else groomFiles when no such step exists.
-func PlannedPaths(steps []Step, groomFiles []string) []string {
-	var planned []string
-
-	found := false
-
-	for k := range steps {
-		if steps[k].Step != StepPlan || steps[k].Result != ResPlan || steps[k].Output.Plan == nil {
-			continue
-		}
-
-		found = true
-
-		planned = append(planned, steps[k].Output.Plan.Paths()...)
-	}
-
-	if !found {
-		return groomFiles
-	}
-
-	return planned
 }
 
 // OpenSteps is the steps not yet ended, of every item.
@@ -955,14 +987,16 @@ func (s *Store) PruneStepMemo(open []int64) {
 
 // OpenStep is a step not yet ended and the kind of its item.
 type OpenStep struct {
-	Item int64
-	Step string
-	Kind Kind
+	Item  int64
+	Step  string
+	Kind  Kind
+	Quick bool // a quick checks round
 }
 
 // OpenStepKinds is OpenSteps without outputs, each with its item's kind, oldest first.
 func (s *Store) OpenStepKinds(ctx context.Context) ([]OpenStep, error) {
-	rows, err := s.readDB().QueryContext(ctx, `SELECT item_step.item, item_step.step, item.kind FROM item_step
+	rows, err := s.readDB().QueryContext(ctx, `SELECT item_step.item, item_step.step, item.kind,
+		coalesce(json_extract(item_step.output, '$.quick'), 0) FROM item_step
 		JOIN item ON item.id = item_step.item WHERE item_step.ended = 0 ORDER BY item_step.id`)
 	if err != nil {
 		return nil, fmt.Errorf("open steps: %w", err)
@@ -973,7 +1007,7 @@ func (s *Store) OpenStepKinds(ctx context.Context) ([]OpenStep, error) {
 
 	for rows.Next() {
 		var o OpenStep
-		if err = rows.Scan(&o.Item, &o.Step, &o.Kind); err != nil {
+		if err = rows.Scan(&o.Item, &o.Step, &o.Kind, &o.Quick); err != nil {
 			return nil, fmt.Errorf("open steps: %w", err)
 		}
 
@@ -1444,6 +1478,10 @@ func (s *Store) SetLandedAll(ctx context.Context, ls []Landing) error {
 			if err := t.landedPull(ctx, l.ID, l.SHA); err != nil {
 				return err
 			}
+
+			if err := t.logLanded(ctx, l.ID, l.SHA); err != nil {
+				return err
+			}
 		}
 
 		return nil
@@ -1484,7 +1522,11 @@ func (s *Store) SetLanded(ctx context.Context, id int64, sha string) error {
 			return perr
 		}
 
-		return t.setState(ctx, id, RolePatrol, StateLanded, Waiting{})
+		if serr := t.setState(ctx, id, RolePatrol, StateLanded, Waiting{}); serr != nil {
+			return serr
+		}
+
+		return t.logLanded(ctx, id, sha)
 	})
 }
 

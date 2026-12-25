@@ -60,7 +60,7 @@ import { IssuePeek, StepPeek } from './peek'
 
 import type { IssueCategory, IssueRow, StewardCounts as Counts, StewardView } from '../../sdk'
 
-const CHIP = 'flex-none rounded bg-hover px-1.5 py-px text-[11px] text-mute'
+const CHIP = 'flex-none rounded bg-hover px-1.5 py-px text-time text-mute'
 const PREFIX = 'st-board'
 const NO_KINDS: IssueCategory[] = []
 const rowId = (id: number) => PREFIX + '-row-' + id
@@ -132,10 +132,7 @@ const moreOf = (i: IssueRow) => {
   return (
     <>
       {talk > 0 && (
-        <span
-          className="inline-flex items-center gap-1 text-[11.5px] text-mute tabular-nums"
-          title={`${talk} comments`}
-        >
+        <span className="inline-flex items-center gap-1 text-meta text-mute tabular-nums" title={`${talk} comments`}>
           <MessageSquare className="size-3.5" />
           {talk}
         </span>
@@ -361,7 +358,21 @@ export function closedLines(c: StewardView, closedRows: IssueRow[], now: number)
   ].filter(Boolean)
 }
 
-// The steward's groups: Your move, In work, Queued, Closed; `kinds` narrows them in the Compare look only.
+const IssueLines = ({ id, rows }: { id: string; rows: IssueRow[] }) => (
+  <FoldRows
+    id={id}
+    rows={rows}
+    n={shownRows()}
+    match={(i, q) => matchRow({ refText: '#' + i.id, title: first(i.text) }, q)}
+    render={i => (
+      <li key={i.id} className="min-w-0">
+        <IssueLine i={i} />
+      </li>
+    )}
+  />
+)
+
+// The steward's groups: Your move, In work, Queued, Landed, Closed; `kinds` narrows them in the Compare look only.
 export function useStewardGroups(kinds: IssueCategory[] = NO_KINDS): StepperGroup[] {
   const c = useSteward()
   const before = useBefore()
@@ -398,6 +409,15 @@ export function useStewardGroups(kinds: IssueCategory[] = NO_KINDS): StepperGrou
       body: <QueuedFold id="steward:board:queued" rows={cols.todo.map(i => queuedRow(i, c))} />,
     },
     {
+      id: 'landed',
+      title: 'Landed',
+      tone: 'work',
+      fold: 'steward:board:landed',
+      n: cols.landed.length,
+      refs: refs(cols.landed),
+      body: <IssueLines id="steward:board:landed" rows={cols.landed} />,
+    },
+    {
       id: 'closed',
       title: 'Closed',
       tone: 'done',
@@ -406,19 +426,7 @@ export function useStewardGroups(kinds: IssueCategory[] = NO_KINDS): StepperGrou
       speaker,
       n: cols.closed.length,
       refs: refs(cols.closed),
-      body: (
-        <FoldRows
-          id="steward:board:closed"
-          rows={cols.closed}
-          n={shownRows()}
-          match={(i, q) => matchRow({ refText: '#' + i.id, title: first(i.text) }, q)}
-          render={i => (
-            <li key={i.id} className="min-w-0">
-              <IssueLine i={i} />
-            </li>
-          )}
-        />
-      ),
+      body: <IssueLines id="steward:board:closed" rows={cols.closed} />,
     },
   ]
 }

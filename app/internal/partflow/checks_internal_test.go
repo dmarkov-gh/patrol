@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -138,6 +140,109 @@ func TestPartChecksStep(t *testing.T) {
 	}
 }
 
+func TestPartChecksTakesACoderPass(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		taken bool
+		// spoil changes what stands between the kept pass and the checks step.
+		spoil func(t *testing.T, r *rig, id int64, wt string)
+	}{
+		{name: "equal tree", taken: true},
+		{name: "changed byte", spoil: func(t *testing.T, _ *rig, _ int64, wt string) {
+			t.Helper()
+			noErr(t, os.WriteFile(filepath.Join(wt, "changed"), []byte("x"), 0o600))
+		}},
+		{name: "newer code step", spoil: func(t *testing.T, r *rig, id int64, _ string) {
+			t.Helper()
+			endPartStep(t, r, id, tracker.StepCode, tracker.RoleCoder, tracker.ResDone, "", &tracker.Output{})
+		}},
+		{name: "checks rerun", spoil: func(t *testing.T, r *rig, id int64, _ string) {
+			t.Helper()
+			noErr(t, r.T.Retry(t.Context(), id, tracker.RoleForeman, tracker.StepChecks, "", 0))
+		}},
+		{name: "another target"},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			r, f := newRig(t)
+			partRepos(t, r)
+			setMakeTargets(r, []string{"lint", "test"})
+
+			log := filepath.Join(t.TempDir(), "make.log")
+			noErr(t, os.WriteFile(log, []byte("coder's run\n"), 0o600))
+
+			var id, code int64
+
+			r.st.repoChecks = func(string) ([]string, error) {
+				steps, err := r.T.Steps(t.Context(), id, 0)
+				noErr(t, err)
+
+				k := slices.IndexFunc(steps, func(s tracker.Step) bool { return s.Step == tracker.StepCode && s.Ended != 0 })
+				if k < 0 || code != 0 {
+					return []string{"lint"}, nil
+				}
+
+				code = steps[k].ID
+
+				i, err := r.T.Get(t.Context(), id)
+				noErr(t, err)
+
+				wt := r.E.Checkout(i.Kind).Dir(&i)
+				tree, err := engine.ScratchTree(t.Context(), wt)
+				noErr(t, err)
+
+				target := "lint"
+				if c.name == "another target" {
+					target = "test"
+				}
+
+				noErr(t, r.T.KeepMakePass(t.Context(), code, target, tree, log))
+
+				if c.spoil != nil {
+					c.spoil(t, r, id, wt)
+				}
+
+				return []string{"lint"}, nil
+			}
+			calls := stubMake(r, "", nil)
+
+			f.Answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Add api", Report: "done"})
+			id = filePart(t, r, "api", tracker.SizeS).ID
+
+			for range 4 {
+				r.Ticks(t, 1)
+
+				if checksRan(t, r, id) {
+					break
+				}
+			}
+
+			st := lastChecks(t, r, id)
+			from := fmt.Sprintf("code step #%d ", code)
+
+			if st.Result != tracker.ResPassed || code == 0 {
+				t.Fatalf("checks step %+v after code step %d", st, code)
+			}
+
+			if c.taken {
+				wantCalls(t, *calls, nil, id)
+				mustContain(t, "checks report", st.Output.Report, from, filepath.Base(log))
+				mustContain(t, "checks log", st.Output.Log, "coder's run")
+
+				return
+			}
+
+			wantCalls(t, *calls, []string{"lint"}, id)
+			lacks(t, "checks report", st.Output.Report, from)
+		})
+	}
+}
+
 // stubMake makes each make run write out and return the next of errs for its target, nil once they run out.
 func stubMake(r *rig, out string, errs map[string][]error) *[]makeCall {
 	var calls []makeCall
@@ -215,6 +320,64 @@ func TestPartChecksTakesASlot(t *testing.T) {
 
 	if got, err := r.T.Get(t.Context(), next.ID); err != nil || got.State != tracker.StateNew || len(f.Ran) != 0 {
 		t.Fatalf("a part started beside a running checks step in its one slot: %s %v, ran %v", got.State, err, f.Ran)
+	}
+}
+
+// TestPartStepLimit: a step at its own limit makes another part wait, naming the holder, until the first one ends.
+func TestPartStepLimit(t *testing.T) {
+	t.Parallel()
+
+	for _, step := range []string{tracker.StepCode, tracker.StepMake} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+
+			r, f := newRig(t)
+			partRepos(t, r)
+			r.E.StepLimits = map[tracker.Kind]map[string]int{tracker.KindPart: {step: 1}}
+			f.Answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Add web", Report: "done"})
+			ctx := t.Context()
+
+			first := r.take(t, filePart(t, r, "api", tracker.SizeS).ID)
+			held := openStepOf(t, r, first.ID, step, tracker.RolePatrol)
+			next := filePart(t, r, "web", tracker.SizeS)
+
+			// A make follows other steps: the leader's retry asks for one.
+			if step == tracker.StepMake {
+				next = r.take(t, next.ID)
+				next.Shape.Make = true
+				noErr(t, r.T.SetShape(ctx, next.ID, &next.Shape))
+				_, err := r.T.EndStep(ctx, openStepOf(t, r, next.ID, tracker.StepCode, tracker.RoleCoder).ID,
+					&tracker.End{Result: tracker.ResDone})
+				noErr(t, err)
+				noErr(t, r.T.Retry(ctx, next.ID, tracker.RoleForeman, step, "", 0))
+			}
+
+			started := func() bool {
+				got, err := r.T.Get(ctx, next.ID)
+				noErr(t, err)
+
+				// A make with no target in the repo leaves no step, only its shape.
+				return len(f.Ran) > 0 || step == tracker.StepMake && !got.Shape.Make
+			}
+
+			r.Ticks(t, 2)
+
+			d, _, err := r.T.Decision(ctx, next.ID)
+			noErr(t, err)
+
+			if want := "#" + strconv.FormatInt(first.ID, 10); started() || !strings.Contains(d.Reason, want) {
+				t.Fatalf("beside a held %s step: ran %v, decision %q, want a wait naming %s", step, f.Ran, d.Reason, want)
+			}
+
+			_, err = r.T.EndStep(ctx, held.ID, &tracker.End{Result: tracker.ResStopped})
+			noErr(t, err)
+			noErr(t, r.E.CloseItem(ctx, &first, tracker.StateWontfix, ""))
+			r.Ticks(t, 2)
+
+			if !started() {
+				t.Errorf("the %s step did not start after the holder's ended, ran %v", step, f.Ran)
+			}
+		})
 	}
 }
 

@@ -85,10 +85,10 @@ type (
 		DiskClasses          []diskuse.Class `yaml:"disk_classes"          doc:"the file classes patrol measures, the first glob match wins"`
 		DiskFreeWarn         int             `yaml:"disk_free_warn"        doc:"the free disk share in percent below which the page warns"`
 		DiskFreeStop         int             `yaml:"disk_free_stop"        doc:"the free disk share in percent below which new work stops"`
-		MachineCPUStop       int             `yaml:"machine_cpu_stop"      doc:"the busiest CPU cluster's busy percent that overloads the Mac"`
+		MachineCPUStop       int             `yaml:"machine_cpu_stop"      doc:"the busy percent of all CPU cores that overloads the Mac"`
 		MachineSwapStop      int             `yaml:"machine_swap_stop"     doc:"swap GiB overloading the Mac; a larger footprint marks its row"`
 		MachinePressureStop  int             `yaml:"machine_pressure_stop" doc:"the memory pressure in percent above which the Mac is overloaded"`
-		MachineTempStop      int             `yaml:"machine_temp_stop"     doc:"the CPU temperature in °C above which the Mac is overloaded"`
+		MachineTempStop      int             `yaml:"machine_temp_stop"     doc:"the hottest CPU sensor's °C above which the Mac is overloaded"`
 		MachineSampleKeep    time.Duration   `yaml:"machine_sample_keep"   doc:"how long a Mac sample and its processes stay"`
 		MacmonTimeout        time.Duration   `yaml:"macmon_timeout"        doc:"how long macmon may take before the sample goes on without it"`
 		UsageProbeTimeout    time.Duration   `yaml:"usage_probe_timeout"   doc:"how long one /usage read of an account may take"`
@@ -410,6 +410,20 @@ func ReadIssues(man *features.Manifest, p config.Parser) (*queue.Config, error) 
 	}
 
 	return secs.queue(), nil
+}
+
+// ReadLeaders reads the leaders' limits of the tasks and reviews sections over leader.DefaultConfig.
+func ReadLeaders(man *features.Manifest, p config.Parser) (*leader.Config, error) {
+	secs, err := ReadSections(man, p)
+	if err != nil {
+		return nil, err
+	}
+
+	c := leader.DefaultConfig()
+
+	err = c.With(secs.leaderRows())
+
+	return c, err
 }
 
 // ReadFlow reads the limits of the issues and tasks sections.

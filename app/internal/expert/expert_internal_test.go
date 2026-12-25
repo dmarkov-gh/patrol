@@ -122,11 +122,15 @@ func TestPromptPrintsTheInstructionsBlock(t *testing.T) {
 func TestCallEventActorIsTheCallerMember(t *testing.T) {
 	t.Parallel()
 
-	for session, want := range map[string]string{"item:3:architect:9": "architect", "K-1": "planner", "": "user"} {
+	for session, want := range map[string]string{"item:3:architect:9": "architect", "K-1": "planner", "": "user", "deputy": "deputy"} {
 		c := &Call{Agent: "sage", Caller: Caller{Session: session}, Question: "q"}
 		if e := c.Event("ask:sage:1"); e.Actor != want || e.Session != "ask:sage:1" {
 			t.Errorf("caller %q: actor %q session %q, want %q and the ask session", session, e.Actor, e.Session, want)
 		}
+	}
+
+	if who := (&Caller{Session: "deputy"}).Who(); who != "the deputy" {
+		t.Errorf("the deputy asks as %q", who)
 	}
 }
 

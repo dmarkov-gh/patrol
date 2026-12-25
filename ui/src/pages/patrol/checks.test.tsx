@@ -136,7 +136,7 @@ describe('Checks', () => {
   it('reads an asleep feature as asleep, not unreachable, and its check as resting with its age', () => {
     const asleep: FeatureRow = { name: 'kind', live: false, ready: false, asleep: true, holder: 'kind' }
     const down = check({ name: 'kind', type: 'cmd', state: 'down', every: 60, features: ['kind'], output: 'refused' })
-    expect(featureWord(asleep)).toBe('asleep')
+    expect(featureWord(asleep, [])).toBe('asleep')
     expect(featureTone(asleep)).toBe('idle')
 
     const { container } = render(<CheckLine c={{ ...down, resting: NOW - 1800 }} />)
@@ -145,6 +145,16 @@ describe('Checks', () => {
     expect(text).not.toContain('down')
     expect(text).not.toContain('refused')
     expect(screen.getByText('Run now')).toBeTruthy()
+  })
+
+  it("names a down os by the unlocked check's output", () => {
+    const os: FeatureRow = { name: 'os', live: false, ready: false, holder: 'unlocked' }
+    const word = (output: string, state = 'down', f = os) =>
+      featureWord(f, [check({ name: 'unlocked', type: 'cmd', state, output })])
+    expect(['locked', 'lid', 'console'].map(o => word(o))).toEqual(['locked', 'lid closed', 'not on console'])
+    expect(word('timed out')).toBe('not live')
+    expect(word('locked', 'unknown')).toBe('not live')
+    expect(word('locked', 'down', { ...os, name: 'jira' })).toBe('not live')
   })
 
   it('counts a resting check apart from the down ones', () => {

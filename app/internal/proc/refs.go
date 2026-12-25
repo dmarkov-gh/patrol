@@ -169,6 +169,13 @@ func cachedMergeBase(mergeBases *sync.Map, dir string, env, args []string, run f
 	return out, err
 }
 
+// CommonDir is the git common dir of the checkout or worktree at dir; false as gitDirs.
+func CommonDir(dir string) (string, bool) {
+	_, common, ok := gitDirs(dir)
+
+	return common, ok
+}
+
 // gitDirs is dir's gitdir and common dir, read from its own .git; false when dir has none, it is a symlink or the
 // repo keeps refs in a reftable.
 func gitDirs(dir string) (gitDir, common string, ok bool) {

@@ -12,6 +12,7 @@ import tseslint from 'typescript-eslint'
 
 import { CLAMP_SELECTORS } from './eslint-clamp.js'
 import { cyclePlugin } from './eslint-cycle.js'
+import { TEXT_SIZE_SELECTORS } from './eslint-text-size.js'
 import { featureZones, needsOfManifest, outsideZones } from './eslint-zones.js'
 
 const VIEWPORT_VARIANT = String.raw`/(^|[\s:])((max-)?(sm|md|lg|xl|2xl)|(min|max)-\[[^\]]+\]):/`
@@ -51,6 +52,7 @@ export default defineConfig([
         { selector: `Literal[value=${VIEWPORT_VARIANT}]`, message: VIEWPORT_MESSAGE },
         { selector: `TemplateElement[value.raw=${VIEWPORT_VARIANT}]`, message: VIEWPORT_MESSAGE },
         ...CLAMP_SELECTORS,
+        ...TEXT_SIZE_SELECTORS,
       ],
       'no-restricted-imports': [
         'error',

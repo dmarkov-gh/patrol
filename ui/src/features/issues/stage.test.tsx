@@ -64,9 +64,9 @@ describe('the inbox spot', () => {
         <StewardStage fresh={fresh} stopping={false} />
       </BoardFixture>,
     )
-    expect(screen.getByText('#23')).toBeTruthy()
-    expect(screen.queryByText('#24')).toBeNull()
-    expect(screen.getByText('+2')).toBeTruthy()
+    expect(screen.getByText('#21')).toBeTruthy()
+    expect(screen.queryByText('#22')).toBeNull()
+    expect(screen.getByText('+4')).toBeTruthy()
     const chips = [...container.querySelectorAll<HTMLElement>('span.overflow-hidden')]
     expect(chips.some(c => c.style.maxHeight === '18px')).toBe(true)
   })

@@ -4,12 +4,13 @@ import "encoding/json/jsontext"
 
 type (
 	// RecordView is one row of a schema table: its columns in table order, the rows that reference it and the table's
-	// owner feature.
+	// owner feature; Links are the rows it leads to through no column of its own.
 	RecordView struct {
 		Table  string        `json:"table"`
 		ID     string        `json:"id"`
 		Owner  string        `json:"owner"`
 		Fields []RecordField `json:"fields"`
+		Links  []RecordRef   `json:"links,omitempty"`
 		In     []RecordIn    `json:"in"`
 	}
 

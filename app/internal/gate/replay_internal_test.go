@@ -43,11 +43,12 @@ func TestReplay(t *testing.T) {
 		{ID: 6, Session: "KEY", Command: status, Verdict: "", Env: snap},
 		{ID: 7, Session: "KEY", Command: push, Verdict: Allow},
 		{ID: 8, Session: "KEY", Command: "rg git -g '*.go'", Verdict: Deny, Env: snap},
+		{ID: 9, Session: "KEY", Tool: "Read", Command: push, Verdict: Allow, Env: snap},
 	}
 
 	got := Replay(calls, func(string) Env { return env })
 
-	if got.Total != len(calls) || got.Skipped != 1 || got.NoSnapshot != 1 {
+	if got.Total != len(calls) || got.Skipped != 2 || got.NoSnapshot != 1 {
 		t.Errorf("total %d skipped %d no snapshot %d", got.Total, got.Skipped, got.NoSnapshot)
 	}
 

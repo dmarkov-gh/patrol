@@ -1,13 +1,18 @@
 package issueflow
 
 import (
+	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"patrol/internal/issueflow/checks"
 	"patrol/internal/paths"
+	"patrol/internal/queue"
 	"patrol/internal/store/storetest"
 	"patrol/internal/tracker"
 )
@@ -426,6 +431,60 @@ func TestRetryItemRefusesWrongKindOrStep(t *testing.T) {
 
 	noErr(t, r.RetryItem(ctx, review, tracker.KindReview, tracker.StepPost, ""))
 	noErr(t, r.RetryItem(ctx, issue, tracker.KindIssue, tracker.StepCode, ""))
+}
+
+func TestCloseEndsRunningChecks(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	r.checks.Exec = r.checks.RunArgv
+	r.Queue = queue.Default()
+	r.Queue.Steps[tracker.StepChecks] = queue.Step{Commands: 1}
+	ctx := t.Context()
+	dir := t.TempDir()
+
+	fly := func(title string, argv []string) int64 {
+		id := queuedIssue(t, r, title)
+		item, err := r.t.Get(ctx, id)
+		noErr(t, err)
+		noErr(t, r.Take(ctx, &item))
+		item, err = r.t.Get(ctx, id)
+		noErr(t, err)
+
+		r.mu.Lock()
+		defer r.mu.Unlock()
+
+		noErr(t, r.FlyFor(ctx, &item, tracker.StepChecks, 0, func(wctx context.Context, _ int64) tracker.End {
+			return r.checks.Lane(wctx, &item, dir, []checks.Cmd{{Argv: argv}}, time.Minute)
+		}, nil, nil))
+
+		return id
+	}
+
+	first := filepath.Join(dir, "first")
+	running := fly("running", sleeper(first))
+	pids := sleeperPids(t, first)
+
+	second := filepath.Join(dir, "second")
+	waiting := fly("waiting", sleeper(second))
+
+	noErr(t, r.Close(ctx, waiting, ""))
+	noErr(t, r.Close(ctx, running, ""))
+
+	r.flights.Wait()
+	requireGone(t, pids)
+
+	if _, err := os.Stat(second); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the waiting command ran: %v", err)
+	}
+
+	item, err := r.t.Get(ctx, running)
+	noErr(t, err)
+
+	end := r.checks.Lane(ctx, &item, dir, []checks.Cmd{{Argv: []string{"true"}}}, time.Minute)
+	if end.Result != tracker.ResPassed {
+		t.Errorf("a command after the closed ones ended %s %q, want the place free", end.Result, end.Output.Report)
+	}
 }
 
 func TestRetryIssueRefusesWaiting(t *testing.T) {

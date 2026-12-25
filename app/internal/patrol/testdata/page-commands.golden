@@ -1,8 +1,10 @@
 agent-chat name:name model:pick? effort:pick? session:pick[new]? text:text?
 agent-sketch name:name model:pick? effort:pick? session:pick[new]?
-area-ask id:id answer:enum[done|refused|reply] text:text?
+area-ask id:id answer:enum[done|refused|reply|option] option:slug? text:text?
 area-clear name:name
 area-deep name:name
+awake-mode mode:enum[off|system|display] hours:enum[0|1|4|8]
+bridge route:route?
 card task:task
 cause-seen ids:ids
 chat model:pick? effort:pick? browser:pick[none|chrome|cmux]? text:line?
@@ -16,6 +18,9 @@ delivery-cancel id:id
 delivery-delete id:id
 delivery-read ids:ids
 delivery-retry id:id
+deputy level:enum[off|1|2|3]
+deputy-standing-add text:text
+deputy-standing-drop id:id
 design-approve task:task hash:digest?
 dismiss name:name
 drop task:task
@@ -40,6 +45,7 @@ item-start item:item
 item-stop item:item
 kit route:route?
 log
+lookout route:route?
 merge mr:mr sha:sha tag:token? minor:flag?
 mr-draft mr:mr draft:flag?
 mr-reviewers mr:mr names:word?
@@ -50,7 +56,7 @@ park name:name
 part-accept id:id
 part-close id:id
 part-reset id:id note:text?
-part-retry id:id step:enum[plan|code|checks|review|test|make|draft|ship|ci|team-review|merged|rollout] note:text?
+part-retry id:id step:enum[plan|code|checks|review|make|draft|test|ship|ci|team-review|merged|rollout] note:text?
 part-skip id:id step:enum[review|test|make|ci|team-review|rollout] text:text
 part-stop id:id note:text?
 part-threads id:id note:text?
@@ -90,6 +96,7 @@ request-task id:id
 research-delete slug:slug
 reset
 restart task:task
+result-chat id:name kind:enum[research|rollout|deep] session:pick[new]?
 resume name:name
 review-chat id:id model:pick? effort:pick?
 review-console id:id
@@ -127,9 +134,8 @@ task-chat task:task model:pick? effort:pick? browser:pick[none|chrome|cmux]?
 task-item-done task:task id:id confirmed:flag?
 task-item-drop task:task id:id confirmed:flag?
 task-resume task:task
+text-size size:enum[default|large|larger]
 unpin id:id
 untrack mr:mr
-wide route:route?
-wide-close
 worktree-chat branch:branch? model:pick? effort:pick? browser:pick[cmux|none]?
 worktree-remove task:task repo:path branch:path

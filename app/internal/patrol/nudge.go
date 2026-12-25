@@ -25,7 +25,7 @@ func queuedFor(m *cmux.QueuedMessage, s *session.Session) bool {
 }
 
 // redeliver is one pass over the session channel's open messages: nudges idle sessions, queues a gone session's
-// messages again and starts a planner for the user's notes. A message out of attempts waits for the bus job to fail it.
+// messages again and starts a planner for what `reopen` keeps. A message out of attempts waits for the bus job to fail it.
 func (p *Patrol) redeliver(ctx context.Context) error {
 	if p.stopping.Load() {
 		return nil
@@ -125,7 +125,8 @@ func (p *Patrol) redeliverTo(ctx context.Context, name string, rows []session.Ev
 	return p.nudge(ctx, s, rows, now)
 }
 
-// reopen queues a gone session's rows under the attempt limit again, starts a planner for notes and hand-offs.
+// reopen queues a gone session's rows under the attempt limit again, starts a planner for notes, hand-offs and,
+// while its task has an open part, messages of the foreman and another task's sessions.
 func (p *Patrol) reopen(ctx context.Context, s *session.Session, rows []session.Event) error {
 	if slices.ContainsFunc(rows, func(e session.Event) bool { return e.Transport == bus.TransportDelivered }) {
 		if err := p.sessions.Reopen(ctx, s.Name, p.cfg.DeliveryAttempts); err != nil {
@@ -144,12 +145,40 @@ func (p *Patrol) reopen(ctx context.Context, s *session.Session, rows []session.
 
 	chat := session.TaskChatName(s.Name)
 
-	notes := slices.DeleteFunc(pending, func(e session.Event) bool { return e.Sender != userName && e.Sender != chat })
+	var notes []session.Event
+
+	for i := range pending {
+		call := pending[i].Sender == userName || pending[i].Sender == chat
+		if !call {
+			if call, err = p.forOpenPart(ctx, s, pending[i].Sender); err != nil {
+				return err
+			}
+		}
+
+		if call {
+			notes = append(notes, pending[i])
+		}
+	}
+
 	if len(notes) > 0 {
 		p.callOne(ctx, s.Name, notes)
 	}
 
 	return nil
+}
+
+// forOpenPart reports whether sender is the foreman or a session of another task while s's task has an open part.
+func (p *Patrol) forOpenPart(ctx context.Context, s *session.Session, sender string) (bool, error) {
+	if sender != tracker.RoleForeman {
+		from, err := p.sessions.Get(ctx, sender)
+		if err != nil || from == nil || from.Task == "" || from.Task == s.Task {
+			return false, err
+		}
+	}
+
+	parts, err := p.tracker.Parts(ctx, s.Task)
+
+	return slices.ContainsFunc(parts, func(i tracker.Item) bool { return i.Open() }), err
 }
 
 // idle: a hook ended the last turn, or busy_at came from a cmux record, which the next hook overwrites.

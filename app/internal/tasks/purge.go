@@ -161,7 +161,7 @@ type purgeRow struct {
 // done, no Next item is open, every rollout is done, worktrees are clean and every pushed branch's MR is merged or
 // closed, or, with keepMR, still open and left to the forge.
 func (t *Tasks) Purge(ctx context.Context, key string, keepMR, refresh bool) error {
-	c, err := t.cards.Read(ctx, key)
+	c, _, err := t.cardOf(ctx, key)
 	if err != nil {
 		return t.unread(ctx, key, err)
 	}
@@ -248,6 +248,43 @@ func (t *Tasks) Purgeable(ctx context.Context) ([]Purgeable, error) {
 	return out, errors.Join(errs...)
 }
 
+// cardOf is the card purge and release work on; a led epic without one gets an empty card and carded false.
+func (t *Tasks) cardOf(ctx context.Context, key string) (c card.Card, carded bool, err error) {
+	c, err = t.cards.Read(ctx, key)
+	if errors.Is(err, card.ErrNoCard) && t.IsLedEpic(key) {
+		return card.Card{Key: key}, false, nil
+	}
+
+	return c, err == nil, err
+}
+
+// openChildren are the purge blockers of a led epic: its open child keys, or the failed Jira read.
+func (t *Tasks) openChildren(ctx context.Context, epic string) []string {
+	e, err := tasktracker.ReadEpic(ctx, t.taskTracker, epic)
+	if err != nil {
+		return []string{"cannot read the epic's tasks: " + strings.Join(strings.Fields(err.Error()), " ")}
+	}
+
+	st := t.cards.Tracker().Statuses
+	if e.Foreign && st.IsDone(e.Status) {
+		return nil
+	}
+
+	var open []string
+
+	for i := range e.Children {
+		if !st.IsDone(e.Children[i].Status) {
+			open = append(open, e.Children[i].Key)
+		}
+	}
+
+	if len(open) == 0 {
+		return nil
+	}
+
+	return []string{"open epic tasks: " + strings.Join(open, ", ")}
+}
+
 // jiraKeptError is a kept error whose only reason is the cached open Jira issue; a later poll may clear it.
 type jiraKeptError struct{ error }
 
@@ -288,7 +325,7 @@ func (t *Tasks) refreshForPurge(ctx context.Context, key string, refresh bool) e
 	return t.RefreshJira(ctx)
 }
 
-// purgeDelete removes the task's sessions, rows, card and epic link.
+// purgeDelete removes the task's sessions, rows, card, epic card and epic link.
 func (t *Tasks) purgeDelete(ctx context.Context, key string, rows []purgeRow) error {
 	err := t.kill(ctx, key)
 	if err != nil {
@@ -306,7 +343,57 @@ func (t *Tasks) purgeDelete(ctx context.Context, key string, rows []purgeRow) er
 		return err
 	}
 
-	return t.remove(ctx, key, "Purge "+key, epics)
+	err = t.remove(ctx, key, "Purge "+key, epics)
+	if err != nil || !t.IsLedEpic(key) {
+		return err
+	}
+
+	// Last: without epic.md a failed purge of an epic cannot run again.
+	err = t.dropEpicCard(ctx, key)
+	if err != nil {
+		return err
+	}
+
+	return t.relinkChildren(ctx, key)
+}
+
+// dropEpicCard deletes the epic's dir and commits that in _work.
+func (t *Tasks) dropEpicCard(ctx context.Context, key string) error {
+	dir := filepath.Dir(t.epicFile(key))
+
+	rel, err := filepath.Rel(t.paths.Work, dir)
+	if err != nil {
+		return fmt.Errorf("epic path: %w", err)
+	}
+
+	err = os.RemoveAll(dir)
+	if err != nil {
+		return fmt.Errorf("remove epic card: %w", err)
+	}
+
+	return t.commitCard(ctx, rel, "Purge "+key)
+}
+
+// relinkChildren renders the cards of the purged epic's tasks, whose header linked its epic.md.
+func (t *Tasks) relinkChildren(ctx context.Context, epic string) error {
+	cards, err := t.cards.Load(ctx)
+	if err != nil {
+		return err
+	}
+
+	for i := range cards {
+		if cards[i].Epic != epic {
+			continue
+		}
+
+		if err := t.cards.Render(ctx, cards[i].Key); err != nil {
+			return err
+		}
+
+		t.commitWarn(ctx, cards[i].Key, "Unlink epic "+epic)
+	}
+
+	return nil
 }
 
 // noteRefresh adds the failed Jira refresh to the open-issue reason.
@@ -356,6 +443,11 @@ func (t *Tasks) Release(ctx context.Context, key string) error {
 		return fmt.Errorf("%s %w:\n  %s", key, ErrKept, strings.Join(why, "\n  "))
 	}
 
+	_, carded, err := t.cardOf(ctx, key)
+	if err != nil {
+		return err
+	}
+
 	st := t.cards.Tracker().Statuses
 	released := st.Released
 
@@ -364,7 +456,7 @@ func (t *Tasks) Release(ctx context.Context, key string) error {
 		err = tasktracker.Transition(ctx, t.taskTracker, key, released)
 	}
 
-	if err == nil {
+	if err == nil && carded {
 		err = t.cards.Set(ctx, key, "status", released)
 	}
 
@@ -377,7 +469,9 @@ func (t *Tasks) Release(ctx context.Context, key string) error {
 		return fmt.Errorf("close cached issue: %w", err)
 	}
 
-	t.commitWarn(ctx, key, "Follow Jira status of "+key)
+	if carded {
+		t.commitWarn(ctx, key, "Follow Jira status of "+key)
+	}
 
 	return t.Log(ctx, key, "jira", released)
 }
@@ -388,7 +482,7 @@ func (t *Tasks) ReleaseBlockers(ctx context.Context, key string) ([]string, erro
 		return nil, fmt.Errorf("%s: %w", key, ErrNoJira)
 	}
 
-	c, err := t.cards.Read(ctx, key)
+	c, _, err := t.cardOf(ctx, key)
 	if err != nil {
 		return nil, fmt.Errorf("%w for %s", ErrNoCard, key)
 	}
@@ -456,6 +550,10 @@ func (t *Tasks) purgeCheck(ctx context.Context, key string, c *card.Card, keepMR
 
 	why = append(append(why, links...), items...)
 
+	if t.IsLedEpic(key) {
+		why = append(why, t.openChildren(ctx, key)...)
+	}
+
 	unfinished, err := rollouts.NewRepository(t.db).Unfinished(ctx, key)
 	if err != nil {
 		return nil, nil, err
@@ -494,11 +592,14 @@ func (t *Tasks) purgeRows(ctx context.Context, key string, c *card.Card, keepMR 
 func forgetHint(key string, row *card.Row, worktree string) string {
 	cmd := "scripts/patrol worktree forget " + key + " " + row.Repo + " " + row.Branch
 
+	hint := ""
+
 	if _, err := os.Stat(worktree); worktree != "" && err == nil {
 		cmd += " --worktree"
+		hint = "; if it has uncommitted edits, add --discard (they are lost)"
 	}
 
-	return "; if its commits are not needed, run from the patrol root: " + cmd
+	return "; if its commits are not needed, run from the patrol root: " + cmd + hint
 }
 
 // reportLinks names the research reports that link into the task's card dir.
@@ -527,7 +628,7 @@ func (t *Tasks) reportLinks(key string) ([]string, error) {
 	return why, nil
 }
 
-// openItems name the task's open Next items, a rollout item whose deploy patrol tracks aside.
+// openItems name the task's open Next items, a rollout item whose rollout is not finished aside.
 func (t *Tasks) openItems(ctx context.Context, key string) ([]string, error) {
 	open, err := taskitem.New(t.db).Open(ctx, key)
 	if err != nil {
@@ -540,17 +641,17 @@ func (t *Tasks) openItems(ctx context.Context, key string) ([]string, error) {
 		it := &open[i]
 
 		if it.Kind == taskitem.KindRollout {
-			tracked, terr := rollouts.NewRepository(t.db).Tracked(ctx, key, it.Env, it.Service)
-			if terr != nil {
-				return nil, terr
+			live, lerr := rollouts.NewRepository(t.db).Live(ctx, key, it.Env, it.Service)
+			if lerr != nil {
+				return nil, lerr
 			}
 
-			if tracked {
+			if live {
 				continue
 			}
 		}
 
-		why = append(why, fmt.Sprintf("Next item #%d, the planner closes or drops it: %s", it.ID, card.ItemLine(it)))
+		why = append(why, fmt.Sprintf("Next item #%d, tick or drop it: %s", it.ID, card.ItemLine(it)))
 	}
 
 	return why, nil

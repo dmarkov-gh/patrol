@@ -21,8 +21,9 @@ export function MoveFrame({
     <div
       ref={ref}
       id={id}
+      data-sub-block="Your move"
       className={clsx(
-        'bg-t-soft ring-t t-you min-w-0 rounded-xl px-3 py-2.5 data-[flash]:outline-2 data-[flash]:outline-accent/60',
+        'bg-t-soft ring-t t-you min-w-0 rounded-xl px-3 py-2.5 data-[flash]:outline-2 data-[flash]:outline-accent/60 data-[flash]:not-data-framed:outline-offset-0',
         className,
       )}
     >
@@ -58,7 +59,7 @@ export function MoveBlock({
 }) {
   const body = (
     <>
-      <div className="mb-1 flex items-center gap-2 text-[12px] leading-4" style={{ minHeight: HEAD_SLOT.minHeight }}>
+      <div className="mb-1 flex items-center gap-2 text-12 leading-4" style={{ minHeight: HEAD_SLOT.minHeight }}>
         <span style={HEAD_SLOT} className="flex flex-none items-center justify-center">
           <MemberHead kind={critter.kind} name={critter.name} mood={mood} tone="you" />
         </span>
@@ -68,7 +69,7 @@ export function MoveBlock({
         {at ? (
           <>
             <span className="text-faint">·</span>
-            <Age epoch={at} className="text-[11px] text-faint" />
+            <Age epoch={at} className="text-time text-faint" />
           </>
         ) : null}
       </div>
@@ -79,7 +80,7 @@ export function MoveBlock({
   )
   if (bare)
     return (
-      <div id={id} className="t-you min-w-0">
+      <div id={id} data-sub-block="Your move" className="t-you min-w-0">
         {body}
       </div>
     )

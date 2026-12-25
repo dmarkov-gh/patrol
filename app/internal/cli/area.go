@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,6 +14,7 @@ import (
 	"patrol/internal/bus"
 	"patrol/internal/jobrun"
 	"patrol/internal/patrol"
+	"patrol/internal/tracker"
 )
 
 // AreaCmd is `patrol area`.
@@ -20,8 +22,8 @@ type AreaCmd struct {
 	List          AreaList          `cmd:"" default:"withargs" help:"each agent: its scope, topics, job and deep intervals, and its jobs' last results"`
 	Say           AreaSay           `cmd:"" write:"" help:"writes to AGENT; its next run answers, read it with area show"`
 	Show          AreaShow          `cmd:"" help:"AGENT's conversation and runs, newest last"`
-	Asks          AreaAsks          `cmd:"" help:"what the agents ask of you, oldest first: text, then its dir and command"`
-	Answer        AreaAnswer        `cmd:"" write:"" help:"answers ask ID: done, refused or reply with TEXT; the agent gets it as a message; the user's (refused in a session)"`
+	Asks          AreaAsks          `cmd:"" help:"what the agents ask of you, oldest first: text, then its dir and command, or a decision's options with the agent's pick"`
+	Answer        AreaAnswer        `cmd:"" write:"" help:"answers ask ID: done, refused or reply with TEXT, on a decision also option KEY [TEXT], on an approval ask also approve, rework TEXT or wontfix TEXT; the agent gets it as a message; your own terminal only"`
 	Subscriptions AreaSubscriptions `cmd:"" help:"the open subscriptions of every subscriber (an agent, a leader, user, patrol): filter, delay or time, mode, cursor, due"`
 	Subscribe     AreaSubscribe     `cmd:"" write:"" help:"subscribes NAME (an agent, a leader, user or patrol) to journal events or a time; prints the id"`
 	Clear         AreaClear         `cmd:"" write:"" help:"hides AGENT's conversation up to its last ended run from the page and its next message run; no row is removed; the user's (refused in a session)"`
@@ -213,7 +215,7 @@ func areaRunBody(r *area.Run) string {
 // AreaAsks is `area asks`.
 type AreaAsks struct{}
 
-// Run prints the open asks, with the dir and command under each.
+// Run prints the open asks, with the dir and command, or the options, under each.
 func (c *AreaAsks) Run(k *Ctx) error {
 	a, err := k.App()
 	if err != nil {
@@ -226,27 +228,73 @@ func (c *AreaAsks) Run(k *Ctx) error {
 	}
 
 	for i := range asks {
-		n := &asks[i]
-		fmt.Printf("%d %s from %s: %s\n", n.ID, stamp(n.At), n.Agent, n.Text)
-
-		if n.Command != "" {
-			fmt.Printf("  %s $ %s\n", n.Dir, n.Command)
+		if err := printAsk(k.Context, a.Tracker, &asks[i]); err != nil {
+			return err
 		}
 	}
 
 	return nil
 }
 
+func printAsk(ctx context.Context, t *tracker.Store, n *area.StoredAsk) error {
+	fmt.Printf("%d %s from %s: %s\n", n.ID, stamp(n.At), n.Agent, n.Text)
+
+	if n.Command != "" {
+		fmt.Printf("  %s $ %s\n", n.Dir, n.Command)
+	}
+
+	if len(n.Options) > 0 {
+		printDecision(n)
+	}
+
+	if n.Item == 0 {
+		return nil
+	}
+
+	item, err := t.Get(ctx, n.Item)
+	if err != nil {
+		return err
+	}
+
+	if item.ApprovalAsking(n.ID) != nil {
+		fmt.Printf("  scripts/patrol area answer %d approve | rework TEXT | wontfix TEXT\n", n.ID)
+	}
+
+	return nil
+}
+
+// printDecision prints the page and the options of a decision ask, the pick marked, and the command that answers it.
+func printDecision(n *area.StoredAsk) {
+	if n.URL != "" {
+		fmt.Printf("  %s\n", n.URL)
+	}
+
+	for _, o := range n.Options {
+		mark := ""
+		if o.Key == n.Pick {
+			mark = "  (the agent's pick)"
+		}
+
+		fmt.Printf("  %s  %s%s\n", o.Key, o.Label, mark)
+	}
+
+	fmt.Printf("  scripts/patrol area answer %d option KEY [TEXT]\n", n.ID)
+}
+
 // AreaAnswer is `area answer`.
 type AreaAnswer struct {
 	ID      int64  `arg:"" help:"the ask"`
-	Verdict string `arg:"" enum:"done,refused,reply" help:"done, refused or reply with TEXT"`
+	Verdict string `arg:"" enum:"done,refused,reply,option,approve,rework,wontfix" help:"done, refused or reply TEXT; on a decision also option KEY [TEXT]; on an approval ask also approve, rework TEXT or wontfix TEXT"`
 
 	Message
 }
 
 // Run answers the ask; its agent gets the answer as a message.
 func (c *AreaAnswer) Run(k *Ctx) error {
+	if err := k.ownTerminal("answers an ask"); err != nil {
+		return err
+	}
+
 	a, err := k.App()
 	if err != nil {
 		return err
@@ -257,7 +305,15 @@ func (c *AreaAnswer) Run(k *Ctx) error {
 		return err
 	}
 
-	if err = a.Patrol.AreaRuns().Answer(k.Context, c.ID, c.Verdict, text); errors.Is(err, area.ErrAreas) {
+	verdict := c.Verdict
+	if verdict == area.VerdictOption {
+		var key string
+
+		key, text, _ = strings.Cut(strings.TrimSpace(text), " ")
+		verdict += " " + key
+	}
+
+	if err = a.Patrol.AnswerAskWord(k.Context, c.ID, verdict, text); errors.Is(err, area.ErrAreas) {
 		return exitError{err, exitUsage}
 	}
 

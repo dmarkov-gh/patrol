@@ -189,4 +189,10 @@ describe('the release waits', () => {
     const { container } = render(on(b, <TaskMove t={done} taskKey="K-1" detail={null} chained />))
     expect(container.firstChild).toBeNull()
   })
+
+  it("keeps a finished epic's Release when chained", () => {
+    const epic = row('K-1', { can: { release: true }, epic: { done: 1, total: 1, children: [] } })
+    render(on(b, <TaskMove t={epic} taskKey="K-1" detail={null} chained />))
+    expect(screen.getByRole('button', { name: /Release/ })).toBeTruthy()
+  })
 })

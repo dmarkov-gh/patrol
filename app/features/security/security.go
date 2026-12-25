@@ -85,7 +85,7 @@ func Declaration() sdk.Module {
 		},
 		Sections: []sdk.BoardSection{
 			{Key: KeySecurity, Routes: []string{"patrol"}},
-			{Key: KeyProposals, Routes: []string{sdk.AllRoutes, "pocket"}, Kinds: []string{kindsProposals}},
+			{Key: KeyProposals, Routes: []string{sdk.AllRoutes}, Kinds: []string{kindsProposals}},
 		},
 	}
 }

@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { jobDown, navMark, type NavMark, type Now } from '../lib/board'
 import { sameList, useBoardSlice } from '../lib/store'
 import { usePlayed } from '../live/use'
-import { FOREMAN, INSPECTOR, LEADER_PAGE, STEWARD } from '../pages/leader/leader'
+import { FOREMAN, INSPECTOR, LEADER_PAGE, runsOf, STEWARD } from '../pages/leader/leader'
 
 import type { Board } from '../lib/types'
 
@@ -19,19 +19,12 @@ const NOW_TONE: Record<Now, string> = { sleep: 't-idle', busy: 't-work', ok: 't-
 
 const capped = (n: number) => (n > 99 ? '99+' : String(n))
 
-// The dot of what runs now; a flash pops it and bursts a ring off it, `loop` repeats that for a still catalogue.
+// The dot of what runs now; a flash blinks it within its own size, `loop` repeats that for a still catalogue.
 export function NowDot({ now, loop }: { now: Now; loop?: boolean }) {
   const flash = now === 'ok' || now === 'fail'
   const repeat = loop ? { animationIterationCount: 'infinite', animationDelay: '.6s' } : undefined
   return (
     <span className="relative inline-block size-2 flex-none" data-now={now}>
-      {flash && (
-        <span
-          key={now + String(loop)}
-          className={clsx('mark-burst absolute inset-0 rounded-full bg-[var(--t)]', NOW_TONE[now])}
-          style={repeat}
-        />
-      )}
       <span
         key={now}
         className={clsx(
@@ -81,7 +74,7 @@ export function NavIcon({
       {up && mark.count > 0 && (
         <span
           className={clsx(
-            'badge-t absolute -top-2.5 -right-2.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] font-semibold tabular-nums',
+            'badge-t absolute -top-2.5 -right-2.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-9 font-semibold tabular-nums',
             't-' + (mark.tone ?? 'fail'),
           )}
         >
@@ -90,7 +83,7 @@ export function NavIcon({
       )}
       {held && (
         <span className="absolute -right-2 -bottom-2 flex size-3.5 items-center justify-center rounded-full bg-bg">
-          <Pause className="t-you size-2.5 fill-current text-[var(--t)]" />
+          <Pause data-nav-pause className="t-you size-2.5 fill-current text-[var(--t)]" />
         </span>
       )}
       {up && !dead && !held && <NowMark now={mark.now} loop={loop} />}
@@ -116,7 +109,7 @@ type Seen = { runs: Set<string>; ran: Map<string, number> }
 // The ended leader runs ever seen: a run list that drops out and returns adds none.
 function seenOf(b: Board, prev: Seen | null): Seen {
   const runs = new Set<string>(prev?.runs)
-  for (const l of b.leaders) for (const r of l.runs ?? []) if (r.ended) runs.add(l.role + ':' + r.id)
+  for (const l of b.leaders) for (const r of runsOf(b, l.role) ?? []) if (r.ended) runs.add(l.role + ':' + r.id)
   return { runs, ran: new Map(b.jobs.map(j => [j.name, j.ran ?? 0])) }
 }
 
@@ -179,7 +172,7 @@ export function useNavFlash(b: Board | null): Flashes {
       if (kind && hits.get(id) !== 'fail') hits.set(id, kind)
     }
     for (const l of b.leaders) {
-      for (const r of l.runs ?? []) {
+      for (const r of runsOf(b, l.role) ?? []) {
         if (r.ended && !prev.runs.has(l.role + ':' + r.id))
           hit(LEADER_PAGE[l.role], flashOf(r.result, FAILED_RUN, 'closed'))
       }
@@ -200,7 +193,7 @@ export type HeroBeat = { key: number; item?: number; run?: boolean; kind: Flash 
 
 const BEAT_MS = 3000
 
-type LeaderRuns = NonNullable<Board['leaders'][number]['runs']>
+type LeaderRuns = NonNullable<ReturnType<typeof runsOf>>
 const NO_RUNS: LeaderRuns = []
 const NO_ITEMS: number[] = []
 
@@ -221,7 +214,7 @@ function itemsOf(b: Board, role: string): number[] {
 
 // The ends a leader's hero draws, each held BEAT_MS: a step of its items, a run of its own. The first board draws none.
 export function useLeaderBeats(role: string): HeroBeat[] {
-  const runs = useBoardSlice(b => (b ? (b.leaders.find(l => l.role === role)?.runs ?? NO_RUNS) : null), sameRuns)
+  const runs = useBoardSlice(b => (b ? (runsOf(b, role) ?? NO_RUNS) : null), sameRuns)
   const items = useBoardSlice(
     useCallback((b: Board | null) => (b ? itemsOf(b, role) : NO_ITEMS), [role]),
     sameList,

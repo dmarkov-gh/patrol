@@ -31,6 +31,8 @@ export const leaderOf = (b: Board, role: string): LeaderCard | undefined => b.le
 
 const leaderArea = (b: Board, role: string): AreaCard | undefined => b.areas?.find(a => a.area.agent === role)
 
+export const runsOf = (b: Board, role: string): AreaCard['runs'] => leaderArea(b, role)?.runs
+
 export const leaderCritter = (b: Board, role: string): Critter =>
   leaderArea(b, role)?.area.critter ?? { kind: registryRole(b, role)?.critter ?? role, name: role }
 
@@ -48,7 +50,6 @@ export function intakeOn(b: Board, role: string): boolean {
 export function leaderCard(b: Board, role: string): AreaCard {
   const a = leaderArea(b, role)
   if (a) return a
-  const l = leaderOf(b, role)
   return {
     area: {
       agent: role,
@@ -60,21 +61,20 @@ export function leaderCard(b: Board, role: string): AreaCard {
       paths: [],
       panels: [],
     },
-    runs: l?.runs,
-    messages: l?.messages,
   }
 }
 
 export type Word = { state: string; tone: Tone }
 
-// A state word, never a verb: stopping, finishing (intake paused with work in hand), working, asks you, idle.
-// inHand counts the items in work the page itself shows.
+// A state word, never a verb: stopping, finishing, working, asks you, resting (intake off), idle.
+// inHand counts the items with something running; `used` and `busy` also count held and frozen ones.
 export function leaderWord(b: Board, l?: LeaderCard, inHand = 0): Word {
   if (b.state === 'stopping') return { state: 'stopping', tone: 'work' }
-  const busy = !!l && (l.busy > 0 || l.used > 0 || !!l.running || inHand > 0)
+  const busy = !!l && (!!l.running || inHand > 0)
   if (busy && !l.intake) return { state: 'finishing', tone: 'work' }
   if (busy) return { state: 'working', tone: 'work' }
   if (l?.asking) return { state: 'asks you', tone: 'you' }
+  if (l && !l.intake) return { state: 'resting', tone: 'idle' }
   return { state: 'idle', tone: 'idle' }
 }
 

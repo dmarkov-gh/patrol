@@ -42,6 +42,7 @@ type makeQuiet struct {
 	stopWait    time.Duration // how long stopping it may take
 	rt          containers.Runtime
 	long        *longRun
+	opened      func(path string) // told each new log of runLogged
 }
 
 // makeActivity is the time of a run's last output and the end of that output.
@@ -92,8 +93,9 @@ func (w *activityWriter) Write(p []byte) (int, error) {
 	return w.to.Write(p) //nolint:wrapcheck // a pass-through
 }
 
-// attached runs argv with env added; a run silent for the limit is killed with its containers and returns errMakeSilent.
-func (q makeQuiet) attached(ctx context.Context, stdout, stderr io.Writer, env, argv []string) error {
+// attached runs argv with env added; a run silent for the limit returns errMakeSilent. Its containers are killed however
+// it ends.
+func (q *makeQuiet) attached(ctx context.Context, stdout, stderr io.Writer, env, argv []string) error {
 	act := &makeActivity{last: time.Now()}
 
 	out := &activityWriter{stdout, act}
@@ -120,11 +122,39 @@ func (q makeQuiet) attached(ctx context.Context, stdout, stderr io.Writer, env, 
 	case serr := <-silent:
 		return serr
 	default:
+		q.reap(ctx, stderr)
+
 		return err
 	}
 }
 
-func (q makeQuiet) watch(ctx context.Context, pid int, act *makeActivity, done <-chan struct{}, silent chan<- error) {
+// reap kills the containers the ended run left, naming each on w; a failed list is left to the docker feature's sweep.
+func (q *makeQuiet) reap(parent context.Context, w io.Writer) {
+	ctx, cancel := q.stopContext(parent)
+	defer cancel()
+
+	left, err := q.containers(ctx)
+	if err != nil {
+		return
+	}
+
+	for _, c := range left {
+		if kerr := q.kill(ctx, c.id); kerr != nil {
+			fmt.Fprintf(w, "patrol make: kill container %s: %v\n", c.name, kerr)
+
+			continue
+		}
+
+		fmt.Fprintf(w, "patrol make: killed container %s\n", c.name)
+	}
+}
+
+// stopContext outlives a cancelled run for the time stopping it may take.
+func (q *makeQuiet) stopContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(parent), cmp.Or(q.stopWait, gate.DefaultMakeStopTimeout))
+}
+
+func (q *makeQuiet) watch(ctx context.Context, pid int, act *makeActivity, done <-chan struct{}, silent chan<- error) {
 	for {
 		if cause := q.stopCause(act); cause != nil {
 			silent <- q.stop(ctx, pid, act.lastLine(), cause)
@@ -148,7 +178,7 @@ func (q makeQuiet) watch(ctx context.Context, pid int, act *makeActivity, done <
 }
 
 // stopCause is why the run stops now: its limit passed, halt names a reason or it was silent too long; nil: it goes on.
-func (q makeQuiet) stopCause(act *makeActivity) error {
+func (q *makeQuiet) stopCause(act *makeActivity) error {
 	if q.long != nil {
 		if err := q.long.stopCause(q.target); err != nil {
 			return err
@@ -163,8 +193,8 @@ func (q makeQuiet) stopCause(act *makeActivity) error {
 }
 
 // stop reports what runs under pid and in the run's containers, then kills both, the host first.
-func (q makeQuiet) stop(parent context.Context, pid int, last string, cause error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), cmp.Or(q.stopWait, gate.DefaultMakeStopTimeout))
+func (q *makeQuiet) stop(parent context.Context, pid int, last string, cause error) error {
+	ctx, cancel := q.stopContext(parent)
 	defer cancel()
 
 	var failed []string
@@ -180,12 +210,12 @@ func (q makeQuiet) stop(parent context.Context, pid int, last string, cause erro
 
 	var inside []string
 
-	ids, err := q.containerIDs(ctx)
+	list, err := q.containers(ctx)
 	note("list the containers", err)
 
-	for _, id := range ids {
-		lines, terr := q.top(ctx, id)
-		note("read the processes of container "+id, terr)
+	for _, c := range list {
+		lines, terr := q.top(ctx, c.id)
+		note("read the processes of container "+c.id, terr)
 
 		inside = append(inside, lines...)
 	}
@@ -196,11 +226,11 @@ func (q makeQuiet) stop(parent context.Context, pid int, last string, cause erro
 		}
 	}
 
-	ids, err = q.containerIDs(ctx)
+	list, err = q.containers(ctx)
 	note("list the containers to kill", err)
 
-	for _, id := range ids {
-		note("kill container "+id, q.kill(ctx, id))
+	for _, c := range list {
+		note("kill container "+c.id, q.kill(ctx, c.id))
 	}
 
 	report := fmt.Sprintf("last output line: %s\nin the containers:%s\non the host:%s",
@@ -214,7 +244,10 @@ func (q makeQuiet) stop(parent context.Context, pid int, last string, cause erro
 
 var errNoRuntime = errors.New("no container runtime")
 
-func (q makeQuiet) containerIDs(ctx context.Context) ([]string, error) {
+type makeContainer struct{ id, name string }
+
+// containers are the run's running ones.
+func (q *makeQuiet) containers(ctx context.Context) ([]makeContainer, error) {
 	if q.rt == nil {
 		return nil, errNoRuntime
 	}
@@ -226,11 +259,19 @@ func (q makeQuiet) containerIDs(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("list: %w", err)
 	}
 
-	return strings.Fields(string(out)), nil
+	var list []makeContainer
+
+	for line := range strings.Lines(string(out)) {
+		if f := strings.Fields(line); len(f) > 1 {
+			list = append(list, makeContainer{id: f[0], name: f[1]})
+		}
+	}
+
+	return list, nil
 }
 
 // top is the process lines of container id, without the header.
-func (q makeQuiet) top(ctx context.Context, id string) ([]string, error) {
+func (q *makeQuiet) top(ctx context.Context, id string) ([]string, error) {
 	argv := q.rt.TopArgv(id)
 
 	out, err := proc.Output(ctx, argv[0], argv[1:]...)
@@ -243,7 +284,7 @@ func (q makeQuiet) top(ctx context.Context, id string) ([]string, error) {
 	return lines[1:], nil
 }
 
-func (q makeQuiet) kill(ctx context.Context, id string) error {
+func (q *makeQuiet) kill(ctx context.Context, id string) error {
 	argv := q.rt.KillArgv(id)
 
 	if _, err := proc.Output(ctx, argv[0], argv[1:]...); err != nil {

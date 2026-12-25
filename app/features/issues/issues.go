@@ -4,7 +4,9 @@ package issues
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"patrol/sdk/area"
 	"patrol/sdk/disk"
 	"patrol/sdk/issues"
+	"patrol/sdk/journal"
 	"patrol/sdk/preview"
 	"patrol/sdk/proposal"
 	"patrol/sdk/store"
@@ -32,6 +35,10 @@ const (
 	// subUnblocks hears an issue landing, which unblocks the issues after it, and settling; keyTo is the item.state key.
 	subUnblocks = "unblocks"
 	keyTo       = "to"
+	// subDeputyAsk and subDeputyLevel wake the deputy on a new ask and on a new level, subDeputyAnswer hears the user's answer.
+	subDeputyAsk    = "deputy-ask"
+	subDeputyLevel  = "deputy-level"
+	subDeputyAnswer = "deputy-answer"
 )
 
 // Row is the feature's built-in row.
@@ -39,13 +46,18 @@ func Row() sdk.Entry {
 	const order = 200
 
 	return sdk.Entry{
-		Caps:      []sdk.Capability{sdk.CapStoreOwn, sdk.CapStoreRead},
-		Order:     order,
-		What:      "The steward's work on patrol's own issues",
-		Icon:      sdk.IconHardHat,
-		Needs:     []string{"net", "claude", "store"},
-		Publishes: sdk.Kinds(append([]string{"issues.pruned", "patrol.main-checked", kindPulls, kindPullLanded}, releaseKinds()...)...),
-		Hears:     []sdk.Hear{{Kind: tracker.EventState, Match: []string{keyTo}, By: subUnblocks}},
+		Caps:  []sdk.Capability{sdk.CapStoreOwn, sdk.CapStoreRead},
+		Order: order,
+		What:  "The steward's work on patrol's own issues",
+		Icon:  sdk.IconHardHat,
+		Needs: []string{"net", "claude", "store"},
+		Publishes: append(sdk.Kinds(append([]string{"issues.pruned", "patrol.main-checked", kindPulls, kindPullLanded,
+			tracker.EventDeputyLevel, tracker.EventDeputyTold, tracker.EventDeputyStanding,
+			tracker.EventDeputyVerdict}, releaseKinds()...)...),
+			sdk.Publish{Kind: tracker.EventPrepared, Keys: []string{"step", "outcome"}}),
+		Hears: []sdk.Hear{{Kind: tracker.EventState, Match: []string{keyTo}, By: subUnblocks},
+			{Kind: tracker.EventAsked, By: subDeputyAsk}, {Kind: tracker.EventDeputyLevel, By: subDeputyLevel},
+			{Kind: tracker.EventAnswered, By: subDeputyAnswer}},
 		Settings: []string{"issue_keep", "land_files_wait", "head_ttl", "preview_build_timeout", "idle_after", "land_retry_first",
 			"land_retry_max", "local_git_timeout", "full_output_bytes", "local_patch_cap", "preview_life",
 			"preview_ready_wait"},
@@ -55,6 +67,7 @@ func Row() sdk.Entry {
 			{Name: "stuck", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 			{Name: "board", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 			{Name: "groups", Every: 6 * time.Hour, Timeout: 5 * time.Minute},
+			{Name: "health", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 		},
 		Deep:     72 * time.Hour,
 		Route:    Name,
@@ -107,7 +120,7 @@ func grants() []sdk.Grant {
 		{Verb: "steward debrief [KEY]", To: []string{expert}},
 		{Verb: "proposal list", To: []string{read, expert, session}},
 		{Verb: "proposal show", To: []string{read, expert, session}},
-		{Verb: "proposal withdraw", To: []string{session}},
+		{Verb: "proposal withdraw", To: []string{session, sdk.GrantSeat(agentCoder, Name)}},
 		{Verb: "propose", To: []string{session, sdk.GrantKind(sdk.LaunchArea), sdk.GrantSeat(agentCoder, Name)}},
 		{Verb: "issue", Group: true, To: append([]string{
 			sdk.GrantKind(sdk.LaunchStep), sdk.GrantKind(sdk.LaunchAsk), sdk.GrantKind(sdk.LaunchArea), rollout,
@@ -186,12 +199,26 @@ func controls() []sdk.Control {
 		},
 		{Name: "sketch", Does: "opens the designer's chat on the issue's worktree", Page: []string{CmdSketch}, Who: []string{user}},
 		{Name: "delete", Does: "erases a closed issue and its files", Page: []string{CmdDelete}, Who: []string{user}},
+		{Name: "deputy", Does: "sets which asks the deputy answers: off, 1, 2 or 3", Page: []string{CmdDeputy}, Who: []string{user}},
+		{
+			Name: "deputy-lists", Does: "adds and drops the deputy's standing decisions",
+			Page: []string{CmdDeputyStandingAdd, CmdDeputyStandingDrop},
+			Who:  []string{user},
+		},
 	}
 }
 
-// The issue commands, `issue-close ID -- TEXT` and the like, `pull-take NUMBER`, which files a pull request,
-// `patrol-release TAG NOTES`, which releases patrol's main, and `patrol-release-text`, which has editor write its notes.
+// The commands of the deputy's standing decisions: `deputy-standing-add -- TEXT` and `deputy-standing-drop ID`.
 const (
+	CmdDeputyStandingAdd  = "deputy-standing-add"
+	CmdDeputyStandingDrop = "deputy-standing-drop"
+)
+
+// The issue commands, `issue-close ID -- TEXT` and the like, `pull-take NUMBER`, which files a pull request,
+// `patrol-release TAG NOTES`, which releases patrol's main, `patrol-release-text`, which has editor write its notes, and
+// `deputy LEVEL`, which sets the deputy's level.
+const (
+	CmdDeputy       = "deputy"
 	CmdPullTake     = "pull-take"
 	CmdRelease      = "patrol-release"
 	CmdReleaseText  = "patrol-release-text"
@@ -216,10 +243,11 @@ const (
 	classScratch   = "steward-scratch"
 )
 
-// scratch are the loose files and dirs the steward's sessions leave in issues.
+// scratch are the steward sessions' loose files in issues and the check logs of main in issues/flaky.
 func scratch() []string {
 	return []string{"issues/ask-*.md", "issues/shot*", "issues/[0-9]*-*", "issues/i[0-9]*-*", "issues/issue-*.md",
-		"issues/prompt-*.md", "issues/fix-*", "issues/notes", "issues/planner", "issues/comment-*.md"}
+		"issues/prompt-*.md", "issues/fix-*", "issues/notes", "issues/planner", "issues/comment-*.md",
+		"issues/flaky/checks-*", "issues/flaky/flaky-*"}
 }
 
 // Host is what the module reads of the core.
@@ -263,8 +291,16 @@ func commands() []sdk.Command {
 		sdk.PageCommand(CmdPullTake, sdk.Field("number", sdk.ArgID)),
 		sdk.PageCommand(CmdRelease, sdk.Field("version", sdk.ArgVersion), sdk.Field("notes", sdk.ArgLine).Opt()),
 		sdk.PageCommand(CmdReleaseText),
+		sdk.PageCommand(CmdDeputy, sdk.Enum("level", "off", "1", "2", "3")),
+		sdk.PageCommand(CmdDeputyStandingAdd, text), sdk.PageCommand(CmdDeputyStandingDrop, id),
 	}
 }
+
+// keyDeputy is the board key of the deputy, kindItems every event of an item.
+const (
+	keyDeputy = "deputy"
+	kindItems = "item.*"
+)
 
 // keyRelease is the board key of patrol's own release.
 const keyRelease = "patrol_release"
@@ -302,31 +338,39 @@ func Declaration() sdk.Module {
 				Every: 5 * time.Minute, Timeout: time.Minute,
 				Label: "Pulls check",
 				Does:  []string{"reads open pull requests", "reads each head's check"}}),
+			job(&sdk.JobSpec{ID: JobDeputy, Rank: 167, Class: sdk.JobClassLocal,
+				Every: 5 * time.Minute, Timeout: time.Minute,
+				Label: "Deputy",
+				Does:  []string{"has approvers judge asks", "answers by rule or verdict", "retries a stalled step", "leaves the rest to the user"}}),
 		},
 		Sections: []sdk.BoardSection{
-			{Key: keyRelease, Routes: []string{sdk.AllRoutes}, Kinds: append(releaseKinds(), "item.*")},
-			{Key: keyPulls, Routes: []string{Name}, Kinds: []string{kindPulls, kindPullLanded, "item.*"}},
+			{Key: keyRelease, Routes: []string{sdk.AllRoutes}, Kinds: append(releaseKinds(), kindItems)},
+			{Key: keyPulls, Routes: []string{Name}, Kinds: []string{kindPulls, kindPullLanded, kindItems}},
+			{Key: keyDeputy, Routes: []string{Name}, Kinds: []string{"deputy.*", kindItems}},
 		},
 		Reclaim: []sdk.Reclaim{
 			{Class: classIssues, What: "settled issues with their rows, events and item dirs, and events of gone items", Settled: true,
 				Owns: sdk.Owned{Tables: []string{"item", "item_doc", "item_step", "item_artifact", "item_finding", "item_early",
 					"item_slot_wait", "item_decision", "item_land_wait", "item_land", "item_land_batch", "item_flight", "item_pull", "land_intent",
-					"step_retry", "step_cut", "item_failure", "item_failed_run", "main_filed"}}},
+					"step_retry", "step_cut", "item_failure", "item_failed_run", "main_filed", "make_pass", "item_sweep"}}},
 			{Class: classItemDirs, What: "item dirs with no item row", Owns: sdk.Owned{Entries: []string{"shared/items"}}},
 			{Class: classWorktrees, What: "worktrees and branches of gone or settled issues", Owns: sdk.Owned{Entries: []string{"issues/lanes"}}},
 			{Class: classPreviews, What: "preview logs and locks with no worktree dir",
 				Owns: sdk.Owned{Entries: []string{".run/steward"}}},
 			{Class: classProposals, What: "applied, rejected and superseded proposals past their keep",
 				Owns: sdk.Owned{Tables: []string{"proposal"}}},
-			{Class: classScratch, What: "loose files and dirs of the steward's sessions in issues past their keep",
+			{Class: classScratch, What: "loose files of the steward's sessions in issues and old check logs in issues/flaky, past their keep",
 				Owns: sdk.Owned{Entries: scratch()}},
 		},
-		Keeps: sdk.Owned{Tables: []string{"land_batch", "notice", "unsent", "step_sleep"},
+		Keeps: sdk.Owned{Tables: []string{"land_batch", "notice", "unsent", "step_sleep", "deputy_level", "deputy_standing",
+			"deputy_told", "deputy_verdict", "board_finding", "board_figure"},
 			Entries: []string{"issues", "issues/.claude", "issues/.DS_Store", "issues/main", "issues/main.lock", "issues/flaky",
 				"issues/batch", "issues/idle"}},
 		Subscriptions: []sdk.Subscription{{Name: subUnblocks, Kind: tracker.EventState,
 			Match: map[string][]string{keyTo: {string(tracker.StateLanded), string(tracker.StateDone), string(tracker.StateWontfix),
-				string(tracker.StateMerged)}}}},
+				string(tracker.StateMerged)}}},
+			{Name: subDeputyAsk, Kind: tracker.EventAsked}, {Name: subDeputyLevel, Kind: tracker.EventDeputyLevel},
+			{Name: subDeputyAnswer, Kind: tracker.EventAnswered}},
 		Commands: commands(),
 		Targets:  targets(),
 	}
@@ -360,6 +404,7 @@ func (i *Issues) Module() sdk.Module {
 		JobIssuePrune:   func(ctx context.Context) error { return i.h.Prune(ctx, Name) },
 		JobReleaseCheck: i.h.CheckRelease,
 		JobPulls:        i.h.CheckPulls,
+		JobDeputy:       i.h.DeputyPass,
 	}
 
 	for k := range m.Jobs {
@@ -371,11 +416,27 @@ func (i *Issues) Module() sdk.Module {
 		m.Commands[k].Run = func(ctx context.Context, arg string) (bool, error) { return false, i.run(ctx, name, arg) }
 	}
 
-	m.Subscriptions[0].Run = i.h.QueueUnblocks
+	for k := range m.Subscriptions {
+		switch m.Subscriptions[k].Name {
+		case subUnblocks:
+			m.Subscriptions[k].Run = i.h.QueueUnblocks
+		case subDeputyAsk, subDeputyLevel:
+			m.Subscriptions[k].Run = i.wakeDeputy
+		case subDeputyAnswer:
+			m.Subscriptions[k].Run = i.h.NoteDeputyAnswer
+		}
+	}
 
 	i.classes(m.Reclaim)
 
 	return m
+}
+
+// wakeDeputy only wakes the job, as it runs in the transaction that delivers the event.
+func (i *Issues) wakeDeputy(context.Context, store.Querier, *journal.Event) error {
+	i.h.RunNow(JobDeputy)
+
+	return nil
 }
 
 // run runs the command name, then the jobs that read what it changed, whether or not it failed.
@@ -393,9 +454,31 @@ func (i *Issues) run(ctx context.Context, name, arg string) error {
 		return i.h.Release(ctx, tag, notes)
 	case CmdReleaseText:
 		return i.h.WriteReleaseText(ctx)
+	case CmdDeputy:
+		return i.after(i.h.SetDeputyLevel(ctx, arg), sdk.JobItemSteps)
+	case CmdDeputyStandingAdd, CmdDeputyStandingDrop:
+		return i.after(i.deputyList(ctx, name, arg), JobDeputy)
 	}
 
 	return i.after(i.h.IssueCommand(ctx, name, arg), sdk.JobSessionUpkeep, sdk.JobWorkspacesDock, sdk.JobItemSteps)
+}
+
+var errDeputyArg = errors.New("bad argument")
+
+// deputyList runs a change of the deputy's standing decisions: `-- TEXT` or `ID`.
+func (i *Issues) deputyList(ctx context.Context, name, arg string) error {
+	if name == CmdDeputyStandingAdd {
+		_, text, _ := strings.Cut(" "+arg, " -- ")
+
+		return i.h.AddDeputyStanding(ctx, strings.TrimSpace(text))
+	}
+
+	id, err := strconv.ParseInt(strings.TrimSpace(arg), 10, 64)
+	if err != nil {
+		return fmt.Errorf("%w %q: %w", errDeputyArg, arg, err)
+	}
+
+	return i.h.DropDeputyStanding(ctx, id)
 }
 
 func (i *Issues) after(err error, jobs ...string) error {

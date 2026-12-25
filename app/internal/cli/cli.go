@@ -23,7 +23,7 @@ import (
 	"patrol/internal/patrol"
 	"patrol/internal/proc"
 	"patrol/internal/session"
-	"patrol/internal/tasktracker"
+	"patrol/internal/sock"
 	"patrol/internal/tracker"
 	"patrol/internal/version"
 )
@@ -59,20 +59,24 @@ type Ctx struct {
 	// Page is the built page the server serves.
 	Page fs.FS
 
-	app *app.App
-	as  *caller // nil: the process's
+	app  *app.App
+	as   *caller   // nil: the process's
+	term *terminal // nil: the process's
 	// hostTemp replaces proc.UseHostTemp; nil: proc.UseHostTemp.
 	hostTemp func(context.Context) error
 	// auth is the Jira auth a reload handed over, which the app's client starts with.
 	auth string
 	// log is the Logger the app writes to; nil: the app's own, on os.Stderr.
 	log *logs.Logger
-	// jiraSocket and runtimeSocket are the running patrol's sockets; nil: patrol.JiraSocket and patrol.RuntimeSocket.
-	jiraSocket, runtimeSocket func() (string, error)
+	// jiraSocket, dbSocket and runtimeSocket are the running patrol's sockets; nil: patrol.JiraSocket, patrol.DBSocket and
+	// patrol.RuntimeSocket.
+	jiraSocket, dbSocket, runtimeSocket func() (string, error)
 	// acts carries out an agent chat's answer; nil: the running patrol over patrol.ActSocket.
 	acts func(context.Context, *patrol.ActRequest) (patrol.ActReply, error)
-	// wire reaches the Jira socket.
-	wire tasktracker.Wire
+	// views mints a chat's page view URL; nil: the running patrol over patrol.ViewSocket.
+	views func(context.Context, *patrol.ViewRequest) (patrol.ViewReply, error)
+	// wire reaches the Jira and db sockets.
+	wire sock.Wire
 }
 
 // caller is who runs a command and from where; an empty dir is the process cwd, checks the item whose checks step
@@ -169,7 +173,8 @@ type CLI struct {
 	Preview     PreviewCmd     `cmd:"" help:"serves the page with a fixture board and stubbed actions"`
 	Epic        EpicCmd        `cmd:"" help:"an epic card"`
 	Work        WorkCmd        `cmd:"" help:"the card files in _work"`
-	Cmux        CmuxCmd        `cmd:"" help:"prints one allowlisted read-only cmux reply; a part step is refused"`
+	Cmux        CmuxCmd        `cmd:"" help:"prints one allowlisted read-only cmux reply"`
+	Page        PageCmd        `cmd:"" help:"patrol's page for the chat of an agent with the area role"`
 	Local       LocalCmd       `cmd:"" help:"the unpublished local/ repo"`
 	Worktree    WorktreeCmd    `cmd:"" help:"a task's worktree rows"`
 	Repos       ReposCmd       `cmd:"" help:"the repos under the repos dir: list and get print what local/repositories.yaml says; show fetches origin and reads a file or directory at a ref, leaving the checkout's HEAD, branches, index and working tree alone"`
@@ -183,6 +188,7 @@ type CLI struct {
 	Devkube     DevkubeCmd     `cmd:"" help:"the host steps of the /devkube skill for a part's test"`
 	MR          MRCmd          `cmd:"" name:"mr" help:"a task's MRs"`
 	Jira        JiraCmd        `cmd:"" help:"reads your Jira issues of the project, read-only; exit 3: not your issue"`
+	DB          DBCmd          `cmd:"" name:"db" help:"runs one read-only SQL query on a target of the db section, through the running patrol, and prints its rows as COPY's text does, \\N for NULL; the call and its cost are journaled; patrol limits writes, not reads: only a database role keeps a column with secrets from being read"`
 	Runtime     RuntimeCmd     `cmd:"" help:"what the running patrol does under the hood: goroutines, database pools, memory, busy jobs and the open writer hold; read-only"`
 	Tasks       TasksCmd       `cmd:"" help:"prints the task list; jira refreshes the cached issues first"`
 	Area        AreaCmd        `cmd:"" help:"the agents with the area role: each one's scope, topics and the jobs that watch it"`
@@ -199,7 +205,7 @@ type CLI struct {
 	Session     SessionCmd     `cmd:"" help:"a session reports its own state"`
 	Hook        HookCmd        `cmd:"" help:"Claude Code hooks of patrol sessions; bash and browser are the PreToolUse policies of every session here"`
 	Log         LogCmd         `cmd:"" help:"the lines of patrol.log and its rotated copies, newest last; filter by --level, --since, --item, --task, --key, --step, --grep, --limit; --json for the raw objects"`
-	Audit       AuditCmd       `cmd:"" help:"the last N Bash calls the policy refused; all, every judged call; allow, the allowed; --session NAME or --item ID, one session's or item's calls"`
+	Audit       AuditCmd       `cmd:"" help:"the last N Bash calls the policy refused; all, every judged call and every finished MCP call; allow, the allowed; --session NAME or --item ID, one session's or item's calls; --agent, --kind, --target, --status and --text search all calls, not only refusals"`
 	Calls       CallsCmd       `cmd:"" help:"searches the Bash calls in step logs and in the logs of agents' headless runs (checks run there; such a call shows its run session name) by command text. Not found: step logs of an item closed longer ago than step_log_keep (cut); agent run logs past the retention of their disk class (removed); calls made before a resume in a resumed run (the resume overwrites its log); agent chat runs, which write no such log; the commands patrol runs itself in a checks step, which are no Bash calls of a log"`
 	Issue       IssueCmd       `cmd:"" help:"the steward's issues with this repo itself"`
 	Part        PartCmd        `cmd:"" help:"a task's parts: show, comment, retry"`
@@ -219,6 +225,7 @@ type CLI struct {
 	Sidebar        SidebarCmd        `cmd:"" help:"the cmux sidebar"`
 	Steward        StewardCmd        `cmd:"" help:"the steward"`
 	Intake         IntakeCmd         `cmd:"" help:"the leaders' intake: steward takes issues, foreman starts tasks, inspector takes reviews; off also holds the next step of every item in work until the page's Continue; on or off is the user's (refused in a session)"`
+	Health         HealthCmd         `cmd:"" help:"the standing findings about a leader's board: circles, repeats, idling and figures off the board's usual level"`
 	Feature        FeatureCmd        `cmd:"" help:"a feature's needs chain, checks and what holds it down; its switch; check: vet, tests and lint of a local feature"`
 	Sdk            SdkCmd            `cmd:"" help:"the patrol/internal symbols a feature uses; read-only"`
 	Bundle         BundleCmd         `cmd:"" help:"read-only: the modules the page's entry loads statically, from the last build of DIR"`

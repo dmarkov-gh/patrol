@@ -15,15 +15,18 @@ import (
 
 	"patrol/internal/app"
 	"patrol/internal/bus"
+	"patrol/internal/config"
 	"patrol/internal/dashboard"
 	"patrol/internal/features"
 	"patrol/internal/gate"
 	"patrol/internal/launch"
+	"patrol/internal/paths"
 	"patrol/internal/roles"
 	"patrol/internal/roles/rolestest"
 	"patrol/internal/session"
 	"patrol/internal/tasks"
 	"patrol/internal/tracker"
+	"patrol/internal/web"
 )
 
 const exitInput = `{"reason":"prompt_input_exit"}`
@@ -387,6 +390,67 @@ func TestStopPlannerLastMessageMarksRows(t *testing.T) {
 	}
 }
 
+func TestStopHandsPlannerQueuedMessages(t *testing.T) {
+	t.Parallel()
+
+	a, s, _ := plannerTurn(t, bus.KindMessage)
+	stopped(t, a, s, `{"last_assistant_message":"Started."}`)
+
+	queue := func(text string) int64 {
+		_, err := a.Sessions.Say(t.Context(), s.Name, "user", text)
+		noErr(t, err)
+
+		pending, err := a.Sessions.Pending(t.Context(), s.Name)
+		noErr(t, err)
+
+		if len(pending) != 1 {
+			t.Fatalf("pending %+v", pending)
+		}
+
+		return pending[0].ID
+	}
+	id := queue("one more thing")
+	before := answers(t, a)
+
+	var block struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+
+	out := stopped(t, a, s, `{"last_assistant_message":"Done."}`)
+	if err := json.Unmarshal([]byte(out), &block); err != nil || block.Decision != "block" ||
+		!strings.Contains(block.Reason, fmt.Sprintf("user: #%d one more thing", id)) {
+		t.Fatalf("stop with a queued message printed %q, %v", out, err)
+	}
+
+	if n := answers(t, a); n != before+1 {
+		t.Errorf("the blocked stop journaled %d answers; want %d", n, before+1)
+	}
+
+	if pending, err := a.Sessions.Pending(t.Context(), s.Name); err != nil || len(pending) != 0 {
+		t.Fatalf("still pending %+v, %v", pending, err)
+	}
+
+	if out = stopped(t, a, s, `{"stop_hook_active":true,"last_assistant_message":"Noted."}`); out != "" {
+		t.Errorf("the next stop printed %q", out)
+	}
+
+	if got, want := rowAxes(t, a, id), "read - 1|reply user delivered Noted."; got != want {
+		t.Errorf("handed message %q; want %q", got, want)
+	}
+
+	id = queue("too late")
+	s.Wind = session.WindHeld
+
+	if out = stopped(t, a, s, `{"last_assistant_message":"Stopping."}`); out != "" {
+		t.Errorf("a wound planner's stop printed %q", out)
+	}
+
+	if got, want := rowAxes(t, a, id), "queued - 0|"; got != want {
+		t.Errorf("wound planner's message %q; want %q", got, want)
+	}
+}
+
 func TestStopBlocksUnmarkedRowOnce(t *testing.T) {
 	a := taskApp(t)
 	s := &session.Session{Name: "chat-DEMO-1", Kind: session.KindChat, Task: "DEMO-1", State: session.StateRunning}
@@ -466,6 +530,31 @@ func TestAnswerTurnReasonNamesEachAction(t *testing.T) {
 	}
 }
 
+func TestHookStoresBridge(t *testing.T) {
+	a := taskApp(t)
+	t.Setenv("CLAUDE_CODE_BRIDGE_SESSION_ID", "session_1")
+
+	for name, remote := range map[string]bool{"chat-1": true, "chat-2": false} {
+		if err := a.Sessions.Put(t.Context(), &session.Session{Name: name, Kind: session.KindChat, Remote: remote,
+			State: session.StateRunning}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := (&HookPrompt{}).Run(&Ctx{Context: t.Context(), app: a, as: &caller{session: name}}); err != nil {
+			t.Fatal(err)
+		}
+
+		want := ""
+		if remote {
+			want = "session_1"
+		}
+
+		if s, err := a.Sessions.Get(t.Context(), name); err != nil || s.Bridge != want {
+			t.Errorf("%s: row %+v, %v; want bridge %q", name, s, err, want)
+		}
+	}
+}
+
 func TestStopSkipsRowAnsweredByReply(t *testing.T) {
 	t.Setenv(session.Env, "DEMO-1")
 
@@ -521,7 +610,7 @@ func TestPagePorts(t *testing.T) {
 	const addr = "127.0.0.1:7307"
 
 	page := pagePorts(addr)
-	for _, p := range []int{7307, 7327, 7342, 7343} {
+	for _, p := range []int{7307, 7327, 7342, 7343, 7362} {
 		if !slices.Contains(page, p) {
 			t.Errorf("pagePorts lacks %d: %v", p, page)
 		}
@@ -549,15 +638,50 @@ func TestDeniedPorts(t *testing.T) {
 	const addr = "127.0.0.1:7307"
 
 	for _, name := range []string{"item:5:designer:2", "area:designer:3", "chat-agent-designer"} {
-		if got := deniedPorts(addr, name); !slices.Equal(got, []int{7307}) {
-			t.Errorf("deniedPorts(%s) = %v, want the page port only", name, got)
+		if got := deniedPorts(addr, name); !slices.Equal(got, []int{7307, 7362}) {
+			t.Errorf("deniedPorts(%s) = %v, want the ports of the page and its view only", name, got)
 		}
 	}
 
-	for _, name := range []string{"item:5:coder:2", "chat-agent-guard", ""} {
+	for _, name := range []string{"item:5:coder:2", "chat-agent-guard", "chat-1", ""} {
 		if got := deniedPorts(addr, name); !slices.Equal(got, pagePorts(addr)) {
 			t.Errorf("deniedPorts(%q) = %v, want every page port", name, got)
 		}
+	}
+}
+
+func TestJudgeEvalPageView(t *testing.T) {
+	t.Parallel()
+
+	srv, err := web.New(&web.Config{Addr: "127.0.0.1:7307"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := &app.App{Base: &app.Base{}}
+	a.Config, a.Web, a.Paths = &config.YAML{Data: []byte("remote:\n  addr: 127.0.0.1:7306\n")}, srv, &paths.Paths{Run: t.TempDir()}
+
+	for code, viewing := range map[string]bool{
+		"page.goto('http://127.0.0.1:7362/patrol?k=0a')": true,
+		"page.goto('http://localhost:7362/patrol')":      true,
+		"page.goto('http://127.0.0.1:7307/patrol')":      false,
+		"page.goto('http://127.0.0.1:'+(7300+7))":        false,
+	} {
+		for _, name := range []string{"chat-agent-designer", "chat-agent-renovator"} {
+			if d := judgeEval(a, code, name, true); (d.Verdict == "") != viewing {
+				t.Errorf("viewing %s's %q: %+v, want allowed %v", name, code, d, viewing)
+			}
+		}
+
+		for _, name := range []string{"chat-agent-designer", "chat-1"} {
+			if d := judgeEval(a, code, name, false); d.Verdict != gate.Deny {
+				t.Errorf("%s's %q without the view: %+v, want a refusal", name, code, d)
+			}
+		}
+	}
+
+	if d := judgeEval(a, "page.goto('http://127.0.0.1:7327/patrol')", "chat-agent-renovator", true); d.Verdict != gate.Deny {
+		t.Errorf("a viewing chat's dump preview: %+v, want a refusal", d)
 	}
 }
 
@@ -686,6 +810,20 @@ func TestSessionStartJournalsDrift(t *testing.T) {
 		if c.audit {
 			repeatDrift(t, a, s, c.input)
 		}
+	}
+}
+
+//nolint:paralleltest // the hook reads the process's stdin and writes its stdout
+func TestSessionStartTellsAnApproverNothing(t *testing.T) {
+	a, board, s := launchedStep(t)
+	s.Caller = tracker.AuthorDeputy
+
+	stopInput(t, `{"session_id":"cid","source":"startup","model":"claude-opus-5-5"}`)
+
+	var err error
+
+	if out := captureStdout(t, func() { err = hookSessionStart(t.Context(), a, board, s.Name, s) }); err != nil || out != "" {
+		t.Errorf("told %q, %v, want nothing", out, err)
 	}
 }
 

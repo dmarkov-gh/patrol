@@ -3,17 +3,21 @@ Owner: designer; loads when a step works on a page it names.
 # Leader pages
 
 - A leader page (`#/issues`, `#/tasks`, `#/reviews`) has one shape: hero (critter, work dot and state word, slots, intake toggle, a lane per
-  item in work, the mini board beside the lanes, your-move rows), its own sections, at wide the Board
-  card in full width, then Banter: the shared multi-line `Composer` on top writing to the leader, the newest window of messages and runs
+  item in work, in Lookout the mini board beside the lanes, your-move rows), its own sections, in Bridge the Board
+  block with an open icon to the Board page, then Banter in the right column beside the Board and sections: the shared multi-line `Composer` on top writing to the leader, the newest window of messages and runs
   below it with `Show more M` at the bottom; a message shows its `Q<id>`, and a `Q<id>` in a
   run's report or answer links to that message (scroll and flash; a `Q<id>` older than every message in the window,
   with pages left, links too and loads pages down to it first, a message in no page opening its delivery record; any other
   stays text);
-  paired, the panel shows Banter as a nav row
-  (count, ↗) opening the section's Banter page `#/<page>/banter` in the wide tab, with no composer. That page is a
+  the section's Banter page `#/<page>/banter` is a
   PageHead with a crumb to the section over the composer and feed; `#/tasks/banter` holds the MR events too.
+- The health panel lists the board's figures of the last 7 days, each with its usual level (above it in `fail`, with
+  how long), then the standing findings with their age and every `#N` a link; `Nothing stuck` with none, and one
+  too-little-data line in place of figures with no usual level. In Bridge it stands under the scene with two findings,
+  `+N more`, `h` or a click opening all in an overlay, and a folded hero leaves it out; in Lookout it follows the hero
+  with three findings and `Show N more`.
 - A leader's Board (`#/issues/board`, `#/tasks/board`, `#/reviews/board`) is the items in work as an expanded
-  stepper in the groups Your move, In work and Queued, in that order, and Closed last on the steward's and the inspector's; it has no bulk
+  stepper in the groups Your move, In work and Queued, in that order, then Landed on the steward's, and Closed last on the steward's and the inspector's; it has no bulk
   action, an item's actions stay on its card. This is the rule of all three Boards (issues, tasks, reviews) and of
   the review page. Each row in work is two lines. Line 1: the ref in mono (`#ID`, a task key, an MR ref), one column as
   wide as the longest ref of its group so the titles start at one x, the title cut with its full text in the tip, then
@@ -35,15 +39,15 @@ Owner: designer; loads when a step works on a page it names.
 - An issue's approval is a diamond on a `StageTrack` line: after groom past the plan stage, before a step ahead of its
   stage (before the first mark, on a short stub), else ahead of the next stage the track has, else on the last line;
   several on one line keep the flow's order. It is hollow while not asked, `you` open on the user, blue open on an
-  agent, green approved, grey reworked or answered, red wontfix. It takes no click; its tip is the bind, the approver
-  (a nick or You) and the state. The track keeps its width; in `mini` a track with diamonds has 1px line gaps and
+  agent, green approved, grey reworked, outdated or answered, red wontfix. It takes no click; its tip is the bind, the
+  approver (a nick or You) and the state. The track keeps its width; in `mini` a track with diamonds has 1px line gaps and
   smaller diamonds.
 - The run control is a toggle: one 24px icon, ■ while the item runs and ▶ while it is held (never the power icon). A click
   opens over the track, without moving it, Stop or Start and Auto (∞, tinted while the intake decides); a pick sends
   `item-stop`, `item-start` or `item-auto` and closes it, as do Esc and a click outside. A task's run governs its
   planner and parts, which have no Start or Stop. The intake moves only auto items; the user's Start or Stop holds
   through it. On the review page it sits beside Open MR and opens from its right edge.
-- A group of the Board folds to its first 5 rows (Queued, Closed, Not started, and the Reviews' Queued of new
+- A group of the Board folds to its first 5 rows (Queued, Landed, Closed, Not started, and the Reviews' Queued of new
   reviews) with a `Show all N` / `Fewer` footer. Its head reads `TITLE · N` with a ⌕ after the count that opens a
   search over ref and title in the head, shown only while the group is longer than 5; Esc clears and closes it. The
   query persists across Back. Under the head of Queued and Closed the steward's ticker says one line
@@ -53,8 +57,14 @@ Owner: designer; loads when a step works on a page it names.
 - A Board keeps one group and row order at both widths; only a group longer than its fold folds. A queued item is a
   line of ref and title with no stage track, the title cut with its full text in the `Peek` of its ref. The
   inspector's new reviews sit in Queued, not In work.
-- The steward's Board has no kind filter. Closed lists the closed and landed issues in one line each: mono `#ID`
-  with its card, a muted truncated title, the author head, the state and age, and a ⋯ menu with Delete. A queued row is
+- The steward's Board has no kind filter. Closed lists the closed issues in one line each: mono `#ID`
+  with its card, a muted truncated title, the author head, the state and age, and a ⋯ menu with Delete. A Landed or
+  Closed row with a changed note shows it under the title, with `needs reload` while pending. Landed lists the
+  landed issues in the same line with no Delete, folding at 5: after the state `<agent> checks in <time>` (`now` once
+  due) in place of the age, the age staying with no due, or `asks you` in `you` for a check handed to the user; those
+  first, then newest. Under 480px a landed row's facts drop to a second line. On the Issues desk the row's state is the
+  checking agent's name, with the time to due in place of the age (the age stays with no due), or `asks you` for a check
+  handed to the user. A queued row is
   `#ID` and title on one line, the wait reason under it in muted small type, truncated; it draws no author, kind or
   size, those are in its Peek.
 - A leader hero's stage lanes share one shape on all three pages: the ref and a `mini` `StageTrack` on one line, at
@@ -68,23 +78,23 @@ Owner: designer; loads when a step works on a page it names.
   tile stands alone. The task page shows the task's stepper right under its head, as the issue page does, then the hero,
   whose stepper slot holds the open parts as `mini` lanes and the same tile; it opens `task/KEY/parts`, where the part
   lanes keep the stage grid.
-- A leader's next run is a spot of the Next kind in its hero's grid, never over the tiles. In a wide cell (4 columns)
-  the head reads `Triage • Next run <when>`; in a narrow one the head is `Triage` and the body starts with `<when>` on
-  its own line, never truncated; in a one-row cell the head is `<when>` alone. `<when>` is the clock (`0:23`),
-  `starting 0:00`, `running 1:13` or `done`. Then `kind · name` and `does` in muted lines, only where the row limit
-  leaves room: not in 2×1 or 2×2. A running run shows a spinner beside the first body line. The spot is `role=status`
-  named `Next run`. It weighs above Run and You, so it
-  displaces other spots by weight. It covers the leader's jobs (the steward's `board`, `stuck`, `groups`), its deep pass
-  and, for the steward, its triage. It appears 30 s before the planned start by the page's own clock, says `starting`
-  for 15 s past the planned time while the run is not on the board yet, stays with the critter in its busy pose while
-  the run goes, and goes at its end; a run that ends under 5 s after its start holds the spot until then. A triage that starts ahead of the clock
+- A leader's next run is a spot of the Next kind in its hero's grid, never over the tiles. In the grid it is two
+  columns at most: the head is the run's name and the body starts with `<when>` on its own line, never truncated; in a
+  one-row cell the head is `<when>` alone. `<when>` is the clock (`0:23`), `starting 0:00`, `running 1:13` or `done`.
+  Its hover card draws it at 4×4: the head reads `Triage • Next run <when>`, then `kind · name` and `does` in muted
+  lines. A running run shows a spinner beside the first body line. The spot is `role=status` named `Next run`. It weighs
+  above Run and You, so it takes free cells first and displaces no spot on screen. It covers the leader's jobs (the
+  steward's `board`, `stuck`, `groups`, `health`), its deep pass and, for the steward, its triage. It appears 30 s before the
+  planned start by the page's own clock, says `starting` for 15 s past the planned time while the run is not on the
+  board yet, stays with the critter in its busy pose while the run goes, and goes at its end; a run that ends under 5 s
+  after its start holds the spot until then. A triage that starts ahead of the clock
   (a full `batch`, a `triage_now` level), an intake off for triage, and a deep pass held back by a busy agent, waiting
   messages, a usage hold, a full `area_parallel` or the user's request show no countdown, only the run. No schedule
   shows on hover of the name.
 - The issues hero shows at most 4 your-move rows, then one `+N more` link to Your move on the Board page; its tip
   lists the hidden ones.
 - A leader's nav badge counts only the your-move rows its hero shows; each item it stands for has one visible row or
-  stands in `+N more`. On `#/tasks` those rows are the `TaskMove` blocks, paired the panel's one-line ask rows, the badge
+  stands in `+N more`. On `#/tasks` those rows are the `TaskMove` blocks, the badge
   counting their asks.
 - The tasks Banter holds the MR events among its messages and runs at their time, within the loaded window.
 - An item route stepper (part, review) draws the stages its leader's lanes and Board use.
@@ -92,5 +102,5 @@ Owner: designer; loads when a step works on a page it names.
 - A Design row with Approve shows only while a design is pending; its target page shows Approve design.
 - A task's Your move is one block (`TaskMove`), the same on the task page and on `#/tasks`: the planner's question,
   proposed files, messages, a pending design, the parts' asks, then a waiting Release, the rollout checks and the
-  prod deploy, which the task page's panel leaves to its hero and chains. Paired, the panel draws no `TaskMove`, and its
-  task chains no rollout check or prod deploy.
+  prod deploy, which the task page's panel leaves to its hero and chains. Your move and the badge also cover a finished
+  epic's Release, which its task page shows in the block at every width.

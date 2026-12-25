@@ -1,20 +1,30 @@
 package patrol
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"patrol/internal/contract"
 	"patrol/internal/flow"
+	"patrol/internal/proc"
+	"patrol/internal/reviews"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
 
-var errNoPick = errors.New("no pick of findings waits on this review")
+var (
+	errNoPick         = errors.New("no pick of findings waits on this review")
+	errNoReviewBase   = errors.New("no base commit to compare with")
+	errNoReviewCommit = errors.New("commit missing")
+)
 
 // findingOpen is the review page's word for a finding kept and not dropped.
 const findingOpen = "open"
@@ -135,6 +145,68 @@ func (d reviewDesk) SetFinding(ctx context.Context, id string, n int, text, stat
 	}
 
 	return fmt.Errorf("a finding is open or dropped, not %q", *status)
+}
+
+// ReviewDiff is a review's MR against its target: the worktree's head while there is one, else the reviewed head from the
+// repo's checkout. It reads two commits, so it neither fetches nor touches an index.
+func (d desk) ReviewDiff(ctx context.Context, id int64) (*web.Diff, error) {
+	i, err := reviewDesk(d).item(ctx, strconv.FormatInt(id, 10))
+	if err != nil {
+		return nil, err
+	}
+
+	base := i.Extra.Base
+	if base == "" {
+		return nil, fmt.Errorf("%w: patrol has not checked the MR out yet", errNoReviewBase)
+	}
+
+	ctx = proc.WithGitEnv(ctx, "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0")
+
+	dir, head, err := d.reviewHead(ctx, &i)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, c := range [][2]string{{"base", base}, {"reviewed head", head}} {
+		if _, err = proc.Git(ctx, dir, "cat-file", "-e", c[1]+"^{commit}"); err != nil {
+			return nil, fmt.Errorf("%w: the %s %s is not in the checkout of %s", errNoReviewCommit, c[0],
+				c[1][:min(len(c[1]), shortSHA)], i.Repo)
+		}
+	}
+
+	out := &web.Diff{Repo: i.Repo, Branch: i.Branch, Base: base[:min(len(base), shortSHA)], Scope: web.ScopeBranch}
+
+	err = commitsSince(ctx, dir, base, head, out)
+	if err != nil {
+		return nil, err
+	}
+
+	patch, err := proc.Git(ctx, dir, gitDiff, "--no-color", "--no-ext-diff", "--no-textconv", "-M", base, head, gitPaths)
+	if err != nil {
+		return nil, err
+	}
+
+	return withPatch(out, patch), nil
+}
+
+// reviewHead is the folder a review's commits are read in and the head to show there.
+func (d desk) reviewHead(ctx context.Context, i *tracker.Item) (dir, head string, err error) {
+	if dir = d.p.reviewTree(i); dir != "" {
+		head, err = proc.Git(ctx, dir, "rev-parse", "HEAD")
+
+		return dir, strings.TrimSpace(head), err
+	}
+
+	dir = filepath.Join(d.p.paths.Repos, i.Repo)
+	if _, err = os.Stat(filepath.Join(dir, ".git")); i.Repo == "" || err != nil {
+		return "", "", fmt.Errorf("%w of %s in the repos dir", reviews.ErrNoRepo, cmp.Or(i.Repo, "the MR's repo"))
+	}
+
+	if i.SHA == "" {
+		return "", "", fmt.Errorf("%w: the MR's worktree is gone and no head was reviewed", errNoReviewCommit)
+	}
+
+	return dir, i.SHA, nil
 }
 
 func (d reviewDesk) item(ctx context.Context, id string) (tracker.Item, error) {

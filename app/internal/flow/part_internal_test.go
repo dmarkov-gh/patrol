@@ -117,6 +117,25 @@ func TestPartFinishAutoPick(t *testing.T) {
 	want(t, "auto with no pick ships alone", &h.in, move{Ship, tracker.StepShip})
 }
 
+func TestPartFinishAutomationAsksShip(t *testing.T) {
+	t.Parallel()
+
+	auto := partS
+	auto.Ship = tracker.ShipAuto
+
+	for name, h := range map[string]*hist{
+		"ship auto": part(&auto).reviewed().do(tracker.StepDraft, tracker.ResDone),
+		"after a failed CI": part(&partS).shippedOnce().do(tracker.StepCI, tracker.ResFailed).reviewed().
+			do(tracker.StepDraft, tracker.ResDone),
+	} {
+		h.in.Changed = []string{"main.go", ".gitlab-ci.yml"}
+
+		if d := Next(&h.in); d.Kind != AskUser || d.Ask == nil || d.Ask.Kind != AskShip {
+			t.Errorf("%s: %+v, want a Ship ask", name, d)
+		}
+	}
+}
+
 // A part with no spec starts neither plan nor a first code round; every later move stands.
 func TestPartBare(t *testing.T) {
 	t.Parallel()
@@ -192,40 +211,78 @@ func checkPartRoute(t *testing.T) {
 	}
 }
 
-// A part with test checks tries its branch in the devkube after a clean review and before the make targets.
+// A part with test checks tries its branch in the devkube after the Ship or Post answer and before the push.
 func TestPartTestFlow(t *testing.T) {
 	t.Parallel()
 
 	dev := partS
-	dev.Test, dev.Make = true, true
+	dev.Test = true
 
-	failed := func(h *hist) *hist { return h.reviewed().do(tracker.StepTest, tracker.ResFailed) }
+	auto := dev
+	auto.Ship = tracker.ShipAuto
 
-	rerun := part(&dev).reviewed().do(tracker.StepTest, tracker.ResPassed)
-	rerun.in.Tree = "t2"
+	drafted := func(sh *tracker.Shape) *hist { return part(sh).reviewed().do(tracker.StepDraft, tracker.ResDone) }
+	tapped := func() *hist { return drafted(&dev).asked(shipOptions(nil), keyShip) }
+	tried := func(h *hist, result string) *hist { return h.do(tracker.StepTest, result) }
+	again := func(h *hist) *hist { return h.reviewed().do(tracker.StepDraft, tracker.ResDone) }
+	broken := func(h *hist) *hist { return tried(again(h), tracker.ResFailed) }
+	refused := func(h *hist) *hist { return tried(again(h).asked(shipOptions(nil), keyShip), tracker.ResFailed) }
+
+	fixed := tried(tapped(), tracker.ResPassed).do(tracker.StepShip, tracker.ResPushed).do(tracker.StepCI, tracker.ResFailed)
+	fixed.in.Tree = "t2"
+	again(fixed)
+
+	moved := tried(tapped(), tracker.ResPassed)
+	moved.in.Tree = "t2"
+
+	retried := drafted(&dev).asked(shipOptions(nil), "")
+	retried.in.RetryStep, retried.in.RetriedAfter = tracker.StepShip, retried.next
 
 	for _, c := range []struct {
 		name string
 		h    *hist
 		want move
 	}{
-		{"it follows a clean review", part(&dev).reviewed(), move{Launch, tracker.StepTest}},
-		{"a pass goes on to make", part(&dev).reviewed().do(tracker.StepTest, tracker.ResPassed), move{Make, tracker.StepMake}},
-		{"a failure recodes", failed(part(&dev)), move{Launch, tracker.StepCode}},
-		{"a recode reruns it", failed(part(&dev)).reviewed(), move{Launch, tracker.StepTest}},
-		{"a block goes to the leader", part(&dev).reviewed().do(tracker.StepTest, tracker.ResBlocked), move{Leader, ""}},
-		{"a skip goes on to make", part(&dev).reviewed().do(tracker.StepTest, tracker.ResSkipped), move{Make, tracker.StepMake}},
-		{"the third failure goes to the leader", failed(failed(failed(part(&dev)))), move{Leader, ""}},
-		{"a cut step reruns", part(&dev).reviewed().do(tracker.StepTest, tracker.ResLost), move{Launch, tracker.StepTest}},
-		{"a moved tree reruns it", rerun, move{Launch, tracker.StepChecks}},
-		{"a part without the flag drafts", part(&partS).reviewed(), move{Launch, tracker.StepDraft}},
+		{"a clean review drafts", part(&dev).reviewed(), move{Launch, tracker.StepDraft}},
+		{"the draft asks with no test", drafted(&dev), move{AskUser, ""}},
+		{"a rework codes with no test", drafted(&dev).asked(shipOptions(nil), keyRework), move{Launch, tracker.StepCode}},
+		{"Ship tests first", tapped(), move{Launch, tracker.StepTest}},
+		{"a pass ships with no second ask", tried(tapped(), tracker.ResPassed), move{Ship, tracker.StepShip}},
+		{"a skip ships with no second ask", tried(tapped(), tracker.ResSkipped), move{Ship, tracker.StepShip}},
+		{"a failure recodes", tried(tapped(), tracker.ResFailed), move{Launch, tracker.StepCode}},
+		{"the recoded part is asked again", again(tried(tapped(), tracker.ResFailed)), move{AskUser, ""}},
+		{"a block goes to the leader", tried(tapped(), tracker.ResBlocked), move{Leader, ""}},
+		{"a cut step reruns", tried(tapped(), tracker.ResLost), move{Launch, tracker.StepTest}},
+		{"the third failure goes to the leader", broken(broken(broken(part(&auto)))), move{Leader, ""}},
+		{"the third failure after Ship goes to the leader", refused(refused(refused(part(&dev)))), move{Leader, ""}},
+		{"a rework starts the failures anew", refused(refused(refused(part(&dev)).asked(shipOptions(nil), keyRework))),
+			move{Launch, tracker.StepCode}},
+		{"Ship on a tested tree ships", tried(drafted(&dev), tracker.ResPassed).asked(shipOptions(nil), keyShip),
+			move{Ship, tracker.StepShip}},
+		{"a moved tree rechecks", moved, move{Launch, tracker.StepChecks}},
+		{"auto tests first", drafted(&auto), move{Launch, tracker.StepTest}},
+		{"auto ships after the pass", tried(drafted(&auto), tracker.ResPassed), move{Ship, tracker.StepShip}},
+		{"a CI fix tests first", fixed, move{Launch, tracker.StepTest}},
+		{"retry ship tests first", retried, move{Launch, tracker.StepTest}},
 	} {
 		want(t, c.name, &c.h.in, c.want)
 	}
 
-	moved := part(&dev).reviewed().do(tracker.StepTest, tracker.ResPassed)
-	moved.in.Tree = "t2"
-	want(t, "a passed step on another tree reruns", &moved.passed().in, move{Launch, tracker.StepReview})
+	sh := partFull
+	sh.Test = true
+
+	h := part(&sh).reviewed().do(tracker.StepTest, tracker.ResPassed).do(tracker.StepDraft, tracker.ResDone).
+		do(tracker.StepShip, tracker.ResPushed).do(tracker.StepCI, tracker.ResPassed).do(tracker.StepTeamReview, tracker.ResThreads)
+	h.in.Threads, h.in.ThreadsAt = &tracker.Threads{Threads: []tracker.Thread{{ID: "d1", Fix: true, Question: true}}}, h.next*10+5
+	h.in.Tree = "t2"
+
+	h.do(tracker.StepCode, tracker.ResDone).passed().do(tracker.StepReview, tracker.ResClean).do(tracker.StepDraft, tracker.ResDone).
+		asked(threadsOptions(), keyPost).said("yes, keep it")
+	want(t, "Post tests first", &h.in, move{Launch, tracker.StepTest})
+
+	if d := Next(&h.do(tracker.StepTest, tracker.ResPassed).in); d.Kind != Post || d.Reason != "yes, keep it" {
+		t.Errorf("a pass posts with the answer: %+v", d)
+	}
 }
 
 func TestPartChecksFail(t *testing.T) {
@@ -282,6 +339,28 @@ func TestPartCIFailedRecodes(t *testing.T) {
 	want(t, "the resolved ship continues", &conflict.do(tracker.StepCode, tracker.ResDone).in, move{Ship, tracker.StepShip})
 }
 
+func TestPartCIAccessDeniedAsks(t *testing.T) {
+	t.Parallel()
+
+	denied := func() *hist {
+		return part(&partS).shippedOnce().do(tracker.StepCI, tracker.ResFailed).shippedOnce().
+			step(tracker.StepCI, tracker.ResFailed, &tracker.Output{Access: "refused"})
+	}
+
+	h := denied()
+
+	d := Next(&h.in)
+	if d.Kind != AskUser || d.Ask.Kind != AskCI {
+		t.Fatalf("a refusal past CIFails: %+v", d)
+	}
+
+	h.asked(d.Ask.Options, "Retry")
+	want(t, "Retry waits for CI", &h.in, move{Await, tracker.StepCI})
+
+	h = denied().asked(d.Ask.Options, keyRework)
+	want(t, "Rework codes", &h.in, move{Launch, tracker.StepCode})
+}
+
 // failedShip is a part whose Ship ask was answered Ship and whose ship then failed on the push.
 func failedShip() *hist {
 	h := part(&partS).reviewed().do(tracker.StepDraft, tracker.ResDone).asked(shipOptions(nil), keyShip)
@@ -304,6 +383,31 @@ func TestFailedShipAsksShipAgain(t *testing.T) {
 	}
 }
 
+func TestDeferredShipAsksShipAgain(t *testing.T) {
+	t.Parallel()
+
+	asked := part(&partS).reviewed().do(tracker.StepDraft, tracker.ResDone).asked(shipOptions(nil), "Later")
+
+	moved := part(&partS).reviewed().do(tracker.StepDraft, tracker.ResDone).asked(shipOptions(nil), "Later")
+	moved.in.Tree = "merged"
+
+	auto := partS
+	auto.Ship = tracker.ShipAuto
+	failed := part(&auto).reviewed().do(tracker.StepDraft, tracker.ResDone).do(tracker.StepShip, tracker.ResFailed).
+		asked(shipOptions(nil), "Later")
+
+	want(t, "main moved since the review", &moved.in, move{Launch, tracker.StepChecks})
+	moved.do(tracker.StepChecks, tracker.ResPassed).do(tracker.StepReview, tracker.ResClean)
+
+	for name, h := range map[string]*hist{"clean": asked, "main moved": moved, "failed auto ship": failed} {
+		got := Next(&h.in)
+		if got.Kind != AskUser || got.Ask == nil || got.Ask.Kind != AskShip ||
+			!slices.ContainsFunc(got.Ask.Options, func(o tracker.Option) bool { return o.Action == tracker.ActDefer }) {
+			t.Errorf("%s: %+v, want a Ship ask with Later", name, got)
+		}
+	}
+}
+
 func TestFailedShipAnsweredShipReships(t *testing.T) {
 	t.Parallel()
 
@@ -317,6 +421,19 @@ func TestShipConflictStillGoesToCoder(t *testing.T) {
 	h := failedShip()
 	h.in.Conflict = []string{"go.mod"}
 	want(t, "a squash conflict goes to the coder", &h.in, move{Launch, tracker.StepCode})
+
+	h.in.Conflict = nil
+	h.do(tracker.StepCode, tracker.ResDone)
+	want(t, "the resolved conflict ships again", &h.in, move{Ship, tracker.StepShip})
+}
+
+func TestCodeAfterAskedFailedShipDoesNotReship(t *testing.T) {
+	t.Parallel()
+
+	for name, key := range map[string]string{"closed by a retry": tracker.AnswerClosed, "reworked": "Rework"} {
+		h := failedShip().asked(shipOptions(nil), key).do(tracker.StepCode, tracker.ResDone)
+		want(t, name, &h.in, move{Launch, tracker.StepChecks})
+	}
 }
 
 func TestPartFirstStepConflictLaunchesCode(t *testing.T) {
@@ -400,13 +517,15 @@ func TestPartFinishQuestionLeftAfterPost(t *testing.T) {
 		question bool
 		resolved bool
 		unread   bool
+		posted   bool
 		want     move
 	}{
-		{"blank answer", "", true, false, false, move{AskUser, ""}},
-		{"answered", "yes, v2 only", true, false, false, move{Await, tracker.StepTeamReview}},
-		{"no question", "", false, false, false, move{Await, tracker.StepTeamReview}},
-		{"resolved on the MR", "", true, true, false, move{Await, tracker.StepTeamReview}},
-		{"threads unread", "", true, false, true, move{Hold, ""}},
+		{"blank answer", "", true, false, false, false, move{AskUser, ""}},
+		{"answered", "yes, v2 only", true, false, false, false, move{Await, tracker.StepTeamReview}},
+		{"no question", "", false, false, false, false, move{Await, tracker.StepTeamReview}},
+		{"resolved on the MR", "", true, true, false, false, move{Await, tracker.StepTeamReview}},
+		{"threads unread", "", true, false, true, false, move{Hold, ""}},
+		{"reply posted", "", true, false, false, true, move{Await, tracker.StepTeamReview}},
 	} {
 		h, d := threadsAsked(t)
 		h.in.Threads.Threads[0].Question = c.question
@@ -418,7 +537,13 @@ func TestPartFinishQuestionLeftAfterPost(t *testing.T) {
 
 		h.asked(d.Ask.Options, "Post")
 		h.in.Asks[len(h.in.Asks)-1].AnswerText = c.answer
-		h.do(tracker.StepPost, tracker.ResPosted)
+
+		out := &tracker.Output{}
+		if c.posted {
+			out.Replies = []tracker.Reply{{Thread: "d1", Body: "Yes."}}
+		}
+
+		h.step(tracker.StepPost, tracker.ResPosted, out)
 		h.in.ThreadsAt = h.next * 10
 
 		got := Next(&h.in)
@@ -448,6 +573,15 @@ func TestPostReplyNeedsFreshDraft(t *testing.T) {
 	if got := Next(&h.in); got.Kind != Hold {
 		t.Fatalf("second blank answer: %+v, want a hold", got)
 	}
+
+	draft := LastEnded(h.in.Steps, tracker.StepDraft)
+	draft.Output.Replies = []tracker.Reply{{Thread: "d1", Body: "Yes."}}
+
+	if got := Next(&h.in); got.Kind != Post {
+		t.Fatalf("blank answer over an unsent reply: %+v, want Post", got)
+	}
+
+	draft.Output.Replies = nil
 
 	h.in.Asks[len(h.in.Asks)-1].AnswerText = "yes, v2 only"
 
@@ -587,7 +721,7 @@ func TestThreadsIdleReworkRedraftsOnce(t *testing.T) {
 	}
 }
 
-// A code round after a pushed ship redrafts the MR texts before the Ship ask; before any ship the draft stands.
+// A code round after a pushed ship redrafts the MR texts before the Ship ask.
 func TestPartFinishRedraftsAfterShippedRework(t *testing.T) {
 	t.Parallel()
 
@@ -604,16 +738,19 @@ func TestPartFinishRedraftsAfterShippedRework(t *testing.T) {
 	}
 }
 
-func TestPartFinishNoRedraftBeforeShip(t *testing.T) {
+func TestPartFinishRedraftsBeforeShip(t *testing.T) {
 	t.Parallel()
 
 	h := part(&partS).reviewed().do(tracker.StepDraft, tracker.ResDone).do(tracker.StepCode, tracker.ResDone)
 	h.in.Tree = "t2"
 
 	h.passed().do(tracker.StepReview, tracker.ResClean)
+	want(t, "an unshipped part redrafts", &h.in, move{Launch, tracker.StepDraft})
+
+	h.do(tracker.StepDraft, tracker.ResDone)
 
 	if d := Next(&h.in); d.Kind != AskUser || d.Ask.Kind != AskShip {
-		t.Errorf("an unshipped part keeps its draft: %+v", d)
+		t.Errorf("the redrafted texts are asked once: %+v", d)
 	}
 }
 
@@ -683,6 +820,14 @@ func TestUnpushedAfterThreadsCode(t *testing.T) {
 
 	if Unpushed(h.in.Steps) {
 		t.Error("a ship after the code step is unpushed")
+	}
+
+	h.do(tracker.StepCode, tracker.ResDone)
+	h.in.Tree = "t4"
+	h.do(tracker.StepChecks, tracker.ResPassed)
+
+	if !Unpushed(h.in.Steps) {
+		t.Error("a tree changed after an idle code round is pushed")
 	}
 }
 
@@ -781,7 +926,7 @@ func TestPartSkipLaterRound(t *testing.T) {
 	h.in.Tree = "t2"
 
 	h.do(tracker.StepCode, tracker.ResDone).do(tracker.StepChecks, tracker.ResPassed)
-	want(t, "no review in the next round", &h.in, move{AskUser, ""})
+	want(t, "no review in the next round", &h.in, move{Launch, tracker.StepDraft})
 
 	noMake := noReview
 	noMake.Make = false
@@ -790,7 +935,7 @@ func TestPartSkipLaterRound(t *testing.T) {
 	m.in.Tree = "t2"
 
 	m.do(tracker.StepCode, tracker.ResDone).do(tracker.StepChecks, tracker.ResPassed)
-	want(t, "no make in the next round", &m.in, move{AskUser, ""})
+	want(t, "no make in the next round", &m.in, move{Launch, tracker.StepDraft})
 
 	noRollout := partFull
 	noRollout.Rollout = false
@@ -1013,9 +1158,28 @@ func TestPartWaitsForProposals(t *testing.T) {
 	moved.in.Tree = "t2"
 	want(t, "a round that changed the tree and left a proposal waits", &coded(moved, 1).in, move{Wait, ""})
 
-	applied := coded(empty(), 0)
-	applied.in.Tree = "t2"
-	want(t, "an applied proposal goes back to code to commit it", &applied.in, move{Launch, tracker.StepCode})
+	moveTree := func() *hist {
+		h := coded(empty(), 0)
+		h.in.Tree = "t2"
+
+		return h
+	}
+	apply := func() *hist {
+		h := moveTree()
+		h.in.AppliedAt = h.in.Steps[len(h.in.Steps)-1].Started + 1
+
+		return h
+	}
+
+	want(t, "an applied proposal goes to checks", &apply().in, move{Launch, tracker.StepChecks})
+	want(t, "a moved tree with nothing applied goes to code", &moveTree().in, move{Launch, tracker.StepCode})
+
+	both := apply()
+	both.in.RejectedAt = both.in.AppliedAt
+	want(t, "a rejection beside an apply goes to code", &both.in, move{Launch, tracker.StepCode})
+
+	want(t, "failed checks after an apply go to code", &apply().do(tracker.StepChecks, tracker.ResFailed).in,
+		move{Launch, tracker.StepCode})
 
 	rejected := coded(empty(), 0)
 	rejected.in.RejectedAt = rejected.in.Steps[len(rejected.in.Steps)-1].Ended + 1
@@ -1032,6 +1196,24 @@ func TestPartWaitsForProposals(t *testing.T) {
 
 	if d := Next(&coded(empty(), 1).in); d.Reason != ReasonProposals {
 		t.Errorf("the wait names %q, want %q", d.Reason, ReasonProposals)
+	}
+
+	auto := partS
+	auto.Ship = tracker.ShipAuto
+	drafted := func(sh *tracker.Shape) *hist { return part(sh).reviewed().do(tracker.StepDraft, tracker.ResDone) }
+
+	for name, h := range map[string]*hist{
+		"auto ship":     drafted(&auto),
+		"Ship ask":      drafted(&partS),
+		"failed ship":   drafted(&partS).do(tracker.StepShip, tracker.ResFailed),
+		"answered Ship": drafted(&partS).asked(shipOptions(nil), keyShip),
+		"answered Post": part(&partFull).shippedOnce().asked(threadsOptions(), keyPost).said("yes, keep it"),
+	} {
+		h.in.Proposals = 1
+
+		if d := Next(&h.in); d.Kind != Wait || d.Reason != ReasonProposals {
+			t.Errorf("%s with a proposal filed after the code step: %+v, want a wait", name, d)
+		}
 	}
 }
 
@@ -1058,6 +1240,79 @@ func TestNotesOfSkipsAcceptedFindings(t *testing.T) {
 	got := notesOf(&h.in)
 	if len(got) != 1 || !contract.SameFinding(&got[0], &nit) {
 		t.Errorf("notes %+v, want only the nit", got)
+	}
+}
+
+func TestPartShipAskCarriesDraftGaps(t *testing.T) {
+	t.Parallel()
+
+	auto := partS
+	auto.Ship = tracker.ShipAuto
+	gap := contract.Finding{Severity: contract.SeverityShould, Text: "a lock set before the deploy stays"}
+	gapped := func(h *hist) *hist {
+		h.do(tracker.StepDraft, tracker.ResDone)
+		h.in.Steps[len(h.in.Steps)-1].Output = tracker.Output{Subject: "Lock payouts", Gaps: []string{gap.Text}}
+
+		return h
+	}
+
+	for name, h := range map[string]*hist{
+		"auto ship":   gapped(part(&auto).reviewed()),
+		"failed ship": gapped(part(&partS).reviewed()).do(tracker.StepShip, tracker.ResFailed),
+	} {
+		d := Next(&h.in)
+		if d.Kind != AskUser || d.Ask.Kind != AskShip || !slices.Contains(d.Notes, gap) {
+			t.Errorf("%s: %+v, want a Ship ask with the gap", name, d)
+		}
+	}
+
+	fixed := gapped(part(&auto).reviewed().do(tracker.StepShip, tracker.ResPushed).do(tracker.StepCI, tracker.ResFailed).reviewed())
+	want(t, "the push after a failed CI stays automatic", &fixed.in, move{Ship, tracker.StepShip})
+
+	accepted := gapped(gapped(part(&auto).reviewed()))
+	accepted.in.AcceptedNotes = []contract.Finding{gap}
+	want(t, "an accepted gap does not hold auto ship", &accepted.in, move{Ship, tracker.StepShip})
+
+	if got := shipNotes(&accepted.in); len(got) != 0 {
+		t.Errorf("notes %+v, want the accepted gap gone", got)
+	}
+}
+
+func TestNotesOfCarriesRouted(t *testing.T) {
+	t.Parallel()
+
+	away := contract.Finding{Severity: contract.SeverityNit, Path: "a.md", Line: 19, Text: "no log line", Routed: "docs", Instruction: 7}
+	h := part(&partS).passed().do(tracker.StepReview, tracker.ResClean)
+	h.in.Steps[len(h.in.Steps)-1].Output.Findings = []contract.Finding{away}
+	h.do(tracker.StepReview, tracker.ResClean)
+
+	again := away
+	again.Line, again.Instruction = 21, 0
+	h.in.AcceptedNotes = []contract.Finding{away}
+
+	for _, later := range [][]contract.Finding{nil, {again}} {
+		h.in.Steps[len(h.in.Steps)-1].Output.Findings = later
+
+		want := away
+		if later != nil {
+			want.Line = 21
+		}
+
+		if got := notesOf(&h.in); len(got) != 1 || got[0] != want {
+			t.Errorf("notes %+v, want %+v", got, want)
+		}
+
+		if d := deltaOf(&h.in); len(d.Findings) != 0 || len(d.Routed) != 1 {
+			t.Errorf("delta findings %+v, routed %+v", d.Findings, d.Routed)
+		}
+	}
+
+	first, second := away, away
+	first.Line, second.Line, second.Text = 0, 0, "no index entry"
+	h.in.Steps[len(h.in.Steps)-1].Output.Findings = []contract.Finding{first, second}
+
+	if got := routedOf(h.in.Steps[len(h.in.Steps)-1:]); len(got) != 2 {
+		t.Errorf("findings without a line merged: %+v", got)
 	}
 }
 

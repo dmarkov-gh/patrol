@@ -51,6 +51,7 @@ describe('approvals', () => {
     ['approved', { asked: 1, answer: 'approve' }],
     ['reworked', { asked: 1, answer: 'rework' }],
     ['wontfix', { asked: 1, answer: 'wontfix' }],
+    ['outdated', { asked: 1, answer: 'moved' }],
     ['answered', { asked: 1 }],
   ])('reads %s', (state, over) => {
     const got = approvalsOf(row({ approvals: [{ bind: 'before:code', by: 'guard', ...over }] }))
@@ -100,6 +101,7 @@ describe('approvals', () => {
     const got = approvalsOf(
       row({
         approvals: [
+          { bind: 'before:land', by: 'guard' },
           { bind: 'before:review', by: 'guard' },
           { bind: 'after:groom', by: 'user' },
         ],
@@ -108,6 +110,7 @@ describe('approvals', () => {
     expect(got).toEqual([
       { bind: 'after:groom', by: 'user', state: 'not asked' },
       { bind: 'before:review', by: 'guard', state: 'not asked', step: undefined },
+      { bind: 'before:land', by: 'guard', state: 'not asked', step: undefined },
     ])
   })
 

@@ -112,7 +112,7 @@ describe('the steward groups in the Compare look', () => {
     width = 1200
   })
 
-  it('orders Your move, In work, Queued and Closed, the closed ones out of the others', () => {
+  it('orders Your move, In work, Queued, Landed and Closed, the closed ones out of the others', () => {
     issues = [
       issue(1, 'asking', { stage: 'plan' }),
       working(2, []),
@@ -124,15 +124,40 @@ describe('the steward groups in the Compare look', () => {
       ['yours', 'Your move', 1],
       ['work', 'In work', 1],
       ['queued', 'Queued', 1],
-      ['closed', 'Closed', 2],
+      ['landed', 'Landed', 1],
+      ['closed', 'Closed', 1],
     ])
     expect(group('closed')?.tone).toBe('done')
+  })
+
+  it('lists a landed issue with who checks it and when, a check handed to the user first', () => {
+    const check = (over: object) => ({ id: 1, at: 1, text: 'see it', state: 'open', bind: 'after:land', ...over })
+    const landed = (id: number, over: object) =>
+      issue(id, 'landed', { flow: flowOf(id, { state: 'landed', actions: [check(over)] }) })
+    issues = [landed(5, {}), landed(6, { agent: 'guard', due: Date.now() / 1000 + 2 * 86400 })]
+    const rows = [...draw('landed', undefined, fresh).container.querySelectorAll('li')].map(li => li.textContent)
+    expect(rows[0]).toContain('#5')
+    expect(rows[0]).toContain('asks you')
+    expect(rows[1]).toMatch(/guard checks in [12]d/)
+    expect(group('closed')?.n).toBe(0)
+  })
+
+  it('puts a landed row s changed note under the title, marked while it awaits a reload', () => {
+    issues = [issue(5, 'landed', { changed_note: 'it reconnects', awaits_build: true }), issue(6, 'landed', { at: 1 })]
+    for (const look of [compare, fresh]) {
+      const drawn = draw('landed', undefined, look)
+      const rows = [...drawn.container.querySelectorAll('li')]
+      const noted = rows.find(li => li.textContent.includes('#5'))
+      expect(noted?.textContent).toContain('it reconnects · needs reload')
+      expect(rows.find(li => li.textContent.includes('#6'))?.textContent).not.toContain('needs reload')
+      drawn.unmount()
+    }
   })
 
   it('lists Closed newest first', () => {
     issues = [
       issue(4, 'done', { closed_at: 10 }),
-      issue(5, 'landed', { closed_at: 20 }),
+      issue(5, 'done', { closed_at: 20 }),
       issue(6, 'wontfix', { closed_at: 5 }),
       issue(7, 'new'),
     ]
@@ -141,14 +166,14 @@ describe('the steward groups in the Compare look', () => {
     expect(ids).toEqual(['#5', '#4', '#6'])
   })
 
-  it('draws a closed issue as one line of #ID and title with a Delete menu, a landed one without, and no dot', async () => {
-    issues = [issue(4, 'done', { closed_at: 10 }), issue(5, 'landed', { closed_at: 20 }), issue(7, 'new')]
+  it('draws a closed issue as one line of #ID and title with a Delete menu, and no dot', async () => {
+    issues = [issue(4, 'done', { closed_at: 10 }), issue(5, 'done', { closed_at: 20 }), issue(7, 'new')]
     const closed = draw('closed')
     const lines = closed.container.querySelectorAll('button[title^="#"]')
     expect(lines).toHaveLength(2)
     expect(lines[0].textContent).toBe('#5T5')
     expect(closed.container.querySelector('[role="img"]')).toBeNull()
-    fireEvent.pointerDown(closed.getByTitle('More'), { button: 0, ctrlKey: false })
+    fireEvent.pointerDown(closed.getAllByTitle('More')[0], { button: 0, ctrlKey: false })
     expect(await closed.findByText('Delete')).toBeTruthy()
   })
 
@@ -162,9 +187,9 @@ describe('the steward groups in the Compare look', () => {
       issue(6, 'done', { category: 'friction', closed_at: 1 }),
       issue(7, 'done', { category: 'bug', closed_at: 2 }),
     ]
-    expect(groups().map(g => g.n)).toEqual([2, 1, 2, 2])
-    expect(groups(['bug']).map(g => g.n)).toEqual([1, 1, 1, 1])
-    expect(groups(['friction']).map(g => g.n)).toEqual([1, 0, 1, 1])
+    expect(groups().map(g => g.n)).toEqual([2, 1, 2, 0, 2])
+    expect(groups(['bug']).map(g => g.n)).toEqual([1, 1, 1, 0, 1])
+    expect(groups(['friction']).map(g => g.n)).toEqual([1, 0, 1, 0, 1])
   })
 
   it('counts In work by its issues, with no limit and no slots note', () => {
@@ -526,7 +551,7 @@ describe('the steward Board in the new look', () => {
     render(<Board />)
     expect(screen.queryByRole('button', { name: /Kind/ })).toBeNull()
     expect(groups(['bug'], fresh).map(g => g.n)).toEqual(groups(undefined, fresh).map(g => g.n))
-    expect(groups(undefined, fresh).map(g => g.n)).toEqual([0, 0, 2, 1])
+    expect(groups(undefined, fresh).map(g => g.n)).toEqual([0, 0, 2, 0, 1])
   })
 
   it('keeps the Kind filter and its narrowing in the Compare look with the same storage', () => {
@@ -534,7 +559,7 @@ describe('the steward Board in the new look', () => {
     issues = [issue(1, 'new', { category: 'bug' }), issue(2, 'new', { category: 'friction' })]
     render(<Board />, compare)
     expect(screen.getByRole('button', { name: /Kind/ })).toBeTruthy()
-    expect(groups(['bug']).map(g => g.n)).toEqual([0, 0, 1, 0])
+    expect(groups(['bug']).map(g => g.n)).toEqual([0, 0, 1, 0, 0])
   })
 })
 

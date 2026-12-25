@@ -95,7 +95,7 @@ func TestJudgeEvalRemote(t *testing.T) {
 			"page.goto('https://localhost:7444/patrol')":           true,
 			"page.goto('https://example.com/patrol')":              false,
 		} {
-			if d := judgeEval(a, code, "coder"); (d.Reason == gate.WebMsg) != denied {
+			if d := judgeEval(a, code, "coder", false); (d.Reason == gate.WebMsg) != denied {
 				t.Errorf("%s: %q: %+v", c.name, code, d)
 			}
 		}

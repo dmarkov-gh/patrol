@@ -239,6 +239,62 @@ describe('AgentAsk', () => {
     })
   })
 
+  describe('decision form', () => {
+    const open = () =>
+      render(
+        <AgentAsk
+          ask={ask({
+            command: '',
+            url: 'http://localhost:5173/board',
+            options: [
+              { key: 'keep', label: 'Keep the columns' },
+              { key: 'drop', label: 'Drop them' },
+            ],
+            pick: 'drop',
+          })}
+        />,
+      )
+    const buttons = () => screen.getAllByRole('button')
+    const type = (value: string) => fireEvent.change(screen.getByRole('textbox'), { target: { value } })
+
+    it('draws a button per option with the pick marked, the link and no Done', () => {
+      open()
+      expect(
+        buttons()
+          .slice(0, 3)
+          .map(b => b.textContent),
+      ).toEqual(['Keep the columns', 'Drop themagent’s pick', 'Refuse'])
+      expect(screen.getByRole('link').getAttribute('href')).toBe('http://localhost:5173/board')
+      expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+    })
+
+    it.each([
+      [0, '', { id: 3, answer: 'option', option: 'keep' }],
+      [1, 'but not the ids', { id: 3, answer: 'option', option: 'drop', text: 'but not the ids' }],
+      [2, 'later', { id: 3, answer: 'refused', text: 'later' }],
+    ])('posts button %i with the typed text and blocks every control', async (n, text, args) => {
+      open()
+      if (text) type(text)
+      await act(async () => {
+        fireEvent.click(buttons()[n])
+      })
+      expect(buttons().map(b => b.getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true', 'true'])
+      buttons().forEach(b => fireEvent.click(b))
+      expect(runMock.mock.calls).toEqual([['area-ask', args]])
+      localStorage.clear()
+    })
+
+    it('sends the free reply on Enter, not the first option', async () => {
+      open()
+      type('neither')
+      await act(async () => {
+        fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+      })
+      expect(runMock.mock.calls).toEqual([['area-ask', { id: 3, answer: 'reply', text: 'neither' }]])
+      localStorage.clear()
+    })
+  })
+
   it.each([
     ['an agent ask', {}],
     ['an issue ask', { item: 12, bind: 'after:land' }],

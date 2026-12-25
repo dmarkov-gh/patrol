@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { focusRow } from './peek'
 import { RecordLink, recordFields, recordHref, recordPrefix } from './record-link'
 
 import type { RecordView } from '../api/web'
@@ -68,6 +69,16 @@ describe('RecordLink', () => {
     expect(card.textContent).toContain('D12')
     expect(card.textContent).toContain('delivered')
     expect(card.textContent).toContain('2h')
+  })
+
+  it('opens no Peek when j/k focus its list row link', async () => {
+    render(<RecordLink kind="run" id={4} href="#/x" card={<span>custom card</span>} row />)
+    vi.useFakeTimers()
+    act(() => focusRow(screen.getByRole('link')))
+    await act(() => vi.runAllTimersAsync())
+    vi.useRealTimers()
+    expect(document.activeElement).toBe(screen.getByRole('link'))
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
   it('shows a custom card on focus in place of the state and age card', async () => {

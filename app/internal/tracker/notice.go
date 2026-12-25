@@ -16,6 +16,7 @@ const (
 	NoticeDirty     NoticeKind = "dirty"
 	NoticeDescribed NoticeKind = "described"
 	NoticeOrphaned  NoticeKind = "orphaned"
+	NoticeUnready   NoticeKind = "unready"
 )
 
 // Notice is the text last sent of a kind for an item.

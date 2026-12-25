@@ -2,12 +2,12 @@ import clsx from 'clsx'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 
 import { useAnchorFlash } from '../../app/hooks'
-import { openWideAt } from '../../app/wide-link'
 import { Blocks, isUserMessage } from '../../features/bus'
 import { areaFileUrl, getAreaBanter, sayArea } from '../../lib/api'
 import { kilo } from '../../lib/cards'
+import { fullPhone } from '../../lib/entry'
 import { memberOf } from '../../lib/roster'
-import { href, useAnchor, usePanel, useRoute } from '../../lib/route'
+import { href, openWideAt, useAnchor, usePanel, useRoute } from '../../lib/route'
 import { Meta, Refs, ToneText } from '../../rows/parts'
 import { HEAD_SLOT, MemberHead } from '../../scene/critter'
 import { Md, type MessageHref } from '../../ui/chat'
@@ -39,9 +39,9 @@ function EventTurn({ e }: { e: TalkEvent }) {
   return (
     <li className="flex items-start gap-2">
       <Slot>{e.lead}</Slot>
-      <div className="min-h-5 min-w-0 flex-1 text-[12px] leading-5 break-words">
+      <div className="min-h-5 min-w-0 flex-1 text-12 leading-5 break-words">
         {e.body}
-        <Age epoch={e.at} className="ml-2 text-[11px] text-faint" />
+        <Age epoch={e.at} className="ml-2 text-time text-faint" />
       </div>
     </li>
   )
@@ -50,7 +50,7 @@ function EventTurn({ e }: { e: TalkEvent }) {
 function ResetTurn({ r }: { r: AreaReset }) {
   const by = r.by === 'user' ? 'you' : (memberOf(r.by)?.nick ?? r.by)
   return (
-    <li className="flex items-center gap-2 text-[11px] text-mute">
+    <li className="flex items-center gap-2 text-time text-mute">
       <span className="h-px min-w-3 flex-1 bg-line" />
       <span className="max-w-full text-center break-words">
         context reset by {by}
@@ -80,8 +80,8 @@ function MessageSaid({ agent, from, s, to }: { agent: string; from: string; s: S
           </span>
         )}
       </Slot>
-      <div className="min-w-0 flex-1 text-[13px] leading-snug">
-        <div className="min-h-4 text-[12px] leading-4">
+      <div className="min-w-0 flex-1 text-body leading-snug">
+        <div className="min-h-4 text-12 leading-4">
           {to ? (
             <a href={to} className="font-medium hover:underline">
               {from}
@@ -91,9 +91,9 @@ function MessageSaid({ agent, from, s, to }: { agent: string; from: string; s: S
           )}
           <span className="mx-1 text-mute">→</span>
           <span className="font-medium">You</span>
-          <span className="ml-2 text-[11px] tracking-wide text-mute uppercase">message</span>
-          {!open && <span className="ml-2 text-[11px] text-mute">read</span>}
-          <Age epoch={s.at} className="ml-2 text-[11px] text-faint" />
+          <span className="ml-2 text-label tracking-wide text-mute uppercase">message</span>
+          {!open && <span className="ml-2 text-time text-mute">read</span>}
+          <Age epoch={s.at} className="ml-2 text-time text-faint" />
         </div>
         <Blocks blocks={s.blocks} fallback={s.text} time={false} className="break-words" />
         {open && (
@@ -119,16 +119,16 @@ function SaidTurn({ c, s }: { c: AreaCard; s: Said }) {
       <Slot>
         <AreaCritter area={c.area} busy={false} head tone={s.state === 'open' ? 'you' : undefined} />
       </Slot>
-      <div className="min-w-0 flex-1 text-[13px] leading-snug">
-        <div className="min-h-4 text-[12px] leading-4">
+      <div className="min-w-0 flex-1 text-body leading-snug">
+        <div className="min-h-4 text-12 leading-4">
           <span className="font-medium">{c.area.name}</span>
-          <span className="ml-2 text-[11px] tracking-wide text-mute uppercase">ask</span>
+          <span className="ml-2 text-label tracking-wide text-mute uppercase">ask</span>
           <span className="ml-2">
             <ToneText tone={s.state === 'open' ? 'you' : 'idle'}>
               {s.state === 'open' ? 'waits for you' : s.state}
             </ToneText>
           </span>
-          <Age epoch={s.at} className="ml-2 text-[11px] text-faint" />
+          <Age epoch={s.at} className="ml-2 text-time text-faint" />
         </div>
         <Blocks blocks={s.blocks} fallback={s.text} time={false} className="break-words" />
         {s.command && !s.blocks?.commands?.length && <CommandBlock command={s.command} dir={s.dir} />}
@@ -178,12 +178,12 @@ function MessageTurn({
       <Slot>
         <Author author={m.author} />
       </Slot>
-      <div className="min-w-0 flex-1 text-[13px] leading-snug">
-        <div className="min-h-4 text-[12px] leading-4">
+      <div className="min-w-0 flex-1 text-body leading-snug">
+        <div className="min-h-4 text-12 leading-4">
           <span className="font-medium">{user ? 'You' : m.author}</span>
-          <span className="ml-2 font-mono text-[11px] text-mute">Q{m.id}</span>
-          <Age epoch={m.at} className="ml-2 text-[11px] text-faint" />
-          {!m.run && <span className="ml-2 text-[11px] tracking-wide text-mute uppercase">queued</span>}
+          <span className="ml-2 font-mono text-time text-mute">Q{m.id}</span>
+          <Age epoch={m.at} className="ml-2 text-time text-faint" />
+          {!m.run && <span className="ml-2 text-label tracking-wide text-mute uppercase">queued</span>}
         </div>
         <Fold>
           <Blocks
@@ -191,7 +191,7 @@ function MessageTurn({
             fallback={m.body}
             messageHref={messageHref}
             time={false}
-            className="text-[13px] leading-snug"
+            className="text-body leading-snug"
           />
         </Fold>
         <FileList items={filesOf(m)} onView={onView} />
@@ -276,11 +276,11 @@ function Outcome({ run: r }: { run: Run }) {
       <Meta items={parts} />
       {o.doc_diff && (
         <Fold>
-          <DiffView diff={docDiff(o.doc_diff)} bare onFile={openDiff} />
+          <DiffView diff={docDiff(o.doc_diff)} bare onFile={fullPhone() ? undefined : openDiff} />
         </Fold>
       )}
       {errors.map((e, n) => (
-        <div key={n} className="t-fail tone text-[12px] leading-snug break-words">
+        <div key={n} className="t-fail tone text-12 leading-snug break-words">
           {e}
         </div>
       ))}
@@ -298,14 +298,14 @@ function RunTurn({ c, run: r, messageHref }: { c: AreaCard; run: Run; messageHre
       <Slot>
         <AreaCritter area={c.area} busy={open} head tone={open ? 'work' : endTone} />
       </Slot>
-      <div className="min-w-0 flex-1 text-[13px] leading-snug">
-        <div className="min-h-4 text-[12px] leading-4">
+      <div className="min-w-0 flex-1 text-body leading-snug">
+        <div className="min-h-4 text-12 leading-4">
           <span className="font-medium">{c.area.name}</span>
-          <span className="ml-2 text-[11px] tracking-wide text-mute uppercase">{KIND_TEXT[r.kind] ?? r.kind}</span>
+          <span className="ml-2 text-label tracking-wide text-mute uppercase">{KIND_TEXT[r.kind] ?? r.kind}</span>
           <span className="ml-2">
             <ToneText tone={view.tone}>{view.text}</ToneText>
           </span>
-          <Age epoch={r.started} className="ml-2 text-[11px] text-faint" />
+          <Age epoch={r.started} className="ml-2 text-time text-faint" />
         </div>
         {(out.report || out.answer) && (
           <Fold>
@@ -315,7 +315,7 @@ function RunTurn({ c, run: r, messageHref }: { c: AreaCard; run: Run; messageHre
               </div>
             )}
             {out.answer && (
-              <Md breaks messageHref={messageHref} className="mt-1 text-[13px]">
+              <Md breaks messageHref={messageHref} className="mt-1 text-body">
                 {out.answer}
               </Md>
             )}
@@ -411,7 +411,8 @@ export function Conversation({
     beyond: link && (e => e.kind === link.kind && e.id < link.id),
     seed: seedOf(c),
   })
-  useAnchorFlash(undefined, !!link && win.ready && !win.missed)
+  const unfold = useCallback(() => id, [id])
+  useAnchorFlash(unfold, !!link && win.ready && !win.missed)
   const [kind, linked] = [link?.kind, link?.id]
   useEffect(() => {
     if (kind && linked && win.missed) location.replace(recordHref(kind === 'run' ? 'area_run' : 'delivery', linked))
@@ -459,7 +460,7 @@ export function Conversation({
       ) : (
         win.ready && <Empty compact>Nothing yet.</Empty>
       )}
-      {win.err && <div className={clsx('pb-2.5 text-[12px] text-fail', tight ? 'px-3' : 'px-4')}>{win.err}</div>}
+      {win.err && <div className={clsx('pb-2.5 text-12 text-fail', tight ? 'px-3' : 'px-4')}>{win.err}</div>}
       <ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />
       {view && (
         <Viewer items={view.items} n={view.n} onClose={() => setView(null)} onStep={n => setView({ ...view, n })} />

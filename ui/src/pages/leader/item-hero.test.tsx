@@ -175,6 +175,17 @@ describe('ItemHero', () => {
     expect(box.textContent).toContain('working')
   })
 
+  it('says no step running only with no agent and no open step', () => {
+    const open = ended('working', 'ok', 30, { trail: [{ step: 'edit', attempt: 1 }] })
+    expect(draw(open).textContent).not.toContain('no step running')
+    cleanup()
+    hold.sessions = [session('item:7:editor:1')]
+    expect(draw(item('working')).textContent).not.toContain('no step running')
+    cleanup()
+    hold.sessions = []
+    expect(draw(item('working')).textContent).toContain('no step running')
+  })
+
   it('draws the fail pose for a failed newest step of an open item only', () => {
     const slump = (box: HTMLElement) => box.querySelector('[data-body="slump"]')
     expect(slump(draw(ended('working', 'failed', 30)))).not.toBeNull()

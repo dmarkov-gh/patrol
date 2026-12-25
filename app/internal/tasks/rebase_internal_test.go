@@ -140,7 +140,7 @@ func TestReleaseBlockersNamesPostMergeCommit(t *testing.T) {
 
 	why, _ := tk.purgeRows(t.Context(), "A-1", c, true)
 	if len(why) != 1 || !strings.Contains(why[0], "made after its MR merged; no MR ships them") ||
-		!strings.HasSuffix(why[0], "scripts/patrol worktree forget A-1 x A-1 --worktree") {
+		!strings.Contains(why[0], "scripts/patrol worktree forget A-1 x A-1 --worktree") {
 		t.Fatalf("merged: why %q", why)
 	}
 

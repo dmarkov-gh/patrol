@@ -83,6 +83,8 @@ const FIXTURE: Record<string, Partial<RemoteView>> = {
         last_seen: inMinutes(-5),
         until: inMinutes(600000),
         passkey: true,
+        push: true,
+        push_error: 'the notification was not sent: Apple’s push service did not answer in time',
       },
     ],
   },
@@ -114,7 +116,7 @@ function remoteFixture(v?: RemoteView): RemoteView | undefined {
 
 function CommandRow({ label, command }: { label: string; command: string }) {
   return (
-    <div className="flex items-baseline gap-3 px-4 py-1.5 text-[12px]">
+    <div className="flex items-baseline gap-3 px-4 py-1.5 text-12">
       <span className="w-20 flex-none text-mute">{label}</span>
       <CommandBlock command={command} className="flex-1" />
     </div>
@@ -163,7 +165,7 @@ export function TailnetBlock({ view: live }: { view?: RemoteView }) {
       </div>
       <div className="py-1">
         {!view?.host && (
-          <div className="px-4 py-1.5 text-[12px] text-mute">
+          <div className="px-4 py-1.5 text-12 text-mute">
             The tailnet entry is off. Set remote.host in config.yml to turn it on.
           </div>
         )}

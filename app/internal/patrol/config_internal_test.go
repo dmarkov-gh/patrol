@@ -554,6 +554,9 @@ func TestAgentRowRefused(t *testing.T) {
 		"team: {agents: {guard: {jobs: {security: {every: 0s}}}}}\n":  "only an interval above 0",
 		"team: {agents: {steward: {parallel: 0}}}\n":                  "unknown key team.agents.steward.parallel",
 		"reviews: {stale_after: 0s}\n":                                "reviews.stale_after",
+		"tasks: {steps: {ship: {parallel: 1}}}\n":                     "tasks.steps.ship",
+		"tasks: {steps: {test: {slot: false}}}\n":                     "slot",
+		"reviews: {steps: {review: {parallel: -1}}}\n":                "reviews.steps.review.parallel",
 		"team: {experts: {timeout: 12m}}\n":                           "under 10m",
 		"sessions: {context_save: 0}\n":                               "context_save",
 		"rollouts: {release: {rollout: {checks: {tag: []}}}}\n":       "rollout.checks.tag",
@@ -874,13 +877,17 @@ func isClass(name string) func(diskuse.Class) bool {
 func TestReleaseConfig(t *testing.T) {
 	t.Parallel()
 
-	c, err := read(t, "rollouts: {release: {tag_prefix: release-, title_key: '^([A-Z]+-\\d+):', pipeline_wait: 1h}}\n")
+	c, err := read(t, "rollouts: {release: {tag_prefix: release-, tag_prefixes: {g/x: external/go/v}, title_key: '^([A-Z]+-\\d+):', pipeline_wait: 1h}}\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	if r := &c.Release; !r.IsTag("release-1.2.3") || r.IsTag("v1.2.3") || r.Key("KEY-1: x") != "KEY-1" {
 		t.Error("the decoded release config decides a release ref and a title key")
+	}
+
+	if r := &c.Release; !r.For("g/x").IsTag("external/go/v1.2.3") || r.IsTag("external/go/v1.2.3") {
+		t.Error("a project's tag prefix decides a release ref in that project alone")
 	}
 
 	if rc := c.releaseConfig(); rc.PipelineWait != time.Hour || rc.RolloutParallel != 2 || rc.DeployJobs.Stage != "" {
@@ -896,7 +903,13 @@ func TestShippedAreasHaveTheirFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := c.Areas.CheckFiles(repotest.RootOf(".claude/agents", "scripts/jobs")); err != nil {
+	// The paths are TestBuiltinAreaPathsExist's: a stat of them here reruns this package on a UI change.
+	areas := slices.Clone(c.Areas)
+	for i := range areas {
+		areas[i].Paths = nil
+	}
+
+	if err := areas.CheckFiles(repotest.RootOf(".claude/agents", "scripts/jobs")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -968,15 +981,21 @@ func TestLocalFeaturesConfig(t *testing.T) {
 func TestRunnerLimitsByKind(t *testing.T) {
 	t.Parallel()
 
-	c, err := read(t, "issues: {limits: {check_fails: 5}}\ntasks: {limits: {check_fails: 1}}\n")
+	c, err := read(t, "issues: {limits: {check_fails: 5}}\n"+
+		"tasks: {limits: {check_fails: 1}, steps: {test: {parallel: 1}}}\nreviews: {steps: {review: {parallel: 2}}}\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	p := cleanPatrol(t)
-	p.cfg.Flow = c.Flow
+	p.cfg.Flow, p.cfg.Leaders = c.Flow, c.Leaders
 
 	r := p.newRunner()
+	if part, review := r.StepLimits[tracker.KindPart][tracker.StepTest],
+		r.StepLimits[tracker.KindReview][tracker.StepReview]; part != 1 || review != 2 {
+		t.Errorf("step limits: a part's test %d, a review's review %d, want 1 and 2", part, review)
+	}
+
 	if got := r.FlowLimits(tracker.KindPart).CheckFails; got != 1 {
 		t.Errorf("a part's check_fails %d, want 1", got)
 	}

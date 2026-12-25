@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testBoard } from '../../sdk/testing'
-import { Engine, EngineNav, EngineWidget } from './engine'
+import { Engine, EngineWidget } from './engine'
 
 import type { Job } from '../../sdk'
 
@@ -49,8 +49,12 @@ const board = testBoard({
 beforeEach(() => localStorage.clear())
 afterEach(cleanup)
 
-const lines = (container: HTMLElement) => [...container.querySelectorAll('[data-status] > div')]
-const problems = (container: HTMLElement) => lines(container).map(d => d.textContent)
+const lines = (container: HTMLElement) => [
+  ...container.querySelectorAll('[data-status] .contents, [data-status] > .text-mute'),
+]
+const text = (line: Element) =>
+  line.children.length ? [...line.children].map(c => c.textContent).join(': ') : line.textContent
+const problems = (container: HTMLElement) => lines(container).map(text)
 const seeAll = () => screen.getByRole('link', { name: /^See all/ }).getAttribute('href')
 
 describe('Engine', () => {
@@ -67,7 +71,7 @@ describe('Engine', () => {
 
   it('names what each count counts and links every name, failing counting other_jobs', () => {
     const { container } = render(<Engine b={board} />)
-    expect(problems(container)).toEqual(['2 off: tasks, reviews', '1 down: work-net', '2 failing: Backup, security'])
+    expect(problems(container)).toEqual(['2 off: tasks · reviews', '1 down: work-net', '2 failing: Backup · security'])
     const hrefs = [...container.querySelectorAll('.t-fail a')].map(a => a.getAttribute('href'))
     expect(hrefs).toEqual([
       '#/patrol/feature/tasks',
@@ -78,16 +82,21 @@ describe('Engine', () => {
     ])
   })
 
-  it('draws the asleep line first, above off and down', () => {
-    const mixed = testBoard({
-      features: [
-        { name: 'tasks', live: true, ready: false },
-        { name: 'docker', live: false, ready: false, asleep: true },
-      ],
-      checks: [{ name: 'work-net', type: 'tcp', state: 'down', features: ['tasks'] }],
-    })
-    const { container } = render(<Engine b={mixed} />)
-    expect(problems(container)).toEqual(['1 asleep: docker', '1 off: tasks', '1 down: work-net'])
+  it('lists no asleep or turned-off feature, nor its failing job, and still a failed one', () => {
+    const features = [
+      { name: 'docker', live: false, ready: false, asleep: true },
+      { name: 'sync', live: false, ready: false, off_by: 'sync' },
+    ]
+    const jobs = [
+      job({ name: 'pull', label: 'Pull', state: 'error', error: 'x', feature: 'docker' }),
+      job({ name: 'push', label: 'Push', state: 'error', error: 'x', feature: 'sync' }),
+    ]
+    const quiet = render(<Engine b={testBoard({ features, jobs })} />)
+    expect(problems(quiet.container)).toEqual(['All features ready'])
+    cleanup()
+    const broken = testBoard({ features: [...features, { name: 'tasks', live: true, ready: false }], jobs })
+    const { container } = render(<Engine b={broken} />)
+    expect(problems(container)).toEqual(['1 off: tasks'])
   })
 
   it('sends a check or job without a feature to app', () => {
@@ -155,36 +164,13 @@ describe('Engine', () => {
       checks: [{ name: 'kind', type: 'cmd', state: 'down', resting: 5, every: 60, features: ['kind'] }],
     })
     const { container } = render(<Engine b={sleepy} />)
-    expect(problems(container)).toEqual(['1 asleep: kind'])
-  })
-
-  it('lists asleep features on a neutral line with the power reason', () => {
-    const now = Math.floor(Date.now() / 1000)
-    const sleepy = testBoard({
-      features: [
-        { name: 'kind', live: false, ready: false, asleep: true },
-        { name: 'docker', live: false, ready: false, asleep: true },
-      ],
-      power: { units: [{ name: 'kind', on: false, managed: true, by: 'patrol', at: now - 300 }] },
-    })
-    const { container } = render(<Engine b={sleepy} />)
-    const line = lines(container)[0]
-    expect(line.textContent).toBe('2 asleep: kind, docker')
-    expect(line.classList.contains('t-fail')).toBe(false)
-    const a = [...line.querySelectorAll('a')]
-    expect(a[0].getAttribute('href')).toBe('#/patrol/feature/kind')
-    expect(a[0].getAttribute('title')).toBe('power stopped by patrol · 5m')
-    expect(a[1].getAttribute('title')).toBe('asleep · wakes on need')
+    expect(problems(container)).toEqual(['All features ready'])
   })
 
   it('keeps broken features and down checks red', () => {
     const { container } = render(<Engine b={board} />)
     const red = lines(container).filter(l => l.classList.contains('t-fail'))
-    expect(red.map(l => l.textContent)).toEqual([
-      '2 off: tasks, reviews',
-      '1 down: work-net',
-      '2 failing: Backup, security',
-    ])
+    expect(red.map(text)).toEqual(['2 off: tasks · reviews', '1 down: work-net', '2 failing: Backup · security'])
   })
 
   it('has an open icon to the expanded Engine in a folded head', () => {
@@ -224,15 +210,5 @@ describe('EngineWidget', () => {
     expect(card?.textContent).not.toContain('internet')
     expect(screen.queryByRole('button', { name: /^Run all/ })).toBeNull()
     expect(screen.queryByLabelText('Open Engine')).toBeNull()
-  })
-})
-
-describe('EngineNav', () => {
-  it('is a row to the wide Engine with the feature count', () => {
-    render(<EngineNav b={board} />)
-    const row = screen.getByRole('link')
-    expect(row.getAttribute('href')).toBe('#/patrol/engine')
-    expect(row.textContent).toContain('Engine')
-    expect(row.textContent).toContain('3 · 1/1')
   })
 })

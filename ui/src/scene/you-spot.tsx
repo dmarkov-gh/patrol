@@ -35,8 +35,9 @@ export function useUserAct(match: (target: string) => boolean): UserAct | undefi
   return acts.findLast(a => now - a.at < SHOWN_S && match(a.target))
 }
 
-// The you kind: the user's latest act on the scene.
-export const youSpot = (act: UserAct) => spotOf('you', <YouSpot key="you" act={act} />)
+// The you kind: the user's latest act on the scene, its chip the act's first word.
+export const youSpot = (act: UserAct) =>
+  spotOf('you', <YouSpot key="you" act={act} />, { chip: { text: said(act).split(' ')[0] } })
 
 // The sloth walks onto the scene for what the user just did.
 export function YouSpot({ act, wide }: { act: UserAct; wide?: boolean }) {

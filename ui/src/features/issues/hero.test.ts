@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { agentName, stewardAsked } from '../../sdk'
+import { agentName } from '../../sdk'
 import { summed, TEST_NICKS, testBoard } from '../../sdk/testing'
-import { doingOf, goesOn, moodOf, movingOf, outsideOf, slotsOf, stateOf, worktreeChatBlock } from './hero'
+import { doingOf, goesOn, moodOf, outsideOf, runningOf, slotsOf, stateOf, worktreeChatBlock } from './hero'
 
 import type { IssueRow, SessionRow, Step } from '../../sdk'
 import type { Comment } from '../../sdk/testing'
@@ -212,30 +212,31 @@ describe('the state word and pose', () => {
 
   it('reads asks you and poses asks for a held issue in state working', () => {
     const i = held(1, { state: 'working' }, [steward(1)])
-    const moving = movingOf([i], true)
+    const moving = runningOf([i])
     expect(moving).toEqual([])
     expect(stateOf(b, [], moving, c, true)).toEqual({ state: 'asks you', tone: 'you' })
     expect(moodOf(false, c, [], moving.length > 0, true)).toBe('asks')
   })
 
-  it('drops a held working issue from the work when another stuck issue asks', () => {
-    const a = held(1, { state: 'working' })
-    const bq = held(2, {}, [steward(1)])
-    const asked = [a, bq].some(stewardAsked)
-    const moving = movingOf([a], asked)
-    expect(asked).toBe(true)
-    expect(moving).toEqual([])
-    expect(stateOf(b, [], moving, c, asked)).toEqual({ state: 'asks you', tone: 'you' })
-    expect(moodOf(false, c, [], moving.length > 0, asked)).toBe('asks')
+  it('rests under a held intake and does not work otherwise with nothing running', () => {
+    const paused = testBoard({ steward: { held: true } }).steward
+    const stepless = runningOf([row(1, { state: 'working' })])
+    expect(stateOf(b, [], stepless, paused, false)).toEqual({ state: 'resting', tone: 'idle' })
+    expect(stateOf(b, [], stepless, c, false).state).toBe('idle')
   })
 
-  it('keeps working issues in work without an open question', () => {
-    const a = held(1, { state: 'working' })
-    expect(movingOf([a], false)).toEqual([a])
-    expect(stateOf(b, [], [a], c, false).state).toBe('working')
-    const u = row(3, { state: 'working' })
-    expect(movingOf([u], true)).toEqual([u])
-    expect(stateOf(b, [], [u], c, true).state).toBe('working')
+  it('finishes under a held intake while a groom step or a landing runs', () => {
+    const paused = testBoard({ steward: { held: true } }).steward
+    const flow = held(1).flow
+    const step: Step = { id: 1, item: 1, attempt: 1, step: 'groom', round: 1, role: 'lead', started: 1, output: {} }
+    const grooming = { ...row(1), flow: flow && summed({ ...flow, steps: [step] }) }
+    const landing = row(2, { state: 'working', stage: 'land' })
+    for (const i of [grooming, landing]) expect(stateOf(b, [], runningOf([i]), paused, false).state).toBe('finishing')
+    expect(runningOf([{ ...landing, move: 'user' }])).toEqual([])
+  })
+
+  it('names a working issue with nothing running as waiting', () => {
+    expect(doingOf([row(4, { state: 'working' })], [], [], c, [], NICK).text).toBe('waits #4')
   })
 
   it('poses asks when asked, idle without', () => {

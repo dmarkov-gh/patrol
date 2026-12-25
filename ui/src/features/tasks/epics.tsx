@@ -1,24 +1,28 @@
 import clsx from 'clsx'
-import { Ban, ChevronRight, Play } from 'lucide-react'
+import { Ban, ChevronRight, Play, Stamp, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
-import { ActLine, Cmd, Dot, href, Meta, ShowMore, ToneText, useFold, usePanel, useShown } from '../../sdk'
+import { ActLine, Cmd, Dot, href, Meta, ShowMore, ToneText, useAvailable, useFold, usePanel, useShown } from '../../sdk'
 
 import type { OpenEpic, TaskRow, Tone } from '../../sdk'
 
 export type EpicChildRow = NonNullable<TaskRow['epic']>['children'][number]
 
-// A led epic waits on the user to release it once every child is done.
-const releasable = (t: TaskRow) => !!t.epic?.total && t.epic.done === t.epic.total
+// A led epic waits on the user's Release once patrol offers it.
+const releasable = (t: TaskRow) => !!t.can.release
 
-// The epic's state word: release when every task is done, else its line while it is not idle.
-function epicState(t: TaskRow): { text: string; tone: Tone } | undefined {
+// Every child is done, yet something holds the release.
+const held = (t: TaskRow) => !!t.hold?.length && !!t.epic?.total && t.epic.done === t.epic.total
+
+// The epic's state word: release, a line that waits on the user, release held, else its line while it is not idle.
+export function epicState(t: TaskRow): { text: string; tone: Tone; title?: string } | undefined {
   if (releasable(t)) return { text: 'release', tone: 'you' }
+  if (held(t) && t.tone !== 'you') return { text: 'release held', tone: 'idle', title: t.hold?.join('\n') }
   if (t.tone !== 'idle') return { text: t.line, tone: t.tone }
   return undefined
 }
 
-function rank(t: TaskRow) {
+export function rank(t: TaskRow) {
   if (releasable(t)) return 0
   return t.tone === 'you' ? 1 : 2
 }
@@ -30,7 +34,7 @@ function Progress({ done, total }: { done: number; total: number }) {
       <span className="h-1 w-10 overflow-hidden rounded-full bg-line" aria-hidden>
         <span className="block h-full rounded-full bg-done" style={{ width: pct + '%' }} />
       </span>
-      <span className="text-[12px] text-mute tabular-nums">
+      <span className="text-12 text-mute tabular-nums">
         {done}/{total}
       </span>
     </span>
@@ -42,8 +46,8 @@ const childLink = (c: EpicChildRow) => (c.card ? href('task', c.key) : c.url)
 
 function Assignee({ c }: { c: EpicChildRow }) {
   if (!c.assignee)
-    return <span className="rounded border border-dashed border-line px-1 text-[11.5px] text-mute">nobody</span>
-  return <span className="text-[11.5px] text-fg">{c.mine ? 'you' : c.assignee}</span>
+    return <span className="rounded border border-dashed border-line px-1 text-meta text-mute">nobody</span>
+  return <span className="text-meta text-fg">{c.mine ? 'you' : c.assignee}</span>
 }
 
 function BlockerKey({ k, all }: { k: string; all: EpicChildRow[] }) {
@@ -61,7 +65,7 @@ function BlockerKey({ k, all }: { k: string; all: EpicChildRow[] }) {
 function ChildKey({ c }: { c: EpicChildRow }) {
   const to = childLink(c)
   return to ? (
-    <a href={to} className="font-mono text-accent">
+    <a data-list-row href={to} className="font-mono text-accent">
       {c.key}
       {!c.card && ' ↗'}
     </a>
@@ -95,7 +99,7 @@ function ChildLine({ c, all }: { c: EpicChildRow; all: EpicChildRow[] }) {
     </span>
   )
   const summary = (
-    <span className="min-w-0 flex-1 truncate text-[13px] font-medium" title={c.summary}>
+    <span className="min-w-0 flex-1 truncate text-title font-medium" title={c.summary}>
       {c.summary}
     </span>
   )
@@ -104,16 +108,16 @@ function ChildLine({ c, all }: { c: EpicChildRow; all: EpicChildRow[] }) {
     return (
       <li className={clsx('flex min-h-8 min-w-0 items-center gap-3 border-t border-line px-4 py-1', muted)}>
         {mark}
-        <span className="w-24 flex-none text-[12.5px]">
+        <span className="w-24 flex-none text-12h">
           <ChildKey c={c} />
         </span>
         {summary}
         {blocked && (
-          <span className="flex-none text-[12px] text-mute">
+          <span className="flex-none text-12 text-mute">
             <BlockedBy c={c} all={all} />
           </span>
         )}
-        <span className="w-24 flex-none truncate text-[12px]">
+        <span className="w-24 flex-none truncate text-12">
           <ToneText tone={tone}>{c.status}</ToneText>
         </span>
         <span className="flex w-20 flex-none justify-end">
@@ -166,7 +170,7 @@ export function EpicTasks({ t }: { t: TaskRow }) {
             type="button"
             aria-expanded={doneOpen}
             onClick={() => setDoneOpen(!doneOpen)}
-            className="flex w-full cursor-pointer items-center gap-1 px-3 py-1.5 text-left text-[12px] text-mute hover:text-fg"
+            className="flex w-full cursor-pointer items-center gap-1 px-3 py-1.5 text-left text-12 text-mute hover:text-fg"
           >
             <ChevronRight className={clsx('size-3.5 transition-transform', doneOpen && 'rotate-90')} />
             Done {done.length}
@@ -180,7 +184,7 @@ export function EpicTasks({ t }: { t: TaskRow }) {
           )}
         </li>
       )}
-      {!children.length && <li className="border-t border-line px-3 py-1.5 text-[12px] text-faint">No task yet.</li>}
+      {!children.length && <li className="border-t border-line px-3 py-1.5 text-12 text-faint">No task yet.</li>}
     </ul>
   )
 }
@@ -190,7 +194,33 @@ export const EpicProgress = ({ t }: { t: TaskRow }) => <Progress done={t.epic?.d
 function EpicLine({ t }: { t: TaskRow }) {
   const [open, setOpen] = useState(false)
   const panel = usePanel()
-  const state = epicState(t)
+  // In the panel the buttons take their own line, where Release says what the state word would.
+  const state = panel && releasable(t) ? undefined : epicState(t)
+  const acts = (t.can.release || t.can.purge) && (
+    <>
+      {t.can.release && (
+        <Cmd
+          cmd="release"
+          args={{ task: t.key }}
+          icon={<Stamp className="size-3.5" />}
+          label="Release"
+          tone="done"
+          confirm="Move to Released and purge?"
+          title="Move to Released and purge"
+        />
+      )}
+      {t.can.purge && (
+        <Cmd
+          cmd="purge"
+          args={{ task: t.key }}
+          icon={<Trash2 className="size-3.5" />}
+          label="Purge"
+          tone="fail"
+          confirm="Purge everything of it?"
+        />
+      )}
+    </>
+  )
   return (
     <div className="border-t border-line first:border-t-0">
       <div className={clsx('flex min-h-9 min-w-0 items-center gap-2', panel ? 'px-3' : 'px-4')}>
@@ -204,18 +234,23 @@ function EpicLine({ t }: { t: TaskRow }) {
         >
           <ChevronRight className={clsx('size-4 transition-transform', open && 'rotate-90')} />
         </button>
-        <a href={href('task', t.key)} className="flex-none font-mono text-[12.5px] text-accent">
+        <a href={href('task', t.key)} className="flex-none font-mono text-12h text-accent">
           {t.key}
         </a>
-        <a href={href('task', t.key)} className="min-w-0 flex-1 truncate text-[13px]" title={t.summary}>
+        <a data-list-row href={href('task', t.key)} className="min-w-0 flex-1 truncate text-body" title={t.summary}>
           {t.summary}
         </a>
+        {!panel && acts}
         {state && (
-          <span className="flex-none text-[11.5px]">
+          <span className="flex-none text-meta" title={state.title}>
             <ToneText tone={state.tone}>{state.text}</ToneText>
           </span>
         )}
         <EpicProgress t={t} />
+      </div>
+      <div className={panel ? 'pr-3 pl-11' : 'pr-4 pl-12'}>
+        {panel && acts && <div className="flex flex-wrap items-center gap-2 pb-1.5">{acts}</div>}
+        <ActLine act={t.act} />
       </div>
       {open && (
         <div className="ml-4 border-l border-line">
@@ -226,13 +261,15 @@ function EpicLine({ t }: { t: TaskRow }) {
   )
 }
 
-const TAKE_CONFIRM =
+export const TAKE_CONFIRM =
   'Starts a planner: it writes the epic card and reads its tasks. Tasks are created in Jira only after you approve the design.'
 
 // An epic not taken: two lines in the panel, one line of columns at wide; armed, it says what the start does.
 function OpenEpicLine({ e }: { e: OpenEpic }) {
   const panel = usePanel()
   const [armed, setArmed] = useState(false)
+  const starts = useAvailable('tasks')
+  const why = e.why ?? starts.reason
   const key = e.url ? (
     <a href={e.url} target="_blank" rel="noopener noreferrer" className="font-mono text-accent">
       {e.key} ↗
@@ -249,7 +286,8 @@ function OpenEpicLine({ e }: { e: OpenEpic }) {
       label="Take into work"
       tone="accent"
       outline
-      disabled={!e.can.start}
+      inert={!e.can.start}
+      title={why}
       confirm={TAKE_CONFIRM}
       onArm={setArmed}
     />
@@ -259,24 +297,25 @@ function OpenEpicLine({ e }: { e: OpenEpic }) {
       <div className={clsx('flex min-w-0 items-center', panel ? 'gap-2 pl-6' : 'gap-2 pl-8')}>
         {panel ? (
           <div className="min-w-0 flex-1">
-            <div className="line-clamp-2 text-[13px] font-medium" title={e.summary}>
+            <div className="line-clamp-2 text-title font-medium" title={e.summary}>
               {e.summary}
             </div>
             <Meta items={[<span key="k">{key}</span>, e.status]} />
           </div>
         ) : (
           <>
-            <span className="w-24 flex-none text-[12.5px]">{key}</span>
-            <span className="min-w-0 flex-1 truncate text-[13px]" title={e.summary}>
+            <span className="w-24 flex-none text-12h">{key}</span>
+            <span className="min-w-0 flex-1 truncate text-body" title={e.summary}>
               {e.summary}
             </span>
-            <span className="w-24 flex-none truncate text-[12px] text-mute">{e.status}</span>
+            <span className="w-24 flex-none truncate text-12 text-mute">{e.status}</span>
           </>
         )}
         {take}
       </div>
       <div className={panel ? 'pl-6' : 'pl-8'}>
-        {armed && <p className="mt-1 text-[12px] text-mute">{TAKE_CONFIRM}</p>}
+        {why && <p className="mt-1 text-12 break-words text-mute">{why}</p>}
+        {armed && <p className="mt-1 text-12 text-mute">{TAKE_CONFIRM}</p>}
         <ActLine act={e.act} />
       </div>
     </li>
@@ -285,7 +324,7 @@ function OpenEpicLine({ e }: { e: OpenEpic }) {
 
 // The epics not taken, folded to one line with their count.
 export function OpenEpics({ rows }: { rows: OpenEpic[] }) {
-  const [open, setOpen] = useFold('tasks-epics-open', false)
+  const [open, setOpen] = useFold('tasks-epics-open')
   const panel = usePanel()
   const { shown, hidden, more } = useShown(rows)
   if (!rows.length) return null
@@ -296,16 +335,14 @@ export function OpenEpics({ rows }: { rows: OpenEpic[] }) {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
         className={clsx(
-          'flex w-full cursor-pointer items-center gap-2 text-left text-[11px] font-semibold tracking-wide text-mute uppercase hover:bg-hover/60',
+          'flex w-full cursor-pointer items-center gap-2 text-left text-label font-semibold tracking-wide text-mute uppercase hover:bg-hover/60',
           'h-9',
           panel ? 'px-3' : 'px-4',
         )}
       >
         <ChevronRight className={clsx('size-4 flex-none text-faint transition-transform', open && 'rotate-90')} />
         Epics not taken
-        <span className="text-[12px] font-normal tracking-normal text-faint normal-case tabular-nums">
-          {rows.length}
-        </span>
+        <span className="text-12 font-normal tracking-normal text-faint normal-case tabular-nums">{rows.length}</span>
       </button>
       {open && (
         <ul className="border-t border-line">
@@ -323,7 +360,8 @@ export function OpenEpics({ rows }: { rows: OpenEpic[] }) {
   )
 }
 
-// The led epics, one folded line each with its progress; a click opens its tasks, which carry no buttons.
+// The led epics, one folded line each with its progress and, when allowed, Release and Purge; a click opens its tasks,
+// which carry no buttons.
 export function Epics({ rows }: { rows: TaskRow[] }) {
   const sorted = [...rows].sort((a, b) => rank(a) - rank(b))
   return (

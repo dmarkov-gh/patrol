@@ -3,6 +3,8 @@ package tasks
 import (
 	"os"
 	"testing"
+
+	"patrol/internal/repotest"
 )
 
 // Keeps the user's git config, and its commit signer, out of the tests.
@@ -50,7 +52,7 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	code := m.Run()
+	code := repotest.Run(m)
 
 	_ = os.Remove(conf.Name())
 

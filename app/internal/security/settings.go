@@ -280,6 +280,7 @@ func pinnedExcluded() map[string][]string {
 		worker: {
 			"<root>/bin/patrol say *", "<root>/bin/patrol session saved", "<root>/bin/patrol make *",
 			"<root>/bin/patrol propose *", "<root>/bin/patrol worktree import *", "<root>/bin/patrol worktree cherry-pick *",
+			"<root>/bin/patrol worktree restore *",
 			"<root>/bin/patrol devkube *", "<root>/bin/patrol ask *", "<root>/bin/patrol issue add *", "<root>/bin/patrol repos-sync *",
 			"<root>/bin/patrol repos list", "<root>/bin/patrol repos list *",
 			"<root>/bin/patrol repos show *", "<root>/bin/patrol repos tags *", "<root>/bin/patrol checks json",

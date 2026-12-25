@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import {
   ArrowUpRight,
   ChevronRight,
+  Copy,
   Ellipsis,
   Eye,
   HardDrive,
@@ -15,7 +16,6 @@ import {
   RotateCcw,
   ScanSearch,
   Search,
-  Wrench,
   X,
 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
@@ -29,6 +29,7 @@ import {
   Critter,
   Dot,
   featureHref,
+  FLASH,
   GARAGE_ROUTE,
   garageAnchor,
   garageKinds,
@@ -39,18 +40,32 @@ import {
   memberHref,
   memberOf,
   members,
-  NavRow,
   OpenLink,
   PatrolRow,
   RowAge,
   Section,
+  SENIOR,
+  ShowMore,
   takeOf,
   TONE,
+  useAnchor,
   Widget,
+  type Act,
   type CardMode,
 } from '../../sdk'
 
-import type { Board, Cause, CheckRow, FeatureRow, Kind, MechanicRun, Member, Verdict } from '../../sdk'
+import type {
+  Board,
+  Cause,
+  CheckRow,
+  CommandCall,
+  FeatureRow,
+  Kind,
+  MechanicRun,
+  Member,
+  Tone,
+  Verdict,
+} from '../../sdk'
 
 const MECHANIC = 'mechanic'
 
@@ -63,7 +78,7 @@ type Action =
   | { kind: 'unpin'; id: number }
   | { kind: 'ask'; key: string }
 
-const keyOf = (c: Cause) => c.id ?? c.kind + ':' + c.what
+export const causeKey = (c: Cause) => c.id ?? c.kind + ':' + c.what
 
 // The button of a cause: the known fix when the page can run it, else a chat with the mechanic.
 export function garageAction(c: Cause, checks: CheckRow[], team: Member[], features: FeatureRow[]): Action {
@@ -78,7 +93,7 @@ export function garageAction(c: Cause, checks: CheckRow[], team: Member[], featu
     const owner = team.find(m => m.panels?.includes(name))
     if (owner) return { kind, name, owner: owner.role }
   }
-  return { kind: 'ask', key: keyOf(c) }
+  return { kind: 'ask', key: causeKey(c) }
 }
 
 function IssueLinks({ ids }: { ids: number[] }) {
@@ -141,8 +156,8 @@ function Note({ note }: { note: string }): ReactNode {
         className={clsx(
           'min-w-0 flex-1',
           open
-            ? 'text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-fg'
-            : 'truncate text-[11.5px] leading-snug text-mute',
+            ? 'text-12h leading-relaxed break-words whitespace-pre-wrap text-fg'
+            : 'truncate text-meta leading-snug text-mute',
         )}
       >
         {open ? note : note.split('\n')[0]}
@@ -159,8 +174,13 @@ function seenSeq(c: Cause, run?: MechanicRun): number | undefined {
   return settled ? c.mechanic?.seq : undefined
 }
 
+// The take seqs Mark all seen sends, each once.
+export const seenSeqs = (rows: Cause[], run?: MechanicRun): number[] => [
+  ...new Set(rows.flatMap(c => seenSeq(c, run) ?? [])),
+]
+
 function MarkAllSeen({ rows, run }: { rows: Cause[]; run?: MechanicRun }): ReactNode {
-  const seqs = [...new Set(rows.flatMap(c => seenSeq(c, run) ?? []))]
+  const seqs = seenSeqs(rows, run)
   if (!seqs.length) return null
   return (
     <Cmd
@@ -180,9 +200,9 @@ function VerdictLine({ c, run, kind }: { c: Cause; run?: MechanicRun; kind: Kind
   const { word, parts } = verdictParts(c, run, v)
   if (c.kind === 'error') parts.push('no cause on the board')
   return (
-    <div className="text-[11.5px] leading-snug break-words text-mute">
+    <div className="text-meta leading-snug break-words text-mute">
       <span className={clsx('tone font-medium', 't-' + TONE[kind])}>{word}</span>
-      {v.source === 'rule' && <span className="chip-t t-idle ml-1.5 rounded px-1 text-[10.5px]">auto</span>}
+      {v.source === 'rule' && <span className="chip-t t-idle ml-1.5 rounded px-1 text-10h">auto</span>}
       {parts.map((p, i) => (
         <Fragment key={i}>
           {' · '}
@@ -193,135 +213,228 @@ function VerdictLine({ c, run, kind }: { c: Cause; run?: MechanicRun; kind: Kind
   )
 }
 
-// The button a rule offers on its row: Refresh runs the job, Unpin removes the pin, Dismiss acks the message.
-function RuleButton({ v, inert }: { v?: Verdict; inert?: boolean }) {
-  const a = v?.action
-  if (!a) return null
-  const title = ACTION_LABEL[a.kind] + (a.does ? ': ' + a.does : '')
-  if (a.kind === 'refresh')
-    return (
-      <Cmd
-        cmd="refresh"
-        args={{ jobs: a.name.split(' ') }}
-        track={false}
-        label="Refresh"
-        icon={<RefreshCw className="size-3.5" />}
-        title={title}
-        inert={inert}
-      />
-    )
-  if (a.kind === 'unpin')
-    return (
-      <Cmd
-        cmd="unpin"
-        args={{ id: Number(a.name) }}
-        track={false}
-        label="Unpin"
-        icon={<PinOff className="size-3.5" />}
-        title={title}
-        inert={inert}
-      />
-    )
-  return <Cmd cmd="dismiss" args={{ name: a.name }} icon={<X className="size-3.5" />} title={title} inert={inert} />
+const ICON = 'size-3.5'
+
+type CauseContext = { b?: Board; checks: CheckRow[]; run?: MechanicRun; inert?: boolean }
+
+// `bare`: the button is the icon alone.
+function cmdAct(
+  id: string,
+  call: CommandCall,
+  { icon, bare, inert, ...a }: { label: string; icon: ReactNode; title: string; bare?: boolean; inert?: boolean },
+  over: { track?: boolean; tone?: Tone } = {},
+): Act {
+  const button = (
+    <Cmd {...call} {...over} label={bare ? undefined : a.label} icon={icon} title={a.title} inert={inert} />
+  )
+  return { id, ...call, ...a, icon, button }
 }
 
-function AskButton({ c, inert, b }: { c: Cause; inert?: boolean; b?: Board }) {
-  const why = limitWhy(b ?? null, b?.areas?.find(a => a.area.agent === MECHANIC)?.profile)
-  const nick = memberOf(MECHANIC)?.nick ?? MECHANIC
+// What a rule offers on its row: Refresh runs the job, Unpin removes the pin, Dismiss acks the message.
+function ruleAct(v?: Verdict, inert?: boolean): Act | undefined {
+  const a = v?.action
+  if (!a) return undefined
+  const label = ACTION_LABEL[a.kind]
+  const title = label + (a.does ? ': ' + a.does : '')
+  if (a.kind === 'refresh') {
+    const call = { cmd: 'refresh', args: { jobs: a.name.split(' ') } } as const
+    return cmdAct('rule', call, { label, title, icon: <RefreshCw className={ICON} />, inert }, { track: false })
+  }
+  if (a.kind === 'unpin') {
+    const call = { cmd: 'unpin', args: { id: Number(a.name) } } as const
+    return cmdAct('rule', call, { label, title, icon: <PinOff className={ICON} />, inert }, { track: false })
+  }
+  const call = { cmd: 'dismiss', args: { name: a.name } } as const
+  return cmdAct('rule', call, { label, title, icon: <X className={ICON} />, bare: true, inert })
+}
+
+const askWhy = (b?: Board) => limitWhy(b ?? null, b?.areas?.find(a => a.area.agent === MECHANIC)?.profile)
+const askLabel = () => 'Ask ' + (memberOf(MECHANIC)?.nick ?? MECHANIC)
+
+// The launch of a chat with the mechanic about the cause; `open` and `anchor` let a menu row open it.
+export function AskButton({
+  c,
+  inert,
+  b,
+  labelled,
+  cap,
+  ...held
+}: {
+  c: Cause
+  inert?: boolean
+  b?: Board
+  labelled?: boolean
+  cap?: ReactNode
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  anchor?: boolean
+}) {
+  const why = askWhy(b)
   return (
     <ChatLaunch
       cmd="agent-chat"
       args={{
         name: MECHANIC,
-        text: keyOf(c)
+        text: causeKey(c)
           .replace(/\p{Cc}+/gu, ' ')
           .trim(),
       }}
-      label={'Ask ' + nick}
-      iconOnly
+      label={askLabel()}
+      iconOnly={!labelled}
       icon={<MessageCircle className="size-3.5" />}
+      cap={cap}
       launch={memberOf(MECHANIC)?.chat}
-      files={['cause ' + keyOf(c)]}
+      files={['cause ' + causeKey(c)]}
       title={why ?? 'Open a chat with the mechanic'}
       inert={inert || !!why}
+      {...held}
     />
   )
 }
 
-function FixButton({ a, inert, skip }: { a: Action; inert?: boolean; skip?: boolean }) {
-  if (skip) return null
-  if (a.kind === 'check')
-    return (
-      <Cmd
-        cmd="check-run"
-        args={{ name: a.name }}
-        track={false}
-        label="Run check"
-        icon={<Play className="size-3.5" />}
-        title={'Run ' + a.name + ' now'}
-        inert={inert}
-      />
-    )
+export const checkAct = (name: string, inert?: boolean): Act =>
+  cmdAct(
+    'fix',
+    { cmd: 'check-run', args: { name } },
+    { label: 'Run check', title: 'Run ' + name + ' now', icon: <Play className={ICON} />, inert },
+    { track: false },
+  )
+
+// What the page can do about the cause itself.
+function fixActs(a: Action, inert?: boolean): Act[] {
+  const own = { track: false }
+  if (a.kind === 'check') return [checkAct(a.name, inert)]
   if (a.kind === 'refresh')
-    return (
-      <Cmd
-        cmd="refresh"
-        args={{ jobs: [a.name] }}
-        track={false}
-        label="Refresh"
-        icon={<RefreshCw className="size-3.5" />}
-        title={'Run ' + a.name + ' now'}
-        inert={inert}
-      />
-    )
+    return [
+      cmdAct(
+        'fix',
+        { cmd: 'refresh', args: { jobs: [a.name] } },
+        { label: 'Refresh', title: 'Run ' + a.name + ' now', icon: <RefreshCw className={ICON} />, inert },
+        own,
+      ),
+    ]
   if (a.kind === 'row') {
     const retry = asCall(a.table + '-retry', { id: a.id })
     const cancel = asCall(a.table + '-cancel', { id: a.id })
-    return (
-      <>
-        {retry && (
-          <Cmd
-            {...retry}
-            track={false}
-            label="Retry"
-            icon={<RotateCcw className="size-3.5" />}
-            title={
-              a.table === 'subscription' ? 'Reopen subscription ' + a.id : 'Queue ' + a.table + ' ' + a.id + ' again'
-            }
-            inert={inert}
-          />
-        )}
-        {cancel && (
-          <Cmd
-            {...cancel}
-            track={false}
-            label="Cancel"
-            icon={<X className="size-3.5" />}
-            title={'End ' + a.table + ' ' + a.id + ' for good'}
-            inert={inert}
-          />
-        )}
-      </>
-    )
+    const again =
+      a.table === 'subscription' ? 'Reopen subscription ' + a.id : 'Queue ' + a.table + ' ' + a.id + ' again'
+    const end = 'End ' + a.table + ' ' + a.id + ' for good'
+    return [
+      ...(retry
+        ? [cmdAct('fix', retry, { label: 'Retry', title: again, icon: <RotateCcw className={ICON} />, inert }, own)]
+        : []),
+      ...(cancel
+        ? [cmdAct('end', cancel, { label: 'Cancel', title: end, icon: <X className={ICON} />, inert }, own)]
+        : []),
+    ]
   }
-  if (a.kind === 'page' || a.kind === 'panel')
-    return (
-      <a
-        href={(a.kind === 'page' ? featureHref(a.feature) + '#page-' : memberHref(a.owner) + '#panel-') + a.name}
-        className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-[12px] font-medium whitespace-nowrap select-none hover:bg-hover"
-      >
-        <HardDrive className="size-3.5" />
-        Open {a.name}
-      </a>
-    )
-  return null
+  if (a.kind !== 'page' && a.kind !== 'panel') return []
+  const to = (a.kind === 'page' ? featureHref(a.feature) + '#page-' : memberHref(a.owner) + '#panel-') + a.name
+  const label = 'Open ' + a.name
+  return [
+    {
+      id: 'fix',
+      label,
+      icon: <HardDrive className={ICON} />,
+      href: to,
+      button: (
+        <a
+          href={to}
+          className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-12 font-medium whitespace-nowrap select-none hover:bg-hover"
+        >
+          <HardDrive className="size-3.5" />
+          {label}
+        </a>
+      ),
+    },
+  ]
+}
+
+const actionOf = (c: Cause, { b, checks }: CauseContext) => garageAction(c, checks, members(), b?.features ?? [])
+
+const ruleRefreshes = (c: Cause, a: Action) => {
+  const rule = c.verdict?.action
+  return rule?.kind === 'refresh' && a.kind === 'refresh' && rule.name === a.name
+}
+
+const copyOf = (c: Cause) => [c.feature, c.what, c.why].filter(Boolean).join(': ')
+
+// Every action of a cause, first what clears it. Ask opens the launch the caller holds with `onAsk`; a limit turns it off.
+export function causeActs(c: Cause, ctx: CauseContext, onAsk?: () => void): Act[] {
+  const { b, run, inert } = ctx
+  const kind = kindOf(c, run)
+  const action = actionOf(c, ctx)
+  const running = kind === 'running'
+  const rule = running ? undefined : ruleAct(c.verdict, inert)
+  const seq = seenSeq(c, run)
+  const link = itemLink(c)
+  const acts: (Act | false | undefined)[] = [
+    ...(running || ruleRefreshes(c, action) ? [] : fixActs(action, inert)),
+    rule,
+    seq !== undefined &&
+      cmdAct(
+        'seen',
+        { cmd: 'cause-seen', args: { ids: [seq] } },
+        { label: 'Mark seen', title: 'Mark seen', icon: <Eye className={ICON} />, bare: true, inert },
+        { track: false, tone: 'you' },
+      ),
+    !!c.id &&
+      !c.verdict?.action &&
+      (kind !== 'fine' || !c.mechanic) &&
+      cmdAct(
+        'dismiss',
+        { cmd: 'dismiss', args: { name: c.id } },
+        { label: 'Dismiss', title: 'Dismiss', icon: <X className={ICON} />, bare: true, inert },
+      ),
+    action.kind !== 'unpin' && {
+      id: 'ask',
+      label: askLabel(),
+      icon: <MessageCircle className={ICON} />,
+      disabled: askWhy(b),
+      sends: true,
+      opens: true,
+      onSelect: onAsk,
+      button: <AskButton c={c} inert={inert} b={b} />,
+    },
+    !!c.feature && {
+      id: 'feature',
+      label: 'Open feature ' + c.feature,
+      icon: <ArrowUpRight className={ICON} />,
+      href: featureHref(c.feature),
+      button: <FeatureLink name={c.feature} />,
+    },
+    link && { id: 'item', label: 'Open ' + link.label, icon: <ArrowUpRight className={ICON} />, href: link.to },
+    ...(c.verdict?.issues ?? []).map(n => ({
+      id: 'issue-' + n,
+      label: 'Open issue #' + n,
+      icon: <ArrowUpRight className={ICON} />,
+      href: href('issues', 'issue', String(n)),
+    })),
+    {
+      id: 'copy',
+      label: 'Copy the text',
+      icon: <Copy className={ICON} />,
+      copy: copyOf(c),
+      button: <CopyText text={copyOf(c)} />,
+    },
+  ]
+  return acts.filter((a): a is Act => !!a)
+}
+
+// A cause as one line: its title, the verdict's word with its issues, its tone, and whether it waits for the user.
+export function causeLine(c: Cause, run?: MechanicRun) {
+  const v = c.verdict ?? { kind: 'diagnosing' }
+  const kind = kindOf(c, run)
+  const word = verdictParts(c, run, v).word
+  const issues = (v.issues ?? []).map(n => '#' + n)
+  return { state: [word, ...issues].join(' · '), tone: TONE[kind], yours: kind === 'fix' }
 }
 
 function Followers({ c }: { c: Cause }) {
   const items = c.items ?? []
   if (!items.length) return null
   return (
-    <details className="mt-1 text-[12px] text-faint">
+    <details className="mt-1 text-12 text-faint">
       <summary className="cursor-pointer">{items.length} follow from it</summary>
       {items.map(i => (
         <div key={i.kind + ':' + i.name} className="pl-3 break-words">
@@ -350,19 +463,19 @@ function GarageRow({
 }) {
   const kind = kindOf(c, run)
   const tone = TONE[kind]
-  const action = garageAction(c, checks, members(), b?.features ?? [])
+  const ctx = { b, checks, run, inert }
+  const action = actionOf(c, ctx)
+  const acts = causeActs(c, ctx)
+  const button = (...ids: string[]) =>
+    ids.map(id => <Fragment key={id}>{acts.find(a => a.id === id)?.button}</Fragment>)
   const take = takeOf(c, run)
-  const rule = c.verdict?.action
-  const ruleRefreshes = rule?.kind === 'refresh' && action.kind === 'refresh' && rule.name === action.name
-  const hasFix = kind === 'running' || (action.kind !== 'ask' && !ruleRefreshes) || !!rule
+  const hasFix = kind === 'running' || (action.kind !== 'ask' && !ruleRefreshes(c, action)) || !!c.verdict?.action
   const common = (
     <div data-block="common" className="flex shrink-0 items-center gap-2">
-      {c.feature && <FeatureLink name={c.feature} />}
-      {action.kind !== 'unpin' && <AskButton c={c} inert={inert} b={b} />}
+      {button('feature', 'ask')}
     </div>
   )
-  const note = take.state === 'done' && take.take?.note && kind !== 'issue' ? take.take.note : ''
-  const seq = seenSeq(c, run)
+  const note = noteOf(c, run)
   const hasTail = (c.items?.length ?? 0) > 0 || !!note
   return (
     <PatrolRow
@@ -371,22 +484,8 @@ function GarageRow({
       titleClass="break-words"
       right={
         <>
-          <RowAge ts={c.since} className="text-[11.5px] text-faint" />
-          <CopyText text={[c.feature, c.what, c.why].filter(Boolean).join(': ')} />
-          {c.id && !c.verdict?.action && (kind !== 'fine' || !c.mechanic) && (
-            <Cmd cmd="dismiss" args={{ name: c.id }} icon={<X className="size-3.5" />} title="Dismiss" inert={inert} />
-          )}
-          {seq !== undefined && (
-            <Cmd
-              cmd="cause-seen"
-              args={{ ids: [seq] }}
-              track={false}
-              icon={<Eye className="size-3.5" />}
-              tone="you"
-              title="Mark seen"
-              inert={inert}
-            />
-          )}
+          <RowAge ts={c.since} className="text-meta text-faint" />
+          {button('copy', 'dismiss', 'seen')}
           {!hasFix && common}
         </>
       }
@@ -399,10 +498,7 @@ function GarageRow({
                   {kind === 'running' ? (
                     <MechanicScene since={run?.started || take.take?.at} />
                   ) : (
-                    <>
-                      <FixButton a={action} inert={inert} skip={ruleRefreshes} />
-                      <RuleButton v={c.verdict} inert={inert} />
-                    </>
+                    button('fix', 'end', 'rule')
                   )}
                 </div>
                 {common}
@@ -414,11 +510,41 @@ function GarageRow({
         ) : undefined
       }
     >
-      {c.why && <div className="text-[11.5px] leading-snug break-words text-mute">{c.why}</div>}
-      {c.fix.how && <div className="text-[12px] text-mute">{c.fix.how}</div>}
-      <ItemLink c={c} />
-      <VerdictLine c={c} run={run} kind={kind} />
+      <CauseText c={c} run={run} />
     </PatrolRow>
+  )
+}
+
+const noteOf = (c: Cause, run?: MechanicRun) => {
+  const { state, take } = takeOf(c, run)
+  return state === 'done' && take?.note && kindOf(c, run) !== 'issue' ? take.note : ''
+}
+
+function CauseText({ c, run }: { c: Cause; run?: MechanicRun }) {
+  return (
+    <>
+      {c.why && <div className="text-meta leading-snug break-words text-mute">{c.why}</div>}
+      {c.fix.how && <div className="text-12 text-mute">{c.fix.how}</div>}
+      <ItemLink c={c} />
+      <VerdictLine c={c} run={run} kind={kindOf(c, run)} />
+    </>
+  )
+}
+
+// A cause without its buttons: why, how to clear it, the verdict, what follows from it and the mechanic's note.
+export function CauseBody({ c, run }: { c: Cause; run?: MechanicRun }) {
+  const note = noteOf(c, run)
+  return (
+    <div id={garageAnchor(c)} className={clsx('rounded-lg', FLASH)}>
+      {kindOf(c, run) === 'running' && (
+        <div className="pb-1.5">
+          <MechanicScene since={run?.started || takeOf(c, run).take?.at} />
+        </div>
+      )}
+      <CauseText c={c} run={run} />
+      <Followers c={c} />
+      {note && <Note note={note} />}
+    </div>
   )
 }
 
@@ -438,7 +564,7 @@ function ItemLink({ c }: { c: Cause }) {
   const link = itemLink(c)
   if (!link) return null
   return (
-    <div className="text-[11.5px] leading-snug text-mute">
+    <div className="text-meta leading-snug text-mute">
       <a href={link.to} className="t-accent tone hover:underline">
         {link.label}
       </a>
@@ -503,7 +629,7 @@ function MechanicScene({ since }: { since?: number }) {
             title={label}
             onAnimationIteration={i === 3 ? () => setWord(pick(word)) : undefined}
             className={clsx(
-              'mechanic-phase absolute inset-0 flex items-center gap-1.5 text-[11.5px] text-mute',
+              'mechanic-phase absolute inset-0 flex items-center gap-1.5 text-meta text-mute',
               'mechanic-phase-' + i,
             )}
           >
@@ -512,7 +638,7 @@ function MechanicScene({ since }: { since?: number }) {
           </span>
         ))}
       </span>
-      <RowAge ts={since} className="shrink-0 text-[11.5px] text-faint" />
+      <RowAge ts={since} className="shrink-0 text-meta text-faint" />
     </div>
   )
 }
@@ -536,7 +662,7 @@ export function GarageList({
   return (
     <AnimatePresence initial={false}>
       {[...causes, ...errors].map(c => (
-        <motion.div key={keyOf(c)} id={garageAnchor(c)} exit={{ opacity: 0, height: 0 }}>
+        <motion.div key={causeKey(c)} id={garageAnchor(c)} exit={{ opacity: 0, height: 0 }}>
           <GarageRow c={c} checks={checks} b={b} run={run} inert={inert} />
         </motion.div>
       ))}
@@ -544,51 +670,48 @@ export function GarageList({
   )
 }
 
-// The header count by group, each in its tone; an empty group is left out.
+// The header count: the most senior group and `+N` for the other rows not fine; the tip has every group.
 export function garageCount(rows: Cause[], run?: MechanicRun): ReactNode {
   const n = garageKinds(rows, run)
   const shown = KINDS.filter(k => n.get(k))
   if (!shown.length) return null
+  const top = SENIOR.find(k => n.get(k)) ?? 'fine'
+  const more = shown.reduce((sum, k) => sum + (k === top || k === 'fine' ? 0 : (n.get(k) ?? 0)), 0)
   return (
-    <>
-      {shown.map((k, i) => (
-        <Fragment key={k}>
-          {i > 0 && ' · '}
-          <span className={clsx('tone', 't-' + TONE[k])}>
-            {n.get(k)} {k}
-          </span>
-        </Fragment>
-      ))}
-    </>
+    <span title={shown.map(k => `${n.get(k)} ${k}`).join(' · ')}>
+      <span className={clsx('tone', 't-' + TONE[top])}>
+        {n.get(top)} {top}
+      </span>
+      {more > 0 && ` · +${more}`}
+    </span>
   )
 }
 
+const SECTION_ROWS = 6
+
 export function Garage({ b }: { b: Board }) {
-  const causes = b.causes ?? []
-  const errors = b.errors ?? []
-  if (!causes.length && !errors.length) return null
+  const rows = [...(b.causes ?? []), ...(b.errors ?? [])]
+  const [all, setAll] = useState(false)
+  const anchor = useAnchor()
+  if (!all && anchor && rows.findIndex(c => garageAnchor(c) === anchor) >= SECTION_ROWS) setAll(true)
+  if (!rows.length) return null
+  const shown = all ? rows : rows.slice(0, SECTION_ROWS)
   return (
     <Section
       id="patrol-garage"
       title="Garage"
-      count={garageCount([...causes, ...errors], b.mechanic_run)}
+      count={garageCount(rows, b.mechanic_run)}
       right={
         <>
-          <MarkAllSeen rows={[...causes, ...errors]} run={b.mechanic_run} />
+          <MarkAllSeen rows={rows} run={b.mechanic_run} />
           <OpenLink to={GARAGE_ROUTE} label="Garage" expand />
         </>
       }
     >
-      <GarageList causes={causes} errors={errors} run={b.mechanic_run} checks={b.checks ?? []} b={b} />
+      <GarageList causes={shown} run={b.mechanic_run} checks={b.checks ?? []} b={b} />
+      <ShowMore hidden={rows.length - shown.length} onShow={() => setAll(true)} />
     </Section>
   )
-}
-
-// The paired panel's row of Garage: the counts by group, the block itself opens in the wide tab.
-export function GarageNav({ b }: { b: Board }): ReactNode {
-  const rows = [...(b.causes ?? []), ...(b.errors ?? [])]
-  const note = garageCount(rows, b.mechanic_run) ?? 'empty'
-  return <NavRow to={GARAGE_ROUTE} icon={Wrench} label="Garage" note={note} block />
 }
 
 export function GarageWidget({ b, mode = 'compact', collapse }: { b: Board; mode?: CardMode; collapse?: string[] }) {
@@ -609,7 +732,7 @@ export function GarageWidget({ b, mode = 'compact', collapse }: { b: Board; mode
     >
       <div className="min-h-0 flex-1 overflow-y-auto">
         <GarageList causes={causes} errors={errors} run={b.mechanic_run} checks={b.checks ?? []} b={b} />
-        {empty && <p className="px-3 py-4 text-[12.5px] text-faint">Garage is empty.</p>}
+        {empty && <p className="px-3 py-4 text-12h text-faint">Garage is empty.</p>}
       </div>
     </Widget>
   )

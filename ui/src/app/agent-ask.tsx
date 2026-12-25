@@ -26,8 +26,8 @@ const delayLabel = (delay?: string) => {
 export const bindLabel = (bind?: string, delay?: string) =>
   (bind ?? '').replace(':', ' ') + (delayLabel(delay) ? ' +' + delayLabel(delay) : '')
 
-// An ask: its command, then Done, Refuse and the reply field; one an open approval waits on (`approval` overrides
-// the board's lookup) takes Approve, Rework and Wontfix. `shotUrl` names shot n (from 1); the kit draws its own.
+// An ask in one of three forms: plain, a decision with its options, or one an open approval waits on (`approval`
+// overrides the board's lookup). `shotUrl` names shot n (from 1); the kit draws its own.
 export function AgentAsk({
   ask,
   approval,
@@ -42,15 +42,16 @@ export function AgentAsk({
   const board = useBoard()
   const approving = approval ?? !!approvalOfAsk(board, ask.item, ask.id)
   const item = !!ask.item && !before
+  const decision = !!ask.options?.length
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      {item && <span className="font-mono text-[11px] text-faint">{'#' + ask.item + ' · ' + bindLabel(ask.bind)}</span>}
+      {item && <span className="font-mono text-time text-faint">{'#' + ask.item + ' · ' + bindLabel(ask.bind)}</span>}
       {ask.url && (
         <a
           href={ask.url}
           target="_blank"
           rel="noopener noreferrer"
-          className="font-mono text-[12px] break-all text-accent underline"
+          className="font-mono text-12 break-all text-accent underline"
         >
           {ask.url}
         </a>
@@ -69,10 +70,10 @@ export function AgentAsk({
         </div>
       )}
       {ask.command && <CommandBlock command={ask.command} dir={ask.dir} />}
-      {ask.tried && <div className="text-[12.5px] leading-relaxed break-words text-mute">{'Tried: ' + ask.tried}</div>}
-      {approving ? (
-        <AskReply id={ask.id} to="the steward" approval />
-      ) : (
+      {ask.tried && <div className="text-12h leading-relaxed break-words text-mute">{'Tried: ' + ask.tried}</div>}
+      {approving && <AskReply id={ask.id} to="the steward" approval />}
+      {!approving && decision && <AskReply id={ask.id} to="the agent" options={ask.options} pick={ask.pick} />}
+      {!approving && !decision && (
         <>
           <div className="flex flex-wrap items-center gap-2">
             <Cmd

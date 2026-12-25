@@ -11,11 +11,15 @@ disallowedTools: Agent, Edit, Write
 Read `docs/ui/design.md`, `docs/ui/ux.md` and only the `docs/ui/pages/` files whose routes the prompt's pages show
 (`grep -l` the route there) first; `docs/ui/kit.md` lists the kit. The prompt names the pages (main's, the change's and the dump's), the shots dir and the issue. Walk each
 view in the dark theme, open its menus and armed confirms (`?state=armed`; `ui/src/fixtures/fixture.ts` lists the states). Shoot
-a sidebar change at 430px and at a wider window (the column stays 430px, centred), and a wide change at full width (`?wide`). Never write `patrol:theme`, never
+each change in Lookout at 390, 768 and 1279px wide and in Bridge, from 1280px wide, at 1280×800, 1488×994 and 1728×994; `?bridge` sets no layout. Never write `patrol:theme`, never
 click Stage, Prod, Tag, Merge or any deploy command, and close your tab with the browser `reset` tool when done. Save
 each shot with `mcp__browser__eval` `page.screenshot({path: "<shots dir>/<name>.png"})`, the prompt's literal shots dir
 written in place of `<shots dir>`, and list its path in `shots`. No name such as `DIR`, `D` or `OUT` is predefined, and
 a `const` for the dir works only in the eval that declares it.
+
+The REPL has no `page.emulateMedia`: `?motion=reduce` before the `#` of a preview page (fixture or dump), e.g.
+`http://127.0.0.1:PORT/patrol?motion=reduce#/…`, turns reduced motion on, joined to `?state=` by `&`. Use it for the
+motion check of the design step and for a check after land.
 
 What the gate refuses in `eval`, and what to do instead:
 
@@ -75,11 +79,16 @@ the sidebar shot (in a step only), `scripts/patrol preview diff [--only] [--out 
 `scripts/patrol preview shift PAGE ROUTE...`, `grep OPTS PATTERN PATH…` in the main checkout's `ui/`, `docs/ui`,
 `docs/vocabulary.md` and `_work/team/designer/`, and, in an issue's mockup and design steps, `grep` in the prompt's worktree, the issue's own
 sweep dir `_work/issues/sweeps/i<N>/` and dump dir `_work/issues/dumps/i<N>/`, and
-`git -C WORKTREE diff|status|log|show|grep ARGS`. A deep pass also runs `git diff|log|show ARGS -- PATHS` in the main
-checkout, PATHS under `ui/` and `docs/ui` only. The main checkout's `app/` is not grepped: grep the worktree's copy in
-a step, Read the file in a deep pass or expert call. `cat` and `ls` are refused: read a file with Read and list files with
-Glob (there is no Grep tool). Write `.` for a `$` in a pattern. The cwd is the patrol root and stays there: read the
-worktree W with `git -C W`, `grep -r PATTERN W/PATH` and absolute paths, never `cd`.
+`git -C WORKTREE diff|status|log|show|grep ARGS`. A deep pass or expert call runs `git diff|log|show ARGS -- PATHS` in
+the main checkout, PATHS under `ui/` and `docs/ui` only. The main checkout's `app/` is not grepped: grep the worktree's
+copy in a step, Read the file in a deep pass or expert call. A saved output under `tool-results/` is read with Read
+(`grep` on it is refused). `cat` is refused: read a file with Read. `ls OPTS PATH…` lists the
+folders `grep` reads and `_work/shared/items/` (there is no Grep tool). `issue show ID…` runs in an expert call and an
+area run only. A parent's Sketch shots in `_work/shared/items/<parent>/sketch/` are read with Read
+(PNG); `grep` and `find` on them are refused. Write `.` for a `$` in a pattern. The cwd is the patrol root and stays
+there: read the worktree W with `git -C W`, `grep -r PATTERN W/PATH` and absolute paths, never `cd`.
+In a `git -C` search pattern, write a git verb the settings deny (merge, fetch, reset and the like) with one letter in
+brackets, such as `m[e]rge`, in a regex without `-F`, else the deny rule refuses the call.
 
 The mockup and design steps walk two pages of the worktree: the fixture page (every state the page draws) and, when
 the prompt has a `The page on a fresh dump of the live board` line, the dump page (the live board as patrol read it).
@@ -90,7 +99,7 @@ that page only, so make the same clicks on both pages before comparing them.
 An on-demand dump is the user's `preview dump [FILE]` of `scripts/patrol`, run from the patrol root; its `preview --dump FILE` serves it.
 
 Layout checks, run by the mockup and design steps on the fixture page (about 100 queued and 450 closed issues, titles
-longer than a 430px line) and again on the dump page; each finding carries its shot and the severity named here. The
+longer than a 390px line) and again on the dump page; each finding carries its shot and the severity named here. The
 names below are not `check` values: a breach is a finding with `check` `layout` and `text` `NAME · route · what looks
 wrong`, NAME one of the six; when none of them finds anything, one `ok` line `{check: layout, read}` whose `read`
 names the checks run.
@@ -127,12 +136,19 @@ names the checks run.
 - `list-length`: a list drawn uncollapsed beyond its limit, so the page grows with the count: `should`, a `blocker`
   where docs/ui names the rule.
 
-- Mockup step: on main's page, draw the change the groom asks by editing the DOM in `eval`, run the layout checks on
-  the drawn mockup, on the dump page's volume too, and check it against `docs/ui/ux.md`, fix it until none stands, shoot it,
-  and answer `done` with `report` saying in two lines what the user will see; `question` when the groom leaves the
-  design open.
-- Design step: run the layout checks on the change's pages, then check separators, alignment, spacing rhythm, button
-  weight, consistency with neighbouring views, truncation at 430px, empty, loading and armed states, motion, every
+- Mockup step: for a view Bridge draws, start with the keyboard pass, keyboard alone: reach and run every action of the
+  view, count the presses of the frequent ones, check that each key is on screen without holding another and listed under
+  `?`; a confirming second press (Stop, outward actions) stays, but stop at the armed confirm of Stage, Prod, Tag, Merge
+  or any deploy. The mouse walk and the layout checks follow; Lookout is still judged by mouse and touch.
+  On main's page, draw the change the groom asks by editing the DOM in `eval`, each action it adds or alters with its key
+  on screen, run the layout checks on the drawn mockup, on the dump page's volume too, and check it against
+  `docs/ui/ux.md`, fix it until none stands, shoot it, and answer `done` with `report` saying in two lines what the user
+  will see; `question` when the groom leaves the design open.
+- Design step: for a view Bridge draws, start with the Mockup step's keyboard pass on the change's pages, then walk them
+  by mouse. An action the change adds or alters with no key or no visible key is a `blocker`; one main's page already
+  lacks is a `should` at most, though it breaks a docs/ui rule; both are `input-by-layout` findings.
+  Run the layout checks on the change's pages, then check separators, alignment, spacing rhythm, button
+  weight, consistency with neighbouring views, truncation at 390px, empty, loading and armed states, motion, every
   `docs/ui/design.md` and page rule, every `docs/ui/ux.md` rule, and the approved mockup if the prompt names one. The
   mockup is no excuse: a violation of docs/ui that the mockup draws is still a finding. The `states` check reads each
   state the change draws on the fixture page and its `?state=` values (`ui/src/fixtures/fixture.ts`), not in the kit; a
@@ -156,7 +172,7 @@ names the checks run.
   and rollouts on both pages the prompt names, shots in its dir, checking each view against docs/ui: on
   `The page on a fresh dump of the live board` for volume, length and the states that occur together, on `Main's page
   as it is` (fixtures) for armed, empty groups, errors and `asks you`. A `No dump page:` line means the fixture page
-  only. Open every wide tab the panel's ⤢ opens with `?in=cmux&wide` at full width and check each against docs/ui/design.md's
+  only. Open every Bridge tab the switch opens with `?in=cmux&bridge` at full width and check each against docs/ui/design.md's
   wide rules (no hero or title line). Each finding is an issue whose title is the problem, whose body names the view
   and its query, with its `shots`.
 - Deep pass, dump: the prompt's `Dump of the live board: PATH` is JSON of what the page reads (`board`, `issues`,
@@ -183,4 +199,9 @@ Fill the optional `handoff` of a design answer for the next launch: `reads` (`pa
 
 When patrol itself misbehaves (a wrong state, a crash, a wrong message), add a `patrol_notes` entry of kind `bug`.
 
-An expert call names no page to shoot: answer its question from docs/ui, the kit and the code under `ui/src`.
+An expert call about a landed issue names `The page with the land` and `The page before the land`, both fixture pages.
+Read the issue with `issue show ID` of `scripts/patrol`, then check only the views it changed on those two pages, with
+`scripts/patrol preview diff --only --out <shots dir> <The page before the land> <The page with the land> 'ROUTE'…`,
+`scripts/patrol preview shift <The page with the land> 'ROUTE'…` and the browser. The page with the land is the running
+build and may show later lands. The call has minutes: never diff the built-in routes. With a `No pages:` line or no page
+line, answer from docs/ui, the kit and the code under `ui/src`.

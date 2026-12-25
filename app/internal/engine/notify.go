@@ -99,8 +99,8 @@ type pendingNotice struct {
 
 const noticeTimeout = 10 * time.Second
 
-// RestoreNotices fills the told, flagged, dirtyTold, described and orphaned maps from the stored notices, keeping the
-// keys already set; a failed read is tried again by the next call.
+// RestoreNotices fills the told, flagged, dirtyTold, described, unready and orphaned maps from the stored notices,
+// keeping the keys already set; a failed read is tried again by the next call.
 func (r *Engine) RestoreNotices(ctx context.Context) {
 	if r.t == nil {
 		return
@@ -114,7 +114,7 @@ func (r *Engine) RestoreNotices(ctx context.Context) {
 		return
 	}
 
-	ctx, cancel := boundedCtx(ctx)
+	ctx, cancel := BoundedCtx(ctx)
 	defer cancel()
 
 	ns, err := r.t.Notices(ctx)
@@ -137,6 +137,8 @@ func (r *Engine) RestoreNotices(ctx context.Context) {
 			setMissing(r.dirtyTold, n.Item, n.Text)
 		case tracker.NoticeDescribed:
 			setMissing(r.described, n.Item, n.Text)
+		case tracker.NoticeUnready:
+			setMissing(r.unready, n.Item, n.Text)
 		case tracker.NoticeOrphaned:
 			setMissing(r.orphaned, n.Item, true)
 		}
@@ -145,8 +147,8 @@ func (r *Engine) RestoreNotices(ctx context.Context) {
 	r.noticesRestored = true
 }
 
-// boundedCtx is ctx's values under a timeout of its own, so a notice is stored even when ctx ends.
-func boundedCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+// BoundedCtx is ctx's values under a timeout of its own, so a problem or notice is stored even when ctx ends.
+func BoundedCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), noticeTimeout)
 }
 
@@ -162,7 +164,7 @@ func (r *Engine) StoreNotice(ctx context.Context, kind tracker.NoticeKind, id in
 		return
 	}
 
-	ctx, cancel := boundedCtx(ctx)
+	ctx, cancel := BoundedCtx(ctx)
 	defer cancel()
 
 	if err := r.t.SetNotice(ctx, kind, id, text); err != nil {
@@ -176,7 +178,7 @@ func (r *Engine) DropNotices(ctx context.Context, id int64, kinds ...tracker.Not
 		return
 	}
 
-	ctx, cancel := boundedCtx(ctx)
+	ctx, cancel := BoundedCtx(ctx)
 	defer cancel()
 
 	if err := r.t.ClearNotices(ctx, id, kinds...); err != nil {
@@ -209,7 +211,7 @@ func (r *Engine) Notify(ctx context.Context, id int64, reason, hint string) {
 	case err != nil:
 		u := tracker.Unsent{Kind: tracker.UnsentNotice, Item: id, Text: reason, Hint: hint}
 
-		qctx, cancel := boundedCtx(ctx)
+		qctx, cancel := BoundedCtx(ctx)
 		defer cancel()
 
 		if aerr := r.t.AddUnsent(qctx, &u); aerr != nil {
@@ -316,13 +318,14 @@ func (r *Engine) Forget(ctx context.Context, id int64) {
 
 	r.toldMu.Lock()
 	delete(r.described, id)
+	delete(r.unready, id)
 	delete(r.orphaned, id)
 	r.toldMu.Unlock()
 
-	r.DropNotices(ctx, id, tracker.NoticeDescribed, tracker.NoticeOrphaned)
+	r.DropNotices(ctx, id, tracker.NoticeDescribed, tracker.NoticeUnready, tracker.NoticeOrphaned)
 }
 
-// Noticed is the items holding a told, described or orphaned notice; under toldMu.
+// Noticed is the items holding a told, described, unready or orphaned notice; under toldMu.
 func (r *Engine) Noticed() map[int64]bool {
 	out := map[int64]bool{}
 
@@ -331,6 +334,10 @@ func (r *Engine) Noticed() map[int64]bool {
 	}
 
 	for id := range r.described {
+		out[id] = true
+	}
+
+	for id := range r.unready {
 		out[id] = true
 	}
 
@@ -346,7 +353,7 @@ func (r *Engine) dropPending(ctx context.Context, id int64) {
 		return
 	}
 
-	ctx, cancel := boundedCtx(ctx)
+	ctx, cancel := BoundedCtx(ctx)
 	defer cancel()
 
 	if err := r.t.DropUnsentOf(ctx, id); err != nil {
@@ -404,7 +411,7 @@ func (r *Engine) writeProblem(ctx context.Context, p pendingProblem) {
 	u := tracker.Unsent{Kind: tracker.UnsentProblem, Item: p.id, Text: p.text}
 	err := r.t.Problem(ctx, p.id, tracker.RolePatrol, p.text)
 
-	qctx, cancel := boundedCtx(ctx)
+	qctx, cancel := BoundedCtx(ctx)
 	defer cancel()
 
 	var qerr error
@@ -510,7 +517,7 @@ func (r *Engine) TellComments(ctx context.Context) {
 	}
 }
 
-// SettledComments files a child of a user comment on a done or wontfix issue; a merged issue's goes to the steward.
+// SettledComments files a child of a user comment on a landed, done or wontfix issue; a merged issue's goes to the steward.
 func (r *Engine) SettledComments(ctx context.Context, open []tracker.Item) {
 	r.fileFollowUps(ctx)
 

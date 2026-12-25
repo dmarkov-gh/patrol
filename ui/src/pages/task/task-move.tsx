@@ -8,6 +8,7 @@ import { usePoll } from '../../lib/poll'
 import { useBoard, useLoadedBoard } from '../../lib/store'
 import { ReleaseLine } from '../../rows/release-row'
 import { Cmd } from '../../ui/cmd'
+import { RecordBox } from '../../ui/desk-keys'
 import { MoveBlock } from '../../ui/move-block'
 import { FOREMAN, leaderCritter, leaderName } from '../leader/leader'
 import { chatLock } from './chat-open'
@@ -18,15 +19,15 @@ import { openPlannerAsk } from './planner-ask'
 import { RolloutAsk, waitingRollouts } from './rollout-ask'
 import { TaskFixture } from './shared'
 
-import type { TaskDetail, TaskRow } from '../../lib/types'
+import type { Board, TaskDetail, TaskRow } from '../../lib/types'
 
-// A done task's Release, which waits for the user's tap.
+// A done task's or finished epic's Release, which waits for the user's tap.
 function ReleaseWait({ t }: { t: TaskRow }) {
   const b = useLoadedBoard()
   return (
     <MoveBlock bare critter={leaderCritter(b, FOREMAN)} nick={leaderName(b, FOREMAN)} head="waits for you">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="text-[13px]">Every part is done.</span>
+        <span className="text-body">{t.epic ? 'Every task is done.' : 'Every part is done.'}</span>
         <Cmd
           cmd="release"
           args={{ task: t.key }}
@@ -40,6 +41,17 @@ function ReleaseWait({ t }: { t: TaskRow }) {
     </MoveBlock>
   )
 }
+
+// The design that waits for the user, while no planner run or question stands before it.
+export function designAsked(t: TaskRow | undefined, detail: TaskDetail | null) {
+  const plannerTurn =
+    !!detail?.waiting || detail?.call === 'running' || detail?.call === 'waiting' || !!openPlannerAsk(detail)
+  return (detail?.stage ?? t?.stage) === 'design' && !plannerTurn ? detail?.design : undefined
+}
+
+// The task's releases that wait for the user's deploy to prod.
+export const waitingProds = (b: Board | null, taskKey: string) =>
+  (b?.releases ?? []).filter(r => r.key === taskKey && r.prod === 'manual')
 
 // One task's questions and actions: the planner's question, proposed files, messages, a pending design, the parts'
 // asks and, unless the panel task page's hero and chains show them (`chained`), a waiting Release, the rollout checks
@@ -61,24 +73,23 @@ export function TaskMove({
 }) {
   const b = useBoard()
   const parts = detail?.parts ?? b?.tasks.find(x => x.key === taskKey)?.parts ?? []
-  const plannerTurn =
-    !!detail?.waiting || detail?.call === 'running' || detail?.call === 'waiting' || !!openPlannerAsk(detail)
   const stage = detail?.stage ?? t?.stage
-  const design = stage === 'design' && !plannerTurn ? detail?.design : undefined
+  const design = designAsked(t, detail)
   const rollouts = chained ? [] : waitingRollouts(b, taskKey)
-  const prods = chained ? [] : (b?.releases ?? []).filter(r => r.key === taskKey && r.prod === 'manual')
+  const prods = chained ? [] : waitingProds(b, taskKey)
   const asks = [
     design && (
-      <DesignBox
-        key="design"
-        taskKey={taskKey}
-        design={design}
-        bare
-        unanchored={named}
-        locked={chatLock(t, detail)}
-        onApproved={onSent}
-        onSent={onSent}
-      />
+      <RecordBox key="design" row={{ ask: 'design' }} loose>
+        <DesignBox
+          taskKey={taskKey}
+          design={design}
+          bare
+          unanchored={named}
+          locked={chatLock(t, detail)}
+          onApproved={onSent}
+          onSent={onSent}
+        />
+      </RecordBox>
     ),
     parts.some(waitsForYou) && (
       <PartAsks
@@ -87,11 +98,16 @@ export function TaskMove({
         parts={parts}
         bare
         amend={detail?.design?.amend}
+        proposals={detail?.proposals}
         id={named ? 'task-part-asks-' + taskKey : undefined}
         onSent={onSent}
       />
     ),
-    !chained && t?.can.release && stage === 'done' && <ReleaseWait key="release" t={t} />,
+    t?.can.release && (t.epic || (!chained && stage === 'done')) && (
+      <RecordBox key="release" row={{ ask: 'release' }} loose>
+        <ReleaseWait t={t} />
+      </RecordBox>
+    ),
     ...prods.map(r => <ReleaseLine key={'rel-' + r.url} r={r} hideKey unanchored={named} />),
     ...rollouts.map(r => <RolloutAsk key={'ro-' + r.id} r={r} />),
   ].filter(Boolean)

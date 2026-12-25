@@ -31,7 +31,7 @@ func TestHostArgv(t *testing.T) {
 	}
 
 	for want, argv := range map[string][]string{
-		"docker ps -q --filter label=patrol.make.run=r1": r.MakeListArgv("r1"),
+		"docker ps --format {{.ID}} {{.Names}} --filter label=patrol.make.run=r1": r.MakeListArgv("r1"),
 		"docker top c1":                        r.TopArgv("c1"),
 		"docker kill c1":                       r.KillArgv("c1"),
 		"docker volume ls -q --filter name=p-": r.VolumeListArgv("p-"),

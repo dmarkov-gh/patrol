@@ -76,7 +76,7 @@ func pullCode(in *Input) Decision {
 
 func pullChecks(in *Input) Decision {
 	d := launch(in, tracker.StepChecks)
-	d.Refresh, d.Queued = true, !ReplayPending(in) && !PhoneLandVoid(in) && len(pullReasons(in)) == 0
+	d.Refresh, d.Queued = true, !ReplayPending(in) && !LandVoid(in) && !landUnapproved(in) && len(pullReasons(in)) == 0
 
 	return d
 }
@@ -106,7 +106,7 @@ func pullAfterAsk(in *Input, last *tracker.Step, a *tracker.Ask) Decision {
 	case tracker.ActApprove:
 		return pullCode(in)
 	case tracker.ActLand:
-		if checksStale(in) || ReplayPending(in) || PhoneLandVoid(in) || !pullPlaced(in) {
+		if checksStale(in) || ReplayPending(in) || LandVoid(in) || !pullPlaced(in) {
 			return pullFinish(in, last)
 		}
 
@@ -179,7 +179,7 @@ func pullFinish(in *Input, last *tracker.Step) Decision {
 	}
 
 	reasons := pullReasons(in)
-	if len(reasons) == 0 && !PhoneLandVoid(in) {
+	if len(reasons) == 0 && !LandVoid(in) {
 		return Decision{Kind: Land, Notes: notesOf(in), Reload: autoReload(in)}
 	}
 

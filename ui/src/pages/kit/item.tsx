@@ -75,7 +75,7 @@ export function Item({
       <div className={clsx('flex flex-wrap items-start gap-y-1.5', panel ? 'gap-x-2' : 'gap-x-3')}>
         {lead && <div className="mt-0.5 flex size-5 flex-none items-center justify-center">{lead}</div>}
         <div className="min-w-0 flex-1 basis-40">
-          <div className="font-mono text-[13px] leading-snug font-medium break-words">{name}</div>
+          <div className="font-mono text-title leading-snug font-medium break-words">{name}</div>
           <Meta items={[note]} />
         </div>
         {right && (
@@ -117,7 +117,7 @@ export function ThemeCell({
 }
 
 export const Caption = ({ children }: { children: ReactNode }) => (
-  <span className="text-[11px] text-faint">{children}</span>
+  <span className="text-time text-faint">{children}</span>
 )
 
 // A kit section of the named items: gone when the item picked is not among them, else counting what it shows.

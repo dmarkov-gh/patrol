@@ -125,7 +125,7 @@ export function Tag({
     <span
       title={title}
       className={clsx(
-        'inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[11px] whitespace-nowrap',
+        'inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-time whitespace-nowrap',
         className,
         tone ? ['t-' + tone, 'chip-t'] : 'bg-hover text-mute',
         mono && 'font-mono',
@@ -142,7 +142,7 @@ export function ActLine({ act, keepDone }: { act?: CommandAct; keepDone?: boolea
   if (!act || (act.state === 'done' && !keepDone)) return null
   const tone = ACT_TONE[act.state]
   return (
-    <div className={clsx('t-' + tone, 'tone mt-0.5 flex items-center gap-1.5 text-[12px]')}>
+    <div className={clsx('t-' + tone, 'tone mt-0.5 flex items-center gap-1.5 text-12')}>
       {(act.state === 'running' || act.state === 'queued') && <Loader2 className="size-3 animate-spin" />}
       <span className="min-w-0 break-words whitespace-pre-line">
         {act.cmd} {act.state}
@@ -152,17 +152,13 @@ export function ActLine({ act, keepDone }: { act?: CommandAct; keepDone?: boolea
   )
 }
 
-// Marks what opens in the wide tab.
+// Marks what opens in Bridge.
 export const WideMark = ({ className }: { className?: string }) => (
-  <ArrowUpRight
-    role="img"
-    aria-label="opens in the wide tab"
-    className={clsx('size-3 flex-none text-faint', className)}
-  />
+  <ArrowUpRight role="img" aria-label="opens in Bridge" className={clsx('size-3 flex-none text-faint', className)} />
 )
 
 export const Kbd = ({ children }: { children: ReactNode }) => (
-  <kbd className="inline-flex h-5 items-center rounded border border-line bg-raised px-1.5 font-mono text-[10.5px] text-mute">
+  <kbd className="inline-flex h-5 items-center rounded border border-line bg-raised px-1.5 font-mono text-10h text-mute">
     {children}
   </kbd>
 )

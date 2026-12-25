@@ -1,16 +1,21 @@
 import clsx from 'clsx'
 import { ShieldCheck } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 
 import { editFinding, postFindings } from '../../lib/api'
+import { answerConfirm } from '../../lib/cards'
 import { usePanel } from '../../lib/route'
+import { usePersistent } from '../../lib/store'
 import { Cmd } from '../../ui/cmd'
+import { useRecordRow } from '../../ui/desk-keys'
 import { Fold } from '../../ui/fold'
 import { useHeld } from '../../ui/held'
 import { Tag } from '../../ui/marks'
 import { Empty, Section } from '../../ui/section'
+import { mrIid } from '../inspector/cards'
 
 import type { Finding, Tone } from '../../lib/types'
+import type { MenuItem } from '../../ui/menu'
 
 export const SEVERITY_TONE: Record<string, Tone> = {
   blocker: 'fail',
@@ -39,7 +44,7 @@ function blobUrl(mr: string, sha: string, f: Finding) {
 
 function Where({ f, url }: { f: Finding; url: string }) {
   const text = f.path ? `#${f.n} ${f.path}:${f.line}` : `#${f.n}`
-  const cls = 'min-w-0 font-mono text-[12px] break-all text-mute'
+  const cls = 'min-w-0 font-mono text-12 break-all text-mute'
   return url ? (
     <a href={url} target="_blank" rel="noreferrer" className={clsx(cls, 'hover:text-fg hover:underline')}>
       {text}
@@ -55,7 +60,7 @@ function Marks({ f }: { f: Finding }) {
   return (
     <>
       {!!f.confidence && (
-        <span className="text-[11.5px] text-mute tabular-nums" title={`Confidence ${f.confidence}%`}>
+        <span className="text-meta text-mute tabular-nums" title={`Confidence ${f.confidence}%`}>
           {f.confidence}%
         </span>
       )}
@@ -86,9 +91,27 @@ function FindingRow({ f, url, pick, draft, picked, held, onDraft, onSave, onPick
   const live = isLive(f)
   const editing = pick && live
   const dim = f.status === 'dropped' || f.status === 'refuted'
+  const comment = useRef<HTMLTextAreaElement>(null)
+  const mine = editing && !held
+  // After the menu has given the focus back to the row.
+  const write = () => void requestAnimationFrame(() => comment.current?.focus())
+  const reopens = pick && f.status === 'dropped' && !held
+  const acts: MenuItem[] = [
+    ...(mine
+      ? [
+          { label: 'Edit the comment', onSelect: write },
+          { label: 'Drop', onSelect: () => onStatus('dropped') },
+        ]
+      : []),
+    ...(reopens ? [{ label: 'Reopen', onSelect: () => onStatus('open') }] : []),
+    ...(url ? [{ label: 'Open the line', href: url }] : []),
+  ]
+  const mark = useRecordRow({ ...(mine && { enter: onPick, label: picked ? 'Unpick' : 'Pick' }), acts })
   return (
     <div
+      {...mark}
       id={'finding-' + f.n}
+      data-act-row
       className={clsx(
         'flex gap-2 border-t border-line first:border-t-0',
         panel ? 'px-3 py-2' : 'px-4 py-2.5',
@@ -96,21 +119,26 @@ function FindingRow({ f, url, pick, draft, picked, held, onDraft, onSave, onPick
       )}
     >
       {editing ? (
-        <input
-          type="checkbox"
-          checked={picked}
-          disabled={held}
-          onChange={onPick}
-          aria-label={'Pick finding ' + f.n}
-          className="mt-0.5 size-4 flex-none cursor-pointer accent-[var(--accent)] disabled:cursor-default"
-        />
+        <label
+          data-row-acts
+          className="contents phone:flex phone:w-11 phone:flex-none phone:items-start phone:justify-center phone:self-start"
+        >
+          <input
+            type="checkbox"
+            checked={picked}
+            disabled={held}
+            onChange={onPick}
+            aria-label={'Pick finding ' + f.n}
+            className="mt-0.5 size-4 flex-none cursor-pointer scroll-mb-28 accent-[var(--accent)] disabled:cursor-default"
+          />
+        </label>
       ) : (
-        <span aria-hidden className="w-4 flex-none" />
+        <span aria-hidden className="w-4 flex-none phone:w-11" />
       )}
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+        <div data-row-acts className="flex min-w-0 flex-wrap items-center gap-x-2">
           {!live && (
-            <span className={clsx('text-[12px] font-medium', dim ? 'text-mute' : 't-done tone')}>{statusWord(f)}</span>
+            <span className={clsx('text-12 font-medium', dim ? 'text-mute' : 't-done tone')}>{statusWord(f)}</span>
           )}
           <Where f={f} url={url} />
           <Marks f={f} />
@@ -137,17 +165,19 @@ function FindingRow({ f, url, pick, draft, picked, held, onDraft, onSave, onPick
         </div>
         {editing ? (
           <textarea
+            ref={comment}
+            data-row-acts
             value={draft}
             readOnly={held}
             onChange={e => onDraft(e.target.value)}
             onBlur={onSave}
             rows={2}
             aria-label={'Comment for finding ' + f.n}
-            className="field-sizing-content min-h-[3.25rem] w-full max-w-[60rem] resize-y rounded-lg border border-line bg-bg px-2.5 py-1.5 text-[13px] outline-none focus:border-accent/60"
+            className="field-sizing-content min-h-[3.25rem] w-full max-w-[60rem] resize-y rounded-lg border border-line bg-bg px-2.5 py-1.5 text-body outline-none focus:border-accent/60"
           />
         ) : (
           <Fold>
-            <p className="max-w-[60rem] text-[13px] break-words">{f.comment || f.text}</p>
+            <p className="max-w-[60rem] text-body break-words">{f.comment || f.text}</p>
           </Fold>
         )}
       </div>
@@ -164,64 +194,170 @@ function Group({ severity, count, lead }: { severity: string; count: number; lea
         panel ? 'px-3 py-1' : 'px-4 py-1.5',
       )}
     >
-      {lead ?? <span aria-hidden className="w-4 flex-none" />}
+      {lead ?? <span aria-hidden className="w-4 flex-none phone:w-11" />}
       <Tag tone={SEVERITY_TONE[severity] ?? 'idle'} title={SEVERITY_HINT[severity]}>
         {severity}
       </Tag>
-      <span className="text-[12px] text-faint tabular-nums">{count}</span>
+      <span className="text-12 text-faint tabular-nums">{count}</span>
     </div>
   )
 }
 
-// The findings by severity; `pick` (level review, waiting for the user) adds the checkboxes, drafts, Drop and Post.
-export function Findings({
-  id,
-  findings,
-  mr,
-  sha,
-  pick,
-  reload,
-  ask,
-}: {
+type Edits = { picked?: number[]; drafts: Record<number, string> }
+
+const NO_EDITS: Edits = { drafts: {} }
+
+// The typed comments not saved yet, by finding n.
+type Kept = Record<number, string>
+
+const NO_KEPT: Kept = {}
+
+type PicksProps = {
   ask?: number // the open pick's ask, whose hold its other answers share
   id: string
+  findings?: Finding[] // none while they load
+  reload: () => void
+  onPost?: () => void
+}
+
+// What the user picked and edited to post, kept per review and ask while its caller is mounted; the stored picks until
+// the first change. `signature` moves with what a Post sends.
+export function useFindingPicks({ id, findings: loaded, ask, reload, onPost }: PicksProps) {
+  const findings = loaded ?? []
+  const [edits, setEdits] = useState<Record<string, Edits>>({})
+  const hold = useHeld(ask)
+  const scope = `${id}:${ask ?? ''}`
+  const { picked, drafts } = edits[scope] ?? NO_EDITS
+  const edit = (to: (was: Edits) => Edits) => setEdits(all => ({ ...all, [scope]: to(all[scope] ?? NO_EDITS) }))
+  // '' drops the key.
+  const [stash, setStash] = usePersistent<Kept | ''>('draft:findings:' + scope, NO_KEPT)
+  const kept = stash || NO_KEPT
+  const keep = (to: (was: Kept) => Kept) =>
+    setStash(was => {
+      const next = to(was || NO_KEPT)
+      return Object.keys(next).length ? next : ''
+    })
+  const unkeep = (gone: (n: number, text: string) => boolean) =>
+    keep(was => Object.fromEntries(Object.entries(was).filter(([n, text]) => !gone(+n, text))))
+
+  const stored = findings.filter(f => f.picked).map(f => f.n)
+  const valueOf = (f: Finding) => hold.kept?.drafts?.[f.n] ?? drafts[f.n] ?? kept[f.n] ?? draftOf(f)
+  const live = findings.filter(isLive)
+  const chosen = (hold.kept?.chosen ?? picked ?? stored).filter(n => live.some(f => f.n === n))
+  const comments = Object.fromEntries(live.filter(f => chosen.includes(f.n)).map(f => [f.n, valueOf(f)]))
+
+  return {
+    chosen,
+    live: live.length,
+    loading: !loaded,
+    held: hold.held,
+    signature: JSON.stringify(comments),
+    valueOf,
+    write: (f: Finding, text: string) => {
+      edit(was => ({ ...was, drafts: { ...was.drafts, [f.n]: text } }))
+      if (text === draftOf(f)) unkeep(n => n === f.n)
+      else keep(was => ({ ...was, [f.n]: text }))
+    },
+    toggle: (ns: number[], on: boolean) =>
+      edit(was => {
+        const now = was.picked ?? stored
+        return { ...was, picked: on ? [...new Set([...now, ...ns])] : now.filter(n => !ns.includes(n)) }
+      }),
+    change: async (f: Finding, status: string) => {
+      if (await editFinding(id, f.n, { status })) reload()
+    },
+    save: async (f: Finding) => {
+      if (hold.held) return
+      const v = valueOf(f)
+      if (v === draftOf(f) || !(await editFinding(id, f.n, { comment: v }))) return
+      unkeep((n, text) => n === f.n && text === v)
+      reload()
+    },
+    post: async () => {
+      onPost?.()
+      const sent = { chosen, drafts: { ...kept, ...drafts } }
+      if (await hold.send(() => postFindings(id, comments, chosen), sent)) unkeep(n => chosen.includes(n))
+      reload()
+    },
+  }
+}
+
+export type FindingPicks = ReturnType<typeof useFindingPicks>
+
+// Why Post is off, if it is.
+export const postOff = ({ chosen, live, loading }: FindingPicks) => {
+  if (loading) return 'The findings are loading'
+  if (chosen.length) return undefined
+  return live ? 'Pick a finding to post' : 'No open finding to post'
+}
+
+// The line under the findings with Post; on a desk its second press names the comments and the MR, and a changed pick
+// or text asks for it anew.
+export function FindingsBar({ picks, mr }: { picks: FindingPicks; mr: string }) {
+  const panel = usePanel()
+  const n = picks.chosen.length
+  const iid = mrIid(mr)
+  const sure = answerConfirm('review', 'post', { key: 'Post', n, mr: iid && '!' + iid })
+  const [armed, setArmed] = useState(false)
+  return (
+    <div
+      className={clsx(
+        'sticky bottom-0 z-10 flex flex-none items-center justify-end gap-2 border-t border-line bg-panel/95 backdrop-blur',
+        panel ? 'px-3 py-2' : 'px-4 py-2.5',
+      )}
+    >
+      {armed && <span className="min-w-0 text-12h break-words text-fg">{sure}</span>}
+      <Cmd
+        key={picks.signature}
+        cmd=""
+        onPress={() => void picks.post()}
+        label={<span className="tabular-nums">Post {n}</span>}
+        tone="accent"
+        solid
+        outward={sure}
+        onArm={setArmed}
+        busy={picks.held}
+        inert={!n}
+        title={postOff(picks) ?? 'Post the picked findings as comments on the MR'}
+      />
+    </div>
+  )
+}
+
+type FindingsProps = PicksProps & {
   findings: Finding[]
   mr: string
   sha: string
   pick: boolean
-  reload: () => void
-}) {
-  const panel = usePanel()
-  const [drafts, setDrafts] = useState<Record<number, string>>({})
-  const [picked, setPicked] = useState<number[]>(() => findings.filter(f => f.picked).map(f => f.n))
-  const hold = useHeld(ask)
+  picks?: FindingPicks // of the caller, which draws the FindingsBar itself
+  cap?: ReactNode // the key that goes to them, on their head
+}
 
-  const valueOf = (f: Finding) => hold.kept?.drafts?.[f.n] ?? drafts[f.n] ?? draftOf(f)
-  const live = findings.filter(isLive)
-  const chosen = (hold.kept?.chosen ?? picked).filter(n => live.some(f => f.n === n))
-  const toggle = (ns: number[], on: boolean) =>
-    setPicked(p => (on ? [...new Set([...p, ...ns])] : p.filter(n => !ns.includes(n))))
+export function Findings({ picks, ...p }: FindingsProps) {
+  return picks ? <FindingList {...p} picks={picks} /> : <OwnFindings {...p} />
+}
 
-  const change = async (f: Finding, status: string) => {
-    if (await editFinding(id, f.n, { status })) reload()
-  }
-  const save = async (f: Finding) => {
-    if (hold.held) return
-    const v = valueOf(f)
-    if (v !== draftOf(f) && (await editFinding(id, f.n, { comment: v }))) reload()
-  }
-  const post = async () => {
-    const comments = Object.fromEntries(live.filter(f => chosen.includes(f.n)).map(f => [f.n, valueOf(f)]))
-    await hold.send(() => postFindings(id, comments, chosen), { chosen, drafts })
-    reload()
-  }
+function OwnFindings(p: FindingsProps) {
+  return <FindingList {...p} picks={useFindingPicks(p)} bar />
+}
 
+// The findings by severity; `pick` (level review, waiting for the user) adds the checkboxes, drafts, Drop and Post.
+function FindingList({
+  findings,
+  mr,
+  sha,
+  pick,
+  picks,
+  bar,
+  cap,
+}: FindingsProps & { picks: FindingPicks; bar?: boolean }) {
+  const { chosen, valueOf, toggle, held } = picks
   const groups = SEVERITIES.map(s => [s, findings.filter(f => f.severity === s)] as const).filter(([, fs]) => fs.length)
   const other = findings.filter(f => !SEVERITIES.includes(f.severity))
   if (other.length) groups.push(['other', other] as const)
 
   return (
-    <Section id="review-findings" title="Findings" count={findings.length} fixed flush>
+    <Section id="review-findings" title="Findings" count={findings.length} right={cap} fixed flush>
       {!findings.length && <Empty>No findings.</Empty>}
       {groups.map(([s, fs]) => {
         const open = fs.filter(isLive).map(f => f.n)
@@ -234,15 +370,18 @@ export function Findings({
               lead={
                 pick &&
                 open.length > 0 && (
-                  <input
-                    type="checkbox"
-                    checked={all}
-                    disabled={hold.held}
-                    onChange={() => toggle(open, !all)}
-                    aria-label={'Pick every ' + s}
-                    title="Pick all"
-                    className="size-4 flex-none cursor-pointer accent-[var(--accent)] disabled:cursor-default"
-                  />
+                  <label className="contents phone:flex phone:w-11 phone:flex-none phone:items-center phone:justify-center">
+                    <input
+                      type="checkbox"
+                      checked={all}
+                      disabled={held}
+                      onChange={() => toggle(open, !all)}
+                      aria-label={'Pick every ' + s}
+                      title="Pick all"
+                      data-pick-all
+                      className="size-4 flex-none cursor-pointer accent-[var(--accent)] disabled:cursor-default"
+                    />
+                  </label>
                 )
               }
             />
@@ -254,35 +393,17 @@ export function Findings({
                 pick={pick}
                 draft={valueOf(f)}
                 picked={chosen.includes(f.n)}
-                held={hold.held}
-                onDraft={v => setDrafts(d => ({ ...d, [f.n]: v }))}
-                onSave={() => void save(f)}
+                held={held}
+                onDraft={v => picks.write(f, v)}
+                onSave={() => void picks.save(f)}
                 onPick={() => toggle([f.n], !chosen.includes(f.n))}
-                onStatus={st => void change(f, st)}
+                onStatus={st => void picks.change(f, st)}
               />
             ))}
           </div>
         )
       })}
-      {pick && live.length > 0 && (
-        <div
-          className={clsx(
-            'sticky bottom-0 z-10 flex items-center justify-end gap-2 border-t border-line bg-panel/95 backdrop-blur',
-            panel ? 'px-3 py-2' : 'px-4 py-2.5',
-          )}
-        >
-          <Cmd
-            cmd=""
-            onPress={() => void post()}
-            label={<span className="tabular-nums">Post {chosen.length}</span>}
-            tone="accent"
-            solid
-            busy={hold.held}
-            inert={!chosen.length}
-            title={chosen.length ? 'Post the picked findings as comments on the MR' : 'Pick a finding to post'}
-          />
-        </div>
-      )}
+      {bar && pick && picks.live > 0 && <FindingsBar picks={picks} mr={mr} />}
     </Section>
   )
 }

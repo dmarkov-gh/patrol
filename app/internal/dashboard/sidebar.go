@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"patrol/internal/cmux"
 	"patrol/internal/dispatch"
 	"patrol/internal/features"
 	"patrol/internal/leader"
@@ -39,11 +40,12 @@ type (
 		Surface    string        `json:"surface,omitempty"`
 		NoDockPage bool          `json:"no_dock_page,omitempty"`
 		Page       string        `json:"page,omitempty"`
-		Wide       bool          `json:"wide,omitempty"`
-		WideRoute  string        `json:"wide_route,omitempty"`
-		Stale      bool          `json:"stale,omitempty"`
-		Ahead      int           `json:"ahead,omitempty"`
-		Files      int           `json:"files,omitempty"`
+		BridgeTab  bool          `json:"bridge_tab,omitempty"`
+		// BridgeSurface is the Bridge tab's surface id.
+		BridgeSurface string `json:"bridge_surface,omitempty"`
+		Stale         bool   `json:"stale,omitempty"`
+		Ahead         int    `json:"ahead,omitempty"`
+		Files         int    `json:"files,omitempty"`
 		// Reload is the reload a land left pending.
 		Reload *SideReload `json:"reload,omitempty"`
 		// Worktrees are the worktrees with an owner or a devkube lease, for the workspace rows.
@@ -74,6 +76,7 @@ type (
 		Task      string       `json:"task,omitempty"`
 		Title     string       `json:"title,omitempty"`
 		Workspace string       `json:"workspace,omitempty"`
+		Surface   string       `json:"surface,omitempty"`
 		Wind      string       `json:"wind,omitempty"`
 		WindAt    int64        `json:"wind_at,omitempty"`
 	}
@@ -88,6 +91,8 @@ type (
 		PlannerAsks, Asks              bool
 		Visible, Idle, Stopped, Deploy bool
 		PartRows                       []SidePart
+		// Progress are a led epic's closed tasks and its next one.
+		Progress []string
 	}
 
 	// SideLeader is a leader's row: its intake, Used of Slots, Busy steps running, Asking the user, Queued messages.
@@ -215,7 +220,8 @@ func sidebarOf(n *Board) Sidebar {
 	s := Sidebar{
 		Name: n.Name, State: n.State, Beat: n.Beat, BeatEvery: n.BeatEvery,
 		Stop: n.Stop != nil, StopAfter: n.StopAfter, Dashboard: n.Dashboard != "",
-		Surface: n.Surface, NoDockPage: n.NoDockPage, Page: n.Page, Wide: n.Wide, WideRoute: n.WideRoute, Stale: n.Stale,
+		Surface: n.Surface, NoDockPage: n.NoDockPage, Page: n.Page, BridgeTab: n.BridgeTab, BridgeSurface: n.BridgeSurface,
+		Stale: n.Stale,
 		Ahead: len(n.Ahead), Files: n.Files,
 	}
 
@@ -249,7 +255,7 @@ func sideSessions(n *Board, s *Sidebar) {
 
 		if chat || x.Wind != "" {
 			s.Sessions = append(s.Sessions, SideSession{Name: x.Name, Kind: x.Kind, Task: x.Task, Title: x.Title,
-				Workspace: x.Workspace, Wind: x.Wind, WindAt: x.WindAt})
+				Workspace: x.Workspace, Surface: x.Surface, Wind: x.Wind, WindAt: x.WindAt})
 		}
 
 		if l, ok := n.Now[x.Name]; ok && chat {
@@ -425,7 +431,7 @@ func sideTasks(n *Board) []sideTask {
 
 	for k := range n.Tasks {
 		t := &n.Tasks[k]
-		if !sideListed(t, &n.Statuses) {
+		if !sideListed(t, &n.Statuses, n.Holds[t.Key]) {
 			continue
 		}
 
@@ -456,8 +462,12 @@ func compareKeys(a, b string) int {
 }
 
 // sideListed says the sidebar lists the task: it is done and not yet released with Jira status In Progress,
-// or active with Jira status In Progress or done.
-func sideListed(t *tasks.Task, st *tasktracker.Statuses) bool {
+// or active with Jira status In Progress or done, or a finished epic, or one that waits for the user's tick.
+func sideListed(t *tasks.Task, st *tasktracker.Statuses, holds []string) bool {
+	if t.EpicFinished(st) || tickDue(t, st, holds) {
+		return true
+	}
+
 	if releaseOpen(t, st) {
 		status, _ := taskStatus(t, st.Start)
 
@@ -479,14 +489,27 @@ func (r *sideTask) fill(n *Board, t *tasks.Task, pending int) {
 
 	for k := range r.PartRows {
 		p := &r.PartRows[k]
-		if p.Step != labelAwaitMerge || p.MR == "" {
+		if p.Step != labelAwaitMerge && p.Step != tracker.StepTeamReview || p.MR == "" {
 			continue
 		}
 
-		if i := slices.IndexFunc(n.MRs, func(m mrwatch.MROut) bool { return m.URL == p.MR }); i >= 0 {
+		i := slices.IndexFunc(n.MRs, func(m mrwatch.MROut) bool { return m.URL == p.MR })
+
+		switch {
+		case i < 0:
+		case p.Step == labelAwaitMerge:
 			p.Blocked = mergeBlock(&n.MRs[i])
+			_, p.Tone = pipelineState(&n.MRs[i])
+		default:
+			// A part of class you may wait for the user's answer, not for reviewers.
+			label, tone := teamState(&n.MRs[i])
+			if p.Class != ClassYou || label != labelAwaitReview && label != labelApprovalReset {
+				p.Blocked, p.Tone = label, tone
+			}
 		}
 	}
+
+	r.Progress = epicProgress(t, &n.Statuses)
 
 	r.Visible = taskVisible(t, r.PartRows, n.PartAsks[t.Key], pending)
 	r.Idle = r.Visible && !t.Stopped && !taskMoved(t, r.PartRows, n.PartAsks[t.Key], pending)
@@ -507,7 +530,7 @@ func (r *sideTask) markProdDeploy(n *Board, key string) {
 
 		for k := range r.PartRows {
 			if p := &r.PartRows[k]; p.MR == rel.URL {
-				p.Class, p.Step, p.Blocked, held = ClassYou, labelProdWaits, "", true
+				p.Class, p.Step, p.Blocked, p.Tone, held = ClassYou, labelProdWaits, "", "", true
 			}
 		}
 
@@ -516,14 +539,33 @@ func (r *sideTask) markProdDeploy(n *Board, key string) {
 	}
 }
 
-// keepUnreleased shows a done task until its release; it asks the user once the release is due.
+// keepUnreleased shows a done task until its release; it asks the user once the release or a tick is due.
 func (r *sideTask) keepUnreleased(n *Board, t *tasks.Task) {
-	if !releaseOpen(t, &n.Statuses) {
+	holds := n.Holds[t.Key]
+
+	due := tickDue(t, &n.Statuses, holds)
+	if !due && !releaseOpen(t, &n.Statuses) {
 		return
 	}
 
 	r.Visible, r.Idle = true, false
-	r.Asks = r.Asks || releaseWaits(t, &n.Statuses, n.Holds[t.Key]) || nextWaits(n.Holds[t.Key])
+	r.Asks = r.Asks || due || releaseWaits(t, &n.Statuses, holds)
+}
+
+// epicProgress is "done/total" of a led epic's tasks, then the number of the first open one nothing blocks.
+func epicProgress(t *tasks.Task, st *tasktracker.Statuses) []string {
+	if !t.Led || len(t.Children) == 0 {
+		return nil
+	}
+
+	done, next := t.Progress(st)
+
+	out := []string{fmt.Sprintf("%d/%d", done, len(t.Children))}
+	if next != nil {
+		out = append(out, "next "+next.Key[strings.LastIndex(next.Key, "-")+1:])
+	}
+
+	return out
 }
 
 func (r *sideTask) route() string { return taskPages + "/" + r.Key }
@@ -551,12 +593,17 @@ func (r *sideTask) row(n *Board) features.SidebarRow {
 		row.Right = append(row.Right, features.SidebarWord{Text: labelProdWaits, Tone: features.ToneYou})
 	}
 
+	for _, word := range r.Progress {
+		row.Right = append(row.Right, features.SidebarWord{Text: word, Tone: features.ToneIdle})
+	}
+
 	if n.Browse != "" {
 		row.Menu = append(row.Menu, features.SidebarAction{Label: "Open in Jira", URL: n.Browse + r.Key})
 	}
 
 	if s := taskSession(n, session.KindPlanner, r.Key); s != nil && s.Workspace != "" {
 		row.Workspace.ID, row.Workspace.Mode = s.Workspace, features.WorkspaceBell
+		row.Workspace.Surface = sharedTab(n, s, cmux.OwnWorkspace())
 	}
 
 	return row
@@ -570,7 +617,20 @@ func (r *sideTask) chatRow(n *Board) (features.SidebarRow, bool) {
 	}
 
 	return features.SidebarRow{Key: "x:" + s.Name, Level: 1, Text: "Research chat", Route: r.route(), OnPage: !r.Visible,
-		Workspace: &features.SidebarWorkspace{ID: s.Workspace, Mode: features.WorkspaceRow}}, true
+		Workspace: &features.SidebarWorkspace{ID: s.Workspace, Mode: features.WorkspaceRow,
+			Surface: sharedTab(n, s, cmux.OwnWorkspace())}}, true
+}
+
+// sharedTab is the tab of s where patrol, in its workspace own, or another session shares its workspace, else "": a tab
+// id on every row would not fit one cmux event, and alone s has the workspace's terminal.
+func sharedTab(n *Board, s *session.Session, own string) string {
+	if s.Workspace == own || slices.ContainsFunc(n.Sessions, func(x session.Session) bool {
+		return x.Name != s.Name && x.Workspace == s.Workspace
+	}) {
+		return s.Surface
+	}
+
+	return ""
 }
 
 // taskSession is the task's running session of kind.
@@ -585,7 +645,7 @@ func taskSession(n *Board, kind session.Kind, key string) *session.Session {
 // partRow is an open part; a quiet one and each part of a task that is not visible show only on the task's pages.
 func (r *sideTask) partRow(p *SidePart) features.SidebarRow {
 	row := features.SidebarRow{Key: fmt.Sprintf("p:%d", p.ID), Shape: features.RowPart, Level: 1, Tone: partTone(p), Text: p.Name,
-		Status: p.Step, Sub: p.Blocked, Route: fmt.Sprintf("%s/part/%d", r.route(), p.ID)}
+		Status: cmp.Or(p.Blocked, p.Step), Route: fmt.Sprintf("%s/part/%d", r.route(), p.ID)}
 
 	if !r.Visible || quietPart(p) {
 		row.OnPage, row.Lit = true, []string{r.route()}
@@ -611,7 +671,9 @@ func partTone(p *SidePart) string {
 		return features.ToneYou
 	case p.Class == ClassStalled:
 		return features.ToneFail
-	case p.Step == tracker.StepTeamReview:
+	case p.Tone != "":
+		return p.Tone
+	case p.Step == tracker.StepTeamReview || p.Blocked != "":
 		return features.ToneTeam
 	case p.Class == ClassWork || p.Class == ClassSoon:
 		return features.ToneWork
@@ -688,13 +750,4 @@ func reviewTone(status string) string {
 	}
 
 	return features.ToneIdle
-}
-
-// shownPage is the route on screen: the wide tab's in wide mode, else the Dock's.
-func shownPage(s *Sidebar) string {
-	if s.Wide && s.WideRoute != "" {
-		return s.WideRoute
-	}
-
-	return s.Page
 }

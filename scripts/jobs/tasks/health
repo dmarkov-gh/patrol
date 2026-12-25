@@ -1,0 +1,10 @@
+#!/bin/zsh
+# New findings about the foreman's board: circles, repeats, idling, figures off its usual level.
+cd ${0:A:h:h:h:h}
+# A second --job run prints nothing, so the error comes from this one.
+err=$(mktemp) || exit 1
+out=$(bin/patrol health foreman --job 2>$err) || { print -r -- "health failed: $(<$err)"; rm -f $err; exit 1 }
+rm -f $err
+[[ -z $out ]] && exit 0
+print -r -- $out
+exit 1

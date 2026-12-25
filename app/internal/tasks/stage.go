@@ -15,7 +15,7 @@ const (
 	StageDesign   = "design"
 	StageParts    = "parts"
 	StageRelease  = "release"
-	StageDone     = "done"
+	StageDone     = tracker.TaskDone
 )
 
 // Stages lists the stages in their order.

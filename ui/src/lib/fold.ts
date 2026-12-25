@@ -1,7 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
-import { usePanel } from './panel'
-
 const LEGACY = 'patrol:fold:'
 
 const open = new Map<string, boolean>()
@@ -26,9 +24,7 @@ export function resetFolds() {
   ids.forEach(notify)
 }
 
-export function useFold(id: string, initial?: boolean): [boolean, (value: boolean) => void] {
-  const panel = usePanel()
-  const fallback = initial ?? !panel
+export function useFold(id: string): [boolean, (value: boolean) => void] {
   const subscribe = useCallback(
     (fn: () => void) => {
       let set = listeners.get(id)
@@ -42,8 +38,8 @@ export function useFold(id: string, initial?: boolean): [boolean, (value: boolea
   )
   const value = useSyncExternalStore(
     subscribe,
-    () => open.get(id) ?? fallback,
-    () => fallback,
+    () => open.get(id) ?? false,
+    () => false,
   )
   const set = useCallback((v: boolean) => setFold(id, v), [id])
   return [value, set]

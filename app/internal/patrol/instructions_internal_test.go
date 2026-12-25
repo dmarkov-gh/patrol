@@ -170,6 +170,18 @@ func TestStepInstructWiring(t *testing.T) {
 	if !errors.Is(err, instruction.ErrTarget) || !strings.Contains(err.Error(), "field repos") {
 		t.Errorf("a request without repos: %v, want the field named", err)
 	}
+
+	id, err := p.stepRoute(ctx, tracker.RoleReviewer, leader, "a", "log the budget", "From #7 reviewer, step review.")
+	noErr(t, err)
+
+	if same, serr := p.stepRoute(ctx, tracker.RoleReviewer, leader, "a", "log the budget", ""); id == 0 || same != 0 || serr != nil {
+		t.Errorf("routed %d, then %d %v; want an id, then 0", id, same, serr)
+	}
+
+	block := p.proposalBlock(ctx, tracker.RoleReviewer, tracker.StepReview, &tracker.Item{ID: 7, Kind: tracker.KindPart, Repo: "b"})
+	if !strings.Contains(block, fmt.Sprintf("#%d [", id)) {
+		t.Errorf("the block lacks request #%d filed from the part:\n%s", id, block)
+	}
 }
 
 func TestInstructionSchemaByProposer(t *testing.T) {

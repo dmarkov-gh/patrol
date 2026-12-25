@@ -27,7 +27,7 @@ export function leaderRunSpot(b: Board, role: string): GridSpot | false {
       <Spot key="run" anchor="run" icon={Mail} label={label} text={count}>
         <Lane go={false} icon={Mail} />
       </Spot>,
-      { label },
+      { label, chip: { text: count } },
     )
   }
   const c = leaderCritter(b, role)
@@ -36,9 +36,9 @@ export function leaderRunSpot(b: Board, role: string): GridSpot | false {
     <Spot key="run" anchor="run" icon={Mail} label={label} text={runWord(open)}>
       <span className="flex min-w-0 items-end gap-1.5">
         <Critter kind={c.kind} name={c.name} mood="busy" size={28} />
-        {count && <span className="pb-1 text-[11.5px] text-mute">{count}</span>}
+        {count && <span className="pb-1 text-meta text-mute">{count}</span>}
       </span>
     </Spot>,
-    { label, busy: true },
+    { label, busy: true, chip: { text: count ?? runWord(open) } },
   )
 }

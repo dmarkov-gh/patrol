@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
 
 	"patrol/sdk"
@@ -77,13 +79,14 @@ type Host interface {
 	machine.Owners
 }
 
-// Deps is how the job runs macmon, ps and top; a nil Run runs them.
+// Deps is how the job runs macmon, ps and top and reads the hottest CPU sensor in °C; a nil one does it for real.
 type Deps struct {
-	Run func(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
+	Run    func(ctx context.Context, env []string, name string, args ...string) ([]byte, error)
+	CPUMax func(ctx context.Context) (float64, error)
 }
 
-// Config is the limits over which a check's sample counts against it: the busiest CPU cluster's active share in percent,
-// the swap used in GiB, the memory pressure in percent and the CPU temperature in °C.
+// Config is the limits over which a check's sample counts against it: the active share of all CPU cores in percent,
+// the swap used in GiB, the memory pressure in percent and the hottest CPU sensor in °C.
 type Config struct {
 	CPUStop, SwapStop, PressureStop, TempStop int
 
@@ -97,12 +100,20 @@ type Machine struct {
 	h Host
 	c Config
 	d Deps
+
+	mu sync.Mutex
+	// stale rebuilds the pins when the reading they show ages out, so a stopped job cannot leave it up.
+	stale *time.Timer
 }
 
 // New is the module over h.
 func New(h Host, c Config, d Deps) *Machine {
 	if d.Run == nil {
 		d.Run = proc.OutputEnv
+	}
+
+	if d.CPUMax == nil {
+		d.CPUMax = machine.HottestCPU
 	}
 
 	return &Machine{h: h, c: c, d: d}
@@ -116,6 +127,7 @@ func Declaration() sdk.Module {
 			Label: "Machine",
 			Does:  []string{"samples CPU, power and RAM", "names the heaviest processes", "drops samples past 7 days"}})},
 		Sections: []sdk.BoardSection{{Key: KeyMachine, Routes: []string{routePatrol}, Keeper: true, View: (*MachineView)(nil)}},
+		Pins:     []sdk.Pin{{Name: pinTemperature, Sizes: []string{size1x1, size2x1, size4x2}}},
 		Reclaim: []sdk.Reclaim{{Class: classSamples, What: "machine samples and their processes past 7 days",
 			Owns: sdk.Owned{Tables: []string{"machine_sample", "machine_proc"}}}},
 	}
@@ -127,6 +139,7 @@ func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
 func (m *Machine) Module() sdk.Module {
 	mod := Declaration()
 	mod.Jobs[0].Run = m.sample
+	mod.Pins[0].Build = m.temperature
 
 	mod.Sections[0].Build = func(ctx context.Context) (any, error) {
 		return loadView(ctx, m.h.Store(Name).Read(), time.Now(), m.c.SwapStop)
@@ -156,6 +169,8 @@ func (m *Machine) sample(ctx context.Context) error {
 	procs, perr := m.procs(ctx, env)
 
 	if herr != nil && host == nil && procs == nil {
+		sdk.PushPins(m.h)
+
 		return errors.Join(herr, perr)
 	}
 
@@ -165,6 +180,7 @@ func (m *Machine) sample(ctx context.Context) error {
 	_, derr := repo.Prune(ctx, now.Add(-m.c.SampleKeep))
 
 	m.h.Push(KeyMachine)
+	sdk.PushPins(m.h)
 
 	var cerr error
 	if host != nil {
@@ -210,21 +226,27 @@ func (m *Machine) judge(ctx context.Context, h *machine.Host, now time.Time) err
 }
 
 func (m *Machine) cpu(h *machine.Host) verdict {
-	if len(h.Tiers) == 0 {
+	var (
+		active float64
+		cores  int
+	)
+
+	clusters := make([]string, 0, len(h.Tiers))
+
+	for _, t := range h.Tiers {
+		active += t.ActiveRatio * float64(t.Cores)
+		cores += t.Cores
+		clusters = append(clusters, fmt.Sprintf("%s cluster %.0f%%", t.Label, t.ActiveRatio*percent))
+	}
+
+	if cores == 0 {
 		return verdict{checkCPU, true, "no cluster in the sample"}
 	}
 
-	busiest := h.Tiers[0]
-	for _, t := range h.Tiers[1:] {
-		if t.ActiveRatio > busiest.ActiveRatio {
-			busiest = t
-		}
-	}
-
-	share := busiest.ActiveRatio * percent
+	share := active / float64(cores) * percent
 
 	return verdict{checkCPU, share <= float64(m.c.CPUStop),
-		fmt.Sprintf("%s cluster %.0f%% active, limit %d%%", busiest.Label, share, m.c.CPUStop)}
+		fmt.Sprintf("%.0f%% of all cores active, limit %d%%: %s", share, m.c.CPUStop, strings.Join(clusters, ", "))}
 }
 
 // memory is judged by the swap alone when the sample has no pressure.
@@ -242,10 +264,15 @@ func (m *Machine) memory(h *machine.Host) verdict {
 }
 
 func (m *Machine) thermal(h *machine.Host) verdict {
-	return verdict{checkThermal, h.CPUTemp <= float64(m.c.TempStop),
-		fmt.Sprintf("CPU %.0f°C, limit %d°C", h.CPUTemp, m.c.TempStop)}
+	temps := fmt.Sprintf("CPU average %.0f°C", h.CPUTemp)
+	if h.CPUMax > 0 {
+		temps = fmt.Sprintf("hottest CPU sensor %.0f°C, average %.0f°C", h.Hottest(), h.CPUTemp)
+	}
+
+	return verdict{checkThermal, h.Hottest() <= float64(m.c.TempStop), fmt.Sprintf("%s, limit %d°C", temps, m.c.TempStop)}
 }
 
+// host is what macmon and the SMC read; without the SMC it comes with the error.
 func (m *Machine) host(ctx context.Context, env []string) (*machine.Host, error) {
 	ctx, cancel := context.WithTimeout(ctx, m.c.MacmonTimeout)
 	defer cancel()
@@ -260,7 +287,12 @@ func (m *Machine) host(ctx context.Context, env []string) (*machine.Host, error)
 		return nil, err
 	}
 
-	return &h, nil
+	h.CPUMax, err = m.d.CPUMax(ctx)
+	if err != nil {
+		err = fmt.Errorf("sample the hottest CPU sensor: %w", err)
+	}
+
+	return &h, err
 }
 
 // procs are the heaviest processes with their owners and footprints; they come unowned when the owners cannot be read,

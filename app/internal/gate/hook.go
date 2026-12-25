@@ -85,6 +85,7 @@ const (
 	wordCd      = "cd"
 	wordPushd   = "pushd"
 	wordExec    = "exec"
+	wordAlias   = "alias"
 	wordExport  = "export"
 	wordLocal   = "local"
 	agentCoder  = "coder"
@@ -127,6 +128,8 @@ func judgeCall(cmd, name string, env Env) Decision { //nolint:gocritic // value,
 		if d := judgeAuditJudge(cmd); d.Verdict == Deny {
 			return d
 		}
+	} else if d := judgeUnnamed(cmd); d.Verdict == Deny {
+		return d
 	}
 
 	if d := judgeAsk(cmd, name, &env); d.Verdict != "" {
@@ -298,7 +301,7 @@ func judgeRole(cmd, role string, env *Env) Decision {
 	switch {
 	case verbIn(cmd, 0, m):
 		reason := stepRefusal(m, env.Roles, role, env.Worktree)
-		if role == agentCoder && (reason == expandArgMsg || reason == opaqueMsg) && markedReplace(cmd) {
+		if role == agentCoder && (reason == expandArgMsg || m.opaque) && markedReplace(cmd) {
 			reason = replaceMsg
 		}
 
@@ -517,13 +520,16 @@ func expandsAfterFlag(tool string, rest []word) bool {
 	return false
 }
 
-// dataTool takes names as data: a text search without `--pre`, echo, print, printf, printenv, git and `go env` without -w or -u.
+// dataTool takes names as data: a text search without `--pre`, `patrol issue find` by path, echo, print, printf,
+// printenv, git and `go env` without -w or -u.
 func dataTool(words []word) bool {
 	if search, pre := searchCall(words); search {
 		return !pre
 	}
 
 	switch path.Base(words[0].Text) {
+	case patrolBin:
+		return strings.Contains(words[0].Text, "/") && len(words) > 2 && words[1].Text == wordIssue && words[2].Text == wordFind
 	case wordEcho, wordPrint, wordPrintf, "printenv", toolGit:
 		return true
 	case wordGo:
@@ -792,8 +798,25 @@ func verbsText(verbs []string) string {
 	return strings.Join(out, ", ")
 }
 
-const opaqueMsg = "patrol policy: the command holds a word the gate cannot name as a command (an expanding command word, " +
-	"or a backtick or `$(` inside double quotes); single-quote such a pattern or run the inner command first" + guide
+const maxNamedWord = 60
+
+// opaqueMsg names the word the gate could not name and, for one split out of a heredoc body, that heredoc's reader.
+func opaqueMsg(word, reader string) string {
+	if r := []rune(word); len(r) > maxNamedWord {
+		word = string(r[:maxNamedWord]) + "…"
+	}
+
+	msg := "patrol policy: the gate cannot name the command word «" + word + "» (an expanding command word, " +
+		"or a backtick or `$(` inside double quotes); single-quote such a pattern or run the inner command first"
+	if reader != "" {
+		msg += ". It is in the body of the `" + reader + "` heredoc, which the gate reads as shell unless the heredoc " +
+			"stands alone: a `cat`, `tee` or `git commit -F -` reader on its own line (`cd DIR` may precede it), not " +
+			"piped, nothing after the delimiter; `python3` may follow other commands; no earlier function or alias may " +
+			"redefine the reader and no earlier `exec` may redirect"
+	}
+
+	return msg + guide
+}
 
 const expandArgMsg = "patrol policy: an argument holds an unquoted glob or expansion (`[…]`, `*`, `?`, `$`) " +
 	"the gate cannot read; single-quote it, as in --set 'a.b[0].c=d'" + guide
@@ -804,7 +827,7 @@ const wrappedPatrolMsg = "patrol policy: the command holds a path to the patrol 
 // verbOrOpaque is opaqueMsg when m refused on a word it cannot name, else the verb message.
 func verbOrOpaque(m *matcher, verbMsg string) string {
 	if m.opaque {
-		return opaqueMsg
+		return opaqueMsg(m.word, m.heredoc)
 	}
 
 	return verbMsg
@@ -817,7 +840,8 @@ func stepVerbMsg(tb *roles.Table, role, worktree string) string {
 	}
 
 	msg := "patrol policy: a " + role + " step runs only patrol " + verbsText(row.Verbs) +
-		", `--help` of any command, a bare `patrol` or group (`" + strings.Join(row.Groups, "`, `") + "`) and a part's `make`;" +
+		", `--help` of any command with no flags before it, a bare `patrol` or group (`" + strings.Join(row.Groups, "`, `") +
+		"`) and a part's `make`;" +
 		" `issue show`, `part show`, `review show` and `item show` look an item up"
 
 	if role == agentTester && worktree != "" {
@@ -1078,13 +1102,18 @@ func sessionVerbMsg(tb *roles.Table, name, role string) string {
 	row := sessionRow(tb, name, role)
 
 	act := ""
-	if role == roles.AgentChat {
+
+	switch role {
+	case roles.AgentChat:
 		act = "; it files issues, asks, instructions and messages and replies to `#ID` messages in the typed answer of " +
 			"`scripts/patrol agent act -f FILE`"
+	case roles.Planner:
+		act = "; work for another task goes to its planner with `scripts/patrol say KEY TEXT`"
 	}
 
 	return "patrol policy: " + label + " session runs only patrol " + verbsText(row.Verbs) +
-		", `--help` of any command and a bare `patrol` or group (`" + strings.Join(row.Groups, "`, `") + "`)" + act + guide
+		", `--help` of any command with no flags before it and a bare `patrol` or group (`" +
+		strings.Join(row.Groups, "`, `") + "`)" + act + guide
 }
 
 // judgeStepWrite denies a step session's write outside what its role may write.
@@ -1518,18 +1547,22 @@ func verbIn(cmd string, depth int, m *matcher) bool {
 
 	for _, sub := range c.Subs {
 		if verbIn(sub, depth+1, m) {
+			m.heredoc = cmp.Or(m.heredoc, c.SubDocs[sub])
+
 			return true
 		}
 	}
 
-	for _, sc := range c.Cmds {
-		if slices.ContainsFunc(sc.Vars, isSessionAssign) {
+	for i, sc := range c.Cmds {
+		if !m.unnamed && slices.ContainsFunc(sc.Vars, isSessionAssign) {
 			m.dropped = true
 
 			return true
 		}
 
 		if appliesCmd(sc.Words, depth, m) {
+			m.heredoc = cmp.Or(m.heredoc, c.CmdDocs[i])
+
 			return true
 		}
 	}
@@ -1546,11 +1579,14 @@ func isSessionAssign(w string) bool {
 // matcher takes a patrol call's arguments; strict, for a step, an expert call or an agent run, also takes a command it
 // cannot name, a stdin shell and a copy of bin/patrol (cwd resolves its path) as calls.
 type matcher struct {
-	fn     func([]string) bool
-	strict bool
-	bin    string
-	cwd    string
-	opaque bool // set when a command word the gate cannot name made it refuse
+	fn      func([]string) bool
+	strict  bool
+	unnamed bool // the session has no name, so a change of PATROL_SESSION is no refusal by itself
+	bin     string
+	cwd     string
+	opaque  bool   // set when a command word the gate cannot name made it refuse
+	word    string // that word as written
+	heredoc string // the reader of the heredoc body it is in
 
 	dropped bool // set when the refusal comes from a call that drops or reassigns PATROL_SESSION
 
@@ -1564,6 +1600,13 @@ func strictFor(fn func([]string) bool, env *Env) *matcher {
 	return &matcher{fn: fn, strict: true, bin: filepath.Join(env.Root, "bin", patrolBin), cwd: env.Cwd}
 }
 
+// drops notes whether a change of PATROL_SESSION refuses the call.
+func (m *matcher) drops(change bool) bool {
+	m.dropped = change && !m.unnamed
+
+	return m.dropped
+}
+
 func appliesCmd(ws []word, depth int, m *matcher) bool {
 	texts := make([]string, len(ws))
 	for i, w := range ws {
@@ -1575,7 +1618,7 @@ func appliesCmd(ws []word, depth int, m *matcher) bool {
 
 	keepAssigns(ws, texts)
 
-	bodies, line, drops := unwrap(texts)
+	bodies, line, drops := unwrap(texts, m.unnamed)
 	if drops {
 		m.dropped = true
 
@@ -1586,7 +1629,28 @@ func appliesCmd(ws []word, depth int, m *matcher) bool {
 		return verbIn(line, depth+1, m)
 	}
 
-	return slices.ContainsFunc(bodies, func(b []string) bool { return appliesBody(b, depth, m) })
+	return slices.ContainsFunc(bodies, func(b []string) bool {
+		refused := appliesBody(b, depth, m)
+		if refused && m.opaque && m.word == "" {
+			m.word = sourceWord(ws, texts, b)
+		}
+
+		return refused
+	})
+}
+
+// sourceWord is the word of ws behind the unknown command word of body: body's own place when unwrap cut it off the
+// end of texts, else the first expanding word.
+func sourceWord(ws []word, texts, body []string) string {
+	if i := len(texts) - len(body); i >= 0 && &texts[i] == &body[0] {
+		return ws[i].Text
+	}
+
+	if i := slices.IndexFunc(ws, func(w word) bool { return w.Expands }); i >= 0 {
+		return ws[i].Text
+	}
+
+	return body[0]
 }
 
 // keepAssigns leaves an expanding NAME=… operand of env in assignment shape, so unwrap skips it.
@@ -1626,13 +1690,9 @@ func appliesBody(texts []string, depth int, m *matcher) bool {
 	case base == wordCd || base == wordPushd:
 		return false
 	case base == "unset":
-		m.dropped = slices.Contains(rest, sessionVar)
-
-		return m.dropped
+		return m.drops(slices.Contains(rest, sessionVar))
 	case slices.Contains([]string{wordExport, wordDecl, wordTypeset, wordRO}, base):
-		m.dropped = declDrops(rest)
-
-		return m.dropped
+		return m.drops(declDrops(rest))
 	case base == "eval":
 		return verbIn(strings.Join(rest, " "), depth+1, m)
 	case slices.Contains(shellNames(), base):
@@ -1775,7 +1835,7 @@ const askWriteMsg = "patrol policy: an expert call writes nothing and an area ru
 
 func askMsg(row *roles.Row) string {
 	msg := "patrol policy: an expert call or area run runs of patrol only " + verbsText(row.Verbs) +
-		", `--help` of any command and a bare `patrol`"
+		", `--help` of any command with no flags before it and a bare `patrol`"
 	if len(row.Groups) != 0 {
 		msg += " or group (`" + strings.Join(row.Groups, "`, `") + "`)"
 	}
@@ -1920,12 +1980,15 @@ const designerRest = "`scripts/patrol preview diff [--only] [--out DIR] BEFORE A
 	"`scripts/patrol preview shift PAGE ROUTE...`, `git -C WORKTREE diff|status|log|show|grep ARGS` inside the prompt's " +
 	"worktree, or `grep OPTS PATTERN PATH…` there and in the main checkout's `ui/`, `docs/ui`, `docs/vocabulary.md` and " +
 	"`" + sandboxset.AgentsDir + "/" + agentDesigner + "/` (a mockup or design step's `grep` also reads its issue's " +
-	"sweep dir `_work/issues/sweeps/i<N>/` and dump dir `_work/issues/dumps/i<N>/`; a deep pass also runs " +
-	"`git diff|log|show ARGS -- PATHS` in the main checkout with PATHS under `ui/` and `docs/ui`; the main checkout's " +
-	"`app/` is not grepped: grep the worktree's copy in a step, else Read the file), with literal arguments, " +
-	"no chain, pipe, substitution, `$` or env prefix; read a file (the dump included) with Read instead of `cat` or " +
-	"`python3`, list files with Glob instead of `ls`, search with plain `grep` and no pipe, and write `.` for a `$` " +
-	"in a pattern" + guide
+	"sweep dir `_work/issues/sweeps/i<N>/` and dump dir `_work/issues/dumps/i<N>/`; a deep pass or expert call also " +
+	"runs `git diff|log|show ARGS -- PATHS` in the main checkout with PATHS under `ui/` and `docs/ui`; the main " +
+	"checkout's `app/` is not grepped: grep the worktree's copy in a step, else Read the file; a saved output under " +
+	"`tool-results/` is read with Read, not grepped), `ls OPTS PATH…` of those paths and " +
+	"`_work/shared/items/` (Sketch and shots folders included), `scripts/patrol issue show ID…` in an expert call or " +
+	"area run, with literal arguments, no chain, pipe, substitution, `$` or env prefix; read a file (the dump included) " +
+	"with Read instead of `cat` or `python3`, list files with `ls`, search with plain `grep` and no pipe, and write " +
+	"`.` for a `$` in a pattern; read the Sketch shots in `_work/shared/items/<parent>/sketch/` with Read: `grep` and " +
+	"`find` do not reach them" + guide
 
 const agentDesigner = "designer"
 
@@ -1940,8 +2003,8 @@ func designerSession(name string) bool {
 	return ok && (s.Kind == tracker.SessionArea || s.Kind == tracker.SessionAsk) && s.Agent == agentDesigner
 }
 
-// designerCall allows a designer session's plain preview diff, preview shift or lane read, and a step's sidebar shot;
-// it denies other Bash.
+// designerCall allows a designer session's plain preview diff, preview shift or lane read, a step's sidebar shot and
+// another session's issue show; it denies other Bash.
 func designerCall(cmd, name string, env *Env) (Decision, bool) {
 	if !designerSession(name) {
 		return Decision{}, false
@@ -1950,7 +2013,7 @@ func designerCall(cmd, name string, env *Env) (Decision, bool) {
 	_, step := stepRole(name)
 
 	c := split(cmd)
-	if step && plainSidebarShot(&c) || plainPreviewDiff(&c) || plainPreviewShift(&c) {
+	if step && plainSidebarShot(&c) || !step && plainIssueShow(&c) || plainPreviewDiff(&c) || plainPreviewShift(&c) {
 		return Decision{Verdict: Allow}, true
 	}
 
@@ -1958,7 +2021,7 @@ func designerCall(cmd, name string, env *Env) (Decision, bool) {
 		return d, true
 	}
 
-	if s, ok := tracker.ParseSession(name); ok && s.Kind == tracker.SessionArea && plainMainGit(&c, env) {
+	if !step && plainMainGit(&c, env) {
 		return Decision{Verdict: Allow}, true
 	}
 
@@ -1992,7 +2055,7 @@ const (
 	stdinOperand = "-"
 )
 
-// plainLaneRead is one plain read-only `grep` of the designer's readable paths, or `git` inside its lane.
+// plainLaneRead is one plain read-only `grep` or `ls` of the designer's readable paths, or `git` inside its lane.
 // The zero Decision is not a lane read.
 func plainLaneRead(c *call, env *Env) Decision {
 	words, ok := plainWords(c)
@@ -2009,9 +2072,51 @@ func plainLaneRead(c *call, env *Env) Decision {
 		if laneGrep(words[1:], env) {
 			return Decision{Verdict: Allow}
 		}
+	case toolLs:
+		if laneList(c.Cmds[0].Words[1:], env) {
+			return Decision{Verdict: Allow}
+		}
 	}
 
 	return Decision{}
+}
+
+// laneList is an ls with known flags and at least one path, each a designFile or inside the shared items.
+func laneList(args []word, env *Env) bool {
+	spec := readTools()[toolLs]
+
+	o, ok := spec.options(args)
+	if !ok || len(o.ops) == 0 {
+		return false
+	}
+
+	items := filepath.Join(env.Root, "_work", paths.SharedName, "items")
+
+	return !slices.ContainsFunc(o.ops, func(i int) bool {
+		p := args[i].Text
+		full := p
+
+		if !filepath.IsAbs(full) {
+			full = filepath.Join(env.Cwd, full)
+		}
+
+		// `..` after a symlink leaves the dir the cleaned path names.
+		return p == "" || dotDot(p) || !designFile(p, env) && !within(full, items)
+	})
+}
+
+// plainIssueShow is one literal `scripts/patrol issue show ID…` with numeric ids and nothing around it.
+func plainIssueShow(c *call) bool {
+	words, ok := plainWords(c)
+
+	const head = 3 // scripts/patrol issue show
+
+	if !ok || len(words) <= head || !slices.Contains([]string{scriptPatrol, "./" + scriptPatrol}, words[0]) ||
+		!slices.Equal(words[1:head], []string{wordIssue, subShow}) {
+		return false
+	}
+
+	return !slices.ContainsFunc(words[head:], func(w string) bool { return !isCount(w) })
 }
 
 // plainMainGit is one plain `git diff|log|show` in the main checkout, limited by `--` to pathspecs in ui/ or docs/ui.
@@ -2399,7 +2504,7 @@ func diffFlagWords(rest []string) int {
 	return 0
 }
 
-// plainWords is the words of a call that is one command of literal words, without redirect, background or assignment.
+// plainWords is the words of one literal command; a `scripts/patrol` one takes no `$`, which misses excludedCommands.
 func plainWords(c *call) ([]string, bool) {
 	if len(c.Cmds) != 1 || !loneCall(c) || !loneCommand(&c.Cmds[0]) {
 		return nil, false
@@ -2409,6 +2514,11 @@ func plainWords(c *call) ([]string, bool) {
 
 	for i, w := range c.Cmds[0].Words {
 		words[i] = w.Text
+	}
+
+	if len(words) > 0 && strings.TrimPrefix(words[0], "./") == scriptPatrol &&
+		slices.ContainsFunc(words, func(w string) bool { return strings.Contains(w, "$") }) {
+		return nil, false
 	}
 
 	return words, true
@@ -2424,10 +2534,10 @@ func loneCommand(sc *command) bool {
 	return sc.Sep == "" && !sc.Assigns && !sc.Redirects && len(sc.Vars) == 0 && !slices.ContainsFunc(sc.Words, notLiteral)
 }
 
-// notLiteral is a word with an expansion, a `$` or a backtick; an unquoted `--include=*.ts` glob is literal.
+// notLiteral is a word with an expansion or a backtick; an unquoted `--include=*.ts` glob is literal.
 func notLiteral(w word) bool {
 	if strings.ContainsAny(w.Text, "$`~") {
-		return w.Expands || strings.ContainsAny(w.Text, "$`")
+		return w.Expands || strings.Contains(w.Text, "`")
 	}
 
 	return w.Expands && !grepGlobOption(w.Text)
@@ -2599,6 +2709,7 @@ func BashHook(ctx context.Context, in io.Reader, out, errOut io.Writer, rec Reco
 			SessionID string          `json:"session_id"`
 			Cwd       string          `json:"cwd"`
 			ToolName  string          `json:"tool_name"`
+			ToolUseID string          `json:"tool_use_id"`
 			Input     json.RawMessage `json:"tool_input"`
 			ToolInput struct {
 				Command      string `json:"command"`
@@ -2633,15 +2744,17 @@ func BashHook(ctx context.Context, in io.Reader, out, errOut io.Writer, rec Reco
 		return answer(out, ForSession(env.Roles, judgeWrite(name, file, env), name))
 	}
 
-	if req.ToolName != "Bash" || req.ToolInput.Command == "" {
+	if req.ToolName != toolBash || req.ToolInput.Command == "" {
 		return nil
 	}
 
 	d := ForSession(env.Roles, judgeCall(req.ToolInput.Command, name, env), name)
 
+	kind, target := classify(req.ToolInput.Command, &env)
+
 	err := rec.Record(ctx, Call{
 		At: time.Now().Unix(), Session: name, Command: req.ToolInput.Command, Verdict: d.Verdict, Reason: d.Reason,
-		TookMS: tookSince(env.Start), Env: SnapshotOf(&env),
+		TookMS: tookSince(env.Start), Env: SnapshotOf(&env), ToolUseID: req.ToolUseID, Kind: kind, Target: target,
 	})
 	if err != nil {
 		_, _ = fmt.Fprintln(errOut, "patrol: audit:", err)

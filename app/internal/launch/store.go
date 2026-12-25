@@ -140,10 +140,15 @@ func (s *Store) ByTask(ctx context.Context, task, kind string) ([]Launch, error)
 	return s.list(ctx, `WHERE task_key = ? AND kind = ? ORDER BY id`, task, kind)
 }
 
+// Open are the launches not done, oldest first.
+func (s *Store) Open(ctx context.Context) ([]Launch, error) {
+	return s.list(ctx, `WHERE done = 0 ORDER BY id`)
+}
+
 // Collect rereads the transcripts that grew since the last read; a launch whose conversation is no longer live and
 // did not grow is done.
 func (s *Store) Collect(ctx context.Context, live func(session, claudeID string) bool) error {
-	open, err := s.list(ctx, `WHERE done = 0 ORDER BY id`)
+	open, err := s.Open(ctx)
 	if err != nil {
 		return err
 	}

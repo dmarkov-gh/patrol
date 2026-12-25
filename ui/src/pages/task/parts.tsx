@@ -1,7 +1,7 @@
 import { roleInfo } from '../../lib/registry'
 import { openAsk, statusLine, totalsOf } from '../../lib/cards'
 import { href, usePanel } from '../../lib/route'
-import { useLoadedBoard, useNow } from '../../lib/store'
+import { useBoard, useLoadedBoard, useNow } from '../../lib/store'
 import { byModel, Critter } from '../../scene/critter'
 import { Empty } from '../../ui/section'
 import { StageTrack } from '../leader/compact'
@@ -17,14 +17,15 @@ import {
   doerTone,
   partLabel,
   partOpen,
+  partStep,
   partTo,
   partTone,
   routeSteps,
   stepFailed,
-  stepName,
   waitsOnPeople,
 } from './part-route'
 
+import type { MRRow } from '../../api/web'
 import type { ItemView, Step } from '../../lib/cards'
 
 const BOARD_TILE = 14 // the foreman board's tile size: critter only, as on the issues board
@@ -55,14 +56,14 @@ const cellStatus = (c: Cell): CellStatus =>
 const skipTip = (step: string) => `no ${step} step for this part`
 
 // A step's tip: the open ask, its status line over the current attempt, what its last run said.
-function stepTip(part: ItemView, c: Cell) {
+function stepTip(part: ItemView, c: Cell, mrs?: MRRow[]) {
   const runs = (part.steps ?? []).filter(s => s.step === c.step && s.attempt === part.attempt)
   const last = runs.at(-1)
   const why = part.extra?.skips?.[c.step]
   if (why && (c.status === 'skipped' || last?.result === 'skipped')) return `skipped by you: ${why}`
   if (c.status === 'skipped') return skipTip(c.step)
-  const said = last ? stepSaid(last.output) : ''
-  const name = c.status === 'current' ? stepName(c.step) : c.step
+  const said = last ? stepSaid(last.output) || excerpt(part.trail?.find(h => h.id === last.id)?.said ?? '') : ''
+  const name = c.status === 'current' ? partStep(part, mrs) : c.step
   const status = last ? statusLine(name, runs) : `${name} · ${c.status}`
   const line = said ? `${status}\n\n${said}` : status
   const ask = c.status === 'current' && part.state === 'asking' ? openAsk(part) : undefined
@@ -70,7 +71,7 @@ function stepTip(part: ItemView, c: Cell) {
 }
 
 // A part's lane over `steps`: the doer over the step it runs, a doer's head for the track.
-function partLane(p: ItemView, steps: string[], size: number, clock: number): StageLane {
+function partLane(p: ItemView, steps: string[], size: number, clock: number, mrs?: MRRow[]): StageLane {
   const run = doerStep(p, clock)
   const now = clock / 1000
   return {
@@ -84,7 +85,7 @@ function partLane(p: ItemView, steps: string[], size: number, clock: number): St
       .join('\n\n'),
     to: partTo(p.task ?? '', p),
     at: steps.indexOf(currentStep(p)),
-    label: stepName(currentStep(p)),
+    label: partStep(p, mrs),
     tone: partTone(p),
     asks: p.state === 'asking',
     doers: run && <Doer s={run} size={size} />,
@@ -97,7 +98,7 @@ function partLane(p: ItemView, steps: string[], size: number, clock: number): St
     failed: st => stepFailed(p, st),
     tips: st => {
       const c = p.route?.find(r => r.step === st)
-      return c ? stepTip(p, c) : skipTip(st)
+      return c ? stepTip(p, c, mrs) : skipTip(st)
     },
   }
 }
@@ -107,13 +108,14 @@ function partLane(p: ItemView, steps: string[], size: number, clock: number): St
 export function RouteStepper({ part }: { part: ItemView }) {
   const route = part.route ?? []
   const steps = route.map(c => c.step)
-  const l = partLane(part, steps, 22, useNow(1000))
+  const mrs = useBoard()?.mrs
+  const l = partLane(part, steps, 22, useNow(1000), mrs)
   return (
     <StageTrack
       t={{
         ...trackOf(l, steps),
         done: n => route[n].status === 'done',
-        peek: n => <span className="whitespace-pre-line">{stepTip(part, route[n])}</span>,
+        peek: n => <span className="whitespace-pre-line">{stepTip(part, route[n], mrs)}</span>,
       }}
       head={l.head}
     />
@@ -127,7 +129,7 @@ export function PartLanes({ parts, taskKey }: { parts: ItemView[]; taskKey: stri
   const clock = useNow(1000)
   const order = b.registry.routes.find(r => r.kind === 'part')?.steps ?? []
   const steps = routeSteps(parts, order)
-  const lanes = parts.map(p => ({ ...partLane(p, steps, size, clock), to: partTo(taskKey, p) }))
+  const lanes = parts.map(p => ({ ...partLane(p, steps, size, clock, b.mrs), to: partTo(taskKey, p) }))
   return <StageLanes lanes={lanes} stages={steps} max={lanes.length} />
 }
 
@@ -140,10 +142,11 @@ export function PartMiniLanes({ parts, taskKey }: { parts: ItemView[]; taskKey: 
   const order = b.registry.routes.find(r => r.kind === 'part')?.steps ?? []
   const open = parts.filter(partOpen)
   const steps = routeSteps(open, order)
-  const lanes = open.map(p => ({ ...partLane(p, steps, size, clock), to: partTo(taskKey, p) }))
+  const lanes = open.map(p => ({ ...partLane(p, steps, size, clock, b.mrs), to: partTo(taskKey, p) }))
   return (
-    <div className="flex items-start gap-3">
-      <div className="min-w-0 flex-1">
+    <div className="flex min-w-0 flex-wrap items-start justify-end gap-3 phone:flex-col phone:flex-nowrap phone:items-stretch">
+      {/* No min-w-0: the lanes' content width is what sends the board below them; a ref cuts only past a full line. */}
+      <div className="max-w-full flex-1 [&_a]:shrink">
         <StageLanes mini lanes={lanes} stages={steps} />
       </div>
       <MiniBoard
@@ -184,7 +187,7 @@ export function PartsSection({ parts, taskKey }: { parts: ItemView[]; taskKey: s
     <section id="t-parts" className={panel ? undefined : 'card overflow-hidden'}>
       {parts.length ? (
         <div className="py-2.5">
-          {note && <p className="px-3 pb-2 text-[11.5px] text-mute">{note}</p>}
+          {note && <p className="px-3 pb-2 text-meta text-mute">{note}</p>}
           <div className="px-3">
             <PartLanes parts={parts} taskKey={taskKey} />
           </div>

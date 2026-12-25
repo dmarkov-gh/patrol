@@ -33,6 +33,7 @@ import (
 	"patrol/internal/mrwatch"
 	"patrol/internal/paths"
 	"patrol/internal/preview"
+	"patrol/internal/proc"
 	"patrol/internal/profile"
 	"patrol/internal/release"
 	"patrol/internal/reviews"
@@ -129,6 +130,46 @@ func TestUntrack(t *testing.T) {
 	})
 
 	checkJournal(t, p, "DEMO-1", tasks.Event{Kind: "deploy", Who: "user", Text: "untracked !7 charts"})
+
+	untrackWaitingPart(t, p)
+}
+
+// untrackWaitingPart untracks the MR of a part that waits at rollout.
+func untrackWaitingPart(t *testing.T, p *Patrol) {
+	t.Helper()
+
+	ctx := t.Context()
+	p.sessions = session.New(p.paths, p.db).WithRoles(rolestest.Must())
+	p.tracker = tracker.New(p.db)
+	p.runner = issueflow.Build(p.paths, p.tracker, p.sessions, &issueflow.Config{})
+
+	row := card.Row{Repo: "grp/svc", Branch: "AB-1-api", URL: rolloutMR}
+	noErr(t, p.cards.Create(ctx, &card.Card{Key: "AB-1", Title: "t", Worktrees: []card.Row{row}}, ""))
+	item, err := p.tasks.AddItem(ctx, "AB-1", &taskitem.Item{Kind: taskitem.KindRollout, Env: "prod", Service: "svc", Text: "logs"})
+	noErr(t, err)
+
+	part, _ := rolloutPart(t, p, true, rollouts.OK)
+
+	_, err = p.command(ctx, "untrack", rolloutMR)
+	noErr(t, err)
+
+	i, err := p.tracker.Get(ctx, part)
+	noErr(t, err)
+
+	steps, err := p.tracker.Steps(ctx, part, 0)
+	noErr(t, err)
+
+	if last := steps[len(steps)-1]; i.State != tracker.StateDone || last.Step != tracker.StepRollout || last.Result != tracker.ResSkipped {
+		t.Errorf("part %s, last step %s %s, want done with the rollout skipped", i.State, last.Step, last.Result)
+	}
+
+	items, err := p.tasks.Items(ctx, "AB-1")
+	noErr(t, err)
+
+	k := slices.IndexFunc(items, func(it taskitem.Item) bool { return it.ID == item })
+	if k < 0 || items[k].State != taskitem.StateDropped {
+		t.Errorf("items %+v, want the prod rollout item dropped", items)
+	}
 }
 
 func checkJournal(t *testing.T, p *Patrol, key string, want tasks.Event) {
@@ -1050,7 +1091,10 @@ func downBy(p *Patrol, feature string) string {
 		return ""
 	}
 
-	return p.holder(feature)
+	p.pauseMu.Lock()
+	defer p.pauseMu.Unlock()
+
+	return p.feat[feature].Holder
 }
 
 // stateIs tells that tasks is down by holder with issues live.
@@ -1434,11 +1478,27 @@ func TestAreaAskCommand(t *testing.T) {
 		}
 	}
 
-	for _, c := range []struct{ arg, state, answer string }{
-		{" done", area.AskDone, ""}, {" refused", area.AskRefused, ""}, {" reply -- not now", area.AskAnswered, "not now"},
+	options := []area.AskOption{{Key: "keep", Label: "Keep it"}, {Key: "drop", Label: "Drop it"}}
+
+	for _, c := range []struct {
+		arg, state, answer string
+		ask                area.Ask
+		bad                []string
+	}{
+		{" done", area.AskDone, "", area.Ask{}, nil}, {" refused", area.AskRefused, "", area.Ask{}, nil},
+		{" reply -- not now", area.AskAnswered, "not now", area.Ask{}, []string{" option keep"}},
+		{" option drop -- next week", area.AskAnswered, "Drop it: next week", area.Ask{Options: options, Pick: "keep"},
+			[]string{" option", " option gone", " done", " done keep"}},
 	} {
-		id, err := p.areaRuns().AddAsk(ctx, "keeper", 0, &area.Ask{Text: "ask " + c.state})
+		c.ask.Text = "ask" + c.arg
+		id, err := p.areaRuns().AddAsk(ctx, "keeper", 0, &c.ask)
 		noErr(t, err)
+
+		for _, bad := range c.bad {
+			if _, err = p.command(ctx, dispatch.CmdAreaAsk, strconv.FormatInt(id, 10)+bad); err == nil {
+				t.Errorf("answered %q", bad)
+			}
+		}
 
 		if _, err = p.command(ctx, dispatch.CmdAreaAsk, strconv.FormatInt(id, 10)+c.arg); err != nil {
 			t.Fatalf("%s: %v", c.arg, err)
@@ -1452,7 +1512,7 @@ func TestAreaAskCommand(t *testing.T) {
 		}
 	}
 
-	if q := queuedMessages(t, p); len(q) != 3 {
+	if q := queuedMessages(t, p); len(q) != 4 {
 		t.Errorf("queued %+v, want one outcome per answered ask", q)
 	}
 
@@ -1501,6 +1561,76 @@ func TestAnswerAskRoutesItemAsk(t *testing.T) {
 	q, err := p.areaRuns().Messages(ctx, tracker.RoleSteward, 10, false)
 	if err != nil || len(q) != 1 || !strings.Contains(q[0].Body, "#"+strconv.FormatInt(id, 10)) {
 		t.Errorf("messages %+v, %v, want one message naming the issue", q, err)
+	}
+}
+
+func TestAnswerAskApprovalWords(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := areaPatrol(t), t.Context()
+	p.runner = issueflow.Build(p.paths, p.tracker, p.sessions, &issueflow.Config{})
+	// A wontfix close drops the issue's refs in the root.
+	_, gerr := proc.Git(ctx, p.paths.Root, "init", "-q")
+	noErr(t, gerr)
+
+	asked := func(title string, approval bool) (id, ask int64) {
+		id, err := p.tracker.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser,
+			Title: title, Approvals: []tracker.Approval{{Bind: "before:code", By: tracker.ApproveUser}}})
+		noErr(t, err)
+
+		for _, to := range []tracker.State{tracker.StateGroomed, tracker.StateWorking} {
+			noErr(t, p.tracker.SetState(ctx, id, tracker.RolePatrol, to, tracker.Waiting{}))
+		}
+
+		ask, err = p.areaRuns().AddItemAsk(ctx, id, 0, &tracker.StepAsk{Text: title, Bind: "before:code"})
+		noErr(t, err)
+
+		if approval {
+			noErr(t, p.tracker.OpenApproval(ctx, id, "before:code", 1, tracker.StepPlan, ask, ""))
+		}
+
+		return id, ask
+	}
+
+	_, plain := asked("plain", false)
+
+	settles := func(id, ask int64, word, text, want string) {
+		noErr(t, p.AnswerAskWord(ctx, ask, word, text))
+
+		i, err := p.tracker.Get(ctx, id)
+		noErr(t, err)
+
+		if a := i.Approving("before:code"); a.Open || a.Answer != want {
+			t.Errorf("approval after %s: %+v", word, a)
+		}
+	}
+
+	for word, text := range map[string]string{"approve": "", "rework": "split it", "wontfix": "no need"} {
+		if err := p.AnswerAskWord(ctx, plain, word, text); !errors.Is(err, area.ErrAreas) {
+			t.Errorf("%s on a plain ask: %v", word, err)
+		}
+
+		id, ask := asked(word, true)
+
+		wrong := "why"
+		if text != "" {
+			wrong = " "
+		}
+
+		if err := p.AnswerAskWord(ctx, ask, word, wrong); !errors.Is(err, area.ErrAreas) {
+			t.Errorf("%s with text %q: %v", word, wrong, err)
+		}
+
+		settles(id, ask, word, text, word)
+	}
+
+	for _, c := range []struct{ word, text, want string }{
+		{area.VerdictDone, "", issueflow.Approve},
+		{area.VerdictReply, "split it", issueflow.Rework},
+		{area.VerdictRefused, "no need", issueflow.Wontfix},
+	} {
+		id, ask := asked(c.word, true)
+		settles(id, ask, c.word, c.text, c.want)
 	}
 }
 
@@ -2784,6 +2914,62 @@ func TestCommandSkipsNavigation(t *testing.T) {
 
 	if events := actsOf(t, p); len(events) != 0 {
 		t.Errorf("navigation journaled %+v", events)
+	}
+}
+
+func TestCloseOwn(t *testing.T) {
+	t.Setenv("CMUX_SURFACE_ID", "app")
+
+	const tabs = `{"surfaces":[{"id":"app","type":"terminal"},{"id":"b","type":"browser"},{"id":"mine","type":"terminal"}]}`
+
+	for _, c := range []struct { //nolint:paralleltest // the test sets env
+		name, workspace, reply string
+		fails                  bool
+		want                   []string
+	}{
+		{"a session beside patrol", "P", "echo '" + tabs + "'", false, []string{
+			"workspace-action --workspace P --action rename --title chats", `rpc surface.close {"surface_id":"b"}`,
+			"describe ", `rpc surface.close {"surface_id":"app"}`}},
+		{"a session elsewhere", "w", "echo '" + tabs + "'", false, []string{"workspace close --workspace P --force"}},
+		{"its tab gone", "P", `echo '{"surfaces":[{"id":"app","type":"terminal"}]}'`, false,
+			[]string{"workspace close --workspace P --force"}},
+		{"no list", "P", "exit 1", true, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := pauseTestPatrol(t)
+			p.workspace, p.sessions = "P", session.New(p.paths, p.db).WithRoles(rolestest.Must())
+			putSession(t, p, &session.Session{Name: "chat-1", Kind: session.KindChat, Workspace: c.workspace, Surface: "mine"})
+
+			log := filepath.Join(t.TempDir(), "calls")
+			ctx := testkit.FakeBin(t.Context(), t, "cmux",
+				"#!/bin/sh\n[ \"$2\" = surface.list ] && { "+c.reply+"; exit 0; }\necho \"$*\" >> '"+log+"'\n")
+
+			p.board.SetDescribe(func(_ context.Context, text string) error {
+				f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+				if err != nil {
+					return err
+				}
+
+				_, err = f.WriteString("describe " + text + "\n")
+
+				return errors.Join(err, f.Close())
+			})
+
+			if err := p.closeOwn(ctx); (err != nil) != c.fails {
+				t.Fatalf("closeOwn = %v", err)
+			}
+
+			data, _ := os.ReadFile(log)
+
+			var got []string
+			if len(data) > 0 {
+				got = strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			}
+
+			if !slices.Equal(got, c.want) {
+				t.Errorf("calls %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 

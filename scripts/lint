@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Usage: [PATROL_LINT_PROGRESS=SECONDS(60)] lint [fmt] [PKG…] — lints (or formats) app/ with app/.golangci.yml; PKG
-# defaults to ./..., which lints only the packages whose own files changed since a green run
+# defaults to ./..., which lints only the packages whose own files or imported declarations changed since a green run
 set -euo pipefail
 cd ${0:A:h:h}/app
 if [[ ${1-} == fmt ]]; then

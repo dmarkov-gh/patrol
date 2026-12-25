@@ -5,13 +5,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"patrol/internal/flow"
 	"patrol/internal/flowtest"
+	"patrol/internal/journal"
 	"patrol/internal/proc"
 	"patrol/internal/tasks"
 	"patrol/internal/tracker"
@@ -172,6 +176,69 @@ func TestBareWorkingPartStartsNoStep(t *testing.T) {
 	}
 }
 
+func TestPartNotReadyLoggedThenStarts(t *testing.T) {
+	t.Parallel()
+
+	r, f := newRig(t)
+	partRepos(t, r)
+
+	f.Answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Add api", Report: "done"})
+	f.Answers[tracker.RoleReviewer] = ans(tracker.ResOpen, &tracker.Output{Report: "open"})
+
+	var lines []string
+
+	ready := false
+	r.St.OnReady = func(tracker.Kind) bool { return ready }
+	r.St.OnNotReady = func(tracker.Kind) string { return "check unlocked fails" }
+	r.St.OnSayItem = func(_ int64, format string, args ...any) {
+		if line := fmt.Sprintf(format, args...); strings.Contains(line, "not ready") {
+			lines = append(lines, line)
+		}
+	}
+
+	part := filePart(t, r, "api", tracker.SizeS)
+	r.Take(t, &part)
+
+	st, err := r.T.StartStep(t.Context(), part.ID, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
+	if err == nil {
+		_, err = r.T.EndStep(t.Context(), st.ID, &tracker.End{Result: tracker.ResDone, Output: tracker.Output{Subject: "Add api"}})
+	}
+
+	noErr(t, err)
+
+	before, err := r.T.Steps(t.Context(), part.ID, 0)
+	noErr(t, err)
+
+	r.Ticks(t, 2)
+
+	held, err := r.T.Steps(t.Context(), part.ID, 0)
+	noErr(t, err)
+
+	if len(held) != len(before) {
+		t.Fatalf("steps %+v started while not ready", held[len(before):])
+	}
+
+	const why = "parts are not ready: check unlocked fails"
+
+	d, _, err := r.T.Decision(t.Context(), part.ID)
+	noErr(t, err)
+
+	if want := []string{fmt.Sprintf("foreman: #%d %s", part.ID, why)}; d.Reason != why || !slices.Equal(lines, want) {
+		t.Errorf("reason %q, lines %q; want %q logged once", d.Reason, lines, why)
+	}
+
+	ready = true
+
+	r.Ticks(t, 2)
+
+	after, err := r.T.Steps(t.Context(), part.ID, 0)
+	noErr(t, err)
+
+	if len(after) == len(before) {
+		t.Errorf("no step started once ready")
+	}
+}
+
 func TestCommentOnANewPartReachesTheForeman(t *testing.T) {
 	t.Parallel()
 
@@ -292,6 +359,59 @@ func TestPartSyncBeforePlanAfterDep(t *testing.T) {
 	}
 }
 
+// hungWorktrees syncs until its ctx ends.
+type hungWorktrees struct{ gitWorktrees }
+
+func (hungWorktrees) SyncWorktree(ctx context.Context, _, _ string) (base, head string, moved bool, err error) {
+	<-ctx.Done()
+
+	return "", "", false, ctx.Err()
+}
+
+func TestPartSyncTimeoutRecordsProblem(t *testing.T) {
+	t.Parallel()
+
+	r := newPart(t)
+	partRepos(t, r)
+	ctx := t.Context()
+
+	i := takePart(t, r)
+	tells := told(r)
+
+	var failed []string
+
+	r.St.OnError = func(_ context.Context, key string, _ int64, _, format string, args ...any) {
+		failed = append(failed, key+": "+fmt.Sprintf(format, args...))
+	}
+	r.st.worktrees = hungWorktrees{r.st.worktrees.(gitWorktrees)} //nolint:forcetypeassert // set by partRepos
+	r.E.ItemWait = time.Second
+
+	r.Ticks(t, 1)
+
+	events, err := r.T.Feed(ctx, i.ID, 0, 0)
+	noErr(t, err)
+
+	if !slices.ContainsFunc(events, func(e journal.Event) bool {
+		return e.Kind == tracker.EventProblem && strings.Contains(e.Text, "sync: ")
+	}) {
+		t.Errorf("feed %+v, want the sync problem", events)
+	}
+
+	if toldCount(tells, "needs you: sync: ") != 1 {
+		t.Errorf("told %q, want one sync notice", *tells)
+	}
+
+	for _, kind := range []tracker.UnsentKind{tracker.UnsentProblem, tracker.UnsentNotice} {
+		if us, uerr := r.T.Unsent(ctx, kind); uerr != nil || len(us) != 0 {
+			t.Errorf("unsent %+v, %v; want none", us, uerr)
+		}
+	}
+
+	if slices.ContainsFunc(failed, func(s string) bool { return strings.HasPrefix(s, "runner-problem") }) {
+		t.Errorf("errors %q, want no runner-problem", failed)
+	}
+}
+
 // followedWorktrees reports a sync that fast-forwarded to origin's branch tip.
 type followedWorktrees struct {
 	gitWorktrees
@@ -368,6 +488,105 @@ func TestPartSyncConflictGoesToCode(t *testing.T) {
 	}
 
 	flowtest.Git(t, wt, "merge-base", "--is-ancestor", theirs, "HEAD")
+}
+
+func TestWaitingPartTreeReadAside(t *testing.T) {
+	t.Parallel()
+
+	for _, handedOver := range []bool{false, true} {
+		r, f := newRig(t)
+		partRepos(t, r)
+
+		result := tracker.ResDone
+		if handedOver {
+			result = tracker.ResBlocked
+		}
+
+		f.Answers[tracker.RoleCoder] = ans(result, &tracker.Output{Subject: "Add api", Report: "report"})
+
+		var stopped atomic.Bool
+
+		r.St.OnTaskRun = func(context.Context, string) tracker.Run {
+			if stopped.Load() {
+				return tracker.RunStop
+			}
+
+			return tracker.RunAuto
+		}
+
+		var wakes atomic.Int32
+
+		r.St.OnWake = func() { wakes.Add(1) }
+
+		i := filePart(t, r, "api", tracker.SizeS)
+
+		stopped.Store(!handedOver)
+		r.Take(t, &i)
+
+		var inTick, aside, refreshed atomic.Int32
+
+		wt := r.f.Dir(&i)
+		stop := r.F.Host.TraceGit(func(dir string, args []string) {
+			if dir != wt || !slices.Contains(args, "diff") && !slices.Contains(args, "ls-files") {
+				return
+			}
+
+			stack := string(debug.Stack())
+			if strings.Contains(stack, "engine.(*Engine).refreshTree.") {
+				refreshed.Add(1)
+			}
+
+			if strings.Contains(stack, "engine.(*Engine).Tick(") {
+				inTick.Add(1)
+			} else {
+				aside.Add(1)
+			}
+		})
+		t.Cleanup(stop)
+
+		r.Ticks(t, 3)
+
+		inTick.Store(0)
+		aside.Store(0)
+		wakes.Store(0)
+		r.Ticks(t, 1)
+
+		if inTick.Load() != 0 || aside.Load() == 0 || wakes.Load() != 0 {
+			t.Fatalf("handed over %v: %d reads in the tick, %d aside, %d wakes; want none, some, none",
+				handedOver, inTick.Load(), aside.Load(), wakes.Load())
+		}
+
+		put(t, filepath.Join(wt, "new.txt"), "new\n")
+		r.Ticks(t, 1)
+
+		if inTick.Load() != 0 || wakes.Load() == 0 {
+			t.Fatalf("handed over %v: after an edit %d reads in the tick, %d wakes; want none, a wake",
+				handedOver, inTick.Load(), wakes.Load())
+		}
+
+		if handedOver {
+			continue
+		}
+
+		var atStart atomic.Int32
+
+		f.Answers[tracker.RoleCoder] = func(name string) (answer, func()) {
+			a, _ := ans(result, &tracker.Output{Subject: "Add api", Report: "report"})(name)
+
+			atStart.Store(refreshed.Load())
+
+			return a, nil
+		}
+
+		refreshed.Store(0)
+		stopped.Store(false)
+		r.Ticks(t, 1)
+
+		if inTick.Load() == 0 || atStart.Load() != 0 || !slices.Contains(f.Ran, tracker.RoleCoder) {
+			t.Fatalf("a resumed part: %d reads in the tick, %d by a refresh before the coder, ran %v; want a read, none",
+				inTick.Load(), atStart.Load(), f.Ran)
+		}
+	}
 }
 
 func TestPartSyncOncePerHead(t *testing.T) {

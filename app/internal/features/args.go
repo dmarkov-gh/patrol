@@ -74,9 +74,9 @@ func (es Entries) Serves(e EntryPoint) bool {
 	return slices.Contains(es, e)
 }
 
-// PageCommand is a command the page may post on loopback with the fields args.
+// PageCommand is a command the page may post on loopback and from a paired phone with the fields args.
 func PageCommand(name string, args ...Arg) Command {
-	return Command{Name: name, Page: true, Args: args, Entries: Entries{EntryLoopback}}
+	return Command{Name: name, Page: true, Args: args, Entries: Entries{EntryLoopback, EntryTailnet}}
 }
 
 // PageCommandsWith are page commands of the names, each with the fields args.
@@ -89,9 +89,9 @@ func PageCommandsWith(args []Arg, names ...string) []Command {
 	return out
 }
 
-// OnTailnet is c served on the tailnet entry too, where web checks each use of it by the phone.
-func (c Command) OnTailnet() Command { //nolint:gocritic // a declaration chain, as Opt
-	c.Entries = append(slices.Clone(c.Entries), EntryTailnet)
+// MacOnly is c served on loopback alone: a command that manages phone access.
+func (c Command) MacOnly() Command { //nolint:gocritic // a declaration chain, as Opt
+	c.Entries = Entries{EntryLoopback}
 
 	return c
 }
@@ -227,7 +227,7 @@ func (a Arg) piece() string {
 }
 
 // Accepts says the line, as a sidebar row or the inbox sends it, fits the command's fields.
-func (c Command) Accepts(line string) bool { //nolint:gocritic // one receiver kind with OnTailnet
+func (c Command) Accepts(line string) bool { //nolint:gocritic // one receiver kind with MacOnly
 	if strings.ContainsFunc(line, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return false
 	}
@@ -257,7 +257,7 @@ func (c Command) Accepts(line string) bool { //nolint:gocritic // one receiver k
 
 // Line renders the JSON fields as the line Run parses, in declared order; it refuses an unknown or missing required
 // field, a wrong JSON type, a control character, a value off its shape and a text over Max.
-func (c Command) Line(args map[string]json.RawMessage) (string, error) { //nolint:gocritic // one receiver kind with OnTailnet
+func (c Command) Line(args map[string]json.RawMessage) (string, error) { //nolint:gocritic // one receiver kind with MacOnly
 	for name := range args {
 		if !slices.ContainsFunc(c.Args, func(a Arg) bool { return a.Name == name }) {
 			return "", fmt.Errorf("%s: unknown field %q", c.Name, name) //nolint:err113 // shown on the page

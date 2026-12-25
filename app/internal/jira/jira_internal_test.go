@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -158,8 +159,8 @@ func TestSearch(t *testing.T) {
 		t.Fatalf("Search = %+v, %v", got, err)
 	}
 
-	if _, err := c.Search(t.Context(), "  ", 5); err != nil {
-		t.Fatal(err)
+	if _, serr := c.Search(t.Context(), "  ", 5); serr != nil {
+		t.Fatal(serr)
 	}
 
 	want := []string{
@@ -168,6 +169,25 @@ func TestSearch(t *testing.T) {
 	}
 	if len(f.posts) != 2 || f.posts[0] != want[0] || f.posts[1] != want[1] {
 		t.Fatalf("jql = %q, want %q", f.posts, want)
+	}
+
+	result = `{"issues":[
+	 {"key":"DEMO-1","fields":{"assignee":{"accountId":"me1"}}},
+	 {"key":"DEMO-2","fields":{"assignee":{"accountId":"x"},"reporter":{"accountId":"me1"}}},
+	 {"key":"DEMO-3","fields":{"assignee":{"accountId":"x"},"reporter":{"accountId":"y"}}}]}`
+	got, err = c.Lookup(t.Context(), []string{"DEMO-1", "DEMO-2", "DEMO-3", "OT-4"})
+
+	foreign := map[string]bool{}
+	for _, i := range got {
+		foreign[i.Key] = i.Foreign
+	}
+
+	if err != nil || !maps.Equal(foreign, map[string]bool{"DEMO-1": false, "DEMO-2": false, "DEMO-3": true}) {
+		t.Fatalf("Lookup = %+v, %v", got, err)
+	}
+
+	if q := f.posts[len(f.posts)-1]; q != "project = DEMO AND key in (DEMO-1,DEMO-2,DEMO-3)" {
+		t.Fatalf("lookup jql = %q", q)
 	}
 }
 
@@ -305,8 +325,19 @@ func TestEpic(t *testing.T) {
 			Blockers: []tasktracker.Task{{Key: "DEMO-12", Status: "To Do", Summary: "theirs"}},
 		},
 	}
-	if e.Key != "DEMO-9" || e.Type != "Epic" || e.Status != "In Progress" || !reflect.DeepEqual(e.Children, want) {
+	if e.Key != "DEMO-9" || e.Type != "Epic" || e.Status != "In Progress" || e.Foreign || !reflect.DeepEqual(e.Children, want) {
 		t.Fatalf("Epic = %+v", e)
+	}
+
+	for people, foreign := range map[string]bool{
+		`"assignee":{"accountId":"x"},"reporter":{"accountId":"me1"}`: false,
+		`"assignee":{"accountId":"x"},"reporter":{"accountId":"y"}`:   true,
+	} {
+		f.issues["DEMO-9"] = `{"key":"DEMO-9","fields":{"project":{"key":"DEMO"},"issuetype":{"name":"Epic","hierarchyLevel":1},` + people + `}}`
+
+		if e, err := c.Epic(t.Context(), "DEMO-9"); err != nil || e.Foreign != foreign {
+			t.Errorf("%s: %+v, %v", people, e, err)
+		}
 	}
 }
 

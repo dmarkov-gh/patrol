@@ -7,6 +7,11 @@ import type { Member } from '../api/roster'
 import type { DeliveryRow, DiskClass, FeatureRow, InstructionRow, InstructionTarget } from '../api/web'
 import type { AreaCard, SessionRow } from '../lib/types'
 
+export type CrittersView = 'list' | 'gallery'
+
+// The persistent key of the Critters view, on its page and on Patrol's desk alike.
+export const CRITTERS_VIEW = 'critters:view'
+
 // A running session of a member and what it does.
 export type MemberRun = { session: SessionRow; text: string }
 

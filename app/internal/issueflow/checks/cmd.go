@@ -1,7 +1,13 @@
 package checks
 
 import (
+	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,7 +36,7 @@ func inDir(prog, wt string, args ...string) Cmd {
 	return Cmd{Argv: append([]string{prog, flagDir, wt}, args...)}
 }
 
-func makeCheck(wt string, args ...string) Cmd { return inDir("make", wt, args...) }
+func makeCheck(wt string, args ...string) Cmd { return inDir(makeBin, wt, args...) }
 
 // makeChecks are whole's parts run one by one, each timed and the first failure stopping the rest; a Makefile
 // without them runs whole.
@@ -110,7 +116,7 @@ func npmUI(dir string, args ...string) []string {
 }
 
 // QuickCommands are the lint and type checks a coder's round is held to before review: vet and lint of the packages of
-// the changed Go files, and the page's lint of the changed files, typecheck and format check; no tests.
+// the changed Go files, the page's lint of the changed files, typecheck and format check, and the contract tests.
 func QuickCommands(wt string, changed []string) []Cmd {
 	var (
 		out  []Cmd
@@ -159,11 +165,101 @@ func QuickCommands(wt string, changed []string) []Cmd {
 		out = append(out, npm("typecheck"), npm("format:check"))
 	}
 
+	if slices.ContainsFunc(changed, testedFile) {
+		if names, dirs := contractTests(wt); len(names) > 0 {
+			// The target is not last, so makeTarget does not take this for app-test: no stress, no app-test share.
+			out = append(out, makeCheck(wt, appTestTarget, "TEST_RUN=^("+strings.Join(names, "|")+")$$",
+				"PKGS="+strings.Join(dirs, " ")))
+		}
+	}
+
 	if len(out) == 0 {
 		out = append(out, inDir(gitBin, wt, diffWord, diffCheckFlag, "main"))
 	}
 
 	return out
+}
+
+const contractFunc = "Contract"
+
+// contractTests are the tests of the worktree's app/ that call repotest.Contract, and their package dirs.
+func contractTests(wt string) (names, pkgs []string) {
+	eachCaller(wt, contractFunc, func(dir string, fn *ast.FuncDecl) {
+		if fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
+			names, pkgs = append(names, fn.Name.Name), append(pkgs, dir)
+		}
+	})
+
+	slices.Sort(names)
+	slices.Sort(pkgs)
+
+	return slices.Compact(names), slices.Compact(pkgs)
+}
+
+// eachCaller calls found with the package dir and the func of each func in app/'s test files that calls repotest's
+// name; a file that does not read or parse is vet's to report.
+func eachCaller(wt, name string, found func(dir string, fn *ast.FuncDecl)) {
+	app := os.DirFS(filepath.Join(wt, "app"))
+
+	// The callback returns no error but the skips.
+	_ = fs.WalkDir(app, ".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil, d.IsDir() && d.Name() == "testdata":
+			return fs.SkipDir
+		case d.IsDir() || !strings.HasSuffix(p, "_test.go"):
+			return nil
+		}
+
+		dir := path.Dir(p)
+		if dir != "." {
+			dir = "./" + dir
+		}
+
+		for _, fn := range callersIn(app, p, name) {
+			found(dir, fn)
+		}
+
+		return nil
+	})
+}
+
+func callersIn(app fs.FS, file, name string) []*ast.FuncDecl {
+	src, err := fs.ReadFile(app, file)
+	if err != nil || !bytes.Contains(src, []byte("repotest."+name+"(")) {
+		return nil
+	}
+
+	f, _ := parser.ParseFile(token.NewFileSet(), file, src, parser.SkipObjectResolution)
+	if f == nil {
+		return nil
+	}
+
+	var out []*ast.FuncDecl
+
+	for _, decl := range f.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && callsRepotest(fn, name) {
+			out = append(out, fn)
+		}
+	}
+
+	return out
+}
+
+func callsRepotest(fn *ast.FuncDecl, name string) bool {
+	found := false
+
+	ast.Inspect(fn, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == name {
+				x, ok := sel.X.(*ast.Ident)
+				found = found || ok && x.Name == "repotest"
+			}
+		}
+
+		return !found
+	})
+
+	return found
 }
 
 // Commands are the checks the changed paths call for, local's after them: Go's for app/, the page's for ui/, a docs/ui

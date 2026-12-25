@@ -231,12 +231,22 @@ func (c *child) mergeTestlog(path string) error {
 		return errors.New("the testlog has no header")
 	}
 
+	own, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read the testlog: %w", err)
+	}
+
+	// The child's relative names resolve against the package dir, where go test starts reading too.
+	if bytes.Contains(own, []byte("\n"+opChdir+" ")) {
+		lines = append([]byte(opChdir+" "+c.dir+"\n"), lines...)
+	}
+
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		return fmt.Errorf("open the testlog: %w", err)
 	}
 
-	_, err = f.Write(append([]byte("chdir "+c.dir+"\n"), lines...))
+	_, err = f.Write(lines)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return fmt.Errorf("write the testlog: %w", err)
 	}

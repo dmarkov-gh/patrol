@@ -34,7 +34,7 @@ func RefusedText(run int64, errs []string) string {
 		b.WriteString("- " + e + "\n")
 	}
 
-	b.WriteString("Fix what was refused and send it again.")
+	b.WriteString("Fix and send again only what was refused: what patrol carried out, such as a filed #N, stays and is not sent again.")
 
 	return b.String()
 }

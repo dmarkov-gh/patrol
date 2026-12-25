@@ -79,8 +79,9 @@ func TestNoticesSurviveRebuild(t *testing.T) {
 	r1.problem(ctx, id, "boom")
 	r1.land.NoteDirty(ctx, id, files)
 
-	if !r1.DescribeFailure(ctx, id, "no title") || !r1.firstUnrelated(ctx, id) || told() != 1 {
-		t.Fatalf("first run: told %d, want 1 and the described and orphaned facts new", told())
+	if !r1.DescribeFailure(ctx, id, "no title") || !r1.ReadyFailure(ctx, id, "no reviewer") || !r1.firstUnrelated(ctx, id) ||
+		told() != 1 {
+		t.Fatalf("first run: told %d, want 1 and the described, unready and orphaned facts new", told())
 	}
 
 	sent := notes(r1)
@@ -89,7 +90,8 @@ func TestNoticesSurviveRebuild(t *testing.T) {
 	r2.Notify(ctx, id, "stuck", "")
 	r2.land.NoteDirty(ctx, id, files)
 
-	if r2.problem(ctx, id, "boom") || r2.DescribeFailure(ctx, id, "no title") || r2.firstUnrelated(ctx, id) || told() != 1 || notes(r2) != sent {
+	if r2.problem(ctx, id, "boom") || r2.DescribeFailure(ctx, id, "no title") || r2.ReadyFailure(ctx, id, "no reviewer") ||
+		r2.firstUnrelated(ctx, id) || told() != 1 || notes(r2) != sent {
 		t.Fatalf("rebuilt runner repeated a notice: told %d, notes %d, want 1 and %d", told(), notes(r2), sent)
 	}
 
@@ -99,8 +101,8 @@ func TestNoticesSurviveRebuild(t *testing.T) {
 	r3.Notify(ctx, id, "stuck", "")
 	r3.land.NoteDirty(ctx, id, files)
 
-	if !r3.problem(ctx, id, "boom") || !r3.DescribeFailure(ctx, id, "no title") || !r3.firstUnrelated(ctx, id) ||
-		told() != 2 || notes(r3) != sent+1 {
+	if !r3.problem(ctx, id, "boom") || !r3.DescribeFailure(ctx, id, "no title") || !r3.ReadyFailure(ctx, id, "no reviewer") ||
+		!r3.firstUnrelated(ctx, id) || told() != 2 || notes(r3) != sent+1 {
 		t.Fatalf("after forget: told %d, notes %d, want 2 and %d", told(), notes(r3), sent+1)
 	}
 }

@@ -1,8 +1,8 @@
 import { toast } from 'sonner'
 
-import { PAGE_COMMAND_ENTRIES, PHONE_WINDOW_COMMANDS } from '../api/manifest'
-import { fixtureLandMoved, fixtureState } from '../fixtures/fixture'
-import { confirmOpen, keepConfirm, onTailnet, passkeyState, tailnetToken } from './entry'
+import { PAGE_COMMAND_ENTRIES } from '../api/manifest'
+import { fixtureState } from '../fixtures/fixture'
+import { confirmOpen, keepConfirm, keepPush, onTailnet, onView, passkeyState, tailnetToken } from './entry'
 import { errorText } from './error'
 import { createPasskey, signAction } from './passkey'
 import { token, updating } from './store'
@@ -13,6 +13,7 @@ import type { Page as JobRunPage } from '../api/jobrun'
 import type { DocVersion, ItemView } from '../api/tracker'
 import type {
   BanterPage,
+  CallPage,
   CheckRunPage,
   ClaimReply,
   ConfigView,
@@ -24,8 +25,6 @@ import type {
   PairReply,
   PasskeyChallengeReply,
   PasskeyOptionsReply,
-  PhoneIssue,
-  PhoneRefusedReply,
   PollReply,
   RecordPage,
   RecordView,
@@ -39,9 +38,7 @@ import type { Transport } from './entry'
 import type { Diff, ReviewDetail, TaskDetail } from './types'
 
 type Answer = Reply &
-  Partial<
-    PairReply & ClaimReply & PollReply & PasskeyOptionsReply & PasskeyChallengeReply & IssueReply & PhoneRefusedReply
-  > & {
+  Partial<PairReply & ClaimReply & PollReply & PasskeyOptionsReply & PasskeyChallengeReply & IssueReply> & {
     down?: true
     cancelled?: true
   }
@@ -65,79 +62,78 @@ export function holdDry(): () => void {
 
 export const isDry = () => dry > 0
 
-const MAC_ONLY = 'Act on the Mac for now'
+export const MAC_ONLY = 'Do this on the Mac'
+const NO_PASSKEY = 'Add a passkey to act from this phone.'
 const TAILNET_REFUSED: Answer = { ok: false, flash: MAC_ONLY + '.' }
+const PASSKEY_REFUSED: Answer = { ok: false, flash: NO_PASSKEY }
+const VIEW_REFUSED: Answer = { ok: false, flash: 'This view is read-only.' }
 
 const REMOTE = '/patrol/api/remote/'
 const PASSKEY = REMOTE + 'passkey/'
-// What a phone posts on the tailnet entry without its passkey: its pairing, its passkey and forgetting itself. The
-// answers to asks, a new issue, a comment and the page commands opened to it are actions, which the passkey signs.
-const TAILNET_POSTS = new Set([
+// What a phone posts without its passkey: its pairing, its passkey and forgetting itself; any other post is an action.
+const UNSIGNED_POSTS = new Set([
   REMOTE + 'claim',
   REMOTE + 'poll',
   REMOTE + 'forget',
   PASSKEY + 'options',
   PASSKEY + 'register',
   PASSKEY + 'challenge',
+  '/patrol/api/here',
 ])
-const ASK_PATH = /^\/patrol\/api\/(task\/[^/]+\/)?ask\/\d+$/
-const ISSUE_PATH = /^\/patrol\/api\/issue\/(new|\d+\/comment)$/
+// What only the Mac posts: a phone's pairing and the desktop's own reports.
+const MAC_POSTS = new Set([REMOTE + 'pair', REMOTE + 'approve', REMOTE + 'cancel', '/patrol/api/page-error'])
 
 const COMMAND_ENTRIES = new Map<string, readonly EntryPoint[]>(Object.entries(PAGE_COMMAND_ENTRIES))
 
-const tailnetCommand = (cmd: string) => !!COMMAND_ENTRIES.get(cmd)?.includes('tailnet')
+// A built-in command only the Mac serves; patrol judges a local feature's.
+const macCommand = (cmd: string) => !(COMMAND_ENTRIES.get(cmd)?.includes('tailnet') ?? true)
 
-const tailnetPost = (path: string) =>
-  TAILNET_POSTS.has(path) ||
-  ASK_PATH.test(path) ||
-  ISSUE_PATH.test(path) ||
-  tailnetCommand(path.replace(/^\/patrol\//, ''))
+const macPost = (path: string) => MAC_POSTS.has(path) || macCommand(path.replace(/^\/patrol\//, ''))
 
-// Why this page may not send the command, a local feature's included: a phone sends only those opened to it.
-export const phoneWhy = (cmd: string) => (onTailnet() && !tailnetCommand(cmd) ? MAC_ONLY : undefined)
-
-const WINDOW_PATHS = new Set(PHONE_WINDOW_COMMANDS.map(cmd => '/patrol/' + cmd))
+// Why this page may not send the command: on a phone, one only the Mac serves or any without the phone's passkey.
+export function phoneWhy(cmd: string) {
+  if (!onTailnet()) return undefined
+  if (macCommand(cmd)) return MAC_ONLY
+  return passkeyState() === 'on' ? undefined : NO_PASSKEY
+}
 
 type Form = Record<string, string | string[]>
 
 const cancelled = (what: string): Answer => ({ ok: false, flash: 'Face ID was cancelled. ' + what, cancelled: true })
 const UNSIGNED = cancelled('Nothing was sent.')
-const LAND_MOVED: Answer = {
-  ok: false,
-  flash: 'The change moved after this screen loaded, so nothing landed.',
-  moved: true,
-}
 
 async function post(path: string, form: Form, files: File[] = []): Promise<Answer> {
+  if (onView()) return VIEW_REFUSED
   const tailnet = onTailnet()
-  if (tailnet && (files.length > 0 || !tailnetPost(path))) return TAILNET_REFUSED
+  if (tailnet && macPost(path)) return TAILNET_REFUSED
+  // A command id whose outcome never comes keeps the preview's New chat waiting.
+  if (fixtureState() === 'chat-wait' && path === '/patrol/api/chat/new') return { ok: true, flash: '', id: 'chat-wait' }
   if (isDry() || fixtureState() === 'sent') return { ok: true, flash: '' }
   if (updating() && path !== '/patrol/reload' && path !== '/patrol/reset')
     return { ok: false, flash: 'patrol is updating' }
-  if (tailnet && !TAILNET_POSTS.has(path)) {
+  if (tailnet && !UNSIGNED_POSTS.has(path)) {
     if (fixtureState() === 'passkey-cancel') return UNSIGNED
-    if (fixtureLandMoved() && form.tree) return LAND_MOVED
-    if (passkeyState() === 'on' && !fixtureState())
-      return WINDOW_PATHS.has(path) && confirmOpen() ? sendInWindow(path, form) : sign(path, form)
+    if (passkeyState() !== 'on') return PASSKEY_REFUSED
+    if (!fixtureState()) return confirmOpen() ? sendInWindow(path, form, files) : sign(path, form, files)
   }
   return send(path, form, files)
 }
 
 // Sends the action unsigned; patrol may have closed the window meanwhile, which its refusal's header tells.
-async function sendInWindow(path: string, form: Form): Promise<Answer> {
-  const a = await send(path, form)
-  return a.ok || a.down || confirmOpen() ? a : sign(path, form)
+async function sendInWindow(path: string, form: Form, files: File[]): Promise<Answer> {
+  const a = await send(path, form, files)
+  return a.ok || a.down || confirmOpen() ? a : sign(path, form, files)
 }
 
-// The passkey signs the action on patrol's challenge for this path and form. Safari shows Face ID only within the tap,
-// so nothing is awaited ahead of the challenge's fetch.
-async function sign(path: string, form: Form): Promise<Answer> {
+// The passkey signs the action on patrol's challenge for this path and form, its files going with the signed send.
+// Safari shows Face ID only within the tap, so nothing is awaited ahead of the challenge's fetch.
+async function sign(path: string, form: Form, files: File[]): Promise<Answer> {
   const a = await send(PASSKEY + 'challenge', { ...form, passkey_path: path })
   if (!a.ok) return a
   const { challenge = '', rp = '', credential = '' } = a
   return withPasskey(
     () => signAction({ challenge, rp, credential }),
-    proof => send(path, { ...form, ...proof }),
+    proof => send(path, { ...form, ...proof }, files),
     UNSIGNED,
   )
 }
@@ -252,56 +248,30 @@ export async function runNamed(cmd: string, args?: object) {
   return a.ok
 }
 
-// How patrol took a pocket card's send: a refusal goes to the card, never to a toast. `id` names a command's outcome;
-// `cancelled` says the user dismissed Face ID, so nothing went out, `moved` that what the phone showed is no longer so;
-// `issue` is the one a sendIssue filed.
-export type Sent = Pick<Answer, 'ok' | 'flash' | 'id' | 'down' | 'cancelled' | 'issue' | 'moved'>
-
-export async function sendCommand<C extends CommandName>(cmd: C, args: CommandArgs[C]): Promise<Sent> {
-  const a = await post('/patrol/' + encodeURIComponent(cmd), commandForm(args))
-  if (a.id) sent.add(a.id)
-  return a
-}
-
-// What an answer is about as the phone showed it, which patrol compares with what stands now.
-export type Seen = { shots: string } | { tree: string }
-
-export const sendAnswer = (ask: number, key: string, text: string, seen?: Seen): Promise<Sent> =>
-  post(askPath(ask), { key, text, ...seen })
-
-export const sendTaskAnswer = (task: string, ask: number, key: string, text: string): Promise<Sent> =>
-  post(taskAskPath(task, ask), { key, text })
+// How patrol took a post: `id` names a command's outcome; `cancelled` says the user dismissed Face ID, so nothing went
+// out.
+export type Sent = Pick<Answer, 'ok' | 'flash' | 'id' | 'down' | 'cancelled' | 'issue'>
 
 const ISSUE_NEW = '/patrol/api/issue/new'
 const issueCommentPath = (id: number) => '/patrol/api/issue/' + id + '/comment'
 
-export const sendIssue = (kind: string, text: string): Promise<Sent> => post(ISSUE_NEW, { kind, text })
-export const sendComment = (id: number, text: string): Promise<Sent> => post(issueCommentPath(id), { text })
-
-// startChat is the `chat` command with uploads: patrol stores them and adds their paths to the text.
-export async function startChat(args: CommandArgs['chat'], files: File[]) {
+// startChat is the `chat` command: patrol stores the uploads and adds their paths to the text.
+export async function startChat(args: CommandArgs['chat'], files: File[]): Promise<Sent> {
   const path = '/patrol/api/chat/new'
   const a = await post(path, commandForm(args), files)
   if (a.id) sent.add(a.id)
   if (!a.ok) toast.error(a.flash)
   holdUnsent(path, a)
-  return a.ok
+  return a
 }
 
-// The wide tab reports its route silently; a failed report is retried by the next tick.
-export const reportWide = async (id: string, route: string) => (await post('/patrol/api/wide', { id, route })).ok
-
-// The Dock page reports its route silently; the next navigation or token change sends it again.
+// The Dock or Bridge page reports its route silently; the next navigation or token change sends it again.
 export const reportPage = async (route: string) => (await post('/patrol/page', commandForm({ route }))).ok
 
 // A page script error goes to the journal silently; a failed report is dropped, as reporting it would only raise more.
 export const reportPageError = async (message: string, detail: string): Promise<void> => {
   await post('/patrol/api/page-error', { message, detail })
 }
-
-// For pagehide, where fetch may be cut: a beacon survives the unload.
-export const beaconWide = (id: string, route: string) =>
-  !onTailnet() && navigator.sendBeacon('/patrol/api/wide', new URLSearchParams({ t: token(), id, route }))
 
 async function act(path: string, form: Record<string, string | string[]>, files: File[] = []) {
   const a = await post(path, form, files)
@@ -350,6 +320,22 @@ export async function addPasskey(): Promise<Sent> {
     cancelled('No passkey was added.'),
   )
 }
+
+// Keeps the phone's push subscription on its device.
+export async function subscribePush(sub: PushSubscription): Promise<Sent> {
+  const { endpoint = '', keys = {} } = sub.toJSON()
+  const a = await post(REMOTE + 'push/subscribe', { endpoint, p256dh: keys.p256dh ?? '', auth: keys.auth ?? '' })
+  if (a.ok) keepPush()
+  return a
+}
+
+// Tells patrol, silently, that the user is on the page.
+export const reportHere = async (): Promise<void> => {
+  await post('/patrol/api/here', {})
+}
+
+// On the desktop it sends a test notification to the device id; a phone sends one to itself.
+export const testPush = (id?: number) => act(REMOTE + 'push/test', id == null ? {} : { id: String(id) })
 
 export const answerAsk = (ask: number, key: string, text: string, files: File[] = []) =>
   act(askPath(ask), { key, text }, files)
@@ -424,10 +410,11 @@ export const shipPart = (
   accept: number[],
   files: File[] = [],
   mr: { subject?: string; description?: string } = {},
+  draft = false,
 ) =>
   act(
     '/patrol/api/part/' + id + '/ship',
-    { reviewers, text, fix: fix.map(String), accept: accept.map(String), ...mr },
+    { reviewers, text, fix: fix.map(String), accept: accept.map(String), ...mr, ...(draft && { draft: 'true' }) },
     files,
   )
 
@@ -489,6 +476,12 @@ export const getDeliveryWindow = (f: DeliveryQuery, before: string, signal?: Abo
 // The window of the subscriptions, newest first, below the cursor `before`.
 export const getSubscriptionWindow = (before: string, signal?: AbortSignal) =>
   get<SubscriptionPage>(`/patrol/api/subscriptions/window?before=${enc(before)}`, signal)
+// The window of the tool calls the filter `query` narrows to, newest first, below the cursor `before`.
+export const getCalls = (query: string, before: string, signal?: AbortSignal) =>
+  get<CallPage>(
+    `/patrol/api/calls?${query}&before=${enc(before)}${fixtureState() === 'calls-bare' ? '&bare=1' : ''}`,
+    signal,
+  )
 export const getRecord = (table: string, id: string, signal?: AbortSignal) =>
   get<RecordView>('/patrol/api/record/' + enc(table) + '/' + enc(id), signal)
 // The page of `src.col` rows that reference the record, below the key `before`; empty `before` is the first page.
@@ -541,13 +534,9 @@ export const getDiff = (key: string, repo: string, branch: string, scope = '') =
       (scope ? '&scope=' + scope : ''),
   )
 export const getIssueDiff = (id: number) => get<Diff>('/patrol/api/issue/' + id + '/diff')
+export const getReviewDiff = (id: number, signal?: AbortSignal) =>
+  get<Diff>('/patrol/api/review/' + id + '/diff', signal)
 export const getIssue = (id: number, signal?: AbortSignal) => get<ItemView>('/patrol/api/issue/' + id, signal)
-// An open issue as a phone may read it; a RefusedRead of 404 for any other.
-export const getPhoneIssue = (id: number, signal?: AbortSignal) =>
-  get<PhoneIssue>('/patrol/api/phone/issue/' + id, signal)
-// `hash` names the shots' contents, so no cached older shot stands in for one.
-export const phoneShotUrl = (id: number, aid: number, hash?: string) =>
-  `/patrol/api/phone/issue/${id}/file/${aid}` + (hash ? '?v=' + hash : '')
 // The window of an item's banter, newest first, below the cursor `before`; empty `before` is the newest.
 export const getIssueBanter = (id: number, before: string, signal?: AbortSignal) =>
   get<BanterPage>(`/patrol/api/issue/${id}/banter?before=${enc(before)}`, signal)

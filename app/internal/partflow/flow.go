@@ -30,17 +30,21 @@ type Forge interface {
 	Push(ctx context.Context, key, repo, branch, expect string) error
 	// OnGitLab says the repo's origin is GitLab; a push elsewhere opens no MR and ends no CI step.
 	OnGitLab(ctx context.Context, repo string) bool
-	// RunsCI says the pushed head of the branch holds a CI config; without one the MR gets no pipeline.
+	// RunsCI says the branch gets a CI pipeline; without one there is no result to wait for.
 	RunsCI(ctx context.Context, repo, branch string) bool
 	// Ready takes the MR out of draft with its reviewers, GitLab usernames; none assigns none.
 	Ready(ctx context.Context, mr string, reviewers []string) error
 	Describe(ctx context.Context, mr, text string) error
 	// Retitle titles the branch's MR with the pushed head's subject.
 	Retitle(ctx context.Context, key, repo, branch string) error
+	// KeptTitle is the MR's title when patrol did not set it, so a push leaves it; else "".
+	KeptTitle(ctx context.Context, repo, branch, mr string) (string, error)
 	Reply(ctx context.Context, mr, discussion, body string) error
 	Resolve(ctx context.Context, mr, discussion string) error
 	CurrentUser(ctx context.Context) (string, error)
 	Discussions(ctx context.Context, mr string) ([]forgepkg.Discussion, error)
+	// RetryFailedJobs reruns the failed jobs of the MR's pipeline.
+	RetryFailedJobs(ctx context.Context, mr string) error
 }
 
 // Worktrees is what the part flow needs of the task worktrees under REPOS.
@@ -54,7 +58,7 @@ type Worktrees interface {
 type Kube interface {
 	// Context is the cluster's kube context.
 	Context() (string, error)
-	NamespaceExists(ctx context.Context, kctx, ns string) (bool, error)
+	Namespace(ctx context.Context, kctx, ns string) (devkube.NamespaceState, error)
 	// LeaseStale is the judge of a stale lease and the task stages it read.
 	LeaseStale(ctx context.Context) (judge func(devkube.Lease) string, stages map[string]string, err error)
 }
@@ -129,6 +133,8 @@ type Host interface {
 	Close(ctx context.Context, i *tracker.Item, state tracker.State, reason string) error
 	// DescribeFailure remembers the describe failure last reported of the part, "" for none; true when text is new.
 	DescribeFailure(ctx context.Context, id int64, text string) bool
+	// ReadyFailure is DescribeFailure for taking the part's MR out of draft.
+	ReadyFailure(ctx context.Context, id int64, text string) bool
 	// Unmerged are the worktree's unmerged files.
 	Unmerged(ctx context.Context, wt string) []string
 	// TreeDiff is the worktree's changed files against base and its diff, of the index alone when cached.
@@ -175,6 +181,8 @@ type Flow struct {
 	DevDowns   map[int64]bool  // parts whose devkube is being taken down
 	chatDowns  map[string]bool // tasks whose research chat's devkube is being taken down
 	describing map[int64]bool  // parts whose MR text is being written
+	readying   map[int64]bool  // parts whose MR is being taken out of draft
+	claims     map[int64]*claimRead
 
 	threadsMu sync.Mutex
 	threads   map[int64]*threadsRead // by part
@@ -190,7 +198,8 @@ func New(h Host, d *Deps) *Flow {
 		devCfg: d.Devkube, targets: d.MakeTargets, after: d.MakeAfterReview, envWait: d.EnvWait,
 		outputs: d.MakeOutputs, fixes: d.MakeFixes,
 		removeWatch: d.RemoveWatch, lost: d.Lost, DevDowns: map[int64]bool{}, chatDowns: map[string]bool{},
-		describing: map[int64]bool{}, threads: map[int64]*threadsRead{}, ExecDown: runArgv}
+		describing: map[int64]bool{}, readying: map[int64]bool{}, claims: map[int64]*claimRead{}, threads: map[int64]*threadsRead{},
+		ExecDown: runArgv}
 	f.DevDown = f.makeDown
 
 	if f.forge == nil {
@@ -245,12 +254,16 @@ func (NoForge) RunsCI(context.Context, string, string) bool                { ret
 func (NoForge) Ready(context.Context, string, []string) error              { return errNoForge }
 func (NoForge) Describe(context.Context, string, string) error             { return nil }
 func (NoForge) Retitle(context.Context, string, string, string) error      { return errNoForge }
-func (NoForge) Reply(context.Context, string, string, string) error        { return errNoForge }
-func (NoForge) Resolve(context.Context, string, string) error              { return errNoForge }
-func (NoForge) CurrentUser(context.Context) (string, error)                { return "", errNoForge }
+func (NoForge) KeptTitle(context.Context, string, string, string) (string, error) {
+	return "", nil
+}
+func (NoForge) Reply(context.Context, string, string, string) error { return errNoForge }
+func (NoForge) Resolve(context.Context, string, string) error       { return errNoForge }
+func (NoForge) CurrentUser(context.Context) (string, error)         { return "", errNoForge }
 func (NoForge) Discussions(context.Context, string) ([]forgepkg.Discussion, error) {
 	return nil, errNoForge
 }
+func (NoForge) RetryFailedJobs(context.Context, string) error { return errNoForge }
 
 // NoWorktrees has no worktree: a part's checkout cannot be made or synced.
 type NoWorktrees struct{}
@@ -268,8 +281,10 @@ func (NoWorktrees) Worktree(string, string) string { return "" }
 // NoKube has no cluster, so a test step is skipped.
 type NoKube struct{}
 
-func (NoKube) Context() (string, error)                                      { return "", errNoKube }
-func (NoKube) NamespaceExists(context.Context, string, string) (bool, error) { return false, nil }
+func (NoKube) Context() (string, error) { return "", errNoKube }
+func (NoKube) Namespace(context.Context, string, string) (devkube.NamespaceState, error) {
+	return devkube.NamespaceState{}, nil
+}
 func (NoKube) LeaseStale(context.Context) (judge func(devkube.Lease) string, stages map[string]string, err error) {
 	return nil, nil, nil
 }
@@ -305,11 +320,16 @@ func (f *Flow) Release(ctx context.Context) { f.ReleaseDevkube(ctx) }
 
 // Question is the ask text and findings of a ship or threads ask; false for another ask.
 func (f *Flow) Question(ctx context.Context, in *flow.Input, d *flow.Decision) (string, []contract.Finding, bool) {
+	var testLine string
+	if flow.TestDue(in) {
+		testLine = "\n\n" + flow.Template("The test step runs after your answer; the push follows once it passes.")
+	}
+
 	switch d.Ask.Kind {
 	case flow.AskShip:
-		return ShipQuestion(in, d), d.Notes, true
+		return ShipQuestion(in, d) + f.keptTitleLine(ctx, in) + testLine, d.Notes, true
 	case flow.AskThreads:
-		return f.ThreadsQuestion(ctx, in, d), nil, true
+		return f.ThreadsQuestion(ctx, in, d) + testLine, nil, true
 	}
 
 	return "", nil, false
@@ -361,30 +381,44 @@ func (f *Flow) ReadInput(ctx context.Context, in *flow.Input) error {
 	return nil
 }
 
-// ReadProposals reads how many of the part's worktree proposals are open and when the user last rejected one.
+// ReadProposals reads how many of the part's worktree proposals are open and when one was last rejected and applied.
 func (f *Flow) ReadProposals(ctx context.Context, in *flow.Input) error {
 	i := &in.Item
 	if i.Kind != tracker.KindPart || i.Task == "" {
 		return nil
 	}
 
-	list, err := f.h.Proposals(ctx, proposal.Filter{Task: i.Task, States: []proposal.State{proposal.Open, proposal.Rejected}})
+	states := []proposal.State{proposal.Open, proposal.Applied, proposal.Rejected}
+
+	list, err := f.h.Proposals(ctx, proposal.Filter{Task: i.Task, States: states})
 	if err != nil {
 		return err
 	}
 
-	in.Proposals, in.RejectedAt = countProposals(list, i)
+	in.Proposals, in.RejectedAt = CountProposals(list, i)
+
+	for _, p := range list {
+		if p.State == proposal.Applied && p.Target == proposal.Repo && p.Repo == i.Repo && p.Branch == i.Branch {
+			in.AppliedAt = max(in.AppliedAt, p.DecidedAt)
+		}
+	}
+
+	// an apply during a stopped rebase only stages the file, so the coder still has to continue it
+	if in.AppliedAt != 0 && RebaseStopped(ctx, f.Dir(i)) {
+		in.AppliedAt = 0
+	}
 
 	return nil
 }
 
-func countProposals(list []*proposal.Proposal, i *tracker.Item) (open int, rejectedAt int64) {
+// CountProposals counts the open proposals on the part's worktree and gives when one was last rejected.
+func CountProposals(list []*proposal.Proposal, i *tracker.Item) (open int, rejectedAt int64) {
 	for _, p := range list {
 		switch {
 		case p.Target != proposal.Repo || p.Repo != i.Repo || p.Branch != i.Branch:
 		case p.State == proposal.Open:
 			open++
-		default:
+		case p.State == proposal.Rejected:
 			rejectedAt = max(rejectedAt, p.DecidedAt)
 		}
 	}
@@ -418,6 +452,29 @@ func (f *Flow) RunsDocker(i *tracker.Item, step string) bool {
 }
 
 func (f *Flow) db() *tracker.Store { return f.h.Store() }
+
+// keptTitleLine names the MR title a ship leaves as it is, "" when patrol set it or it is unknown.
+func (f *Flow) keptTitleLine(ctx context.Context, in *flow.Input) string {
+	i := &in.Item
+	if i.MR == "" {
+		return ""
+	}
+
+	title, err := f.forge.KeptTitle(ctx, i.Repo, i.Branch, i.MR)
+	if err != nil {
+		f.h.Problem(ctx, i.ID, "MR title: "+err.Error())
+
+		return ""
+	}
+
+	if title == "" || title == shipSubject(in) {
+		return ""
+	}
+
+	const note = "Patrol did not set the MR title, so it stays unless you edit the MR title field. Current title:"
+
+	return "\n\n" + flow.Template(note) + " " + title
+}
 
 // patrolBin is the patrol binary the step prompts name.
 func (f *Flow) patrolBin() string { return filepath.Join(f.h.Paths().Root, "bin", "patrol") }

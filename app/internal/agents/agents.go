@@ -23,7 +23,6 @@ const (
 	RulesRenovator = "renovator"
 
 	BriefDesign  = "design"
-	BriefPlans   = "plans"
 	BriefLanded  = "landed"
 	BriefQuality = "quality"
 
@@ -211,7 +210,7 @@ func (a *Agent) checkValues() error {
 		"panel":       {a.Panels, []string{PanelKit, PanelDocs, PanelSecurity, PanelUsage}},
 		"role":        {a.Roles, []string{RoleStep, RoleExpert, RoleArea, RoleLeader, RolePlanner, RoleChat}},
 		"brief rules": {nonEmpty(a.Brief.Rules), []string{RulesDesigner, RulesRenovator}},
-		"brief deep":  {a.Brief.Deep, []string{BriefDesign, BriefPlans, BriefLanded, BriefQuality}},
+		"brief deep":  {a.Brief.Deep, []string{BriefDesign, BriefLanded, BriefQuality}},
 		"brief docs":  {a.Brief.Docs, Docs()},
 	} {
 		for _, g := range v.got {

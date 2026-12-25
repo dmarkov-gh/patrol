@@ -14,7 +14,7 @@ import {
   mrRef,
 } from '../../sdk'
 import { testBoard } from '../../sdk/testing'
-import { Inspector, reviewGroups, reviewLane, reviewLanes } from './inspector'
+import { actLine, Inspector, reviewGroups, reviewLane, reviewLanes, runningReviews } from './inspector'
 
 import type { Board, ItemView } from '../../sdk'
 import type { Extra } from '../../sdk/testing'
@@ -44,6 +44,7 @@ const board = (cards: ItemView[]): Board =>
     leaders: [{ role: 'inspector', cards }] as unknown as Board['leaders'],
   })
 
+const inspector = () => createElement(Inspector, { q: '', setQ: vi.fn() })
 const lanes = (cards: ItemView[]) => reviewLanes(board(cards))
 const newTip = (cards: ItemView[]) => lanes(cards)[0].tips?.('new', 0)
 
@@ -126,6 +127,18 @@ describe('reviewLanes', () => {
   })
 })
 
+describe('what the inspector runs', () => {
+  const step = { id: 1, attempt: 1, step: 'review', round: 1, role: 'reviewer', started: 1 }
+
+  it('counts a card with an open agent step, and names the rest of Reviewing as waiting', () => {
+    const running = { ...card(1, ColReviewing), trail: [step] }
+    const waiting = { ...card(2, ColReviewing), trail: [{ ...step, ended: 2 }] }
+    const answered = { ...card(3, ColAuthor), trail: [{ ...step, step: 'answer' }] }
+    expect(runningReviews([running, waiting, answered])).toEqual([running, answered])
+    expect(actLine([running, waiting, answered])).toBe('reviewing !1 svc · answering !3 svc · waits !2')
+  })
+})
+
 describe('reviewGroups', () => {
   const cards = [ColVerdict, ColReviewing, ColPick, ColNew, ColPick, ColCommented, ColAuthor, ColNew].map((c, i) =>
     card(i + 1, c),
@@ -198,7 +211,7 @@ describe('the inspector scene', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     const b = board([card(1, ColNew), card(2, ColNew)])
     b.leaders = (b.leaders ?? []).map(l => ({ ...l, queued: 2, running: true, name: 'Inspnick', intake: true }))
-    const { container } = render(createElement(BoardFixture, { value: b }, createElement(Inspector, {})))
+    const { container } = render(createElement(BoardFixture, { value: b }, inspector()))
     const cells = [...container.querySelectorAll('[style*="grid-column"]')].map(c => c.textContent ?? '')
     expect(cells).toHaveLength(2)
     expect(cells[0]).toContain('2 queued')
@@ -210,7 +223,7 @@ describe('the inspector scene', () => {
 describe('the inspector hero row', () => {
   it('has no Refresh reviews button, the item is in ⋯', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
-    render(createElement(BoardFixture, { value: board([card(1, ColNew)]) }, createElement(Inspector, {})))
+    render(createElement(BoardFixture, { value: board([card(1, ColNew)]) }, inspector()))
     expect(screen.queryByRole('button', { name: /Refresh reviews/ })).toBeNull()
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
     expect(within(await screen.findByRole('menu')).getByText('Refresh reviews')).toBeTruthy()

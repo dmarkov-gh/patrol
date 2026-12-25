@@ -54,9 +54,9 @@ function Routes({ routes }: { routes: ConfigView['routes'] }) {
   if (!routes.length) return null
   return (
     <div className="border-b border-line px-3 py-2.5">
-      <div className="mb-1 text-[11px] font-semibold tracking-wide text-mute uppercase">Profiles by session</div>
+      <div className="mb-1 text-label font-semibold tracking-wide text-mute uppercase">Profiles by session</div>
       {routes.map(r => (
-        <div key={r.sessions} className="flex flex-wrap gap-x-2 text-[12px] leading-relaxed">
+        <div key={r.sessions} className="flex flex-wrap gap-x-2 text-12 leading-relaxed">
           <span className="font-mono break-all">{r.sessions}</span>
           <span className="text-faint">→</span>
           <span className="font-medium">{r.profile}</span>
@@ -71,9 +71,9 @@ function Granted({ allowed }: { allowed: ConfigView['allowed'] }) {
   if (!allowed?.length) return null
   return (
     <div className="border-b border-line px-3 py-2.5">
-      <div className="mb-1 text-[11px] font-semibold tracking-wide text-mute uppercase">Granted capabilities</div>
+      <div className="mb-1 text-label font-semibold tracking-wide text-mute uppercase">Granted capabilities</div>
       {allowed.map(g => (
-        <div key={g.feature + g.capability} className="flex flex-wrap gap-x-2 text-[12px] leading-relaxed">
+        <div key={g.feature + g.capability} className="flex flex-wrap gap-x-2 text-12 leading-relaxed">
           <span className="font-medium">{g.feature}</span>
           <span className="font-mono">{g.capability}</span>
           <span className="text-mute">{g.does}</span>
@@ -106,7 +106,7 @@ function Group({ s, opened, onlySet }: { s: ConfigSection; opened?: boolean; onl
     if (hit !== undefined) setOpen(true)
   }
   return (
-    <div className="border-b border-line last:border-b-0">
+    <section id={'config-group-' + s.name} className="border-b border-line last:border-b-0">
       <button
         type="button"
         aria-expanded={open}
@@ -114,8 +114,8 @@ function Group({ s, opened, onlySet }: { s: ConfigSection; opened?: boolean; onl
         className="flex h-9 w-full cursor-pointer items-center gap-2 px-3 text-left select-none hover:bg-hover/60"
       >
         <ChevronRight className={clsx('size-4 flex-none text-faint transition-transform', open && 'rotate-90')} />
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{s.name}</span>
-        <span className="text-[11.5px] whitespace-nowrap text-faint">
+        <span className="min-w-0 flex-1 truncate font-mono text-12h">{s.name}</span>
+        <span className="text-meta whitespace-nowrap text-faint">
           {n ? `${n} set · ` : ''}
           {s.rows.length}
         </span>
@@ -126,7 +126,7 @@ function Group({ s, opened, onlySet }: { s: ConfigSection; opened?: boolean; onl
             <div key={r.key} id={r.key === hit ? anchor : configAnchor(s.name, r.key)} className="py-0.5">
               <div
                 title={rowTitle(r)}
-                className={clsx('flex gap-2 text-[12px] leading-snug', r.set ? 'text-fg' : 'text-mute')}
+                className={clsx('flex gap-2 text-12 leading-snug', r.set ? 'text-fg' : 'text-mute')}
               >
                 <span
                   aria-label={r.set ? 'set' : 'default'}
@@ -134,24 +134,24 @@ function Group({ s, opened, onlySet }: { s: ConfigSection; opened?: boolean; onl
                 />
                 <span className={clsx('w-2/5 min-w-0 font-mono break-all', r.set && 'font-medium')}>{r.key}</span>
                 <span className="min-w-0 flex-1 font-mono break-all whitespace-pre-wrap">{r.value || '""'}</span>
-                {r.default && <span className="flex-none text-[11px] text-faint">default</span>}
+                {r.default && <span className="flex-none text-time text-faint">default</span>}
               </div>
               {r.builtin !== undefined && (
-                <div data-builtin className="pl-3.5 font-mono text-[11px] leading-snug break-all text-faint">
+                <div data-builtin className="pl-3.5 font-mono text-time leading-snug break-all text-faint">
                   built-in: {r.builtin || '""'}
                 </div>
               )}
               {r.doc && (
-                <div data-doc title={r.doc} className="truncate pl-3.5 text-[11px] leading-snug text-faint">
+                <div data-doc title={r.doc} className="truncate pl-3.5 text-time leading-snug text-faint">
                   {r.doc}
                 </div>
               )}
             </div>
           ))}
-          {!rows.length && <div className="text-[12px] text-faint">No keys.</div>}
+          {!rows.length && <div className="text-12 text-faint">No keys.</div>}
         </div>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -160,7 +160,7 @@ export function ConfigBody({ view, opened, mode = 'all' }: { view: ConfigView; o
   const sections = shownSections(view, mode)
   return (
     <>
-      <div className="border-b border-line px-3 py-2 text-[11.5px] break-all text-mute">
+      <div className="border-b border-line px-3 py-2 text-meta break-all text-mute">
         <span className="font-mono">{view.file}</span>
       </div>
       {!only && <Routes routes={view.routes} />}
@@ -175,7 +175,7 @@ export function ConfigBody({ view, opened, mode = 'all' }: { view: ConfigView; o
 
 export function ConfigLoad({ view, err, mode = 'all' }: ReturnType<typeof useConfig> & { mode?: ConfigMode }) {
   if (view) return <ConfigBody view={view} mode={mode} />
-  return err ? <div className="px-3 py-3 text-[12.5px] text-fail">{err}</div> : <Empty compact>Loading…</Empty>
+  return err ? <div className="px-3 py-3 text-12h text-fail">{err}</div> : <Empty compact>Loading…</Empty>
 }
 
 export function ConfigPage() {
@@ -191,7 +191,7 @@ export function ConfigPage() {
         meta={n ? <HeadChips items={[`${n} set`]} /> : undefined}
         acts={modeActs(mode, setMode, CONFIG_MODES)}
       />
-      <div className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
+      <div data-sub-block="Config" className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
         <ConfigLoad {...c} mode={mode} />
       </div>
     </div>

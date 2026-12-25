@@ -4,7 +4,7 @@ Owner: designer; loads when a step works on a page it names.
 
 - Patrol's Pins block holds the pages the user pinned. Place `Top` (the default) puts it under the hero and above Garage, `Bottom`
   after the last row of Patrol; `Static` always shows every pin; `Folds` makes the PINS head fold and unfold the whole block on click, like Activity, the head fixed while editing. The block is a grid of
-  square cells, 6 columns in the panel and in the expanded block: the row is as tall as a column, the cell about 64px at 430px and at most 96px at wide;
+  square cells, 6 columns in the panel and in the expanded block: the cell is a sixth of the grid width, at most 64px (reached at 430px), so Bridge draws it as a 430px phone does;
   a widget is 1–4 columns by 1–2 rows (`cols x rows`, as a scene's Size; the largest 4x2). A 1x1 widget draws its icon (a member
   its face) with no title, the name in its Peek and the link's `aria-label`; only an own pin's count or mark has its name under
   it, one muted line cut with an ellipsis. A member 2x2 stacks its face above the name, which
@@ -72,22 +72,29 @@ Owner: designer; loads when a step works on a page it names.
   under it, then a strip of `size ▾`, `page ▾` (Patrol, Issues, Tasks, Reviews, Task; Patrol by default) and a Pin icon button (tip `Pin to
   PAGE`), no trash and no unpin. A widget already on the picked page has the icon disabled with the tip `Already in PAGE`. A click pins that widget at the size picked; a feature may have several pins, one per widget.
   The size and order of the Patrol pin are the Patrol block's own.
-- The Patrol panel always draws the Pins block, paired or not, with the Instructions and Critters rows and no Pins nav
-  row; the wide Patrol page draws only Garage, Engine, Runtime and Activity. The grid is never cut by rows. In the
-  unpaired panel a `Maximize` icon after the pencil opens the block alone at `#/patrol/pins` (6 square columns, every
-  pin); paired, Pins has no open link, and a wide tab never draws Pins alone. While the pins load, the block is a
+- Patrol in Lookout always draws the Pins block, with the Instructions and Critters rows and no Pins nav row. The grid is never cut by rows. A `Maximize` icon after the pencil opens the block alone at
+  `#/patrol/pins` (6 square columns, every pin) in both layouts. While the pins load, the block is a
   skeleton of one fixed height, so the page below does not jump.
+- In Bridge Patrol's desk draws every pin (`DeskPins`) right of its Pins row: square cells of at most 80px that fill the
+  width, four at least. Each widget has a `⋯`, one without actions too: Open its page, the widget's actions, its next
+  size, Move up and down, Unpin with a confirm, then Place and Fold. The arrows go to the nearest widget, the focused
+  one ringed, its Peek open; Enter opens its page, Space opens the same items. After a move the
+  widget keeps the focus, after Unpin the one in its place takes it. There is no drag and no pencil there.
 - A widget is pinned from the Pins section of a feature or member page, never from the page menu `⋯`, which has no pin
-  item. A pin is taken off only in Patrol's Pins block. Only features, members and their widgets and pages are pinned:
+  item. A pin is taken off in the Pins block of its page, by a widget's `⋯` or in edit mode, and on Patrol's desk. Only features, members and their widgets and pages are pinned:
   a record (delivery, subscription, event, issue, task, review) is temporary and `pin` refuses its route; a record pin
   made earlier stays on the board and unpins with its widget's Unpin.
 - Edit mode opens with the pencil in the block's head and ends with `Done` or Esc. The widgets stay on the grid at 430px;
   a click selects one (ringed). Under the head sit `Place: Top | Bottom` and `Fold: Folds | Static`; under the grid, the
   selected widget's bar: its size picker (the sizes of its kind, the current one marked; inert `One size` on a widget
-  with one) and the trash. A widget moves by its grip (drag; the page still scrolls) and, for the keyboard, by the arrow
-  keys on the selected widget. No ▲▼ and no `S|L`. The trash is a confirm: the first click arms it in `fail`, the
+  with one) and the trash. A widget moves by its grip (drag; the page still scrolls). In Bridge an arrow selects the
+  nearest widget and with ⇧ moves the selected one to its place, as the bar says. No ▲▼ and no `S|L`. The trash is a confirm: the first click arms it in `fail`, the
   second removes the pin.
 - A pin whose page cannot load is one line in Garage, `Pin · LABEL: can't load`, with `Unpin`; the block itself keeps the pin.
+- The `machine` temperature pin, titled `CPU`, offers 1x1 (the degrees of the hottest CPU sensor), 2x1 (`67°C`)
+  and 4x2 (also a bar `of 95°C`, the sensors' average on its own line, none when only the average is read and the degrees
+  are it, the fans' rpm, none without fans, and the system power). It is `work` from 10° under `machine_temp_stop` and
+  `fail` above it. With no sample younger than 3 minutes it says `no reading`, its icon idle, with no temperature.
 - A feature pin is also a sidebar entry, added on the feature page's Sidebar tab: the body's tone, the head's title (else
   the pin's name) and, at the right, the first count, mark or line that is not `InPeek`, a line cut to 20 characters.
   `PinBody.Sidebar` sets its own `Text` in the title's place and `Sub` as a second line; a count or mark stays, a line is

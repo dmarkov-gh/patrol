@@ -53,7 +53,8 @@ func TestMachineTop(t *testing.T) {
 
 	list := printed(false)
 	for _, part := range []string{at.Add(-time.Minute).Format(machineTime) + "  no host reading",
-		at.Format(machineTime) + "  cpu 50%", "P×12 25% @4380 MHz", "  pressure 26%"} {
+		at.Format(machineTime) + "  cpu 50%", "P×12 25% @4380 MHz", "  pressure 26%",
+		"hottest 99°C avg 70°C"} {
 		if !strings.Contains(list, part) {
 			t.Errorf("samples lack %q: %s", part, list)
 		}
@@ -72,7 +73,8 @@ func TestMachineFsevents(t *testing.T) {
 		}
 	}
 
-	trees := []fsevents.Tree{{Name: "lanes", Dirs: []string{"/w/_work/issues/lanes"}}, {Name: ".run", Dirs: []string{"/w/.run"}}}
+	trees := []fsevents.Tree{{Name: "lanes", Dirs: []string{"/w/_work/issues/lanes"}}, {Name: ".run", Dirs: []string{"/w/.run"}},
+		{Name: "tmp", Dirs: []string{"/tmpd"}, Split: true}}
 
 	var watched string
 
@@ -83,7 +85,7 @@ func TestMachineFsevents(t *testing.T) {
 			t.Error("the watch has no deadline")
 		}
 
-		for _, p := range []string{"/w/_work/issues/lanes/i1/a", "/w/_work/issues/lanes/i2/b", "/u/x/y/f"} {
+		for _, p := range []string{"/w/_work/issues/lanes/i1/a", "/w/_work/issues/lanes/i2/b", "/u/x/y/f", "/tmpd/TestA12/f"} {
 			sink(p, 0)
 		}
 
@@ -92,9 +94,20 @@ func TestMachineFsevents(t *testing.T) {
 		return nil
 	}
 
+	first, second := fseventsdPair()
+
 	var out strings.Builder
-	if err := (&MachineCmd{Fsevents: &minute}).countEvents(t.Context(), &out, trees, fake); err != nil {
+
+	err := (&MachineCmd{Fsevents: &minute}).countEvents(t.Context(), &out, trees, fake, fseventsdReader(nil, first, second))
+	if err != nil {
 		t.Fatal(err)
+	}
+
+	for _, part := range []string{"30s in 1m0s, 50.0%", "start: RSS 10.0 MiB, footprint 20.0 MiB",
+		"end: RSS 11.0 MiB, footprint unreadable"} {
+		if !strings.Contains(out.String(), part) {
+			t.Errorf("fseventsd lacks %q: %s", part, out.String())
+		}
 	}
 
 	if watched != "/" {
@@ -109,19 +122,69 @@ func TestMachineFsevents(t *testing.T) {
 		}
 	}
 
-	for name, want := range map[string]string{"lanes": "2", ".run": "0", "rest": "2", "/u/x/y": "2"} {
+	for name, want := range map[string]string{"lanes": "2", ".run": "0", "rest": "2", "/u/x/y": "2", "TestA": "1"} {
 		if rows[name] != want {
 			t.Errorf("%s = %q, want %s: %s", name, rows[name], want, out.String())
 		}
 	}
 
-	if got := out.String(); !strings.Contains(got, ": 4, ") || !strings.Contains(got, "user dropped 1,") {
+	if got := out.String(); !strings.Contains(got, ": 5, ") || !strings.Contains(got, "user dropped 1,") {
 		t.Errorf("total or lost counts missing: %s", got)
 	}
 
+	wantNoCPUTime(t, trees, fake)
+
 	fail := func(context.Context, string, func(string, uint32)) error { return errors.ErrUnsupported }
-	if err := (&MachineCmd{Fsevents: &minute}).countEvents(t.Context(), &out, trees, fail); !errors.Is(err, errors.ErrUnsupported) {
+
+	err = (&MachineCmd{Fsevents: &minute}).countEvents(t.Context(), &out, trees, fail, fseventsdReader(errors.ErrUnsupported))
+	if !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("watcher error: %v", err)
+	}
+}
+
+// fseventsdPair are two readings a minute and 30s of CPU time apart, the second without a footprint.
+func fseventsdPair() (first, second fseventsdReading) {
+	at := time.UnixMilli(1_767_323_045_000)
+
+	return fseventsdReading{PID: 9, CPUTime: time.Hour, RSS: 10 << 20, At: at, Footprint: new(int64(20 << 20))},
+		fseventsdReading{PID: 9, CPUTime: time.Hour + 30*time.Second, RSS: 11 << 20, At: at.Add(time.Minute),
+			FootprintErr: errors.ErrUnsupported}
+}
+
+// fseventsdReader gives the readings of list in turn, or rerr.
+func fseventsdReader(rerr error, list ...fseventsdReading) func(context.Context) (fseventsdReading, error) {
+	return func(context.Context) (fseventsdReading, error) {
+		if rerr != nil {
+			return fseventsdReading{}, rerr
+		}
+
+		r := list[0]
+		list = list[1:]
+
+		return r, nil
+	}
+}
+
+// wantNoCPUTime checks an unreadable and a restarted fseventsd: the counts print, a CPU time does not.
+func wantNoCPUTime(t *testing.T, trees []fsevents.Tree, watch watchFunc) {
+	t.Helper()
+
+	minute := time.Minute
+	first, restarted := fseventsdPair()
+	restarted.PID = 10
+
+	for part, read := range map[string]func(context.Context) (fseventsdReading, error){
+		"cannot be read: " + errors.ErrUnsupported.Error(): fseventsdReader(errors.ErrUnsupported),
+		"restarted (pid 9, then 10)":                       fseventsdReader(nil, first, restarted),
+	} {
+		var out strings.Builder
+		if err := (&MachineCmd{Fsevents: &minute}).countEvents(t.Context(), &out, trees, watch, read); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := out.String(); !strings.Contains(got, part) || !strings.Contains(got, ": 5, ") || strings.Contains(got, "of one core") {
+			t.Errorf("want %q with the counts and no CPU time: %s", part, got)
+		}
 	}
 }
 
@@ -166,7 +229,8 @@ func seedMachine(t *testing.T, repo *machine.Repository, at time.Time) {
 	for _, s := range []machine.Sample{
 		{At: at.Add(-time.Minute)},
 		{At: at,
-			Host: &machine.Host{CPUUsage: 0.5, MemPressure: new(26), Tiers: []machine.Tier{{Label: "P", Cores: 12, ActiveRatio: 0.25, FreqMHz: 4380}}},
+			Host: &machine.Host{CPUUsage: 0.5, MemPressure: new(26), CPUTemp: 70, CPUMax: 99,
+				Tiers: []machine.Tier{{Label: "P", Cores: 12, ActiveRatio: 0.25, FreqMHz: 4380}}},
 			Procs: []machine.Proc{
 				{PID: 2, CPU: 1, RSS: 1 << 20, Command: "idle thing"},
 				{PID: 3, CPU: 250.5, RSS: 2560 << 20, Footprint: new(int64(19 << 30)), Elapsed: 90, PRI: 16,
@@ -211,7 +275,11 @@ func TestMachineSince(t *testing.T) {
 	now := time.Now().Truncate(time.Second)
 
 	for i, cpu := range []float64{0.1, 0.2, 0.9, 0.4} {
-		s := machine.Sample{At: now.Add(-time.Duration(i) * time.Minute), Host: &machine.Host{CPUUsage: cpu}}
+		s := machine.Sample{At: now.Add(-time.Duration(i) * time.Minute), Host: &machine.Host{CPUUsage: cpu, CPUTemp: 70, CPUMax: 99}}
+		if i == 0 {
+			s.Host.CPUMax = 0
+		}
+
 		if i == 1 {
 			s.Host = nil
 		}
@@ -228,8 +296,10 @@ func TestMachineSince(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(strings.Join(strings.Fields(got), " "), "cpu % 10.0 40.0 90.0") {
-		t.Errorf("odd median: %s", got)
+	for _, part := range []string{"cpu % 10.0 40.0 90.0", "cpu temp avg C 70.0 70.0 70.0", "cpu temp hottest C 99.0 99.0 99.0"} {
+		if !strings.Contains(strings.Join(strings.Fields(got), " "), part) {
+			t.Errorf("odd median lacks %q: %s", part, got)
+		}
 	}
 
 	insertSample(t, repo, &machine.Sample{At: now.Add(-time.Second), Host: &machine.Host{CPUUsage: 0.3}})

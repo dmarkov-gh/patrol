@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
+	"patrol/internal/dashboard"
 	"patrol/internal/dispatch"
 	"patrol/internal/flow"
 	forgepkg "patrol/internal/forge"
+	"patrol/internal/mrwatch"
 	"patrol/internal/tasks"
 	"patrol/internal/tracker"
 )
@@ -19,7 +22,69 @@ type forge struct {
 	tasks  *tasks.Tasks
 	gitlab forgepkg.Forge
 	// pushed, when set, hears of each successful push.
-	pushed func(ctx context.Context, task, repo, branch string)
+	pushed func(ctx context.Context, task, repo, branch string, rebased bool)
+	// title is an MR's cached title, "" when unknown.
+	title func(mrURL string) string
+	// pipeline is the MR's cached head pipeline; ok is false when unknown.
+	pipeline func(mrURL string) (project int, pipeline int64, ok bool)
+	// retried, when set, hears that the MR's failed jobs are about to rerun.
+	retried func(ctx context.Context, mrURL string) error
+}
+
+func (f forge) RetryFailedJobs(ctx context.Context, mr string) error {
+	var (
+		project  int
+		pipeline int64
+		ok       bool
+	)
+
+	if f.pipeline != nil {
+		project, pipeline, ok = f.pipeline(mr)
+	}
+
+	if !ok {
+		return fmt.Errorf("no pipeline known of %s", mr)
+	}
+
+	jobs, err := f.gitlab.FailedJobs(ctx, project, pipeline)
+	if err != nil || len(jobs) == 0 {
+		return err
+	}
+
+	// Marked first, so a retry that fails halfway cannot lose it.
+	if f.retried != nil {
+		if merr := f.retried(ctx, mr); merr != nil {
+			return merr
+		}
+	}
+
+	for _, j := range jobs {
+		if err = f.gitlab.RetryJob(ctx, project, j.ID); err != nil {
+			return fmt.Errorf("retry %s: %w", j.Name, err)
+		}
+	}
+
+	return nil
+}
+
+// mrPipeline is the project and head pipeline of the board's MR at url.
+func (p *Patrol) mrPipeline(url string) (project int, pipeline int64, ok bool) {
+	p.board.View(func(b *dashboard.Board) {
+		if i := slices.IndexFunc(b.MRs, func(m mrwatch.MROut) bool { return m.URL == url }); i >= 0 {
+			project, pipeline = b.MRs[i].ProjectID, b.MRs[i].PipelineID
+		}
+	})
+
+	return project, pipeline, project != 0 && pipeline != 0
+}
+
+func (f forge) KeptTitle(ctx context.Context, repo, branch, mr string) (string, error) {
+	var title string
+	if f.title != nil {
+		title = f.title(mr)
+	}
+
+	return f.tasks.KeptTitle(ctx, repo, branch, title)
 }
 
 func (f forge) Squash(ctx context.Context, key, repo, branch, subject string) (string, error) {
@@ -27,16 +92,27 @@ func (f forge) Squash(ctx context.Context, key, repo, branch, subject string) (s
 }
 
 func (f forge) Push(ctx context.Context, key, repo, branch, expect string) error {
+	var rebased bool
+
+	// Push drops the request.
+	if f.pushed != nil {
+		var err error
+		if rebased, err = f.tasks.RebaseRequested(ctx, repo, branch); err != nil {
+			return err
+		}
+	}
+
 	err := f.tasks.Push(ctx, key, repo, branch, expect)
 	if err == nil && f.pushed != nil {
-		f.pushed(ctx, key, repo, branch)
+		f.pushed(ctx, key, repo, branch, rebased)
 	}
 
 	return err
 }
 
-// rebasePushed drops the refused rebase of the part's MR once its branch is pushed.
-func (p *Patrol) rebasePushed(ctx context.Context, task, repo, branch string) {
+// rebasePushed drops the refused rebase of the part's MR once its branch is pushed; rebased marks the push of a
+// conflict rebase.
+func (p *Patrol) rebasePushed(ctx context.Context, task, repo, branch string, rebased bool) {
 	it, err := p.tracker.PartOf(ctx, task, repo, branch)
 	if errors.Is(err, tracker.ErrNoItem) {
 		return
@@ -46,6 +122,20 @@ func (p *Patrol) rebasePushed(ctx context.Context, task, repo, branch string) {
 		p.board.Errorf(ctx, "rebase", "  %s %s: %v", task, branch, err)
 
 		return
+	}
+
+	// RebaseFailed's mark: without it the next conflict goes to code again.
+	if err = p.setMark(ctx, fmt.Sprintf("rebase-retried:%d", it.ID), ""); err != nil {
+		p.board.Errorf(ctx, "rebase", "  %s %s: %v", task, branch, err)
+	}
+
+	if rebased && it.MR != "" {
+		sha, serr := p.tasks.LastPush(ctx, task, repo, branch)
+		if serr != nil {
+			p.board.Errorf(ctx, "rebase", "  %s %s: %v", task, branch, serr)
+		}
+
+		p.watcher.Resolved(it.MR, sha)
 	}
 
 	if p.board.ForgetFailed(it.MR, dispatch.CmdRebase) {

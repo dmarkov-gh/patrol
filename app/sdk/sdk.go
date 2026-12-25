@@ -29,6 +29,7 @@ const (
 	IconContainer         = icon.IconContainer
 	IconCPU               = icon.IconCPU
 	IconDatabase          = icon.IconDatabase
+	IconFileDiff          = icon.IconFileDiff
 	IconFileText          = icon.IconFileText
 	IconFolderGit2        = icon.IconFolderGit2
 	IconGauge             = icon.IconGauge
@@ -146,6 +147,7 @@ const (
 	OutputDeep          = features.OutputDeep
 	OutputTriage        = features.OutputTriage
 	OutputTasks         = features.OutputTasks
+	OutputSettings      = features.OutputSettings
 
 	SessionPlanner      = roles.Planner
 	SessionChat         = roles.Chat
@@ -468,6 +470,7 @@ const (
 	JobRepoFacts      = dispatch.JobRepoFacts
 	JobWeb            = dispatch.JobWeb
 	JobMRFlows        = dispatch.JobMRFlows
+	JobAutoRebase     = dispatch.JobAutoRebase
 )
 
 // The commands of the core features.
@@ -500,16 +503,16 @@ const (
 	CmdFeature      = dispatch.CmdFeature
 	CmdDeliveryRead = dispatch.CmdDeliveryRead
 
-	CmdWide      = dispatch.CmdWide
-	CmdWideClose = dispatch.CmdWideClose
-	CmdKit       = dispatch.CmdKit
-	CmdPage      = dispatch.CmdPage
-	CmdPanel     = dispatch.CmdPanel
-	CmdOpen      = dispatch.CmdOpen
-	CmdShow      = dispatch.CmdShow
-	CmdMainPage  = dispatch.CmdMainPage
-	CmdBrowse    = dispatch.CmdBrowse
-	CmdDump      = dispatch.CmdDump
+	CmdBridge   = dispatch.CmdBridge
+	CmdLookout  = dispatch.CmdLookout
+	CmdKit      = dispatch.CmdKit
+	CmdPage     = dispatch.CmdPage
+	CmdPanel    = dispatch.CmdPanel
+	CmdOpen     = dispatch.CmdOpen
+	CmdShow     = dispatch.CmdShow
+	CmdMainPage = dispatch.CmdMainPage
+	CmdBrowse   = dispatch.CmdBrowse
+	CmdDump     = dispatch.CmdDump
 	// CmdProfileCapture saves a runtime profile of patrol.
 	CmdProfileCapture = dispatch.CmdProfileCapture
 	CmdPlugins        = dispatch.CmdPlugins
@@ -528,6 +531,7 @@ func OfRoleIn(fs map[string]Entry, role string) string { return features.OfRoleI
 // What the net, os, jira, gitlab and rollouts features declare.
 const (
 	JobAwake          = dispatch.JobAwake
+	CmdAwakeMode      = dispatch.CmdAwakeMode
 	JobJiraTasks      = dispatch.JobJiraTasks
 	JobJiraRead       = dispatch.JobJiraRead
 	JobReleaseRows    = dispatch.JobReleaseRows

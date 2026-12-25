@@ -26,18 +26,19 @@ export function ReviewLine({ c, fresh }: { c: ItemView; fresh?: boolean }) {
   const to = href('reviews', String(c.id))
   return (
     <li className="min-w-0">
-      <div className="relative -mx-3 flex h-7 min-w-0 items-center gap-2 rounded-lg px-3 text-[12px] hover:bg-hover/50">
+      <div className="relative -mx-3 flex h-7 min-w-0 items-center gap-2 rounded-lg px-3 text-12 hover:bg-hover/50">
         <a href={to} className={REF + ' relative z-10 flex-none hover:underline'}>
           {mrRef(c)}
         </a>
         <a
+          data-list-row
           href={to}
           title={c.title}
           className="flex h-7 min-w-0 flex-1 items-center after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent focus-visible:after:ring-inset"
         >
           <span className="min-w-0 flex-1 truncate text-mute">{c.title}</span>
         </a>
-        <span className="flex flex-none items-center gap-1.5 text-[11.5px] whitespace-nowrap text-mute">
+        <span className="flex flex-none items-center gap-1.5 text-meta whitespace-nowrap text-mute">
           {ruleActed(c) && <Tag tone="claude">auto</Tag>}
           {(fresh || c.extra?.unseen) && <Tag tone="claude">new</Tag>}
           <span className="font-mono">{shortRepo(c.repo)}</span>

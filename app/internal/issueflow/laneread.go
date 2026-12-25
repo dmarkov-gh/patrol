@@ -27,6 +27,7 @@ type laneKey struct {
 type laneRead struct {
 	key               laneKey
 	conflict, changed []string
+	stops             []string
 	tree, base        string
 	behind            bool
 	resolved          *flow.Resolution
@@ -122,6 +123,7 @@ func (r *Runner) readAway(ctx context.Context, in *flow.Input, key laneKey, keye
 	r.toldMu.Unlock()
 
 	snap := *in
+	snap.Stops = nil
 	snap.Conflict, snap.Changed, snap.Tree, snap.Base, snap.Behind, snap.Resolved, snap.SameReview = nil, nil, "", "", false, nil, 0
 	bg := context.WithoutCancel(ctx)
 
@@ -361,6 +363,7 @@ func (r *Runner) readStore(ctx context.Context, in *flow.Input, key laneKey, key
 	if r.laneGen[id] == rd.gen {
 		r.lanes[id] = laneRead{
 			key: key, conflict: slices.Clone(in.Conflict), changed: slices.Clone(in.Changed), tree: in.Tree, base: in.Base,
+			stops:  slices.Clone(in.Stops),
 			behind: in.Behind, resolved: cloneResolution(in.Resolved), same: in.SameReview, landFresh: land,
 		}
 	}
@@ -372,7 +375,7 @@ func (r *Runner) readStore(ctx context.Context, in *flow.Input, key laneKey, key
 func (seen *laneRead) fill(in *flow.Input) {
 	in.Conflict, in.Changed = slices.Clone(seen.conflict), slices.Clone(seen.changed)
 	in.Tree, in.Base, in.Behind, in.SameReview = seen.tree, seen.base, seen.behind, seen.same
-	in.Resolved = cloneResolution(seen.resolved)
+	in.Resolved, in.Stops = cloneResolution(seen.resolved), slices.Clone(seen.stops)
 }
 
 // keptLane is readLane, answered from the issue's last read while the key stays; it waits for a running read first.

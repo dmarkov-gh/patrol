@@ -41,7 +41,7 @@ func callPatrol(t *testing.T) (*Patrol, *callRig) {
 	}
 
 	sessions := session.New(pp, db).WithRoles(rolestest.Must())
-	p := &Patrol{manifest: testManifest(), db: db, sessions: sessions, tasks: tasks.New(pp, db, sessions, nil, nil), board: dashboard.NewKeeper("", testManifest(), jobSpecs()),
+	p := &Patrol{manifest: testManifest(), db: db, sessions: sessions, tasks: tasks.New(pp, db, sessions, nil, nil), tracker: tracker.New(db), board: dashboard.NewKeeper("", testManifest(), jobSpecs()),
 		cfg: &Config{Tuning: *DefaultTuning(), Sessions: session.Config{ContextSave: 60}}}
 
 	rig := &callRig{}
@@ -364,6 +364,50 @@ func TestReopenCallsPlannerForChatResult(t *testing.T) {
 	waiting, err := p.sessions.Pending(t.Context(), "K-1")
 	if len(rig.starts) != 1 || err != nil || len(waiting) != 0 {
 		t.Errorf("starts %v, %d waiting, %v", rig.starts, len(waiting), err)
+	}
+}
+
+// The foreman's or another task's message starts the planner only while its task has an open part, once per message.
+func TestCallPlannerForOtherTaskMessage(t *testing.T) {
+	t.Parallel()
+
+	for _, from := range []string{"K-2", tracker.RoleForeman} {
+		t.Run(from, func(t *testing.T) {
+			t.Parallel()
+
+			p, rig := callPatrol(t)
+			ctx := t.Context()
+
+			_, err := p.db.ExecContext(ctx, `INSERT INTO task (key) VALUES ('K-2')`)
+			noErr(t, err)
+			noErr(t, p.sessions.Put(ctx, &session.Session{Name: "K-2", Kind: session.KindPlanner, Task: "K-2",
+				State: session.StateEnded, StartedAt: 1}))
+
+			callSay(t, p, from)
+			callBackdate(t, p)
+			callRedeliver(t, p)
+
+			if m := lastMessage(t, p.db); len(rig.starts) != 0 || callProblems(p) != 0 || m.transport != "queued" || m.attempts != 0 {
+				t.Fatalf("no open part: starts %v, row %s with %d attempts", rig.starts, m.transport, m.attempts)
+			}
+
+			_, err = p.tracker.File(ctx, &tracker.NewItem{Kind: tracker.KindPart, Task: "K-1", Name: "api", Repo: "app",
+				Branch: "K-1-api", Origin: tracker.OriginUser, Title: "p"})
+			noErr(t, err)
+			callRedeliver(t, p)
+
+			if len(rig.starts) != 1 {
+				t.Fatalf("starts with an open part: %v", rig.starts)
+			}
+
+			callStop(t, p)
+			callBackdate(t, p)
+			callRedeliver(t, p)
+
+			if len(rig.starts) != 1 {
+				t.Errorf("a read message started the planner again: %v", rig.starts)
+			}
+		})
 	}
 }
 

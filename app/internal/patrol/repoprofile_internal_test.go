@@ -160,6 +160,18 @@ func TestRepositoriesOffClearsFacts(t *testing.T) {
 
 	noErr(t, p.sayTransitions(ctx, down, live))
 	testkit.Eventually(t, "the repos job runs when its feature comes back", func() bool { return ran.Load() >= 1 })
+
+	var items atomic.Int64
+
+	noErr(t, p.sched.Add(dispatch.JobItemSteps, func() time.Duration { return time.Hour }, func(context.Context) error {
+		items.Add(1)
+
+		return nil
+	}))
+
+	mac := p.manifest.OwnerOfJob(dispatch.JobMachine)
+	noErr(t, p.sayTransitions(ctx, map[string]featureState{mac: {Live: true}}, map[string]featureState{mac: {Live: true, Ready: true}}))
+	testkit.Eventually(t, "the items job runs when the Mac is ready again", func() bool { return items.Load() >= 1 })
 	noErr(t, p.sched.Stop(ctx))
 
 	if ran.Load() != 1 {

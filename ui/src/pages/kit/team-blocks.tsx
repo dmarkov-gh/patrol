@@ -7,6 +7,7 @@ import { CrittersGallery, Team, TeamMembers } from '../team'
 import { Face } from '../member-face'
 import { MemberPage } from '../team-member'
 import { type Fixture } from '../../features/page'
+import { Columns, type Column, type ColumnRow } from '../../ui/columns'
 import { OnBoard, State } from './leaders'
 import { DIRECTORY, ENGINE_BOARD, FEATURE_ENDED, memberBoard, patrolBoard } from './page-fixtures'
 
@@ -56,6 +57,66 @@ const RUNS: [number, string][] = [
   [3, 'three runs'],
 ]
 
+const HERE = location.hash
+const rowsOf = (titles: string[]): ColumnRow[] =>
+  titles.map(title => ({
+    key: title,
+    title,
+    href: HERE,
+    line: <span className="flex h-7 items-center truncate px-3">{title}</span>,
+  }))
+
+const pathOf = (long: boolean): Column[] => [
+  {
+    id: 'pond',
+    name: 'pond',
+    title: 'Pond',
+    href: '#pond',
+    rows: rowsOf([long ? LONG_NAME : 'heron', 'newt', 'frog']),
+  },
+  {
+    id: 'heron',
+    name: 'heron',
+    title: long ? LONG_NAME : 'Heron',
+    href: '#heron',
+    rem: 24,
+    rows: rowsOf(['Notes', 'Nests']),
+  },
+  { id: 'notes', name: 'notes', title: 'Notes', href: '#notes', rem: 18, rows: rowsOf(['spring.md', 'autumn.md']) },
+  {
+    id: 'text',
+    name: 'spring.md',
+    title: 'spring.md',
+    href: '#text',
+    body: <p className="px-3 py-3 font-sans">The heron came back to the pond in the first week of spring.</p>,
+  },
+]
+
+const PATHS: [name: string, columns: number, at: number, focusOn?: string][] = [
+  ['the first list and what its row opens', 2, 0],
+  ['two spines and a list', 3, 1],
+  ['a content', 4, 3],
+  ['what the spine under the pointer closes', 4, 3, 'Pond'],
+]
+
+const PathScenes = ({ long }: { long: boolean }) =>
+  PATHS.map(([name, n, at, focusOn]) => (
+    <State key={name} name={name}>
+      <div className="flex h-80 min-w-0 flex-col">
+        <Columns
+          columns={pathOf(long).slice(0, n)}
+          at={at}
+          home={{ label: 'home', href: HERE }}
+          picks={{}}
+          onPick={() => {}}
+          onGo={() => {}}
+          keys={false}
+          focusOn={focusOn}
+        />
+      </div>
+    </State>
+  ))
+
 // The Critters page, a member's and a feature's crew on the fixture board, shaped by the fixture.
 export function teamDemo(name: string, fixture: Fixture): ReactNode {
   const node = demo(name, fixture)
@@ -80,6 +141,8 @@ function demo(name: string, fixture: Fixture): ReactNode {
           <Pages draw={role => (role ? <Team role={role} /> : <TeamMembers />)} />
         </>
       )
+    case 'Columns':
+      return <PathScenes long={fixture === 'long'} />
     case 'FeatureCrew': {
       const f = ENGINE_BOARD.features?.find(x => x.name === 'issues')
       return (

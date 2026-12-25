@@ -19,21 +19,19 @@ import (
 // Name is the app feature.
 const Name = "app"
 
-const (
-	routePatrol = "patrol"
-	routePocket = "pocket"
-)
+const routePatrol = "patrol"
 
 // Row is the feature's built-in row.
 func Row() sdk.Entry {
 	const order = 90
 
 	return sdk.Entry{
-		Order:     order,
-		Class:     sdk.ClassCore,
-		What:      "The program: its loop, build, restart, config and the job runner",
-		Icon:      sdk.IconCPU,
-		Publishes: sdk.Kinds("feature.state", "feature.on", "feature.off", "feature.hide", "feature.show", "patrol.restarted"),
+		Order: order,
+		Class: sdk.ClassCore,
+		What:  "The program: its loop, build, restart, config and the job runner",
+		Icon:  sdk.IconCPU,
+		Publishes: sdk.Kinds("feature.state", "feature.on", "feature.off", "feature.hide", "feature.show", "patrol.restarted",
+			"config.changed"),
 		Settings: []string{"job_output", "job_handover_wait", "job_run_keep", "build_timeout", "runtime_reply_wait", "start_gap",
 			"start_limit", "shutdown_wait", "loops_wait", "schema_retry_base", "schema_retry_max", "dump_timeout", "dump_retry_timeout",
 			"warm_timeout", "run_row_timeout", "late_row_timeout", "local_every", "inbox_every", "max_patch", "tick_stale_after", "checks_timeout",
@@ -80,6 +78,7 @@ func grants() []sdk.Grant {
 		{Verb: "preview shift", To: []string{designer}},
 		{Verb: "profile show", To: []string{area, lead}},
 		{Verb: "reset", To: []string{lead}},
+		{Verb: "runtime", To: []string{expert}},
 		{Verb: "sdk needs", To: []string{architect, coder, lead}},
 		{Verb: "source", To: []string{read}},
 		{Verb: "version", To: []string{read, expert, session, rollout}},
@@ -149,7 +148,7 @@ func Declaration() sdk.Module {
 				"focus_exact", "context_save", "chatter", "stale", "reload", "built_at", "alerts", "commands", "jobs", "checks", "accounts"),
 			frame([]string{kindsItem}, "ahead"), frame([]string{kindsSession}, "features"),
 			[]sdk.BoardSection{
-				{Key: "shell", Routes: []string{sdk.AllRoutes, routePocket}, Keeper: true},
+				{Key: "shell", Routes: []string{sdk.AllRoutes}, Keeper: true},
 				{Key: "other_jobs", Routes: []string{sdk.AllRoutes}, Keeper: true},
 				{Key: "decks", Routes: []string{routePatrol, "issues", "tasks", "reviews"},
 					Kinds: []string{kindsItem, "step.*", kindsSession, "say", "say.*"}},

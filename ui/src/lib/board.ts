@@ -64,9 +64,16 @@ export const failedCommands = (b: Board) =>
 
 export const closed = (i: IssueRow) => ['done', 'wontfix', 'split', 'merged'].includes(i.state)
 
-export const yours = (i: IssueRow) => !closed(i) && (i.state === 'asking' || i.move === 'user')
+// Held, and the steward's last comment is unanswered and kindless: a kind is patrol-written.
+export const commentAsked = (i: IssueRow) => {
+  if (closed(i) || !i.flow?.held) return false
+  const last = i.flow.comments?.at(-1)
+  return last?.author === 'steward' && !last.reply_to && !last.kind
+}
 
-export const yourState = (i: IssueRow) => (i.state === 'asking' ? 'asks you' : 'your move')
+export const yours = (i: IssueRow) => !closed(i) && (i.state === 'asking' || i.move === 'user' || commentAsked(i))
+
+export const yourState = (i: IssueRow) => (i.state === 'asking' || commentAsked(i) ? 'asks you' : 'your move')
 
 const WAITING: Record<string, string> = { proposed: 'to approve', 'off-asked': 'to turn off' }
 
@@ -94,14 +101,27 @@ export const byQueue = (x: IssueRow, y: IssueRow) =>
 
 export type IssueGroups = { work: IssueRow[]; queued: IssueRow[]; landed: IssueRow[] }
 
-// The open issues that do not wait for the user, each in one group: in work and landed the newest first.
+export type LandedCheck = { user: true } | { user: false; agent: string; due?: number }
+
+// What a landed issue waits for: the user when a check was handed to them (no agent), else the check due first.
+export function landedCheck(i: IssueRow): LandedCheck | undefined {
+  const open = (i.flow?.actions ?? []).filter(a => a.state === 'open' && a.bind?.startsWith('after:'))
+  if (open.some(a => !a.agent)) return { user: true }
+  const [first] = open.sort((x, y) => (x.due || Infinity) - (y.due || Infinity))
+  return first && { user: false, agent: first.agent ?? '', ...(first.due ? { due: first.due } : {}) }
+}
+
+// The open issues that do not wait for the user, each in one group: in work the newest first, landed too after those
+// whose check waits for the user.
 export function openIssueGroups(issues: IssueRow[]): IssueGroups {
   const rest = issues.filter(i => !closed(i) && !yours(i))
   const newest = (x: IssueRow, y: IssueRow) => y.at - x.at || y.id - x.id
   return {
     work: rest.filter(inWork).sort(newest),
     queued: rest.filter(i => !inWork(i) && i.state !== 'landed').sort(byQueue),
-    landed: rest.filter(i => i.state === 'landed').sort(newest),
+    landed: rest
+      .filter(i => i.state === 'landed')
+      .sort((x, y) => Number(!!landedCheck(y)?.user) - Number(!!landedCheck(x)?.user) || newest(x, y)),
   }
 }
 
@@ -120,7 +140,7 @@ export const agentMovesOf = (b: Board, agent: string) =>
 // The open checks of an issue: an agent's to run, never the user's move.
 export const checksOf = (i: IssueRow) => (i.flow?.actions ?? []).filter(a => a.agent && a.state === 'open')
 
-export type ApprovalState = 'not asked' | 'open' | 'approved' | 'reworked' | 'wontfix' | 'answered'
+export type ApprovalState = 'not asked' | 'open' | 'approved' | 'reworked' | 'wontfix' | 'outdated' | 'answered'
 
 export type ApprovalView = { bind: string; by: string; step?: string; state: ApprovalState; handed?: boolean }
 
@@ -130,13 +150,15 @@ export const onUser = (a: Pick<ApprovalView, 'by' | 'handed'>) => a.by === Appro
 // The binds in the order of an issue's flow.
 const APPROVAL_ORDER = [
   'after:groom',
-  ...['plan', 'mockup', 'code', 'checks', 'review', 'design'].map(s => 'before:' + s),
+  ...['plan', 'mockup', 'code', 'checks', 'review', 'design', 'land'].map(s => 'before:' + s),
 ]
 
+// `moved` closes an approve given on a change the lane no longer holds; patrol asks again.
 const APPROVAL_ANSWER: Record<string, ApprovalState> = {
   approve: 'approved',
   rework: 'reworked',
   wontfix: 'wontfix',
+  moved: 'outdated',
 }
 
 // The options of a groom ask by the action they take.
@@ -219,6 +241,10 @@ export const askOf = (m: Move): StoredAsk => ({
   state: 'open',
   answer: '',
   answered_at: 0,
+  url: m.blocks?.facts?.page,
+  shots: m.blocks?.refs?.filter(r => r.kind === 'file').length,
+  options: m.options,
+  pick: m.blocks?.question?.pick,
 })
 
 export function yourMove(b: Board) {
@@ -445,7 +471,7 @@ export function featureNeeds(b: Board, f: FeatureRow): { live: string[]; ready: 
 
 const TIP_NAMES = 2
 
-// One line per non-empty group as `Group: a, b, +N`: the Garage, then Asleep, Off, Down and Failing as in Engine.
+// One line per non-empty group as `Group: a, b, +N`: the Garage, then Asleep, Turned off, Off, Down and Failing.
 export function patrolLines(b: Board): string[] {
   const groups: [string, string[]][] = [
     ['Garage', [...b.causes, ...(b.errors ?? [])].filter(c => kindOf(c, b.mechanic_run) !== 'fine').map(c => c.what)],

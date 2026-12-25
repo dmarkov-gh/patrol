@@ -1,6 +1,14 @@
 package web
 
-import "testing/fstest"
+import (
+	"os"
+	"testing"
+	"testing/fstest"
+
+	"patrol/internal/repotest"
+)
+
+func TestMain(m *testing.M) { os.Exit(repotest.Run(m)) }
 
 // testPage is a built page with the one entry script bundleName looks for.
 func testPage() fstest.MapFS {

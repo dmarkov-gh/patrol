@@ -7,12 +7,14 @@ import type * as journal from './journal'
 // source: approval.go
 
 export const ApproveUser = "user";
+export const ApprovalGiven = "approve";
 export interface Approval {
   bind: string;
   by: string;
   asked?: number /* int64 */;
   step?: string;
   ask?: number /* int64 */;
+  tree?: string;
   open?: boolean;
   answer?: string;
   handed?: boolean;
@@ -50,10 +52,12 @@ export const BindAfterGroom = "after:groom";
 export const BindAfterLand = "after:land";
 export const BindAfterReload = "after:reload";
 export const BindBefore = "before:";
-export type Bind = typeof BindAfterGroom | typeof BindAfterLand | typeof BindAfterReload | typeof BindBefore;
+export const BindBeforeLand = "before:land";
+export type Bind = typeof BindAfterGroom | typeof BindAfterLand | typeof BindAfterReload | typeof BindBefore | typeof BindBeforeLand;
 export interface EventBind {
   kind: string;
   match?: { [key: string]: string[]};
+  count?: number /* int */;
 }
 export interface StepAsk {
   id?: number /* int64 */;
@@ -99,6 +103,7 @@ export type Plan = contract.Plan;
 export interface Result {
   subject: string;
   lines: string[];
+  changed_note?: string;
 }
 
 //////////
@@ -144,6 +149,7 @@ export const WaitMR = "mr";
 export const WaitFeature = "feature";
 export const WaitDevkube = "devkube";
 export const WaitSlot = "slot";
+export const WaitDeferred = "deferred";
 export const RefProposals = "waits for the proposals to be applied";
 export const OriginUser = "user";
 export const OriginSteward = "steward";
@@ -188,6 +194,7 @@ export interface Item {
   run?: Run;
   verified_deps?: number /* int64 */[];
   approvals?: Approval[];
+  awaits_build?: boolean;
 }
 export interface Waiting {
   reason?: string;
@@ -195,6 +202,8 @@ export interface Waiting {
 }
 export interface PlanItem {
   Ref: string;
+  Title: string;
+  Origin: string;
   ID: number /* int64 */;
   State: State;
   SHA: string;
@@ -235,6 +244,7 @@ export interface PartSpec {
   instructions?: number /* int64 */[];
   test?: string[];
   host?: string;
+  ui?: string;
 }
 export interface Threads {
   threads: Thread[];
@@ -297,6 +307,7 @@ export interface Extra {
   replies_read?: number /* int */;
   verdict?: string;
   ready?: boolean;
+  keep_draft?: boolean;
   described?: string;
   reviewer?: string;
   draft?: boolean;
@@ -428,6 +439,7 @@ export interface Staffing {
   experts?: string[];
   reload?: boolean;
 }
+export const MaxExtraFiles = 3;
 
 //////////
 // source: state.go
@@ -487,11 +499,25 @@ export interface Stats {
 //////////
 // source: step.go
 
+export interface ExtraFile {
+  path: string;
+  why: string;
+}
+export const GrantBlocker = "blocker";
+export const GrantPicked = "user's pick";
+export const GrantShould = "should";
+export const GrantCoder = "coder";
+export type Grant = typeof GrantBlocker | typeof GrantPicked | typeof GrantShould | typeof GrantCoder;
+export interface FileGrant {
+  by: string;
+  why: string;
+}
 export interface Output {
   report?: string;
   subject?: string;
   description?: string;
   replies?: Reply[];
+  gaps?: string[];
   unmet?: string[];
   design_lines?: string[];
   removed?: string[];
@@ -504,13 +530,16 @@ export interface Output {
   unrun?: Unrun[];
   question?: string;
   needs?: string[];
+  access?: string;
   log?: string;
   main_red?: string;
   flaky?: string[];
   runs?: CheckRun[];
   waited?: number /* int */;
+  peak_mib?: number /* int */;
   changed?: string[];
   lines?: string[];
+  changed_note?: string;
   conflict?: string[];
   set_aside?: string;
   repatched?: string[];
@@ -544,6 +573,8 @@ export interface Output {
   user_action?: UserAction;
   batch?: BatchRun;
   quick?: boolean;
+  extra_files?: ExtraFile[];
+  granted_by?: { [key: string]: FileGrant};
   instructions?: RepoInstruction[];
 }
 export interface BatchRun {
@@ -596,6 +627,7 @@ export interface CheckRun {
   cpus?: number /* int */;
   runs?: number /* int */;
   slept?: number /* int */;
+  peak_mib?: number /* int */;
   tests?: TestTime[];
   packages?: PackageTime[];
   files?: FileTime[];
@@ -703,6 +735,7 @@ export interface OpenStep {
   Item: number /* int64 */;
   Step: string;
   Kind: Kind;
+  Quick: boolean;
 }
 export interface LandMarks {
   Ticket: number /* int64 */;
@@ -778,6 +811,7 @@ export interface ItemSummary extends Item {
   landing?: boolean;
   cause?: string;
   result?: string[];
+  changed_note?: string;
 }
 export interface StepHead {
   id: number /* int64 */;
@@ -809,6 +843,8 @@ export interface Ask {
   answered?: number /* int64 */;
   answer_key?: string;
   answer_text?: string;
+  answered_by?: string;
+  basis?: string[];
   findings?: contract.Finding[];
 }
 export type CommentKind = string;
@@ -862,6 +898,8 @@ export interface Action {
   delay?: string;
   due?: number /* int64 */;
   tried?: string;
+  on?: EventBind;
+  seen?: number /* int */;
 }
 export interface FollowUp {
   Parent: number /* int64 */;

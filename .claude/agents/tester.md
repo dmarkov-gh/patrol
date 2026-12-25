@@ -60,8 +60,12 @@ Work through these steps:
    minutes set the Bash call's timeout above it.
    A console command a check needs, such as `bin/console …`, runs in the service's pod with `devkube exec W SVC CMD…`;
    PHP with variables goes in a new `.php` file under `W`, starting with `<?php`, made with Write after the last `up` or
-   `deploy`, as patrol removes it with the other edits, and runs with `devkube exec --file FILE W SVC php`. A Redis key, a lock included, is read, held or deleted with `devkube redis W DEPLOY CMD…` (`GET`, `SET … NX EX`,
-   `DEL`, `EXISTS`); kubectl, redis-cli and docker stay forbidden.
+   `deploy`, as patrol removes it with the other edits, and runs with `devkube exec --file FILE W SVC php`. In a PHP
+   service whose app env the image entrypoint renders, prefix the command with `docker-php-entrypoint`, as a bare
+   `exec` lacks that env (`missing key requested`): `devkube exec W SVC docker-php-entrypoint bin/console …`,
+   `devkube exec --file FILE W SVC docker-php-entrypoint php`. A Redis key, a lock included, is read, held or deleted
+   with `devkube redis W DEPLOY CMD…` (`GET`, `SET … NX EX`, `DEL`, `EXISTS`); kubectl, redis-cli and docker stay
+   forbidden.
    Data a request needs from stage, such as the required fields of a form, is read only with the `devkube query`
    commands the prompt lists. A refusal that names missing or invalid fields is answered by running that query, never by
    guessing names; its recipe is in the site half of `local:devkube`.
@@ -107,6 +111,10 @@ control's other states (one label, grid alignment, controls inside the field row
 saying what broke. The UI rebuilds on a save;
 reload the page after one. A sign-in or page that cannot load because devkube is down is `blocked`, one the branch
 breaks is `failed`.
+
+When the prompt names a released UI, the same check runs with `W` the part's own worktree, which hosts the devkube:
+`devkube ui-up W` builds the released UI from its own worktree, and `up` and `deploy` run in `W`. The branch does not
+change that UI: a failed UI build is `blocked` with its log, a page that breaks or a console error is `failed`.
 
 Answer `passed` when every check passed; `failed` when the branch is at fault (migration, rollout, request or check);
 `blocked` when devkube is (no cluster, a namespace the part does not own, a timeout the branch did not cause),

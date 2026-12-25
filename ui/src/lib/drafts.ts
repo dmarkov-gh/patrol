@@ -63,7 +63,7 @@ export async function saveFiles(key: string, files: File[]): Promise<void> {
 
 const TEXT_PREFIX = 'patrol:draft:'
 // A picked kind and an open form, kept beside the drafts.
-const NOT_DRAFTS = new Set(['issue:new:kind', 'issue:open'])
+const NOT_DRAFTS = new Set(['issue:new:picked', 'issue:new:kind', 'issue:open'])
 
 // How many drafts this browser holds and their bytes: a key's text and files count as one draft.
 export async function draftStats(): Promise<{ count: number; bytes: number }> {

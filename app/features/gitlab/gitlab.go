@@ -30,7 +30,7 @@ func Row() sdk.Entry {
 
 // Declaration is the module with no run bound; the core binds the runs of its jobs and class by id.
 func Declaration() sdk.Module {
-	every := []string{sdk.AllRoutes, "pocket"}
+	every := []string{sdk.AllRoutes}
 
 	return sdk.Module{Name: Name, Feature: Row(),
 		Jobs: []sdk.Job{

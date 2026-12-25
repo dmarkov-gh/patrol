@@ -52,6 +52,10 @@ func (p *Brief) Prompt(ctx context.Context, a *area.Area, run *area.Run, msgs []
 	p.Sends(&b, a, msgs)
 	p.briefNotes(&b, a.Agent, run.Kind)
 
+	if err := p.Plans(ctx, &b, a.Agent, run.Kind, msgs); err != nil {
+		return "", err
+	}
+
 	if err := p.briefAsksAndReads(ctx, &b, a.Agent, run); err != nil {
 		return "", err
 	}
@@ -372,10 +376,7 @@ func (p *Brief) briefLastReport(ctx context.Context, b *strings.Builder, agent s
 
 // briefSection writes the deep-pass section the registry's brief names.
 func (p *Brief) briefSection(ctx context.Context, b *strings.Builder, section string, run *area.Run) error {
-	switch section {
-	case agents.BriefPlans:
-		return p.briefPlans(ctx, b)
-	case agents.BriefDesign:
+	if section == agents.BriefDesign {
 		return p.Design(ctx, b, run)
 	}
 
@@ -500,34 +501,6 @@ func (p *Brief) briefUnchecked(ctx context.Context, b *strings.Builder, head str
 	return nil
 }
 
-func (p *Brief) briefPlans(ctx context.Context, b *strings.Builder) error {
-	list, _ := filepath.Glob(filepath.Join(p.Root(), sandboxset.PlansDir, "*.md"))
-	if len(list) == 0 {
-		b.WriteString("No plan yet.\n")
-	} else {
-		fmt.Fprintf(b, "Your plans:\n- %s\n", strings.Join(list, "\n- "))
-	}
-
-	items, err := p.Tracker().PlanItems(ctx, tracker.OriginRenovator)
-	if err != nil || len(items) == 0 {
-		return err
-	}
-
-	b.WriteString("Plan items filed as issues, their state from the database; a plan's `- State:` line does not replace it:\n")
-
-	for i := range items {
-		fmt.Fprintf(b, "- %s: #%d %s", items[i].Ref, items[i].ID, items[i].State)
-
-		if items[i].SHA != "" {
-			fmt.Fprintf(b, ", landed %s", items[i].SHA)
-		}
-
-		b.WriteString("\n")
-	}
-
-	return nil
-}
-
 func (p *Brief) Debriefs(ctx context.Context, b *strings.Builder) error {
 	list, err := p.PurgedDebriefs(ctx)
 	if err != nil {
@@ -585,8 +558,9 @@ func (p *Brief) Design(ctx context.Context, b *strings.Builder, run *area.Run) e
 }
 
 func dumpPageLine(url, file string) string {
-	return fmt.Sprintf("The page on a fresh dump of the live board: %s (dump: %s); the fixture page above stays for armed, "+
-		"empty groups, errors and `asks you`.\n", url, file)
+	return fmt.Sprintf("The page on a fresh dump of the live board: %s (dump: %s). The URL carries a one-time key: open it "+
+		"as is, first, in the browser REPL; the cookie it sets keeps the page open for the rest of the run. The fixture "+
+		"page above stays for armed, empty groups, errors and `asks you`.\n", url, file)
 }
 
 func (p *Brief) briefMessages(ctx context.Context, b *strings.Builder, a *area.Area, run *area.Run, queued []area.Message) error {
@@ -749,7 +723,8 @@ func (p *Brief) leaderRun(ctx context.Context, a *area.Area, run *area.Run, msgs
 		func(b *strings.Builder) error {
 			return p.Instructions(ctx, b, AreaReader(a, run.Kind), instruction.WayRules)
 		},
-		func(b *strings.Builder) error { return p.OpenIssues(ctx, b, a) }, lb.Own}
+		func(b *strings.Builder) error { return p.OpenIssues(ctx, b, a) }, lb.Own,
+		func(b *strings.Builder) error { return p.Plans(ctx, b, a.Agent, run.Kind, msgs) }}
 	for _, f := range steps {
 		if f == nil {
 			continue

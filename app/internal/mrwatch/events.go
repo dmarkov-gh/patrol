@@ -47,6 +47,10 @@ type (
 		Unresolved int `json:"-"`
 		// Own marks a head that patrol's own GitLab rebase made.
 		Own bool `json:"-"`
+		// Resolved marks a head that patrol pushed after resolving a rebase's conflicts.
+		Resolved bool `json:"-"`
+		// Unapproved are the approvers whose approval is gone, empty once the MR has any.
+		Unapproved []string `json:"-"`
 		// NoReview marks an MR of a repo that needs no approval.
 		NoReview bool `json:"-"`
 	}
@@ -70,6 +74,7 @@ type (
 		Pipeline    *string  `json:"pipeline"`
 		MergeStatus string   `json:"merge_status"`
 		ApprovedBy  []string `json:"approved_by"`
+		Unapproved  []string `json:"unapproved,omitempty"`
 		// Todo are the last note ids of the open threads.
 		Todo       []int64 `json:"todo"`
 		PipelineID int64   `json:"-"`
@@ -93,6 +98,8 @@ const (
 	KindThread   Kind = "thread"
 	KindApproved Kind = "approved"
 	KindReady    Kind = "ready"
+	// KindUnapproved is an approval the MR lost.
+	KindUnapproved Kind = "unapproved"
 )
 
 func (m *MR) Snapshot() Snapshot {
@@ -103,7 +110,7 @@ func (m *MR) Snapshot() Snapshot {
 
 	return Snapshot{
 		State: m.State, SHA: m.SHA, Pipeline: m.Pipeline, PipelineID: m.PipelineID,
-		MergeStatus: m.MergeStatus, ApprovedBy: m.ApprovedBy, Todo: todo,
+		MergeStatus: m.MergeStatus, ApprovedBy: m.ApprovedBy, Unapproved: m.Unapproved, Todo: todo,
 	}
 }
 
@@ -229,15 +236,20 @@ func (m *MR) reviewEvents(prev *Snapshot, name string) []Event {
 		events = append(events, Event{Action: true, Kind: KindThread, Text: name + what + t.Last})
 	}
 
-	var approvers []string
+	if lost := missing(prev.ApprovedBy, m.ApprovedBy); len(lost) > 0 {
+		text := name + " approval by " + strings.Join(lost, ", ") + " reset"
 
-	for _, a := range m.ApprovedBy {
-		if !slices.Contains(prev.ApprovedBy, a) {
-			approvers = append(approvers, a)
+		switch {
+		case m.Own:
+			text += ": GitLab's rebase changed the diff"
+		case m.Resolved:
+			text += ": patrol pushed a rebase with conflicts resolved"
 		}
+
+		events = append(events, Event{Kind: KindUnapproved, Text: text})
 	}
 
-	if len(approvers) > 0 {
+	if approvers := missing(m.ApprovedBy, prev.ApprovedBy); len(approvers) > 0 {
 		events = append(events, Event{Kind: KindApproved, Text: name + " approved by " + strings.Join(approvers, ", ")})
 	}
 
@@ -246,6 +258,19 @@ func (m *MR) reviewEvents(prev *Snapshot, name string) []Event {
 	}
 
 	return events
+}
+
+// missing are the names of from that in lacks.
+func missing(from, in []string) []string {
+	var out []string
+
+	for _, a := range from {
+		if !slices.Contains(in, a) {
+			out = append(out, a)
+		}
+	}
+
+	return out
 }
 
 func (m *MR) pipeline() string {

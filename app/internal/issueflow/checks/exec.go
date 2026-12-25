@@ -48,8 +48,16 @@ func (r *Checks) execWithTestFiles(ctx context.Context, wt string, c *Cmd, out i
 // distGate is the ctx key of the channel a dist-rewriting command waits on before it starts.
 type distGate struct{}
 
+type turnKey struct{}
+
+// turnCell is when a command first got its place, and the cores and runs of then.
+type turnCell struct {
+	at         time.Time
+	cpus, runs int
+}
+
 // execCheck runs c, a dist-rewriting one after its gate closes, unless ctx has ended; took and slept, 0 below
-// macsleep.Floor, leave out that wait.
+// macsleep.Floor, leave out that wait and the one for a place.
 func (r *Checks) execCheck(ctx context.Context, wt string, c *Cmd, out io.Writer) (exit int,
 	took, slept time.Duration, err error,
 ) {
@@ -60,10 +68,20 @@ func (r *Checks) execCheck(ctx context.Context, wt string, c *Cmd, out io.Writer
 		}
 	}
 
-	start := time.Now()
+	var run func() (int, error)
 
 	if ctx.Err() == nil {
-		exit, err = r.checkExec(ctx, wt, c.Argv, out)
+		run, err = r.ready(ctx, wt, c.Argv, c.String(), out)
+	}
+
+	start := time.Now()
+
+	if run != nil {
+		if turn, ok := ctx.Value(turnKey{}).(*turnCell); ok && turn.at.IsZero() {
+			turn.at, turn.cpus, turn.runs = start, r.checkCPUs(ctx, c.Argv), int(r.checking.Load())
+		}
+
+		exit, err = run()
 	}
 
 	if slept = r.Slept(start); slept < macsleep.Floor {
@@ -93,10 +111,41 @@ func checkVerdict(ctx context.Context, c *Cmd, exit int, err error, timeout time
 	return tracker.ResFailed, "failed: " + c.String(), fmt.Sprintf("exit %d", exit)
 }
 
-// checkExec runs argv in the worktree outside any session and returns its exit status; err is a command that did not run
-// to an exit, or a *signalledError beside the exit status.
+// ready brings docker up when argv's tests need it and takes a place for the command what; run, to be called once, runs
+// argv and frees the place.
+func (r *Checks) ready(ctx context.Context, wt string, argv []string, what string, out io.Writer) (
+	run func() (int, error), err error,
+) {
+	release, err := r.placeFor(ctx, wt, argv, what)
+	if err != nil {
+		return nil, err
+	}
+
+	return func() (int, error) {
+		defer release()
+
+		return r.Exec(ctx, wt, argv, out)
+	}, nil
+}
+
+// placeFor brings docker up when argv's tests need it, then takes a place for the command what.
+func (r *Checks) placeFor(ctx context.Context, wt string, argv []string, what string) (release func(), err error) {
+	if err := r.dockerFor(ctx, wt, argv); err != nil {
+		return nil, err
+	}
+
+	return r.place(ctx, what)
+}
+
+// checkExec runs argv in the worktree outside any session once ready, and returns its exit status; err is a command that
+// did not run to an exit, or a *signalledError beside the exit status.
 func (r *Checks) checkExec(ctx context.Context, wt string, argv []string, out io.Writer) (exit int, err error) {
-	return r.Exec(ctx, wt, argv, out)
+	run, err := r.ready(ctx, wt, argv, Cmd{Argv: argv}.String(), out)
+	if err != nil {
+		return 0, err
+	}
+
+	return run()
 }
 
 // RunArgv is Exec outside tests.
@@ -130,6 +179,7 @@ func (r *Checks) RunArgv(ctx context.Context, wt string, argv []string, out io.W
 
 	if err = cmd.Start(); err == nil {
 		defer proc.From(ctx).Mark(cmd.Process.Pid, engine.MarkOf(ctx, tracker.StepChecks))()
+		defer watchMemory(ctx, cmd.Process.Pid)()
 
 		exited := make(chan struct{})
 
@@ -157,7 +207,7 @@ func (r *Checks) RunArgv(ctx context.Context, wt string, argv []string, out io.W
 	return exit, foreignSignal(cmd.ProcessState, scan)
 }
 
-// checkPrep is argv as pinnedGit runs it, the checks caches and pinnedGit's env.
+// checkPrep is argv as pinnedGit runs it, the checks caches and temp variables, and pinnedGit's env.
 func checkPrep(ctx context.Context, wt string, argv []string) (run, caches, gitEnv []string, err error) {
 	run, gitEnv, err = pinnedGit(ctx, wt, argv)
 	if err != nil {
@@ -169,7 +219,7 @@ func checkPrep(ctx context.Context, wt string, argv []string) (run, caches, gitE
 		return nil, nil, nil, fmt.Errorf("run %s: %w", argv[0], err)
 	}
 
-	return run, caches, gitEnv, nil
+	return run, append(caches, proc.TempVars(proc.ChecksVolume)...), gitEnv, nil
 }
 
 // pinnedGit finds argv's program and puts a git argv under proc's pins for wt, a leading `-C wt` replaced, with the env

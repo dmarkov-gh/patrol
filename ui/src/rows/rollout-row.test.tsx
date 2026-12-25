@@ -5,6 +5,9 @@ import { NextDue, RolloutLine, rolloutState } from './rollout-row'
 
 import type { RolloutRow } from '../lib/types'
 
+const runMock = vi.hoisted(() => vi.fn(async () => true))
+vi.mock('../lib/api', async orig => ({ ...(await orig<typeof import('../lib/api')>()), run: runMock }))
+
 const NOW = 1_700_000_000
 
 const rowOf = (over: Partial<RolloutRow> = {}): RolloutRow => ({
@@ -51,6 +54,32 @@ describe('the report', () => {
     expect([...doc.querySelectorAll('li')].map(l => l.textContent)).toEqual(['pods: 2', 'metrics: p95 up'])
     expect(fetched).not.toHaveBeenCalled()
     fetched.mockRestore()
+  })
+})
+
+const openMenu = () =>
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+
+describe('the chats on the result', () => {
+  it.each([
+    [{ continue: true, fresh: true }, ['Continue chat', 'New chat']],
+    [{ fresh: true }, ['New chat']],
+    [{ delete: true }, []],
+  ])('with can %o are %o', (can, want) => {
+    render(<RolloutLine r={rowOf({ status: 'done', can })} />)
+    expect(screen.queryByRole('button', { name: /^(Continue|Fresh)/ })).toBeNull()
+    openMenu()
+    const names = [...screen.getByRole('menu').children].map(x => x.textContent ?? '')
+    expect(names.filter(n => n.endsWith('chat'))).toEqual(want)
+  })
+
+  it('sends the rollout as the result', async () => {
+    render(<RolloutLine r={rowOf({ status: 'done', can: { fresh: true } })} />)
+    openMenu()
+    await act(async () => {
+      fireEvent.click(screen.getByText('New chat'))
+    })
+    expect(runMock).toHaveBeenCalledWith('result-chat', { id: '5', kind: 'rollout', session: 'new' })
   })
 })
 

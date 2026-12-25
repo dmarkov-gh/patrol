@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -21,7 +22,22 @@ func nextPart(in *Input) Decision {
 		return Decision{Kind: Hold, Reason: reasonBare}
 	}
 
+	if in.Proposals > 0 && delivers(&d) {
+		return Decision{Kind: Wait, Reason: ReasonProposals}
+	}
+
 	return d
+}
+
+// delivers says d pushes the branch or asks the user to.
+func delivers(d *Decision) bool {
+	if d.Kind == AskUser {
+		return slices.ContainsFunc(d.Ask.Options, func(o tracker.Option) bool {
+			return slices.Contains([]string{tracker.ActShip, tracker.ActPost, tracker.ActLand}, o.Action)
+		})
+	}
+
+	return d.Kind == Ship || d.Kind == Post
 }
 
 // bareLaunch says d starts the plan, or the code before any plan or code ran: with no spec there is nothing to work from.
@@ -59,7 +75,7 @@ func partMove(in *Input) Decision {
 	}
 
 	if retry {
-		d := partLaunch(in, in.RetryStep)
+		d := tested(in, new(partLaunch(in, in.RetryStep)))
 		d.Refresh = d.Kind == Launch
 
 		return d
@@ -74,7 +90,7 @@ func partMove(in *Input) Decision {
 	}
 
 	if a := askOf(in, last); a != nil {
-		return partAfterAsk(in, a)
+		return tested(in, new(partAfterAsk(in, a)))
 	}
 
 	return partAfterStep(in, last)
@@ -145,11 +161,43 @@ func partLaunch(in *Input, step string) Decision {
 	return launch(in, step)
 }
 
+// TestDue says the shape's test step has not passed on the tree as it stands; it runs before the ship or post.
+func TestDue(in *Input) bool { return in.Item.Shape.Test && !testDone(in) }
+
+// tested runs a due test step in place of a ship or post; open proposals keep d, which then waits for them.
+func tested(in *Input, d *Decision) Decision {
+	if (d.Kind == Ship || d.Kind == Post) && in.Proposals == 0 && TestDue(in) {
+		return launch(in, tracker.StepTest)
+	}
+
+	return *d
+}
+
+// afterPassedTest resumes the Ship or Post answer the test step ran for, else finishes the round.
+func afterPassedTest(in *Input) Decision {
+	for k := range slices.Backward(in.Steps) {
+		s := &in.Steps[k]
+		if s.Ended == 0 || s.Step == tracker.StepTest {
+			continue
+		}
+
+		if a := askOf(in, s); a != nil && slices.Contains([]string{tracker.ActShip, tracker.ActPost}, answerAction(a)) {
+			return tested(in, new(partAfterAsk(in, a)))
+		}
+
+		break
+	}
+
+	return partFinish(in)
+}
+
 // partAfterSkip moves on from a step the user skipped as if it passed.
 func partAfterSkip(in *Input, last *tracker.Step) Decision {
 	switch last.Step {
+	case tracker.StepTest:
+		return afterPassedTest(in)
 	case tracker.StepCI:
-		return afterCI(in, tracker.ResPassed)
+		return afterCI(in, &tracker.Step{Step: tracker.StepCI, Result: tracker.ResPassed})
 	case tracker.StepTeamReview:
 		return partLaunch(in, tracker.StepMerged)
 	case tracker.StepRollout:
@@ -228,16 +276,26 @@ func afterPartChecks(in *Input, last *tracker.Step) Decision {
 func afterTest(in *Input, last *tracker.Step) Decision {
 	switch last.Result {
 	case tracker.ResPassed:
-		return partFinish(in)
+		return afterPassedTest(in)
 	case tracker.ResBlocked:
 		return Decision{Kind: Leader, Reason: "the test step is blocked: " + last.Output.Report}
 	}
 
-	if n := in.limits().CheckFails; failsInRow(sinceAnswer(in), tracker.StepTest) >= n {
+	if n := in.limits().CheckFails; failsInRow(sinceRework(in), tracker.StepTest) >= n {
 		return Decision{Kind: Leader, Reason: fmt.Sprintf("the test step failed %d times in a row", n)}
 	}
 
 	return launch(in, tracker.StepCode)
+}
+
+// sinceRework is sinceAnswer where a Ship or Post answer, which each test step follows, starts no count anew.
+func sinceRework(in *Input) []tracker.Step {
+	c := *in
+	c.Asks = slices.DeleteFunc(slices.Clone(in.Asks), func(a tracker.Ask) bool {
+		return slices.Contains([]string{tracker.ActShip, tracker.ActPost}, answerAction(&a))
+	})
+
+	return sinceAnswer(&c)
 }
 
 func afterPartCode(in *Input, last *tracker.Step) Decision {
@@ -245,8 +303,8 @@ func afterPartCode(in *Input, last *tracker.Step) Decision {
 		return Decision{Kind: Leader, Reason: "coder blocked: " + last.Output.Report}
 	}
 
-	// A coder that resolved a squash conflict hands back to the ship that hit it.
-	if s := beforeCode(in.Steps); s != nil && s.Step == tracker.StepShip && s.Result == tracker.ResFailed {
+	// A coder that resolved a squash conflict hands back to the ship that hit it, unless the user was asked about it since.
+	if s := beforeCode(in.Steps); s != nil && s.Step == tracker.StepShip && s.Result == tracker.ResFailed && askOf(in, s) == nil {
 		return partLaunch(in, tracker.StepShip)
 	}
 
@@ -257,13 +315,15 @@ func afterPartCode(in *Input, last *tracker.Step) Decision {
 	return codeBounce(in, last)
 }
 
-// afterProposals is the move a code round's proposals decide: wait while one is open, code again to commit the applied
-// ones, which lie uncommitted in the worktree, and the leader when an idle round's proposals were rejected.
+// afterProposals is the move a code round's proposals decide: wait while one is open, code again on a moved tree that no
+// commit of an applied one explains or beside a rejection, and the leader when an idle round's proposals were rejected.
 func afterProposals(in *Input, last *tracker.Step) (Decision, bool) {
+	moved := in.Tree != "" && last.Tree != "" && in.Tree != last.Tree
+
 	switch {
 	case in.Proposals > 0:
 		return Decision{Kind: Wait, Reason: ReasonProposals}, true
-	case in.Tree != "" && last.Tree != "" && in.Tree != last.Tree:
+	case moved && (in.AppliedAt < last.Started || in.RejectedAt >= last.Started):
 		return launch(in, tracker.StepCode), true
 	case idleRound(in.Steps, last) && in.Tree == last.Tree && in.RejectedAt >= last.Started:
 		return Decision{Kind: Leader, Reason: "the code round changed nothing and the user rejected its proposals"}, true
@@ -313,9 +373,9 @@ func afterMR(in *Input, last *tracker.Step) Decision {
 			return partLaunch(in, tracker.StepCI)
 		}
 
-		return Decision{Kind: AskUser, Notes: notesOf(in), Ask: &AskSpec{Kind: AskShip, Step: last.ID, Options: shipOptions(in.Pick)}}
+		return Decision{Kind: AskUser, Notes: shipNotes(in), Ask: &AskSpec{Kind: AskShip, Step: last.ID, Options: shipOptions(in.Pick)}}
 	case tracker.StepCI:
-		return afterCI(in, r)
+		return afterCI(in, last)
 	case tracker.StepTeamReview:
 		if r == tracker.ResApproved {
 			return partLaunch(in, tracker.StepMerged)
@@ -360,14 +420,19 @@ func afterMerge(in *Input, last *tracker.Step) Decision {
 	return Decision{Kind: Done}
 }
 
-// afterCI marks the MR ready on a pass; a failure goes back to the coder with its log, the second to the leader.
-func afterCI(in *Input, result string) Decision {
-	if result == tracker.ResPassed {
+// afterCI marks the MR ready on a pass; a job token refusal asks the user, another failure goes back to the coder with
+// its log, the second to the leader.
+func afterCI(in *Input, last *tracker.Step) Decision {
+	if last.Result == tracker.ResPassed {
 		if in.Item.Shape.TeamReview {
 			return partLaunch(in, tracker.StepTeamReview)
 		}
 
 		return partLaunch(in, tracker.StepMerged)
+	}
+
+	if last.Output.Access != "" {
+		return Decision{Kind: AskUser, Notes: notesOf(in), Ask: &AskSpec{Kind: AskCI, Step: last.ID, Options: ciOptions()}}
 	}
 
 	if n := in.limits().CIFails; failsInRow(sinceAnswer(in), tracker.StepCI) >= n {
@@ -430,8 +495,9 @@ func questionsLeft(in *Input) bool {
 		return false
 	}
 
+	posted := Posted(in.Steps)
 	if !slices.ContainsFunc(in.Threads.Threads, func(t tracker.Thread) bool {
-		return t.Question && !slices.Contains(in.ResolvedThreads, t.ID)
+		return t.Question && !slices.Contains(in.ResolvedThreads, t.ID) && !posted[t.ID]
 	}) {
 		return false
 	}
@@ -444,6 +510,40 @@ func questionsLeft(in *Input) bool {
 	}
 
 	return true
+}
+
+// Posted is the threads a post step of the newest thread round sent a reply to.
+func Posted(steps []tracker.Step) map[string]bool {
+	out := map[string]bool{}
+
+	tr := ThreadRound(steps)
+	if tr == nil {
+		return out
+	}
+
+	for k := range steps {
+		if s := &steps[k]; s.Step == tracker.StepPost && s.ID > tr.ID {
+			for _, rep := range s.Output.Replies {
+				if !rep.Skip {
+					out[rep.Thread] = true
+				}
+			}
+		}
+	}
+
+	return out
+}
+
+// unsentReply says the newest draft, not stale, holds a reply turned on that no post sent.
+func unsentReply(in *Input) bool {
+	draft := LastEnded(in.Steps, tracker.StepDraft)
+	if RepliesStale(in, draft) {
+		return false
+	}
+
+	posted := Posted(in.Steps)
+
+	return slices.ContainsFunc(draft.Output.Replies, func(r tracker.Reply) bool { return !r.Skip && !posted[r.Thread] })
 }
 
 // questionsAsk asks the user for the question threads a Post left open, and holds while the MR's are unread.
@@ -500,7 +600,8 @@ func accepted(in *Input) bool {
 }
 
 // partFinish ends clean rounds: stale checks, review or make targets rerun, threads get their replies drafted and asked, a first
-// ship its MR texts drafted and, unless the shape ships alone, the user's tap.
+// ship its MR texts drafted and, unless the shape ships alone and the draft names no open gap, the user's tap, which a
+// change to an automation file always takes.
 func partFinish(in *Input) Decision {
 	if d, ok := staleRound(in); ok {
 		return d
@@ -524,32 +625,78 @@ func partFinish(in *Input) Decision {
 	switch {
 	case draft == nil || staleTexts(in):
 		return launch(in, tracker.StepDraft)
-	case in.Item.Shape.Ship == tracker.ShipAuto && len(in.Pick) == 0 || ciFixed(in):
-		return partLaunch(in, tracker.StepShip)
+	case (in.Item.Shape.Ship == tracker.ShipAuto && len(in.Pick) == 0 && len(openGaps(in)) == 0 || ciFixed(in)) &&
+		!deferredShip(in) && !slices.ContainsFunc(in.Changed, tracker.Automation):
+		return tested(in, new(partLaunch(in, tracker.StepShip)))
 	}
 
-	return Decision{Kind: AskUser, Notes: notesOf(in), Ask: &AskSpec{Kind: AskShip, Step: last.ID, Options: shipOptions(in.Pick)}}
+	return Decision{Kind: AskUser, Notes: shipNotes(in), Ask: &AskSpec{Kind: AskShip, Step: last.ID, Options: shipOptions(in.Pick)}}
 }
 
-// staleTexts says the part has a pushed ship and a code step ended after the newest draft, so its MR texts lag the branch.
+// MRDraft is the newest draft that wrote the MR texts, not thread replies.
+func MRDraft(steps []tracker.Step) *tracker.Step {
+	for k := range slices.Backward(steps) {
+		s := &steps[k]
+		if s.Step == tracker.StepDraft && s.Result == tracker.ResDone && len(s.Output.Replies) == 0 && s.Output.Subject != "" {
+			return s
+		}
+	}
+
+	return nil
+}
+
+// shipNotes is notesOf plus the MR draft's open gaps.
+func shipNotes(in *Input) []contract.Finding { return append(notesOf(in), openGaps(in)...) }
+
+// openGaps is the MR draft's gaps the user has not accepted at Ship.
+func openGaps(in *Input) []contract.Finding {
+	d := MRDraft(in.Steps)
+	if d == nil {
+		return nil
+	}
+
+	var out []contract.Finding
+
+	for _, g := range d.Output.Gaps {
+		f := contract.Finding{Severity: contract.SeverityShould, Text: strings.TrimSpace(g)}
+		if f.Text != "" && !acceptedAtShip(in, &f) {
+			out = append(out, f)
+		}
+	}
+
+	return out
+}
+
+// deferredShip says the newest answered Ship ask was answered Later and no ship ran since.
+func deferredShip(in *Input) bool {
+	for k := range slices.Backward(in.Asks) {
+		a := &in.Asks[k]
+		if a.Answered == 0 || !slices.ContainsFunc(a.Options, func(o tracker.Option) bool { return o.Action == tracker.ActShip }) {
+			continue
+		}
+
+		return answerAction(a) == tracker.ActDefer && !slices.ContainsFunc(in.Steps, func(s tracker.Step) bool {
+			return s.Step == tracker.StepShip && s.ID > a.Step
+		})
+	}
+
+	return false
+}
+
+// staleTexts says a done code step is newer than the newest draft, so the MR texts lag the branch.
 func staleTexts(in *Input) bool {
-	pushed := slices.ContainsFunc(in.Steps, func(s tracker.Step) bool {
-		return s.Step == tracker.StepShip && s.Result == tracker.ResPushed
-	})
-	c, d := LastEnded(in.Steps, tracker.StepCode), LastEnded(in.Steps, tracker.StepDraft)
+	c, d := LastCode(in.Steps), LastEnded(in.Steps, tracker.StepDraft)
 
-	return pushed && c != nil && d != nil && c.ID > d.ID
+	return c != nil && d != nil && c.ID > d.ID
 }
 
-// staleRound reruns the checks, review, test step or make targets the tree as it stands has not passed.
+// staleRound reruns the checks, review or make targets the tree as it stands has not passed.
 func staleRound(in *Input) (Decision, bool) {
 	switch c := LastEnded(in.Steps, tracker.StepChecks); {
 	case c == nil || c.Result != tracker.ResPassed || c.Tree != in.Tree:
 		return launch(in, tracker.StepChecks), true
 	case !ready(in):
 		return partLaunch(in, tracker.StepReview), true
-	case in.Item.Shape.Test && !testDone(in):
-		return launch(in, tracker.StepTest), true
 	case in.Item.Shape.Make && !made(in):
 		return partLaunch(in, tracker.StepMake), true
 	}
@@ -562,7 +709,8 @@ func Delivered(s *tracker.Step) bool {
 		s.Step == tracker.StepPost && s.Result == tracker.ResPosted
 }
 
-// Unpushed says the newest code step, ended after the newest successful ship and post, changed the tree they saw.
+// Unpushed says the tree of the newest code step, ended after the newest successful ship and post, or of a later step,
+// differs from the one they saw.
 func Unpushed(steps []tracker.Step) bool {
 	c := LastEnded(steps, tracker.StepCode)
 	if c == nil {
@@ -584,10 +732,16 @@ func Unpushed(steps []tracker.Step) bool {
 		return true
 	}
 
+	var now string // the newest tree recorded since c
+
 	// ship and post record no tree
 	for k := range slices.Backward(steps) {
-		if s := &steps[k]; s.ID < pushed && s.Tree != "" {
-			return c.Tree != s.Tree
+		switch s := &steps[k]; {
+		case s.Tree == "":
+		case now == "" && s.ID >= c.ID:
+			now = s.Tree
+		case s.ID < pushed:
+			return cmp.Or(now, c.Tree) != s.Tree
 		}
 	}
 
@@ -628,6 +782,10 @@ func partAfterAsk(in *Input, a *tracker.Ask) Decision {
 		return Decision{Kind: Drop, Reason: reasonDropped}
 	case act == tracker.ActDone:
 		return Decision{Kind: Done}
+	case act == tracker.ActDefer:
+		return partFinish(in)
+	case act == tracker.ActContinue:
+		return partLaunch(in, tracker.StepCI)
 	case !slices.Contains([]string{tracker.ActShip, tracker.ActPost, tracker.ActLand}, act):
 		return rework(in, a)
 	case act == tracker.ActLand || !ready(in):
@@ -659,7 +817,7 @@ func postReplies(in *Input, a *tracker.Ask) Decision {
 		}
 
 		switch {
-		case threadsUnposted(in) || p == nil || Unpushed(in.Steps):
+		case threadsUnposted(in) || p == nil || Unpushed(in.Steps) || unsentReply(in):
 		case !questionsLeft(in):
 			return afterPost(in, p)
 		case a.Step == last.ID && !in.ThreadsUnread:
@@ -698,6 +856,7 @@ const (
 	keyShip       = "Ship"
 	keyPost       = "Post"
 	keyDone       = "Done"
+	keyRetry      = "Retry"
 	reasonUntaken = "not taken"
 	reasonBare    = "no spec: waits for the planner's design"
 	labelDropPart = "Close the part without a change"
@@ -706,6 +865,15 @@ const (
 func shipOptions(pick []string) []tracker.Option {
 	return []tracker.Option{
 		{Key: keyShip, Label: "Squash, push and open the MR with the drafted texts", Action: tracker.ActShip, Pick: pick},
+		{Key: keyRework, Label: labelRecode, Action: tracker.ActReply},
+		{Key: "Later", Label: "Wait: the reply box takes #N or a task key, or nothing to wait for Resume", Action: tracker.ActDefer},
+		{Key: keyDrop, Label: labelDropPart, Action: tracker.ActDrop},
+	}
+}
+
+func ciOptions() []tracker.Option {
+	return []tracker.Option{
+		{Key: keyRetry, Label: "The access is granted: rerun the failed jobs", Action: tracker.ActContinue},
 		{Key: keyRework, Label: labelRecode, Action: tracker.ActReply},
 		{Key: keyDrop, Label: labelDropPart, Action: tracker.ActDrop},
 	}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -130,6 +131,30 @@ func (h *fakeHost) TakePull(_ context.Context, number string) error {
 	return h.command("TakePull", number)
 }
 
+func (h *fakeHost) SetDeputyLevel(_ context.Context, level string) error {
+	return h.command("SetDeputyLevel", level)
+}
+
+func (h *fakeHost) AddDeputyStanding(_ context.Context, decision string) error {
+	return h.command("AddDeputyStanding", decision)
+}
+
+func (h *fakeHost) DropDeputyStanding(_ context.Context, id int64) error {
+	return h.command("DropDeputyStanding", strconv.FormatInt(id, 10))
+}
+
+func (h *fakeHost) DeputyPass(context.Context) error {
+	h.calls = append(h.calls, "DeputyPass")
+
+	return nil
+}
+
+func (h *fakeHost) NoteDeputyAnswer(context.Context, store.Querier, *journal.Event) error {
+	h.calls = append(h.calls, "NoteDeputyAnswer")
+
+	return nil
+}
+
 func (h *fakeHost) SidebarIssues(context.Context) []sdk.SidebarRow { return nil }
 
 func (h *fakeHost) command(name, arg string) error {
@@ -144,8 +169,13 @@ func TestModuleBindsEveryRun(t *testing.T) {
 	h, work := newHost(t)
 	m := New(h, Config{Work: work, IssueKeep: time.Hour}).Module()
 
-	if len(m.Jobs) != 3 || m.Jobs[0].ID != JobIssuePrune || m.Jobs[1].ID != JobReleaseCheck || m.Jobs[2].ID != JobPulls {
-		t.Fatalf("jobs %+v, want issue-prune, release-check and pulls-check", m.Jobs)
+	jobs := make([]string, 0, len(m.Jobs))
+	for _, j := range m.Jobs {
+		jobs = append(jobs, j.ID)
+	}
+
+	if want := []string{JobIssuePrune, JobReleaseCheck, JobPulls, JobDeputy}; !slices.Equal(jobs, want) {
+		t.Fatalf("jobs %q, want %q", jobs, want)
 	}
 
 	for _, j := range m.Jobs {
@@ -166,6 +196,10 @@ func TestModuleBindsEveryRun(t *testing.T) {
 		t.Errorf("calls %v, want CheckPulls from pulls-check", h.calls)
 	}
 
+	if !slices.Contains(h.calls, "DeputyPass") {
+		t.Errorf("calls %v, want DeputyPass from deputy", h.calls)
+	}
+
 	for _, c := range m.Commands {
 		if c.Run == nil || !c.Page {
 			t.Errorf("command %+v has no run or is not the page's", c)
@@ -179,16 +213,33 @@ func TestModuleBindsSubscription(t *testing.T) {
 	h, work := newHost(t)
 	m := New(h, Config{Work: work, IssueKeep: time.Hour}).Module()
 
-	if len(m.Subscriptions) != 1 || m.Subscriptions[0].Run == nil || m.Subscriptions[0].Kind != tracker.EventState {
-		t.Fatalf("subscriptions %+v, want the bound unblocks", m.Subscriptions)
+	want := map[string]struct{ calls, ran []string }{
+		tracker.EventState:       {calls: []string{"QueueUnblocks"}},
+		tracker.EventAsked:       {ran: []string{JobDeputy}},
+		tracker.EventDeputyLevel: {ran: []string{JobDeputy}},
+		tracker.EventAnswered:    {calls: []string{"NoteDeputyAnswer"}},
+	}
+	if len(m.Subscriptions) != len(want) {
+		t.Fatalf("subscriptions %+v, want %d", m.Subscriptions, len(want))
 	}
 
-	if err := m.Subscriptions[0].Run(t.Context(), h.db, &journal.Event{}); err != nil || !slices.Contains(h.calls, "QueueUnblocks") {
-		t.Errorf("run: %v, calls %v, want QueueUnblocks", err, h.calls)
+	for _, s := range m.Subscriptions {
+		h.calls, h.ran = nil, nil
+
+		w, ok := want[s.Kind]
+		if !ok || s.Run == nil {
+			t.Fatalf("subscription %+v, want it known and bound", s)
+		}
+
+		if err := s.Run(t.Context(), h.db, &journal.Event{}); err != nil || !slices.Equal(h.calls, w.calls) || !slices.Equal(h.ran, w.ran) {
+			t.Errorf("%s: %v, calls %v, ran %v; want %v and %v", s.Kind, err, h.calls, h.ran, w.calls, w.ran)
+		}
 	}
 
-	if d := Declaration(); d.Subscriptions[0].Run != nil {
-		t.Error("Declaration binds a run")
+	for _, s := range Declaration().Subscriptions {
+		if s.Run != nil {
+			t.Errorf("Declaration binds the run of %s", s.Name)
+		}
 	}
 }
 
@@ -248,7 +299,8 @@ func TestStewardScratchDropsOld(t *testing.T) {
 
 	for name, age := range map[string]time.Duration{"issues/ask-1.md": 30 * 24 * time.Hour, "issues/shot-9/a.png": 30 * 24 * time.Hour,
 		"issues/808-demo.txt": 30 * 24 * time.Hour, "issues/ask-2.md": time.Hour, "issues/main/x": 30 * 24 * time.Hour,
-		"issues/lanes/i1/x": 30 * 24 * time.Hour} {
+		"issues/lanes/i1/x": 30 * 24 * time.Hour, "issues/flaky/checks-1.json": 30 * 24 * time.Hour,
+		"issues/flaky/flaky-1.log": 30 * 24 * time.Hour, "issues/flaky/checks-2.log": time.Hour} {
 		touch(t, work, name, age)
 	}
 
@@ -259,8 +311,8 @@ func TestStewardScratchDropsOld(t *testing.T) {
 	}
 
 	got, err := c.Held(t.Context(), time.Now(), c.Keep)
-	if err != nil || got.Count != 3 {
-		t.Fatalf("held %+v, %v; want the three old entries", got, err)
+	if err != nil || got.Count != 5 {
+		t.Fatalf("held %+v, %v; want the five old entries", got, err)
 	}
 
 	if _, err = c.Drop(t.Context(), time.Now(), c.Keep); err != nil {
@@ -268,7 +320,8 @@ func TestStewardScratchDropsOld(t *testing.T) {
 	}
 
 	for name, want := range map[string]bool{"issues/ask-1.md": false, "issues/shot-9": false, "issues/808-demo.txt": false,
-		"issues/ask-2.md": true, "issues/main": true, "issues/lanes": true} {
+		"issues/ask-2.md": true, "issues/main": true, "issues/lanes": true, "issues/flaky/checks-1.json": false,
+		"issues/flaky/flaky-1.log": false, "issues/flaky/checks-2.log": true} {
 		if _, serr := os.Stat(filepath.Join(work, name)); (serr == nil) != want {
 			t.Errorf("%s kept %t, want %t", name, serr == nil, want)
 		}
@@ -301,9 +354,17 @@ func TestProposalsDropSettledPastKeep(t *testing.T) {
 	addProposal(t, h, "open", 0)
 	addProposal(t, h, "waiting", 0)
 
+	// A rejected recommendation closes its key for 14 days, past any keep.
+	_, err := h.db.ExecContext(t.Context(), `INSERT INTO proposal (author, target, root, path, why, content, sha, state, created_at,
+		decided_at, setting) VALUES ('a', 'file', '/r', 'p', 'w', x'00', 's', 'rejected', 1, ?, 'docker.idle'),
+		('a', 'file', '/r', 'p', 'w', x'00', 's', 'rejected', 1, ?, 'docker.retry')`, old, old-int64(15*24*time.Hour/time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	got, err := c.Held(t.Context(), time.Now(), c.Keep)
-	if err != nil || got.Count != 3 {
-		t.Fatalf("held %+v, %v; want the three old settled", got, err)
+	if err != nil || got.Count != 4 {
+		t.Fatalf("held %+v, %v; want the four old settled", got, err)
 	}
 
 	if _, err = c.Drop(t.Context(), time.Now(), c.Keep); err != nil {
@@ -311,8 +372,8 @@ func TestProposalsDropSettledPastKeep(t *testing.T) {
 	}
 
 	var left int
-	if err = h.db.QueryRowContext(t.Context(), `SELECT count(*) FROM proposal`).Scan(&left); err != nil || left != 3 {
-		t.Errorf("%d proposals left, %v; want the fresh one and the two live", left, err)
+	if err = h.db.QueryRowContext(t.Context(), `SELECT count(*) FROM proposal`).Scan(&left); err != nil || left != 4 {
+		t.Errorf("%d proposals left, %v; want the fresh one, the closing rejection and the two live", left, err)
 	}
 }
 
@@ -352,6 +413,9 @@ func TestCommandsRunTheirJobs(t *testing.T) {
 		{CmdSketch, "7", "AgentLaunch issue-sketch 7", sessionJobs},
 		{CmdRelease, "v1.0.2 Add b\nAdd c", "Release v1.0.2 Add b\nAdd c", nil},
 		{CmdReleaseText, "", "WriteReleaseText ", nil},
+		{CmdDeputy, "2", "SetDeputyLevel 2", []string{dispatch.JobItemSteps}},
+		{CmdDeputyStandingAdd, "-- docs -- go", "AddDeputyStanding docs -- go", []string{JobDeputy}},
+		{CmdDeputyStandingDrop, "3", "DropDeputyStanding 3", []string{JobDeputy}},
 	} {
 		for _, failing := range []bool{false, true} {
 			h, _ := newHost(t)

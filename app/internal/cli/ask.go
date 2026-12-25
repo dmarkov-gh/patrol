@@ -12,7 +12,7 @@ import (
 // AskCmd is `patrol ask`.
 type AskCmd struct {
 	Agent string `arg:"" help:"the expert: sage, or an agent from patrol area list"`
-	Issue int64  `short:"i" placeholder:"ID" help:"the steward issue the call is about, for a session that names none"`
+	Issue int64  `short:"i" placeholder:"ID" help:"the steward issue the call is about, for a session that names none; for a landed one the designer also gets the page with its land and the page before it"`
 	Repo  string `short:"r" placeholder:"REPO" help:"adds local/experts/AGENT/REPO.md, the expert's notes on that repo"`
 
 	Message

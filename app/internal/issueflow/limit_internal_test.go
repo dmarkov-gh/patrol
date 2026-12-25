@@ -6,9 +6,11 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"patrol/internal/engine"
 	"patrol/internal/flow"
@@ -50,7 +52,7 @@ func launchKind(t *testing.T, r *Runner, id int64, step string) string {
 
 // stepWaitsOf is stepWaits of the slot outcome DecideMove gives the launch d of in.
 func stepWaitsOf(ctx context.Context, r *Runner, in *flow.Input, d *flow.Decision, free bool) bool {
-	in.Gates.Slot = r.slotGate(ctx, in, d.Step, free, false)
+	in.Gates.Slot = r.slotGate(ctx, in, d, free, false)
 	f := flow.DecideMove(in, d)
 
 	return r.StepWaits(in, &f)
@@ -93,6 +95,127 @@ func TestHeavyGateHoldsThirdHeavyStep(t *testing.T) {
 
 	if st, err := r.t.Steps(t.Context(), c, 0); err != nil || !slices.ContainsFunc(st, func(s tracker.Step) bool { return s.Step == tracker.StepChecks }) {
 		t.Fatalf("steps of #%d: %v %v, want a checks step", c, st, err)
+	}
+}
+
+// launchChecks moves the issue to its checks with a free slot and keeps the move, as a tick does.
+func launchChecks(t *testing.T, r *Runner, id int64, quick bool) (kind, reason string) {
+	t.Helper()
+
+	i, err := r.t.Get(t.Context(), id)
+	noErr(t, err)
+
+	in, err := r.Input(t.Context(), &i)
+	noErr(t, err)
+
+	f := r.final(t.Context(), in, &flow.Decision{Kind: flow.Launch, Step: tracker.StepChecks, Role: tracker.RoleCoder, Quick: quick}, true)
+	r.keepMove(id, &f.Move)
+
+	kind, err = r.launchMove(t.Context(), in, &f, true)
+	noErr(t, err)
+
+	return kind, f.Reason
+}
+
+// launchHeld is a quick round launched and seen before its flight can end.
+func launchHeld(t *testing.T, r *Runner, id int64) {
+	t.Helper()
+
+	r.mu.Lock()
+	kind, reason := launchChecks(t, r, id, true)
+	open, err := r.OpenStepsOf(t.Context(), tracker.KindIssue)
+	marked := r.land.RunsChecks(id)
+	r.mu.Unlock()
+	r.flights.Wait()
+	noErr(t, err)
+
+	if !slices.ContainsFunc(open, func(s tracker.OpenStep) bool { return s.Item == id && s.Quick }) || marked {
+		t.Fatalf("quick round of #%d: %q %q, open %v, slot-free mark %v; want an open quick step and no mark",
+			id, kind, reason, open, marked)
+	}
+}
+
+func TestQuickChecksHaveTheirOwnPlace(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := t.Context()
+	r.KindSlots[tracker.KindIssue] = 8
+	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Waiting, r.LimitWait = map[int64]string{}, map[int64]bool{}
+
+	full, fullStep := limitIssue(t, r, tracker.StepChecks)
+
+	launchHeld(t, r, workingIssue(t, r))
+
+	first := workingIssue(t, r)
+	st, err := r.t.StartQuickChecks(ctx, first)
+	noErr(t, err)
+
+	second := workingIssue(t, r)
+	if kind, reason := launchChecks(t, r, second, true); kind != engine.WaitSlot ||
+		!strings.Contains(reason, fmt.Sprintf("1 of 1 busy, held by #%d", first)) {
+		t.Errorf("second quick round: %q %q, want a wait for #%d", kind, reason, first)
+	}
+
+	other := workingIssue(t, r)
+	r.order = []int64{second, other}
+
+	if kind, reason := launchChecks(t, r, other, false); kind != engine.WaitSlot ||
+		!strings.HasSuffix(reason, fmt.Sprintf("1 of 1 busy, held by #%d", full)) {
+		t.Errorf("second full round: %q %q, want a wait for #%d alone", kind, reason, full)
+	}
+
+	delete(r.LimitWait, other)
+
+	_, err = r.t.EndStep(ctx, fullStep, &tracker.End{Result: tracker.ResPassed})
+	noErr(t, err)
+
+	if r.stepFull(ctx, tracker.StepChecks) || r.limitAhead(ctx, other, tracker.StepChecks) || (checksHost{r}).Wanted(ctx) {
+		t.Errorf("waiting quick round #%d bars full checks or claims them wanted", second)
+	}
+
+	_, err = r.t.EndStep(ctx, st.ID, &tracker.End{Result: tracker.ResPassed})
+	noErr(t, err)
+
+	holder := workingIssue(t, r)
+	r.land.Hold(holder)
+	launchHeld(t, r, holder)
+}
+
+func TestLateQuickRoundSaysWhatItWaited(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := t.Context()
+	lines, _ := idleLines(r)
+	r.Clock = func() time.Time { return time.Now().Add(2 * time.Minute) }
+	r.Waiting, r.LimitWait = map[int64]string{}, map[int64]bool{}
+
+	limitIssue(t, r, tracker.StepChecks) // a gated step, so the Mac holds
+	id := workingIssue(t, r)
+	overload(r)
+
+	kind, reason := launchChecks(t, r, id, true)
+	if kind != engine.WaitSlot {
+		t.Fatalf("quick round on an overloaded Mac: %q %q, want a wait", kind, reason)
+	}
+
+	r.StoreReason(ctx, id, tracker.StepChecks, reason)
+
+	i, err := r.t.Get(ctx, id)
+	noErr(t, err)
+
+	r.logIdle(ctx, []tracker.Item{i})
+	wantIdleLine(t, *lines, id, "CPU")
+
+	*lines = nil
+	stub(r).overload = func() string { return "" }
+
+	launchHeld(t, r, id)
+
+	if got := linesFor(*lines, id); len(got) == 0 || !strings.Contains(got[0], "CPU") {
+		t.Errorf("lines %q at the late start of #%d, want what it waited for", got, id)
 	}
 }
 
@@ -380,16 +503,12 @@ func codedIssue(tb testing.TB, r *Runner) int64 {
 	return id
 }
 
-// unqueue gives the issues a tap reason, so their checks run before the final ask and outside the land queue.
+// unqueue leaves the issues a before:land approval open, so their checks run outside the land queue.
 func unqueue(tb testing.TB, r *Runner, ids ...int64) {
 	tb.Helper()
 
 	for _, id := range ids {
-		i, err := r.t.Get(tb.Context(), id)
-		noErr(tb, err)
-
-		i.Shape.Reload = true
-		noErr(tb, r.t.SetShape(tb.Context(), id, &i.Shape))
+		noErr(tb, r.t.AddApprovals(tb.Context(), id, []tracker.Approval{{Bind: tracker.BindBeforeLand, By: "guard"}}))
 	}
 }
 

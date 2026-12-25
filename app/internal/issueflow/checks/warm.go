@@ -333,6 +333,7 @@ func (r *Checks) runOnMain(
 ) tracker.End {
 	defer r.unstashFailed(ctx, 0)
 
+	ctx, waits := withWaits(ctx)
 	started := time.Now()
 
 	var (
@@ -352,7 +353,7 @@ func (r *Checks) runOnMain(
 		end.Result, end.Output.Report = tracker.ResBlocked, setup.Error()
 	}
 
-	end.Output.Report += sleptNote(&end.Output)
+	end.Output.Report += sleptNote(&end.Output) + waits.note()
 
 	return end
 }

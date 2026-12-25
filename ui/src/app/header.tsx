@@ -1,18 +1,19 @@
 import clsx from 'clsx'
-import { Command as CmdIcon, Maximize2 } from 'lucide-react'
+import { Command as CmdIcon, Maximize2, Minimize2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Fragment, useContext, useEffect, useRef, useState } from 'react'
 
 import { run } from '../lib/api'
 import { navMark, navTip, statusWhy, type Badge, type Link, type Status } from '../lib/board'
 import { navBadge } from '../pages/leader/badge'
-import { openWide } from '../lib/route'
+import { fullPhone } from '../lib/entry'
+import { isBridgeTab, openWide, routePath } from '../lib/route'
 import { noteUpdate } from '../lib/update-trail'
 import { intakeOn } from '../pages/leader/leader'
+import { Kbd } from '../ui/marks'
 import { Changes } from './changes'
 import { NAV, navActive, navIcon, navLabel } from './nav'
 import { NavFlashContext, NavIcon } from './nav-marks'
-import { routePath, usePair } from './wide-link'
 
 import type { Board, Tone } from '../lib/types'
 
@@ -58,9 +59,7 @@ export function CountBadge({ bd, corner }: { bd: Badge; corner?: boolean }) {
   return (
     <span
       className={clsx(
-        corner
-          ? 'absolute -top-2.5 -right-2.5 flex h-3.5 min-w-3.5 px-1 text-[9px]'
-          : 'flex h-4.5 min-w-4.5 px-1 text-[10px]',
+        corner ? 'absolute -top-2.5 -right-2.5 flex h-3.5 min-w-3.5 px-1 text-9' : 'flex h-4.5 min-w-4.5 px-1 text-10',
         'items-center justify-center rounded-full font-semibold tabular-nums',
         corner && (bd.tone ? ['t-' + bd.tone, 'badge-t'] : 'bg-hover text-mute ring-2 ring-bg'),
         !corner && (bd.tone ? ['t-' + bd.tone, 'chip-t'] : 'bg-hover text-mute'),
@@ -106,7 +105,11 @@ type HeaderProps = {
   onPalette: () => void
   flash?: Partial<Record<string, 'ok' | 'fail'>>
   still?: boolean
+  bar?: boolean // the bare row that stands in a Bridge hero's band
+  folded?: boolean // the hero is one row: the bar is as wide as its content
 }
+
+const PAGE_KEYS = 4
 
 type Item = (typeof NAV)[number]
 
@@ -122,26 +125,36 @@ function iconLink(lost: boolean, unplugged: boolean): 'up' | 'lost' | 'stale' {
   return unplugged ? 'lost' : 'stale'
 }
 
+// Also once the current label has grown: before that the link is narrower than it ends. In a hero only the row itself
+// scrolls: scrollIntoView would move the page too.
+function showCurrent(nav: HTMLElement | null, bar?: boolean) {
+  const link = nav?.querySelector('[aria-current="page"]')
+  if (!nav || !link) return
+  if (!bar) return link.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+  const [at, view] = [link.getBoundingClientRect(), nav.getBoundingClientRect()]
+  if (at.left < view.left) nav.scrollLeft += at.left - view.left
+  else if (at.right > view.right) nav.scrollLeft += Math.min(at.right - view.right, at.left - view.left)
+}
+
 function NavLink({
   n,
   active,
   b,
   link,
-  route,
   flash,
+  digit,
+  bar,
+  onShown,
 }: {
   n: Item
   active: string
   b: Board | null
   link: Link
-  route: string[]
   flash?: 'ok' | 'fail'
+  digit?: number
+  bar?: boolean
+  onShown?: () => void
 }) {
-  const { paired } = usePair()
-  // A tap on the section the panel is on changes no hash; paired, it returns the wide tab to the section's overview.
-  const tap = () => {
-    if (paired && routePath(route) === n.id) openWide(n.id)
-  }
   const bd = navBadge(b, n.id)
   const current = active === n.id
   const label = navLabel(n)
@@ -152,29 +165,37 @@ function NavLink({
   return (
     <a
       href={'#/' + n.id}
-      onClick={tap}
       aria-current={current ? 'page' : undefined}
       aria-label={[label, bd?.n, tipRest(tip, label)].filter(Boolean).join(', ')}
       title={tip}
       className={clsx(
-        'relative flex h-full flex-none items-center gap-1 px-2 text-[13px] whitespace-nowrap transition-colors @3xl:px-3',
+        'relative flex h-full items-center gap-1 text-body whitespace-nowrap transition-colors',
+        bar ? 'px-3' : 'px-2 @3xl:px-3',
+        bar && current ? 'min-w-14' : 'flex-none',
+        'phone:h-[44px] phone:min-w-[44px] phone:justify-center phone:px-px',
         current ? 'font-medium text-fg' : 'text-mute hover:text-fg',
         lost && !unplugged && 'opacity-40',
       )}
     >
+      {digit && (
+        <span aria-hidden className="mr-0.5 inline-flex flex-none">
+          <Kbd>{digit}</Kbd>
+        </span>
+      )}
       <span className="relative flex flex-none">
         <NavIcon icon={Icon} mark={navMark(b, n.id, flash)} link={iconLink(lost, unplugged)} />
         {n.leader && <NavBadge b={b} id={n.id} corner />}
       </span>
       <AnimatePresence initial={false}>
-        {current && (
+        {current && !fullPhone() && (
           <motion.span
             key="label"
             initial={{ opacity: 0, width: 0 }}
             animate={{ opacity: 1, width: 'auto' }}
             exit={{ opacity: 0, width: 0 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
-            className="overflow-hidden pl-0.5"
+            onAnimationComplete={onShown}
+            className={clsx('overflow-hidden pl-0.5', bar && 'min-w-0 text-ellipsis')}
           >
             {label}
           </motion.span>
@@ -184,30 +205,32 @@ function NavLink({
         <motion.span
           layoutId="nav-underline"
           transition={{ duration: 0.18, ease: 'easeOut' }}
-          className="absolute right-1 bottom-0 left-1 h-0.5 rounded bg-accent @3xl:right-2.5 @3xl:left-2.5"
+          className={clsx(
+            'absolute h-0.5 rounded bg-accent',
+            bar ? 'right-2.5 left-2.5' : 'right-1 left-1 @3xl:right-2.5 @3xl:left-2.5',
+            fullPhone() ? 'top-[-6px]' : 'bottom-0',
+          )}
         />
       )}
     </a>
   )
 }
 
-export function Header({ panel, route, b, link, onPalette, flash: forced, still }: HeaderProps) {
+export function Header({ panel, route, b, link, onPalette, flash: forced, still, bar, folded }: HeaderProps) {
   const active = navActive(route)
   const live = useContext(NavFlashContext)
   const flash = forced ?? live
-  const { paired } = usePair()
   const navRef = useRef<HTMLElement>(null)
   const [clipped, setClipped] = useState(false)
   useEffect(() => {
-    if (still) return
-    navRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-  }, [active, still])
+    if (!still) showCurrent(navRef.current, bar)
+  }, [active, still, bar])
   const measured = useRef(false)
   useEffect(() => {
     const el = navRef.current
     if (!el) return
     const check = () => {
-      const next = el.scrollWidth > el.clientWidth
+      const next = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
       if (next === measured.current) return
       noteUpdate('Header')
       measured.current = next
@@ -216,51 +239,94 @@ export function Header({ panel, route, b, link, onPalette, flash: forced, still 
     check()
     const ro = new ResizeObserver(check)
     ro.observe(el)
-    return () => ro.disconnect()
+    el.addEventListener('scroll', check, { passive: true })
+    return () => {
+      ro.disconnect()
+      el.removeEventListener('scroll', check)
+    }
   }, [active, b])
+  const phone = fullPhone()
+  const bridgeTab = isBridgeTab()
   return (
-    <header className={clsx('glass border-b border-line', still ? 'relative' : 'sticky top-0 z-20')}>
+    <header
+      data-page-bar={bar || undefined}
+      data-own-keys={bar ? '' : undefined}
+      className={clsx(
+        !bar && 'glass border-line',
+        !bar && (phone ? 'border-t pb-[max(0px,calc(var(--safe-bottom)-12px))]' : 'border-b pt-[var(--safe-top)]'),
+        (still || bar) && 'relative',
+        folded && 'w-max',
+        !still && !bar && ['sticky z-20', phone ? 'bottom-0' : 'top-0'],
+      )}
+    >
       <div
-        className={clsx('mx-auto flex items-center gap-1', panel ? 'h-11 px-2' : 'h-12 max-w-[96rem] px-3 @3xl:px-6')}
+        className={clsx(
+          'flex items-center gap-1 phone:h-[56px] phone:gap-0.5 phone:px-[12px]',
+          !bar && 'mx-auto',
+          bar && 'h-12 pl-3',
+          !bar && (panel ? 'h-11 px-2' : 'h-12 max-w-page pr-6 pl-3'),
+        )}
       >
         <nav
           ref={navRef}
           className={clsx(
             'flex min-w-0 [scrollbar-width:none] items-center self-stretch overflow-x-auto pr-2',
+            'phone:py-[6px] phone:pr-0',
             clipped && '[mask-image:linear-gradient(to_right,#000_calc(100%-0.75rem),transparent)]',
-            !panel && 'ml-2',
           )}
         >
-          {NAV.map(n => (
+          {NAV.map((n, i) => (
             <Fragment key={n.id}>
-              <NavLink n={n} active={active} b={b} link={link} route={route} flash={flash[n.id]} />
+              <NavLink
+                n={n}
+                active={active}
+                b={b}
+                link={link}
+                flash={flash[n.id]}
+                digit={!panel && i < PAGE_KEYS ? i + 1 : undefined}
+                bar={bar}
+                onShown={() => !still && showCurrent(navRef.current, bar)}
+              />
               {n.id === 'patrol' && (
-                <span aria-hidden="true" className="flex h-full flex-none items-center px-1">
+                <span aria-hidden="true" className="flex h-full flex-none items-center px-1 phone:hidden">
                   <span className="size-1 rounded-full bg-faint" />
                 </span>
               )}
             </Fragment>
           ))}
         </nav>
-        <div className="ml-auto flex flex-none items-center gap-1 self-stretch">
-          <Changes b={b} />
+        <div className={clsx('flex flex-none items-center gap-1 self-stretch', !bar && 'ml-auto')}>
+          <Changes b={b} caps={!panel} keys={!panel && !still} />
           <button
             type="button"
             onClick={onPalette}
             title="Command palette (⌘K)"
             aria-label="Command palette (⌘K)"
-            className="flex size-8 flex-none cursor-pointer items-center justify-center rounded-lg border border-line bg-panel text-mute hover:bg-hover"
+            className={clsx(
+              'flex h-8 flex-none cursor-pointer items-center justify-center rounded-lg border border-line bg-panel text-mute hover:bg-hover',
+              panel ? 'w-8' : 'px-2 font-mono text-12',
+            )}
           >
-            <CmdIcon className="size-4" />
+            {panel ? <CmdIcon className="size-4" /> : '⌘K'}
           </button>
-          {panel && (
+          {!phone && bridgeTab && (
             <button
               type="button"
-              onClick={() => (paired ? void run('wide-close') : openWide(...route))}
-              aria-pressed={paired}
-              title={paired ? 'Wide mode on: close the wide tabs' : 'Wide mode: open pages as wide tabs'}
-              aria-label="Wide mode"
-              className={paired ? clsx(iconShape, 'bg-accent/10 text-accent') : iconButton}
+              onClick={() => void run('lookout', { route: routePath(route) })}
+              title="Switch to Lookout"
+              aria-label="Switch to Lookout"
+              className={iconButton}
+            >
+              <Minimize2 className="size-5" />
+            </button>
+          )}
+          {!phone && !bridgeTab && panel && (
+            <button
+              type="button"
+              onClick={() => openWide(...route)}
+              title="Switch to Bridge"
+              aria-label="Switch to Bridge"
+              className={iconButton}
             >
               <Maximize2 className="size-5" />
             </button>

@@ -24,6 +24,8 @@ type Reviewer interface {
 	// Approved says my approval stands on the MR.
 	Approved(ctx context.Context, i *tracker.Item) (bool, error)
 	RequestChanges(ctx context.Context, i *tracker.Item) error
+	// Replies is what was answered to me on mr after since, and the newest reply's time.
+	Replies(ctx context.Context, mr, author, since string) (notes []string, newest string, err error)
 }
 
 // Matcher is the review rules.
@@ -132,6 +134,9 @@ func (NoReviewer) Post(context.Context, *tracker.Item, []tracker.Finding, func(i
 func (NoReviewer) Approve(context.Context, *tracker.Item) error          { return ErrNoReviewer }
 func (NoReviewer) Approved(context.Context, *tracker.Item) (bool, error) { return false, nil }
 func (NoReviewer) RequestChanges(context.Context, *tracker.Item) error   { return ErrNoReviewer }
+func (NoReviewer) Replies(_ context.Context, _, _, since string) (notes []string, newest string, err error) {
+	return nil, since, nil
+}
 
 // NoMatch takes no review.
 type NoMatch struct{}

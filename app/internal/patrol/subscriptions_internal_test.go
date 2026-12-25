@@ -1,6 +1,7 @@
 package patrol
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,9 @@ import (
 
 // subAgents are the areas the subscription tests run as: a regular one and a leader.
 var subAgents = []string{"keeper", area.Steward}
+
+// wakeWord is the retired word for a subscription; `awake-mode` is a command name, not it.
+var wakeWord = regexp.MustCompile(`(?i)\bwake`)
 
 func inAnHour() string { return time.Now().Add(time.Hour).UTC().Format(time.RFC3339) }
 
@@ -297,7 +301,7 @@ func TestAreaPromptListsSubscriptions(t *testing.T) {
 	for _, agent := range subAgents {
 		wantPrompts(t, p, agent, func(s string) bool {
 			return strings.Contains(s, "Your open subscriptions: none") && strings.Contains(s, "`unsubscribe`") &&
-				strings.Contains(s, "`standing: true`") && !strings.Contains(strings.ToLower(s), "wake")
+				strings.Contains(s, "`standing: true`") && !wakeWord.MatchString(s)
 		})
 
 		out := area.Output{Subscribe: []area.SubscribeRequest{{Text: "look again", Kind: "item.state", Item: 7, Delay: "24h", Standing: true}}}
@@ -307,7 +311,7 @@ func TestAreaPromptListsSubscriptions(t *testing.T) {
 			Delay: 24 * time.Hour, Standing: true, Text: "look again"})
 
 		wantPrompts(t, p, agent, func(s string) bool {
-			return strings.Contains(s, "- "+line+"\n") && !strings.Contains(strings.ToLower(s), "wake")
+			return strings.Contains(s, "- "+line+"\n") && !wakeWord.MatchString(s)
 		})
 	}
 }

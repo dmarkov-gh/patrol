@@ -4,7 +4,7 @@ import { act, render, renderHook } from '@testing-library/react'
 import { Bell } from 'lucide-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { testBoard } from '../fixtures/test-board'
+import { testArea, testBoard } from '../fixtures/test-board'
 import { featureNeeds, leaderTip, navMark, navTip } from '../lib/board'
 import { garageMark } from '../lib/garage'
 import { BoardFixture } from '../lib/store'
@@ -397,7 +397,8 @@ describe('useLeaderBeats', () => {
   const board = (steward: Run[] = []) =>
     testBoard({
       steward: { issues: [issue(1)] },
-      leaders: [leader('steward', { runs: steward }), leader('inspector', { cards: [part(2)] })],
+      leaders: [leader('steward'), leader('inspector', { cards: [part(2)] })],
+      areas: [testArea('steward', { runs: steward })],
     })
 
   let current = board()
@@ -448,7 +449,8 @@ describe('useLeaderBeats', () => {
     const { result, rerender } = mount([run(1, 'timeout')])
     current = testBoard({
       steward: { issues: [issue(1)] },
-      leaders: [leader('steward', { runs: [run(1, 'timeout')] }), leader('foreman', { runs: [run(7, 'answer')] })],
+      leaders: [leader('steward'), leader('foreman')],
+      areas: [testArea('steward', { runs: [run(1, 'timeout')] }), testArea('foreman', { runs: [run(7, 'answer')] })],
     })
     rerender()
     expect(result.current).toEqual([])
@@ -472,6 +474,14 @@ describe('useNavFlash', () => {
       tasks: [{ key: 'K-1', summary: '', stage: 'parts', parts: [part(3)] }],
       ...x,
     })
+
+  // A board of these leaders with each one's runs on its agent card.
+  const led = (runs: Record<string, Run[]>) =>
+    board({
+      leaders: Object.keys(runs).map(r => leader(r)),
+      areas: Object.entries(runs).map(([r, rs]) => testArea(r, { runs: rs })),
+    })
+  const foreman = (rs: Run[]) => led({ foreman: rs })
 
   const mount = (b: Board) => renderHook(({ b }) => useNavFlash(b), { initialProps: { b } })
   const play = (e: Event) => act(() => director.push(e))
@@ -499,7 +509,7 @@ describe('useNavFlash', () => {
   })
 
   it('flashes a leader on a new ended run of its own: green on answer, red on timeout, tokens, no answer, lost', () => {
-    const runs = (...rs: Run[]) => board({ leaders: [leader('foreman', { runs: rs })] })
+    const runs = (...rs: Run[]) => foreman(rs)
     const { result, rerender } = mount(runs(run(1, 'answer')))
     expect(result.current).toEqual({})
     let id = 1
@@ -517,7 +527,7 @@ describe('useNavFlash', () => {
   })
 
   it('does not flash a closed run, nor one still running', () => {
-    const runs = (...rs: Run[]) => board({ leaders: [leader('foreman', { runs: rs })] })
+    const runs = (...rs: Run[]) => foreman(rs)
     const { result, rerender } = mount(runs())
     rerender({ b: runs(run(1)) })
     rerender({ b: runs(run(1, 'closed')) })
@@ -525,8 +535,7 @@ describe('useNavFlash', () => {
   })
 
   it('flashes nothing when the leaders lose their runs and regain them', () => {
-    const withRuns = (x: Run[]) =>
-      board({ leaders: ['steward', 'foreman', 'inspector'].map(r => leader(r, { runs: x })) })
+    const withRuns = (x: Run[]) => led({ steward: x, foreman: x, inspector: x })
     const { result, rerender } = mount(withRuns([run(1, 'answer')]))
     rerender({ b: withRuns([]) })
     rerender({ b: withRuns([run(1, 'answer')]) })
@@ -534,14 +543,7 @@ describe('useNavFlash', () => {
   })
 
   it('flashes only the leader whose run newly ended', () => {
-    const at = (inspector: Run[]) =>
-      board({
-        leaders: [
-          leader('steward', { runs: [run(1, 'answer')] }),
-          leader('foreman', { runs: [run(1, 'answer')] }),
-          leader('inspector', { runs: inspector }),
-        ],
-      })
+    const at = (inspector: Run[]) => led({ steward: [run(1, 'answer')], foreman: [run(1, 'answer')], inspector })
     const { result, rerender } = mount(at([run(1, 'answer')]))
     rerender({ b: at([run(1, 'answer'), run(2, 'answer')]) })
     expect(result.current).toEqual({ reviews: 'ok' })
@@ -559,7 +561,7 @@ describe('useNavFlash', () => {
   })
 
   it('draws no flash for what the first board holds, and clears one after 1200 ms', () => {
-    const first = board({ jobs: [job('a', { ran: 10 })], leaders: [leader('foreman', { runs: [run(1, 'timeout')] })] })
+    const first = { ...foreman([run(1, 'timeout')]), jobs: [job('a', { ran: 10 })] }
     const { result, rerender } = mount(first)
     rerender({ b: { ...first } })
     expect(result.current).toEqual({})

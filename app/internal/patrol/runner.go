@@ -25,7 +25,6 @@ import (
 	"patrol/internal/preview"
 	"patrol/internal/proc"
 	"patrol/internal/repocfg"
-	"patrol/internal/roles"
 	"patrol/internal/selfrelease"
 	"patrol/internal/session"
 	"patrol/internal/tracker"
@@ -75,6 +74,10 @@ func (p *Patrol) proposalBlock(ctx context.Context, agent, step string, i *track
 		b.WriteString(instruction.AskedBlock(asked))
 	}
 
+	if review && i.Kind == tracker.KindPart {
+		b.WriteString(p.filedFrom(ctx, i.ID))
+	}
+
 	return b.String()
 }
 
@@ -94,13 +97,13 @@ func (p *Patrol) proposableIDs(agent string) []string {
 	return ids
 }
 
-// stepSettings is the settings of a step of role on item: a part's worker settings path when worker.
-func (p *Patrol) stepSettings(worker bool) func(role string, item int64) (string, error) {
-	return func(role string, item int64) (string, error) {
-		r, err := p.sessions.Resolve(&session.LaunchSpec{Role: role, Kind: roles.Step, Item: item, Worker: worker})
-
-		return r.Settings, err
+func stepLimits(steps map[string]leader.StepLimit) map[string]int {
+	out := make(map[string]int, len(steps))
+	for step, l := range steps {
+		out[step] = l.Parallel
 	}
+
+	return out
 }
 
 func (p *Patrol) newRunner() *issueflow.Runner {
@@ -119,6 +122,8 @@ func (p *Patrol) newRunner() *issueflow.Runner {
 		Slots: map[tracker.Kind]int{tracker.KindIssue: p.levels().Slots(),
 			tracker.KindPart: p.cfg.Leaders.Foreman.PartParallel, tracker.KindReview: p.cfg.Leaders.Inspector.Slots},
 		Levels: p.levels(),
+		StepLimits: map[tracker.Kind]map[string]int{tracker.KindPart: stepLimits(p.cfg.Leaders.Foreman.Steps),
+			tracker.KindReview: stepLimits(p.cfg.Leaders.Inspector.Steps)},
 	}
 
 	if p.gate != nil {
@@ -324,6 +329,45 @@ func (p *Patrol) stepInstruct(ctx context.Context, agent, source, target string,
 	}
 
 	return err
+}
+
+// requestInstructions is the instruction target a part review's routed findings go into.
+const requestInstructions = "tasks.request"
+
+// stepRoute proposes a request of repo for a routed finding and returns its id; 0 when its text is already asked.
+func (p *Patrol) stepRoute(ctx context.Context, agent, source, repo, text, detail string) (int64, error) {
+	if p.instructions == nil {
+		return 0, errNoInstructions
+	}
+
+	id, err := p.instructions.Propose(ctx, agent, text, detail, requestInstructions, []string{repo}, source)
+	if errors.Is(err, instruction.ErrSame) {
+		return 0, nil
+	}
+
+	return id, err
+}
+
+// filedFrom lists the requests filed from the part, whose marks are on other repos than the one already asked of.
+func (p *Patrol) filedFrom(ctx context.Context, item int64) string {
+	all, err := p.instructions.ListAll(ctx)
+	if err != nil {
+		p.board.Errorf(ctx, "step-instructions", "  filed from #%d: %v", item, err)
+	}
+
+	var b strings.Builder
+
+	for k := range all {
+		if all[k].Target == requestInstructions && strings.Contains(all[k].Detail, fmt.Sprintf("From #%d ", item)) {
+			b.WriteString(instruction.AskedLine(&all[k]) + "\n")
+		}
+	}
+
+	if b.Len() == 0 {
+		return ""
+	}
+
+	return "Requests filed from this part; name one as a routed finding's `instruction`:\n" + b.String()
 }
 
 // intakePaused: nothing new is taken while the kind's feature is not ready or its leader's intake is off.

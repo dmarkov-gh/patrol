@@ -69,7 +69,7 @@ export function FileBody({
   if (text === null) return <Loader2 className="size-4 animate-spin text-faint" />
   if (name === CARD) return <Md className="max-w-[60rem]">{cardBody(text, taskKey, summary)}</Md>
   if (!name?.endsWith('.md'))
-    return <pre className="font-mono text-[12px] leading-relaxed break-words whitespace-pre-wrap">{text}</pre>
+    return <pre className="font-mono text-12 leading-relaxed break-words whitespace-pre-wrap">{text}</pre>
   return (
     <Md breaks={name.startsWith('review')} className="max-w-[60rem]">
       {withoutTitle(text, name, taskKey)}
@@ -133,12 +133,12 @@ export function Files({
             compact
             lead={<FileText className={clsx('size-4', fileTone(f.name))} />}
             title={f.name.replace('-' + taskKey, '')}
-            titleClass="block truncate font-mono text-[12px] font-normal"
+            titleClass="block truncate font-mono text-12 font-normal"
             hint={f.name}
             onOpen={() => onSel(f.name)}
             className={f.name === name ? 'bg-accent/10 shadow-[inset_2px_0_0_0] shadow-accent' : undefined}
             end={
-              <span className="text-[11px] whitespace-nowrap text-faint">
+              <span className="text-time whitespace-nowrap text-faint">
                 <Age epoch={f.at} />
               </span>
             }

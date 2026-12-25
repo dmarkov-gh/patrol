@@ -1,6 +1,6 @@
 ---
 name: research
-description: Answer a question about the system — how something works, why it behaves so, what a change would touch — through agents over the code, stage state, metrics and Jira, kept as `_work/tasks/research/<slug>/report.md` for reuse. Use for `/research <question>`, or when asked to investigate, dig into, or find out something that is not yet a task.
+description: Answer a question about the system — how something works, why it behaves so, what a change would touch — over the code, stage state, metrics and Jira, kept as `_work/tasks/research/<slug>/report.md` for reuse. Use for `/research <question>`, or when asked to investigate, dig into, or find out something that is not yet a task.
 argument-hint: <question in your own words>
 ---
 
@@ -11,11 +11,12 @@ argument-hint: <question in your own words>
 
 1. **Slug and report.** Pick `<slug>` (`[a-z0-9-]+`, the topic in two or three words). `_work/tasks/research/<slug>/report.md`
    existing → read it first and extend it, else create it from the form below with the question filled in.
-2. **Research**, after `scripts/patrol repos-sync` of the repos it reads, through parallel agents, each asked for a
+2. **Research**, after `scripts/patrol repos-sync` of the repos it reads: yourself when a few reads or queries answer
+   the question, else through parallel agents, one per independent track below, each asked for a
    conclusion with its evidence (`path:line`, a query, a metric) and no file dumps: the code (Explore; what each repo is, its tags,
    dependencies and limits: `scripts/patrol repos list`, `repos get REPO`), stage state (`k8s` skill), history (`git -C R log -S`), and Jira (a Jira MCP search for related
    issues, open or not). Skip what the chat already established. A second pass only for the questions the first one opened.
-3. **Report.** Rewrite the report, under ~80 lines, English, as:
+3. **Report.** Rewrite the report in English, holding only what the answer rests on, as:
    ```
    # <question>
    <date> · <status: answered | partial | open>
@@ -32,6 +33,6 @@ argument-hint: <question in your own words>
    A report's `## Next` stays in the report; once a task follows, its items reach the task through
    `scripts/patrol task item add KEY 'text'`, never a card edit.
 4. **Hand over.** Print the answer in the user's language and the report's path. A task follows → `/task-new` names
-   the report; it reads it instead of researching again. In a chat without a task, last `scripts/patrol chat research
-   <slug>`: it names the chat `research: <slug>` and keeps it open for parking; a task's research chat runs no such
-   command.
+   the report; it reads it instead of researching again. Every chat that wrote the report, a task's research chat
+   included, runs `scripts/patrol chat research <slug>` last: it links the report to this conversation; a chat without a
+   task is also named `research: <slug>` and stays open for parking.

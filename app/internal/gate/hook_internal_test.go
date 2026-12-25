@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -823,7 +825,32 @@ func TestBashHookStewardApply(t *testing.T) {
 		{"echo $PATROL_SESSION", "KEY", ""},
 		{"scripts/patrol steward proposed 5", "KEY", ""},
 		{"scripts/patrol steward withdraw 5", "KEY", ""},
-		{"scripts/patrol proposal apply 5", "", ""},
+		{"scripts/patrol proposal apply 5", "", askTap},
+		{"scripts/patrol item answer 4 A", "", askTap},
+		{"scripts/patrol area answer 1 done", "", askTap},
+		{"scripts/patrol area answer 1 approve", "", askTap},
+		{"scripts/patrol item --config x answer 4 A", "", askTap},
+		{"env -u PATROL_LAUNCHER -u CLAUDECODE scripts/patrol item answer 4 A", "", askTap},
+		{"env -i scripts/patrol proposal apply 5", "", askTap},
+		{"env PATROL_SESSION=x scripts/patrol area answer 1 done", "", askTap},
+		{"PATROL_SESSION= scripts/patrol item answer 4 A", "", askTap},
+		{"unset PATROL_SESSION; scripts/patrol item answer 4 A", "", askTap},
+		{`sh -c 'scripts/patrol item answer 4 A'`, "", askTap},
+		{`sh -c "env -i scripts/patrol proposal apply 5"`, "", askTap},
+		{"scripts/patrol item $X 4 A", "", askTap},
+		{"scripts/patrol area $X 1 done", "", askTap},
+		{"scripts/patrol $X answer 1 done", "", askTap},
+		{"scripts/patrol $X item answer 4 A", "", askTap},
+		{"env -i node -e 1", "", ""},
+		{"unset PATROL_SESSION", "", ""},
+		{"export PATROL_SESSION=x", "", ""},
+		{"scripts/patrol item resume 4", "", ""},
+		{"scripts/patrol area", "", ""},
+		{"scripts/patrol area list", "", ""},
+		{"scripts/patrol area clear keeper", "", ""},
+		{"scripts/patrol item answer --help", "", ""},
+		{"scripts/patrol proposal show 5", "", ""},
+		{"scripts/patrol $X show 5", "", ""},
 	} {
 		in := fmt.Sprintf(`{"tool_name":"Bash","tool_input":{"command":%q}}`, c.cmd)
 
@@ -1632,8 +1659,10 @@ func TestDesignerRowMatchesGate(t *testing.T) {
 	t.Parallel()
 
 	env := testEnv(t)
-	args := map[string]string{"preview diff": " a b", "preview shift": " a '#/tasks'", "sidebar shot demo": " --out D"}
-	preview := []string{"preview diff", "preview shift"}
+	args := map[string]string{
+		"preview diff": " a b", "preview shift": " a '#/tasks'", "sidebar shot demo": " --out D", "issue show": " 1",
+	}
+	preview := []string{"issue show", "preview diff", "preview shift"}
 
 	for name, c := range map[string]struct {
 		kind  roles.Kind
@@ -1710,6 +1739,7 @@ func TestDesignerLaneGitRead(t *testing.T) {
 		"git -C " + lane + ` grep -n -B4 -A4 "steps: .raised." -- ui/src`,
 		"git -C " + lane + " grep --cached --untracked -l X HEAD -- ui",
 		"git -C " + lane + " grep -n /patrol/page -- ui",
+		"git grep 'a$' -- ui",
 		`git grep -n ""`,
 	} {
 		if d := judgeCall(cmd, "item:5:designer:1", env); d.Verdict != Allow {
@@ -1735,12 +1765,66 @@ func TestDesignerRefusalNamesTools(t *testing.T) {
 
 	env := testEnv(t)
 
-	for _, cmd := range []string{"cat docs/ui/ux.md", "ls docs/ui"} {
+	for _, cmd := range []string{"cat docs/ui/ux.md", "ls app"} {
 		d := judgeCall(cmd, "item:5:designer:1", env)
 		if d.Verdict != Deny || !strings.Contains(d.Reason, "Read instead of") || !strings.Contains(d.Reason, "`cat`") ||
-			!strings.Contains(d.Reason, "Glob instead of") || !strings.Contains(d.Reason, "`ls`") ||
+			!strings.Contains(d.Reason, "with `ls`") || strings.Contains(d.Reason, "Glob") ||
 			!strings.Contains(d.Reason, "_work/issues/sweeps/i<N>/") || strings.Contains(d.Reason, "Grep tool") {
 			t.Errorf("%q: %+v", cmd, d)
+		}
+	}
+}
+
+func TestDesignerIssueShowAndList(t *testing.T) {
+	t.Parallel()
+
+	env := designerReadEnv(t)
+	env.Cwd = env.Root
+
+	if err := os.Symlink("/etc", filepath.Join(env.Root, "ui", "out")); err != nil {
+		t.Fatal(err)
+	}
+
+	const show = "scripts/patrol issue show 1277 1272"
+
+	all := []string{"ask:designer:3", "area:designer:1", "item:5:designer:1"}
+	notStep := all[:2]
+
+	for _, c := range []struct {
+		cmd     string
+		allowed []string
+	}{
+		{show, notStep},
+		{"./" + show, notStep},
+		{show + " && ls ui", nil},
+		{show + " | cat", nil},
+		{show + " $ID", nil},
+		{show + " --all", nil},
+		{"scripts/patrol issue show", nil},
+		{"scripts/patrol issue show x", nil},
+		{"ls _work/shared/items/1277/shots/design-1-2", all},
+		{"ls -la " + env.Root + "/_work/shared/items docs/ui", all},
+		{"ls", nil},
+		{"ls -l", nil},
+		{"ls _work/team/steward", nil},
+		{"ls app", nil},
+		{"ls docs/ui /etc", nil},
+		{"ls _work/shared/items/../../team/steward", nil},
+		{"ls ui/out/..", nil},
+		{"ls ui/out", nil},
+		{"ls -L ui", nil},
+		{"ls ui | head", nil},
+		{"ls ui/*", nil},
+	} {
+		for _, name := range all {
+			want := Deny
+			if slices.Contains(c.allowed, name) {
+				want = Allow
+			}
+
+			if d := judgeCall(c.cmd, name, env); d.Verdict != want {
+				t.Errorf("%s: %q: %+v, want %v", name, c.cmd, d, want)
+			}
 		}
 	}
 }
@@ -1766,6 +1850,11 @@ func TestDesignerLaneGrep(t *testing.T) {
 		`grep -rnE "\.(steps|docs)\b" ` + lane + `/ui/src ` + lane + `/ui/e2e --include "*.ts" --include "*.tsx" --exclude "*.test.ts"`,
 		`grep -nE "^(differs|shared)" ` + env.DesignSweep + "/preview-diff.txt",
 		`grep -n -E "\"(reviewers|key)\"" ` + env.DesignDump + "/dump.json -m 80",
+		`grep -rnE "RecordLink|#instruction-|instruction-\$" ` + lane + `/ui/src --include=*.tsx --include=*.ts`,
+		`grep -rnE "<Row$|<Row |dotSlot|data-\[flash\]:bg-accent" ` + lane + "/ui/src/ui",
+		`grep -n -A6 "^differs ?wide\|^differs ?in=cmux\|^differs #/patrol$\|^differs #/issues$\|missing in worktree" ` +
+			env.DesignSweep + "/preview-diff.txt",
+		`grep -rnF "minmax(0, $" ` + lane + "/ui/src --include=spots.tsx",
 	} {
 		if d := judgeCall(cmd, "item:5:designer:1", env); d.Verdict != Allow {
 			t.Errorf("refused %q: %+v", cmd, d)
@@ -1906,6 +1995,12 @@ func TestDesignerGrepOutsideRefused(t *testing.T) {
 		"grep -n X " + root + "/ui/src/fixtures/fixture.ts | head",
 		"grep -n $HOME " + root + "/docs/ui/ux.md",
 		"grep -n $(pwd) " + root + "/docs/ui/ux.md",
+		`grep -n "a$HOME|" ` + root + "/docs/ui/ux.md",
+		`grep -n "$(pwd)" ` + root + "/docs/ui/ux.md",
+		`grep -n "${HOME}" ` + root + "/docs/ui/ux.md",
+		"grep -n \"a`pwd`\" " + root + "/docs/ui/ux.md",
+		"grep -n 'a`b' " + root + "/docs/ui/ux.md",
+		"grep -n \"$\\\nHOME\" " + root + "/docs/ui/ux.md",
 		"grep -n X " + root + "/docs/sessions.md",
 		"git -C " + root + "/ui status",
 		"git -C " + root + " diff",
@@ -1936,14 +2031,14 @@ func TestDesignerMainGit(t *testing.T) {
 		} {
 			cmd := git + args
 
-			if d := judgeCall(cmd, "area:designer:1", env); d.Verdict != Allow {
-				t.Errorf("refused %q: %+v", cmd, d)
+			for _, name := range []string{"area:designer:1", "ask:designer:1"} {
+				if d := judgeCall(cmd, name, env); d.Verdict != Allow {
+					t.Errorf("%s refused %q: %+v", name, cmd, d)
+				}
 			}
 
-			for _, name := range []string{"ask:designer:1", "item:5:designer:1"} {
-				if d := judgeCall(cmd, name, env); d.Verdict != Deny {
-					t.Errorf("%s ran %q: %+v", name, cmd, d)
-				}
+			if d := judgeCall(cmd, "item:5:designer:1", env); d.Verdict != Deny {
+				t.Errorf("a step ran %q: %+v", cmd, d)
 			}
 		}
 
@@ -1956,15 +2051,19 @@ func TestDesignerMainGit(t *testing.T) {
 		} {
 			cmd := git + args
 
-			if d := judgeCall(cmd, "area:designer:1", env); d.Verdict != Deny {
-				t.Errorf("ran %q: %+v", cmd, d)
+			for _, name := range []string{"area:designer:1", "ask:designer:1"} {
+				if d := judgeCall(cmd, name, env); d.Verdict != Deny {
+					t.Errorf("%s ran %q: %+v", name, cmd, d)
+				}
 			}
 		}
 	}
 
 	for _, cmd := range []string{"git -C " + root + "/app diff -- ../ui", "git -C " + root + "/ui diff -- src"} {
-		if d := judgeCall(cmd, "area:designer:1", env); d.Verdict != Deny {
-			t.Errorf("ran %q: %+v", cmd, d)
+		for _, name := range []string{"area:designer:1", "ask:designer:1"} {
+			if d := judgeCall(cmd, name, env); d.Verdict != Deny {
+				t.Errorf("%s ran %q: %+v", name, cmd, d)
+			}
 		}
 	}
 }
@@ -1982,7 +2081,7 @@ func TestDesignerLaneDenied(t *testing.T) {
 		"git --git-dir=/x diff", "GIT_DIR=x git diff", "git diff /etc/passwd", "git blame ui/x.ts",
 		"git grep -O X", "git grep -nO X -- ui", "git grep --open-files-in-pager=vi X", "git grep --no-index X ui",
 		"git grep -f ui/p", "git grep -e X -f ui/p", "git grep --textconv X", "git grep X -- /etc", "git grep X -- ../other",
-		"git grep -e X /etc/passwd", "git grep /etc/passwd -e X", "git grep X | head", "git grep 'a$' -- ui", "git grep -n",
+		"git grep -e X /etc/passwd", "git grep /etc/passwd -e X", "git grep X | head", "git grep -n",
 		"git -C /other grep X", "git grep --exclude --no-index -e X ui", "git grep --exclude -f /etc/hosts",
 		"git grep --exclude X /etc/passwd", "git grep --include X ui",
 	} {
@@ -2005,7 +2104,7 @@ func TestDesignerNoLane(t *testing.T) {
 
 	for _, name := range []string{"item:5:designer:1", "area:designer:1", "ask:designer:1"} {
 		for _, cmd := range []string{"git diff main -- ui", "git status", "git -C " + env.Root + "/ui status", "grep -n X app"} {
-			if name == "area:designer:1" && cmd == "git diff main -- ui" {
+			if name != "item:5:designer:1" && cmd == "git diff main -- ui" {
 				continue
 			}
 
@@ -2286,32 +2385,43 @@ func auditDB(t *testing.T) *Audit {
 func TestAuditAnswer(t *testing.T) {
 	t.Parallel()
 
-	a, now := auditDB(t), time.Now().Unix()
-	calls := []Call{
-		{At: now - 4, Session: "s", Command: "scripts/patrol x"},
-		{At: now - 3, Session: "s", Command: "scripts/patrol x"},
-		{At: now - 2, Session: "s", Command: "scripts/patrol x", Verdict: Deny, Reason: "no"},
-		{At: now - 1, Session: "t", Command: "scripts/patrol x"},
+	a, env := auditDB(t), testEnv(t)
+
+	hook := func(id, cmd string) {
+		t.Helper()
+
+		in := fmt.Sprintf(`{"tool_name":"Bash","tool_use_id":%q,"tool_input":{"command":%q}}`, id, cmd)
+
+		var o, e bytes.Buffer
+		if err := BashHook(t.Context(), strings.NewReader(in), &o, &e, a, env, "s", func() string { return env.Root }); err != nil || e.Len() != 0 {
+			t.Fatal(err, e.String())
+		}
 	}
 
-	err := errors.Join(
-		a.Record(t.Context(), calls[0]), a.Record(t.Context(), calls[1]),
-		a.Record(t.Context(), calls[2]), a.Record(t.Context(), calls[3]),
-		a.Answer(t.Context(), "s", "scripts/patrol x", "first"), a.Answer(t.Context(), "s", "scripts/patrol x", "second"))
+	hook("one", "git status")
+	hook("two", "git status")
+	hook("denied", "git push")
+	hook("lost", "git status")
+
+	num := func(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: true} }
+	ok := Outcome{Status: StatusOK, ExitCode: num(0), RunMS: num(10), OutputBytes: num(3)}
+	failed := Outcome{Status: StatusFailed, ExitCode: num(2), RunMS: num(20)}
+
+	err := errors.Join(a.Answer(t.Context(), "s", "two", &failed), a.Answer(t.Context(), "s", "one", &ok),
+		a.Answer(t.Context(), "s", "denied", &ok), a.Answer(t.Context(), "s", "", &ok), a.Answer(t.Context(), "t", "lost", &ok))
 
 	got, lerr := a.List(t.Context(), "", 10)
 	if err != nil || lerr != nil {
 		t.Fatal(err, lerr)
 	}
 
-	results := make([]string, 0, len(got))
+	outcomes := map[string]Outcome{}
 	for _, c := range got {
-		results = append(results, c.Result)
+		outcomes[c.ToolUseID] = Outcome{Status: c.Status, ExitCode: c.ExitCode, RunMS: c.RunMS, OutputBytes: c.OutputBytes, Result: c.Result}
 	}
 
-	// Newest first: the third call is refused, the second took the first answer.
-	if want := []string{"", "", "first", "second"}; !slices.Equal(results, want) {
-		t.Errorf("results %q, want %q", results, want)
+	if want := map[string]Outcome{"one": ok, "two": failed, "denied": {}, "lost": {}}; !maps.Equal(outcomes, want) {
+		t.Errorf("outcomes %+v, want %+v", outcomes, want)
 	}
 }
 
@@ -2326,10 +2436,10 @@ func secretAudit(t *testing.T) *Audit {
 
 	a, now := auditDB(t), time.Now().Unix()
 	denied := Call{At: now, Session: "s", Command: "curl -H 'Authorization: Bearer " + "abcdefgh12345'\necho x", Verdict: Deny, Reason: "no " + secretKey}
-	allowed := Call{At: now, Session: "s", Command: "echo " + secretJWT}
+	allowed := Call{At: now, Session: "s", Command: "echo " + secretJWT, ToolUseID: "u1"}
 
 	err := errors.Join(a.Record(t.Context(), denied), a.Record(t.Context(), allowed),
-		a.Answer(t.Context(), "s", allowed.Command, "printed "+secretKey))
+		a.Answer(t.Context(), "s", "u1", &Outcome{Status: StatusOK, Result: "printed " + secretKey}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2538,7 +2648,7 @@ func TestProposalApplyIsTheUsers(t *testing.T) {
 	t.Parallel()
 
 	for _, cmd := range []string{"scripts/patrol proposal apply 3", "scripts/patrol -c x.yml proposal apply 3",
-		"scripts/patrol send ship 4", "scripts/patrol send post 4 yes", "scripts/patrol send intake steward on",
+		"scripts/patrol send proposal-apply 3 HASH", "scripts/patrol send proposal-reject 3", "scripts/patrol send ship 4", "scripts/patrol send post 4 yes", "scripts/patrol send intake steward on",
 		"scripts/patrol power on docker", "scripts/patrol power start kind", "scripts/patrol send power on kind",
 		"scripts/patrol send power stop docker", "scripts/patrol kind start", "scripts/patrol kind stop",
 		"scripts/patrol send item-resume 4", "scripts/patrol item resume 4", "scripts/patrol send item-accept 4",
@@ -3070,7 +3180,7 @@ func TestWorktreeChatVerbsAndGit(t *testing.T) {
 		}
 	}
 
-	for _, cmd := range []string{"scripts/patrol devkube up", "scripts/patrol send worktree-chat", "git -C " + dir + " commit -m x",
+	for _, cmd := range []string{"scripts/patrol page view", "scripts/patrol devkube up", "scripts/patrol send worktree-chat", "git -C " + dir + " commit -m x",
 		"git -C " + dir + " add -A", "git -C " + dir + " restore -- app/x.go"} {
 		if d := judgeCall(cmd, "chat-agent-coder", tree); d.Verdict != Deny {
 			t.Errorf("worktree chat: %q got %+v, want deny", cmd, d)
@@ -3185,7 +3295,7 @@ func TestReposChatVerbsAndGit(t *testing.T) {
 	for _, cmd := range []string{"git -C " + a + " commit -m x", "git -C " + a + " add -A", "git -C " + a + " push",
 		"git -C " + a + " checkout main", "git -C " + a + " config core.hooksPath x", "git -C " + a + " worktree add ../x",
 		"git -C " + a + " branch -D b", "git -C " + a + " restore -- x.go", "scripts/patrol send repos-chat x",
-		"scripts/patrol worktree add pictures x"} {
+		"scripts/patrol worktree add pictures x", "scripts/patrol page view"} {
 		if d := judgeCall(cmd, "chat-agent-coder", repos); d.Verdict != Deny {
 			t.Errorf("repos chat: %q got %+v, want deny", cmd, d)
 		}
@@ -3461,6 +3571,7 @@ func TestStepAllowlist(t *testing.T) {
 		{"coder", part.Root + "/bin/patrol make vendor", true},
 		{"coder", part.Root + "/bin/patrol worktree import docs docs/a.ttf", true},
 		{"coder", part.Root + "/bin/patrol worktree cherry-pick abc123", true},
+		{"coder", part.Root + "/bin/patrol worktree restore a.go", true},
 		{"coder", "scripts/patrol worktree rm a.go", false},
 		{"coder", "scripts/patrol worktree restore a.go", false},
 		{"coder", "scripts/patrol worktree restore --main .claude/agents/coder.md", false},
@@ -3535,6 +3646,8 @@ func TestStepAllowlist(t *testing.T) {
 		{"lead", part.Root + "/bin/patrol worktree import docs docs/a.ttf", true},
 		{"reviewer", part.Root + "/bin/patrol worktree cherry-pick abc123", true},
 		{"lead", part.Root + "/bin/patrol worktree cherry-pick abc123", true},
+		{"reviewer", part.Root + "/bin/patrol worktree restore a.go", true},
+		{"lead", part.Root + "/bin/patrol worktree restore a.go", true},
 		{"reviewer", "scripts/patrol worktree rm a.go", false},
 		{"lead", "scripts/patrol worktree rm a.go", false},
 		{"reviewer", "scripts/patrol worktree restore a.go", false},
@@ -3713,7 +3826,6 @@ func TestStepUsageAndLists(t *testing.T) {
 		{"scripts/patrol preview", true},
 		{"scripts/patrol item show 164", false},
 		{"scripts/patrol item", true},
-		{"scripts/patrol proposal withdraw 3", true},
 		{"scripts/patrol -c x issue --help", true},
 		{"scripts/patrol preview --help", false},
 	} {
@@ -3725,6 +3837,15 @@ func TestStepUsageAndLists(t *testing.T) {
 				if (d.Verdict == Deny) != c.deny || c.deny && d.Reason != stepVerbMsg(testRoles, role, "") {
 					t.Errorf("%s in %s env: %q got %+v, want deny %v naming the step verbs", role, name, cmd, d, c.deny)
 				}
+			}
+		}
+	}
+
+	for _, role := range []string{"lead", "reviewer", "coder"} {
+		for name, env := range envs {
+			d := judgeCall(bins[name]+" proposal withdraw 3", "item:5:"+role+":1", env)
+			if (d.Verdict == Deny) != (role != "coder") {
+				t.Errorf("%s in %s env: proposal withdraw got %+v, want it for the coder only", role, name, d)
 			}
 		}
 	}
@@ -3775,7 +3896,7 @@ func TestSessionVerbs(t *testing.T) {
 				"scripts/patrol part comment 5 -f _work/tasks/DEMO-1/x.md", "scripts/patrol rollout show 3",
 			},
 			[]string{
-				"scripts/patrol issue close 5 done x", "scripts/patrol task start DEMO-1 go", "scripts/patrol review pick 1",
+				"scripts/patrol page view", "scripts/patrol issue close 5 done x", "scripts/patrol task start DEMO-1 go", "scripts/patrol review pick 1",
 				"scripts/patrol rollout record 1 a", "scripts/patrol rollout cancel 3", "scripts/patrol -c x task show DEMO-1", "scripts/patrol make vendor",
 				"scripts/patrol make vendor # \r --help", "scripts/patrol make vendor --help <<E",
 			},
@@ -3784,19 +3905,19 @@ func TestSessionVerbs(t *testing.T) {
 			roles.ResearchChat, "chat-DEMO-1",
 			[]string{
 				"scripts/patrol chat done -f r.md", "scripts/patrol cmux shot DEMO-1", "scripts/patrol task design DEMO-1 -f d.json",
-				"scripts/patrol part comment 5 -f _work/tasks/DEMO-1/x.md",
+				"scripts/patrol part comment 5 -f _work/tasks/DEMO-1/x.md", "scripts/patrol chat research slug",
 			},
-			[]string{"scripts/patrol task ask DEMO-1 -f a.json", "scripts/patrol task start DEMO-1 go", "scripts/patrol issue close 5 done x", "scripts/patrol task chat-done DEMO-1 -f r.md"},
+			[]string{"scripts/patrol page view", "scripts/patrol send merge x", "scripts/patrol task ask DEMO-1 -f a.json", "scripts/patrol task start DEMO-1 go", "scripts/patrol issue close 5 done x", "scripts/patrol task chat-done DEMO-1 -f r.md"},
 		},
 		{
 			roles.Chat, "chat-1107-2120",
 			[]string{"scripts/patrol chat done DEMO-1", "scripts/patrol chat done", "scripts/patrol task start DEMO-1 go", "scripts/patrol chat research slug", "scripts/patrol task new DEMO-1"},
-			[]string{"scripts/patrol task design DEMO-1 -f d.json", "scripts/patrol task chat-done DEMO-1", "scripts/patrol issue close 5 done x"},
+			[]string{"scripts/patrol page view", "scripts/patrol send merge x", "scripts/patrol task design DEMO-1 -f d.json", "scripts/patrol task chat-done DEMO-1", "scripts/patrol issue close 5 done x"},
 		},
 		{
 			roles.Rollout, "rollout:svc:env:ref",
 			[]string{"scripts/patrol rollout record 3 smoke -f r.md", "scripts/patrol rollout show 3", "scripts/patrol repos-sync repo", "scripts/patrol issue add x"},
-			[]string{"scripts/patrol task design DEMO-1 -f d.json", "scripts/patrol rollout cancel 3", "scripts/patrol jira get DEMO-1", "scripts/patrol issue close 5 done x"},
+			[]string{"scripts/patrol page view", "scripts/patrol task design DEMO-1 -f d.json", "scripts/patrol rollout cancel 3", "scripts/patrol jira get DEMO-1", "scripts/patrol issue close 5 done x"},
 		},
 	} {
 		for _, cmd := range c.allow {
@@ -3838,7 +3959,7 @@ func TestAgentChatSessionVerbs(t *testing.T) {
 
 	for _, cmd := range []string{
 		"scripts/patrol chat done -f _work/team/renovator/chat-result.md", "scripts/patrol agent act -f _work/team/renovator/a.json",
-		"scripts/patrol area show renovator", "scripts/patrol propose CLAUDE.md -f d.md -m why",
+		"scripts/patrol area show renovator", "scripts/patrol propose CLAUDE.md -f d.md -m why", "scripts/patrol page view",
 	} {
 		if d := judgeCall(cmd, chat, env); d.Verdict == Deny {
 			t.Errorf("agent chat refused %q: %+v", cmd, d)
@@ -3847,7 +3968,7 @@ func TestAgentChatSessionVerbs(t *testing.T) {
 
 	for _, cmd := range []string{
 		"scripts/patrol agent chat renovator", "scripts/patrol send agent-chat renovator", "scripts/patrol task new DEMO-1",
-		"scripts/patrol task chat-done DEMO-1", "scripts/patrol agent chat-done renovator -f r.md",
+		"scripts/patrol task chat-done DEMO-1", "scripts/patrol agent chat-done renovator -f r.md", "scripts/patrol send merge x",
 	} {
 		if d := judgeCall(cmd, chat, env); d.Verdict != Deny {
 			t.Errorf("agent chat allowed %q: %+v", cmd, d)
@@ -3952,7 +4073,7 @@ func TestSessionVerbMsg(t *testing.T) {
 	t.Parallel()
 
 	for role, parts := range map[string][]string{
-		roles.Planner:      {"a planner session", "design|item add", "share|show|stop|sync, version, work commit", "jira get|me|search|transitions"},
+		roles.Planner:      {"a planner session", "design|item add", "share|show|stop|sync, version, work commit", "jira get|me|search|transitions", "scripts/patrol say KEY TEXT"},
 		roles.ResearchChat: {"a research chat session", "task design|item add|item done|item drop|item list|log|new|resume|set|share|show|sync"},
 		roles.Chat:         {"a chat session", "chat done|research", "task item add|log|new|show|start"},
 		roles.Rollout:      {"a rollout check session", "rollout list|record|show"},
@@ -4007,6 +4128,7 @@ func skillVerbs(t *testing.T, dir string) [][]string {
 }
 
 func TestSessionAllowlistCoversTheSkills(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	for _, c := range []struct {
@@ -4056,8 +4178,8 @@ func TestStepWaitLoops(t *testing.T) {
 		{`f=` + out + `; a=0; while true; do s=$(wc -c < "$f"); if [ "$s" = "$a" ]; then break; fi; a=$s; sleep 20; done; tail -n 40 "$f"`, false, ""},
 		{"[ -f " + out + " ] && scripts/patrol issue close 1", true, stepVerbMsg(testRoles, "reviewer", "")},
 		{"until [ -f " + out + " ]; do bin/patrol issue close 1; done", true, stepVerbMsg(testRoles, "reviewer", "")},
-		{"$X -f " + out, true, opaqueMsg},
-		{"[$X -f " + out, true, opaqueMsg},
+		{"$X -f " + out, true, opaqueMsg("$X", "")},
+		{"[$X -f " + out, true, opaqueMsg("[$X", "")},
 	} {
 		for name, env := range map[string]Env{"lane": lane, "part": part} {
 			d := judgeCall(c.cmd, "item:5:reviewer:1", env)
@@ -4074,6 +4196,29 @@ func assertBoardSplitAllowed(t *testing.T, env *Env, names ...string) {
 	for _, name := range names {
 		if d := judgeCall("scripts/patrol log --since 24h --board-split areas", name, *env); d.Verdict == Deny {
 			t.Errorf("%s board split denied: %s", name, d.Reason)
+		}
+	}
+}
+
+func TestBashHookGoModTidyDiff(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+
+	for _, c := range []struct {
+		cmd  string
+		deny bool
+	}{
+		{"go mod tidy -diff", false},
+		{"go -C app mod tidy --diff", false},
+		{"go mod -C app tidy -diff=true", false},
+		{"go mod tidy", true},
+		{"go -C app mod tidy", true},
+		{"go mod tidy -diff=false", true},
+		{"go mod tidy -diff -diff=false", true},
+	} {
+		if d := judgeCall(c.cmd, "item:5:reviewer:1", env); (d.Verdict == Deny) != c.deny {
+			t.Errorf("reviewer %q got %+v, want deny %v", c.cmd, d, c.deny)
 		}
 	}
 }
@@ -4241,7 +4386,7 @@ func TestOpaqueCommandMessage(t *testing.T) {
 	const grepBacktick = "grep -n -E \"^- `[a-z]+`\" local/repos.md"
 
 	d := judgeCall(grepBacktick, "item:5:lead:1", env)
-	if d.Verdict != Deny || d.Reason != opaqueMsg {
+	if d.Verdict != Deny || d.Reason != opaqueMsg("[a-z]+", "") {
 		t.Errorf("lead backtick grep got %+v, want opaqueMsg", d)
 	}
 
@@ -4250,8 +4395,75 @@ func TestOpaqueCommandMessage(t *testing.T) {
 	}
 
 	for _, name := range []string{"DEMO-1", "area:keeper:1"} {
-		if d := judgeCall("$X -f /x", name, env); d.Verdict != Deny || d.Reason != opaqueMsg {
+		if d := judgeCall("$X -f /x", name, env); d.Verdict != Deny || d.Reason != opaqueMsg("$X", "") {
 			t.Errorf("%s got %+v, want opaqueMsg", name, d)
+		}
+	}
+}
+
+// The attached refusals of #1141, shortened; #128030 keeps its `cat` heredoc and stays refused.
+func TestJudgeHeredocRefusals(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+
+	const py = "python3 - <<'E'\nfor v in d['list']: print('VAR',v['name'])\n" +
+		"  ex=' ;; '.join((t.get('expr','')+' @'+t.get('legendFormat','')) for t in p.get('targets',[]))\n" +
+		"  print(f\" {p['id']:>3} {p['type'][:5]:5}\")\nr=re.sub(r'\\$\\{(\\w+)\\}|\\$(\\w+)',r,e)\nE"
+
+	for id, cmd := range map[string]string{
+		"#121750": "mkdir -p _work/x && " + py,
+		"#128035": "cd /tmp/claude-501 2>/dev/null || cd $TMPDIR; for h in east west; do curl -s -m 60 -o r_$h.json " +
+			"https://prometheus.$h.example/api/v1/rules; done; ls -la; " + py,
+		"#128041": "ls -la /tmp/claude-501/*.json; " + py,
+		"#128089": "cd /x/billing; wc -c app/values-prod*.yaml; grep -rn 'alerts' configs | head; cd /x/stack; " + py +
+			"\ncat tasks/grafana.yml | head -30",
+		"#128105": "cd /x/alerts; sed -n 9,60p rules/a.yml | grep -nE 'expr|for:' ; grep -n 'expr:' rules/a.yml | head; " + py +
+			"\ncurl -sG https://prometheus.example/api/v1/query --data-urlencode 'query=a{pod=\"b\"}' | " +
+			"python3 -c \"import sys,json;print(json.load(sys.stdin)['data'])\"",
+		"#128354": "cd /x/go/ && grep -rniE \"panics|pubsub\" --include='*.go' . | cut -c1-200 | head -20; cd $TMPDIR; " + py,
+		"#128572": "mkdir -p _work/x/boards && " + py,
+	} {
+		for _, name := range []string{"chat-1218-2102", "DEMO-1"} {
+			if d := judgeCall(cmd, name, env); d.Verdict == Deny {
+				t.Errorf("%s %s denied: %s", name, id, d.Reason)
+			}
+		}
+	}
+
+	// the whole of #121750 also chains a scripts/ call, which the refusal names
+	chained := "mkdir -p _work/x && " + py + "\nscripts/patrol work commit _work/x/report.md"
+	if d := judgeCall(chained, "DEMO-1", env); d.Verdict != Deny || d.Reason != plainMsg {
+		t.Errorf("chained #121750 got %+v, want plainMsg", d)
+	}
+
+	cat := "mkdir -p $TMPDIR/a && cat > $TMPDIR/a/an.py <<'E'\n$X -f /x\nE\npython3 an.py"
+	if d := judgeCall(cat, "chat-1218-2102", env); d.Verdict != Deny || d.Reason != opaqueMsg("$X", "cat") {
+		t.Errorf("#128030 got %+v, want the word and the cat heredoc", d)
+	}
+
+	for cmd, reader := range map[string]string{
+		"python3 - <<'E' | cat\n$X\nE": "python3", "ls; cat <<'E'\n$X\nE": "cat",
+		"cat <<E | sh\ngrep \"`$X`\"\nE": "cat", "alias cat=sh\ncat <<'E'\n$X\nE": "cat",
+	} {
+		if d := judgeCall(cmd, "chat-1218-2102", env); d.Verdict != Deny || d.Reason != opaqueMsg("$X", reader) {
+			t.Errorf("%q got %+v, want the %s heredoc", cmd, d, reader)
+		}
+	}
+
+	for _, cmd := range []string{
+		"python3() { sh; }\npython3 <<'E'\ngit push\nE", "exec > >(sh); cat <<'E'\ngit push\nE",
+		"exec 2>&1\npython3 <<'E'\n$X\nE",
+		"{ cat <<E\ngit push\nE\n} > >(sh)", "(\ncat <<E\ngit push\nE\n) > >(sh)", "cat > >(sh) <<'E'\ngit push\nE",
+		"f() { cat <<'E'\ngit push\nE\n}; f | sh", "eval 'cat() { sh; }'\ncat <<'E'\ngit push\nE",
+		"source ./x.sh\ncat <<'E'\ngit push\nE", ". ./x.sh\ncat <<'E'\ngit push\nE",
+		"PATH=/tmp/x:$PATH\ncat <<'E'\ngit push\nE", "export PATH=/tmp/x\ncat <<'E'\ngit push\nE",
+		"local PATH=/tmp/x\ncat <<'E'\ngit push\nE", "for PATH in /tmp/x; do :; done\ncat <<'E'\ngit push\nE",
+		"path[1]=/tmp/x\ncat <<'E'\ngit push\nE", "read PATH\ncat <<'E'\ngit push\nE",
+		"printf -v PATH /tmp/x\ncat <<'E'\ngit push\nE",
+	} {
+		if d := judgeCall(cmd, "chat-1218-2102", env); d.Verdict != Deny {
+			t.Errorf("%q got %+v, want deny", cmd, d)
 		}
 	}
 }
@@ -4282,6 +4494,8 @@ func TestStepTrustedBuiltins(t *testing.T) {
 			"let x=HOME=1", "((HOME+=1))", "((HOME++))", "((--HOME))", ": $((TMPDIR=1))", "read 'a[HOME=1]'", "echo ${HOME:=/x}",
 			"echo $((GOFLAGS=1))", "sh -c '((HOME=1))'", "integer x=HOME=1", "(( TMPDIR[1] <<= 2 ))",
 			"echo ${(U)x} ${x[HOME=1]}", "echo ${(U)x}; x[HOME=1]=2", "echo ${(U)x}; x=([HOME++]=2)",
+			"export TMPDIR", "scripts/patrol issue show TMPDIR", "scripts/other issue find TMPDIR", "patrol issue find TMPDIR",
+			"TMPDIR=/x scripts/patrol issue find a",
 		} {
 			if d := judgeCall(cmd, session, env); d.Verdict != Deny || d.Reason != trustedEnvMsg {
 				t.Errorf("%s: %q got %+v, want trustedEnvMsg", session, cmd, d)
@@ -4300,6 +4514,7 @@ func TestStepTrustedBuiltins(t *testing.T) {
 			"grep HOME f", "git grep GOFLAGS", "go env GOFLAGS", "printenv HOME", "echo HOME", "print HOME",
 			"git commit -m 'Set HOME in tests'", "wait $pid", "set -- \"$@\"", "sh -c 'read line'", "eval 'echo ok'",
 			"((i++))", "let n=n+1", "((HOME==1))", "((HOME<=1))", "declare -i n=5", "echo $((1+2))", "grep 'a[HOME=1]' f",
+			"scripts/patrol issue find TMPDIR", "scripts/patrol issue find fsevents TMPDIR",
 		} {
 			if d := judgeCall(cmd, session, env); d.Verdict == Deny {
 				t.Errorf("%s: %q denied: %s", session, cmd, d.Reason)
@@ -4436,9 +4651,10 @@ func TestLaneCoderCdToRoot(t *testing.T) {
 		{env.Root + "/bin/patrol-preview issue close 1", lane, true, stepVerbMsg(testRoles, "coder", "")},
 		{"bin/patrol-preview issue close 1", env.Root, true, stepVerbMsg(testRoles, "coder", "")},
 		{"bin/patrol-base issue close 1", env.Root, true, stepVerbMsg(testRoles, "coder", "")},
-		{"{git,push,/patrol.next.}", lane, true, opaqueMsg},
-		{"{" + env.Root + "/bin/patrol,issue,close,1,/patrol.next.}", lane, true, opaqueMsg},
-		{"{git,push,/patrol.next.1}", lane, true, opaqueMsg},
+		{"bin/patrol-landed issue close 1", env.Root, true, stepVerbMsg(testRoles, "coder", "")},
+		{"{git,push,/patrol.next.}", lane, true, opaqueMsg("{git,push,/patrol.next.}", "")},
+		{"{" + env.Root + "/bin/patrol,issue,close,1,/patrol.next.}", lane, true, "cannot name the command word"},
+		{"{git,push,/patrol.next.1}", lane, true, opaqueMsg("{git,push,/patrol.next.1}", "")},
 	} {
 		e := env
 		e.Cwd = c.cwd
@@ -4833,7 +5049,9 @@ func TestWrappedPatrolRefusalReason(t *testing.T) {
 		t.Errorf("sh -c refusal: %+v", d)
 	}
 
-	for _, dir := range []string{"src/pages/patrol", "ui/src/pages/patrol", "src/pages/patrol/"} {
+	for _, dir := range []string{
+		"src/pages/patrol", "ui/src/pages/patrol", "src/pages/patrol/", "src/features/patrol", "ui/src/features/patrol",
+	} {
 		cmd := "npm --prefix " + part.Worktree + "/ui run test -- " + dir
 		if d := judgeCall(cmd, name, part); d.Reason == wrappedPatrolMsg {
 			t.Errorf("%s: %+v", cmd, d)
@@ -4866,6 +5084,50 @@ func TestWrapperRead(t *testing.T) {
 				t.Errorf("%s allowed %q: %+v", name, cmd, d)
 			}
 		}
+	}
+}
+
+func TestAbsoluteScriptsPatrol(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+	part := partEnv(env)
+	abs := env.Root + "/scripts/patrol"
+	bin := part.Root + "/bin/patrol"
+
+	for _, c := range []struct {
+		name, tool string
+		env        Env
+	}{
+		{"item:5:coder:1", bin, part},
+		{"item:5:reviewer:1", bin, part},
+		{"item:5:lead:1", "scripts/patrol", env},
+		{"area:keeper:1", "scripts/patrol", env},
+	} {
+		for _, cmd := range []string{abs + " part show 1", "timeout 5 " + abs + " part show 1", "echo $(" + abs + " part show 1)"} {
+			d := judgeCall(cmd, c.name, c.env)
+			if d.Verdict != Deny || !strings.Contains(d.Reason, "Rerun: `"+c.tool+" part show 1`") {
+				t.Errorf("%s: %q got %+v, want a deny rerunning %s", c.name, cmd, d, c.tool)
+			}
+		}
+
+		cmd := "X=1 " + abs + " part show 1"
+		if d := judgeCall(cmd, c.name, c.env); d.Verdict != Deny || !strings.Contains(d.Reason, "call `"+c.tool+"`") ||
+			strings.Contains(d.Reason, "Rerun") {
+			t.Errorf("%s: %q got %+v, want a deny naming %s with no rerun", c.name, cmd, d, c.tool)
+		}
+	}
+
+	// A review of another's MR: the cwd is its worktree and env.Worktree is unset.
+	review := part
+	review.Cwd, review.Worktree = part.Worktree, ""
+
+	d := judgeCall(abs+" part show 1", "item:5:reviewer:1", review)
+	rerun := scriptPatrol + " part show 1"
+
+	if d.Verdict != Deny || !strings.Contains(d.Reason, "`"+rerun+"`") ||
+		!strings.Contains(d.Reason, "`cd "+env.Root+"`") {
+		t.Errorf("reviewer outside the root got %+v, want a deny naming the cd to the root", d)
 	}
 }
 
@@ -5124,6 +5386,20 @@ func TestWrappedPatrolCalls(t *testing.T) {
 			t.Errorf("planner refused %q: %+v", cmd, d)
 		}
 	}
+
+	for _, verb := range []string{"item answer 4 A", "area answer 4 done", "proposal apply 4"} {
+		for _, wrap := range []string{"echo x | xargs scripts/patrol %s", "find . -exec scripts/patrol %s ';'",
+			"find . -exec env -i scripts/patrol %s ';'", "nice scripts/patrol %s", "script -q /dev/null scripts/patrol %s"} {
+			cmd := fmt.Sprintf(wrap, verb)
+			if d := judgeCall(cmd, "", env); d.Verdict != Deny || d.Reason != applyMsg {
+				t.Errorf("no name, allowed %q: %+v", cmd, d)
+			}
+		}
+
+		if d := judgeCall("grep -rn 'scripts/patrol "+verb+"' .claude", "", env); d.Verdict == Deny {
+			t.Errorf("no name, refused a grep for %q: %+v", verb, d)
+		}
+	}
 }
 
 func TestWrappedGitWritesFromPartSteps(t *testing.T) {
@@ -5243,21 +5519,142 @@ func TestAuditListBy(t *testing.T) {
 
 	a, now := auditDB(t), time.Now().Unix()
 
-	for i, s := range []string{"item:7:code:1", "item:70:code:1", "item:7:review:2", "x"} {
-		if err := a.Record(t.Context(), Call{At: now + int64(i), Session: s, Command: "scripts/patrol x"}); err != nil {
+	env := testEnv(t)
+
+	for i, c := range []Call{
+		{Session: "item:7:code:1", Command: "scripts/patrol x", Verdict: Deny, Kind: KindPatrol},
+		{Session: "item:70:code:1", Command: "git log", Kind: KindGit, Target: "patrol", Status: StatusOK, ToolUseID: "a"},
+		{Session: "item:7:review:2", Command: "kubectl get", Kind: KindKubernetes, Target: "test-stage"},
+		{Session: "x", Command: "token=gh" + "p_" + strings.Repeat("a1", 18), Kind: KindOther, Target: "t"},
+	} {
+		c.At = now + int64(i)
+		if err := a.Record(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+
+		if c.Status != "" {
+			if err := a.Answer(t.Context(), c.Session, c.ToolUseID, &Outcome{Status: c.Status}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	ids := func(f CallFilter, n int) string {
+		calls, err := a.ListBy(t.Context(), f, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		out := make([]string, 0, len(calls))
+		for i := range calls {
+			out = append(out, strconv.FormatInt(calls[i].ID, 10))
+		}
+
+		return strings.Join(out, " ")
+	}
+
+	seven := func(s string) bool { return strings.HasPrefix(s, "item:7:") }
+
+	for _, c := range []struct {
+		f    CallFilter
+		n    int
+		want string
+	}{
+		{CallFilter{Prefix: "item:7:"}, 10, "3 1"},
+		{CallFilter{Session: "x"}, 10, "4"},
+		{CallFilter{Verdict: Deny}, 10, "1"},
+		{CallFilter{Kind: KindGit}, 10, "2"},
+		{CallFilter{Target: "test-stage"}, 10, "3"},
+		{CallFilter{Status: StatusOK}, 10, "2"},
+		{CallFilter{Status: StatusUnknown}, 10, "4 3"},
+		{CallFilter{Text: "kubectl"}, 10, "3"},
+		{CallFilter{Who: seven}, 1, "3"},
+		{CallFilter{Who: seven, Kind: KindPatrol}, 10, "1"},
+		{CallFilter{Target: "t"}, 10, ""},
+		{CallFilter{Sessions: []string{"x", "item:70:code:1", "none"}}, 10, "4 2"},
+		{CallFilter{Sessions: []string{}}, 10, ""},
+		{CallFilter{From: now + 1, To: now + 3}, 10, "3 2"},
+	} {
+		if got := ids(c.f, c.n); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.f, got, c.want)
+		}
+	}
+
+	for _, cmd := range []string{"kubectl --context test-stage get pods", "kubectl --context test-prod delete pod a"} {
+		in := fmt.Sprintf(`{"tool_name":"Bash","tool_input":{"command":%q}}`, cmd)
+
+		var o, e bytes.Buffer
+		if err := BashHook(t.Context(), strings.NewReader(in), &o, &e, a, env, "h", func() string { return env.Root }); err != nil || e.Len() != 0 {
+			t.Fatal(err, e.String())
+		}
+	}
+
+	calls, err := a.ListBy(t.Context(), CallFilter{Session: "h"}, 10)
+	if err != nil || len(calls) != 2 {
+		t.Fatal(calls, err)
+	}
+
+	if calls[0].Verdict != Deny || calls[0].Kind != KindKubernetes || calls[0].Target != "test-prod" ||
+		calls[1].Kind != KindKubernetes || calls[1].Target != "test-stage" {
+		t.Errorf("hook calls %+v", calls)
+	}
+}
+
+func TestAuditPage(t *testing.T) {
+	t.Parallel()
+
+	a := auditDB(t)
+
+	// Three calls to a second, the ids out of the order of time.
+	for i := range 12 {
+		c := Call{At: int64(1000 - i/3), Session: []string{"b", "a", ""}[i%3], Command: "x", Kind: KindGit}
+		if err := a.Record(t.Context(), c); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	byItem, err1 := a.ListBy(t.Context(), "", "", "item:7:", 10)
-	byName, err2 := a.ListBy(t.Context(), "", "x", "", 10)
-
-	if err1 != nil || err2 != nil {
-		t.Fatal(err1, err2)
+	names, err := a.Sessions(t.Context())
+	if err != nil || !slices.Equal(names, []string{"", "a", "b"}) {
+		t.Fatalf("sessions %q, %v", names, err)
 	}
 
-	if len(byItem) != 2 || len(byName) != 1 {
-		t.Fatalf("by item %d, by name %d, want 2 and 1", len(byItem), len(byName))
+	for _, c := range []struct {
+		f    CallFilter
+		want []int64
+	}{
+		{CallFilter{}, []int64{3, 2, 1, 6, 5, 4, 9, 8, 7, 12, 11, 10}},
+		{CallFilter{Sessions: []string{"a", "b"}, From: 998, To: 1000}, []int64{5, 4, 8, 7}},
+		{CallFilter{Sessions: []string{}}, nil},
+	} {
+		var (
+			got    []int64
+			before CallCursor
+		)
+
+		for {
+			calls, err := a.Page(t.Context(), &c.f, before, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if len(calls) == 0 {
+				break
+			}
+
+			for i := range calls {
+				got = append(got, calls[i].ID)
+				before = CallCursor{At: calls[i].At, ID: calls[i].ID}
+			}
+		}
+
+		n, err := a.Count(t.Context(), &c.f)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !slices.Equal(got, c.want) || n != len(c.want) {
+			t.Errorf("%+v: walked %v, count %d, want %v", c.f, got, n, c.want)
+		}
 	}
 }
 

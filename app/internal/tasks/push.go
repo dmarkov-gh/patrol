@@ -1,11 +1,13 @@
 package tasks
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -64,13 +66,47 @@ func (t *Tasks) Push(ctx context.Context, key, repo, branch, expect string) erro
 	return t.afterPush(ctx, key, &row, remote)
 }
 
-// afterPush retitles a new MR; a was-ready note stays for Undraft, which GitLab's async draft-on-push may precede.
+// afterPush retitles an MR whose title patrol set; a was-ready note stays for Undraft, which GitLab's async draft-on-push may precede.
 func (t *Tasks) afterPush(ctx context.Context, key string, row *ShipRow, remote string) error {
-	if row.Mode == modeNew && row.MR != "" && remote != "" {
-		return t.retitle(ctx, key, row.Repo, row.Branch, row)
+	if row.MR != "" && remote != "" {
+		return t.retitle(ctx, key, row.Repo, row.Branch, row, remote)
 	}
 
 	return nil
+}
+
+// ownTitle strips title's draft prefix; own says it is the subject of a commit in origin/HEAD..tip, so patrol set it.
+func ownTitle(ctx context.Context, wtDir, tip, title string) (bare string, own bool, err error) {
+	bare = title
+
+	for _, p := range forge.DraftPrefixes() {
+		if rest, ok := strings.CutPrefix(title, p); ok {
+			bare = rest
+
+			break
+		}
+	}
+
+	out, err := git(ctx, wtDir, gitLog, "--format=%s", refOrigin+"HEAD.."+tip)
+	if err != nil {
+		return "", false, fmt.Errorf("pushed subjects: %w", err)
+	}
+
+	return bare, slices.Contains(strings.Split(strings.TrimSpace(out), "\n"), bare), nil
+}
+
+// KeptTitle is title without its draft prefix when patrol did not set it, else "". It does not fetch.
+func (t *Tasks) KeptTitle(ctx context.Context, repo, branch, title string) (string, error) {
+	if title == "" {
+		return "", nil
+	}
+
+	bare, own, err := ownTitle(ctx, t.Worktree(repo, branch), refOrigin+branch, title)
+	if err != nil || own {
+		return "", err
+	}
+
+	return bare, nil
 }
 
 // RetitleMR titles the branch's MR with its head commit's subject, whatever the ship mode.
@@ -80,7 +116,7 @@ func (t *Tasks) RetitleMR(ctx context.Context, key, repo, branch string) error {
 		return err
 	}
 
-	return t.retitle(ctx, key, repo, branch, &row)
+	return t.retitle(ctx, key, repo, branch, &row, "")
 }
 
 // pushRef pushes HEAD to the branch, journaling beforehand that its MR was ready.
@@ -110,24 +146,53 @@ func (t *Tasks) OnGitLab(ctx context.Context, repo string) bool {
 		return true
 	}
 
-	dir, err := t.paths.Repo(repo)
+	remote, err := t.originURL(ctx, repo)
 	if err != nil {
 		return true
 	}
 
-	remote, err := git(ctx, dir, "config", "--get", "remote.origin.url")
-	if err != nil {
-		return true
-	}
-
-	host := originHost(strings.TrimSpace(remote))
+	host := originHost(remote)
 
 	return host == "" || strings.EqualFold(host, t.gitlab.Host())
 }
 
-// RunsCI says the branch's head holds a root .gitlab-ci.yml; a worktree or git that cannot answer counts as yes.
+// originURL is the origin URL of the repo's checkout.
+func (t *Tasks) originURL(ctx context.Context, repo string) (string, error) {
+	dir, err := t.paths.Repo(repo)
+	if err != nil {
+		return "", err
+	}
+
+	remote, err := git(ctx, dir, "config", "--get", "remote.origin.url")
+
+	return strings.TrimSpace(remote), err
+}
+
+// RunsCI says the branch gets a CI pipeline: the project's CI config is external or in the head; an error counts as yes.
 func (t *Tasks) RunsCI(ctx context.Context, repo, branch string) bool {
-	out, err := git(ctx, t.Worktree(repo, branch), "ls-tree", "--name-only", "HEAD", "--", ".gitlab-ci.yml")
+	path := ".gitlab-ci.yml"
+
+	if t.gitlab != nil {
+		remote, err := t.originURL(ctx, repo)
+		if err != nil {
+			return true
+		}
+
+		set, err := t.gitlab.CIConfigPath(ctx, remote)
+		if err != nil {
+			_, _ = fmt.Fprintf(t.errOut(), "patrol: %s: CI config path: %v\n", repo, err)
+
+			return true
+		}
+
+		if strings.Contains(set, "@") || strings.Contains(set, "://") {
+			return true
+		}
+
+		path = cmp.Or(set, path)
+	}
+
+	out, err := git(ctx, t.Worktree(repo, branch), "ls-tree", "--name-only", "HEAD", "--", path)
 
 	return err != nil || strings.TrimSpace(out) != ""
 }
@@ -425,7 +490,8 @@ func parseIDs(list string) ([]int, error) {
 	return ids, nil
 }
 
-func (t *Tasks) retitle(ctx context.Context, key, repo, branch string, row *ShipRow) error {
+// retitle titles the MR with the head's subject; with a pushed tip, only over a title patrol set.
+func (t *Tasks) retitle(ctx context.Context, key, repo, branch string, row *ShipRow, pushed string) error {
 	out, err := git(ctx, row.Worktree, gitLog, "-1", "--format=%s")
 	if err != nil {
 		return fmt.Errorf("pushed, but retitle %s: %w", row.MR, err)
@@ -434,6 +500,17 @@ func (t *Tasks) retitle(ctx context.Context, key, repo, branch string, row *Ship
 	mr, err := t.gitlab.MR(ctx, row.MR)
 	if err != nil {
 		return fmt.Errorf("pushed, but retitle %s: %w", row.MR, err)
+	}
+
+	if pushed != "" {
+		_, own, oerr := ownTitle(ctx, row.Worktree, pushed, mr.Title)
+		if oerr != nil {
+			return fmt.Errorf("pushed, but retitle %s: %w", row.MR, oerr)
+		}
+
+		if !own {
+			return nil
+		}
 	}
 
 	want := forge.Title(mr.Title, strings.TrimSpace(out))

@@ -32,6 +32,8 @@ type stubHost struct {
 	wanted  func(ctx context.Context) bool
 	holders func(ctx context.Context) (int, string)
 	reload  func() bool
+	hot     func() bool
+	docker  func() error
 }
 
 func (h *stubHost) Modules(ctx context.Context, wt string) error {
@@ -61,6 +63,16 @@ func (h *stubHost) Holders(ctx context.Context) (n int, list string) {
 }
 
 func (h *stubHost) ReloadPending() bool { return h.reload != nil && h.reload() }
+
+func (h *stubHost) Hot(context.Context) bool { return h.hot != nil && h.hot() }
+
+func (h *stubHost) DockerUp(context.Context) error {
+	if h.docker == nil {
+		return nil
+	}
+
+	return h.docker()
+}
 
 // newChecks is the checks of a harness engine over a stub host, make passing and every other command run.
 func newChecks(tb testing.TB) (r *Checks, h *flowtest.Harness, root string) {

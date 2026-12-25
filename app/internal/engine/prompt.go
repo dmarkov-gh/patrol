@@ -65,9 +65,9 @@ func (r *Engine) PromptTail(ctx context.Context, b *strings.Builder, st *tracker
 		fmt.Fprintf(b, "Write report in your session's language; the findings' text and fix in %s, as comments the MR's author "+
 			"reads; every other field in English.\n", r.WorkTexts().Team)
 	case st.Step == tracker.StepDraft:
-		b.WriteString("Write report in your session's language.\n")
+		b.WriteString("Write report and gaps in your session's language.\n")
 	default:
-		b.WriteString("Write report, findings, lines, removed, asks, title and done_when in your session's language, " +
+		b.WriteString("Write report, findings, changed_note, lines, removed, asks, title and done_when in your session's language, " +
 			"and the text of step_asks; subject and every other field in English.\n")
 	}
 
@@ -84,9 +84,13 @@ func (r *Engine) PromptTail(ctx context.Context, b *strings.Builder, st *tracker
 
 	b.WriteString("\n" + tb.Brief(tb.For(st.Role, roles.Step)))
 
-	brief, err := r.t.Brief(ctx, st.Item, BriefRole(st))
+	brief, key, err := r.t.KeyedBrief(ctx, st.Item, BriefRole(st))
 	if err != nil {
 		return "", err
+	}
+
+	if serr := r.t.SetBrief(ctx, st.ID, key); serr != nil {
+		r.Errorf(ctx, "runner-brief", serr, "%s #%d: %v", tracker.LeaderOf(kind), i.ID, serr)
 	}
 
 	b.WriteString("\n" + brief + "\n\nAnswer with the JSON the schema names.")

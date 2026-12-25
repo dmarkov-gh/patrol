@@ -230,9 +230,6 @@ func globalFlag(a string) (next, ok bool) {
 // MakeLabel is the label `patrol make` puts on its containers.
 const MakeLabel = standby.MakeLabelKey + "=1"
 
-// makeRunLabelKey is the label key naming the `patrol make` run of a container.
-const makeRunLabelKey = "patrol.make.run"
-
 // LabelDocker puts the make labels and GIT_TERMINAL_PROMPT=0 right after run or create; any other call comes back as it is.
 func LabelDocker(args []string, run string) []string {
 	sub, rest, err := dockerSub(args)
@@ -242,7 +239,7 @@ func LabelDocker(args []string, run string) []string {
 
 	at := len(args) - len(rest)
 
-	add := []string{flagLabel, MakeLabel, flagLabel, makeRunLabelKey + "=" + run, flagEnv, "GIT_TERMINAL_PROMPT=0"}
+	add := []string{flagLabel, MakeLabel, flagLabel, standby.MakeRunLabelKey + "=" + run, flagEnv, "GIT_TERMINAL_PROMPT=0"}
 
 	return slices.Concat(args[:at], add, args[at:])
 }

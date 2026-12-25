@@ -12,4 +12,10 @@ export const PART = 'part'
 // `parts` opens the task's Board: every part.
 export const PARTS = 'parts'
 
-export const TASK_TAB_IDS: string[] = [ACTIVITY, CHANGES, FILES, ...Object.keys(RENAMED), PART, PARTS]
+// The column of the task's questions, Next and chains; Lookout shows them on the task page.
+export const NOW = 'now'
+
+// `part/ID/diff` opens the part's diff in Bridge.
+export const DIFF_LEVEL = 'diff'
+
+export const TASK_TAB_IDS: string[] = [NOW, ACTIVITY, CHANGES, FILES, ...Object.keys(RENAMED), PART, PARTS]

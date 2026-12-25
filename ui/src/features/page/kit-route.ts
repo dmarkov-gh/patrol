@@ -108,6 +108,7 @@ export const SPLIT_ITEMS: Record<string, [string, string[]][]> = {
         'RecordLinks',
         'Timeline',
         'ListDetail',
+        'RemoteChats',
       ],
     ],
     ['blocks-documents', ['Viewer', 'DiffView', 'FileList', 'UploadThumbs', 'Md', 'ScrollFade']],
@@ -120,14 +121,10 @@ export const SPLIT_ITEMS: Record<string, [string, string[]][]> = {
         'ActivityWidget',
         'EngineWidget',
         'RuntimeWidget',
-        'GarageNav',
-        'EngineNav',
-        'RuntimeNav',
-        'ActivityNav',
         'PowerWidget',
-        'PatrolWide',
         'NoticeAlerts',
         'PatrolBlockPage',
+        'PatrolDesk',
       ],
     ],
     [
@@ -202,6 +199,7 @@ export const SPLIT_ITEMS: Record<string, [string, string[]][]> = {
       'leaders-issues',
       [
         'Hero',
+        'IssueDesk',
         'Lanes',
         'IssueCard',
         'IssueLine',
@@ -216,7 +214,10 @@ export const SPLIT_ITEMS: Record<string, [string, string[]][]> = {
       ],
     ],
     ['leaders-foreman', ['Tasks Your move', 'DesignBox', 'RolloutAsk']],
-    ['leaders-reviews', ['Rules', 'RuleLine', 'Rule form', 'ReviewLine', 'Findings', 'ReviewPage']],
+    [
+      'leaders-reviews',
+      ['ReviewDesk', 'Rules', 'RuleLine', 'Rule form', 'ReviewLine', 'Findings', 'ReviewDiff', 'ReviewPage'],
+    ],
   ],
   task: [
     [
@@ -234,7 +235,7 @@ export const SPLIT_ITEMS: Record<string, [string, string[]][]> = {
       ],
     ],
     ['task-parts', ['PartsSection', 'PartCard', 'PartAsks']],
-    ['task-lists', ['TaskLists · TaskListsWide', 'ChatsSection · ChatsWide', 'TaskCard', 'NewBox']],
+    ['task-lists', ['Desk', 'TaskLists · TaskListsWide', 'ChatsSection · ChatsWide', 'TaskCard', 'NewBox']],
   ],
 }
 

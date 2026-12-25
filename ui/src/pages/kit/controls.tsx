@@ -15,12 +15,15 @@ import {
   Star,
   Ticket,
 } from 'lucide-react'
-import { useContext, useState, type ReactNode } from 'react'
+import { useContext, useRef, useState, type ReactNode } from 'react'
 
 import { Cmd, OpenBtn, type CmdProps } from '../../ui/cmd'
 import { CommandBlock } from '../../ui/command-block'
 import { AgentAsk } from '../../app/agent-ask'
 import { AskReply } from '../../ui/ask-reply'
+import { AskSheet } from '../../ui/ask-sheet'
+import { DeskMenu } from '../../ui/desk'
+import { Meta } from '../../rows/parts'
 import { ChatLaunch, ChatLaunchPanel, type BrowserMode, type NameField } from '../../ui/chat-launch'
 import { Blocks, QuestionAnswer } from '../../features/bus'
 import { OutcomeToast } from '../../features/events'
@@ -47,6 +50,7 @@ import { TabStrip } from '../../ui/tab-strip'
 import { type Crumb, HeadChips, PageHead, PageMenuContext } from '../../ui/page-head'
 import { RecordLink } from '../../ui/record-link'
 import { RecordLinks, RecordPeekCard } from '../../ui/record-links'
+import { RemoteChats } from '../../ui/remote-chats'
 import { Ring } from '../../ui/ring'
 import { BottomFade, TopFade, useEdges } from '../../ui/scroll-fade'
 import { Empty, Section } from '../../ui/section'
@@ -59,6 +63,7 @@ import { CONTROL_SECTIONS, type Fixture } from '../../features/page'
 import {
   CODER_CHAT,
   DEMO_ASK,
+  DEMO_ASK_DECISION,
   DEMO_ASK_SHOTS,
   DEMO_ASK_TEXT,
   DEMO_ASK_URL,
@@ -80,7 +85,7 @@ import { PlannerQuestion } from '../task/planner-ask'
 import { NextBlock, OpenItem } from '../task/next'
 
 import type { ChatLaunch as ChatLaunchInfo } from '../../api/roster'
-import type { RecordView, TaskItem } from '../../api/web'
+import type { RecordView, SessionRow, TaskItem } from '../../api/web'
 import type { PlannerAsk, TaskRow, Tone } from '../../lib/types'
 
 const noop = () => {}
@@ -114,6 +119,24 @@ const DEMO_TASK: TaskRow = {
   news: [],
   can: { 'task-chat': true },
 }
+
+const ASKING_TASK: TaskRow = {
+  ...DEMO_TASK,
+  key: 'DEMO-102',
+  summary: 'Ask the user before a prod tag',
+  line: 'asks you',
+  tone: 'you',
+}
+
+const TICK_TASK: TaskRow = {
+  ...DEMO_TASK,
+  line: 'tick Next item',
+  stage: 'release',
+  tone: 'you',
+  you: true,
+  hold: ['Next item #1, tick or drop it: Check the retry budget on stage'],
+}
+
 const icon = 'size-3.5'
 
 const KIT_REPOS = ['acme/core', 'acme/lesson', 'acme/pictures']
@@ -132,7 +155,7 @@ const TONES: Tone[] = ['work', 'you', 'fail', 'done', 'claude', 'idle', 'accent'
 
 const PLANNER_ASK: PlannerAsk = {
   id: 1,
-  at: 0,
+  at: Math.floor(Date.now() / 1000) - 300,
   question: 'Tag now, or wait for the lesson?',
   options: [
     { key: 'tag', label: 'Tag now', action: '' },
@@ -143,6 +166,51 @@ const PLANNER_ASK: PlannerAsk = {
       action: '',
     },
   ],
+}
+
+const LONG_ASK: PlannerAsk = {
+  ...PLANNER_ASK,
+  id: 2,
+  question: [
+    'Which way should the retry budget move to the new delivery pipeline?',
+    'Today the poster service counts attempts on its own, the export reads a shared setting and the lesson report never retries. Moving all three at once means a failed job can stay queued for up to ten minutes before it is marked failed.',
+    'The lesson part is not merged yet. Waiting for it keeps one release for both services but holds the poster fix for about two days.',
+    'Pick one, or say what else to check.',
+  ].join('\n\n'),
+}
+
+function QuestionMenuDemo() {
+  const [near, setNear] = useState<DOMRect>()
+  const anchor = useRef<HTMLDivElement>(null)
+  return (
+    <div ref={anchor}>
+      <Press label="Open the menu" onPress={() => setNear(anchor.current?.getBoundingClientRect())} />
+      {near && (
+        <DeskMenu
+          title={`${ASKING_TASK.key} ${ASKING_TASK.summary}`}
+          meta={<Meta items={['Planner', 'asks you']} />}
+          near={near}
+          body={<Md breaks>{LONG_ASK.question}</Md>}
+          items={[
+            ...LONG_ASK.options.map((o, n) => ({ label: o.label, letter: 'abc'[n], onSelect: noop })),
+            { label: 'Drop', letter: 'd', tone: 'fail', confirm: 'Drop the part?', onSelect: noop },
+            { label: 'Answer in your own words…', letter: 'w', tone: 'idle', onSelect: noop },
+          ]}
+          onClose={() => setNear(undefined)}
+        />
+      )}
+    </div>
+  )
+}
+
+function AskSheetDemo() {
+  const [open, setOpen] = useState(false)
+  return (
+    <PanelContext.Provider value>
+      <Press label="Open the sheet" onPress={() => setOpen(true)} />
+      {open && <AskSheet t={ASKING_TASK} ask={LONG_ASK} onClose={() => setOpen(false)} />}
+    </PanelContext.Provider>
+  )
 }
 
 // An open ChatLaunch popover drawn in place, its picks live.
@@ -231,7 +299,7 @@ function CostDemo({ stats, openFor }: { stats: Totals; openFor?: number }) {
   const [at] = useState(() => Date.now() / 1000 - (openFor ?? 0))
   const shown = openFor ? { ...stats, asked: 1, asks: [{ id: 1, at, wait: 0, open: true }] } : stats
   return (
-    <span className="inline-flex rounded-md bg-hover px-2 py-0.5 text-[11.5px] text-mute">
+    <span className="inline-flex rounded-md bg-hover px-2 py-0.5 text-meta text-mute">
       <CostChip stats={shown} now={now} />
     </span>
   )
@@ -262,7 +330,7 @@ const TOASTS: [string, Toast][] = [
 function ToastDemo({ cmd, error, target, initial = false }: Toast) {
   const [open, setOpen] = useState(initial)
   return (
-    <div className="w-full max-w-[356px] min-w-0 rounded-lg border border-line bg-panel p-4 text-[13px] shadow-lg shadow-black/20">
+    <div className="w-full max-w-[356px] min-w-0 rounded-lg border border-line bg-panel p-4 text-body shadow-lg shadow-black/20">
       <OutcomeToast
         outcome={{ id: cmd, cmd, error, ok: false, at: 0 }}
         target={target ?? null}
@@ -487,7 +555,7 @@ function Fades() {
   const sentence = 'The gate reads each argument before the hook runs, so a split flag never reaches the shell. '
   return (
     <div className="card h-24 w-80 max-w-full overflow-hidden">
-      <div ref={ref} className="h-full overflow-y-auto px-3 text-[12.5px]">
+      <div ref={ref} className="h-full overflow-y-auto px-3 text-12h">
         <TopFade show={top} />
         <p>{sentence.repeat(8)}</p>
         <BottomFade show={bottom} />
@@ -606,6 +674,12 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
               <PlannerQuestion taskKey="DEMO-102" ask={PLANNER_ASK} locked={chatLock({ chat: 'chat-DEMO-102' })} />
             </div>
           </Cell>
+          <Cell name="question menu of the desk">
+            <QuestionMenuDemo />
+          </Cell>
+          <Cell name="sheet of Lookout">
+            <AskSheetDemo />
+          </Cell>
         </div>
       )
     case 'CommandBlock':
@@ -688,6 +762,11 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
           <Cell name="about the page · shots">
             <div className="w-full">
               <AgentAsk ask={DEMO_ASK_SHOTS} shotUrl={demoShotUrl} />
+            </div>
+          </Cell>
+          <Cell name="a decision · options">
+            <div className="w-full">
+              <AgentAsk ask={DEMO_ASK_DECISION} />
             </div>
           </Cell>
           <Cell name="issue ask · before code">
@@ -885,16 +964,16 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
       return (
         <Row>
           {[10, 300, 7200, 200000].map(s => (
-            <Age key={s} epoch={now - s} className="text-[11px] text-faint" />
+            <Age key={s} epoch={now - s} className="text-time text-faint" />
           ))}
           <Cell name="Until">
-            <Until epoch={now + 7200} className="text-[11px] text-faint" />
+            <Until epoch={now + 7200} className="text-time text-faint" />
           </Cell>
           <Cell name="RowAge from a time">
-            <RowAge ts={now - 300} className="text-[11px] text-faint" />
+            <RowAge ts={now - 300} className="text-time text-faint" />
           </Cell>
           <Cell name="RowAge from a text">
-            <RowAge text="3 days" className="text-[11px] text-faint" />
+            <RowAge text="3 days" className="text-time text-faint" />
           </Cell>
         </Row>
       )
@@ -955,6 +1034,25 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
           ))}
         </Row>
       )
+    case 'RemoteChats': {
+      const chat = (name: string, profile: string, title: string, bridge?: string): SessionRow => ({
+        name,
+        profile,
+        kind: 'chat',
+        state: 'running',
+        remote: true,
+        title,
+        bridge,
+      })
+      const title = long ? 'Research why the gateway retries every reconciliation request twice' : 'Research'
+      const chats = [chat('chat-DEMO-101', 'work', title, 'session_demo'), chat('chat-1', 'patrol', 'new chat')]
+      if (long) chats.push(chat('chat-2', 'work', 'review !42'), chat('chat-3', 'work', 'incident'))
+      return (
+        <div className="max-w-md">
+          <RemoteChats sessions={chats} />
+        </div>
+      )
+    }
     case 'Section':
       return (
         <div className="max-w-md">
@@ -974,21 +1072,21 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
           <Cell name="asks you, with its age">
             <div className="w-full">
               <MoveBlock critter={critter} nick="Steward" head="asks you" at={at}>
-                <p className="text-[13px] leading-relaxed break-words">{text}</p>
+                <p className="text-body leading-relaxed break-words">{text}</p>
               </MoveBlock>
             </div>
           </Cell>
           <Cell name="waits for you, no age">
             <div className="w-full">
               <MoveBlock critter={critter} mood="waits" nick="Steward" head="waits for you">
-                <p className="text-[13px] leading-relaxed break-words">The issue is stopped.</p>
+                <p className="text-body leading-relaxed break-words">The issue is stopped.</p>
               </MoveBlock>
             </div>
           </Cell>
           <Cell name="bare, inside a frame of the page">
             <MoveFrame className="w-full">
               <MoveBlock bare critter={critter} nick="Planner" head="asks you" at={at}>
-                <p className="text-[13px] leading-relaxed break-words">{text}</p>
+                <p className="text-body leading-relaxed break-words">{text}</p>
               </MoveBlock>
             </MoveFrame>
           </Cell>
@@ -1008,8 +1106,8 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
                 }
                 empty="No comments."
               >
-                <li className="text-[13px]">{long ? 'Rework it: the split loses a quoted argument.' : 'Rework it.'}</li>
-                <li className="text-[13px]">Filed.</li>
+                <li className="text-body">{long ? 'Rework it: the split loses a quoted argument.' : 'Rework it.'}</li>
+                <li className="text-body">Filed.</li>
               </Banter>
             </div>
           </Cell>
@@ -1050,6 +1148,16 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
           <Cell name="closed shown among the open ones">
             <div className="w-full">
               <NextBlock taskKey="DEMO-103" items={NEXT_ITEMS} canEdit showClosed />
+            </div>
+          </Cell>
+          <Cell name="a done task, its Release held">
+            <div className="w-full">
+              <NextBlock t={TICK_TASK} taskKey="DEMO-117" items={NEXT_ITEMS} canEdit />
+            </div>
+          </Cell>
+          <Cell name="a task closed in Jira">
+            <div className="w-full">
+              <NextBlock t={{ ...TICK_TASK, closed: true }} taskKey="DEMO-118" items={[NEXT_ITEMS[0]]} canEdit />
             </div>
           </Cell>
         </div>
@@ -1174,7 +1282,7 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
     case 'Md':
       return (
         <div className="card max-w-md px-3 py-2">
-          <Md className="text-[13px]">{MARKDOWN}</Md>
+          <Md className="text-body">{MARKDOWN}</Md>
         </div>
       )
     case 'ScrollFade':
@@ -1201,9 +1309,7 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
                 filter={{ task: 'DEMO-101' }}
                 fixed={KIT_EVENTS}
                 families="kit:timeline:family"
-                filters={
-                  <span className="inline-flex h-6 flex-none items-center px-1.5 text-[12px] text-mute">Agent</span>
-                }
+                filters={<span className="inline-flex h-6 flex-none items-center px-1.5 text-12 text-mute">Agent</span>}
               />
             </div>
           </Cell>
@@ -1222,11 +1328,11 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
             <Cell key={name} name={name}>
               <div className={cls + ' w-80 max-w-full'}>
                 <Fold>
-                  <p className="text-[12.5px]">{sentence}</p>
+                  <p className="text-12h">{sentence}</p>
                 </Fold>
                 <div className="mt-3">
                   <Fold>
-                    <p className="text-[12.5px]">{text}</p>
+                    <p className="text-12h">{text}</p>
                   </Fold>
                 </div>
               </div>
@@ -1300,7 +1406,7 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
           <Cell name="D1: the Peek card of a delivery, its cause linked to the event record">
             <div className="flex flex-col gap-2">
               <RecordLink kind="delivery" id={1} bare href="#" />
-              <div className="w-80 rounded-xl border border-line bg-panel p-3 text-[12px]">
+              <div className="w-80 rounded-xl border border-line bg-panel p-3 text-12">
                 <RecordPeekCard rec={delivery} />
               </div>
             </div>
@@ -1308,7 +1414,7 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
           <Cell name="run 4: the Peek card of a record, hover or focus shows it">
             <div className="flex flex-col gap-2">
               <RecordLink kind="run" id={4} bare href="#" />
-              <div className="w-80 rounded-xl border border-line bg-panel p-3 text-[12px]">
+              <div className="w-80 rounded-xl border border-line bg-panel p-3 text-12">
                 <RecordPeekCard rec={run} />
               </div>
             </div>
@@ -1316,7 +1422,7 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
           <Cell name="step 12872: the same card for an item_step">
             <div className="flex flex-col gap-2">
               <RecordLink kind="step" id={12872} bare href="#" />
-              <div className="w-80 rounded-xl border border-line bg-panel p-3 text-[12px]">
+              <div className="w-80 rounded-xl border border-line bg-panel p-3 text-12">
                 <RecordPeekCard rec={step} />
               </div>
             </div>
@@ -1340,12 +1446,12 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
             <RecordLink kind="delivery" id={12} href="#" state="delivered" at={at} />
           </Cell>
           <Cell name="inside a prose line: no kind label">
-            <p className="text-[13px]">
+            <p className="text-body">
               See <RecordLink kind="message" id={5} href="#" bare /> for the answer.
             </p>
           </Cell>
           <Cell name="above a row target">
-            <div className="card relative w-full px-3 py-2 text-[13px] hover:bg-hover">
+            <div className="card relative w-full px-3 py-2 text-body hover:bg-hover">
               <a href="#/ui-kit" aria-label="Open the row" className="absolute inset-0" />
               <div>Row title</div>
               <RecordLink kind="event" id={340} href="#" note="job.failed" />

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { doerStep, doerTone, waitSay } from './part-route'
+import { askAction, doerStep, doerTone, partNow, partStep, waitSay, waitsForYou } from './part-route'
 
+import type { MRRow } from '../../api/web'
 import type { ItemView, Step } from '../../lib/cards'
 
 const step = (result?: string): Step => ({
@@ -41,6 +42,37 @@ describe('waitSay', () => {
     expect(waitSay(at('working', 'merged'))).toBe('Waits for the merge')
     expect(waitSay(at('working', 'ci'))).toBeUndefined()
     expect(waitSay(at('done', 'team-review'))).toBeUndefined()
+  })
+})
+
+describe('partStep', () => {
+  const merging = { ...open([]), mr: 'u', route: [{ step: 'merged', status: 'current' }] }
+  const rows = (blocked?: string) => [{ url: 'u', blocked }] as unknown as MRRow[] // eslint-disable-line @typescript-eslint/consistent-type-assertions
+
+  it('names at the merged step what keeps the MR from merging, else the wait', () => {
+    expect(partStep(merging, rows('no approval'))).toBe('no approval')
+    expect(waitSay(merging, rows('no approval'))).toBe('Waits for the merge · no approval')
+    expect(partStep(merging, rows())).toBe('awaits merge')
+    expect(partStep(merging)).toBe('awaits merge')
+  })
+
+  it('names at team review a lost approval', () => {
+    const reviewing = { ...merging, route: [{ step: 'team-review', status: 'current' }] }
+    const reset = [{ url: 'u', approval_reset: true }] as unknown as MRRow[] // eslint-disable-line @typescript-eslint/consistent-type-assertions
+    expect(partStep(reviewing, reset)).toBe('approval reset')
+    expect(waitSay(reviewing, reset)).toBe('Waits for team review · approval reset')
+    expect(partStep(reviewing, rows('approval reset'))).toBe('team-review')
+    expect(waitSay(reviewing, rows('approval reset'))).toBe('Waits for team review')
+  })
+})
+
+describe('a deferred part', () => {
+  it('is not the user’s move and reads deferred with its ref', () => {
+    const part: ItemView = { ...open([]), name: 'api', state: 'waiting', waiting: { reason: 'deferred', ref: '#7' } }
+    expect(waitsForYou(part)).toBe(false)
+    expect(askAction(part)).toBe('')
+    expect(partNow(part)).toBe('api deferred · #7')
+    expect(partNow({ ...part, waiting: { reason: 'deferred' } })).toBe('api deferred until Resume')
   })
 })
 

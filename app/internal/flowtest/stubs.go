@@ -42,6 +42,7 @@ type Stubs struct {
 	OnArmBound  func(ctx context.Context, item int64, bind string) error
 	OnAskOff    func(ctx context.Context, agent string, i *tracker.Item, a *tracker.AskOff) error
 	OnInstruct  func(ctx context.Context, agent, source, target string, repos []string, text, detail string) error
+	OnRoute     func(ctx context.Context, agent, source, repo, text, detail string) (int64, error)
 	// Targets are the ids every agent may propose into.
 	Targets        []string
 	OnInstructions func(ctx context.Context, agent string, i *tracker.Item) string
@@ -54,6 +55,7 @@ type Stubs struct {
 	OnLongBuildWait func(session string, now time.Time) (time.Duration, bool)
 	OnUsesDocker    func(repo, worktree string) bool
 	OnDockerWaits   func(repo string) bool
+	OnDockerUp      func(ctx context.Context) error
 	OnTexts         func() flow.Texts
 }
 
@@ -231,6 +233,14 @@ func (s *Stubs) Instruct(ctx context.Context, agent, source, target string, repo
 	return s.OnInstruct(ctx, agent, source, target, repos, text, detail)
 }
 
+func (s *Stubs) Route(ctx context.Context, agent, source, repo, text, detail string) (int64, error) {
+	if s.OnRoute == nil {
+		return 0, nil
+	}
+
+	return s.OnRoute(ctx, agent, source, repo, text, detail)
+}
+
 func (s *Stubs) Proposable(string) []string { return s.Targets }
 
 func (s *Stubs) Instructions(ctx context.Context, agent, _ string, i *tracker.Item) string {
@@ -292,6 +302,14 @@ func (s *Stubs) UsesDocker(repo, worktree string) bool {
 }
 
 func (s *Stubs) DockerWaits(repo string) bool { return or(s.OnDockerWaits, repo, true) }
+
+func (s *Stubs) DockerUp(ctx context.Context) error {
+	if s.OnDockerUp == nil {
+		return nil
+	}
+
+	return s.OnDockerUp(ctx)
+}
 
 func (s *Stubs) Texts() flow.Texts {
 	if s.OnTexts == nil {

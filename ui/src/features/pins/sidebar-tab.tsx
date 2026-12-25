@@ -16,27 +16,25 @@ function Row({ entry: { tone, text, sub, mark, word } }: { entry: SidebarPin['en
   const Glyph = mark?.tone === 'fail' ? X : Check
   return (
     <div className="w-60 min-w-0 rounded-lg border border-line px-2 py-1.5">
-      <div className="flex items-center gap-2 text-[13px]">
+      <div className="flex items-center gap-2 text-body">
         <Dot tone={toneOf(tone)} />
         <span className="min-w-0 flex-1 truncate" title={text}>
           {text}
         </span>
         {mark && (
-          <span
-            className={clsx('t-' + toneOf(mark.tone), 'tone flex flex-none items-center text-[11px] font-semibold')}
-          >
+          <span className={clsx('t-' + toneOf(mark.tone), 'tone flex flex-none items-center text-time font-semibold')}>
             {mark.kind !== 'count' && <Glyph className="size-3" />}
             {mark.kind === 'count' ? (mark.count ?? 0) : mark.count || null}
           </span>
         )}
         {word && (
-          <span className="flex-none text-[11px] font-semibold">
+          <span className="flex-none text-time font-semibold">
             <ToneText tone={toneOf(word.tone)}>{word.text}</ToneText>
           </span>
         )}
       </div>
       {sub && (
-        <div className="truncate pl-4 font-mono text-[11px] text-mute" title={sub}>
+        <div className="truncate pl-4 font-mono text-time text-mute" title={sub}>
           {sub}
         </div>
       )}
@@ -75,7 +73,7 @@ function AddSwitch({ pin }: { pin: SidebarPin }) {
 export function SidebarEntries({ pins }: { pins: SidebarPin[] }) {
   return (
     <>
-      <div className="px-3 pt-3 pb-1 text-[11px] tracking-wide text-mute uppercase">Rows in the Features block</div>
+      <div className="px-3 pt-3 pb-1 text-label tracking-wide text-mute uppercase">Rows in the Features block</div>
       {pins.length === 0 && <Empty>No rows to add.</Empty>}
       {pins.map(p => (
         <div key={p.widget} className="flex items-center gap-3 border-b border-line px-3 py-2 last:border-b-0">

@@ -279,7 +279,7 @@ type depStubs struct {
 	noReview    func(repo string) bool
 	reviewers   func() []string
 	kubeContext func() (string, error)
-	nsExists    func(ctx context.Context, kctx, ns string) (bool, error)
+	namespace   func(ctx context.Context, kctx, ns string) (devkube.NamespaceState, error)
 	leaseStale  func(ctx context.Context) (func(devkube.Lease) string, map[string]string, error)
 }
 
@@ -319,6 +319,10 @@ func (f stubForge) Retitle(ctx context.Context, key, repo, branch string) error 
 	return f.to().Retitle(ctx, key, repo, branch)
 }
 
+func (f stubForge) KeptTitle(ctx context.Context, repo, branch, mr string) (string, error) {
+	return f.to().KeptTitle(ctx, repo, branch, mr)
+}
+
 func (f stubForge) Reply(ctx context.Context, mr, discussion, body string) error {
 	return f.to().Reply(ctx, mr, discussion, body)
 }
@@ -331,6 +335,10 @@ func (f stubForge) CurrentUser(ctx context.Context) (string, error) { return f.t
 
 func (f stubForge) Discussions(ctx context.Context, mr string) ([]forgepkg.Discussion, error) {
 	return f.to().Discussions(ctx, mr)
+}
+
+func (f stubForge) RetryFailedJobs(ctx context.Context, mr string) error {
+	return f.to().RetryFailedJobs(ctx, mr)
 }
 
 func (f stubForge) to() Forge {
@@ -371,12 +379,12 @@ func (k stubKube) Context() (string, error) {
 	return k.s.kubeContext()
 }
 
-func (k stubKube) NamespaceExists(ctx context.Context, kctx, ns string) (bool, error) {
-	if k.s.nsExists == nil {
-		return false, nil
+func (k stubKube) Namespace(ctx context.Context, kctx, ns string) (devkube.NamespaceState, error) {
+	if k.s.namespace == nil {
+		return devkube.NamespaceState{}, nil
 	}
 
-	return k.s.nsExists(ctx, kctx, ns)
+	return k.s.namespace(ctx, kctx, ns)
 }
 
 func (k stubKube) LeaseStale(ctx context.Context) (judge func(devkube.Lease) string, stages map[string]string, err error) {
@@ -508,7 +516,9 @@ func devkubeRig(t *testing.T) *rig {
 
 	r.with(func(d *Deps) { d.Leases = devkube.NewLeases(db, nil) })
 	r.st.kubeContext = func() (string, error) { return "kind-dev", nil }
-	r.st.nsExists = func(context.Context, string, string) (bool, error) { return false, nil }
+	r.st.namespace = func(context.Context, string, string) (devkube.NamespaceState, error) {
+		return devkube.NamespaceState{}, nil
+	}
 	r.st.leaseStale = func(context.Context) (func(devkube.Lease) string, map[string]string, error) {
 		return func(devkube.Lease) string { return "" }, map[string]string{"T-1": "parts"}, nil
 	}
@@ -548,6 +558,22 @@ func devkubePart(t *testing.T, r *rig, name string) tracker.Item {
 	flowtest.Git(t, wt, "commit", "-q", "-m", "Add the Makefile")
 
 	return i
+}
+
+// claim is a test step's claim as launches run it: the read outside the tick, the claim, and one more once the host
+// worktree is made.
+func (r *rig) claim(ctx context.Context, i *tracker.Item) (held bool, err error) {
+	r.f.ClaimWaits(ctx, i)
+	r.E.Flights().Wait()
+
+	held, err = r.f.ClaimDevkube(ctx, i)
+	r.E.Flights().Wait()
+
+	if r.f.claims[i.ID] != nil {
+		return r.f.ClaimDevkube(ctx, i)
+	}
+
+	return held, err
 }
 
 // take takes the part id as the user does and reads it back.

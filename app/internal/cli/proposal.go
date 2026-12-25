@@ -776,7 +776,7 @@ type ProposalCmd struct {
 	List     ProposalList     `cmd:"" default:"withargs" help:"the live proposals: id, state, owner, target, file, why"`
 	Show     ProposalShow     `cmd:"" help:"a proposal with its diff against the file now"`
 	Apply    ProposalApply    `cmd:"" write:"" help:"applies an open proposal, as the page's Apply does; the user's own terminal only"`
-	Withdraw ProposalWithdraw `cmd:"" write:"" help:"takes back a live proposal of your own task or issue, an issue-worktree file excepted"`
+	Withdraw ProposalWithdraw `cmd:"" write:"" help:"takes back a live proposal of your own task or issue; an issue-worktree file returns to main's"`
 }
 
 // ProposalList is `proposal list`.
@@ -861,17 +861,15 @@ type ProposalApply struct {
 	ID int64 `arg:"" help:"proposal id"`
 }
 
-var errApplyInSession = errors.New("the user applies a proposal on the page or in their own terminal")
-
 // Run applies the proposal over the file as it is now.
 func (c *ProposalApply) Run(k *Ctx) error {
-	a, err := k.App()
-	if err != nil {
+	if err := k.ownTerminal("applies a proposal"); err != nil {
 		return err
 	}
 
-	if os.Getenv(session.Env) != "" {
-		return exitError{errApplyInSession, exitUsage}
+	a, err := k.App()
+	if err != nil {
+		return err
 	}
 
 	p, err := a.Proposals.Get(k.Context, c.ID)
@@ -918,7 +916,18 @@ func (c *ProposalWithdraw) Run(k *Ctx) error {
 		owner = "issue:" + strconv.FormatInt(who.issue, 10)
 	}
 
-	p, err := a.Proposals.Withdraw(k.Context, c.ID, owner)
+	p, err := a.Proposals.Get(k.Context, c.ID)
+	if err != nil {
+		return err
+	}
+
+	// An issue-worktree file goes back to main's with its proposal.
+	if who.issue != 0 && p.Issue == who.issue && p.Target == proposal.Lane {
+		err = issueRunner(a).WithdrawProposal(k.Context, who.issue, c.ID)
+	} else {
+		_, err = a.Proposals.Withdraw(k.Context, c.ID, owner)
+	}
+
 	if err != nil {
 		return err
 	}

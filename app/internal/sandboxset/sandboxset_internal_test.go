@@ -439,8 +439,10 @@ func TestWriter(t *testing.T) {
 		t.Errorf("Writes = %q", got)
 	}
 
-	if PlansDir != "_work/team/renovator/plans" {
-		t.Errorf("PlansDir = %s", PlansDir)
+	for _, agent := range []string{"renovator", "designer"} {
+		if got := PlansDir(agent); got != "_work/team/"+agent+"/plans" {
+			t.Errorf("PlansDir(%s) = %s", agent, got)
+		}
 	}
 }
 
@@ -516,6 +518,57 @@ func TestAskSettings(t *testing.T) {
 
 	checkLocked(t, root, true, denyWrite, deny, ".claude", "local", "_work", "notes.txt", "_work/issues/lanes")
 	checkLocked(t, filepath.Dir(repos), true, denyWrite, deny, filepath.Base(repos))
+}
+
+func TestJudgeSettings(t *testing.T) {
+	t.Parallel()
+
+	root, repos, transcripts := t.TempDir(), t.TempDir(), t.TempDir()
+	write(t, filepath.Join(root, ".claude", "settings.json"), `{}`)
+	write(t, filepath.Join(root, "local", "repos.md"), "x")
+
+	ask, err := AskSettings(testRoles, root, repos, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := JudgeSettings(testRoles, root, repos, []string{transcripts}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var doc map[string]any
+	if err = json.Unmarshal([]byte(s), &doc); err != nil {
+		t.Fatal(err)
+	}
+
+	denyRead, deny := list(doc, "sandbox", "filesystem", "denyRead"), list(doc, "permissions", "deny")
+
+	work := filepath.Join(root, "_work")
+
+	for _, p := range []string{filepath.Join(work, "issues"), filepath.Join(work, "team"), filepath.Join(work, "tasks"),
+		filepath.Join(root, ".run"), transcripts} {
+		if !slices.Contains(denyRead, p) || !slices.Contains(deny, "Read(/"+p+")") || !slices.Contains(deny, "Read(/"+p+"/**)") {
+			t.Errorf("%s stays readable: denyRead %q, deny %q", p, denyRead, deny)
+		}
+	}
+
+	if on, ok := doc["autoMemoryEnabled"].(bool); !ok || on {
+		t.Errorf("auto memory %v, want it off", doc["autoMemoryEnabled"])
+	}
+
+	// The root's own instruction files stay: no pattern reaches outside _work.
+	excludes := []string{work + "/**/CLAUDE.md", work + "/**/CLAUDE.local.md", work + "/**/AGENTS.md", work + "/**/.claude/**"}
+	if got := list(doc, "claudeMdExcludes"); !slices.Equal(got, excludes) {
+		t.Errorf("excluded instruction files %q, want %q", got, excludes)
+	}
+
+	askWrite, askDeny := denied(t, ask)
+	judgeWrite, _ := denied(t, s)
+
+	if !slices.Equal(judgeWrite, askWrite) || !slices.Equal(deny[:len(askDeny)], askDeny) {
+		t.Errorf("denyWrite %q, deny %q; want all of an ask's: %q, %q", judgeWrite, deny, askWrite, askDeny)
+	}
 }
 
 // denied are the sandbox denyWrite paths and the permission deny rules of settings s.

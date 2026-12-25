@@ -4,6 +4,31 @@ Owner: designer; loads when a step works on a page it names.
 
 - With the reviews feature not live, every command button on the reviews pages is inert with the reason; links and
   copying work.
+- The desk (`ReviewDesk`), Bridge's Reviews main page, is the desk of `tasks.md` with rows, a record and acts of its own;
+  the Board and the Banter keep their routes, which `:` links. `r` opens the Rules in a dialog.
+  - Left, three views, each tab with its row count, amber when it counts rows that wait for the user: `open` (Your move,
+    In work, Waiting for author, Queued), `closed`, `runs` (the inspector's Soon and Results).
+  - Right, the picked review: its track with its facts and buttons, the note box of an act that takes one, the question,
+    then New replies, Findings, the outcome, Earlier replies and Steps; the tabs `now`, `activity` and `diff`, its
+    Activity with the comment box under them. An act that is off has its reason as a line under the buttons.
+  - Enter goes into the record; the next one opens the question menu: Post, Post nothing, Approve, Review again. With no finding picked Post is off with its
+    reason. While the findings load the menu stands on Post, off with its reason; once they arrive it turns Post on, or
+    moves to the next answer when nothing is picked; an answer the user moved to stays. A pick or a text changed under
+    the open menu sends nothing. With no open question Enter runs Start, Resume,
+    Retry, Go to chat, Review now or Review again, the first the review has, else opens the page.
+  - `f` goes to the findings and steps through the severities' `Pick every` boxes, Enter turns one, ↑ leads back
+    to the question; where nothing can be picked `f` goes to the first finding.
+  - The question and each finding are rows of the record (`shell.md`). Enter on a finding picks it for Post or drops the
+    pick; Space opens Pick, Edit the comment, Drop or Reopen and Open the line, and changes no pick.
+  - `x` stops the review, else its running step, else closes its chat.
+  - Post, Approve, Request changes and Retry post take the second press on the desk alone, in the card, the question menu
+    and the row's actions. It names the MR, Post's the comment count and Approve's the open blockers, as text beside the
+    button, under the field of Retry post's note or in place of the `⋯` row's label until the second press.
+  - An ask at level `comment` or `approve` shows its question and its own answers, Post and Post nothing, on the desk and
+    on the review's page; the findings then carry no checkboxes.
+  - The bar with Post stands under the scrolled findings and covers none of them.
+- Diff: the MR's change at the reviewed commit, on the desk its `diff` tab, on a review's page a fold after Findings in Lookout, under both columns at full width in Bridge. It
+  says when it is cut at the size limit, and why when it cannot be read.
 - Reviews: no fold on To review. Work a rule did without the user (an auto-approved or auto-commented review) carries
   an `auto` Tag in the `claude` tone. The inspector's Board ends with a Closed group, the reviews past their verdict
   newest first, closed by hand and by a rule together, one line each: mono `!IID`, a muted truncated title, then

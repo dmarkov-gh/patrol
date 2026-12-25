@@ -20,8 +20,10 @@ import (
 	"patrol/internal/engine"
 	"patrol/internal/flow"
 	"patrol/internal/flowtest"
+	"patrol/internal/journal"
 	"patrol/internal/partflow"
 	"patrol/internal/paths"
+	"patrol/internal/proposal"
 	"patrol/internal/repotest"
 	"patrol/internal/session"
 	dbstore "patrol/internal/store"
@@ -364,6 +366,15 @@ func TestResumeWaitingPart(t *testing.T) {
 	if _, serr := os.Stat(r.checkout(tracker.KindPart).Dir(&got)); serr != nil {
 		t.Errorf("no worktree: %v", serr)
 	}
+
+	noErr(t, r.t.SetState(ctx, i.ID, tracker.RolePatrol, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitDeferred}))
+	noErr(t, r.Resume(ctx, i.ID))
+	r.flights.Wait()
+
+	got, err = r.t.Get(ctx, i.ID)
+	if err != nil || got.State != tracker.StateWorking || got.Attempt != before.Attempt {
+		t.Errorf("resumed a deferred part %+v %v, want working in attempt %d", got, err, before.Attempt)
+	}
 }
 
 func TestOutsidePlanOnlyAtCode(t *testing.T) {
@@ -483,7 +494,8 @@ func outsidePaths(t *testing.T, r *Runner, id int64) []string {
 	found := r.outsidePlan(t.Context(), id, tracker.KindPart)
 	out := make([]string, 0, len(found))
 
-	for _, f := range found {
+	for k := range found {
+		f := &found[k]
 		if f.Severity != contract.SeverityBlocker || !f.Verified {
 			t.Errorf("finding %+v is no verified blocker", f)
 		}
@@ -550,19 +562,25 @@ func TestBriefedBlockerGrantsItsFiles(t *testing.T) {
 	id := takeLane(t, r)
 
 	endPlan(t, r, id, "a.txt")
-	commitLane(t, r, id, "a.txt", "b.txt", "c.txt", "d.txt", "e.txt")
+	commitLane(t, r, id, "a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "scripts/g.sh")
 
 	blocker := func(path, fix string) contract.Finding {
 		return contract.Finding{Check: "spec", Severity: contract.SeverityBlocker, Path: path, Text: "wrong", Fix: fix}
 	}
-	should := contract.Finding{Check: "spec", Severity: contract.SeverityShould, Path: "d.txt", Text: "tidy"}
+	should := func(path string) contract.Finding {
+		return contract.Finding{Check: "spec", Severity: contract.SeverityShould, Path: path, Text: "tidy"}
+	}
 	endStep(t, r, id, tracker.StepReview, tracker.RoleReviewer, &tracker.End{Result: tracker.ResFindings, Output: tracker.Output{
-		Findings: []contract.Finding{blocker("b.txt", "fix it"), blocker("a.txt", "also edit `c.txt:3-9` and e.txt"), should},
+		Findings: []contract.Finding{blocker("b.txt", "fix it"), blocker("a.txt", "also edit `c.txt:3-9` and e.txt"), should("d.txt")},
+	}})
+	endStep(t, r, id, tracker.StepDesign, tracker.RoleDesigner, &tracker.End{Result: tracker.ResFindings, Output: tracker.Output{
+		Findings: []contract.Finding{should("f.txt"), should("scripts/g.sh")},
 	}})
 
 	end := endCode(t, r, id, tracker.KindIssue)
-	if got := contract.PlanOnly(end.Output.Findings); !slices.Equal(got, []string{"d.txt", "e.txt"}) || !slices.Equal(end.Output.Granted, []string{"b.txt", "c.txt"}) {
-		t.Fatalf("outside %v granted %v; want d.txt and e.txt outside, b.txt and c.txt granted", got, end.Output.Granted)
+	if got := contract.PlanOnly(end.Output.Findings); !slices.Equal(got, []string{"e.txt", "scripts/g.sh"}) ||
+		!slices.Equal(end.Output.Granted, []string{"b.txt", "c.txt", "d.txt", "f.txt"}) {
+		t.Fatalf("outside %v granted %v; want e.txt and the risky script outside", got, end.Output.Granted)
 	}
 
 	endStep(t, r, id, tracker.StepCode, tracker.RoleCoder, &end)
@@ -570,8 +588,19 @@ func TestBriefedBlockerGrantsItsFiles(t *testing.T) {
 		Findings: []contract.Finding{blocker("a.txt", "fix it")},
 	}})
 
-	if got := contract.PlanOnly(endCode(t, r, id, tracker.KindIssue).Output.Findings); !slices.Equal(got, []string{"d.txt", "e.txt"}) {
+	if got := contract.PlanOnly(endCode(t, r, id, tracker.KindIssue).Output.Findings); !slices.Equal(got, []string{"e.txt", "scripts/g.sh"}) {
 		t.Fatalf("outside %v after a newer review, want the granted files still allowed", got)
+	}
+
+	ask, err := r.t.AskUser(t.Context(), &tracker.Ask{Item: id, Question: "ship?",
+		Options: []tracker.Option{{Key: "Rework", Label: "rework", Action: tracker.ActReply}}})
+	noErr(t, err)
+	_, err = r.t.AnswerPicked(t.Context(), ask, "Rework", "fix", []contract.Finding{should("e.txt")}, nil)
+	noErr(t, err)
+	noErr(t, r.t.ResumeSlot(t.Context(), id))
+
+	if got := contract.PlanOnly(endCode(t, r, id, tracker.KindIssue).Output.Findings); !slices.Equal(got, []string{"scripts/g.sh"}) {
+		t.Fatalf("outside %v after a picked finding named e.txt, want only the script", got)
 	}
 }
 
@@ -589,10 +618,94 @@ func TestPartCodeStepRecordsFilesOutsideThePlan(t *testing.T) {
 	put(t, filepath.Join(wt, "extra.txt"), "x\n")
 	put(t, filepath.Join(wt, "test", "Unit", "FooTest.php"), "<?php\n")
 
+	p, err := storeOf(t, r).Add(t.Context(), &proposal.Draft{Task: i.Task, Author: "item:1:coder:1", Target: proposal.Repo,
+		Repo: i.Repo, Branch: i.Branch, Root: wt, Path: "CLAUDE.md", Why: "rules", Data: []byte("rules\n")})
+	noErr(t, err)
+	_, err = storeOf(t, r).Apply(t.Context(), p.ID, p.Base, proposal.Hooks{})
+	noErr(t, err)
+
 	end := endCode(t, r, i.ID, tracker.KindPart)
 	if got := contract.PlanOnly(end.Output.Findings); !slices.Equal(got, []string{"extra.txt"}) {
 		t.Fatalf("a part's code step: %+v", end.Output.Findings)
 	}
+
+	ask := func(files ...string) tracker.End {
+		out := &tracker.Output{}
+
+		for _, f := range files {
+			put(t, filepath.Join(wt, f), f+"\n")
+			out.ExtraFiles = append(out.ExtraFiles, tracker.ExtraFile{Path: f, Why: "needed"})
+		}
+
+		st, startErr := r.t.StartStep(t.Context(), i.ID, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
+		noErr(t, startErr)
+		noErr(t, os.MkdirAll(filepath.Dir(r.stepLog(&st)), 0o700))
+		writeAnswer(t, r, &st, tracker.ResDone, out)
+
+		got := r.endOf(t.Context(), &st, tracker.KindPart)
+		_, endErr := r.t.EndStep(t.Context(), st.ID, &got)
+		noErr(t, endErr)
+
+		return got
+	}
+
+	end = ask("extra.txt", "two.txt")
+	if len(end.Output.Findings) != 0 || !slices.Equal(end.Output.Granted, []string{"extra.txt", "two.txt"}) {
+		t.Fatalf("two asked files: granted %v, findings %+v", end.Output.Granted, end.Output.Findings)
+	}
+
+	events, err := r.t.Feed(t.Context(), i.ID, 0, 100)
+	noErr(t, err)
+
+	if !slices.ContainsFunc(events, func(e journal.Event) bool {
+		return e.Kind == tracker.EventGranted && strings.Contains(string(e.Payload), "two.txt")
+	}) {
+		t.Errorf("no %s event naming the files", tracker.EventGranted)
+	}
+
+	put(t, filepath.Join(wt, "silent.txt"), "x\n")
+	put(t, filepath.Join(wt, ".claude", "x.md"), "x\n")
+
+	end = r.withExtra(t, i.ID, []tracker.ExtraFile{
+		{Path: "three.txt", Why: "needed"}, {Path: "four.txt", Why: "needed"}, {Path: "silent.txt", Why: " "},
+		{Path: ".claude/x.md", Why: "needed"},
+	}, ".claude/x.md", "extra.txt", "silent.txt", "three.txt", "four.txt")
+	if got := contract.PlanOnly(end.Output.Findings); !slices.Equal(got, []string{".claude/x.md", "silent.txt", "four.txt"}) ||
+		!slices.Equal(end.Output.Granted, []string{"three.txt"}) {
+		t.Fatalf("outside %v granted %v; want the protected, unreasoned and fourth file outside", got, end.Output.Granted)
+	}
+
+	fixes := map[string]string{}
+	for _, f := range end.Output.Findings {
+		fixes[f.Path] = f.Fix
+	}
+
+	if !strings.Contains(fixes[".claude/x.md"], "`needs`") || fixes["silent.txt"] != fixes["four.txt"] ||
+		strings.Contains(fixes["silent.txt"], "`needs`") {
+		t.Errorf("only the asked protected file carries the refusal fix: %q", fixes)
+	}
+
+	st, err := r.t.StartStep(t.Context(), i.ID, tracker.StepReview, tracker.RoleReviewer, tracker.Tier{})
+	noErr(t, err)
+	_, err = r.t.EndStep(t.Context(), st.ID, &tracker.End{Result: tracker.ResFindings, Output: tracker.Output{
+		Findings: []contract.Finding{{Severity: contract.SeverityNit, Path: "api.txt", Text: "stale", Fix: "update `nit.txt`"}},
+	}})
+	noErr(t, err)
+
+	end = r.withExtra(t, i.ID, nil, "nit.txt")
+	if !slices.Equal(end.Output.Granted, []string{"nit.txt"}) {
+		t.Errorf("a file a nit's fix names: granted %v, findings %+v", end.Output.Granted, end.Output.Findings)
+	}
+}
+
+// withExtra is the plan check of a done code step that changed the files and asked for extra.
+func (r *Runner) withExtra(t *testing.T, id int64, extra []tracker.ExtraFile, changed ...string) tracker.End {
+	t.Helper()
+
+	end := tracker.End{Result: tracker.ResDone, Output: tracker.Output{ExtraFiles: extra}}
+	r.PlanCheck(t.Context(), &tracker.Step{Item: id, Step: tracker.StepCode}, tracker.KindPart, &end, changed)
+
+	return end
 }
 
 // reviewPart ends a review round of the part with a finding and is that step.
@@ -1150,7 +1263,9 @@ func devkubeRunner(t *testing.T) (r *Runner, f *fakeSessions, downs *[]string) {
 
 	withPart(r, func(d *partflow.Deps) { d.Leases = devkube.NewLeases(db, nil) })
 	stub(r).kubeContext = func() (string, error) { return "kind-dev", nil }
-	stub(r).nsExists = func(context.Context, string, string) (bool, error) { return false, nil }
+	stub(r).namespace = func(context.Context, string, string) (devkube.NamespaceState, error) {
+		return devkube.NamespaceState{}, nil
+	}
 	stub(r).leaseStale = func(context.Context) (func(devkube.Lease) string, map[string]string, error) {
 		return func(devkube.Lease) string { return "" }, map[string]string{"T-1": "parts"}, nil
 	}
@@ -1225,6 +1340,9 @@ func writeAnswer(t *testing.T, r *Runner, st *tracker.Step, result string, out *
 func startDevkube(t *testing.T, r *Runner, i *tracker.Item) tracker.Step {
 	t.Helper()
 
+	r.part.ClaimWaits(t.Context(), i)
+	r.flights.Wait()
+
 	held, err := r.part.ClaimDevkube(t.Context(), i)
 	if err != nil || held {
 		t.Fatalf("claim: held %v, %v", held, err)
@@ -1270,8 +1388,13 @@ func TestDevkubeStepRunsAndCleansUp(t *testing.T) {
 	noErr(t, err)
 
 	fin := r.Final(ctx, in, &flow.Decision{Kind: flow.Launch, Step: tracker.StepTest, Role: tracker.RoleTester}, true)
-	if kind, lerr := r.LaunchMove(ctx, in, &fin, true); lerr != nil || kind != flow.Launch {
-		t.Fatalf("launchMove = %q, %v", kind, lerr)
+	// The first launch reads the devkube outside the tick, the second starts the step.
+	for range 2 {
+		if kind, lerr := r.LaunchMove(ctx, in, &fin, true); lerr != nil || kind != flow.Launch {
+			t.Fatalf("launchMove = %q, %v", kind, lerr)
+		}
+
+		r.flights.Wait()
 	}
 
 	wantPrompt(t, f.prompts[tracker.RoleTester][0], "1. POST /apps answers 201", "2. applications has no row", "devkube data, not stage's",
@@ -1522,7 +1645,7 @@ func TestSecondTakeDuringCheckoutIsRefused(t *testing.T) {
 	failed := false
 
 	r.takeOrAway(ctx, &item, func(context.Context, error) { failed = true })
-	err = r.takeUser(ctx, &item)
+	err = r.TakeUser(ctx, &item)
 
 	r.mu.Unlock()
 

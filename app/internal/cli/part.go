@@ -130,7 +130,7 @@ func (c *PartComment) Run(k *Ctx) error {
 // PartRetry is `part retry`: the flow reruns a step of a part at patrol's next tick.
 type PartRetry struct {
 	ID   IssueID `arg:"" help:"part"`
-	Step string  `arg:"" optional:"" default:"code" enum:"plan,code,checks,review,test,make,draft,ship,ci,team-review,merged,rollout" help:"the step of the part's route"`
+	Step string  `arg:"" optional:"" default:"code" enum:"plan,code,checks,review,make,draft,test,ship,ci,team-review,merged,rollout" help:"the step of the part's route"`
 	Note string  `short:"m" placeholder:"TEXT" help:"what the step should know, put in the conversation"`
 }
 

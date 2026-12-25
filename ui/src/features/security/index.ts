@@ -3,6 +3,7 @@ export {
   ProposalCounts,
   ProposalMark,
   ProposalSummary,
+  SettingAdvice,
   TargetTag,
   boardProposals,
   isOpen,

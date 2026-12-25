@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"patrol/internal/features"
+	"patrol/internal/repotest"
 )
 
 // directNeeds are the needs a feature keeps although another need implies them: its behaviour reads that feature's state.
@@ -49,6 +50,7 @@ func redundantNeeds(set features.Set) []string {
 }
 
 func TestNoRedundantNeeds(t *testing.T) {
+	repotest.Contract(t)
 	man := newManifest(t)
 	t.Parallel()
 

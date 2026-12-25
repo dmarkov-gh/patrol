@@ -15,6 +15,7 @@ import (
 	"patrol/internal/card"
 	"patrol/internal/leader"
 	"patrol/internal/proc"
+	"patrol/internal/repotest"
 	"patrol/internal/roles"
 	"patrol/internal/roles/rolestest"
 	"patrol/internal/tasks"
@@ -68,6 +69,7 @@ func goldenText(p *Patrol, got string) string {
 }
 
 func TestAreaPromptGolden(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	p, ctx := promptPatrol(t), t.Context()

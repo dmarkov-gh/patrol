@@ -16,6 +16,25 @@ import (
 	"patrol/internal/tracker"
 )
 
+// hotSamples are the samples machineHot looks back over for one with a host.
+const hotSamples = 3
+
+// machineHot says the hottest CPU sensor is near or over machine_temp_stop; without a current reading it is not.
+func (p *Patrol) machineHot(ctx context.Context) bool {
+	list, err := machine.NewRepository(p.readDB()).Recent(ctx, hotSamples)
+	if err != nil {
+		if ctx.Err() == nil {
+			p.board.Errorf(ctx, "machine-hot", "  temperature for the checks: %v", err)
+		}
+
+		return false
+	}
+
+	last := machine.LastHost(list)
+
+	return last != nil && time.Since(last.At) < machine.StaleAfter && last.Host.NearStop(p.cfg.MachineTempStop)
+}
+
 // MachineOwners are the pids patrol knows an owner of.
 func (p *Patrol) MachineOwners(ctx context.Context) (map[int]machine.Owner, error) {
 	return p.machineOwners(ctx, proc.StartTime)

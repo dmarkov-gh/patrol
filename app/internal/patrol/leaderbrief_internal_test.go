@@ -30,6 +30,7 @@ import (
 	"patrol/internal/issueflow"
 	"patrol/internal/journal"
 	"patrol/internal/leader"
+	"patrol/internal/mrwatch"
 	"patrol/internal/partflow"
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
@@ -1744,12 +1745,64 @@ func TestRebaseFailedRetriesCode(t *testing.T) {
 
 	p.board.Action(rebaseMR, dispatch.CmdRebase, dashboard.ActionFailed, errSettlePlain)
 	p.sched = scheduler.New(ctx)
-	p.rebasePushed(ctx, "DEMO-1", "svc/api", "DEMO-1-api")
+	p.rebasePushed(ctx, "DEMO-1", "svc/api", "DEMO-1-api", false)
 	p.board.View(func(n *dashboard.Board) {
 		if a, ok := n.Actions[rebaseMR]; ok {
 			t.Errorf("action %+v after the push, want none", a)
 		}
 	})
+}
+
+func TestRebaseFailedApprovedPart(t *testing.T) {
+	t.Parallel()
+
+	p, part := rebaseMRPart(t)
+	ctx := t.Context()
+	p.watcher = mrwatch.New(p.paths, p.cards, nil, mrwatch.NewRepository(p.db), p.db)
+
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	approved := []mrwatch.MR{{URL: rebaseMR, State: mrwatch.StateOpened, ApprovedBy: []string{"bob"}}}
+	if err = errors.Join(mrwatch.NewRepository(p.db).ReplaceSnapshots(ctx, tx, approved, nil), tx.Commit()); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = p.tracker.StartStep(ctx, part, tracker.StepMerged, tracker.RolePatrol, tracker.Tier{}); err != nil {
+		t.Fatal(err)
+	}
+
+	held, err := p.RebaseFailed(ctx, rebaseMR, "Rebase failed: conflicts")
+	if !held || err != nil {
+		t.Fatalf("RebaseFailed = %v, %v; want true, nil", held, err)
+	}
+
+	wantRebaseBrief(t, p, part)
+
+	const loss = "approval by bob will be lost"
+
+	news, err := p.watcher.History(ctx, "DEMO-1")
+	if err != nil || len(news) != 1 || !strings.Contains(news[0].Text, loss) {
+		t.Fatalf("MR news %+v, %v", news, err)
+	}
+
+	if q := foremanMessages(t, p); len(q) != 1 || !strings.Contains(q[0].Body, loss) ||
+		!strings.HasSuffix(q[0].Body, flow.NoticeNothingToDecide) {
+		t.Fatalf("foreman got %+v", q)
+	}
+
+	if err = p.tasks.Log(ctx, "DEMO-1", "push", "svc/api DEMO-1-api abc123"); err != nil {
+		t.Fatal(err)
+	}
+
+	p.sched = scheduler.New(ctx)
+	p.rebasePushed(ctx, "DEMO-1", "svc/api", "DEMO-1-api", true)
+
+	if !p.watcher.Resolves(rebaseMR, "abc123") {
+		t.Error("the conflict push did not mark the head")
+	}
 }
 
 func wantRebaseBrief(t *testing.T, p *Patrol, part int64) {

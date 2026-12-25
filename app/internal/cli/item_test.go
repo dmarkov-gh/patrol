@@ -45,6 +45,43 @@ func runIssue(t *testing.T, a *app.App, args ...string) string {
 	return out
 }
 
+func TestIssueShowChecks(t *testing.T) { //nolint:paralleltest // captureStdout swaps os.Stdout
+	a, _ := issueApp(t)
+	ctx := t.Context()
+
+	runIssue(t, a, "add", "-k", "bug", "count the preparations")
+
+	runs := &area.Runs{DB: a.DB, Now: time.Now}
+	check, err := runs.AddItemCheck(ctx, 1, 0, tracker.RoleSteward, &tracker.StepAsk{Text: "look", Bind: tracker.BindAfterLand,
+		Delay: "24h", On: &tracker.EventBind{Kind: tracker.EventPrepared, Count: 10}})
+	noErr(t, err)
+
+	seen, err := bus.CountCheck(ctx, a.DB, check, 3)
+	if err != nil || seen != 1 {
+		t.Fatalf("counted %d, %v, want 1", seen, err)
+	}
+
+	id := strconv.FormatInt(check, 10)
+	if out := runIssue(t, a, "show", "1"); !strings.Contains(out, "check "+id+" after:land, delay 24h, on preview.prepared ×10, 1 of 10") {
+		t.Errorf("show: %q lacks the check", out)
+	}
+
+	var v issueDetail
+
+	noErr(t, json.Unmarshal([]byte(runIssue(t, a, "show", "1", "--json")), &v))
+
+	if len(v.Checks) != 1 || v.Checks[0].On == nil || v.Checks[0].On.Count != 10 || v.Checks[0].Seen != "1 of 10" {
+		t.Errorf("show --json checks %+v", v.Checks)
+	}
+
+	cards, err := a.Tracker.Cards(ctx, tracker.KindIssue, 0)
+	noErr(t, err)
+
+	if len(cards) != 1 || len(cards[0].Actions) != 1 || cards[0].Actions[0].Seen != 1 || cards[0].Actions[0].On.Count != 10 {
+		t.Errorf("cards %+v, want the action with 1 of 10", cards)
+	}
+}
+
 func TestIssueCLI(t *testing.T) { //nolint:paralleltest // captureStdout swaps os.Stdout
 	a, dir := issueApp(t)
 	body := filepath.Join(dir, "new.md")
@@ -68,6 +105,7 @@ func TestIssueCLI(t *testing.T) { //nolint:paralleltest // captureStdout swaps o
 
 	run(
 		row{[]string{"add", "-k", "bug", "-f", body}, "filed #1 for the steward\n"},
+		row{[]string{"add", "-k", "bug", "-f", body}, "#1 already filed for the steward\n"},
 		row{[]string{"add", "-t", "DEMO-1", "second"}, "filed #2"},
 	)
 
@@ -382,13 +420,47 @@ func TestIssueCLIRefusals(t *testing.T) { //nolint:paralleltest // captureStdout
 	}
 }
 
-func TestItemAnswerRefusals(t *testing.T) { //nolint:paralleltest // captureStdout swaps os.Stdout
-	a, _ := issueApp(t)
+func TestItemAnswerRefusals(t *testing.T) {
+	t.Setenv(session.Env, "")
+
+	_, a := builtApp(t)
+	ctx := t.Context()
 	runIssue(t, a, "add", "x")
 
-	for _, args := range [][]string{{"answer", "1", "A"}, {"resume", "9"}} {
+	_, err := a.DB.ExecContext(ctx, `INSERT INTO task (key) VALUES ('DEMO-1')`)
+	noErr(t, err)
+	part, err := a.Tracker.File(ctx, &tracker.NewItem{Kind: tracker.KindPart, Origin: "task:DEMO-1", Title: "a part", Task: "DEMO-1",
+		Repo: "svc/api", Branch: "DEMO-1-api"})
+	noErr(t, err)
+	noErr(t, a.Tracker.SetState(ctx, part, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
+	ask, err := a.Tracker.AskUser(ctx, &tracker.Ask{Item: part, Question: "ship?",
+		Options: []tracker.Option{{Key: "Ship", Label: "ship", Action: tracker.ActLand}}})
+	noErr(t, err)
+	pr, err := a.Proposals.Add(ctx, &proposal.Draft{Task: "DEMO-1", Author: "coder", Target: proposal.Repo, Repo: "svc/api",
+		Branch: "DEMO-1-api", Root: t.TempDir(), Path: "Makefile", Why: "test", Data: []byte("x:\n")})
+	noErr(t, err)
+
+	err = runOwn(t, a, "item", "answer", strconv.FormatInt(ask, 10), "Ship")
+	if err == nil || !strings.Contains(err.Error(), "#"+strconv.FormatInt(part, 10)) {
+		t.Fatalf("answer while proposed: %v", err)
+	}
+
+	if asks, aerr := a.Tracker.Asks(ctx, part); aerr != nil || len(asks) != 1 || asks[0].Answered != 0 {
+		t.Fatalf("a refused answer closed the ask: %+v %v", asks, aerr)
+	}
+
+	_, err = a.Proposals.Reject(ctx, pr.ID, "")
+	noErr(t, err)
+	noErr(t, runOwn(t, a, "item", "answer", strconv.FormatInt(ask, 10), "Ship"))
+
+	if asks, aerr := a.Tracker.Asks(ctx, part); aerr != nil || len(asks) != 1 || asks[0].Answered == 0 {
+		t.Fatalf("an answer from the user's terminal: %+v %v", asks, aerr)
+	}
+
+	for _, args := range [][]string{{"answer", "999", "A"}, {"resume", "9"}} {
 		var exit exitError
-		if err := runArgs(t, a, append([]string{"item"}, args...)...); !errors.As(err, &exit) || exit.code != 2 {
+		if err := runOwn(t, a, append([]string{"item"}, args...)...); !errors.As(err, &exit) || exit.code != 2 ||
+			!strings.Contains(err.Error(), args[1]) {
 			t.Fatalf("item %v: %v", args, err)
 		}
 	}

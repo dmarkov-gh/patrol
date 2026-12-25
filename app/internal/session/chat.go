@@ -204,6 +204,11 @@ func (m *Sessions) NewChat(ctx context.Context, pick ChatPick, prompt string) (s
 
 // NewChatFor is NewChat that gives hold the chat's name before the launch; an error of hold stops it.
 func (m *Sessions) NewChatFor(ctx context.Context, pick ChatPick, prompt string, hold func(name string) error) (string, error) {
+	return m.newChat(ctx, pick, &Session{Cwd: m.paths.Root, Title: "new chat"}, prompt, hold)
+}
+
+// newChat is NewChatFor on s, which holds the chat's cwd, title and, to resume one, its conversation and profile.
+func (m *Sessions) newChat(ctx context.Context, pick ChatPick, s *Session, prompt string, hold func(name string) error) (string, error) {
 	chat := m.Models().AgentProfile(roles.Chat)
 
 	mdl, err := chat.Pick(pick.Tier)
@@ -218,8 +223,8 @@ func (m *Sessions) NewChatFor(ctx context.Context, pick ChatPick, prompt string,
 		return "", err
 	}
 
-	s := &Session{Name: name, Kind: KindChat, Cwd: m.paths.Root, Title: "new chat",
-		Chrome: browser == BrowserChrome, Browser: browser == BrowserCmux}
+	s.Name, s.Kind = name, KindChat
+	s.Chrome, s.Browser = browser == BrowserChrome, browser == BrowserCmux
 
 	args, err := m.chatArgs(roles.Chat, name, mdl, browser == BrowserCmux, "", ChatScope{})
 	if err != nil {
@@ -233,11 +238,41 @@ func (m *Sessions) NewChatFor(ctx context.Context, pick ChatPick, prompt string,
 	}
 
 	err = m.Start(ctx, s, &Launch{Args: args, Focus: true}, prompt)
+	if err == nil && prompt != "" {
+		err = m.settle(ctx, s)
+	}
+
 	if err != nil && !errors.Is(err, ErrRunning) {
 		_, _ = m.StopIfDead(context.WithoutCancel(ctx), name, 0)
 	}
 
 	return name, err
+}
+
+// settle is ErrStart when the started claude of s exits within waits.Settle.
+func (m *Sessions) settle(ctx context.Context, s *Session) error {
+	if m.waits.Settle == 0 {
+		return nil
+	}
+
+	deadline := time.Now().Add(m.waits.Settle)
+
+	for {
+		if !m.alive(s) {
+			return fmt.Errorf("%s %w: claude exited at once", s.Name, ErrStart)
+		}
+
+		left := time.Until(deadline)
+		if left <= 0 {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(min(stopPoll, left)):
+		}
+	}
 }
 
 // OpenTaskChat opens the research chat of task key on pick, with no browser by default and prompt as its first message,
@@ -277,7 +312,14 @@ func (m *Sessions) OpenTaskChat(ctx context.Context, key, prompt string, pick Ch
 	return err
 }
 
-// OpenAgentChat opens the chat with agent on mdl, resumed when it ran before unless fresh; a dir gives it a browser REPL started there.
+// Continues says s has a conversation below context_save, which an agent chat resumes.
+func (m *Sessions) Continues(s *Session) bool {
+	row := *s // ContextPercent routes the row's profile in place.
+
+	return s.ClaudeID != "" && m.ContextPercent(&row, "") < m.contextSave
+}
+
+// OpenAgentChat opens the chat with agent on mdl, resumed when Continues unless fresh; a dir gives it a browser REPL started there.
 func (m *Sessions) OpenAgentChat(ctx context.Context, agent, prompt, dir string, scope ChatScope, mdl Model, fresh bool) error {
 	name := AgentChatName(agent)
 	s := &Session{Name: name, Kind: KindChat, Cwd: m.paths.Root, Title: agent, Browser: dir != ""}
@@ -287,7 +329,7 @@ func (m *Sessions) OpenAgentChat(ctx context.Context, agent, prompt, dir string,
 		return err
 	}
 
-	if prev != nil && !fresh {
+	if !fresh && prev != nil && m.Continues(prev) {
 		s.ClaudeID, s.Profile = prev.ClaudeID, prev.Profile
 	}
 
@@ -358,7 +400,8 @@ func (m *Sessions) plainChat(ctx context.Context, name string) (*Session, error)
 	return s, nil
 }
 
-// Retitle names a chat in its row and its cmux workspace; Park would otherwise take the workspace's title over the row's.
+// Retitle names a chat in its row and its cmux workspace, in patrol's its tab; Park would otherwise take the workspace's
+// title over the row's.
 func (m *Sessions) Retitle(ctx context.Context, name, title string) error {
 	s, err := m.plainChat(ctx, name)
 	if err != nil {
@@ -370,21 +413,27 @@ func (m *Sessions) Retitle(ctx context.Context, name, title string) error {
 		return err
 	}
 
-	if s.Workspace != "" {
+	if s.Workspace == "" {
+		return nil
+	}
+
+	if w, ferr := cmux.Find(ctx, s.Workspace); ferr == nil && w.Patrol() {
+		_ = cmux.RenameTab(ctx, s.Workspace, s.Surface, title)
+	} else {
 		_ = cmux.Rename(ctx, s.Workspace, title)
 	}
 
 	return nil
 }
 
-// Park ends a chat and keeps it for later under the title cmux gave its workspace.
+// Park ends a chat and keeps it for later under the title cmux gave its workspace, its own one in patrol's.
 func (m *Sessions) Park(ctx context.Context, name string) error {
 	s, err := m.plainChat(ctx, name)
 	if err != nil {
 		return err
 	}
 
-	if w, ferr := cmux.Find(ctx, s.Workspace); ferr == nil && w.Title != "" && w.Title != name {
+	if w, ferr := cmux.Find(ctx, s.Workspace); ferr == nil && !w.Patrol() && w.Title != "" && w.Title != name {
 		_ = m.Set(ctx, name, map[string]any{colTitle: w.Title})
 	}
 

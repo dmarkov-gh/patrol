@@ -79,6 +79,7 @@ export function Critter({
   const bot = posed && !!rig.body && !head
   const species: Species = rig.species ?? 'cat'
   const sage = kind === 'sage'
+  const brimmed = sage || kind === 'deputy' // the hat covers the ears
   const coat = rig.coat?.(name, species) ?? 0
   const raw = typeof coat === 'number' ? COATS[species][coat] : coat
   const c = { ...raw, body: 'var(--cb)' }
@@ -98,7 +99,7 @@ export function Critter({
       {!head && !bot && <Torso species={species} c={c} />}
       <g className="head">
         <UnderEars species={species} />
-        {species !== 'dog' && !sage && <Ears species={species} c={c} antenna />}
+        {species !== 'dog' && !brimmed && <Ears species={species} c={c} antenna />}
         <Head species={species} c={c} />
         {species === 'dog' && <Ears species={species} c={c} />}
         <OverHead species={species} c={c} raw={raw} />
@@ -163,7 +164,7 @@ export function Critter({
         figure
       )}
       {!head && rig.laptop && <Laptop paws={rig.prop ? 'left' : 'both'} />}
-      {!head && (posed || !rig.by) && rig.around?.()}
+      {!head && (posed || !rig.by) && rig.around?.(name)}
       {!head && !bot && !rig.grips && (
         <>
           <ellipse className="paw-l" cx="19" cy="46" rx="3.4" ry="2.3" fill={pawFill(species, c)} />

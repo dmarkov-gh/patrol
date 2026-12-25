@@ -68,6 +68,49 @@ func TestReplaceSnapshotsKeep(t *testing.T) {
 	}
 }
 
+func TestRetriedPipelineFailsAgain(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := &paths.Paths{Root: dir, Work: filepath.Join(dir, "_work"), Run: filepath.Join(dir, ".run"), DB: filepath.Join(dir, "patrol.db")}
+
+	db, err := storetest.Open(t, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := NewRepository(db)
+	ctx := t.Context()
+	m := opened()
+	m.Pipeline, m.PipelineID = new("failed"), 10
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if rerr := r.ReplaceSnapshots(ctx, tx, []MR{m}, nil); rerr != nil {
+		t.Fatal(rerr)
+	}
+
+	if cerr := tx.Commit(); cerr != nil {
+		t.Fatal(cerr)
+	}
+
+	if rerr := r.Retried(ctx, m.URL); rerr != nil {
+		t.Fatal(rerr)
+	}
+
+	got, err := r.Snapshots(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prev := got[m.URL]
+	if !slices.ContainsFunc(m.Events(&prev), func(e Event) bool { return e.Kind == KindCIFailed }) {
+		t.Fatalf("no ci-failed after a retry, snapshot %+v", prev)
+	}
+}
+
 func addEvents(t *testing.T, db *sql.DB, r *Repository, m *MR, events []Event, now time.Time) {
 	t.Helper()
 

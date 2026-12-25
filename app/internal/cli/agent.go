@@ -16,7 +16,6 @@ import (
 	"patrol/internal/issueflow"
 	"patrol/internal/patrol"
 	"patrol/internal/session"
-	"patrol/internal/sock"
 	"patrol/internal/tracker"
 )
 
@@ -88,22 +87,9 @@ func (k *Ctx) act(ctx context.Context, req *patrol.ActRequest) (patrol.ActReply,
 		return reply, err
 	}
 
-	conn, err := sock.Dial(ctx, path)
-	if err != nil {
-		return reply, fmt.Errorf("%w: %w", ErrNotRunning, err)
-	}
+	err = askSocket(ctx, path, "agent act", req, &reply)
 
-	defer func() { _ = conn.Close() }()
-
-	if err = json.NewEncoder(conn).Encode(req); err != nil {
-		return reply, fmt.Errorf("agent act: %w", err)
-	}
-
-	if err = json.NewDecoder(conn).Decode(&reply); err != nil {
-		return reply, fmt.Errorf("agent act: %w", err)
-	}
-
-	return reply, nil
+	return reply, err
 }
 
 // AgentChat is `agent chat`.

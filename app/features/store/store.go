@@ -20,6 +20,7 @@ import (
 
 	"patrol/sdk"
 	"patrol/sdk/area"
+	"patrol/sdk/db"
 	"patrol/sdk/devkube"
 	"patrol/sdk/disk"
 	"patrol/sdk/gate"
@@ -66,12 +67,12 @@ func Row() sdk.Entry {
 		Ready:  []string{CheckDiskFree},
 		Checks: []string{CheckDiskFree},
 		Grants: grants(),
-		Seats:  []sdk.Seat{{Agent: "lead"}},
+		Seats:  []sdk.Seat{{Agent: "lead"}, {Agent: "reviewer"}},
 	}
 }
 
 func grants() []sdk.Grant {
-	to := []string{sdk.GrantSet(sdk.SetExpert), sdk.GrantSeat("lead", Name)}
+	to := []string{sdk.GrantSet(sdk.SetExpert), sdk.GrantSeat("lead", Name), sdk.GrantSeat("reviewer", Name)}
 
 	return []sdk.Grant{{Verb: "record rows", To: to}, {Verb: "record show", To: to}, {Verb: "record tables", To: to}}
 }
@@ -195,7 +196,8 @@ func Declaration() sdk.Module {
 		Reclaim: []sdk.Reclaim{
 			{Class: classMakeCopies, What: "copies a make run left", Owns: sdk.Owned{Entries: []string{"shared/make"}}},
 			{Class: classBackups, What: "dated database copies past the newest ones kept", Owns: sdk.Owned{Entries: []string{".run/backup"}}},
-			{Class: classCalls, What: "hook call rows past their keep", Owns: sdk.Owned{Tables: []string{"call"}}},
+			{Class: classCalls, What: "hook call rows and the patrol db queries past their keep",
+				Owns: sdk.Owned{Tables: []string{"call", "db_query"}}},
 			{Class: classDiskSamples, What: "disk samples past their keep", Owns: sdk.Owned{Tables: []string{"disk_sample"}}},
 		},
 		Keeps: sdk.Owned{
@@ -266,14 +268,16 @@ func (s *Store) Module() sdk.Module {
 func (s *Store) rowClasses(rec []sdk.Reclaim) {
 	rec[0].Keep = s.c.CallKeep
 	rec[0].Held = func(ctx context.Context, now time.Time, keep time.Duration) (sdk.Held, error) {
-		n, err := gate.StaleCalls(ctx, s.h.Store(Name).Write(), now.Add(-keep).Unix())
+		calls, err := gate.StaleCalls(ctx, s.h.Store(Name).Write(), now.Add(-keep).Unix())
+		queries, qerr := db.Stale(ctx, s.h.Store(Name).Write(), now.Add(-keep).Unix())
 
-		return sdk.Held{Count: int(n)}, err
+		return sdk.Held{Count: int(calls + queries)}, errors.Join(err, qerr)
 	}
 	rec[0].Drop = func(ctx context.Context, now time.Time, keep time.Duration) (string, error) {
-		n, err := gate.PruneCalls(ctx, s.h.Store(Name).Write(), now.Add(-keep).Unix())
+		queries, qerr := db.Prune(ctx, s.h.Store(Name).Write(), now.Add(-keep).Unix())
+		calls, err := gate.PruneCalls(ctx, s.h.Store(Name).Write(), now.Add(-keep).Unix())
 
-		return sdk.SweepText(int(n), "old call rows"), err
+		return sdk.SweepText(int(calls+queries), "old call and query rows"), errors.Join(err, qerr)
 	}
 
 	rec[1].Keep = s.c.DiskSampleKeep

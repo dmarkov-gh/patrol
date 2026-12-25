@@ -79,6 +79,7 @@ func uiCommands(t *testing.T) map[string]string {
 }
 
 func TestUICommandsArePageCommands(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	used := uiCommands(t)

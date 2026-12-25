@@ -6,6 +6,7 @@ import {
   type MouseEvent,
   type ReactNode,
   useContext,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -28,6 +29,9 @@ const NO_MENU: MenuItem[] = []
 // The page-level items of the head's `⋯` (the pin item), set by the app shell from the route.
 export const PageMenuContext = createContext<MenuItem[]>(NO_MENU)
 
+// The Bridge shell's: takes every action of the page's head. Null in Lookout and the UI kit.
+export const HeadActsContext = createContext<((acts: ActList) => void) | null>(null)
+
 type PageHeadProps = {
   title: ReactNode
   crumbs?: Crumb[]
@@ -48,17 +52,23 @@ const FOLD_AT = 4
 
 const crumbHref = (c: Crumb) => href(...c.to) + (c.anchor ? '#' + c.anchor : '')
 
-// Back steps to the previous app entry; without one it follows the link to the parent.
-function backClick(e: MouseEvent<HTMLAnchorElement>) {
-  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-  if (typeof NavigateEvent === 'undefined' || !navigation.canGoBack) return
+// Back steps to the previous app entry; without one, or with one `to` turns down by its hash, it follows the link to
+// the parent.
+export function goBack(to?: (hash: string) => boolean): boolean {
+  if (typeof NavigateEvent === 'undefined' || !navigation.canGoBack) return false
   const cur = navigation.currentEntry
   const prev = cur && navigation.entries()[cur.index - 1]
-  if (!prev?.url) return
+  if (!prev?.url) return false
   const url = new URL(prev.url)
-  if (url.origin !== location.origin || url.pathname !== location.pathname) return
-  e.preventDefault()
+  if (url.origin !== location.origin || url.pathname !== location.pathname) return false
+  if (to && !to(url.hash)) return false
   history.back()
+  return true
+}
+
+function backClick(e: MouseEvent<HTMLAnchorElement>) {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+  if (goBack()) e.preventDefault()
 }
 
 function CrumbRow({ chain, panel, compact, fit }: { chain: Crumb[]; panel: boolean; compact: boolean; fit?: boolean }) {
@@ -69,7 +79,7 @@ function CrumbRow({ chain, panel, compact, fit }: { chain: Crumb[]; panel: boole
     .map(m => m.label)
     .join(' › ')
   return (
-    <nav aria-label="Breadcrumbs" className="flex min-w-0 items-center gap-1 text-[13px] text-mute">
+    <nav aria-label="Breadcrumbs" className="flex min-w-0 items-center gap-1 text-body text-mute">
       {shown.map((c, i) => {
         const last = i === shown.length - 1
         const Icon = c.icon
@@ -200,7 +210,7 @@ export function ChipLine({
     <div
       ref={line}
       data-testid="chip-line"
-      className="relative flex w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden text-[11.5px] text-mute"
+      className="relative flex w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden text-meta text-mute"
     >
       {kept.map((x, n) => chip(x, 'k' + n, { 'data-keep': true }))}
       {list.map((x, n) => chip(x, 'i' + n, { 'data-item': true }, n >= cut))}
@@ -280,10 +290,14 @@ export function PageHead({
   const pageMenu = useContext(PageMenuContext)
   const panel = usePanel()
   const items = menu === false ? NO_MENU : pageMenu
-  const tools = (right || acts?.some(Boolean) || items.length > 0) && (
+  const all = [...(acts ?? []), ...items]
+  const report = useContext(HeadActsContext)
+  useEffect(() => report?.(all))
+  useEffect(() => () => report?.([]), [report])
+  const tools = (right || all.some(Boolean)) && (
     <>
       {right}
-      <Actions acts={[...(acts ?? []), ...items]} spacer={false} onMenuClose={onMenuClose} />
+      <Actions acts={all} spacer={false} onMenuClose={onMenuClose} />
     </>
   )
   const chain = crumbs ?? inherited
@@ -292,7 +306,7 @@ export function PageHead({
   const [lineRef, compact] = useOverflow(line && chain.some(c => c.icon), stack, wrap)
   if (stack)
     return (
-      <div className="flex min-w-0 flex-col gap-1.5 pb-2">
+      <div data-page-head className="flex min-w-0 flex-col gap-1.5 pb-2">
         <div
           ref={lineRef}
           className={clsx('flex min-h-8 min-w-0 items-center gap-x-2 gap-y-1', fit ? 'flex-nowrap' : 'flex-wrap')}
@@ -304,18 +318,19 @@ export function PageHead({
           </div>
           {tools && (
             <div
+              data-key-acts
               className={clsx('ml-auto flex items-center justify-end gap-1.5', fit ? 'flex-none' : 'min-w-0 flex-wrap')}
             >
               {tools}
             </div>
           )}
         </div>
-        <h1 className="min-w-0 text-[15px] leading-snug font-semibold tracking-tight break-words">{title}</h1>
-        {meta && <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] text-mute">{meta}</div>}
+        <h1 className="min-w-0 text-15 leading-snug font-semibold tracking-tight break-words">{title}</h1>
+        {meta && <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-mute">{meta}</div>}
       </div>
     )
   return (
-    <div className="flex min-w-0 flex-col gap-1.5 pb-2">
+    <div data-page-head className="flex min-w-0 flex-col gap-1.5 pb-2">
       <div className="flex min-h-8 min-w-0 items-center gap-1.5">
         <div
           ref={lineRef}
@@ -327,16 +342,20 @@ export function PageHead({
           {!lead && Icon && <Icon className="size-4 flex-none text-faint" />}
           <h1
             className={clsx(
-              'max-w-full min-w-0 text-[15px] font-semibold tracking-tight',
+              'max-w-full min-w-0 text-15 font-semibold tracking-tight',
               wrap ? 'line-clamp-2' : 'truncate',
             )}
           >
             {title}
           </h1>
         </div>
-        {tools && <div className="flex flex-none items-center gap-1.5">{tools}</div>}
+        {tools && (
+          <div data-key-acts className="flex flex-none items-center gap-1.5">
+            {tools}
+          </div>
+        )}
       </div>
-      {meta && <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11.5px] text-mute">{meta}</div>}
+      {meta && <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-meta text-mute">{meta}</div>}
     </div>
   )
 }

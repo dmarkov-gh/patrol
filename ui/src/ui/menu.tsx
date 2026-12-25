@@ -3,12 +3,13 @@ import type { ReactNode } from 'react'
 import * as DM from '@radix-ui/react-dropdown-menu'
 import clsx from 'clsx'
 import { Check, MoreHorizontal } from 'lucide-react'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useContext, useEffect, useRef, useState } from 'react'
 
 import { run } from '../lib/api'
+import { usePanel } from '../lib/route'
 import { useAvailable, type StartScope } from '../lib/store'
 import { copyToClipboard } from './clipboard'
-import { useArm, type CommandCall } from './cmd'
+import { armedTone, KeyOutward, OutwardConfirm, useArm, type CommandCall } from './cmd'
 
 import type { Tone } from '../lib/types'
 
@@ -16,7 +17,9 @@ export type MenuItem = (CommandCall | { cmd?: undefined; args?: undefined }) & {
   label: string
   icon?: ReactNode
   confirm?: string
+  outward?: string // the confirm of an act that leaves patrol, under OutwardConfirm or KeyOutward: a mouse click skips it
   tone?: Tone
+  safe?: boolean // destroys nothing: armed in Bridge it is `you`
   href?: string
   onSelect?: () => void
   info?: boolean
@@ -33,17 +36,19 @@ export type MenuItem = (CommandCall | { cmd?: undefined; args?: undefined }) & {
 }
 
 // One action of a `⋯` beside buttons: `button` is its visible form, and `⋯` lists it first with the item's icon and label.
-// anchor: mounted beside `⋯`, not drawn; id: keeps the button mounted when the label follows a state
-export type Act = MenuItem & { button?: ReactNode; anchor?: ReactNode; id?: string }
+// anchor: mounted beside `⋯`, not drawn; id: keeps the button mounted when the label follows a state; letter: its key in
+// the desk's menu in place of a digit
+export type Act = MenuItem & { button?: ReactNode; anchor?: ReactNode; id?: string; letter?: string }
 export type ActList = (Act | false | '' | undefined | null)[]
 
-// The `⋯` items of an action list: the button acts, then the rest minus any that repeat a button's label and command.
-export function actMenu(acts: ActList): MenuItem[] {
-  const list = acts.filter((x): x is Act => !!x)
+// The `⋯` items of an action list: those with a letter, the button acts, the rest minus any that repeat a button's label and command.
+export function actMenu(acts: ActList): Act[] {
+  const all = acts.filter((x): x is Act => !!x)
+  const list = all.filter(a => !a.letter)
   const buttons = list.filter(a => !!a.button)
   const same = (a: Act) =>
     buttons.some(b => b.label === a.label && b.cmd === a.cmd && JSON.stringify(b.args) === JSON.stringify(a.args))
-  return [...buttons, ...list.filter(a => !a.button && !same(a))]
+  return [...all.filter(a => !!a.letter), ...buttons, ...list.filter(a => !a.button && !same(a))]
 }
 
 // The buttons (at most `max`), then `⋯` listing every button first: only with an action beyond them, or `always`; else the empty slot, or nothing with `spacer` off.
@@ -131,6 +136,7 @@ export function Menu({
           onClick={e => e.stopPropagation()}
           title={title}
           aria-label={labelled ? undefined : title}
+          data-page-act
           className={clsx(
             'inline-flex cursor-pointer items-center rounded-lg text-mute hover:bg-hover hover:text-fg data-[state=open]:bg-hover',
             triggerClass,
@@ -155,22 +161,54 @@ export function Menu({
             !panel && 'max-w-[min(20rem,var(--radix-dropdown-menu-content-available-width))]',
           )}
         >
-          {panel
-            ? panel(() => setOpen(false))
-            : list.map((it, i) => (
-                <MenuRow
-                  key={i}
-                  it={it}
-                  onPick={() => {
-                    opened.current = !!it.opens
-                  }}
-                />
-              ))}
+          {panel ? (
+            <PanelKeys>{panel(() => setOpen(false))}</PanelKeys>
+          ) : (
+            list.map((it, i) => (
+              <MenuRow
+                key={i}
+                it={it}
+                onPick={() => {
+                  opened.current = !!it.opens
+                }}
+              />
+            ))
+          )}
         </DM.Content>
       </DM.Portal>
     </DM.Root>
   )
 }
+
+// A panel's own keys: focus starts on its first control, the arrows walk the controls, a date field's included as WebKit's
+// Tab skips buttons, and all keys but Escape stay from the menu, which takes Tab.
+function PanelKeys({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  // The menu focuses its content after mount; the timer runs after that.
+  useEffect(() => {
+    const t = setTimeout(() => box.current?.querySelector<HTMLElement>(CONTROL)?.focus())
+    return () => clearTimeout(t)
+  }, [])
+  return (
+    <DM.Group
+      ref={box}
+      onKeyDown={e => {
+        if (e.key === 'Escape') return
+        e.stopPropagation()
+        const step = ARROW_STEP[e.key]
+        if (!step || !(e.target instanceof HTMLElement)) return
+        const all = [...e.currentTarget.querySelectorAll<HTMLElement>(CONTROL)]
+        e.preventDefault()
+        all[all.indexOf(e.target) + step]?.focus()
+      }}
+    >
+      {children}
+    </DM.Group>
+  )
+}
+
+const CONTROL = 'button, input'
+const ARROW_STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 }
 
 const checkRole = (it: MenuItem) => {
   if (it.checked === undefined) return undefined
@@ -180,7 +218,13 @@ const checkRole = (it: MenuItem) => {
 const COPIED_MS = 1500
 
 function MenuRow({ it, onPick }: { it: MenuItem; onPick: () => void }) {
-  const { armed, needs, arm, disarm } = useArm(it.confirm)
+  const desk = useContext(OutwardConfirm)
+  const byKey = useContext(KeyOutward)
+  const confirm = it.confirm ?? (desk || byKey ? it.outward : undefined)
+  const { armed, needs, arm, disarm } = useArm(confirm)
+  const byMouse = useRef(false)
+  const striped = !usePanel() && armed
+  const label = desk && armed ? confirm : it.label
   const [copied, setCopied] = useState(false)
   const can = useAvailable(it.start)
   const blocked = (it.sends || (!!it.cmd && !it.onSelect && it.copy === undefined)) && !can.ok
@@ -191,14 +235,16 @@ function MenuRow({ it, onPick }: { it: MenuItem; onPick: () => void }) {
   }, [copied])
   if (it.info)
     return (
-      <DM.Label className="mt-1 border-t border-line px-2.5 py-1.5 pt-1.5 font-mono text-[11.5px] text-faint">
+      <DM.Label className="mt-1 border-t border-line px-2.5 py-1.5 pt-1.5 font-mono text-meta text-faint">
         {it.label}
       </DM.Label>
     )
+  const tone = striped ? armedTone(it.tone, it.safe) : it.tone
   const cls = clsx(
-    'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] outline-none select-none',
+    'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-body outline-none select-none',
     'data-[highlighted]:bg-hover [&>svg]:flex-none',
-    it.tone ? ['t-' + it.tone, 'tone'] : armed && 't-fail',
+    tone ? ['t-' + tone, 'tone'] : armed && 't-fail',
+    striped && 'armed',
     armed && '!bg-[var(--t)] !text-[var(--on-t)]',
   )
   if (it.href)
@@ -226,11 +272,16 @@ function MenuRow({ it, onPick }: { it: MenuItem; onPick: () => void }) {
     <DM.Item
       className={cls}
       title={it.title}
-      role={checkRole(it)}
+      role={checkRole(it) ?? 'menuitem'}
       aria-checked={it.checked}
-      aria-label={armed ? `${it.label}: ${it.confirm}` : undefined}
+      aria-label={armed ? `${it.label}: ${confirm}` : undefined}
+      onBlur={disarm}
+      // Runs before onSelect; a key's click has the detail 0.
+      onClick={e => {
+        byMouse.current = e.detail > 0
+      }}
       onSelect={e => {
-        if (needs) {
+        if (needs && !(!it.confirm && byMouse.current)) {
           e.preventDefault()
           return arm()
         }
@@ -245,7 +296,7 @@ function MenuRow({ it, onPick }: { it: MenuItem; onPick: () => void }) {
     >
       {it.checked !== undefined && <Check className={clsx('size-3.5 flex-none', !it.checked && 'invisible')} />}
       {copied ? <Check className="size-4 text-done" /> : it.icon}
-      {copied ? 'Copied' : it.label}
+      {copied ? 'Copied' : label}
     </DM.Item>
   )
 }

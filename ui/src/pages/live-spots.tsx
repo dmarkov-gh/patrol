@@ -20,7 +20,7 @@ import { type DevkubeRow } from '../lib/devkube'
 import { isLive } from '../lib/release'
 import { useReactionFlash } from '../live/reactions'
 import { SPOT_KINDS, spotOf } from '../scene/spot-kinds'
-import { aloneFit, LINES, Lines, Spot, useSpotRoom, type GridSpot } from '../scene/spots'
+import { aloneFit, LINES, Lines, Spot, useSpotRoom, type GridSpot, type SpotChip } from '../scene/spots'
 import { useNow, usePageClock } from '../lib/store'
 import { ageOf } from '../ui/marks'
 
@@ -52,6 +52,10 @@ export function liveOf(b: Board, tasks: TaskRow[], mrs: MRRow[], keep: (key?: st
   }
 }
 
+// The failed pipelines, else those running.
+export const ciChip = ({ failed, running }: { failed: MRRow[]; running: MRRow[] }): SpotChip =>
+  failed.length ? { text: `${failed.length} failed`, tone: 'fail' } : { text: String(running.length) }
+
 const ciText = (failed: number, running: number) =>
   [failed && failed + ' failed', running && running + ' running'].filter(Boolean).join(' · ')
 
@@ -75,7 +79,7 @@ function FailedChips({ failed }: { failed: MRRow[] }) {
           target="_blank"
           rel="noreferrer"
           title={[m.name, m.title].filter(Boolean).join('\n\n')}
-          className="t-fail chip-t max-w-full min-w-0 truncate rounded-md px-1.5 font-mono text-[11px] leading-[18px] hover:underline"
+          className="t-fail chip-t max-w-full min-w-0 truncate rounded-md px-1.5 font-mono text-time leading-[18px] hover:underline"
         >
           {m.name}
         </a>
@@ -119,12 +123,20 @@ export function deploySpot(rel: ReleaseRow[], ro: RolloutRow[]): GridSpot {
   return spotOf('deploy', <DeploySpot key="deploy" rel={rel} ro={ro} />, {
     fit: aloneFit(SPOT_KINDS.deploy.fit, rel.length + ro.length, DEPLOY_LINE, 1),
     busy: true,
+    chip: { text: String(rel.length + ro.length) },
   })
+}
+
+const waitingFor = (leases: DevkubeRow[]) => leases.reduce((n, l) => n + (l.waiting?.length ?? 0), 0)
+
+export function devkubeChip(leases: DevkubeRow[]): SpotChip {
+  const waiting = waitingFor(leases)
+  return { text: waiting ? `${waiting} wait` : `${leases.length} held` }
 }
 
 // The held devkube namespaces, a line each with its holder; the head counts the tasks waiting for one.
 export function DevkubeSpot({ leases, wide }: { leases: DevkubeRow[]; wide?: boolean }) {
-  const waiting = leases.reduce((n, l) => n + (l.waiting?.length ?? 0), 0)
+  const waiting = waitingFor(leases)
   const held = leases.length > LINES ? leases.length + ' held' : undefined
   return (
     <Spot key="devkube" icon={Boxes} label="Devkube" text={waiting ? waiting + ' waiting' : held} wide={wide}>
@@ -146,6 +158,13 @@ const RESULT_S = 8
 // The rows still moving: not yet read or failed, or ended less than RESULT_S ago (`now` in unix seconds).
 export const movingDeliveries = (rows: DeliveryRow[], now: number) =>
   rows.filter(r => !r.ended || now - r.ended < RESULT_S)
+
+export function deliveriesChip(rows: DeliveryRow[]): SpotChip {
+  const stuck = rows.filter(r => r.stuck).length
+  if (stuck) return { text: `${stuck} stuck`, tone: 'fail' }
+  const failed = rows.filter(r => r.transport === 'failed').length
+  return failed ? { text: `${failed} failed`, tone: 'fail' } : { text: String(rows.length) }
+}
 
 // The deliveries in motion, oldest first, a stuck one in the fail tone, a fresh result fading.
 export function DeliveriesSpot({ rows, wide }: { rows: DeliveryRow[]; wide?: boolean }) {
@@ -270,6 +289,12 @@ function wordOf(r: TalkRow) {
   return r.answer ? 'answered' : 'asks'
 }
 
+// The state of the newest row.
+export function talkChip(rows: TalkRow[]): SpotChip | undefined {
+  const r = rows.at(0)
+  return r && { text: wordOf(r), tone: r.denied ? 'fail' : undefined }
+}
+
 // A session's exchange with patrol: the command, an envelope on its way, then the answer, a refusal in the fail tone;
 // a message to the session shows its sender and text. `who` names the session of the row shown and draws its face.
 export function TalkSpot({
@@ -303,14 +328,14 @@ export function TalkSpot({
     line = (
       <>
         <Envelope row={r} />
-        <span title={r.text} className="truncate text-[11.5px] text-fg">
+        <span title={r.text} className="truncate text-meta text-fg">
           {r.text}
         </span>
       </>
     )
   else if (r.answer)
     line = (
-      <span title={r.answer} className={clsx('truncate text-[11.5px]', r.denied ? 't-fail tone' : 'text-fg')}>
+      <span title={r.answer} className={clsx('truncate text-meta', r.denied ? 't-fail tone' : 'text-fg')}>
         {r.denied ? '✕ ' : '‹ '}
         {r.answer}
       </span>
@@ -319,7 +344,7 @@ export function TalkSpot({
     <>
       {w?.face}
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span title={first} className="truncate font-mono text-[11px] text-mute">
+        <span title={first} className="truncate font-mono text-time text-mute">
           {first}
         </span>
         {line}
@@ -356,9 +381,9 @@ function OlderLine({ row }: { row: TalkRow }) {
     <span
       title={[row.session, row.text, row.answer].filter(Boolean).join('\n')}
       className={clsx(
-        'truncate text-[11.5px] leading-[16px]',
+        'truncate text-meta leading-[16px]',
         row.denied ? 't-fail tone' : 'text-mute',
-        !row.in && !row.answer && 'font-mono text-[11px]',
+        !row.in && !row.answer && 'font-mono text-time',
       )}
     >
       {text}

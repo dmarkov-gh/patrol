@@ -8,7 +8,7 @@ import { BoardFixture, useLoadedBoard } from '../../lib/store'
 import { type Crumb, HeadChips, PageHead } from '../../ui/page-head'
 import { Activity } from '../task/activity'
 import { TaskChains } from '../task/chains'
-import { PlannerHero, TaskTrack, PartCard } from '../../features/tasks'
+import { PlannerHero, TaskTrack, PartCard, PartColumn } from '../../features/tasks'
 import { DiffCard } from '../task/diff-tab'
 import { FileBody, Files } from '../task/files'
 import { TaskPage } from '../task/page'
@@ -24,8 +24,17 @@ import { cardBanter, DEMO_DIFF, LONG_TEXT } from './fixtures'
 import { Caption } from './item'
 import { Frame, OnBoard, State } from './leaders'
 import { KIT_TASK, kitParts, kitTaskBoard, kitTaskData, kitTaskRow } from './task-fixtures'
-import { RefProposals, WaitFeature, WaitUserAction, type Ask, type ItemView, type Step } from '../../api/tracker'
+import {
+  RefProposals,
+  WaitDeferred,
+  WaitFeature,
+  WaitUserAction,
+  type Ask,
+  type ItemView,
+  type Step,
+} from '../../api/tracker'
 
+import type { StepAct } from '../../lib/cards'
 import type { RolloutRow, TaskDetail, TaskRow, Tone } from '../../lib/types'
 
 const noop = () => {}
@@ -130,24 +139,14 @@ function Pages({ fixture }: { fixture: Fixture }) {
 function Wides({ fixture }: { fixture: Fixture }) {
   const b = useLoadedBoard()
   const t = findTask(b, KIT_TASK)
-  const sessions = b.sessions.filter(s => s.task === KIT_TASK)
   return (
     <WithData fixture={fixture}>
       {d => (
         <Column>
-          {['activity', 'changes', 'files'].map(tab => (
+          {(['changes', 'files'] as const).map(tab => (
             <State key={tab} name={tab}>
               <Wide>
-                <TaskWide
-                  t={t}
-                  taskKey={KIT_TASK}
-                  detail={d.detail}
-                  sessions={sessions}
-                  tab={tab}
-                  total={d.events?.length ?? 0}
-                  err={d.err}
-                  gates={<TaskMove t={t} taskKey={KIT_TASK} detail={d.detail} />}
-                />
+                <TaskWide t={t} taskKey={KIT_TASK} detail={d.detail} tab={tab} err={d.err} />
               </Wide>
             </State>
           ))}
@@ -376,6 +375,28 @@ function decidedPart(fixture: Fixture): ItemView {
 const amending = (d: TaskDetail | null, id: number): TaskDetail | null =>
   d && { ...d, design: { parts: d.design?.parts ?? [], file: d.design?.file, amend: [id] } }
 
+function PartInColumn({ part, parts, detail }: { part: ItemView; parts: ItemView[]; detail: TaskDetail | null }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null)
+  const [acting, setActing] = useState<StepAct | null>(null)
+  return (
+    <div className="flex min-w-0 flex-col rounded-lg border border-line">
+      <div ref={setSlot} className="border-b border-line px-3 py-2" />
+      <PartColumn
+        taskKey={KIT_TASK}
+        part={part}
+        parts={parts}
+        detail={detail}
+        read={cardBanter(part)}
+        slot={slot}
+        acting={acting}
+        onAct={setActing}
+        onDiff={noop}
+        onSent={noop}
+      />
+    </div>
+  )
+}
+
 function Cards({ fixture }: { fixture: Fixture }) {
   const parts = useParts(KIT_TASK) ?? []
   const shown: [string, string, ItemView | undefined, boolean][] = [
@@ -418,16 +439,9 @@ function Cards({ fixture }: { fixture: Fixture }) {
               </div>
             </Panel>
           </State>
-          <State name="waiting · stored decision: the line under the head, wide">
+          <State name="waiting · stored decision: the part’s column, wide">
             <Wide>
-              <PartCard
-                taskKey={KIT_TASK}
-                id={String(decided.id)}
-                part={decided}
-                parts={parts}
-                detail={d.detail}
-                read={cardBanter(decided)}
-              />
+              <PartInColumn part={decided} parts={parts} detail={d.detail} />
             </Wide>
           </State>
         </Column>
@@ -468,6 +482,14 @@ function Asks({ fixture }: { fixture: Fixture }) {
           </Frame>
         </State>
       ))}
+      {parts[0] && (
+        <State name="PartTaps · deferred">
+          <Frame>
+            <PartTaps part={{ ...parts[0], state: 'waiting', waiting: { reason: WaitDeferred, ref: 'DEMO-101' } }} />
+            <Caption>deferred · DEMO-101</Caption>
+          </Frame>
+        </State>
+      )}
       {withFindings && (
         <State name="PartTaps · Ship with findings">
           <Frame>
@@ -505,14 +527,14 @@ function demo(name: string, fixture: Fixture): ReactNode {
               <div className="px-3 pt-1">
                 <PageHead
                   stack
-                  lead={<span className="font-mono text-[13px] text-accent">{KIT_TASK}</span>}
+                  lead={<span className="font-mono text-body text-accent">{KIT_TASK}</span>}
                   title={fixture === 'long' ? LONG_TEXT : 'Retry the poster'}
                   crumbs={TASKS_CRUMBS}
                   meta={<HeadChips items={['In Progress']} />}
                 />
                 <PageHead
                   stack
-                  lead={<span className="font-mono text-[13px] text-accent">{KIT_TASK}</span>}
+                  lead={<span className="font-mono text-body text-accent">{KIT_TASK}</span>}
                   title=""
                   crumbs={TASKS_CRUMBS}
                 />

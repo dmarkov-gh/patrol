@@ -41,6 +41,7 @@ func (r *Checks) lintNext(ctx context.Context) {
 	}
 
 	if !idle || r.e.FlightsHeld() || r.e.Quieted() || r.e.ChecksStopped() || r.host.ReloadPending() ||
+		r.places.busy(r.e.Levels().CommandLimit()) ||
 		len(flow.MakefileTargets(r.paths.Root, []string{fullLintTarget})) == 0 || r.host.Wanted(ctx) {
 		return
 	}

@@ -6,11 +6,20 @@ import { actKey, withNote, type StepAct } from '../../lib/cards'
 import { controlTip, tipped } from '../../lib/controls'
 import { useAvailable, useBoard } from '../../lib/store'
 import { asCall, Cmd, useAction, type CmdName, type CommandCall } from '../../ui/cmd'
+import { useUnseen } from '../../ui/held'
 
 const lower = (act: StepAct) => act.label.toLowerCase()
 
 // The comment of a step action, then the command that sends it; Enter sends, Esc closes. A required act is inert until a text is typed.
-export function StepNote({ act, onClose }: { act: StepAct; onClose: () => void }) {
+export function StepNote({
+  act,
+  guard,
+  onClose,
+}: {
+  act: StepAct
+  guard?: boolean // a key opens it: Enter waits as in a question menu, and presses the button of an act with a confirm
+  onClose: () => void
+}) {
   const [note, setNote] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const text = note.trim()
@@ -18,21 +27,37 @@ export function StepNote({ act, onClose }: { act: StepAct; onClose: () => void }
   const ready = !act.required || !!text
   const { busy, fire } = useAction(call.cmd, call.args)
   const tip = controlTip(useBoard()?.controls, act.cmd)
+  const unseen = useUnseen(!!guard)
+  const [armed, setArmed] = useState(false)
   useEffect(() => field.current?.focus(), [])
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') onClose()
-    else if (e.key === 'Enter' && ready && !busy && !act.confirm) void fire().then(ok => ok && onClose())
+    if (e.key === 'Escape') {
+      // Closing unmounts the menu's document listener before the event reaches it.
+      e.preventDefault()
+      onClose()
+    } else if (e.key === 'Enter' && !e.repeat && ready && !busy) {
+      if (unseen.held()) return
+      if (!act.confirm) void fire().then(ok => ok && onClose())
+      else if (guard) e.currentTarget.parentElement?.querySelector('button')?.click()
+    }
   }
   return (
-    <div role="group" aria-label={act.label} className="flex min-w-0 items-center gap-1.5">
+    <div
+      role="group"
+      aria-label={act.label}
+      className={clsx('flex min-w-0 items-center gap-1.5', guard && 'flex-wrap')}
+    >
       <input
         ref={field}
         value={note}
-        onChange={e => setNote(e.target.value)}
+        onChange={e => {
+          unseen.seen()
+          setNote(e.target.value)
+        }}
         onKeyDown={onKeyDown}
         placeholder={act.required ? `Why ${lower(act)}?` : 'Comment (optional)'}
         aria-label={`${act.required ? 'Reason' : 'Comment'} to ${lower(act)}`}
-        className="h-7 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 text-[12.5px] outline-none focus:border-accent/60"
+        className="h-7 min-w-0 flex-1 rounded-lg border border-line bg-bg px-2.5 text-12h outline-none focus:border-accent/60"
       />
       <Cmd
         {...call}
@@ -42,6 +67,7 @@ export function StepNote({ act, onClose }: { act: StepAct; onClose: () => void }
         inert={!ready}
         title={tipped(ready ? undefined : 'Type a reason first', tip)}
         onDone={ok => ok && onClose()}
+        onArm={setArmed}
       />
       <Cmd
         cmd=""
@@ -51,6 +77,7 @@ export function StepNote({ act, onClose }: { act: StepAct; onClose: () => void }
         onPress={onClose}
         local
       />
+      {guard && armed && <p className="basis-full text-12h break-words text-fg">{act.confirm}</p>}
     </div>
   )
 }
@@ -75,18 +102,26 @@ export function StepMenu({ acts, compact }: { acts: StepAct[]; compact?: boolean
         setAct(null)
       }
     }
+    // On document: WebKit leaves the focus off a clicked button.
+    const esc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      setOpen(false)
+      setAct(null)
+    }
     document.addEventListener('pointerdown', away)
-    return () => document.removeEventListener('pointerdown', away)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', esc)
+    }
   }, [open])
   if (!acts.length) return null
   return (
     <span
       ref={root}
       role="presentation"
-      className={clsx('relative flex flex-none', compact ? 'size-[18px]' : 'size-7')}
-      onKeyDown={e => {
-        if (e.key === 'Escape') close()
-      }}
+      className={clsx('relative flex flex-none phone:size-11', compact ? 'size-[18px]' : 'size-7')}
     >
       <button
         type="button"
@@ -108,7 +143,11 @@ export function StepMenu({ acts, compact }: { acts: StepAct[]; compact?: boolean
         <MoreHorizontal className={compact ? 'size-3.5' : 'size-4'} />
       </button>
       {shown && (
-        <span className="absolute top-full right-0 z-20 mt-1 flex w-72 max-w-[80vw] flex-col gap-0.5 rounded-lg border border-line bg-panel p-1.5 shadow-lg shadow-black/30">
+        <span
+          role="dialog"
+          aria-label="Step actions"
+          className="absolute top-full right-0 z-20 mt-1 flex w-72 max-w-[80vw] flex-col gap-0.5 rounded-lg border border-line bg-panel p-1.5 shadow-lg shadow-black/30"
+        >
           {act ? (
             <StepNote key={actKey(act)} act={act} onClose={close} />
           ) : (
@@ -118,7 +157,7 @@ export function StepMenu({ acts, compact }: { acts: StepAct[]; compact?: boolean
                 type="button"
                 title={controlTip(controls, a.cmd)}
                 onClick={() => setAct(a)}
-                className="cursor-pointer rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none hover:bg-hover focus-visible:bg-hover"
+                className="cursor-pointer rounded-md px-2.5 py-1.5 text-left text-body outline-none hover:bg-hover focus-visible:bg-hover"
               >
                 {a.label}
               </button>

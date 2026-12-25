@@ -1,11 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PageMenu } from '../../app/block-layer'
 import { CREW_OFF } from '../../crew/crew-section'
 import { setRegistry } from '../../lib/registry'
 import { PanelContext } from '../../lib/route'
 import { setTeam } from '../../lib/roster'
 import { ReviewPage } from '../../features/reviews'
+import { KeyOutward } from '../../ui/cmd'
 import { dropLocks } from '../../ui/held'
 import { cardBanter, summed } from '../kit/fixtures'
 import { Findings } from './findings'
@@ -188,17 +190,17 @@ describe('the review stored decision', () => {
     expect(screen.getAllByText(reason)).toHaveLength(1)
   })
 
-  it('says it in one line under the head on the wide page', () => {
+  it('says it once in the hero act line in Bridge too', () => {
     hold.cards = [held()]
     render(
       <PanelContext.Provider value={false}>
         <ReviewPage id="7" />
       </PanelContext.Provider>,
     )
-    expect(document.querySelector('[data-hero]')).toBeNull()
-    const text = screen.getByText(reason)
-    expect(text.getAttribute('title')).toBe(reason)
-    expect(text.parentElement?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(at * 1000).toISOString())
+    const line = document.querySelector('[data-hero] [data-act]')
+    expect(line?.textContent).toContain(reason)
+    expect(line?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(at * 1000).toISOString())
+    expect(screen.getAllByText(reason)).toHaveLength(1)
   })
 
   it('shows no reason while the review asks the user', () => {
@@ -213,6 +215,43 @@ describe('the review stored decision', () => {
       </PanelContext.Provider>,
     )
     expect(screen.queryByText(reason, { exact: false })).toBeNull()
+  })
+})
+
+describe('the standing answer of a review', () => {
+  it('sends a standing answer from the menu on its second press', async () => {
+    const options = [
+      { key: 'Post', label: 'Post the comments', action: 'post' },
+      { key: 'Drop', label: 'Drop it', action: 'drop' },
+    ]
+    const asks = [{ id: 3, item: 7, at: 5, question: 'Post them?', options }]
+    hold.cards = [review({ state: 'asking', shape: { level: 'comment' }, asks })]
+    render(
+      <PanelContext.Provider value={false}>
+        <KeyOutward.Provider value>
+          <ReviewPage id="7" />
+        </KeyOutward.Provider>
+      </PanelContext.Provider>,
+    )
+    const move = document.getElementById('review-move') ?? document.body
+    move.tabIndex = -1
+    move.focus()
+    const { unmount } = render(
+      <PageMenu acts={[]} route={['reviews', '7']} all={false} onAll={() => {}} onClose={() => unmount()} />,
+    )
+    const menu = screen.getByRole('menu')
+    const digit = within(menu)
+      .getAllByRole('menuitem')
+      .map(el => /^(\d)Post the comments/.exec(el.textContent)?.[1])
+      .find(Boolean)
+    const press = () => fireEvent.keyDown(menu, { key: digit, code: 'Digit' + digit })
+    press()
+    expect(within(menu).getByText('Post the findings to !7?')).toBeTruthy()
+    await new Promise(requestAnimationFrame)
+    expect(api.answerAsk).not.toHaveBeenCalled()
+    press()
+    await waitFor(() => expect(api.answerAsk).toHaveBeenCalledOnce())
+    expect(api.answerAsk).toHaveBeenCalledWith(3, 'Post', '')
   })
 })
 
@@ -814,7 +853,7 @@ describe('the review texts and hero', () => {
     expect(screen.getByText('FIRST-REPORT')).toBeTruthy()
   })
 
-  it('draws the hero without the title line in the panel and none at wide', () => {
+  it('draws the hero without the title line in the panel, and in Bridge with the head in its band', () => {
     hold.cards = [review({})]
     const { unmount } = render(<ReviewPage id="7" />)
     const hero = document.querySelector('[data-hero]')
@@ -826,7 +865,10 @@ describe('the review texts and hero', () => {
         <ReviewPage id="7" />
       </PanelContext.Provider>,
     )
-    expect(document.querySelector('[data-hero]')).toBeNull()
+    const band = document.querySelector('[data-hero]')
+    expect(document.querySelectorAll('[data-hero]')).toHaveLength(1)
+    expect(band?.contains(screen.getByRole('heading', { level: 1 }))).toBe(true)
+    expect(band?.contains(document.getElementById('review-talk'))).toBe(false)
     expect(document.getElementById('review-talk')).not.toBeNull()
   })
 })

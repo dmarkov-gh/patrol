@@ -195,7 +195,8 @@ func (t *Tasks) DropRebase(ctx context.Context, repo, branch string) error {
 	return nil
 }
 
-func (t *Tasks) rebaseRequested(ctx context.Context, repo, branch string) (bool, error) {
+// RebaseRequested tells whether a rebase of the pushed branch is asked and not yet pushed.
+func (t *Tasks) RebaseRequested(ctx context.Context, repo, branch string) (bool, error) {
 	var one int
 
 	err := t.db.QueryRowContext(ctx, `SELECT 1 FROM worktree_rebase WHERE repo = ? AND branch = ?`, repo, branch).Scan(&one)
@@ -226,7 +227,7 @@ func (t *Tasks) SyncWorktree(ctx context.Context, repo, branch string) (base, he
 		return continueSync(ctx, W, repo, branch, unsigned)
 	}
 
-	requested, err := t.rebaseRequested(ctx, repo, branch)
+	requested, err := t.RebaseRequested(ctx, repo, branch)
 	if err != nil {
 		return "", "", false, err
 	}
@@ -771,7 +772,8 @@ func (t *Tasks) ForgetRow(ctx context.Context, key, repo, branch string) error {
 	}
 
 	if _, err = os.Stat(filepath.Join(R, ".claude", "worktrees", branch)); err == nil {
-		return fmt.Errorf("%w: %s %s still has its worktree: worktree forget --worktree removes it", ErrDirty, repo, branch)
+		return fmt.Errorf("%w: %s %s still has its worktree: worktree forget --worktree removes it (--discard for uncommitted edits)",
+			ErrDirty, repo, branch)
 	}
 
 	err = t.cards.DeleteRow(ctx, key, repo, branch)

@@ -27,11 +27,11 @@ describe('registry', () => {
       deliveries: 'bus',
       subscriptions: 'bus',
       events: 'events',
+      calls: 'events',
       load: 'machine',
       tailnet: 'remote',
       lan: 'remote',
       desktop: 'remote',
-      pocket: 'pocket',
     })
     expect(PAGE_LABELS).toEqual({
       config: 'Config',
@@ -42,12 +42,12 @@ describe('registry', () => {
       deliveries: 'Deliveries',
       subscriptions: 'Subscriptions',
       events: 'Events',
+      calls: 'Calls',
       tables: 'Tables',
       load: 'Load',
       tailnet: 'Tailnet',
       lan: 'LAN',
       desktop: 'Desktop',
-      pocket: 'Pocket',
     })
     expect([...INLINE_PAGES].sort()).toEqual(['desktop', 'disk', 'garage', 'lan', 'load', 'tables', 'tailnet'])
   })

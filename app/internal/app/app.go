@@ -17,9 +17,11 @@ import (
 	"time"
 
 	appfeature "patrol/features/app"
+	"patrol/features/autorebase"
 	busfeature "patrol/features/bus"
 	claudefeature "patrol/features/claude"
 	cmuxfeature "patrol/features/cmux"
+	dbfeature "patrol/features/db"
 	"patrol/features/docker"
 	errorsfeature "patrol/features/errors"
 	"patrol/features/events"
@@ -344,6 +346,16 @@ func readSections(p config.Parser) (*sections, error) {
 	return &s, errors.Join(errs[:]...)
 }
 
+// WallSettingChanges are the last limit changes of the settings that move checks wall times, newest first.
+func (a *App) WallSettingChanges(ctx context.Context, limit int) ([]tracker.SettingChange, error) {
+	changes, err := a.Tracker.SettingChanges(ctx, []string{issuesfeature.Name, machinefeature.Name}, limit)
+	if err != nil {
+		return nil, fmt.Errorf("wall settings: %w", err)
+	}
+
+	return changes, nil
+}
+
 // useRoles builds the grant table of the compiled features and hands it to the page's config.
 func (a *App) useRoles(s *sections) (err error) {
 	if a.Roles, err = roles.New(s.man); err != nil {
@@ -405,6 +417,7 @@ func (a *App) build(ctx context.Context, bundle iofs.FS) error {
 	a.Patrol.SetChecks(a.Checks)
 	a.Patrol.SetStandby(a.Standby)
 	a.useModules(s)
+	a.setConfigViews()
 	a.Patrol.SetDevkube(a.Devkube)
 	a.Patrol.SetProposals(a.Proposals, a.ProposalHooks)
 	a.Sessions.OnLost = a.Patrol.LostConversation
@@ -416,6 +429,25 @@ func (a *App) build(ctx context.Context, bundle iofs.FS) error {
 	a.setProviders(setJira(s.jira, a.auth))
 
 	return nil
+}
+
+// setConfigViews gives patrol the loaded config.yml and the file as it is now, both read the same way.
+func (a *App) setConfigViews() {
+	y, ok := a.Config.(*config.YAML)
+	if !ok {
+		return
+	}
+
+	a.Patrol.SetConfigViews(
+		func() (*web.ConfigView, error) { return ConfigViewOf(y) },
+		func() (*web.ConfigView, error) {
+			disk, err := config.Load(config.File(a.Paths.Root))()
+			if err != nil {
+				return nil, fmt.Errorf("config view: %w", err)
+			}
+
+			return ConfigViewOf(disk)
+		})
 }
 
 // buildParts makes the stores and clients the config sets up, from the paths and database.
@@ -553,7 +585,8 @@ func (a *App) useModules(s *sections) {
 	a.Patrol.Use(jirafeature.Declaration())
 	a.Patrol.Use(gitlabfeature.Declaration())
 	a.Patrol.Use(rolloutsfeature.Declaration())
-	a.Patrol.Use(prompts.Declaration())
+	a.Patrol.Use(autorebase.Declaration())
+	a.Patrol.Use(prompts.New(a.Patrol, a.Paths.Root).Module())
 	a.Patrol.Use(securityfeature.New(a.Patrol, securityfeature.Deps{Proposals: a.Proposals, Hooks: a.ProposalHooks}).Module())
 	a.Patrol.Use(events.New(a.Patrol, events.Config{JournalKeep: s.patrol.JournalKeep, ChatterKeep: s.patrol.ChatterKeep}).Module())
 	a.Patrol.Use(busfeature.New(a.Patrol, busfeature.Config{Work: a.Paths.Work, Attempts: s.patrol.DeliveryAttempts,
@@ -581,10 +614,14 @@ func (a *App) useModules(s *sections) {
 		cmuxfeature.Config{Hooks: s.patrol.UI.CmuxHooks, EventsRetry: s.patrol.EventsRetry, DockEvery: s.patrol.DockEvery})
 	cm.OnSettled(func() { a.Patrol.RunNow(dispatch.JobSessionUpkeep) })
 	a.Patrol.Use(cm.Module())
-	a.Patrol.Use(page.New(a.Patrol, cm).Module())
+	pg := page.New(a.Patrol, cm)
+	a.Patrol.Use(pg.Module())
 
 	rsec, _ := s.secs.Section(remotefeature.Name).(*remotefeature.Section)
 	a.Patrol.Use(remotefeature.New(a.Patrol, rsec, a.Paths.Run).Module())
+
+	dsec, _ := s.secs.Section(dbfeature.Name).(*dbfeature.Section)
+	a.Patrol.Use(dbfeature.New(a.Patrol, dsec, patrol.DBSocket).Module())
 	a.Patrol.Use(appfeature.New(a.Patrol).Module())
 }
 

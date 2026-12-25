@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testArea } from '../../fixtures/test-board'
+import { resetFolds } from '../../lib/fold'
 import { setTeam } from '../../lib/roster'
 import { Conversation } from './conversation'
 
@@ -157,7 +158,7 @@ describe('the banter', () => {
     render(<Conversation c={testArea('keeper', { runs: [run] })} id="banter" />)
     fireEvent.click(screen.getByRole('button', { name: /a\.md/ }))
     expect(screen.queryByText('in-patch')).toBeNull()
-    expect(runMock).toHaveBeenCalledWith('wide', { route: 'patrol%23run-2' })
+    expect(runMock).toHaveBeenCalledWith('bridge', { route: 'patrol%23run-2' })
   })
 
   it('draws a reset as a divider between the turns before and after it, and hides none', () => {
@@ -256,6 +257,23 @@ describe('the banter', () => {
     await waitFor(() => expect(container.querySelectorAll('li[id^="said-"]')).toHaveLength(25))
     expect(bantMock).toHaveBeenLastCalledWith('keeper', `${now - 99}:said:1`, expect.any(AbortSignal))
     expect(screen.queryByText(/Show more/)).toBeNull()
+  })
+
+  it('opens the folded Banter for a run anchor', async () => {
+    resetFolds()
+    const run: Run = {
+      id: 2,
+      area: 'keeper',
+      kind: 'message',
+      started: now - 50,
+      ended: now - 40,
+      result: 'answer',
+      output: { result: 'answer', report: 'done' },
+      outcome: {},
+    }
+    location.hash = '#/team/keeper#run-2'
+    const { container } = render(<Conversation c={testArea('keeper', { runs: [run] })} id="banter" fixed={false} />)
+    await waitFor(() => expect(container.querySelector('#run-2')).not.toBeNull())
   })
 
   it('draws Show more as the last row, under the list', () => {

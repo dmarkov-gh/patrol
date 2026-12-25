@@ -17,7 +17,7 @@ early. Start the verdict with that real age and judge each signal by it.
 Every check of a deploy resumes one conversation. Unless an earlier check here did, read each MR's card
 `_work/tasks/<KEY>/task.md` and what the ref changed, and look where that change would break first; a later check compares
 with the numbers seen before. Read the change with literal values: `scripts/patrol repos-sync <repo>` (run alone as
-a plain command, never chained after `date` or anything else; a line it prints does not stop the check; it refreshes
+a plain command, never chained after `date` or anything else; a line it prints (`dirty`, `off default`, `fetch fail` and the like) does not stop the check, and the verdict summary names it; it refreshes
 the checkout, so read origin refs and tags as they are, never `git fetch`), then the previous release `<prev>`: a branch → `base`, else `origin/<default>`; a tag → the newest
 ReplicaSet of `kubectl --context CTX -n NS get rs -l SEL -o wide` (SEL the pod selector from `local:k8s`) whose image tag is not
 the ref, none → `git -C REPOS/<repo> describe --tags --abbrev=0 <ref>^`. Then `git -C REPOS/<repo> log --stat
@@ -58,6 +58,20 @@ whether or not it can be shown as new; or, from pods the service's selector pick
 release's logs or is a burst with numbers. On stage, `ok` with the message and its count in a point: a message
 from pods outside the selector; a group not in the diff with no earlier logs to compare. On prod a new message, or a
 burst of a known one, is off.
+
+Three exceptions override the WARN/ERROR rule; where none applies, it stands as written.
+
+- Expected response: before judging a group, set aside its lines that match a response `local:k8s` lists as expected
+  (service, method, path, status). They are `ok`, in the diff or not, with their count in a point, unless that count is
+  clearly above the old window's (by the metrics per status when the old pods' logs are gone): then they are judged with
+  the rest. The group's other lines are judged by the other rules.
+- Unchanged WARN: a WARN group, even from a changed function or with no earlier logs, is `ok` with its count in a point
+  when its message text and call line did not change and the same metrics signal (status, route) is not clearly above the
+  pre-deploy window.
+- No runtime change: when `<prev>..<ref>` holds no code that runs differently and no config, dependency, migration or
+  image change (docs, skill files, spec descriptions and comment-only generated code do not count), a WARN or ERROR group
+  is not off while error rate, p95 and pods stay within the old window; the summary and a point still name it with its
+  count.
 
 End with exactly one command, never printing secrets:
 

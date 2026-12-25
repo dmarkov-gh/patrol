@@ -11,13 +11,13 @@ import { usePersistent } from '../../lib/store'
 import { PageHead } from '../../ui/page-head'
 import { Peek } from '../../ui/peek'
 import { Empty, Section, titleClass } from '../../ui/section'
-import { FLASH } from '../../ui/widget'
+import { FLASH, OpenLink } from '../../ui/widget'
 import { shownRows } from '../../lib/rows'
 
 import type { Tone } from '../../lib/types'
 
 export type StepperGroup = {
-  id: 'yours' | 'work' | 'queued' | 'closed'
+  id: 'yours' | 'work' | 'queued' | 'landed' | 'closed'
   title: string
   tone?: Tone
   count?: ReactNode // replaces `n`, as `2/4` against a limit
@@ -56,6 +56,7 @@ function HeadSearch({ id }: { id: string }) {
       <input
         ref={field}
         type="search"
+        data-page-search
         value={query}
         onChange={e => setQuery(e.target.value)}
         onBlur={() => setOpen(false)}
@@ -67,12 +68,13 @@ function HeadSearch({ id }: { id: string }) {
         }}
         placeholder="#ID or title"
         aria-label="Search by #ID or title"
-        className="ml-1 h-6 min-w-0 flex-1 rounded-md border border-line bg-bg px-2 text-[12px] font-normal tracking-normal normal-case outline-none focus:border-accent/60"
+        className="ml-1 h-6 min-w-0 flex-1 rounded-md border border-line bg-bg px-2 text-12 font-normal tracking-normal normal-case outline-none focus:border-accent/60"
       />
     )
   return (
     <button
       type="button"
+      data-page-search
       title="Search by #ID or title"
       aria-label="Search by #ID or title"
       onClick={() => setOpen(true)}
@@ -95,7 +97,7 @@ function Ticker({ lines, speaker }: { lines: string[]; speaker?: ReactNode }) {
   }, [lines.length])
   const line = lines[n % lines.length]
   return (
-    <div className="-mt-1 flex h-6 min-w-0 items-center gap-1.5 px-3 text-[11.5px] text-mute">
+    <div className="-mt-1 flex h-6 min-w-0 items-center gap-1.5 px-3 text-meta text-mute">
       {speaker && <span className="flex flex-none">{speaker}</span>}
       <span className="relative h-5 min-w-0 flex-1 overflow-hidden">
         <AnimatePresence initial={false} mode="popLayout">
@@ -127,14 +129,14 @@ function Head({ g }: { g: StepperGroup }) {
         <span aria-hidden className="text-faint">
           ·
         </span>
-        <span className="text-[12px] whitespace-nowrap text-faint">{count}</span>
+        <span className="text-12 whitespace-nowrap text-faint">{count}</span>
         {g.fold && g.n > FOLD_MIN && <HeadSearch id={g.fold} />}
       </h2>
     )
   return (
     <h2 className="flex h-9 items-center gap-2 px-3">
       <span className={clsx('min-w-0 truncate', titleClass(true))}>{g.title}</span>
-      <span className="text-[12px] whitespace-nowrap text-faint">{count}</span>
+      <span className="text-12 whitespace-nowrap text-faint">{count}</span>
     </h2>
   )
 }
@@ -146,10 +148,11 @@ export function QueuedItem({ r }: { r: QueuedRow }) {
   const card = !before && r.peek
   const row = (
     <a
+      data-list-row
       href={r.to}
       title={card ? undefined : (r.tip ?? r.title)}
       className={clsx(
-        'block min-w-0 text-[12px]',
+        'block min-w-0 text-12',
         r.run && 'flex-1',
         before ? 'hover:bg-hover/60' : clsx('rounded-lg px-3 hover:bg-hover/50', r.run ? '-ml-3' : '-mx-3'),
       )}
@@ -157,9 +160,9 @@ export function QueuedItem({ r }: { r: QueuedRow }) {
       <div className="flex h-7 min-w-0 items-center gap-2">
         <span className={clsx('flex-none font-mono text-accent', !before && REF)}>{r.refText}</span>
         <span className="min-w-0 flex-1 truncate">{r.title}</span>
-        {r.end && <span className="flex flex-none items-center gap-1.5 text-[11px]">{r.end}</span>}
+        {r.end && <span className="flex flex-none items-center gap-1.5 text-time">{r.end}</span>}
       </div>
-      {r.note && <span className="block truncate pb-1 text-[11px] text-mute">{r.note}</span>}
+      {r.note && <span className="block truncate pb-1 text-time text-mute">{r.note}</span>}
     </a>
   )
   const link = card ? (
@@ -232,11 +235,12 @@ export function FoldRows<T>({
           <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-faint" />
           <input
             type="search"
+            data-page-search
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder="#ID or title"
             aria-label="Search by #ID or title"
-            className="h-7 min-w-0 flex-1 rounded-lg border border-line bg-bg pr-2 pl-7 text-[12px] outline-none focus:border-accent/60"
+            className="h-7 min-w-0 flex-1 rounded-lg border border-line bg-bg pr-2 pl-7 text-12 outline-none focus:border-accent/60"
           />
         </label>
       )}
@@ -247,7 +251,7 @@ export function FoldRows<T>({
             type="button"
             onClick={() => setAll(!all)}
             className={clsx(
-              'h-7 cursor-pointer rounded-lg px-2 text-[12px] hover:bg-hover hover:text-fg',
+              'h-7 cursor-pointer rounded-lg px-2 text-12 hover:bg-hover hover:text-fg',
               before ? 'text-mute' : 'text-accent',
             )}
           >
@@ -298,7 +302,7 @@ export function ExpandedStepper({ prefix, groups }: { prefix: string; groups: St
               <p
                 title={g.note}
                 className={clsx(
-                  'px-3 pb-1 text-[11.5px] leading-snug text-mute',
+                  'px-3 pb-1 text-meta leading-snug text-mute',
                   panel ? 'truncate' : 'line-clamp-3 break-words',
                 )}
               >
@@ -315,7 +319,7 @@ export function ExpandedStepper({ prefix, groups }: { prefix: string; groups: St
 
 const total = (groups: StepperGroup[]) => groups.reduce((n, g) => n + g.n, 0)
 
-// The wide overview's Board: one full-width card of the groups.
+// A Bridge leader page's Board block: the groups, its head opening the Board page.
 export function StepperCard({
   prefix,
   groups,
@@ -328,7 +332,17 @@ export function StepperCard({
   right?: ReactNode
 }) {
   return (
-    <Section id={prefix} title="Board" count={total(groups) || 'empty'} right={right} overview open={open}>
+    <Section
+      id={prefix}
+      title="Board"
+      count={total(groups) || 'empty'}
+      right={
+        <>
+          {right}
+          <OpenLink to={open} label="Board" />
+        </>
+      }
+    >
       <ExpandedStepper prefix={prefix} groups={groups} />
     </Section>
   )
@@ -345,7 +359,7 @@ export function StepperPage({ prefix, groups, right }: { prefix: string; groups:
   return (
     <div className="flex min-w-0 flex-col">
       <PageHead title="Board" right={right} />
-      <div className={clsx(!panel && 'card overflow-hidden')}>
+      <div data-sub-block="Board" className={clsx(!panel && 'card overflow-hidden')}>
         <ExpandedStepper prefix={prefix} groups={groups} />
       </div>
     </div>

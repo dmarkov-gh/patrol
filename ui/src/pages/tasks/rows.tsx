@@ -34,19 +34,24 @@ export function taskRow(t: TaskRow) {
   return (
     <div
       key={t.key}
-      className="relative flex min-h-[47px] w-full min-w-0 flex-none items-center gap-2 px-3 py-1 text-[12.5px] transition-colors hover:bg-hover motion-reduce:transition-none"
+      className="relative flex min-h-[47px] w-full min-w-0 flex-none items-center gap-2 px-3 py-1 text-12h transition-colors hover:bg-hover motion-reduce:transition-none"
     >
       <span className="flex size-4 flex-none items-center justify-center">
         <Dot tone={t.tone} />
       </span>
-      <span className="flex-none font-mono text-[11.5px] text-mute">{t.key}</span>
+      <span className="flex-none font-mono text-meta text-mute">{t.key}</span>
       <div className="min-w-0 flex-1">
-        <a href={href('task', t.key)} title={t.line} className="block truncate after:absolute after:inset-0">
+        <a
+          data-list-row
+          href={href('task', t.key)}
+          title={t.line}
+          className="block truncate after:absolute after:inset-0"
+        >
           {t.summary}
         </a>
         <EpicRefLink e={t.in_epic} />
       </div>
-      {right && <span className="flex-none text-[11.5px] whitespace-nowrap">{right}</span>}
+      {right && <span className="flex-none text-meta whitespace-nowrap">{right}</span>}
     </div>
   )
 }

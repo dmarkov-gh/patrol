@@ -76,7 +76,8 @@ type LANStepView struct {
 }
 
 // DeviceView is one paired phone or admitted desktop browser, by kind; times are unix seconds, Transport is a phone's,
-// serve or lan, Until is when its token stops working unused, and Passkey says whether it registered one.
+// serve or lan, Until is when its token stops working unused, Passkey says whether it registered one and Push whether it
+// turned notifications on.
 type DeviceView struct {
 	ID        int64  `json:"id"`
 	Kind      string `json:"kind"`
@@ -88,6 +89,8 @@ type DeviceView struct {
 	LastSeen  int64  `json:"last_seen"`
 	Until     int64  `json:"until"`
 	Passkey   bool   `json:"passkey"`
+	Push      bool   `json:"push,omitempty"`
+	PushError string `json:"push_error,omitempty"`
 }
 
 // PairingView is the open pairing: its transport, its end and the phone that claimed it; never its key or code.

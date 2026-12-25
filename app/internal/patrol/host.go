@@ -21,8 +21,11 @@ import (
 	"patrol/internal/dispatch"
 	"patrol/internal/features"
 	"patrol/internal/issueflow"
+	"patrol/internal/journal"
 	"patrol/internal/roles"
+	"patrol/internal/selfrelease"
 	"patrol/internal/session"
+	"patrol/internal/store"
 	"patrol/internal/tasks"
 	"patrol/internal/tracker"
 	"patrol/internal/usage"
@@ -499,14 +502,28 @@ func (p *Patrol) StopWork(ctx context.Context, s *session.Session) (bool, error)
 // resendTimeout bounds the resend of unsent messages, which outlives its caller.
 const resendTimeout = time.Minute
 
-// TickItems advances the item steps, takes new items and the inspector's reviews, and resends unsent messages.
+// TickItems advances the item steps, takes new items and the inspector's reviews, shows the decision asks whose land the
+// running build now holds, and resends unsent messages.
 func (p *Patrol) TickItems(ctx context.Context) {
 	p.runner.Tick(ctx)
 
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resendTimeout)
 	defer cancel()
 
+	p.releaseLanded(rctx)
 	p.resendTells(rctx)
+}
+
+// releaseLanded shows the user the decision asks held for a land, after the runner's tick cleared the build waits.
+func (p *Patrol) releaseLanded(ctx context.Context) {
+	n, err := p.areaRuns().ReleaseLanded(ctx)
+	if err != nil {
+		p.board.Errorf(ctx, "release-landed", "  asks about landed changes: %v", err)
+	}
+
+	if n > 0 {
+		p.Push(keyMoves, keyAreas)
+	}
 }
 
 // PublishItemSteps starts the foreman's next tasks and publishes the steward's state, the reviews and the leaders.
@@ -517,7 +534,7 @@ func (p *Patrol) TickAreas(ctx context.Context, start bool) error {
 	return p.areaRunner().Tick(ctx, start)
 }
 
-// AnswerAsk answers an agent's ask: `ID done|refused|reply[ -- TEXT]`.
+// AnswerAsk answers an agent's ask: `ID done|refused|reply|option KEY[ -- TEXT]`.
 func (p *Patrol) AnswerAsk(ctx context.Context, arg string) error { return p.answerAsk(ctx, arg) }
 
 // AreaClear hides an agent's conversation on the page and in its next brief.
@@ -572,6 +589,78 @@ func (p *Patrol) IssueCommand(ctx context.Context, cmd, arg string) error {
 
 // DeleteIssue erases the issue in arg.
 func (p *Patrol) DeleteIssue(ctx context.Context, arg string) error { return p.deleteIssue(ctx, arg) }
+
+var (
+	errDeputyPage  = errors.New("the deputy's level and standing decisions change only on patrol's page")
+	errDeputyLevel = errors.New("the deputy's level is off, 1, 2 or 3")
+)
+
+// SetDeputyLevel stores the deputy's level, off, 1, 2 or 3, on a command of the page alone.
+func (p *Patrol) SetDeputyLevel(ctx context.Context, level string) error {
+	if commandID(ctx) == "" {
+		return errDeputyPage
+	}
+
+	n := slices.Index([]string{modeOffArg, "1", "2", "3"}, strings.TrimSpace(level))
+	if n < 0 {
+		return errDeputyLevel
+	}
+
+	return p.tracker.SetDeputyLevel(ctx, n)
+}
+
+// fromPage runs a write of what the deputy reads on a command of the page alone.
+func fromPage(ctx context.Context, write func() error) error {
+	if commandID(ctx) == "" {
+		return errDeputyPage
+	}
+
+	return write()
+}
+
+// AddDeputyStanding stores a standing decision of the user.
+func (p *Patrol) AddDeputyStanding(ctx context.Context, decision string) error {
+	return fromPage(ctx, func() error {
+		_, err := p.tracker.AddDeputyStanding(ctx, decision)
+
+		return err
+	})
+}
+
+// DropDeputyStanding ends a standing decision.
+func (p *Patrol) DropDeputyStanding(ctx context.Context, id int64) error {
+	return fromPage(ctx, func() error { return p.tracker.EndDeputyStanding(ctx, id) })
+}
+
+// DeputyPass settles the approvers' runs an earlier process left, then runs the deputy over the issues' asks and stalled
+// steps; nothing while patrol stops.
+func (p *Patrol) DeputyPass(ctx context.Context) error {
+	if p.stopping.Load() || p.runner == nil {
+		return nil
+	}
+
+	_, rejected := p.limitRejected(ctx, session.RoutePatrol)
+
+	return errors.Join(p.recoverJudgements(ctx), p.runner.DeputyPass(ctx, issueflow.Around{
+		Behind: func(ctx context.Context) (int, error) {
+			rev := p.runningRev()
+			if rev == "" {
+				return 0, nil
+			}
+
+			return selfrelease.Behind(ctx, p.paths.Root, rev)
+		},
+		Intake:  p.readIntake().On(ctx, tracker.RoleSteward),
+		Held:    rejected || p.usageHeld(session.RoutePatrol) != "" || p.reloadAwaited(),
+		Limited: func(agent string) bool { return p.judgeLimited(ctx, agent) },
+		Judge:   p.judge,
+	}))
+}
+
+// NoteDeputyAnswer compares the user's answer e with the approvers' verdicts on its ask, through q.
+func (p *Patrol) NoteDeputyAnswer(ctx context.Context, q store.Querier, e *journal.Event) error {
+	return tracker.NoteDeputyAnswer(ctx, q, e)
+}
 
 // IssueLanes lists the lane paths of gone or settled issues with a lane dir or branch left.
 func (p *Patrol) IssueLanes(ctx context.Context) ([]string, error) {

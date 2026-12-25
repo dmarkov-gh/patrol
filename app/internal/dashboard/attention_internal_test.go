@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"patrol/internal/dispatch"
+	"patrol/internal/features"
 	"patrol/internal/mrwatch"
 	"patrol/internal/tasks"
 	"patrol/internal/tracker"
@@ -36,9 +37,16 @@ func TestPartClass(t *testing.T) {
 		{tracker.StateAsking, "", tracker.StepCode, ClassYou},
 		{tracker.StateWaiting, tracker.WaitUserAction, tracker.StepCI, ClassYou},
 		{tracker.StateWaiting, tracker.WaitFeature, tracker.StepChecks, ClassWork},
+		{tracker.StateWaiting, tracker.WaitDeferred, tracker.StepDraft, ClassAway},
 	} {
 		x := &tracker.Item{ID: 1, State: c.state, Waiting: tracker.Waiting{Reason: c.wait}}
-		if got := NewSidePart(x, tracker.NewestStep{Step: c.step}, time.Now(), DefaultLimits().StallAfter).Class; got != c.want {
+
+		step := tracker.NewestStep{Step: c.step}
+		if c.wait == tracker.WaitDeferred {
+			step.Ended = 1
+		}
+
+		if got := NewSidePart(x, step, time.Now(), DefaultLimits().StallAfter).Class; got != c.want {
 			t.Errorf("%s %s %q: class %s, want %s", c.state, c.wait, c.step, got, c.want)
 		}
 	}
@@ -107,9 +115,44 @@ func TestMergeBlock(t *testing.T) {
 		{"both", mrwatch.MROut{MergeStatus: unresolved, Unresolved: 4}, "no approval · 4 open threads"},
 		{"one thread", mrwatch.MROut{Approvals: 1, MergeStatus: unresolved, Unresolved: 1}, "1 open thread"},
 		{"mergeable", mrwatch.MROut{Approvals: 1, MergeStatus: "mergeable"}, ""},
+		{"no review", mrwatch.MROut{NoReview: true, MergeStatus: "mergeable"}, ""},
+		{"running pipeline", mrwatch.MROut{Pipeline: new("running"), MergeStatus: unresolved, Unresolved: 4}, "ci"},
+		{"failed pipeline", mrwatch.MROut{Pipeline: new("failed")}, "ci failed"},
+		{"lost approval", mrwatch.MROut{Unapproved: true, MergeStatus: unresolved, Unresolved: 1}, "approval reset · 1 open thread"},
 	} {
 		if got := mergeBlock(&c.mr); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestTeamState(t *testing.T) {
+	t.Parallel()
+
+	ann := []string{"ann"}
+
+	for _, c := range []struct {
+		name        string
+		mr          mrwatch.MROut
+		label, tone string
+	}{
+		{"draft over a failed pipeline", mrwatch.MROut{Draft: true, Pipeline: new("failed")}, "MR draft", features.ToneYou},
+		{"failed over threads", mrwatch.MROut{Pipeline: new("failed"), MergeStatus: statusThreads, Unresolved: 2}, "ci failed", features.ToneFail},
+		{"canceled", mrwatch.MROut{Pipeline: new("canceled")}, "ci failed", features.ToneFail},
+		{"running over threads", mrwatch.MROut{Pipeline: new("running"), MergeStatus: statusThreads, Unresolved: 2}, "ci", features.ToneWork},
+		{"pending", mrwatch.MROut{Pipeline: new("pending")}, "ci", features.ToneWork},
+		{"threads over no reviewer", mrwatch.MROut{MergeStatus: statusThreads, Unresolved: 1}, "1 open thread", features.ToneTeam},
+		{"threads that do not block the merge", mrwatch.MROut{MergeStatus: "not_approved", Unresolved: 2, Reviewers: ann},
+			"2 open threads", features.ToneTeam},
+		{"no reviewer", mrwatch.MROut{Pipeline: new("success")}, "no reviewer", features.ToneYou},
+		{"manual passes", mrwatch.MROut{Pipeline: new("manual"), Reviewers: ann}, "awaits review", features.ToneTeam},
+		{"skipped passes", mrwatch.MROut{Pipeline: new("skipped"), Reviewers: ann}, "awaits review", features.ToneTeam},
+		{"approved without a reviewer", mrwatch.MROut{Approvals: 1}, "awaits review", features.ToneTeam},
+		{"no review repo", mrwatch.MROut{NoReview: true}, "awaits review", features.ToneTeam},
+		{"lost approval without a reviewer", mrwatch.MROut{Unapproved: true}, "approval reset", features.ToneTeam},
+	} {
+		if label, tone := teamState(&c.mr); label != c.label || tone != c.tone {
+			t.Errorf("%s: %q %s, want %q %s", c.name, label, tone, c.label, c.tone)
 		}
 	}
 }

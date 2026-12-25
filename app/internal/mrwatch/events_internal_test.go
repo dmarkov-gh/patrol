@@ -47,12 +47,23 @@ func TestEvents(t *testing.T) {
 	known.Todo = []Thread{{ID: 7, Note: 8, Last: "bob"}}
 	threadPrev := known.Snapshot()
 
+	approvedPrev := prev
+	approvedPrev.ApprovedBy = []string{"bob", "eve"}
+	lost := func(cause string) []Event {
+		return []Event{{Kind: KindUnapproved, Text: "!12 pictures approval by bob, eve reset" + cause}}
+	}
+
 	tests := []struct {
 		name   string
 		mutate func(*MR)
 		prev   *Snapshot
 		want   []Event
 	}{
+		{name: "lost approval", mutate: func(*MR) {}, prev: &approvedPrev, want: lost("")},
+		{name: "lost by GitLab's rebase", mutate: func(m *MR) { m.Own = true }, prev: &approvedPrev,
+			want: lost(": GitLab's rebase changed the diff")},
+		{name: "lost by a conflict rebase", mutate: func(m *MR) { m.Resolved = true }, prev: &approvedPrev,
+			want: lost(": patrol pushed a rebase with conflicts resolved")},
 		{name: "first sight", mutate: func(*MR) {}, prev: nil, want: nil},
 		{name: "merged", mutate: func(m *MR) { m.State = "merged" }, prev: &prev,
 			want: []Event{{Action: true, Kind: KindState, Text: "!12 pictures merged"}}},

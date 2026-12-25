@@ -661,8 +661,10 @@ func AnswerRef(ctx context.Context, q store.Querier, ref string, at int64) (int6
 	return id, nil
 }
 
-// prunable are the ended rows of no live item or task, open conversation or open reply; the bounds are failed and settled.
+// prunable are the ended rows of no live item or task, open conversation or open reply, without the answered decision
+// asks and their replies; the bounds are failed and settled.
 const prunable = `FROM delivery WHERE kind NOT IN ('proposal', 'instruction')
+	AND id NOT IN (` + answeredDecisions + `) AND reply_to NOT IN (` + answeredDecisions + `)
 	AND (item = 0 OR NOT EXISTS (SELECT 1 FROM item WHERE item.id = delivery.item))
 	AND (task = '' OR NOT EXISTS (SELECT 1 FROM task WHERE task.key = delivery.task))
 	AND id NOT IN (SELECT reply_to FROM delivery WHERE reply_to > 0 AND transport IN ('queued', 'delivered'))
@@ -1124,7 +1126,7 @@ func (s *Subject) match() (where string, args []any) {
 }
 
 // About is the rows of a conversation kind or of an item's comments about s, oldest first, each with the replies that answer it;
-// a reply is no row of its own.
+// a reply is no row of its own, and a subject To the user leaves out the rows held from them.
 //
 //nolint:gocritic // a Subject is passed as a literal
 func About(ctx context.Context, q store.Querier, s Subject) ([]Thread, error) {
@@ -1148,6 +1150,10 @@ func About(ctx context.Context, q store.Querier, s Subject) ([]Thread, error) {
 		where += ` AND d.recipient = ?`
 
 		args = append(args, s.To)
+	}
+
+	if s.To == SubscriberUser {
+		where += ` AND d.not_before <= unixepoch()`
 	}
 
 	if s.At > 0 {
@@ -1207,10 +1213,12 @@ func withReplies(ctx context.Context, q store.Querier, roots []Thread) ([]Thread
 const AnswerClosed = "-"
 
 // Question is a question row with the reply that answers it; Answered is 0 while it is open. A closed one reads
-// AnswerKey AnswerClosed. ReplyBody, ReplyText and ReplyTree are the reply's body and its payload's text and tree.
+// AnswerKey AnswerClosed. ReplyBody, ReplyText and ReplyTree are the reply's body and its payload's text and tree;
+// ReplySender is who answered an item's question and ReplyBasis the JSON basis of the deputy's answer, "" for none.
 type Question struct {
 	ID, Item, Step, At, Answered                                              int64
 	Task, Body, Options, AnswerKey, ReplyBody, ReplyText, ReplyTree, Findings string
+	ReplySender, ReplyBasis                                                   string
 }
 
 func taskQuestionQuery() string {
@@ -1265,13 +1273,14 @@ func ItemQuestions(ctx context.Context, q store.Querier, item int64) ([]Question
 		var x Question
 
 		err := sc.Scan(&x.ID, &x.Item, &x.Step, &x.At, &x.Body, &x.Options, &x.Answered, &x.AnswerKey, &x.ReplyText, &x.ReplyTree,
-			&x.Findings)
+			&x.Findings, &x.ReplySender, &x.ReplyBasis)
 
 		return x, err
 	}, `SELECT q.id, q.item, coalesce(q.payload ->> 'step', 0), q.at, `+bodyOf("q.")+`, `+optionsOf("q.")+`, `+ended("q.")+`,
 		CASE WHEN q.conversation = 'open' THEN '' WHEN q.conversation = 'closed' THEN '`+AnswerClosed+`'
 		     ELSE coalesce(r.blocks ->> '$.answer.option', '') END,
-		coalesce(r.payload ->> 'text', ''), coalesce(r.payload ->> 'tree', ''), coalesce(q.payload -> 'findings', '')
+		coalesce(r.payload ->> 'text', ''), coalesce(r.payload ->> 'tree', ''), coalesce(q.payload -> 'findings', ''),
+		coalesce(r.sender, ''), coalesce(r.payload -> 'basis', '')
 		FROM delivery q LEFT JOIN delivery r ON r.reply_to = q.id AND r.kind = 'reply'
 		WHERE q.kind = 'question' AND q.channel <> 'call' AND q.item > 0 AND q.item = ? ORDER BY q.id`, item)
 }
@@ -1317,6 +1326,28 @@ func Calls(ctx context.Context, q store.Querier, ids []int64) (map[int64]CallRow
 	}
 
 	return out, nil
+}
+
+// CheckCall is an answered expert call's question and answer.
+type CheckCall struct{ Question, Answer string }
+
+// CheckCalls are the item's calls from sender to recipient answered at or after since, in the order answered.
+func CheckCalls(ctx context.Context, q store.Querier, item int64, sender, recipient string, since int64) ([]CheckCall, error) {
+	calls, err := store.All(ctx, q, func(sc store.Scanner) (CheckCall, error) {
+		var c CheckCall
+
+		err := sc.Scan(&c.Question, &c.Answer)
+
+		return c, err
+	}, `SELECT `+bodyOf("q.")+`, `+bodyOf("r.")+`
+		FROM delivery q JOIN delivery r ON r.reply_to = q.id AND r.kind = 'reply'
+		WHERE q.kind = 'question' AND q.channel = ? AND q.item = ? AND q.sender = ? AND q.recipient = ? AND r.at >= ?
+		ORDER BY r.id`, ChannelCall, item, sender, recipient, since)
+	if err != nil {
+		return nil, fmt.Errorf("calls of #%d: %w", item, err)
+	}
+
+	return calls, nil
 }
 
 // QuestionRow is the item, options and conversation of the item question id; store.ErrNotFound when there is none.
@@ -1403,6 +1434,7 @@ type Action struct {
 	State, Answer                           string
 	URL                                     string // the `page` fact of the ask
 	Shots                                   int    // its file refs
+	Question                                *QuestionBlock
 }
 
 // ActionFilter narrows Actions: ID one row, Item the rows of an item, Agent the item-less rows the agent sent, Open the
@@ -1440,10 +1472,14 @@ func Actions(ctx context.Context, q store.Querier, f ActionFilter) ([]Action, er
 	}
 
 	return store.All(ctx, q, func(sc store.Scanner) (Action, error) {
-		var a Action
+		var (
+			a Action
+			b Blocks
+		)
 
 		err := sc.Scan(&a.ID, &a.Sender, &a.Run, &a.Item, &a.Bind, &a.At, &a.Body, &a.Command, &a.Dir, &a.Tried, &a.State,
-			&a.Answer, &a.AnsweredAt, &a.URL, &a.Shots)
+			&a.Answer, &a.AnsweredAt, &a.URL, &a.Shots, column(&b))
+		a.Question = b.Question
 
 		return a, err
 	}, `SELECT a.id, a.sender, a.about_run, a.item, coalesce(json_extract(a.payload, '$.bind'), ''), a.at, `+bodyOf("a.")+`,
@@ -1453,23 +1489,31 @@ func Actions(ctx context.Context, q store.Querier, f ActionFilter) ([]Action, er
 			WHEN 'done' THEN 'done' WHEN 'refused' THEN 'refused' ELSE 'answered' END END,
 		coalesce(json_extract(r.payload, '$.text'), ''), a.answered_at,
 		coalesce(a.blocks ->> '$.facts.page', ''),
-		(SELECT count(*) FROM json_each(a.blocks, '$.refs') WHERE value ->> '$.kind' = '`+RefFile+`')
+		(SELECT count(*) FROM json_each(a.blocks, '$.refs') WHERE value ->> '$.kind' = '`+RefFile+`'), a.blocks
 		FROM delivery a LEFT JOIN delivery r ON r.reply_to = a.id AND r.kind = 'reply'
 		WHERE a.kind = 'action' AND a.recipient = 'user' `+where+`ORDER BY a.id`, args...)
 }
 
-// OpenAction is the action id, with its Sender, Item, Bind, Body, Command and Dir, while the user has not answered it;
-// store.ErrNotFound when there is none.
-func OpenAction(ctx context.Context, q store.Querier, id int64) (Action, error) {
+// OpenAction is the action id, with its Sender, Item, Bind, Body, Command, Dir and Question, while the user has not
+// answered it, with held one not shown to them yet too; store.ErrNotFound when there is none.
+func OpenAction(ctx context.Context, q store.Querier, id int64, held bool) (Action, error) {
+	waits := waitsForUser("")
+	if held {
+		waits = `recipient = 'user' AND conversation = 'open'`
+	}
+
 	return store.One(ctx, q, func(sc store.Scanner) (Action, error) {
+		var b Blocks
+
 		a := Action{ID: id}
 
-		err := sc.Scan(&a.Sender, &a.Item, &a.Bind, &a.Body, &a.Command, &a.Dir)
+		err := sc.Scan(&a.Sender, &a.Item, &a.Bind, &a.Body, &a.Command, &a.Dir, column(&b))
+		a.Question = b.Question
 
 		return a, err
 	}, `SELECT sender, item, coalesce(json_extract(payload, '$.bind'), ''), `+bodyOf("")+`,
-		`+commandOf("")+`, coalesce(blocks ->> '$.commands[0].dir', '')
-		FROM delivery WHERE id = ? AND kind = 'action' AND `+waitsForUser(""), id)
+		`+commandOf("")+`, coalesce(blocks ->> '$.commands[0].dir', ''), blocks
+		FROM delivery WHERE id = ? AND kind = 'action' AND `+waits, id)
 }
 
 // OpenActionDup tells whether the item, or the agent for an item-less ask, has an open action to the user with the same
@@ -1612,15 +1656,35 @@ func ExtendCheck(ctx context.Context, q store.Querier, id int64, text string) er
 	return nil
 }
 
-// ArmCheck marks the open check id as having its event subscription.
-func ArmCheck(ctx context.Context, q store.Querier, id int64) error {
-	_, err := store.Exec(ctx, q, `UPDATE delivery SET payload = json_set(payload, '$.armed', json('true'))
-		WHERE id = ? AND kind = 'action' AND conversation = 'open'`, id)
+// ArmCheck marks the open check id as having its event subscription: events past after count, and sub is the standing
+// subscription of a counted one, else 0.
+func ArmCheck(ctx context.Context, q store.Querier, id, after, sub int64) error {
+	_, err := store.Exec(ctx, q, `UPDATE delivery SET payload = json_set(payload, '$.armed', json('true'), '$.after', ?, '$.sub', ?)
+		WHERE id = ? AND kind = 'action' AND conversation = 'open'`, after, sub, id)
 	if err != nil {
 		return fmt.Errorf("arm %d: %w", id, err)
 	}
 
 	return nil
+}
+
+// CountCheck adds the event seq to the counted ones of the open check id, once, and returns how many there are.
+func CountCheck(ctx context.Context, q store.Querier, id, seq int64) (seen int, err error) {
+	_, err = store.Exec(ctx, q, `UPDATE delivery
+		SET payload = json_set(payload, '$.seen', json_insert(coalesce(json_extract(payload, '$.seen'), json('[]')), '$[#]', ?))
+		WHERE id = ? AND kind = 'action' AND conversation = 'open'
+			AND NOT EXISTS (SELECT 1 FROM json_each(payload, '$.seen') WHERE value = ?)`, seq, id, seq)
+	if err != nil {
+		return 0, fmt.Errorf("count of %d: %w", id, err)
+	}
+
+	seen, err = store.One(ctx, q, scanOne[int], `SELECT coalesce(json_array_length(payload, '$.seen'), 0) FROM delivery
+		WHERE id = ?`, id)
+	if err != nil {
+		return 0, fmt.Errorf("count of %d: %w", id, err)
+	}
+
+	return seen, nil
 }
 
 // DueCheck queues the open check id for its agent's run from the unix time due on.

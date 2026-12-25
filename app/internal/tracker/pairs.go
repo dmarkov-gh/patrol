@@ -54,7 +54,7 @@ func pairRules() []placeRule {
 			Test:     "TestResolvedGolden",
 		},
 		{
-			File:     "app/internal/agents/agents.yml",
+			File:     agentRows,
 			Rule:     "with `.claude/agents/*.md`: a prompt file has a row and a step, expert or area row has its prompt file",
 			TestFile: agentsTest,
 			Test:     "TestRowsMatchAgentFiles",
@@ -98,6 +98,13 @@ func pairRules() []placeRule {
 			Rule:     "a command the page posts from `ui/src` is a page command a module declares: add both, or neither",
 			TestFile: "app/internal/uisync/commands_test.go",
 			Test:     "TestUICommandsArePageCommands",
+		},
+		{
+			File: "Makefile",
+			Rule: "with the build constraints of the Go files under `app/`: `VET_PKGS` lists the package of every file " +
+				"`app-lint` does not read (`!preview` or cgo-only)",
+			TestFile: "app/internal/vetpkgs/vetpkgs_internal_test.go",
+			Test:     "TestAppVetCoversUntaggedFiles",
 		},
 	}
 }

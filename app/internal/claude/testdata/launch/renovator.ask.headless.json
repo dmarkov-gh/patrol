@@ -24,7 +24,9 @@
     "SCHEMA",
     "--settings",
     "SETTINGS",
-    "--strict-mcp-config"
+    "--strict-mcp-config",
+    "--mcp-config",
+    "{\"mcpServers\":{\"browser\":{\"args\":[\"-c\",\"cd 'ROOT/_work/team/renovator/runs/run' \\u0026\\u0026 exec cmux browser repl mcp --session ask-renovator-1\"],\"command\":\"zsh\"}}}"
   ],
   "cwd": "ROOT",
   "tools": [
@@ -36,6 +38,7 @@
     "Edit",
     "WebSearch",
     "WebFetch",
+    "mcp__browser__*",
     "StructuredOutput"
   ],
   "disallowed_tools": [
@@ -47,6 +50,9 @@
     "Edit",
     "Write",
     "NotebookEdit"
+  ],
+  "mcp": [
+    "browser"
   ],
   "plugins": {
     "cc-plugin-sec-default@builtin": false,

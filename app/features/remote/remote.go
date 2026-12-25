@@ -59,6 +59,13 @@ const (
 	keyID       = "id"
 	keyVia      = "transport"
 	devices     = "remote_devices"
+	tablePush   = "remote_push"
+	tableKey    = "remote_push_key"
+	tableRow    = "remote_push_row"
+	// notifyEvery is how often the waiting rows are looked at, and presentWithin how long after the page's last beat the
+	// user counts as on it.
+	notifyEvery   = 10 * time.Second
+	presentWithin = 2 * time.Minute
 	// tailnetOff is the file under the run directory that keeps the tailnet entry off; none means on.
 	tailnetOff = "remote-tailnet-off"
 
@@ -95,6 +102,7 @@ func Row() sdk.Entry {
 			{Kind: sdkremote.KindForgot, Keys: []string{keyID, keyLogin, "by"}},
 			{Kind: sdkremote.KindAct, Keys: []string{"action", "target", keyOutcome, keyID, "device", keyLogin, keyNode, keyVia}},
 			{Kind: sdkremote.KindPasskey, Keys: []string{keyID, keyLogin, keyNode}},
+			{Kind: sdkremote.KindPush, Keys: []string{keyID, keyOutcome, "status", "what", "rows", "groups"}},
 			{Kind: sdkremote.KindLANCheck, Keys: []string{keyStep, keyOutcome, keyCheck, keyError}},
 			{Kind: sdkremote.KindLANUp, Keys: []string{keyHost, keyAddr, keyInterface}},
 			{Kind: sdkremote.KindLANDown, Keys: []string{keyReason}},
@@ -218,10 +226,12 @@ func New(h Host, sec *Section, run string) *Remote {
 
 	r := &Remote{h: h, sec: sec, t: t, switched: make(chan struct{}, 1), offMark: filepath.Join(run, tailnetOff), every: statusEvery,
 		view: RemoteView{State: StateOff, Host: sec.Host, Addr: sec.Addr, On: on, Off: off}}
-	st := sdkremote.SQLDevices(func() sdkremote.TxQuerier { return h.Store(Name).Write() },
-		func() store.Querier { return h.Store(Name).Read() })
-	r.devices = sdkremote.NewDevices(st, r.record, func() { h.Push(KeyRemote) }, time.Now)
+
+	write, read := func() sdkremote.TxQuerier { return h.Store(Name).Write() }, func() store.Querier { return h.Store(Name).Read() }
+	r.devices = sdkremote.NewDevices(sdkremote.SQLDevices(write, read), r.record, func() { h.Push(KeyRemote) }, time.Now)
 	r.devices.SetWindow(time.Duration(sec.ConfirmMinutes) * time.Minute)
+	r.devices.SetPush(sdkremote.SQLPush(write, read), sec.PushContact,
+		func(ctx context.Context) bool { return r.on(ctx) && r.View().State == StateRunning })
 	r.lan = newLAN(h, sec, run, r.devices, r.record)
 
 	if w := h.Web(); w != nil {
@@ -238,12 +248,12 @@ func Declaration() sdk.Module {
 	match := map[string][]string{keyFeature: {Name}}
 
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
-		Keeps: sdk.Owned{Tables: []string{devices}, Entries: []string{".run/" + lanDir, ".run/" + tailnetOff}},
+		Keeps: sdk.Owned{Tables: []string{devices, tablePush, tableKey, tableRow}, Entries: []string{".run/" + lanDir, ".run/" + tailnetOff}},
 		Commands: []sdk.Command{
-			sdk.PageCommand(CmdTailnetOn), sdk.PageCommand(CmdTailnetOff),
-			sdk.PageCommand(CmdLANMake), sdk.PageCommand(CmdLANRemove),
-			sdk.PageCommand(CmdLANCheck, sdk.Field("sha256", sdk.ArgDigest)),
-			sdk.PageCommand(CmdLANOn), sdk.PageCommand(CmdLANOff),
+			sdk.PageCommand(CmdTailnetOn).MacOnly(), sdk.PageCommand(CmdTailnetOff).MacOnly(),
+			sdk.PageCommand(CmdLANMake).MacOnly(), sdk.PageCommand(CmdLANRemove).MacOnly(),
+			sdk.PageCommand(CmdLANCheck, sdk.Field("sha256", sdk.ArgDigest)).MacOnly(),
+			sdk.PageCommand(CmdLANOn).MacOnly(), sdk.PageCommand(CmdLANOff).MacOnly(),
 		},
 		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: JobRemote, Rank: 450, Class: sdk.JobClassLoop, Label: "Remote",
 			Does: []string{
@@ -284,13 +294,13 @@ func (r *Remote) Module() sdk.Module {
 
 	for i := range m.Subscriptions {
 		off := m.Subscriptions[i].Kind == kindOff
-		m.Subscriptions[i].Run = func(context.Context, store.Querier, *journal.Event) error {
+		m.Subscriptions[i].Run = func(ctx context.Context, tx store.Querier, _ *journal.Event) error {
 			var err error
 
 			if off {
 				r.lan.off()
 				// Written here too: a quick off and on would leave the loop nothing to see.
-				err = r.markOff("")
+				err = errors.Join(r.markOff(""), r.devices.DropPush(ctx, tx))
 			}
 
 			r.lan.entry.wake()
@@ -337,6 +347,11 @@ func (r *Remote) board(ctx context.Context) (RemoteView, error) {
 		v.Devices = append(v.Devices, DeviceView{ID: d.ID, Kind: d.Kind, Transport: string(d.Transport), Name: d.Name, Login: d.Login,
 			Node: d.Node, Created: d.Created, LastSeen: d.LastSeen, Until: d.Until().Unix(),
 			Passkey: d.HasPasskey()})
+
+		if state, ok := dv.Pushed[d.ID]; ok {
+			last := &v.Devices[len(v.Devices)-1]
+			last.Push, last.PushError = true, state.Failed
+		}
 	}
 
 	v.Pairing = PairingView{Open: dv.Pairing.Open, Transport: string(dv.Pairing.Transport), Expires: dv.Pairing.Expires}
@@ -504,6 +519,7 @@ func (r *Remote) serve(ctx context.Context) {
 
 	var wg sync.WaitGroup
 
+	wg.Go(func() { r.notify(sctx) })
 	wg.Go(func() {
 		r.watch(sctx, cancel)
 		<-sctx.Done()
@@ -532,6 +548,31 @@ func (r *Remote) serve(ctx context.Context) {
 func (r *Remote) record(ctx context.Context, e *journal.Event) {
 	if _, err := journal.Record(ctx, r.h.Store(Name).Write(), e); err != nil {
 		r.h.Failf(ctx, Name+"-journal", "remote: journal %s: %v", e.Kind, err)
+	}
+}
+
+// notify sends the phones the rows that wait for the user, until ctx ends.
+func (r *Remote) notify(ctx context.Context) {
+	tick := time.NewTicker(notifyEvery)
+	defer tick.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+
+		rows, err := sdkremote.Waiting(ctx, r.h.Store(Name).Read())
+		if err == nil {
+			web := r.h.Web()
+			err = r.devices.Notify(ctx, rows, web != nil && web.UserSeen(presentWithin),
+				sdkremote.ServeTransport(r.sec.Host))
+		}
+
+		if err != nil && ctx.Err() == nil {
+			r.h.Failf(ctx, Name+"-push", "remote: notifications: %v", err)
+		}
 	}
 }
 

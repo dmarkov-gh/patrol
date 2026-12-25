@@ -197,22 +197,22 @@ func configRead(args []string) bool {
 	return false
 }
 
-// ownTree is the worker worktree that holds the session's cwd, else the cwd.
-func ownTree(env *Env) string {
+// ownTree is the worker worktree that holds the session's cwd, else the cwd; worker tells them apart.
+func ownTree(env *Env) (tree string, worker bool) {
 	rel, err := filepath.Rel(realPath(env.Repos), realPath(env.Cwd))
 	if err != nil || env.Repos == "" || strings.HasPrefix(rel, "..") {
-		return env.Cwd
+		return env.Cwd, false
 	}
 
 	left := strings.Split(rel, string(filepath.Separator))
 
 	for k := 0; k+3 <= len(left); k++ {
 		if left[k] == ".claude" && left[k+1] == "worktrees" {
-			return filepath.Join(realPath(env.Repos), filepath.Join(left[:k+3]...))
+			return filepath.Join(realPath(env.Repos), filepath.Join(left[:k+3]...)), true
 		}
 	}
 
-	return env.Cwd
+	return env.Cwd, false
 }
 
 func fixupRewrites(args []string, i int, val string, hasEq bool) bool {
@@ -356,8 +356,8 @@ func judgeGit(words []word, env *Env, dir string, envSet, strict bool) Decision 
 			return Decision{Verdict: Allow, Reason: "patrol policy: a worker's commit in its own worktree"}
 		}
 
-		own := ownTree(env)
-		if !inside || realPath(dir) == realPath(env.Cwd) || (own != env.Cwd && within(dir, own)) {
+		own, worker := ownTree(env)
+		if !inside || realPath(dir) == realPath(env.Cwd) || (worker && within(dir, own)) {
 			return Decision{} // a worker's own worktree, the repo root or a foreign dir: Claude Code's rules decide
 		}
 

@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"crypto/rand"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,11 +17,9 @@ import (
 	"time"
 
 	"patrol/internal/cmux"
+	"patrol/internal/preview"
 	"patrol/internal/session"
 )
-
-//go:embed previewshift.js
-var shiftScript string
 
 var (
 	errShifted          = errors.New("preview shift: a block moved or resized")
@@ -239,7 +236,7 @@ func readShift(ctx context.Context, repl, origin, route string, gauge sleepGauge
 	ectx, cancel := context.WithTimeout(ctx, diffTimeout)
 	defer cancel()
 
-	code := strings.TrimSpace(shiftScript) + "(" + string(args) + ")"
+	code := strings.TrimSpace(preview.ShiftScript) + "(" + string(args) + ")"
 	start := time.Now()
 
 	raw, err := cmux.ReplEval(ectx, &cmux.Repl{Session: repl, Code: code, Timeout: diffTimeout, MaxOutput: diffMaxOutput})

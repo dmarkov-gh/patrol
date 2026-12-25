@@ -339,7 +339,7 @@ func answerRow(id, at int64, text string, files []Attachment) *FeedComment {
 	return &FeedComment{ID: feedAnswer + id, TS: at, Who: tracker.AuthorUser, Kind: kindAnswered, Text: text, Files: files}
 }
 
-// askAnswerRow is the user's answer: its key, label and wait, then its text and uploads.
+// askAnswerRow is the user's or the deputy's answer: its key, label, wait and grounds, then its text and uploads.
 func askAnswerRow(a *tracker.Ask, up map[int64][]tracker.Artifact) *FeedComment {
 	label := ""
 
@@ -351,9 +351,12 @@ func askAnswerRow(a *tracker.Ask, up map[int64][]tracker.Artifact) *FeedComment 
 		}
 	}
 
-	head := a.AnswerKey + " — " + label + " · waited " + span(a.Answered-a.At)
+	head := joinSet(" · ", a.AnswerKey+" — "+label, "waited "+span(a.Answered-a.At), a.Grounds())
+	who := cmp.Or(a.By, tracker.AuthorUser)
+	row := answerRow(a.ID, a.Answered, joinSet("\n", head, a.AnswerText), filesOf(up[feedAnswer+a.ID], byWho(who)))
+	row.Who = who
 
-	return answerRow(a.ID, a.Answered, joinSet("\n", head, a.AnswerText), filesOf(up[feedAnswer+a.ID], "You"))
+	return row
 }
 
 func actionAnswerRow(a *tracker.Action) *FeedComment {
@@ -624,6 +627,8 @@ func eventLine(kind tracker.Kind, e *journal.Event, changes, asleep []string) *F
 		l.What, l.Text = "wrote", payloadWord(p, "kind")+" v"+payloadWord(p, "version")
 	case tracker.EventRebased:
 		l.What, l.Text = "rebased", e.Text
+	case tracker.EventGranted:
+		l.What, l.Text = "allowed files", strings.Join(payloadStrs(p, "files"), " · ")
 	default:
 		l.What, l.Text, l.Tone = outcomeWords(kind, e, p)
 	}

@@ -1,5 +1,6 @@
 Expert call from the coder of item #7; answer once, patrol records the question and your answer.
 Read-only: read files and run read-only commands; never edit, commit, build, start a server or call `scripts/patrol ask`; every Bash call is one plain command: no `cd` (the cwd already is patrol's root), pipe, `2>&1` or `;`/`&&` chain, and no redirect; `scripts/patrol issue show` takes several IDs.
+Quote a glob in a flag (`--include='*.go'`, `--exclude='*_test.go'`): zsh fails a bare one with `no matches found`.
 Answer `answer`: `answer` is the decision or finding in one or two sentences; `why` the facts that settle it, each with `path:line` or the caller's evidence; `flip` the finding that would change it and how to check it cheaply; `risks` what it can break and how to notice. Answer `unsure` when the facts do not settle it: `answer` names what is missing.
 Only work outside the question that names the change to make and has evidence (seen twice, or it cost the user a correction, a wait or a refusal, or a check fails; never a guessed cause) goes into `issues` of the answer: `title` one imperative line, `body` what happened, where with `path:line`, and what done looks like, both in your session's language; never run `scripts/patrol issue add`. A measurement, research, a manual check or a guess is no issue: put it into `risks` or `answer`.
 

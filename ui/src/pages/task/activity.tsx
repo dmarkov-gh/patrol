@@ -205,7 +205,7 @@ function Files({ taskKey, it }: { taskKey: string; it: Extract<Item, { kind: 'ta
             href={url}
             target="_blank"
             rel="noreferrer"
-            className="relative z-10 inline-flex h-7 max-w-[16rem] items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-[12px] hover:bg-hover"
+            className="relative z-10 inline-flex h-7 max-w-[16rem] items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-12 hover:bg-hover"
           >
             <FileText className="size-3.5 flex-none text-mute" />
             <span className="min-w-0 truncate">{name}</span>
@@ -237,7 +237,7 @@ function Talk({ taskKey, it }: { taskKey: string; it: Extract<Item, { kind: 'tal
       title={
         <span className="flex items-baseline gap-1.5">
           <span>{who.label}</span>
-          <span className="text-[11.5px] font-normal text-faint">
+          <span className="text-meta font-normal text-faint">
             {toWhom(it)} · <Age epoch={it.ts} />
           </span>
         </span>
@@ -245,7 +245,7 @@ function Talk({ taskKey, it }: { taskKey: string; it: Extract<Item, { kind: 'tal
     >
       {it.text && (
         <Fold>
-          <Md className="max-w-[60rem] text-[13px]">{it.text}</Md>
+          <Md className="max-w-[60rem] text-body">{it.text}</Md>
         </Fold>
       )}
       {it.ask && it.ask.options.length > 0 && (
@@ -332,25 +332,27 @@ function placeholderOf(detail: TaskDetail | null, firstRun: boolean) {
   return firstRun && !detail?.call ? 'Planner reads it when it starts' : undefined
 }
 
-// `bare` leaves the card to the caller, who frames it.
+// `bare` leaves the card to the caller, who frames it; `short` keeps only the rows, for a low pane.
 export function Activity({
   t,
   taskKey,
   detail,
   bare,
+  short,
 }: {
   t?: TaskRow
   taskKey: string
   detail: TaskDetail | null
   bare?: boolean
+  short?: boolean
 }) {
   const panel = usePanel()
   const firstRun = !!t?.can.start
   const line = callLine(detail, firstRun)
   const locked = chatLock(t, detail)
   const events = useContext(TaskFixture)?.events
-  return (
-    <div id="t-activity" className={clsx(!panel && !bare && 'card overflow-hidden')}>
+  const head = (
+    <>
       <div className={clsx('flex items-start gap-2 border-b border-line', panel ? 'px-3 py-2' : 'px-4 py-2.5')}>
         <div className="min-w-0 flex-1">
           <Composer
@@ -376,7 +378,7 @@ export function Activity({
       {line && (
         <div
           className={clsx(
-            'border-b border-line py-1.5 text-[11.5px]',
+            'border-b border-line py-1.5 text-meta',
             panel ? 'px-3' : 'px-4',
             detail?.call === 'running' ? 'text-work' : 'text-mute',
           )}
@@ -384,6 +386,11 @@ export function Activity({
           {line}
         </div>
       )}
+    </>
+  )
+  return (
+    <div id="t-activity" className={clsx(!panel && !bare && 'card overflow-hidden')}>
+      {!short && head}
       <Timeline
         filter={{ task: taskKey }}
         families="activity:family"

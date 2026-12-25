@@ -47,6 +47,7 @@ const (
 	AskShip    = "ship"
 	AskThreads = "threads"
 	AskDone    = "done"
+	AskCI      = "ci"
 	AskBlocked = "blocked"
 	AskTriage  = "triage"
 	AskCap     = "cap"
@@ -102,6 +103,7 @@ type Input struct {
 	StepAsks     []tracker.StepAsk // an issue's open asks to the user, each bound to a step
 	Unanswered   []tracker.Comment
 	Changed      []string // the worktree's files against main
+	Stops        []string // changed files that are links or alter what stops tests
 	Tree         string   // the worktree's tree as it stands
 	Base         string   // the main commit an issue's worktree sits on; empty for a part
 	SameReview   int64    // the newest review step whose snapshot, moved onto Base, is the tree with the same local/ edits; 0: none
@@ -129,9 +131,11 @@ type Input struct {
 	Proposals     int         // a part's proposals the user has neither applied nor rejected
 	Moved         []MovedFile // an issue's waiting proposals of files outside git whose live file changed since
 	RejectedAt    int64       // when the user last rejected one of a part's proposals
+	AppliedAt     int64       // when a part's proposal was last applied and committed; 0 during a stopped rebase
 
 	ChecksRetriedAfter int64 // the newest step when a leader's checks retry carried text; 0 for none
 	AcceptRetrySeq     int64 // the feed seq of the newest retry not made by patrol, the only one that voids an accept
+	OthersRetriedAfter int64 // the newest step when that retry was asked for; 0 for none
 
 	AcceptedNotes []contract.Finding // the findings the user accepted at Ship
 
@@ -139,6 +143,7 @@ type Input struct {
 	BuildFailed string // the error of the reload after the land, which no later retry has answered
 
 	GateReplay *tracker.GateReplay // the gate replay of Tree; nil when there is none yet
+	DeputyVoid bool                // the rules or the user's level no longer allow the newest answer, the deputy's Land
 
 	Pull *tracker.Pull // the pull request the issue lands; nil for none
 
@@ -206,17 +211,32 @@ func MovedNote(m MovedFile) string {
 
 func movedPrefix(id int64) string { return fmt.Sprintf("Proposal %d: ", id) }
 
-// Delta is the newest earlier review round with a verdict; Base is the main commit that round sat on, Whole why the
-// whole change is reviewed again ("" for a delta review), Back why the change went back to code after that round.
+// Cause names why the whole change is reviewed again.
+type Cause string
+
+// The causes; a conflict or a missing base also starts a new conversation.
+const (
+	CauseConflict Cause = "conflict"
+	CauseNoBase   Cause = "no_base"
+	CauseCard     Cause = "card"
+	CauseAnswer   Cause = "answer"
+)
+
+// Delta is the newest earlier review round with a verdict: Base its main commit, Whole why all is reviewed again,
+// CardSince its start when the card changed after it, Back why the change went back to code.
 type Delta struct {
 	Step     int64              `json:"step"`
 	Round    int                `json:"round,omitempty"`
 	Base     string             `json:"base,omitempty"`
 	Findings []contract.Finding `json:"findings"`
+	Routed   []contract.Finding `json:"routed,omitempty"` // of every earlier round, not to check or raise again
 	Removed  []string           `json:"removed,omitempty"`
 	Whole    string             `json:"whole,omitempty"`
+	Cause    Cause              `json:"cause,omitempty"`
 	Back     string             `json:"back,omitempty"`
 	Last     bool               `json:"last,omitempty"` // the launch is the last review round before rounds_steward
+
+	CardSince int64 `json:"card_since,omitempty"`
 }
 
 // Next is the item's next move.
@@ -235,7 +255,8 @@ func Next(in *Input) Decision {
 
 func launch(in *Input, step string) Decision {
 	d := Decision{Kind: Launch, Step: step, Role: roleOf(step)}
-	d.Tier = in.Item.Shape.Tier(d.Role)
+	sh := in.shape()
+	d.Tier = sh.Tier(d.Role)
 
 	// The editor's configured model serves edit and answer-edit; a part's draft writes its texts anew on opus.
 	if step == tracker.StepDraft {

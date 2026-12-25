@@ -12,7 +12,8 @@ import (
 )
 
 // sessionCalls is a database where session S has a passed call at 5, a journal event at 10, an allowed call at 12
-// answered ok, a journal event at 20, an allowed call at 25 and a denied call, which journals call.denied at once.
+// answered ok, a journal event at 20, an allowed call at 25, an MCP call at 26 and a denied call, which journals
+// call.denied at once.
 func sessionCalls(t *testing.T) *sql.DB {
 	t.Helper()
 
@@ -28,6 +29,7 @@ func sessionCalls(t *testing.T) *sql.DB {
 		`INSERT INTO call (at, session, command, verdict, reason, result) VALUES (12, 'S', 'git log', 'allow', '', 'ok')`,
 		`INSERT INTO event (at, kind, actor, session) VALUES (20, 'session.idle', 'patrol', 'S')`,
 		`INSERT INTO call (at, session, command, verdict, reason) VALUES (25, 'S', 'ls -l', 'allow', '')`,
+		`INSERT INTO call (at, session, tool, command, verdict, reason) VALUES (26, 'S', 'mcp__x__read', '{}', '', '')`,
 		`INSERT INTO call (at, session, command, verdict, reason) VALUES (13, 'S', 'rm x', 'deny', 'no')`,
 		`INSERT INTO call (at, session, command, verdict, reason) VALUES (15, 'other', 'ls', 'pass', '')`,
 	} {
@@ -66,6 +68,11 @@ func TestJournalListSessionCalls(t *testing.T) {
 
 	if got[2].Seq >= 0 || got[3].Seq >= 0 || got[2].Seq == got[3].Seq || got[2].Text != "git log" || got[3].Text != "ok" {
 		t.Errorf("call %+v and answer %+v want distinct negative seqs and their texts", got[2], got[3])
+	}
+
+	newest, err := journal.SessionCalls(t.Context(), j.DB, "S", 0, 0, 1)
+	if err != nil || len(newest) != 1 || newest[0].Text != "ls -l" {
+		t.Errorf("limit 1: %+v, %v; want the newest Bash call", newest, err)
 	}
 }
 

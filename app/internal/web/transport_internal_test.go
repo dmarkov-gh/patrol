@@ -146,9 +146,9 @@ func TestSecondTransportGetsThePhoneFilters(t *testing.T) {
 	serve, lan := serveSide(), lanSide()
 
 	rig.s.SetTransport(lan.t)
-	rig.s.SetModules([]features.Command{features.PageCommand("local"),
-		features.PageCommand(cmdDeliveryRead, features.Field("ids", features.ArgIDs)).OnTailnet()},
-		[]features.BoardSection{{Key: "rules", Routes: []string{"tasks"}}, {Key: leadersKey, Routes: []string{pocketRoute}}})
+	rig.s.SetModules([]features.Command{features.PageCommand("local").MacOnly(),
+		features.PageCommand(cmdDeliveryRead, features.Field("ids", features.ArgIDs))},
+		[]features.BoardSection{{Key: "rules", Routes: []string{"tasks"}}, {Key: leadersKey, Routes: []string{features.AllRoutes}}})
 
 	tokens := map[remote.TransportName]string{
 		serve.t.Name: pairAcross(t, rig.s, serve, lan), lan.t.Name: pairAcross(t, rig.s, lan, serve),
@@ -535,7 +535,7 @@ func (rig *phoneRig) filterStream(t *testing.T, token string) {
 	<-done
 
 	keys := firstFrame(t, out.String())
-	if got := string(keys[routesKey]); got != `["pocket"]` || keys["token"] != nil || keys["rules"] != nil {
+	if got := string(keys[routesKey]); got != `["tasks"]` || keys[tokenKey] != nil || keys["rules"] == nil {
 		t.Errorf("the stream reads %s: %s", got, out.String())
 	}
 }
@@ -566,9 +566,8 @@ func (rig *phoneRig) forgetsItself(t *testing.T, token string) {
 	t.Helper()
 
 	before, _ := rig.s.tail.devices.View(t.Context())
-	form := url.Values{"id": {strconv.FormatInt(before.Devices[0].ID, 10)}}
 
-	if w := rig.unsigned(t, token, forgetPath, form); w.Code != http.StatusOK {
+	if w := rig.unsigned(t, token, forgetPath, url.Values{}); w.Code != http.StatusOK {
 		t.Fatalf("forget: %d %q", w.Code, w.Body.String())
 	}
 

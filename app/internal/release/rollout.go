@@ -21,6 +21,7 @@ import (
 	"patrol/internal/rollouts"
 	"patrol/internal/session"
 	"patrol/internal/taskitem"
+	"patrol/internal/tasks"
 )
 
 // rolloutSHALen is the commit length shown in a stuck rollout's ref.
@@ -33,14 +34,15 @@ var (
 )
 
 // CheckRollouts records the deploys card items name, follows recorded deploys until they serve, then runs their
-// checks in rollout sessions, unless paused, and hands the verdicts on.
+// checks in rollout sessions, unless paused, hands the verdicts on and closes the items of done tasks by them.
 func (p *Releaser) CheckRollouts(ctx context.Context, now time.Time, paused bool, running map[string]map[string][]Runs) error {
-	errs := []error{p.recordCardRollouts(ctx), p.followDeploys(ctx, now), p.endStaleChecks(ctx, now)}
+	errs := []error{p.recordCardRollouts(ctx), p.followDeploys(ctx, now), p.endReleasedPicks(ctx, now, running),
+		p.endStaleChecks(ctx, now)}
 	if !paused {
 		errs = append(errs, p.startDueChecks(ctx, now))
 	}
 
-	errs = append(errs, p.routeVerdicts(ctx), p.settleWaiting(ctx, p.repoTags(), running))
+	errs = append(errs, p.routeVerdicts(ctx), p.closeLateItems(ctx), p.settleWaiting(ctx, p.repoTags(), running))
 
 	return errors.Join(errs...)
 }
@@ -96,7 +98,7 @@ func (p *Releaser) settleWait(ctx context.Context, cache *tagCache, list []*roll
 // settleHeld settles the part from the prod tag rollout deciding it; held: a prod tag rollout holds its merge.
 func (p *Releaser) settleHeld(ctx context.Context, cache *tagCache, list []*rollouts.Rollout, w RolloutWait) (held bool, err error) {
 	prod := slices.DeleteFunc(slices.Clone(list), func(o *rollouts.Rollout) bool {
-		return o.Env != p.kube.Envs.Prod || o.Repo != w.Repo || p.cfg.refKind(o.Ref) != refTag
+		return o.Env != p.kube.Envs.Prod || o.Repo != w.Repo || p.cfg.refKind(o.Repo, o.Ref) != refTag
 	})
 	if len(prod) == 0 {
 		return false, nil
@@ -120,7 +122,7 @@ func (p *Releaser) runningTag(ctx context.Context, cache *tagCache, list []*roll
 ) (string, error) {
 	for _, r := range running[path.Base(w.Repo)][p.kube.Envs.Prod] {
 		tag := cmp.Or(r.Tag, r.Version)
-		if r.Rolling || p.cfg.refKind(tag) != refTag {
+		if r.Rolling || p.cfg.refKind(w.Repo, tag) != refTag {
 			continue
 		}
 
@@ -271,7 +273,7 @@ func (p *Releaser) RolloutEvery(list []*rollouts.Rollout, now time.Time) time.Du
 			continue
 		}
 
-		if p.cfg.refKind(o.Ref) == refBranch && slices.ContainsFunc(o.Checks, func(c rollouts.Check) bool { return c.Verdict == "" }) {
+		if p.cfg.refKind(o.Repo, o.Ref) == refBranch && slices.ContainsFunc(o.Checks, func(c rollouts.Check) bool { return c.Verdict == "" }) {
 			return cfg.Every
 		}
 
@@ -360,12 +362,25 @@ func (p *Releaser) shellRollout(ctx context.Context, o *rollouts.Rollout, live b
 		return fmt.Errorf("rollout #%d: %w: profile %s, %s", o.ID, errNoTranscript, s.Profile, log)
 	}
 
-	cmds := []string{"claude --resume " + claudeID + " --fork-session"}
-	if live {
-		cmds = slices.Insert(cmds, 0, fmt.Sprintf("scripts/patrol rollout tail %d", o.ID))
+	name := o.Session() + ":fork"
+	m := p.sessions.Models().AgentProfile(roles.Rollout).Model
+
+	r, err := p.sessions.Resolve(&session.LaunchSpec{Role: roles.Rollout, Kind: roles.Session, Name: name,
+		Servers: m.MCP, Cwd: p.paths.Root})
+	if err != nil {
+		return err
 	}
 
-	script, err := p.sessions.ForkScript(o.Session()+":fork", s.Profile, p.paths.Root, cmds...)
+	args := claude.Launch(p.sessions.Roles(), "", claude.Interactive, &claude.Params{Cause: roles.Session, Role: roles.Rollout,
+		Model: m.Model, Effort: m.Effort, Name: name, Settings: r.Settings, MCP: r.MCP})
+	args = append(args, "--resume", claudeID, "--fork-session")
+
+	var before []string
+	if live {
+		before = []string{fmt.Sprintf("scripts/patrol rollout tail %d", o.ID)}
+	}
+
+	script, err := p.sessions.ForkScript(name, s.Profile, p.paths.Root, args, before...)
 	if err != nil {
 		return err
 	}
@@ -442,7 +457,7 @@ func (p *Releaser) recordCardRollout(ctx context.Context, c *card.Card, item *ca
 
 	text := fmt.Sprintf("rollout: %s %s runs %s with %s; patrol asks the user which checks to run, preselecting %s (rollout #%d): "+
 		"patrol closes its Next item once the rollout passes",
-		item.Env, item.Service, tag, row.URL, strings.Join(p.cfg.rolloutChecks(tag), ", "), id)
+		item.Env, item.Service, tag, row.URL, strings.Join(p.cfg.rolloutChecks(row.Repo, tag), ", "), id)
 
 	err = p.noteRollout(ctx, c.Key, mark, tag, text)
 	if err != nil {
@@ -490,7 +505,7 @@ func (p *Releaser) openRollout(ctx context.Context, key, url, env, ref, sha, job
 
 	d := rollouts.Deploy{Repo: r.Repo, Service: path.Base(r.Repo), Env: env, Ref: ref, SHA: sha, JobURL: jobURL}
 
-	if p.cfg.refKind(ref) == refBranch {
+	if p.cfg.refKind(r.Repo, ref) == refBranch {
 		if imgs, serr := p.specTags(ctx, env, d.Service); serr == nil {
 			d.Base = strings.Join(tags(imgs), ",")
 		}
@@ -562,6 +577,65 @@ func isActive(o *rollouts.Rollout) bool {
 	return o.Status == rollouts.Deploying || o.Status == rollouts.Choosing || o.Status == rollouts.Running
 }
 
+// endReleasedPicks ends each waiting stage tag pick whose version, or a newer one, prod already runs, and drops its Next item.
+func (p *Releaser) endReleasedPicks(ctx context.Context, now time.Time, running map[string]map[string][]Runs) error {
+	list, err := p.rollouts.List(ctx)
+	if err != nil {
+		return err
+	}
+
+	var errs []error
+
+	for _, o := range list {
+		if o.Status != rollouts.Choosing || o.Env != p.kube.Envs.Stage || p.cfg.refKind(o.Repo, o.Ref) != refTag {
+			continue
+		}
+
+		tag := p.releasedTag(o.Repo, o.Ref, running[o.Service][p.kube.Envs.Prod])
+		if tag == "" {
+			continue
+		}
+
+		why := "prod already runs " + tag
+
+		// Items first: a failure leaves the pick waiting for the next pass.
+		if err := p.closeItems(ctx, o, taskitem.StateDropped, why); err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		if err := p.rollouts.Overtaken(ctx, o.ID, why, now); err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		p.host.Sayf("  rollout #%d %s %s %s: %s", o.ID, o.Env, o.Service, o.Ref, why)
+	}
+
+	return errors.Join(errs...)
+}
+
+// releasedTag is a settled release tag of repo's project among runs no older than ref, else "".
+func (p *Releaser) releasedTag(repo, ref string, runs []Runs) string {
+	t := p.cfg.Release.For(repo)
+
+	want := t.Version(ref)
+	if want == nil {
+		return ""
+	}
+
+	for _, r := range runs {
+		tag := cmp.Or(r.Tag, r.Version)
+		if v := t.Version(tag); !r.Rolling && v != nil && slices.Compare(v, want) >= 0 {
+			return tag
+		}
+	}
+
+	return ""
+}
+
 // followDeploy moves one deploying, choosing or running rollout on by what its env serves; a failed look only shows a problem.
 func (p *Releaser) followDeploy(ctx context.Context, o *rollouts.Rollout, list []*rollouts.Rollout, now time.Time) error {
 	imgs, err := p.serving(ctx, o.Env, o.Service)
@@ -612,7 +686,7 @@ func (p *Releaser) awaitChoice(ctx context.Context, o *rollouts.Rollout, now tim
 // deployWant is the ref a deploy waits to serve, a branch with its commit.
 func (c *Config) deployWant(o *rollouts.Rollout) string {
 	want := o.Ref
-	if c.refKind(o.Ref) == refBranch && o.SHA != "" {
+	if c.refKind(o.Repo, o.Ref) == refBranch && o.SHA != "" {
 		want += "@" + o.SHA[:min(rolloutSHALen, len(o.SHA))]
 	}
 
@@ -647,7 +721,8 @@ func (c *Config) displacedBy(o *rollouts.Rollout, tags []string, list []*rollout
 
 // replacedTag is the ready release tag serving instead of a served tag deploy's ref, "" if a recorded deploy may.
 func (c *Config) replacedTag(o *rollouts.Rollout, tags []string, list []*rollouts.Rollout) string {
-	if o.Status != rollouts.Running && o.Status != rollouts.Choosing || c.refKind(o.Ref) != refTag || len(tags) == 0 || newerDeploy(o, list) {
+	if o.Status != rollouts.Running && o.Status != rollouts.Choosing || c.refKind(o.Repo, o.Ref) != refTag || len(tags) == 0 ||
+		newerDeploy(o, list) {
 		return ""
 	}
 
@@ -655,7 +730,7 @@ func (c *Config) replacedTag(o *rollouts.Rollout, tags []string, list []*rollout
 		return ""
 	}
 
-	i := slices.IndexFunc(tags, func(t string) bool { return c.refKind(t) == refTag })
+	i := slices.IndexFunc(tags, func(t string) bool { return c.refKind(o.Repo, t) == refTag })
 	if i < 0 {
 		return ""
 	}
@@ -663,13 +738,21 @@ func (c *Config) replacedTag(o *rollouts.Rollout, tags []string, list []*rollout
 	return tags[i]
 }
 
-// overtaken ends a tag deploy another tag replaced: superseded when that tag holds the ref, else off.
+// overtaken ends a tag deploy another tag replaced: superseded when that tag holds the ref or every MR is held, else off.
 func (p *Releaser) overtaken(ctx context.Context, o *rollouts.Rollout, tag string, now time.Time) error {
 	R, err := p.paths.Repo(o.Repo)
 
-	var in bool
+	var (
+		in   bool
+		held string
+	)
+
 	if err == nil {
 		in, err = contains(ctx, R, o.Ref, tag)
+	}
+
+	if err == nil && !in {
+		held, err = p.heldMRs(ctx, o, tag)
 	}
 
 	switch {
@@ -679,9 +762,66 @@ func (p *Releaser) overtaken(ctx context.Context, o *rollouts.Rollout, tag strin
 		return nil
 	case in:
 		return p.rollouts.Overtaken(ctx, o.ID, fmt.Sprintf("superseded by %s, which contains %s", tag, o.Ref), now)
+	case held != "":
+		return p.rollouts.Overtaken(ctx, o.ID, fmt.Sprintf("superseded by %s: %s", tag, held), now)
 	}
 
 	return p.rollouts.Stall(ctx, o.ID, rollouts.Off, fmt.Sprintf("replaced by %s, which lacks %s", tag, o.Ref), now, false)
+}
+
+// heldMRs says what holds each MR of o, the replacing tag or an unfailed finished rollout of the env; "" if one is not held.
+func (p *Releaser) heldMRs(ctx context.Context, o *rollouts.Rollout, tag string) (string, error) {
+	cards, err := p.cards.Load(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	list, err := p.rollouts.List(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	held := make([]string, 0, len(o.MRs))
+
+	for _, m := range o.MRs {
+		in, err := p.mergedIn(ctx, cards, m, tag)
+		if err != nil {
+			return "", err
+		}
+
+		if in {
+			held = append(held, "it contains the merged "+m.Key)
+
+			continue
+		}
+
+		i := slices.IndexFunc(list, func(x *rollouts.Rollout) bool {
+			return x.ID != o.ID && x.Env == o.Env && x.Status == rollouts.Done && !x.Failed() &&
+				slices.ContainsFunc(x.MRs, func(y rollouts.MR) bool { return y.URL == m.URL })
+		})
+		if i < 0 {
+			return "", nil
+		}
+
+		held = append(held, fmt.Sprintf("rollout #%d rolled out %s", list[i].ID, m.Key))
+	}
+
+	return strings.Join(held, ", "), nil
+}
+
+// mergedIn tells whether tag holds the merge commit of m's merged card row.
+func (p *Releaser) mergedIn(ctx context.Context, cards []card.Card, m rollouts.MR, tag string) (bool, error) {
+	_, row, ok := cardRow(cards, m.Key, m.URL)
+	if !ok || row.State != card.Merged || row.MergeSHA == "" {
+		return false, nil
+	}
+
+	R, err := p.paths.Repo(row.Repo)
+	if err != nil {
+		return false, err
+	}
+
+	return contains(ctx, R, row.MergeSHA, tag)
 }
 
 // displaced ends a branch deploy another tag replaced: superseded when that tag holds a commit of its merged MR,
@@ -695,18 +835,7 @@ func (p *Releaser) displaced(ctx context.Context, o *rollouts.Rollout, tag, text
 	}
 
 	for _, m := range o.MRs {
-		_, row, ok := cardRow(cards, m.Key, m.URL)
-		if !ok || row.State != card.Merged || row.MergeSHA == "" {
-			continue
-		}
-
-		R, err := p.paths.Repo(row.Repo)
-
-		var in bool
-		if err == nil {
-			in, err = contains(ctx, R, row.MergeSHA, tag)
-		}
-
+		in, err := p.mergedIn(ctx, cards, m, tag)
 		if err != nil {
 			p.host.Failf(ctx, "rollout:"+o.Service, "  rollout #%d: %v", o.ID, err)
 
@@ -741,7 +870,7 @@ func contains(ctx context.Context, repoDir, rev, tag string) (bool, error) {
 
 // displaceable is a branch deploy whose checks have not started, with ready tags to compare.
 func (c *Config) displaceable(o *rollouts.Rollout, tags []string) bool {
-	return c.refKind(o.Ref) == refBranch && len(tags) > 0 && (o.Status != rollouts.Running || o.Started() == nil)
+	return c.refKind(o.Repo, o.Ref) == refBranch && len(tags) > 0 && (o.Status != rollouts.Running || o.Started() == nil)
 }
 
 // newerDeploy tells that a later deploy of the same service and env is still recorded as active.
@@ -767,7 +896,7 @@ func (c *Config) servesDeploy(img image, o *rollouts.Rollout) bool {
 		return false
 	}
 
-	if c.refKind(o.Ref) == refBranch && o.SHA != "" && img.Commit != "" {
+	if c.refKind(o.Repo, o.Ref) == refBranch && o.SHA != "" && img.Commit != "" {
 		return strings.HasPrefix(o.SHA, img.Commit)
 	}
 
@@ -1019,13 +1148,26 @@ func (p *Releaser) startCheck(ctx context.Context, o *rollouts.Rollout, c *rollo
 		return fmt.Errorf("mkdir %s: %w", dir, err)
 	}
 
-	s := &session.Session{Name: o.Session(), Kind: session.KindRollout, Repo: o.Repo, Cwd: p.paths.Root, ClaudeID: o.ClaudeID,
+	claudeID := o.ClaudeID
+
+	// Two claudes on one conversation would write over each other.
+	chat, err := p.sessions.ChatOn(ctx, claudeID)
+	if err != nil {
+		return err
+	}
+
+	if chat != nil && chat.State == session.StateRunning {
+		claudeID = ""
+	}
+
+	s := &session.Session{Name: o.Session(), Kind: session.KindRollout, Repo: o.Repo, Cwd: p.paths.Root, ClaudeID: claudeID,
 		Profile: o.Profile}
 	if len(o.MRs) > 0 {
 		s.Task = o.MRs[0].Key
 	}
 
-	if err := p.rollouts.Start(ctx, o.ID, name, now); err != nil {
+	err = p.rollouts.Start(ctx, o.ID, name, now)
+	if err != nil {
 		return err
 	}
 
@@ -1162,7 +1304,7 @@ func (p *Releaser) route(ctx context.Context, o *rollouts.Rollout, c *rollouts.C
 // prod tag rollout. False when no part took it.
 func (p *Releaser) settlePart(ctx context.Context, o *rollouts.Rollout, c *rollouts.Check, url, text string) bool {
 	if c.Name == rollouts.Choice && c.Verdict == rollouts.Skipped {
-		return o.Env == p.kube.Envs.Prod && p.cfg.refKind(o.Ref) == refTag && p.host.RolloutSkipped(ctx, url, text)
+		return o.Env == p.kube.Envs.Prod && p.cfg.refKind(o.Repo, o.Ref) == refTag && p.host.RolloutSkipped(ctx, url, text)
 	}
 
 	settled, passed := p.rolloutSettled(o, c)
@@ -1180,6 +1322,75 @@ func (p *Releaser) closeDecided(ctx context.Context, o *rollouts.Rollout) error 
 	}
 
 	return nil
+}
+
+// closeLateItems closes the open rollout items of done tasks, those filed after the verdict included: the newest rollout
+// that picks an item decides it.
+func (p *Releaser) closeLateItems(ctx context.Context) error {
+	cards, err := p.lateCards(ctx)
+	if err != nil || len(cards) == 0 {
+		return err
+	}
+
+	list, err := p.rollouts.List(ctx)
+	if err != nil {
+		return err
+	}
+
+	var errs []error
+
+	decided := map[int64]bool{}
+
+	for _, o := range list {
+		for _, m := range o.MRs {
+			c, row, ok := cardRow(cards, m.Key, m.URL)
+			if !ok {
+				continue
+			}
+
+			item, ok := rolloutItem(c, &row, o.Env)
+			if !ok || decided[item.ID] {
+				continue
+			}
+
+			decided[item.ID] = true
+			one := *o
+			one.MRs = []rollouts.MR{m}
+			errs = append(errs, p.closeDecided(ctx, &one))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// lateCards are the cards with open rollout items whose stage or Jira status is done.
+func (p *Releaser) lateCards(ctx context.Context) ([]card.Card, error) {
+	cards, err := p.cards.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	st := p.cards.Tracker().Statuses
+
+	var late []card.Card
+
+	for i := range cards {
+		c := &cards[i]
+		if len(c.Rollouts) == 0 {
+			continue
+		}
+
+		stage, err := p.tasks.Stage(ctx, c.Key)
+		if err != nil {
+			return nil, err
+		}
+
+		if stage == tasks.StageDone || st.IsDone(c.Status) {
+			late = append(late, *c)
+		}
+	}
+
+	return late, nil
 }
 
 // closeItems closes in state, by patrol, each MR's rollout item that names the rollout's env and service.

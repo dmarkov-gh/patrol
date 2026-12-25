@@ -1,13 +1,17 @@
 package issueflow
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"patrol/internal/contract"
-	"patrol/internal/engine"
 	"patrol/internal/flow"
 	"patrol/internal/tracker"
 )
@@ -16,6 +20,41 @@ import (
 type sweepResult struct {
 	sweep Sweep
 	err   error
+}
+
+// sweepFor is the sweep the database keeps for the issue's lane state, else one it runs and keeps.
+func (r *Runner) sweepFor(ctx context.Context, id int64, at builtAt, took *prepTimes) *sweepResult {
+	key := r.previews.SweepKey()
+
+	kept, ok, err := r.t.StoredSweep(ctx, id)
+	if err != nil {
+		r.sayf("read the stored sweep of #%d: %v", id, err)
+	}
+
+	if ok && at.tree != "" && at.base != "" && kept.Tree == at.tree && kept.Base == at.base && kept.ScriptKey == key {
+		if _, serr := os.Stat(kept.File); serr == nil {
+			took.stored = true
+
+			return &sweepResult{sweep: Sweep{Report: kept.Report, File: kept.File, Empty: kept.Empty}}
+		}
+	}
+
+	// A new run rewrites the report file the row names.
+	if derr := r.t.DropSweep(ctx, id); derr != nil {
+		r.sayf("drop the stored sweep of #%d: %v", id, derr)
+	}
+
+	sw, err := r.previews.Sweep(ctx, Lane(id))
+	took.sweep = sw
+
+	if err == nil && sw.File != "" {
+		kept = tracker.StoredSweep{Tree: at.tree, Base: at.base, ScriptKey: key, Report: sw.Report, File: sw.File, Empty: sw.Empty}
+		if serr := r.t.SaveSweep(context.WithoutCancel(ctx), id, &kept); serr != nil {
+			r.sayf("keep the sweep of #%d: %v", id, serr)
+		}
+	}
+
+	return &sweepResult{sweep: sw, err: err}
 }
 
 // takeSweep is the issue's stored sweep for a design step, nil for any other step or none stored.
@@ -45,14 +84,10 @@ func (r *Runner) peekSweep(id int64, step string) *Sweep {
 	return &res.sweep
 }
 
-// sweptClean says the design step has nothing to look at: an empty sweep, no mockup, no design lines on the last code,
-// no blocker of the last design round and no changed stylesheet.
-func sweptClean(in *flow.Input, sw *Sweep) bool {
+// sweptClean says the design step has nothing to look at: an empty sweep, no mockup, no blocker of the last design
+// round, no design lines since the last clean one and no changed file the sweep cannot judge.
+func sweptClean(in *flow.Input, sw *Sweep, worktree string) bool {
 	if sw == nil || !sw.Empty || in.Item.Shape.Design == tracker.DesignMockup {
-		return false
-	}
-
-	if c := flow.LastEnded(in.Steps, tracker.StepCode); c != nil && len(c.Output.DesignLines) > 0 {
 		return false
 	}
 
@@ -60,39 +95,64 @@ func sweptClean(in *flow.Input, sw *Sweep) bool {
 		return false
 	}
 
-	return !slices.ContainsFunc(in.Changed, func(p string) bool { return strings.HasSuffix(p, ".css") })
+	return !designLinesOpen(in.Steps) && !slices.ContainsFunc(in.Changed, func(p string) bool { return unswept(worktree, p) })
 }
 
-// closeSwept ends the design step clean without a designer session, notes it on the issue and ends the preview.
-func (r *Runner) closeSwept(ctx context.Context, in *flow.Input, d *flow.Decision, sw *Sweep) error {
-	i := &in.Item
-	r.tickHolds = nil
+// designLinesOpen says a code step ended after the last clean design step left design lines.
+func designLinesOpen(steps []tracker.Step) bool {
+	for k := range slices.Backward(steps) {
+		s := &steps[k]
 
-	r.toldMu.Lock()
-	delete(r.served, i.ID)
-	delete(r.sweeps, i.ID)
-	r.toldMu.Unlock()
+		switch {
+		case s.Ended == 0:
+		case s.Step == tracker.StepDesign && s.Result == tracker.ResClean:
+			return false
+		case s.Step == tracker.StepCode && len(s.Output.DesignLines) > 0:
+			return true
+		}
+	}
 
-	return r.StartStep(ctx, i, d, "", &engine.Start{
-		Launch: func(ctx context.Context, st *tracker.Step, _ string) error {
-			end := tracker.End{Result: tracker.ResClean, Output: tracker.Output{Report: "preview diff and preview shift found no " +
-				"change on any route; patrol closed the design step without the designer.\n" + sw.Report}}
-			end.Tree, end.Base, _ = r.treeAndBase(ctx, i)
+	return false
+}
 
-			if _, err := r.t.EndStep(ctx, st.ID, &end); err != nil {
-				return fmt.Errorf("close the swept design step: %w", err)
+// unswept says a sweep misses a change of path: a stylesheet, the scene, a kit page or a .tsx with a style attribute.
+func unswept(worktree, path string) bool {
+	if strings.HasSuffix(path, ".css") || strings.HasPrefix(path, "ui/src/scene/") ||
+		strings.HasPrefix(path, "ui/src/pages/kit/") {
+		return true
+	}
+
+	if !strings.HasSuffix(path, ".tsx") {
+		return false
+	}
+
+	src, err := os.ReadFile(filepath.Join(worktree, path))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+
+	return err != nil || bytes.Contains(src, []byte("style={"))
+}
+
+// noteSwept notes on the issue that its running design step is one the sweep alone would have closed.
+func (r *Runner) noteSwept(ctx context.Context, id int64) {
+	steps, err := r.t.Steps(ctx, id, 0)
+	if err != nil {
+		r.sayf("note the swept design step of #%d: %v", id, err)
+
+		return
+	}
+
+	for k := range slices.Backward(steps) {
+		if st := &steps[k]; st.Step == tracker.StepDesign {
+			if st.Ended == 0 {
+				r.note(ctx, id, fmt.Sprintf("Design round %d: the sweep found no change and every guard held, so patrol would "+
+					"have closed it without the designer. The designer runs.", st.Round))
 			}
 
-			r.note(ctx, i.ID, fmt.Sprintf("Design round %d closed without the designer: preview diff and preview shift "+
-				"found every route the same, nothing shifted, and the issue has no design lines, mockup or open design blocker.",
-				st.Round))
-			r.stopPreview(ctx, st)
-			r.wake()
-
-			return nil
-		},
-		Failed: r.stopPreview,
-	})
+			return
+		}
+	}
 }
 
 // sweepPrompt hands the designer the sweep's report, or says none exists so the designer runs both commands.

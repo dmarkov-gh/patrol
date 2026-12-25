@@ -159,6 +159,8 @@ func TestDiskCheckAfterSleep(t *testing.T) {
 	keep := p.cfg.Retention(diskuse.ClassMake)
 	stale := time.Now().Add(-2 * keep)
 	noErrT(t, os.Chtimes(dir, stale, stale))
+	noErrT(t, diskuse.NewRepository(p.db).Insert(ctx, time.Now().Add(-diskuse.CleanWait-time.Hour).Unix(),
+		[]diskuse.Usage{{Class: diskuse.ClassMake, Bytes: 2}}))
 
 	ran := func(job string, at time.Time) {
 		t.Helper()
@@ -253,6 +255,8 @@ func TestDiskCheckDuringClean(t *testing.T) {
 
 			touch(t, filepath.Join(dir, "x"), 0)
 			noErrT(t, os.WriteFile(filepath.Join(dir, "x"), []byte("xx"), 0o600))
+			noErrT(t, diskuse.NewRepository(p.db).Insert(t.Context(), time.Now().Add(-2*time.Minute).Unix(),
+				[]diskuse.Usage{{Class: diskuse.ClassMake, Bytes: 2}}))
 
 			tc.add(t, jobrun.NewRepository(p.db))
 
@@ -281,6 +285,8 @@ func TestDiskCheckDeferredClean(t *testing.T) {
 		samples []sample
 		cleaned []time.Duration
 		skipped bool
+		trim    bool
+		runs    []time.Duration
 		want    bool
 	}{
 		{name: "no sample"},
@@ -289,6 +295,11 @@ func TestDiskCheckDeferredClean(t *testing.T) {
 			cleaned: []time.Duration{150 * time.Minute}},
 		{name: "cleaned in the streak", samples: []sample{{2 * time.Hour, past}}, cleaned: []time.Duration{time.Hour}, want: true},
 		{name: "never cleaned", samples: []sample{{diskuse.CleanWait + time.Hour, past}}, skipped: true, want: true},
+		{name: "trim not run", samples: []sample{{time.Minute, past}}, trim: true},
+		{name: "trim run before the streak", samples: []sample{{time.Minute, past}}, trim: true,
+			runs: []time.Duration{2 * time.Minute}},
+		{name: "trim run in the streak", samples: []sample{{2 * time.Minute, past}}, trim: true,
+			runs: []time.Duration{time.Minute}, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -297,10 +308,20 @@ func TestDiskCheckDeferredClean(t *testing.T) {
 			ctx, dir := t.Context(), filepath.Join(p.paths.Work, "shared", "make", "copy")
 
 			i := slices.IndexFunc(p.cfg.DiskClasses, func(c diskuse.Class) bool { return c.Name == diskuse.ClassMake })
-			p.cfg.DiskClasses[i].Budget, p.cfg.DiskClasses[i].Clean = 1, []string{"true"}
+			c := &p.cfg.DiskClasses[i]
+			c.Budget, c.Clean, c.Trim = 1, []string{"true"}, 0
+
+			if tc.trim {
+				c.Clean, c.Trim = nil, time.Hour
+			}
 
 			touch(t, filepath.Join(dir, "x"), 0)
 			noErrT(t, os.WriteFile(filepath.Join(dir, "x"), []byte("xx"), 0o600))
+
+			for _, ago := range tc.runs {
+				at := time.Now().Add(-ago)
+				noErrT(t, jobrun.NewRepository(p.db).Add(ctx, "cache-clean", "patrol", "store", jobrun.StatusDone, "", at, at))
+			}
 
 			repo := diskuse.NewRepository(p.db)
 			for _, s := range tc.samples {

@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,7 +18,7 @@ import (
 )
 
 // ReasonOutsideTick is the decision of an item whose worktree patrol works on outside the tick.
-const ReasonOutsideTick = "patrol works on its worktree outside the tick"
+const ReasonOutsideTick = flow.ReasonOutsideTick
 
 // UserActionHint hands the leader the user's action of a blocked code step, the newest ended one; "" without one.
 func UserActionHint(in *flow.Input) string {
@@ -80,6 +83,11 @@ func (r *Engine) Advance(ctx context.Context, i *tracker.Item, free bool) (strin
 
 		r.Parts().Describe(ctx, i)
 		r.TickStage("describe", from)
+
+		from = time.Now()
+
+		r.Parts().ReadyLinked(ctx, i)
+		r.TickStage("ready", from)
 	}
 
 	return r.advanceOnce(ctx, i, free)
@@ -128,26 +136,58 @@ func (r *Engine) advanceOnce(ctx context.Context, i *tracker.Item, free bool) (s
 
 // decide is the item's input and final decision, free saying a slot is free for its step.
 func (r *Engine) decide(ctx context.Context, i *tracker.Item, free bool) (*flow.Input, flow.Final, error) {
-	in, err := r.ItemInput(ctx, i)
+	var (
+		aside bool
+		tree  func(context.Context, *flow.Input) error
+	)
+
+	if i.Kind == tracker.KindPart && r.Ticking() && !r.FlightsHeld() {
+		tree = r.seenTree(&aside)
+	}
+
+	in, err := r.InputWith(ctx, i, nil, tree)
 	if err != nil {
 		return nil, flow.Final{}, err
 	}
 
 	d := flow.Next(in)
+	f := r.Final(ctx, in, &d, free)
+
+	if !aside {
+		return in, f, nil
+	}
+
+	// A refresh started before a move that does not stand would be waited for under mu.
+	if r.standsAside(i.ID, &f) {
+		r.refreshTree(ctx, in)
+
+		return in, f, nil
+	}
+
+	if err := r.treeOf(ctx, in); err != nil {
+		return nil, flow.Final{}, err
+	}
+
+	d = flow.Next(in)
 
 	return in, r.Final(ctx, in, &d, free), nil
 }
 
-// Final is the decision for the move d of in: the slot is read only for a launch no hold stops.
+// Final is the decision for the move d of in: the slot is read only for a launch no hold stops, a make reads only its
+// step's limit.
 func (r *Engine) Final(ctx context.Context, in *flow.Input, d *flow.Decision, free bool) flow.Final {
 	in.Gates = r.gates(ctx, in, d)
 
 	f := flow.DecideMove(in, d)
-	if f.Move.Kind != flow.Launch {
+
+	switch f.Move.Kind {
+	case flow.Launch:
+		in.Gates.Slot = r.SlotGate(ctx, in, f.Move.Step, free)
+	case flow.Make:
+		r.stepLimit(ctx, in.Item.Kind, f.Move.Step, &in.Gates.Slot)
+	default:
 		return f
 	}
-
-	in.Gates.Slot = r.SlotGate(ctx, in, f.Move.Step, free)
 
 	return flow.DecideMove(in, d)
 }
@@ -173,6 +213,7 @@ func (r *Engine) gates(ctx context.Context, in *flow.Input, d *flow.Decision) fl
 func (r *Engine) SlotGate(ctx context.Context, in *flow.Input, step string, free bool) flow.SlotGate {
 	s := flow.SlotGate{Free: free, Mac: r.MacHolds(ctx, step), UpdateHolds: r.HeldStep(step)}
 	s.Busy, s.Limit, s.Holders = r.SlotsNow(in.Item.Kind)
+	r.stepLimit(ctx, in.Item.Kind, step, &s)
 
 	return s
 }
@@ -215,7 +256,15 @@ func (r *Engine) moveItem(ctx context.Context, in *flow.Input, f *flow.Final, fr
 		defer r.TickStage("settle "+d.Kind, time.Now())
 
 		return d.Kind, r.SettleMove(ctx, i, d)
-	case flow.Ship, flow.Post, flow.Make, flow.Await, flow.Approve, flow.WaitAuthor:
+	case flow.Make:
+		if r.StepWaits(in, f) {
+			r.Unflag(ctx, i.ID)
+
+			return r.WaitForSlot(i.ID, d.Step), nil
+		}
+
+		fallthrough
+	case flow.Ship, flow.Post, flow.Await, flow.Approve, flow.WaitAuthor:
 		defer r.TickStage("mr "+d.Kind, time.Now())
 
 		return d.Kind, r.MRMove(ctx, in, d, r.MakeAfterReview, r.StepTimeout)
@@ -270,6 +319,12 @@ func (r *Engine) LaunchMove(ctx context.Context, in *flow.Input, f *flow.Final, 
 
 			return flow.Launch, nil
 		}
+	}
+
+	if i.Kind == tracker.KindPart && d.Step == tracker.StepTest && r.parts.ClaimWaits(ctx, i) {
+		f.Reason = ReasonOutsideTick
+
+		return flow.Launch, nil
 	}
 
 	from = time.Now()
@@ -331,30 +386,30 @@ func (r *Engine) partBase(ctx context.Context, wt string) (string, error) {
 
 // start starts the step d names on the part or review, with the delta of its earlier review round.
 func (r *Engine) start(ctx context.Context, i *tracker.Item, d *flow.Decision) error {
-	delta, isolated := r.DeltaPrompt(ctx, d, i, r.partBase)
+	delta, fresh := r.DeltaPrompt(ctx, d, i, r.partBase)
 
-	if i.Kind == tracker.KindPart && d.Step == tracker.StepReview {
-		r.MarkResumable(i.ID, isolated, d.Delta)
+	switch {
+	case d.Step != tracker.StepReview:
+	case i.Kind == tracker.KindPart:
+		r.MarkResumable(i.ID, fresh, d.Delta)
+	case i.Kind == tracker.KindReview:
+		// without a flow.Delta, fresh is always no_previous
+		r.MarkResumable(i.ID, "", nil)
 	}
 
 	return r.StartStep(ctx, i, d, delta, &Start{Launch: r.launchItem})
 }
 
 // MarkResumable records for the item's starting review round whether it may resume the previous one.
-func (r *Engine) MarkResumable(item int64, isolated bool, d *flow.Delta) {
-	why := ""
-
-	switch {
-	case !isolated || d == nil:
-		why = freshNotIsolated
-	case d.Last:
-		why = freshLastRound
+func (r *Engine) MarkResumable(item int64, fresh string, d *flow.Delta) {
+	if fresh == "" && d != nil && d.Last {
+		fresh = freshLastRound
 	}
 
 	r.toldMu.Lock()
 	defer r.toldMu.Unlock()
 
-	r.Resumable[item] = why
+	r.Resumable[item] = fresh
 }
 
 // AdvanceOne moves the part or review within its budget, records a failure on its feed and returns the kind of the move.
@@ -376,7 +431,7 @@ func (r *Engine) AdvanceOne(ctx context.Context, i *tracker.Item, free bool) str
 
 // AdvanceFailed records the item's failed move on its feed and as its problem.
 func (r *Engine) AdvanceFailed(ctx context.Context, i *tracker.Item, err error) {
-	if r.movedUnderTick(ctx, i, err) {
+	if r.movedUnderTick(ctx, i, err) || r.removedUnderTick(ctx, i, err) {
 		return
 	}
 
@@ -394,6 +449,22 @@ func (r *Engine) movedUnderTick(ctx context.Context, i *tracker.Item, err error)
 	now, gerr := r.t.Get(ctx, i.ID)
 
 	return gerr == nil && (now.State != i.State || now.Waiting != i.Waiting)
+}
+
+// removedUnderTick says a worktree refusal came from a merged part whose worktree is being or was removed.
+func (r *Engine) removedUnderTick(ctx context.Context, i *tracker.Item, err error) bool {
+	if i.Kind != tracker.KindPart || !errors.Is(err, proc.ErrCommonDir) && proc.ExitCode(err) < 0 {
+		return false
+	}
+
+	now, gerr := r.t.Get(ctx, i.ID)
+	if gerr != nil || now.SHA == "" && now.State != tracker.StateDone {
+		return false
+	}
+
+	_, serr := os.Lstat(filepath.Join(r.Parts().Dir(&now), ".git"))
+
+	return errors.Is(serr, fs.ErrNotExist)
 }
 
 // prepAway runs work outside the tick, which skips the item meanwhile; work true moves it once more while it is in work.

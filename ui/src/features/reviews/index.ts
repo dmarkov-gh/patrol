@@ -1,5 +1,6 @@
 export { Inspector, reviewGroups } from './inspector'
 export { ReviewPage } from './review'
+export { ReviewDiff } from './review-diff'
 export { AddRule, RuleLine, Rules } from './rules'
 export { ReviewLine } from './settled'
-export { LazyInspector, LazyReviewPage } from './lazy'
+export { LazyInspector, LazyReviewDesk, LazyReviewPage } from './lazy'

@@ -234,8 +234,9 @@ func TestAggregateWall(t *testing.T) {
 		return CheckRun{Cmd: "ui-check", Seconds: seconds, Scripts: scripts}
 	}
 	steps := []Step{
-		{Item: 1, Started: 100, Ended: 160, Output: Output{Waited: 5, Runs: []CheckRun{
-			{Cmd: "app-test", Seconds: 30, CPUs: 3, Runs: 2},
+		{Item: 1, Started: 100, Ended: 160, Output: Output{Waited: 5, PeakMiB: 1000, Runs: []CheckRun{
+			{Cmd: "app-test", Seconds: 30, CPUs: 3, Runs: 2, PeakMiB: 600},
+			{Cmd: "app-test", PeakMiB: 800},
 			ui(10, ScriptRun{Script: "lint", Seconds: 4, PeakMiB: 900}, ScriptRun{Script: "test", Seconds: 8}),
 			ui(0, ScriptRun{Script: "lint", Seconds: 2.5, PeakMiB: 700}),
 		}}},
@@ -243,23 +244,30 @@ func TestAggregateWall(t *testing.T) {
 			{Cmd: "app-test", Seconds: 50},
 			ui(0, ScriptRun{Script: "lint", Seconds: 10.5}, ScriptRun{Script: "test", Seconds: 2}),
 		}}},
-		{Item: 3, Started: 300, Ended: 330, Output: Output{Runs: []CheckRun{{Cmd: "app-test", Seconds: 40}}}},
+		{Item: 3, Started: 300, Ended: 330, Output: Output{PeakMiB: 2000, Runs: []CheckRun{
+			{Cmd: "app-test", Seconds: 40, PeakMiB: 400},
+		}}},
 	}
 
 	lines, med, scripts := AggregateWall(steps)
 
 	want := []WallLine{
 		{Item: 1, Ended: 160, Wall: 60, Waited: 5, Cmds: map[string]int{"app-test": 30, "ui-check": 10},
-			Shares: map[string]CmdShare{"app-test": {CPUs: 3, Runs: 2}}, Runs: 2, Scripts: map[string]ScriptRun{
+			Shares: map[string]CmdShare{"app-test": {CPUs: 3, Runs: 2}}, Runs: 2, Peak: 1000,
+			Peaks: map[string]int{"app-test": 800}, Scripts: map[string]ScriptRun{
 				"lint": {Script: "lint", Seconds: 6.5, PeakMiB: 900}, "test": {Script: "test", Seconds: 8},
 			}},
 		{Item: 2, Ended: 290, Wall: 90, Cmds: map[string]int{"app-test": 50}, Scripts: map[string]ScriptRun{
 			"lint": {Script: "lint", Seconds: 10.5}, "test": {Script: "test", Seconds: 2},
 		}},
-		{Item: 3, Ended: 330, Wall: 30, Cmds: map[string]int{"app-test": 40}},
+		{Item: 3, Ended: 330, Wall: 30, Cmds: map[string]int{"app-test": 40}, Peak: 2000, Peaks: map[string]int{"app-test": 400}},
 	}
 	if !reflect.DeepEqual(lines, want) {
 		t.Fatalf("lines %+v", lines)
+	}
+
+	if peaks, run := WallPeaks(lines); run != 1500 || !reflect.DeepEqual(peaks, map[string]int{"app-test": 600}) {
+		t.Fatalf("median peaks %v, run %d", peaks, run)
 	}
 
 	if !reflect.DeepEqual(med, map[string]float64{"app-test": 40, "ui-check": 10}) {

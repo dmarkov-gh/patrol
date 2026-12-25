@@ -240,6 +240,9 @@ type WallLine struct {
 	Shares map[string]CmdShare
 	// Runs is the most checks runs running at the start of a command of the step, 0 when none recorded it.
 	Runs int
+	// Peak is the step's peak footprint in MiB and Peaks the largest of each WallKey's commands, 0 and nil unknown.
+	Peak  int
+	Peaks map[string]int
 	// Scripts are the ui-check scripts by name, nil when the step has none.
 	Scripts map[string]ScriptRun
 	// Pkg is the times of the package a wall query names, nil when the step recorded none.
@@ -297,12 +300,21 @@ func AggregateWall(steps []Step) (lines []WallLine, medians map[string]float64, 
 
 	for i := range steps {
 		st := &steps[i]
-		l := WallLine{Item: st.Item, Ended: st.Ended, Wall: int(st.Ended - st.Started), Waited: st.Output.Waited, Cmds: map[string]int{}}
+		l := WallLine{Item: st.Item, Ended: st.Ended, Wall: int(st.Ended - st.Started), Waited: st.Output.Waited, Cmds: map[string]int{},
+			Peak: st.Output.PeakMiB}
 
 		for k := range st.Output.Runs {
 			r := &st.Output.Runs[k]
 			if r.Seconds > 0 {
 				l.Cmds[WallKey(r.Cmd)] += r.Seconds
+			}
+
+			if r.PeakMiB > 0 {
+				if l.Peaks == nil {
+					l.Peaks = map[string]int{}
+				}
+
+				l.Peaks[WallKey(r.Cmd)] = max(l.Peaks[WallKey(r.Cmd)], r.PeakMiB)
 			}
 
 			if r.CPUs > 0 {
@@ -330,6 +342,34 @@ func AggregateWall(steps []Step) (lines []WallLine, medians map[string]float64, 
 	}
 
 	return lines, medians, scriptMedians(lines)
+}
+
+// WallPeaks is the median peak MiB of each WallKey and of the run over the lines that know it, 0 when none does.
+func WallPeaks(lines []WallLine) (cmds map[string]int, run int) {
+	vals := map[string][]float64{}
+
+	var runs []float64
+
+	for _, l := range lines {
+		for key, mib := range l.Peaks {
+			vals[key] = append(vals[key], float64(mib))
+		}
+
+		if l.Peak > 0 {
+			runs = append(runs, float64(l.Peak))
+		}
+	}
+
+	cmds = make(map[string]int, len(vals))
+	for key, v := range vals {
+		cmds[key] = int(math.Round(Median(v)))
+	}
+
+	if len(runs) > 0 {
+		run = int(math.Round(Median(runs)))
+	}
+
+	return cmds, run
 }
 
 const (

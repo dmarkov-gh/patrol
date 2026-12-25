@@ -93,7 +93,8 @@ func (p *Patrol) Execute(ctx context.Context, run *area.Run, out *area.Output, v
 	return run.Outcome
 }
 
-// carryOut applies an answer; a message run files issues, jobs and instructions only with the message_files output.
+// carryOut applies an answer; a message run of an agent that is no leader and lacks the message_files output files only
+// the items of its own plans.
 func (p *Patrol) carryOut(ctx context.Context, run *area.Run) area.Outcome {
 	var o area.Outcome
 
@@ -102,10 +103,12 @@ func (p *Patrol) carryOut(ctx context.Context, run *area.Run) area.Outcome {
 	p.areaFiler().ApplySends(ctx, run, &o)
 	p.areaRunner().QueueAskedDeeps(ctx, run, &o)
 	p.applyTriage(ctx, run, &o)
+	p.areaFiler().FileSettings(ctx, run, &o)
 
 	if leader.IsLeader(run.Area) {
 		p.leaderActions(ctx, run, &o)
 	} else if run.Kind == area.KindMessage && !p.hasOutput(run.Area, features.OutputMessageFiles) {
+		p.areaFiler().FilePlanned(ctx, run, &o)
 		p.areaFiler().FileAsks(ctx, run, &o)
 
 		return o

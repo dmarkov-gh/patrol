@@ -91,6 +91,8 @@ func (c *Caller) Who() string {
 	switch {
 	case c.Session == "":
 		return "the user"
+	case c.Session == tracker.AuthorDeputy:
+		return "the deputy"
 	case c.Step != 0:
 		return fmt.Sprintf("the %s of item #%d", c.Agent, c.Item)
 	case c.Agent != "":
@@ -181,8 +183,8 @@ func (c *Call) Event(name string) *journal.Event {
 	bare.Question, bare.Answer = "", nil
 
 	return &journal.Event{Kind: EventCall, Actor: journal.Member(cmp.Or(c.Caller.Session, "user")),
-		Text: c.Agent + ": " + firstLine(c.Question), Item: c.Caller.Item, Step: c.Caller.Step, Task: c.Caller.Task, Session: name,
-		Payload: journal.JSON(&bare)}
+		Text: strings.TrimSuffix(c.Agent+": "+firstLine(c.Question), ": "), Item: c.Caller.Item, Step: c.Caller.Step,
+		Task: c.Caller.Task, Session: name, Payload: journal.JSON(&bare)}
 }
 
 // Schema is the JSON schema of an answer.
@@ -236,6 +238,8 @@ func Prompt(c *Caller, agentNotes, repoNotes, instructions, question string) str
 	fmt.Fprintf(&b, "Expert call from %s; answer once, patrol records the question and your answer.\n", c.Who())
 	b.WriteString("Read-only: read files and run read-only commands; never edit, commit, build, start a server or call " +
 		"`scripts/patrol ask`; " + PlainRule + ", and no redirect; " + IssueShowRule + "\n")
+	b.WriteString("Quote a glob in a flag (`--include='*.go'`, `--exclude='*_test.go'`): zsh fails a bare one with " +
+		"`no matches found`.\n")
 	b.WriteString("Answer `answer`: `answer` is the decision or finding in one or two sentences; `why` the facts that " +
 		"settle it, each with `path:line` or the caller's evidence; `flip` the finding that would change it and how to check " +
 		"it cheaply; `risks` what it can break and how to notice. Answer `unsure` when the facts do not settle it: `answer` " +

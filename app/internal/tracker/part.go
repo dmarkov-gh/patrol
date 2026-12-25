@@ -27,6 +27,9 @@ const (
 
 var partName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
+// HostBranch is the branch of the host or released UI worktree patrol makes for a task.
+func HostBranch(task string) string { return task + "-devkube" }
+
 // PartSpec is one part of a task's design: one branch in one repo.
 type PartSpec struct {
 	Name         string   `json:"name"`
@@ -42,6 +45,7 @@ type PartSpec struct {
 	Instructions []int64  `json:"instructions,omitempty"`
 	Test         []string `json:"test,omitempty"` // what to check in the devkube; empty: no test step
 	Host         string   `json:"host,omitempty"` // an unmerged part whose worktree hosts the test; empty: the host repo's default branch
+	UI           string   `json:"ui,omitempty"`   // the UI repo whose released pages the test opens on this part's devkube
 }
 
 // Threads is how the foreman sorted the open threads of a part's team review.
@@ -137,7 +141,27 @@ func (p *PartSpec) checkLinks() error {
 		return invalid("part %s waits for a Next item with no id", p.Name)
 	}
 
+	return p.checkUI()
+}
+
+func (p *PartSpec) checkUI() error {
+	switch {
+	case p.UI == "":
+		return nil
+	case !cleanRepo(p.UI):
+		return invalid("part %s ui %q", p.Name, p.UI)
+	case len(p.Test) == 0:
+		return invalid("part %s has ui %s and no test", p.Name, p.UI)
+	case p.Host != "":
+		return invalid("part %s has both ui %s and host %s", p.Name, p.UI, p.Host)
+	}
+
 	return nil
+}
+
+// cleanRepo says repo is a clean path that stays under REPOS.
+func cleanRepo(repo string) bool {
+	return repo != "" && !path.IsAbs(repo) && path.Clean(repo) == repo && !strings.HasPrefix(repo, "..")
 }
 
 func (p *PartSpec) lint(user string) error {
@@ -158,7 +182,7 @@ func (p *PartSpec) checkPlace() error {
 	switch {
 	case !partName.MatchString(p.Name):
 		return invalid("part name %q", p.Name)
-	case p.Repo == "" || path.IsAbs(p.Repo) || path.Clean(p.Repo) != p.Repo || strings.HasPrefix(p.Repo, ".."):
+	case !cleanRepo(p.Repo):
 		return invalid("part %s repo %q", p.Name, p.Repo)
 	case strings.TrimSpace(p.Branch) == "" || strings.ContainsAny(p.Branch, " \n"):
 		return invalid("part %s branch %q", p.Name, p.Branch)

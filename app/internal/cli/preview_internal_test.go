@@ -6,7 +6,26 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"patrol/internal/config"
 )
+
+func TestPageAddrEmptyConfig(t *testing.T) {
+	t.Parallel()
+
+	if addr, err := pageAddr(config.Load(os.DevNull)); err != nil || addr == "" {
+		t.Errorf("an empty config: addr %q, %v", addr, err)
+	}
+
+	path := filepath.Join(t.TempDir(), config.FileName)
+	if err := os.WriteFile(path, []byte("newkey: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := pageAddr(config.Load(path)); !errors.Is(err, config.ErrKeys) {
+		t.Errorf("an unknown key: %v, want config.ErrKeys", err)
+	}
+}
 
 func TestAwaitDump(t *testing.T) {
 	t.Parallel()

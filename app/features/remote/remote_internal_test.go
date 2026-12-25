@@ -19,6 +19,7 @@ import (
 	"patrol/internal/features"
 	"patrol/internal/journal"
 	"patrol/internal/paths"
+	"patrol/internal/remote"
 	"patrol/internal/remote/remotetest"
 	"patrol/internal/store"
 	"patrol/internal/store/storetest"
@@ -460,8 +461,8 @@ func TestServeCommandsTouchOwnTargetOnly(t *testing.T) {
 func TestConfirmMinutes(t *testing.T) {
 	t.Parallel()
 
-	if got := DefaultSection().ConfirmMinutes; got != 10 {
-		t.Errorf("default %d, want 10", got)
+	if got := DefaultSection().ConfirmMinutes; got != 30 {
+		t.Errorf("default %d, want 30", got)
 	}
 
 	for minutes, ok := range map[int]bool{-1: false, 0: true, 10: true, 30: true, 31: false} {
@@ -470,6 +471,27 @@ func TestConfirmMinutes(t *testing.T) {
 
 		if err := sec.Validate(); (err == nil) != ok {
 			t.Errorf("%d minutes: %v, want accepted %v", minutes, err, ok)
+		}
+	}
+}
+
+func TestPushContact(t *testing.T) {
+	t.Parallel()
+
+	if got := DefaultSection().PushContact; got != "mailto:patrol@example.com" {
+		t.Errorf("default %q", got)
+	}
+
+	for contact, ok := range map[string]bool{
+		"mailto:patrol@example.com": true, "https://example.com/patrol": true,
+		"": false, "patrol@example.com": false, "mailto:": false, "mailto:patrol": false, "mailto:Patrol <patrol@example.com>": false,
+		"http://example.com": false, "https://": false, "https:example.com": false, "https://:443": false,
+	} {
+		sec := DefaultSection()
+		sec.PushContact = contact
+
+		if err := sec.Validate(); (err == nil) != ok {
+			t.Errorf("%q: %v, want accepted %v", contact, err, ok)
 		}
 	}
 }
@@ -763,5 +785,107 @@ func TestViewListsDevices(t *testing.T) {
 
 	if len(kinds(t, h.db, sdkremote.KindPaired)) != 1 || len(kinds(t, h.db, sdkremote.KindClaim)) != 2 {
 		t.Error("pairing events missing")
+	}
+}
+
+func TestPushMarksPassTheCheck(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	_, h, _ := newRemote(t, testHost)
+
+	for _, id := range []int{1, 2} {
+		if _, err := h.db.ExecContext(ctx, `INSERT INTO delivery (id, at, channel, recipient, sender, body, transport)
+			VALUES (?, 1, 'note', 'user', 'keeper', 'text', 'delivered')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var heard []error
+
+	st := features.NewStore(Name, Row().Caps, func(table string) bool { return slices.Contains(Declaration().Keeps.Tables, table) }, h.db, h.db,
+		func(_ context.Context, err error) { heard = append(heard, err) })
+	pushes := sdkremote.SQLPush(func() sdkremote.TxQuerier { return st.Write() }, func() store.Querier { return st.Read() })
+
+	marked := func(want ...int64) {
+		t.Helper()
+
+		got, err := pushes.Marked(ctx)
+		slices.Sort(got)
+
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("marked %v, %v, want %v", got, err, want)
+		}
+	}
+
+	if err := pushes.Mark(ctx, []int64{1, 2}, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	marked(1, 2)
+
+	if err := pushes.Unmark(ctx, []int64{1, 2}); err != nil {
+		t.Fatal(err)
+	}
+
+	marked()
+
+	if len(heard) != 0 {
+		t.Errorf("capability refusals: %v", heard)
+	}
+}
+
+func TestFeatureOffDropsPush(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	r, h, _ := newRemote(t, testHost)
+	_, _ = pairAlice(t, r)
+
+	var heard []error
+
+	st := features.NewStore(Name, Row().Caps, func(table string) bool { return slices.Contains(Declaration().Keeps.Tables, table) }, h.db, h.db,
+		func(_ context.Context, err error) { heard = append(heard, err) })
+	pushes := sdkremote.SQLPush(func() sdkremote.TxQuerier { return st.Write() }, func() store.Querier { return st.Read() })
+
+	if _, err := pushes.Key(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if done, err := pushes.Save(ctx, 1, &remote.PushSubscription{Endpoint: "https://web.push.apple.com/x", P256dh: []byte{4}, Auth: []byte{1}},
+		&journal.Event{Kind: sdkremote.KindPush, Actor: "user", Text: "turned on"}); err != nil || !done {
+		t.Fatalf("save: %v, %v", done, err)
+	}
+
+	subscribed := func(when string, want bool) {
+		t.Helper()
+
+		if v, err := r.board(ctx); err != nil || len(v.Devices) != 1 || v.Devices[0].Push != want {
+			t.Errorf("%s: devices %+v, %v, want push %v", when, v.Devices, err, want)
+		}
+	}
+
+	subscribed("saved", true)
+
+	if err := r.devices.SendTest(ctx, 1, sdkremote.ServeTransport(testHost)); !errors.Is(err, remote.ErrPushOff) {
+		t.Errorf("a test while the entry is not running: %v", err)
+	}
+
+	for _, kind := range []string{kindOn, kindOff} {
+		subs := r.Module().Subscriptions
+
+		i := slices.IndexFunc(subs, func(s sdk.Subscription) bool { return s.Kind == kind })
+
+		if err := st.Write().Tx(ctx, func(ctx context.Context, tx store.Querier) error {
+			return subs[i].Run(ctx, tx, &journal.Event{Kind: kind})
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		subscribed(kind, kind == kindOn)
+	}
+
+	if len(heard) != 0 {
+		t.Errorf("capability refusals: %v", heard)
 	}
 }

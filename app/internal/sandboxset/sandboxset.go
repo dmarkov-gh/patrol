@@ -77,6 +77,58 @@ func AskSettings(tb *roles.Table, root, repos string, plugins map[string]bool) (
 	return build(tb, root, repos, true, "", "", plugins, deny...)
 }
 
+// JudgeSettings is AskSettings for an approver the deputy asks: it also reads no worktree, agent folder, task card, state
+// file or transcript, whose words reach it as marked data alone, loads no instruction file under _work, where agents write,
+// and keeps no auto memory.
+func JudgeSettings(tb *roles.Table, root, repos string, transcripts []string, plugins map[string]bool) (string, error) {
+	raw, err := AskSettings(tb, root, repos, plugins)
+	if err != nil {
+		return "", err
+	}
+
+	var doc map[string]any
+	if err = json.Unmarshal([]byte(raw), &doc); err != nil {
+		return "", fmt.Errorf("sandbox settings: %w", err)
+	}
+
+	permissions, _ := doc["permissions"].(map[string]any)
+	box, _ := doc["sandbox"].(map[string]any)
+	filesystem, _ := box["filesystem"].(map[string]any)
+
+	if permissions == nil || filesystem == nil {
+		return "", fmt.Errorf("%w: they carry no deny lists", errSettings)
+	}
+
+	deny, denyRead := list(doc, "permissions", "deny"), list(doc, "sandbox", "filesystem", "denyRead")
+
+	hidden := []string{filepath.Join(root, "_work", "issues"), filepath.Join(root, AgentsDir), filepath.Join(root, "_work", "tasks"),
+		filepath.Join(root, TasksDir)}
+	for _, p := range append(hidden, transcripts...) {
+		deny = append(deny, "Read(/"+p+")", "Read(/"+p+"/**)")
+		denyRead = append(denyRead, p)
+	}
+
+	permissions["deny"], filesystem["denyRead"], doc["autoMemoryEnabled"] = deny, denyRead, false
+	doc["claudeMdExcludes"] = append(list(doc, "claudeMdExcludes"), judgeExcludes(root)...)
+
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return "", fmt.Errorf("sandbox settings: %w", err)
+	}
+
+	return string(data), nil
+}
+
+// judgeExcludes match the instruction files under root's _work: Claude Code loads a folder's own on a Read of a file in it.
+func judgeExcludes(root string) []string {
+	all := filepath.Join(root, "_work", "**")
+
+	return []string{filepath.Join(all, "CLAUDE.md"), filepath.Join(all, "CLAUDE.local.md"), filepath.Join(all, "AGENTS.md"),
+		filepath.Join(all, ".claude", "**")}
+}
+
+var errSettings = errors.New("sandbox settings")
+
 // StepSettings is Settings for a step session of agent role on item: REPOS is denied, and all of root but
 // shared items, the issue entries, AgentDir(role)/runs and, for the coder, the item's worktree.
 func StepSettings(tb *roles.Table, root, repos, role string, item int64, plugins map[string]bool) (string, error) {
@@ -211,14 +263,14 @@ func keysAt(doc map[string]any, key string) []string {
 	return slices.Sorted(maps.Keys(m))
 }
 
-// The agents' folders, root-relative: AgentsDir holds one folder per agent, PlansDir the renovator's plans.
-const (
-	AgentsDir = "_work/team"
-	PlansDir  = AgentsDir + "/renovator/plans"
-)
+// AgentsDir holds one folder per agent, root-relative.
+const AgentsDir = "_work/team"
 
 // AgentDir is the folder of an agent, root-relative.
 func AgentDir(agent string) string { return AgentsDir + "/" + agent }
+
+// PlansDir is the folder of an agent's plans, root-relative.
+func PlansDir(agent string) string { return AgentDir(agent) + "/plans" }
 
 // RunDir is the folder of one run of an agent, root-relative; run is a slug patrol picks.
 func RunDir(agent, run string) string { return AgentDir(agent) + "/runs/" + run }

@@ -66,7 +66,7 @@ export function IssuePeek({ i }: { i: IssueRow }) {
   const request = (i.flow?.body || i.text.split('\n').slice(1).join('\n')).trim() || i.text
   return (
     <span className="flex flex-col gap-2 text-left">
-      <span className="text-[13px] leading-snug font-medium text-fg">{first(i.text)}</span>
+      <span className="text-title leading-snug font-medium text-fg">{first(i.text)}</span>
       <span className="flex flex-wrap gap-x-1 text-mute">
         <StateWait i={i} />
         <span>·</span>
@@ -123,7 +123,7 @@ export function StepPeek({
   const run = stageRun(i, st)
   const head = (word: string, tone = 'text-mute') => (
     <span className="flex items-baseline gap-1.5">
-      <span className="text-[13px] font-medium text-fg">{st}</span>
+      <span className="text-title font-medium text-fg">{st}</span>
       <span className={tone}>{word}</span>
     </span>
   )
@@ -137,7 +137,7 @@ export function StepPeek({
   if (!run && st === 'land' && i.state === 'landed')
     return (
       <span className="flex flex-col gap-1.5 text-left">
-        {head('landed', 'text-done')}
+        {head('landed', 'text-work')}
         {i.note && <span className="font-mono text-mute">{i.note.slice(0, 8)}</span>}
       </span>
     )
@@ -190,7 +190,7 @@ export function StepPeek({
       )}
       {now && (
         <span className="flex flex-col gap-2 border-t border-line pt-2">
-          <span className="text-[13px] leading-snug font-medium text-fg">{first(i.text)}</span>
+          <span className="text-title leading-snug font-medium text-fg">{first(i.text)}</span>
           <span className="flex flex-wrap gap-x-1 text-mute">
             <StateWait i={i} />
           </span>

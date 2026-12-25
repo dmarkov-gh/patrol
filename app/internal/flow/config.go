@@ -111,7 +111,7 @@ type roundLimits struct{ blocked, steward, user int }
 func (in *Input) roundsFor(check string) roundLimits {
 	l := in.limits()
 
-	blocked := in.Item.Shape.Rounds
+	blocked := in.shape().Rounds
 	if check == tracker.StepDesign && in.Item.Kind == tracker.KindIssue {
 		blocked = l.DesignRounds
 	}

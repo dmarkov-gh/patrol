@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +29,7 @@ import (
 	appfeature "patrol/features/app"
 	busfeature "patrol/features/bus"
 	cmuxfeature "patrol/features/cmux"
+	dbfeature "patrol/features/db"
 	"patrol/features/docker"
 	errorsfeature "patrol/features/errors"
 	eventsfeature "patrol/features/events"
@@ -93,6 +95,7 @@ var errBoom = errors.New("boom")
 var retiredWords = regexp.MustCompile(`\bHQ\b|[Rr]obot|\b[Ww]ake|patrol page|dev env|\b[Aa]reas?\b`)
 
 func TestHelpHasNoRetiredWords(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	k, err := newParser(&CLI{})
@@ -303,18 +306,26 @@ func TestRowResolveShortName(t *testing.T) {
 func TestResolveDesign(t *testing.T) {
 	root := t.TempDir()
 
-	for _, r := range []string{"gl/team/core", "gl/team/api", "gl/other/api"} {
+	for _, r := range []string{"gl/team/core", "gl/team/api", "gl/team/ui", "gl/other/api"} {
 		if err := os.MkdirAll(filepath.Join(root, r, ".git"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	a := &app.App{Base: &app.Base{Paths: &paths.Paths{Repos: root}}, Tracker: tracker.New(nil)}
+	a := &app.App{Base: &app.Base{Paths: &paths.Paths{Repos: root}}, Tracker: tracker.New(nil),
+		Devkube: &devkube.Config{Hosts: map[string]devkube.Host{"gl/team/ui": {Repo: "gl/team/core"}}}}
 
 	part := func(name, repo, branch string) tracker.PartSpec {
 		return tracker.PartSpec{
 			Name: name, Repo: repo, Branch: branch, Title: "t", Items: []string{"i"}, DoneWhen: []string{"d"}, Size: "S",
 		}
+	}
+
+	withUI := func(repo, ui string) []tracker.PartSpec {
+		p := part("a", repo, "f-a")
+		p.UI, p.Test = ui, []string{"the page opens"}
+
+		return []tracker.PartSpec{p}
 	}
 
 	cases := []struct {
@@ -331,6 +342,9 @@ func TestResolveDesign(t *testing.T) {
 			"two spellings", []tracker.PartSpec{part("a", "team/core", "f-x"), part("b", "gl/team/core", "f-x")},
 			"branch f-x in gl/team/core named twice", "team/core -> gl/team/core\n",
 		},
+		{"ui suffix", withUI("gl/team/core", "team/ui"), "gl/team/core+gl/team/ui", "team/ui -> gl/team/ui\n"},
+		{"ui on another host", withUI("gl/team/api", "gl/team/ui"), "part a ui: ", ""},
+		{"ui without an entry", withUI("gl/team/core", "gl/other/api"), "part a ui: ", ""},
 	}
 
 	for _, c := range cases {
@@ -341,8 +355,14 @@ func TestResolveDesign(t *testing.T) {
 		out := captureStderr(t, func() { err = resolveDesign(a, d) })
 
 		var got []string
+
 		for k := range d.Parts {
-			got = append(got, d.Parts[k].Repo)
+			repo := d.Parts[k].Repo
+			if ui := d.Parts[k].UI; ui != "" {
+				repo += "+" + ui
+			}
+
+			got = append(got, repo)
 		}
 
 		res := strings.Join(got, ",")
@@ -603,12 +623,14 @@ func TestBrowserHookLocksInBrowserWorkspace(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		kind session.Kind
+		row  string
 		want string
 	}{
-		{"headless", session.KindStep, "ws-b"},
-		{"planner", session.KindPlanner, "ws-own"},
+		{"headless", session.KindStep, "", "ws-b"},
+		{"planner", session.KindPlanner, "", "ws-own"},
+		{"moved planner", session.KindPlanner, "ws-patrol", "ws-patrol"},
 	} {
-		if err = a.Sessions.Put(ctx, &session.Session{Name: c.name, Kind: c.kind, State: session.StateRunning}); err != nil {
+		if err = a.Sessions.Put(ctx, &session.Session{Name: c.name, Kind: c.kind, Workspace: c.row, State: session.StateRunning}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -661,26 +683,110 @@ func TestRanSummary(t *testing.T) {
 	t.Parallel()
 
 	in := func(cmd, resp string) string {
-		return `{"tool_name":"Bash","tool_input":{"command":"` + cmd + `"},"tool_response":` + resp + `}`
+		return `{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"u1","duration_ms":7,` +
+			`"tool_input":{"command":"` + cmd + `"},"tool_response":` + resp + `}`
+	}
+	fail := func(cmd, errText, more string) string {
+		return `{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_use_id":"u1","duration_ms":7,` +
+			`"tool_input":{"command":"` + cmd + `"},"error":"` + errText + `"` + more + `}`
 	}
 	out := `{"stdout":"#1 bug working S a\n#2 bug new S b\n","stderr":""}`
+	num := func(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: true} }
+	none := sql.NullInt64{}
+	ran := func(status string, exit, size sql.NullInt64, result string) gate.Outcome {
+		return gate.Outcome{Status: status, ExitCode: exit, RunMS: num(7), OutputBytes: size, Result: result}
+	}
 
 	for _, c := range []struct {
 		name, session, input string
-		want                 string
+		want                 gate.Outcome
 	}{
-		{"patrol call", "steward", in("scripts/patrol issue list", out), "2 open · 1 working"},
-		{"root binary", "DEMO-1", in("/r/bin/patrol say X hi", `{"stdout":"sent","stderr":""}`), "sent"},
-		{"text response", "DEMO-1", in("scripts/patrol task show A", `"phase working"`), "phase working"},
-		{"other command", "steward", in("git status", out), ""},
-		{"no session", "", in("scripts/patrol issue list", out), ""},
-		{"not a call", "steward", `{"tool_name":"Read"}`, ""},
-		{"bad input", "steward", `x`, ""},
+		{"patrol call", "steward", in("scripts/patrol issue list", out), ran(gate.StatusOK, num(0), num(34), "2 open · 1 working")},
+		{"root binary", "DEMO-1", in("/r/bin/patrol say X hi", `{"stdout":"sent"}`), ran(gate.StatusOK, num(0), num(4), "sent")},
+		{"text response", "DEMO-1", in("scripts/patrol task show A", `"phase"`), ran(gate.StatusOK, num(0), num(5), "phase")},
+		{"query", "steward", in("scripts/patrol db demo 'select 1'", `{"stdout":"a@b\n","stderr":""}`), ran(gate.StatusOK, num(0), num(4), "")},
+		{"other command", "steward", in("git status", out), ran(gate.StatusOK, num(0), num(34), "")},
+		{"reported exit", "steward", in("grep x y", `{"returnCodeInterpretation":"No matches found"}`),
+			ran(gate.StatusOK, none, num(0), "")},
+		{"persisted", "steward", in("make", `{"stdout":"ab","persistedOutputSize":90000}`), ran(gate.StatusOK, num(0), num(90000), "")},
+		{"interrupted", "steward", in("make", `{"stdout":"ab","interrupted":true}`), ran(gate.StatusInterrupted, none, num(2), "")},
+		{"background", "steward", in("scripts/patrol x", `{"backgroundTaskId":"b1"}`), ran(gate.StatusBackground, none, none, "")},
+		{"timeout", "steward", in("make", `{"backgroundTaskId":"b1","timedOutAfterMs":5}`), ran(gate.StatusBackground, none, none, "")},
+		{"failure", "steward", fail("make", `Exit code 2\nboom`, ""), ran(gate.StatusFailed, num(2), none, "")},
+		{"patrol failure", "steward", fail("scripts/patrol x", `Exit code 1\nno such item`, ""),
+			ran(gate.StatusFailed, num(1), none, "no such item")},
+		{"stopped", "steward", fail("make", "stopped", `,"is_interrupt":true`), ran(gate.StatusInterrupted, none, none, "")},
+		{"no session", "", in("scripts/patrol issue list", out), gate.Outcome{}},
+		{"no id", "steward", `{"tool_name":"Bash"}`, gate.Outcome{}},
+		{"not a call", "steward", `{"tool_name":"Read","tool_use_id":"u1"}`, gate.Outcome{}},
+		{"bad input", "steward", `x`, gate.Outcome{}},
 	} {
-		cmd, got, ok := ranSummary(strings.NewReader(c.input), c.session, "/r")
-		if got != c.want || ok != (c.want != "") || (ok && cmd == "") {
-			t.Errorf("%s: %q %q %t", c.name, cmd, got, ok)
+		id, got, ok := ranOutcome(strings.NewReader(c.input), c.session, "/r")
+		if got != c.want || ok != (c.want.Status != "") || (ok && id != "u1") {
+			t.Errorf("%s: %q %+v %t", c.name, id, got, ok)
 		}
+	}
+}
+
+func TestMCPRow(t *testing.T) {
+	t.Parallel()
+
+	db, err := storetest.Open(t, &paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = db.Close() })
+
+	const tool = "mcp__pilot__jira_update_issue"
+
+	audit := gate.NewAudit(db)
+
+	for i, c := range []struct {
+		name, event, tool, input, more, command, status string
+	}{
+		{"listed ids", "PostToolUse", tool,
+			`{"issueKey":"DEMO-1","parent":{"key":"DEMO-2"},"fields":{"parent":{"key":"DEMO-3"}},"summary":"hidden"}`, "",
+			tool + " issueKey=DEMO-1 parent.key=DEMO-2 fields.parent.key=DEMO-3", gate.StatusOK},
+		{"url", "PostToolUse", "mcp__browser__tabs", `{"url":"https://hidden:hidden@example.com/a/b?q=hidden#hidden"}`, "",
+			"mcp__browser__tabs url=example.com/a/b", gate.StatusOK},
+		{"no host", "PostToolUse", "mcp__browser__tabs", `{"url":"hidden"}`, "", "mcp__browser__tabs", gate.StatusOK},
+		{"unknown tool", "PostToolUse", "mcp__x__y", `{"key":"hidden"}`, "", "mcp__x__y", gate.StatusOK},
+		{"free text", "PostToolUse", tool, `{"issueKey":"hidden words","project":{"key":"hidden"}}`, "", tool, gate.StatusOK},
+		{"failed", "PostToolUseFailure", tool, `{"key":"DEMO-1"}`, `,"error":"hidden"`, tool + " key=DEMO-1", gate.StatusFailed},
+		{"interrupted", "PostToolUseFailure", "mcp__x__y", `{}`, `,"is_interrupt":true`, "mcp__x__y", gate.StatusInterrupted},
+	} {
+		in := fmt.Sprintf(`{"hook_event_name":%q,"tool_name":%q,"tool_use_id":"u%d","duration_ms":7,"tool_input":%s,`+
+			`"tool_response":{"content":"hidden"}%s}`, c.event, c.tool, i, c.input, c.more)
+
+		call, ok := ranMCP([]byte(in), "steward")
+		if !ok {
+			t.Fatalf("%s: no row", c.name)
+		}
+
+		if err = audit.Record(t.Context(), call); err != nil {
+			t.Fatal(err)
+		}
+
+		rows, lerr := audit.List(t.Context(), "", 1)
+		if lerr != nil || len(rows) != 1 {
+			t.Fatalf("%s: %v %v", c.name, rows, lerr)
+		}
+
+		got := rows[0]
+		want := gate.Call{
+			ID: got.ID, At: got.At, Session: "steward", Command: c.command, Tool: c.tool, ToolUseID: fmt.Sprintf("u%d", i),
+			Status: c.status, RunMS: sql.NullInt64{Int64: 7, Valid: true},
+			InputBytes: sql.NullInt64{Int64: int64(len(c.input)), Valid: true},
+		}
+
+		if got != want {
+			t.Errorf("%s: %+v, want %+v", c.name, got, want)
+		}
+	}
+
+	if _, ok := ranMCP([]byte(`{"tool_name":"mcp__x__y","tool_use_id":"u1"}`), ""); ok {
+		t.Error("a row without a session")
 	}
 }
 
@@ -1042,7 +1148,8 @@ func TestConfigLoads(t *testing.T) { //nolint:paralleltest // app.Check writes t
 		storefeature.Declaration(), errorsfeature.Declaration(), cmuxfeature.Declaration(), pagefeature.Declaration(), appfeature.Declaration(),
 		sessionsfeature.Declaration(), teamfeature.Declaration(), issuesfeature.Declaration(), reviewsfeature.Declaration(),
 		tasksfeature.Declaration(), machinefeature.Declaration(), netfeature.Declaration(), osfeature.Declaration(),
-		jirafeature.Declaration(), gitlabfeature.Declaration(), rolloutsfeature.Declaration(), remotefeature.Declaration())
+		jirafeature.Declaration(), gitlabfeature.Declaration(), rolloutsfeature.Declaration(), remotefeature.Declaration(),
+		dbfeature.Declaration())
 	if err != nil || pc.Release.Labels.Version == "" || pc.Release.Version("v1.2.3") == nil {
 		t.Errorf("patrol: %+v, %v", pc, err)
 	}
@@ -1218,7 +1325,7 @@ func TestChecksConfigChecked(t *testing.T) { //nolint:paralleltest // app.Check 
 		{"issues: {needs: [nosuch]}\n", `issues.needs names the unknown feature "nosuch"`},
 		{"issues: {needs: [jira]}\n", ""},
 		{"issues: {needs: [claude/work]}\n", ""},
-		{"issues: {needs: [jira]}\njira: {needs: [issues]}\n", "needs cycle issues → jira → issues"},
+		{"issues: {needs: [jira]}\njira: {needs: [issues]}\n", "needs cycle jira → issues → jira"},
 		{"docker: {needs: [kind]}\nkind: {needs: [docker]}\n", "needs cycle docker → kind → docker"},
 		{"issues: {needs: [issues]}\n", "needs cycle issues → issues"},
 		{managed + "\n", ""},
@@ -1782,6 +1889,52 @@ func captureStdout(t *testing.T, fn func()) string {
 	}
 
 	return string(data)
+}
+
+func TestAreaAsksPrintsApprovalWords(t *testing.T) { //nolint:paralleltest // captureStdout swaps os.Stdout
+	a, _ := issueApp(t)
+	ctx, runs := t.Context(), &area.Runs{DB: a.DB, Now: time.Now}
+
+	asked := func(title string) (item, ask int64) {
+		item, err := a.Tracker.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser,
+			Title: title, Approvals: []tracker.Approval{{Bind: "before:code", By: tracker.ApproveUser}}})
+		noErr(t, err)
+
+		ask, err = runs.AddItemAsk(ctx, item, 0, &tracker.StepAsk{Text: title, Bind: "before:code"})
+		noErr(t, err)
+
+		return item, ask
+	}
+
+	item, approval := asked("approval")
+	_, other := asked("other")
+
+	noErr(t, a.Tracker.OpenApproval(ctx, item, "before:code", 1, tracker.StepPlan, approval, ""))
+
+	decision, err := runs.AddAsk(ctx, "keeper", 0, &area.Ask{Text: "columns?", Pick: "drop",
+		Options: []area.AskOption{{Key: "keep", Label: "Keep them"}, {Key: "drop", Label: "Drop them"}}})
+	noErr(t, err)
+
+	list, err := runs.OpenAsks(ctx)
+	noErr(t, err)
+
+	out := captureStdout(t, func() {
+		for i := range list {
+			noErr(t, printAsk(ctx, a.Tracker, &list[i]))
+		}
+	})
+
+	line := func(ask int64) string { return fmt.Sprintf("scripts/patrol area answer %d approve", ask) }
+	if !strings.Contains(out, line(approval)) || strings.Contains(out, line(other)) {
+		t.Errorf("area asks:\n%s", out)
+	}
+
+	for part, want := range map[string]int{"  keep  Keep them\n": 1, "  drop  Drop them  (": 1, " option KEY": 1,
+		fmt.Sprintf("area answer %d option KEY", decision): 1} {
+		if strings.Count(out, part) != want {
+			t.Errorf("area asks holds %q %d times, want %d:\n%s", part, strings.Count(out, part), want, out)
+		}
+	}
 }
 
 // previewOf parses `preview ARGS` into the command.
@@ -2982,6 +3135,27 @@ func TestSayNoteToHQ(t *testing.T) {
 	}
 }
 
+func TestSayRefusesDeputy(t *testing.T) {
+	t.Parallel()
+
+	a := stewardApp(t, "")
+
+	putSessions(t, a.Sessions,
+		session.Session{Name: "ask:guard:1", Kind: session.KindStep, State: session.StateRunning, Caller: tracker.AuthorDeputy},
+		session.Session{Name: "item:5:coder:1", Kind: session.KindStep, State: session.StateRunning})
+
+	for _, from := range []string{"item:5:coder:1", ""} {
+		for _, to := range []string{"deputy", "ask:guard:1"} {
+			wantUsage(t, from+" to "+to, runAs(t, a, from, "say", to, "approve it"))
+		}
+	}
+
+	var n int
+	if err := a.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d messages stored, %v; want none", n, err)
+	}
+}
+
 // chatApp is task DEMO-1 with an ended planner, its research chat running and a plain chat.
 func chatApp(t *testing.T, browser bool) *app.App {
 	t.Helper()
@@ -3042,7 +3216,7 @@ func TestChatDoneOnlyFromItsChat(t *testing.T) {
 
 	wantUsage(t, "research chat without -f", runAs(t, a, research, "chat", "done"))
 	wantUsage(t, "research chat with another KEY", runAs(t, a, research, "chat", "done", "DEMO-2", "-f", plan))
-	wantUsage(t, "chat research from the research chat", runAs(t, a, research, "chat", "research", "some-slug"))
+	wantUsage(t, "chat research without a report", runAs(t, a, research, "chat", "research", "some-slug"))
 
 	wantUsage(t, "plain chat with -f", runAs(t, a, "chat-a", "chat", "done", "-f", plan))
 
@@ -3052,6 +3226,33 @@ func TestChatDoneOnlyFromItsChat(t *testing.T) {
 
 	if kinds := taskEvents(t, a, "DEMO-1"); len(kinds) != 0 {
 		t.Errorf("a refused call journaled %v", kinds)
+	}
+}
+
+func TestChatResearchKeepsConversation(t *testing.T) {
+	t.Parallel()
+
+	a := chatApp(t, false)
+	writeFiles(t, map[string]string{filepath.Join(a.Paths.Work, "tasks", "research", "queue-lag", "report.md"): "# Lag"})
+
+	for chat, title := range map[string]string{"chat-a": "research: queue-lag", "chat-DEMO-1": ""} {
+		if err := a.Sessions.Set(t.Context(), chat, map[string]any{"claude_id": "conv-" + chat}); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := runAs(t, a, chat, "chat", "research", "queue-lag"); err != nil {
+			t.Fatal(err)
+		}
+
+		var kept string
+		if err := a.DB.QueryRowContext(t.Context(), `SELECT claude_id FROM report_chat WHERE slug = 'queue-lag'`).Scan(&kept); err != nil {
+			t.Fatal(err)
+		}
+
+		s, err := a.Sessions.Get(t.Context(), chat)
+		if err != nil || s.Title != title || kept != "conv-"+chat {
+			t.Errorf("%s: title %q, kept %q, %v; want title %q", chat, s.Title, kept, err, title)
+		}
 	}
 }
 
@@ -3210,6 +3411,48 @@ func TestCmuxShotGate(t *testing.T) {
 	}
 }
 
+func TestPageViewGate(t *testing.T) { //nolint:paralleltest // captureStdout swaps os.Stdout
+	const link = "http://127.0.0.1:7362/patrol?k=0a"
+
+	var asked []string
+
+	views := func(_ context.Context, r *patrol.ViewRequest) (patrol.ViewReply, error) {
+		asked = append(asked, r.Session)
+
+		switch r.Session {
+		case "chat-agent-designer":
+			return patrol.ViewReply{URL: link}, nil
+		case "chat-agent-renovator":
+			return patrol.ViewReply{}, ErrNotRunning
+		default:
+			return patrol.ViewReply{Refused: "no page view"}, nil
+		}
+	}
+
+	view := func(sess string) error {
+		return (&PageView{}).Run(&Ctx{Context: t.Context(), as: &caller{session: sess}, views: views})
+	}
+
+	var err error
+
+	out := captureStdout(t, func() { err = view("chat-agent-designer") })
+	if err != nil || strings.TrimSpace(out) != link {
+		t.Errorf("page view printed %q, %v", out, err)
+	}
+
+	for _, from := range []string{"chat-1", "DEMO-1", ""} {
+		wantUsage(t, "page view from "+from, view(from))
+	}
+
+	if err = view("chat-agent-renovator"); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("page view without patrol: %v", err)
+	}
+
+	if !slices.Equal(asked, []string{"chat-agent-designer", "chat-1", "DEMO-1", "", "chat-agent-renovator"}) {
+		t.Errorf("asked for %q, want each caller's own session", asked)
+	}
+}
+
 // The user's say to a task whose chat is open is refused and stored nowhere; another session's say waits for the planner.
 func TestSayRefusedWhileChatOpen(t *testing.T) {
 	t.Parallel()
@@ -3276,7 +3519,7 @@ func TestHoldLines(t *testing.T) { //nolint:paralleltest // one scenario, step b
 
 	const (
 		key  = "DEMO-1"
-		open = "Next item #1, the planner closes or drops it: demo-api MR !66"
+		open = "Next item #1, tick or drop it: demo-api MR !66"
 	)
 
 	if err := a.Cards.Create(ctx, &card.Card{Key: key, Title: "t"}, "Goal.\n"); err != nil {
@@ -3333,7 +3576,7 @@ func TestHoldLines(t *testing.T) { //nolint:paralleltest // one scenario, step b
 
 			move := tasks.StepText(s.stage)
 			if s.want {
-				move = "move: patrol — the task stays in work while a hold line below stands; the planner closes or drops its open " +
+				move = "move: patrol — the task stays in work while a hold line below stands; the user ticks or drops its open " +
 					"Next items\nuntil: the hold lines clear\n"
 			}
 

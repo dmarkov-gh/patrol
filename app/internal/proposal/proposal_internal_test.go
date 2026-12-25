@@ -2,6 +2,7 @@ package proposal
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"patrol/internal/config"
 	"patrol/internal/journal"
 	"patrol/internal/paths"
 	"patrol/internal/store"
@@ -439,6 +441,8 @@ func TestIssueProposalsWaitForTheLand(t *testing.T) {
 		t.Fatalf("apply before the land: %v", err)
 	}
 
+	put(t, root, "bin/db", "bin/db")
+
 	if err := s.Landed(ctx, 7, "abc"); err != nil {
 		t.Fatal(err)
 	}
@@ -713,6 +717,46 @@ func TestRejectLaneRefusesWhatIsNotTheIssuesLaneProposal(t *testing.T) {
 	}
 }
 
+func TestWithdrawLane(t *testing.T) {
+	t.Parallel()
+
+	s, root := newStore(t)
+	ctx := t.Context()
+	lane, local := waiting(t, s, root, 7, Lane, "a.md"), waiting(t, s, root, 7, Local, "bin/db")
+	restore := func(*Proposal) error { return nil }
+
+	if _, err := s.WithdrawLane(ctx, 8, lane.ID, restore); !errors.Is(err, ErrOwner) {
+		t.Fatalf("another issue's: %v", err)
+	}
+
+	if _, err := s.WithdrawLane(ctx, 7, local.ID, restore); !errors.Is(err, ErrOwner) {
+		t.Fatalf("a local/ one: %v", err)
+	}
+
+	if _, err := s.WithdrawLane(ctx, 7, lane.ID, func(*Proposal) error { return errBoom }); !errors.Is(err, errBoom) {
+		t.Fatalf("failing restore: %v", err)
+	}
+
+	if got, _ := s.Get(ctx, lane.ID); got.State != Waiting {
+		t.Fatalf("a failed restore left %s", got.State)
+	}
+
+	if _, err := s.WithdrawLane(ctx, 7, lane.ID, restore); err != nil {
+		t.Fatal(err)
+	}
+
+	events, err := journal.List(ctx, s.db, &journal.Query{Item: 7, Kinds: []string{KindRejected}})
+	got, _ := s.Get(ctx, lane.ID)
+
+	if err != nil || got.State != Rejected || got.Note != "withdrawn" || len(events) != 1 || events[0].Actor != "coder" {
+		t.Fatalf("%+v, journal %+v %v", got, events, err)
+	}
+
+	if _, err = s.WithdrawLane(ctx, 7, lane.ID, restore); !errors.Is(err, ErrDecided) {
+		t.Fatalf("a decided one: %v", err)
+	}
+}
+
 func TestStoreSupersedeWaitingOnly(t *testing.T) {
 	t.Parallel()
 
@@ -784,6 +828,76 @@ func TestReproposeSupersedesAndStoresWaiting(t *testing.T) {
 
 	if list, lerr := s.List(ctx, Filter{Issue: 7}); lerr != nil || len(list) != 2 {
 		t.Fatalf("live %+v %v", list, lerr)
+	}
+}
+
+func TestSettingProposalApplyRenders(t *testing.T) {
+	t.Parallel()
+
+	s, root := newStore(t)
+	ctx := t.Context()
+
+	const file = "issues:\n  parallel: 2\n"
+
+	put(t, root, ConfigFile, file)
+
+	add := func(key, value string) *Proposal {
+		data, err := config.SetValue([]byte(read(t, root, ConfigFile)), key, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		p, err := s.Add(ctx, &Draft{Author: "keeper", Target: Plain, Root: root, Path: ConfigFile, Why: "why", Data: data,
+			Direct: true, Setting: key, Recommendation: &Recommendation{Agent: "keeper", Value: value}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return p
+	}
+
+	slots, idle := add("issues.parallel", "3"), add("docker.idle", "1h")
+
+	if list, err := s.List(ctx, Filter{}); err != nil || len(list) != 2 {
+		t.Fatalf("live %d, %v", len(list), err)
+	}
+
+	seen := Sum([]byte(file))
+	put(t, root, ConfigFile, file+"  budget: 50\n")
+
+	if _, err := s.Apply(ctx, slots.ID, seen, Hooks{}); !errors.Is(err, ErrMoved) {
+		t.Fatalf("stale hash: %v", err)
+	}
+
+	v, err := s.View(ctx, slots)
+	if err != nil || v.Held || !v.Stale || !strings.Contains(v.Patch, "+  parallel: 3") || strings.Contains(v.Patch, "-  budget") {
+		t.Fatalf("view %+v, %v", v, err)
+	}
+
+	var was string
+
+	h := Hooks{
+		Effective: func([]byte) (map[string]string, error) { return map[string]string{"issues.parallel": "2"}, nil },
+		Applied: func(_ context.Context, _ *sql.Tx, _ *Proposal, old string) error {
+			was = old
+
+			return nil
+		},
+	}
+
+	p, err := s.Apply(ctx, slots.ID, v.Current, h)
+	if err != nil || was != "2" || !strings.HasPrefix(p.Note, "issues.parallel: 2 → ") {
+		t.Fatalf("applied %+v, was %q, %v", p, was, err)
+	}
+
+	if got := read(t, root, ConfigFile); got != "issues:\n  parallel: 3\n  budget: 50\n" {
+		t.Errorf("file %q", got)
+	}
+
+	put(t, root, ConfigFile, read(t, root, ConfigFile)+"docker:\n  idle: 60m\n")
+
+	if v, err = s.View(ctx, idle); err != nil || !v.Held {
+		t.Errorf("held view %+v, %v", v, err)
 	}
 }
 

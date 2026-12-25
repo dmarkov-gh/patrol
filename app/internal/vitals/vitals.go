@@ -43,14 +43,35 @@ type (
 		Open  bool      `json:"open"`
 	}
 
-	// StreamRate is what the page streams of one route set received in the last hour: Bytes over OpenS seconds of
-	// open streams, summed over them; PerMin is per stream.
+	// StreamRate is one route set's last hour: Bytes, FirstBytes (whole boards) and PatchedBytes (first patches) as
+	// sent; PatchBytes, Keys and Wire (by whole wire key) raw; PerMin is per stream of OpenS, without first frames.
 	StreamRate struct {
-		Routes []string `json:"routes"`
-		Open   int      `json:"open"`
-		Bytes  int64    `json:"bytes"`
-		OpenS  int64    `json:"open_s"`
-		PerMin int64    `json:"per_min"`
+		Routes       []string   `json:"routes"`
+		Phone        bool       `json:"phone,omitempty"`
+		Open         int        `json:"open"`
+		Opens        int        `json:"opens"`
+		Bytes        int64      `json:"bytes"`
+		FirstBytes   int64      `json:"first_bytes"`
+		PatchedOpens int        `json:"patched_opens"`
+		PatchedBytes int64      `json:"patched_bytes"`
+		OpenS        int64      `json:"open_s"`
+		PerMin       int64      `json:"per_min"`
+		PatchBytes   int64      `json:"patch_bytes"`
+		Keys         []KeyBytes `json:"keys"`
+		Wire         []WireKey  `json:"wire"`
+	}
+
+	// WireKey is the raw bytes and sends of one key as the stream sends it.
+	WireKey struct {
+		Key   string `json:"key"`
+		Bytes int64  `json:"bytes"`
+		Sends int64  `json:"sends"`
+	}
+
+	// KeyBytes is the raw bytes the patches carried under one board key.
+	KeyBytes struct {
+		Key   string `json:"key"`
+		Bytes int64  `json:"bytes"`
 	}
 
 	// BuildSection is one named part of a board build.
@@ -90,7 +111,7 @@ type (
 		Writer     []Hold             `json:"writer"`
 		Streams    []StreamRate       `json:"streams"`
 		Builds     Builds             `json:"builds"`
-		// StreamPerMin is the bytes of all Streams by the minute of the last hour.
+		// StreamPerMin is the bytes of all Streams, first boards apart, by the minute of the last hour.
 		StreamPerMin int64 `json:"stream_per_min"`
 	}
 
@@ -111,11 +132,12 @@ type (
 	}
 )
 
-// StreamPerMin is the bytes of rows divided by the minutes patrol ran in the last hour, at least one.
+// StreamPerMin is the bytes of rows, first boards and first patches apart, by the minutes patrol ran in the last hour,
+// at least one.
 func StreamPerMin(rows []StreamRate, uptimeS int64) int64 {
 	var sum int64
 	for i := range rows {
-		sum += rows[i].Bytes
+		sum += rows[i].Bytes - rows[i].FirstBytes - rows[i].PatchedBytes
 	}
 
 	minute := int64(time.Minute / time.Second)

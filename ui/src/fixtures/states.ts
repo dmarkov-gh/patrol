@@ -4,8 +4,8 @@ import { closed } from '../lib/board'
 import type { KindMessage, Run } from '../api/area'
 import type { Action, Run as ItemRun } from '../api/tracker'
 import type { PowerUnit } from '../api/docker'
-import type { Cause, CheckRow, CommandRow, FeatureRow } from '../api/web'
-import type { Board, Move } from '../lib/types'
+import type { Cause, CheckRow, CommandRow, DeliveryRow, FeatureRow } from '../api/web'
+import type { Board, Move, SessionRow } from '../lib/types'
 
 const nowSec = () => Math.floor(Date.now() / 1000)
 
@@ -46,6 +46,107 @@ const causes = (n: number): Cause[] =>
 
 const failedCommands = (n: number): CommandRow[] =>
   Array.from({ length: n }, (_, i) => ({ cmd: 'refresh', target: 'job-' + i, state: 'failed', error: 'timed out' }))
+
+// The lists the stream leaves out on a page that does not read them.
+const sent = ({ groups = [], mrs = [], changes = [] }: Partial<Board>) => ({ groups, mrs, changes })
+
+const CROWD = 9
+
+// More than six spots on Patrol and on Tasks and more than six agents at work in both, with a failed pipeline, a denied
+// call and a stuck delivery among them.
+function crowd(b: Board): Board {
+  const { groups, mrs, changes } = sent(b)
+  const now = nowSec()
+  const key = groups.flatMap(g => g.tasks).at(0)?.key ?? 'DEMO-101'
+  const at = now - 20
+  const sessions = Array.from({ length: CROWD }, (_, i): SessionRow => ({
+    name: i ? `item:${700 + i}:coder:1` : key,
+    kind: i ? 'step' : 'planner',
+    item: i ? 'part' : undefined,
+    task: key,
+    state: 'running',
+    busy: true,
+    epoch: now - 60 * (i + 1),
+  }))
+  const names = new Set(sessions.map(s => s.name))
+  const delivery = (id: number, stuck: boolean): DeliveryRow => ({
+    id,
+    recipient: key,
+    member: 'planner',
+    channel: 'say',
+    transport: 'queued',
+    sender: 'foreman',
+    body: 'Read the card again',
+    at,
+    attempts: stuck ? 5 : 1,
+    limit: 5,
+    stuck,
+    kind: 'say',
+    state: 'queued',
+    history: [],
+  })
+  return {
+    ...b,
+    sessions: [...sessions, ...b.sessions.filter(s => !names.has(s.name))],
+    jobs: b.jobs.map((j, i) => (i < 3 ? { ...j, state: 'running' } : j)),
+    commands: [
+      { cmd: 'stage', target: key, state: 'running' },
+      { cmd: 'merge', target: key, state: 'queued' },
+      ...b.commands,
+    ],
+    power: { units: [{ name: 'docker', on: false, managed: true, moving: 'starting', moved_at: at }] },
+    devkubes: [
+      {
+        context: 'demo',
+        namespace: 'demo-1',
+        holder: key,
+        worktree: '',
+        since: at,
+        waiting: [{ task: 'DEMO-102', since: at }],
+      },
+    ],
+    deliveries: [delivery(9001, true), delivery(9002, false)],
+    talk: [{ at, session: key, text: 'task ship', answer: 'the part has no review yet', denied: true }],
+    mrevents: [{ at, task: key, kind: 'pushed', text: 'pushed 2 commits' }],
+    changes: [{ at, text: 'retried the poster export', key, tone: 'done' }, ...changes],
+    user_acts: [{ kind: 'comment', target: `task:${key}`, at }],
+    mrs: mrs.map((m, i) => (i ? m : { ...m, badge: 'CI failed', tone: 'fail' })),
+    leaders: b.leaders?.map(l => ({ ...l, queued: 2 })),
+  }
+}
+
+// No spot and no agent on any desk.
+const quiet = (b: Board): Board => ({
+  ...calm(b),
+  state: 'idle',
+  stale: false,
+  ahead: undefined,
+  power: undefined,
+  devkubes: [],
+  deliveries: [],
+  talk: [],
+  mrevents: [],
+  changes: [],
+  user_acts: [],
+  releases: [],
+  rollouts: [],
+  mrs: sent(b).mrs.map(m => ({ ...m, badge: '', act: undefined })),
+  groups: sent(b).groups.map(g => ({ ...g, tasks: g.tasks.map(t => ({ ...t, act: undefined })) })),
+  areas: b.areas?.map(a => ({ ...a, runs: a.runs?.filter(r => r.ended) })),
+  leaders: calm(b).leaders?.map(l => ({
+    ...l,
+    queued: 0,
+    next: [],
+    talk: [],
+    triaging: [],
+    cards: l.cards.filter(c => c.column !== 'new'),
+  })),
+  steward: {
+    ...b.steward,
+    talk: [],
+    issues: b.steward.issues.filter(i => i.state !== 'new').map(i => ({ ...i, flow: undefined })),
+  },
+})
 
 // Nothing wrong and nobody at work: no cause, error, failed command or running job, every leader idle.
 const calm = (b: Board): Board => ({
@@ -249,11 +350,29 @@ const withFrozen = (b: Board): Board => {
   return { ...b, tasks, groups, leaders, steward: { ...b.steward, held: true, issues } }
 }
 
+const DEPUTY_STATES = ['deputy-trial', 'deputy-off', 'deputy-1', 'deputy-3', 'deputy-empty']
+
+// The deputy on trial, asleep, at level 1 or 3 with nothing to judge, or with no record at all.
+function withDeputy(b: Board, state: string): Board {
+  if (!b.deputy) return b
+  const what = state.slice('deputy-'.length)
+  const trial = what === 'trial' || undefined
+  const deputy = { ...b.deputy, trial, level: trial ? '' : what, judging: undefined }
+  if (what === 'off') return { ...b, deputy: { ...deputy, left: undefined } }
+  if (what !== 'empty') return { ...b, deputy }
+  const levels = b.deputy.levels.map(l => ({ ...l, tokens: undefined, measured: undefined }))
+  return { ...b, deputy: { level: '2', levels, today_tokens: 0 } }
+}
+
 // The board the preview shows for ?state=STATE; a state with no overlay keeps the board as it is.
 export function withState(state: string, b: Board): Board {
+  if (DEPUTY_STATES.includes(state)) return withDeputy(b, state)
   const off: Offline | undefined = OFFLINE[state]
   if (off) return offline(b, off)
   if (state === 'docker-blank') return { ...b, power: undefined }
+  if (state === 'mac-off')
+    return { ...b, awake: { ...b.awake, mode: undefined, until: undefined, locked: false, display_off: false } }
+  if (state === 'mac-error') return { ...b, awake: { ...b.awake, error: 'ioreg: signal: killed' } }
   const docker: { units: PowerUnit[]; features: FeatureRow[] } | undefined = dockerUnits(nowSec())[state]
   if (docker) {
     const { features, units } = docker
@@ -269,6 +388,8 @@ export function withState(state: string, b: Board): Board {
   if (state === 'seen') return { ...b, stale: false, ahead: undefined, built_at: nowSec() }
   if (state === 'held') return { ...b, steward: { ...b.steward, held: true } }
   if (state === 'calm') return calm(b)
+  if (state === 'crowd') return crowd(b)
+  if (state === 'quiet') return quiet(b)
   if (state === 'epics-open') return { ...b, groups: b.groups.filter(g => g.name !== 'Epics') }
   if (state === 'capped') return { ...b, causes: causes(140), commands: [...b.commands, ...failedCommands(140)] }
   if (state === 'intake-off')
@@ -315,8 +436,6 @@ export function withState(state: string, b: Board): Board {
       ],
     }
   }
-  if (state === 'paired')
-    return { ...b, focus: 'issues', wide_mode: true, wide: b.wide ?? { route: 'issues', at: nowSec() } }
   if (state === 'code') {
     const issues = b.steward.issues.map(i => (i.id === 94 ? { ...i, stage: 'code' } : i))
     return { ...b, steward: { ...b.steward, issues } }

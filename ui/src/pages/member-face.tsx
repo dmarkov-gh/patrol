@@ -18,7 +18,7 @@ export function Face({ m, runs, size }: { m: Member; runs: number; size: number 
         <Critter kind={m.kind} name={name} mood={runs ? 'busy' : 'idle'} size={size} />
       </span>
       {runs > 1 && (
-        <span className="t-work badge-t absolute -right-2 -bottom-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-[9px] font-semibold">
+        <span className="t-work badge-t absolute -right-2 -bottom-1 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-9 font-semibold">
           ×{runs}
         </span>
       )}

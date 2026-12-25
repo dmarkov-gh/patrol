@@ -14,14 +14,13 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion, type TargetAndTransition } from 'motion/react'
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 
 import { issueTrack, IssuePeek } from '../../features/issues'
 import { useBefore } from '../../lib/before'
 import { Critter } from '../../scene/critter'
 import { Peek } from '../../ui/peek'
-import { REF, refVar, StageTrack } from '../leader/compact'
-import { usePair } from '../../app/wide-link'
+import { LaneLine, LaneRow, REF, refVar, StageTrack } from '../leader/compact'
 import { openSession, sessionPage } from '../../crew/families'
 import { listTip } from '../../crew/tiles'
 import { closed } from '../../lib/board'
@@ -106,7 +105,6 @@ export function ToolMark({ kind }: { kind: string }) {
 }
 
 export function Doer({ p, size }: { p: Placed; size: number }) {
-  const { paired } = usePair()
   const s = p.s
   return (
     <motion.button
@@ -119,7 +117,7 @@ export function Doer({ p, size }: { p: Placed; size: number }) {
       type="button"
       aria-disabled={!s || (s.call && !sessionPage(s)) || undefined}
       onClick={() => {
-        if (s) openSession(s, paired)
+        if (s) openSession(s)
       }}
       title={p.tip}
       aria-label={p.tip}
@@ -143,7 +141,7 @@ export function DoerRow({ doers, size, cap }: { doers: Placed[]; size: number; c
         ))}
       </AnimatePresence>
       {doers.length > cap && (
-        <span className="pb-1 text-[11px] text-mute" title={listTip(doers.slice(cap).map(p => p.label))}>
+        <span className="pb-1 text-time text-mute" title={listTip(doers.slice(cap).map(p => p.label))}>
           +{doers.length - cap}
         </span>
       )}
@@ -233,12 +231,12 @@ function Lane({
       {!bare && (
         <span
           className={clsx(
-            'flex items-center gap-1 self-end text-[11.5px]',
+            'flex items-center gap-1 self-end text-meta',
             full ? 'col-span-full min-h-5 w-0 min-w-full gap-1.5' : 'h-[18px] pr-2',
           )}
         >
           {held && !end && <StuckMark />}
-          {idLink(g, laneTitle(g, held))}
+          {idLink(g, laneTitle(g, held), true)}
           {full && (
             <span title={first(g.text)} className="min-w-0 flex-1 truncate text-mute">
               {first(g.text)}
@@ -259,7 +257,7 @@ function Lane({
         const text = said === st ? '' : said
         const tip = stageTip(st, skipped, n === at ? held : undefined, run?.tip)
         return (
-          <div key={st} className="relative flex flex-col">
+          <div key={st} data-stepper className="relative flex flex-col">
             {back?.to === n && (
               <motion.span
                 key={back.key}
@@ -275,7 +273,7 @@ function Lane({
             {(full || here.length > 0) && <DoerRow doers={doers} size={size} cap={cap} />}
             <div
               className={clsx(
-                'relative flex h-[18px] items-center text-[11.5px] leading-[18px]',
+                'relative flex h-[18px] items-center text-meta leading-[18px]',
                 labelTone(skipped, n === at),
               )}
             >
@@ -307,7 +305,7 @@ function Lane({
                 </span>
                 <span className={clsx('whitespace-nowrap', n !== at && '@max-[479px]:hidden')}>{st}</span>
                 {(run?.round ?? 1) > 1 && (
-                  <span className="-ml-0.5 self-start text-[9.5px] leading-[12px] font-medium text-mute tabular-nums">
+                  <span className="-ml-0.5 self-start text-9h leading-[12px] font-medium text-mute tabular-nums">
                     ×{run?.round}
                   </span>
                 )}
@@ -321,7 +319,7 @@ function Lane({
             {full && (
               <span
                 title={text || undefined}
-                className="block h-3.5 w-0 min-w-full truncate px-1 text-center text-[10.5px] leading-[14px] text-mute"
+                className="block h-3.5 w-0 min-w-full truncate px-1 text-center text-10h leading-[14px] text-mute"
               >
                 {text}
               </span>
@@ -364,9 +362,26 @@ export function Lanes({
   bare?: boolean // full lanes: no line 1, for a page that names the issue itself
 }) {
   const before = useBefore()
+  const line = useContext(LaneRow) !== undefined
+  if (line && !full)
+    return (
+      <LaneLine
+        items={issues.map(g => ({
+          key: String(g.id),
+          link: (
+            <>
+              {g.flow?.held && <StuckMark />}
+              <Peek card={<IssuePeek i={g} />}>{idLink(g, undefined, true)}</Peek>
+            </>
+          ),
+          title: first(g.text),
+          track: issueTrack(g, list, at.get(String(g.id)) ?? []),
+        }))}
+      />
+    )
   const shown = full ? issues : issues.slice(0, LANES_MAX)
   const rest = !full && issues.length > LANES_MAX && (
-    <a href={href('issues', 'board')} className="text-[12px] text-mute hover:underline">
+    <a href={href('issues', 'board')} className="text-12 text-mute hover:underline">
       +{issues.length - LANES_MAX} in work
     </a>
   )
@@ -374,14 +389,15 @@ export function Lanes({
     return (
       <>
         <div
+          data-stepper
           className="mt-2 flex flex-col gap-1.5"
           style={refVar(Math.max(0, ...shown.map(g => String(g.id).length + 1)))}
         >
           {shown.map(g => (
-            <div key={g.id} className="flex min-w-0 items-center gap-2 text-[12px]">
+            <div key={g.id} className="flex min-w-0 items-center gap-2 text-12">
               <span className={clsx(REF, 'flex items-center gap-1')}>
                 {g.flow?.held && <StuckMark />}
-                <Peek card={<IssuePeek i={g} />}>{idLink(g)}</Peek>
+                <Peek card={<IssuePeek i={g} />}>{idLink(g, undefined, true)}</Peek>
               </span>
               <StageTrack t={issueTrack(g, list, at.get(String(g.id)) ?? [])} density="mini" />
             </div>

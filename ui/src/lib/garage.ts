@@ -13,8 +13,8 @@ export const TONE: Record<Kind, Tone> = {
   fine: 'done',
 }
 
-// The kinds in the order the badge and the sidebar dot take their tone from; same order as cmux/patrol.js GARAGE_SENIOR.
-const SENIOR: Kind[] = ['broken', 'issue', 'fix', 'running', 'new']
+// The kinds in the order the badge, the header count and the sidebar dot take their tone from; same order as cmux/patrol.js GARAGE_SENIOR.
+export const SENIOR: Kind[] = ['broken', 'issue', 'fix', 'running', 'new']
 
 export type Take = { state: 'unsent' | 'queued' | 'running' | 'done'; take?: MechanicTake }
 

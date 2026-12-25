@@ -36,10 +36,15 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 - pulse: a running row’s one pulse
 - shimmer: a skeleton while loading
+- armed-run: the stripes of an armed control
 - board-idle: the mini board’s idle border blink
 - pop: tips and menus entrance
 - enter: a page entering
 - expand: an expanded block opening
+- lit: the flash of a desk’s pane that takes the keys
+- lit-in: the flash of a page block that takes the focus
+- nudge: a row or block at an edge giving way to the key
+- brighten: the flash and the nudge with reduced motion
 - cursor: a blinking terminal cursor
 - widen-glint: the narrow screen’s meter glint
 - ring-out: a ring leaving a waiting mark
@@ -151,8 +156,10 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - lead-march: tortoise work: the route marches along the map
 - lead-scanbar: patrol work: the scan bar runs across its screens
 - lead-print: shell click at work: the caret prints a line
-- mark-pop: a nav mark flashes a success or a failure
-- burst: a ring bursts off a flashing nav mark
+- lead-seal: deputy verdict: the seal lands on the parchment
+- lead-ember: deputy rework: the parchment burns
+- lead-aura: deputy at level 3: the medallion glows
+- mark-pop: a nav mark blinks within its own size on a success or a failure
 - sway: critter busy: beard
 - hop: critter asks: the bang
 - chip-pulse: a lit chip of the features scheme glows
@@ -161,6 +168,8 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - critter-perk: an awake critter perks up on hover
 - mechanic-phase: the mechanic scene: a prop shows for a quarter of the cycle
 - mechanic-head: the mechanic scene: the head bobs and tilts
+- packet-x: the scene’s packet flies along X
+- packet-y: the scene’s packet flies along Y and fades in and out
 - away-steam: an away mug’s steam
 - away-pin: a sticker pinned to the board
 - away-fall: the board’s stickers falling off
@@ -185,11 +194,11 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 - Tip: the page layer for every title
 - Composer: a note with files; ⌘↵ sends; locked it shows the reason
-- PlannerQuestion: the planner’s question: a Cmd per option, the answer field on its own line, Send and the planner state below; Write… in the menu; every control inert with the reason while the research chat is open
+- PlannerQuestion: the planner’s question: a Cmd per option, the answer field on its own line, Send and the planner state below; Write… in the menu; every control inert with the reason while the research chat is open; the desk’s question menu (DeskMenu with a body: the whole question over its options by letter) and Lookout’s AskSheet open on a click
 - CommandBlock: a command to run: one raised mono block holding the cd and the command in the configured shell, wrapping, with a Copy button that writes exactly that text
 - Blocks: a message body as its blocks: text as markdown, refs as links, facts as key/value, commands with Copy, the meta footer on one line, its text cut from the tail, with the files as one +N files chip and a popover; QuestionAnswer is a question’s options and its text field, a reply option and Send inert until text is typed
-- AgentAsk: an agent’s ask: CommandBlock, then Done, Refuse and the AskReply field below them everywhere, the menu included; an issue’s ask shows #id and its step above the same block; your open approval takes one field over outline Approve, Rework and Wontfix, the last two inert while it is empty; an ask about the page shows its URL as a link or its shots as thumbnails above the command
-- AskReply: the one-line reply field of an ask: Send and Enter post `area-ask ID reply`, the draft lives in localStorage and clears after a send, clicks and keys stay inside a menu row
+- AgentAsk: an agent’s ask: CommandBlock, then Done, Refuse and the AskReply field below them everywhere, the menu included; an issue’s ask shows #id and its step above the same block; your open approval takes one field over outline Approve, Rework and Wontfix, the last two inert while it is empty; a decision takes a button per option, the agent’s pick marked with a word, then Refuse and the field, with no Done; an ask about the page shows its URL as a link or its shots as thumbnails above the command
+- AskReply: the one-line reply field of an ask: Send and Enter post `area-ask ID reply`, the draft lives in localStorage and clears after a send, clicks and keys stay inside a menu row; a decision’s option buttons stand above it, a long label over several lines, and typed text goes along with the option pressed
 - ChatLaunch: the one way to start a chat: a minimal button whose popover has segmented Mode and Browser, two Model and Effort selects, a segmented Conversation choice when an old conversation exists (Continue at every open, Fresh opens a new one), a Starts with block (model with its floor and ceiling, a Fresh start line without an old conversation, MCP, skills in full, context files) and a Cancel / Start footer; ChatLaunchPanel is that body on its own
 - ChatOpen: a task’s research chat: a ChatLaunch with a browser choice, inert while the planner runs; Focus and Close while open
 - CostChip: a head’s usage as one chip of tokens and minutes; hover, click or Enter opens a panel of labelled values with a hint each: tokens, active time, rounds, asks with their wait (an open ask’s still grows), expert calls; none without usage
@@ -204,7 +213,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - Age: now · 5m · 3h · 2d, full date in the tip; Until counts down, RowAge falls back to the server’s text
 - CtxMark: context near the limit: a triangle; planner near the clear: an hourglass
 - ActLine: a command’s state under its row; done only when kept
-- WideMark: a page that opens in the wide tab
+- WideMark: a page that opens in Bridge
 - Kbd: a key hint
 - Ring: a share of a limit; fail past it, muted when only reported
 
@@ -227,12 +236,12 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 ## Components · Containers
 
-- Section: card collapsed in the panel, expanded in a wide tab, fixed on a sub-page
+- Section: folded card; fixed on a sub-page
 - MoveBlock: a detail page’s your-move block: the you ring, the author line, an indented body; bare inside a frame the page owns
 - Banter: a detail page’s last section: the one Composer on top, the newest window of rows first, a loading line, an error line or the empty text; ShowMore is the Show more M under a windowed list
 - Widget: a wide card, 15.5rem high; Pane takes its content’s height
 - FullCard: a wide card’s open icon and See all link, and its own page: PageHead, a Skeleton before its request answers, the card in full mode
-- NextBlock: a task’s Next checklist: open, rollout armed, closing as done or dropped, held by the planner, closed items shown by the head icon
+- NextBlock: a task’s Next checklist: open, rollout armed, closing as done or dropped, held by the planner, closed items shown by the head icon; open Next items of a done task under an inert Release with their count, of a task closed in Jira with no Release
 - PageHead: a page’s head, two modes: flat, with back, crumbs, title and buttons on line 1 and meta chips on line 2; stacked, with crumbs, lead and buttons on line 1, the whole title on line 2 and meta chips on line 3
 - ItemHead: an item page’s four-line head: crumbs and buttons with ⋯ last, the whole title, one nowrap line of chips (the kept ones stay, the rest go into the info popover at the line’s end with the totals), the stepper with its facts
 - TextBlock: one of an item’s texts as a banter row at its time: Filed, Groom vN, Spec, Plan vN with its changes since the version before (older ones folded to the head line), Draft, MR, Patch note, a review’s MR description, Summary, Posted and Verdict; TextLinks, the line of links under the head
@@ -242,7 +251,8 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - Fields: every field of a record, folded: refs as RecordLink, times as ages, JSON folded with Copy, empty ones behind Show empty N
 - RecordLinks: the references a record holds and the rows that reference it, by table and column, Show more N reading the rest
 - Timeline: an entity’s history: pages, live events, chatter off; each event one banter line with its deliveries, Chatter an icon toggle
-- ListDetail: a record list with its record beside it: the list full width until a row is picked, then a 34rem list column and the record on the right from @5xl; the picked row has a left accent, ↑/↓ move and Esc clears the pick, the pick is the hash anchor, a record gone from the list shows deleted; the panel and a tab narrower than 64rem draw the list only
+- ListDetail: a record list with its record beside it: the list full width until a row is picked, then a 34rem list column and the record on the right in Bridge; the picked row has a left accent, ↑/↓ move and Esc clears the pick, the pick is the hash anchor, a record gone from the list shows deleted; Lookout draws the list only
+- RemoteChats: a paired phone’s running chats with Remote Control, each with its link into claude.ai/code; pick and the name until the id is known; a collapsed count row that opens the list
 
 ## Components · Documents
 
@@ -256,7 +266,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 ## Components · Shared
 
 - Next spot: a next-kind spot in the leader hero grid: 30 s before a job, deep pass or triage the timer, name and what it does; starting and the elapsed time while it runs; it goes a moment after the end
-- LeaderHero: a leader’s hero in each state word: working, asks you, idle, finishing, stopping; the intake toggle on and paused
+- LeaderHero: a leader’s hero in each state word: working, asks you, idle, finishing, stopping, resting; folded to one row on a Bridge desk; the intake toggle on and paused
 - StageLanes: a Board row in two lines (ref, title, end; run toggle, StageTrack, one wait word), the track with a diamond on its line for each approval; the hero’s parts as a ref and a wordless track, 4 then +N on the mini board; the part rows on the task page as a stage grid
 - RouteStepper · PartLanes: a part’s StageTrack row, and a row per part
 - Leader Board: the hero’s mini board link (counts of the groups, hover statistics); Your move, In work, Queued (Not started, new reviews) and Closed folded to 5 with the search in the head, tickers under it; the held and crowded boards at 430px and wide; the run toggle in its states
@@ -274,6 +284,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 ## Components · Issues
 
 - Hero: the steward’s hero on the board: issue rows, your-move rows, inbox; its crew run and the doers over a stage
+- IssueDesk: the Issues page in Bridge under its hero, on the shared desk: the views open, closed and runs, the picked issue with its question, texts, diff and feed; a question the designer’s chat holds, a Start that is off with its reason, a pull request to take, empty groups
 - Lanes: a row per issue in work, its doers over their stage, 4 then +N in work
 - IssueCard: an issue’s page: the four-line head (crumbs and buttons, the whole title, one-line chips with the info popover, the stepper with its facts), the hero with the critter and Talk, your move, links under the head to its Filed, Groom and Patch note texts, which stand in the banter at their time (no Groom or Patch note box), feed with its authors; one that is gone. Its comment form at every ask: plan, triage, groom, mockup, mockup only, mockup with the designer’s chat open (answers inert), cap, wontfix, land with the reload switch absent, off and on; a plain comment in work; Follow up once done; a waiting issue with a stored decision: its reason and age as the hero’s act line, cut to one line with the full reason on hover; in two columns at wide
 - IssueLine: a closed issue on the Board: #id, title, author · kind · state age, comments, Delete menu; the facts under the title at 430px
@@ -281,7 +292,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - Stepper: an issue’s stages: done, at, asks you, failed, stuck, skipped; compact inline
 - IssueActions: the buttons and the run control in one wrapping row, the rest in its menu, in the issue head; why the issue does not move
 - ControlsTable: the controls table of the issues feature’s Access tab: who may do what to an issue, and what it does
-- IssueDiff: the issue’s change, folded until opened in the panel
+- IssueDiff: the issue’s change, folded until opened
 - IssueBus: the issue’s deliveries and subscriptions: open rows with record links, settled ones behind Show more
 - IssueForm: a new issue: kind, text, files
 - Board: the steward’s Board page, no kind filter: Your move, In work, Queued, Closed folded to 5 rows with Show all and the head’s search; the tickers (intake off, all done, the steward’s lines, closed totals); the cards of an #id and a stage
@@ -294,18 +305,20 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 ## Components · Reviews
 
+- ReviewDesk: the Reviews page in Bridge under its hero, on the shared desk: the views open, closed and runs, the picked review with its question, findings, steps, diff and feed; a pick ready to post, one with nothing picked and Post off, a Chat that is off with its reason, empty groups
 - Rules: the inspector’s rules, a broken one in fail, and the form to add one
 - RuleLine: a rule: who it takes, its level, how many it matched
 - Rule form: authors, repos and a level for a review rule
 - ReviewLine: a closed review on the inspector Board’s Closed group: !IID, title, repo, state word and age; auto for a rule’s close, new for an unseen one
 - Findings: findings by severity; at your pick with checkboxes, drafts, Drop and Post
-- ReviewPage: a review’s page: the shared head (crumbs, ref, run toggle, Open MR and ⋯; the whole title; chips; the stage track with totals; the links line), the hero without a title line in the panel, pick, findings, activity, then the Banter with the MR description, Summary, Posted and Verdict blocks; the skeleton while it loads; its chat: none, open, Close armed, Chat inert while a step runs; the pick with What to look at again, Review again and Post nothing, and with Post nothing alone; a waiting review with a stored decision: its reason and age as the hero’s act line in the panel and as a line under the head at wide, cut to one line with the full reason on hover
+- ReviewDiff: the MR’s change at the reviewed commit: folded until opened on the review’s page, at once in the desk’s diff tab; cut at the size limit, and one that cannot be read with its reason
+- ReviewPage: a review’s page: the shared head (crumbs, ref, run toggle, Open MR and ⋯; the whole title; chips; the stage track with totals; the links line), the hero without a title line in the panel, pick, findings, activity, then the Banter with the MR description, Summary, Posted and Verdict blocks; the skeleton while it loads; its chat: none, open, Close armed, Chat inert while a step runs; the pick with What to look at again, Review again and Post nothing, and with Post nothing alone; a waiting review with a stored decision: its reason and age as the hero’s act line, cut to one line with the full reason on hover
 
 ## Components · Scene
 
 - PlannerHero: the task’s hero: the open parts as mini rows with the mini board beside them (counts, hover statistics), in place of the task’s stepper, which TaskTrack draws above it at research, design, parts, release and done; the planner asking; the research chat open; off and away
 - TaskPage: the task in the panel: each tab, a part’s route, the skeleton while it loads, the error line
-- TaskWide: the task in the wide tab: activity, chains with the diff, files
+- TaskWide: the picked Changes or Files view of the task in a Bridge tab too narrow for Bridge; Files is also the files column
 - TaskMove: what waits for the user on a task: the planner’s question, proposed files, messages, a pending design, the parts’ asks, a Release, rollout checks and a prod deploy; chained, without the ones its chains show; named, headed by the task; none: no box
 - TaskTitle · Skeleton: the key and summary of a page title; the shimmer while loading
 - Task activity: the task’s Activity: Write to planner, the planner’s call, the notes and the journal; loading and empty
@@ -316,11 +329,12 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 ## Components · Parts
 
 - PartsSection: the parts Board page body: a row per part: working, asks you, failed, waits for another, merged; none filed yet
-- PartCard: a part’s page: the four-line item head (crumbs and actions, title, chips, route stepper, links to Spec, Plan, Draft and MR), the hero (agent, act line, crew) only in the panel, ask, test, diff and the banter holding Spec, Plan versions, Draft and MR as text blocks, in two columns at wide; one that is gone. Its ask: Rework and Drop under What to change, the Ship form with findings, held while the pending design amends it, Resume with no ask; a waiting part with a stored decision: its reason and age as the hero’s act line in the panel and as a line under the head at wide, cut to one line with the full reason on hover
+- PartCard: a part’s page: the four-line item head (crumbs and actions, title, chips, route stepper, links to Spec, Plan, Draft and MR), the hero (agent, act line, crew), ask, test, diff and the banter holding Spec, Plan versions, Draft and MR as text blocks; one that is gone. In Bridge the same blocks as a column under its head, without the hero and the diff. Its ask: Rework and Drop under What to change, the Ship form with findings, held while the pending design amends it, Resume with no ask; a waiting part with a stored decision: its reason and age as the hero’s act line, cut to one line with the full reason on hover
 - PartAsks: the parts’ asks in a task’s questions, each the same body as on the part page: the whole question, Ship with a reviewer, Post the replies, Resume, the other options under What to change, the held hint
 
 ## Components · Lists
 
+- Desk: the Tasks page in Bridge under its hero: the views jira, local, research and runs, their amber counts, Jira grouped by epic, the picked record with its question, parts, diff and feed, its actions in a menu, the launcher; empty groups, an armed Enter, a failed command, the footer’s no action here, the find field
 - TaskLists · TaskListsWide: the Tasks lists in the panel and wide: research, one Jira block of in progress and the Jira groups, not linked; the filter; each wide card in grid and full mode
 - ChatsSection · ChatsWide: the chats: running, busy, parked, a command failing; none: no section; the card in grid and full mode
 - TaskCard: a task in a list with its MRs, releases and deploys folded or open
@@ -349,7 +363,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 ## Components · Layout
 
 - Fixed scene: two rows of two: none to four spots
-- Patrol grid: one big, two medium, three and four small, 2+1, 1+2, a lone one, grown to its alone size
+- Patrol grid: one big, two medium, three and four small, 2+1, 1+2, a lone one at its own size
 - Mini strip: icons only, from the left: two chips, eight, and +N
 
 ## Components · Spots
@@ -381,19 +395,15 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - ActivityWidget: wide Patrol’s Activity: the head `N in work · K stuck` and the Deliveries, Subscriptions, Events, Instructions and Critters link lines, no tabs; the polls never settle here
 - EngineWidget: wide Patrol’s Engine: compact has the count, the status block and the picks; expanded has the Cards/Scheme toggle, the search and every feature
 - RuntimeWidget: wide Patrol’s Runtime: the uptime, the Server tiles beside the pools, the Page tiles of all tabs and this tab’s commits/min, and See all; expanded it has the whole reading and the collapse icon; the reads never settle here
-- GarageNav: the paired panel’s row of Garage: the counts by group, empty without a cause; it expands the block in the wide tab and collapses it
-- EngineNav: the paired panel’s row of Engine: the feature count; it expands the block in the wide tab and collapses it
-- RuntimeNav: the paired panel’s row of Runtime: the uptime of one read; it expands the block in the wide tab and collapses it
-- ActivityNav: the paired panel’s always-open Activity: the head `N in work · K stuck` and the Deliveries, Subscriptions and Events rows with their counts
 - PowerWidget: the wide widget of what patrol powers itself: docker and the kind cluster with their auto, CPU, disk, foreign containers, devkubes and namespaces
-- PatrolWide: Patrol at wide: Garage, Engine, Runtime and Activity in the panel’s order; Activity ends with the Instructions and Critters lines
-- NoticeAlerts: the alerts of a normal state, each in full with Dismiss, outside Garage; empty without one
+- NoticeAlerts: the Notices N block of notice alerts, each in full, Dismiss only with an id; empty without one
 - PatrolBlockPage: one Patrol block expanded over the whole area with the collapse icon and no page head; Runtime adds its last 24 hours and captures
+- PatrolDesk: the Patrol page in Bridge under its hero, on the shared desk: the views home (Pages, Notices, Garage, Engine), engine (Features, Runtime) and activity, the picked row with its actions and feed; each of Pages picked: every pin as a widget or none pinned, the Instructions list, the Critters list; no problem, Pages at the bottom, a long Garage
 
 ## Components · Bodies
 
 - PatrolRow: a Patrol row: lead, title, right slot and lines under it; a failure as a Reason
-- RuntimeReply: Runtime under Engine and on the wide Runtime page: loading, a refused read, a reading with writer holds (listed, none, folded) and with and without busy jobs, long names, saturated pools, the goroutine list folded and open, the Server part over the Page part with the stream and the worst build’s sections or no build, then this tab’s commits/min, section rows (Issues, Tasks, Reviews, Patrol, Shell), top components and storage line from made-up numbers (zero, usual, large); the folded section shows the uptime of one read; below the reading the last 24 hours as sparklines with a mark for each reload
+- RuntimeReply: Runtime under Engine and on the wide Runtime page: loading, a refused read, a reading with writer holds (listed, none, folded) and with and without busy jobs, long names, saturated pools, the goroutine list folded and open, the Server part over the Page part with the stream and the worst build’s sections or no build, then this tab’s commits/min, section rows (Issues, Tasks, Reviews, Patrol, Shell), top components and storage line from made-up numbers (zero, usual, large); the section under Engine is the mini view, the Server and Page tiles and the pools with the uptime in its header and an expand link to the full Runtime; below the reading the last 24 hours as sparklines with a mark for each reload
 - Captures: the captures under Runtime: no captures, one without a diff, several with a DB-wait group and long stacks, a read error; the newest is open and a click opens another
 - ActivityView: Activity on the counts it is given: the head `N in work · K stuck` and three link lines, no tabs: Deliveries with stuck, open and in work, Subscriptions with failed and open, Events as a bare link
 - EventsPage: the Events page: the journal Timeline under the family tabs, the Agent menu and the Item or task field; the panel bar drops that field; a fixed journal draws without polling
@@ -451,6 +461,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 ## Components · Team blocks
 
 - Critters: the list, the gallery, a member, or No such member
+- Columns: a path through nested lists: the first list and what its row opens, passed columns as spines, a content last, dimmed what a spine closes
 - FeatureCrew: every member of a feature with its actions, then what runs now
 - MemberPage: a member’s page from the roster and the board; No such member
 - Face: a member’s critter: asleep, at work, a stack with ×N past one run

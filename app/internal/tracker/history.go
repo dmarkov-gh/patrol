@@ -120,24 +120,44 @@ func (s *Store) DocHistory(ctx context.Context, id int64, kind string) ([]DocVer
 }
 
 // WorkAt is when the newest groom version that added or changed a fix or done_when entry was stored, else the first
-// version; 0 with no groom.
+// version; 0 with no groom. A fix entry for a file the code step before it left outside the plan is no new work.
 func (s *Store) WorkAt(ctx context.Context, id int64) (int64, error) {
 	versions, err := s.DocHistory(ctx, id, DocGroom)
 	if err != nil || len(versions) == 0 {
 		return 0, err
 	}
 
-	adds := func(c GroomChange) bool {
-		return (c.Field == ChangeFix || c.Field == ChangeDoneWhen) && c.Op != OpRemoved
+	steps, err := s.Steps(ctx, id, 0)
+	if err != nil {
+		return 0, err
 	}
 
 	for _, v := range slices.Backward(versions) {
+		written := writtenOutside(steps, v.At)
+		adds := func(c GroomChange) bool {
+			if c.Op == OpRemoved {
+				return false
+			}
+
+			return c.Field == ChangeDoneWhen || c.Field == ChangeFix && !slices.Contains(written, c.Key)
+		}
+
 		if slices.ContainsFunc(v.Changes, adds) {
 			return v.At, nil
 		}
 	}
 
 	return versions[0].At, nil
+}
+
+// writtenOutside are the files outside the plan of the newest done code step started before at.
+func writtenOutside(steps []Step, at int64) []string {
+	st := lastDoneCode(slices.DeleteFunc(slices.Clone(steps), func(s Step) bool { return s.Started >= at }))
+	if st == nil {
+		return nil
+	}
+
+	return contract.PlanOnly(st.Output.Findings)
 }
 
 func diffVersions[T any](docs []Doc, out []DocVersion, diff func(prev, next *T) []GroomChange) {

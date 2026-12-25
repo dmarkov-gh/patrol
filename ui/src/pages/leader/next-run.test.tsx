@@ -1,4 +1,4 @@
-import { act, cleanup, render, renderHook, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testBoard } from '../../fixtures/test-board'
@@ -83,12 +83,17 @@ describe('leaderNextSpot', () => {
     expect(leaderNextSpot(board([run({ at: NOW + 3600 })]), FOREMAN, NOW)).toBe(false)
   })
 
-  it('draws the countdown and the name in the grid', () => {
+  it('draws the countdown and the name in the grid, the kind and what it does in the hover card', () => {
     const next = [run({ kind: 'deep', name: 'deep pass', does: 'Reads its zone', at: NOW + 20 })]
     render(<GridSpots spots={[leaderNextSpot(board(next), FOREMAN, NOW)]} />)
     const spot = screen.getByTestId('spot')
     expect(spot.textContent).toContain('0:20')
-    expect(spot.textContent).toContain('deep · deep pass')
+    expect(spot.textContent).toContain('Deep pass')
+    fireEvent.focus(spot)
+    act(() => void vi.advanceTimersByTime(0))
+    const card = screen.getByRole('tooltip').textContent
+    expect(card).toContain('deep · deep pass')
+    expect(card).toContain('Reads its zone')
   })
 })
 

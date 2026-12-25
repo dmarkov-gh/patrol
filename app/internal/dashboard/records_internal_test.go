@@ -229,6 +229,12 @@ func TestRecordDeliveryEventCall(t *testing.T) {
 	checkDeliveryRecord(t, l, first, seq, reply)
 	checkEventRecord(t, l, seq, first)
 	checkCallRecord(t, l, call)
+
+	part := insertID(t, db, `INSERT INTO item (created, updated, kind, category, origin, repo, branch, task, title)
+		VALUES (1, 1, 'part', '', 'user', 'r', 'b', 'DEMO-1', 't')`)
+	call = insertID(t, db, `INSERT INTO call (at, session, command, verdict, reason) VALUES (130, ?, 'git status', 'allow', '')`,
+		"item:"+part+":coder:1")
+	checkCallLinks(t, l, call, part, "DEMO-1")
 }
 
 func inHas(groups []web.RecordIn, ref web.RecordRef) bool {
@@ -375,6 +381,20 @@ func checkCallRecord(t *testing.T, l RecordLog, call string) {
 		Ref: &web.RecordRef{Table: "session", Column: "name", ID: "item:3:coder:1"}})
 	wantField(t, c, web.RecordField{Name: "command", Type: "TEXT", Value: jsontext.Value(`"git status"`)})
 	wantField(t, c, web.RecordField{Name: "took_ms", Type: "INTEGER", Value: jsontext.Value("null")})
+
+	if len(c.Links) != 0 {
+		t.Errorf("a call of an unknown session links %+v", c.Links)
+	}
+}
+
+// checkCallLinks fails unless the call links the item and the task of its step session.
+func checkCallLinks(t *testing.T, l RecordLog, call, item, task string) {
+	t.Helper()
+
+	want := []web.RecordRef{{Table: "item", Column: "id", ID: item}, {Table: "task", Column: "key", ID: task}}
+	if got := readRecord(t, l, "call", call).Links; !slices.Equal(got, want) {
+		t.Errorf("call links %+v, want %+v", got, want)
+	}
 }
 
 func TestRecordDenyNeverSerializes(t *testing.T) {

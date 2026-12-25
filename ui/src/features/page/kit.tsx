@@ -6,18 +6,20 @@ import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, typ
 import {
   applyTheme,
   Before,
+  BRIDGE_AT,
   href,
   memberHref,
   Menu,
   MENU_BTN,
   MenuLabel,
+  LayoutContext,
+  layoutOf,
   NARROW_AT,
   PanelContext,
   setSearch,
   Skeleton,
   useAnchorFlash,
   useSearch,
-  WIDE_MIN,
   type MotionFilter,
   type ThemeFilter,
 } from '../../sdk'
@@ -83,7 +85,7 @@ function ThemeSwitch({ value, onChange }: { value: ThemeFilter; onChange: (v: Th
           title={label}
           onClick={() => onChange(v)}
           className={clsx(
-            'inline-flex size-8 cursor-pointer items-center justify-center text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset',
+            'inline-flex size-8 cursor-pointer items-center justify-center text-body outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset',
             i > 0 && 'border-l border-line',
             v === value ? 'bg-hover font-medium text-fg' : 'text-mute hover:bg-hover/60 hover:text-fg',
           )}
@@ -273,7 +275,7 @@ function Overview() {
     <div className="flex flex-col gap-6">
       {SECTIONS.map(([id, title]) => (
         <section key={id} className="flex flex-col gap-2">
-          <h2 className="text-[11px] font-medium tracking-wide text-faint uppercase">{title}</h2>
+          <h2 className="text-label font-medium tracking-wide text-faint uppercase">{title}</h2>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-2">
             {GROUPS.filter(x => x.section === id).map(x => (
               <a
@@ -281,12 +283,12 @@ function Overview() {
                 href={href(...groupRoute(x))}
                 className="card flex min-w-0 flex-col gap-1 p-3 hover:bg-hover/60"
               >
-                <span className="flex items-center gap-2 text-[13px] font-medium">
+                <span className="flex items-center gap-2 text-title font-medium">
                   <x.icon className="size-4 flex-none text-faint" />
                   <span className="min-w-0 flex-1 truncate">{x.parent ? x.parent + ' · ' + x.title : x.title}</span>
-                  <span className="text-[11px] font-normal text-faint">{x.names().length}</span>
+                  <span className="text-time font-normal text-faint">{x.names().length}</span>
                 </span>
-                <span className="line-clamp-2 text-[12px] text-mute">
+                <span className="line-clamp-2 text-12 text-mute">
                   {x
                     .names()
                     .map(n => n.name)
@@ -304,10 +306,10 @@ function Overview() {
 // Foundations and components, a link per group; the open group lists its items.
 function Tree({ g, item }: { g?: GroupInfo; item?: string }) {
   return (
-    <nav aria-label="UI kit" className="flex w-52 flex-none flex-col gap-3 text-[13px]">
+    <nav aria-label="UI kit" className="flex w-52 flex-none flex-col gap-3 text-body">
       {SECTIONS.map(([id, title]) => (
         <div key={id} className="flex flex-col">
-          <div className="px-2 pb-1 text-[11px] font-medium tracking-wide text-faint uppercase">{title}</div>
+          <div className="px-2 pb-1 text-label font-medium tracking-wide text-faint uppercase">{title}</div>
           {GROUPS.filter(x => x.section === id).map((x, i, all) => {
             const open = x.id === g?.id
             const names = open ? x.names() : []
@@ -332,7 +334,7 @@ function Tree({ g, item }: { g?: GroupInfo; item?: string }) {
                 >
                   {!x.parent && <x.icon className="size-4 flex-none text-faint" />}
                   <span className="min-w-0 flex-1 truncate">{x.title}</span>
-                  <span className="text-[11px] text-faint">{x.names().length}</span>
+                  <span className="text-time text-faint">{x.names().length}</span>
                 </a>
                 {names.length > 1 &&
                   names.map(n => (
@@ -342,7 +344,7 @@ function Tree({ g, item }: { g?: GroupInfo; item?: string }) {
                       aria-current={n.name === item ? 'true' : undefined}
                       onClick={() => put('item', n.name === item ? NONE : n.name, NONE)}
                       className={clsx(
-                        'ml-6 flex h-6 cursor-pointer items-center truncate rounded-md px-2 text-left text-[12px]',
+                        'ml-6 flex h-6 cursor-pointer items-center truncate rounded-md px-2 text-left text-12',
                         n.name === item ? 'bg-hover text-fg' : 'text-mute hover:bg-hover/60 hover:text-fg',
                       )}
                     >
@@ -358,7 +360,8 @@ function Tree({ g, item }: { g?: GroupInfo; item?: string }) {
   )
 }
 
-// A demo column is an `@container`; `panel` stands in for `?wide` inside it, `ids` marks the one owning the anchors.
+// A demo column is an `@container` and Lookout when `panel`, else Bridge; `ids` marks the one owning the
+// anchors.
 function Column({
   name,
   label,
@@ -392,25 +395,28 @@ function Column({
     return () => ro.disconnect()
   }, [])
   const sidebar = name === 'sidebar'
+  const layout = layoutOf(panel ? 0 : Math.max(width, BRIDGE_AT), false)
   return (
     <PanelContext.Provider value={panel}>
-      <KitColumn.Provider value={col}>
-        <div style={style} className={clsx('flex min-w-0 flex-col gap-2', className)}>
-          <Caption>
-            {label ?? (sidebar ? 'Sidebar' : 'Wide')} · {width}px
-          </Caption>
-          <div
-            ref={frame}
-            data-kit-column={name}
-            className={clsx(
-              '@container flex min-w-0 flex-col gap-3',
-              sidebar && 'bg-bg pb-3 shadow-[0_0_0_1px_var(--line)]',
-            )}
-          >
-            {children}
+      <LayoutContext.Provider value={layout}>
+        <KitColumn.Provider value={col}>
+          <div style={style} className={clsx('flex min-w-0 flex-col gap-2', className)}>
+            <Caption>
+              {label ?? (sidebar ? 'Sidebar' : 'Wide')} · {width}px
+            </Caption>
+            <div
+              ref={frame}
+              data-kit-column={name}
+              className={clsx(
+                '@container flex min-w-0 flex-col gap-3',
+                sidebar && 'bg-bg pb-3 shadow-[0_0_0_1px_var(--line)]',
+              )}
+            >
+              {children}
+            </div>
           </div>
-        </div>
-      </KitColumn.Provider>
+        </KitColumn.Provider>
+      </LayoutContext.Provider>
     </PanelContext.Provider>
   )
 }
@@ -438,13 +444,13 @@ export function Kit({ section, slug }: { section?: string; slug?: string }) {
     <MotionConfig reducedMotion={s.motion === 'off' ? 'always' : 'user'}>
       <div data-motion={s.motion} className="h-full [scrollbar-gutter:stable] overflow-auto">
         <header className="flex items-baseline gap-3 px-6 pt-5 pb-3">
-          <h1 className="text-[18px] font-semibold">
+          <h1 className="text-18 font-semibold">
             <a href={href(...KIT_ROUTE)} className="hover:text-accent">
               UI kit
             </a>
           </h1>
-          <span className="truncate text-[13px] text-mute">{crumbs.join(' › ')}</span>
-          <a href={memberHref('designer')} className="ml-auto text-[12.5px] text-mute hover:text-fg">
+          <span className="truncate text-body text-mute">{crumbs.join(' › ')}</span>
+          <a href={memberHref('designer')} className="ml-auto text-12h text-mute hover:text-fg">
             Designer
           </a>
         </header>
@@ -530,7 +536,7 @@ export function Kit({ section, slug }: { section?: string; slug?: string }) {
               )}
               {!home && !compare && s.mode === 'wide+sidebar' && (
                 <div className="flex flex-wrap items-start" style={{ gap: COLUMN_GAP }}>
-                  <Column name="wide" panel={false} ids {...col} style={{ flex: `1 1 ${WIDE_MIN}px` }}>
+                  <Column name="wide" panel={false} ids {...col} style={{ flex: `1 1 ${BRIDGE_AT}px` }}>
                     {body}
                   </Column>
                   <Column

@@ -175,6 +175,8 @@ type noPipelineGitLab struct {
 	writes                             []string
 	merged                             bool   // the MR is already merged
 	tagsAfterMerge                     string // the tags the project has once the merge is done
+	unsettled                          string // the merge status of the open MR's first unsettledReads reads
+	unsettledReads                     int
 }
 
 func (g *noPipelineGitLab) serve(r *http.Request) (code int, body string) {
@@ -207,7 +209,14 @@ func (g *noPipelineGitLab) mr() (code int, body string) {
 		return http.StatusOK, `{"project_id":5,"state":"merged","merge_commit_sha":"abc","target_branch":"main"}`
 	}
 
-	return http.StatusOK, `{"project_id":5,"state":"opened","sha":"a","detailed_merge_status":"mergeable","target_branch":"main"}`
+	status := "mergeable"
+
+	if g.unsettledReads > 0 {
+		g.unsettledReads--
+		status = g.unsettled
+	}
+
+	return http.StatusOK, `{"project_id":5,"state":"opened","sha":"a","detailed_merge_status":"` + status + `","target_branch":"main"}`
 }
 
 func (g *noPipelineGitLab) write(r *http.Request) (code int, body string) {
@@ -280,6 +289,10 @@ func TestMergeAndTagWithoutPipeline(t *testing.T) {
 		{"not approved", noPipelineGitLab{pipelines: `[]`, tags: tagged, approved: `[]`}, "v1.0.1", "nobody approved it", nil, false},
 		{"not approved, no_review repo", noPipelineGitLab{pipelines: `[]`, tags: tagged, approved: `[]`}, "v1.0.1", "",
 			[]string{"merge", `tag {"ref":"abc","tag_name":"v1.0.1"}`}, false},
+		{"unchecked then mergeable", noPipelineGitLab{pipelines: `[]`, tags: tagged, approved: approved, unsettled: "unchecked", unsettledReads: 2},
+			"v1.0.1", "", []string{"merge", `tag {"ref":"abc","tag_name":"v1.0.1"}`}, false},
+		{"checking past the limit", noPipelineGitLab{pipelines: `[]`, tags: tagged, approved: approved, unsettled: "checking", unsettledReads: rebaseTries + 1},
+			"v1.0.1", "GitLab says checking", nil, false},
 	}
 
 	for _, tt := range tests {
@@ -357,19 +370,25 @@ func TestTagMergedShownTag(t *testing.T) {
 	for _, tt := range []struct {
 		name, tag string
 		minor     bool
+		prefixes  map[string]string
+		tags      string
 		wantErr   string
 		writes    []string
 	}{
-		{"shown tag", "v1.0.3", false, "", []string{`tag {"ref":"abc","tag_name":"v1.0.3"}`}},
-		{"outdated tag", "v1.0.0", false, "not above the highest tag v1.0.0", nil},
-		{"next patch", "", false, "", []string{`tag {"ref":"abc","tag_name":"v1.0.1"}`}},
-		{"next minor", "", true, "", []string{`tag {"ref":"abc","tag_name":"v1.1.0"}`}},
+		{"shown tag", "v1.0.3", false, nil, tagged, "", []string{`tag {"ref":"abc","tag_name":"v1.0.3"}`}},
+		{"outdated tag", "v1.0.0", false, nil, tagged, "not above the highest tag v1.0.0", nil},
+		{"next patch", "", false, nil, tagged, "", []string{`tag {"ref":"abc","tag_name":"v1.0.1"}`}},
+		{"next minor", "", true, nil, tagged, "", []string{`tag {"ref":"abc","tag_name":"v1.1.0"}`}},
+		{"next patch of the project's prefix", "", false, map[string]string{"g/x": "external/go/v"},
+			`[{"name":"v2.0.0"},{"name":"external/go/v1.0.0"}]`, "", []string{`tag {"ref":"abc","tag_name":"external/go/v1.0.1"}`}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			g := noPipelineGitLab{pipelines: `[]`, tags: tagged, approved: approved, merged: true, created: `[]`, pipelinesCode: http.StatusOK}
+			g := noPipelineGitLab{pipelines: `[]`, tags: tt.tags, approved: approved, merged: true, created: `[]`, pipelinesCode: http.StatusOK}
 			p := noPipelineReleaser(t, &g)
+			p.cfg.Release.TagPrefixes = tt.prefixes
+			noErr(t, p.cfg.Release.Compile())
 
 			err := p.TagMerged(t.Context(), deployNotesURL, tt.tag, tt.minor)
 			if (err == nil) != (tt.wantErr == "") || err != nil && !strings.Contains(err.Error(), tt.wantErr) {
@@ -397,6 +416,8 @@ func (g *mainGitLab) serve(r *http.Request) (code int, body string) {
 		return http.StatusOK, `{"project_id":5,"title":"t","target_branch":"main","merged_at":"` + g.mergedAt + `"}`
 	case strings.Contains(path, "/pipelines/9/jobs"):
 		return http.StatusOK, `[{"name":"trivy"},{"name":"lint"}]`
+	case strings.Contains(path, "/pipelines/8/jobs"):
+		return http.StatusOK, `[]`
 	case strings.HasSuffix(path, "/pipelines"):
 		g.pipelineURLs = append(g.pipelineURLs, r.URL.String())
 
@@ -418,6 +439,7 @@ type mainPipelineCase struct {
 	age                  time.Duration
 	done                 bool
 	label, note          string
+	info                 bool
 }
 
 //nolint:tparallel // subtests share the fake GitLab state
@@ -438,14 +460,15 @@ func TestMainPipeline(t *testing.T) {
 		cfg: &Config{DeployJobs: DeployJobs{Stage: "ship-stage", Prod: "ship-prod"}}}
 
 	tests := []mainPipelineCase{
-		{"no CI", `[]`, "main", false, time.Minute, true, "", ""},
-		{"fresh merge", `[]`, "main", true, time.Minute, false, "main pipeline pending", ""},
-		{"old merge", `[]`, "main", true, time.Hour, true, "", ""},
-		{"other ref", `[{"id":9,"status":"running","web_url":"u"}]`, "feature", true, time.Minute, false, "main pipeline pending", ""},
-		{"running", `[{"id":9,"status":"running","web_url":"u"}]`, "main", true, time.Minute, false, "running", ""},
-		{"passed", `[{"id":9,"status":"success","web_url":"u"}]`, "main", true, time.Minute, true, "success", "!7 x main pipeline passed (allowed to fail: trivy, lint): u"},
-		{"failed", `[{"id":9,"status":"failed","web_url":"u"}]`, "main", true, time.Minute, true, "failed", "!7 x main pipeline failed (trivy, lint): u"},
-		{"canceled", `[{"id":9,"status":"canceled","web_url":"u"}]`, "main", true, time.Minute, true, "canceled", "!7 x main pipeline canceled (trivy, lint): u"},
+		{"no CI", `[]`, "main", false, time.Minute, true, "", "", false},
+		{"fresh merge", `[]`, "main", true, time.Minute, false, "main pipeline pending", "", false},
+		{"old merge", `[]`, "main", true, time.Hour, true, "", "", false},
+		{"other ref", `[{"id":9,"status":"running","web_url":"u"}]`, "feature", true, time.Minute, false, "main pipeline pending", "", false},
+		{"running", `[{"id":9,"status":"running","web_url":"u"}]`, "main", true, time.Minute, false, "running", "", false},
+		{"clean pass", `[{"id":8,"status":"success","web_url":"u"}]`, "main", true, time.Minute, true, "success", "!7 x main pipeline passed: u", true},
+		{"passed", `[{"id":9,"status":"success","web_url":"u"}]`, "main", true, time.Minute, true, "success", "!7 x main pipeline passed (allowed to fail: trivy, lint): u", false},
+		{"failed", `[{"id":9,"status":"failed","web_url":"u"}]`, "main", true, time.Minute, true, "failed", "!7 x main pipeline failed (trivy, lint): u", false},
+		{"canceled", `[{"id":9,"status":"canceled","web_url":"u"}]`, "main", true, time.Minute, true, "canceled", "!7 x main pipeline canceled (trivy, lint): u", false},
 	}
 
 	for _, tt := range tests { //nolint:paralleltest // subtests share the fake GitLab state
@@ -477,11 +500,11 @@ func checkMainPipeline(t *testing.T, p *Releaser, g *mainGitLab, tt *mainPipelin
 		t.Errorf("pipeline requests %v lack ref=main", g.pipelineURLs)
 	}
 
-	checkMainNote(t, p, rel, tt.note)
+	checkMainNote(t, p, rel, tt.note, tt.info)
 }
 
 // checkMainNote: the note goes once, and only for a settled pipeline.
-func checkMainNote(t *testing.T, p *Releaser, rel *Release, note string) {
+func checkMainNote(t *testing.T, p *Releaser, rel *Release, note string, info bool) {
 	t.Helper()
 
 	ctx := t.Context()
@@ -493,12 +516,15 @@ func checkMainNote(t *testing.T, p *Releaser, rel *Release, note string) {
 
 	again, _ := p.mainNote(ctx, rel)
 
-	var text string
+	var (
+		text   string
+		action bool
+	)
 
-	_ = p.db().QueryRowContext(ctx, `SELECT text FROM mr_event`).Scan(&text)
+	_ = p.db().QueryRowContext(ctx, `SELECT text, action FROM mr_event`).Scan(&text, &action)
 
-	if text != note || n != btoi(note != "") || again != 0 {
-		t.Errorf("note %q (%d, then %d), want %q", text, n, again, note)
+	if text != note || action != (note != "" && !info) || n != btoi(note != "") || again != 0 {
+		t.Errorf("note %q, action %v (%d, then %d), want %q, info %v", text, action, n, again, note, info)
 	}
 }
 

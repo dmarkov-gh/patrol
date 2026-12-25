@@ -3,21 +3,17 @@ package web
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	"fmt"
 	"html"
-	"net/http"
-	"slices"
-	"strings"
+	"maps"
 
 	"patrol/internal/features"
 	"patrol/internal/remote"
 )
 
 const (
-	// pocketRoute is the one route a stream on the tailnet entry reads.
-	pocketRoute = "pocket"
-	routesKey   = "routes"
-	outcomesKey = "outcomes"
+	routesKey = "routes"
+	tokenKey  = "token"
 )
 
 type entryKey struct{}
@@ -48,98 +44,26 @@ func (s *Server) transportOf(ctx context.Context) transport {
 	return s.tail.via(name)
 }
 
-// entryRoutes forces the pocket route on the tailnet entry, whatever the request asked.
-func entryRoutes(ctx context.Context, routes []string) []string {
-	if entryPointOf(ctx) == features.EntryTailnet {
-		return []string{pocketRoute}
-	}
+// pairedPhone says the request is a paired device on the tailnet entry, whatever its transport.
+func pairedPhone(ctx context.Context) bool {
+	_, paired := deviceIn(ctx)
 
-	return routes
+	return entryPointOf(ctx) == features.EntryTailnet && paired
 }
 
-type eventSender func(ctx context.Context, w http.ResponseWriter, fl http.Flusher, seq, head int64) (int64, bool)
-
-// streamView is what a stream on routes sends of each snapshot and of the journal: a pocket stream gets pocketWire and
-// no event, which carries every payload.
-func (s *Server) streamView(routes []string) (func(boardKeys) boardKeys, eventSender) {
-	if !slices.Equal(routes, []string{pocketRoute}) {
-		return func(w boardKeys) boardKeys { return w }, s.sendEvents
+// streamView is what a stream sends of each snapshot: a paired phone's and the read-only view's get no desktop page token.
+func (s *Server) streamView(ctx context.Context) func(boardKeys) boardKeys {
+	if !pairedPhone(ctx) && entryPointOf(ctx) != entryView {
+		return func(w boardKeys) boardKeys { return w }
 	}
 
-	memo := map[string]pocketValue{}
+	return func(w boardKeys) boardKeys {
+		// The map is shared with the other streams.
+		out := maps.Clone(w)
+		delete(out, tokenKey)
 
-	return func(w boardKeys) boardKeys { return pocketWire(s.boardSections(), s.hub.commands, w, memo) },
-		func(_ context.Context, _ http.ResponseWriter, _ http.Flusher, seq, _ int64) (int64, bool) {
-			return seq, true
-		}
-}
-
-// pocketWire is what a pocket stream gets of wire: the keys whose sections name pocket, an `*` alone not counting, with
-// the leaders' card keys following `leaders`, each value through narrowWire, `routes` saying pocket and `outcomes` cut
-// to the tailnet's commands.
-func pocketWire(sections []features.BoardSection, commands map[string]features.Command, wire boardKeys,
-	memo map[string]pocketValue) boardKeys {
-	named := map[string]bool{}
-
-	for i := range sections {
-		if slices.Contains(sections[i].Routes, pocketRoute) {
-			named[sections[i].Key] = true
-		}
+		return out
 	}
-
-	out := boardKeys{}
-
-	for k, v := range wire {
-		if named[k] || named[leadersKey] && strings.HasPrefix(k, leadersKey+"/") {
-			out[k] = v
-		}
-	}
-
-	out = narrowWire(out, memo)
-
-	if raw, ok := out[outcomesKey]; ok {
-		delete(out, outcomesKey)
-
-		if cut := pocketOutcomes(raw, commands); cut != nil {
-			out[outcomesKey] = cut
-		}
-	}
-
-	if len(out) > 0 && named[routesKey] {
-		out[routesKey] = []byte(`["` + pocketRoute + `"]`)
-	}
-
-	return out
-}
-
-// pocketOutcomes are the outcomes in raw of the commands the tailnet entry serves; nil when raw is no list of them.
-func pocketOutcomes(raw json.RawMessage, commands map[string]features.Command) json.RawMessage {
-	var list []json.RawMessage
-	if json.Unmarshal(raw, &list) != nil {
-		return nil
-	}
-
-	kept := []json.RawMessage{}
-
-	for _, o := range list {
-		var of struct {
-			Cmd string `json:"cmd"`
-		}
-		if json.Unmarshal(o, &of) != nil {
-			return nil
-		}
-
-		if commands[of.Cmd].Entries.Serves(features.EntryTailnet) {
-			kept = append(kept, o)
-		}
-	}
-
-	cut, err := json.Marshal(kept)
-	if err != nil {
-		return nil
-	}
-
-	return cut
 }
 
 type deviceKey struct{}
@@ -156,9 +80,15 @@ func deviceIn(ctx context.Context) (*remote.Device, bool) {
 }
 
 // entryMeta is the head tags that tell the page its entry and transport and, for a paired device, the transport's page
-// token it posts with, the login or else the name it is paired as, the state of its passkey and its open window.
+// token it posts with, the login or else the name it is paired as, the state of its passkey, its open window and its
+// notifications.
 func (s *Server) entryMeta(ctx context.Context) string {
-	if entryPointOf(ctx) != features.EntryTailnet {
+	point := entryPointOf(ctx)
+	if point == entryView {
+		return `<meta name="patrol-entry" content="view">`
+	}
+
+	if point != features.EntryTailnet {
 		return ""
 	}
 
@@ -168,8 +98,36 @@ func (s *Server) entryMeta(ctx context.Context) string {
 	if dev, ok := deviceIn(ctx); ok && via.token != "" {
 		meta += `<meta name="patrol-token" content="` + via.token + `">` +
 			`<meta name="patrol-login" content="` + html.EscapeString(cmp.Or(dev.Login, dev.Name)) + `">` + passkeyMeta(dev) +
-			s.confirmMeta(dev, via.Name)
+			s.confirmMeta(dev, via.Name) + s.pushMeta(ctx, dev, via.Name)
 	}
 
 	return meta
+}
+
+// pushMeta is the head tags of a phone on serve with the key it subscribes to push with, so its tap awaits no fetch, and
+// whether it is subscribed.
+func (s *Server) pushMeta(ctx context.Context, dev *remote.Device, t remote.TransportName) string {
+	if t != remote.TransportServe {
+		return ""
+	}
+
+	key, subscribed, err := s.tail.devices.PushState(ctx, dev.ID)
+	if err != nil {
+		if !canceled(ctx, err) {
+			fmt.Fprintln(s.log, "web: push:", err)
+		}
+
+		return ""
+	}
+
+	if key == "" {
+		return ""
+	}
+
+	state := stateOff
+	if subscribed {
+		state = metaOn
+	}
+
+	return `<meta name="patrol-push-key" content="` + key + `"><meta name="patrol-push" content="` + state + `">`
 }

@@ -13,7 +13,7 @@ import type { Tone } from '../lib/types'
 export type CardMode = 'compact' | 'full'
 
 const CAP = 5
-const REF = 'font-mono text-[11.5px] text-mute'
+const REF = 'font-mono text-meta text-mute'
 
 // Columns of 12 a card asks for at each width; cards of a row then grow to its end, so no row leaves a hole.
 const SPAN = {
@@ -58,7 +58,7 @@ function useFold<T>(list: T[], pinned: T[] = [], pad = 'px-3', cap = CAP) {
         type="button"
         onClick={() => setExpanded(!expanded)}
         className={clsx(
-          'flex h-8 w-full flex-none cursor-pointer items-center border-t border-line text-[12px] text-mute hover:bg-hover hover:text-fg',
+          'flex h-8 w-full flex-none cursor-pointer items-center border-t border-line text-12 text-mute hover:bg-hover hover:text-fg',
           pad,
         )}
       >
@@ -79,13 +79,11 @@ export function OpenLink({
   label,
   anchor,
   expand,
-  active,
 }: {
   to: string[]
   label: string
   anchor?: string
   expand?: boolean
-  active?: boolean // the wide tab shows the page
 }) {
   const text = 'Open ' + label
   const Icon = expand ? Maximize : ArrowUpRight
@@ -93,9 +91,9 @@ export function OpenLink({
     <a
       href={href(...to) + (anchor ? '#' + anchor : '')}
       aria-label={text}
-      aria-current={active ? 'page' : undefined}
       title={text}
-      className={clsx(HEAD_LINK, active && 'bg-hover')}
+      className={HEAD_LINK}
+      data-block-open
     >
       <Icon className="size-3.5" />
     </a>
@@ -117,7 +115,7 @@ export function SeeAll({ to, count }: { to: string[]; count?: number }) {
   return (
     <a
       href={href(...to)}
-      className="flex h-8 w-full flex-none items-center border-t border-line px-3 text-[12px] text-accent hover:bg-hover"
+      className="flex h-8 w-full flex-none items-center border-t border-line px-3 text-12 text-accent hover:bg-hover"
     >
       {count === undefined ? 'See all →' : `See all ${count} →`}
     </a>
@@ -131,6 +129,7 @@ export function CardHead({
   open,
   expand,
   collapse,
+  wrap,
 }: {
   title: ReactNode
   count?: ReactNode
@@ -138,13 +137,14 @@ export function CardHead({
   open?: string[]
   expand?: boolean
   collapse?: string[]
+  wrap?: boolean // the controls go to a second line instead of squeezing
 }) {
   const label = typeof title === 'string' ? title : 'card'
   return (
-    <header className="flex h-9 flex-none items-center gap-2 px-3">
-      <h2 className="min-w-0 truncate text-[12.5px] font-semibold">{title}</h2>
-      {count !== undefined && <span className="text-[12px] text-faint">{count}</span>}
-      <span className="ml-auto flex items-center gap-1">
+    <header className={clsx('flex flex-none items-center gap-2 px-3', wrap ? 'min-h-9 flex-wrap py-1' : 'h-9')}>
+      <h2 className="min-w-0 truncate text-12h font-semibold">{title}</h2>
+      {count !== undefined && <span className="text-12 text-faint">{count}</span>}
+      <span className={clsx('ml-auto flex items-center gap-1', wrap && 'flex-wrap')}>
         {right}
         {collapse && <CollapseLink to={collapse} label={label} />}
         {open && <OpenLink to={open} label={label} expand={expand} />}
@@ -160,6 +160,7 @@ export function Pane({
   right,
   open,
   className,
+  wrap,
   children,
 }: {
   title: ReactNode
@@ -167,11 +168,12 @@ export function Pane({
   right?: ReactNode
   open?: string[]
   className?: string
+  wrap?: boolean
   children: ReactNode
 }) {
   return (
     <section className={clsx('card flex min-h-0 min-w-0 flex-col overflow-hidden', className)}>
-      <CardHead title={title} count={count} right={right} open={open} />
+      <CardHead title={title} count={count} right={right} open={open} wrap={wrap} />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto border-t border-line">{children}</div>
     </section>
   )
@@ -220,6 +222,7 @@ export function Widget({
   return (
     <section
       id={id}
+      data-sub-block={typeof title === 'string' ? title : 'Card'}
       className={clsx(
         FLASH,
         'flex min-w-0 flex-col overflow-hidden',
@@ -241,7 +244,7 @@ export function Widget({
       <div className="flex min-h-0 flex-1 flex-col border-t border-line">
         {children}
         {shown}
-        {items && !list.length && <p className="px-3 py-4 text-[12.5px] text-faint">{empty ?? 'Nothing here.'}</p>}
+        {items && !list.length && <p className="px-3 py-4 text-12h text-faint">{empty ?? 'Nothing here.'}</p>}
       </div>
       {footer}
       {!full && seeAll && <SeeAll to={seeAll} />}
@@ -278,7 +281,7 @@ export function WRow({
   tip?: string
 }) {
   const row = clsx(
-    'flex h-[34px] w-full min-w-0 flex-none items-center gap-2 text-left text-[12.5px] transition-colors hover:bg-hover data-[flash]:bg-accent/10 motion-reduce:transition-none',
+    'flex h-[34px] w-full min-w-0 flex-none items-center gap-2 text-left text-12h transition-colors hover:bg-hover data-[flash]:bg-accent/10 motion-reduce:transition-none',
     'px-3',
     active && 'bg-accent/10 shadow-[inset_2px_0_0_0] shadow-accent',
   )
@@ -290,7 +293,7 @@ export function WRow({
         <span className={clsx(REF, refShrink ? 'max-w-[40%] min-w-0 truncate' : 'flex-none')}>{refText}</span>
       )}
       <span className={clsx('flex-1 truncate', refShrink ? 'min-w-[8rem]' : 'min-w-0')}>{title}</span>
-      {right && <span className="flex-none text-[11.5px] whitespace-nowrap">{right}</span>}
+      {right && <span className="flex-none text-meta whitespace-nowrap">{right}</span>}
     </>
   )
   const rowId = acts ? undefined : id
@@ -303,7 +306,14 @@ export function WRow({
     )
   else if (!to)
     main = (
-      <button id={rowId} type="button" title={tip} onClick={onOpen} className={clsx(cls, 'cursor-pointer')}>
+      <button
+        data-list-row
+        id={rowId}
+        type="button"
+        title={tip}
+        onClick={onOpen}
+        className={clsx(cls, 'cursor-pointer')}
+      >
         {body}
       </button>
     )
@@ -311,6 +321,7 @@ export function WRow({
     const external = !to.startsWith('#')
     main = (
       <a
+        data-list-row
         id={rowId}
         href={to}
         title={tip}

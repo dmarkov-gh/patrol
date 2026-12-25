@@ -18,15 +18,16 @@ import (
 var unpaired = []string{
 	"app/features/plugins/plugins_internal_test.go",
 	"app/internal/agents/cards_test.go",
+	"app/internal/area/area_internal_test.go",
 	"app/internal/agents/checkui_internal_test.go",
 	"app/internal/agents/localnames_internal_test.go",
 	"app/internal/agents/migrations_internal_test.go",
 	"app/internal/agents/stuck_test.go",
 	"app/internal/app/example_internal_test.go",
+	"app/internal/app/settings_internal_test.go",
 	"app/internal/app/view_internal_test.go",
 	"app/internal/claude/launch_test.go",
 	"app/internal/cli/cli_test.go",
-	"app/internal/cli/prompt_internal_test.go",
 	"app/internal/cli/proposal_test.go",
 	"app/internal/cli/source_internal_test.go",
 	"app/internal/cli/sys_audit_internal_test.go",
@@ -41,6 +42,7 @@ var unpaired = []string{
 	"app/internal/patrol/config_internal_test.go",
 	"app/internal/repotest/deadcode_test.go",
 	"app/internal/repotest/lint_test.go",
+	"app/internal/repotest/repotest_test.go",
 	"app/internal/roster/roster_internal_test.go",
 	"app/internal/issueflow/checks/cpus_internal_test.go",
 	"app/internal/issueflow/repo_internal_test.go",
@@ -59,7 +61,7 @@ func testsReadingRepo(t *testing.T) []string {
 	t.Helper()
 
 	root := repotest.RootOf("app")
-	reads := regexp.MustCompile(`repotest\.(Path|Root|RootOf|RootExcept)\(|Tag\.(Get|Lookup)\("enum"\)`)
+	reads := regexp.MustCompile(`repotest\.(Path|Root|RootOf)\(|Tag\.(Get|Lookup)\("enum"\)`)
 
 	var found []string
 
@@ -85,6 +87,7 @@ func testsReadingRepo(t *testing.T) []string {
 // The walk of app/ opens the page's dist, so it sits in a package ui-bundle reruns anyway.
 func TestPairRulesCoverCrossFileTests(t *testing.T) {
 	t.Parallel()
+	repotest.Contract(t)
 
 	found := testsReadingRepo(t)
 	if len(found) == 0 {

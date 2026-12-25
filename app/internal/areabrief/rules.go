@@ -8,12 +8,13 @@ import (
 	"patrol/internal/agents"
 	"patrol/internal/area"
 	"patrol/internal/bus"
+	"patrol/internal/config"
 	"patrol/internal/expert"
 	"patrol/internal/features"
 	"patrol/internal/flow"
 	"patrol/internal/instruction"
 	"patrol/internal/roles"
-	"patrol/internal/sandboxset"
+	"patrol/internal/tracker"
 )
 
 const (
@@ -29,12 +30,8 @@ const (
 	// DesignerRules is AreaRules for the designer: Bash for inspection, no web search, no ask.
 	DesignerRules = "Read-only but for your own folder, named below: read files and inspect with Bash, " +
 		"no web search; never edit anything else, commit, build or start a server. patrol carries out what you answer.\n"
-	FindingHead = "File only what passes three checks. Evidence: " + expert.Evidence + ". Overlap: no open issue below "
-	FindingFind = "or from `scripts/patrol issue find WORD…` "
-	findingTail = "covers it; if one does, say so in `report`. Scope: one issue per file or code path.\n" +
-		"- `issues`: a change to this repo; `title` one imperative line, `body` what happened, where it shows with " +
-		"`path:line`, and what done looks like, both in your session's language; `level` its queue level only as an " +
-		"instruction you read says, else leave it: the steward sets or changes it."
+	FindingHead  = "File only what passes three checks. Evidence: " + expert.Evidence + ". Overlap: no open issue below "
+	FindingFind  = "or from `scripts/patrol issue find WORD…` "
 	refusalsRule = " For an issue about gate refusals, put their `scripts/patrol audit` ids in `refusals` and never copy " +
 		"or shorten the commands in `body`: patrol attaches them."
 	AutomationRule = "- Repeated work: when you do the same manual reading or reaction again, or patrol could do it in code, " +
@@ -43,11 +40,18 @@ const (
 	instructionsHead = "- `instructions`: `target` one of the ids below, `text` one or two lines, `detail` optional, `repos` the " +
 		"paths under REPOS the target names (see its `repos`); it waits for the user's approval. A target outside this list is " +
 		"another agent's: send that agent a message, and a step leaves it in `notes`.\n"
-	asksHead = "Keep in your `notes.md` what you need to remember. A fix describable in code is an issue; only an action of the " +
-		"user is an entry of `asks`: `text` what and why in your session's language, `command` the exact command, `dir` " +
-		"where it runs from, `waits` the ids of the issues that cannot go on until the answer, not every issue the text " +
-		"mentions; one that repeats an open ask of yours is refused; to replace an open ask of yours, set `replaces` to its " +
-		"id from \"Your open asks\" and patrol closes the old one. An ask about how the page looks sets `look` " +
+	asksHead = "Keep in your `notes.md` what you need to remember. A fix describable in code is an issue; an entry of `asks` is " +
+		"an action of the user, or a decision only the user can make on which your next step waits, never what code, docs, " +
+		"the user's earlier words or another agent answers: `text` what and why in your session's language, `command` the " +
+		"exact command, `dir` where it runs from, `waits` the ids of the issues that cannot go on until the answer, not every " +
+		"issue the text mentions; one that repeats an open ask of yours is refused; to replace an open ask of yours, set " +
+		"`replaces` to its id from \"Your open asks\" and patrol closes the old one. A decision has no `command` and carries " +
+		"2 to 4 `options`, each a lower-case `key` (`take-a`, never `A`) and a `label`, and `pick`, the key you recommend; you " +
+		"hold one open decision ask, so join a new question into it with `replaces`. A decision about a landed change sets " +
+		"`landed`, its issue id, and `url`, the page to look at. Notes or a plan that leave something until the user has seen " +
+		"or decided it come with that ask in the same run, or, when an issue must land first, a subscription of your own " +
+		"whose run files it: `item` that issue, `kind` `item.state`, `match` `to` `[\"landed\", \"wontfix\"]` (patrol's " +
+		"\"settled\" message of an issue outside a plan starts no run). An ask about how the page looks sets `look` " +
 		"and carries `shots` (paths in your run's dir) or the `url` of a page you keep up until the answer, else patrol " +
 		"refuses it: check it yourself"
 	asksTail = ". When a message says an ask or issue of yours settled, update " +
@@ -71,28 +75,10 @@ const (
 	sendRules = "- `messages`: a message to another agent: `to` an agent (%s) or a task `KEY` for its planner, which reads it at " +
 		"its next start, `text` what it needs; at most %d per run, none to yourself. Step agents take instructions, not " +
 		"messages; a reply to a message stays in `replies`.\n"
-	// RenovatorRules lets the renovator write its plans and file their items; the user answers Go at each issue's groom.
-	RenovatorRules = "Read-only but for your own folder, named below, and your plans under `" + sandboxset.PlansDir + "/`, " +
-		"which you write and patrol commits, and the docs named below: never edit anything else, commit, build or start a server; " +
-		expert.PlainRule + ", and no redirect; " + expert.IssueShowRule + " " + AskRule + "patrol carries out what you answer.\n"
-	renovatorBody = "`body` naming the plan and items (`plan <slug> items 2, 3`) and carrying the plan's context " +
-		"(goal, the item, why, evidence, what follows it) or naming its file `" + sandboxset.PlansDir + "/<slug>.md`, " +
-		"for the groom to read and size, with what changes at `path:line` and what done looks like"
-	RenovatorDeep = "Write each idea into a plan, then file each new plan item at once in `issues`: `title` one imperative " +
-		"line, " + renovatorBody + ", `item` its plan ref (`<slug> N`) and `after` the refs or `#ID`s of open issues it " +
-		"waits on, each an earlier issue of this answer or of an earlier run; file a plan's whole chain at once, in " +
-		"order. The user answers Go at each issue's groom, and anything the user should weigh is such an issue. File " +
-		"nothing an open issue below covers.\n" +
-		"- `result`: `findings` when you return any of these, else `clean`; `report` one line on what you checked and filed.\n"
-	renovatorMessageRule = " File in `issues` the plan items these messages add or unblock, each with " +
-		renovatorBody + ", `item` and `after` as above, a plan's whole chain at once; update the plans to what was said.\n"
-	mechanicMessageRule = " Give each error its own entry in `replies`, its `text` the verdict: why it is no failure, or a " +
-		"bug filed in `issues` (`title` one imperative line, `body` what happened, where it shows with `path:line` and what " +
-		"done looks like, in your session's language; the event is the evidence), or an action only the user can take, in " +
-		"`asks`. File nothing an open issue from `scripts/patrol issue find WORD…` covers. Go rules in " +
-		"`app/internal/dashboard/verdicts.go` already answer a failed job, a delivery out of attempts and a down check; " +
-		"never edit them, and file an issue proposing a rule for a kind you keep seeing. For an issue about gate refusals, " +
-		"put their `scripts/patrol audit` ids in `refusals` and never copy the commands in `body`: patrol attaches them.\n" + AsksRule
+	// RenovatorRules is AreaRules for the renovator, which also writes docs and takes no redirect.
+	RenovatorRules = "Read-only but for your own folder and the docs, both named below: never edit anything else, commit, " +
+		"build or start a server; " + expert.PlainRule + ", and no redirect; " + expert.IssueShowRule + " " + AskRule +
+		"patrol carries out what you answer.\n"
 	subscribeRules = "- `subscribe`: a message you ask of yourself: `text` what to do then, and either a filter of journal events " +
 		"(`kind`, a name or `prefix.*`, never `say*` or `timer`; `item`, `task`, `match` payload keys with the string values, " +
 		"any of which the event may have) with `delay`, a Go duration like `24h`, after the event, or `at`, a future " +
@@ -127,14 +113,58 @@ func MessageAnswer() string {
 
 func MessageRules() string { return QuietMessage(AsksRule) }
 
-// QuietMessage is the rules of a message run that files nothing, closed by asks.
+// QuietMessage is the rules of a message run that files only its plans' items, closed by asks.
 func QuietMessage(asks string) string {
-	return MessageAnswer() + " A message run files no issue, instruction or job.\n" + asks
+	return MessageAnswer() + messageFiles() + "\n" + asks
 }
 
-func RenovatorMessage() string { return MessageAnswer() + renovatorMessageRule }
+func messageFiles() string {
+	return " A message run files no instruction or job, and in `issues` only ready items of your own plans, each also with " +
+		issueKind() + " and `title` one imperative line; patrol refuses any other."
+}
 
-func MechanicMessage() string { return MessageAnswer() + mechanicMessageRule }
+func RenovatorMessage() string {
+	return MessageAnswer() + messageFiles() + " File with no `approve` the items these messages add or unblock, and update the " +
+		"plans to what was said.\n" + AsksRule
+}
+
+func MechanicMessage() string {
+	return MessageAnswer() + " Give each error its own entry in `replies`, its `text` the verdict: why it is no failure, or a " +
+		"bug filed in `issues` (" + issueKind() + ", `title` one imperative line, `body` what happened, where it shows with " +
+		"`path:line` and what done looks like, in your session's language; the event is the evidence), or an action only the " +
+		"user can take, in `asks`. File nothing an open issue from `scripts/patrol issue find WORD…` covers. Go rules in " +
+		"`app/internal/dashboard/verdicts.go` already answer a failed job, a delivery out of attempts and a down check; " +
+		"never edit them, and file an issue proposing a rule for a kind you keep seeing. For an issue about gate refusals, " +
+		"put their `scripts/patrol audit` ids in `refusals` and never copy the commands in `body`: patrol attaches them.\n" + AsksRule
+}
+
+// RenovatorDeep is the renovator's finding rules.
+func RenovatorDeep() string {
+	return "Write each idea into a plan, then file its new items by the plan rules, each also with " + issueKind() +
+		" and `title` one imperative line. A filed issue goes to work after its groom without the user's approval, so file it " +
+		"with no `approve`; a real choice for the user goes into `asks`. File nothing an open issue below covers.\n" +
+		SettingsRule() + AsksRule +
+		"- `result`: `findings` when you return any of these, else `clean`; `report` one line on what you checked and filed.\n"
+}
+
+// issueKind names the required `kind` of an `issues` entry and its values.
+func issueKind() string {
+	all := tracker.Categories()
+	names := make([]string, len(all))
+
+	for i, c := range all {
+		names[i] = "`" + string(c) + "`"
+	}
+
+	return "`kind` (required, one of " + strings.Join(names, ", ") + ")"
+}
+
+func findingTail() string {
+	return "covers it; if one does, say so in `report`. Scope: one issue per file or code path.\n" +
+		"- `issues`: a change to this repo; " + issueKind() + ", `title` one imperative line, `body` what happened, where " +
+		"it shows with `path:line`, and what done looks like, both in your session's language; `level` its queue level only " +
+		"as an instruction you read says, else leave it: the steward sets or changes it."
+}
 
 // InstructionRules is the instructions rule with a line per target of the agent, its id, `repos` and what it does; empty
 // for an agent without a target.
@@ -163,7 +193,21 @@ func Findings(head string, a *area.Area, targets []features.Target) string {
 		refusals, asks = "", designerAsksRule
 	}
 
-	return head + findingTail + refusals + "\n" + AutomationRule + rule + asks + resultRule
+	return head + findingTail() + refusals + "\n" + AutomationRule + rule + SettingsRule() + asks + resultRule
+}
+
+// SettingsRule is the rule of the `settings` block, its keys from the allowlist.
+func SettingsRule() string {
+	keys := config.Allowed()
+	names := make([]string, len(keys))
+
+	for i, k := range keys {
+		names[i] = k.Key
+	}
+
+	return "- `settings`: a better value of a `config.yml` setting, never an issue: `key` one of " + strings.Join(names, ", ") +
+		"; `value` above 0; `why`, `reading` (the command and its figure), `expect` (the gain) and `risk`, one short line each; " +
+		"`read_after` a Go duration like `24h`. patrol writes the file and the user decides.\n"
 }
 
 // AreaReader is the reader of an area run of kind run, over every repo.
@@ -179,7 +223,7 @@ func RuleSet(a *area.Area, targets []features.Target) (rules, finding, message s
 	case agents.RulesDesigner:
 		rules, finding, message = DesignerRules, Findings(FindingHead, a, targets), QuietMessage(designerAsksRule)
 	case agents.RulesRenovator:
-		rules, finding, message = RenovatorRules, RenovatorDeep, RenovatorMessage()
+		rules, finding, message = RenovatorRules, RenovatorDeep(), RenovatorMessage()
 	}
 
 	if a.Agent == Mechanic {
@@ -243,7 +287,8 @@ const (
 		"worktree, and patrol removes its file from the branch without a code step. The user has no button for it: never " +
 		"send them to one.\n" +
 		"- `accept` with `item` an issue and `text` why: takes the issue as it stands, so review and design are no longer " +
-		"required; the standing findings go to a child issue and the user taps Land. Checks still run on the final tree.\n" +
+		"required; the standing findings go to a child issue, the user taps Land, then the full checks run on the final " +
+		"tree.\n" +
 		"- `drop-dep` with `item` a waiting issue, `dep` its dep that is wontfix, merged, missing or closes a dep cycle, " +
 		"and `text` why: " +
 		"removes that dep from the issue's groom, which then waits only on its other deps or becomes groomed; an issue " +

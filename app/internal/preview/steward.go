@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -525,10 +526,16 @@ func (s *Host) StartDevPreview(ctx context.Context, lane string) (string, error)
 	return url, nil
 }
 
+// PreviewClockEnv is the environment variable holding the unix time a preview's fixtures count from.
+const PreviewClockEnv = "PATROL_PREVIEW_CLOCK"
+
+func withClock(cmd *exec.Cmd, clock string) {
+	cmd.Env = append(cmd.Environ(), PreviewClockEnv+"="+clock)
+}
+
 // BasePreview is the address of the lane's running base page when it serves rev; empty otherwise.
 func (s *Host) BasePreview(lane, rev string) string {
-	work := s.paths.Work
-	if !previewHeld(baseLock(work, lane)) || strings.TrimSpace(readFile(baseCommit(work, lane))) != rev {
+	if got, _ := s.baseState(lane); got != rev {
 		return ""
 	}
 
@@ -565,11 +572,14 @@ func (s *Host) StartBasePreview(ctx context.Context, lane, rev, bin string) (str
 	cmds := previewCmds(ctx, bin, s.Worktree(lane), lock, false, forever, addr, s.devAddr, "")
 	s.withEpoch(cmds[0])
 
+	clock := strconv.FormatInt(s.now().Unix(), 10)
+	withClock(cmds[0], clock)
+
 	if err := s.detachPreview(ctx, cmds[0], lock, lane, addr, baseLog(work, lane)); err != nil {
 		return "", err
 	}
 
-	if err := os.WriteFile(baseCommit(work, lane), []byte(rev+"\n"), newFileMode); err != nil {
+	if err := os.WriteFile(baseCommit(work, lane), []byte(rev+" "+clock+"\n"), newFileMode); err != nil {
 		return "", fmt.Errorf("base page commit: %w", err)
 	}
 
@@ -600,7 +610,23 @@ func (s *Host) startPreview(ctx context.Context, lane string, life time.Duration
 	cmds := previewCmds(ctx, bin, wt, lock, false, life, addr, s.devAddr, "")
 	s.withEpoch(cmds[0])
 
+	if _, clock := s.baseState(lane); clock != "" {
+		withClock(cmds[0], clock)
+	}
+
 	return "http://" + addr + "/patrol", s.detachPreview(ctx, cmds[0], lock, lane, addr, laneLog(s.paths.Work, lane))
+}
+
+// baseState is the commit and clock of the lane's running base page, empty when none runs.
+func (s *Host) baseState(lane string) (rev, clock string) {
+	work := s.paths.Work
+	if !previewHeld(baseLock(work, lane)) {
+		return "", ""
+	}
+
+	rev, clock, _ = strings.Cut(strings.TrimSpace(readFile(baseCommit(work, lane))), " ")
+
+	return rev, clock
 }
 
 // previewDev runs the lane's page and vite in the foreground, holding the lane's slot and the dev address.
@@ -707,7 +733,8 @@ const forever time.Duration = -1
 // previewCmds hands lock to the served binary, so the slot lasts as long as it does; a dump serves instead of the fixtures.
 func previewCmds(ctx context.Context, bin, wt string, lock *os.File, dev bool, life time.Duration,
 	previewAddr, devAddr, dump string) []*exec.Cmd {
-	args := []string{"preview"}
+	// An empty config: an older build refuses the site's newer keys, and any -c inside a session.
+	args := []string{"-c", os.DevNull, "preview"}
 	if dev || life == forever {
 		args = append(args, "--keep")
 	} else {
@@ -727,6 +754,7 @@ func previewCmds(ctx context.Context, bin, wt string, lock *os.File, dev bool, l
 		serve = exec.CommandContext(context.WithoutCancel(ctx), bin, args...)
 	}
 
+	serve.Env = append(os.Environ(), session.Env+"=")
 	serve.ExtraFiles = []*os.File{lock}
 	cmds := []*exec.Cmd{serve}
 

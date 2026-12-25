@@ -14,15 +14,10 @@ describe('fold store', () => {
     expect(result.current[0]).toBe(false)
   })
 
-  it('reads true for a fresh id in a wide tab, unless `initial` is false, and closes it untouched', () => {
-    history.replaceState(null, '', '?wide')
+  it('reads false for a fresh id at Bridge width', () => {
+    Reflect.set(globalThis, 'innerWidth', 1280)
     const { result } = renderHook(() => useFold('fresh'))
-    const line = renderHook(() => useFold('line', false))
-    expect(result.current[0]).toBe(true)
-    expect(line.result.current[0]).toBe(false)
-    act(() => setFold('fresh', false))
     expect(result.current[0]).toBe(false)
-    history.replaceState(null, '', location.pathname)
   })
 
   it('opens one id and stores nothing', () => {

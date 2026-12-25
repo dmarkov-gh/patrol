@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { JobRuns } from './job-runs'
+import { JobRuns, useJobRuns } from './job-runs'
 
 import type { Page, Run } from '../../api/jobrun'
 import type { RecordView } from '../../api/web'
@@ -167,6 +167,22 @@ describe('JobRuns', () => {
     expect(load).toHaveBeenNthCalledWith(1, 0, expect.anything())
     expect(load).toHaveBeenNthCalledWith(2, 8)
     expect(getJobRuns).not.toHaveBeenCalled()
+  })
+
+  it('keeps the read pages when a new run ends', async () => {
+    getJobRuns.mockResolvedValueOnce(page([9, 8], 4)).mockResolvedValueOnce(page([7, 6], 4))
+    const { result, rerender } = renderHook(({ stamp }) => useJobRuns('keeper/check', { stamp }), {
+      initialProps: { stamp: 1 },
+    })
+    const ids = () => result.current.runs.map(r => r.id)
+    await waitFor(() => expect(ids()).toEqual([9, 8]))
+    await act(async () => expect((await result.current.more())?.id).toBe(7))
+
+    getJobRuns.mockResolvedValueOnce(page([10, 9], 5))
+    rerender({ stamp: 2 })
+
+    await waitFor(() => expect(ids()).toEqual([10, 9, 8, 7, 6]))
+    expect(result.current.hidden).toBe(0)
   })
 
   it('says no runs yet for an empty answer and shows a failed read', async () => {

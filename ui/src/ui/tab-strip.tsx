@@ -4,7 +4,7 @@ import clsx from 'clsx'
 import { motion } from 'motion/react'
 import { useEffect, useRef } from 'react'
 
-import { useAnchor } from '../lib/route'
+import { useAnchor, usePanel } from '../lib/route'
 import { useEdges } from './scroll-fade'
 
 import type { Tone } from '../lib/types'
@@ -16,7 +16,6 @@ export type TabItem = {
   icon?: LucideIcon
   count?: ReactNode
   tone?: Tone
-  mark?: ReactNode
 }
 
 const FADE = '1.5rem'
@@ -38,6 +37,7 @@ export function TabStrip({
   // Aligns the first tab's text with the container's content edge.
   flush?: boolean
 }) {
+  const panel = usePanel()
   const { ref, left, right } = useEdges()
   const strip = useRef<HTMLDivElement | null>(null)
   const setRef = (el: HTMLDivElement | null) => {
@@ -73,7 +73,18 @@ export function TabStrip({
     return () => ro.disconnect()
   }, [value, tabs.length])
 
-  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+  const focusTab = (i: number) => strip.current?.querySelectorAll<HTMLButtonElement>('button')[i]?.focus()
+  // In Bridge the arrows only pick a tab for Enter, and at the strip's end they are the page's.
+  const pickTab = (e: KeyboardEvent<HTMLButtonElement>, at: number) => {
+    if (e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return
+    const jump: Record<string, number> = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }
+    const next = jump[e.key]
+    if (next === undefined || !(next in tabs)) return
+    e.preventDefault()
+    focusTab(next)
+  }
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
+    if (!panel) return pickTab(e, i)
     const at = tabs.findIndex(t => t.id === selected)
     const n = tabs.length
     const jump: Record<string, number> = { ArrowRight: (at + 1) % n, ArrowLeft: (at - 1 + n) % n, Home: 0, End: n - 1 }
@@ -81,12 +92,11 @@ export function TabStrip({
     if (next === undefined || n === 0) return
     e.preventDefault()
     onChange(tabs[next].id)
-    const btn = strip.current?.querySelectorAll<HTMLButtonElement>('button')[next]
-    btn?.focus()
+    focusTab(next)
   }
 
   return (
-    <div className={clsx('border-b border-line', !flush && 'px-1')}>
+    <div data-sub-block={label ?? 'Tabs'} className={clsx('border-b border-line', !flush && 'px-1')}>
       <div
         ref={setRef}
         role="tablist"
@@ -103,7 +113,7 @@ export function TabStrip({
             : undefined
         }
       >
-        {tabs.map(({ id, label: text, icon: Icon, count, tone, mark }) => {
+        {tabs.map(({ id, label: text, icon: Icon, count, tone }, i) => {
           const on = value === id
           return (
             <button
@@ -113,10 +123,10 @@ export function TabStrip({
               aria-label={text}
               aria-current={on ? 'true' : undefined}
               onClick={() => onChange(id)}
-              onKeyDown={onKeyDown}
+              onKeyDown={e => onKeyDown(e, i)}
               onFocus={e => e.currentTarget.scrollIntoView({ inline: 'nearest', block: 'nearest' })}
               className={clsx(
-                'relative flex h-9 flex-none cursor-pointer items-center gap-1.5 px-2 text-[13px] whitespace-nowrap',
+                'relative flex h-9 flex-none cursor-pointer items-center gap-1.5 px-2 text-body whitespace-nowrap',
                 on ? 'font-medium text-fg' : 'text-mute hover:text-fg',
               )}
             >
@@ -130,14 +140,13 @@ export function TabStrip({
               {count !== undefined && (
                 <span
                   className={clsx(
-                    'inline-block min-w-[2ch] text-[11px] tabular-nums',
+                    'inline-block min-w-[2ch] text-time tabular-nums',
                     tone ? `t-${tone} tone` : 'text-faint',
                   )}
                 >
                   {count}
                 </span>
               )}
-              {mark}
               {on && (
                 <motion.span
                   layoutId="tab-underline"

@@ -47,8 +47,8 @@ type DevkubeCmd struct {
 	SQL      DevkubeSQL      `cmd:"" name:"sql" help:"one SELECT, from sql or --file, or with --write one INSERT, UPDATE or DELETE, on the postgres deployment DEPLOY of the worktree's namespace"`
 	Exec     DevkubeExec     `cmd:"" name:"exec" help:"runs CMD, its own --flag words included, without a shell in a pod of deployment SVC of the worktree's namespace; --file FILE, a script under the worktree, feeds its stdin; kind- leases only; exits with CMD's code"`
 	Redis    DevkubeRedis    `cmd:"" name:"redis" help:"runs redis-cli CMD in redis deployment DEPLOY of the worktree's namespace; kind- leases only; flushall, flushdb, config, shutdown and other destructive or blocking commands are refused"`
-	Query    DevkubeQuery    `cmd:"" name:"query" help:"a read-only query from config kind.devkube.queries on a service's stage database, by name and values; no worktree, no lease; the SQL and the service are the config's"`
-	UIUp     DevkubeUIUp     `cmd:"" write:"" name:"ui-up" help:"builds and loads the stub image of a UI part's worktree W and starts its watch build, for a test step on a devkube host (config kind.devkube.hosts); waits for the first build"`
+	Query    DevkubeQuery    `cmd:"" name:"query" help:"a read-only query from config kind.devkube.queries on its target of the db section, by name and values; no worktree, no lease; the SQL, target and service are the config's"`
+	UIUp     DevkubeUIUp     `cmd:"" write:"" name:"ui-up" help:"builds and loads the stub image of a UI part's worktree W and starts its watch build, for a test step on a devkube host (config kind.devkube.hosts); for a part with a released UI, W is the part's worktree and that UI is built; waits for the first build"`
 }
 
 // devkubeApp is the app, once the devkube check passed.
@@ -113,7 +113,7 @@ func (c *DevkubeDeploy) Run(k *Ctx) error {
 	}
 
 	if c.Vars {
-		extra = append(extra, "--vars")
+		extra = append(extra, flagVarsValue)
 	}
 
 	return devkubeMakeRun(k, verbDeploy, c.W, makeFlags(c.Tools, c.Full, extra, c.Set))
@@ -880,23 +880,25 @@ const (
 	uiReadyPoll    = 2 * time.Second
 	uiMarker       = ".patrol-host"
 	flagToolsValue = "--tools"
+	flagVarsValue  = "--vars"
 )
 
 var errUINotBuilt = errors.New("the first UI build wrote nothing")
 
 // hostMake is where a test step's up or deploy runs make and with which flags: on a host lease in the host worktree
-// of the host repo with --tools and the entry's chart values added, else in w with the flags as given.
+// of the host repo with --tools, the entry's chart values and, for a deploy of a host repo with vars, --vars added,
+// else in w with the flags as given.
 func (l *devkubeLease) hostMake(a *app.App, w, repo, verb string, flags []string) (dir, makeRepo string, out []string, err error) {
-	if host, _ := filepath.EvalSymlinks(l.claim.Host); l.claim.Host == "" || verb == verbDown || host == w {
+	if host, _ := filepath.EvalSymlinks(l.claim.Host); l.claim.Host == "" || verb == verbDown || host == w && l.claim.UI == "" {
 		return w, repo, flags, nil
 	}
 
-	h, ok := a.Devkube.Hosts[repo]
-	if !ok {
-		return "", "", nil, fmt.Errorf("%w: kind.devkube.hosts has no entry for %q", devkube.ErrArg, repo)
+	h, uiRepo, uiDir, err := l.uiSide(a, repo, w)
+	if err != nil {
+		return "", "", nil, err
 	}
 
-	rel, err := worktreeRel(a, repo, w)
+	rel, err := worktreeRel(a, uiRepo, uiDir)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -909,6 +911,10 @@ func (l *devkubeLease) hostMake(a *app.App, w, repo, verb string, flags []string
 	out = slices.Clone(flags)
 	if !slices.Contains(out, flagToolsValue) {
 		out = append(out, flagToolsValue)
+	}
+
+	if verb == verbDeploy && len(a.Devkube.Vars[h.Repo]) > 0 && !slices.Contains(out, flagVarsValue) {
+		out = append(out, flagVarsValue)
 	}
 
 	return l.claim.Host, h.Repo, append(out, sets...), nil
@@ -935,7 +941,7 @@ func worktreeRel(a *app.App, repo, w string) (string, error) {
 
 // DevkubeUIUp is `devkube ui-up`.
 type DevkubeUIUp struct {
-	W string `arg:"" help:"the step's own worktree"`
+	W string `arg:"" help:"the step's own worktree; for a part whose design sets ui, the released UI is built from its own"`
 }
 
 // Run builds the stub image, loads it into the cluster and starts the watch build, then waits for its first output.
@@ -951,7 +957,7 @@ func (c *DevkubeUIUp) Run(k *Ctx) error {
 	}
 	defer release()
 
-	lease, h, resolved, err := uiAdmit(k, a, c.W)
+	lease, h, dir, err := uiAdmit(k, a, c.W)
 	if err != nil {
 		return err
 	}
@@ -962,7 +968,7 @@ func (c *DevkubeUIUp) Run(k *Ctx) error {
 
 	stub := filepath.Join(tracker.ItemDir(a.Paths.Work, lease.uiPart), "steps", "ui-stub")
 
-	if serr := uiUp(k.Context, a, &h, resolved, stub); serr != nil {
+	if serr := uiUp(k.Context, a, &h, dir, stub); serr != nil {
 		fmt.Fprintln(os.Stdout, "the UI build failed:", serr)
 		uiLogs(k.Context, a.Containers, &h)
 
@@ -975,9 +981,10 @@ func (c *DevkubeUIUp) Run(k *Ctx) error {
 }
 
 // uiAdmit lets only a test step with a host lease on its own worktree w, or the research chat of w's task, build its
-// UI, and returns the lease, the host entry of w's repo and the resolved w.
-func uiAdmit(k *Ctx, a *app.App, w string) (lease *devkubeLease, h devkube.Host, resolved string, err error) {
-	if resolved, err = devkubeWorktree(k.Context, a, w); err != nil {
+// UI, and returns the lease, the UI's host entry and the resolved worktree dir to build.
+func uiAdmit(k *Ctx, a *app.App, w string) (lease *devkubeLease, h devkube.Host, dir string, err error) {
+	resolved, err := devkubeWorktree(k.Context, a, w)
+	if err != nil {
 		return nil, h, "", err
 	}
 
@@ -991,42 +998,40 @@ func uiAdmit(k *Ctx, a *app.App, w string) (lease *devkubeLease, h devkube.Host,
 		return nil, h, "", exitError{fmt.Errorf("%w: ui-up runs in a test step or the task's research chat", devkube.ErrArg), exitUsage}
 	}
 
-	lease, h, err = stepUIAdmit(k, a, resolved)
-
-	return lease, h, resolved, err
+	return stepUIAdmit(k, a, resolved)
 }
 
-// stepUIAdmit is the test step's own host lease on the worktree resolved.
-func stepUIAdmit(k *Ctx, a *app.App, resolved string) (*devkubeLease, devkube.Host, error) {
-	var h devkube.Host
-
-	lease, err := newDevkubeLease(k.Context, a, k.caller(), resolved)
-	if err != nil {
-		return nil, h, err
+// stepUIAdmit is the test step's own host lease on the worktree resolved, the UI's host entry and the dir to build.
+func stepUIAdmit(k *Ctx, a *app.App, resolved string) (lease *devkubeLease, h devkube.Host, dir string, err error) {
+	if lease, err = newDevkubeLease(k.Context, a, k.caller(), resolved); err != nil {
+		return nil, h, "", err
 	}
 
 	lease.uiPart = lease.claim.Part
 
 	if oerr := lease.ownWorktree(k.Context, resolved); oerr != nil {
-		return nil, h, oerr
+		return nil, h, "", oerr
 	}
 
 	if aerr := lease.admit(k.Context, verbUp); aerr != nil {
-		return nil, h, aerr
+		return nil, h, "", aerr
 	}
 
 	_, repo := devkubeOwner(k.Context, a, resolved)
 
-	h, ok := a.Devkube.Hosts[repo]
-	if !ok || lease.claim.Host == "" {
-		return nil, h, exitError{fmt.Errorf("%w: %s has no devkube host", devkube.ErrArg, repo), exitUsage}
+	if lease.claim.Host == "" {
+		return nil, h, "", exitError{fmt.Errorf("%w: %s has no devkube host", devkube.ErrArg, repo), exitUsage}
 	}
 
-	if err = devkube.CheckMount(resolved); err != nil {
-		return nil, h, exitError{err, exitUsage}
+	if h, _, dir, err = lease.uiSide(a, repo, resolved); err == nil {
+		err = devkube.CheckMount(dir)
 	}
 
-	return lease, h, nil
+	if err != nil {
+		return nil, h, "", exitError{err, exitUsage}
+	}
+
+	return lease, h, dir, nil
 }
 
 // ownWorktree refuses a w that is not the worktree the step's lease was taken for: docker mounts it.
@@ -1146,7 +1151,7 @@ func (l *devkubeLease) hostClaim(ctx context.Context, a *app.App, part *tracker.
 		return err
 	}
 
-	if _, _, _, cerr := a.Tasks.CreateWorktree(ctx, h.Repo, partflow.HostBranch(l.claim.Task)); cerr != nil {
+	if _, _, _, cerr := a.Tasks.CreateWorktree(ctx, h.Repo, tracker.HostBranch(l.claim.Task)); cerr != nil {
 		return errors.Join(l.release(ctx), exitError{fmt.Errorf("make the host worktree: %w", cerr), 1})
 	}
 
@@ -1272,7 +1277,7 @@ func (l *devkubeLease) hostDown(k *Ctx, resolved string, flags []string) error {
 		return err
 	}
 
-	return partflow.RemoveHost(k.Context, repoDir, l.claim.Host, partflow.HostBranch(l.claim.Task))
+	return partflow.RemoveHost(k.Context, repoDir, l.claim.Host, tracker.HostBranch(l.claim.Task))
 }
 
 func uiUp(ctx context.Context, a *app.App, h *devkube.Host, w, stub string) error {

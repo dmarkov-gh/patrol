@@ -147,6 +147,29 @@ func TestNext(t *testing.T) {
 	}
 }
 
+func TestRaisedReviewForCodeFiles(t *testing.T) {
+	t.Parallel()
+
+	code := func() *hist { return issue(&prose).changed("docs/a.md", "app/x.go").passed() }
+
+	h := code()
+	expect(t, h, "a code file is reviewed", func(d Decision) bool {
+		return d.Kind == Launch && d.Step == tracker.StepReview && d.Tier.Model == tracker.ReviewSonnet
+	})
+
+	if landable(&h.in) == "" {
+		t.Fatal("landable without a review")
+	}
+
+	lands := func(d Decision) bool { return d.Kind == Land }
+	expect(t, h.do(tracker.StepReview, tracker.ResClean), "a clean review lands", lands)
+
+	skipped := code()
+	skipped.in.Item.Extra.Skips = map[string]string{tracker.StepReview: "skipped"}
+	expect(t, skipped, "a skipped review lands", lands)
+	expect(t, issue(&prose).changed("docs/a.md").passed(), "prose lands", lands)
+}
+
 func TestDesignLines(t *testing.T) {
 	t.Parallel()
 
@@ -165,6 +188,15 @@ func TestDesignLines(t *testing.T) {
 		&tracker.Output{Findings: []contract.Finding{{Severity: contract.SeverityBlocker, Text: "clipped"}}})
 	if got := unmetOf(&open.in); !slices.Equal(got, []string{"tone"}) {
 		t.Fatalf("design line without a clean design: %v", got)
+	}
+
+	notes := notesOf(&open.in)
+	has := func(text string) bool {
+		return slices.ContainsFunc(notes, func(f contract.Finding) bool { return f.Text == text })
+	}
+
+	if !has("not checked: tone") || has("not met: tone") {
+		t.Fatalf("notes of an unchecked design line: %+v", notes)
 	}
 
 	code1 := code([]string{"fresh clone"}, []string{"tone"}).do(tracker.StepDesign, tracker.ResClean)
@@ -221,9 +253,13 @@ func TestTapReasons(t *testing.T) {
 		{"risky", issue(&small).changed("app/x.go", "app/internal/gate/policy.go").passed(), []string{ReasonRisky, ReasonGateReplay}},
 		{"gate diff, no drift", issue(&small).changed("app/internal/gate/x_test.go", "app/internal/gate/x.go").passed(),
 			[]string{ReasonRisky, ReasonGateReplay}},
-		{"roles diff, no drift", issue(&small).changed("app/internal/roles/x.go").passed(), []string{}},
-		{"roles diff, nothing judged", issue(&small).changed("app/internal/roles/x.go").replayed(&tracker.GateReplay{}).passed(),
-			[]string{ReasonGateReplay}},
+		{"a feature diff, no drift", issue(&small).changed("app/features/issues/issues.go").passed(), []string{}},
+		{"a feature diff, nothing judged",
+			issue(&small).changed("app/features/issues/issues.go").replayed(&tracker.GateReplay{}).passed(), []string{ReasonGateReplay}},
+		{"a grant change, no drift",
+			issue(&small).changed("app/features/issues/issues.go", "app/internal/roles/testdata/resolved.golden.json").passed(),
+			[]string{ReasonRisky}},
+		{"the golden alone", issue(&small).changed("app/internal/roles/testdata/resolved.golden.json").passed(), []string{}},
 		{"grants diff, newly allowed", issue(&small).changed("app/features/issues/issues.go").replayed(&drift).passed(),
 			[]string{ReasonGateReplay}},
 		{"sandboxset diff, failed", issue(&small).changed("app/internal/sandboxset/x.go").replayed(&failed).passed(),
@@ -250,6 +286,15 @@ func TestTapReasons(t *testing.T) {
 	h := issue(&small).changed("app/x.go", ".claude/a.md").passed()
 	if got := TapReasons(&h.in); len(got) != 1 || !slices.Equal(got[0].Items, []string{".claude/a.md"}) {
 		t.Errorf("protected paths: %+v", got)
+	}
+
+	const pin = "app/internal/session/x_internal_test.go"
+
+	stopped := issue(&small).changed(pin).passed()
+	stopped.in.Stops = []string{pin}
+
+	if got := TapReasons(&stopped.in); len(got) != 1 || got[0].Kind != ReasonRisky || !slices.Equal(got[0].Items, []string{pin}) {
+		t.Errorf("a changed test stop: %+v", got)
 	}
 }
 
@@ -278,25 +323,32 @@ func reasonKinds(rs []Reason) []string {
 func TestGateReplayPending(t *testing.T) {
 	t.Parallel()
 
-	pending := issue(&small).changed("app/internal/roles/x.go").replayed(nil).passed().do(tracker.StepReview, tracker.ResClean)
+	const file = "app/features/issues/issues.go"
+
+	pending := issue(&small).changed(file).replayed(nil).passed().do(tracker.StepReview, tracker.ResClean)
 	if d := Next(&pending.in); d.Kind != Hold || d.Reason != ReasonReplayRuns {
 		t.Fatalf("a pending replay: %+v", d)
 	}
 
-	stale := issue(&small).changed("app/internal/roles/x.go").replayed(nil).do(tracker.StepCode, tracker.ResDone).
+	stale := issue(&small).changed(file).replayed(nil).do(tracker.StepCode, tracker.ResDone).
 		do(tracker.StepReview, tracker.ResClean)
-	if d := Next(&stale.in); d.Kind != Launch || d.Step != tracker.StepChecks || d.Queued {
-		t.Fatalf("checks beside a pending replay: %+v", d)
+	if d := Next(&stale.in); d.Kind != Hold || d.Reason != ReasonReplayRuns {
+		t.Fatalf("no checks before a pending replay ends: %+v", d)
 	}
 
-	behind := issue(&small).changed("app/internal/roles/x.go").replayed(nil).passed().do(tracker.StepReview, tracker.ResClean)
+	stale.in.GateReplay = &tracker.GateReplay{Tree: tree, Judged: 1}
+	if !Passed(&stale.in) {
+		t.Fatal("review and replay pass without checks")
+	}
+
+	behind := issue(&small).changed(file).replayed(nil).passed().do(tracker.StepReview, tracker.ResClean)
 	behind.in.Behind = true
 
 	if d := Next(&behind.in); d.Kind != Launch || d.Step != tracker.StepChecks || !d.Refresh || d.Queued {
 		t.Fatalf("a pending replay behind main: %+v", d)
 	}
 
-	answered := issue(&small).changed("app/internal/roles/x.go").replayed(nil).passed().do(tracker.StepReview, tracker.ResClean).
+	answered := issue(&small).changed(file).replayed(nil).passed().do(tracker.StepReview, tracker.ResClean).
 		asked(finalOptions(false, false, false), keyLand)
 	if d := Next(&answered.in); d.Kind != Hold || d.Reason != ReasonReplayRuns {
 		t.Fatalf("a Land answer with a pending replay: %+v", d)
@@ -309,8 +361,8 @@ func TestGateReplayPending(t *testing.T) {
 		}
 	}
 
-	if d := Next(&issue(&small).changed("app/internal/roles/x.go").passed().do(tracker.StepReview, tracker.ResClean).in); d.Kind != Land {
-		t.Errorf("a roles diff with no drift: %+v", d)
+	if d := Next(&issue(&small).changed(file).passed().do(tracker.StepReview, tracker.ResClean).in); d.Kind != Land {
+		t.Errorf("a feature diff with no drift: %+v", d)
 	}
 }
 
@@ -955,6 +1007,9 @@ func TestGroomAsksFirst(t *testing.T) {
 		return h
 	}
 
+	filed := issue(&medium)
+	filed.in.Item.Origin, filed.in.Groom = tracker.OriginRenovator, quiet.in.Groom
+
 	// the user answered the ask of an earlier groom that declined the issue
 	declined := func() *hist {
 		h := renovator("\x00")
@@ -984,6 +1039,7 @@ func TestGroomAsksFirst(t *testing.T) {
 		"answered goes on":               {groomAsk(keyRework), launches(tracker.StepPlan)},
 		"dropped closes":                 {groomAsk(keyDrop), Decision{Kind: Drop}},
 		"no asks, no ask":                {quiet, launches(tracker.StepPlan)},
+		"a renovator's issue goes on":    {filed, launches(tracker.StepPlan)},
 	} {
 		got := Next(&c.h.in)
 		if got.Kind != c.want.Kind || got.Step != c.want.Step || got.Kind == AskUser && got.Ask.Kind != AskGroom {
@@ -1035,7 +1091,7 @@ func TestRetryAfterThreeFailedChecks(t *testing.T) {
 	}
 
 	retried := func(h *hist, step string) *hist {
-		h.in.RetriedAfter, h.in.RetryStep = h.next, step
+		h.in.RetriedAfter, h.in.OthersRetriedAfter, h.in.RetryStep = h.next, h.next, step
 
 		return h
 	}
@@ -2178,6 +2234,53 @@ func TestRedrawLaunchesMockup(t *testing.T) {
 	expect(t, reworked.do(tracker.StepPlan, tracker.ResPlan), "a reworked mockup is drawn after a plan", steps(tracker.StepMockup))
 }
 
+func TestMockupApprovalSettlesBeforeCode(t *testing.T) {
+	t.Parallel()
+
+	noPlan := tracker.Shape{Review: tracker.ReviewOpus, Rounds: 2, Design: tracker.DesignMockup, Land: tracker.LandAuto}
+	drawn := func(sh *tracker.Shape, by string) *hist {
+		h := issue(sh).changed("ui/src/hero.tsx").groomed(false)
+		h.in.Item.Approvals = []tracker.Approval{{Bind: tracker.BindBefore + tracker.StepCode, By: by}}
+
+		if sh.Plan {
+			h.replanned()
+		}
+
+		return h.do(tracker.StepMockup, tracker.ResDone).asked(mockupOptions(), "Approve")
+	}
+	holds := func(h *hist, what string, want bool) {
+		t.Helper()
+
+		d := Next(&h.in)
+		if d.Step != tracker.StepCode {
+			t.Fatalf("%s: next is not code: %+v", what, d)
+		}
+
+		if f := DecideMove(&h.in, &d); (f.Effects.Approval != nil) != want {
+			t.Fatalf("%s: approval %+v, want asked %v", what, f.Effects.Approval, want)
+		}
+	}
+
+	holds(drawn(&major, tracker.ApproveUser), "an approved mockup", false)
+	holds(drawn(&noPlan, tracker.ApproveUser), "an approved mockup without a plan", false)
+	holds(drawn(&noPlan, tracker.ApproveUser).groomed(false), "an amend without redraw", false)
+	holds(drawn(&major, tracker.ApproveUser).replanned(), "a plan newer than the mockup", true)
+	holds(drawn(&major, "guard"), "an agent's approval", true)
+
+	redrawn := drawn(&major, tracker.ApproveUser).groomed(true).replanned().do(tracker.StepMockup, tracker.ResDone)
+	expect(t, redrawn, "the redraw is put to the user", asks(AskMockup))
+	holds(redrawn.asked(mockupOptions(), "Approve"), "an approved redraw", false)
+
+	deputy := drawn(&major, tracker.ApproveUser)
+	deputy.in.Asks[0].By = tracker.AuthorDeputy
+	holds(deputy, "the deputy's Approve", true)
+
+	plain := tracker.Shape{Review: tracker.ReviewOpus, Rounds: 2, Plan: true, Land: tracker.LandAuto}
+	unDrawn := issue(&plain).groomed(false).replanned()
+	unDrawn.in.Item.Approvals = []tracker.Approval{{Bind: tracker.BindBefore + tracker.StepCode, By: tracker.ApproveUser}}
+	holds(unDrawn, "an issue without a mockup", true)
+}
+
 func TestRegroomToMockupDrawsFirst(t *testing.T) {
 	t.Parallel()
 
@@ -2408,6 +2511,36 @@ func TestCapContinueRestarts(t *testing.T) {
 
 	h.cycles(1)
 	expect(t, h, "the third new round hands over again", handsOver("review reached 3 rounds"))
+}
+
+// The deputy's Continue of a capped check starts the round count anew; no other answer of the deputy does.
+func TestDeputyReworkKeepsRounds(t *testing.T) {
+	t.Parallel()
+
+	reworked := func(h *hist, by string) *hist {
+		h.passed().do(tracker.StepReview, tracker.ResClean).do(tracker.StepDesign, tracker.ResClean)
+		h.asked(finalOptions(false, false, false), keyRework)
+		h.in.Asks[len(h.in.Asks)-1].By = by
+
+		return h
+	}
+
+	for by, want := range map[string]func(Decision) bool{
+		tracker.AuthorUser:   launchesStep(tracker.StepCode),
+		tracker.AuthorDeputy: handsOver("review reached 3 rounds"),
+	} {
+		expect(t, reworked(capped(&capShape).cycles(2), by).cycles(1), "the third round, after a Rework by "+by, want)
+	}
+
+	for by, want := range map[string]string{tracker.AuthorUser: tracker.StepCode, tracker.AuthorDeputy: tracker.StepGroom} {
+		expect(t, reworked(issue(&medium).passed().blockers(), by).passed().blockers(), "two rounds around a Rework by "+by, launchesStep(want))
+	}
+
+	h := capped(&capShape).cycles(3).retried().cycles(3).asked(capOptions(), "Continue")
+	h.in.Asks[0].By = tracker.AuthorDeputy
+
+	expect(t, h, "the deputy's Continue goes on with the coder", launchesStep(tracker.StepCode))
+	expect(t, h.cycles(2), "two new rounds go on", launchesStep(tracker.StepCode))
 }
 
 func TestRetryRefused(t *testing.T) {
@@ -2952,10 +3085,15 @@ func TestCleanIssueQueuesItsChecks(t *testing.T) {
 	accepted.in.Accepted = &tracker.Accepted{Actor: tracker.AuthorUser, After: accepted.next}
 
 	for name, h := range map[string]*hist{
-		"finish": reviewed(".claude/a.md"), "blocked rerun": blockedRun(".claude/a.md"), "retry": retried(".claude/a.md"),
-		"uncovered answered Land": answered(false), "accept": accepted,
+		"blocked rerun": blockedRun(".claude/a.md"), "retry": retried(".claude/a.md"),
 	} {
 		expect(t, h, name+" with a tap reason is not queued", unqueued)
+	}
+
+	for name, h := range map[string]*hist{
+		"finish": reviewed(".claude/a.md"), "uncovered answered Land": answered(false), "accept": accepted,
+	} {
+		expect(t, h, name+" with a tap reason asks before the checks", func(d Decision) bool { return d.Kind == AskUser })
 	}
 
 	unreviewed := answered(true)
@@ -2967,6 +3105,7 @@ func TestCleanIssueQueuesItsChecks(t *testing.T) {
 	design := issue(&undesigned).changed("ui/src/a.tsx").passed().do(tracker.StepDesign, tracker.ResClean).
 		asked(finalOptions(true, false, false), keyLand)
 	design.in.Tree = "t2"
+	design.in.Item.Extra.Skips = map[string]string{tracker.StepReview: "skipped"}
 	expect(t, design, "a missing design comes first", launchesStep(tracker.StepDesign))
 
 	unmet := issue(&small).step(tracker.StepCode, tracker.ResDone, &tracker.Output{Unmet: []string{"works"}}).
@@ -3000,7 +3139,9 @@ func TestIssueReviewsBeforeChecks(t *testing.T) {
 
 	unreviewed := uiM
 	unreviewed.Review = tracker.ReviewNone
-	expect(t, coded(&unreviewed).changed("ui/src/a.tsx").quickPassed(), "no review goes to design", launchesStep(tracker.StepDesign))
+	skipped := coded(&unreviewed).changed("ui/src/a.tsx").quickPassed()
+	skipped.in.Item.Extra.Skips = map[string]string{tracker.StepReview: "skipped"}
+	expect(t, skipped, "no review goes to design", launchesStep(tracker.StepDesign))
 
 	failed := coded(&small).do(tracker.StepReview, tracker.ResClean).do(tracker.StepChecks, tracker.ResFailed)
 	expect(t, failed, "failed checks go to code", launchesStep(tracker.StepCode))
@@ -3067,6 +3208,7 @@ func TestQuickChecksBeforeReview(t *testing.T) {
 		func(d Decision) bool { return d.Kind == Hold && d.UserAsk })
 
 	expect(t, coded("docs/a.md"), "no Go or page file skips quick", launchesStep(tracker.StepReview))
+	expect(t, coded(".claude/agents/coder.md"), "a .claude change is checked quick", quickRun)
 	expect(t, issue(&small).changed("app/x.go").passed().do(tracker.StepCode, tracker.ResDone), "a passed tree skips quick",
 		launchesStep(tracker.StepReview))
 
@@ -3180,20 +3322,99 @@ func TestIssueLaunchFlagsRefreshPlanAndCode(t *testing.T) {
 func TestBehindRerunsChecksBeforeTheLandQuestion(t *testing.T) {
 	t.Parallel()
 
-	protected := issue(&small).changed(".claude/agents/coder.md").passed().do(tracker.StepReview, tracker.ResClean)
+	protected := issue(&small).changed(".claude/agents/coder.md").do(tracker.StepCode, tracker.ResDone).quickPassed().
+		do(tracker.StepReview, tracker.ResClean)
 	protected.in.Behind = true
 
-	expect(t, protected, "behind main checks rerun first, outside the land queue",
-		func(d Decision) bool { return refreshesChecks(d) && !d.Queued })
+	quickRound := func(d Decision) bool { return refreshesChecks(d) && d.Quick && !d.Queued }
+	finalAsk := func(d Decision) bool { return d.Kind == AskUser && d.Ask.Kind == AskFinal }
+
+	expect(t, protected, "behind main a quick round runs first, never the full checks", quickRound)
 
 	protected.in.Behind = false
 
-	expect(t, protected, "on main the user is asked", func(d Decision) bool { return d.Kind == AskUser && d.Ask.Kind == AskFinal })
+	expect(t, protected, "on main the user is asked", finalAsk)
+
+	protected.in.Tree, protected.in.SameReview = "t2", protected.in.Steps[len(protected.in.Steps)-1].ID
+	protected.in.GateReplay.Tree = "t2"
+
+	expect(t, protected, "a tree no step saw gets a quick round", quickRound)
+	expect(t, protected.quickPassed(), "then the user is asked", finalAsk)
 
 	alone := issue(&small).changed("docs/a.md").passed().do(tracker.StepReview, tracker.ResClean)
 	alone.in.Behind = true
 
 	expect(t, alone, "a land-alone issue still lands", func(d Decision) bool { return d.Kind == Land })
+}
+
+func TestLandQuestionComesBeforeFullChecks(t *testing.T) {
+	t.Parallel()
+
+	h := issue(&small).changed(".claude/agents/coder.md").do(tracker.StepCode, tracker.ResDone).quickPassed().
+		do(tracker.StepReview, tracker.ResClean)
+	finalAsk := func(d Decision) bool { return d.Kind == AskUser && d.Ask.Kind == AskFinal }
+
+	expect(t, h, "asked with no passed checks", finalAsk)
+
+	h.asked(finalOptions(false, false, false), "Land")
+	h.in.Approved, h.in.Carried = TapReasons(&h.in), true
+
+	expect(t, h, "the full checks run queued after Land",
+		func(d Decision) bool { return d.Step == tracker.StepChecks && !d.Quick && d.Queued })
+	expect(t, h.do(tracker.StepChecks, tracker.ResPassed), "passed checks land", func(d Decision) bool { return d.Kind == Land })
+
+	h.in.Steps = h.in.Steps[:len(h.in.Steps)-1]
+	h.do(tracker.StepChecks, tracker.ResFailed)
+
+	expect(t, h, "failed checks go to code", func(d Decision) bool { return d.Step == tracker.StepCode })
+
+	h.in.Tree, h.in.Approved, h.in.Carried = "t2", nil, false
+	h.in.GateReplay.Tree = "t2"
+	h.do(tracker.StepCode, tracker.ResDone).quickPassed().do(tracker.StepReview, tracker.ResClean)
+
+	expect(t, h, "the changed code asks again", finalAsk)
+}
+
+// landFailed is a code round whose quick checks and review pass, then an answered Land and failed full checks.
+func (h *hist) landFailed() *hist {
+	h.do(tracker.StepCode, tracker.ResDone).quickPassed().do(tracker.StepReview, tracker.ResClean).
+		asked(finalOptions(false, false, false), "Land")
+
+	return h.do(tracker.StepChecks, tracker.ResFailed)
+}
+
+func TestFailedFullChecksCapAcrossLands(t *testing.T) {
+	t.Parallel()
+
+	capped := func(d Decision) bool { return d.Kind == Leader }
+	codes := launchesStep(tracker.StepCode)
+	twice := func() *hist { return issue(&small).changed(".claude/agents/coder.md").landFailed().landFailed() }
+
+	expect(t, twice(), "under the cap", codes)
+	expect(t, twice().landFailed(), "the cap reaches the leader", capped)
+
+	patrol := twice()
+	patrol.in.RetryStep, patrol.in.RetriedAfter = tracker.StepCode, patrol.next
+	expect(t, patrol.landFailed(), "a patrol retry keeps the count", capped)
+
+	steward := twice()
+	steward.in.RetryStep, steward.in.RetriedAfter, steward.in.OthersRetriedAfter = tracker.StepCode, steward.next, steward.next
+	expect(t, steward.landFailed(), "a steward retry restarts the count", codes)
+
+	rework := twice().do(tracker.StepCode, tracker.ResDone).quickPassed().do(tracker.StepReview, tracker.ResClean).
+		asked(finalOptions(false, false, false), "Rework")
+	expect(t, rework.landFailed(), "a Rework restarts the count", codes)
+
+	passed := twice().do(tracker.StepChecks, tracker.ResPassed)
+	expect(t, passed.landFailed(), "a passed full round restarts the count", codes)
+
+	red := twice().step(tracker.StepChecks, tracker.ResFailed, &tracker.Output{MainRed: "b1"})
+	red.in.Base = "b2"
+	expect(t, red.do(tracker.StepCode, tracker.ResDone).do(tracker.StepChecks, tracker.ResFailed), "the third counted failure",
+		capped)
+
+	onlyRed := issue(&small).landFailed().step(tracker.StepChecks, tracker.ResFailed, &tracker.Output{MainRed: "b1"})
+	expect(t, onlyRed.landFailed(), "a red main failure does not count", codes)
 }
 
 // resolvedAfterReview is a clean review on tree t1, then a code round that resolved a conflict into t2 with passed checks.
@@ -3263,7 +3484,7 @@ func TestReviewDeltaWholeCases(t *testing.T) {
 	t.Parallel()
 
 	for name, h := range map[string]*hist{
-		"rework answer": blocked().asked(finalOptions(false, false, false), keyRework),
+		"threads rework": blocked().asked(threadsOptions(), keyRework),
 		"user comment": func() *hist {
 			h := blocked()
 			h.in.Comments = []tracker.Comment{{ID: 1, Author: tracker.AuthorUser, At: 1000}}
@@ -3301,14 +3522,50 @@ func TestReviewDeltaWholeCases(t *testing.T) {
 
 			return h.passed().blockers()
 		}(),
+		"new groom and a conflict": func() *hist {
+			h := conflicted(blocked(), "a.go")
+			h.in.CardAt = lastEndedAt(h) + 1
+
+			return h
+		}(),
 	} {
 		h.passed()
 
-		switch got := deltaOf(&h.in); {
-		case name == "new attempt" && got != nil:
-			t.Errorf("%s: delta %+v, want none without an earlier round", name, got)
-		case name != "new attempt" && (got == nil || got.Whole == ""):
-			t.Errorf("%s: delta %+v, want the earlier round with why the whole change is due", name, got)
+		want := map[string]Cause{"new groom": CauseCard, "resolved conflict": CauseConflict, "open conflict": CauseConflict,
+			"new groom and a conflict": CauseConflict, "review without a base": CauseNoBase}[name]
+		if want == "" {
+			want = CauseAnswer
+		}
+
+		got := deltaOf(&h.in)
+
+		switch {
+		case name == "new attempt":
+			if got != nil {
+				t.Errorf("%s: delta %+v, want none without an earlier round", name, got)
+			}
+		case got == nil || got.Whole == "" || got.Cause != want:
+			t.Errorf("%s: delta %+v, want the earlier round with the cause %q", name, got, want)
+		case (got.CardSince != 0) != strings.HasPrefix(name, "new groom"):
+			t.Errorf("%s: card since %d", name, got.CardSince)
+		}
+	}
+}
+
+func TestReviewDeltaAfterRework(t *testing.T) {
+	t.Parallel()
+
+	for name, options := range map[string][]tracker.Option{
+		"land ask": finalOptions(false, false, false),
+		"ship ask": shipOptions(nil),
+	} {
+		h := blocked().asked(options, keyRework)
+		h.in.Asks[len(h.in.Asks)-1].AnswerText = "rename the flag"
+		h.passed()
+
+		if d := deltaOf(&h.in); d == nil || d.Whole != "" ||
+			!strings.Contains(d.Back, "rename the flag") || !strings.Contains(d.Back, "findings") {
+			t.Errorf("%s: delta %+v, want a delta naming the findings and the Rework text", name, d)
 		}
 	}
 }
@@ -3480,6 +3737,13 @@ func (h *hist) codeOutside(paths ...string) *hist {
 func TestCodeOutsidePlan(t *testing.T) {
 	t.Parallel()
 
+	groomed := func(files ...string) *hist {
+		h := issue(&small).codeOutside("x.go", "y.go").codeOutside("x.go", "y.go").do(tracker.StepGroom, tracker.ResGroomed)
+		h.in.Item.Files = files
+
+		return h
+	}
+
 	for _, c := range []struct {
 		name   string
 		h      *hist
@@ -3487,6 +3751,8 @@ func TestCodeOutsidePlan(t *testing.T) {
 		step   string
 		reason string
 	}{
+		{"a later groom names every file", groomed("x.go", "y.go"), Launch, tracker.StepReview, ""},
+		{"a later groom names one file", groomed("y.go"), Leader, "", "again: x.go;"},
 		{"unplanned file goes back to code", issue(&small).codeOutside("x.go"), Launch, tracker.StepCode, ""},
 		{"planned files go to review", issue(&small).do(tracker.StepCode, tracker.ResDone), Launch, tracker.StepReview, ""},
 		{"no plan keeps checks", issue(&prose).do(tracker.StepCode, tracker.ResDone), Launch, tracker.StepChecks, ""},
@@ -3810,6 +4076,56 @@ func TestMovedPlainProposalGoesToCode(t *testing.T) {
 	expect(t, accepted, "an accepted issue", func(d Decision) bool { return len(d.Moved) == 0 })
 }
 
+func TestKnownWait(t *testing.T) {
+	t.Parallel()
+
+	code := Decision{Kind: Launch, Step: tracker.StepCode}
+	land := Decision{Kind: Land}
+	busy := SlotGate{Busy: 1, Limit: 1, Holders: []int64{3}}
+
+	for _, c := range []struct {
+		name string
+		d    Decision
+		g    Gates
+		appr []tracker.Approval
+		want bool
+	}{
+		{"slot", code, Gates{Slot: busy}, nil, true},
+		{"step's own limit", code, Gates{Slot: SlotGate{Free: true, LimitFull: true, LimitHolders: "#5"}}, nil, true},
+		{"Mac", code, Gates{Slot: SlotGate{Mac: "memory"}}, nil, true},
+		{"update", Decision{Kind: Launch, Step: tracker.StepChecks}, Gates{Slot: SlotGate{Free: true, UpdateHolds: true}}, nil, true},
+		{"reload or off intake", code, Gates{Held: HeldIntake}, nil, true},
+		{"land ticket", land, Gates{Land: LandGate{Queued: "#4"}}, nil, true},
+		{"land delay", land, Gates{Land: LandGate{Delayed: true}}, nil, true},
+		{"land queue", land, Gates{Land: LandGate{Ahead: true}}, nil, true},
+		{"user's Stop", code, Gates{Held: HeldStop}, nil, false},
+		{"approval", code, Gates{Slot: SlotGate{Free: true}},
+			[]tracker.Approval{{Bind: tracker.BindBefore + tracker.StepCode, By: tracker.ApproveUser, Open: true}}, false},
+		{"ask", Decision{Kind: Hold, Reason: reasonWaiting}, Gates{}, nil, false},
+		{"proposal", Decision{Kind: Wait, Reason: ReasonProposals}, Gates{}, nil, false},
+		{"hand-over", Decision{Kind: Leader, Reason: reasonComment}, Gates{}, nil, false},
+		{"red main", Decision{Kind: Hold, Reason: ReasonMainRed}, Gates{}, nil, false},
+	} {
+		in := &Input{Item: tracker.Item{ID: 1, Kind: tracker.KindIssue, State: tracker.StateWorking, Approvals: c.appr},
+			Groom: &tracker.Step{ID: 3, Step: tracker.StepGroom}, Gates: c.g}
+
+		if f := DecideMove(in, &c.d); f.Reason == "" || KnownWait(f.Reason) != c.want {
+			t.Errorf("%s: reason %q, known wait %t, want %t", c.name, f.Reason, !c.want, c.want)
+		}
+	}
+
+	for _, reason := range []string{ReasonOutsideTick, ReasonCacheClean, ReasonStepEnding, StartedNext + SlotWait + "1 of 1 busy",
+		string(tracker.KindIssue) + NotReady + "docker is down"} {
+		if !KnownWait(reason) {
+			t.Errorf("%q is no known wait", reason)
+		}
+	}
+
+	if KnownWait("") {
+		t.Error("no reason is a known wait")
+	}
+}
+
 func TestDecide(t *testing.T) {
 	t.Parallel()
 
@@ -3873,6 +4189,9 @@ func TestDecide(t *testing.T) {
 		{"main red", tracker.KindIssue, Decision{Kind: Hold, Reason: ReasonMainRed}, Gates{}, nil, Hold, ReasonMainRed,
 			Effects{Release: true, MainHeld: true}},
 		{"Mac", tracker.KindReview, code, Gates{Slot: SlotGate{Mac: "memory"}}, nil, Launch, "memory", Effects{Slot: MacWaits}},
+		{"Mac busy", tracker.KindReview, code, Gates{Slot: SlotGate{Mac: "cpu"}}, nil, Launch, "CPU is over", Effects{Slot: MacWaits}},
+		{"Mac hot", tracker.KindReview, code, Gates{Slot: SlotGate{Mac: "thermal"}}, nil, Launch, "too hot",
+			Effects{Slot: MacWaits}},
 		{"Mac before the limit", tracker.KindIssue, checks,
 			Gates{Exempt: true, Slot: SlotGate{Free: true, LimitFull: true, Mac: "memory"}}, nil, Launch, "memory",
 			Effects{Slot: MacWaits, LimitMark: true}},
@@ -3890,6 +4209,12 @@ func TestDecide(t *testing.T) {
 			Kept: []int64{8}}}, nil, Launch, "1 of 1 busy, held by #3", Effects{Slot: SlotWaits}},
 		{"no slot for a part", tracker.KindPart, code, Gates{Slot: SlotGate{Busy: 2, Limit: 2}}, nil, Launch, "2 of 2",
 			Effects{Slot: SlotWaits}},
+		{"a part at its step's limit", tracker.KindPart, code, Gates{Slot: SlotGate{Free: true, LimitFull: true,
+			LimitHolders: "#5"}}, nil, Launch, "#5", Effects{Slot: LimitWaits}},
+		{"a make at its limit", tracker.KindPart, Decision{Kind: Make, Step: tracker.StepMake}, Gates{Slot: SlotGate{
+			LimitFull: true, LimitHolders: "#5"}}, nil, Make, "#5", Effects{Slot: LimitWaits}},
+		{"a make needs no slot", tracker.KindPart, Decision{Kind: Make, Step: tracker.StepMake}, Gates{Slot: SlotGate{
+			Busy: 2, Limit: 2, Mac: "memory"}}, nil, Make, "", Effects{}},
 		{"update holds checks", tracker.KindIssue, checks, Gates{Exempt: true, Slot: SlotGate{Free: true, UpdateHolds: true}}, nil,
 			Launch, "update", Effects{}},
 		{"land ticket queued", tracker.KindIssue, land, Gates{Exempt: true, Land: LandGate{Queued: "#4", Delayed: true}}, nil,

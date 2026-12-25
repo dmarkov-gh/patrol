@@ -54,7 +54,6 @@ type (
 		// Entries are the ways into the page, each held to PageChecks and its own Checks.
 		Entries []Entry
 
-		DBGateway string // repo-relative DB script the db check runs; must be one of Gate.Gateways
 		// Derived are the domains every settings file may allow on top of its pins: the GitLab host and, for the
 		// root, the clusters' Prometheus hosts.
 		Derived  map[string][]string

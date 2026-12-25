@@ -34,6 +34,7 @@ export function testBoard({ steward, ...rest }: Over = {}): Board {
   }
   const b = {
     token: 't',
+    boot: 'b',
     state: 'idle',
     tone: 'idle',
     version: 'test',

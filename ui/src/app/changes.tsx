@@ -1,27 +1,31 @@
 import * as DM from '@radix-ui/react-dropdown-menu'
 import clsx from 'clsx'
 import { CircleArrowUp, Hand as HandIcon, Loader2, PenLine, Tag as TagIcon } from 'lucide-react'
-import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import { fixtureState } from '../fixtures/fixture'
+import { typingIn } from './hooks'
+import { phoneWhy } from '../lib/api'
 import { checksOf } from '../lib/board'
-import { Bullets, first, stateLabel, stateTone } from '../pages/steward/shared'
-import { href, NARROW_AT, usePanel, useWindowWidth } from '../lib/route'
+import { fullPhone } from '../lib/entry'
+import { Bullets, ChangedNote, first, stateLabel, stateTone } from '../pages/steward/shared'
+import { goHash, href, useNarrow, usePanel } from '../lib/route'
 import { keepKeys, MergeTagBody } from '../rows/merge-tag'
 import { Meta, Stamp, ToneText } from '../rows/parts'
 import { startUpdate, usePersistent, useRestart } from '../lib/store'
 import { noteUpdate } from '../lib/update-trail'
 import { OpenBtn, useAction } from '../ui/cmd'
-import { Age, Dot, WideMark } from '../ui/marks'
+import { FOCUSABLE, useDeskKeys } from '../ui/desk-keys'
+import { Age, Dot, Kbd } from '../ui/marks'
 import { BottomFade, TopFade, useEdges } from '../ui/scroll-fade'
-import { goHash, usePair } from './wide-link'
-import { moveCount, moveGroups, YourMoveList } from './your-move'
+import { WALK_MOVE } from './walk'
+import { moveCount, moveGroups, OPEN_MOVES, YourMoveList } from './your-move'
 
 import type { Board, IssueRow, Tone } from '../lib/types'
 
-const HEAD = 'flex h-9 items-center gap-1.5 px-3 text-[11px] font-semibold uppercase tracking-wide text-mute'
+const HEAD = 'flex h-9 items-center gap-1.5 px-3 text-label font-semibold uppercase tracking-wide text-mute'
 const ROW =
-  'flex items-start gap-2 border-t border-line px-3 py-2 text-[12.5px] outline-none cursor-pointer first:border-t-0 data-[highlighted]:bg-hover'
+  'flex items-start gap-2 border-t border-line px-3 py-2 text-12h outline-none cursor-pointer first:border-t-0 data-[highlighted]:bg-hover'
 const EARLIER = 6
 
 type Ahead = NonNullable<Board['ahead']>[number]
@@ -31,30 +35,38 @@ const listed = (i: IssueRow) => i.state === 'done' || (i.state === 'landed' && c
 
 function Update() {
   const phase = useRestart()
+  const why = phoneWhy('reload')
   return (
     <DM.Item
-      disabled={!!phase}
+      data-update
+      disabled={!!phase || !!why}
+      title={why}
       onSelect={e => {
         e.preventDefault()
         startUpdate()
       }}
-      className="t-you chip-t ml-auto inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium tracking-normal normal-case outline-none hover:brightness-110 data-[disabled]:cursor-progress data-[disabled]:hover:brightness-100 data-[highlighted]:ring-2 data-[highlighted]:ring-[var(--t)]"
+      className={clsx(
+        'ml-auto inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-12 font-medium tracking-normal normal-case outline-none',
+        why
+          ? 'cursor-not-allowed border border-line text-mute'
+          : 't-you chip-t cursor-pointer hover:brightness-110 data-[disabled]:cursor-progress data-[disabled]:hover:brightness-100 data-[highlighted]:ring-2 data-[highlighted]:ring-[var(--t)]',
+      )}
     >
       {phase ? <Loader2 className="size-3.5 animate-spin" /> : <CircleArrowUp className="size-3.5" />}
       Update
+      {why && <span className="sr-only"> ({why})</span>}
     </DM.Item>
   )
 }
 
 export function Hold({ issue }: { issue?: number }) {
-  const { paired } = usePair()
   const text = `Reload after ${issue ? `#${issue}` : 'a land'}: new work waits for it`
-  if (!issue) return <div className="px-3 py-2 text-[12.5px] text-mute">{text}</div>
+  if (!issue) return <div className="px-3 py-2 text-12h text-mute">{text}</div>
   return (
     <button
       type="button"
-      onClick={() => goHash(href('issues', 'issue', String(issue)), paired)}
-      className="block w-full cursor-pointer px-3 py-2 text-left text-[12.5px] text-mute outline-none hover:text-fg"
+      onClick={() => goHash(href('issues', 'issue', String(issue)))}
+      className="block w-full cursor-pointer px-3 py-2 text-left text-12h text-mute outline-none hover:text-fg"
     >
       {text}
     </button>
@@ -62,10 +74,9 @@ export function Hold({ issue }: { issue?: number }) {
 }
 
 function Change({ i }: { i: IssueRow }) {
-  const { paired } = usePair()
   const open = i.state === 'landed' ? checksOf(i).length : 0
   return (
-    <DM.Item className={ROW} onSelect={() => goHash(href('issues', 'issue', String(i.id)), paired)}>
+    <DM.Item className={ROW} onSelect={() => goHash(href('issues', 'issue', String(i.id)))}>
       <span className="mt-1 flex size-4 flex-none items-center justify-center">
         <Dot tone={stateTone(i)} title={stateLabel(i)} />
       </span>
@@ -95,16 +106,19 @@ function Change({ i }: { i: IssueRow }) {
             i.category,
           ]}
         />
-        {i.result_plain && <Bullets text={i.result_plain} className="mt-1" />}
+        {i.changed_note ? (
+          <ChangedNote i={i} className="mt-1" />
+        ) : (
+          i.result_plain && <Bullets text={i.result_plain} className="mt-1" />
+        )}
       </div>
-      {paired && <WideMark className="mt-1" />}
     </DM.Item>
   )
 }
 
 function Commit({ c }: { c: Ahead }) {
   return (
-    <div className="flex items-start gap-2 border-t border-line px-3 py-2 text-[12.5px] first:border-t-0">
+    <div className="flex items-start gap-2 border-t border-line px-3 py-2 text-12h first:border-t-0">
       <span className="mt-1 flex size-4 flex-none items-center justify-center">
         <Dot tone="done" title="Available" />
       </span>
@@ -119,7 +133,7 @@ type Release = NonNullable<Board['patrol_release']>
 type Run = NonNullable<Release['run']>
 
 const RELEASE_BTN =
-  'inline-flex h-7 flex-none cursor-pointer items-center gap-1.5 rounded-lg border border-line px-2.5 text-[12px] font-medium tracking-normal normal-case outline-none hover:bg-hover aria-disabled:cursor-not-allowed aria-disabled:text-mute aria-disabled:hover:bg-transparent'
+  'inline-flex h-7 flex-none cursor-pointer items-center gap-1.5 rounded-lg border border-line px-2.5 text-12 font-medium tracking-normal normal-case outline-none hover:bg-hover aria-disabled:cursor-not-allowed aria-disabled:text-mute aria-disabled:hover:bg-transparent'
 
 // The run's state word and tone, then the meta items after it.
 function runState(r: Release, run?: Run): [string, Tone, string[]] {
@@ -196,7 +210,7 @@ export function ReleaseBlock({ r }: { r: Release }) {
   }
   return (
     <div className="relative flex-none border-t border-line px-3 pb-2">
-      <div className="flex h-10 items-center gap-1.5 text-[11px] font-semibold tracking-wide text-mute uppercase">
+      <div className="flex h-10 items-center gap-1.5 text-label font-semibold tracking-wide text-mute uppercase">
         Release <span className="font-normal text-faint tabular-nums">{r.count}</span>
         <button
           type="button"
@@ -214,7 +228,7 @@ export function ReleaseBlock({ r }: { r: Release }) {
             href={run.page}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex-none text-[12px] font-medium tracking-normal text-accent normal-case hover:underline"
+            className="flex-none text-12 font-medium tracking-normal text-accent normal-case hover:underline"
           >
             GitHub Release
           </a>
@@ -234,9 +248,9 @@ export function ReleaseBlock({ r }: { r: Release }) {
         ]}
       />
       {run?.why && (run.state === 'failed' || run.state === 'refused') && (
-        <div className="mt-0.5 font-mono text-[11.5px] break-words text-mute">{run.why}</div>
+        <div className="mt-0.5 font-mono text-meta break-words text-mute">{run.why}</div>
       )}
-      {run?.page_why && <div className="mt-0.5 font-mono text-[11.5px] break-words text-mute">{run.page_why}</div>}
+      {run?.page_why && <div className="mt-0.5 font-mono text-meta break-words text-mute">{run.page_why}</div>}
       {run?.page_retry && (
         <button
           type="button"
@@ -269,7 +283,7 @@ export function ReleaseBlock({ r }: { r: Release }) {
               void a.fire()
             }}
           >
-            <div className="mt-2 flex items-center pb-1 text-[11.5px] text-faint">
+            <div className="mt-2 flex items-center pb-1 text-meta text-faint">
               Description
               <button
                 type="button"
@@ -291,15 +305,15 @@ export function ReleaseBlock({ r }: { r: Release }) {
               readOnly={writing}
               onChange={e => setEdit({ id: textId, value: e.target.value })}
               onKeyDown={keepKeys}
-              className="block w-full min-w-0 rounded-lg border border-line bg-bg px-2 py-1 text-[12px] outline-none focus:border-accent/60"
+              className="block w-full min-w-0 rounded-lg border border-line bg-bg px-2 py-1 text-12 outline-none focus:border-accent/60"
             />
             {!writing && text?.state === 'failed' && (
-              <div className="mt-1 text-[11.5px] break-words">
+              <div className="mt-1 text-meta break-words">
                 <ToneText tone="fail">{text.why}</ToneText>
               </div>
             )}
             {!writing && !!text?.behind && (
-              <div className="mt-1 text-[11.5px] text-mute">
+              <div className="mt-1 text-meta text-mute">
                 {text.behind === 1 ? '1 newer commit is' : `${text.behind} newer commits are`} not in the text
               </div>
             )}
@@ -310,14 +324,13 @@ export function ReleaseBlock({ r }: { r: Release }) {
   )
 }
 
-const MENU =
-  'z-50 flex flex-col overflow-hidden border-b border-line bg-panel data-[state=open]:animate-[pop_.12s_ease-out]'
+const MENU = 'z-50 flex flex-col overflow-hidden border-line bg-panel data-[state=open]:animate-[pop_.12s_ease-out]'
 const BODY = 'min-h-0 flex-1 scroll-py-8 [scrollbar-width:none] overflow-auto [&::-webkit-scrollbar]:hidden'
 const HALF =
-  'flex h-6 flex-none cursor-pointer items-center justify-center gap-1 rounded-[4px] px-1.5 text-[11px] leading-none font-semibold tabular-nums first:rounded-l-full last:rounded-r-full'
+  'flex h-6 flex-none cursor-pointer items-center justify-center gap-1 rounded-[4px] px-1.5 text-time leading-none font-semibold tabular-nums first:rounded-l-full last:rounded-r-full'
 const RING = 'ring-2 ring-[var(--t)]'
 const TAB =
-  'flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-[12px] font-semibold outline-none data-[highlighted]:bg-hover'
+  'flex h-9 flex-1 cursor-pointer items-center justify-center gap-1.5 border-b-2 text-12 font-semibold outline-none hover:bg-hover focus-visible:bg-hover'
 
 type Tab = 'move' | 'updates'
 
@@ -329,42 +342,85 @@ function Tabs({ tab, move, news, onTab }: { tab: Tab; move: number; news: number
   return (
     <div role="tablist" className="flex flex-none border-b border-line">
       {items.map(([id, label, n]) => (
-        <DM.Item
+        <button
           key={id}
+          type="button"
           role="tab"
           aria-selected={tab === id}
-          onSelect={e => {
-            e.preventDefault()
-            onTab(id)
-          }}
+          onClick={() => onTab(id)}
           className={clsx(TAB, tab === id ? 'border-accent text-fg' : 'border-transparent text-mute hover:text-fg')}
         >
           {label}
           {n > 0 && <span className="font-normal text-faint">{n}</span>}
-        </DM.Item>
+        </button>
       ))}
     </div>
   )
 }
 
+// Ends a tab's body: focuses the row of the walk's `stop`, else, when `take` says a key brought the user here, its
+// first row, else the tab. Update is no row, as Enter on it reloads at once.
+function Aim({ take, stop }: { take: () => boolean; stop?: string }) {
+  const at = useRef<HTMLSpanElement>(null)
+  const aim = useEffectEvent(() => {
+    const body = at.current?.parentElement
+    if (!body || !(take() || stop)) return
+    const row = body.querySelector<HTMLElement>(stop ? `[data-stop="${stop}"]` : '[role=menuitem]:not([data-update])')
+    const tab = body.closest('[role=menu]')?.querySelector<HTMLElement>('[role=tab][aria-selected=true]')
+    ;(row ?? tab)?.focus({ preventScroll: true })
+    if (stop) row?.scrollIntoView?.({ block: 'nearest' })
+  })
+  // Runs before the menu's own entry focus, which then leaves the focus where it is.
+  useEffect(() => aim(), [stop])
+  return <span ref={at} hidden />
+}
+
+const TAB_KEYS: Record<string, Tab | undefined> = {
+  ArrowLeft: 'move',
+  ArrowRight: 'updates',
+  KeyM: 'move',
+  KeyU: 'updates',
+}
+
 export const COLUMN_ID = 'column'
+
+const EDGE = 8
+
+type Held = { el: Element | null; page?: HTMLElement | null; top: number; hash: string }
 
 type Sheet = { side: number; shift: number; width: number; height: number }
 
-// The sheet runs from the header's bottom edge over the column's full width down to its bottom edge.
-function measure(anchor: HTMLElement | null): Sheet | null {
+// The sheet runs from the header to the column's far edge, upward on a paired phone, else down: across the column's
+// full width in Lookout, in Bridge at most 60rem wide against the header row's right edge and EDGE short of the column's
+// left one. The walk's own menu ends at the walk bar, which steps on.
+function measure(anchor: HTMLElement | null, bridge: boolean, walked: boolean): Sheet | null {
   const column = document.getElementById(COLUMN_ID)
   const header = anchor?.closest('header')
   if (!anchor || !column || !header) return null
   const p = anchor.getBoundingClientRect()
   const c = column.getBoundingClientRect()
   const h = header.getBoundingClientRect()
-  return { side: h.bottom - p.bottom, shift: c.left - p.left, width: c.width, height: c.bottom - h.bottom }
+  const up = fullPhone()
+  const bar = walked ? column.querySelector('[data-walk-bar]')?.getBoundingClientRect() : undefined
+  // Where the sheet ends: upward from the header or its bar, else down to the column's end or the bar.
+  const from = bar?.top ?? h.top
+  const side = up ? p.top - from : h.bottom - p.bottom
+  const height = up ? from - c.top : (bar?.top ?? c.bottom) - h.bottom
+  const row = header.firstElementChild
+  if (!bridge || !(row instanceof HTMLElement)) return { side, shift: c.left - p.left, width: c.width, height }
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+  const right = row.getBoundingClientRect().right - (parseFloat(getComputedStyle(row).paddingRight) || 0)
+  const width = Math.min(c.width, 60 * rem, right - c.left - EDGE)
+  return { side, shift: right - width - p.left, width, height }
 }
 
 // One pill of two halves and one menu: ✋ opens Your move, ↑ and behind-main open Updates. Behind main the count is
-// what the running build lacks, else what is new since the menu was last opened.
-export function Changes({ b }: { b: Board | null }) {
+// what the running build lacks, else what is new since the menu was last opened. `caps` draws the keys m and u in the
+// halves, `keys` makes them work: m opens Your move with nothing in it too.
+export const Changes = ({ b, ...rest }: { b: Board | null; caps?: boolean; keys?: boolean }) =>
+  b && <Pill b={b} {...rest} />
+
+function Pill({ b, caps, keys }: { b: Board; caps?: boolean; keys?: boolean }) {
   const { ref, top, bottom } = useEdges()
   const [seen, setSeen] = usePersistent('changes-seen', 0)
   const [open, setOpen] = useState(false)
@@ -372,24 +428,32 @@ export function Changes({ b }: { b: Board | null }) {
   const [base, setBase] = useState(0)
   const pill = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
-  const { paired } = usePair()
-  const panel = usePanel()
-  const windowWidth = useWindowWidth()
-  const narrow = panel && windowWidth < NARROW_AT
+  const phone = fullPhone()
+  const narrow = !!useNarrow()
+  const bridge = !usePanel()
   const [sheet, setSheet] = useState<Sheet | null>(null)
   const shown = open && !narrow
   const restart = useRestart()
+  // The row the walk stands on in Your move.
+  const [walked, setWalked] = useState<string>()
+  const walking = walked !== undefined
   useLayoutEffect(() => {
     if (!shown) return
     const fit = () => {
       noteUpdate('Changes.fit')
-      setSheet(measure(trigger.current))
+      setSheet(measure(trigger.current, bridge, walking))
+    }
+    const onScroll = (e: Event) => {
+      if (e.target instanceof Node && e.target.contains(trigger.current)) fit()
     }
     fit()
     window.addEventListener('resize', fit)
-    return () => window.removeEventListener('resize', fit)
-  }, [shown])
-  if (!b) return null
+    document.addEventListener('scroll', onScroll, true)
+    return () => {
+      window.removeEventListener('resize', fit)
+      document.removeEventListener('scroll', onScroll, true)
+    }
+  }, [shown, bridge, walking])
   const built = b.built_at ?? 0
   const behind = !!b.stale
   const moves = moveCount(moveGroups(b))
@@ -420,21 +484,99 @@ export function Changes({ b }: { b: Board | null }) {
     setOpen(true)
     show(t)
   }
+  const openMoves = useEffectEvent(() => openOn('move'))
+  useEffect(() => {
+    const listen = () => openMoves()
+    addEventListener(OPEN_MOVES, listen)
+    return () => removeEventListener(OPEN_MOVES, listen)
+  }, [])
   const toggleOn = (t: Tab) => {
     if (!open) openOn(t)
     else if (tab === t) setOpen(false)
     else show(t)
   }
   const ringed = (t: Tab) => open && tab === t
+  // Set while the next body drawn takes the focus.
+  const aimed = useRef(false)
+  const takeAim = () => {
+    const was = aimed.current
+    aimed.current = false
+    return was
+  }
+  const onMenuKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const el = e.target
+    if (!(el instanceof HTMLElement)) return
+    if (e.metaKey || e.ctrlKey || e.altKey || typingIn(el) || el.closest('[role=dialog]')) return
+    if (el.role === 'tab' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      const rows = e.currentTarget.querySelectorAll<HTMLElement>('[role=menuitem]:not([data-disabled])')
+      e.preventDefault()
+      rows[e.key === 'ArrowDown' ? 0 : rows.length - 1]?.focus()
+      return
+    }
+    const arrow = e.key === 'ArrowLeft' || e.key === 'ArrowRight'
+    // m and u only where `keys` makes them work.
+    const to = TAB_KEYS[arrow ? e.key : e.code]
+    if (!to || !(arrow || keys)) return
+    // Keeps the menu's typeahead off the key.
+    e.preventDefault()
+    if (e.repeat || to === tab) return
+    aimed.current = true
+    show(to)
+  }
+  // What a key took the focus and the page's scroll from, to hand them back.
+  const held = useRef<Held | null>(null)
+  const byKey = (t: Tab) => {
+    const header = trigger.current?.closest('header')
+    const page = header?.closest('main')
+    held.current = { el: document.activeElement, page, top: page?.scrollTop ?? 0, hash: location.hash }
+    header?.scrollIntoView?.({ block: 'nearest' })
+    aimed.current = true
+    openOn(t)
+  }
+  const onWalk = useEffectEvent((key?: string) => {
+    if (key === undefined) {
+      if (walked !== undefined) setOpen(false)
+    } else if (!narrow) {
+      if (open) show('move')
+      else byKey('move')
+    }
+    setWalked(key)
+  })
+  useEffect(() => {
+    const heard = (e: Event) => {
+      if (e instanceof CustomEvent) onWalk(typeof e.detail === 'string' ? e.detail : undefined)
+    }
+    addEventListener(WALK_MOVE, heard)
+    return () => removeEventListener(WALK_MOVE, heard)
+  }, [])
+  useDeskKeys(
+    [
+      { code: 'KeyM', away: true, once: true, run: () => byKey('move') },
+      { code: 'KeyU', away: true, once: true, run: () => byKey('updates') },
+    ],
+    !!keys && !narrow,
+    true,
+  )
+  const cap = (key: string) =>
+    caps && (
+      <span aria-hidden className="inline-flex font-normal">
+        <Kbd>{key}</Kbd>
+      </span>
+    )
 
   return (
-    <div ref={pill} className="mr-2 flex flex-none items-center gap-px self-center">
+    <div ref={pill} className="mr-2 flex flex-none items-center gap-px self-center phone:mr-0.5">
       <DM.Root
         modal={false}
         open={open && !narrow}
         onOpenChange={o => {
-          if (o) openOn('updates')
-          else setOpen(false)
+          if (!o) {
+            setWalked(undefined)
+            return setOpen(false)
+          }
+          // Only a key on the trigger gets here: its pointer press is prevented.
+          aimed.current = true
+          openOn('updates')
         }}
       >
         {moves > 0 && (
@@ -444,9 +586,14 @@ export function Changes({ b }: { b: Board | null }) {
             aria-label={'Your move: ' + moves}
             aria-haspopup="menu"
             aria-expanded={ringed('move')}
-            onClick={() => toggleOn('move')}
+            onClick={e => {
+              // A click a key made has no detail.
+              aimed.current = !e.detail && !ringed('move')
+              toggleOn('move')
+            }}
             className={clsx(HALF, 't-you chip-t', ringed('move') && RING)}
           >
+            {cap('m')}
             <HandIcon className="size-4" />
             {moves}
           </button>
@@ -468,19 +615,39 @@ export function Changes({ b }: { b: Board | null }) {
               !behind && !n && 't-idle bg-hover text-mute hover:text-fg',
             )}
           >
+            {cap('u')}
             {restart ? <Loader2 className="size-3.5 animate-spin" /> : <>↑{n > 0 && n}</>}
           </button>
         </DM.Trigger>
         <DM.Portal>
           <DM.Content
+            side={phone ? 'top' : 'bottom'}
             align="start"
             sideOffset={sheet?.side ?? 0}
             alignOffset={sheet?.shift ?? 0}
             avoidCollisions={false}
             style={sheet ? { width: sheet.width, height: sheet.height } : undefined}
-            className={MENU}
+            className={clsx(MENU, phone ? 'border-t pt-[var(--safe-top)]' : 'border-b')}
+            data-walk-menu={walked === undefined ? undefined : ''}
+            onKeyDown={onMenuKey}
+            onKeyDownCapture={e => {
+              // A held Enter or Space presses nothing, the row an opening key focused included.
+              const field = e.target instanceof Element && typingIn(e.target)
+              if (e.repeat && (e.key === 'Enter' || e.key === ' ') && !field) e.preventDefault()
+            }}
+            onCloseAutoFocus={e => {
+              const was = held.current
+              held.current = null
+              if (!was) return
+              e.preventDefault()
+              if (document.activeElement && document.activeElement !== document.body) return
+              if (was.el instanceof HTMLElement) was.el.focus({ preventScroll: true })
+              if (was.page && was.hash === location.hash) was.page.scrollTop = was.top
+            }}
             onInteractOutside={e => {
-              if (e.target instanceof Node && pill.current?.contains(e.target)) e.preventDefault()
+              if (!(e.target instanceof Element)) return
+              if (pill.current?.contains(e.target)) e.preventDefault()
+              else if (held.current && e.target.closest(FOCUSABLE)) held.current.page = undefined
             }}
           >
             <Tabs tab={tab} move={moves} news={n} onTab={show} />
@@ -491,15 +658,13 @@ export function Changes({ b }: { b: Board | null }) {
                   {moves ? (
                     <YourMoveList b={b} />
                   ) : (
-                    <div className="px-2.5 py-3 text-[12.5px] text-mute">Nothing waits for you.</div>
+                    <div className="px-2.5 py-3 text-12h text-mute">Nothing waits for you.</div>
                   )}
                 </div>
               ) : (
                 <>
                   {b.reload?.critical && <Hold issue={b.reload.issue} />}
-                  {!behind && done.length === 0 && (
-                    <div className="px-3 py-4 text-[12.5px] text-mute">No changes yet.</div>
-                  )}
+                  {!behind && done.length === 0 && <div className="px-3 py-4 text-12h text-mute">No changes yet.</div>}
                   {groups.map(([label, rows], k) =>
                     rows.length || (behind && k === 0) ? (
                       <Fragment key={label}>
@@ -517,7 +682,7 @@ export function Changes({ b }: { b: Board | null }) {
                         ))}
                         {k === 0 && commits.map(c => <Commit key={c.sha} c={c} />)}
                         {behind && k === 0 && n === 0 && (
-                          <div className="px-3 py-2 text-[12.5px] text-mute">
+                          <div className="px-3 py-2 text-12h text-mute">
                             main has changes under app/, ui/ or cmux/ this build lacks
                           </div>
                         )}
@@ -525,16 +690,14 @@ export function Changes({ b }: { b: Board | null }) {
                     ) : null,
                   )}
                   {older.length > EARLIER && (
-                    <DM.Item
-                      className={clsx(ROW, 'text-accent')}
-                      onSelect={() => goHash(href('issues', 'board'), paired)}
-                    >
+                    <DM.Item className={clsx(ROW, 'text-accent')} onSelect={() => goHash(href('issues', 'board'))}>
                       Show all
                     </DM.Item>
                   )}
                 </>
               )}
               <BottomFade show={bottom} />
+              <Aim take={takeAim} stop={tab === 'move' ? walked : undefined} />
             </div>
             {tab === 'updates' && b.patrol_release && <ReleaseBlock r={b.patrol_release} />}
           </DM.Content>

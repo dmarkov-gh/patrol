@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -24,6 +25,7 @@ import (
 	"patrol/internal/areamsg"
 	"patrol/internal/areaout"
 	"patrol/internal/autopilot"
+	"patrol/internal/awake"
 	"patrol/internal/bus"
 	"patrol/internal/card"
 	"patrol/internal/checks"
@@ -123,9 +125,13 @@ type (
 		gateJudge func(ctx context.Context, bin string, calls []gate.Call, settings string) ([]gate.Verdict, error)
 		// pollAt and pollErr cache the poll checks for a minute, so the network jobs share one run.
 		// cfgSeen is config.yml's stamp at the last config-check pass; configCheck nil runs this binary's.
-		cfgMu        sync.Mutex
-		cfgSeen      *cfgStamp
-		configCheck  func(ctx context.Context) (string, error)
+		cfgMu       sync.Mutex
+		cfgSeen     *cfgStamp
+		configCheck func(ctx context.Context) (string, error)
+		// runningView and diskView are config.yml as loaded and as on disk; running is the loaded one's settings.
+		runningView  func() (*web.ConfigView, error)
+		diskView     func() (*web.ConfigView, error)
+		running      []tracker.Setting
 		pollMu       sync.Mutex
 		pollAt       time.Time
 		pollErr      error
@@ -206,6 +212,13 @@ type (
 		holdPrint map[string]string
 		// actMu keeps a chat's acts and the settle of its run one at a time.
 		actMu sync.Mutex
+		// judging are the ids of the deputy verdicts whose runs this process waits for.
+		judging sync.Map
+		// landedMu is held while an expert call has the landed pages.
+		landedMu sync.Mutex
+		// landedDial and landedStart replace the landed socket's dial and startLanded; tests set them.
+		landedDial  func(ctx context.Context) (net.Conn, error)
+		landedStart func(ctx context.Context, i *tracker.Item) (LandedReply, func(), error)
 		// queuedMu guards inferred, the busy_at that came from a cmux record, by session.
 		queuedMu sync.Mutex
 		inferred map[string]int64
@@ -301,6 +314,9 @@ type (
 		boardTracker *tracker.Store
 		// boardLimit is the time limit of one board build, zero meaning notifyTimeout; only tests set it.
 		boardLimit time.Duration
+		// userAwake is the user's awake mode hold, nil: none; osExec replaces the os commands' runs, tests set it.
+		userAwake *awake.UserHold
+		osExec    awake.Exec
 	}
 
 	scheduledJob struct {
@@ -332,7 +348,7 @@ func New(cfg *Config, p *paths.Paths, db, ro *sql.DB, t *tasks.Tasks, c *card.Ca
 		board:  dashboard.NewKeeper(dashboard.BoardPath(p.Run), cfg.Manifest, jobSpecsOf(cfg.Manifest, cfg.Outer)),
 		jobs:   map[string]*scheduledJob{},
 		halted: make(chan error, 1), checksWake: make(chan struct{}, 1), standby: standby.DefaultConfig(), devkube: devkube.DefaultConfig(),
-		newChat: s.NewChatFor,
+		newChat: s.NewChatFor, userAwake: awake.NewUserHold(awake.HoldMode),
 	}
 	limits := pt.boardLimits()
 	pt.board.SetLimits(&limits)
@@ -491,9 +507,10 @@ func (p *Patrol) Run(ctx context.Context) error {
 		p.board.Failf(ctx, "stop-marks", "stop marks: %v", err)
 	}
 
-	p.runner.Recover(ctx)
+	p.recoverRuns(ctx)
 	p.reportRollback(ctx)
 	p.adoptScripts(ctx)
+	p.restoreAwake(ctx)
 
 	p.beginChecks(ctx)
 
@@ -531,7 +548,7 @@ func (p *Patrol) Run(ctx context.Context) error {
 		p.waitJobs(ctx)
 		p.stopChecks(ctx)
 
-		return errors.Join(err, cmux.CloseWorkspace(ctx, p.workspace))
+		return errors.Join(err, p.closeOwn(ctx))
 	}
 }
 
@@ -573,8 +590,12 @@ func (p *Patrol) ServeRuntimeReads(ctx context.Context) error {
 // Records reads the tables of patrol.db from the read connection.
 func (p *Patrol) Records() dashboard.RecordLog {
 	return dashboard.RecordLog{DB: p.readDB(), Owner: p.modules().TableOwner, Window: p.window(),
-		// argv of every process on the Mac, unmasked: sessions must not read it; a device token's hash names the device.
-		Deny: map[string][]string{"machine_proc": {"command"}, "remote_devices": {"token_hash"}}}
+		// argv of every process on the Mac, unmasked: sessions must not read it; a device token's hash names the device; a
+		// push endpoint, its keys and the VAPID key together send to the phone; the user answers an ask before they read its
+		// approvers' verdicts.
+		Deny: map[string][]string{"machine_proc": {"command"}, "remote_devices": {"token_hash"},
+			"remote_push": {"endpoint", "p256dh", "auth"}, "remote_push_key": {"private_key"},
+			"deputy_verdict": {"result", "pick", "action", "note", "decides", "reason", "facts", "end_why"}}}
 }
 
 // setTargets hands the targets the modules declare to the instructions.
@@ -584,12 +605,15 @@ func (p *Patrol) setTargets(reg *features.Registry) {
 	}
 }
 
-// startPage runs the page's server as a loop; a failure that keeps the page down also reaches the terminal.
+// startPage runs the page's server and its read-only view as loops; a failure that keeps the page down also reaches the
+// terminal.
 func (p *Patrol) startPage(ctx context.Context) {
 	serve, _ := p.modules().Job(dispatch.JobWeb)
 	if serve.Run == nil {
 		return
 	}
+
+	p.startPageView(ctx)
 
 	p.startLoop(ctx, dispatch.JobWeb, func() error {
 		err := serve.Run(ctx)
@@ -616,6 +640,7 @@ func (p *Patrol) jobRuns() map[string]func(context.Context) error {
 	return map[string]func(context.Context) error{
 		dispatch.JobJiraTasks:     p.refreshJiraTasks,
 		dispatch.JobMRFlows:       p.refreshMRFlows,
+		dispatch.JobAutoRebase:    p.autoRebase,
 		dispatch.JobRolloutChecks: p.refreshRolloutChecks,
 		dispatch.JobReleaseRows:   p.refreshReleaseRows,
 		dispatch.JobDeployedRefs:  p.refreshDeployedRefs,
@@ -699,7 +724,7 @@ func (p *Patrol) serveJiraReads(ctx context.Context) error {
 		return err
 	}
 
-	return tasktracker.Serve(ctx, path, p.taskTracker, p.cards.Tracker().Timeout)
+	return tasktracker.Serve(ctx, sock.Wire{}, path, p.taskTracker, p.cards.Tracker().Timeout)
 }
 
 // preflight refuses a run outside cmux or with an agent whose files are missing.
@@ -850,6 +875,7 @@ func (p *Patrol) wireWeb(ctx context.Context) {
 	records := p.Records()
 	p.web.OnRecords(records)
 	p.web.OnTables(records)
+	p.web.OnCalls(dashboard.CallLog{DB: p.readDB()})
 	p.web.OnJobRuns(jobRunLog{&jobrun.Scripts{DB: p.readDB()}, p.readDB()})
 	p.web.OnCheckRuns(dashboard.CheckRunLog{DB: p.readDB()})
 	p.web.OnFeatureSessions(dashboard.FeatureEnded{DB: p.readDB(), Span: p.cfg.EndedSpan, Limit: featureEndedLimit,
@@ -865,9 +891,6 @@ func (p *Patrol) wireWeb(ctx context.Context) {
 		p.cfg.ProfileSpan, p.cfg.ProfileGap)
 	p.sup.Adopt("profile", p.profiles.Supervisor())
 	p.web.OnSlow(func() { p.profiles.Capture("slow-board") })
-	p.web.OnWide(func(on bool, route string) {
-		p.board.Update(func(n *dashboard.Board) { n.Wide, n.WideRoute = on, route })
-	})
 	p.web.SetModules(p.modules().PageCommands(), p.boardSections())
 	p.board.SetSidebarRows(p.sidebarRows)
 	p.board.SetGarageLink(p.garageLink)
@@ -877,7 +900,7 @@ func (p *Patrol) wireWeb(ctx context.Context) {
 		p.board.SetJobSkipped(p.sched.Skipped)
 	}
 
-	p.web.OnDashboard(func(want web.Want) web.Dashboard { return p.dashboard(ctx, want) }, func(cmd, arg, id string) {
+	run := func(ctx context.Context, cmd, arg, id string) {
 		p.board.Input()
 
 		cctx := withCommandID(ctx, id)
@@ -889,7 +912,10 @@ func (p *Patrol) wireWeb(ctx context.Context) {
 		}
 
 		p.background(cctx, cmd, arg)
-	})
+	}
+	p.web.OnDashboard(func(want web.Want) web.Dashboard { return p.dashboard(ctx, want) },
+		func(cmd, arg, id string) { run(ctx, cmd, arg, id) })
+	p.web.OnPhoneRun(func(cmd, arg, id string) { run(session.FromPhone(ctx), cmd, arg, id) })
 	p.web.OnRefused(func(cmd, text string) { p.board.Errorf(ctx, "page-command:"+cmd, "page: %s", text) })
 	proc.From(ctx).OnFailure(func(ctx context.Context, key, text string) { p.board.Errorf(ctx, key, "exec: %s", text) })
 	p.web.OnPageError(func(message, text string) {
@@ -1227,4 +1253,5 @@ func (p *Patrol) recordStart(ctx context.Context, rolledBack string) {
 	p.loadLocal(ctx)
 	p.noteSchemaAtStart(ctx)
 	p.reportLacks(ctx)
+	p.noteSettings(ctx)
 }

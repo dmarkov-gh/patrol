@@ -66,12 +66,14 @@ type (
 		Item    int64  `json:"item"`
 		Minutes int64  `json:"minutes"`
 		Text    string `json:"text"`
+		At      int64  `json:"-"`
 	}
 
-	// WatchNew is an issue long in new, Minutes its age.
+	// WatchNew is an issue long in new: At its last move into new, else its creation, Minutes the age since At.
 	WatchNew struct {
 		Item    int64 `json:"item"`
 		Minutes int64 `json:"minutes"`
+		At      int64 `json:"-"`
 	}
 
 	WatchComment struct {
@@ -103,8 +105,8 @@ func (s *Store) Watch(ctx context.Context, now time.Time) (Watch, error) {
 			return w, terr
 		}
 
-		if i.State == StateNew && now.Sub(time.Unix(i.Created, 0)) > watchStale {
-			w.Stale = append(w.Stale, WatchNew{Item: i.ID, Minutes: minutesSince(now, i.Created)})
+		if nerr := s.watchNew(ctx, &w, i, now); nerr != nil {
+			return w, nerr
 		}
 
 		if i.State != StateWorking {
@@ -127,10 +129,33 @@ func (s *Store) Watch(ctx context.Context, now time.Time) (Watch, error) {
 	}
 
 	for _, si := range stuck {
-		w.NeedsYou = append(w.NeedsYou, WatchProblem{Item: si.id, Minutes: minutesSince(now, si.at), Text: si.texts[0]})
+		w.NeedsYou = append(w.NeedsYou,
+			WatchProblem{Item: si.id, Minutes: minutesSince(now, si.at), Text: si.texts[0], At: si.at})
 	}
 
 	return w, nil
+}
+
+// watchNew adds an issue long in new to Stale.
+func (s *Store) watchNew(ctx context.Context, w *Watch, i *Item, now time.Time) error {
+	if i.State != StateNew {
+		return nil
+	}
+
+	var at int64
+
+	err := s.db.QueryRowContext(ctx, `SELECT coalesce(max(at), 0) FROM event WHERE item = ? AND kind = ?
+		AND payload ->> 'to' = ? AND payload ->> 'from' <> ?`, i.ID, EventState, StateNew, StateNew).Scan(&at)
+	if err != nil {
+		return fmt.Errorf("item %d in new: %w", i.ID, err)
+	}
+
+	at = cmp.Or(at, i.Created)
+	if now.Sub(time.Unix(at, 0)) > watchStale {
+		w.Stale = append(w.Stale, WatchNew{Item: i.ID, Minutes: minutesSince(now, at), At: at})
+	}
+
+	return nil
 }
 
 // watchTalk adds the issue's open asks and unanswered user comments.

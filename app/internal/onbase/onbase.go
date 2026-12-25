@@ -1,5 +1,5 @@
-// Package onbase runs named Go tests of a worktree on the code of its merge-base with main: the base tree is exported,
-// the worktree's test files and testdata laid over it, and the tests must all fail there. The worktree is only read.
+// Package onbase runs named Go tests of a worktree, its test files and testdata laid over the exported merge-base with
+// the default branch; all must fail there. The worktree is only read.
 package onbase
 
 import (
@@ -15,8 +15,10 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"patrol/internal/checkprofile"
@@ -36,7 +38,7 @@ var (
 	pkgName  = regexp.MustCompile(`^\./[A-Za-z0-9_][A-Za-z0-9_./-]*$`)
 )
 
-// Options are the worktree, one package under its app/ and the tests to run.
+// Options are the worktree, one package of its Go module (app/, else the root) and the tests to run.
 type Options struct {
 	Lane, Pkg string
 	Tests     []string
@@ -48,7 +50,7 @@ func (o *Options) check() error {
 	}
 
 	if !pkgName.MatchString(o.Pkg) || strings.Contains(o.Pkg, "..") || strings.Contains(o.Pkg, "...") {
-		return fmt.Errorf("%w: %q is not one package of app/", ErrArgs, o.Pkg)
+		return fmt.Errorf("%w: %q is not one package of the module", ErrArgs, o.Pkg)
 	}
 
 	for _, t := range o.Tests {
@@ -73,9 +75,9 @@ func Run(ctx context.Context, o *Options, w io.Writer) error {
 
 	defer func() { _ = os.RemoveAll(tmp) }()
 
-	base, err := proc.Git(ctx, o.Lane, "merge-base", "refs/heads/main", "HEAD")
+	base, err := mergeBase(ctx, o.Lane)
 	if err != nil {
-		return fmt.Errorf("onbase: merge-base: %w", err)
+		return err
 	}
 
 	dir, err := checkprofile.Export(ctx, o.Lane, base, tmp, "base")
@@ -85,28 +87,109 @@ func Run(ctx context.Context, o *Options, w io.Writer) error {
 
 	fmt.Fprintf(w, "base %s\n", base)
 
-	if lerr := layTests(ctx, o.Lane, base, dir, w); lerr != nil {
+	mod, err := moduleDir(dir)
+	if err != nil {
+		return err
+	}
+
+	if lerr := layTests(ctx, o.Lane, base, dir, mod, w); lerr != nil {
 		return lerr
 	}
 
-	appDir := path.Join(dir, "app")
+	modDir := path.Join(dir, mod)
 
 	bin := path.Join(tmp, "pkg.test")
-	if out, berr := goCmd(ctx, appDir, "test", "-trimpath", proc.TestTags, "-vet=off", "-c", "-o", bin, o.Pkg); berr != nil {
+
+	out, err := goCmd(ctx, modDir, "test", "-trimpath", proc.TestTags, "-vet=off", "-c", "-o", bin, o.Pkg)
+	if nerr := notRun(modDir, err); nerr != nil {
+		return nerr
+	}
+
+	if err != nil {
 		fmt.Fprintf(w, "%s\nthe tests do not build on base: no test ran\n", strings.TrimSpace(out))
 
 		return ErrNoBuild
 	}
 
-	out, _ := goCmd(ctx, appDir, "test", "-trimpath", proc.TestTags, "-vet=off", "-count=1", "-json",
+	out, err = goCmd(ctx, modDir, "test", "-trimpath", proc.TestTags, "-vet=off", "-count=1", "-json",
 		"-run", "^("+strings.Join(o.Tests, "|")+")$", o.Pkg)
+	if nerr := notRun(modDir, err); nerr != nil {
+		return nerr
+	}
 
 	return verdicts(out, o.Tests, w)
 }
 
-// testSide says rel is a file of the tests: a _test.go file or one under a testdata dir below app/.
-func testSide(rel string) bool {
-	if !strings.HasPrefix(rel, "app/") {
+// notRun is err when go never ran in dir, nil when it ran, whatever its exit.
+func notRun(dir string, err error) error {
+	var exit *exec.ExitError
+	if err == nil || errors.As(err, &exit) {
+		return nil
+	}
+
+	return fmt.Errorf("onbase: go did not run in %s: %w", dir, err)
+}
+
+// mergeBase is HEAD's nearest merge-base with local main and origin's default branch.
+func mergeBase(ctx context.Context, lane string) (string, error) {
+	refs := []string{"refs/heads/main", "refs/remotes/origin/HEAD"}
+	best, ahead := "", 0
+
+	for _, ref := range refs {
+		if _, err := proc.Git(ctx, lane, "rev-parse", "--verify", "-q", ref+"^{commit}"); err != nil {
+			if proc.ExitCode(err) == 1 {
+				continue
+			}
+
+			return "", fmt.Errorf("onbase: %s: %w", ref, err)
+		}
+
+		base, err := proc.Git(ctx, lane, "merge-base", ref, "HEAD")
+		if err != nil {
+			return "", fmt.Errorf("onbase: merge-base with %s: %w", ref, err)
+		}
+
+		count, err := proc.Git(ctx, lane, "rev-list", "--count", base+"..HEAD")
+		if err != nil {
+			return "", fmt.Errorf("onbase: rev-list: %w", err)
+		}
+
+		n, err := strconv.Atoi(count)
+		if err != nil {
+			return "", fmt.Errorf("onbase: rev-list: %w", err)
+		}
+
+		if best == "" || n < ahead {
+			best, ahead = base, n
+		}
+	}
+
+	if best == "" {
+		return "", fmt.Errorf("onbase: no base: neither %s nor %s exists", refs[0], refs[1])
+	}
+
+	return best, nil
+}
+
+// moduleDir is the Go module's dir in the tree dir, relative to it: "app", else ".".
+func moduleDir(dir string) (string, error) {
+	for _, mod := range []string{"app", "."} {
+		_, err := os.Stat(filepath.Join(dir, mod, "go.mod"))
+		if err == nil {
+			return mod, nil
+		}
+
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("onbase: %w", err)
+		}
+	}
+
+	return "", errors.New("onbase: base has no module: neither app/go.mod nor go.mod")
+}
+
+// testSide says rel is a file of the tests: a _test.go file or one under a testdata dir, in the module dir mod.
+func testSide(mod, rel string) bool {
+	if mod != "." && !strings.HasPrefix(rel, mod+"/") {
 		return false
 	}
 
@@ -115,7 +198,7 @@ func testSide(rel string) bool {
 
 // layTests puts the worktree's test files that differ from base over the exported base: a file present is copied, one
 // the worktree deleted is removed.
-func layTests(ctx context.Context, lane, base, dir string, w io.Writer) error {
+func layTests(ctx context.Context, lane, base, dir, mod string, w io.Writer) error {
 	status, err := proc.GitRaw(ctx, lane, "diff", "--name-status", "-z", "--no-renames", base)
 	if err != nil {
 		return fmt.Errorf("onbase: diff: %w", err)
@@ -135,13 +218,17 @@ func layTests(ctx context.Context, lane, base, dir string, w io.Writer) error {
 
 	fields := strings.Split(status, "\x00")
 	for k := 0; k+1 < len(fields); k += 2 {
+		if !testSide(mod, fields[k+1]) {
+			continue
+		}
+
 		if lerr := lay(lane, fields[k], fields[k+1], root, w); lerr != nil {
 			return lerr
 		}
 	}
 
 	for rel := range strings.SplitSeq(others, "\x00") {
-		if rel != "" {
+		if testSide(mod, rel) {
 			if lerr := lay(lane, "A", rel, root, w); lerr != nil {
 				return lerr
 			}
@@ -152,10 +239,6 @@ func layTests(ctx context.Context, lane, base, dir string, w io.Writer) error {
 }
 
 func lay(lane, st, rel string, root *os.Root, w io.Writer) error {
-	if !testSide(rel) {
-		return nil
-	}
-
 	if st == "D" {
 		if err := root.Remove(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("onbase: %w", err)

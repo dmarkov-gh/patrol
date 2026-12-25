@@ -25,7 +25,7 @@ export const pageRoute = (page: string, ...rest: string[]): string[] => [
 // The Critters page inside Patrol, outside any feature: the members as a gallery or a list; a member is CRITTERS_ROUTE/ROLE.
 export const CRITTERS_ROUTE: string[] = ['patrol', 'critters']
 
-// The address of one expanded Patrol block; the paired panel's Garage, Engine and Runtime rows open them in the wide tab.
+// The address of one expanded Patrol block.
 export const GARAGE_ROUTE: string[] = ['patrol', 'garage']
 export const ENGINE_ROUTE: string[] = ['patrol', 'engine']
 export const ENGINE_ID = 'patrol-engine'

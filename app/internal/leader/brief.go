@@ -86,14 +86,19 @@ func WaitText(w *tracker.Waiting) string {
 	return strings.TrimSpace(" " + w.Reason + " " + w.Ref)
 }
 
-// BriefQueue lists, in Jira order, the issues a free slot would start: startable, no task row yet.
+// BriefQueue lists, in Jira order, the startable issues with no task row yet, a held one with its reason.
 func BriefQueue(b *strings.Builder, list []tasks.Task, st *tasktracker.Statuses) {
 	var queue []string
 
 	for k := range list {
 		t := &list[k]
 		if t.Stage == nil && !t.Epic && t.Status != nil && st.IsStartable(*t.Status) {
-			queue = append(queue, fmt.Sprintf("%s %s [%s]", t.Key, t.Summary, *t.Status))
+			line := fmt.Sprintf("%s %s [%s]", t.Key, t.Summary, *t.Status)
+			if t.Hold != "" {
+				line += ", held: " + t.Hold
+			}
+
+			queue = append(queue, line)
 		}
 	}
 
@@ -116,35 +121,16 @@ func BriefEpics(b *strings.Builder, list []tasks.Task, st *tasktracker.Statuses)
 			continue
 		}
 
-		done := 0
-
-		var next *tasks.EpicChild
-
-		open := 0
-
-		for j := range t.Children {
-			c := &t.Children[j]
-			if st.IsDone(c.Status) {
-				done++
-
-				continue
-			}
-
-			open++
-
-			if next == nil && len(c.BlockedBy) == 0 {
-				next = c
-			}
-		}
+		done, next := t.Progress(st)
 
 		fmt.Fprintf(&out, "- %s %s: %d/%d done\n", t.Key, t.Summary, done, len(t.Children))
 
 		switch {
 		case next != nil:
 			fmt.Fprintf(&out, "  next: %s %s [%s]\n", next.Key, next.Summary, next.Status)
-		case open > 0:
+		case done < len(t.Children):
 			out.WriteString("  next: none, every open task is blocked\n")
-		case len(t.Children) > 0:
+		case t.EpicFinished(st):
 			out.WriteString("  all done: offer the user to release the epic\n")
 		}
 	}

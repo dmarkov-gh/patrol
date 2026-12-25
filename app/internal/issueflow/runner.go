@@ -10,7 +10,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"patrol/internal/area"
 	"patrol/internal/awake"
 	"patrol/internal/checkout"
 	"patrol/internal/cmux"
@@ -60,8 +58,10 @@ type Config struct {
 	Limits      flow.Limits          // an issue's, zero: flow.DefaultLimits
 	PartLimits  flow.Limits          // a part's, zero: flow.DefaultLimits
 	Slots       map[tracker.Kind]int // items of each kind with a step running at once, the issues' one pool
-	Levels      *queue.Config        // the issues section: levels and the steps' limits; nil: queue.Default
-	Protected   []string             // security.gate.protected names a lane proposal may also hold
+	// StepLimits are engine.Config.StepLimits.
+	StepLimits map[tracker.Kind]map[string]int
+	Levels     *queue.Config // the issues section: levels and the steps' limits; nil: queue.Default
+	Protected  []string      // security.gate.protected names a lane proposal may also hold
 	// Awake keeps the Mac awake while patrol works a step itself; nil: one over awake.Hold.
 	Awake *awake.Keeper
 }
@@ -110,7 +110,7 @@ type Runner struct {
 	moving      map[int64]bool          // issues whose lane moves onto main outside the tick; under mu
 	tickPool    *pool                   // the issue pool of the advance in progress; under mu
 	turnPool    *pool                   // the issue pool of the last advance, for its tick's intake and take; under mu
-	tickHolds   []LimitHold             // the open issue steps the advance in progress read; nil: read anew; under mu
+	tickHolds   []tracker.OpenStep      // the open issue steps the advance in progress read; nil: read anew; under mu
 	readKept    []int64                 // the issues keeping a free slot from the move readSettled makes; under mu
 	refreshed   map[int64]string        // the main head each issue's lane last moved onto outside the tick; under toldMu
 	same        map[sameKey]int64       // sameReview's answers; under toldMu
@@ -167,7 +167,7 @@ type Runner struct {
 func Build(p *paths.Paths, t *tracker.Store, s Sessions, c *Config) *Runner {
 	defaults := DefaultTunables()
 	e := engine.Build(p, t, s, &engine.Config{Board: c.Board, Gates: c.Gates, Asks: c.Asks, Steps: c.Steps,
-		Tunables: c.Tunables.WithDefaults(&defaults), Limits: c.Limits, PartLimits: c.PartLimits, Slots: c.Slots,
+		Tunables: c.Tunables.WithDefaults(&defaults), Limits: c.Limits, PartLimits: c.PartLimits, Slots: c.Slots, StepLimits: c.StepLimits,
 		Awake: c.Awake, Levels: c.Levels, StepTimeout: c.StepTimeout, ContextSave: c.ContextSave})
 	sh := e.Shared()
 	mu, toldMu := e.Locks()
@@ -262,20 +262,18 @@ func (r *Runner) Take(ctx context.Context, i *tracker.Item) error {
 		}
 	}
 
-	if err := r.checkOut(ctx, i); err != nil {
+	laneKept := r.laneKept(i.ID)
+
+	if err := r.checkout(i.Kind).Create(ctx, i); err != nil {
 		return err
 	}
 
 	if i.Kind == tracker.KindIssue {
 		r.unseat(i.ID)
-		r.dropTakeDelay(i.ID)
-		r.DropMove(i.ID)
 	}
 
-	if _, err := os.Stat(r.sketchPendingDir(i.ID)); err == nil && i.Kind == tracker.KindIssue {
-		if rerr := r.recordSketch(ctx, i); rerr != nil {
-			return rerr
-		}
+	if err := r.moveOut(ctx, i, laneKept); err != nil {
+		return err
 	}
 
 	r.sayf("%s: took #%d %s", tracker.LeaderOf(i.Kind), i.ID, i.Title)
@@ -528,23 +526,6 @@ func (r *Runner) AmendPart(ctx context.Context, id int64, actor string, spec *tr
 	return nil
 }
 
-// landReloadAnswered says the newest answered ask was a Land with the reload toggle on.
-func landReloadAnswered(asks []tracker.Ask) bool {
-	a := flow.NewestAnswer(asks)
-
-	return a != nil && landAnswer(a) && a.AnswerKey == flow.KeyLandReload
-}
-
-func landAnswer(a *tracker.Ask) bool {
-	return slices.ContainsFunc(a.Options, func(o tracker.Option) bool { return o.Key == a.AnswerKey && o.Action == tracker.ActLand })
-}
-
-// named says the question carries the reason's line and every one of its items.
-func named(question string, r *flow.Reason) bool {
-	return strings.Contains(question, engine.ReasonTexts()[r.Kind]) &&
-		!slices.ContainsFunc(r.Items, func(it string) bool { return !strings.Contains(question, it) })
-}
-
 // RejectProposal cancels the issue's waiting lane proposal and puts its file back to main's, or removes it.
 func (r *Runner) RejectProposal(ctx context.Context, id, prop int64, reason string) error {
 	r.mu.Lock()
@@ -571,17 +552,58 @@ func (r *Runner) RejectProposal(ctx context.Context, id, prop int64, reason stri
 	}
 
 	_, err = r.proposals.RejectLane(ctx, id, prop, reason, func(p *proposal.Proposal) error {
-		if _, serr := os.Stat(filepath.Join(wt, ".git")); errors.Is(serr, os.ErrNotExist) {
-			return nil
-		}
-
-		return restorePath(ctx, wt, p.Path)
+		return restoreProposed(ctx, wt, p)
 	})
 	if err == nil {
 		r.wake()
 	}
 
 	return err
+}
+
+// WithdrawProposal is RejectProposal for the issue's own code step: it may run, and only the proposal's file must be merged.
+func (r *Runner) WithdrawProposal(ctx context.Context, id, prop int64) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.proposals == nil {
+		return errNoProposals
+	}
+
+	open, err := r.t.OpenSteps(ctx)
+	if err != nil {
+		return err
+	}
+
+	if slices.ContainsFunc(open, func(st tracker.Step) bool { return st.Item == id && st.Step != tracker.StepCode }) {
+		return fmt.Errorf("%w: #%d", errStepRunning, id)
+	}
+
+	r.endRead(id)
+
+	wt := r.Worktree(id)
+
+	_, err = r.proposals.WithdrawLane(ctx, id, prop, func(p *proposal.Proposal) error {
+		if slices.Contains(r.unmerged(ctx, wt), p.Path) {
+			return fmt.Errorf("%w: %s", errTreeConflict, p.Path)
+		}
+
+		return restoreProposed(ctx, wt, p)
+	})
+	if err == nil {
+		r.wake()
+	}
+
+	return err
+}
+
+// restoreProposed puts p's file in wt back to main's; without a worktree there is none.
+func restoreProposed(ctx context.Context, wt string, p *proposal.Proposal) error {
+	if _, err := os.Stat(filepath.Join(wt, ".git")); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	return restorePath(ctx, wt, p.Path)
 }
 
 // Unplanned are the files of files that neither the item's plans of the attempt, else its groom, nor the generated,
@@ -597,8 +619,10 @@ func (r *Runner) Unplanned(ctx context.Context, id int64, files []string) (unpla
 		return nil, "", err
 	}
 
-	for _, f := range contract.Outside(files, tracker.PlannedPaths(steps, i.Files), contract.Generated(os.DirFS(r.checkout(i.Kind).Dir(&i)))) {
-		unplanned = append(unplanned, f.Path)
+	outside := contract.Outside(files, tracker.PlannedPaths(steps, i.Files),
+		contract.Generated(os.DirFS(r.checkout(i.Kind).Dir(&i))), tracker.Extendable)
+	for k := range outside {
+		unplanned = append(unplanned, outside[k].Path)
 	}
 
 	step = tracker.StepGroom
@@ -807,39 +831,6 @@ func (r *Runner) Drop(ctx context.Context, id int64) error {
 	return r.drop(ctx, &i)
 }
 
-// AnswerItemAsk answers the issue's ask through answer: an approval's goes on, reworks or closes the issue; another
-// refused or replied before: ask becomes the user's comment.
-func (r *Runner) AnswerItemAsk(
-	ctx context.Context, item, ask int64, bind, verdict, text string, answer func(context.Context) error,
-) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if err := answer(ctx); err != nil {
-		return err
-	}
-
-	defer r.wake()
-
-	i, err := r.t.Get(ctx, item)
-	if err != nil {
-		return err
-	}
-
-	if a := i.Approving(bind); a != nil && a.Open && a.Ask == ask {
-		return r.answerApproval(ctx, item, bind, tracker.AuthorUser, approvalAnswer(verdict), text)
-	}
-
-	open := i.State == tracker.StateWorking || i.State == tracker.StateAsking
-	if !open || verdict == area.VerdictDone || !strings.HasPrefix(bind, tracker.BindBefore) {
-		return nil
-	}
-
-	_, err = r.t.AddComment(ctx, item, tracker.AuthorUser, cmp.Or(text, "Refused the ask bound "+bind+"."), 0)
-
-	return err
-}
-
 // drop is Drop under mu.
 func (r *Runner) drop(ctx context.Context, i *tracker.Item) error {
 	id := i.ID
@@ -924,7 +915,7 @@ func (r *Runner) inputWith(ctx context.Context, i *tracker.Item, tree func(conte
 	return r.InputWith(ctx, i, r.issueFacts, tree)
 }
 
-// takeOrAway takes an issue at once, a part or review through the engine; fail handles an error.
+// takeOrAway takes the item with its checkout created outside mu; fail handles an error.
 func (r *Runner) takeOrAway(ctx context.Context, i *tracker.Item, fail func(context.Context, error)) {
 	if i.Kind != tracker.KindIssue {
 		r.TakeOrAway(ctx, i, fail)
@@ -932,25 +923,25 @@ func (r *Runner) takeOrAway(ctx context.Context, i *tracker.Item, fail func(cont
 		return
 	}
 
-	defer r.TickMove("take", i.Kind, i.ID, time.Now())
-
-	if err := r.Take(ctx, i); err != nil {
-		fail(ctx, err)
+	if r.FlightsHeld() || r.Taken(i.ID) {
+		return
 	}
+
+	laneKept := r.laneKept(i.ID)
+	r.unseat(i.ID)
+	r.TakeAway(ctx, i, func(ctx context.Context, i *tracker.Item) error {
+		ctx, cancel := r.bounded(ctx)
+		defer cancel()
+
+		return r.moveOut(ctx, i, laneKept)
+	}, fail)
 }
 
-// takeUser is Take for the user's command: an error before a part's or review's checkout flight starts is returned, a
-// later one is logged.
-func (r *Runner) takeUser(ctx context.Context, i *tracker.Item) error {
-	if i.Kind != tracker.KindIssue {
-		return r.TakeUser(ctx, i)
-	}
+// laneKept says the issue's worktree is there before a take: create replaces a missing one with one that lacks the edits.
+func (r *Runner) laneKept(id int64) bool {
+	_, err := os.Stat(filepath.Join(r.Worktree(id), ".git"))
 
-	var first error
-
-	r.takeOrAway(ctx, i, func(_ context.Context, err error) { first = err })
-
-	return first
+	return err == nil
 }
 
 // takeIssue takes the next issue: a started slot waiter, a started groomed one, a waiting taker, then as the intake
@@ -1059,8 +1050,7 @@ func (r *Runner) treeFrom(ctx context.Context, in *flow.Input, read func(context
 	}
 
 	gateReplayOf(in)
-	in.Approved, in.Carried = r.approvedOf(ctx, in)
-	in.LandReload = landReloadAnswered(in.Asks)
+	r.readApproved(ctx, in)
 
 	return nil
 }
@@ -1078,27 +1068,38 @@ func (r *Runner) conflictOf(ctx context.Context, in *flow.Input) (err error) {
 	return err
 }
 
-// checkOut makes the item's checkout and moves it to working, in the attempt it left when its stopped check goes on.
-func (r *Runner) checkOut(ctx context.Context, i *tracker.Item) error {
-	// create replaces a missing worktree with one that lacks the edits.
-	_, serr := os.Stat(filepath.Join(r.Worktree(i.ID), ".git"))
+// moveOut puts the item whose checkout exists to working, in the attempt it left when its stopped check goes on.
+func (r *Runner) moveOut(ctx context.Context, i *tracker.Item, laneKept bool) error {
+	goesOn := false
 
-	if err := r.checkout(i.Kind).Create(ctx, i); err != nil {
+	if laneKept && i.Kind == tracker.KindIssue && !i.Shape.Pull && i.State == tracker.StateGroomed && i.Attempt > 0 {
+		var err error
+
+		if goesOn, err = r.goesOn(ctx, i); err != nil {
+			return err
+		}
+	}
+
+	var err error
+
+	if goesOn {
+		err = r.t.ResumeStopped(ctx, i.ID)
+	} else {
+		err = toWork(ctx, r.t, i)
+	}
+
+	if err != nil || i.Kind != tracker.KindIssue {
 		return err
 	}
 
-	if serr == nil && i.Kind == tracker.KindIssue && !i.Shape.Pull && i.State == tracker.StateGroomed && i.Attempt > 0 {
-		goesOn, err := r.goesOn(ctx, i)
-		if err != nil {
-			return err
-		}
+	r.dropTakeDelay(i.ID)
+	r.DropMove(i.ID)
 
-		if goesOn {
-			return r.t.ResumeStopped(ctx, i.ID)
-		}
+	if _, serr := os.Stat(r.sketchPendingDir(i.ID)); serr == nil {
+		return r.recordSketch(ctx, i)
 	}
 
-	return toWork(ctx, r.t, i)
+	return nil
 }
 
 // goesOn says the lane still holds the edits and the card of the attempt's stopped check.
@@ -1242,89 +1243,6 @@ func (r *Runner) clearBuilt(ctx context.Context) {
 			r.errorf(ctx, "runner-tick", err, "runner: %v", err)
 		}
 	}
-}
-
-// blockedSince says a review or design round started at or after since found blockers.
-func blockedSince(steps []tracker.Step, since int64) bool {
-	return slices.ContainsFunc(steps, func(s tracker.Step) bool {
-		return (s.Step == tracker.StepReview || s.Step == tracker.StepDesign) && s.Started >= since &&
-			contract.Blocking(s.Output.Findings)
-	})
-}
-
-// guarded are the files of a protected or risky reason, nil for any other.
-func guarded(r *flow.Reason) []string {
-	if r.Kind == flow.ReasonProtected || r.Kind == flow.ReasonRisky {
-		return r.Items
-	}
-
-	return nil
-}
-
-// answeredOnTree says the step a was asked on saw the tree the checkout has now.
-func answeredOnTree(in *flow.Input, a *tracker.Ask) bool {
-	k := slices.IndexFunc(in.Steps, func(s tracker.Step) bool { return s.ID == a.Step })
-
-	return k >= 0 && in.Tree != "" && in.Steps[k].Tree == in.Tree
-}
-
-// landQuestions are the newest Land's question, then the earlier Lands' of the attempt back to the first other answer, a
-// phone's left out.
-func landQuestions(in *flow.Input, newest *tracker.Ask) []string {
-	earlier := slices.DeleteFunc(slices.Clone(in.Asks), func(a tracker.Ask) bool {
-		return a.Answered == 0 || a.Answered >= newest.Answered
-	})
-	slices.SortFunc(earlier, func(x, y tracker.Ask) int { return cmp.Compare(y.Answered, x.Answered) })
-
-	out := []string{newest.Question}
-
-	for k := range earlier {
-		a := &earlier[k]
-		if a.Tree != "" {
-			continue
-		}
-
-		if !landAnswer(a) || !slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.ID == a.Step }) {
-			break
-		}
-
-		out = append(out, a.Question)
-	}
-
-	return out
-}
-
-// approvedOf are the tap reasons the newest answered Land covered, with no blocked round since: all on its tree, else,
-// but for a phone's, after a conflict or clean rebase those a Land question named; carried: no guarded file changed.
-func (r *Runner) approvedOf(ctx context.Context, in *flow.Input) (approved []flow.Reason, carried bool) {
-	a := flow.NewestAnswer(in.Asks)
-	if a == nil || !landAnswer(a) || blockedSince(in.Steps, a.Answered) || a.Tree != "" && flow.PhoneLand(in, a) != nil {
-		return nil, false
-	}
-
-	if a.Tree != "" || answeredOnTree(in, a) {
-		return flow.TapReasons(in), true
-	}
-
-	if !r.unchangedSince(ctx, in.Item.ID, a.Answered, nil) {
-		return nil, false
-	}
-
-	carried = true
-	questions := landQuestions(in, a)
-
-	for _, reason := range flow.TapReasons(in) {
-		files := guarded(&reason)
-
-		if slices.ContainsFunc(questions, func(q string) bool { return named(q, &reason) }) &&
-			r.unchangedSince(ctx, in.Item.ID, a.Answered, files) {
-			approved = append(approved, reason)
-		} else if files != nil {
-			carried = false
-		}
-	}
-
-	return approved, carried
 }
 
 // conflictHistory is what an issue's steps say of its conflicts with main.
@@ -1629,14 +1547,14 @@ func (r *Runner) seatBusy(p *pool, list []tracker.Item, open []tracker.Step) (id
 	return idle
 }
 
-// seatOf says the issue holds a slot as the tick begins, its open step taking one or its git work running, or, idle,
+// seatOf says the issue holds a slot as the tick begins, being taken, its open step taking one or its git work running, or, idle,
 // keeps one between steps; working says workingOf names it. One whose checks run outside the shared slots does neither.
 func (r *Runner) seatOf(i *tracker.Item, working bool, step string) (held, keeps bool) {
 	if r.land.RunsChecks(i.ID) || r.land.Rider(i.ID) {
 		return false, false
 	}
 
-	held = i.State == tracker.StateWorking && r.inflight[i.ID] && !r.landing[i.ID] ||
+	held = r.Taken(i.ID) || i.State == tracker.StateWorking && r.inflight[i.ID] && !r.landing[i.ID] ||
 		working && step != "" && r.lvl().TakesSlot(step)
 
 	return held, !held && working && step == ""
@@ -1898,7 +1816,7 @@ func (r *Runner) inherited(list []tracker.Item) map[int64]string {
 
 	for k := range list {
 		i := &list[k]
-		for _, dep := range depsOf(list, []int64{i.ID}) {
+		for _, dep := range tracker.DepsOf(list, []int64{i.ID}) {
 			if r.lvl().Rank(i.Level) < r.lvl().Rank(out[dep]) {
 				out[dep] = i.Level
 			}
@@ -1913,7 +1831,7 @@ func blockers(list []tracker.Item) map[int64]bool {
 	out := map[int64]bool{}
 
 	for k := range list {
-		for _, dep := range depsOf(list, []int64{list[k].ID}) {
+		for _, dep := range tracker.DepsOf(list, []int64{list[k].ID}) {
 			out[dep] = true
 		}
 	}
@@ -2246,39 +2164,29 @@ func (r *Runner) buildAway(ctx context.Context, i *tracker.Item, step string, ke
 
 	r.prepAwayWithin(ctx, id, bound, func(bctx context.Context) bool {
 		defer cancel()
+		defer r.Keeper.Hold()()
 
-		err := r.previews.Build(bctx, Lane(id))
+		var took prepTimes
 
-		var (
-			dump  DumpStart
-			swept *sweepResult
-		)
-
-		if err == nil && run.Err() == nil {
-			dump = r.previews.Dump(run)
-		}
-
-		if err == nil && run.Err() == nil && step == tracker.StepDesign {
-			release := r.Keeper.Hold()
-			sw, serr := r.previews.Sweep(run, Lane(id))
-
-			release()
-
-			swept = &sweepResult{sweep: sw, err: serr}
-		}
+		start := time.Now()
+		dump, swept, err := r.buildParts(bctx, run, id, key.at, step, &took)
 
 		var served servedPreview
 
 		tried := err == nil && run.Err() == nil
 		if tried {
 			sctx, stop := bound(run)
+			serving := time.Now()
 
 			served, err = r.serveAway(sctx, id, step, dump)
+			took.serve = time.Since(serving)
 
 			stop()
 		}
 
 		canceled := run.Err() != nil
+		took.total = time.Since(start)
+		r.sayPrep(ctx, id, step, canceled, err, &took)
 
 		r.dropLane(id) // the build may write files that leave the laneKey as it was
 
@@ -2321,6 +2229,8 @@ func (r *Runner) buildAway(ctx context.Context, i *tracker.Item, step string, ke
 			free := context.WithoutCancel(bctx)
 			r.errorfFor(free, "runner-advance", id, task, err, "%s #%d: %v", tracker.LeaderOf(kind), id, err)
 			r.problem(free, id, err.Error())
+		} else {
+			r.Keeper.Linger()
 		}
 
 		return err == nil
@@ -2481,6 +2391,7 @@ func (r *Runner) landAway(ctx context.Context, in *flow.Input, f *flow.Final) st
 			r.land.DelayLand(id)
 		default:
 			r.land.ClearDelay(id)
+			r.Keeper.Linger()
 		}
 
 		r.mu.Lock()
@@ -2578,28 +2489,6 @@ func (r *Runner) heldNow(i *tracker.Item) bool {
 	return r.breakHeld[i.ID] && r.FrozenStep[i.ID] != "" || r.breakTake && (i.State == tracker.StateGroomed || slotWaiter(i))
 }
 
-var depRef = regexp.MustCompile(`#(\d+)`)
-
-// depsOf are the issues the issues ids wait on as deps, and those deps' own, as list holds their waits.
-func depsOf(list []tracker.Item, ids []int64) []int64 {
-	var deps []int64
-
-	for next := slices.Clone(ids); len(next) > 0; next = next[1:] {
-		k := slices.IndexFunc(list, func(i tracker.Item) bool { return i.ID == next[0] })
-		if k < 0 || list[k].State != tracker.StateWaiting || list[k].Waiting.Reason != tracker.WaitDep {
-			continue
-		}
-
-		for _, m := range depRef.FindAllStringSubmatch(list[k].Waiting.Ref, -1) {
-			if id, perr := strconv.ParseInt(m[1], 10, 64); perr == nil && !slices.Contains(deps, id) && !slices.Contains(ids, id) {
-				deps, next = append(deps, id), append(next, id)
-			}
-		}
-	}
-
-	return deps
-}
-
 // takeNow is what a tick's takes allow: the issue intake paused, the steward's pick awaited.
 type takeNow struct{ paused, leaderHold bool }
 
@@ -2616,7 +2505,7 @@ func (r *Runner) readBreakage(ctx context.Context, list []tracker.Item) {
 	r.toldMu.Lock()
 	defer r.toldMu.Unlock()
 
-	r.breakage, r.breakDeps = slices.Compact(ids), depsOf(list, ids)
+	r.breakage, r.breakDeps = slices.Compact(ids), tracker.DepsOf(list, ids)
 
 	var fixes []int64
 
@@ -2626,7 +2515,7 @@ func (r *Runner) readBreakage(ctx context.Context, list []tracker.Item) {
 		}
 	}
 
-	r.mainDeps = depsOf(list, fixes)
+	r.mainDeps = tracker.DepsOf(list, fixes)
 	r.breakTake, r.breakLand = false, false
 
 	for k := range list {
@@ -2794,7 +2683,18 @@ func (r *Runner) stepsNext(ctx context.Context, id int64) bool {
 	next := r.NextStep[id]
 	r.toldMu.Unlock()
 
+	if next == tracker.StepChecks && r.quickWait(id) {
+		return r.MacHolds(ctx, next) == "" && len(r.quickHolders(ctx)) == 0
+	}
+
 	return next != "" && !r.land.ChecksFree(id, next) && !r.stepBarred(ctx, next)
+}
+
+// quickWait says the issue's last move is a quick checks round; under mu.
+func (r *Runner) quickWait(id int64) bool {
+	m, _ := r.Move(id)
+
+	return m.Quick
 }
 
 // markLandMove marks the git work id's lane started before step as MarkChecks does, so it takes a checks place
@@ -2846,15 +2746,6 @@ func landMove(in *flow.Input, d *flow.Decision, on bool) bool {
 	}
 
 	return on && land.Conflict(in, d)
-}
-
-// landAnsweredLast says the newest answer is a Land that stands and no code step has started since its ask.
-func landAnsweredLast(in *flow.Input) bool {
-	a := flow.NewestAnswer(in.Asks)
-
-	return a != nil && landAnswer(a) && !flow.PhoneLandVoid(in) && !slices.ContainsFunc(in.Steps, func(s tracker.Step) bool {
-		return s.Step == tracker.StepCode && s.ID > a.Step
-	})
 }
 
 // markLandPath keeps an issue on the land path while its move is the land, its queued or later checks, its conflict
@@ -2939,12 +2830,12 @@ func (r *Runner) launchMove(ctx context.Context, in *flow.Input, f *flow.Final, 
 		return d.Kind, err
 	}
 
-	var err error
+	// start takes the stored sweep.
+	swept := sweptClean(in, r.peekSweep(in.Item.ID, d.Step), r.Worktree(in.Item.ID))
 
-	if sw := r.peekSweep(in.Item.ID, d.Step); sweptClean(in, sw) {
-		err = r.closeSwept(ctx, in, d, sw)
-	} else {
-		err = r.start(ctx, &in.Item, d)
+	err := r.start(ctx, &in.Item, d)
+	if swept && err == nil {
+		r.noteSwept(ctx, in.Item.ID)
 	}
 
 	r.notePreview(in, d.Step, err)
@@ -2992,6 +2883,10 @@ func (r *Runner) laneLeft(id int64, f *flow.Final, kind string) {
 		r.land.Release(id)
 	}
 
+	if d.Quick {
+		return
+	}
+
 	r.markLandMove(id, d.Step)
 
 	if kind == flow.Launch && d.Step == tracker.StepChecks {
@@ -3029,14 +2924,14 @@ func HolderList(holds []LimitHold) string {
 	return cmp.Or(strings.Join(names, ", "), "none")
 }
 
-// limitHolders are the open issue steps of the steps with their own limit, in step order, a land batch's once, then the
-// land ticket holder whose lane moves onto main before its checks or is read after that move.
+// limitHolders are the open issue steps of the steps with their own limit, quick checks aside, in step order, a land
+// batch's once, then the land ticket holder whose lane moves onto main before its checks or is read after that move.
 func (r *Runner) limitHolders(ctx context.Context) []LimitHold {
 	var out []LimitHold
 
-	for _, h := range r.openIssueSteps(ctx) {
-		if r.lvl().StepLimit(h.Step) > 0 && (h.Step != tracker.StepChecks || !r.land.Rider(h.Item)) {
-			out = append(out, h)
+	for _, s := range r.openIssueSteps(ctx) {
+		if !s.Quick && r.lvl().StepLimit(s.Step) > 0 && (s.Step != tracker.StepChecks || !r.land.Rider(s.Item)) {
+			out = append(out, LimitHold{Item: s.Item, Step: s.Step})
 		}
 	}
 
@@ -3055,29 +2950,38 @@ func (r *Runner) limitHolders(ctx context.Context) []LimitHold {
 
 // openIssueSteps are the open steps of issues, oldest first; the advance in progress reads them once until a move of
 // it may start a step.
-func (r *Runner) openIssueSteps(ctx context.Context) []LimitHold {
+func (r *Runner) openIssueSteps(ctx context.Context) []tracker.OpenStep {
 	cached := r.tickPool != nil
 	if cached && r.tickHolds != nil {
 		return r.tickHolds
 	}
 
-	open, err := r.t.OpenStepKinds(ctx)
+	open, err := r.OpenStepsOf(ctx, tracker.KindIssue)
 	if err != nil {
 		r.errorf(ctx, "runner-tick", err, "runner: %v", err)
 
 		return nil
 	}
 
-	out := []LimitHold{}
-
-	for _, s := range open {
-		if s.Kind == tracker.KindIssue {
-			out = append(out, LimitHold{Item: s.Item, Step: s.Step})
-		}
+	if open == nil {
+		open = []tracker.OpenStep{}
 	}
 
 	if cached {
-		r.tickHolds = out
+		r.tickHolds = open
+	}
+
+	return open
+}
+
+// quickHolders are the open quick checks rounds, which have one place of their own.
+func (r *Runner) quickHolders(ctx context.Context) []LimitHold {
+	var out []LimitHold
+
+	for _, s := range r.openIssueSteps(ctx) {
+		if s.Quick {
+			out = append(out, LimitHold{Item: s.Item, Step: s.Step})
+		}
 	}
 
 	return out
@@ -3100,7 +3004,7 @@ func (r *Runner) limitAhead(ctx context.Context, id int64, step string) bool {
 	}
 
 	return slices.ContainsFunc(r.order[:r.placeOf(id)], func(n int64) bool {
-		return r.LimitWait[n] && r.Waiting[n] == tracker.StepChecks && !r.readFailed(n)
+		return r.LimitWait[n] && r.Waiting[n] == tracker.StepChecks && !r.quickWait(n) && !r.readFailed(n)
 	})
 }
 
@@ -3193,7 +3097,11 @@ func (r *Runner) checkInPatrol(ctx context.Context, item *tracker.Item, step str
 		return false, err
 	}
 
-	r.land.MarkChecks(item.ID)
+	if quick {
+		r.sayQuickWait(ctx, item)
+	} else {
+		r.land.MarkChecks(item.ID)
+	}
 
 	return true, r.checkIssue(ctx, item, retry, quick)
 }
@@ -3288,11 +3196,11 @@ func (r *Runner) start(ctx context.Context, i *tracker.Item, d *flow.Decision) e
 		extra += sweepPrompt(sw, swErr)
 	}
 
-	delta, isolated := r.deltaPrompt(ctx, d, i)
+	delta, fresh := r.deltaPrompt(ctx, d, i)
 	extra += disputePrompt(d) + addPrompt(d) + r.narrowPrompt(ctx, d, id) + delta
 
 	if d.Step == tracker.StepReview {
-		r.MarkResumable(id, isolated, d.Delta)
+		r.MarkResumable(id, fresh, d.Delta)
 	}
 
 	if d.Step == tracker.StepCode {

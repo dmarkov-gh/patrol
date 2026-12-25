@@ -27,5 +27,6 @@ table first, and ask with `task ask` which to start. An unassigned pick is assig
 after the answer; the user then takes it with `/task-start KEY` in a chat. Others' children are only read. Decisions go into the
 card's `## Decisions`.
 
-E5. **Release.** No open child left → ask the user with a `done` option to release the epic in Jira; patrol never moves
-the epic's status.
+E5. **Release.** With no open child and no open Next item patrol itself asks the user to release an epic assigned to or
+reported by them; do not ask and do not move its status. patrol purges a released epic of theirs with no open child.
+Another person's epic gets no offer: its owner closes it in Jira, then patrol purges it whatever its open children.

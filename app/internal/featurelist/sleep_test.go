@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"patrol/internal/repotest"
 )
 
 // sleepAllowlist holds the test files, relative to app/, that still wait on real time; it only shrinks.
@@ -51,7 +53,6 @@ var sleepAllowlist = []string{
 	"internal/tasktracker/serve_internal_test.go",
 	"internal/vitals/vitals_internal_test.go",
 	"internal/web/stream_internal_test.go",
-	"internal/web/web_internal_test.go",
 }
 
 const (
@@ -141,6 +142,7 @@ func sleepHits() (map[string][]string, error) {
 }
 
 func TestNoRealTimeWaitsInTests(t *testing.T) {
+	repotest.Contract(t)
 	t.Parallel()
 
 	const hint = "wait through internal/testkit, and run code with timers under testing/synctest (synctest.Test)"

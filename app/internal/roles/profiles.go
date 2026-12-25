@@ -24,7 +24,7 @@ func bashBound(role string, kind Kind) []string {
 	case Step:
 		return append(preview, "sidebar shot demo")
 	case Ask, Area:
-		return preview
+		return append(preview, "issue show")
 	case Session:
 	}
 
@@ -35,15 +35,17 @@ func bashBound(role string, kind Kind) []string {
 func kindProfiles() map[string]*spec {
 	const agent, notebook, sync, add = "Agent", "NotebookEdit", "repos-sync", "issue add"
 
+	const withdraw = "proposal withdraw"
+
 	return map[string]*spec{
 		string(Step): {DisableSlash: true},
 		string(Ask): {
 			DisableSlash: true, Drop: []string{agent, "Edit", "Write", notebook}, Sets: []string{SetExpert},
-			NoVerbs: append(laneVerbs(), sync, add, "propose", "reply", "ask", "steward debrief"),
+			NoVerbs: append(laneVerbs(), sync, add, "propose", withdraw, "reply", "ask", "steward debrief"),
 		},
 		string(Area): {
 			DisableSlash: true, Drop: []string{agent, notebook}, Sets: []string{SetExpert},
-			NoVerbs: append(laneVerbs(), sync, add, "reply"),
+			NoVerbs: append(laneVerbs(), sync, add, withdraw, "reply"),
 		},
 	}
 }

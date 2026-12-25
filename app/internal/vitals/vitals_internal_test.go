@@ -286,7 +286,7 @@ func threePools(t *testing.T) (writer, read, idle *sql.DB) {
 func TestStreamPerMin(t *testing.T) {
 	t.Parallel()
 
-	rows := []StreamRate{{Bytes: 400}, {Bytes: 200}}
+	rows := []StreamRate{{Bytes: 1400, FirstBytes: 1000}, {Bytes: 500, PatchedOpens: 1, PatchedBytes: 300}}
 
 	for uptime, want := range map[int64]int64{10: 600, 120: 300, 7200: 10} {
 		if got := StreamPerMin(rows, uptime); got != want {

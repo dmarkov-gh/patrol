@@ -11,18 +11,20 @@ import {
   SquareTerminal,
   X,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   actKey,
   Age,
   answerAsk,
+  answerConfirm,
+  AskPort,
   ChatLaunch,
   Cmd,
-  DecidedLine,
   Composer,
   Crew,
   doersOf,
+  draftLine,
   errorText,
   feedStamp,
   Findings,
@@ -47,8 +49,14 @@ import {
   mrRef,
   OpenBtn,
   outcome,
+  OutwardConfirm,
+  PageBody,
   PageHead,
+  PageTop,
   pipelineWord,
+  plural,
+  postOff,
+  RecordBox,
   RecordLink,
   recordHref,
   RecordPeek,
@@ -72,8 +80,10 @@ import {
   totalsOf,
   trackOf,
   useAnchorFlash,
+  useAvailable,
   useBefore,
   useHeld,
+  useHeldCommand,
   useItemBanter,
   useLoadedBoard,
   useNow,
@@ -86,11 +96,27 @@ import {
   type StepAct,
 } from '../../sdk'
 import { Timeline } from '../../sdk/patrol'
+import { ReviewDiff } from './review-diff'
 import { useReviewTexts } from './review-texts'
 import { reviewActs, reviewLane } from './inspector'
 import { LEVEL_DOES, LEVEL_TONE, ruleWho } from './rules'
 
-import type { ActList, Board, DocVersion, Event, ItemView, ReadWindow, ReviewDetail, Step, Tone, Word } from '../../sdk'
+import type {
+  Act,
+  ActList,
+  Ask,
+  AskChoice,
+  Board,
+  DocVersion,
+  Event,
+  FindingPicks,
+  ItemView,
+  ReadWindow,
+  ReviewDetail,
+  Step,
+  Tone,
+  Word,
+} from '../../sdk'
 
 const SHORT = 8
 
@@ -139,49 +165,116 @@ const mayAgain = (c: ItemView) => c.state === 'done' || (c.state === 'waiting' &
 
 const openPick = (c: ItemView) => [...(c.asks ?? [])].reverse().find(a => !a.answered) ?? c.ask
 
+// The ask a review waits on.
+export const askOfReview = (c?: ItemView) => (c?.state === 'asking' ? openPick(c) : undefined)
+
+// The ask the findings are picked for: at level review alone.
+export const pickOf = (c?: ItemView) => (levelOf(c) === LevelReview ? askOfReview(c) : undefined)
+
 // Who the Banter box writes to: the reviewer once a review step started, the inspector before; nobody on a settled review.
-function talkTo(b: Board, c: ItemView) {
+export function talkTo(b: Board, c: ItemView) {
   if (['done', 'wontfix'].includes(c.state)) return undefined
   return c.trail?.some(s => s.step === 'review') ? roleName('reviewer') : leaderName(b, INSPECTOR)
 }
 
-// The open pick: the findings below carry the checkboxes and Post; here the other answers.
-function PickBox({ c }: { c: ItemView }) {
+const NO_QUESTION = 'Pick the findings to post below, then Post them.'
+
+// What a desk's button asks while it waits for its second press.
+const SURE =
+  'absolute top-full left-0 z-10 max-w-full rounded-md border border-line bg-raised px-2 text-12h break-words text-fg'
+
+// The open pick: the findings below carry the checkboxes and Post; here the other answers. `picks`, on a desk, lists the
+// ask for its menu with every answer and Approve then names the MR and its open `blockers`.
+export function PickBox({ c, picks, blockers }: { c: ItemView; picks?: FindingPicks; blockers?: number }) {
   const b = useLoadedBoard()
   const ask = openPick(c)
   const hold = useHeld(ask?.id)
+  const command = useHeldCommand('ask:' + ask?.id, String(c.id))
+  const can = useAvailable()
+  const [armed, setArmed] = useState(false)
   if (!ask) return null
   const again = ask.options.find(o => o.action === 'reply')
   const drop = ask.options.find(o => o.action === 'drop')
+  const mr = mrRef(c)
+  const sure = picks ? answerConfirm('review', 'approve', { key: 'Approve', mr, blockers }) : 'Approve the MR'
+  const verdict = { id: c.id, verdict: 'approve' as const }
+  const sendNothing = (d?: Draft) => {
+    if (!drop) return
+    const go = () => answerAsk(ask.id, drop.key, '')
+    if (d) d.submit(go)
+    else void hold.send(go)
+  }
+  const approveNow = () => void command.send('review-verdict', verdict)
+  const sendAgain = (d: Draft) => again && d.submit((text, files) => answerAsk(ask.id, again.key, text, files))
+  const choices = (picked: FindingPicks, d?: Draft): AskChoice[] => {
+    const n = picked.chosen.length
+    const none = 'Post nothing'
+    return [
+      {
+        key: 'post ' + picked.signature,
+        label: n ? `Post ${plural(n, 'comment')}` : 'Post comments',
+        confirm: answerConfirm('review', 'post', { key: 'Post', n, mr }),
+        off: postOff(picked),
+        loading: picked.loading,
+        textless: true,
+        press: () => void picked.post(),
+      },
+      ...(drop ? [{ key: drop.key, label: none, confirm: none, textless: true, press: () => sendNothing(d) }] : []),
+      {
+        key: `approve ${blockers ?? 0}`,
+        label: 'Approve',
+        confirm: sure,
+        tone: 'done',
+        off: can.reason,
+        textless: true,
+        press: approveNow,
+      },
+      ...(again && d ? [{ key: again.key, label: 'Review again', write: !d.text, press: () => sendAgain(d) }] : []),
+    ]
+  }
+  const port = (d?: Draft) =>
+    picks && (
+      <AskPort
+        id={String(ask.id)}
+        ask={ask.id}
+        question={ask.question || NO_QUESTION}
+        choices={choices(picks, d)}
+        draft={d && draftLine(d)}
+        blocked={hold.held ? 'Answer sent' : undefined}
+        wordless={!d}
+      />
+    )
   const nothing = (size: 'sm' | 'md', d?: Draft) =>
     drop && (
       <Cmd
         cmd=""
         size={size}
         busy={d ? d.busy : hold.held}
-        onPress={() => {
-          const go = () => answerAsk(ask.id, drop.key, '')
-          if (d) d.submit(go)
-          else void hold.send(go)
-        }}
+        onPress={() => sendNothing(d)}
         label="Post nothing"
         confirm="Post nothing"
         title={drop.label}
       />
     )
   const approve = (size: 'sm' | 'md', d?: Draft) => (
-    <Cmd
-      cmd="review-verdict"
-      args={{ id: c.id, verdict: 'approve' }}
-      size={size}
-      busy={d ? d.busy : hold.held}
-      icon={<Check className="size-3.5" />}
-      label="Approve"
-      tone="done"
-      outline
-      confirm="Approve the MR"
-      title="Post nothing and approve the reviewed head"
-    />
+    <>
+      <Cmd
+        key={sure}
+        cmd="review-verdict"
+        args={verdict}
+        size={size}
+        busy={d ? d.busy : hold.held}
+        icon={<Check className="size-3.5" />}
+        label="Approve"
+        tone="done"
+        outline
+        confirm={sure}
+        title="Post nothing and approve the reviewed head"
+        onArm={setArmed}
+        onPress={picks && approveNow}
+      />
+      {picks && armed && <span className={SURE}>{sure}</span>}
+    </>
   )
   return (
     <MoveBlock
@@ -191,44 +284,106 @@ function PickBox({ c }: { c: ItemView }) {
       head="asks you"
       at={ask.at}
     >
-      {ask.question ? (
-        <Md breaks className="max-w-[60rem] text-[13px] leading-relaxed break-words">
+      <RecordBox row={{ ask: String(ask.id) }} className="flex min-w-0 flex-col gap-2">
+        {ask.question ? (
+          <Md breaks className="max-w-[60rem] text-body leading-relaxed break-words">
+            {ask.question}
+          </Md>
+        ) : (
+          <p className="text-body">{NO_QUESTION}</p>
+        )}
+        <div className="relative flex min-w-0 flex-wrap items-center gap-2">
+          {again ? (
+            <Composer
+              bare
+              draft={`review:${c.id}:again`}
+              ask={ask.id}
+              label="What to look at again"
+              actions={d => (
+                <>
+                  {port(d)}
+                  <Cmd
+                    cmd=""
+                    size="md"
+                    busy={d.busy}
+                    onPress={() => sendAgain(d)}
+                    icon={<RotateCcw className="size-3.5" />}
+                    label="Review again"
+                    inert={!d.text}
+                    title={d.text ? again.label : 'Say what to look at'}
+                  />
+                  {nothing('md', d)}
+                  {approve('md', d)}
+                </>
+              )}
+            />
+          ) : (
+            <>
+              {port()}
+              {nothing('sm')}
+              {approve('sm')}
+            </>
+          )}
+        </div>
+      </RecordBox>
+    </MoveBlock>
+  )
+}
+
+// An open ask of a review at level comment or approve, answered by its own options: patrol sends every standing finding,
+// so there is nothing to pick.
+export function StandingAsk({ c, ask }: { c: ItemView; ask: Ask }) {
+  const b = useLoadedBoard()
+  const hold = useHeld(ask.id)
+  const can = useAvailable()
+  const desk = useContext(OutwardConfirm)
+  const [armed, setArmed] = useState<string>()
+  const choices = ask.options
+    .filter(o => o.action !== 'reply')
+    .map((o): AskChoice & { drop: boolean } => ({
+      key: o.key,
+      label: o.label,
+      drop: o.action === 'drop',
+      confirm: o.action === 'drop' ? 'Post nothing?' : answerConfirm('review', o.action, { key: o.key, mr: mrRef(c) }),
+      textless: true,
+      press: () => void hold.send(() => answerAsk(ask.id, o.key, '')),
+    }))
+  return (
+    <MoveBlock
+      id="review-move"
+      critter={leaderCritter(b, INSPECTOR)}
+      nick={leaderName(b, INSPECTOR)}
+      head="asks you"
+      at={ask.at}
+    >
+      <RecordBox row={{ ask: String(ask.id) }} className="flex min-w-0 flex-col gap-2">
+        <Md breaks className="max-w-[60rem] text-body leading-relaxed break-words">
           {ask.question}
         </Md>
-      ) : (
-        <p className="text-[13px]">Pick the findings to post below, then Post them.</p>
-      )}
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {again ? (
-          <Composer
-            bare
-            draft={`review:${c.id}:again`}
+        <div className="relative flex min-w-0 flex-wrap items-center gap-2">
+          <AskPort
+            id={String(ask.id)}
             ask={ask.id}
-            label="What to look at again"
-            actions={d => (
-              <>
-                <Cmd
-                  cmd=""
-                  size="md"
-                  busy={d.busy}
-                  onPress={() => d.submit((text, files) => answerAsk(ask.id, again.key, text, files))}
-                  icon={<RotateCcw className="size-3.5" />}
-                  label="Review again"
-                  inert={!d.text}
-                  title={d.text ? again.label : 'Say what to look at'}
-                />
-                {nothing('md', d)}
-                {approve('md', d)}
-              </>
-            )}
+            question={ask.question}
+            choices={choices}
+            blocked={can.reason ?? (hold.held ? 'Answer sent' : undefined)}
+            wordless
           />
-        ) : (
-          <>
-            {nothing('sm')}
-            {approve('sm')}
-          </>
-        )}
-      </div>
+          {choices.map(x => (
+            <Cmd
+              key={x.key}
+              cmd=""
+              busy={hold.held}
+              label={x.label}
+              confirm={x.drop ? x.confirm : undefined}
+              outward={x.drop ? undefined : x.confirm}
+              onArm={on => (on ? setArmed(x.key) : setArmed(was => (was === x.key ? undefined : was)))}
+              onPress={x.press}
+            />
+          ))}
+          {desk && armed && <span className={SURE}>{choices.find(x => x.key === armed)?.confirm}</span>}
+        </div>
+      </RecordBox>
     </MoveBlock>
   )
 }
@@ -245,18 +400,50 @@ function reviewRun(c?: ItemView, align?: 'left' | 'right', shown?: boolean): Rea
   )
 }
 
+// The run toggle of an open review and the MR's link.
+export function reviewHeadActs(c: ItemView | undefined, url: string, shown?: boolean): Act[] {
+  const held = !!c && (!!c.frozen || c.run === 'stop')
+  const acts: Act[] = []
+  if (c && !['done', 'wontfix'].includes(c.state))
+    acts.push({
+      id: 'run',
+      label: held ? 'Start' : 'Stop',
+      icon: held ? <Play className="size-3.5" /> : <Square className="size-3.5" />,
+      cmd: held ? 'item-start' : 'item-stop',
+      args: { item: c.id },
+      button: reviewRun(c, 'right', shown),
+    })
+  if (url)
+    acts.push({
+      label: 'Open the MR',
+      icon: <ExternalLink className="size-3.5" />,
+      href: url,
+      button: <OpenBtn href={url} title="Open the MR" />,
+    })
+  return acts
+}
+
 type OnAct = (act: StepAct) => void
 
-// What the head and the hero share: word, buttons, `⋯` rows, facts; the act line carries the wait text only when `old`.
-function useReviewControls(
+// What the head, the hero and the desk share: word, buttons, `⋯` rows, facts.
+export function useReviewControls(
   c: ItemView | undefined,
   data: ReviewDetail | undefined,
   armClose: boolean | undefined,
   setActing: OnAct,
-  old?: boolean,
+  old?: boolean, // the act line carries the wait text
+  desk?: { blockers: number }, // a second press names the MR, an Approve's the open blockers too
 ) {
   const picked = useRef(false)
-  const [chatting, setChatting] = useState(false)
+  const [chatFor, setChatFor] = useState<number>()
+  // A desk's pick may move to another review under an open Chat.
+  if (chatFor !== undefined && chatFor !== c?.id) setChatFor(undefined)
+  const chatting = chatFor !== undefined && chatFor === c?.id
+  const setChatting = (on: boolean) => setChatFor(on ? c?.id : undefined)
+  const sure = (action: 'approve' | 'need-work' | 'retry', off: string) =>
+    (desk && c && answerConfirm('review', action, { key: '', mr: mrRef(c), blockers: desk.blockers })) ?? off
+  const sureApprove = sure('approve', 'Approve the MR')
+  const [armed, setArmed] = useState(false)
   const b = useLoadedBoard()
   const doers = c ? doersOf(b, c.id) : []
   const s = doers[0]
@@ -268,7 +455,7 @@ function useReviewControls(
   const head = data?.head || c?.extra?.head || ''
   const moved = !!reviewed && !!head && reviewed !== head
   const open = !!c && !['done', 'wontfix'].includes(c.state)
-  const acts = c ? reviewActs(c) : []
+  const acts = (c ? reviewActs(c) : []).map(a => ({ ...a, confirm: a.confirm && sure('retry', a.confirm) }))
   const retry = acts.find(a => a.cmd === 'review-retry')
   const stop = acts.find(a => a.cmd === 'review-stop')
   const reset = acts.find(a => a.cmd === 'review-reset')
@@ -351,6 +538,7 @@ function useReviewControls(
   const byHand = !!c && c.state === 'done' && levelOf(c) === LevelApprove && !c.extra?.auto && !c.extra?.verdict
   const handApprove = byHand && (
     <Cmd
+      key={sureApprove}
       cmd="review-verdict"
       args={{ id, verdict: 'approve' }}
       icon={<Check className="size-3.5" />}
@@ -358,13 +546,15 @@ function useReviewControls(
       ariaLabel="Approve"
       tone="done"
       outline
-      confirm="Approve the MR"
+      confirm={sureApprove}
+      onArm={setArmed}
       title="Approve the reviewed head by hand"
     />
   )
   const decide = !!c && open && c.state !== 'new'
   const approve = decide && (
     <Cmd
+      key={sureApprove}
       cmd="review-verdict"
       args={{ id, verdict: 'approve' }}
       icon={<Check className="size-3.5" />}
@@ -372,7 +562,8 @@ function useReviewControls(
       ariaLabel="Approve"
       tone="done"
       outline
-      confirm="Approve the MR"
+      confirm={sureApprove}
+      onArm={setArmed}
       title="Approve the reviewed head"
     />
   )
@@ -483,6 +674,7 @@ function useReviewControls(
     line: s ? (s.agents?.[0]?.desc ?? (answering ? 'answering your comment' : 'reading the change')) : idleLine,
     lane,
     waitLine,
+    sure: desk && armed ? sureApprove : undefined, // while the head's Approve waits for its second press
     title: c ? mrRef(c) : 'Review',
     // The Compare look's hero meta, the old head's facts in one line.
     meta: [levelTag, ruleTag, draftTag, frozen, pipelineText, autoTag, verdictText, sha, movedText],
@@ -584,7 +776,7 @@ function useReviewControls(
         icon: <Check className="size-3.5" />,
         cmd: 'review-verdict',
         args: { id, verdict: 'approve' },
-        confirm: 'Approve the MR',
+        confirm: sureApprove,
         tone: 'done',
         button: only('approve', handApprove || approve),
       },
@@ -593,7 +785,7 @@ function useReviewControls(
         icon: <X className="size-3.5" />,
         cmd: 'review-verdict',
         args: { id, verdict: 'need-work' },
-        confirm: 'Request changes',
+        confirm: sure('need-work', 'Request changes'),
       },
       !!retry && {
         label: retry.label,
@@ -653,29 +845,11 @@ function ReviewItemHead({
   shown?: boolean
   links: { label: string; anchor: string }[]
 }) {
-  const held = !!c && (!!c.frozen || c.run === 'stop')
   return (
     <ItemHead
-      lead={c && <span className="font-mono text-[13px] text-accent">{mrRef(c)}</span>}
+      lead={c && <span className="font-mono text-body text-accent">{mrRef(c)}</span>}
       title={title}
-      actions={[
-        !!c &&
-          !['done', 'wontfix'].includes(c.state) && {
-            id: 'run',
-            label: held ? 'Start' : 'Stop',
-            icon: held ? <Play className="size-3.5" /> : <Square className="size-3.5" />,
-            cmd: held ? 'item-start' : 'item-stop',
-            args: { item: c.id },
-            button: reviewRun(c, 'right', shown),
-          },
-        !!url && {
-          label: 'Open the MR',
-          icon: <ExternalLink className="size-3.5" />,
-          href: url,
-          button: <OpenBtn href={url} title="Open the MR" />,
-        },
-        ...ctl.actions,
-      ]}
+      actions={[...reviewHeadActs(c, url, shown), ...ctl.actions]}
       onMenuClose={ctl.onMenuClose}
       keep={ctl.keep}
       chips={ctl.chips}
@@ -690,7 +864,7 @@ function ReviewItemHead({
 
 // The board holds a review's summary; this fetches the full review again on each move of the summary and lays the card
 // out with all of it, keeping the last full record of the same review while a fetch runs.
-function useFullCard(base?: ItemView): { card?: ItemView; pending: boolean; err?: string } {
+export function useFullCard(base?: ItemView): { card?: ItemView; pending: boolean; err?: string } {
   const summary = !!base && !base.steps
   const id = base?.id
   const k = [id, feedStamp(base), base?.updated].join('\0')
@@ -717,7 +891,7 @@ function useFullCard(base?: ItemView): { card?: ItemView; pending: boolean; err?
   return { card, pending: summary && !full && !same?.err, err: same?.k === k ? same.err : undefined }
 }
 
-function Steps({ c, pending, err }: { c: ItemView; pending?: boolean; err?: string }) {
+export function Steps({ c, pending, err }: { c: ItemView; pending?: boolean; err?: string }) {
   const panel = usePanel()
   const steps = c.steps ?? []
   const count = c.steps?.length ?? c.trail?.length ?? 0
@@ -725,7 +899,7 @@ function Steps({ c, pending, err }: { c: ItemView; pending?: boolean; err?: stri
   if (pending || err || !c.steps)
     return (
       <Section id="review-steps" title="Steps" count={count}>
-        {err ? <div className="px-3 py-2 text-[13px] text-fail">{err}</div> : <Skeleton />}
+        {err ? <div className="px-3 py-2 text-body text-fail">{err}</div> : <Skeleton />}
       </Section>
     )
   return (
@@ -740,7 +914,7 @@ function Steps({ c, pending, err }: { c: ItemView; pending?: boolean; err?: stri
         >
           <span className="w-4 flex-none" aria-hidden />
           <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-medium">
+            <div className="text-title font-medium">
               {s.step}
               {s.round > 1 && <span className="ml-1 text-mute">×{s.round}</span>}
             </div>
@@ -752,7 +926,7 @@ function Steps({ c, pending, err }: { c: ItemView; pending?: boolean; err?: stri
                 s.model,
                 !!s.tokens && `${kilo(s.tokens)} tokens`,
                 !!s.minutes && `${s.minutes} min`,
-                <Age key="age" epoch={s.started} className="text-[11px] text-faint" />,
+                <Age key="age" epoch={s.started} className="text-time text-faint" />,
                 <RecordLink
                   key="rec"
                   kind="step"
@@ -777,13 +951,13 @@ function ReplyRow({ r }: { r: Reply }) {
       <Fold>
         <Md className="max-w-[60rem]">{r.text}</Md>
       </Fold>
-      <Meta items={[r.who, !!r.at && <Age key="age" epoch={r.at} className="text-[11px] text-faint" />]} />
+      <Meta items={[r.who, !!r.at && <Age key="age" epoch={r.at} className="text-time text-faint" />]} />
     </div>
   )
 }
 
 // The replies no review has read yet, beside the Review again that hands them to the reviewer.
-function UnreadReplies({ c, again, onAct }: { c: ItemView; again?: StepAct; onAct: OnAct }) {
+export function UnreadReplies({ c, again, onAct }: { c: ItemView; again?: StepAct; onAct: OnAct }) {
   const unread = repliesOf(c).filter(r => r.unread)
   const { shown, hidden, more } = useShown(unread)
   if (!unread.length) return null
@@ -816,7 +990,7 @@ function UnreadReplies({ c, again, onAct }: { c: ItemView; again?: StepAct; onAc
 }
 
 // The replies a finished review has read.
-function EarlierReplies({ c }: { c: ItemView }) {
+export function EarlierReplies({ c }: { c: ItemView }) {
   const replies = repliesOf(c).filter(r => !r.unread)
   const { shown, hidden, more } = useShown(replies)
   if (!replies.length) return null
@@ -830,8 +1004,11 @@ function EarlierReplies({ c }: { c: ItemView }) {
   )
 }
 
-const talkFold = (anchor: string) =>
-  /^(text-.+|step-\d+|(message|run|said)-\d+)$/.test(anchor) ? 'review-talk' : undefined
+// The Section an anchor is in.
+function foldOfAnchor(anchor: string) {
+  if (anchor === 'review-diff') return 'review-diff'
+  return /^(text-.+|step-\d+|(message|run|said)-\d+)$/.test(anchor) ? 'review-talk' : undefined
+}
 
 // The review as an item page; `fixed` stands in for the loaded detail, activity and MR description versions.
 export function ReviewPage({
@@ -865,22 +1042,23 @@ export function ReviewPage({
   const { data, err, reload } = fixed ? { ...polled, data: fixed.detail, err: '' } : polled
   const url = data?.url || c?.mr || ''
   const pick = c?.state === 'asking' && levelOf(c) === LevelReview
-  const asked = c && pick ? openPick(c) : undefined
+  const asked = pickOf(c)
+  const open = askOfReview(c)
   const ctl = useReviewControls(c, data ?? undefined, fixed?.armClose, setActing, before)
   const { rows, links, pending: textsPending } = useReviewTexts(c, data ?? undefined, panel, fixed?.docs)
   const win = useItemBanter(c, rows, fixed?.banter)
-  useAnchorFlash(talkFold, !pending && !textsPending && win.ready)
+  useAnchorFlash(foldOfAnchor, !pending && !textsPending && win.ready)
+  const diff = c && <ReviewDiff id={c.id} rev={data?.reviewed_sha || c.sha} />
   const blocks = (
     <>
-      {c && !panel && !before && <DecidedLine c={c} />}
       {acting && <StepNote key={actKey(acting)} act={acting} onClose={() => setActing(null)} />}
       {c && <UnreadReplies c={c} again={ctl.again} onAct={setActing} />}
-      {c && asked && (
+      {c && open && (
         <div className={clsx(panel && 'border-b border-line p-3')}>
-          <PickBox c={c} />
+          {asked ? <PickBox c={c} /> : <StandingAsk key={open.id} c={c} ask={open} />}
         </div>
       )}
-      {err && <div className="px-3 py-2 text-[13px] text-fail">{err}</div>}
+      {err && <div className="px-3 py-2 text-body text-fail">{err}</div>}
       {!data && <Skeleton failed={!!err} />}
       {data && (
         <Findings
@@ -894,6 +1072,7 @@ export function ReviewPage({
           reload={() => void reload()}
         />
       )}
+      {panel && diff}
       {c && <EarlierReplies c={c} />}
       {c && <Steps c={c} pending={pending} err={fullErr} />}
       <Section id="review-activity" title="Activity">
@@ -906,38 +1085,41 @@ export function ReviewPage({
   )
   return (
     <div className="flex flex-col">
-      <div className={clsx(panel && 'px-3 pt-2')}>
-        {before ? (
-          <PageHead
-            title={c?.title ?? url ?? id}
-            icon={GitPullRequest}
-            wrap
-            right={url && <OpenBtn href={url} title="Open the MR" />}
-            meta={<Meta items={[c?.extra?.author, shortRepo(c?.repo ?? data?.repo), ...totalsOf(c?.stats, now)]} />}
-          />
-        ) : (
-          <ReviewItemHead
-            c={c}
-            ctl={ctl}
-            url={url}
-            title={c?.title ?? url ?? id}
-            now={now}
-            shown={fixed?.shown}
-            links={links}
-          />
-        )}
-      </div>
-      {(panel || before) && <ReviewHero c={c} ctl={ctl} old={before} />}
+      <PageTop
+        head={
+          <div className={clsx(panel && 'px-3 pt-2')}>
+            {before ? (
+              <PageHead
+                title={c?.title ?? url ?? id}
+                icon={GitPullRequest}
+                wrap
+                right={url && <OpenBtn href={url} title="Open the MR" />}
+                meta={<Meta items={[c?.extra?.author, shortRepo(c?.repo ?? data?.repo), ...totalsOf(c?.stats, now)]} />}
+              />
+            ) : (
+              <ReviewItemHead
+                c={c}
+                ctl={ctl}
+                url={url}
+                title={c?.title ?? url ?? id}
+                now={now}
+                shown={fixed?.shown}
+                links={links}
+              />
+            )}
+          </div>
+        }
+        hero={<ReviewHero c={c} ctl={ctl} old={before} />}
+      />
       {panel ? (
         <div className="flex min-w-0 flex-col">
           {blocks}
           {talk}
         </div>
       ) : (
-        <div className="grid min-w-0 items-start gap-4 @5xl:grid-cols-2">
-          <div className="flex min-w-0 flex-col gap-4">{blocks}</div>
-          <div className="min-w-0">{talk}</div>
-        </div>
+        <PageBody side={talk} full={diff}>
+          {blocks}
+        </PageBody>
       )}
     </div>
   )

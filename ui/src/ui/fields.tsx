@@ -43,7 +43,7 @@ function Json({ text }: { text: string }) {
   return (
     <div className="relative min-w-0">
       <Fold>
-        <pre className="pr-8 text-[12px] break-all whitespace-pre-wrap">{text}</pre>
+        <pre className="pr-8 text-12 break-all whitespace-pre-wrap">{text}</pre>
       </Fold>
       <button
         type="button"
@@ -76,8 +76,8 @@ function Value({ f }: { f: Field }): ReactNode {
 function Row({ f }: { f: Field }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5 px-4 py-1.5 @md:grid @md:grid-cols-[9rem_minmax(0,1fr)] @md:gap-3">
-      <dt className="font-mono text-[11.5px] break-all text-mute">{f.key}</dt>
-      <dd className="min-w-0 font-mono text-[12px]">
+      <dt className="font-mono text-meta break-all text-mute">{f.key}</dt>
+      <dd className="min-w-0 font-mono text-12">
         <Value f={f} />
       </dd>
     </div>
@@ -102,7 +102,7 @@ export function Fields({ id, title = 'Fields', fields }: { id: string; title?: s
           type="button"
           aria-expanded={showEmpty}
           onClick={() => setShowEmpty(!showEmpty)}
-          className="block w-full cursor-pointer border-t border-line px-4 py-1.5 text-left text-[12px] text-mute hover:bg-hover hover:text-fg"
+          className="block w-full cursor-pointer border-t border-line px-4 py-1.5 text-left text-12 text-mute hover:bg-hover hover:text-fg"
         >
           {showEmpty ? 'Hide empty' : `Show empty ${empty.length}`}
         </button>

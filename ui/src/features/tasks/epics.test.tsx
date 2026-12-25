@@ -69,6 +69,14 @@ describe('OpenEpics', () => {
     expect(init?.body instanceof URLSearchParams && init.body.get('args')).toBe('{"task":"E-9"}')
   })
 
+  it('says why a blocked epic cannot be taken', () => {
+    const why = 'its research chat is open'
+    render(<OpenEpics rows={[{ ...free, why, can: {} }]} />)
+    fireEvent.click(screen.getByRole('button', { name: /Epics not taken/ }))
+    expect(screen.getByRole('button', { name: /^Take into work/ }).textContent).toBe(`Take into work (${why})`)
+    expect(screen.getByText(why, { selector: 'p' })).toBeTruthy()
+  })
+
   it('draws the Jira block with no led epic', () => {
     render(
       <BoardFixture value={testBoard({ open_epics: [free] })}>
@@ -121,10 +129,40 @@ describe('Epics', () => {
   })
 
   it('marks an epic whose tasks are all done for release', () => {
-    const all: TaskRow = { ...epic, key: 'E-2', epic: { done: 1, total: 1, children: [child('K-9', { done: true })] } }
+    const all: TaskRow = {
+      ...epic,
+      key: 'E-2',
+      can: { release: true },
+      epic: { done: 1, total: 1, children: [child('K-9', { done: true })] },
+    }
     render(<Epics rows={[epic, all]} />)
     const lines = screen.getAllByRole('link', { name: /^E-/ }).map(a => a.textContent)
     expect(lines).toEqual(['E-2', 'E-1'])
-    expect(screen.getByText('release')).toBeTruthy()
+    // In the panel the button alone says it.
+    expect(screen.queryByText('release')).toBeNull()
+    expect(screen.getByRole('button', { name: /Release/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Purge/ })).toBeNull()
+  })
+
+  it('offers Purge only when allowed and reads a held release', () => {
+    const done = { done: 1, total: 1, children: [child('K-9', { done: true })] }
+    render(
+      <Epics
+        rows={[
+          { ...epic, key: 'E-2', hold: ['Next item #1'], epic: done },
+          { ...epic, key: 'E-3', can: { purge: true } },
+        ]}
+      />,
+    )
+    expect(screen.getByText('release held').closest('[title]')?.getAttribute('title')).toBe('Next item #1')
+    expect(screen.getAllByRole('button', { name: /Purge/ })).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: /Release/ })).toBeNull()
+  })
+
+  it('keeps a line that waits on the user over release held', () => {
+    const done = { done: 1, total: 1, children: [child('K-9', { done: true })] }
+    render(<Epics rows={[{ ...epic, hold: ['x'], tone: 'you', line: 'asks you', epic: done }]} />)
+    expect(screen.getByText('asks you')).toBeTruthy()
+    expect(screen.queryByText('release held')).toBeNull()
   })
 })

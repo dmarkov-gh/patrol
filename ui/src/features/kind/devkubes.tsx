@@ -10,7 +10,7 @@ function Queue({ r }: { r: DevkubeRow }) {
   const list = r.waiting ?? []
   if (!list.length) return null
   return (
-    <div className="text-[11.5px] leading-snug break-words text-mute">
+    <div className="text-meta leading-snug break-words text-mute">
       waiting{' '}
       {list.map((w, n) => (
         <span key={w.task}>

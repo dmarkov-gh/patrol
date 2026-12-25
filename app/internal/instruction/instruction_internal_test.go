@@ -1168,6 +1168,41 @@ func TestDeleteToldOfRemoval(t *testing.T) {
 	}
 }
 
+func TestDeleteLeavesTrace(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	w := newInstructions(t)
+
+	id, err := w.Add(ctx, "x", "why", aPlain, nil, "user", false)
+	noErr(t, err)
+	noErr(t, w.Delete(ctx, id))
+
+	var got []string
+
+	rows, err := w.db.QueryContext(ctx, `SELECT concat_ws('|', actor, text, payload ->> '$.instruction', payload ->> '$.target',
+		payload ->> '$.state', payload ->> '$.source', payload ->> '$.detail') FROM event WHERE kind = 'instruction.removed'`)
+	noErr(t, err)
+
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var s string
+
+		noErr(t, rows.Scan(&s))
+		got = append(got, s)
+	}
+
+	noErr(t, rows.Err())
+
+	if want := []string{fmt.Sprintf("user|x|%d|%s|on|user|why", id, aPlain)}; !slices.Equal(got, want) {
+		t.Fatalf("events\n got %q\nwant %q", got, want)
+	}
+
+	if next := add(t, w, "y", aPlain, false); next <= id {
+		t.Fatalf("id %d after the deleted %d", next, id)
+	}
+}
+
 // A task's research chat reads what its planner reads, with the task's repos, and is left out of an edit's audience; a chat
 // without a task reads nothing.
 func TestForSessionTaskChat(t *testing.T) {

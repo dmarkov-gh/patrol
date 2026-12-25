@@ -1459,7 +1459,7 @@ func checkBlock(t *testing.T, name string) blockShape {
 	return got
 }
 
-func TestSchemaOffersAsksButNotToTheRenovator(t *testing.T) {
+func TestSchemaOffersAsks(t *testing.T) {
 	t.Parallel()
 
 	checkBlock(t, features.OutputAsks)

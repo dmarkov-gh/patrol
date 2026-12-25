@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -65,6 +66,167 @@ func TestStoreChecksCapabilities(t *testing.T) {
 	r := st.Read()
 	if _, err := r.ExecContext(t.Context(), `DELETE FROM mine`); !errors.Is(err, features.ErrCapability) {
 		t.Fatalf("write on a read connection = %v", err)
+	}
+
+	const upsert = ` (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET id = excluded.id`
+
+	if _, err := db.ExecContext(t.Context(), `CREATE UNIQUE INDEX mine_id ON mine (id)`); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := w.ExecContext(t.Context(), `INSERT INTO mine`+upsert); err != nil {
+		t.Fatalf("own upsert: %v", err)
+	}
+
+	if _, err := w.ExecContext(t.Context(), `INSERT INTO other`+upsert); !errors.Is(err, features.ErrCapability) || !strings.Contains(err.Error(), "other") {
+		t.Fatalf("foreign upsert = %v, want a refusal naming other", err)
+	}
+}
+
+func TestStoreChecksEveryTable(t *testing.T) {
+	t.Parallel()
+
+	db := openMem(t)
+	owns := func(table string) bool { return table == "mine" }
+	w := features.NewStore("probe", []features.Capability{features.CapStoreOwn}, owns, db, db, nil).Write()
+
+	refused := []string{
+		`SELECT 1 FROM mine, other`,
+		`SELECT 1 FROM mine AS a, other b`,
+		`SELECT 1 FROM (SELECT id FROM mine) s, other`,
+		`SELECT 1 FROM mine JOIN mine m ON m.id = mine.id, other`,
+		`SELECT 1 FROM (mine, other)`,
+		`SELECT 1 FROM mine window, other`,
+		`SELECT 1 FROM "other"`,
+		"SELECT 1 FROM `other`",
+		`SELECT 1 FROM [other]`,
+		`SELECT 1 FROM 'other'`,
+		`SELECT 1 FROM main.other`,
+		`SELECT 1 FROM main."other"`,
+		`SELECT 1 FROM mine JOIN "other"`,
+		`SELECT 1 FROM mine JOIN mine m, other`,
+		`INSERT INTO "other" VALUES (1)`,
+		`UPDATE [other] SET id = 1`,
+		"UPDATE OR IGNORE `other` SET id = 1",
+		`SELECT 1 FROM mine WHERE 'a' IN other`,
+		`SELECT 1 FROM mine WHERE 'a' NOT IN "other"`,
+		`SELECT 1 FROM mine WHERE 'a' IN main.other`,
+		`CREATE TABLE mine (id INTEGER REFERENCES other (id))`,
+		`SELECT 1 FROM json_each(?), other`,
+	}
+
+	for _, q := range refused {
+		if _, err := w.ExecContext(t.Context(), q, "[]"); !errors.Is(err, features.ErrCapability) || !strings.HasSuffix(err.Error(), " on other") {
+			t.Errorf("%s: err = %v, want a refusal naming other", q, err)
+		}
+	}
+
+	allowed := []string{
+		`SELECT 1 FROM mine WHERE id IN (?, ?)`,
+		`SELECT 1 FROM mine WHERE id IN (SELECT id FROM mine)`,
+		`SELECT value FROM json_each(?)`,
+		`DELETE FROM mine WHERE id IN (SELECT value FROM json_each(?))`,
+		`INSERT INTO mine (id) SELECT value FROM json_each(?)`,
+		`INSERT INTO mine (id) SELECT id FROM mine WHERE EXISTS (SELECT 1 FROM mine)`,
+		`SELECT count(*) OVER w FROM mine WINDOW w AS (ORDER BY id)`,
+		`SELECT 'from other' FROM mine /* from other */ -- from other`,
+		`SELECT id IS NOT DISTINCT FROM other FROM (SELECT id, id AS other FROM mine)`,
+		`SELECT id FROM mine ORDER BY id, id`,
+	}
+
+	for _, q := range allowed {
+		args := make([]any, strings.Count(q, "?"))
+		for i := range args {
+			args[i] = "[]"
+		}
+
+		if _, err := w.ExecContext(t.Context(), q, args...); err != nil {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+
+	// SQLite rejects the eight columns of json_each after IN, so only the check is asserted.
+	if _, err := w.ExecContext(t.Context(), `SELECT 1 FROM mine WHERE id IN json_each(?)`, "[]"); errors.Is(err, features.ErrCapability) {
+		t.Errorf("IN json_each: %v", err)
+	}
+}
+
+func TestStoreChecksEveryWrite(t *testing.T) {
+	t.Parallel()
+
+	db := openMem(t)
+	owns := func(table string) bool { return strings.HasPrefix(table, "mine") }
+	conn := func(caps ...features.Capability) *features.Store {
+		return features.NewStore("probe", caps, owns, db, db, nil)
+	}
+	reader := conn(features.CapStoreOwn, features.CapStoreRead)
+	writer := conn(features.CapStoreOwn, features.CapStoreRead, features.CapStoreWrite)
+
+	refused := func(c features.Conn, q, want string) {
+		t.Helper()
+
+		if _, err := c.ExecContext(t.Context(), q); !errors.Is(err, features.ErrCapability) || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("%q: err = %v, want a refusal ending %q", q, err, want)
+		}
+	}
+
+	for _, q := range []string{
+		"DELETE\nFROM other",
+		`WITH x AS (SELECT 1) DELETE FROM other`,
+		`/* c */ DELETE FROM other`,
+		"-- c\nDELETE FROM other",
+		`SELECT 1; DELETE FROM other`,
+	} {
+		refused(reader.Write(), q, "lacks store.write on other")
+		refused(writer.Write(), q, "lacks store.delete on other")
+		refused(reader.Read(), q, "(read connection)")
+	}
+
+	for _, q := range []string{
+		`CREATE INDEX i ON other (id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS main.i ON other (id)`,
+		`CREATE TRIGGER g AFTER INSERT ON other BEGIN SELECT 1; END`,
+		`CREATE TEMP TRIGGER IF NOT EXISTS g BEFORE UPDATE OF id ON main.other BEGIN SELECT 1; END`,
+		`CREATE TEMPORARY TRIGGER g AFTER UPDATE ON other BEGIN SELECT 1; END`,
+	} {
+		refused(reader.Write(), q, "lacks store.write on other")
+		refused(reader.Read(), q, "(read connection)")
+	}
+
+	for q, name := range map[string]string{
+		`DROP INDEX theirs`:                 "theirs",
+		`DROP TRIGGER main.theirs`:          "theirs",
+		`DROP VIEW IF EXISTS theirs`:        "theirs",
+		"SELECT 1;\nDROP\nINDEX \"theirs\"": "theirs",
+	} {
+		refused(reader.Write(), q, "lacks store.write on "+name)
+		refused(reader.Read(), q, "(read connection)")
+	}
+
+	for _, q := range []string{
+		`PRAGMA user_version = 1`,
+		`ATTACH ':memory:' AS a`,
+		`DETACH a`,
+		`VACUUM`,
+		`/* c */ REINDEX`,
+		`SELECT 1; VACUUM`,
+	} {
+		refused(reader.Write(), q, "lacks store.write")
+		refused(reader.Read(), q, "(read connection)")
+	}
+
+	for _, q := range []string{
+		`SELECT replace('delete', 'd', 'D') FROM mine`,
+		`SELECT 'drop', id AS "update" FROM mine /* delete */ -- vacuum`,
+		`CREATE INDEX IF NOT EXISTS mine_i ON mine (id)`,
+		`CREATE TRIGGER mine_g AFTER UPDATE ON mine BEGIN SELECT 1; END`,
+		`CREATE TRIGGER mine_of AFTER UPDATE OF id ON mine BEGIN SELECT 1; END`,
+		`DROP TRIGGER mine_g`,
+		`DROP INDEX IF EXISTS mine_i`,
+	} {
+		if _, err := reader.Write().ExecContext(t.Context(), q); err != nil {
+			t.Errorf("%q: %v", q, err)
+		}
 	}
 }
 

@@ -76,12 +76,28 @@ func openEpics(b *Board, browse string) []web.OpenEpic {
 			continue
 		}
 
-		start := !busy(b.Actions, t.Key) && wind[t.Key] == "" && t.Chat == ""
+		why := startWhy(b, t, wind)
 		out = append(out, web.OpenEpic{Key: t.Key, URL: browseOf(browse, t.Key), Summary: cmp.Or(t.Summary, t.Key),
-			Status: status, Act: actOf(b.Actions, t.Key), Can: web.Cans{dispatch.CmdStart: start}})
+			Why: why, Status: status, Act: actOf(b.Actions, t.Key), Can: web.Cans{dispatch.CmdStart: why == ""}})
 	}
 
 	return out
+}
+
+// startWhy is why patrol cannot start the task now; "" when it can.
+func startWhy(b *Board, t *tasks.Task, wind map[string]string) string {
+	switch {
+	case busy(b.Actions, t.Key):
+		a := b.Actions[t.Key]
+
+		return a.Cmd + " is " + a.State
+	case wind[t.Key] != "":
+		return "stopping: " + wind[t.Key]
+	case t.Chat != "":
+		return "its research chat is open"
+	}
+
+	return ""
 }
 
 // winding is what each task with a stopping session says of it.
@@ -162,11 +178,11 @@ func groupNames(groups map[string][]web.TaskRow, order []string) []string {
 func taskRow(b *Board, t *tasks.Task, in taskInfo) (string, web.TaskRow) {
 	status, group := taskStatus(t, b.Statuses.Start)
 	stage := deref(t.Stage)
-	shown, waits := shownStage(stage, b.Holds[t.Key])
+	shown, waits := shownStage(t, &b.Statuses, b.Holds[t.Key])
 	row := web.TaskRow{Key: t.Key, URL: browseOf(in.browse, t.Key), Summary: cmp.Or(t.Summary, t.Key), Status: status,
 		Line: cmp.Or(waits, shown, string(toneIdle)), Stage: shown, Tone: cmp.Or(stageTone()[shown], toneIdle), Planner: t.Planner,
 		NoCard: !t.Card, Stopped: t.Stopped, Run: string(t.Run), Chat: t.Chat,
-		NoTask: card.IsNoTask(t.Key), Stopping: in.wind[t.Key], Workers: len(t.Steps), Ctx: in.ctx[t.Key],
+		NoTask: card.IsNoTask(t.Key), Closed: b.Statuses.IsDone(status), Stopping: in.wind[t.Key], Workers: len(t.Steps), Ctx: in.ctx[t.Key],
 		News: in.news[t.Key], Act: actOf(b.Actions, t.Key), Runs: b.TaskRuns[t.Key]}
 
 	taskWatch(b, &row)
@@ -176,10 +192,9 @@ func taskRow(b *Board, t *tasks.Task, in taskInfo) (string, web.TaskRow) {
 	}
 
 	if waits != "" {
-		held := status != b.Statuses.Start && !b.Statuses.IsDone(status)
 		row.Tone = toneIdle
 
-		if waits == nextLine && !held {
+		if tickDue(t, &b.Statuses, b.Holds[t.Key]) {
 			row.Tone = toneYou
 		}
 	}
@@ -207,7 +222,7 @@ func taskRow(b *Board, t *tasks.Task, in taskInfo) (string, web.TaskRow) {
 		row.Trees = append(row.Trees, web.WorktreeRow{Repo: path.Base(w.Repo), Dir: w.Repo, Branch: w.Branch, Path: w.Path})
 	}
 
-	if slices.Contains(release.Releasable(), stage) {
+	if waits != "" || slices.Contains(release.Releasable(), stage) || t.EpicFinished(&b.Statuses) {
 		row.Hold = b.Holds[t.Key]
 	}
 
@@ -227,6 +242,13 @@ func taskCan(b *Board, t *tasks.Task, row *web.TaskRow, status, stage string) ma
 	}
 	stopCan(can, t, row, free, stage)
 	endCan(can, row, idle, b.Statuses.IsDone(status), stage, row.Hold)
+	can[dispatch.CmdRelease] = can[dispatch.CmdRelease] && !t.Foreign
+
+	// A running planner does not forbid an epic's release, which ends it.
+	if t.Epic {
+		can[dispatch.CmdRelease] = t.EpicFinished(&b.Statuses) && idle && len(row.Hold) == 0
+		can[dispatch.CmdPurge] = can[dispatch.CmdPurge] && t.Led
+	}
 
 	return can
 }

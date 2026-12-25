@@ -51,6 +51,16 @@ func JiraSocket() (string, error) {
 	return filepath.Join(state, "jira.sock"), nil
 }
 
+// DBSocket is where the running patrol answers `patrol db`.
+func DBSocket() (string, error) {
+	state, err := StateDir()
+	if err != nil {
+		return "", fmt.Errorf("db socket: %w", err)
+	}
+
+	return filepath.Join(state, "db.sock"), nil
+}
+
 // RuntimeSocket is where the running patrol answers the CLI's runtime read.
 func RuntimeSocket() (string, error) {
 	state, err := StateDir()
@@ -69,6 +79,26 @@ func ActSocket() (string, error) {
 	}
 
 	return filepath.Join(state, "act.sock"), nil
+}
+
+// ViewSocket is where the running patrol mints a chat's URL of the read-only page view.
+func ViewSocket() (string, error) {
+	state, err := StateDir()
+	if err != nil {
+		return "", fmt.Errorf("view socket: %w", err)
+	}
+
+	return filepath.Join(state, "view.sock"), nil
+}
+
+// LandedSocket is where the running patrol serves an expert call the pages of a landed issue.
+func LandedSocket() (string, error) {
+	state, err := StateDir()
+	if err != nil {
+		return "", fmt.Errorf("landed socket: %w", err)
+	}
+
+	return filepath.Join(state, "landed.sock"), nil
 }
 
 // Send drops a command for the running patrol into its inbox, for tools that cannot type into its terminal.
@@ -101,7 +131,7 @@ func Send(line string) error {
 func inboxCommands() []string {
 	return []string{
 		dispatch.CmdStart, dispatch.CmdChat, dispatch.CmdRefresh, dispatch.CmdHome, dispatch.CmdCard,
-		dispatch.CmdFocus, dispatch.CmdConsole, dispatch.CmdWide, dispatch.CmdShow, dispatch.CmdBrowse,
+		dispatch.CmdFocus, dispatch.CmdConsole, dispatch.CmdBridge, dispatch.CmdShow, dispatch.CmdBrowse,
 		dispatch.CmdPanel, dispatch.CmdSeen, dispatch.CmdPark, dispatch.CmdResume,
 		dispatch.CmdReload, dispatch.CmdStop, dispatch.CmdTaskResume, dispatch.CmdQuit, dispatch.CmdAgentChat, dispatch.CmdReset,
 		dispatch.CmdDump, dispatch.CmdFeature, dispatch.CmdProfileCapture,

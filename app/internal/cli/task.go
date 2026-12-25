@@ -239,7 +239,28 @@ func (c *TaskDesign) Run(k *Ctx) error {
 	return err
 }
 
-// resolveDesign sets each part's repo to its full path, then rechecks the specs for a branch named by two spellings.
+// resolveUI sets the part's released UI to its full path and refuses one kind.devkube.hosts does not put on the part's repo.
+func resolveUI(a *app.App, s *tracker.PartSpec) error {
+	if s.UI == "" {
+		return nil
+	}
+
+	path, err := resolveRepo(a, s.UI)
+	if err != nil {
+		return fmt.Errorf("part %s ui: %w", s.Name, err)
+	}
+
+	noteExpanded(s.UI, path)
+	s.UI = path
+
+	if h, ok := a.Devkube.Hosts[path]; !ok || h.Repo != s.Repo {
+		return fmt.Errorf("%w: part %s ui: kind.devkube.hosts has no entry for %s with the host repo %s", errUsage, s.Name, path, s.Repo)
+	}
+
+	return nil
+}
+
+// resolveDesign sets each part's repo and ui to its full path, then rechecks the specs for a branch named by two spellings.
 func resolveDesign(a *app.App, d *tasks.Design) error {
 	for k := range d.Parts {
 		s := &d.Parts[k]
@@ -251,6 +272,10 @@ func resolveDesign(a *app.App, d *tasks.Design) error {
 
 		noteExpanded(s.Repo, path)
 		s.Repo = path
+
+		if err := resolveUI(a, s); err != nil {
+			return err
+		}
 	}
 
 	return a.Tracker.CheckSpecs(d.Parts)
@@ -770,7 +795,7 @@ func printHolds(holds []string) {
 // moveText is the stage's move and until lines; a held done task is offered no release.
 func moveText(stage string, holds []string) string {
 	if stage == tasks.StageDone && len(holds) > 0 {
-		return "move: patrol — the task stays in work while a hold line below stands; the planner closes or drops its open " +
+		return "move: patrol — the task stays in work while a hold line below stands; the user ticks or drops its open " +
 			"Next items\nuntil: the hold lines clear"
 	}
 

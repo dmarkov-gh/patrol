@@ -46,7 +46,7 @@ type Runtime interface {
 	InstallArgv(h *devkube.Host, w string) []string
 	// WatchArgv starts the detached watch container with only the worktree w mounted.
 	WatchArgv(h *devkube.Host, w string) []string
-	// MakeListArgv lists the ids of the running containers of the make run.
+	// MakeListArgv lists the running containers of the make run, an `id name` line each.
 	MakeListArgv(run string) []string
 	// TopArgv lists the processes of the container, under a header line.
 	TopArgv(id string) []string

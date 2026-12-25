@@ -24,16 +24,23 @@ type (
 
 // The kinds, states, category and origin a feature names.
 const (
-	EventState        = tracker.EventState
-	KindIssue         = tracker.KindIssue
-	KindPart          = tracker.KindPart
-	KindReview        = tracker.KindReview
-	StateLanded       = tracker.StateLanded
-	StateDone         = tracker.StateDone
-	StateWontfix      = tracker.StateWontfix
-	StateMerged       = tracker.StateMerged
-	CategoryKnowledge = tracker.CategoryKnowledge
-	OriginSteward     = tracker.OriginSteward
+	EventState          = tracker.EventState
+	EventAsked          = tracker.EventAsked
+	EventAnswered       = tracker.EventAnswered
+	EventDeputyVerdict  = tracker.EventDeputyVerdict
+	EventPrepared       = tracker.EventPrepared
+	EventDeputyLevel    = tracker.EventDeputyLevel
+	EventDeputyTold     = tracker.EventDeputyTold
+	EventDeputyStanding = tracker.EventDeputyStanding
+	KindIssue           = tracker.KindIssue
+	KindPart            = tracker.KindPart
+	KindReview          = tracker.KindReview
+	StateLanded         = tracker.StateLanded
+	StateDone           = tracker.StateDone
+	StateWontfix        = tracker.StateWontfix
+	StateMerged         = tracker.StateMerged
+	CategoryKnowledge   = tracker.CategoryKnowledge
+	OriginSteward       = tracker.OriginSteward
 )
 
 // SettledStates are the states an item ends in.

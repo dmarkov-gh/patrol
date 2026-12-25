@@ -27,20 +27,6 @@ func (d desk) CommentTask(ctx context.Context, key, text string, images, docs []
 	return err
 }
 
-// AnswerTask stores the user's answer to the planner's open question and sends it to the planner, which gets it at once while it waits,
-// else at its next start.
-func (d desk) AnswerTask(ctx context.Context, key string, id int64, option, text string, images, docs []tracker.Blob) error {
-	if !taskKey.MatchString(key) {
-		return fmt.Errorf("bad key %q", key)
-	}
-
-	if err := tracker.CheckUploads(images, docs); err != nil {
-		return err
-	}
-
-	return d.p.tasks.Answer(ctx, key, id, option, text, uploads(images, docs)...)
-}
-
 // ChatFiles stores a new chat's uploads under shared/tmp, which the task-scratch reclaim sweeps, and returns their paths
 // from the repo root, the chat's cwd, images first.
 func (d desk) ChatFiles(images, docs []tracker.Blob) ([]string, error) {

@@ -94,7 +94,8 @@ func (p *Patrol) askExpert(ctx context.Context, d session.Detacher, c *expert.Ca
 	start := time.Now()
 	name := fmt.Sprintf("%s:%s:%d", expert.SessionPrefix, c.Agent, start.UnixNano())
 	log := p.paths.RunPath("asks", fmt.Sprintf("%s-%d.jsonl", c.Agent, start.UnixNano()))
-	model := p.sessions.Models().AgentProfile(c.Agent).Model
+
+	timeout := p.cfg.Experts.Timeout
 
 	browser, dir := "", ""
 	if session.AgentBrowser(p.paths.Root, c.Agent) {
@@ -106,6 +107,15 @@ func (p *Patrol) askExpert(ctx context.Context, d session.Detacher, c *expert.Ca
 		}
 
 		prompt += "\n\nShots dir: " + dir
+
+		pages, waited, release := p.landedPages(ctx, c.Caller.Item)
+		defer release()
+
+		if pages != "" {
+			prompt += "\n" + pages
+		}
+
+		timeout -= waited
 	}
 
 	workspace := ""
@@ -113,21 +123,10 @@ func (p *Patrol) askExpert(ctx context.Context, d session.Detacher, c *expert.Ca
 		workspace, _ = cmux.BrowserWorkspace(ctx) // cmux reports the failure; the ask runs without the workspace
 	}
 
-	r, err := p.sessions.Resolve(&session.LaunchSpec{Role: c.Agent, Kind: roles.Ask, Name: name,
-		Servers: model.MCP, Browser: browser, BrowserDir: dir, BrowserWorkspace: workspace})
-	if err != nil {
-		return fmt.Errorf("ask settings: %w", err)
-	}
-
-	args := claude.Launch(p.sessions.Roles(), c.Agent, claude.Headless, &claude.Params{Cause: roles.Ask, Model: model.Model,
-		Effort: model.Effort, Name: name, Schema: expert.Schema(), Settings: r.Settings, MCP: r.MCP, Browser: browser != "", Stream: true})
 	// A call runs on its caller's profile; one without a caller session routes by its area.
-	s := &session.Session{Name: name, Kind: session.KindStep, Cwd: p.paths.Root, Caller: c.Caller.Session,
-		Profile: p.sessions.ProfileOf(ctx, c.Caller.Session)}
-
-	out, err := session.RunHeadless(ctx, d, s, args, prompt, log,
-		session.Bounds{Timeout: p.cfg.Experts.Timeout, Poll: poll, Tokens: p.cfg.Experts.Tokens},
-		func() error {
+	out, err := p.runAsk(ctx, d, &headlessAsk{agent: c.Agent, name: name, prompt: prompt, schema: expert.Schema(), log: log,
+		caller: c.Caller.Session, profile: p.sessions.ProfileOf(ctx, c.Caller.Session), browser: browser, browserDir: dir,
+		workspace: workspace, timeout: timeout, poll: poll, opened: func() error {
 			id, oerr := p.openCall(ctx, c, name)
 			if oerr != nil {
 				return fmt.Errorf("ask question: %w", oerr)
@@ -136,7 +135,7 @@ func (p *Patrol) askExpert(ctx context.Context, d session.Detacher, c *expert.Ca
 			c.Delivery = id
 
 			return nil
-		})
+		}})
 	// What follows records a call that ran, whether or not its caller still waits.
 	ctx = context.WithoutCancel(ctx)
 
@@ -150,6 +149,10 @@ func (p *Patrol) askExpert(ctx context.Context, d session.Detacher, c *expert.Ca
 		return errors.Join(err, p.settleCall(ctx, c))
 	}
 
+	if lerr := dropLogImages(log); lerr != nil {
+		p.board.Errorf(ctx, "ask-log", "  ask %s: %v", c.Agent, lerr)
+	}
+
 	c.Fill(out.End, out.Tokens, out.Model, out.Result, max(1, int(time.Since(start).Round(time.Minute)/time.Minute)))
 	serr := p.settleCall(ctx, c)
 	p.fileAskIssues(ctx, c)
@@ -157,6 +160,51 @@ func (p *Patrol) askExpert(ctx context.Context, d session.Detacher, c *expert.Ca
 	_, rerr := journal.Record(ctx, p.db, c.Event(name))
 
 	return errors.Join(serr, rerr)
+}
+
+// headlessAsk is one headless run of an agent within the experts bounds; judge narrows it to an approver's of the deputy.
+type headlessAsk struct {
+	agent, name, prompt, schema, log string
+	caller, profile                  string // the calling session, and the profile the run takes
+	browser, browserDir, workspace   string
+	timeout, poll                    time.Duration
+	judge                            bool
+	opened                           func() error
+}
+
+func (p *Patrol) runAsk(ctx context.Context, d session.Detacher, r *headlessAsk) (session.Outcome, error) {
+	model := p.sessions.Models().AgentProfile(r.agent).Model
+	if r.judge {
+		model.MCP = nil
+	}
+
+	set, err := p.sessions.Resolve(&session.LaunchSpec{Role: r.agent, Kind: roles.Ask, Name: r.name, Servers: model.MCP,
+		Browser: r.browser, BrowserDir: r.browserDir, BrowserWorkspace: r.workspace, Judge: r.judge})
+	if err != nil {
+		return session.Outcome{}, fmt.Errorf("ask settings: %w", err)
+	}
+
+	args := claude.Launch(p.sessions.Roles(), r.agent, claude.Headless, &claude.Params{Cause: roles.Ask, Model: model.Model,
+		Effort: model.Effort, Name: r.name, Schema: r.schema, Settings: set.Settings, MCP: set.MCP, Browser: r.browser != "", Stream: true})
+	if r.judge {
+		args = judgeArgs(args)
+	}
+
+	return session.RunHeadless(ctx, d, &session.Session{Name: r.name, Kind: session.KindStep, Cwd: p.paths.Root, Caller: r.caller,
+		Profile: r.profile}, args, r.prompt, r.log, session.Bounds{Timeout: r.timeout, Poll: r.poll, Tokens: p.cfg.Experts.Tokens}, r.opened)
+}
+
+func dropLogImages(log string) error {
+	data, err := os.ReadFile(log)
+	if err != nil {
+		return fmt.Errorf("call log: %w", err)
+	}
+
+	if err = os.WriteFile(log, claude.DropImages(data), 0o600); err != nil { //nolint:gosec // askExpert builds the path
+		return fmt.Errorf("call log: %w", err)
+	}
+
+	return nil
 }
 
 // fileAskIssues files the issues of c's answer for triage; a refused one is reported and kept on c.

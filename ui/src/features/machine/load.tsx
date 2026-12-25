@@ -66,7 +66,7 @@ export function loadSeries(samples: LoadPoint[]): Series[] {
 
 function SeriesRow({ s }: { s: Series }) {
   return (
-    <div data-series={s.key} className="flex items-center gap-3 px-4 py-1.5 text-[12px]">
+    <div data-series={s.key} className="flex items-center gap-3 px-4 py-1.5 text-12">
       <span className="w-20 flex-none text-mute">{s.label}</span>
       <Spark points={s.points} max={s.max} label={s.label} />
       <span className="w-20 flex-none text-right text-fg tabular-nums">{s.value}</span>
@@ -103,10 +103,10 @@ const size = (n: number) => (n < GIB ? Math.round(n / MIB) + ' MiB' : gib(n))
 
 function ProcRow({ p }: { p: LoadProc }) {
   return (
-    <div data-proc={p.pid} data-over={p.over || undefined} className="px-4 py-1.5 text-[12px]">
+    <div data-proc={p.pid} data-over={p.over || undefined} className="px-4 py-1.5 text-12">
       <div className="flex items-center gap-3">
         <span className="w-14 flex-none text-right text-fg tabular-nums">{p.cpu.toFixed(0)}%</span>
-        <Peek card={<span className="font-mono text-[11px] break-all">{p.command}</span>} block>
+        <Peek card={<span className="font-mono text-time break-all">{p.command}</span>} block>
           <span className="block truncate font-mono text-fg">{p.command}</span>
         </Peek>
         <span className="ml-auto flex-none text-mute">

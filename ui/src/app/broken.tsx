@@ -5,7 +5,7 @@ import { reconnect, useNow } from '../lib/store'
 import { Critter } from '../scene/critter'
 
 export const btn =
-  'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-[12px] font-medium hover:bg-hover'
+  'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-12 font-medium hover:bg-hover'
 
 export function Broken({ title, text, children }: { title: string; text?: string; children: ReactNode }) {
   return (
@@ -14,10 +14,8 @@ export function Broken({ title, text, children }: { title: string; text?: string
         <span className="robot-rock inline-block">
           <Critter kind="patrol" name="patrol" mood="asks" size={72} />
         </span>
-        <div className="text-[14px] font-semibold">{title}</div>
-        {text && (
-          <pre className="max-w-full font-mono text-[12px] break-words whitespace-pre-wrap text-fail">{text}</pre>
-        )}
+        <div className="text-14 font-semibold">{title}</div>
+        {text && <pre className="max-w-full font-mono text-12 break-words whitespace-pre-wrap text-fail">{text}</pre>}
         <div className="flex gap-2">{children}</div>
       </div>
     </div>
@@ -29,7 +27,7 @@ export function NarrowScreen({ width, target }: { width: number; target: number 
   return (
     <div role="alert" className="fixed inset-0 z-[70] flex flex-col justify-center overflow-auto bg-bg">
       <Broken title="Widen the window">
-        <div className="flex w-full max-w-56 flex-col items-center gap-2 text-center text-[12px] text-mute">
+        <div className="flex w-full max-w-56 flex-col items-center gap-2 text-center text-12 text-mute">
           <div className="flex flex-wrap items-center justify-center gap-2">
             <ArrowLeftRight className="size-3.5 flex-none" />
             <span className="font-mono">

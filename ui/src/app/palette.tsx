@@ -17,7 +17,7 @@ import { NAV, navIcon, navLabel } from './nav'
 import type { Board } from '../lib/types'
 
 const GROUP_HEADING =
-  '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-mute [&_[cmdk-group-heading]]:uppercase'
+  '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-label [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:tracking-wide [&_[cmdk-group-heading]]:text-mute [&_[cmdk-group-heading]]:uppercase'
 const words = (s: string) => s.toLowerCase().split(/\s+/).filter(Boolean)
 const atWordStart = (text: string, w: string) =>
   new RegExp('(^|[^\\p{L}\\p{N}])' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'u').test(text.toLowerCase())
@@ -58,7 +58,7 @@ const around = (text: string, search: string) => {
   }
 }
 const ITEM =
-  'flex min-h-9 items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] cursor-pointer data-[selected=true]:bg-hover'
+  'flex min-h-9 items-center gap-2.5 px-3 py-2 rounded-lg text-body cursor-pointer data-[selected=true]:bg-hover'
 
 export function Palette({
   open,
@@ -165,7 +165,7 @@ export function Palette({
           setIssuesAll(false)
         }}
         placeholder="Go to a task, a view, or run a command…"
-        className="h-12 w-full border-b border-line bg-transparent px-4 text-[14px] outline-none"
+        className="h-12 w-full border-b border-line bg-transparent px-4 text-14 outline-none"
       />
       <Command.List ref={ref} className={(panel ? 'max-h-[60vh]' : 'max-h-[70vh]') + ' scroll-py-8 overflow-auto'}>
         <TopFade show={top} />
@@ -209,7 +209,7 @@ export function Palette({
                 <span className="flex size-4 flex-none items-center justify-center">
                   <Dot tone={t.tone} />
                 </span>
-                <span className="flex-none font-mono text-[12px] whitespace-nowrap text-mute">{t.key}</span>
+                <span className="flex-none font-mono text-12 whitespace-nowrap text-mute">{t.key}</span>
                 <span className="truncate" title={t.summary}>
                   {t.summary}
                 </span>
@@ -246,7 +246,7 @@ export function Palette({
                     <span className="flex h-[19px] flex-none items-center">
                       <HardHat className="size-4 text-mute" />
                     </span>
-                    <span className="flex h-[19px] min-w-[4ch] flex-none items-center font-mono text-[12px] whitespace-nowrap text-mute">
+                    <span className="flex h-[19px] min-w-[4ch] flex-none items-center font-mono text-12 whitespace-nowrap text-mute">
                       #{i.id}
                     </span>
                     <span className="min-w-0">
@@ -254,7 +254,7 @@ export function Palette({
                         {first(i.text)}
                       </span>
                       {line && (
-                        <span className="line-clamp-2 text-[11.5px] text-mute">
+                        <span className="line-clamp-2 text-meta text-mute">
                           {line.before}
                           <span className="text-fg">{line.hit}</span>
                           {line.after}

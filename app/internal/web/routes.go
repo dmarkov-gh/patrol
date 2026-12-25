@@ -25,84 +25,87 @@ type route struct {
 }
 
 func (s *Server) routes() []route {
+	// local: phone access, the page's own posts, and board and dump, which carry the desktop's page token.
 	local := features.Entries{features.EntryLoopback}
-	// pocket: what the pocket page reads and posts; phoneact.go and phonepost.go check each post.
-	pocket := features.Entries{features.EntryLoopback, features.EntryTailnet}
+	// phone: the page as a paired phone reads and posts it; remote.go and passkey.go check each post.
+	phone := features.Entries{features.EntryLoopback, features.EntryTailnet}
 	tailnet := features.Entries{features.EntryTailnet}
 
 	return []route{
 		{"POST " + pairPath, local, s.pairStart},
 		{"POST " + approvePath, local, s.pairApprove},
 		{"POST " + cancelPath, local, s.pairCancel},
-		{"POST " + forgetPath, pocket, s.deviceForget},
+		{"POST " + forgetPath, phone, s.deviceForget},
 		{"POST " + claimPath, tailnet, s.pairClaim},
 		{"POST " + pollPath, tailnet, s.pairPoll},
 		{"POST " + webauthnOptionsPath, tailnet, s.onDevice(s.passkeyOptions)},
 		{"POST " + webauthnRegisterPath, tailnet, s.onDevice(s.passkeyRegister)},
 		{"POST " + webauthnChallengePath, tailnet, s.onDevice(s.passkeyChallenge)},
-		{appRoute, pocket, s.showApp},
-		{assetsRoute, pocket, s.asset},
-		{themeRoute, pocket, s.themeCSS},
+		{"POST " + pushSubscribePath, tailnet, s.onDevice(s.pushSubscribe)},
+		{"POST " + pushTestPath, phone, s.pushTest},
+		{"POST " + herePath, phone, s.here},
+		{appRoute, phone, s.showApp},
+		{assetsRoute, phone, s.asset},
+		{themeRoute, phone, s.themeCSS},
 		{"GET /patrol/api/board", local, s.boardJSON},
 		{"GET /patrol/api/dump", local, s.dumpJSON},
-		{"GET /patrol/api/card/{name}", local, s.cardJSON},
-		{"GET /patrol/api/stream", pocket, s.stream},
-		{"GET /patrol/api/journal", local, s.journalJSON},
-		{"GET /patrol/api/deliveries", local, s.deliveriesJSON},
-		{"GET /patrol/api/deliveries/window", local, s.deliveryWindowJSON},
-		{"GET /patrol/api/subscriptions", local, s.subscriptionsJSON},
-		{"GET /patrol/api/subscriptions/window", local, s.subscriptionWindowJSON},
-		{"GET /patrol/api/record/{table}/{id}", local, s.recordJSON},
-		{"GET /patrol/api/record/{table}/{id}/in/{src}/{col}", local, s.recordInJSON},
-		{"GET /patrol/api/tables", local, s.tablesJSON},
-		{"GET /patrol/api/tables/{table}", local, s.tableRowsJSON},
-		{"GET /patrol/api/job-runs", local, s.jobRunsJSON},
-		{"GET /patrol/api/check-runs", local, s.checkRunsJSON},
-		{"GET /patrol/api/feature/{name}/sessions", local, s.featureSessionsJSON},
-		{"GET /patrol/api/task/{key}", local, s.taskJSON},
-		{"GET /patrol/api/task/{key}/file/{name}", local, s.fileText},
-		{"GET /patrol/api/task/{key}/diff", local, s.diffJSON},
-		{"GET /patrol/api/research/{slug}/file/{name}", local, s.researchFile},
-		{"GET /patrol/api/prompt", local, s.promptText},
-		{"GET /patrol/api/agent/{name}/memory", local, s.memoryList},
-		{"GET /patrol/api/agent/{name}/memory/file", local, s.memoryText},
-		{"GET /patrol/api/config", local, s.configJSON},
-		{"GET /patrol/api/runtime", local, s.runtimeJSON},
-		{"GET /patrol/api/runtime/history", local, s.runtimeHistoryJSON},
-		{"GET /patrol/api/profiles", local, s.profilesJSON},
-		{"GET /patrol/api/profiles/{name}", local, s.profileJSON},
-		{"POST /patrol/api/wide", local, s.widePost},
+		{"GET /patrol/api/card/{name}", phone, s.cardJSON},
+		{"GET /patrol/api/stream", phone, s.stream},
+		{"GET /patrol/api/journal", phone, s.journalJSON},
+		{"GET /patrol/api/deliveries", phone, s.deliveriesJSON},
+		{"GET /patrol/api/deliveries/window", phone, s.deliveryWindowJSON},
+		{"GET /patrol/api/subscriptions", phone, s.subscriptionsJSON},
+		{"GET /patrol/api/subscriptions/window", phone, s.subscriptionWindowJSON},
+		{"GET /patrol/api/record/{table}/{id}", phone, s.recordJSON},
+		{"GET /patrol/api/record/{table}/{id}/in/{src}/{col}", phone, s.recordInJSON},
+		{"GET /patrol/api/calls", phone, s.callsJSON},
+		{"GET /patrol/api/tables", phone, s.tablesJSON},
+		{"GET /patrol/api/tables/{table}", phone, s.tableRowsJSON},
+		{"GET /patrol/api/job-runs", phone, s.jobRunsJSON},
+		{"GET /patrol/api/check-runs", phone, s.checkRunsJSON},
+		{"GET /patrol/api/feature/{name}/sessions", phone, s.featureSessionsJSON},
+		{"GET /patrol/api/task/{key}", phone, s.taskJSON},
+		{"GET /patrol/api/task/{key}/file/{name}", phone, s.fileText},
+		{"GET /patrol/api/task/{key}/diff", phone, s.diffJSON},
+		{"GET /patrol/api/research/{slug}/file/{name}", phone, s.researchFile},
+		{"GET /patrol/api/prompt", phone, s.promptText},
+		{"GET /patrol/api/agent/{name}/memory", phone, s.memoryList},
+		{"GET /patrol/api/agent/{name}/memory/file", phone, s.memoryText},
+		{"GET /patrol/api/config", phone, s.configJSON},
+		{"GET /patrol/api/runtime", phone, s.runtimeJSON},
+		{"GET /patrol/api/runtime/history", phone, s.runtimeHistoryJSON},
+		{"GET /patrol/api/profiles", phone, s.profilesJSON},
+		{"GET /patrol/api/profiles/{name}", phone, s.profileJSON},
 		{"POST /patrol/api/page-error", local, s.pageError},
-		{"POST /patrol/api/ask/{id}", pocket, s.askAnswer},
-		{"POST /patrol/api/instruction", local, s.instructionPost},
-		{"POST /patrol/api/instruction/edit", local, s.instructionEdit},
-		{"POST /patrol/api/instruction/note", local, s.instructionNote},
-		{"POST /patrol/api/instruction/approve", local, s.instructionApprove},
-		{"POST /patrol/api/instruction/reject", local, s.instructionReject},
-		{"POST /patrol/api/instruction/delete", local, s.instructionDelete},
-		{"POST " + issueNewPath, pocket, s.issueNew},
-		{"POST " + chatNewPath, local, s.chatNew},
-		{"GET /patrol/api/issue/{id}/file/{aid}", local, s.issueFile},
-		{"GET /patrol/api/issue/{id}/diff", local, s.issueDiff},
-		{"GET /patrol/api/issue/{id}", local, s.issueView},
-		{"GET /patrol/api/issue/{id}/banter", local, s.issueBanter},
-		{"GET /patrol/api/phone/issue/{id}", pocket, s.phoneIssue},
-		{"GET /patrol/api/phone/issue/{id}/file/{aid}", pocket, s.phoneIssueFile},
-		{"GET /patrol/api/area/{agent}/banter", local, s.areaBanter},
-		{"GET /patrol/api/item/{id}/docs/{kind}", local, s.itemDocs},
-		{"POST /patrol/api/task/{key}/comment", local, s.taskComment},
-		{"POST /patrol/api/task/{key}/ask/{id}", pocket, s.taskAsk},
-		{"GET /patrol/api/task/{key}/shared/{name}", local, s.sharedFile},
-		{"POST " + issueCommentPath, pocket, s.issueComment},
-		{"POST /patrol/api/area/{agent}/say", local, s.areaSay},
-		{"GET /patrol/api/area/message/{id}/file/{n}", local, s.areaFile},
-		{"GET /patrol/api/delivery/{id}/file/{n}", local, s.deliveryFile},
+		{"POST /patrol/api/ask/{id}", phone, s.askAnswer},
+		{"POST /patrol/api/instruction", phone, s.instructionPost},
+		{"POST /patrol/api/instruction/edit", phone, s.instructionEdit},
+		{"POST /patrol/api/instruction/note", phone, s.instructionNote},
+		{"POST /patrol/api/instruction/approve", phone, s.instructionApprove},
+		{"POST /patrol/api/instruction/reject", phone, s.instructionReject},
+		{"POST /patrol/api/instruction/delete", phone, s.instructionDelete},
+		{"POST " + issueNewPath, phone, s.issueNew},
+		{"POST " + chatNewPath, phone, s.chatNew},
+		{"GET /patrol/api/issue/{id}/file/{aid}", phone, s.issueFile},
+		{"GET /patrol/api/issue/{id}/diff", phone, s.issueDiff},
+		{"GET /patrol/api/issue/{id}", phone, s.issueView},
+		{"GET /patrol/api/issue/{id}/banter", phone, s.issueBanter},
+		{"GET /patrol/api/area/{agent}/banter", phone, s.areaBanter},
+		{"GET /patrol/api/item/{id}/docs/{kind}", phone, s.itemDocs},
+		{"POST /patrol/api/task/{key}/comment", phone, s.taskComment},
+		{"POST /patrol/api/task/{key}/ask/{id}", phone, s.taskAsk},
+		{"GET /patrol/api/task/{key}/shared/{name}", phone, s.sharedFile},
+		{"POST " + issueCommentPath, phone, s.issueComment},
+		{"POST /patrol/api/area/{agent}/say", phone, s.areaSay},
+		{"GET /patrol/api/area/message/{id}/file/{n}", phone, s.areaFile},
+		{"GET /patrol/api/delivery/{id}/file/{n}", phone, s.deliveryFile},
 		{commandRoute, local, s.commandPost},
-		{"GET /patrol/api/review/{id}", local, s.reviewJSON},
-		{"POST /patrol/api/part/{id}/post", local, s.partPost},
-		{"POST /patrol/api/part/{id}/ship", local, s.partShip},
-		{"POST /patrol/api/review/{id}/post", local, s.withReviews(s.post)},
-		{"POST /patrol/api/review/{id}/finding/{n}", local, s.withReviews(s.finding)},
+		{"GET /patrol/api/review/{id}", phone, s.reviewJSON},
+		{"GET /patrol/api/review/{id}/diff", phone, s.reviewDiff},
+		{"POST /patrol/api/part/{id}/post", phone, s.partPost},
+		{"POST /patrol/api/part/{id}/ship", phone, s.partShip},
+		{"POST /patrol/api/review/{id}/post", phone, s.withReviews(s.post)},
+		{"POST /patrol/api/review/{id}/finding/{n}", phone, s.withReviews(s.finding)},
 	}
 }
 
@@ -133,7 +136,8 @@ func (s *Server) withReviews(h http.HandlerFunc) http.HandlerFunc {
 }
 
 // guard refuses a rebound DNS name, a request without the page's cookie, a route the entry point does not serve and a
-// POST that is not the page's own form; the tailnet entry asks for a device instead of the Host and the page's cookie.
+// POST that is not the page's own form; the tailnet entry asks for a device instead of the Host and the page's cookie,
+// and the read-only view answers by viewGuard.
 func (s *Server) guard(entry features.EntryPoint, mux *http.ServeMux, served map[string]features.Entries) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -141,6 +145,12 @@ func (s *Server) guard(entry features.EntryPoint, mux *http.ServeMux, served map
 
 		if entry == features.EntryTailnet {
 			s.tailnetGuard(w, r, mux, served)
+
+			return
+		}
+
+		if entry == entryView {
+			s.viewGuard(w, r, mux)
 
 			return
 		}
@@ -198,25 +208,32 @@ func (s *Server) postOK(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 
-	if upload {
-		var tooBig *http.MaxBytesError
-
-		err := r.ParseMultipartForm(maxIssueUpload)
-
-		switch {
-		case errors.As(err, &tooBig):
-			s.answer(w, http.StatusRequestEntityTooLarge, "images over 32 MB")
-
-			return false
-		case err != nil && !errors.Is(err, http.ErrNotMultipart):
-			s.answer(w, http.StatusBadRequest, "the upload could not be read: "+err.Error())
-
-			return false
-		}
+	if upload && !s.readUpload(w, r) {
+		return false
 	}
 
 	if subtle.ConstantTimeCompare([]byte(r.PostFormValue("t")), []byte(s.token)) != 1 {
 		s.answer(w, http.StatusConflict, "the page was stale (patrol restarted); nothing was done")
+
+		return false
+	}
+
+	return true
+}
+
+// readUpload parses an upload's form, its body capped at maxIssueUpload by the caller; false once it has answered.
+func (s *Server) readUpload(w http.ResponseWriter, r *http.Request) bool {
+	var tooBig *http.MaxBytesError
+
+	err := r.ParseMultipartForm(maxIssueUpload)
+
+	switch {
+	case errors.As(err, &tooBig):
+		s.answer(w, http.StatusRequestEntityTooLarge, "images over 32 MB")
+
+		return false
+	case err != nil && !errors.Is(err, http.ErrNotMultipart):
+		s.answer(w, http.StatusBadRequest, "the upload could not be read: "+err.Error())
 
 		return false
 	}

@@ -451,8 +451,8 @@ func (r *Runner) readAskShot(st *tracker.Step, run string, rerr error, p string)
 }
 
 // checkStepAsks joins the refusals of the issue step's asks, a groom split's parts' included, so the step ends lost with
-// them; an ask refused only for a command in its text is marked AsIs instead, its refusal in refused.
-func (r *Runner) checkStepAsks(ctx context.Context, st *tracker.Step, end *tracker.End) (refused, err error) {
+// them.
+func (r *Runner) checkStepAsks(ctx context.Context, st *tracker.Step, end *tracker.End) error {
 	lists := [][]tracker.StepAsk{stepAsksOf(st, tracker.KindIssue, end)}
 
 	if st.Step == tracker.StepGroom && end.Result == tracker.ResSplit {
@@ -463,30 +463,23 @@ func (r *Runner) checkStepAsks(ctx context.Context, st *tracker.Step, end *track
 		}
 	}
 
-	var errs, texts []error
+	var errs []error
 
 	for _, asks := range lists {
 		errs = append(errs, r.askShots(st, asks))
 
 		for k := range asks {
-			err := r.asks.CheckStepAsk(ctx, st.Item, st.Step, &asks[k])
-
-			switch {
-			case err == nil:
-			case errors.Is(err, contract.ErrCommandText):
-				asks[k].AsIs = true
-				texts = append(texts, fmt.Errorf("step ask %q: %w", asks[k].Text, err))
-			default:
+			if err := r.asks.CheckStepAsk(ctx, st.Item, st.Step, &asks[k]); err != nil {
 				errs = append(errs, fmt.Errorf("step ask %q: %w", asks[k].Text, err))
 			}
 		}
 	}
 
 	if err := errors.Join(errs...); err != nil {
-		return nil, fmt.Errorf("step asks refused: %w", err)
+		return fmt.Errorf("step asks refused: %w", err)
 	}
 
-	return errors.Join(texts...), nil
+	return nil
 }
 
 // designWaived is the checks a design step skips: the mockup one when its brief lists no mockup.

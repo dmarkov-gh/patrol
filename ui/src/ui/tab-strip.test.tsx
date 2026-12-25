@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PanelContext } from '../lib/route'
 import { updateTrail } from '../lib/update-trail'
 import { freezeTrailClock } from '../test-clock'
 import { TabStrip, type TabItem } from './tab-strip'
@@ -52,6 +53,26 @@ describe('TabStrip', () => {
     expect(stops().map(b => b.getAttribute('aria-label'))).toEqual(['Gamma'])
     press('Home')
     expect(stops().map(b => b.getAttribute('aria-label'))).toEqual(['Alpha'])
+  })
+
+  it('only focuses a tab by the arrows in Bridge, and leaves the arrow at an end to the page', () => {
+    render(
+      <PanelContext.Provider value={false}>
+        <Harness />
+      </PanelContext.Provider>,
+    )
+    const press = (key: string) => fireEvent.keyDown(document.activeElement ?? document.body, { key })
+    const at = () => document.activeElement?.getAttribute('aria-label')
+    const open = () => document.querySelector('[role="tablist"] [aria-current]')?.getAttribute('aria-label')
+    screen.getByRole('button', { name: 'Alpha' }).focus()
+    expect(press('ArrowLeft')).toBe(true)
+    expect(press('ArrowRight')).toBe(false)
+    expect([at(), open()]).toEqual(['Beta', 'Alpha'])
+    press('End')
+    expect(press('ArrowRight')).toBe(true)
+    expect([at(), open()]).toEqual(['Gamma', 'Alpha'])
+    fireEvent.click(document.activeElement ?? document.body)
+    expect(open()).toBe('Gamma')
   })
 
   it('reserves the count slot for an empty count and none without the field', () => {

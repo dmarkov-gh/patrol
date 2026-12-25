@@ -1,6 +1,7 @@
 package partflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,18 +41,13 @@ type DevkubeTarget struct {
 	Kctx, NS, WT string
 	Host         string // the worktree make runs in when the part's repo has a devkube host
 	Added        bool   // patrol creates the host for the step
+	UI           string // the UI repo whose released worktree patrol makes for the step
 }
 
 func (t *DevkubeTarget) claim(i *tracker.Item) devkube.Claim {
 	return devkube.Claim{Context: t.Kctx, Namespace: t.NS, Task: i.Task, Part: i.ID, Worktree: t.WT,
-		Session: "part:" + strconv.FormatInt(i.ID, 10), Host: t.Host, HostAdded: t.Added}
+		Session: "part:" + strconv.FormatInt(i.ID, 10), Host: t.Host, HostAdded: t.Added, UI: t.UI}
 }
-
-// hostSuffix ends the branch of the host worktree patrol makes for a task's test steps.
-const hostSuffix = "-devkube"
-
-// HostBranch is the branch of the host worktree patrol makes for a task.
-func HostBranch(task string) string { return task + hostSuffix }
 
 // HostTarget is the worktree a part's test runs make in on the devkube host h: the spec's host part's while it
 // exists, else the task's own worktree of the host repo, added when it is not there yet.
@@ -83,7 +79,7 @@ func HostTarget(ctx context.Context, t *tracker.Store, wt Worktrees, i *tracker.
 		}
 	}
 
-	dir = wt.Worktree(h.Repo, i.Task+hostSuffix)
+	dir = wt.Worktree(h.Repo, tracker.HostBranch(i.Task))
 	if dir == "" {
 		return "", false, "", errNoWorktrees
 	}
@@ -143,16 +139,23 @@ func (f *Flow) DevkubeTarget(ctx context.Context, i *tracker.Item) (t DevkubeTar
 	return t, "", nil
 }
 
-// ClaimDevkube takes the lease on the part's namespace before its test step starts. held says the step does not start
-// now: it was skipped or blocked, or the part waits for the lease or the user.
+// ClaimDevkube takes the lease on the part's namespace before its test step starts, on what ClaimWaits read. held says
+// the step does not start now: it was skipped or blocked, or the part waits for the lease, its host worktree or the user.
 func (f *Flow) ClaimDevkube(ctx context.Context, i *tracker.Item) (held bool, err error) {
-	t, skip, err := f.DevkubeTarget(ctx, i)
-	if err != nil {
-		return true, f.endDevkube(ctx, i, tracker.ResBlocked, err.Error())
+	read := f.claims[i.ID]
+	if read == nil || read.flying || time.Since(read.at) >= claimFresh {
+		return true, nil
 	}
 
-	if skip != "" {
-		return true, f.skipDevkube(ctx, i, skip)
+	delete(f.claims, i.ID)
+
+	t := read.target
+	if read.err != nil {
+		return true, f.endDevkube(ctx, i, tracker.ResBlocked, read.err.Error())
+	}
+
+	if read.skip != "" {
+		return true, f.skipDevkube(ctx, i, read.skip)
 	}
 
 	if f.DevDowns[i.ID] {
@@ -166,6 +169,16 @@ func (f *Flow) ClaimDevkube(ctx context.Context, i *tracker.Item) (held bool, er
 
 	c := t.claim(i)
 
+	free, err := f.leases.Probe(ctx, &c, judge)
+	if err != nil {
+		return true, err
+	}
+
+	// A failed read is left to leaseTaken.
+	if free && read.nsErr == nil && read.ns.Terminating {
+		return true, f.waitDeleted(ctx, i, t.NS)
+	}
+
 	got, err := f.leases.Take(ctx, &c, judge)
 	if err != nil {
 		return true, err
@@ -175,54 +188,52 @@ func (f *Flow) ClaimDevkube(ctx context.Context, i *tracker.Item) (held bool, er
 		return true, f.waitDevkube(ctx, i, tracker.Waiting{Reason: tracker.WaitDevkube, Ref: queuedRef(&got, t.NS)})
 	}
 
-	if held, err = f.leaseTaken(ctx, i, &t, &got, stages); held || err != nil {
+	if held, err = f.leaseTaken(ctx, i, read, &got, stages); held || err != nil {
 		return held, err
 	}
 
-	return f.createHost(ctx, i, &t, stages)
-}
-
-// createHost makes the host worktree of a lease the part took; one it cannot make frees the lease and blocks the step.
-func (f *Flow) createHost(ctx context.Context, i *tracker.Item, t *DevkubeTarget, stages map[string]string) (held bool, err error) {
-	if _, serr := os.Stat(t.Host); t.Host == "" || serr == nil {
+	// The host or UI worktree is made only for a taken lease.
+	if t.UI != "" {
+		if read.host {
+			return false, nil
+		}
+	} else if _, serr := os.Stat(t.Host); t.Host == "" || serr == nil {
 		return false, nil
 	}
 
-	_, _, _, cerr := f.worktrees.CreateWorktree(ctx, f.devCfg.Hosts[i.Repo].Repo, i.Task+hostSuffix) //nolint:dogsled // only its error matters
-	if cerr == nil {
-		return false, nil
-	}
-
-	_, rerr := f.leases.Release(ctx, t.Kctx, t.NS, i.Task, i.ID, stages)
-
-	if errors.Is(cerr, proc.ErrStopped) {
-		return true, rerr
-	}
-
-	return true, errors.Join(rerr, f.endDevkube(ctx, i, tracker.ResBlocked, "patrol could not make the host worktree: "+cerr.Error()))
+	return true, f.makeHost(ctx, i, read, stages)
 }
 
-// leaseTaken checks the namespace of a lease the part took: one this part did not leave there is the user's, so the
-// lease goes back and the part waits for them.
-func (f *Flow) leaseTaken(ctx context.Context, i *tracker.Item, t *DevkubeTarget, got *devkube.Taken, stages map[string]string,
+// leaseTaken checks the namespace of a lease the part took: on one this part did not leave there the lease goes back,
+// and the part waits for its deletion to end, else for the user.
+func (f *Flow) leaseTaken(ctx context.Context, i *tracker.Item, read *claimRead, got *devkube.Taken, stages map[string]string,
 ) (held bool, err error) {
 	if got.Kept {
 		return false, nil
 	}
 
-	exists, err := f.kube.NamespaceExists(ctx, t.Kctx, t.NS)
-	if err == nil && !exists {
+	t, ns := &read.target, read.ns
+	if read.nsErr == nil && !ns.Exists {
 		return false, nil
 	}
 
 	_, rerr := f.leases.Release(ctx, t.Kctx, t.NS, i.Task, i.ID, stages)
-	if err != nil {
-		return true, errors.Join(err, rerr)
+	if read.nsErr != nil {
+		return true, errors.Join(read.nsErr, rerr)
 	}
 
-	ref := DevkubeNamespaceRef + " (" + t.NS + ")"
+	if ns.Terminating {
+		return true, errors.Join(rerr, f.waitDeleted(ctx, i, t.NS))
+	}
+
+	ref := DevkubeNamespaceRef + " (" + t.NS + ", created " + ns.Created + "; no patrol lease holds it)"
 
 	return true, errors.Join(rerr, f.waitDevkube(ctx, i, tracker.Waiting{Reason: tracker.WaitUserAction, Ref: ref}))
+}
+
+// waitDeleted has the part wait, not on the user, until the namespace is gone.
+func (f *Flow) waitDeleted(ctx context.Context, i *tracker.Item, ns string) error {
+	return f.waitDevkube(ctx, i, tracker.Waiting{Reason: tracker.WaitDevkube, Ref: ns + " is being deleted"})
 }
 
 func queuedRef(t *devkube.Taken, ns string) string {
@@ -322,9 +333,9 @@ func (f *Flow) devkubeMayGo(ctx context.Context, p *tracker.Item) bool {
 	}
 
 	if p.Waiting.Reason == tracker.WaitUserAction {
-		exists, nerr := f.kube.NamespaceExists(ctx, t.Kctx, t.NS)
+		ns, nerr := f.kube.Namespace(ctx, t.Kctx, t.NS)
 
-		return nerr != nil || !exists
+		return nerr != nil || !ns.Exists
 	}
 
 	judge, _, err := f.kube.LeaseStale(ctx)
@@ -333,9 +344,15 @@ func (f *Flow) devkubeMayGo(ctx context.Context, p *tracker.Item) bool {
 	}
 
 	c := t.claim(p)
-	ok, err := f.leases.Probe(ctx, &c, judge)
 
-	return err != nil || ok
+	ok, err := f.leases.Probe(ctx, &c, judge)
+	if err != nil || !ok {
+		return err != nil
+	}
+
+	ns, err := f.kube.Namespace(ctx, t.Kctx, t.NS)
+
+	return err != nil || !ns.Terminating
 }
 
 // pruneDevkubeQueue drops the queue rows of parts that are closed, have no test step or wait for something else.
@@ -492,7 +509,7 @@ func (f *Flow) SettleDevkube(ctx context.Context) {
 // settleLease cleans the lease of a part whose test step is over or of a research chat that is.
 func (f *Flow) settleLease(ctx context.Context, l *devkube.Lease, open map[int64]bool, judge func(devkube.Lease) string) {
 	switch {
-	case l.Task != "" && l.Part != 0 && !open[l.Part] && !f.DevDowns[l.Part]:
+	case l.Task != "" && l.Part != 0 && !open[l.Part] && !f.DevDowns[l.Part] && !f.hostPending(ctx, l.Part):
 		f.revertLeft(ctx, l.Part, l.Worktree)
 		f.DevDowns[l.Part] = true
 		f.CleanDevkube(ctx, l, fmt.Sprintf("devkube down #%d", l.Part), l.Part)
@@ -607,7 +624,7 @@ func (f *Flow) makeDown(ctx context.Context, wt, repo string, flags []string, lo
 }
 
 // runHostDown stops the watch container, takes the host's devkube down with the values the lease holds, then removes
-// a host worktree patrol made; one that failed to come down stays for the user.
+// a released UI's worktree, and a host worktree patrol made unless it failed to come down: that one stays for the user.
 func (f *Flow) runHostDown(ctx context.Context, l *devkube.Lease, log io.Writer) error {
 	repo, err := f.leaseRepo(ctx, l)
 	if err != nil {
@@ -631,6 +648,10 @@ func (f *Flow) runHostDown(ctx context.Context, l *devkube.Lease, log io.Writer)
 	}
 
 	err = errors.Join(rerr, f.DevDown(ctx, l.Host, h.Repo, flags, log))
+	if l.UI != "" {
+		err = errors.Join(err, f.removeUI(context.WithoutCancel(ctx), l.UI, l.Task))
+	}
+
 	if err != nil || !l.HostAdded {
 		return err
 	}
@@ -640,12 +661,22 @@ func (f *Flow) runHostDown(ctx context.Context, l *devkube.Lease, log io.Writer)
 		return err
 	}
 
-	return RemoveHost(ctx, repoDir, l.Host, l.Task+hostSuffix)
+	return RemoveHost(ctx, repoDir, l.Host, tracker.HostBranch(l.Task))
 }
 
-// RemoveHost discards the host worktree patrol made and deletes its branch.
+// removeUI removes the released UI worktree patrol made for the task in the UI repo, a gone one included.
+func (f *Flow) removeUI(ctx context.Context, repo, task string) error {
+	repoDir, err := f.h.Paths().Repo(repo)
+	if err != nil {
+		return err
+	}
+
+	return RemoveHost(ctx, repoDir, f.worktrees.Worktree(repo, tracker.HostBranch(task)), tracker.HostBranch(task))
+}
+
+// RemoveHost removes the worktree patrol made and deletes its branch; a gone worktree is no error.
 func RemoveHost(ctx context.Context, repoDir, host, branch string) error {
-	if derr := checkout.Discard(ctx, repoDir, host); derr != nil {
+	if derr := checkout.Drop(ctx, repoDir, host); derr != nil {
 		return derr
 	}
 
@@ -654,8 +685,13 @@ func RemoveHost(ctx context.Context, repoDir, host, branch string) error {
 	return nil
 }
 
-// leaseRepo is the repo of the part a lease is for, or of the worktree a research chat's lease holds.
+// leaseRepo is the repo with the hosts entry of a lease: its released UI's, else that of the part it is for or of the
+// worktree a research chat's lease holds.
 func (f *Flow) leaseRepo(ctx context.Context, l *devkube.Lease) (string, error) {
+	if l.UI != "" {
+		return l.UI, nil
+	}
+
 	if !l.Chat() {
 		i, err := f.db().Get(ctx, l.Part)
 
@@ -675,11 +711,31 @@ func (f *Flow) leaseRepo(ctx context.Context, l *devkube.Lease) (string, error) 
 	return rel, nil
 }
 
-// makeDir is where the part's devkube Makefile is read: the host worktree for a part of a host repo, the host repo's
-// checkout while patrol has yet to add it; t takes the host.
+// makeDir is where the part's devkube Makefile is read: its own worktree, which also hosts a released UI, the host
+// worktree for a part of a UI repo, or the host repo's checkout while patrol has yet to add it; t takes the host.
 func (f *Flow) makeDir(ctx context.Context, i *tracker.Item, t *DevkubeTarget) (dir, skip string, err error) {
+	if i.Kind != tracker.KindPart {
+		return t.WT, "", nil
+	}
+
+	spec, _, err := f.db().Spec(ctx, i.ID)
+	if err != nil {
+		return "", "", err
+	}
+
+	if spec.UI != "" {
+		if f.devCfg.Hosts[spec.UI].Repo != i.Repo {
+			return "", "", fmt.Errorf("%w: kind.devkube.hosts has no entry for the UI repo %s with the host repo %s",
+				devkube.ErrArg, spec.UI, i.Repo)
+		}
+
+		t.Host, t.UI = t.WT, spec.UI
+
+		return t.WT, "", nil
+	}
+
 	h, ok := f.devCfg.Hosts[i.Repo]
-	if !ok || i.Kind != tracker.KindPart {
+	if !ok {
 		return t.WT, "", nil
 	}
 
@@ -726,11 +782,16 @@ func (f *Flow) DevkubePrompt(ctx context.Context, i *tracker.Item, wt string) (s
 
 	var b strings.Builder
 
-	host, onHost := f.devCfg.Hosts[i.Repo]
+	host, onHost := f.devCfg.Hosts[cmp.Or(spec.UI, i.Repo)]
 	onHost = onHost && t.Host != ""
 
 	if onHost {
-		b.WriteString(hostIntro(&spec, &host, &t))
+		uiDir := ""
+		if t.UI != "" {
+			uiDir = f.worktrees.Worktree(t.UI, tracker.HostBranch(i.Task))
+		}
+
+		b.WriteString(hostIntro(&spec, &host, &t, uiDir))
 	} else {
 		fmt.Fprintf(&b, "Worktree: %s, your cwd. Service %s, devkube namespace %s in the kube context %s; patrol holds the lease on the "+
 			"namespace for this step and takes the devkube down when it ends.\n", wt, svc, t.NS, t.Kctx)
@@ -764,7 +825,7 @@ func (f *Flow) DevkubePrompt(ctx context.Context, i *tracker.Item, wt string) (s
 	b.WriteString("\n")
 
 	if onHost {
-		b.WriteString(f.hostCommands(i, wt, &host))
+		b.WriteString(f.hostCommands(i, wt, &host, t.UI != ""))
 	}
 
 	b.WriteString("Edit tracked files of the worktree only when a check needs it, never commit, and run no up or deploy while an edit " +
@@ -827,8 +888,15 @@ func devkubeCommands(bin, wt string, host bool) string {
 		banned
 }
 
-// hostIntro opens the prompt of a part whose UI runs on the devkube of another repo.
-func hostIntro(spec *tracker.PartSpec, h *devkube.Host, t *DevkubeTarget) string {
+// hostIntro opens the prompt of a part whose UI runs on the devkube of another repo, or, with uiDir, of a part that
+// hosts the released UI at uiDir.
+func hostIntro(spec *tracker.PartSpec, h *devkube.Host, t *DevkubeTarget, uiDir string) string {
+	if uiDir != "" {
+		return fmt.Sprintf("Worktree: %s, your cwd, the part's own: it hosts the devkube, namespace %s in the kube context %s. The "+
+			"released UI of %s, from its default branch, is at %s; patrol holds the lease on the namespace for this step and takes "+
+			"the devkube, the UI build and the UI worktree down when it ends.\n", t.WT, t.NS, t.Kctx, t.UI, uiDir)
+	}
+
 	from := "the default branch of " + h.Repo
 	if spec.Host != "" && !t.Added {
 		from = "the worktree of the part " + spec.Host
@@ -839,8 +907,9 @@ func hostIntro(spec *tracker.PartSpec, h *devkube.Host, t *DevkubeTarget) string
 		t.WT, h.Repo, from, t.Host, t.NS, t.Kctx)
 }
 
-// hostCommands names what a host part's step runs beside the plain verbs: the UI build, the forward and the browser.
-func (f *Flow) hostCommands(i *tracker.Item, wt string, h *devkube.Host) string {
+// hostCommands names what a host part's step runs beside the plain verbs: the UI build, the forward and the browser;
+// released says the UI is not the branch's.
+func (f *Flow) hostCommands(i *tracker.Item, wt string, h *devkube.Host, released bool) string {
 	bin := f.patrolBin()
 	shots := filepath.Join(f.h.ItemDir(i.ID), "steps")
 
@@ -849,14 +918,25 @@ func (f *Flow) hostCommands(i *tracker.Item, wt string, h *devkube.Host) string 
 		login = " Sign in through the dev OAuth as " + h.Login + "."
 	}
 
+	builds, failed := "it builds the UI's stub image", "a failed build is a failed step, its log in report."
+	runs, verdict := "the host worktree", ""
+
+	if released {
+		builds = "it takes the part's own worktree and builds the released UI's stub image from the UI worktree"
+		failed = "a failed UI build is blocked, its log in report, as the branch does not change the UI."
+		runs = "the part's own worktree"
+		verdict = " A page that breaks or a console error is failed."
+	}
+
 	return fmt.Sprintf("This is a UI check. Run `%[1]s devkube ui-up %[2]s` first, with run_in_background and its output file read after, as "+
-		"a fresh worktree's install and first build take minutes: it builds the UI's stub image, loads it into the cluster and "+
-		"starts the watch build, and prints the build log; a failed build is a failed step, its log in report. "+
-		"Then `devkube up` and `devkube deploy` as above: patrol runs them in the host worktree with --tools and the UI's chart "+
-		"values. Wait for the rollouts, forward service %[3]s port %[4]d with `%[1]s devkube forward %[2]s %[3]s %[4]d`, and open "+
+		"a fresh worktree's install and first build take minutes: %[7]s, loads it into the cluster and "+
+		"starts the watch build, and prints the build log; %[8]s "+
+		"Then `devkube up` and `devkube deploy` as above: patrol runs them in %[9]s with --tools and the UI's chart "+
+		"values, and adds --vars to the deploy when the host repo has kind.devkube.vars, so you pass no flag for them. "+
+		"Wait for the rollouts,forward service %[3]s port %[4]d with `%[1]s devkube forward %[2]s %[3]s %[4]d`, and open "+
 		"the page on the localhost port it prints with the browser, on that port only.%[5]s Per page, say in checks what it "+
-		"showed, and save a screenshot with `page.screenshot` under %[6]s, giving the paths in report.\n",
-		bin, wt, h.Service, h.Port, login, shots)
+		"showed, and save a screenshot with `page.screenshot` under %[6]s, giving the paths in report.%[10]s\n",
+		bin, wt, h.Service, h.Port, login, shots, builds, failed, runs, verdict)
 }
 
 // siteHalf says the site half of the devkube skill is a file.

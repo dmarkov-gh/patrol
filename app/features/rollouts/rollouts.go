@@ -54,6 +54,6 @@ func Declaration() sdk.Module {
 				Service: sdk.ServiceKubernetes, Slot: sdk.SlotMRs, Refresh: true,
 				Does: []string{"reads what each env runs", "fills task run rows"}},
 		},
-		Sections: []sdk.BoardSection{{Key: "rollouts", Routes: []string{sdk.AllRoutes, "pocket"}, Keeper: true}},
+		Sections: []sdk.BoardSection{{Key: "rollouts", Routes: []string{sdk.AllRoutes}, Keeper: true}},
 	}
 }

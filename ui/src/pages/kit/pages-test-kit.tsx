@@ -45,8 +45,10 @@ export function openKit(slug: string, query: string) {
   return render(<Kit section="components" slug={slug} />).container
 }
 
-// The items of one of `count` slices of the pages of `slugs` in every fixture: each is drawn alone with a dry demo, and
-// clicking its dry controls fetches nothing and keeps the hash.
+const listedNames = (slug: string) => (GROUPS.find(g => g.slug === slug)?.names() ?? []).map(i => i.name)
+
+// One of `count` slices of the pages of `slugs`: in every fixture each listed item is drawn with a dry demo whose
+// controls fetch nothing and keep the hash; one item of each page is also opened alone.
 export function dryKitRows(
   mocks: { readonly fetched: MockInstance<typeof fetch> },
   slugs: string[],
@@ -54,22 +56,28 @@ export function dryKitRows(
   count: number,
 ) {
   const pages = slugs.flatMap(slug => FIXTURES.map(f => [slug, f]))
-  const cases = shard(pages, index, count).flatMap(([slug, fixture]) => {
-    const listed = GROUPS.find(g => g.slug === slug)?.names() ?? []
-    // A page that lists nothing keeps one case, which fails.
-    return (listed.length ? listed.map(i => i.name) : ['']).map(name => [slug, name, fixture])
+
+  it.each(shard(pages, index, count))('draws the %s items in the %s fixture, nothing going out', (slug, fixture) => {
+    const listed = listedNames(slug)
+    expect(listed, slug + ' lists no item').not.toEqual([])
+    const hash = '#/ui-kit/components/' + slug
+    const container = openKit(slug, new URLSearchParams({ fixture }).toString())
+    const drawn = items(container)
+    expect(drawn.map(e => e.dataset.kitItem).sort()).toEqual([...listed].sort())
+    expect(container.querySelector('[data-kit-dry] div[inert]'), `${slug} ${fixture}: inert demo`).toBeNull()
+    for (const el of drawn) {
+      const at = `${slug} ${el.dataset.kitItem} ${fixture}`
+      expect(el.querySelector('[data-kit-dry]'), at + ': no dry demo').not.toBeNull()
+      el.querySelectorAll('[data-kit-dry] button, [data-kit-dry] a[href]').forEach(x => fireEvent.click(x))
+      expect(mocks.fetched, at + ': fetched').not.toHaveBeenCalled()
+      expect(location.hash, at + ': left the page').toBe(hash)
+    }
   })
 
-  it.each(cases)('draws the %s item %s in the %s fixture, nothing going out', (slug, name, fixture) => {
-    expect(name, slug + ' lists no item').not.toBe('')
-    const hash = '#/ui-kit/components/' + slug
-    const container = openKit(slug, new URLSearchParams({ fixture, item: name }).toString())
+  it.each(shard(slugs, index, count))('draws one %s item alone by its link', slug => {
+    const name = listedNames(slug).at(-1) ?? ''
+    const container = openKit(slug, new URLSearchParams({ item: name }).toString())
     expect(items(container).map(e => e.dataset.kitItem)).toEqual([name])
-    expect(items(container)[0].querySelector('[data-kit-dry]')).not.toBeNull()
-    expect(container.querySelector('[data-kit-dry] div[inert]')).toBeNull()
-    container.querySelectorAll('[data-kit-dry] button, [data-kit-dry] a[href]').forEach(x => fireEvent.click(x))
-    expect(mocks.fetched).not.toHaveBeenCalled()
-    expect(location.hash).toBe(hash)
   })
 }
 
@@ -85,7 +93,7 @@ export function modeKitRows(index: number, count: number) {
   })
 }
 
-// One of `count` slices of the kit groups that list items: every hero in them has a non-empty act line.
+// One of `count` slices of the kit groups that list items: a hero in them has an empty act line only by a busy critter.
 export function heroActRows(index: number, count: number) {
   const slugs = GROUPS.filter(g => g.names().length > 0).map(g => g.slug)
 
@@ -98,7 +106,7 @@ export function heroActRows(index: number, count: number) {
       </BoardFixture>,
     )
     const empty = [...container.querySelectorAll('[data-act]')]
-      .filter(a => !a.textContent?.trim())
+      .filter(a => !a.textContent?.trim() && !a.closest('[data-hero]')?.querySelector('svg[aria-label$=" busy"]'))
       .map(a => a.closest('[data-kit-item]')?.getAttribute('data-kit-item'))
     expect(empty).toEqual([])
   })

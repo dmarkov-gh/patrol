@@ -35,6 +35,7 @@ type (
 		Running    int            `json:"running"`
 		Stopped    int            `json:"stopped"`
 		Foreign    []ContainerRow `json:"foreign,omitempty"`
+		Own        []ContainerRow `json:"own,omitempty"`
 		CPU        float64        `json:"cpu"`
 		Mem        int64          `json:"mem"`
 		MemLimit   int64          `json:"mem_limit"`
@@ -46,11 +47,13 @@ type (
 		Namespaces NamespacesView `json:"namespaces"`
 	}
 
-	// ContainerRow is a running container patrol did not start; Cluster names the kind cluster of a node.
+	// ContainerRow is a running container: in Foreign one patrol did not start, Cluster naming the kind cluster of a node;
+	// in Own one of a `patrol make` run, which Run names.
 	ContainerRow struct {
 		Name    string `json:"name"`
 		Image   string `json:"image"`
 		Cluster string `json:"cluster,omitempty"`
+		Run     string `json:"run,omitempty"`
 		Since   int64  `json:"since,omitempty"`
 	}
 

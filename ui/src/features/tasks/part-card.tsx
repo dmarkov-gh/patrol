@@ -1,21 +1,24 @@
-import clsx from 'clsx'
 import { ExternalLink, GitMerge, RefreshCw, RotateCcw, SkipForward, Square, X } from 'lucide-react'
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import {
   actKey,
   Age,
-  DecidedLine,
   Cmd,
   Crew,
   currentStep,
+  DecidedLine,
+  decidedWait,
   DiffView,
   doersOf,
   Empty,
   errorText,
+  FlatBlocks,
   flashTo,
   Fold,
   FOREMAN,
+  fullPhone,
   getDiff,
   GroomChangeList,
   intakeOn,
@@ -28,6 +31,8 @@ import {
   OpenBtn,
   openWideAt,
   PageHead,
+  deferred,
+  deferredSay,
   PartAskBlock,
   partLabel,
   partOpen,
@@ -53,10 +58,12 @@ import {
   useItemDocs,
   useLoadedBoard,
   useNow,
-  usePair,
+  useOpensWide,
   usePanel,
+  PageTop,
   waitSay,
   waitsFor,
+  waitsForYou,
   Who,
   type ItemView,
   type Step,
@@ -90,7 +97,7 @@ function TestBox({ step }: { step: Step }) {
     <Section id="part-dev-env" title="Test" count={checks.length}>
       <ul className="flex flex-col gap-2 px-3 py-2.5">
         {checks.map((c, n) => (
-          <li key={n} className="flex min-w-0 flex-col gap-0.5 text-[12.5px]">
+          <li key={n} className="flex min-w-0 flex-col gap-0.5 text-12h">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
               <ToneText tone={verdictTone(c.verdict)}>{c.verdict || 'unjudged'}</ToneText>
               <span className="min-w-0 break-words">{c.check}</span>
@@ -101,7 +108,7 @@ function TestBox({ step }: { step: Step }) {
           </li>
         ))}
         {reverted.length > 0 && (
-          <li className="text-[12px] text-mute">
+          <li className="text-12 text-mute">
             Edited for the run and put back: <span className="font-mono">{reverted.join(', ')}</span>
           </li>
         )}
@@ -151,8 +158,10 @@ function PartThreads({ part, now }: { part: ItemView; now: number }) {
     <Section id="part-threads" title="Unanswered threads" count={count} fixed flush>
       <div className="flex min-w-0 flex-col gap-2 px-3 py-2.5">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <span className="min-w-0 text-[12.5px] text-mute">{wait.why}</span>
-          {wait.start && !noting && <Cmd cmd="" label="Handle threads" size="sm" onPress={() => setNoting(true)} />}
+          <span className="min-w-0 text-12h text-mute">{wait.why}</span>
+          {wait.start && !noting && (
+            <Cmd cmd="" label="Handle threads" size="sm" local onPress={() => setNoting(true)} />
+          )}
         </div>
         {wait.start && noting && (
           <StepNote
@@ -168,7 +177,7 @@ function PartThreads({ part, now }: { part: ItemView; now: number }) {
 const BEFORE_CODE = ['plan', 'groom']
 
 // Why the part shows no diff: no code yet, settled, or its worktree not on disk.
-function noTree(c: ItemView) {
+export function noTree(c: ItemView) {
   if (SETTLED.includes(c.state)) return 'The part is settled; its worktree is gone.'
   const step = currentStep(c)
   if (!c.branch || BEFORE_CODE.includes(step)) return 'No changes yet: code comes after the plan.'
@@ -181,7 +190,6 @@ const openDiff = (taskKey: string, part: ItemView) => openWideAt(['task', taskKe
 
 // The part's branch against its base, from its worktree.
 function PartDiff({ taskKey, part, detail }: { taskKey: string; part: ItemView; detail: TaskDetail | null }) {
-  const panel = usePanel()
   const tree = detail?.trees.find(t => t.branch === part.branch)
   const [got, setGot] = useState<{ k: string; diff?: Diff; err?: string } | null>(null)
   const [n, setN] = useState(0)
@@ -218,9 +226,9 @@ function PartDiff({ taskKey, part, detail }: { taskKey: string; part: ItemView; 
       }
     >
       {tree ? (
-        <div className={panel ? 'px-3 py-2.5' : 'px-4 py-3'}>
-          {cur?.err && <div className="text-[13px] text-fail">{cur.err}</div>}
-          {cur?.diff && <DiffView diff={cur.diff} onFile={() => openDiff(taskKey, part)} />}
+        <div className="px-3 py-2.5">
+          {cur?.err && <div className="text-body text-fail">{cur.err}</div>}
+          {cur?.diff && <DiffView diff={cur.diff} onFile={fullPhone() ? undefined : () => openDiff(taskKey, part)} />}
           {!cur && <div className="shimmer h-4 w-2/3 rounded" />}
         </div>
       ) : (
@@ -265,10 +273,12 @@ function usePartMenu(part: ItemView, acts: StepAct[], onAct: OnAct) {
 
 const mrNumber = (url: string) => /\/merge_requests\/(\d+)/.exec(url)?.[1]
 
-const partState = (part: ItemView, parts: ItemView[]) =>
-  part.state === 'waiting' && part.waiting.reason === 'dep' && !part.held
+const partState = (part: ItemView, parts: ItemView[]) => {
+  if (deferred(part)) return deferredSay(part)
+  return part.state === 'waiting' && part.waiting.reason === 'dep' && !part.held
     ? waitsFor(part, parts)
     : stateLabel(toIssueRow(part))
+}
 
 // The part page's head: Retry, Stop and Open MR beside `⋯` (Skip, Reset, Close), the chips, the route and the links.
 function PartHead({
@@ -292,7 +302,7 @@ function PartHead({
   const repo = repoName(part)
   return (
     <ItemHead
-      lead={<span className="font-mono text-[13px] text-accent">{partLabel(part)}</span>}
+      lead={<span className="font-mono text-body text-accent">{partLabel(part)}</span>}
       title={part.title}
       actions={[
         retry && {
@@ -356,7 +366,7 @@ function PartHead({
             {part.branch}
           </span>
         ),
-        part.created > 0 && <Age key="a" epoch={part.created} className="text-[11px] text-faint" />,
+        part.created > 0 && <Age key="a" epoch={part.created} className="text-time text-faint" />,
       ]}
       stats={part.stats}
       now={now}
@@ -367,12 +377,12 @@ function PartHead({
   )
 }
 
-// The panel's part hero under the head: the agent at work, its line and the crew.
+// The part hero beside the head: the agent at work, its line and the crew.
 function PartHero({ part, parts, taskKey }: { part: ItemView; parts: ItemView[]; taskKey: string }) {
   const b = useLoadedBoard()
   const doer = doersOf(b, part.id)[0]
   const waitsOn = part.state === 'waiting' && part.waiting.reason !== 'dep'
-  const waits = waitSay(part)
+  const waits = waitSay(part, b.mrs)
   const n = part.mr ? mrNumber(part.mr) : undefined
   const mrLine = n ? 'MR !' + n : 'MR'
   return (
@@ -496,7 +506,7 @@ function usePartTexts(part: ItemView, panel: boolean) {
           panel={panel}
         >
           <Fold>
-            <Md className="max-w-[60rem] text-[12.5px]">{draft.output.description}</Md>
+            <Md className="max-w-[60rem] text-12h">{draft.output.description}</Md>
           </Fold>
         </TextBlock>
       ),
@@ -543,10 +553,9 @@ export function PartCard({
   onSent?: () => void
   read?: ReadWindow // stands in for the banter route, as the UI kit's fixtures need
 }) {
-  const panel = usePanel()
   if (!part)
     return (
-      <div className={clsx('flex flex-col', panel && 'px-3 pt-2')}>
+      <div className="flex flex-col px-3 pt-2">
         <PageHead title={<span className="font-mono">{taskKey}</span>} />
         <div className="card">
           <Empty>{detail ? `No part #${id} in ${taskKey}.` : 'Loading…'}</Empty>
@@ -562,82 +571,112 @@ function talkFold(anchor: string) {
   return /^(text-.+|step-\d+|(message|run|said)-\d+)$/.test(anchor) ? 'part-talk' : undefined
 }
 
-// In the wide tab: unfolds, scrolls to and flashes the part's Changes on every tap, leaving the URL as it is.
+// In a narrow Bridge tab: unfolds, scrolls to and flashes the part's Changes on every tap, leaving the URL as it is.
 const showDiff = () => {
   flashTo(DIFF, DIFF)
 }
 
-function PartPage({
-  taskKey,
-  part,
-  parts,
-  detail,
-  onSent,
-  read,
-}: {
+type PartProps = {
   taskKey: string
   part: ItemView
   parts: ItemView[]
   detail: TaskDetail | null
   onSent?: () => void
   read?: ReadWindow
-}) {
+}
+
+// The parts of a part's page that its Lookout page and its Bridge column lay out.
+function usePartBlocks(
+  { taskKey, part, parts, detail, onSent, read }: PartProps,
+  acting: StepAct | null,
+  onAct: (act: StepAct | null) => void,
+  onDiff: () => void,
+) {
   const now = useNow(5000) / 1000
-  const panel = usePanel()
-  const { paired } = usePair()
-  const [acting, setActing] = useState<StepAct | null>(null)
-  const { rows, links, pending } = usePartTexts(part, panel)
+  const { rows, links, pending } = usePartTexts(part, usePanel())
   const win = useItemBanter(part, rows, read)
   useAnchorFlash(talkFold, !pending && win.ready)
   const acts = partActs(part)
   const tested = (part.steps ?? []).findLast(s => s.step === 'test' && !!s.ended)
-  const moves = (
-    <>
-      {!panel && partOpen(part) && <DecidedLine c={part} />}
-      {acting && acts.some(a => actKey(a) === actKey(acting)) && (
-        <StepNote key={actKey(acting)} act={acting} onClose={() => setActing(null)} />
-      )}
-      {!paired && <PartAskBlock part={part} detail={detail} onSent={onSent} />}
-      <PartThreads key={part.id} part={part} now={now} />
-    </>
-  )
-  const blocks = (
-    <>
-      <TaskChains
-        taskKey={taskKey}
-        part={part}
-        parts={parts}
-        detail={detail}
-        sessions={[]}
-        onDiff={panel ? () => openDiff(taskKey, part) : showDiff}
-        gated={paired}
-      />
-      {tested && <TestBox step={tested} />}
-      <PartDiff taskKey={taskKey} part={part} detail={detail} />
-    </>
-  )
-  const talk = <ItemTalk item={part} id="part-talk" texts={rows} win={win} />
+  return {
+    head: <PartHead part={part} parts={parts} acts={acts} onAct={onAct} now={now} links={links} />,
+    moves: (
+      <>
+        {acting && acts.some(a => actKey(a) === actKey(acting)) && (
+          <StepNote key={actKey(acting)} act={acting} onClose={() => onAct(null)} />
+        )}
+        <PartAskBlock part={part} detail={detail} onSent={onSent} />
+        <PartThreads key={part.id} part={part} now={now} />
+      </>
+    ),
+    blocks: (
+      <>
+        <TaskChains taskKey={taskKey} part={part} parts={parts} detail={detail} sessions={[]} onDiff={onDiff} />
+        {tested && <TestBox step={tested} />}
+      </>
+    ),
+    talk: <ItemTalk item={part} id="part-talk" texts={rows} win={win} />,
+  }
+}
+
+function PartPage(p: PartProps) {
+  const { taskKey, part, parts, detail } = p
+  const opensWide = useOpensWide()
+  const [acting, setActing] = useState<StepAct | null>(null)
+  const onDiff = opensWide && !fullPhone() ? () => openDiff(taskKey, part) : showDiff
+  const { head, moves, blocks, talk } = usePartBlocks(p, acting, setActing, onDiff)
   return (
     <div className="flex min-w-0 flex-col">
-      <div className={clsx(panel && 'px-3 pt-2')}>
-        <PartHead part={part} parts={parts} acts={acts} onAct={setActing} now={now} links={links} />
+      <PageTop
+        head={<div className="px-3 pt-2">{head}</div>}
+        hero={<PartHero part={part} parts={parts} taskKey={taskKey} />}
+      />
+      <div className="flex min-w-0 flex-col gap-3 px-3 pt-3">
+        {moves}
+        {blocks}
+        <PartDiff taskKey={taskKey} part={part} detail={detail} />
+        {talk}
       </div>
-      {panel && <PartHero part={part} parts={parts} taskKey={taskKey} />}
-      {panel ? (
-        <div className="flex min-w-0 flex-col gap-3 px-3 pt-3">
-          {moves}
-          {blocks}
-          {talk}
-        </div>
-      ) : (
-        <div className="flex min-w-0 flex-col gap-3 pt-3">
-          {moves}
-          <div className="grid min-w-0 items-start gap-3 @5xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-            <div className="flex min-w-0 flex-col gap-3">{blocks}</div>
-            <div className="min-w-0">{talk}</div>
-          </div>
-        </div>
-      )}
     </div>
+  )
+}
+
+// What an open part waits for or its agent does, where the your-move block does not say it.
+function PartNote({ part }: { part: ItemView }) {
+  const b = useLoadedBoard()
+  if (!partOpen(part) || deferred(part) || waitsForYou(part)) return null
+  const doer = doersOf(b, part.id)[0]
+  if (!doer && decidedWait(part)) return <DecidedLine c={part} />
+  const ref = part.state === 'waiting' && part.waiting.reason !== 'dep' ? part.waiting.ref : ''
+  const line = doer?.agents?.[0]?.desc || ref || waitSay(part, b.mrs)
+  return line ? <p className="min-w-0 text-12h break-words text-mute">{line}</p> : null
+}
+
+// A part as a content column of Bridge, without a hero or its diff; its head is drawn in `slot`, the column's own head.
+export function PartColumn({
+  slot,
+  acting,
+  onAct,
+  onDiff,
+  ...p
+}: PartProps & {
+  slot: HTMLElement | null
+  acting: StepAct | null
+  onAct: (act: StepAct | null) => void
+  onDiff: () => void
+}) {
+  const { head, moves, blocks, talk } = usePartBlocks(p, acting, onAct, onDiff)
+  return (
+    <FlatBlocks.Provider value>
+      {slot && createPortal(head, slot)}
+      <div className="flex min-w-0 flex-col font-sans">
+        <div className="flex min-w-0 flex-col gap-3 p-3 empty:hidden">
+          <PartNote part={p.part} />
+          {moves}
+        </div>
+        {blocks}
+        {talk}
+      </div>
+    </FlatBlocks.Provider>
   )
 }

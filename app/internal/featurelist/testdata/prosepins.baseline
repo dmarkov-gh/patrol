@@ -11,7 +11,7 @@ internal/cli/calls_internal_test.go 1
 internal/cli/cli_test.go 12
 internal/cli/cmuxrepl_internal_test.go 2
 internal/cli/devkube_lease_test.go 1
-internal/cli/machine_internal_test.go 2
+internal/cli/machine_internal_test.go 1
 internal/cli/make_silence_internal_test.go 1
 internal/cli/make_vendor_internal_test.go 1
 internal/cli/previewdiff_internal_test.go 1
@@ -43,7 +43,7 @@ internal/partflow/devkube_host_internal_test.go 3
 internal/partflow/ship_internal_test.go 7
 internal/partflow/tick_internal_test.go 2
 internal/paths/links_internal_test.go 1
-internal/patrol/areas_internal_test.go 18
+internal/patrol/areas_internal_test.go 16
 internal/patrol/commands_internal_test.go 2
 internal/patrol/config_internal_test.go 1
 internal/patrol/dashboard_internal_test.go 1
@@ -71,7 +71,7 @@ internal/tasks/design_internal_test.go 3
 internal/tasks/purge_internal_test.go 10
 internal/tasks/rebase_internal_test.go 3
 internal/tasks/worktree_internal_test.go 1
-internal/tracker/tracker_internal_test.go 18
+internal/tracker/tracker_internal_test.go 17
 internal/vitestcmp/vitestcmp_internal_test.go 1
 internal/web/dump_internal_test.go 1
 internal/web/stream_internal_test.go 1

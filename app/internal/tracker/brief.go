@@ -2,9 +2,12 @@ package tracker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"patrol/internal/contract"
@@ -17,6 +20,25 @@ type brief struct {
 	role  string
 	item  *Item
 	steps []Step
+	noise [][2]int // the ranges the key leaves out
+}
+
+// skip leaves what was written from the offset on out of the key.
+func (b *brief) skip(from int) { b.noise = append(b.noise, [2]int{from, b.Len()}) }
+
+// key is the hash of the text without its noise.
+func (b *brief) key() string {
+	text, at := b.String(), 0
+	h := sha256.New()
+
+	for _, r := range b.noise {
+		h.Write([]byte(text[at:r[0]]))
+		at = r[1]
+	}
+
+	h.Write([]byte(text[at:]))
+
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 type briefPart func(context.Context, *brief) error
@@ -33,11 +55,11 @@ func briefParts(role string) []briefPart {
 		return []briefPart{briefUploads, briefGroom, briefHandoffs, briefDepMockups, briefSpec, briefPlan, briefOverlap, briefComments,
 			briefAnswers, briefPairs, briefNewTable, briefNewFeature}
 	case RoleCoder:
-		return []briefPart{briefUploads, briefGroom, briefHandoffs, briefDepMockups, briefSpec, briefPlan, briefFindings, briefShoulds,
+		return []briefPart{briefUploads, briefGroom, briefHandoffs, briefDepMockups, briefSpec, briefPlan, briefFindings, briefRiders,
 			briefOutside, briefChecks, briefTest, briefComments, briefAnswers}
 	case RoleReviewer:
-		return []briefPart{briefGroom, briefHandoffs, briefSpec, briefPlan, briefCode, briefCodeAnswer, briefChecks, briefTest, briefComments,
-			briefAnswers, briefAccepted}
+		return []briefPart{briefGroom, briefHandoffs, briefSpec, briefPlan, briefCode, briefCodeAnswer, briefGranted, briefChecks, briefTest,
+			briefComments, briefAnswers, briefAccepted}
 	case RoleTester:
 		return []briefPart{briefSpec, briefPlan, briefCode, briefComments, briefAnswers}
 	case RoleEditor:
@@ -64,11 +86,32 @@ func (b *brief) list(title string, items []string) {
 	}
 }
 
+// roundList is a list titled by a round of a step, whose number is noise.
+func (b *brief) roundList(c *Step, what string, items []string) {
+	if len(items) == 0 {
+		return
+	}
+
+	b.WriteString(c.Step + " round ")
+
+	from := b.Len()
+
+	b.WriteString(strconv.Itoa(c.Round))
+	b.skip(from)
+	b.list(" "+what, items)
+}
+
 // head writes the item's title line, body, filer and, for the roles that plan by it, its shape.
 func (b *brief) head(role string) {
 	i := b.item
 
-	b.linef("#%d %s (%s, %s, from %s)", i.ID, i.Title, i.Category, i.State, i.From())
+	fmt.Fprintf(b, "#%d %s (%s, ", i.ID, i.Title, i.Category)
+
+	from := b.Len()
+
+	b.WriteString(string(i.State))
+	b.skip(from)
+	b.linef(", from %s)", i.From())
 
 	if i.Body != "" {
 		b.linef("%s", i.Body)
@@ -86,19 +129,27 @@ func (b *brief) head(role string) {
 
 // Brief is the item as one role needs it, with nothing repeated.
 func (s *Store) Brief(ctx context.Context, id int64, role string) (string, error) {
+	text, _, err := s.KeyedBrief(ctx, id, role)
+
+	return text, err
+}
+
+// KeyedBrief is the Brief with a hash of what the role decides by: the item's state, round numbers, the role's own
+// handoff and patrol's comments do not move it.
+func (s *Store) KeyedBrief(ctx context.Context, id int64, role string) (text, key string, err error) {
 	parts := briefParts(role)
 	if parts == nil {
-		return "", invalid("role %q", role)
+		return "", "", invalid("role %q", role)
 	}
 
 	i, err := s.Get(ctx, id)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	steps, err := s.Steps(ctx, id, 0)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	b := &brief{s: s, role: role, item: &i, steps: steps}
@@ -107,11 +158,20 @@ func (s *Store) Brief(ctx context.Context, id int64, role string) (string, error
 	for _, part := range parts {
 		err = part(ctx, b)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 
-	return strings.TrimRight(b.String(), "\n"), nil
+	return strings.TrimRight(b.String(), "\n"), b.key(), nil
+}
+
+// SetBrief stores the key of the brief the step started with.
+func (s *Store) SetBrief(ctx context.Context, stepID int64, key string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE item_step SET brief = ? WHERE id = ?`, key, stepID); err != nil {
+		return fmt.Errorf("step %d brief: %w", stepID, err)
+	}
+
+	return nil
 }
 
 func fixLines(fixes []Fix) []string {
@@ -127,6 +187,49 @@ func testLines(tests []contract.Test) []string {
 	out := make([]string, 0, len(tests))
 	for _, t := range tests {
 		out = append(out, t.Name+": "+t.Covers)
+	}
+
+	return out
+}
+
+// CardDiff is what the latest groom changed against the newest one stored by since, as `- ` and `+ ` lines; stored is
+// false when none was stored by then.
+func (s *Store) CardDiff(ctx context.Context, id, since int64) (lines []string, stored bool, err error) {
+	cards, stored, err := s.cardsSince(ctx, id, since)
+	if err != nil || !stored {
+		return nil, false, err
+	}
+
+	sides := [2][]string{cardLines(&cards[0]), cardLines(&cards[1])}
+
+	for k, sign := range []string{"- ", "+ "} {
+		for _, line := range sides[k] {
+			if !slices.Contains(sides[1-k], line) {
+				lines = append(lines, sign+line)
+			}
+		}
+	}
+
+	return lines, true, nil
+}
+
+// cardLines are the card's fields, one line an entry.
+func cardLines(g *Groom) []string {
+	out := []string{"cause: " + g.Cause}
+
+	for _, f := range []struct {
+		title string
+		items []string
+	}{
+		{"fix: ", fixLines(g.Fix)},
+		{"done when: ", g.DoneWhen},
+		{"signatures: ", g.Signatures},
+		{"tests: ", testLines(g.Tests)},
+		{"not doing: ", g.NotDoing},
+	} {
+		for _, it := range f.items {
+			out = append(out, f.title+it)
+		}
 	}
 
 	return out
@@ -178,6 +281,8 @@ func briefGroom(ctx context.Context, b *brief) error {
 // briefHandoffs lists the newest handoff of each role, in the order their steps come, up to and including the brief's own.
 func briefHandoffs(_ context.Context, b *brief) error {
 	for _, role := range []string{RoleLead, RoleArchitect, RoleCoder, RoleReviewer, RoleDesigner} {
+		from := b.Len()
+
 		for k := range slices.Backward(b.steps) {
 			st := &b.steps[k]
 			if st.Role != role || st.Ended == 0 || st.Output.Handoff == nil {
@@ -198,6 +303,8 @@ func briefHandoffs(_ context.Context, b *brief) error {
 		}
 
 		if role == b.role {
+			b.skip(from)
+
 			break
 		}
 	}
@@ -276,90 +383,115 @@ func briefDesignChecks(ctx context.Context, b *brief) error {
 	return nil
 }
 
-// findingsSince is the ID of the last code step before the newest review or design step, 0 when none.
-func findingsSince(steps []Step) int64 {
-	newest := lastOf(steps, StepReview, StepDesign)
-	if newest == nil {
-		return 0
+// briefFindings lists the blockers only of the newest review and design round, since the code step before it,
+// and for the coder the findings the user picked.
+func briefFindings(ctx context.Context, b *brief) error {
+	for _, c := range briefedRounds(b.steps) {
+		blockers := contract.Only(c.Output.Findings, contract.SeverityBlocker)
+		b.roundList(c, "blockers to fix", contract.Lines(blockers))
 	}
 
-	var code int64
-
-	for k := range steps {
-		if steps[k].Step == StepCode && steps[k].ID < newest.ID {
-			code = steps[k].ID
-		}
+	if b.role != RoleCoder {
+		return nil
 	}
 
-	return code
+	required, err := b.s.RequiredFindings(ctx, b.item.ID, b.steps)
+	if err != nil {
+		return err
+	}
+
+	b.list("findings the user chose to fix, required whatever their severity; any alternative their fix offers, "+
+		"leaving it included, is void", contract.Lines(required))
+
+	return nil
 }
 
-// briefedRounds are the newest review and design rounds with findings since the code step before the newest of them.
-func briefedRounds(steps []Step) []*Step {
-	code := findingsSince(steps)
-
-	var rounds []*Step
-
-	for _, step := range []string{StepReview, StepDesign} {
-		if c := lastOf(steps, step); c != nil && c.ID > code && c.Result == ResFindings {
-			rounds = append(rounds, c)
-		}
+// briefRiders lists the shoulds and nits of the newest review and design round, in briefFindings' window.
+func briefRiders(ctx context.Context, b *brief) error {
+	skip, err := b.s.AcceptedFindings(ctx, b.item.ID)
+	if err != nil {
+		return err
 	}
 
-	return rounds
+	required, err := b.s.RequiredFindings(ctx, b.item.ID, b.steps)
+	if err != nil {
+		return err
+	}
+
+	skip = append(skip, required...)
+
+	for _, c := range briefedRounds(b.steps) {
+		shoulds := ridersOf(c, contract.SeverityShould, skip)
+		b.roundList(c, "shoulds to fix", contract.Lines(shoulds))
+
+		nits := ridersOf(c, contract.SeverityNit, skip)
+		b.roundList(c, "nits to fix", contract.Lines(nits))
+	}
+
+	return nil
 }
 
-// BriefedBlockers are the blockers the coder's brief lists to fix.
-func BriefedBlockers(steps []Step) []contract.Finding {
-	rounds := briefedRounds(steps)
-	out := make([]contract.Finding, 0, len(rounds))
+// briefOutside lists the files outside the plan that the newest done code step left changed and nothing names by now,
+// while only groom and plan steps ended after it.
+func briefOutside(_ context.Context, b *brief) error {
+	for k := range slices.Backward(b.steps) {
+		st := &b.steps[k]
+		if st.Ended == 0 || st.Step == StepGroom || st.Step == StepPlan {
+			continue
+		}
 
-	for _, c := range rounds {
-		out = append(out, contract.Only(c.Output.Findings, contract.SeverityBlocker)...)
+		if st.Step == StepCode && st.Result == ResDone {
+			b.list("files outside the plan from your last code round; revert each, or list it in `extra_files` with why when "+
+				"the work needs it; ask only past the limit or for a protected or risky file", outsideLines(b, st))
+		}
+
+		break
+	}
+
+	return nil
+}
+
+// outsideLines is a bare path for a file `extra_files` can take, else its finding, which says what to do.
+func outsideLines(b *brief, code *Step) []string {
+	paths := StillOutside(contract.PlanOnly(code.Output.Findings), b.steps, b.item.Files, code.ID)
+	out := make([]string, 0, len(paths))
+
+	for _, p := range paths {
+		if Extendable(p) {
+			out = append(out, p)
+
+			continue
+		}
+
+		k := slices.IndexFunc(code.Output.Findings, func(f contract.Finding) bool { return f.Path == p })
+		out = append(out, contract.Lines(code.Output.Findings[k:k+1])...)
 	}
 
 	return out
 }
 
-// briefFindings lists the blockers only of the newest review and design round, since the code step before it.
-func briefFindings(_ context.Context, b *brief) error {
-	for _, c := range briefedRounds(b.steps) {
-		blockers := contract.Only(c.Output.Findings, contract.SeverityBlocker)
-		b.list(fmt.Sprintf("%s round %d blockers to fix", c.Step, c.Round), contract.Lines(blockers))
-	}
+// briefGranted lists the files patrol allowed outside the plan in the attempt, for the reviewer to judge.
+func briefGranted(_ context.Context, b *brief) error {
+	var out []string
 
-	return nil
-}
-
-// briefShoulds lists an issue's shoulds of the newest review and design round, in briefFindings' window.
-func briefShoulds(_ context.Context, b *brief) error {
-	if b.item.Kind != KindIssue {
-		return nil
-	}
-
-	for _, c := range briefedRounds(b.steps) {
-		shoulds := contract.Only(c.Output.Findings, contract.SeverityShould)
-		b.list(fmt.Sprintf("%s round %d shoulds to fix", c.Step, c.Round), contract.Lines(shoulds))
-	}
-
-	return nil
-}
-
-// briefOutside lists the files outside the plan that the newest ended step, a done code step, left changed.
-func briefOutside(_ context.Context, b *brief) error {
-	for k := range slices.Backward(b.steps) {
+	for k := range b.steps {
 		st := &b.steps[k]
-		if st.Ended == 0 {
+		if st.Step != StepCode || st.Result != ResDone {
 			continue
 		}
 
-		if st.Step == StepCode && st.Result == ResDone {
-			b.list("files outside the plan from your last code round; revert each, or ask your leader to have the plan name it",
-				contract.PlanOnly(st.Output.Findings))
-		}
+		for _, p := range st.Output.Granted {
+			line := p
+			if g, ok := st.Output.GrantedBy[p]; ok {
+				line += " (" + g.By + "): " + g.Why
+			}
 
-		break
+			out = append(out, line)
+		}
 	}
+
+	b.list("files outside the plan patrol allowed; judge each one the diff still changes, a file the work did not need "+
+		"being a `blocker`", out)
 
 	return nil
 }
@@ -414,7 +546,7 @@ func briefChecks(_ context.Context, b *brief) error {
 	}
 
 	if c.Output.Quick {
-		b.linef("quick checks (lint and types only, not a full pass): %s", c.Result)
+		b.linef("quick checks (lint, types and the contract tests, not a full pass): %s", c.Result)
 	} else {
 		b.linef("checks: %s", c.Result)
 	}
@@ -662,17 +794,28 @@ func briefComments(ctx context.Context, b *brief) error {
 		return err
 	}
 
-	lines := make([]string, 0, len(cs))
+	if len(cs) == 0 {
+		return nil
+	}
+
+	from := b.Len()
+
+	b.linef("conversation:")
+	b.skip(from)
+
 	for _, c := range cs {
 		who := c.By()
 		if tag := c.Tag(); tag != "" {
 			who += " " + tag
 		}
 
-		lines = append(lines, who+": "+c.Body)
-	}
+		from = b.Len()
+		b.linef("- %s: %s", who, c.Body)
 
-	b.list("conversation", lines)
+		if c.Author == RolePatrol {
+			b.skip(from)
+		}
+	}
 
 	return nil
 }
@@ -691,7 +834,7 @@ func newestLand(asks []Ask) *Ask {
 	return land
 }
 
-// briefAccepted lists what the user left as is: the notes the newest answered Land came after, the findings taken at Ship.
+// briefAccepted lists what was left as is: the notes the newest answered Land came after, the findings taken at Ship.
 func briefAccepted(ctx context.Context, b *brief) error {
 	asks, err := b.s.Asks(ctx, b.item.ID)
 	if err != nil {
@@ -720,7 +863,12 @@ func briefAccepted(ctx context.Context, b *brief) error {
 		}
 	}
 
-	b.list("left as is by the user's Land; not blockers", lines)
+	by := "the user's Land"
+	if land.By == AuthorDeputy {
+		by = "the Land of the " + land.AnsweredBy()
+	}
+
+	b.list("left as is by "+by+"; not blockers", lines)
 
 	return nil
 }
@@ -731,17 +879,72 @@ func briefAnswers(ctx context.Context, b *brief) error {
 		return err
 	}
 
+	round, err := b.roundAnswers(ctx)
+	if err != nil {
+		return err
+	}
+
 	var lines []string
+
+	title := "user answers"
 
 	for k := range asks {
 		if a := &asks[k]; a.Answered != 0 && a.AnswerKey != AnswerClosed {
-			lines = append(lines, fmt.Sprintf("%s → %s %s", a.Question, a.AnswerKey, a.AnswerText))
+			line := fmt.Sprintf("%s → %s %s", a.Question, a.AnswerKey, a.AnswerText)
+			if a.By == AuthorDeputy {
+				line, title = "("+a.AnsweredBy()+") "+line, "answers, the user's unless one names the deputy"
+			}
+
+			if round[a.ID] {
+				line = "(this round's answer) " + line
+			}
+
+			lines = append(lines, line)
 		}
 	}
 
-	b.list("user answers", lines)
+	b.list(title, lines)
 
 	return nil
+}
+
+// roundAnswers are the asks the coder got answered since its last done code step; none before the first.
+func (b *brief) roundAnswers(ctx context.Context) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if b.role != RoleCoder {
+		return out, nil
+	}
+
+	since, err := b.s.codeEnded(ctx, b.item.ID, b.steps)
+	if err != nil {
+		return nil, err
+	}
+
+	if since == 0 {
+		return out, nil
+	}
+
+	rows, err := b.s.db.QueryContext(ctx, `SELECT payload ->> 'ask' FROM event WHERE item = ? AND kind = ? AND seq > ?`,
+		b.item.ID, EventAnswered, since)
+	if err != nil {
+		return nil, fmt.Errorf("round answers of #%d: %w", b.item.ID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	for rows.Next() {
+		var ask int64
+		if err = rows.Scan(&ask); err != nil {
+			return nil, fmt.Errorf("round answers of #%d: %w", b.item.ID, err)
+		}
+
+		out[ask] = true
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("round answers of #%d: %w", b.item.ID, err)
+	}
+
+	return out, nil
 }
 
 func lastOf(steps []Step, kinds ...string) *Step {

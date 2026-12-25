@@ -226,6 +226,8 @@ func TestPruneSweepsFilesAndMarks(t *testing.T) {
 		"released:" + orphan:            {2 * day, false},
 		"main:" + orphan:                {2 * day, false},
 		"deploy:" + orphan + ":stage:5": {2 * day, false},
+		"auto-rebase:" + owned:          {2 * day, true},
+		"auto-rebase:" + orphan:         {2 * day, false},
 		"released:" + orphan + "/new":   {time.Hour, true},
 		"retried:1":                     {31 * day, false},
 		"refused:K-1":                   {31 * day, false},

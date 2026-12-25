@@ -23,7 +23,7 @@ function FindingsLink({ findings }: { findings: ReviewDetail['findings'] }) {
     blockers > 0 && `${blockers} blocker`,
   ]
   return (
-    <a href={href(...route) + '#' + FINDINGS_ANCHOR} className="text-[12px] text-accent hover:underline">
+    <a href={href(...route) + '#' + FINDINGS_ANCHOR} className="text-12 text-accent hover:underline">
       {text.filter(Boolean).join(' · ')}
     </a>
   )
@@ -66,7 +66,7 @@ export function useReviewTexts(
           panel={panel}
         >
           <Fold>
-            <Md className="max-w-[60rem] text-[12.5px]">{String(doc.body)}</Md>
+            <Md className="max-w-[60rem] text-12h">{String(doc.body)}</Md>
           </Fold>
         </TextBlock>
       ),
@@ -96,7 +96,7 @@ export function useReviewTexts(
           panel={panel}
         >
           <Fold>
-            <Md className="max-w-[60rem] text-[12.5px]">{r.text.replace(HEADING, '')}</Md>
+            <Md className="max-w-[60rem] text-12h">{r.text.replace(HEADING, '')}</Md>
           </Fold>
           {last && data && <FindingsLink findings={data.findings} />}
         </TextBlock>
@@ -113,9 +113,9 @@ export function useReviewTexts(
       anchor: textAnchor('posted'),
       node: (
         <TextBlock key="posted" kind="posted" slot={<Dot tone="done" />} label="Posted" at={at} panel={panel}>
-          <p className="text-[12.5px]">
+          <p className="text-12h">
             {posted.length} {posted.length === 1 ? 'comment' : 'comments'} on {mrRef(c)}:{' '}
-            <span className="font-mono text-[12px]">{posted.map(f => `${f.path}:${f.line}`).join(', ')}</span>
+            <span className="font-mono text-12">{posted.map(f => `${f.path}:${f.line}`).join(', ')}</span>
           </p>
         </TextBlock>
       ),
@@ -134,7 +134,7 @@ export function useReviewTexts(
       node: (
         <TextBlock key="verdict" kind="verdict" slot={<Dot tone="done" />} label="Verdict" at={at} panel={panel}>
           {verdicts.map(v => (
-            <p key={String(v)} className="text-[12.5px]">
+            <p key={String(v)} className="text-12h">
               {v}
             </p>
           ))}

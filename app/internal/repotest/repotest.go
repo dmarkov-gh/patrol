@@ -4,8 +4,8 @@ package repotest
 import (
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
+	"syscall"
 )
 
 // TreeEnv holds the Makefile's hash of the whole tree outside app/.
@@ -17,49 +17,38 @@ const (
 	claudeDir  = ".claude"
 )
 
-func bareRoot() string { return filepath.Join("..", "..", "..") }
+// bareRoot is the dir above the module holding the package dir, at any depth in it.
+func bareRoot() string {
+	for dir, depth := ".", 0; depth < 8; dir, depth = filepath.Join(dir, ".."), depth+1 {
+		if _, ok := stat(filepath.Join(dir, "go.mod")); ok {
+			return filepath.Join(dir, "..")
+		}
+	}
 
-// RootOf is the repo root from a package dir of app/internal; it reads only the keys of paths, so go test's cache,
-// which never rechecks files outside app/, reruns the test when those change.
-func RootOf(paths ...string) string {
-	for _, p := range paths {
+	return filepath.Join("..", "..", "..")
+}
+
+// stat stays out of go test's log, unlike os.Stat, which keys a result on the worktree's path and mtimes.
+func stat(path string) (st syscall.Stat_t, ok bool) {
+	ok = syscall.Stat(path, &st) == nil
+
+	return st, ok
+}
+
+// RootOf is the repo root; it reads only the keys of the paths, so go test's cache, which never rechecks files outside
+// app/, reruns the test when those change.
+func RootOf(first string, rest ...string) string {
+	for _, p := range append([]string{first}, rest...) {
 		_ = os.Getenv(pathKey([]string{p}))
 	}
 
 	return bareRoot()
 }
 
-// RootExcept is the repo root; it reads every key but those of the skipped top dirs.
-func RootExcept(skip ...string) string {
-	for _, name := range keysExcept(os.Environ(), skip) {
-		_ = os.Getenv(name)
-	}
-
-	return bareRoot()
-}
-
-func keysExcept(environ, skip []string) []string {
-	skipped := make([]string, len(skip))
-	for i, s := range skip {
-		skipped[i] = TreeKey(s)
-	}
-
-	var names []string
-
-	for _, kv := range environ {
-		name, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(name, treePrefix) && !slices.Contains(skipped, name) {
-			names = append(names, name)
-		}
-	}
-
-	return names
-}
-
 // TreeKey is the Makefile's env name for a top-level entry outside app/, or for a dir of .claude (".claude/agents"):
 // its hash, or the shared one of the files directly in the root or in .claude.
 func TreeKey(first string) string {
-	if info, err := os.Stat(filepath.Join(bareRoot(), first)); err == nil && !info.IsDir() {
+	if st, ok := stat(filepath.Join(bareRoot(), first)); ok && st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
 		if strings.HasPrefix(first, claudeDir+"/") {
 			return treePrefix + "_claude"
 		}

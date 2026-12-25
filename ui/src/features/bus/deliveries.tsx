@@ -47,6 +47,7 @@ import {
   usePageClock,
   usePanel,
   usePick,
+  usePickHref,
   useTick,
   useWindow,
   type Act,
@@ -190,7 +191,7 @@ function LogPath({ path }: { path: string }) {
   const [copied, flash] = useCopied()
   const Icon = copied ? Check : Copy
   return (
-    <div className="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-[11.5px] text-mute">
+    <div className="mt-1 flex min-w-0 items-center gap-1.5 font-mono text-meta text-mute">
       <span className="truncate" title={path}>
         {path.split('/').slice(-2).join('/')}
       </span>
@@ -220,6 +221,7 @@ function DeliveryLine({ d }: { d: DeliveryRow }) {
   const open = OPEN_STATES.includes(d.state)
   const inList = useInListDetail()
   const picked = usePick(anchorOf(d))
+  const to = usePickHref(anchorOf(d), recordHref(read ? table : 'delivery', d.id))
   const now = usePageClock()
   const line = (
     <PatrolRow
@@ -235,7 +237,7 @@ function DeliveryLine({ d }: { d: DeliveryRow }) {
       }
       right={
         <>
-          <span className="text-[11.5px] leading-snug text-mute">
+          <span className="text-meta leading-snug text-mute">
             {d.kind && `${d.kind} · `}
             <ToneText tone={tone}>{d.state}</ToneText>
             {d.state === 'queued' && (d.not_before ?? 0) > now && !isUnbound(d.not_before ?? 0) && (
@@ -257,19 +259,20 @@ function DeliveryLine({ d }: { d: DeliveryRow }) {
         </>
       }
     >
-      <div className="text-[12px] break-words text-mute" title={d.body}>
+      <div className="text-12 break-words text-mute" title={d.body}>
         <Fold>
           <Blocks blocks={d.blocks} fallback={d.body} time={false} />
         </Fold>
       </div>
       {d.log && <LogPath path={d.log} />}
-      <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-[11.5px] text-mute">
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-meta text-mute">
         {!read && (
           <RecordLink
             kind="delivery"
             id={d.id}
             bare
-            href={recordHref('delivery', d.id)}
+            row
+            href={to}
             card={<RecordPeek table="delivery" id={String(d.id)} />}
           />
         )}
@@ -289,13 +292,14 @@ function DeliveryLine({ d }: { d: DeliveryRow }) {
             kind={d.source === 'step' ? 'step' : 'run'}
             id={d.id}
             bare
-            href={recordHref(table, d.id)}
+            row
+            href={to}
             card={<RecordPeek table={table} id={String(d.id)} />}
           />
         )}
       </div>
       {(d.cause || d.reason) && (
-        <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 text-[11.5px] text-mute">
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 text-meta text-mute">
           {d.cause && (
             <RecordLink kind={causeKind(d.cause)} id={d.cause.id} href={causeTo(d.cause)} note={d.cause.label} />
           )}
@@ -476,7 +480,7 @@ export function DeliveriesPage({ member = '' }: { member?: string }) {
         }
       />
       <div className="flex min-w-0 flex-col gap-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div data-sub-block="Filters" className="flex min-w-0 flex-wrap items-center gap-2">
           <Menu
             title="Member"
             labelled

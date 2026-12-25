@@ -11,6 +11,8 @@ const DEPS_VERSION = 2
 const LOCK = 'ui/package-lock.json'
 const TEST_FILE = /^ui\/src\/.*\.test\.tsx?$/
 const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?)$/
+// The files whose contents eslint and TypeScript read; of any other import only the path matters.
+const LINT_READ = /\.(?:[cm]?[jt]sx?|json)$/
 const READS_DISK = /node:fs|getBuiltinModule|child_process/
 const STYLESHEET_IMPORT = /\bimport\s*(?:[^'"]*?\bfrom\s*)?['"][^'"]*index\.css['"]/
 
@@ -24,6 +26,7 @@ export const DISK_INPUTS = {
   'ui/src/scene/critter.test.ts': ['app/internal/agents/agents.yml'],
   'ui/src/sdk/cycle-rule.test.ts': ['ui/eslint-cycle.js'],
   'ui/src/lint-clamp.test.ts': ['ui/eslint-clamp.js'],
+  'ui/src/lint-text-size.test.ts': ['ui/eslint-text-size.js'],
 }
 
 // The scripts that run the tools and record their results: a change of theirs drops every green result.
@@ -35,6 +38,7 @@ const LINT_GLOBALS = [
   'ui/eslint.config.js',
   'ui/eslint-clamp.js',
   'ui/eslint-cycle.js',
+  'ui/eslint-text-size.js',
   'ui/eslint-zones.js',
   'ui/src/api/needs.json',
 ]
@@ -270,13 +274,11 @@ const uiFiles = snap =>
     .sort()
 
 function lintGlobal(ctx) {
-  const all = uiFiles(ctx.snap)
-  const src = all.filter(f => f.startsWith('ui/src/'))
-  const ambient = all.filter(
+  const ambient = uiFiles(ctx.snap).filter(
     f => f.endsWith('.d.ts') || (/\.tsx?$/.test(f) && /declare\s+(?:global|module\s+['"])/.test(textOf(ctx, f))),
   )
   const files = [LOCK, 'ui/package.json', 'ui/tsconfig.json', ...LINT_GLOBALS, ...ambient]
-  return digest(['lint', process.version, ...src, '--', ...contents(ctx, files)])
+  return digest(['lint', process.version, ...contents(ctx, files)])
 }
 
 function formatGlobal(ctx) {
@@ -287,7 +289,8 @@ function lintKey(ctx, global, file) {
   if (!ctx.lint.has(file)) {
     const files = closure(ctx, file)
     const hashes = files?.map(f => hashOf(ctx, f))
-    ctx.lint.set(file, hashes?.includes(null) || !files ? null : digest([global, file, ...contents(ctx, files)]))
+    const parts = () => files.map(f => (LINT_READ.test(f) ? `${f}=${hashOf(ctx, f)}` : f))
+    ctx.lint.set(file, hashes?.includes(null) || !files ? null : digest([global, file, ...parts()]))
   }
   return ctx.lint.get(file)
 }

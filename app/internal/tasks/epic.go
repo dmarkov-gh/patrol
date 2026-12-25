@@ -27,6 +27,20 @@ type EpicChild struct {
 	BlockedBy []string `json:"blocked_by"`
 }
 
+// Progress counts the closed children; next is the first open one nothing blocks, nil without one.
+func (t *Task) Progress(st *tasktracker.Statuses) (done int, next *EpicChild) {
+	for i := range t.Children {
+		switch c := &t.Children[i]; {
+		case st.IsDone(c.Status):
+			done++
+		case next == nil && len(c.BlockedBy) == 0:
+			next = c
+		}
+	}
+
+	return done, next
+}
+
 var (
 	ErrNoEpic = errors.New("no epic card")
 

@@ -205,8 +205,42 @@ func (r *Engine) SlotsNow(kind tracker.Kind) (busy, limit int, holders []int64) 
 	return r.Busy[kind], limit, slices.Sorted(slices.Values(r.Holders))
 }
 
+// OpenStepsOf are the open steps of the kind's items, oldest first.
+func (r *Engine) OpenStepsOf(ctx context.Context, kind tracker.Kind) ([]tracker.OpenStep, error) {
+	open, err := r.t.OpenStepKinds(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(open, func(s tracker.OpenStep) bool { return s.Kind != kind }), nil
+}
+
+// stepLimit fills the limit of a part's or review's step from the kind's open ones; unread ones count as full.
+func (r *Engine) stepLimit(ctx context.Context, kind tracker.Kind, step string, s *flow.SlotGate) {
+	limit := r.StepLimits[kind][step]
+	if limit <= 0 {
+		return
+	}
+
+	open, err := r.OpenStepsOf(ctx, kind)
+	if err != nil {
+		r.Errorf(ctx, "runner-tick", err, "runner: %v", err)
+	}
+
+	var holders []int64
+
+	for _, o := range open {
+		if o.Step == step {
+			holders = append(holders, o.Item)
+		}
+	}
+
+	s.LimitFull = err != nil || len(holders) >= limit
+	s.LimitBusy, s.StepLimit, s.LimitHolders = len(holders), limit, flow.IDList(holders)
+}
+
 // StoreUnticked keeps why the tick advances none of the open items in work of a kind that is not ready, or, with
-// reason set, of any kind.
+// reason set, of any kind. A part or review not ready is logged when its reason changes.
 func (r *Engine) StoreUnticked(ctx context.Context, all []tracker.Item, reason string) {
 	for k := range all {
 		i := &all[k]
@@ -214,12 +248,26 @@ func (r *Engine) StoreUnticked(ctx context.Context, all []tracker.Item, reason s
 			continue
 		}
 
-		r.StoreSkipped(ctx, i, cmp.Or(reason, r.notReadyReason(i.Kind)))
+		why := cmp.Or(reason, r.notReadyReason(i.Kind))
+		if reason == "" && i.Kind != tracker.KindIssue {
+			r.sayHeld(ctx, i, why)
+		}
+
+		r.StoreSkipped(ctx, i, why)
 	}
 }
 
+// sayHeld logs why the item is held, unless its stored decision says so already.
+func (r *Engine) sayHeld(ctx context.Context, i *tracker.Item, why string) {
+	if d, ok, err := r.t.Decision(ctx, i.ID); err == nil && ok && d.Reason == why {
+		return
+	}
+
+	r.board.SayItemf(i.ID, "%s: #%d %s", tracker.LeaderOf(i.Kind), i.ID, why)
+}
+
 func (r *Engine) notReadyReason(kind tracker.Kind) string {
-	return string(kind) + "s are not ready: " + cmp.Or(r.board.NotReady(kind), "no reason given")
+	return string(kind) + flow.NotReady + cmp.Or(r.board.NotReady(kind), "no reason given")
 }
 
 // StopGates reads the step the user stopped and what holds the item from work.

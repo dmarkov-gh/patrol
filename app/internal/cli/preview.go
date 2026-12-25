@@ -292,8 +292,12 @@ func onSources(srv *web.Server, desk web.Desk) {
 	onRunLogs(srv, desk)
 }
 
-// onRunLogs serves the job-runs and check-runs routes from desk when it holds them.
+// onRunLogs serves the job-runs, check-runs and calls routes from desk when it holds them.
 func onRunLogs(srv *web.Server, desk web.Desk) {
+	if d, ok := desk.(web.Calls); ok {
+		srv.OnCalls(d)
+	}
+
 	if d, ok := desk.(web.JobRuns); ok {
 		srv.OnJobRuns(d)
 	}

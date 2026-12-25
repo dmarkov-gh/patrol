@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"patrol/internal/contract"
 	"patrol/internal/journal"
 	"patrol/internal/paths"
+	"patrol/internal/repotest"
 	"patrol/internal/store"
 	"patrol/internal/store/storetest"
 )
@@ -173,12 +176,20 @@ func TestPartSpecCheckLints(t *testing.T) {
 		t.Fatalf("clean spec: %v", err)
 	}
 
+	spec.UI, spec.Test = "grp/ui", []string{"the page opens"}
+	if err := spec.check(""); err != nil {
+		t.Fatalf("spec with ui: %v", err)
+	}
+
 	s := newStore(t)
 
 	for name, mod := range map[string]func(*PartSpec){
-		"title":     func(p *PartSpec) { p.Title = "Передать coder'у задачу" },
-		"too long":  func(p *PartSpec) { p.Title = strings.Repeat("я", 81) },
-		"done_when": func(p *PartSpec) { p.DoneWhen = []string{"Поле неcommitted"} },
+		"title":       func(p *PartSpec) { p.Title = "Передать coder'у задачу" },
+		"too long":    func(p *PartSpec) { p.Title = strings.Repeat("я", 81) },
+		"done_when":   func(p *PartSpec) { p.DoneWhen = []string{"Поле неcommitted"} },
+		"ui, no test": func(p *PartSpec) { p.UI = "grp/ui" },
+		"ui and host": func(p *PartSpec) { p.UI, p.Host, p.Test = "grp/ui", "core", []string{"the page opens"} },
+		"ui outside":  func(p *PartSpec) { p.UI, p.Test = "../ui", []string{"the page opens"} },
 	} {
 		spec = ok()
 		mod(&spec)
@@ -1740,6 +1751,55 @@ func TestReleaseDepsRefHasNoRepeats(t *testing.T) {
 	}
 }
 
+func TestFileOnce(t *testing.T) {
+	t.Parallel()
+	s := newStore(t)
+	ctx := t.Context()
+	work := t.TempDir()
+	shot := []Blob{{Name: "a.png", Data: []byte("x")}}
+
+	file := func(origin string) (int64, bool) {
+		id, found, err := s.FileOnce(ctx, &NewItem{Category: CategoryBug, Origin: origin, Title: " t", Body: "b\n"}, work, shot)
+		noErr(t, err)
+
+		return id, found
+	}
+
+	first, _ := file(OriginUser)
+
+	if id, found := file(OriginUser); id != first || !found {
+		t.Fatalf("repeat: #%d found %v, want #%d", id, found, first)
+	}
+
+	arts, err := s.Artifacts(ctx, first)
+	noErr(t, err)
+
+	if len(arts) != 1 {
+		t.Fatalf("artifacts %+v, want one", arts)
+	}
+
+	if id, found := file(OriginSteward); id == first || found {
+		t.Fatalf("another origin: #%d found %v", id, found)
+	}
+
+	noErr(t, s.SetState(ctx, first, RolePatrol, StateWontfix, Waiting{}))
+
+	if id, found := file(OriginUser); id == first || found {
+		t.Fatalf("settled match: #%d found %v", id, found)
+	}
+
+	broken := t.TempDir()
+	noErr(t, os.MkdirAll(filepath.Join(broken, "shared"), 0o750))
+	noErr(t, os.WriteFile(filepath.Join(broken, "shared", "items"), nil, 0o600))
+
+	before := rows(t, s, "item")
+
+	_, _, err = s.FileOnce(ctx, &NewItem{Category: CategoryBug, Origin: OriginUser, Title: "u"}, broken, shot)
+	if err == nil || rows(t, s, "item") != before {
+		t.Fatalf("a failed image write: err %v, %v items, want %v", err, rows(t, s, "item"), before)
+	}
+}
+
 func chainItem(ref string, after ...string) ChainItem {
 	return ChainItem{Category: CategoryFriction, Origin: OriginRenovator, Title: "t " + ref, PlanRef: ref, After: after}
 }
@@ -2012,9 +2072,30 @@ func TestPartReviewer(t *testing.T) {
 		{"app/internal/store/x.go", ReviewSonnet},
 		{".claude/settings.json", ReviewOpus},
 		{"CLAUDE.md", ReviewOpus},
+		{".mcp.json", ReviewOpus},
+		{".gitlab-ci.yml", ReviewOpus},
 	} {
 		if got := PartReviewer(&sh, []string{"app/x.go", c.file}).Model; got != c.want {
 			t.Errorf("%s: %s, want %s", c.file, got, c.want)
+		}
+	}
+}
+
+func TestAutomation(t *testing.T) {
+	t.Parallel()
+
+	for p, want := range map[string]bool{
+		".mcp.json": true, "a/.MCP.json": true, ".pre-commit-config.yaml": true, "lefthook.yml": true,
+		"lefthook.yaml": true, "lefthook-local.yml": true, "x/.lefthook.yml": true, ".gitlab-ci.yml": true,
+		"ci/.GitLab-CI-build.YAML": true, ".githooks/pre-push": true, "ui/.Husky/pre-commit": true,
+		".github/workflows/check.yml": true, ".GitHub/Actions/x/action.yml": true, ".gitlab/ci/build.yml": true,
+		`".husky/\303\251"`: true, `"d\303\251/.mcp.json"`: true,
+		"docs/mcp.json": false, ".github/CODEOWNERS": false, ".gitlab-ci.md": false, "gitlab-ci.yml": false,
+		".husky": false, "a/.github/workflows/x.yml": false, ".gitlab/issue_templates/x.md": false,
+		`"docs/\303\251.md"`: false,
+	} {
+		if got := Automation(p); got != want {
+			t.Errorf("Automation(%q) = %v, want %v", p, got, want)
 		}
 	}
 }
@@ -2037,15 +2118,242 @@ func TestProtected(t *testing.T) {
 
 func TestRisky(t *testing.T) {
 	t.Parallel()
+	repotest.Contract(t)
 
-	for p, want := range map[string]bool{
+	cases := map[string]bool{
 		"App/internal/Gate/x.go": true, "APP/INTERNAL/STORE/x.go": true, "app/Internal/SandboxSet/x.go": true,
 		".Claude/Worker/brief.md": true, "Scripts/x": true, ".CLAUDE/Hooks/x": true, ".Claude/Settings.local.json": true,
-		"claude.md": true, "ſcripts/x": true,
+		"claude.md": true, "ſcripts/x": true, ".github/workflows/check.yml": true, "App/Internal/Flow/Tap.go": true,
 		"app/internal/web/x.go": false, "docs/a.md": false, "ui/CLAUDE.md": false, "Scripts": false,
+		"app/internal/flow/state.go": false, "app/internal/engine/stepend.go": false, "app/Makefile": false,
+		"makefile": true, "GNUmakefile": true, "Tools/go.sum": true, "app/internal/issueflow/x.go": false,
+		"app/internal/roles/x.go": true, "app/internal/deputy/x.go": true, "app/internal/proposal/x.go": true,
+		"app/internal/remote/x.go": true, "app/internal/web/preview.go": false, ".mcp.json": true, "config.yml": true,
+	}
+
+	for _, file := range []string{
+		"app/internal/tracker/shape.go", "app/internal/tracker/scope.go", "app/internal/contract/plan.go",
+		"app/internal/flow/tap.go", "app/internal/flow/issue.go", "app/internal/flow/phoneland.go",
+		"app/internal/engine/outside.go", "app/internal/agents/agents.yml", "local.example/claude/settings.json",
+		"app/internal/tracker/deputy.go", "app/internal/issueflow/deputy.go", "app/internal/claude/launch.go",
+		"app/internal/session/instructions.go", "app/internal/patrol/stepsettings.go", "app/internal/cli/hook.go",
+		"app/internal/cli/item.go", "app/internal/web/routes.go", "app/internal/roles/testdata/resolved.golden.json",
+		"Makefile", "tools/go.mod", "app/internal/repotest/repotest.go", "app/internal/issueflow/checks/checks.go",
+		"app/internal/flow/decide.go", "app/internal/issueflow/approval.go", "app/internal/tracker/approval.go",
+		"app/internal/tracker/talk.go", "app/internal/cli/proposal.go", "app/internal/cli/cli.go",
+		"app/internal/web/cookie.go", "app/internal/web/passkey.go", "app/internal/bus/delivery.go",
+		"app/internal/area/ask.go", "app/internal/issueflow/lane.go", "app/internal/engine/diff.go",
+		"app/internal/patrol/landfiles.go", "app/internal/patrol/answers.go", "app/internal/web/answers.go",
 	} {
+		cases[file] = true
+
+		if _, err := os.Stat(filepath.Join(repoRoot, file)); err != nil {
+			t.Errorf("risky file: %v", err)
+		}
+	}
+
+	for p, want := range cases {
 		if got := Risky(p); got != want {
 			t.Errorf("Risky(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+func TestRiskyOf(t *testing.T) {
+	t.Parallel()
+
+	const feature = "app/features/issues/issues.go"
+
+	for name, c := range map[string]struct{ changed, want []string }{
+		"the golden alone":                {[]string{grantsGolden, "docs/a.md"}, []string{}},
+		"the golden beside a source file": {[]string{feature, grantsGolden}, []string{grantsGolden}},
+		"the golden beside testdata code": {[]string{"app/features/x/testdata/g/g.go", grantsGolden}, []string{grantsGolden}},
+		"a risky file that is no source":  {[]string{".claude/worker/brief.md"}, []string{".claude/worker/brief.md"}},
+	} {
+		if got := RiskyOf(c.changed); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestStopChanged(t *testing.T) {
+	t.Parallel()
+
+	const (
+		head  = "package p\n\n"
+		stop  = "func a(t *testing.T) {\n\tif short {\n\t\tt.Skip()\n\t}\n}\n"
+		plain = "func b() {}\n"
+	)
+
+	for name, c := range map[string]struct {
+		before, after string // "" is a side that does not exist
+		want          string
+	}{
+		"an edit beside a stop":     {head + stop + plain, head + stop + "func b() { b() }\n", ""},
+		"a stop moved":              {head + stop + plain, head + plain + stop, ""},
+		"a stop added":              {head + plain, head + plain + stop, ".Skip"},
+		"its condition altered":     {head + stop, head + strings.Replace(stop, "short", "true", 1), ".Skip"},
+		"removed":                   {head + stop, head + plain, ".Skip"},
+		"os.Args in an init":        {head, head + "func init() { os.Args = nil }\n", "os.Args"},
+		"a new file with a stop":    {"", head + stop, ".Skip"},
+		"a deleted file with one":   {head + stop, "", ".Skip"},
+		"an unparsable side":        {head + plain, head + "func { os.Exit(1)", "os.Exit"},
+		"an unparsable, no stop":    {head + plain, head + "func {", ""},
+		"a second copy of one stop": {head + stop, head + stop + stop, ".Skip"},
+		"a build constraint":        {head + plain, "//go:build never\n\n" + head + plain, "//go:build"},
+		"a constraint removed":      {"// +build never\n\n" + head + plain, head + plain, "//go:build"},
+		"a constraint in a string":  {head, head + "const s = `\n//go:build never\n`\n", ""},
+		"an alias of os":            {head, head + "import o \"os\"\n", `import o "os"`},
+		"a dot import of flag":      {head, head + "import . \"flag\"\n", `import . "flag"`},
+		"a blank import of os":      {head, head + "import _ \"os\"\n", ""},
+		"a plain read of os.Args":   {head + plain, head + "func b() { run(os.Args[0], os.Args[1:]) }\n", ""},
+		"os.Args[0] written":        {head, head + "func init() { os.Args[0] = \"x\" }\n", "os.Args"},
+		"os.Args[1:] written":       {head, head + "func init() { os.Args[1:][0] = \"x\" }\n", "os.Args"},
+		"a comment in a stop":       {head + stop, head + strings.Replace(stop, "t.Skip()", "t.Skip() // why", 1), ""},
+	} {
+		side := sideOf
+
+		if got := StopChanged("app/internal/session/x_internal_test.go", side(c.before), side(c.after)); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+
+	const file = "app/internal/store/x.go"
+
+	initOf := func(body string) string { return head + "func init() { " + body + " }\n" }
+
+	for name, c := range map[string]struct{ before, after, want string }{
+		"an init sets os.Args":   {head, initOf("os.Args = append(os.Args, \"-test.skip=x\")"), "os.Args"},
+		"an init calls flag.Set": {head, initOf("flag.Set(\"test.skip\", \"x\")"), "flag.Set"},
+		"an init exits":          {head, initOf("os.Exit(0)"), "os.Exit"},
+		"an init execs":          {head, initOf("syscall.Exec(\"/bin/true\", nil, nil)"), "syscall.Exec"},
+		"an exit altered":        {initOf("os.Exit(1)"), initOf("os.Exit(0)"), "os.Exit"},
+		"an exit removed":        {initOf("os.Exit(1)"), head, "os.Exit"},
+		"a var reads os.Args":    {head, head + "var args = os.Args[1:]\n", ""},
+		"a Skip method":          {head, initOf("r.Skip()"), ""},
+		"a Skip beside testing":  {head, head + "import \"testing\"\n\nfunc a(t testing.TB) { t.Skip() }\n", ".Skip"},
+		"a TestMain name":        {head, head + "func TestMain() {}\n", ""},
+		"a build constraint":     {head, "//go:build never\n\n" + head, ""},
+		"an alias of syscall":    {head, head + "import s \"syscall\"\n", `import s "syscall"`},
+	} {
+		if got := StopChanged(file, sideOf(c.before), sideOf(c.after)); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+
+	for p, want := range map[string]string{
+		"app/internal/session/x_linux_test.go":       "x_linux_test.go",
+		"app/internal/session/x_amd64_test.go":       "x_amd64_test.go",
+		"app/internal/session/x_windows_arm_test.go": "x_windows_arm_test.go",
+		"app/internal/session/_x_test.go":            "_x_test.go",
+		"app/internal/session/x_unix_test.go":        "",
+	} {
+		if got := StopChanged(p, nil, []byte(head)); got != want {
+			t.Errorf("added %s: %q, want %q", p, got, want)
+		}
+	}
+
+	for p, want := range map[string]bool{
+		"app/internal/session/x_internal_test.go": true,
+		"App/Internal/Store/X.GO":                 true,
+		"app/features/issues/issues.go":           true,
+		"app/internal/tracker/x_test.go":          false,
+		"app/cmd/patrol/main.go":                  false,
+		"app/internal/session/x.json":             false,
+		"tools/x.go":                              false,
+	} {
+		if got := StopPath(p); got != want {
+			t.Errorf("StopPath(%q) = %t, want %t", p, got, want)
+		}
+	}
+
+	for p, want := range map[string]bool{
+		"app/internal/session/x_internal_test.go": true,
+		"App/Internal/Patrol/X_TEST.GO":           true,
+		"app/features/issues/issues.go":           false,
+		"app/features/issues/sub/x_test.go":       false,
+		"app/internal/tracker/x_test.go":          false,
+	} {
+		if got := PinTest(p); got != want {
+			t.Errorf("PinTest(%q) = %t, want %t", p, got, want)
+		}
+	}
+}
+
+func sideOf(s string) []byte {
+	if s == "" {
+		return nil
+	}
+
+	return []byte(s)
+}
+
+func TestStopRef(t *testing.T) {
+	t.Parallel()
+
+	const (
+		head    = "package p\n\n"
+		helpers = head + "func skipper(t *testing.T) { t.Skip() }\n\nfunc via(t *testing.T) { skipper(t) }\n\n" +
+			"func (f *fake) start() { os.Exit(1) }\n\nfunc clean() {}\n"
+		old = head + "func TestA(t *testing.T) {}\n"
+	)
+
+	funcs := StopFuncs([][]byte{[]byte(helpers)})
+	if want := []string{"skipper", "start", "via"}; !slices.Equal(funcs, want) {
+		t.Errorf("StopFuncs: %q, want %q", funcs, want)
+	}
+
+	for name, c := range map[string]struct{ after, want string }{
+		"a direct call":         {head + "func TestA(t *testing.T) { skipper(t) }\n", "skipper"},
+		"through a new helper":  {head + "func TestA(t *testing.T) { via(t) }\n", "via"},
+		"a method":              {head + "func TestA(t *testing.T) { newFake().start() }\n", "start"},
+		"a value":               {head + "func TestA(t *testing.T) { t.Run(\"x\", skipper) }\n", "skipper"},
+		"a new test":            {old + "func TestB(t *testing.T) { skipper(t) }\n", ""},
+		"a local of the name":   {head + "func TestA(t *testing.T) { via := 1; _ = via }\n", ""},
+		"a helper with no stop": {head + "func TestA(t *testing.T) { clean() }\n", ""},
+	} {
+		if got := StopRef([]byte(old), []byte(c.after), funcs); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+func TestUserPathsAreRisky(t *testing.T) {
+	t.Parallel()
+	repotest.Contract(t)
+
+	all := userFiles()
+	for _, dir := range userDirs() {
+		all = append(all, dir+"x.go")
+	}
+
+	for _, p := range all {
+		if !UserPath(p) || !Protected(p) && !Risky(p) {
+			t.Errorf("%s: user path %t, protected %t, risky %t", p, UserPath(p), Protected(p), Risky(p))
+		}
+	}
+
+	for _, p := range userFiles() {
+		if _, err := os.Stat(filepath.Join(repoRoot, p)); err != nil && !strings.HasPrefix(p, "local/") && p != "config.yml" {
+			t.Errorf("user path: %v", err)
+		}
+	}
+
+	for p, want := range map[string]bool{
+		"ui/.claude/settings.json": true, "tools/a/.mcp.json": true, ".MCP.json": true, "App/Internal/Gate/x.go": true,
+		"local.example/claude/plugin/.claude-plugin/plugin.json": true, "local.example/claude/mcp.json": true,
+		`"app/internal/gate/\303\251.go"`: true, "local.example/claude/settings.json": false,
+		"app/internal/config/allow.go": true, "app/internal/config/set.go": true,
+		"app/internal/db/check.go": true, "app/internal/db/check_test.go": true,
+		"app/internal/patrol/deputy_run.go": true, "app/internal/issueflow/judge.go": true, "app/internal/cli/session.go": true,
+		"app/internal/cli/userterm.go": true, "app/internal/cli/term_darwin.go": true, "app/internal/cli/term_other.go": true,
+		"app/internal/session/session.go": false, "app/internal/session/chat.go": false,
+		"app/internal/patrol/runner.go": false, "app/internal/patrol/runnerdeps.go": false, "app/internal/patrol/host.go": false,
+		"app/internal/issueflow/runner.go": false, "app/internal/flow/state.go": false, "app/features/issues/issues.go": false,
+		".claude/agents/coder.md": false, "CLAUDE.md": false, "docs/a.md": false,
+	} {
+		if got := UserPath(p); got != want {
+			t.Errorf("UserPath(%q) = %t, want %t", p, got, want)
 		}
 	}
 }
@@ -2412,21 +2720,29 @@ func TestFileFollowUps(t *testing.T) {
 	comment(byUs, "steward", "note", 0)
 	comment(open, AuthorUser, "open one", 0)
 
+	landed := working(t, s)
+	noErr(t, s.SetState(ctx, landed, RolePatrol, StateLanded, Waiting{}))
+	third := comment(landed, AuthorUser, "fix this", 0)
+
 	wantFollowUps(t, s, 0)
 
 	clock += 11
 
-	got := wantFollowUps(t, s, 2)
-	if got[0].Parent != wontfix || got[0].Comment != second || got[1].Parent != done || got[1].Comment != first {
+	got := wantFollowUps(t, s, 3)
+	if got[0].Parent != wontfix || got[0].Comment != second || got[1].Parent != done || got[1].Comment != first ||
+		got[2].Parent != landed || got[2].Comment != third {
 		t.Fatalf("filed %+v", got)
 	}
 
 	checkFollowUp(t, s, &got[0], "reopen", true)
 	checkFollowUp(t, s, &got[1], "why?\nand how", false)
+	checkFollowUp(t, s, &got[2], "fix this", false)
 	wantFollowUps(t, s, 0)
 
-	if st, err := s.Get(ctx, done); err != nil || st.State != StateDone {
-		t.Fatalf("the old issue %+v, %v", st, err)
+	for id, want := range map[int64]State{done: StateDone, landed: StateLanded} {
+		if st, err := s.Get(ctx, id); err != nil || st.State != want {
+			t.Fatalf("the old issue %+v, %v", st, err)
+		}
 	}
 }
 
@@ -3835,9 +4151,22 @@ func TestCoderBriefListsReviewShoulds(t *testing.T) {
 		{Severity: contract.SeverityBlocker, Path: "a.go", Line: 1, Text: "nil deref"},
 		{Severity: contract.SeverityShould, Path: "b.go", Line: 2, Text: "missing test"},
 		{Severity: contract.SeverityNit, Path: "c.go", Text: "wrap"},
+		{Severity: contract.SeverityShould, Path: "d.go", Text: "taken at ship"},
+		{Severity: contract.SeverityNit, Path: "e.go", Text: "sent away", Routed: "#9"},
 	}
 
 	for _, id := range []int64{issue, part} {
+		ask, askErr := s.AskUser(ctx, &Ask{Item: id, Question: "ship?", Findings: findings[3:4],
+			Options: []Option{{Key: "Ship", Label: "ship", Action: ActShip}}})
+		noErr(t, askErr)
+		_, askErr = s.AnswerPicked(ctx, ask, "Ship", "", nil, findings[3:4])
+		noErr(t, askErr)
+
+		// Ship leaves an issue waiting and a part working.
+		if id == issue {
+			noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
+		}
+
 		for _, step := range []struct{ name, role, result string }{{StepCode, RoleCoder, ResDone}, {StepReview, RoleReviewer, ResFindings}} {
 			st, startErr := s.StartStep(ctx, id, step.name, step.role, Tier{})
 			noErr(t, startErr)
@@ -3856,18 +4185,19 @@ func TestCoderBriefListsReviewShoulds(t *testing.T) {
 		noErr(t, runErr)
 	}
 
-	issueBrief, err := s.Brief(ctx, issue, RoleCoder)
-	noErr(t, err)
+	for _, id := range []int64{issue, part} {
+		brief, briefErr := s.Brief(ctx, id, RoleCoder)
+		noErr(t, briefErr)
 
-	if !strings.Contains(issueBrief, "review round 1 shoulds to fix:\n- b.go:2 — missing test") || strings.Contains(issueBrief, "wrap") {
-		t.Errorf("issue brief:\n%s", issueBrief)
-	}
+		for _, want := range []string{"review round 1 shoulds to fix:\n- b.go:2 — missing test", "review round 1 nits to fix:\n- c.go — wrap"} {
+			if !strings.Contains(brief, want) {
+				t.Errorf("brief of #%d lacks %q:\n%s", id, want, brief)
+			}
+		}
 
-	partBrief, err := s.Brief(ctx, part, RoleCoder)
-	noErr(t, err)
-
-	if strings.Contains(partBrief, "shoulds to fix") || strings.Contains(partBrief, "missing test") {
-		t.Errorf("part brief:\n%s", partBrief)
+		if strings.Contains(brief, "taken at ship") || strings.Contains(brief, "sent away") {
+			t.Errorf("brief of #%d lists an accepted or routed finding:\n%s", id, brief)
+		}
 	}
 }
 
@@ -3935,16 +4265,41 @@ func TestCoderBriefNamesFilesOutsideThePlan(t *testing.T) {
 
 	code, err := s.StartStep(ctx, id, StepCode, RoleCoder, Tier{})
 	noErr(t, err)
-	_, err = s.EndStep(ctx, code.ID, &End{Result: ResDone, Output: Output{Findings: []contract.Finding{
-		{Check: contract.CheckPlan, Severity: contract.SeverityBlocker, Path: "x.go", Text: "outside"}}}})
+
+	texts := map[string]string{"x.go": "outside", "y.go": "outside", "CLAUDE.md": "extra_files cannot"}
+	findings := make([]contract.Finding, 0, len(texts))
+
+	for p, text := range texts {
+		findings = append(findings, contract.Finding{Check: contract.CheckPlan, Severity: contract.SeverityBlocker, Path: p, Text: text})
+	}
+
+	_, err = s.EndStep(ctx, code.ID, &End{Result: ResDone, Output: Output{Findings: findings}})
 	noErr(t, err)
 
 	brief, err := s.Brief(ctx, id, RoleCoder)
 	noErr(t, err)
 
-	if !strings.Contains(brief, "files outside the plan from your last code round") || !strings.Contains(brief, "- x.go") {
-		t.Fatalf("coder brief lacks the unplanned file:\n%s", brief)
+	if !strings.Contains(brief, "files outside the plan from your last code round") || !strings.Contains(brief, "- x.go") ||
+		!strings.Contains(brief, "extra_files cannot") {
+		t.Fatalf("coder brief lacks an unplanned file or its reason:\n%s", brief)
 	}
+
+	noErr(t, s.SetState(ctx, id, RolePatrol, StateGroomed, Waiting{}))
+	noErr(t, s.PutGroom(ctx, id, RoleLead, groom(SizeS, "a.go", "x.go")))
+	later, err := s.StartStep(ctx, id, StepGroom, RoleLead, Tier{})
+	noErr(t, err)
+	_, err = s.EndStep(ctx, later.ID, &End{Result: ResGroomed})
+	noErr(t, err)
+
+	brief, err = s.Brief(ctx, id, RoleCoder)
+	noErr(t, err)
+
+	_, listed, _ := strings.Cut(brief, "files outside the plan")
+	if !strings.Contains(listed, "- y.go") || strings.Contains(listed, "- x.go") {
+		t.Fatalf("coder brief after a groom naming x.go:\n%s", brief)
+	}
+
+	noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
 
 	chk, err := s.StartStep(ctx, id, StepChecks, RolePatrol, Tier{})
 	noErr(t, err)
@@ -4163,7 +4518,8 @@ func TestLandLeavesFindingsAsIs(t *testing.T) {
 		noErr(t, err)
 
 		got := strings.Contains(brief, "left as is by the user's Land; not blockers:\n- a.go:4 — wrap\n- b.go — pad")
-		if got != want || strings.Contains(brief, "late nit") {
+		// The coder's brief lists a later round's nit to fix.
+		if got != want || role != RoleCoder && strings.Contains(brief, "late nit") {
 			t.Fatalf("%s brief, want listed %t:\n%s", role, want, brief)
 		}
 	}
@@ -4812,6 +5168,16 @@ func TestReviewerBriefHoldsTheLastDoneCode(t *testing.T) {
 	answer := []string{"New report", "New unmet", "New design"}
 	briefWithout(RoleTester, answer...)
 	briefWithout(RoleCoder, slices.Concat(answer, []string{subjectLabel, linesLabel, "New subject"})...)
+
+	code(ResDone, Output{Granted: []string{"a.go"}, GrantedBy: map[string]FileGrant{"a.go": {By: GrantShould, Why: "tidy it"}}})
+	code(ResDone, Output{Granted: []string{"b.go"}, GrantedBy: map[string]FileGrant{"b.go": {By: GrantCoder, Why: "it calls a"}}})
+
+	granted := briefWithout(RoleReviewer)
+	for _, line := range []string{"- a.go (should): tidy it", "- b.go (coder): it calls a"} {
+		if !strings.Contains(granted, line) {
+			t.Fatalf("reviewer brief lacks %q:\n%s", line, granted)
+		}
+	}
 }
 
 func TestUploadsKeepTheirComment(t *testing.T) {
@@ -6764,6 +7130,72 @@ func TestRetryRefusedLeavesNoComment(t *testing.T) {
 	}
 }
 
+func TestRetryReplacesShipAsk(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		action      string
+		actor, step string
+		replaced    bool
+	}{
+		"foreman code": {ActShip, RoleForeman, StepCode, true},
+		"post ask":     {ActPost, RoleForeman, StepCode, false},
+		"land ask":     {ActLand, RoleForeman, StepPlan, false},
+		"review step":  {ActShip, RoleForeman, StepReview, false},
+		"user":         {ActShip, AuthorUser, StepCode, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, ctx := newStore(t), t.Context()
+
+			ids, err := s.FileParts(ctx, "K-1", "planner", []PartSpec{partSpec("api")})
+			noErr(t, err)
+
+			id := ids[0]
+			noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
+
+			ask, err := s.AskUser(ctx, &Ask{Item: id, Question: "go?", Options: []Option{{Key: "go", Label: "go", Action: c.action}}})
+			noErr(t, err)
+
+			err = s.Retry(ctx, id, c.actor, c.step, "", 0)
+			if c.replaced {
+				noErr(t, err)
+			} else if !errors.Is(err, ErrState) {
+				t.Fatalf("retry: %v, want not allowed", err)
+			}
+
+			it, err := s.Get(ctx, id)
+			noErr(t, err)
+
+			asks, err := s.Asks(ctx, id)
+			noErr(t, err)
+
+			all, err := s.Comments(ctx, id)
+			noErr(t, err)
+
+			if !c.replaced {
+				if it.State != StateAsking || len(all) != 0 || slices.ContainsFunc(asks, func(a Ask) bool { return a.Answered != 0 }) {
+					t.Errorf("part %s, asks %+v, comments %+v; want all untouched", it.State, asks, all)
+				}
+
+				return
+			}
+
+			if it.State != StateWorking || asks[0].AnswerKey != AnswerClosed {
+				t.Errorf("part %s, asks %+v; want working with the ship ask closed", it.State, asks)
+			}
+
+			if len(all) != 1 || all[0].Author != RolePatrol || !strings.Contains(all[0].Body, strconv.FormatInt(ask, 10)) {
+				t.Errorf("comments %+v, want patrol's about ask %d", all, ask)
+			}
+
+			if _, err = s.Answer(ctx, ask, "go", ""); err == nil {
+				t.Error("the replaced ship ask took an answer")
+			}
+		})
+	}
+}
+
 func TestRetryRefusedWhileChecksRun(t *testing.T) {
 	t.Parallel()
 
@@ -7702,10 +8134,80 @@ func TestWaitFeatureColumn(t *testing.T) {
 		t.Errorf("waiting for a feature after ci: %s, want %s", got, ColMR)
 	}
 
+	c.Waiting = Waiting{Reason: WaitDeferred}
+
+	if got := partColumn(&c); got != ColMR {
+		t.Errorf("deferred after ci: %s, want %s", got, ColMR)
+	}
+
 	c.Waiting = Waiting{Reason: WaitUserAction}
 
 	if got := partColumn(&c); got != ColYours {
 		t.Errorf("waiting for the user: %s, want %s", got, ColYours)
+	}
+}
+
+func TestAnswerDeferWaitsOnRef(t *testing.T) {
+	t.Parallel()
+
+	s := newStore(t)
+	ctx := t.Context()
+
+	_, err := s.db.ExecContext(ctx, `INSERT INTO task (key, stage) VALUES ('AB-1', 'parts'), ('AB-2', 'parts'), ('AB-3', 'done')`)
+	noErr(t, err)
+
+	part := func(name string) int64 {
+		id, ferr := s.File(ctx, &NewItem{Kind: KindPart, Task: "AB-1", Name: name, Repo: "app", Branch: "AB-1-" + name, Origin: OriginUser, Title: name})
+		noErr(t, ferr)
+		noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
+
+		return id
+	}
+	ask := func(id int64) int64 {
+		a, aerr := s.AskUser(ctx, &Ask{Item: id, Question: "ship?", Options: []Option{{Key: "Later", Label: "later", Action: ActDefer}}})
+		noErr(t, aerr)
+
+		return a
+	}
+
+	other := part("other")
+	closed := part("closed")
+	noErr(t, s.SetState(ctx, closed, RolePatrol, StateWontfix, Waiting{}))
+
+	id := part("api")
+	open := ask(id)
+
+	for _, text := range []string{
+		"after the other one", "AB-2 AB-1", "#999", "AB-9", "AB-3", fmt.Sprintf("#%d", closed), fmt.Sprintf("#%d", id), "AB-1",
+	} {
+		if _, err = s.Answer(ctx, open, "Later", text); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%q: %v, want refused", text, err)
+		}
+	}
+
+	got, err := s.Get(ctx, id)
+	noErr(t, err)
+
+	if got.State != StateAsking {
+		t.Fatalf("after refusals %s, want asking", got.State)
+	}
+
+	for k, ref := range []string{"", fmt.Sprintf("#%d", other), "AB-2"} {
+		p, a := id, open
+		if k > 0 {
+			p = part(fmt.Sprintf("p%d", k))
+			a = ask(p)
+		}
+
+		_, err = s.Answer(ctx, a, "Later", " "+ref+" ")
+		noErr(t, err)
+
+		got, err = s.Get(ctx, p)
+		noErr(t, err)
+
+		if got.State != StateWaiting || got.Waiting != (Waiting{Reason: WaitDeferred, Ref: ref}) {
+			t.Errorf("ref %q: %s %+v", ref, got.State, got.Waiting)
+		}
 	}
 }
 
@@ -7720,8 +8222,10 @@ func TestPartRouteTest(t *testing.T) {
 	}
 
 	review := slices.Index(Route(KindPart, &on), StepReview)
-	if got := Route(KindPart, &on); got[review+1] != StepTest || got[review+2] != StepMake {
-		t.Errorf("route with test checks %v, want test between review and make", got)
+
+	got := Route(KindPart, &on)
+	if test := slices.Index(got, StepTest); got[review+1] != StepMake || got[test-1] != StepDraft || got[test+1] != StepShip {
+		t.Errorf("route with test checks %v, want make after review and test between draft and ship", got)
 	}
 
 	if slices.Contains(Route(KindPart, &off), StepTest) {
@@ -7812,6 +8316,28 @@ func TestPartSpecReadsStoredDevEnv(t *testing.T) {
 	var spec PartSpec
 	if err := json.Unmarshal([]byte(`{"name":"a","dev_env":"POST /apps"}`), &spec); err == nil {
 		t.Error("a stored dev_env that is no list was accepted")
+	}
+}
+
+func TestRouteOfRaisedReview(t *testing.T) {
+	t.Parallel()
+
+	review := func(steps ...Step) string {
+		for _, rs := range RouteOf(KindIssue, &Shape{Review: ReviewNone}, StateWorking, steps, nil) {
+			if rs.Step == StepReview {
+				return rs.Status
+			}
+		}
+
+		return ""
+	}
+
+	if got := review(Step{ID: 1, Step: StepCode}); got != RouteSkipped {
+		t.Errorf("no review step: %q, want skipped", got)
+	}
+
+	if got := review(Step{ID: 1, Step: StepReview}); got != RouteCurrent {
+		t.Errorf("running review: %q, want current", got)
 	}
 }
 
@@ -7907,6 +8433,10 @@ func TestRouteOfShipAskAfterTest(t *testing.T) {
 	eq(t, "current", currentOf(route), StepShip)
 	eq(t, "test", statusOf(route, StepTest), RouteDone)
 	eq(t, "make", statusOf(route, StepMake), RouteSkipped)
+
+	ahead := RouteOf(KindPart, sh, StateAsking, []Step{ended(StepTest), ended(StepCode), ended(StepDraft)},
+		[]Ask{testAsk(0, ActShip)})
+	eq(t, "test not yet run", statusOf(ahead, StepTest), RouteTodo)
 }
 
 func TestRouteOfPostAsk(t *testing.T) {
@@ -8148,14 +8678,21 @@ func TestGroomRetries(t *testing.T) {
 	noErr(t, s.Retry(ctx, id, RoleSteward, StepCode, "code retry", 0))
 	noErr(t, s.Retry(ctx, id, AuthorUser, StepGroom, "", 0))
 
-	got, err := s.GroomRetries(ctx, id, st.ID)
+	got, err := s.Reruns(ctx, id, StepGroom, st.ID)
 	noErr(t, err)
 
 	if want := []Rerun{{Actor: RoleSteward, Text: "first"}, {Actor: AuthorUser}}; !slices.Equal(got, want) {
 		t.Errorf("groom retries %+v, want %+v", got, want)
 	}
 
-	got, err = s.GroomRetries(ctx, id, st.ID+1)
+	got, err = s.Reruns(ctx, id, StepCode, st.ID)
+	noErr(t, err)
+
+	if want := []Rerun{{Actor: RoleSteward, Text: "code retry"}}; !slices.Equal(got, want) {
+		t.Errorf("code retries %+v, want %+v", got, want)
+	}
+
+	got, err = s.Reruns(ctx, id, StepGroom, st.ID+1)
 	noErr(t, err)
 
 	if len(got) != 0 {
@@ -8243,7 +8780,7 @@ func TestEditReplies(t *testing.T) {
 	noErr(t, err)
 
 	got := steps[len(steps)-1].Output
-	want := []Reply{{Thread: "d1", Body: "X, edited."}, {Thread: "d2", Body: "Y.", Open: true}, {Thread: "d3", Skip: true}}
+	want := []Reply{{Thread: "d1", Body: "X, edited."}, {Thread: "d2", Body: "Y.", Open: true}, {Thread: "d3", Body: "Z.", Skip: true}}
 
 	if got.Subject != "Fix X" || !slices.Equal(got.Replies, want) {
 		t.Errorf("draft output %+v, want subject kept and replies %+v", got, want)
@@ -8803,7 +9340,7 @@ func TestPartChipsSettled(t *testing.T) {
 	eq(t, "settled steps", len(settled.Steps), 2)
 	eq(t, "settled code output", settled.Steps[0].Output.Report, "")
 	eq(t, "settled ship output", settled.Steps[1].Output.Report, "")
-	eq(t, "settled foreign", settled.Steps[1].Output.Foreign, true)
+	eq(t, "settled foreign", settled.Steps[1].Output.Foreign, false)
 
 	all, err := s.AllSteps(ctx, ids[0])
 	noErr(t, err)
@@ -8813,7 +9350,7 @@ func TestPartChipsSettled(t *testing.T) {
 	}
 
 	eq(t, "open steps", len(live.Steps), 1)
-	eq(t, "open output", live.Steps[0].Output.Report, "kept")
+	eq(t, "open output", live.Steps[0].Output.Report, "")
 }
 
 // checkAfter wants the `ui` chip to wait for the `api` one and the `api` chip for none.
@@ -9021,7 +9558,7 @@ func TestAnswerPickedRecordsAccepted(t *testing.T) {
 		t.Fatalf("asks %+v, want the findings round-tripped", asks)
 	}
 
-	_, err = s.AnswerPicked(ctx, ask, "Ship", "", fs[:1])
+	_, err = s.AnswerPicked(ctx, ask, "Ship", "", nil, fs[:1])
 	noErr(t, err)
 
 	noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
@@ -9029,7 +9566,7 @@ func TestAnswerPickedRecordsAccepted(t *testing.T) {
 	second, err := s.AskUser(ctx, &Ask{Item: id, Question: "ship again?",
 		Options: []Option{{Key: "Ship", Label: "ship", Action: ActShip}}})
 	noErr(t, err)
-	_, err = s.AnswerPicked(ctx, second, "Ship", "", fs[1:])
+	_, err = s.AnswerPicked(ctx, second, "Ship", "", nil, fs[1:])
 	noErr(t, err)
 
 	got, err := s.AcceptedFindings(ctx, id)
@@ -9038,6 +9575,46 @@ func TestAnswerPickedRecordsAccepted(t *testing.T) {
 	if !slices.Equal(got, fs) {
 		t.Errorf("accepted %+v, want both findings, oldest first", got)
 	}
+}
+
+func TestBriefRequiredFindings(t *testing.T) {
+	t.Parallel()
+	s, ctx := newStore(t), t.Context()
+	id := working(t, s)
+	fs := shipFindings()
+
+	code := func() {
+		st, err := s.StartStep(ctx, id, StepCode, RoleCoder, Tier{Model: "opus"})
+		noErr(t, err)
+		_, err = s.EndStep(ctx, st.ID, &End{Result: ResDone, Output: Output{Subject: "Fix it"}})
+		noErr(t, err)
+	}
+	rework := func(text string, fixed []contract.Finding) {
+		ask, err := s.AskUser(ctx, &Ask{Item: id, Question: "ship?", Findings: fs,
+			Options: []Option{{Key: "Rework", Label: "rework", Action: ActReply}}})
+		noErr(t, err)
+		_, err = s.AnswerPicked(ctx, ask, "Rework", text, fixed, nil)
+		noErr(t, err)
+		noErr(t, s.ResumeSlot(ctx, id))
+	}
+	check := func(required, marked bool) {
+		t.Helper()
+
+		brief, err := s.Brief(ctx, id, RoleCoder)
+		noErr(t, err)
+
+		if strings.Contains(brief, "b.go:9") != required || strings.Contains(brief, "(this round's answer)") != marked {
+			t.Errorf("coder brief, want required %t marked %t:\n%s", required, marked, brief)
+		}
+	}
+
+	code()
+	rework("again", fs[1:])
+	check(true, true)
+	code()
+	check(false, false)
+	rework("text only", nil)
+	check(false, true)
 }
 
 func TestBriefAcceptedListsShipAccepts(t *testing.T) {
@@ -9049,7 +9626,7 @@ func TestBriefAcceptedListsShipAccepts(t *testing.T) {
 	ask, err := s.AskUser(ctx, &Ask{Item: id, Question: "ship?", Findings: fs,
 		Options: []Option{{Key: "Ship", Label: "ship", Action: ActShip}}})
 	noErr(t, err)
-	_, err = s.AnswerPicked(ctx, ask, "Ship", "", fs[:1])
+	_, err = s.AnswerPicked(ctx, ask, "Ship", "", nil, fs[:1])
 	noErr(t, err)
 
 	brief, err := s.Brief(ctx, id, RoleReviewer)

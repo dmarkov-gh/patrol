@@ -13,7 +13,7 @@ import (
 )
 
 const sampleColumns = `at, tiers, cpu_usage, all_power, cpu_power, gpu_power, ane_power, ram_power, sys_power,
-	cpu_temp, gpu_temp, ram_used, ram_total, swap_used, swap_total, mem_pressure`
+	cpu_temp, gpu_temp, ram_used, ram_total, swap_used, swap_total, mem_pressure, fans, cpu_temp_max`
 
 // Repository keeps the samples; a sample's key is its time in Unix milliseconds.
 type Repository struct{ db *sql.DB }
@@ -31,7 +31,7 @@ func (r *Repository) Insert(ctx context.Context, s *Sample) error {
 		}
 
 		_, err = store.Exec(ctx, tx, `INSERT INTO machine_sample (`+sampleColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append([]any{at}, args...)...)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append([]any{at}, args...)...)
 		if err != nil {
 			return fmt.Errorf("insert machine sample: %w", err)
 		}
@@ -55,7 +55,7 @@ func (r *Repository) Insert(ctx context.Context, s *Sample) error {
 
 // hostArgs are the host columns of sampleColumns, all NULL without a host.
 func hostArgs(h *Host) ([]any, error) {
-	const columns = 15
+	const columns = 17
 
 	if h == nil {
 		return make([]any, columns), nil
@@ -66,22 +66,35 @@ func hostArgs(h *Host) ([]any, error) {
 		return nil, fmt.Errorf("cpu tiers: %w", err)
 	}
 
+	var fans sql.NullString
+
+	if len(h.Fans) > 0 {
+		b, ferr := json.Marshal(h.Fans)
+		if ferr != nil {
+			return nil, fmt.Errorf("fans: %w", ferr)
+		}
+
+		fans = sql.NullString{String: string(b), Valid: true}
+	}
+
 	return []any{string(tiers), h.CPUUsage, h.AllPower, h.CPUPower, h.GPUPower, h.ANEPower, h.RAMPower, h.SysPower,
-		h.CPUTemp, h.GPUTemp, h.RAMUsed, h.RAMTotal, h.SwapUsed, h.SwapTotal, h.MemPressure}, nil
+		h.CPUTemp, h.GPUTemp, h.RAMUsed, h.RAMTotal, h.SwapUsed, h.SwapTotal, h.MemPressure, fans,
+		sql.NullFloat64{Float64: h.CPUMax, Valid: h.CPUMax != 0}}, nil
 }
 
 func scanSample(s store.Scanner) (Sample, error) {
 	var (
 		at    int64
 		tiers sql.NullString
-		f     [9]sql.NullFloat64
+		f     [10]sql.NullFloat64
 		n     [4]sql.NullInt64
 
 		pressure *int
+		fans     sql.NullString
 	)
 
 	err := s.Scan(&at, &tiers, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8], &n[0], &n[1], &n[2], &n[3],
-		&pressure)
+		&pressure, &fans, &f[9])
 	if err != nil {
 		return Sample{}, err
 	}
@@ -94,10 +107,16 @@ func scanSample(s store.Scanner) (Sample, error) {
 	out.Host = &Host{CPUUsage: f[0].Float64, AllPower: f[1].Float64, CPUPower: f[2].Float64, GPUPower: f[3].Float64,
 		ANEPower: f[4].Float64, RAMPower: f[5].Float64, SysPower: f[6].Float64, CPUTemp: f[7].Float64,
 		GPUTemp: f[8].Float64, RAMUsed: n[0].Int64, RAMTotal: n[1].Int64, SwapUsed: n[2].Int64, SwapTotal: n[3].Int64,
-		MemPressure: pressure}
+		MemPressure: pressure, CPUMax: f[9].Float64}
 
 	if uerr := json.Unmarshal([]byte(tiers.String), &out.Host.Tiers); uerr != nil {
 		return Sample{}, fmt.Errorf("cpu tiers: %w", uerr)
+	}
+
+	if fans.Valid {
+		if uerr := json.Unmarshal([]byte(fans.String), &out.Host.Fans); uerr != nil {
+			return Sample{}, fmt.Errorf("fans: %w", uerr)
+		}
 	}
 
 	return out, nil

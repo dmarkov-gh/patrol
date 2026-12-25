@@ -27,6 +27,7 @@ export {
   PIN_RECORD_2X1,
 } from './fixtures'
 export {
+  DeskPins,
   PagePins,
   PinCatalog,
   PinEditBar,
@@ -37,7 +38,10 @@ export {
   PinsWidget,
   SEG_BOX,
   SizePicker,
+  UNPIN,
   gridCls,
+  pinActs,
   segCls,
+  settingItems,
 } from './pins'
 export type { PinFold, PinPlace, PinView } from './board'

@@ -23,7 +23,7 @@ type Step struct {
 // Flow is the task lifecycle the skills follow; `patrol flow` prints it and `patrol task show` the current stage.
 func Flow() map[string]Step {
 	return map[string]Step{
-		StageResearch: {Actor: actorPlanner, What: "reads the issue, the card and the code through agents; writes Scope and Next",
+		StageResearch: {Actor: actorPlanner, What: "reads the issue, the card and the code; writes Scope and Next",
 			Until: "the planner stores a design of parts with `task design KEY -f _work/tasks/KEY/design.json`"},
 		StageDesign: {Actor: actorUser, What: "approves the pending design of parts on the page; the planner then winds down",
 			Until: "the approval files the parts; a redesign amends the unshipped ones and closes those it leaves out"},

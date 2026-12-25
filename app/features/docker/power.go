@@ -166,6 +166,8 @@ func (d *Docker) refreshPower(ctx context.Context) error {
 		return err
 	}
 
+	d.sweepOrphans(ctx, now)
+
 	pass := d.readPower(ctx, names, rows, now)
 
 	if !pass.managed() {
@@ -347,7 +349,7 @@ func clearRequests(ctx context.Context, store *standby.Store, nodes []standby.No
 }
 
 // settlePower refreshes the idle clocks of features in use or down, ends the sleep of a feature that is up, a start
-// outside patrol included, and drops the error of one that is as its need asks.
+// outside patrol included, drops the error of one that is as its need asks and marks one down and unneeded asleep.
 func (d *Docker) settlePower(ctx context.Context, store *standby.Store, pass *powerPass, now time.Time) error {
 	for i := range pass.nodes {
 		n := &pass.nodes[i]
@@ -376,7 +378,16 @@ func (d *Docker) settleNode(ctx context.Context, store *standby.Store, n *standb
 		return err
 	}
 
-	// With the switch on, a failure ends once the feature is as its need asks; with it off, a move that succeeds ends it.
+	if err := d.endError(ctx, store, n, needed); err != nil {
+		return err
+	}
+
+	return d.sleepDown(ctx, store, n, needed, now)
+}
+
+// endError drops the feature's error: with the switch on, a failure ends once the feature is as its need asks; with it
+// off, a move that succeeds ends it.
+func (d *Docker) endError(ctx context.Context, store *standby.Store, n *standby.Node, needed bool) error {
 	if n.Row.Error == "" || !n.On || n.Up != needed {
 		return nil
 	}
@@ -388,6 +399,24 @@ func (d *Docker) settleNode(ctx context.Context, store *standby.Store, n *standb
 	d.h.Dismiss(powerKey(n.Name))
 
 	n.Row.Error = ""
+
+	return nil
+}
+
+// sleepDown marks asleep a feature whose ready check reads down while nothing needs it, whoever stopped it.
+func (d *Docker) sleepDown(ctx context.Context, store *standby.Store, n *standby.Node, needed bool, now time.Time) error {
+	if !n.On || needed || n.Up || n.Row.Error != "" || !n.Row.SleptAt.IsZero() ||
+		!standby.ReadsDown(d.h.CheckRegistry(), d.h.Features()[n.Name].Ready) {
+		return nil
+	}
+
+	if err := store.Slept(ctx, n.Name, now); err != nil {
+		return err
+	}
+
+	n.Row.SleptAt = now
+
+	_ = d.h.ApplyChecks(ctx, now)
 
 	return nil
 }
@@ -498,7 +527,7 @@ func sleptAt(m standby.Move, now time.Time) time.Time {
 	return time.Time{}
 }
 
-// Asleep are the managed features stopped on purpose or being stopped, each since its sleep or stop start.
+// Asleep are the managed features stopped on purpose, down and unneeded, or being stopped, each since then.
 func (d *Docker) Asleep(ctx context.Context) map[string]time.Time {
 	out := d.slept(ctx)
 

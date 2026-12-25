@@ -9,12 +9,18 @@ import {
   Empty,
   field,
   forgetDevice,
+  MAC_ONLY,
+  onTailnet,
   startPairing,
+  testPush,
   Until,
   useNow,
 } from '../../sdk'
 
 import type { ClaimView, DeviceView, PairingView, Transport } from '../../sdk'
+
+// Pairing and forgetting another device are the Mac's: on a phone their buttons are inert with this reason.
+const macWhy = () => (onTailnet() ? MAC_ONLY : undefined)
 
 const QRCodeSVG = lazy(() => import('qrcode.react').then(m => ({ default: m.QRCodeSVG })))
 
@@ -34,8 +40,8 @@ export function PageQr({ url }: { url: string }) {
   return (
     <div className="flex items-center gap-4 border-b border-line px-4 py-2">
       <QrCode value={url} />
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-2 text-[12px] text-mute">
-        <h3 className="text-[13px] font-medium text-fg">Open on the phone</h3>
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-2 text-12 text-mute">
+        <h3 className="text-title font-medium text-fg">Open on the phone</h3>
         <div className="flex max-w-full items-center gap-1">
           <a href={url} target="_blank" rel="noreferrer" className="min-w-0 font-mono break-all text-accent">
             {url}
@@ -54,7 +60,7 @@ export function PageQr({ url }: { url: string }) {
 
 export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-baseline gap-3 px-4 py-1.5 text-[12px]">
+    <div className="flex items-baseline gap-3 px-4 py-1.5 text-12">
       <span className="w-20 flex-none text-mute">{label}</span>
       <span className="min-w-0 break-words text-fg">{children}</span>
     </div>
@@ -62,7 +68,7 @@ export function Row({ label, children }: { label: string; children: ReactNode })
 }
 
 export const Label = ({ children }: { children: ReactNode }) => (
-  <h3 className="text-[11px] font-semibold tracking-wide text-mute uppercase">{children}</h3>
+  <h3 className="text-label font-semibold tracking-wide text-mute uppercase">{children}</h3>
 )
 
 // An entry's switch: Turn on says before its second click whom the entry opens to.
@@ -96,7 +102,7 @@ export function Entry(p: {
           />
         )}
       </div>
-      <p className={'px-4 py-1 text-[12px] break-words ' + (armed && !p.on ? 'text-you' : p.tone)}>
+      <p className={'px-4 py-1 text-12 break-words ' + (armed && !p.on ? 'text-you' : p.tone)}>
         {armed && !p.on ? p.warning : p.text}
       </p>
       {p.address && (
@@ -144,8 +150,8 @@ function PairQr({ qr, onCancel }: { qr: Qr; onCancel: () => void }) {
   return (
     <div className="flex items-center gap-4 border-b border-line px-4 py-2">
       <QrCode value={qr.url} />
-      <div className="flex min-w-0 flex-1 flex-col gap-2 text-[12px] text-mute">
-        <h3 className="text-[13px] font-medium text-you">Scan with the phone</h3>
+      <div className="flex min-w-0 flex-1 flex-col gap-2 text-12 text-mute">
+        <h3 className="text-title font-medium text-you">Scan with the phone</h3>
         <p>
           Works once · expires in <Until epoch={qr.expires} className="text-fg tabular-nums" />
         </p>
@@ -167,8 +173,8 @@ function ClaimRow({ claim, via, expires }: { claim: ClaimView; via: Transport; e
   }
   const lan = via === 'lan'
   return (
-    <div className="flex flex-col gap-2 border-b border-line px-4 py-2 text-[12px]">
-      <h3 className="text-[13px] font-medium text-you">A phone asks to pair</h3>
+    <div className="flex flex-col gap-2 border-b border-line px-4 py-2 text-12">
+      <h3 className="text-title font-medium text-you">A phone asks to pair</h3>
       {lan && claim.name && (
         <p className="truncate font-mono text-fg" title={claim.name}>
           {claim.name}
@@ -201,11 +207,11 @@ function ClaimRow({ claim, via, expires }: { claim: ClaimView; via: Transport; e
           solid
           tone="done"
           busy={busy}
-          inert={code.length !== 6}
-          title={code.length !== 6 ? 'Type the 6-digit code the phone shows' : undefined}
+          inert={!!macWhy() || code.length !== 6}
+          title={macWhy() ?? (code.length !== 6 ? 'Type the 6-digit code the phone shows' : undefined)}
           onPress={() => void approve()}
         />
-        <Cmd cmd="" label="Cancel" outline onPress={() => void cancelPairing()} />
+        <Cmd cmd="" label="Cancel" outline inert={!!macWhy()} title={macWhy()} onPress={() => void cancelPairing()} />
       </div>
       <p className="text-mute">Cancel if the phone shows no code: someone else claimed this pairing.</p>
     </div>
@@ -219,22 +225,28 @@ export function Pairing({ via, pairing, own }: { via: Transport; pairing?: Pairi
   if (claim) return <ClaimRow key={claim.id} claim={claim} via={via} expires={pairing.expires ?? 0} />
   if (own.qr) return <PairQr qr={own.qr} onCancel={own.cancel} />
   return (
-    <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-1.5 text-[12px] text-mute">
+    <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-1.5 text-12 text-mute">
       <span>A pairing waits for a phone in another tab.</span>
-      <Cmd cmd="" label="Cancel" outline onPress={own.cancel} />
+      <Cmd cmd="" label="Cancel" outline inert={!!macWhy()} title={macWhy()} onPress={own.cancel} />
     </div>
   )
 }
 
 function DeviceRow({ d, expired }: { d: DeviceView; expired: boolean }) {
+  const [testing, setTesting] = useState(false)
   const title = d.login || d.name
+  const test = async () => {
+    setTesting(true)
+    await testPush(d.id)
+    setTesting(false)
+  }
   return (
-    <li className="flex items-center gap-3 border-t border-line px-4 py-1.5 first:border-t-0">
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-mono text-[13px] font-medium" title={title}>
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-line px-4 py-1.5 first:border-t-0">
+      <div className="min-w-0 flex-1 basis-64">
+        <div className="truncate font-mono text-title font-medium" title={title}>
           {title}
         </div>
-        <div className="flex flex-wrap gap-x-1 text-[11.5px] text-mute">
+        <div className="flex flex-wrap gap-x-1 text-meta text-mute">
           {expired && (
             <>
               <span>expired</span>
@@ -266,18 +278,34 @@ function DeviceRow({ d, expired }: { d: DeviceView; expired: boolean }) {
           )}
           <span>·</span>
           <span>
-            seen <Age epoch={d.last_seen} className="text-[11px] text-faint" />
+            seen <Age epoch={d.last_seen} className="text-time text-faint" />
           </span>
         </div>
+        {d.push_error && <p className="t-fail tone text-meta break-words">{d.push_error}</p>}
       </div>
-      <Cmd
-        cmd=""
-        label="Forget"
-        outline
-        tone="fail"
-        confirm={'Forget ' + title + ' at ' + d.node + '?'}
-        onPress={() => void forgetDevice(d.id)}
-      />
+      <div className="flex flex-wrap items-center gap-3">
+        {d.push && !expired && (
+          <Cmd
+            cmd=""
+            label="Send a test"
+            outline
+            busy={testing}
+            inert={!!macWhy()}
+            title={macWhy()}
+            onPress={() => void test()}
+          />
+        )}
+        <Cmd
+          cmd=""
+          label="Forget"
+          outline
+          tone="fail"
+          inert={!!macWhy()}
+          title={macWhy()}
+          confirm={'Forget ' + title + ' at ' + d.node + '?'}
+          onPress={() => void forgetDevice(d.id)}
+        />
+      </div>
     </li>
   )
 }
@@ -294,7 +322,17 @@ export function Devices({ devices, canPair, own }: { devices: DeviceView[]; canP
               Devices <span className="tabular-nums">{devices.length}</span>
             </Label>
           </div>
-          {canPair && <Cmd cmd="" label="Pair phone" outline busy={own.opening} onPress={() => void own.open()} />}
+          {canPair && (
+            <Cmd
+              cmd=""
+              label="Pair phone"
+              outline
+              busy={own.opening}
+              inert={!!macWhy()}
+              title={macWhy()}
+              onPress={() => void own.open()}
+            />
+          )}
         </div>
       )}
       {devices.length > 0 ? (

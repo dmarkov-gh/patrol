@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -61,22 +60,6 @@ func (r *Engine) stepLaunch(ctx context.Context, st *tracker.Step, extra string)
 	}
 
 	return r.launchItem(ctx, st, extra)
-}
-
-// stepCheck checks an answered end against the plan and the review contract, then applies it.
-func (r *Engine) stepCheck(ctx context.Context, st *tracker.Step, kind tracker.Kind, end *tracker.End, f *EndFound,
-) (refused, err error) {
-	r.PlanCheck(ctx, st, kind, end, f.Changed)
-
-	if r.issueSide(kind) {
-		return r.issues.StepEnd(ctx, st, end, f)
-	}
-
-	if err := Normalize(st, kind, end, nil); err != nil {
-		return nil, err
-	}
-
-	return CheckQuestions(end), r.Apply(ctx, st, kind, end)
 }
 
 // stepFile lists in a review's report the unrun checks no MR CI job runs, and files the others unless the item is
@@ -214,14 +197,6 @@ func snapshots(st *tracker.Step, i *tracker.Item) bool {
 	return i.Kind != tracker.KindReview && st.Step == tracker.StepReview
 }
 
-// PlanCheck records the changed files outside the plan on an issue's or part's done code step, the one place they are
-// checked.
-func (r *Engine) PlanCheck(ctx context.Context, st *tracker.Step, kind tracker.Kind, end *tracker.End, changed []string) {
-	if st.Step == tracker.StepCode && kind != tracker.KindReview && end.Result == tracker.ResDone {
-		end.Output.Findings, end.Output.Granted = r.OutsideOf(ctx, st.Item, kind, changed)
-	}
-}
-
 // Normalize normalizes a review's findings by the contract, the waived checks apart, and sets clean or findings from
 // what it kept.
 func Normalize(st *tracker.Step, kind tracker.Kind, end *tracker.End, waived []string) error {
@@ -243,40 +218,4 @@ func Normalize(st *tracker.Step, kind tracker.Kind, end *tracker.End, waived []s
 	}
 
 	return nil
-}
-
-// OutsideOf is a blocker for each changed file that no plan of the current attempt, else the groom, names, and the
-// files outside it a blocker briefed to the coder named, now or in an earlier round; a failed read finds none.
-func (r *Engine) OutsideOf(
-	ctx context.Context, id int64, kind tracker.Kind, changed []string,
-) (findings []contract.Finding, granted []string) {
-	i, err := r.t.Get(ctx, id)
-	if err != nil {
-		return nil, nil
-	}
-
-	steps, err := r.t.Steps(ctx, id, 0)
-	if err != nil {
-		return nil, nil
-	}
-
-	outside := contract.Outside(changed, tracker.PlannedPaths(steps, i.Files), contract.Generated(os.DirFS(r.Checkout(kind).Dir(&i))))
-	briefed := tracker.BriefedBlockers(steps)
-
-	for _, f := range outside {
-		switch {
-		case slices.ContainsFunc(steps, func(s tracker.Step) bool { return grants(&s, f.Path) }):
-		case contract.Named(briefed, f.Path):
-			granted = append(granted, f.Path)
-		default:
-			findings = append(findings, f)
-		}
-	}
-
-	return findings, granted
-}
-
-// grants says the done code step s was granted path outside the plan.
-func grants(s *tracker.Step, path string) bool {
-	return s.Step == tracker.StepCode && s.Result == tracker.ResDone && slices.Contains(s.Output.Granted, path)
 }

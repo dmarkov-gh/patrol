@@ -2,6 +2,7 @@ package gate
 
 import (
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -27,6 +28,9 @@ func glabSecret() []string {
 		"remote_mirrors", "runners", "/triggers",
 	}
 }
+
+// jobTokenScope matches the CI job token settings, whose name holds "token" but which return no credentials.
+var jobTokenScope = regexp.MustCompile(`^(/?projects/[^/?#]+)/job_token_scope(/allowlist|/groups_allowlist)?(\?|$)`)
 
 func glabRead() map[string][]string {
 	return map[string][]string{
@@ -423,8 +427,14 @@ func glabAPIPaths(words []word) Decision {
 			return Decision{Verdict: Deny, Reason: "patrol policy: glab api on " + w.Text + " is not allowed: encode a path once" + guide}
 		}
 
+		// Only the endpoint name is cut: the project id and the query are still scanned.
+		scanned, err := url.PathUnescape(jobTokenScope.ReplaceAllString(w.Text, "$1$3"))
+		if err != nil {
+			scanned = plain
+		}
+
 		for _, secret := range glabSecret() {
-			if strings.Contains(strings.ToLower(plain), secret) {
+			if strings.Contains(strings.ToLower(scanned), secret) {
 				return Decision{Verdict: Deny, Reason: "patrol policy: glab api on " + w.Text + " is not allowed: it returns credentials" + guide}
 			}
 		}

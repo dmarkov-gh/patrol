@@ -16,7 +16,6 @@ import (
 	"patrol/internal/featurelist"
 	"patrol/internal/features"
 	"patrol/internal/repotest"
-	"patrol/internal/web"
 )
 
 func TestNeedsJSONFresh(t *testing.T) {
@@ -40,7 +39,7 @@ func TestNeedsJSONFresh(t *testing.T) {
 func TestManifestFresh(t *testing.T) {
 	t.Parallel()
 
-	want, err := featurelist.ManifestTS(web.PhoneWindowCommands())
+	want, err := featurelist.ManifestTS()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,20 +71,23 @@ func tygoSkipped() map[string]string {
 		"internal/session/agents.go":    "decodes subagent files and transcripts",
 		"internal/session/session.go":   "the session row outside the board",
 		"internal/session/wind.go":      "decodes the Stop hook's input",
+		"internal/tracker/deputy.go":    "decodes a reply's stored basis",
 		"internal/tracker/digest.go":    "decodes a state event's payload",
 		"internal/tracker/params.go":    "decodes part specs",
 		"internal/tracker/pull.go":      "the stored pull request of an issue; the page reads web.PatrolPull",
+		"internal/tracker/settings.go":  "the stored settings of the last start and a change's event payload",
 		"internal/tracker/staffing.go":  "a CLI report",
 		"internal/tracker/tier.go":      "tiers of config and stored items",
 		"internal/tracker/times.go":     "decodes stored check results",
 		"internal/tracker/tracker.go":   "decodes stored check results",
 		"internal/tracker/watch.go":     "a CLI report",
-		"internal/web/entry.go":         "decodes the command of an outcome",
+		"internal/web/wire.go":          "decodes the ids of the board's split elements",
 	}
 }
 
 func TestTygoListsEveryJSONFile(t *testing.T) {
 	t.Parallel()
+	repotest.Contract(t)
 
 	data, err := os.ReadFile(repotest.Path("app", "tygo.yaml"))
 	if err != nil {

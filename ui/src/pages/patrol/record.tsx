@@ -48,7 +48,7 @@ function History({ rec }: { rec: RecordView }) {
   return (
     <Section id="record:history" title="History" count={times.length}>
       {times.map(t => (
-        <div key={t.key} className="flex min-w-0 items-baseline gap-3 px-4 py-1.5 text-[12px]">
+        <div key={t.key} className="flex min-w-0 items-baseline gap-3 px-4 py-1.5 text-12">
           <span className="w-36 flex-none font-mono break-all text-mute">{t.key}</span>
           <Age epoch={t.at} />
         </div>
@@ -78,7 +78,7 @@ function Viewed({ rec }: { rec: RecordView }) {
   const [tab, setTab] = useState('view')
   return (
     <>
-      <div className="card overflow-hidden">
+      <div data-sub-block="Details" className="card overflow-hidden">
         <TabStrip tabs={TABS} value={tab} onChange={setTab} label="Record" />
         {tab === 'raw' ? <Fields id="record:fields" fields={recordFields(rec)} /> : deliveryView(rec)}
       </div>
@@ -145,7 +145,7 @@ export function PaneHead({
   aside?: ReactNode
 }) {
   return (
-    <div className="flex min-w-0 items-baseline gap-2 border-b border-line px-4 py-2 text-[12px]">
+    <div className="flex min-w-0 items-baseline gap-2 border-b border-line px-4 py-2 text-12">
       <span className="font-mono break-all text-fg">
         {table} {id}
       </span>
@@ -219,7 +219,7 @@ export function RecordPane({
   return (
     <div className="flex min-w-0 flex-col">
       <PaneHead table={table} id={id} aside={aside} />
-      <div className="px-4 py-6 text-center text-[13px] text-fail">{mine.err}</div>
+      <div className="px-4 py-6 text-center text-body text-fail">{mine.err}</div>
     </div>
   )
 }
@@ -239,7 +239,7 @@ export function RecordRoute({ table, id, owner }: { table: string; id: string; o
       {noSuch(mine.err) ? (
         <Empty>No such record.</Empty>
       ) : (
-        <div className="px-4 py-6 text-center text-[13px] text-fail">{mine.err}</div>
+        <div className="px-4 py-6 text-center text-body text-fail">{mine.err}</div>
       )}
     </div>
   )

@@ -24,7 +24,9 @@
     "SCHEMA",
     "--settings",
     "SETTINGS",
-    "--strict-mcp-config"
+    "--strict-mcp-config",
+    "--mcp-config",
+    "{\"mcpServers\":{\"browser\":{\"args\":[\"-c\",\"cd 'ROOT/_work/team/renovator/runs/run' \\u0026\\u0026 exec cmux browser repl mcp --session area-renovator-1\"],\"command\":\"zsh\"}}}"
   ],
   "cwd": "ROOT",
   "tools": [
@@ -36,6 +38,7 @@
     "Edit",
     "WebSearch",
     "WebFetch",
+    "mcp__browser__*",
     "StructuredOutput"
   ],
   "disallowed_tools": [
@@ -45,6 +48,9 @@
   "dropped": [
     "Agent",
     "NotebookEdit"
+  ],
+  "mcp": [
+    "browser"
   ],
   "plugins": {
     "cc-plugin-sec-default@builtin": false,
@@ -102,6 +108,7 @@
     "ROOT/_work/team/user",
     "ROOT/_work/team/review",
     "ROOT/_work/team/rollout",
+    "ROOT/_work/team/deputy",
     "ROOT/ui/index.html",
     "ROOT/ui/package.json",
     "ROOT/ui/package-lock.json",
@@ -192,6 +199,7 @@
         "Edit(/ROOT/_work/team/user/**)",
         "Edit(/ROOT/_work/team/review/**)",
         "Edit(/ROOT/_work/team/rollout/**)",
+        "Edit(/ROOT/_work/team/deputy/**)",
         "Edit(/ROOT/ui/index.html)",
         "Edit(/ROOT/ui/package.json)",
         "Edit(/ROOT/ui/package-lock.json)",
@@ -306,6 +314,7 @@
           "ROOT/_work/team/user",
           "ROOT/_work/team/review",
           "ROOT/_work/team/rollout",
+          "ROOT/_work/team/deputy",
           "ROOT/ui/index.html",
           "ROOT/ui/package.json",
           "ROOT/ui/package-lock.json",

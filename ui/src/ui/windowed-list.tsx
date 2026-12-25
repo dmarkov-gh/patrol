@@ -184,24 +184,33 @@ export function useTick(ms: number) {
 }
 
 // The window of a list held whole by the page, `more` adds a window; an anchor on a row past it opens the window to it.
-export function useShown<T>(rows: T[], at?: (row: T, anchor: string) => boolean) {
-  const [count, setCount] = useState(shownRows)
+export function useShown<T>(rows: T[], at?: (row: T, anchor: string) => boolean, size = shownRows()) {
+  const [count, setCount] = useState(size)
   const anchor = useAnchor()
   const behind = at && anchor ? rows.findIndex(r => at(r, anchor)) : -1
   if (behind >= count) setCount(behind + 1)
   const shown = rows.slice(0, count)
-  return { shown, hidden: rows.length - shown.length, more: () => setCount(n => n + shownRows()) }
+  return { shown, hidden: rows.length - shown.length, more: () => setCount(n => n + size) }
 }
 
-// `Show more M` under a windowed list; `true` is a list of no known count.
+// `Show more M` under a windowed list; `true` is a list of no known count. `flush` drops the side padding. `rowKey`
+// makes it a stop of a desk's arrows, `on` the picked one, `hot` while the list has focus.
 export function ShowMore({
   hidden,
   busy = false,
   onShow,
+  flush,
+  rowKey,
+  on,
+  hot,
 }: {
   hidden: number | true
   busy?: boolean
   onShow: () => void
+  flush?: boolean
+  rowKey?: string
+  on?: boolean
+  hot?: boolean
 }) {
   const panel = usePanel()
   if (hidden !== true && hidden <= 0) return null
@@ -210,9 +219,15 @@ export function ShowMore({
       type="button"
       disabled={busy}
       onClick={onShow}
+      data-list-row={rowKey ? '' : undefined}
+      data-desk-row={rowKey}
+      aria-current={on || undefined}
       className={clsx(
-        'block w-full cursor-pointer py-1.5 text-left text-[12px] text-mute hover:text-fg disabled:cursor-default disabled:opacity-60',
-        panel ? 'px-3' : 'px-4',
+        'block w-full cursor-pointer py-1.5 text-left text-12 text-mute hover:text-fg disabled:cursor-default disabled:opacity-60',
+        !flush && (panel ? 'px-3' : 'px-4'),
+        rowKey && 'scroll-mb-16',
+        on && 'shadow-[inset_2px_0_0_var(--color-accent)] outline-none focus-visible:outline-none',
+        on && (hot ? 'bg-accent/15' : 'bg-hover'),
       )}
     >
       {hidden === true ? 'Show more' : `Show more ${hidden}`}

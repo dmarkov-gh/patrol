@@ -58,6 +58,9 @@ func Row() sdk.Entry {
 // CmdStop is `session-stop NAME`: a step stops via its item, a planner at once, a chat after /chat-done.
 const CmdStop = "session-stop"
 
+// CmdResultChat is `result-chat ID KIND [session=new]`: a report, rollout or deep run opened as a chat.
+const CmdResultChat = "result-chat"
+
 // The reclaim classes of the feature, in the order they drop: the rows the transcripts and launches are judged by go first.
 const (
 	classLaunch      = "launch-scripts"
@@ -87,6 +90,7 @@ type Host interface {
 	page.Boards
 	session.Registry
 	session.Upkeep
+	session.Results
 	journal.Recorder
 	store.Pruner
 	lifecycle.Stopper
@@ -149,11 +153,13 @@ func Declaration() sdk.Module {
 			{Class: classLaunches, What: "launch rows past their keep whose session is gone or ended",
 				Owns: sdk.Owned{Tables: []string{"launch"}}},
 		},
-		Keeps: sdk.Owned{Entries: []string{".run/usage"}},
+		Keeps: sdk.Owned{Tables: []string{"report_chat"}, Entries: []string{".run/usage"}},
 		Commands: append(sdk.PageCommandsWith([]sdk.Arg{sdk.Field("name", sdk.ArgName)},
 			sdk.CmdFocus, sdk.CmdPark, sdk.CmdResume, CmdDelete, CmdStop),
 			sdk.PageCommand(sdk.CmdChat, sdk.Pick("model"), sdk.Pick("effort"), sdk.Pick("browser", "none", "chrome", "cmux"),
-				sdk.Field("text", sdk.ArgLine).Opt())),
+				sdk.Field("text", sdk.ArgLine).Opt()),
+			sdk.PageCommand(CmdResultChat, sdk.Field("id", sdk.ArgName), sdk.Enum("kind", "research", "rollout", "deep"),
+				sdk.Pick("session", "new"))),
 		Sections: []sdk.BoardSection{
 			{Key: "sessions", Routes: everywhere, Kinds: []string{kindsSession}, Keeper: true,
 				Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicSessions}},
@@ -306,7 +312,19 @@ func (s *Sessions) upkeep(ctx context.Context) error {
 		return err
 	}
 
-	s.publishSessions(running, parked, page.ResearchReports(s.c.Work), agentsOf(chats))
+	chats = slices.DeleteFunc(chats, func(c session.Session) bool { return !s.h.Sessions().Continues(&c) })
+
+	kept, err := s.h.Sessions().ReportConversations(ctx)
+	if err != nil {
+		return err
+	}
+
+	reports := page.ResearchReports(s.c.Work)
+	for i := range reports {
+		_, reports[i].Continue = kept[reports[i].Slug]
+	}
+
+	s.publishSessions(running, parked, reports, agentsOf(chats))
 	s.h.RefreshHolds(ctx, list)
 	s.h.CheckStale(ctx)
 
@@ -497,6 +515,8 @@ func (s *Sessions) run(ctx context.Context, cmd, arg string) error {
 		return s.focus(ctx, arg)
 	case sdk.CmdChat:
 		return s.after(s.chat(ctx, arg))
+	case CmdResultChat:
+		return s.after(s.h.ResultChat(ctx, arg))
 	case CmdStop:
 		return s.after(s.stopSession(ctx, arg), sdk.JobItemSteps)
 	}

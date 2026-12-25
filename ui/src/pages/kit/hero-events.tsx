@@ -99,7 +99,7 @@ const stage = (l: Leader, made: boolean, outside: SlotItem[]): SceneAct => ({
       spots={[
         ...[...l.spots, ...(made ? [l.made] : [])].map(([icon, label, text, sub], i) => (
           <Spot key={label + text} icon={icon} label={label} text={text} anchor={anchorOf(l, i)}>
-            <span className="truncate text-[11.5px]">{sub}</span>
+            <span className="truncate text-meta">{sub}</span>
           </Spot>
         )),
         !!outside.length && <OutsideSpot key="outside" items={outside} wide />,

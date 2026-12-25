@@ -4,10 +4,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"patrol/sdk"
+	"patrol/sdk/devkube"
+	"patrol/sdk/journal"
 	"patrol/sdk/standby"
 )
 
@@ -17,8 +21,14 @@ const (
 	namespacesDown      = "down"
 	namespacesUnmanaged = "unmanaged"
 
-	usageKey = "docker-usage"
-	diskKey  = "docker-disk"
+	usageKey  = "docker-usage"
+	diskKey   = "docker-disk"
+	orphanKey = "docker-orphans"
+
+	eventOrphan = "power.orphan"
+	actorPatrol = "patrol"
+	// orphanGrace lets a run that just ended kill its own containers.
+	orphanGrace = time.Minute
 
 	// readReserve is the part of a job's time a read leaves unused: one in readReserve.
 	readReserve = 3
@@ -147,12 +157,7 @@ func (d *Docker) readContainers(ctx context.Context, units *standby.Units, v *Do
 		return err
 	}
 
-	owner := standby.Owner{Label: standby.MakeLabelKey}
-	if d.c.Kind != nil {
-		owner.Cluster = d.c.Kind.Cluster
-	}
-
-	list, err := standby.ParseContainers(out, owner)
+	list, err := standby.ParseContainers(out, d.owner())
 	if err != nil {
 		v.Error = err.Error()
 
@@ -167,15 +172,112 @@ func (d *Docker) readContainers(ctx context.Context, units *standby.Units, v *Do
 			v.Stopped++
 		case c.Mine:
 			v.Running++
+
+			if c.Cluster == "" {
+				v.Own = append(v.Own, ContainerRow{Name: c.Name, Image: c.Image, Run: c.Run, Since: c.Created})
+			}
 		default:
 			v.Running++
 			v.Foreign = append(v.Foreign, ContainerRow{Name: c.Name, Image: c.Image, Cluster: c.Cluster, Since: c.Created})
 		}
 	}
 
-	slices.SortFunc(v.Foreign, func(a, b ContainerRow) int { return cmp.Compare(a.Name, b.Name) })
+	byName := func(a, b ContainerRow) int { return cmp.Compare(a.Name, b.Name) }
+	slices.SortFunc(v.Foreign, byName)
+	slices.SortFunc(v.Own, byName)
 
 	return d.readUse(ctx, units, list, v)
+}
+
+// owner tells patrol's containers from the rest: the make label and the managed kind cluster.
+func (d *Docker) owner() standby.Owner {
+	o := standby.Owner{Label: standby.MakeLabelKey}
+	if d.c.Kind != nil {
+		o.Cluster = d.c.Kind.Cluster
+	}
+
+	return o
+}
+
+// sweepOrphans kills each container whose `patrol make` run has ended, once it has been seen so for orphanGrace.
+func (d *Docker) sweepOrphans(ctx context.Context, now time.Time) {
+	if !d.running() {
+		return
+	}
+
+	units := d.powerUnits()
+
+	rctx, cancel := context.WithTimeout(ctx, d.c.Standby.ProbeWait)
+	defer cancel()
+
+	list, err := d.listContainers(rctx, units)
+	if err != nil {
+		if !d.down(ctx, Name) {
+			d.reportRead(ctx, orphanKey, "docker orphans", err)
+		}
+
+		return
+	}
+
+	var failed error
+
+	for _, c := range d.dueOrphans(list, now) {
+		if _, kerr := units.Run(ctx, []string{Name, "kill", c.ID}); kerr != nil {
+			failed = errors.Join(failed, kerr)
+
+			continue
+		}
+
+		_, jerr := journal.Record(ctx, d.h.Store(Name).Write(), &journal.Event{Kind: eventOrphan, Actor: actorPatrol,
+			Text: fmt.Sprintf("killed container %s, left by patrol make run %s", c.Name, c.Run)})
+		failed = errors.Join(failed, jerr)
+
+		d.h.RunNow(JobDockerUsage)
+	}
+
+	d.reportRead(ctx, orphanKey, "docker orphans", failed)
+}
+
+func (d *Docker) listContainers(ctx context.Context, units *standby.Units) ([]standby.Container, error) {
+	out, err := units.Run(ctx, d.c.Standby.Ps)
+	if err != nil {
+		return nil, err
+	}
+
+	return standby.ParseContainers(out, d.owner())
+}
+
+// dueOrphans notes since when each of list is an orphan, forgets the rest and returns those past the grace.
+func (d *Docker) dueOrphans(list []standby.Container, now time.Time) []standby.Container {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	seen := map[string]time.Time{}
+
+	var due []standby.Container
+
+	for i := range list {
+		c := &list[i]
+		if !c.Running || !c.Mine || c.Cluster != "" || c.Run == "" ||
+			devkube.CopyHeld(filepath.Join(d.h.WorkDir(), "shared", "make", c.Run)) {
+			continue
+		}
+
+		since, ok := d.orphans[c.ID]
+		if !ok {
+			since = now
+		}
+
+		seen[c.ID] = since
+
+		if now.Sub(since) >= orphanGrace {
+			due = append(due, *c)
+		}
+	}
+
+	d.orphans = seen
+
+	return due
 }
 
 func (d *Docker) readUse(ctx context.Context, units *standby.Units, list []standby.Container, v *DockerUsageView) error {
@@ -254,7 +356,22 @@ func (d *Docker) reportRead(ctx context.Context, key, what string, err error) {
 	d.h.Dismiss(key)
 }
 
-// refreshDisk reads `docker system df`; with docker down it clears what it showed.
+// countDiskTimeout returns the disk read timeouts in a row; any other outcome ends the row.
+func (d *Docker) countDiskTimeout(timedOut bool) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if timedOut {
+		d.diskTimeouts++
+	} else {
+		d.diskTimeouts = 0
+	}
+
+	return d.diskTimeouts
+}
+
+// refreshDisk reads `docker system df`; with docker down it clears what it showed. A single timed out read changes
+// nothing.
 func (d *Docker) refreshDisk(ctx context.Context) error {
 	if d.h.Store(Name) == nil {
 		return nil
@@ -262,7 +379,10 @@ func (d *Docker) refreshDisk(ctx context.Context) error {
 
 	v := &DockerDiskView{At: time.Now().Unix()}
 
-	var err error
+	var (
+		err      error
+		timedOut bool
+	)
 
 	if d.running() {
 		v.Up = true
@@ -270,13 +390,21 @@ func (d *Docker) refreshDisk(ctx context.Context) error {
 		rctx, cancel := readContext(ctx)
 		defer cancel()
 
-		switch err = d.readDisk(rctx, v); {
+		err = d.readDisk(rctx, v)
+		// Read before down, whose checks can outlast rctx.
+		expired := errors.Is(rctx.Err(), context.DeadlineExceeded)
+
+		switch {
 		case err == nil:
 		case d.down(ctx, Name):
 			v.Up, err = false, nil
 		default:
-			v.Error = err.Error()
+			v.Error, timedOut = err.Error(), expired
 		}
+	}
+
+	if d.countDiskTimeout(timedOut) == 1 {
+		return nil
 	}
 
 	d.setDisk(v)

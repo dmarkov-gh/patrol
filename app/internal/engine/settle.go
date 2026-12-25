@@ -430,6 +430,7 @@ func (r *Engine) EndFrom(ctx context.Context, st *tracker.Step, kind tracker.Kin
 
 		r.AskOffAll(ctx, st, end.Output.AskOff)
 		r.InstructAll(ctx, st, kind, end.Output.Instructions)
+		r.RouteAll(ctx, st, kind, &end.Output)
 		r.TellNotes(ctx, st, end.Output.Notes)
 		r.TellRefused(ctx, st, refused)
 		s.File(ctx, st, kind, &end)
@@ -724,8 +725,9 @@ func removeUnnamed(root *os.Root, run string, keep map[string]bool) error {
 func namedShots(run, base string, out *tracker.Output) map[string]bool {
 	named := slices.Clone(out.Shots)
 
-	for _, f := range slices.Concat(out.Findings, out.Dropped) {
-		named = append(named, f.Shot)
+	all := slices.Concat(out.Findings, out.Dropped)
+	for i := range all {
+		named = append(named, all[i].Shot)
 	}
 
 	for k := range out.StepAsks {
@@ -875,22 +877,25 @@ func (r *Engine) InstructAll(ctx context.Context, st *tracker.Step, kind tracker
 
 		err := r.asks.Instruct(ctx, BriefRole(st), tracker.LeaderOf(kind), in.Target, in.Repos, in.Text,
 			strings.TrimSpace(in.Detail+"\n"+from))
-		if err == nil {
-			continue
+		if err != nil {
+			r.instructRefused(ctx, st, in.Target, in.Text, in.Detail, err)
 		}
-
-		r.InstructFailedf(ctx, err, "#%d %s: instruction for %s: %v", st.Item, st.Step, in.Target, err)
-
-		i, gerr := r.t.Get(ctx, st.Item)
-		if gerr != nil {
-			r.Errorf(ctx, "runner-step", gerr, "#%d %s: refused instruction: %v", st.Item, st.Step, gerr)
-
-			continue
-		}
-
-		r.TellStep(ctx, &i, st, fmt.Sprintf("#%d %s instruction for %s refused: %v\n%s\n%s",
-			i.ID, BriefRole(st), in.Target, err, in.Text, in.Detail))
 	}
+}
+
+// instructRefused reports a refused instruction and tells it to the item's leader.
+func (r *Engine) instructRefused(ctx context.Context, st *tracker.Step, target, text, detail string, err error) {
+	r.InstructFailedf(ctx, err, "#%d %s: instruction for %s: %v", st.Item, st.Step, target, err)
+
+	i, gerr := r.t.Get(ctx, st.Item)
+	if gerr != nil {
+		r.Errorf(ctx, "runner-step", gerr, "#%d %s: refused instruction: %v", st.Item, st.Step, gerr)
+
+		return
+	}
+
+	r.TellStep(ctx, &i, st, fmt.Sprintf("#%d %s instruction for %s refused: %v\n%s\n%s",
+		i.ID, BriefRole(st), target, err, text, detail))
 }
 
 // InstructFailedf keeps an over-long text, the agent's mistake, out of patrol.error.

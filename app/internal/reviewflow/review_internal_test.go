@@ -53,6 +53,21 @@ type fakeReviewer struct {
 	removeErr  error
 	// approveErr is what Approve returns.
 	approveErr error
+	// replies are the MR's replies by their time; repliesErr is what Replies returns.
+	replies    map[string]string
+	repliesErr error
+}
+
+func (f *fakeReviewer) Replies(_ context.Context, _, _, since string) (notes []string, newest string, err error) {
+	newest = since
+
+	for _, at := range slices.Sorted(maps.Keys(f.replies)) {
+		if at > since {
+			notes, newest = append(notes, f.replies[at]), at
+		}
+	}
+
+	return notes, newest, f.repliesErr
 }
 
 func (f *fakeReviewer) Prepare(_ context.Context, i *tracker.Item) (*reviews.Target, error) {
@@ -543,6 +558,106 @@ func TestDroppedRuleStopsTheAutoPost(t *testing.T) {
 	}
 
 	openAsk(t, r, id, tracker.ActPost)
+}
+
+func TestSecondRoundReplacesOpenFindings(t *testing.T) {
+	t.Parallel()
+
+	r, f, fr := newReview(t, tracker.LevelReview)
+	should := func(text, path string) contract.Finding {
+		return contract.Finding{Check: "tests", Severity: contract.SeverityShould, Path: path, Text: text, Confidence: 90}
+	}
+
+	posted, dropped, refuted, open := should("posted one", "a.go"), should("dropped one", "b.go"),
+		should("refuted one", "c.go"), should("open one", "d.go")
+	rounds := [][]contract.Finding{{posted, dropped, refuted, open}, {should("open one, said otherwise", "d.go"), dropped}}
+
+	f.Answers[tracker.RoleReviewer] = func(string) (answer, func()) {
+		return mrReview(rounds[len(f.Prompts[tracker.RoleReviewer])-1]...), nil
+	}
+
+	id := fileReview(t, r, 1, fr.head)
+
+	r.Ticks(t, 6)
+
+	for text, status := range map[string]string{
+		posted.Text: tracker.FindingPosted, dropped.Text: tracker.FindingDropped, refuted.Text: tracker.FindingRefuted,
+	} {
+		noErr(t, r.T.SetFindings(t.Context(), id, []int{findingN(t, r, id, text)}, status))
+	}
+
+	_, err := r.T.Answer(t.Context(), openAsk(t, r, id, tracker.ActReply).ID, "Again", "look again")
+	noErr(t, err)
+	r.Ticks(t, 6)
+
+	stored, err := r.T.Findings(t.Context(), id, 0)
+	noErr(t, err)
+
+	got := map[int]string{}
+	for k := range stored {
+		got[stored[k].N] = stored[k].Text + " " + stored[k].Status
+	}
+
+	want := map[int]string{1: "posted one posted", 2: "dropped one dropped", 3: "refuted one refuted",
+		5: "open one, said otherwise "}
+	if !maps.Equal(got, want) {
+		t.Fatalf("findings %v, want %v", got, want)
+	}
+
+	prompts := f.Prompts[tracker.RoleReviewer]
+	if len(prompts) != 2 || strings.Contains(prompts[0], open.Text) {
+		t.Fatalf("review prompts %q, want two, the first without earlier findings", prompts)
+	}
+
+	for _, x := range rounds[0] {
+		if !strings.Contains(prompts[1], x.Text) {
+			t.Errorf("second prompt %q lacks %q", prompts[1], x.Text)
+		}
+	}
+}
+
+// findingN is the number of the review's stored finding with the text.
+func findingN(t *testing.T, r *rig, id int64, text string) int {
+	t.Helper()
+
+	stored, err := r.T.Findings(t.Context(), id, 0)
+	noErr(t, err)
+
+	k := slices.IndexFunc(stored, func(x tracker.Finding) bool { return x.Text == text })
+	if k < 0 {
+		t.Fatalf("#%d has no finding %q", id, text)
+	}
+
+	return stored[k].N
+}
+
+func TestApproveRuleHeldByUnfixedPostedFinding(t *testing.T) {
+	t.Parallel()
+
+	r, f, fr := newReview(t, tracker.LevelApprove)
+	blocker := contract.Finding{Check: "correctness", Severity: contract.SeverityBlocker, Path: "a.go", Line: 3,
+		Text: "nil deref", Confidence: 90, Verified: true}
+
+	f.Answers[tracker.RoleReviewer] = func(string) (answer, func()) {
+		if p := f.Prompts[tracker.RoleReviewer]; strings.Contains(p[len(p)-1], "Refute:") {
+			return answer{Result: tracker.ResClean, Report: "nothing disproved"}, nil
+		}
+
+		return mrReview(blocker), nil
+	}
+
+	id := fileReview(t, r, 1, "a1")
+
+	r.Ticks(t, 8)
+	pollReview(t, r, 1, "b2", false, "success")
+	r.Ticks(t, 8)
+
+	if !slices.Equal(fr.posted, []string{blocker.Text}) || fr.approved != 0 || len(f.Prompts[tracker.RoleReviewer]) != 4 {
+		t.Fatalf("posted %q, approved %d after %d reviewer runs, want one post and no approve", fr.posted, fr.approved,
+			len(f.Prompts[tracker.RoleReviewer]))
+	}
+
+	wantWaitingForAuthor(t, r, id)
 }
 
 func lastOfReview(t *testing.T, r *rig, id int64, step string) tracker.Step {
@@ -1888,6 +2003,7 @@ func TestAnswerAfterAPushResumesTheNewReview(t *testing.T) {
 	t.Parallel()
 
 	r, f, id := answeringReviewer(t)
+	r.E.ContextSave = 60
 
 	r.Ticks(t, 8)
 	userSays(t, r, id, "why?")
@@ -1903,14 +2019,52 @@ func TestAnswerAfterAPushResumesTheNewReview(t *testing.T) {
 		t.Fatalf("the reviewer ran %d times, want review, refute and answer before the push and after it", len(runs))
 	}
 
-	again, reply := runs[3], runs[5]
+	review, again, reply := runs[0], runs[3], runs[5]
 
-	if again.ClaudeID != "" {
-		t.Fatalf("the review after the push resumed %q, want a new conversation", again.ClaudeID)
+	if again.ClaudeID != "convo-"+review.Name {
+		t.Fatalf("the review after the push resumed %q, want the first review's conversation", again.ClaudeID)
 	}
 
 	if reply.ClaudeID != "convo-"+again.Name {
 		t.Fatalf("the answer resumed %q, want the new review's conversation", reply.ClaudeID)
+	}
+}
+
+func TestReviewAfterAPushStartsFresh(t *testing.T) {
+	t.Parallel()
+
+	for why, set := range map[string]string{"ttl": "ended = ended - 3600", "model": "model = 'haiku'"} {
+		t.Run(why, func(t *testing.T) {
+			t.Parallel()
+
+			r, f, id := answeringReviewer(t)
+			r.E.ContextSave = 60
+
+			db, err := storetest.Open(t, r.Paths)
+			noErr(t, err)
+
+			//nolint:gosec // the test's own constants
+			_, err = db.ExecContext(t.Context(), "CREATE TRIGGER spoil AFTER UPDATE OF ended ON item_step "+
+				"WHEN NEW.step = 'review' AND OLD.ended = 0 BEGIN UPDATE item_step SET "+set+" WHERE id = NEW.id; END")
+			noErr(t, err)
+
+			r.Ticks(t, 8)
+			pollReview(t, r, 1, "pushed", false, "success")
+			r.Ticks(t, 8)
+
+			runs := reviewerRuns(f)
+			if len(runs) != 4 || runs[2].ClaudeID != "" {
+				t.Fatalf("reviewer runs %+v, want the review after the push in a new conversation", runs)
+			}
+
+			fresh, err := r.T.FreshWhy(t.Context(), id)
+			noErr(t, err)
+
+			n, ok := tracker.ParseStepSession(runs[2].Name)
+			if !ok || fresh[n.Step] != why {
+				t.Fatalf("stored %v for %q, want %q", fresh, runs[2].Name, why)
+			}
+		})
 	}
 }
 
@@ -1944,6 +2098,49 @@ func TestReviewPromptNamesTheBaseDiff(t *testing.T) {
 
 		if c.since == "" && strings.Contains(got, "Since:") {
 			t.Errorf("%s: prompt %q holds a delta line", name, got)
+		}
+	}
+}
+
+func TestReviewStepReadsReplies(t *testing.T) {
+	t.Parallel()
+
+	const at, note = "2026-01-02T00:00:00Z", "ann: fixed in the last push"
+
+	for name, readErr := range map[string]error{"read": nil, "read fails": errPost} {
+		r, f, id := answeringReviewer(t)
+		fr := r.st.reviewer.(*fakeReviewer) //nolint:forcetypeassert // the fake reviewRunner installed
+		fr.replies, fr.repliesErr = map[string]string{at: note}, readErr
+
+		var told []string
+
+		r.St.OnTell = func(_ context.Context, _, text string, _ bus.Topic) { told = append(told, text) }
+
+		r.Ticks(t, 8)
+
+		prompts := f.Prompts[tracker.RoleReviewer]
+		if len(prompts) == 0 {
+			t.Fatalf("%s: no review ran", name)
+		}
+
+		i, err := r.T.Get(t.Context(), id)
+		noErr(t, err)
+
+		wantAt, stored := at, 1
+		if readErr != nil {
+			wantAt, stored = "", 0
+		}
+
+		if got := strings.Contains(prompts[0], note); got != (readErr == nil) {
+			t.Errorf("%s: reply in the prompt %v: %q", name, got, prompts[0])
+		}
+
+		if i.Extra.ReplyAt != wantAt || len(i.Extra.Replies) != stored || len(i.Extra.Unread()) != 0 {
+			t.Errorf("%s: reply at %q, replies %q, unread %q", name, i.Extra.ReplyAt, i.Extra.Replies, i.Extra.Unread())
+		}
+
+		if slices.ContainsFunc(told, func(s string) bool { return strings.Contains(s, note) }) {
+			t.Errorf("%s: the inspector was told %q", name, told)
 		}
 	}
 }

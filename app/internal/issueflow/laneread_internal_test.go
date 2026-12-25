@@ -855,8 +855,8 @@ func TestBatchWaitsForAnEarlierRead(t *testing.T) {
 	}
 }
 
-// codedLaneAt files an issue on r whose checks passed, its land the next move; before, unless nil, edits it ahead of its
-// review.
+// codedLaneAt files an issue on r whose checks passed, its land the next move, or whose Land is asked; before, unless
+// nil, edits it ahead of its review.
 func codedLaneAt(t *testing.T, r *Runner, before func(t *testing.T, r *Runner, id int64)) int64 {
 	t.Helper()
 
@@ -869,16 +869,18 @@ func codedLaneAt(t *testing.T, r *Runner, before func(t *testing.T, r *Runner, i
 
 	reviewClean(t, r, id)
 
+	ran := func() bool { return len(checkResults(t, r, id)) > 0 || len(asksOf(t, r, id)) > 0 }
+
 	for range 2 {
-		if len(checkResults(t, r, id)) > 0 {
+		if ran() {
 			break
 		}
 
 		ticks(t, r, 1)
 	}
 
-	if got := checkResults(t, r, id); len(got) == 0 || stateOf(t, r, id) == tracker.StateDone {
-		t.Fatalf("#%d checks %v, %s; want them run and the land next", id, got, stateOf(t, r, id))
+	if !ran() || stateOf(t, r, id) == tracker.StateDone {
+		t.Fatalf("#%d checks %v, %s; want them run or the Land asked", id, checkResults(t, r, id), stateOf(t, r, id))
 	}
 
 	return id
@@ -906,7 +908,7 @@ func TestResolutionGitCallsFlat(t *testing.T) {
 		noErr(t, err)
 
 		files := slices.Concat(res.Files, []string{"docs/f0.md"})
-		same := r.unchangedSince(ctx, id, 0, files)
+		same := r.unchangedSince(ctx, id, conflictRef(id), 0, files)
 
 		stop()
 

@@ -566,33 +566,17 @@ type DevkubeQuery struct {
 	Args []string `arg:"" optional:"" help:"the query's values, each a lower-case word"`
 }
 
-// Run runs the configured query through the database gateway, as argv without a shell, from the patrol root.
+// Run sends the configured query to the running patrol, as `patrol db` does.
 func (c *DevkubeQuery) Run(k *Ctx) error {
 	a, err := k.App()
 	if err != nil {
 		return err
 	}
 
-	service, sql, err := a.Devkube.Query(c.Name, c.Args)
+	target, sql, err := a.Devkube.Query(c.Name, c.Args)
 	if err != nil {
 		return exitError{err, exitUsage}
 	}
 
-	if a.Gate.DBGateway == "" {
-		return exitError{fmt.Errorf("%w: security.gate.db_gateway is empty", devkube.ErrArg), exitUsage}
-	}
-
-	cmd := exec.CommandContext(k.Context, filepath.Join(a.Paths.Root, a.Gate.DBGateway), service, sql)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = a.Paths.Root, os.Stdout, os.Stderr
-
-	err = cmd.Run()
-	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-		return exitError{err, max(ee.ExitCode(), 1)}
-	}
-
-	if err != nil {
-		return fmt.Errorf("query %s: %w", c.Name, err)
-	}
-
-	return nil
+	return askDB(k, target, sql)
 }

@@ -87,7 +87,7 @@ func TestOverloadHoldsSlotStep(t *testing.T) {
 	i, err := r.t.Get(ctx, ids[1])
 	noErr(t, err)
 
-	if why := r.idleReason(ctx, &i); !strings.Contains(why, heldCheck+" is down") {
+	if why := r.idleReason(ctx, &i); !strings.Contains(why, "CPU") {
 		t.Errorf("idle reason %q, want the held check", why)
 	}
 

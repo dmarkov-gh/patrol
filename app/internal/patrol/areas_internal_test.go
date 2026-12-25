@@ -28,6 +28,7 @@ import (
 	"patrol/internal/areabrief"
 	"patrol/internal/areachat"
 	"patrol/internal/areaout"
+	"patrol/internal/areaplan"
 	"patrol/internal/arearun"
 	"patrol/internal/bus"
 	"patrol/internal/dashboard"
@@ -1305,20 +1306,47 @@ func TestAnswerMessagesWritesReply(t *testing.T) {
 	}
 }
 
-func TestMessageRunFilesNothing(t *testing.T) {
+// writePlan writes the plan slug of agent and returns its file and bytes.
+func writePlan(t *testing.T, p *Patrol, agent, slug string) (file string, plan []byte) {
+	t.Helper()
+
+	file = filepath.Join(p.paths.Root, sandboxset.PlansDir(agent), slug+".md")
+	plan = []byte("# " + slug + "\n\n## 1. one\n\n- State: idea\n")
+
+	noErr(t, os.MkdirAll(filepath.Dir(file), 0o755))
+	noErr(t, os.WriteFile(file, plan, 0o600))
+
+	return file, plan
+}
+
+func TestMessageRunFilesOnlyItsPlanItems(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := areaPatrol(t), t.Context()
-	run := area.Run{Area: "keeper", Kind: area.KindMessage,
-		Output: area.Output{Issues: []area.Issue{{Kind: "bug", Title: "x"}}, Answer: "a"}}
+	writePlan(t, p, "keeper", "x")
+	writePlan(t, p, "guard", "theirs")
 
-	if o := p.carryOut(ctx, &run); len(o.Issues) != 0 {
-		t.Fatalf("a message run filed %+v", o)
+	run := area.Run{Area: "keeper", Kind: area.KindMessage, Output: area.Output{Answer: "a", Issues: []area.Issue{
+		{Kind: "bug", Title: "loose"},
+		{Kind: "bug", Title: "one", Item: "x 1"},
+		{Kind: "bug", Title: "no file", Item: "y 1"},
+		{Kind: "bug", Title: "outside", Item: "../x 1"},
+		{Kind: "bug", Title: "another agent's", Item: "theirs 1"},
+		{Kind: "bug", Title: "two", Item: "x 2", After: []string{"x 1"}},
+	}}}
+
+	o := p.carryOut(ctx, &run)
+	if len(o.Issues) != 2 || len(o.Errors) != 4 {
+		t.Fatalf("outcome %+v, want the two plan items filed and four refusals", o)
 	}
 
-	run.Area = agentRenovator
-	if o := p.carryOut(ctx, &run); len(o.Issues) != 1 {
-		t.Fatalf("the renovator's approved item was not filed: %+v", o)
+	wantFiled(t, p, o.Issues[1], "x 2", o.Issues[0])
+
+	for agent, want := range map[string]int{agentRenovator: 0, agentMechanic: 1, area.Steward: 1} {
+		loose := area.Run{Area: agent, Kind: area.KindMessage, Output: area.Output{Issues: []area.Issue{{Kind: "bug", Title: agent}}}}
+		if o := p.carryOut(ctx, &loose); len(o.Issues) != want || len(o.Errors) != 1-want {
+			t.Errorf("%s's loose issue: %+v, want %d filed", agent, o, want)
+		}
 	}
 }
 
@@ -1463,7 +1491,7 @@ func TestMechanicMessageRunFilesIssues(t *testing.T) {
 
 	msgs := []area.Message{{ID: 1, Author: "subscription", Body: "boom"}}
 
-	for agent, want := range map[string]string{agentMechanic: "a bug filed in `issues`", "keeper": "A message run files no issue, instruction or job"} {
+	for agent, want := range map[string]string{agentMechanic: areabrief.MechanicMessage(), "keeper": areabrief.MessageRules()} {
 		a, _ := area.Builtin().Get(agent)
 
 		prompt, err := p.areaBrief().Prompt(ctx, &a, &area.Run{ID: 1, Area: agent, Kind: area.KindMessage}, msgs)
@@ -1522,18 +1550,18 @@ func askRun(t *testing.T, p *Patrol, agent string) area.Run {
 	return run
 }
 
-func TestRenovatorAskIsRefusedAndIssuesStillFiled(t *testing.T) {
+func TestRenovatorFilesAsksAndIssues(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := areaPatrol(t), t.Context()
 	run := askRun(t, p, agentRenovator)
 
 	o := p.carryOut(ctx, &run)
-	if len(o.Issues) != 1 || len(o.Asks) != 0 || len(o.Errors) != 1 || !strings.Contains(o.Errors[0], "renovator asks are not accepted") {
+	if len(o.Issues) != 1 || len(o.Asks) != 1 || len(o.Errors) != 0 {
 		t.Fatalf("outcome %+v", o)
 	}
 
-	if asks := openAsks(t, p); len(asks) != 0 {
+	if asks := openAsks(t, p); len(asks) != 1 || asks[0].Agent != agentRenovator {
 		t.Fatalf("asks %+v", asks)
 	}
 }
@@ -1544,8 +1572,8 @@ func TestCarryOutFilesAsks(t *testing.T) {
 	p, ctx := areaPatrol(t), t.Context()
 	run := area.Run{Area: "keeper", Kind: area.KindMessage, Output: askOutput()}
 
-	if o := p.carryOut(ctx, &run); len(o.Asks) != 1 || len(o.Issues) != 0 || len(o.Errors) != 0 {
-		t.Fatalf("a keeper message run: %+v", o)
+	if o := p.carryOut(ctx, &run); len(o.Asks) != 1 || len(o.Issues) != 0 || len(o.Errors) != 1 {
+		t.Fatalf("a keeper message run: %+v, want the ask filed and the loose issue refused", o)
 	}
 
 	if asks := openAsks(t, p); len(asks) != 1 || asks[0].Command != "make x" || asks[0].Dir != "/repo" || asks[0].Agent != "keeper" {
@@ -1573,15 +1601,14 @@ func TestSecondRunDoesNotRefileAnOpenAsk(t *testing.T) {
 	}
 }
 
-func TestRenovatorMessageRunAskIsRefused(t *testing.T) {
+func TestAskWithoutTheOutputIsRefused(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := areaPatrol(t), t.Context()
-	run := area.Run{Area: agentRenovator, Kind: area.KindMessage, Output: area.Output{Asks: askOutput().Asks}}
+	run := area.Run{Area: "coder", Kind: area.KindMessage, Output: area.Output{Asks: askOutput().Asks}}
 
-	o := p.carryOut(ctx, &run)
-	if len(o.Asks) != 0 || len(o.Errors) != 1 || !strings.Contains(o.Errors[0], "renovator asks are not accepted") {
-		t.Fatalf("a renovator message run: %+v", o)
+	if o := p.carryOut(ctx, &run); len(o.Asks) != 0 || len(o.Errors) != 1 {
+		t.Fatalf("a run without the asks output: %+v", o)
 	}
 }
 
@@ -1770,17 +1797,12 @@ func TestOtherAreaAskIsStored(t *testing.T) {
 	}
 }
 
-func TestRenovatorPromptsOfferNoAsks(t *testing.T) {
+func TestPromptsOfferAsks(t *testing.T) {
 	t.Parallel()
 
-	for _, s := range []string{areabrief.RenovatorDeep, areabrief.RenovatorMessage()} {
-		if strings.Contains(s, "asks") || !strings.Contains(s, "plan's context") {
-			t.Errorf("renovator prompt: %s", s)
-		}
-	}
-
 	for name, s := range map[string]string{"finding rules": areabrief.Findings(areabrief.FindingHead+areabrief.FindingFind, &area.Area{Scope: area.ScopeAny}, nil),
-		"message rules": areabrief.MessageRules(), "leader rules": areabrief.LeaderRules} {
+		"message rules": areabrief.MessageRules(), "leader rules": areabrief.LeaderRules,
+		"renovator deep": areabrief.RenovatorDeep(), "renovator message": areabrief.RenovatorMessage()} {
 		if !strings.Contains(s, "entry of `asks`") || strings.Contains(s, "`notes`:") {
 			t.Errorf("%s: asks rule missing or a notes key left:\n%s", name, s)
 		}
@@ -1935,17 +1957,25 @@ func TestRenovatorIssueSubscribesToSettleUnlessItHasAPlanItem(t *testing.T) {
 	t.Parallel()
 
 	p, ctx := areaPatrol(t), t.Context()
+	writePlan(t, p, agentRenovator, "x")
+	writePlan(t, p, "keeper", "k")
 
 	o := renovatorFiles(t, p, area.Issue{Kind: "friction", Title: "planned", Item: "x 1"},
 		area.Issue{Kind: "friction", Title: "loose"})
 	wantIssues(t, &o, 2)
 
-	other := area.Run{Area: "keeper", Kind: area.KindDeep, Output: area.Output{Issues: []area.Issue{{Kind: "friction", Title: "other"}}}}
+	other := area.Run{Area: "keeper", Kind: area.KindDeep, Output: area.Output{Issues: []area.Issue{
+		{Kind: "friction", Title: "other"}, {Kind: "friction", Title: "kept", Item: "k 1"}}}}
 
 	oo := p.carryOut(ctx, &other)
-	wantIssues(t, &oo, 1)
+	wantIssues(t, &oo, 2)
 
-	subs, err := p.areaRuns().Bus().SubscriptionsOf(ctx, agentRenovator)
+	subs, err := p.areaRuns().Bus().SubscriptionsOf(ctx, "keeper")
+	if err != nil || len(subs) != 1 || subs[0].Item != oo.Issues[0] {
+		t.Fatalf("keeper's subscriptions %+v, %v; want the one of the issue with no plan item", subs, err)
+	}
+
+	subs, err = p.areaRuns().Bus().SubscriptionsOf(ctx, agentRenovator)
 	if err != nil || len(subs) != 1 || subs[0].Item != o.Issues[1] {
 		t.Fatalf("subscriptions %+v, %v; want the one of the issue with no plan item", subs, err)
 	}
@@ -1968,59 +1998,174 @@ func TestRenovatorIssueSubscribesToSettleUnlessItHasAPlanItem(t *testing.T) {
 	wantSettled(t, msgs, loose, "loose")
 }
 
-func TestSettledPlanItemSendsNothing(t *testing.T) {
+// filePlanItem files an issue of agent with a plan ref in state, its title the ref.
+func filePlanItem(t *testing.T, p *Patrol, agent, ref string, state tracker.State) int64 {
+	t.Helper()
+
+	id, err := p.tracker.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryFriction, Origin: tracker.OriginArea + agent,
+		Title: agent + " " + ref, PlanRef: ref})
+	noErr(t, err)
+
+	_, err = p.db.ExecContext(t.Context(), `UPDATE item SET state = ? WHERE id = ?`, state, id)
+	noErr(t, err)
+
+	return id
+}
+
+func TestSettledPlanItemStartsItsOwnersRun(t *testing.T) {
 	t.Parallel()
 
-	p, ctx := areaPatrol(t), t.Context()
-	file := filepath.Join(p.paths.Work, "team", agentRenovator, "plans", "x.md")
-	plan := []byte("# x\n\n## 1. one\n\n- State: idea\n\n## 2. two\n\n- State: idea\n")
+	p, ctx := unblockPatrol(t), t.Context()
+	p.cfg.Areas = append(p.cfg.Areas, area.Area{Agent: agentRenovator, Title: "Plans", Scope: area.ScopePatrol},
+		area.Area{Agent: agentMechanic, Title: "Errors", Scope: area.ScopePatrol})
+	file, plan := writePlan(t, p, agentRenovator, "x")
+	writePlan(t, p, "keeper", "k")
 
-	o := renovatorFiles(t, p, area.Issue{Kind: "friction", Title: "one", Item: "x 1"},
-		area.Issue{Kind: "friction", Title: "two", Item: "x 2", After: []string{"x 1"}})
-	wantIssues(t, &o, 2)
+	landed := filePlanItem(t, p, "keeper", "k 1", tracker.StateWorking)
+	dropped := filePlanItem(t, p, "keeper", "k 2", tracker.StateNew)
+	merged := filePlanItem(t, p, agentRenovator, "x 1", tracker.StateNew)
+	into := filePlanItem(t, p, "keeper", "", tracker.StateNew)
 
-	noErr(t, os.MkdirAll(filepath.Dir(file), 0o755))
-	noErr(t, os.WriteFile(file, plan, 0o600))
+	noErr(t, p.tracker.SetLanded(ctx, landed, "abc"))
+	noErr(t, p.tracker.SetState(ctx, landed, tracker.RolePatrol, tracker.StateDone, tracker.Waiting{}))
+	noErr(t, p.tracker.SetState(ctx, dropped, tracker.RoleSteward, tracker.StateWontfix, tracker.Waiting{}))
+	noErr(t, p.tracker.Merge(ctx, merged, into, tracker.RoleSteward))
 
-	for i, to := range []tracker.State{tracker.StateDone, tracker.StateWontfix} {
-		e := journal.Event{Kind: tracker.EventState, Item: o.Issues[i], Payload: journal.JSON(map[string]string{"to": string(to)})}
-		noErr(t, p.QueueUnblocks(ctx, p.db, &e))
+	for _, quiet := range []int64{filePlanItem(t, p, agentMechanic, areaboard.RefRepeat+"k", tracker.StateNew),
+		filePlanItem(t, p, "keeper", "nofile 1", tracker.StateNew), into} {
+		noErr(t, p.tracker.SetState(ctx, quiet, tracker.RoleSteward, tracker.StateWontfix, tracker.Waiting{}))
+	}
+
+	for range 2 {
+		noErr(t, p.areaRuns().Bus().Deliver(ctx))
+	}
+
+	for agent, want := range map[string][]string{
+		"keeper":       {fmt.Sprintf("#%d keeper k 1: landed", landed), fmt.Sprintf("#%d keeper k 2: dropped", dropped)},
+		agentRenovator: {fmt.Sprintf("#%d renovator x 1: merged into #%d", merged, into)},
+		agentMechanic:  nil,
+	} {
+		kind, msgs, err := p.areaRunner().NextRun(ctx, &area.Area{Agent: agent})
+		if err != nil || len(msgs) != len(want) || (kind == area.KindMessage) != (len(want) > 0) {
+			t.Fatalf("%s: next run %q on %+v, %v; want a message run on %q", agent, kind, msgs, err, want)
+		}
+
+		for i := range want {
+			if !strings.Contains(msgs[i].Body, want[i]) {
+				t.Errorf("%s: message %q lacks %q", agent, msgs[i].Body, want[i])
+			}
+		}
 	}
 
 	if raw, _ := os.ReadFile(file); !bytes.Equal(raw, plan) {
 		t.Errorf("the plan file changed:\n%s", raw)
 	}
+}
 
-	if msgs, err := p.areaRuns().Messages(ctx, agentRenovator, 50, true); err != nil || len(msgs) != 0 {
-		t.Errorf("messages %+v, %v; a plan item settling sends nothing", msgs, err)
+func TestFailedCheckOfAPlanItemStartsItsOwnersRun(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := stewardPatrol(t), t.Context()
+	writePlan(t, p, "keeper", "k")
+
+	planned := filePlanItem(t, p, "keeper", "k 1", tracker.StateLanded)
+	loose := filePlanItem(t, p, "keeper", "", tracker.StateLanded)
+
+	check := func(item int64, result string) area.Outcome {
+		id, err := p.areaRuns().AddItemCheck(ctx, item, 0, area.Steward, &tracker.StepAsk{Text: "read the log " + result, Bind: tracker.BindAfterLand})
+		noErr(t, err)
+
+		return p.carryOut(ctx, &area.Run{Area: area.Steward, Kind: area.KindMessage, Output: area.Output{Checks: []area.CheckResult{
+			{ID: id, Result: result, Text: "seen", Title: "Fix " + strconv.FormatInt(item, 10), Body: "it leaks"}}}})
+	}
+
+	for _, o := range []area.Outcome{check(planned, area.CheckPassed), check(loose, area.CheckFailed)} {
+		if len(o.Errors) != 0 {
+			t.Fatalf("outcome %+v", o)
+		}
+	}
+
+	if q := queuedTo(t, p, "keeper"); len(q) != 0 {
+		t.Fatalf("a passed check and one outside a plan queued %+v", q)
+	}
+
+	o := check(planned, area.CheckFailed)
+	wantIssues(t, &o, 1)
+
+	kind, msgs, err := p.areaRunner().NextRun(ctx, &area.Area{Agent: "keeper"})
+	if err != nil || kind != area.KindMessage || len(msgs) != 1 ||
+		!strings.Contains(msgs[0].Body, fmt.Sprintf("#%d", planned)) || !strings.Contains(msgs[0].Body, fmt.Sprintf("#%d", o.Issues[0])) {
+		t.Fatalf("next run %q on %+v, %v; want one message naming #%d and #%d", kind, msgs, err, planned, o.Issues[0])
 	}
 }
 
-func TestDeepBriefListsPlanItemStates(t *testing.T) {
+func TestBriefListsPlanItems(t *testing.T) {
 	t.Parallel()
 
-	p, ctx := areaPatrol(t), t.Context()
-	renovator := &area.Area{Agent: agentRenovator, Title: "Plans", Scope: area.ScopePatrol, BriefDeep: []string{agents.BriefPlans}}
-	run := &area.Run{ID: 1, Area: agentRenovator, Kind: area.KindDeep}
+	p, ctx := stewardPatrol(t), t.Context()
+	p.cfg.Areas = append(p.cfg.Areas, area.Area{Agent: "guard", Title: "Gate", Scope: area.ScopePatrol})
 
-	before, err := p.areaBrief().Prompt(ctx, renovator, run, nil)
-	noErr(t, err)
+	user := area.Message{ID: 1, Author: "user", Body: "hi"}
 
-	if !strings.Contains(before, "No plan yet.") || strings.Contains(before, "from the database") {
-		t.Errorf("a brief with no plan item lists items:\n%s", before)
+	for _, agent := range []string{"keeper", area.Steward} {
+		writePlan(t, p, agent, agent+"-a")
+		writePlan(t, p, agent, agent+"-b")
 	}
 
-	o := renovatorFiles(t, p, area.Issue{Kind: "friction", Title: "one", Item: "x 1"})
-	wantIssues(t, &o, 1)
+	writePlan(t, p, "guard", "g")
 
-	_, err = p.db.ExecContext(ctx, `UPDATE item SET state = 'done', sha = 'abc123' WHERE id = ?`, o.Issues[0])
-	noErr(t, err)
+	theirs := filePlanItem(t, p, "guard", "g 1", tracker.StateGroomed)
+	settled := filePlanItem(t, p, "guard", "g 2", tracker.StateDone)
 
-	got, err := p.areaBrief().Prompt(ctx, renovator, run, nil)
-	noErr(t, err)
+	for _, agent := range []string{"keeper", area.Steward} {
+		a, _ := p.cfg.Areas.Get(agent)
+		open := filePlanItem(t, p, agent, agent+"-a 1", tracker.StateWorking)
+		done := filePlanItem(t, p, agent, agent+"-a 2", tracker.StateDone)
+		other := filePlanItem(t, p, agent, agent+"-b 1", tracker.StateNew)
+		noFile := filePlanItem(t, p, agent, "gone 1", tracker.StateNew)
 
-	if want := fmt.Sprintf("- x 1: #%d done, landed abc123\n", o.Issues[0]); !strings.Contains(got, want) {
-		t.Errorf("no %q in:\n%s", want, got)
+		it, _, err := p.tracker.PlanItemOf(ctx, p.db, done)
+		noErr(t, err)
+
+		event := area.Message{ID: 2, Author: patrolName, Body: areaplan.Settled(&it, tracker.StateDone, 0)}
+
+		for _, tc := range []struct {
+			name, kind string
+			msgs       []area.Message
+			own        []int64
+		}{
+			{"message", area.KindMessage, []area.Message{user}, []int64{open, other}},
+			{"call", area.KindCall, nil, []int64{open, other}},
+			{"chat", area.KindChat, nil, []int64{open, other}},
+			{"deep", area.KindDeep, nil, []int64{open, done, other}},
+			{"plan event", area.KindMessage, []area.Message{event}, []int64{open, done}},
+			{"plan event and a user message", area.KindMessage, []area.Message{event, user}, []int64{open, other}},
+		} {
+			var got string
+
+			if tc.kind == area.KindChat {
+				got, _, err = p.chatBrief(ctx, agent, 1)
+			} else {
+				got, err = p.areaBrief().Prompt(ctx, &a, &area.Run{ID: 1, Area: agent, Kind: tc.kind}, tc.msgs)
+			}
+
+			noErr(t, err)
+
+			for _, id := range []int64{open, done, other, noFile} {
+				item, _, ierr := p.tracker.PlanItemOf(ctx, p.db, id)
+				noErr(t, ierr)
+
+				line := fmt.Sprintf("- %s: #%d %s ", item.Ref, id, item.State)
+				if want := slices.Contains(tc.own, id); strings.Contains(got, line) != want {
+					t.Errorf("%s %s: brief lists %q: %v, want %v", agent, tc.name, line, !want, want)
+				}
+			}
+
+			if !strings.Contains(got, fmt.Sprintf("- #%d guard, g 1: guard g 1 [groomed]\n", theirs)) ||
+				strings.Contains(got, fmt.Sprintf("- #%d guard", settled)) {
+				t.Errorf("%s %s: want guard's open item #%d and not its settled #%d:\n%s", agent, tc.name, theirs, settled, got)
+			}
+		}
 	}
 }
 
@@ -2164,7 +2309,7 @@ func TestAreaBriefAutomationRule(t *testing.T) {
 		t.Fatalf("message prompt:\n%s\n%v", msg, err)
 	}
 
-	if strings.Contains(areabrief.RenovatorDeep, areabrief.AutomationRule) {
+	if strings.Contains(areabrief.RenovatorDeep(), areabrief.AutomationRule) {
 		t.Fatal("renovator deep holds the rule")
 	}
 }
@@ -2213,7 +2358,7 @@ func TestBriefSelectors(t *testing.T) {
 		docs  []string
 	}{
 		"designer": {areabrief.DesignerRules, []string{agents.BriefDesign}, []string{agents.DocVocabulary}},
-		"renovator": {areabrief.RenovatorRules, []string{agents.BriefPlans, agents.BriefLanded},
+		"renovator": {areabrief.RenovatorRules, []string{agents.BriefLanded},
 			[]string{agents.DocArchitecture, agents.DocSessions, agents.DocVocabulary}},
 		agentSupervisor: {areabrief.AreaRules, []string{agents.BriefQuality}, []string{agents.DocSessions}},
 		"keeper":        {areabrief.AreaRules, nil, []string{agents.DocArchitecture}},
@@ -2313,8 +2458,7 @@ func TestMessagePromptCarriesTheConversation(t *testing.T) {
 	msg, err := p.areaBrief().Prompt(ctx, &p.cfg.Areas[0], &area.Run{ID: 2, Area: "keeper", Kind: area.KindMessage}, []area.Message{
 		{ID: 99, Author: "K-1", Body: "is the db fine?"}})
 	if err != nil || !strings.Contains(msg, fmt.Sprintf("Q%d user: earlier", earlier)) ||
-		!strings.Contains(msg, "Q99 K-1: is the db fine?") || !strings.Contains(msg, "`replies` takes one entry per message") || strings.Contains(msg, "reply block") ||
-		strings.Contains(msg, "`issues`") {
+		!strings.Contains(msg, "Q99 K-1: is the db fine?") || !strings.Contains(msg, "`replies` takes one entry per message") || strings.Contains(msg, "reply block") {
 		t.Fatalf("message prompt:\n%s\n%v", msg, err)
 	}
 }
@@ -3797,6 +3941,10 @@ func (noTreeReviewer) Approved(context.Context, *tracker.Item) (bool, error) { r
 
 func (noTreeReviewer) RequestChanges(context.Context, *tracker.Item) error { return nil }
 
+func (noTreeReviewer) Replies(_ context.Context, _, _, since string) (notes []string, newest string, err error) {
+	return nil, since, nil
+}
+
 func TestReviewChatCommand(t *testing.T) {
 	t.Parallel()
 
@@ -4083,6 +4231,44 @@ func TestAfterAreaRunRemovesDesignerDump(t *testing.T) {
 	}
 }
 
+func TestTickItemsShowsLandedDecision(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := areaPatrol(t), t.Context()
+	p.runner = issueflow.Build(p.paths, p.tracker, p.sessions, &issueflow.Config{})
+
+	id, err := p.tracker.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "columns"})
+	noErr(t, err)
+
+	_, err = p.db.ExecContext(ctx, `UPDATE item SET state = 'done', awaits_build = 1 WHERE id = ?`, id)
+	noErr(t, err)
+
+	const page = "http://localhost:5173/#/patrol/issues"
+
+	ask, err := p.areaRuns().AddAsk(ctx, "keeper", 0, &area.Ask{Text: "keep the columns?", URL: page, Landed: id, Pick: "keep",
+		Options: []area.AskOption{{Key: "keep", Label: "Keep"}, {Key: "drop", Label: "Drop"}}})
+	noErr(t, err)
+
+	p.releaseLanded(ctx)
+
+	got, err := p.userMoves(ctx)
+	noErr(t, err)
+
+	if len(got) != 0 {
+		t.Fatalf("moves before the build holds the land: %+v", got)
+	}
+
+	p.TickItems(ctx)
+
+	got, err = p.userMoves(ctx)
+	noErr(t, err)
+
+	if len(got) != 1 || got[0].ID != ask || len(got[0].Options) != 2 || got[0].Blocks.Facts["page"] != page ||
+		got[0].Blocks.Question.Pick != "keep" {
+		t.Errorf("moves once the build holds the land: %+v, want ask %d with its options, pick and page", got, ask)
+	}
+}
+
 func TestAreaAskShots(t *testing.T) {
 	t.Parallel()
 
@@ -4107,6 +4293,70 @@ func TestAreaAskShots(t *testing.T) {
 	got, err := p.areaRuns().AskByID(ctx, id)
 	if err != nil || got.Shots != 1 {
 		t.Errorf("ask %+v, err %v; want one shot", got, err)
+	}
+
+	chat := &area.Run{ID: 7, Area: "designer", Kind: area.KindChat}
+	rel := filepath.Join(sandboxset.RunDir("designer", "chat-7"), "c.png")
+	abs := filepath.Join(p.paths.Root, rel)
+
+	noErr(t, os.MkdirAll(filepath.Dir(abs), 0o755))
+	noErr(t, os.WriteFile(abs, []byte("x"), 0o600))
+
+	for _, shot := range []string{abs, rel} {
+		if _, err := p.readShot(chat, shot); err != nil {
+			t.Errorf("chat shot %s: %v", shot, err)
+		}
+
+		if _, err := p.readShot(run, shot); !errors.Is(err, errShot) {
+			t.Errorf("deep run, chat shot %s: err %v, want errShot", shot, err)
+		}
+	}
+
+	if _, err := p.readShot(chat, "out.png"); !errors.Is(err, errShot) {
+		t.Errorf("chat, out.png: err %v, want errShot", err)
+	}
+}
+
+func TestChatResendFilesNoCopy(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := areaPatrol(t), t.Context()
+	run := keeperChatRun(t, p, "")
+	dir := sandboxset.RunDir("keeper", fmt.Sprintf("chat-%d", run.ID))
+	shot := func(name string) {
+		noErr(t, os.MkdirAll(filepath.Join(p.paths.Root, dir), 0o755))
+		noErr(t, os.WriteFile(filepath.Join(p.paths.Root, dir, name), []byte("\x89PNG\r\n\x1a\nbody"), 0o600))
+	}
+	answer := json.RawMessage(fmt.Sprintf(`{"result":"findings","report":"r","issues":[`+
+		`{"kind":"bug","title":"Fix","body":"b","shots":[%q,%q]}]}`, dir+"/a.png", dir+"/b.png"))
+
+	shot("a.png")
+
+	first := p.Act(ctx, &ActRequest{Session: keeperChat, Answer: answer})
+	if !first.Taken || len(first.Outcome.Issues) != 1 || !strings.Contains(first.Refused, fmt.Sprintf("#%d filed", first.Outcome.Issues[0])) {
+		t.Fatalf("a refused shot: %+v", first)
+	}
+
+	id := first.Outcome.Issues[0]
+
+	shot("b.png")
+
+	again := p.Act(ctx, &ActRequest{Session: keeperChat, Answer: answer})
+	if !again.Taken || again.Refused != "" || !slices.Equal(again.Outcome.Issues, []int64{id}) {
+		t.Fatalf("the resend: %+v", again)
+	}
+
+	got, err := p.openAreaRun(ctx, run.ID)
+	noErr(t, err)
+
+	arts, err := p.tracker.Artifacts(ctx, id)
+	noErr(t, err)
+
+	list, err := p.tracker.List(ctx, tracker.Filter{Kinds: []tracker.Kind{tracker.KindIssue}})
+	noErr(t, err)
+
+	if !slices.Equal(got.Outcome.Issues, []int64{id}) || len(arts) != 2 || len(list) != 1 {
+		t.Errorf("run issues %v, %d shots, %d issues; want [%d], 2, 1", got.Outcome.Issues, len(arts), len(list), id)
 	}
 }
 
@@ -4450,6 +4700,128 @@ func TestNextRunHandsRefusedCheck(t *testing.T) {
 	}
 }
 
+// fileLandChecks files n due after-land checks of keeper.
+func fileLandChecks(t *testing.T, p *Patrol, n int) {
+	t.Helper()
+
+	for range n {
+		item := checkIssue(t, p, tracker.OriginArea+"keeper", tracker.StateGroomed)
+		_, err := p.fileStepAsk(t.Context(), item, 0, &tracker.StepAsk{Text: "look", Bind: tracker.BindAfterLand})
+		noErr(t, err)
+		noErr(t, p.areaRuns().ArmLanded(t.Context(), item))
+	}
+}
+
+// nextLandChecks is the next message run of a and the ids of its after-land checks.
+func nextLandChecks(t *testing.T, p *Patrol, a *area.Area) (msgs []area.Message, checks []int64) {
+	t.Helper()
+
+	kind, msgs, err := p.areaRunner().NextRun(t.Context(), a)
+	if err != nil || kind != area.KindMessage {
+		t.Fatalf("next %q %+v %v", kind, msgs, err)
+	}
+
+	for i := range msgs {
+		if msgs[i].CheckBind == tracker.BindAfterLand {
+			checks = append(checks, msgs[i].ID)
+		}
+	}
+
+	return msgs, checks
+}
+
+// timedOutRun starts keeper's message run on msgs with a live claude and settles it past area_timeout.
+func timedOutRun(t *testing.T, p *Patrol, msgs []int64) {
+	t.Helper()
+
+	ctx := t.Context()
+
+	run, err := p.areaRuns().Start(ctx, "keeper", area.KindMessage, "h", msgs)
+	noErr(t, err)
+	noErr(t, p.areaRuns().SetSession(ctx, run.ID, arearun.SessionName(&run)))
+
+	pid := fakeClaude(t, t.TempDir())
+	child, err := os.FindProcess(pid)
+	noErr(t, err)
+
+	// Reaped as it exits, else the stop waits out its grace on a zombie.
+	go func() { _, _ = child.Wait() }()
+
+	noErr(t, p.sessions.Put(ctx, &session.Session{Name: arearun.SessionName(&run), Kind: session.KindStep, State: session.StateRunning,
+		Cwd: p.paths.Root, PID: pid, StartedAt: time.Now().Add(-time.Hour).Unix()}))
+
+	p.cfg.AreaTimeout = time.Nanosecond
+	busy, err := p.areaRunner().SettleRuns(ctx)
+	noErr(t, err)
+
+	ended, err := p.areaRuns().Of(ctx, "keeper", 1)
+	noErr(t, err)
+
+	if len(busy) != 0 || len(ended) != 1 || ended[0].Result != area.EndTimeout {
+		t.Fatalf("busy %v, runs %+v, want the run timed out", busy, ended)
+	}
+}
+
+func TestRunTakesOneLandCheck(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := areaPatrol(t), t.Context()
+	keeper := &p.cfg.Areas[0]
+
+	fileLandChecks(t, p, 3)
+
+	next := func() ([]area.Message, []int64) { return nextLandChecks(t, p, keeper) }
+	open := func(id int64) bool {
+		_, err := p.areaRuns().CheckByID(ctx, id)
+
+		return err == nil
+	}
+
+	msgs, first := next()
+	if len(msgs) != 1 || len(first) != 1 {
+		t.Fatalf("first run takes %+v, want one check", msgs)
+	}
+
+	settledRun(t, p, area.KindMessage, first, fmt.Sprintf(`{"type":"result","structured_output":{"result":"findings","report":"r",`+
+		`"checks":[{"id":%d,"result":"passed","text":"seen"}]}}`, first[0]))
+
+	msgs, second := next()
+	if len(msgs) != 1 || len(second) != 1 || second[0] == first[0] {
+		t.Fatalf("second run takes %+v, want the next check", msgs)
+	}
+
+	timedOutRun(t, p, second)
+
+	left, err := p.areaRuns().Messages(ctx, "keeper", 10, true)
+	noErr(t, err)
+
+	if open(first[0]) || len(left) != 2 || !open(left[0].ID) || !open(left[1].ID) {
+		t.Fatalf("first open %v, queued %+v, want it closed and the other two open", open(first[0]), left)
+	}
+
+	// Enough older checks to fill a run's History on their own.
+	fileLandChecks(t, p, areabrief.History)
+
+	_, err = p.areaRuns().Say(ctx, "keeper", "user", "why?")
+	noErr(t, err)
+
+	item := checkIssue(t, p, tracker.OriginUser, tracker.StateGroomed)
+	_, err = p.fileStepAsk(ctx, item, 0, &tracker.StepAsk{Text: "approve", Bind: "before:code", Agent: "keeper"})
+	noErr(t, err)
+	noErr(t, p.areaRuns().ArmBound(ctx, item, "before:code"))
+
+	if msgs, checks := next(); len(msgs) != 3 || len(checks) != 1 {
+		t.Fatalf("run takes %+v, want the user's message, the approval check and one land check", msgs)
+	}
+
+	_, err = p.areaRuns().Say(ctx, "keeper", "patrol", bus.TriageBody(item, "t"))
+	noErr(t, err)
+
+	if msgs, checks := next(); len(msgs) != 3 || len(checks) != 0 {
+		t.Fatalf("run beside a triage takes %+v, want no land check", msgs)
+	}
+}
+
 func TestCheckStepAskDesign(t *testing.T) {
 	t.Parallel()
 
@@ -4563,7 +4935,7 @@ func TestCloseApprovalSkipsOtherCheck(t *testing.T) {
 	id, err := p.areaRuns().AddItemCheck(ctx, item, 0, "keeper", &tracker.StepAsk{Text: "read the log", Bind: "before:code"})
 	noErr(t, err)
 	noErr(t, p.tracker.AddApprovals(ctx, item, []tracker.Approval{{Bind: "before:code", By: "keeper"}}))
-	noErr(t, p.tracker.OpenApproval(ctx, item, "before:code", 1, tracker.StepGroom, id+1))
+	noErr(t, p.tracker.OpenApproval(ctx, item, "before:code", 1, tracker.StepGroom, id+1, ""))
 
 	run := area.Run{Area: "keeper", Kind: area.KindMessage}
 	if p.areaFiler().CloseApproval(ctx, &run, &area.CheckResult{ID: id, Result: area.CheckPassed, Text: "fine"}, &area.Outcome{}) {
@@ -4575,6 +4947,35 @@ func TestCloseApprovalSkipsOtherCheck(t *testing.T) {
 
 	if a := i.Approving("before:code"); a == nil || !a.Open {
 		t.Fatalf("approval %+v, want it open", a)
+	}
+}
+
+func TestCloseApprovalFailedKeepsBody(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := areaPatrol(t), t.Context()
+	p.runner = issueflow.Build(p.paths, p.tracker, p.sessions, &issueflow.Config{})
+	item := checkIssue(t, p, tracker.OriginUser, tracker.StateGroomed)
+
+	id, err := p.areaRuns().AddItemCheck(ctx, item, 0, "keeper", &tracker.StepAsk{Text: "approve the groom", Bind: "before:code"})
+	noErr(t, err)
+	noErr(t, p.tracker.AddApprovals(ctx, item, []tracker.Approval{{Bind: "before:code", By: "keeper"}}))
+	noErr(t, p.tracker.OpenApproval(ctx, item, "before:code", 1, tracker.StepGroom, id, ""))
+
+	run := area.Run{Area: "keeper", Kind: area.KindMessage}
+	res := &area.CheckResult{ID: id, Result: area.CheckFailed, Text: "the list is wrong", Body: "1. drop /a\n2. add /b\n"}
+	o := &area.Outcome{}
+
+	if !p.areaFiler().CloseApproval(ctx, &run, res, o) || len(o.Errors) != 0 {
+		t.Fatalf("outcome %+v, want the approval's check closed", o)
+	}
+
+	comments, err := p.tracker.Comments(ctx, item)
+	noErr(t, err)
+
+	want := "keeper: the list is wrong\n\n1. drop /a\n2. add /b"
+	if !slices.ContainsFunc(comments, func(c tracker.Comment) bool { return c.Body == want }) {
+		t.Errorf("comments %+v, want the rerun one %q", comments, want)
 	}
 }
 
@@ -4610,7 +5011,7 @@ func TestCloseApprovalHandsToUser(t *testing.T) {
 			id, err := p.areaRuns().AddItemCheck(ctx, item, 0, "keeper", &question)
 			noErr(t, err)
 			noErr(t, p.tracker.AddApprovals(ctx, item, []tracker.Approval{{Bind: "before:code", By: "keeper"}}))
-			noErr(t, p.tracker.OpenApproval(ctx, item, "before:code", 1, tracker.StepGroom, id))
+			noErr(t, p.tracker.OpenApproval(ctx, item, "before:code", 1, tracker.StepGroom, id, ""))
 
 			run := area.Run{Area: "keeper", Kind: area.KindMessage}
 

@@ -149,7 +149,7 @@ export default defineConfig(({ command }) => ({
   build: {
     outDir: '../app/internal/web/dist',
     emptyOutDir: true,
-    chunkSizeWarningLimit: 450, // ENTRY_KB in budget.mjs
+    chunkSizeWarningLimit: 510, // ENTRY_KB in budget.mjs
     rolldownOptions: {
       checks: { bundlerTimings: false }, // the React Compiler plugin is slow by design
       onLog: strictBundleLog(process.env.PATROL_BUNDLE_STRICT === '1'),

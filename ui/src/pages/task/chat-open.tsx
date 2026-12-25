@@ -13,7 +13,7 @@ export const chatLock = (t?: Pick<TaskRow, 'chat'>, detail?: Pick<TaskDetail, 'c
 export const CHAT_CLOSE_CONFIRM =
   'Close the chat? It is asked to hand in its result with /chat-done, and after 30 seconds it is closed anyway.'
 
-const PLANNER_RUNS = 'Stop the planner first · the chat and the planner never run on one task together'
+export const PLANNER_RUNS = 'Stop the planner first · the chat and the planner never run on one task together'
 
 // The task's research chat: launch it from its popover, or focus and close it while it holds the task.
 export function ChatOpen({ t, taskKey }: { t?: TaskRow; taskKey: string }) {

@@ -30,13 +30,13 @@ function ToneChips({ item, theme }: { item: ToneItem; theme: Theme }) {
       style={{ background: themeVar(theme, 'panel') }}
     >
       <span
-        className="inline-flex h-5 items-center rounded-md px-1.5 text-[11px]"
+        className="inline-flex h-5 items-center rounded-md px-1.5 text-time"
         style={{ color: mix, background: `color-mix(in srgb, ${hex} ${theme === 'dark' ? 13 : 10}%, transparent)` }}
       >
         {item.sample}
       </span>
       <span
-        className="inline-flex h-5 items-center rounded-md px-1.5 text-[11px] font-medium"
+        className="inline-flex h-5 items-center rounded-md px-1.5 text-time font-medium"
         style={{ color: themeVar(theme, 'on-' + item.name), background: hex }}
       >
         Aa
@@ -55,7 +55,7 @@ export function Colours({ theme }: { theme: ThemeFilter }) {
             key={s.name}
             {...s}
             lead={<Swatch name={s.name} themes={themes} />}
-            right={<span className="font-mono text-[11px] text-faint">{hexes(s.name, themes)}</span>}
+            right={<span className="font-mono text-time text-faint">{hexes(s.name, themes)}</span>}
           />
         ))}
       </KitSection>
@@ -67,7 +67,7 @@ export function Colours({ theme }: { theme: ThemeFilter }) {
             lead={<Swatch name={t.name} themes={themes} />}
             right={
               <>
-                <span className="font-mono text-[11px] text-faint">{hexes(t.name, themes)}</span>
+                <span className="font-mono text-time text-faint">{hexes(t.name, themes)}</span>
                 {themes.map(th => (
                   <ToneChips key={th} item={t} theme={th} />
                 ))}

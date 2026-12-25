@@ -1,6 +1,11 @@
 package tracker
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+
+	"patrol/internal/contract"
+)
 
 // chipParts files the api and ui parts of a task, ui after api, and returns their ids.
 func chipParts(t *testing.T, s *Store, task string) []int64 {
@@ -196,6 +201,40 @@ func TestPartChipsOfUnendedRefreshed(t *testing.T) {
 	cached := s.chipCache[id].view.Steps[1]
 	eq(t, "cached pid", cached.PID, 1)
 	eq(t, "cached tokens", cached.Tokens, 0)
+}
+
+func TestPartChipsOfDropsOutput(t *testing.T) {
+	t.Parallel()
+
+	s, ctx := newStore(t), t.Context()
+	id := chipParts(t, s, "K-1")[0]
+	noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
+
+	review := startedStep(t, s, id, StepReview, RoleReviewer)
+	_, err := s.EndStep(ctx, review.ID, &End{Result: ResFindings, Output: Output{
+		Report:   "kept",
+		Findings: []contract.Finding{{Severity: contract.SeverityBlocker, Text: "wrong row"}},
+	}})
+	noErr(t, err)
+	startedStep(t, s, id, StepShip, RoleCoder)
+
+	_, err = s.AskUser(ctx, &Ask{Item: id, Question: "go?", Options: []Option{{Key: "A", Label: "go", Action: ActShip}}})
+	noErr(t, err)
+
+	for _, read := range []string{"first", "cached"} {
+		chip := chipsOf(t, s, "K-1")[0]
+		eq(t, read+" asks", len(chip.Asks), 0)
+		eq(t, read+" steps", len(chip.Steps), 2)
+
+		for k := range chip.Steps {
+			if !reflect.DeepEqual(chip.Steps[k].Output, Output{}) {
+				t.Errorf("%s step %d output %+v, want none", read, k, chip.Steps[k].Output)
+			}
+		}
+
+		eq(t, read+" said", chip.Trail[0].Said, "kept")
+		eq(t, read+" blockers", chip.Trail[0].Blockers, 1)
+	}
 }
 
 func TestPartChipsOfUnendedSettled(t *testing.T) {

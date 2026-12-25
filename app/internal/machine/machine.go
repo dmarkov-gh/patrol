@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,13 +29,25 @@ const (
 	// perMinute is the base of etime's clock.
 	perMinute     = 60
 	secondsPerDay = 24 * perMinute * perMinute
+
+	// nearBelow is how far under the temperature limit the Mac counts as near it, in °C.
+	nearBelow = 10
+
+	// StaleAfter is the age from which a sample is no current reading.
+	StaleAfter = 3 * time.Minute
 )
 
 // PSArgs are the arguments of the ps ParsePS reads.
-func PSArgs() []string { return []string{"-axww", "-o", "pid=,ppid=,pcpu=,rss=,etime=,pri=,command="} }
+func PSArgs() []string { return psArgs("pid=,ppid=,pcpu=,rss=,etime=,pri=,command=") }
+
+// psArgs list every process; without -ww ps cuts the last column.
+func psArgs(columns string) []string { return []string{"-axww", "-o", columns} }
 
 // TopArgs are the arguments of the top ParseTop reads.
 func TopArgs() []string { return []string{"-l", "1", "-stats", "pid,mem"} }
+
+// FSEventsDArgs are the arguments of the ps ParseFSEventsD reads.
+func FSEventsDArgs() []string { return psArgs("pid=,time=,rss=,comm=") }
 
 // MacmonArgs are the arguments of the macmon run ParseHost reads.
 func MacmonArgs() []string { return []string{"pipe", "-s", "1", "--soc-info"} }
@@ -49,16 +62,26 @@ type (
 		ScaledRatio float64 `json:"scaled_ratio"`
 	}
 
+	// Fan is one fan's speed.
+	Fan struct {
+		Name   string  `json:"name"`
+		RPM    float64 `json:"rpm"`
+		MaxRPM float64 `json:"max_rpm"`
+	}
+
 	// Host is the machine at one moment: power in watts, temperatures in °C, memory in bytes.
 	Host struct {
 		Tiers []Tier
 		// CPUUsage is 0..1.
 		CPUUsage                                                   float64
 		AllPower, CPUPower, GPUPower, ANEPower, RAMPower, SysPower float64
-		CPUTemp, GPUTemp                                           float64
-		RAMUsed, RAMTotal, SwapUsed, SwapTotal                     int64
+		// CPUTemp and GPUTemp are averages over the sensors, CPUMax the hottest CPU sensor, 0 when unread.
+		CPUTemp, GPUTemp, CPUMax               float64
+		RAMUsed, RAMTotal, SwapUsed, SwapTotal int64
 		// MemPressure is the memory pressure in percent; nil when the reply has none.
 		MemPressure *int
+		// Fans is nil on a Mac without fans.
+		Fans []Fan
 	}
 
 	// Owner is who started a process; the zero Owner is none of patrol's.
@@ -81,6 +104,13 @@ type (
 		Owner        Owner
 	}
 
+	// Usage is what one process has used: CPUTime since it started, RSS in bytes.
+	Usage struct {
+		PID     int
+		CPUTime time.Duration
+		RSS     int64
+	}
+
 	// Sample is one reading; Host is nil when macmon gave none.
 	Sample struct {
 		At    time.Time
@@ -90,6 +120,23 @@ type (
 )
 
 var errReply = errors.New("unexpected reply")
+
+// Hottest is the hottest CPU sensor in °C, the average when that is unread.
+func (h *Host) Hottest() float64 { return max(h.CPUMax, h.CPUTemp) }
+
+// NearStop says the hottest CPU sensor is over the limit stop or close under it.
+func (h *Host) NearStop(stop int) bool { return h.Hottest() >= float64(stop-nearBelow) }
+
+// LastHost is the newest sample of list, oldest first, that has a host; nil without one.
+func LastHost(list []Sample) *Sample {
+	for i := range slices.Backward(list) {
+		if list[i].Host != nil {
+			return &list[i]
+		}
+	}
+
+	return nil
+}
 
 // ParseHost reads one line of `macmon pipe --soc-info`; the ecpu_ and pcpu_ fields repeat the tiers under other names.
 func ParseHost(out []byte) (Host, error) {
@@ -119,6 +166,7 @@ func ParseHost(out []byte) (Host, error) {
 			SwapUsage int64 `json:"swap_usage"`
 			Pressure  *int  `json:"pressure_percent"`
 		} `json:"memory"`
+		Fans []Fan `json:"fans"`
 	}
 
 	if err := json.Unmarshal(out, &r); err != nil {
@@ -134,6 +182,10 @@ func ParseHost(out []byte) (Host, error) {
 		RAMPower: r.RAMPower, SysPower: r.SysPower, CPUTemp: r.Temp.CPU, GPUTemp: r.Temp.GPU,
 		RAMUsed: r.Memory.RAMUsage, RAMTotal: r.Memory.RAMTotal,
 		SwapUsed: r.Memory.SwapUsage, SwapTotal: r.Memory.SwapTotal, MemPressure: r.Memory.Pressure,
+	}
+
+	if len(r.Fans) > 0 {
+		h.Fans = r.Fans
 	}
 
 	for _, t := range r.CPUTiers {
@@ -222,6 +274,48 @@ func parseElapsed(s string) (int64, error) {
 	}
 
 	return d*secondsPerDay + secs, nil
+}
+
+// ParseFSEventsD reads the fseventsd row of ps run with FSEventsDArgs in the C locale.
+func ParseFSEventsD(out []byte) (Usage, error) {
+	for line := range strings.Lines(string(out)) {
+		f := strings.Fields(line)
+		if len(f) < 4 || filepath.Base(strings.Join(f[3:], " ")) != "fseventsd" {
+			continue
+		}
+
+		pid, e1 := strconv.Atoi(f[0])
+		cpu, e2 := parseCPUTime(f[1])
+		rss, e3 := strconv.ParseInt(f[2], 10, 64)
+
+		if err := errors.Join(e1, e2, e3); err != nil {
+			return Usage{}, fmt.Errorf("ps line %q: %w", cut(line), err)
+		}
+
+		return Usage{PID: pid, CPUTime: cpu, RSS: rss * kib}, nil
+	}
+
+	return Usage{}, fmt.Errorf("ps: %w: no fseventsd process", errReply)
+}
+
+// parseCPUTime reads ps's time, [[dd-]hh:]mm:ss[.ff]; without hours the minutes pass 59.
+func parseCPUTime(s string) (time.Duration, error) {
+	whole, frac, _ := strings.Cut(s, ".")
+
+	secs, err := parseElapsed(whole)
+	if err != nil {
+		return 0, err
+	}
+
+	var part time.Duration
+
+	if frac != "" {
+		if part, err = time.ParseDuration("0." + frac + "s"); err != nil {
+			return 0, fmt.Errorf("time %q: %w", s, err)
+		}
+	}
+
+	return time.Duration(secs)*time.Second + part, nil
 }
 
 // ParseTop reads the memory footprint in bytes by pid from top run with TopArgs; a pid with no positive size is left out.

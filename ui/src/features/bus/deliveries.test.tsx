@@ -762,29 +762,9 @@ describe('DeliveriesPage', () => {
       expect(screen.getByText('↑↓ move · Esc clears')).toBeTruthy()
       expect(open(3).parentElement?.className).toContain('shadow-')
       expect(open(2).parentElement?.className).not.toContain('shadow-')
-    })
-
-    it('below 64rem opens the record route for an anchor outside the loaded list', async () => {
-      const original = globalThis.ResizeObserver
-      class Narrow {
-        constructor(private cb: (entries: { contentRect: { width: number } }[]) => void) {}
-        observe() {
-          this.cb([{ contentRect: { width: 800 } }])
-        }
-        unobserve() {}
-        disconnect() {}
-      }
-      vi.stubGlobal('ResizeObserver', Narrow)
-      try {
-        fetched.mockImplementation(serve(() => many(3), 2))
-        recordMock.mockRejectedValue(new Error('no such record'))
-        location.hash = '#/patrol/feature/bus/deliveries#delivery-9999'
-        wide()
-        await waitFor(() => expect(fetched.mock.calls.some(c => c[1] !== '')).toBe(true))
-        await waitFor(() => expect(location.hash).toBe('#/patrol/record/delivery/9999'))
-      } finally {
-        vi.stubGlobal('ResizeObserver', original)
-      }
+      expect(open(3).querySelector('a[data-list-row]')?.getAttribute('href')).toBe(
+        '#/patrol/feature/bus/deliveries#delivery-3',
+      )
     })
 
     it('keeps an anchor outside the loaded list as the pick in a split tab', async () => {

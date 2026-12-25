@@ -7,7 +7,7 @@ export function CommandErrors({ target }: { target: string }) {
   const failed = (b?.commands ?? []).filter(c => c.state === 'failed' && c.target === target && c.error)
   if (!failed.length) return null
   return (
-    <ul className="flex flex-col gap-0.5 text-[12.5px]" role="alert">
+    <ul className="flex flex-col gap-0.5 text-12h" role="alert">
       {failed.map(c => (
         <li key={c.cmd + c.ts}>
           <ToneText tone="fail">

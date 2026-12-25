@@ -10,14 +10,14 @@ const CLOSE_DELAY = 150
 // The labelled rows of a cost: label and value, the hint under them.
 export function CostPanel({ rows }: { rows: TotalsRow[] }) {
   return (
-    <dl className="m-0 flex flex-col gap-2.5 text-[12px]">
+    <dl className="m-0 flex flex-col gap-2.5 text-12">
       {rows.map(r => (
         <div key={r.label} className="flex flex-col gap-0.5">
           <div className="flex items-baseline justify-between gap-3">
             <dt className="font-medium text-fg">{r.label}</dt>
             <dd className="m-0 font-mono text-fg">{r.value}</dd>
           </div>
-          <div className="text-[11.5px] leading-snug text-mute">{r.hint}</div>
+          <div className="text-meta leading-snug text-mute">{r.hint}</div>
         </div>
       ))}
     </dl>
@@ -140,7 +140,7 @@ export function InfoChip({ stats, now, rest }: { stats?: Totals; now: number; re
       }
     >
       <div className="flex flex-col gap-3">
-        {chips.length > 0 && <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-mute">{chips}</div>}
+        {chips.length > 0 && <div className="flex flex-wrap items-center gap-1.5 text-meta text-mute">{chips}</div>}
         {rows.length > 0 && <CostPanel rows={rows} />}
       </div>
     </Dropdown>

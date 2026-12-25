@@ -32,6 +32,7 @@ export interface DockerUsageView {
   running: number /* int */;
   stopped: number /* int */;
   foreign?: ContainerRow[];
+  own?: ContainerRow[];
   cpu: number /* float64 */;
   mem: number /* int64 */;
   mem_limit: number /* int64 */;
@@ -46,6 +47,7 @@ export interface ContainerRow {
   name: string;
   image: string;
   cluster?: string;
+  run?: string;
   since?: number /* int64 */;
 }
 export interface NamespacesView {

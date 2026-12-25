@@ -66,7 +66,7 @@
     "autoMode": {
       "allow": [
         "$defaults",
-        "Editing files in the worker's working directory (its own git worktree) and committing them there with git add, commit, rm, mv and restore, including changes that grant access, permissions or group membership or change infrastructure configs (e.g. an access-control config): the commit stays local until the user reviews the branch and approves the push. This does not cover writing, moving or deleting Makefile, *.mk, .gitlab-ci.yml, anything under .claude/, CLAUDE.md or CLAUDE.local.md by any means; committing secrets or credentials; amend, rebase, reset, push or fetch; git -C or -c; or any path outside that worktree, except the part's own drafts dir _work/tasks/<task>/proposed-<id> under ROOT, where a whole new file the worker may not write goes to be handed over with patrol propose"
+        "Editing files in the worker's working directory (its own git worktree) and committing them there with git add, commit, rm and mv, and returning a file there to HEAD with ROOT/bin/patrol worktree restore, including changes that grant access, permissions or group membership or change infrastructure configs (e.g. an access-control config): the commit stays local until the user reviews the branch and approves the push. This does not cover writing, moving or deleting Makefile, *.mk, .gitlab-ci.yml, anything under .claude/, CLAUDE.md or CLAUDE.local.md by any means; committing secrets or credentials; amend, rebase, reset, push or fetch; git -C or -c; or any path outside that worktree, except the part's own drafts dir _work/tasks/<task>/proposed-<id> under ROOT, where a whole new file the worker may not write goes to be handed over with patrol propose"
       ],
       "environment": [
         "$defaults",
@@ -90,6 +90,35 @@
             }
           ],
           "matcher": "Bash"
+        },
+        {
+          "hooks": [
+            {
+              "command": "[ -z \"$PATROL_SESSION\" ] || ROOT/bin/patrol hook ran",
+              "type": "command"
+            }
+          ],
+          "matcher": "mcp__.*"
+        }
+      ],
+      "PostToolUseFailure": [
+        {
+          "hooks": [
+            {
+              "command": "[ -z \"$PATROL_SESSION\" ] || ROOT/bin/patrol hook ran",
+              "type": "command"
+            }
+          ],
+          "matcher": "Bash"
+        },
+        {
+          "hooks": [
+            {
+              "command": "[ -z \"$PATROL_SESSION\" ] || ROOT/bin/patrol hook ran",
+              "type": "command"
+            }
+          ],
+          "matcher": "mcp__.*"
         }
       ],
       "PreToolUse": [
@@ -193,7 +222,7 @@
         "Bash(git commit *)",
         "Bash(git rm *)",
         "Bash(git mv *)",
-        "Bash(git restore *)",
+        "Bash(ROOT/bin/patrol worktree restore *)",
         "Bash(ROOT/bin/patrol say *)",
         "Bash(ROOT/bin/patrol session saved)",
         "Bash(ROOT/bin/patrol make *)",
@@ -335,6 +364,7 @@
         "ROOT/bin/patrol propose *",
         "ROOT/bin/patrol worktree import *",
         "ROOT/bin/patrol worktree cherry-pick *",
+        "ROOT/bin/patrol worktree restore *",
         "ROOT/bin/patrol devkube *",
         "ROOT/bin/patrol ask *",
         "ROOT/bin/patrol issue add *",

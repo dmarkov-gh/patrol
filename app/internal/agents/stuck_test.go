@@ -194,6 +194,18 @@ func TestStuckJobs(t *testing.T) {
 				j.want(1, wantStuck)
 			})
 
+			t.Run("slot wait", func(t *testing.T) {
+				t.Parallel()
+
+				j := newStuckJob(t, tc.leader, tc.kind)
+				j.item(1, "working", "", "", "", idle)
+				j.step("code", "blocked")
+				j.exec(`INSERT INTO item_slot_wait (item, step) VALUES (1, 'checks')`)
+				j.want(0, "")
+				j.exec(`DELETE FROM item_slot_wait`)
+				j.want(1, tc.header+"\n#1 title 1 - last step code blocked, idle 120 min\n")
+			})
+
 			t.Run("intake off", func(t *testing.T) {
 				t.Parallel()
 
@@ -214,6 +226,46 @@ func TestStuckJobs(t *testing.T) {
 		j.item(1, "working", "", "", "stop", idle)
 		j.item(2, "working", "", "", "start", idle)
 		j.want(1, "Parts in work with no running step:\n#2 title 2 - last step no step yet, idle 120 min\n")
+	})
+
+	t.Run("part held as not ready", func(t *testing.T) {
+		t.Parallel()
+
+		j := newStuckJob(t, "foreman", "part")
+		j.item(1, "working", "", "", "", idle)
+		j.exec(`INSERT INTO item_decision (item, reason, decided_at) VALUES (1, 'parts are not ready: check unlocked fails', ?)`, j.now)
+		j.want(0, "")
+		j.exec(`UPDATE item_decision SET reason = 'the step waits for a slot'`)
+		j.want(1, "Parts in work with no running step:\n#1 title 1 - last step no step yet, idle 120 min\n")
+	})
+
+	t.Run("part ask", func(t *testing.T) {
+		t.Parallel()
+
+		const partHeader = "Parts in work with no running step:\n"
+
+		row := func(id int, last string) string {
+			return fmt.Sprintf("#%d title %d - last step %s, idle 120 min\n", id, id, last)
+		}
+
+		j := newStuckJob(t, "foreman", "part")
+		j.item(1, "working", "", "", "", idle)
+		j.item(2, "working", "", "", "", idle)
+		j.ask(0, `{"bind":"","waits":[1]}`)
+		j.want(1, partHeader+row(2, "no step yet"))
+		j.step("code", "blocked")
+		j.want(1, partHeader+row(2, "no step yet"))
+		j.answer()
+		j.want(1, partHeader+row(1, "code blocked")+row(2, "no step yet"))
+
+		j.ask(1, `{"bind":""}`)
+		j.want(1, partHeader+row(1, "code blocked")+row(2, "no step yet"))
+		j.step("plan", "question")
+		j.want(1, partHeader+row(1, "plan question")+row(2, "no step yet"))
+		j.step("checks", "passed")
+		j.want(1, partHeader+row(2, "no step yet"))
+		j.answer()
+		j.want(1, partHeader+row(1, "checks passed")+row(2, "no step yet"))
 	})
 
 	const (
@@ -276,18 +328,6 @@ func TestStuckJobs(t *testing.T) {
 		j.exec(`UPDATE item_land_wait SET ended = ?`, j.now-60)
 		j.want(0, "")
 		j.exec(`UPDATE item_land_wait SET ended = ?`, j.now-1860)
-		j.want(1, blocked)
-	})
-
-	t.Run("slot wait", func(t *testing.T) {
-		t.Parallel()
-
-		j := newStuckJob(t, "steward", "issue")
-		j.item(1, "working", "", "", "", idle)
-		j.step("code", "blocked")
-		j.exec(`INSERT INTO item_slot_wait (item, step) VALUES (1, 'checks')`)
-		j.want(0, "")
-		j.exec(`DELETE FROM item_slot_wait`)
 		j.want(1, blocked)
 	})
 

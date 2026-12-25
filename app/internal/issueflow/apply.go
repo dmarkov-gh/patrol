@@ -147,7 +147,7 @@ func (r *Runner) noteResolved(ctx context.Context, id int64, files []string) {
 	var guarded []string
 
 	for _, p := range changed {
-		if (tracker.Protected(p) || tracker.Risky(p)) && !r.unchangedSince(ctx, id, 0, []string{p}) {
+		if (tracker.Protected(p) || tracker.Risky(p)) && !r.unchangedSince(ctx, id, conflictRef(id), 0, []string{p}) {
 			guarded = append(guarded, p)
 		}
 	}
@@ -724,7 +724,8 @@ func (r *Runner) approvalsFit(ctx context.Context, from *tracker.Item, into int6
 	for k := range from.Approvals {
 		a := &from.Approvals[k]
 
-		if why := unfit(a, target.Approving(a.Bind), pastBind(a.Bind, current, all), answered); why != "" {
+		past := pastBind(a.Bind, current, all) || a.Bind == tracker.BindBeforeLand && target.State == tracker.StateLanded
+		if why := unfit(a, target.Approving(a.Bind), past, answered); why != "" {
 			return fmt.Errorf("%w: approval %s of #%d: #%d %s", tracker.ErrState, a, from.ID, into, why)
 		}
 	}
@@ -751,12 +752,12 @@ func groomAnswered(steps []tracker.Step, asks []tracker.Ask) bool {
 	return slices.ContainsFunc(steps, func(s tracker.Step) bool {
 		return s.Step == tracker.StepGroom && s.Result == tracker.ResGroomed &&
 			slices.ContainsFunc(asks, func(a tracker.Ask) bool {
-				return a.Step == s.ID && a.Answered != 0 && a.AnswerKey != tracker.AnswerClosed
+				return a.Step == s.ID && a.Answered != 0 && a.AnswerKey != tracker.AnswerClosed && a.By != tracker.AuthorDeputy
 			})
 	})
 }
 
-// pastBind says an issue with the current attempt's steps and all its steps is past bind.
+// pastBind says an issue with the current attempt's steps and all its steps is past bind; no step passes before:land.
 func pastBind(bind string, current, all []tracker.Step) bool {
 	if bind == tracker.BindAfterGroom {
 		return slices.ContainsFunc(all, func(s tracker.Step) bool {
@@ -828,13 +829,13 @@ func stepAskLines(list []tracker.StepAsk, approvals []tracker.Approval) []string
 	return out
 }
 
-// answerLines are the asks the user answered with a text, each with it.
+// answerLines are the asks answered with a text, each with it and, when the deputy answered, on whose verdict.
 func answerLines(asks []tracker.Ask) []string {
 	var out []string
 
 	for k := range asks {
 		if a := &asks[k]; a.Answered != 0 && a.AnswerKey != tracker.AnswerClosed && a.AnswerText != "" {
-			out = append(out, a.Question+"\n  answer: "+a.AnswerText)
+			out = append(out, a.Question+"\n  answer"+deputyTag(a)+": "+a.AnswerText)
 		}
 	}
 

@@ -25,12 +25,16 @@ type LaunchSpec struct {
 	// BrowserWorkspace is the cmux workspace the browser REPL opens its pages in, empty for the session's own.
 	BrowserWorkspace string
 	Worker           bool
+	// Judge is an ask launch the deputy makes: an approver that reads no agent's files.
+	Judge bool
 }
 
-// LaunchEnv is the machine a launch resolves on: patrol's root, REPOS and the installed plugin ids.
+// LaunchEnv is the machine a launch resolves on: patrol's root, REPOS, the installed plugin ids and the dirs of the
+// transcripts.
 type LaunchEnv struct {
 	Root, Repos string
 	Installed   []string
+	Transcripts []string
 	Roles       *roles.Table
 }
 
@@ -73,7 +77,7 @@ func Resolve(env *LaunchEnv, spec *LaunchSpec) (Resolved, error) {
 // Resolve is Resolve on m's root, REPOS and the plugins its config dirs install.
 func (m *Sessions) Resolve(spec *LaunchSpec) (Resolved, error) {
 	return Resolve(&LaunchEnv{Root: m.paths.Root, Repos: m.paths.Repos,
-		Installed: sandboxset.Installed(m.paths.Root, m.ConfigDirs()), Roles: m.roles}, spec)
+		Installed: sandboxset.Installed(m.paths.Root, m.ConfigDirs()), Transcripts: m.TranscriptDirs(), Roles: m.roles}, spec)
 }
 
 // chatRole is spec's role, a session chat's tree scope turning it into the worktree or repos chat.
@@ -101,6 +105,8 @@ func sandbox(env *LaunchEnv, spec *LaunchSpec, role string, plugins map[string]b
 		return sandboxset.StepSettings(tb, root, repos, role, spec.Item, plugins)
 	case spec.Kind == roles.Area:
 		return sandboxset.SettingsFor(tb, root, repos, spec.Name, plugins)
+	case spec.Kind == roles.Ask && spec.Judge:
+		return sandboxset.JudgeSettings(tb, root, repos, env.Transcripts, plugins)
 	case spec.Kind == roles.Ask:
 		return sandboxset.AskSettings(tb, root, repos, plugins)
 	case role == roles.Planner, role == roles.Rollout:

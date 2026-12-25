@@ -7,6 +7,30 @@ import (
 	"fmt"
 )
 
+// GroomHold is the open after:groom approval that keeps the groomed issue untaken, nil for none.
+func (i *Item) GroomHold() *Approval {
+	if a := i.Approving(BindAfterGroom); i.State == StateGroomed && a != nil && a.Open {
+		return a
+	}
+
+	return nil
+}
+
+// WaitReason is the approval holding a groomed issue, else the reason of its stored decision d, the first thing that
+// keeps the item from its next step; "" when none is known.
+func WaitReason(i *Item, d Decided) string {
+	a := i.GroomHold()
+
+	switch {
+	case a == nil:
+		return d.Reason
+	case a.Handed:
+		return "waits for the user's approval after groom, handed over by " + a.By
+	}
+
+	return a.Wait()
+}
+
 // SetDecision stores the item's decision; decided_at moves only when the step or the reason changes. It touches no item,
 // and an unchanged decision runs no write, which would take the writer lock.
 func (s *Store) SetDecision(ctx context.Context, id int64, step, reason string, at int64) error {

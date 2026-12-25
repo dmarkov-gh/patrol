@@ -82,6 +82,10 @@ func (v stubReviewer) RequestChanges(ctx context.Context, i *tracker.Item) error
 	return v.to().RequestChanges(ctx, i)
 }
 
+func (v stubReviewer) Replies(ctx context.Context, mr, author, since string) (notes []string, newest string, err error) {
+	return v.to().Replies(ctx, mr, author, since)
+}
+
 func (v stubReviewer) to() Reviewer {
 	if v.s.reviewer == nil {
 		return NoReviewer{}

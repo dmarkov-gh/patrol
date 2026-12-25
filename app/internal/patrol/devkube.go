@@ -2,6 +2,7 @@ package patrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path"
@@ -90,23 +91,29 @@ func (p *Patrol) leaseJudge(ctx context.Context) (judge func(devkube.Lease) stri
 	return judge, stages, err
 }
 
-// namespaceExists says the namespace exists in the kube context.
-func namespaceExists(ctx context.Context, kctx, ns string) (bool, error) {
+// namespaceState reads the namespace of the kube context.
+func namespaceState(ctx context.Context, kctx, ns string) (devkube.NamespaceState, error) {
 	argv, err := devkube.NamespaceArgv(kctx, ns)
 	if err != nil {
-		return false, err
+		return devkube.NamespaceState{}, err
 	}
 
-	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).Output()
 	if err == nil {
-		return true, nil
+		return devkube.ParseNamespace(string(out)), nil
 	}
 
-	if strings.Contains(string(out), "NotFound") || strings.Contains(string(out), "not found") {
-		return false, nil
+	var stderr string
+
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+		stderr = strings.TrimSpace(string(exit.Stderr))
 	}
 
-	return false, fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, strings.TrimSpace(string(out)))
+	if strings.Contains(stderr, "NotFound") || strings.Contains(stderr, "not found") {
+		return devkube.NamespaceState{}, nil
+	}
+
+	return devkube.NamespaceState{}, fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, stderr)
 }
 
 // leaseNotice is the board row of l and what its next waiter is told, empty while l is held and live.

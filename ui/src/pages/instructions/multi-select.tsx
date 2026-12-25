@@ -33,7 +33,7 @@ export function MultiSelect({
     <div className="relative">
       <div className="flex min-h-8 flex-wrap items-center gap-1 rounded-md border border-line bg-raised px-1.5 py-1">
         {picked.map(x => (
-          <span key={x} className="inline-flex h-6 items-center gap-1 rounded-md bg-hover pr-1 pl-1.5 text-[12px]">
+          <span key={x} className="inline-flex h-6 items-center gap-1 rounded-md bg-hover pr-1 pl-1.5 text-12">
             {chip ? chip(x) : <span className="font-mono">{x}</span>}
             <button
               type="button"
@@ -52,7 +52,7 @@ export function MultiSelect({
           onBlur={() => setOpen(false)}
           placeholder={picked.length ? '' : placeholder}
           aria-label={placeholder}
-          className="h-6 min-w-24 flex-1 bg-transparent px-1 text-[12.5px] outline-none"
+          className="h-6 min-w-24 flex-1 bg-transparent px-1 text-12h outline-none"
         />
       </div>
       {open && shown.length > 0 && (
@@ -71,12 +71,12 @@ export function MultiSelect({
                 onPick(x)
                 setQ('')
               }}
-              className="flex h-7 cursor-pointer items-center rounded-md px-1.5 text-left text-[12.5px] hover:bg-hover"
+              className="flex h-7 cursor-pointer items-center rounded-md px-1.5 text-left text-12h hover:bg-hover"
             >
               {render ? render(x) : <span className="font-mono">{x}</span>}
             </button>
           ))}
-          <div className="px-1.5 pt-1 text-[11px] text-faint">{items.length - picked.length} · type to narrow</div>
+          <div className="px-1.5 pt-1 text-time text-faint">{items.length - picked.length} · type to narrow</div>
         </div>
       )}
     </div>

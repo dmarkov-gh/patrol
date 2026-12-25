@@ -94,7 +94,7 @@ describe('feature switch', () => {
   })
 
   it('words an off feature apart from a failure', () => {
-    expect(featureWord(FEATURES[3])).toBe('turned off')
+    expect(featureWord(FEATURES[3], [])).toBe('turned off')
     expect(holderOf(FEATURES[4], [])).toBe('you turned off dotfiles')
     expect(handWhy(testBoard({ features: FEATURES }), 'sync')).toContain('turned off by you')
     expect(patrolLines(testBoard({ features: FEATURES }))).toContain('Turned off: dotfiles, sync')

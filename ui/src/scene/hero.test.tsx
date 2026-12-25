@@ -1,16 +1,18 @@
-import type { ComponentProps } from 'react'
-
+import { useContext, useLayoutEffect, useState, type ComponentProps } from 'react'
+import { createPortal } from 'react-dom'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Hammer } from 'lucide-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { stubLayout } from '../fixtures/test-layout'
 import { Before } from '../lib/before'
+import { LayoutContext } from '../lib/panel'
 import { setTeam } from '../lib/roster'
 import { updateTrail } from '../lib/update-trail'
 import { freezeTrailClock } from '../test-clock'
-import { Hero, headIcon } from './hero'
+import { CrewSlot, Hero, HeroBand, headIcon } from './hero'
 import { Query, Scene } from './scene'
-import { GridSpots, MiniStrip, SayLine, Spot, Spots, type Face, type GridSpot, type Say } from './spots'
+import { BigScene, GridSpots, MiniStrip, SayLine, Spot, Spots, type Face, type GridSpot, type Say } from './spots'
 
 const motion = vi.hoisted(() => ({ calm: false }))
 
@@ -66,6 +68,163 @@ const spots = (n: number) => ({
 })
 
 const face = (n: number): Face => ({ key: 'f' + n, kind: 'robot', name: 'f' + n, tip: 'Face ' + n })
+
+describe('Hero Bridge layout', () => {
+  const Probe = () => {
+    const slot = useContext(CrewSlot)
+    return slot ? createPortal(<b data-testid="crew" />, slot) : null
+  }
+
+  it('places the scene and the crew slot', () => {
+    const { container } = render(
+      <LayoutContext.Provider value={{ kind: 'bridge' }}>{heroEl({ extra: <Probe /> })}</LayoutContext.Provider>,
+    )
+    const column = screen.getByTestId('page-slot').closest('.min-w-0')
+    const stage = scene(container)?.closest('.min-w-0')
+    expect(column?.contains(screen.getByTestId('crew'))).toBe(true)
+    expect(column?.nextElementSibling).toBe(stage)
+    expect(stage?.classList.contains('order-first')).toBe(true)
+    expect(glow(container)?.classList.contains('-left-8')).toBe(true)
+  })
+
+  it.each([
+    ['busy', { act: spots(4), tone: 'work' }],
+    ['idle', {}],
+    ['away', { away: true }],
+    ['off', { off: 'not-live' }],
+  ] as const)('keeps one scene height while %s, lower under the header', (_, over) => {
+    const band = { slot: vi.fn(), report: vi.fn() }
+    const height = (value: typeof band | null) => {
+      const { container, unmount } = render(
+        <LayoutContext.Provider value={{ kind: 'bridge' }}>
+          <HeroBand.Provider value={value}>{heroEl(over)}</HeroBand.Provider>
+        </LayoutContext.Provider>,
+      )
+      const box = scene(container)
+      const halo = glow(container)
+      if (value && halo) expect(halo.parentElement?.contains(box)).toBe(true)
+      const px = box?.style.height
+      unmount()
+      return px
+    }
+    expect(height(band)).toBe('200px')
+    expect(band.slot).toHaveBeenCalled()
+    expect(height(null)).toBe('232px')
+  })
+
+  it('folds to one row with its form and actions', async () => {
+    const band = { slot: vi.fn(), report: vi.fn(), folded: true }
+    const { container } = render(
+      <LayoutContext.Provider value={{ kind: 'bridge' }}>
+        <HeroBand.Provider value={band}>
+          {heroEl({
+            who: 'steward',
+            act: { kind: 'alone', line: 'Reads the queue' },
+            stepper: <i data-testid="stepper" />,
+            extra: <i data-testid="extra" />,
+            crew: <Probe />,
+            form: <i data-testid="form" />,
+            note: 'since noon',
+            actions: [{ label: 'Pause intake', onSelect: () => {} }],
+          })}
+        </HeroBand.Provider>
+      </LayoutContext.Provider>,
+    )
+    const row = screen.getByTestId('hero-row')
+    for (const id of ['mascot', 'stepper', 'crew']) expect(row.contains(screen.getByTestId(id))).toBe(true)
+    expect(row.contains(screen.getByTestId('form'))).toBe(false)
+    expect(within(row).getByText('idle').title).toBe('idle · Reads the queue')
+    expect(within(row).getByText('Hero')).toBeTruthy()
+    expect(screen.queryByTestId('extra')).toBeNull()
+    expect(screen.queryByText('since noon')).toBeNull()
+    expect(scene(container)).toBeNull()
+    expect(row.contains(band.slot.mock.lastCall?.[0])).toBe(true)
+    fireEvent.pointerDown(within(row).getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    expect((await screen.findByRole('menu')).textContent).toBe('Pause intake')
+  })
+
+  it('draws the deputy under the scene and in the folded row before the crew, and no box without one', () => {
+    const page = (folded: boolean, deputy?: ComponentProps<typeof Hero>['deputy']) =>
+      render(
+        <LayoutContext.Provider value={{ kind: 'bridge' }}>
+          <HeroBand.Provider value={{ slot: () => {}, report: () => {}, folded }}>
+            {heroEl({ deputy, crew: <Probe /> })}
+          </HeroBand.Provider>
+        </LayoutContext.Provider>,
+      )
+    const after = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    const open = page(false, <i data-testid="deputy" />)
+    const stage = scene(open.container)
+    expect(stage && after(stage, screen.getByTestId('deputy'))).toBe(true)
+    cleanup()
+    page(true, <i data-testid="deputy" />)
+    const slot = screen.getByTestId('deputy')
+    expect(screen.getByTestId('hero-row').contains(slot)).toBe(true)
+    expect(slot.closest('[data-row]')).toBeTruthy()
+    expect(after(slot, screen.getByTestId('crew'))).toBe(true)
+    cleanup()
+    page(true)
+    expect(screen.getByTestId('hero-row').querySelector('[data-row]')).toBeNull()
+  })
+
+  // A crew that draws itself a render after it lands in the slot, as measured tiles do.
+  const Grown = () => {
+    const [drawn, setDrawn] = useState(false)
+    useLayoutEffect(() => setDrawn(true), [])
+    return drawn ? <b data-testid="crew" /> : null
+  }
+  const Late = () => {
+    const slot = useContext(CrewSlot)
+    return slot ? createPortal(<Grown />, slot) : null
+  }
+
+  it.each([
+    ['at once', Probe],
+    ['a render late', Late],
+  ])('plays the fold between heights that hold a crew drawn %s', async (_, Drawn) => {
+    const animate = vi.fn((_: PropertyIndexedKeyframes) => ({ cancel: () => {} }))
+    const observer = globalThis.ResizeObserver
+    Reflect.set(
+      globalThis,
+      'ResizeObserver',
+      class {
+        seen: () => void
+        constructor(seen: () => void) {
+          this.seen = seen
+        }
+        observe() {
+          this.seen()
+        }
+        disconnect() {}
+      },
+    )
+    Reflect.set(Element.prototype, 'animate', animate)
+    const tall = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.querySelector('[data-testid="hero-row"]')) return 48
+      return this.querySelector('[data-testid="crew"]') ? 500 : 400
+    })
+    const page = (folded: boolean) => (
+      <LayoutContext.Provider value={{ kind: 'bridge' }}>
+        <HeroBand.Provider value={{ slot: () => {}, report: () => {}, folded }}>
+          {heroEl({ crew: <Drawn /> })}
+        </HeroBand.Provider>
+      </LayoutContext.Provider>
+    )
+    try {
+      const { rerender } = render(page(true))
+      await act(async () => rerender(page(false)))
+      const heights = animate.mock.calls.flatMap(([frames]) => (frames.height ? [frames.height] : []))
+      expect(heights).toEqual([['48px', '500px']])
+    } finally {
+      cleanup()
+      tall.mockRestore()
+      Reflect.deleteProperty(Element.prototype, 'animate')
+      Reflect.set(globalThis, 'ResizeObserver', observer)
+    }
+  })
+})
 
 describe('Hero form', () => {
   it('draws the open form before the stepper', () => {
@@ -275,7 +434,7 @@ describe('Hero home zone', () => {
       guests: [1, 2, 3, 4, 5].map(face),
       expert: face(9),
     })
-    expect(container.querySelector('[data-testid="scene"] .text-\\[11px\\]')).toBeNull()
+    expect(container.querySelector('[data-testid="scene"] :is(.text-time, .text-label)')).toBeNull()
     expect(screen.getByTestId('icon')).toBeTruthy()
     const guests = container.querySelector('[data-testid="guests"]')
     expect(guests?.querySelectorAll('button')).toHaveLength(2)
@@ -591,34 +750,125 @@ describe('Hero spots', () => {
     expect(scene(container)?.style.height).toBe('188px')
   })
 
-  it('grows a lone spot to its alone size', () => {
-    grid([gridSpot('a', { min: [2, 2], max: [4, 2], weight: 1, alone: [4, 4] })])
-    expect(cellOf('Label a')?.style.gridColumn).toBe('1 / span 4')
-    expect(cellOf('Label a')?.style.gridRow).toBe('1 / span 4')
-  })
-
-  it('keeps each spot at its own size beside another', () => {
-    grid([
-      gridSpot('a', { min: [2, 2], max: [2, 2], weight: 2, alone: [4, 4] }),
-      gridSpot('b', { min: [2, 2], max: [2, 2], weight: 1, alone: [4, 4] }),
-    ])
+  it('keeps a lone spot at its max size', () => {
+    grid([gridSpot('a', { min: [2, 1], max: [2, 2], weight: 1, alone: [4, 4] })])
+    expect(cellOf('Label a')?.style.gridColumn).toBe('1 / span 2')
     expect(cellOf('Label a')?.style.gridRow).toBe('1 / span 2')
   })
 
-  it('widens a spot over the free cells to its right', () => {
-    grid([
-      gridSpot('a', { min: [2, 2], max: [2, 2], weight: 3 }),
-      gridSpot('b', { min: [2, 2], max: [2, 2], weight: 2 }),
-      gridSpot('c', { min: [2, 1], max: [2, 1], weight: 1 }),
-    ])
-    expect(cellOf('Label a')?.style.gridColumn).toBe('1 / span 2')
-    expect(cellOf('Label b')?.style.gridColumn).toBe('3 / span 2')
-    expect(cellOf('Label c')?.style.gridColumn).toBe('1 / span 4')
+  it('keeps every staying spot’s cells and never overlaps as the set changes', async () => {
+    const at = (key: string, weight: number) => gridSpot(key, { min: [2, 2], max: [2, 2], weight })
+    const [a, b, c, d, e] = [at('a', 1), at('b', 2), at('c', 3), at('d', 5), at('e', 4)]
+    const page = (...spots: GridSpot[]) => <GridSpots spots={spots} say={{ text: 'Watching', tone: 'done' }} />
+    const { container, rerender } = render(page(a, b))
+    // Each spot's [column, row], after checking that no two cells on screen share a unit.
+    const cells = () => {
+      const used = new Set<string>()
+      const out: Record<string, number[]> = {}
+      for (const el of container.querySelectorAll<HTMLElement>('[style*="grid-column"]')) {
+        const [col, cols] = el.style.gridColumn.split(' / span ').map(Number)
+        const [row, rows] = el.style.gridRow.split(' / span ').map(Number)
+        for (let x = col; x < col + cols; x++)
+          for (let y = row; y < row + rows; y++) {
+            expect(used.has(x + ':' + y)).toBe(false)
+            used.add(x + ':' + y)
+          }
+        out[el.textContent?.replace('Label ', '') ?? ''] = [col, row]
+      }
+      return out
+    }
+    const chips = () => screen.queryAllByTestId('mini-chip').map(m => m.getAttribute('aria-label'))
+
+    expect(cells()).toEqual({ b: [1, 1], a: [3, 1] })
+    rerender(page(a, b, c))
+    expect(cells()).toEqual({ b: [1, 1], a: [3, 1], c: [1, 3] })
+    rerender(page(a, c))
+    expect(cells()).toEqual({ b: [1, 1], a: [3, 1], c: [1, 3] })
+    rerender(page(a, c, d, e))
+    expect(cells()).toEqual({ b: [1, 1], a: [3, 1], c: [1, 3], d: [3, 3] })
+    expect(chips()).toEqual(['Label e'])
+    await waitFor(() => expect(cells()).toEqual({ a: [3, 1], c: [1, 3], d: [3, 3], e: [1, 1] }))
+    expect(chips()).toEqual([])
+    rerender(page())
+    expect(screen.queryByText('Watching')).toBeNull()
+    expect(await screen.findByText('Watching')).toBeTruthy()
   })
 
-  it('takes the whole row for a lone spot', () => {
-    grid([gridSpot('a', { min: [2, 1], max: [2, 1], weight: 1 })])
-    expect(cellOf('Label a')?.style.gridColumn).toBe('1 / span 4')
+  it('keeps every staying mini chip’s slot as the set changes', async () => {
+    const row = (key: string, weight: number) => gridSpot(key, { min: [4, 1], max: [4, 1], weight })
+    const [g1, g2, g3, g4] = [row('g1', 100), row('g2', 99), row('g3', 98), row('g4', 97)]
+    const [x, y, z, w, v] = [row('x', 3), row('y', 2), row('z', 1), row('w', 50), row('v', 60)]
+    const page = (...spots: GridSpot[]) => <GridSpots spots={spots} />
+    const { rerender } = render(page(g1, g2, g3, g4, x, y, z))
+    // Each chip's index among the strip's cells.
+    const slots = () =>
+      Object.fromEntries(
+        screen.getAllByTestId('mini-chip').map(m => {
+          const cells = Array.from(m.closest('.justify-start')?.children ?? [])
+          return [m.getAttribute('aria-label')?.replace('Label ', ''), cells.findIndex(c => c.contains(m))]
+        }),
+      )
+
+    expect(slots()).toEqual({ x: 0, y: 1, z: 2 })
+    rerender(page(g1, g2, g3, g4, x, z))
+    expect(slots()).toEqual({ x: 0, z: 2 })
+    rerender(page(g1, g2, g3, g4, x, z, w))
+    expect(slots()).toEqual({ x: 0, w: 1, z: 2 })
+    rerender(page(g1, g2, g3, g4, x, z, w, v))
+    expect(slots()).toEqual({ x: 0, w: 1, z: 2, v: 3 })
+    // g4's row goes to the heaviest chip, v, then g3's to w in the middle of the strip.
+    rerender(page(g1, g2, g3, x, z, w, v))
+    await waitFor(() => expect(slots()).toEqual({ x: 0, w: 1, z: 2 }))
+    rerender(page(g1, g2, x, z, w, v))
+    await waitFor(() => expect(slots()).toEqual({ x: 0, z: 2 }))
+  })
+
+  it('closes the mini strip’s holes after a quiet delay, not under focus', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const row = (key: string, weight: number) => gridSpot(key, { min: [4, 1], max: [4, 1], weight })
+    const big = [row('g1', 100), row('g2', 99), row('g3', 98), row('g4', 97)]
+    const [x, y, z, w] = [row('x', 4), row('y', 3), row('z', 2), row('w', 1)]
+    const page = (...spots: GridSpot[]) => <GridSpots spots={[...big, ...spots]} />
+    const { rerender } = render(page(x, y, z, w))
+    const slots = () =>
+      Object.fromEntries(
+        screen.getAllByTestId('mini-chip').map(m => {
+          const cells = Array.from(m.closest('.justify-start')?.children ?? [])
+          return [m.getAttribute('aria-label')?.replace('Label ', ''), cells.findIndex(c => c.contains(m))]
+        }),
+      )
+    const wait = (ms: number) =>
+      act(() => {
+        vi.advanceTimersByTime(ms)
+      })
+
+    rerender(page(x, z, w))
+    wait(4000)
+    rerender(page(x, w))
+    wait(4999)
+    expect(slots()).toEqual({ x: 0, w: 3 })
+    wait(1)
+    expect(slots()).toEqual({ x: 0, w: 1 })
+
+    rerender(page(x, w, y))
+    const held = screen.getByRole('button', { name: 'Label y' })
+    act(() => held.focus())
+    rerender(page(w, y))
+    wait(15000)
+    expect(slots()).toEqual({ w: 1, y: 2 })
+    act(() => held.blur())
+    wait(5000)
+    expect(slots()).toEqual({ w: 0, y: 1 })
+    vi.useRealTimers()
+  })
+
+  it.each([
+    [false, 'scale(0.9)'],
+    [true, ''],
+  ])('enters a spot with reduced motion %s from transform "%s"', (calm, transform) => {
+    motion.calm = calm
+    grid([gridSpot('a', { min: [2, 2], max: [2, 2], weight: 1 })])
+    expect(screen.getByTestId('spot').style.transform).toBe(transform)
   })
 
   it('draws a spot without a frame', () => {
@@ -670,6 +920,8 @@ describe('Hero spots', () => {
       expect(parseFloat(card.style.width) - 2 * (12 + 1)).toBeGreaterThanOrEqual(parseFloat(full.style.width))
       expect(full.style.height).toBe('66px')
       expect(within(card).getByText('Full facts a')).toBeTruthy()
+      const cut = [within(card).getByText('Label a'), screen.getByText('Label b')]
+      expect(cut.map(l => l.classList.contains('truncate'))).toEqual([false, true])
     })
 
     it('opens no card on a spot at its full size', async () => {
@@ -677,6 +929,27 @@ describe('Hero spots', () => {
       fireEvent.focus(cellOf('Label a')?.firstElementChild?.firstElementChild ?? document.body)
       await act(() => new Promise(r => setTimeout(r, 20)))
       expect(screen.queryByRole('tooltip')).toBeNull()
+    })
+
+    it('opens a focused spot’s card and lets Esc through', async () => {
+      const spots = [
+        tall('a', { min: [2, 1], max: [2, 1], weight: 2, alone: [4, 2] }),
+        tall('b', { min: [2, 1], max: [2, 1], weight: 1, alone: [4, 2] }),
+      ]
+      grid(spots)
+      expect(screen.queryByRole('group', { name: 'Label a' })).toBeNull()
+      cleanup()
+      render(
+        <BigScene.Provider value="low">
+          <GridSpots spots={spots} />
+        </BigScene.Provider>,
+      )
+      const stop = screen.getByRole('group', { name: 'Label a' })
+      expect(stop.tabIndex).toBe(0)
+      act(() => stop.focus())
+      await screen.findByRole('tooltip')
+      expect(fireEvent.keyDown(stop, { key: 'Escape' })).toBe(true)
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
     })
 
     it('opens on a mini chip with the spot at its full size', async () => {
@@ -888,6 +1161,22 @@ describe('Hero events', () => {
     expect(pose(container)).toBe('work')
   })
 
+  it('plays nothing for what returns on unfold', async () => {
+    const page = (folded: boolean) => (
+      <LayoutContext.Provider value={{ kind: 'bridge' }}>
+        <HeroBand.Provider value={{ slot: () => {}, report: () => {}, folded }}>
+          {events({ extra: <i data-ask="#1" /> })}
+        </HeroBand.Provider>
+      </LayoutContext.Provider>
+    )
+    const { container, rerender } = render(page(false))
+    for (const folded of [true, false]) {
+      await act(async () => rerender(page(folded)))
+      expect(pose(container)).toBe('work')
+      expect(container.querySelectorAll('[data-testid="signals"] > *')).toHaveLength(0)
+    }
+  })
+
   it('shows the end state only under reduced motion or still', async () => {
     motion.calm = true
     const beats = [{ key: 1, run: true, kind: 'fail' as const }]
@@ -902,6 +1191,137 @@ describe('Hero events', () => {
     await act(async () => b.rerender(events({ beats, still: true, extra: <i data-ask="#1" /> })))
     tick(800)
     expect(pose(b.container)).toBe('work')
+  })
+})
+
+describe('spots of a folded hero', () => {
+  const { innerWidth } = globalThis
+  beforeEach(() => stubLayout())
+  afterEach(() => Reflect.set(globalThis, 'innerWidth', innerWidth))
+
+  const FIT: GridSpot['fit'] = { min: [2, 1], max: [2, 2], weight: 1 }
+  // A spot of place `rank`; one named `bad…` has failed.
+  const spot = (key: string, rank: number): GridSpot => ({
+    key,
+    fit: { ...FIT, weight: rank },
+    icon: Hammer,
+    label: key,
+    node: <span>{key}</span>,
+    rank,
+    chip: { text: String(rank), tone: key.startsWith('bad') ? 'fail' : undefined },
+  })
+  const some = (n: number) => Array.from({ length: n }, (_, i) => spot('s' + i, i))
+  const page = (all: GridSpot[], deputy?: ComponentProps<typeof Hero>['deputy']) => (
+    <LayoutContext.Provider value={{ kind: 'bridge' }}>
+      <HeroBand.Provider value={{ slot: () => {}, report: () => {}, folded: true }}>
+        {heroEl({ act: { kind: 'node', id: 'stage', node: <GridSpots spots={all} /> }, deputy })}
+      </HeroBand.Provider>
+    </LayoutContext.Provider>
+  )
+  const draw = (width: number, all: GridSpot[]) => {
+    Reflect.set(globalThis, 'innerWidth', width)
+    const { rerender } = render(page(all))
+    return (next: GridSpot[]) => rerender(page(next))
+  }
+  const chips = () => screen.queryAllByTestId('row-chip').map(c => c.getAttribute('aria-label')?.split(' ')[0])
+  // The slots from the left, an empty one as undefined.
+  const slots = () =>
+    [...screen.getByTestId('spot-row').children]
+      .filter(c => !c.matches('button'))
+      .map(c => c.querySelector('[data-testid="row-chip"]')?.getAttribute('aria-label')?.split(' ')[0])
+  const more = () => screen.queryByTestId('spots-more')
+  const failing = () => !!more()?.className.includes('text-fail')
+
+  it.each([
+    [1280, 2],
+    [1488, 4],
+    [1728, 6],
+  ])('stand first by kind at %i px, the rest in +N', (width, n) => {
+    const redraw = draw(width, some(9).reverse())
+    expect(chips()).toEqual(some(n).map(s => s.key))
+    expect(more()?.textContent).toBe('+' + (9 - n))
+    redraw([])
+    expect(chips()).toEqual([])
+    expect(more()).toBeNull()
+  })
+
+  it('give up a chip for the deputy, which comes later and is drawn whole', () => {
+    const room = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(240)
+    const own = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(90)
+    Reflect.set(globalThis, 'innerWidth', 1280)
+    const { rerender } = render(page(some(3)))
+    expect(chips()).toEqual(['s0', 's1'])
+    rerender(page(some(3), <i data-testid="deputy" />))
+    expect(chips()).toEqual(['s0'])
+    expect(screen.getByTestId('deputy')).toBeTruthy()
+    room.mockRestore()
+    own.mockRestore()
+  })
+
+  it('turn +N red for a hidden failure only and name the group where no chip fits', () => {
+    const redraw = draw(1280, [...some(3), spot('bad', 7)])
+    expect(failing()).toBe(true)
+    expect(more()?.querySelector('svg')).toBeNull()
+    redraw([spot('bad', -1), ...some(3)])
+    expect(failing()).toBe(false)
+    cleanup()
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(60)
+    draw(1280, some(3))
+    expect(chips()).toEqual([])
+    expect(more()?.textContent).toBe('+3')
+    expect(more()?.querySelector('svg')).toBeTruthy()
+    width.mockRestore()
+  })
+
+  it('keep their place while drawn', () => {
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((key, i) => spot(key, i + 1))
+    const redraw = draw(1280, [b, c, d])
+    expect(slots()).toEqual(['b', 'c'])
+    redraw([a, b, c, d])
+    expect(slots()).toEqual(['b', 'a'])
+    redraw([a, c, d])
+    expect(slots()).toEqual(['c', 'a'])
+    redraw([a])
+    expect(slots()).toEqual([undefined, 'a'])
+  })
+
+  it('open in full over the desk from +N and hand the focus back', () => {
+    draw(1280, some(5))
+    const button = more()
+    for (const key of ['z', 'Escape']) {
+      button?.focus()
+      if (button) fireEvent.click(button)
+      const panel = screen.getByRole('dialog')
+      expect(
+        within(panel)
+          .getAllByTestId('spot-card')
+          .map(s => s.textContent),
+      ).toEqual(some(5).map(s => s.key))
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('s0')
+      fireEvent.keyDown(document.activeElement ?? panel, { key: 'ArrowDown', code: 'ArrowDown' })
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('s1')
+      fireEvent.keyDown(document.activeElement ?? panel, { key, code: key === 'z' ? 'KeyZ' : key })
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(document.activeElement).toBe(button)
+    }
+  })
+
+  it('pass the focus of a gone one to its neighbour in the panel, which closes with the last', async () => {
+    const [a, b, c] = some(3)
+    const redraw = draw(1280, [a, b, c])
+    const button = more()
+    if (button) fireEvent.click(button)
+    const on = () => document.activeElement?.getAttribute('aria-label')
+    expect(on()).toBe('s0')
+    await act(async () => redraw([b, c]))
+    expect(on()).toBe('s1')
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowDown', code: 'ArrowDown' })
+    expect(on()).toBe('s2')
+    await act(async () => redraw([b]))
+    expect(on()).toBe('s1')
+    await act(async () => redraw([]))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement?.hasAttribute('data-hero')).toBe(true)
   })
 })
 

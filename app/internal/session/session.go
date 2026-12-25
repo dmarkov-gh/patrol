@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"patrol/internal/agents"
 	"patrol/internal/awake"
 	"patrol/internal/bus"
 	"patrol/internal/cmux"
@@ -94,6 +95,9 @@ type (
 		Caller string `json:"caller,omitempty"`
 		// HandIn is how an ended chat's result is handed in: HandInRun or HandInSkip.
 		HandIn string `json:"-"`
+		// Remote: the launch has Remote Control; Bridge is its claude.ai/code session id, "" until a hook reports it.
+		Remote bool   `json:"-"`
+		Bridge string `json:"-"`
 		// CPUs is the launch's share of cores, 0 for none; not stored.
 		CPUs int `json:"-"`
 	}
@@ -109,8 +113,8 @@ type (
 		alive   func(*Session) bool
 		message func(ctx context.Context, target, from, text string) error
 		kill    func(ctx context.Context, name string) error
-		// hold keeps the Mac awake while a headless claude's pid lives; tests replace it.
-		holdPID func(pid int) (func(), error)
+		// holdPID keeps the Mac awake while a claude's pid lives, holdRun a while longer; tests replace them.
+		holdPID, holdRun func(pid int) (func(), error)
 		// show selects a workspace and lists its tabs; focusTab focuses one.
 		show     func(ctx context.Context, workspace string) ([]cmux.Surface, error)
 		focusTab func(ctx context.Context, workspace, surface string) error
@@ -119,6 +123,8 @@ type (
 		surfaces func(ctx context.Context, workspace string) ([]cmux.Surface, error)
 		// waits are the bounds and limits the sessions section sets; New takes the defaults.
 		waits Waits
+		// contextSave is the context percent from which an agent chat starts anew.
+		contextSave int
 		// transcripts is where claude keeps conversation logs; tests point it elsewhere.
 		transcripts string
 		launches    *launch.Store
@@ -183,13 +189,18 @@ func NewWith(p *paths.Paths, db *sql.DB, tb *roles.Table, models *Models, profil
 // Waits are the bounds and limits of the sessions section the manager works by.
 type Waits struct {
 	Start, Stop, CloseDelay, HandIn, AgentFresh time.Duration
-	ClearAttempts                               int
+	// Settle is how long a new chat's claude must stay alive to count as started.
+	Settle        time.Duration
+	ClearAttempts int
 }
+
+const startSettle = 2 * time.Second
 
 // Configure sets the waits and limits of c.
 func (m *Sessions) Configure(c *Config) {
+	m.contextSave = c.ContextSave
 	m.waits = Waits{Start: c.StartWait, Stop: c.StopWait, CloseDelay: c.ChatCloseDelay, HandIn: c.HandInWait,
-		AgentFresh: c.AgentFresh, ClearAttempts: c.ClearAttempts}
+		AgentFresh: c.AgentFresh, Settle: startSettle, ClearAttempts: c.ClearAttempts}
 }
 
 // CloseDelay is how long the turn that converted a chat may end before its workspace closes.
@@ -239,7 +250,8 @@ func (m *Sessions) Models() *Models {
 
 func New(p *paths.Paths, db *sql.DB) *Sessions {
 	m := &Sessions{paths: p, db: db, now: time.Now, alive: (*Session).Alive, message: cmux.AgentMessageFrom,
-		transcripts: transcriptDir(), windPoll: windEvery, launches: launch.New(db), holdPID: awake.Hold}
+		transcripts: transcriptDir(), windPoll: windEvery, launches: launch.New(db),
+		holdPID: awake.Hold, holdRun: awake.HoldRun}
 	m.kill = m.Stop
 	m.startClear = spawnClear
 	m.startHandIn, m.runHandIn = spawnHandIn, m.ExecTo
@@ -260,16 +272,33 @@ func New(p *paths.Paths, db *sql.DB) *Sessions {
 const terminalTab = "terminal"
 
 const columns = `name, kind, task_key, repo, branch, cwd, claude_id, workspace, surface, pid, pid_start, state, clear, title, ` +
-	`chrome, browser, started_at, ended_at, busy_at, idle_at, wind, wind_at, wind_note, item_kind, profile, caller, hand_in`
+	`chrome, browser, started_at, ended_at, busy_at, idle_at, wind, wind_at, wind_note, item_kind, profile, caller, hand_in, ` +
+	`remote, bridge`
 
-const placeholders = `?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
+const placeholders = `?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?`
+
+type phoneKey struct{}
+
+// FromPhone marks ctx as a phone's command: a chat it starts runs with Remote Control.
+func FromPhone(ctx context.Context) context.Context { return context.WithValue(ctx, phoneKey{}, true) }
+
+func fromPhone(ctx context.Context) bool {
+	phone, _ := ctx.Value(phoneKey{}).(bool)
+
+	return phone
+}
+
+// SetBridge stores the claude.ai/code session id of a remote session.
+func (m *Sessions) SetBridge(ctx context.Context, name, bridge string) error {
+	return m.Set(ctx, name, map[string]any{"bridge": bridge})
+}
 
 func scan(row interface{ Scan(dest ...any) error }) (Session, error) {
 	var s Session
 
 	err := row.Scan(&s.Name, &s.Kind, &s.Task, &s.Repo, &s.Branch, &s.Cwd, &s.ClaudeID, &s.Workspace, &s.Surface,
 		&s.PID, &s.PIDStart, &s.State, &s.Clear, &s.Title, &s.Chrome, &s.Browser, &s.StartedAt, &s.EndedAt, &s.BusyAt, &s.IdleAt, &s.Wind,
-		&s.WindAt, &s.WindNote, &s.Item, &s.Profile, &s.Caller, &s.HandIn)
+		&s.WindAt, &s.WindNote, &s.Item, &s.Profile, &s.Caller, &s.HandIn, &s.Remote, &s.Bridge)
 
 	return s, err
 }
@@ -349,7 +378,7 @@ func (m *Sessions) Put(ctx context.Context, s *Session) error {
 			` WHERE NOT EXISTS (SELECT 1 FROM session WHERE name = ? AND state = ?)`,
 		s.Name, s.Kind, s.Task, s.Repo, s.Branch, s.Cwd, s.ClaudeID, s.Workspace, s.Surface, s.PID, s.PIDStart, s.State, s.Clear,
 		s.Title, s.Chrome, s.Browser, s.StartedAt, s.EndedAt, s.BusyAt, s.IdleAt, s.Wind, s.WindAt, s.WindNote, s.Item, s.Profile,
-		s.Caller, s.HandIn, other, StateRunning)
+		s.Caller, s.HandIn, s.Remote, s.Bridge, other, StateRunning)
 	if err != nil {
 		return fmt.Errorf("put session %s: %w", s.Name, err)
 	}
@@ -404,6 +433,14 @@ func (s *Session) Alive() bool {
 	return s.PID > 0 && proc.IsClaude(s.PID, s.PIDStart)
 }
 
+// ViewsPage says s may open the read-only view of patrol's page: a running chat, with the cmux browser, of an agent
+// with the area role.
+func (s *Session) ViewsPage() bool {
+	agent, ok := AgentChatOf(s.Name)
+
+	return ok && s.Kind == KindChat && s.State == StateRunning && s.Browser && slices.Contains(agents.Of(agent).Roles, agents.RoleArea)
+}
+
 // pidStart is pid's process start, 0 when it cannot be read.
 func pidStart(pid int) int64 {
 	start, err := proc.StartTime(pid)
@@ -440,6 +477,8 @@ func (m *Sessions) Started(ctx context.Context, name string, pid int) error {
 
 // Start runs s with l, keeping its row: claude_id resumes it when set, else a new id is given.
 func (m *Sessions) Start(ctx context.Context, s *Session, l *Launch, prompt string) error {
+	s.Remote, s.Bridge = s.Kind == KindChat && fromPhone(ctx), ""
+
 	args, err := m.idleArgs(ctx, s, l.Args, prompt)
 	if err != nil {
 		return err
@@ -484,9 +523,11 @@ func (m *Sessions) Start(ctx context.Context, s *Session, l *Launch, prompt stri
 	return m.wait(ctx, s)
 }
 
-// ForkScript writes the launch file of a user's shell: cd, profile's config dir (unset when empty), then cmds.
-func (m *Sessions) ForkScript(name, profile, cwd string, cmds ...string) (string, error) {
-	body := "cd " + quote(cwd) + " || exit 1\n" + configDirLine(m.profiles.Dir(profile)) + strings.Join(cmds, "\n") + "\n"
+// ForkScript writes the launch file of a user's shell: cd, profile's config dir (unset when empty), the before
+// commands, then argv with name as its session, which gets no session row.
+func (m *Sessions) ForkScript(name, profile, cwd string, argv []string, before ...string) (string, error) {
+	lines := append(slices.Clone(before), "export "+Env+"="+quote(name), quoteAll(argv))
+	body := "cd " + quote(cwd) + " || exit 1\n" + configDirLine(m.profiles.Dir(profile)) + strings.Join(lines, "\n") + "\n"
 
 	return m.writeLaunch(name, ".zsh", body)
 }
@@ -534,6 +575,7 @@ func (m *Sessions) ExecTo(ctx context.Context, s *Session, args []string, prompt
 	}
 
 	s.State, s.StartedAt, s.BusyAt, s.IdleAt, s.Wind, s.WindAt = StateRunning, m.now().Unix(), 0, 0, "", 0
+	s.Remote, s.Bridge = false, ""
 
 	err = m.Put(ctx, s)
 	if err != nil {
@@ -544,7 +586,7 @@ func (m *Sessions) ExecTo(ctx context.Context, s *Session, args []string, prompt
 
 	release := func() {}
 	started := func(pid int) error {
-		release = m.holdAwake(s.Name, pid)
+		release = m.holdAwake(m.holdPID, s.Name, pid)
 
 		return m.Set(ctx, s.Name, map[string]any{colPID: pid, colPIDStart: pidStart(pid)})
 	}
@@ -612,7 +654,16 @@ func withPrompt(args []string, prompt string) (argv []string, stdin string) {
 		return args, prompt
 	}
 
-	return append(args, prompt), ""
+	return appendPrompt(args, prompt), ""
+}
+
+// appendPrompt puts "--" before prompt, else claude parses a leading dash as an option.
+func appendPrompt(args []string, prompt string) []string {
+	if prompt == "" {
+		return args
+	}
+
+	return append(args, "--", prompt)
 }
 
 // Detached runs a headless claude for s in the background, its output in log; the row ends when it exits, then
@@ -630,6 +681,7 @@ func (m *Sessions) Detached(ctx context.Context, s *Session, args []string, prom
 	}
 
 	s.State, s.StartedAt, s.BusyAt, s.IdleAt, s.Wind, s.WindAt = StateRunning, m.now().Unix(), 0, 0, "", 0
+	s.Remote, s.Bridge = false, ""
 
 	err = m.Put(ctx, s)
 	if err != nil {
@@ -651,12 +703,12 @@ func (m *Sessions) Detached(ctx context.Context, s *Session, args []string, prom
 	}
 
 	name, profile := s.Name, s.Profile
-	release := m.holdAwake(name, pid)
+	// Never released: it ends by itself after the run, also one that outlives patrol's reload.
+	m.holdAwake(m.holdRun, name, pid)
 
 	m.Sup.Go("run "+name, supervise.Cut, func() {
 		_ = wait()
 
-		release()
 		m.endRun(context.WithoutCancel(ctx), name, pid)
 
 		if l, ok := usage.ReadLimits(log); ok && m.OnLimits != nil {
@@ -678,18 +730,10 @@ func (m *Sessions) Stop(ctx context.Context, name string) error {
 		return err
 	}
 
-	// A sandboxed patrol gets EPERM here and would otherwise take the live claude for dead.
-	if s.PID > 0 && errors.Is(syscall.Kill(s.PID, 0), syscall.EPERM) {
-		return fmt.Errorf("%s pid %d, sandboxed patrol?: %w", name, s.PID, syscall.EPERM)
+	err = m.shut(ctx, s)
+	if err != nil {
+		return err
 	}
-
-	kill(s, m.waits.Stop)
-
-	if s.Alive() {
-		return fmt.Errorf("%s %w (pid %d)", name, ErrStop, s.PID)
-	}
-
-	m.closeView(ctx, s)
 
 	state := StateEnded
 	if s.State == StateParked {
@@ -698,6 +742,17 @@ func (m *Sessions) Stop(ctx context.Context, name string) error {
 
 	return m.Set(ctx, name, map[string]any{colState: state, colEndedAt: m.now().Unix(),
 		colWorkspace: "", colSurface: "", colPID: 0, colPIDStart: 0, colWind: ""})
+}
+
+// Hangup ends the session's claude and view but writes no state, so the SessionEnd hook and the sweep see a tab the user
+// closed.
+func (m *Sessions) Hangup(ctx context.Context, name string) error {
+	s, err := m.Get(ctx, name)
+	if err != nil || s == nil {
+		return err
+	}
+
+	return m.shut(ctx, s)
 }
 
 // kill ends the claude and its tree; a live pid that is no claude, a reused one, is left alone.
@@ -860,9 +915,27 @@ func firstTerminal(tabs []cmux.Surface) string {
 	return id
 }
 
-// holdAwake holds the Mac awake for name's claude; a failed hold is only logged.
-func (m *Sessions) holdAwake(name string, pid int) (release func()) {
-	release, err := m.holdPID(pid)
+// shut ends s's claude and closes its view.
+func (m *Sessions) shut(ctx context.Context, s *Session) error {
+	// A sandboxed patrol gets EPERM here and would otherwise take the live claude for dead.
+	if s.PID > 0 && errors.Is(syscall.Kill(s.PID, 0), syscall.EPERM) {
+		return fmt.Errorf("%s pid %d, sandboxed patrol?: %w", s.Name, s.PID, syscall.EPERM)
+	}
+
+	kill(s, m.waits.Stop)
+
+	if s.Alive() {
+		return fmt.Errorf("%s %w (pid %d)", s.Name, ErrStop, s.PID)
+	}
+
+	m.closeView(ctx, s)
+
+	return nil
+}
+
+// holdAwake holds the Mac awake with take for name's claude; a failed hold is only logged.
+func (m *Sessions) holdAwake(take func(int) (func(), error), name string, pid int) (release func()) {
+	release, err := take(pid)
 	if err != nil {
 		slog.Warn("keep the Mac awake", "session", name, "err", err)
 
@@ -904,13 +977,11 @@ func (m *Sessions) startArgs(ctx context.Context, s *Session, base []string, pro
 		args = append(args, "--chrome")
 	}
 
-	args = m.resumeArgs(ctx, s, args)
-
-	if prompt != "" {
-		args = append(args, prompt)
+	if s.Remote {
+		args = append(args, "--remote-control", s.Name)
 	}
 
-	return args
+	return appendPrompt(m.resumeArgs(ctx, s, args), prompt)
 }
 
 // idleArgs is startArgs with the agents flag, once no claude of s runs.
@@ -1032,7 +1103,8 @@ func otherTerminal(tabs []cmux.Surface, surface string) bool {
 	return false
 }
 
-// closeView closes the session's workspace, unless another terminal remains (any tab for a shared-workspace kind).
+// closeView closes the session's workspace, unless another terminal remains (any tab for a shared-workspace kind) or,
+// for an unknown tab, it is patrol's.
 func (m *Sessions) closeView(ctx context.Context, s *Session) {
 	switch {
 	case s.Surface != "":
@@ -1053,7 +1125,9 @@ func (m *Sessions) closeView(ctx context.Context, s *Session) {
 			_ = cmux.SurfaceClose(ctx, s.Surface)
 		}
 	case s.Workspace != "":
-		_ = cmux.CloseWorkspace(ctx, s.Workspace)
+		if w, err := cmux.Find(ctx, s.Workspace); err == nil && !w.Patrol() {
+			_ = cmux.CloseWorkspace(ctx, s.Workspace)
+		}
 	}
 }
 

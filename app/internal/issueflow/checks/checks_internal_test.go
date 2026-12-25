@@ -67,6 +67,26 @@ func TestQuickCommands(t *testing.T) {
 	if len(docs) != 1 || docs[0].String() != "git -C "+wt+" diff --check main" {
 		t.Errorf("QuickCommands(docs) = %v, want the whitespace check", docs)
 	}
+
+	put(t, filepath.Join(wt, "app", "internal", "b", "b_test.go"), `package b
+
+func TestMarked(t *testing.T) { repotest.Contract(t) }
+
+func TestPlain(t *testing.T) { t.Log("repotest.Contract(t)") }
+`)
+	put(t, filepath.Join(wt, "app", "root_test.go"), "package app\n\nfunc TestAll(t *testing.T) { repotest.Contract(t) }\n")
+
+	contract := Cmd{Argv: []string{"make", "-C", wt, "app-test", "TEST_RUN=^(TestAll|TestMarked)$$", "PKGS=. ./internal/b"}}
+
+	for _, p := range []string{"app/main.go", ".claude/agents/coder.md"} {
+		if got := QuickCommands(wt, []string{p}); !reflect.DeepEqual(got[len(got)-1], contract) || makeTarget(&contract) == appTestTarget {
+			t.Errorf("QuickCommands(%s) = %v, want %v last", p, got, contract)
+		}
+	}
+
+	if got := QuickCommands(wt, []string{"docs/a.md"}); !reflect.DeepEqual(got, docs) {
+		t.Errorf("QuickCommands(docs) with contract tests = %v, want %v", got, docs)
+	}
 }
 
 func TestCheckCommandsCoverLocalFiles(t *testing.T) {

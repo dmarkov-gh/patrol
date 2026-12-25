@@ -34,6 +34,7 @@ describe('draftStats', () => {
   it('counts each draft once with its bytes', async () => {
     localStorage.setItem('patrol:draft:a', '"héllo"')
     localStorage.setItem('patrol:draft:b', 'not json')
+    localStorage.setItem('patrol:draft:issue:new:picked', '"bug"')
     localStorage.setItem('patrol:draft:issue:new:kind', '"bug"')
     localStorage.setItem('patrol:draft:issue:open', '{}')
     localStorage.setItem('patrol:theme', '"dark"')

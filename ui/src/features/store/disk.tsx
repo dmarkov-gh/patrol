@@ -9,7 +9,7 @@ import type { DiskClass } from '../../sdk'
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB']
 const NO_SAMPLES = 'No samples yet. The first comes with the Disk job.'
-const LABEL = 'text-[11px] font-semibold tracking-wide text-mute uppercase'
+const LABEL = 'text-label font-semibold tracking-wide text-mute uppercase'
 const GROWTH_COL = 'w-16 text-right'
 const USED_COL = 'w-28 text-right'
 

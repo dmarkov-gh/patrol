@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	neturl "net/url"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -69,11 +72,47 @@ func (f *Flow) MREvent(ctx context.Context, url, kind, detail string) bool {
 	out := tracker.Output{Report: detail}
 	if kind == EventCIFailed {
 		out.Log = detail
+		out.Access = jobTokenRefusal(f.h.Paths().Root, detail)
 	}
 
 	f.SettleEvent(ctx, &i, step, &tracker.End{Result: result, Output: out})
 
 	return true
+}
+
+var (
+	jobTokenLine = regexp.MustCompile(`Authentication by CI/CD job token not allowed from \S+ to project #\d+\.`)
+	refusedURL   = regexp.MustCompile(`unable to access '([^']+)'`)
+)
+
+// jobTokenRefusal is the first job token refusal the saved logs hold, then on its own line the URL git could not access.
+func jobTokenRefusal(root, logs string) string {
+	for name := range strings.FieldsSeq(logs) {
+		raw, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			continue
+		}
+
+		text := string(raw)
+
+		at := jobTokenLine.FindStringIndex(text)
+		if at == nil {
+			continue
+		}
+
+		out := text[at[0]:at[1]]
+
+		if m := refusedURL.FindStringSubmatch(text[at[1]:]); m != nil {
+			if u, perr := neturl.Parse(m[1]); perr == nil {
+				u.User = nil
+				out += "\n" + u.String()
+			}
+		}
+
+		return out
+	}
+
+	return ""
 }
 
 const NoPipelineReport = "the MR got no pipeline"
@@ -195,6 +234,14 @@ func (f *Flow) UserDraft(ctx context.Context, url string, draft bool) error {
 		return err
 	}
 
+	// Cleared first, so the next CI pass retries a failed reviewer add.
+	if !draft && i.Extra.KeepDraft {
+		err = f.db().SetExtra(ctx, i.ID, tracker.RolePatrol, func(x *tracker.Extra) { x.KeepDraft = false })
+		if err != nil {
+			return err
+		}
+	}
+
 	if names := i.Extra.Reviewers(); !draft && !i.Extra.Ready && len(names) > 0 {
 		if err := f.forge.Ready(ctx, i.MR, names); err != nil {
 			return fmt.Errorf("add reviewers to %s: %w", i.MR, err)
@@ -313,14 +360,30 @@ func (f *Flow) closeAwait(ctx context.Context, i *tracker.Item, step string, end
 	}
 
 	if open == nil || open.Step != step {
-		if step == tracker.StepCI && end.Result == tracker.ResPassed {
-			f.markReady(ctx, i)
-		}
-
-		return f.keepEarly(ctx, i, step, end, open)
+		return f.unawaited(ctx, i, step, end, open)
 	}
 
 	return f.EndAwait(ctx, i, open, end)
+}
+
+// unawaited takes an event no open step waits for: a passed recheck of a failed rollout closes the part, else it is kept.
+func (f *Flow) unawaited(ctx context.Context, i *tracker.Item, step string, end *tracker.End, open *tracker.Step) error {
+	if step == tracker.StepCI && end.Result == tracker.ResPassed {
+		f.markReady(ctx, i)
+	}
+
+	if step == tracker.StepRollout && end.Result == tracker.ResPassed {
+		recheck, err := f.failedRolloutLast(ctx, i)
+		if err != nil {
+			return err
+		}
+
+		if recheck {
+			return f.h.Close(ctx, i, tracker.StateDone, "A recheck of the failed rollout passed: "+end.Output.Report)
+		}
+	}
+
+	return f.keepEarly(ctx, i, step, end, open)
 }
 
 // reopenTeamReview stops the part's merge wait for a team review that the next tick opens and ends with the threads of
@@ -599,8 +662,38 @@ func Awaited(step string) bool {
 	return slices.Contains([]string{tracker.StepCI, tracker.StepTeamReview, tracker.StepMerged, tracker.StepRollout}, step)
 }
 
+// retryRefused reruns the jobs before a ci wait that follows a job token refusal, and drops a failure kept from before.
+func (f *Flow) retryRefused(ctx context.Context, i *tracker.Item) error {
+	steps, err := f.db().Steps(ctx, i.ID, 0)
+	if err != nil {
+		return err
+	}
+
+	last := flow.LastEnded(steps, "")
+	if last == nil || last.Step != tracker.StepCI || last.Output.Access == "" {
+		return nil
+	}
+
+	if err = f.forge.RetryFailedJobs(ctx, i.MR); err != nil {
+		return fmt.Errorf("retry the failed jobs of %s: %w", i.MR, err)
+	}
+
+	end, ok, err := f.db().TakeEarly(ctx, i.ID, tracker.StepCI)
+	if err != nil || !ok || end.Result != tracker.ResPassed {
+		return err
+	}
+
+	return f.db().KeepEarly(ctx, i.ID, tracker.StepCI, &end)
+}
+
 // Await opens the step an MR or rollout event ends, ending it at once with an event that came first.
 func (f *Flow) Await(ctx context.Context, i *tracker.Item, step string) error {
+	if step == tracker.StepCI && i.Kind == tracker.KindPart {
+		if err := f.retryRefused(ctx, i); err != nil {
+			return err
+		}
+	}
+
 	st, err := f.db().StartStep(ctx, i.ID, step, tracker.RolePatrol, tracker.Tier{})
 	if err != nil {
 		return err
@@ -615,39 +708,83 @@ func (f *Flow) Await(ctx context.Context, i *tracker.Item, step string) error {
 	return f.takeEarly(ctx, i.ID, &st)
 }
 
-// markReady takes the MR out of draft with its reviewer on each CI pass until that once worked.
+// markReady takes the MR out of draft with its reviewer as ci passes or is skipped, until that once worked.
 func (f *Flow) markReady(ctx context.Context, i *tracker.Item) {
 	all, err := f.db().AllSteps(ctx, i.ID)
-	if err != nil {
+	if err != nil || !readyDue(i, all) || !f.reviewerPicked(ctx, i) {
 		return
 	}
 
-	d := MRDraft(all)
-	if d == nil || i.MR == "" || flow.Count(all, tracker.StepShip, tracker.ResPushed) == 0 {
-		return
-	}
-
-	if !i.Extra.Ready {
-		f.ready(ctx, i)
-	}
+	f.readied(ctx, i, f.forge.Ready(ctx, i.MR, i.Extra.Reviewers()))
 }
 
-// ready takes the part's MR out of draft and records it did.
-func (f *Flow) ready(ctx context.Context, i *tracker.Item) {
-	if i.Extra.Reviewer == "" && !f.repos.NoReview(i.Repo) {
-		f.warn(ctx, i, "no reviewer picked: "+i.MR+" stays a draft")
+// ReadyLinked readies, outside the tick, an MR linked after its ci step ended skipped, as no CI pass follows.
+func (f *Flow) ReadyLinked(ctx context.Context, i *tracker.Item) {
+	if i.Kind != tracker.KindPart || !slices.Contains(tracker.OpenStates(), i.State) || i.SHA != "" || i.Extra.Ready ||
+		f.readying[i.ID] {
+		return
+	}
+
+	all, err := f.db().AllSteps(ctx, i.ID)
+	if err != nil || !readyDue(i, all) {
+		return
+	}
+
+	if ci := flow.LastEnded(all, tracker.StepCI); ci == nil || ci.Result != tracker.ResSkipped || !f.reviewerPicked(ctx, i) {
+		return
+	}
+
+	item := *i
+
+	f.readying[item.ID] = f.h.Aside(ctx, fmt.Sprintf("ready #%d", item.ID), func(wctx context.Context) error {
+		return f.forge.Ready(wctx, item.MR, item.Extra.Reviewers())
+	}, func(dctx context.Context, err error) {
+		delete(f.readying, item.ID)
+		f.readied(dctx, &item, err)
+
+		// A wake after a failure would retry at once, over and over.
+		if err == nil {
+			f.h.Wake()
+		}
+	})
+}
+
+// readyDue says the part pushed an MR that has a draft, is not yet ready and is not kept in draft.
+func readyDue(i *tracker.Item, all []tracker.Step) bool {
+	return !i.Extra.Ready && !i.Extra.KeepDraft && i.MR != "" && MRDraft(all) != nil &&
+		flow.Count(all, tracker.StepShip, tracker.ResPushed) > 0
+}
+
+// reviewerPicked says the part's MR may leave draft, and warns when it may not.
+func (f *Flow) reviewerPicked(ctx context.Context, i *tracker.Item) bool {
+	if i.Extra.Reviewer != "" || f.repos.NoReview(i.Repo) {
+		return true
+	}
+
+	f.readyFailed(ctx, i, "no reviewer picked: "+i.MR+" stays a draft")
+
+	return false
+}
+
+// readied records how taking the part's MR out of draft ended.
+func (f *Flow) readied(ctx context.Context, i *tracker.Item, err error) {
+	if err != nil {
+		f.readyFailed(ctx, i, "ready failed, retried later; "+i.MR+" stays a draft: "+err.Error())
 
 		return
 	}
 
-	if err := f.forge.Ready(ctx, i.MR, i.Extra.Reviewers()); err != nil {
-		f.warn(ctx, i, "ready failed, retried on the next CI pass; "+i.MR+" stays a draft: "+err.Error())
-
-		return
-	}
+	f.h.ReadyFailure(ctx, i.ID, "")
 
 	if err := f.db().SetExtra(ctx, i.ID, tracker.RolePatrol, func(x *tracker.Extra) { x.Ready = true }); err != nil {
 		f.h.Problem(ctx, i.ID, "ready: "+err.Error())
+	}
+}
+
+// readyFailed warns once per text, though a waiting part is unflagged on every tick.
+func (f *Flow) readyFailed(ctx context.Context, i *tracker.Item, text string) {
+	if f.h.ReadyFailure(ctx, i.ID, text) {
+		f.warn(ctx, i, text)
 	}
 }
 

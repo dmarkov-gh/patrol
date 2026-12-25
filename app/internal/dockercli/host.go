@@ -5,6 +5,7 @@ import (
 
 	"patrol/internal/containers"
 	"patrol/internal/devkube"
+	"patrol/internal/standby"
 )
 
 const (
@@ -43,9 +44,9 @@ func (Runtime) LogsArgv(h *devkube.Host) []string {
 	return []string{dockerBin, dockerLogs, "--tail", "40", h.Name}
 }
 
-// MakeListArgv lists the running containers labelled with the make run.
+// MakeListArgv lists the running containers labelled with the make run, an `id name` line each.
 func (Runtime) MakeListArgv(run string) []string {
-	return []string{dockerBin, dockerPs, flagQuiet, flagFilter, "label=" + makeRunLabelKey + "=" + run}
+	return []string{dockerBin, dockerPs, "--format", "{{.ID}} {{.Names}}", flagFilter, "label=" + standby.MakeRunLabelKey + "=" + run}
 }
 
 // TopArgv is `docker top` of the container.

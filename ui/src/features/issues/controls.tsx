@@ -7,7 +7,7 @@ const WHO = ['user', 'steward', 'author', 'patrol']
 // The issue controls: who may do each thing to an issue and what it does, as `patrol issue controls` prints them.
 export function ControlsTable({ rows }: { rows: ControlRow[] }) {
   return (
-    <table className="w-full table-fixed border-collapse text-[11.5px]">
+    <table className="w-full table-fixed border-collapse text-meta">
       <colgroup>
         <col className="w-[5.5rem]" />
         {WHO.map(w => (
@@ -15,7 +15,7 @@ export function ControlsTable({ rows }: { rows: ControlRow[] }) {
         ))}
         <col />
       </colgroup>
-      <thead className="text-[10px] text-faint">
+      <thead className="text-10 text-faint">
         <tr>
           <th className={CELL + ' text-left font-normal'}>Control</th>
           {WHO.map(w => (

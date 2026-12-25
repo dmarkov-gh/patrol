@@ -53,7 +53,7 @@ export function SecurityChecks() {
           ]}
         />
         {!r.ok && r.detail && (
-          <div className="mt-0.5 text-[11.5px] break-words whitespace-normal text-mute">{r.detail}</div>
+          <div className="mt-0.5 text-meta break-words whitespace-normal text-mute">{r.detail}</div>
         )}
       </RowFrame>
     ))

@@ -1,5 +1,3 @@
-import clsx from 'clsx'
-import { Cog } from 'lucide-react'
 import { Fragment, type ReactNode } from 'react'
 
 import {
@@ -11,7 +9,6 @@ import {
   FeaturePicks,
   FeaturesView,
   jobDown,
-  NavRow,
   OpenLink,
   Section,
   useFeaturesMode,
@@ -20,75 +17,81 @@ import {
 } from '../../sdk'
 import { RuntimeSection } from './runtime'
 
-import type { Board, Tone } from '../../sdk'
+import type { Board, FeatureRow } from '../../sdk'
 
-type Named = { key: string; text: string; to: string; title?: string }
+export const ALL_READY = 'All features ready'
 
-function asleepTitle(b: Board, name: string): string {
+// `kind` says what `key` names, `feature` the feature that shows it.
+type Named = {
+  key: string
+  kind: 'feature' | 'check' | 'job'
+  feature: string
+  text: string
+  to: string
+}
+
+export function asleepTitle(b: Board, name: string): string {
   const u = b.power?.units.find(x => x.name === name)
   return u?.by ? 'power stopped by ' + u.by + (u.at ? ' · ' + ageOf(u.at) : '') : 'asleep · wakes on need'
 }
 
-function problemGroups(b: Board): [string, Named[], Tone][] {
-  const groups: [string, Named[], Tone][] = [
-    [
-      'asleep',
-      (b.features ?? [])
-        .filter(f => f.asleep)
-        .map(f => ({ key: f.name, text: f.name, to: featureHref(f.name), title: asleepTitle(b, f.name) })),
-      'idle',
-    ],
-    [
-      'turned off',
-      (b.features ?? [])
-        .filter(f => f.off_by)
-        .map(f => ({ key: f.name, text: f.name, to: featureHref(f.name), title: 'you turned off ' + f.off_by })),
-      'idle',
-    ],
-    [
-      'off',
-      (b.features ?? [])
-        .filter(f => (!f.live || !f.ready) && !f.asleep && !f.off_by)
-        .map(f => ({ key: f.name, text: f.name, to: featureHref(f.name) })),
-      'fail',
-    ],
+const named = (f: FeatureRow): Named => ({
+  key: f.name,
+  kind: 'feature',
+  feature: f.name,
+  text: f.name,
+  to: featureHref(f.name),
+})
+
+// Asleep and turned-off features, and their failing jobs, are no problem.
+export function problemGroups(b: Board): [string, Named[]][] {
+  const quiet = new Set((b.features ?? []).filter(f => f.asleep || f.off_by).map(f => f.name))
+  const groups: [string, Named[]][] = [
+    ['off', (b.features ?? []).filter(f => (!f.live || !f.ready) && !quiet.has(f.name)).map(named)],
     [
       'down',
       (b.checks ?? [])
         .filter(c => c.state === 'down' && !c.resting)
-        .map(c => ({
-          key: c.name,
-          text: c.name,
-          to: featureHref(c.features?.[0] || 'app') + '#' + checkAnchor(c.name),
-        })),
-      'fail',
+        .map((c): Named => {
+          const feature = c.features?.[0] || 'app'
+          const to = featureHref(feature) + '#' + checkAnchor(c.name)
+          return { key: c.name, kind: 'check', feature, text: c.name, to }
+        }),
     ],
     [
       'failing',
       [...b.jobs, ...(b.other_jobs ?? [])]
-        .filter(jobDown)
-        .map(j => ({ key: j.name, text: j.label, to: featureHref(j.feature || 'app') })),
-      'fail',
+        .filter(j => jobDown(j) && !quiet.has(j.feature || 'app'))
+        .map((j): Named => {
+          const feature = j.feature || 'app'
+          return { key: j.name, kind: 'job', feature, text: j.label, to: featureHref(feature) }
+        }),
     ],
   ]
   return groups.filter(([, list]) => list.length > 0)
 }
 
-// What is asleep, off, down or failing, each name linking to its feature; what has no feature goes to app.
+// What is off, down or failing, each name linking to its feature; what has no feature goes to app.
 function EngineProblems({ b }: { b: Board }): ReactNode {
-  return problemGroups(b).map(([word, list, tone]) => (
-    <div key={word} className={clsx('text-[12px] text-[var(--t)]', tone === 'fail' ? 't-fail' : 't-idle')}>
-      {list.length + ' ' + word + ': '}
-      {list.map((x, i) => (
-        <Fragment key={x.key}>
-          {i > 0 && ', '}
-          <a href={x.to} title={x.title} className="hover:underline">
-            {x.text}
-          </a>
-        </Fragment>
+  return (
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 text-12">
+      {problemGroups(b).map(([word, list]) => (
+        <div key={word} className="t-fail contents">
+          <span className="tone">{list.length + ' ' + word}</span>
+          <span className="break-words text-mute">
+            {list.map((x, i) => (
+              <Fragment key={x.key}>
+                {i > 0 && ' · '}
+                <a href={x.to} className="hover:underline">
+                  {x.text}
+                </a>
+              </Fragment>
+            ))}
+          </span>
+        </div>
       ))}
     </div>
-  ))
+  )
 }
 
 // The header count: the features, then in red how many are not live / live but not ready; asleep and turned-off ones count nowhere.
@@ -111,29 +114,12 @@ function EngineCount({ b }: { b: Board }): ReactNode {
   )
 }
 
-// The paired panel's row of Engine: the count, the block itself opens in the wide tab.
-export function EngineNav({ b }: { b: Board }): ReactNode {
-  return (
-    <NavRow
-      to={ENGINE_ROUTE}
-      icon={Cog}
-      label="Engine"
-      note={b.features?.length ? <EngineCount b={b} /> : 'no features'}
-      block
-    />
-  )
-}
-
 // The problems, else one line saying there are none, then the feature picks.
 function EngineBrief({ b }: { b: Board }): ReactNode {
   return (
     <>
       <div data-status className="px-3 py-2">
-        {problemGroups(b).length ? (
-          <EngineProblems b={b} />
-        ) : (
-          <div className="text-[12px] text-mute">All features ready</div>
-        )}
+        {problemGroups(b).length ? <EngineProblems b={b} /> : <div className="text-12 text-mute">{ALL_READY}</div>}
       </div>
       <FeaturePicks b={b} />
     </>

@@ -11,6 +11,12 @@ type Registry interface {
 	Sessions() *Sessions
 }
 
+// Results opens finished work as a chat.
+type Results interface {
+	// ResultChat runs `ID KIND [session=new]`: the conversation behind the result, or with session=new a new chat that gets the result.
+	ResultChat(ctx context.Context, arg string) error
+}
+
 // Inferred notes a busy_at that came from a cmux record, not a hook.
 type Inferred interface {
 	MarkInferred(name string, at int64)

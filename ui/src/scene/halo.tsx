@@ -20,18 +20,22 @@ const GLOW: Partial<Record<Tone, Light>> = {
 const FALLBACK: Light = { color: 'var(--accent)', mix: 22 }
 
 const BOX = 'pointer-events-none absolute top-[-23px] left-[-58px] size-56'
+// Under the big critter of a Bridge scene that stands left.
+const BOX_LEFT = 'pointer-events-none absolute top-5 -left-8 size-56'
+// Inside the box of a low Bridge scene, under its big critter.
+const BOX_SCENE = 'pointer-events-none absolute -top-3 -left-14 size-56'
 const SIZE = 224
 const MOVING: Tone[] = ['work', 'you', 'fail']
 const TAU = Math.PI * 2
 
 // The light under the critter as the sketch drew it: a CSS gradient moved by keyframes.
-function OldGlow({ tone }: { tone: Tone }) {
+function OldGlow({ tone, box }: { tone: Tone; box: string }) {
   const g = GLOW[tone] ?? FALLBACK
   return (
     <div
       data-testid="hero-glow"
       data-tone={tone}
-      className={clsx(BOX, 'rounded-full transition-[background] duration-500', g.motion)}
+      className={clsx(box, 'rounded-full transition-[background] duration-500', g.motion)}
       style={{
         background: `radial-gradient(closest-side, color-mix(in srgb, ${g.color} ${g.mix}%, transparent), transparent)`,
       }}
@@ -88,7 +92,7 @@ function drawHalo(ctx: CanvasRenderingContext2D, size: number, tone: Tone, t: nu
   ctx.globalCompositeOperation = 'source-over'
 }
 
-function Canvas({ tone }: { tone: Tone }) {
+function Canvas({ tone, box }: { tone: Tone; box: string }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const live = useSceneLive(ref)
   const calm = useReducedMotion()
@@ -130,12 +134,13 @@ function Canvas({ tone }: { tone: Tone }) {
       aria-hidden
       width={SIZE * dpr}
       height={SIZE * dpr}
-      className={BOX}
+      className={box}
     />
   )
 }
 
 // The light under the critter, in the state's tone: a soft canvas halo with noise; the kit's Current column keeps the CSS one.
-export function Halo({ tone }: { tone: Tone }) {
-  return useBefore() ? <OldGlow tone={tone} /> : <Canvas tone={tone} />
+export function Halo({ tone, place }: { tone: Tone; place?: 'left' | 'scene' }) {
+  const box = place ? { left: BOX_LEFT, scene: BOX_SCENE }[place] : BOX
+  return useBefore() ? <OldGlow tone={tone} box={box} /> : <Canvas tone={tone} box={box} />
 }

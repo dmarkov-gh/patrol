@@ -60,8 +60,9 @@ const TREE = {
   'ui/src/a.test.ts': "import { a } from './a'\n",
   'ui/src/t.ts': 'export type T = number\n',
   'ui/src/u.ts': "import type { T } from './t'\nexport const u: T = 1\n",
-  'ui/src/g.ts': "export const pages = import.meta.glob('./pages/*.ts')\n",
+  'ui/src/g.ts': "export const pages = import.meta.glob(['./pages/*.ts', './pages/*.md'])\n",
   'ui/src/pages/x.ts': 'export const x = 1\n',
+  'ui/src/pages/x.md': '# x\n',
   'ui/src/g.test.ts': "import { pages } from './g'\n",
   'ui/src/disk.test.ts': "import { readFileSync } from 'node:fs'\n",
   'ui/budget.mjs': 'export const BUDGET = 1\n',
@@ -123,6 +124,34 @@ describe('inputs.mjs keys', () => {
     write(repo, { 'ui/src/t.ts': 'export type T = string\n' })
     expect(selected(repo, store, 'lint')).toEqual(['ui/src/t.ts', 'ui/src/u.ts'])
     expect(selected(repo, store, 'format')).toEqual(['ui/src/t.ts'])
+  })
+
+  it('keeps the lint key on an edited non-script glob match', () => {
+    const { repo, store } = green()
+    write(repo, { 'ui/src/pages/x.md': '# changed\n' })
+    expect(selected(repo, store, 'lint')).toEqual([])
+    write(repo, { 'ui/src/pages/y.md': '# y\n' })
+    expect(selected(repo, store, 'lint')).toEqual(['ui/src/g.ts'])
+  })
+
+  it('keeps the lint keys on an unrelated new file', () => {
+    const { repo, store } = green()
+    write(repo, { 'ui/src/new.ts': 'export const n = 1\n', 'ui/src/other/new.ts': 'export const n = 1\n' })
+    expect(selected(repo, store, 'lint')).toEqual([])
+  })
+
+  it('relints the importer when a new file takes over its import', () => {
+    const repo = temp()
+    write(repo, {
+      'ui/tsconfig.json': '{"compilerOptions": {"module": "esnext", "moduleResolution": "bundler"}}\n',
+      'ui/src/v.ts': "import './w'\n",
+      'ui/src/w/index.ts': 'export const w = 1\n',
+    })
+    const { store } = green(repo)
+    inputs.record('lint', { repo, store, snap: inputs.snapshot(repo), passed: ['ui/src/v.ts'] })
+    expect(selected(repo, store, 'lint', ['ui/src/v.ts'])).toEqual([])
+    write(repo, { 'ui/src/w.ts': 'export const w = 1\n' })
+    expect(selected(repo, store, 'lint', ['ui/src/v.ts'])).toEqual(['ui/src/v.ts'])
   })
 
   it.each([

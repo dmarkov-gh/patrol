@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { dropLocks, instructionWaiting, roleName, setTeam } from '../../sdk'
+import { dropLocks, instructionWaiting, PanelContext, roleName, setTeam } from '../../sdk'
 import { pickMenu, testArea, testBoard } from '../../sdk/testing'
 import { InstructionForm, Instructions } from './instructions'
 import { InstructionsRow } from './instructions-cards'
@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   editInstruction: vi.fn(() => Promise.resolve(true)),
   approveInstruction: vi.fn(() => Promise.resolve(true)),
   rejectInstruction: vi.fn(() => Promise.resolve(true)),
+  noteInstruction: vi.fn(() => Promise.resolve(true)),
   run: vi.fn(() => Promise.resolve(true)),
 }))
 vi.mock('../../lib/api', async orig => ({ ...(await orig<typeof import('../../lib/api')>()), ...api }))
@@ -283,6 +284,101 @@ describe('the Instructions page', () => {
     ]
   })
 
+  it('keeps a typed instruction until it is saved or closed', () => {
+    const typed = () => screen.queryByPlaceholderText<HTMLTextAreaElement>('What sessions should do')?.value
+    const again = () => {
+      cleanup()
+      render(<Instructions />)
+    }
+    again()
+    fireEvent.click(screen.getByRole('button', { name: 'New instruction' }))
+    typeText('Half a rule')
+    again()
+    expect(typed()).toBe('Half a rule')
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    again()
+    expect(typed()).toBeUndefined()
+  })
+
+  it('focuses the form Edit opens and its row again after it, but not the form of a kept draft', async () => {
+    const field = () => screen.queryByPlaceholderText('What sessions should do')
+    const more = () => line(5).getByRole('button', { name: 'More' })
+    render(<Instructions />)
+    fireEvent.pointerDown(more(), { button: 0, ctrlKey: false })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Edit' }))
+    await vi.waitFor(() => expect(document.activeElement).toBe(field()))
+    typeText('Be brief, please')
+    fireEvent.click(screen.getByText('Save'))
+    await vi.waitFor(() => expect(field()).toBeNull())
+    expect(document.activeElement).toBe(more())
+    cleanup()
+    localStorage.setItem('patrol:draft:instruction:5', JSON.stringify({ text: 'half' }))
+    render(<Instructions />)
+    expect(field()).not.toBeNull()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('in the desk it opens the form on a press and leaves the page’s anchor', async () => {
+    location.hash = '#/patrol#instruction-5'
+    const { rerender } = render(<Instructions desk={{ news: 0 }} />)
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+    expect(line(5).getByText(/Be brief/)).toBeTruthy()
+    rerender(<Instructions desk={{ news: 1 }} />)
+    expect(document.activeElement).toBe(screen.getByPlaceholderText('What sessions should do'))
+    await act(() => new Promise(done => requestAnimationFrame(() => done(undefined))))
+    expect(location.hash).toBe('#/patrol#instruction-5')
+    rerender(<Instructions desk={{ news: 2 }} />)
+    expect(screen.queryByPlaceholderText('What sessions should do')).toBeNull()
+  })
+
+  it('keeps a changed repo note in Bridge until Cancel or its stored text', async () => {
+    board.instructions = [row(REQUEST, { id: 3, marks: [{ repo: 'group/pictures', note: 'half done' }] })]
+    const note = () => screen.queryByLabelText<HTMLInputElement>('Note for group/pictures')
+    const type = (value: string) => fireEvent.change(note() ?? document.body, { target: { value } })
+    const again = () => {
+      cleanup()
+      render(
+        <PanelContext.Provider value={false}>
+          <Instructions />
+        </PanelContext.Provider>,
+      )
+    }
+    again()
+    fireEvent.click(screen.getByTitle('Edit the note'))
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    type('almost done')
+    again()
+    expect(note()?.value).toBe('almost done')
+    fireEvent.keyDown(note() ?? document.body, { key: 'Tab' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(note()).toBeNull()
+    expect(document.activeElement).toBe(screen.getByTitle('Edit the note'))
+
+    fireEvent.click(screen.getByTitle('Edit the note'))
+    type('almost done')
+    fireEvent.keyDown(note() ?? document.body, { key: 'Enter' })
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByTitle('Edit the note')))
+
+    fireEvent.click(screen.getByTitle('Edit the note'))
+    type('almost done')
+    type('half done')
+    again()
+    expect(note()).toBeNull()
+  })
+
+  it('opens a long repo list that holds a note draft', () => {
+    const repos = ['group/a', 'group/b', 'group/c', 'group/d']
+    board.instructions = [row(REQUEST, { id: 3, ...inRepos(...repos) })]
+    localStorage.setItem('patrol:draft:instruction:3:note:group/d', JSON.stringify({ text: 'half' }))
+    render(
+      <PanelContext.Provider value={false}>
+        <Instructions />
+      </PanelContext.Provider>,
+    )
+    expect(screen.getByLabelText<HTMLInputElement>('Note for group/d').value).toBe('half')
+  })
+
   it('puts waiting instructions first with their reasons', () => {
     render(<Instructions />)
     const lines = [...document.querySelectorAll('[id^="instruction-"]')].map(e => e.id)
@@ -431,6 +527,8 @@ describe('the Instructions page', () => {
     expect((await screen.findAllByRole('menuitemradio')).map(i => i.textContent)).toContain('Team texts 2')
     expect(screen.getByText('issues')).toBeTruthy()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    await vi.waitFor(() => expect(screen.queryByRole('menuitemradio')).toBeNull())
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByTitle('Target')))
     await pick('Target', /^Team texts/)
     await expectShown(['2', '3', '4', '5'])
     await pick('Target', /^no target/)

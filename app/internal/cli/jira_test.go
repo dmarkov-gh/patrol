@@ -13,6 +13,7 @@ import (
 
 	"patrol/internal/jira"
 	"patrol/internal/lang"
+	"patrol/internal/sock"
 	"patrol/internal/tasktracker"
 	"patrol/internal/tasktracker/trackertest"
 )
@@ -55,13 +56,13 @@ func runningPatrol(t *testing.T, k *Ctx, c *jira.Client) {
 	t.Helper()
 
 	n := trackertest.New()
-	k.wire = tasktracker.Wire{Listen: n.Listen, Dial: n.Dial}
+	k.wire = sock.Wire{Listen: n.Listen, Dial: n.Dial}
 	path := filepath.Join(t.TempDir(), "jira.sock")
 	k.jiraSocket = socketAt(path)
 
 	wire, done := k.wire, make(chan error, 1)
 
-	go func() { done <- wire.Serve(t.Context(), path, c, 0) }()
+	go func() { done <- tasktracker.Serve(t.Context(), wire, path, c, 0) }()
 
 	t.Cleanup(func() {
 		if err := <-done; err != nil {

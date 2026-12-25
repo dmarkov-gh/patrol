@@ -234,7 +234,7 @@ func TestCookieGate(t *testing.T) {
 		}
 	}
 
-	if w := bare(t, s, http.MethodPost, "/patrol/api/wide"); w.Code != http.StatusForbidden {
+	if w := bare(t, s, http.MethodPost, "/patrol/api/page-error"); w.Code != http.StatusForbidden {
 		t.Errorf("POST: %d", w.Code)
 	}
 
@@ -257,7 +257,7 @@ func TestKeyedLink(t *testing.T) {
 	t.Parallel()
 	s := seeded(t)
 
-	link := s.KeyURL("http://" + defaultAddr + "/patrol?in=cmux&wide#/task/A")
+	link := s.KeyURL("http://" + defaultAddr + "/patrol?in=cmux&bridge#/task/A")
 	if !strings.Contains(link, "&k=") || !strings.HasSuffix(link, "#/task/A") {
 		t.Fatalf("link %q", link)
 	}
@@ -265,7 +265,7 @@ func TestKeyedLink(t *testing.T) {
 	u, _ := url.Parse(link)
 
 	w := bare(t, s, http.MethodGet, u.RequestURI())
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/patrol?in=cmux&wide" {
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/patrol?in=cmux&bridge" {
 		t.Fatalf("keyed GET: %d %q", w.Code, w.Header().Get("Location"))
 	}
 
@@ -292,14 +292,8 @@ func TestExpiredKey(t *testing.T) {
 	t.Parallel()
 	s := seeded(t)
 
+	s.keys.life = -time.Second
 	u, _ := url.Parse(s.KeyURL("http://" + defaultAddr + "/patrol"))
-	s.keyMu.Lock()
-
-	for k := range s.keys {
-		s.keys[k] = time.Now().Add(-time.Second)
-	}
-
-	s.keyMu.Unlock()
 
 	if w := bare(t, s, http.MethodGet, u.RequestURI()); w.Code != http.StatusForbidden {
 		t.Errorf("expired key: %d", w.Code)
@@ -632,15 +626,6 @@ func TestReviewJSON(t *testing.T) {
 	}
 }
 
-func TestReviewURL(t *testing.T) {
-	t.Parallel()
-	s := seeded(t)
-
-	if got := s.ReviewURL("g-p-1"); got != "http://"+defaultAddr+"/patrol?in=cmux&wide#/reviews/g-p-1" {
-		t.Errorf("ReviewURL %q", got)
-	}
-}
-
 func TestReviewPostsRefused(t *testing.T) {
 	t.Parallel()
 	s := seeded(t)
@@ -893,50 +878,14 @@ func checkLongChat(t *testing.T, s *Server, origin string, ran *[]string) {
 
 type fakeDesk struct {
 	said       []string
-	areaFile   string // the path of the stored file every file route serves
-	fileKind   string // its kind, doc when empty
-	commentErr error  // what CommentTask refuses with
-	asks       map[int64]PhoneAsk
+	areaFile   string                     // the path of the stored file every file route serves
+	fileKind   string                     // its kind, doc when empty
+	commentErr error                      // what CommentTask refuses with
 	views      map[int64]tracker.ItemView // what IssueView answers beside its issue 5
-	lands      map[int64]PhoneLand        // by ask; AnswerLand refuses a Refused one and another tree
 }
 
-func (f *fakeDesk) PhoneLand(_ context.Context, ask int64) (PhoneLand, error) {
-	if l, ok := f.lands[ask]; ok {
-		return l, nil
-	}
-
-	return PhoneLand{}, tracker.ErrNoAsk
-}
-
-func (f *fakeDesk) AnswerLand(_ context.Context, ask int64, key, tree string) error {
-	switch l := f.lands[ask]; {
-	case l.Refused != "":
-		return tracker.PhoneError(l.Refused)
-	case l.Tree != tree:
-		return tracker.ErrPhoneMoved
-	}
-
-	f.said = append(f.said, fmt.Sprintf("land %d %s %s", ask, key, tree))
-
-	return nil
-}
-
-func (f *fakeDesk) PhoneAsk(_ context.Context, id int64) (PhoneAsk, error) {
-	if a, ok := f.asks[id]; ok {
-		return a, nil
-	}
-
-	return PhoneAsk{}, tracker.ErrNoAsk
-}
-
-// Question is asks' own, else a free one with options A, B and go; ask 8 is a closed one with a plain option ok and a
-// reply option say.
+// Question is a free one with options A, B and go; ask 8 is a closed one with a plain option ok and a reply option say.
 func (f *fakeDesk) Question(_ context.Context, id int64) (bus.QuestionBlock, error) {
-	if a, ok := f.asks[id]; ok {
-		return a.Question, nil
-	}
-
 	switch id {
 	case 404:
 		return bus.QuestionBlock{}, tracker.ErrNoAsk
@@ -988,12 +937,20 @@ func (f *fakeDesk) PostReplies(_ context.Context, id int64, replies []tracker.Re
 	return nil
 }
 
-func (f *fakeDesk) ShipPart(_ context.Context, id int64, reviewers []string, text string, fix, accept []int, mr tracker.MRText,
-	_, _ []tracker.Blob,
+func (f *fakeDesk) ShipPart(_ context.Context, id int64, reviewers []string, draft bool, text string, fix, accept []int,
+	mr tracker.MRText, _, _ []tracker.Blob,
 ) error {
 	said := fmt.Sprintf("ship %d %q %q %v %v", id, reviewers, text, fix, accept)
+	if draft {
+		said += " draft"
+	}
+
 	if mr != (tracker.MRText{}) {
 		said += fmt.Sprintf(" mr %q %q", mr.Subject, mr.Description)
+	}
+
+	if mr.NoDescription {
+		said += " cleared"
 	}
 
 	f.said = append(f.said, said)
@@ -1035,29 +992,26 @@ func (f *fakeDesk) AreaFile(id int64, n int) (path, kind string) {
 	return "", ""
 }
 
-func (f *fakeDesk) CommentIssue(_ context.Context, id int64, text string, images, docs []tracker.Blob) (int64, error) {
-	f.said = append(f.said, fmt.Sprintf("comment %d %q %d %d", id, text, len(images), len(docs)))
+// settledIssue is an issue CommentIssue refuses as settled.
+const settledIssue = 13
+
+func (f *fakeDesk) CommentIssue(_ context.Context, id int64, text string, images, docs []tracker.Blob, phone bool) (int64, error) {
+	if id == settledIssue {
+		return 0, tracker.ErrState
+	}
+
+	f.said = append(f.said, phoneMark(phone)+fmt.Sprintf("comment %d %q %d %d", id, text, len(images), len(docs)))
 
 	return 1, nil
 }
 
-// settledIssue is an issue CommentFromPhone refuses as settled.
-const settledIssue = 13
-
-func (f *fakeDesk) CommentFromPhone(_ context.Context, id int64, text string) error {
-	if id == settledIssue {
-		return tracker.ErrState
+// phoneMark prefixes what the fake desk says of a phone's post.
+func phoneMark(phone bool) string {
+	if phone {
+		return "phone "
 	}
 
-	f.said = append(f.said, fmt.Sprintf("phone comment %d %q", id, text))
-
-	return nil
-}
-
-func (f *fakeDesk) FilePhoneIssue(_ context.Context, kind tracker.Category, text string) (int64, error) {
-	f.said = append(f.said, fmt.Sprintf("phone issue %s %q", kind, text))
-
-	return 9, nil
+	return ""
 }
 
 func (f *fakeDesk) Task(_ context.Context, key string) (*TaskDetail, error) {
@@ -1113,6 +1067,14 @@ func (f *fakeDesk) SharedFile(_, _ string) (path string, isImage bool) {
 func (f *fakeDesk) IssueDiff(_ context.Context, id int64) (*Diff, error) {
 	return &Diff{Repo: "patrol", Branch: fmt.Sprintf("steward-i%d", id),
 		Proposed: []Proposal{{ID: 9, Target: "file", File: "etc/config.yml", State: "waiting"}}}, nil
+}
+
+func (f *fakeDesk) ReviewDiff(_ context.Context, id int64) (*Diff, error) {
+	if id != 7 {
+		return nil, tracker.ErrNoItem
+	}
+
+	return &Diff{Repo: "svc", Branch: "retry", Patch: "cut", Truncated: true}, nil
 }
 
 func (f *fakeDesk) ItemDocs(_ context.Context, id int64, kind string) ([]tracker.DocVersion, error) {
@@ -1235,8 +1197,8 @@ func (f *fakeDesk) DeleteInstruction(_ context.Context, id int64) error {
 	return nil
 }
 
-func (f *fakeDesk) NewIssue(_ context.Context, kind tracker.Category, text string, images, docs []tracker.Blob) (int64, error) {
-	f.said = append(f.said, fmt.Sprintf("issue %s %q %d %d", kind, text, len(images), len(docs)))
+func (f *fakeDesk) NewIssue(_ context.Context, kind tracker.Category, text string, images, docs []tracker.Blob, phone bool) (int64, error) {
+	f.said = append(f.said, phoneMark(phone)+fmt.Sprintf("issue %s %q %d %d", kind, text, len(images), len(docs)))
 
 	return 9, nil
 }
@@ -1640,64 +1602,6 @@ func TestOnColorForeground(t *testing.T) {
 	}
 }
 
-func TestWide(t *testing.T) {
-	t.Parallel()
-
-	s := seeded(t)
-	s.OnDashboard(func(Want) Dashboard { return Dashboard{} }, func(string, string, string) {})
-
-	origin := "http://" + defaultAddr
-	post := func(origin, token, id, route string) int {
-		return do(t, s, http.MethodPost, "/patrol/api/wide", defaultAddr, origin, url.Values{"t": {token}, "id": {id}, "route": {route}}).Code
-	}
-	wide := func() string {
-		return do(t, s, http.MethodGet, "/patrol/api/board", defaultAddr, "", nil).Body.String()
-	}
-
-	if got := wide(); strings.Contains(got, `"wide"`) {
-		t.Errorf("wide before a report: %s", got)
-	}
-
-	for _, tc := range []struct {
-		name, origin, token, id, route string
-		want                           int
-	}{
-		{"no origin", "", s.token, "ab1", "tasks", http.StatusForbidden},
-		{"stale token", origin, "x", "ab1", "tasks", http.StatusConflict},
-		{"bad id", origin, s.token, "A b", "tasks", http.StatusBadRequest},
-		{"long id", origin, s.token, strings.Repeat("a", 33), "tasks", http.StatusBadRequest},
-		{"bad route", origin, s.token, "ab1", "a b;", http.StatusBadRequest},
-	} {
-		if got := post(tc.origin, tc.token, tc.id, tc.route); got != tc.want {
-			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
-		}
-	}
-
-	if got := wide(); strings.Contains(got, `"wide"`) {
-		t.Errorf("rejected posts set wide: %s", got)
-	}
-
-	if got := post(origin, s.token, "ab1", "task/DEMO-1/card"); got != http.StatusOK {
-		t.Fatalf("report: %d", got)
-	}
-
-	if got := wide(); !strings.Contains(got, `"wide":{"route":"task/DEMO-1/card","at":`) {
-		t.Errorf("wide after report: %s", got)
-	}
-
-	post(origin, s.token, "zz9", "")
-
-	if got := wide(); !strings.Contains(got, `"route":"task/DEMO-1/card"`) {
-		t.Errorf("another tab cleared it: %s", got)
-	}
-
-	post(origin, s.token, "ab1", "")
-
-	if got := wide(); strings.Contains(got, `"wide"`) {
-		t.Errorf("wide after clear: %s", got)
-	}
-}
-
 func TestBundleName(t *testing.T) {
 	t.Parallel()
 
@@ -1745,34 +1649,6 @@ func TestPageNotBuilt(t *testing.T) {
 
 	if off := LocalPagesOff(nil); off != nil {
 		t.Errorf("pages off %v", off)
-	}
-}
-
-func TestWideTabs(t *testing.T) {
-	t.Parallel()
-
-	s := seeded(t)
-	s.OnDashboard(func(Want) Dashboard { return Dashboard{} }, func(string, string, string) {})
-
-	if r := do(t, s, http.MethodPost, "/patrol/api/wide", defaultAddr, "http://"+defaultAddr, url.Values{"t": {s.token}, "id": {"ab1"}, "route": {"steward"}}); r.Code != http.StatusOK {
-		t.Fatalf("report: %d", r.Code)
-	}
-
-	if s.WideRoute() != "steward" {
-		t.Fatalf("route %q", s.WideRoute())
-	}
-
-	time.Sleep(time.Millisecond)
-	s.ReportWide("cd2", "reviews/7")
-
-	if s.WideRoute() != "reviews/7" {
-		t.Errorf("latest tab %q, want reviews/7", s.WideRoute())
-	}
-
-	s.ReportWide("cd2", "")
-
-	if s.WideRoute() != "steward" {
-		t.Errorf("after one tab left: %q, want steward", s.WideRoute())
 	}
 }
 
@@ -1937,25 +1813,6 @@ func TestNoteUserActJournals(t *testing.T) {
 	}
 }
 
-func TestWideMode(t *testing.T) {
-	t.Parallel()
-
-	s := seeded(t)
-	s.OnDashboard(func(Want) Dashboard { return Dashboard{} }, func(string, string, string) {})
-	s.SetWideMode(true)
-	s.ReportWide("ab1", "task/DEMO-1")
-
-	if got := do(t, s, http.MethodGet, "/patrol/api/board", defaultAddr, "", nil).Body.String(); !strings.Contains(got, `"wide_mode":true`) {
-		t.Errorf("mode missing from the board: %s", got)
-	}
-
-	s.SetWideMode(false)
-
-	if got := do(t, s, http.MethodGet, "/patrol/api/board", defaultAddr, "", nil).Body.String(); strings.Contains(got, `"wide`) {
-		t.Errorf("wide after mode off: %s", got)
-	}
-}
-
 const targetTexts = "tasks.texts"
 
 func TestDeskInstructions(t *testing.T) {
@@ -2057,7 +1914,8 @@ func TestPartShipPassesText(t *testing.T) {
 		{"part/0/ship", url.Values{"accept": {"0"}}, http.StatusBadRequest},
 		{"part/5/ship", url.Values{"subject": {" New title "}, "description": {"- one\r\n- two"}}, http.StatusOK},
 		{"part/5/ship", url.Values{"subject": {"  "}}, http.StatusUnprocessableEntity},
-		{"part/5/ship", url.Values{"description": {"\r\n"}}, http.StatusUnprocessableEntity},
+		{"part/5/ship", url.Values{"description": {"\r\n"}}, http.StatusOK},
+		{"part/5/ship", url.Values{"draft": {"true"}}, http.StatusOK},
 	} {
 		tc.v.Set("t", s.token)
 
@@ -2076,7 +1934,8 @@ func TestPartShipPassesText(t *testing.T) {
 	}
 
 	want := []string{`ship 5 ["anna" "bob"] "" [0 2] [1]`, `ship 5 [] "" [] [0 1]`, `ship 5 [] "also a test" [1] []`,
-		`ship 5 [] "" [] [] mr "New title" "- one\n- two"`}
+		`ship 5 [] "" [] [] mr "New title" "- one\n- two"`, `ship 5 [] "" [] [] mr "" "" cleared`,
+		`ship 5 [] "" [] [] draft`}
 	if !slices.Equal(f.said, want) {
 		t.Errorf("reached the desk: %q, want %q", f.said, want)
 	}
@@ -2378,6 +2237,28 @@ func TestIssueDiff(t *testing.T) {
 
 	if w = do(t, s, http.MethodGet, "/patrol/api/issue/0/diff", defaultAddr, "", nil); w.Code != http.StatusBadRequest {
 		t.Fatalf("issue 0: %d", w.Code)
+	}
+}
+
+func TestReviewDiff(t *testing.T) {
+	t.Parallel()
+	s := seeded(t)
+	s.OnDesk(&fakeDesk{})
+
+	if w := bare(t, s, http.MethodGet, "/patrol/api/review/7/diff"); w.Code != http.StatusForbidden {
+		t.Errorf("without the page's cookie: %d, want 403", w.Code)
+	}
+
+	for target, want := range map[string]int{"7": http.StatusOK, "0": http.StatusBadRequest, "x": http.StatusBadRequest,
+		"9": http.StatusNotFound} {
+		w := do(t, s, http.MethodGet, "/patrol/api/review/"+target+"/diff", defaultAddr, "", nil)
+		if w.Code != want {
+			t.Errorf("review %s: %d, want %d", target, w.Code, want)
+		}
+
+		if want == http.StatusOK && !strings.Contains(w.Body.String(), `"truncated":true`) {
+			t.Errorf("a cut diff does not say so: %s", w.Body)
+		}
 	}
 }
 

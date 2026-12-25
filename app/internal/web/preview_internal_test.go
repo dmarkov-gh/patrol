@@ -23,6 +23,7 @@ import (
 	"patrol/internal/features"
 	"patrol/internal/jobrun"
 	"patrol/internal/journal"
+	"patrol/internal/preview"
 	"patrol/internal/profile"
 	"patrol/internal/tracker"
 	"patrol/internal/vitals"
@@ -56,6 +57,14 @@ func TestPreview(t *testing.T) {
 	}
 
 	checkPreviewDecks(t, board.Decks)
+
+	for _, g := range board.Groups {
+		for i := range g.Tasks {
+			if _, err := desk.Task(t.Context(), g.Tasks[i].Key); err != nil {
+				t.Errorf("task %s of %s: %v", g.Tasks[i].Key, g.Name, err)
+			}
+		}
+	}
 
 	secs := DeskSections(desk, nil)
 	if i := slices.IndexFunc(secs, func(s features.BoardSection) bool { return s.Key == features.LocalKey("dotfiles") }); i < 0 {
@@ -348,6 +357,58 @@ func TestPreviewSketchStates(t *testing.T) {
 	}
 }
 
+// Not parallel: it sets the preview clock env var.
+func TestPreviewClockEnv(t *testing.T) {
+	t.Setenv(preview.PreviewClockEnv, "1700000000")
+
+	if now, ago := PreviewNow(), previewAgo("2m"); now != 1_700_000_000 || ago != now-120 {
+		t.Errorf("now %d, 2m ago %d, want them counted from the env clock", now, ago)
+	}
+}
+
+// Not parallel: a TMPDIR of its own, so no other test writes these files meanwhile.
+func TestPreviewAttachmentsReused(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+
+	images, docs := previewAttachments()
+	if len(images) != 3 || len(docs) != 1 {
+		t.Fatalf("images %v, docs %v", images, docs)
+	}
+
+	paths := slices.Concat(images, docs)
+	before := make([]os.FileInfo, len(paths))
+
+	for i, p := range paths {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		before[i] = fi
+	}
+
+	again, againDocs := previewAttachments()
+	if !slices.Equal(again, images) || !slices.Equal(againDocs, docs) {
+		t.Fatalf("second call returns %v %v, want %v %v", again, againDocs, images, docs)
+	}
+
+	for i, p := range paths {
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !os.SameFile(before[i], fi) || !fi.ModTime().Equal(before[i].ModTime()) {
+			t.Errorf("%s rewritten", p)
+		}
+	}
+
+	if dirs, err := os.ReadDir(tmp); err != nil || len(dirs) != 1 {
+		t.Errorf("temp dir holds %v, %v, want one dir", dirs, err)
+	}
+}
+
 func TestPreviewLandAskShots(t *testing.T) {
 	t.Parallel()
 
@@ -511,6 +572,48 @@ func TestPreviewReviewDescription(t *testing.T) {
 
 	if fx, ok := desk.(reviewFixtures); !ok || fx.Review("15") == nil {
 		t.Error("review 15 has no detail")
+	}
+}
+
+// The fixture holds each state a keyboard walk of the Reviews desk needs.
+func TestPreviewReviewDesk(t *testing.T) {
+	t.Parallel()
+
+	view, desk := Preview(testRoles, testMan, testAreas)
+	board := view()
+
+	states := map[int64]tracker.State{}
+	for _, c := range board.Leader("inspector").Cards {
+		states[c.ID] = c.State
+	}
+
+	fx, ok := desk.(reviewFixtures)
+	if !ok {
+		t.Fatal("the fixture desk serves no review")
+	}
+
+	for id, want := range map[int64]int{7: 0, 16: 2} {
+		picked := 0
+
+		for _, f := range fx.Review(strconv.FormatInt(id, 10)).Findings {
+			picked += boolInt(f.Picked)
+		}
+
+		if states[id] != tracker.StateAsking || picked != want {
+			t.Errorf("review %d is %s with %d picked, want asking with %d", id, states[id], picked, want)
+		}
+	}
+
+	if states[13] != tracker.StateWorking {
+		t.Errorf("review 13 is %s, want a running step", states[13])
+	}
+
+	if d, err := desk.ReviewDiff(t.Context(), 7); err != nil || d.Patch == "" {
+		t.Errorf("diff of review 7: %+v, %v", d, err)
+	}
+
+	if d, err := desk.ReviewDiff(t.Context(), previewUnreadReview); err == nil || d != nil || states[previewUnreadReview] == "" {
+		t.Errorf("review 8 needs a diff that cannot be read: %+v, %v", d, err)
 	}
 }
 
@@ -1139,6 +1242,68 @@ func TestPreviewRecords(t *testing.T) {
 
 	if w := do(t, s, http.MethodGet, "/patrol/api/record/event/1", defaultAddr, "", nil); w.Code != http.StatusNotFound {
 		t.Errorf("unknown record: %d, want 404", w.Code)
+	}
+}
+
+func TestPreviewCalls(t *testing.T) {
+	t.Parallel()
+
+	_, desk := Preview(testRoles, testMan, testAreas)
+
+	calls, ok := desk.(Calls)
+	if !ok {
+		t.Fatal("the preview desk serves no calls")
+	}
+
+	recs, ok := desk.(Records)
+	if !ok {
+		t.Fatal("the preview desk serves no records")
+	}
+
+	s, err := New(&Config{Manifest: testMan}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.OnCalls(calls)
+	s.OnRecords(recs)
+
+	var page CallPage
+
+	getJSON(t, s, defaultAddr, "/patrol/api/calls", &page)
+
+	all := page.Entries
+
+	for before := page.Before; before != "" && len(all) < page.Total; {
+		var next CallPage
+
+		getJSON(t, s, defaultAddr, "/patrol/api/calls?before="+before, &next)
+
+		all, before = append(all, next.Entries...), next.Before
+	}
+
+	if page.Before == "" || len(page.Entries) != page.Window || len(all) != page.Total {
+		t.Errorf("%d calls of %d, the first portion %d", len(all), page.Total, len(page.Entries))
+	}
+
+	kinds, statuses := map[string]bool{}, map[string]bool{}
+
+	for _, c := range all {
+		kinds[c.Kind], statuses[c.Status] = true, true
+
+		getJSON(t, s, defaultAddr, "/patrol/api/record/call/"+strconv.FormatInt(c.ID, 10), &RecordView{})
+	}
+
+	for _, kind := range append(page.Kinds, "") {
+		if !kinds[kind] {
+			t.Errorf("no call of kind %q", kind)
+		}
+	}
+
+	for _, status := range page.Statuses {
+		if !statuses[status] {
+			t.Errorf("no call of status %q", status)
+		}
 	}
 }
 

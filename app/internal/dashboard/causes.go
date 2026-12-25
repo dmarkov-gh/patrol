@@ -86,8 +86,8 @@ type journalCause struct {
 	overdue         bool
 }
 
-// journaledCauses are the unclaimed jobs, the `check:` problems no check cause claimed, the disk classes over budget
-// that await no clean and the failed actions; the other kinds are journaled where they fail, and a check's followers stay out.
+// journaledCauses are the unclaimed jobs, the `check:` problems no check cause claimed, the disk causes and the failed
+// actions; the other kinds are journaled where they fail, and a check's followers stay out.
 func journaledCauses(b *Board, jobs []web.Job) []journalCause {
 	claimed := map[string]bool{}
 
@@ -106,10 +106,6 @@ func journaledCauses(b *Board, jobs []web.Job) []journalCause {
 	disk := diskCauses(b)
 
 	for i := range disk {
-		if slices.ContainsFunc(b.Disk, func(d web.DiskClass) bool { return d.AwaitsClean && d.Name == disk[i].What }) {
-			continue
-		}
-
 		out = append(out, journalCause{key: disk[i].Journal, text: causeLine(&disk[i])})
 	}
 
@@ -232,13 +228,14 @@ func checkNamed(rows []web.CheckRow, name string) web.CheckRow {
 	return web.CheckRow{Name: name}
 }
 
-// diskCauses are the classes past budget, report-only ones aside, and a free share between stop and warn.
+// diskCauses are the classes past budget, report-only ones and those awaiting a clean or trim aside, and a free share
+// between stop and warn.
 func diskCauses(b *Board) []web.Cause {
 	var causes []web.Cause
 
 	for i := range b.Disk {
 		d := &b.Disk[i]
-		if d.ReportOnly || d.Bytes <= d.Budget {
+		if d.ReportOnly || d.AwaitsClean || d.Bytes <= d.Budget {
 			continue
 		}
 

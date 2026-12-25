@@ -159,7 +159,7 @@ git checkout -q main && git merge -q --squash squashed && git commit -q -m squas
 	}
 }
 
-// A rollout item stops blocking a purge once patrol records the deploy it names; the deploy blocks it until done.
+// A rollout item does not block a purge while the rollout it names runs, the rollout does; the item of a stopped one does.
 func TestPurgeIgnoresTrackedRollout(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -193,7 +193,7 @@ func TestPurgeIgnoresTrackedRollout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(why) != 2 || !strings.Contains(why[0], "Next item #2, the planner closes or drops it: rollout: stage pictures — logs") ||
+	if len(why) != 2 || !strings.Contains(why[0], "Next item #2, tick or drop it: rollout: stage pictures — logs") ||
 		!strings.Contains(why[1], "rollout #101 prod pictures deploying") {
 		t.Fatalf("why %q", why)
 	}
@@ -205,6 +205,15 @@ func TestPurgeIgnoresTrackedRollout(t *testing.T) {
 	why, _, err = tk.purgeCheck(ctx, key, &card.Card{Key: key}, false)
 	if err != nil || len(why) != 1 || !strings.Contains(why[0], "rollout #101") {
 		t.Fatalf("after the drop: why %q, %v", why, err)
+	}
+
+	if err = rollouts.NewRepository(db).Stall(ctx, 101, rollouts.Error, "the deploy job failed", now, true); err != nil {
+		t.Fatal(err)
+	}
+
+	why, _, err = tk.purgeCheck(ctx, key, &card.Card{Key: key}, false)
+	if err != nil || !slices.ContainsFunc(why, func(w string) bool { return strings.HasPrefix(w, "Next item #1,") }) {
+		t.Fatalf("after the stop: why %q, %v", why, err)
 	}
 }
 
@@ -234,7 +243,7 @@ func TestReleaseBlockersSkipsJira(t *testing.T) {
 	}
 
 	why, err = tk.ReleaseBlockers(ctx, "DEMO-1")
-	if err != nil || len(why) != 1 || !strings.Contains(why[0], "Next item #1, the planner closes or drops it: ship it") {
+	if err != nil || len(why) != 1 || !strings.Contains(why[0], "Next item #1, tick or drop it: ship it") {
 		t.Fatalf("why %q, %v", why, err)
 	}
 
@@ -315,7 +324,7 @@ func TestReleaseBlockersForgetAddsWorktreeFlag(t *testing.T) {
 		t.Fatalf("why %q, %v", why, err)
 	}
 
-	if !strings.HasSuffix(why[0], "scripts/patrol worktree forget DEMO-1 x DEMO-1-a --worktree") {
+	if !strings.Contains(why[0], "scripts/patrol worktree forget DEMO-1 x DEMO-1-a --worktree") || !strings.Contains(why[0], "--discard") {
 		t.Errorf("why %q", why[0])
 	}
 }

@@ -1246,7 +1246,13 @@ func TestPruneKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	decision := ins(t, db, &bus.Row{Channel: bus.ChannelNote, Recipient: "user", Sender: "keeper", Kind: bus.KindAction,
+		Transport: bus.TransportDelivered, At: old, Blocks: bus.Blocks{Question: &bus.QuestionBlock{Text: "which?"}}})
+
 	keep := []int64{
+		decision,
+		ins(t, db, &bus.Row{Channel: bus.ChannelRun, Recipient: "keeper", Kind: bus.KindReply, ReplyTo: decision,
+			Transport: bus.TransportRead, At: old}),
 		note(bus.KindProposal, "proposal:1", bus.TransportRead),
 		note(bus.KindInstruction, "instruction:1", bus.TransportRead),
 		note(bus.KindQuestion, "", bus.TransportDelivered),
@@ -1274,8 +1280,10 @@ func TestPruneKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if ok, err := bus.AnswerAction(ctx, db, answeredAction, old+1); err != nil || !ok {
-		t.Fatal(ok, err)
+	for _, id := range []int64{answeredAction, decision} {
+		if ok, err := bus.AnswerAction(ctx, db, id, old+1); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
 	}
 
 	if _, err := db.ExecContext(ctx, `UPDATE delivery SET conversation = 'closed', reason = 'gone' WHERE id = ?`, closedQ); err != nil {
@@ -1933,7 +1941,7 @@ func TestOpenReadersShareTheWait(t *testing.T) {
 	w := seedWaits(t, db)
 
 	for id, open := range map[int64]bool{w.action: true, w.closedAction: false, w.check: false} {
-		if _, err := bus.OpenAction(ctx, db, id); (err == nil) != open {
+		if _, err := bus.OpenAction(ctx, db, id, false); (err == nil) != open {
 			t.Errorf("OpenAction %d: %v; want open %v", id, err, open)
 		}
 	}

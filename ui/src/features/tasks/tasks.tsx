@@ -35,7 +35,6 @@ import {
   useAnchorFlash,
   useBoard,
   useCardBoard,
-  usePanel,
   Widget,
   WRow,
   type CardMode,
@@ -101,7 +100,7 @@ export function FilterInput({ q, setQ }: { q: string; setQ: (q: string) => void 
         placeholder="Filter…"
         aria-label="Filter"
         type="search"
-        className="h-7 w-full rounded-lg border border-line bg-panel pr-10 pl-8 text-[13px] outline-none focus:border-accent/60"
+        className="h-7 w-full rounded-lg border border-line bg-panel pr-10 pl-8 text-body outline-none focus:border-accent/60"
       />
       <span className="absolute top-1/2 right-2 -translate-y-1/2">
         <Kbd>/</Kbd>
@@ -116,7 +115,7 @@ const IN_PROGRESS = 'In Progress'
 const taskText = (t: TaskRow) => [t.key, t.summary, t.line, t.status, ...t.repos]
 
 // The Jira groups other than In Progress, less the tasks a planner works on.
-const jiraGroups = (all: TaskGroup[], keep: (t: TaskRow) => boolean) =>
+export const jiraGroups = (all: TaskGroup[], keep: (t: TaskRow) => boolean) =>
   all
     .filter(g => g.name !== IN_PROGRESS && g.name !== 'Epics')
     .map(g => ({ ...g, tasks: g.tasks.filter(t => !t.planner && keep(t)) }))
@@ -136,9 +135,10 @@ export const ledEpicRows = (b: Board) => (b.groups.find(g => g.name === 'Epics')
 
 const epicRows = (b: Board, keep: (t: TaskRow) => boolean) => ledEpicRows(b).filter(keep)
 
-const openEpicRows = (b: Board, q: string) => (b.open_epics ?? []).filter(e => match(q, e.key, e.summary, e.status))
+export const openEpicRows = (b: Board, q: string) =>
+  (b.open_epics ?? []).filter(e => match(q, e.key, e.summary, e.status))
 
-const queueRows = (b: Board, q: string) =>
+export const queueRows = (b: Board, q: string) =>
   (b.task_queue ?? []).filter(r => match(q, r.key, r.summary, r.status, r.priority, r.in_epic?.key, r.in_epic?.title))
 
 // A task key, LOOSE for a row without a task, '' for none.
@@ -193,11 +193,10 @@ function useLanding(b: Board | null, q: string, setQ: (q: string) => void) {
 
 export function ChatsSection({ q }: { q: string }) {
   const b = useBoard()
-  const panel = usePanel()
   const chats = (b?.chats ?? []).filter(s => match(q, s.name, s.title))
   if (!chats.length) return null
   return (
-    <Section id={CHATS_ANCHOR} title="Chats" count={chats.length} fixed={!panel}>
+    <Section id={CHATS_ANCHOR} title="Chats" count={chats.length}>
       {chats.map(s => (
         <ChatLine key={s.name} s={s} />
       ))}
@@ -430,17 +429,15 @@ function JiraColumn({ title, to, tasks, empty }: { title: string; to: string[]; 
     <div className="flex min-w-0 flex-col">
       <a
         href={href(...to)}
-        className="flex h-8 items-center gap-2 px-3 text-[11px] font-semibold tracking-wide text-mute uppercase hover:text-fg"
+        className="flex h-8 items-center gap-2 px-3 text-label font-semibold tracking-wide text-mute uppercase hover:text-fg"
       >
         <span className="min-w-0 truncate">{title}</span>
-        <span className="text-[12px] font-normal tracking-normal text-faint normal-case tabular-nums">
-          {tasks.length}
-        </span>
+        <span className="text-12 font-normal tracking-normal text-faint normal-case tabular-nums">{tasks.length}</span>
       </a>
       {tasks.slice(0, JIRA_ROWS).map(taskRow)}
-      {!tasks.length && <p className="px-3 py-1 text-[12.5px] text-faint">{empty}</p>}
+      {!tasks.length && <p className="px-3 py-1 text-12h text-faint">{empty}</p>}
       {rest > 0 && (
-        <a href={href(...to)} className="px-3 py-1 text-[12px] text-mute hover:text-fg">
+        <a href={href(...to)} className="px-3 py-1 text-12 text-mute hover:text-fg">
           +{rest} more
         </a>
       )}
@@ -462,9 +459,9 @@ export function JiraCard({ q = '' }: { q?: string }) {
     <Widget id={JIRA_SECTION} title="Jira" count={total} span={12} short>
       {epics.length > 0 && (
         <div id={EPICS_SECTION} className="border-b border-line pb-1">
-          <div className="flex h-8 items-center gap-2 px-3 text-[11px] font-semibold tracking-wide text-mute uppercase">
+          <div className="flex h-8 items-center gap-2 px-3 text-label font-semibold tracking-wide text-mute uppercase">
             Epics
-            <span className="text-[12px] font-normal tracking-normal text-faint normal-case tabular-nums">
+            <span className="text-12 font-normal tracking-normal text-faint normal-case tabular-nums">
               {epics.length}
             </span>
           </div>

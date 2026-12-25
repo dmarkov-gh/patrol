@@ -200,7 +200,7 @@ export function Signals({
       spots.current.set(name, centre(a.getBoundingClientRect(), box))
     })
     const prev = known.current
-    known.current = now
+    known.current = calm ? null : now
     if (!prev || calm) return
     const from = homeOf(el, box)
     for (const name of now) {

@@ -364,7 +364,14 @@ func (f *Flow) stepText(ctx context.Context, st *tracker.Step, i *tracker.Item, 
 	case tracker.StepDraft:
 		return f.DraftPrompt(ctx, i, wt)
 	case tracker.StepTest:
-		return f.DevkubePrompt(ctx, i, wt)
+		text, err := f.DevkubePrompt(ctx, i, wt)
+		if err != nil || st.Round <= 1 {
+			return text, err
+		}
+		// The round may resume the tester's conversation.
+		return text + "If this conversation holds an earlier round: its devkube, forwards and browser REPL are gone and " +
+			"the branch may have changed. Bring devkube up again, run every check again and report no earlier result as " +
+			"this round's.\n", nil
 	case tracker.StepPlan, tracker.StepReview:
 		base, err := OriginBase(ctx, wt)
 		if err != nil {

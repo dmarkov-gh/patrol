@@ -17,6 +17,7 @@ import (
 	"patrol/internal/flow"
 	"patrol/internal/flowtest"
 	forgepkg "patrol/internal/forge"
+	"patrol/internal/proc"
 	"patrol/internal/store/storetest"
 	"patrol/internal/tasks"
 	"patrol/internal/tracker"
@@ -48,6 +49,12 @@ type fakeForge struct {
 	onPush       func()
 	readHold     chan struct{} // a Discussions says so on readEntered and waits for it
 	readEntered  chan struct{}
+	kept         string // KeptTitle answers it
+	keptErr      error
+}
+
+func (f *fakeForge) KeptTitle(context.Context, string, string, string) (string, error) {
+	return f.kept, f.keptErr
 }
 
 func (f *fakeForge) OnGitLab(context.Context, string) bool { return !f.foreign }
@@ -65,6 +72,12 @@ func (f *fakeForge) Discussions(context.Context, string) ([]forgepkg.Discussion,
 }
 
 func (f *fakeForge) RunsCI(context.Context, string, string) bool { return !f.noCI }
+
+func (f *fakeForge) RetryFailedJobs(_ context.Context, mr string) error {
+	f.calls = append(f.calls, "retry "+mr)
+
+	return nil
+}
 
 func (f *fakeForge) Squash(_ context.Context, _, _, _, subject string) (string, error) {
 	f.calls = append(f.calls, "squash "+subject)
@@ -468,6 +481,40 @@ func TestShipQuestionDraftNotice(t *testing.T) {
 	}
 }
 
+func TestShipQuestionKeptTitle(t *testing.T) {
+	t.Parallel()
+
+	r, _ := newRig(t)
+	ff := &fakeForge{}
+	r.st.forge = ff
+
+	in := &flow.Input{
+		Item: tracker.Item{Repo: "svc", Branch: "feat", MR: testMR},
+		Steps: []tracker.Step{{
+			Step: tracker.StepDraft, Result: tracker.ResDone, Output: tracker.Output{Subject: "Add api"},
+		}},
+	}
+
+	for _, tc := range []struct {
+		name, kept string
+		err        error
+		named      bool
+	}{
+		{"a foreign title", "Hand-set title", nil, true},
+		{"patrol's or unknown", "", nil, false},
+		{"the drafted subject", "Add api", nil, false},
+		{"unreadable", "Hand-set title", errReply, false},
+	} {
+		ff.kept, ff.keptErr = tc.kept, tc.err
+
+		got, _, ok := r.f.Question(t.Context(), in, &flow.Decision{Ask: &flow.AskSpec{Kind: flow.AskShip}})
+		if want := ShipQuestion(in, &flow.Decision{}); !ok || (got != want) != tc.named ||
+			tc.named && !strings.HasSuffix(got, " "+tc.kept) {
+			t.Errorf("%s:\n%s", tc.name, got)
+		}
+	}
+}
+
 func TestShipQuestionNamesFailure(t *testing.T) {
 	t.Parallel()
 
@@ -618,6 +665,16 @@ func TestShipForeignOrigin(t *testing.T) {
 	if slices.Contains(ff.calls, "ready bob") {
 		t.Errorf("GitLab ship forge calls %v", ff.calls)
 	}
+}
+
+func TestMRPromptListsPreviousGaps(t *testing.T) {
+	t.Parallel()
+
+	gap := "a lock set before the deploy stays"
+	steps := []tracker.Step{{Step: tracker.StepDraft, Result: tracker.ResDone,
+		Output: tracker.Output{Subject: "Lock payouts", Gaps: []string{gap}}}}
+
+	mustContain(t, "MR prompt", MRPrompt(t.Context(), steps, t.TempDir(), &flow.Texts{}), gap)
 }
 
 func TestDraftPromptsUseTeamLanguage(t *testing.T) {
@@ -806,9 +863,16 @@ func TestUserChangeStandsOnCIPass(t *testing.T) {
 		{"reviewers changed", func(ctx context.Context, r *rig) error {
 			return r.UserReviewers(ctx, testMR, []string{"ann", "cat"})
 		}, []string{"ready ann,cat"}, "ann,cat"},
+		{"kept draft", func(context.Context, *rig) error { return nil }, nil, "bob"},
+		{"kept draft marked ready", func(ctx context.Context, r *rig) error { return r.UserDraft(ctx, testMR, false) },
+			[]string{"ready bob"}, "bob"},
 	} {
 		r, _, ff, id, _ := shipAsk(t, false, false)
 		shipped(t, r, id)
+
+		kept := strings.HasPrefix(tc.name, "kept draft")
+
+		noErr(t, r.T.SetExtra(t.Context(), id, tracker.RolePatrol, func(x *tracker.Extra) { x.KeepDraft = kept }))
 		noErr(t, tc.change(t.Context(), r))
 		r.MREvent(r.HostCtx(t), testMR, EventCIPassed, "")
 
@@ -817,6 +881,10 @@ func TestUserChangeStandsOnCIPass(t *testing.T) {
 
 		if got := readyCalls(ff); !slices.Equal(got, tc.ready) || it.Extra.Reviewer != tc.reviewer {
 			t.Errorf("%s: ready calls %q, reviewer %q, want %q and %q", tc.name, got, it.Extra.Reviewer, tc.ready, tc.reviewer)
+		}
+
+		if want := tc.name == "kept draft"; it.Extra.KeepDraft != want {
+			t.Errorf("%s: keep draft %t, want %t", tc.name, it.Extra.KeepDraft, want)
 		}
 	}
 }
@@ -864,6 +932,52 @@ func TestCIEventEndsStep(t *testing.T) {
 	}
 }
 
+func TestCIAccessRefusalRetriesJobs(t *testing.T) {
+	t.Parallel()
+
+	r, f, ff, id, _ := shipAsk(t, false, false)
+	shipped(t, r, id)
+
+	const (
+		log     = "_work/tasks/T-1/ci-9.log"
+		refusal = "Authentication by CI/CD job token not allowed from grp/svc to project #12."
+		refused = "https://gitlab.example/grp/lib.git/"
+	)
+
+	noErr(t, os.MkdirAll(filepath.Dir(filepath.Join(r.Paths.Root, log)), 0o700))
+	noErr(t, os.WriteFile(filepath.Join(r.Paths.Root, log), []byte("2026-01-02T03:04:05.000001Z 01O remote: "+refusal+"\n"+
+		"2026-01-02T03:04:05.000002Z 01O fatal: unable to access '"+refused+"': The requested URL returned error: 403\n"), 0o600))
+
+	coders := len(f.Prompts[tracker.RoleCoder])
+
+	r.MREvent(r.HostCtx(t), testMR, EventCIFailed, "_work/tasks/T-1/gone.log "+log)
+
+	if got := lastStep(t, r, id, tracker.StepCI).Output.Access; got != refusal+"\n"+refused {
+		t.Fatalf("access %q", got)
+	}
+
+	r.Ticks(t, 3)
+
+	mustContain(t, "ci ask", openAsk(t, r, id, tracker.ActContinue).Question, refusal, "https://gitlab.example/grp/lib (#12)", "grp/svc")
+
+	// A failure seen again while the ask is open must not end the wait that follows the retry.
+	r.MREvent(r.HostCtx(t), testMR, EventCIFailed, log)
+	tap(t, r, id, tracker.ActContinue, "")
+	r.Ticks(t, 3)
+
+	retries := 0
+
+	for _, c := range ff.calls {
+		if c == "retry "+testMR {
+			retries++
+		}
+	}
+
+	if retries != 1 || openStep(t, r, id) != tracker.StepCI || len(f.Prompts[tracker.RoleCoder]) != coders {
+		t.Fatalf("retries %d, open %q, coders %d of %d: %v", retries, openStep(t, r, id), len(f.Prompts[tracker.RoleCoder]), coders, ff.calls)
+	}
+}
+
 func TestThreadsPostReplies(t *testing.T) {
 	t.Parallel()
 
@@ -890,12 +1004,25 @@ func TestThreadsPostReplies(t *testing.T) {
 		{ID: "d2", Author: "carl", Text: "welche Name?", Question: true, Note: "which name?"},
 		{ID: "d3", Author: "carl", Text: "closed on push, still unanswered", Note: "answer it"}}}))
 
-	f.Answers[tracker.RoleEditor] = ans(tracker.ResDone, &tracker.Output{Report: "replies",
-		Replies: []tracker.Reply{{Thread: "d1", Body: "X keeps the order."}, {Thread: "d3", Body: "Done on push."}}})
+	replies := []tracker.Reply{{Thread: "d1", Body: "X keeps the order."}, {Thread: "d2", Body: "Call it Bar?"},
+		{Thread: "d3", Body: "Done on push."}}
+	f.Answers[tracker.RoleEditor] = ans(tracker.ResDone, &tracker.Output{Report: "replies", Replies: replies})
 
 	r.Ticks(t, 3)
 
-	mustContain(t, "replies prompt", f.Prompts[tracker.RoleEditor][1], "d1 (reply): explain why X", "why X?")
+	mustContain(t, "replies prompt", f.Prompts[tracker.RoleEditor][1], "d1 (reply): explain why X", "d2 (question): which name?",
+		"why X?")
+
+	proposal := tracker.Reply{Thread: "d2", Body: "Call it Bar?", Open: true, Skip: true}
+	if got := lastStep(t, r, id, tracker.StepDraft).Output.Replies; !slices.Contains(got, proposal) {
+		t.Errorf("draft replies %+v, want the question's kept as a skipped proposal", got)
+	}
+
+	lacking := &tracker.Output{Replies: []tracker.Reply{replies[0], replies[2]}}
+	if err := CheckReplies(&tracker.Threads{Threads: []tracker.Thread{{ID: "d1"}, {ID: "d2", Question: true}, {ID: "d3"}}},
+		nil, lacking); err == nil {
+		t.Error("a draft with no proposal for the question passed")
+	}
 
 	a := openAsk(t, r, id, tracker.ActPost)
 	mustContain(t, "threads ask", a.Question, "carl [reply]: why X?", "carl [question]: welche Name?")
@@ -1515,7 +1642,7 @@ func TestShipRefusesUnansweredThreads(t *testing.T) {
 		{ID: "d1", Note: "explain X"}, {ID: "d2", Question: true, Note: "which?"}}}))
 
 	f.Answers[tracker.RoleEditor] = ans(tracker.ResDone, &tracker.Output{Report: "replies",
-		Replies: []tracker.Reply{{Thread: "d1", Body: "X."}}})
+		Replies: []tracker.Reply{{Thread: "d1", Body: "X."}, {Thread: "d2", Body: "Because."}}})
 
 	r.Ticks(t, 3)
 	tap(t, r, id, tracker.ActPost, "v2")
@@ -1668,6 +1795,10 @@ func questionsAsked(t *testing.T) (r *rig, f *flowtest.Sessions, ff *fakeForge, 
 	r.Ticks(t, 1)
 	noErr(t, r.T.PutDoc(ctx, id, tracker.RoleForeman, &tracker.Threads{Threads: []tracker.Thread{
 		{ID: "d1", Question: true, Note: "which name?"}}}))
+
+	f.Answers[tracker.RoleEditor] = ans(tracker.ResDone, &tracker.Output{Report: "replies",
+		Replies: []tracker.Reply{{Thread: "d1", Body: "Call it Bar?"}}})
+
 	r.Ticks(t, 3)
 
 	return r, f, ff, id
@@ -1858,6 +1989,39 @@ func TestPostEditedRepliesResolveAndSkip(t *testing.T) {
 	if want := []tracker.Reply{{Thread: "d1", Body: "X, edited.", Resolved: true}, {Thread: "d2", Body: "Y.", Open: true}}; s.Result !=
 		tracker.ResPosted || !slices.Equal(s.Output.Replies, want) {
 		t.Errorf("post %+v, want posted with replies %+v", s, want)
+	}
+
+	// A question's proposal turned on in the follow-up ask of a blank Post goes alone.
+	r, _, ff, id = questionsAsked(t)
+
+	tap(t, r, id, tracker.ActPost, "")
+	r.Ticks(t, 2)
+
+	if calls := replyCalls(ff); len(calls) != 0 {
+		t.Fatalf("forge calls %v, want the untouched proposal unposted", calls)
+	}
+
+	noErr(t, r.T.EditReplies(t.Context(), id, []tracker.Reply{{Thread: "d1", Body: "Foo.", Open: true}}))
+	tap(t, r, id, tracker.ActPost, "")
+	r.Ticks(t, 2)
+
+	if want := []string{"reply d1 Foo."}; !slices.Equal(replyCalls(ff), want) {
+		t.Errorf("forge calls %v, want %v", ff.calls, want)
+	}
+
+	if s := lastStep(t, r, id, tracker.StepPost); strings.Contains(s.Output.Report, "threads wait") {
+		t.Errorf("report %q counts the replied question as waiting", s.Output.Report)
+	}
+
+	if step := openStep(t, r, id); step != tracker.StepTeamReview {
+		t.Errorf("open step %q, want the team review waited for", step)
+	}
+
+	asks, err := r.T.Asks(t.Context(), id)
+	noErr(t, err)
+
+	if slices.ContainsFunc(asks, func(a tracker.Ask) bool { return a.Answered == 0 }) {
+		t.Errorf("asks %+v, want none open", asks)
 	}
 }
 
@@ -2063,6 +2227,66 @@ func TestShipNoCIConfigSkipsCI(t *testing.T) {
 
 			if step := openStep(t, r, id); step != tc.want {
 				t.Errorf("open step %q, want %s", step, tc.want)
+			}
+		})
+	}
+}
+
+// An MR linked after ci ended skipped is readied by a later move, which reports what keeps it a draft once.
+func TestReadyAfterLateMRLink(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		readyErrs  int
+		noReviewer bool
+		calls      int
+		ready      bool
+		problem    string
+	}{
+		{name: "readied", calls: 1, ready: true},
+		{name: "forge fails", readyErrs: 2, calls: 3, ready: true, problem: errReady.Error()},
+		{name: "no reviewer", noReviewer: true, problem: "no reviewer picked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			setup := &reviewerSetup{reviewer: "bob"}
+			if tc.noReviewer {
+				setup = &reviewerSetup{}
+			}
+
+			r, _, ff, id, tells := shipAskWith(t, false, false, setup)
+			ff.noCI, ff.readyErrs = true, tc.readyErrs
+
+			tap(t, r, id, tracker.ActShip, "")
+			r.Ticks(t, 2)
+
+			if s := lastStep(t, r, id, tracker.StepCI); s.Result != tracker.ResSkipped || forgeCalls(ff, "ready ") != 0 {
+				t.Fatalf("ci step %+v, forge %v; want ci skipped before any MR", s, ff.calls)
+			}
+
+			noErr(t, r.T.SetMR(t.Context(), id, "patrol", testMR))
+			r.Ticks(t, 5)
+
+			i, err := r.T.Get(t.Context(), id)
+			noErr(t, err)
+
+			if got := forgeCalls(ff, "ready "); got != tc.calls || i.Extra.Ready != tc.ready {
+				t.Errorf("ready %v after %d calls, want %v after %d: %v", i.Extra.Ready, got, tc.ready, tc.calls, ff.calls)
+			}
+
+			if tc.problem == "" {
+				return
+			}
+
+			has := func(s string) bool { return strings.Contains(s, tc.problem) }
+			count := func(list []string) int {
+				return len(slices.DeleteFunc(slices.Clone(list), func(s string) bool { return !has(s) }))
+			}
+
+			if p := feedProblems(t, r, id); count(p) != 1 || count(*tells) != 1 {
+				t.Errorf("problems %q, tells %q; want %q once on each", p, *tells, tc.problem)
 			}
 		})
 	}
@@ -2342,7 +2566,7 @@ func endPartStep(t *testing.T, r *rig, id int64, step, role, result, tree string
 func TestSkipStepLateEvents(t *testing.T) {
 	t.Parallel()
 
-	r, _, ff, id, _ := shipAsk(t, true, false)
+	r, f, ff, id, _ := shipAsk(t, true, false)
 	shipped(t, r, id)
 
 	ff.readyErrs = 1
@@ -2383,6 +2607,10 @@ func TestSkipStepLateEvents(t *testing.T) {
 	r.Ticks(t, 1)
 	noErr(t, r.T.PutDoc(ctx, id, tracker.RoleForeman, &tracker.Threads{Threads: []tracker.Thread{
 		{ID: "d1", Question: true, Note: "which name?"}}}))
+
+	f.Answers[tracker.RoleEditor] = ans(tracker.ResDone, &tracker.Output{Report: "replies",
+		Replies: []tracker.Reply{{Thread: "d1", Body: "Call it Bar?"}}})
+
 	r.Ticks(t, 3)
 	tap(t, r, id, tracker.ActPost, "Call it Foo")
 
@@ -2503,6 +2731,25 @@ func failedRollout(t *testing.T) (r *rig, id int64) {
 	}
 
 	return r, id
+}
+
+func TestRolloutPassAfterFailureClosesPart(t *testing.T) {
+	t.Parallel()
+
+	r, id := failedRollout(t)
+	ctx := t.Context()
+
+	if !r.RolloutEvent(ctx, testMR, true, "prod checks ok") {
+		t.Fatal("the passed recheck was not taken")
+	}
+
+	if st := stateOf(t, r, id); st != tracker.StateDone {
+		t.Errorf("part %s after the recheck passed, want done", st)
+	}
+
+	if kept, err := r.T.KeptEvents(ctx); err != nil || len(kept) != 0 {
+		t.Errorf("kept %+v %v after the recheck, want none", kept, err)
+	}
 }
 
 func TestRolloutAbandonedClosesFailedRollout(t *testing.T) {
@@ -3406,6 +3653,26 @@ func TestPartTextFollowsFixesDraft(t *testing.T) {
 		t.Fatalf("text %q, want the fixes draft's description after the push", got)
 	}
 
+	// A description replaced by a newer replies draft before the Post was never confirmed.
+	for _, description := range []string{"- replaced", ""} {
+		st, err = r.T.StartStep(ctx, id, tracker.StepDraft, tracker.RoleEditor, tracker.Tier{})
+		noErr(t, err)
+
+		_, err = r.T.EndStep(ctx, st.ID, &tracker.End{Result: tracker.ResDone, Output: tracker.Output{
+			Description: description, Replies: []tracker.Reply{{Thread: "d1", Body: "Done."}}}})
+		noErr(t, err)
+	}
+
+	post, err = r.T.StartStep(ctx, id, tracker.StepPost, tracker.RolePatrol, tracker.Tier{})
+	noErr(t, err)
+
+	_, err = r.T.EndStep(ctx, post.ID, &tracker.End{Result: tracker.ResPosted})
+	noErr(t, err)
+
+	if got := r.f.PartText(ctx, item()); got != "- fixes the api file\n\nCloses T-1" {
+		t.Fatalf("text %q, want the replaced description left out", got)
+	}
+
 	empty, err := r.T.StartStep(ctx, id, tracker.StepDraft, tracker.RoleEditor, tracker.Tier{})
 	noErr(t, err)
 
@@ -3430,7 +3697,7 @@ func TestPartTextFollowsFixesDraft(t *testing.T) {
 	}
 }
 
-// The fixes replies prompt asks for the MR description; a fixes draft may leave it empty.
+// The replies prompt asks for the MR description, without fixes only as a change to the current one.
 func TestRepliesPromptAsksDescriptionOnFixes(t *testing.T) {
 	t.Parallel()
 
@@ -3443,15 +3710,67 @@ func TestRepliesPromptAsksDescriptionOnFixes(t *testing.T) {
 
 	b.Reset()
 
-	RepliesPrompt(t.Context(), &b, nil, &tracker.Threads{Threads: []tracker.Thread{{ID: "d1", Note: "n"}}}, nil, t.TempDir(),
-		&flow.Texts{Team: "English"})
+	steps := []tracker.Step{{ID: 1, Step: tracker.StepDraft, Result: tracker.ResDone,
+		Output: tracker.Output{Subject: "Add api", Description: "- held text"}}}
 
-	if strings.Contains(b.String(), "MR description") {
-		t.Errorf("replies prompt without fixes asks for a description: %q", b.String())
+	RepliesPrompt(t.Context(), &b, steps, &tracker.Threads{Threads: []tracker.Thread{{ID: "d1", Note: "n"}}}, nil, t.TempDir(),
+		&flow.Texts{Team: "English"})
+	mustContain(t, "prompt without fixes", b.String(), "- held text")
+
+	if strings.Contains(b.String(), "Also write subject") {
+		t.Errorf("replies prompt without fixes asks for a subject: %q", b.String())
 	}
 
 	out := &tracker.Output{Subject: "Fix it", Replies: []tracker.Reply{{Thread: "d1", Body: "Fixed."}}}
 	noErr(t, CheckReplies(th, nil, out))
+}
+
+// A replies draft without fixes changes the MR description only after the Post, whose question shows the new text.
+func TestReplyDescriptionWaitsForPost(t *testing.T) {
+	t.Parallel()
+
+	for name, description := range map[string]string{"changed": "- new text", "kept": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, f, ff, id, _ := shipAsk(t, true, false)
+			shipped(t, r, id)
+			r.MREvent(r.HostCtx(t), testMR, EventCIPassed, "")
+			r.MREvent(r.HostCtx(t), testMR, EventThreads, "- discussion d1 by carl: X?")
+			r.Ticks(t, 1)
+			noErr(t, r.T.PutDoc(t.Context(), id, tracker.RoleForeman, &tracker.Threads{Threads: []tracker.Thread{
+				{ID: "d1", Note: "explain X"}}}))
+
+			f.Answers[tracker.RoleEditor] = ans(tracker.ResDone, &tracker.Output{Report: "replies", Description: description,
+				Replies: []tracker.Reply{{Thread: "d1", Body: "X."}}})
+
+			r.Ticks(t, 3)
+
+			question := openAsk(t, r, id, tracker.ActPost).Question
+			want := "The MR description stays as it is."
+
+			if description != "" {
+				want = description + "\n\nCloses T-1"
+			}
+
+			mustContain(t, "Post question", question, want)
+
+			if n := forgeCalls(ff, "describe "); n != 1 {
+				t.Fatalf("forge calls %q before the Post, want the ship's describe alone", ff.calls)
+			}
+
+			tap(t, r, id, tracker.ActPost, "")
+			r.Ticks(t, 2)
+
+			if description == "" {
+				if forgeCalls(ff, "describe ") != 1 {
+					t.Errorf("forge calls %q, want no describe after the Post", ff.calls)
+				}
+			} else if forgeCalls(ff, "describe ") != 2 || !slices.Contains(ff.calls, "describe "+want) {
+				t.Errorf("forge calls %q, want one describe of the new text after the Post", ff.calls)
+			}
+		})
+	}
 }
 
 // A part with an open sibling refers to the task and never closes it; the last open part closes it.
@@ -3522,6 +3841,52 @@ func TestPartRoute(t *testing.T) {
 
 	if st := stateOf(t, r, id); st != tracker.StateDone || !slices.Contains(ff.calls, "ready bob") {
 		t.Fatalf("part %s, forge %v; want done after the rollout, its MR made ready", st, ff.calls)
+	}
+}
+
+func TestAdvanceFailedPassesMergedWorktreeRemoval(t *testing.T) {
+	t.Parallel()
+
+	refusal := fmt.Errorf("advance: %w", proc.ErrCommonDir)
+
+	for name, c := range map[string]struct {
+		merged, dir, dotGit, flagged bool
+	}{
+		"merged, .git gone":   {merged: true, dir: true},
+		"merged, dir gone":    {merged: true},
+		"merged, .git stays":  {merged: true, dir: true, dotGit: true, flagged: true},
+		"unmerged, .git gone": {dir: true, flagged: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, id := shipPart(t, false)
+			ctx := t.Context()
+
+			stale, err := r.T.Get(ctx, id)
+			noErr(t, err)
+
+			if c.merged {
+				noErr(t, r.T.SetMerged(ctx, id, "patrol", "abc123"))
+			}
+
+			wt := gitWorktrees{repos: r.Paths.Repos}.Worktree(stale.Repo, stale.Branch)
+			noErr(t, os.RemoveAll(wt))
+
+			if c.dir {
+				noErr(t, os.MkdirAll(wt, 0o750))
+			}
+
+			if c.dotGit {
+				noErr(t, os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: elsewhere\n"), 0o600))
+			}
+
+			r.E.AdvanceFailed(r.HostCtx(t), &stale, refusal)
+
+			if p := r.E.FlaggedProblem(id); (p != "") != c.flagged {
+				t.Errorf("problem %q, want flagged %t", p, c.flagged)
+			}
+		})
 	}
 }
 
@@ -3739,6 +4104,36 @@ func TestMergeDuringCodeRetryReportsLost(t *testing.T) {
 
 			settledAfterMerge(t, r, id, true)
 		})
+	}
+}
+
+func TestForemanRetryReplacesShip(t *testing.T) {
+	t.Parallel()
+
+	r, _, ff, id, _ := shipAsk(t, false, true)
+	ask := openAsk(t, r, id, tracker.ActShip)
+	rounds := len(allSteps(t, r, id))
+
+	noErr(t, r.T.Retry(t.Context(), id, tracker.RoleForeman, tracker.StepCode, "Change the spec.", 0))
+	r.Ticks(t, 1)
+
+	steps := allSteps(t, r, id)
+	if len(steps) <= rounds || steps[rounds].Step != tracker.StepCode {
+		t.Fatalf("steps after the retry %+v, want a code step", steps[rounds:])
+	}
+
+	if len(ff.calls) != 0 {
+		t.Errorf("forge calls %q, want nothing shipped", ff.calls)
+	}
+
+	comments, err := r.T.Comments(t.Context(), id)
+	noErr(t, err)
+
+	replaced := fmt.Sprintf("Ship ask %d", ask.ID)
+
+	if !slices.ContainsFunc(comments, func(c tracker.Comment) bool { return strings.Contains(c.Body, replaced) }) ||
+		len(tracker.Unanswered(comments)) != 0 {
+		t.Errorf("comments %+v, want patrol's and none unanswered", comments)
 	}
 }
 
@@ -4058,16 +4453,21 @@ func TestPostReportNamesGroups(t *testing.T) {
 	th := &tracker.Threads{Threads: []tracker.Thread{
 		{ID: "d1", Fix: true}, {ID: "d2", Question: true}, {ID: "d3"}}}
 
-	got := PostReport(th, 0, 0)
+	got := PostReport(th, nil, 0)
 	mustContain(t, "report without replies", got, "1 threads went to a fix", "1 threads wait for the user", "1 threads have no drafted reply")
 
 	if strings.Contains(got, "0 replies") {
 		t.Errorf("report %q names no replies posted", got)
 	}
 
-	mustContain(t, "report with replies", PostReport(th, 2, 1), "posted 2 replies, resolved 1 threads")
+	got = PostReport(th, []tracker.Reply{{Thread: "d2"}, {Thread: "d3"}}, 1)
+	mustContain(t, "report with replies", got, "posted 2 replies, resolved 1 threads")
 
-	if got := PostReport(nil, 0, 0); got != "nothing to post" {
+	if strings.Contains(got, "threads wait") {
+		t.Errorf("report %q counts the replied question as waiting", got)
+	}
+
+	if got := PostReport(nil, nil, 0); got != "nothing to post" {
 		t.Errorf("report %q, want nothing to post", got)
 	}
 }
@@ -4173,8 +4573,8 @@ func TestApplyDraftSkipsSettledThreads(t *testing.T) {
 		t.Errorf("replies %+v, want %+v", end.Output.Replies, want)
 	}
 
-	if end.Output.Subject != "" || end.Output.Description != "" {
-		t.Errorf("a replies draft without fixes keeps MR texts: %+v", end.Output)
+	if end.Output.Subject != "" || end.Output.Description != "- stray" {
+		t.Errorf("a replies draft without fixes, want its description and no subject: %+v", end.Output)
 	}
 
 	if _, err := apply(); !errors.Is(err, flow.ErrNoResult) {

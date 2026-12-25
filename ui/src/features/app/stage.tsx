@@ -1,4 +1,4 @@
-import { useContext } from 'react'
+import { useContext, useRef } from 'react'
 import clsx from 'clsx'
 import {
   Activity,
@@ -21,8 +21,10 @@ import {
   ageOf,
   aloneFit,
   Critter,
+  deliveriesChip,
   DeliveriesSpot,
   deploySpot,
+  devkubeChip,
   DevkubeSpot,
   first,
   GridSpots,
@@ -41,21 +43,27 @@ import {
   SPOT_KINDS,
   SpotCell,
   spotOf,
+  phoneWhy,
   startUpdate,
+  talkChip,
   TalkSpot,
   useArm,
   useHealth,
   useNow,
+  usePanel,
   useSpotRoom,
   type GridSpot,
   type Pose,
   type Say,
+  type SpotChip,
   type SpotFit,
   type SpotKindKey,
 } from '../../sdk'
 import { powerLive, PowerSpot, useHeld, usePeak, useQueryScene } from '../../sdk/patrol'
 
 import type { Board, ChangeRow, CommandRow, TalkRow } from '../../sdk'
+
+type PowerUnit = ReturnType<typeof powerLive>[number]
 
 const RECENT_S = 180
 const ROW_MAX = 3
@@ -116,11 +124,14 @@ function updateLines(b: Board) {
 // An update waiting on main, or one that runs now; a click arms it, a second one updates.
 function UpdateSpot({ b, phase }: { b: Board; phase?: string }) {
   const calm = useReducedMotion()
-  const { armed, arm, disarm } = useArm()
+  const button = useRef<HTMLButtonElement>(null)
+  const { armed, arm, disarm } = useArm(undefined, undefined, button)
+  const panel = usePanel()
   const lines = updateLines(b)
   const ahead = lines.length
   const head = lines[0] ?? 'main moved since this build'
   const room = useSpotRoom(LINE) ?? 0
+  const why = phoneWhy('reload')
   if (phase)
     return (
       <Spot key="update" icon={Hammer} label="Update" text={phase}>
@@ -139,33 +150,39 @@ function UpdateSpot({ b, phase }: { b: Board; phase?: string }) {
       {room > 1 && ahead > 0 ? (
         <span className="flex min-w-0 flex-1 flex-col self-stretch pb-0.5">
           {lines.slice(0, room).map((l, i) => (
-            <span key={i} title={l} className="truncate text-[11.5px] leading-[16px] text-mute">
+            <span key={i} title={l} className="truncate text-meta leading-[16px] text-mute">
               {l}
             </span>
           ))}
         </span>
       ) : (
-        <span
-          className="min-w-0 flex-1 truncate pb-0.5 text-[11.5px] text-mute"
-          title={ahead ? lines.join('\n') : head}
-        >
+        <span className="min-w-0 flex-1 truncate pb-0.5 text-meta text-mute" title={ahead ? lines.join('\n') : head}>
           {head}
         </span>
       )}
       <button
+        ref={button}
         type="button"
+        aria-disabled={!!why || undefined}
+        title={why}
+        data-armed={armed || undefined}
         onClick={() => {
+          if (why) return
           if (!armed) return arm()
           disarm()
           startUpdate()
         }}
         onBlur={disarm}
         className={clsx(
-          't-you h-6 flex-none cursor-pointer rounded-md px-2 text-[11.5px] font-medium',
-          armed ? 'bg-[var(--t)] text-[var(--on-t)] shadow-[0_0_0_2px_var(--panel),0_0_0_4px_var(--t)]' : 'chip-t',
+          'h-6 flex-none rounded-md px-2 text-meta font-medium',
+          why ? 'cursor-not-allowed border border-line text-mute' : 't-you cursor-pointer',
+          !why &&
+            (armed ? 'bg-[var(--t)] text-[var(--on-t)] shadow-[0_0_0_2px_var(--panel),0_0_0_4px_var(--t)]' : 'chip-t'),
+          !why && armed && !panel && 'armed',
         )}
       >
         Update
+        {why && <span className="sr-only"> ({why})</span>}
       </button>
     </Spot>
   )
@@ -195,7 +212,7 @@ function CommandsSpot({ cmds }: { cmds: CommandRow[] }) {
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         {cmds.slice(0, most).map(c => (
           <span key={c.cmd + (c.target ?? '')} className="flex h-5 min-w-0 items-center gap-1.5">
-            <span className="w-20 flex-none truncate font-mono text-[11px]" title={[c.cmd, c.target].join(' ')}>
+            <span className="w-20 min-w-0 truncate font-mono text-time" title={[c.cmd, c.target].join(' ')}>
               {c.cmd}
             </span>
             <Lane go={c.state === 'running'} icon={Package} />
@@ -239,7 +256,7 @@ function AutopilotSpot({ lines }: { lines: string[] }) {
     >
       <span className="flex min-w-0 flex-1 flex-col">
         {lines.slice(0, room).map(l => (
-          <span key={l} title={l} className="truncate text-[11.5px] leading-[16px] text-mute">
+          <span key={l} title={l} className="truncate text-meta leading-[16px] text-mute">
             {l}
           </span>
         ))}
@@ -282,6 +299,13 @@ export function patrolStatus(state: string, live: { checks: boolean; busy: boole
   if (base !== 'idle') return base
   if (live.checks) return 'checking'
   return live.busy ? 'working' : 'idle'
+}
+
+const count = (rows: unknown[]): SpotChip => ({ text: String(rows.length) })
+
+function powerChip(units: PowerUnit[]): SpotChip {
+  const failed = units.filter(u => u.error && !u.moving).length
+  return failed ? { text: `${failed} failed`, tone: 'fail' } : count(units)
 }
 
 const LAST_S = 900
@@ -374,24 +398,48 @@ export function usePatrolStage(b: Board) {
         <Spot key="checks" icon={Activity} label="Checks" text={query.line || undefined}>
           <Query jobs={query.jobs} />
         </Spot>,
-        { fit: fit.checks, busy: true },
+        { fit: fit.checks, busy: true, chip: { text: running ? String(running) : 'done' } },
       ),
     !!(updating || b.stale) &&
       spotOf('update', <UpdateSpot key="update" b={b} phase={updating} />, {
         fit: fit.update,
         icon: updating ? Hammer : RotateCw,
+        chip: { text: updating ?? (updateLines(b).length ? String(updateLines(b).length) : 'behind') },
       }),
-    b.state === 'stopping' && spotOf('stop', <StoppingSpot key="stop" b={b} />, { fit: fit.stop }),
-    cmds.length > 0 && spotOf('cmds', <CommandsSpot key="cmds" cmds={cmds} />, { fit: fit.cmds }),
+    b.state === 'stopping' &&
+      spotOf('stop', <StoppingSpot key="stop" b={b} />, {
+        fit: fit.stop,
+        chip: { text: winding ? String(winding) : 'ending' },
+      }),
+    cmds.length > 0 && spotOf('cmds', <CommandsSpot key="cmds" cmds={cmds} />, { fit: fit.cmds, chip: count(cmds) }),
     rel.length + ro.length > 0 && deploySpot(rel, ro),
-    leases.length > 0 && spotOf('devkube', <DevkubeSpot key="devkube" leases={leases} />, { fit: fit.devkube }),
-    power.length > 0 && spotOf('power', <PowerSpot key="power" b={b} units={power} />, { fit: fit.power, busy: true }),
+    leases.length > 0 &&
+      spotOf('devkube', <DevkubeSpot key="devkube" leases={leases} />, {
+        fit: fit.devkube,
+        chip: devkubeChip(leases),
+      }),
+    power.length > 0 &&
+      spotOf('power', <PowerSpot key="power" b={b} units={power} />, {
+        fit: fit.power,
+        busy: true,
+        chip: powerChip(power),
+      }),
     talk.length > 0 &&
-      spotOf('talk', <TalkSpot key="talk" rows={talk} who={r => talkWho(b, r.session ?? '')} />, { fit: fit.talk }),
+      spotOf('talk', <TalkSpot key="talk" rows={talk} who={r => talkWho(b, r.session ?? '')} />, {
+        fit: fit.talk,
+        chip: talkChip(talk),
+      }),
     deliveries.length > 0 &&
-      spotOf('deliveries', <DeliveriesSpot key="deliveries" rows={deliveries} />, { fit: fit.deliveries }),
-    mrevents.length > 0 && spotOf('mrevents', <MREventsSpot key="mrevents" rows={mrevents} />, { fit: fit.mrevents }),
-    auto.length > 0 && spotOf('auto', <AutopilotSpot key="auto" lines={auto} />, { fit: fit.auto }),
+      spotOf('deliveries', <DeliveriesSpot key="deliveries" rows={deliveries} />, {
+        fit: fit.deliveries,
+        chip: deliveriesChip(deliveries),
+      }),
+    mrevents.length > 0 &&
+      spotOf('mrevents', <MREventsSpot key="mrevents" rows={mrevents} />, {
+        fit: fit.mrevents,
+        chip: count(mrevents),
+      }),
+    auto.length > 0 && spotOf('auto', <AutopilotSpot key="auto" lines={auto} />, { fit: fit.auto, chip: count(auto) }),
   ]
   const live = spots.filter((s): s is GridSpot => !!s)
   const busy = live.length > 0

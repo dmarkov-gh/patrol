@@ -1,6 +1,7 @@
 export type { Comment, Extra, State } from '../api/tracker'
 export type { BanterPage } from '../api/web'
 export { TEST_NICKS, testArea, testBoard } from '../fixtures/test-board'
+export { stubLayout } from '../fixtures/test-layout'
 export type { Move } from '../lib/types'
 export { cardBanter, KIT_CONFIG, kitLeaderBoard, kitReviewDetail, summed } from '../pages/kit/fixtures'
 export { Name } from '../pages/leader/item-feed'

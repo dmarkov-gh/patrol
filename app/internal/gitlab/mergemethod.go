@@ -32,6 +32,22 @@ func (c *Client) ProjectOfRemote(remote string) (project string, ok bool) {
 	return p, true
 }
 
+// CIConfigPath is the CI config path set on the origin URL's project; "" when unset or remote is no project here.
+func (c *Client) CIConfigPath(ctx context.Context, remote string) (string, error) {
+	project, ok := c.ProjectOfRemote(remote)
+	if !ok {
+		return "", nil
+	}
+
+	var out struct {
+		CIConfigPath string `json:"ci_config_path"`
+	}
+
+	err := c.get(ctx, "projects/"+url.PathEscape(project), &out)
+
+	return out.CIConfigPath, err
+}
+
 // MergeMethod is the project's merge method: merge, rebase_merge or ff.
 func (c *Client) MergeMethod(ctx context.Context, project string) (string, error) {
 	var out struct {

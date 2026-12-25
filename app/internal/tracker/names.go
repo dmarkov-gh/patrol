@@ -71,6 +71,11 @@ const (
 	// ActContinue goes on with a capped check's rounds, ActAccept takes the change as it stands.
 	ActContinue = "continue"
 	ActAccept   = "accept"
+	// ActDefer parks a part until Resume, or until the item or task its answer names closes.
+	ActDefer = "defer"
+
+	// TaskDone is the task stage that closes a deferred ref.
+	TaskDone = "done"
 
 	// AnswerClosed is the answer key of an ask a new attempt closed unanswered.
 	AnswerClosed = bus.AnswerClosed
@@ -79,6 +84,8 @@ const (
 	NoReviewer = "-none"
 
 	AuthorUser = "user"
+	// AuthorDeputy signs an answer patrol gave on an approver's verdict or by rule, never the user's.
+	AuthorDeputy = "deputy"
 	// AuthorPlanner and AuthorChat sign the comments of a task's planner and research chat.
 	AuthorPlanner = "planner"
 	AuthorChat    = "chat"

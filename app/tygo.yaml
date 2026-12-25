@@ -5,7 +5,7 @@ type_mappings:
 packages:
   - path: patrol/internal/web
     output_path: ../ui/src/api/web.ts
-    include_files: [answer.go, banter.go,banter_rows.go, dashboard.go, dump.go, phoneissue.go, pocketrows.go, record.go, settings.go, stream.go, task.go, useracts.go]
+    include_files: [answer.go, banter.go,banter_rows.go, calls.go, dashboard.go, dump.go, record.go, settings.go, stream.go, task.go, useracts.go]
     enum_style: union
     fallback_type: unknown
     preserve_comments: none
@@ -54,6 +54,12 @@ packages:
 
   - path: patrol/features/docker
     output_path: ../ui/src/api/docker.ts
+    include_files: [views.go]
+    fallback_type: unknown
+    preserve_comments: none
+
+  - path: patrol/features/page
+    output_path: ../ui/src/api/page.ts
     include_files: [views.go]
     fallback_type: unknown
     preserve_comments: none

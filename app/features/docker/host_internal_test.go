@@ -49,7 +49,10 @@ type fakeHost struct {
 	steps   []tracker.Item
 	waiting map[string][]tracker.Item
 	leases  []string
+	work    string
 }
+
+func (h *fakeHost) WorkDir() string { return h.work }
 
 func (h *fakeHost) Store(string) *sdk.Store {
 	if h.db == nil {
@@ -152,6 +155,8 @@ type fakeDocker struct {
 	// startLag leaves docker down after vm start, so the start never settles.
 	startLag bool
 	kind     string
+	// ps is the reply of the container list; docker kill drops its row and its line of containers.
+	ps string
 }
 
 func (f *fakeDocker) exec(_ context.Context, argv []string) ([]byte, error) {
@@ -165,8 +170,12 @@ func (f *fakeDocker) exec(_ context.Context, argv []string) ([]byte, error) {
 	switch {
 	case line == "kind start" || line == "kind stop":
 		return nil, f.moveKindLocked(strings.TrimPrefix(line, "kind "))
+	case line == "docker ps -a --no-trunc --format json":
+		return []byte(f.ps), nil
 	case strings.HasPrefix(line, "docker ps -a"):
 		return []byte(f.kind), nil
+	case strings.HasPrefix(line, "docker kill "):
+		f.ps, f.containers = "", ""
 	case strings.HasPrefix(line, "docker start "):
 		f.kind = strings.ReplaceAll(f.kind, "exited", "running")
 	case strings.HasPrefix(line, "docker stop "):
@@ -261,13 +270,6 @@ func (f *fakeDocker) ran(line string) int {
 	return n
 }
 
-func (f *fakeDocker) none() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	return len(f.calls) == 0
-}
-
 // fakeChecks are the docker and kind checks reading the fake's files.
 func fakeChecks(t *testing.T, dir string) *checks.Registry {
 	t.Helper()
@@ -313,7 +315,7 @@ func standbyRig(t *testing.T, kind bool, edit func(*standby.Config)) *rig {
 
 	f := &fakeDocker{dir: dir}
 	h := &fakeHost{db: db, reg: fakeChecks(t, dir), ready: map[string]bool{}, problems: map[string]string{},
-		waiting: map[string][]tracker.Item{}}
+		waiting: map[string][]tracker.Item{}, work: pp.Work}
 	c := Config{Standby: cfg, Exec: f.exec}
 
 	if kind {

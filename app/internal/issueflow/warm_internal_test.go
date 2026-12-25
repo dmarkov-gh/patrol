@@ -211,9 +211,10 @@ func limitReason(t *testing.T, r *Runner) string {
 	t.Helper()
 
 	in := &flow.Input{Item: tracker.Item{ID: 1 << 40, Kind: tracker.KindIssue}}
-	in.Gates.Slot = r.slotGate(t.Context(), in, tracker.StepChecks, true, false)
+	d := &flow.Decision{Kind: flow.Launch, Step: tracker.StepChecks}
+	in.Gates.Slot = r.slotGate(t.Context(), in, d, true, false)
 
-	return flow.DecideMove(in, &flow.Decision{Kind: flow.Launch, Step: tracker.StepChecks}).Reason
+	return flow.DecideMove(in, d).Reason
 }
 
 // checkWaitingRunUncounted says first's and second's checks fill the limit of 2, and main's waiting run is not counted.
@@ -343,7 +344,7 @@ func landRunner(t *testing.T) (r *Runner, ran *[]string, id, ask int64) {
 			func() { proposeLane(t, r, id, ".claude/agents/coder.md", "rule\n") }
 	}
 
-	ticks(t, r, 6)
+	ticks(t, r, 8)
 
 	asks, err := r.t.Asks(ctx, id)
 	if err != nil || len(asks) != 1 {

@@ -260,7 +260,7 @@ func (t *Tasks) CommitPath(ctx context.Context, path, subject string) error {
 	return t.commitCard(ctx, path, subject)
 }
 
-// DeleteResearch removes tasks/research/SLUG and commits the removal in the _work repo.
+// DeleteResearch removes tasks/research/SLUG with its kept conversation and commits the removal in the _work repo.
 func (t *Tasks) DeleteResearch(ctx context.Context, slug string) error {
 	rel := "tasks/research/" + slug
 	if !workResearch.MatchString(rel) {
@@ -275,6 +275,11 @@ func (t *Tasks) DeleteResearch(ctx context.Context, slug string) error {
 	err := os.RemoveAll(dir)
 	if err != nil {
 		return fmt.Errorf("delete research %s: %w", slug, err)
+	}
+
+	err = t.sessions.DropReport(ctx, slug)
+	if err != nil {
+		return err
 	}
 
 	return t.CommitPath(ctx, rel, "Delete research "+slug)

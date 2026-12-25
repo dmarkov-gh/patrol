@@ -60,6 +60,8 @@ type PartHandler interface {
 	Handler
 	// Shape sets the part's shape before a take; held: it waits.
 	Shape(ctx context.Context, i *tracker.Item) (held bool, err error)
+	// ClaimWaits says the devkube claim needs a read outside the tick, not done yet.
+	ClaimWaits(ctx context.Context, i *tracker.Item) bool
 	ClaimDevkube(ctx context.Context, i *tracker.Item) (held bool, err error)
 	// Question is the ask text and findings of a ship or threads ask; false for another ask.
 	Question(ctx context.Context, in *flow.Input, d *flow.Decision) (string, []contract.Finding, bool)
@@ -73,6 +75,7 @@ type PartHandler interface {
 	// ReadDraft reads what ApplyDraft needs of the forge for the ended draft st; it runs outside the tick.
 	ReadDraft(ctx context.Context, st *tracker.Step, i *tracker.Item)
 	Describe(ctx context.Context, i *tracker.Item)
+	ReadyLinked(ctx context.Context, i *tracker.Item)
 	// ReadInput adds the part's proposals, threads, spec and reviewer pick to in; ReadProposals the proposals alone.
 	ReadInput(ctx context.Context, in *flow.Input) error
 	ReadProposals(ctx context.Context, in *flow.Input) error

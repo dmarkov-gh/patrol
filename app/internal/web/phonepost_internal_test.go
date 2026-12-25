@@ -27,31 +27,34 @@ func (rig *phoneRig) wantNoText(t *testing.T, text string) {
 	}
 }
 
+// A phone's new issue and comment go through the page's own handlers, marked as the phone's, with the page's checks.
 func TestPhonePosts(t *testing.T) {
 	t.Parallel()
 
 	rig := phoneSeeded(t)
-	long := strings.Repeat("ж", phoneLong)
+	long := strings.Repeat("ж", maxSay/2)
 
 	for _, c := range []struct {
 		path, said, action, target string
 		form                       url.Values
 		issue                      int64
 	}{
-		{issueNewPath, fmt.Sprintf("phone issue bug %q", long), actNewIssue, "issue:9", url.Values{"kind": {"bug"}, "text": {" " + long + "\n"}}, 9},
-		{phoneCommentPath, fmt.Sprintf("phone comment 7 %q", long), actComment, "issue:7", url.Values{"text": {" " + long + "\n"}}, 0},
+		{issueNewPath, fmt.Sprintf("phone issue bug %q 0 0", long), actNewIssue, "issue:9", url.Values{"kind": {"bug"}, "text": {" " + long + "\n"}}, 9},
+		{phoneCommentPath, fmt.Sprintf("phone comment 7 %q 0 0", long), actComment, "issue:7", url.Values{"text": {" " + long + "\n"}}, 0},
 	} {
 		rig.wantUnsigned(t, c.path, c.form)
 
 		w := rig.post(t, phoneToken, c.path, c.form)
 
-		var a IssueReply
-		if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil {
-			t.Fatal(err)
+		if w.Code != http.StatusOK || len(rig.desk.said) != 1 || rig.desk.said[0] != c.said {
+			t.Errorf("%s: %d %q, desk %d calls", c.path, w.Code, w.Body.String(), len(rig.desk.said))
 		}
 
-		if w.Code != http.StatusOK || !a.OK || a.Issue != c.issue || len(rig.desk.said) != 1 || rig.desk.said[0] != c.said {
-			t.Errorf("%s: %d %+v, desk %d calls", c.path, w.Code, a, len(rig.desk.said))
+		if c.issue != 0 {
+			var a IssueReply
+			if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil || !a.OK || a.Issue != c.issue {
+				t.Errorf("%s: answer %+v, %v", c.path, a, err)
+			}
 		}
 
 		rig.desk.said = nil
@@ -62,29 +65,24 @@ func TestPhonePosts(t *testing.T) {
 
 	const secret = "keep this out"
 
-	for name, p := range map[string]phonePost{
-		"a long issue":        {issueNewPath, url.Values{"kind": {"bug"}, "text": {long + "ж"}}},
-		"an empty issue":      {issueNewPath, url.Values{"kind": {"bug"}, "text": {" \n"}}},
-		"a bad kind":          {issueNewPath, url.Values{"kind": {"epic"}, "text": {secret}}},
-		"no kind":             {issueNewPath, url.Values{"text": {secret}}},
-		"a level":             {issueNewPath, url.Values{"kind": {"bug"}, "text": {secret}, "level": {"high"}}},
-		"a shape":             {issueNewPath, url.Values{"kind": {"bug"}, "text": {secret}, "shape": {"{}"}}},
-		"a priority":          {issueNewPath, url.Values{"kind": {"bug"}, "text": {secret}, "priority": {"1"}}},
-		"two texts":           {issueNewPath, url.Values{"kind": {"bug"}, "text": {secret, "another"}}},
-		"a long comment":      {phoneCommentPath, url.Values{"text": {long + "ж"}}},
-		"an empty comment":    {phoneCommentPath, url.Values{"text": {""}}},
-		"a comment's level":   {phoneCommentPath, url.Values{"text": {secret}, "level": {"high"}}},
-		"no issue":            {"/patrol/api/issue/x/comment", url.Values{"text": {secret}}},
-		"a settled issue":     {fmt.Sprintf("/patrol/api/issue/%d/comment", settledIssue), url.Values{"text": {secret}}},
-		"a broken text's end": {phoneCommentPath, url.Values{"text": {secret + "\xff"}}},
+	for name, c := range map[string]struct {
+		post phonePost
+		code int
+	}{
+		"a long issue":        {phonePost{issueNewPath, url.Values{"kind": {"bug"}, "text": {long + "ж"}}}, http.StatusBadRequest},
+		"an empty issue":      {phonePost{issueNewPath, url.Values{"kind": {"bug"}, "text": {" \n"}}}, http.StatusBadRequest},
+		"a bad kind":          {phonePost{issueNewPath, url.Values{"kind": {"epic"}, "text": {secret}}}, http.StatusBadRequest},
+		"a long comment":      {phonePost{phoneCommentPath, url.Values{"text": {long + "ж"}}}, http.StatusBadRequest},
+		"no issue":            {phonePost{"/patrol/api/issue/x/comment", url.Values{"text": {secret}}}, http.StatusBadRequest},
+		"a settled issue":     {phonePost{fmt.Sprintf("/patrol/api/issue/%d/comment", settledIssue), url.Values{"text": {secret}}}, http.StatusConflict},
+		"a broken text's end": {phonePost{phoneCommentPath, url.Values{"text": {secret + "\xff"}}}, http.StatusBadRequest},
 	} {
-		w := rig.post(t, phoneToken, p.path, p.form)
-		if w.Code != http.StatusForbidden || len(rig.desk.said) > 0 || strings.Contains(w.Body.String(), secret) {
-			t.Errorf("%s: %d %q, desk %q, want a refusal without the text", name, w.Code, w.Body.String(), rig.desk.said)
+		w := rig.post(t, phoneToken, c.post.path, c.post.form)
+		if w.Code != c.code || len(rig.desk.said) > 0 || strings.Contains(w.Body.String(), secret) {
+			t.Errorf("%s: %d %q, desk %q, want %d without the text", name, w.Code, w.Body.String(), rig.desk.said, c.code)
 		}
 
 		rig.wantNoText(t, secret)
-		rig.wantRefused(t, remote.RefusedAction)
 	}
 }
 

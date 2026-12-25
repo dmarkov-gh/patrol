@@ -9,9 +9,11 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"time"
 
 	"patrol/internal/features"
@@ -47,6 +49,17 @@ func DumpPreview(d *Dump) (func() Dashboard, Desk) {
 	desk.journal, desk.itemKinds = d.Journal, dumpItemKinds(d)
 	if len(d.Journal) == 0 {
 		desk.journal, desk.itemKinds = previewEvents(d.Taken), previewItemKinds()
+	}
+
+	if desk.calls = d.Calls; desk.calls == nil {
+		desk.calls = previewCalls(d.Taken)
+
+		desk.records = maps.Clone(d.Records)
+		if desk.records == nil {
+			desk.records = map[string]*RecordView{}
+		}
+
+		addCallRecords(desk.records, desk.calls.Entries)
 	}
 
 	countBanter(d)
@@ -125,6 +138,15 @@ func (k dumpDesk) Diff(context.Context, string, string, string, string) (*Diff, 
 
 // IssueDiff is overridden too: the fixture's calls the fixture's Diff.
 func (k dumpDesk) IssueDiff(context.Context, int64) (*Diff, error) {
+	return nil, errNoDumpDiff
+}
+
+// ReviewDiff serves the diff the dump stored for a review.
+func (k dumpDesk) ReviewDiff(_ context.Context, id int64) (*Diff, error) {
+	if d := k.dump.ReviewDiffs[strconv.FormatInt(id, 10)]; d != nil {
+		return d, nil
+	}
+
 	return nil, errNoDumpDiff
 }
 

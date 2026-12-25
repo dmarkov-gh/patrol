@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -154,7 +153,7 @@ type IssueAdd struct {
 	Images  []string `short:"i" sep:"none" placeholder:"IMAGE" help:"a png or jpeg, a path from the current directory inside _work/; repeat for more, up to 6"`
 	Parent  IssueID  `placeholder:"ID" help:"file it as a child of this issue"`
 	Level   string   `placeholder:"LEVEL" help:"its queue level: yours outside a session, else a proposal the steward may change; the steward's instructions (instruction list) say which"`
-	Approve []string `sep:"none" placeholder:"BIND:BY" help:"BY approves the work so far at BIND before the issue goes on: after:groom or before:STEP, BY user or an agent, as after:groom:user; repeat for more"`
+	Approve []string `sep:"none" placeholder:"BIND:BY" help:"BY approves the work so far at BIND before the issue goes on: after:groom, before:STEP or before:land, BY user or an agent, as after:groom:user; repeat for more"`
 
 	Message
 }
@@ -208,19 +207,24 @@ func (c *IssueAdd) run(ctx context.Context, a *app.App, who caller) error {
 
 	n.Title, n.Body, _ = strings.Cut(strings.TrimSpace(text), "\n")
 
-	id, err := a.Tracker.File(ctx, &n)
+	blobs := make([]tracker.Blob, 0, len(images))
+	for _, img := range images {
+		blobs = append(blobs, tracker.Blob{Name: img.name, Data: img.data})
+	}
+
+	id, found, err := a.Tracker.FileOnce(ctx, &n, a.Paths.Work, blobs)
 	if err != nil {
 		return err
 	}
 
-	if key, ok := strings.CutPrefix(n.Origin, "task:"); ok {
-		_ = a.Tasks.LogAs(ctx, key, "steward", who.actor(), fmt.Sprintf("filed #%d: %s", id, n.Title))
+	if found {
+		fmt.Printf("#%d already filed for the steward\n", id)
+
+		return nil
 	}
 
-	for _, img := range images {
-		if aerr := attach(ctx, a, id, tracker.ArtShot, img); aerr != nil {
-			return aerr
-		}
+	if key, ok := strings.CutPrefix(n.Origin, "task:"); ok {
+		_ = a.Tasks.LogAs(ctx, key, "steward", who.actor(), fmt.Sprintf("filed #%d: %s", id, n.Title))
 	}
 
 	fmt.Printf("filed #%d for the steward\n", id)
@@ -536,23 +540,6 @@ func readImage(work, file string) (upload, error) {
 	}
 
 	return upload{name: filepath.Base(file), data: data}, nil
-}
-
-// attach stores a file among the issue's files.
-func attach(ctx context.Context, a *app.App, id int64, kind string, u upload) error {
-	dir := filepath.Join(tracker.ItemDir(a.Paths.Work, id), "files")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("issue files: %w", err)
-	}
-
-	dst := filepath.Join(dir, fmt.Sprintf("%d-%s", time.Now().UnixNano(), u.name))
-	if err := os.WriteFile(dst, u.data, 0o600); err != nil {
-		return fmt.Errorf("issue files: %w", err)
-	}
-
-	_, err := a.Tracker.AddArtifact(ctx, &tracker.Artifact{Item: id, Kind: kind, Path: dst, Label: u.name})
-
-	return err
 }
 
 // IssueStaffing is `issue staffing`.

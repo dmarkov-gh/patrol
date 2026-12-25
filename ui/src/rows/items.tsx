@@ -28,6 +28,7 @@ import {
 import { go } from '../lib/route'
 import { asCall } from '../ui/cmd'
 
+import type { Cans } from '../api/web'
 import type { CmdProps } from '../ui/cmd'
 import type { MenuItem } from '../ui/menu'
 import type { ChatRow, MRRow, ReleaseRow, ResearchRow, RolloutRow, TaskRow } from '../lib/types'
@@ -66,6 +67,7 @@ export function inlineItem({ cmd, link, merge, view }: Inline, onMerge?: () => v
     ...(asCall(cmd.cmd, cmd.args) ?? { onSelect: cmd.onPress, sends: true }),
     confirm: cmd.confirm,
     tone: cmd.tone,
+    safe: cmd.safe,
     start: cmd.start,
     disabled,
   }
@@ -80,7 +82,7 @@ export const seenArgs = (t: TaskRow) => (t.seen_id ? { task: t.key, upto: t.seen
 // Release stays mounted through a running or refused release, so its spinner and error stay on the button.
 const releaseSlot = (t: TaskRow) =>
   t.can.release ||
-  !!t.hold?.length ||
+  (!t.closed && !!t.hold?.length) ||
   (['release', 'done'].includes(t.stage ?? '') &&
     (!!t.stopping || (t.act?.cmd === 'release' && t.act.state !== 'done')))
 
@@ -300,6 +302,8 @@ export function mrActions(m: MRRow, onReviewers?: () => void): Acts {
         icon: m.draft ? <GitPullRequest className={i} /> : <GitPullRequestDraft className={i} />,
         cmd: 'mr-draft',
         args: { mr: m.url, draft: !m.draft },
+        // Turning a draft ready tells the reviewers.
+        outward: m.draft ? 'Mark ready?' : 'Mark as draft?',
       },
       m.can.reviewers && {
         label: 'Reviewers',
@@ -323,6 +327,7 @@ export function releaseActions(r: ReleaseRow): Acts {
           icon: <Hash className={i} />,
           label: 'Tag ' + r.next,
           confirm: 'Create ' + r.next + '?',
+          safe: true,
           title: 'Tag ' + r.next,
         },
       },
@@ -349,6 +354,7 @@ export function releaseActions(r: ReleaseRow): Acts {
         cmd: 'tag',
         args: { mr: r.url, minor: true },
         confirm: 'Create a minor tag?',
+        safe: true,
       },
       r.can.untrack && {
         label: 'No release',
@@ -361,8 +367,41 @@ export function releaseActions(r: ReleaseRow): Acts {
   }
 }
 
+// The chats on a finished result: its own conversation, or a new one that knows the result.
+export function resultActs(id: string, kind: 'research' | 'rollout' | 'deep', can?: Cans): Inline[] {
+  return some<Inline>([
+    can?.continue && {
+      key: 'continue',
+      cmd: {
+        cmd: 'result-chat',
+        args: { id, kind },
+        icon: <Play className={i} />,
+        label: 'Continue',
+        start: 'patrol',
+        title: 'Continue the conversation that wrote this result',
+      },
+    },
+    can?.fresh && {
+      key: 'fresh',
+      cmd: {
+        cmd: 'result-chat',
+        args: { id, kind, session: 'new' },
+        icon: <MessageSquareText className={i} />,
+        label: 'Fresh',
+        start: 'patrol',
+        title: 'Open a new chat on this result',
+      },
+    },
+  ])
+}
+
 export function rolloutActions(r: RolloutRow, onReport?: () => void): Acts {
   const id = r.id
+  const chats = resultActs(String(id), 'rollout', r.can).map(a => {
+    const item = inlineItem(a)
+    const label = a.key === 'continue' ? 'Continue chat' : 'New chat'
+    return item && { ...item, label, title: a.cmd?.title }
+  })
   return {
     inline: some<Inline>([
       r.can.now && {
@@ -390,6 +429,7 @@ export function rolloutActions(r: RolloutRow, onReport?: () => void): Acts {
       r.mr_url && { key: 'open', link: { href: r.mr_url, title: "Open the deploy's MR" } },
     ]),
     menu: [
+      ...chats,
       r.can.shell && {
         label: 'Follow the check',
         icon: <SquareTerminal className={i} />,
@@ -418,7 +458,7 @@ export function rolloutActions(r: RolloutRow, onReport?: () => void): Acts {
 
 export function researchActions(r: ResearchRow): Acts {
   return {
-    inline: [],
+    inline: resultActs(r.slug, 'research', r.can),
     menu: [
       {
         label: 'Delete',

@@ -222,6 +222,40 @@ func TestScriptPastTheTimeoutIsLost(t *testing.T) {
 	}
 }
 
+func TestScriptSleptRunIsMarked(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		gauge func(time.Time) time.Duration
+		want  int
+	}{
+		"slept":  {func(time.Time) time.Duration { return 10 * time.Second }, 10},
+		"brief":  {func(time.Time) time.Duration { return 2 * time.Second }, 0},
+		"no nap": {func(time.Time) time.Duration { return 0 }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s, db, root := scriptsIn(t)
+			s.Slept = tc.gauge
+			j, out := checkScript(t, root)
+			write(t, out, "broken", 0o644)
+
+			if r := run(t, s, j); r.Slept != tc.want {
+				t.Fatalf("run slept %d, want %d", r.Slept, tc.want)
+			}
+
+			var stored, payload int
+
+			err := db.QueryRowContext(t.Context(), `SELECT slept, coalesce((SELECT json_extract(payload, '$.slept') FROM event
+				WHERE kind = ?), 0) FROM job_run`, EventFailed).Scan(&stored, &payload)
+			if err != nil || stored != tc.want || payload != tc.want {
+				t.Fatalf("stored %d payload %d want %d: %v", stored, payload, tc.want, err)
+			}
+		})
+	}
+}
+
 func TestLatestSkipsARunningRow(t *testing.T) {
 	t.Parallel()
 

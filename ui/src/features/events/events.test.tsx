@@ -188,29 +188,18 @@ describe('EventsPage', () => {
     expect(getJournal).not.toHaveBeenCalled()
   })
 
-  it('below 64rem opens the record route for an event anchor outside the journal', async () => {
-    const original = globalThis.ResizeObserver
-    class Narrow {
-      constructor(private cb: (entries: { contentRect: { width: number } }[]) => void) {}
-      observe() {
-        this.cb([{ contentRect: { width: 800 } }])
-      }
-      unobserve() {}
-      disconnect() {}
-    }
-    vi.stubGlobal('ResizeObserver', Narrow)
+  it('in Lookout opens the record route for an event anchor outside the journal', async () => {
     try {
       getRecord.mockRejectedValue(new Error('no such record'))
       location.hash = '#/patrol/feature/events/events#event-777'
       const events: Event[] = [{ seq: 1, at: 1_700_000_000, kind: 'step.started', actor: 'steward', text: 'fixed row' }]
       render(
-        <PanelContext.Provider value={false}>
+        <PanelContext.Provider value>
           <EventsPage events={events} agent="" />
         </PanelContext.Provider>,
       )
       await waitFor(() => expect(location.hash).toBe('#/patrol/record/event/777'))
     } finally {
-      vi.stubGlobal('ResizeObserver', original)
       location.hash = ''
     }
   })

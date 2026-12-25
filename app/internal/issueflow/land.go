@@ -44,6 +44,9 @@ func (h landHost) Pull(ctx context.Context, id int64) (*tracker.Pull, error) {
 	return h.r.t.PullOf(ctx, id)
 }
 func (h landHost) PullHeld(ctx context.Context, id int64) error { return h.r.pullHeld(ctx, id) }
+func (h landHost) DeputyHeld(ctx context.Context, id int64) error {
+	return h.r.deputyHeld(ctx, id)
+}
 
 func (h landHost) LaneBase(ctx context.Context, wt string) (string, error) {
 	return h.r.laneBase(ctx, wt)

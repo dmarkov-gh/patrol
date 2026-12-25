@@ -27,12 +27,6 @@ import type { DeliveryRow, SubscriptionRow } from '../../sdk'
 
 const POLL_MS = 10000
 
-export const widgetTitle = (text: string) => <span className="text-[14px] font-bold">{text}</span>
-
-export const countPill = (n: number) => (
-  <span className="rounded-full bg-hover px-2 py-0.5 text-[11px] font-medium text-mute">{n}</span>
-)
-
 // One card row of the Approvals and Bus widgets: a 16px marker, two text lines, the state over its age.
 function WidgetRow({
   marker,
@@ -52,16 +46,16 @@ function WidgetRow({
   return (
     <li
       className={clsx(
-        'grid min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-3 py-2 text-[12.5px]',
+        'grid min-w-0 grid-cols-[16px_minmax(0,1fr)_auto] items-start gap-x-3 py-2 text-12h',
         panel ? 'px-3' : 'px-4',
       )}
     >
       <span className="flex h-5 items-center justify-center">{marker}</span>
       <div className="min-w-0">
         <div className="min-w-0 break-words">{title}</div>
-        {sub && <div className="min-w-0 text-[12px] break-words text-mute">{sub}</div>}
+        {sub && <div className="min-w-0 text-12 break-words text-mute">{sub}</div>}
       </div>
-      <div className="flex flex-col items-end text-right text-[12px] whitespace-nowrap">
+      <div className="flex flex-col items-end text-right text-12 whitespace-nowrap">
         <span>{state}</span>
         {age && <span className="text-faint">{age}</span>}
       </div>
@@ -149,7 +143,7 @@ export function IssueMessages({ id }: { id: number }) {
       head="messages you"
       at={m.at}
     >
-      <Md breaks className="max-w-[60rem] text-[13px] leading-relaxed break-words">
+      <Md breaks className="max-w-[60rem] text-body leading-relaxed break-words">
         {m.blocks?.text?.markdown ?? m.text}
       </Md>
       <div className="flex justify-end">
@@ -183,7 +177,7 @@ export function IssueDeliveries({ id }: { id: number }) {
     },
     POLL_MS,
   )
-  if (err && !data) return <div className="px-1 text-[12px] text-mute">{err}</div>
+  if (err && !data) return <div className="px-1 text-12 text-mute">{err}</div>
   if (!data?.length) return null
   const open = data.filter(l => l.open)
   const settled = data.filter(l => !l.open)
@@ -200,7 +194,7 @@ export function IssueDeliveries({ id }: { id: number }) {
     </>
   )
   return (
-    <Section id="issue-bus" title={widgetTitle('Bus')} count={countPill(data.length)} fixed flush>
+    <Section id="issue-bus" title="Bus" count={data.length} fixed flush>
       {rows}
     </Section>
   )

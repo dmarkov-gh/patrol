@@ -464,13 +464,13 @@ func TestForkScriptEnv(t *testing.T) {
 	run := func(profile string) string {
 		t.Helper()
 
-		file, err := m.ForkScript("rollout:svc:stage:v1:fork", profile, dir, "printenv CLAUDE_CONFIG_DIR", "printenv "+Env)
+		file, err := m.ForkScript("rollout:svc:stage:v1:fork", profile, dir, []string{"printenv", Env}, "printenv CLAUDE_CONFIG_DIR")
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		data, _ := os.ReadFile(file)
-		if strings.Contains(string(data), "session started") || strings.Contains(string(data), "export "+Env) {
+		if strings.Contains(string(data), "session started") {
 			t.Errorf("the script takes over a session: %q", data)
 		}
 
@@ -482,6 +482,7 @@ func TestForkScriptEnv(t *testing.T) {
 	}
 
 	for profile, want := range map[string]string{RoutePatrol: patrolDir, RouteWork: workDir, "": ""} {
+		want = strings.TrimSpace(want + "\nrollout:svc:stage:v1:fork")
 		if got := run(profile); got != want {
 			t.Errorf("profile %q: config dir %q, want %q", profile, got, want)
 		}

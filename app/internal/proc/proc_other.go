@@ -11,10 +11,15 @@ import (
 )
 
 // Descendants is every live process under pid, read from `ps`; nil when it cannot be read.
-func Descendants(pid int) []int {
+func Descendants(pid int) []int { return Trees([]int{pid})[0] }
+
+// Trees is Descendants of each root from one read of `ps`.
+func Trees(roots []int) [][]int {
+	trees := make([][]int, len(roots))
+
 	out, err := exec.Command("ps", "-axo", "pid=,ppid=").Output()
 	if err != nil {
-		return nil
+		return trees
 	}
 
 	parents := map[int]int{}
@@ -28,7 +33,11 @@ func Descendants(pid int) []int {
 		}
 	}
 
-	return treeUnder(pid, parents)
+	for i, root := range roots {
+		trees[i] = treeUnder(root, parents)
+	}
+
+	return trees
 }
 
 // StartTime is when pid started, in Unix microseconds, read from `ps` to the second.

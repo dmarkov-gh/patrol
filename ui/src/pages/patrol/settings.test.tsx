@@ -7,6 +7,11 @@ import { SettingsPage } from './settings'
 
 const runMock = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('../../lib/api', async orig => ({ ...(await orig<typeof import('../../lib/api')>()), run: runMock }))
+const phone = vi.hoisted(() => ({ on: false }))
+vi.mock('../../lib/entry', async orig => ({
+  ...(await orig<typeof import('../../lib/entry')>()),
+  fullPhone: () => phone.on,
+}))
 
 const BOARD = testBoard({
   features: [
@@ -34,6 +39,7 @@ afterEach(() => {
   cleanup()
   localStorage.clear()
   runMock.mockClear()
+  phone.on = false
 })
 
 describe('SettingsPage', () => {
@@ -77,6 +83,16 @@ describe('SettingsPage', () => {
       '#/reviews#sq-rules',
       '#/patrol/feature/remote#page-tailnet',
     ])
+  })
+
+  it('posts the picked text size, and offers none on a paired phone', () => {
+    show()
+    fireEvent.click(block('Text size').getByRole('radio', { name: 'Larger' }))
+    expect(runMock).toHaveBeenLastCalledWith('text-size', { size: 'larger' })
+    cleanup()
+    phone.on = true
+    show()
+    expect(screen.queryByRole('region', { name: 'Text size' })).toBeNull()
   })
 
   it('stores the picked theme as a user choice', () => {

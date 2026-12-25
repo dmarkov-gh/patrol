@@ -235,6 +235,7 @@ func TestStoppedLandCheckWaits(t *testing.T) {
 
 	_, err := r.t.Answer(ctx, ask, "Land", "")
 	noErr(t, err)
+	endLaneStep(t, r, id, tracker.StepChecks, tracker.RolePatrol, tracker.ResPassed)
 
 	before, err := r.t.AllSteps(ctx, id)
 	noErr(t, err)

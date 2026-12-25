@@ -1,16 +1,12 @@
 package tasktracker
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"strings"
-	"sync"
 	"time"
 
 	"patrol/internal/sock"
@@ -28,9 +24,6 @@ const (
 )
 
 const (
-	maxRequest     = 64 << 10
-	maxConns       = 8
-	maxBody        = 16 << 20
 	replyMargin    = 5 * time.Second
 	defaultTimeout = 30 * time.Second
 
@@ -38,11 +31,7 @@ const (
 	refusalNotMine = "not-mine"
 )
 
-var (
-	ErrNoServer = errors.New("no running patrol to read Jira")
-
-	errRequest = errors.New("refused request")
-)
+var errRequest = errors.New("refused request")
 
 type (
 	// Request is one read of `patrol jira`.
@@ -129,98 +118,38 @@ func (r *Request) check() error {
 	return fmt.Errorf("%w: op %q", errRequest, r.Op)
 }
 
-// Wire is how Serve listens and Ask dials; a nil field is the unix socket's own.
-type Wire struct {
-	Listen func(ctx context.Context, path string) (net.Listener, error)
-	Dial   func(ctx context.Context, path string) (net.Conn, error)
-}
-
-// Serve is Wire.Serve on a unix socket.
-func Serve(ctx context.Context, path string, c Tracker, timeout time.Duration) error {
-	return Wire{}.Serve(ctx, path, c, timeout)
-}
-
-// Serve answers the reads of Request on a socket at path until ctx ends.
+// Serve answers the reads of Request over w at path until ctx ends.
 // Each connection waits up to timeout (30s when zero) plus a margin for the tracker.
-func (w Wire) Serve(ctx context.Context, path string, c Tracker, timeout time.Duration) error {
-	listen := w.Listen
-	if listen == nil {
-		listen = sock.Listen
-	}
+func Serve(ctx context.Context, w sock.Wire, path string, c Tracker, timeout time.Duration) error {
+	o := sock.Options{Name: "jira", Timeout: cmp.Or(timeout, defaultTimeout) + replyMargin}
 
-	l, err := listen(ctx, path)
-	if err != nil {
-		return err
-	}
+	return w.Serve(ctx, path, o, func(ctx context.Context, line []byte) []byte {
+		out, _ := json.Marshal(answerLine(ctx, c, line))
 
-	return serve(ctx, l, c, timeout)
+		return out
+	})
 }
 
-func serve(ctx context.Context, l net.Listener, c Tracker, timeout time.Duration) error {
-	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
-	defer stop()
-
-	slots := make(chan struct{}, maxConns)
-
-	var wg sync.WaitGroup
-	defer wg.Wait()
-
-	for {
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-			return nil
-		}
-
-		conn, err := l.Accept()
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-
-			return fmt.Errorf("jira socket: %w", err)
-		}
-
-		wg.Go(func() {
-			defer func() { <-slots }()
-
-			serveConn(ctx, conn, c, timeout)
-		})
+func answerLine(ctx context.Context, c Tracker, line []byte) reply {
+	if line == nil {
+		return reply{Error: fmt.Sprintf("%v: no request line within %d bytes", errRequest, sock.MaxRequest)}
 	}
-}
-
-// serveConn reads one JSON line and writes one JSON line back.
-func serveConn(ctx context.Context, conn net.Conn, c Tracker, timeout time.Duration) {
-	defer func() { _ = conn.Close() }()
-
-	wait := cmp.Or(timeout, defaultTimeout) + replyMargin
-	_ = conn.SetDeadline(time.Now().Add(wait))
-
-	ctx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-
-	var rep reply
-
-	line, err := bufio.NewReader(io.LimitReader(conn, maxRequest)).ReadBytes('\n')
 
 	var r Request
-
-	switch {
-	case err != nil:
-		rep.Error = fmt.Sprintf("%v: no request line within %d bytes", errRequest, maxRequest)
-	case json.Unmarshal(line, &r) != nil:
-		rep.Error = fmt.Sprintf("%v: not a JSON request", errRequest)
-	default:
-		if err = r.check(); err == nil {
-			rep.Out, err = Answer(ctx, c, r)
-		}
-
-		if err != nil {
-			rep = reply{Error: err.Error(), Refusal: refusal(err)}
-		}
+	if json.Unmarshal(line, &r) != nil {
+		return reply{Error: fmt.Sprintf("%v: not a JSON request", errRequest)}
 	}
 
-	_ = json.NewEncoder(conn).Encode(rep) //nolint:errchkjson // a caller gone before the reply reads nothing
+	if err := r.check(); err != nil {
+		return reply{Error: err.Error()}
+	}
+
+	out, err := Answer(ctx, c, r)
+	if err != nil {
+		return reply{Error: err.Error(), Refusal: refusal(err)}
+	}
+
+	return reply{Out: out}
 }
 
 func refusal(err error) string {
@@ -234,38 +163,20 @@ func refusal(err error) string {
 	return ""
 }
 
-// Ask is Wire.Ask on a unix socket.
-func Ask(ctx context.Context, path string, r Request) (string, error) {
-	return Wire{}.Ask(ctx, path, r)
-}
-
-// Ask has the patrol serving path answer r; ErrNoServer when none listens there.
-func (w Wire) Ask(ctx context.Context, path string, r Request) (string, error) {
-	dial := w.Dial
-	if dial == nil {
-		dial = sock.Dial
-	}
-
-	conn, err := dial(ctx, path)
+// Ask has the patrol serving path over w answer r; sock.ErrNoServer when none listens there.
+func Ask(ctx context.Context, w sock.Wire, path string, r Request) (string, error) {
+	line, err := json.Marshal(r)
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNoServer, err)
+		return "", fmt.Errorf("jira socket: %w", err)
 	}
 
-	defer func() { _ = conn.Close() }()
-
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(dl)
-	}
-
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
-	defer stop()
-
-	if err = json.NewEncoder(conn).Encode(r); err != nil {
+	raw, err := w.Ask(ctx, path, line)
+	if err != nil {
 		return "", fmt.Errorf("jira socket: %w", err)
 	}
 
 	var rep reply
-	if err = json.NewDecoder(io.LimitReader(conn, maxBody)).Decode(&rep); err != nil {
+	if err = json.Unmarshal(raw, &rep); err != nil {
 		return "", fmt.Errorf("jira socket: %w", err)
 	}
 

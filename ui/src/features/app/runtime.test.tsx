@@ -3,7 +3,7 @@ import { Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testBoard } from '../../sdk/testing'
-import { DayBlock, RUNTIME_POLL_MS, RuntimeNav, RuntimeReply, RuntimeSection, RuntimeWidget, upText } from './runtime'
+import { DayBlock, RUNTIME_POLL_MS, RuntimeReply, RuntimeSection, RuntimeWidget, upText } from './runtime'
 
 import type { Mock } from 'vitest'
 import type { Entry, Opened, Reading } from '../../sdk'
@@ -62,8 +62,55 @@ const reading: Reading = {
     { label: 'mr.Sync', age_ms: 410, at: '2026-01-01T00:00:00Z', open: false },
   ],
   streams: [
-    { routes: ['*'], open: 2, bytes: 3 * 1024 * 1024, open_s: 7200, per_min: 25 * 1024 },
-    { routes: ['engine', 'mrs'], open: 0, bytes: 1536, open_s: 60, per_min: 512 },
+    {
+      routes: ['*'],
+      open: 2,
+      opens: 3,
+      bytes: 3 * 1024 * 1024,
+      first_bytes: 1024 * 1024,
+      patched_opens: 2,
+      patched_bytes: 4 * 1024,
+      open_s: 7200,
+      per_min: 25 * 1024,
+      patch_bytes: 20 * 1024,
+      keys: [
+        { key: 'tasks', bytes: 12 * 1024 },
+        { key: 'areas', bytes: 3 * 1024 },
+      ],
+      wire: [
+        { key: 'tasks/A-1', bytes: 9 * 1024, sends: 40 },
+        { key: 'areas', bytes: 3 * 1024, sends: 2 },
+      ],
+    },
+    {
+      routes: ['engine', 'mrs'],
+      open: 0,
+      opens: 1,
+      bytes: 1536,
+      first_bytes: 1024,
+      patched_opens: 0,
+      patched_bytes: 0,
+      open_s: 60,
+      per_min: 512,
+      patch_bytes: 0,
+      keys: [],
+      wire: [],
+    },
+    {
+      routes: ['engine', 'mrs'],
+      phone: true,
+      open: 1,
+      opens: 1,
+      bytes: 1024,
+      first_bytes: 512,
+      patched_opens: 0,
+      patched_bytes: 0,
+      open_s: 60,
+      per_min: 256,
+      patch_bytes: 0,
+      keys: [],
+      wire: [],
+    },
   ],
   stream_per_min: 6 * 1024 * 1024,
   builds: {
@@ -212,7 +259,7 @@ describe('RuntimeSection', () => {
     expect(calls(RUNTIME)).toBe(1)
   })
 
-  it('draws the tiles, pools, hold, busy jobs and the top functions', async () => {
+  it('draws the tiles and pools alone, with no lists, day or captures', async () => {
     render(<RuntimeSection />)
     fireEvent.click(screen.getByRole('button', { name: /Runtime/ }))
     await settle()
@@ -224,6 +271,17 @@ describe('RuntimeSection', () => {
     expect(screen.getByText('1 in use · 0 idle · max 1')).toBeTruthy()
     expect(screen.getByText('2 in use · 4 idle · max 8')).toBeTruthy()
     expect(screen.getByText('3 waits · 12ms')).toBeTruthy()
+    expect(screen.getByText('changes/min')).toBeTruthy()
+    expect(screen.queryByText(/Writer holds|Busy now|Queries by caller|Captures ·|Last 24 hours/)).toBeNull()
+    expect(screen.queryByText('pkg.fn0')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Show more/ })).toBeNull()
+    expect(calls(PROFILES)).toBe(0)
+    expect(calls(RUNTIME + '/history')).toBe(0)
+  })
+
+  it('draws the whole goroutine and busy lists in the full widget', async () => {
+    render(<RuntimeWidget mode="full" />)
+    await settle()
     expect(screen.getByText('items.claim')).toBeTruthy()
     expect(screen.getByText('2.3s')).toBeTruthy()
     expect(screen.getByText('Items')).toBeTruthy()
@@ -263,17 +321,33 @@ describe('RuntimeSection', () => {
   it('lists the stream bytes of the full board and of a narrowed route set', async () => {
     render(<RuntimeWidget mode="full" />)
     await settle()
-    expect(screen.getByText('full board').nextElementSibling?.textContent).toBe('25 KB/min · 3 MB total · 2 open')
-    expect(screen.getByText('engine, mrs').nextElementSibling?.textContent).toBe('0.5 KB/min · 1.5 KB total · 0 open')
+    const row = (name: string) => Array.from(screen.getByText(name).parentElement?.children ?? [], c => c.textContent)
+    expect(row('full board').slice(1)).toEqual([
+      '25 KB/min after the first board · 3 MB sent · 2 open',
+      '2h open time · 3 opened · first boards 1 MB sent',
+      '2 opened with a patch · 4 KB sent',
+      'patches raw, before gzip: tasks 12 KB · areas 3 KB · all keys 20 KB',
+      'tasks/A-1 9 KB · sends 40',
+      'areas 3 KB · sends 2',
+    ])
+    expect(row('engine, mrs')).toHaveLength(3)
+    expect(row('phone · engine, mrs')[1]).toBe('0.3 KB/min after the first board · 1 KB sent · 1 open')
   })
 
   it('folds the streams past 5, the full board first and the rest by bytes', async () => {
     const rows = ['a', 'b', 'c', 'd', 'e', '*'].map((name, i) => ({
       routes: [name],
       open: 0,
+      opens: 1,
       bytes: name === '*' ? 1 : i + 10,
+      first_bytes: 0,
+      patched_opens: 0,
+      patched_bytes: 0,
       open_s: 60,
       per_min: 1,
+      patch_bytes: 0,
+      keys: [],
+      wire: [],
     }))
     serve({ ...reading, streams: rows })
     render(<RuntimeWidget mode="full" />)
@@ -341,8 +415,7 @@ describe('RuntimeSection', () => {
   })
 
   it('lists the callers of each pool in the given order, folds after 5 and says none for an idle pool', async () => {
-    render(<RuntimeSection />)
-    fireEvent.click(screen.getByRole('button', { name: /Runtime/ }))
+    render(<RuntimeWidget mode="full" />)
     await settle()
     expect(screen.getByText('Queries by caller · writer')).toBeTruthy()
     expect(screen.getByText('Queries by caller · read')).toBeTruthy()
@@ -384,10 +457,9 @@ describe('RuntimeSection', () => {
   })
 })
 
-describe('captures in RuntimeSection', () => {
+describe('captures in the full RuntimeWidget', () => {
   const openSection = async () => {
-    render(<RuntimeSection />)
-    fireEvent.click(screen.getByRole('button', { name: /Runtime/ }))
+    render(<RuntimeWidget mode="full" />)
     await settle()
   }
 
@@ -478,12 +550,6 @@ describe('captures in RuntimeSection', () => {
     expect(screen.getAllByText(/503/)).toHaveLength(1)
     expect(screen.queryByText('Loading…')).toBeNull()
   })
-
-  it('reads nothing of captures while folded', async () => {
-    render(<RuntimeSection />)
-    await settle()
-    expect(calls(PROFILES)).toBe(0)
-  })
 })
 
 describe('RuntimeWidget', () => {
@@ -512,7 +578,7 @@ describe('RuntimeWidget', () => {
   it('draws the Page part with the stream and the builds, a dash without a build', async () => {
     const view = render(<RuntimeWidget />)
     await settle()
-    expect(screen.getByText('stream/min').previousElementSibling?.textContent).toBe('6 MB')
+    expect(screen.getByText('changes/min').previousElementSibling?.textContent).toBe('6 MB')
     expect(screen.getByText(/^last build/).previousElementSibling?.textContent).toBe('38ms')
     expect(screen.getByText(/^worst/).previousElementSibling?.textContent).toBe('1s')
     expect(screen.queryByText('sec0')).toBeNull()
@@ -615,17 +681,6 @@ describe('the tab numbers', () => {
     const real = await commitsOverTenPolls()
     tabRead.constant = true
     expect(real).toBe(await commitsOverTenPolls())
-  })
-})
-
-describe('RuntimeNav', () => {
-  it('reads the uptime once and never polls', async () => {
-    render(<RuntimeNav />)
-    await settle()
-    await act(() => vi.advanceTimersByTimeAsync(RUNTIME_POLL_MS * 3))
-    expect(fetches).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole('link').getAttribute('href')).toBe('#/patrol/runtime')
-    expect(screen.getByText('up 3h')).toBeTruthy()
   })
 })
 

@@ -106,7 +106,7 @@ function send(line) {
   if (!tab) return notice("patrol is not running · " + line);
   if (board() && !alive()) return notice("patrol is not responding, restart it · " + line);
   const [cmd, target] = line.split(" ");
-  if (!["browse", "panel", "wide", "show", "main-page", "error", "open"].includes(cmd)) setPending({ ...pending(), [target || cmd]: now() });
+  if (!["browse", "panel", "bridge", "lookout", "show", "main-page", "error", "open"].includes(cmd)) setPending({ ...pending(), [target || cmd]: now() });
   const unsent = () => notice("could not send · " + line);
   try {
     const result = cmux(SEND_TEXT, { workspace_id: p.id, surface_id: tab.surfaceId, text: line + "\r" });
@@ -133,7 +133,7 @@ const slim = (w) => w && {
 // cmux draws no images in menu items, so the symbol becomes a glyph in front of the label.
 const GLYPH = { pin: "📌", pencil: "✎", "stop.fill": "■", "arrow.clockwise": "↻", power: "⏻",
   terminal: ">_", "doc.on.doc": "❐", "doc.text": "≡", "xmark.rectangle": "✖", "pause.fill": "‖", "play.fill": "▶",
-  "xmark.octagon": "⊗", book: "❡", "sidebar.right": "◨", "wifi.slash": "⊘", wifi: "◉", globe: "🌐",
+  "xmark.octagon": "⊗", book: "❡", "sidebar.right": "◨", macwindow: "▣", "wifi.slash": "⊘", wifi: "◉", globe: "🌐",
   "arrow.triangle.2.circlepath": "⇄" };
 // An item { id, divider: true } draws a separator.
 function menu(items) {
@@ -164,29 +164,50 @@ const [startedAt, setStartedAt] = signal(0);
 const STARTING = 180;
 const starting = () => !board() && now() - startedAt() < STARTING;
 
+// The title of the workspace a quit patrol leaves to its chats, ChatsTitle in app/internal/cmux/cmux.go.
+const CHATS_TITLE = "chats";
+
+// Closes patrol's workspace; while a session runs beside patrol there, only patrol's own tab.
+function closePatrol() {
+  const { id, agents } = patrol();
+  const own = board()?.surface;
+  if (!own || !(agents ?? []).some((a) => a.status !== "ended" && a.surfaceId && a.surfaceId !== own)) {
+    return cmuxCall("workspace.close", { workspace_id: id, force: true });
+  }
+  cmuxCall("workspace.action", { action: "rename", workspace_id: id, title: CHATS_TITLE });
+  cmuxCall("workspace.action", { action: "set-description", workspace_id: id, description: "" });
+  cmuxCall("surface.close", { surface_id: own });
+}
+
 // A dead patrol's workspace closes and a new one starts in its place; a tap while starting does nothing.
 function startPatrol() {
   if (starting()) return;
-  if (patrol()) cmuxCall("workspace.close", { workspace_id: patrol().id, force: true });
+  if (patrol()) closePatrol();
   setStartedAt(now());
   cmuxCall("workspace.create", { title: "patrol", cwd: ROOT, initial_input: "zsh scripts/start\r", focus: false });
 }
 
-// Without a board, or with a stale one, patrol cannot read commands: only closing its workspace stops it.
+// Without a board, or with a stale one, patrol cannot read commands: only closing its terminal stops it.
 function stopPatrol() {
   if (board() && alive()) return send("stop");
-  cmuxCall("workspace.close", { workspace_id: patrol().id, force: true });
+  closePatrol();
 }
 
 // The card opens as an .md tab, so the terminal is the agent's tab or the first other one.
 const terminalOf = (w) =>
   w.agents?.[0]?.surfaceId ?? (w.tabs ?? []).find((t) => t.surfaceId && !(t.title ?? "").endsWith(".md"))?.surfaceId;
 
-function select(w) {
-  if (!w) return;
+// The workspace as the session on surface has it. Sessions may share patrol's workspace and the one a quit patrol left,
+// so there it is that session's tab and agent alone.
+function ownView(w, surface) {
+  if (!w || !surface || (w.id !== patrol()?.id && w.title !== CHATS_TITLE)) return w;
+  const own = (x) => x.surfaceId === surface;
+  return { ...w, description: undefined, unread: 0, latestPrompt: undefined, tabs: w.tabs.filter(own), agents: w.agents.filter(own) };
+}
+
+function openTerminal(w, surface = terminalOf(w)) {
   cmuxCall("workspace.select", { workspace_id: w.id });
-  const s = terminalOf(w);
-  if (s) cmuxCall("surface.focus", { workspace_id: w.id, surface_id: s });
+  if (surface) cmuxCall("surface.focus", { workspace_id: w.id, surface_id: surface });
 }
 
 function focusSurface(surface) {
@@ -205,17 +226,36 @@ function openFile(title, path) {
   cmuxCall("file.open", { path, workspace_id: w.id, focus: true });
 }
 
-const showPatrol = () => (board()?.surface ? focusSurface(board().surface) : select(patrol()));
+const showPatrol = () => (board()?.surface ? focusSurface(board().surface) : patrol() && openTerminal(patrol()));
 
 const pageOpen = () => alive() && !!board()?.dashboard;
-const wide = () => alive() && !!board()?.wide;
+// Bridge is on while patrol's workspace holds the Bridge tab and the Dock is closed.
+const bridge = () => alive() && !!board()?.bridge_tab && !!board()?.no_dock_page;
 const pick = (route) => alive() && send("show " + route);
 const openDock = (route) => { pick(route); send("panel dock"); };
-// A page row switches no terminal: its page opens in the Dock, or in wide mode in the `patrol wide` workspace, which it
-// brings up.
+// The Bridge tab is on screen while patrol's workspace is selected and it is the focused tab there.
+const bridgeShown = () => {
+  const p = patrol();
+  const id = board()?.bridge_surface;
+  return !!p?.selected && !!id && (p.tabs ?? []).some((t) => t.focused && t.surfaceId === id);
+};
+// The open route as a command argument: `bridge` refuses a raw #.
+const routeArg = () => (litPage() || "patrol").split("/").map(encodeURIComponent).join("/");
+// Where a click of the patrol row's button and of the menu's switch leads; with neither page shown the button opens the
+// Dock (run) and the menu still goes to Bridge (menuRun).
+const viewSwitch = () => {
+  const toBridge = () => send("bridge " + routeArg());
+  if (bridge()) {
+    return bridgeShown() ? { icon: "sidebar.right", label: "Switch to Lookout", run: () => send("lookout " + routeArg()) }
+      : { icon: "macwindow", label: "Show Bridge", run: () => send("bridge") };
+  }
+  if (!board()?.no_dock_page) return { icon: "macwindow", label: "Switch to Bridge", run: toBridge };
+  return { icon: "sidebar.right", menuIcon: "macwindow", label: "Switch to Bridge", tinted: true, run: () => openDock("patrol"), menuRun: toBridge };
+};
+// A page row switches no terminal: its page opens in the Dock, or in Bridge in the Bridge tab.
 const go = (route) => {
   if (!alive()) return;
-  if (wide()) return send("wide " + route);
+  if (bridge()) return send("bridge " + route);
   pick(route);
   if (board()?.no_dock_page) send("panel dock");
 };
@@ -324,7 +364,7 @@ function publishedKey(page, rows) {
   let key = "";
   let longest = 0;
   for (const r of rows.filter((x) => x.shape !== "part")) {
-    // An entry's NAME:SUB is NAME/SUB in the Dock page's report and NAME%2FSUB in the wide tab's.
+    // An entry's NAME:SUB is NAME/SUB or NAME%2FSUB in the page's report.
     const own = r.entry && r.route ? [r.route.replace(":", "/"), r.route.replace(":", "%2F")] : r.route ? [r.route] : [];
     for (const route of r.lit ?? own) {
       if (route.length > longest && (page === route || page.startsWith(route + "/"))) [key, longest] = [r.key, route.length];
@@ -401,9 +441,9 @@ function tabRows(w) {
   });
 }
 
-// The page on screen: the wide tab's while wide mode is on, else the Dock's.
-const litPage = () => (!alive() ? "" : wide() ? board()?.wide_route || board()?.page || "" : board()?.page ?? "");
-const noPage = () => !board()?.dashboard || (!wide() && !!board()?.no_dock_page);
+// The page on screen, which the Dock or the Bridge tab reports.
+const litPage = () => (!alive() ? "" : board()?.page ?? "");
+const noPage = () => !board()?.dashboard || (!!board()?.no_dock_page && !bridge());
 
 // Optimistic workspace edits: each override clears itself once cmux's data agrees.
 const [editTick, setEditTick] = signal(0);
@@ -426,7 +466,7 @@ function liveWorkspaces() {
   return ws;
 }
 
-// The rows under patrol's: its terminal, then every wide and browser workspace, whether patrol lives or not.
+// The rows under patrol's: its terminal, then every browser workspace, whether patrol lives or not.
 // ws has no description: patrol's changes on every beat and would rebuild the row.
 const patrolEntries = computed(() => {
   const ws = liveWorkspaces();
@@ -436,7 +476,6 @@ const patrolEntries = computed(() => {
   const titled = (title) => (w) => w.id !== own && w.title === title;
   return keepPatrol([
     ...rowsOf("terminal", "app", (w) => w.id === own),
-    ...rowsOf("wide", "wide", titled("patrol wide")),
     ...rowsOf("browser", "browser", titled("patrol browser")),
   ]);
 });
@@ -448,7 +487,7 @@ const chatEntries = computed(() => {
   const rows = [];
   for (const s of (board()?.sessions ?? []).filter((x) => x.kind === "chat" && !x.task)) {
     const w = ws.find((x) => x.id === s.workspace);
-    if (w) rows.push({ key: "x:" + s.name, type: "chat", name: s.name, title: s.title ?? "", ws: slim(w) });
+    if (w) rows.push({ key: "x:" + s.name, type: "chat", name: s.name, title: s.title ?? "", ws: ownView(slim(w), s.surface) });
   }
   return keepChats(rows);
 });
@@ -459,7 +498,7 @@ const published = (pick) => (board()?.features ?? []).filter(pick).flatMap((r) =
   const row = { ...r, type: "published" };
   const bound = r.workspace;
   if (!bound) return [row];
-  const w = bound.id && slim((data.workspaces() ?? []).find((x) => x.id === bound.id));
+  const w = bound.id && ownView(slim((data.workspaces() ?? []).find((x) => x.id === bound.id)), bound.surface);
   if (bound.mode === "row") {
     if (!w) return [];
     row.ws = w;
@@ -608,10 +647,9 @@ function patrolRow() {
         ]).fixedSize())),
         Spacer({ minLength: 0 }),
       ]).cursor("pointer").frame({ maxWidth: "infinity" }).layoutPriority(1).onTap(() => { tapPage("patrol"); go("patrol"); }),
-      when(() => alive() && !!board()?.no_dock_page, () => Image("sidebar.right").font(11).color(C.you).padding(5).cornerRadius(7)
-        .background(C.you + "26").hoverBackground("#7f7f7f33").cursor("pointer")
-        .onTap(() => openDock("patrol"))),
-      when(() => alive() && !board()?.no_dock_page, () => iconButton("sidebar.right", () => send("panel hide")).showOnHover()),
+      when(alive, () => Image(() => viewSwitch().icon).font(11).color(() => (viewSwitch().tinted ? C.you : "secondary"))
+        .padding(5).cornerRadius(7).background(() => (viewSwitch().tinted ? C.you + "26" : null))
+        .hoverBackground("#7f7f7f33").cursor("pointer").onTap(() => viewSwitch().run()).frame({ width: 24, height: 24 })),
       HStack({ spacing: 0 }, [
         when(() => slot() === "wait", hourglass),
         when(() => slot() === "start", () => iconButton("power", startPatrol)),
@@ -624,8 +662,9 @@ function patrolRow() {
       .contextMenu(menu(() => [
         pageOpen() && { id: "page", label: "Open the page", icon: "sidebar.right", run: () => openDock("patrol") },
         patrol() && { id: "show", label: "Show the patrol workspace", icon: "terminal", run: showPatrol },
-        alive() && { id: "wide", label: wide() ? "Leave wide mode" : "Wide mode: pages open in patrol wide", icon: "sidebar.right",
-          run: () => send(wide() ? "wide-close" : "wide " + (litPage() || "patrol")) },
+        alive() && { id: "switch", label: viewSwitch().label, icon: viewSwitch().menuIcon ?? viewSwitch().icon,
+          run: () => (viewSwitch().menuRun ?? viewSwitch().run)() },
+        alive() && !board()?.no_dock_page && { id: "hide", label: "Hide the Dock", icon: "xmark.rectangle", run: () => send("panel hide") },
         alive() && !stopping() && !reloading() && { id: "reload", label: updateLabel(), icon: "arrow.clockwise", run: () => send("reload") },
         alive() && !stopping() && { id: "stop", label: "Stop patrol", icon: "stop.fill", run: stopPatrol },
         (!patrol() || dead()) && !starting() && { id: "start", label: "Start patrol", icon: "power", run: startPatrol },
@@ -638,14 +677,12 @@ function patrolRow() {
   ]).frame({ maxWidth: "infinity" });
 }
 
-// The wide and browser rows only select their workspace: select() would focus the shell tab there instead of the browser one.
+// The browser row only selects its workspace: openTerminal() would focus the shell tab there instead of the browser one.
 const PATROL_TAPS = {
-  terminal: () => { showPatrol(); if (!wide()) { tapPage("patrol"); pick("patrol"); } },
-  wide: (id) => (alive() ? send("wide " + (litPage() || "patrol")) : cmuxCall("workspace.select", { workspace_id: id })),
+  terminal: () => { showPatrol(); if (!bridge()) { tapPage("patrol"); pick("patrol"); } },
   browser: (id) => cmuxCall("workspace.select", { workspace_id: id }),
 };
 const PATROL_CLOSES = {
-  wide: (id) => (alive() ? send("wide-close") : closeWorkspace(id)),
   browser: closeWorkspace,
 };
 
@@ -706,12 +743,12 @@ function runAction(row, a) {
   return send(a.command);
 }
 
-// A workspace's own row brings the workspace up and, out of wide mode, its page beside it.
+// A workspace's own row opens its terminal and, out of Bridge, its page beside it.
 function tapPublished(row) {
   if (!row.ws) return runAction(row, row);
   tapTerm(row.key);
-  select(row.ws);
-  if (row.route && !wide()) { tapPage(row.key); pick(row.route); }
+  openTerminal(row.ws);
+  if (row.route && !bridge()) { tapPage(row.key); pick(row.route); }
 }
 
 const numbered = (list) => (list ?? []).map((x, i) => ({ ...x, id: (x.kind ?? "") + i }));
@@ -809,9 +846,10 @@ function chatRow(e) {
     now: e().name,
     tap: () => {
       tapTerm(e().key);
-      select(w());
-      if (e().name.startsWith("chat-agent-")) go("patrol/feature/team/" + e().name.slice("chat-agent-".length));
-      else pick("chats");
+      openTerminal(w());
+      if (bridge()) return;
+      if (!e().name.startsWith("chat-agent-")) return pick("chats");
+      go("patrol/feature/team/" + e().name.slice("chat-agent-".length));
     },
     marks: [bell(w), when(() => isPending(e().name), hourglass)],
     items: () => [{ id: "park", label: "Park for later", icon: "pause.fill", run: () => send("park " + e().name) }],
@@ -894,7 +932,7 @@ function workspaceRow(e) {
     tail: () => [a()?.sinceEpoch ? ago(a().sinceEpoch) : "", tabs() > 1 ? tabs() + " tabs" : ""].filter(Boolean).map((x) => " · " + x).join(""),
     indent: () => indent,
     kind: "both",
-    tap: () => { tapTerm(e().key); select(w()); },
+    tap: () => { tapTerm(e().key); openTerminal(w()); },
     doubleTap: () => setEditingId(w().id),
     marks: [bell(w), when(() => !!w().pinned, () => Image("pin.fill").font(9).color("tertiary").paddingVertical(3))],
     hover: [closeButton(() => closeWorkspace(w().id))],
@@ -977,8 +1015,7 @@ function tabRow(e) {
     .hoverBackground("#7f7f7f1f").frame({ maxWidth: "infinity" }).cursor("pointer")
     .onTap(() => {
       tapTerm("o:" + e().ws);
-      cmuxCall("workspace.select", { workspace_id: e().ws });
-      cmuxCall("surface.focus", { workspace_id: e().ws, surface_id: e().surface });
+      openTerminal({ id: e().ws }, e().surface);
     });
 }
 

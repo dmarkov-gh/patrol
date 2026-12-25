@@ -2,9 +2,11 @@ package patrol
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"patrol/internal/area"
 	"patrol/internal/dashboard"
@@ -144,6 +146,63 @@ func TestSweepJournalsDeadSessions(t *testing.T) {
 	}
 	if !slices.Equal(lines, want) {
 		t.Errorf("journal %q, want %q", lines, want)
+	}
+}
+
+func TestSweepHangsUpClosedChat(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	pp := &paths.Paths{Root: dir, Work: filepath.Join(dir, "_work"), Run: filepath.Join(dir, ".run"), DB: filepath.Join(dir, "patrol.db")}
+
+	db, err := storetest.Open(t, pp)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	profiles := &session.Profiles{Dirs: map[string]session.Profile{"work": {ConfigDir: dir}}}
+	sessions := session.NewWith(pp, db, rolestest.Must(), nil, profiles)
+	// The test is the fake claude's parent: the unreaped zombie makes kill sit out the stop wait.
+	sessions.Configure(&session.Config{StopWait: 10 * time.Millisecond})
+
+	p := &Patrol{manifest: testManifest(), cfg: &Config{Tuning: *DefaultTuning()}, db: db, sessions: sessions, board: dashboard.NewKeeper("", testManifest(), jobSpecs())}
+
+	record := `{"type":"system","subtype":"informational","content":"(code 4090)","timestamp":"` +
+		time.Now().UTC().Format(time.RFC3339Nano) + `"}`
+
+	for _, c := range []struct {
+		name         string
+		busyAt       int64
+		wantSurvived bool
+	}{
+		{"chat-idle", 0, false},
+		{"chat-mid-turn", 2, true},
+	} {
+		s := session.Session{Name: c.name, Kind: session.KindChat, Profile: "work", Cwd: dir, ClaudeID: c.name, Remote: true,
+			PID: fakeClaude(t, t.TempDir()), State: session.StateRunning, StartedAt: 1, BusyAt: c.busyAt}
+		path := s.TranscriptPath(filepath.Join(dir, "projects"))
+
+		if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err = os.WriteFile(path, []byte(record+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		if err = sessions.Put(ctx, &s); err != nil {
+			t.Fatal(err)
+		}
+
+		if err = p.sweepSession(ctx, &s); err != nil {
+			t.Fatal(err)
+		}
+
+		got, gerr := sessions.Get(ctx, c.name)
+		if gerr != nil || got.State != session.StateRunning || got.Alive() != c.wantSurvived {
+			t.Errorf("%s: %+v, %v", c.name, got, gerr)
+		}
 	}
 }
 

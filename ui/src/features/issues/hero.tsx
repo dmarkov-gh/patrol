@@ -44,7 +44,7 @@ import {
   stuckOf,
   tipOf,
   useBoardKey,
-  usePair,
+  usePanel,
   useQueue,
   useSteward,
   useWidth,
@@ -54,6 +54,7 @@ import {
   type Pose,
 } from '../../sdk'
 import { useStewardGroups } from './board'
+import { DeputyTile } from './deputy'
 import { ON_BREAK, StewardStage, type Say } from './stage'
 
 import type { AgentRow, Board, Face, IssueRow, SceneAct, SessionRow, SlotItem, StewardView, Tone } from '../../sdk'
@@ -167,7 +168,6 @@ export function placeCrew(s: SessionRow | undefined, working: IssueRow[], sessio
 
 export function CrewRun({ list, className }: { list: Placed[]; className?: string }) {
   const cap = useWidth() < 480 ? 2 : 3
-  const { paired } = usePair()
   return (
     <span className={clsx('flex items-center gap-0.5', className)}>
       {list.slice(0, cap).map(p => (
@@ -179,7 +179,7 @@ export function CrewRun({ list, className }: { list: Placed[]; className?: strin
           type="button"
           aria-disabled={!p.s || (p.s.call && !sessionPage(p.s)) || undefined}
           onClick={() => {
-            if (p.s) openSession(p.s, paired)
+            if (p.s) openSession(p.s)
           }}
           title={p.tip}
           aria-label={p.tip}
@@ -190,7 +190,7 @@ export function CrewRun({ list, className }: { list: Placed[]; className?: strin
         </motion.button>
       ))}
       {list.length > cap && (
-        <span className="pl-1 text-[11.5px] font-normal text-mute" title={listTip(list.slice(cap).map(p => p.label))}>
+        <span className="pl-1 text-meta font-normal text-mute" title={listTip(list.slice(cap).map(p => p.label))}>
           +{list.length - cap}
         </span>
       )}
@@ -198,8 +198,17 @@ export function CrewRun({ list, className }: { list: Placed[]; className?: strin
   )
 }
 
-// What a working issue is doing: its running step's verb, else its stage.
+// The issues where something runs: an unended step of their attempt, or a landing.
+export const runningOf = (list: IssueRow[]): IssueRow[] =>
+  list.filter(
+    i =>
+      i.flow?.trail?.some(st => st.attempt === i.flow?.attempt && !st.ended) ||
+      (i.state === 'working' && i.stage === 'land' && i.move !== 'user'),
+  )
+
+// What a working issue is doing: its running step's verb, else its stage; with nothing running, its wait.
 function doingVerb(g: IssueRow) {
+  if (!runningOf([g]).length) return g.flow?.slot_wait ? 'waits for a slot' : 'waits'
   const running = g.flow?.trail?.findLast(st => !st.ended)
   return (
     (running && roleInfo(running.role)?.verb) ||
@@ -333,11 +342,7 @@ export function moodOf(running: boolean, c: StewardView, waiting: IssueRow[], bu
 
 type Word = { state: string; tone: Tone }
 
-// A held issue in state working runs no step; with a question open for the user it is not work.
-export const movingOf = (working: IssueRow[], asked: boolean): IssueRow[] =>
-  asked ? working.filter(g => !g.flow?.held) : working
-
-// One of eight state words; never a verb.
+// A state word, never a verb. `working` holds the issues where something runs.
 export function stateOf(
   b: Pick<Board, 'state'>,
   asking: IssueRow[],
@@ -351,7 +356,7 @@ export function stateOf(
   if (running || working.length) return { state: 'working', tone: 'work' }
   if (asked || asking.length)
     return { state: asked || asking.some(i => i.state === 'asking') ? 'asks you' : 'apply', tone: 'you' }
-  return { state: 'idle', tone: 'idle' }
+  return { state: c.held ? 'resting' : 'idle', tone: 'idle' }
 }
 
 // The issue page's lane: the Board's, without its id and title line; none for a closed issue.
@@ -435,6 +440,8 @@ export function Hero({
   const sessions = useBoardKey(x => x.sessions)
   const lead = useBoardKey(x => leaderOf(x, STEWARD))
   const name = useBoardKey(x => leaderName(x, STEWARD))
+  const deputy = useBoardKey(x => x.deputy)
+  const panel = usePanel() // Lookout's Deputy block draws the tile itself
   const b = { state: boardState, sessions }
   const groups = useStewardGroups()
   const [treeOpen, setTreeOpen] = useState(false)
@@ -445,8 +452,8 @@ export function Hero({
   const asked = stuck.some(stewardAsked)
   const kept = (list: IssueRow[]) => (c.held ? list.filter(goesOn) : list)
   const active = kept(working)
-  const moving = movingOf(active, asked)
-  let { state, tone } = stateOf(b, waiting, moving, c, asked)
+  const live = runningOf(c.issues)
+  let { state, tone } = stateOf(b, waiting, live, c, asked)
   const lanes = kept([...working, ...asking.filter(i => i.stage && !inWork(i))])
   const inLane = new Set(lanes.map(g => g.id))
   const laned = new Set(lanes.slice(0, LANES_MAX).map(g => g.id))
@@ -479,7 +486,7 @@ export function Hero({
     tone: idle.tone,
     title: idle.text,
   }
-  const mood = moodOf(running, c, waiting, moving.length + inbox.length + desk.length > 0 || !!talk?.length, asked)
+  const mood = moodOf(running, c, waiting, live.length + inbox.length + desk.length > 0 || !!talk?.length, asked)
   if (demo) [tone, state] = demo.kind === 'idle' ? ['idle', 'idle'] : ['work', 'working']
   return (
     <LeaderHero
@@ -523,6 +530,7 @@ export function Hero({
       form={!demo && formNode}
       asks={!demo && rows.length > 0 && <AskLines rows={rows} laned={laned} />}
       crew={!demo && <Crew scope={{ kind: 'steward' }} />}
+      deputy={!demo && !panel && deputy && <DeputyTile d={deputy} />}
     />
   )
 }

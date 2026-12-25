@@ -30,10 +30,10 @@ import { size } from './disk'
 
 import type { TableInfo, TableRow } from '../../sdk'
 
-const LABEL = 'text-[11px] font-semibold tracking-wide text-mute uppercase'
+const LABEL = 'text-label font-semibold tracking-wide text-mute uppercase'
 const FIGURES_COL = 'w-32 text-right'
 const MORE =
-  'block w-full cursor-pointer border-t border-line px-4 py-1.5 text-left text-[12px] text-mute hover:bg-hover hover:text-fg disabled:cursor-default disabled:opacity-60'
+  'block w-full cursor-pointer border-t border-line px-4 py-1.5 text-left text-12 text-mute hover:bg-hover hover:text-fg disabled:cursor-default disabled:opacity-60'
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -53,12 +53,12 @@ function TableRowLine({ table, r }: { table: string; r: TableRow }) {
       id={anchor}
       data-pick={inList ? anchor : undefined}
       className={clsx(
-        'flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 border-t border-line px-4 py-1.5 pl-11 text-[12px] first:border-t-0',
+        'flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 border-t border-line px-4 py-1.5 pl-11 text-12 first:border-t-0',
         inList && 'cursor-pointer',
         picked && PICKED,
       )}
     >
-      <RecordLink kind={table} id={r.id} href={to} bare />
+      <RecordLink kind={table} id={r.id} href={to} bare row />
       {r.refs.map(ref => (
         <RecordLink key={ref.table + '.' + ref.id} kind={ref.table} id={ref.id} href={recordHref(ref.table, ref.id)} />
       ))}
@@ -157,6 +157,7 @@ function TableLine({ t }: { t: TableInfo }) {
         title={
           <button
             type="button"
+            data-list-row
             aria-expanded={open}
             onClick={() => setOpen(!open)}
             className="block cursor-pointer text-left font-mono after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent focus-visible:after:ring-inset"

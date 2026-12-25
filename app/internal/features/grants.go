@@ -73,11 +73,14 @@ const (
 	OutputTasks = "tasks"
 	// OutputMessageFiles has a message run file issues, jobs and instructions; no block of the schema.
 	OutputMessageFiles = "message_files"
+	// OutputSettings has a run recommend config.yml values, which the user applies or rejects.
+	OutputSettings = "settings"
 )
 
 // BaseOutputs are the outputs every area run has unless a seat drops them.
 func BaseOutputs() []string {
-	return []string{OutputIssues, OutputAsks, OutputJobs, OutputInstructions, OutputSubscribe, OutputMessages}
+	return []string{OutputIssues, OutputAsks, OutputJobs, OutputInstructions, OutputSubscribe, OutputMessages,
+		OutputSettings}
 }
 
 // KnownOutputs are all the outputs of an area run.

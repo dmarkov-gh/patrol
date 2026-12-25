@@ -133,6 +133,17 @@ func tooManyFails(in *Input) (Decision, bool) {
 	return Decision{}, false
 }
 
+// fullFailsInRow is failsInRow for full checks, counted across quick rounds, answered Lands and patrol's own retries.
+func fullFailsInRow(in *Input) int {
+	across := *in
+	across.RetriedAfter = in.OthersRetriedAfter
+	across.Asks = slices.DeleteFunc(slices.Clone(in.Asks), func(a tracker.Ask) bool { return answerAction(&a) == tracker.ActLand })
+
+	full := slices.DeleteFunc(slices.Clone(sinceAnswer(&across)), func(s tracker.Step) bool { return s.Output.Quick })
+
+	return failsInRow(full, tracker.StepChecks)
+}
+
 // failsInRow is how many of the newest rounds of a step failed, counting back to one that did not; a round that failed
 // as main did or could not run counts for neither.
 func failsInRow(steps []tracker.Step, step string) int {

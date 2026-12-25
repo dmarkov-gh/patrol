@@ -23,7 +23,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
-import type { GridSpot, SpotFit } from './spots'
+import type { GridSpot, SpotChip, SpotFit } from './spots'
 
 export type SpotSet = 'patrol' | 'leader' | 'item'
 
@@ -69,7 +69,32 @@ const fit = (min: SpotFit['min'], max: SpotFit['max'], weight: number, alone?: S
   alone,
 })
 
+// The order is that of the folded hero's row: the first kinds stay in sight.
 export const SPOT_KINDS: Record<SpotKindKey, SpotKind> = {
+  run: {
+    label: 'Run',
+    icon: Mail,
+    shows: "the leader's queued messages or open run",
+    reads: ['leaders.queued', 'leaders.running', 'areas.runs'],
+    fit: fit([2, 1], [2, 2], 9),
+    sets: ['leader'],
+  },
+  next: {
+    label: 'Next run',
+    icon: Timer,
+    shows: "the leader's next planned run: the countdown, then the run going",
+    reads: ['leaders.next'],
+    fit: fit([2, 1], [2, 2], 10, [4, 4]),
+    sets: ['leader'],
+  },
+  planner: {
+    label: 'Planner',
+    icon: Building2,
+    shows: 'the planners at work, the ones that ask first, and the research chat that holds a task',
+    reads: ['sessions', 'tasks'],
+    fit: fit([2, 1], [2, 2], 7, [4, 4]),
+    sets: ['leader', 'item'],
+  },
   checks: {
     label: 'Checks',
     icon: Activity,
@@ -118,6 +143,15 @@ export const SPOT_KINDS: Record<SpotKindKey, SpotKind> = {
     fit: fit([2, 1], [2, 2], 2, [4, 4]),
     sets: ['patrol', 'leader'],
   },
+  deliveries: {
+    label: 'Deliveries',
+    icon: MailExclamationPoint,
+    shows:
+      'the deliveries in motion not for the user — just queued, handed to a run or session, a just read or failed one fading, a stuck one marked',
+    reads: ['deliveries'],
+    fit: fit([2, 1], [2, 2], 4, [4, 4]),
+    sets: ['patrol'],
+  },
   power: {
     label: 'Power',
     icon: Power,
@@ -142,22 +176,6 @@ export const SPOT_KINDS: Record<SpotKindKey, SpotKind> = {
     fit: fit([2, 1], [4, 1], 1, [4, 4]),
     sets: ['patrol'],
   },
-  next: {
-    label: 'Next run',
-    icon: Timer,
-    shows: "the leader's next planned run: the countdown, then the run going",
-    reads: ['leaders.next'],
-    fit: fit([2, 1], [2, 2], 10),
-    sets: ['leader'],
-  },
-  run: {
-    label: 'Run',
-    icon: Mail,
-    shows: "the leader's queued messages or open run",
-    reads: ['leaders.queued', 'leaders.running', 'areas.runs'],
-    fit: fit([2, 1], [2, 2], 9),
-    sets: ['leader'],
-  },
   you: {
     label: 'You',
     icon: Hand,
@@ -181,14 +199,6 @@ export const SPOT_KINDS: Record<SpotKindKey, SpotKind> = {
     reads: ['steward.issues'],
     fit: fit([2, 2], [4, 2], 5, [4, 4]),
     sets: ['leader'],
-  },
-  planner: {
-    label: 'Planner',
-    icon: Building2,
-    shows: 'the planners at work, the ones that ask first, and the research chat that holds a task',
-    reads: ['sessions', 'tasks'],
-    fit: fit([2, 1], [2, 2], 7, [4, 4]),
-    sets: ['leader', 'item'],
   },
   workers: {
     label: 'Workers',
@@ -230,15 +240,6 @@ export const SPOT_KINDS: Record<SpotKindKey, SpotKind> = {
     fit: fit([2, 1], [2, 2], 2, [4, 4]),
     sets: ['item'],
   },
-  deliveries: {
-    label: 'Deliveries',
-    icon: MailExclamationPoint,
-    shows:
-      'the deliveries in motion not for the user — just queued, handed to a run or session, a just read or failed one fading, a stuck one marked',
-    reads: ['deliveries'],
-    fit: fit([2, 1], [2, 2], 4, [4, 4]),
-    sets: ['patrol'],
-  },
   mrevents: {
     label: 'MR events',
     icon: GitMerge,
@@ -266,11 +267,12 @@ export function spotSet(set: SpotSet): SpotKindKey[] {
   return KINDS.filter(k => SPOT_KINDS[k].sets.includes(set)).sort(byWeight)
 }
 
-// A grid spot of a kind: its label, icon and size from the registry, unless `o` overrides them for one scene.
+// A grid spot of a kind: its label, icon and size from the registry, unless `o` overrides them for one scene, and
+// `chip`, what the folded hero's row says of it.
 export function spotOf(
   kind: SpotKindKey,
   node: ReactNode,
-  o: { key?: string; label?: string; icon?: LucideIcon; fit?: SpotFit; busy?: boolean } = {},
+  o: { key?: string; label?: string; icon?: LucideIcon; fit?: SpotFit; busy?: boolean; chip?: SpotChip } = {},
 ): GridSpot {
   const k = SPOT_KINDS[kind]
   return {
@@ -280,5 +282,7 @@ export function spotOf(
     label: o.label ?? k.label,
     node,
     busy: o.busy,
+    rank: KINDS.indexOf(kind),
+    chip: o.chip,
   }
 }

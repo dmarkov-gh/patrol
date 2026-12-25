@@ -22,6 +22,7 @@ export interface Run {
   error?: string;
   fault?: string;
   area_run?: number /* int64 */;
+  slept?: number /* int */;
 }
 export interface Page {
   runs: Run[];
@@ -41,6 +42,7 @@ export interface Scripts {
   Spool: string;
   Now: unknown;
   Sup?: unknown /* supervise.Node */;
+  Slept: unknown;
 }
 export interface Detached {
   ID: number /* int64 */;

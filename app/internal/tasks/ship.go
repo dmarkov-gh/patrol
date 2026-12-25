@@ -136,7 +136,7 @@ func (t *Tasks) shipRow(ctx context.Context, repo, branch, mr, me string) (ShipR
 		row.Mode = modeReview
 	}
 
-	if row.Rebase, err = t.rebaseRequested(ctx, repo, branch); err != nil {
+	if row.Rebase, err = t.RebaseRequested(ctx, repo, branch); err != nil {
 		return row, err
 	}
 

@@ -76,13 +76,14 @@ export function FeaturesView({ b, view }: { b: Board; view: FeaturesMode }) {
           value={q}
           onChange={e => setQ(e.target.value)}
           aria-label="Search features"
+          data-page-search
           placeholder="Name, state, lead or expert"
-          className="h-7 flex-1 bg-transparent text-[12.5px] outline-none"
+          className="h-7 flex-1 bg-transparent text-12h outline-none"
         />
-        {q && <span className="text-[11.5px] text-faint tabular-nums">{shown + '/' + all.length}</span>}
+        {q && <span className="text-meta text-faint tabular-nums">{shown + '/' + all.length}</span>}
       </div>
       {view === 'cards' && all.length > 0 && shown === 0 ? (
-        <div className="px-3 py-3 text-[12.5px] text-faint">Nothing matches.</div>
+        <div className="px-3 py-3 text-12h text-faint">Nothing matches.</div>
       ) : (
         <FeaturesBody b={b} mode={view} q={q} />
       )}

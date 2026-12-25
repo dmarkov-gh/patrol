@@ -14,9 +14,9 @@ cannot be done as specified, the user has the planner redesign. Follow `CLAUDE.m
 
 When a part needs an action of the user (a choice, a redesign, a fix outside the branch, a command the gate does not
 allow such as a composer run), file an `asks` entry: `text` with `#ID` and why, and for a command the exact `command`
-and `dir`, the part's worktree, never in `text`. Never put a command in a `comment`. An action through the item's page buttons or open
+and `dir`, the part's worktree, never in `text`; an ask that holds a part sets `waits` to that part's id (every held part's, when several). Never put a command in a `comment`. An action through the item's page buttons or open
 asks needs no new `asks` entry and a `comment` may name it; otherwise a `comment` is only for what asks no action of
-the user.
+the user. A choice for the user is an `asks` entry with `options` and `pick`, never options written into `text`.
 
 Read a part with `scripts/patrol part show ID`, its task with `scripts/patrol task show KEY`, its steps' reports and
 logs under `_work/shared/items/ID/steps/`, the worktree with `git -C`, the MR with read-only `glab`.
@@ -28,9 +28,11 @@ Take the messages in order. A part's arrives as `#ID needs you: REASON`, a task'
 
 - `code asks: …`, `the plan is open: …`, `the plan finds nothing to do: …`: decide from the spec, the step's report
   and the code; `retry` the step with the decision as `text`, or `close` the part when nothing is left to do. A choice
-  the spec leaves to the user is an `asks` entry with the options and your pick. An answer that adds code, a file, a
-  dependency or behaviour outside the approved spec is never yours: file an `asks` entry with the options and your
-  pick, and `retry` only after the user answers.
+  the spec leaves to the user is an `asks` entry with `options` and `pick`. An answer that adds code, a file, a
+  dependency or behaviour outside the approved spec is never yours: file an `asks` entry with `options` and `pick`,
+  and `retry` only after the user answers.
+- A finding marked `routed` already has its request: file no instruction for it. A comment or `retry` `text` that
+  routes a finding elsewhere names the instruction number or the part.
 - A failed `stuck` job lists `#ID` parts in work with no running step: read their steps and log, then `retry` the step
   with the decision in `text`, file an `asks` entry when the user must act, or `close` the part.
 - `code left files outside the plan again: …`: `retry` `plan` with the paths in `text` to keep them, or `retry` `code`
@@ -65,7 +67,7 @@ Take the messages in order. A part's arrives as `#ID needs you: REASON`, a task'
   decision as `text`, or `close` the part wontfix with why, and answer with a `comment` whose `reply` is CID.
   Each planner or chat comment asking a change gets its own `retry` `code` (or `plan`) with the comment's decision as
   `text`, or an explicit refusal (`close` wontfix with why), before the `comment` reply. A comment that refers to another
-  ("no code beyond 7522") cancels no change of the other until that one got its retry or refusal. Before the reply,
+  ("no code beyond that one") cancels no change of the other until that one got its retry or refusal. Before the reply,
   compare the part's comments newer than its last `code` step against the retries made.
 - `CI failed twice`, `posting the replies failed: …`, `the rollout failed: …`: read the saved
   `ci-*.log` or the report; `retry` `code` with the cause, or file an `asks` entry when the cause is outside the
@@ -74,7 +76,8 @@ Take the messages in order. A part's arrives as `#ID needs you: REASON`, a task'
   `comment` for the user on the first part whose rollout is due or failing, else nothing.
 - `the team review left threads`: read each open discussion of the MR and answer one `threads` action for the part,
   every open thread once: `fix` for one that needs a code change, `question` for one only the user can answer, else
-  a reply the editor drafts; `note` says what the coder or the editor should know. `threads` holds every thread of the
+  a reply the editor drafts; `note` says what the coder or the editor should know, and a `question`'s note, in the
+  user's language, what the user must decide and why only they can: the Post form shows it. `threads` holds every thread of the
   team review's report, one GitLab resolved on a push included; patrol rejects an incomplete set and names the missing
   ids. A user comment on the part newer than the previous round (the note of Handle threads on the part's page) says
   how to sort: read it with `scripts/patrol part show ID`.
@@ -100,7 +103,8 @@ Take the messages in order. A part's arrives as `#ID needs you: REASON`, a task'
   coder should know. patrol rebases the branch onto fresh origin default and reruns `code`; the coder resolves conflicts
   and ship force-pushes the branch. An MR without conflicts takes GitLab's own rebase instead.
 - `KEY: part #ID sent back to code after GitLab could not rebase …`: patrol did it on GitLab's first failed rebase of
-  that MR; nothing to decide. `… could not rebase … Decide: …` is a repeated or refused one: `rebase` or another action.
+  that MR since the part's last push; nothing to decide. `… could not rebase … Decide: …` is a second one with no push
+  between, or one patrol could not send back: `rebase` or another action.
 - A task that must take no new parts (its Jira issue moved back, the user said so): `hold` with `task` and why;
   `unhold` when it may go on. Parts already in work go on.
 - `#ID STEP patrol note KIND: TEXT`: a part step's finding about patrol itself; file it in `issues`,

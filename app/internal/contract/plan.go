@@ -263,8 +263,9 @@ func (p *Plan) check() error {
 	return nil
 }
 
-// Outside is a verified blocker for each changed file the plan does not name; a derived file never counts.
-func Outside(changed, planned []string, generated map[string][]string) []Finding {
+// Outside is a verified blocker for each changed file the plan does not name; a derived file never counts, and a
+// planned directory covers only the files coverable allows.
+func Outside(changed, planned []string, generated map[string][]string, coverable func(string) bool) []Finding {
 	if len(planned) == 0 {
 		return nil
 	}
@@ -272,7 +273,7 @@ func Outside(changed, planned []string, generated map[string][]string) []Finding
 	var out []Finding
 
 	for _, f := range changed {
-		if !isPlanned(f, planned) && !derived(f, generated) {
+		if !isPlanned(f, planned, coverable) && !derived(f, generated) {
 			out = append(out, Finding{Check: CheckPlan, Severity: SeverityBlocker, Path: f, Confidence: maxConfidence,
 				Verified: true, Text: "changes a file outside the plan", Fix: "revert it, or have the plan name it"})
 		}
@@ -295,9 +296,11 @@ var stampPrefix = regexp.MustCompile(`^\d{8}_?\d{6}_`)
 
 var plannedPrefix = regexp.MustCompile(`^(?:\d{8}_?\d{6}|YYYYMMDD_?HHMMSS|<[^>/]*>)_`)
 
-// isPlanned tells a file the plan names, or one differing only in its timestamp, `YYYYMMDDHHMMSS_` or `<placeholder>_`.
-func isPlanned(f string, paths []string) bool {
-	if slices.Contains(paths, f) {
+// isPlanned tells a file the plan names, a coverable one under a directory it names, or one differing only in its
+// timestamp, `YYYYMMDDHHMMSS_` or `<placeholder>_`.
+func isPlanned(f string, paths []string, coverable func(string) bool) bool {
+	under := func(p string) bool { return strings.HasPrefix(f, strings.TrimSuffix(p, "/")+"/") }
+	if slices.Contains(paths, f) || slices.ContainsFunc(paths, under) && coverable(f) {
 		return true
 	}
 

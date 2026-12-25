@@ -23,7 +23,7 @@ func authors() []string {
 }
 
 func actions() []string {
-	return []string{ActLand, ActApprove, ActRework, ActDrop, ActReply, ActShip, ActPost, ActDone, ActContinue, ActAccept}
+	return []string{ActLand, ActApprove, ActRework, ActDrop, ActReply, ActShip, ActPost, ActDone, ActContinue, ActAccept, ActDefer}
 }
 
 func artKinds() []string { return []string{ArtShot, ArtMockup, ArtProposed, ArtLog, ArtDoc} }
@@ -42,7 +42,10 @@ type Ask struct {
 	Answered   int64    `json:"answered,omitempty"`
 	AnswerKey  string   `json:"answer_key,omitempty"`
 	AnswerText string   `json:"answer_text,omitempty"`
-	Tree       string   `json:"-"` // the change hash a phone's Land holds for; empty for an answer from the Mac
+	Tree       string   `json:"-"` // the change hash a phone's or the deputy's Land holds for; empty for an answer from the Mac
+	// By is who answered, AuthorUser or AuthorDeputy, and Basis whose verdicts the deputy's answer rests on.
+	By    string   `json:"answered_by,omitempty"`
+	Basis []string `json:"basis,omitempty"`
 	// Findings are the notes a ship ask puts to the user's fix or accept pick, one each.
 	Findings []contract.Finding `json:"findings,omitempty"`
 }
@@ -181,18 +184,12 @@ func switchOK(opts []Option, k int) bool {
 
 // Answer records the user's option, with any text, on an open ask; it returns the option.
 func (s *Store) Answer(ctx context.Context, askID int64, key, text string) (Option, error) {
-	return s.AnswerPicked(ctx, askID, key, text, nil)
+	return s.AnswerPicked(ctx, askID, key, text, nil, nil)
 }
 
-// AnswerPicked is Answer that also journals the findings the user accepted with the answer.
-func (s *Store) AnswerPicked(ctx context.Context, askID int64, key, text string, accepted []contract.Finding) (Option, error) {
-	return s.answer(ctx, askID, &answerOf{key: key, text: text, accepted: accepted})
-}
-
-// answerOf is the user's answer as an ask stores it.
-type answerOf struct {
-	key, text, tree string
-	accepted        []contract.Finding
+// AnswerPicked is Answer that also journals the findings the user picked to fix and those accepted.
+func (s *Store) AnswerPicked(ctx context.Context, askID int64, key, text string, fixed, accepted []contract.Finding) (Option, error) {
+	return s.answer(ctx, askID, &answerOf{by: AuthorUser, key: key, text: text, fixed: fixed, accepted: accepted})
 }
 
 func (s *Store) answer(ctx context.Context, askID int64, a *answerOf) (Option, error) {
@@ -208,8 +205,19 @@ func (s *Store) answer(ctx context.Context, askID int64, a *answerOf) (Option, e
 
 		picked = opt
 
+		if cerr := a.allowed(ctx, t, &picked); cerr != nil {
+			return cerr
+		}
+
 		if cerr := checkText(&picked, text); cerr != nil {
 			return cerr
+		}
+
+		ref := ""
+		if picked.Action == ActDefer {
+			if ref, err = t.deferRef(ctx, item, text); err != nil {
+				return err
+			}
 		}
 
 		_, err = bus.AnswerQuestion(ctx, t.Tx, askID, t.at)
@@ -228,54 +236,26 @@ func (s *Store) answer(ctx context.Context, askID int64, a *answerOf) (Option, e
 			}
 		}
 
-		err = t.log(ctx, EventAnswered, AuthorUser, item, 0, map[string]any{keyAsk: askID, "key": a.key, "action": picked.Action})
+		err = t.log(ctx, EventAnswered, a.by, item, 0, a.event(askID, picked.Action))
 		if err != nil {
 			return err
 		}
 
-		if len(a.accepted) > 0 {
-			err = t.log(ctx, EventFindings, AuthorUser, item, 0, map[string]any{keyAsk: askID, "findings": a.accepted})
+		if len(a.fixed)+len(a.accepted) > 0 {
+			err = t.log(ctx, EventFindings, a.by, item, 0, map[string]any{keyAsk: askID, "findings": a.accepted, "fix": a.fixed})
 			if err != nil {
 				return err
 			}
 		}
 
-		if rerr := t.replyAnswer(ctx, item, askID, &picked, text, a.tree); rerr != nil {
+		if rerr := t.replyAnswer(ctx, item, askID, &picked, a, text); rerr != nil {
 			return rerr
 		}
 
-		return t.handBack(ctx, item, askID, picked.Action)
+		return t.handBack(ctx, item, askID, a.by, picked.Action, ref)
 	})
 
 	return picked, err
-}
-
-// replyAnswer writes the answer as a read reply to the item's leader, which the flow acts on through handBack.
-func (t *txn) replyAnswer(ctx context.Context, item, askID int64, o *Option, text, tree string) error {
-	kind, _, err := t.kindState(ctx, item)
-	if err != nil {
-		return err
-	}
-
-	body := o.Label
-	if text != "" {
-		body += ": " + text
-	}
-
-	said := map[string]string{"text": text}
-	if tree != "" {
-		said["tree"] = tree
-	}
-
-	payload, err := json.Marshal(said)
-	if err != nil {
-		return fmt.Errorf("reply payload: %w", err)
-	}
-
-	_, err = bus.Reply(ctx, t.Tx, &bus.ReplyRow{At: t.at, Channel: bus.ChannelRun, From: AuthorUser, To: LeaderOf(kind),
-		Body: body, Key: o.Key, Item: item, ReplyTo: askID, Payload: string(payload), Transport: bus.TransportRead})
-
-	return err
 }
 
 func checkText(o *Option, text string) error {
@@ -306,11 +286,16 @@ func (t *txn) setReviewer(ctx context.Context, item int64, o *Option, text strin
 	return nil
 }
 
-// handBack returns an asking item to the flow, an issue via a free slot unless slotless; an intake reply reruns its step.
-func (t *txn) handBack(ctx context.Context, item, askID int64, action string) error {
+// handBack returns an item asking until by answered to the flow, an issue via a free slot unless slotless; an intake
+// reply reruns its step and a deferral waits on ref.
+func (t *txn) handBack(ctx context.Context, item, askID int64, by, action, ref string) error {
 	kind, st, err := t.kindState(ctx, item)
 	if err != nil || st != StateAsking {
 		return err
+	}
+
+	if action == ActDefer {
+		return t.setState(ctx, item, by, StateWaiting, Waiting{Reason: WaitDeferred, Ref: ref})
 	}
 
 	back := func() error {
@@ -321,11 +306,11 @@ func (t *txn) handBack(ctx context.Context, item, askID int64, action string) er
 			}
 
 			if !free {
-				return t.setState(ctx, item, AuthorUser, StateWaiting, Waiting{Reason: WaitSlot})
+				return t.setState(ctx, item, by, StateWaiting, Waiting{Reason: WaitSlot})
 			}
 		}
 
-		return t.setState(ctx, item, AuthorUser, StateWorking, Waiting{})
+		return t.setState(ctx, item, by, StateWorking, Waiting{})
 	}
 
 	if action != ActReply {
@@ -341,11 +326,11 @@ func (t *txn) handBack(ctx context.Context, item, askID int64, action string) er
 		return back()
 	}
 
-	if serr := t.setState(ctx, item, AuthorUser, StateNew, Waiting{}); serr != nil {
+	if serr := t.setState(ctx, item, by, StateNew, Waiting{}); serr != nil {
 		return serr
 	}
 
-	return t.markRetried(ctx, item, AuthorUser, step)
+	return t.markRetried(ctx, item, by, step)
 }
 
 // slotless says the answer starts no step that takes a slot: a land, a drop, or a mockup-only issue's approved mockup.
@@ -439,10 +424,16 @@ func (s *Store) AskItem(ctx context.Context, askID int64) (int64, error) {
 // askOfQuestion is the ask a question row of an item reads as.
 func askOfQuestion(x *bus.Question) (Ask, error) {
 	a := Ask{ID: x.ID, Item: x.Item, Step: x.Step, At: x.At, Question: x.Body, Answered: x.Answered, AnswerKey: x.AnswerKey,
-		AnswerText: x.ReplyText, Tree: x.ReplyTree}
+		AnswerText: x.ReplyText, Tree: x.ReplyTree, By: x.ReplySender}
 
 	if err := json.Unmarshal([]byte(x.Options), &a.Options); err != nil {
 		return Ask{}, fmt.Errorf("ask %d: %w", a.ID, err)
+	}
+
+	if x.ReplyBasis != "" {
+		if err := json.Unmarshal([]byte(x.ReplyBasis), &a.Basis); err != nil {
+			return Ask{}, fmt.Errorf("ask %d basis: %w", a.ID, err)
+		}
 	}
 
 	if x.Findings != "" {
@@ -644,6 +635,9 @@ type Action struct {
 	Delay      string `json:"delay,omitempty"`
 	Due        int64  `json:"due,omitempty"` // when a check runs, once its bind is met
 	Tried      string `json:"tried,omitempty"`
+	// On is the event a check waits for, Seen how many of its count came.
+	On   *EventBind `json:"on,omitempty"`
+	Seen int        `json:"seen,omitempty"`
 }
 
 func firstReply(th *bus.Thread) bus.Thread {
@@ -686,7 +680,7 @@ func askOf(th *bus.Thread) (Ask, error) {
 			a.AnswerKey = keys[0]
 		}
 
-		a.AnswerText = textOf(&r)
+		a.AnswerText, a.By, a.Basis = textOf(&r), r.Sender, basisOf(&r)
 	}
 
 	return a, nil
@@ -709,12 +703,14 @@ func actionOf(th *bus.Thread) (Action, error) {
 	a := Action{ID: th.ID, At: th.At, AnsweredAt: th.Ended, Text: th.Body, State: openAction}
 
 	var carried struct {
-		Command string `json:"command"`
-		Dir     string `json:"dir"`
-		Bind    string `json:"bind"`
-		Delay   string `json:"delay"`
-		Due     int64  `json:"due"`
-		Tried   string `json:"tried"`
+		Command string     `json:"command"`
+		Dir     string     `json:"dir"`
+		Bind    string     `json:"bind"`
+		Delay   string     `json:"delay"`
+		Due     int64      `json:"due"`
+		Tried   string     `json:"tried"`
+		On      *EventBind `json:"on"`
+		Seen    []int64    `json:"seen"`
 	}
 
 	if err := json.Unmarshal([]byte(th.Payload), &carried); err != nil {
@@ -723,6 +719,7 @@ func actionOf(th *bus.Thread) (Action, error) {
 
 	a.Command, a.Dir, a.Bind, a.Delay, a.Due, a.Tried = carried.Command, carried.Dir, carried.Bind, carried.Delay, carried.Due,
 		carried.Tried
+	a.On, a.Seen = carried.On, len(carried.Seen)
 
 	if th.Recipient != AuthorUser {
 		a.Agent = th.Recipient
@@ -847,13 +844,13 @@ func scanIDs(rows *sql.Rows, what string) ([]int64, error) {
 // commentSettle is how long a comment waits before it is filed, as its files land after its row.
 const commentSettle = 10 * time.Second
 
-// FollowUp is the issue Child filed from user comment Comment on the settled issue Parent.
+// FollowUp is the issue Child filed from user comment Comment on the landed, done or wontfix issue Parent.
 type FollowUp struct{ Parent, Comment, Child int64 }
 
-// FileFollowUps files a child issue of each settled unanswered user comment on a done or wontfix issue, one transaction each.
+// FileFollowUps files a child issue of each settled unanswered user comment on a landed, done or wontfix issue, one transaction each.
 func (s *Store) FileFollowUps(ctx context.Context) ([]FollowUp, error) {
-	rows, err := bus.UnansweredComments(ctx, s.db, []string{string(StateDone), string(StateWontfix)}, AuthorUser,
-		s.now().Add(-commentSettle).Unix())
+	rows, err := bus.UnansweredComments(ctx, s.db, []string{string(StateLanded), string(StateDone), string(StateWontfix)},
+		AuthorUser, s.now().Add(-commentSettle).Unix())
 	if err != nil {
 		return nil, fmt.Errorf("follow-ups: %w", err)
 	}
@@ -931,23 +928,30 @@ func (s *Store) AddArtifact(ctx context.Context, a *Artifact) (int64, error) {
 	var id int64
 
 	err := s.change(ctx, func(t *txn) error {
-		err := t.touch(ctx, a.Item)
-		if err != nil {
-			return err
-		}
+		var err error
 
-		res, err := t.ExecContext(ctx, `INSERT INTO item_artifact (item, step, comment, ask, kind, path, label, at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, a.Item, nullID(a.Step), nullID(a.Comment), nullID(a.Ask), a.Kind, a.Path, a.Label, t.at)
-		if err != nil {
-			return fmt.Errorf("artifact: %w", err)
-		}
+		id, err = t.addArtifact(ctx, a)
 
-		id, _ = res.LastInsertId()
-
-		return t.log(ctx, EventArtifact, RolePatrol, a.Item, a.Step, map[string]any{"artifact": id, keyKind: a.Kind})
+		return err
 	})
 
 	return id, err
+}
+
+func (t *txn) addArtifact(ctx context.Context, a *Artifact) (int64, error) {
+	if err := t.touch(ctx, a.Item); err != nil {
+		return 0, err
+	}
+
+	res, err := t.ExecContext(ctx, `INSERT INTO item_artifact (item, step, comment, ask, kind, path, label, at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, a.Item, nullID(a.Step), nullID(a.Comment), nullID(a.Ask), a.Kind, a.Path, a.Label, t.at)
+	if err != nil {
+		return 0, fmt.Errorf("artifact: %w", err)
+	}
+
+	id, _ := res.LastInsertId()
+
+	return id, t.log(ctx, EventArtifact, RolePatrol, a.Item, a.Step, map[string]any{"artifact": id, keyKind: a.Kind})
 }
 
 // Artifacts is the item's files, oldest first.

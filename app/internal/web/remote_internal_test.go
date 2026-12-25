@@ -138,6 +138,7 @@ func TestTailnetRefusesAll(t *testing.T) {
 		reason                     string
 	}{
 		{name: "forged login, no token", host: tailnetHost, target: "/patrol/api/board", head: forged, reason: remote.RefusedPaired},
+		{name: "unpaired read route", host: tailnetHost, target: "/patrol/api/config", head: forged, reason: remote.RefusedPaired},
 		{name: "desktop cookie", host: tailnetHost, target: "/patrol/api/board", head: forged, cookie: true,
 			reason: remote.RefusedPaired},
 		{name: "k key", host: tailnetHost, target: stream + "?k=preview-key", head: forged, reason: remote.RefusedPaired},
@@ -499,8 +500,8 @@ func forgetDropsStream(t *testing.T, s *Server, dev *http.Cookie) {
 	})
 }
 
-// forgetSelf pairs two phones and has the first, which has a passkey, forget itself, whatever id it posts; it answers
-// that phone's cookie.
+// forgetSelf pairs two phones and has the first, which has a passkey, forget itself after its forget of the other is
+// refused; it answers that phone's cookie.
 func forgetSelf(t *testing.T, s *Server, db *sql.DB, secrets *[]string) *http.Cookie {
 	t.Helper()
 
@@ -509,6 +510,12 @@ func forgetSelf(t *testing.T, s *Server, db *sql.DB, secrets *[]string) *http.Co
 
 	list, _ := s.tail.devices.View(t.Context())
 	form := url.Values{"t": {s.TailnetToken(remote.TransportServe)}, "id": {strconv.FormatInt(list.Devices[1].ID, 10)}}
+
+	if w := onTailnet(s, phone(t, http.MethodPost, forgetPath, form, mine)); w.Code != http.StatusForbidden {
+		t.Fatalf("forget another from the phone: %d %s", w.Code, w.Body.String())
+	}
+
+	form.Del("id")
 
 	if w := onTailnet(s, phone(t, http.MethodPost, forgetPath, form, mine)); w.Code != http.StatusOK {
 		t.Fatalf("forget self: %d %s", w.Code, w.Body.String())

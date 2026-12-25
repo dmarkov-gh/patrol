@@ -27,9 +27,7 @@ type SweepLimits struct {
 }
 
 const (
-	sweepBy = SubscriberPatrol
-	// tidyTag starts the message that asks a done task's planner to close its Next items.
-	tidyTag     = "Next items:"
+	sweepBy     = SubscriberPatrol
 	rolloutMark = "rollout:"
 	stageDone   = "done"
 	// goneGrace keeps the sweep off a row to a recipient that may be about to start.
@@ -43,7 +41,6 @@ type sweepRow struct {
 	task, channel, kind               string
 	recipient, sender                 string
 	transport                         string
-	body                              string
 	conversation                      bool
 }
 
@@ -61,14 +58,14 @@ func Sweep(ctx context.Context, q store.Querier, l Lookup, lim SweepLimits, now 
 		var conv string
 
 		err := sc.Scan(&r.id, &r.at, &r.attempts, &r.timeoutAt, &r.item, &r.task, &r.channel, &r.kind, &r.readAt, &r.recipient, &r.sender,
-			&r.transport, &conv, &r.body)
+			&r.transport, &conv)
 		r.conversation = conv == ConversationOpen
 
 		return r, err
 	}, `SELECT id, at, attempts, timeout_at, item, task, channel, kind, read_at, recipient, sender, transport,
-			COALESCE(conversation, ''), substr(body, 1, ?)
+			COALESCE(conversation, '')
 		FROM delivery WHERE kind NOT IN ('proposal', 'instruction') AND (transport IN ('queued', 'delivered') OR conversation = 'open')
-		ORDER BY id`, len(tidyTag))
+		ORDER BY id`)
 	if err != nil {
 		return nil, fmt.Errorf("open deliveries: %w", err)
 	}
@@ -314,14 +311,13 @@ func (s *sweep) closeTopic(ctx context.Context, r *sweepRow, t Topic, reason str
 	return r.conversation, nil
 }
 
-// closeDone closes a row about a done task that was created before the task reached done, but not the message that asks its
-// planner to close the Next items, a rollout's or a reply to the user.
+// closeDone closes a row about a done task that was created before the task reached done, but not a rollout's or a reply to
+// the user.
 func (s *sweep) closeDone(ctx context.Context, r *sweepRow, stageAt int64) (bool, error) {
-	tidy := r.sender == SubscriberPatrol && strings.HasPrefix(r.body, tidyTag)
 	rollout := strings.HasPrefix(r.recipient, rolloutMark) || strings.HasPrefix(r.sender, rolloutMark)
 	userReply := r.kind == KindReply && r.recipient == SubscriberUser
 
-	if r.at >= stageAt || tidy || rollout || userReply {
+	if r.at >= stageAt || rollout || userReply {
 		return false, nil
 	}
 

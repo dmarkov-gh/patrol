@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"time"
 
@@ -146,12 +147,22 @@ func (p *Patrol) publishRollouts(ctx context.Context) ([]*rollouts.Rollout, erro
 		return list, err
 	}
 
+	chats := map[int64]bool{}
+
+	for _, o := range list {
+		if _, ok := p.rolloutConversation(o); ok {
+			chats[o.ID] = true
+		}
+	}
+
 	same := false
 
-	p.board.View(func(n *dashboard.Board) { same = reflect.DeepEqual(n.Rollouts, list) })
+	p.board.View(func(n *dashboard.Board) {
+		same = reflect.DeepEqual(n.Rollouts, list) && maps.Equal(n.RolloutChats, chats)
+	})
 
 	if !same {
-		p.board.Update(func(n *dashboard.Board) { n.Rollouts = list })
+		p.board.Update(func(n *dashboard.Board) { n.Rollouts, n.RolloutChats = list, chats })
 	}
 
 	return list, err
@@ -183,6 +194,11 @@ func (p *Patrol) refreshDeployedRefs(ctx context.Context) error {
 				n.TaskRuns = runs
 			}
 		})
+	}
+
+	if setRunning {
+		_ = p.sched.RunNow(dispatch.JobReleaseRows)
+		_ = p.sched.RunNow(dispatch.JobRolloutChecks)
 	}
 
 	return errors.Join(cerr, err)

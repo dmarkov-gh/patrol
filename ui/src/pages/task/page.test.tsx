@@ -1,14 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PairContext } from '../../app/wide-link'
 import { CREW_OFF } from '../../crew/crew-section'
 import { setTeam } from '../../lib/roster'
 import { useBoard } from '../../lib/store'
 import { PartCard } from '../../features/tasks'
 import { TaskPage } from './page'
-import { TaskMove } from './task-move'
-import { TaskWide } from './wide'
 
 import type { ItemView } from '../../lib/cards'
 import type { TaskDetail } from '../../lib/types'
@@ -84,9 +81,10 @@ vi.mock('../../lib/store', async orig => {
 const detail = { key: 'K-1', card: '', files: [], journal: [], trees: [] } as unknown as TaskDetail
 
 const runMock = vi.hoisted(() => vi.fn(() => Promise.resolve(true)))
+const getTaskMock = vi.hoisted(() => vi.fn((): Promise<unknown> => Promise.resolve(detail)))
 vi.mock('../../lib/api', async orig => ({
   ...(await orig<typeof import('../../lib/api')>()),
-  getTask: () => Promise.resolve(detail),
+  getTask: getTaskMock,
   getIssueBanter: () => Promise.resolve({ entries: [], total: 0, window: 20 }),
   run: runMock,
 }))
@@ -134,40 +132,6 @@ describe('the question of a waiting rollout', () => {
     useBoard()?.rollouts.push(waiting('K-1'))
     render(<TaskPage taskKey="K-1" />)
     expect(within(block()).getByText('Run rollout checks?')).toBeTruthy()
-  })
-
-  it('paired, stays out of the panel with the your-move block', () => {
-    useBoard()?.rollouts.push(waiting('K-1'))
-    useBoard()?.moves.push({ id: 9, at: 5, kind: 'question', sender: 'K-1', task: 'K-1', text: 'Tag?', options: [] })
-    try {
-      const { container } = render(
-        <PairContext.Provider value={{ paired: true, wideRoute: 'task/K-1' }}>
-          <TaskPage taskKey="K-1" />
-        </PairContext.Provider>,
-      )
-      expect(container.querySelector('#task-move')).toBeNull()
-      expect(screen.queryByText('Run rollout checks?')).toBeNull()
-    } finally {
-      const b = useBoard()
-      if (b) b.moves.length = 0
-    }
-  })
-
-  it('is drawn once on the wide Changes view, in the gates', () => {
-    useBoard()?.rollouts.push(waiting('K-1'))
-    const t = useBoard()?.groups[0]?.tasks[0]
-    render(
-      <TaskWide
-        gates={<TaskMove t={t} taskKey="K-1" detail={detail} />}
-        t={t}
-        taskKey="K-1"
-        detail={detail}
-        sessions={[]}
-        tab="changes"
-        total={0}
-      />,
-    )
-    expect(screen.getAllByText('Run rollout checks?')).toHaveLength(1)
   })
 
   it('is no question of another task', () => {
@@ -329,15 +293,6 @@ describe('the task hero', () => {
       if (t) delete t.events
     }
   })
-
-  it('draws no hero or title line at wide', () => {
-    useBoard()?.sessions.push(planner)
-    const t = useBoard()?.groups[0]?.tasks[0]
-    const { container } = render(<TaskWide t={t} taskKey="K-1" detail={detail} sessions={[]} tab="changes" total={0} />)
-    expect(screen.queryByText('Planner running')).toBeNull()
-    expect(container.querySelector('[data-testid="scene"]')).toBeNull()
-    expect(container.querySelector('h1')).toBeNull()
-  })
 })
 
 describe('TaskPage in the panel', () => {
@@ -408,32 +363,60 @@ describe('TaskPage in the panel', () => {
     })
   })
 
-  // The wide marks outside the chains, whose Diff buttons carry their own.
-  const tabMarks = () =>
-    screen.queryAllByRole('img', { name: 'opens in the wide tab' }).filter(m => !m.closest('#t-chains'))
-
-  it('paired, opens a tab in the wide tab and shows none below the strip', () => {
-    render(
-      <PairContext.Provider value={{ paired: true, wideRoute: 'task/K-1/files' }}>
-        <TaskPage taskKey="K-1" />
-      </PairContext.Provider>,
-    )
-    expect(tabMarks()).toHaveLength(2)
-    expect(document.getElementById('t-activity')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Changes' })).toBeNull()
+  it('keeps a tab in the panel and opens a worktree’s Diff in Bridge', () => {
+    render(<TaskPage taskKey="K-1" />)
     fireEvent.click(screen.getByRole('button', { name: 'Files' }))
-    expect(route.openWide).toHaveBeenCalledWith('task', 'K-1', 'files')
+    expect(route.openWide).not.toHaveBeenCalled()
+    expect(location.hash).toBe('#/task/K-1/files')
+    fireEvent.click(within(block()).getAllByRole('button', { name: /^Diff/ })[0])
+    expect(route.openWide).toHaveBeenCalledWith('task', 'K-1', 'changes', expect.any(String))
+    location.hash = ''
   })
 
-  it('paired on a bare task route, underlines the picked tab', () => {
-    render(
-      <PairContext.Provider value={{ paired: true, wideRoute: 'task/K-1' }}>
-        <TaskPage taskKey="K-1" />
-      </PairContext.Provider>,
-    )
-    const underlined = (name: string) => !!screen.getByRole('button', { name }).querySelector('.bg-accent')
-    expect(underlined('Activity')).toBe(true)
-    expect(underlined('Files')).toBe(false)
+  it('opens a worktree’s Diff in place in a Bridge tab narrower than Bridge', () => {
+    history.replaceState(null, '', '/?in=cmux&bridge')
+    try {
+      const { rerender } = render(<TaskPage taskKey="K-1" />)
+      fireEvent.click(within(block()).getAllByTitle('Diff')[0])
+      expect(route.openWide).not.toHaveBeenCalled()
+      expect(location.hash).toMatch(/^#\/task\/K-1\/changes\//)
+      rerender(<TaskPage taskKey="K-1" tab="changes" sub="core:K-1" />)
+      expect(screen.getByRole('button', { name: 'Changes' })).toBeTruthy()
+      expect(within(document.getElementById('t-view') ?? document.body).getByText('Diff')).toBeTruthy()
+    } finally {
+      history.replaceState(null, '', '/')
+    }
+  })
+
+  it('brings a proposed file’s diff into view in a Bridge tab narrower than Bridge', async () => {
+    history.replaceState(null, '', '/?in=cmux&bridge')
+    const scrolled = vi.fn()
+    const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      scrolled(this.id)
+    })
+    Object.assign(detail, { proposals: [{ id: 7, state: 'open', path: 'a/b.md', target: 'patrol', at: 1 }] })
+    try {
+      const { rerender } = render(<TaskPage taskKey="K-1" />)
+      const line = await screen.findByRole('button', { name: /a\/b\.md/ })
+      expect(line.title).toBe('Diff')
+      expect(line.querySelector('svg')).toBeNull()
+      fireEvent.click(line)
+      expect(route.openWide).toHaveBeenCalledWith('task', 'K-1', 'files', 'proposal-7')
+      location.hash = '#/task/K-1/files/proposal-7'
+      rerender(<TaskPage taskKey="K-1" tab="files" sub="proposal-7" />)
+      await waitFor(() => expect(scrolled).toHaveBeenCalledWith('t-proposal'))
+      expect(document.getElementById('t-proposal')?.hasAttribute('data-flash')).toBe(true)
+      scrolled.mockClear()
+      route.openWide.mockClear()
+      fireEvent.click(line)
+      await waitFor(() => expect(scrolled).toHaveBeenCalledWith('t-proposal'))
+      expect(route.openWide).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+      Object.assign(detail, { proposals: undefined })
+      history.replaceState(null, '', '/')
+      location.hash = ''
+    }
   })
 
   it('shows the devkubes the task holds and waits for in the chains', () => {
@@ -504,7 +487,7 @@ describe('TaskPage in the panel', () => {
     expect(document.getElementById('t-repos')).toBeNull()
   })
 
-  it('opens the old changes and diff routes on Activity under the chains, and wide on Chains beside Diff', async () => {
+  it('opens the old changes and diff routes on Activity under the chains', async () => {
     for (const tab of ['changes', 'diff']) {
       render(<TaskPage taskKey="K-1" tab={tab} sub="core:K-1" />)
       expect(block()).toBeTruthy()
@@ -514,17 +497,11 @@ describe('TaskPage in the panel', () => {
       expect(block().querySelector('[data-chain="core"] .bg-hover')).not.toBeNull()
       cleanup()
     }
-    const t = useBoard()?.groups[0]?.tasks[0]
-    render(<TaskWide t={t} taskKey="K-1" detail={detail} sessions={[]} tab="changes" total={0} />)
-    const titles = screen.getAllByRole('heading', { level: 2 }).map(h => h.textContent)
-    expect(titles[0]).toMatch(/^Chains/)
-    expect(titles.at(-1)).toBe('Diff')
   })
 
-  it('unpaired, shows the picked tab in the panel', () => {
+  it('shows the picked tab in the panel', () => {
     render(<TaskPage taskKey="K-1" />)
     expect(document.getElementById('t-activity')).not.toBeNull()
-    expect(tabMarks()).toHaveLength(0)
   })
 })
 
@@ -872,20 +849,5 @@ describe('the part card head', () => {
       expect(screen.queryByRole('link', { name: /^!/ })).toBeNull()
       expect(screen.queryByText('waits for review')).toBeNull()
     })
-  })
-})
-
-describe('the wide chains’ worktree lines', () => {
-  it('carry the more-menu with Terminal and a confirmed Remove worktree', async () => {
-    detail.trees.push({ dir: 'pay', branch: 'K-1', adds: 3, dels: 1 })
-    const t = useBoard()?.groups[0]?.tasks[0]
-    render(<TaskWide t={t} taskKey="K-1" detail={detail} sessions={[]} tab="changes" total={0} />)
-    const row = document.querySelector<HTMLElement>('[data-chain="pay"]') ?? document.body
-    fireEvent.pointerDown(within(row).getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
-    expect(await screen.findByText('Terminal in this worktree')).toBeTruthy()
-    fireEvent.click(await screen.findByText('Remove worktree'))
-    expect(runMock).not.toHaveBeenCalled()
-    fireEvent.click(await screen.findByLabelText(/^Remove worktree: .*Uncommitted edits are lost/))
-    expect(runMock).toHaveBeenCalledWith('worktree-remove', { task: 'K-1', repo: 'pay', branch: 'K-1' })
   })
 })

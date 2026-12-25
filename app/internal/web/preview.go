@@ -3,6 +3,7 @@
 package web
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -29,6 +30,7 @@ import (
 	"patrol/internal/instruction"
 	"patrol/internal/jobrun"
 	"patrol/internal/journal"
+	"patrol/internal/preview"
 	"patrol/internal/profile"
 	"patrol/internal/roles"
 	"patrol/internal/session"
@@ -54,6 +56,7 @@ type previewDesk struct {
 	subscriptions []SubscriptionRow
 	records       map[string]*RecordView // by table/id
 	recordPages   map[string]*RecordPage
+	calls         *CallPage                // every call it holds, newest first
 	jobRuns       map[string]*jobrun.Page  // dumped first pages, by job
 	jobFixture    map[string][]jobrun.Run  // fixture runs, newest first, by job
 	checkRuns     map[string]*CheckRunPage // dumped first pages, by check
@@ -285,13 +288,47 @@ func previewRuntime(now time.Time) vitals.Reading {
 			{Label: "journal.append", AgeMS: 140, At: now.Add(-21 * time.Second)},
 		},
 		Streams: []vitals.StreamRate{
-			{Routes: []string{"*"}, Open: 2, Bytes: 48 << 20, OpenS: 7200, PerMin: 410 << 10},
+			{
+				Routes: []string{"*"}, Open: 2, Opens: 12, Bytes: 48 << 20, FirstBytes: 7 << 20, OpenS: 7200,
+				PatchedOpens: 8, PatchedBytes: 600 << 10,
+				PerMin: 349 << 10, PatchBytes: 180 << 20,
+				Keys: []vitals.KeyBytes{
+					{Key: "tasks", Bytes: 90 << 20},
+					{Key: "areas", Bytes: 60 << 20},
+					{Key: "leaders", Bytes: 14 << 20},
+					{Key: "issues", Bytes: 9 << 20},
+					{Key: "reviews", Bytes: 3 << 20},
+				},
+				Wire: []vitals.WireKey{
+					{Key: "tasks", Bytes: 40 << 20, Sends: 2100},
+					{Key: "areas/guard", Bytes: 22 << 20, Sends: 1400},
+					{Key: "leaders/steward/812", Bytes: 8 << 20, Sends: 960},
+					{Key: "leaders", Bytes: 6 << 20, Sends: 1800},
+					{Key: "features/mr", Bytes: 2 << 20, Sends: 310},
+				},
+			},
+			{
+				Routes: []string{"*"}, Phone: true, Open: 1, Opens: 4, Bytes: 6 << 20, FirstBytes: 2 << 20, OpenS: 3600,
+				PatchedOpens: 2, PatchedBytes: 90 << 10,
+				PerMin: 68 << 10, PatchBytes: 21 << 20,
+				Keys: []vitals.KeyBytes{{Key: "tasks", Bytes: 12 << 20}, {Key: "areas", Bytes: 7 << 20}},
+				Wire: []vitals.WireKey{
+					{Key: "tasks", Bytes: 12 << 20, Sends: 640},
+					{Key: "areas/guard", Bytes: 7 << 20, Sends: 420},
+				},
+			},
 			{
 				Routes: []string{"lesson-reconciliation-sandbox", "merge-request-discussions", "release-rollouts"},
-				Open:   1, Bytes: 900 << 10, OpenS: 3600, PerMin: 15 << 10,
+				Open:   1, Opens: 1, Bytes: 900 << 10, FirstBytes: 300 << 10, OpenS: 3600, PerMin: 10 << 10,
+				PatchedOpens: 0, PatchedBytes: 0,
+				PatchBytes: 2 << 20,
+				Keys:       []vitals.KeyBytes{{Key: "leaders", Bytes: 2 << 20}},
+				Wire: []vitals.WireKey{
+					{Key: "features/lesson-reconciliation-sandbox-release-rollouts", Bytes: 2 << 20, Sends: 90},
+				},
 			},
 		},
-		StreamPerMin: 833 << 10,
+		StreamPerMin: 778 << 10,
 		Builds: vitals.Builds{
 			Count: 214,
 			Last:  &vitals.Build{TookUS: 38_000, At: now.Add(-2 * time.Minute)},
@@ -500,7 +537,7 @@ func previewDeliveryRecord(r *DeliveryRow, _ int64) *RecordView {
 	return &RecordView{Table: "delivery", ID: strconv.FormatInt(r.ID, 10), Owner: "bus", Fields: fields, In: []RecordIn{}}
 }
 
-// previewRecords are delivery 1 of previewDeliveries, its first failed and cancelled rows, the cause event 4021 of delivery 1 and call 77 of the coder's session.
+// previewRecords are delivery 1 of previewDeliveries, its first failed and cancelled rows, the cause event 4021 of delivery 1 and the fixture calls.
 func previewRecords(now int64) map[string]*RecordView {
 	num := func(v int64) jsontext.Value { return jsontext.Value(strconv.FormatInt(v, 10)) }
 	str := func(v string) jsontext.Value { return jsontext.Value(strconv.Quote(v)) }
@@ -548,18 +585,8 @@ func previewRecords(now int64) map[string]*RecordView {
 		{Name: "payload", Type: "json", Value: jsontext.Value(`{"job":"ci-watch","exit":1,"output":"pipeline 812 failed"}`)},
 	}, In: []RecordIn{in("delivery", "cause_event", "1"), in("subscription", "seq", "12")}}
 
-	call := &RecordView{Table: "call", ID: "77", Owner: "store", Fields: []RecordField{
-		{Name: "id", Type: "INTEGER", Value: num(77)},
-		{Name: "at", Type: "INTEGER", Value: num(at - 120)},
-		{Name: "session", Type: "TEXT", Value: str("item:203:coder:1"), Ref: ref("session", "name", "item:203:coder:1")},
-		{Name: "command", Type: "TEXT", Value: str("git -C /work/lanes/i203 status --short")},
-		{Name: "verdict", Type: "TEXT", Value: str("allow")},
-		{Name: "reason", Type: "TEXT", Value: str("read-only git")},
-		{Name: "result", Type: "TEXT", Value: str("")},
-		{Name: "took_ms", Type: "INTEGER", Value: num(42)},
-	}, In: []RecordIn{}}
-
-	recs := map[string]*RecordView{recordKey("delivery", "1"): delivery, recordKey("event", "4021"): event, recordKey("call", "77"): call}
+	recs := map[string]*RecordView{recordKey("delivery", "1"): delivery, recordKey("event", "4021"): event}
+	addCallRecords(recs, previewCalls(now).Entries)
 
 	deliveries := previewDeliveries(now)
 	for _, state := range []string{"failed", "cancelled"} {
@@ -680,7 +707,7 @@ func eventRecord(e *journal.Event) *RecordView {
 // previewItemKinds is the kind of each item previewEvents names.
 func previewItemKinds() map[int64]string {
 	return map[int64]string{
-		63: "part", 201: "part", 202: "part", 203: "part",
+		63: "part", 201: "part", 202: "part", 203: "part", 207: "part",
 		90: "issue", 94: "issue", 97: "issue", 101: "issue",
 		7: "review",
 	}
@@ -876,7 +903,7 @@ const (
 	variantC   = "variant-c-view.png"
 )
 
-func writeShot(path string, c color.RGBA) bool {
+func shotPNG(c color.RGBA) []byte {
 	img := image.NewRGBA(image.Rect(0, 0, 1200, 800))
 
 	for y := range 800 {
@@ -885,41 +912,62 @@ func writeShot(path string, c color.RGBA) bool {
 		}
 	}
 
-	f, err := os.Create(path)
+	var b bytes.Buffer
+	if png.Encode(&b, img) != nil {
+		return nil
+	}
+
+	return b.Bytes()
+}
+
+// keepFile leaves path holding data; the rename keeps a parallel reader from seeing part of it.
+func keepFile(path string, data []byte) bool {
+	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+		return true
+	}
+
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return false
 	}
 
-	_ = png.Encode(f, img)
+	_, err = f.Write(data)
+	if errors.Join(err, f.Close()) == nil && os.Rename(f.Name(), path) == nil {
+		return true
+	}
 
-	return f.Close() == nil
+	_ = os.Remove(f.Name())
+
+	return false
 }
 
-// previewAttachments writes issue 91's fixture screenshots and doc to a temp dir.
+// previewAttachments writes issue 91's fixture screenshots and doc to the one temp dir every call reuses.
 func previewAttachments() (images, docs []string) {
-	dir, err := os.MkdirTemp("", "patrol-preview-")
-	if err != nil {
+	dir := filepath.Join(os.TempDir(), "patrol-preview-fixtures")
+	if os.MkdirAll(dir, 0o700) != nil {
 		return nil, nil
 	}
 
 	colors := []color.RGBA{{0x2f, 0x6f, 0xd0, 0xff}, {0x2e, 0x9e, 0x5b, 0xff}, {0xc8, 0x4b, 0x3c, 0xff}}
+	shots := make([][]byte, len(colors))
 
 	for i, c := range colors {
-		if path := filepath.Join(dir, fmt.Sprintf("%d.png", i+1)); writeShot(path, c) {
+		shots[i] = shotPNG(c)
+		if path := filepath.Join(dir, fmt.Sprintf("%d.png", i+1)); keepFile(path, shots[i]) {
 			images = append(images, path)
 		}
 	}
 
 	for i, name := range []string{beforeShot, afterShot} {
-		writeShot(filepath.Join(dir, name), colors[i])
+		keepFile(filepath.Join(dir, name), shots[i])
 	}
 
 	for i, name := range []string{variantA, variantB, variantC} {
-		writeShot(filepath.Join(dir, name), colors[i])
+		keepFile(filepath.Join(dir, name), shots[i])
 	}
 
 	doc := filepath.Join(dir, "d1.md")
-	if os.WriteFile(doc, []byte("# Design run\n\n- the **panel** overflows at 430px\n- `Cmd` height differs\n"), 0o600) == nil {
+	if keepFile(doc, []byte("# Design run\n\n- the **panel** overflows at 430px\n- `Cmd` height differs\n")) {
 		docs = append(docs, doc)
 	}
 
@@ -940,7 +988,7 @@ func can(names ...Can) map[Can]bool {
 func Preview(tb *roles.Table, man *features.Manifest, areas area.Areas) (func() Dashboard, Desk) {
 	const mr = "https://gitlab.example/acme/pictures/-/merge_requests/"
 
-	now := time.Now().Unix()
+	now := PreviewNow()
 
 	images, docs := previewAttachments()
 
@@ -959,12 +1007,12 @@ func Preview(tb *roles.Table, man *features.Manifest, areas area.Areas) (func() 
 		Ahead: []AheadCommit{{SHA: "2f70f08a1c4e9b3d5f6071829384756a0b1c2d3e", Subject: "Run a steward issue through one pipeline agent"}}, Reload: &PendingReload{Since: now - 600, Issue: 95, Critical: true}, At: "12:00:00", Next: "12:00:30", ContextSave: 60, Shell: "zsh", Focus: "task/DEMO-101",
 		PatrolRelease: previewPatrolRelease(now),
 		PatrolPulls:   previewPatrolPulls(),
+		Deputy:        previewDeputy(now),
 		Instructions:  instructions, Repos: []string{"patrol", "group/gateway", "group/lesson", "group/pictures"}, Areas: previewAreas(now, areas), Registry: tracker.Reg(),
 		Security: previewSecurity(now), Leaders: previewLeaders(now, issues, reviews), Tasks: previewTasks(now),
-		Designs: previewDesigns(),
 		Rules: []RuleRow{{ID: 1, Authors: []string{"alice"}, Repos: []string{}, Level: "comment", Created: now - 86400, Matched: 1},
 			{ID: 2, Authors: []string{"alice"}, Repos: []string{"group/lesson"}, Level: "approve", Created: now - 3600, OverriddenBy: 1}},
-		Moves: previewMoves(now),
+		Moves: previewMoves(now), Proposals: previewRecommended(now),
 		InstructionUse: []InstructionUse{previewUse("mechanic", 2048, true), previewUse("steward", 160, false),
 			previewUse("editor", 410, false), previewUse("reviewer", 120, false), previewUse("inspector", 60, false),
 			previewUse("foreman", 0, false), previewUse("planner", 0, false)},
@@ -986,8 +1034,9 @@ func Preview(tb *roles.Table, man *features.Manifest, areas area.Areas) (func() 
 			{Name: "chat-2", Title: "Parked idea", Parked: true, Act: &Act{Cmd: "resume", State: "running"}},
 		},
 		Research: []ResearchRow{
-			{Slug: "queue-lag", Title: "Why the stage queue lags", At: now - 3600, Files: []string{"report.md", "notes-consumer.md"}},
-			{Slug: "retry-policy", Title: "Retry policy of the poster client", At: now - 3*86400, Files: []string{"report.md"}},
+			{Slug: "queue-lag", Title: "Why the stage queue lags", At: now - 3600, Files: []string{"report.md", "notes-consumer.md"},
+				Can: can(CanContinue, CanFresh)},
+			{Slug: "retry-policy", Title: "Retry policy of the poster client", At: now - 3*86400, Files: []string{"report.md"}, Can: can(CanFresh)},
 		},
 		Sessions: sessions,
 		MRs: []MRRow{
@@ -996,7 +1045,9 @@ func Preview(tb *roles.Table, man *features.Manifest, areas area.Areas) (func() 
 			{Name: "!25 posters", URL: "https://gitlab.example/acme/posters/-/merge_requests/25", Title: "Draft: Poster retry", Key: "DEMO-101", Repo: "group/posters", Badge: "CI running", Tone: "work", Part: &tracker.MRPart{ID: 202, Step: tracker.StepCode}, SHA: "3123456789abcdef0123456789abcdef01234567", Threads: 1, CIRunning: true,
 				Draft: true, Reviewers: []string{"ann", "bob"}, ReviewerPick: []string{"ann", "bob", "carol"}, Can: can("draft", "reviewers")},
 			{Name: "!8 pictures", URL: mr + "8", Title: "Draft: split the lesson", Key: "DEMO-101", Repo: "group/pictures", Badge: "2 threads", Tone: "work", Part: &tracker.MRPart{ID: 205, Step: tracker.StepMerged}, SHA: "1123456789abcdef0123456789abcdef01234567", Threads: 2, Behind: 3, Draft: true,
-				CIRunning: true, Can: can("rebase"), Act: &Act{Cmd: "rebase", State: "running"}},
+				CIRunning: true, Can: can("rebase"), Act: &Act{Cmd: "rebase", State: "running"}, Blocked: "no approval"},
+			{Name: "!13 pictures", URL: mr + "13", Title: "Count the retries", Key: "DEMO-101", Repo: "group/pictures", Badge: "review", Tone: "work", Part: &tracker.MRPart{ID: 209, Step: tracker.StepTeamReview}, SHA: "6123456789abcdef0123456789abcdef01234567",
+				Reviewers: []string{"ann"}, ReviewerPick: []string{"ann", "bob", "carol"}, Can: can("draft", "reviewers"), Blocked: "approval reset", ApprovalReset: true},
 			{Name: "!12 pictures", URL: mr + "12", Title: "Describe the retry budget", Key: "DEMO-101", Repo: "group/pictures", Badge: "3 threads", Tone: "work", Part: &tracker.MRPart{ID: 206, Step: tracker.StepShip, Asks: true}, SHA: "5123456789abcdef0123456789abcdef01234567", Threads: 3, Can: can()},
 			{Name: "!11 pictures", URL: mr + "11", Title: "Move the lesson types", Key: "DEMO-102", Repo: "group/pictures", Badge: "review", Tone: "work", Part: &tracker.MRPart{ID: 203, Step: tracker.StepCode, Rebase: true}, SHA: "4123456789abcdef0123456789abcdef01234567", Behind: 5, Can: can()},
 			{Name: "!9 pictures", URL: mr + "9", Title: "Fix the flaky test", Key: "DEMO-103", Repo: "group/pictures", Badge: "CI failed", Tone: "fail", Part: &tracker.MRPart{ID: 204, Step: tracker.StepCode}, SHA: "2123456789abcdef0123456789abcdef01234567", Threads: 1,
@@ -1027,14 +1078,14 @@ func Preview(tb *roles.Table, man *features.Manifest, areas area.Areas) (func() 
 						"- **logs**: no new WARN or ERROR group"},
 					{Name: "metrics", Mark: "✗", Tone: "fail", Text: "error rate 3x", Report: "- **error rate**: 4% on POST /pictures, 1.3% before\n" +
 						"- **p95**: 410ms, 120ms before\n- **ERROR**: poster client timeout, 212 lines"},
-				}, Can: can("delete")},
+				}, Can: can("delete", CanContinue, CanFresh)},
 			{ID: 5, Service: "pictures", Env: "stage", Ref: "DEMO-101-retry", Status: "running", Tone: "work", MRURL: mr + "7", Key: "DEMO-101", Ts: previewAgo("1m"), Can: can()},
-			{ID: 2, Service: "posters", Env: "prod", Ref: "v2.0.0", Status: "done", Tone: "done", Ts: previewAgo("2h"), Verdict: "healthy: no new errors", Checks: []CheckChip{{Name: "pods", Mark: "✓", Tone: "done"}}, Can: can("delete")},
+			{ID: 2, Service: "posters", Env: "prod", Ref: "v2.0.0", Status: "done", Tone: "done", Ts: previewAgo("2h"), Verdict: "healthy: no new errors", Checks: []CheckChip{{Name: "pods", Mark: "✓", Tone: "done"}}, Can: can("delete", CanFresh)},
 		},
 		Changes: []ChangeRow{{At: now - 30, Text: "!8 pictures: followed the GitLab rebase", Key: "DEMO-102", Tone: "done", Who: "patrol"},
 			{At: now - 600, Text: "approved pictures!12", Tone: "done", Who: "user"},
 			{At: now - 1500, Text: "stopped rollout posters stage v2.0.1", Tone: "idle", Who: "user"},
-			{At: now - 3600, Text: "pruned 3 closed issues (#81, #82, #84)", Tone: "idle", Who: "patrol"},
+			{At: now - 3600, Text: "pruned 3 closed issues (#80, #81, #82)", Tone: "idle", Who: "patrol"},
 			{At: now - 7200, Text: "pruned review lesson!21 and its worktree", Tone: "idle", Who: "patrol"},
 			{At: now - 9000, Text: "asked for changes on posters!24", Tone: "you", Who: "user"},
 			{At: now - 20000, Text: "swept empty card dir DEMO-7", Tone: "idle", Who: "patrol"},
@@ -1074,13 +1125,14 @@ func Preview(tb *roles.Table, man *features.Manifest, areas area.Areas) (func() 
 		deliveries:    previewDeliveries(now),
 		subscriptions: previewSubscriptions(now),
 		records:       previewRecords(now),
+		calls:         previewCalls(now),
 		jobFixture:    previewJobRuns(now),
 		checkFixture:  previewCheckRuns(now),
 		journal:       previewEvents(now),
 		itemKinds:     previewItemKinds(),
 		runtime:       previewRuntime(time.Unix(now, 0)),
 		memory:        previewMemory(),
-		keys:          []string{"DEMO-100", "DEMO-101", "DEMO-102", "DEMO-103", "DEMO-104", "DEMO-105", "DEMO-106", "DEMO-107", "DEMO-109", "DEMO-110", "DEMO-111", "DEMO-112", "NOTASK-chat-fix"},
+		keys:          []string{"DEMO-100", "DEMO-101", "DEMO-102", "DEMO-103", "DEMO-104", "DEMO-105", "DEMO-106", "DEMO-107", "DEMO-108", "DEMO-109", "DEMO-110", "DEMO-111", "DEMO-112", "DEMO-113", "DEMO-114", "DEMO-115", "DEMO-117", "DEMO-118", "NOTASK-chat-fix"},
 	}
 
 	return previewBoard(&board, desk), desk
@@ -1460,6 +1512,7 @@ func previewJobs(man *features.Manifest, now int64) []Job {
 		{"jira", "Jira", "Jira", "15m", 900, true, false, []string{"fetches tasks", "retries worktree cleanup"}},
 		{"reviews", "Reviews", "GitLab", "15m", 900, true, false, []string{"files MRs to review", "settles gone ones", "forwards authors' replies"}},
 		{"mrs", "MRs", "GitLab", "5m", 300, true, false, []string{"reads MRs and CI", "moves part flows", "undrafts passed drafts", "purges done tasks"}},
+		{"auto-rebase", "Auto rebase", "GitLab", "30m", 1800, true, false, []string{"rebases MRs that are behind", "skips drafts and working parts"}},
 		{cmdPlugins, "Plugins", "", "1h", 3600, true, false, []string{"reads the marketplaces", "counts plugins behind"}},
 		{"turns", "Missed turns", "", "1m", 60, false, false, []string{"reads the cmux hook log", "stamps turns hooks missed"}},
 		{"rollouts", "Rollouts", "Kubernetes", "1m", 60, true, false, []string{"follows open rollouts", "publishes their status"}},
@@ -1471,6 +1524,7 @@ func previewJobs(man *features.Manifest, now int64) []Job {
 			"removes orphan lane previews", "drops settled proposals", "removes old steward scratch"}},
 		{"release-check", "Release check", "", "1m", 60, false, false, []string{"reads a pushed release's check", "records its GitHub state", "creates the GitHub Release", "closes released pull requests"}},
 		{"pulls-check", "Pulls check", "", "5m", 300, false, false, []string{"reads open pull requests", "reads each head's check"}},
+		{"deputy", "Deputy", "", "5m", 300, false, false, []string{"has approvers judge asks", "answers by rule or verdict", "retries a stalled step", "leaves the rest to the user"}},
 		{"review-prune", "Review prune", "", "10m", 600, false, false, []string{"prunes settled reviews", "removes their item dirs"}},
 		{"task-prune", "Task prune", "", "10m", 600, false, false, []string{"prunes finished rollouts", "drops old marks",
 			"removes orphan rollout logs", "removes empty card dirs", "drops finished debriefs", "removes old task scratch"}},
@@ -1489,7 +1543,8 @@ func previewJobs(man *features.Manifest, now int64) []Job {
 		{cmdPower, "Power", "", "30s", 30, false, false, []string{"reads the features with power", "starts what is needed", "stops what idles"}},
 		{"docker-usage", "Docker usage", "", "1m", 60, false, false, []string{"reads containers and stats", "reads kind namespaces"}},
 		{"docker-disk", "Docker disk", "", "15m", 900, false, false, []string{"reads docker disk use", "reads reclaimable space"}},
-		{"awake", "Awake", "", "1m", 60, false, false, []string{"reads sleep assertions", "lists what keeps the Mac awake"}},
+		{"awake", "Awake", "", "1m", 60, false, false, []string{"reads sleep assertions", "lists what keeps the Mac awake",
+			"reads the lock and the display", "ends an expired mode"}},
 		{"machine", "Machine", "", "30s", 30, false, false, []string{"samples CPU, power and RAM", "names the heaviest processes",
 			"drops samples past 7 days"}},
 		{"config-check", "Config check", "", "1m", 60, false, false, []string{"watches config.yml for edits", "runs config check on a change"}},
@@ -1500,6 +1555,7 @@ func previewJobs(man *features.Manifest, now int64) []Job {
 			"lists failed rows"}},
 		{"disk-free", "Disk free", "", "1m", 60, false, false, []string{"reads the free share of the disk", "holds new work when it is low"}},
 		{"cache-clean", "Cache clean", "", "1h", 3600, false, false, []string{"empties a cache past its budget", "trims a Go cache past its budget", "leaves report-only classes"}},
+		{"prompt-audit", "Prompt audit", "", "1h", 3600, false, false, []string{"reads the newest models", "asks for a prompt audit"}},
 	}
 
 	jobs := make([]Job, 0, len(specs))
@@ -1649,9 +1705,12 @@ func previewDecks() map[string][]DeckLine {
 	}
 }
 
-// previewAwake has a caffeinate holding all three kinds and a short-lived Handoff.
+// previewAwake has a caffeinate holding all three kinds, a short-lived Handoff, the display mode for 3h, the Mac locked
+// and its screen off.
 func previewAwake(now int64) *AwakeView {
-	return &AwakeView{At: now - 20, Holders: []AwakeHolder{
+	const modeLeft = 3 * 3600
+
+	return &AwakeView{At: now - 20, Mode: "display", Until: now + modeLeft, Locked: true, DisplayOff: true, Holders: []AwakeHolder{
 		{
 			PID: 1234, Process: "caffeinate", Name: "caffeinate command-line tool", Since: now - 9500,
 			Kinds: []string{"PreventUserIdleSystemSleep", "PreventUserIdleDisplaySleep", "PreventSystemSleep"},
@@ -1941,6 +2000,15 @@ func previewFirings(r *SubscriptionRow, n int) []SubscriptionFiring {
 	return out
 }
 
+// PreviewNow is the unix time the fixtures count from: the clock patrol hands the server, else the current one.
+func PreviewNow() int64 {
+	if t, err := strconv.ParseInt(os.Getenv(preview.PreviewClockEnv), 10, 64); err == nil {
+		return t
+	}
+
+	return time.Now().Unix()
+}
+
 // previewAgo is the unix time an age like "2h" ago.
 func previewAgo(age string) int64 {
 	if age == "" {
@@ -1954,7 +2022,7 @@ func previewAgo(age string) int64 {
 
 	unit := map[byte]int64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400}[age[len(age)-1]]
 
-	return time.Now().Unix() - int64(n)*unit
+	return PreviewNow() - int64(n)*unit
 }
 
 // fixtureIssue is one issue of the fixture board, its times as ages.
@@ -1986,11 +2054,16 @@ type fixtureIssue struct {
 	heldFor                 []int64 // the open breakage it is held for
 	events                  []fixtureEvent
 	approvals               []tracker.Approval
+	actions                 []tracker.Action
 	phone                   bool // the user filed it from a phone
+	awaitsBuild             bool // patrol does not yet run its commit
 }
 
 // previewApprovalAsk is the id of the user's open approval ask, a move of previewMoves.
 const previewApprovalAsk = 44
+
+// previewLandCheck is the id of the after-land check handed to the user, a move of previewMoves.
+const previewLandCheck = 45
 
 // previewApprovals are the approvals of the fixture issue id.
 func previewApprovals(id int64) []tracker.Approval {
@@ -2007,6 +2080,10 @@ func previewApprovals(id int64) []tracker.Approval {
 		94: {
 			{Bind: "before:checks", By: "guard", Asked: 9400, Step: tracker.StepCode, Ask: 303, Answer: "rework"},
 			{Bind: "before:review", By: tracker.ApproveUser, Asked: 9400, Step: tracker.StepCode, Ask: 304, Answer: "approve"},
+			{Bind: tracker.BindBeforeLand, By: "guard", Asked: 9402, Step: tracker.StepReview, Ask: 305, Answer: tracker.ApprovalGiven},
+		},
+		104: {
+			{Bind: tracker.BindBeforeLand, By: "guard", Asked: 10402, Step: tracker.StepReview, Ask: 306, Answer: "moved"},
 		},
 	}[id]
 }
@@ -2030,7 +2107,7 @@ func (f *fixtureIssue) feed() []journal.Event {
 // history is every version of the issue's groom, spread between its filing and now, and its result at the close.
 func (f *fixtureIssue) history() map[string][]tracker.DocVersion {
 	out := map[string][]tracker.DocVersion{}
-	now := time.Now().Unix()
+	now := PreviewNow()
 
 	if f.groom != nil {
 		all := append(slices.Clone(f.grooms), f.groom)
@@ -2095,6 +2172,7 @@ func (f *fixtureIssue) card(images, docs []string) tracker.ItemView {
 		Sketch: f.sketch, SHA: f.landed, MergedInto: f.into, Parent: f.parent, FiledBy: f.filedBy, FiledStep: f.filedStep, Attempt: 1, Files: []string{}, Docs: map[string]json.RawMessage{},
 		LimitWait: f.limitWait, SlotWait: f.limitWait, Breakage: f.breakage, Frozen: f.frozen, HeldFor: f.heldFor,
 		Approvals: f.approvals, Wait: f.whyWait, Preparing: f.preparing, FromPhone: f.phone,
+		AwaitsBuild: f.awaitsBuild,
 	}
 
 	if f.limitWait {
@@ -2134,6 +2212,7 @@ func (f *fixtureIssue) card(images, docs []string) tracker.ItemView {
 	}
 
 	c.Comments = f.comments
+	c.Actions = f.actions
 	c.Events = f.feed()
 
 	if f.attached {
@@ -2298,7 +2377,7 @@ func previewChatter(item, now int64, n int) []tracker.Comment {
 // previewIssueSet covers every issue state and step the page draws, with every version of each issue's groom and result.
 func previewIssueSet(images, docs []string) (cards []tracker.ItemView, history map[int64]map[string][]tracker.DocVersion) {
 	small, ui, major := previewShapes()
-	now := time.Now().Unix()
+	now := PreviewNow()
 	final := func(reloadOn bool) []tracker.Option {
 		return []tracker.Option{{Key: "Land", Label: "merge the change", Action: tracker.ActLand},
 			{Key: "Land and reload", Label: "reload patrol right after the land", Action: tracker.ActLand, Switch: true, On: reloadOn},
@@ -2398,10 +2477,14 @@ func previewIssuesOpen(e *issueEnv) []fixtureIssue {
 // previewIssuesLater are the issues in work, waiting, held and settled.
 func previewIssuesLater(e *issueEnv) []fixtureIssue {
 	small, ui, major, now, final, mockup := e.small, e.ui, e.major, e.now, e.final, e.mockup
+	raised := small
+	raised.Review = tracker.ReviewNone
 
 	return []fixtureIssue{
 		{id: 90, kind: tracker.CategoryFriction, origin: "area:designer", title: "Crew tiles cut long titles at wide", state: tracker.StateWorking,
-			size: tracker.SizeS, age: "25m", sketch: "open", shape: small, groom: previewGroom(tracker.SizeS, "ui/src/crew/tiles.tsx"),
+			size: tracker.SizeS, age: "25m", sketch: "open", shape: raised, groom: previewGroom(tracker.SizeS, "ui/src/crew/tiles.tsx"),
+			events: []fixtureEvent{{kind: tracker.EventGranted, actor: tracker.RoleCoder, age: "10m",
+				payload: `{"files":["ui/src/features/crew/tiles-overflow-title.test.tsx","app/internal/web/preview_fixtures_crew_tiles.go"]}`}},
 			steps: []fixtureStep{
 				{step: tracker.StepCode, role: tracker.RoleCoder, model: "haiku", result: tracker.ResDone, age: "12m", minutes: 3, tokens: 30000},
 				{step: tracker.StepChecks, role: tracker.RolePatrol, result: tracker.ResPassed, age: "8m", minutes: 1},
@@ -2410,9 +2493,12 @@ func previewIssuesLater(e *issueEnv) []fixtureIssue {
 		{id: 104, kind: tracker.CategoryBug, origin: "steward", title: "Checks run twice on a rebased lane", state: tracker.StateWorking,
 			size: tracker.SizeS, age: "30m", shape: small, breakage: true, groom: previewGroom(tracker.SizeS, "app/internal/runner/checks.go"),
 			steps: []fixtureStep{
-				{step: tracker.StepCode, role: tracker.RoleCoder, model: "sonnet", result: tracker.ResDone, age: "9m", minutes: 4, tokens: 40000},
+				{step: tracker.StepCode, role: tracker.RoleCoder, model: "sonnet", result: tracker.ResDone, age: "16m", minutes: 4, tokens: 40000},
+				{step: tracker.StepChecks, role: tracker.RolePatrol, result: tracker.ResPassed, age: "12m", minutes: 1},
+				{step: tracker.StepReview, role: tracker.RoleReviewer, model: "sonnet", result: tracker.ResClean, age: "9m", minutes: 2, tokens: 30000},
 				{step: tracker.StepChecks, role: tracker.RolePatrol, age: "1m"},
-			}},
+			},
+			approvals: previewApprovals(104)},
 		{id: 107, kind: tracker.CategoryFriction, origin: "user", title: "Queued rows lose their age at narrow", state: tracker.StateWorking,
 			size: tracker.SizeS, age: "40m", shape: small, frozen: tracker.StepChecks, heldFor: []int64{104},
 			groom: previewGroom(tracker.SizeS, "ui/src/pages/leader/board.tsx"),
@@ -2432,7 +2518,7 @@ func previewIssuesLater(e *issueEnv) []fixtureIssue {
 					out: tracker.Output{Report: "The age of the duty sits under its name on the board station."}},
 			},
 			ask: &tracker.Ask{ID: 15, At: now - 1200, Question: "The age of the duty sits under its name on the board station.", Options: mockup,
-				Answered: now - 600, AnswerKey: "Approve"}},
+				Answered: now - 600, AnswerKey: "Approve", By: tracker.AuthorDeputy, Basis: []string{tracker.RoleSage}}},
 		{id: 110, kind: tracker.CategoryFriction, origin: "user", title: "Hero keeps room for the mini strip", state: tracker.StateWorking,
 			size: tracker.SizeS, age: "12m", shape: ui, preparing: tracker.StepDesign, whyWait: "builds the preview before the design step",
 			groom: previewGroom(tracker.SizeS, "ui/src/pages/steward/hero.tsx"),
@@ -2510,7 +2596,8 @@ func previewIssuesLater(e *issueEnv) []fixtureIssue {
 		{id: 94, kind: tracker.CategoryBug, origin: "user", title: "Stale token after restart", state: tracker.StateDone, size: tracker.SizeS,
 			age: "1d", closed: "2h", landed: "9287475", shape: small, groom: previewGroom(tracker.SizeS, "app/internal/web/web.go"),
 			result: &tracker.Result{Subject: "Keep the page token across restarts",
-				Lines: []string{"the page token survives a patrol restart", "an old tab reconnects without a reload"}},
+				Lines:       []string{"the page token survives a patrol restart", "an old tab reconnects without a reload"},
+				ChangedNote: "An open tab now stays signed in after a restart"},
 			steps: []fixtureStep{
 				{step: tracker.StepCode, role: tracker.RoleCoder, model: "sonnet", result: tracker.ResDone, age: "3h", minutes: 5, tokens: 60000},
 				{step: tracker.StepChecks, role: tracker.RolePatrol, result: tracker.ResPassed, age: "170m", minutes: 2},
@@ -2518,14 +2605,21 @@ func previewIssuesLater(e *issueEnv) []fixtureIssue {
 			},
 			approvals: previewApprovals(94)},
 		{id: 106, kind: tracker.CategoryBug, origin: "user", title: "Stale token after restart on a second tab", state: tracker.StateLanded, size: tracker.SizeS,
-			age: "1d", landed: "9287475", shape: small, groom: previewGroom(tracker.SizeS, "app/internal/web/web.go"),
+			age: "1d", landed: "9287475", shape: small, groom: previewGroom(tracker.SizeS, "app/internal/web/web.go"), awaitsBuild: true,
 			result: &tracker.Result{Subject: "Keep the page token across restarts",
-				Lines: []string{"the page token survives a patrol restart", "an old tab reconnects without a reload"}},
+				Lines:       []string{"the page token survives a patrol restart", "an old tab reconnects without a reload"},
+				ChangedNote: "A second tab now reconnects by itself after a restart"},
 			steps: []fixtureStep{
 				{step: tracker.StepCode, role: tracker.RoleCoder, model: "sonnet", result: tracker.ResDone, age: "3h", minutes: 5, tokens: 60000},
 				{step: tracker.StepChecks, role: tracker.RolePatrol, result: tracker.ResPassed, age: "170m", minutes: 2},
 				{step: tracker.StepReview, role: tracker.RoleReviewer, model: "sonnet", result: tracker.ResClean, age: "160m", minutes: 2, tokens: 30000},
-			}},
+			},
+			actions: []tracker.Action{{ID: 46, At: now - 7200, Text: "Reload a second tab and see it reconnect.", Bind: "after:land",
+				State: "open", Agent: "guard", Due: now + 2*86400, On: &tracker.EventBind{Kind: tracker.EventPrepared, Count: 10}, Seen: 4}}},
+		{id: 84, kind: tracker.CategoryBug, origin: "user", title: "A paired phone keeps the old token", state: tracker.StateLanded, size: tracker.SizeS,
+			age: "2d", landed: "9287475", shape: small,
+			actions: []tracker.Action{{ID: previewLandCheck, At: now - 3600, Text: "Open the page on the phone and see it reconnect.",
+				Bind: "after:land", State: "open", Tried: "no phone is paired here"}}},
 		{id: 93, kind: tracker.CategoryFriction, origin: "steward", title: "Audit log truncates long commands", state: tracker.StateWontfix, age: "2d", closed: "1d",
 			comments: []tracker.Comment{{ID: 3, At: now - 86400, Author: "lead", Body: "Already fixed: the log keeps the whole command."}}},
 		{id: 88, kind: tracker.CategoryBug, origin: "steward", title: "Land refuses a docs-only diff: the gate", state: tracker.StateNew, age: "20m",
@@ -2625,6 +2719,108 @@ func previewTalk(now int64) []TalkRow {
 }
 
 const previewPullURL = "https://github.com/octo/patrol/pull/"
+
+// previewDeputy is the deputy at level 2 with a run in progress, each outcome, a verdict still hidden and every list.
+func previewDeputy(now int64) *DeputyBoard {
+	const guard, titleRename, titleDuty = "guard", "Workers can rename _work/.git", "Duty station hides the age of its duty"
+
+	verdict := func(by string, level int, ago, tokens int64, pick, reason string, facts ...DeputyFact) DeputyVerdict {
+		return DeputyVerdict{Approver: by, Level: level, Started: now - ago - 120, Ended: now - ago, Tokens: tokens, Result: "passed",
+			Pick: pick, Reason: reason, Facts: facts}
+	}
+
+	return &DeputyBoard{
+		Level: "2",
+		Levels: []DeputyLevelRow{
+			{Level: "off", Does: "Every ask stays yours"},
+			{Level: "1", Does: "S and M grooms on steward's verdict, plain lands by rule, a retry of a stalled step", Tokens: 38000, Measured: true},
+			{Level: "2", Does: "L grooms and step questions on steward's verdict; lands with scripts, a migration or protected text on guard's; " +
+				"big diffs and flow paths on sage's", Tokens: 112000, Measured: true},
+			{Level: "3", Does: "Mockups, disputed designs, capped rounds, wontfix, triage and stuck steps on sage's verdict"},
+		},
+		Judging: []DeputyRun{{Ask: 11, Item: 96, Title: "Steward hero shows the running duty", Approver: tracker.RoleSage, Since: now - 140}},
+		Decisions: []DeputyDecision{
+			{Ask: 11, Item: 96, Title: "Steward hero shows the running duty", Step: tracker.StepMockup, Act: tracker.ToldAnswer,
+				Outcome: "judged", Hidden: true, By: []string{tracker.RoleSage}, Tokens: 21000, At: now - 140},
+			{Ask: 15, Item: 108, Title: titleDuty, Step: tracker.StepMockup, Act: tracker.ToldAnswer, Outcome: tracker.ToldDid,
+				Pick: "use this mockup", By: []string{tracker.RoleSage}, Why: "The age reads at every width and nothing else moves",
+				Tokens: 42000, At: now - 600},
+			{Ask: 10, Item: 95, Title: titleRename, Step: tracker.StepReview, Act: tracker.ToldAnswer, Outcome: tracker.ToldLeft,
+				By: []string{guard}, Why: "guard is unsure", Tokens: 19000, At: now - 2300},
+			{ID: 8, Item: 98, Title: "Coder retries a denied Edit", Act: tracker.ToldIdle, Outcome: tracker.ToldLeft,
+				Why: "comment 41 has no answer for 25 min", At: now - 3000},
+			{ID: 7, Item: 105, Title: "Preview keeps a stale port after a stop", Step: tracker.StepChecks, Act: tracker.ToldRetry,
+				Outcome: tracker.ToldDid, Why: "no step for 24 min", At: now - 4100},
+			{Ask: 9, Item: 99, Title: "Hook refuses a plain git log", Step: tracker.StepGroom, Act: tracker.ToldAnswer, Outcome: tracker.ToldDid,
+				Pick: "start the work", By: []string{tracker.RoleSteward}, Why: "The fix is one pattern and its test", Tokens: 14000, At: now - 5200},
+			{Ask: 7, Item: 94, Title: "Landed rows keep their spinner", Step: tracker.StepReview, Act: tracker.ToldAnswer,
+				Outcome: tracker.ToldDid, Pick: "merge the change", Why: "by rule at level 1", At: now - 89900},
+			{ID: 6, Item: 92, Title: "Lane keeps a dead preview", Step: tracker.StepCode, Act: tracker.ToldRetry, Outcome: tracker.ToldDid,
+				Why: "no step for 31 min", At: now - 93000},
+			{Ask: 6, Item: 93, Title: "The wait line says who holds the lane", Step: tracker.StepReview, Act: tracker.ToldAnswer,
+				Outcome: tracker.ToldDid, Pick: "send it back with a comment", By: []string{guard},
+				Why: "The new script is not in the allowlist test", Tokens: 31000, At: now - 97000},
+			{ID: 5, Item: 97, Title: "A new issue waits with the intake on", Act: tracker.ToldIdle, Outcome: tracker.ToldWould,
+				Why: "new for 40 min with the intake on", At: now - 130000},
+			{Ask: 5, Item: 91, Title: "Old groups show an empty head", Step: tracker.StepGroom, Act: tracker.ToldAnswer,
+				Outcome: "judged", Pick: "start the work", By: []string{tracker.RoleSteward}, Why: "Small and clear", Tokens: 12000, At: now - 179000},
+			{ID: 4, Item: 90, Title: "Crew tiles cut long titles at wide", Step: tracker.StepGroom, Act: tracker.ToldRetry,
+				Outcome: tracker.ToldDid, Why: "no step for 22 min", At: now - 3*86400},
+			{Ask: 3, Item: 89, Title: "The groom names its files twice", Step: tracker.StepGroom, Act: tracker.ToldAnswer,
+				Outcome: tracker.ToldLeft, Why: "the user approves the issue after its groom", At: now - 260000},
+		},
+		TodayTokens: 96000,
+		Left: []DeputyLeft{
+			{ID: 10, Ask: 14, Item: 103, Title: "Steward hero shows the running duty at wide", Step: tracker.StepMockup, Act: tracker.ToldAnswer,
+				Question: "The chat is open to redraw the mockup.", Why: "it takes level 3, the deputy is at 2", At: now - 900},
+			{ID: 9, Ask: 10, Item: 95, Title: titleRename, Step: tracker.StepReview, Act: tracker.ToldAnswer,
+				Question: "Land the deny rule?", Why: "guard is unsure", At: now - 2300},
+			{ID: 8, Item: 98, Title: "Coder retries a denied Edit", Act: tracker.ToldIdle, Why: "comment 41 has no answer for 25 min", At: now - 3000},
+		},
+		History: []DeputyDialogue{
+			{Ask: 11, Item: 96, Title: "Steward hero shows the running duty", Step: tracker.StepMockup, Asked: now - 1200, Tokens: 21000,
+				Question: "The duty stands at the board station with its name and age.",
+				Verdicts: []DeputyVerdict{{Approver: tracker.RoleSteward, Level: 3, Started: now - 400, Ended: now - 300, Tokens: 21000, Hidden: true},
+					{Approver: tracker.RoleSage, Level: 3, Started: now - 140, Hidden: true}},
+				Outcome: tracker.OutcomeOpen},
+			{Ask: 10, Item: 95, Title: titleRename, Step: tracker.StepReview, Asked: now - 2500, Tokens: 19000,
+				Question: "Land the deny rule?", Told: tracker.ToldLeft, Why: "guard is unsure",
+				Verdicts: []DeputyVerdict{{Approver: guard, Level: 2, Started: now - 2420, Ended: now - 2300, Tokens: 19000, Hidden: true}},
+				Outcome:  tracker.OutcomeOpen},
+			{Ask: 15, Item: 108, Title: titleDuty, Step: tracker.StepMockup, Asked: now - 1200, Tokens: 42000,
+				Question: "The age of the duty sits under its name on the board station.",
+				Verdicts: []DeputyVerdict{verdict(tracker.RoleSage, 3, 620, 42000, "use this mockup", "The age reads at every width and nothing else moves",
+					DeputyFact{Path: "docs/ui/pages/hero.md", Fact: "a station line has one row"}, DeputyFact{Path: "shot 1", Fact: "the age is under the name"})},
+				Told: tracker.ToldDid, Why: "on the verdict of sage at level 3", Answered: now - 600, By: tracker.AuthorDeputy, Grounds: "on sage's verdict",
+				Answer: "use this mockup", Outcome: tracker.OutcomeOpen},
+			{Ask: 9, Item: 99, Title: "Hook refuses a plain git log", Step: tracker.StepGroom, Asked: now - 5400, Tokens: 14000,
+				Question: "Start the work on this card?",
+				Verdicts: []DeputyVerdict{verdict(tracker.RoleSteward, 1, 5210, 14000, "start the work", "The fix is one pattern and its test")},
+				Told:     tracker.ToldDid, Answered: now - 5200, By: tracker.AuthorDeputy, Grounds: "on steward's verdict", Answer: "start the work",
+				Outcome: tracker.OutcomeLanded},
+			{Ask: 7, Item: 94, Title: "Landed rows keep their spinner", Step: tracker.StepReview, Asked: now - 90000, Tokens: 0,
+				Question: "Land the change?", Told: tracker.ToldDid, Why: "by rule at level 1", Answered: now - 89900, By: tracker.AuthorDeputy,
+				Grounds: "by rule", Answer: "merge the change", Outcome: tracker.OutcomeLanded},
+			{Ask: 6, Item: 93, Title: "The wait line says who holds the lane", Step: tracker.StepReview, Asked: now - 98000, Tokens: 31000,
+				Question: "Land the change?",
+				Verdicts: []DeputyVerdict{verdict(guard, 2, 97000, 31000, "send it back with a comment", "The new script is not in the allowlist test",
+					DeputyFact{Path: "scripts/lane", Fact: "it is new and no test names it"})},
+				Told: tracker.ToldDid, Answered: now - 96900, By: tracker.AuthorDeputy, Grounds: "on guard's verdict",
+				Answer: "send it back with a comment", Text: "Add scripts/lane to the allowlist test", Outcome: tracker.OutcomeReworked},
+			{Ask: 5, Item: 91, Title: "Old groups show an empty head", Step: tracker.StepGroom, Asked: now - 180000, Tokens: 12000,
+				Question: "Start the work on this card?",
+				Verdicts: []DeputyVerdict{verdict(tracker.RoleSteward, 1, 179000, 12000, "start the work", "Small and clear")},
+				Answered: now - 170000, By: tracker.AuthorUser, Answer: "close the issue", Outcome: tracker.OutcomeOtherwise},
+			{Ask: 3, Item: 89, Title: "The groom names its files twice", Step: tracker.StepGroom, Asked: now - 260000,
+				Question: "Start the work on this card?", Told: tracker.ToldLeft, Why: "the user approves the issue after its groom",
+				Answered: now - 255000, By: tracker.AuthorUser, Answer: "start the work", Outcome: tracker.OutcomeLanded},
+		},
+		Standing: []DeputyStandingRow{
+			{ID: 1, Decision: "A change of a page alone lands without waiting for me when its design check passed", At: now - 6*86400},
+			{ID: 2, Decision: "No new dependency without my word", At: now - 2*86400},
+		},
+	}
+}
 
 // previewPatrolPulls is a row per state; #6 is free without Take, as every free one is with no push right on origin.
 func previewPatrolPulls() []PatrolPull {
@@ -2763,6 +2959,10 @@ func previewTasks(now int64) []TaskCard {
 	retry.Asks[0].Findings = []contract.Finding{
 		{Severity: contract.SeverityShould, Path: "pictures/retry.go", Line: 57, Text: "The retry budget is read on every attempt."},
 		{Severity: contract.SeverityNit, Path: "pictures/retry_test.go", Line: 12, Text: "The helper name hides what it waits for."},
+		{Severity: contract.SeverityNit, Path: "CLAUDE.md", Line: 19, Text: "The decisions log has no line for the retry budget.",
+			Routed: "gitlab/acme/go/posters", Instruction: 12},
+		{Severity: contract.SeverityShould, Text: "not met: A poster that times out five times is marked failed."},
+		{Severity: contract.SeverityShould, Text: "not checked: The retry count reads at a glance on the poster's row."},
 	}
 	plans := previewRetryPlans()
 	retry.Docs = map[string]json.RawMessage{tracker.DocSpec: rawJSON(previewRetrySpec()),
@@ -2777,12 +2977,29 @@ func previewTasks(now int64) []TaskCard {
 		tracker.Step{ID: 2031, Item: 203, Attempt: 1, Step: tracker.StepDraft, Round: 1, Role: tracker.RoleEditor,
 			Started: now - 400, Ended: now - 350, Result: tracker.ResDone, Output: tracker.Output{Replies: []tracker.Reply{
 				{Thread: "3f2a9c1e7b4d", Body: "Capped at five attempts, then the poster fails for good."},
-				{Thread: "8b1e0d6a2c9f", Body: "Renamed to total."}}}})
-	lesson.Asks = ask(203, "3 threads on !26 lesson: post the drafted replies?", tracker.ActPost)
+				{Thread: "8b1e0d6a2c9f", Body: "Renamed to total."},
+				{Thread: "c4d7e2b9a1f0", Body: "Failed attempts are not kept, only the last result.", Skip: true, Open: true},
+				{Thread: "5a7f3c0b8e21", Skip: true}}}})
+	lesson.Asks = ask(203, "4 threads on !26 lesson: post the drafted replies?", tracker.ActPost)
 	lesson.Docs = map[string]json.RawMessage{tracker.DocThreads: rawJSON(tracker.Threads{Threads: []tracker.Thread{
 		{ID: "3f2a9c1e7b4d", Fix: true, Note: "The retry loop has no budget.", Path: "lesson/retry.go", Line: 42, Author: "anna"},
 		{ID: "8b1e0d6a2c9f", Note: "Rename the sum to total.", Path: "lesson/report.go", Line: 18, Author: "otto"},
-		{ID: "c4d7e2b9a1f0", Question: true, Note: "Do we keep failed attempts?", Path: "lesson/lesson.go", Line: 7, Author: "anna"}}})}
+		{ID: "c4d7e2b9a1f0", Question: true, Note: "Only you know whether failed attempts must be kept for audit.",
+			Text: "Do we keep failed attempts?", Path: "lesson/lesson.go", Line: 7, Author: "anna"},
+		{ID: "5a7f3c0b8e21", Note: "Document the budget.", Path: "lesson/budget.go", Line: 3, Author: "otto"}}})}
+	// A Post form after an earlier Post: one reply posted, one question with no draft.
+	backoff := part(207, "backoff", "gitlab/acme/go/lesson", "DEMO-101-backoff", tracker.StateAsking, 6,
+		tracker.Step{ID: 2071, Item: 207, Attempt: 1, Step: tracker.StepDraft, Round: 1, Role: tracker.RoleEditor,
+			Started: now - 500, Ended: now - 450, Result: tracker.ResDone,
+			Output: tracker.Output{Replies: []tracker.Reply{{Thread: "1d9e4b7a0c52", Body: "The delay now doubles."}}}},
+		tracker.Step{ID: 2072, Item: 207, Attempt: 1, Step: tracker.StepPost, Round: 1, Role: tracker.RolePatrol,
+			Started: now - 420, Ended: now - 410, Result: tracker.ResPosted,
+			Output: tracker.Output{Replies: []tracker.Reply{{Thread: "1d9e4b7a0c52", Body: "The delay now doubles."}}}})
+	backoff.Asks = ask(207, "The Post left a question for you on !27.", tracker.ActPost)
+	backoff.Docs = map[string]json.RawMessage{tracker.DocThreads: rawJSON(tracker.Threads{Threads: []tracker.Thread{
+		{ID: "1d9e4b7a0c52", Note: "Back off between attempts.", Path: "lesson/backoff.go", Line: 12, Author: "otto"},
+		{ID: "6c2f8a3d5e90", Question: true, Note: "Only you know the longest delay users accept.",
+			Text: "How long may the last retry wait?", Path: "lesson/backoff.go", Line: 30, Author: "anna"}}})}
 	report := part(205, "report", "gitlab/acme/go/pictures", "DEMO-101-report", tracker.StateWorking, 0,
 		tracker.Step{ID: 2051, Item: 205, Attempt: 1, Step: tracker.StepShip, Round: 1, Role: tracker.RolePatrol,
 			Started: now - 2600, Ended: now - 2500, Result: tracker.ResPushed},
@@ -2799,6 +3016,20 @@ func previewTasks(now int64) []TaskCard {
 			Output: tracker.Output{Subject: "pictures: describe the retry budget"}})
 	notes.MR = "https://gitlab.example/acme/pictures/-/merge_requests/12"
 	notes.Asks = ask(206, "Ship the rework to the MR? Checks and review passed.", tracker.ActShip)
+	lint := part(208, "lint", "gitlab/acme/go/pictures", "DEMO-101-lint", tracker.StateWaiting, 1,
+		tracker.Step{ID: 2081, Item: 208, Attempt: 1, Step: tracker.StepCode, Round: 1, Role: tracker.RoleCoder,
+			Started: now - 900, Ended: now - 700, Result: tracker.ResDone})
+	lint.Waiting = tracker.Waiting{Reason: tracker.WaitUserAction, Ref: tracker.RefProposals}
+	// In team review after its approval was reset.
+	audit := part(209, "audit", "gitlab/acme/go/pictures", "DEMO-101-audit", tracker.StateWorking, 0,
+		tracker.Step{ID: 2091, Item: 209, Attempt: 1, Step: tracker.StepCI, Round: 1, Role: tracker.RolePatrol,
+			Started: now - 2400, Ended: now - 2100, Result: tracker.ResPassed},
+		tracker.Step{ID: 2092, Item: 209, Attempt: 1, Step: tracker.StepTeamReview, Round: 1, Role: tracker.RolePatrol,
+			Started: now - 2100})
+	audit.MR = "https://gitlab.example/acme/pictures/-/merge_requests/13"
+	audit.Shape.TeamReview = true
+	audit.Route = tracker.RouteOf(audit.Kind, &audit.Shape, audit.State, audit.Steps, nil)
+	audit.Column = tracker.ColumnOf(&audit)
 	card := func(key, summary, stage string) TaskCard {
 		return TaskCard{Key: key, Summary: summary, Stage: stage, StageAt: now - 7200, Parts: []tracker.ItemView{}}
 	}
@@ -2812,14 +3043,14 @@ func previewTasks(now int64) []TaskCard {
 	failed := card("DEMO-103", "Fix the failed pipeline", "parts")
 	failed.Parts = []tracker.ItemView{pipeline}
 
-	for _, c := range []*tracker.ItemView{&retry, &poster, &lesson, &report, &notes} {
+	for _, c := range []*tracker.ItemView{&retry, &poster, &lesson, &report, &notes, &backoff, &lint, &audit} {
 		c.Banter = tracker.BanterRows(c)
 		tracker.Summarize(c)
 	}
 
 	return []TaskCard{
 		{Key: "DEMO-101", Summary: "Retry the poster on a timeout", Stage: "parts", StageAt: now - 3600, Planner: true,
-			Parts: []tracker.ItemView{retry, poster, lesson, report, notes}},
+			Parts: []tracker.ItemView{retry, poster, lesson, report, notes, backoff, lint, audit}},
 		{Key: "DEMO-102", Summary: "Ask the user before a prod tag", Stage: "design", StageAt: now - 600, Asks: true,
 			Planner: true, Parts: []tracker.ItemView{}},
 		{Key: "DEMO-109", Summary: "Split the poster report", Stage: "design", StageAt: now - 900, Design: true,
@@ -2828,9 +3059,45 @@ func previewTasks(now int64) []TaskCard {
 		{Key: "DEMO-104", Summary: "Review the claude plan", Stage: "research", StageAt: now - 1200, Planner: true, Parts: []tracker.ItemView{}},
 		card("DEMO-105", "Team waits on a rollout", "release"),
 		card("DEMO-106", "Done and merged", "release"),
+		card("DEMO-117", "Ship the poster digest", "release"),
 		card("DEMO-107", "Nothing happens here", "research"),
 		card("NOTASK-chat-fix", "A card without a Jira issue", "research"),
 	}
+}
+
+const (
+	previewSettingID = 6 + iota
+	previewStaleSettingID
+	previewBrokenSettingID
+)
+
+// previewRecommended are agents' recommendations: an open one, one whose file changed since and one with no value.
+func previewRecommended(now int64) []Proposal {
+	rec := func(id int64, key string, s ProposalSetting) Proposal {
+		s.Agent, s.Key, s.ReadAfter = "keeper", key, "24h"
+
+		return Proposal{ID: id, Owner: "patrol", Author: "area:keeper:9", Target: "file",
+			Path: "/Users/demo/patrol/config.yml", Why: key, State: "open", At: now - 3600, Setting: &s}
+	}
+	stale := rec(previewStaleSettingID, "issues.steps.code.parallel", ProposalSetting{Value: "2",
+		Why: "Code steps crowd the cores.", Reading: "scripts/patrol checks times: median 9m",
+		Expect: "checks end sooner", Risk: "issues queue for the code step"})
+	stale.Stale, stale.Current = true, strings.Repeat("e", 64)
+	stale.Patch = "diff --git a/config.yml b/config.yml\n--- a/config.yml\n+++ b/config.yml\n@@ -3 +3,2 @@\n   steps:\n" +
+		"+    code: {parallel: 2}\n"
+	broken := rec(previewBrokenSettingID, "docker.idle", ProposalSetting{Value: "45m",
+		Why: "Containers stop between two checks.", Reading: "scripts/patrol log: 11 cold starts today",
+		Expect: "fewer cold starts", Risk: "idle containers hold memory"})
+	broken.Error = "config.yml: line 4: mapping values are not allowed in this context"
+
+	return []Proposal{stale, broken, {ID: previewSettingID, Owner: "patrol", Author: "area:renovator:4", Target: "file",
+		Path: "/Users/demo/patrol/config.yml", Why: "issues.parallel: 2 → 3", State: "open", At: now - 240,
+		Current: strings.Repeat("d", 64),
+		Patch: "diff --git a/config.yml b/config.yml\n--- a/config.yml\n+++ b/config.yml\n@@ -1,2 +1,2 @@\n issues:\n" +
+			"-  parallel: 2 # issues in work at once\n+  parallel: 3 # issues in work at once\n",
+		Setting: &ProposalSetting{Agent: "renovator", Key: "issues.parallel", Now: "2", Value: "3",
+			Why: "Issues wait for a slot while the machine is free.", Reading: "scripts/patrol issue list: 14 queued, median wait 3h 40m",
+			Expect: "the median wait for a slot falls below 1h 30m", Risk: "three coders at once take more memory", ReadAfter: "24h"}}}
 }
 
 // previewMoves are the deliveries the demo board holds for the user.
@@ -2846,12 +3113,20 @@ func previewMoves(now int64) []Move {
 			Command: "scripts/patrol worktree prune --apply", Dir: "/Users/demo/patrol"},
 		{ID: 3, At: now - 600, Kind: "action", Sender: "mechanic", Run: 39, Text: "The branch of DEMO-101 conflicts with main; rebase it by hand.",
 			Command: "git rebase main", Dir: "/Users/demo/space/lesson"},
-		previewAsk(now - 240), previewGroomMove(now - 1800),
+		previewAsk(now - 240), previewGroomMove(now - 1800), previewDecision(now - 420),
 		{ID: previewApprovalAsk, At: now - 180, Kind: "action", Sender: "steward", Item: 96, ItemKind: "issue", ItemState: "asking",
 			Bind: "before:code", Text: "Approve the mockup of the duty station before the code step starts."},
+		{ID: previewLandCheck, At: now - 3600, Kind: "action", Sender: "steward", Item: 84, ItemKind: "issue", ItemState: string(tracker.StateLanded),
+			Bind: "after:land", Text: "Open the page on the phone and see it reconnect.", Tried: "no phone is paired here"},
 		{ID: 43, At: now - 200, Kind: "message", Sender: "keeper", Run: 9, Text: "Pruned five worktrees; one needs you.",
 			Blocks: previewBlocks(now - 200), Expects: bus.ExpectsAck},
 		{ID: 42, At: now - 500, Kind: "proposal", Sender: "DEMO-101:pictures", Text: "run the retry tests on their own", Task: "DEMO-101", Ref: "proposal:3"},
+		{ID: 44, At: now - 240, Kind: "proposal", Sender: "area:renovator:4", Text: "issues.parallel: 2 → 3",
+			Ref: fmt.Sprintf("proposal:%d", previewSettingID)},
+		{ID: 45, At: now - 3600, Kind: "proposal", Sender: "area:keeper:9", Text: "issues.steps.code.parallel",
+			Ref: fmt.Sprintf("proposal:%d", previewStaleSettingID)},
+		{ID: 46, At: now - 3600, Kind: "proposal", Sender: "area:keeper:9", Text: "docker.idle",
+			Ref: fmt.Sprintf("proposal:%d", previewBrokenSettingID)},
 		ruling(7), ruling(9), ruling(10), ruling(11), ruling(14), previewOfferMove(now - 2*24*3600), previewGuideOfferMove(now - 3*24*3600),
 	}
 }
@@ -2886,6 +3161,17 @@ func previewAsk(at int64) Move {
 	return Move{ID: 41, At: at, Kind: "question", Sender: "DEMO-102", Task: "DEMO-102", Text: q.Text,
 		Options: []tracker.Option{{Key: "now", Label: "Tag now"}, {Key: "wait", Label: "Wait for the lesson"}},
 		Blocks:  bus.Blocks{Question: &q}, Expects: bus.ExpectsAnswer}
+}
+
+// previewDecision is the designer's decision ask about a page, one of its options long.
+func previewDecision(at int64) Move {
+	q := bus.QuestionBlock{Text: "The Board groups issues by state now. Which grouping stays?", Pick: "state", Free: true,
+		Options: []bus.Option{{Key: "state", Label: "By state"}, {Key: "level", Label: "By level"},
+			{Key: "both", Label: "By state, with a switch in the head row that groups the same rows by level and keeps the choice across visits"}}}
+
+	return Move{ID: 48, At: at, Kind: bus.KindAction, Sender: "designer", Run: 12, Text: q.Text, Options: q.Options,
+		Blocks:  bus.Blocks{Question: &q, Facts: bus.Facts{"page": "http://localhost:5173/#/patrol/issues"}},
+		Expects: bus.ExpectsAnswer}
 }
 
 // previewBlocks is a message holding every block type; its meta lists six files.
@@ -3033,6 +3319,10 @@ func previewGroups(now int64) []TaskGroup {
 			{Key: "DEMO-106", Summary: "Done and merged", Status: "In Progress", Line: "release", Stage: "release", Tone: "done", Planner: false, Repos: []string{"pictures"}, News: []string{},
 				Can: can("release", "stop", "purge"), Act: &Act{Cmd: "release", State: "done"},
 				Runs: []RunsRow{{Service: "pictures", Stage: "v1.2.3", Prod: "v1.2.2"}}},
+			{Key: "DEMO-117", Summary: "Ship the poster digest", Status: "In Progress", Line: "tick Next item", Stage: "release", Tone: "you", You: true,
+				Repos: []string{"pictures"}, News: []string{}, Can: can("card", "task-chat"),
+				Hold: []string{"Next item #6, tick or drop it: Tell support about the digest", "Next item #7, tick or drop it: Turn the old digest off next month",
+					"Next item #8, tick or drop it: rollout: prod pictures — no send errors"}},
 			{Key: "DEMO-108", Summary: "Stopped by the user", Status: "In Progress", Line: "parts", Stage: "parts", Tone: "idle", Stopped: true, Repos: []string{"pictures"}, News: []string{},
 				Can: can("card", "task-resume")},
 			{Key: "DEMO-107", Summary: "Nothing happens here", Status: "In Progress", Line: "idle", Tone: "idle", Planner: false, NoCard: true, Repos: []string{}, News: []string{}, Can: can("start", "begin", "task-chat"),
@@ -3043,6 +3333,10 @@ func previewGroups(now int64) []TaskGroup {
 		{Name: "To Do", Open: false, Tasks: []TaskRow{
 			{Key: "DEMO-110", Summary: "Fresh from Jira", Status: "To Do", Line: "no card yet", Tone: "idle", Fresh: true, Repos: []string{}, News: []string{}, Can: can("start", "begin")},
 		}},
+		{Name: "Finished", Open: false, Tasks: []TaskRow{
+			{Key: "DEMO-118", Summary: "Drop the lesson thumbnails", Status: "Finished", Closed: true, Line: "tick Next item", Stage: "release", Tone: "you", You: true,
+				Repos: []string{}, News: []string{}, Can: can("card", "task-chat"), Hold: []string{"Next item #9, tick or drop it: Delete the thumbnail bucket"}},
+		}},
 		{Name: "Epics", Open: false, Tasks: []TaskRow{
 			{Key: "DEMO-112", Summary: "Lesson rework", Status: "In Progress", Line: "design", Stage: "design", Tone: "you", You: true,
 				Repos: []string{}, News: []string{}, Can: can(), Epic: &EpicView{Design: true, Total: 1, Children: []EpicChildRow{
@@ -3050,6 +3344,12 @@ func previewGroups(now int64) []TaskGroup {
 				}}},
 			{Key: "DEMO-100", Summary: "Posters epic", Status: "In Progress", Line: "idle", Tone: "idle", Repos: []string{}, News: []string{}, Can: can(),
 				Epic: previewEpic()},
+			{Key: "DEMO-113", Summary: "Move every poster retry, export and lesson report to the new delivery pipeline", Status: "In Progress",
+				Line: "idle", Tone: "idle", Repos: []string{}, News: []string{}, Can: can("release"), Epic: previewDoneEpic()},
+			{Key: "DEMO-114", Summary: "Retire the old poster queue", Status: "Finished", Closed: true, Line: "idle", Tone: "idle", Repos: []string{}, News: []string{},
+				Can: can("purge"), Epic: previewDoneEpic()},
+			{Key: "DEMO-115", Summary: "Name the lesson statuses", Status: "In Progress", Line: "tick Next item", Stage: "release", Tone: "you", You: true, Repos: []string{}, News: []string{},
+				Can: can(), Hold: []string{"Next item #1, tick or drop it: tell support"}, Epic: previewDoneEpic()},
 		}},
 	}
 }
@@ -3057,7 +3357,8 @@ func previewGroups(now int64) []TaskGroup {
 func previewOpenEpics() []OpenEpic {
 	return []OpenEpic{
 		{Key: "DEMO-130", URL: "https://jira.example/browse/DEMO-130", Summary: "Lesson export", Status: "To Do", Can: can("start")},
-		{Key: "DEMO-131", URL: "https://jira.example/browse/DEMO-131", Status: "Backlog", Can: can("start"),
+		{Key: "DEMO-131", URL: "https://jira.example/browse/DEMO-131", Status: "Backlog", Can: can(),
+			Why:     "stopping: DEMO-131-planner-of-the-delivery-pipeline finishing its turn",
 			Summary: "Move every poster retry, export and lesson report to the new delivery pipeline"},
 	}
 }
@@ -3086,6 +3387,13 @@ func previewInEpic() *EpicRef {
 	return &EpicRef{Key: "DEMO-100", Title: "Posters epic", URL: "https://jira.example/browse/DEMO-100", Led: true}
 }
 
+// previewDoneEpic is an epic with its one task done.
+func previewDoneEpic() *EpicView {
+	return &EpicView{Done: 1, Total: 1, Children: []EpicChildRow{
+		{Key: "DEMO-126", Summary: "Drop the old poster queue", Status: "Finished", Done: true, BlockedBy: []string{}},
+	}}
+}
+
 // previewEpic: 2 of 6 done; the user's child with a card, another person's, an unassigned one it blocks, the user's To Do.
 func previewEpic() *EpicView {
 	return &EpicView{Done: 2, Total: 6, Children: []EpicChildRow{
@@ -3112,30 +3420,35 @@ func previewSessions() []SessionRow {
 	}
 
 	sessions := []SessionRow{
-		{Name: "area:steward:12", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("1m"), Model: "sonnet", Call: true},
+		{Name: "area:steward:12", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("1m"), Tokens: 18_000, Model: "sonnet", Call: true},
 		{Name: "area:designer:10", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("10m"), Model: "opus", Call: true},
 		{Name: "item:97:coder:2", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("2m"), Model: "sonnet", Call: true, Item: "issue"},
 		{Name: "item:90:reviewer:1", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("1m"), Model: "opus", Call: true, Item: "issue"},
 		{Name: "item:101:lead:1", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("1m"), Model: "sonnet", Call: true, Item: "issue"},
 		{Name: "ask:sage:3", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("30s"), Model: "opus", Call: true},
-		{Name: "DEMO-101", Kind: "planner", Task: "DEMO-101", State: "running", Busy: true, Epoch: previewAgo("1h"), Ctx: 55, Call: true,
+		{Name: "DEMO-101", Kind: "planner", Task: "DEMO-101", State: "running", Busy: true, Epoch: previewAgo("1h"), Ctx: 55, Tokens: 412_000, Call: true,
 			Agents: []AgentRow{subs[0],
 				{ID: "c2", Desc: "Find the retry callers", Model: "haiku", Type: "Explore", Epoch: previewAgo("1m")},
 				{ID: "c3", Desc: "Retry the poster or fail it?", Model: "opus", Type: "sage", Epoch: previewAgo("40s")}},
 			Shells: []ShellRow{{ID: "c4", Desc: "shell", Cmd: "go test ./pictures/...", Epoch: previewAgo("6m")}}},
-		{Name: "item:201:coder:1", Kind: "step", Task: "DEMO-101", State: "running", Epoch: previewAgo("50m"), Ctx: 85, Model: "sonnet", Call: true, Item: "part"},
-		{Name: "item:202:coder:1", Kind: "step", Task: "DEMO-101", State: "running", Busy: true, Epoch: previewAgo("20m"), Ctx: 30, Model: "sonnet", Call: true, Item: "part"},
+		{Name: "item:201:coder:1", Kind: "step", Task: "DEMO-101", State: "running", Epoch: previewAgo("50m"), Ctx: 85, Tokens: 1_240_000, Model: "sonnet", Call: true, Item: "part"},
+		{Name: "item:202:coder:1", Kind: "step", Task: "DEMO-101", State: "running", Busy: true, Epoch: previewAgo("20m"), Ctx: 30, Tokens: 96_000, Model: "sonnet", Call: true, Item: "part"},
 		{Name: "DEMO-102", Kind: "planner", Task: "DEMO-102", State: "running", Epoch: previewAgo("3h"), Wind: "saving", Call: true},
-		{Name: "item:13:reviewer:1", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("4m"), Model: "opus", Call: true, Item: "review"},
+		{Name: "item:13:reviewer:1", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("4m"), Ctx: 22, Tokens: 61_000, Model: "opus", Call: true, Item: "review"},
 		{Name: "item:14:reviewer:2", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("1m"), Model: "opus", Call: true, Item: "review"},
 		{Name: "item:31:reviewer:90", Kind: "step", State: "running", Busy: true, Epoch: previewAgo("10m"), Call: true, Item: "review", Agents: []AgentRow{
 			{ID: "r1", Desc: "Search the diff for leftovers", Model: "haiku", Type: "Explore", Epoch: previewAgo("2m")},
 			{ID: "r2", Desc: "Is the new hook gated?", Model: "opus", Type: "sage", Epoch: previewAgo("1m")}},
 			Shells: []ShellRow{{ID: "r3", Desc: "shell", Cmd: "git diff main --stat", Epoch: previewAgo("3m")}}},
 		{Name: "rollout:pictures:stage:v1.2.3", Kind: "rollout", State: "running", Epoch: previewAgo("4m"), Call: true},
-		{Name: "chat-DEMO-111", Kind: "chat", Task: "DEMO-111", State: "running", Busy: true, Epoch: previewAgo("12m")},
-		{Name: "chat-1", Kind: "chat", State: "running", Epoch: previewAgo("7m")},
-		{Name: "chat-2", Kind: "chat", State: "parked", Epoch: previewAgo("3h")},
+		{Name: "chat-DEMO-111", Kind: "chat", Task: "DEMO-111", State: "running", Busy: true, Epoch: previewAgo("12m"),
+			Remote: true, Title: "research: example-observability", Bridge: "session_demo", Profile: "work"},
+		{Name: "chat-1", Kind: "chat", State: "running", Epoch: previewAgo("7m"), Remote: true, Title: "new chat", Profile: "patrol"},
+		{Name: "chat-2", Kind: "chat", State: "parked", Epoch: previewAgo("3h"), Profile: "work"},
+		{Name: "chat-3", Kind: "chat", State: "running", Epoch: previewAgo("20m"), Remote: true,
+			Title: "A long chat about retries of failed poster renders and the budget each customer gets", Profile: "work"},
+		{Name: "chat-4", Kind: "chat", State: "running", Epoch: previewAgo("25m"), Remote: true, Title: "review !42 pictures",
+			Profile: "work"},
 	}
 
 	previewFill(sessions)
@@ -3208,7 +3521,7 @@ func (d *previewDesk) Task(_ context.Context, key string) (*TaskDetail, error) {
 		call string
 	)
 
-	askedAt := time.Now().Unix() - 240
+	askedAt := PreviewNow() - 240
 
 	if key == "DEMO-102" {
 		m := previewAsk(askedAt)
@@ -3230,7 +3543,7 @@ func (d *previewDesk) Task(_ context.Context, key string) (*TaskDetail, error) {
 		Call:         call,
 		Design:       design,
 		Items:        previewItems(key),
-		CanEditItems: key == "DEMO-101",
+		CanEditItems: slices.Contains([]string{"DEMO-101", "DEMO-115", "DEMO-117", "DEMO-118"}, key),
 		Trees:        trees[key],
 		Key:          key,
 		Card:         "# " + key + "\n\n## Scope\n\n- retry the poster\n- keep the lesson intact\n\n```go\nfunc retry() {}\n```\n",
@@ -3244,7 +3557,8 @@ func (d *previewDesk) Task(_ context.Context, key string) (*TaskDetail, error) {
 	}, nil
 }
 
-// previewItems: DEMO-101 has open, rollout and closed Next items; DEMO-102's are held while the planner works.
+// previewItems: DEMO-101 has open, rollout and closed Next items; DEMO-102's are held while the planner works; those of
+// DEMO-115, DEMO-117 and DEMO-118 hold a finished epic, a done task and one closed in Jira.
 func previewItems(key string) []TaskItem {
 	switch key {
 	case "DEMO-101":
@@ -3256,6 +3570,17 @@ func previewItems(key string) []TaskItem {
 		}
 	case "DEMO-102":
 		return []TaskItem{{ID: 5, Kind: "plain", Text: "Confirm the prod window", State: "open"}}
+	case "DEMO-115":
+		return []TaskItem{{ID: 1, Kind: "plain", Text: "tell support", State: "open"}}
+	case "DEMO-117":
+		return []TaskItem{
+			{ID: 6, Kind: "plain", Text: "Tell support about the digest", State: "open"},
+			{ID: 7, Kind: "plain", Text: "Turn the old digest off next month", State: "open"},
+			{ID: 8, Kind: "rollout", Env: "prod", Service: "pictures", Text: "no send errors", State: "open"},
+			{ID: 10, Kind: "plain", Text: "Ask the lesson owners about the proto", State: "done", ClosedBy: "user", ClosedAt: 1760000200},
+		}
+	case "DEMO-118":
+		return []TaskItem{{ID: 9, Kind: "plain", Text: "Delete the thumbnail bucket", State: "open"}}
 	}
 
 	return nil
@@ -3285,7 +3610,15 @@ func previewProposals(key string) []Proposal {
 	return []Proposal{{ID: 3, Owner: "task:DEMO-101", Author: "DEMO-101:pictures", Target: "repo", Repo: "acme/pictures",
 		Branch: "DEMO-101-retry", Path: "Makefile", Why: "run the retry tests on their own", State: "open", At: 1760000500,
 		Current: strings.Repeat("a", 64), Patch: "diff --git a/Makefile b/Makefile\n--- a/Makefile\n+++ b/Makefile\n" +
-			"@@ -1,3 +1,4 @@\n test:\n \tgo test ./...\n+\tgo test -run Retry ./poster/...\n lint:\n"}}
+			"@@ -1,3 +1,4 @@\n test:\n \tgo test ./...\n+\tgo test -run Retry ./poster/...\n lint:\n"},
+		{ID: 4, Owner: "task:DEMO-101", Author: "DEMO-101:notes", Target: "repo", Repo: "gitlab/acme/go/pictures",
+			Branch: "DEMO-101-notes", Path: ".golangci.yml", Why: "lint the notes package", State: "open", At: 1760000510,
+			Current: strings.Repeat("b", 64), Patch: "diff --git a/.golangci.yml b/.golangci.yml\n--- a/.golangci.yml\n" +
+				"+++ b/.golangci.yml\n@@ -1,2 +1,3 @@\n linters:\n   default: standard\n+  enable: [revive]\n"},
+		{ID: 5, Owner: "task:DEMO-101", Author: "DEMO-101:lint", Target: "repo", Repo: "gitlab/acme/go/pictures",
+			Branch: "DEMO-101-lint", Path: ".gitlab-ci.yml", Why: "run the linter in CI", State: "open", At: 1760000520,
+			Current: strings.Repeat("c", 64), Patch: "diff --git a/.gitlab-ci.yml b/.gitlab-ci.yml\n--- a/.gitlab-ci.yml\n" +
+				"+++ b/.gitlab-ci.yml\n@@ -1,2 +1,3 @@\n lint:\n   script:\n+    - make lint\n"}}
 }
 
 func (d *previewDesk) CommentTask(context.Context, string, string, []tracker.Blob, []tracker.Blob) error {
@@ -3304,7 +3637,7 @@ func (d *previewDesk) PostReplies(context.Context, int64, []tracker.Reply, strin
 	return nil
 }
 
-func (d *previewDesk) ShipPart(context.Context, int64, []string, string, []int, []int, tracker.MRText, []tracker.Blob,
+func (d *previewDesk) ShipPart(context.Context, int64, []string, bool, string, []int, []int, tracker.MRText, []tracker.Blob,
 	[]tracker.Blob,
 ) error {
 	return nil
@@ -3322,7 +3655,8 @@ func (d *previewDesk) SharedFile(_, name string) (path string, isImage bool) {
 	return "", false
 }
 
-// Review serves the fixture reviews: 7 has findings of each state, 8 none, 15 two open ones while its chat is open.
+// Review serves the fixture reviews: 7 has findings of each state, 8 none, 15 two open ones while its chat is open, 16
+// two picked ones, ready to post.
 func (d *previewDesk) Review(id string) *ReviewDetail {
 	const mr = "https://gitlab.example/acme/pictures/-/merge_requests/"
 
@@ -3343,6 +3677,14 @@ func (d *previewDesk) Review(id string) *ReviewDetail {
 				{N: 3, Severity: "nit", Path: "poster/job.go", Line: 77, Text: "Name the constant.", Status: "dropped"},
 				{N: 4, Severity: "question", Path: "poster/retry.go", Line: 9, Text: "Can the jitter be negative?", Status: "open", Confidence: 80},
 				{N: 5, Severity: "nit", Path: "README.md", Line: 3, Text: "Typo.", Status: "open", Posted: true},
+			}}
+	case "16":
+		return &ReviewDetail{ID: "16", URL: mr + "43", Repo: "pictures", State: "asking", SHA: "7c8d9e0f1a2b", Head: "7c8d9e0f1a2b", ReviewedSHA: "7c8d9e0f1a2b", Verdict: "need-work",
+			Summary: "### What it changes\n\n- pages the picture list",
+			Findings: []ReviewFinding{
+				{N: 1, Severity: "should", Path: "list/page.go", Line: 22, Text: "The last page repeats a picture.", Comment: "The last page repeats the picture that ends the one before it.", Status: "open", Picked: true, Confidence: 90, Verified: true},
+				{N: 2, Severity: "nit", Path: "list/page.go", Line: 40, Text: "Name the page size.", Status: "open", Picked: true},
+				{N: 3, Severity: "nit", Path: "list/list.go", Line: 7, Text: "Drop the empty line.", Status: "open"},
 			}}
 	case "8":
 		return &ReviewDetail{ID: "8", URL: mr + "21", Repo: "lesson", State: "idle", Findings: []ReviewFinding{}}
@@ -3425,6 +3767,33 @@ func (d *previewDesk) IssueDiff(ctx context.Context, id int64) (*Diff, error) {
 	}
 
 	return out, err
+}
+
+var errPreviewNoBase = errors.New("no base commit to compare with: patrol has not checked the MR out yet")
+
+// The fixture review never checked out, whose diff cannot be read, and the one whose diff is cut.
+const (
+	previewUnreadReview = 8
+	previewCutReview    = 12
+)
+
+// ReviewDiff serves a small patch, with markup in it, as the MR of a fixture review.
+func (d *previewDesk) ReviewDiff(_ context.Context, id int64) (*Diff, error) {
+	if d.Review(strconv.FormatInt(id, 10)) == nil {
+		return nil, tracker.ErrNoItem
+	}
+
+	if id == previewUnreadReview {
+		return nil, errPreviewNoBase
+	}
+
+	return &Diff{
+		Repo: "pictures", Branch: "retry-budget", Base: "89abcde", Scope: ScopeBranch, Truncated: id == previewCutReview,
+		Commits: []Commit{{SHA: "0123456", Author: "alice", At: 1760000300, Subject: "Add a retry budget"}},
+		Patch: "diff --git a/poster/retry.go b/poster/retry.go\n--- a/poster/retry.go\n+++ b/poster/retry.go\n@@ -8,4 +8,6 @@ package poster\n type budget struct {\n-\tleft int\n+\tleft  int\n+\tlabel string // <b onclick=\"alert(1)\">budget</b>\n+\tstep  int\n }\n" +
+			"diff --git a/poster/job.go b/poster/job.go\n--- a/poster/job.go\n+++ b/poster/job.go\n@@ -10,3 +10,4 @@\n func run() {\n+\tspend(1)\n \tsend()\n }\n" +
+			"diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n # Poster\n+<script>retry()</script>\n",
+	}, nil
 }
 
 func (d *previewDesk) IssueView(_ context.Context, id int64) (tracker.ItemView, error) {
@@ -3582,50 +3951,6 @@ func (d *previewDesk) Question(_ context.Context, id int64) (bus.QuestionBlock, 
 	return all, nil
 }
 
-func (d *previewDesk) PhoneAsk(context.Context, int64) (PhoneAsk, error) {
-	return PhoneAsk{}, tracker.ErrNoAsk
-}
-
-// The fixture land asks: a phone may land the first two, the second's change moves before the press.
-const (
-	previewLandAsk  = 13
-	previewMovedAsk = 16
-)
-
-func (d *previewDesk) PhoneLand(_ context.Context, ask int64) (PhoneLand, error) {
-	now := time.Now().Unix()
-
-	if ask != previewLandAsk && ask != previewMovedAsk {
-		return PhoneLand{Refused: "the change touches app/internal/web/"}, nil
-	}
-
-	out := PhoneLand{
-		Tree: strings.Repeat("c", 40),
-		Report: &PhoneReport{At: now - 1080, Result: tracker.ResDone, Text: "A land no longer restarts patrol by itself: the Update button shows " +
-			"that a newer build waits, and the restart goes when the user presses it.\n\nThe tests cover a land with and without the reload " +
-			"switch, and the land of a docs-only diff."},
-		Checks: &PhoneReport{At: now - 840, Result: tracker.ResPassed, Text: "passed: 4 commands in 6m12s"},
-		Review: &PhoneReview{At: now - 600, Nits: 2},
-		Behind: ask == previewMovedAsk,
-	}
-
-	for _, name := range []string{"batch", "checks", "conflict", "lane", "limits", "queue", "runner", "settle", "steps", "triage", "update"} {
-		out.Files = append(out.Files, "app/internal/issueflow/"+name+".go", "app/internal/issueflow/"+name+"_internal_test.go")
-	}
-
-	out.Files = append(out.Files, "docs/sessions.md")
-
-	return out, nil
-}
-
-func (d *previewDesk) AnswerLand(_ context.Context, ask int64, _, _ string) error {
-	if ask == previewMovedAsk {
-		return tracker.ErrPhoneMoved
-	}
-
-	return nil
-}
-
 func (d *previewDesk) Answer(context.Context, int64, string, string, []tracker.Blob, []tracker.Blob) error {
 	return nil
 }
@@ -3649,7 +3974,7 @@ func (d *previewDesk) AddInstruction(_ context.Context, text, detail, target str
 	}
 
 	d.instructions = append(d.instructions, InstructionRow{ID: id, Text: text, Detail: detail, Target: target, Source: "user", State: "on",
-		AskOff: askOff, Marks: previewMarks(repos), Created: time.Now().Unix(), Start: target == previewRequest})
+		AskOff: askOff, Marks: previewMarks(repos), Created: PreviewNow(), Start: target == previewRequest})
 	d.share(target, len(text))
 
 	return id, nil
@@ -3688,19 +4013,13 @@ func (d *previewDesk) RejectInstruction(context.Context, int64, string) error { 
 
 func (d *previewDesk) DeleteInstruction(context.Context, int64) error { return nil }
 
-func (d *previewDesk) NewIssue(context.Context, tracker.Category, string, []tracker.Blob, []tracker.Blob) (int64, error) {
+func (d *previewDesk) NewIssue(context.Context, tracker.Category, string, []tracker.Blob, []tracker.Blob, bool) (int64, error) {
 	return 96, nil
 }
 
-func (d *previewDesk) CommentIssue(context.Context, int64, string, []tracker.Blob, []tracker.Blob) (int64, error) {
+func (d *previewDesk) CommentIssue(context.Context, int64, string, []tracker.Blob, []tracker.Blob, bool) (int64, error) {
 	return 3, nil
 }
-
-func (d *previewDesk) FilePhoneIssue(context.Context, tracker.Category, string) (int64, error) {
-	return 96, nil
-}
-
-func (d *previewDesk) CommentFromPhone(context.Context, int64, string) error { return nil }
 
 func (d *previewDesk) SayArea(context.Context, string, string, []tracker.Blob, []tracker.Blob) error {
 	return nil
@@ -3748,11 +4067,11 @@ func (d *previewDesk) sections(secs []features.BoardSection) []features.BoardSec
 }
 
 // previewRemote is the remote feature's view with serve forwarding the host to another long target, a phone with a
-// passkey, one without, one on the LAN, a desktop browser, a pairing a phone claimed and the LAN entry on.
+// passkey and notifications on, one without, one on the LAN, a desktop browser, a pairing a phone claimed and the LAN entry on.
 func previewRemote() map[string]any {
 	const cli, addr = "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "127.0.0.1:7306"
 
-	now := time.Now().Unix()
+	now := PreviewNow()
 
 	return map[string]any{
 		"state": "running", "enabled": true, "host": "patrol.tail0.ts.net", "addr": addr, "serve": "elsewhere",
@@ -3760,7 +4079,9 @@ func previewRemote() map[string]any {
 		"on":           cli + " serve --bg --https=443 http://" + addr, "off": cli + " serve --https=443 off",
 		"devices": []map[string]any{
 			{"id": 1, "kind": "phone", "transport": "serve", "name": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15",
-				"login": "alice@example.com", "node": "100.88.3.44", "created": now - 9*86400, "last_seen": now - 300, "until": now + 7*86400 - 300, "passkey": true},
+				"login": "alice@example.com", "node": "100.88.3.44", "created": now - 9*86400, "last_seen": now - 300, "until": now + 7*86400 - 300, "passkey": true,
+				"push":       true,
+				"push_error": "the notification was not sent: Apple's push service did not answer in time"},
 			{"id": 2, "kind": "phone", "transport": "serve", "name": "Mozilla/5.0 (Linux; Android 15; Pixel 9)", "login": "alice@example.com",
 				"node": "100.101.7.12", "created": now - 20*86400, "last_seen": now - 8*86400, "until": now - 86400,
 				"passkey": false},
@@ -3850,7 +4171,9 @@ func previewDeep(now int64, a *area.Area) *Job {
 		j.QueuedBy = "renovator"
 		j.QueuedWhy = "The shared brief changed: read your zone again and report each rule of your prompt that no longer holds."
 	case "designer":
-		j.Ran, j.AreaRun = now-610, 10
+		j.Ran, j.AreaRun, j.Can = now-610, 10, can(CanContinue, CanFresh)
+	case "guard":
+		j.Ran, j.AreaRun, j.Can = now-3*3600, 7, can(CanFresh)
 	}
 
 	return j
@@ -3912,7 +4235,9 @@ func previewAreaStates(now int64) map[string]AreaCard {
 				{Kind: "finding", ID: 8, Author: "job:keeper/disk", Text: "disk: 91% of the volume is used", At: now - 900, Anchor: "message-8"},
 				{Kind: "deep", ID: 3, Author: "user", Text: "deep pass", Anchor: "panel-jobs"},
 			}},
-			Jobs:     []jobrun.Run{ok(33, "keeper", "store/cards", 5*3600)},
+			Jobs: []jobrun.Run{ok(33, "keeper", "store/cards", 5*3600)},
+			Subscriptions: []AreaSubscription{{ID: 7, Kind: "item.state", Item: 106, Match: map[string][]string{"to": {"done", "wontfix"}},
+				Standing: true, Text: "prune the worktree once it closes"}},
 			Messages: []area.Message{{ID: 4, Area: "keeper", At: now - 1800, Author: "user", Body: "Why does patrol.db grow so fast?", Run: 9}},
 			Runs: []area.Run{{ID: 9, Area: "keeper", Kind: area.KindMessage, Started: now - 1790, Ended: now - 1500,
 				Result: area.ResAnswer, Tokens: 41000, Minutes: 5, Output: area.Output{Result: area.ResAnswer, Report: "answered",
@@ -3922,6 +4247,7 @@ func previewAreaStates(now int64) map[string]AreaCard {
 		"scribe":   {Jobs: []jobrun.Run{ok(35, "scribe", "prompts/nicks", 2*3600)}},
 		"designer": {Runs: []area.Run{{ID: 10, Area: "designer", Kind: area.KindDeep, Started: now - 600}}},
 		tracker.RoleForeman: {
+			Health: &BoardHealth{Figures: previewForemanFigures()},
 			Messages: []area.Message{{ID: 12, Area: tracker.RoleForeman, At: now - 1500, Author: "patrol",
 				Body: "DEMO-101: !7 pictures has 2 new threads", Run: 13}},
 			Runs: []area.Run{
@@ -3931,7 +4257,15 @@ func previewAreaStates(now int64) map[string]AreaCard {
 				{ID: 14, Area: tracker.RoleForeman, Kind: area.KindDeep, Started: now - 120},
 			},
 		},
+		tracker.RoleInspector: {
+			Health: &BoardHealth{
+				Figures: []HealthFigure{{Name: "rounds", Label: "rounds per item"}, {Name: "take-to-close", Label: "take to close"}},
+				Findings: []HealthFinding{{Rule: "retried-twice", Subject: "#13 review",
+					Text: "#13: the review step was retried 2 times since " + previewClock(now-3*3600), Since: now - 3*3600}},
+			},
+		},
 		area.Steward: {
+			Health: previewStewardHealth(now),
 			Messages: append(older.msgs, []area.Message{
 				{ID: 5, Area: area.Steward, At: now - 1200, Author: "patrol", Body: "#90 needs you: review still blocked after 3 rounds", Run: 11},
 				{ID: 6, Area: area.Steward, At: now - 60, Author: "patrol", Body: "#96 needs you: user comment",
@@ -3944,6 +4278,46 @@ func previewAreaStates(now int64) map[string]AreaCard {
 					Actions: []area.Action{{Item: 90, Do: area.DoRetry, Step: "review", Text: "the fixture is stale; check the gate"}}},
 				Outcome: area.Outcome{Actions: []string{"#90 reruns review"}, DocCommit: "2f70f08a1c4e9b3d",
 					DocDiff: "diff --git a/docs/review.md b/docs/review.md\n@@ -1 +1 @@\n-Old line.\n+A stale fixture blocks review.\n"}}),
+		},
+	}
+}
+
+func previewClock(at int64) string { return time.Unix(at, 0).Format("01-02 15:04") }
+
+func previewFigures(rounds string, off bool) []HealthFigure {
+	return []HealthFigure{
+		{Name: "rounds", Label: "rounds per item", Value: rounds, Usual: "2.6", Off: off},
+		{Name: "failed-checks", Label: "failed checks", Value: "14%", Usual: "15%"},
+		{Name: "take-to-close", Label: "take to close", Value: "5.3h", Usual: "4.8h"},
+		{Name: "queue-growth", Label: "queue growth", Value: "+12", Usual: "+9"},
+	}
+}
+
+// previewForemanFigures has one figure with too little data among full ones.
+func previewForemanFigures() []HealthFigure {
+	figures := previewFigures("2.4", false)
+	figures[2].Value, figures[2].Usual = "", ""
+
+	return figures
+}
+
+func previewStewardHealth(now int64) *BoardHealth {
+	finding := func(rule, subject string, age int64, format string) HealthFinding {
+		return HealthFinding{Rule: rule, Subject: subject, Since: now - age, Text: fmt.Sprintf(format, previewClock(now-age))}
+	}
+
+	return &BoardHealth{
+		Figures: previewFigures("4.2", true),
+		Findings: []HealthFinding{
+			finding("figures", "rounds", 2*86400, "the count of step rounds of an item is 4.2 since %s"),
+			finding("same-input", "#104 checks", 8*3600,
+				"#104: rounds 2 and 3 of the checks step ran on the same tree and brief, the first at %s"),
+			finding("needs-you-again", "#105 land", 5*3600, "#105 needed you 2 times since %s: the lane has edits that no step made"),
+			finding("retried-twice", "#97 checks", 3600, "#97: the checks step was retried 2 times since %s"),
+			finding("all-wait", "board", 2100, "no step runs since %s, all work waits for the user's answer:\n"+
+				"  #95 Workers can rename _work/.git, since 12-25 10:00: Deny the directory itself or name each file?\n"+
+				"  #111 Badge counts the folded rows too, since 12-25 10:10: Approve the plan?\n"+
+				"  #96 Steward hero shows the running duty, since 12-25 10:20: Which mockup?"),
 		},
 	}
 }
@@ -3966,22 +4340,22 @@ func previewReviewDocs(now int64) map[int64]map[string][]tracker.DocVersion {
 		}},
 	}
 
-	for id, n := range map[int64]string{8: "95", 11: "24", 12: "88", 13: "92", 14: "77", 15: "31"} {
+	for id, n := range map[int64]string{8: "95", 11: "24", 12: "88", 13: "92", 14: "77", 15: "31", 16: "43"} {
 		out[id] = map[string][]tracker.DocVersion{tracker.DocDescription: {v(1, now-id*3600, previewMRText(n))}}
 	}
 
 	return out
 }
 
-// previewReviewCards is the inspector's board: a review in each column; 7, 8, 11, 12, 13, 14 and 15 have fixture pages; 13 carries `rule #1`, the rest no rule;
-// 15 waits for its chat.
+// previewReviewCards is the inspector's board: a review in each column; 7, 8 and 11 to 16 have fixture pages; 13 carries `rule #1`, the rest no rule;
+// 7 asks with none picked, 16 with two picked; 13 and 15 have a disabled action, as a step runs and the chat is open.
 func previewReviewCards(now int64) []tracker.ItemView {
 	const mr = "https://gitlab.example/acme/pictures/-/merge_requests/"
 
 	card := func(id int64, n, title, repo, author, level string, state tracker.State, col, step string) tracker.ItemView {
 		c := tracker.ItemView{ID: id, Kind: tracker.KindReview, Title: title, Repo: repo, MR: mr + n, State: state,
 			Created: now - id*3600, Updated: now - 600, Shape: tracker.Shape{Level: level},
-			Extra: tracker.Extra{Author: author}, Column: col}
+			Extra: tracker.Extra{Author: author}, Column: col, Attempt: 1}
 
 		var steps []tracker.Step
 		if step != "" {
@@ -4034,13 +4408,19 @@ func previewReviewCards(now int64) []tracker.ItemView {
 	pick := card(7, "41", "Batch the lesson writes", "core", "alice", tracker.LevelReview, tracker.StateAsking,
 		tracker.ColPick, tracker.StepReview)
 	pick.Findings = map[string]int{"blocker": 1, "should": 2, "nit": 2}
+	pickOptions := []tracker.Option{
+		{Key: "Post", Label: "post the picked findings", Action: tracker.ActPost},
+		{Key: "Again", Label: "review again with your words", Action: tracker.ActReply},
+		{Key: "Done", Label: "post nothing", Action: tracker.ActDrop}}
 	pick.Asks = []tracker.Ask{{ID: 70, Item: 7, Step: 700, At: now - 300, Question: "Needs work: the retry loop can drop a poster.\n\nThe change batches lesson writes, and one blocker and two shoulds stand. " +
-		"The batch commits before the retry budget is checked.\nA failed batch leaves its entries half written.",
-		Options: []tracker.Option{
-			{Key: "Post", Label: "post the picked findings", Action: tracker.ActPost},
-			{Key: "Again", Label: "review again with your words", Action: tracker.ActReply},
-			{Key: "Done", Label: "post nothing", Action: tracker.ActDrop}}}}
+		"The batch commits before the retry budget is checked.\nA failed batch leaves its entries half written.", Options: pickOptions}}
 	pick.Decided = &tracker.Decided{Step: tracker.StepPost, Reason: "asks the user: pick", At: now - 300}
+	ready := card(16, "43", "Page the picture list", "pictures", "bob", tracker.LevelReview, tracker.StateAsking,
+		tracker.ColPick, tracker.StepReview)
+	ready.Findings = map[string]int{"should": 1, "nit": 2}
+	ready.Asks = []tracker.Ask{{ID: 160, Item: 16, Step: 1600, At: now - 240, Options: pickOptions,
+		Question: "Needs work: the last page repeats a picture.\n\nOne should and two nits stand; the two worth posting are picked."}}
+	ready.Decided = &tracker.Decided{Step: tracker.StepPost, Reason: "asks the user: pick", At: now - 240}
 
 	draft := card(8, "95", "Cache the sizes", "core", "olivia", "", tracker.StateNew, tracker.ColNew, "")
 	draft.Extra.Draft, draft.Extra.Pipeline = true, "running"
@@ -4053,7 +4433,7 @@ func previewReviewCards(now int64) []tracker.ItemView {
 	chat.Steps[0].Ended, chat.Steps[0].Result = now-420, tracker.ResFindings
 	chat.Decided = &tracker.Decided{Step: tracker.StepDraft, Reason: "the review's chat is open", At: now - 360}
 
-	cards := []tracker.ItemView{draft, working, pick, commented, author, auto, chat}
+	cards := []tracker.ItemView{draft, working, pick, commented, author, auto, chat, ready}
 	for k := range cards {
 		cards[k].Banter = tracker.BanterRows(&cards[k])
 		tracker.Summarize(&cards[k])

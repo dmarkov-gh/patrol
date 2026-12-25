@@ -1,15 +1,18 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { BOARD_SECTIONS } from '../api/manifest'
 import { testBoard } from '../fixtures/test-board'
+import { stubLayout } from '../fixtures/test-layout'
 import { KIT_ROUTE } from '../features/page'
 import { setRegistry } from '../lib/registry'
 import { setTeam } from '../lib/roster'
 import { KIT_CONFIG } from '../pages/kit/fixtures'
+import { Cmd } from '../ui/cmd'
 import { canonicalRoute, isFlush, viewTitle } from './app-shell'
+import { useShortcuts } from './hooks'
 
 import type { Dept, Member } from '../api/roster'
+import type { Board } from '../lib/types'
 
 vi.mock('../lib/api', async orig => ({
   ...(await orig<typeof import('../lib/api')>()),
@@ -20,7 +23,7 @@ vi.mock('../lib/api', async orig => ({
 
 vi.mock('../lib/store', async orig => {
   const real = await orig<typeof import('../lib/store')>()
-  const b = testBoard({ wide_mode: true })
+  const b = testBoard()
   const health = { b, connected: true, stale: false, at: 0, update: null, lostAt: 0, gone: false }
   return {
     ...real,
@@ -130,6 +133,8 @@ describe('canonicalRoute of the pages moved into their features', () => {
     expect(to('patrol/critters')).toEqual(['patrol', 'critters'])
     expect(to('patrol/critters/keeper')).toEqual(['patrol', 'critters', 'keeper'])
     expect(to('patrol/critters/keeper/2/x')).toEqual(['patrol', 'critters', 'keeper', '2'])
+    expect(to('patrol/critters/keeper/banter/x')).toEqual(['patrol', 'critters', 'keeper', 'banter'])
+    expect(to('patrol/critters/keeper/memory/notes.md')).toEqual(['patrol', 'critters', 'keeper', 'memory', 'notes.md'])
   })
 
   it('sends the old Features page to the expanded Engine', () => {
@@ -165,6 +170,20 @@ describe('the card pages of the tasks route', () => {
     expect(to('tasks/group/Backlog/x')).toEqual(['tasks', 'group', 'Backlog'])
     expect(to('tasks/group')).toEqual(['tasks'])
     expect(to('tasks/nope')).toEqual(['tasks'])
+  })
+
+  it.each([
+    ['now', 'now', '', undefined],
+    ['part/5/diff', 'part/5/diff', 'part/5', 'part-diff'],
+    ['part/5/x', 'part/5', 'part/5', undefined],
+    ['files/a.md/diff', 'files/a.md', 'files/a.md', undefined],
+    ['changes/core:K-1', 'changes/core:K-1', 'changes/core:K-1', undefined],
+    ['nope/5', '', '', undefined],
+  ])('keeps task/K-1/%s in Bridge as %s, and in Lookout as %s', (path, bridge, lookout, anchor) => {
+    const route = ['task', 'K-1', ...path.split('/')]
+    const task = (rest: string) => ['task', 'K-1', ...rest.split('/').filter(Boolean)]
+    expect(canonicalRoute(route, true)).toEqual({ to: task(bridge) })
+    expect(canonicalRoute(route)).toEqual({ to: task(lookout), anchor })
   })
 
   it('titles each page by its card and a group by its name', () => {
@@ -261,8 +280,8 @@ describe('viewTitle on Critters and the feature pages', () => {
 })
 
 describe('the UI kit tab', () => {
-  it.each([`/?in=cmux&wide#/${KIT_ROUTE.join('/')}`, `/?in=cmux#/${KIT_ROUTE.join('/')}`])(
-    'reports no wide or page route and sends no wide command from %s, wide mode on',
+  it.each([`/?in=cmux&bridge#/${KIT_ROUTE.join('/')}`, `/?in=cmux#/${KIT_ROUTE.join('/')}`])(
+    'reports no page route and sends no bridge command from %s',
     async url => {
       history.replaceState(null, '', url)
       vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
@@ -270,11 +289,11 @@ describe('the UI kit tab', () => {
       vi.resetModules()
       const { App } = await import('./app-shell')
       await import('../features/page')
-      const { unmount } = render(<App />)
+      const { unmount } = await act(async () => render(<App />))
       const heading = await screen.findByRole('heading', { level: 1, name: 'UI kit' })
       expect(screen.getByRole('main').contains(heading)).toBe(true)
       const posted = fetched.mock.calls.map(([path]) => String(path))
-      expect(posted.filter(p => /\/patrol\/(api\/wide|page|wide)$/.test(p))).toEqual([])
+      expect(posted.filter(p => /\/patrol\/(page|bridge)$/.test(p))).toEqual([])
       unmount()
       fetched.mockRestore()
       vi.unstubAllGlobals()
@@ -284,76 +303,55 @@ describe('the UI kit tab', () => {
 })
 
 describe('the tailnet fixture', () => {
-  it('draws the pocket page on any route at 390px with its own actions and Forget alone, and no NarrowScreen', async () => {
-    // The core keys the server fills itself and names pocket (CoreSections), then the modules' ones.
-    const pocketKeys = ['registry', 'team', 'routes', 'window', 'steward']
-    for (const [k, s] of Object.entries(BOARD_SECTIONS))
-      if (s.routes.some((r: string) => r === 'pocket')) pocketKeys.push(k)
-    const ask = { id: 2, at: 1, kind: 'action', sender: 'keeper', text: 'Prune the worktrees' }
-    const full = testBoard({ moves: [{ ...ask, command: 'make prune', dir: '/r' }] })
-    const b = Object.fromEntries(
-      Object.entries({ ...full, routes: ['pocket'] }).filter(([k]) => pocketKeys.includes(k)),
-    )
-    vi.doMock('../lib/store', async orig => {
-      const real = await orig<typeof import('../lib/store')>()
-      const health = { b, connected: true, stale: false, at: 0, update: null, lostAt: 0, gone: false }
-      return { ...real, useHealth: () => health, useBoard: () => b, useLoadedBoard: () => b }
-    })
+  it.each([
+    ['tailnet', undefined],
+    ['tailnet-lan', undefined],
+    ['passkey-add', 'add'],
+  ])('draws the full page for a %s phone at 390px: passkey block %s', async (state, block) => {
     const meta = document.createElement('meta')
     meta.name = 'patrol-fixture'
     document.head.append(meta)
-    history.replaceState(null, '', '/?in=cmux&state=tailnet#/issues/board')
+    history.replaceState(null, '', `/?state=${state}#/issues/board`)
     vi.stubGlobal('innerWidth', 390)
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
     vi.stubGlobal(
       'ResizeObserver',
       class {
         observe() {}
+        unobserve() {}
         disconnect() {}
       },
     )
-    const beacon = vi.fn(() => true)
-    vi.stubGlobal('navigator', { ...navigator, sendBeacon: beacon })
-    const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{"ok":true,"flash":""}'))
+    vi.stubGlobal('NavigateEvent', class extends Event {})
+    vi.stubGlobal('navigation', new EventTarget())
+    Element.prototype.scrollTo = () => {}
+    const fetched = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() => Promise.resolve(new Response('{"ok":true,"flash":""}')))
+    const b = testBoard({ sessions: [{ name: 'chat-1', kind: 'chat', state: 'running', remote: true }] })
+    vi.doMock('../lib/store', async orig => {
+      const real = await orig<typeof import('../lib/store')>()
+      const health = { b, connected: true, stale: false, at: 0, update: null, lostAt: 0, gone: false }
+      return { ...real, useHealth: () => health, useBoard: () => b, useLoadedBoard: () => b }
+    })
     vi.resetModules()
     const { App } = await import('./app-shell')
-    let unmount = () => {}
+    const { container, unmount } = render(<App />)
     try {
-      const view = render(<App />)
-      unmount = view.unmount
-      const { container } = view
-      const row = await screen.findByRole('button', { name: /Prune the worktrees/ })
-      fireEvent.click(row)
-      expect(screen.getByText('cd /r && make prune')).toBeTruthy()
+      const main = await screen.findByRole('main')
+      expect(screen.queryByRole('button', { name: 'Forget this device' })).toBeNull()
+      const header = screen.getByRole('banner')
+      expect(main.compareDocumentPosition(header)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      const chats = main.nextElementSibling
+      expect(chats?.hasAttribute('data-remote-chats')).toBe(true)
+      expect(chats?.nextElementSibling).toBe(header)
+      expect(screen.queryByRole('button', { name: 'Wide mode' })).toBeNull()
+      expect(container.querySelector('[data-confirm]')).toBeNull()
+      expect(container.querySelector('[data-passkey]')?.getAttribute('data-passkey')).toBe(block)
       expect(screen.queryByText('Widen the window')).toBeNull()
-      const controls = container.querySelectorAll('button, a, input, textarea, select')
-      expect([...controls].map(c => c.getAttribute('aria-label') ?? c.textContent?.replace(/ \(.*/, ''))).toEqual([
-        'Your move',
-        'Issues',
-        'Tasks',
-        'Reviews',
-        'Refuse',
-        'Reply',
-        'Reply to the agent',
-        'Reload',
-        'Forget this device',
-      ])
-      expect(screen.getByText('alice@example.com')).toBeTruthy()
-      const posts = () => fetched.mock.calls.filter(([, init]) => init?.method === 'POST')
-      expect(posts()).toEqual([])
-      fireEvent.click(screen.getByRole('button', { name: 'Refuse' }))
-      expect(posts()).toEqual([])
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-      await waitFor(() => expect(posts().map(([url]) => url)).toEqual(['/patrol/area-ask']))
-      const body = new URLSearchParams(String(posts()[0][1]?.body))
-      expect([body.get('t'), body.get('args')]).toEqual(['fixture', '{"id":2,"answer":"refused"}'])
-      const forget = screen.getByRole('button', { name: 'Forget this device' })
-      fireEvent.click(forget)
-      fireEvent.click(forget)
-      await waitFor(() => expect(posts()).toHaveLength(2))
-      expect(posts()[1][0]).toBe('/patrol/api/remote/forget')
-      expect(String(posts()[1][1]?.body)).toBe('t=fixture')
-      expect(beacon).not.toHaveBeenCalled()
+      expect(fetched.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([])
+      fireEvent.click(within(header).getByRole('button', { name: /^(New|Installed|Available)/ }))
+      expect((await screen.findByRole('menu')).getAttribute('data-side')).toBe('top')
     } finally {
       unmount()
       fetched.mockRestore()
@@ -365,39 +363,8 @@ describe('the tailnet fixture', () => {
   })
 })
 
-describe('the pocket page without patrol', () => {
-  it('says patrol does not answer beside a Reload', async () => {
-    const b = { ...testBoard(), routes: ['pocket'] }
-    vi.doMock('../lib/store', async orig => {
-      const real = await orig<typeof import('../lib/store')>()
-      const health = { b, connected: false, stale: false, at: 0, update: null, lostAt: 0, gone: false }
-      return { ...real, useHealth: () => health, useBoard: () => b, useLoadedBoard: () => b }
-    })
-    const metas = ['patrol-entry', 'patrol-token'].map(name => {
-      const m = document.createElement('meta')
-      m.name = name
-      m.content = 'tailnet'
-      document.head.append(m)
-      return m
-    })
-    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
-    vi.resetModules()
-    const { App } = await import('./app-shell')
-    try {
-      const { unmount } = render(<App />)
-      const banner = screen.getByText('patrol is not answering').closest<HTMLElement>('[data-lost]')
-      expect(banner && within(banner).getByRole('button', { name: 'Reload' })).toBeTruthy()
-      unmount()
-    } finally {
-      for (const m of metas) m.remove()
-      vi.doUnmock('../lib/store')
-      vi.unstubAllGlobals()
-    }
-  })
-})
-
 describe('the pair fixture', () => {
-  it('draws the pair page with its code and no pocket page', async () => {
+  it('draws only the pair page with its code', async () => {
     const meta = document.createElement('meta')
     meta.name = 'patrol-fixture'
     document.head.append(meta)
@@ -409,35 +376,12 @@ describe('the pair fixture', () => {
     try {
       const { container, unmount } = render(<App />)
       expect(container.querySelector('[data-pair-code]')?.textContent).toMatch(/^\d{6}$/)
+      expect(container.querySelector('header')).toBeNull()
       expect(fetched.mock.calls.filter(([, init]) => init?.method === 'POST')).toEqual([])
       unmount()
     } finally {
       fetched.mockRestore()
       meta.remove()
-      vi.unstubAllGlobals()
-      history.replaceState(null, '', '/')
-    }
-  })
-})
-
-describe('leaving the pocket page on the desktop', () => {
-  it('shows the loading screen, not a crash, while the board is still the pocket stream', async () => {
-    const b = { registry: testBoard().registry, routes: ['pocket'] }
-    vi.doMock('../lib/store', async orig => {
-      const real = await orig<typeof import('../lib/store')>()
-      const health = { b, connected: true, stale: false, at: 0, update: null, lostAt: 0, gone: false }
-      return { ...real, useHealth: () => health, useBoard: () => b, useLoadedBoard: () => b }
-    })
-    history.replaceState(null, '', '/#/tasks')
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
-    vi.resetModules()
-    const { App } = await import('./app-shell')
-    try {
-      const { unmount } = render(<App />)
-      expect(await screen.findByText('Loading the board…')).toBeTruthy()
-      unmount()
-    } finally {
-      vi.doUnmock('../lib/store')
       vi.unstubAllGlobals()
       history.replaceState(null, '', '/')
     }
@@ -471,7 +415,10 @@ describe('a section without a page of its own', () => {
     const { App } = await import('./app-shell')
     const { unmount } = render(<App />)
     expect(await screen.findByText('Loading the board…')).toBeTruthy()
+    const below = screen.getByRole('banner').compareDocumentPosition(screen.getByRole('main'))
+    expect(below).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.queryByText('Research reports')).toBeNull()
+    expect(document.querySelector('main .shimmer')).toBeNull()
     unmount()
     vi.doUnmock('../lib/store')
     vi.unstubAllGlobals()
@@ -489,9 +436,35 @@ const member: Member = {
 }
 const dept: Dept = { id: 'leaders', title: 'Leaders', what: 'lead', members: [member] }
 
-// Renders App on `route` in the wide tab; `lazy` loads its lazy modules first, so findBy never waits on an import.
-async function onRoute(route: string, await_: () => Promise<unknown>, lazy: (() => Promise<unknown>)[]) {
-  history.replaceState(null, '', '/?wide#/' + route)
+const blockLayer = () => import('./block-layer')
+const columns = () => import('../pages/critters-columns')
+const featureColumns = () => import('../pages/feature-columns')
+const taskColumns = () => import('../pages/task-columns')
+const pondBoard = () =>
+  testBoard({
+    features: [{ name: 'pond', live: true, ready: true, jobs: ['feed'] }],
+    jobs: [{ name: 'feed', label: 'Feed', owner: 'patrol', does: [], state: 'ok', every: '5m' }],
+  })
+/* eslint-disable import-x/no-restricted-paths -- a preload names the module React.lazy imports, which no index loads */
+const appDesk = () => import('../features/app/desk')
+const issueDesk = () => import('../features/issues/desk')
+const reviewDesk = () => import('../features/reviews/desk')
+const taskDesk = () => import('../features/tasks/desk')
+/* eslint-enable import-x/no-restricted-paths */
+
+// Renders App on `route` in a Bridge-wide Bridge tab unless `at` says otherwise; `lazy` loads its lazy modules first,
+// so findBy never waits on an import. `await_` reads the posted paths.
+async function onRoute(
+  route: string,
+  await_: (posted: () => string[]) => Promise<unknown>,
+  lazy: (() => Promise<unknown>)[],
+  at: { search: string; width: number; height?: number } = { search: '?in=cmux&bridge', width: 1280 },
+  b = testBoard(),
+  over: { connected?: boolean; stale?: boolean; gone?: boolean; OWN_UI?: string } = {},
+) {
+  history.replaceState(null, '', `/${at.search}#/` + route)
+  vi.stubGlobal('innerWidth', at.width)
+  vi.stubGlobal('innerHeight', at.height ?? 800)
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   vi.stubGlobal(
     'ResizeObserver',
@@ -504,15 +477,20 @@ async function onRoute(route: string, await_: () => Promise<unknown>, lazy: (() 
   vi.stubGlobal('NavigateEvent', class extends Event {})
   vi.stubGlobal('navigation', new EventTarget())
   Element.prototype.scrollTo = () => {}
-  const fetched = vi
-    .spyOn(globalThis, 'fetch')
-    .mockImplementation(() => Promise.resolve(new Response('{"ok":true,"flash":""}')))
+  const answerOf = (path: string) => {
+    if (path.endsWith('/api/runtime')) return new Response('', { status: 503 })
+    if (path.includes('/api/job-runs'))
+      return new Response('{"runs":[{"id":7,"job":"feed","owner":"patrol","started":1,"ended":2,"exit":0}],"total":1}')
+    return new Response(/\/api\/(deliveries|subscriptions)/.test(path) ? '[]' : '{"ok":true,"flash":""}')
+  }
+  const fetched = vi.spyOn(globalThis, 'fetch').mockImplementation(path => Promise.resolve(answerOf(String(path))))
   vi.doMock('../lib/store', async orig => {
     const real = await orig<typeof import('../lib/store')>()
-    const b = testBoard({ wide_mode: true })
-    const health = { b, connected: true, stale: false, at: 0, update: null, lostAt: 0, gone: false }
+    const { OWN_UI = real.OWN_UI, ...state } = over
+    const health = { b, connected: true, stale: false, at: 0, update: null, lostAt: 0, gone: false, ...state }
     return {
       ...real,
+      OWN_UI,
       useHealth: () => health,
       useBoard: () => b,
       useLoadedBoard: () => b,
@@ -525,9 +503,10 @@ async function onRoute(route: string, await_: () => Promise<unknown>, lazy: (() 
   roster.setTeam([dept])
   const { App } = await import('./app-shell')
   for (const load of lazy) await load()
-  const { unmount } = render(<App />)
+  // Outside act React holds a retried lazy page back for up to 300 ms.
+  const { unmount } = await act(async () => render(<App />))
   try {
-    expect(await await_()).toBeTruthy()
+    expect(await await_(() => fetched.mock.calls.map(([path]) => String(path)))).toBeTruthy()
   } finally {
     unmount()
     fetched.mockRestore()
@@ -537,21 +516,49 @@ async function onRoute(route: string, await_: () => Promise<unknown>, lazy: (() 
   }
 }
 
-describe('the tasks surface', () => {
-  const task = {
-    key: 'K-1',
-    summary: 'Task one',
-    status: 'To Do',
-    line: '',
-    tone: 'idle' as const,
-    planner: false,
-    workers: 0,
-    repos: [],
-    worktrees: [],
-    news: [],
-    url: 'https://jira.example.com/K-1',
-    can: { stop: true, card: true },
+const task = {
+  key: 'K-1',
+  summary: 'Task one',
+  status: 'To Do',
+  line: '',
+  tone: 'idle' as const,
+  planner: false,
+  workers: 0,
+  repos: [],
+  worktrees: [],
+  news: [],
+  url: 'https://jira.example.com/K-1',
+  can: { stop: true, card: true },
+}
+
+// The task with a part in work.
+const partBoard = () => {
+  const part = {
+    id: 5,
+    kind: 'part',
+    category: '',
+    origin: 'user',
+    task: 'K-1',
+    name: 'core',
+    repo: 'g/core',
+    branch: 'K-1-core',
+    title: 'Part five',
+    state: 'working',
+    created: 1,
+    updated: 1,
+    waiting: {},
+    shape: {},
+    files: [],
+    attempt: 1,
+    steps: [],
+    route: [{ step: 'code', status: 'current' }],
   }
+  const tasks = [{ key: 'K-1', summary: task.summary, stage: 'parts', planner: false, parts: [part] }]
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  return testBoard({ groups: [{ name: 'In Progress', open: true, tasks: [task] }], tasks } as unknown as Board)
+}
+
+describe('the tasks surface', () => {
   const featureOff = (name: string, live: boolean) => [{ name, live, ready: live, off_by: live ? undefined : 'page' }]
   const board = (live: boolean) =>
     testBoard({
@@ -590,7 +597,7 @@ describe('the tasks surface', () => {
         <App />
       </BoardFixture.Provider>
     )
-    const { rerender, unmount } = render(shown(false))
+    const { rerender, unmount } = await act(async () => render(shown(false)))
     const done = () => {
       unmount()
       fetched.mockRestore()
@@ -634,44 +641,784 @@ describe('the lazy sections', () => {
 
   const taskPage = () => import('../pages/task/page')
   const section = () => import('../pages/areas/page')
-  const team = () => import('../pages/team')
+  const lookout = { search: '', width: 500 }
 
   it.each([
-    ['a task', 'task/K-1', heading('Activity')],
-    ['its changes tab', 'task/K-1/changes', heading(/^Chains/)],
-    ['its files tab', 'task/K-1/files', heading('Card')],
-    ['its parts tab', 'task/K-1/parts', heading('Parts')],
-  ])('renders App on %s', (_name, route, wait) => onRoute(route, wait, [taskPage]))
+    ['a task', 'task/K-1', 'K-1,now', 'Task one'],
+    ['its files', 'task/K-1/files', 'K-1,files', 'Task one'],
+    ['a part', 'task/K-1/part/5', 'K-1,core', 'Part five'],
+    ['its diff', 'task/K-1/part/5/diff', 'diff', 'Part five'],
+  ])('renders App on %s, columns in Bridge and its page in Lookout', async (_name, route, names, title) => {
+    const drawn = () => [...document.querySelectorAll('[data-column]')].map(x => x.getAttribute('data-column')).join()
+    await onRoute(
+      route,
+      () => waitFor(() => expect(drawn()).toBe(names)).then(() => !!document.querySelector('[data-hero] header')),
+      [taskColumns],
+      undefined,
+      partBoard(),
+    )
+    await onRoute(
+      route,
+      async () => {
+        await screen.findByRole('heading', { level: 1, name: title })
+        return !drawn()
+      },
+      [taskPage],
+      lookout,
+      partBoard(),
+    )
+  })
 
   const steward = () => import('../pages/steward/page')
 
   it.each([
-    ['issues', 'issues', heading('Board'), [steward]],
+    ['issues', 'issues', () => screen.findByRole('group', { name: 'Views' }), [steward, issueDesk]],
     ['one issue', 'issues/issue/5', () => screen.findByText('No issue #5; it may be closed and gone.'), [steward]],
   ])('renders App on %s', (_name, route, wait, lazy) => onRoute(route, wait, lazy))
 
   it.each([
-    ['reviews', 'reviews', heading('Board'), [() => import('../features/reviews')]],
+    [
+      'reviews',
+      'reviews',
+      () => screen.findByRole('group', { name: 'Views' }),
+      [() => import('../features/reviews'), reviewDesk],
+    ],
     ['one review', 'reviews/7', () => screen.findByText('review gone'), [() => import('../features/reviews')]],
   ])('renders App on %s', (_name, route, wait, lazy) => onRoute(route, wait, lazy))
 
   it.each([
-    [
-      'a feature page',
-      'patrol/feature/app',
-      () => screen.findByText('No such feature.'),
-      [section, () => import('../pages/patrol/feature')],
-    ],
     ['the config page', 'patrol/feature/app/config', heading('Config'), [section, () => import('../features/app')]],
   ])('renders App on %s', (_name, route, wait, lazy) => onRoute(route, wait, lazy))
 
   it.each([
-    ['critters', 'patrol/critters', heading('Critters'), [section, team]],
-    [
-      'a member page',
+    ['a feature', 'patrol/feature/pond'],
+    ['a job of it', 'patrol/feature/pond/job/feed'],
+  ])('renders App on %s, columns in Bridge and its page in Lookout', async (_name, route) => {
+    await onRoute(
+      route,
+      () => waitFor(() => expect(document.querySelector('[data-column="Feed"]')).toBeTruthy()).then(() => true),
+      [section, featureColumns],
+      undefined,
+      pondBoard(),
+    )
+    await onRoute(
+      route,
+      async () => {
+        await screen.findByRole('heading', { level: 1, name: 'pond' })
+        return !document.querySelector('[data-column]')
+      },
+      [section, () => import('../pages/patrol/feature')],
+      lookout,
+      pondBoard(),
+    )
+  })
+
+  it.each([
+    ['critters', 'patrol/critters', () => screen.findByRole('region', { name: 'Critters' })],
+    ['a member', 'patrol/critters/steward', heading('Steward')],
+  ])('renders App on %s, a page of its own in Lookout', async (_name, route, wait) => {
+    await onRoute(route, wait, [section, columns])
+    await onRoute(
+      route,
+      async () => {
+        await screen.findByRole('heading', { level: 1, name: /^(Critters|Steward)$/ })
+        return !document.querySelector('[data-column]')
+      },
+      [section, () => import('../pages/team-member')],
+      lookout,
+    )
+  })
+})
+
+it('disarms a button on a sub-page with Esc before it goes up', () => {
+  const up = vi.fn()
+  const nothing = () => {}
+  function SubPage() {
+    useShortcuts({
+      up,
+      back: nothing,
+      togglePalette: nothing,
+      clearFilter: () => false,
+      focusFilter: nothing,
+      openPage: nothing,
+      toggleKeys: nothing,
+      keysOpen: false,
+      enabled: true,
+    })
+    return <Cmd cmd="" label="Wipe" confirm="Wipe it?" local onPress={nothing} />
+  }
+  render(<SubPage />)
+  const button = screen.getByRole('button')
+  fireEvent.click(button)
+  const escape = () => fireEvent.keyDown(button, { key: 'Escape', code: 'Escape' })
+  escape()
+  expect([button.hasAttribute('data-armed'), up.mock.calls.length]).toEqual([false, 0])
+  escape()
+  expect(up).toHaveBeenCalledOnce()
+})
+
+describe('Escape and the header in Bridge', () => {
+  const back = vi.fn()
+  const pages = [
+    () => import('../pages/areas/page'),
+    () => import('../pages/steward/page'),
+    () => import('../features/reviews'),
+    blockLayer,
+    appDesk,
+    issueDesk,
+    reviewDesk,
+    taskDesk,
+  ]
+  const hero = () => waitFor(() => expect(document.querySelector('[data-hero] header')).toBeTruthy())
+  // A page whose history has an entry of this tab before it, where goBack goes to history.back.
+  const withPast = (
+    route: string,
+    check: () => Promise<unknown>,
+    gone = false,
+    lazy: (() => Promise<unknown>)[] = pages,
+  ) =>
+    onRoute(
+      route,
+      async () => {
+        const entries = () => [{ url: location.origin + '/#/patrol' }]
+        Object.assign(navigation, { canGoBack: true, currentEntry: { index: 1 }, entries })
+        vi.spyOn(history, 'back').mockImplementation(back)
+        return check()
+      },
+      lazy,
+      undefined,
+      undefined,
+      { gone },
+    ).finally(() => vi.restoreAllMocks())
+  const escape = (from: Element) => fireEvent.keyDown(from, { key: 'Escape', code: 'Escape' })
+
+  beforeEach(() => back.mockClear())
+
+  it.each(['patrol', 'issues', 'tasks', 'reviews'])('goes up and never back on #/%s', route =>
+    withPast(route, async () => {
+      await hero()
+      await waitFor(() => expect(document.querySelector('[data-page-block="list"]')).toBeTruthy())
+      escape(document.body)
+      const framed = document.activeElement
+      if (framed) escape(framed)
+      const button = document.querySelector<HTMLElement>('main button:not(:disabled)')
+      button?.focus()
+      if (button) escape(button)
+      expect(back).not.toHaveBeenCalled()
+      return framed instanceof HTMLElement && framed.dataset.pageBlock === 'list'
+    }),
+  )
+
+  it('goes to the desk from the top of a review page', () =>
+    withPast('reviews/7', async () => {
+      await screen.findByText('review gone')
+      escape(document.body)
+      await screen.findByRole('group', { name: 'Views' })
+      expect(back).not.toHaveBeenCalled()
+      return location.hash === '#/reviews'
+    }))
+
+  it('returns from a task to the view and the row the desk was left at', async () => {
+    const tasks = ['K-1', 'K-2', 'K-3'].map(key => ({ ...task, key, summary: 'Task ' + key }))
+    const row = (key: string) => screen.findByTitle(new RegExp(`^${key} `))
+    const current = async (key: string) => expect((await row(key)).getAttribute('aria-current')).toBe('true')
+    await onRoute(
+      'tasks',
+      async () => {
+        fireEvent.click(await screen.findByRole('button', { name: /^jira/ }))
+        fireEvent.click(await row('K-2'))
+        await waitFor(() => current('K-2'))
+        const band = document.querySelector('[data-hero]')
+        location.hash = '#/task/K-1'
+        await waitFor(() => expect(document.querySelector('[data-column="K-1"]')).toBeTruthy())
+        expect(document.querySelector('[data-hero]')).toBe(band)
+        escape(document.body)
+        await screen.findByRole('group', { name: 'Views' })
+        await waitFor(() => current('K-2'))
+        return location.hash === '#/tasks'
+      },
+      [...pages, taskColumns],
+      undefined,
+      testBoard({ groups: [{ name: 'In Progress', open: true, tasks }] }),
+    )
+  })
+
+  it('walks the blocks of a sub-page and names a way to each of its actions', () => {
+    onTestFinished(stubLayout())
+    return onRoute(
+      'patrol/feature/app/config',
+      async () => {
+        await screen.findAllByRole('heading', { name: 'Config' })
+        const label = () => screen.getByRole('contentinfo').querySelector('span')?.textContent
+        await waitFor(label)
+        await waitFor(() => expect(document.querySelector('[data-framed]')).toBeTruthy())
+        await act(() => new Promise(r => requestAnimationFrame(r)))
+        const walked = new Set([label()])
+        for (let n = 0; n < 12; n++) {
+          fireEvent.keyDown(document.activeElement ?? document.body, { key: 'ArrowDown', code: 'ArrowDown' })
+          walked.add(label())
+        }
+        expect(walked.size).toBeGreaterThan(1)
+        fireEvent.keyDown(document.body, { key: '?', code: 'Slash', shiftKey: true })
+        const list = (await screen.findByRole('heading', { name: 'Actions' })).closest('section')
+        const texts = (tag: string) => [...(list?.querySelectorAll(tag) ?? [])].map(el => el.textContent)
+        const keys = texts('dt')
+        // The names of controls without one of their own.
+        expect(texts('dd').filter(act => act === 'Button' || act === 'Field')).toEqual([])
+        return keys.length > 0 && keys.every(k => /Space( \d)?$|^:$/.test(k))
+      },
+      [...pages, () => import('../features/app')],
+      undefined,
+      testBoard({ groups: [{ name: 'In Progress', open: true, tasks: [task] }] }),
+    )
+  })
+
+  it('leads by Enter from the desk through the columns under the same hero and by Esc back to its row', () =>
+    onRoute(
+      'patrol',
+      async () => {
+        await screen.findByRole('group', { name: 'Views' })
+        const band = document.querySelector('[data-hero]')
+        const on = (code: string) =>
+          fireEvent.keyDown(document.activeElement ?? document.body, { key: code, code, cancelable: true })
+        // The browser clicks a link on an Enter the page leaves to it.
+        const enter = () => on('Enter') && fireEvent.click(document.activeElement ?? document.body)
+        const at = (hash: string) => waitFor(() => expect(location.hash).toBe(hash))
+        fireEvent.click(document.querySelector('[data-desk-row="section:critters"]') ?? document.body)
+        const path = ['#/patrol', '#/patrol/critters', '#/patrol/critters/steward', '#/patrol/critters/steward/pins']
+        for (const hash of path.slice(1)) {
+          enter()
+          await at(hash)
+          await waitFor(() => expect(document.querySelector('[data-column]')).toBeTruthy())
+          expect(document.querySelector('[data-hero]')).toBe(band)
+          expect(screen.getAllByRole('contentinfo')).toHaveLength(1)
+        }
+        fireEvent.keyDown(document.body, { key: '?', code: 'Slash', shiftKey: true })
+        await screen.findByRole('heading', { name: 'Columns' })
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', code: 'Escape' })
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        for (const hash of path.slice(0, -1).reverse()) {
+          on('Escape')
+          await at(hash)
+        }
+        await screen.findByRole('group', { name: 'Views' })
+        return document.querySelector('[data-desk-row="section:critters"][aria-current]')
+      },
+      [...pages, columns],
+    ))
+
+  it('leads by Enter from a feature to a run under the same hero and by Esc back to Patrol', () =>
+    onRoute(
+      'patrol/feature/pond',
+      async () => {
+        const row = (key: string) =>
+          waitFor(() => expect(document.activeElement?.getAttribute('data-column-row')).toBe(key))
+        const on = (code: string) =>
+          fireEvent.keyDown(document.activeElement ?? document.body, { key: code, code, cancelable: true })
+        // The browser clicks a link on an Enter the page leaves to it.
+        const enter = () => on('Enter') && fireEvent.click(document.activeElement ?? document.body)
+        await row('job:feed')
+        const band = document.querySelector('[data-hero]')
+        expect(band).toBeTruthy()
+        const path = ['#/patrol/feature/pond', '#/patrol/feature/pond/job/feed', '#/patrol/feature/pond/job/feed/7']
+        enter()
+        await row('7')
+        expect(location.hash).toBe(path[1])
+        enter()
+        await waitFor(() => expect(location.hash).toBe(path[2]))
+        expect(document.querySelector('[data-hero]')).toBe(band)
+        expect(screen.getAllByRole('contentinfo')).toHaveLength(1)
+        fireEvent.keyDown(document.body, { key: '?', code: 'Slash', shiftKey: true })
+        const list = (await screen.findByRole('heading', { name: 'Columns' })).closest('section')
+        const keys = [...(list?.querySelectorAll('dt') ?? [])].map(x => x.textContent)
+        expect(keys).toEqual(expect.arrayContaining(['r', 'x', 'o', 'z']))
+        expect(keys).not.toContain('t')
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', code: 'Escape' })
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        for (const hash of ['#/patrol', path[0], path[1]].reverse()) {
+          on('Escape')
+          await waitFor(() => expect(location.hash).toBe(hash))
+        }
+        return screen.findByRole('group', { name: 'Views' })
+      },
+      [...pages, featureColumns],
+      undefined,
+      pondBoard(),
+    ))
+
+  it('leaves the address to the columns’ keys while patrol is down', () =>
+    withPast(
       'patrol/critters/steward',
-      heading('Steward'),
-      [section, team, () => import('../pages/team-member')],
-    ],
-  ])('renders App on %s', (_name, route, wait, lazy) => onRoute(route, wait, lazy))
+      async () => {
+        await waitFor(() => expect(document.querySelector('[data-column]')).toBeTruthy())
+        for (const code of ['ArrowLeft', 'ArrowRight', 'ArrowDown', 'Enter', 'Escape', 'KeyI', 'KeyT'])
+          fireEvent.keyDown(document.activeElement ?? document.body, { key: code, code })
+        expect(location.hash).toBe('#/patrol/critters/steward')
+        expect(back).not.toHaveBeenCalled()
+        return true
+      },
+      true,
+      [...pages, columns],
+    ))
+
+  it.each([
+    [1280, 1],
+    [500, 0],
+  ])('draws at %i wide %i footers on a sub-page', (width, n) =>
+    onRoute(
+      'issues/issue/5',
+      async () => {
+        await screen.findByText('No issue #5; it may be closed and gone.')
+        await waitFor(() => expect(screen.queryAllByRole('contentinfo')).toHaveLength(n))
+        return true
+      },
+      pages,
+      { search: '', width },
+    ),
+  )
+
+  it.each([
+    ['frames the first block and answers a key nothing takes', '', 1280, 1],
+    ['frames nothing with an anchor in the URL', '#x', 1280, 0],
+    ['frames and answers nothing on a narrow window', '', 300, 0],
+    ['frames and answers nothing in Lookout', '', 500, 0],
+  ])('on a sub-page %s', (_, anchor, width, framed) =>
+    onRoute(
+      'issues/issue/5' + anchor,
+      async () => {
+        await screen.findByText('No issue #5; it may be closed and gone.')
+        if (width === 1280) await screen.findByRole('contentinfo')
+        await act(() => new Promise(r => requestAnimationFrame(r)))
+        expect(document.querySelectorAll('[data-framed]')).toHaveLength(framed)
+        fireEvent.keyDown(document.activeElement ?? document.body, { code: 'KeyQ', key: 'q' })
+        await act(() => new Promise(r => requestAnimationFrame(r)))
+        const said = document.querySelector('[data-echo]')?.textContent
+        expect(said).toBe(width === 1280 ? 'qno action here?keys' : undefined)
+        return true
+      },
+      pages,
+      { search: '', width },
+    ),
+  )
+
+  it.each(['patrol', 'issues', 'tasks', 'reviews', 'reviews/7'])(
+    'while patrol is down goes to the desk from #/%s, never back',
+    route =>
+      withPast(
+        route,
+        async () => {
+          await screen.findAllByRole('banner')
+          escape(document.body)
+          await waitFor(() => expect(location.hash).toBe('#/' + route.split('/')[0]))
+          expect(back).not.toHaveBeenCalled()
+          return true
+        },
+        true,
+      ),
+  )
+
+  it.each([
+    ['offline', { connected: false }, /retrying/],
+    ['stale', { stale: true }, /no update from patrol/],
+    ['the older page', { OWN_UI: 'old' }, /older than patrol/],
+  ])('keeps the bar of %s above the page', (_, over, text) =>
+    onRoute(
+      'tasks',
+      async () => {
+        await hero()
+        return !screen.getByText(text).closest('main')
+      },
+      pages,
+      undefined,
+      { ...testBoard(), ui: 'new' },
+      over,
+    ),
+  )
+
+  const key = (letter: string) =>
+    fireEvent.keyDown(document.activeElement ?? document.body, {
+      code: 'Key' + letter.toUpperCase(),
+      key: letter,
+    })
+  const row = () => document.querySelector('[data-hero] [data-testid="hero-row"]')
+  const afterFold = () => localStorage.clear()
+
+  it('folds the hero on every desk and on no sub-page', async () => {
+    const b = { ...testBoard(), routes: ['tasks'] }
+    await onRoute(
+      'tasks',
+      async () => {
+        await hero()
+        await screen.findByRole('group', { name: 'Views' })
+        const header = document.querySelector('header')
+        key('z')
+        expect(row()?.contains(header)).toBe(true)
+        location.hash = '#/issues'
+        await screen.findByText('Loading the board…')
+        expect(header?.closest('[data-testid="hero-stand-in"]')).toBeTruthy()
+        b.routes = ['*']
+        for (const page of ['reviews', 'patrol', 'issues']) {
+          location.hash = '#/' + page
+          await waitFor(() => expect(row()?.contains(header)).toBe(true))
+        }
+        location.hash = '#/issues/issue/5'
+        await screen.findByText('No issue #5; it may be closed and gone.')
+        return !row()
+      },
+      pages,
+      undefined,
+      b,
+    ).finally(afterFold)
+  })
+
+  it('keeps the hero folded in a window under 800 high and the choice for a taller one', () =>
+    onRoute(
+      'issues',
+      async () => {
+        const fold = () => screen.queryByRole('button', { name: /^(Fold|Unfold)$/ })
+        await screen.findByRole('group', { name: 'Views' })
+        expect(row()).toBeTruthy()
+        expect(fold()).toBeNull()
+        key('z')
+        expect(localStorage.getItem('patrol:hero:folded')).toBeNull()
+        fireEvent.keyDown(document.body, { code: 'Slash', key: '?', shiftKey: true })
+        const keys = within(await screen.findByRole('dialog', { name: 'Keyboard keys' }))
+        const z = () => keys.queryByText('z', { selector: 'dt' })
+        expect(z()).toBeNull()
+        vi.stubGlobal('innerHeight', 800)
+        act(() => void dispatchEvent(new Event('resize')))
+        expect(z()).toBeTruthy()
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(fold()).toBeTruthy()
+        return !row()
+      },
+      pages,
+      { search: '', width: 1280, height: 700 },
+    ).finally(afterFold))
+
+  it.each(['patrol', 'patrol/critters/steward'])(
+    'keeps the crew of #/%s framed when the hero folds and unfolds',
+    route =>
+      onRoute(
+        route,
+        async () => {
+          const crew = () => document.querySelector('[data-page-block="crew"]')
+          await waitFor(() => expect(crew()).toBeTruthy())
+          await waitFor(() => expect(document.querySelector('[data-desk]')).toBeTruthy())
+          key('c')
+          for (const folded of [true, false, true]) {
+            expect(document.activeElement).toBe(crew())
+            key('z')
+            expect([!!row(), row()?.contains(crew()) ?? false]).toEqual([folded, folded])
+          }
+          expect(document.activeElement).toBe(crew())
+          if (route !== 'patrol') return true
+          key('m')
+          await screen.findByRole('menu')
+          return !!row()
+        },
+        [...pages, columns],
+        undefined,
+        testBoard({ sessions: [{ name: 'chat-1', kind: 'chat', state: 'running' }] }),
+      ).finally(afterFold),
+  )
+
+  it('keeps its place in the band while the next main page loads', async () => {
+    const b = { ...testBoard(), routes: ['patrol'] }
+    const inBand = (loading: boolean) => {
+      const header = document.querySelector('main header')
+      expect(!!header?.closest('[data-testid="hero-stand-in"]')).toBe(loading)
+      expect(!!header?.closest('[data-hero]')).toBe(!loading)
+      return header
+    }
+    await onRoute(
+      'patrol',
+      async () => {
+        await hero()
+        const header = inBand(false)
+        location.hash = '#/issues'
+        await screen.findByText('Loading the board…')
+        expect(inBand(true)).toBe(header)
+        expect(document.querySelector('main .shimmer')).toBeTruthy()
+        b.routes = ['*']
+        location.hash = '#/reviews'
+        await hero()
+        return inBand(false) === header
+      },
+      pages,
+      undefined,
+      b,
+    )
+  })
+
+  it('keeps its place in the band while the columns load', async () => {
+    let open = () => {}
+    const gate = new Promise<void>(resolve => (open = resolve))
+    const asked = vi.fn()
+    vi.doMock('../pages/critters-columns', async orig => {
+      asked()
+      await gate
+      return orig<object>()
+    })
+    const places = new Set<string>()
+    const look = () => {
+      const header = document.querySelector('header')
+      if (header) places.add(header.closest('[data-testid="hero-stand-in"], [data-hero]') ? 'band' : 'above')
+    }
+    // It runs after each commit, so it sees no move within one.
+    const watch = new MutationObserver(look)
+    try {
+      watch.observe(document.body, { childList: true, subtree: true })
+      await onRoute(
+        'patrol/critters/steward',
+        async () => {
+          look()
+          await waitFor(() => {
+            expect(asked).toHaveBeenCalled()
+            expect(document.querySelector('main .shimmer')).toBeTruthy()
+          })
+          open()
+          await screen.findByRole('heading', { name: 'Steward' })
+          await hero()
+          watch.disconnect()
+          expect([...places]).toEqual(['band'])
+          return true
+        },
+        pages,
+      )
+    } finally {
+      watch.disconnect()
+      vi.doUnmock('../pages/critters-columns')
+    }
+  })
+
+  it('stands in the hero, or above a page without one', async () => {
+    await onRoute(
+      'issues',
+      async () => {
+        await hero()
+        return screen.getAllByRole('banner').filter(h => h.hasAttribute('data-page-bar')).length === 1
+      },
+      pages,
+    )
+    await onRoute(
+      'patrol/feature/app/config',
+      async () => {
+        await screen.findByRole('heading', { name: 'Config' })
+        const [header] = screen.getAllByRole('banner')
+        const main = screen.getByRole('main')
+        return !main.contains(header) && header.compareDocumentPosition(main) === Node.DOCUMENT_POSITION_FOLLOWING
+      },
+      [...pages, () => import('../features/app')],
+    )
+  })
+})
+
+describe('width sets the layout', () => {
+  const steward = () => import('../pages/steward/page')
+  const areas = () => import('../pages/areas/page')
+  // A board whose issue #7 asks to land.
+  const asking = () => {
+    const ask = { id: 4, at: 1, question: 'Land it?', options: [{ key: 'Land', label: 'Land', action: 'land' }] }
+    const issue = { id: 7, category: 'bug', text: 'T7', source: 'user', age: '1h', at: 7, state: 'asking', ask }
+    const b = testBoard()
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    return { ...b, steward: { ...b.steward, issues: [issue] } } as unknown as typeof b
+  }
+  const pageBox = () => document.querySelector('main > div > div')
+
+  it('draws Bridge with its header and no switch in a 1280 window outside cmux', () =>
+    onRoute(
+      'issues',
+      async () => {
+        await screen.findByRole('group', { name: 'Views' })
+        const [header] = screen.getAllByRole('banner')
+        expect(within(header).getByRole('link', { name: /^Issues/ })).toBeTruthy()
+        expect(within(header).getByRole('button', { name: 'Command palette (⌘K)' })).toBeTruthy()
+        expect(within(header).queryByRole('button', { name: /^Switch to/ })).toBeNull()
+        return pageBox()?.classList.contains('max-w-page')
+      },
+      [steward, issueDesk],
+      { search: '', width: 1280 },
+    ))
+
+  it.each([
+    ['issues', 'New issue', [steward, issueDesk]],
+    ['patrol', 'Move a pin', [areas, appDesk]],
+  ])('lists the keys of the %s desk under ? and names it in one footer', (route, own, lazy) =>
+    onRoute(
+      route,
+      async () => {
+        await screen.findByRole('group', { name: 'Views' })
+        expect(screen.getAllByRole('contentinfo')).toHaveLength(1)
+        fireEvent.keyDown(document.body, { key: '?', code: 'Slash', shiftKey: true })
+        const desk = (await screen.findByRole('heading', { name: 'Desk' })).closest('section') ?? document.body
+        expect(within(desk).getByText(own)).toBeTruthy()
+        return within(desk).queryByText('e') === null
+      },
+      lazy,
+      { search: '', width: 1280 },
+    ),
+  )
+
+  // Issue #8 is held with the steward's question, #7 asks; reviews 7 and 8 wait for a pick.
+  const waiting = () => {
+    const b = asking()
+    const held = {
+      ...b.steward.issues[0],
+      id: 8,
+      text: 'T8',
+      ask: undefined,
+      state: 'working',
+      flow: {
+        id: 8,
+        held: 'x',
+        state: 'working',
+        origin: 'user',
+        created: 1,
+        shape: {},
+        comments: [{ author: 'steward', text: 'Q' }],
+      },
+    }
+    const cards = [7, 8].map(id => ({
+      id,
+      kind: 'review',
+      category: 'bug',
+      origin: 'mr',
+      repo: 'group/svc',
+      mr: `https://git.example/group/svc/-/merge_requests/${id}`,
+      title: 'MR ' + id,
+      state: 'working',
+      column: 'pick',
+      created: 1,
+      updated: 1,
+      waiting: {},
+      shape: {},
+      files: [],
+      extra: {},
+    }))
+    const issues = [...b.steward.issues, held]
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    return { ...b, leaders: [{ role: 'inspector', cards }], steward: { ...b.steward, issues } } as unknown as typeof b
+  }
+
+  it.each([
+    ['issues', '#7', [steward, issueDesk]],
+    ['issues', '#8', [steward, issueDesk]],
+    ['reviews', '!8', [() => import('../features/reviews'), reviewDesk]],
+  ])('picks the desk row of a hero ask on %s for %s', (route, ref, lazy) =>
+    onRoute(
+      route,
+      async () => {
+        await screen.findByRole('group', { name: 'Views' })
+        const picked = () => document.querySelector('[data-desk-row][aria-current]')
+        const ask = await waitFor(() => {
+          const el = document.querySelector(`[data-hero] button[data-ask="${ref}"]`)
+          expect(picked()).toBeTruthy()
+          if (!el) throw new Error('no ask row')
+          return el
+        })
+        const other = [...document.querySelectorAll<HTMLElement>('[data-desk-row]')].find(
+          r => !r.textContent.includes(ref),
+        )
+        if (other) fireEvent.click(other)
+        fireEvent.click(ask)
+        await waitFor(() => {
+          expect(picked()?.textContent).toContain(ref)
+          expect(document.activeElement).toBe(picked())
+        })
+        return location.hash === '#/' + route
+      },
+      lazy,
+      { search: '', width: 1280 },
+      waiting(),
+    ),
+  )
+
+  it('walks from Patrol to an issue’s question and back', () => {
+    const y = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'y', code: 'KeyY' })
+    const mark = (label: string) => screen.findByRole('button', { name: 'Next item that waits for you: ' + label })
+    return onRoute(
+      'patrol',
+      async () => {
+        await mark('1')
+        const picked = () => document.querySelector('[data-desk-row][aria-current]')?.getAttribute('data-desk-row')
+        fireEvent.keyDown(document.body, { key: '[', code: 'BracketLeft' })
+        const first = picked()
+        fireEvent.keyDown(document.body, { key: 'ArrowDown', code: 'ArrowDown' })
+        const second = picked()
+        expect(second).not.toBe(first)
+        y()
+        expect((await screen.findByRole('menu')).textContent).toContain('Land it?')
+        expect(location.hash).toBe('#/issues')
+        await mark('1 of 1')
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', code: 'Escape' })
+        await mark('1')
+        expect(screen.queryByRole('menu')).toBeNull()
+        expect(picked()).toBe(second)
+        return location.hash === '#/patrol'
+      },
+      [steward, areas, appDesk, issueDesk, blockLayer],
+      { search: '', width: 1280 },
+      asking(),
+    )
+  })
+
+  it.each([
+    [1280, 0],
+    [500, 1],
+  ])('arms an issue’s Land by key at %i wide', (width, sent) =>
+    onRoute(
+      'issues/issue/7',
+      async posted => {
+        const land = await screen.findByRole('button', { name: 'Land' })
+        land.focus()
+        const space = { key: ' ', code: 'Space' }
+        expect([fireEvent.keyDown(land, space), fireEvent.keyUp(land, space)]).toEqual([!!sent, !!sent])
+        if (sent) expect(screen.queryByRole('menu')).toBeNull()
+        else fireEvent.keyDown(await screen.findByRole('menu'), { key: 'Escape', code: 'Escape' })
+        fireEvent.click(land, { detail: 0 })
+        const answers = () => posted().filter(p => p.includes('ask'))
+        await waitFor(() => expect(answers()).toHaveLength(sent))
+        return land.hasAttribute('data-armed') === !sent
+      },
+      [steward, blockLayer],
+      { search: '', width },
+      asking(),
+    ),
+  )
+
+  it('draws Lookout in a 500 Bridge tab, which reports its route and switches back', () =>
+    onRoute(
+      'issues',
+      async posted => {
+        const [header] = await screen.findAllByRole('banner')
+        expect(pageBox()?.classList.contains('max-w-page')).toBe(false)
+        expect(within(header).getByRole('button', { name: 'Switch to Lookout' })).toBeTruthy()
+        await vi.waitFor(() => expect(posted().filter(p => p.endsWith('/patrol/page'))).not.toEqual([]))
+        expect(posted().filter(p => p.endsWith('/patrol/api/wide'))).toEqual([])
+        return true
+      },
+      [steward],
+      { search: '?in=cmux&bridge', width: 500 },
+    ))
+
+  it.each(['?in=cmux', '?in=cmux&bridge'])('reports the route from a hidden %s tab only once it shows', search => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    return onRoute(
+      'issues',
+      async posted => {
+        const reports = () => posted().filter(p => p.endsWith('/patrol/page'))
+        await screen.findAllByRole('banner')
+        expect(reports()).toEqual([])
+        visibility.mockReturnValue('visible')
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.waitFor(() => expect(reports()).not.toEqual([]))
+        return true
+      },
+      [steward],
+      { search, width: 500 },
+    ).finally(() => visibility.mockRestore())
+  })
 })

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"patrol/internal/bus"
+	"patrol/internal/store"
 )
 
 const (
@@ -27,6 +28,8 @@ const (
 	WaitFeature    = "feature" // a part waits for a feature to be ready, Ref its name; not the user's move
 	WaitDevkube    = "devkube" // a part waits for the devkube namespace; not the user's move
 	WaitSlot       = "slot"    // an issue answered out of asking waits for a free slot; not the user's move
+	// WaitDeferred is a part the user deferred on its Ship ask, Ref "", `#N` or a task key; not the user's move.
+	WaitDeferred = "deferred"
 
 	// RefProposals is the Ref of a user_action wait patrol lifts itself once no proposal is open.
 	RefProposals = "waits for the proposals to be applied"
@@ -41,7 +44,7 @@ const (
 var origin = regexp.MustCompile(`^(user|steward|duty:\S+|area:[a-z][a-z-]*|review:\d+|task:\S+)$`)
 
 func waitReasons() []string {
-	return []string{WaitDep, WaitUserAction, WaitReload, WaitOverlap, WaitAuthor, WaitMR, WaitFeature, WaitDevkube, WaitSlot}
+	return []string{WaitDep, WaitUserAction, WaitReload, WaitOverlap, WaitAuthor, WaitMR, WaitFeature, WaitDevkube, WaitSlot, WaitDeferred}
 }
 
 // next is the states a state may move to; the flow engine is the only caller beyond groom and close.
@@ -87,7 +90,7 @@ func nextPart(state State) []State {
 	case StateWorking:
 		return []State{StateWaiting, StateAsking, StateDone, StateWontfix}
 	case StateAsking:
-		return []State{StateWorking, StateDone, StateWontfix}
+		return []State{StateWorking, StateWaiting, StateDone, StateWontfix}
 	case StateDone, StateWontfix:
 		return []State{StateNew}
 	case StateGroomed, StateLanded, StateMerged:
@@ -172,6 +175,8 @@ type Item struct {
 	Approvals  []Approval `json:"approvals,omitempty"` // where the user or an agent approves before the issue goes on
 	MainRed    []string   `json:"-"`                   // the failed names a main-red fix was filed for
 	Flaky      []string   `json:"-"`                   // the flaky names the issue was filed for
+	// AwaitsBuild: patrol does not yet run the commit the item landed as.
+	AwaitsBuild bool `json:"awaits_build,omitempty"`
 }
 
 type Waiting struct {
@@ -196,6 +201,79 @@ func (s *Store) File(ctx context.Context, n *NewItem) (int64, error) {
 	return id, err
 }
 
+// FileOnce files n with its images in one transaction; found: an open issue already matches and nothing is written.
+func (s *Store) FileOnce(ctx context.Context, n *NewItem, work string, images []Blob) (id int64, found bool, err error) {
+	n.Once = true
+
+	var written []string
+
+	drop := func() {
+		for _, path := range written {
+			_ = os.Remove(path)
+		}
+
+		written = nil
+	}
+
+	err = s.change(ctx, func(t *txn) error {
+		drop()
+
+		var ferr error
+
+		id, ferr = t.file(ctx, n)
+		if ferr != nil || n.Found || len(images) == 0 {
+			return ferr
+		}
+
+		dir := filepath.Join(ItemDir(work, id), "files")
+		if ferr = os.MkdirAll(dir, 0o755); ferr != nil {
+			return fmt.Errorf("item files: %w", ferr)
+		}
+
+		for _, b := range images {
+			path := filepath.Join(dir, StoredName(b.Name))
+			written = append(written, path)
+
+			if werr := os.WriteFile(path, b.Data, 0o600); werr != nil {
+				return fmt.Errorf("item files: %w", werr)
+			}
+
+			if _, aerr := t.addArtifact(ctx, &Artifact{Item: id, Kind: ArtShot, Path: path, Label: b.Name}); aerr != nil {
+				return aerr
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		drop()
+
+		return 0, false, err
+	}
+
+	return id, n.Found, nil
+}
+
+// openSame finds the oldest open issue of n's origin with its title and body.
+func (t *txn) openSame(ctx context.Context, n *NewItem) (id int64, found bool, err error) {
+	if cmp.Or(n.Kind, KindIssue) != KindIssue {
+		return 0, false, nil
+	}
+
+	err = t.QueryRowContext(ctx, `SELECT id FROM item WHERE kind = ? AND origin = ? AND title = ? AND body = ?
+		AND state NOT IN (?, ?, ?) ORDER BY id LIMIT 1`, KindIssue, n.Origin, strings.TrimSpace(n.Title), strings.TrimSpace(n.Body),
+		StateDone, StateWontfix, StateMerged).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+
+	if err != nil {
+		return 0, false, fmt.Errorf("same issue: %w", err)
+	}
+
+	return id, true, nil
+}
+
 var idRef = regexp.MustCompile(`^#(\d+)$`)
 
 // FileChain files the items in order in one transaction, each waiting on its After: a `#ID` of an issue not wontfix or
@@ -218,6 +296,24 @@ func (s *Store) FileChain(ctx context.Context, items []ChainItem) ([]int64, erro
 			key := [2]string{c.Origin, c.PlanRef}
 			if _, dup := batch[key]; dup && c.PlanRef != "" {
 				return invalid("plan ref %q twice in the batch", c.PlanRef)
+			}
+
+			c.Found = false
+
+			if c.Once {
+				id, found, err := t.openSame(ctx, &c.NewItem)
+				if err != nil {
+					return err
+				}
+
+				if found {
+					c.Found = true
+
+					ids = append(ids, id)
+					batch[key] = id
+
+					continue
+				}
 			}
 
 			deps, err := t.chainDeps(ctx, c, batch)
@@ -417,40 +513,63 @@ func (s *Store) PlanRefs(ctx context.Context, origin, prefix string) (map[string
 	return out, nil
 }
 
-// PlanItem is an issue filed from a plan item: its plan ref, id, state and landed sha.
+// PlanItem is an issue an area agent filed with a plan ref.
 type PlanItem struct {
-	Ref   string
-	ID    int64
-	State State
-	SHA   string
+	Ref    string
+	Title  string
+	Origin string
+	ID     int64
+	State  State
+	SHA    string
 }
 
-// PlanItems lists the origin's issues with a plan ref, by id.
-func (s *Store) PlanItems(ctx context.Context, origin string) ([]PlanItem, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT plan_ref, id, state, sha FROM item
-		WHERE kind = 'issue' AND origin = ? AND plan_ref <> '' ORDER BY id`, origin)
+// Owner is the agent that filed the item.
+func (i *PlanItem) Owner() string { return strings.TrimPrefix(i.Origin, OriginArea) }
+
+// Plan is the slug of the item's plan.
+func (i *PlanItem) Plan() string { return PlanSlug(i.Ref) }
+
+// PlanSlug is the plan's slug in a plan ref `<slug> N`.
+func PlanSlug(ref string) string {
+	slug, _, _ := strings.Cut(strings.TrimSpace(ref), " ")
+
+	return slug
+}
+
+// planItemRows selects the issues of the area origins with a plan ref, as scanPlanItem reads them.
+const planItemRows = `SELECT plan_ref, title, origin, id, state, sha FROM item
+	WHERE kind = 'issue' AND origin LIKE '` + OriginArea + `%' AND plan_ref <> ''`
+
+func scanPlanItem(sc store.Scanner) (PlanItem, error) {
+	var it PlanItem
+
+	err := sc.Scan(&it.Ref, &it.Title, &it.Origin, &it.ID, &it.State, &it.SHA)
+
+	return it, err
+}
+
+// PlanItems lists the issues of every area origin with a plan ref, by id; a ref need not name a plan file.
+func (s *Store) PlanItems(ctx context.Context) ([]PlanItem, error) {
+	out, err := store.All(ctx, s.db, scanPlanItem, planItemRows+` ORDER BY id`)
 	if err != nil {
-		return nil, fmt.Errorf("plan items: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	var out []PlanItem
-
-	for rows.Next() {
-		var it PlanItem
-
-		if err = rows.Scan(&it.Ref, &it.ID, &it.State, &it.SHA); err != nil {
-			return nil, fmt.Errorf("plan items: %w", err)
-		}
-
-		out = append(out, it)
-	}
-
-	if err = rows.Err(); err != nil {
 		return nil, fmt.Errorf("plan items: %w", err)
 	}
 
 	return out, nil
+}
+
+// PlanItemOf is issue id as a plan item, read through q; false when PlanItems would not list it.
+func (s *Store) PlanItemOf(ctx context.Context, q store.Querier, id int64) (PlanItem, bool, error) {
+	it, err := store.One(ctx, q, scanPlanItem, planItemRows+` AND id = ?`, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return PlanItem{}, false, nil
+	}
+
+	if err != nil {
+		return PlanItem{}, false, fmt.Errorf("plan item %d: %w", id, err)
+	}
+
+	return it, true, nil
 }
 
 func (t *txn) file(ctx context.Context, n *NewItem) (int64, error) { return t.fileDeps(ctx, n, n.Deps) }
@@ -460,6 +579,17 @@ func (t *txn) fileDeps(ctx context.Context, n *NewItem, filedDeps []int64) (int6
 	kind := cmp.Or(n.Kind, KindIssue)
 	if err := checkKind(kind, n); err != nil {
 		return 0, err
+	}
+
+	n.Found = false
+
+	if n.Once {
+		id, found, err := t.openSame(ctx, n)
+		if err != nil || found {
+			n.Found = found
+
+			return id, err
+		}
 	}
 
 	title, planRef, err := t.checkNew(ctx, n)
@@ -583,7 +713,7 @@ const itemColumns = `id, created, updated, kind, category, origin, coalesce(pare
 	title, body, state, waiting_reason, waiting_ref, size, shape, files, attempt, coalesce(merged_into, 0), sha, move, closed,
 	author, head, base, reply_at, replies, verdict, auto, commented, unseen, ready, draft, pipeline, reviewer, described, skips,
 	level, level_by, run, verified_deps, approvals, main_red, flaky, filed_by, filed_step, gate_replay, from_phone,
-	replies_read`
+	replies_read, keep_draft, awaits_build`
 
 func scanItem(row interface{ Scan(dest ...any) error }) (Item, error) {
 	var (
@@ -597,7 +727,8 @@ func scanItem(row interface{ Scan(dest ...any) error }) (Item, error) {
 		&i.Attempt, &i.MergedInto, &i.SHA, &i.Move, &i.Closed, &i.Extra.Author, &i.Extra.Head, &i.Extra.Base, &i.Extra.ReplyAt,
 		&replies, &i.Extra.Verdict, &i.Extra.Auto, &i.Extra.Commented, &i.Extra.Unseen, &i.Extra.Ready, &i.Extra.Draft,
 		&i.Extra.Pipeline, &i.Extra.Reviewer, &i.Extra.Described, &skips, &i.Level, &i.LevelBy, &i.Run, &verified, &approvals,
-		&mainRed, &flaky, &i.FiledBy, &i.FiledStep, &gateReplay, &i.FromPhone, &i.Extra.RepliesRead)
+		&mainRed, &flaky, &i.FiledBy, &i.FiledStep, &gateReplay, &i.FromPhone, &i.Extra.RepliesRead,
+		&i.Extra.KeepDraft, &i.AwaitsBuild)
 	if err != nil {
 		return i, err
 	}

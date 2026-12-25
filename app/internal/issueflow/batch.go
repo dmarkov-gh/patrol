@@ -196,14 +196,15 @@ func (r *Runner) redBarred(i *tracker.Item) bool {
 	return false
 }
 
-// landsAlone says the issue's land is one a batch never carries: a conflict, a reload at once, a new migration or a
-// phone's Land, which holds for one change.
+// landsAlone says the issue's land is one a batch never carries: a conflict, a reload at once, a new migration, a
+// phone's or the deputy's Land or a before:land approval, which hold for one change.
 func (r *Runner) landsAlone(in *flow.Input, d *flow.Decision) bool {
 	i := &in.Item
 
 	return i.Kind != tracker.KindIssue || i.State != tracker.StateWorking || i.Run == tracker.RunStop ||
 		len(in.Conflict) > 0 || in.Tree == treeConflict || d.Reload || in.LandReload || r.lvl().Of(i.Level).Reload ||
-		flow.PhoneTree(in) != "" || slices.ContainsFunc(in.Changed, func(p string) bool { return strings.HasPrefix(p, migrationsDir) })
+		flow.BoundTree(in) != "" || i.Approving(tracker.BindBeforeLand) != nil ||
+		slices.ContainsFunc(in.Changed, func(p string) bool { return strings.HasPrefix(p, migrationsDir) })
 }
 
 // keptFromTicket says the issue lands alone now or would not take the ticket: a solo mark, a hold, a delay, a waiting

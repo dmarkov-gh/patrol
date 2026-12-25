@@ -13,8 +13,11 @@ import (
 // idleAfter is the default of issues.idle_after: how long an issue stands with no step before the journal says why.
 const idleAfter = 5 * time.Minute
 
+// quickLate is how long a quick checks round may wait before the journal says why.
+const quickLate = time.Minute
+
 // logIdle says why each issue in work, waiting for a slot or groomed under an open approval has stood with no step for
-// idleAfter, once per last step and reason.
+// idleAfter, a waiting quick round for quickLate at most, once per last step and reason.
 func (r *Runner) logIdle(ctx context.Context, all []tracker.Item) {
 	open, err := r.t.OpenSteps(ctx)
 	if err != nil {
@@ -38,8 +41,13 @@ func (r *Runner) logIdle(ctx context.Context, all []tracker.Item) {
 			continue
 		}
 
+		after := r.tun.IdleAfter
+		if r.quickWait(i.ID) {
+			after = min(after, quickLate)
+		}
+
 		stood := r.now().Sub(time.Unix(since, 0))
-		if stood <= r.tun.IdleAfter {
+		if stood <= after {
 			continue
 		}
 
@@ -55,19 +63,25 @@ func (r *Runner) logIdle(ctx context.Context, all []tracker.Item) {
 	maps.DeleteFunc(r.idleSaid, func(id int64, _ string) bool { return !idle[id] })
 }
 
-// stepless says i is an issue in work, waiting for a slot or groomed under an open approval, with none of the open steps.
-func stepless(i *tracker.Item, open []tracker.Step) bool {
-	return i.Kind == tracker.KindIssue && (i.State == tracker.StateWorking || slotWaiter(i) || groomHold(i) != nil) &&
-		!slices.ContainsFunc(open, func(s tracker.Step) bool { return s.Item == i.ID })
-}
+// sayQuickWait says what a quick round starting over quickLate after the last step waited for.
+func (r *Runner) sayQuickWait(ctx context.Context, i *tracker.Item) {
+	since, last, err := r.lastStepEnd(ctx, i)
+	if err != nil {
+		r.errorf(ctx, "runner-tick", err, "runner: %v", err)
 
-// groomHold is the open after:groom approval that keeps the groomed issue untaken, nil for none.
-func groomHold(i *tracker.Item) *tracker.Approval {
-	if a := i.Approving(tracker.BindAfterGroom); i.State == tracker.StateGroomed && a != nil && a.Open {
-		return a
+		return
 	}
 
-	return nil
+	if waited := r.now().Sub(time.Unix(since, 0)); waited > quickLate {
+		r.board.SayItemf(i.ID, "steward: #%d quick checks start %d s after %s, last wait: %s",
+			i.ID, int(waited.Seconds()), last, r.idleReason(ctx, i))
+	}
+}
+
+// stepless says i is an issue in work, waiting for a slot or groomed under an open approval, with none of the open steps.
+func stepless(i *tracker.Item, open []tracker.Step) bool {
+	return i.Kind == tracker.KindIssue && (i.State == tracker.StateWorking || slotWaiter(i) || i.GroomHold() != nil) &&
+		!slices.ContainsFunc(open, func(s tracker.Step) bool { return s.Item == i.ID })
 }
 
 // lastStepEnd is when the newest step of the issue's attempt ended and its name and result; with none, the item's update.
@@ -84,17 +98,8 @@ func (r *Runner) lastStepEnd(ctx context.Context, i *tracker.Item) (at int64, la
 	return s.Ended, s.Step + " " + s.Result, nil
 }
 
-// idleReason is the approval holding a groomed issue, else the stored decision's reason, the first thing that keeps the
-// issue from its next step.
+// idleReason is the item's tracker.WaitReason, else its last move.
 func (r *Runner) idleReason(ctx context.Context, i *tracker.Item) string {
-	if a := groomHold(i); a != nil {
-		if a.Handed {
-			return "waits for the user's approval after groom, handed over by " + a.By
-		}
-
-		return a.Wait()
-	}
-
 	d, _, err := r.t.Decision(ctx, i.ID)
 	if err != nil {
 		r.errorf(ctx, "runner-tick", err, "runner: %v", err)
@@ -102,5 +107,5 @@ func (r *Runner) idleReason(ctx context.Context, i *tracker.Item) string {
 
 	m, _ := r.Move(i.ID)
 
-	return cmp.Or(d.Reason, "no reason known, last move "+cmp.Or(m.Kind, "none"))
+	return cmp.Or(tracker.WaitReason(i, d), "no reason known, last move "+cmp.Or(m.Kind, "none"))
 }

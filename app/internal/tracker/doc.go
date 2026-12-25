@@ -38,12 +38,13 @@ type Fix struct {
 }
 
 // Binds of a StepAsk: after the groom, before any work step; after the land or the first reload past it; or before the
-// step BindBefore names.
+// step BindBefore names. BindBeforeLand is an approval's alone.
 const (
 	BindAfterGroom  = "after:groom"
 	BindAfterLand   = "after:land"
 	BindAfterReload = "after:reload"
 	BindBefore      = "before:"
+	BindBeforeLand  = "before:land"
 )
 
 // BindSteps are the steps of an issue's flow a BindBefore ask may name.
@@ -75,9 +76,10 @@ func IsAfter(bind string) bool { return bind == BindAfterLand || bind == BindAft
 type EventBind struct {
 	Kind  string              `json:"kind"`
 	Match map[string][]string `json:"match,omitempty"`
+	Count int                 `json:"count,omitempty"` // the Nth matching event; 0 or 1 the first
 }
 
-// String is the kind, then each match key and its values.
+// String is the kind, then each match key and its values, then a count above 1.
 func (e *EventBind) String() string {
 	var out strings.Builder
 
@@ -85,6 +87,10 @@ func (e *EventBind) String() string {
 
 	for _, k := range slices.Sorted(maps.Keys(e.Match)) {
 		out.WriteString(" " + k + "=" + strings.Join(e.Match[k], "|"))
+	}
+
+	if e.Count > 1 {
+		fmt.Fprintf(&out, " ×%d", e.Count)
 	}
 
 	return out.String()
@@ -108,8 +114,6 @@ type StepAsk struct {
 	Files []bus.Upload `json:"-"` // the checked Shots, read by the runner or patrol
 	// Approval marks an approval's check, which takes no other text and is added to none.
 	Approval bool `json:"-"`
-	// AsIs files the ask with its text as is: the runner marks one refused only for a command in its text.
-	AsIs bool `json:"-"`
 }
 
 // Holds says a, an open ask or check, holds the card's line, alone or added to it.
@@ -159,8 +163,9 @@ type Plan = contract.Plan
 
 // Result is what works differently for the user, written by the coder.
 type Result struct {
-	Subject string   `json:"subject"`
-	Lines   []string `json:"lines"`
+	Subject     string   `json:"subject"`
+	Lines       []string `json:"lines"`
+	ChangedNote string   `json:"changed_note,omitempty"`
 }
 
 func cleanPath(p string) (string, error) {
@@ -711,30 +716,40 @@ func (t *txn) latestGroom(ctx context.Context, id int64) (g Groom, groomed bool,
 
 // CardKept says the newest groom stored by since equals the latest one, deps and redraw aside.
 func (s *Store) CardKept(ctx context.Context, id, since int64) (bool, error) {
-	var was, now string
-
-	err := s.db.QueryRowContext(ctx, `SELECT w.body, n.body FROM item_doc w JOIN item_doc n ON n.item = w.item AND n.kind = w.kind
-		WHERE w.item = ? AND w.kind = ? AND w.at <= ? ORDER BY w.version DESC, n.version DESC LIMIT 1`,
-		id, DocGroom, since).Scan(&was, &now)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+	cards, stored, err := s.cardsSince(ctx, id, since)
+	if err != nil || !stored {
+		return false, err
 	}
 
-	if err != nil {
-		return false, fmt.Errorf("card of #%d: %w", id, err)
-	}
-
-	var cards [2]Groom
-
-	for k, raw := range []string{was, now} {
-		if err = json.Unmarshal([]byte(raw), &cards[k]); err != nil {
-			return false, fmt.Errorf("card of #%d: %w", id, err)
-		}
-
+	for k := range cards {
 		cards[k].Deps, cards[k].DroppedDeps, cards[k].Redraw = nil, nil, false
 	}
 
 	return sameJSON(&cards[0], &cards[1])
+}
+
+// cardsSince are the newest groom stored by since and the latest one; stored is false when none was stored by then.
+func (s *Store) cardsSince(ctx context.Context, id, since int64) (cards [2]Groom, stored bool, err error) {
+	var was, now string
+
+	err = s.db.QueryRowContext(ctx, `SELECT w.body, n.body FROM item_doc w JOIN item_doc n ON n.item = w.item AND n.kind = w.kind
+		WHERE w.item = ? AND w.kind = ? AND w.at <= ? ORDER BY w.version DESC, n.version DESC LIMIT 1`,
+		id, DocGroom, since).Scan(&was, &now)
+	if errors.Is(err, sql.ErrNoRows) {
+		return cards, false, nil
+	}
+
+	if err != nil {
+		return cards, false, fmt.Errorf("card of #%d: %w", id, err)
+	}
+
+	for k, raw := range []string{was, now} {
+		if err = json.Unmarshal([]byte(raw), &cards[k]); err != nil {
+			return cards, false, fmt.Errorf("card of #%d: %w", id, err)
+		}
+	}
+
+	return cards, true, nil
 }
 
 // WaitAlso adds dep to the filed deps and the wait of an issue waiting on deps without a groom in force; false for any other issue.
@@ -1459,8 +1474,8 @@ func docKind(body any) (string, error) {
 
 		return DocPlan, nil
 	case *Result:
-		if strings.TrimSpace(b.Subject) == "" || len(b.Lines) == 0 {
-			return "", invalid("result needs a subject and a line")
+		if strings.TrimSpace(b.Subject) == "" || len(b.Lines) == 0 && strings.TrimSpace(b.ChangedNote) == "" {
+			return "", invalid("result needs a subject and a line or a changed note")
 		}
 
 		return DocResult, nil

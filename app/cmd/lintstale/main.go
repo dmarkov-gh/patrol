@@ -1,5 +1,5 @@
 // Command lintstale is `lintstale STAMPS CMD…` from the module root: runs CMD on the packages with no green stamp in
-// STAMPS, on every package with PATROL_LINT_ALL set, their dirs appended, and stamps them green when it passes.
+// STAMPS (own files or imported declarations changed), on all with PATROL_LINT_ALL, and stamps them when it passes.
 package main
 
 import (
@@ -47,7 +47,7 @@ func run() int {
 	if all {
 		fmt.Fprintf(os.Stderr, "lint: the whole module, %d packages\n", len(due))
 	} else {
-		fmt.Fprintf(os.Stderr, "lint: %d of %d packages changed since a green run\n", len(due), len(pkgs))
+		fmt.Fprintf(os.Stderr, "lint: %d of %d packages due: files or imported declarations changed since a green run\n", len(due), len(pkgs))
 	}
 
 	if len(due) == 0 {

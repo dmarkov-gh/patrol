@@ -229,13 +229,18 @@ func (p *Patrol) handOver(ctx context.Context, head string) error {
 		}
 
 		// A command that started during the waits is counted; the gate closes only once none runs, under the lock.
-		if len(p.closeUsersIfIdle()) == 0 {
+		if p.closeUsersIfSettled() {
 			break
 		}
 
 		unlock()
 
-		if err = p.awaitUserCommands(ctx); err != nil {
+		err = p.awaitUserCommands(ctx)
+		if err == nil {
+			err = p.awaitThrough(ctx)
+		}
+
+		if err != nil {
 			p.releaseHolds()
 
 			return err
@@ -398,13 +403,23 @@ func (p *Patrol) releaseHolds() {
 	}
 }
 
-// dropAwake is the runner's DropAwake, a no-op without a runner.
+// dropAwake drops the runner's hold and the user's awake mode hold, each a no-op when unset.
 func (p *Patrol) dropAwake() (resume func()) {
-	if p.runner == nil {
-		return func() {}
+	resumes := []func(){}
+
+	if p.runner != nil {
+		resumes = append(resumes, p.runner.DropAwake())
 	}
 
-	return p.runner.DropAwake()
+	if p.userAwake != nil {
+		resumes = append(resumes, p.userAwake.Drop())
+	}
+
+	return func() {
+		for _, r := range resumes {
+			r()
+		}
+	}
 }
 
 // stopChecks is the runner's StopChecks, none without a runner, then EndHeld of ctx's proc.Host.

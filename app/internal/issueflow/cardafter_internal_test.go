@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"patrol/internal/contract"
 	"patrol/internal/engine"
 	"patrol/internal/queue"
 	"patrol/internal/session"
@@ -394,9 +393,6 @@ func TestGroomSplitKeepsPartTexts(t *testing.T) {
 
 	store := &stepAskStore{}
 	stub(r).fileStepAsk = store.file
-	stub(r).checkStepAsk = func(context.Context, int64, string, *tracker.StepAsk) error {
-		return fmt.Errorf("areas: %w: cmux get", contract.ErrCommandText)
-	}
 
 	a := groomSplit(tracker.BindAfterLand)
 	a.Parts[0].Groom.Asks = []string{"Запусти scripts/patrol cmux get tree и пришли вывод."}
@@ -406,8 +402,8 @@ func TestGroomSplitKeepsPartTexts(t *testing.T) {
 		t.Fatalf("parts %v, want two", p)
 	}
 
-	if len(store.open) != 1 || !store.open[0].AsIs {
-		t.Errorf("step asks filed %+v, want the part's one as is", store.open)
+	if len(store.open) != 1 {
+		t.Errorf("step asks filed %+v, want the part's one", store.open)
 	}
 
 	if toldCount(tells, `"part a"`) != 1 {

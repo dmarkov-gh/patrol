@@ -100,12 +100,13 @@ disk_classes:
   - {name: ask-logs, root: run, globs: ["asks/*.jsonl"], retention: 336h, owner: team-prune job, budget: 50M}
   - {name: task-logs, root: run, globs: ["rollout", "*.log", "*.log.1"], owner: task-prune job, budget: 200M}
   - {name: database, root: run, globs: ["patrol.db*"], owner: store, budget: 500M}
-  - {name: backups, root: run, globs: ["backup"], owner: backup job, budget: 600M}
+  - {name: backups, root: run, globs: ["backup"], owner: backup job, budget: 2G}
   - {name: make, root: work, globs: ["shared/make/*"], retention: 6h, owner: patrol make, budget: 6G}
   - {name: lanes, root: work, globs: ["issues/lanes"], owner: steward, budget: 5G}
   - {name: main-tree, root: work, globs: ["issues/main"], owner: runner, budget: 600M}
   - {name: build-tree, root: work, globs: ["issues/build"], owner: patrol, budget: 600M}
   - {name: batch-tree, root: work, globs: ["issues/batch"], owner: runner, budget: 600M}
+  - {name: dumps, root: work, globs: ["issues/dumps"], owner: steward, budget: 500M}
   - {name: steward, root: work, globs: ["issues/*"], owner: steward, budget: 100M}
   - {name: area-shots, root: work, globs: ["team/*/runs/*"], retention: 336h, owner: team-prune job, budget: 800M}
   - {name: agents, root: work, globs: ["team/*/*", "team/*"], owner: agents, budget: 70M}
@@ -153,6 +154,6 @@ tick_stale_after: 30s
 checks_timeout: 20s
 # The site-free checks no feature package declares; work-net and kind name a host and a cluster, so the site's config.yml adds them.
 checks:
-  docker: {type: cmd, run: [docker, info], every: 1m, timeout: 5s}
+  docker: {type: cmd, run: [docker, info, --format, '{{.ServerVersion}}'], every: 1m, timeout: 5s}
   plugins: {type: job}
   disk-free: {type: job}

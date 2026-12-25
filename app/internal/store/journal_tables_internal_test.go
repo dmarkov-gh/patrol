@@ -8,8 +8,9 @@ import (
 )
 
 // unjournaled is each table without an event trigger: derived, or journaled from Go by the recorder named.
-var unjournaled = map[string]string{
+var unjournaled = map[string]string{ //nolint:gosec // table names; G101 reads make_pass as a password
 	"check_run":        "derived: a log of check attempts",
+	"prompt_audit":     "derived: the models already asked about; the ask is what the user sees",
 	"feature_state":    "derived: the last published feature rows",
 	"check_state":      "derived: the last published check rows",
 	"event":            "derived: the journal itself",
@@ -19,6 +20,7 @@ var unjournaled = map[string]string{
 	"machine_proc":     "derived: a log of machine samples",
 	"machine_sample":   "derived: a log of machine samples",
 	"launch":           "derived: a log of launches",
+	"report_chat":      "derived: the conversation that wrote each report",
 	"account_limit":    "derived: a cache of the account's limit",
 	"account_usage":    "derived: a cache of the account's usage",
 	"jira_issue":       "derived: a cache of Jira",
@@ -29,10 +31,13 @@ var unjournaled = map[string]string{
 	"worktree_base":    "derived: a cache of the worktrees' base",
 	"worktree_rebase":  "derived: the foreman's pending rebase requests",
 	"mark":             "derived: a cache of loop positions",
+	"text_size":        "a page preference, pushed to the board",
 	"actor_name":       "derived: seeded from agents.yml",
 	"debrief":          "derived: a log of debriefs",
 	"area_run":         "derived: a log of area runs",
 	"devkube_wait":     "derived: the lease queue",
+	"board_finding":    "derived: the health job's standing findings",
+	"board_figure":     "derived: the health job's figures per day",
 	"item_decision":    "derived: the runner's last decision per item",
 	"item_slot_wait":   "derived: the last tick's slot waits",
 	"item_land_wait":   "derived: the ticks' land waits",
@@ -51,6 +56,8 @@ var unjournaled = map[string]string{
 	"run_first_output": "derived: the first answer of a resumed area run",
 	"step_sleep":       "derived: the runner's sleep seconds not yet on their step",
 	"rollout_mr":       "derived: the MRs of a rollout",
+	"make_pass":        "derived: a cache of a coder's passed make",
+	"item_sweep":       "derived: a cache of a finished sweep",
 	"pin":              "derived: the page's pins, pushed to the board by the pins commands",
 	"pin_setting":      "derived: the pins block's place and fold",
 
@@ -67,6 +74,9 @@ var unjournaled = map[string]string{
 	"instruction_repo": "Go: instruction.go",
 	"request_offer":    "Go: instruction/requests.go",
 	"remote_devices":   "Go: remote.Devices",
+	"remote_push":      "Go: remote.Devices",
+	"remote_push_key":  "Go: remote.Devices makes it once, with no event",
+	"remote_push_row":  "Go: remote.Devices marks a sent row, with the send's event",
 	"task_item_dep":    "Go: the task_item trigger journals the item",
 }
 
@@ -122,6 +132,44 @@ func TestStateTriggersJournal(t *testing.T) {
 			`UPDATE power SET requested = '' WHERE feature = 'docker'`,
 			`INSERT INTO power (feature, requested) VALUES ('kind', 'stop')`,
 		}, []string{"power.on user", "power.off user", "power.start user", "power.stop user"}},
+		{"awake mode", []string{
+			`INSERT INTO awake_mode (id, mode, by, at) VALUES (1, 'system', 'user', 1)`,
+			`UPDATE awake_mode SET mode = 'display', until_at = 9, by = 'user', at = 2 WHERE id = 1`,
+			`UPDATE awake_mode SET at = 3 WHERE id = 1`,
+			`UPDATE awake_mode SET mode = '', until_at = 0, by = '', at = 9 WHERE id = 1`,
+		}, []string{"awake.mode user", "awake.mode user", "awake.mode patrol"}},
+		{"deputy level", []string{
+			`INSERT INTO deputy_level (id, level, by, at) VALUES (1, 2, 'user', 1)`,
+			`UPDATE deputy_level SET level = 0, at = 2 WHERE id = 1`,
+			`UPDATE deputy_level SET level = 0, at = 3 WHERE id = 1`,
+		}, []string{"deputy.level user", "deputy.level user"}},
+		{"deputy standing", []string{
+			`INSERT INTO deputy_standing (id, decision, by, at) VALUES (1, 'small lands go', 'user', 1)`,
+			`UPDATE deputy_standing SET ended = 2 WHERE id = 1`,
+			`UPDATE deputy_standing SET ended = 2 WHERE id = 1`,
+		}, []string{"deputy.standing user", "deputy.standing user"}},
+		{"deputy told", []string{
+			`INSERT INTO item (id, kind, category, origin, title, state, created, updated) VALUES (7, 'issue', 'bug', 'user', 'typo', 'new', 1, 1)`,
+			`INSERT INTO deputy_told (key, mode, item, act, outcome, at) VALUES ('stall', 'act', 7, 'retry', 'did', 1)`,
+		}, []string{"deputy.told deputy"}},
+		{"deputy told dropped", []string{
+			`INSERT INTO item (id, kind, category, origin, title, state, created, updated) VALUES (7, 'issue', 'bug', 'user', 'typo', 'new', 1, 1)`,
+			`INSERT INTO deputy_told (key, mode, item, act, outcome, at) VALUES ('stall', 'act', 7, 'retry', 'did', 1)`,
+			`DELETE FROM deputy_told WHERE key = 'stall'`,
+		}, []string{"deputy.told deputy", "deputy.told user"}},
+		{"deputy told of a pruned item", []string{
+			`INSERT INTO item (id, kind, category, origin, title, state, created, updated) VALUES (7, 'issue', 'bug', 'user', 'typo', 'new', 1, 1)`,
+			`INSERT INTO deputy_told (key, mode, item, act, outcome, at) VALUES ('stall', 'act', 7, 'retry', 'did', 1)`,
+			`DELETE FROM item WHERE id = 7`,
+		}, []string{"deputy.told deputy"}},
+		{"deputy verdict", []string{
+			`INSERT INTO item (id, kind, category, origin, title, state, created, updated) VALUES (7, 'issue', 'bug', 'user', 'typo', 'new', 1, 1)`,
+			`INSERT INTO deputy_verdict (id, item, ask, approver, level, mode, started) VALUES (1, 7, 3, 'guard', 2, 'trial', 1)`,
+			`UPDATE deputy_verdict SET result = 'passed', ended = 2 WHERE id = 1`,
+			`UPDATE deputy_verdict SET answered_at = 3 WHERE id = 1`,
+			`UPDATE deputy_verdict SET matched = 1 WHERE id = 1`,
+			`UPDATE deputy_verdict SET matched = 1 WHERE id = 1`,
+		}, []string{"deputy.verdict deputy", "deputy.verdict deputy", "deputy.verdict deputy"}},
 		{"review rule", []string{
 			`INSERT INTO review_rule (authors, repos, level, created) VALUES ('["ann"]', '[]', 'review', 1)`,
 			`UPDATE review_rule SET level = 'comment'`,

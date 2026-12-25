@@ -14,6 +14,7 @@ import (
 	"patrol/internal/dashboard"
 	"patrol/internal/features"
 	"patrol/internal/jobrun"
+	"patrol/internal/launch"
 	"patrol/internal/leader"
 	"patrol/internal/proc"
 	"patrol/internal/tracker"
@@ -387,7 +388,32 @@ func (r *Runner) DeepJobRow(ctx context.Context, scripts *jobrun.Scripts, runs *
 		return web.Job{}, err
 	}
 
-	return dashboard.DeepJobRow(r.feat.Manifest(), a.Agent, a.DeepFeature, a.Deep, run, r.DeepHeld(ctx, a.Agent), queued), nil
+	row := dashboard.DeepJobRow(r.feat.Manifest(), a.Agent, a.DeepFeature, a.Deep, run, r.DeepHeld(ctx, a.Agent), queued)
+	if row.AreaRun > 0 {
+		row.Can, err = r.deepCan(ctx, runs, row.AreaRun)
+	}
+
+	return row, err
+}
+
+// deepCan is what the page offers on the deep run id once it ended: fresh with a report, continue while its
+// conversation is on disk.
+func (r *Runner) deepCan(ctx context.Context, runs *area.Runs, id int64) (web.Cans, error) {
+	run, ok, err := runs.ByID(ctx, id)
+	if err != nil || !ok || run.Ended == 0 {
+		return nil, err
+	}
+
+	l, ok, err := launch.New(runs.DB).Latest(ctx, SessionName(&run))
+	if err != nil {
+		return nil, err
+	}
+
+	if ok {
+		_, ok = r.env.Sessions().LaunchConversation(&l)
+	}
+
+	return web.Cans{web.CanContinue: ok, web.CanFresh: run.Output.Report != ""}, nil
 }
 
 // DeepJobOwner is the agent whose deep job has the id.

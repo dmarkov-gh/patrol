@@ -11,6 +11,9 @@ import (
 // ApproveUser is the By of an approval the user gives.
 const ApproveUser = "user"
 
+// ApprovalGiven is the Answer of an approval that lets the work go on.
+const ApprovalGiven = "approve"
+
 // Approval is a point of an issue's flow, after its groom or before a step, where By approves the work so far before
 // it goes on: the user or an agent. Asked is the step, named Step, whose work the open or answered ask Ask covers.
 type Approval struct {
@@ -19,8 +22,9 @@ type Approval struct {
 	Asked  int64  `json:"asked,omitempty"`
 	Step   string `json:"step,omitempty"`
 	Ask    int64  `json:"ask,omitempty"`
+	Tree   string `json:"tree,omitempty"` // the change hash a before:land one was asked on
 	Open   bool   `json:"open,omitempty"`
-	Answer string `json:"answer,omitempty"` // approve, rework or wontfix; "" while open
+	Answer string `json:"answer,omitempty"` // approve, rework, wontfix or moved; "" while open
 	Handed bool   `json:"handed,omitempty"` // By's check sent it to the user, whose ask Ask is
 }
 
@@ -31,14 +35,13 @@ func (a *Approval) Wait() string {
 
 // ApprovalBinds are the binds an approval takes.
 func ApprovalBinds() []string {
-	out := make([]string, 0, 1+len(BindSteps()))
-	out = append(out, BindAfterGroom)
+	out := []string{BindAfterGroom}
 
 	for _, s := range BindSteps() {
 		out = append(out, BindBefore+s)
 	}
 
-	return out
+	return append(out, BindBeforeLand)
 }
 
 // ParseApproval reads `BIND:BY`, as `after:groom:user` or `before:code:guard`.
@@ -82,6 +85,16 @@ func (i *Item) Approving(bind string) *Approval {
 	return &i.Approvals[k]
 }
 
+// ApprovalAsking is the open approval of the issue that waits on ask, nil for none.
+func (i *Item) ApprovalAsking(ask int64) *Approval {
+	k := slices.IndexFunc(i.Approvals, func(a Approval) bool { return a.Open && a.Ask == ask })
+	if k < 0 {
+		return nil
+	}
+
+	return &i.Approvals[k]
+}
+
 // AddApprovals adds the approvals the issue lacks; a bind it has keeps its own.
 func (s *Store) AddApprovals(ctx context.Context, id int64, add []Approval) error {
 	if len(add) == 0 {
@@ -106,10 +119,10 @@ func (t *txn) addApprovals(ctx context.Context, id int64, add []Approval) error 
 	return t.setApprovals(ctx, id, list)
 }
 
-// OpenApproval records that ask, at bind, covers the work of the step asked named step.
-func (s *Store) OpenApproval(ctx context.Context, id int64, bind string, asked int64, step string, ask int64) error {
+// OpenApproval records that ask, at bind, covers the work of the step asked named step, on tree when the bind holds one.
+func (s *Store) OpenApproval(ctx context.Context, id int64, bind string, asked int64, step string, ask int64, tree string) error {
 	return s.editApproval(ctx, id, bind, func(a *Approval) {
-		a.Asked, a.Step, a.Ask, a.Open, a.Answer, a.Handed = asked, step, ask, true, "", false
+		a.Asked, a.Step, a.Ask, a.Tree, a.Open, a.Answer, a.Handed = asked, step, ask, tree, true, "", false
 	})
 }
 
@@ -123,7 +136,7 @@ func (s *Store) MoveApproval(ctx context.Context, id int64, bind string, ask int
 	return s.editApproval(ctx, id, bind, func(a *Approval) {
 		a.Ask, a.Handed = ask, ask != 0
 		if ask == 0 {
-			a.Asked, a.Step, a.Open = 0, "", false
+			a.Asked, a.Step, a.Tree, a.Open = 0, "", "", false
 		}
 	})
 }

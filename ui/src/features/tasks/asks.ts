@@ -12,12 +12,18 @@ import {
   waitingMoves,
   waitsForYou,
 } from '../../sdk'
-import { inWorkRows, ledEpicRows } from './tasks'
+import { everyTask, inWorkRows, ledEpicRows } from './tasks'
 
-import type { Board, ItemView, Move, PlannerAsk, TaskCard, TaskRow } from '../../sdk'
+import type { Board, ItemView, Move, MRRow, PlannerAsk, TaskCard, TaskRow } from '../../sdk'
 
 // A task on the foreman's board with the In progress row it shares, its planner's question and its parts' questions.
-export type ShipTask = TaskCard & { row?: TaskRow; ask?: PlannerAsk; partMoves?: Move[]; prod?: boolean }
+export type ShipTask = TaskCard & {
+  row?: TaskRow
+  ask?: PlannerAsk
+  partMoves?: Move[]
+  prod?: boolean
+  mrs?: MRRow[]
+}
 
 type AskItem = {
   key: string
@@ -54,14 +60,27 @@ function withMoves(b: Board, t: TaskCard & { row?: TaskRow }): ShipTask {
   const ask = plannerAskOf(b, t.key)
   const partMoves = waitingMoves(b).filter(m => m.kind === 'question' && m.item_kind === 'part' && m.task === t.key)
   const prod = b.releases.some(r => r.key === t.key && r.prod === 'manual')
-  return { ...t, asks: !!t.asks || !!t.row?.asks || !!ask, ask, partMoves, prod }
+  return { ...t, asks: !!t.asks || !!t.row?.asks || !!ask, ask, partMoves, prod, mrs: b.mrs }
 }
 
-// The tasks In progress lists and the led epics that wait on the user, each with its board card when patrol sent one:
-// the hero lanes, the board and the your-move rows all draw this one set.
+// A finished epic has no stage of its own: its release reads as a done task's.
+export const finishedEpic = (r: TaskRow) => !!r.epic && !!r.can.release
+
+export const NEXT_LINE = 'tick Next item'
+
+// Open Next items of a done or Jira-closed task: the user's tick is due.
+const nextDue = (r: TaskRow) => r.line === NEXT_LINE && !!r.you
+
+// The tasks In progress lists, those of any Jira status with a tick due and the led epics that wait on the user, each
+// with its board card when patrol sent one: the hero lanes, the board and the your-move rows all draw this one set.
 export function shipTasks(b: Board): ShipTask[] {
   const cards = new Map((b.tasks ?? []).map(t => [t.key, t]))
-  const rows = [...inWorkRows(b), ...ledEpicRows(b).filter(r => r.epic?.design || r.asks)]
+  const inWork = inWorkRows(b)
+  const rows = [
+    ...inWork,
+    ...everyTask(b).filter(r => nextDue(r) && !inWork.includes(r)),
+    ...ledEpicRows(b).filter(r => r.epic?.design || r.asks || r.can.release || nextDue(r)),
+  ]
   const keys = new Set(rows.map(r => r.key))
   return [
     ...rows.map(r => {
@@ -74,7 +93,8 @@ export function shipTasks(b: Board): ShipTask[] {
         design: r.epic?.design,
         parts: [],
       }
-      return withMoves(b, { ...base, row: r })
+      const stage = finishedEpic(r) ? 'done' : base.stage
+      return withMoves(b, { ...base, stage, row: r })
     }),
     ...(b.tasks ?? []).filter(t => !keys.has(t.key)).map(t => withMoves(b, t)),
   ]

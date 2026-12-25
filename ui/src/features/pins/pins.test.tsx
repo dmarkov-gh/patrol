@@ -59,8 +59,8 @@ import {
   reordered,
   SizePicker,
 } from './pins'
-import { BoardFixture, PairContext } from '../../sdk'
-import { testBoard } from '../../sdk/testing'
+import { BoardFixture, PanelContext } from '../../sdk'
+import { stubLayout, testBoard } from '../../sdk/testing'
 
 import type { PinBody, PinPart, PinsView, PinView as Served } from '../../sdk'
 
@@ -363,6 +363,11 @@ describe('own pins', () => {
     expect(link.querySelector('.lucide-puzzle')).toBeNull()
   })
 
+  it('does not dim a count without a tone', () => {
+    render(<PinWidget pin={withBody(PIN_OWN_COUNT, { parts: [{ kind: 'count', count: 67 }] })} />)
+    expect(screen.getByText('67').className).not.toContain('t-idle')
+  })
+
   it.each([
     [PIN_OWN_COUNT, '3 open findings', null],
     [PIN_OWN_DONE, ' all files in place', 'done'],
@@ -409,7 +414,7 @@ describe('own pins', () => {
 
   it.each([
     ['the server refuses', PIN_OWN_OFF, 'sample lacks git.push: allow it in config.yml under sample.allow', ''],
-    ['a phone may not send', PIN_OWN_FAIL, 'Act on the Mac for now', 'tailnet'],
+    ['a phone without a passkey may not send', PIN_OWN_FAIL, 'Add a passkey to act from this phone.', 'tailnet'],
   ])('keeps a button %s inert, its reason on the pin, in the Peek and in ⋯', async (_, pin, off, entry) => {
     const meta = document.createElement('meta')
     meta.name = 'patrol-entry'
@@ -899,7 +904,7 @@ describe('account widget', () => {
       const name = [...container.querySelectorAll<HTMLElement>('.truncate')].find(e => e.textContent === text)
       expect(name?.className).toContain('shrink-0')
       const caption = name?.parentElement?.parentElement
-      expect(caption?.className).toContain('text-[11px]')
+      expect(caption?.className).toContain('text-time')
       expect(caption?.querySelector('.lucide-gauge')).toBeTruthy()
       expect(screen.getByRole('link').style.paddingRight).toBe('')
       const ring = container.querySelector<HTMLElement>('[data-ring]')
@@ -1264,17 +1269,14 @@ describe('PinsBlock', () => {
     expect(onEdit).toHaveBeenCalledTimes(1)
   })
 
-  it('draws no Pins open link when paired', () => {
-    render(<PairContext.Provider value={{ paired: true, wideRoute: '' }}>{block()}</PairContext.Provider>)
-    expect(screen.queryByRole('link', { name: 'Open Pins' })).toBeNull()
-  })
-
   it('lays the pins out on a grid of 6 square columns with col-span and row-span', () => {
     const { container } = render(block({ fold: 'static' }))
     const grid = container.querySelector('[class*="grid-cols-6"]')
     expect(grid).toBeTruthy()
     expect(grid?.className).toContain('auto-rows-[var(--cell)]')
     expect(grid?.className).not.toContain('auto-rows-[56px]')
+    expect(grid?.className).toContain('[--cell:min(64px,')
+    expect(grid?.className).toContain('max-w-[430px]')
     expect(grid?.parentElement?.className).toContain('@container')
     const boxes = [...document.querySelectorAll('.grid a')].map(a => a.parentElement?.parentElement?.className ?? '')
     expect(boxes[0]).toContain('col-span-2')
@@ -1349,6 +1351,30 @@ describe('PinsBlock', () => {
     expect(sent()).toEqual([])
     await act(async () => reorder.drop(3))
     expect(sent()).toEqual([['pin-order', { ids: [3, 9, 1, 2, 4, 5, 6] }]])
+  })
+
+  it('selects the nearest widget by an arrow in Bridge and moves the selected one with ⇧', async () => {
+    onTestFinished(stubLayout())
+    render(
+      <PanelContext.Provider value={false}>
+        {block({ editing: true, order: [1, 9, 2, 3, 4, 5, 6] })}
+      </PanelContext.Provider>,
+    )
+    const [first] = screen.getAllByRole('option')
+    const [a, b, c, ...rest] = PINS_EACH.map(p => p.id)
+    const press = (code: string, shiftKey = false) =>
+      act(async () => void fireEvent.keyDown(document.activeElement ?? document.body, { code, key: code, shiftKey }))
+    const at = () => document.activeElement?.getAttribute('data-pin')
+    const selected = () => screen.getAllByRole('option', { selected: true }).map(o => o.getAttribute('data-pin'))
+    first.focus()
+    await press('ArrowDown')
+    expect([at(), selected()]).toEqual([String(b), [String(b)]])
+    expect(sent()).toEqual([])
+    await press('ArrowDown', true)
+    expect([at(), selected()]).toEqual([String(b), [String(b)]])
+    expect(sent()).toEqual([['pin-order', { ids: [a, 9, c, b, ...rest] }]])
+    await press('ArrowUp')
+    expect([at(), selected()]).toEqual([String(c), [String(c)]])
   })
 
   it('posts nothing when a widget is dropped where it was', async () => {

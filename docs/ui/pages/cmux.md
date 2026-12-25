@@ -32,22 +32,39 @@ The JS sidebar patrol draws in cmux (`cmux/patrol.js`), one row per page.
   mark or a word, then an optional second line (`docs/ui/pages/pins.md`). A tap opens the feature's page. Hiding a
   feature's block leaves its entries.
 - A page row, patrol's included, opens its page and switches no workspace; only the rows under patrol, a chat's and the
-  Workspaces rows select one. Under patrol, also while it is off, sit `↳` rows: `app`, the workspace patrol runs in,
-  and `wide` and `browser` while a `patrol wide` or `patrol browser` workspace exists; × on hover closes `wide` and `browser`.
+  Workspaces rows select one. In Bridge a page row opens its page in the Bridge tab and leaves the Dock closed, and the
+  row of the page the Bridge tab shows stays lit. A row that opens a terminal selects its workspace and switches
+  neither the sidebar to Lookout nor the Bridge tab's page.
+- The patrol row has one button, always visible while patrol lives, whose icon says where a click leads. Neither page
+  shown: `sidebar.right` tinted opens the Dock. Lookout: `macwindow` switches to Bridge on the page on screen. Bridge on
+  screen (patrol's workspace selected, its tab focused): `sidebar.right` switches to Lookout on that page. Bridge off
+  screen: `macwindow` brings its tab to the front as it was. The menu's switch says and does the same (`Switch to
+  Bridge`, `Switch to Lookout`, `Show Bridge`), and goes to Bridge when neither page is shown; while the Dock is open
+  it also has `Hide the Dock`.
+- Under patrol, also while it is off, sit `↳` rows: `app`, the workspace patrol runs in, and `browser` while a `patrol browser` workspace exists; × on hover
+  closes `browser`.
   Workspaces lists every workspace without a row of its own in cmux's order: a drag reorders, a double tap renames in
   place, × on hover closes, + names a new one.
 - The sidebar is drawn for its fixed width, `SidebarWidth` in `app/internal/cmux/shot.go`: every row fits it, a long
   line truncating at the tail. It draws no hover tips (cmux ignores `help` in a JS sidebar).
 - A task shows only when patrol marks it visible or its page is open. Its row is its key and, on the right, `asks you` only while the user has to act and no part row under it shows
   that (a yellow step), and `ready for prod` while a release of the task waits for the prod deploy and no open part
-  holds its MR, the two words stacked; stage, `stopped` and `in chat` show only on the task page; there is no dot. The key is primary
+  holds its MR; a led epic with tasks adds `done/total` of them and `next N`, the number of its first task that is not
+  done and has no blocker (no `next` when there is none), both secondary; the words stack; stage, `stopped` and `in chat` show only on the task page; there is no dot. The key is primary
   while the task moves, secondary when idle or stopped, the you tone when it asks. The row's menu is Copy KEY and, while
   Jira has a site, Open in Jira, nothing else: stop, continue, force stop, restart and the research chat live on the
   task page.
 - A collapsed task lists its parts of class `you` or `stalled`, its parts in `team-review` and those that read `awaits
   merge`, the open task all of them; a part reads `↳ name  step`, the step in its class colour (a stalled part's step
-  red, `awaits merge` green), a `team-review` step in the team colour, no dot; an `awaits merge` step whose MR cannot
-  merge reads `awaits merge · no approval · N open threads`, the reasons it has, in the same colour; a part whose MR
+  red, `awaits merge` green), no dot. A `team-review` part whose MR patrol watches reads the first that holds instead:
+  `MR draft` (you tone), `ci failed` (red: the pipeline failed or was canceled), `ci` (work tone: the pipeline has not
+  finished), `N open threads` (team colour), `approval reset` (team colour: the MR lost its approval and has none), `no reviewer` (you tone: no reviewer and no approval in a repo that needs
+  one), `awaits review` (team colour); without a watched MR it reads `team-review` in the team colour. A part of class
+  `you` or `stalled` keeps that class's colour; one of class `you` reads `team-review`, never `awaits review`. An `awaits merge` part whose MR
+  pipeline has not finished reads `ci` (work tone), or `ci failed` (red) after a failed or canceled one, before any
+  merge reasons; else, when its MR cannot merge, it reads the reasons it has (`no approval · N open threads`, `approval
+  reset` for `no approval` after a lost one) instead,
+  in the team colour; a part whose MR
   waits for the prod deploy is of class `you` and reads `ready for prod` as its step in the you tone. The open part is
   semibold.
 - The terminal on screen has the grey fill, the open page has the border; both may fall on one row, and with no page

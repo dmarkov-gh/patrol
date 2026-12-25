@@ -47,8 +47,8 @@ func grants() []sdk.Grant {
 	}
 
 	return []sdk.Grant{
-		{Verb: "repos get", To: []string{read, expert, session}},
-		{Verb: "repos list", To: []string{read, expert, session}},
+		{Verb: "repos get", To: []string{read, expert, session, rollout}},
+		{Verb: "repos list", To: []string{read, expert, session, rollout}},
 		{Verb: "repos show", To: []string{step("architect"), step("coder"), step("reviewer")}},
 		{Verb: "repos tags", To: []string{step("coder")}},
 		{Verb: "repos-sync", To: []string{session, step("architect"), step("lead"), rollout}},

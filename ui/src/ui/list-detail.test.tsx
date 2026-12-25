@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { PanelContext } from '../lib/route'
+import { LayoutContext, PanelContext } from '../lib/route'
 import { updateTrail } from '../lib/update-trail'
 import { freezeTrailClock } from '../test-clock'
 import { ListDetail, PICKED, PickHint, useInListDetail, usePick, usePickHref } from './list-detail'
@@ -21,7 +21,9 @@ function Row({ id }: { id: string }) {
   return (
     <div data-pick={id} data-testid={id} className={picked ? PICKED : ''}>
       row {id}
-      <a href={to}>link {id}</a>
+      <a data-list-row href={to}>
+        link {id}
+      </a>
       <button type="button">act {id}</button>
     </div>
   )
@@ -36,15 +38,15 @@ const detail = (a: string, gone: boolean) =>
     </div>
   ) : undefined
 
-function List({ ids = ['row-1', 'row-2', 'row-3'], panel = false }: { ids?: string[]; panel?: boolean }) {
+function List({ ids = ['row-1', 'row-2', 'row-3'] }: { ids?: string[] }) {
   return (
-    <PanelContext.Provider value={panel}>
+    <LayoutContext.Provider value={{ kind: 'bridge' }}>
       <ListDetail detail={detail}>
         {ids.map(id => (
           <Row key={id} id={id} />
         ))}
       </ListDetail>
-    </PanelContext.Provider>
+    </LayoutContext.Provider>
   )
 }
 
@@ -75,7 +77,7 @@ describe('ListDetail', () => {
     fireEvent.click(screen.getByTestId('row-2'))
     expect(location.hash).toBe('#/list#row-2')
     expect(await screen.findByText(/record row-2/)).toBeTruthy()
-    expect(container.innerHTML).toContain('@5xl:grid-cols-[34rem_minmax(0,1fr)]')
+    expect(container.innerHTML).toContain('grid-cols-[34rem_minmax(0,1fr)]')
   })
 
   it('marks the picked row and shows the hint in the record head', () => {
@@ -99,8 +101,13 @@ describe('ListDetail', () => {
       <>
         <List />
         <input aria-label="field" />
+        <button type="button">outside</button>
       </>,
     )
+    screen.getByRole('button', { name: 'outside' }).focus()
+    expect(press('ArrowDown')).toBe(true)
+    expect(location.hash).toBe('#/list#row-2')
+    screen.getByRole('button', { name: 'act row-2' }).focus()
     press('ArrowDown')
     expect(location.hash).toBe('#/list#row-3')
     press('ArrowDown')
@@ -113,6 +120,30 @@ describe('ListDetail', () => {
     press('Escape')
     expect(location.hash).toBe('#/list')
     expect(screen.queryByText(/record row-1/)).toBeNull()
+  })
+
+  it('moves the pick and focus with j/k, and marks the Esc that clears it as handled', () => {
+    location.hash = '#/list#row-1'
+    render(<List ids={['row-1', 'row-2']} />)
+    const j = () => fireEvent.keyDown(document.body, { key: 'о', code: 'KeyJ' })
+    j()
+    expect(location.hash).toBe('#/list#row-2')
+    expect(document.activeElement?.textContent).toBe('link row-2')
+    // false: prevented, so the shell leaves the key alone at the end of the list too.
+    expect(j()).toBe(false)
+    expect(press('Escape')).toBe(false)
+    expect(location.hash).toBe('#/list')
+  })
+
+  it('gives its arrows and Escape to a framed block', () => {
+    location.hash = '#/list#row-1'
+    render(<List />)
+    const frame = screen.getByTestId('row-1').parentElement ?? document.body
+    frame.tabIndex = -1
+    frame.dataset.framed = ''
+    frame.focus()
+    expect([press('ArrowDown', frame), press('Escape', frame)]).toEqual([true, true])
+    expect(location.hash).toBe('#/list#row-1')
   })
 
   it('draws no column for an anchor the detail maps to nothing', () => {
@@ -143,73 +174,10 @@ describe('ListDetail', () => {
     render(<List />)
     expect(screen.getByText('record row-9')).toBeTruthy()
   })
-
-  it('below 64rem picks nothing: no column, no accent, links fall back, clicks and keys leave the hash', () => {
-    const original = globalThis.ResizeObserver
-    class Narrow {
-      constructor(private cb: (entries: { contentRect: { width: number } }[]) => void) {}
-      observe() {
-        this.cb([{ contentRect: { width: 800 } }])
-      }
-      unobserve() {}
-      disconnect() {}
-    }
-    vi.stubGlobal('ResizeObserver', Narrow)
-    try {
-      location.hash = '#/list#row-2'
-      function Probe() {
-        return <span>{`in:${useInListDetail()}`}</span>
-      }
-      const { container } = render(
-        <PanelContext.Provider value={false}>
-          <ListDetail detail={detail}>
-            <Row id="row-1" />
-            <Row id="row-2" />
-            <Probe />
-          </ListDetail>
-        </PanelContext.Provider>,
-      )
-      expect(screen.getByText('in:false')).toBeTruthy()
-      expect(screen.getByTestId('row-2').className).not.toContain('shadow-')
-      expect(container.innerHTML).not.toContain('34rem')
-      expect(screen.getByRole('link', { name: 'link row-2' }).getAttribute('href')).toBe('#/record/row-2')
-      fireEvent.click(screen.getByTestId('row-1'))
-      press('ArrowUp')
-      expect(location.hash).toBe('#/list#row-2')
-    } finally {
-      vi.stubGlobal('ResizeObserver', original)
-    }
-  })
 })
 
 describe('ListDetail in the update trail', () => {
   const noted = (name: string) => Number(updateTrail().split(`${name}×`)[1]?.split(',')[0] ?? 0)
-
-  it('notes a split change only', () => {
-    freezeTrailClock()
-    const original = globalThis.ResizeObserver
-    let fire: (width: number) => void = () => {}
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(cb: (entries: { contentRect: { width: number } }[]) => void) {
-          fire = width => cb([{ contentRect: { width } }])
-        }
-        observe() {}
-        disconnect() {}
-      },
-    )
-    try {
-      render(<List />)
-      const before = noted('ListDetail.split')
-      act(() => fire(4000))
-      expect(noted('ListDetail.split')).toBe(before)
-      act(() => fire(800))
-      expect(noted('ListDetail.split')).toBe(before + 1)
-    } finally {
-      vi.stubGlobal('ResizeObserver', original)
-    }
-  })
 
   it('notes each row register and unregister', () => {
     freezeTrailClock()

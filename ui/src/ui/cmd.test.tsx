@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PanelContext } from '../lib/route'
 import { boardTarget, Cmd, type CommandCall } from './cmd'
 
 const runMock = vi.hoisted(() => vi.fn(async () => true))
@@ -17,9 +18,24 @@ describe('boardTarget', () => {
 })
 
 describe('Cmd', () => {
+  it.each([
+    [false, false, true, 't-fail'],
+    [false, true, true, 't-you'],
+    [true, true, false, 't-fail'],
+  ])('gives an armed button the armed class in Bridge alone (panel %s, safe %s)', (panel, safe, has, tone) => {
+    render(
+      <PanelContext.Provider value={panel}>
+        <Cmd cmd="" label="Land" confirm="Land it?" className="shadow-none" safe={safe} armed onPress={() => {}} />
+      </PanelContext.Provider>,
+    )
+    const { classList } = screen.getByRole('button')
+    expect(classList.contains('armed')).toBe(has)
+    expect(classList.contains(tone)).toBe(true)
+  })
+
   it.each<CommandCall>([
     { cmd: 'focus', args: { name: 'w-1' } },
-    { cmd: 'wide', args: { route: '/tasks' } },
+    { cmd: 'bridge', args: { route: '/tasks' } },
   ])('settles $cmd as soon as the request returns', async call => {
     render(<Cmd {...call} label="Go" />)
     const btn = screen.getByRole('button', { name: 'Go' })
@@ -105,5 +121,37 @@ describe('Cmd', () => {
     expect(btn.getAttribute('aria-disabled')).toBeNull()
     lib.cleanup()
     vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['tailnet', null],
+    ['passkey-add', 'Add a passkey to act from this phone.'],
+  ])('on a %s phone a Mac-only command is inert, and a phone one has title %s', (state, read) => {
+    const mac = 'Do this on the Mac'
+    const meta = document.createElement('meta')
+    meta.name = 'patrol-fixture'
+    document.head.append(meta)
+    history.replaceState(null, '', `/?state=${state}`)
+    try {
+      render(
+        <>
+          <Cmd cmd="remote-lan-on" label="On" />
+          <Cmd cmd="seen" args={{ task: 'K-1', upto: 3 }} label="Seen" />
+          <Cmd cmd="" label="Apply" onPress={() => {}} />
+          <Cmd cmd="" label="Open" local onPress={() => {}} />
+        </>,
+      )
+      const on = screen.getByRole('button', { name: /^On/ })
+      const seen = screen.getByRole('button', { name: /^Seen/ })
+      expect([on.getAttribute('aria-disabled'), on.getAttribute('title')]).toEqual(['true', mac])
+      expect(seen.getAttribute('title')).toBe(read)
+      expect(seen.getAttribute('aria-disabled')).toBe(read ? 'true' : null)
+      const apply = screen.getByRole('button', { name: /^Apply/ })
+      expect([apply.getAttribute('aria-disabled'), apply.getAttribute('title')]).toEqual([read ? 'true' : null, read])
+      expect(screen.getByRole('button', { name: 'Open' }).getAttribute('aria-disabled')).toBeNull()
+    } finally {
+      meta.remove()
+      history.replaceState(null, '', '/')
+    }
   })
 })

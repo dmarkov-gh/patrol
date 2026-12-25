@@ -169,6 +169,53 @@ func proposeLaneDelete(t *testing.T, k *Ctx, a *app.App, lane, rel string) {
 	}
 }
 
+func TestProposalApplyFromOwnTerminal(t *testing.T) {
+	t.Parallel()
+
+	_, a := builtApp(t)
+	ctx := t.Context()
+
+	writeTree(t, a.Paths.Root, map[string]string{"notes.txt": "old\n"})
+
+	pr, err := a.Proposals.Add(ctx, &proposal.Draft{Author: "DEMO-1", Task: "DEMO-1", Target: proposal.Plain, Root: a.Paths.Root,
+		Path: "notes.txt", Why: "test", Data: []byte("new\n")})
+	noErr(t, err)
+	noErr(t, runOwn(t, a, "proposal", "apply", strconv.FormatInt(pr.ID, 10)))
+
+	if data, rerr := os.ReadFile(filepath.Join(a.Paths.Root, "notes.txt")); rerr != nil || string(data) != "new\n" {
+		t.Errorf("the file: %q %v", data, rerr)
+	}
+
+	if got, gerr := a.Proposals.Get(ctx, pr.ID); gerr != nil || got.State != proposal.Applied {
+		t.Errorf("the proposal: %+v %v", got, gerr)
+	}
+}
+
+func TestProposalWithdrawTakesALaneProposal(t *testing.T) {
+	t.Setenv(session.Env, "")
+
+	k, a := builtApp(t)
+	lane := issueflow.LaneDir(a.Paths.Work, 7)
+
+	addLinkedLane(t, a.Paths.Root, lane)
+	writeTree(t, lane, map[string]string{"Makefile": "x\n"})
+	proposeLaneDelete(t, k, a, lane, "Makefile")
+
+	list, err := a.Proposals.List(t.Context(), proposal.Filter{Issue: 7})
+	if err != nil || len(list) != 1 {
+		t.Fatalf("proposals %v %v", list, err)
+	}
+
+	if err = (&ProposalWithdraw{ID: list[0].ID, Issue: 7}).Run(k); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := a.Proposals.Get(t.Context(), list[0].ID)
+	if err != nil || got.State != proposal.Rejected {
+		t.Fatalf("proposal %+v %v", got, err)
+	}
+}
+
 const guardedPath = ".claude/agents/x.md"
 
 // guardedLane is an issue's lane whose guardedPath main moves under it.

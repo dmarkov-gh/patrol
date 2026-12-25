@@ -248,6 +248,7 @@
           "jobs",
           "landed_checked",
           "messages",
+          "settings",
           "subscribe",
           "triage"
         ]
@@ -296,6 +297,7 @@
           "issues",
           "jobs",
           "messages",
+          "settings",
           "subscribe",
           "tasks"
         ]
@@ -344,6 +346,7 @@
           "issues",
           "jobs",
           "messages",
+          "settings",
           "subscribe"
         ]
       }
@@ -402,6 +405,7 @@
           "issues",
           "jobs",
           "messages",
+          "settings",
           "subscribe"
         ]
       },
@@ -440,15 +444,16 @@
           "files": [
             "_work/team/renovator/notes.md"
           ],
-          "browser": "none"
+          "browser": "cmux"
         },
         "outputs": [
+          "asks",
           "deep",
           "instructions",
           "issues",
           "jobs",
-          "message_files",
           "messages",
+          "settings",
           "subscribe"
         ]
       },
@@ -497,6 +502,7 @@
           "jobs",
           "message_files",
           "messages",
+          "settings",
           "subscribe"
         ]
       },
@@ -546,6 +552,7 @@
           "issues",
           "jobs",
           "messages",
+          "settings",
           "subscribe"
         ]
       },
@@ -592,6 +599,7 @@
           "issues",
           "jobs",
           "messages",
+          "settings",
           "subscribe"
         ]
       },
@@ -638,6 +646,7 @@
           "issues",
           "jobs",
           "messages",
+          "settings",
           "subscribe"
         ]
       },
@@ -687,6 +696,7 @@
           "issues",
           "jobs",
           "messages",
+          "settings",
           "subscribe"
         ]
       },
@@ -733,6 +743,7 @@
           "issues",
           "jobs",
           "messages",
+          "settings",
           "subscribe"
         ]
       },
@@ -778,6 +789,7 @@
           "issues",
           "jobs",
           "messages",
+          "settings",
           "subscribe"
         ]
       }
@@ -977,6 +989,12 @@
           ],
           "browser": "none"
         }
+      },
+      {
+        "role": "deputy",
+        "kind": "deputy",
+        "title": "Deputy",
+        "what": "Answers issue asks in the user's place up to the level the user chose, by rule or on an approver's verdict"
       }
     ]
   }

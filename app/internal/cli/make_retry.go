@@ -108,7 +108,7 @@ func timedOutFiles(out string) []string {
 }
 
 // runRetrying is runIn, then with retry the rerun of the files of a run that failed on test timeouts only.
-func (q makeQuiet) runRetrying(ctx context.Context, stepDir string, c *makeCopies, env, argv, vars []string, retry bool) error {
+func (q *makeQuiet) runRetrying(ctx context.Context, stepDir string, c *makeCopies, env, argv, vars []string, retry bool) error {
 	out, err := q.runIn(ctx, stepDir, env, argv)
 	if !retry || err == nil || !reachedExit(ctx, err) {
 		return err
@@ -125,7 +125,7 @@ func (q makeQuiet) runRetrying(ctx context.Context, stepDir string, c *makeCopie
 }
 
 // retryFile runs the target for one file in its own vetted clone: an earlier run's container can write its copy.
-func (q makeQuiet) retryFile(ctx context.Context, stepDir string, c *makeCopies, vars []string, file string) error {
+func (q *makeQuiet) retryFile(ctx context.Context, stepDir string, c *makeCopies, vars []string, file string) error {
 	s, env, drop, err := c.vetted(ctx)
 	if err != nil {
 		return exitError{err, retryStoppedExit}

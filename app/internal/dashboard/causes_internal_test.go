@@ -180,10 +180,20 @@ func TestJournaledCausesDiskAndAction(t *testing.T) {
 		t.Errorf("texts %q %q", got[0].text, got[1].text)
 	}
 
+	var disks []string
+
 	for _, c := range causesOf(b, jobRows(b)) {
+		if c.Kind == causeDisk {
+			disks = append(disks, c.What)
+		}
+
 		if c.Kind == causeDisk && c.Journal != "disk:"+c.What || c.Kind == causeAction && c.Journal != "action:mr" {
 			t.Errorf("cause %+v lacks its journal key", c)
 		}
+	}
+
+	if want := []string{"logs"}; !reflect.DeepEqual(disks, want) {
+		t.Errorf("disk causes %v, want %v", disks, want)
 	}
 }
 

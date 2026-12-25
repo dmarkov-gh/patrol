@@ -20,12 +20,15 @@ const (
 	restShown  = 10
 	restDepth  = 5
 	dataVolume = "/System/Volumes/Data"
+	testPrefix = "Test"
 )
 
 // Tree is a named set of directories whose events count together.
 type Tree struct {
 	Name string
 	Dirs []string
+	// Split also counts the tree's events by the first path element below its directory, trailing digits cut.
+	Split bool
 }
 
 // Count is the events of a tree or directory.
@@ -34,10 +37,11 @@ type Count struct {
 	Events int64
 }
 
-// Counts is a Tally's snapshot: Trees in NewTally's order, RestDirs busiest first.
+// Counts is a Tally's snapshot: Trees in NewTally's order, RestDirs and SplitDirs busiest first,
+// SplitDirs led by the sum of its Test* entries.
 type Counts struct {
 	Total, Rest                                 int64
-	Trees, RestDirs                             []Count
+	Trees, RestDirs, SplitDirs                  []Count
 	MustScanSubDirs, UserDropped, KernelDropped int64
 }
 
@@ -47,25 +51,27 @@ type Tally struct {
 	mu    sync.Mutex
 	c     Counts
 	rest  map[string]int64
+	split map[string]int64
 }
 
 type root struct {
-	dir  string
-	tree int
+	dir   string
+	tree  int
+	split bool
 }
 
 // NewTally tallies events into trees, each path into the tree of its longest matching directory.
 func NewTally(trees []Tree) *Tally {
-	t := &Tally{rest: map[string]int64{}}
+	t := &Tally{rest: map[string]int64{}, split: map[string]int64{}}
 
 	for i, tr := range trees {
 		t.c.Trees = append(t.c.Trees, Count{Name: tr.Name})
 
 		for _, d := range tr.Dirs {
-			t.roots = append(t.roots, root{dir: canon(d), tree: i})
+			t.roots = append(t.roots, root{dir: canon(d), tree: i, split: tr.Split})
 
 			if r, err := filepath.EvalSymlinks(d); err == nil && canon(r) != canon(d) {
-				t.roots = append(t.roots, root{dir: canon(r), tree: i})
+				t.roots = append(t.roots, root{dir: canon(r), tree: i, split: tr.Split})
 			}
 		}
 	}
@@ -78,7 +84,7 @@ func NewTally(trees []Tree) *Tally {
 // Add counts one event.
 func (t *Tally) Add(path string, flags uint32) {
 	p := canon(path)
-	tree := t.treeOf(p)
+	tree, entry := t.treeOf(p)
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -100,6 +106,10 @@ func (t *Tally) Add(path string, flags uint32) {
 	if tree >= 0 {
 		t.c.Trees[tree].Events++
 
+		if entry != "" {
+			t.split[entry]++
+		}
+
 		return
 	}
 
@@ -114,29 +124,61 @@ func (t *Tally) Counts() Counts {
 
 	c := t.c
 	c.Trees = slices.Clone(t.c.Trees)
-	c.RestDirs = make([]Count, 0, len(t.rest))
+	c.RestDirs = busiest(t.rest)
+	c.SplitDirs = busiest(t.split)
 
-	for d, n := range t.rest {
-		c.RestDirs = append(c.RestDirs, Count{Name: d, Events: n})
+	tests := Count{Name: testPrefix + "*"}
+
+	for name, n := range t.split {
+		if strings.HasPrefix(name, testPrefix) {
+			tests.Events += n
+		}
 	}
 
-	slices.SortFunc(c.RestDirs, func(a, b Count) int {
-		return cmp.Or(cmp.Compare(b.Events, a.Events), cmp.Compare(a.Name, b.Name))
-	})
-
-	c.RestDirs = c.RestDirs[:min(len(c.RestDirs), restShown)]
+	if tests.Events > 0 {
+		c.SplitDirs = slices.Insert(c.SplitDirs, 0, tests)
+	}
 
 	return c
 }
 
-func (t *Tally) treeOf(p string) int {
-	for _, r := range t.roots {
-		if p == r.dir || r.dir == "/" || strings.HasPrefix(p, r.dir+"/") {
-			return r.tree
-		}
+// busiest is the restShown largest counts of m.
+func busiest(m map[string]int64) []Count {
+	list := make([]Count, 0, len(m))
+
+	for name, n := range m {
+		list = append(list, Count{Name: name, Events: n})
 	}
 
-	return -1
+	slices.SortFunc(list, func(a, b Count) int {
+		return cmp.Or(cmp.Compare(b.Events, a.Events), cmp.Compare(a.Name, b.Name))
+	})
+
+	return list[:min(len(list), restShown)]
+}
+
+// treeOf is p's tree, -1 for none, and in a split tree p's entry below the matched directory.
+func (t *Tally) treeOf(p string) (tree int, entry string) {
+	for _, r := range t.roots {
+		if p != r.dir && r.dir != "/" && !strings.HasPrefix(p, r.dir+"/") {
+			continue
+		}
+
+		if r.split && p != r.dir {
+			entry = entryName(strings.TrimPrefix(p[len(r.dir):], "/"))
+		}
+
+		return r.tree, entry
+	}
+
+	return -1, ""
+}
+
+// entryName is rel's first element without its trailing digits, unless it is all digits.
+func entryName(rel string) string {
+	name, _, _ := strings.Cut(rel, "/")
+
+	return cmp.Or(strings.TrimRight(name, "0123456789"), name)
 }
 
 // canon is p cleaned and without the data volume's firmlink prefix.

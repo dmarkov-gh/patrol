@@ -3,6 +3,7 @@ package area
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -197,6 +198,7 @@ func TestCheckStepAsk(t *testing.T) {
 		"an empty ask text":           {tracker.RoleSteward, &tracker.StepAsk{Bind: "before:code"}, false},
 		"a bad bind":                  {tracker.RoleSteward, &tracker.StepAsk{Text: "x", Bind: "sometime"}, false},
 		"a bad delay":                 {tracker.RoleSteward, &tracker.StepAsk{Text: "x", Bind: tracker.BindAfterLand, Delay: "soon"}, false},
+		"a negative count":            {tracker.RoleSteward, countCheck(-1, "", ""), false},
 		"an agent with no area role":  {tracker.RoleCoder, &tracker.StepAsk{Text: "x", Bind: tracker.BindAfterLand}, false},
 		"a refused command":           {tracker.RoleSteward, &tracker.StepAsk{Text: "x", Command: "bad", Bind: "before:code"}, false},
 		"a refused check command":     {tracker.RoleSteward, &tracker.StepAsk{Text: "x", Command: "bad", Bind: tracker.BindAfterLand}, false},
@@ -415,6 +417,109 @@ func TestCheckOnEventKeepsFallbackDelay(t *testing.T) {
 	if got := refuse(t, r, "origin"); got != due {
 		t.Errorf("due %d after an event past it, want %d", got, due)
 	}
+}
+
+func countCheck(count int, delay, command string) *tracker.StepAsk {
+	a := onCheck(tracker.BindAfterLand, "remote.refused", "", delay)
+	a.Command, a.Dir, a.On.Count = command, "/w", count
+
+	return a
+}
+
+func TestCheckOnCount(t *testing.T) {
+	t.Parallel()
+
+	r, now := clocked(t)
+	r.Published = refusals
+	itemAt(t, r, 5, tracker.StateLanded)
+
+	three := mustCheck(t, r, 5, countCheck(3, "1h", "grep a log"))
+	two := mustCheck(t, r, 5, countCheck(2, "", "grep b log"))
+
+	event := func() {
+		t.Helper()
+
+		_, err := r.DB.ExecContext(t.Context(), `INSERT INTO event (at, kind, actor, payload)
+			VALUES (?, 'remote.refused', '', json_object('reason', 'origin'))`, r.Now().Unix())
+		checkOK(t, err)
+	}
+	deliver := func() {
+		t.Helper()
+
+		checkOK(t, r.Bus().Deliver(t.Context()))
+	}
+	want := func(id int64, seen int, due int64) {
+		t.Helper()
+
+		c, err := r.CheckByID(t.Context(), id)
+		checkOK(t, err)
+
+		if c.Seen != seen || c.Due != due {
+			t.Errorf("check %d: seen %d due %d, want %d and %d", id, c.Seen, c.Due, seen, due)
+		}
+	}
+	subs := func(open int) {
+		t.Helper()
+
+		var n int
+
+		checkOK(t, r.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM subscription WHERE text = ? AND state = 'open'`,
+			handlerCheckEvent).Scan(&n))
+
+		if n != open {
+			t.Errorf("%d open subscriptions, want %d", n, open)
+		}
+	}
+
+	event() // before the arm
+	checkOK(t, r.ArmLanded(t.Context(), 5))
+
+	fallback := *now + 3600
+
+	deliver()
+	want(three, 0, fallback)
+	want(two, 0, 0)
+
+	event()
+	deliver()
+	want(three, 1, fallback)
+	want(two, 1, 0)
+
+	// A restart: a new Runs on the same database, and an identical event.
+	restarted := *r
+	r = &restarted
+
+	event()
+	deliver()
+	want(three, 2, fallback)
+	want(two, 2, *now)
+	subs(1)
+
+	*now += 60
+
+	event()
+	deliver()
+	want(three, 3, *now)
+	want(two, 2, *now-60)
+	subs(0)
+
+	msgs := messagesAt(t, r, now, *now)
+	if !slices.ContainsFunc(msgs, func(m Message) bool { return strings.Contains(m.Body, "3 of 3") }) {
+		t.Errorf("messages %+v, want the count of the check", msgs)
+	}
+
+	itemAt(t, r, 6, tracker.StateLanded)
+
+	closed := mustCheck(t, r, 6, countCheck(5, "", "grep c log"))
+	checkOK(t, r.ArmLanded(t.Context(), 6))
+	subs(1)
+
+	_, _, err := r.CloseCheck(t.Context(), tracker.RoleSteward, 0, &CheckResult{ID: closed, Result: CheckPassed, Text: "seen"})
+	checkOK(t, err)
+
+	event()
+	deliver()
+	subs(0)
 }
 
 // openChecks are the open checks of #5, whose stored bodies must equal their texts.
@@ -1051,7 +1156,7 @@ func TestCloseCheckUserFilesAskWithWhatItTried(t *testing.T) {
 					Text: "look at the page", Command: c.wantCommand, Dir: c.wantDir, Tried: "no access to the page", State: AskOpen}}
 			}
 
-			if !slices.Equal(asks, want) {
+			if !slices.EqualFunc(asks, want, func(a, b StoredAsk) bool { return reflect.DeepEqual(a, b) }) {
 				t.Errorf("asks %+v, want %+v", asks, want)
 			}
 
@@ -1222,6 +1327,76 @@ func TestCheckMessageRefusalLine(t *testing.T) {
 
 	if without := checkMessage(&StoredCheck{ID: 1, Item: 2, Bind: tracker.BindAfterLand, Text: "t"}); strings.Contains(without, "never `passed`") {
 		t.Errorf("message without a command has the refusal line: %q", without)
+	}
+}
+
+func TestCheckMessageNamesTheDesignerCall(t *testing.T) {
+	t.Parallel()
+
+	const call = "scripts/patrol ask designer --issue 2 "
+
+	for _, tc := range []struct {
+		agent, bind string
+		want        bool
+	}{
+		{"keeper", tracker.BindAfterLand, true},
+		{"keeper", tracker.BindAfterReload, true},
+		{tracker.RoleDesigner, tracker.BindAfterLand, false},
+		{"keeper", "before:design", false},
+	} {
+		msgs, err := messagesOf([]bus.RunMessage{{ID: 1, Item: 2, Kind: bus.KindAction, Recipient: tc.agent, Body: "look", Files: "[]",
+			Payload: `{"bind":"` + tc.bind + `"}`}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := strings.Contains(msgs[0].Body, call); got != tc.want {
+			t.Errorf("%s %s: names the designer call %v, want %v: %q", tc.agent, tc.bind, got, tc.want, msgs[0].Body)
+		}
+	}
+}
+
+func TestCheckMessageCarriesDesignerAnswers(t *testing.T) {
+	t.Parallel()
+
+	r, now := clocked(t)
+	itemAt(t, r, 5, tracker.StateLanded)
+	mustCheck(t, r, 5, landCheck(""))
+	checkOK(t, r.ArmLanded(t.Context(), 5))
+
+	call := func(item, at int64, question, answer string) {
+		t.Helper()
+
+		id, err := bus.Insert(t.Context(), r.DB, &bus.Row{At: at, Channel: bus.ChannelCall, Kind: bus.KindQuestion,
+			Transport: bus.TransportDelivered, Sender: tracker.RoleSteward, Recipient: tracker.RoleDesigner,
+			Blocks: bus.Blocks{Question: &bus.QuestionBlock{Text: question, Free: true}}, Expects: bus.ExpectsAnswer, Item: item})
+		checkOK(t, err)
+
+		if answer == "" {
+			return
+		}
+
+		_, err = bus.Reply(t.Context(), r.DB, &bus.ReplyRow{At: at, Channel: bus.ChannelCall, From: tracker.RoleDesigner,
+			To: tracker.RoleSteward, Body: answer, Transport: bus.TransportRead, ReplyTo: id, Item: item})
+		checkOK(t, err)
+	}
+
+	call(5, checkStart-1, "older question", "older answer")
+	call(5, checkStart, "judged question", "judged answer")
+	call(5, checkStart+1, "unanswered question", "")
+	call(6, checkStart+1, "other question", "other answer")
+
+	list := messagesAt(t, r, now, checkStart+2)
+	if len(list) != 1 {
+		t.Fatalf("messages %+v, want the check's one", list)
+	}
+
+	for text, want := range map[string]bool{
+		"judged question": true, "judged answer": true, "older answer": false, "unanswered question": false, "other answer": false,
+	} {
+		if got := strings.Contains(list[0].Body, text); got != want {
+			t.Errorf("%q in the message %v, want %v: %q", text, got, want, list[0].Body)
+		}
 	}
 }
 

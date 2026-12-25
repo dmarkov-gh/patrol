@@ -26,6 +26,8 @@ var (
 	ErrQueued = errors.New("another issue is on the land path")
 	// ErrStale is a land of a change or base the checks did not pass on.
 	ErrStale = errors.New("the worktree differs from what the checks passed on")
+	// ErrHeld is a land of the deputy's Land while a deputy hold is on the issue.
+	ErrHeld = errors.New("the deputy's Land is held")
 )
 
 // ConflictError is a rebase onto main that left conflict markers in the worktree.
@@ -38,7 +40,7 @@ func (e *ConflictError) Error() string {
 func (*ConflictError) Unwrap() error { return ErrConflict }
 
 // Commit squashes the worktree onto main, then commits its local/ edits; main having moved it rebases and returns
-// ErrMoved, and a change or base other than checked's lands nothing: ErrStale.
+// ErrMoved, a change or base other than checked's lands nothing: ErrStale, and a held deputy's Land: ErrHeld.
 func (r *Land) Commit(ctx context.Context, id int64, subject string, checked *tracker.Step) (string, error) {
 	unlock, err := r.host.LockMain()
 	if err != nil {
@@ -66,6 +68,10 @@ func (r *Land) Commit(ctx context.Context, id int64, subject string, checked *tr
 
 	if uerr := r.checkProposed(ctx, id, nil); uerr != nil {
 		return "", uerr
+	}
+
+	if herr := r.host.DeputyHeld(ctx, id); herr != nil {
+		return "", herr
 	}
 
 	switch {
@@ -172,6 +178,10 @@ func (r *Land) landBoth(ctx context.Context, id int64, subject string, edits []L
 
 	if serr := r.storeLocalLanded(ctx, id, full, local); serr != nil {
 		return "", serr
+	}
+
+	if sha == "" && local == "" {
+		return r.shortCommit(ctx, mainBranch), nil
 	}
 
 	return cmp.Or(sha, engine.LocalSHAPrefix+local), nil

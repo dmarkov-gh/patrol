@@ -178,6 +178,66 @@ func TestBatchLandsThreeIssuesInOneChecksRun(t *testing.T) {
 	}
 }
 
+func TestAnsweredLandsRideOneBatch(t *testing.T) {
+	t.Parallel()
+
+	r, _, root := newRunner(t)
+	busy := takeLane(t, r)
+	files := []string{"docs/one.md", "docs/two.md"}
+	ids := make([]int64, 0, len(files))
+
+	for _, file := range files {
+		id := takeLane(t, r)
+		commitLane(t, r, id, file)
+
+		_, tree, err := r.state(t.Context(), id)
+		noErr(t, err)
+
+		// A removal the coder names is a tap reason that leaves the land batchable.
+		removes := tracker.Output{Removed: []string{"the retry"}}
+		endRound(t, r, id, tracker.StepCode, tracker.RoleCoder, tracker.ResDone, tree, &removes)
+		endRound(t, r, id, tracker.StepReview, tracker.RoleReviewer, tracker.ResClean, tree, &tracker.Output{})
+		replayedClean(t, r, id)
+
+		ids = append(ids, id)
+	}
+
+	standStill(r, busy)
+	r.land.Hold(busy)
+	ticks(t, r, 2)
+
+	for _, id := range ids {
+		wantChecks(t, r, id)
+
+		asks := asksOf(t, r, id)
+		if len(asks) != 1 {
+			t.Fatalf("#%d asks %+v, want the land question before any checks", id, asks)
+		}
+
+		_, err := r.t.Answer(t.Context(), asks[0].ID, "Land", "")
+		noErr(t, err)
+	}
+
+	ticks(t, r, 1)
+
+	for _, id := range ids {
+		wantChecks(t, r, id)
+	}
+
+	base := git(t, root, "rev-parse", mainBranch)
+
+	r.land.Release(busy)
+	ticks(t, r, 4)
+
+	wantOneBatch(t, r, ids, base)
+
+	for _, id := range ids {
+		if asks := asksOf(t, r, id); len(asks) != 1 {
+			t.Errorf("#%d asked %d times", id, len(asks))
+		}
+	}
+}
+
 func TestBatchFormsFromMainUpToTheKey(t *testing.T) {
 	t.Parallel()
 

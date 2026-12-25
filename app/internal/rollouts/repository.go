@@ -612,16 +612,12 @@ func (r *Repository) List(ctx context.Context) ([]*Rollout, error) {
 
 // Tracked tells whether a deploy of the task's service in env is recorded, so its card item needs no planner.
 func (r *Repository) Tracked(ctx context.Context, key, env, service string) (bool, error) {
-	var n int
+	return r.recorded(ctx, key, env, service, false)
+}
 
-	err := r.db.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM rollout o JOIN rollout_mr m ON m.rollout_id = o.id WHERE m.task_key = ? AND o.env = ? AND o.service = ?`,
-		key, env, service).Scan(&n)
-	if err != nil {
-		return false, fmt.Errorf("tracked rollout %s %s %s: %w", key, env, service, err)
-	}
-
-	return n > 0, nil
+// Live tells whether a deploy of the task's service in env is still deploying, choosing or running.
+func (r *Repository) Live(ctx context.Context, key, env, service string) (bool, error) {
+	return r.recorded(ctx, key, env, service, true)
 }
 
 // Unfinished lists the task's deploys that are not done, as "#ID env service status".
@@ -727,6 +723,21 @@ func (r *Repository) SweepLogs(ctx context.Context, run string) (int, error) {
 	}
 
 	return n, nil
+}
+
+// recorded tells whether a deploy of the task's service in env is recorded; live asks for an unfinished one.
+func (r *Repository) recorded(ctx context.Context, key, env, service string, live bool) (bool, error) {
+	var n int
+
+	err := r.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM rollout o JOIN rollout_mr m ON m.rollout_id = o.id WHERE m.task_key = ? AND o.env = ? AND o.service = ?
+		 AND (NOT ? OR o.status IN (?, ?, ?))`,
+		key, env, service, live, Deploying, Choosing, Running).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("recorded rollout %s %s %s: %w", key, env, service, err)
+	}
+
+	return n > 0, nil
 }
 
 func (r *Repository) liveIDs(ctx context.Context) (map[int64]bool, error) {

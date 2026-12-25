@@ -103,6 +103,12 @@ describe('patrolRoute', () => {
     expect(route('patrol/feature/app')).toEqual(['patrol', 'feature', 'app'])
   })
 
+  it('keeps the filter segment of Calls, cutting the rest', () => {
+    const calls = ['patrol', 'feature', 'events', 'calls']
+    expect(patrolRoute(calls)).toEqual(calls)
+    expect(patrolRoute([...calls, 'target=a%2Fb', 'x'])).toEqual([...calls, 'target=a%2Fb'])
+  })
+
   it('keeps the team feature page, and sends its old gallery and members to Critters', () => {
     expect(route('patrol/feature/team')).toEqual(['patrol', 'feature', 'team'])
     expect(route('patrol/feature/team/gallery')).toEqual(CRITTERS)
@@ -114,6 +120,21 @@ describe('patrolRoute', () => {
     expect(route('patrol/feature/store/disk')).toEqual(['patrol', 'feature', 'store'])
     expect(route('patrol/feature/app/instructions')).toEqual(['patrol', 'feature', 'app'])
     expect(route('patrol/feature/app/nope')).toEqual(['patrol', 'feature', 'app'])
+  })
+
+  it('keeps the tab, job and run of a feature, cutting the rest', () => {
+    const at = (...rest: string[]) => ['patrol', 'feature', ...rest]
+    for (const name of ['store', 'team', 'claude/work'])
+      for (const path of [
+        ['tab', 'access'],
+        ['job', 'sync'],
+        ['job', 'keeper/check', '12'],
+      ]) {
+        expect(patrolRoute(at(name.replace('/', ':'), ...path))).toEqual(at(name, ...path))
+        expect(canonicalRoute(at(name, ...path, 'x')).to).toEqual(at(name, ...path))
+      }
+    for (const run of ['0', 'x', '-1', '1.5']) expect(route('patrol/feature/store/job/sync/' + run)).toHaveLength(5)
+    for (const part of ['tab', 'job']) expect(route('patrol/feature/team/' + part)).toEqual(at('team'))
   })
 
   it('reads a sub-feature’s NAME:SUB back into one segment', () => {
@@ -162,6 +183,15 @@ describe('teamRoute', () => {
     expect(teamRoute(['team', 'designer', 'kit', 'heroes'])).toEqual(kit('components', 'hero-states'))
     expect(teamRoute(['team', 'designer', 'kit', 'nope'])).toEqual(kit())
     expect(teamRoute(['team', 'guard', 'security', 'x'])).toEqual(member('guard', 'security'))
+  })
+
+  it('keeps a tab and a memory file of a member', () => {
+    const at = (...rest: string[]) => teamRoute(member('keeper', ...rest))
+    expect(at('banter')).toEqual(member('keeper', 'banter'))
+    expect(at('banter', 'x')).toEqual(member('keeper', 'banter'))
+    expect(at('memory', 'notes.md')).toEqual(member('keeper', 'memory', 'notes.md'))
+    expect(at('memory', 'notes.md', 'x')).toEqual(member('keeper', 'memory', 'notes.md'))
+    expect(at('nope')).toEqual(member('keeper'))
   })
 })
 

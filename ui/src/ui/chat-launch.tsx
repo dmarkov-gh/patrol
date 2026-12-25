@@ -3,13 +3,53 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import * as DM from '@radix-ui/react-dropdown-menu'
 import clsx from 'clsx'
 import { Check, ChevronDown, Loader2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { startChat } from '../lib/api'
-import { useAvailable, usePersistent, type StartScope } from '../lib/store'
+import { useAvailable, usePersistent, watchBoard, type StartScope } from '../lib/store'
 import { asCall, useAction, type CmdName, type CommandCall } from './cmd'
 
 import type { ChatLaunch as Launch } from '../api/roster'
+
+// The `chat` sends awaiting their outcome, by the launch's key: they outlive the form that sent them.
+const sends = new Set<string>()
+const sendWatchers = new Set<() => void>()
+// The `onDone` last drawn per key, so a reopened form takes the outcome of an earlier one's send.
+const doneOf = new Map<string, (ok: boolean) => void>()
+
+const markSend = (key: string, on: boolean) => {
+  if (on) sends.add(key)
+  else sends.delete(key)
+  sendWatchers.forEach(l => l())
+}
+
+const watchSends = (l: () => void) => {
+  sendWatchers.add(l)
+  return () => void sendWatchers.delete(l)
+}
+
+export const useChatSending = (key: string) => useSyncExternalStore(watchSends, () => sends.has(key))
+
+// The command's outcome; false too when patrol restarted and left none.
+const outcomeOf = (id: string) =>
+  new Promise<boolean>(resolve => {
+    let token: string | undefined
+    const stop = watchBoard(b => {
+      token ??= b.token
+      const o = b.outcomes?.find(x => x.id === id)
+      if (!o && b.token === token) return
+      stop()
+      resolve(!!o?.ok)
+    })
+  })
+
+async function sendChat(key: string, args: Parameters<typeof startChat>[0], files: File[]) {
+  markSend(key, true)
+  const s = await startChat(args, files)
+  const ok = s.ok && s.id ? await outcomeOf(s.id) : s.ok
+  markSend(key, false)
+  doneOf.get(key)?.(ok)
+}
 
 export type BrowserMode = 'none' | 'chrome' | 'cmux'
 
@@ -27,7 +67,7 @@ const modeLabel = (m: string) => m.replace(/^\//, '') || 'Chat'
 
 const dedupe = (...lists: (string[] | undefined)[]) => [...new Set(lists.flatMap(l => l ?? []))]
 
-const LABEL = 'pb-1 text-[11.5px] text-faint'
+const LABEL = 'pb-1 text-meta text-faint'
 
 function Segments({
   label,
@@ -59,7 +99,7 @@ function Segments({
             title={o.title}
             onClick={() => onChange(o.id)}
             className={clsx(
-              'h-7 min-w-0 cursor-pointer truncate px-2 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset',
+              'h-7 min-w-0 cursor-pointer truncate px-2 text-12 outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset',
               i > 0 && 'border-l border-line',
               o.id === value ? 'bg-accent font-medium text-[var(--on-accent)]' : 'text-mute hover:bg-hover',
             )}
@@ -68,7 +108,7 @@ function Segments({
           </button>
         ))}
       </div>
-      {hint && <div className="pt-1 text-[11.5px] break-words text-mute">{hint}</div>}
+      {hint && <div className="pt-1 text-meta break-words text-mute">{hint}</div>}
     </div>
   )
 }
@@ -90,7 +130,7 @@ function Pick({
       aria-label={label}
       value={value}
       onChange={e => onChange(e.target.value)}
-      className="h-7 min-w-0 cursor-pointer rounded-lg border border-line bg-bg px-2 text-[12px] outline-none focus:border-accent/60"
+      className="h-7 min-w-0 cursor-pointer rounded-lg border border-line bg-bg px-2 text-12 outline-none focus:border-accent/60"
     >
       {all.map(v => (
         <option key={v} value={v}>
@@ -103,7 +143,7 @@ function Pick({
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex gap-2 py-0.5 text-[12px]">
+    <div className="flex gap-2 py-0.5 text-12">
       <span className="w-14 flex-none text-faint">{label}</span>
       <span className="min-w-0 flex-1 break-words text-fg">{children}</span>
     </div>
@@ -123,7 +163,7 @@ function NameInput({ field, value, onChange }: { field: NameField; value: string
         spellCheck={false}
         autoComplete="off"
         onChange={e => onChange(e.target.value)}
-        className="h-7 w-full min-w-0 rounded-lg border border-line bg-bg px-2 font-mono text-[12px] outline-none placeholder:text-faint focus:border-accent/60"
+        className="h-7 w-full min-w-0 rounded-lg border border-line bg-bg px-2 font-mono text-12 outline-none placeholder:text-faint focus:border-accent/60"
       />
     </label>
   )
@@ -135,7 +175,7 @@ function RepoPick({ all, picked, onPick }: { all: string[]; picked: string[]; on
       <legend className={LABEL}>Repos</legend>
       <div className="max-h-40 overflow-x-hidden overflow-y-auto rounded-lg border border-line px-2 py-1">
         {all.map(r => (
-          <label key={r} className="flex cursor-pointer items-center gap-2 py-0.5 font-mono text-[12px] text-fg">
+          <label key={r} className="flex cursor-pointer items-center gap-2 py-0.5 font-mono text-12 text-fg">
             <input
               type="checkbox"
               checked={picked.includes(r)}
@@ -259,7 +299,7 @@ export function ChatLaunchPanel({
       )}
       {launch && (
         <div className="border-t border-line pt-2">
-          <div className="pb-1 text-[11px] tracking-wide text-faint uppercase">Starts with</div>
+          <div className="pb-1 text-label tracking-wide text-faint uppercase">Starts with</div>
           <Fact label="Model">{[model, effort].filter(Boolean).join(' · ') + bound}</Fact>
           {!browser && launch.browser === 'cmux' && <Fact label="Browser">cmux browser</Fact>}
           {!resume && <Fact label="Session">Fresh start</Fact>}
@@ -268,7 +308,7 @@ export function ChatLaunchPanel({
           {context.length > 0 && (
             <Fact label="Context">
               {context.map(f => (
-                <div key={f} className="font-mono text-[11.5px]">
+                <div key={f} className="font-mono text-meta">
                   {f}
                 </div>
               ))}
@@ -281,7 +321,7 @@ export function ChatLaunchPanel({
           <button
             type="button"
             onClick={onCancel}
-            className="inline-flex h-7 cursor-pointer items-center rounded-lg border border-line px-2.5 text-[12px] text-mute hover:bg-hover"
+            className="inline-flex h-7 cursor-pointer items-center rounded-lg border border-line px-2.5 text-12 text-mute hover:bg-hover"
           >
             Cancel
           </button>
@@ -290,7 +330,7 @@ export function ChatLaunchPanel({
             onClick={onStart}
             disabled={waiting}
             title={waiting ? 'Pick a repo first' : undefined}
-            className="inline-flex h-7 cursor-pointer items-center rounded-lg bg-accent px-3 text-[12px] font-medium text-[var(--on-accent)] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100"
+            className="inline-flex h-7 cursor-pointer items-center rounded-lg bg-accent px-3 text-12 font-medium text-[var(--on-accent)] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100"
           >
             {modes && mode ? 'Start ' + modeLabel(mode) : 'Start'}
           </button>
@@ -310,7 +350,7 @@ export type ChatCommand =
 
 type Fields = Record<string, unknown>
 
-type Picks = { mode?: string; web?: BrowserMode; model?: string; effort?: string }
+type Picks = { mode?: string; web?: BrowserMode; model?: string; effort?: string; opened?: boolean }
 
 const NO_PICKS: Picks = {}
 
@@ -324,6 +364,7 @@ type ChatLaunchProps = {
   label: string
   iconOnly?: boolean // the label is the tip and aria-label, not text
   icon?: ReactNode
+  cap?: ReactNode // the key that opens it, after its label
   launch?: Launch // what the chat starts with: the member's `chat`
   browser?: BrowserMode // shows the browser choice, this one picked at every open
   browsers?: BrowserMode[] // the browser choices shown; all when unset
@@ -331,7 +372,7 @@ type ChatLaunchProps = {
   repos?: string[] // a pick, empty at every open, whose picked ones are the `repos` field
   modes?: string[] // shows the mode choice; the first is picked at every open, '' reads Chat
   hints?: Record<string, string> // a line per mode, shown under Mode
-  keep?: string // stores mode, browser, model and effort under this key until Cancel or a successful Start
+  keep?: string // stores the picks under this key, with a Start beside the trigger, until Cancel or a successful Start
   resume?: boolean // shows the Continue / Fresh choice, Continue at every open; Fresh starts a new conversation
   files?: string[] // context the caller adds to the launch's own
   uploads?: File[] // files a `chat` starts with: Start posts them with the fields
@@ -340,7 +381,8 @@ type ChatLaunchProps = {
   start?: StartScope
   size?: 'sm' | 'md'
   className?: string
-  onDone?: (ok: boolean) => void
+  onDone?: (ok: boolean) => void // a `chat` calls it with its outcome, even after the form closed
+  onClose?: (cancelled: boolean) => void // the popover closed; cancelled by Esc or Cancel
   open?: boolean // the popover's state when the caller holds it, to open it from a `⋯` row
   onOpenChange?: (open: boolean) => void
   anchor?: boolean // a hidden trigger: the popover opens only through `open`
@@ -355,6 +397,7 @@ export function ChatLaunch({
   label,
   iconOnly,
   icon,
+  cap,
   launch,
   browser,
   browsers,
@@ -372,6 +415,7 @@ export function ChatLaunch({
   size = 'sm',
   className,
   onDone,
+  onClose,
   open: openProp,
   onOpenChange,
   anchor,
@@ -400,16 +444,24 @@ export function ChatLaunch({
   if (resume && fresh) fields.session = 'new'
   const call: CommandCall<CmdName> = asCall(cmd, fields) ?? { cmd: '' }
   const a = useAction(call.cmd, call.args)
-  const [sending, setSending] = useState(false)
+  const key = keep ?? cmd
+  const sending = useChatSending(key)
   const busy = a.busy || sending
   const inert = !!inertProp || !can.ok
   const tip = can.ok ? title : can.reason
   const off = inert || busy
-  const fire = () => {
-    if (call.cmd !== 'chat' || !uploads?.length) return a.fire()
-    setSending(true)
-    return startChat(call.args ?? {}, uploads).finally(() => setSending(false))
+  const finish = (ok: boolean) => {
+    if (ok && keep) setStored(NO_PICKS)
+    onDone?.(ok)
   }
+  useEffect(() => {
+    if (cmd === 'chat') doneOf.set(key, finish)
+  })
+  const fire = async () => {
+    if (call.cmd !== 'chat') return finish(await a.fire())
+    await sendChat(key, call.args ?? {}, uploads ?? [])
+  }
+  const sized = size === 'sm' ? 'h-7 text-12' : 'h-8 text-body'
   const trigger = (
     <button
       type="button"
@@ -422,7 +474,7 @@ export function ChatLaunch({
       className={clsx(
         anchor && 'pointer-events-none absolute size-0 overflow-hidden opacity-0',
         'inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel font-medium whitespace-nowrap transition-all select-none',
-        size === 'sm' ? 'h-7 text-[12px]' : 'h-8 text-[13px]',
+        sized,
         iconOnly && (size === 'sm' ? 'w-7' : 'w-8') + ' justify-center px-0',
         !iconOnly && (size === 'sm' ? 'px-2.5' : 'px-3'),
         inert ? 'cursor-not-allowed text-mute' : 'cursor-pointer text-fg hover:bg-hover data-[state=open]:bg-hover',
@@ -433,27 +485,61 @@ export function ChatLaunch({
       <Glyph busy={busy} ok={a.phase === 'ok'} icon={icon} />
       {!iconOnly && label}
       {!iconOnly && <ChevronDown className="size-3 text-faint" />}
+      {!iconOnly && cap}
       {inert && tip && <span className="sr-only"> ({tip})</span>}
     </button>
   )
-  const toggle = (o: boolean) => {
+  const escaped = useRef(false)
+  const toggle = (o: boolean, cancelled = escaped.current) => {
+    escaped.current = false
+    if (!o) onClose?.(cancelled)
     setLocal(NO_PICKS)
     setFresh(false)
     setTyped('')
     setPicked([])
+    if (o && keep) choose({ opened: true })
     setOpen(o)
     onOpenChange?.(o)
   }
-  if (off) return trigger
-  return (
-    <DM.Root modal={false} open={open} onOpenChange={toggle}>
+  const startKept = keep && picks.opened && !open && (
+    <button
+      type="button"
+      title={tip}
+      aria-disabled={off || undefined}
+      onClick={e => {
+        e.stopPropagation()
+        if (!off) void fire()
+      }}
+      className={clsx(
+        'inline-flex items-center rounded-lg border px-3 font-medium whitespace-nowrap select-none',
+        sized,
+        inert ? 'cursor-not-allowed border-line text-mute' : 'border-transparent bg-accent text-[var(--on-accent)]',
+        !off && 'cursor-pointer hover:brightness-110',
+        busy && 'cursor-progress',
+      )}
+    >
+      {modes ? 'Start ' + modeLabel(mode) : 'Start'}
+      {inert && tip && <span className="sr-only"> ({tip})</span>}
+    </button>
+  )
+  if (off)
+    return (
+      <>
+        {trigger}
+        {startKept}
+      </>
+    )
+  const menu = (
+    <DM.Root modal={false} open={open} onOpenChange={o => toggle(o)}>
       <DM.Trigger asChild>{trigger}</DM.Trigger>
       <DM.Portal>
         <DM.Content
           align="start"
           sideOffset={6}
           collisionPadding={8}
+          updatePositionStrategy="always"
           onClick={e => e.stopPropagation()}
+          onEscapeKeyDown={() => (escaped.current = true)}
           aria-label={label + ' launch'}
           className="z-50 w-[min(26rem,calc(100vw-1rem))] rounded-xl border border-line bg-panel p-3 shadow-2xl shadow-black/20 data-[state=open]:animate-[pop_.12s_ease-out]"
         >
@@ -482,18 +568,21 @@ export function ChatLaunch({
             files={files}
             onCancel={() => {
               setPicks(NO_PICKS)
-              toggle(false)
+              toggle(false, true)
             }}
             onStart={() => {
-              toggle(false)
-              void fire().then(ok => {
-                if (ok && keep) setStored(NO_PICKS)
-                onDone?.(ok)
-              })
+              toggle(false, false)
+              void fire()
             }}
           />
         </DM.Content>
       </DM.Portal>
     </DM.Root>
+  )
+  return (
+    <>
+      {menu}
+      {startKept}
+    </>
   )
 }

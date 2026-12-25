@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -9,7 +10,12 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-const devNull = "/dev/null"
+const (
+	devNull = "/dev/null"
+	pathVar = "PATH"
+
+	readBuiltin = "read"
+)
 
 // zshWords change what the next word means in zsh only, so a call starting with one is not followed.
 func zshWords() []string {
@@ -52,13 +58,18 @@ type astSplit struct {
 	src        string
 	c          call
 	depth      int
-	piped      bool     // the command being read writes to a pipe
-	cuts       [][2]int // the data heredoc bodies, left out of call.Text
-	bodies     []string // heredoc bodies to split once their command is in
-	extra      []word   // the substitution words of the last argument read
-	shell      bool     // a word of a command names a shell
-	bodyUnread bool     // a heredoc body has CrudeUnread
+	piped      bool            // the command being read writes to a pipe
+	cuts       [][2]int        // the data heredoc bodies, left out of call.Text
+	bodies     []heredocText   // to split once their command is in
+	extra      []word          // the substitution words of the last argument read
+	shell      bool            // a word of a command names a shell
+	bodyUnread bool            // a heredoc body has CrudeUnread
+	redefined  map[string]bool // names a function or alias took so far
+	rebound    bool            // exec redirect, expanding alias, eval, source or PATH change so far
+	sunk       bool            // in a function body or a statement redirected to a process substitution
 }
+
+type heredocText struct{ text, reader string }
 
 func parseAST(s string, lang syntax.LangVariant) (*syntax.File, error) {
 	return syntax.NewParser(syntax.Variant(lang)).Parse(strings.NewReader(s), "") //nolint:wrapcheck // only err != nil is read
@@ -114,7 +125,7 @@ func splitDepth(s string, depth int) call { //nolint:gocyclo,gocognit // one pas
 		a.c.ArithAssign = a.c.ArithAssign || j.ArithAssign
 
 		if len(j.Subs) != len(a.c.Subs) || len(j.Cmds) != len(a.c.Cmds) {
-			a.merge(&j)
+			a.merge(&j, "")
 			a.c.CrudeUnread = a.c.CrudeUnread || j.CrudeUnread
 		}
 	}
@@ -134,7 +145,7 @@ func unclosedHeredoc(f *syntax.File) (found bool) {
 	return found
 }
 
-// groupedSub: some unquoted zsh `(…)` group, which mvdan keeps as one literal, holds a substitution.
+// groupedSub: some zsh `(…)` group or extended glob, which mvdan keeps as one literal, may hide a substitution.
 func groupedSub(f *syntax.File) (found bool) {
 	var skip *syntax.Word
 
@@ -145,18 +156,66 @@ func groupedSub(f *syntax.File) (found bool) {
 				skip = n.Hdoc // a heredoc body is text
 			}
 		case *syntax.Word:
-			found = found || n != skip && slices.ContainsFunc(n.Parts, func(p syntax.WordPart) bool {
-				l, ok := p.(*syntax.Lit)
-
-				return ok && strings.HasPrefix(l.Value, "(") &&
-					(holdsSub(l.Value) || strings.Contains(l.Value, "<(") || strings.Contains(l.Value, ">("))
-			})
+			found = found || n != skip && slices.ContainsFunc(n.Parts, partHidesSub)
 		}
 
 		return true
 	})
 
 	return found
+}
+
+// partHidesSub: p is a group or glob literal holding a substitution, or a quote its closing paren cut.
+func partHidesSub(p syntax.WordPart) bool {
+	var s string
+
+	switch p := p.(type) {
+	case *syntax.Lit:
+		if !strings.HasPrefix(p.Value, "(") {
+			return false
+		}
+
+		s = p.Value
+	case *syntax.ExtGlob:
+		s = p.Pattern.Value
+	default:
+		return false
+	}
+
+	return holdsSub(s) || strings.Contains(s, "<(") || strings.Contains(s, ">(") || openQuote(s)
+}
+
+// openQuote: s ends inside a quote or on a lone backslash.
+func openQuote(s string) bool {
+	var (
+		quote byte
+		ansi  bool // the quote is $'…'
+	)
+
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && (quote != '\'' || ansi):
+			if i+1 == len(s) {
+				return true
+			}
+
+			i++
+		case quote != 0:
+			if c == quote {
+				quote, ansi = 0, false
+			}
+		case c == '$' && i+1 < len(s) && (s[i+1] == '$' || s[i+1] == '\''):
+			i++
+
+			if s[i] == '\'' {
+				quote, ansi = '\'', true
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		}
+	}
+
+	return quote != 0
 }
 
 func (a *astSplit) text() string {
@@ -173,8 +232,29 @@ func (a *astSplit) text() string {
 	return b.String()
 }
 
-// merge adds b's commands, read only for the denies, after a's; it makes the call Complex.
-func (a *astSplit) merge(b *call) {
+// merge adds b's commands, read only for the denies, after a's; it makes the call Complex. reader is that of the
+// heredoc b is the body of, "" when b is none.
+func (a *astSplit) merge(b *call, reader string) {
+	for i := range b.Cmds {
+		if doc := cmp.Or(reader, b.CmdDocs[i]); doc != "" {
+			if a.c.CmdDocs == nil {
+				a.c.CmdDocs = map[int]string{}
+			}
+
+			a.c.CmdDocs[len(a.c.Cmds)+i] = doc
+		}
+	}
+
+	for _, sub := range b.Subs {
+		if doc := cmp.Or(reader, b.SubDocs[sub]); doc != "" {
+			if a.c.SubDocs == nil {
+				a.c.SubDocs = map[string]string{}
+			}
+
+			a.c.SubDocs[sub] = doc
+		}
+	}
+
 	if len(b.Cmds) > 0 {
 		b.Cmds[0].Sep = "\n"
 	}
@@ -452,6 +532,9 @@ func (a *astSplit) stmt(st *syntax.Stmt, sep string) {
 		a.c.Background = true
 	}
 
+	sunk := a.sunk
+	a.sunk = sunk || slices.ContainsFunc(st.Redirs, toProcSubst)
+
 	switch n := st.Cmd.(type) {
 	case nil:
 		a.c.Complex = true // zsh runs NULLCMD for a bare redirect
@@ -463,14 +546,30 @@ func (a *astSplit) stmt(st *syntax.Stmt, sep string) {
 		a.compound(st, sep, n)
 	}
 
+	a.sunk = sunk
 	bodies := a.bodies
 	a.bodies = nil
 
 	for _, body := range bodies {
-		b := splitDepth(body, a.depth+1)
-		a.merge(&b)
+		b := splitDepth(body.text, a.depth+1)
+		a.merge(&b, body.reader)
 		a.bodyUnread = a.bodyUnread || b.CrudeUnread
 	}
+}
+
+func toProcSubst(r *syntax.Redirect) (found bool) {
+	if r.Word == nil {
+		return false
+	}
+
+	syntax.Walk(r.Word, func(n syntax.Node) bool {
+		_, ok := n.(*syntax.ProcSubst)
+		found = found || ok
+
+		return true
+	})
+
+	return found
 }
 
 // compound emits the commands inside a non-simple command; its redirects attach to the first of them.
@@ -532,7 +631,17 @@ func (a *astSplit) compound(st *syntax.Stmt, sep string, n syntax.Command) { //n
 		}
 	case *syntax.FuncDecl:
 		a.c.Complex = true
+
+		for _, name := range append(n.Names, n.Name) {
+			if name != nil {
+				a.redefine(strings.ReplaceAll(name.Value, `\`, ""))
+			}
+		}
+
+		sunk := a.sunk
+		a.sunk = true
 		a.stmt(n.Body, sep)
+		a.sunk = sunk
 
 		for _, w := range n.Args {
 			a.scan(w)
@@ -593,6 +702,7 @@ func (a *astSplit) forHeads(it *syntax.WordIter, sel bool, sep string) string {
 	}
 
 	for _, name := range names {
+		a.rebound = a.rebound || isPathName(name.Value)
 		words := append([]word{{Text: verb}, {Text: name.Value}}, items...)
 		a.c.Cmds = append(a.c.Cmds, command{Sep: sep, Words: words})
 		sep = ";"
@@ -634,6 +744,7 @@ func (a *astSplit) declClause(n *syntax.DeclClause, sep string) {
 		cmd.Words = append(cmd.Words, word{Text: text, Expands: w.Expands, FakeVar: w.FakeVar})
 	}
 
+	a.rebinds(cmd.Words, cmd.Vars, false)
 	a.c.Cmds = append(a.c.Cmds, cmd)
 }
 
@@ -668,9 +779,95 @@ func (a *astSplit) callExpr(n *syntax.CallExpr, redirs []*syntax.Redirect, sep s
 		cmd.Redirects = true
 	}
 
+	a.rebinds(cmd.Words, cmd.Vars, len(redirs) > 0)
+
 	if len(cmd.Words) > 0 || cmd.Assigns || cmd.Redirects {
 		a.c.Cmds = append(a.c.Cmds, cmd)
 	}
+}
+
+// rebinds records what stops a later heredoc from being data: an alias, an exec with a redirect, eval, source or a
+// PATH change.
+func (a *astSplit) rebinds(ws []word, vars []string, redirected bool) {
+	for len(ws) > 0 && (ws[0].Text == wordCmd || ws[0].Text == wordBuiltin) {
+		ws = ws[1:]
+		for len(ws) > 0 && strings.HasPrefix(ws[0].Text, "-") {
+			ws = ws[1:]
+		}
+	}
+
+	if len(ws) == 0 {
+		a.rebound = a.rebound || slices.ContainsFunc(vars, setsPath)
+
+		return
+	}
+
+	switch ws[0].Text {
+	case wordEval, "source", ".":
+		a.rebound = true
+	case wordExport, wordTypeset, wordDecl, wordRO, wordLocal:
+		a.rebound = a.rebound || slices.ContainsFunc(ws[1:], func(w word) bool { return setsPath(w.Text) })
+	case readBuiltin, wordPrintf:
+		a.rebound = a.rebound || readsIntoPath(ws)
+	case wordExec:
+		a.rebound = a.rebound || redirected
+	case wordAlias:
+		for _, w := range ws[1:] {
+			if w.Expands {
+				a.rebound = true
+			} else if name, _, ok := strings.Cut(w.Text, "="); ok {
+				a.redefine(name)
+			}
+		}
+	}
+}
+
+// readsIntoPath: ws, a read or printf -v, stores into PATH.
+func readsIntoPath(ws []word) bool {
+	for i := 1; i < len(ws); i++ {
+		name, _, _ := strings.Cut(ws[i].Text, "?") // zsh's name?prompt
+
+		if ws[0].Text == wordPrintf {
+			var ok bool
+
+			name, ok = strings.CutPrefix(ws[i].Text, "-v")
+			if !ok {
+				continue
+			}
+
+			if name == "" && i+1 < len(ws) {
+				name = ws[i+1].Text
+			}
+		}
+
+		if isPathName(name) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// setsPath: s assigns PATH or zsh's path.
+func setsPath(s string) bool {
+	name, _, ok := strings.Cut(s, "=")
+
+	return ok && isPathName(strings.TrimSuffix(name, "+"))
+}
+
+// isPathName: s names PATH or zsh's path, whole or one element.
+func isPathName(s string) bool {
+	name, _, _ := strings.Cut(s, "[")
+
+	return strings.EqualFold(name, pathVar)
+}
+
+func (a *astSplit) redefine(name string) {
+	if a.redefined == nil {
+		a.redefined = map[string]bool{}
+	}
+
+	a.redefined[name] = true
 }
 
 // assigns records a command's prefix assignments.
@@ -726,7 +923,7 @@ func (a *astSplit) redirs(rs []*syntax.Redirect, owner int, cmd *command) (wrote
 		a.c.AnyRedirect = true
 
 		if r.Op == syntax.Hdoc || r.Op == syntax.DashHdoc {
-			a.heredoc(r, a.dataHeredoc(r, cmd))
+			a.heredoc(r, a.dataHeredoc(r, cmd), a.reader(owner, cmd))
 
 			continue
 		}
@@ -759,9 +956,27 @@ func (a *astSplit) redirs(rs []*syntax.Redirect, owner int, cmd *command) (wrote
 	return wrote
 }
 
-// dataHeredoc: cmd reads the heredoc as data, after nothing but plain `cd DIR` and before nothing on its line.
+// reader is the command word a heredoc feeds: cmd's, else that of the compound's first command.
+func (a *astSplit) reader(owner int, cmd *command) string {
+	if cmd == nil && owner < len(a.c.Cmds) {
+		cmd = &a.c.Cmds[owner]
+	}
+
+	if cmd == nil || len(cmd.Words) == 0 {
+		return "<<"
+	}
+
+	return cmd.Words[0].Text
+}
+
+// dataHeredoc: cmd reads the heredoc as data, before nothing on its line, after no redefinition of its name and no
+// rebinding, outside a sunk statement and, unless it is python, after nothing but plain `cd DIR` on its line.
 func (a *astSplit) dataHeredoc(r *syntax.Redirect, cmd *command) bool {
 	if cmd == nil || cmd.Assigns || a.piped || !dataOwner(cmd.Words) || r.Hdoc == nil || !lineSep(cmd.Sep) {
+		return false
+	}
+
+	if a.sunk || a.rebound || a.redefined[cmd.Words[0].Text] {
 		return false
 	}
 
@@ -769,7 +984,9 @@ func (a *astSplit) dataHeredoc(r *syntax.Redirect, cmd *command) bool {
 		return false
 	}
 
-	return a.cdsBefore(cmd) && !slices.ContainsFunc(r.Hdoc.Parts, func(p syntax.WordPart) bool {
+	python := strings.HasPrefix(cmd.Words[0].Text, "python") // of the dataOwner words, python and python3
+
+	return (python || a.cdsBefore(cmd)) && !slices.ContainsFunc(r.Hdoc.Parts, func(p syntax.WordPart) bool {
 		_, lit := p.(*syntax.Lit)
 		_, sub := p.(*syntax.CmdSubst)
 
@@ -805,7 +1022,7 @@ func (a *astSplit) hdocBody(r *syntax.Redirect) string {
 
 // heredoc is Complex; its body is split as text, so a command it feeds to a shell is still seen. The body of a data
 // reader is not split, and a quoted one is not read at all.
-func (a *astSplit) heredoc(r *syntax.Redirect, data bool) {
+func (a *astSplit) heredoc(r *syntax.Redirect, data bool, reader string) {
 	a.c.Complex = true
 	a.scan(r.Word)
 
@@ -835,9 +1052,11 @@ func (a *astSplit) heredoc(r *syntax.Redirect, data bool) {
 		return
 	}
 
-	a.bodies = append(a.bodies, unescapeBody(text, quoted))
-	if !quoted && a.bodies[len(a.bodies)-1] != text {
-		a.bodies = append(a.bodies, text)
+	body := unescapeBody(text, quoted)
+
+	a.bodies = append(a.bodies, heredocText{body, reader})
+	if !quoted && body != text {
+		a.bodies = append(a.bodies, heredocText{text, reader})
 	}
 }
 
@@ -912,10 +1131,10 @@ func (a *astSplit) word(w *syntax.Word) word {
 				a.c.Complex = true
 			}
 
-			for _, q := range p.Parts {
+			for j, q := range p.Parts {
 				if l, ok := q.(*syntax.Lit); ok {
 					from := b.Len()
-					a.dqLit(&b.Builder, l.Value)
+					a.dqLit(&b.Builder, l.Value, dqAfter(p.Parts[j+1:]))
 					b.literal(from)
 
 					continue
@@ -1108,8 +1327,30 @@ func (a *astSplit) lit(b *strings.Builder, v string, start bool) (glob, other bo
 	return glob, other
 }
 
+// dqAfter is the source that follows a literal inside double quotes: the closing quote, the next literal, or unread.
+func dqAfter(rest []syntax.WordPart) string {
+	if len(rest) == 0 {
+		return `"`
+	}
+
+	if l, ok := rest[0].(*syntax.Lit); ok {
+		return l.Value
+	}
+
+	return ""
+}
+
+// literalDollar: neither shell expands a double-quoted `$` followed by after.
+func literalDollar(after string) bool {
+	if len(after) > 1 && after[0] == '\\' {
+		return after[1] != '\n'
+	}
+
+	return after != "" && strings.IndexByte(`"|) `, after[0]) >= 0
+}
+
 // dqLit writes a literal inside double quotes, where a backslash only escapes $ ` " \ and a newline.
-func (a *astSplit) dqLit(b *strings.Builder, v string) {
+func (a *astSplit) dqLit(b *strings.Builder, v, after string) {
 	rs := []rune(v)
 
 	for i := 0; i < len(rs); i++ {
@@ -1119,7 +1360,7 @@ func (a *astSplit) dqLit(b *strings.Builder, v string) {
 			if rs[i] == '\n' {
 				continue
 			}
-		} else if rs[i] == '$' || rs[i] == '`' {
+		} else if rs[i] == '`' || rs[i] == '$' && !literalDollar(string(rs[i+1:])+after) {
 			a.c.Complex = true // a bare $ or ` left in a literal may be a substitution the lexer missed
 		}
 

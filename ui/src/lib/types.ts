@@ -4,6 +4,7 @@ import type { ItemView } from './cards'
 import type * as docker from '../api/docker'
 import type * as events from '../api/events'
 import type * as machine from '../api/machine'
+import type * as page from '../api/page'
 import type * as pins from '../api/pins'
 import type * as remote from '../api/remote'
 import type * as web from '../api/web'
@@ -56,7 +57,6 @@ export type {
   Tone,
   Tree as TreeCount,
   UserAct,
-  WideTab,
   InstructionMark,
   InstructionReader,
   InstructionRow,
@@ -94,6 +94,7 @@ export type Board = web.Dashboard & {
   machine?: machine.MachineView
   remote?: remote.RemoteView
   pins?: pins.PinsView
+  text_size?: page.TextSizeView
   pin_catalog?: pins.PinView[]
   outcomes?: events.Outcome[]
 } & { steward: StewardView }
@@ -116,6 +117,8 @@ export type IssueRow = {
   proposal?: string
   proposal_plain?: string
   result_plain?: string
+  changed_note?: string
+  awaits_build?: boolean
   answer?: string
   transcript?: string
   groom?: string

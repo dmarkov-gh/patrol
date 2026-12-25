@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  answerConfirm,
   commentCount,
   hasCost,
   RETRY_STEPS,
@@ -41,6 +42,21 @@ const card = (over: Partial<ItemView>): ItemView =>
 describe('toIssueRow landed state', () => {
   it('keeps landed as the row state', () => {
     expect(toIssueRow(card({ state: 'landed' }), 2000).state).toBe('landed')
+  })
+})
+
+describe('answerConfirm of a review', () => {
+  it.each([
+    ['post', { n: 1, mr: '!41' }, 'Post 1 comment to !41?'],
+    ['post', { mr: '!41' }, 'Post the findings to !41?'],
+    ['approve', { mr: '!41', blockers: 0 }, 'Approve !41?'],
+    ['approve', { mr: '!41', blockers: 2 }, 'Approve !41 with 2 blockers open?'],
+    ['need-work', { mr: '!41', blockers: 2 }, 'Request changes on !41?'],
+    ['retry', { mr: '!41' }, 'Run Post again? It posts the comments to !41.'],
+    ['reply', { mr: '!41' }, undefined],
+  ])('asks before %s with %o on a desk alone', (action, desk, want) => {
+    expect(answerConfirm('review', action, { key: '', ...desk })).toBe(want)
+    expect(answerConfirm('review', action)).toBeUndefined()
   })
 })
 

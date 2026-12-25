@@ -6,9 +6,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Before } from '../../lib/before'
 import { BoardFixture, FeatureSurface } from '../../lib/store'
 import { testBoard } from '../../sdk/testing'
+import { CompactLane } from './compact'
 import { RUN_SLOT, RunControl } from './run-control'
 
 const runMock = vi.hoisted(() => vi.fn(() => Promise.resolve(true)))
+const phone = vi.hoisted(() => vi.fn(() => false))
+
+vi.mock('../../lib/entry', async orig => ({
+  ...(await orig<typeof import('../../lib/entry')>()),
+  fullPhone: phone,
+}))
 
 vi.mock('../../lib/api', async orig => ({
   ...(await orig<typeof import('../../lib/api')>()),
@@ -177,6 +184,23 @@ describe('RunToggle', () => {
     expect(pair?.className).toContain('right-0')
     expect(pair?.className).not.toContain('left-0')
     expect(container.contains(pair)).toBe(true)
+  })
+
+  it("hangs the pair from the right edge in a paired phone's compact lane", () => {
+    phone.mockReturnValue(true)
+    render(
+      <CompactLane
+        refText="#7"
+        to="#"
+        title="Retry"
+        track={{ steps: ['plan'], at: 0 }}
+        run={<RunControl target="7" run="start" held={false} />}
+      />,
+    )
+    fireEvent.click(toggle('Run · started'))
+    const pair = screen.getByRole('button', { name: /^Stop/ }).parentElement
+    expect(pair?.className).toContain('right-0')
+    phone.mockReturnValue(false)
   })
 
   it('sends nothing from either look under a surface whose feature is not live', () => {

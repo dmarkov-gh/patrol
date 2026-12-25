@@ -234,7 +234,26 @@ func TestWorkAt(t *testing.T) {
 	now = base.Add(50 * time.Second)
 
 	noErr(t, s.PutGroom(ctx, id, RoleLead, changed))
+
 	want(now.Unix())
+
+	last := put(55, "other", []string{"one"}, "a.go")
+	want(last)
+
+	now = base.Add(60 * time.Second)
+
+	noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
+
+	code, err := s.StartStep(ctx, id, StepCode, RoleCoder, Tier{})
+	noErr(t, err)
+	_, err = s.EndStep(ctx, code.ID, &End{Result: ResDone, Output: Output{Findings: []contract.Finding{
+		{Check: contract.CheckPlan, Severity: contract.SeverityBlocker, Path: "x.go", Text: "outside"}}}})
+	noErr(t, err)
+	noErr(t, s.SetState(ctx, id, RolePatrol, StateGroomed, Waiting{}))
+
+	put(70, "other", []string{"one"}, "a.go", "x.go")
+	want(last)
+	want(put(80, "other", []string{"one"}, "a.go", "x.go", "y.go"))
 }
 
 func TestPutDescriptionVersions(t *testing.T) {

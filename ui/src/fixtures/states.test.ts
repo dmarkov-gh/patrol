@@ -5,7 +5,7 @@ import { withState } from './states'
 import { testBoard } from './test-board'
 
 import type { FeatureRow } from '../api/web'
-import type { IssueRow } from '../lib/types'
+import type { Board, IssueRow } from '../lib/types'
 
 const issue = (id: number, state: IssueRow['state']): IssueRow => ({
   id,
@@ -54,6 +54,12 @@ describe('withState', () => {
     ])
   })
 
+  it('mac-off unlocks the Mac with no mode, mac-error adds a read error', () => {
+    const locked = { ...board(), awake: { mode: 'display', until: 9, locked: true, display_off: true } }
+    expect(withState('mac-off', locked).awake).toMatchObject({ locked: false, display_off: false, mode: undefined })
+    expect(withState('mac-error', locked).awake).toMatchObject({ mode: 'display', error: 'ioreg: signal: killed' })
+  })
+
   it('docker-failed shows docker and kind units with both features not ready', () => {
     const b = withState('docker-failed', board())
     expect(b.power?.units.map(u => u.name)).toEqual(['docker', 'kind'])
@@ -74,6 +80,28 @@ describe('withState', () => {
     expect([b.causes, b.errors, b.commands]).toEqual([[], [], []])
     expect(b.jobs.map(j => j.state)).toEqual(['ok'])
     expect(b.leaders?.map(l => [l.busy, l.running])).toEqual([[0, false]])
+  })
+
+  it('crowd fills the spots and the crew past six, quiet empties both', () => {
+    const jobs: Board['jobs'] = [{ name: 'items', label: 'Items', owner: 'patrol', does: [], state: 'ok', every: '1m' }]
+    const count = (b: Board) => ({
+      spots: [
+        b.jobs.filter(j => j.state === 'running'),
+        b.commands,
+        b.devkubes,
+        b.deliveries,
+        b.power?.units,
+        b.talk,
+        b.mrevents,
+        b.changes,
+      ].filter(rows => rows?.length).length,
+      crew: b.sessions.filter(s => s.state === 'running').length,
+    })
+    const crowd = withState('crowd', testBoard({ jobs }))
+    expect(count(crowd).spots).toBeGreaterThan(6)
+    expect(count(crowd).crew).toBeGreaterThan(6)
+    expect([crowd.deliveries?.some(d => d.stuck), crowd.talk?.[0].denied]).toEqual([true, true])
+    expect(count(withState('quiet', crowd))).toEqual({ spots: 0, crew: 0 })
   })
 
   it('capped holds more than 99 causes and failed commands', () => {
@@ -111,6 +139,21 @@ describe('withState', () => {
 
   it('alone turns working issues open', () => {
     expect(withState('alone', board()).steward.issues.map(i => i.state)).toEqual(['open', 'open', 'done'])
+  })
+
+  it.each([
+    ['deputy-trial', { level: '', trial: true, left: [{ item: 1 }] }],
+    ['deputy-off', { level: 'off', trial: undefined, left: undefined }],
+    ['deputy-3', { level: '3', trial: undefined, left: [{ item: 1 }] }],
+    ['deputy-empty', { level: '2', levels: [{ level: '1', measured: undefined }], today_tokens: 0 }],
+  ])('%s turns the deputy', (state, want) => {
+    const deputy = {
+      level: '2',
+      levels: [{ level: '1', does: 'x', tokens: 5, measured: true }],
+      left: [{ id: 1, item: 1, title: 'T', act: 'answer', why: 'w', at: 1 }],
+      today_tokens: 7,
+    }
+    expect(withState(state, testBoard({ deputy })).deputy).toMatchObject(want)
   })
 
   it('keeps the same board for an unknown state', () => {

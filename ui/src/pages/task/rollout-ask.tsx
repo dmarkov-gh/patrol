@@ -1,9 +1,10 @@
 import clsx from 'clsx'
 import { Play, SkipForward } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 import { rolloutChoosing } from '../../lib/board'
 import { Cmd } from '../../ui/cmd'
+import { RecordBox } from '../../ui/desk-keys'
 
 import type { Board, RolloutRow } from '../../lib/types'
 
@@ -19,14 +20,16 @@ export function RolloutAsk({ r }: { r: RolloutRow }) {
   const [picked, setPicked] = useState<string[]>(r.pick ?? [])
   const chosen = offer.filter(o => picked.includes(o))
   const toggle = (o: string) => setPicked(p => (p.includes(o) ? p.filter(x => x !== o) : [...p, o]))
+  const checks = useRef<HTMLDivElement>(null)
+  const pick = () => checks.current?.querySelector('button')?.focus()
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <div className="text-[13px] leading-snug break-words">
+    <RecordBox row={{ enter: pick, label: 'Pick checks' }} className="flex min-w-0 flex-col gap-2">
+      <div className="text-body leading-snug break-words">
         <span className="tone t-you font-medium">Run rollout checks?</span>{' '}
         <span className="font-mono font-semibold">{r.service}</span> <span className="text-mute">{r.env}</span>{' '}
-        <span className="font-mono text-[12px]">{r.ref}</span>
+        <span className="font-mono text-12">{r.ref}</span>
       </div>
-      <div role="group" aria-label="Checks to run" className="flex flex-wrap items-center gap-1.5">
+      <div ref={checks} role="group" aria-label="Checks to run" className="flex flex-wrap items-center gap-1.5">
         {offer.map(o => (
           <button
             key={o}
@@ -34,7 +37,7 @@ export function RolloutAsk({ r }: { r: RolloutRow }) {
             aria-pressed={chosen.includes(o)}
             onClick={() => toggle(o)}
             className={clsx(
-              'h-7 cursor-pointer rounded-full px-2.5 font-mono text-[12px]',
+              'h-7 cursor-pointer rounded-full px-2.5 font-mono text-12',
               chosen.includes(o) ? 'bg-hover text-fg ring-1 ring-line' : 'text-mute hover:bg-hover/60 hover:text-fg',
             )}
           >
@@ -54,8 +57,8 @@ export function RolloutAsk({ r }: { r: RolloutRow }) {
           title={chosen.length === 0 ? 'No checks picked · pick at least one' : 'Run exactly the checks picked'}
         />
         <Cmd cmd="rollout-skip" args={{ id: r.id }} label="Skip" icon={<SkipForward className="size-3.5" />} />
-        <span className="text-[11.5px] text-mute">skip ends the rollout, the part goes on</span>
+        <span className="text-meta text-mute">skip ends the rollout, the part goes on</span>
       </div>
-    </div>
+    </RecordBox>
   )
 }

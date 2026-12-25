@@ -95,6 +95,8 @@ type (
 
 		Tasks []TaskOffer `json:"tasks,omitempty"`
 
+		Settings []SettingAdvice `json:"settings,omitempty"`
+
 		// Triage decides the new issues handed over; Levels sets or revises the levels of groomed ones.
 		Triage []tracker.Triaged `json:"triage,omitempty"`
 		Levels []tracker.Leveled `json:"levels,omitempty"`
@@ -104,6 +106,17 @@ type (
 	DeepRequest struct {
 		Agent  string `json:"agent"`
 		Reason string `json:"reason"`
+	}
+
+	// SettingAdvice recommends Value of the config.yml key Key; ReadAfter is how long after it runs to read again.
+	SettingAdvice struct {
+		Key       string `json:"key"`
+		Value     string `json:"value"`
+		Why       string `json:"why"`
+		Reading   string `json:"reading"`
+		Expect    string `json:"expect"`
+		Risk      string `json:"risk"`
+		ReadAfter string `json:"read_after"`
 	}
 
 	// TaskOffer is a task proposed to the user from the requests of those ids.
@@ -157,7 +170,7 @@ type (
 		Files []string `json:"files,omitzero"`
 	}
 
-	// AskOption is one answer an ask-user offers.
+	// AskOption is one answer an ask-user or a decision ask offers.
 	AskOption struct {
 		Key   string `json:"key"`
 		Label string `json:"label"`
@@ -188,7 +201,7 @@ type (
 	}
 
 	// Ask is an action only the user can take: Text what and why, Command what to run, Dir where it runs from, Waits the
-	// issues that cannot go on until the answer.
+	// issues that cannot go on until the answer. One with Options is a decision ask: the user picks one or writes back.
 	Ask struct {
 		Text    string  `json:"text"`
 		Command string  `json:"command,omitempty"`
@@ -201,6 +214,11 @@ type (
 		URL   string       `json:"url,omitempty"`
 		Shots []string     `json:"shots,omitempty"`
 		Files []bus.Upload `json:"-"` // the checked Shots, read by patrol
+		// Options are a decision ask's 2 to 4 answers and Pick the key of the one the agent recommends.
+		Options []AskOption `json:"options,omitempty"`
+		Pick    string      `json:"pick,omitempty"`
+		// Landed is the issue whose landed change a decision ask is about; the user sees it once the running build holds the land.
+		Landed int64 `json:"landed,omitempty"`
 		// TextRefused is the command-in-text refusal of an ask AddAsk filed as is.
 		TextRefused error `json:"-"`
 	}
@@ -241,6 +259,8 @@ type (
 		Subscribe    []int64  `json:"subscribe,omitempty"`
 		Actions      []string `json:"actions,omitempty"`
 		Errors       []string `json:"errors,omitempty"`
+		// Settings are the proposals of the recommendations filed.
+		Settings []int64 `json:"settings,omitempty"`
 		// Acted are the items a leader's action changed without error.
 		Acted []int64 `json:"acted,omitempty"`
 		// DocCommit is the commit of the doc files the run wrote and DocDiff its diff.
@@ -283,6 +303,10 @@ type (
 		ReplyTo int64       `json:"-"`
 		// Question is the row's question block, whose options an answer picks from.
 		Question *bus.QuestionBlock `json:"-"`
+		// CheckBind is the bind of the check the message carries, "" for any other message.
+		CheckBind string `json:"-"`
+		checkItem int64
+		checkDue  int64
 	}
 
 	// Cleared is the agent's cutoff: runs with an id at or below Run and messages those runs took are hidden.
@@ -746,6 +770,7 @@ func (o *Output) add(out *Output) {
 	o.Unsubscribe, o.Deep = append(o.Unsubscribe, out.Unsubscribe...), append(o.Deep, out.Deep...)
 	o.LandedChecked, o.Tasks = append(o.LandedChecked, out.LandedChecked...), append(o.Tasks, out.Tasks...)
 	o.Triage, o.Levels = append(o.Triage, out.Triage...), append(o.Levels, out.Levels...)
+	o.Settings = append(o.Settings, out.Settings...)
 
 	for k, v := range out.Replies {
 		if o.Replies == nil {
@@ -757,10 +782,17 @@ func (o *Output) add(out *Output) {
 }
 
 func (o *Outcome) add(more *Outcome) {
-	o.Issues, o.Instructions = append(o.Issues, more.Issues...), append(o.Instructions, more.Instructions...)
+	for _, id := range more.Issues {
+		if !slices.Contains(o.Issues, id) {
+			o.Issues = append(o.Issues, id)
+		}
+	}
+
+	o.Instructions = append(o.Instructions, more.Instructions...)
 	o.Asks, o.Checks, o.Sent = append(o.Asks, more.Asks...), append(o.Checks, more.Checks...), append(o.Sent, more.Sent...)
 	o.Subscribe, o.Actions = append(o.Subscribe, more.Subscribe...), append(o.Actions, more.Actions...)
 	o.Errors, o.Acted = append(o.Errors, more.Errors...), append(o.Acted, more.Acted...)
+	o.Settings = append(o.Settings, more.Settings...)
 	o.DocCommit, o.DocDiff = cmp.Or(more.DocCommit, o.DocCommit), cmp.Or(more.DocDiff, o.DocDiff)
 }
 
@@ -1085,6 +1117,16 @@ func (r *Runs) LastDeep(ctx context.Context, agent string) (Run, bool, error) {
 	return list[0], true, nil
 }
 
+// ByID is the run id; false when it is gone.
+func (r *Runs) ByID(ctx context.Context, id int64) (Run, bool, error) {
+	list, err := r.list(ctx, `WHERE id = ?`, id)
+	if err != nil || len(list) == 0 {
+		return Run{}, false, err
+	}
+
+	return list[0], true, nil
+}
+
 // SetDaily marks a deep run as the one given its daily lists.
 func (r *Runs) SetDaily(ctx context.Context, id int64) error {
 	if _, err := r.DB.ExecContext(ctx, `UPDATE area_run SET daily = 1 WHERE id = ?`, id); err != nil {
@@ -1183,6 +1225,12 @@ func (r *Runs) Messages(ctx context.Context, agent string, n int, queued bool) (
 		return nil, fmt.Errorf("messages to %s: %w", agent, err)
 	}
 
+	if queued {
+		if err = r.addDesignerAnswers(ctx, out); err != nil {
+			return nil, fmt.Errorf("messages to %s: %w", agent, err)
+		}
+	}
+
 	return out, nil
 }
 
@@ -1246,8 +1294,9 @@ func messagesOf(rows []bus.RunMessage) ([]Message, error) {
 				return nil, err //nolint:wrapcheck // the caller wraps it
 			}
 
-			m.Body = checkMessage(&StoredCheck{ID: rows[i].ID, Item: rows[i].Item, Text: rows[i].Body, Command: p.Command, Dir: p.Dir,
-				Bind: p.Bind})
+			m.Body = checkMessage(&StoredCheck{ID: rows[i].ID, Item: rows[i].Item, Agent: rows[i].Recipient, Text: rows[i].Body,
+				Command: p.Command, Dir: p.Dir, Bind: p.Bind, On: p.On, Seen: len(p.Seen)})
+			m.CheckBind, m.checkItem, m.checkDue = p.Bind, rows[i].Item, p.Due
 		}
 
 		out = append(out, m)

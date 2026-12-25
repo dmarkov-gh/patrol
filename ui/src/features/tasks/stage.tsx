@@ -1,10 +1,12 @@
 import { Building2, Coffee, Hammer } from 'lucide-react'
 
 import {
+  ciChip,
   CISpot,
   CommandsSpot,
   Crowd,
   deploySpot,
+  devkubeChip,
   DevkubeSpot,
   garageMoves,
   isOffer,
@@ -115,10 +117,17 @@ export function tasksStage(
         <Spot key="planner" icon={Building2} label="Planner" text={hqText(asking, hqs.length)}>
           <Crowd faces={hqs} />
         </Spot>,
-        { fit: asking.length > 0 ? { ...plannerFit, weight: LEADS } : plannerFit, busy: true },
+        {
+          fit: asking.length > 0 ? { ...plannerFit, weight: LEADS } : plannerFit,
+          busy: true,
+          chip: {
+            text: asking.length > 0 ? `${asking.length} ask${asking.length === 1 ? 's' : ''}` : String(hqs.length),
+          },
+        },
       ),
     !!you && youSpot(you),
-    failed.length + running.length > 0 && spotOf('ci', <CISpot key="ci" failed={failed} running={running} />),
+    failed.length + running.length > 0 &&
+      spotOf('ci', <CISpot key="ci" failed={failed} running={running} />, { chip: ciChip({ failed, running }) }),
     rel.length + ro.length > 0 && deploySpot(rel, ro),
     crew.length > 0 &&
       spotOf(
@@ -126,11 +135,17 @@ export function tasksStage(
         <Spot key="workers" icon={Hammer} label="Workers" text={`${crew.length} in ${plural(tasksAt, 'task')}`}>
           <Crowd faces={crew} />
         </Spot>,
-        { busy: true },
+        { busy: true, chip: { text: String(crew.length) } },
       ),
-    flights.length > 0 && spotOf('acts', <CommandsSpot key="acts" flights={flights} />, { busy: true }),
-    mrevents.length > 0 && spotOf('mrevents', <MREventsSpot key="mrevents" rows={mrevents} />),
-    leases.length > 0 && spotOf('devkube', <DevkubeSpot key="devkube" leases={leases} />),
+    flights.length > 0 &&
+      spotOf('acts', <CommandsSpot key="acts" flights={flights} />, {
+        busy: true,
+        chip: { text: String(flights.length) },
+      }),
+    mrevents.length > 0 &&
+      spotOf('mrevents', <MREventsSpot key="mrevents" rows={mrevents} />, { chip: { text: String(mrevents.length) } }),
+    leases.length > 0 &&
+      spotOf('devkube', <DevkubeSpot key="devkube" leases={leases} />, { chip: devkubeChip(leases) }),
   ]
   const names = moveNames(b)
   const say: Say = names.length

@@ -1,7 +1,19 @@
-import type { KeyboardEvent as KeyEvent, PointerEvent as PointerEv, ReactNode } from 'react'
+import type { FocusEvent, KeyboardEvent as KeyEvent, PointerEvent as PointerEv, ReactNode } from 'react'
 
 import clsx from 'clsx'
-import { Pencil, Pin, PinOff, RefreshCw, Trash2 } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ExternalLink,
+  FoldVertical,
+  Pencil,
+  Pin,
+  PinOff,
+  RefreshCw,
+  Scaling,
+  Trash2,
+} from 'lucide-react'
 import { Reorder, useDragControls } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
@@ -9,7 +21,10 @@ import {
   Actions,
   asCall,
   Cmd,
+  edge,
   Empty,
+  FOCUSABLE,
+  nearest,
   OpenLink,
   Peek,
   run,
@@ -18,7 +33,9 @@ import {
   ServerCmd,
   Widget,
   useBoard,
-  usePair,
+  usePanel,
+  useRecordRow,
+  useTextScale,
   type Act,
   type CardMode,
 } from '../../sdk'
@@ -38,20 +55,31 @@ import {
 import { bareName, bareOf, PinFace, PinPeek, ringedOf } from './body'
 import { PinBoundary } from './boundary'
 
-import type { PinAction } from '../../sdk'
+import type { DeskAct, PinAction } from '../../sdk'
 import type { PinFold, PinPage, PinPlace, PinView } from './board'
 
 const pageLabel = (page: PinPage) => PIN_PAGES.find(p => p.id === page)?.label ?? page
 
-const EMPTY = 'Nothing pinned yet. Pin a widget from a feature or member page.'
+const PINS_EMPTY = 'Nothing pinned yet. Pin a widget from a feature or member page.'
 const ONE_SIZE = 'One size'
+export const UNPIN = 'Unpin from Patrol'
+const REMOVE = 'Remove from Patrol'
+const PLACES = [
+  ['top', 'Top'],
+  ['bottom', 'Bottom'],
+] as const
+const FOLDS = [
+  ['folds', 'Folds'],
+  ['static', 'Static'],
+] as const
+const OPEN_PAGE = 'Open its page'
 
 const BTN =
   'flex size-6 flex-none items-center justify-center rounded-md text-mute enabled:cursor-pointer enabled:hover:bg-hover enabled:hover:text-fg disabled:opacity-40'
 
 // Edit-mode targets, 24px at least: an icon, a size, a segment's text.
 const ICON = 'size-6! justify-center gap-0 px-0!'
-const TEXT = 'h-6! px-2! text-[11.5px]!'
+const TEXT = 'h-6! px-2! text-meta!'
 
 const COL = { 1: 'col-span-1', 2: 'col-span-2', 3: 'col-span-3', 4: 'col-span-4' }
 const ROW = { 1: 'row-span-1', 2: 'row-span-2' }
@@ -74,6 +102,7 @@ function EditItem({
   selected,
   onSelect,
   onDragEnd,
+  onArrow,
   children,
 }: {
   pin: PinView
@@ -81,6 +110,7 @@ function EditItem({
   selected?: boolean
   onSelect?: () => void
   onDragEnd?: () => void
+  onArrow?: (el: HTMLElement, code: string, shift: boolean) => void
   children: ReactNode
 }) {
   const controls = useDragControls()
@@ -107,8 +137,11 @@ function EditItem({
     const h = hold.current
     if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) > HOLD_SLOP) cancel()
   }
-  const key = (e: KeyEvent) => {
+  // Reorder.Item has keys of its own, which a prevented event keeps off.
+  const key = (e: KeyEvent<HTMLElement>) => {
     if (e.key === 'Enter' || e.key === ' ') onSelect?.()
+    if (e.key.startsWith('Arrow') && !e.metaKey && !e.ctrlKey && !e.altKey)
+      onArrow?.(e.currentTarget, e.key, e.shiftKey)
     if (e.key === 'Enter' || e.key === ' ' || e.key.startsWith('Arrow') || e.key === 'Escape') e.preventDefault()
   }
   return (
@@ -123,6 +156,7 @@ function EditItem({
       aria-selected={!!selected}
       aria-label={`${pin.label}, ${sizeName(spanOf(pin))}`}
       title={pin.label}
+      data-pin={pin.id}
       onClick={onSelect}
       onKeyDown={key}
       onPointerDown={down}
@@ -164,9 +198,11 @@ function ActionButton({ a }: { a: PinAction }) {
   )
 }
 
+const nameOf = (pin: PinView, a: PinAction) => (a.cmd === 'refresh' ? refreshLabel(pin.label, a.args) : a.label)
+
 // An action's `⋯` row, with the reason after it while it may not run, and its button.
 function actOf(pin: PinView, a: PinAction, button: boolean): Act {
-  const name = a.cmd === 'refresh' ? refreshLabel(pin.label, a.args) : a.label
+  const name = nameOf(pin, a)
   const off = offOf(a)
   return {
     id: a.cmd + JSON.stringify(a.args ?? {}),
@@ -178,6 +214,75 @@ function actOf(pin: PinView, a: PinAction, button: boolean): Act {
   }
 }
 
+// The option after `value`, the first one past the last.
+const nextOf = <T,>(all: readonly T[], value: T): T => all[(all.indexOf(value) + 1) % all.length]
+
+// What a menu holds for a pin among the page's `pins`: its widget's actions, the next size, its moves and Unpin.
+export function pinActs(pin: PinView, pins: PinView[], order: number[]): DeskAct[] {
+  const sizes = sizesOf(pin).map(sizeName)
+  const size = sizeName(spanOf(pin))
+  const next = nextOf(sizes, size)
+  const ids = pins.map(p => p.id)
+  const at = ids.indexOf(pin.id)
+  const move = (label: string, letter: string, d: 1 | -1): DeskAct | false => {
+    const other = ids[at + d]
+    if (other === undefined) return false
+    const swapped = ids.with(at, other).with(at + d, pin.id)
+    return {
+      label,
+      letter,
+      icon: d < 0 ? <ArrowUp className="size-3.5" /> : <ArrowDown className="size-3.5" />,
+      cmd: 'pin-order',
+      args: { ids: reordered(order, swapped) },
+    }
+  }
+  const acts: (DeskAct | false)[] = [
+    ...(pin.actions ?? []).map(a => ({ ...actOf(pin, a, false), label: nameOf(pin, a) })),
+    {
+      label: sizes.length < 2 ? 'Size' : `Size: ${size} → ${next}`,
+      letter: 's',
+      icon: <Scaling className="size-3.5" />,
+      cmd: 'pin-size',
+      args: { id: pin.id, size: next },
+      disabled: sizes.length < 2 ? ONE_SIZE : undefined,
+    },
+    move('Move up', '⇧↑', -1),
+    move('Move down', '⇧↓', 1),
+    {
+      label: UNPIN,
+      letter: 'x',
+      icon: <PinOff className="size-3.5" />,
+      cmd: 'unpin',
+      args: { id: pin.id },
+      confirm: REMOVE,
+    },
+  ]
+  return acts.filter((a): a is DeskAct => !!a)
+}
+
+// The block's Place and Fold as one item each, which sets the other choice.
+export function settingItems(place: PinPlace, fold: PinFold): DeskAct[] {
+  const labelOf = (all: readonly (readonly [string, string])[], v: string) => all.find(([id]) => id === v)?.[1] ?? v
+  const otherPlace = nextOf(PLACES, PLACES.find(([id]) => id === place) ?? PLACES[0])[0]
+  const otherFold = nextOf(FOLDS, FOLDS.find(([id]) => id === fold) ?? FOLDS[0])[0]
+  return [
+    {
+      label: `Place: ${labelOf(PLACES, place)} → ${labelOf(PLACES, otherPlace)}`,
+      letter: 'p',
+      icon: <ArrowUpDown className="size-3.5" />,
+      cmd: 'pins-place',
+      args: { place: otherPlace },
+    },
+    {
+      label: `Fold: ${labelOf(FOLDS, fold)} → ${labelOf(FOLDS, otherFold)}`,
+      letter: 'f',
+      icon: <FoldVertical className="size-3.5" />,
+      cmd: 'pins-fold',
+      args: { fold: otherFold },
+    },
+  ]
+}
+
 // One widget by its size; in edit mode it is no link: it is selected and, inside a Reorder.Group, dragged whole.
 export function PinWidget({
   pin,
@@ -185,32 +290,39 @@ export function PinWidget({
   selected,
   onSelect,
   onDragEnd,
+  onArrow,
   open,
+  block,
+  held,
 }: {
   pin: PinView
   editing?: boolean
   selected?: boolean
   onSelect?: () => void
   onDragEnd?: () => void // set inside a Reorder.Group: the widget drags
+  onArrow?: (el: HTMLElement, code: string, shift: boolean) => void // an arrow key on a widget that drags
   open?: boolean // the Peek with the rest shown from the start
+  block?: DeskAct[] // on a desk: what every pin's ⋯ holds after its page and its widget's actions
+  held?: boolean // on a desk: the widget's row has the keyboard's focus, so its Peek is open
 }) {
   const [menu, setMenu] = useState(false)
   const [near, setNear] = useState(false)
+  const scale = useTextScale()
   const s = spanOf(pin)
   const bare = bareOf(s)
   const peek = bare || restParts(pin, s).length > 0 || !!pin.actions?.some(offOf)
-  const corner = s.cols === 1 && !!pin.actions?.length // the ⋯ takes the top, the name sits at the bottom
+  const more = !!block || !!pin.actions?.length
+  const corner = s.cols === 1 && more // the ⋯ takes the top, the name sits at the bottom
   const ringed = ringedOf(pin, s)
-  const nActions = pin.actions?.length ?? 0
   // The absolute buttons (28px each with the gap, right-1) and the ⋯ keep the title clear of them; a text button is as wide as its label.
   const shown = (pin.actions ?? []).slice(0, buttonsOf(s))
   const wider = shown.reduce(
-    (n, a) => (a.cmd === 'refresh' ? n : n + Math.max(0, 16 + Math.ceil(a.label.length * 6.5) - 28)),
+    (n, a) => (a.cmd === 'refresh' ? n : n + Math.max(0, 16 + Math.ceil(a.label.length * 6.5 * scale) - 28)),
     0,
   )
   const buttons = (shown.length + 1) * 28 + 4 + wider
   let reserve = ringed ? 0 : buttons
-  if (!nActions || bare) reserve = 0
+  if (!more || bare) reserve = 0
   const base = clsx(
     'relative flex min-h-0 min-w-0 gap-2 rounded-xl border border-line bg-raised',
     ringed ? 'p-[5px]' : 'p-2',
@@ -219,7 +331,14 @@ export function PinWidget({
   const box = clsx(base, COL[s.cols], ROW[s.rows])
   if (editing && onDragEnd) {
     return (
-      <EditItem pin={pin} className={box} selected={selected} onSelect={onSelect} onDragEnd={onDragEnd}>
+      <EditItem
+        pin={pin}
+        className={box}
+        selected={selected}
+        onSelect={onSelect}
+        onDragEnd={onDragEnd}
+        onArrow={onArrow}
+      >
         <PinFace pin={pin} />
       </EditItem>
     )
@@ -250,11 +369,17 @@ export function PinWidget({
       className={clsx(COL[s.cols], ROW[s.rows])}
       open={open}
       off={menu || near}
+      held={held}
       card={peek ? <PinPeek pin={pin} /> : undefined}
     >
-      <div className={clsx(base, 'h-full hover:bg-hover')}>
+      {/* On a desk the row's own Enter and Space do what the link and the ⋯ in it do. */}
+      <div
+        data-desk-skip={block && ''}
+        className={clsx(base, 'h-full hover:bg-hover', block && 'group-focus-visible/pin:bg-hover')}
+      >
         <a
           href={pin.route}
+          data-list-row={block && ''}
           title={peek ? undefined : pin.label}
           aria-label={bare ? bareName(pin, s) : undefined}
           style={reserve ? { paddingRight: reserve } : undefined}
@@ -262,8 +387,9 @@ export function PinWidget({
         >
           <PinFace pin={pin} menu={corner} />
         </a>
-        {!!pin.actions?.length && (
+        {more && (
           <div
+            data-row-acts={block && ''}
             className={clsx('absolute flex items-center gap-0.5', ringed ? 'top-0.5 right-0.5' : 'top-1 right-1')}
             onPointerEnter={() => setNear(true)}
             onPointerLeave={() => setNear(false)}
@@ -278,13 +404,16 @@ export function PinWidget({
               onOpenChange={setMenu}
               triggerClass={clsx('justify-center hover:bg-line!', ringed ? 'size-5' : 'size-7')}
               acts={[
-                ...pin.actions.map((a, i) => actOf(pin, a, i < shown.length)),
-                {
-                  label: 'Unpin from Patrol',
-                  icon: <PinOff className="size-3.5" />,
-                  cmd: 'unpin',
-                  args: { id: pin.id },
-                },
+                !!block && { label: OPEN_PAGE, icon: <ExternalLink className="size-3.5" />, href: pin.route },
+                ...(pin.actions ?? []).map((a, i) => actOf(pin, a, i < shown.length)),
+                ...(block ?? [
+                  {
+                    label: UNPIN,
+                    icon: <PinOff className="size-3.5" />,
+                    cmd: 'unpin' as const,
+                    args: { id: pin.id },
+                  },
+                ]),
               ]}
             />
           </div>
@@ -306,7 +435,7 @@ export function SizePicker({ pin, gridCols = 6 }: { pin: PinView; gridCols?: num
           type="button"
           aria-disabled
           title={ONE_SIZE}
-          className={clsx(BTN, 'w-auto px-1.5 text-[11.5px] opacity-100!')}
+          className={clsx(BTN, 'w-auto px-1.5 text-meta opacity-100!')}
         >
           {ONE_SIZE}
         </button>
@@ -321,7 +450,7 @@ export function SizePicker({ pin, gridCols = 6 }: { pin: PinView; gridCols?: num
             solid={sizeName(z) === cur}
             cue={sizeName(z) === cur ? <span className="sr-only">selected</span> : undefined}
             title={sizeName(z)}
-            className="h-6! min-w-6 justify-center gap-0! px-1.5! text-[11.5px]! tabular-nums"
+            className="h-6! min-w-6 justify-center gap-0! px-1.5! text-meta! tabular-nums"
           />
         ))
       )}
@@ -330,21 +459,32 @@ export function SizePicker({ pin, gridCols = 6 }: { pin: PinView; gridCols?: num
 }
 
 // What the selected widget takes: its size and the trash, which arms on a first click and removes on a second.
-export function PinEditBar({ pin, armed, gridCols = 6 }: { pin: PinView; armed?: boolean; gridCols?: number }) {
+export function PinEditBar({
+  pin,
+  armed,
+  gridCols = 6,
+  keys,
+}: {
+  pin: PinView
+  armed?: boolean
+  gridCols?: number
+  keys?: boolean // names the arrows of the edit mode
+}) {
   return (
     <div
       role="toolbar"
       aria-label={`Edit ${pin.label}`}
       className="flex items-center gap-2 border-t border-line px-3 py-2"
     >
-      <span className="min-w-0 flex-1 truncate text-[12px] font-medium">{pin.label}</span>
+      <span className="min-w-0 flex-1 truncate text-12 font-medium">{pin.label}</span>
+      {keys && <span className="flex-none text-meta text-mute">←↑↓→ select · ⇧ move</span>}
       <SizePicker pin={pin} gridCols={gridCols} />
       <Cmd
         cmd="unpin"
         args={{ id: pin.id }}
         icon={<Trash2 className="size-3.5" />}
-        title="Remove from Patrol"
-        confirm="Remove from Patrol"
+        title={REMOVE}
+        confirm={REMOVE}
         armed={armed}
         className={ICON}
       />
@@ -369,11 +509,11 @@ function Seg({
   label: string
   cmd: 'pins-place' | 'pins-fold'
   value: string
-  options: [string, string][]
+  options: readonly (readonly [string, string])[]
 }) {
   const field = cmd === 'pins-place' ? 'place' : 'fold'
   return (
-    <span role="group" aria-label={label} className="flex items-center gap-1.5 text-[12px] text-mute">
+    <span role="group" aria-label={label} className="flex items-center gap-1.5 text-12 text-mute">
       {label}:
       <span className={SEG_BOX}>
         {options.map(([v, text]) => {
@@ -399,24 +539,8 @@ function Seg({
 export function PinsSettings({ place, fold }: { place: PinPlace; fold: PinFold }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2">
-      <Seg
-        label="Place"
-        cmd="pins-place"
-        value={place}
-        options={[
-          ['top', 'Top'],
-          ['bottom', 'Bottom'],
-        ]}
-      />
-      <Seg
-        label="Fold"
-        cmd="pins-fold"
-        value={fold}
-        options={[
-          ['folds', 'Folds'],
-          ['static', 'Static'],
-        ]}
-      />
+      <Seg label="Place" cmd="pins-place" value={place} options={PLACES} />
+      <Seg label="Fold" cmd="pins-fold" value={fold} options={FOLDS} />
     </div>
   )
 }
@@ -425,7 +549,9 @@ function useEsc(on: boolean | undefined, onDone?: () => void) {
   useEffect(() => {
     if (!on) return
     const esc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDone?.()
+      if (e.key !== 'Escape' || !onDone) return
+      e.preventDefault()
+      onDone()
     }
     document.addEventListener('keydown', esc)
     return () => document.removeEventListener('keydown', esc)
@@ -436,7 +562,7 @@ const doneBtn = (onDone?: () => void) => (
   <button
     type="button"
     onClick={onDone}
-    className="h-6 cursor-pointer rounded-md bg-hover px-2 text-[12px] font-medium hover:bg-hover/60"
+    className="h-6 cursor-pointer rounded-md bg-hover px-2 text-12 font-medium hover:bg-hover/60"
   >
     Done
   </button>
@@ -451,9 +577,90 @@ const pencilBtn = (onEdit?: () => void) =>
 
 type Cols = keyof typeof GRID
 
-// Square cells: the row is as tall as a column, at most 96px; 46 = 2 * 8 padding + 5 * 6 gap. Needs an `@container` parent.
+// Square cells: the row is as tall as a column, at most 64px; 46 = 2 * 8 padding + 5 * 6 gap. Needs an `@container` parent.
 export const gridCls = (cols: Cols) =>
-  clsx('grid max-w-[622px] auto-rows-[var(--cell)] gap-1.5 p-2 [--cell:min(96px,calc((100cqw-46px)/6))]', GRID[cols])
+  clsx('grid max-w-[430px] auto-rows-[var(--cell)] gap-1.5 p-2 [--cell:min(64px,calc((100cqw-46px)/6))]', GRID[cols])
+
+// A widget as a row of the desk's record: Enter opens its page, Space lists `acts`, the widget's own first.
+function DeskPin({ pin, acts, onFocus }: { pin: PinView; acts: DeskAct[]; onFocus: () => void }) {
+  const mark = useRecordRow({ label: OPEN_PAGE, acts })
+  const [held, setHeld] = useState(false)
+  const s = spanOf(pin)
+  return (
+    <div
+      {...mark}
+      role="group"
+      aria-label={pin.label}
+      data-act-name={pin.label}
+      data-pin={pin.id}
+      onFocus={e => {
+        setHeld(e.target === e.currentTarget && e.target.matches(':focus-visible'))
+        onFocus()
+      }}
+      onBlur={() => setHeld(false)}
+      className={clsx(
+        COL[s.cols],
+        ROW[s.rows],
+        'group/pin min-h-0 min-w-0 rounded-xl outline-accent focus-visible:outline-2 data-[menu-open]:outline-2',
+      )}
+    >
+      <PinWidget pin={pin} block={acts.slice(pin.actions?.length ?? 0)} held={held} />
+    </div>
+  )
+}
+
+const DESK_GRID =
+  'grid auto-rows-[var(--cell)] grid-cols-[repeat(auto-fill,var(--cell))] gap-2 [--cell:min(80px,calc((100cqw-25px)/4))]'
+
+// Every pin on the desk: square cells of 80px at most, as many as the width holds and never under four, the widest pin.
+export function DeskPins({
+  pins,
+  order,
+  settings,
+  onFocusPin,
+}: {
+  pins: PinView[]
+  order: number[]
+  settings: DeskAct[]
+  onFocusPin: (id?: number) => void
+}) {
+  const grid = useRef<HTMLDivElement>(null)
+  const held = useRef<{ id: number; at: number }>(undefined)
+  const ids = pins.map(p => p.id).join(' ')
+  // React's reorder and Unpin drop the focus without a blur: the same pin takes it back, else the one in its place.
+  useLayoutEffect(() => {
+    const was = held.current
+    if (!was || document.activeElement !== document.body) return
+    const cells = [...(grid.current?.querySelectorAll<HTMLElement>('[data-pin]') ?? [])]
+    const cell = cells.find(c => c.dataset.pin === String(was.id)) ?? cells.at(Math.min(was.at, cells.length - 1))
+    cell?.focus({ preventScroll: true })
+  }, [ids])
+  const focus = (id: number, at: number) => {
+    held.current = { id, at }
+    onFocusPin(id)
+  }
+  // A menu gives the focus back when it closes: its pin stays the focused one.
+  const blur = (e: FocusEvent) => {
+    const to = e.relatedTarget
+    if (e.currentTarget.contains(to)) return
+    held.current = undefined
+    if (!(to instanceof Element && to.closest('[role="menu"]'))) onFocusPin(undefined)
+  }
+  if (!pins.length) return <Empty compact>{PINS_EMPTY}</Empty>
+  return (
+    <div className="p-3">
+      <div className="@container">
+        <div ref={grid} role="presentation" onBlur={blur} className={DESK_GRID}>
+          {pins.map((p, at) => (
+            <PinBoundary key={p.id} id={p.id}>
+              <DeskPin pin={p} acts={[...pinActs(p, pins, order), ...settings]} onFocus={() => focus(p.id, at)} />
+            </PinBoundary>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 // The widgets as links.
 function ViewGrid({ pins, cols }: { pins: PinView[]; cols: Cols }) {
@@ -491,9 +698,39 @@ function EditGrid({ pins, order, cols, armed }: { pins: PinView[]; order: number
   }
   const byId = new Map(pins.map(p => [p.id, p]))
   const chosen = pins.find(p => p.id === sel)
+
+  const panel = usePanel()
+  const grid = useRef<HTMLDivElement>(null)
+  const moving = useRef<number>(undefined) // the widget a key moved: its new place drops the focus
+  useLayoutEffect(() => {
+    if (moving.current === undefined) return
+    grid.current?.querySelector<HTMLElement>(`[data-pin="${moving.current}"]`)?.focus({ preventScroll: true })
+    moving.current = undefined
+  }, [ids])
+  // In Bridge an arrow selects the nearest widget, or focuses the block's nearest control past them; with ⇧ the widget
+  // takes the place of the nearest one.
+  const onArrow = (el: HTMLElement, code: string, shift: boolean) => {
+    const block = el.closest('[data-block-root], [data-sub-block]') ?? el.parentElement
+    const widgets = [...(grid.current?.querySelectorAll<HTMLElement>('[data-pin]') ?? [])]
+    const others = [...(block?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])].filter(c => c.tabIndex >= 0)
+    const aside = () => nearest(el, others, code) ?? nearest(el, [...widgets, ...others], code, { beyond: true })
+    const next = nearest(el, widgets, code) ?? (shift ? undefined : aside())
+    if (!next) return edge(el)
+    if (!shift) {
+      next.focus()
+      if (widgets.includes(next)) next.click()
+      return
+    }
+    const id = Number(el.dataset.pin)
+    const moved = ids.filter(x => x !== id).toSpliced(ids.indexOf(Number(next.dataset.pin)), 0, id)
+    moving.current = id
+    setSel(id)
+    setIds(moved)
+    void run('pin-order', { ids: reordered(order, moved) })
+  }
   return (
     <>
-      <div className="@container">
+      <div ref={grid} className="@container">
         <Reorder.Group
           as="div"
           axis="xy"
@@ -508,20 +745,27 @@ function EditGrid({ pins, order, cols, armed }: { pins: PinView[]; order: number
             return (
               p && (
                 <PinBoundary key={id} id={id}>
-                  <PinWidget pin={p} editing selected={id === sel} onSelect={() => setSel(id)} onDragEnd={drop} />
+                  <PinWidget
+                    pin={p}
+                    editing
+                    selected={id === sel}
+                    onSelect={() => setSel(id)}
+                    onDragEnd={drop}
+                    onArrow={panel ? undefined : onArrow}
+                  />
                 </PinBoundary>
               )
             )
           })}
         </Reorder.Group>
       </div>
-      {chosen && <PinEditBar pin={chosen} armed={armed} gridCols={cols} />}
+      {chosen && <PinEditBar pin={chosen} armed={armed} gridCols={cols} keys={!panel} />}
     </>
   )
 }
 
 function PinsGrid({ pins, order, cols, editing }: { pins: PinView[]; order: number[]; cols: Cols; editing?: boolean }) {
-  if (pins.length === 0) return <Empty compact>{EMPTY}</Empty>
+  if (pins.length === 0) return <Empty compact>{PINS_EMPTY}</Empty>
   if (editing) return <EditGrid pins={pins} order={order} cols={cols} />
   return <ViewGrid pins={pins} cols={cols} />
 }
@@ -547,7 +791,6 @@ export function PinsBlock({
   page?: PinPage // the page the block sits on; its place and fold settings are Patrol's alone
 }) {
   useEsc(editing, onDone)
-  const { paired } = usePair()
   return (
     <div data-place={place} data-page={page} className="min-w-0">
       <Section
@@ -560,7 +803,7 @@ export function PinsBlock({
           ) : (
             <>
               {pencilBtn(onEdit)}
-              {page === 'patrol' && !paired && <OpenLink to={['patrol', 'pins']} label="Pins" expand />}
+              {page === 'patrol' && <OpenLink to={['patrol', 'pins']} label="Pins" expand />}
             </>
           )
         }
@@ -651,7 +894,7 @@ export function PinCatalog({ pins }: { pins: PinView[] }) {
   const chosen = pins.find(p => p.id === sel)
   return (
     <>
-      <div className="px-3 pt-2 text-[12px] text-mute">
+      <div className="px-3 pt-2 text-12 text-mute">
         Widgets you can pin to a page. Click one to pick its size and page.
       </div>
       <div className="@container">
@@ -689,7 +932,7 @@ function CatalogBar({ pin, at, onSize }: { pin: PinView; at: string; onSize: (v:
   const pinned = (pin.pinnedOn ?? (pin.pinned ? ['patrol'] : [])).includes(page)
   const where = pageLabel(page)
   return (
-    <div className="flex items-center gap-2 border-t border-line px-3 py-2 text-[12px] text-mute">
+    <div className="flex items-center gap-2 border-t border-line px-3 py-2 text-12 text-mute">
       <span title={pin.name ?? pin.label} className="min-w-0 flex-1 truncate font-medium text-fg">
         {pin.name ?? pin.label}
       </span>
@@ -701,7 +944,7 @@ function CatalogBar({ pin, at, onSize }: { pin: PinView; at: string; onSize: (v:
             disabled={sizes.length < 2}
             title={sizes.length < 2 ? ONE_SIZE : undefined}
             onChange={e => onSize(e.target.value)}
-            className="h-6 rounded-md border border-line bg-panel px-1 text-[11.5px] text-fg"
+            className="h-6 rounded-md border border-line bg-panel px-1 text-meta text-fg"
           >
             {sizes.map(s => (
               <option key={sizeName(s)} value={sizeName(s)}>
@@ -715,7 +958,7 @@ function CatalogBar({ pin, at, onSize }: { pin: PinView; at: string; onSize: (v:
           <select
             value={page}
             onChange={e => setPage(PIN_PAGES.find(p => p.id === e.target.value)?.id ?? 'patrol')}
-            className="h-6 rounded-md border border-line bg-panel px-1 text-[11.5px] text-fg"
+            className="h-6 rounded-md border border-line bg-panel px-1 text-meta text-fg"
           >
             {PIN_PAGES.map(p => (
               <option key={p.id} value={p.id}>

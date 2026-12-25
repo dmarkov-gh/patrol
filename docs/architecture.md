@@ -12,9 +12,12 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   set`), the prose below is the planner's; the header's `## Next` checklist is the task's Next items in `patrol.db`;
   `notes-*.md` and the planner's `design.json` beside it. A part's steps keep their files under `_work/shared/items/ID/`.
 - `_work/team/<name>/`: committed by patrol after each run: `notes.md`, which every run of the agent reads in its brief,
-  and `files/`, the files sent with messages, not committed. The renovator's `plans/<slug>.md` are its plans; other
-  sessions read them; its plan items are filed as issues, each with an `after:groom:user` approval. patrol takes a plan item's
-  state from its issue in `patrol.db` and lists it in the renovator's deep brief; it writes no plan file for it.
+  and `files/`, the files sent with messages, not committed. Any agent with the area role keeps its plans there as
+  `plans/<slug>.md`; other sessions read them; their items are filed as issues that go to work after their groom. patrol
+  takes a plan item's state from its issue in `patrol.db`, lists the agent's own items and the other agents' open ones in
+  each brief and writes no plan file. It starts the owner's run when an item lands, is dropped, is merged or fails a
+  check (`app/internal/areaplan`). A message run files only items of the agent's own plans, but for the leaders and the
+  mechanic.
 - Instructions: shown and edited on the page; each reaches the readers of its target, which a feature declares in
   `Module.Targets`. The planner names the open requests of its repos in the design's parts. The foreman's deep pass reads
   the free requests by repo, and the guides untaken past `tasks.guide_after`, and offers tasks from them (`request_offer`;
@@ -50,10 +53,17 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   origin. Before the user's accept its code is only fetched under `refs/patrol/` and read as a diff; the accept holds for
   one head, and the land is one commit authored by its author.
 - Each role keeps one conversation per issue or part: a later code, review, plan, groom, mockup or design round (a part:
-  code, review and plan) resumes its role's previous round under the prompt-cache TTL and `sessions.context_save`
+  code, review, plan and test) resumes its role's previous round under the prompt-cache TTL and `sessions.context_save`
   (`ChainConversation`, `app/internal/engine/conversation.go`); a fresh launch gets each role's last typed handoff in its
-  brief (`briefHandoffs`, `app/internal/tracker/brief.go`). A code round is followed by quick checks of the changed files
-  (`Output.Quick`).
+  brief (`briefHandoffs`, `app/internal/tracker/brief.go`). An MR review's later review round resumes its previous one
+  under the same rules, across attempts. A code round is followed by quick checks of the changed files
+  (`Output.Quick`). A quick round has one place of its own, outside `checks.parallel`, and its commands take the least
+  cores. With `checks.commands` all of patrol's check commands share that many places, a quick round's first, and each
+  takes the same cores. An issue's Land question follows clean review, design and gate replay with the quick round passed; the full
+  checks run after the answer, queued. A repo-wide test calls `repotest.Contract(t)` to run in the quick round; patrol
+  starts docker before the checks run a package whose tests call `repotest.Docker(t)`. Under `make app-test`,
+  `scripts/appkeys` keys each dir of `app/` by content, and go test's cache holds a package whose `TestMain` runs
+  `repotest.Run` by those keys, in any worktree.
 - `app/internal/engine` holds the tick and a handler per item kind and imports no flow; `app/internal/partflow`,
   `app/internal/reviewflow` and the issue flow in `app/internal/issueflow` plug into it, and `issueflow.Build` alone wires
   them. `engine`, `partflow` and `reviewflow` import neither `issueflow`, nor `gate`, `area` and `preview`, nor each other. `app/internal/flowtest` is the test harness over `engine`
@@ -70,7 +80,15 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   entry, which `tailscale serve` forwards to, on until the user turns it off or patrol finds Tailscale stopped, and the LAN entry, patrol's own TLS port on
   the home network, off until the user turns it on; turning `remote` off switches both off. A paired device's token,
   never a header, is the credential on both. Each route (`app/internal/web/routes.go`) and page command says whether it
-  serves the desktop, the phones or both.
+  serves the desktop, the phones or both. A paired phone on either entry reads the full page and stream without the
+  desktop's page token and posts every route and command but phone access (`MacOnly`); an action needs its passkey.
+  Its stream is gzipped when its browser accepts it; no other stream is.
+- The page's read-only view (`app/internal/web/view.go`) is its own loopback listener with its own one-time key and
+  cookie: it refuses every POST and shows no page token. patrol hands its URL over `view.sock` in the state dir only to
+  a running area agent's chat with the cmux browser (`app/internal/patrol/pageview.go`).
+- `patrol db` sends its query over `db.sock` in the state dir to the running patrol, which alone reads the credentials
+  of `db.targets`, opens the tunnel and closes both after the query (`app/internal/db`); each query is a `db_query` row,
+  without its results. `patrol jira` shares the socket server (`app/internal/sock/serve.go`).
 - A feature is `app/features/<name>/`, importing only `patrol/sdk` (`app/sdk/imports_test.go`): its row, commands,
   grants, jobs and page sections, over the sdk's services (`app/sdk/<service>/`); a local one registers with
   `sdk.RegisterLocal`. A module's `Pins` are composed from the sdk's parts (`docs/ui/pages/pins.md`).
@@ -94,10 +112,12 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   only those files after the run, blocks the commit and files a security issue when the diff holds a secret or a
   site name, and shows the diff in the agent's banter) (`area:AGENT:N`): on call when a job fails with new
   output (the agent's standing `job.failed` subscription), a deep pass by interval, an answer to `scripts/patrol area
-  say`; it files the issues and jobs the run returns, files its instructions as proposals the user approves and asks the
-  user in Your move for an action only they can take (`asks`, `scripts/patrol area asks`): the user answers done,
-  refused or with text, and the agent gets the answer as a message. It tells itself what to remember in `notes.md`, and
-  patrol tells it when an issue it filed settles.
+  say`; it files the issues and jobs the run returns, files its instructions as proposals the user approves, files a
+  setting it recommends in `settings` as a `config.yml` proposal the user applies or rejects, and asks the
+  user in Your move for an action only they can take or a decision only they can make (`asks`,
+  `scripts/patrol area asks`): the user answers done, refused or with text, a decision with an option, refused or text,
+  and the agent gets the answer as a message. It tells itself what to remember in `notes.md`, and patrol tells it when
+  an issue it filed settles.
 - The area role's code stands in `app/internal/area` (rows, runs, outputs) and its clusters: `areaboard` (the board),
   `areaout` (outcomes), `areachat` (chats), `areamsg` (message settling), `areabrief` (the prompts, the leaders'
   share included) and `arearun` (the run lifecycle, deep passes and waits, over small collaborator interfaces). Each
@@ -107,3 +127,15 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   answer typed actions patrol carries out. Their intake is the user's switch on the page or `patrol intake`, off until
   turned on. An off intake also holds the next step of their auto items in work; the user's Start, Stop or Auto on an
   item (`item-start|item-stop|item-auto`) outlasts the switch, and a step already running ends.
+- The deputy (job `deputy`, rules in `app/internal/deputy`) reads the issues' open asks. An ask a rule gives to approvers
+  gets one headless run of each per ask, change and card version (`ask:AGENT:N`, `app/internal/patrol/deputy_run.go`): it
+  has the read tools alone, reads no worktree, agent folder, card or transcript, loads no instruction file under `_work/`,
+  takes no message and gets every agent's text as marked data. Its typed verdict is a row of `deputy_verdict`; patrol
+  checks the rules again and answers only at the chosen level, when every approver passed the same option. On trial the
+  row is all it writes, and the page, the records and the events show a verdict only after the user's answer, matched
+  with it. Only the user, from the page, sets its level and writes its standing decisions: no CLI verb exists, and
+  each write is refused without a page command.
+- `item answer`, `area answer` and `proposal apply` run only in the user's own terminal, which
+  `app/internal/cli/userterm.go` tells by no session name, no `PATROL_LAUNCHER`, no `CLAUDECODE` and a tty on stdin. The
+  gate refuses the three to a Claude session of this repo with no name too (`app/internal/gate/ownterm.go`). A process
+  of the same user that clears the environment and opens a pty passes.

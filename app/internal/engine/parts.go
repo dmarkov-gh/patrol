@@ -83,8 +83,11 @@ func (r *Engine) partSyncDue(ctx context.Context, i *tracker.Item, step string) 
 	r.prepAway(ctx, i.ID, func(pctx context.Context) bool {
 		head, err := r.Parts().Sync(pctx, &item)
 		if !r.Parts().SyncSettled(err) {
-			r.Problem(pctx, item.ID, "sync: "+err.Error())
-			r.Notify(pctx, item.ID, "sync: "+err.Error(), "")
+			bctx, cancel := BoundedCtx(pctx)
+			defer cancel()
+
+			r.Problem(bctx, item.ID, "sync: "+err.Error())
+			r.Notify(bctx, item.ID, "sync: "+err.Error(), "")
 
 			return false
 		}

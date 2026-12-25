@@ -1,5 +1,7 @@
 #!/bin/zsh
-# The ui's type check, lint and tests on main; prints each finished step as it ends and the tail of a failure.
+# The ui's type check, lint and tests on main; prints each finished step as it ends, and of a failed run the tail and
+# then up to 200 failed tests, lint lines, type errors and unformatted files.
+setopt extendedglob
 cd ${0:A:h:h:h:h}
 lock=ui/package-lock.json
 installed=ui/node_modules/.package-lock.json
@@ -18,4 +20,23 @@ PATROL_CHECKS=1 npm --prefix ui run check 2>&1 | while IFS= read -r line || [[ -
 done
 (( pipestatus[1] == 0 )) && exit 0
 print -rl -- $lines | tail -n 40
+
+typeset -U failed=()
+file=
+for line in $lines; do
+  line=${line//$'\e'\[[0-9;]#m/}
+  case $line in
+    (' FAIL  '*' > '*|' FAIL  '*' [ '*' ]'|*'error TS'<->*|'+++ '*) failed+=("${line[1,300]}") ;;
+    # An eslint line, under its file's path.
+    (' '##<->:<->' '##(error|warning)' '*)
+      entry="$file:${line##[[:space:]]##}"
+      failed+=("${entry[1,300]}") ;;
+    ([^[:space:]]*) file=$line ;;
+  esac
+done
+if (( $#failed )); then
+  print -r -- 'failed:'
+  print -rl -- ${failed[1,200]}
+  (( $#failed > 200 )) && print -r -- "… $(( $#failed - 200 )) more"
+fi
 exit 1

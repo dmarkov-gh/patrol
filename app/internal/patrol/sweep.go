@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"patrol/internal/area"
+	"patrol/internal/cmux"
 	"patrol/internal/issueflow"
 	"patrol/internal/preview"
 	"patrol/internal/session"
@@ -38,10 +39,21 @@ func (p *Patrol) sweep(ctx context.Context) error {
 	return nil
 }
 
-// sweepSession ends a session whose claude exited.
+// sweepSession ends a session whose claude exited, and hangs up a chat closed in the Claude app once no turn runs.
 func (p *Patrol) sweepSession(ctx context.Context, s *session.Session) error {
-	if s.Alive() || time.Since(time.Unix(s.StartedAt, 0)) < session.StartGrace {
+	if time.Since(time.Unix(s.StartedAt, 0)) < session.StartGrace {
 		return nil
+	}
+
+	if s.Alive() {
+		// Not s.Busy(), which holds a chat that never had a turn.
+		if !s.Remote || s.BusyAt > s.IdleAt || !p.sessions.RemoteClosed(s) {
+			return nil
+		}
+
+		p.board.Sayf("  %s closed in Claude", s.Name)
+
+		return p.sessions.Hangup(ctx, s.Name)
 	}
 
 	if s.HandIn == "" && s.Wind == "" && p.tasks != nil {
@@ -130,22 +142,31 @@ func (p *Patrol) designSweep(ctx context.Context, lane string) (issueflow.Sweep,
 		return issueflow.Sweep{}, nil
 	}
 
+	start := time.Now()
 	after, before, err := p.pages(ctx, lane)
+	pages := time.Since(start)
+
 	if err != nil {
-		return issueflow.Sweep{}, fmt.Errorf("%w: pages: %w", errSweepRun, err)
+		return issueflow.Sweep{Pages: pages}, fmt.Errorf("%w: pages: %w", errSweepRun, err)
 	}
 
 	bin, err := os.Executable()
 	if err != nil {
-		return issueflow.Sweep{}, fmt.Errorf("%w: executable: %w", errSweepRun, err)
+		return issueflow.Sweep{Pages: pages}, fmt.Errorf("%w: executable: %w", errSweepRun, err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, sweepTimeout)
 	defer cancel()
 
-	diffOut, shiftOut, diffErr, shiftErr := preview.Sweep(ctx, p.paths.Root, p.paths.Work, lane, []string{bin, "preview"}, before, after)
+	// Made here so that diff and shift do not both create it; each reports a failure itself.
+	_, _ = cmux.BrowserWorkspace(ctx)
 
-	return sweepOf(diffOut, shiftOut, diffErr, shiftErr, filepath.Join(preview.SweepDir(p.paths.Work, lane), "preview-diff.txt"))
+	diff, shift := preview.Sweep(ctx, p.paths.Root, p.paths.Work, lane, []string{bin, "preview"}, before, after)
+
+	sw, err := sweepOf(diff.Out, shift.Out, diff.Err, shift.Err, filepath.Join(preview.SweepDir(p.paths.Work, lane), "preview-diff.txt"))
+	sw.Pages, sw.Diff, sw.Shift = pages, diff.Took, shift.Took
+
+	return sw, err
 }
 
 // sweepOf reads both runs: one that failed without printing its total is an error; the sweep is empty only when both

@@ -5,7 +5,7 @@ import clsx from 'clsx'
 import { RowFrame } from '../../rows/parts'
 
 export const Reason = ({ children }: { children: ReactNode }) => (
-  <div className="t-fail tone text-[11.5px] leading-snug break-words">{children}</div>
+  <div className="t-fail tone text-meta leading-snug break-words">{children}</div>
 )
 
 export function PatrolRow({

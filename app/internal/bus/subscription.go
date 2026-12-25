@@ -462,6 +462,22 @@ func CancelAbout(ctx context.Context, q store.Querier, t Topic, reason string, a
 		WHERE state = ? AND fixed = 0 AND `+column+` = ?`, subCancelled, reason, at, subOpen, key)
 }
 
+// CancelSpentCheckSubs cancels the counting `patrol` subscriptions of handler that no open check still short of its count
+// holds.
+func CancelSpentCheckSubs(ctx context.Context, q store.Querier, handler string, at int64) error {
+	_, err := store.Exec(ctx, q, `UPDATE subscription SET state = ?, reason = 'spent', closed_at = ?, due = 0
+		WHERE state = ? AND subscriber = ? AND text = ? AND standing = 1 AND fixed = 0
+		AND id NOT IN (SELECT json_extract(payload, '$.sub') FROM delivery
+			WHERE kind = 'action' AND recipient != 'user' AND conversation = 'open' AND json_extract(payload, '$.sub') > 0
+			AND coalesce(json_array_length(payload, '$.seen'), 0) < json_extract(payload, '$.on.count'))`,
+		subCancelled, at, subOpen, SubscriberPatrol, handler)
+	if err != nil {
+		return fmt.Errorf("cancel spent %s subscriptions: %w", handler, err)
+	}
+
+	return nil
+}
+
 // FailedSubscriptions are the subscriptions in state failed, oldest first.
 func FailedSubscriptions(ctx context.Context, q store.Querier) ([]Subscription, error) {
 	list, err := store.All(ctx, q, scanSubscription, `SELECT `+subColumns+` FROM subscription WHERE state = ? ORDER BY id`, subFailed)
@@ -853,7 +869,8 @@ func (p *pass) offer(ctx context.Context, s *Subscription, e *journal.Event) boo
 	}
 
 	fp := fingerprint(e)
-	dup := s.Standing && s.Fingerprint == fp
+	// A check's counting subscription takes identical events apart.
+	dup := s.Standing && s.Fingerprint == fp && (s.Fixed || s.Subscriber != SubscriberPatrol)
 
 	if !dup && p.n >= DeliverCap {
 		return false

@@ -86,6 +86,23 @@ func TestDevkubeStepUpOnHost(t *testing.T) {
 		t.Errorf("--tools given %d times: %v, %v", n, flags, err)
 	}
 
+	a.Devkube.Vars = map[string][]string{"grp/core": {"X=1"}}
+
+	for _, c := range []struct {
+		verb  string
+		given []string
+		want  int
+	}{
+		{"deploy", nil, 1},
+		{"deploy", []string{"--vars"}, 1},
+		{"up", nil, 0},
+	} {
+		_, _, flags, err = host.hostMake(a, resolved, uiRepo, c.verb, c.given)
+		if n := strings.Count(strings.Join(flags, " "), "--vars"); err != nil || n != c.want {
+			t.Errorf("%s %v: --vars given %d times, want %d: %v, %v", c.verb, c.given, n, c.want, flags, err)
+		}
+	}
+
 	if _, _, _, err = host.hostMake(a, resolved, "grp/other", "up", nil); !errors.Is(err, devkube.ErrArg) {
 		t.Errorf("a repo without an entry: %v, want a refusal", err)
 	}
@@ -255,6 +272,50 @@ func TestDevkubeUIUpRefused(t *testing.T) {
 	gitAt(t, wt, "2026-01-01T00:00:20Z", "commit", "-q", "--allow-empty", "-m", "two")
 
 	wantRefusal(t, "ui-up on the step's moved worktree", runAs(t, a, tester, "devkube", "ui-up", wt), errEdited, "differs")
+}
+
+// On the lease of a part with a released UI, ui-up on the part's worktree builds the UI worktree patrol made, and the
+// deploy runs in the part's worktree with --tools and that UI's chart values.
+func TestDevkubeStepReleasedUI(t *testing.T) {
+	t.Parallel()
+
+	a, wt, _ := uiUpApp(t)
+	h := uiHost()
+	h.Repo = "svc/core"
+	a.Devkube.Hosts = map[string]devkube.Host{uiRepo: h}
+
+	ui := a.Tasks.Worktree(uiRepo, "A-1-devkube")
+	for _, d := range []string{ui, filepath.Join(a.Paths.Repos, uiRepo, ".git")} {
+		if err := os.MkdirAll(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resolved := evalPath(t, wt)
+
+	held := devkube.Claim{Context: "kind-dev", Namespace: "core", Task: "A-1", Part: 7, Worktree: wt, Session: "s", Host: wt, UI: uiRepo}
+	if _, err := devkube.NewLeases(a.DB, a.Devkube).Take(t.Context(), &held, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	saveBaseline(t, a, wt)
+
+	k := &Ctx{Context: t.Context(), app: a, as: &caller{session: tracker.StepSession(7, tracker.RoleTester, 9)}}
+
+	lease, got, dir, err := stepUIAdmit(k, a, resolved)
+	if err != nil || got.Repo != "svc/core" || dir != evalPath(t, ui) || lease.uiPart != 7 {
+		t.Fatalf("stepUIAdmit = %+v, %q, %v; want the entry of %s and its worktree %s", got, dir, err, uiRepo, ui)
+	}
+
+	dir, repo, flags, err := lease.hostMake(a, resolved, "svc/core", verbDeploy, nil)
+	if err != nil || dir != wt || repo != "svc/core" {
+		t.Fatalf("hostMake = %q, %q, %v; want the part's worktree and repo", dir, repo, err)
+	}
+
+	want := []string{"--tools", "--set", "ui.path=.claude/worktrees/A-1-devkube/build", "--set", "ui.image=ui-stub:dev"}
+	if !slices.Equal(flags, want) {
+		t.Errorf("flags = %v, want %v", flags, want)
+	}
 }
 
 // A research chat's calls on the UI worktree or on its host reach the lease the chat took, with its namespace and host.

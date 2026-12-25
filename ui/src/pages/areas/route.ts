@@ -13,16 +13,28 @@ import { teamRoute } from '../team-route'
 export const ownPage = (name: string, page?: string): page is string =>
   !!page && FEATURE_PAGES[page] === name && page !== KIT_PAGE && !INLINE_PAGES.has(page)
 
-// The route of a feature page: its own page, else the feature itself; the old team feature's members and gallery go to Critters.
+const RUN_ID = /^[1-9]\d*$/
+
+// A tab of the feature, or a job of it with a run; without an id the feature itself.
+function featurePath(name: string, part: string, [id, run]: string[]): string[] {
+  if (!id) return ['patrol', 'feature', name]
+  const path = ['patrol', 'feature', name, part, id]
+  return part === 'job' && run && RUN_ID.test(run) ? [...path, run] : path
+}
+
+// The route of a feature page: its own page, its tab or job, else the feature itself; the old team feature's members and
+// gallery go to Critters.
 function featureRoute(route: string[]): string[] {
   const [, , sent, page, ...rest] = route
   // A sidebar row names a sub-feature NAME:SUB.
   const name = sent.replace(':', '/')
   if (page === 'record' && rest[0] && rest[1]) return ['patrol', 'feature', name, 'record', rest[0], rest[1]]
+  if (page === 'tab' || page === 'job') return featurePath(name, page, rest)
   if (name === 'team' && page) return page === 'gallery' ? CRITTERS_ROUTE : teamRoute(['team', page, ...rest])
   if (page === KIT_PAGE && FEATURE_PAGES[page] === name) return kitRoute(rest[0], rest[1])
   if (name === 'repositories' && page === 'repos') return pageRoute('list', ...rest)
   if (!ownPage(name, page)) return ['patrol', 'feature', name]
+  if (page === 'calls') return pageRoute(page, ...rest.slice(0, 1))
   return page === 'list' || page === 'deliveries' ? pageRoute(page, ...rest) : pageRoute(page)
 }
 

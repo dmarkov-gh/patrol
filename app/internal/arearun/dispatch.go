@@ -12,6 +12,7 @@ import (
 	"patrol/internal/bus"
 	"patrol/internal/flow"
 	"patrol/internal/leader"
+	"patrol/internal/tracker"
 )
 
 // Tick settles the area runs that ended and, with start, starts what each idle area has waiting.
@@ -147,6 +148,26 @@ func (r *Runner) NextRun(ctx context.Context, a *area.Area) (string, []area.Mess
 	}
 }
 
+// oneLandCheck keeps the first after-land or after-reload check of msgs, none beside a triage; the rest stay queued.
+func oneLandCheck(msgs []area.Message) []area.Message {
+	taken := slices.ContainsFunc(msgs, func(m area.Message) bool {
+		_, triage := bus.TriageItem(m.Body)
+
+		return triage
+	})
+
+	return slices.DeleteFunc(msgs, func(m area.Message) bool {
+		if !tracker.IsAfter(m.CheckBind) {
+			return false
+		}
+
+		drop := taken
+		taken = true
+
+		return drop
+	})
+}
+
 // pickRun is the kind of run the dispatcher starts for the waiting messages and queued deep requests, "" for none; a
 // held leader's deep request counts only from the user.
 func pickRun(people, failures []area.Message, deep []bus.DeepRow, held bool) string {
@@ -163,13 +184,18 @@ func pickRun(people, failures []area.Message, deep []bus.DeepRow, held bool) str
 }
 
 // Waiting splits the agent's queued messages that need a run into people's and job failures, read through runs;
-// supersede closes the stale `needs you` rows, else they are only left out.
+// forRun takes what the next run does: it closes the stale `needs you` rows, else only left out, and thins the checks.
 func (r *Runner) Waiting(
-	ctx context.Context, runs *area.Runs, agent string, supersede bool,
+	ctx context.Context, runs *area.Runs, agent string, forRun bool,
 ) (people, failures []area.Message, err error) {
 	queued, err := runs.Messages(ctx, agent, queuedMax, true)
 	if err != nil {
 		return nil, nil, err
+	}
+
+	// Before the History cut, else dropped checks fill it and hide the triage behind them.
+	if forRun {
+		queued = oneLandCheck(queued)
 	}
 
 	for i := range queued {
@@ -182,7 +208,7 @@ func (r *Runner) Waiting(
 		}
 
 		if r.staleNeedsYou(ctx, agent, &queued[i]) {
-			if supersede {
+			if forRun {
 				if serr := runs.Supersede(ctx, queued[i].ID); serr != nil {
 					return nil, nil, serr
 				}

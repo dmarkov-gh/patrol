@@ -17,14 +17,14 @@ import { RecordLink, recordHref } from '../ui/record-link'
 import { Empty } from '../ui/section'
 import { shownRows } from '../lib/rows'
 import { foldRuns, type More } from './fold'
-import { oldestSeq, useJournal, type Filter } from './journal'
+import { matches, oldestSeq, useJournal, type Filter } from './journal'
 import { useActive, usePlayed } from './use'
 
 import type { Event } from '../api/journal'
 import type { Field } from '../ui/fields'
 
 const FOLD =
-  'block w-full cursor-pointer border-t border-line py-1.5 text-left text-[12px] text-mute hover:bg-hover hover:text-fg'
+  'block w-full cursor-pointer border-t border-line py-1.5 text-left text-12 text-mute hover:bg-hover hover:text-fg'
 
 const ref = (kind: string, id: number | string | undefined) =>
   id ? { kind, id, href: recordHref(kind, id) } : undefined
@@ -61,7 +61,7 @@ function EventPeek({ e }: { e: Event }) {
   const payload = payloadText(e.payload)
   return (
     <span className="flex flex-col gap-2 text-left">
-      <span className="text-[13px] leading-snug font-medium break-words text-fg">{lineOf(e)}</span>
+      <span className="text-title leading-snug font-medium break-words text-fg">{lineOf(e)}</span>
       <span className="flex flex-wrap gap-x-1 text-mute">
         <span>{a.label}</span>
         <span>· {e.kind} ·</span>
@@ -74,7 +74,7 @@ function EventPeek({ e }: { e: Event }) {
         </span>
       ))}
       {payload && (
-        <pre className="max-h-40 overflow-hidden border-t border-line pt-2 font-mono text-[11.5px] break-all whitespace-pre-wrap">
+        <pre className="max-h-40 overflow-hidden border-t border-line pt-2 font-mono text-meta break-all whitespace-pre-wrap">
           {payload}
         </pre>
       )}
@@ -96,7 +96,7 @@ function EventLink({ e, children }: { e: Event; children: ReactNode }) {
   const to = usePickHref('event-' + e.seq, recordHref('event', e.seq))
   if (e.seq <= 0) return <span className="relative z-10 text-fg">{children}</span>
   return (
-    <a href={to} className="relative z-10 text-fg hover:underline">
+    <a data-list-row href={to} className="relative z-10 text-fg hover:underline">
       {children}
     </a>
   )
@@ -107,7 +107,7 @@ function Recipients({ e }: { e: Event }) {
   return (
     <>
       {e.deliveries?.map(d => (
-        <div key={d.id} className="text-[11.5px] text-mute">
+        <div key={d.id} className="text-meta text-mute">
           → <RecordLink kind="delivery" id={d.id} href={deliveryTo(d.id)} bare /> {d.recipient} · {d.transport}
           {d.conversation && ` · ${d.conversation}`}
           {d.attempts > 0 && ` · ${d.attempts} attempts`}
@@ -131,7 +131,7 @@ export type FeedRow = {
 const isMore = (x: FeedRow | More): x is More => 'n' in x
 
 // A feed row: a journal one (seq > 0) is a row to pick inside a ListDetail.
-function FeedItem({ r, calm, fresh }: { r: FeedRow; calm: boolean; fresh: boolean }) {
+function FeedItem({ r, calm, fresh, played }: { r: FeedRow; calm: boolean; fresh: boolean; played: number }) {
   const journal = r.seq > 0
   const anchor = 'event-' + r.seq
   const inList = useInListDetail()
@@ -139,6 +139,8 @@ function FeedItem({ r, calm, fresh }: { r: FeedRow; calm: boolean; fresh: boolea
   return (
     <motion.div
       layout={calm ? false : 'position'}
+      // Rows slide only for a played event, never when the block around them moves.
+      layoutDependency={played}
       initial={fresh ? { opacity: 0 } : false}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.15 }}
@@ -173,7 +175,7 @@ function EventBanter({ e, omit = [], playing }: { e: Event; omit?: string[]; pla
         <span title={a.label} style={HEAD_SLOT} className="flex flex-none items-center justify-center">
           <MemberHead kind={a.kind} name={a.name} />
         </span>
-        <div className="min-w-0 flex-1 text-[12px] leading-5 break-words">
+        <div className="min-w-0 flex-1 text-12 leading-5 break-words">
           <EventLink e={e}>
             <span className="font-medium">{a.label}</span> {lineOf(e)}
           </EventLink>
@@ -182,7 +184,7 @@ function EventBanter({ e, omit = [], playing }: { e: Event; omit?: string[]; pla
               {r.text}
             </span>
           ))}
-          <Age epoch={e.at} className="ml-2 text-[11px] text-faint" />
+          <Age epoch={e.at} className="ml-2 text-time text-faint" />
           <Recipients e={e} />
         </div>
       </div>
@@ -202,7 +204,7 @@ function Bar({ children }: { children: ReactNode }) {
 
 const chip = (on: boolean) =>
   clsx(
-    'inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-md px-1.5 text-[12px]',
+    'inline-flex h-6 flex-none cursor-pointer items-center gap-1 rounded-md px-1.5 text-12',
     on ? 'bg-hover text-fg' : 'text-mute hover:text-fg',
   )
 
@@ -247,8 +249,11 @@ export function Timeline({
   const [live, setLive] = useState<Set<number>>(new Set())
   const loaded = useJournal(filter, chatter, !!fixed, refresh)
   const feed = fixed ? { ...loaded, events: fixed, loading: !!loading } : loaded
+  const [played, setPlayed] = useState(0) // the seq of the last event played into this feed
   usePlayed(p => {
-    if (!hide?.(p.event)) setLive(s => new Set(s).add(p.event.seq))
+    if (hide?.(p.event)) return
+    setLive(s => new Set(s).add(p.event.seq))
+    if (matches(filter, p.event, chatter)) setPlayed(p.event.seq)
   })
   const active = useActive()
   const omit = impliedBy(filter)
@@ -338,14 +343,15 @@ export function Timeline({
           <MessageSquare className="size-3.5" />
         </button>
       </Bar>
-      <div>
+      {/* A new subject mounts fresh rows; the clip keeps a moving row off the Bar. */}
+      <div key={JSON.stringify(filter)} className="relative overflow-clip">
         {rows.map((r, n) =>
           isMore(r) ? (
             <button key={'m' + n} type="button" onClick={() => setOpen(new Set(open).add(r.at))} className={fold}>
               +{r.n} more like these
             </button>
           ) : (
-            <FeedItem key={r.key} r={r} calm={!!calm} fresh={live.has(r.seq)} />
+            <FeedItem key={r.key} r={r} calm={!!calm} fresh={live.has(r.seq)} played={played} />
           ),
         )}
         {!rows.length && !feed.loading && !feed.err && <Empty compact>{empty ?? 'Nothing happened here yet.'}</Empty>}
@@ -354,7 +360,7 @@ export function Timeline({
             <Loader2 className="size-4 animate-spin" aria-label="Loading" />
           </div>
         )}
-        {feed.err && !rows.length && <div className="px-3 py-2 text-[12px] text-fail">{feed.err}</div>}
+        {feed.err && !rows.length && <div className="px-3 py-2 text-12 text-fail">{feed.err}</div>}
       </div>
       {hidden > 0 ? (
         <button type="button" onClick={() => setShown(shown + shownRows())} className={fold}>

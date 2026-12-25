@@ -173,6 +173,14 @@ func checkProposeDesign(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	reserved := spec("api")
+	reserved.Branch = "K-1-devkube"
+
+	_, err = tk.ProposeDesign(ctx, "K-1", &Design{Parts: []tracker.PartSpec{reserved}})
+	if !errors.Is(err, ErrDesign) || !strings.Contains(err.Error(), reserved.Branch) {
+		t.Fatalf("the reserved branch: %v", err)
+	}
+
 	if _, err = tk.ProposeDesign(ctx, "K-1", d); !errors.Is(err, ErrDesign) {
 		t.Fatalf("no task row: %v", err)
 	}

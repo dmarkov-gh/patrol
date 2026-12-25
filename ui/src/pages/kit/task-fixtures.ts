@@ -2,6 +2,7 @@ import { ColMR, ColWork, WaitUserAction } from '../../api/tracker'
 import { testBoard } from '../../fixtures/test-board'
 import { DEMO_DIFF, KIT_EVENTS, KIT_PROPOSALS, LONG_TEXT, kitRollouts, kitRows } from './fixtures'
 import { type Fixture } from '../../features/page'
+import { leaderCard } from '../leader/leader'
 
 import type { Ask, ItemView, RouteStep, Step } from '../../api/tracker'
 import type { Event } from '../../api/journal'
@@ -99,6 +100,7 @@ const ask = (item: number, question: string, options: Ask['options']): Ask => ({
 const SHIP = ask(311, 'The MR is drafted; ship it?', [
   { key: 'Ship', label: 'squash, push and open the MR', action: 'ship', pick: ['anna', 'bob'] },
   { key: 'Rework', label: 'rework the texts', action: 'reply' },
+  { key: 'Later', label: 'wait for #N, a task key or Resume', action: 'defer' },
   { key: 'Drop', label: 'drop the part', action: 'drop' },
 ])
 
@@ -140,7 +142,16 @@ export function kitParts(fixture: Fixture): ItemView[] {
           ],
         },
       },
-      steps: [step(310, 1, 'draft', { output: { replies: [{ thread: 'a', body: 'Named it retryBudget.' }] } })],
+      steps: [
+        step(310, 1, 'draft', {
+          output: {
+            replies: [
+              { thread: 'a', body: 'Named it retryBudget.' },
+              { thread: 'b', body: 'One retry keeps a slow lesson from doubling the posters.', open: true, skip: true },
+            ],
+          },
+        }),
+      ],
     }),
   })
   const shipping = part(311, 'gate', t(fixture, 'Gate the split'), {
@@ -354,6 +365,127 @@ export function kitTaskBoard(fixture: Fixture): Board {
       moved: {},
     },
   })
+}
+
+type EpicChild = NonNullable<TaskRow['epic']>['children'][number]
+
+const child = (key: string, summary: string, over: Partial<EpicChild> = {}): EpicChild => ({
+  key,
+  url: 'https://jira.example/browse/' + key,
+  summary,
+  status: 'To Do',
+  assignee: '',
+  blocked_by: [],
+  ...over,
+})
+
+const EPIC = 'DEMO-200'
+
+// The task board as the desk shows it: a led epic with a task in every state, an epic not taken, the Jira queue, a task
+// without Jira and the foreman's runs.
+export function kitDeskBoard(fixture: Fixture): Board {
+  const b = kitTaskBoard(fixture)
+  if (fixture === 'empty') return b
+  const idle = { planner: false, workers: 0, tone: 'idle' as const, line: '' }
+  const ready = (key: string, summary: string) =>
+    row(key, summary, { ...idle, status: 'To Do', stage: '', can: { begin: true } })
+  const epic = row(EPIC, t(fixture, 'Rework the lessons'), {
+    ...idle,
+    epic: {
+      done: 1,
+      total: 6,
+      children: [
+        child('DEMO-105', 'Split the gate into two parts', {
+          status: 'In Progress',
+          mine: true,
+          working: true,
+          card: true,
+        }),
+        child('DEMO-121', 'Backfill the old lessons', { mine: true }),
+        child('DEMO-122', 'Show the lesson per customer'),
+        child('DEMO-123', 'Drop the old lesson table', { assignee: 'alice', blocked_by: ['DEMO-105', 'DEMO-121'] }),
+        child('DEMO-124', 'Count the lessons', { assignee: 'alice' }),
+        child('DEMO-115', 'Add the lesson index', { status: 'Released', mine: true, done: true }),
+      ],
+    },
+  })
+  const [progress, todo, ...groups] = b.groups
+  return {
+    ...b,
+    groups: [
+      { name: 'Epics', open: true, tasks: [epic] },
+      {
+        ...progress,
+        tasks: [
+          ...progress.tasks,
+          row('NOTASK-3', t(fixture, 'Tidy the local scripts'), { url: '', no_card: true, planner: false, workers: 0 }),
+        ],
+      },
+      {
+        ...todo,
+        tasks: [
+          ...todo.tasks,
+          ready('DEMO-121', 'Backfill the old lessons'),
+          ready('DEMO-122', 'Show the lesson per customer'),
+        ],
+      },
+      ...groups,
+    ],
+    open_epics: [
+      { key: 'DEMO-210', summary: 'Poster limits per customer', status: 'To Do', can: { start: true } },
+      {
+        key: 'DEMO-211',
+        summary: 'Lesson archive',
+        status: 'Backlog',
+        can: {},
+        url: 'https://jira.example/browse/DEMO-211',
+      },
+    ],
+    task_queue: [
+      {
+        key: 'DEMO-130',
+        url: 'https://jira.example/browse/DEMO-130',
+        summary: t(fixture, 'Raise the poster limit'),
+        status: 'To Do',
+        priority: 'High',
+        updated: ago(7200),
+        card: false,
+      },
+      { key: 'DEMO-131', summary: 'Log the skipped posters', status: 'Backlog', updated: ago(12000), card: false },
+    ],
+    areas: [
+      {
+        ...leaderCard(b, 'foreman'),
+        runs: [
+          {
+            id: 31,
+            area: 'foreman',
+            kind: 'deep',
+            started: ago(130),
+            ended: ago(120),
+            result: fixture === 'failing' ? 'timeout' : 'clean',
+            output: { result: 'clean', report: t(fixture, 'Every task moves; none waits longer than a day.') },
+            outcome: {},
+          },
+        ],
+      },
+    ],
+    leaders: [
+      {
+        role: 'foreman',
+        name: 'Foreman',
+        intake: true,
+        slots: 4,
+        used: 2,
+        busy: 1,
+        cards: [],
+        next: [
+          { kind: 'job', name: 'stuck tasks', does: 'Looks for a task that stopped moving', at: ago(-12) },
+          { kind: 'deep', name: 'deep pass', does: 'Reads its zone and reports what is off', at: ago(-90) },
+        ],
+      },
+    ],
+  }
 }
 
 const CARD = [

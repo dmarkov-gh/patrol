@@ -1,33 +1,35 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"maps"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
-	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"patrol/internal/bus"
 	"patrol/internal/features"
 	"patrol/internal/journal"
 	"patrol/internal/remote"
 	"patrol/internal/remote/remotetest"
 	"patrol/internal/store"
-	"patrol/internal/tracker"
 )
 
-const otherToken = "tok-other"
+const (
+	otherToken = "tok-other"
+	pngHead    = "\x89PNG\r\n\x1a\n"
+)
 
 // phoneRig is a server with the phones of phoneToken and otherToken paired on serve, each with its passkey in keys; each
 // request comes by the transport of side, a minute after the last.
@@ -60,14 +62,15 @@ func phoneSeeded(t *testing.T) *phoneRig {
 
 	task, id, ids := features.Field("task", features.ArgTask), features.Field("id", features.ArgID), features.Field("ids", features.ArgIDs)
 	rig.s.SetModules([]features.Command{
-		features.PageCommand(cmdDeliveryRead, ids).OnTailnet(),
-		features.PageCommand(cmdReviewSeen, ids).OnTailnet(),
-		features.PageCommand(cmdSeen, task, features.Field("upto", features.ArgID).Opt()).OnTailnet(),
-		features.PageCommand(cmdDesignApprove, task, features.Field("hash", features.ArgDigest).Opt()).OnTailnet(),
+		features.PageCommand(cmdDeliveryRead, ids),
+		features.PageCommand(cmdReviewSeen, ids),
+		features.PageCommand(cmdSeen, task, features.Field("upto", features.ArgID).Opt()),
 		features.PageCommand(cmdAreaAsk, id, features.Enum(actAnswer, "done", "refused", "reply"),
-			features.Field("text", features.ArgText).Opt()).OnTailnet(),
-		features.PageCommand("unchecked").OnTailnet(),
-		features.PageCommand("sample-recheck"),
+			features.Field("text", features.ArgText).Opt()),
+		features.PageCommand("unchecked"),
+		features.PageCommand(cmdFeature, features.Enum("state", "on", "off"), features.Field("name", features.ArgSlug)),
+		features.PageCommand("sample-recheck").MacOnly(),
+		features.PageCommand("remote-tailnet-on").MacOnly(),
 	}, nil)
 
 	now := time.Now()
@@ -96,6 +99,44 @@ func (rig *phoneRig) unsigned(t *testing.T, token, path string, form url.Values)
 	form.Set("t", rig.s.TailnetToken(rig.side.t.Name))
 
 	return rig.side.send(rig.s, rig.side.phone(t, http.MethodPost, path, form, deviceOfToken(token)))
+}
+
+// upload sends form with the page token and a PNG of pad more bytes under field, as one multipart body.
+func (rig *phoneRig) upload(t *testing.T, token, path string, form url.Values, field string, pad int) *httptest.ResponseRecorder {
+	t.Helper()
+
+	var body bytes.Buffer
+
+	mw := multipart.NewWriter(&body)
+	form = maps.Clone(form)
+	form.Set("t", rig.s.TailnetToken(rig.side.t.Name))
+
+	for name, values := range form {
+		for _, v := range values {
+			if err := mw.WriteField(name, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	part, err := mw.CreateFormFile(field, "shot.png")
+	if err == nil {
+		_, err = part.Write(append([]byte(pngHead), make([]byte, pad)...))
+	}
+
+	if err == nil {
+		err = mw.Close()
+	}
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := rig.side.phone(t, http.MethodPost, path, nil, deviceOfToken(token))
+	req.Body, req.ContentLength = io.NopCloser(&body), int64(body.Len())
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	return rig.side.send(rig.s, req)
 }
 
 // challenge asks for the challenge of posting form to path.
@@ -169,12 +210,6 @@ func passkeyAnswerOf(t *testing.T, w *httptest.ResponseRecorder) passkeyAnswer {
 	return a
 }
 
-func (rig *phoneRig) command(t *testing.T, cmd, args string) *httptest.ResponseRecorder {
-	t.Helper()
-
-	return rig.post(t, phoneToken, "/patrol/"+cmd, url.Values{"args": {args}})
-}
-
 type actEventPayload struct {
 	Action  string `json:"action"`
 	Target  string `json:"target"`
@@ -233,31 +268,24 @@ func (rig *phoneRig) last(t *testing.T, kind string) (actEventPayload, bool) {
 	return p, false
 }
 
+// Every page command and page action a paired phone signs reaches patrol and the journal; a Mac-only command does not.
 func TestPhoneCommands(t *testing.T) {
 	t.Parallel()
 
 	rig := phoneSeeded(t)
-	rig.desk.asks = map[int64]PhoneAsk{
-		1: {Open: true, Action: true},
-		2: {Open: true, Action: true, Command: "git rebase main"},
-		3: {Open: true, Action: true, Bind: "before:code", Item: 7},
-		4: {Open: true, Task: "DEMO-1"},
-	}
-
-	hash := strings.Repeat("0a", 32)
 
 	for _, c := range []struct{ cmd, args, ran, target string }{
 		{cmdDeliveryRead, `{"ids":[4,5]}`, "delivery-read 4 5", "delivery:4 delivery:5"},
 		{cmdReviewSeen, `{"ids":[7]}`, "review-seen 7", "review:7"},
-		{cmdSeen, `{"task":"DEMO-1","upto":12}`, "seen DEMO-1 12", "task:DEMO-1"},
-		{cmdDesignApprove, `{"task":"DEMO-1","hash":"` + hash + `"}`, "design-approve DEMO-1 " + hash, "task:DEMO-1"},
-		{cmdAreaAsk, `{"id":2,"answer":"refused"}`, "area-ask 2 refused", "ask:2"},
-		{cmdAreaAsk, `{"id":3,"answer":"reply","text":"not yet"}`, "area-ask 3 reply -- not yet", "ask:3"},
-		{cmdAreaAsk, `{"id":1,"answer":"done"}`, "area-ask 1 done", "ask:1"},
+		{cmdSeen, `{"task":"DEMO-1"}`, "seen DEMO-1", "task:DEMO-1"},
+		{cmdAreaAsk, `{"id":4,"answer":"done"}`, "area-ask 4 done", "ask:4"},
+		{"unchecked", `{}`, "unchecked", ""},
+		{cmdFeature, `{"state":"off","name":"reviews"}`, "feature off reviews", ""},
 	} {
-		rig.wantUnsigned(t, "/patrol/"+c.cmd, url.Values{"args": {c.args}})
+		form := url.Values{"args": {c.args}}
+		rig.wantUnsigned(t, "/patrol/"+c.cmd, form)
 
-		w := rig.command(t, c.cmd, c.args)
+		w := rig.post(t, phoneToken, "/patrol/"+c.cmd, form)
 		if w.Code != http.StatusOK || len(rig.ran) != 1 || rig.ran[0] != c.ran {
 			t.Errorf("%s %s: %d %q, ran %q, want %q", c.cmd, c.args, w.Code, w.Body.String(), rig.ran, c.ran)
 		}
@@ -269,271 +297,83 @@ func TestPhoneCommands(t *testing.T) {
 		}
 	}
 
-	for _, c := range []struct{ cmd, args string }{
-		{cmdSeen, `{"task":"DEMO-1"}`},
-		{cmdDesignApprove, `{"task":"DEMO-1"}`},
-		{cmdDesignApprove, `{"task":"DEMO-1","hash":"-"}`},
-		{cmdAreaAsk, `{"id":2,"answer":"done"}`},
-		{cmdAreaAsk, `{"id":3,"answer":"done"}`},
-		{cmdAreaAsk, `{"id":4,"answer":"done"}`},
-		{cmdAreaAsk, `{"id":9,"answer":"done"}`},
-		{cmdAreaAsk, `{"id":1,"answer":"reply","text":"` + strings.Repeat("a", phoneText+1) + `"}`},
-		{"unchecked", `{}`},
-	} {
-		w := rig.command(t, c.cmd, c.args)
-		if w.Code != http.StatusForbidden || len(rig.ran) > 0 {
-			t.Errorf("%s %s: %d %q, ran %q, want a refusal", c.cmd, c.args, w.Code, w.Body.String(), rig.ran)
-		}
-
-		rig.wantRefused(t, remote.RefusedAction)
-	}
-
-	if w := rig.command(t, "sample-recheck", `{}`); w.Code != http.StatusForbidden || len(rig.ran) > 0 {
-		t.Errorf("a command off the tailnet: %d %q, ran %q, want a refusal", w.Code, w.Body.String(), rig.ran)
-	}
-}
-
-func TestPhoneAnswers(t *testing.T) {
-	t.Parallel()
-
-	options := func(actions ...string) bus.QuestionBlock {
-		q := bus.QuestionBlock{Text: "?", Free: true, Options: []bus.Option{{Key: "plain", Label: "plain"}}}
-		for _, a := range actions {
-			q.Options = append(q.Options, bus.Option{Key: a, Label: a, Action: a})
-		}
-
-		return q
-	}
-	all := options(tracker.ActApprove, tracker.ActReply, tracker.ActDrop, tracker.ActContinue, tracker.ActAccept, tracker.ActShip,
-		tracker.ActPost)
-	land := options(tracker.ActLand, tracker.ActReply, tracker.ActDrop)
-	land.Options = append(land.Options, bus.Option{Key: "Land and reload", Label: "reload", Action: tracker.ActLand, Switch: true})
-	required := options(tracker.ActLand)
-	required.Options = append(required.Options, bus.Option{Key: "Land and reload", Label: "reload", Action: tracker.ActLand, Switch: true,
-		On: true, Required: true})
-
-	rig := phoneSeeded(t)
-	rig.desk.asks = map[int64]PhoneAsk{
-		11: {Item: 7, Kind: tracker.KindIssue, Step: tracker.StepGroom, Open: true, Question: all},
-		12: {Item: 7, Kind: tracker.KindIssue, Step: tracker.StepMockup, Open: true, Question: all},
-		13: {Item: 7, Kind: tracker.KindIssue, Step: tracker.StepReview, Open: true, Question: all},
-		14: {Item: 7, Kind: tracker.KindIssue, Step: tracker.StepGroom, Question: all},
-		15: {Item: 7, Open: true, Action: true},
-		16: {Item: 7, Kind: tracker.KindIssue, Step: tracker.StepReview, Open: true, Question: land},
-		17: {Item: 7, Kind: tracker.KindIssue, Step: tracker.StepReview, Open: true, Question: land},
-		18: {Item: 7, Kind: tracker.KindIssue, Step: tracker.StepReview, Open: true, Question: required},
-		19: {Item: 8, Kind: tracker.KindPart, Step: tracker.StepReview, Open: true, Question: all},
-		21: {Task: "DEMO-1", Open: true, Question: all},
-	}
-	rig.desk.lands = map[int64]PhoneLand{16: {Tree: "t1"}, 17: {Refused: "the change touches app/internal/web/"}, 18: {Tree: "t1"}}
-
-	mockup := tracker.ItemView{ID: 7, Kind: tracker.KindIssue, State: tracker.StateAsking,
-		Steps: []tracker.Step{{ID: 70, Step: tracker.StepMockup, Ended: 1}}, Asks: []tracker.Ask{{ID: 12, Step: 70}},
-		Artifacts: []tracker.Artifact{
-			{ID: 1, Item: 7, Step: 70, Kind: tracker.ArtMockup, Path: storedFileOf(t, "after.png", pngBytes)},
-			{ID: 2, Item: 7, Step: 70, Kind: tracker.ArtShot, Path: storedFileOf(t, "before.jpg", jpegBytes)},
-		}}
-	rig.desk.views = map[int64]tracker.ItemView{7: mockup}
-
-	shots, err := shotsHash(&mockup, 70)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	const (
-		item = "/patrol/api/ask/"
-		task = "/patrol/api/task/DEMO-1/ask/"
-		said = "keep the secret retry"
-	)
-
-	long := strings.Repeat("ж", phoneText)
-
-	seen := url.Values{"shots": {shots}}
-
 	for _, c := range []struct {
-		path, option, text, target string
-		shown                      url.Values
-		desk                       string
+		path, action, target string
+		form                 url.Values
 	}{
-		{item + "11", tracker.ActApprove, "", "ask:11", nil, ""},
-		{item + "11", tracker.ActReply, said, "ask:11", nil, ""},
-		{item + "12", tracker.ActApprove, "", "ask:12", seen, `answer 12 approve ""`},
-		{item + "12", tracker.ActReply, said, "ask:12", seen, `answer 12 reply "` + said + `"`},
-		{item + "13", tracker.ActReply, said, "ask:13", nil, `answer 13 reply "` + said + `"`},
-		{item + "13", tracker.ActContinue, "", "ask:13", nil, `answer 13 continue ""`},
-		{item + "16", tracker.ActLand, "", "ask:16", url.Values{"tree": {"t1"}}, "land 16 land t1"},
-		{task + "21", "plain", "", "task:DEMO-1", nil, ""},
-		{task + "21", "", said, "task:DEMO-1", nil, ""},
-		{task + "21", "", long, "task:DEMO-1", nil, ""},
+		{"/patrol/api/ask/11", actAnswer, "ask:11", url.Values{"key": {"A"}, "text": {"secret"}}},
+		{"/patrol/api/task/DEMO-1/ask/21", actAnswer, "task:DEMO-1", url.Values{"key": {""}, "text": {"secret"}}},
+		{issueNewPath, actNewIssue, "issue:9", url.Values{"kind": {"bug"}, "text": {"secret"}}},
+		{"/patrol/api/issue/7/comment", actComment, "issue:7", url.Values{"text": {"secret"}}},
 	} {
-		form := url.Values{"key": {c.option}, "text": {c.text}}
-		maps.Copy(form, c.shown)
-		rig.wantUnsigned(t, c.path, form)
-
-		w := rig.post(t, phoneToken, c.path, form)
-		if w.Code != http.StatusOK || len(rig.desk.said) != 1 || c.desk != "" && rig.desk.said[0] != c.desk {
-			t.Errorf("%s %s: %d %q, desk %q", c.path, c.option, w.Code, w.Body.String(), rig.desk.said)
+		if w := rig.post(t, phoneToken, c.path, c.form); w.Code != http.StatusOK || len(rig.desk.said) == 0 {
+			t.Errorf("%s: %d %q, desk %q", c.path, w.Code, w.Body.String(), rig.desk.said)
 		}
 
 		rig.desk.said = nil
 
-		acts := 0
-
 		for _, e := range rig.j.events {
-			if e.Kind == remote.KindAct {
-				acts++
-			}
-		}
-
-		if acts != 1 {
-			t.Errorf("%s %s: %d events of the phone's act, want one", c.path, c.option, acts)
-		}
-
-		// The answer opened no window: the same form needs its own assertion.
-		events := rig.j.events
-		rig.wantUnsigned(t, c.path, form)
-		rig.j.events = events
-
-		if !slices.ContainsFunc(rig.j.events, func(e journal.Event) bool { return e.Kind == "act.answer" }) {
-			t.Errorf("%s %s: no act.answer in %+v", c.path, c.option, rig.j.events)
-		}
-
-		for _, e := range rig.j.events {
-			if e.Kind == remote.KindAct && c.text != "" && strings.Contains(e.Text+string(e.Payload), c.text) {
+			if e.Kind == remote.KindAct && strings.Contains(e.Text+string(e.Payload), "secret") {
 				t.Errorf("%s: the event holds the text", c.path)
 			}
 		}
 
-		rig.wantAct(t, actAnswer, c.target, answerOK)
+		rig.wantAct(t, c.action, c.target, answerOK)
 	}
 
-	for _, c := range []struct{ path, option, text string }{
-		{item + "11", tracker.ActDrop, ""},
-		{item + "11", "plain", ""},
-		{item + "11", "unknown", ""},
-		{item + "11", tracker.ActReply, long + "ж"},
-		{item + "11", tracker.ActContinue, ""},
-		{item + "12", tracker.ActApprove, ""},
-		{item + "12", tracker.ActReply, said},
-		{item + "13", tracker.ActApprove, ""},
-		{item + "13", tracker.ActDrop, ""},
-		{item + "13", tracker.ActAccept, ""},
-		{item + "13", tracker.ActShip, ""},
-		{item + "13", tracker.ActPost, ""},
-		{item + "16", tracker.ActLand, ""},
-		{item + "16", tracker.ActReply, said},
-		{item + "16", tracker.ActDrop, ""},
-		{item + "16", "Land and reload", ""},
-		{item + "17", tracker.ActLand, ""},
-		{item + "18", tracker.ActLand, ""},
-		{item + "18", "Land and reload", ""},
-		{item + "19", tracker.ActReply, said},
-		{item + "14", tracker.ActApprove, ""},
-		{item + "15", tracker.ActApprove, ""},
-		{item + "21", "plain", ""},
-		{item + "99", tracker.ActApprove, ""},
-		{"/patrol/api/task/DEMO-2/ask/21", "plain", ""},
-		{task + "11", tracker.ActApprove, ""},
-		{task + "15", "", said},
-		{task + "21", tracker.ActLand, ""},
-		{task + "21", tracker.ActShip, ""},
-		{task + "21", tracker.ActPost, ""},
-		{task + "21", tracker.ActDrop, ""},
-		{task + "21", "unknown", ""},
-		{task + "21", "", long + "ж"},
-	} {
-		w := rig.post(t, phoneToken, c.path, url.Values{"key": {c.option}, "text": {c.text}})
-		if w.Code != http.StatusForbidden || len(rig.desk.said) > 0 {
-			t.Errorf("%s %q: %d %q, desk %q, want a refusal", c.path, c.option, w.Code, w.Body.String(), rig.desk.said)
-		}
-
-		rig.wantRefused(t, remote.RefusedAction)
+	if w := rig.post(t, phoneToken, "/patrol/sample-recheck", url.Values{"args": {`{}`}}); !refusedEntry(w) || len(rig.ran) > 0 {
+		t.Errorf("a Mac-only command: %d %q, ran %q, want a refusal", w.Code, w.Body.String(), rig.ran)
 	}
 
-	rig.wantMoved(t, item, shots)
+	off := url.Values{"args": {`{"state":"off","name":"remote"}`}}
+	if w := rig.post(t, phoneToken, "/patrol/"+cmdFeature, off); w.Code != http.StatusForbidden || len(rig.ran) > 0 {
+		t.Errorf("turning remote off: %d %q, ran %q, want a refusal", w.Code, w.Body.String(), rig.ran)
+	}
+
+	rig.wantAct(t, cmdFeature, "", actRefused)
 }
 
-// wantMoved fails unless a form whose shots or tree are not what stands now is refused as moved, and reaches no desk.
-func (rig *phoneRig) wantMoved(t *testing.T, item, shots string) {
-	t.Helper()
-
-	refused := func(name, ask string, form url.Values, moved bool) {
-		t.Helper()
-
-		w := rig.post(t, phoneToken, item+ask, form)
-
-		var a PhoneRefusedReply
-		if err := json.Unmarshal(w.Body.Bytes(), &a); err != nil {
-			t.Fatal(err)
-		}
-
-		if w.Code != http.StatusForbidden || a.Moved != moved || len(rig.desk.said) > 0 {
-			t.Errorf("%s: %d %+v, desk %q; want a refusal, moved %t", name, w.Code, a, rig.desk.said, moved)
-		}
-
-		rig.wantRefused(t, remote.RefusedAction)
-	}
-
-	approve := url.Values{"key": {tracker.ActApprove}, "text": {""}, "shots": {shots}}
-
-	refused("another tree", "16", url.Values{"key": {tracker.ActLand}, "tree": {"t0"}}, true)
-	refused("a refused land", "17", url.Values{"key": {tracker.ActLand}, "tree": {"t1"}}, false)
-	refused("a land that must reload", "18", url.Values{"key": {tracker.ActLand}, "tree": {"t1"}}, false)
-
-	path := rig.desk.views[7].Artifacts[1].Path
-	for name, body := range map[string]string{"a changed shot": jpegBytes + "1", "a shot of another type": gifBytes} {
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		refused(name, "12", approve, true)
-	}
-
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-
-	refused("a lost file", "12", approve, true)
-
-	v := rig.desk.views[7]
-	v.Artifacts = v.Artifacts[:1]
-	rig.desk.views[7] = v
-
-	refused("a missing shot", "12", approve, true)
-
-	v.Artifacts = nil
-	rig.desk.views[7] = v
-
-	refused("no shots", "12", url.Values{"key": {tracker.ActApprove}, "shots": {""}}, true)
-}
-
+// A phone's files reach the upload paths alone, under the desktop's cap.
 func TestPhoneMultipart(t *testing.T) {
 	t.Parallel()
 
 	rig := phoneSeeded(t)
-	rig.desk.asks = map[int64]PhoneAsk{
-		11: {Item: 7, Kind: tracker.KindIssue, Step: tracker.StepGroom, Open: true,
-			Question: bus.QuestionBlock{Text: "?", Options: []bus.Option{{Key: "Go", Label: "Go", Action: tracker.ActApprove}}}},
-		21: {Task: "DEMO-1", Open: true, Question: bus.QuestionBlock{Text: "?", Free: true}},
+	now := time.Now()
+
+	rig.windowed(time.Hour, func() time.Time { return now })
+	rig.open(t, phoneToken, phonePost{"/patrol/" + cmdDeliveryRead, url.Values{"args": {`{"ids":[4]}`}}})
+
+	for _, c := range []struct {
+		path, field string
+		form        url.Values
+		said        string
+	}{
+		{issueNewPath, "image", url.Values{"kind": {"bug"}, "text": {"see"}}, `phone issue bug "see" 1 0`},
+		{"/patrol/api/issue/7/comment", "doc", url.Values{"text": {"see"}}, `phone comment 7 "see" 0 1`},
+	} {
+		if w := rig.upload(t, phoneToken, c.path, c.form, c.field, 0); w.Code != http.StatusOK || len(rig.desk.said) != 1 ||
+			rig.desk.said[0] != c.said {
+			t.Errorf("%s: %d %q, desk %q", c.path, w.Code, w.Body.String(), rig.desk.said)
+		}
+
+		rig.desk.said = nil
 	}
 
-	for _, path := range []string{"/patrol/api/ask/11", "/patrol/api/task/DEMO-1/ask/21", issueNewPath, "/patrol/api/issue/7/comment"} {
-		for _, kind := range []string{"multipart/form-data; boundary=x", " Multipart/Form-Data; boundary=x"} {
-			req := phone(t, http.MethodPost, path, url.Values{"t": {rig.s.TailnetToken(remote.TransportServe)}, "key": {"Go"}, "text": {"yes"}},
-				&http.Cookie{Name: deviceCookie, Value: phoneToken}) //nolint:gosec // a request cookie
-			req.Header.Set("Content-Type", kind)
+	if w := rig.upload(t, phoneToken, "/patrol/"+cmdDeliveryRead, url.Values{"args": {`{"ids":[4]}`}}, "image", 0); w.Code != http.StatusForbidden ||
+		len(rig.ran) > 0 {
+		t.Errorf("files to a command: %d %q, ran %q", w.Code, w.Body.String(), rig.ran)
+	}
 
-			if w := onTailnet(rig.s, req); w.Code != http.StatusForbidden {
-				t.Errorf("%s as %s: %d %q", path, kind, w.Code, w.Body.String())
-			}
+	rig.wantRefused(t, remote.RefusedAction)
 
-			rig.wantRefused(t, remote.RefusedAction)
-		}
+	big := url.Values{"kind": {"bug"}, "text": {"see"}}
+	if w := rig.upload(t, phoneToken, issueNewPath, big, "image", maxIssueUpload); w.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("an upload over the cap: %d %q", w.Code, w.Body.String())
+	}
 
-		big := url.Values{"key": {"Go"}, "text": {"yes"}, "pad": {strings.Repeat("a", phoneBody)}}
-		if w := rig.post(t, phoneToken, path, big); w.Code == http.StatusOK {
-			t.Errorf("%s over the body cap: %d", path, w.Code)
-		}
+	pad := url.Values{"args": {`{"ids":[4]}`}, "pad": {strings.Repeat("a", phoneBody)}}
+	if w := rig.unsigned(t, phoneToken, "/patrol/"+cmdDeliveryRead, pad); w.Code == http.StatusOK {
+		t.Errorf("a form over the body cap: %d", w.Code)
 	}
 
 	if len(rig.desk.said) > 0 {
@@ -552,12 +392,7 @@ func TestPhoneLimit(t *testing.T) {
 	read := url.Values{"args": {`{"ids":[4]}`}}
 
 	for i := range phoneActs {
-		path, want := "/patrol/"+cmdDeliveryRead, http.StatusOK
-		if i%2 == 1 {
-			path, want = "/patrol/unchecked", http.StatusForbidden
-		}
-
-		if w := rig.post(t, phoneToken, path, read); w.Code != want {
+		if w := rig.post(t, phoneToken, "/patrol/"+cmdDeliveryRead, read); w.Code != http.StatusOK {
 			t.Errorf("action %d: %d %q", i+1, w.Code, w.Body.String())
 		}
 	}
@@ -608,54 +443,6 @@ func TestPhoneLimit(t *testing.T) {
 	}
 }
 
-// phoneCommands are the built-in page commands the tailnet entry serves; the external tests install them.
-var phoneCommands []string
-
-// UsePhoneCommands installs the built-in page commands the tailnet entry serves.
-func UsePhoneCommands(names []string) { phoneCommands = names }
-
-func TestPhoneLevelsCoverEveryRoute(t *testing.T) {
-	t.Parallel()
-
-	levels := phoneLevels()
-	actions := slices.Clone(phoneCommands)
-	noAction := []string{"POST " + forgetPath, "POST " + claimPath, "POST " + pollPath, "POST " + webauthnOptionsPath,
-		"POST " + webauthnRegisterPath, "POST " + webauthnChallengePath}
-
-	for _, rt := range seeded(t).routes() {
-		if strings.HasPrefix(rt.pattern, "POST ") && rt.entries.Serves(features.EntryTailnet) && !slices.Contains(noAction, rt.pattern) {
-			actions = append(actions, rt.pattern)
-		}
-	}
-
-	if len(phoneCommands) == 0 || len(actions) == len(phoneCommands) {
-		t.Fatalf("actions %q of commands %q", actions, phoneCommands)
-	}
-
-	for _, name := range actions {
-		if _, ok := levels[name]; !ok {
-			t.Errorf("%s has no level in phoneLevels", name)
-		}
-	}
-
-	for name := range levels {
-		if !slices.Contains(actions, name) {
-			t.Errorf("phoneLevels has %s, which no phone posts", name)
-		}
-	}
-
-	if got, want := PhoneWindowCommands(), []string{cmdDeliveryRead, cmdReviewSeen, cmdSeen}; !slices.Equal(got, want) {
-		t.Errorf("window commands %q, want %q", got, want)
-	}
-
-	for path, want := range map[string]confirmLevel{"/patrol/" + cmdSeen: confirmWindow, "/patrol/unchecked": confirmAlways} {
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path+"?level=1", http.NoBody)
-		if got := levelOf(r, commandRoute); got != want {
-			t.Errorf("%s: level %d, want %d", path, got, want)
-		}
-	}
-}
-
 type phonePost struct {
 	path string
 	form url.Values
@@ -673,31 +460,40 @@ func (rig *phoneRig) windowed(length time.Duration, now func() time.Time) {
 	rig.s.SetDevices(d, rig.side.t)
 }
 
-// wantWindow fails unless the window of token stays open for left: then each read mark passes unsigned with its event,
-// else it is refused.
+// windowActions are a page command and each page action, as a phone posts them.
+func windowActions() []phonePost {
+	return []phonePost{
+		commandOf(cmdAreaAsk, `{"id":1,"answer":"refused"}`), commandOf("unchecked", `{}`),
+		{"/patrol/api/ask/11", url.Values{"key": {"A"}, "text": {""}}},
+		{"/patrol/api/task/DEMO-1/ask/21", url.Values{"key": {""}, "text": {"yes"}}},
+		{issueNewPath, url.Values{"kind": {"bug"}, "text": {"a new one"}}},
+		{"/patrol/api/issue/7/comment", url.Values{"text": {"a comment"}}},
+	}
+}
+
+// wantWindow fails unless the window of token stays open for left: then each action passes unsigned, a command with its
+// event, else it is refused.
 func (rig *phoneRig) wantWindow(t *testing.T, name, token string, left time.Duration) {
 	t.Helper()
 
-	code, ran := http.StatusForbidden, 0
+	code, done := http.StatusForbidden, 0
 	if left > 0 {
-		code, ran = http.StatusOK, 1
+		code, done = http.StatusOK, 1
 	}
 
-	for _, p := range []phonePost{
-		commandOf(cmdDeliveryRead, `{"ids":[4]}`), commandOf(cmdReviewSeen, `{"ids":[7]}`), commandOf(cmdSeen, `{"task":"DEMO-1","upto":12}`),
-	} {
+	for _, p := range append(windowActions(), commandOf(cmdDeliveryRead, `{"ids":[4]}`)) {
 		w := rig.unsigned(t, token, p.path, p.form)
-		if w.Code != code || len(rig.ran) != ran || w.Header().Get(confirmHeader) != strconv.Itoa(int(left.Seconds())) {
-			t.Errorf("%s: %s unsigned: %d %q, %s %q, ran %q", name, p.path, w.Code, w.Body.String(), confirmHeader,
-				w.Header().Get(confirmHeader), rig.ran)
+		if w.Code != code || len(rig.ran)+len(rig.desk.said) != done || w.Header().Get(confirmHeader) != strconv.Itoa(int(left.Seconds())) {
+			t.Errorf("%s: %s unsigned: %d %q, %s %q, ran %q, desk %q", name, p.path, w.Code, w.Body.String(), confirmHeader,
+				w.Header().Get(confirmHeader), rig.ran, rig.desk.said)
 		}
 
-		rig.ran = nil
+		rig.ran, rig.desk.said = nil, nil
 
 		if left == 0 {
 			rig.wantRefused(t, remote.RefusedPasskey)
-		} else if e, ok := rig.last(t, remote.KindAct); !ok || e.Outcome != actSent {
-			t.Errorf("%s: %s: event %+v", name, p.path, e)
+		} else if _, ok := rig.last(t, remote.KindAct); !ok {
+			t.Errorf("%s: %s: no event of the phone's act", name, p.path)
 		}
 	}
 
@@ -718,45 +514,57 @@ func (rig *phoneRig) open(t *testing.T, token string, p phonePost) {
 	rig.ran, rig.desk.said = nil, nil
 }
 
+func TestPhoneRunCallback(t *testing.T) {
+	t.Parallel()
+
+	rig := phoneSeeded(t)
+	now := time.Now()
+
+	var phoned []string
+
+	rig.s.OnPhoneRun(func(cmd, arg, _ string) { phoned = append(phoned, strings.TrimSpace(cmd+" "+arg)) })
+	rig.s.SetModules([]features.Command{features.PageCommand("chat", features.Field("text", features.ArgText).Opt())}, nil)
+	rig.windowed(time.Hour, func() time.Time { return now })
+
+	form := url.Values{"args": {`{}`}}
+	if w := rig.post(t, otherToken, "/patrol/chat", form); w.Code != http.StatusOK {
+		t.Fatalf("chat: %d %q", w.Code, w.Body.String())
+	}
+
+	if w := rig.upload(t, otherToken, chatNewPath, form, "doc", 0); w.Code != http.StatusOK {
+		t.Fatalf("chat/new: %d %q", w.Code, w.Body.String())
+	}
+
+	if len(phoned) != 2 || len(rig.ran) != 0 {
+		t.Fatalf("phone posts reached phone %q, loopback %q", phoned, rig.ran)
+	}
+
+	if code := postForm(t, rig.s, "chat/new", url.Values{"args": {`{}`}}); code != http.StatusOK {
+		t.Fatalf("loopback chat/new: %d", code)
+	}
+
+	if len(phoned) != 2 || len(rig.ran) != 1 {
+		t.Errorf("a loopback post reached phone %q, loopback %q", phoned, rig.ran)
+	}
+}
+
+// One accepted assertion opens the window in which every action of the phone passes unsigned, until it ends.
 func TestPhoneWindow(t *testing.T) {
 	t.Parallel()
 
-	const length = 10 * time.Minute
+	const length = 30 * time.Minute
 
 	rig := phoneSeeded(t)
-	rig.desk.asks = map[int64]PhoneAsk{
-		1: {Open: true, Action: true},
-		11: {Item: 7, Kind: tracker.KindIssue, Step: tracker.StepGroom, Open: true, Question: bus.QuestionBlock{Text: "?", Free: true, Options: []bus.Option{
-			{Key: "Go", Label: "Go", Action: tracker.ActApprove}, {Key: "Rework", Label: "Rework", Action: tracker.ActReply}}}},
-		21: {Task: "DEMO-1", Open: true, Question: bus.QuestionBlock{Text: "?", Free: true}},
-	}
-
 	now := time.Now()
 
 	rig.windowed(length, func() time.Time { return now })
-
-	refuse := commandOf(cmdAreaAsk, `{"id":1,"answer":"refused"}`)
-	always := []phonePost{
-		refuse, commandOf(cmdAreaAsk, `{"id":1,"answer":"reply","text":"not yet"}`), commandOf(cmdAreaAsk, `{"id":1,"answer":"done"}`),
-		commandOf(cmdDesignApprove, `{"task":"DEMO-1","hash":"`+strings.Repeat("0a", 32)+`"}`),
-		{"/patrol/api/ask/11", url.Values{"key": {"Go"}, "text": {""}}},
-		{"/patrol/api/ask/11", url.Values{"key": {"Rework"}, "text": {"smaller"}}},
-		{"/patrol/api/task/DEMO-1/ask/21", url.Values{"key": {""}, "text": {"yes"}}},
-		{issueNewPath, url.Values{"kind": {"bug"}, "text": {"a new one"}}},
-		{"/patrol/api/issue/7/comment", url.Values{"text": {"a comment"}}},
-	}
-
 	rig.wantWindow(t, "before", phoneToken, 0)
 
-	for _, p := range always {
+	for _, p := range windowActions() {
 		now = now.Add(length)
 
 		rig.open(t, phoneToken, p)
 		rig.wantWindow(t, "after "+p.path, phoneToken, length)
-
-		for _, again := range always {
-			rig.wantUnsigned(t, again.path, again.form)
-		}
 	}
 
 	rig.wantWindow(t, "another device", otherToken, 0)
@@ -777,6 +585,8 @@ func TestPhoneWindow(t *testing.T) {
 		form.Set(field, "")
 		rig.wantUnsigned(t, bad.path, form)
 	}
+
+	refuse := windowActions()[0]
 
 	rig.windowLimit(t, bad)
 	rig.windowCloses(t, refuse, length)
@@ -917,7 +727,6 @@ func TestPhonePasskey(t *testing.T) {
 	const fresh, late = "tok-fresh", "tok-late"
 
 	rig := phoneSeeded(t)
-	rig.desk.asks = map[int64]PhoneAsk{21: {Task: "DEMO-1", Open: true, Question: bus.QuestionBlock{Text: "?", Free: true}}}
 
 	addDevice(t, rig.db, fresh, 0, 0, false)
 	addDevice(t, rig.db, late, time.Hour, time.Hour, false)
@@ -928,8 +737,8 @@ func TestPhonePasskey(t *testing.T) {
 	refused := func(name string, w *httptest.ResponseRecorder, want error, reason string) {
 		t.Helper()
 
-		if a := passkeyAnswerOf(t, w); w.Code != http.StatusForbidden || a.Flash != want.Error() || len(rig.ran) > 0 {
-			t.Errorf("%s: %d %+v, ran %q", name, w.Code, a, rig.ran)
+		if a := passkeyAnswerOf(t, w); w.Code != http.StatusForbidden || a.Flash != want.Error() || len(rig.ran)+len(rig.desk.said) > 0 {
+			t.Errorf("%s: %d %+v, ran %q, desk %q", name, w.Code, a, rig.ran, rig.desk.said)
 		}
 
 		rig.wantRefused(t, reason)
@@ -938,7 +747,15 @@ func TestPhonePasskey(t *testing.T) {
 	path := "/patrol/" + cmdDeliveryRead
 	read, other := url.Values{"args": {`{"ids":[4]}`}}, url.Values{"args": {`{"ids":[5]}`}}
 
+	for _, get := range []string{"/patrol", "/patrol/api/task/DEMO-1", "/patrol/api/issue/5"} {
+		if w := rig.side.send(rig.s, rig.side.phone(t, http.MethodGet, get, nil, deviceOfToken(fresh))); w.Code != http.StatusOK {
+			t.Errorf("a read without a passkey: %s %d", get, w.Code)
+		}
+	}
+
 	refused("no passkey", rig.unsigned(t, fresh, path, read), remote.ErrNoPasskey, remote.RefusedNoPasskey)
+	refused("an issue without a passkey", rig.unsigned(t, fresh, issueNewPath, url.Values{"kind": {"bug"}, "text": {"x"}}),
+		remote.ErrNoPasskey, remote.RefusedNoPasskey)
 	refused("a challenge without a passkey", rig.post(t, fresh, path, read), remote.ErrNoPasskey, remote.RefusedNoPasskey)
 	refused("late", rig.register(t, late, as(nil)), remote.ErrPasskeyLate, remote.RefusedPasskey)
 	refused("no public key", rig.register(t, fresh, as(url.Values{fieldKey: {""}})), remote.ErrPasskeyKey, remote.RefusedPasskey)

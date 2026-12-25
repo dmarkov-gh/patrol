@@ -3,6 +3,7 @@ package cmux
 
 import (
 	"context"
+	"io"
 
 	"patrol/internal/cmux"
 )
@@ -35,19 +36,29 @@ func BrowseOpening(ctx context.Context, workspace, url, open string) error {
 	return cmux.BrowseOpening(ctx, workspace, url, open)
 }
 
-// CloseExtraTabs closes the workspace's tabs of url but one.
-func CloseExtraTabs(ctx context.Context, workspace, url string) (int, error) {
-	return cmux.CloseExtraTabs(ctx, workspace, url)
+// TabID is the surface id of the workspace's tab of url, empty when none.
+func TabID(ctx context.Context, workspace, url string) (string, error) {
+	return cmux.TabID(ctx, workspace, url)
 }
 
-// HasTab reports whether the workspace has a tab of url.
-func HasTab(ctx context.Context, workspace, url string) (bool, error) {
-	return cmux.HasTab(ctx, workspace, url)
+// CloseTab closes the workspace's tab of url, if it has one.
+func CloseTab(ctx context.Context, workspace, url string) error {
+	return cmux.CloseTab(ctx, workspace, url)
 }
 
-// EnsureDockPage shows page at url in the workspace's dock.
-func EnsureDockPage(ctx context.Context, workspace, page, url string) error {
+// EnsureDockPage shows page at url in the workspace's dock and returns that tab's id.
+func EnsureDockPage(ctx context.Context, workspace, page, url string) (string, error) {
 	return cmux.EnsureDockPage(ctx, workspace, page, url)
+}
+
+// FocusDockTab focuses a tab of the Dock.
+func FocusDockTab(ctx context.Context, surface string) error {
+	return cmux.FocusDockTab(ctx, surface)
+}
+
+// RekeyDock navigates the workspace's Dock tabs under page to key(URL).
+func RekeyDock(ctx context.Context, w io.Writer, workspace, page string, key func(string) string) error {
+	return cmux.RekeyDock(ctx, w, workspace, page, key)
 }
 
 // RightSidebar sets the right sidebar's mode.
@@ -92,14 +103,6 @@ func DockHasPage(ctx context.Context, workspace, page string) (bool, error) {
 
 // Workspaces lists the workspaces.
 func Workspaces(ctx context.Context) ([]Workspace, error) { return cmux.Workspaces(ctx) }
-
-// Named is the id of the workspace titled so, created without focus when there is none.
-func Named(ctx context.Context, title string) (string, error) { return cmux.Named(ctx, title) }
-
-// CloseWorkspace closes the workspace with its tabs.
-func CloseWorkspace(ctx context.Context, workspace string) error {
-	return cmux.CloseWorkspace(ctx, workspace)
-}
 
 // Rename sets the workspace's title.
 func Rename(ctx context.Context, workspace, title string) error {

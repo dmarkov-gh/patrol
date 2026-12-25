@@ -2,7 +2,6 @@ package issueflow
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -75,14 +74,14 @@ func (h issueHooks) StepEnd(ctx context.Context, st *tracker.Step, end *tracker.
 	}
 
 	if err == nil {
-		refused, err = r.checkStepAsks(ctx, st, end)
+		err = r.checkStepAsks(ctx, st, end)
 	}
 
 	if err != nil {
 		return nil, err
 	}
 
-	refused = errors.Join(refused, engine.CheckQuestions(end))
+	refused = engine.CheckQuestions(end)
 	if err = r.Apply(ctx, st, tracker.KindIssue, end); err == nil {
 		r.fileStepAsks(ctx, st, tracker.KindIssue, end)
 	}

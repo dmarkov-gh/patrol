@@ -56,6 +56,23 @@ func TestNormalize(t *testing.T) {
 	if Verdict(kept) != VerdictNeedWork || Verdict(kept[1:]) != VerdictNeedWork || Verdict(kept[2:]) != VerdictApprove {
 		t.Errorf("verdicts %s %s %s", Verdict(kept), Verdict(kept[1:]), Verdict(kept[2:]))
 	}
+
+	here := Finding{Check: "correctness", Severity: SeverityShould, Path: "a.go", Line: 3, Text: "nil", Confidence: 90}
+	away := Finding{Check: "correctness", Severity: SeverityBlocker, Path: "a.go", Line: 3, Text: "log", Confidence: 90,
+		Verified: true, Routed: "docs"}
+	nit, filed := away, away
+	nit.Severity, filed.Severity, filed.Instruction = SeverityNit, SeverityNit, 7
+	nit.Instruction = 7
+
+	kept, _, err = Normalize(ModePart, []Finding{here, away, filed}, okAll(ModePart, "correctness"))
+	if want := []Finding{here, nit}; err != nil || !reflect.DeepEqual(kept, want) {
+		t.Errorf("part kept %+v %v\nwant %+v", kept, err, want)
+	}
+
+	kept, _, err = Normalize(ModeIssue, []Finding{filed}, okAll(ModeIssue, "correctness"))
+	if err != nil || len(kept) != 1 || kept[0].Routed != "" || kept[0].Instruction != 0 {
+		t.Errorf("issue kept %+v %v, want the route cleared", kept, err)
+	}
 }
 
 func TestVerdict(t *testing.T) {
@@ -89,11 +106,37 @@ func TestOutsidePlanBlocks(t *testing.T) {
 	t.Parallel()
 
 	p := Plan{Files: []File{{Path: "a.go", Op: OpChange}, {Path: "old.go", Op: OpRename, To: "new.go"}}}
-	out := Outside([]string{"a.go", "new.go", "old.go", "extra.go"}, p.Paths(), nil)
+	out := Outside([]string{"a.go", "new.go", "old.go", "extra.go"}, p.Paths(), nil, anyFile)
 
 	if len(out) != 1 || out[0].Path != "extra.go" || out[0].Check != CheckPlan || !out[0].Verified ||
-		Outside([]string{"x.go"}, nil, nil) != nil {
+		Outside([]string{"x.go"}, nil, nil, anyFile) != nil {
 		t.Fatalf("outside %+v", out)
+	}
+}
+
+func anyFile(string) bool { return true }
+
+func TestOutsideCoversPlannedDir(t *testing.T) {
+	t.Parallel()
+
+	const refused = "src/guarded.go"
+
+	coverable := func(f string) bool { return f != refused }
+	changed := []string{"src/a.go", "src/b/c/d.go", "srcx/a.go", refused}
+
+	for _, dir := range []string{"src", "src/"} {
+		var got []string
+		for _, f := range Outside(changed, []string{dir}, nil, coverable) {
+			got = append(got, f.Path)
+		}
+
+		if want := []string{"srcx/a.go", refused}; !slices.Equal(got, want) {
+			t.Errorf("%s: outside %q, want %q", dir, got, want)
+		}
+	}
+
+	if out := Outside([]string{refused}, []string{"src", refused}, nil, coverable); out != nil {
+		t.Errorf("named exactly: %+v", out)
 	}
 }
 
@@ -123,7 +166,7 @@ func TestOutsideMatchesMigrationStamp(t *testing.T) {
 	planned := []string{dir + "20261111130000_area_run_item.sql", "migrations/20261111_120000_x.sql"}
 	changed := []string{dir + "20261111152137_area_run_item.sql", "migrations/20261111_151751_x.sql"}
 
-	if out := Outside(changed, planned, nil); out != nil {
+	if out := Outside(changed, planned, nil, anyFile); out != nil {
 		t.Errorf("stamp only: %+v", out)
 	}
 }
@@ -134,7 +177,7 @@ func TestOutsideMatchesMigrationPlaceholder(t *testing.T) {
 	const dir = "app/internal/store/migrations/"
 
 	for _, name := range []string{"<timestamp>_x.sql", "<new timestamp>_x.sql", "<new>_x.sql", "YYYYMMDDHHMMSS_x.sql"} {
-		if out := Outside([]string{dir + "20261114184439_x.sql"}, []string{dir + name}, nil); out != nil {
+		if out := Outside([]string{dir + "20261114184439_x.sql"}, []string{dir + name}, nil, anyFile); out != nil {
 			t.Errorf("%s: %+v", name, out)
 		}
 	}
@@ -153,7 +196,7 @@ func TestOutsideBlocksPlaceholderOtherMigration(t *testing.T) {
 		{dir + "<timestamp>_x.sql", dir + "<timestamp>_x.sql"},
 	} {
 		if tc.changed != tc.planned {
-			if out := Outside([]string{tc.changed}, []string{tc.planned}, nil); len(out) != 1 {
+			if out := Outside([]string{tc.changed}, []string{tc.planned}, nil, anyFile); len(out) != 1 {
 				t.Errorf("%s: %+v", tc.changed, out)
 			}
 		}
@@ -169,7 +212,7 @@ func TestOutsideBlocksOtherMigration(t *testing.T) {
 
 	for _, f := range []string{dir + "20261111160000_other.sql", "other/dir/20261111152137_area_run_item.sql",
 		dir + "area_run_item.sql"} {
-		if out := Outside([]string{f}, planned, nil); len(out) != 1 {
+		if out := Outside([]string{f}, planned, nil, anyFile); len(out) != 1 {
 			t.Errorf("%s: %+v", f, out)
 		}
 	}
@@ -185,13 +228,13 @@ func TestOutsideSkipsDerivedFiles(t *testing.T) {
 		"tests/a.php", "src/__tests__/a.ts", "src/FooTest.php", "x.spec.ts", "pkg/test_a.py", "pkg/a_test.py",
 		"composer.lock", "yarn.lock", "pnpm-lock.yaml", "poetry.lock", "uv.lock"}
 
-	if out := Outside(derived, planned, gen); out != nil {
+	if out := Outside(derived, planned, gen, anyFile); out != nil {
 		t.Errorf("derived files: %+v", out)
 	}
 
 	blocked := []string{"ui/src/api/web.ts", "app/go.mod", "src/Foo.php", "src/Contest.php", "src/test", "latest/a.php",
 		"pkg/test_a.txt"}
-	if out := Outside(blocked, planned, nil); len(out) != len(blocked) {
+	if out := Outside(blocked, planned, nil, anyFile); len(out) != len(blocked) {
 		t.Errorf("no tygo config, not tests: %+v", out)
 	}
 }
@@ -202,7 +245,7 @@ func TestOutsideSkipsKitDoc(t *testing.T) {
 	const catalog, other = "ui/src/features/page/catalog.ts", "docs/ui/design.md"
 
 	gen := Generated(fstest.MapFS{"app/tygo.yaml": {}})
-	out := Outside([]string{catalog, "docs/ui/kit.md", other}, []string{catalog}, gen)
+	out := Outside([]string{catalog, "docs/ui/kit.md", other}, []string{catalog}, gen, anyFile)
 
 	if len(out) != 1 || out[0].Path != other {
 		t.Errorf("outside %+v, want only %s", out, other)
@@ -522,6 +565,11 @@ func TestSchema(t *testing.T) {
 		finding := s.Properties["findings"].Items.Properties
 		if !slices.Equal(finding["check"].Enum, Checks(mode)) {
 			t.Errorf("%s: checks %v", mode, finding["check"].Enum)
+		}
+
+		_, routed := finding["routed"]
+		if _, filed := finding["instruction"]; routed != (mode == ModePart) || filed != routed {
+			t.Errorf("%s: routed %t, instruction %t", mode, routed, filed)
 		}
 
 		if got := slices.Contains(finding["severity"].Enum, string(SeverityQuestion)); got != (mode == ModeMR) {

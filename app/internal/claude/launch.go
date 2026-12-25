@@ -23,15 +23,17 @@ const (
 	FlagAgent          = "--agent"
 	FlagPermissionMode = "--permission-mode"
 
-	bin          = "claude"
-	flagPrint    = "-p"
-	flagName     = "-n"
-	flagSettings = "--settings"
-	flagSchema   = "--json-schema"
-	flagDisallow = "--disallowedTools"
-	flagFormat   = "--output-format"
-	streamJSON   = "stream-json"
-	flagVerbose  = "--verbose"
+	bin           = "claude"
+	flagPrint     = "-p"
+	flagName      = "-n"
+	flagSettings  = "--settings"
+	flagSchema    = "--json-schema"
+	flagDisallow  = "--disallowedTools"
+	flagTools     = "--tools"
+	flagNoPersist = "--no-session-persistence"
+	flagFormat    = "--output-format"
+	streamJSON    = "stream-json"
+	flagVerbose   = "--verbose"
 )
 
 // Params are what a launch's caller resolved: Cause and Role, else the agent, pick the role-map row; MCP is the
@@ -92,10 +94,15 @@ func Narrow(argv []string, tools ...string) []string {
 	return slices.Insert(out, min(1, len(out)), flagDisallow, strings.Join(tools, ","))
 }
 
+// Only is argv with no built-in tool but tools and its conversation not kept on disk, the flags placed as Narrow's.
+func Only(argv []string, tools ...string) []string {
+	return slices.Insert(slices.Clone(argv), min(1, len(argv)), flagTools, strings.Join(tools, ","), flagNoPersist)
+}
+
 // Usage is the argv of the /usage probe run by path, claude when empty: no session, settings, MCP or tools.
 func Usage(path string) []string {
 	return []string{cmp.Or(path, bin), flagPrint, "/usage", flagFormat, streamJSON, flagVerbose, "--safe-mode",
-		"--strict-mcp-config", "--no-session-persistence", "--setting-sources", "", "--tools", ""}
+		"--strict-mcp-config", flagNoPersist, "--setting-sources", "", flagTools, ""}
 }
 
 // User is the argv of the user's own session on settings, then extra.

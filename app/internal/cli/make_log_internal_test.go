@@ -119,7 +119,7 @@ func TestRunLoggedPrintsPathFirst(t *testing.T) { //nolint:paralleltest // swaps
 	stdout := os.Stdout
 	os.Stdout = f
 
-	_, runErr := runLogged(t.Context(), makeQuiet{limit: time.Minute}, filepath.Join(dir, "steps"), nil,
+	_, runErr := runLogged(t.Context(), &makeQuiet{limit: time.Minute}, filepath.Join(dir, "steps"), nil,
 		[]string{"sh", "-c", `grep -q "^make log: " "$0"`, f.Name()})
 
 	os.Stdout = stdout
@@ -151,7 +151,7 @@ func TestMakeCheckerWritesStepLog(t *testing.T) { //nolint:paralleltest // swaps
 	stdout := os.Stdout
 	os.Stdout = w
 
-	_, runErr := runLogged(t.Context(), makeQuiet{limit: time.Minute}, dir, nil,
+	_, runErr := runLogged(t.Context(), &makeQuiet{limit: time.Minute}, dir, nil,
 		[]string{"sh", "-c", "echo noise; echo 'test result: ok. 2 passed; 0 failed'"})
 
 	os.Stdout = stdout

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"patrol/internal/preview"
 )
 
 func TestShiftRoutesListsMovedBlocks(t *testing.T) {
@@ -63,7 +65,7 @@ func TestShiftRoutesListsMovedBlocks(t *testing.T) {
 	}
 }
 
-// shiftPage fakes `page` and `document` for shiftScript: one panel `#a`, scripted by the milliseconds waited.
+// shiftPage fakes `page` and `document` for preview.ShiftScript: one panel `#a`, scripted by the milliseconds waited.
 const shiftPage = `let ms = 0
 const at = () => scene.findLast(s => s.from <= ms)
 globalThis.HTMLElement = class {}
@@ -108,7 +110,7 @@ func TestShiftScriptWaitsForData(t *testing.T) {
 	} {
 		code := "const loading = " + strconv.Quote(loading) + ", done = " + strconv.Quote(done) + "\n" +
 			"const scene = " + c.scene + "\n" + shiftPage +
-			strings.TrimSpace(shiftScript) + `({page: "", route: "", nonce: "n"})`
+			strings.TrimSpace(preview.ShiftScript) + `({page: "", route: "", nonce: "n"})`
 		cmd := exec.CommandContext(t.Context(), node, "--input-type=module")
 		cmd.Stdin = strings.NewReader(code)
 

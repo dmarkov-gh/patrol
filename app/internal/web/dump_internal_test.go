@@ -452,6 +452,52 @@ func TestDumpCarriesJobRuns(t *testing.T) {
 	}
 }
 
+func TestDumpCalls(t *testing.T) {
+	t.Parallel()
+
+	_, fixture := Preview(testRoles, testMan, testAreas)
+
+	calls, ok := fixture.(Calls)
+	if !ok {
+		t.Fatal("the preview desk serves no calls")
+	}
+
+	src := dumpServer(t)
+	src.OnCalls(calls)
+
+	d, err := src.Dump(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "dump.json")
+	if err = WriteDump(path, d); err != nil {
+		t.Fatal(err)
+	}
+
+	if d, err = ReadDump(path); err != nil {
+		t.Fatal(err)
+	}
+
+	_, desk := DumpPreview(d)
+
+	served, ok := desk.(Calls)
+	if !ok {
+		t.Fatal("the dump desk serves no calls")
+	}
+
+	page, err := served.Calls(t.Context(), &CallFilter{}, "", DefaultLimits().Window)
+	if err != nil || len(page.Entries) != DefaultLimits().Window || !reflect.DeepEqual(page.Entries, d.Calls.Entries) {
+		t.Fatalf("served %+v, %v, want the dump's %+v", page, err, d.Calls)
+	}
+
+	for i := range page.Entries {
+		if key := recordKey("call", strconv.FormatInt(page.Entries[i].ID, 10)); d.Records[key] == nil {
+			t.Errorf("the dump lacks record %s", key)
+		}
+	}
+}
+
 func TestDumpCarriesCheckRuns(t *testing.T) {
 	t.Parallel()
 
@@ -1042,6 +1088,14 @@ func checkDumpReviews(t *testing.T, d *Dump, desk Desk) {
 
 	if fx.Review("nope") != nil {
 		t.Error("a review the dump lacks was served")
+	}
+
+	if diff, err := desk.ReviewDiff(t.Context(), previewCutReview); err != nil || diff.Patch == "" || !diff.Truncated {
+		t.Errorf("the stored review diff: %+v, %v", diff, err)
+	}
+
+	if diff, err := desk.ReviewDiff(t.Context(), previewUnreadReview); !errors.Is(err, errNoDumpDiff) || diff != nil {
+		t.Errorf("a review diff the dump lacks: %+v, %v; want the no-diff error", diff, err)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"patrol/internal/journal"
+	"patrol/internal/macsleep"
 	"patrol/internal/proc"
 	"patrol/internal/store"
 	"patrol/internal/supervise"
@@ -72,6 +73,10 @@ type (
 		Fault string `json:"fault,omitempty"`
 		// AreaRun is the area run that took the deep request of a deep job's run; patrol fills it.
 		AreaRun int64 `json:"area_run,omitempty"`
+		// Slept is the seconds the Mac slept during the run, 0 below macsleep.Floor.
+		Slept int `json:"slept,omitempty"`
+
+		start time.Time
 	}
 
 	// Page is a page of one job's finished runs and the count of all of them.
@@ -93,6 +98,8 @@ type (
 		Spool string // the directory of the run directories
 		Now   func() time.Time
 		Sup   *supervise.Node // starts the reapers; nil only in a CLI process
+		// Slept is the time the Mac slept since a run's start; nil is macsleep.Since.
+		Slept func(time.Time) time.Duration
 	}
 
 	// Detached is an open run whose script runs on its own.
@@ -175,7 +182,7 @@ func reap(pid int) {
 // Watch follows the detached script of d until it ends, is killed at its deadline or is gone without an exit code,
 // and ends its row. An ended ctx returns the run with Ended 0 and kills nothing.
 func (s *Scripts) Watch(ctx context.Context, d *Detached) (Run, error) {
-	run := Run{ID: d.ID, Job: d.Job, Owner: d.Owner, Started: d.Started}
+	run := Run{ID: d.ID, Job: d.Job, Owner: d.Owner, Started: d.Started, start: time.Now()}
 
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
@@ -407,7 +414,7 @@ func (s *Scripts) Recent(ctx context.Context, jobs []string, n int) (map[string]
 
 // runColumns reads a lost run as ExitLost. A script job's id is `owner/name`; patrol's own jobs have no `/`.
 const runColumns = `id, job, owner, started, coalesce(ended, 0), CASE WHEN status = 'lost' THEN -1 ELSE exit END, fingerprint, fresh,
-	output, error FROM job_run`
+	output, error, slept FROM job_run`
 
 // Latest is the newest finished run of each of the jobs, by job.
 func (s *Scripts) Latest(ctx context.Context, jobs []string) ([]Run, error) {
@@ -492,6 +499,11 @@ func (r *Run) failedEvent() *journal.Event {
 	payload := map[string]any{"owner": r.Owner, "job": r.Job, "run": r.ID, "exit": r.Exit, "fingerprint": r.Fingerprint}
 	text := fmt.Sprintf("%s exit %d", r.Job, r.Exit)
 
+	if r.Slept > 0 {
+		payload["slept"] = r.Slept
+		text += fmt.Sprintf(" (Mac slept %ds)", r.Slept)
+	}
+
 	out := strings.TrimSpace(r.Output)
 	if r.Fault != "" {
 		payload["fault"] = r.Fault
@@ -509,6 +521,8 @@ func (r *Run) failedEvent() *journal.Event {
 
 // finish ends the run's row and, when the run is fresh, journals the failure, all in one transaction.
 func (s *Scripts) finish(ctx context.Context, run *Run, took time.Duration) error {
+	run.Slept = s.sleptDuring(run.start)
+
 	err := store.Tx(ctx, s.DB, func(ctx context.Context, tx *sql.Tx) error {
 		var last string
 
@@ -522,8 +536,8 @@ func (s *Scripts) finish(ctx context.Context, run *Run, took time.Duration) erro
 		run.Fresh = run.Exit != 0 && run.Fingerprint != last
 
 		res, err := store.Exec(ctx, tx, `UPDATE job_run SET status = ?, error = ?, ended = ?, took = ?, exit = ?, fingerprint = ?, fresh = ?,
-			output = ? WHERE id = ? AND status = ?`, run.status(), run.Error, run.Ended, took.Milliseconds(), run.Exit, run.Fingerprint, run.Fresh,
-			run.Output, run.ID, StatusRunning)
+			output = ?, slept = ? WHERE id = ? AND status = ?`, run.status(), run.Error, run.Ended, took.Milliseconds(), run.Exit, run.Fingerprint,
+			run.Fresh, run.Output, run.Slept, run.ID, StatusRunning)
 		if err != nil {
 			return err
 		}
@@ -541,6 +555,24 @@ func (s *Scripts) finish(ctx context.Context, run *Run, took time.Duration) erro
 	}
 
 	return nil
+}
+
+// sleptDuring is the whole seconds the Mac slept since start, 0 below macsleep.Floor or for a zero start.
+func (s *Scripts) sleptDuring(start time.Time) int {
+	if start.IsZero() {
+		return 0
+	}
+
+	gauge := s.Slept
+	if gauge == nil {
+		gauge = macsleep.Since
+	}
+
+	if d := gauge(start); d >= macsleep.Floor {
+		return int(d / time.Second)
+	}
+
+	return 0
 }
 
 // wrapperCmd is j's wrapper at utility QoS; the script must outlive ctx, so the command takes none of its cancellation.
@@ -705,7 +737,7 @@ func (s *Scripts) list(ctx context.Context, q string, args ...any) ([]Run, error
 	list, err := store.All(ctx, s.DB, func(sc store.Scanner) (Run, error) {
 		var x Run
 
-		err := sc.Scan(&x.ID, &x.Job, &x.Owner, &x.Started, &x.Ended, &x.Exit, &x.Fingerprint, &x.Fresh, &x.Output, &x.Error)
+		err := sc.Scan(&x.ID, &x.Job, &x.Owner, &x.Started, &x.Ended, &x.Exit, &x.Fingerprint, &x.Fresh, &x.Output, &x.Error, &x.Slept)
 
 		return x, err
 	}, q, args...)

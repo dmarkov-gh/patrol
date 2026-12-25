@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testBoard } from '../fixtures/test-board'
@@ -6,6 +6,7 @@ import { BoardFixture } from '../lib/store'
 import { updateTrail } from '../lib/update-trail'
 import { freezeTrailClock } from '../test-clock'
 import { Changes } from './changes'
+import { WALK_MOVE } from './walk'
 
 import type { ItemView } from '../lib/cards'
 import type { Board, IssueRow, LeaderCard } from '../lib/types'
@@ -103,6 +104,14 @@ describe('Changes', () => {
     expect(pending).toBeGreaterThanOrEqual(0)
     expect(rows.findIndex(t => t.includes('Installed change'))).toBeGreaterThan(pending)
     expect(screen.getByText('Installed')).toBeTruthy()
+  })
+
+  it('shows an Updates row s changed note in place of the result bullets', () => {
+    const issues = [{ ...landed, changed_note: 'it reconnects', result_plain: 'a bullet' }]
+    render(<Changes b={testBoard({ built_at: 100, steward: { issues } })} />)
+    fireEvent.click(upHalf())
+    expect(screen.getByText('it reconnects')).toBeTruthy()
+    expect(screen.queryByText('a bullet')).toBeNull()
   })
 
   it('lists a landed pending issue under Available on a stale board', () => {
@@ -204,11 +213,17 @@ describe('Changes', () => {
     expect(screen.getByText(/Fix the thing/)).toBeTruthy()
   })
 
-  it('opens as a full-width sheet under the header', () => {
+  // The walk's own menu stops above its bar, which keeps Next in reach.
+  it.each([
+    { name: 'opens as a full-width sheet under the header', walk: false, want: '650px' },
+    { name: 'ends the walk’s sheet above the walk bar', walk: true, want: '550px' },
+  ])('$name', ({ walk, want }) => {
     const column = document.createElement('div')
     column.id = 'column'
     const header = document.createElement('header')
-    column.appendChild(header)
+    const bar = document.createElement('div')
+    bar.dataset.walkBar = ''
+    column.append(header, bar)
     document.body.appendChild(column)
     const rect = (r: Partial<DOMRect>): DOMRect => {
       const o = { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, ...r }
@@ -217,17 +232,52 @@ describe('Changes', () => {
     const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
       if (this === column) return rect({ left: 100, right: 900, width: 800, bottom: 700 })
       if (this === header) return rect({ bottom: 50 })
+      if (this === bar) return rect({ top: 600 })
       return rect({ left: 800, bottom: 40 })
     })
     try {
-      render(<Changes b={testBoard({ stale: true, built_at: 100 })} />, { container: header })
-      fireEvent.click(upHalf())
+      const b = testBoard({ stale: true, built_at: 100, leaders: [inspector] })
+      render(<Changes b={b} />, { container: header.appendChild(document.createElement('div')) })
+      if (walk) act(() => void dispatchEvent(new CustomEvent(WALK_MOVE, { detail: 'review1' })))
+      else fireEvent.click(upHalf())
       const menu = screen.getByRole('menu')
       expect(menu.className).not.toContain('w-[min(414px')
       expect(menu.className).not.toContain('max-h-[70vh]')
       expect(menu.className).not.toContain('rounded-xl')
       expect(menu.style.width).toBe('800px')
-      expect(menu.style.height).toBe('650px')
+      expect(menu.style.height).toBe(want)
+    } finally {
+      spy.mockRestore()
+      column.remove()
+    }
+  })
+
+  it.each([
+    { name: 'caps the sheet at 60rem in Bridge', column: 1600, row: 1500, anchor: 1400, want: '960px' },
+    { name: 'keeps the Bridge sheet inside the column', column: 1280, row: 776, anchor: 700, want: '768px' },
+  ])('$name', ({ column: w, row: r, anchor: a, want }) => {
+    Reflect.set(globalThis, 'innerWidth', w)
+    const column = document.createElement('div')
+    column.id = 'column'
+    const header = document.createElement('header')
+    const row = document.createElement('div')
+    header.appendChild(row)
+    column.appendChild(header)
+    document.body.appendChild(column)
+    const rect = (r: Partial<DOMRect>): DOMRect => {
+      const o = { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, ...r }
+      return { ...o, toJSON: () => o }
+    }
+    const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === column) return rect({ left: 0, right: w, width: w, bottom: 700 })
+      if (this === header) return rect({ bottom: 50 })
+      if (this === row) return rect({ right: r })
+      return rect({ left: a, bottom: 40 })
+    })
+    try {
+      render(<Changes b={testBoard({ stale: true, built_at: 100 })} />, { container: row })
+      fireEvent.click(upHalf())
+      expect(screen.getByRole('menu').style.width).toBe(want)
     } finally {
       spy.mockRestore()
       column.remove()
@@ -258,6 +308,151 @@ describe('Changes', () => {
   })
 })
 
+// A test above unstubs every global, the setup's ResizeObserver among them.
+const stubResize = () =>
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
+
+describe('the keys of Your move and Updates', () => {
+  beforeEach(stubResize)
+
+  const tab = () => screen.queryByRole('tab', { selected: true })?.textContent
+  const draw = (keys: boolean, b = testBoard({ leaders: [inspector] })) =>
+    render(
+      <>
+        <button>held</button>
+        <textarea />
+        <Changes b={b} caps={keys} keys={keys} />
+      </>,
+    )
+  const press = (code: string, key: string, target: Element = document.body) => fireEvent.keyDown(target, { code, key })
+
+  it.each([
+    ['KeyM', 'm', /^Your move/, testBoard({ leaders: [inspector] })],
+    ['KeyM', 'ь', /^Your move/, testBoard()],
+    ['KeyU', 'u', /^Updates/, testBoard()],
+    ['KeyU', 'г', /^Updates/, testBoard()],
+  ])('opens on %s typed as %s and hands the focus back on Esc', async (code, key, open, b) => {
+    draw(true, b)
+    const held = screen.getByRole('button', { name: 'held' })
+    held.focus()
+    press(code, key, held)
+    expect(tab()).toMatch(open)
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape', code: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+    expect(document.activeElement).toBe(held)
+  })
+
+  it.each(['KeyM', 'KeyU'])('stays closed on a repeat of %s', code => {
+    draw(true)
+    expect(fireEvent.keyDown(document.body, { code, repeat: true })).toBe(false)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it.each([
+    ['puts the page back where it was on Esc', false, 300],
+    ['leaves the scroll of another page alone', true, 0],
+  ])('%s', async (_, moves, want) => {
+    location.hash = '#/issues'
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+      const page = this.closest('main')
+      if (page) page.scrollTop = 0
+    })
+    render(
+      <main>
+        <header>
+          <Changes b={testBoard()} caps keys />
+        </header>
+        <button>held</button>
+      </main>,
+    )
+    const main = screen.getByRole('main')
+    const held = screen.getByRole('button', { name: 'held' })
+    main.scrollTop = 300
+    held.focus()
+    press('KeyU', 'u', held)
+    expect(main.scrollTop).toBe(0)
+    if (moves) location.hash = '#/reviews'
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape', code: 'Escape' })
+    await waitFor(() => expect(document.activeElement).toBe(held))
+    expect(main.scrollTop).toBe(want)
+    scroll.mockRestore()
+    location.hash = ''
+  })
+
+  const focused = () => document.activeElement?.textContent ?? ''
+
+  it.each([
+    ['m with a waiting row', 'KeyM', testBoard({ leaders: [inspector] }), /Fix the thing/],
+    ['u with a landed row', 'KeyU', testBoard({ built_at: 100, steward: { issues: [landed] } }), /Landed change/],
+    ['u on a behind board with Update alone', 'KeyU', testBoard({ stale: true, built_at: 100 }), /^Updates/],
+    ['m with an empty Your move', 'KeyM', testBoard(), /^Your move/],
+  ])('focuses the first row, else the tab: %s', async (_, code, b, want) => {
+    draw(true, b)
+    press(code, '')
+    await waitFor(() => expect(focused()).toMatch(want))
+  })
+
+  it('switches tabs inside the menu and keeps arrows off the tabs', async () => {
+    draw(true, testBoard({ leaders: [inspector], built_at: 100, steward: { issues: [landed] } }))
+    press('KeyM', 'm')
+    await waitFor(() => expect(focused()).toMatch(/Fix the thing/))
+    const key = (key: string, code = key, repeat = false) =>
+      fireEvent.keyDown(document.activeElement ?? document.body, { key, code, repeat })
+    key('ArrowUp')
+    await act(() => new Promise(resolve => setTimeout(resolve)))
+    expect(focused()).toMatch(/Fix the thing/)
+    key('m', 'KeyM')
+    key('u', 'KeyU', true)
+    expect(tab()).toMatch(/^Your move/)
+    for (const [k, code, row] of [
+      ['ArrowRight', 'ArrowRight', /Landed change/],
+      ['ArrowLeft', 'ArrowLeft', /Fix the thing/],
+      ['г', 'KeyU', /Landed change/],
+      ['ь', 'KeyM', /Fix the thing/],
+    ] as const) {
+      key(k, code)
+      await waitFor(() => expect(focused()).toMatch(row))
+    }
+    expect(screen.getByRole('menu')).toBeTruthy()
+  })
+
+  it('steps from the tab down to Update', async () => {
+    draw(true, testBoard({ stale: true, built_at: 100 }))
+    press('KeyU', 'u')
+    await waitFor(() => expect(focused()).toMatch(/^Updates/))
+    fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'ArrowDown', code: 'ArrowDown' })
+    expect(focused()).toBe('Update')
+  })
+
+  it.each(['Enter', ' '])('presses nothing on a held %j', async key => {
+    location.hash = ''
+    draw(true)
+    press('KeyM', 'm')
+    await waitFor(() => expect(focused()).toMatch(/Fix the thing/))
+    expect(fireEvent.keyDown(document.activeElement ?? document.body, { key, repeat: true })).toBe(false)
+    expect(location.hash).toBe('')
+    expect(screen.getByRole('menu')).toBeTruthy()
+  })
+
+  it('stays closed from a field and without `keys`', () => {
+    const { unmount } = draw(true)
+    press('KeyM', 'm', screen.getByRole('textbox'))
+    expect(screen.queryByRole('menu')).toBeNull()
+    unmount()
+    const { container } = draw(false)
+    press('KeyM', 'm')
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(container.querySelector('kbd')).toBeNull()
+  })
+})
+
 describe('the release block', () => {
   type Release = NonNullable<Board['patrol_release']>
   const release = (over: Partial<Release> = {}): Release => ({
@@ -277,17 +472,9 @@ describe('the release block', () => {
       fireEvent.click(screen.getByRole('button', { name }))
     })
 
-  // A test above unstubs every global, the setup's ResizeObserver among them.
   beforeEach(() => {
     runMock.mockClear()
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    )
+    stubResize()
   })
 
   it('shows the count since the tag and opens with the patch prefilled', () => {

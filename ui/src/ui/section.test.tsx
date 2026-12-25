@@ -28,11 +28,11 @@ describe('Section', () => {
     expect(localStorage.length).toBe(0)
   })
 
-  it('starts expanded in a wide tab and closes on a click', () => {
+  it('starts collapsed in a wide tab and opens on a click', () => {
     render(<PanelContext.Provider value={false}>{view()}</PanelContext.Provider>)
-    expect(screen.getByText('body')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: /Block/ }))
     expect(screen.queryByText('body')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Block/ }))
+    expect(screen.getByText('body')).toBeTruthy()
   })
 
   it('opens from setFold before render', () => {

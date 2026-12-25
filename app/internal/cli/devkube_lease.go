@@ -97,13 +97,34 @@ func (l *devkubeLease) partNamespace(ctx context.Context) error {
 	for i := range held {
 		h := &held[i]
 		if h.Context == l.claim.Context && h.Part == l.claim.Part && h.Task == l.claim.Task {
-			l.claim.Namespace, l.claim.Host, l.claim.HostAdded = h.Namespace, h.Host, h.HostAdded
+			l.claim.Namespace, l.claim.Host, l.claim.HostAdded, l.claim.UI = h.Namespace, h.Host, h.HostAdded, h.UI
 
 			return nil
 		}
 	}
 
 	return exitError{fmt.Errorf("%w a devkube lease for part #%d", errNotHeld, l.claim.Part), exitUsage}
+}
+
+// uiSide is the UI a host lease builds: the released one patrol made a worktree for, else that of the resolved
+// worktree w of repo; h is its hosts entry and dir its resolved worktree.
+func (l *devkubeLease) uiSide(a *app.App, repo, w string) (h devkube.Host, uiRepo, dir string, err error) {
+	uiRepo, dir = repo, w
+
+	if l.claim.UI != "" {
+		uiRepo = l.claim.UI
+
+		if dir, err = filepath.EvalSymlinks(a.Tasks.Worktree(uiRepo, tracker.HostBranch(l.claim.Task))); err != nil {
+			return h, "", "", fmt.Errorf("the released UI's worktree: %w", err)
+		}
+	}
+
+	h, ok := a.Devkube.Hosts[uiRepo]
+	if !ok {
+		return h, "", "", fmt.Errorf("%w: kind.devkube.hosts has no entry for %q", devkube.ErrArg, uiRepo)
+	}
+
+	return h, uiRepo, dir, nil
 }
 
 // chatLease reads namespace, Host and HostAdded from the research chat's lease taken for worktree w or its host w.

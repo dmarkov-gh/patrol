@@ -1,8 +1,8 @@
-import { RefProposals, WaitDevkube, WaitFeature, WaitUserAction } from '../../api/tracker'
+import { RefProposals, WaitDeferred, WaitDevkube, WaitFeature, WaitUserAction } from '../../api/tracker'
 import { blockersOf, openAsk, type ItemView, type Step } from '../../lib/cards'
 import { href } from '../../lib/route'
 
-import type { FeatureRow } from '../../api/web'
+import type { FeatureRow, MRRow } from '../../api/web'
 import type { Tone } from '../../lib/types'
 
 export const TASK_STAGES = ['research', 'design', 'parts', 'release', 'done']
@@ -30,14 +30,31 @@ export function workingStep(c: ItemView) {
   return run && !waitingStep(run.step) ? run : undefined
 }
 
+// The steps patrol only waits in; its make, ship and post run something.
+const PATROL_WAITS = ['ci', 'team-review', 'merged', 'rollout']
+
+// The open step that runs something. A review card of the Board carries its steps as `trail`.
+export const busyStep = (c: ItemView) =>
+  (c.steps ?? c.trail ?? []).findLast(s => s.attempt === c.attempt && !s.ended && !PATROL_WAITS.includes(s.step))
+
 // An open part whose current step waits for people: its doer row stays so the robot's visit shifts nothing.
 export const waitsOnPeople = (c: ItemView) => partOpen(c) && waitingStep(currentStep(c))
 
 // What an open part says while it waits for people: `Waits for team review`, `Waits for the merge`; none otherwise.
-export function waitSay(c: ItemView): string | undefined {
+export function waitSay(c: ItemView, mrs?: MRRow[]): string | undefined {
   if (!waitsOnPeople(c)) return undefined
-  return currentStep(c) === 'merged' ? 'Waits for the merge' : 'Waits for team review'
+  if (currentStep(c) !== 'merged')
+    return approvalResetOf(c, mrs) ? `Waits for team review · ${APPROVAL_RESET}` : 'Waits for team review'
+  const blocked = mergeBlockOf(c, mrs)
+  return blocked ? `Waits for the merge · ${blocked}` : 'Waits for the merge'
 }
+
+// Why the part's open MR cannot merge yet, on the MR rows of the board.
+const mergeBlockOf = (c: ItemView, mrs: MRRow[] = []) => mrs.find(m => m.url === c.mr)?.blocked
+
+// Whether the part's team review reads the lost approval, worded as app/internal/dashboard/attention.go words it.
+const approvalResetOf = (c: ItemView, mrs: MRRow[] = []) => mrs.find(m => m.url === c.mr)?.approval_reset
+const APPROVAL_RESET = 'approval reset'
 
 // At least a second on screen despite whole-second `ended` and board lag.
 const NEWS_MS = 3000
@@ -75,6 +92,15 @@ export const stepName = (step: string) => (step === 'merged' ? 'awaits merge' : 
 // A step name as words: team-review reads "team review".
 export const stepLabel = (step: string) => stepName(step).replaceAll('-', ' ')
 
+// The part's current step for a reader: at `merged`, what keeps its MR from merging, if anything does.
+export function partStep(c: ItemView, mrs?: MRRow[]): string {
+  const step = currentStep(c)
+  if (step === 'team-review' && approvalResetOf(c, mrs)) return APPROVAL_RESET
+  return (step === 'merged' && mergeBlockOf(c, mrs)) || stepName(step)
+}
+
+export const partStepLabel = (c: ItemView, mrs?: MRRow[]) => partStep(c, mrs).replaceAll('-', ' ')
+
 const SKIPPABLE = ['review', 'test', 'make', 'ci', 'team-review', 'rollout']
 
 // The step the user may skip: the route's current one when skippable, ci only while it waits; none once settled.
@@ -90,11 +116,17 @@ export function skippableSteps(c: ItemView): string[] {
 export function stepFailed(c: ItemView, step: string) {
   const last = (c.steps ?? []).filter(s => s.step === step && s.attempt === c.attempt).at(-1)
   if (!last) return false
-  return ['failed', 'blocked', 'lost'].includes(last.result ?? '') || blockersOf(last.output).length > 0
+  const blockers = blockersOf(last.output).length || (c.trail?.find(h => h.id === last.id)?.blockers ?? 0)
+  return ['failed', 'blocked', 'lost'].includes(last.result ?? '') || blockers > 0
 }
 
 // A part only the user's Resume puts back into its flow.
 export const resumable = (c: ItemView) => c.state === 'waiting' && c.waiting?.reason === WaitUserAction
+
+// A part the user deferred on its Ship ask: Resume lifts it, but it is not their move.
+export const deferred = (c: ItemView) => c.state === 'waiting' && c.waiting?.reason === WaitDeferred
+
+export const deferredSay = (c: ItemView) => (c.waiting.ref ? `deferred · ${c.waiting.ref}` : 'deferred until Resume')
 
 // The part waits for the user: an open ask or a Resume.
 export const waitsForYou = (c: ItemView) => (c.state === 'asking' && !!openAsk(c)) || resumable(c)
@@ -158,24 +190,23 @@ const wakesFeature = (c: ItemView, asleep: string[]) =>
   c.state === 'waiting' && c.waiting.reason === WaitFeature && asleep.includes(c.waiting.ref ?? '')
 
 // What a part does now, as an act line item: `pictures: code`, `lesson waits for pictures to merge`, `posters asks you`.
-export function partNow(c: ItemView, parts: ItemView[] = [], asleep: string[] = []): string {
+export function partNow(c: ItemView, parts: ItemView[] = [], asleep: string[] = [], mrs?: MRRow[]): string {
   const name = partLabel(c)
   if (c.state === 'asking' || resumable(c)) return `${name}: ${ASK_TEXT[askAction(c)] ?? 'asks you'}`
   if (c.state === 'waiting' && c.waiting.reason === 'dep') return `${name} ${waitsFor(c, parts)}`
+  if (deferred(c)) return `${name} ${deferredSay(c)}`
   if (wakesFeature(c, asleep)) return `${name} wakes · ${c.waiting.ref}`
   if (c.state === 'waiting' && (c.waiting.reason === WaitFeature || c.waiting.reason === WaitDevkube))
     return `${name} waits · ${c.waiting.ref}`
   if (c.state === 'waiting') return `${name} waits${c.waiting.reason ? ' · ' + c.waiting.reason : ''}`
-  const step = currentStep(c)
-  if (!step) return `${name}: ${c.state}`
-  return `${name}: ${stepName(step)}`
+  return `${name}: ${partStep(c, mrs) || c.state}`
 }
 
 // The task's act line from its open parts.
-export const partsLine = (parts: ItemView[], asleep: string[] = []) =>
+export const partsLine = (parts: ItemView[], asleep: string[] = [], mrs?: MRRow[]) =>
   parts
     .filter(partOpen)
-    .map(c => partNow(c, parts, asleep))
+    .map(c => partNow(c, parts, asleep, mrs))
     .join(' · ')
 
 // The steps any part draws, in route order: the column tracks the lanes share.

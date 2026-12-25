@@ -9,22 +9,31 @@ import type { Ask, BanterEntry, Board, ItemView, ReadWindow } from '../../sdk'
 
 const getRecord = vi.hoisted(() => vi.fn((..._: unknown[]) => new Promise(() => {})))
 const getIssue = vi.hoisted(() => vi.fn((..._: unknown[]) => new Promise<ItemView>(() => {})))
-const folds = vi.hoisted(() => ({ open: true }))
+const folds = vi.hoisted(() => ({ open: true, real: false }))
 vi.mock('../../lib/fold', async orig => {
   const { useState } = await import('react')
-  return { ...(await orig<typeof import('../../lib/fold')>()), useFold: () => useState(folds.open) }
+  const real = await orig<typeof import('../../lib/fold')>()
+  const useFold = (id: string) => {
+    const fixed = useState(folds.open)
+    const kept = real.useFold(id)
+    return folds.real ? kept : fixed
+  }
+  return { ...real, useFold }
 })
 vi.mock('../../lib/api', async orig => ({
   ...(await orig<typeof import('../../lib/api')>()),
   getRecord,
   getIssue,
   getReview: vi.fn(() => new Promise(() => {})),
+  getReviewDiff: vi.fn(() => new Promise(() => {})),
   run: vi.fn(() => Promise.resolve(true)),
 }))
 
 afterEach(() => {
   cleanup()
   folds.open = true
+  folds.real = false
+  history.replaceState(null, '', '/')
 })
 
 const board = kitLeaderBoard('long')
@@ -95,7 +104,7 @@ describe('the review page head', () => {
     expect(container.querySelector('[data-hero]')?.contains(toggles()[0])).toBe(false)
   })
 
-  it('draws a hero without a title line and none at wide', () => {
+  it('draws a hero without a title line in the panel, and one holding the head in Bridge', () => {
     const { container, unmount } = page('521')
     const hero = container.querySelector('[data-hero]')
     expect(hero).not.toBeNull()
@@ -109,7 +118,23 @@ describe('the review page head', () => {
         </BoardFixture.Provider>
       </PanelContext.Provider>,
     )
-    expect(document.querySelector('[data-hero]')).toBeNull()
+    expect(document.querySelectorAll('[data-hero]')).toHaveLength(1)
+    expect(document.querySelector('[data-hero] h1')).not.toBeNull()
+    expect(toggles()).toHaveLength(1)
+  })
+
+  it('draws the diff outside the columns in Bridge', () => {
+    render(
+      <PanelContext.Provider value={false}>
+        <BoardFixture.Provider value={board}>
+          <ReviewPage id="521" fixed={fixed} />
+        </BoardFixture.Provider>
+      </PanelContext.Provider>,
+    )
+    const diff = document.getElementById('review-diff')
+    expect(diff).not.toBeNull()
+    expect(diff?.closest('[data-page-block]')).toBeNull()
+    expect(document.getElementById('review-activity')?.closest('[data-page-block="list"]')).not.toBeNull()
   })
 
   it('has no run toggle on a done review', () => {
@@ -214,6 +239,17 @@ describe('the review steps', () => {
     fireEvent.focus(link)
     await waitFor(() => expect(getRecord).toHaveBeenCalledWith('item_step', '31', expect.any(AbortSignal)))
   })
+})
+
+it.each([
+  ['#review-diff', 'true'],
+  ['', 'false'],
+])('has Diff unfolded %s: %s', async (anchor, open) => {
+  folds.real = true
+  getIssue.mockImplementation(() => Promise.resolve(card ?? Promise.reject(new Error('no kit review 521'))))
+  location.hash = '#/reviews/521' + anchor
+  page('521')
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Diff/ }).getAttribute('aria-expanded')).toBe(open))
 })
 
 describe('the review page order', () => {

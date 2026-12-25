@@ -1,18 +1,14 @@
 import { FileText } from 'lucide-react'
-import { type ReactNode } from 'react'
 
 import { DiffView } from '../../ui/diff'
 import { go } from '../../lib/route'
-import { hasCost } from '../../lib/cards'
 import { useBoard } from '../../lib/store'
-import { CostChip } from '../../ui/cost-chip'
 import { Age } from '../../ui/marks'
 import { Pane, WRow } from '../../ui/widget'
-import { Activity } from './activity'
-import { chainsOf, TaskChains } from './chains'
+import { chainsOf } from './chains'
 import { DiffCard, useTreeDiff } from './diff-tab'
 import { fileTone, FileBody, listedFiles, useFileText } from './files'
-import { proposalRoute } from './move'
+import { PROPOSAL_ANCHOR, proposalRoute } from './move'
 import {
   openProposals,
   proposalDiff,
@@ -23,23 +19,19 @@ import {
 } from '../../features/security'
 import { treeId } from './repos'
 import { Skeleton } from '../../ui/skeleton'
-import { useTaskTotals, type Sessions } from './shared'
-import { EpicProgress, EpicTasks } from '../../features/tasks'
-import { EpicRefLink } from '../../rows/task-row'
 
 import type { Proposal, TaskDetail, TaskRow } from '../../lib/types'
 
+// The diff of the worktree `sel` picks, else the first.
 function ChangesWide({
   t,
   taskKey,
   detail,
-  sessions,
   sel,
 }: {
   t?: TaskRow
   taskKey: string
   detail: TaskDetail | null
-  sessions: Sessions
   sel?: string
 }) {
   const b = useBoard()
@@ -47,22 +39,7 @@ function ChangesWide({
   const trees = chainsOf(b, t, taskKey, detail, parts).flatMap(c => (c.tree && treeId(c.tree) ? [c.tree] : []))
   const shown = trees.find(r => treeId(r) === sel) ? sel : trees[0] && treeId(trees[0])
   const d = useTreeDiff(taskKey, shown)
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <TaskChains
-        wide
-        gated
-        t={t}
-        taskKey={taskKey}
-        detail={detail}
-        parts={parts}
-        sessions={sessions}
-        sel={shown}
-        onDiff={id => go('task', taskKey, 'changes', id)}
-      />
-      <DiffCard d={d} empty={!trees.length} />
-    </div>
-  )
+  return <DiffCard d={d} empty={!trees.length} />
 }
 
 function ProposalPane({ p }: { p: Proposal }) {
@@ -77,19 +54,20 @@ function ProposalPane({ p }: { p: Proposal }) {
       }
       right={<ProposalActions p={p} />}
     >
-      <div className="flex flex-wrap items-baseline gap-x-2 border-b border-line px-3 py-2 text-[12.5px]">
+      <div className="flex flex-wrap items-baseline gap-x-2 border-b border-line px-3 py-2 text-12h">
         <span className="t-you tone font-medium">asks you</span>
         <span className="text-faint">·</span>
         <ProposalSummary p={p} />
         <span className="text-faint">{p.author}</span>
-        <Age epoch={p.at} className="text-[11px] text-faint" />
+        <Age epoch={p.at} className="text-time text-faint" />
       </div>
       <DiffView hunks diff={proposalDiff(p)} />
     </Pane>
   )
 }
 
-function FilesWide({
+// The proposed files and the card's over the picked one.
+export function FilesWide({
   taskKey,
   summary,
   detail,
@@ -111,8 +89,8 @@ function FilesWide({
   const text = useFileText(taskKey, proposal ? undefined : name, card.find(f => f.name === name)?.at)
   if (!detail) return <Skeleton failed={failed} />
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 @3xl:flex-row">
-      <div className="flex min-h-0 flex-col gap-4 @3xl:w-[26rem] @3xl:flex-none">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="flex min-h-0 flex-col gap-4">
         {props.length > 0 && (
           <Pane title="Proposed" count={props.length}>
             {props.map(p => (
@@ -140,11 +118,13 @@ function FilesWide({
               right={<Age epoch={f.at} className="text-faint" />}
             />
           ))}
-          {!card.length && <p className="px-3 py-4 text-[12.5px] text-faint">No card yet.</p>}
+          {!card.length && <p className="px-3 py-4 text-12h text-faint">No card yet.</p>}
         </Pane>
       </div>
       {proposal ? (
-        <ProposalPane p={proposal} />
+        <section id={PROPOSAL_ANCHOR} className="flex min-h-0 flex-1 scroll-mt-2 flex-col">
+          <ProposalPane p={proposal} />
+        </section>
       ) : (
         <Pane className="flex-1" title={<span className="font-mono">{name ?? 'Card'}</span>}>
           <div className="min-w-0 px-6 py-5">
@@ -156,57 +136,25 @@ function FilesWide({
   )
 }
 
-// The task page in a wide tab: the Dock keeps the hero, the planner line and tab strip; this holds the picked view.
+// The picked Changes or Files view of the task page in a Bridge tab too narrow for Bridge.
 export function TaskWide({
   t,
   taskKey,
   detail,
-  sessions,
   tab,
   sub,
-  total,
   err,
-  gates,
 }: {
-  gates?: ReactNode
   t?: TaskRow
   taskKey: string
   detail: TaskDetail | null
-  sessions: Sessions
-  tab: string
+  tab: 'changes' | 'files'
   sub?: string
-  total: number
   err?: string
 }) {
-  const { stats, now } = useTaskTotals(detail)
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
-      {(hasCost(stats) || t?.in_epic) && (
-        <div className="flex min-w-0 items-center gap-3">
-          {hasCost(stats) && (
-            <span className="inline-flex max-w-full rounded-md bg-hover px-2 py-0.5 text-[11.5px] text-mute">
-              <CostChip stats={stats} now={now} />
-            </span>
-          )}
-          {t?.in_epic && <EpicRefLink e={t.in_epic} />}
-        </div>
-      )}
-      {gates}
-      {err && <div className="text-[13px] text-fail">{err}</div>}
-      {t?.epic && (
-        <Pane title="Tasks" right={<EpicProgress t={t} />}>
-          {/* The first task's line would double the head's. */}
-          <div className="-mt-px">
-            <EpicTasks t={t} />
-          </div>
-        </Pane>
-      )}
-      {tab === 'activity' && (
-        <Pane title="Activity" count={total} className="flex-1">
-          <Activity t={t} taskKey={taskKey} detail={detail} bare />
-        </Pane>
-      )}
-      {tab === 'changes' && <ChangesWide t={t} taskKey={taskKey} detail={detail} sessions={sessions} sel={sub} />}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 p-3">
+      {tab === 'changes' && <ChangesWide t={t} taskKey={taskKey} detail={detail} sel={sub} />}
       {tab === 'files' && <FilesWide taskKey={taskKey} summary={t?.summary} detail={detail} sel={sub} failed={!!err} />}
     </div>
   )

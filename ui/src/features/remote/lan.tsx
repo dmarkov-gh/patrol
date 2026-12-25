@@ -197,7 +197,7 @@ function entryText(e: LANEntryView): { text: string; tone: string } {
 function Setup({ v }: { v: LANView }) {
   const ca = v.ca
   return (
-    <div className="flex min-w-0 flex-col gap-2 px-4 py-3 text-[12px]">
+    <div className="flex min-w-0 flex-col gap-2 px-4 py-3 text-12">
       <Label>Set up the iPhone</Label>
       <ol className="flex list-decimal flex-col gap-2 pl-6 text-fg marker:text-mute">
         <li>
@@ -260,13 +260,13 @@ function Check({ v }: { v: LANView }) {
   const ran = v.steps.length > 0
   const mine = !!check && !!key && check.sha256 === key.sha256
   return (
-    <div className="flex min-w-0 flex-col items-start gap-2 px-4 py-3 text-[12px]">
+    <div className="flex min-w-0 flex-col items-start gap-2 px-4 py-3 text-12">
       <Label>Check the phone</Label>
       {check && mine && (
         <div className="flex items-center gap-4">
           <QrCode value={check.origin + '/#' + key.text} />
           <div className="flex min-w-0 flex-1 flex-col items-start gap-2 text-mute">
-            <h4 className="text-[13px] font-medium text-you">Scan with the iPhone</h4>
+            <h4 className="text-title font-medium text-you">Scan with the iPhone</h4>
             <p>
               Closes in <Until epoch={check.until} className="text-fg tabular-nums" />
             </p>
@@ -308,7 +308,7 @@ function Check({ v }: { v: LANView }) {
 function Remove() {
   const [armed, setArmed] = useState(false)
   return (
-    <div className="flex min-h-7 items-center gap-3 border-t border-line px-4 py-2 text-[12px]">
+    <div className="flex min-h-7 items-center gap-3 border-t border-line px-4 py-2 text-12">
       <Cmd
         cmd="remote-lan-remove"
         label="Remove certificate"
@@ -324,7 +324,7 @@ function Remove() {
 
 function Make({ v }: { v: LANView }) {
   return (
-    <div className="flex flex-col items-start gap-2 px-4 py-3 text-[12px] text-mute">
+    <div className="flex flex-col items-start gap-2 px-4 py-3 text-12 text-mute">
       {v.error && <p className="break-words text-fail">{v.error}</p>}
       <p>
         Make a certificate for {v.name_now ? <Mono>{v.name_now}</Mono> : 'this Mac'}, so a phone on the home network can
@@ -340,8 +340,8 @@ function Made({ v, top }: { v: LANView; top: ReactNode }) {
   return (
     <>
       {v.name_now && (
-        <div role="alert" className="t-fail chip-t border-b border-line px-4 py-2 text-[12px]">
-          <h3 className="text-[13px] font-medium text-fail">This Mac was renamed</h3>
+        <div role="alert" className="t-fail chip-t border-b border-line px-4 py-2 text-12">
+          <h3 className="text-title font-medium text-fail">This Mac was renamed</h3>
           <p className="text-fg">
             The certificate is for <Mono>{v.name}</Mono>, the Mac is now <Mono>{v.name_now}</Mono>. Remove it, make a
             new one and install the new profile on the phone.

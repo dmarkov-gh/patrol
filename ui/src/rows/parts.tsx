@@ -6,6 +6,7 @@ import { refName } from '../lib/board'
 import { href, usePanel } from '../lib/route'
 import { HEAD_SLOT } from '../scene/critter'
 import { Cmd, OpenBtn } from '../ui/cmd'
+import { useRecordRow } from '../ui/desk-keys'
 import { CtxMark } from '../ui/marks'
 import { Actions } from '../ui/menu'
 import { RecordLink } from '../ui/record-link'
@@ -23,6 +24,7 @@ function InlineAct({ a, merging, onMerging }: { a: Inline; merging: boolean; onM
         type="button"
         title={title}
         aria-label={title}
+        data-page-act
         onClick={e => {
           e.stopPropagation()
           onOpen()
@@ -42,8 +44,9 @@ function InlineAct({ a, merging, onMerging }: { a: Inline; merging: boolean; onM
         target="_blank"
         rel="noopener noreferrer"
         title={title}
+        data-page-act
         onClick={e => e.stopPropagation()}
-        className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[12px] text-mute transition-colors hover:bg-hover hover:text-fg"
+        className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-12 text-mute transition-colors hover:bg-hover hover:text-fg"
       >
         CI
       </a>
@@ -57,8 +60,19 @@ function InlineAct({ a, merging, onMerging }: { a: Inline; merging: boolean; onM
 }
 
 // The inline acts as buttons, each also first in `⋯` before the menu's rows.
-export function ActBar({ acts, beforeMenu }: { acts: Acts; beforeMenu?: ReactNode }) {
+export function ActBar(p: ActBarProps) {
   const [merging, setMerging] = useState(false)
+  return <Bar {...p} merging={merging} setMerging={setMerging} />
+}
+
+type ActBarProps = { acts: Acts; beforeMenu?: ReactNode }
+
+function Bar({
+  acts,
+  beforeMenu,
+  merging,
+  setMerging,
+}: ActBarProps & { merging: boolean; setMerging: (open: boolean) => void }) {
   return (
     <Actions
       acts={[
@@ -116,11 +130,15 @@ export function RowFrame({
   className?: string
 }) {
   const panel = usePanel()
+  const [merging, setMerging] = useState(false)
+  const items = acts && [...acts.inline.map(a => inlineItem(a, () => setMerging(true))), ...acts.menu]
+  const mark = useRecordRow({ acts: items?.filter(it => !!it) })
   let target = title
   if (onOpen)
     target = (
       <button
         type="button"
+        data-list-row
         title={hint}
         onClick={onOpen}
         className="block w-full cursor-pointer text-left after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent focus-visible:after:ring-inset"
@@ -134,18 +152,21 @@ export function RowFrame({
     )
   else if (to)
     target = (
-      <a href={to} title={hint} className="after:absolute after:inset-0 after:content-['']">
+      <a data-list-row href={to} title={hint} className="after:absolute after:inset-0 after:content-['']">
         {title}
       </a>
     )
   return (
     <div
+      {...mark}
       id={id}
+      data-act-row
       className={clsx(
         'relative flex min-w-0 gap-y-1.5 border-t border-line transition-colors first:border-t-0 data-[flash]:bg-accent/10 motion-reduce:transition-none',
         panel ? 'gap-x-2 px-3' : 'gap-x-3 px-4',
         compact ? 'flex-nowrap items-center py-1.5' : [nowrap ? 'flex-nowrap' : 'flex-wrap', 'items-start'],
         !compact && (panel ? 'py-2' : 'py-2.5'),
+        'phone:flex-wrap',
         (onOpen || to) && 'hover:bg-hover/70',
         active && 'bg-hover',
         dim && 'opacity-60',
@@ -155,7 +176,7 @@ export function RowFrame({
       <div
         className={clsx(
           'flex min-w-0 flex-1',
-          compact || nowrap ? 'basis-0' : 'basis-48',
+          compact || nowrap ? 'basis-0 phone:basis-48' : 'basis-48',
           compact ? 'items-center' : 'items-start',
           panel ? 'gap-2' : 'gap-3',
         )}
@@ -180,9 +201,20 @@ export function RowFrame({
         </div>
       </div>
       {(acts || end || beforeMenu) && (
-        <div className={clsx('relative z-10 ml-auto flex flex-none gap-1.5', nowrap ? 'items-start' : 'items-center')}>
+        <div
+          className={clsx(
+            'relative z-10 ml-auto flex flex-none gap-1.5 phone:max-w-full phone:flex-wrap phone:justify-end',
+            nowrap ? 'items-start' : 'items-center',
+          )}
+        >
           {end}
-          {acts ? <ActBar acts={acts} beforeMenu={beforeMenu} /> : beforeMenu}
+          {acts ? (
+            <span data-row-acts className="contents">
+              <Bar acts={acts} beforeMenu={beforeMenu} merging={merging} setMerging={setMerging} />
+            </span>
+          ) : (
+            beforeMenu
+          )}
         </div>
       )}
       {below && <div className={clsx('min-w-0 basis-full', panel ? 'pl-6' : 'pl-7')}>{below}</div>}
@@ -199,7 +231,10 @@ export const PTitle = ({
   className?: string
   clamp?: boolean
 }) => (
-  <div className={clsx(clamp && 'line-clamp-2', 'text-[13px] leading-snug font-medium break-words', className)}>
+  <div
+    data-act-name=""
+    className={clsx(clamp && 'line-clamp-2', 'text-title leading-snug font-medium break-words', className)}
+  >
     {children}
   </div>
 )
@@ -218,7 +253,7 @@ export const Meta = ({
 }) => {
   const list = items.filter(Boolean)
   return list.length ? (
-    <div className={clsx('text-[11.5px] leading-snug break-words text-mute', className)}>
+    <div className={clsx('text-meta leading-snug break-words text-mute', className)}>
       {list.map((x, n) => {
         const wrap = isValidElement(x) && x.type === Wrap
         return (
@@ -252,9 +287,7 @@ export const TaskKey = ({ k }: { k?: string }) =>
     </a>
   ) : null
 
-export const Stamp = ({ children }: { children: ReactNode }) => (
-  <span className="text-[11px] text-faint">{children}</span>
-)
+export const Stamp = ({ children }: { children: ReactNode }) => <span className="text-time text-faint">{children}</span>
 
 // #N in a note links to the issue, Q<id> to the message `messageHref` finds; `backtick` text renders as a code chip.
 export function Refs({ text, messageHref }: { text: string; messageHref?: (id: number) => string | undefined }) {

@@ -26,7 +26,7 @@ const ROWS: DiskClass[] = [
 
 beforeEach(() => {
   localStorage.clear()
-  history.replaceState(null, '', '/?wide')
+  Reflect.set(globalThis, 'innerWidth', 1280)
 })
 
 afterEach(() => {

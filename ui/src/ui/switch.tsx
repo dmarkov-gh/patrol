@@ -1,18 +1,20 @@
 import type { ButtonHTMLAttributes } from 'react'
 
 import clsx from 'clsx'
+import { Loader2 } from 'lucide-react'
 
 export function SwitchButton({ on, ...props }: { on: boolean } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button {...props} type="button" role="switch" aria-checked={on} />
 }
 
 // An on/off setting: its label, then a track whose knob sits right and lights accent while on.
-// `small`: the track alone, the label only its accessible name.
+// `small`: the track alone, the label only its accessible name. `busy`: the knob spins in place, clicks do nothing.
 export function Switch({
   label,
   on,
   onChange,
   disabled,
+  busy,
   title,
   small,
 }: {
@@ -20,6 +22,7 @@ export function Switch({
   on: boolean
   onChange: (on: boolean) => void
   disabled?: boolean
+  busy?: boolean
   title?: string
   small?: boolean
 }) {
@@ -27,12 +30,13 @@ export function Switch({
     <SwitchButton
       on={on}
       aria-label={small ? label : undefined}
+      aria-busy={busy || undefined}
       disabled={disabled}
       title={title}
-      onClick={() => onChange(!on)}
+      onClick={() => !busy && onChange(!on)}
       className={clsx(
         'inline-flex items-center outline-none focus-visible:ring-2 focus-visible:ring-accent/60',
-        small ? 'h-5 flex-none rounded-full' : 'h-8 gap-2 rounded-lg px-2 text-[12px]',
+        small ? 'h-5 flex-none rounded-full' : 'h-8 gap-2 rounded-lg px-2 text-12',
         disabled ? 'cursor-default opacity-40' : 'cursor-pointer text-mute hover:bg-hover/60 hover:text-fg',
         small && !disabled && 'hover:bg-transparent',
       )}
@@ -45,12 +49,21 @@ export function Switch({
           on && !disabled ? 'bg-accent' : 'bg-line',
         )}
       >
-        <span
-          className={clsx(
-            'absolute top-0.5 left-0.5 size-3 rounded-full bg-fg transition-transform duration-150 motion-reduce:transition-none',
-            on && !disabled && 'translate-x-3 bg-[var(--on-accent)]',
-          )}
-        />
+        {busy ? (
+          <Loader2
+            className={clsx(
+              'absolute top-0.5 size-3 animate-spin',
+              on ? 'left-3.5 text-[var(--on-accent)]' : 'left-0.5 text-fg',
+            )}
+          />
+        ) : (
+          <span
+            className={clsx(
+              'absolute top-0.5 left-0.5 size-3 rounded-full bg-fg transition-transform duration-150 motion-reduce:transition-none',
+              on && !disabled && 'translate-x-3 bg-[var(--on-accent)]',
+            )}
+          />
+        )}
       </span>
     </SwitchButton>
   )

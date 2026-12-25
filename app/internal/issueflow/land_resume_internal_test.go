@@ -20,6 +20,7 @@ type landKill struct {
 	point        string
 	local, moved bool
 	reload       bool // an app/ change with a nit, answered Land and reload
+	deputy       bool // the deputy answers, on guard's verdict
 }
 
 // change is the file the killed land commits and the answer its ask gets.
@@ -122,28 +123,37 @@ func TestResumeLandingLocalDirtyWaits(t *testing.T) {
 func TestResumeLandingKeepsReload(t *testing.T) {
 	t.Parallel()
 
-	r, _, root := newRunner(t)
-	id, base, _, _ := killedLand(t, r, root, landKill{point: "land-forwarded", local: true, moved: true, reload: true})
-	tip := git(t, root, "rev-parse", "main")
+	for name, c := range map[string]landKill{
+		"the user's Land":                    {point: "land-forwarded", local: true, moved: true, reload: true},
+		"the deputy's Land, all of it moved": {point: "land-local", local: true, moved: true, reload: true, deputy: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	var reloads []bool
+			r, _, root := newRunner(t)
+			id, base, _, _ := killedLand(t, r, root, c)
+			tip := git(t, root, "rev-parse", "main")
 
-	stub(r).mainChanged = func(_ context.Context, _ int64, _ []string, reload bool) { reloads = append(reloads, reload) }
+			var reloads []bool
 
-	reloadLand(t, r)
-	r.land.ClearDelay(id)
-	resumeNow(t, r)
-	wantResumedLand(t, r, root, id, base, tip)
+			stub(r).mainChanged = func(_ context.Context, _ int64, _ []string, reload bool) { reloads = append(reloads, reload) }
 
-	if !slices.Equal(reloads, []bool{true}) {
-		t.Fatalf("mainChanged reload flags %v, want one true", reloads)
-	}
+			reloadLand(t, r)
+			r.land.ClearDelay(id)
+			resumeNow(t, r)
+			wantResumedLand(t, r, root, id, base, tip)
 
-	comments, err := r.t.Comments(t.Context(), id)
-	noErr(t, err)
+			if !slices.Equal(reloads, []bool{true}) {
+				t.Fatalf("mainChanged reload flags %v, want one true", reloads)
+			}
 
-	if !slices.ContainsFunc(comments, func(c tracker.Comment) bool { return c.Kind == tracker.CmtLeftAsIs }) {
-		t.Fatalf("the land's notes are lost: %+v", comments)
+			comments, err := r.t.Comments(t.Context(), id)
+			noErr(t, err)
+
+			if !slices.ContainsFunc(comments, func(c tracker.Comment) bool { return c.Kind == tracker.CmtLeftAsIs }) {
+				t.Fatalf("the land's notes are lost: %+v", comments)
+			}
+		})
 	}
 }
 
@@ -265,8 +275,16 @@ func killedLand(t *testing.T, r *Runner, root string, c landKill) (id int64, bas
 			t.Fatalf("a local change did not ask: %v %v", asks, err)
 		}
 
-		_, err = r.t.Answer(ctx, asks[0].ID, answer, "")
-		noErr(t, err)
+		if c.deputy {
+			noErr(t, r.t.SetDeputyLevel(ctx, 2))
+			verdicts := guardPassed(t, r, id, asks[0].ID)
+			verdicts[0].Key = answer
+			noErr(t, r.AnswerDeputy(hostCtx(t, r), asks[0].ID, answer, "", verdicts))
+		} else {
+			_, err = r.t.Answer(ctx, asks[0].ID, answer, "")
+			noErr(t, err)
+		}
+
 		ticks(t, r, 2)
 	}
 

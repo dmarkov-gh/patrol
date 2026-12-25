@@ -21,6 +21,7 @@ import (
 	"patrol/internal/nodemodules"
 	"patrol/internal/paths"
 	"patrol/internal/proc"
+	"patrol/internal/session"
 	"patrol/internal/store/storetest"
 	"patrol/internal/testkit"
 )
@@ -504,7 +505,8 @@ func besideFixture(t *testing.T, serve bool) (s *Host, bin, state string) {
 	noErr(t, os.MkdirAll(state, 0o750))
 
 	script := "#!/bin/sh\necho start >> " + state + "/starts\necho $$ > " + state + "/pid\n" +
-		"echo \"$" + PreviewEpochEnv + "\" > " + state + "/epoch-env\n"
+		"echo \"$" + PreviewEpochEnv + "\" > " + state + "/epoch-env\n" +
+		"echo \"$" + PreviewKeyEnv + "\" > " + state + "/key-env\n"
 	if serve {
 		script += "echo http://127.0.0.1:1/patrol\n"
 		s.readyWait = testkit.Bound(time.Minute)
@@ -1159,7 +1161,7 @@ func TestPreviewLifeSet(t *testing.T) {
 	s.SetPreviewTimes(7*time.Minute, 3*time.Second)
 
 	cmds := previewCmds(t.Context(), "bin", "wt", nil, false, s.life, "127.0.0.1:9", "", "")
-	if want := []string{"bin", "preview", "--for", "7m0s", "127.0.0.1:9"}; !slices.Equal(cmds[0].Args, want) {
+	if want := []string{"bin", "-c", os.DevNull, "preview", "--for", "7m0s", "127.0.0.1:9"}; !slices.Equal(cmds[0].Args, want) {
 		t.Errorf("argv %v, want %v", cmds[0].Args, want)
 	}
 
@@ -1169,7 +1171,7 @@ func TestPreviewLifeSet(t *testing.T) {
 }
 
 func TestPreviewCmdsDump(t *testing.T) {
-	t.Parallel()
+	t.Setenv(session.Env, "area:steward:1")
 
 	for _, tc := range []struct {
 		name string
@@ -1178,15 +1180,21 @@ func TestPreviewCmdsDump(t *testing.T) {
 		dump string
 		want []string
 	}{
-		{"fixtures", false, 0, "", []string{"bin", "preview", "--for", previewLife.String(), "127.0.0.1:9"}},
-		{"dump", false, 0, "/d/dump.json", []string{"bin", "preview", "--for", previewLife.String(), "--dump", "/d/dump.json", "127.0.0.1:9"}},
-		{"step fixtures", false, forever, "", []string{"bin", "preview", "--keep", "127.0.0.1:9"}},
-		{"step dump", false, forever, "/d/dump.json", []string{"bin", "preview", "--keep", "--dump", "/d/dump.json", "127.0.0.1:9"}},
-		{"dev", true, 0, "", []string{"bin", "preview", "--keep", "127.0.0.1:9"}},
+		{"fixtures", false, 0, "", []string{"--for", previewLife.String(), "127.0.0.1:9"}},
+		{"dump", false, 0, "/d/dump.json", []string{"--for", previewLife.String(), "--dump", "/d/dump.json", "127.0.0.1:9"}},
+		{"step fixtures", false, forever, "", []string{"--keep", "127.0.0.1:9"}},
+		{"step dump", false, forever, "/d/dump.json", []string{"--keep", "--dump", "/d/dump.json", "127.0.0.1:9"}},
+		{"dev", true, 0, "", []string{"--keep", "127.0.0.1:9"}},
 	} {
 		cmds := previewCmds(t.Context(), "bin", "wt", nil, tc.dev, tc.life, "127.0.0.1:9", "", tc.dump)
-		if got := cmds[0].Args; !slices.Equal(got, tc.want) {
-			t.Errorf("%s: argv %v, want %v", tc.name, got, tc.want)
+		want := append([]string{"bin", "-c", os.DevNull, "preview"}, tc.want...)
+
+		if got := cmds[0].Args; !slices.Equal(got, want) {
+			t.Errorf("%s: argv %v, want %v", tc.name, got, want)
+		}
+
+		if env := cmds[0].Environ(); !slices.Contains(env, session.Env+"=") || slices.Contains(env, session.Env+"=area:steward:1") {
+			t.Errorf("%s: the served binary keeps the session", tc.name)
 		}
 	}
 }
@@ -1212,6 +1220,20 @@ func TestKeyDump(t *testing.T) {
 		if strings.Contains(a, key) {
 			t.Errorf("argv holds the key: %v", cmd.Args)
 		}
+	}
+}
+
+func TestStartBesideDumpURLCarriesKey(t *testing.T) {
+	t.Parallel()
+
+	s, bin, state := besideFixture(t, true)
+
+	got, err := s.StartBesideDump(t.Context(), bin, "/d/dump.json")
+	noErr(t, err)
+
+	key := strings.TrimSpace(readFile(filepath.Join(state, "key-env")))
+	if key == "" || got != "http://127.0.0.1:1/patrol?k="+key {
+		t.Errorf("url %q, child key %q; want the URL to carry the child's key", got, key)
 	}
 }
 
@@ -1329,7 +1351,7 @@ func TestStopLaneStopsDumpPreview(t *testing.T) {
 	noErr(t, err)
 
 	// This test binary stands for neither patrol nor its fixture binary, which each stop the other's page.
-	for _, name := range []string{self, "/r/bin/patrol", "/r/bin/patrol-preview"} {
+	for _, name := range []string{self, "/r/bin/patrol", "/r/bin/patrol-preview", "/r/bin/patrol-landed"} {
 		s := newHost(t, t.TempDir())
 		s.ps = fakePs(name, "patrol preview --dump x")
 
@@ -1383,7 +1405,7 @@ func TestStepPreviewServesUntilStopped(t *testing.T) {
 	noErr(t, err)
 
 	got := strings.Split(strings.TrimSpace(readFile(filepath.Join(state, "args"))), "\n")
-	want := []string{"preview --keep 127.0.0.1:4", "preview --keep --dump /d/dump.json 127.0.0.1:20"}
+	want := []string{"-c /dev/null preview --keep 127.0.0.1:4", "-c /dev/null preview --keep --dump /d/dump.json 127.0.0.1:20"}
 
 	if !slices.Equal(got, want) {
 		t.Errorf("served with %q, want %q", got, want)
@@ -1640,7 +1662,8 @@ func TestBasePreviewPerLane(t *testing.T) {
 
 	state := t.TempDir()
 	bin := filepath.Join(state, "patrol-base")
-	script := "#!/bin/sh\necho $$ >> " + state + "/pids\nfor a; do :; done\necho \"http://$a/patrol\"\nexec sleep 60\n"
+	script := "#!/bin/sh\necho $$ >> " + state + "/pids\nfor a; do :; done\necho \"$a $" + PreviewClockEnv + "\" >> " + state +
+		"/clocks\necho \"http://$a/patrol\"\nexec sleep 60\n"
 	noErr(t, os.WriteFile(bin, []byte(script), 0o700))
 
 	s.compile = func(_ context.Context, _, out string) error {
@@ -1659,9 +1682,15 @@ func TestBasePreviewPerLane(t *testing.T) {
 		}
 	})
 
+	clockAt := func(sec int64) { s.now = func() time.Time { return time.Unix(sec, 0) } }
 	ctx := t.Context()
+
+	clockAt(1000)
+
 	one, err := s.StartBasePreview(ctx, "i1", "aaa", bin)
 	noErr(t, err)
+
+	clockAt(2000)
 
 	two, err := s.StartBasePreview(ctx, "i2", "bbb", bin)
 	noErr(t, err)
@@ -1670,8 +1699,13 @@ func TestBasePreviewPerLane(t *testing.T) {
 		t.Fatalf("lanes share a base page: %q and %q", one, two)
 	}
 
-	_, err = s.StartStepPreview(ctx, "i1")
+	step, err := s.StartStepPreview(ctx, "i1")
 	noErr(t, err)
+
+	addr := strings.TrimSuffix(strings.TrimPrefix(step, "http://"), "/patrol")
+	if clocks := readFile(filepath.Join(state, "clocks")); !strings.Contains(clocks, addr+" 1000\n") {
+		t.Errorf("the step preview at %s lacks its base page's clock:\n%s", addr, clocks)
+	}
 
 	if s.BasePreview("i1", "aaa") != one || s.BasePreview("i2", "bbb") != two {
 		t.Fatal("a base page stopped when the lane's preview started")

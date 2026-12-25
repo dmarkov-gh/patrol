@@ -1,6 +1,7 @@
 package issueflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -100,7 +101,7 @@ func (r *Runner) Resume(ctx context.Context, id int64) error {
 		return fmt.Errorf("%w: #%d is %s, %w", tracker.ErrState, id, i.State, ErrNotWaiting)
 	}
 
-	r.note(ctx, id, "The user resumed it from: "+i.Waiting.Ref)
+	r.note(ctx, id, "The user resumed it from: "+cmp.Or(i.Waiting.Ref, i.Waiting.Reason))
 
 	stopped, err := r.StoppedStep(ctx, id)
 	if err != nil {
@@ -116,13 +117,14 @@ func (r *Runner) Resume(ctx context.Context, id int64) error {
 		}
 	}
 
-	return r.takeUser(ctx, &i)
+	return r.TakeUser(ctx, &i)
 }
 
 // resumable says the user's Resume lifts the item's wait.
 func resumable(i *tracker.Item) bool {
 	if i.Kind != tracker.KindIssue {
-		return i.Waiting.Reason == tracker.WaitUserAction
+		return i.Waiting.Reason == tracker.WaitUserAction ||
+			i.Kind == tracker.KindPart && i.Waiting.Reason == tracker.WaitDeferred
 	}
 
 	return slices.Contains([]string{tracker.WaitUserAction, tracker.WaitDep, tracker.WaitOverlap, tracker.WaitReload},
@@ -158,7 +160,9 @@ func (r *Runner) resumeIssue(ctx context.Context, id int64, stopped string) erro
 		return err
 	}
 
-	return r.Take(ctx, &i)
+	r.takeOrAway(ctx, &i, r.takeFail(&i))
+
+	return nil
 }
 
 // resumeTo is new for an issue with no card or whose stopped triage or groom groomed nothing, else groomed, as for a

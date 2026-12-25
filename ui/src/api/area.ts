@@ -41,6 +41,7 @@ export const AskAnswered = "answered";
 export const VerdictDone = "done";
 export const VerdictRefused = "refused";
 export const VerdictReply = "reply";
+export const VerdictOption = "option";
 export interface StoredAsk {
   id: number /* int64 */;
   agent: string;
@@ -57,6 +58,8 @@ export interface StoredAsk {
   answered_at: number /* int64 */;
   url?: string;
   shots?: number /* int */;
+  options?: AskOption[];
+  pick?: string;
 }
 
 //////////
@@ -113,12 +116,22 @@ export interface Output {
   landed_checked?: number /* int64 */[];
   deep?: DeepRequest[];
   tasks?: TaskOffer[];
+  settings?: SettingAdvice[];
   triage?: unknown /* tracker.Triaged */[];
   levels?: unknown /* tracker.Leveled */[];
 }
 export interface DeepRequest {
   agent: string;
   reason: string;
+}
+export interface SettingAdvice {
+  key: string;
+  value: string;
+  why: string;
+  reading: string;
+  expect: string;
+  risk: string;
+  read_after: string;
 }
 export interface TaskOffer {
   title: string;
@@ -191,6 +204,9 @@ export interface Ask {
   look?: boolean;
   url?: string;
   shots?: string[];
+  options?: AskOption[];
+  pick?: string;
+  landed?: number /* int64 */;
 }
 export interface CheckResult {
   id: number /* int64 */;
@@ -220,6 +236,7 @@ export interface Outcome {
   subscribe?: number /* int64 */[];
   actions?: string[];
   errors?: string[];
+  settings?: number /* int64 */[];
   acted?: number /* int64 */[];
   doc_commit?: string;
   doc_diff?: string;

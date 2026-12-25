@@ -3,7 +3,10 @@ import { createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  layoutOf,
+  openWide,
   PanelContext,
+  ROBOT_BELOW,
   setSearch,
   streamRoutes,
   useNarrow,
@@ -11,10 +14,13 @@ import {
   usePanel,
   useWidth,
   useWindowWidth,
-  WIDE_MIN,
 } from './route'
 
-const api = vi.hoisted(() => ({ run: vi.fn(async () => true), reportPage: vi.fn(async () => true) }))
+const api = vi.hoisted(() => ({
+  run: vi.fn(async () => true),
+  reportPage: vi.fn(async () => true),
+  isDry: () => false,
+}))
 vi.mock('./api', () => api)
 
 beforeEach(() => {
@@ -27,24 +33,60 @@ afterEach(() => {
   history.replaceState(null, '', '/')
 })
 
+const phoneMeta = () => {
+  for (const [name, content] of [
+    ['patrol-entry', 'tailnet'],
+    ['patrol-transport', 'serve'],
+    ['patrol-token', 'tok'],
+  ]) {
+    const meta = document.createElement('meta')
+    meta.name = name
+    meta.content = content
+    document.head.append(meta)
+  }
+  return () => document.head.querySelectorAll('meta[name^="patrol-"]').forEach(m => m.remove())
+}
+
+describe('layoutOf', () => {
+  it.each([
+    [390, { kind: 'lookout' }],
+    [1279, { kind: 'lookout' }],
+    [1280, { kind: 'bridge' }],
+    [2000, { kind: 'bridge' }],
+  ])('maps %i to %j', (width, want) => {
+    expect(layoutOf(width, false)).toEqual(want)
+  })
+
+  it('keeps a paired phone in Lookout', () => {
+    expect(layoutOf(2000, true)).toEqual({ kind: 'lookout' })
+  })
+})
+
+describe('usePanel', () => {
+  it('follows the width, not `?bridge`', () => {
+    history.replaceState(null, '', '/?bridge')
+    vi.stubGlobal('innerWidth', 500)
+    expect(renderHook(() => usePanel()).result.current).toBe(true)
+    history.replaceState(null, '', '/')
+    vi.stubGlobal('innerWidth', 1280)
+    expect(renderHook(() => usePanel()).result.current).toBe(false)
+  })
+
+  it('is Lookout on a paired phone at any width', () => {
+    const drop = phoneMeta()
+    vi.stubGlobal('innerWidth', 1280)
+    try {
+      expect(renderHook(() => usePanel()).result.current).toBe(true)
+    } finally {
+      drop()
+    }
+  })
+})
+
 describe('useWidth', () => {
-  it('caps at 430 in panel mode and leaves the window width to useWindowWidth', () => {
+  it('is the window width with no cap', () => {
     vi.stubGlobal('innerWidth', 640)
-    expect(renderHook(() => useWidth()).result.current).toBe(430)
-    expect(renderHook(() => useWindowWidth()).result.current).toBe(640)
-  })
-
-  it('is the window width in a wide tab', () => {
-    history.replaceState(null, '', '/?wide')
-    vi.stubGlobal('innerWidth', 1200)
-    expect(renderHook(() => useWidth()).result.current).toBe(1200)
-  })
-
-  it('is 430 at exactly 430 and the window width below it', () => {
-    vi.stubGlobal('innerWidth', 430)
-    expect(renderHook(() => useWidth()).result.current).toBe(430)
-    vi.stubGlobal('innerWidth', 300)
-    expect(renderHook(() => useWidth()).result.current).toBe(300)
+    expect(renderHook(() => useWidth()).result.current).toBe(640)
   })
 
   it('follows a resize', () => {
@@ -61,62 +103,92 @@ describe('PanelContext', () => {
     wrapper: ({ children }: { children: ReactNode }) => createElement(PanelContext.Provider, { value }, children),
   })
 
-  it('overrides `?wide` either way', () => {
+  it('overrides the width either way', () => {
+    vi.stubGlobal('innerWidth', 500)
     expect(renderHook(() => usePanel(), wrap(false)).result.current).toBe(false)
-    history.replaceState(null, '', '/?wide')
+    vi.stubGlobal('innerWidth', 1280)
     expect(renderHook(() => usePanel(), wrap(true)).result.current).toBe(true)
-    expect(renderHook(() => usePanel()).result.current).toBe(false)
   })
 
-  it('moves the width cap and the narrow target with it', () => {
+  it('caps the width at 430 when true and moves no robot screen', () => {
     vi.stubGlobal('innerWidth', 900)
     expect(renderHook(() => useWidth(), wrap(true)).result.current).toBe(430)
-    history.replaceState(null, '', '/?wide')
+    expect(renderHook(() => useWidth(), wrap(false)).result.current).toBe(900)
     vi.stubGlobal('innerWidth', 500)
-    expect(renderHook(() => useNarrow(), wrap(true)).result.current).toBeUndefined()
-    expect(renderHook(() => useNarrow(), wrap(false)).result.current).toEqual({ width: 500, target: WIDE_MIN })
+    expect(renderHook(() => useNarrow(), wrap(false)).result.current).toBeUndefined()
+  })
+})
+
+describe('openWide', () => {
+  it('switches to Bridge on the encoded route', () => {
+    openWide('issues', 'issue', '7#issue-diff')
+    expect(api.run).toHaveBeenCalledWith('bridge', { route: 'issues/issue/7%23issue-diff' })
+  })
+
+  it('goes in place in the Bridge tab', () => {
+    history.replaceState(null, '', '/?in=cmux&bridge')
+    try {
+      openWide('issues', 'issue', '7')
+      expect(api.run).not.toHaveBeenCalled()
+      expect(location.hash).toBe('#/issues/issue/7')
+    } finally {
+      history.replaceState(null, '', '/')
+    }
+  })
+
+  it('goes in place on a full phone', () => {
+    const drop = phoneMeta()
+    try {
+      openWide('issues', 'issue', '7')
+      expect(api.run).not.toHaveBeenCalled()
+      expect(location.hash).toBe('#/issues/issue/7')
+    } finally {
+      drop()
+    }
   })
 })
 
 describe('setSearch', () => {
   it('keeps a bare flag bare and the hash intact', () => {
-    history.replaceState(null, '', '/?wide#/team/designer/kit/rows#kit-rows-taskline')
+    history.replaceState(null, '', '/?bridge#/team/designer/kit/rows#kit-rows-taskline')
     setSearch({ mode: 'wide+sidebar', item: 'Stage waits' })
-    expect(location.search).toBe('?wide&mode=wide%2Bsidebar&item=Stage+waits')
+    expect(location.search).toBe('?bridge&mode=wide%2Bsidebar&item=Stage+waits')
     expect(location.hash).toBe('#/team/designer/kit/rows#kit-rows-taskline')
     setSearch({ mode: null, item: null })
-    expect(location.search).toBe('?wide')
-    setSearch({ wide: null })
+    expect(location.search).toBe('?bridge')
+    setSearch({ bridge: null })
     expect(location.search).toBe('')
   })
 })
 
 describe('useNarrow', () => {
-  it('has target 430 in a panel and is undefined at 430 and above', () => {
-    vi.stubGlobal('innerWidth', 400)
-    expect(renderHook(() => useNarrow()).result.current).toEqual({ width: 400, target: 430 })
-    vi.stubGlobal('innerWidth', 430)
-    expect(renderHook(() => useNarrow()).result.current).toBeUndefined()
-    vi.stubGlobal('innerWidth', 1000)
-    expect(renderHook(() => useNarrow()).result.current).toBeUndefined()
+  it.each(['/', '/?bridge'])('has target 390 below 390 and none from 390 at %s', url => {
+    history.replaceState(null, '', url)
+    vi.stubGlobal('innerWidth', 389)
+    expect(renderHook(() => useNarrow()).result.current).toEqual({ width: 389, target: ROBOT_BELOW })
+    for (const w of [390, 500, 1279]) {
+      vi.stubGlobal('innerWidth', w)
+      expect(renderHook(() => useNarrow()).result.current).toBeUndefined()
+    }
   })
 
-  it('has target WIDE_MIN in a wide tab', () => {
-    history.replaceState(null, '', '/?wide')
-    vi.stubGlobal('innerWidth', WIDE_MIN - 1)
-    expect(renderHook(() => useNarrow()).result.current).toEqual({ width: 767, target: 768 })
-    vi.stubGlobal('innerWidth', WIDE_MIN)
-    expect(renderHook(() => useNarrow()).result.current).toBeUndefined()
+  it('gives a paired phone none', () => {
+    const drop = phoneMeta()
+    vi.stubGlobal('innerWidth', 300)
+    try {
+      expect(renderHook(() => useNarrow()).result.current).toBeUndefined()
+    } finally {
+      drop()
+    }
   })
 
   it('follows a resize across the threshold', () => {
-    history.replaceState(null, '', '/?wide')
     vi.stubGlobal('innerWidth', 1000)
     const { result } = renderHook(() => useNarrow())
     expect(result.current).toBeUndefined()
-    vi.stubGlobal('innerWidth', 500)
+    vi.stubGlobal('innerWidth', 300)
     act(() => void dispatchEvent(new Event('resize')))
-    expect(result.current).toEqual({ width: 500, target: 768 })
+    expect(result.current).toEqual({ width: 300, target: 390 })
   })
 })
 
@@ -133,12 +205,33 @@ describe('streamRoutes', () => {
       ['patrol', 'feature', 'store', 'disk'],
       ['patrol', 'disk'],
     ],
+    [['patrol', 'feature', 'store', 'job', 'sync', '7'], ['patrol']],
+    [['patrol', 'feature', 'store', 'tab', 'access'], ['patrol']],
     [['patrol', 'critters', 'guard'], ['patrol']],
     [['critters'], ['patrol']],
     [['team'], ['patrol']],
-    [['patrol', 'feature', 'pocket', 'pocket'], ['pocket']],
   ])('maps %j to %j', (route, want) => {
     expect(streamRoutes(route)).toEqual(want)
+  })
+
+  it.each(['serve', 'lan'])('reads its own route on a paired %s phone at 390px, with no NarrowScreen', transport => {
+    for (const [name, content] of [
+      ['patrol-entry', 'tailnet'],
+      ['patrol-transport', transport],
+      ['patrol-token', 'tok'],
+    ]) {
+      const meta = document.createElement('meta')
+      meta.name = name
+      meta.content = content
+      document.head.append(meta)
+    }
+    vi.stubGlobal('innerWidth', 390)
+    try {
+      expect(streamRoutes(['issues'])).toEqual(['issues'])
+      expect(renderHook(() => useNarrow()).result.current).toBeUndefined()
+    } finally {
+      document.head.querySelectorAll('meta[name^="patrol-"]').forEach(m => m.remove())
+    }
   })
 })
 

@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { testArea, testBoard } from '../fixtures/test-board'
 import { KIT_ROUTE } from '../features/page'
 import { setTeam } from '../lib/roster'
+import { setPersistent } from '../lib/store'
 import { Critters, Team, TeamList, type DirectoryMember } from './team'
 import { teamRoute } from './team-route'
-import { garageCount, groupOf, inboxCounts, reaching, runsByMember } from './team-data'
+import { CRITTERS_VIEW, garageCount, groupOf, inboxCounts, reaching, runsByMember } from './team-data'
 
 import type { Member } from '../api/roster'
 import type { DeliveryRow, DiskClass, FeatureRow, InstructionRow } from '../api/web'
@@ -351,6 +352,16 @@ describe('Critters', () => {
     fireEvent.click(screen.getByRole('button', { name: 'List' }))
     expect(screen.getByLabelText<HTMLInputElement>('Search members').value).toBe('security')
     expect(container.querySelectorAll('a[href^="#/patrol/critters/"]')).toHaveLength(1)
+  })
+
+  it('in the desk it leaves the head and the switch to the desk, which turns the view', () => {
+    const { container } = render(<Critters desk />)
+    expect(container.querySelector('h1')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Gallery' })).toBeNull()
+    expect(container.textContent).toContain('Watches security')
+    act(() => setPersistent(CRITTERS_VIEW, 'gallery'))
+    expect(container.querySelector('svg[width="96"]')).not.toBeNull()
+    expect(screen.getByLabelText('Search members')).toBeTruthy()
   })
 
   it('keeps the view the user picked', () => {

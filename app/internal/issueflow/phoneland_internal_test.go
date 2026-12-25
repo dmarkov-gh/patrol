@@ -17,13 +17,16 @@ import (
 const phoneLandFile = "docs/one.md"
 
 // phoneRounds are the outputs of the code and the review round phoneAsked ends.
-type phoneRounds struct{ code, review tracker.Output }
+type phoneRounds struct {
+	code, review tracker.Output
+	unchecked    bool // no full checks round
+}
 
-// phoneAsked is a lane whose file, now text, passed review and checks and that asks for its land.
-func phoneAsked(t *testing.T, r *Runner, rounds *phoneRounds, file, text string) (id, ask int64) {
+// passedLane is a lane whose file, now text, passed review and, unless unchecked, checks.
+func passedLane(t *testing.T, r *Runner, rounds *phoneRounds, file, text string) int64 {
 	t.Helper()
 
-	id = takeLane(t, r)
+	id := takeLane(t, r)
 	put(t, filepath.Join(r.Worktree(id), file), text)
 
 	_, tree, err := r.state(t.Context(), id)
@@ -31,12 +34,24 @@ func phoneAsked(t *testing.T, r *Runner, rounds *phoneRounds, file, text string)
 
 	endRound(t, r, id, tracker.StepCode, tracker.RoleCoder, tracker.ResDone, tree, &rounds.code)
 	endRound(t, r, id, tracker.StepReview, tracker.RoleReviewer, tracker.ResFindings, tree, &rounds.review)
-	endRound(t, r, id, tracker.StepChecks, tracker.RolePatrol, tracker.ResPassed, tree, &tracker.Output{})
+
+	if !rounds.unchecked {
+		endRound(t, r, id, tracker.StepChecks, tracker.RolePatrol, tracker.ResPassed, tree, &tracker.Output{})
+	}
+
 	replayedClean(t, r, id)
 
+	return id
+}
+
+// phoneAsked is a passedLane that asks for its land.
+func phoneAsked(t *testing.T, r *Runner, rounds *phoneRounds, file, text string) (id, ask int64) {
+	t.Helper()
+
+	id = passedLane(t, r, rounds, file, text)
 	steps := allSteps(t, r, id)
 
-	ask, err = r.t.AskUser(t.Context(), &tracker.Ask{Item: id, Step: steps[len(steps)-1].ID, Question: "land?", Options: []tracker.Option{
+	ask, err := r.t.AskUser(t.Context(), &tracker.Ask{Item: id, Step: steps[len(steps)-1].ID, Question: "land?", Options: []tracker.Option{
 		{Key: "Land", Label: "land it", Action: tracker.ActLand}, {Key: "Rework", Label: "rework", Action: tracker.ActReply}}})
 	noErr(t, err)
 
@@ -165,6 +180,30 @@ func TestAnswerPhoneLandRefuses(t *testing.T) {
 				t.Errorf("asks %+v, main at %s; want the ask open and main at %s", asks, git(t, root, "rev-parse", "main"), head)
 			}
 		})
+	}
+}
+
+func TestPhoneLandBeforeChecksWaitsForThem(t *testing.T) {
+	t.Parallel()
+
+	r, _, root := newRunner(t)
+	id, ask := phoneAsked(t, r, &phoneRounds{unchecked: true}, phoneLandFile, "one\n")
+	head := git(t, root, "rev-parse", "main")
+
+	l, err := r.PhoneLand(hostCtx(t, r), ask)
+	noErr(t, err)
+
+	if l.Checks != nil || l.Refused != nil {
+		t.Fatalf("the phone shows %+v, want no checks and no refusal", l)
+	}
+
+	noErr(t, r.AnswerPhoneLand(hostCtx(t, r), ask, "Land", l.Tree))
+	wantChecks(t, r, id)
+	ticks(t, r, 6)
+	wantChecks(t, r, id, tracker.ResPassed)
+
+	if got := stateOf(t, r, id); got != tracker.StateDone || git(t, root, "rev-list", "--count", head+"..main") != "1" {
+		t.Errorf("#%d %s, want it landed after its checks", id, got)
 	}
 }
 

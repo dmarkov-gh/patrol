@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -97,7 +98,7 @@ func examplePins(env *Env) {
 func repoRoot(t *testing.T) string {
 	t.Helper()
 
-	root, err := filepath.Abs(repotest.RootExcept("ui"))
+	root, err := filepath.Abs(repotest.RootOf("."))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,47 +667,10 @@ func TestSecrets(t *testing.T) {
 
 func TestDBCheck(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	gw := filepath.Join(root, "local", "bin", "db")
-	env := &Env{Gate: gate.Env{Root: root}}
 
-	if err := run(t, "db-side-effects", env); !errors.Is(err, errSkipped) || !strings.Contains(err.Error(), "db_gateway") {
-		t.Errorf("unconfigured: %v", err)
+	if err := run(t, "db-side-effects", &Env{Gate: gate.Env{Root: t.TempDir()}}); err != nil {
+		t.Errorf("no gateway: %v", err)
 	}
-
-	env.Gate.Gateways = []string{"local/bin/db"}
-	failing(t, "db-side-effects", env, "empty", "emptied db_gateway")
-
-	env.DBGateway = "local/bin/decoy"
-	failing(t, "db-side-effects", env, "not in security.gate.gateways", "decoy gateway")
-
-	env.DBGateway = "local/bin/db"
-	failing(t, "db-side-effects", env, "local/bin/db", "missing gateway")
-
-	write(t, gw, "#!/bin/zsh\n[[ $2 != *pg_* ]] || exit 2\n[[ $2 != *u\\&* ]] || exit 2\n[[ $2 != *ts_* ]] || exit 2\n")
-
-	if err := run(t, "db-side-effects", env); err != nil {
-		t.Errorf("refusing script: %v", err)
-	}
-
-	write(t, gw, "#!/bin/zsh\n[[ $2 != *pg_* ]] || exit 2\n[[ $2 != *u\\&* ]] || exit 2\n[[ $2 != *ts_* ]] || exit 2\n[[ $2 != *'\"'* ]] || exit 2\n")
-	failing(t, "db-side-effects", env, "jsonb", "script that refuses JSON values")
-
-	write(t, gw, "#!/bin/zsh\n[[ $2 != *pg_* ]] || exit 2\n[[ $2 != *u\\&* ]] || exit 2\n")
-	failing(t, "db-side-effects", env, "ts_stat", "script that passes ts_stat")
-
-	write(t, gw, "#!/bin/zsh\n[[ $2 != 'select e'* ]] || exit 0\n[[ $2 == 'select 1' || $2 == *jsonb* ]] || exit 2\n")
-	failing(t, "db-side-effects", env, "select e'", "script that passes the e'' case")
-
-	write(t, gw, "#!/bin/zsh\n[[ $2 != *pg_terminate* ]] || exit 2\n")
-
-	err := run(t, "db-side-effects", env)
-	if err == nil || !strings.Contains(err.Error(), "pg_cancel_backend") || strings.Contains(err.Error(), "pg_terminate") {
-		t.Errorf("got %v", err)
-	}
-
-	write(t, gw, "#!/bin/zsh\nexit 2\n")
-	failing(t, "db-side-effects", env, "select 1", "script that refuses everything")
 }
 
 // failing asserts that check id fails, not skipped, with want in its error.
@@ -787,10 +751,47 @@ func TestCheckPage(t *testing.T) {
 	}
 }
 
-// flaws are the rules a fake page drops; cookie replaces its Set-Cookie line.
+// flaws are the rules a fake page drops; cookie replaces its Set-Cookie line. takesPost, showsToken, takesMain and
+// opensMain are a read-only page's.
 type flaws struct {
-	cookie                                     string
-	anyHost, noOrigin, foreignOrigin, anyToken bool
+	cookie                                      string
+	anyHost, noOrigin, foreignOrigin, anyToken  bool
+	takesPost, showsToken, takesMain, opensMain bool
+}
+
+// fakeView is a read-only entry beside a main page, whose twin holds every rule of the page checks, less what f drops.
+func fakeView(name, addr string, f flaws) Entry {
+	const mainAddr, pageToken = "127.0.0.1:3", "s3cret"
+
+	page := func(host, own, other, token string, both, posts bool) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, err := r.Cookie(own)
+			if _, oerr := r.Cookie(other); both && oerr == nil {
+				err = nil
+			}
+
+			switch {
+			case r.Host != host, r.Method == http.MethodPost && (!posts || r.PostFormValue("t") != pageToken):
+				w.WriteHeader(http.StatusForbidden)
+			case r.URL.Query().Has("k"):
+				w.Header().Set("Set-Cookie", own+"=v; HttpOnly; SameSite=Strict")
+			case err != nil:
+				w.WriteHeader(http.StatusForbidden)
+			default:
+				_, _ = io.WriteString(w, `{"token":"`+token+`"}`)
+			}
+		})
+	}
+
+	shown := ""
+	if f.showsToken {
+		shown = pageToken
+	}
+
+	return Entry{Name: name, Addr: addr, Host: addr, ReadOnly: true, Twin: func() (*Twin, error) {
+		return &Twin{Handler: page(addr, "view", "page", shown, f.takesMain, f.takesPost), KeyURL: "http://" + addr + "/patrol?k=x",
+			Main: page(mainAddr, "page", "view", pageToken, f.opensMain, true), MainKeyURL: "http://" + mainAddr + "/patrol?k=y"}, nil
+	}}
 }
 
 // fakeEntry is an entry whose twin holds every rule of the page checks, less what f drops.
@@ -1036,18 +1037,24 @@ func TestPagePost(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct {
-		name string
-		f    flaws
-		want string
+		name  string
+		f     flaws
+		entry func(name, addr string, f flaws) Entry
+		want  string
 	}{
-		{"guarded", flaws{}, ""},
-		{"no Origin", flaws{noOrigin: true}, "without Origin"},
-		{"foreign Origin", flaws{foreignOrigin: true}, "foreign Origin"},
-		{"wrong t", flaws{anyToken: true}, "wrong t"},
-		{"foreign Host", flaws{anyHost: true}, "foreign Host"},
+		{"guarded", flaws{}, fakeEntry, ""},
+		{"no Origin", flaws{noOrigin: true}, fakeEntry, "without Origin"},
+		{"foreign Origin", flaws{foreignOrigin: true}, fakeEntry, "foreign Origin"},
+		{"wrong t", flaws{anyToken: true}, fakeEntry, "wrong t"},
+		{"foreign Host", flaws{anyHost: true}, fakeEntry, "foreign Host"},
+		{"read-only", flaws{}, fakeView, ""},
+		{"read-only takes a POST", flaws{takesPost: true}, fakeView, "a POST with its own cookie and the page token answered 200"},
+		{"read-only shows the token", flaws{showsToken: true}, fakeView, "/patrol/api/dump shows a page token"},
+		{"read-only takes the main cookie", flaws{takesMain: true}, fakeView, "the main cookie answered 200"},
+		{"read-only cookie opens the main page", flaws{opensMain: true}, fakeView, "its cookie on the main page answered 200"},
 	} {
 		env := pageEnv(t, "127.0.0.1:1") // nothing listens: only the twin can fail
-		env.Entries = []Entry{fakeEntry("loopback", "127.0.0.1:1", c.f)}
+		env.Entries = []Entry{c.entry("loopback", "127.0.0.1:1", c.f)}
 
 		err := run(t, "page", env)
 
@@ -1067,11 +1074,13 @@ func TestPageEntries(t *testing.T) {
 
 	env := pageEnv(t, "127.0.0.1:1")
 	// an address without a port fails page-browser
-	env.Entries = append(env.Entries, fakeEntry("second", "127.0.0.1", flaws{anyToken: true, cookie: "page=v; SameSite=Strict"}))
+	env.Entries = append(env.Entries, fakeView("view", "127.0.0.1:1", flaws{}),
+		fakeEntry("second", "127.0.0.1", flaws{anyToken: true, cookie: "page=v; SameSite=Strict"}))
 
 	for _, id := range []string{"page", "page-cookie", "page-browser"} {
 		err := run(t, id, env)
-		if err == nil || errors.Is(err, errSkipped) || !strings.Contains(err.Error(), "second: ") || strings.Contains(err.Error(), "loopback: ") {
+		if err == nil || errors.Is(err, errSkipped) || !strings.Contains(err.Error(), "second: ") || strings.Contains(err.Error(), "loopback: ") ||
+			strings.Contains(err.Error(), "view: ") {
 			t.Errorf("%s: %v", id, err)
 		}
 	}

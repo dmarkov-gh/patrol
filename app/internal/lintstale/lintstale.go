@@ -1,5 +1,5 @@
-// Package lintstale keys each Go package by its own files: golangci-lint's cache keys one by its deps too, so an edit
-// in a core package reanalyzes every importer.
+// Package lintstale keys each Go package by its own files and the APIs of the in-module packages it imports:
+// golangci-lint's cache keys one by its deps' files, so any edit in a core package reanalyzes every importer.
 package lintstale
 
 import (
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -26,7 +27,8 @@ type Package struct {
 	Key string
 }
 
-// Packages are the module's package dirs under root, as go list walks them, each keyed by Global and its .go files.
+// Packages are the module's package dirs under root, as go list walks them, each keyed by Global, its .go files and
+// the APIs they import.
 func Packages(root string) ([]Package, error) {
 	global := sha256.New()
 	fmt.Fprintf(global, "%s\x00%s\x00%s\x00", runtime.Version(), os.Getenv("GOFLAGS"), os.Getenv("CGO_ENABLED"))
@@ -45,7 +47,12 @@ func Packages(root string) ([]Package, error) {
 
 	var pkgs []Package
 
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	mod, err := newModule(root)
+	if err != nil {
+		return nil, err
+	}
+
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return err
 		}
@@ -54,7 +61,7 @@ func Packages(root string) ([]Package, error) {
 			return filepath.SkipDir
 		}
 
-		key, ok, kerr := dirKey(base, root, path)
+		key, ok, kerr := dirKey(base, mod, path)
 		if kerr != nil || !ok {
 			return kerr
 		}
@@ -82,8 +89,8 @@ func skipDir(dir, name string) bool {
 	return err == nil
 }
 
-// dirKey hashes base, dir and each .go file of dir; ok false when dir holds none.
-func dirKey(base []byte, root, dir string) (key string, ok bool, err error) {
+// dirKey hashes base, dir, each .go file of dir and the APIs they import; ok false when dir holds none.
+func dirKey(base []byte, mod *module, dir string) (key string, ok bool, err error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return "", false, err //nolint:wrapcheck // Packages wraps
@@ -103,10 +110,12 @@ func dirKey(base []byte, root, dir string) (key string, ok bool, err error) {
 
 	slices.Sort(names)
 
-	rel, _ := filepath.Rel(root, dir)
+	rel, _ := filepath.Rel(mod.root, dir)
 	h := sha256.New()
 	_, _ = h.Write(base)
 	fmt.Fprintf(h, "%s\x00", filepath.ToSlash(rel))
+
+	var imports []string
 
 	for _, name := range names {
 		data, rerr := os.ReadFile(filepath.Join(dir, name))
@@ -116,6 +125,18 @@ func dirKey(base []byte, root, dir string) (key string, ok bool, err error) {
 
 		fmt.Fprintf(h, "%s\x00%d\x00", name, len(data))
 		_, _ = h.Write(data)
+
+		imports = append(imports, mod.imports(data)...)
+	}
+
+	slices.Sort(imports)
+
+	self := path.Join(mod.path, filepath.ToSlash(rel)) // an external test imports it; its files are in the key
+
+	for _, imp := range slices.Compact(imports) {
+		if imp != self {
+			fmt.Fprintf(h, "%s\x00%s\x00", imp, mod.api(imp).sum)
+		}
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), true, nil

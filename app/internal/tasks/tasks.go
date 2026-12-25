@@ -116,6 +116,7 @@ type (
 		Chat      string      `json:"chat,omitempty"`    // the running research chat's session, which holds the task
 		Led       bool        `json:"led,omitempty"`     // an epic card exists
 		Cached    bool        `json:"-"`                 // the Jira cache holds the issue
+		Foreign   bool        `json:"-"`                 // the user is neither assignee nor reporter of the Jira issue
 		// EpicKey and EpicTitle are the task's epic, from Jira or else the card.
 		EpicKey   string `json:"epic_key,omitempty"`
 		EpicTitle string `json:"epic_title,omitempty"`
@@ -146,8 +147,19 @@ type (
 		priorityID      int
 		created         int64
 		updated         int64
+		foreign         bool
 	}
 )
+
+// EpicFinished says a led epic of the user's, open in Jira and with no design pending, has children and all are done.
+func (task *Task) EpicFinished(st *tasktracker.Statuses) bool {
+	done := task.Status != nil && st.IsDone(*task.Status)
+	if !task.Led || task.Foreign || len(task.Children) == 0 || done || task.Stage != nil && *task.Stage == StageDesign {
+		return false
+	}
+
+	return !slices.ContainsFunc(task.Children, func(c EpicChild) bool { return !st.IsDone(c.Status) })
+}
 
 // SetLog sends the warning lines to l.
 func (t *Tasks) SetLog(l *logs.Logger) { t.stderr = l }
@@ -171,7 +183,7 @@ func (t *Tasks) RefreshJira(ctx context.Context) error {
 		return err
 	}
 
-	closed, err := closedIssues(ctx, t.taskTracker, open, cards)
+	closed, others, err := closedIssues(ctx, t.taskTracker, open, cards)
 	if err != nil {
 		return err
 	}
@@ -181,7 +193,7 @@ func (t *Tasks) RefreshJira(ctx context.Context) error {
 		return err
 	}
 
-	mine := []issueBatch{{open, true}, {closed, false}}
+	mine := []issueBatch{{open, true}, {closed, false}, {others, true}}
 
 	// Fetched before the transaction, which would hold the database through every Jira get.
 	types, err := issueTypes(ctx, t.taskTracker, mine, cards, known)
@@ -227,11 +239,12 @@ type issueBatch struct {
 	open   bool
 }
 
-// closedIssues fetches the issues of the cards that are not among my open ones.
-func closedIssues(ctx context.Context, tt tasktracker.Tracker, open []tasktracker.Task, cards []card.Card) ([]tasktracker.Task, error) {
-	found := map[string]tasktracker.Task{}
+// closedIssues fetches the issues of the cards that are not among my open ones: mine in closed, the rest in others.
+func closedIssues(ctx context.Context, tt tasktracker.Tracker, open []tasktracker.Task, cards []card.Card,
+) (closed, others []tasktracker.Task, err error) {
+	found := map[string]bool{}
 	for idx := range open {
-		found[open[idx].Key] = open[idx]
+		found[open[idx].Key] = true
 	}
 
 	var missing []string
@@ -239,16 +252,32 @@ func closedIssues(ctx context.Context, tt tasktracker.Tracker, open []tasktracke
 	for i := range cards {
 		c := &cards[i]
 
-		if _, ok := found[c.Key]; !ok && !card.IsNoTask(c.Key) {
+		if !found[c.Key] && !card.IsNoTask(c.Key) {
 			missing = append(missing, c.Key)
 		}
 	}
 
 	if len(missing) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
-	return tasktracker.Search(ctx, tt, "key in ("+strings.Join(missing, ",")+")", len(missing))
+	closed, err = tasktracker.Search(ctx, tt, "key in ("+strings.Join(missing, ",")+")", len(missing))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for idx := range closed {
+		found[closed[idx].Key] = true
+	}
+
+	missing = slices.DeleteFunc(missing, func(k string) bool { return found[k] })
+	if len(missing) == 0 {
+		return closed, nil, nil
+	}
+
+	others, err = tasktracker.Lookup(ctx, tt, missing)
+
+	return closed, others, err
 }
 
 // issueTypes is each issue's type: the cached one, else Jira's for a cardless issue.
@@ -295,6 +324,13 @@ func (t *Tasks) List(ctx context.Context) ([]Task, error) {
 		return nil, err
 	}
 
+	held, err := readKeyed(ctx, t.db, `SELECT substr(name, length('`+AutostartHoldMark+`') + 1), value FROM mark
+		WHERE name LIKE '`+AutostartHoldMark+`%'`, [3]string{"select holds", "scan hold", "read holds"},
+		func(reason *string) []any { return []any{reason} })
+	if err != nil {
+		return nil, err
+	}
+
 	sessions, err := t.sessions.List(ctx, `task_key != '' AND kind IN (?, ?, ?)`, session.KindPlanner, session.KindStep, session.KindChat)
 	if err != nil {
 		return nil, err
@@ -325,6 +361,8 @@ func (t *Tasks) List(ctx context.Context) ([]Task, error) {
 		if s, ok := stages[k]; ok {
 			task.Stage, task.StageAt, task.Hold, task.Asks = &s.stage, &s.at, s.hold, s.asks > 0
 			task.Run, task.Stopped = s.run, s.run == tracker.RunStop
+		} else {
+			task.Hold = held[k]
 		}
 
 		addSessions(&task, byTask[k])
@@ -359,7 +397,7 @@ func epicHeads(led []string, epics map[string]*tasktracker.Epic, batches []issue
 		} else if i, ok := known[k]; ok {
 			heads.issues = append(heads.issues, tasktracker.Task{Key: k, Status: i.status, Summary: i.summary,
 				EpicKey: i.epicKey, EpicSummary: i.epicTitle, Priority: i.priority, PriorityID: i.priorityID,
-				Created: i.created, Updated: i.updated})
+				Created: i.created, Updated: i.updated, Foreign: i.foreign})
 			types[k] = i
 		}
 	}
@@ -417,9 +455,9 @@ func (t *Tasks) storeIssues(ctx context.Context, batches []issueBatch, types map
 				rank++
 
 				_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO jira_issue
-					(key, status, summary, type, is_epic, open, rank, epic_key, epic_title, priority, priority_id, created, updated)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, i.Key, i.Status, i.Summary, types[i.Key].typ, types[i.Key].epic,
-					b.open && !st.IsDone(i.Status), rank, i.EpicKey, i.EpicSummary, i.Priority, i.PriorityID, i.Created, i.Updated)
+					(key, status, summary, type, is_epic, open, rank, epic_key, epic_title, priority, priority_id, created, updated, foreign_owner)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, i.Key, i.Status, i.Summary, types[i.Key].typ, types[i.Key].epic,
+					b.open && !st.IsDone(i.Status), rank, i.EpicKey, i.EpicSummary, i.Priority, i.PriorityID, i.Created, i.Updated, i.Foreign)
 				if err != nil {
 					return fmt.Errorf("insert issue: %w", err)
 				}
@@ -506,6 +544,7 @@ func (t *Tasks) taskOf(k string, i *issue, hasIssue bool, c *card.Card, hasCard 
 	}
 
 	task.Priority, task.PriorityID, task.Created, task.Updated = i.priority, i.priorityID, i.created, i.updated
+	task.Foreign = i.foreign
 
 	task.EpicKey, task.EpicTitle = i.epicKey, i.epicTitle
 	if task.EpicKey == "" {
@@ -538,11 +577,14 @@ func (task *Task) mark(s *session.Session) {
 }
 
 func (t *Tasks) issues(ctx context.Context) (map[string]issue, error) {
-	return readKeyed(ctx, t.db, `SELECT key, status, summary, type, is_epic, epic_key, epic_title, priority, priority_id, created, updated
-		FROM jira_issue`,
+	return readKeyed(ctx, t.db, `SELECT key, status, summary, type, is_epic, epic_key, epic_title, priority, priority_id, created, updated,
+		foreign_owner FROM jira_issue`,
 		[3]string{"select issues", "scan issue", "read issues"},
 		func(i *issue) []any {
-			return []any{&i.status, &i.summary, &i.typ, &i.epic, &i.epicKey, &i.epicTitle, &i.priority, &i.priorityID, &i.created, &i.updated}
+			return []any{
+				&i.status, &i.summary, &i.typ, &i.epic, &i.epicKey, &i.epicTitle, &i.priority, &i.priorityID, &i.created, &i.updated,
+				&i.foreign,
+			}
 		})
 }
 

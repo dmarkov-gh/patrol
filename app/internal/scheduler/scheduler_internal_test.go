@@ -660,6 +660,47 @@ func TestHoldStartsNoneAndKeepsRunning(t *testing.T) {
 	}
 }
 
+func TestRunThroughPassesHold(t *testing.T) {
+	t.Parallel()
+
+	through := func(g *gated) {
+		t.Helper()
+
+		if err := g.s.RunThrough("a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	g := newGated(t, false)
+	g.firstRunning(t)
+	// A rerun queued before the hold.
+	g.runNow(t)
+	g.s.Hold()
+	through(g)
+
+	if got := g.s.Through(); len(got) != 1 || got[0] != "a" {
+		t.Fatalf("through %v, want a", got)
+	}
+
+	close(g.release)
+	g.s.running.Wait()
+
+	if g.runs.Load() != 2 || len(g.s.Through()) != 0 {
+		t.Fatalf("runs %d, through %v: want one rerun under the hold", g.runs.Load(), g.s.Through())
+	}
+
+	through(g)
+	g.s.running.Wait()
+	g.runNow(t)
+	g.s.jobs[0].next = now() - int64(time.Second)
+	g.s.fire()
+	g.s.running.Wait()
+
+	if g.runs.Load() != 3 {
+		t.Errorf("runs %d: want the idle start only, RunNow and ticks held", g.runs.Load())
+	}
+}
+
 func TestReleaseResumesTheSchedule(t *testing.T) {
 	t.Parallel()
 

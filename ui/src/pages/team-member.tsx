@@ -1,10 +1,17 @@
 import clsx from 'clsx'
 import { ChevronRight, Loader2, Play, ScrollText, ShieldCheck, Square, type LucideIcon } from 'lucide-react'
-import { useCallback, useContext, useEffect, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 
-import designer from '../../../.claude/agents/designer.md?raw'
-import design from '../../../docs/ui/design.md?raw'
-import ux from '../../../docs/ui/ux.md?raw'
 import { AgentAsk } from '../app/agent-ask'
 import { useAnchorFlash } from '../app/hooks'
 import { useItemFlash } from '../app/nav-marks'
@@ -13,9 +20,11 @@ import { getDeliveryWindow, getMemory, getMemoryFile, getPrompt } from '../lib/a
 import { agentMovesOf, askOf, awayOf, featureOff, waitingMoves } from '../lib/board'
 import { errorText } from '../lib/error'
 import { usePoll } from '../lib/poll'
-import { href, openKit, openWide, useAnchor, usePanel } from '../lib/route'
+import { go, href, openKit, openWide, useAnchor, usePanel } from '../lib/route'
 import { memberOf } from '../lib/roster'
 import { useBoard, useNow } from '../lib/store'
+import { stateLabel, stateTone } from './steward/shared'
+import { resultActs } from '../rows/items'
 import { ToneText } from '../rows/parts'
 import { Hero, toSays, useDeckLine } from '../scene/hero'
 import { Spots, type Say } from '../scene/spots'
@@ -24,6 +33,7 @@ import { Cmd } from '../ui/cmd'
 import { CommandErrors } from '../ui/command-errors'
 import { Fold } from '../ui/fold'
 import { Age, ageOf, Dot, Until, WideMark } from '../ui/marks'
+import { PageTop } from '../ui/page-body'
 import { HeadChips, PageHead, PageMenuContext } from '../ui/page-head'
 import { RecordLink, recordHref } from '../ui/record-link'
 import { Empty, Section } from '../ui/section'
@@ -39,7 +49,6 @@ import { JOB_TONE, jobState } from './areas/areas'
 import { SecurityCount } from '../features/security'
 import { strained, UsagePanel } from './areas/usage'
 import { deliveryOrder, DeliveryList, isUserMessage } from '../features/bus'
-import { DesignRules } from './design-rules'
 import { memberHref, memberRoute, pageRoute } from './patrol/feature-pages'
 import { Face } from './member-face'
 import { MemberHistory, useMemberHeroActs } from './member-actions'
@@ -64,27 +73,8 @@ import type {
 } from '../api/web'
 import type { AreaCard, Move, RolloutRow, Said, Tone } from '../lib/types'
 
-const noFront = (md: string) => md.replace(/^---\n[\s\S]*?\n---\n/, '').trim()
-
-const noOwner = (md: string): string => md.replace(/^Owner:.*\n+/, '')
-
-const pageFiles = import.meta.glob<string>('../../../docs/ui/pages/*.md', {
-  query: '?raw',
-  import: 'default',
-  eager: true,
-})
-
-const designParts = noOwner(design).split(/^(?=## )/m)
-const isPages = (part: string) => part.startsWith('## Pages\n')
-const designRules = designParts.filter(p => !isPages(p)).join('')
-
-// design.md's Pages section leads the page files, whose `#` titles drop to `##` to get rule anchors.
-const pageRules = [
-  ...designParts.filter(isPages),
-  ...Object.keys(pageFiles)
-    .sort()
-    .map(k => noOwner(pageFiles[k]).replace(/^# /, '## ')),
-].join('\n\n')
+// Lazy, so only an opened Design tab depends on the texts it reads.
+const DesignDocs = lazy(() => import('./design-docs').then(m => ({ default: m.DesignDocs })))
 
 const SECTION = 'max-w-[60rem]'
 
@@ -154,11 +144,7 @@ function FeatureChips({ role, features }: { role: string; features: FeatureRow[]
   const rows = memberFeatures(role, features).sort((x, y) => roleRank(x.roles) - roleRank(y.roles))
   if (!rows.length) return null
   return (
-    <div
-      role="group"
-      aria-label="Features"
-      className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 pb-1.5 text-[12px]"
-    >
+    <div role="group" aria-label="Features" className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 pb-1.5 text-12">
       <span className="text-faint">also in</span>
       {rows.map(({ f, roles }) => (
         <a
@@ -175,16 +161,6 @@ function FeatureChips({ role, features }: { role: string; features: FeatureRow[]
         </a>
       ))}
     </div>
-  )
-}
-
-function Doc({ id, title, md, anchors }: { id: string; title: string; md: string; anchors?: boolean }) {
-  return (
-    <Section id={'st-area-' + id} title={title} fixed className={SECTION}>
-      <Md anchors={anchors} className="px-3 py-2.5 text-[13px]">
-        {md}
-      </Md>
-    </Section>
   )
 }
 
@@ -212,13 +188,14 @@ function LinkRow({
       <Icon className="mt-px size-4 flex-none text-faint" />
       <div className="min-w-0 flex-1">
         <a
+          data-list-row
           href={to}
           onClick={onOpen}
-          className="block truncate text-[13px] font-medium after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent focus-visible:after:ring-inset"
+          className="block truncate text-title font-medium after:absolute after:inset-0 after:content-[''] hover:underline focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent focus-visible:after:ring-inset"
         >
           {title}
         </a>
-        <div className="text-[11.5px] leading-snug break-words text-mute">{meta}</div>
+        <div className="text-meta leading-snug break-words text-mute">{meta}</div>
       </div>
       <ChevronRight className="mt-px size-4 flex-none text-faint" />
     </div>
@@ -244,20 +221,20 @@ function Job({ r }: { r: JobRun }) {
   const text = [r.output, r.error].filter(Boolean).join('\n')
   return (
     <li className={clsx('min-w-0 border-t border-line py-1.5 first:border-t-0', panel ? 'px-3' : 'px-4')}>
-      <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
+      <div className="flex min-w-0 items-center gap-2 text-12h">
         <Dot tone={JOB_TONE[state]} pulse={state === 'running'} title={state} />
         <span className="min-w-0 truncate font-mono">{r.job}</span>
         <ToneText tone={JOB_TONE[state]}>{state}</ToneText>
-        {(state === 'failed' || state === 'finding') && <span className="text-[11.5px] text-mute">exit {r.exit}</span>}
-        <Age epoch={r.started} className="ml-auto text-[11px] text-faint" />
+        {(state === 'failed' || state === 'finding') && <span className="text-meta text-mute">exit {r.exit}</span>}
+        <Age epoch={r.started} className="ml-auto text-time text-faint" />
       </div>
       {state !== 'ok' && text && (
         <details className="group mt-1 pl-4">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[11.5px] text-mute select-none hover:text-fg">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-meta text-mute select-none hover:text-fg">
             <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
             Output
           </summary>
-          <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-raised px-2.5 py-2 font-mono text-[11.5px] leading-snug break-words whitespace-pre-wrap">
+          <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-raised px-2.5 py-2 font-mono text-meta leading-snug break-words whitespace-pre-wrap">
             {text}
           </pre>
         </details>
@@ -280,13 +257,13 @@ function Asks({ asks }: { asks: StoredAsk[] }) {
             key={a.id}
             className={clsx('min-w-0 border-t border-line py-1.5 first:border-t-0', panel ? 'px-3' : 'px-4')}
           >
-            <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
+            <div className="flex min-w-0 items-center gap-2 text-12h">
               <ToneText tone="you">asks you</ToneText>
-              <Age epoch={a.at} className="text-[11px] text-faint" />
+              <Age epoch={a.at} className="text-time text-faint" />
             </div>
             <div className="mt-1 mb-2">
               <Fold>
-                <Md breaks className="text-[13px]">
+                <Md breaks className="text-body">
                   {a.text}
                 </Md>
               </Fold>
@@ -306,7 +283,12 @@ function subscriptionFilter(s: AreaSubscription) {
 
 function Subscriptions({ subscriptions }: { subscriptions: AreaSubscription[] }) {
   const panel = usePanel()
+  const issues = useBoard()?.steward.issues ?? []
   if (!subscriptions.length) return null
+  const issueState = (id?: number) => {
+    const i = issues.find(x => x.id === id)
+    return i && <ToneText tone={stateTone(i)}>{stateLabel(i)}</ToneText>
+  }
   return (
     <Section id="st-area-subscriptions" title="Listens to" count={subscriptions.length} fixed className={SECTION}>
       <ul className="flex flex-col py-1">
@@ -315,18 +297,19 @@ function Subscriptions({ subscriptions }: { subscriptions: AreaSubscription[] })
             key={s.id}
             className={clsx('min-w-0 border-t border-line py-1.5 first:border-t-0', panel ? 'px-3' : 'px-4')}
           >
-            <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12.5px]">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-12h">
               <span className="font-mono">#{s.id}</span>
               {s.at ? (
                 <Until epoch={s.at} className="text-mute" />
               ) : (
                 <span className="text-mute">{subscriptionFilter(s)}</span>
               )}
-              {s.delay && <span className="text-[11.5px] text-mute">after {s.delay}</span>}
-              {s.standing && <span className="text-[11.5px] text-mute">standing</span>}
-              {s.due ? <Until epoch={s.due} className="ml-auto text-[11px] text-faint" /> : null}
+              {issueState(s.item)}
+              {s.delay && <span className="text-meta text-mute">after {s.delay}</span>}
+              {s.standing && <span className="text-meta text-mute">standing</span>}
+              {s.due ? <Until epoch={s.due} className="ml-auto text-time text-faint" /> : null}
             </div>
-            <div className="mt-1 text-[13px] break-words whitespace-pre-wrap">{s.text}</div>
+            <div className="mt-1 text-body break-words whitespace-pre-wrap">{s.text}</div>
           </li>
         ))}
       </ul>
@@ -339,7 +322,7 @@ function UseBar({ use }: { use: InstructionUse }) {
   const over = use.over || f >= 1
   return (
     <div className="border-b border-line px-3 py-1.5">
-      <div className="flex justify-between text-[12px] text-mute">
+      <div className="flex justify-between text-12 text-mute">
         <span>Reaches it</span>
         <span className={clsx('tabular-nums', over && 't-fail tone')} title={`${use.used} of ${use.limit} bytes`}>
           {(use.used / 1024).toFixed(1)} of {(use.limit / 1024).toFixed(0)} KB
@@ -367,19 +350,20 @@ function DeepJob({ j, agent }: { j: WebJob; agent: string }) {
   const panel = usePanel()
   const tone = deepTone(j)
   const word = deepWord(j)
+  const acts = resultActs(`area:${agent}:${j.area_run}`, 'deep', j.can)
   return (
     <li className={clsx('min-w-0 border-t border-line py-1.5 first:border-t-0', panel ? 'px-3' : 'px-4')}>
-      <div className="flex min-w-0 items-center gap-2 text-[12.5px]">
+      <div className="flex min-w-0 items-center gap-2 text-12h">
         <Dot tone={tone} title={word} />
         <span className="min-w-0 truncate font-mono">{j.name}</span>
         <ToneText tone={tone}>{word}</ToneText>
-        <span className="text-[11.5px] text-mute">every {j.every}</span>
+        <span className="text-meta text-mute">every {j.every}</span>
         {!!j.area_run && <RecordLink kind="run" id={j.area_run} href={recordHref('area_run', j.area_run)} bare />}
         <span className="ml-auto flex flex-none items-center gap-4">
           {j.ran ? (
-            <Age epoch={j.ran} className="text-[11px] text-faint" />
+            <Age epoch={j.ran} className="text-time text-faint" />
           ) : (
-            <span className="text-[11px] text-faint">never</span>
+            <span className="text-time text-faint">never</span>
           )}
           <Cmd
             cmd="area-deep"
@@ -391,14 +375,20 @@ function DeepJob({ j, agent }: { j: WebJob; agent: string }) {
           />
         </span>
       </div>
+      {acts.length > 0 && (
+        <div className="mt-1 flex flex-wrap items-center gap-2 pl-4 text-meta text-mute">
+          <span>Last run's result</span>
+          {acts.map(a => a.cmd && <Cmd key={a.key} {...a.cmd} />)}
+        </div>
+      )}
       {j.queued_by && (
-        <p className="pl-4 text-[11.5px] break-words text-mute">
+        <p className="pl-4 text-meta break-words text-mute">
           queued by {j.queued_by}
           {j.queued_why && ' · ' + j.queued_why}
         </p>
       )}
       {j.state === 'error' && j.error && (
-        <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-raised px-2.5 py-2 pl-4 font-mono text-[11.5px] leading-snug break-words whitespace-pre-wrap">
+        <pre className="mt-1 max-h-64 overflow-auto rounded-lg bg-raised px-2.5 py-2 pl-4 font-mono text-meta leading-snug break-words whitespace-pre-wrap">
           {j.error}
         </pre>
       )}
@@ -437,7 +427,7 @@ function InstructionList({ rows, use }: { rows: InstructionRow[]; use?: Instruct
             key={w.id}
             className={clsx('min-w-0 border-t border-line py-1.5 first:border-t-0', panel ? 'px-3' : 'px-4')}
           >
-            <div className="flex min-w-0 items-baseline gap-2 text-[12.5px]">
+            <div className="flex min-w-0 items-baseline gap-2 text-12h">
               <a
                 href={href(...pageRoute('instructions')) + '#instruction-' + w.id}
                 className="font-mono text-accent hover:underline"
@@ -445,7 +435,7 @@ function InstructionList({ rows, use }: { rows: InstructionRow[]; use?: Instruct
                 #{w.id}
               </a>
               <span className="min-w-0 flex-1 break-words">{w.text}</span>
-              <span className="flex-none text-[11.5px] text-mute">{w.state}</span>
+              <span className="flex-none text-meta text-mute">{w.state}</span>
             </div>
           </li>
         ))}
@@ -489,7 +479,7 @@ function FileList({ m, sel }: { m: Member; sel?: number }) {
             openWide(...memberRoute(m.role, String(i)))
           }}
           className={clsx(
-            'flex items-center gap-2 border-t border-line text-[12.5px] first:border-t-0 hover:bg-hover/70',
+            'flex items-center gap-2 border-t border-line text-12h first:border-t-0 hover:bg-hover/70',
             panel ? 'px-3 py-2' : 'px-4 py-2',
             i === sel && 'bg-hover',
           )}
@@ -503,7 +493,7 @@ function FileList({ m, sel }: { m: Member; sel?: number }) {
   )
 }
 
-function PromptText({ path }: { path: string }) {
+export function PromptText({ path }: { path: string }) {
   const text = usePrompt(path)
   if (text === null) return <Loader2 className="m-4 size-4 animate-spin text-faint" />
   return (
@@ -546,12 +536,28 @@ function useMemoryFile(agent: string, path: string, given?: string) {
   return got && got.agent === agent ? got.text : null
 }
 
-// The agent's own folder, read-only: its files and the text of the picked one; `given` is the kit's text for every file.
-function MemoryFiles({ agent, files, given }: { agent: string; files: string[]; given?: string }) {
-  const panel = usePanel()
-  const [picked, setPicked] = useState(files[0])
-  const path = files.includes(picked) ? picked : files[0]
+export function MemoryText({ agent, path, given }: { agent: string; path: string; given?: string }) {
   const text = useMemoryFile(agent, path, given)
+  if (text === null) return <Loader2 className="m-4 size-4 animate-spin text-faint" />
+  return (
+    <Md className="max-w-[60rem] p-4" breaks={false}>
+      {text}
+    </Md>
+  )
+}
+
+type MemoryFilesProps = { agent: string; files: string[]; given?: string; open?: string }
+
+// The agent's own folder, read-only: its files and the text of the picked one, `open` first; `given` is the kit's text.
+function MemoryFiles({ agent, files, given, open }: MemoryFilesProps) {
+  const panel = usePanel()
+  const [picked, setPicked] = useState(open ?? files[0])
+  const [opened, setOpened] = useState(open)
+  if (open !== opened) {
+    setOpened(open)
+    if (open) setPicked(open)
+  }
+  const path = files.includes(picked) ? picked : files[0]
   const { shown, hidden, more } = useShown(files)
   return (
     <div className={clsx(SECTION, 'border-b border-line')}>
@@ -562,7 +568,7 @@ function MemoryFiles({ agent, files, given }: { agent: string; files: string[]; 
           aria-pressed={f === path}
           onClick={() => setPicked(f)}
           className={clsx(
-            'flex w-full cursor-pointer items-center gap-2 border-t border-line text-left text-[12.5px] first:border-t-0 hover:bg-hover/70',
+            'flex w-full cursor-pointer items-center gap-2 border-t border-line text-left text-12h first:border-t-0 hover:bg-hover/70',
             panel ? 'px-3 py-2' : 'px-4 py-2',
             f === path && 'bg-hover',
           )}
@@ -573,13 +579,7 @@ function MemoryFiles({ agent, files, given }: { agent: string; files: string[]; 
       ))}
       <ShowMore hidden={hidden} onShow={more} />
       <div className="min-h-dvh border-t border-line">
-        {text === null ? (
-          <Loader2 className="m-4 size-4 animate-spin text-faint" />
-        ) : (
-          <Md className="max-w-[60rem] p-4" breaks={false}>
-            {text}
-          </Md>
-        )}
+        <MemoryText agent={agent} path={path} given={given} />
       </div>
     </div>
   )
@@ -596,13 +596,9 @@ const PANELS: Record<string, Panel> = {
   docs: {
     label: 'Design',
     body: ({ card }) => (
-      <>
-        <DesignRules cites={card?.cites ?? []} />
-        <Doc id="rules" title="Design rules" md={designRules} anchors />
-        <Doc id="pages" title="Page rules" md={pageRules} anchors />
-        <Doc id="ux" title="UX rules" md={noOwner(ux)} />
-        <Doc id="agent" title="Designer agent" md={noFront(designer)} />
-      </>
+      <Suspense fallback={<Loader2 className="m-4 size-4 animate-spin text-faint" />}>
+        <DesignDocs cites={card?.cites ?? []} />
+      </Suspense>
     ),
   },
   security: { label: 'Security', body: ({ m, security }) => <SecurityLink agent={m.role} sec={security} /> },
@@ -622,7 +618,8 @@ export function tabOfAnchor(anchor: string, role: string): string | undefined {
   if (anchor.startsWith('panel-')) return anchor.slice('panel-'.length)
   if (anchor.startsWith('rule-')) return 'docs'
   if (anchor.startsWith('said-')) return role === 'user' ? 'messages' : 'banter'
-  if (anchor === 'st-area-talk' || anchor.startsWith('message-') || anchor.startsWith('run-')) return 'banter'
+  if (anchor === 'st-area-talk' || anchor === 'st-area-asks') return 'banter'
+  if (anchor.startsWith('message-') || anchor.startsWith('run-')) return 'banter'
   if (anchor === 'st-area-history') return 'history'
   if (anchor === 'st-area-queue') return 'queue'
   return undefined
@@ -653,26 +650,21 @@ export function memberLine(
   return `last run ${age === 'now' ? 'just now' : age + ' ago'}${res ? ' · ' + res : ''}`
 }
 
-// The member's hero: its critter, state and actions, roles and scope, what it does now, its features.
-function MemberHero({ d }: { d: MemberData }) {
-  const { m, card, runs, rollouts } = d
-  const panel = usePanel()
-  const pageMenu = useContext(PageMenuContext)
+export type AtWork = Pick<MemberData, 'm' | 'card' | 'runs' | 'rollouts'>
+
+// What a member does now and its actions; `capOf` and `onLaunchClose` as in useMemberHeroActs.
+export function useMemberNow(
+  { m, card, runs, rollouts }: AtWork,
+  capOf?: (label: string) => ReactNode,
+  onLaunchClose?: (cancelled: boolean) => void,
+) {
   const b = useBoard()
   const now = useNow(30_000)
-  const flash = useItemFlash({ runs: card?.runs })
-  const a = card?.area
-  const nick = m.nick || m.title
   const working = runs.length > 0
-  const deck = useMemo(() => toSays(b?.decks?.[m.role]), [b?.decks, m.role])
-  const line = useDeckLine(deck)
-  const say: Say = working
-    ? { text: 'On it', sub: runs[0].text, tone: 'work' }
-    : (line ?? { text: 'Idle', tone: 'idle' })
   const away = awayOf(card?.runs, working, now)
   const off = b ? featureOff(b, m.role) : undefined
   const stop = runs.length === 1 ? stopOf(runs[0].session, rollouts) : undefined
-  const memberActs = useMemberHeroActs(
+  const acts = useMemberHeroActs(
     m,
     card,
     stop && {
@@ -681,18 +673,75 @@ function MemberHero({ d }: { d: MemberData }) {
       icon: <Square className="size-3 fill-current" />,
       button: <StopBtn stop={stop} className="size-7 !px-0" />,
     },
+    capOf,
+    onLaunchClose,
   )
+  return { working, away, off, acts, line: memberLine(working, runs, card?.runs, away, !!off, now, card?.wait) }
+}
+
+// A member's roles, model, scope and periods.
+export function memberMeta({ m, card }: MemberData): ReactNode[] {
+  const a = card?.area
   const where = a && [...(a.paths ?? []), ...(a.topics ?? [])].join(', ')
+  return [
+    (m.roles ?? []).join(' · '),
+    m.model && [m.model, m.effort].filter(Boolean).join(' · '),
+    m.roles?.includes('area') && (m.writes ? 'writes' : 'read-only'),
+    a && (
+      <span key="scope" title={where || undefined}>
+        {'scope ' + a.scope}
+      </span>
+    ),
+    card?.every && 'every ' + card.every,
+    card?.deep_every && 'deep ' + card.deep_every,
+  ]
+}
+
+// Under a member's name: what it is for, each of several runs with its Stop, its features and its failed commands.
+export function MemberNotes({ d: { m, runs, rollouts, features } }: { d: MemberData }) {
+  return (
+    <div className="mt-2">
+      {m.what && <p className="pb-1.5 text-12h text-mute">{m.what}</p>}
+      {runs.length > 1 &&
+        runs.map(r => {
+          const own = stopOf(r.session, rollouts)
+          return (
+            <div key={r.session.name} className="flex min-w-0 items-center gap-2 pb-1.5 text-12h">
+              <Dot tone="work" pulse />
+              <ToneText tone="work">{r.text}</ToneText>
+              <span className="min-w-0 truncate font-mono text-meta text-faint">{r.session.name}</span>
+              {own && <StopBtn stop={own} className="ml-auto flex-none" />}
+            </div>
+          )
+        })}
+      <FeatureChips role={m.role} features={features ?? []} />
+      <CommandErrors target={m.role} />
+    </div>
+  )
+}
+
+// The member's hero: its critter, state and actions, roles and scope, what it does now, its features.
+function MemberHero({ d }: { d: MemberData }) {
+  const { m, card, runs } = d
+  const pageMenu = useContext(PageMenuContext)
+  const b = useBoard()
+  const flash = useItemFlash({ runs: card?.runs })
+  const nick = m.nick || m.title
+  const { working, away, off, acts, line: act } = useMemberNow(d)
+  const deck = useMemo(() => toSays(b?.decks?.[m.role]), [b?.decks, m.role])
+  const line = useDeckLine(deck)
+  const say: Say = working
+    ? { text: 'On it', sub: runs[0].text, tone: 'work' }
+    : (line ?? { text: 'Idle', tone: 'idle' })
   return (
     <Hero
-      band={panel}
       who={m.role}
       deck={deck}
       act={{
         kind: 'node',
         id: 'stage',
         node: <Spots spots={[]} say={say} />,
-        line: memberLine(working, runs, card?.runs, away, !!off, now, card?.wait),
+        line: act,
       }}
       mascot={size => <Face m={m} runs={runs.length} size={size} />}
       away={away}
@@ -701,43 +750,20 @@ function MemberHero({ d }: { d: MemberData }) {
       tone={working ? 'work' : 'idle'}
       now={flash}
       state={working ? 'working' : 'idle'}
-      actions={[...memberActs, ...pageMenu]}
-      meta={[
-        (m.roles ?? []).join(' · '),
-        m.model && [m.model, m.effort].filter(Boolean).join(' · '),
-        m.roles?.includes('area') && (m.writes ? 'writes' : 'read-only'),
-        a && (
-          <span key="scope" title={where || undefined}>
-            {'scope ' + a.scope}
-          </span>
-        ),
-        card?.every && 'every ' + card.every,
-        card?.deep_every && 'deep ' + card.deep_every,
-      ]}
-      extra={
-        <div className="mt-2">
-          {m.what && <p className="pb-1.5 text-[12.5px] text-mute">{m.what}</p>}
-          {runs.length > 1 &&
-            runs.map(r => {
-              const own = stopOf(r.session, rollouts)
-              return (
-                <div key={r.session.name} className="flex min-w-0 items-center gap-2 pb-1.5 text-[12.5px]">
-                  <Dot tone="work" pulse />
-                  <ToneText tone="work">{r.text}</ToneText>
-                  <span className="min-w-0 truncate font-mono text-[11.5px] text-faint">{r.session.name}</span>
-                  {own && <StopBtn stop={own} className="ml-auto flex-none" />}
-                </div>
-              )
-            })}
-          <FeatureChips role={m.role} features={d.features ?? []} />
-          <CommandErrors target={m.role} />
-        </div>
-      }
+      actions={[...acts, ...pageMenu]}
+      meta={memberMeta(d)}
+      extra={<MemberNotes d={d} />}
     />
   )
 }
 
-// The UI kit is its own page, in cmux its own tab outside wide mode; its link closes the tab strip.
+// The UI kit is its own page, in cmux its own tab outside wide mode.
+export function goKit() {
+  if (inCmux()) openKit(...KIT_ROUTE)
+  else go(...KIT_ROUTE)
+}
+
+// Closes the tab strip.
 function KitLink() {
   const [size, setSize] = useState<string>()
   // The catalog loads with the first hover or focus, not with the page.
@@ -753,9 +779,9 @@ function KitLink() {
       onClick={e => {
         if (!inCmux()) return
         e.preventDefault()
-        openKit(...KIT_ROUTE)
+        goKit()
       }}
-      className="flex h-9 flex-none items-center gap-1.5 border-b border-line px-2 text-[13px] whitespace-nowrap text-mute hover:text-fg"
+      className="flex h-9 flex-none items-center gap-1.5 border-b border-line px-2 text-body whitespace-nowrap text-mute hover:text-fg"
     >
       UI kit
       <WideMark />
@@ -784,15 +810,15 @@ function MemberAccess({ seats, outputs }: { seats: SeatLine[]; outputs: string[]
   return (
     <div id="st-area-access" className={clsx(SECTION, !panel && 'card overflow-hidden')}>
       {outputs.length > 0 && (
-        <div className="flex min-w-0 flex-col gap-1 border-t border-line px-3 py-2 text-[13px] first:border-t-0">
+        <div className="flex min-w-0 flex-col gap-1 border-t border-line px-3 py-2 text-body first:border-t-0">
           <span>Run output</span>
-          <div className="font-mono text-[11.5px] break-words text-faint">{outputs.join(' · ')}</div>
+          <div className="font-mono text-meta break-words text-faint">{outputs.join(' · ')}</div>
         </div>
       )}
       {shown.map(s => (
         <div
           key={s.feature}
-          className="flex min-w-0 flex-col gap-1 border-t border-line px-3 py-2 text-[13px] first:border-t-0"
+          className="flex min-w-0 flex-col gap-1 border-t border-line px-3 py-2 text-body first:border-t-0"
         >
           <div className="flex items-baseline gap-3">
             <a href={featureHref(s.feature)} className="font-mono text-accent hover:underline">
@@ -801,11 +827,11 @@ function MemberAccess({ seats, outputs }: { seats: SeatLine[]; outputs: string[]
           </div>
           {s.verbs.length > 0 ? (
             <details>
-              <summary className="cursor-pointer text-[11.5px] text-mute">{s.verbs.length} verbs</summary>
-              <div className="font-mono text-[11.5px] break-words text-faint">{s.verbs.join(' · ')}</div>
+              <summary className="cursor-pointer text-meta text-mute">{s.verbs.length} verbs</summary>
+              <div className="font-mono text-meta break-words text-faint">{s.verbs.join(' · ')}</div>
             </details>
           ) : (
-            <div className="text-[11.5px] text-mute">no verbs</div>
+            <div className="text-meta text-mute">no verbs</div>
           )}
         </div>
       ))}
@@ -814,7 +840,10 @@ function MemberAccess({ seats, outputs }: { seats: SeatLine[]; outputs: string[]
   )
 }
 
-function tabsOf(d: MemberData, file: number, showFile: boolean, memoryText?: string): TabDef[] {
+type FileAt = { file: number; showFile: boolean; memoryFile?: string; memoryText?: string }
+
+// The tabs that have something to show, in the strip's order.
+export function tabsOf(d: MemberData, { file, showFile, memoryFile, memoryText }: FileAt): TabDef[] {
   const { m, card, deliveries, use } = d
   const seats = seatsOf(m.role, d.features ?? [])
   const delivered = d.deliveriesTotal ?? deliveries.length
@@ -852,7 +881,9 @@ function tabsOf(d: MemberData, file: number, showFile: boolean, memoryText?: str
       body: (
         <>
           <Asks asks={asks} />
-          <Conversation c={card} id="st-area-talk" flush={false} className={SECTION} headless />
+          <div data-sub-block="Banter">
+            <Conversation c={card} id="st-area-talk" flush={false} className={SECTION} headless />
+          </div>
         </>
       ),
     },
@@ -898,7 +929,7 @@ function tabsOf(d: MemberData, file: number, showFile: boolean, memoryText?: str
       id: 'memory',
       label: 'Memory',
       count: d.memory.length,
-      body: <MemoryFiles agent={m.role} files={d.memory} given={memoryText} />,
+      body: <MemoryFiles agent={m.role} files={d.memory} given={memoryText} open={memoryFile} />,
     },
     (reached.length > 0 || !!use?.used) && {
       id: 'instructions',
@@ -923,42 +954,50 @@ function tabsOf(d: MemberData, file: number, showFile: boolean, memoryText?: str
   return tabs.filter((t): t is TabDef => !!t)
 }
 
+// flashTo drops the anchor even with no target yet, so the Design tab's lazy module takes its rule anchors.
+export function useTabFlash(tab?: string) {
+  const anchor = useAnchor()
+  const own = (tab === 'docs' && anchor.startsWith('rule-')) || (tab === 'banter' && !!banterAnchor(anchor))
+  useAnchorFlash(undefined, !own)
+}
+
 // The member page: everything about one member, a tab each; an empty tab is not drawn.
-export function MemberView(
-  props: MemberData & { file: number; showFile: boolean; opens?: string; memoryText?: string },
-) {
-  const { file, showFile, opens, memoryText, ...d } = props
+export function MemberView(props: MemberData & FileAt & { opens?: string }) {
+  const { file, showFile, opens, memoryFile, memoryText, ...d } = props
   const panel = usePanel()
   const anchor = useAnchor()
   const [picked, setPicked] = useState(opens ?? tabOfAnchor(anchor, d.m.role))
   const [seen, setSeen] = useState(anchor)
+  const [opened, setOpened] = useState(opens)
+  if (opens !== opened) {
+    setOpened(opens)
+    if (opens) setPicked(opens)
+  }
   if (anchor !== seen) {
     setSeen(anchor)
     const t = tabOfAnchor(anchor, d.m.role)
     if (t) setPicked(t)
   }
-  const tabs = tabsOf(d, file, showFile, memoryText)
+  const tabs = tabsOf(d, { file, showFile, memoryFile, memoryText })
   const active = tabs.find(t => t.id === picked) ?? tabs[0]
   // A drained Queue drops the pick, so a refill leaves the open tab and its Composer alone.
   if (picked === 'queue' && active && active.id !== picked) setPicked(active.id)
-  useAnchorFlash(undefined, !(active?.id === 'banter' && banterAnchor(anchor)))
+  useTabFlash(active?.id)
   const panelAnchor = anchor.startsWith('panel-') ? anchor : undefined
   return (
     <div className="flex min-w-0 flex-col">
-      <div className={clsx('px-3', panel && 'pt-2')}>
-        <PageHead
-          title={d.m.nick || d.m.title}
-          meta={d.m.nick ? <HeadChips items={[d.m.role]} /> : undefined}
-          menu={panel ? false : undefined}
-        />
-      </div>
-      {panel ? (
-        <MemberHero d={d} />
-      ) : (
-        <div className="px-3">
-          <CommandErrors target={d.m.role} />
-        </div>
-      )}
+      <PageTop
+        head={
+          <div className={clsx(panel && 'px-3 pt-2')}>
+            <PageHead
+              title={d.m.nick || d.m.title}
+              meta={d.m.nick ? <HeadChips items={[d.m.role]} /> : undefined}
+              menu={false}
+            />
+          </div>
+        }
+        hero={<MemberHero d={d} />}
+      />
       <div className="px-3">
         {tabs.length > 0 && (
           <div data-testid="tab-row" id={panelAnchor} className="flex items-stretch">
@@ -979,45 +1018,75 @@ export function MemberView(
           </div>
         )}
       </div>
-      {active && <div className={clsx('flex min-h-dvh min-w-0 flex-col', !panel && 'gap-3 px-3')}>{active.body}</div>}
+      {active && (
+        <div
+          data-sub-block={active.id === 'banter' ? undefined : active.label}
+          className={clsx('flex min-h-dvh min-w-0 flex-col', !panel && 'gap-3 px-3 pt-3')}
+        >
+          {active.body}
+        </div>
+      )}
     </div>
   )
 }
 
-export function MemberPage({ role, part }: { role: string; part?: string }) {
-  const panel = usePanel()
+const NO_PAGE: DeliveryPage = {
+  entries: [],
+  total: 0,
+  window: 0,
+  counts: { stuck: 0, failed: 0, retrying: 0, open: 0, settled: 0 },
+}
+
+// Everything a member's page shows, none without the board or for a role the roster lacks. `reads` are the tabs whose
+// first answer is still on its way; an empty role reads nothing.
+export function useMemberData(role: string): { d?: MemberData; reads: string[]; memoryErr: string } {
   const b = useBoard()
   const m = memberOf(role)
   const readDeliveries = useCallback<ReadWindow<DeliveryRow, DeliveryPage>>(
-    (before, signal) => getDeliveryWindow({ member: role }, before, signal),
+    (before, signal) => (role ? getDeliveryWindow({ member: role }, before, signal) : Promise.resolve(NO_PAGE)),
     [role],
   )
   const win = useWindow({ scope: role, stamp: useTick(10000), read: readDeliveries, order: deliveryOrder })
-  const mem = usePoll(role, getMemory, 10000)
-  if (!m) return <Empty>No such member</Empty>
-  if (!b) return null
-  const numeric = part !== undefined && /^\d+$/.test(part)
+  const mem = usePoll(role, (r, signal) => (r ? getMemory(r, signal) : Promise.resolve([])), 10000)
+  const reads = [!win.ready && !win.err && 'inbox', !mem.data && !mem.err && 'memory'].filter(x => x !== false)
+  if (!m || !b) return { reads, memoryErr: mem.err }
+  const d: MemberData = {
+    m,
+    card: b.areas?.find(c => c.area.agent === role),
+    runs: runsByMember(b.sessions, b.areas ?? []).get(role) ?? [],
+    deliveries: win.entries,
+    deliveriesTotal: win.total,
+    deliveriesMore: <ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />,
+    instructions: b.instructions,
+    targets: b.instruction_targets ?? [],
+    use: b.instruction_use?.find(u => u.agent === role),
+    asks: agentMovesOf(b, role).map(askOf),
+    accounts: b.accounts ?? [],
+    security: b.security,
+    rollouts: b.rollouts,
+    memory: mem.data ?? [],
+    features: b.features ?? [],
+    messages: role === 'user' ? userMessages(b.areas ?? [], waitingMoves(b)) : undefined,
+  }
+  return { d, reads, memoryErr: mem.err }
+}
+
+export const isPromptAt = (part?: string) => part !== undefined && /^\d+$/.test(part)
+
+// `part` is a tab or the number of a prompt file, `file` a file of the Memory tab.
+export function MemberPage({ role, part, file }: { role: string; part?: string; file?: string }) {
+  const panel = usePanel()
+  const b = useBoard()
+  const { d } = useMemberData(role)
+  if (!d) return b ? <Empty>No such member</Empty> : null
+  const numeric = isPromptAt(part)
   return (
     <MemberView
-      m={m}
-      card={b.areas?.find(c => c.area.agent === role)}
-      runs={runsByMember(b.sessions, b.areas ?? []).get(role) ?? []}
-      deliveries={win.entries}
-      deliveriesTotal={win.total}
-      deliveriesMore={<ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />}
-      instructions={b.instructions}
-      targets={b.instruction_targets ?? []}
-      use={b.instruction_use?.find(u => u.agent === role)}
-      asks={agentMovesOf(b, role).map(askOf)}
-      accounts={b.accounts ?? []}
-      security={b.security}
-      rollouts={b.rollouts}
-      memory={mem.data ?? []}
-      features={b.features ?? []}
-      messages={role === 'user' ? userMessages(b.areas ?? [], waitingMoves(b)) : undefined}
+      {...d}
       file={numeric ? Number(part) : 0}
       showFile={!panel || numeric}
-      opens={numeric ? 'prompt' : undefined}
+      memoryFile={part === 'memory' ? file : undefined}
+      opens={numeric ? 'prompt' : part}
     />
   )
 }

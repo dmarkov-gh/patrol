@@ -66,13 +66,19 @@ func (r *Engine) removeAway(ctx context.Context, i *tracker.Item) {
 	})
 }
 
-// StopStep stops the session of an open step and ends the step as end says; one whose session would not stop stays
-// open and stopped is false.
+// StopStep stops the session of an open step, or the commands of patrol's own checks step, and ends the step as end
+// says; one whose session would not stop stays open and stopped is false.
 func (r *Engine) StopStep(ctx context.Context, st *tracker.Step, end *tracker.End) (stopped bool, err error) {
 	name := SessionName(st)
 
 	if serr := r.sessions.Stop(ctx, name); serr != nil {
 		return false, fmt.Errorf("stop %s: %w", name, serr)
+	}
+
+	if v, ok := r.checkCancels.LoadAndDelete(st.ID); ok {
+		if cancel, ok := v.(context.CancelFunc); ok {
+			cancel()
+		}
 	}
 
 	_, err = r.t.EndStep(ctx, st.ID, end)

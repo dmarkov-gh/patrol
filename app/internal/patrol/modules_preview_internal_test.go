@@ -7,11 +7,13 @@ import (
 	"testing"
 
 	"patrol/internal/features"
+	"patrol/internal/repotest"
 	"patrol/internal/roles/rolestest"
 	"patrol/internal/web"
 )
 
 func TestPreviewJobsFollowTheJobs(t *testing.T) {
+	repotest.Contract(t)
 	t.Setenv("TMPDIR", t.TempDir())
 
 	view, _ := web.Preview(rolestest.Must(), testManifest(), nil)

@@ -80,6 +80,8 @@ rollouts:
     # demo-stage: {env: stage, namespaces: [acme-stage], prometheus: prometheus.demo-stage.example, allow: [port-forward, exec]}
   release: # the release and rollout settings
     tag_prefix: v # the prefix of a release tag, before its semver
+    tag_prefixes: {} # release tag prefix by GitLab project path, replacing tag_prefix for all its tags; tags with tag_prefix stop being releases there, so not for a project that releases both
+    # group/project: external/go/v
     title_key: '^\[([A-Z][A-Z0-9]+-\d+)\]' # regexp whose first group is the task key of a commit or MR title
     deploy_jobs: # CI job name prefixes that deploy to each env
       stage: "" # the CI job name prefix that deploys to stage; empty matches no job and refuses Stage, example: ship-stage
@@ -160,8 +162,8 @@ team:
   quality_window: 720h # how far back the supervisor's digest reads
   dump_keep: 6h # how long a page error's board dump stays
 # Queues go by level (a dep at its waiters' highest), then order; for a slot, takes and Start, then in work by first take, go first. After breakage, Start and a red main's fix with its deps, an issue off the land path of a taking level that open issues wait on goes ahead of that path, where those with passed checks lead at any level, by first pass.
-# main's warm run takes no shared slot but one of checks.parallel, ahead of the issues' waiting checks; the land ticket
-# holder's checks take no shared slot but one of checks.parallel, ahead of the other issues' waiting checks.
+# main's warm run and the land ticket holder's checks take no shared slot but one of checks.parallel, ahead of the other
+# waiting checks. Quick checks rounds are outside checks.parallel, one at a time.
 # The user sets a level with `issue level`, which no agent changes; the steward sets one at triage or by its level
 # action, and an issue's creator may propose one. An issue without a level has the default one.
 issues:
@@ -175,10 +177,11 @@ issues:
     checks_blocked: 2 # checks runs in a row that could not run before the steward is told
   parallel: 0 # the shared slots the issues' steps take; 0 takes 4
   budget: 75 # percent of the Mac's cores checks commands and step sessions share; 0: 75
-  # NAME: {slot, parallel, batch, cpus}; batch: land only; cpus: checks only; NAME is triage, groom, plan, mockup, code, checks, review, design, make or
+  # NAME: {slot, parallel, batch, cpus, commands}; batch: land only; cpus, commands: checks only; NAME is triage, groom, plan, mockup, code, checks, review, design, make or
   # land: the land ticket holder's checks, no shared slot but one of checks.parallel, 0 off, 1 max; a checks run starts on the budget's cores / the checks runs then
   # running (issue, batch, land recheck, main's warm run but its UI), at most checks.cpus (0: no cap); app-test takes 4 of its 10 parts, ui-check 3, every other
-  # command 2, at least 2 cores; it keeps that share, later commands take the new one
+  # command 2, at least 2 cores; on a hot Mac (machine_temp_stop) a starting command takes two thirds of its cores, at least 1; it keeps that share, later commands take the new one
+  # checks.commands: check commands patrol runs at once, 0 no limit (default); a quick round's goes first, and each then takes the budget's cores / commands, at most cpus
   steps: # each step's limits, else none; land: ticket holder's checks, in checks.parallel; one not named still takes a slot
     triage: {slot: false, parallel: 1}
     groom: {slot: false, parallel: 2} # slot: false is valid only for triage and groom
@@ -219,6 +222,8 @@ tasks:
   slots: 4 # the tasks the foreman starts on its own
   part_parallel: 6 # the parts with a step running at once
   stuck_after: 6h # how long a part may stand unchanged before it is stuck
+  # NAME: {parallel}; NAME is plan, code, checks, review, test, make or draft
+  steps: {} # each part step's own limit, none by default
   ship_timeout: 20m # how long a ship or post may run; it may wait for a signing prompt
   watch_long_run: 40m # how long a step may run before the task watch calls it long
   empty_keep: 24h # how long a task dir stays empty before it is dropped
@@ -252,8 +257,7 @@ security:
   gate: # what the gate lets a session run
     metrics_ports: [] # remote ports a prod port-forward may reach
     metrics_services: "*-metrics" # glob of the service names a prod port-forward may reach
-    gateways: [] # repo-relative commands, such as local/bin/db, that run plain like scripts/*
-    db_gateway: "" # the gateway that reads a database
+    gateways: [] # repo-relative commands, such as local/bin/logs, that run plain like scripts/*
     protected: [.gitlab-ci.yml] # file names a part's coder may not write, on top of the built-in ones
   sandbox: # what the sandbox allows beyond the built-in lists
     # NAME: {registries, domains, excluded, marketplaces}; patrol is the repo's settings, part a part step's
@@ -291,6 +295,8 @@ repositories:
 reviews:
   slots: 2 # the reviews a rule takes at once
   stale_after: 72h # how long a review waits for its author before it is stale
+  # NAME: {parallel}; NAME is review, refute, edit, answer or answer-edit
+  steps: {} # each review step's own limit, none by default
   modules_timeout: 5m # how long a review's go mod download may run
   needs: [claude/work] # the features and checks it needs; claude/work is the profile of what touches the work repos
 kind:
@@ -319,8 +325,8 @@ kind:
     vars: {} # make variables NAME=VALUE per repo that devkube deploy --vars passes, e.g. a template pointing the service at stage
     # NAME: {repo, image, stub, stub_dirs, builder, install, watch, env, name, ready, sets, service, port, login}; NAME is the UI repo
     hosts: {} # per UI repo: the repo whose devkube its test step runs on
-    # NAME: {service, args, sql}
-    queries: {} # each a fixed database read: service, args and sql with each {arg} in quotes
+    # NAME: {target, service, args, sql}
+    queries: {} # each a fixed database read: target, service, args and sql with each {arg} in quotes
     ui_ready_timeout: 10m # how long devkube wait and ui up wait for a UI build or a deploy
     down_timeout: 20m # how long taking a part's devkube down may run
     tools_auth: # the dev login of devkube http --tools-auth
@@ -344,7 +350,7 @@ work-net:
 docker:
   start: [] # argv that starts docker; both start and stop empty: docker is not managed
   stop: [] # argv that stops docker
-  status: [docker, info] # the built-in docker check's command; exit 0 is docker up
+  status: [docker, info, --format, "{{.ServerVersion}}"] # the built-in docker check's command; exit 0 is docker up
   containers: [docker, ps, -q] # prints a line per running container; one, or a failure, keeps docker up
   ps: [docker, ps, -a, --no-trunc, --format, json] # lists the containers for the Docker panel
   stats: [docker, stats, --no-stream, --format, json] # reads the containers' CPU and memory
@@ -383,7 +389,8 @@ remote:
   cli: tailscale # the Tailscale CLI; the macOS app's is Contents/MacOS/Tailscale in its bundle
   lan_interface: "" # the interface of the LAN entry and its phone check, such as en0; empty picks the LAN one
   lan_port: 7443 # the port the LAN entry and its phone check listen on
-  confirm_minutes: 10 # how long after a passkey confirmation Read and Seen need none; at most 30, 0: always ask
+  confirm_minutes: 30 # minutes one passkey confirmation lets the phone act unasked; at most 30, 0: always ask
+  push_contact: mailto:patrol@example.com # mailto: or https URL Apple gets with each push; it may refuse one it does not like with 403
 cmux:
   notify_timeout: 5s # how long a cmux notification may take
   cli_timeout: 30s # how long a cmux command with no deadline of its own may run
@@ -419,12 +426,13 @@ store:
     - {name: ask-logs, root: run, globs: ["asks/*.jsonl"], retention: 336h, owner: team-prune job, budget: 50M}
     - {name: task-logs, root: run, globs: ["rollout", "*.log", "*.log.1"], owner: task-prune job, budget: 200M}
     - {name: database, root: run, globs: ["patrol.db*"], owner: store, budget: 500M}
-    - {name: backups, root: run, globs: ["backup"], owner: backup job, budget: 600M}
+    - {name: backups, root: run, globs: ["backup"], owner: backup job, budget: 2G}
     - {name: make, root: work, globs: ["shared/make/*"], retention: 6h, owner: patrol make, budget: 6G}
     - {name: lanes, root: work, globs: ["issues/lanes"], owner: steward, budget: 5G}
     - {name: main-tree, root: work, globs: ["issues/main"], owner: runner, budget: 600M}
     - {name: build-tree, root: work, globs: ["issues/build"], owner: patrol, budget: 600M}
     - {name: batch-tree, root: work, globs: ["issues/batch"], owner: runner, budget: 600M}
+    - {name: dumps, root: work, globs: ["issues/dumps"], owner: steward, budget: 500M}
     - {name: steward, root: work, globs: ["issues/*"], owner: steward, budget: 100M}
     - {name: area-shots, root: work, globs: ["team/*/runs/*"], retention: 336h, owner: team-prune job, budget: 800M}
     - {name: agents, root: work, globs: ["team/*/*", "team/*"], owner: agents, budget: 70M}
@@ -456,14 +464,23 @@ store:
   vacuum_free: 0.2 # the share of free pages from which the prune job vacuums the database
   work_loose_max: 10240 # the KiB of loose objects from which the prune job repacks the work repo
   backup_keep: 3 # how many dated database copies stay
+db:
+  # NAME: {pod, ssh, direct, user, password, host, port, database, search_path, rows, bytes, timeout}; user, password, host, port and database are each a literal or an argv printing it; {name} takes NAME of `patrol db TARGET/NAME`
+  # a target in a pod: `services: {pod: {context: staging, namespace: apps, selector: "app={name}-postgres,role=master", port: 5432}, user: [pass, show, staging/user], password: [pass, show, staging/password], database: "{name}", search_path: "{name},public"}`
+  targets: {} # the Postgres databases patrol db reads, by name; none keeps the feature off
+  # a target behind a bastion: `replica: {ssh: {bastion: reader@bastion.example.com}, host: replica.example.com, port: 5432, user: reader, password: [pass, show, replica/password], database: shop}`
+  # a target with no tunnel, tls verify, require or off: `reports: {direct: {tls: verify}, host: reports.example.com, port: 5432, user: reader, password: [pass, show, reports/password], database: reports}`
+  rows: 200 # the rows a query prints at most
+  bytes: 262144 # the bytes a query prints at most
+  timeout: 30s # how long a query may run
 usage:
   usage_probe_timeout: 40s # how long one /usage read of an account may take
   usage_probe_attempts: 3 # how many times a failed /usage read of an account is tried
 machine:
-  machine_cpu_stop: 95 # the busiest CPU cluster's busy percent that overloads the Mac: above it a step that takes a slot waits unless none runs; the next three limits alike
+  machine_cpu_stop: 95 # the busy percent of all CPU cores that overloads the Mac, clusters weighted by core count: above it a step that takes a slot waits unless none runs; the next three limits alike
   machine_swap_stop: 8 # swap GiB overloading the Mac; a larger footprint marks its row
   machine_pressure_stop: 70 # the memory pressure in percent above which the Mac is overloaded
-  machine_temp_stop: 95 # the CPU temperature in °C above which the Mac is overloaded
+  machine_temp_stop: 95 # the hottest CPU sensor's °C above which the Mac is overloaded; from 10° under it a starting checks command takes fewer cores
   machine_sample_keep: 168h # how long a Mac sample and its processes stay
   macmon_timeout: 5s # how long macmon may take before the sample goes on without it
 events:

@@ -1,10 +1,9 @@
-import { goHash } from '../app/wide-link'
 import { run } from '../lib/api'
-import { href } from '../lib/route'
+import { goHash, href } from '../lib/route'
 import { memberOf } from '../lib/roster'
-import { agentKind, stepOf } from '../scene/critter'
+import { agentKind, askOf, stepOf } from '../scene/critter'
 
-import type { AgentRow, RolloutRow, SessionRow, ShellRow } from '../lib/types'
+import type { AgentRow, Board, RolloutRow, SessionRow, ShellRow } from '../lib/types'
 
 // The rollout a `rollout:service:env:ref` session checks; the newest row when several match.
 export function rolloutOf(s: SessionRow, rollouts: RolloutRow[]): RolloutRow | undefined {
@@ -27,16 +26,13 @@ export function sessionPage(s: SessionRow, rollouts: RolloutRow[] = []): string 
   return key ? href('task', key) : undefined
 }
 
-export const inertSession = (s: SessionRow, rollouts: RolloutRow[] = []): boolean =>
-  !!s.call && !sessionPage(s, rollouts)
-
-export function openSession(s: SessionRow, paired: boolean, rollouts: RolloutRow[] = []) {
+export function openSession(s: SessionRow, rollouts: RolloutRow[] = []) {
   if (!s.call) {
     void run('focus', { name: s.name })
     return
   }
   const page = sessionPage(s, rollouts)
-  if (page) goHash(page, paired)
+  if (page) goHash(page)
 }
 
 export type Member = { a: AgentRow; sh?: undefined } | { sh: ShellRow; a?: undefined }
@@ -107,6 +103,42 @@ function below(s: SessionRow): Entry[] {
 }
 
 const own = (s: SessionRow): Entry => ({ key: s.name, type: 'session', s })
+
+const STEP_FEATURES: Partial<Record<string, string>> = { issue: 'issues', part: 'tasks', review: 'reviews' }
+
+// The feature that started a session; a chat no feature started has none.
+function sessionFeature(s: SessionRow, board: Board | null): string | undefined {
+  const expert = (agent: string) => board?.features?.find(f => f.expert === agent)?.name
+  const agent = askOf(s)
+  if (agent) {
+    if (s.name.startsWith('area:')) return expert(agent)
+    // The deputy's approver may be any expert.
+    if (s.caller === 'deputy') return 'issues'
+    const caller = board?.sessions?.find(c => c.name === s.caller)
+    if (caller) return sessionFeature(caller, board)
+    const area = /^area:([^:]+):/.exec(s.caller ?? '')?.[1]
+    if (area) return expert(area)
+    return expert(agent) ?? (s.caller ? undefined : 'issues')
+  }
+  switch (s.kind) {
+    case 'step':
+      return STEP_FEATURES[s.item ?? '']
+    case 'planner':
+      return 'tasks'
+    case 'rollout':
+      return 'rollouts'
+    case 'chat': {
+      if (s.name.startsWith('chat-review-')) return 'reviews'
+      if (s.name.startsWith('chat-agent-')) return expert(s.name.slice('chat-agent-'.length))
+      return s.task ? 'tasks' : undefined
+    }
+    default:
+      return undefined
+  }
+}
+
+// An agent or a shell has its session's feature.
+export const featureOf = (e: Entry, board: Board | null) => sessionFeature(e.type === 'session' ? e.s : e.parent, board)
 
 const isAsk = (s: SessionRow) => s.name.startsWith('ask:')
 const named = (prefix: string) => (s: SessionRow) => s.name.startsWith(prefix)

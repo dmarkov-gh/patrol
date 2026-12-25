@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { Braces, Database, FileCode, PawPrint, RotateCw, ScrollText, Settings } from 'lucide-react'
-import { useContext, useState } from 'react'
+import { Suspense, useContext, useState, type ReactNode } from 'react'
 
 import { usePatrolStage } from './stage'
 import {
@@ -11,25 +11,27 @@ import {
   CRITTERS_ROUTE,
   DEVKUBE_PREFIX,
   Hero,
+  HeroBox,
   headIcon,
   href,
   members,
   NavRow,
+  PageBody,
   PageMenuContext,
   pageRoute,
   pillOf,
+  DeskSkeleton,
   startUpdate,
+  useAnchor,
   useAnchorFlash,
   useBoard,
   useHealth,
   useNavNow,
-  usePair,
   usePanel,
   type BlockView,
 } from '../../sdk'
 import {
   Garage,
-  GarageNav,
   InstructionsRow,
   PinsBlock,
   pinsFold,
@@ -38,11 +40,11 @@ import {
   pinsPlace,
   PinsSkeleton,
 } from '../../sdk/patrol'
-import { Activity, ActivityNav } from './activity'
+import { Activity } from './activity'
 import { NoticeAlerts } from './alerts'
-import { Engine, EngineNav } from './engine'
-import { RuntimeNav } from './runtime'
-import { PatrolBlockPage, PatrolWide } from './wide'
+import { Engine } from './engine'
+import { LazyPatrolDesk } from './lazy'
+import { PatrolBlockPage } from './wide'
 
 import type { Act, Board, MenuItem } from '../../sdk'
 
@@ -93,7 +95,6 @@ export const patrolActions = (b: Board, page: MenuItem[] = []): (Act | false)[] 
 
 // Patrol's robot and everything it does now.
 export function PatrolHero({ b }: { b: Board }) {
-  const panel = usePanel()
   const pageMenu = useContext(PageMenuContext)
   const stage = usePatrolStage(b)
   const h = useHealth()
@@ -103,7 +104,6 @@ export function PatrolHero({ b }: { b: Board }) {
   const tone = own ? stage.tone : pill.tone
   return (
     <Hero
-      band={panel}
       who="patrol"
       mascot={size => <Critter kind="patrol" name="patrol" mood={stage.mood} size={size} />}
       act={{ kind: 'node', id: 'stage', node: stage.node, line: stage.line, title: stage.line }}
@@ -111,7 +111,7 @@ export function PatrolHero({ b }: { b: Board }) {
       tone={tone}
       now={useNavNow('patrol')}
       state={status}
-      extra={<Crew scope={{ kind: 'patrol' }} id={CREW_ANCHOR} />}
+      crew={<Crew scope={{ kind: 'patrol' }} id={CREW_ANCHOR} />}
       actions={patrolActions(b, pageMenu)}
     />
   )
@@ -123,22 +123,43 @@ const foldOf = (anchor: string) => {
   return 'feature-kind'
 }
 
-export function PatrolPage({ view }: { view?: BlockView }) {
+type PatrolPageProps = {
+  view?: BlockView
+  q: string // the desk's find text
+  setQ: (q: string) => void
+  critters?: ReactNode // the desk's Critters
+  path?: ReactNode // the columns that stand in place of the desk
+}
+
+// Lookout's blocks, or in Bridge the desk under the hero.
+export function PatrolPage({ view, q, setQ, critters, path }: PatrolPageProps) {
   const b = useBoard()
   const panel = usePanel()
-  const { paired } = usePair()
-  // A wide tab never draws Pins alone.
-  const expanded = view && (panel ? !paired : view !== 'pins') ? view : undefined
-  // The expanded Garage flashes its own anchor after its card loads; flashing here would drop it first.
-  useAnchorFlash(foldOf, !!b && expanded !== 'garage')
+  const pageMenu = useContext(PageMenuContext)
+  const anchor = useAnchor()
+  const desk = !panel && !view
+  // The desk and the expanded Garage flash their own anchors once loaded; flashing here would drop them first.
+  useAnchorFlash(foldOf, !!b && view !== 'garage' && (!desk || anchor === CREW_ANCHOR))
   const [editing, setEditing] = useState(false)
   if (!b) return null
-  if (expanded) return <PatrolBlockPage view={expanded} />
-  if (!panel) return <PatrolWide b={b} />
-  const links = [
-    <InstructionsRow key="instructions" list={b.instructions} use={b.instruction_use ?? []} />,
-    <NavRow key="critters" to={CRITTERS_ROUTE} icon={PawPrint} label="Critters" note={members().length + ' roles'} />,
-  ]
+  if (view) return <PatrolBlockPage view={view} />
+  if (desk)
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <HeroBox>
+          <PatrolHero b={b} />
+        </HeroBox>
+        <Suspense fallback={<DeskSkeleton />}>
+          {path ?? <LazyPatrolDesk q={q} setQ={setQ} heroActs={patrolActions(b, pageMenu)} critters={critters} />}
+        </Suspense>
+      </div>
+    )
+  const links = (
+    <div className="flex flex-col border-b border-line">
+      <InstructionsRow list={b.instructions} use={b.instruction_use ?? []} />
+      <NavRow to={CRITTERS_ROUTE} icon={PawPrint} label="Critters" note={members().length + ' roles'} />
+    </div>
+  )
   const place = b.pins ? pinsPlace(b.pins) : 'top'
   const pins = b.pins ? pinsOf(b.pins) : undefined
   const drawn =
@@ -155,32 +176,18 @@ export function PatrolPage({ view }: { view?: BlockView }) {
     ) : (
       <PinsSkeleton />
     )
-  if (paired) {
-    return (
-      <div className="flex flex-col">
-        <PatrolHero b={b} />
-        {place === 'top' && drawn}
-        <div className="flex flex-col border-b border-line">
-          <GarageNav b={b} />
-          <EngineNav b={b} />
-          <RuntimeNav />
-          <ActivityNav />
-          {links}
-        </div>
-        {place === 'bottom' && drawn}
-      </div>
-    )
-  }
   return (
     <div className="flex flex-col">
       <PatrolHero b={b} />
-      <NoticeAlerts b={b} />
-      {place === 'top' && drawn}
-      <Garage b={b} />
-      <Engine b={b} />
-      <Activity />
-      <div className="flex flex-col border-b border-line">{links}</div>
-      {place === 'bottom' && drawn}
+      <PageBody>
+        {place === 'top' && drawn}
+        <NoticeAlerts b={b} />
+        <Garage b={b} />
+        <Engine b={b} />
+        <Activity />
+        {links}
+        {place === 'bottom' && drawn}
+      </PageBody>
     </div>
   )
 }

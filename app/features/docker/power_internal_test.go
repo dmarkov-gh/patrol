@@ -98,7 +98,8 @@ func TestRefreshPowerNeitherManaged(t *testing.T) {
 	r := standbyRig(t, false, func(c *standby.Config) { c.Start, c.Stop = nil, nil })
 	r.refreshPower(t)
 
-	if !r.f.none() {
+	// The orphan sweep reads the list, managed or not.
+	if !slices.Equal(r.f.calls, []string{"docker ps -a --no-trunc --format json"}) {
 		t.Errorf("a probe ran with nothing managed: %q", r.f.calls)
 	}
 
@@ -143,6 +144,32 @@ func TestRefreshPowerStartsForAPart(t *testing.T) {
 
 	if k := unitNamed(r.d.powerViewLast(), featKind); k.On {
 		t.Errorf("kind row %+v, want its own switch off", k)
+	}
+}
+
+func TestRefreshPowerStopsDockerAfterAnOrphan(t *testing.T) {
+	t.Parallel()
+
+	r := standbyRig(t, false, func(c *standby.Config) { c.Idle = time.Nanosecond })
+	r.f.set(func(f *fakeDocker) {
+		f.up, f.containers, f.ps = true, "left\n", psRow("left", "dev.patrol.make=1,patrol.make.run=dead")
+	})
+	r.switchOn(t, featDocker)
+
+	r.refresh(t)
+	r.refresh(t)
+
+	if r.f.ran("vm stop") != 0 {
+		t.Fatalf("docker stopped under a running container: %q", r.f.calls)
+	}
+
+	r.d.orphans["left"] = time.Now().Add(-orphanGrace)
+
+	r.refresh(t)
+	r.refresh(t)
+
+	if r.f.ran("docker kill left") != 1 || r.f.ran("vm stop") != 1 {
+		t.Errorf("calls %q, want the orphan killed and docker stopped", r.f.calls)
 	}
 }
 
@@ -333,6 +360,45 @@ func TestRefreshPowerFailedMove(t *testing.T) {
 
 	if got := r.f.ran("vm start"); got != before {
 		t.Errorf("%d starts, want %d: an automatic start retried within retry", got, before)
+	}
+
+	if at := r.row(t, featDocker).SleptAt; !at.IsZero() {
+		t.Errorf("a needed docker that failed to start slept at %v", at)
+	}
+}
+
+func TestRefreshPowerIdleDownIsAsleep(t *testing.T) {
+	t.Parallel()
+
+	r := standbyRig(t, false, nil)
+	r.switchOn(t, featDocker)
+
+	r.refreshPower(t)
+
+	if at := r.row(t, featDocker).SleptAt; !at.IsZero() {
+		t.Fatalf("slept at %v before the check answered", at)
+	}
+
+	r.set(t, "off docker")
+	r.refresh(t)
+
+	if at := r.row(t, featDocker).SleptAt; !at.IsZero() {
+		t.Fatalf("slept at %v with the switch off", at)
+	}
+
+	r.switchOn(t, featDocker)
+	r.refresh(t)
+
+	if _, ok := r.d.Asleep(t.Context())[featDocker]; !ok || r.h.applied != 1 || r.f.ran("vm start") != 0 {
+		t.Fatalf("asleep %v, applied %d, calls %q, want down docker asleep, its checks reapplied and no start",
+			r.d.Asleep(t.Context()), r.h.applied, r.f.calls)
+	}
+
+	r.h.steps = []tracker.Item{part("T-api")}
+	r.refresh(t)
+
+	if r.f.ran("vm start") != 1 || !r.row(t, featDocker).SleptAt.IsZero() {
+		t.Errorf("calls %q, slept %v, want a need to start docker and end its sleep", r.f.calls, r.row(t, featDocker).SleptAt)
 	}
 }
 

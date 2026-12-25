@@ -49,6 +49,8 @@ type Host interface {
 	config.Roster
 	lifecycle.Force
 	devkube.Waits
+	// WorkDir is patrol's work dir, which holds the copies of the `patrol make` runs.
+	WorkDir() string
 }
 
 // Config is the docker and kind sections; Exec replaces the commands the module runs, tests set it.
@@ -66,9 +68,13 @@ type Docker struct {
 	mu    sync.Mutex
 	usage *DockerUsageView
 	disk  *DockerDiskView
-	power *PowerView
+	// diskTimeouts is the disk reads in a row that ran out of their deadline.
+	diskTimeouts int
+	power        *PowerView
 	// going is the features whose power stop is in flight, each since the stop's start.
 	going map[string]time.Time
+	// orphans is the containers of ended make runs, each since the sweep first saw it.
+	orphans map[string]time.Time
 }
 
 // New is the module over h.
@@ -97,7 +103,7 @@ func Declaration() sdk.Module {
 				Label: "Docker usage", Refresh: true,
 				Does: []string{"reads containers and stats", "reads kind namespaces"}}),
 			job(&sdk.JobSpec{ID: JobDockerDisk, Rank: 280, Class: sdk.JobClassLocal,
-				Every: time.Hour, Timeout: 2 * time.Minute,
+				Every: time.Hour, Timeout: 31 * time.Minute,
 				Label: "Docker disk",
 				Does:  []string{"reads docker disk use", "reads reclaimable space"}}),
 		},

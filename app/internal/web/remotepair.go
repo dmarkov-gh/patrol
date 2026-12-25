@@ -102,7 +102,8 @@ func (s *Server) pairCancel(w http.ResponseWriter, r *http.Request) {
 	s.answer(w, http.StatusOK, "")
 }
 
-// deviceForget forgets the form's device on loopback; on the tailnet a device forgets only itself.
+// deviceForget forgets the form's device on loopback; on the tailnet a device forgets only itself, and naming another
+// is refused.
 func (s *Server) deviceForget(w http.ResponseWriter, r *http.Request) {
 	if s.tail.devices == nil {
 		s.answer(w, http.StatusConflict, "remote is off")
@@ -117,6 +118,12 @@ func (s *Server) deviceForget(w http.ResponseWriter, r *http.Request) {
 		dev, ok := deviceIn(r.Context())
 		if !ok {
 			s.answer(w, http.StatusForbidden, remote.RefusedPaired)
+
+			return
+		}
+
+		if err == nil && id != dev.ID {
+			s.answer(w, http.StatusForbidden, remote.RefusedAction)
 
 			return
 		}

@@ -1,10 +1,11 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testBoard } from '../fixtures/test-board'
 import { setTeam } from '../lib/roster'
 import { AgentLabel, AgentList, AgentSelect, agentText } from './agent-select'
+import { Menu } from './menu'
 
 import type { FeatureRow } from '../api/web'
 import type { Board } from '../lib/types'
@@ -127,5 +128,31 @@ describe('AgentList', () => {
     expect(screen.queryByText('Codenick')).toBeNull()
     fireEvent.click(screen.getByText('Stewnick'))
     expect(onPick).toHaveBeenCalledWith('steward')
+  })
+
+  it('in a menu picks the first match on Enter and walks the rows with the arrows', async () => {
+    const onPick = vi.fn()
+    render(
+      <Menu
+        title="Agent"
+        items={[]}
+        panel={() => <AgentList items={['', 'steward', 'coder']} picked="" onPick={onPick} />}
+      />,
+    )
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Agent' }), { key: 'Enter' })
+    const search = await screen.findByLabelText('Search agents')
+    await waitFor(() => expect(document.activeElement).toBe(search))
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onPick).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(search, { key: 'ArrowDown' })
+    const all = screen.getByRole('menuitemradio', { name: 'all' })
+    expect(document.activeElement).toBe(all)
+    fireEvent.keyDown(all, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(search)
+
+    fireEvent.change(search, { target: { value: 'coden' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onPick.mock.calls).toEqual([['coder']])
   })
 })

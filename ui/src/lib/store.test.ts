@@ -133,7 +133,7 @@ class FakeSource {
     this.closed = true
   }
   emit(name: string, data: unknown) {
-    const ev = { data: JSON.stringify(data) }
+    const ev = { data: name === 'snapshot' ? String(data) : JSON.stringify(data) }
     if (name === 'message') this.onmessage?.(ev)
     else this.handlers.get(name)?.(ev)
   }
@@ -205,10 +205,13 @@ describe('the stream follows the route', () => {
     return { src: FakeSource.all[0], store, act, renderHook }
   }
 
-  it("follows the reset row after startUpdate('reset') and reloads on a new token", async () => {
+  it.each([
+    ['the Mac', 't'],
+    ["the paired phone's", undefined],
+  ])("follows the reset row after startUpdate('reset') and reloads on a new boot: %s board", async (_, token) => {
     const { src, store, act, renderHook: render } = await openUpdate()
-    const frame = (token: string, commands: CommandRow[] = []) =>
-      act(() => src.emit('message', testBoard({ routes: ['issues'], token, commands })))
+    const frame = (boot: string, commands: CommandRow[] = []) =>
+      act(() => src.emit('message', testBoard({ routes: ['issues'], token, boot, commands })))
     const phase = render(() => store.useUpdate())
 
     frame('old')
@@ -291,7 +294,7 @@ describe('the stream follows the route', () => {
     expect(board.result.current?.state).toBe('stopping')
   })
 
-  // A whole frame as the stream sends it: the steward's head names its cards, each under its own key.
+  // A whole frame as the stream sends it: `leaders` names the heads, the steward's head its cards, each under its own key.
   const head = (role: string, ids: number[]) => ({
     role,
     name: role,
@@ -304,7 +307,9 @@ describe('the stream follows the route', () => {
   const inspector = head('inspector', [])
   const wired = (ids: number[]) => ({
     ...testBoard({ routes: ['issues'] }),
-    leaders: [head('steward', ids), inspector],
+    leaders: ['steward', 'inspector'],
+    'leaders/steward': head('steward', ids),
+    'leaders/inspector': inspector,
     ...Object.fromEntries(ids.map(id => [`leaders/steward/${id}`, card(id, 'working')])),
   })
 
@@ -328,14 +333,248 @@ describe('the stream follows the route', () => {
     expect(renamed.steward.issues[2]).toBe(first.steward.issues[2])
     expect(renamed.steward.issues[1]?.text).toBe('T2 renamed')
 
-    act(() => src.emit('patch', { set: { leaders: [head('steward', [1, 2]), inspector] }, del: ['leaders/steward/3'] }))
+    act(() => src.emit('patch', { set: { 'leaders/inspector': { ...inspector, used: 1 } } }))
+    expect(shown().leaders[1].used).toBe(1)
+    expect(shown().leaders[0]).toBe(renamed.leaders[0])
+
+    act(() => src.emit('patch', { set: { 'leaders/steward': head('steward', [1, 2]) }, del: ['leaders/steward/3'] }))
     expect(shown().leaders[0].cards.map(c => c.id)).toEqual([1, 2])
     expect(shown().leaders[0].cards[0]).toBe(one)
 
-    act(() => src.emit('patch', { set: { leaders: [head('steward', [2, 1]), inspector] } }))
+    act(() => src.emit('patch', { set: { 'leaders/steward': head('steward', [2, 1]) } }))
     expect(shown().leaders[0].cards.map(c => c.id)).toEqual([2, 1])
     expect(shown().leaders[0].cards[1]).toBe(one)
     expect(shown().steward.issues[1]).toBe(first.steward.issues[0])
+  })
+
+  it('merges task, part and agent patches into the board', async () => {
+    const { src, store, act, renderHook: render } = await openUpdate()
+    const board = render(() => store.useBoard())
+    const shown = () => board.result.current ?? testBoard()
+    const task = (key: string, ids: number[], stage = 'new') => ({ key, summary: key, stage, parts: ids })
+    const agent = (name: string, profile = '') => ({ area: { agent: name }, profile })
+    act(() =>
+      src.emit('message', {
+        ...wired([]),
+        tasks: [task('A-1', [1, 2]), task('A-2', [3])],
+        areas: ['guard', 'scribe'],
+        'tasks/A-1/1': card(1, 'working'),
+        'tasks/A-1/2': card(2, 'working'),
+        'tasks/A-2/3': card(3, 'working'),
+        'areas/guard': agent('guard'),
+        'areas/scribe': agent('scribe'),
+      }),
+    )
+    const first = shown()
+    const [a, b] = first.tasks
+    const [one, two] = a.parts
+    const [guard, scribe] = first.areas
+    expect(a.parts.map(p => p.id)).toEqual([1, 2])
+    expect(Object.keys(first).filter(k => k.includes('/'))).toEqual([])
+
+    act(() => src.emit('patch', { set: { 'tasks/A-1/2': { ...two, title: 'T2 renamed' } } }))
+    expect(shown().tasks[0].parts.map(p => p.title)).toEqual(['T1', 'T2 renamed'])
+    expect(shown().tasks[0].parts[0]).toBe(one)
+    expect(shown().tasks[1]).toBe(b)
+    expect(shown().areas).toBe(first.areas)
+
+    const renamed = shown().tasks[0]
+    act(() => src.emit('patch', { set: { tasks: [task('A-1', [1, 2]), task('A-2', [3], 'done')] } }))
+    expect(shown().tasks[0]).toBe(renamed)
+    expect(shown().tasks[1].stage).toBe('done')
+    expect(shown().tasks[1].parts).toBe(b.parts)
+
+    act(() =>
+      src.emit('patch', {
+        set: { tasks: [task('A-1', [4, 1])], 'tasks/A-1/4': card(4, 'working') },
+        del: ['tasks/A-1/2', 'tasks/A-2/3'],
+      }),
+    )
+    expect(shown().tasks.map(t => t.parts.map(p => p.id))).toEqual([[4, 1]])
+    expect(shown().tasks[0].parts[1]).toBe(one)
+
+    act(() => src.emit('patch', { set: { 'areas/scribe': agent('scribe', 'work') } }))
+    expect(shown().areas[0]).toBe(guard)
+    expect(shown().areas[1]).not.toBe(scribe)
+
+    act(() =>
+      src.emit('patch', { set: { areas: ['sage', 'guard'], 'areas/sage': agent('sage') }, del: ['areas/scribe'] }),
+    )
+    expect(shown().areas.map(x => x.area.agent)).toEqual(['sage', 'guard'])
+    expect(shown().areas[1]).toBe(guard)
+    expect(Object.keys(shown()).filter(k => k.includes('/'))).toEqual([])
+  })
+
+  it('merges group, deputy and run patches into the board', async () => {
+    const { src, store, act, renderHook: render } = await openUpdate()
+    const board = render(() => store.useBoard())
+    const shown = () => board.result.current ?? testBoard()
+    const row = (key: string, line = '') => ({ key, line })
+    const group = (name: string, keys: string[]) => ({ name, open: true, tasks: keys })
+    const dialogue = (ask: number, why = '') => ({ ask, why })
+    const run = (id: number, kind = '') => ({ id, kind })
+    const agent = (name: string, runs: number[], messages = [1, 2], sent = [1, 2]) => ({
+      area: { agent: name },
+      runs,
+      messages,
+      sent,
+    })
+    const line = (id: number, text = '') => ({ id, text })
+    const deputy = (history: number[]) => ({
+      level: 'low',
+      levels: [],
+      history,
+      decisions: ['4', 'record-9'],
+    })
+    act(() =>
+      src.emit('message', {
+        ...wired([]),
+        groups: [group('work', ['A-1', 'A-2']), group('done', ['A-3'])],
+        'groups/A-1': row('A-1'),
+        'groups/A-2': row('A-2'),
+        'groups/A-3': row('A-3'),
+        deputy: deputy([1, 2]),
+        'deputy/1': dialogue(1),
+        'deputy/2': dialogue(2),
+        'deputy/decisions/4': { ask: 4 },
+        'deputy/decisions/record-9': { id: 9 },
+        areas: ['guard'],
+        'areas/guard': agent('guard', [5, 6]),
+        'areas/guard/5': run(5),
+        'areas/guard/6': run(6),
+        'areas/guard/messages/1': line(1),
+        'areas/guard/messages/2': line(2),
+        'areas/guard/sent/1': line(1),
+        'areas/guard/sent/2': line(2),
+      }),
+    )
+    const first = shown()
+    const [work, done] = first.groups
+    expect(first.groups.map(g => g.tasks)).toEqual([[row('A-1'), row('A-2')], [row('A-3')]])
+    expect(first.deputy).toEqual({
+      ...deputy([]),
+      history: [dialogue(1), dialogue(2)],
+      decisions: [{ ask: 4 }, { id: 9 }],
+    })
+    expect(first.areas[0]).toEqual({
+      area: { agent: 'guard' },
+      runs: [run(5), run(6)],
+      messages: [line(1), line(2)],
+      sent: [line(1), line(2)],
+    })
+    expect(Object.keys(first).filter(k => k.includes('/'))).toEqual([])
+
+    act(() => src.emit('patch', { set: { 'groups/A-2': row('A-2', 'x') } }))
+    expect(shown().groups[0].tasks[0]).toBe(work.tasks[0])
+    expect(shown().groups[0].tasks[1].line).toBe('x')
+    expect(shown().groups[1]).toBe(done)
+    expect(shown().deputy).toBe(first.deputy)
+    expect(shown().areas).toBe(first.areas)
+
+    act(() => src.emit('patch', { set: { 'deputy/2': dialogue(2, 'y'), 'areas/guard/6': run(6, 'z') } }))
+    expect(shown().deputy?.history?.[0]).toBe(first.deputy?.history?.[0])
+    expect(shown().deputy?.history?.[1].why).toBe('y')
+    expect(shown().deputy?.decisions).toBe(first.deputy?.decisions)
+    expect(shown().areas[0].runs?.[0]).toBe(first.areas[0].runs?.[0])
+    expect(shown().areas[0].runs?.[1].kind).toBe('z')
+    expect(shown().areas[0].messages).toBe(first.areas[0].messages)
+    expect(shown().areas[0].sent).toBe(first.areas[0].sent)
+
+    const runsAfter = shown().areas[0].runs
+    act(() => src.emit('patch', { set: { 'areas/guard/messages/2': line(2, 'm') } }))
+    expect(shown().areas[0].messages?.[0]).toBe(first.areas[0].messages?.[0])
+    expect(shown().areas[0].messages?.[1]).toEqual(line(2, 'm'))
+    expect(shown().areas[0].sent).toBe(first.areas[0].sent)
+    expect(shown().areas[0].runs).toBe(runsAfter)
+
+    const messagesAfter = shown().areas[0].messages
+    act(() => src.emit('patch', { set: { 'areas/guard/sent/2': line(2, 's') } }))
+    expect(shown().areas[0].sent?.[0]).toBe(first.areas[0].sent?.[0])
+    expect(shown().areas[0].sent?.[1].text).toBe('s')
+    expect(shown().areas[0].messages).toBe(messagesAfter)
+
+    act(() =>
+      src.emit('patch', {
+        set: {
+          groups: [group('work', ['A-1']), group('done', ['A-3'])],
+          deputy: deputy([2]),
+          'areas/guard': agent('guard', [6], [2], [2]),
+        },
+        del: ['groups/A-2', 'deputy/1', 'areas/guard/5', 'areas/guard/messages/1', 'areas/guard/sent/1'],
+      }),
+    )
+    expect(shown().groups[0].tasks.map(t => t.key)).toEqual(['A-1'])
+    expect(shown().groups[1]).toBe(done)
+    expect(shown().deputy?.history?.map(d => d.ask)).toEqual([2])
+    expect(shown().areas[0].runs?.map(r => r.id)).toEqual([6])
+    expect(shown().areas[0].messages?.map(m => m.id)).toEqual([2])
+    expect(shown().areas[0].sent?.map(s => s.id)).toEqual([2])
+  })
+
+  it('merges job and feature patches into the board', async () => {
+    const { src, store, act, renderHook: render } = await openUpdate()
+    const board = render(() => store.useBoard())
+    const shown = () => board.result.current ?? testBoard()
+    const job = (name: string, state = 'ok') => ({ name, label: name, state })
+    const feature = (name: string, what = '') => ({ name, what })
+    act(() =>
+      src.emit('message', {
+        ...wired([]),
+        jobs: ['mr/poll', 'jira/sync'],
+        features: ['mr', 'jira'],
+        'jobs/mr/poll': job('mr/poll'),
+        'jobs/jira/sync': job('jira/sync'),
+        'features/mr': feature('mr'),
+        'features/jira': feature('jira'),
+      }),
+    )
+    const first = shown()
+    const [poll, sync] = first.jobs
+    const [mr, jira] = first.features ?? []
+    expect(first.jobs.map(j => j.name)).toEqual(['mr/poll', 'jira/sync'])
+
+    act(() => src.emit('patch', { set: { 'jobs/mr/poll': job('mr/poll', 'running') } }))
+    expect(shown().jobs[0].state).toBe('running')
+    expect(shown().jobs[0]).not.toBe(poll)
+    expect(shown().jobs[1]).toBe(sync)
+    expect(shown().features).toBe(first.features)
+
+    const jobs = shown().jobs
+    act(() => src.emit('patch', { set: { 'features/mr': feature('mr', 'busy') } }))
+    expect(shown().jobs).toBe(jobs)
+    expect(shown().features?.[0]).not.toBe(mr)
+    expect(shown().features?.[1]).toBe(jira)
+
+    const recent = [{ name: 'coder:1' }]
+    act(() => src.emit('patch', { set: { 'features/mr:work': { now: ['mr/poll'], recent } } }))
+    const worked = shown().features
+    expect(worked?.[0]).toMatchObject({ what: 'busy', now: ['mr/poll'], recent })
+    expect(worked?.[1]).toBe(jira)
+    act(() => src.emit('patch', { set: { 'jobs/mr/poll': job('mr/poll') } }))
+    expect(shown().features).toBe(worked)
+    act(() => src.emit('patch', { del: ['features/mr:work'] }))
+    expect(shown().features?.[0]).not.toHaveProperty('now')
+    expect(shown().features?.[0]).not.toHaveProperty('recent')
+
+    act(() =>
+      src.emit('patch', {
+        set: {
+          jobs: ['ci/run', 'jira/sync'],
+          'jobs/ci/run': job('ci/run'),
+          features: ['ci', 'jira'],
+          'features/ci': feature('ci'),
+        },
+        del: ['jobs/mr/poll', 'features/mr'],
+      }),
+    )
+    expect(shown().jobs.map(j => j.name)).toEqual(['ci/run', 'jira/sync'])
+    expect(shown().features?.map(f => f.name)).toEqual(['ci', 'jira'])
+
+    act(() => src.emit('patch', { set: { jobs: ['jira/sync', 'ci/run'], features: ['jira', 'ci'] } }))
+    expect(shown().jobs.map(j => j.name)).toEqual(['jira/sync', 'ci/run'])
+    expect(shown().jobs[0]).toBe(sync)
+    expect(shown().features?.[0]).toBe(jira)
+    expect(Object.keys(shown()).filter(k => k.includes('/'))).toEqual([])
   })
 
   it('useBoardKey skips an unrelated patch', async () => {
@@ -426,13 +665,78 @@ describe('the stream follows the route', () => {
     }
   })
 
-  it('leaves a CONNECTING source to the browser', async () => {
+  it('names the held snapshot on a route switch and patches onto it', async () => {
+    const navigate = await openStore('/#/issues')
+    const store = await import('./store')
+    const { renderHook: render } = await import('@testing-library/react')
+    const board = render(() => store.useBoard())
+    const [issues] = FakeSource.all
+    act(() => {
+      issues.emit('message', wired([1, 2]))
+      issues.emit('snapshot', 'b.1')
+    })
+
+    navigate('/#/reviews/board')
+    const reviews = FakeSource.all[1]
+    expect(reviews.url).toBe('/patrol/api/stream?route=reviews&have=b.1')
+
+    act(() => {
+      issues.emit('patch', { set: { 'leaders/steward/2': { ...card(2, 'working'), title: 'late' } } })
+      issues.emit('snapshot', 'b.2')
+      reviews.emit('patch', { set: { 'leaders/steward/1': { ...card(1, 'working'), title: 'new' } } })
+      reviews.emit('snapshot', 'b.3')
+    })
+    expect(board.result.current?.leaders[0].cards.map(c => c.title)).toEqual(['new', 'T2'])
+    expect(issues.closed).toBe(true)
+
+    // A torn patch leaves the keys matching no snapshot.
+    act(() => {
+      reviews.emit('patch', undefined)
+      reviews.emit('snapshot', 'b.4')
+    })
+    navigate('/#/issues')
+    expect(FakeSource.all[2].url).toBe('/patrol/api/stream?route=issues&have=b.3')
+  })
+
+  it('reopens a lost stream with the current snapshot', async () => {
     vi.useFakeTimers()
     try {
-      await openStore('/#/issues')
-      FakeSource.all[0].onerror?.()
+      const navigate = await openStore('/#/issues')
+      const store = await import('./store')
+      const { renderHook: render } = await import('@testing-library/react')
+      const board = render(() => store.useBoard())
+      const [first] = FakeSource.all
+      act(() => {
+        first.emit('message', wired([1, 2]))
+        first.emit('snapshot', 'b.1')
+        first.emit('patch', { set: { 'leaders/steward': head('steward', [1]) }, del: ['leaders/steward/2'] })
+        first.emit('snapshot', 'b.2')
+      })
+      act(() => first.onerror?.())
+      expect(first.closed).toBe(true)
+      vi.advanceTimersByTime(1000)
+      const second = FakeSource.all[1]
+      expect(second.url).toBe('/patrol/api/stream?route=issues&have=b.2')
+      act(() => second.emit('patch', {}))
+      expect(board.result.current?.leaders[0].cards.map(c => c.id)).toEqual([1])
+
+      // Lost again and again, the delay stops at 4 s.
+      for (const wait of [1000, 2000, 4000, 4000]) {
+        const n = FakeSource.all.length
+        act(() => FakeSource.all[n - 1].onerror?.())
+        vi.advanceTimersByTime(wait - 1)
+        expect(FakeSource.all).toHaveLength(n)
+        vi.advanceTimersByTime(1)
+        expect(FakeSource.all).toHaveLength(n + 1)
+      }
+
+      const old = FakeSource.all[FakeSource.all.length - 1]
+      navigate('/#/reviews')
+      const count = FakeSource.all.length
+      act(() => old.onerror?.())
+      expect(old.closed).toBe(true)
       vi.advanceTimersByTime(60_000)
-      expect(FakeSource.all).toHaveLength(1)
+      expect(FakeSource.all).toHaveLength(count)
     } finally {
       vi.useRealTimers()
     }

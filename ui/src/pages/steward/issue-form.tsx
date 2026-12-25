@@ -1,17 +1,16 @@
 import clsx from 'clsx'
-import { Send, X } from 'lucide-react'
+import { ChevronsUpDown, Send, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react'
 import { toast } from 'sonner'
 
+import { CategoryBug, CategoryFriction } from '../../api/tracker'
 import { newIssue } from '../../lib/api'
 import { clearDraft, loadFiles, saveFiles } from '../../lib/drafts'
 import { usePersistent } from '../../lib/store'
 import { ISSUE_CATEGORIES, type IssueCategory } from '../../lib/types'
-import { Cmd } from '../../ui/cmd'
-import { Menu } from '../../ui/menu'
+import { Cmd, oneOf } from '../../ui/cmd'
 import { UploadThumbs } from '../../ui/uploads'
 import { dataUrl } from '../../ui/viewer'
-import { MENU_BTN, MenuLabel } from '../../features/issues'
 
 const MAX_ISSUE = 8000
 const MAX_IMAGES = 6
@@ -19,8 +18,13 @@ const MAX_IMAGE = 5 << 20
 const MAX_DOC = 256 << 10
 const MAX_DOCS = 6
 const isImage = (f: File) => f.type.startsWith('image/')
+const MAIN_KINDS = [
+  { kind: CategoryFriction, tone: 't-accent' },
+  { kind: CategoryBug, tone: 't-fail' },
+] as const
+const OTHER_KINDS = ISSUE_CATEGORIES.filter(k => !MAIN_KINDS.some(m => m.kind === k))
 export const bytes = (t: string) => new TextEncoder().encode(t).length
-export const field = 'rounded-lg border border-line bg-raised px-3 text-[13px] outline-none focus:border-accent'
+export const field = 'rounded-lg border border-line bg-raised px-3 text-body outline-none focus:border-accent'
 export const area = field + ' w-full py-2 resize-y'
 export const grow = 'field-sizing-content min-h-[5.5rem] max-h-[18rem] overflow-y-auto'
 
@@ -47,7 +51,7 @@ export function FormShell({
       className="flex min-w-0 flex-col gap-2 rounded-xl border border-line bg-panel p-3"
     >
       <div className="flex items-center gap-2">
-        <div className="flex-1 text-[12.5px] font-semibold">{title}</div>
+        <div className="flex-1 text-12h font-semibold">{title}</div>
         <button
           type="button"
           title="Close"
@@ -130,7 +134,8 @@ function issueReason(n: number) {
 }
 
 export function IssueForm({ onClose, onFiled }: { onClose: () => void; onFiled?: (id: number) => void }) {
-  const [kind, setKind] = usePersistent<IssueCategory>('draft:issue:new:kind', ISSUE_CATEGORIES[0])
+  const [kind, setKind] = usePersistent<IssueCategory>('draft:issue:new:picked', CategoryFriction)
+  const other = oneOf(OTHER_KINDS, kind)
   const [text, setText] = usePersistent('draft:issue:new', '')
   const [busy, setBusy] = useState(false)
   const { files, setFiles, thumbs, paste, drop } = useUploads(true, 'issue:new')
@@ -142,7 +147,7 @@ export function IssueForm({ onClose, onFiled }: { onClose: () => void; onFiled?:
     setBusy(false)
     if (done !== false) {
       setFiles([])
-      setKind(ISSUE_CATEGORIES[0])
+      void clearDraft('issue:new:picked')
       void clearDraft('issue:new')
       if (onFiled) onFiled(done)
       else onClose()
@@ -151,21 +156,6 @@ export function IssueForm({ onClose, onFiled }: { onClose: () => void; onFiled?:
   return (
     <FormShell title="New issue" onClose={onClose} onDrop={drop}>
       <div className="flex max-w-[60rem] flex-col gap-2">
-        <div className="flex">
-          <Menu
-            title="Kind"
-            labelled
-            align="start"
-            triggerClass={clsx(MENU_BTN, 'h-8 w-40')}
-            trigger={<MenuLabel name="Kind" value={kind} />}
-            items={ISSUE_CATEGORIES.map(k => ({
-              label: k,
-              checked: kind === k,
-              radio: true,
-              onSelect: () => setKind(k),
-            }))}
-          />
-        </div>
         <textarea
           value={text}
           onChange={e => setText(e.target.value)}
@@ -175,7 +165,53 @@ export function IssueForm({ onClose, onFiled }: { onClose: () => void; onFiled?:
           className={clsx(area, grow)}
         />
         <UploadThumbs files={files} thumbs={thumbs} onRemove={f => setFiles(files.filter(g => g !== f))} />
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="radiogroup" aria-label="Kind" className="flex gap-2">
+            {MAIN_KINDS.map(m => (
+              <button
+                key={m.kind}
+                type="button"
+                role="radio"
+                aria-checked={m.kind === kind}
+                onClick={() => setKind(m.kind)}
+                className={clsx(
+                  m.tone,
+                  'h-8 cursor-pointer rounded-lg border px-3 text-12 outline-none focus-visible:ring-2 focus-visible:ring-accent/60 phone:h-[44px]',
+                  m.kind === kind ? 'chip-t border-(--t) font-semibold' : 'tone border-line hover:bg-hover',
+                )}
+              >
+                {m.kind}
+              </button>
+            ))}
+          </div>
+          <span className="relative flex">
+            <select
+              aria-label="Other kind"
+              value={other ?? ''}
+              onChange={e => {
+                const picked = oneOf(OTHER_KINDS, e.target.value)
+                if (picked) setKind(picked)
+              }}
+              // WebKit ignores a height on a native menulist.
+              className={clsx(
+                'h-8 cursor-pointer rounded-lg border px-2 text-12 outline-none focus:border-accent/60 phone:h-[44px] phone:appearance-none phone:pr-8',
+                other ? 'border-fg bg-hover font-semibold' : 'border-line bg-bg text-mute',
+              )}
+            >
+              <option value="" disabled>
+                other
+              </option>
+              {OTHER_KINDS.map(k => (
+                <option key={k} value={k}>
+                  {k}
+                </option>
+              ))}
+            </select>
+            <ChevronsUpDown
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 right-2 hidden size-4 -translate-y-1/2 phone:block"
+            />
+          </span>
           <Cmd
             cmd=""
             onPress={() => void send()}
@@ -188,11 +224,13 @@ export function IssueForm({ onClose, onFiled }: { onClose: () => void; onFiled?:
             inert={!!reason}
             title={reason}
           />
-          <span className={clsx('text-[11.5px] tabular-nums', n > MAX_ISSUE ? 't-fail tone' : 'text-faint')}>
-            {n} / {MAX_ISSUE} bytes
-          </span>
-          <span className="text-[11.5px] text-faint tabular-nums">
-            {files.length} {files.length === 1 ? 'file' : 'files'}
+          <span className="flex gap-3 text-meta tabular-nums">
+            <span className={n > MAX_ISSUE ? 't-fail tone' : 'text-faint'}>
+              {n} / {MAX_ISSUE} bytes
+            </span>
+            <span className="text-faint">
+              {files.length} {files.length === 1 ? 'file' : 'files'}
+            </span>
           </span>
         </div>
       </div>

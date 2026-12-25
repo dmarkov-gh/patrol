@@ -11,8 +11,11 @@ Grafana host, the datasource and the site's board conventions.
 ## Style
 
 - Choose the panel type, query, legend and its columns from what the panel has to show — not from a template.
-- Legend is a table: on the right when the panel has many series (clickable to isolate one), at the bottom
-  when it has one or two. A legend that does not fit → widen the panel.
+- Legend is a table: on the right when the query can return several series (clickable to isolate one), at the
+  bottom when it returns one; a right legend needs a panel at least half wide. Judge by the query, not the data:
+  `sum by (x)`, `topk`, an unaggregated selector or two targets are several; `sum(...)`, `histogram_quantile` over
+  `by (le)` alone and `vector(0)` are one. Aggregate a single-instance selector with `max()` so it reads as one.
+  Make the panel tall enough for the legend rows the data has.
 - Legend shows label values: one `sum by (<label>) (...)` with `{{<label>}}`, not one query per value with a
   typed legend. Typed legends only for computed series (p50/p95, a ratio) or panels mixing metrics.
 - The title says what the panel shows; `description` is short and only adds details the title cannot.
@@ -23,6 +26,12 @@ Grafana host, the datasource and the site's board conventions.
 - Every panel sits under a row, every row `collapsed: true` (collapsed rows run no queries) with its panels in
   `row.panels`; the grid has no holes.
 - Alert rules that link panels by id break when panels are renumbered: repoint them.
+- A service board shows only the metrics that service alone exports; shared runtime metrics (HTTP server and
+  client, DB pools) stay on the runtime board, linked from it.
+- Bars start at 0 (`axisSoftMin: 0`); a series that dwarfs the rest (a limit beside usage of 0.5% of it) is dropped,
+  the share goes to a stat.
+- A provisioned alert rule links both a dashboard and a panel (`__dashboardUid__` and `__panelId__`) or neither:
+  Grafana rejects one without the other and the whole alert provisioning reload fails, the old rules staying silently.
 
 ## Check
 
@@ -34,3 +43,5 @@ Grafana host, the datasource and the site's board conventions.
   `ev.setState({jsonText})`, `await ev.onSaveSuccess({version: 1})` and `exitEditMode({skipConfirm: true})` on the
   scene — it rebuilds the board in memory only. Pass the file as gzip+base64 and inflate with `DecompressionStream`.
 - Panels render only while the tab is visible: wait ~10 s after expanding a row before a screenshot.
+- Look at every row yourself before handing a board over: expand it and screenshot the viewport (a full-page
+  shot of a long board is unreadable).

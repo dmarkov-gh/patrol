@@ -110,6 +110,15 @@ describe('FeaturesBody cards', () => {
     expect(store.textContent).toContain('live · 1d')
   })
 
+  it('says locked in the word and the live mark of a locked os card', () => {
+    const features = [feature({ name: 'os', live: false, ready: false, holder: 'unlocked' })]
+    const checks = [check({ name: 'unlocked', type: 'cmd', state: 'down', output: 'locked' })]
+    const { container } = render(<FeaturesBody b={board({ features, checks })} />)
+    const [os] = cardsOf(container)
+    expect(screen.getByTitle('locked: its jobs stop').textContent).toBe('locked')
+    expect(os.textContent).not.toContain('not live')
+  })
+
   it('marks live, ready and power, and dots each check and job', () => {
     const b = board({
       jobs: [job({ name: 'mrs', feature: 'tasks' }), job({ name: 'sessions', feature: 'tasks', state: 'error' })],
@@ -340,18 +349,14 @@ describe('FeaturesBody scheme', () => {
   })
 
   it.each([
-    ['panel', '/', undefined],
-    ['wide', '/?wide', undefined],
-    ['icons', '/?wide', true],
-    ['named', '/', false],
-  ])('draws no links at rest: %s view', (_view, url, icons) => {
-    window.history.replaceState({}, '', url)
-    try {
-      const { container } = render(<FeaturesBody b={board()} mode="scheme" icons={icons} />)
-      expect(container.querySelectorAll('svg.pointer-events-none :is(path, circle)')).toHaveLength(0)
-    } finally {
-      window.history.replaceState({}, '', '/')
-    }
+    ['Lookout', 430, undefined],
+    ['Bridge', 1280, undefined],
+    ['icons', 1280, true],
+    ['named', 430, false],
+  ])('draws no links at rest: %s view', (_view, width, icons) => {
+    Reflect.set(globalThis, 'innerWidth', width)
+    const { container } = render(<FeaturesBody b={board()} mode="scheme" icons={icons} />)
+    expect(container.querySelectorAll('svg.pointer-events-none :is(path, circle)')).toHaveLength(0)
   })
 
   const renderScheme = (features: FeatureRow[]) => {

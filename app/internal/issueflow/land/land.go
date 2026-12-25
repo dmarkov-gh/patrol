@@ -70,6 +70,8 @@ type Host interface {
 	// Pull is the pull request the issue lands, nil for none; PullHeld is a PullMovedError unless GitHub still has its head.
 	Pull(ctx context.Context, id int64) (*tracker.Pull, error)
 	PullHeld(ctx context.Context, id int64) error
+	// DeputyHeld is ErrHeld for a deputy's Land of a held issue.
+	DeputyHeld(ctx context.Context, id int64) error
 }
 
 // Checks runs the check commands of a land batch.
@@ -88,6 +90,7 @@ type Checks interface {
 type Lands interface {
 	LocalRepo() bool
 	CommitLocal(ctx context.Context, rels []string, subject string) error
+	CheckLocal(rel string, data []byte) error
 	Check(ctx context.Context, issue int64, worktree string) error
 	Names(ctx context.Context, mode, arg string) error
 	Landed(ctx context.Context, issue int64)

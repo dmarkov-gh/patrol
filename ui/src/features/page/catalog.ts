@@ -54,53 +54,53 @@ export const TONES: ToneItem[] = [
 type TypeItem = Named & { spec: string; cls: string; sample: string }
 
 export const TYPES: TypeItem[] = [
-  { name: 'body', spec: '13px', cls: 'text-[13px]', sample: 'Gate env -S arguments', note: '13px' },
+  { name: 'body', spec: '13px', cls: 'text-body', sample: 'Gate env -S arguments', note: '13px' },
   {
     name: 'page title',
     spec: '15px font-semibold',
-    cls: 'text-[15px] font-semibold tracking-tight',
+    cls: 'text-15 font-semibold tracking-tight',
     sample: 'Design walk',
     note: 'PageHead',
   },
   {
     name: 'row title',
     spec: '13px font-medium',
-    cls: 'text-[13px] font-medium',
+    cls: 'text-title font-medium',
     sample: 'Split env -S in the gate',
     note: '13px font-medium, two-line clamp',
   },
   {
     name: 'meta',
     spec: '11.5px text-mute',
-    cls: 'text-[11.5px] text-mute',
+    cls: 'text-meta text-mute',
     sample: 'working · DEMO-101 · pictures',
     note: '11.5px mute, joined by " · "',
   },
   {
     name: 'timestamp',
     spec: '11px text-faint',
-    cls: 'text-[11px] text-faint',
+    cls: 'text-time text-faint',
     sample: '12m',
     note: '11px faint; ages read 5m, 3h, 2d',
   },
   {
     name: 'section title',
     spec: '11px uppercase tracking-wide text-mute',
-    cls: 'text-[11px] font-semibold tracking-wide text-mute uppercase',
+    cls: 'text-label font-semibold tracking-wide text-mute uppercase',
     sample: 'In progress',
     note: 'every small uppercase label',
   },
   {
     name: 'mono',
     spec: 'font-mono',
-    cls: 'font-mono text-[13px]',
+    cls: 'font-mono text-body',
     sample: 'DEMO-101 · !92 pictures · v1.4.2',
     note: 'keys, ids, repos, refs',
   },
   {
     name: 'state word',
     spec: '12px font-medium, in its tone',
-    cls: 't-work tone text-[12px] font-medium',
+    cls: 't-work tone text-12 font-medium',
     sample: 'working',
     note: 'a state, never a verb',
   },
@@ -149,7 +149,8 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       { name: 'Composer', note: 'a note with files; ⌘↵ sends; locked it shows the reason' },
       {
         name: 'PlannerQuestion',
-        note: 'the planner’s question: a Cmd per option, the answer field on its own line, Send and the planner state below; Write… in the menu; every control inert with the reason while the research chat is open',
+        note: 'the planner’s question: a Cmd per option, the answer field on its own line, Send and the planner state below; Write… in the menu; every control inert with the reason while the research chat is open; the desk’s question menu (DeskMenu with a body: the whole question over its options by letter) and Lookout’s AskSheet open on a click',
+        covers: ['AskSheet'],
       },
       {
         name: 'CommandBlock',
@@ -162,11 +163,11 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'AgentAsk',
-        note: 'an agent’s ask: CommandBlock, then Done, Refuse and the AskReply field below them everywhere, the menu included; an issue’s ask shows #id and its step above the same block; your open approval takes one field over outline Approve, Rework and Wontfix, the last two inert while it is empty; an ask about the page shows its URL as a link or its shots as thumbnails above the command',
+        note: 'an agent’s ask: CommandBlock, then Done, Refuse and the AskReply field below them everywhere, the menu included; an issue’s ask shows #id and its step above the same block; your open approval takes one field over outline Approve, Rework and Wontfix, the last two inert while it is empty; a decision takes a button per option, the agent’s pick marked with a word, then Refuse and the field, with no Done; an ask about the page shows its URL as a link or its shots as thumbnails above the command',
       },
       {
         name: 'AskReply',
-        note: 'the one-line reply field of an ask: Send and Enter post `area-ask ID reply`, the draft lives in localStorage and clears after a send, clicks and keys stay inside a menu row',
+        note: 'the one-line reply field of an ask: Send and Enter post `area-ask ID reply`, the draft lives in localStorage and clears after a send, clicks and keys stay inside a menu row; a decision’s option buttons stand above it, a long label over several lines, and typed text goes along with the option pressed',
       },
       {
         name: 'ChatLaunch',
@@ -206,7 +207,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         note: 'context near the limit: a triangle; planner near the clear: an hourglass',
       },
       { name: 'ActLine', note: 'a command’s state under its row; done only when kept' },
-      { name: 'WideMark', note: 'a page that opens in the wide tab' },
+      { name: 'WideMark', note: 'a page that opens in Bridge' },
       { name: 'Kbd', note: 'a key hint' },
       { name: 'Ring', note: 'a share of a limit; fail past it, muted when only reported' },
     ],
@@ -215,7 +216,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
     id: 'containers',
     title: 'Containers',
     items: [
-      { name: 'Section', note: 'card collapsed in the panel, expanded in a wide tab, fixed on a sub-page' },
+      { name: 'Section', note: 'folded card; fixed on a sub-page' },
       {
         name: 'MoveBlock',
         note: 'a detail page’s your-move block: the you ring, the author line, an indented body; bare inside a frame the page owns',
@@ -234,17 +235,17 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       {
         name: 'FullCard',
         note: 'a wide card’s open icon and See all link, and its own page: PageHead, a Skeleton before its request answers, the card in full mode',
-        covers: ['FullPage', 'OpenLink', 'CollapseLink', 'SeeAll'],
+        covers: ['FullPage', 'OpenLink', 'CollapseLink', 'SeeAll', 'DeskSkeleton', 'PageSkeleton'],
       },
       {
         name: 'NextBlock',
-        note: 'a task’s Next checklist: open, rollout armed, closing as done or dropped, held by the planner, closed items shown by the head icon',
+        note: 'a task’s Next checklist: open, rollout armed, closing as done or dropped, held by the planner, closed items shown by the head icon; open Next items of a done task under an inert Release with their count, of a task closed in Jira with no Release',
         covers: ['OpenItem', 'ClosedItem'],
       },
       {
         name: 'PageHead',
         note: 'a page’s head, two modes: flat, with back, crumbs, title and buttons on line 1 and meta chips on line 2; stacked, with crumbs, lead and buttons on line 1, the whole title on line 2 and meta chips on line 3',
-        covers: ['HeadChips'],
+        covers: ['HeadChips', 'PageTop', 'PageBody'],
       },
       {
         name: 'ItemHead',
@@ -277,8 +278,12 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'ListDetail',
-        note: 'a record list with its record beside it: the list full width until a row is picked, then a 34rem list column and the record on the right from @5xl; the picked row has a left accent, ↑/↓ move and Esc clears the pick, the pick is the hash anchor, a record gone from the list shows deleted; the panel and a tab narrower than 64rem draw the list only',
+        note: 'a record list with its record beside it: the list full width until a row is picked, then a 34rem list column and the record on the right in Bridge; the picked row has a left accent, ↑/↓ move and Esc clears the pick, the pick is the hash anchor, a record gone from the list shows deleted; Lookout draws the list only',
         covers: ['PickHint', 'PaneHead', 'RecordDeleted', 'RecordPane'],
+      },
+      {
+        name: 'RemoteChats',
+        note: 'a paired phone’s running chats with Remote Control, each with its link into claude.ai/code; pick and the name until the id is known; a collapsed count row that opens the list',
       },
     ],
   },
@@ -313,8 +318,8 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'LeaderHero',
-        note: 'a leader’s hero in each state word: working, asks you, idle, finishing, stopping; the intake toggle on and paused',
-        covers: ['StateWord', 'IntakeToggle'],
+        note: 'a leader’s hero in each state word: working, asks you, idle, finishing, stopping, resting; folded to one row on a Bridge desk; the intake toggle on and paused',
+        covers: ['StateWord', 'IntakeToggle', 'LaneLine'],
       },
       {
         name: 'StageLanes',
@@ -387,6 +392,10 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         covers: ['StewardHero', 'StewardStage', 'OutsideSpot', 'CrewRun', 'Doer', 'DoerRow'],
       },
       {
+        name: 'IssueDesk',
+        note: 'the Issues page in Bridge under its hero, on the shared desk: the views open, closed and runs, the picked issue with its question, texts, diff and feed; a question the designer’s chat holds, a Start that is off with its reason, a pull request to take, empty groups',
+      },
+      {
         name: 'Lanes',
         note: 'a row per issue in work, its doers over their stage, 4 then +N in work',
       },
@@ -419,7 +428,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         name: 'ControlsTable',
         note: 'the controls table of the issues feature’s Access tab: who may do what to an issue, and what it does',
       },
-      { name: 'IssueDiff', note: 'the issue’s change, folded until opened in the panel' },
+      { name: 'IssueDiff', note: 'the issue’s change, folded until opened' },
       {
         name: 'IssueBus',
         note: 'the issue’s deliveries and subscriptions: open rows with record links, settled ones behind Show more',
@@ -454,6 +463,10 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
     id: 'reviews',
     title: 'Reviews',
     items: [
+      {
+        name: 'ReviewDesk',
+        note: 'the Reviews page in Bridge under its hero, on the shared desk: the views open, closed and runs, the picked review with its question, findings, steps, diff and feed; a pick ready to post, one with nothing picked and Post off, a Chat that is off with its reason, empty groups',
+      },
       { name: 'Rules', note: 'the inspector’s rules, a broken one in fail, and the form to add one' },
       { name: 'RuleLine', note: 'a rule: who it takes, its level, how many it matched' },
       { name: 'Rule form', note: 'authors, repos and a level for a review rule', covers: ['AddRule'] },
@@ -466,8 +479,13 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         note: 'findings by severity; at your pick with checkboxes, drafts, Drop and Post',
       },
       {
+        name: 'ReviewDiff',
+        note: 'the MR’s change at the reviewed commit: folded until opened on the review’s page, at once in the desk’s diff tab; cut at the size limit, and one that cannot be read with its reason',
+        covers: ['DiffSection'],
+      },
+      {
         name: 'ReviewPage',
-        note: 'a review’s page: the shared head (crumbs, ref, run toggle, Open MR and ⋯; the whole title; chips; the stage track with totals; the links line), the hero without a title line in the panel, pick, findings, activity, then the Banter with the MR description, Summary, Posted and Verdict blocks; the skeleton while it loads; its chat: none, open, Close armed, Chat inert while a step runs; the pick with What to look at again, Review again and Post nothing, and with Post nothing alone; a waiting review with a stored decision: its reason and age as the hero’s act line in the panel and as a line under the head at wide, cut to one line with the full reason on hover',
+        note: 'a review’s page: the shared head (crumbs, ref, run toggle, Open MR and ⋯; the whole title; chips; the stage track with totals; the links line), the hero without a title line in the panel, pick, findings, activity, then the Banter with the MR description, Summary, Posted and Verdict blocks; the skeleton while it loads; its chat: none, open, Close armed, Chat inert while a step runs; the pick with What to look at again, Review again and Post nothing, and with Post nothing alone; a waiting review with a stored decision: its reason and age as the hero’s act line, cut to one line with the full reason on hover',
         covers: ['ItemHead', 'PickBox', 'ItemHero', 'DecidedLine', 'TextBlock'],
       },
     ],
@@ -485,7 +503,10 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         name: 'TaskPage',
         note: 'the task in the panel: each tab, a part’s route, the skeleton while it loads, the error line',
       },
-      { name: 'TaskWide', note: 'the task in the wide tab: activity, chains with the diff, files' },
+      {
+        name: 'TaskWide',
+        note: 'the picked Changes or Files view of the task in a Bridge tab too narrow for Bridge; Files is also the files column',
+      },
       {
         name: 'TaskMove',
         note: 'what waits for the user on a task: the planner’s question, proposed files, messages, a pending design, the parts’ asks, a Release, rollout checks and a prod deploy; chained, without the ones its chains show; named, headed by the task; none: no box',
@@ -525,8 +546,8 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'PartCard',
-        note: 'a part’s page: the four-line item head (crumbs and actions, title, chips, route stepper, links to Spec, Plan, Draft and MR), the hero (agent, act line, crew) only in the panel, ask, test, diff and the banter holding Spec, Plan versions, Draft and MR as text blocks, in two columns at wide; one that is gone. Its ask: Rework and Drop under What to change, the Ship form with findings, held while the pending design amends it, Resume with no ask; a waiting part with a stored decision: its reason and age as the hero’s act line in the panel and as a line under the head at wide, cut to one line with the full reason on hover',
-        covers: ['ItemTalk', 'PartAskBlock'],
+        note: 'a part’s page: the four-line item head (crumbs and actions, title, chips, route stepper, links to Spec, Plan, Draft and MR), the hero (agent, act line, crew), ask, test, diff and the banter holding Spec, Plan versions, Draft and MR as text blocks; one that is gone. In Bridge the same blocks as a column under its head, without the hero and the diff. Its ask: Rework and Drop under What to change, the Ship form with findings, held while the pending design amends it, Resume with no ask; a waiting part with a stored decision: its reason and age as the hero’s act line, cut to one line with the full reason on hover',
+        covers: ['PartColumn', 'ItemTalk', 'PartAskBlock'],
       },
       {
         name: 'PartAsks',
@@ -539,6 +560,25 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
     id: 'lists',
     title: 'Lists',
     items: [
+      {
+        name: 'Desk',
+        note: 'the Tasks page in Bridge under its hero: the views jira, local, research and runs, their amber counts, Jira grouped by epic, the picked record with its question, parts, diff and feed, its actions in a menu, the launcher; empty groups, an armed Enter, a failed command, the footer’s no action here, the find field',
+        covers: [
+          'DeskFrame',
+          'DeskTabs',
+          'DeskButton',
+          'DeskKeyButton',
+          'DeskPane',
+          'DeskRow',
+          'DeskMeter',
+          'DeskFooter',
+          'DeskMenu',
+          'DeskCard',
+          'DeskDialog',
+          'DeskFeedPane',
+          'FadeBox',
+        ],
+      },
       {
         name: 'TaskLists · TaskListsWide',
         note: 'the Tasks lists in the panel and wide: research, one Jira block of in progress and the Jira groups, not linked; the filter; each wide card in grid and full mode',
@@ -579,36 +619,20 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         note: 'wide Patrol’s Runtime: the uptime, the Server tiles beside the pools, the Page tiles of all tabs and this tab’s commits/min, and See all; expanded it has the whole reading and the collapse icon; the reads never settle here',
       },
       {
-        name: 'GarageNav',
-        note: 'the paired panel’s row of Garage: the counts by group, empty without a cause; it expands the block in the wide tab and collapses it',
-      },
-      {
-        name: 'EngineNav',
-        note: 'the paired panel’s row of Engine: the feature count; it expands the block in the wide tab and collapses it',
-      },
-      {
-        name: 'RuntimeNav',
-        note: 'the paired panel’s row of Runtime: the uptime of one read; it expands the block in the wide tab and collapses it',
-      },
-      {
-        name: 'ActivityNav',
-        note: 'the paired panel’s always-open Activity: the head `N in work · K stuck` and the Deliveries, Subscriptions and Events rows with their counts',
-      },
-      {
         name: 'PowerWidget',
         note: 'the wide widget of what patrol powers itself: docker and the kind cluster with their auto, CPU, disk, foreign containers, devkubes and namespaces',
       },
       {
-        name: 'PatrolWide',
-        note: 'Patrol at wide: Garage, Engine, Runtime and Activity in the panel’s order; Activity ends with the Instructions and Critters lines',
-      },
-      {
         name: 'NoticeAlerts',
-        note: 'the alerts of a normal state, each in full with Dismiss, outside Garage; empty without one',
+        note: 'the Notices N block of notice alerts, each in full, Dismiss only with an id; empty without one',
       },
       {
         name: 'PatrolBlockPage',
         note: 'one Patrol block expanded over the whole area with the collapse icon and no page head; Runtime adds its last 24 hours and captures',
+      },
+      {
+        name: 'PatrolDesk',
+        note: 'the Patrol page in Bridge under its hero, on the shared desk: the views home (Pages, Notices, Garage, Engine), engine (Features, Runtime) and activity, the picked row with its actions and feed; each of Pages picked: every pin as a widget or none pinned, the Instructions list, the Critters list; no problem, Pages at the bottom, a long Garage',
       },
     ],
   },
@@ -623,13 +647,12 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'RuntimeReply',
-        note: 'Runtime under Engine and on the wide Runtime page: loading, a refused read, a reading with writer holds (listed, none, folded) and with and without busy jobs, long names, saturated pools, the goroutine list folded and open, the Server part over the Page part with the stream and the worst build’s sections or no build, then this tab’s commits/min, section rows (Issues, Tasks, Reviews, Patrol, Shell), top components and storage line from made-up numbers (zero, usual, large); the folded section shows the uptime of one read; below the reading the last 24 hours as sparklines with a mark for each reload',
+        note: 'Runtime under Engine and on the wide Runtime page: loading, a refused read, a reading with writer holds (listed, none, folded) and with and without busy jobs, long names, saturated pools, the goroutine list folded and open, the Server part over the Page part with the stream and the worst build’s sections or no build, then this tab’s commits/min, section rows (Issues, Tasks, Reviews, Patrol, Shell), top components and storage line from made-up numbers (zero, usual, large); the section under Engine is the mini view, the Server and Page tiles and the pools with the uptime in its header and an expand link to the full Runtime; below the reading the last 24 hours as sparklines with a mark for each reload',
         covers: ['RuntimeSection', 'DayBlock'],
       },
       {
         name: 'Captures',
         note: 'the captures under Runtime: no captures, one without a diff, several with a DB-wait group and long stacks, a read error; the newest is open and a click opens another',
-        covers: ['RuntimeSection'],
       },
       {
         name: 'ActivityView',
@@ -812,6 +835,10 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         note: 'the list, the gallery, a member, or No such member',
         covers: ['Team'],
       },
+      {
+        name: 'Columns',
+        note: 'a path through nested lists: the first list and what its row opens, passed columns as spines, a content last, dimmed what a spine closes',
+      },
       { name: 'FeatureCrew', note: 'every member of a feature with its actions, then what runs now' },
       { name: 'MemberPage', note: 'a member’s page from the roster and the board; No such member' },
       { name: 'Face', note: 'a member’s critter: asleep, at work, a stack with ×N past one run' },
@@ -884,7 +911,7 @@ export const HERO_ITEMS: Named[] = [
   ),
   hero('Home zone', 'state marks on the shoulder, guests and an expert along the bottom'),
   hero('Fixed scene', 'two rows of two: none to four spots'),
-  hero('Patrol grid', 'one big, two medium, three and four small, 2+1, 1+2, a lone one, grown to its alone size'),
+  hero('Patrol grid', 'one big, two medium, three and four small, 2+1, 1+2, a lone one at its own size'),
   hero('Mini strip', 'icons only, from the left: two chips, eight, and +N'),
   hero('Patrol acts', 'query, planner, steward, idle, paused'),
   hero('Steward acts', 'wrap, sage, review, design, code, duty, idle'),
@@ -909,7 +936,7 @@ export const HERO_ITEMS: Named[] = [
   ),
 ]
 
-export type Shape = 'box' | 'dot' | 'bar' | 'ring'
+export type Shape = 'box' | 'dot' | 'bar' | 'ring' | 'stripes'
 
 export type Keyframe = {
   name: string
@@ -935,10 +962,15 @@ const lead = (name: string, note: string, timing: string): Keyframe => ({
 export const KEYFRAMES: Keyframe[] = [
   { name: 'pulse', note: 'a running row’s one pulse', shape: 'dot', timing: '1.8s infinite' },
   { name: 'shimmer', note: 'a skeleton while loading', shape: 'bar', timing: '1.4s infinite' },
+  { name: 'armed-run', note: 'the stripes of an armed control', shape: 'stripes', timing: '.8s linear infinite' },
   { name: 'board-idle', note: 'the mini board’s idle border blink', shape: 'ring', timing: '10s steps(1) infinite' },
   { name: 'pop', note: 'tips and menus entrance', shape: 'box', timing: '.12s ease-out' },
   { name: 'enter', note: 'a page entering', shape: 'box', timing: '.18s ease-out' },
   { name: 'expand', note: 'an expanded block opening', shape: 'box', timing: '.18s cubic-bezier(.2,.8,.2,1)' },
+  { name: 'lit', note: 'the flash of a desk’s pane that takes the keys', shape: 'box', timing: '.3s ease-out' },
+  { name: 'lit-in', note: 'the flash of a page block that takes the focus', shape: 'box', timing: '.3s ease-out' },
+  { name: 'nudge', note: 'a row or block at an edge giving way to the key', shape: 'box', timing: '.15s ease-out' },
+  { name: 'brighten', note: 'the flash and the nudge with reduced motion', shape: 'box', timing: '.3s ease-out' },
   {
     name: 'cursor',
     note: 'a blinking terminal cursor',
@@ -1126,15 +1158,12 @@ export const KEYFRAMES: Keyframe[] = [
   lead('march', 'tortoise work: the route marches along the map', '.8s linear infinite'),
   lead('scanbar', 'patrol work: the scan bar runs across its screens', '.9s ease-in-out infinite alternate'),
   lead('print', 'shell click at work: the caret prints a line', '.5s ease-out'),
+  lead('seal', 'deputy verdict: the seal lands on the parchment', '.6s ease-in'),
+  lead('ember', 'deputy rework: the parchment burns', '.7s ease-in-out infinite alternate'),
+  lead('aura', 'deputy at level 3: the medallion glows', '1.8s ease-in-out infinite alternate'),
   {
     name: 'mark-pop',
-    note: 'a nav mark flashes a success or a failure',
-    shape: 'dot',
-    timing: '.9s ease-out',
-  },
-  {
-    name: 'burst',
-    note: 'a ring bursts off a flashing nav mark',
+    note: 'a nav mark blinks within its own size on a success or a failure',
     shape: 'dot',
     timing: '.9s ease-out',
   },
@@ -1175,6 +1204,18 @@ export const KEYFRAMES: Keyframe[] = [
     note: 'the mechanic scene: the head bobs and tilts',
     shape: 'box',
     timing: '8s ease-in-out infinite',
+  },
+  {
+    name: 'packet-x',
+    note: 'the scene’s packet flies along X',
+    shape: 'dot',
+    timing: '1.2s ease-in infinite backwards',
+  },
+  {
+    name: 'packet-y',
+    note: 'the scene’s packet flies along Y and fades in and out',
+    shape: 'dot',
+    timing: '1.2s ease-out infinite backwards',
   },
   { name: 'away-steam', note: 'an away mug’s steam', shape: 'bar', timing: '2.4s ease-out infinite' },
   { name: 'away-pin', note: 'a sticker pinned to the board', shape: 'box', timing: '.25s ease-out' },

@@ -1,9 +1,10 @@
-import { type ReactNode } from 'react'
+import { Suspense, useMemo, useState, type ReactNode } from 'react'
 
 import { PanelContext } from '../../lib/route'
 import { useLoadedBoard } from '../../lib/store'
 import { DesignBox, movingTasks } from '../../features/tasks'
-import { AddRule, RuleLine, Rules, ReviewLine, ReviewPage } from '../../features/reviews'
+import { AddRule, LazyReviewDesk, ReviewDiff, RuleLine, Rules, ReviewLine, ReviewPage } from '../../features/reviews'
+import { Skeleton } from '../../ui/skeleton'
 import { Findings } from '../review/findings'
 import { ColReviewing, ColVerdict, StateWaiting, type ItemSummary } from '../../api/tracker'
 import { RolloutAsk } from '../task/rollout-ask'
@@ -121,6 +122,54 @@ function TasksYourMove() {
   )
 }
 
+function DeskOn({ name, b, fixture, picked }: { name: string; b: Board; fixture: Fixture; picked: boolean }) {
+  const [q, setQ] = useState('')
+  const { detail } = useMemo(() => kitReviewDetail(fixture), [fixture])
+  const findings = picked ? detail.findings : detail.findings.map(f => ({ ...f, picked: false }))
+  const readOf = (c: ItemSummary) => ({
+    detail: c.id === 520 ? { ...detail, findings } : undefined,
+    banter: cardBanter(c),
+  })
+  return (
+    <State name={name}>
+      <OnBoard b={b}>
+        <div className="@container flex h-[40rem] min-w-0 flex-col">
+          <Suspense fallback={<Skeleton />}>
+            <LazyReviewDesk q={q} setQ={setQ} keys={false} readOf={readOf} />
+          </Suspense>
+        </div>
+      </OnBoard>
+    </State>
+  )
+}
+
+function DeskDemo({ fixture }: { fixture: Fixture }) {
+  return (
+    <PanelContext.Provider value={false}>
+      <div className="flex min-w-0 flex-col gap-3">
+        <DeskOn
+          name="the views, a pick ready to post with its findings and its feed"
+          b={kitLeaderBoard(fixture)}
+          fixture={fixture}
+          picked
+        />
+        <DeskOn
+          name="nothing picked: Post is off; the pick takes no comment"
+          b={kitPickBoard(fixture)}
+          fixture={fixture}
+          picked={false}
+        />
+        <DeskOn
+          name="a review step runs: Chat is off, its reason under the buttons"
+          b={kitReviewChatBoard(fixture, 'step')}
+          fixture={fixture}
+          picked
+        />
+      </div>
+    </PanelContext.Provider>
+  )
+}
+
 // The tasks and reviews leaders' blocks on the fixture board, shaped by the fixture.
 export function reviewsDemo(name: string, fixture: Fixture): ReactNode {
   const node = demo(name, fixture)
@@ -208,6 +257,22 @@ function demo(name: string, fixture: Fixture): ReactNode {
         </div>
       )
     }
+    case 'ReviewDesk':
+      return <DeskDemo fixture={fixture} />
+    case 'ReviewDiff':
+      return (
+        <div className="flex max-w-[640px] flex-col gap-3">
+          <State name="on the review’s page, folded">
+            <ReviewDiff id={12} rev="abc1234def5678" />
+          </State>
+          <State name="on the desk, cut at the size limit">
+            <ReviewDiff bare id={12} rev="abc1234def5678" />
+          </State>
+          <State name="on the desk, one that cannot be read">
+            <ReviewDiff bare id={8} rev="abc1234def5678" />
+          </State>
+        </div>
+      )
     case 'ReviewPage': {
       const id = String(kitReviews(fixture)[0]?.id ?? 520)
       const detail = fixture === 'loading' ? undefined : kitReviewDetail(fixture)

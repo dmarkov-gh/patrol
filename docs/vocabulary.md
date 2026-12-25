@@ -7,6 +7,8 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
 - app: the whole program, binary, loop and page; patrol: the app's own member, which owns jobs, acts on MR events and
   subscribes to events.
 - page: the app's UI; Board: a leader's page of its items in work as an expanded stepper; Dock: cmux's own word; panel: a block of a page for one subject.
+- Lookout: the page's narrow layout, below 1280px wide and on a paired phone at any width; Bridge: its full layout, from
+  1280px.
 - sidebar: the cmux sidebar (`cmux/patrol.js`) that starts the loop.
 - team: the members the registry `app/internal/agents/agents.yml` lists; member: one of them, an agent, patrol, the user
   or a chat.
@@ -30,6 +32,7 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
 - Next item: a line of a task's Next checklist (`patrol task item`), never "item" alone.
 - leader: the steward, foreman or inspector; intake: a leader's switch for
   taking new work and for the next step of its items in work; hold: a task kept from new parts; route: a part's steps.
+- resting: a leader's state word with its intake off and nothing running or asked.
 - nick: an agent's name on the page; critter: any actor of the app (agent, patrol, script, the user) with its look, kept
   in `app/internal/agents/agents.yml`; Critters: the page of the members.
 - design: a task's parts, approved by the user; draft: the editor's texts of a part.
@@ -39,7 +42,16 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
 - review chat: the user's interactive session with the reviewer on one review (the page's Chat), row `chat-review-ID`; it holds that review's steps and worktree while open.
 - agent ask: an agent's request for an action only the user can take, with its text, command and directory, shown in Your
   move and answered done, refused or with text (`patrol area asks|answer`); "ask" alone also names the planner's question
-  (`task ask`) and an expert call (`patrol ask`).
+  (`task ask`) and an expert call (`patrol ask`). Decision ask: an agent ask with 2 to 4 options and the agent's pick,
+  answered with an option, with text or refused; it approves nothing.
+- deputy: the script that has an ask's approvers judge it, answers it on their verdicts or by rule and retries a stalled
+  step once, within the level the user chose; it has a critter and a nick but no role or model; trial: no level chosen,
+  so it only records.
+- standing decision (`Your rules for the` deputy on the page, each a rule): a text of the user's the deputy's
+  approvers read with every ask; told item: the deputy's record of what it did, would do or left to the user on one ask
+  or step, with no name on the page. Retired: deferred check.
+- approver: the steward, guard or sage a rule names for an ask; verdict: an approver's typed answer on one ask, the change
+  or card version it judged with it, matched against the user's own answer.
 - crew: the block of sessions on a hero and the wide page, and a feature page's block of its lead, expert, step agents,
   seat agents and planner, each with its duty; one member stays a session.
 - banter: the block of an item's or agent's comments, messages and runs (`Conversation` in code).
@@ -78,14 +90,16 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
   port on the home network, which the user turns on in the LAN block.
 - device: a phone paired to the tailnet or LAN entry or a desktop browser admitted by a key URL, kept in `remote_devices`;
   pairing: a device joining by the QR and the code the user types on the desktop page; transport: which entry a phone
-  uses (`serve` the tailnet one, `lan` the LAN one), a paired phone and a pairing belonging to one; "paired" alone names
-  wide mode's paired panel, so a device is "a paired device".
-- passkey: the WebAuthn key a paired phone registers once, kept on its device row; it confirms each of the phone's actions,
-  but Read, Seen and a review's Read pass without it for `remote.confirm_minutes` after an accepted confirmation.
+  uses (`serve` the tailnet one, `lan` the LAN one), a paired phone and a pairing belonging to one; "paired" names only
+  a device.
+- passkey: the WebAuthn key a paired phone registers once, kept on its device row; one accepted confirmation opens a
+  window of `remote.confirm_minutes` in which every action of the phone passes without another. "Pocket page" is retired:
+  a phone gets the full page.
 - LAN certificate: the certificate for this Mac's Bonjour name, kept in `.run/remote-lan/`; CA file: its CA, which the
   phone installs as a profile; phone check: the 10-minute test page on the home network that registers and asserts a
   throwaway passkey, never called pairing.
 - card: the task and epic card only (JSON `card` of an issue).
 - pull request: one on patrol's own GitHub repository only, everywhere else MR; never "PR" or "merge request" in text.
 - Retired: HQ (planner), robot (job), wake and a subscription used as a wake (subscription), patrol page (page), dev env
-  and test env (devkube for the namespace, test and tester for the step), area as a thing (an agent; area names only the role).
+  and test env (devkube for the namespace, test and tester for the step), area as a thing (an agent; area names only the role),
+  wide mode and wide tab (Bridge; `?bridge` marks only the tab the switch opens), panel mode and the 430 panel (Lookout).

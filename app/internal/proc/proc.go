@@ -213,6 +213,29 @@ func AttachedWatched(ctx context.Context, stdout, stderr io.Writer, env []string
 	return nil
 }
 
+// GroupWatched runs a command in its own process group to the two writers, telling started the pid; ctx's end kills the
+// group, and a held pipe delays the return watchedWaitDelay at most.
+func GroupWatched(ctx context.Context, stdout, stderr io.Writer, started func(pid int), name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, Binary(ctx, name), args...)
+	cmd.Env = withBinaryPath(ctx, nil)
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	OwnGroup(cmd)
+	cmd.WaitDelay = watchedWaitDelay
+
+	err := cmd.Start()
+	if err == nil {
+		started(cmd.Process.Pid)
+
+		err = cmd.Wait()
+	}
+
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return Report(ctx, fmt.Errorf("%s: %w", name, err))
+	}
+
+	return nil
+}
+
 // CommandLines is `pid command` of each live process of pids.
 func CommandLines(ctx context.Context, pids []int) ([]string, error) {
 	if len(pids) == 0 {

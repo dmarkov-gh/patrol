@@ -13,7 +13,7 @@ import type { RecordField, RecordIn, RecordRef, RecordView } from '../api/web'
 
 function RefRow({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-1.5 text-[12px]">
+    <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-0.5 px-4 py-1.5 text-12">
       <span className="w-[10.5rem] max-w-full flex-none font-mono break-words text-mute">{label}</span>
       <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1 font-mono">{children}</span>
     </div>
@@ -56,7 +56,7 @@ function InGroup({ table, id, group }: { table: string; id: string; group: Recor
   return (
     <div className="border-t border-line first:border-t-0">
       <RefRow label={groupLabel(group.table, group.column, total)}>{refs.map(refLink)}</RefRow>
-      {err && <div className="px-4 pb-1.5 text-[12px] text-fail">{err}</div>}
+      {err && <div className="px-4 pb-1.5 text-12 text-fail">{err}</div>}
       <ShowMore hidden={hidden} busy={busy} onShow={more} />
     </div>
   )
@@ -70,13 +70,19 @@ export function RecordLinks({ id, rec, extra }: { id: string; rec: RecordView; e
   const out = rec.fields.filter(f => f.ref)
   const groups = rec.in.filter(g => g.total > 0)
   const more = extra && extra.group.total > 0 ? extra : undefined
-  const count = out.length + groups.length + (more ? 1 : 0)
+  const links = rec.links ?? []
+  const count = out.length + links.length + groups.length + (more ? 1 : 0)
   if (!count) return null
   return (
     <Section id={id} title="Links" count={count} fixed>
       {out.map(f => (
         <div key={f.name} className="border-t border-line first:border-t-0">
           <RefRow label={f.name}>{f.ref && refLink(f.ref)}</RefRow>
+        </div>
+      ))}
+      {links.map(r => (
+        <div key={r.table} className="border-t border-line first:border-t-0">
+          <RefRow label={r.table}>{refLink(r)}</RefRow>
         </div>
       ))}
       {groups.map(g => (
@@ -155,7 +161,7 @@ export function RecordPeekCard({ rec }: { rec: RecordView }) {
     .map(n => rec.fields.find(f => f.name === n))
     .filter(f => f && !empty(rec.table, f.value))
     .slice(0, PEEK_CAP)
-  const out = rec.fields.filter(f => f.ref).length
+  const out = rec.fields.filter(f => f.ref).length + (rec.links?.length ?? 0)
   const groups = rec.in.filter(g => g.total > 0)
   return (
     <span className="grid min-w-0 gap-1">
@@ -170,7 +176,7 @@ export function RecordPeekCard({ rec }: { rec: RecordView }) {
           </span>
         ) : null,
       )}
-      <span className="flex flex-wrap gap-x-2 gap-y-0.5 border-t border-line pt-1 font-mono text-[11.5px] text-mute">
+      <span className="flex flex-wrap gap-x-2 gap-y-0.5 border-t border-line pt-1 font-mono text-meta text-mute">
         <span>
           {out} {out === 1 ? 'link' : 'links'} out
         </span>

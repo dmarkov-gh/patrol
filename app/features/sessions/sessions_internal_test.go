@@ -155,6 +155,12 @@ func (h *fakeHost) StopWork(_ context.Context, s *session.Session) (bool, error)
 	return h.stopWork(s)
 }
 
+func (h *fakeHost) ResultChat(_ context.Context, arg string) error {
+	h.calls = append(h.calls, "ResultChat "+arg)
+
+	return nil
+}
+
 func put(t *testing.T, h *fakeHost, s *session.Session) {
 	t.Helper()
 
@@ -221,6 +227,58 @@ func TestUpkeepAgentChats(t *testing.T) {
 	h.board.View(func(n *dashboard.Board) {
 		if !slices.Equal(n.AgentChats, []string{"keeper"}) {
 			t.Errorf("agent chats %v, want [keeper]", n.AgentChats)
+		}
+	})
+}
+
+func TestUpkeepResearchContinue(t *testing.T) {
+	t.Parallel()
+
+	cfg, work := t.TempDir(), t.TempDir()
+	h := newHost(t, func(pp *paths.Paths, db *sql.DB) *session.Sessions {
+		return session.NewWith(pp, db, nil, session.NewModels(), &session.Profiles{Dirs: map[string]session.Profile{"work": {ConfigDir: cfg}}})
+	})
+
+	for _, slug := range []string{"kept", "gone", "old"} {
+		dir := filepath.Join(work, "tasks", "research", slug)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(filepath.Join(dir, "report.md"), []byte("# "+slug+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, slug := range []string{"kept", "gone"} {
+		s := &session.Session{Name: "chat-" + slug, Kind: session.KindChat, ClaudeID: "conv-" + slug, Profile: "work", Cwd: work}
+		if err := h.sessions.KeepReport(t.Context(), slug, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	log := h.sessions.Transcript(&session.Session{Kind: session.KindChat, ClaudeID: "conv-kept", Profile: "work", Cwd: work})
+	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(log, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := New(h, Config{Work: work}).upkeep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	h.board.View(func(n *dashboard.Board) {
+		if len(n.Research) != 3 {
+			t.Fatalf("reports %+v", n.Research)
+		}
+
+		for _, r := range n.Research {
+			if r.Continue != (r.Slug == "kept") {
+				t.Errorf("%s: continue %v", r.Slug, r.Continue)
+			}
 		}
 	})
 }

@@ -2,6 +2,7 @@ package issueflow
 
 import (
 	"context"
+	"time"
 
 	"patrol/internal/engine"
 	"patrol/internal/issueflow/checks"
@@ -46,6 +47,8 @@ type Previews interface {
 	Dump(ctx context.Context) DumpStart
 	// Sweep runs preview diff and preview shift between main's page and the lane's; a zero Sweep: none ran.
 	Sweep(ctx context.Context, lane string) (Sweep, error)
+	// SweepKey changes with what Sweep runs besides the pages.
+	SweepKey() string
 }
 
 // Sweep is what preview diff and preview shift printed before a design step.
@@ -53,6 +56,8 @@ type Sweep struct {
 	Report string // both runs' output
 	File   string // the absolute path of preview-diff.txt
 	Empty  bool   // every route the same, none shifted, failed or unmeasured
+
+	Pages, Diff, Shift time.Duration // how long serving the pages and each run took
 }
 
 // Lands are what an issue's land does outside its git.
@@ -61,7 +66,9 @@ type Lands interface {
 	LocalRepo() bool
 	// CommitLocal commits rels in the live local/ repo as one commit.
 	CommitLocal(ctx context.Context, rels []string, subject string) error
-	// Check refuses a land whose config.yml proposal the worktree's build would not start with.
+	// CheckLocal is why the running build refuses data as local/rel, which the land then leaves unwritten; nil writes it.
+	CheckLocal(rel string, data []byte) error
+	// Checkrefuses a land whose config.yml proposal the worktree's build would not start with.
 	Check(ctx context.Context, issue int64, worktree string) error
 	// Names checks the commit about to land (mode "commit") or a text (mode "text") for unpublishable names.
 	Names(ctx context.Context, mode, arg string) error
@@ -71,6 +78,8 @@ type Lands interface {
 	MainChanged(ctx context.Context, issue int64, changed []string, reload bool)
 	// ReloadPending says a reload that is still expected to run is pending.
 	ReloadPending() bool
+	// Hot says the Mac is near or over its temperature limit.
+	Hot(ctx context.Context) bool
 	// Built says the running patrol holds the landed issue's commit.
 	Built(ctx context.Context, i *tracker.Item) bool
 	// GateReplay judges recent audited calls with the worktree's build and the running one; changed is its diff. An
@@ -103,17 +112,20 @@ func (NoPreviews) Build(context.Context, string) error                   { retur
 func (NoPreviews) End(context.Context, string, bool)                     {}
 func (NoPreviews) Dump(context.Context) DumpStart                        { return nil }
 func (NoPreviews) Sweep(context.Context, string) (Sweep, error)          { return Sweep{}, nil }
+func (NoPreviews) SweepKey() string                                      { return "" }
 
 // NoLands have no local repo, check nothing and count every landed issue as built.
 type NoLands struct{}
 
 func (NoLands) LocalRepo() bool                                     { return false }
 func (NoLands) CommitLocal(context.Context, []string, string) error { return ErrNoLocalRepo }
+func (NoLands) CheckLocal(string, []byte) error                     { return nil }
 func (NoLands) Check(context.Context, int64, string) error          { return nil }
 func (NoLands) Names(context.Context, string, string) error         { return nil }
 func (NoLands) Landed(context.Context, int64)                       {}
 func (NoLands) MainChanged(context.Context, int64, []string, bool)  {}
 func (NoLands) ReloadPending() bool                                 { return false }
+func (NoLands) Hot(context.Context) bool                            { return false }
 func (NoLands) Built(context.Context, *tracker.Item) bool           { return true }
 
 func (NoLands) GateReplay(context.Context, int64, string, []string) (tracker.GateReplay, error) {

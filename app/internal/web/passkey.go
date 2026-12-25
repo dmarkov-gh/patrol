@@ -27,17 +27,18 @@ const (
 	fieldAlgorithm  = remote.PasskeyPrefix + "alg"
 	fieldPath       = remote.PasskeyPrefix + "path"
 
-	// metaPasskey is the patrol-passkey tag's content of a phone that has its passkey.
-	metaPasskey = "on"
+	// metaOn is the content of the patrol-passkey tag of a phone that has its passkey and of the patrol-push tag of a
+	// subscribed one.
+	metaOn = "on"
 	// confirmHeader holds the whole seconds the device's window stays open, 0 when it is closed, on each action's answer.
 	confirmHeader = "Patrol-Confirm"
 )
 
-// phonePostOK judges a paired phone's POST past the page token: forgetting itself passes, the passkey routes have a
-// limit of their own, any other is an action, which wants an assertion or, at confirmWindow, the device's open window.
+// phonePostOK judges a paired phone's POST past the page token: forgetting itself and its beat pass, the passkey routes have a
+// limit of their own, any other is an action, which wants an assertion or the device's open window.
 func (s *Server) phonePostOK(w http.ResponseWriter, r *http.Request, dev *remote.Device, pattern string) bool {
 	switch pattern {
-	case "POST " + forgetPath:
+	case "POST " + forgetPath, "POST " + herePath:
 		return true
 	case "POST " + webauthnOptionsPath, "POST " + webauthnRegisterPath, "POST " + webauthnChallengePath:
 		return s.withinLimit(w, r, s.challenges, dev)
@@ -46,7 +47,11 @@ func (s *Server) phonePostOK(w http.ResponseWriter, r *http.Request, dev *remote
 	via := s.transportOf(r.Context())
 
 	var err error
-	if hasPasskeyField(r) || levelOf(r, pattern) != confirmWindow || s.tail.devices.Window(dev, via.Name) == 0 {
+
+	switch {
+	case !dev.HasPasskey():
+		err = remote.ErrNoPasskey
+	case hasPasskeyField(r) || s.tail.devices.Window(dev, via.Name) == 0:
 		err = s.assertAction(r, dev, &via)
 	}
 
@@ -214,7 +219,7 @@ func (s *Server) passkeyReply(r *http.Request, challenge string) PasskeyReply {
 
 // passkeyMeta is the head tag saying whether a paired phone has its passkey, else until when it may register one.
 func passkeyMeta(dev *remote.Device) string {
-	state := metaPasskey
+	state := metaOn
 	if !dev.HasPasskey() {
 		state = strconv.FormatInt(dev.PasskeyUntil().Unix(), 10)
 	}

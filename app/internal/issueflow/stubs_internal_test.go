@@ -57,8 +57,10 @@ type stubs struct {
 	endPreview   func(ctx context.Context, lane string, last bool)
 	dumpPreview  func(ctx context.Context) DumpStart
 	sweep        func(ctx context.Context, lane string) (Sweep, error)
+	sweepKey     string
 
 	commitLocalFn func(ctx context.Context, rels []string, subject string) error
+	checkLocalFn  func(rel string, data []byte) error
 	landCheck     func(ctx context.Context, issue int64, worktree string) error
 	landNames     func(ctx context.Context, mode, arg string) error
 	landed        func(ctx context.Context, issue int64)
@@ -78,6 +80,7 @@ type stubs struct {
 	askOff       func(ctx context.Context, agent string, i *tracker.Item, a *tracker.AskOff) error
 	instruct     func(ctx context.Context, agent, source, target string, repos []string, text, detail string) error
 	targets      []string
+	routed       []string // the repo|text of each Route call
 	instructions func(ctx context.Context, agent string, i *tracker.Item) string
 
 	settings      func(role string) (string, error)
@@ -100,7 +103,7 @@ type stubs struct {
 	repoChecks  func(repo string) ([]string, error)
 	reviewers   func() []string
 	kubeContext func() (string, error)
-	nsExists    func(ctx context.Context, kctx, ns string) (bool, error)
+	namespace   func(ctx context.Context, kctx, ns string) (devkube.NamespaceState, error)
 	leaseStale  func(ctx context.Context) (func(devkube.Lease) string, map[string]string, error)
 	reviewer    reviewflow.Reviewer
 	match       func(ctx context.Context, i *tracker.Item) (string, bool)
@@ -187,7 +190,7 @@ func (r *Runner) outsidePlan(ctx context.Context, id int64, kind tracker.Kind) [
 		return nil
 	}
 
-	findings, _ := r.OutsideOf(ctx, id, kind, changed)
+	findings, _, _ := r.OutsideOf(ctx, id, kind, changed, nil)
 
 	return findings
 }
@@ -381,6 +384,8 @@ func (s *stubs) Sweep(ctx context.Context, lane string) (Sweep, error) {
 	return s.sweep(ctx, lane)
 }
 
+func (s *stubs) SweepKey() string { return s.sweepKey }
+
 func (s *stubs) Build(ctx context.Context, lane string) error {
 	if s.buildPreview == nil {
 		return nil
@@ -413,6 +418,14 @@ func (s *stubs) CommitLocal(ctx context.Context, rels []string, subject string) 
 	return s.commitLocalFn(ctx, rels, subject)
 }
 
+func (s *stubs) CheckLocal(rel string, data []byte) error {
+	if s.checkLocalFn == nil {
+		return nil
+	}
+
+	return s.checkLocalFn(rel, data)
+}
+
 func (s *stubs) Check(ctx context.Context, issue int64, wt string) error {
 	if s.landCheck == nil {
 		return nil
@@ -442,6 +455,8 @@ func (s *stubs) MainChanged(ctx context.Context, issue int64, changed []string, 
 }
 
 func (s *stubs) ReloadPending() bool { return s.reloadPending != nil && s.reloadPending() }
+
+func (s *stubs) Hot(context.Context) bool { return false }
 
 func (s *stubs) Built(ctx context.Context, i *tracker.Item) bool {
 	return s.builtFn == nil || s.builtFn(ctx, i)
@@ -525,6 +540,12 @@ func (s *stubs) Instruct(ctx context.Context, agent, source, target string, repo
 	}
 
 	return s.instruct(ctx, agent, source, target, repos, text, detail)
+}
+
+func (s *stubs) Route(_ context.Context, _, _, repo, text, _ string) (int64, error) {
+	s.routed = append(s.routed, repo+"|"+text)
+
+	return int64(len(s.routed)), nil
 }
 
 func (s *stubs) Proposable(string) []string { return s.targets }
@@ -613,6 +634,8 @@ func (s *stubs) UsesDocker(repo, worktree string) bool {
 
 func (s *stubs) DockerWaits(repo string) bool { return s.dockerWaits == nil || s.dockerWaits(repo) }
 
+func (*stubs) DockerUp(context.Context) error { return nil }
+
 func (s *stubs) Texts() flow.Texts {
 	if s.texts == nil {
 		return flow.Texts{}
@@ -665,6 +688,10 @@ func (f stubForge) Retitle(ctx context.Context, key, repo, branch string) error 
 	return f.to().Retitle(ctx, key, repo, branch)
 }
 
+func (f stubForge) KeptTitle(ctx context.Context, repo, branch, mr string) (string, error) {
+	return f.to().KeptTitle(ctx, repo, branch, mr)
+}
+
 func (f stubForge) Reply(ctx context.Context, mr, discussion, body string) error {
 	return f.to().Reply(ctx, mr, discussion, body)
 }
@@ -677,6 +704,10 @@ func (f stubForge) CurrentUser(ctx context.Context) (string, error) { return f.t
 
 func (f stubForge) Discussions(ctx context.Context, mr string) ([]forgepkg.Discussion, error) {
 	return f.to().Discussions(ctx, mr)
+}
+
+func (f stubForge) RetryFailedJobs(ctx context.Context, mr string) error {
+	return f.to().RetryFailedJobs(ctx, mr)
 }
 
 func (f stubForge) to() partflow.Forge {
@@ -717,12 +748,12 @@ func (k stubKube) Context() (string, error) {
 	return k.s.kubeContext()
 }
 
-func (k stubKube) NamespaceExists(ctx context.Context, kctx, ns string) (bool, error) {
-	if k.s.nsExists == nil {
-		return false, nil
+func (k stubKube) Namespace(ctx context.Context, kctx, ns string) (devkube.NamespaceState, error) {
+	if k.s.namespace == nil {
+		return devkube.NamespaceState{}, nil
 	}
 
-	return k.s.nsExists(ctx, kctx, ns)
+	return k.s.namespace(ctx, kctx, ns)
 }
 
 func (k stubKube) LeaseStale(ctx context.Context) (judge func(devkube.Lease) string, stages map[string]string, err error) {
@@ -797,6 +828,10 @@ func (v stubReviewer) RequestChanges(ctx context.Context, i *tracker.Item) error
 	return v.to().RequestChanges(ctx, i)
 }
 
+func (v stubReviewer) Replies(ctx context.Context, mr, author, since string) (notes []string, newest string, err error) {
+	return v.to().Replies(ctx, mr, author, since)
+}
+
 func (v stubReviewer) to() reviewflow.Reviewer {
 	if v.s.reviewer == nil {
 		return reviewflow.NoReviewer{}
@@ -838,6 +873,8 @@ func (f *fakeForge) Discussions(context.Context, string) ([]forgepkg.Discussion,
 }
 
 func (f *fakeForge) RunsCI(context.Context, string, string) bool { return !f.noCI }
+
+func (f *fakeForge) RetryFailedJobs(context.Context, string) error { return nil }
 
 func (f *fakeForge) Squash(_ context.Context, _, _, _, subject string) (string, error) {
 	f.calls = append(f.calls, "squash "+subject)
@@ -904,6 +941,10 @@ func (f *fakeForge) Retitle(_ context.Context, _, _, branch string) error {
 	f.calls = append(f.calls, "retitle "+branch)
 
 	return nil
+}
+
+func (f *fakeForge) KeptTitle(context.Context, string, string, string) (string, error) {
+	return "", nil
 }
 
 func (f *fakeForge) Describe(_ context.Context, _, text string) error {
@@ -1165,6 +1206,10 @@ func (f *fakeReviewer) RequestChanges(context.Context, *tracker.Item) error {
 	f.changes++
 
 	return nil
+}
+
+func (f *fakeReviewer) Replies(_ context.Context, _, _, since string) (notes []string, newest string, err error) {
+	return nil, since, nil
 }
 
 func reviewRunner(t *testing.T, level string) (*Runner, *fakeSessions, *fakeReviewer) {

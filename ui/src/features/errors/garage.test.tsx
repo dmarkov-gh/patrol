@@ -298,7 +298,7 @@ describe('GarageList', () => {
     const block = screen.getByRole('button', { name: /Nothing to file/, expanded: true })
     const text = need(block.querySelector('span'))
     expect(text.textContent).toBe(note)
-    for (const cls of ['text-fg', 'text-[12.5px]', 'whitespace-pre-wrap', 'break-words'])
+    for (const cls of ['text-fg', 'text-12h', 'whitespace-pre-wrap', 'break-words'])
       expect(text.className).toContain(cls)
     expect(text.className).not.toContain('truncate')
     expect(container.textContent?.split('Nothing to file.')).toHaveLength(2)
@@ -517,7 +517,7 @@ describe('Garage', () => {
     expect(container.querySelectorAll('details')).toHaveLength(0)
   })
 
-  it('counts rows by group, each in its tone, empty groups left out', () => {
+  it('counts the senior group and +N without fine, every group in the tip', () => {
     const b = testBoard({
       causes: rows(),
       errors: [
@@ -531,16 +531,41 @@ describe('Garage', () => {
       ],
     })
     const { container } = render(<Garage b={b} />)
-    const count = container.querySelector('h2')?.textContent
-    expect(count).toContain('1 running · 2 new · 1 issue · 1 fix · 1 fine')
-    expect(container.querySelector('h2 .t-done')?.textContent).toBe('1 fine')
-    expect(container.querySelector('h2 .t-you')?.textContent).toBe('1 fix')
+    expect(container.querySelector('h2')?.textContent).toBe('Garage1 issue · +4')
+    expect(container.querySelector('h2 .t-accent')?.textContent).toBe('1 issue')
+    expect(container.querySelector('h2 [title*="fine"]')?.getAttribute('title')).toBe(
+      '1 running · 2 new · 1 issue · 1 fix · 1 fine',
+    )
 
     const only = render(
       <Garage b={testBoard({ causes: [cause({ group: 'fine' }), cause({ what: 'other', group: 'fine' })] })} />,
     )
     expect(only.container.querySelector('h2 .t-done')?.textContent).toBe('2 fine')
-    expect(only.container.querySelector('h2')?.textContent).not.toContain('new')
+    expect(only.container.querySelector('h2')?.textContent).toBe('Garage2 fine')
+  })
+
+  it('shows six rows and the rest on Show more', () => {
+    const late = cause({ kind: 'error', what: 'late' })
+    const b = testBoard({ causes: Array.from({ length: 7 }, (_, i) => cause({ what: 'c' + i })), errors: [late] })
+    const drawn = (c: HTMLElement) => c.querySelectorAll('[data-block="common"]').length
+    const section = render(<Garage b={b} />)
+    expect(drawn(section.container)).toBe(6)
+    fireEvent.click(screen.getByRole('button', { name: 'Show more 2' }))
+    expect(drawn(section.container)).toBe(8)
+    expect(screen.queryByRole('button', { name: /^Show more/ })).toBeNull()
+    section.unmount()
+
+    location.hash = '#/patrol#' + garageAnchor(late)
+    const anchored = render(<Garage b={b} />)
+    expect(drawn(anchored.container)).toBe(8)
+    act(() => {
+      location.hash = '#/patrol'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    expect(drawn(anchored.container)).toBe(8)
+    anchored.unmount()
+
+    expect(drawn(render(<GarageWidget b={b} />).container)).toBe(8)
   })
 
   it('puts a broken row first in a red group with its issue link', () => {
@@ -553,9 +578,7 @@ describe('Garage', () => {
       mechanic: done({ seq: 11, broken: true, outcome: { issues: [812] } }),
     })
     const { container } = render(<Garage b={testBoard({ causes: [...rows(), broken] })} />)
-    expect(container.querySelector('h2')?.textContent).toContain(
-      '1 broken · 1 running · 1 new · 1 issue · 1 fix · 1 fine',
-    )
+    expect(container.querySelector('h2')?.textContent).toBe('Garage1 broken · +4')
     expect(container.querySelector('h2 .t-fail')?.textContent).toBe('1 broken')
     expect(screen.getByText('broken').parentElement?.textContent).toBe('broken · issue #812 filed')
     expect(screen.getByText('#812').closest('a')?.getAttribute('href')).toBe('#/issues/issue/812')

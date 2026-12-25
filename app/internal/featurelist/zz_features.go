@@ -6,9 +6,11 @@ import (
 	"patrol/internal/features"
 
 	appfeature "patrol/features/app"
+	autorebasefeature "patrol/features/autorebase"
 	busfeature "patrol/features/bus"
 	claudefeature "patrol/features/claude"
 	cmuxfeature "patrol/features/cmux"
+	dbfeature "patrol/features/db"
 	depsfeature "patrol/features/deps"
 	dockerfeature "patrol/features/docker"
 	errorsfeature "patrol/features/errors"
@@ -23,7 +25,6 @@ import (
 	pagefeature "patrol/features/page"
 	pinsfeature "patrol/features/pins"
 	pluginsfeature "patrol/features/plugins"
-	pocketfeature "patrol/features/pocket"
 	promptsfeature "patrol/features/prompts"
 	remotefeature "patrol/features/remote"
 	repositoriesfeature "patrol/features/repositories"
@@ -43,9 +44,11 @@ import (
 func Declarations() []features.Module {
 	return []features.Module{
 		appfeature.Declaration(),
+		autorebasefeature.Declaration(),
 		busfeature.Declaration(),
 		claudefeature.Declaration(),
 		cmuxfeature.Declaration(),
+		dbfeature.Declaration(),
 		depsfeature.Declaration(),
 		dockerfeature.Declaration(),
 		errorsfeature.Declaration(),
@@ -60,7 +63,6 @@ func Declarations() []features.Module {
 		pagefeature.Declaration(),
 		pinsfeature.Declaration(),
 		pluginsfeature.Declaration(),
-		pocketfeature.Declaration(),
 		promptsfeature.Declaration(),
 		remotefeature.Declaration(),
 		repositoriesfeature.Declaration(),

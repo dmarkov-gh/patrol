@@ -26,7 +26,7 @@ export function LocalPage({ f, b, uis = localPages }: { f: FeatureRow; b: Board;
   if (!rows.length && !f.page_why) return null
   return (
     <Section id={'local-' + f.name} title="Status" count={rows.length} fixed flush>
-      {f.page_why && <p className="px-3 py-2 font-mono text-[11.5px] whitespace-pre-wrap text-mute">{f.page_why}</p>}
+      {f.page_why && <p className="px-3 py-2 font-mono text-meta whitespace-pre-wrap text-mute">{f.page_why}</p>}
       {rows.map((row, i) => (
         <RowFrame
           key={i}
@@ -34,7 +34,7 @@ export function LocalPage({ f, b, uis = localPages }: { f: FeatureRow; b: Board;
           title={row.text}
           to={row.link}
         >
-          {row.detail && <span className="block truncate text-[11.5px] text-mute">{row.detail}</span>}
+          {row.detail && <span className="block truncate text-meta text-mute">{row.detail}</span>}
         </RowFrame>
       ))}
     </Section>

@@ -24,6 +24,8 @@ The design is `_work/tasks/KEY/design.json`, `{"parts": [spec…]}`, one spec pe
   (a part of the design in that repo). A UI part that is `after` its host part needs no `host`: the host is merged
   before the test, so the default branch holds it. The part's `test` lines are the pages to open and what each must
   show.
+- `ui` for a part whose repo is the host repo of a UI repo in config `kind.devkube.hosts`: that UI repo, whose released
+  default branch the test step opens against the part's worktree. It needs `test` lines and excludes `host`.
 
 With a thematic epic (`research.md`), each part's `items` open with one line: the epic key, its goal and how this part
 serves it.
@@ -36,6 +38,13 @@ the Gate; once the user approves it, that part's `items` name the rule and its b
 
 The `items` of a part that builds a request to an external API state per request field the sibling idiom found in
 Research, naming the sibling it follows, never a normalization of the planner's own.
+
+For a part that changes a response a UI repo reads (`research.md`), a change that only adds fields included, its `items`
+name the consumer pages. When that UI repo's entry in `kind.devkube.hosts` has the part's repo as host, the part sets
+`ui` and gets one `test` line per consumer page: what the page must show, with no console error. For any other UI repo,
+and for each further one when several have the part's repo as host (`ui` takes one), the card gets a `Planner:` Next
+item: before the part goes to prod, open those pages of the released UI against the part's branch on stage, with no
+console error.
 
 A part with a merge commit, or with an MR and a state other than `new`, counts as shipped: `task design` refuses a new
 spec for it with `has shipped`, so the design leaves it out, or leaves it as it is when other parts exist. An adopted

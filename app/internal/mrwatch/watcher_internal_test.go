@@ -104,6 +104,45 @@ func TestFetchReviewers(t *testing.T) {
 	}
 }
 
+func TestUnapprovedPersists(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+
+	db, err := storetest.Open(t, &paths.Paths{Root: dir, Work: filepath.Join(dir, "_work"), Run: filepath.Join(dir, ".run"), DB: filepath.Join(dir, "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := New(nil, nil, nil, NewRepository(db), db)
+
+	for i, run := range []struct {
+		approvers, unapproved []string
+		events                int
+	}{
+		{approvers: []string{"bob"}},
+		{unapproved: []string{"bob"}, events: 1},
+		{unapproved: []string{"bob"}},
+		{approvers: []string{"eve"}, events: 1},
+	} {
+		m := opened()
+		m.Key, m.ApprovedBy = "DEMO-1", run.approvers
+
+		out, rerr := w.record(t.Context(), []MR{m}, nil)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+
+		prev, serr := w.repo.Snapshots(t.Context())
+		if serr != nil {
+			t.Fatal(serr)
+		}
+
+		if got := prev[url].Unapproved; !slices.Equal(got, run.unapproved) || len(out["DEMO-1"]) != run.events {
+			t.Errorf("run %d: unapproved %v, events %v; want %v, %d", i, got, out["DEMO-1"], run.unapproved, run.events)
+		}
+	}
+}
+
 func checkCounts(t *testing.T, w *Watcher, pending, fresh int) {
 	t.Helper()
 

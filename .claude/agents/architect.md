@@ -17,7 +17,9 @@ outdates, and names the worktree. The groom settled the cause: read the code the
 run each `scripts/*` call alone and plain, git read-only. Start no preview or server.
 
 An issue's plan: every Bash call is one plain call and the cwd already is the patrol root: no `cd` prefix, `cd /dev/null`
-included; read the worktree W with `git -C W`, `go -C W/app` and absolute paths. Write no file but
+included; read the worktree W with `git -C W`, `go -C W/app` and absolute paths.
+In a `git -C` search pattern, write a git verb the settings deny (merge, fetch, reset and the like) with one letter in
+brackets, such as `m[e]rge`, in a regex without `-F`, else the deny rule refuses the call. Write no file but
 `_work/issues/ask-<ID>.md`. A part's plan step runs in the part's worktree as its cwd and
 writes no file: the cwd stays there, with no `cd`, and sibling folders are read by relative or absolute path. It reads
 this repo's past commits with a plain `git show --stat SHA…`, several SHAs in one call, with no loop, pipe or `git -C`.
@@ -32,7 +34,8 @@ patrol binary the prompt names. An issue's plan, after `dirty`, `off default` or
 may be stale; after any other line, or where `git -C` is refused, on an issue's plan), treat its code as possibly stale.
 `report` names the line, and so does `cause` when the plan rests on that repo.
 
-A plan whose code parses a cmux reply starts from `scripts/patrol cmux get …` output saved under `_work/issues/`, never from a guessed shape.
+A plan whose code parses a cmux reply starts from the output saved under `_work/issues/`, else from your own
+`scripts/patrol cmux get …` reply, never from a guessed shape.
 
 To see which `patrol/internal` symbols a feature uses, by kind, run `scripts/patrol sdk needs FEATURE` instead of listing them by hand.
 For the modules the page's entry loads statically, run `scripts/patrol bundle entry [--from W]` instead of writing a script; without `--from` it reads main's last build in the build tree.
@@ -73,8 +76,11 @@ Answer one of:
   the bind plus `delay`, a Go duration set as its own field, never in the `text`, and the issue stays open until the
   check settles). A check waiting for a user action or another occurrence that writes a journal event takes `on`
   {kind, match} instead of a bare `delay`: the first such event past the bind starts it, and `delay` is then only the
-  fallback for the event never coming (without it only the event starts the check). `delay` alone is for a check with
-  no such event, sized to what it waits for, none when it can be checked at the bind. Code plus a check or action is one issue with a step ask, never a plan step that waits for the user;
+  fallback for the event never coming (without it only the event starts the check). `on` takes `count` (1 when
+  absent): the Nth matching event past the bind starts it. A pass condition that needs N cases names `on` with that
+  `count`, `match` narrowed to one event per case; a comparison over a period (a week before and after) keeps `delay`
+  alone. `delay` alone is also for a check with no such event, sized to what it waits for, none when it can be checked
+  at the bind. Code plus a check or action is one issue with a step ask, never a plan step that waits for the user;
   one the groom's `step_asks` already hold is not filed again.
   With `design` check or mockup in the issue's shape, no `before:review|design|mockup` ask for a look at the page: the
   gate refuses it. Put each such look in the plan's `design_checks`, which the design step's brief lists.

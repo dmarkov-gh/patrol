@@ -28,7 +28,11 @@ func newSessions(t *testing.T) *Sessions {
 		t.Fatal(err)
 	}
 
-	return New(p, db).WithRoles(testRoles)
+	m := New(p, db).WithRoles(testRoles)
+	// The real one would outlive the test by minutes.
+	m.holdRun = func(int) (func(), error) { return func() {}, nil }
+
+	return m
 }
 
 func TestSayQueuesAndReplays(t *testing.T) {

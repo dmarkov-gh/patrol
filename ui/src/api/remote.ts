@@ -66,6 +66,8 @@ export interface DeviceView {
   last_seen: number /* int64 */;
   until: number /* int64 */;
   passkey: boolean;
+  push?: boolean;
+  push_error?: string;
 }
 export interface PairingView {
   open: boolean;

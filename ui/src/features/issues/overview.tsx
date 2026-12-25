@@ -1,7 +1,11 @@
-import { IssueForm, LeaderPage, STEWARD, useBefore, usePersistent, useQueue } from '../../sdk'
+import { Suspense } from 'react'
+
+import { DeskSkeleton, IssueForm, LeaderPage, STEWARD, useBefore, usePersistent, useQueue } from '../../sdk'
 import { Hero } from './hero'
 import { BOARD_PREFIX, KindFilter, useKinds, useStewardGroups } from './board'
+import { Deputy } from './deputy'
 import { PullRequests } from './issues'
+import { LazyIssueDesk } from './lazy'
 
 type Form = 'issue'
 
@@ -10,7 +14,7 @@ function FormNode({ form, onClose }: { form: Form | null; onClose: () => void })
   return <IssueForm onClose={onClose} />
 }
 
-export function Overview() {
+export function Overview({ q, setQ }: { q: string; setQ: (q: string) => void }) {
   const { asking, applying, working } = useQueue()
   const [kinds] = useKinds()
   const before = useBefore()
@@ -31,9 +35,14 @@ export function Overview() {
           formNode={<FormNode form={form} onClose={close} />}
         />
       }
-      between={<PullRequests />}
+      desk={
+        <Suspense fallback={<DeskSkeleton />}>
+          <LazyIssueDesk q={q} setQ={setQ} />
+        </Suspense>
+      }
     >
       <PullRequests />
+      <Deputy />
     </LeaderPage>
   )
 }

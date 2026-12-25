@@ -98,7 +98,7 @@ func testLimits() Config {
 
 // calm is a host under every limit.
 func calm() *machine.Host {
-	return &machine.Host{Tiers: []machine.Tier{{Label: "S", ActiveRatio: 0.5}, {Label: "P", ActiveRatio: 0.1}},
+	return &machine.Host{Tiers: []machine.Tier{{Label: "S", Cores: 6, ActiveRatio: 0.5}, {Label: "P", Cores: 12, ActiveRatio: 0.1}},
 		CPUTemp: 60, SwapUsed: gib, MemPressure: new(20)}
 }
 
@@ -144,13 +144,12 @@ func TestOverloadChecksHysteresis(t *testing.T) {
 		// out is the down check's output, unchecked when empty.
 		out string
 	}{
-		{"cpu S alone", checkCPU, func(s *machine.Host) { s.Tiers[0].ActiveRatio = 0.99 },
-			"S cluster 99% active, limit 95%"},
-		{"cpu P alone", checkCPU, func(s *machine.Host) { s.Tiers[1].ActiveRatio = 0.98 },
-			"P cluster 98% active, limit 95%"},
+		{"all cores", checkCPU, func(s *machine.Host) { s.Tiers[0].ActiveRatio, s.Tiers[1].ActiveRatio = 0.99, 0.98 },
+			"98% of all cores active, limit 95%: S cluster 99%, P cluster 98%"},
 		{"swap alone", checkMemory, func(s *machine.Host) { s.SwapUsed, s.MemPressure = 9*gib, nil }, ""},
 		{"pressure alone", checkMemory, func(s *machine.Host) { s.MemPressure = new(71) }, ""},
 		{"thermal", checkThermal, func(s *machine.Host) { s.CPUTemp = 96 }, ""},
+		{"hottest sensor over a cool average", checkThermal, func(s *machine.Host) { s.CPUMax = 96 }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -174,6 +173,13 @@ func TestOverloadChecksHysteresis(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOneBusyClusterKeepsCPUUp(t *testing.T) {
+	t.Parallel()
+
+	feed := feeder(t, newHost(t, nil), checkCPU)
+	feed(func(s *machine.Host) { s.Tiers[0].ActiveRatio = 0.99 }, samplesToFlip, checks.Up)
 }
 
 func TestSampleJob(t *testing.T) {
@@ -204,8 +210,8 @@ func TestSampleJob(t *testing.T) {
 	tools := &fakeTools{t: t, reply: reply}
 	h := newHost(t, db)
 	h.owners = map[int]machine.Owner{5: owner}
-	// The reply's busiest cluster is S at 100%: one sample over leaves cpu up, and a failed macmon counts for neither.
-	run := New(h, testLimits(), Deps{Run: tools.run}).Module().Jobs[0].Run
+	// One sample leaves cpu up, and a failed macmon counts for neither.
+	run := New(h, testLimits(), Deps{Run: tools.run, CPUMax: tools.cpuMax}).Module().Jobs[0].Run
 
 	if err = run(ctx); err != nil {
 		t.Fatal(err)
@@ -217,8 +223,12 @@ func TestSampleJob(t *testing.T) {
 
 	wantSample(t, latest(t, repo), owner)
 
-	if !slices.Equal(h.pushed, []string{KeyMachine}) {
-		t.Errorf("pushed %v after one sample, want the machine key", h.pushed)
+	if got := latest(t, repo).Host.CPUMax; got != testCPUMax {
+		t.Errorf("the hottest sensor is stored as %v, want %v", got, testCPUMax)
+	}
+
+	if !slices.Equal(h.pushed, []string{KeyMachine, sdk.KeyPins, sdk.KeyPinCatalog}) {
+		t.Errorf("pushed %v after one sample, want the machine and pin keys", h.pushed)
 	}
 
 	wantRows(t, db, `SELECT count(*) FROM machine_sample`, 2)
@@ -239,6 +249,11 @@ func TestSampleJob(t *testing.T) {
 	}
 
 	wantFailing(t, repo, run, tools, toolPS, true, 0)
+	wantFailing(t, repo, run, tools, toolSMC, true, 1)
+
+	if got := latest(t, repo).Host; got.CPUMax != 0 || got.CPUTemp == 0 {
+		t.Errorf("host with the SMC failing = %+v, want the average alone", got)
+	}
 }
 
 // wantSample fails unless s has both tiers and one process of owner with its footprint.
@@ -276,9 +291,12 @@ func wantFailing(t *testing.T, repo *machine.Repository, run func(context.Contex
 const (
 	toolMacmon = "macmon"
 	toolPS     = "ps"
+	toolSMC    = "smc"
+
+	testCPUMax = 90.5
 )
 
-// fakeTools is macmon, ps and top, the one named failing in error.
+// fakeTools is macmon, ps, top and the SMC, the one named failing in error.
 type fakeTools struct {
 	t       *testing.T
 	reply   []byte
@@ -286,6 +304,14 @@ type fakeTools struct {
 	ran     []string
 	// left is the time macmon had when it was called.
 	left time.Duration
+}
+
+func (f *fakeTools) cpuMax(context.Context) (float64, error) {
+	if f.failing == toolSMC {
+		return 0, errFailed
+	}
+
+	return testCPUMax, nil
 }
 
 func (f *fakeTools) run(ctx context.Context, env []string, name string, _ ...string) ([]byte, error) {
@@ -348,7 +374,7 @@ func TestSampleKeepAndMacmonTimeoutAreConfigured(t *testing.T) {
 	c.SampleKeep, c.MacmonTimeout = 48*time.Hour, 40*time.Second
 
 	tools := &fakeTools{t: t, reply: reply}
-	m := New(newHost(t, db), c, Deps{Run: tools.run}).Module()
+	m := New(newHost(t, db), c, Deps{Run: tools.run, CPUMax: tools.cpuMax}).Module()
 
 	if m.Reclaim[0].Keep != 48*time.Hour {
 		t.Errorf("the samples class keeps %v, want 48h", m.Reclaim[0].Keep)

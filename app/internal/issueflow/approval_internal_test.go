@@ -271,6 +271,29 @@ func approvalOf(t *testing.T, r *Runner, id int64, bind string) tracker.Approval
 	return *a
 }
 
+func TestAnswerItemAskBareApproveReplyRefused(t *testing.T) {
+	t.Parallel()
+
+	r, _, id, store := approvedIssue(t, "before:code:user")
+	ticks(t, r, 3)
+
+	for _, text := range []string{"approve", " Approve. "} {
+		err := r.AnswerItemAsk(t.Context(), id, store.open[0].ID, "before:code", area.VerdictReply, text,
+			func(context.Context) error {
+				t.Errorf("%q answered the ask", text)
+
+				return nil
+			})
+		if !errors.Is(err, area.ErrAreas) {
+			t.Errorf("%q: %v, want a refusal", text, err)
+		}
+	}
+
+	if a := approvalOf(t, r, id, "before:code"); !a.Open || a.Answer != "" {
+		t.Fatalf("approval %+v, want it open", a)
+	}
+}
+
 func TestAnswerItemAskOtherAskKeepsApproval(t *testing.T) {
 	t.Parallel()
 
@@ -384,6 +407,101 @@ func TestApprovalBeforeCodeByAgent(t *testing.T) {
 
 	if got := launchedFor(f, id); !strings.Contains(strings.Join(got, " "), "coder") {
 		t.Fatalf("launched %v after the approval, want the coder", got)
+	}
+}
+
+// A before:land approval by guard holds the land and the user's land ask, and stands for the tree it was asked on alone.
+func TestApprovalBeforeLand(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		file          string
+		before, after bool // the lane changes before or after guard's answer
+		asked         bool // the user is asked once guard passed it
+	}{
+		"an auto land":                  {file: phoneLandFile},
+		"a tap land":                    {file: guardFile, asked: true},
+		"the tree moves before the yes": {file: phoneLandFile, before: true},
+		"the tree moves after the yes":  {file: phoneLandFile, after: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, f, root := newRunner(t)
+			store := &stepAskStore{}
+			stub(r).stepAsks, stub(r).fileStepAsk = store.list, store.file
+			clean := cleanReview(contract.ModeIssue)
+			f.answers[tracker.RoleReviewer] = ans(contract.VerdictApprove, &clean)
+
+			list, err := tracker.ParseApprovals([]string{"before:land:guard"})
+			noErr(t, err)
+
+			id := passedLane(t, r, &phoneRounds{}, c.file, "one\n")
+			noErr(t, r.t.AddApprovals(t.Context(), id, list))
+
+			head := git(t, root, "rev-parse", "main")
+
+			wantLandHeld := func() {
+				t.Helper()
+
+				a := approvalOf(t, r, id, tracker.BindBeforeLand)
+				if len(store.open) != 1 || store.open[0].Agent != "guard" || !a.Open || a.Tree != treeOf(t, r, id) ||
+					len(asksOf(t, r, id)) != 0 || git(t, root, "rev-parse", "main") != head {
+					t.Fatalf("approval %+v, checks %+v, asks %+v; want guard's check alone and nothing landed", a, store.open, asksOf(t, r, id))
+				}
+			}
+			edit := func(when bool) {
+				if when {
+					put(t, filepath.Join(r.Worktree(id), c.file), "two\n")
+				}
+			}
+			pass := func() {
+				t.Helper()
+
+				if !r.CheckApproval(t.Context(), id, tracker.BindBeforeLand, "guard", area.CheckPassed, "fine") {
+					t.Fatal("the check settled no approval")
+				}
+
+				noErr(t, store.answer(t.Context()))
+			}
+
+			ticks(t, r, 3)
+			wantLandHeld()
+			edit(c.before)
+			pass()
+			edit(c.after)
+			ticks(t, r, 6)
+
+			if c.before || c.after {
+				wantLandHeld()
+				pass()
+				ticks(t, r, 3)
+			}
+
+			asks := asksOf(t, r, id)
+
+			switch landed := git(t, root, "rev-parse", "main") != head; {
+			case c.asked && (landed || len(asks) != 1 || !tracker.LandAsk(asks[0].Options)):
+				t.Errorf("landed %t, asks %+v; want the user's land ask", landed, asks)
+			case !c.asked && (!landed || len(asks) != 0):
+				t.Errorf("landed %t, asks %+v; want it landed with no ask", landed, asks)
+			}
+		})
+	}
+}
+
+// The check of a before:land approval reaches guard: it is filed in the area's store and armed.
+func TestApprovalBeforeLandArmsTheCheck(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	runs := realChecks(t, r)
+	id := passedLane(t, r, &phoneRounds{}, phoneLandFile, "one\n")
+	noErr(t, r.t.AddApprovals(t.Context(), id, []tracker.Approval{{Bind: tracker.BindBeforeLand, By: "guard"}}))
+	ticks(t, r, 3)
+
+	if check := openChecks(t, runs, id)[0]; check.Due == 0 || check.Bind != tracker.BindBeforeLand {
+		t.Errorf("check %+v, want guard's before:land one due", check)
 	}
 }
 

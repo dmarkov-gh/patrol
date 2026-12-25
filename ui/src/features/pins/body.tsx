@@ -48,12 +48,12 @@ const Runs = ({ spans }: { spans?: PinRun[] }) =>
   ))
 
 const textCls = (p: PinPart, whole?: boolean) =>
-  clsx('min-w-0 text-[11px] tabular-nums', p.faint ? 'text-faint' : 'text-mute', whole ? 'break-words' : 'truncate')
+  clsx('min-w-0 text-time tabular-nums', p.faint ? 'text-faint' : 'text-mute', whole ? 'break-words' : 'truncate')
 
 function Meter({ g }: { g: PinGauge }) {
   return (
     <span
-      className={clsx('t-' + (g.tone ?? 'idle'), 'flex items-center gap-1.5 text-[11px] text-mute tabular-nums')}
+      className={clsx('t-' + (g.tone ?? 'idle'), 'flex items-center gap-1.5 text-time text-mute tabular-nums')}
       title={g.title}
     >
       <span className="w-14 flex-none truncate">{g.label}</span>
@@ -77,7 +77,7 @@ function Ring({ g }: { g: PinGauge }) {
       title={g.title ?? g.label}
       data-ring={g.label}
     >
-      <span className="text-[10px] whitespace-nowrap text-mute">{g.label}</span>
+      <span className="text-10 whitespace-nowrap text-mute">{g.label}</span>
       <span className="relative size-7 flex-none">
         <svg viewBox="0 0 28 28" className="size-7 -rotate-90" aria-hidden>
           <circle cx="14" cy="14" r={RING} fill="none" strokeWidth="2.5" className="stroke-line" />
@@ -92,7 +92,7 @@ function Ring({ g }: { g: PinGauge }) {
             className="stroke-[var(--t)]"
           />
         </svg>
-        <span className="absolute inset-0 flex items-center justify-center text-[11px] leading-none text-[var(--t)] tabular-nums">
+        <span className="absolute inset-0 flex items-center justify-center text-time leading-none text-[var(--t)] tabular-nums">
           {g.percent}
         </span>
       </span>
@@ -146,9 +146,12 @@ function Mark({ p, className }: { p: PinPart; className: string }) {
   return <Glyph role="img" aria-label={name} className={clsx('tone', 't-' + (p.tone ?? 'idle'), className)} />
 }
 
+// A count without a tone is in the plain text colour, not dimmed as idle.
+const countCls = (tone?: string) => tone && clsx('t-' + tone, 'tone')
+
 const Lead = ({ p }: { p: PinPart }) =>
   p.kind === PartCount ? (
-    <span className={clsx('t-' + (p.tone ?? 'idle'), 'tone font-semibold')}>{p.count ?? 0}</span>
+    <span className={clsx(countCls(p.tone), 'font-semibold')}>{p.count ?? 0}</span>
   ) : (
     <Mark p={p} className="inline size-3 align-[-1.5px]" />
   )
@@ -220,7 +223,7 @@ function Bare({ p, s, menu }: { p: PinView; s: PinSpan; menu?: boolean }) {
     lead.kind === PartMark ? (
       <Mark p={lead} className="size-6" />
     ) : (
-      <span className={clsx('t-' + (lead.tone ?? 'idle'), 'tone text-[18px] leading-none font-semibold tabular-nums')}>
+      <span className={clsx(countCls(lead.tone), 'text-18 leading-none font-semibold tabular-nums')}>
         {lead.count ?? 0}
       </span>
     )
@@ -228,7 +231,7 @@ function Bare({ p, s, menu }: { p: PinView; s: PinSpan; menu?: boolean }) {
   return (
     <span className="flex w-full min-w-0 flex-col items-center gap-0.5">
       <span className={clsx('flex h-6 items-center', menu && 'pr-5')}>{glyph}</span>
-      <span className="max-w-full truncate text-[11px] text-mute">{titleOf(p)}</span>
+      <span className="max-w-full truncate text-time text-mute">{titleOf(p)}</span>
     </span>
   )
 }
@@ -237,7 +240,7 @@ function Bare({ p, s, menu }: { p: PinView; s: PinSpan; menu?: boolean }) {
 function Caption({ p }: { p: PinView }) {
   const { word } = p.body.head
   return (
-    <span className="flex min-w-0 items-center justify-center-safe gap-1 text-[11px] text-mute">
+    <span className="flex min-w-0 items-center justify-center-safe gap-1 text-time text-mute">
       <Icon p={p} className="size-3" />
       <span className="flex min-w-0 items-baseline gap-1">
         <span className="max-w-full shrink-0 truncate">{titleOf(p)}</span>
@@ -260,7 +263,7 @@ function Head({ p, s }: { p: PinView; s: PinSpan }) {
       {critterOf(p) ? <Face p={p} size={big ? 56 : 20} head={!big} /> : <Icon p={p} />}
       <span
         className={clsx(
-          'min-w-0 text-[13px] font-medium',
+          'min-w-0 text-title font-medium',
           stack ? 'max-w-full text-center break-words' : 'flex-1 truncate',
         )}
       >
@@ -282,7 +285,7 @@ export function PinFace({ pin, menu }: { pin: PinView; menu?: boolean }) {
   const ringed = ringedOf(pin, s)
   const held = heldAt(pin, s)
   const why = held && (
-    <span title={held.why} className="truncate text-[11px] text-mute">
+    <span title={held.why} className="truncate text-time text-mute">
       {held.why}
     </span>
   )
@@ -310,11 +313,11 @@ export function PinPeek({ pin }: { pin: PinView }) {
   return (
     <span className="flex flex-col gap-1.5">
       {pin.feature && (
-        <span className="text-[13px] font-medium break-words">
-          <span className="text-[11px] font-normal text-mute">feature</span> {pin.feature}
+        <span className="text-title font-medium break-words">
+          <span className="text-time font-normal text-mute">feature</span> {pin.feature}
         </span>
       )}
-      {bareOf(s) && <span className="text-[13px] font-medium">{titleOf(pin)}</span>}
+      {bareOf(s) && <span className="text-title font-medium">{titleOf(pin)}</span>}
       {restParts(pin, s).map((x, i) => (
         <Rows key={i}>
           <Part p={x} whole />
@@ -323,12 +326,12 @@ export function PinPeek({ pin }: { pin: PinView }) {
       {pin.actions?.map(
         a =>
           offOf(a) && (
-            <span key={a.cmd + JSON.stringify(a.args ?? {})} className="text-[11px] break-words text-mute">
+            <span key={a.cmd + JSON.stringify(a.args ?? {})} className="text-time break-words text-mute">
               {a.label}: {offOf(a)}
             </span>
           ),
       )}
-      {!pin.feature && <span className="text-[11px] text-faint">{kindName(pin.kind)} pin</span>}
+      {!pin.feature && <span className="text-time text-faint">{kindName(pin.kind)} pin</span>}
     </span>
   )
 }

@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { Check, ChevronRight, Pencil, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import {
   addInstruction,
@@ -18,11 +18,13 @@ import {
   field,
   FormShell,
   goHash,
+  hasPersistent,
   HeadChips,
   headBtn,
   headPressed,
   href,
   instructionWaiting,
+  Kbd,
   Md,
   Menu,
   MENU_BTN,
@@ -38,6 +40,7 @@ import {
   pageRoute,
   rejectInstruction,
   requestCount,
+  setPersistent,
   StartTask,
   Tag,
   ToneText,
@@ -48,11 +51,20 @@ import {
   useHeld,
   usePanel,
   usePersistent,
+  useRecordRow,
 } from '../../sdk'
 import { featureOf, groupByFeature, readBy, reposOf, targetOf, titleOf } from './target'
 import { TargetCard } from './target-card'
 
-import type { InstructionMark, InstructionRow, InstructionTarget, InstructionUse, Offer, Tone } from '../../sdk'
+import type {
+  InstructionMark,
+  InstructionRow,
+  InstructionTarget,
+  InstructionUse,
+  MenuItem,
+  Offer,
+  Tone,
+} from '../../sdk'
 
 const MAX_INSTRUCTION = 500
 const MAX_DETAIL = 8192
@@ -82,7 +94,7 @@ function LimitError({
   const errors = overErrors(list, use, targets)
   if (!errors.length) return null
   return (
-    <div role="alert" className="t-fail rounded-lg border border-[var(--t)]/40 px-3 py-2 text-[12px]">
+    <div role="alert" className="t-fail rounded-lg border border-[var(--t)]/40 px-3 py-2 text-12">
       <span className="font-medium text-[var(--t)]">Over the limit</span>
       <span className="text-mute"> · {errors.join(' · ')}</span>
     </div>
@@ -91,22 +103,52 @@ function LimitError({
 
 const BLOCKED = /^blocked:?\s*/i
 
+const draftKey = (id: number | 'new', part = '') => `draft:instruction:${id}${part && ':' + part}`
+const reasonKey = (id: number) => draftKey(id, 'reason')
+const noteKey = (id: number, repo: string) => draftKey(id, 'note:' + repo)
+
+const useHasDraft = (key: string) => usePersistent<unknown>(key, null)[0] !== null
+
+// In Bridge a changed note stays open and kept until Enter or Cancel; Lookout drops it when the field is left.
 function Note({ id, mark }: { id: number; mark: InstructionMark }) {
-  const [edit, setEdit] = useState(false)
-  const [v, setV] = useState(mark.note ?? '')
+  const panel = usePanel()
+  const key = noteKey(id, mark.repo)
+  const hintId = useId()
+  const cancel = useRef<HTMLButtonElement>(null)
+  const [draft, setDraft] = usePersistent<{ text: string } | null>(key, null)
+  const [edit, setEdit] = useState(!!draft)
+  const pressed = useRef(false)
   const input = useRef<HTMLInputElement>(null)
+  const note = useRef<HTMLButtonElement>(null)
+  const refocus = useRef(false)
   const can = useAvailable()
+  const v = draft?.text ?? mark.note ?? ''
   const shown = (mark.note ?? '').replace(BLOCKED, '')
   useEffect(() => {
-    if (edit) input.current?.focus({ preventScroll: true })
+    if (edit) {
+      if (pressed.current) input.current?.focus({ preventScroll: true })
+    } else if (refocus.current) {
+      refocus.current = false
+      note.current?.focus({ preventScroll: true })
+    }
   }, [edit])
+  const close = () => {
+    setPersistent(key, '')
+    setEdit(false)
+  }
+  const closeToNote = () => {
+    refocus.current = !panel
+    close()
+  }
   if (!edit)
     return (
       <button
+        ref={note}
         type="button"
         title="Edit the note"
+        data-page-act
         onClick={() => {
-          setV(mark.note ?? '')
+          pressed.current = true
           setEdit(true)
         }}
         className="min-w-0 cursor-pointer text-left break-words text-faint hover:text-fg"
@@ -115,23 +157,60 @@ function Note({ id, mark }: { id: number; mark: InstructionMark }) {
       </button>
     )
   const save = async () => {
-    if (await noteInstruction(id, mark.repo, v)) setEdit(false)
+    if (!(await noteInstruction(id, mark.repo, v))) return
+    // A focus the user moved elsewhere during the save stays there.
+    const at = document.activeElement
+    if (input.current && (at === input.current || at === cancel.current || at === document.body)) closeToNote()
+    else close()
+  }
+  const change = (text: string) => {
+    if (text === (mark.note ?? '')) setPersistent(key, '')
+    else setDraft({ text })
   }
   return (
-    <input
-      ref={input}
-      value={v}
-      onChange={e => setV(e.target.value)}
-      maxLength={MAX_INSTRUCTION}
-      aria-label={'Note for ' + mark.repo}
-      title={can.reason}
-      onKeyDown={e => {
-        if (e.key === 'Enter' && can.ok) void save()
-        else if (e.key === 'Escape') setEdit(false)
-      }}
-      onBlur={() => setEdit(false)}
-      className={clsx(field, 'h-6 min-w-40 flex-1 text-[11.5px]')}
-    />
+    <>
+      <input
+        ref={input}
+        value={v}
+        onChange={e => change(e.target.value)}
+        maxLength={MAX_INSTRUCTION}
+        aria-label={'Note for ' + mark.repo}
+        title={can.reason}
+        aria-describedby={!panel && draft ? hintId : undefined}
+        onKeyDown={e => {
+          // WebKit sends the key that ends a composition with the keyCode 229.
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (e.key === 'Enter' && !e.repeat && can.ok) void save()
+          else if (e.key === 'Escape' && panel) close()
+          else if (e.key === 'Tab' && !e.shiftKey && cancel.current) {
+            // WebKit's own Tab can skip a button.
+            e.preventDefault()
+            cancel.current.focus()
+          }
+        }}
+        onBlur={() => {
+          if (panel || !draft) close()
+        }}
+        className={clsx(field, 'h-6 min-w-40 flex-1')}
+      />
+      {!panel && draft && (
+        <>
+          <span id={hintId} className="flex-none text-faint phone:hidden">
+            <Kbd>⏎</Kbd> save · <Kbd>Tab</Kbd> <Kbd>⏎</Kbd> cancel
+          </span>
+          <button
+            ref={cancel}
+            type="button"
+            title="Drop the changed note"
+            data-page-act
+            onClick={closeToNote}
+            className="flex-none cursor-pointer text-faint hover:text-fg"
+          >
+            Cancel
+          </button>
+        </>
+      )}
+    </>
   )
 }
 
@@ -219,7 +298,7 @@ function Holder({ w }: { w: InstructionRow }) {
   return (
     <>
       {offer && (
-        <div className="mt-1 text-[12px] break-words text-mute">
+        <div className="mt-1 text-12 break-words text-mute">
           in{' '}
           <a href={href(...pageRoute('instructions')) + '#offer-' + offer.id} className="text-accent hover:underline">
             {offer.title}
@@ -228,7 +307,7 @@ function Holder({ w }: { w: InstructionRow }) {
         </div>
       )}
       {chat && (
-        <div className="mt-1 text-[12px] break-words text-mute">
+        <div className="mt-1 text-12 break-words text-mute">
           chat{' '}
           <a href={href('tasks') + '#' + CHATS_ANCHOR} className="font-mono text-accent hover:underline">
             {chat}
@@ -241,7 +320,10 @@ function Holder({ w }: { w: InstructionRow }) {
 }
 
 function Marks({ id, marks }: { id: number; marks: InstructionMark[] }) {
-  const [open, setOpen] = useState(marks.length <= 3)
+  const panel = usePanel()
+  const [open, setOpen] = useState(
+    () => marks.length <= 3 || (!panel && marks.some(m => hasPersistent(noteKey(id, m.repo)))),
+  )
   const summary = marksSummary(marks)
   return (
     <div className="mt-1">
@@ -249,13 +331,13 @@ function Marks({ id, marks }: { id: number; marks: InstructionMark[] }) {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="inline-flex cursor-pointer items-center gap-1 text-[11.5px] text-mute select-none hover:text-fg"
+        className="inline-flex cursor-pointer items-center gap-1 text-meta text-mute select-none hover:text-fg"
       >
         <ChevronRight className={clsx('size-3 transition-transform', open && 'rotate-90')} />
         Repos: {summary}
       </button>
       {open && (
-        <ul className="mt-1 flex flex-col gap-0.5 text-[11.5px]">
+        <ul className="mt-1 flex flex-col gap-0.5 text-meta">
           {marks.map(m => (
             <li key={m.repo} className="flex min-w-0 flex-wrap items-center gap-x-1.5">
               <span title={m.repo} className="font-mono break-all text-mute">
@@ -290,14 +372,21 @@ function Verdict({ w, onChange }: { w: InstructionRow; onChange: () => void }) {
   const { held, kept, send } = useHeld(
     [verdictKey(w.id), w.state, w.repo ?? '', w.asker ?? '', w.reason ?? ''].join(' '),
   )
-  const [open, setOpen] = useState(false)
-  const [typed, setReason] = useState('')
+  const [typed, setReason] = usePersistent(reasonKey(w.id), '')
+  const [open, setOpen] = useState(!!typed)
   const rejecting = open || kept?.text !== undefined
   const reason = kept?.text ?? typed
   const repo = w.state === 'off-asked' ? w.repo : undefined
   const approveTitle = repo ? `Drop ${repo} from it` : 'Approve'
+  const toggle = () => {
+    if (open) setReason('')
+    setOpen(!open)
+  }
+  const reject = async () => {
+    if (await send(() => rejectInstruction(w.id, reason.trim()), { text: reason })) setReason('')
+  }
   return (
-    <div className="t-you mt-1.5 rounded-lg border border-[var(--t)]/40 px-2 py-1 text-[12.5px]">
+    <div className="t-you mt-1.5 rounded-lg border border-[var(--t)]/40 px-2 py-1 text-12h">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="min-w-0 flex-1 break-words">
           <span className="font-medium text-[var(--t)]">
@@ -324,14 +413,7 @@ function Verdict({ w, onChange }: { w: InstructionRow; onChange: () => void }) {
             busy={held}
           />
         )}
-        <Cmd
-          cmd=""
-          onPress={() => setOpen(!open)}
-          local
-          icon={<X className="size-3.5" />}
-          title="Reject with a reason"
-          busy={held}
-        />
+        <Cmd cmd="" onPress={toggle} local icon={<X className="size-3.5" />} title="Reject with a reason" busy={held} />
       </div>
       {proposed && w.start && (
         <div className="mt-1.5">
@@ -352,11 +434,11 @@ function Verdict({ w, onChange }: { w: InstructionRow; onChange: () => void }) {
             maxLength={MAX_INSTRUCTION}
             placeholder="Why not: the agent reads this"
             aria-label="Reason"
-            className={clsx(field, 'h-6 min-w-40 flex-1 text-[11.5px]')}
+            className={clsx(field, 'h-6 min-w-40 flex-1')}
           />
           <Cmd
             cmd=""
-            onPress={() => void send(() => rejectInstruction(w.id, reason.trim()), { text: reason })}
+            onPress={() => void reject()}
             label="Send"
             title="Send the reason"
             disabled={!reason.trim()}
@@ -376,8 +458,10 @@ function rejectedLead(state: string, request: boolean) {
 // A task offered from requests: its why, the answer and the requests it takes.
 function OfferLine({ offer }: { offer: Offer }) {
   const panel = usePanel()
+  const mark = useRecordRow()
   return (
     <div
+      {...mark}
       id={'offer-' + offer.id}
       className={clsx(
         'relative flex min-w-0 items-start border-t border-line before:pointer-events-none before:absolute before:inset-0 before:bg-accent/10 before:opacity-0 before:transition-opacity first:border-t-0 data-[flash]:before:opacity-100 motion-reduce:before:transition-none',
@@ -385,13 +469,13 @@ function OfferLine({ offer }: { offer: Offer }) {
       )}
     >
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        <div className="max-w-[60rem] text-[13px] leading-snug break-words">{offer.title}</div>
+        <div className="max-w-[60rem] text-body leading-snug break-words">{offer.title}</div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Tag tone="you">task offered</Tag>
           <Tag>from {offer.from}</Tag>
           <Tag>{requestCount(offer.requests.length)}</Tag>
         </div>
-        {offer.why && <div className="max-w-[60rem] text-[12px] break-words text-mute">{offer.why}</div>}
+        {offer.why && <div className="max-w-[60rem] text-12 break-words text-mute">{offer.why}</div>}
         <OfferAnswer offer={offer} />
         <OfferRequests offer={offer} />
       </div>
@@ -405,15 +489,49 @@ function InstructionLine({ w }: { w: InstructionRow }) {
   const panel = usePanel()
   const targets = useBoard()?.instruction_targets ?? []
   const target = targetOf(targets, w.target)
-  const [edit, setEdit] = useState(false)
+  const [edit, setEdit] = useState(useHasDraft(draftKey(w.id)))
   const [full, setFull] = useState(false)
   const [clamped, setClamped] = useState(false)
   const textRef = useRef<HTMLDivElement>(null)
+  const formRef = useRef<HTMLDivElement>(null)
+  const refocus = useRef(false)
+  // The form and the row take each other's focus; a kept draft opens the form without it.
+  useEffect(() => {
+    if (!refocus.current) return
+    refocus.current = false
+    if (edit) return formRef.current?.querySelector('textarea')?.focus()
+    const line = textRef.current?.closest<HTMLElement>('[id^="instruction-"]')
+    const to = line?.matches('[data-record-row]') ? line : line?.querySelector<HTMLElement>('[data-row-acts] button')
+    to?.focus({ preventScroll: true })
+  }, [edit])
+  const openForm = () => {
+    refocus.current = true
+    setEdit(true)
+  }
+  const closeForm = () => {
+    // A focus the user moved elsewhere during the save stays there.
+    const at = document.activeElement
+    refocus.current = at === document.body || !!formRef.current?.contains(at)
+    setEdit(false)
+  }
   const waits = !!instructionWaiting(w)
   const stands = target?.request ? requestState(w) : undefined
+  const acts: MenuItem[] = [
+    { label: 'Edit', icon: <Pencil className="size-3.5" />, onSelect: openForm },
+    {
+      label: 'Delete',
+      icon: <Trash2 className="size-3.5" />,
+      tone: 'fail',
+      confirm: 'Click again to delete',
+      onSelect: () => void deleteInstruction(w.id),
+    },
+  ]
+  const mark = useRecordRow({ acts })
   // A later ask of the same words starts free.
   useEffect(() => {
-    if (!waits) dropLocks(verdictKey(w.id))
+    if (waits) return
+    dropLocks(verdictKey(w.id))
+    setPersistent(reasonKey(w.id), '')
   }, [waits, w.id])
   useLayoutEffect(() => {
     const el = textRef.current
@@ -426,12 +544,13 @@ function InstructionLine({ w }: { w: InstructionRow }) {
   }, [full, edit, w.text])
   if (edit)
     return (
-      <div className="border-t border-line px-3 py-2.5 first:border-t-0">
-        <InstructionForm instruction={w} onClose={() => setEdit(false)} />
+      <div ref={formRef} className="border-t border-line px-3 py-2.5 first:border-t-0">
+        <InstructionForm instruction={w} onClose={closeForm} />
       </div>
     )
   return (
     <div
+      {...mark}
       id={'instruction-' + w.id}
       className={clsx(
         'relative flex min-w-0 items-start border-t border-line before:pointer-events-none before:absolute before:inset-0 before:bg-accent/10 before:opacity-0 before:transition-opacity first:border-t-0 data-[flash]:before:opacity-100 motion-reduce:before:transition-none',
@@ -442,17 +561,17 @@ function InstructionLine({ w }: { w: InstructionRow }) {
         <div
           ref={textRef}
           className={clsx(
-            'max-w-[60rem] text-[13px] leading-snug break-words whitespace-pre-wrap',
+            'max-w-[60rem] text-body leading-snug break-words whitespace-pre-wrap',
             !full && 'line-clamp-2',
           )}
         >
-          <span className="font-mono text-[12px] text-accent">#{w.id}</span> {w.text}
+          <span className="font-mono text-12 text-accent">#{w.id}</span> {w.text}
         </div>
         {clamped && (
           <button
             type="button"
             onClick={() => setFull(!full)}
-            className="cursor-pointer text-[11.5px] text-mute hover:text-fg"
+            className="cursor-pointer text-meta text-mute hover:text-fg"
           >
             {full ? 'less' : 'more'}
           </button>
@@ -477,7 +596,7 @@ function InstructionLine({ w }: { w: InstructionRow }) {
           )}
         </div>
         {w.rejected && (
-          <div className="mt-1 text-[12px] text-mute">
+          <div className="mt-1 text-12 text-mute">
             {rejectedLead(w.state, !!stands)}: {w.rejected}
           </div>
         )}
@@ -487,7 +606,7 @@ function InstructionLine({ w }: { w: InstructionRow }) {
           </div>
         )}
         {target?.request && <Holder w={w} />}
-        {instructionWaiting(w) && <Verdict w={w} onChange={() => setEdit(true)} />}
+        {instructionWaiting(w) && <Verdict w={w} onChange={openForm} />}
         {target?.request && !(w.state === 'off' && w.rejected) && w.marks && w.marks.length > 0 && (
           <Marks id={w.id} marks={w.marks} />
         )}
@@ -498,26 +617,17 @@ function InstructionLine({ w }: { w: InstructionRow }) {
               if (e.currentTarget.open) setFull(true)
             }}
           >
-            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[11.5px] text-mute select-none hover:text-fg">
+            <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-meta text-mute select-none hover:text-fg">
               <ChevronRight className="size-3 transition-transform group-open:rotate-90" />
               How to do it
             </summary>
-            <Md className="mt-1 text-[12.5px]">{w.detail}</Md>
+            <Md className="mt-1 max-w-[60rem] text-12h">{w.detail}</Md>
           </details>
         )}
       </div>
-      <Menu
-        items={[
-          { label: 'Edit', icon: <Pencil className="size-3.5" />, onSelect: () => setEdit(true) },
-          {
-            label: 'Delete',
-            icon: <Trash2 className="size-3.5" />,
-            tone: 'fail',
-            confirm: 'Click again to delete',
-            onSelect: () => void deleteInstruction(w.id),
-          },
-        ]}
-      />
+      <span data-row-acts className="contents">
+        <Menu items={acts} />
+      </span>
     </div>
   )
 }
@@ -553,12 +663,14 @@ const STATES: [string, string, (w: InstructionRow) => boolean][] = [
 ]
 
 const SectionLabel = ({ children }: { children: ReactNode }) => (
-  <div className="border-t border-line px-4 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-mute uppercase first:border-t-0">
+  <div className="border-t border-line px-4 pt-2 pb-1 text-label font-semibold tracking-wide text-mute uppercase first:border-t-0">
     {children}
   </div>
 )
 
-export function Instructions() {
+// On Patrol's desk (`desk`) the list alone: the record's head holds the counts and New instruction, whose presses `news`
+// counts, and the desk flashes the anchors itself.
+export function Instructions({ desk }: { desk?: { news: number } }) {
   const b = useBoard()
   const anchor = useAnchor()
   const panel = usePanel()
@@ -574,8 +686,22 @@ export function Instructions() {
   const [target, setTarget] = usePersistent<string>('patrol:instructions:target-id', ALL)
   const [repo, setRepo] = usePersistent<string>('patrol:instructions:repo', ALL)
   const [author, setAuthor] = usePersistent<string>('patrol:instructions:author', ALL)
-  const [adding, setAdding] = useState(false)
-  useAnchorFlash(undefined, !!b && !fresh)
+  const [adding, setAdding] = useState(useHasDraft(draftKey('new')))
+  const news = desk?.news ?? 0
+  const [seenNews, setSeenNews] = useState(news)
+  if (seenNews !== news) {
+    setSeenNews(news)
+    setAdding(!adding)
+  }
+  const form = useRef<HTMLDivElement>(null)
+  const drawnNews = useRef(news)
+  // A kept draft opens the form without taking the focus.
+  useEffect(() => {
+    if (drawnNews.current === news) return
+    drawnNews.current = news
+    form.current?.querySelector('textarea')?.focus()
+  }, [news])
+  useAnchorFlash(undefined, !desk && !!b && !fresh)
   // A row waiting for the user always shows: the filters never hide what Your move offers.
   const pass = (w: InstructionRow, skip?: string) =>
     !!instructionWaiting(w) ||
@@ -639,6 +765,78 @@ export function Instructions() {
       ])}
     />
   )
+  const filters = (
+    <>
+      {menu('State', state, setState, [
+        [ALL, 'All', count('state', () => true)],
+        ...STATES.map(([k, label, f]): [string, string, number] => [k, label, count('state', f)]),
+      ])}
+      {menu('Target', target, setTarget, [
+        [ALL, 'All', count('target', () => true)],
+        ...named.map(([k, title]): [string, string, number, string] => [
+          k,
+          title,
+          count('target', w => targetKey(w) === k),
+          featureOf(k),
+        ]),
+      ])}
+      {menu('Repo', repo, setRepo, [
+        [ALL, 'All', count('repo', () => true)],
+        ...repos.map((r): [string, string, number] => [
+          r,
+          r.split('/').pop() ?? r,
+          count('repo', w => reposOf(w).includes(r)),
+        ]),
+      ])}
+      {menu('From', author, setAuthor, [
+        [ALL, 'All', count('author', () => true)],
+        ...authors.map((a): [string, string, number] => [
+          a,
+          authorName(a, b.areas),
+          count('author', w => w.source === a),
+        ]),
+      ])}
+    </>
+  )
+  const lines = (
+    <>
+      {waits && <SectionLabel>Waits for you</SectionLabel>}
+      {offers.map(o => (
+        <OfferLine key={'offer' + o.id} offer={o} />
+      ))}
+      {waiting.map(w => (
+        <InstructionLine key={w.id} w={w} />
+      ))}
+      {waits && rest.length > 0 && <SectionLabel>The rest</SectionLabel>}
+      {rest.map(w => (
+        <InstructionLine key={w.id} w={w} />
+      ))}
+      {shown.length === 0 && offers.length === 0 && (
+        <Empty>
+          {list.length
+            ? 'No instruction matches.'
+            : 'No instructions. An instruction tells sessions how you want it done.'}
+        </Empty>
+      )}
+    </>
+  )
+  const limit = <LimitError list={list} use={use} targets={targets} />
+  const closeAdder = () => {
+    form.current?.closest<HTMLElement>('[data-desk-detail]')?.focus({ preventScroll: true })
+    setAdding(false)
+  }
+  const adder = adding && <InstructionForm onClose={closeAdder} />
+  if (desk)
+    return (
+      <div className="flex min-w-0 flex-col">
+        <div ref={form} className="flex flex-col gap-2 px-3 pt-2.5 empty:hidden">
+          {limit}
+          {adder}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">{filters}</div>
+        <div className="flex flex-col">{lines}</div>
+      </div>
+    )
   return (
     <div id="patrol-instructions" className="flex min-w-0 flex-col">
       <PageHead
@@ -664,58 +862,13 @@ export function Instructions() {
         ]}
       />
       <div className="flex min-w-0 flex-col gap-3">
-        <LimitError list={list} use={use} targets={targets} />
-        {adding && <InstructionForm onClose={() => setAdding(false)} />}
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {menu('State', state, setState, [
-            [ALL, 'All', count('state', () => true)],
-            ...STATES.map(([k, label, f]): [string, string, number] => [k, label, count('state', f)]),
-          ])}
-          {menu('Target', target, setTarget, [
-            [ALL, 'All', count('target', () => true)],
-            ...named.map(([k, title]): [string, string, number, string] => [
-              k,
-              title,
-              count('target', w => targetKey(w) === k),
-              featureOf(k),
-            ]),
-          ])}
-          {menu('Repo', repo, setRepo, [
-            [ALL, 'All', count('repo', () => true)],
-            ...repos.map((r): [string, string, number] => [
-              r,
-              r.split('/').pop() ?? r,
-              count('repo', w => reposOf(w).includes(r)),
-            ]),
-          ])}
-          {menu('From', author, setAuthor, [
-            [ALL, 'All', count('author', () => true)],
-            ...authors.map((a): [string, string, number] => [
-              a,
-              authorName(a, b.areas),
-              count('author', w => w.source === a),
-            ]),
-          ])}
+        {limit}
+        {adder}
+        <div data-sub-block="Filters" className="flex min-w-0 flex-wrap items-center gap-2">
+          {filters}
         </div>
-        <div className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
-          {waits && <SectionLabel>Waits for you</SectionLabel>}
-          {offers.map(o => (
-            <OfferLine key={'offer' + o.id} offer={o} />
-          ))}
-          {waiting.map(w => (
-            <InstructionLine key={w.id} w={w} />
-          ))}
-          {waits && rest.length > 0 && <SectionLabel>The rest</SectionLabel>}
-          {rest.map(w => (
-            <InstructionLine key={w.id} w={w} />
-          ))}
-          {shown.length === 0 && offers.length === 0 && (
-            <Empty>
-              {list.length
-                ? 'No instruction matches.'
-                : 'No instructions. An instruction tells sessions how you want it done.'}
-            </Empty>
-          )}
+        <div data-sub-block="Instructions" className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
+          {lines}
         </div>
       </div>
     </div>
@@ -743,7 +896,7 @@ function TargetSelect({
   return (
     <div className="block">
       <label>
-        <div className="mb-1 text-[11px] tracking-wide text-mute uppercase">Target</div>
+        <div className="mb-1 text-label tracking-wide text-mute uppercase">Target</div>
         <select
           value={value?.id ?? ''}
           onChange={e => onChange(e.target.value)}
@@ -775,14 +928,27 @@ function TargetSelect({
 // `patrol` is this repo, which no target takes.
 const isCheckout = (repo: string) => repo !== 'patrol'
 
-// Adds an instruction, or edits `instruction`.
+type FormEdit = { targetId?: string; picked?: string[]; text?: string; detail?: string; askOff?: boolean }
+
+const NO_EDIT: FormEdit = {}
+
+// Adds an instruction, or edits `instruction`. The changed fields are kept until Save or Close.
 export function InstructionForm({ instruction, onClose }: { instruction?: InstructionRow; onClose: () => void }) {
   const stored = instruction ? reposOf(instruction).filter(isCheckout) : []
-  const [targetId, setTargetId] = useState(instruction?.target ?? '')
-  const [picked, setPicked] = useState(stored)
-  const [text, setText] = useState(instruction?.text ?? '')
-  const [detail, setDetail] = useState(instruction?.detail ?? '')
-  const [askOff, setAskOff] = useState(instruction?.ask_off ?? false)
+  const key = draftKey(instruction?.id ?? 'new')
+  const [draft, setDraft] = usePersistent(key, NO_EDIT)
+  const change = (fields: FormEdit) => setDraft(d => ({ ...d, ...fields }))
+  const {
+    targetId = instruction?.target ?? '',
+    picked = stored,
+    text = instruction?.text ?? '',
+    detail = instruction?.detail ?? '',
+    askOff = instruction?.ask_off ?? false,
+  } = draft
+  const close = () => {
+    setPersistent(key, '')
+    onClose()
+  }
   const [busy, setBusy] = useState(false)
   const b = useBoard()
   const known = b?.instructions
@@ -791,7 +957,7 @@ export function InstructionForm({ instruction, onClose }: { instruction?: Instru
   const takesRepos = !!target && target.repos !== 'none'
   const repos = takesRepos ? picked : []
   const repoItems = [...new Set([...(b?.repos ?? []).filter(isCheckout), ...stored])]
-  const flip = (x: string) => setPicked(picked.includes(x) ? picked.filter(y => y !== x) : [...picked, x])
+  const flip = (x: string) => change({ picked: picked.includes(x) ? picked.filter(y => y !== x) : [...picked, x] })
   const n = [...text.trim().replace(/\s+/g, ' ')].length
   const nd = bytes(detail.trim())
   const reason = instructionReason(n, nd, target, repos)
@@ -805,32 +971,32 @@ export function InstructionForm({ instruction, onClose }: { instruction?: Instru
     if (!done) return
     if (!instruction) {
       addedAfter = (known ?? []).reduce((m, w) => Math.max(m, w.id), 0)
-      goHash(href(...pageRoute('instructions')) + '#instruction-new', false)
+      goHash(href(...pageRoute('instructions')) + '#instruction-new')
     }
-    onClose()
+    close()
   }
   return (
-    <FormShell title={instruction ? 'Edit instruction #' + instruction.id : 'New instruction'} onClose={onClose}>
+    <FormShell title={instruction ? 'Edit instruction #' + instruction.id : 'New instruction'} onClose={close}>
       <div className="flex max-w-[60rem] flex-col gap-2">
         <textarea
           value={text}
-          onChange={e => setText(e.target.value)}
+          onChange={e => change({ text: e.target.value })}
           rows={3}
           placeholder="What sessions should do"
           className={area}
         />
         <textarea
           value={detail}
-          onChange={e => setDetail(e.target.value)}
+          onChange={e => change({ detail: e.target.value })}
           rows={4}
           placeholder="Detail, markdown (optional): the recipe sessions read with patrol instruction show"
           aria-label="Detail"
           className={area}
         />
-        <TargetSelect targets={targets} value={target} onChange={setTargetId} />
+        <TargetSelect targets={targets} value={target} onChange={id => change({ targetId: id })} />
         {takesRepos && (
           <div>
-            <div className="mb-1 text-[11px] tracking-wide text-mute uppercase">
+            <div className="mb-1 text-label tracking-wide text-mute uppercase">
               Repos{' '}
               <span className="normal-case">
                 · {target.repos === 'optional' ? 'optional, none: every repo' : 'required'}
@@ -844,12 +1010,12 @@ export function InstructionForm({ instruction, onClose }: { instruction?: Instru
             />
           </div>
         )}
-        <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-mute select-none">
-          <input type="checkbox" checked={askOff} onChange={e => setAskOff(e.target.checked)} />
+        <label className="flex cursor-pointer items-center gap-2 text-12h text-mute select-none">
+          <input type="checkbox" checked={askOff} onChange={e => change({ askOff: e.target.checked })} />
           Agents may ask to turn it off
         </label>
         {lost.length > 0 && (
-          <div className="t-fail tone text-[12px]">
+          <div className="t-fail tone text-12">
             Saving drops the marks of {lost.map(m => m.repo).join(', ')}: their{' '}
             {lost.some(m => m.done) ? 'done state and ' : ''}notes are lost.
           </div>
@@ -867,11 +1033,11 @@ export function InstructionForm({ instruction, onClose }: { instruction?: Instru
             inert={!!reason}
             title={reason}
           />
-          <span className={clsx('text-[11.5px] tabular-nums', n > MAX_INSTRUCTION ? 't-fail tone' : 'text-faint')}>
+          <span className={clsx('text-meta tabular-nums', n > MAX_INSTRUCTION ? 't-fail tone' : 'text-faint')}>
             {n} / {MAX_INSTRUCTION} characters
           </span>
           {nd > 0 && (
-            <span className={clsx('text-[11.5px] tabular-nums', nd > MAX_DETAIL ? 't-fail tone' : 'text-faint')}>
+            <span className={clsx('text-meta tabular-nums', nd > MAX_DETAIL ? 't-fail tone' : 'text-faint')}>
               detail {nd} / {MAX_DETAIL}
             </span>
           )}

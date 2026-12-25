@@ -16,10 +16,15 @@ const (
 var errShortArgs = errors.New("short buffer")
 
 // Descendants is every live process under pid, read from the kernel's process table; nil when it cannot be read.
-func Descendants(pid int) []int {
+func Descendants(pid int) []int { return Trees([]int{pid})[0] }
+
+// Trees is Descendants of each root from one read of the process table.
+func Trees(roots []int) [][]int {
+	out := make([][]int, len(roots))
+
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
-		return nil
+		return out
 	}
 
 	parents := make(map[int]int, len(procs))
@@ -27,7 +32,11 @@ func Descendants(pid int) []int {
 		parents[int(procs[i].Proc.P_pid)] = int(procs[i].Eproc.Ppid)
 	}
 
-	return treeUnder(pid, parents)
+	for i, root := range roots {
+		out[i] = treeUnder(root, parents)
+	}
+
+	return out
 }
 
 // StartTime is when pid started, in Unix microseconds.

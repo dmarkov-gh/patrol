@@ -1,12 +1,15 @@
 package preview //nolint:testpackage // probes unexported previewHeld and removeLaneFiles
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestPreviewHeldIgnoresForks(t *testing.T) {
@@ -39,6 +42,40 @@ func TestPreviewHeldIgnoresForks(t *testing.T) {
 
 	for range 100 {
 		probeUnheld(t, work, lane, files)
+	}
+}
+
+func TestSweepRunsSideBySide(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(root, "fifo"), newFileMode); err != nil {
+		t.Fatal(err)
+	}
+
+	// Each branch blocks on the fifo until the other has opened it.
+	script := filepath.Join(root, "preview.sh")
+	body := `case "$1" in
+diff) echo started > fifo; echo diff-out; exit 1 ;;
+shift) read -r line < fifo; echo shift-out ;;
+esac
+`
+
+	if err := os.WriteFile(script, []byte(body), newFileMode); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	diff, shift := Sweep(ctx, root, t.TempDir(), "side", []string{"sh", script}, "before", "after")
+
+	if string(diff.Out) != "diff-out\n" || diff.Err == nil || diff.Took <= 0 {
+		t.Errorf("diff = %q, %v, %s; want its output and its failure", diff.Out, diff.Err, diff.Took)
+	}
+
+	if string(shift.Out) != "shift-out\n" || shift.Err != nil || shift.Took <= 0 {
+		t.Errorf("shift = %q, %v, %s; want its output", shift.Out, shift.Err, shift.Took)
 	}
 }
 

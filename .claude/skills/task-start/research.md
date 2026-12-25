@@ -6,7 +6,7 @@ Steps 3–4 of `/task-start`.
 
 Work out which repos the task touches from the issue, the user's description and `scripts/patrol repos list` (`repos get
 REPO` for one; `local/repos.md` keeps the conventions they share), `scripts/patrol repos-sync` them, then check the list
-with an Explore agent's code search. When a Next item or the user already names the repos and the search agrees, go
+with a code search. When a Next item or the user already names the repos and the search agrees, go
 ahead. Otherwise ask the list with one line of reason each: a confirm option and the free text for a correction.
 
 A limit or dependency of a repo learned while doing the task (no push rights, prod rolled out elsewhere, a repo it
@@ -21,19 +21,23 @@ the text and detail of each (`scripts/patrol instruction show ID`) into the `ite
 
 ## Research
 
-Research the code, logs, metrics and sibling repos through agents and settle how the task is solved, leaving the
-part's coder the implementation details. Before the first design-gate question ask how the repos already do this
-kind of change (shared helper, interface, sibling implementations); a user answer stating a team convention ("we
-usually…") starts that search again.
+Research the code, logs, metrics and sibling repos, through agents where `SKILL.md` While working says so, and settle
+how the task is solved, leaving the part's coder the implementation details. Before the first design-gate question ask
+how the repos already do this kind of change (shared helper, interface, sibling implementations); a user answer stating
+a team convention ("we usually…") starts that search again.
 
-For a part that builds a request to an external API beside sibling integrations of the same kind, an Explore agent
-reads how those siblings fill each request field (date formats, id formats, rounding) and the planner takes
-that idiom per field; a normalization no sibling does is never added on its own.
+For a part that builds a request to an external API beside sibling integrations of the same kind, read how those
+siblings fill each request field (date formats, id formats, rounding) and take that idiom per field; a normalization no
+sibling does is never added on its own.
+
+A change to a response a UI repo reads, added fields included, is safe only once every reader of it in each such repo at
+its released default branch is read, code that iterates an object's keys or casts it strictly included, not validation
+schemas alone. A reader that would break gets a UI part that reaches prod before the response change does.
 
 Before writing the parts read each design repo's rules the way the repo-rules paragraph of `.claude/agents/reviewer.md`
 lists them. The planner runs from patrol's cwd, so those plugin rules never load on their own.
 
-Check each prerequisite the issue states against the current prod config through an agent: one already in place is
+Check each prerequisite the issue states against the current prod config: one already in place is
 named to the user and left out of the parts, never taken as open work. When the work falls into waves that ship apart,
 propose splitting it into tasks through `task ask` before designing (a new issue follows `jira.md`).
 

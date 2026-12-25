@@ -4,7 +4,9 @@ Owner: supervisor; loads where a brief names it: every issue step and the area r
 
 The planner is the task's claude session, always headless, for research and design (`/task-start`): work starts it (the
 page's start button, a note, an answer to its question) and it runs while it has work, ending its turn when no question
-is open and no note waits; one planner run per task at a time, and the next note or answer starts it again. The user's
+is open and no note waits; one planner run per task at a time, and the next note or answer starts it again. A message
+still queued when the planner ends its turn goes into that run, unless a stop or a clear holds it. A message from
+the foreman or another task's session starts the planner too while the task has an open part. The user's
 approval on the page files the parts and ends the planner, as does `patrol task stop KEY`. On a led epic the planner
 stores a design of child tasks instead, never parts; after the approval it creates them and their `Blocks` links through
 the Jira MCP. The question and its options
@@ -15,7 +17,9 @@ a task is its research chat (`/task-chat KEY`, the page's Research chat): a sess
 `/chat-done` (`patrol chat done`). One of the planner and the chat runs on a task at a time: the chat opens only while
 the planner is off, and while it is open it holds the task — no planner run, note, answer, approval, drop, purge or
 release — until it closes, by its own exit, the page's Close or a sweep of a dead row; what waited meanwhile reaches the
-planner's next run. Part, review and issue steps run headless; the leaders run on call. `patrol` is the binary and its
+planner's next run. A chat started or resumed from a phone runs with Remote Control; one started on the Mac does not.
+patrol closes a chat ended or archived in the Claude app once its turn is over.
+Part, review and issue steps run headless; the leaders run on call. `patrol` is the binary and its
 commands, `patrol run` the loop.
 
 - `patrol run` is the loop; the cmux sidebar `cmux/patrol.js` (`scripts/patrol sidebar install`) starts it with
@@ -43,9 +47,17 @@ commands, `patrol run` the loop.
   keep their own. One executor in patrol carries out a typed answer, from an area run's output, a mid-chat
   `patrol agent act -f FILE` (over `act.sock` in the state dir) or the chat's close (`chat done`, a hand-in): one check,
   one refusal, one journal, each act added to the chat's open run. A stop of patrol ends an agent chat at its turn end.
+  It continues its conversation only while that is below `sessions.context_save` percent of a 200k window, else it
+  starts anew from `notes.md`. The running chat of an area agent whose tools hold the cmux browser (designer, renovator)
+  opens the page's read-only view at the one-time URL `scripts/patrol page view` prints; every other session is refused
+  the view's port, and this chat too the main page's.
 - The page's New chat opens a chat without a task, for work questions and tools, on the `work` profile: its park keeps
   it for later, `/task-new` in it turns it into a task and closes it. About patrol it only files issues: its Write/Edit
   in this repo is limited to `_work/` and `local/`. A research chat is no such chat: it is never parked, and a task it files is a follow-up while it stays open.
+- A research or incident report, a rollout with a finished check and an agent's last deep run open as a chat from
+  their row: Continue goes on in the conversation that wrote the result, Fresh starts a new one with the report's path
+  or the result (`Continue chat` and `New chat` in a rollout row's `⋯`). Continue is absent without a kept conversation, once its transcript is gone, and while a rollout has
+  checks to run. A chat links its report to itself with `patrol chat research SLUG`.
 - patrol acts on MR events itself: it links new MRs into parts, records merges and removes their clean worktrees,
   follows GitLab rebases, saves failed CI logs and retries infrastructure failures, and moves each part's flow and the
   task's stage; what needs judgement goes to the foreman as a message.
@@ -59,16 +71,19 @@ commands, `patrol run` the loop.
     merge, an approved MR included; once CI passes while it runs; after the running step or the user's answer otherwise.
     With the team review off, the foreman is told and decides.
   - The foreman sorts even with its intake off. A `fix` goes to code when the intake is on or the user started the task,
-    the task is not stopped and a slot is free. Fixes and replies reach the MR only on the user's Post. A question thread left after a Post with a blank reply box opens an ask at once; its reply goes
-    to the foreman.
+    the task is not stopped and a slot is free. Fixes and replies reach the MR only on the user's Post.
+  - The Post form has a row for every sorted thread. A question's proposed reply is posted only when the user turns it
+    on; a question with a posted reply opens no further ask. A question thread left after a Post with a blank reply box
+    opens an ask at once; the box's text goes to the foreman.
   - By hand: while nobody sorts the threads, the part's page shows how many wait and why. Its `Handle threads`, with an
     optional comment, starts sorting with the team review or the intake off too; when the off intake or the user's Stop
     holds the task, it starts the whole task, other parts included. The button is absent while another step runs or the
     part waits for the user's answer.
-- A task done or dropped (stage done with every rollout finished, or its Jira status done) with Next items still open
-  sends its planner one message, to check how the task stands and close or drop each item that names finished work;
-  patrol closes a rollout item itself when its rollout passes. The planner never releases or purges on it: Release
-  is the user's button, shown once every item is closed.
+- Open Next items of a task that is done (stage done with every rollout finished) or closed in Jira are the user's move:
+  ticked or dropped on the page. No planner run starts for them; the user can ask the planner in the task's composer.
+  patrol closes a rollout item itself: done when its rollout passed, dropped when the user skipped the check; a failed or
+  undecided one stays open. Release is the user's button and waits for the last item; a task closed in Jira has no
+  Release, patrol purges it after the last item.
 - Each MR the user reviews is a review item (`patrol review list`); a rule (`patrol review rule`, the user's) takes
   it at level review (findings for the user's pick), comment (the standing findings posted) or approve. The page's ✓
   and ✗ are the user's verdict. An MR is clear when it is no draft and its head's pipeline has finished and not failed,
@@ -82,5 +97,6 @@ commands, `patrol run` the loop.
     Review again, with an optional comment, on one done or waiting for its author, while the MR is open and the user
     its reviewer.
   - A reply in a discussion the user wrote in, resolved or not, and the author's general comment after the user's first
-    note go to the review's page and the inspector once the review waits or is done, and to the next review step. A like
-    without text is not read.
+    note go to the review's page and the inspector once the review waits or is done, and to the next review step. A
+    review step reads the newer ones itself when it starts, and those do not go to the inspector. A like without text is
+    not read.

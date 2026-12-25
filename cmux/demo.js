@@ -11,11 +11,12 @@ function patrolDemo(signal) {
     route: "task/" + key + "/part/" + id, menu: [{ label: "Open in a terminal", icon: "terminal", command: "console " + key + " " + repo + " " + key }], ...more });
   const board = {
     dashboard: true, surface: "S-patrol", page: "tasks", state: "idle",
-    sessions: [{ name: "chat-1", kind: "chat", workspace: "W-chat" }],
+    sessions: [{ name: "chat-1", kind: "chat", workspace: "W-chat", surface: "S-chat" }],
     features: [
       leader("steward", "issues", "Issues", { tone: "you", signs: [{ kind: "asks", count: 4 }, { kind: "queued", count: 2 }], sub: "#101 #102 #103 +1" }),
       leader("foreman", "tasks", "Tasks", { tone: "work", signs: [{ kind: "work", count: 2 }], lit: ["tasks", "chats", "task"] }),
-      task("DEMO-101", "you", { right: [{ text: "asks you", tone: "you" }], workspace: { id: "W-planner", mode: "bell", stop: "DEMO-101" } }),
+      task("DEMO-101", "you", { right: [{ text: "asks you", tone: "you" }],
+        workspace: { id: "W-planner", mode: "bell", stop: "DEMO-101", surface: "S-planner" } }),
       task("DEMO-102", "work"),
       part("DEMO-102", 7, "gateway", "work", "code", "shop/gateway", { on_page: "task/DEMO-102" }),
       part("DEMO-102", 8, "notifier", "you", "review", "shop/notifier"),
@@ -44,10 +45,13 @@ function patrolDemo(signal) {
     ],
   };
   const under = (route, page) => page === route || (page ?? "").startsWith(route + "/");
-  const shown = (b) => (b.features ?? []).filter((r) => !r.on_page || under(r.on_page, (b.wide && b.wide_route) || b.page))
+  const shown = (b) => (b.features ?? []).filter((r) => !r.on_page || under(r.on_page, b.page))
     .map((r) => ({ ...r, on_page: undefined }));
+  // The patrol workspace's focused tab; the Bridge tab S-bridge exists while bridge_tab is set.
+  let focused = "S-patrol";
+  const tab = (surfaceId, type) => ({ surfaceId, title: "patrol", type, focused: surfaceId === focused });
   const patrolWs = (b) => ({ id: "W-patrol", title: "patrol", description: JSON.stringify({ name: "patrol", ...b, features: shown(b) }), directory: "/demo/patrol",
-    tabs: [{ surfaceId: "S-patrol", title: "patrol", type: "terminal" }] });
+    tabs: [tab("S-patrol", "terminal"), ...(b.bridge_tab ? [tab("S-bridge", "browser")] : [])] });
   const others = [
     { id: "W-planner", title: "DEMO-101", directory: "/demo/patrol", selected: true,
       tabs: [{ surfaceId: "S-planner", title: "DEMO-101", type: "terminal", focused: true }],
@@ -61,15 +65,13 @@ function patrolDemo(signal) {
     { id: "W-browser", title: "patrol browser", directory: "/demo/patrol",
       tabs: [{ surfaceId: "S-browser1", title: "zsh", type: "terminal" }, { surfaceId: "S-browser2", title: "preview", type: "browser" }] },
   ];
-  const wideWs = { id: "W-wide", title: "patrol wide", directory: "/demo/patrol",
-    tabs: [{ surfaceId: "S-wide1", title: "zsh", type: "terminal" }, { surfaceId: "S-wide2", title: "patrol", type: "browser" }] };
   const [workspaces, setWorkspaces] = signal([patrolWs(board), ...others]);
   const [groups, setGroups] = signal([]);
   const calls = [];
   const failing = new Set();
   let made = 0;
 
-  const publish = () => setWorkspaces([patrolWs(board), ...workspaces().slice(1)]);
+  const publish = () => setWorkspaces([{ ...patrolWs(board), selected: workspaces()[0]?.selected }, ...workspaces().slice(1)]);
   const edit = (id, f) => setWorkspaces(workspaces().map((w) => (w.id === id ? f(w) : w)));
   const select = (id) => setWorkspaces(workspaces().map((w) => ({ ...w, selected: w.id === id })));
 
@@ -90,23 +92,34 @@ function patrolDemo(signal) {
     board.features = board.features.map((r) => (r.key === "t:" + key && r.tone === from ? { ...r, tone: to } : r));
   };
 
+  function closeBridge() {
+    board.bridge_tab = false;
+    delete board.bridge_surface;
+    focused = "S-patrol";
+  }
+
   function line(text) {
     const [cmd, ...rest] = text.trim().split(" ");
     const arg = rest.join(" ");
     switch (cmd) {
       case "show": board.page = arg; break;
-      case "wide":
-        board.wide = true;
-        board.wide_route = arg;
-        if (!workspaces().some((w) => w.id === wideWs.id)) setWorkspaces([...workspaces(), wideWs]);
-        select(wideWs.id);
+      case "bridge":
+        board.bridge_tab = true;
+        board.bridge_surface = "S-bridge";
+        board.no_dock_page = true;
+        if (arg) board.page = decodeURIComponent(arg);
+        focused = "S-bridge";
+        select("W-patrol");
         break;
-      case "wide-close":
-        board.wide = false;
-        board.wide_route = "";
-        setWorkspaces(workspaces().filter((w) => w.id !== wideWs.id));
+      case "lookout":
+        board.no_dock_page = false;
+        closeBridge();
+        if (arg) board.page = decodeURIComponent(arg);
         break;
-      case "panel": board.no_dock_page = arg === "hide"; break;
+      case "panel":
+        board.no_dock_page = arg === "hide";
+        if (arg === "dock") closeBridge();
+        break;
       case "intake": setIntake(rest[0], rest[1] === "on"); break;
       case "stop": pace(arg, "work", "idle"); break;
       case "task-resume": pace(arg, "idle", "work"); break;
@@ -121,6 +134,11 @@ function patrolDemo(signal) {
     if (failing.has(method)) throw new Error("demo: " + method);
     switch (method) {
       case "workspace.select": select(params.workspace_id); break;
+      case "surface.focus":
+        if (params.workspace_id !== "W-patrol") break;
+        focused = params.surface_id;
+        edit("W-patrol", (w) => ({ ...w, tabs: w.tabs.map((t) => ({ ...t, focused: t.surfaceId === focused })) }));
+        break;
       case "surface.send_text": line(params.text ?? ""); break;
       case "workspace.close": setWorkspaces(workspaces().filter((w) => w.id !== params.workspace_id)); break;
       case "surface.close":
@@ -157,7 +175,8 @@ function patrolDemo(signal) {
         }
         break;
       case "workspace.action": {
-        const { action, workspace_id: id, title } = params;
+        const { action, workspace_id: id, title, description } = params;
+        if (action === "set-description") edit(id, (w) => ({ ...w, description }));
         if (action === "rename") edit(id, (w) => ({ ...w, title }));
         if (action === "clear_name") edit(id, (w) => ({ ...w, title: w.directory }));
         if (action === "pin" || action === "unpin") edit(id, (w) => ({ ...w, pinned: action === "pin" }));

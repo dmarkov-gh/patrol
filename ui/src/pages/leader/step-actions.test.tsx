@@ -63,6 +63,16 @@ describe('StepNote', () => {
     expect(runMock).not.toHaveBeenCalled()
   })
 
+  it('sends nothing on a held Enter, and at once on a first one', async () => {
+    // Its own id: the retry sent above still counts as running.
+    render(<StepNote act={{ ...retry, args: { id: 6, step: 'ci' } }} onClose={() => undefined} />)
+    const field = screen.getByLabelText('Comment to retry ci')
+    fireEvent.keyDown(field, { key: 'Enter', repeat: true })
+    expect(runMock).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(runMock).toHaveBeenCalledTimes(1))
+  })
+
   it('does not let Enter skip a confirm', () => {
     render(<StepNote act={{ ...retry, confirm: 'Sure?' }} onClose={() => undefined} />)
     fireEvent.keyDown(screen.getByLabelText('Comment to retry ci'), { key: 'Enter' })
@@ -123,7 +133,8 @@ describe('StepMenu', () => {
     render(<StepMenu acts={[stop]} />)
     const open = () => fireEvent.click(screen.getByRole('button', { name: 'Step actions' }))
     open()
-    fireEvent.keyDown(screen.getByRole('button', { name: 'Stop' }), { key: 'Escape' })
+    // From the body, as after a click in WebKit; false: prevented, so the page does not go back.
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false)
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
     open()
     fireEvent.pointerDown(document.body)

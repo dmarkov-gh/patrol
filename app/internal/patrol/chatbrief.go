@@ -53,6 +53,7 @@ func (p *Patrol) chatBrief(ctx context.Context, agent string, run int64) (brief 
 		func(b *strings.Builder) error { return p.briefQueued(ctx, b, a.Agent) },
 		func(b *strings.Builder) error { return p.areaBrief().Asks(ctx, b, a.Agent) },
 		func(b *strings.Builder) error { return p.areaBrief().OpenIssues(ctx, b, &a) },
+		func(b *strings.Builder) error { return p.areaBrief().Plans(ctx, b, a.Agent, area.KindChat, nil) },
 		func(b *strings.Builder) error {
 			fmt.Fprintf(b, "\nYour folder: %s; keep in `notes.md` there what your next run should know.\n",
 				filepath.Join(p.paths.Root, sandboxset.AgentDir(a.Agent)))

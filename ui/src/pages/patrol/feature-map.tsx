@@ -51,7 +51,7 @@ import { Critter } from '../../scene/critter'
 import { RowAge } from '../../ui/marks'
 import { Empty } from '../../ui/section'
 import { ToneText } from '../../rows/parts'
-import { checkTone, featureTone, featureWord, holderOf } from './checks'
+import { checkTone, downWord, featureTone, featureWord, holderOf } from './checks'
 import { ENGINE_ROUTE } from './feature-pages'
 import { featureTree } from './features'
 
@@ -145,11 +145,11 @@ export function featureMembers(f: FeatureRow): { role: string; roles: FeatureRol
 
 export type Gate = { word: string; tone: Tone; tip: string }
 
-function liveGate(f: FeatureRow): Gate {
+function liveGate(f: FeatureRow, checks: CheckRow[]): Gate {
   if (f.off_by) return { word: 'off', tone: 'idle', tip: 'off: you turned it off, its jobs stop' }
-  return f.live
-    ? { word: 'live', tone: 'done', tip: 'live: its jobs run' }
-    : { word: 'not live', tone: 'fail', tip: 'not live: its jobs stop' }
+  if (f.live) return { word: 'live', tone: 'done', tip: 'live: its jobs run' }
+  const word = downWord(f, checks)
+  return { word, tone: 'fail', tip: word + ': its jobs stop' }
 }
 
 function readyGate(f: FeatureRow): Gate {
@@ -172,12 +172,12 @@ function powerGate(f: FeatureRow, u: PowerUnit): Gate {
 // What gates a feature: live, ready and, with power, how patrol runs it.
 function featureGates(f: FeatureRow, b: Board): Gate[] {
   const u = b.power?.units.find(x => x.name === f.name)
-  return [liveGate(f), readyGate(f), ...(u ? [powerGate(f, u)] : [])]
+  return [liveGate(f, b.checks ?? []), readyGate(f), ...(u ? [powerGate(f, u)] : [])]
 }
 
 export function Gates({ f, b }: { f: FeatureRow; b: Board }) {
   return (
-    <span className="flex items-center gap-2 text-[10.5px] text-faint">
+    <span className="flex items-center gap-2 text-10h text-faint">
       {featureGates(f, b).map(g => (
         <span key={g.word} title={g.tip} className="inline-flex items-center gap-1">
           <Pip tone={g.tone} />
@@ -243,7 +243,7 @@ function Pips({ label, tones, most = PIPS_MOST }: { label: string; tones: Tone[]
     .sort((a, b) => pipRank(a.t) - pipRank(b.t) || a.i - b.i)
     .slice(0, most)
   return (
-    <span className="inline-flex flex-none items-center gap-1 text-[10px] text-faint">
+    <span className="inline-flex flex-none items-center gap-1 text-10 text-faint">
       {label}
       <span className="flex gap-0.5">
         {shown.map(({ t, i }) => (
@@ -278,6 +278,7 @@ function FeatureCard({ f, b }: { f: FeatureRow; b: Board }) {
   const mark = featureMark(f)
   return (
     <a
+      data-list-row
       href={featureHref(f.name)}
       title={f.what}
       data-main={main || undefined}
@@ -292,7 +293,7 @@ function FeatureCard({ f, b }: { f: FeatureRow; b: Board }) {
         <FeatureIcon f={f} className={clsx('size-4 flex-none', inkOf(f, main, mark))} />
         <span
           className={clsx(
-            'min-w-0 flex-1 truncate text-[13px]',
+            'min-w-0 flex-1 truncate text-body',
             main ? 'text-gold' : 'text-fg',
             main || mark === 'core' ? 'font-semibold' : 'font-medium',
             mark === 'custom' && 'italic',
@@ -319,8 +320,8 @@ function FeatureCard({ f, b }: { f: FeatureRow; b: Board }) {
           </>
         )}
       </span>
-      <span className="truncate text-[11px] text-mute tabular-nums">
-        <ToneText tone={f.ready ? undefined : tone}>{featureWord(f)}</ToneText>
+      <span className="truncate text-time text-mute tabular-nums">
+        <ToneText tone={f.ready ? undefined : tone}>{featureWord(f, b.checks ?? [])}</ToneText>
         {mark === 'provider' && f.role && <span className="text-faint"> · {f.role}</span>}
         {f.since ? ' · ' : ''}
         <RowAge ts={f.since} className="text-faint" />
@@ -331,7 +332,7 @@ function FeatureCard({ f, b }: { f: FeatureRow; b: Board }) {
         <Pips label="checks" tones={checks.map(checkTone)} />
         <Pips label="jobs" tones={jobs.map(jobTone)} />
         {shown.length > 0 && (
-          <span className="ml-auto flex flex-none items-center gap-1 text-[10px] text-faint">
+          <span className="ml-auto flex flex-none items-center gap-1 text-10 text-faint">
             <TeamFaces roles={shown} size={14} />
             {crew.team.length > shown.length && '+' + (crew.team.length - shown.length)}
           </span>
@@ -344,15 +345,15 @@ function FeatureCard({ f, b }: { f: FeatureRow; b: Board }) {
 const mainFirst = (rows: FeatureRow[]) => MAIN_FEATURES.flatMap(n => rows.filter(f => f.name === n))
 
 // A query is in the feature's name, what, state word, or the nick or role of its lead or expert; an empty one matches all.
-export function featureMatches(f: FeatureRow, _b: Board, q: string): boolean {
+export function featureMatches(f: FeatureRow, b: Board, q: string): boolean {
   const needle = q.trim().toLowerCase()
   if (!needle) return true
   const crew = [f.lead, f.expert].flatMap(r => (r ? [r, memberOf(r)?.nick ?? ''] : []))
-  return [f.name, f.what, featureWord(f), ...crew].join(' ').toLowerCase().includes(needle)
+  return [f.name, f.what, featureWord(f, b.checks ?? []), ...crew].join(' ').toLowerCase().includes(needle)
 }
 
 // The main features, then the off ones, then the cascade's order.
-const cardOrder = (features: FeatureRow[]) => {
+export const cardOrder = (features: FeatureRow[]) => {
   const rows = featureTree(features).map(x => x.f)
   const rest = rows.filter(f => !MAIN_FEATURES.includes(f.name))
   return [...mainFirst(rows), ...rest.filter(f => !f.ready), ...rest.filter(f => f.ready)]
@@ -374,10 +375,10 @@ const PICKS_MOST = 4
 
 const isFailed = (f: FeatureRow) => !f.ready && !f.asleep && !f.off_by
 
-// A held feature is red here and on the scheme, though featureTone is idle for it.
-const markTone = (f: FeatureRow): Tone => (isFailed(f) ? 'fail' : featureTone(f))
+// A held feature is red here, on the scheme and on the desk, though featureTone is idle for it.
+export const markTone = (f: FeatureRow): Tone => (isFailed(f) ? 'fail' : featureTone(f))
 
-function FeaturePick({ f }: { f: FeatureRow }) {
+function FeaturePick({ f, checks }: { f: FeatureRow; checks: CheckRow[] }) {
   const main = MAIN_FEATURES.includes(f.name)
   return (
     <a
@@ -391,9 +392,9 @@ function FeaturePick({ f }: { f: FeatureRow }) {
     >
       <FeatureIcon f={f} className={clsx('size-4 flex-none', inkOf(f, main, featureMark(f)))} />
       <span className="min-w-0 leading-tight">
-        <span className={clsx('block truncate text-[13px] font-medium', main ? 'text-gold' : 'text-fg')}>{f.name}</span>
-        <span className={clsx('block truncate text-[11px]', f.ready ? 'text-mute' : 'text-[var(--t)]')}>
-          {featureWord(f)}
+        <span className={clsx('block truncate text-title font-medium', main ? 'text-gold' : 'text-fg')}>{f.name}</span>
+        <span className={clsx('block truncate text-time', f.ready ? 'text-mute' : 'text-[var(--t)]')}>
+          {featureWord(f, checks)}
         </span>
       </span>
     </a>
@@ -415,15 +416,16 @@ export function FeaturePicks({ b }: { b: Board }): ReactNode {
             value={q}
             onChange={e => setQ(e.target.value)}
             aria-label="Search features"
+            data-page-search
             placeholder="Find a feature"
-            className="min-w-0 flex-1 bg-transparent text-[12px] outline-none placeholder:text-faint"
+            className="min-w-0 flex-1 bg-transparent text-12 outline-none placeholder:text-faint"
           />
         </label>
       </div>
       <div className="@container px-2">
         <div className="grid min-h-[6.375rem] auto-rows-[3rem] grid-cols-2 content-start gap-1.5 @2xl:min-h-[3rem] @2xl:grid-cols-4">
           {found.slice(0, PICKS_MOST).map(f => (
-            <FeaturePick key={f.name} f={f} />
+            <FeaturePick key={f.name} f={f} checks={b.checks ?? []} />
           ))}
           {found.length === 0 && (
             <div className="col-span-full">
@@ -434,7 +436,7 @@ export function FeaturePicks({ b }: { b: Board }): ReactNode {
       </div>
       <a
         href={href(...ENGINE_ROUTE)}
-        className="block w-fit px-2 py-1.5 text-[12px] text-accent tabular-nums hover:underline"
+        className="block w-fit px-2 py-1.5 text-12 text-accent tabular-nums hover:underline"
       >
         {more > 0 ? `See all +${more} →` : 'See all →'}
       </a>
@@ -1103,7 +1105,7 @@ function CornerMark({ f, root }: { f: FeatureRow; root: boolean }) {
       <span
         data-root-mark
         aria-hidden
-        className="absolute -top-1.5 -right-1.5 flex size-3.5 items-center justify-center rounded-full bg-[var(--t)] text-[10px] leading-none font-bold text-bg ring-2 ring-panel"
+        className="absolute -top-1.5 -right-1.5 flex size-3.5 items-center justify-center rounded-full bg-[var(--t)] text-10 leading-none font-bold text-bg ring-2 ring-panel"
       >
         !
       </span>
@@ -1156,6 +1158,7 @@ function SchemeNode({
   return (
     <span className="absolute block" style={{ left: at.x, top: at.y, width: at.w, height: at.h }}>
       <a
+        data-list-row
         href={featureHref(f.name)}
         aria-label={f.name}
         data-node={f.name}
@@ -1185,7 +1188,7 @@ function SchemeNode({
           {!icons && (
             <span
               className={clsx(
-                'max-w-full truncate text-[10.5px] leading-tight',
+                'max-w-full truncate text-10h leading-tight',
                 (main || mark === 'core') && 'font-semibold',
                 mark === 'custom' && 'italic',
               )}
@@ -1245,7 +1248,7 @@ function SchemeReadout({ f, b }: { f: FeatureRow | undefined; b: Board }) {
           {f.role ? ' · ' + f.role : ''}
           {' · '}
         </span>
-        <ToneText tone={f.ready ? undefined : featureTone(f)}>{featureWord(f)}</ToneText>
+        <ToneText tone={f.ready ? undefined : featureTone(f)}>{featureWord(f, b.checks ?? [])}</ToneText>
         {why && <span className="text-faint"> · {why}</span>}
         {f.what && <span className="text-fg"> · {f.what}</span>}
         {(f.lead || f.expert) && (
@@ -1274,7 +1277,7 @@ function SchemeReadout({ f, b }: { f: FeatureRow | undefined; b: Board }) {
     )
   }
   return (
-    <p data-readout={f?.name ?? 'summary'} className="line-clamp-2 h-8 px-0.5 text-[11px] leading-4 text-mute">
+    <p data-readout={f?.name ?? 'summary'} className="line-clamp-2 h-8 px-0.5 text-time leading-4 text-mute">
       {body}
     </p>
   )

@@ -10,9 +10,11 @@ import (
 	"patrol/internal/store"
 )
 
-// MRText is the commit subject, which titles the MR, and the MR description; an empty one is unchanged.
+// MRText is the commit subject, which titles the MR, and the MR description; an empty one is unchanged unless
+// NoDescription clears the description.
 type MRText struct {
 	Subject, Description string
+	NoDescription        bool
 }
 
 // MREdit is a sent MR text the user changed.
@@ -64,12 +66,16 @@ func (s *Store) EditMRText(ctx context.Context, item, draft, desc int64, edit MR
 		}
 
 		next := MRText{Subject: cmp.Or(edit.Subject, cur.Subject), Description: cmp.Or(edit.Description, cur.Description)}
+		if edit.NoDescription {
+			next.Description = ""
+		}
+
 		if _, err := t.saveMRText(ctx, item, draft, cur, next, false); err != nil {
 			return err
 		}
 
-		return errors.Join(t.setDraftText(ctx, draft, "$.subject", edit.Subject),
-			t.setDraftText(ctx, desc, "$.description", edit.Description))
+		return errors.Join(t.setDraftText(ctx, draft, "$.subject", edit.Subject, false),
+			t.setDraftText(ctx, desc, "$.description", edit.Description, edit.NoDescription))
 	})
 }
 
@@ -143,9 +149,11 @@ func (t *txn) saveMRText(ctx context.Context, item, draft int64, agent, text MRT
 	return edited, nil
 }
 
-// setDraftText leaves the draft's text for an empty v.
-func (t *txn) setDraftText(ctx context.Context, step int64, path, v string) error {
-	if v == "" {
+// setDraftText leaves the draft's text for an empty v unless wipe.
+func (t *txn) setDraftText(ctx context.Context, step int64, path, v string, wipe bool) error {
+	if wipe {
+		v = ""
+	} else if v == "" {
 		return nil
 	}
 

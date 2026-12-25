@@ -12,7 +12,7 @@ import (
 
 // fixedActors are the journal actors that are no agent.
 func fixedActors() []string {
-	return []string{"planner", "chat", "agent", "patrol", "shell", "user", "review", "rollout"}
+	return []string{"planner", "chat", "agent", "patrol", "shell", "user", "deputy", "review", "rollout"}
 }
 
 // actorNames is every agent name of agents.yml and the fixed actors, sorted.

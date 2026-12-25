@@ -35,21 +35,22 @@ type (
 
 	// Claim is a task asking for a namespace of a kube context; Part is the part whose test step asks, 0 for the
 	// task's planner. Host: the worktree make runs in ("" for Worktree), HostAdded: patrol made it.
+	// UI: the UI repo whose released worktree patrol makes for the step, "" for none.
 	Claim struct {
-		Context, Namespace, Task, Worktree, Session, Host string
-		Part                                              int64
-		HostAdded                                         bool
+		Context, Namespace, Task, Worktree, Session, Host, UI string
+		Part                                                  int64
+		HostAdded                                             bool
 	}
 
 	// Lease is a held namespace with its queue, oldest first; Task is empty for a free namespace with a queue.
 	Lease struct {
-		Context, Namespace, Task, Worktree, Session, Host string
-		StartedAt, Part                                   int64
-		HostAdded                                         bool
-		Tools                                             bool     // `devkube up` passed --tools
-		Full                                              bool     // `devkube up` passed --full
-		Sets                                              []string // K=V operands of `devkube up`'s --set
-		Waiting                                           []Waiter
+		Context, Namespace, Task, Worktree, Session, Host, UI string
+		StartedAt, Part                                       int64
+		HostAdded                                             bool
+		Tools                                                 bool     // `devkube up` passed --tools
+		Full                                                  bool     // `devkube up` passed --full
+		Sets                                                  []string // K=V operands of `devkube up`'s --set
+		Waiting                                               []Waiter
 	}
 
 	// Waiter is a queued task or part; ToldAt is when it was told the namespace is free, 0 before.
@@ -75,7 +76,7 @@ func NewLeases(db *sql.DB, cfg *Config) *Leases {
 	return &Leases{db: db, now: time.Now, maxAge: cfg.MaxAge()}
 }
 
-const leaseColumns = `context, namespace, task, worktree, session, started_at, part, tools, full, host, host_added, sets`
+const leaseColumns = `context, namespace, task, worktree, session, started_at, part, tools, full, host, host_added, ui, sets`
 
 func scanLease(s store.Scanner) (Lease, error) {
 	var (
@@ -84,7 +85,7 @@ func scanLease(s store.Scanner) (Lease, error) {
 	)
 
 	err := s.Scan(&l.Context, &l.Namespace, &l.Task, &l.Worktree, &l.Session, &l.StartedAt, &l.Part, &l.Tools, &l.Full,
-		&l.Host, &l.HostAdded, &sets)
+		&l.Host, &l.HostAdded, &l.UI, &sets)
 	if sets != "" {
 		l.Sets = strings.Split(sets, "\n")
 	}
@@ -275,8 +276,8 @@ func grant(ctx context.Context, tx *sql.Tx, c *Claim, h *Lease, now time.Time, o
 		}
 	} else {
 		_, err := store.Exec(ctx, tx,
-			`INSERT OR REPLACE INTO devkube_lease (`+leaseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, '')`,
-			c.Context, c.Namespace, c.Task, c.Worktree, c.Session, now.Unix(), c.Part, c.Host, c.HostAdded)
+			`INSERT OR REPLACE INTO devkube_lease (`+leaseColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, '')`,
+			c.Context, c.Namespace, c.Task, c.Worktree, c.Session, now.Unix(), c.Part, c.Host, c.HostAdded, c.UI)
 		if err != nil {
 			return fmt.Errorf("take lease: %w", err)
 		}

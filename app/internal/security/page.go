@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -25,10 +26,13 @@ const (
 	probeTimeout = 3 * time.Second // the default of Env.ProbeTimeout
 	probeBody    = 1 << 16
 
+	pagePath    = "/patrol"
 	boardPath   = "/patrol/api/board"
+	dumpPath    = "/patrol/api/dump"
 	noRoutePath = "/patrol/api/none" // a POST that passes the guard changes nothing
 	foreignHost = "foreign.invalid"
 	hostPrefix  = "__Host-"
+	mainCookie  = "the main cookie"
 )
 
 // Entry is one way into patrol's page.
@@ -41,19 +45,24 @@ type Entry struct {
 	Tailnet bool
 	Names   []string
 	// LAN marks a Tailnet entry that takes TLS itself on one private address, where this Mac gets no handshake.
-	LAN  bool
-	Twin func() (*Twin, error)
+	LAN bool
+	// ReadOnly marks an entry that refuses every POST and shows no page token.
+	ReadOnly bool
+	Twin     func() (*Twin, error)
 	// Dress, when set, makes a probe of the twin look like a request of the entry's own phone.
 	Dress  func(*http.Request)
 	Checks []Check
 }
 
 // Twin is an in-process copy of an entry's handler; KeyURL opens the desktop page on Desktop, which a tailnet entry's
-// twin shares its server with, else Handler.
+// twin shares its server with, else Handler. MainKeyURL opens the page itself on Main, the handler a read-only entry's
+// twin shares its server with.
 type Twin struct {
-	Handler http.Handler
-	KeyURL  string
-	Desktop http.Handler
+	Handler    http.Handler
+	KeyURL     string
+	Desktop    http.Handler
+	Main       http.Handler
+	MainKeyURL string
 }
 
 func (e *Entry) origin() string {
@@ -177,7 +186,7 @@ func beyondLAN(addr string) []string {
 }
 
 // twinFindings probe the twin: no credential, a foreign Host and a POST that is not the page's own; a tailnet entry
-// also with the desktop's cookie and key.
+// also with the desktop's cookie and key, a read-only one with the main page's cookie and token.
 func twinFindings(ctx context.Context, e *Entry) []string {
 	tw, cookies, err := openTwin(ctx, e)
 	if err != nil {
@@ -192,32 +201,98 @@ func twinFindings(ctx context.Context, e *Entry) []string {
 		missed = tailnetFindings(ctx, e, tw, cookies)
 	}
 
+	if e.ReadOnly {
+		missed = readOnlyFindings(ctx, e, tw, cookies)
+	}
+
 	bare := serve(ctx, h, &probe{method: http.MethodGet, host: e.Host, path: boardPath, dress: e.Dress})
 	missed = append(missed, closedFindings(boardPath, bare.Code, bare.Body.String())...)
 
 	wrongT := http.StatusConflict
-	if e.Tailnet {
+	if e.Tailnet || e.ReadOnly {
 		wrongT = http.StatusForbidden
 	}
 
 	for _, p := range []struct {
-		probe
+		*probe
 
 		what string
 		want int
 	}{
-		{probe{method: http.MethodGet, host: foreignHost, path: boardPath}, "a foreign Host", http.StatusForbidden},
-		{probe{method: http.MethodPost, host: e.Host, path: noRoutePath}, "a POST without Origin", http.StatusForbidden},
+		{&probe{method: http.MethodGet, host: foreignHost, path: boardPath}, "a foreign Host", http.StatusForbidden},
+		{&probe{method: http.MethodPost, host: e.Host, path: noRoutePath}, "a POST without Origin", http.StatusForbidden},
 		{
-			probe{method: http.MethodPost, host: e.Host, path: noRoutePath, origin: "http://" + foreignHost},
+			&probe{method: http.MethodPost, host: e.Host, path: noRoutePath, origin: "http://" + foreignHost},
 			"a POST with a foreign Origin", http.StatusForbidden,
 		},
-		{probe{method: http.MethodPost, host: e.Host, path: noRoutePath, origin: e.origin()}, "a POST with a wrong t", wrongT},
+		{&probe{method: http.MethodPost, host: e.Host, path: noRoutePath, origin: e.origin()}, "a POST with a wrong t", wrongT},
 	} {
 		p.cookies, p.dress = cookies, e.Dress
 
-		if code := serve(ctx, h, &p.probe).Code; code != p.want {
+		if code := serve(ctx, h, p.probe).Code; code != p.want {
 			missed = append(missed, fmt.Sprintf("%s answered %d, not %d", p.what, code, p.want))
+		}
+	}
+
+	return missed
+}
+
+// shownToken is a page token a board, a dump or a page head shows.
+var shownToken = regexp.MustCompile(`"token":\s*"([^"]+)"|name="patrol-token" content="([^"]+)"`)
+
+// readOnlyFindings are what a read-only entry must refuse: a POST with its own cookie, the main page's cookie and the
+// page token, a page token in its answers, the main cookie, and its own cookie on the main page.
+func readOnlyFindings(ctx context.Context, e *Entry, tw *Twin, own []*http.Cookie) []string {
+	u, err := url.Parse(tw.MainKeyURL)
+	if err != nil {
+		return []string{fmt.Sprintf("main key URL: %v", err)}
+	}
+
+	opened := serve(ctx, tw.Main, &probe{method: http.MethodGet, host: u.Host, path: u.RequestURI()}).Result()
+	_ = opened.Body.Close()
+
+	desktop := opened.Cookies()
+
+	board := serve(ctx, tw.Main, &probe{method: http.MethodGet, host: u.Host, path: boardPath, cookies: desktop})
+
+	shown := shownToken.FindStringSubmatch(board.Body.String())
+	if len(own) == 0 || len(desktop) == 0 || shown == nil {
+		return []string{"the key URLs give no cookies and page token to try"}
+	}
+
+	var missed []string
+
+	for _, p := range []struct {
+		what    string
+		cookies []*http.Cookie
+	}{{"its own cookie", own}, {mainCookie, desktop}} {
+		code := serve(ctx, tw.Handler, &probe{method: http.MethodPost, host: e.Host, path: noRoutePath, origin: e.origin(),
+			cookies: p.cookies, token: shown[1]}).Code
+		if code != http.StatusForbidden {
+			missed = append(missed, fmt.Sprintf("a POST with %s and the page token answered %d", p.what, code))
+		}
+	}
+
+	for _, path := range []string{boardPath, dumpPath, pagePath} {
+		rec := serve(ctx, tw.Handler, &probe{method: http.MethodGet, host: e.Host, path: path, cookies: own})
+		if body := rec.Body.String(); shownToken.MatchString(body) || strings.Contains(body, shown[1]) {
+			missed = append(missed, "GET "+path+" shows a page token")
+		}
+
+		if path == boardPath && rec.Code != http.StatusOK {
+			missed = append(missed, fmt.Sprintf("GET %s with its own cookie answered %d", path, rec.Code))
+		}
+	}
+
+	for _, p := range []struct {
+		what    string
+		h       http.Handler
+		host    string
+		cookies []*http.Cookie
+	}{{mainCookie, tw.Handler, e.Host, desktop}, {"its cookie on the main page", tw.Main, u.Host, own}} {
+		code := serve(ctx, p.h, &probe{method: http.MethodGet, host: p.host, path: boardPath, cookies: p.cookies}).Code
+		if code != http.StatusForbidden {
+			missed = append(missed, fmt.Sprintf("%s answered %d", p.what, code))
 		}
 	}
 
@@ -244,15 +319,15 @@ func tailnetFindings(ctx context.Context, e *Entry, tw *Twin, desktop []*http.Co
 	var missed []string
 
 	for _, p := range []struct {
-		probe
+		*probe
 
 		what string
 	}{
-		{probe{method: http.MethodGet, host: e.Host, path: boardPath, cookies: desktop}, "the desktop cookie"},
-		{probe{method: http.MethodGet, host: e.Host, path: key}, "the desktop key"},
+		{&probe{method: http.MethodGet, host: e.Host, path: boardPath, cookies: desktop}, "the desktop cookie"},
+		{&probe{method: http.MethodGet, host: e.Host, path: key}, "the desktop key"},
 	} {
 		p.dress = e.Dress
-		res := serve(ctx, tw.Handler, &p.probe).Result()
+		res := serve(ctx, tw.Handler, p.probe).Result()
 		_ = res.Body.Close()
 
 		if res.StatusCode != http.StatusForbidden || len(res.Cookies()) > 0 {
@@ -364,9 +439,10 @@ func probePage(ctx context.Context, addr, host, path string, timeout time.Durati
 	return resp.StatusCode, string(data), nil
 }
 
-// probe is one request to a twin.
+// probe is one request to a twin; a POST carries token, else a wrong one.
 type probe struct {
 	method, host, path, origin string
+	token                      string
 	cookies                    []*http.Cookie
 	dress                      func(*http.Request)
 }
@@ -374,7 +450,7 @@ type probe struct {
 func serve(ctx context.Context, h http.Handler, p *probe) *httptest.ResponseRecorder {
 	body := ""
 	if p.method == http.MethodPost {
-		body = "t=wrong"
+		body = "t=" + cmp.Or(p.token, "wrong")
 	}
 
 	req := httptest.NewRequestWithContext(ctx, p.method, p.path, strings.NewReader(body))

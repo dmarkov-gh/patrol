@@ -29,6 +29,16 @@ function style(k: Keyframe, hex: string): { cls: string; css: CSSProperties } {
       return { cls: 'size-4 rounded-full border-2', css: { ...css, borderColor: hex } }
     case 'box':
       return { cls: 'size-4 rounded', css: { ...css, background: hex } }
+    case 'stripes':
+      return {
+        cls: 'h-4 w-10 rounded',
+        css: {
+          ...css,
+          backgroundColor: hex,
+          backgroundImage: 'repeating-linear-gradient(-45deg, transparent 0 6px, rgb(0 0 0 / 0.2) 6px 12px)',
+          backgroundSize: '16.97px 16.97px',
+        },
+      }
   }
 }
 

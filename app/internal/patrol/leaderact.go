@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"patrol/internal/area"
+	"patrol/internal/areaplan"
 	"patrol/internal/bus"
 	"patrol/internal/contract"
 	"patrol/internal/expert"
@@ -386,6 +387,7 @@ func (p *Patrol) RebaseFailed(ctx context.Context, url, failed string) (bool, er
 
 	line, _, _ := strings.Cut(strings.TrimSpace(failed), "\n")
 	why := "patrol already sent it back to code once"
+	lost := p.approvalLoss(ctx, it.Task, url)
 
 	if seen == "" {
 		text := "GitLab could not rebase the MR (" + line + "). Rebase the branch onto the default branch, " +
@@ -393,8 +395,8 @@ func (p *Patrol) RebaseFailed(ctx context.Context, url, failed string) (bool, er
 
 		_, err = p.rebasePart(ctx, it.ID, tracker.RolePatrol, text, 0)
 		if err == nil {
-			p.tell(ctx, leader.Foreman, fmt.Sprintf("%s: part #%d sent back to code after GitLab could not rebase %s (%s). %s",
-				it.Task, it.ID, url, line, flow.NoticeNothingToDecide), bus.Topic{Item: it.ID, Task: it.Task})
+			p.tell(ctx, leader.Foreman, fmt.Sprintf("%s: part #%d sent back to code after GitLab could not rebase %s (%s).%s %s",
+				it.Task, it.ID, url, line, lost, flow.NoticeNothingToDecide), bus.Topic{Item: it.ID, Task: it.Task})
 			p.journal(ctx, kindPatrol, it.Task, fmt.Sprintf("sent part #%d back to code after GitLab could not rebase it", it.ID))
 
 			return true, p.setMark(ctx, name, "1")
@@ -403,10 +405,34 @@ func (p *Patrol) RebaseFailed(ctx context.Context, url, failed string) (bool, er
 		why = "patrol could not send it back to code: " + err.Error()
 	}
 
-	p.tell(ctx, leader.Foreman, fmt.Sprintf("%s: GitLab could not rebase %s of part #%d (%s); %s. Decide: your rebase action or another.",
-		it.Task, url, it.ID, line, why), bus.Topic{Item: it.ID, Task: it.Task})
+	p.tell(ctx, leader.Foreman, fmt.Sprintf("%s: GitLab could not rebase %s of part #%d (%s); %s.%s Decide: your rebase action or another.",
+		it.Task, url, it.ID, line, why, lost), bus.Topic{Item: it.ID, Task: it.Task})
 
 	return true, ErrRebaseForeman
+}
+
+// approvalLoss warns that the conflict rebase of the MR at url resets its approval, in the task's MR news and in the
+// returned sentence; empty when nobody approved.
+func (p *Patrol) approvalLoss(ctx context.Context, task, url string) string {
+	snapshots, err := mrwatch.NewRepository(p.db).Snapshots(ctx)
+	if err != nil {
+		p.board.Errorf(ctx, "rebase", "  %s %s: %v", task, url, err)
+
+		return ""
+	}
+
+	approvers := snapshots[url].ApprovedBy
+	if len(approvers) == 0 {
+		return ""
+	}
+
+	text := mrwatch.NameOf(url) + ": approval by " + strings.Join(approvers, ", ") +
+		" will be lost by the conflict rebase: ask for it again"
+	if err = p.watcher.Notify(ctx, task, text, false); err != nil {
+		p.board.Errorf(ctx, "rebase", "  %s %s: %v", task, url, err)
+	}
+
+	return " " + text + "."
 }
 
 // retryTeamReview reruns a part's team review with the open threads of its MR as what the review left.
@@ -672,15 +698,48 @@ func (p *Patrol) askSage(ctx context.Context, run *area.Run, id int64, held, que
 
 var testFunc = regexp.MustCompile(`func (Test\w+)`)
 
-// QueueUnblocks hands the steward the land e records when it may unblock an issue waiting for it; it runs in q's
-// transaction.
+// QueueUnblocks tells the owner of the plan whose item e lands or settles, and hands the steward the land e records when
+// it may unblock an issue waiting for it; it runs in q's transaction.
 func (p *Patrol) QueueUnblocks(ctx context.Context, q store.Querier, e *journal.Event) error {
+	if err := p.tellPlanOwner(ctx, q, e); err != nil {
+		return err
+	}
+
 	line, err := p.tracker.Unblocks(ctx, q, e, p.landTouched)
 	if err != nil || line == "" {
 		return err
 	}
 
 	_, err = p.areaRuns().SayOnceOn(ctx, q, area.Steward, patrolName, line, bus.Topic{})
+
+	return err
+}
+
+// tellPlanOwner starts a run of the owner of the plan item e lands, drops or merges. The message carries no topic: a
+// settled item closes the messages about it.
+func (p *Patrol) tellPlanOwner(ctx context.Context, q store.Querier, e *journal.Event) error {
+	var move struct {
+		From tracker.State `json:"from"`
+		To   tracker.State `json:"to"`
+		Into int64         `json:"into"`
+	}
+
+	_ = json.Unmarshal(e.Payload, &move)
+
+	if move.To == "" || move.From == tracker.StateLanded && move.To == tracker.StateDone {
+		return nil
+	}
+
+	it, ok, err := p.tracker.PlanItemOf(ctx, q, e.Item)
+	if err != nil || !ok || !areaplan.Has(p.paths.Root, it.Owner(), it.Ref) {
+		return err
+	}
+
+	if _, known := p.cfg.Areas.Get(it.Owner()); !known {
+		return nil
+	}
+
+	_, err = p.areaRuns().SayOnceOn(ctx, q, it.Owner(), patrolName, areaplan.Settled(&it, move.To, move.Into), bus.Topic{})
 
 	return err
 }

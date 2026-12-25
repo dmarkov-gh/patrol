@@ -54,14 +54,14 @@ function backSteps(i: IssueRow): string[] {
   return (f.shape.pull ? PULL_RERUNS : RERUNS).filter(s => s !== failed && (ran.has(s) || (s === 'groom' && groom)))
 }
 
-// The check the user may skip: the attempt's current step when it is a review or design in the shape, not skipped or passed.
+// The check the user may skip: the attempt's current step when it is a review or design, not skipped or passed.
 function skippableCheck(i: IssueRow): string | undefined {
   const f = i.flow
   if (!f || !open(i) || i.stage === 'land') return undefined
   const steps = (f.trail ?? []).filter(s => s.attempt === f.attempt)
   const now = steps.findLast(s => !s.ended) ?? steps.at(-1)
   const check = CHECKS.find(s => s === now?.step)
-  if (!now || !check || !f.shape[check] || f.shape[check] === 'none' || f.extra?.skips?.[check]) return undefined
+  if (!now || !check || f.extra?.skips?.[check]) return undefined
   return now.result === 'done' && !now.blockers ? undefined : check
 }
 
@@ -89,22 +89,26 @@ const SKETCH_TITLES: Record<string, string> = {
 const CLOSE: Omit<StepAct, 'args'> = { cmd: 'issue-close', label: 'Close as wontfix', required: true, tone: 'fail' }
 
 const BUTTONS = 2
-const ACCEPT_TITLE = 'Stop review and design: their findings go to a new issue, checks still run, then you tap Land'
+const ACCEPT_TITLE = 'Stop review and design: their findings go to a new issue, you tap Land, then the full checks run'
+
+export const RESUME_TITLE = 'Put it back to work while a slot is free, else into the queue'
 
 const ICON_ONLY = 'size-7 justify-center !px-0'
 
 // The issue's offers as acts: two text or icon-only buttons, the run control, then `⋯` rows; none once it is closed.
 export function useIssueActions(
-  i: IssueRow,
+  i: IssueRow | undefined,
   accept: boolean | undefined,
   onAct: (a: StepAct) => void,
   iconOnly?: boolean,
 ): Act[] {
   const board = useBoard()
   const tip = (cmd: string) => controlTip(board?.controls, cmd)
-  const [sketching, setSketching] = useState(false)
-  const f = i.flow
-  if (!f || !open(i)) return []
+  const [sketching, setSketching] = useState<number>()
+  // The desk's pick may move to another issue under an open Sketch.
+  if (sketching !== undefined && sketching !== i?.id) setSketching(undefined)
+  const f = i?.flow
+  if (!i || !f || !open(i)) return []
   const id = i.id
   const acts = issueActs(i)
   const retry = acts.find(a => a.cmd === 'issue-retry')
@@ -142,14 +146,14 @@ export function useIssueActions(
           {
             label: 'Sketch',
             icon: <PencilRuler className="size-3.5" />,
-            onSelect: () => setSketching(true),
+            onSelect: () => setSketching(id),
             title: tip('issue-sketch'),
             disabled: f.sketch === 'due' ? undefined : (SKETCH_TITLES[f.sketch] ?? SKETCH_TITLES.due),
             opens: true,
             button: (
               <ChatLaunch
-                open={sketching}
-                onOpenChange={setSketching}
+                open={sketching === id}
+                onOpenChange={on => setSketching(on ? id : undefined)}
                 cmd="issue-sketch"
                 args={{ id }}
                 icon={<PencilRuler className="size-3.5" />}
@@ -283,7 +287,7 @@ export function WaitLine({ i }: { i: IssueRow }) {
   if (!wait) return null
   const decided = i.flow?.decided
   return (
-    <div className="text-[12.5px]">
+    <div className="text-12h">
       <ToneText tone="idle">
         {wait}
         {decided?.reason === wait && decided.at > 0 && (

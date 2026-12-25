@@ -45,10 +45,12 @@ type Dump struct {
 	Issues        map[int64]tracker.ItemView   `json:"issues"`
 	Tasks         map[string]*TaskDetail       `json:"tasks"`
 	Reviews       map[string]*ReviewDetail     `json:"reviews"`
+	ReviewDiffs   map[string]*Diff             `json:"review_diffs,omitempty"` // by review; none for one that cannot be read
 	Deliveries    []DeliveryRow                `json:"deliveries"`
 	Subscriptions []SubscriptionRow            `json:"subscriptions"`
 	Records       map[string]*RecordView       `json:"records,omitempty"`      // by table/id
 	RecordPages   map[string]*RecordPage       `json:"record_pages,omitempty"` // by table/id/in/src/col
+	Calls         *CallPage                    `json:"calls,omitempty"`        // the newest window
 	JobRuns       map[string]*jobrun.Page      `json:"job_runs,omitempty"`     // by job
 	CheckRuns     map[string]*CheckRunPage     `json:"check_runs,omitempty"`   // by check
 	Banter        map[string]*BanterPage       `json:"banter,omitempty"`       // by area/agent/before: the first two pages
@@ -302,6 +304,8 @@ func (s *Server) dumpBus(ctx context.Context, d *Dump, secs *[]Section) error {
 		{"job_runs", s.dumpJobRuns},
 		{"check_runs", s.dumpCheckRuns},
 		{"event_records", s.dumpEventRecords},
+		// dumpJobRuns stops at a count of records, so these come after it.
+		{"calls", s.dumpCalls},
 		{"tables", s.dumpTables},
 		{"subscriptions", s.dumpSubscriptions},
 		{"sections", s.dumpSections},
@@ -442,6 +446,39 @@ func (s *Server) dumpEventRecords(ctx context.Context, d *Dump) {
 		}
 
 		d.Records[recordKey("event", id)] = rec
+	}
+}
+
+// dumpCalls adds the newest window of calls with the record of each; what fails to read is left out.
+func (s *Server) dumpCalls(ctx context.Context, d *Dump) {
+	if s.calls == nil {
+		return
+	}
+
+	page, err := s.calls.Calls(ctx, &CallFilter{}, "", s.limits.Window)
+	if err != nil {
+		return
+	}
+
+	d.Calls = page
+
+	if s.records == nil {
+		return
+	}
+
+	for i := range page.Entries {
+		id := strconv.FormatInt(page.Entries[i].ID, 10)
+
+		rec, err := s.records.Record(ctx, "call", id)
+		if err != nil {
+			continue
+		}
+
+		if d.Records == nil {
+			d.Records = map[string]*RecordView{}
+		}
+
+		d.Records[recordKey("call", id)] = rec
 	}
 }
 
@@ -638,6 +675,24 @@ func (s *Server) dumpDocs(ctx context.Context, d *Dump, id int64) {
 	}
 }
 
+// dumpReviewDiff adds the diff of review id; one that cannot be read is left out.
+func (s *Server) dumpReviewDiff(ctx context.Context, d *Dump, id int64) {
+	if s.desk == nil {
+		return
+	}
+
+	diff, err := s.desk.ReviewDiff(ctx, id)
+	if err != nil || diff == nil {
+		return
+	}
+
+	if d.ReviewDiffs == nil {
+		d.ReviewDiffs = map[string]*Diff{}
+	}
+
+	d.ReviewDiffs[strconv.FormatInt(id, 10)] = diff
+}
+
 // dumpCard adds the detail the page loads for a card: an issue's view (lean ones) and doc versions, a review's detail.
 func (s *Server) dumpCard(ctx context.Context, d *Dump, c *tracker.ItemSummary) error {
 	if s.desk != nil {
@@ -655,6 +710,8 @@ func (s *Server) dumpCard(ctx context.Context, d *Dump, c *tracker.ItemSummary) 
 		if r, err := s.reviews.Review(ctx, id); err == nil && r != nil {
 			d.Reviews[id] = r
 		}
+
+		s.dumpReviewDiff(ctx, d, c.ID)
 	}
 
 	if ctx.Err() != nil {
@@ -789,6 +846,10 @@ func (s *Server) dumpJSON(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 
 		return
+	}
+
+	if d.Calls != nil && entryPointOf(r.Context()) != features.EntryLoopback {
+		d.Calls = bareCalls(d.Calls)
 	}
 
 	w.Header().Set("Content-Type", "application/json")

@@ -2069,6 +2069,22 @@ func TestJobArgv(t *testing.T) {
 	}
 }
 
+func TestParseNamespace(t *testing.T) {
+	t.Parallel()
+
+	const created = "2026-01-02T03:04:05Z"
+
+	for out, want := range map[string]NamespaceState{
+		"":                       {},
+		"Active " + created:      {Exists: true, Created: created},
+		"Terminating " + created: {Exists: true, Terminating: true, Created: created},
+	} {
+		if got := ParseNamespace(out); got != want {
+			t.Errorf("ParseNamespace(%q) = %+v, want %+v", out, got, want)
+		}
+	}
+}
+
 func TestKubeArgv(t *testing.T) {
 	t.Parallel()
 
@@ -2092,6 +2108,11 @@ func TestKubeArgv(t *testing.T) {
 		if got != base+want {
 			t.Errorf("argv %q, want %q", got, base+want)
 		}
+	}
+
+	if got := join(NamespaceArgv("kind-dev", "core")); got !=
+		"kubectl --context=kind-dev get namespace core -o jsonpath={.status.phase} {.metadata.creationTimestamp}" {
+		t.Errorf("namespace %q", got)
 	}
 
 	if got := join(LogsArgv("kind-dev", "core", "api", "", 0, false)); got != base+"logs deploy/api --since=5m --tail=200" {
@@ -2130,6 +2151,10 @@ func TestKubeArgv(t *testing.T) {
 			t.Errorf("%s: %v, want refused", name, err)
 		}
 	}
+
+	if err := second(LogsArgv("kind-dev", "core", "api", "", MaxTail+1, false)); !strings.Contains(err.Error(), "1-2000") {
+		t.Errorf("big tail: %v, want the allowed range", err)
+	}
 }
 
 func second(_ []string, err error) error { return err }
@@ -2159,16 +2184,17 @@ func TestConfigQuery(t *testing.T) {
 	t.Parallel()
 
 	c := &Config{Makefile: dc.Makefile, Ports: Ports{First: 18080, Last: 18099}, Values: "v.yaml", Queries: map[string]Query{
-		"fields": {Service: "demo", Args: []string{"system", "action"},
+		"fields": {Target: "stage", Service: "demo", Args: []string{"system", "action"},
 			SQL: "SELECT name FROM f WHERE system = '{system}' AND action = '{action}'"},
+		"aimless": {Service: "demo", SQL: "SELECT 1"},
 	}}
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
 
-	service, sql, err := c.Query("fields", []string{"acmepay", "picture"})
-	if want := "SELECT name FROM f WHERE system = 'acmepay' AND action = 'picture'"; err != nil || service != "demo" || sql != want {
-		t.Fatalf("got %q %q %v, want demo %q", service, sql, err, want)
+	target, sql, err := c.Query("fields", []string{"acmepay", "picture"})
+	if want := "SELECT name FROM f WHERE system = 'acmepay' AND action = 'picture'"; err != nil || target != "stage/demo" || sql != want {
+		t.Fatalf("got %q %q %v, want stage/demo %q", target, sql, err, want)
 	}
 
 	query := func(name string, values ...string) error {
@@ -2179,6 +2205,7 @@ func TestConfigQuery(t *testing.T) {
 
 	for name, call := range map[string]func() error{
 		"an unknown name":    func() error { return query("nope") },
+		"an empty target":    func() error { return query("aimless") },
 		"too few values":     func() error { return query("fields", "a") },
 		"too many values":    func() error { return query("fields", "a", "b", "c") },
 		"a quote":            func() error { return query("fields", "a'b", "c") },
@@ -2196,6 +2223,7 @@ func TestConfigQuery(t *testing.T) {
 		"an unlisted placeholder": {Service: "demo", Args: []string{"a"}, SQL: "SELECT '{a}', '{b}'"},
 		"an unused arg":           {Service: "demo", Args: []string{"a", "b"}, SQL: "SELECT '{a}'"},
 		"a bad service":           {Service: "D E M O", Args: nil, SQL: "SELECT 1"},
+		"a bad target":            {Target: "stage/demo", Service: "demo", SQL: "SELECT 1"},
 	} {
 		bad := &Config{Makefile: dc.Makefile, Ports: Ports{First: 1, Last: 2}, Values: "v.yaml", Queries: map[string]Query{"x": q}}
 		if err := bad.Validate(); !errors.Is(err, ErrArg) {

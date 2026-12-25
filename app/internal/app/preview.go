@@ -5,7 +5,6 @@ package app
 import (
 	"os"
 	"slices"
-	"time"
 
 	"patrol/features/docker"
 	machinefeature "patrol/features/machine"
@@ -29,7 +28,7 @@ func PreviewModules() ([]features.Command, []features.BoardSection, error) {
 		return nil, nil, err
 	}
 
-	now := time.Now().Unix()
+	now := web.PreviewNow()
 	fixtures, secs := slices.Concat(docker.Preview(now), machinefeature.Preview(now), pins.Preview(man, now)), reg.Sections()
 
 	for i := range secs {

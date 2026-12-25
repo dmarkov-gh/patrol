@@ -95,6 +95,7 @@ const KINDS: Record<string, EventLook> = {
   'instruction.done': look(Heart, 'done', 'patrol', 'instruction done'),
   'instruction.changed': look(Heart, 'accent', 'patrol', 'instruction changed'),
   'instruction.offer': look(Heart, 'accent', 'patrol', 'task offer'),
+  'instruction.removed': look(Heart, 'idle', 'patrol', 'instruction removed'),
   'expert.call': look(Lightbulb, 'claude', 'talk', 'asked an expert'),
   // The task journal's own kinds.
   comment: look(MessageCircle, 'accent', 'talk', 'comment'),

@@ -7,6 +7,72 @@ import (
 	"patrol/internal/contract"
 )
 
+func TestBriefKey(t *testing.T) {
+	t.Parallel()
+
+	s := newStore(t)
+	ctx := t.Context()
+	id := working(t, s)
+
+	keyed := func() string {
+		t.Helper()
+
+		text, key, err := s.KeyedBrief(ctx, id, RoleCoder)
+		noErr(t, err)
+
+		plain, err := s.Brief(ctx, id, RoleCoder)
+		noErr(t, err)
+
+		if key == "" || text != plain {
+			t.Fatalf("key %q, texts equal %t", key, text == plain)
+		}
+
+		return key
+	}
+	review := func(state string) {
+		t.Helper()
+
+		st, err := s.StartStep(ctx, id, StepCode, RoleCoder, Tier{})
+		noErr(t, err)
+		noErr(t, s.SetBrief(ctx, st.ID, keyed()))
+		_, err = s.EndStep(ctx, st.ID, &End{Result: ResDone, Output: Output{Handoff: &contract.Handoff{State: state}}})
+		noErr(t, err)
+
+		st, err = s.StartStep(ctx, id, StepReview, RoleReviewer, Tier{})
+		noErr(t, err)
+		_, err = s.EndStep(ctx, st.ID, &End{Result: ResFindings, Output: Output{Findings: []contract.Finding{
+			{Severity: contract.SeverityBlocker, Path: "a.go", Text: "nil"}}}})
+		noErr(t, err)
+	}
+
+	review("first")
+
+	first := keyed()
+
+	review("second")
+
+	_, err := s.AddComment(ctx, id, RolePatrol, "restarted", 0)
+	noErr(t, err)
+
+	if keyed() != first {
+		t.Error("an equal rerun moved the key")
+	}
+
+	_, err = s.AddComment(ctx, id, RoleSteward, "look at b.go", 0)
+	noErr(t, err)
+
+	told := keyed()
+	if told == first {
+		t.Error("the leader's comment kept the key")
+	}
+
+	noErr(t, s.PutDoc(ctx, id, RoleArchitect, testPlan("one", "a.go")))
+
+	if keyed() == told {
+		t.Error("a changed plan kept the key")
+	}
+}
+
 func TestBriefHandoffs(t *testing.T) {
 	t.Parallel()
 

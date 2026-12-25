@@ -33,6 +33,8 @@ type Config struct {
 	Limits, PartLimits flow.Limits
 	// Slots are how many items of each kind may have a step running at once.
 	Slots map[tracker.Kind]int
+	// StepLimits are how many of a part's or review's step may run at once; absent or 0: no limit.
+	StepLimits map[tracker.Kind]map[string]int
 	// Awake keeps the Mac awake while patrol works a step itself; nil: one over awake.Hold.
 	Awake *awake.Keeper
 	// Levels are the issues section: levels and the steps' limits; nil: queue.Default.
@@ -63,7 +65,7 @@ type Engine struct {
 
 	proposals ProposalLister
 
-	// Facts in table notice, the maps their cache: told, flagged, dirtyTold, described, orphaned.
+	// Facts in table notice, the maps their cache: told, flagged, dirtyTold, described, unready, orphaned.
 	mu        sync.Mutex
 	toldMu    sync.Mutex
 	told      map[int64]string       // the steward notice last sent per issue
@@ -72,6 +74,7 @@ type Engine struct {
 	dirtyTold map[int64]string       // the dirty live local/ files last noted per issue
 	dirtyAt   map[int64]string       // the dirtyKeyOf stillDirty last found each issue dirty at; under toldMu
 	described map[int64]string       // the describe failure last reported per part
+	unready   map[int64]string       // the ready failure last reported per part
 	inflight  map[int64]bool         // items whose ship, post or lane work runs outside the tick; under mu
 	moves     map[int64]LastMove     // under mu
 	taking    map[int64]tracker.Kind // parts and reviews whose checkout is created outside the tick; under mu
@@ -83,12 +86,17 @@ type Engine struct {
 	checks   checkStop
 	cutDowns []devkube.Lease // downs StopChecks cut, not rerun before a resume; under mu
 
+	checkCancels sync.Map // the context.CancelFunc of each running checks step's work, by step id
+
 	holding bool // an update waits for patrol's own steps and flights, so no make or checks step or flight opens; under mu
 	quiet   bool // a cache clean runs, so no tick opens a step; under mu
 
 	noticesRestored bool // the stored notices were read into the notice maps; under toldMu
 
 	ends map[int64]*StepEnd // each item's step end read outside the tick, not yet applied; under toldMu
+
+	trees     map[int64]treeSeen      // each part's last checkout read; under toldMu
+	treeReads map[int64]chan struct{} // the running refresh of each, closed once stored; under toldMu
 
 	tick     *TickTimer    // the pass in progress; under mu
 	SlowTick time.Duration // a pass holding mu longer than this is logged; 0: slowTickAfter
@@ -124,9 +132,10 @@ type Engine struct {
 	LastRead  ClockReading // under mu
 	MakeRun   func(ctx context.Context, wt, target string, checks int64, log io.Writer) error
 
-	KindSlots map[tracker.Kind]int // Config.Slots
-	ItemWait  time.Duration        // zero: ItemTimeout
-	EndWait   time.Duration        // how long a settle waits for its end flights; zero: EndWaitAfter
+	KindSlots  map[tracker.Kind]int            // Config.Slots
+	StepLimits map[tracker.Kind]map[string]int // Config.StepLimits
+	ItemWait   time.Duration                   // zero: ItemTimeout
+	EndWait    time.Duration                   // how long a settle waits for its end flights; zero: EndWaitAfter
 
 	Queue           *queue.Config // Config.Levels
 	StepTimeout     time.Duration
@@ -145,10 +154,12 @@ func Build(p *paths.Paths, t *tracker.Store, s Sessions, c *Config) *Engine {
 		flowLimits: c.Limits, partLimits: c.PartLimits,
 		told: map[int64]string{}, flagged: map[int64]string{}, orphaned: map[int64]bool{},
 		dirtyTold: map[int64]string{}, dirtyAt: map[int64]string{}, described: map[int64]string{},
+		unready:  map[int64]string{},
 		inflight: map[int64]bool{}, moves: map[int64]LastMove{}, taking: map[int64]tracker.Kind{}, Busy: map[tracker.Kind]int{},
 		ends: map[int64]*StepEnd{}, moved: map[MovedKey]string{}, synced: map[int64]string{},
+		trees: map[int64]treeSeen{}, treeReads: map[int64]chan struct{}{},
 		KindSlots: map[tracker.Kind]int{}, SlotWait: map[tracker.Kind][]int64{},
-		Resumable: map[int64]string{}, ContextSave: c.ContextSave,
+		Resumable: map[int64]string{}, ContextSave: c.ContextSave, StepLimits: c.StepLimits,
 		Keeper: cmp.Or(c.Awake, awake.NewKeeper(awake.Hold)), Clock: time.Now, Started: time.Now(),
 		Queue: cmp.Or(c.Levels, queue.Default()), StepTimeout: c.StepTimeout,
 	}

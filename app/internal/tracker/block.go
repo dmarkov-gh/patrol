@@ -7,9 +7,33 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
+
+var depRef = regexp.MustCompile(`#(\d+)`)
+
+// DepsOf are the issues the issues ids wait on as deps, and those deps' own, as list holds their waits.
+func DepsOf(list []Item, ids []int64) []int64 {
+	var deps []int64
+
+	for next := slices.Clone(ids); len(next) > 0; next = next[1:] {
+		k := slices.IndexFunc(list, func(i Item) bool { return i.ID == next[0] })
+		if k < 0 || list[k].State != StateWaiting || list[k].Waiting.Reason != WaitDep {
+			continue
+		}
+
+		for _, m := range depRef.FindAllStringSubmatch(list[k].Waiting.Ref, -1) {
+			if id, perr := strconv.ParseInt(m[1], 10, 64); perr == nil && !slices.Contains(deps, id) && !slices.Contains(ids, id) {
+				deps, next = append(deps, id), append(next, id)
+			}
+		}
+	}
+
+	return deps
+}
 
 // Blockable refuses a blocks issue that may not wait for dep, an issue or a part to be filed (0) whose deps include via.
 func (s *Store) Blockable(ctx context.Context, blocks []int64, dep int64, via []int64) error {

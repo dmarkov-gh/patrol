@@ -27,8 +27,10 @@ import (
 	"patrol/internal/issueflow"
 	"patrol/internal/jira"
 	"patrol/internal/jobrun"
+	"patrol/internal/mrwatch"
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
+	releaser "patrol/internal/release"
 	"patrol/internal/scheduler"
 	"patrol/internal/supervise"
 	"patrol/internal/testkit"
@@ -487,6 +489,59 @@ func TestReloadStopDuringFlightWaitReleasesHolds(t *testing.T) {
 
 	if p.runner.Holding() || jobsHeld || closed || execs.Load() != 0 {
 		t.Fatalf("runner held %v, jobs held %v, user gate closed %v, %d execs after stop", p.runner.Holding(), jobsHeld, closed, execs.Load())
+	}
+}
+
+func TestReloadRunsAndAwaitsReleaseRefresh(t *testing.T) {
+	t.Parallel()
+
+	p, execs := handPatrol(t, time.Hour)
+	p.cfg.ShutdownWait = time.Hour
+	// Without a stage deploy job the command fails before it reaches GitLab.
+	rc := p.cfg.releaseConfig()
+	rc.DeployJobs.Stage = ""
+	p.release = releaser.New(rc, releaseHost{p}, p.kube, p.paths, p.cards, p.tasks, p.sessions, nil, nil, p.rollouts)
+
+	var mrs, rows atomic.Int32
+
+	letMRs := make(chan struct{})
+
+	noErr(t, p.sched.Add(dispatch.JobMRFlows, func() time.Duration { return time.Hour }, func(context.Context) error {
+		mrs.Add(1)
+		<-letMRs
+		p.releasesForMerged([]mrwatch.MR{{State: mrwatch.StateMerged}})
+
+		return nil
+	}))
+	noErr(t, p.sched.Add(dispatch.JobReleaseRows, func() time.Duration { return time.Hour }, func(context.Context) error {
+		rows.Add(1)
+
+		return nil
+	}))
+
+	end := landFlight(t, p)
+	done := make(chan error, 1)
+
+	go func() { done <- p.handOver(t.Context(), "") }()
+
+	testkit.Eventually(t, "the reload waits past the job hold", func() bool { return reloadAction(p).Detail == "waiting for runner/land #7" })
+
+	if err := p.releaseCommand(t.Context(), "stage", []string{autoRebaseURL("6")}); err == nil {
+		t.Fatal("stage without a deploy job returned nil")
+	}
+
+	testkit.Eventually(t, "both refreshes run under the hold", func() bool { return mrs.Load() == 1 && rows.Load() == 1 })
+	end()
+	testkit.Eventually(t, "the wait for the refresh", func() bool { return reloadAction(p).Detail == "waiting for "+dispatch.JobMRFlows })
+
+	if execs.Load() != 0 {
+		t.Fatalf("%d execs while the refresh runs", execs.Load())
+	}
+
+	close(letMRs)
+
+	if reloadEnd(t, done) == nil || execs.Load() != 1 || rows.Load() != 2 {
+		t.Fatalf("%d execs, %d releases runs: want one more after the merged MR", execs.Load(), rows.Load())
 	}
 }
 

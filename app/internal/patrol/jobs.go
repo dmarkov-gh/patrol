@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"patrol/internal/card"
 	"patrol/internal/checks"
 	"patrol/internal/dashboard"
 	"patrol/internal/diskuse"
@@ -24,6 +23,7 @@ import (
 	"patrol/internal/mrwatch"
 	"patrol/internal/release"
 	"patrol/internal/repocfg"
+	"patrol/internal/taskitem"
 	"patrol/internal/tasks"
 	"patrol/internal/tasktracker"
 )
@@ -204,7 +204,6 @@ func (p *Patrol) refreshJiraTasks(ctx context.Context) error {
 	}
 
 	p.pilot.Sweep(ctx)
-	p.tidyItems(ctx)
 
 	return nil
 }
@@ -241,18 +240,40 @@ func sameList[T any](a, b []T) bool {
 	return slices.EqualFunc(a, b, func(x, y T) bool { return reflect.DeepEqual(x, y) })
 }
 
-// refreshHolds runs the releases job when a releasable task's card or unfinished rollouts changed since the last run,
-// so its hold shows before the job's own timer.
+// refreshHolds runs the releases job when the card, unfinished rollouts or, for an epic or one closed in Jira, open Next
+// items of a holdable task changed since the last run, so the hold shows before the job's own timer.
 func (p *Patrol) refreshHolds(ctx context.Context, list []tasks.Task) {
 	prints := map[string]string{}
+	st := p.cards.Tracker().Statuses
 
 	for i := range list {
 		t := &list[i]
-		if t.Epic || !t.Card || card.IsNoTask(t.Key) || !slices.Contains(release.Releasable(), deref(t.Stage)) {
+
+		due, closed := release.Holdable(t, &st)
+		if !due && !closed {
 			continue
 		}
 
-		info, err := os.Stat(filepath.Join(p.paths.Cards(), t.Key, "task.md"))
+		file, items := filepath.Join(p.paths.Cards(), t.Key, "task.md"), ""
+		if t.Epic {
+			file = filepath.Join(p.paths.Work, "tasks", "epics", t.Key, "epic.md")
+		}
+
+		if t.Epic || closed {
+			open, err := taskitem.New(p.db).Open(ctx, t.Key)
+			if err != nil || !due && len(open) == 0 {
+				continue
+			}
+
+			ids := make([]string, len(open))
+			for k := range open {
+				ids[k] = strconv.FormatInt(open[k].ID, 10)
+			}
+
+			items = " #" + strings.Join(ids, " #")
+		}
+
+		info, err := os.Stat(file)
 		if err != nil {
 			continue
 		}
@@ -262,7 +283,7 @@ func (p *Patrol) refreshHolds(ctx context.Context, list []tasks.Task) {
 			continue
 		}
 
-		prints[t.Key] = strconv.FormatInt(info.ModTime().UnixNano(), 10) + " " + strings.Join(open, ",")
+		prints[t.Key] = strconv.FormatInt(info.ModTime().UnixNano(), 10) + " " + strings.Join(open, ",") + items
 	}
 
 	prev := p.holdPrint
@@ -293,9 +314,10 @@ func (p *Patrol) sweepEmpty(ctx context.Context) string {
 	return sweepText(swept)
 }
 
-// DiskCheck lists the failures of the file classes. A class is judged at its cleaner's last run done before the scan,
-// else one prune interval past its retention; a cache budget is not judged while cache-clean is overdue, running or ended since the
-// scan began, nor while a clean class still waits for its clean, up to diskuse.CleanWait.
+const jobCacheClean = "cache-clean"
+
+// DiskCheck lists the file classes' failures. A cache budget is not judged while cache-clean is overdue, running or ended
+// since the scan began, nor while the class awaits its clean or trim, up to diskuse.CleanWait.
 func (p *Patrol) DiskCheck(ctx context.Context) ([]string, error) {
 	scanStart := time.Now()
 
@@ -356,16 +378,14 @@ func (p *Patrol) diskJudged(ctx context.Context, scanStart time.Time) (diskuse.J
 		}
 	}
 
-	const clean = "cache-clean"
-
-	last, err := runs.LastDone(ctx, clean, scanStart)
+	last, err := runs.LastDone(ctx, jobCacheClean, scanStart)
 	if err != nil {
 		return at, err
 	}
 
-	at.CleanMissed = !last.IsZero() && at.Now.Sub(last) > p.cfg.Jobs[clean].Every+at.Grace
+	at.CleanMissed = !last.IsZero() && at.Now.Sub(last) > p.cfg.Jobs[jobCacheClean].Every+at.Grace
 
-	if at.CleanBusy, err = runs.Active(ctx, clean, scanStart); err != nil {
+	if at.CleanBusy, err = runs.Active(ctx, jobCacheClean, scanStart); err != nil {
 		return at, err
 	}
 
@@ -374,14 +394,15 @@ func (p *Patrol) diskJudged(ctx context.Context, scanStart time.Time) (diskuse.J
 	return at, err
 }
 
-// DeferredCleans are the clean classes with no clean since they passed their budget less than diskuse.CleanWait ago.
+// DeferredCleans are the classes past budget less than diskuse.CleanWait with no clean since, or for a trim-only class no
+// done cache-clean run.
 func (p *Patrol) DeferredCleans(ctx context.Context, now time.Time) (map[string]bool, error) {
 	samples := diskuse.NewRepository(p.db)
 	deferred := map[string]bool{}
 
 	for i := range p.cfg.DiskClasses {
 		c := &p.cfg.DiskClasses[i]
-		if len(c.Clean) == 0 {
+		if len(c.Clean) == 0 && c.Trim <= 0 {
 			continue
 		}
 
@@ -397,6 +418,18 @@ func (p *Patrol) DeferredCleans(ctx context.Context, now time.Time) (map[string]
 		}
 
 		if now.Sub(since) >= diskuse.CleanWait {
+			continue
+		}
+
+		// A trim that removed nothing records no event.
+		if len(c.Clean) == 0 {
+			ran, runErr := jobrun.NewRepository(p.db).LastDone(ctx, jobCacheClean, now)
+			if runErr != nil {
+				return nil, runErr
+			}
+
+			deferred[c.Name] = ran.IsZero() || ran.Before(since)
+
 			continue
 		}
 
@@ -434,9 +467,10 @@ func (p *Patrol) Retention(class string) time.Duration { return p.cfg.Retention(
 const (
 	staleOneShotMarks = `FROM mark WHERE at < ? AND (name LIKE 'retried:%' OR name LIKE 'refused:%' OR name LIKE 'ci-told:%')`
 	staleMRMarks      = `FROM mark WHERE at < ?
-		 AND (substr(mark.name, 1, 9) = 'released:' OR substr(mark.name, 1, 5) = 'main:' OR substr(mark.name, 1, 7) = 'deploy:')
+		 AND (substr(mark.name, 1, 9) = 'released:' OR substr(mark.name, 1, 5) = 'main:' OR substr(mark.name, 1, 7) = 'deploy:'
+		   OR substr(mark.name, 1, 12) = 'auto-rebase:')
 		 AND NOT EXISTS (SELECT 1 FROM item WHERE kind = 'part' AND mr <> ''
-		   AND (mark.name = 'released:' || mr OR mark.name = 'main:' || mr
+		   AND (mark.name = 'released:' || mr OR mark.name = 'main:' || mr OR mark.name = 'auto-rebase:' || mr
 		     OR substr(mark.name, 1, length('deploy:' || mr || ':')) = 'deploy:' || mr || ':'))`
 )
 
@@ -495,10 +529,7 @@ func (p *Patrol) refreshMRFlows(ctx context.Context) error {
 
 	p.jobs[dispatch.JobMRFlows].every.Store(int64(p.mrsEvery(out)))
 
-	// A merged MR leaves the board now; its release row would wait for the next releases run.
-	if slices.ContainsFunc(out.All, func(m mrwatch.MR) bool { return m.State == mrwatch.StateMerged }) {
-		_ = p.sched.RunNow(dispatch.JobReleaseRows)
-	}
+	p.releasesForMerged(out.All)
 
 	// noPipelines goes last: it can wait on the runner's mutex, whatever its budget.
 	err = paintSteps(ctx, p.cfg.UI.PaintTimeout,
@@ -510,7 +541,6 @@ func (p *Patrol) refreshMRFlows(ctx context.Context) error {
 		p.board.Failf(ctx, "paint", "  paint: %v", err)
 	}
 
-	p.tidyItems(ctx)
 	p.purgeDone(ctx)
 
 	result := errors.Join(p.dispatch(ctx, out), flowErr)
@@ -519,6 +549,21 @@ func (p *Patrol) refreshMRFlows(ctx context.Context) error {
 	}
 
 	return result
+}
+
+// releasesForMerged runs releases when the mrs run saw a merged MR: it left the board and has no release row yet.
+func (p *Patrol) releasesForMerged(mrs []mrwatch.MR) {
+	if !slices.ContainsFunc(mrs, func(m mrwatch.MR) bool { return m.State == mrwatch.StateMerged }) {
+		return
+	}
+
+	run := p.sched.RunNow
+	// An mrs run passing a reload's hold takes releases through with it.
+	if slices.Contains(p.sched.Through(), dispatch.JobMRFlows) {
+		run = p.sched.RunThrough
+	}
+
+	_ = run(dispatch.JobReleaseRows)
 }
 
 type paintStep struct {
@@ -614,14 +659,6 @@ func (p *Patrol) pollChecks(ctx context.Context, network bool) error {
 	p.pollAt, p.pollErr = time.Now(), err
 
 	return err
-}
-
-func deref(s *string) string {
-	if s == nil {
-		return ""
-	}
-
-	return *s
 }
 
 // undraftReady undrafts MRs a push drafted once CI passed or the branch has none; Undraft knows which were ready.

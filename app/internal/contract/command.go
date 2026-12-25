@@ -129,7 +129,8 @@ func CheckAskText(text string) error {
 
 func askFieldErr(command string) error {
 	return fmt.Errorf("%w: the shell command %q is in the ask's text; put it in the `command` field and its directory "+
-		"in `dir`, the text only saying what it is for", ErrCommandText, command)
+		"in `dir`, the text only saying what it is for; several commands go into the one `command` field, one per line, "+
+		"all run from `dir`", ErrCommandText, command)
 }
 
 func firstLine(s string) string {

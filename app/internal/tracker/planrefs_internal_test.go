@@ -42,7 +42,7 @@ func TestPlanItems(t *testing.T) {
 		{Origin: OriginRenovator, PlanRef: "p 1", Title: "one"},
 		{Origin: OriginRenovator, Title: "loose"},
 		{Origin: OriginSteward, PlanRef: "p 9", Title: "other"},
-		{Origin: OriginRenovator, PlanRef: "p 2", Title: "two"},
+		{Origin: OriginArea + "keeper", PlanRef: "p 1", Title: "two"},
 	} {
 		n.Category = CategoryFriction
 		id, err := s.File(ctx, &n)
@@ -54,12 +54,23 @@ func TestPlanItems(t *testing.T) {
 	_, err := s.db.ExecContext(ctx, `UPDATE item SET state = 'done', sha = 'abc' WHERE id = ?`, ids[0])
 	noErr(t, err)
 
-	got, err := s.PlanItems(ctx, OriginRenovator)
+	got, err := s.PlanItems(ctx)
 	noErr(t, err)
 
-	want := []PlanItem{{Ref: "p 1", ID: ids[0], State: StateDone, SHA: "abc"}, {Ref: "p 2", ID: ids[3], State: StateNew}}
+	want := []PlanItem{{Ref: "p 1", Title: "one", Origin: OriginRenovator, ID: ids[0], State: StateDone, SHA: "abc"},
+		{Ref: "p 1", Title: "two", Origin: OriginArea + "keeper", ID: ids[3], State: StateNew}}
 	if !slices.Equal(got, want) {
 		t.Errorf("items %+v, want %+v", got, want)
+	}
+
+	if owner, plan := want[1].Owner(), want[1].Plan(); owner != "keeper" || plan != "p" {
+		t.Errorf("owner %q and plan %q, want keeper and p", owner, plan)
+	}
+
+	for id, w := range map[int64]PlanItem{ids[0]: want[0], ids[1]: {}, ids[2]: {}, ids[3]: want[1], ids[3] + 100: {}} {
+		if it, ok, err := s.PlanItemOf(ctx, s.db, id); err != nil || it != w || ok != (w.ID != 0) {
+			t.Errorf("plan item of %d: %+v %v %v, want %+v", id, it, ok, err, w)
+		}
 	}
 }
 

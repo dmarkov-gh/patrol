@@ -41,6 +41,7 @@ export function RecordLink({
   note,
   bare,
   card: custom,
+  row,
 }: {
   kind: string
   id: number | string
@@ -51,13 +52,19 @@ export function RecordLink({
   note?: string // a muted word after the id
   bare?: boolean // inside prose: no kind label
   card?: ReactNode // the Peek card in place of the state/age one
+  row?: boolean // the link j/k focus for its list row
 }) {
   const text = recordPrefix(kind, id)
   const mono = 'font-mono'
   const peek = !!state || at !== undefined || !!deleted || !!custom
   const idNode =
     href && !deleted ? (
-      <a href={href} onClick={e => e.stopPropagation()} className={clsx(mono, 'text-accent hover:underline')}>
+      <a
+        data-list-row={row || undefined}
+        href={href}
+        onClick={e => e.stopPropagation()}
+        className={clsx(mono, 'text-accent hover:underline')}
+      >
         {text}
       </a>
     ) : (

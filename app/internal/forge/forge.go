@@ -68,6 +68,8 @@ type Forge interface {
 	// ShipReviewers are the usernames offered as the reviewer at Ship.
 	ShipReviewers() []string
 	Host() string
+	// CIConfigPath is the CI config path set on the origin URL's project; "" when unset or remote is no project here.
+	CIConfigPath(ctx context.Context, remote string) (string, error)
 	// Parallel is how many requests may be in flight at once.
 	Parallel() int
 	// Get reads an API path of the forge into out.

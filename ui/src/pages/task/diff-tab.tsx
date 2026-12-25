@@ -3,7 +3,7 @@ import { RefreshCw } from 'lucide-react'
 import { useContext, useEffect, useState } from 'react'
 
 import { getDiff } from '../../lib/api'
-import { DiffPane } from '../../ui/diff'
+import { DiffPane, DiffView } from '../../ui/diff'
 import { errorText } from '../../lib/error'
 import { Pane } from '../../ui/widget'
 import { TaskFixture } from './shared'
@@ -45,19 +45,57 @@ const SCOPES = [
   ['branch', 'Whole branch'],
 ] as const
 
-// The diff card of the wide Changes view, with its scope switch and reload.
-export function DiffCard({ d, empty }: { d: ReturnType<typeof useTreeDiff>; empty?: boolean }) {
-  const { diff, err, setScope, reload } = d
+type TreeDiff = ReturnType<typeof useTreeDiff>
+
+// The reload of a diff and, once its branch is pushed, the switch of its scope.
+export function DiffScope({ d: { diff, setScope, reload } }: { d: TreeDiff }) {
+  return (
+    <>
+      <button
+        type="button"
+        onClick={reload}
+        title="Reload"
+        aria-label="Reload"
+        className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-mute hover:bg-hover"
+      >
+        <RefreshCw className="size-3.5" />
+      </button>
+      {diff?.pushed && (
+        <div className="flex flex-none overflow-hidden rounded-lg border border-line text-12">
+          {SCOPES.map(([m, label]) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setScope(m)}
+              aria-pressed={diff.scope === m}
+              className={clsx(
+                'h-7 cursor-pointer px-2.5 whitespace-nowrap',
+                diff.scope === m ? 'bg-hover text-fg' : 'text-faint hover:text-fg',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+// The diff card of the wide Changes view, with its scope switch and reload. `stepped` suits the file keys of a column,
+// whose head holds those two.
+export function DiffCard({ d, empty, stepped }: { d: TreeDiff; empty?: boolean; stepped?: boolean }) {
+  const { diff, err } = d
   if (empty)
     return (
       <Pane title="Diff" className="flex-1">
-        <p className="px-3 py-4 text-[12.5px] text-faint">No worktrees to diff.</p>
+        <p className="px-3 py-4 text-12h text-faint">No worktrees to diff.</p>
       </Pane>
     )
   if (err)
     return (
       <Pane title="Diff" className="flex-1">
-        <p className="px-3 py-3 text-[12.5px] text-fail">{err}</p>
+        <p className="px-3 py-3 text-12h text-fail">{err}</p>
       </Pane>
     )
   if (!diff)
@@ -70,40 +108,5 @@ export function DiffCard({ d, empty }: { d: ReturnType<typeof useTreeDiff>; empt
         </div>
       </Pane>
     )
-  return (
-    <DiffPane
-      diff={diff}
-      scope={
-        <>
-          <button
-            type="button"
-            onClick={reload}
-            title="Reload"
-            aria-label="Reload"
-            className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-mute hover:bg-hover"
-          >
-            <RefreshCw className="size-3.5" />
-          </button>
-          {diff.pushed && (
-            <div className="flex overflow-hidden rounded-lg border border-line text-[12px]">
-              {SCOPES.map(([m, label]) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setScope(m)}
-                  aria-pressed={diff.scope === m}
-                  className={clsx(
-                    'h-7 cursor-pointer px-2.5',
-                    diff.scope === m ? 'bg-hover text-fg' : 'text-faint hover:text-fg',
-                  )}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-        </>
-      }
-    />
-  )
+  return stepped ? <DiffView diff={diff} stepped /> : <DiffPane diff={diff} scope={<DiffScope d={d} />} />
 }

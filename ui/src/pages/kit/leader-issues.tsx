@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { Suspense, useMemo, useState, type ReactNode } from 'react'
 
 import { PanelContext } from '../../lib/route'
 import { byModel } from '../../scene/critter'
@@ -17,7 +17,9 @@ import {
   IssueDiff,
   IssueLine,
   issueTrack,
+  LazyIssueDesk,
 } from '../../features/issues'
+import { Skeleton } from '../../ui/skeleton'
 import { ExpandedStepper } from '../leader/board'
 import { StageTrack } from '../leader/compact'
 import { IssueForm } from '../steward/issue-form'
@@ -223,7 +225,7 @@ function Tickers({ fixture }: { fixture: Fixture }) {
   )
 }
 
-const CARD = 'w-80 max-w-full rounded-xl border border-line bg-panel p-3 text-[12px] shadow-2xl shadow-black/30'
+const CARD = 'w-80 max-w-full rounded-xl border border-line bg-panel p-3 text-12 shadow-2xl shadow-black/30'
 
 // The hover cards, drawn in place: the card of an `#id` and of a stage's mark.
 function Peeks() {
@@ -374,6 +376,74 @@ function AfterLand({ b, issue }: { b: BoardType; issue: IssueRow }) {
   )
 }
 
+const HELD = sketching(kitAskIssue(431, 'mockup'))
+
+// A queued issue whose Start an open breakage bars.
+const barred = (i: IssueRow): IssueRow => ({
+  ...i,
+  id: 432,
+  state: 'new',
+  ask: undefined,
+  flow: i.flow && { ...i.flow, id: 432, state: 'groomed', waiting: {}, held_for: [405] },
+})
+
+const KIT_PULLS: BoardType['patrol_pulls'] = [
+  {
+    number: 71,
+    title: 'Fix the clock of the queue',
+    url: 'https://git.example/pull/71',
+    author: 'anna',
+    state: 'open',
+    check: 'success',
+    take: true,
+  },
+]
+
+const banterOf = (i: IssueRow) => cardBanter(i.flow)
+
+function DeskOn({ name, b }: { name: string; b: BoardType }) {
+  const [q, setQ] = useState('')
+  return (
+    <State name={name}>
+      <OnBoard b={b}>
+        <div className="@container flex h-[40rem] min-w-0 flex-col">
+          <Suspense fallback={<Skeleton />}>
+            <LazyIssueDesk q={q} setQ={setQ} keys={false} readOf={banterOf} />
+          </Suspense>
+        </div>
+      </OnBoard>
+    </State>
+  )
+}
+
+function DeskDemo({ fixture }: { fixture: Fixture }) {
+  const boards = useMemo(() => {
+    const b = kitLeaderBoard(fixture)
+    const only = (issues: IssueRow[], patrol_pulls?: BoardType['patrol_pulls']): BoardType => ({
+      ...b,
+      patrol_pulls,
+      steward: { ...b.steward, issues },
+    })
+    const ask = fixture === 'empty' ? [] : [kitAskIssue(430, 'land', 'on')]
+    return {
+      full: only([...ask, ...b.steward.issues], fixture === 'empty' ? [] : KIT_PULLS),
+      held: only([HELD]),
+      off: only([barred(kitAskIssue(432, 'groom'))]),
+      pull: only([], KIT_PULLS),
+    }
+  }, [fixture])
+  return (
+    <PanelContext.Provider value={false}>
+      <div className="flex min-w-0 flex-col gap-3">
+        <DeskOn name="the views, a picked question with its answers and its feed" b={boards.full} />
+        <DeskOn name="a question the designer’s chat holds: no Enter, the reason beside it" b={boards.held} />
+        <DeskOn name="a queued issue whose Start is off" b={boards.off} />
+        <DeskOn name="a pull request to take" b={boards.pull} />
+      </div>
+    </PanelContext.Provider>
+  )
+}
+
 // The steward's blocks on the fixture board, shaped by the fixture.
 export function issuesDemo(name: string, fixture: Fixture): ReactNode {
   const b = kitLeaderBoard(fixture)
@@ -381,6 +451,8 @@ export function issuesDemo(name: string, fixture: Fixture): ReactNode {
   switch (name) {
     case 'Hero':
       return <Hero fixture={fixture} />
+    case 'IssueDesk':
+      return <DeskDemo fixture={fixture} />
     case 'Lanes': {
       const open = openOf(fixture)
       const more = [...open, ...open.map(i => ({ ...i, id: i.id + 100 })), ...open.map(i => ({ ...i, id: i.id + 200 }))]

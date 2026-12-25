@@ -21,7 +21,9 @@ import (
 	"patrol/internal/paths"
 	"patrol/internal/rollouts"
 	"patrol/internal/session"
+	"patrol/internal/taskitem"
 	"patrol/internal/tasks"
+	"patrol/internal/tasktracker"
 )
 
 // Host is what releases and rollouts take from patrol's loop.
@@ -85,7 +87,7 @@ type Releaser struct {
 	// held maps a due check to the running count that held it back; heldMu guards it.
 	heldMu sync.Mutex
 	held   map[string]int
-	// rebasePoll and rebasePolls bound how long a rebase waits for GitLab; tests shorten them.
+	// rebasePoll and rebasePolls bound how long a rebase or a mergeability check waits for GitLab; tests shorten them.
 	rebasePoll  time.Duration
 	rebasePolls int
 }
@@ -165,6 +167,9 @@ var errRelease = errors.New("release")
 // ErrRebaseTaken marks a refused rebase that the part holding the MR took.
 var ErrRebaseTaken = errors.New("the part went back to code")
 
+// ErrRebaseRefused marks a rebase GitLab could not do.
+var ErrRebaseRefused = errors.New("GitLab could not rebase")
+
 // ErrRebaseForeman marks a refused rebase patrol started nothing for.
 var ErrRebaseForeman = errors.New("the foreman decides")
 
@@ -212,7 +217,7 @@ func (p *Releaser) MRFlows(ctx context.Context, mrs []mrwatch.MROut) error {
 		g.Go(func() error {
 			m := &mrs[i]
 
-			f, err := p.flow(ctx, m.ProjectID)
+			f, err := p.flow(ctx, m.ProjectID, p.cfg.Release.For(m.URL))
 			if err == nil {
 				m.Tags = f.Tags
 
@@ -275,7 +280,7 @@ func (p *Releaser) MergeAndTag(ctx context.Context, url, sha, tag string) error 
 		return err
 	}
 
-	err = p.checkTag(ctx, open.ProjectID, tag)
+	err = p.checkTag(ctx, open.ProjectID, p.cfg.Release.For(url), tag)
 	if err != nil {
 		return err
 	}
@@ -334,25 +339,27 @@ func (p *Releaser) TagMerged(ctx context.Context, url, tag string, minor bool) e
 		return err
 	}
 
+	t := p.cfg.Release.For(url)
+
 	if sha := mergeSHA(mr); sha != "" {
 		tags, terr := p.gitlab.TagsContaining(ctx, mr.ProjectID, sha)
 		if terr != nil {
 			return terr
 		}
 
-		if tags = p.cfg.Release.Versions(tags); len(tags) > 0 {
+		if tags = t.Versions(tags); len(tags) > 0 {
 			return fmt.Errorf("%w: already in %s", errRelease, tags[len(tags)-1])
 		}
 	}
 
 	if tag == "" {
-		tag, err = p.nextTag(ctx, mr.ProjectID, minor)
+		tag, err = p.nextTag(ctx, mr.ProjectID, t, minor)
 		if err != nil {
 			return err
 		}
 
 		if tag == "" {
-			return fmt.Errorf("%w: no vX.Y.Z tag to bump", errRelease)
+			return fmt.Errorf("%w: no %sX.Y.Z tag to bump", errRelease, t.TagPrefix)
 		}
 	}
 
@@ -456,6 +463,35 @@ func (p *Releaser) JournalMR(ctx context.Context, url, text string) {
 	p.host.Note(ctx, key, text)
 }
 
+// DropProdRollout drops, by patrol, the prod rollout item of the MR's card row; no open item is not an error.
+func (p *Releaser) DropProdRollout(ctx context.Context, url, why string) error {
+	cards, err := p.cards.Load(ctx)
+	if err != nil {
+		return err
+	}
+
+	for i := range cards {
+		c, row, ok := cardRow(cards, cards[i].Key, url)
+		if !ok {
+			continue
+		}
+
+		item, ok := rolloutItem(c, &row, p.kube.Envs.Prod)
+		if !ok {
+			return nil
+		}
+
+		err = p.tasks.CloseItem(ctx, c.Key, item.ID, taskitem.StateDropped, taskitem.ByPatrol, why)
+		if errors.Is(err, taskitem.ErrNotOpen) {
+			return nil
+		}
+
+		return err
+	}
+
+	return nil
+}
+
 // cardOf is the key of the task card and the repo of the row holding the MR url; "" for an unknown MR.
 func (p *Releaser) cardOf(ctx context.Context, url string) (key, repo string, err error) {
 	cards, err := p.cards.Load(ctx)
@@ -526,12 +562,14 @@ func (p *Releaser) nextTags(ctx context.Context, mrs []mrwatch.MROut) error {
 		}
 
 		g.Go(func() error {
-			top, err := p.highestTag(ctx, id)
+			t := p.cfg.Release.For(mrs[i].URL)
+
+			top, err := p.highestTag(ctx, id, t)
 			if err != nil || top == "" {
 				return err
 			}
 
-			tags := [2]string{p.cfg.Release.Next(top, false), p.cfg.Release.Next(top, true)}
+			tags := [2]string{t.Next(top, false), t.Next(top, true)}
 
 			p.flowsMu.Lock()
 			if p.nexts == nil {
@@ -565,7 +603,25 @@ func (p *Releaser) nextTags(ctx context.Context, mrs []mrwatch.MROut) error {
 // watched tells that env has clusters to read; without them patrol records no deploy of it.
 func (p *Releaser) watched(env string) bool { return len(p.kube.Watched(env)) > 0 }
 
-// releaseHolds lists why each task in a releasable stage cannot be released; a task nothing blocks has no entry.
+// Holdable says whether holds can keep the task: due at a releasable stage or as a finished epic; closed in Jira, where
+// only an open Next item keeps it.
+func Holdable(t *tasks.Task, st *tasktracker.Statuses) (due, closed bool) {
+	carded := !t.Epic && t.Card && !card.IsNoTask(t.Key)
+	due = t.EpicFinished(st) || carded && t.Stage != nil && slices.Contains(Releasable(), *t.Stage)
+	closed = (carded || t.Led) && t.Status != nil && st.IsDone(*t.Status)
+
+	return due, closed
+}
+
+// itemOpen says the task has an open Next item.
+func (p *Releaser) itemOpen(ctx context.Context, key string) (bool, error) {
+	items, err := p.tasks.Items(ctx, key)
+
+	return slices.ContainsFunc(items, func(it taskitem.Item) bool { return it.State == taskitem.StateOpen }), err
+}
+
+// releaseHolds lists why each task in a releasable stage, each finished epic and each task or led epic closed in Jira
+// with an open Next item cannot be released; one nothing blocks has no entry.
 func (p *Releaser) releaseHolds(ctx context.Context) (map[string][]string, error) {
 	list, err := p.tasks.List(ctx)
 	if err != nil {
@@ -576,9 +632,22 @@ func (p *Releaser) releaseHolds(ctx context.Context) (map[string][]string, error
 
 	var errs []error
 
+	st := p.cards.Tracker().Statuses
+
 	for i := range list {
 		t := &list[i]
-		if t.Epic || !t.Card || card.IsNoTask(t.Key) || t.Stage == nil || !slices.Contains(Releasable(), *t.Stage) {
+
+		held, closed := Holdable(t, &st)
+		if !held && closed {
+			held, err = p.itemOpen(ctx, t.Key)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", t.Key, err))
+
+				continue
+			}
+		}
+
+		if !held {
 			continue
 		}
 
@@ -665,7 +734,9 @@ func (p *Releaser) release(ctx context.Context, key string, r *card.Row, running
 		return nil, false, err
 	}
 
-	tags = p.cfg.Release.Versions(tags)
+	t := p.cfg.Release.For(r.URL)
+
+	tags = t.Versions(tags)
 	if len(tags) == 0 {
 		return p.untagged(ctx, rel, mr, r.MergeSHA)
 	}
@@ -688,7 +759,7 @@ func (p *Releaser) release(ctx context.Context, key string, r *card.Row, running
 		rel.Others = p.cfg.Release.keys(titles, key)
 	}
 
-	f, err := p.flow(ctx, mr.ProjectID)
+	f, err := p.flow(ctx, mr.ProjectID, t)
 	if err != nil || !f.CI {
 		return rel, err == nil, err
 	}
@@ -722,7 +793,9 @@ func (p *Releaser) prodRuns(name string, tags []string, running map[string]map[s
 func (p *Releaser) untagged(ctx context.Context, rel *Release, mr *forge.MergeRequest, sha string) (*Release, bool, error) {
 	var err error
 
-	rel.Next, err = p.nextTag(ctx, mr.ProjectID, false)
+	t := p.cfg.Release.For(rel.URL)
+
+	rel.Next, err = p.nextTag(ctx, mr.ProjectID, t, false)
 	if err != nil || rel.Next != "" {
 		return rel, false, err
 	}
@@ -733,7 +806,7 @@ func (p *Releaser) untagged(ctx context.Context, rel *Release, mr *forge.MergeRe
 	}
 
 	if len(pipelines) == 0 {
-		f, ferr := p.flow(ctx, mr.ProjectID)
+		f, ferr := p.flow(ctx, mr.ProjectID, t)
 		if ferr != nil {
 			return rel, false, ferr
 		}
@@ -865,7 +938,7 @@ func (p *Releaser) deployNote(ctx context.Context, rel *Release, env, status str
 	return true, nil
 }
 
-// mainNote tells the task once how the merge commit's pipeline ended, with the names of its failed jobs.
+// mainNote tells the task once how the merge commit's pipeline ended; a pass with no failed job is info only.
 func (p *Releaser) mainNote(ctx context.Context, rel *Release) (int, error) {
 	if rel.main == nil || slices.Contains(pipelineBusy(), rel.main.Status) {
 		return 0, nil
@@ -883,9 +956,10 @@ func (p *Releaser) mainNote(ctx context.Context, rel *Release) (int, error) {
 		class = classPassed
 	}
 
-	text := fmt.Sprintf("%s main pipeline %s", rel.Name, class) + p.failedJobsNote(ctx, rel, class) + ": " + rel.PipelineURL
+	jobs, known := p.failedJobsNote(ctx, rel, class)
+	text := fmt.Sprintf("%s main pipeline %s", rel.Name, class) + jobs + ": " + rel.PipelineURL
 
-	err = p.watcher.Notify(ctx, rel.Key, text, true)
+	err = p.watcher.Notify(ctx, rel.Key, text, class != classPassed || !known || jobs != "")
 	if err == nil {
 		err = p.host.SetMark(ctx, mark, class)
 	}
@@ -899,11 +973,11 @@ func (p *Releaser) mainNote(ctx context.Context, rel *Release) (int, error) {
 	return 1, nil
 }
 
-// failedJobsNote names the main pipeline's failed jobs, or is empty.
-func (p *Releaser) failedJobsNote(ctx context.Context, rel *Release, class string) string {
+// failedJobsNote names the main pipeline's failed jobs, or is empty; known is false when they could not be read.
+func (p *Releaser) failedJobsNote(ctx context.Context, rel *Release, class string) (note string, known bool) {
 	jobs, err := p.gitlab.FailedJobs(ctx, rel.projectID, rel.main.ID)
 	if err != nil || len(jobs) == 0 {
-		return ""
+		return "", err == nil
 	}
 
 	names := make([]string, 0, len(jobs))
@@ -912,10 +986,10 @@ func (p *Releaser) failedJobsNote(ctx context.Context, rel *Release, class strin
 	}
 
 	if class == classPassed {
-		return " (allowed to fail: " + strings.Join(names, ", ") + ")"
+		return " (allowed to fail: " + strings.Join(names, ", ") + ")", true
 	}
 
-	return " (" + strings.Join(names, ", ") + ")"
+	return " (" + strings.Join(names, ", ") + ")", true
 }
 
 // keys lists the issue keys of commit titles other than own, in first-seen order.
@@ -946,7 +1020,7 @@ func deployClass(status string) string {
 }
 
 // flow is cached for flowTTL: a project rarely gains or loses CI or tags.
-func (p *Releaser) flow(ctx context.Context, projectID int) (flow, error) {
+func (p *Releaser) flow(ctx context.Context, projectID int, t *Tagging) (flow, error) {
 	p.flowsMu.Lock()
 	f, ok := p.flows[projectID]
 	p.flowsMu.Unlock()
@@ -960,12 +1034,12 @@ func (p *Releaser) flow(ctx context.Context, projectID int) (flow, error) {
 		return f, err
 	}
 
-	tags, err := p.gitlab.VersionTags(ctx, projectID, p.cfg.Release.TagPrefix)
+	tags, err := p.gitlab.VersionTags(ctx, projectID, t.TagPrefix)
 	if err != nil {
 		return f, err
 	}
 
-	tags = p.cfg.Release.Versions(tags)
+	tags = t.Versions(tags)
 	f = flow{CI: pipeline != nil, Tags: len(tags) > 0, TagCI: true, at: time.Now()}
 
 	// The newest tag may be a fresh one whose pipeline has not started; the one before it tells.
@@ -1142,13 +1216,13 @@ func status(jobs []forge.Job) string {
 }
 
 // highestTag is the project's highest version tag read now, "" when it has none.
-func (p *Releaser) highestTag(ctx context.Context, projectID int) (string, error) {
-	tags, err := p.gitlab.VersionTags(ctx, projectID, p.cfg.Release.TagPrefix)
+func (p *Releaser) highestTag(ctx context.Context, projectID int, t *Tagging) (string, error) {
+	tags, err := p.gitlab.VersionTags(ctx, projectID, t.TagPrefix)
 	if err != nil {
 		return "", err
 	}
 
-	tags = p.cfg.Release.Versions(tags)
+	tags = t.Versions(tags)
 	if len(tags) == 0 {
 		return "", nil
 	}
@@ -1157,19 +1231,19 @@ func (p *Releaser) highestTag(ctx context.Context, projectID int) (string, error
 }
 
 // nextTag bumps the patch, or the minor, of the highest version tag; "" when the project has none.
-func (p *Releaser) nextTag(ctx context.Context, projectID int, minor bool) (string, error) {
-	top, err := p.highestTag(ctx, projectID)
+func (p *Releaser) nextTag(ctx context.Context, projectID int, t *Tagging, minor bool) (string, error) {
+	top, err := p.highestTag(ctx, projectID, t)
 	if err != nil || top == "" {
 		return "", err
 	}
 
-	return p.cfg.Release.Next(top, minor), nil
+	return t.Next(top, minor), nil
 }
 
 // checkTag refuses a tag that is not a release version above the project's highest; an empty tag passes in a project
 // without version tags.
-func (p *Releaser) checkTag(ctx context.Context, projectID int, tag string) error {
-	top, err := p.highestTag(ctx, projectID)
+func (p *Releaser) checkTag(ctx context.Context, projectID int, t *Tagging, tag string) error {
+	top, err := p.highestTag(ctx, projectID, t)
 	if err != nil {
 		return err
 	}
@@ -1178,12 +1252,12 @@ func (p *Releaser) checkTag(ctx context.Context, projectID int, tag string) erro
 		return nil
 	}
 
-	v := p.cfg.Release.Version(tag)
+	v := t.Version(tag)
 	if v == nil {
 		return fmt.Errorf("%w: %q is not a release version", errRelease, tag)
 	}
 
-	if top != "" && slices.Compare(v, p.cfg.Release.Version(top)) <= 0 {
+	if top != "" && slices.Compare(v, t.Version(top)) <= 0 {
 		return fmt.Errorf("%w: %s is not above the highest tag %s", errRelease, tag, top)
 	}
 
@@ -1193,7 +1267,7 @@ func (p *Releaser) checkTag(ctx context.Context, projectID int, tag string) erro
 // mergeable refuses a draft, an unapproved MR (unless its repo is no_review), a missing (in a project with pipelines),
 // red or stale pipeline, or a head other than sha: GitLab alone would take them.
 func (p *Releaser) mergeable(ctx context.Context, url, sha string) error {
-	mr, err := p.gitlab.MR(ctx, url)
+	mr, err := p.checkedMR(ctx, url)
 	if err != nil {
 		return err
 	}
@@ -1228,6 +1302,27 @@ func (p *Releaser) mergeable(ctx context.Context, url, sha string) error {
 	}
 
 	return nil
+}
+
+// checkedMR rereads an open MR while GitLab has yet to check its mergeability; on an expired wait it is the last read.
+func (p *Releaser) checkedMR(ctx context.Context, url string) (*forge.MergeRequest, error) {
+	for polls := 0; ; polls++ {
+		mr, err := p.gitlab.MR(ctx, url)
+		if err != nil {
+			return nil, err
+		}
+
+		checking := mr.DetailedMergeStatus == "unchecked" || mr.DetailedMergeStatus == "checking"
+		if mr.State != mrOpened || !checking || polls >= p.rebasePolls {
+			return mr, nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%w: waiting for GitLab to check %s: %w", errRelease, url, ctx.Err())
+		case <-time.After(p.rebasePoll):
+		}
+	}
 }
 
 func mergeBlockers(mr *forge.MergeRequest, approvals *forge.Approvals, sha string, noCI, noReview bool) []string {
@@ -1266,7 +1361,8 @@ func mergeBlockers(mr *forge.MergeRequest, approvals *forge.Approvals, sha strin
 	return why
 }
 
-// A rebase waits for GitLab rebaseTries times rebaseEvery; the command already runs in its own goroutine.
+// A rebase and a merge's mergeability check each wait for GitLab rebaseTries times rebaseEvery; the command already
+// runs in its own goroutine.
 const (
 	rebaseEvery = 3 * time.Second
 	rebaseTries = 40
@@ -1274,7 +1370,7 @@ const (
 
 // rebaseFailed leaves a refused rebase to the part holding the MR, else tells the planner of the MR's task.
 func (p *Releaser) rebaseFailed(ctx context.Context, url, failed string) error {
-	err := fmt.Errorf("%w: GitLab could not rebase %s: %s", errRelease, url, failed)
+	err := fmt.Errorf("%w: %w %s: %s", errRelease, ErrRebaseRefused, url, failed)
 
 	held, herr := p.host.RebaseFailed(ctx, url, failed)
 	if held {
@@ -1321,7 +1417,7 @@ func (p *Releaser) tag(ctx context.Context, url string, mr *forge.MergeRequest, 
 		return fmt.Errorf("%w: %s is %s without a merge commit yet", errRelease, url, mr.State)
 	}
 
-	err := p.checkTag(ctx, mr.ProjectID, tag)
+	err := p.checkTag(ctx, mr.ProjectID, p.cfg.Release.For(url), tag)
 	if err != nil {
 		return fmt.Errorf("%s is merged but not tagged: %w", url, err)
 	}

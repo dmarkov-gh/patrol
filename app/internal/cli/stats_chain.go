@@ -32,7 +32,8 @@ type roleFacts struct {
 	tokens, requests, toolCalls int
 }
 
-// printChains prints the landed issues' spend per size, then per role of issues and parts how the rounds >= 2 resumed.
+// printChains prints the landed issues' spend per size, then per role of issues, parts and reviews how the rounds >= 2
+// resumed.
 func (c *StatsCmd) printChains(ctx context.Context, list []launch.Launch, tr *tracker.Store) error {
 	byItem := map[int64][]*launch.Launch{}
 
@@ -56,7 +57,7 @@ func (c *StatsCmd) printChains(ctx context.Context, list []launch.Launch, tr *tr
 			continue
 		case err != nil:
 			return err
-		case item.Kind != tracker.KindIssue && item.Kind != tracker.KindPart:
+		case item.Kind != tracker.KindIssue && item.Kind != tracker.KindPart && item.Kind != tracker.KindReview:
 			continue
 		}
 
@@ -70,14 +71,20 @@ func (c *StatsCmd) printChains(ctx context.Context, list []launch.Launch, tr *tr
 			return err
 		}
 
-		later := laterRounds(steps, why, byItem[id])
+		prefix := ""
 
-		if item.Kind == tracker.KindPart {
-			for i := range later {
-				later[i].role = "part " + later[i].role
-			}
-		} else {
+		switch item.Kind {
+		case tracker.KindPart:
+			prefix = "part "
+		case tracker.KindReview:
+			prefix, steps = "review ", reviewRounds(steps)
+		case tracker.KindIssue:
 			facts = append(facts, issueFacts(&item, steps, byItem[id]))
+		}
+
+		later := laterRounds(steps, why, byItem[id])
+		for i := range later {
+			later[i].role = prefix + later[i].role
 		}
 
 		roles = append(roles, later...)
@@ -116,6 +123,23 @@ func weighted(l *launch.Launch) int {
 	}
 
 	return u.Input + u.CacheCreation + u.Output + int(math.Round(cacheReadWeight*float64(valueOr(u.CacheRead))))
+}
+
+// reviewRounds are a review item's review steps, Round numbered across attempts.
+func reviewRounds(steps []tracker.Step) []tracker.Step {
+	var out []tracker.Step
+
+	for i := range steps {
+		if steps[i].Step != tracker.StepReview {
+			continue
+		}
+
+		s := steps[i]
+		s.Round = len(out) + 1
+		out = append(out, s)
+	}
+
+	return out
 }
 
 // laterRounds are the launches of an item's steps of round >= 2, by the role of their step.

@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"patrol/internal/repotest"
 	"patrol/internal/session"
 )
 
@@ -14,7 +15,7 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	os.Exit(m.Run())
+	os.Exit(repotest.Run(m))
 }
 
 // hermetic sets the process state parallel tests share: no session, no global git config.

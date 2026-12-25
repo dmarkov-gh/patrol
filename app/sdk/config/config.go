@@ -8,6 +8,7 @@ import (
 	"patrol/internal/flow"
 	"patrol/internal/kube"
 	"patrol/internal/lang"
+	"patrol/internal/leader"
 	"patrol/internal/logs"
 	"patrol/internal/queue"
 	"patrol/internal/release"
@@ -33,6 +34,8 @@ type (
 	IssueLimits = flow.IssueLimits
 	// PartLimits are the flow's part limits.
 	PartLimits = flow.PartLimits
+	// StepLimit is a part's or review's step limit.
+	StepLimit = leader.StepLimit
 	// Release is the release settings.
 	Release = release.Settings
 	// Kube is the kube section.

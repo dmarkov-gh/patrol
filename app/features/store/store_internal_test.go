@@ -127,7 +127,8 @@ func (*fakeHost) RefreshCleanup(context.Context) error { return nil }
 
 func (*fakeHost) Reset(context.Context) error { return nil }
 
-// callsClass is the calls class of a module with a 720h call keep, over a database holding calls 31 and 29 days old.
+// callsClass is the calls class of a module with a 720h call keep, over a database holding calls 31 and 29 days old, each
+// with its patrol db query.
 func callsClass(t *testing.T) (*sql.DB, *features.Reclaim, time.Time) {
 	t.Helper()
 
@@ -154,6 +155,12 @@ func callsClass(t *testing.T) (*sql.DB, *features.Reclaim, time.Time) {
 	for _, days := range []int{31, 29} {
 		_, err = db.ExecContext(t.Context(), `INSERT INTO call (at, session, command, verdict, reason) VALUES (?, 'steward', 'ls', 'allow', '')`,
 			now.Add(-time.Duration(days)*24*time.Hour).Unix())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, err = db.ExecContext(t.Context(), `INSERT INTO db_query (target, call_id, sql, at, status)
+			SELECT 'demo', id, 'select 1', at, 'ok' FROM call ORDER BY id DESC LIMIT 1`)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -359,21 +366,23 @@ func TestCallsClassUsesConfiguredKeep(t *testing.T) {
 
 	db, c, now := callsClass(t)
 
-	if got, err := c.Held(t.Context(), now, c.Keep); c.Keep != 720*time.Hour || err != nil || got.Count != 1 {
-		t.Fatalf("keep %s, held %+v, %v; want 720h and the 31-day-old row", c.Keep, got, err)
+	if got, err := c.Held(t.Context(), now, c.Keep); c.Keep != 720*time.Hour || err != nil || got.Count != 2 {
+		t.Fatalf("keep %s, held %+v, %v; want 720h and the 31-day-old call and query", c.Keep, got, err)
 	}
 
 	if _, err := c.Drop(t.Context(), now, c.Keep); err != nil {
 		t.Fatal(err)
 	}
 
-	var left, oldest int64
-	if err := db.QueryRowContext(t.Context(), `SELECT count(*), min(at) FROM call`).Scan(&left, &oldest); err != nil {
-		t.Fatal(err)
-	}
+	for _, table := range []string{"call", "db_query"} {
+		var left, oldest int64
+		if err := db.QueryRowContext(t.Context(), `SELECT count(*), min(at) FROM `+table).Scan(&left, &oldest); err != nil {
+			t.Fatal(err)
+		}
 
-	if left != 1 || oldest < now.Add(-30*24*time.Hour).Unix() {
-		t.Errorf("%d rows left, the oldest at %d; want only the 29-day-old one", left, oldest)
+		if left != 1 || oldest < now.Add(-30*24*time.Hour).Unix() {
+			t.Errorf("%d %s rows left, the oldest at %d; want only the 29-day-old one", left, table, oldest)
+		}
 	}
 }
 

@@ -56,14 +56,35 @@ func kubeBase(kctx, ns string) ([]string, error) {
 	return []string{"kubectl", "--context=" + kctx, "--namespace=" + ns}, nil
 }
 
-// NamespaceArgv is the argv that reads namespace ns of the kube context.
+// NamespaceArgv is the argv that prints the phase and creation time of namespace ns of the kube context.
 func NamespaceArgv(kctx, ns string) ([]string, error) {
 	argv, err := kubeBase(kctx, ns)
 	if err != nil {
 		return nil, err
 	}
 
-	return append(argv[:len(argv)-1], "get", "namespace", ns, "-o", "name"), nil
+	return append(argv[:len(argv)-1], "get", "namespace", ns, "-o", "jsonpath={.status.phase} {.metadata.creationTimestamp}"), nil
+}
+
+// NamespaceState is what the cluster says of a namespace; the zero value is an absent one.
+type NamespaceState struct {
+	Exists, Terminating bool
+	Created             string
+}
+
+// ParseNamespace reads the output of NamespaceArgv.
+func ParseNamespace(out string) NamespaceState {
+	f := strings.Fields(out)
+	if len(f) == 0 {
+		return NamespaceState{}
+	}
+
+	s := NamespaceState{Exists: true, Terminating: f[0] == "Terminating"}
+	if len(f) > 1 {
+		s.Created = f[1]
+	}
+
+	return s
 }
 
 // ExistsArgv is the argv that prints the name of deployment svc of the namespace, and nothing when it is absent.
@@ -124,7 +145,7 @@ func LogsArgv(kctx, ns, svc, since string, tail int, job bool) ([]string, error)
 	}
 
 	if tail < 0 || tail > MaxTail {
-		return nil, bad("tail", strconv.Itoa(tail))
+		return nil, fmt.Errorf("%w (allowed: 1-%d)", bad("tail", strconv.Itoa(tail)), MaxTail)
 	}
 
 	kind := "deploy/"

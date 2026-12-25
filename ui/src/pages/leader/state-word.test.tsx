@@ -19,6 +19,23 @@ describe('StateWord', () => {
   })
 })
 
+describe('a leader with slots taken', () => {
+  const b = testBoard()
+  const card = { ...(b.leaders ?? [])[0], used: 4, busy: 2, running: false }
+  const word = (over: object, inHand = 0) => leaderWord(b, { ...card, ...over }, inHand).state
+
+  it('rests or idles with nothing running, and asks when asking', () => {
+    expect(word({ intake: false, asking: false })).toBe('resting')
+    expect(word({ intake: true, asking: false })).toBe('idle')
+    expect(word({ intake: false, asking: true })).toBe('asks you')
+  })
+
+  it('finishes with the intake off while an item or the leader runs', () => {
+    expect(word({ intake: false }, 1)).toBe('finishing')
+    expect(word({ intake: false, running: true })).toBe('finishing')
+  })
+})
+
 describe('a running leader card', () => {
   it('reads working and poses busy', () => {
     const b = testBoard({ steward: { running: true } })

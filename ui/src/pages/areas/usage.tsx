@@ -34,7 +34,7 @@ function Bar({ w, threshold }: { w: AccountWindow; threshold: number }) {
   const percent = reset ? 0 : Math.round(w.percent)
   const unseen = !reset && !!w.seen_at && now - w.seen_at > UNSEEN_AFTER
   return (
-    <div className="flex min-w-0 items-center gap-2 text-[11.5px]">
+    <div className="flex min-w-0 items-center gap-2 text-meta">
       <span className="w-24 flex-none truncate font-mono text-mute" title={w.name}>
         {windowLabel(w.name)}
       </span>
@@ -112,7 +112,7 @@ function Held({ accounts }: { accounts: AccountUsage[] }) {
         const held = new Map((a.held ?? []).map(h => [h.feature, h.steps]))
         return (
           <RowFrame key={a.profile} lead={<Dot tone="fail" />} title={<PTitle>{a.profile} account</PTitle>}>
-            <div className="flex flex-col gap-0.5 text-[12px]">
+            <div className="flex flex-col gap-0.5 text-12">
               {Object.entries(FEATURES).map(([name, label]) => (
                 <div key={name} className="flex gap-2">
                   <span className="w-20 text-mute">{label}</span>
@@ -145,7 +145,7 @@ export function UsagePanel({ accounts }: { accounts: AccountUsage[] }) {
         )}
       </Section>
       <Held accounts={accounts} />
-      <p className="px-3 py-1 text-[11.5px] text-faint">
+      <p className="px-3 py-1 text-meta text-faint">
         {thresholds.length
           ? `New work waits from ${thresholds.join('/')}% of any window; a rejected limit holds everything until it resets.`
           : 'A rejected limit holds everything until it resets.'}

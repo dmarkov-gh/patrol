@@ -44,7 +44,7 @@ type RouteStep struct {
 func routes() []RouteInfo {
 	return []RouteInfo{
 		{Kind: KindIssue, Steps: []string{StepTriage, StepGroom, StepPlan, StepMockup, StepCode, StepReview, StepDesign, StepChecks}},
-		{Kind: KindPart, Steps: []string{StepPlan, StepCode, StepChecks, StepReview, StepTest, StepMake, StepDraft, StepShip,
+		{Kind: KindPart, Steps: []string{StepPlan, StepCode, StepChecks, StepReview, StepMake, StepDraft, StepTest, StepShip,
 			StepCI, StepTeamReview, StepMerged, StepRollout}},
 		{Kind: KindReview, Steps: []string{StepReview, StepRefute, StepEdit, StepPost}},
 	}
@@ -131,7 +131,8 @@ func WithoutAnswers(steps []Step) []Step {
 func RouteOf(kind Kind, sh *Shape, state State, steps []Step, asks []Ask) []RouteStep {
 	full := shapeRoute(kind, sh)
 	steps = WithoutAnswers(steps)
-	at := currentAt(full, steps, askedStepOf(kind, state, asks))
+	asked := askedStepOf(kind, state, asks)
+	at := currentAt(full, steps, asked)
 
 	out := make([]RouteStep, 0, len(full))
 
@@ -141,6 +142,7 @@ func RouteOf(kind Kind, sh *Shape, state State, steps []Step, asks []Ask) []Rout
 		switch {
 		case routeSkipped(kind, sh, step, steps):
 			rs.Status = RouteSkipped
+		case step == StepTest && asked != "" && testAhead(steps):
 		case state == StateDone || state == StateLanded || k < at:
 			rs.Status = RouteDone
 		case k == at && settled(state):
@@ -153,6 +155,20 @@ func RouteOf(kind Kind, sh *Shape, state State, steps []Step, asks []Ask) []Rout
 	}
 
 	return out
+}
+
+// testAhead says no test step follows the newest code step.
+func testAhead(steps []Step) bool {
+	for k := range slices.Backward(steps) {
+		switch steps[k].Step {
+		case StepTest:
+			return false
+		case StepCode:
+			return true
+		}
+	}
+
+	return true
 }
 
 // currentAt is the index in full of the asked step, else of the newest step; -1 for none.
@@ -196,7 +212,12 @@ func askedStep(asks []Ask) string {
 	return ""
 }
 
+// routeSkipped keeps an issue's step the shape leaves out but that ran, as a raised review does.
 func routeSkipped(kind Kind, sh *Shape, step string, steps []Step) bool {
+	if kind == KindIssue && slices.ContainsFunc(steps, func(s Step) bool { return s.Step == step }) {
+		return false
+	}
+
 	return skipped(kind, sh, step) || foreignSkipped(kind, step, steps)
 }
 
@@ -245,7 +266,7 @@ func partColumn(c *ItemView) string {
 			return ColTodo
 		}
 
-		if c.Waiting.Reason == WaitFeature || c.Waiting.Reason == WaitDevkube {
+		if c.Waiting.Reason == WaitFeature || c.Waiting.Reason == WaitDevkube || c.Waiting.Reason == WaitDeferred {
 			return stepColumn(newest(c.Steps))
 		}
 

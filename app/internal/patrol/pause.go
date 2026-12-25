@@ -172,7 +172,7 @@ func (p *Patrol) syncRest(ctx context.Context) map[string]time.Time {
 	return asleep
 }
 
-// featureState is a feature's state; Asleep is a power stopping it on purpose: live, not ready, held by no check.
+// featureState is a feature's state; Asleep is a power holding it down on purpose: live, not ready, held by no check.
 type featureState struct {
 	Live, Ready, Asleep bool
 	// Hand: the user may start work by hand; ready, or live with only a usage threshold holding it.
@@ -723,6 +723,11 @@ func (p *Patrol) sayTransition(ctx context.Context, name string, was, s featureS
 	jobs := p.networkJobsOf(name)
 	moved := len(jobs) > 0 && was.Live != s.Live
 
+	// The steps the Mac held start now, not at the items job's next period.
+	if !was.Ready && s.Ready && name == p.manifest.OwnerOfJob(dispatch.JobMachine) {
+		p.stepExited()
+	}
+
 	switch {
 	case moved && !s.Live:
 		p.board.Sayf("%s held (%s)", name, s.Holder)
@@ -983,7 +988,7 @@ func checkRows(sts []checks.Status, fs map[string]Feature) []web.CheckRow {
 	return rows
 }
 
-// holder is the check holding the feature back, with its output when a usage check holds it.
+// holder is why the feature is held back: the failing check, with its output when a usage check holds it.
 func (p *Patrol) holder(feature string) string {
 	p.pauseMu.Lock()
 	s := p.feat[feature]
@@ -999,7 +1004,11 @@ func (p *Patrol) holder(feature string) string {
 
 	sts := p.reg.Statuses()
 	for i := range sts {
-		if sts[i].Name == s.Holder && sts[i].Type == checks.TypeUsage && sts[i].Output != "" {
+		switch {
+		case sts[i].Name != s.Holder:
+		case sts[i].Type != checks.TypeUsage:
+			return "check " + s.Holder + " fails"
+		case sts[i].Output != "":
 			return s.Holder + ": " + sts[i].Output
 		}
 	}

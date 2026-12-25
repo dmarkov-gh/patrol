@@ -1302,7 +1302,13 @@ func (s *Store) chipStamps(ctx context.Context, tasks []string) ([]chipStamp, er
 	return out, nil
 }
 
-// PartChipsOf is PartChips of several tasks, by task; a cached part re-reads only its unended steps.
+func dropOutputs(steps []Step) {
+	for k := range steps {
+		steps[k].Output = Output{}
+	}
+}
+
+// PartChipsOf is PartChips of several tasks, by task, its steps without output; a cached part re-reads only its unended steps.
 func (s *Store) PartChipsOf(ctx context.Context, tasks []string) (map[string][]ItemView, error) {
 	out := map[string][]ItemView{}
 	if len(tasks) == 0 {
@@ -1339,6 +1345,7 @@ func (s *Store) PartChipsOf(ctx context.Context, tasks []string) (map[string][]I
 		}
 
 		v.Steps, v.After = slices.Clone(v.Steps), slices.Clone(v.After)
+		dropOutputs(v.Steps)
 		out[v.Task] = append(out[v.Task], v)
 	}
 

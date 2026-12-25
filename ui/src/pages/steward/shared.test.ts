@@ -2,6 +2,7 @@ import { render, renderHook } from '@testing-library/react'
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { RefProposals } from '../../api/tracker'
 import { summed } from '../kit/fixtures'
 import { TEST_NICKS } from '../../fixtures/test-board'
 import { setRegistry } from '../../lib/registry'
@@ -115,6 +116,8 @@ describe('the state label of a waiting issue', () => {
   it('keeps the feature and slot labels', () => {
     expect(stateLabel(waiting('feature', 'jira'))).toBe('waits · jira')
     expect(stateLabel(waiting('slot', ''))).toBe('waits for a slot')
+    expect(stateLabel(waiting('user_action', ''))).toBe('waits for user action')
+    expect(stateLabel(waiting('user_action', RefProposals))).toBe('waits for the proposals to be applied')
   })
 })
 
@@ -366,17 +369,19 @@ describe('a grooming issue', () => {
 describe('a landed issue', () => {
   const landed = row(8, { state: 'landed', stage: 'land' })
 
-  it('reads landed in the done tone', () => {
+  it('reads landed in a tone other than done’s', () => {
     expect(stateLabel(landed)).toBe('landed')
-    expect(stateTone(landed)).toBe('done')
+    expect(stateTone(landed)).toBe('work')
+    expect(stateTone(row(9, { state: 'done' }))).toBe('done')
   })
 
-  it('sits in the Board closed column with the done and wontfix issues, newest first, out of work', () => {
+  it('sits in its own Board column, out of work and closed', () => {
     const done = row(9, { state: 'done', closed_at: 500 })
     const wontfix = row(10, { state: 'wontfix', closed_at: 100 })
     const fresh = { ...landed, closed_at: 900 }
     const cols = boardColumns([wontfix, done, row(3, { state: 'working' }), fresh])
-    expect(cols.closed.map(i => i.id)).toEqual([8, 9, 10])
+    expect(cols.landed.map(i => i.id)).toEqual([8])
+    expect(cols.closed.map(i => i.id)).toEqual([9, 10])
     expect(cols.work.map(i => i.id)).toEqual([3])
   })
 })

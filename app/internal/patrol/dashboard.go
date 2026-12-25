@@ -19,6 +19,7 @@ import (
 	"patrol/internal/dashboard"
 	"patrol/internal/jobrun"
 	"patrol/internal/journal"
+	"patrol/internal/launch"
 	"patrol/internal/leader"
 	"patrol/internal/security"
 	"patrol/internal/session"
@@ -194,6 +195,7 @@ func (p *Patrol) dashboard(ctx context.Context, want web.Want) (d web.Dashboard)
 		}
 
 		web.Lap(&d.Sections, "liveSessions", lap)
+		p.fillLaunches(ctx, &d)
 	}
 
 	p.buildParallel(ctx, &d, now, want, ahead)
@@ -204,13 +206,8 @@ func (p *Patrol) dashboard(ctx context.Context, want web.Want) (d web.Dashboard)
 		p.board.View(func(n *dashboard.Board) { side = n.Leaders })
 
 		lap = time.Now()
-		runs := p.leaderRuns(ctx, &d, want)
 
-		web.Lap(&d.Sections, "leaderRuns", lap)
-
-		lap = time.Now()
-
-		dashboard.FillLeaders(side, &d, runs, func(role string) bool { return p.readIntake().On(ctx, role) })
+		dashboard.FillLeaders(side, &d, func(role string) bool { return p.readIntake().On(ctx, role) })
 		web.Lap(&d.Sections, "FillLeaders", lap)
 
 		p.leaderNext(ctx, &d)
@@ -259,39 +256,6 @@ func (p *Patrol) writerHeld() (web.Section, bool) {
 	return web.Section{Name: "writer held by " + label, Took: took}, true
 }
 
-// leaderRuns are each leader's runs and messages: from d.Areas when the build wanted `areas`, else read here.
-func (p *Patrol) leaderRuns(ctx context.Context, d *web.Dashboard, want web.Want) map[string]dashboard.LeaderRuns {
-	out := map[string]dashboard.LeaderRuns{}
-
-	if want.Has("areas") {
-		for k := range d.Areas {
-			a := &d.Areas[k]
-			out[a.Area.Agent] = dashboard.LeaderRuns{Runs: a.Runs, Messages: a.Messages}
-		}
-
-		return out
-	}
-
-	runs := p.areaRunsOn(p.readDB())
-
-	var errs []error
-
-	for _, role := range leader.Leaders() {
-		list, msgs, err := p.areaBoard().AgentBoardRuns(ctx, runs, role)
-		if err != nil {
-			errs = append(errs, err)
-
-			continue
-		}
-
-		out[role] = dashboard.LeaderRuns{Runs: list, Messages: msgs}
-	}
-
-	p.sectionErr("leader_runs", labeled("leader runs", errors.Join(errs...)))
-
-	return out
-}
-
 // buildParallel runs the three groups at once, each on its own fields of d and its own laps, which it adds in order.
 func (p *Patrol) buildParallel(ctx context.Context, d *web.Dashboard, now time.Time, want web.Want, ahead []web.AheadCommit) {
 	var (
@@ -334,6 +298,10 @@ func (p *Patrol) buildParallel(ctx context.Context, d *web.Dashboard, now time.T
 			p.pullsBoard(ctx, d)
 		}
 
+		if want.Has(keyDeputy) {
+			p.deputyBoard(ctx, d)
+		}
+
 		return nil
 	})
 
@@ -344,7 +312,7 @@ func (p *Patrol) buildParallel(ctx context.Context, d *web.Dashboard, now time.T
 	})
 
 	g.Go(func() error {
-		if wantAny(want, "tasks", "designs", "leaders", "rules") {
+		if wantAny(want, "tasks", "leaders", "rules") {
 			lap := time.Now()
 
 			p.leaderBoard(ctx, d, now, want)
@@ -746,12 +714,40 @@ func (p *Patrol) liveSessions(d *web.Dashboard, live []session.Session) {
 		d.Sessions[i].Call = s.Workspace == ""
 		d.Sessions[i].Item = s.Item
 		d.Sessions[i].Caller = s.Caller
+		d.Sessions[i].Profile = s.Profile
+		d.Sessions[i].SetRemote(&s)
 
 		mdl := p.sessions.Models().AgentProfileOf(s.Name).Model
 		d.Sessions[i].Model, d.Sessions[i].Effort = mdl.Model, mdl.Effort
 
 		p.fillCrew(&d.Sessions[i], &s)
 	}
+}
+
+// fillLaunches sets each session's tokens, and its model where the row has none, from its newest open launch.
+func (p *Patrol) fillLaunches(ctx context.Context, d *web.Dashboard) {
+	if p.db == nil {
+		return
+	}
+
+	lap := time.Now()
+
+	open, err := launch.New(p.readDB()).Open(ctx)
+	p.sectionErr("launches", labeled("launches", err))
+
+	newest := map[string]*launch.Launch{}
+	for i := range open {
+		newest[open[i].Session] = &open[i]
+	}
+
+	for i := range d.Sessions {
+		if l := newest[d.Sessions[i].Name]; l != nil {
+			d.Sessions[i].Tokens = l.Tokens
+			d.Sessions[i].Model = cmp.Or(d.Sessions[i].Model, l.Model)
+		}
+	}
+
+	web.Lap(&d.Sections, "fillLaunches", lap)
 }
 
 func (p *Patrol) fillCrew(row *web.SessionRow, s *session.Session) {
@@ -848,13 +844,6 @@ func (p *Patrol) leaderBoard(ctx context.Context, d *web.Dashboard, now time.Tim
 
 	if wantAny(want, "tasks", "leaders") {
 		err = p.taskCards(ctx, d, list, &st)
-	}
-
-	if want.Has("designs") {
-		var derr error
-
-		d.Designs, derr = p.designViews(ctx, list)
-		p.sectionErr("designs", labeled("designs", derr))
 	}
 
 	if wantAny(want, "leaders", "rules") {

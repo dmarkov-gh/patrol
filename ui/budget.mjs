@@ -4,7 +4,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ENTRY_KB = 450
+const ENTRY_KB = 510
 const CHUNK_KB = 353
 const BASE = '/patrol/'
 

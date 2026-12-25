@@ -80,6 +80,11 @@ func (r *Engine) EndAway(ctx context.Context, st *tracker.Step, i *tracker.Item,
 			e.Found = read(fctx, &step, &item, e.Stop)
 		}
 
+		// A step that outlived a patrol reload has no exit hook.
+		if e.Found.StopErr == nil {
+			r.dropLogImages(bg, &step, r.StepLog(&step))
+		}
+
 		close(e.done)
 
 		if e.late.Load() {

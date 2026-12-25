@@ -1,0 +1,60 @@
+#!/usr/bin/env perl
+# Usage: appkeys CMD... — from the module root, runs CMD with PATROL_APPDIR_<dir>, the content hash of each dir's direct
+# entries, for app/internal/repotest. A dir directly holding a file outside git or a symlink gets no key.
+use strict;
+use warnings;
+use Cwd qw(getcwd);
+use Digest::SHA qw(sha1_hex);
+use Time::HiRes qw(time);
+
+@ARGV or die "usage: appkeys CMD...\n";
+delete @ENV{grep { /^PATROL_APPDIR/ } keys %ENV};
+
+# Taken before anything is read: a file changed later is newer than the keys.
+my $stamp = int(time * 1e6);
+my $tracked = tracked();
+if ($tracked) {
+    my %dirs = ('.' => 1);
+    for my $file (keys %$tracked) {
+        my $dir = $file;
+        $dirs{$dir} = 1 while $dir =~ s{/[^/]*\z}{};
+    }
+    for my $dir (keys %dirs) {
+        my $key = dir_key($dir, $tracked) // next;
+        (my $name = $dir) =~ s/([^A-Za-z0-9])/sprintf '_%02x', ord $1/ge;
+        $ENV{"PATROL_APPDIR_$name"} = $key;
+    }
+    $ENV{PATROL_APPDIRS_ROOT} = getcwd();
+    $ENV{PATROL_APPDIRS} = $stamp;
+}
+exec { $ARGV[0] } @ARGV or die "appkeys: $ARGV[0]: $!\n";
+
+sub tracked {
+    open my $git, '-|', 'git', 'ls-files', '-z' or return;
+    local $/ = "\0";
+    chomp(my @files = <$git>);
+    close $git or return;
+    return { map { $_ => 1 } @files };
+}
+
+sub dir_key {
+    my ($dir, $tracked) = @_;
+    opendir my $dh, $dir or return;
+    my @names = sort grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+    closedir $dh;
+    my $list = '';
+    for my $name (@names) {
+        my $path = $dir eq '.' ? $name : "$dir/$name";
+        my $mode = (lstat $path)[2] // return;
+        if (-d _) {
+            $list .= "dir $name\0";
+            next;
+        }
+        return unless -f _ && $tracked->{$path};
+        open my $fh, '<:raw', $path or return;
+        my $text = do { local $/; <$fh> } // '';
+        close $fh or return;
+        $list .= sprintf "file %s\0%o %d %s\0", $name, $mode, length $text, sha1_hex($text);
+    }
+    return sha1_hex($list);
+}

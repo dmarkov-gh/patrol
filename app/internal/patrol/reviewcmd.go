@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -286,32 +285,4 @@ func ruleList(s string) []string {
 	}
 
 	return strings.Split(s, ",")
-}
-
-// tapAsk answers the item's open ask with the option of action, the user's tap.
-func (p *Patrol) tapAsk(ctx context.Context, id int64, action, text string) error {
-	if err := p.refuseAmended(ctx, id, action); err != nil {
-		return err
-	}
-
-	asks, err := p.tracker.Asks(ctx, id)
-	if err != nil {
-		return err
-	}
-
-	for k := range slices.Backward(asks) {
-		if asks[k].Answered != 0 {
-			continue
-		}
-
-		for _, o := range asks[k].Options {
-			if o.Action == action {
-				_, err = p.tracker.Answer(ctx, asks[k].ID, o.Key, strings.TrimSpace(text))
-
-				return err
-			}
-		}
-	}
-
-	return fmt.Errorf("#%d has no open ask to %s", id, action)
 }

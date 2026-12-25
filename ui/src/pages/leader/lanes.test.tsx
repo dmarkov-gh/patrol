@@ -1,9 +1,14 @@
-import type { ReactNode } from 'react'
+import type { ContextType, ReactNode } from 'react'
 
-import { render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { testBoard } from '../../fixtures/test-board'
 import { Before } from '../../lib/before'
+import { LayoutContext } from '../../lib/panel'
+import { BoardFixture } from '../../lib/store'
+import { RowShare } from '../../scene/row-share'
+import { LaneRow } from './compact'
 import { LANES_MAX, STEP_SLOT, StageLanes, trackOf, type StageLane } from './lanes'
 import { RUN_SLOT } from './run-control'
 
@@ -33,8 +38,7 @@ const many = Array.from({ length: 6 }, (_, n) =>
 )
 
 describe('StageLanes', () => {
-  beforeEach(() => history.replaceState(null, '', '/?wide'))
-  afterEach(() => history.replaceState(null, '', '/'))
+  beforeEach(() => Reflect.set(globalThis, 'innerWidth', 1280))
 
   it('prints no stage label on an unlabeled lane while a real lane keeps its labels', () => {
     const { container } = render(
@@ -42,6 +46,22 @@ describe('StageLanes', () => {
     )
     const rows = [...container.querySelectorAll('div.col-span-full')].map(labelsOf)
     expect(rows).toEqual([[], stages])
+  })
+
+  it('drops the stage labels that no longer fit at a larger text size', () => {
+    Reflect.set(globalThis, 'innerWidth', 480)
+    const labels = (size: string) => {
+      const { container, unmount } = render(
+        <BoardFixture.Provider value={testBoard({ text_size: { size } })}>
+          <StageLanes lanes={[lane('K-1', 1)]} stages={stages} />
+        </BoardFixture.Provider>,
+      )
+      const shown = [...container.querySelectorAll('div.col-span-full')].flatMap(labelsOf)
+      unmount()
+      return shown
+    }
+    expect(labels('default')).toEqual(stages)
+    expect(labels('larger')).not.toEqual(stages)
   })
 
   it('draws neither in the capped lanes and links no +N', () => {
@@ -123,9 +143,63 @@ describe('StageLanes in the new look', () => {
   })
 })
 
+describe('StageLanes in a folded hero', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  const draw = (full?: boolean, share?: ContextType<typeof RowShare>, lanes = many.slice(0, 5)) => {
+    const { container } = render(
+      <LayoutContext.Provider value={{ kind: 'bridge' }}>
+        <RowShare.Provider value={share}>
+          <LaneRow.Provider value="#/tasks/board">
+            <StageLanes mini={!full} full={full} lanes={lanes} stages={stages} />
+          </LaneRow.Provider>
+        </RowShare.Provider>
+      </LayoutContext.Provider>,
+    )
+    return { container, chip: container.querySelector<HTMLElement>('a[href="#/tasks/board"]') }
+  }
+
+  it('draws one chip that links the Board and tells the row its width', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(96)
+    const report = vi.fn()
+    const { container, chip } = draw(false, { share: { chips: 0, heads: 0 }, report, least: 0 })
+    expect(chip?.textContent).toBe('5 in work')
+    expect(chip?.hasAttribute('data-hero-stop')).toBe(true)
+    expect(chip?.classList.contains('t-fail')).toBe(false)
+    expect(container.querySelector('[data-track]')).toBeNull()
+    expect(report).toHaveBeenCalledWith('work', { total: 5, width: 96 })
+  })
+
+  it('opens a card with every item and its track, which its own scroll keeps open', async () => {
+    const { chip } = draw(false, undefined, many)
+    act(() => chip?.focus())
+    const card = await screen.findByRole('tooltip')
+    const rows = [...card.querySelectorAll('[data-lane]')]
+    expect(rows.map(r => r.querySelector('a')?.textContent)).toEqual(many.map(l => l.key))
+    expect(rows.map(r => r.querySelectorAll('[data-track]').length)).toEqual(many.map(() => 1))
+    expect(card.textContent).toContain('Task 5')
+    fireEvent.scroll(card.querySelector('[data-lane]')?.parentElement ?? card)
+    expect(screen.queryByRole('tooltip')).not.toBeNull()
+  })
+
+  it.each<[string, Partial<StageLane>, boolean]>([
+    ['its current step failed', { failed: (_, n) => n === 2 }, true],
+    ['an earlier step failed', { failed: (_, n) => n === 1 }, false],
+    ['its tone is fail', { tone: 'fail' }, true],
+  ])('reads the chip from an item when %s', (_, extra, red) => {
+    const { chip } = draw(false, undefined, [lane('K-0', 2), lane('K-1', 2, extra)])
+    expect(chip?.classList.contains('t-fail')).toBe(red)
+  })
+
+  it('leaves full lanes as they are', () => {
+    const { container, chip } = draw(true)
+    expect(container.querySelectorAll('[data-list-row]')).toHaveLength(5)
+    expect(chip).toBeNull()
+  })
+})
+
 describe('StageLanes in the Compare look', () => {
-  beforeEach(() => history.replaceState(null, '', '/?wide'))
-  afterEach(() => history.replaceState(null, '', '/'))
+  beforeEach(() => Reflect.set(globalThis, 'innerWidth', 1280))
 
   it('draws every lane with its title, grow block and badge in full mode', () => {
     const { container } = render(<StageLanes lanes={many} stages={stages} full />, compare)

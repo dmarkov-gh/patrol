@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"patrol/internal/card"
+	"patrol/internal/features"
 	"patrol/internal/mrwatch"
 	"patrol/internal/tasks"
 	"patrol/internal/tasktracker"
@@ -25,7 +26,14 @@ const (
 	ClassStalled = "stalled"
 )
 
-const labelAwaitMerge = "awaits merge"
+const (
+	labelAwaitMerge  = "awaits merge"
+	labelAwaitReview = "awaits review"
+	// labelApprovalReset is mirrored in ui/src/pages/task/part-route.ts.
+	labelApprovalReset = "approval reset"
+	// statusThreads is GitLab's merge status of an MR with unresolved threads.
+	statusThreads = "discussions_not_resolved"
+)
 
 // stepClasses is the policy: the attention class of a part's current step; a part with no step is away.
 func stepClasses() map[string]string {
@@ -50,26 +58,75 @@ type SidePart struct {
 	MR     string `json:"-"`
 	// Blocked is what keeps the part's MR from merging: "no approval · 4 open threads".
 	Blocked string `json:"blocked,omitempty"`
+	// Tone overrides the step's.
+	Tone string `json:"-"`
 }
 
-// mergeBlock is the reasons an open MR cannot merge yet, joined by " · ", empty when it can.
+// mergeBlock is the reasons an open MR cannot merge yet, joined by " · ", empty when it can; its pipeline alone, if any.
 func mergeBlock(m *mrwatch.MROut) string {
-	var out []string
-
-	if m.Approvals == 0 {
-		out = append(out, "no approval")
+	if label, _ := pipelineState(m); label != "" {
+		return label
 	}
 
-	if m.MergeStatus == "discussions_not_resolved" {
-		word := "threads"
-		if m.Unresolved == 1 {
-			word = "thread"
+	var out []string
+
+	if m.Approvals == 0 && !m.NoReview {
+		label := "no approval"
+		if m.Unapproved {
+			label = labelApprovalReset
 		}
 
-		out = append(out, strconv.Itoa(m.Unresolved)+" open "+word)
+		out = append(out, label)
+	}
+
+	if m.MergeStatus == statusThreads {
+		out = append(out, openThreads(m.Unresolved))
 	}
 
 	return strings.Join(out, " · ")
+}
+
+func openThreads(n int) string {
+	word := "threads"
+	if n == 1 {
+		word = "thread"
+	}
+
+	return strconv.Itoa(n) + " open " + word
+}
+
+// pipelineState is the label and tone of an unfinished or failed MR pipeline, empty otherwise.
+func pipelineState(m *mrwatch.MROut) (label, tone string) {
+	switch deref(m.Pipeline) {
+	case mrwatch.PipelineFailed, "canceled":
+		return "ci failed", features.ToneFail
+	case "created", "waiting_for_resource", "preparing", "pending", "running":
+		return "ci", features.ToneWork
+	}
+
+	return "", ""
+}
+
+// teamState is the label and tone of a part in team review, by what its MR waits for.
+func teamState(m *mrwatch.MROut) (label, tone string) {
+	if m.Draft {
+		return "MR draft", features.ToneYou
+	}
+
+	if label, tone = pipelineState(m); label != "" {
+		return label, tone
+	}
+
+	switch {
+	case m.Unresolved > 0:
+		return openThreads(m.Unresolved), features.ToneTeam
+	case m.Unapproved && m.Approvals == 0 && !m.NoReview:
+		return labelApprovalReset, features.ToneTeam
+	case len(m.Reviewers) == 0 && m.Approvals == 0 && !m.NoReview:
+		return "no reviewer", features.ToneYou
+	}
+
+	return labelAwaitReview, features.ToneTeam
 }
 
 // stepLabel is what the sidebar calls a step: an open merged step is a wait, not a result.
@@ -89,6 +146,7 @@ func NewSidePart(x *tracker.Item, step tracker.NewestStep, now time.Time, stallA
 	switch {
 	case x.State == tracker.StateAsking || x.State == tracker.StateWaiting && x.Waiting.Reason == tracker.WaitUserAction:
 		p.Class = ClassYou
+	case x.State == tracker.StateWaiting && x.Waiting.Reason == tracker.WaitDeferred:
 	case step.Step == "":
 		if x.State != tracker.StateNew && x.State != tracker.StateWaiting {
 			p.Class = ClassWork
@@ -126,9 +184,11 @@ func taskMoved(t *tasks.Task, parts []SidePart, partAsks, pending int) bool {
 
 func movingPart(p *SidePart) bool { return p.Class != ClassAway && p.Class != ClassStalled }
 
-// shownStage is the stage the views show: a done task with a hold is still in release, line saying what it waits on.
-func shownStage(stage string, holds []string) (shown, line string) {
-	if stage != tasks.StageDone || len(holds) == 0 {
+// shownStage is the stage the views show: a done task with a hold, or one whose tick is due, is still in release, line
+// saying what it waits on.
+func shownStage(t *tasks.Task, st *tasktracker.Statuses, holds []string) (shown, line string) {
+	stage := deref(t.Stage)
+	if len(holds) == 0 || stage != tasks.StageDone && !tickDue(t, st, holds) {
 		return stage, ""
 	}
 
@@ -139,8 +199,20 @@ func shownStage(stage string, holds []string) (shown, line string) {
 	return tasks.StageRelease, "release held"
 }
 
-// nextLine is the line of a done task held by open Next items: the user's tick is due.
+// nextLine is the line of a task held by open Next items.
 const nextLine = "tick Next item"
+
+// tickDue says the user's tick of an open Next item is due: the task is closed in Jira, a finished epic, or done in the
+// start status.
+func tickDue(t *tasks.Task, st *tasktracker.Statuses, holds []string) bool {
+	if !nextWaits(holds) {
+		return false
+	}
+
+	status, _ := taskStatus(t, st.Start)
+
+	return st.IsDone(status) || t.EpicFinished(st) || deref(t.Stage) == tasks.StageDone && status == st.Start
+}
 
 // nextWaits says an open Next item holds the task.
 func nextWaits(holds []string) bool {
@@ -152,9 +224,13 @@ func releaseWaits(t *tasks.Task, st *tasktracker.Statuses, holds []string) bool 
 	return releaseOpen(t, st) && len(holds) == 0
 }
 
-// releaseOpen says a task in the done stage still has an open Jira status.
+// releaseOpen says the user's task in the done stage or finished epic still has an open Jira status.
 func releaseOpen(t *tasks.Task, st *tasktracker.Statuses) bool {
-	if deref(t.Stage) != tasks.StageDone || t.Epic || card.IsNoTask(t.Key) {
+	if t.EpicFinished(st) {
+		return true
+	}
+
+	if t.Foreign || deref(t.Stage) != tasks.StageDone || t.Epic || card.IsNoTask(t.Key) {
 		return false
 	}
 

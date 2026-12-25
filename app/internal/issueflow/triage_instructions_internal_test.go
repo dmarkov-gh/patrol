@@ -187,6 +187,38 @@ func TestStepInstructions(t *testing.T) {
 		[]tracker.RepoInstruction{{Target: targetRequest, Repos: []string{"a"}, Text: "stub the client"}})
 }
 
+func TestRoutedFindingFiledOnce(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	part := filePart(t, r, "notes", "S").ID
+	away := contract.Finding{Path: "a.md", Line: 19, Text: "no log line", Routed: "docs"}
+	named := contract.Finding{Path: "b.md", Text: "stale", Routed: "docs", Instruction: 40}
+	other := contract.Finding{Path: "c.go", Text: "their side", Routed: "#9"}
+
+	noErr(t, r.t.SetState(t.Context(), part, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
+
+	for round := range 2 {
+		st, err := r.t.StartStep(t.Context(), part, tracker.StepReview, tracker.RoleReviewer, tracker.Tier{})
+		noErr(t, err)
+
+		out := tracker.Output{Findings: []contract.Finding{away, named, other}}
+		r.RouteAll(t.Context(), &st, tracker.KindPart, &out)
+
+		got := []int64{out.Findings[0].Instruction, out.Findings[1].Instruction, out.Findings[2].Instruction}
+		if want := []int64{1, 40, 0}; !slices.Equal(got, want) {
+			t.Errorf("round %d: instructions %v, want %v", round+1, got, want)
+		}
+
+		_, err = r.t.EndStep(t.Context(), st.ID, &tracker.End{Result: tracker.ResClean, Output: out})
+		noErr(t, err)
+	}
+
+	if want := []string{"docs|a.md:19 — no log line"}; !slices.Equal(stub(r).routed, want) {
+		t.Errorf("routed %q, want %q", stub(r).routed, want)
+	}
+}
+
 func TestInstructAllKeepsResult(t *testing.T) {
 	t.Parallel()
 

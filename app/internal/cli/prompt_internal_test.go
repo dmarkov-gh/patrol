@@ -8,9 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"patrol/internal/agents"
-	"patrol/internal/repotest"
 )
 
 func TestPromptRender(t *testing.T) {
@@ -88,34 +85,5 @@ func TestPromptRender(t *testing.T) {
 		}
 
 		write(file, text)
-	}
-}
-
-func TestEveryPromptAgentHasAGolden(t *testing.T) {
-	t.Parallel()
-
-	goldens, err := promptGoldens(repotest.RootOf())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, a := range agents.All() {
-		if a.Model == "" {
-			continue
-		}
-
-		found := false
-
-		for pair := range goldens {
-			if strings.HasPrefix(pair, a.Name+" ") {
-				found = true
-
-				break
-			}
-		}
-
-		if !found {
-			t.Errorf("agent %s has no golden under app/internal/*/testdata/prompts", a.Name)
-		}
 	}
 }

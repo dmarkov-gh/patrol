@@ -35,7 +35,7 @@ export function Banter({
           <div className="shimmer h-4 w-2/3 rounded" role="status" aria-label={loading} />
         </div>
       )}
-      {error && <div className={clsx(pad, 'text-[13px] text-fail')}>{error}</div>}
+      {error && <div className={clsx(pad, 'text-body text-fail')}>{error}</div>}
       {count > 0 && children ? <ol className={clsx(pad, 'flex flex-col gap-4')}>{children}</ol> : null}
       {more}
       {count === 0 && !loading && <Empty>{empty}</Empty>}

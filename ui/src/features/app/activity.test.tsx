@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { director } from '../../sdk'
 import { testBoard } from '../../sdk/testing'
-import { Activity, ActivityNav, ActivityView, ActivityWidget } from './activity'
+import { Activity, ActivityView, ActivityWidget } from './activity'
 
 import type { DeliveryRow, SubscriptionRow } from '../../sdk'
 
@@ -164,52 +164,29 @@ describe('Activity polling', () => {
 })
 
 describe('the count', () => {
-  it('reads N in work and K stuck in the Activity head and in the ActivityNav head', async () => {
+  it('reads N in work and K stuck in the Activity head', async () => {
     getDeliveries.mockResolvedValue([
       delivery(1, true),
       delivery(2, true),
       delivery(3, false, 'delivered'),
       delivery(4),
     ])
-    render(
-      <>
-        <Activity />
-        <ActivityNav />
-      </>,
-    )
+    render(<Activity />)
 
-    const [head, nav] = screen.getAllByRole('heading', { name: /Activity/ })
+    const head = screen.getByRole('heading', { name: /Activity/ })
     await waitFor(() => expect(head.textContent).toContain('1 in work · 2 stuck'))
-    await waitFor(() => expect(nav.textContent).toContain('1 in work · 2 stuck'))
     expect(head.textContent).not.toContain('open')
     expect(head.querySelector('.t-fail')?.textContent).toBe('2 stuck')
   })
 
   it('drops the stuck part when none is stuck, and reads 0 in work with nothing handed over', async () => {
     getDeliveries.mockResolvedValue([delivery(1)])
-    render(<ActivityNav />)
+    render(<Activity />)
 
     const head = screen.getByRole('heading', { name: /Activity/ })
     await waitFor(() => expect(screen.getByRole('link', { name: /^Deliveries/ }).textContent).toContain('1 open'))
     expect(head.textContent).toContain('0 in work')
     expect(head.textContent).not.toContain('stuck')
-  })
-})
-
-describe('ActivityNav', () => {
-  it('has a head that neither links nor folds over a row per page with its counts', async () => {
-    getDeliveries.mockResolvedValue([delivery(1, true), delivery(2, false, 'delivered')])
-    getSubscriptions.mockResolvedValue([subscription(1, 'failed'), subscription(2, 'open')])
-    render(<ActivityNav />)
-
-    const row = (name: RegExp) => screen.getByRole('link', { name })
-    await waitFor(() => expect(row(/^Deliveries/).textContent).toBe('Deliveries1 stuck · 2 open · 1 in work'))
-    await waitFor(() => expect(row(/^Subscriptions/).textContent).toBe('Subscriptions1 failed · 1 open'))
-    expect(row(/^Events/).textContent).toBe('Events')
-    expect(screen.getAllByRole('link')).toHaveLength(3)
-    expect(screen.queryByRole('button')).toBeNull()
-    expect(screen.getByRole('heading', { name: /Activity/ }).closest('a')).toBeNull()
-    expect(getDeliveries.mock.calls[0][0]).toEqual({})
   })
 })
 

@@ -30,6 +30,8 @@ func doesOf(id string) string {
 		return "Looks for tasks and parts that stand still"
 	case "reviews/stuck":
 		return "Looks for reviews that wait long"
+	case "issues/health", "tasks/health", "reviews/health":
+		return "Checks the board for circles, repeats and idling"
 	}
 
 	return ""

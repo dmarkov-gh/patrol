@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BoardFixture, PairContext } from '../../sdk'
+import { BoardFixture } from '../../sdk'
 import { testBoard } from '../../sdk/testing'
 import { Foreman } from './foreman'
 import { ChatsCard, GroupCard, InProgressCard, JiraCard, LooseCard, ResearchCard, TaskLists } from './tasks'
@@ -60,7 +60,7 @@ vi.mock('../../lib/api', async orig => ({
 
 beforeEach(() => {
   cards.asked = []
-  history.replaceState(null, '', '/?wide')
+  Reflect.set(globalThis, 'innerWidth', 1280)
 })
 afterEach(() => history.replaceState(null, '', '/'))
 
@@ -103,7 +103,7 @@ describe('tasks cards in the grid', () => {
 
 describe('the foreman hero row', () => {
   it('keeps New chat, and Repos chat opens from ⋯', async () => {
-    history.replaceState(null, '', '/')
+    Reflect.set(globalThis, 'innerWidth', 430)
     render(<Foreman q="" setQ={() => {}} />)
     expect(screen.queryByRole('button', { name: 'Repos chat' })).toBeNull()
     expect(screen.getByRole('button', { name: 'New chat' })).toBeTruthy()
@@ -113,27 +113,15 @@ describe('the foreman hero row', () => {
   })
 })
 
-describe('the foreman hero beside a wide tab', () => {
-  it('draws one row per ask and no question block, the row opening its task', () => {
-    history.replaceState(null, '', '/')
+describe('the foreman panel with an ask', () => {
+  it('draws the question block', () => {
+    Reflect.set(globalThis, 'innerWidth', 430)
     const t = board.groups[0].tasks[0]
     t.asks = true
     board.moves?.push({ id: 9, at: 5, kind: 'question', sender: 'K-0', task: 'K-0', text: 'Tag?', options: [] })
-    const show = (paired: boolean) =>
-      render(
-        <PairContext.Provider value={{ paired, wideRoute: 'tasks' }}>
-          <Foreman q="" setQ={() => {}} />
-        </PairContext.Provider>,
-      ).container
     try {
-      expect(show(false).querySelector('[id^="task-move"]')).not.toBeNull()
-      cleanup()
-      const container = show(true)
-      const rows = container.querySelectorAll('[data-ask]')
-      expect([...rows].map(r => r.getAttribute('title'))).toEqual(['K-0 · Tag?'])
-      expect(container.querySelector('[id^="task-move"]')).toBeNull()
-      fireEvent.click(rows[0])
-      expect(location.hash).toBe('#/task/K-0')
+      const { container } = render(<Foreman q="" setQ={() => {}} />)
+      expect(container.querySelector('[id^="task-move"]')).not.toBeNull()
     } finally {
       delete t.asks
       if (board.moves) board.moves.length = 0
@@ -143,7 +131,7 @@ describe('the foreman hero beside a wide tab', () => {
 
 describe('the foreman hero on a surface that is not live', () => {
   it('opens no New chat box and disables the Repos chat row', async () => {
-    history.replaceState(null, '', '/')
+    Reflect.set(globalThis, 'innerWidth', 430)
     const down = testBoard({ features: [{ name: 'tasks', live: false, ready: false, off_by: 'page' }] })
     const Surface = store.surface
     if (!Surface) throw new Error('store not mocked')

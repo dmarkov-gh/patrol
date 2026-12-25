@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { ArrowUpRight, ChevronRight, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, Power, RefreshCw, type LucideIcon } from 'lucide-react'
 
 import { StateWaiting, WaitFeature } from '../../api/tracker'
 import { useAnchorFlash } from '../../app/hooks'
 import { sessionPage } from '../../crew/families'
-import { getFeatureSessions, getJournal, phoneWhy } from '../../lib/api'
+import { getFeatureSessions, MAC_ONLY, phoneWhy } from '../../lib/api'
 import { span } from '../../lib/cards'
+import { fullPhone, onTailnet } from '../../lib/entry'
 import { memberOf } from '../../lib/roster'
 import { href, openKit, useAnchor, usePanel } from '../../lib/route'
 import { setPersistent, useAvailable, useBoard, usePersistent } from '../../lib/store'
@@ -19,14 +20,12 @@ import { Peek } from '../../ui/peek'
 import { Empty } from '../../ui/section'
 import { Switch } from '../../ui/switch'
 import { TabStrip, type TabItem } from '../../ui/tab-strip'
-import { shownRows } from '../../lib/rows'
 import { ShowMore, useShown } from '../../ui/windowed-list'
 import { ToneText } from '../../rows/parts'
 import { Account } from '../areas/usage'
 import { CheckLine, featureDoes, featureTone, featureWord, holderOf } from './checks'
 import { checkAnchor, configAnchor } from './anchors'
 import { KIT_PAGE } from '../../features/page'
-import { POCKET_PAGE } from '../../features/pocket'
 import { NAV } from '../../app/nav'
 import { ControlsTable } from '../../features/issues'
 import { featureCatalog, PinCatalog, SidebarEntries, sidebarPins } from '../../features/pins'
@@ -35,10 +34,12 @@ import { Face } from '../member-face'
 import { runsByMember, type MemberRun } from '../team-data'
 import { Cleanup } from './cleanup'
 import { Load } from '../../features/machine'
-import { DesktopBlock, LANBlock, TailnetBlock } from '../../features/remote'
+import { Mac } from '../../features/os'
+import { ConfirmLine, DesktopBlock, ForgetDevice, LANBlock, PushBlock, TailnetBlock } from '../../features/remote'
 import { Disk, Tables } from '../../features/store'
 import { PowerPanel } from '../../features/docker'
 import { GarageWidget } from '../../features/errors'
+import { ErrLine, EventRows, failure, useJournalPages, type JournalPages } from './feature-events'
 import {
   FeatureIcon,
   featureHref,
@@ -67,16 +68,32 @@ import type { Event } from '../../api/journal'
 import type { Member } from '../../api/roster'
 import type { CheckRow, EndedRow, FeatureRow } from '../../api/web'
 import type { Board, InstructionTarget, Job, Tone } from '../../lib/types'
+import type { DeskAct } from '../../ui/desk'
 
-const jobAnchor = (name: string) => 'job-' + name.replace(/\W+/g, '-')
+export const jobAnchor = (name: string) => 'job-' + name.replace(/\W+/g, '-')
 
 const WORD_TONE: Record<string, Tone> = { live: 'idle', off: 'fail', asleep: 'idle' }
 
-export function Block({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+export function Block({
+  id,
+  title,
+  count,
+  children,
+}: {
+  id?: string
+  title: string
+  count?: number
+  children: ReactNode
+}) {
   const panel = usePanel()
   return (
-    <section aria-label={title} className={clsx('flex min-w-0 flex-col', !panel && 'card overflow-hidden')}>
-      <h2 className="border-b border-line px-3 pt-3 pb-1.5 text-[11px] font-semibold tracking-wide text-mute uppercase">
+    <section
+      id={id}
+      data-sub-block={title}
+      aria-label={title}
+      className={clsx('flex min-w-0 flex-col', !panel && 'card overflow-hidden')}
+    >
+      <h2 className="border-b border-line px-3 pt-3 pb-1.5 text-label font-semibold tracking-wide text-mute uppercase">
         {title}
         {count !== undefined && <span className="ml-2 normal-case tabular-nums">{count}</span>}
       </h2>
@@ -89,7 +106,7 @@ function FeatureChip({ f, role }: { f: FeatureRow; role?: string }) {
   return (
     <a
       href={featureHref(f.name)}
-      className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-raised px-2 text-[12px] hover:bg-hover"
+      className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-raised px-2 text-12 hover:bg-hover"
     >
       <Dot tone={featureTone(f)} />
       <FeatureIcon f={f} className="size-3.5 text-mute" />
@@ -112,7 +129,7 @@ function Chips({
   owner?: string
 }) {
   return (
-    <div className="flex min-w-0 items-start gap-3 border-b border-line px-3 py-2 text-[13px] last:border-b-0">
+    <div className="flex min-w-0 items-start gap-3 border-b border-line px-3 py-2 text-body last:border-b-0">
       <div className="w-20 flex-none pt-1 text-mute">{label}</div>
       <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
         {rows.map(f => (
@@ -121,7 +138,7 @@ function Chips({
             {owner && added?.includes(f.name) && (
               <a
                 href={href(...pageRoute('config')) + '#' + configAnchor(owner, 'needs')}
-                className="text-[11px] text-faint hover:text-accent"
+                className="text-time text-faint hover:text-accent"
               >
                 from config.yml
               </a>
@@ -195,10 +212,11 @@ function CrewMember({
           <Face m={m} runs={runs.length} size={32} />
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[11.5px] text-mute">
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-meta text-mute">
             <a
+              data-list-row
               href={memberHref(role)}
-              className="max-w-full truncate text-[13px] font-medium text-fg after:absolute after:inset-0 hover:text-accent"
+              className="max-w-full truncate text-title font-medium text-fg after:absolute after:inset-0 hover:text-accent"
             >
               {m.nick || m.title}
             </a>
@@ -206,10 +224,10 @@ function CrewMember({
           </span>
           {doing ? (
             <ToneText tone="work">
-              <span className="line-clamp-1 text-[11.5px]">working · {doing}</span>
+              <span className="line-clamp-1 text-meta">working · {doing}</span>
             </ToneText>
           ) : (
-            <span className="line-clamp-1 text-[11.5px] text-mute">{m.what}</span>
+            <span className="line-clamp-1 text-meta text-mute">{m.what}</span>
           )}
         </span>
       </div>
@@ -267,9 +285,11 @@ function CheckGroup({ title, names, b, shown = [] }: { title: string; names: str
   )
 }
 
+export const failingFirst = (jobs: Job[]) =>
+  [...jobs].sort((x, y) => +(jobTone(y) === 'fail') - +(jobTone(x) === 'fail'))
+
 function FeatureJobs({ jobs, b }: { jobs: Job[]; b: Board }) {
-  const sorted = [...jobs].sort((x, y) => +(jobTone(y) === 'fail') - +(jobTone(x) === 'fail'))
-  const { shown, hidden, more } = useShown(sorted, (j, a) => a === jobAnchor(j.name))
+  const { shown, hidden, more } = useShown(failingFirst(jobs), (j, a) => a === jobAnchor(j.name))
   return (
     <Block title="Jobs" count={jobs.length}>
       {shown.map(j => (
@@ -317,7 +337,7 @@ function History({
     const next = all[i + 1]
     const lasted = next ? (first ? 'at least ' : '') + span(next.at - e.at) : 'since'
     return (
-      <div key={e.seq} className="flex items-center gap-3 border-t border-line px-3 py-2 text-[13px] first:border-t-0">
+      <div key={e.seq} className="flex items-center gap-3 border-t border-line px-3 py-2 text-body first:border-t-0">
         <span className="min-w-40 flex-none text-mute tabular-nums" title={fullDate(e.at)}>
           {first && 'since at least '}
           {clockTime(e.at)} · <RowAge ts={e.at} className="text-faint" />
@@ -350,56 +370,6 @@ function History({
 
 type LoadedEnded = { name: string; rows: EndedRow[]; err?: string }
 
-const failure = (e: unknown) => (e instanceof Error ? e.message : String(e))
-
-type JournalPages = ReturnType<typeof useJournalPages>
-
-// The journal's newest page of `query` (oldest first within it) and `older` reads the page before; `more` while the last page was full. No query reads nothing.
-function useJournalPages(query?: string) {
-  const [held, setHeld] = useState<{ query: string; events: Event[]; more: boolean; err?: string }>()
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    if (!query) return
-    const ac = new AbortController()
-    getJournal(new URLSearchParams(`${query}&limit=${shownRows()}`), ac.signal).then(
-      rows => setHeld({ query, events: rows ?? [], more: (rows?.length ?? 0) >= shownRows() }),
-      (e: unknown) => {
-        if (!ac.signal.aborted) setHeld({ query, events: [], more: false, err: failure(e) })
-      },
-    )
-    return () => ac.abort()
-  }, [query])
-  const mine = held?.query === query ? held : undefined
-  const older = () => {
-    const first = mine?.events[0]
-    if (!query || !first) return
-    setBusy(true)
-    getJournal(new URLSearchParams(`${query}&limit=${shownRows()}&before=${first.seq}`)).then(
-      rows => {
-        const full = (rows?.length ?? 0) >= shownRows()
-        setHeld(h => {
-          if (h?.query !== query) return h
-          return { ...h, events: [...(rows ?? []), ...h.events], more: full, err: undefined }
-        })
-        setBusy(false)
-      },
-      (e: unknown) => {
-        setHeld(h => (h?.query === query ? { ...h, err: failure(e) } : h))
-        setBusy(false)
-      },
-    )
-  }
-  return { events: mine?.events, more: !!mine?.more, busy, err: mine?.err, older }
-}
-
-function ErrLine({ err }: { err: string }) {
-  return (
-    <div className="px-3 py-2 text-[12.5px]">
-      <ToneText tone="fail">{err}</ToneText>
-    </div>
-  )
-}
-
 // The values of the feature's settings, each linking its row of the Config page.
 function Settings({ f }: { f: FeatureRow }) {
   const { shown, hidden, more } = useShown(f.settings ?? [])
@@ -410,7 +380,7 @@ function Settings({ f }: { f: FeatureRow }) {
         <a
           key={s.key}
           href={href(...pageRoute('config')) + '#' + configAnchor(f.name, s.key)}
-          className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-[13px] first:border-t-0 hover:bg-hover"
+          className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-body first:border-t-0 hover:bg-hover"
         >
           <span className="flex-none font-mono text-accent">{s.key}</span>
           <span className="min-w-0 flex-1 truncate text-right font-mono" title={s.value}>
@@ -423,69 +393,26 @@ function Settings({ f }: { f: FeatureRow }) {
   )
 }
 
-// An entry covers its own kind; `x.*` every kind starting `x.`.
-const kindMatches = (entry: string, kind: string) =>
-  entry.endsWith('.*') ? kind.startsWith(entry.slice(0, -1)) : entry === kind
-
-// The kinds the feature publishes with their payload keys, a picked one narrowing its last journal events, and the
-// standing subscriptions it holds; `events` replaces the fetch.
+// The kinds the feature publishes with their last journal events, and the standing subscriptions it holds.
 function FeatureEvents({ f, events }: { f: FeatureRow; events?: Event[] }) {
-  const [picked, setPicked] = useState<string>()
-  const kinds = picked ?? f.publishes?.map(p => p.kind).join(',') ?? ''
-  const pages = useJournalPages(
-    events || !kinds ? undefined : new URLSearchParams({ kind: kinds, of: f.name }).toString(),
-  )
-  if (!kinds && !f.hears?.length) return null
-  const given = picked ? events?.filter(e => kindMatches(picked, e.kind)) : events
-  const rows = [...(given ?? pages.events ?? [])].reverse()
+  if (!f.publishes?.length && !f.hears?.length) return null
   return (
     <Block title="Events" count={f.publishes?.length}>
-      {!!f.publishes?.length && (
-        <div className="flex min-w-0 flex-wrap gap-1.5 px-3 py-2">
-          {f.publishes.map(p => (
-            <button
-              key={p.kind}
-              type="button"
-              aria-pressed={picked === p.kind}
-              onClick={() => setPicked(picked === p.kind ? undefined : p.kind)}
-              className={
-                'flex items-baseline gap-1.5 rounded-md border px-1.5 py-0.5 font-mono text-[11.5px] hover:border-accent ' +
-                (picked === p.kind ? 'border-accent bg-hover text-accent' : 'border-line bg-raised')
-              }
-            >
-              {p.kind}
-              {!!p.keys?.length && <span className="text-faint">{p.keys.join(' ')}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-      {!events && pages.err && <ErrLine err={pages.err} />}
-      {rows.map(e => (
-        <div
-          key={e.seq}
-          className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-[13px]"
-          title={fullDate(e.at)}
-        >
-          <span className="flex-none font-mono text-mute">{e.kind}</span>
-          <span className="min-w-0 flex-1 truncate">{e.text}</span>
-          <RowAge ts={e.at} className="flex-none text-[11px] text-faint tabular-nums" />
-        </div>
-      ))}
-      <ShowMore hidden={!events && pages.more ? true : 0} busy={pages.busy} onShow={pages.older} />
+      <EventRows f={f} events={events} />
       {!!f.hears?.length && (
         <>
           <GroupLabel>Hears</GroupLabel>
           {f.hears.map(h => (
             <div
               key={h.kind + ' ' + h.by}
-              className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-[13px]"
+              className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-body"
             >
               <span className="flex-none font-mono">{h.kind}</span>
               <span className="min-w-0 flex-1 truncate text-mute">
                 {h.by === HEAR_AGENTS ? 'agents with jobs' : h.by}
               </span>
               {!!h.match?.length && (
-                <span className="flex-none font-mono text-[11.5px] text-faint">{h.match.join(' ')}</span>
+                <span className="flex-none font-mono text-meta text-faint">{h.match.join(' ')}</span>
               )}
             </div>
           ))}
@@ -525,18 +452,18 @@ function FeatureDeclared({ f }: { f: FeatureRow }) {
           {f.capabilities.map(c => (
             <div
               key={c.name}
-              className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-[13px] first:border-t-0"
+              className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-body first:border-t-0"
             >
               <span className="font-mono">{c.name}</span>
-              {c.dangerous && <span className="text-[11px] text-mute">needs a config grant</span>}
-              {!c.granted && <span className="text-[11px] text-fail">not granted: features.{f.name}.allow</span>}
+              {c.dangerous && <span className="text-time text-mute">needs a config grant</span>}
+              {!c.granted && <span className="text-time text-fail">not granted: features.{f.name}.allow</span>}
             </div>
           ))}
         </Block>
       )}
       {declared(f).map(([title, names]) => (
         <Block key={title} title={title} count={names.length}>
-          <div className="flex min-w-0 flex-wrap gap-1.5 px-3 py-2 font-mono text-[11.5px]">
+          <div className="flex min-w-0 flex-wrap gap-1.5 px-3 py-2 font-mono text-meta">
             {names.map(n => (
               <span key={n} className="rounded-md border border-line bg-raised px-1.5 py-0.5">
                 {n}
@@ -563,13 +490,13 @@ function FeatureAccess({ f }: { f: FeatureRow }) {
           {grants.shown.map(g => (
             <div
               key={g.verb}
-              className="flex min-w-0 flex-col gap-0.5 border-t border-line px-3 py-2 text-[13px] first:border-t-0"
+              className="flex min-w-0 flex-col gap-0.5 border-t border-line px-3 py-2 text-body first:border-t-0"
             >
               <div className="font-mono">
                 {g.verb}
-                {g.group && <span className="ml-2 font-sans text-[11px] text-mute">group</span>}
+                {g.group && <span className="ml-2 font-sans text-time text-mute">group</span>}
               </div>
-              <div className="flex flex-wrap gap-x-3 font-mono text-[11.5px] text-mute">
+              <div className="flex flex-wrap gap-x-3 font-mono text-meta text-mute">
                 {(g.to ?? []).map(to => (
                   <Grantee key={to} to={to} />
                 ))}
@@ -582,7 +509,7 @@ function FeatureAccess({ f }: { f: FeatureRow }) {
             <div
               key={s.agent}
               id={seatAnchor(s.agent)}
-              className="flex min-w-0 flex-col gap-0.5 border-t border-line px-3 py-2 text-[13px] first:border-t-0"
+              className="flex min-w-0 flex-col gap-0.5 border-t border-line px-3 py-2 text-body first:border-t-0"
             >
               <div className="flex items-baseline gap-3">
                 <a href={memberHref(s.agent)} className="font-mono text-accent hover:underline">
@@ -591,8 +518,8 @@ function FeatureAccess({ f }: { f: FeatureRow }) {
               </div>
               {!!s.verbs?.length && (
                 <details>
-                  <summary className="cursor-pointer text-[11.5px] text-mute">{s.verbs.length} verbs</summary>
-                  <div className="font-mono text-[11.5px] break-words text-faint">{s.verbs.join(' · ')}</div>
+                  <summary className="cursor-pointer text-meta text-mute">{s.verbs.length} verbs</summary>
+                  <div className="font-mono text-meta break-words text-faint">{s.verbs.join(' · ')}</div>
                 </details>
               )}
             </div>
@@ -615,7 +542,7 @@ const HEAR_AGENTS = 'agents'
 
 function GroupLabel({ children }: { children: ReactNode }) {
   return (
-    <div className="border-t border-line px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-mute uppercase first:border-t-0">
+    <div className="border-t border-line px-3 pt-2 pb-1 text-label font-semibold tracking-wide text-mute uppercase first:border-t-0">
       {children}
     </div>
   )
@@ -629,7 +556,7 @@ function NowRow({ f, b, name }: { f: FeatureRow; b: Board; name: string }) {
   const to = s ? sessionPage(s, b.rollouts) : jobTo
   const cls = 'min-w-0 flex-1 truncate font-mono'
   return (
-    <div className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-[13px] first:border-t-0">
+    <div className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-body first:border-t-0">
       {to ? (
         <a href={to} className={clsx(cls, 'text-accent hover:underline')}>
           {name}
@@ -637,13 +564,16 @@ function NowRow({ f, b, name }: { f: FeatureRow; b: Board; name: string }) {
       ) : (
         <span className={cls}>{name}</span>
       )}
-      {(s || isJob) && <span className="flex-none text-[11px] text-mute">{s ? s.kind : 'job'}</span>}
+      {(s || isJob) && <span className="flex-none text-time text-mute">{s ? s.kind : 'job'}</span>}
     </div>
   )
 }
 
 // The feature's sessions of the last day and the fetch's failure; `ended` replaces the fetch.
-function useFeatureSessions(name: string, ended?: EndedRow[]): { ended: EndedRow[]; err?: string } {
+export function useFeatureSessions(
+  name: string,
+  ended?: EndedRow[],
+): { ended: EndedRow[]; err?: string; loading?: boolean } {
   const [loaded, setLoaded] = useState<LoadedEnded>()
   useEffect(() => {
     if (ended) return
@@ -658,7 +588,7 @@ function useFeatureSessions(name: string, ended?: EndedRow[]): { ended: EndedRow
   }, [name, ended])
   if (ended) return { ended }
   const mine = loaded?.name === name ? loaded : undefined
-  return { ended: mine?.rows ?? [], err: mine?.err }
+  return { ended: mine?.rows ?? [], err: mine?.err, loading: !mine }
 }
 
 // Every member of the feature, then what runs for it now and the sessions of the last day.
@@ -688,12 +618,12 @@ export function FeatureCrew({ f, b, ended = [], err }: { f: FeatureRow; b: Board
           {last.shown.map(r => (
             <div
               key={r.name + ':' + r.at}
-              className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-[13px] first:border-t-0"
+              className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-body first:border-t-0"
             >
               <span className="min-w-0 flex-1 truncate font-mono">{r.name}</span>
               <span className="flex-none text-mute">{r.kind}</span>
               {(r.task || r.item) && <span className="flex-none text-mute">{r.task || r.item}</span>}
-              <RowAge ts={r.at} className="flex-none text-[11px] text-faint tabular-nums" />
+              <RowAge ts={r.at} className="flex-none text-time text-faint tabular-nums" />
             </div>
           ))}
           <ShowMore hidden={last.hidden} onShow={last.more} />
@@ -723,8 +653,8 @@ const inCmux = () => new URLSearchParams(location.search).get('in') === 'cmux'
 
 type PageLink = { id: string; label: string; meta: string; icon: LucideIcon; route: string[] }
 
-// The UI kit and pocket pages have no header, so their rows open them apart from the panel.
-const APART_PAGES = new Set([KIT_PAGE, POCKET_PAGE])
+// The UI kit page has no header, so its row opens it apart from the panel.
+const APART_PAGES = new Set([KIT_PAGE])
 
 function PageRow({ page: { id, label, meta, icon: Icon, route } }: { page: PageLink }) {
   const apart = APART_PAGES.has(id)
@@ -741,8 +671,8 @@ function PageRow({ page: { id, label, meta, icon: Icon, route } }: { page: PageL
     >
       <Icon className="size-4 flex-none text-mute" />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px]">{label}</span>
-        <span className="block truncate text-[11.5px] text-mute">{meta}</span>
+        <span className="block truncate text-body">{label}</span>
+        <span className="block truncate text-meta text-mute">{meta}</span>
       </span>
       {apart ? (
         <ArrowUpRight className="size-3.5 flex-none text-faint" />
@@ -791,12 +721,12 @@ function FeatureHolds({ b, f }: { b: Board; f: FeatureRow }) {
     <Block title="Holds">
       {parts.length > 0 && (
         <div>
-          <div className="px-3 pt-2 text-[11.5px] text-mute">Parts waiting · {parts.length}</div>
+          <div className="px-3 pt-2 text-meta text-mute">Parts waiting · {parts.length}</div>
           {parts.map(({ task, part }) => (
             <a
               key={part.id}
               href={partTo(task, part)}
-              className="flex min-w-0 items-baseline gap-2 px-3 py-1.5 text-[13px] hover:bg-hover"
+              className="flex min-w-0 items-baseline gap-2 px-3 py-1.5 text-body hover:bg-hover"
             >
               <span className="flex-none font-mono text-mute">{task}</span>
               <span className="min-w-0 flex-1 truncate">{part.title}</span>
@@ -807,7 +737,7 @@ function FeatureHolds({ b, f }: { b: Board; f: FeatureRow }) {
       {account && (
         <div className="border-t border-line first:border-t-0">
           <Account a={account} />
-          <div className="flex items-center gap-2 px-3 pb-2 text-[12px]">
+          <div className="flex items-center gap-2 px-3 pb-2 text-12">
             {steps > 0 && (
               <span className="t-fail tone">
                 {steps} {steps === 1 ? 'step waits' : 'steps wait'}
@@ -823,7 +753,7 @@ function FeatureHolds({ b, f }: { b: Board; f: FeatureRow }) {
   )
 }
 
-type FeatureTab = { id: string; label: string; count?: number; body: ReactNode }
+export type FeatureTab = { id: string; label: string; count?: number; body: ReactNode }
 
 type Feed = { transitions?: Event[]; history?: JournalPages; events?: Event[]; ended?: EndedRow[]; err?: string }
 
@@ -834,12 +764,12 @@ function FeatureTargets({ targets }: { targets: InstructionTarget[] }) {
       {targets.map(t => (
         <li key={t.id} className="card flex flex-col gap-1.5 px-4 py-3">
           <div className="flex items-center gap-2">
-            <span className="text-[13px] font-medium">{t.title}</span>
-            <span className="font-mono text-[11.5px] text-faint">{t.id}</span>
+            <span className="text-title font-medium">{t.title}</span>
+            <span className="font-mono text-meta text-faint">{t.id}</span>
             <a
               href={href('patrol', 'instructions')}
               onClick={() => setPersistent('patrol:instructions:target-id', t.id)}
-              className="ml-auto text-[12px] text-accent hover:underline"
+              className="ml-auto text-12 text-accent hover:underline"
             >
               Instructions
             </a>
@@ -852,7 +782,7 @@ function FeatureTargets({ targets }: { targets: InstructionTarget[] }) {
 }
 
 // The feature's lists in tab order: Plugins (of the plugins feature), Crew,Checks, Jobs, Access, Pages (over one), Pins, Sidebar, History, Targets, Events, Settings, inline pages.
-function featureTabs(f: FeatureRow, b: Board, jobs: Job[], feed: Feed = {}): FeatureTab[] {
+export function featureTabs(f: FeatureRow, b: Board, jobs: Job[], feed: Feed = {}): FeatureTab[] {
   const tabs: FeatureTab[] = []
   if (f.name === 'plugins') {
     const list = b.plugins ?? []
@@ -942,7 +872,7 @@ function featureTabs(f: FeatureRow, b: Board, jobs: Job[], feed: Feed = {}): Fea
   return tabs
 }
 
-function anchorTab(anchor: string) {
+export function anchorTab(anchor: string) {
   if (anchor.startsWith('check-')) return 'checks'
   if (anchor.startsWith('job-')) return 'jobs'
   if (anchor.startsWith('seat-')) return 'access'
@@ -991,17 +921,73 @@ export function dependantsOf(features: FeatureRow[], name: string): string[] {
   return [...out]
 }
 
-function TurnOff({ name, held, track }: { name: string; held: string[]; track?: boolean }) {
+// Turning remote off shuts the phone's own entry, which only the Mac turns back on.
+const macOnly = (name: string) => name === 'remote' && onTailnet()
+
+const offConfirm = (name: string, held: string[]) =>
+  held.length ? 'Turn off ' + name + ' and hold ' + held.join(', ') : 'Turn off ' + name
+
+const updates = (f: FeatureRow, b: Board) => f.name === 'plugins' && !f.off_by && !!b.plugins?.some(isBehind)
+
+// The switch of the feature and the plugins' update in a desk's menu.
+export function featureActs(f: FeatureRow, b: Board): DeskAct[] {
+  const icon = <Power className="size-3.5" />
+  const acts: DeskAct[] = []
+  if (f.off_by === f.name)
+    acts.push({ label: 'Turn on ' + f.name, letter: 'x', icon, cmd: 'feature', args: { state: 'on', name: f.name } })
+  else if (!f.off_by && f.switch)
+    acts.push({
+      label: 'Turn off ' + f.name,
+      letter: 'x',
+      icon,
+      cmd: 'feature',
+      args: { state: 'off', name: f.name },
+      confirm: offConfirm(f.name, dependantsOf(b.features ?? [], f.name)),
+      disabled: macOnly(f.name) ? MAC_ONLY : undefined,
+    })
+  if (updates(f, b))
+    acts.push({
+      label: 'Update the marketplaces',
+      letter: 'p',
+      icon: <RefreshCw className="size-3.5" />,
+      cmd: 'plugins',
+    })
+  return acts
+}
+
+// With a `cue` the button is the one the `p` key of the columns presses.
+export const PluginsUpdate = ({ f, b, cue }: { f: FeatureRow; b: Board; cue?: ReactNode }) => {
+  if (!updates(f, b)) return null
+  const button = <Cmd cmd="plugins" label="Update" cue={cue} title="Update the marketplaces" />
+  // `cue` is false where key hints are hidden; the key still presses.
+  return cue === undefined ? button : <span data-press="p">{button}</span>
+}
+
+export function TurnOff({
+  name,
+  held,
+  track,
+  cue,
+}: {
+  name: string
+  held: string[]
+  track?: boolean
+  cue?: ReactNode
+}) {
   const [armed, setArmed] = useState(false)
+  const mac = macOnly(name)
   return (
     <Cmd
       cmd="feature"
       track={track}
       args={{ state: 'off', name }}
+      inert={mac}
+      title={mac ? MAC_ONLY : undefined}
       label={armed ? 'Confirm' : 'Turn off'}
-      confirm={held.length ? 'Turn off ' + name + ' and hold ' + held.join(', ') : 'Turn off ' + name}
+      cue={cue}
+      confirm={offConfirm(name, held)}
       onArm={setArmed}
-      className="w-18 flex-none justify-center"
+      className={clsx(cue ? 'w-27' : 'w-18', 'flex-none justify-center')}
     />
   )
 }
@@ -1016,7 +1002,7 @@ function SwitchRow({ f, held, lead }: { f: FeatureRow; held: string[]; lead: Rea
     <div className="flex min-w-0 items-center gap-2 border-t border-line px-3 py-2 first:border-t-0">
       <div className="min-w-0 flex-1">
         {lead}
-        {note && <div className="text-[11.5px] text-mute">{note}</div>}
+        {note && <div className="text-meta text-mute">{note}</div>}
       </div>
       {!by && f.off_by && <Cmd cmd="feature" args={{ state: 'on', name: f.name }} label="Turn on" track={false} />}
       {!f.off_by && f.switch && <TurnOff name={f.name} held={held} track={false} />}
@@ -1033,7 +1019,7 @@ function BlockSwitch({ f }: { f: FeatureRow }) {
   const { ok, reason } = useAvailable()
   const why = reason ?? phoneWhy('feature')
   return (
-    <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-[13px]">
+    <div className="flex items-center gap-2 border-b border-line px-3 py-2 text-body">
       <span className="min-w-0 flex-1 truncate">Show the {f.name} block</span>
       <Switch
         small
@@ -1057,7 +1043,7 @@ export function FeatureSwitch({ f, features, lead }: { f: FeatureRow; features: 
   if (lead) return <SwitchRow f={f} held={dependantsOf(features, f.name)} lead={lead} />
   if (f.off_by && f.off_by !== f.name)
     return (
-      <div className="t-idle mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--t)]/40 px-3 py-2 text-[12.5px] text-mute">
+      <div className="t-idle mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--t)]/40 px-3 py-2 text-12h text-mute">
         <span className="flex-1">
           Off because you turned off{' '}
           <a href={featureHref(f.off_by)} className="text-fg hover:underline">
@@ -1068,7 +1054,7 @@ export function FeatureSwitch({ f, features, lead }: { f: FeatureRow; features: 
     )
   if (f.off_by)
     return (
-      <div className="t-idle mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--t)]/40 px-3 py-2 text-[12.5px] text-mute">
+      <div className="t-idle mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--t)]/40 px-3 py-2 text-12h text-mute">
         <span className="flex-1">
           Turned off by you
           {dependantsOf(features, f.name).length > 0 && ' · holds ' + dependantsOf(features, f.name).join(', ')}
@@ -1079,10 +1065,106 @@ export function FeatureSwitch({ f, features, lead }: { f: FeatureRow; features: 
   if (!f.switch) return null
   const held = dependantsOf(features, f.name)
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-2 text-[12.5px] text-mute">
+    <div className="mb-2 flex flex-wrap items-center gap-2 text-12h text-mute">
       <TurnOff name={f.name} held={held} />
       {held.length > 0 && <span data-holds>Turning it off holds {held.join(', ')}</span>}
     </div>
+  )
+}
+
+// The feature's state word, role and how long it is in the state.
+export const featureMeta = (f: FeatureRow, b: Board): ReactNode[] => [
+  <ToneText key="w" tone={f.ready ? undefined : featureTone(f)}>
+    {featureWord(f, b.checks ?? [])}
+  </ToneText>,
+  f.role ? f.role + ' · ' + f.name : null,
+  f.since ? <RowAge key="a" ts={f.since} /> : null,
+]
+
+export const ErrorsGo = () => (
+  <>
+    Errors go to{' '}
+    <a href={memberHref('mechanic')} className="text-accent hover:underline">
+      mechanic
+    </a>
+  </>
+)
+
+// What holds a feature that is not ready and what waits for it.
+export function NotReady({ f, b }: { f: FeatureRow; b: Board }) {
+  if (f.ready || f.off_by) return null
+  return (
+    <div className={clsx('t-' + featureTone(f), 'rounded-lg border border-[var(--t)]/40 px-3 py-2 text-12h')}>
+      <span className="text-[var(--t)]">{holderOf(f, b.checks ?? []) || featureWord(f, b.checks ?? [])}</span>
+      <span className="text-mute"> · {featureDoes(f)}</span>
+    </div>
+  )
+}
+
+// The feature's blocks beside its tabs: this phone, the Mac, its cascade, sub-features, holds, its one page and power.
+export function FeatureBlocks({ f, b }: { f: FeatureRow; b: Board }) {
+  const features = b.features ?? []
+  const needs = features.filter(x => f.needs?.includes(x.name))
+  const subs = features.filter(x => x.parent === f.name)
+  const neededBy = features.filter(x => f.needed_by?.includes(x.name) && x.parent !== f.name)
+  const parent = features.find(x => x.name === f.parent)
+  const pages = ownedPages(f)
+  return (
+    <>
+      {f.name === 'remote' && fullPhone() && (
+        <Block title="This phone">
+          {/* On the LAN PushBlock draws nothing, and the next one's border would double the title's. */}
+          <div className="[&>:first-child]:border-t-0">
+            <PushBlock />
+            <ForgetDevice>
+              <ConfirmLine />
+            </ForgetDevice>
+          </div>
+        </Block>
+      )}
+      {f.name === 'os' && (
+        <Block title="Mac">
+          <Mac view={b.awake} waits={dependantsOf(features, f.name)} />
+        </Block>
+      )}
+      {(parent || needs.length > 0 || neededBy.length > 0) && (
+        <Block title="Cascade">
+          {parent && <Chips label="Parent" rows={[parent]} />}
+          {needs.length > 0 && (
+            <Chips label="Needs" rows={needs} roles={f.need_roles} added={f.needs_added} owner={f.name} />
+          )}
+          {neededBy.length > 0 && <Chips label="Needed by" rows={neededBy} />}
+        </Block>
+      )}
+      {subs.length > 0 && (
+        <Block title="Sub-features" count={subs.length}>
+          {subs.map(s => {
+            const why = holderOf(s, b.checks ?? [])
+            return (
+              <a
+                key={s.name}
+                href={featureHref(s.name)}
+                className="flex min-w-0 items-center gap-2 border-b border-line px-3 py-2 text-body last:border-b-0 hover:bg-hover"
+              >
+                <Dot tone={featureTone(s)} />
+                <FeatureIcon f={s} className="size-3.5 flex-none text-mute" />
+                <span className="truncate">{s.name}</span>
+                <span className="text-mute">{featureWord(s, b.checks ?? [])}</span>
+                {why && <span className="truncate text-faint">{why}</span>}
+              </a>
+            )
+          })}
+        </Block>
+      )}
+      <FeatureHolds b={b} f={f} />
+      {pages.rows.length === 1 && <PageRows rows={pages.rows} />}
+      <LocalPage f={f} b={b} />
+      {b.power?.units.some(u => u.name === f.name) && (
+        <Block title="Power">
+          <PowerPanel b={b} name={f.name} />
+        </Block>
+      )}
+    </>
   )
 }
 
@@ -1113,13 +1195,7 @@ export function FeaturePage({
       </div>
     )
   const tone = featureTone(f)
-  const needs = features.filter(x => f.needs?.includes(x.name))
-  const subs = features.filter(x => x.parent === f.name)
-  const neededBy = features.filter(x => f.needed_by?.includes(x.name) && x.parent !== f.name)
-  const parent = features.find(x => x.name === f.parent)
   const jobs = featureJobs(f, b)
-  const pages = ownedPages(f)
-  const why = holderOf(f, b.checks ?? [])
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className={clsx(panel && 'px-3 pt-2')}>
@@ -1131,80 +1207,24 @@ export function FeaturePage({
               className={clsx('t-' + tone, 'size-4 flex-none', f.ready ? 'text-faint' : 'text-[var(--t)]')}
             />
           }
-          meta={
-            <HeadChips
-              items={[
-                <ToneText key="w" tone={f.ready ? undefined : tone}>
-                  {featureWord(f)}
-                </ToneText>,
-                f.role ? f.role + ' · ' + f.name : null,
-                f.since ? <RowAge key="a" ts={f.since} /> : null,
-              ]}
-            />
-          }
-          right={
-            f.name === 'plugins' &&
-            !f.off_by &&
-            b.plugins?.some(isBehind) && <Cmd cmd="plugins" label="Update" title="Update the marketplaces" />
-          }
+          meta={<HeadChips items={featureMeta(f, b)} />}
+          right={updates(f, b) && <PluginsUpdate f={f} b={b} />}
         />
-        {f.what && <p className="pb-2 text-[12.5px] text-mute">{f.what}</p>}
+        {f.what && <p className="pb-2 text-12h text-mute">{f.what}</p>}
         {!f.expert && (
-          <p className="pb-2 text-[12.5px] text-mute">
-            Errors go to{' '}
-            <a href={memberHref('mechanic')} className="text-accent hover:underline">
-              mechanic
-            </a>
+          <p className="pb-2 text-12h text-mute">
+            <ErrorsGo />
           </p>
         )}
-        <div className="pb-2">
-          <Gates f={f} b={b} />
-        </div>
-        <FeatureSwitch f={f} features={features} />
-        {!f.ready && !f.off_by && (
-          <div className={clsx('t-' + tone, 'rounded-lg border border-[var(--t)]/40 px-3 py-2 text-[12.5px]')}>
-            <span className="text-[var(--t)]">{why || featureWord(f)}</span>
-            <span className="text-mute"> · {featureDoes(f)}</span>
+        <div data-sub-block="State">
+          <div className="pb-2">
+            <Gates f={f} b={b} />
           </div>
-        )}
+          <FeatureSwitch f={f} features={features} />
+        </div>
+        <NotReady f={f} b={b} />
       </div>
-      {(parent || needs.length > 0 || neededBy.length > 0) && (
-        <Block title="Cascade">
-          {parent && <Chips label="Parent" rows={[parent]} />}
-          {needs.length > 0 && (
-            <Chips label="Needs" rows={needs} roles={f.need_roles} added={f.needs_added} owner={f.name} />
-          )}
-          {neededBy.length > 0 && <Chips label="Needed by" rows={neededBy} />}
-        </Block>
-      )}
-      {subs.length > 0 && (
-        <Block title="Sub-features" count={subs.length}>
-          {subs.map(s => {
-            const why = holderOf(s, b.checks ?? [])
-            return (
-              <a
-                key={s.name}
-                href={featureHref(s.name)}
-                className="flex min-w-0 items-center gap-2 border-b border-line px-3 py-2 text-[13px] last:border-b-0 hover:bg-hover"
-              >
-                <Dot tone={featureTone(s)} />
-                <FeatureIcon f={s} className="size-3.5 flex-none text-mute" />
-                <span className="truncate">{s.name}</span>
-                <span className="text-mute">{featureWord(s)}</span>
-                {why && <span className="truncate text-faint">{why}</span>}
-              </a>
-            )
-          })}
-        </Block>
-      )}
-      <FeatureHolds b={b} f={f} />
-      {pages.rows.length === 1 && <PageRows rows={pages.rows} />}
-      <LocalPage f={f} b={b} />
-      {b.power?.units.some(u => u.name === f.name) && (
-        <Block title="Power">
-          <PowerPanel b={b} name={f.name} />
-        </Block>
-      )}
+      <FeatureBlocks f={f} b={b} />
       <FeatureTabs
         f={f}
         b={b}

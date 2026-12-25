@@ -197,8 +197,9 @@ func TestWatchAttention(t *testing.T) {
 		{Item: question, Step: StepCode, Result: ResQuestion, Minutes: 20},
 		{Item: stopped, Run: RunStop},
 	})
-	wantRows(t, "needs you", w.NeedsYou, []WatchProblem{{Item: done, Minutes: 15, Text: "needs you: stands"}})
-	wantRows(t, "stale", w.Stale, []WatchNew{{Item: stale, Minutes: 120}})
+	wantRows(t, "needs you", w.NeedsYou,
+		[]WatchProblem{{Item: done, Minutes: 15, Text: "needs you: stands", At: now.Add(-15 * time.Minute).Unix()}})
+	wantRows(t, "stale", w.Stale, []WatchNew{{Item: stale, Minutes: 120, At: now.Add(-2 * time.Hour).Unix()}})
 	wantRows(t, "comments", w.Comments,
 		[]WatchComment{{ID: open, Item: stale, State: StateNew, Minutes: 12, Text: "open one"}})
 
@@ -207,6 +208,24 @@ func TestWatchAttention(t *testing.T) {
 	if got := watchOf(t, s, now).Attention; len(got) != 4 || got[1].Item != blocked || got[1].Result != ResBlocked {
 		t.Errorf("blocked: %+v", got)
 	}
+}
+
+func TestWatchNewAgeFromReturn(t *testing.T) {
+	t.Parallel()
+
+	s, at, now := watchClock(t)
+
+	at(3 * time.Hour)
+
+	id := file(t, s, "waited")
+	noErr(t, s.SetState(t.Context(), id, RolePatrol, StateWaiting, Waiting{Reason: WaitDep, Ref: "x"}))
+
+	at(0)
+	noErr(t, s.SetState(t.Context(), id, RolePatrol, StateNew, Waiting{}))
+
+	wantRows(t, "just returned", watchOf(t, s, now).Stale, []WatchNew{})
+	wantRows(t, "an hour later", watchOf(t, s, now.Add(61*time.Minute)).Stale,
+		[]WatchNew{{Item: id, Minutes: 61, At: now.Unix()}})
 }
 
 func TestAskByID(t *testing.T) {

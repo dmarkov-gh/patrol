@@ -44,8 +44,8 @@ function Party({ label, who }: { label: string; who: string }) {
     <div className="flex min-w-0 items-center gap-2">
       {kind ? <MemberHead kind={kind} name={name === 'user' ? 'you' : name} /> : <Dot tone="idle" />}
       <div className="flex min-w-0 flex-col leading-tight">
-        <span className="truncate font-mono text-[12.5px]">{name}</span>
-        <span className="flex items-baseline gap-1.5 text-[11px] text-mute">
+        <span className="truncate font-mono text-12h">{name}</span>
+        <span className="flex items-baseline gap-1.5 text-time text-mute">
           {label}
           {run?.[1] === 'area' && <RecordLink kind="run" id={run[3]} href={recordHref('area_run', run[3])} bare />}
           {run?.[1] === 'ask' && <span className="font-mono">ask {run[3]}</span>}
@@ -78,7 +78,7 @@ function Highlighted({ text }: { text: string }) {
   }
   out.push(text.slice(last))
   return (
-    <pre className="m-0 min-w-0 rounded-md bg-hover/60 px-3 py-2 font-mono text-[12px] break-all whitespace-pre-wrap">
+    <pre className="m-0 min-w-0 rounded-md bg-hover/60 px-3 py-2 font-mono text-12 break-all whitespace-pre-wrap">
       {out.map((x, i) => (
         <Fragment key={i}>{x}</Fragment>
       ))}
@@ -103,7 +103,7 @@ const jsonOf = (v: unknown): string | undefined => {
 function Labeled({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-[11px] text-mute">{label}</span>
+      <span className="text-time text-mute">{label}</span>
       {children}
     </div>
   )
@@ -148,7 +148,7 @@ export function deliveryView(rec: RecordView) {
         ))}
       </div>
       {(body || blocks) && (
-        <div className="min-w-0 rounded-md border border-line px-3 py-2 text-[13px]">
+        <div className="min-w-0 rounded-md border border-line px-3 py-2 text-body">
           <Blocks blocks={blocks} fallback={body} issueLinks />
         </div>
       )}
@@ -241,7 +241,7 @@ export function Timeline({ rec }: { rec: RecordView }) {
             key={s.label}
             aria-current={i === current ? 'step' : undefined}
             className={clsx(
-              'flex min-w-0 items-center gap-3 px-4 py-1.5 text-[12px]',
+              'flex min-w-0 items-center gap-3 px-4 py-1.5 text-12',
               !passed(s) && 'text-mute',
               i === current && 'bg-hover/60 text-fg',
               s.fail && 'text-fail',

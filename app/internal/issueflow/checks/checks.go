@@ -55,6 +55,10 @@ type Host interface {
 	Holders(ctx context.Context) (n int, list string)
 	// ReloadPending says a reload that would cut main's run is pending.
 	ReloadPending() bool
+	// Hot says the Mac is near or over its temperature limit.
+	Hot(ctx context.Context) bool
+	// DockerUp starts docker and waits until it answers; its error is a docker that stays down.
+	DockerUp(ctx context.Context) error
 }
 
 // Checks runs the check commands over the engine and keeps main's runs.
@@ -79,6 +83,8 @@ type Checks struct {
 	warmed    map[string]bool       // main heads whose app checks ran warm, true: the page's too; under mainMu
 	warmAgain map[string]bool       // the main heads queued again after a signalled run; under mainMu
 
+	places places
+
 	mu           sync.Mutex
 	warmDue      bool      // a warm run of main is due; under mu
 	warmUI       bool      // a page run is still owed to the next warm run; under mu
@@ -101,21 +107,9 @@ func New(e *engine.Engine, h Host, idle time.Duration) *Checks {
 	return r
 }
 
-// Timed runs work under timeout and sets the run's minutes.
-func Timed(ctx context.Context, timeout time.Duration, work func(context.Context) tracker.End) tracker.End {
-	start := time.Now()
-
-	rctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	end := work(rctx)
-	end.Minutes = engine.Minutes(time.Since(start), 0)
-
-	return end
-}
-
 // Lane runs the lane's checks, fail-fast within each group, and stresses the touched tests once app's tests passed.
 func (r *Checks) Lane(ctx context.Context, i *tracker.Item, wt string, cmds []Cmd, timeout time.Duration) tracker.End {
+	ctx, waits := withWaits(ctx)
 	end, _ := r.checkAll(ctx, i, wt, cmds, timeout)
 
 	if end.Result == tracker.ResPassed && slices.ContainsFunc(cmds, func(c Cmd) bool {
@@ -124,15 +118,16 @@ func (r *Checks) Lane(ctx context.Context, i *tracker.Item, wt string, cmds []Cm
 		r.stressTouched(ctx, wt, &end)
 	}
 
-	end.Output.Report += sleptNote(&end.Output)
+	end.Output.Report += sleptNote(&end.Output) + waits.note()
 
 	return end
 }
 
 // All runs the checks of a land batch's tip as Lane does, without the stress; it returns the go tests that failed again.
 func (r *Checks) All(ctx context.Context, i *tracker.Item, wt string, cmds []Cmd, timeout time.Duration) (tracker.End, []Broken) {
+	ctx, waits := withWaits(ctx)
 	end, broken := r.checkAll(ctx, i, wt, cmds, timeout)
-	end.Output.Report += sleptNote(&end.Output)
+	end.Output.Report += sleptNote(&end.Output) + waits.note()
 
 	return end, broken
 }
@@ -167,6 +162,7 @@ const (
 	checkAppTarget = "check-app"
 	uiCheckTarget  = "ui-check"
 	goBin          = "go"
+	makeBin        = "make"
 )
 
 // stressTouched runs the Go tests the worktree adds or changes stressRuns times each under load; a failure ends end
@@ -211,7 +207,7 @@ func (r *Checks) stressAll(ctx context.Context, wt string) (string, error) {
 	run := r.Stress
 
 	cpus := r.checkCPUs(ctx, []string{goBin})
-	env := checkEnv(os.Environ(), testFiles{}, cpus, r.slackCPUs(), caches)
+	env := checkEnv(os.Environ(), testFiles{}, cpus, r.slackCPUs(), append(caches, proc.TempVars(proc.ChecksVolume)...))
 
 	var out strings.Builder
 
@@ -224,9 +220,18 @@ func (r *Checks) stressAll(ctx context.Context, wt string) (string, error) {
 		o := checkprofile.StressOptions{Lane: wt, Pkg: p.Pkg, Run: regexp.MustCompile("^(" + strings.Join(names, "|") + ")$"),
 			Only: p.Tests, Env: env, Count: stressRuns, Parallel: max(cpus, 1)}
 
+		release, rerr := r.placeFor(ctx, wt, []string{goBin, goTestVerb, p.Pkg}, "stress "+p.Pkg)
+		if rerr != nil {
+			return out.String(), rerr
+		}
+
 		fmt.Fprintf(&out, "stress %s\n", p.Pkg)
 
-		if err = r.e.Stoppable(ctx, func(cctx context.Context) error { return run(cctx, o, &out) }); err != nil {
+		err = r.e.Stoppable(ctx, func(cctx context.Context) error { return run(cctx, o, &out) })
+
+		release()
+
+		if err != nil {
 			return out.String(), fmt.Errorf("stress of touched tests: %w", err)
 		}
 	}
@@ -265,7 +270,7 @@ func checkGroups(cmds []Cmd) [][]int {
 
 // makeTarget is the target of a make command, else "".
 func makeTarget(c *Cmd) string {
-	if a := c.Argv; len(a) > 0 && a[0] == "make" {
+	if a := c.Argv; len(a) > 0 && a[0] == makeBin {
 		return a[len(a)-1]
 	}
 
@@ -288,9 +293,13 @@ func checkRank(res string) int {
 func (r *Checks) checkAll(
 	ctx context.Context, i *tracker.Item, wt string, cmds []Cmd, timeout time.Duration,
 ) (tracker.End, []Broken) {
-	defer r.countRun()()
+	if !isQuick(ctx) {
+		defer r.countRun()()
+	}
+
 	defer r.unstashFailed(ctx, i.ID)
 
+	ctx, memory := withMeter(ctx)
 	started := time.Now()
 	tree := r.readTree(ctx, wt)
 	groups := checkGroups(cmds)
@@ -328,11 +337,13 @@ func (r *Checks) checkAll(
 	if len(ends) == 0 {
 		end, alone, failed := r.checkRun1(ctx, i, wt, cmds, timeout)
 		r.fileFound(ctx, i.ID, tree, started, end.Output.Runs, alone)
+		end.Output.PeakMiB = memory.runPeak()
 
 		return end, failed
 	}
 
 	end := mergeChecks(len(cmds), groups, ends)
+	end.Output.PeakMiB = memory.runPeak()
 	r.fileFound(ctx, i.ID, tree, started, end.Output.Runs, slices.Concat(found...))
 
 	if end.Result == tracker.ResPassed && len(end.Output.Flaky) == 0 {
@@ -503,6 +514,7 @@ func (r *Checks) runChecks(ctx context.Context, i *tracker.Item, wt string, cmds
 		runs[k] = tracker.CheckRun{Cmd: cmds[k].String(), Result: tracker.ResSkipped}
 	}
 
+	ctx, _ = withMeter(ctx)
 	retried := 0
 	retryNote := func() string {
 		if retried == 0 {
@@ -517,16 +529,12 @@ func (r *Checks) runChecks(ctx context.Context, i *tracker.Item, wt string, cmds
 
 		r.sayChecks(i, c.String())
 
-		runs[k].CPUs, runs[k].Runs = r.checkCPUs(ctx, c.Argv), int(r.checking.Load())
-
-		began := time.Now()
-		ex := r.execRetrying(ctx, wt, c, &log)
+		ex := r.execTurn(ctx, i, wt, c, &log, &runs[k])
 		tail, exit, took, data, err := ex.tail, ex.exit, ex.took, ex.data, ex.err
 		retried += ex.tries
 		events := data.events
 		total += took
 		runs[k].Seconds = int(took.Round(time.Second) / time.Second)
-		runs[k].Started = began.Unix()
 		runs[k].Scripts = scriptRuns(data.ui)
 
 		if ex.slept > 0 {
@@ -565,6 +573,33 @@ func (r *Checks) runChecks(ctx context.Context, i *tracker.Item, wt string, cmds
 
 	return tracker.End{Result: tracker.ResPassed, Output: tracker.Output{Log: log.String(), Runs: runs,
 		Report: fmt.Sprintf("passed: %s in %s", plural(len(cmds), "command"), total.Round(time.Second)) + retryNote()}}, "", nil, len(cmds)
+}
+
+// execTurn is execRetrying of c that records in run the cores, runs, start and memory, from when c got its place, and
+// says what c waited for.
+func (r *Checks) execTurn(
+	ctx context.Context, i *tracker.Item, wt string, c *Cmd, log *strings.Builder, run *tracker.CheckRun,
+) execResult {
+	run.CPUs, run.Runs = r.checkCPUs(ctx, c.Argv), int(r.checking.Load())
+
+	began := time.Now()
+	cell := &memoryCell{}
+	turn := &turnCell{}
+	cctx, waited := withWaits(context.WithValue(ctx, turnKey{}, turn))
+	ex := r.execRetrying(context.WithValue(cctx, cellKey{}, cell), wt, c, log)
+
+	if !turn.at.IsZero() {
+		run.CPUs, run.Runs, began = turn.cpus, turn.runs, turn.at
+	}
+
+	run.Started, run.PeakMiB = began.Unix(), cell.peak
+
+	for _, line := range waited.lines() {
+		fmt.Fprintln(log, line)
+		r.sayChecks(i, line)
+	}
+
+	return ex
 }
 
 // sayChecks says a line of i's checks, nil: main's, one the log finds by the item's id.
@@ -732,8 +767,42 @@ func (r *Checks) countRun() (leave func()) {
 	return func() { r.checking.Add(-1) }
 }
 
-// checkCPUs is argv's share, a step's for warm UI; a started command keeps it, so shares may sum past the cores.
+type quickKey struct{}
+
+// WithQuick marks a quick checks run: it takes no share from the runs beside it, its commands the least cores.
+func WithQuick(ctx context.Context) context.Context { return context.WithValue(ctx, quickKey{}, true) }
+
+func isQuick(ctx context.Context) bool { return ctx.Value(quickKey{}) != nil }
+
+// checkCPUs is argv's share, cut on a hot Mac; a started command keeps it, so shares may sum past the cores.
 func (r *Checks) checkCPUs(ctx context.Context, argv []string) int {
+	cpus := r.coolCPUs(ctx, argv)
+	if r.host.Hot(ctx) {
+		return hotCPUs(cpus)
+	}
+
+	return cpus
+}
+
+// A command that starts on a hot Mac takes hotParts of coolParts of its cores.
+const (
+	hotParts  = 2
+	coolParts = 3
+)
+
+func hotCPUs(cpus int) int { return max(1, cpus*hotParts/coolParts) }
+
+// coolCPUs is argv's share on a cool Mac, a step's for warm UI.
+func (r *Checks) coolCPUs(ctx context.Context, argv []string) int {
+	// Under checks.commands every command takes the same cores, the runs' split by the places.
+	if n := r.e.Levels().CommandLimit(); n > 0 {
+		return r.e.Levels().ChecksCPUs(runtime.NumCPU(), n)
+	}
+
+	if isQuick(ctx) {
+		return minCommandCPUs
+	}
+
 	if inWarmRun(ctx) {
 		t := makeTarget(&Cmd{Argv: argv})
 		// The warm run's only npm command is the uiArgv rerun.
@@ -768,11 +837,14 @@ func commandCPUs(share int, target string) int {
 	return max(minCommandCPUs, share*parts/runParts)
 }
 
-// minCommandCPUs is the least share of cores one checks command gets.
+// minCommandCPUs is the least share of cores one checks command gets on a cool Mac.
 const minCommandCPUs = 2
 
-// slackCPUs is a lone checks run's share, the same whatever else runs.
-func (r *Checks) slackCPUs() int { return r.e.Levels().ChecksCPUs(runtime.NumCPU(), 1) }
+// slackCPUs is a lone checks run's share, or a command's under checks.commands: the same whatever else runs and however
+// hot the Mac is.
+func (r *Checks) slackCPUs() int {
+	return r.e.Levels().ChecksCPUs(runtime.NumCPU(), max(r.e.Levels().CommandLimit(), 1))
+}
 
 // testSlack is how many times the machine's CPUs the share of cpus is oversubscribed, at least 1.
 func testSlack(ncpu, cpus int) int {

@@ -3,11 +3,38 @@ export { FOREMAN, INSPECTOR, STEWARD } from './feature'
 export type { FeatureNav, FeaturePage, FeatureUi } from './feature'
 
 export { AgentAsk, bindLabel } from '../app/agent-ask'
+export { leaderRuns, runActs, RunBody, runGroups, runOfKey } from '../app/desk-runs'
+export {
+  actItems,
+  DeskAskBox,
+  DeskGroups,
+  DeskRecord,
+  deskRow,
+  DeskShell,
+  jumpCaps,
+  uniqueItems,
+  useDesk,
+  useDeskArm,
+  useDeskKept,
+  viewRows,
+} from '../app/desk-shell'
+export type {
+  Desk,
+  DeskAsker,
+  DeskCmds,
+  DeskGroup,
+  DeskItem,
+  DeskLanding,
+  DeskOffer,
+  DeskPicking,
+  DeskViewRows,
+  RecordTab,
+} from '../app/desk-shell'
 export { pillOf } from '../app/header'
 export { flashTo, useAnchorFlash } from '../app/hooks'
+export { edge, unavailable } from '../app/key-echo'
 export { useItemFlash, useNavNow } from '../app/nav-marks'
 export { NavRow } from '../app/nav-row'
-export { goHash, openWideAt, PairContext, usePair } from '../app/wide-link'
 export { OfferAnswer, OfferRequests, requestCount, StartTask } from '../app/your-move'
 
 export { Crew, StopBtn } from '../crew/crew-section'
@@ -42,6 +69,7 @@ export {
   forgetDevice,
   pollPairing,
   startPairing,
+  getCalls,
   getConfig,
   getDeliveries,
   getDeliveryWindow,
@@ -49,39 +77,42 @@ export {
   getIssue,
   getIssueBanter,
   getIssueDiff,
-  getPhoneIssue,
   getReview,
+  getReviewDiff,
   getSubscriptions,
   getSubscriptionWindow,
   getTableRows,
   getTables,
   getTask,
   isDry,
+  MAC_ONLY,
   noteInstruction,
-  phoneShotUrl,
   phoneWhy,
   RefusedRead,
   rejectInstruction,
   run,
   runNamed,
-  sendAnswer,
-  sendCommand,
-  sendComment,
-  sendIssue,
-  sendTaskAnswer,
   sentByMe,
+  subscribePush,
+  testPush,
   unsentCount,
 } from '../lib/api'
-export type { Seen, Sent } from '../lib/api'
+export type { Sent } from '../lib/api'
 export { commitStats } from '../lib/commit-trail'
 export { draftStats } from '../lib/drafts'
 export { Before, useBefore } from '../lib/before'
 export {
   entryTransport,
+  fullPhone,
   installed,
   onTailnet,
   pairFixture,
   passkeyState,
+  PUSH_ROW,
+  pushKey,
+  pushManager,
+  pushState,
+  rowOf,
   tailnetLogin,
   tailnetToken,
   useConfirmUntil,
@@ -97,6 +128,7 @@ export {
   clockOf,
   garageAnchor,
   garageMoves,
+  landedCheck,
   instructionWaiting,
   itemMovesOf,
   jobDown,
@@ -115,14 +147,16 @@ export {
   rolloutChoosing,
   unlinked,
   youIssues,
+  commentAsked,
   yourMove,
   approvalsOf,
   onUser,
   waitingMoves,
 } from '../lib/board'
-export type { ApprovalState, ApprovalView, IssueGroups, Offer } from '../lib/board'
+export type { ApprovalState, ApprovalView, IssueGroups, LandedCheck, Offer } from '../lib/board'
 export {
   actKey,
+  answerConfirm,
   blockersOf,
   commentCount,
   feedStamp,
@@ -142,27 +176,34 @@ export type { Ask, StepAct } from '../lib/cards'
 export { DEVKUBE_PREFIX, devkubeAnchor, type DevkubeRow } from '../lib/devkube'
 export { errorText } from '../lib/error'
 export { isNoteCopy } from '../lib/events'
-export { garageKinds, KINDS, kindOf, takeOf, TONE, type Kind } from '../lib/garage'
+export { garageKinds, KINDS, kindOf, SENIOR, takeOf, TONE, type Kind } from '../lib/garage'
 export { windowLabel, windowRank } from '../lib/limit-window'
 export { plainLine } from '../lib/markdown'
 export { agentName, roleName } from '../lib/names'
+export { releaseState } from '../lib/release'
 export { reportOnce } from '../lib/page-errors'
 export { usePoll } from '../lib/poll'
 export { critterStage, roleByCritter, roleInfo, setRegistry, stages, stepRole, stepStage } from '../lib/registry'
 export { memberOf, members, setTeam } from '../lib/roster'
 export {
+  BRIDGE_AT,
   go,
+  goHash,
   href,
+  LayoutContext,
+  layoutOf,
   NARROW_AT,
+  openWideAt,
   PanelContext,
   replaceRoute,
   setSearch,
   useAnchor,
+  useInsideKeys,
+  useOpensWide,
   usePanel,
   useRoute,
   useSearch,
   useWidth,
-  WIDE_MIN,
 } from '../lib/route'
 export { routeOf } from '../lib/hash'
 export { controlTip, tipped, useControlTip } from '../lib/controls'
@@ -175,6 +216,7 @@ export {
   BoardFixture,
   reloadPhase,
   setPersistent,
+  hasPersistent,
   startUpdate,
   useAvailable,
   useBoard,
@@ -188,6 +230,7 @@ export {
   sameList,
 } from '../lib/store'
 export { setFold, useFold } from '../lib/fold'
+export { useTextScale } from '../lib/text-size'
 export { applyTheme } from '../lib/theme'
 export { ISSUE_CATEGORIES } from '../lib/types'
 export type {
@@ -211,8 +254,10 @@ export type {
   MRRow,
   PlannerAsk,
   Proposal,
+  ReleaseRow,
   RepoFact,
   ReviewDetail,
+  RolloutRow,
   RuleRow,
   Security,
   SessionRow,
@@ -236,6 +281,7 @@ export { moodWith, useLiveMoods } from '../live/reactions'
 export { areaOf } from '../pages/areas/areas'
 export {
   DesignSplit,
+  FILTER_ID,
   movingTasks,
   partAsks,
   releaseWaits,
@@ -296,14 +342,18 @@ export { LeaderBanterPage, LeaderBoardPage, LeaderPage } from '../pages/leader/p
 export { RunControl } from '../pages/leader/run-control'
 export { StepMenu, StepNote } from '../pages/leader/step-actions'
 export {
+  ciChip,
   CISpot,
   CommandsSpot,
+  deliveriesChip,
   DeliveriesSpot,
   deploySpot,
+  devkubeChip,
   DevkubeSpot,
   liveOf,
   movingDeliveries,
   MREventsSpot,
+  talkChip,
   TalkSpot,
 } from '../pages/live-spots'
 export { checkAnchor, configAnchor } from '../pages/patrol/anchors'
@@ -323,7 +373,7 @@ export {
 export { FeaturesView, useFeaturesMode } from '../pages/patrol/features'
 export { RecordPane } from '../pages/patrol/record'
 export { PatrolRow, Reason } from '../pages/patrol/row'
-export { Findings } from '../pages/review/findings'
+export { Findings, FindingsBar, postOff, useFindingPicks, type FindingPicks } from '../pages/review/findings'
 export { area, bytes, field, FormShell, IssueForm } from '../pages/steward/issue-form'
 export { Doer as IssueDoer, Lanes, LANES_MAX as STEWARD_LANES_MAX, stageNow } from '../pages/steward/lanes'
 export type { Placed } from '../pages/steward/lanes'
@@ -332,6 +382,7 @@ export {
   boardColumns,
   breakageRefs,
   Bullets,
+  ChangedNote,
   closed,
   first,
   heldForReason,
@@ -352,17 +403,27 @@ export {
 } from '../pages/steward/shared'
 export type { Counts as StewardCounts } from '../pages/steward/shared'
 export { actorOf } from '../pages/task/actors'
+export { Activity, useActivityCount } from '../pages/task/activity'
 export { ChatOpen } from '../pages/task/chat-open'
-export { TaskChains } from '../pages/task/chains'
+export { chainsOf, TaskChains } from '../pages/task/chains'
+export { DiffCard, useTreeDiff } from '../pages/task/diff-tab'
+export { NextBlock } from '../pages/task/next'
+export { AskPort, draftLine, type AskChoice } from '../pages/task/planner-ask'
 export { PartAsk, PartAskBlock } from '../pages/task/part-asks'
+export { treeId } from '../pages/task/repos'
+export { RolloutAsk } from '../pages/task/rollout-ask'
 export { LoadedTaskMove, TaskMove } from '../pages/task/task-move'
 export {
   askAction,
   asleepOf,
   currentStep,
+  deferred,
+  deferredSay,
   partLabel,
   partOpen,
   partsLine,
+  partStep,
+  partStepLabel,
   partTo,
   partTone,
   repoName,
@@ -376,6 +437,7 @@ export {
   waitsFor,
   waitsForYou,
   workingStep,
+  busyStep,
 } from '../pages/task/part-route'
 export { Doer as PartDoer, PartMiniLanes, RouteStepper } from '../pages/task/parts'
 export { TaskFixture } from '../pages/task/shared'
@@ -385,13 +447,23 @@ export { TaskCard as TaskCardView } from '../pages/tasks/task-card'
 export type { MotionFilter, ThemeFilter } from '../pages/kit/item'
 
 export { ChatLine } from '../rows/chat-row'
-export { inlineItem, taskActions } from '../rows/items'
-export type { Inline } from '../rows/items'
-export { MrBadge, MRLine } from '../rows/mr-row'
-export { Meta, PTitle, RowFrame, Stamp, TaskKey, ToneText } from '../rows/parts'
+export {
+  chatActions,
+  inlineItem,
+  mrActions,
+  releaseActions,
+  researchActions,
+  resultActs,
+  rolloutActions,
+  taskActions,
+} from '../rows/items'
+export type { Acts, Inline } from '../rows/items'
+export { MrBadge, MRLine, mrState, mrTitle } from '../rows/mr-row'
+export { ActBar, Meta, PTitle, RowFrame, Stamp, TaskKey, ToneText } from '../rows/parts'
 export { ReleaseLine } from '../rows/release-row'
 export { ResearchDoc, ResearchLine } from '../rows/research-row'
-export { RolloutLine } from '../rows/rollout-row'
+export { ReviewersWindow } from '../rows/reviewer-menu'
+export { hasReport, RolloutLine, RolloutReport, rolloutState } from '../rows/rollout-row'
 
 export type { SlotItem } from '../scene/beats'
 export {
@@ -406,7 +478,7 @@ export {
   stepOf,
   type Pose,
 } from '../scene/critter'
-export { headBtn, headIcon, headPressed, Hero } from '../scene/hero'
+export { headBtn, headIcon, headPressed, Hero, HeroBox } from '../scene/hero'
 export { LiveCritter } from '../scene/live-critter'
 export { Query, type SceneAct, type SceneJob } from '../scene/scene'
 export { SET_MEMBERS, SPOT_KINDS, spotOf, spotSet, type SpotKindKey, type SpotSet } from '../scene/spot-kinds'
@@ -428,6 +500,7 @@ export {
   type Face,
   type GridSpot,
   type Say,
+  type SpotChip,
   type SpotFit,
 } from '../scene/spots'
 export { useUserAct, youSpot } from '../scene/you-spot'
@@ -437,14 +510,42 @@ export { Banter } from '../ui/banter'
 export { Md, useCopied, type MessageHref } from '../ui/chat'
 export { ChatLaunch } from '../ui/chat-launch'
 export { copyToClipboard } from '../ui/clipboard'
-export { asCall, Cmd, oneOf, OpenBtn, ServerCmd, shortTarget, useArm, type CmdName, type CommandCall } from '../ui/cmd'
+export {
+  asCall,
+  Cmd,
+  oneOf,
+  OpenBtn,
+  OutwardConfirm,
+  ServerCmd,
+  shortTarget,
+  useArm,
+  type CmdName,
+  type CommandCall,
+} from '../ui/cmd'
 export { PAGE_COMMANDS, type CommandArgs } from '../api/manifest'
 export { CommandBlock } from '../ui/command-block'
 export { CommandErrors } from '../ui/command-errors'
 export { Composer } from '../ui/composer'
 export type { Draft } from '../ui/composer'
 export { CopyText } from '../ui/copy-text'
+export {
+  DeskButton,
+  DeskDialog,
+  DeskFeedPane,
+  DeskKeyButton,
+  DeskMeter,
+  DeskPane,
+  DeskRow,
+  DeskTabs,
+  HaltCap,
+  recordKey,
+  type DeskAct,
+  type DeskFeedProps,
+} from '../ui/desk'
+export { FOCUSABLE, nearest, RecordBox, useRecordRow } from '../ui/desk-keys'
+export { MergeTagDialog } from '../rows/merge-tag-dialog'
 export { Counts as DiffCounts, DiffView, patchCounts, patchFiles } from '../ui/diff'
+export { DiffSection } from '../ui/diff-section'
 export { Fields, type Field } from '../ui/fields'
 export { FileList } from '../ui/file-list'
 export { Fold } from '../ui/fold'
@@ -464,18 +565,19 @@ export {
   TypeIcon,
   Until,
 } from '../ui/marks'
-export { Actions, Menu, type Act, type ActList, type MenuItem } from '../ui/menu'
+export { Actions, actMenu, Menu, type Act, type ActList, type MenuItem } from '../ui/menu'
 export { ModeToggle, modeActs } from '../ui/mode-toggle'
 export { MoveBlock } from '../ui/move-block'
-export { dropLocks, useHeld, useHeldCommand } from '../ui/held'
+export { dropLocks, useHeld, useHeldCommand, useHeldKeys } from '../ui/held'
 export type { Over } from '../ui/held'
+export { PageBody, PageTop } from '../ui/page-body'
 export { HeadChips, PageHead, PageMenuContext } from '../ui/page-head'
 export { Peek } from '../ui/peek'
 export { RecordLink, recordHref } from '../ui/record-link'
 export { RecordPeek } from '../ui/record-links'
 export { useEdges } from '../ui/scroll-fade'
-export { Empty, Section, titleClass } from '../ui/section'
-export { Skeleton } from '../ui/skeleton'
+export { Empty, FlatBlocks, Section, titleClass } from '../ui/section'
+export { DeskSkeleton, Skeleton } from '../ui/skeleton'
 export { Spark } from '../ui/spark'
 export { TabStrip, type TabItem } from '../ui/tab-strip'
 export { plural } from '../ui/text'
@@ -546,6 +648,8 @@ export type {
   AwakeView,
   BanterEntry,
   BanterPage,
+  CallPage,
+  CallRow,
   Cause,
   CheckRow,
   ConfigRow,
@@ -562,14 +666,6 @@ export type {
   MechanicTake,
   MREventRow,
   PendingDesign,
-  PhoneIssue,
-  PhoneLand,
-  PhoneOption,
-  PhoneQuestion,
-  PhoneReport,
-  PhoneReview,
-  PhoneShot,
-  PhoneStep,
   PluginVersion,
   SubscriptionPage,
   SubscriptionRow,

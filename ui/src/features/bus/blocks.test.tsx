@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { dropLocks } from '../../sdk'
+import { dropLocks, PanelContext } from '../../sdk'
 import { Blocks, QuestionAnswer } from './blocks'
 
 import type { BusBlocks, QuestionBlock } from '../../sdk'
@@ -183,6 +183,47 @@ describe('QuestionAnswer', () => {
     expect(input.value).toBe('because')
     expect(input.readOnly).toBe(ok)
     for (const b of screen.getAllByRole('button')) expect(b.getAttribute('aria-disabled')).toBe(disabled)
+  })
+
+  it.each([
+    ['part', 'drop', 2],
+    ['part', 'land', 2],
+    ['issue', 'drop', 2],
+    ['issue', 'land', 1],
+    ['review', 'drop', 1],
+  ])('sends a %s %s option on press %i', async (kind, action, presses) => {
+    const send = vi.fn(() => Promise.resolve(true))
+    render(
+      <QuestionAnswer
+        kind={kind}
+        question={{ text: 'Go?', options: [{ key: 'a', label: 'Go', action }] }}
+        send={send}
+      />,
+    )
+    for (let n = 1; n <= presses; n++) {
+      expect(send).not.toHaveBeenCalled()
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button'))
+      })
+    }
+    expect(send).toHaveBeenCalledWith('a', '')
+  })
+
+  it.each([
+    ['Bridge', false, undefined, 1],
+    ['the panel', true, undefined, 0],
+    ['a menu in Bridge', false, 'menu', 0],
+  ])('passes its keys to the page in Bridge only: %s', (_, panel, role, reached) => {
+    const onKey = vi.fn()
+    render(
+      <PanelContext value={panel}>
+        <div role={role} onKeyDown={onKey}>
+          <QuestionAnswer question={reply} send={vi.fn()} />
+        </div>
+      </PanelContext>,
+    )
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Fine' }), { key: 'ArrowRight', code: 'ArrowRight' })
+    expect(onKey).toHaveBeenCalledTimes(reached)
   })
 
   it('makes every control inert while locked', () => {

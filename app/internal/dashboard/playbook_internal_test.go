@@ -91,4 +91,8 @@ func TestShippedPlaybookDiskEntries(t *testing.T) {
 			t.Errorf("playbookFix(%q) = %+v, want a fix with a how", text, got)
 		}
 	}
+
+	if got := playbookFix(nil, "backups: 2.1G of 2G"); got.How == "" {
+		t.Errorf("backups over its budget: %+v, want a how", got)
+	}
 }

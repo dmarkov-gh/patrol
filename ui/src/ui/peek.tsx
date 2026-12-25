@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { motion } from 'motion/react'
@@ -9,6 +9,16 @@ const PEEK_FILL_W = 340
 const PEEK_GAP = 4
 const PEEK_EDGE = 8
 const PEEK_DELAY = 300
+// Past the scroll that brings the focused one into sight, which would close the card.
+const HELD_DELAY = 50
+const BY_KEY = 'data-by-key'
+
+// Focuses a list row for j/k: no Peek opens, its card would cover the rows they move to.
+export function focusRow(row: HTMLElement, options?: FocusOptions) {
+  row.setAttribute(BY_KEY, '')
+  row.focus(options)
+  row.removeAttribute(BY_KEY)
+}
 
 // A card on hover (after 300ms) or focus of its child, drawn in a portal so no panel clips it.
 export function Peek({
@@ -20,8 +30,12 @@ export function Peek({
   fill,
   open: shown,
   off,
+  passEsc,
+  held,
   className,
+  cardWidth,
 }: {
+  cardWidth?: number // px, in place of the usual one
   card?: ReactNode
   children: ReactNode
   align?: 'left' | 'right'
@@ -30,10 +44,12 @@ export function Peek({
   fill?: boolean // the child fills a grid cell: the wrapper takes its whole box
   open?: boolean // the card is shown from the start
   off?: boolean // the card is closed and does not open
+  passEsc?: boolean // Escape with the focus in the child closes the card and goes on to the page
+  held?: boolean // what holds the child has the keyboard's focus: the card is open while it does
   className?: string // joins the wrapper's classes
 }) {
   const id = useId()
-  const width = fill ? PEEK_FILL_W : PEEK_W
+  const width = cardWidth ?? (fill ? PEEK_FILL_W : PEEK_W)
   const [isOpen, setOpen] = useState(!!shown)
   if (off && isOpen) setOpen(false)
 
@@ -54,19 +70,31 @@ export function Peek({
   useEffect(() => {
     if (off) clear()
   }, [off])
+  const follow = useEffectEvent(() => (held ? show(HELD_DELAY) : hide()))
+  useEffect(() => {
+    if (held !== undefined) follow()
+  }, [held])
   useEffect(() => {
     if (!open) return
     const close = () => setOpen(false)
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (!(passEsc && trigger.current?.contains(document.activeElement))) e.preventDefault()
+      close()
+    }
+    // A scroll inside the card moves nothing it hangs from.
+    const scrolled = (e: Event) => {
+      if (!(e.target instanceof Node && box.current?.contains(e.target))) close()
+    }
     document.addEventListener('keydown', esc)
     window.addEventListener('resize', close)
-    window.addEventListener('scroll', close, true)
+    window.addEventListener('scroll', scrolled, true)
     return () => {
       document.removeEventListener('keydown', esc)
       window.removeEventListener('resize', close)
-      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('scroll', scrolled, true)
     }
-  }, [open])
+  }, [open, passEsc])
   useLayoutEffect(() => {
     const from = (pinned ? trigger.current?.closest('[data-track]') : null) ?? trigger.current
     const el = box.current
@@ -92,7 +120,9 @@ export function Peek({
       aria-describedby={open ? id : undefined}
       onMouseEnter={() => show(PEEK_DELAY)}
       onMouseLeave={hide}
-      onFocus={() => show(0)}
+      onFocus={e => {
+        if (!e.target.hasAttribute(BY_KEY)) show(0)
+      }}
       onBlur={hide}
     >
       {children}
@@ -108,7 +138,7 @@ export function Peek({
             onMouseEnter={clear}
             onMouseLeave={hide}
             style={{ width: Math.min(width, window.innerWidth - 2 * PEEK_EDGE) }}
-            className="fixed z-50 block rounded-xl border border-line bg-panel p-3 text-[12px] font-normal shadow-2xl shadow-black/30"
+            className="fixed z-50 block rounded-xl border border-line bg-panel p-3 text-12 font-normal shadow-2xl shadow-black/30"
           >
             {card}
           </motion.span>,

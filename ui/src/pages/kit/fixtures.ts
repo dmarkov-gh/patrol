@@ -13,6 +13,7 @@ import {
 } from '../../api/tracker'
 import { EndTimeout, KindDeep, KindMessage, ResAnswer, ResClean } from '../../api/area'
 import { blockersOf, isResult, span } from '../../lib/cards'
+import { leaderCard } from '../leader/leader'
 import { stepSaid } from '../steward/shared'
 import { TEST_NICKS, testBoard } from '../../fixtures/test-board'
 import { newest, type ReadWindow } from '../../ui/windowed-list'
@@ -406,6 +407,24 @@ export const DEMO_ASK_URL: StoredAsk = {
 
 export const DEMO_ASK_SHOTS: StoredAsk = { ...DEMO_ASK_URL, id: 12, url: undefined, shots: 3 }
 
+export const DEMO_ASK_DECISION: StoredAsk = {
+  ...DEMO_ASK_TEXT,
+  id: 14,
+  agent: 'designer',
+  text: 'The Board groups issues by state now. Which grouping stays?',
+  url: 'http://localhost:5173/#/patrol/issues',
+  options: [
+    { key: 'state', label: 'By state' },
+    { key: 'level', label: 'By level' },
+    {
+      key: 'both',
+      label:
+        'By state, with a switch in the head row that groups the same rows by level and keeps the choice across visits',
+    },
+  ],
+  pick: 'state',
+}
+
 // Inline pictures for the shots of DEMO_ASK_SHOTS: the kit reads no stored files.
 export const demoShotUrl = (_id: number, n: number) =>
   'data:image/svg+xml,' +
@@ -669,7 +688,7 @@ const ASK_OPTIONS: Record<AskKind, Ask['options']> = {
     { key: 'Continue', label: 'Go on with the rounds: the count starts anew', action: 'continue' },
     {
       key: 'Skip to Land',
-      label: 'Stop review and design: the findings go to a new issue, checks still run, then you tap Land',
+      label: 'Stop review and design: the findings go to a new issue, you tap Land, then the full checks run',
       action: 'accept',
     },
   ],
@@ -996,11 +1015,9 @@ export function kitLeaderBoard(fixture: Fixture): Board {
   const banter = kitBanter(fixture)
   const work = issues.filter(i => i.state === 'working').length
   const { mr, release } = kitRows(fixture)
-  return testBoard({
+  const board = testBoard({
     leaders: [
       leader('steward', {
-        messages: banter.messages,
-        runs: banter.runs,
         busy: work,
         used: work,
         talk: kitTalk(fixture),
@@ -1024,6 +1041,8 @@ export function kitLeaderBoard(fixture: Fixture): Board {
     repos: ['acme/core', 'acme/lesson', 'acme/pictures'],
     ...(fixture === 'waiting' && { sessions: [CODER_CHAT] }),
   })
+  const steward = { ...leaderCard(board, 'steward'), messages: banter.messages, runs: banter.runs }
+  return { ...board, areas: [steward] }
 }
 
 // The leader board with a session of review 520 running: its review chat, or a review step that makes Chat inert.

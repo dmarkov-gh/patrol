@@ -19,17 +19,4 @@ func init() {
 
 		return man
 	})
-
-	var phone []string
-
-	mods := featurelist.Declarations()
-	for i := range mods {
-		for _, c := range mods[i].Commands {
-			if c.Page && c.Entries.Serves(features.EntryTailnet) {
-				phone = append(phone, c.Name)
-			}
-		}
-	}
-
-	web.UsePhoneCommands(phone)
 }

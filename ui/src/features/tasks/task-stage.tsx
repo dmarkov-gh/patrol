@@ -94,7 +94,7 @@ export function useTaskStage(b: Board, t: TaskRow | undefined, key: string) {
       spotOf(
         'mail',
         <Spot key="mail" icon={Mail} label="Mail" text={mail.length > 1 ? mail.length + ' to planner' : 'to planner'}>
-          <span title={mail[0].text} className="min-w-0 flex-1 truncate pb-0.5 font-mono text-[11px] text-mute">
+          <span title={mail[0].text} className="min-w-0 flex-1 truncate pb-0.5 font-mono text-time text-mute">
             {mail[0].text}
           </span>
         </Spot>,

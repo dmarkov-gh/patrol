@@ -9,7 +9,6 @@ import (
 
 	"patrol/internal/cmux"
 	"patrol/internal/session"
-	"patrol/internal/tracker"
 )
 
 // shotsDir is where a research chat's captures go, under its task's card dir.
@@ -17,7 +16,7 @@ const shotsDir = "shots"
 
 // CmuxCmd is `patrol cmux`.
 type CmuxCmd struct {
-	Get  CmuxGet  `cmd:"" help:"prints one allowlisted read-only cmux reply for sessions that cannot reach its socket; a step session is refused"`
+	Get  CmuxGet  `cmd:"" help:"prints one allowlisted read-only cmux reply for sessions that cannot reach its socket"`
 	Repl CmuxRepl `cmd:"" help:"for an issue's coder step: the browser REPL's guide, its lane's preview address and an eval locked to that page"`
 	Shot CmuxShot `cmd:"" help:"inside a task's research chat with the cmux/browser box ticked: saves a capture of the cmux window, sidebar included, under _work/tasks/KEY/shots/ and prints its path"`
 }
@@ -30,11 +29,6 @@ type CmuxGet struct {
 
 // Run prints the reply.
 func (c *CmuxGet) Run(k *Ctx) error {
-	name := os.Getenv(session.Env)
-	if _, ok := tracker.ParseStepSession(name); ok {
-		return exitError{fmt.Errorf("cmux get is not for a step session: %s", name), exitUsage}
-	}
-
 	reply, err := cmux.Get(k.Context, c.What, c.Args)
 	if err != nil {
 		if errors.Is(err, cmux.ErrGetRefused) {

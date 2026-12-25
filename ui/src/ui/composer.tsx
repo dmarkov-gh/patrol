@@ -1,12 +1,12 @@
 import clsx from 'clsx'
 import { Send as SendIcon } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 
 import { clearDraft } from '../lib/drafts'
 import { usePanel } from '../lib/route'
 import { useAvailable, usePersistent } from '../lib/store'
 import { useUploads } from '../pages/steward/issue-form'
-import { Cmd } from './cmd'
+import { Cmd, OutwardConfirm } from './cmd'
 import { useHeld, type Kept } from './held'
 import { UploadThumbs } from './uploads'
 
@@ -21,6 +21,8 @@ export type Draft = {
   busy: boolean
   submit: (go: Send, kept?: Kept) => void // `kept`: what the caller's own controls sent with it
 }
+
+const FIELD = 'w-full [scrollbar-gutter:stable] rounded-lg border border-line px-3 py-2 text-body'
 
 // The one box for writing to an agent: text with pasted or dropped files, ⌘↵ or Send posts it. Without `onSend` the
 // buttons in `actions` post. `bare` leaves the frame to the caller, `tight` keeps the narrow inset at wide too.
@@ -53,6 +55,7 @@ export function Composer({
   ask?: number | string
 }) {
   const panel = usePanel()
+  const desk = useContext(OutwardConfirm) // an empty box is as high there as its whole placeholder
   const [draftText, setText] = usePersistent('draft:' + draftKey, '')
   const [sending, setSending] = useState(false)
   const uploads = useUploads(true, draftKey)
@@ -88,6 +91,31 @@ export function Composer({
   const closed = !!disabled || frozen
   const hint = onSend ? '⌘↵ sends; paste or drop files' : 'paste or drop files'
   const draft: Draft = { text: text.trim(), files, empty, busy, submit: answer }
+  const says = disabled ?? [label, placeholder, hint].filter(Boolean).join(' · ')
+  // Without the stable gutter a late scrollbar rewraps the text and the field grows over the buttons below.
+  const field = (
+    <textarea
+      value={text}
+      onChange={e => setText(e.target.value)}
+      onPaste={closed ? undefined : paste}
+      onKeyDown={e => {
+        if (onSend && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+          e.preventDefault()
+          if (!empty) void send(onSend)
+        }
+      }}
+      rows={2}
+      readOnly={frozen}
+      disabled={!!disabled}
+      placeholder={says}
+      aria-label={label}
+      className={clsx(
+        FIELD,
+        'field-sizing-content min-h-[3.25rem] resize-y bg-raised outline-none focus:border-accent',
+        desk && 'h-full',
+      )}
+    />
+  )
   return (
     <div
       onDrop={closed ? undefined : drop}
@@ -97,23 +125,24 @@ export function Composer({
       className={clsx(!bare && 'border-b border-line py-2.5', !bare && (panel || tight ? 'px-3' : 'px-4'))}
     >
       <div className="flex max-w-[60rem] flex-col gap-2">
-        <textarea
-          value={text}
-          onChange={e => setText(e.target.value)}
-          onPaste={closed ? undefined : paste}
-          onKeyDown={e => {
-            if (onSend && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault()
-              if (!empty) void send(onSend)
-            }
-          }}
-          rows={2}
-          readOnly={frozen}
-          disabled={!!disabled}
-          placeholder={disabled ?? [label, placeholder, hint].filter(Boolean).join(' · ')}
-          aria-label={label}
-          className="field-sizing-content min-h-[3.25rem] w-full resize-y rounded-lg border border-line bg-raised px-3 py-2 text-[13px] outline-none focus:border-accent"
-        />
+        {desk ? (
+          <div className="grid min-w-0 *:col-start-1 *:row-start-1">
+            {field}
+            {!text && (
+              <div
+                aria-hidden
+                className={clsx(
+                  FIELD,
+                  'pointer-events-none invisible overflow-y-hidden break-words whitespace-pre-wrap',
+                )}
+              >
+                {says}
+              </div>
+            )}
+          </div>
+        ) : (
+          field
+        )}
         <UploadThumbs
           files={files}
           thumbs={thumbs}

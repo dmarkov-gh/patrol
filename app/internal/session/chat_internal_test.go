@@ -272,6 +272,39 @@ func TestFailedChatsInOneMinuteEnd(t *testing.T) {
 	assertChats(t, got, "chat-0102-0304", "chat-0102-0304-2")
 }
 
+func TestNewChatExitsAtOnce(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	f := taskChatFake(t)
+	f.m.now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
+	f.m.waits.Settle = time.Minute
+
+	const name = "chat-0102-0304"
+
+	pid := fakeClaude(t)
+	f.m.create = func(ctx context.Context, _ *cmux.NewWorkspace) (string, error) {
+		return "ws:1", f.m.Started(ctx, name, pid)
+	}
+	// The claude Start saw is gone by the first look after it.
+	f.m.alive = func(*Session) bool {
+		if err := f.m.Set(ctx, name, map[string]any{colPID: 0}); err != nil {
+			t.Error(err)
+		}
+
+		return false
+	}
+
+	if _, err := f.m.NewChat(ctx, ChatPick{}, "-x"); !errors.Is(err, ErrStart) {
+		t.Fatalf("launch: %v, want %v", err, ErrStart)
+	}
+
+	got, err := f.m.Get(ctx, name)
+	if err != nil || got == nil || got.State != StateEnded {
+		t.Fatalf("row %+v, %v", got, err)
+	}
+}
+
 func assertChats(t *testing.T, got []Session, want ...string) {
 	t.Helper()
 
@@ -332,6 +365,35 @@ func TestRetitleChat(t *testing.T) {
 
 	if err = f.m.Retitle(ctx, "KEY:repo", "x"); !errors.Is(err, ErrStart) {
 		t.Errorf("Retitle of a missing chat: %v", err)
+	}
+}
+
+func TestRetitleAndParkBesideBridge(t *testing.T) {
+	t.Parallel()
+
+	ctx, log := patrolCmux(t)
+	f := newFake(t)
+
+	if err := f.m.Put(ctx, &Session{Name: "chat-1", Kind: KindChat, State: StateRunning, Workspace: "P", Surface: "mine"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.m.Retitle(ctx, "chat-1", "research: s"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.m.Park(ctx, "chat-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	calls, _ := os.ReadFile(log)
+	if !slices.Contains(strings.Split(string(calls), "\n"), "rename-tab --workspace P --surface mine research: s") ||
+		strings.Contains(string(calls), "--action rename") {
+		t.Errorf("calls: %s", calls)
+	}
+
+	if s, err := f.m.Get(ctx, "chat-1"); err != nil || s.Title != "research: s" || s.State != StateParked {
+		t.Errorf("after park: %+v, %v", s, err)
 	}
 }
 
@@ -607,6 +669,32 @@ func TestOpenTaskChatResumes(t *testing.T) {
 	}
 }
 
+func TestViewsPage(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name          string
+		kind          Kind
+		state         State
+		browser, want bool
+	}{
+		{"chat-agent-designer", KindChat, StateRunning, true, true},
+		{"chat-agent-renovator", KindChat, StateRunning, true, true},
+		{"chat-agent-designer", KindChat, StateRunning, false, false},
+		{"chat-agent-designer", KindChat, StateEnded, true, false},
+		{"chat-agent-coder", KindChat, StateRunning, true, false},
+		{"chat-agent-unknown", KindChat, StateRunning, true, false},
+		{"chat-1107-2120", KindChat, StateRunning, true, false},
+		{"chat-DEMO-1", KindChat, StateRunning, true, false},
+		{"item:5:designer:2", KindStep, StateRunning, true, false},
+	} {
+		s := Session{Name: c.name, Kind: c.kind, State: c.state, Browser: c.browser}
+		if got := s.ViewsPage(); got != c.want {
+			t.Errorf("%+v: views the page %v", c, got)
+		}
+	}
+}
+
 func TestAgentChatName(t *testing.T) {
 	t.Parallel()
 
@@ -840,6 +928,41 @@ func TestOpenAgentChatResumes(t *testing.T) {
 
 	if s, err := f.m.Get(ctx, "chat-agent-renovator"); err != nil || s == nil || s.Profile != RouteWork {
 		t.Errorf("the reopened row lost its profile: %+v, %v", s, err)
+	}
+}
+
+func TestOpenAgentChatPastContextSave(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	f := taskChatFake(t)
+	f.m.transcripts = t.TempDir()
+
+	prev := &Session{Name: "chat-agent-renovator", Kind: KindChat, State: StateEnded, Cwd: f.m.paths.Root, ClaudeID: "conv-3", Profile: RouteWork}
+	if err := f.m.Put(ctx, prev); err != nil {
+		t.Fatal(err)
+	}
+
+	log := f.m.Transcript(prev)
+	if err := os.MkdirAll(filepath.Dir(log), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	full := `{"type":"assistant","message":{"usage":{"input_tokens":130000}}}` + "\n"
+	if err := os.WriteFile(log, []byte(full), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.m.OpenAgentChat(ctx, "renovator", "/agent-chat renovator", "", ChatScope{}, f.m.Models().Chat, false); err != nil && !errors.Is(err, ErrStart) {
+		t.Fatal(err)
+	}
+
+	if line := launchLine(t, f, "chat-agent-renovator"); strings.Contains(line, "--resume") {
+		t.Errorf("a full conversation is resumed:\n%s", line)
+	}
+
+	if s, err := f.m.Get(ctx, "chat-agent-renovator"); err != nil || s == nil || s.ClaudeID == "conv-3" {
+		t.Errorf("the new row kept conv-3: %+v, %v", s, err)
 	}
 }
 
@@ -1091,6 +1214,51 @@ func TestStopRunKeepsRowAndNewerRun(t *testing.T) {
 
 	if s, _ := f.m.Get(ctx, "chat-K-1"); s == nil || s.State != StateEnded {
 		t.Fatalf("the run was not stopped: %+v", s)
+	}
+}
+
+func TestStartFromPhone(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	f := taskChatFake(t)
+	f.m.waits.Start = 0 // no claude reports, so every start ends in ErrStart
+
+	start := func(ctx context.Context, name string, kind Kind) string {
+		t.Helper()
+
+		s := &Session{Name: name, Kind: kind, Cwd: f.m.paths.Root}
+		if err := f.m.Start(ctx, s, &Launch{Args: []string{"claude"}}, "hi"); !errors.Is(err, ErrStart) {
+			t.Fatal(err)
+		}
+
+		return launchLine(t, f, name)
+	}
+
+	line := start(FromPhone(ctx), "chat-1", KindChat)
+	if flag, prompt := strings.Index(line, "--remote-control"), strings.Index(line, "hi"); flag < 0 || prompt < flag ||
+		!strings.Contains(line[flag:], "chat-1") {
+		t.Errorf("a phone start: %s", line)
+	}
+
+	if err := f.m.SetBridge(ctx, "chat-1", "session_1"); err != nil {
+		t.Fatal(err)
+	}
+
+	if s, err := f.m.Get(ctx, "chat-1"); err != nil || !s.Remote || s.Bridge != "session_1" {
+		t.Fatalf("remote row %+v, %v", s, err)
+	}
+
+	if line := start(ctx, "chat-1", KindChat); strings.Contains(line, "--remote-control") {
+		t.Errorf("a Mac start: %s", line)
+	}
+
+	if s, err := f.m.Get(ctx, "chat-1"); err != nil || s.Remote || s.Bridge != "" {
+		t.Errorf("a Mac start left %+v, %v", s, err)
+	}
+
+	if line := start(FromPhone(ctx), "step-1", KindStep); strings.Contains(line, "--remote-control") {
+		t.Errorf("a step: %s", line)
 	}
 }
 

@@ -91,10 +91,10 @@ function ReactionsDemo() {
     <div className="flex flex-col items-start gap-2">
       <div className="grid w-full max-w-md grid-cols-2 gap-1.5">
         <Spot icon={MessagesSquare} label="Talk" text="Planner · denied" flash={{ key: run, tone: 'fail' }}>
-          <span className="t-fail tone truncate text-[11.5px]">✕ history is written by patrol</span>
+          <span className="t-fail tone truncate text-meta">✕ history is written by patrol</span>
         </Spot>
         <Spot icon={MessagesSquare} label="Talk" text="Planner · says" flash={{ key: run, tone: 'accent' }}>
-          <span className="truncate text-[11.5px]">go on with the plan</span>
+          <span className="truncate text-meta">go on with the plan</span>
         </Spot>
       </div>
       <Cmd
@@ -144,17 +144,17 @@ export function CastBlock() {
             )}
           >
             <Critter kind={kind} name="sample" mood="rest" size={40} />
-            <span className="w-full truncate font-mono text-[11px] text-mute">{kind}</span>
+            <span className="w-full truncate font-mono text-time text-mute">{kind}</span>
           </button>
         ))}
       </div>
-      <label className="flex items-center gap-2 text-[11.5px] text-mute">
+      <label className="flex items-center gap-2 text-meta text-mute">
         Kind
         <select
           aria-label="Kind"
           value={picked}
           onChange={e => setPicked(e.target.value)}
-          className="rounded-md border border-line bg-transparent px-1 py-0.5 font-mono text-[11px]"
+          className="rounded-md border border-line bg-transparent px-1 py-0.5 font-mono text-time"
         >
           {kinds.map(k => (
             <option key={k} value={k}>
@@ -165,7 +165,7 @@ export function CastBlock() {
       </label>
       {!before && (
         <div className="overflow-x-auto">
-          <table data-pairs className="table-fixed border-collapse text-[11px]">
+          <table data-pairs className="table-fixed border-collapse text-time">
             <thead>
               <tr>
                 <td className={cell} />
@@ -196,25 +196,25 @@ export function CastBlock() {
         </div>
       )}
       <div className="flex flex-col gap-1">
-        <span className="text-[11.5px] font-medium text-mute">Moods</span>
+        <span className="text-meta font-medium text-mute">Moods</span>
         <div className="flex flex-wrap items-end gap-3">
           {MOODS.map(x => (
             <span key={x.mood} data-mood={x.mood} className="flex w-14 flex-col items-center gap-0.5">
               <Critter kind={picked} name="sample" mood={x.mood} size={44} />
-              <span className="text-[11px] text-mute">{x.mood}</span>
+              <span className="text-time text-mute">{x.mood}</span>
             </span>
           ))}
         </div>
       </div>
       <div className="flex flex-col gap-1">
-        <span className="text-[11.5px] font-medium text-mute">Heads</span>
+        <span className="text-meta font-medium text-mute">Heads</span>
         <div className="flex flex-wrap items-end gap-3">
           {castKinds().map(k => (
             <span key={k} data-head-kind={k} className="flex w-14 flex-col items-center gap-0.5">
               <span className="flex border border-line">
                 <Critter kind={k} name="sample" mood="idle" size={28} head />
               </span>
-              <span className="text-[11px] text-mute">{k}</span>
+              <span className="text-time text-mute">{k}</span>
             </span>
           ))}
         </div>
@@ -232,7 +232,7 @@ const SPOTS_DEMO = (n: number): SceneAct => ({
     <Spots
       spots={Array.from({ length: n }, (_, i) => (
         <Spot key={i} icon={MessagesSquare} label="Talk" text={`spot ${i + 1}`}>
-          <span className="truncate text-[11.5px]">says something</span>
+          <span className="truncate text-meta">says something</span>
         </Spot>
       ))}
       say={{ text: 'All clear', tone: 'idle' }}
@@ -266,7 +266,7 @@ const gridSpot = (word: string, i: number, n: number, size: [number, number]): G
   label: word,
   node: (
     <Spot key={word} icon={MessagesSquare} label={word} text={`spot ${i + 1}`}>
-      <span className="truncate text-[11.5px]">says something</span>
+      <span className="truncate text-meta">says something</span>
     </Spot>
   ),
 })
@@ -410,7 +410,7 @@ const STATES: Record<string, () => ReactNode> = {
         <Act key={who} name={`${who} · poses by tone`}>
           <div data-hero className="grid grid-cols-5 gap-y-3 py-3">
             {LIVE_TONES.map(t => (
-              <span key={t} className="flex flex-col items-center gap-1 text-[11.5px] text-mute">
+              <span key={t} className="flex flex-col items-center gap-1 text-meta text-mute">
                 <LiveCritter tone={t}>
                   <Critter kind={who} name={who} mood="busy" size={56} />
                 </LiveCritter>
@@ -427,7 +427,7 @@ const STATES: Record<string, () => ReactNode> = {
       <Act name="poses by state">
         <div data-hero className="grid grid-cols-4 gap-y-3 py-3">
           {BOT_POSES.map(([m, t, label]) => (
-            <span key={label} className="flex flex-col items-center gap-1 text-[11.5px] text-mute">
+            <span key={label} className="flex flex-col items-center gap-1 text-meta text-mute">
               <LiveCritter tone={t}>
                 <Critter kind="patrol" name="patrol" mood={m} size={56} />
               </LiveCritter>
@@ -441,7 +441,7 @@ const STATES: Record<string, () => ReactNode> = {
           {BOT_HEADS.map(([m, t, label]) => (
             <span
               key={label}
-              className="flex flex-col items-center gap-1 text-center text-[11px] leading-tight text-mute"
+              className="flex flex-col items-center gap-1 text-center text-time leading-tight text-mute"
             >
               <Critter kind="patrol" name="patrol" mood={m} size={32} head tone={t === 'fail' ? 'fail' : undefined} />
               {label}
@@ -586,7 +586,6 @@ const LAYOUTS: Record<string, () => ReactNode> = {
         ]),
       })}
       {one('a lone one', { title: 'Patrol', mascot: robot('busy'), act: GRID_MIX([[2, 2]]) })}
-      {one('a lone one at its alone size', { title: 'Patrol', mascot: robot('busy'), act: GRID_MIX([[2, 2]], [4, 4]) })}
     </>
   ),
   'Mini strip': () => (
@@ -666,7 +665,7 @@ const LONG_SPOTS: SceneAct = {
     <Spots
       spots={['Talk', 'Inbox', 'Run', 'Patrol'].map((label, i) => (
         <Spot key={label} icon={MessagesSquare} label={label} text={'Longnick the Second · ' + LONG}>
-          <span className="truncate text-[11.5px]">{i % 2 ? '› patrol issue list --state open --kind bug' : LONG}</span>
+          <span className="truncate text-meta">{i % 2 ? '› patrol issue list --state open --kind bug' : LONG}</span>
         </Spot>
       ))}
       say={{ text: 'All clear', tone: 'idle' }}
@@ -674,19 +673,12 @@ const LONG_SPOTS: SceneAct = {
   ),
 }
 
-// Spots of the given sizes on the Patrol grid, heaviest first; `alone` is the size each grows to alone on the stage.
-const GRID_MIX = (sizes: [number, number][], alone?: [number, number]): SceneAct => ({
+// Spots of the given sizes on the Patrol grid, heaviest first.
+const GRID_MIX = (sizes: [number, number][]): SceneAct => ({
   kind: 'node',
-  id: 'mix' + sizes.join('|') + (alone ? '>' + alone.join('x') : ''),
+  id: 'mix' + sizes.join('|'),
   line: 'spots on the stage',
-  node: (
-    <GridSpots
-      spots={sizes.map((size, i) => {
-        const s = gridSpot(GRID_WORDS[i], i, sizes.length, size)
-        return { ...s, fit: { ...s.fit, alone } }
-      })}
-    />
-  ),
+  node: <GridSpots spots={sizes.map((size, i) => gridSpot(GRID_WORDS[i], i, sizes.length, size))} />,
 })
 
 const noop = () => {}
@@ -953,7 +945,7 @@ function KindSizes({ kind, spot }: { kind: SpotKindKey; spot: GridSpot }) {
   const full = spot.fit.alone ?? spot.fit.max
   return (
     <div data-kind={kind} className="flex flex-col gap-2">
-      <span className="text-[12.5px] font-medium">{k.label}</span>
+      <span className="text-12h font-medium">{k.label}</span>
       <Caption>
         {k.shows} · reads {k.reads.join(', ')}
       </Caption>
@@ -1000,7 +992,7 @@ function SpotKinds() {
     <div className="flex flex-col gap-6">
       {SETS.map(set => (
         <div key={set} data-set={set} className="flex flex-col gap-4">
-          <span className="text-[13px] font-semibold">
+          <span className="text-body font-semibold">
             {set} set · {SET_MEMBERS[set].join(', ')}
           </span>
           {spotSet(set).map(k => {

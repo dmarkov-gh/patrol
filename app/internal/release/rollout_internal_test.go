@@ -21,6 +21,8 @@ import (
 	"patrol/internal/rollouts"
 	"patrol/internal/session"
 	"patrol/internal/taskitem"
+	"patrol/internal/tasks"
+	"patrol/internal/tasktracker"
 	"patrol/internal/testkit"
 )
 
@@ -305,7 +307,7 @@ func TestRolloutOffsets(t *testing.T) {
 		t.Fatal("branch: no error for a bad offset")
 	}
 
-	if got := c.rolloutChecks("v1.2.3"); len(got) != 2 {
+	if got := c.rolloutChecks("gitlab/g/x", "v1.2.3"); len(got) != 2 {
 		t.Fatalf("checks %v", got)
 	}
 
@@ -457,6 +459,71 @@ func TestPassedRolloutClosesItem(t *testing.T) {
 	}
 }
 
+// An open rollout item of a done task follows its newest rollout, whose verdict came before the item was filed.
+func TestLateItemsOfDoneTask(t *testing.T) {
+	t.Parallel()
+
+	const undecided = ""
+
+	for name, c := range map[string]struct {
+		stage, status string
+		verdicts      []string // of the task's rollouts, oldest first
+		want          string
+	}{
+		"passed":         {tasks.StageDone, "In Progress", []string{rollouts.OK}, taskitem.StateDone},
+		"skipped":        {tasks.StageDone, "In Progress", []string{rollouts.Skipped}, taskitem.StateDropped},
+		"failed":         {tasks.StageDone, "In Progress", []string{rollouts.Off}, taskitem.StateOpen},
+		"passed first":   {tasks.StageDone, "In Progress", []string{rollouts.OK, undecided}, taskitem.StateOpen},
+		"in work":        {tasks.StageParts, "In Progress", []string{rollouts.OK}, taskitem.StateOpen},
+		"closed in Jira": {tasks.StageParts, "Done", []string{rollouts.OK}, taskitem.StateDone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, p, now := t.Context(), testReleaser(t), time.Unix(1000, 0)
+			p.cards = card.New(&card.Config{Tracker: tasktracker.Settings{Statuses: tasktracker.Statuses{Done: []string{"Done"}}}}, p.paths, p.db())
+			p.tasks = tasks.New(p.paths, p.db(), nil, nil, p.cards)
+			url := "https://gitlab.example/backend/pictures/-/merge_requests/5"
+
+			noErr(t, p.cards.Create(ctx, &card.Card{Key: "DEMO-1", Title: "T", Status: c.status, Worktrees: []card.Row{
+				{Repo: "backend/pictures", Branch: "DEMO-1", URL: url, State: card.Merged, MergeSHA: "abc"},
+			}}, "Goal.\n"))
+
+			_, err := p.db().ExecContext(ctx, `UPDATE task SET stage = ? WHERE key = 'DEMO-1'`, c.stage)
+			noErr(t, err)
+
+			for i, verdict := range c.verdicts {
+				d := rollouts.Deploy{Repo: "backend/pictures", Service: "pictures", Env: "prod", Ref: fmt.Sprintf("v1.0.%d", i), SHA: "a"}
+				id, oerr := p.rollouts.Open(ctx, &d, []rollouts.MR{{Key: "DEMO-1", URL: url}}, now)
+				noErr(t, oerr)
+
+				switch verdict {
+				case undecided:
+					noErr(t, p.rollouts.Wait(ctx, id))
+				case rollouts.Skipped:
+					noErr(t, p.rollouts.Wait(ctx, id))
+					noErr(t, p.rollouts.Skip(ctx, id, now))
+					noErr(t, p.rollouts.Routed(ctx, id, rollouts.Choice))
+				default:
+					noErr(t, p.rollouts.Stall(ctx, id, verdict, "checked", now, true))
+				}
+			}
+
+			_, err = p.tasks.AddItem(ctx, "DEMO-1", &taskitem.Item{Kind: taskitem.KindRollout, Env: "prod", Service: "pictures", Text: "logs"})
+			noErr(t, err)
+
+			noErr(t, p.CheckRollouts(ctx, now, true, nil))
+
+			items, err := p.tasks.Items(ctx, "DEMO-1")
+			noErr(t, err)
+
+			if got := items[0]; got.State != c.want || c.want != taskitem.StateOpen && got.ClosedBy != taskitem.ByPatrol {
+				t.Errorf("item %+v, want %s", got, c.want)
+			}
+		})
+	}
+}
+
 func TestHoldChecks(t *testing.T) {
 	t.Parallel()
 
@@ -592,11 +659,37 @@ func TestStartCheckKeepsStoredProfile(t *testing.T) {
 	}
 }
 
+// A check beside a running chat on its conversation starts one of its own; the rollout keeps the chat's.
+func TestStartCheckLeavesOpenChat(t *testing.T) {
+	t.Parallel()
+
+	p, _, _ := profileReleaser(t)
+	o := keptRollout(t, p, session.RoutePatrol, true)
+	ctx := fakeClaude(t, p)
+
+	noErr(t, p.sessions.Put(ctx, &session.Session{Name: "chat-a", Kind: session.KindChat, State: session.StateRunning, ClaudeID: "conv-1",
+		Profile: session.RoutePatrol, Cwd: p.paths.Root}))
+	noErr(t, p.startCheck(ctx, o, &o.Checks[0], time.Unix(1000, 0)))
+
+	s := endedSession(t, p, o.Session())
+	if s.ClaudeID == "" || s.ClaudeID == "conv-1" || s.Profile != session.RoutePatrol {
+		t.Errorf("the check's session: %+v", s)
+	}
+
+	kept, err := p.rollouts.Get(ctx, o.ID)
+	if err != nil || kept.ClaudeID != "conv-1" {
+		t.Errorf("the rollout keeps %+v, %v, want conv-1", kept, err)
+	}
+}
+
 func TestShellRolloutScriptConfigDir(t *testing.T) {
 	t.Parallel()
 
 	p, patrolDir, _ := profileReleaser(t)
 	o := keptRollout(t, p, session.RoutePatrol, true)
+	noErr(t, os.MkdirAll(filepath.Join(p.paths.Root, ".claude"), 0o755))
+	noErr(t, os.WriteFile(filepath.Join(p.paths.Root, ".claude", "settings.json"),
+		[]byte(`{"sandbox":{"excludedCommands":["kubectl *"]}}`), 0o600))
 
 	var made *cmux.NewWorkspace
 
@@ -616,7 +709,8 @@ func TestShellRolloutScriptConfigDir(t *testing.T) {
 	noErr(t, err)
 
 	script := string(data)
-	for _, want := range []string{"export CLAUDE_CONFIG_DIR='" + patrolDir + "'", "claude --resume conv-1 --fork-session"} {
+	for _, want := range []string{"export CLAUDE_CONFIG_DIR='" + patrolDir + "'", "'--resume' 'conv-1' '--fork-session'",
+		"'--settings' '{", "kubectl *", "export PATROL_SESSION='" + o.Session() + ":fork'"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("no %q in %q", want, script)
 		}
@@ -642,7 +736,7 @@ func TestShellRolloutLiveCheck(t *testing.T) {
 		return "ws", nil
 	}
 
-	noErr(t, p.shellRollout(t.Context(), o, true))
+	noErr(t, p.shellRollout(fakeClaude(t, p), o, true))
 
 	if made == nil {
 		t.Fatal("no workspace opened")
@@ -653,14 +747,15 @@ func TestShellRolloutLiveCheck(t *testing.T) {
 
 	script := string(data)
 	for _, want := range []string{"export CLAUDE_CONFIG_DIR='" + workDir + "'", fmt.Sprintf("scripts/patrol rollout tail %d", o.ID),
-		"claude --resume conv-1 --fork-session"} {
+		"'--settings' '{", "'--resume' 'conv-1' '--fork-session'", "export PATROL_SESSION='" + o.Session() + ":fork'"} {
 		if !strings.Contains(script, want) {
 			t.Errorf("no %q in %q", want, script)
 		}
 	}
 
-	if strings.Index(script, "rollout tail") > strings.Index(script, "claude --resume") {
-		t.Errorf("tail after the fork: %q", script)
+	tail, export := strings.Index(script, "rollout tail"), strings.Index(script, "export PATROL_SESSION")
+	if tail > export || export > strings.Index(script, "'--fork-session'") {
+		t.Errorf("not tail, export, fork: %q", script)
 	}
 }
 

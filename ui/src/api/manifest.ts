@@ -43,6 +43,12 @@ export const EVENT_KINDS = {
     ],
     "keys": []
   },
+  "awake.mode": {
+    "features": [
+      "os"
+    ],
+    "keys": []
+  },
   "bus.pruned": {
     "features": [
       "bus"
@@ -79,15 +85,54 @@ export const EVENT_KINDS = {
     ],
     "keys": []
   },
+  "config.changed": {
+    "features": [
+      "app"
+    ],
+    "keys": []
+  },
   "conversation": {
     "features": [
       "tasks"
     ],
     "keys": []
   },
+  "db.query": {
+    "features": [
+      "db"
+    ],
+    "keys": [
+      "status",
+      "target"
+    ]
+  },
   "deploy": {
     "features": [
       "rollouts"
+    ],
+    "keys": []
+  },
+  "deputy.level": {
+    "features": [
+      "issues"
+    ],
+    "keys": []
+  },
+  "deputy.standing": {
+    "features": [
+      "issues"
+    ],
+    "keys": []
+  },
+  "deputy.told": {
+    "features": [
+      "issues"
+    ],
+    "keys": []
+  },
+  "deputy.verdict": {
+    "features": [
+      "issues"
     ],
     "keys": []
   },
@@ -356,6 +401,15 @@ export const EVENT_KINDS = {
     ],
     "keys": []
   },
+  "preview.prepared": {
+    "features": [
+      "issues"
+    ],
+    "keys": [
+      "outcome",
+      "step"
+    ]
+  },
   "proposal.*": {
     "features": [
       "security"
@@ -489,6 +543,19 @@ export const EVENT_KINDS = {
       "id",
       "login",
       "node"
+    ]
+  },
+  "remote.push": {
+    "features": [
+      "remote"
+    ],
+    "keys": [
+      "groups",
+      "id",
+      "outcome",
+      "rows",
+      "status",
+      "what"
     ]
   },
   "remote.refused": {
@@ -691,8 +758,7 @@ export const BOARD_SECTIONS = {
   "areas": {
     "feature": "team",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "at": {
@@ -716,8 +782,7 @@ export const BOARD_SECTIONS = {
   "causes": {
     "feature": "errors",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "changes": {
@@ -778,10 +843,10 @@ export const BOARD_SECTIONS = {
       "patrol"
     ]
   },
-  "designs": {
-    "feature": "tasks",
+  "deputy": {
+    "feature": "issues",
     "routes": [
-      "pocket"
+      "issues"
     ]
   },
   "developers": {
@@ -825,8 +890,7 @@ export const BOARD_SECTIONS = {
   "errors": {
     "feature": "errors",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "features": {
@@ -856,8 +920,7 @@ export const BOARD_SECTIONS = {
   "groups": {
     "feature": "tasks",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "instruction_targets": {
@@ -876,8 +939,7 @@ export const BOARD_SECTIONS = {
   "instructions": {
     "feature": "prompts",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "jobs": {
@@ -895,8 +957,7 @@ export const BOARD_SECTIONS = {
   "leaders": {
     "feature": "team",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "machine": {
@@ -916,15 +977,13 @@ export const BOARD_SECTIONS = {
   "mechanic_run": {
     "feature": "errors",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "moves": {
     "feature": "team",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "mrevents": {
@@ -937,8 +996,7 @@ export const BOARD_SECTIONS = {
   "mrs": {
     "feature": "gitlab",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "next": {
@@ -962,8 +1020,7 @@ export const BOARD_SECTIONS = {
   "outcomes": {
     "feature": "events",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "patrol_pulls": {
@@ -1011,15 +1068,13 @@ export const BOARD_SECTIONS = {
   "proposals": {
     "feature": "security",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "releases": {
     "feature": "gitlab",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "reload": {
@@ -1065,8 +1120,7 @@ export const BOARD_SECTIONS = {
   "rollouts": {
     "feature": "rollouts",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "rules": {
@@ -1090,8 +1144,7 @@ export const BOARD_SECTIONS = {
   "shell": {
     "feature": "app",
     "routes": [
-      "*",
-      "pocket"
+      "*"
     ]
   },
   "stale": {
@@ -1129,8 +1182,13 @@ export const BOARD_SECTIONS = {
   "tasks": {
     "feature": "tasks",
     "routes": [
-      "*",
-      "pocket"
+      "*"
+    ]
+  },
+  "text_size": {
+    "feature": "page",
+    "routes": [
+      "*"
     ]
   },
   "tone": {
@@ -1171,6 +1229,7 @@ export const FEATURE_ROUTES = {
   "events": {
     "route": "",
     "pages": [
+      "calls",
       "events"
     ]
   },
@@ -1188,12 +1247,6 @@ export const FEATURE_ROUTES = {
     "route": "",
     "pages": [
       "ui-kit"
-    ]
-  },
-  "pocket": {
-    "route": "",
-    "pages": [
-      "pocket"
     ]
   },
   "prompts": {
@@ -1298,8 +1351,14 @@ export const PAGE_COMMANDS = {
       "values": [
         "done",
         "refused",
-        "reply"
+        "reply",
+        "option"
       ]
+    },
+    {
+      "name": "option",
+      "kind": "slug",
+      "optional": true
     },
     {
       "name": "text",
@@ -1318,6 +1377,34 @@ export const PAGE_COMMANDS = {
     {
       "name": "name",
       "kind": "name"
+    }
+  ],
+  "awake-mode": [
+    {
+      "name": "mode",
+      "kind": "enum",
+      "values": [
+        "off",
+        "system",
+        "display"
+      ]
+    },
+    {
+      "name": "hours",
+      "kind": "enum",
+      "values": [
+        "0",
+        "1",
+        "4",
+        "8"
+      ]
+    }
+  ],
+  "bridge": [
+    {
+      "name": "route",
+      "kind": "route",
+      "optional": true
     }
   ],
   "card": [
@@ -1412,6 +1499,30 @@ export const PAGE_COMMANDS = {
     }
   ],
   "delivery-retry": [
+    {
+      "name": "id",
+      "kind": "id"
+    }
+  ],
+  "deputy": [
+    {
+      "name": "level",
+      "kind": "enum",
+      "values": [
+        "off",
+        "1",
+        "2",
+        "3"
+      ]
+    }
+  ],
+  "deputy-standing-add": [
+    {
+      "name": "text",
+      "kind": "text"
+    }
+  ],
+  "deputy-standing-drop": [
     {
       "name": "id",
       "kind": "id"
@@ -1658,6 +1769,13 @@ export const PAGE_COMMANDS = {
     }
   ],
   "log": [],
+  "lookout": [
+    {
+      "name": "route",
+      "kind": "route",
+      "optional": true
+    }
+  ],
   "merge": [
     {
       "name": "mr",
@@ -1765,9 +1883,9 @@ export const PAGE_COMMANDS = {
         "code",
         "checks",
         "review",
-        "test",
         "make",
         "draft",
+        "test",
         "ship",
         "ci",
         "team-review",
@@ -2099,6 +2217,29 @@ export const PAGE_COMMANDS = {
     {
       "name": "task",
       "kind": "task"
+    }
+  ],
+  "result-chat": [
+    {
+      "name": "id",
+      "kind": "name"
+    },
+    {
+      "name": "kind",
+      "kind": "enum",
+      "values": [
+        "research",
+        "rollout",
+        "deep"
+      ]
+    },
+    {
+      "name": "session",
+      "kind": "pick",
+      "values": [
+        "new"
+      ],
+      "optional": true
     }
   ],
   "resume": [
@@ -2462,6 +2603,17 @@ export const PAGE_COMMANDS = {
       "kind": "task"
     }
   ],
+  "text-size": [
+    {
+      "name": "size",
+      "kind": "enum",
+      "values": [
+        "default",
+        "large",
+        "larger"
+      ]
+    }
+  ],
   "unpin": [
     {
       "name": "id",
@@ -2474,14 +2626,6 @@ export const PAGE_COMMANDS = {
       "kind": "mr"
     }
   ],
-  "wide": [
-    {
-      "name": "route",
-      "kind": "route",
-      "optional": true
-    }
-  ],
-  "wide-close": [],
   "worktree-chat": [
     {
       "name": "branch",
@@ -2527,9 +2671,11 @@ export const PAGE_COMMANDS = {
 export type CommandArgs = {
   "agent-chat": { name: string; model?: string; effort?: string; session?: "new"; text?: string }
   "agent-sketch": { name: string; model?: string; effort?: string; session?: "new" }
-  "area-ask": { id: number; answer: "done" | "refused" | "reply"; text?: string }
+  "area-ask": { id: number; answer: "done" | "refused" | "reply" | "option"; option?: string; text?: string }
   "area-clear": { name: string }
   "area-deep": { name: string }
+  "awake-mode": { mode: "off" | "system" | "display"; hours: "0" | "1" | "4" | "8" }
+  "bridge": { route?: string }
   "card": { task: string }
   "cause-seen": { ids: number[] }
   "chat": { model?: string; effort?: string; browser?: "none" | "chrome" | "cmux"; text?: string }
@@ -2543,6 +2689,9 @@ export type CommandArgs = {
   "delivery-delete": { id: number }
   "delivery-read": { ids: number[] }
   "delivery-retry": { id: number }
+  "deputy": { level: "off" | "1" | "2" | "3" }
+  "deputy-standing-add": { text: string }
+  "deputy-standing-drop": { id: number }
   "design-approve": { task: string; hash?: string }
   "dismiss": { name: string }
   "drop": { task: string }
@@ -2567,6 +2716,7 @@ export type CommandArgs = {
   "item-stop": { item: number | string }
   "kit": { route?: string }
   "log": Record<string, never>
+  "lookout": { route?: string }
   "merge": { mr: string; sha: string; tag?: string; minor?: boolean }
   "mr-draft": { mr: string; draft?: boolean }
   "mr-reviewers": { mr: string; names?: string }
@@ -2577,7 +2727,7 @@ export type CommandArgs = {
   "part-accept": { id: number }
   "part-close": { id: number }
   "part-reset": { id: number; note?: string }
-  "part-retry": { id: number; step: "plan" | "code" | "checks" | "review" | "test" | "make" | "draft" | "ship" | "ci" | "team-review" | "merged" | "rollout"; note?: string }
+  "part-retry": { id: number; step: "plan" | "code" | "checks" | "review" | "make" | "draft" | "test" | "ship" | "ci" | "team-review" | "merged" | "rollout"; note?: string }
   "part-skip": { id: number; step: "review" | "test" | "make" | "ci" | "team-review" | "rollout"; text: string }
   "part-stop": { id: number; note?: string }
   "part-threads": { id: number; note?: string }
@@ -2617,6 +2767,7 @@ export type CommandArgs = {
   "research-delete": { slug: string }
   "reset": Record<string, never>
   "restart": { task: string }
+  "result-chat": { id: string; kind: "research" | "rollout" | "deep"; session?: "new" }
   "resume": { name: string }
   "review-chat": { id: number; model?: string; effort?: string }
   "review-console": { id: number }
@@ -2654,10 +2805,9 @@ export type CommandArgs = {
   "task-item-done": { task: string; id: number; confirmed?: boolean }
   "task-item-drop": { task: string; id: number; confirmed?: boolean }
   "task-resume": { task: string }
+  "text-size": { size: "default" | "large" | "larger" }
   "unpin": { id: number }
   "untrack": { mr: string }
-  "wide": { route?: string }
-  "wide-close": Record<string, never>
   "worktree-chat": { branch?: string; model?: string; effort?: string; browser?: "cmux" | "none" }
   "worktree-remove": { task: string; repo: string; branch: string }
 }
@@ -2668,235 +2818,332 @@ export type EntryPoint = "loopback" | "tailnet"
 
 export const PAGE_COMMAND_ENTRIES = {
   "agent-chat": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "agent-sketch": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "area-ask": [
     "loopback",
     "tailnet"
   ],
   "area-clear": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "area-deep": [
-    "loopback"
+    "loopback",
+    "tailnet"
+  ],
+  "awake-mode": [
+    "loopback",
+    "tailnet"
+  ],
+  "bridge": [
+    "loopback",
+    "tailnet"
   ],
   "card": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "cause-seen": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "chat": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "check-run": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "check-run-all": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "cleanup": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "console": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "db": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "delete": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "delivery-cancel": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "delivery-delete": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "delivery-read": [
     "loopback",
     "tailnet"
   ],
   "delivery-retry": [
-    "loopback"
+    "loopback",
+    "tailnet"
+  ],
+  "deputy": [
+    "loopback",
+    "tailnet"
+  ],
+  "deputy-standing-add": [
+    "loopback",
+    "tailnet"
+  ],
+  "deputy-standing-drop": [
+    "loopback",
+    "tailnet"
   ],
   "design-approve": [
     "loopback",
     "tailnet"
   ],
   "dismiss": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "drop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "dump": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "feature": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "focus": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "force": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "home": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "intake": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "issue-close": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "issue-delete": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "issue-level": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "issue-reset": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "issue-retry": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "issue-sketch": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "issue-skip": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "issue-stop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "item-accept": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "item-auto": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "item-resume": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "item-start": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "item-stop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "kit": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "log": [
-    "loopback"
+    "loopback",
+    "tailnet"
+  ],
+  "lookout": [
+    "loopback",
+    "tailnet"
   ],
   "merge": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "mr-draft": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "mr-reviewers": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "open": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "page": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "panel": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "park": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "part-accept": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "part-close": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "part-reset": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "part-retry": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "part-skip": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "part-stop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "part-threads": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "patrol-release": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "patrol-release-text": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "pin": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "pin-order": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "pin-size": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "pins-fold": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "pins-place": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "plugins": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "post": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "power": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "prod": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "profile-capture": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "proposal-apply": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "proposal-reject": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "pull-take": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "purge": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rebase": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "refresh": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "release": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "reload": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "remote-lan-check": [
     "loopback"
@@ -2920,167 +3167,211 @@ export const PAGE_COMMAND_ENTRIES = {
     "loopback"
   ],
   "repo-analyze": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "repo-sync": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "repos-chat": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "request-decline": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "request-start": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "request-task": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "research-delete": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "reset": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "restart": [
-    "loopback"
+    "loopback",
+    "tailnet"
+  ],
+  "result-chat": [
+    "loopback",
+    "tailnet"
   ],
   "resume": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-chat": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-console": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-page": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-pick": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-refresh": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-reset": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-retry": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-seen": [
     "loopback",
     "tailnet"
   ],
   "review-stop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-take": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "review-verdict": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rollout-cancel": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rollout-delete": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rollout-extend": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rollout-now": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rollout-run": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rollout-shell": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rollout-skip": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rollout-stop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rule-add": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rule-drop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "rule-edit": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "seen": [
     "loopback",
     "tailnet"
   ],
   "session-stop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "ship": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "stage": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "start": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "start-all": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "stop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "subscription-cancel": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "subscription-retry": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "tag": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "task-chat": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "task-item-done": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "task-item-drop": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "task-resume": [
-    "loopback"
+    "loopback",
+    "tailnet"
+  ],
+  "text-size": [
+    "loopback",
+    "tailnet"
   ],
   "unpin": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "untrack": [
-    "loopback"
-  ],
-  "wide": [
-    "loopback"
-  ],
-  "wide-close": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "worktree-chat": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ],
   "worktree-remove": [
-    "loopback"
+    "loopback",
+    "tailnet"
   ]
 } as const
-
-export const PHONE_WINDOW_COMMANDS = [
-  "delivery-read",
-  "review-seen",
-  "seen"
-] as const

@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"patrol/internal/area"
 	"patrol/internal/areabrief"
 	"patrol/internal/bus"
+	"patrol/internal/sandboxset"
 	"patrol/internal/tracker"
 )
 
@@ -36,21 +38,34 @@ func (p *Patrol) areaAsk(ctx context.Context, run *area.Run, a *area.Ask) (int64
 
 var errShot = errors.New("a shot must be a png or jpeg in the run's shots dir")
 
-// readShot reads a png or jpeg of the run's own shots dir; any other path is errShot.
+// readShot reads a png or jpeg of the run's own shots dirs, a relative path from the repo root; any other path is errShot.
 func (p *Patrol) readShot(run *area.Run, shot string) ([]byte, error) {
-	dir := areabrief.DesignDir(p.paths.Root, run)
-
-	rel, err := filepath.Rel(dir, shot)
-	if err != nil || !filepath.IsLocal(rel) || !slices.Contains([]string{".png", ".jpg", ".jpeg"}, strings.ToLower(filepath.Ext(rel))) {
-		return nil, fmt.Errorf("%w: %s", errShot, shot)
+	dirs := []string{areabrief.DesignDir(p.paths.Root, run)}
+	if run.Kind == area.KindChat {
+		chat := sandboxset.RunDir(filepath.Base(run.Area), "chat-"+strconv.FormatInt(run.ID, 10))
+		dirs = append(dirs, filepath.Join(p.paths.Root, chat))
 	}
 
-	data, err := os.ReadFile(filepath.Join(dir, rel))
-	if err != nil {
-		return nil, fmt.Errorf("shot: %w", err)
+	path := shot
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(p.paths.Root, path)
 	}
 
-	return data, nil
+	for _, dir := range dirs {
+		rel, err := filepath.Rel(dir, path)
+		if err != nil || !filepath.IsLocal(rel) || !slices.Contains([]string{".png", ".jpg", ".jpeg"}, strings.ToLower(filepath.Ext(rel))) {
+			continue
+		}
+
+		data, err := os.ReadFile(filepath.Join(dir, rel))
+		if err != nil {
+			return nil, fmt.Errorf("shot: %w", err)
+		}
+
+		return data, nil
+	}
+
+	return nil, fmt.Errorf("%w: %s", errShot, shot)
 }
 
 // attachShot attaches a designer's shot to the issue it filed.

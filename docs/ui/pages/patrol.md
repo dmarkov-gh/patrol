@@ -2,28 +2,51 @@ Owner: designer; loads when a step works on a page it names.
 
 # Patrol, Engine and feature page
 
-- Settings (`app/settings`, from the Patrol menu and the palette): Theme (kept per browser), Intake of the three
-  leaders, Power auto, Pins place and fold, links to Config (where config.yml stays), Instructions, review rules and
+- Settings (`app/settings`, from the Patrol menu and the palette): Theme (kept per browser), Text size (kept by
+  patrol, not shown on a paired phone), Intake of the three leaders, Power auto, Pins place and fold, links to Config (where config.yml stays), Instructions, review rules and
   paired devices, and every switchable feature with whom it holds, the turned-off ones and those they hold first, ten rows then `Show more`; wide, two columns with
   Features on the right. A picked segment is filled, never solid; an armed Turn off reads `Confirm` in the same width.
 - Patrol has no pause: going offline holds the network jobs, by an unreachable site.
-- Patrol: crew in the hero, top level only; the Garage of root causes with the fix of each, shown while there are
-  any; Engine; at wide Garage and Engine are a row of fixed 24rem cards that scroll inside; Runtime, which Engine does not hold: its own section under Engine at panel width, at wide a card of
-  two parts with `up N` in its head beside Activity (8 and 4 columns), Server (tiles and pools) over Page · all tabs
-  (stream/min, last build, the last hour's worst) beside Page · this tab (commits/min; under it when narrow), in the
-  paired panel a row after Engine
-  with `up N`, and its own page with the whole reading left, ending in Page · all tabs with the streams and the worst
+- The desk (`PatrolDesk`), Patrol's main page in Bridge under the whole hero, is the shared desk with rows, a record and
+  acts of its own.
+  - Left, three views: `home` (Pages, the rows Pins, Instructions and Critters, on top or last by the pins' Place;
+    Notices; Garage; Engine's problems, else one `All features ready` row; its count is only what needs attention, the
+    notices, the Garage rows not fine and Engine's problems, in the most senior tone, and no number without any),
+    `engine` (Features in the cards' order, Runtime's three parts) and `activity` (Deliveries, Subscriptions, Events). It
+    first opens on the most senior cause not fine, then an Engine problem, a notice, the ready row; a return opens on the
+    row picked before. The find text finds the Pins row by the label of a pin too.
+  - Right, the picked row: its state and age, its first two actions, a cause's three, as buttons with the rest in `⋯`
+    (a feature's and a failing check's Open and Run check), and its body: a cause's why, fix and verdict; a feature's
+    holder, checks, failing jobs and needs, with `kind` its devkubes; all of Runtime's gauges on each of its rows; a
+    link's counts and the rows there that need a look.
+  - A row of Pages draws its content whole on the right, its counts and one button with its key in the record's head:
+    every pin as a widget (`pages/pins.md`) with Open in full, the Instructions list with New instruction (`n`), the
+    Critters list or gallery with the other view (`g`). On the Critters row Enter opens the columns
+    (`docs/ui/pages/critters.md`), and `esc` out of them lands on this row.
+  - `v` opens the feed in the body's place: the item's or task's events of a cause, else its feature's, a feature's own,
+    all events on the Events row; its first line names whose events they are. A row without one has no feed.
+  - In the record Enter runs a cause's fix, else its rule, Mark seen, Dismiss or Ask; on a row of Pages it steps into the content, on
+    a widget it opens the pin's page. `x` dismisses; `a` opens the mechanic's launch with Start in focus; `s` marks all
+    of Garage seen in `home`. With Pins picked `x`, on its second press, unpins the focused widget, `s` takes its
+    next size and `⇧↑` `⇧↓` move it, over its menu too; without one `s` and `x` only say to pick a widget. `o` opens the
+    row's block or page in full, named in the group's head; `t` opens the terminal of a session on the cause's item.
+    In a failing check's record Enter opens it on its feature's page.
+  - `:` holds Mark all seen, the pins' Place and Fold, the hero's actions and the four blocks in full mode.
+  - A link to a cause, a devkube (the `kind` feature; its page while the feature is absent) or a block picks its row and
+    flashes it; one to the crew goes to the hero.
+- Patrol: crew in the hero, top level only; `Notices N`, the alerts without another place, each in full, Dismiss only
+  with an id, shown while there are any; the Garage of root causes with the fix of each, shown while there are
+  any, 6 rows then `Show more N` for all the rest (the expanded Garage draws all), its head the most senior group in its
+  tone and `+N` for the other rows not fine (`N fine` with only fine rows), every group in the tip; Engine; Runtime, which Engine does not hold: its own section under Engine, of
+  two parts with `up N` in its head, Server (tiles and pools) over Page · all tabs
+  (changes/min, last build, the last hour's worst) beside Page · this tab (commits/min; under it when narrow), and its own page with the whole reading left, ending in Page · all tabs with the streams and the worst
   build's sections and Page · this tab with commits/min, the section rows Issues, Tasks, Reviews, Patrol and Shell
   (commits and components per commit over the last hour), the top components of the last commits and a Storage line
   (this tab: unsent presses; this browser: drafts and their size), numbers and component names only, and the last 24
   hours and captures right (one column when narrow); one Activity block: three link lines, `Deliveries · 3 stuck · 12 open · 2 in work`, `Subscriptions · 2 failed · 9 open`
   (a zero count left out) and `Events` (its label only), to the pages of bus and events, with no tabs; the
-  block's head reads `M in work`, then `K stuck` in the fail tone while K deliveries are stuck. In the paired panel
-  Activity is an always-open block that does not fold: that head, no link, and three rows with ↗ to Deliveries,
-  Subscriptions and Events (Instructions and Critters carry ↗ too, while the Garage, Engine and Runtime rows expand
-  and collapse their blocks), flat like the panel's other rows; one line parts the head from the rows, and the
-  Instructions row's line parts them from Events. Activity has no page of its own and its wide card no open icon; that
-  card ends with the lines `Instructions` (total, waiting, over limit) and `Critters` (`N roles`). A job shows its label (`Items`,
+  block's head reads `M in work`, then `K stuck` in the fail tone while K deliveries are stuck. Activity has no page of
+  its own and no open icon; under it stand the lines `Instructions` (total, waiting, over limit) and `Critters` (`N roles`). A job shows its label (`Items`,
   `Missed turns`, `Deployed`, `GitLab · Reviews`), the `refresh` argument being its id; a list row carries what it does as meta under the title, short fragments (at
   least two on a job, none wrapping), each kept whole on its line. A tile's and a wide chip's tip reads the head
   `label · every X · age`, a blank line and one fragment per line; the tile adds a blank line and `Refresh LABEL`, and a
@@ -39,18 +62,30 @@ Owner: designer; loads when a step works on a page it names.
     verdict is not ok, an entry that runs points to the Serve row in the `fail` tone. It adds the address `https://HOST`.
   - «Open on the phone»: the QR of `https://HOST/patrol`, the address as a link with copy, that it does not pair and
     how to add it to the home screen (in Safari, Share, then Add to Home Screen),
-    while the entry runs, a tailnet phone is paired and not expired and no pairing is open.
+    while the entry runs, a tailnet phone is paired and not expired and no pairing is open. A paired phone opens the
+    same page as the Mac's panel, from this block's link and from the LAN block's.
   - «Devices N» with Pair phone on its right while the listener runs and no pairing is open on either block, the tailnet
     phones only (login, then kind, `passkey` on a phone that has one, node, name and last seen as meta, each
     with Forget behind a confirm; one past its life or idle time reads `expired` first in its meta, in either block) or
-    «No paired devices.».
+    «No paired devices.». A phone with notifications on and not expired has Send a test before Forget; its last failed
+    send reads under its meta in the `fail` tone until one succeeds.
 
   Then, with no host, how to set one; Listener, Serve and the serve commands. The
-  phone's pair page, top left at the pocket width: «Pair this phone», a line, then the large code under «Type this code
-  on your computer» and the wait, or that the link no longer works, with the block it pairs from, Tailnet or LAN; the
-  paired pocket page ends with «Paired as login», on the LAN «Paired over LAN», and Forget this device. While the phone
-  has no passkey, «No passkey on this phone» stands under its tabs with Add passkey, or past 10 minutes from the pairing
-  with the text to Forget this device and pair again.
+  phone's pair page, top left at the 430px width: «Pair this phone», a line, then the large code under «Type this code
+  on your computer» and the wait, or that the link no longer works, with the block it pairs from, Tailnet or LAN. On a
+  paired phone only, the feature page has the block «This phone» above Cascade and the tabs: «Paired as login», on the
+  LAN «Paired over LAN», the Face ID window's line and Forget this device. On the tailnet entry the notifications stand
+  above them: «Notifications are off» with Turn on
+  notifications, then «Notifications are on» with Send a test, a refusal under the button in the `fail` tone; a phone
+  without Web Push reads that it needs iOS 18.4 and patrol on the home screen, with no button. The pair page a tapped
+  notification opens draws nothing and opens `/patrol` once. A push goes to the phone for the rows that have waited a
+  minute for an answer, one for all of them, and once a day before the pairing ends; none goes while the user moved on a
+  visible page in the last 2 minutes. A push about issue or tasks questions follows the previous one of that type no
+  sooner than 30 minutes, about review questions no sooner than 10; other questions count as issue ones; what gathered
+  meanwhile and is still open goes in one push. It is in English and says where, who and what is asked, several rows grouped under
+  their count. A tap lands on the oldest row, or opens Your move when it is gone. While the phone has no passkey, «No
+  passkey on this phone» stands under its header with Add passkey, or past 10 minutes from the pairing with the text to
+  Forget this device in the This phone block of the remote feature and pair again.
 - The remote feature's LAN block, in its own tab after Tailnet and the same whatever the tailnet entry does: with no
   certificate, Make certificate and the Bonjour name it is for. With one, first the LAN entry:
   - On top its open pairing, as in the Tailnet block; a claim shows `LAN`, the phone's browser and address.
@@ -69,7 +104,9 @@ Owner: designer; loads when a step works on a page it names.
   Ends and Remove certificate stay, the setup and the check go.
 - The remote feature's Desktop block, in its own tab after LAN, whose head counts the admitted desktop browsers: each
   with Forget behind a confirm, or «No paired devices.»; no entry switch and no Pair phone.
-- Engine, in the panel and in the compact wide card, is a status block (the problem lines, else `All features ready`),
+- Engine, in the panel and in the compact wide card, is a status block (the problem lines in two columns, `N word` in
+  its tone and the linked names mute, joined ` · `; else `All features ready`;
+  asleep and turned-off features and their failing jobs are in no line, their state shows on the tiles and in `engine`),
   a search by name and at most 4 feature tiles (`app` and `page`, then the not ready, then the rest), each with its
   state word and a link to its page, then `See all +N` to the expanded Engine.
 - The expanded Engine (`#/patrol/engine`) is the same block with a Cards/Scheme toggle in its head, a search over both
@@ -103,10 +140,12 @@ Owner: designer; loads when a step works on a page it names.
     `motion-safe`), apart from the state dot. A feature waiting for a hand shows a hand mark inside the chip while it
     is not ready, a ready one none.
   - A feature neither ready nor asleep, a held one included, takes the fail tone.
+  - A down `os` reads `locked`, `lid closed` or `not on console`, by the `unlocked` check's output, in its state word
+    and live mark.
   - A feature the user turned off, and every feature that needs it, is idle, not failed: the asleep corner mark, a
     solid idle border and the word `turned off`; no `!`, no dashed border. Its feature page leads with `Turned off by
     you` and Turn on, a held one with `you turned off NAME`; a switchable feature has Turn off, whose confirm names the
-    features it holds. Engine counts them in a `turned off` line of their own, in none of off, not live or not ready.
+    features it holds. Engine counts them in none of off, not live or not ready.
     The Sidebar tab of a feature with a sidebar block or rows starts with the `Show the NAME block` switch, off or on.
   - A root failure (the holder is one of the feature's own live or ready checks): a solid border and a solid `!` mark in
     the corner dot's place. A cascaded one (any other holder): a dashed border, the corner dot, a dimmed icon and the
@@ -121,7 +160,8 @@ Owner: designer; loads when a step works on a page it names.
   marks. A lit node keeps its glow and pulse with no ring and no border change. There is no legend. A card holds the
   icon, the
   expert's critter and the lead's, the state word with its age and why, the live, ready and power marks, a dot per
-  check and job and up to three team critters then `+N`. A card or node opens `#/patrol/feature/NAME`: the fixed blocks (marks and why, Parent, Needs and Needed by, Sub-features, Holds, the one
+  check and job and up to three team critters then `+N`. A card or node opens `#/patrol/feature/NAME`: the fixed blocks (marks and why, Mac for
+  os above Cascade (lock and screen state, what waits for unlock, the Awake mode and its For), Parent, Needs and Needed by, Sub-features, Holds, the one
   Pages row of a feature with a single page, a local feature's Status, Power for docker and kind, the only place the power panel is drawn) and a
   `TabStrip` whose one picked tab holds the lists: Crew (the default), Checks (Live and Ready checks), Jobs, Pages (only
   with more than one page), Pins, Sidebar (the block switch, then the rows the feature offers the Features block, each
@@ -144,5 +184,20 @@ Owner: designer; loads when a step works on a page it names.
   job alone adds none. A feature has an expert only if it has scripts or a deep pass: without one its card and node
   readout name none and its page says `Errors go to mechanic`, `mechanic` linking its page, local features included. A
   local feature has no crew: its member pages name it nowhere.
-  Jobs (failing first, each row with a strip of its last 20 runs, a total `N/M ok` and a `Peek` of each run's time and exit, a bar opening the run's record; not height-capped so an open History is never clipped, each folding `History` with no count: its runs newest first, `Show more N` for the rest, each run one line whose `job_run N` `RecordLink` goes to the record route with a `Peek` of its status, exit, started, ended, took and error). Pages leads with the section page of a feature that has one, then holds one row per routed page it owns (icon, name, a line under it, a chevron; the UI kit and pocket rows an `↗` that
-  opens them apart from the panel); a page opens inside the feature with its own PageHead back to it. An inline page is the body of its own tab.
+  Jobs (failing first, each row with a strip of its last 20 runs, a total `N/M ok` and a `Peek` of each run's time and exit, a bar opening the run's record; not height-capped so an open History is never clipped, each folding `History` with no count: its runs newest first, `Show more N` for the rest, each run one line whose `job_run N` `RecordLink` goes to the record route with a `Peek` of its status, exit, started, ended, took and error). Pages leads with the section page of a feature that has one, then holds one row per routed page it owns (icon, name, a line under it, a chevron; the UI kit row an `↗` that
+  opens it apart from the panel); a page opens inside the feature with its own PageHead back to it. An inline page is the body of its own tab.
+
+  The fixed blocks over a `TabStrip` are the feature's page in Lookout. In Bridge a feature is columns under Patrol's
+  hero (`nested-columns` in `docs/ui/design.md`), its address holding the depth: `/tab/ID`, `/job/JOB` and
+  `/job/JOB/RUN` after `#/patrol/feature/NAME`.
+  - The feature (24rem): in its head the state, what it does, the marks, the switch with what it holds and why it is not
+    ready; its rows are the jobs, failing first, then `Overview` (the fixed blocks) and every tab but Jobs.
+  - A tab: its body as in Lookout.
+  - A job: Refresh, owner, feature, period, the next run, what it does, the strip, why it fails and its output in the head; its rows
+    are the finished runs, newest first, then `Show more N`, which reads the next ones on `⏎` and picks the first.
+  - A run: state, times, error, output and the links to its `job_run` and agent run. A run that ended with an error and
+    the exit 0 reads `error`. An addressed run past the read pages stands below them.
+  - `r` refreshes the job, `x` turns the feature off on the second press, or on, `p` updates the plugin marketplaces,
+    `o` opens the run's record, `z` folds the hero.
+  - A `#job-…` anchor leads to the job, `#check-…`, `#seat-…` and `#page-…` to their tab, any other to `Overview`; one
+    the feature lacks to the feature itself.

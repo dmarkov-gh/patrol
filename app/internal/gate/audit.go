@@ -19,6 +19,7 @@ import (
 	"patrol/internal/kube"
 	"patrol/internal/repocfg"
 	"patrol/internal/secret"
+	"patrol/internal/store"
 )
 
 type (
@@ -33,8 +34,7 @@ type (
 
 		MetricsPorts    []int    `yaml:"metrics_ports"    doc:"remote ports a prod port-forward may reach"`
 		MetricsServices string   `yaml:"metrics_services" doc:"glob of the service names a prod port-forward may reach"`
-		Gateways        []string `yaml:"gateways"         doc:"repo-relative commands, such as local/bin/db, that run plain like scripts/*"`
-		DBGateway       string   `yaml:"db_gateway"       doc:"the gateway that reads a database"`
+		Gateways        []string `yaml:"gateways"         doc:"repo-relative commands, such as local/bin/logs, that run plain like scripts/*"`
 		Protected       []string `yaml:"protected"        doc:"file names a part's coder may not write, on top of the built-in ones"`
 
 		// Repositories are the per-repo settings; their tasks.make.targets run through `patrol make` in that repo only.
@@ -57,7 +57,8 @@ type (
 		MakeStopTimeout time.Duration `yaml:"stop_timeout" doc:"how long stopping a silent make run's processes and containers may take"`
 	}
 
-	// Call is one judged Bash tool call; Result is the one-line summary of what it printed, empty until it ran.
+	// Call is one judged Bash tool call or one finished MCP call, which has no verdict; Result is the one-line summary of
+	// what a patrol command printed.
 	Call struct {
 		ID      int64  `json:"id"`
 		At      int64  `json:"at"`
@@ -69,7 +70,43 @@ type (
 		// TookMS is the hook's run time in ms; invalid for a row written before the column.
 		TookMS sql.NullInt64 `json:"took_ms"`
 		// Env is the session facts the call was judged with; nil for a row written before the column.
-		Env *Snapshot `json:"env"`
+		Env       *Snapshot `json:"env"`
+		Tool      string    `json:"tool"`
+		ToolUseID string    `json:"tool_use_id"`
+		// Status is empty for a call with no outcome, else as Outcome's.
+		Status      string        `json:"status"`
+		ExitCode    sql.NullInt64 `json:"exit_code"`
+		RunMS       sql.NullInt64 `json:"run_ms"`
+		OutputBytes sql.NullInt64 `json:"output_bytes"`
+		// InputBytes is the size of an MCP call's input; invalid for a Bash call.
+		InputBytes sql.NullInt64 `json:"input_bytes"`
+		// Kind and Target are empty for a row written before the columns and for a call that is not Bash.
+		Kind   string `json:"kind"`
+		Target string `json:"target"`
+	}
+
+	// CallFilter narrows ListBy, Page and Count; an empty field takes every call.
+	CallFilter struct {
+		Verdict, Session string
+		Sessions         []string // one of them; nil takes every session, an empty list none
+		Prefix           string   // the session name starts with it
+		Kind, Target     string
+		Status           string                    // an Outcome status, or StatusUnknown
+		Text             string                    // the command holds it
+		From, To         int64                     // unix, To exclusive
+		Who              func(session string) bool // ListBy alone reads it
+	}
+
+	// CallCursor is a call's place in Page's order; the zero one is above the newest.
+	CallCursor struct{ At, ID int64 }
+
+	// Outcome is how a call ended: Status is one of the Status constants.
+	Outcome struct {
+		Status      string
+		ExitCode    sql.NullInt64
+		RunMS       sql.NullInt64
+		OutputBytes sql.NullInt64
+		Result      string
 	}
 
 	Audit struct {
@@ -86,6 +123,17 @@ type (
 
 // TookTotal names the last row of TookStats, over every session.
 const TookTotal = "total"
+
+// The statuses of an Outcome.
+const (
+	StatusOK          = "ok"
+	StatusFailed      = "failed"
+	StatusInterrupted = "interrupted"
+	StatusBackground  = "background"
+)
+
+// StatusUnknown filters for the calls not denied that have no outcome.
+const StatusUnknown = "unknown"
 
 const (
 	percent   = 100
@@ -160,10 +208,6 @@ func (c *Config) TargetsOf(repo string) []string {
 }
 
 func (c *Config) Validate() error {
-	if c.DBGateway != "" && !slices.Contains(c.Gateways, c.DBGateway) {
-		c.Gateways = append(c.Gateways, c.DBGateway)
-	}
-
 	if err := c.validateMetrics(); err != nil {
 		return err
 	}
@@ -325,9 +369,15 @@ func (a *Audit) Record(ctx context.Context, c Call) error { //nolint:gocritic //
 		}
 	}
 
-	_, err := a.db.ExecContext(ctx, `INSERT INTO call (at, session, command, verdict, reason, result, took_ms, env)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, c.At, c.Session, secret.Mask(c.Command), c.Verdict, secret.Mask(c.Reason),
-		secret.Mask(c.Result), c.TookMS, string(env))
+	command, target := secret.Mask(c.Command), secret.Mask(c.Target)
+	if command == secret.Redacted {
+		target = ""
+	}
+
+	_, err := a.db.ExecContext(ctx, `INSERT INTO call (at, session, command, verdict, reason, result, took_ms, env, tool, tool_use_id,
+		status, run_ms, input_bytes, kind, target) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.At, c.Session, command,
+		c.Verdict, secret.Mask(c.Reason), secret.Mask(c.Result), c.TookMS, string(env), cmp.Or(c.Tool, toolBash), c.ToolUseID,
+		c.Status, c.RunMS, c.InputBytes, c.Kind, target)
 	if err != nil {
 		return fmt.Errorf("record call: %w", err)
 	}
@@ -335,11 +385,16 @@ func (a *Audit) Record(ctx context.Context, c Call) error { //nolint:gocritic //
 	return nil
 }
 
-// Answer sets result on the newest call of the session with this command that has none and was not refused.
-func (a *Audit) Answer(ctx context.Context, session, command, result string) error {
-	_, err := a.db.ExecContext(ctx, `UPDATE call SET result = ? WHERE id = (SELECT id FROM call
-		WHERE session = ? AND command = ? AND result = '' AND verdict <> ? ORDER BY id DESC LIMIT 1)`,
-		secret.Mask(result), session, secret.Mask(command), Deny)
+// Answer sets the outcome on the session's call with this tool use id, unless it was refused.
+func (a *Audit) Answer(ctx context.Context, session, toolUseID string, o *Outcome) error {
+	if toolUseID == "" {
+		return nil
+	}
+
+	// `tool_use_id <> ''` lets SQLite use the partial index.
+	_, err := a.db.ExecContext(ctx, `UPDATE call SET status = ?, exit_code = ?, run_ms = ?, output_bytes = ?, result = ?
+		WHERE tool_use_id = ? AND tool_use_id <> '' AND session = ? AND verdict <> ?`,
+		o.Status, o.ExitCode, o.RunMS, o.OutputBytes, secret.Mask(o.Result), toolUseID, session, Deny)
 	if err != nil {
 		return fmt.Errorf("answer call: %w", err)
 	}
@@ -348,6 +403,7 @@ func (a *Audit) Answer(ctx context.Context, session, command, result string) err
 }
 
 const (
+	toolBash   = "Bash"
 	resultMax  = 120
 	noOutput   = "no output"
 	patrolBin  = "patrol"
@@ -356,15 +412,23 @@ const (
 	// patrolPreview is preview.FixtureBin's name, a whole patrol with the preview's fixtures.
 	patrolPreview = "patrol-preview"
 	patrolBase    = "patrol-base" // preview.BaseBin's name, the same binary of a lane's base
-	verbList      = "list"
-	verbFind      = "find"
-	verbShow      = "show"
-	filterOpen    = "open"
-	stateField    = 2
+	// patrolLanded is preview.LandedBaseBin's name, the same binary of the commit before a land.
+	patrolLanded = "patrol-landed"
+	verbList     = "list"
+	verbFind     = "find"
+	verbShow     = "show"
+	wordDB       = "db"
+	filterOpen   = "open"
+	stateField   = 2
 )
 
-// Summary is one line on what a patrol command printed: a listing as counts, else the first non-empty line of stdout or stderr.
+// Summary is one line on what a patrol command printed: a listing as counts, else the first non-empty line of stdout or
+// stderr; "" for `patrol db`, whose rows are data.
 func Summary(command, stdout, stderr string) string {
+	if w := patrolWords(command); len(w) > 0 && w[0] == wordDB {
+		return ""
+	}
+
 	if s := listing(command, stdout); s != "" {
 		return s
 	}
@@ -411,12 +475,19 @@ func listing(command, stdout string) string {
 	return strings.Join(parts, " · ")
 }
 
-// issueListLabel names the total of an `issue list|find` call, empty for any other command.
-func issueListLabel(command string) string {
+// patrolWords are the words of command after the patrol binary, all of them without one.
+func patrolWords(command string) []string {
 	f := strings.Fields(command)
 	if i := slices.IndexFunc(f, func(w string) bool { return path.Base(w) == patrolBin }); i >= 0 {
 		f = f[i+1:]
 	}
+
+	return f
+}
+
+// issueListLabel names the total of an `issue list|find` call, empty for any other command.
+func issueListLabel(command string) string {
+	f := patrolWords(command)
 
 	if len(f) < 2 || f[0] != wordIssue || (f[1] != verbList && f[1] != verbFind) {
 		return ""
@@ -516,14 +587,18 @@ func tookStat(session string, ms []int64) TookStat {
 
 // List is the last n calls, newest first; verdict "" takes every one, else only those with that verdict.
 func (a *Audit) List(ctx context.Context, verdict string, n int) ([]Call, error) {
-	return a.ListBy(ctx, verdict, "", "", n)
+	return a.ListBy(ctx, CallFilter{Verdict: verdict}, n)
 }
 
-// ListBy is List narrowed to the session named exactly, and to the sessions whose name starts with prefix; "" takes all.
-func (a *Audit) ListBy(ctx context.Context, verdict, session, prefix string, n int) ([]Call, error) {
-	rows, err := a.db.QueryContext(ctx, `SELECT `+callColumns+` FROM call
-		WHERE (? = '' OR verdict = ?) AND (? = '' OR session = ?) AND (? = '' OR substr(session, 1, length(?)) = ?)
-		ORDER BY id DESC LIMIT ?`, verdict, verdict, session, session, prefix, prefix, prefix, n)
+// ListBy is the last n calls that match every set field of f, newest first.
+func (a *Audit) ListBy(ctx context.Context, f CallFilter, n int) ([]Call, error) { //nolint:gocritic // a value, as a literal
+	where, args, err := f.where()
+	if err != nil {
+		return nil, err
+	}
+
+	//nolint:gosec // where joins literal conditions, its values are named arguments
+	rows, err := a.db.QueryContext(ctx, `SELECT `+callColumns+` FROM call`+where+` ORDER BY id DESC`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list calls: %w", err)
 	}
@@ -532,13 +607,15 @@ func (a *Audit) ListBy(ctx context.Context, verdict, session, prefix string, n i
 
 	var calls []Call
 
-	for rows.Next() {
+	for len(calls) < n && rows.Next() {
 		c, serr := scanCall(rows)
 		if serr != nil {
 			return nil, fmt.Errorf("list calls: %w", serr)
 		}
 
-		calls = append(calls, c)
+		if f.Who == nil || f.Who(c.Session) {
+			calls = append(calls, c)
+		}
 	}
 
 	if rerr := rows.Err(); rerr != nil {
@@ -548,7 +625,128 @@ func (a *Audit) ListBy(ctx context.Context, verdict, session, prefix string, n i
 	return calls, nil
 }
 
-const callColumns = "id, at, session, command, verdict, reason, result, took_ms, env"
+// where is the WHERE clause of the set fields but Who, empty for none, with its named arguments.
+func (f *CallFilter) where() (clause string, args []any, err error) {
+	var conds []string
+
+	add := func(cond, name string, v any) {
+		conds = append(conds, cond)
+		args = append(args, sql.Named(name, v))
+	}
+
+	match := func(cond, name, value string) {
+		if value != "" {
+			add(cond, name, value)
+		}
+	}
+
+	match("verdict = @verdict", "verdict", f.Verdict)
+	match("session = @session", "session", f.Session)
+	match("substr(session, 1, length(@prefix)) = @prefix", "prefix", f.Prefix)
+	match("kind = @kind", "kind", f.Kind)
+	match("target = @target", "target", f.Target)
+	match("instr(command, @text) > 0", "text", f.Text)
+
+	switch f.Status {
+	case "":
+	case StatusUnknown:
+		add("status = '' AND verdict <> @deny", "deny", Deny)
+	default:
+		add("status = @status", "status", f.Status)
+	}
+
+	if f.Sessions != nil {
+		names, merr := json.Marshal(f.Sessions)
+		if merr != nil {
+			return "", nil, fmt.Errorf("list calls: %w", merr)
+		}
+
+		add("session IN (SELECT value FROM json_each(@sessions))", "sessions", string(names))
+	}
+
+	if f.From != 0 {
+		add("at >= @from", "from", f.From)
+	}
+
+	if f.To != 0 {
+		add("at < @to", "to", f.To)
+	}
+
+	if len(conds) == 0 {
+		return "", nil, nil
+	}
+
+	return " WHERE " + strings.Join(conds, " AND "), args, nil
+}
+
+// Page is the newest n calls of f below before, by time then id.
+func (a *Audit) Page(ctx context.Context, f *CallFilter, before CallCursor, n int) ([]Call, error) {
+	where, args, err := f.where()
+	if err != nil {
+		return nil, err
+	}
+
+	if before != (CallCursor{}) {
+		below := "(at, id) < (@before_at, @before_id)"
+		if where == "" {
+			where = " WHERE " + below
+		} else {
+			where += " AND " + below
+		}
+
+		args = append(args, sql.Named("before_at", before.At), sql.Named("before_id", before.ID))
+	}
+
+	// The index alone picks the ids, so a rare filter reads no other row of the table.
+	calls, err := store.All(ctx, a.db, func(s store.Scanner) (Call, error) { return scanCall(s) },
+		`SELECT `+callColumns+` FROM call WHERE id IN (SELECT id FROM call INDEXED BY call_page`+where+
+			` ORDER BY at DESC, id DESC LIMIT @n) ORDER BY at DESC, id DESC`, append(args, sql.Named("n", n))...)
+	if err != nil {
+		return nil, fmt.Errorf("page calls: %w", err)
+	}
+
+	return calls, nil
+}
+
+// Count is the number of calls of f.
+func (a *Audit) Count(ctx context.Context, f *CallFilter) (int, error) {
+	where, args, err := f.where()
+	if err != nil {
+		return 0, err
+	}
+
+	var n int
+
+	if err = a.db.QueryRowContext(ctx, `SELECT count(*) FROM call INDEXED BY call_page`+where, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count calls: %w", err)
+	}
+
+	return n, nil
+}
+
+// Sessions are the distinct session names of the calls, sorted; the calls of no session give "".
+func (a *Audit) Sessions(ctx context.Context) ([]string, error) {
+	// One index seek per name; DISTINCT would read every row.
+	names, err := store.All(ctx, a.db, func(s store.Scanner) (string, error) {
+		var name string
+
+		err := s.Scan(&name)
+
+		return name, err
+	}, `WITH RECURSIVE names (name) AS (
+			SELECT min(session) FROM call
+			UNION ALL
+			SELECT (SELECT min(session) FROM call WHERE session > name) FROM names WHERE name IS NOT NULL
+		) SELECT name FROM names WHERE name IS NOT NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("call sessions: %w", err)
+	}
+
+	return names, nil
+}
+
+const callColumns = "id, at, session, command, verdict, reason, result, took_ms, env, " +
+	"tool, tool_use_id, status, exit_code, run_ms, output_bytes, input_bytes, kind, target"
 
 // scanCall reads a row of callColumns; an empty env leaves Env nil.
 func scanCall(row interface{ Scan(dest ...any) error }) (Call, error) {
@@ -557,7 +755,9 @@ func scanCall(row interface{ Scan(dest ...any) error }) (Call, error) {
 		env string
 	)
 
-	if err := row.Scan(&c.ID, &c.At, &c.Session, &c.Command, &c.Verdict, &c.Reason, &c.Result, &c.TookMS, &env); err != nil {
+	if err := row.Scan(&c.ID, &c.At, &c.Session, &c.Command, &c.Verdict, &c.Reason, &c.Result, &c.TookMS, &env,
+		&c.Tool, &c.ToolUseID, &c.Status, &c.ExitCode, &c.RunMS, &c.OutputBytes, &c.InputBytes,
+		&c.Kind, &c.Target); err != nil {
 		return c, fmt.Errorf("scan: %w", err)
 	}
 

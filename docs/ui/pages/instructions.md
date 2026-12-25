@@ -4,6 +4,8 @@ Owner: designer; loads when a step works on a page it names.
 
 - Instructions (`#/patrol/feature/prompts/instructions`, Patrol's row): New instruction in the
   title line, the meta chips under it, filters (state, target, repo, author), a limit error naming the readers past it.
+- Patrol's desk draws the same list without the title line: the counts and New instruction (`n`) stand in the record's
+  head. ↑↓ walk the instructions and offers, Space lists the actions of one.
 - A row's chips: its target's title, its repos, may ask off. Marks per repo show only for a target that takes requests.
 - The Target filter lists the targets grouped by feature, a heading above each group.
 - The form: a target picker grouped by feature, and under the picked target its card: what it does, each reader as a
