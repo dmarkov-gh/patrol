@@ -176,8 +176,14 @@ export function useUnseen(on: boolean) {
 type CommandHold = {
   held: boolean
   kept?: Kept
-  // `draft` names the stored draft that holds `kept.text`.
-  send: <C extends CommandName>(cmd: C, args: CommandArgs[C], kept?: Kept, draft?: string) => Promise<boolean>
+  // `draft` names the stored draft that holds `kept.text`; `over` as in useHeld.
+  send: <C extends CommandName>(
+    cmd: C,
+    args: CommandArgs[C],
+    kept?: Kept,
+    draft?: string,
+    over?: Over,
+  ) => Promise<boolean>
 }
 
 // useHeld for a command patrol runs after the POST returns: a new failed row of it on the board frees the hold too.
@@ -188,9 +194,15 @@ export function useHeldCommand(key: string, target: string): CommandHold {
   useEffect(() => {
     if (rows) settle(rows)
   }, [rows, lock])
-  const send = async <C extends CommandName>(cmd: C, args: CommandArgs[C], kept?: Kept, draft?: string) => {
+  const send = async <C extends CommandName>(
+    cmd: C,
+    args: CommandArgs[C],
+    kept?: Kept,
+    draft?: string,
+    over?: Over,
+  ) => {
     const seen = rows?.find(c => c.cmd === cmd && (c.target ?? '') === target)?.ts
-    const mine: Lock = { kept, command: { cmd, target, seen, draft } }
+    const mine: Lock = { kept, command: { cmd, target, seen, draft }, over }
     watch()
     if (!takeLock(key, mine)) return false
     const ok = await run(cmd, args)

@@ -140,7 +140,7 @@ func TestHoldSkipsAutostart(t *testing.T) {
 
 	f.Live = true
 	r.St.OnAlive = func(*session.Session) bool { return true }
-	r.E.KindSlots[tracker.KindPart] = 2
+	r.E.Running().Slots[tracker.KindPart] = 2
 
 	held := true
 	r.St.OnHeld = func(_ context.Context, task string) bool { return held && task == "T-1" }
@@ -169,7 +169,7 @@ func TestStoppedTaskStartsNoStep(t *testing.T) {
 	partRepos(t, r)
 
 	f.Answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Add api", Report: "done"})
-	r.E.KindSlots[tracker.KindPart] = 2
+	r.E.Running().Slots[tracker.KindPart] = 2
 
 	stopped := true
 	r.St.OnTaskRun = func(_ context.Context, task string) tracker.Run {

@@ -17,6 +17,11 @@ import (
 	"patrol/internal/remote"
 )
 
+const (
+	cookieAbsent = "absent"
+	cookieLive   = "live"
+)
+
 // keyring holds one-time keys until they are taken or their life ends.
 type keyring struct {
 	life time.Duration
@@ -107,28 +112,66 @@ func (s *Server) cookieName() string { return "patrol-" + s.port }
 
 func (s *Server) desktopCookieName() string { return "patrol-desktop-" + s.port }
 
-// desktopCookie is whether r carries the desktop cookie and whether its device is live.
-func (s *Server) desktopCookie(r *http.Request) (present, live bool) {
+// desktopCookie is whether r carries the desktop cookie and why its device is refused, empty when it is live.
+func (s *Server) desktopCookie(r *http.Request) (present bool, refused string) {
 	c, err := r.Cookie(s.desktopCookieName())
 	if err != nil || s.tail.devices == nil {
-		return false, false
+		return false, ""
 	}
 
-	_, refused := s.tail.devices.AuthDesktop(context.WithoutCancel(r.Context()), c.Value)
+	_, refused = s.tail.devices.AuthDesktop(context.WithoutCancel(r.Context()), c.Value)
 
-	return true, refused == ""
+	return true, refused
+}
+
+func (s *Server) pageCookie(r *http.Request) string {
+	c, err := r.Cookie(s.cookieName())
+
+	switch {
+	case err != nil:
+		return cookieAbsent
+	case subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.secret)) == 1:
+		return cookieLive
+	default:
+		return "stale"
+	}
 }
 
 // hasCookie: a desktop cookie alone decides, so a forgotten device is refused beside a valid page cookie; else the
-// page cookie of this run.
-func (s *Server) hasCookie(r *http.Request) bool {
-	if present, live := s.desktopCookie(r); present {
-		return live
+// page cookie of this run. desktop is the desktop cookie's state.
+func (s *Server) hasCookie(r *http.Request) (ok bool, desktop string) {
+	if present, refused := s.desktopCookie(r); present {
+		if refused != "" {
+			return false, refused
+		}
+
+		return true, cookieLive
 	}
 
-	c, err := r.Cookie(s.cookieName())
+	return s.pageCookie(r) == cookieLive, cookieAbsent
+}
 
-	return err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.secret)) == 1
+// refusePage answers 403 to a request without a live cookie, logs what it lacked and reports a refused Dock or Bridge load.
+func (s *Server) refusePage(w http.ResponseWriter, r *http.Request, entry features.EntryPoint, desktop, key string) {
+	q := r.URL.Query()
+
+	if s.refusals != nil {
+		fmt.Fprintf(s.refusals,
+			"web: page refused: %s %q in=%q bridge=%t kit=%t agent=%.200q desktop=%q page=%s key=%s\n",
+			r.Method, r.URL.Path, q.Get("in"), q.Has("bridge"), q.Has("kit"), r.UserAgent(), desktop, s.pageCookie(r), key)
+	}
+
+	http.Error(w, "open the page from the patrol menu", http.StatusForbidden)
+
+	if entry != features.EntryLoopback || r.Method != http.MethodGet || r.URL.Path != "/patrol" ||
+		q.Get("in") != "cmux" || q.Has("kit") || s.tabRefused == nil {
+		return
+	}
+
+	now, last := time.Now().UnixNano(), s.tabRefusedAt.Load()
+	if now-last >= int64(time.Minute) && s.tabRefusedAt.CompareAndSwap(last, now) {
+		s.tabRefused()
+	}
 }
 
 // admitDesktop records the request's browser as a desktop device and sets its cookie, unless it has a live one.
@@ -137,7 +180,7 @@ func (s *Server) admitDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, live := s.desktopCookie(r); live {
+	if present, refused := s.desktopCookie(r); present && refused == "" {
 		return
 	}
 
@@ -197,7 +240,7 @@ func (s *Server) cookieOK(w http.ResponseWriter, r *http.Request, entry features
 		return true
 	}
 
-	has := s.hasCookie(r)
+	has, desktop := s.hasCookie(r)
 
 	if k := r.URL.Query().Get(keyParam); entry == features.EntryLoopback && r.Method == http.MethodGet && k != "" {
 		switch {
@@ -208,7 +251,7 @@ func (s *Server) cookieOK(w http.ResponseWriter, r *http.Request, entry features
 			})
 			s.admitDesktop(w, r)
 		case !has:
-			http.Error(w, "open the page from the patrol menu", http.StatusForbidden)
+			s.refusePage(w, r, entry, desktop, "spent")
 
 			return false
 		}
@@ -220,7 +263,7 @@ func (s *Server) cookieOK(w http.ResponseWriter, r *http.Request, entry features
 	}
 
 	if !has {
-		http.Error(w, "open the page from the patrol menu", http.StatusForbidden)
+		s.refusePage(w, r, entry, desktop, "none")
 
 		return false
 	}

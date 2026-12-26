@@ -117,14 +117,15 @@ func TestPushRoutes(t *testing.T) {
 func TestHereNeedsNoPasskey(t *testing.T) {
 	t.Parallel()
 
-	rig := phoneSeeded(t)
+	rig, beats := phoneSeeded(t), 0
+	rig.s.OnHere(func() { beats++ })
 
 	if rig.s.UserSeen(time.Minute) {
 		t.Error("seen before any beat")
 	}
 
-	if w := rig.unsigned(t, phoneToken, herePath, url.Values{}); w.Code != http.StatusOK || !rig.s.UserSeen(time.Minute) {
-		t.Errorf("a beat: %d %q", w.Code, w.Body.String())
+	if w := rig.unsigned(t, phoneToken, herePath, url.Values{}); w.Code != http.StatusOK || !rig.s.UserSeen(time.Minute) || beats != 1 {
+		t.Errorf("a beat: %d %q, heard %d times", w.Code, w.Body.String(), beats)
 	}
 
 	for i := range rig.j.events {

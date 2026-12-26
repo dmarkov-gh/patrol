@@ -261,6 +261,27 @@ export const DEMO_ATTACHMENTS: Attachment[] = [
   { kind: 'doc', url: '', name: 'report.md', local: true },
 ]
 
+const shot = (caption: string, fill: string, width: number): Attachment => {
+  const height = width < 600 ? width * 2 : width / 2
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="${fill}"/><text x="24" y="48" font-size="32" fill="#fff">${caption} · ${width}</text></svg>`
+  return {
+    kind: 'image',
+    url: 'data:image/svg+xml,' + encodeURIComponent(svg),
+    name: `${caption} · issues-${width}.svg`,
+    caption,
+    view: 'issues',
+    width,
+    row: 1,
+  }
+}
+
+// One view's shots at two widths.
+export const DEMO_SHOTS: Attachment[] = [1280, 390].flatMap(width => [
+  shot('Before', '#5a5f73', width),
+  shot('Variant A', '#3d4a8f', width),
+  shot('Variant B', '#3f6b4a', width),
+])
+
 const PATCH = [
   'diff --git a/gate/args.go b/gate/args.go',
   'index 1a2b3c4..5d6e7f8 100644',

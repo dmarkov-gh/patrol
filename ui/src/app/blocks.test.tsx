@@ -55,7 +55,7 @@ const focused = () => document.activeElement?.id
 const at = (id: string) => document.getElementById(id) ?? document.body
 
 const HERO =
-  '<div data-page-block="hero"><header data-page-bar><a id="tab" href="#/tasks">Tasks</a></header><a id="spot" href="#/x">s</a><div data-key-acts><button id="act">New</button></div><div data-page-block="asks"><button id="ask">#5</button></div><div data-page-block="crew"><button data-crew-agent="a" id="agent">a</button></div></div>'
+  '<div data-page-block="hero"><header data-page-bar><a id="tab" href="#/tasks">Tasks</a></header><a id="spot" href="#/x">s</a><div data-key-acts><button id="act">New</button></div><div data-page-block="crew"><button data-crew-agent="a" id="agent">a</button></div></div>'
 const LIST =
   '<div data-page-block="list"><button id="r1" data-list-row>1</button><button id="r2" data-list-row aria-current="true">2</button></div>'
 const RECORD =
@@ -85,8 +85,8 @@ describe('the frame', () => {
 
   it('walks the blocks of the page in order and stops at each end', () => {
     frameBlock('hero')
-    expect(walk('ArrowDown')).toEqual(['hero', 'asks', 'crew', 'list', 'record', 'activity'])
-    expect(walk('ArrowUp')).toEqual(['activity', 'record', 'list', 'crew', 'asks', 'hero'])
+    expect(walk('ArrowDown')).toEqual(['hero', 'crew', 'list', 'record', 'activity'])
+    expect(walk('ArrowUp')).toEqual(['activity', 'record', 'list', 'crew', 'hero'])
   })
 
   it('flashes the block a key frames and nudges it at the end of the page', () => {
@@ -114,7 +114,7 @@ describe('the frame', () => {
     document.body.innerHTML = `${HERO}<div data-desk></div>${ACTIVITY}`
     expect(frameBlock('list')).toBe(false)
     frameBlock('hero')
-    expect(walk('ArrowDown')).toEqual(['hero', 'asks', 'crew', 'activity'])
+    expect(walk('ArrowDown')).toEqual(['hero', 'crew', 'activity'])
   })
 
   it('goes to the block that lies on the arrow’s side', () => {
@@ -122,15 +122,13 @@ describe('the frame', () => {
       vi
         .spyOn(document.querySelector(`[data-page-block="${name}"]`) ?? document.body, 'getBoundingClientRect')
         .mockReturnValue(new DOMRect(...rect))
-    box('asks', 0, 100, 500, 40)
     box('crew', 500, 100, 500, 40)
     box('list', 0, 200, 400, 400)
     box('record', 410, 200, 590, 300)
     box('activity', 410, 510, 590, 90)
-    frameBlock('asks')
-    const codes = ['ArrowRight', 'ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp']
+    frameBlock('crew')
+    const codes = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp']
     expect(codes.map(code => (press(code), framed()))).toEqual([
-      'crew',
       'crew',
       'record',
       'list',
@@ -147,7 +145,7 @@ describe('the frame', () => {
     document.querySelector('[data-desk]')?.insertAdjacentHTML('beforeend', marks.replace('id="in"', ''))
     frameBlock('list')
     expect(walk('ArrowDown')).toEqual(['list', 'record', 'activity'])
-    expect(walk('ArrowUp')).toEqual(['activity', 'record', 'list', 'crew', 'asks', 'hero'])
+    expect(walk('ArrowUp')).toEqual(['activity', 'record', 'list', 'crew', 'hero'])
     at('in').focus()
     upLevel()
     expect(framed()).toBe('record')
@@ -155,7 +153,6 @@ describe('the frame', () => {
 
   it.each([
     ['hero', 'act'],
-    ['asks', 'ask'],
     ['crew', 'agent'],
     ['list', 'r2'],
     ['record', 'first'],
@@ -352,9 +349,9 @@ describe('the frame', () => {
     const footer = () => screen.getByRole('contentinfo').textContent
     await waitFor(() => expect(footer()).toContain('⏎Update'))
     const button = at('in').querySelector('button')
-    button?.setAttribute('data-armed', 'true')
-    expect(enter()).toEqual(['Update', 'fail'])
-    const tone = () => screen.getByRole('contentinfo').innerHTML.includes('t-fail')
+    button?.setAttribute('data-armed', 'done')
+    expect(enter()).toEqual(['Update', 'done'])
+    const tone = () => screen.getByRole('contentinfo').innerHTML.includes('t-done')
     await waitFor(() => expect(tone()).toBe(true))
     button?.removeAttribute('data-armed')
     await waitFor(() => expect(tone()).toBe(false))
@@ -377,7 +374,7 @@ describe('the frame', () => {
       return [on ? blockKeys(on, true) : [], page].map(keys => keys.find(k => k.keys === 'space')?.label)
     }
     frameBlock('crew')
-    expect(space()).toEqual(['settings', 'settings'])
+    expect(space()).toEqual([undefined, undefined])
     document.querySelector('[data-page-block="crew"]')?.setAttribute('data-crew-folded', '')
     expect(space()).toEqual(['actions', 'actions'])
   })
@@ -747,6 +744,7 @@ describe('a page without a desk', () => {
   })
 
   it('has the framed block’s actions and the page’s under digits, the rest under All actions', async () => {
+    Reflect.set(globalThis, 'innerWidth', 1280)
     draw()
     const post = vi.fn()
     outwardCmd(post)

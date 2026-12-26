@@ -43,6 +43,8 @@ export function MoveBlock({
   nick,
   head,
   at,
+  note,
+  right,
   bare,
   gap = 2,
   children,
@@ -53,6 +55,10 @@ export function MoveBlock({
   nick: ReactNode
   head: ReactNode
   at?: number
+  // Drawn after the age.
+  note?: ReactNode
+  // At the end of the author line, whose height it keeps.
+  right?: ReactNode
   bare?: boolean
   gap?: 2 | 2.5 | 3
   children?: ReactNode
@@ -72,6 +78,13 @@ export function MoveBlock({
             <Age epoch={at} className="text-time text-faint" />
           </>
         ) : null}
+        {note ? (
+          <>
+            <span className="text-faint">·</span>
+            <span className="min-w-0 flex-1 text-mute">{note}</span>
+          </>
+        ) : null}
+        {right ? <span className="-my-px ml-auto flex flex-none items-center gap-3">{right}</span> : null}
       </div>
       <div className={clsx('flex flex-col', GAP[gap])} style={{ paddingLeft: HEAD_WIDTH + 8 }}>
         {children}

@@ -1,4 +1,4 @@
-export { byModel, CAST, rigOf, type Rig } from './cast'
+export { byModel, CAST, coatOf, rigOf, type Rig } from './cast'
 export { Critter, MemberHead } from './critter'
 export { BODIES, HEADS, poseOf, PoseTone, toneOfMood, type BodyId, type HeadId, type PoseIds } from './poses'
 export {

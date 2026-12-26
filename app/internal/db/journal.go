@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"patrol/internal/journal"
 	"patrol/internal/secret"
 	"patrol/internal/store"
 )
@@ -36,10 +37,111 @@ type (
 		SQLState  string
 		plan      *plan
 	}
+
+	// Query is one row as the list shows it: SQL is masked, Who the member that asked, At in unix seconds, Wait and Run
+	// in milliseconds and 0 while it runs.
+	Query struct {
+		ID      int64  `json:"id"`
+		Call    int64  `json:"call,omitempty"`
+		At      int64  `json:"at"`
+		Target  string `json:"target"`
+		Who     string `json:"who"`
+		Session string `json:"session,omitempty"`
+		Task    string `json:"task,omitempty"`
+		SQL     string `json:"sql"`
+		Status  string `json:"status"`
+		Wait    int64  `json:"wait"`
+		Run     int64  `json:"run"`
+		Rows    int    `json:"rows"`
+	}
+
+	// Last is the newest query of one target name.
+	Last struct {
+		Status string
+		At     int64
+	}
 )
 
 // NewRepository is the repository over db.
 func NewRepository(db *sql.DB) *Repository { return &Repository{db: db} }
+
+// Queries is every running query and the newest n ended ones, newest first.
+func (r *Repository) Queries(ctx context.Context, n int) ([]Query, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT id, coalesce(call_id, 0), at, target, session, task, sql, status, wait_ms, run_ms, rows
+		FROM db_query WHERE status = 'running' OR id IN (SELECT id FROM db_query WHERE status <> 'running' ORDER BY id DESC LIMIT ?)
+		ORDER BY id DESC`, n)
+	if err != nil {
+		return nil, fmt.Errorf("list queries: %w", err)
+	}
+	defer rows.Close()
+
+	out := []Query{}
+
+	for rows.Next() {
+		var q Query
+		if err = rows.Scan(&q.ID, &q.Call, &q.At, &q.Target, &q.Session, &q.Task, &q.SQL, &q.Status, &q.Wait, &q.Run, &q.Rows); err != nil {
+			return nil, fmt.Errorf("list queries: %w", err)
+		}
+
+		q.Who = journal.CallActor(q.Session)
+		out = append(out, q)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("list queries: %w", err)
+	}
+
+	return out, nil
+}
+
+// Status is the status of the row id; a refusal for none.
+func (r *Repository) Status(ctx context.Context, id int64) (string, error) {
+	var status string
+
+	err := r.db.QueryRowContext(ctx, `SELECT status FROM db_query WHERE id = ?`, id).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("%w: no query #%d", errTarget, id)
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("status of a query: %w", err)
+	}
+
+	return status, nil
+}
+
+// LastByTarget is the newest query of each target name, the part of a target before its '/'.
+func (r *Repository) LastByTarget(ctx context.Context) (map[string]Last, error) {
+	// max(id) makes SQLite take status and at from the newest row of the group.
+	rows, err := r.db.QueryContext(ctx, `SELECT CASE WHEN instr(target, '/') > 0 THEN substr(target, 1, instr(target, '/') - 1)
+		ELSE target END AS name, status, at, max(id) FROM db_query GROUP BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("last queries: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[string]Last{}
+
+	for rows.Next() {
+		var (
+			name string
+			l    Last
+			id   int64
+		)
+
+		if err = rows.Scan(&name, &l.Status, &l.At, &id); err != nil {
+			return nil, fmt.Errorf("last queries: %w", err)
+		}
+
+		out[name] = l
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("last queries: %w", err)
+	}
+
+	return out, nil
+}
 
 // Start records r at now with status and returns the row's id. It joins the row to the session's task and to the newest
 // unanswered `patrol db` call of the session no other row has, the one holding r.SQL first.

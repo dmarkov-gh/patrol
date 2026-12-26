@@ -186,7 +186,7 @@ export function crewEntries(sessions: SessionRow[], scope: CrewScope, rollouts: 
         [
           ...sessions.filter(s => s.kind === 'step' && s.item === 'issue'),
           ...sessions.filter(named('area:steward:')),
-          ...sessions.filter(s => named('ask:steward:')(s) && !s.caller),
+          ...sessions.filter(s => (named('ask:steward:')(s) && !s.caller) || (isAsk(s) && s.caller === 'deputy')),
         ],
         sessions,
       )

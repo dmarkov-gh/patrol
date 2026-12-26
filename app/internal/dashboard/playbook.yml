@@ -9,6 +9,10 @@ fixes:
     note: the patrol make worktree copies are past the budget of the make class
     how: a copy goes when its build ends and a running build's copy is not counted; one a killed build left goes at the next store-prune run or patrol make; a copy with no lock and long-build state go after the class retention, 6h
     fix: {kind: panel, name: disk}
+  - fingerprint: "ba20206d8380d16f"
+    note: the lanes are past the budget of the lanes disk class
+    how: check on the disk panel the number of lanes and that the root ui/node_modules are newer than ui/package-lock.json
+    fix: {kind: panel, name: disk}
   - fingerprint: "c96925ba21d871d8"
     note: the area run logs are past their disk budget
     how: open the disk panel and check the size and retention of the area-logs class
@@ -37,6 +41,10 @@ fixes:
     note: the step logs of items are past the budget of the item-logs class
     how: check the disk panel for the largest files under _work/shared/items/*/steps; if the class stays past its budget, the cut or the budget changes through an issue
     fix: {kind: panel, name: disk}
+  - fingerprint: "95d45b5f33797e27"
+    note: the step screenshots of the items are past the budget of the item-shots disk class
+    how: check the size of _work/shared/items/*/shots on the disk panel; a retention or budget change goes through an issue
+    fix: {kind: panel, name: disk}
   - fingerprint: "10ae348ddb53266d"
     note: cmux did not accept the workspace description because the window is already closed
     how: nothing if patrol was stopping at the time, else check that cmux runs and the patrol window is open
@@ -54,3 +62,18 @@ fixes:
     note: the steward class is past its budget, usually because of the flaky check logs
     how: check the size of _work/issues/flaky; issue-prune drops logs older than 14 days
     fix: {kind: panel, name: disk}
+  - fingerprint: "1e000666939c793a"
+    note: the run dirs of the agents are past the budget of the area-shots disk class
+    how: check the size of _work/team/*/runs; team-prune drops run dirs older than the class retention; a budget or retention change goes through an issue
+    fix: {kind: panel, name: disk}
+  - fingerprint: "df7b4df5c8686095"
+    note: the run dirs of the agents are past the budget of the area-shots disk class
+    how: check the size of _work/team/*/runs; team-prune drops run dirs older than the class retention; a budget or retention change goes through an issue
+    fix: {kind: panel, name: disk}
+  - fingerprint: "7dcc653df049ca1a"
+    note: the expert call logs are past the budget of the ask-logs disk class
+    how: check the size and retention of the ask-logs class on the disk panel; a change goes through an issue
+    fix: {kind: panel, name: disk}
+  - fingerprint: "9a3fcad526345f5a"
+    note: cmux did not answer the tab navigation
+    how: open that tab again

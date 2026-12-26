@@ -11,11 +11,11 @@ const nowSec = () => Math.floor(Date.now() / 1000)
 
 // The offline fixtures: an unreachable site and the Mac locked; held is the features not live and their check.
 type Held = { names: string[]; by: string }
-const WORK_NET: Held = { names: ['tasks', 'reviews'], by: 'work-net' }
+const WORK_NET: Held = { names: ['gitlab', 'rollouts', 'tasks', 'reviews'], by: 'work-net' }
 type Offline = { why: string; b: Partial<Board>; down?: string; output?: string; held: Held }
 const OFFLINE: Record<string, Offline> = {
   unreachable: {
-    why: 'tasks, reviews: work-net',
+    why: 'gitlab, rollouts, tasks, reviews: work-net',
     b: { pause: 'network checks wait · sessions run' },
     down: 'work-net',
     held: WORK_NET,
@@ -46,6 +46,22 @@ const causes = (n: number): Cause[] =>
 
 const failedCommands = (n: number): CommandRow[] =>
   Array.from({ length: n }, (_, i) => ({ cmd: 'refresh', target: 'job-' + i, state: 'failed', error: 'timed out' }))
+
+// Two live keys of the sample config whose edit patrol refused: one it cannot write, one in a file changed since.
+const refusedEdits = (): CommandRow[] =>
+  [
+    [
+      'issues.parallel',
+      'cannot edit the key in config.yml: an anchor or alias on the path of issues.parallel; write by hand under issues: `parallel: 6`',
+    ],
+    ['tasks.steps.code.parallel', "config.yml changed since the page showed it; the row now shows the file's value"],
+  ].map(([target, why]) => ({
+    cmd: 'config-set',
+    target,
+    state: 'failed',
+    error: 'nothing written: ' + why,
+    ts: nowSec() - 20,
+  }))
 
 // The lists the stream leaves out on a page that does not read them.
 const sent = ({ groups = [], mrs = [], changes = [] }: Partial<Board>) => ({ groups, mrs, changes })
@@ -105,7 +121,7 @@ function crowd(b: Board): Board {
         waiting: [{ task: 'DEMO-102', since: at }],
       },
     ],
-    deliveries: [delivery(9001, true), delivery(9002, false)],
+    deliveries: [delivery(9001, true), { ...delivery(9002, false), held: 'patrol rejected, resets 15:04' }],
     talk: [{ at, session: key, text: 'task ship', answer: 'the part has no review yet', denied: true }],
     mrevents: [{ at, task: key, kind: 'pushed', text: 'pushed 2 commits' }],
     changes: [{ at, text: 'retried the poster export', key, tone: 'done' }, ...changes],
@@ -148,9 +164,10 @@ const quiet = (b: Board): Board => ({
   },
 })
 
-// Nothing wrong and nobody at work: no cause, error, failed command or running job, every leader idle.
+// Nothing wrong and nobody at work: no cause, error, failed command or running job, no word of the Mac, every leader idle.
 const calm = (b: Board): Board => ({
   ...b,
+  mac: undefined,
   causes: [],
   errors: [],
   mechanic_run: undefined,
@@ -272,6 +289,18 @@ const dockerUnits = (now: number): Record<string, { units: PowerUnit[]; features
   }
 }
 
+const LOADED = nowSec()
+
+// The questions the deputy waits to take, with their minute counted from the page's load.
+const withDue = (b: Board): Board => {
+  const issues = b.steward.issues.map(i => {
+    if (!i.flow?.judge_due) return i
+    const ask = i.ask && { ...i.ask, at: LOADED }
+    return { ...i, ask, flow: { ...i.flow, ask, judge_due: LOADED + 60 } }
+  })
+  return { ...b, steward: { ...b.steward, issues } }
+}
+
 // The preview's issue asks: a before:code one on the first working issue, an after:land check of the steward on the next open issue.
 const withIssueAsks = (b: Board): Board => {
   const working = b.steward.issues.find(i => i.state === 'working')
@@ -350,6 +379,34 @@ const withFrozen = (b: Board): Board => {
   return { ...b, tasks, groups, leaders, steward: { ...b.steward, held: true, issues } }
 }
 
+// The deputy with every summary read: the next one is being written, or can be asked for.
+function withSummary(b: Board, writing: boolean): Board {
+  if (!b.deputy) return b
+  const summaries = (b.deputy.summaries ?? []).map(s => ({ ...s, read: true }))
+  if (!writing) return { ...b, deputy: { ...b.deputy, summaries, summary_off: undefined } }
+  const at = nowSec() - 20
+  const next = { id: 9003, since: at - 4 * 3600, until: at, cause: 'return', at, writing }
+  return { ...b, deputy: { ...b.deputy, summaries: [next, ...summaries], summary_off: 'one is being written' } }
+}
+
+const HUNT_STATES = ['hunt-queued', 'hunt-failed', 'hunt-first', 'hunt-all']
+
+// The bug hunt queued, failed, not yet run on any package, or due again with every package checked.
+function withHunt(b: Board, state: string): Board {
+  if (!b.hunt) return b
+  const { open, last, checked, unchecked } = b.hunt
+  if (state === 'hunt-queued')
+    return { ...b, hunt: { ...b.hunt, open: open && { ...open, state: 'queued', started: undefined, run: undefined } } }
+  if (state === 'hunt-failed') return { ...b, hunt: { ...b.hunt, open: undefined } }
+  if (state === 'hunt-first') {
+    const fresh = checked.map(p => ({ ...p, read: 0, hunt: undefined }))
+    return { ...b, hunt: { limit: b.hunt.limit, last: [], checked: [], unchecked: [...fresh, ...unchecked] } }
+  }
+  const done = last.filter(h => h.state === 'done')
+  const all = [...checked, ...unchecked].map(p => ({ ...p, read: p.files, hunt: p.hunt ?? done[0] }))
+  return { ...b, hunt: { ...b.hunt, open: undefined, last: done, checked: all, unchecked: [] } }
+}
+
 const DEPUTY_STATES = ['deputy-trial', 'deputy-off', 'deputy-1', 'deputy-3', 'deputy-empty']
 
 // The deputy on trial, asleep, at level 1 or 3 with nothing to judge, or with no record at all.
@@ -358,7 +415,6 @@ function withDeputy(b: Board, state: string): Board {
   const what = state.slice('deputy-'.length)
   const trial = what === 'trial' || undefined
   const deputy = { ...b.deputy, trial, level: trial ? '' : what, judging: undefined }
-  if (what === 'off') return { ...b, deputy: { ...deputy, left: undefined } }
   if (what !== 'empty') return { ...b, deputy }
   const levels = b.deputy.levels.map(l => ({ ...l, tokens: undefined, measured: undefined }))
   return { ...b, deputy: { level: '2', levels, today_tokens: 0 } }
@@ -367,11 +423,40 @@ function withDeputy(b: Board, state: string): Board {
 // The board the preview shows for ?state=STATE; a state with no overlay keeps the board as it is.
 export function withState(state: string, b: Board): Board {
   if (DEPUTY_STATES.includes(state)) return withDeputy(b, state)
+  if (HUNT_STATES.includes(state)) return withHunt(b, state)
+  if (state === 'summary-writing' || state === 'summary-ready') return withSummary(b, state === 'summary-writing')
   const off: Offline | undefined = OFFLINE[state]
   if (off) return offline(b, off)
   if (state === 'docker-blank') return { ...b, power: undefined }
-  if (state === 'mac-off')
-    return { ...b, awake: { ...b.awake, mode: undefined, until: undefined, locked: false, display_off: false } }
+  if (state === 'mac-off') {
+    const mac = b.mac && { ...b.mac, holders: b.mac.holders?.filter(h => h.cause !== 'mode') }
+    return { ...b, mac, awake: { ...b.awake, mode: undefined, until: undefined, locked: false, display_off: false } }
+  }
+  if (state === 'mac-unread') return { ...b, awake: undefined, mac: undefined }
+  if (state === 'mac-runs') {
+    const holders = b.awake?.holders?.filter(h => h.cause === 'patrol')
+    const awake = { ...b.awake, low_power: true, mode: undefined, until: undefined, holders }
+    return { ...b, awake, mac: { low_power: true, sleep: 'runs' } }
+  }
+  if (state === 'mac-battery') {
+    const awake = { ...b.awake, low_power: false, mode: undefined, until: undefined, holders: [] }
+    return { ...b, awake, mac: { battery: { percent: 18, left: 25 } } }
+  }
+  if (state === 'mac-alone') {
+    const since = nowSec() - 36 * 60
+    const name = 'cmux Keep Mac Awake'
+    const holder = { pid: 700, process: 'cmux', name, cause: 'cmux', kinds: ['PreventUserIdleSystemSleep'], since }
+    const awake = { ...b.awake, low_power: false, mode: undefined, until: undefined, holders: [holder] }
+    return { ...quiet(b), awake, mac: { holders: [{ process: 'cmux', name, cause: 'cmux', since }] } }
+  }
+  if (state === 'mac-free' || state === 'mac-screen' || state === 'mac-failed') {
+    const screen = { pid: 421, process: 'player', kinds: ['PreventUserIdleDisplaySleep'], since: nowSec() - 90 }
+    const holders = state === 'mac-screen' ? [screen] : undefined
+    const error = state === 'mac-failed' ? 'pmset: signal: killed' : undefined
+    const free = { low_power: true, mode: undefined, until: undefined, holders, error }
+    const mac = { low_power: true, sleep: state === 'mac-free' ? 'may' : undefined }
+    return { ...b, mac, awake: { ...b.awake, ...free, locked: false, display_off: false } }
+  }
   if (state === 'mac-error') return { ...b, awake: { ...b.awake, error: 'ioreg: signal: killed' } }
   const docker: { units: PowerUnit[]; features: FeatureRow[] } | undefined = dockerUnits(nowSec())[state]
   if (docker) {
@@ -391,6 +476,7 @@ export function withState(state: string, b: Board): Board {
   if (state === 'crowd') return crowd(b)
   if (state === 'quiet') return quiet(b)
   if (state === 'epics-open') return { ...b, groups: b.groups.filter(g => g.name !== 'Epics') }
+  if (state === 'config-refused') return { ...b, commands: [...b.commands, ...refusedEdits()] }
   if (state === 'capped') return { ...b, causes: causes(140), commands: [...b.commands, ...failedCommands(140)] }
   if (state === 'intake-off')
     return {
@@ -399,6 +485,7 @@ export function withState(state: string, b: Board): Board {
       leaders: b.leaders?.map(l => (l.role === 'inspector' ? { ...l, intake: false } : l)),
     }
   if (state === 'issue-ask') return withIssueAsks(b)
+  if (state === 'deputy-due') return withDue(b)
   if (state === 'frozen') return withFrozen(b)
   if (state === 'stopping') return { ...b, state: 'stopping', tone: 'idle' }
   if (state === 'asks') return { ...b, rollouts: [], releases: [], mrs: b.mrs.filter(m => m.tone !== 'fail') }

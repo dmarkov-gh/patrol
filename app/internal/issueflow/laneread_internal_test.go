@@ -241,7 +241,7 @@ func TestReadSettledNamesKeptSlot(t *testing.T) {
 		r.mu.Lock()
 		r.order = []int64{ahead, id}
 		r.toldMu.Lock()
-		r.KindSlots[tracker.KindIssue] = 2
+		r.Running().Slots[tracker.KindIssue] = 2
 		r.Holders, r.Busy[tracker.KindIssue] = nil, 0
 		r.SlotWait = map[tracker.Kind][]int64{tracker.KindIssue: {ahead}}
 		r.toldMu.Unlock()
@@ -509,7 +509,7 @@ func oneSlot(t *testing.T) (r *Runner, f *fakeSessions, runs map[string]int, ear
 	declineChildren(f)
 
 	runs = countChecks(r)
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 
 	f.live = true
 	f.answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})

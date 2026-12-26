@@ -3,15 +3,13 @@ package patrol
 import (
 	"cmp"
 	"context"
-	"maps"
 	"math"
 	"slices"
 
-	"patrol/internal/dispatch"
 	"patrol/internal/features"
 )
 
-// Registry is the modules a feature outside the core declares, with no runs bound.
+// Registry is the modules a feature outside the core declares, their runs unchecked.
 func Registry(man *features.Manifest, outer ...features.Module) (*features.Registry, error) {
 	return features.NewRegistry(man, slices.Clone(outer), jobOrder(outer))
 }
@@ -33,29 +31,12 @@ func jobSpecsOf(man *features.Manifest, outer []features.Module) []features.JobS
 	return specs
 }
 
-// modules is the registry of the used modules with this patrol's runs bound to the jobs and classes they declare.
+// modules is the registry of the used modules, each with its own runs.
 func (p *Patrol) modules() *features.Registry {
 	p.modOnce.Do(func() {
 		reg, err := Registry(p.manifest, p.outer...)
 		if err == nil {
-			jobs, cmds, reclaims := p.jobRuns(), p.commandRuns(), p.reclaimRuns()
-			maps.DeleteFunc(jobs, func(id string, _ func(context.Context) error) bool {
-				_, ok := reg.Job(id)
-
-				return !ok
-			})
-			maps.DeleteFunc(cmds, func(name string, _ func(context.Context, string) (bool, error)) bool {
-				_, ok := reg.Command(name)
-
-				return !ok
-			})
-			maps.DeleteFunc(reclaims, func(name string, _ features.Reclaim) bool {
-				_, ok := reg.Class(name)
-
-				return !ok
-			})
-
-			reg, err = reg.Bind(jobs, cmds, reclaims)
+			err = reg.CheckRuns()
 		}
 
 		if err != nil {
@@ -107,9 +88,41 @@ func rankKey(s *features.JobSpec) int {
 	return s.Rank
 }
 
-// commandRuns are the run of every command the core binds, by name.
-func (p *Patrol) commandRuns() map[string]func(context.Context, string) (bool, error) {
-	return map[string]func(context.Context, string) (bool, error){
-		dispatch.CmdAwakeMode: p.setAwakeMode,
+// startModules runs the modules' Start hooks.
+func (p *Patrol) startModules(ctx context.Context) {
+	for i := range p.outer {
+		if p.outer[i].Start != nil {
+			p.outer[i].Start(ctx)
+		}
+	}
+}
+
+// switchModules runs the modules' Switched hooks and reports each error to fail.
+func (p *Patrol) switchModules(ctx context.Context, fail func(module string, err error)) {
+	for i := range p.outer {
+		if p.outer[i].Switched == nil {
+			continue
+		}
+
+		if err := p.outer[i].Switched(ctx); err != nil {
+			fail(p.outer[i].Name, err)
+		}
+	}
+}
+
+// dropModules runs the modules' Drop hooks; resume takes their holds back.
+func (p *Patrol) dropModules() (resume func()) {
+	resumes := []func(){}
+
+	for i := range p.outer {
+		if p.outer[i].Drop != nil {
+			resumes = append(resumes, p.outer[i].Drop())
+		}
+	}
+
+	return func() {
+		for _, r := range resumes {
+			r()
+		}
 	}
 }

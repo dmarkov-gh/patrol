@@ -3,6 +3,7 @@ package machine
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,7 +36,47 @@ const (
 
 	// StaleAfter is the age from which a sample is no current reading.
 	StaleAfter = 3 * time.Minute
+
+	// A Mac under smallMemory, or with smallCores and fewer, is small.
+	smallMemory = 24 << 30
+	smallCores  = 10
+
+	percent  = 100
+	gibBytes = 1 << 30
+
+	toolSysctl = "/usr/sbin/sysctl"
 )
+
+// Size is what the Mac has: CPU cores and RAM in bytes.
+type Size struct {
+	Cores  int
+	Memory int64
+}
+
+// Small says the defaults are too heavy for a Mac of this size.
+func (s Size) Small() bool { return s.Memory < smallMemory || s.Cores <= smallCores }
+
+// ReadSize reads the Mac's size by sysctl through run.
+func ReadSize(ctx context.Context, run func(ctx context.Context, name string, args ...string) ([]byte, error)) (Size, error) {
+	out, err := run(ctx, toolSysctl, "-n", "hw.ncpu", "hw.memsize")
+	if err != nil {
+		return Size{}, fmt.Errorf("sysctl: %w", err)
+	}
+
+	f := strings.Fields(string(out))
+	if len(f) != 2 { //nolint:mnd // cores and bytes
+		return Size{}, fmt.Errorf("sysctl: %w %q", errReply, cut(string(out)))
+	}
+
+	cores, e1 := strconv.Atoi(f[0])
+	memory, e2 := strconv.ParseInt(f[1], 10, 64)
+
+	if err = errors.Join(e1, e2); err != nil || cores <= 0 || memory <= 0 {
+		return Size{}, fmt.Errorf("sysctl: %w %q", errReply, cut(string(out)))
+	}
+
+	return Size{Cores: cores, Memory: memory}, nil
+}
 
 // PSArgs are the arguments of the ps ParsePS reads.
 func PSArgs() []string { return psArgs("pid=,ppid=,pcpu=,rss=,etime=,pri=,command=") }
@@ -116,6 +157,8 @@ type (
 		At    time.Time
 		Host  *Host
 		Procs []Proc
+		// LowPower is macOS's Low Power Mode, nil when unread.
+		LowPower *bool
 	}
 )
 
@@ -126,6 +169,33 @@ func (h *Host) Hottest() float64 { return max(h.CPUMax, h.CPUTemp) }
 
 // NearStop says the hottest CPU sensor is over the limit stop or close under it.
 func (h *Host) NearStop(stop int) bool { return h.Hottest() >= float64(stop-nearBelow) }
+
+// CPUShare is the active share of all cores in percent; not ok without a cluster.
+func (h *Host) CPUShare() (share float64, ok bool) {
+	var (
+		active float64
+		cores  int
+	)
+
+	for _, t := range h.Tiers {
+		active += t.ActiveRatio * float64(t.Cores)
+		cores += t.Cores
+	}
+
+	if cores == 0 {
+		return 0, false
+	}
+
+	return active / float64(cores) * percent, true
+}
+
+// MemoryOver says the swap in GiB or the pressure in percent is over its limit.
+func (h *Host) MemoryOver(swapStop, pressureStop int) bool {
+	return float64(h.SwapUsed)/gibBytes > float64(swapStop) || h.MemPressure != nil && *h.MemPressure > pressureStop
+}
+
+// TempOver says the hottest CPU sensor is over the limit stop.
+func (h *Host) TempOver(stop int) bool { return h.Hottest() > float64(stop) }
 
 // LastHost is the newest sample of list, oldest first, that has a host; nil without one.
 func LastHost(list []Sample) *Sample {

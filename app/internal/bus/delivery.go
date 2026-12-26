@@ -1847,11 +1847,11 @@ func QueuedFrom(ctx context.Context, q store.Querier, agent, sender, body string
 }
 
 // DeepRow is a queued deep request with the HEAD its zone delta read, the deep job run that queued it and the reason an
-// agent asked it for.
+// agent asked it for; no run takes it before NotBefore.
 type DeepRow struct {
 	ID                   int64
 	Sender, Head, Reason string
-	JobRun               int64
+	JobRun, NotBefore    int64
 }
 
 // QueuedDeep are the agent's queued deep requests, oldest first.
@@ -1859,11 +1859,11 @@ func QueuedDeep(ctx context.Context, q store.Querier, agent string) ([]DeepRow, 
 	return store.All(ctx, q, func(sc store.Scanner) (DeepRow, error) {
 		var r DeepRow
 
-		err := sc.Scan(&r.ID, &r.Sender, &r.Head, &r.Reason, &r.JobRun)
+		err := sc.Scan(&r.ID, &r.Sender, &r.Head, &r.Reason, &r.JobRun, &r.NotBefore)
 
 		return r, err
 	}, `SELECT id, coalesce(sender, ''), coalesce(json_extract(payload, '$.head'), ''),
-			coalesce(json_extract(payload, '$.reason'), ''), coalesce(json_extract(payload, '$.job_run'), 0)
+			coalesce(json_extract(payload, '$.reason'), ''), coalesce(json_extract(payload, '$.job_run'), 0), not_before
 		FROM delivery WHERE channel = ? AND recipient = ? AND kind = ? AND transport = ? ORDER BY id`,
 		ChannelRun, agent, KindDeep, TransportQueued)
 }
@@ -1886,7 +1886,7 @@ func HeldSender(ctx context.Context, q store.Querier, run int64) (string, error)
 	return sender, nil
 }
 
-// RewriteDeep gives the queued deep request id r's time, sender, body and payload.
+// RewriteDeep gives the queued deep request id r's time, sender, body and payload, with no attempt and no delay.
 func RewriteDeep(ctx context.Context, q store.Querier, id int64, r *Row) error {
 	b, err := withMeta(ctx, q, r)
 	if err != nil {
@@ -1898,7 +1898,8 @@ func RewriteDeep(ctx context.Context, q store.Querier, id int64, r *Row) error {
 		return fmt.Errorf("rewrite deep %d: %w", id, err)
 	}
 
-	_, err = store.Exec(ctx, q, `UPDATE delivery SET at = ?, sender = ?, body = ?, blocks = ?, payload = ?
+	_, err = store.Exec(ctx, q, `UPDATE delivery SET at = ?, sender = ?, body = ?, blocks = ?, payload = ?,
+			attempts = 0, not_before = 0
 		WHERE id = ? AND kind = ? AND transport = ?`,
 		r.At, r.Sender, bodyText(b), string(blocks), cmp.Or(r.Payload, noObject), id, KindDeep, TransportQueued)
 	if err != nil {

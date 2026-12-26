@@ -137,7 +137,7 @@ type Input struct {
 	AcceptRetrySeq     int64 // the feed seq of the newest retry not made by patrol, the only one that voids an accept
 	OthersRetriedAfter int64 // the newest step when that retry was asked for; 0 for none
 
-	AcceptedNotes []contract.Finding // the findings the user accepted at Ship
+	AcceptedNotes []contract.Finding // the findings the user accepted at a Ship or Land ask
 
 	AwaitsBuild bool   // a landed breakage whose commit the running patrol lacks
 	BuildFailed string // the error of the reload after the land, which no later retry has answered

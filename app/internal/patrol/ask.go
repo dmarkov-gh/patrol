@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -162,19 +163,54 @@ func (p *Patrol) askExpert(ctx context.Context, d session.Detacher, c *expert.Ca
 	return errors.Join(serr, rerr)
 }
 
-// headlessAsk is one headless run of an agent within the experts bounds; judge narrows it to an approver's of the deputy.
+// HeadlessAnswer is agent's answer to prompt by schema from one headless run within the experts bounds, with no tool but
+// that answer; with no answer, end says why.
+func (p *Patrol) HeadlessAnswer(ctx context.Context, agent, prompt, schema string) (answer json.RawMessage, end string,
+	err error,
+) {
+	return p.headlessAnswer(ctx, p.sessions, &headlessAsk{agent: agent, prompt: prompt, schema: schema, poll: session.HeadlessPoll})
+}
+
+// headlessAnswer runs r, of which the caller sets the agent, the prompt, the schema and the poll, through d.
+func (p *Patrol) headlessAnswer(ctx context.Context, d session.Detacher, r *headlessAsk) (answer json.RawMessage, end string,
+	err error,
+) {
+	r.profile = p.agentProfile(r.agent)
+	if until, rejected := p.limitRejected(ctx, r.profile); rejected {
+		return nil, "", fmt.Errorf("%w until %s: the %s account takes no session", usage.ErrLimited, until.Format("15:04"), r.profile)
+	}
+
+	now := time.Now().UnixNano()
+	r.name = fmt.Sprintf("%s:%s:%d", expert.SessionPrefix, r.agent, now)
+	r.log = p.paths.RunPath("asks", fmt.Sprintf("%s-%d.jsonl", r.agent, now))
+	r.timeout, r.bare = p.cfg.Experts.Timeout, true
+
+	out, err := p.runAsk(ctx, d, r)
+	if err != nil {
+		return nil, "", err
+	}
+
+	if out.Result != nil {
+		answer = out.Result.Structured
+	}
+
+	return answer, cmp.Or(out.End, expert.EndNoAnswer), nil
+}
+
+// headlessAsk is one headless run of an agent within the experts bounds; judge narrows it to an approver's of the deputy,
+// bare to one that reads its prompt alone.
 type headlessAsk struct {
 	agent, name, prompt, schema, log string
 	caller, profile                  string // the calling session, and the profile the run takes
 	browser, browserDir, workspace   string
 	timeout, poll                    time.Duration
-	judge                            bool
+	judge, bare                      bool
 	opened                           func() error
 }
 
 func (p *Patrol) runAsk(ctx context.Context, d session.Detacher, r *headlessAsk) (session.Outcome, error) {
 	model := p.sessions.Models().AgentProfile(r.agent).Model
-	if r.judge {
+	if r.judge || r.bare {
 		model.MCP = nil
 	}
 
@@ -188,6 +224,10 @@ func (p *Patrol) runAsk(ctx context.Context, d session.Detacher, r *headlessAsk)
 		Effort: model.Effort, Name: r.name, Schema: r.schema, Settings: set.Settings, MCP: set.MCP, Browser: r.browser != "", Stream: true})
 	if r.judge {
 		args = judgeArgs(args)
+	}
+
+	if r.bare {
+		args = claude.Only(claude.Narrow(args, "Read"), "StructuredOutput")
 	}
 
 	return session.RunHeadless(ctx, d, &session.Session{Name: r.name, Kind: session.KindStep, Cwd: p.paths.Root, Caller: r.caller,

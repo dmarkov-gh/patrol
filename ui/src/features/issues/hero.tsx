@@ -45,6 +45,7 @@ import {
   tipOf,
   useBoardKey,
   usePanel,
+  featureOff,
   useQueue,
   useSteward,
   useWidth,
@@ -54,7 +55,7 @@ import {
   type Pose,
 } from '../../sdk'
 import { useStewardGroups } from './board'
-import { DeputyTile } from './deputy'
+import { deputySpot, DeputyTile, useDeputyStandIn } from './deputy'
 import { ON_BREAK, StewardStage, type Say } from './stage'
 
 import type { AgentRow, Board, Face, IssueRow, SceneAct, SessionRow, SlotItem, StewardView, Tone } from '../../sdk'
@@ -441,7 +442,8 @@ export function Hero({
   const lead = useBoardKey(x => leaderOf(x, STEWARD))
   const name = useBoardKey(x => leaderName(x, STEWARD))
   const deputy = useBoardKey(x => x.deputy)
-  const panel = usePanel() // Lookout's Deputy block draws the tile itself
+  const off = useBoardKey(x => featureOff(x, STEWARD))
+  const panel = usePanel()
   const b = { state: boardState, sessions }
   const groups = useStewardGroups()
   const [treeOpen, setTreeOpen] = useState(false)
@@ -470,6 +472,11 @@ export function Hero({
   const faces = desk.map((p): Face => ({ key: p.key, kind: p.kind, name: p.name, tip: p.tip, s: p.s }))
   const expert = faces.find((_, n) => desk[n].expert)
   const guests = faces.filter(f => f !== expert)
+  const mood = moodOf(running, c, waiting, live.length + inbox.length + desk.length > 0 || !!talk?.length, asked)
+  if (demo) [tone, state] = demo.kind === 'idle' ? ['idle', 'idle'] : ['work', 'working']
+  const swaps = demo ? undefined : deputy
+  const standIn = useDeputyStandIn(off ? undefined : swaps)
+  const spot = swaps && !off ? deputySpot(swaps) : undefined
   const act: SceneAct = demo ?? {
     kind: 'node',
     id: 'stage',
@@ -480,14 +487,13 @@ export function Hero({
         talk={talk}
         stopping={stopping}
         say={sayOf(running, c, waiting, active.length, stuck)}
+        deputy={spot}
       />
     ),
     line: idle.line,
     tone: idle.tone,
     title: idle.text,
   }
-  const mood = moodOf(running, c, waiting, live.length + inbox.length + desk.length > 0 || !!talk?.length, asked)
-  if (demo) [tone, state] = demo.kind === 'idle' ? ['idle', 'idle'] : ['work', 'working']
   return (
     <LeaderHero
       role={STEWARD}
@@ -505,7 +511,7 @@ export function Hero({
           label: 'New issue',
           icon: <Plus className="size-3.5" />,
           onSelect: () => onForm('issue'),
-          button: (
+          button: panel ? (
             <button
               type="button"
               onClick={() => onForm('issue')}
@@ -516,7 +522,7 @@ export function Hero({
             >
               <Plus className="size-3.5" />
             </button>
-          ),
+          ) : undefined,
         },
         {
           label: 'Worktree chat',
@@ -530,7 +536,9 @@ export function Hero({
       form={!demo && formNode}
       asks={!demo && rows.length > 0 && <AskLines rows={rows} laned={laned} />}
       crew={!demo && <Crew scope={{ kind: 'steward' }} />}
-      deputy={!demo && !panel && deputy && <DeputyTile d={deputy} />}
+      standIn={swaps && (standIn ?? null)}
+      deputy={swaps && <DeputyTile d={swaps} />}
+      kept={spot}
     />
   )
 }

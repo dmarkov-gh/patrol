@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"patrol/internal/config"
+	"patrol/internal/contract"
 	"patrol/internal/leader"
 	"patrol/internal/paths"
 	"patrol/internal/session"
@@ -226,10 +227,11 @@ type ItemAsk struct {
 }
 
 type askView struct {
-	ID       int64            `json:"id"`
-	Item     int64            `json:"item"`
-	Question string           `json:"question"`
-	Options  []tracker.Option `json:"options"`
+	ID       int64              `json:"id"`
+	Item     int64              `json:"item"`
+	Question string             `json:"question"`
+	Findings []contract.Finding `json:"findings,omitempty"`
+	Options  []tracker.Option   `json:"options"`
 }
 
 // Run prints the ask; it opens patrol.db read-only and never builds the app.
@@ -245,13 +247,17 @@ func (c *ItemAsk) Run(k *Ctx) error {
 		return issueExit(err)
 	}
 
-	v := askView{ID: a.ID, Item: a.Item, Question: a.Question, Options: a.Options}
+	v := askView{ID: a.ID, Item: a.Item, Question: a.Question, Findings: a.Findings, Options: a.Options}
 
 	if c.JSON {
 		return printJSON(v)
 	}
 
 	fmt.Printf("ask %d #%d\n%s\n", v.ID, v.Item, v.Question)
+
+	for _, line := range contract.Lines(v.Findings) {
+		fmt.Printf("finding %s\n", line)
+	}
 
 	for i := range v.Options {
 		o := &v.Options[i]

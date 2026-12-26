@@ -83,7 +83,12 @@ func (r *Runner) StartIdle(ctx context.Context, a *area.Area, deepFull bool) (st
 // AutoRunHeld says a run patrol starts by itself, not one the user's message asks for, waits because the feature the
 // agent serves is turned off.
 func (r *Runner) AutoRunHeld(agent, kind string) bool {
-	return kind != area.KindMessage && r.feat.SwitchedBy(r.feat.Manifest().OwnerOfAgent(agent)) != ""
+	return kind != area.KindMessage && r.featureOff(agent)
+}
+
+// featureOff says the feature the agent serves is turned off, which holds a bug hunt too.
+func (r *Runner) featureOff(agent string) bool {
+	return r.feat.SwitchedBy(r.feat.Manifest().OwnerOfAgent(agent)) != ""
 }
 
 // SettleRuns ends the open runs that finished; it returns the kind of each agent's run that still goes on.
@@ -110,15 +115,19 @@ func (r *Runner) SettleRuns(ctx context.Context) (map[string]string, error) {
 }
 
 // NextRun is the agent's waiting messages, else job failures, else a queued deep request, of a held leader only the
-// user's; it closes stale `needs you` rows.
+// user's, else one bug hunt; it closes stale `needs you` rows.
 func (r *Runner) NextRun(ctx context.Context, a *area.Area) (string, []area.Message, error) {
 	if err := r.st.Runs().HandRefused(ctx, a.Agent); err != nil {
 		return "", nil, err
 	}
 
-	people, failures, err := r.Waiting(ctx, r.st.Runs(), a.Agent, true)
+	people, failures, hunts, err := r.Waiting(ctx, r.st.Runs(), a.Agent, true)
 	if err != nil {
 		return "", nil, err
+	}
+
+	if len(people) > 0 || r.featureOff(a.Agent) {
+		hunts = nil
 	}
 
 	if r.Batching(a.Agent, people, time.Now()) {
@@ -135,14 +144,17 @@ func (r *Runner) NextRun(ctx context.Context, a *area.Area) (string, []area.Mess
 			return "", nil, err
 		}
 
+		queued = dueDeep(queued, time.Now().Unix())
 		held = len(queued) > 0 && r.DeepHeld(ctx, a.Agent) != ""
 	}
 
-	switch kind := pickRun(people, failures, queued, held); kind {
-	case area.KindMessage:
+	switch kind := pickRun(people, failures, queued, held); {
+	case kind == area.KindMessage:
 		return kind, people, nil
-	case area.KindCall:
+	case kind == area.KindCall:
 		return kind, failures, nil
+	case len(queued) == 0 && len(hunts) > 0:
+		return area.KindMessage, hunts[:1], nil
 	default:
 		return kind, nil, nil
 	}
@@ -168,6 +180,11 @@ func oneLandCheck(msgs []area.Message) []area.Message {
 	})
 }
 
+// dueDeep drops the deep requests a run cannot take at now.
+func dueDeep(rows []bus.DeepRow, now int64) []bus.DeepRow {
+	return slices.DeleteFunc(rows, func(r bus.DeepRow) bool { return r.NotBefore > now })
+}
+
 // pickRun is the kind of run the dispatcher starts for the waiting messages and queued deep requests, "" for none; a
 // held leader's deep request counts only from the user.
 func pickRun(people, failures []area.Message, deep []bus.DeepRow, held bool) string {
@@ -183,20 +200,29 @@ func pickRun(people, failures []area.Message, deep []bus.DeepRow, held bool) str
 	return ""
 }
 
-// Waiting splits the agent's queued messages that need a run into people's and job failures, read through runs;
+// Waiting splits the agent's queued messages that need a run into people's, job failures and bug hunts, read through runs;
 // forRun takes what the next run does: it closes the stale `needs you` rows, else only left out, and thins the checks.
 func (r *Runner) Waiting(
 	ctx context.Context, runs *area.Runs, agent string, forRun bool,
-) (people, failures []area.Message, err error) {
+) (people, failures, hunts []area.Message, err error) {
 	queued, err := runs.Messages(ctx, agent, queuedMax, true)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
 	// Before the History cut, else dropped checks fill it and hide the triage behind them.
 	if forRun {
 		queued = oneLandCheck(queued)
 	}
+
+	queued = slices.DeleteFunc(queued, func(m area.Message) bool {
+		_, hunt := bus.HuntID(m.Author, m.Body)
+		if hunt {
+			hunts = append(hunts, m)
+		}
+
+		return hunt
+	})
 
 	for i := range queued {
 		if len(people)+len(failures) >= areabrief.History {
@@ -210,7 +236,7 @@ func (r *Runner) Waiting(
 		if r.staleNeedsYou(ctx, agent, &queued[i]) {
 			if forRun {
 				if serr := runs.Supersede(ctx, queued[i].ID); serr != nil {
-					return nil, nil, serr
+					return nil, nil, nil, serr
 				}
 			}
 
@@ -224,7 +250,7 @@ func (r *Runner) Waiting(
 		}
 	}
 
-	return people, failures, nil
+	return people, failures, hunts, nil
 }
 
 // staleNeedsYou says m is patrol's `needs you` to the steward or foreman that a later step superseded.

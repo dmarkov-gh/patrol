@@ -284,6 +284,25 @@ export function useFindingPicks({ id, findings: loaded, ask, reload, onPost }: P
 
 export type FindingPicks = ReturnType<typeof useFindingPicks>
 
+// Heads the scrolling body with `el`, leaving the page where it is.
+function headBox(el: Element | null) {
+  const box = el?.closest('[data-desk-body]')
+  if (el && box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top
+}
+
+// Focuses the next severity's box after the focus, wrapping; with none, the Findings' first control. False without one.
+export function focusFindings(): boolean {
+  const detail = document.querySelector('[data-desk-detail]')
+  const boxes = [...(detail?.querySelectorAll<HTMLElement>('[data-pick-all]:not(:disabled)') ?? [])]
+  const at = document.activeElement ?? document.body
+  const box = boxes.find(el => at.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) ?? boxes.at(0)
+  const section = detail?.querySelector('#review-findings') ?? null
+  headBox(box ? box.closest('[role="group"]') : section)
+  const target = box ?? section?.querySelector<HTMLElement>('[data-record-row], a[href], button:not(:disabled)')
+  target?.focus({ preventScroll: true })
+  return !!target
+}
+
 // Why Post is off, if it is.
 export const postOff = ({ chosen, live, loading }: FindingPicks) => {
   if (loading) return 'The findings are loading'

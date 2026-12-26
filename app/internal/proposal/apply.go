@@ -1,6 +1,7 @@
 package proposal
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"database/sql"
@@ -16,8 +17,12 @@ import (
 	"patrol/internal/store"
 )
 
-// ErrOtherSetting is a setting whose change would also change another one in effect.
-var ErrOtherSetting = errors.New("would also change")
+var (
+	// ErrOtherSetting is a setting whose change would also change another one in effect.
+	ErrOtherSetting = errors.New("would also change")
+	// ErrNotDefault is a setting whose removal would not bring its default back.
+	ErrNotDefault = errors.New("not back to default")
+)
 
 // View is a proposal against its file as it is now: Current the file's hash ("" when missing), Stale when the file
 // holds neither the base nor the proposed bytes, Patch from the file to the proposal.
@@ -68,7 +73,7 @@ func (s *Store) render(ctx context.Context, p *Proposal, old []byte, existed boo
 		return nil, "", fmt.Errorf("%w: %s", ErrGone, p.Display())
 	}
 
-	data, err = config.SetValue(old, p.Setting, p.Recommendation.Value)
+	data, err = config.SetEntry(old, p.Setting, p.Recommendation.Value, p.Recommendation.Entry)
 	if err != nil {
 		return nil, "", err
 	}
@@ -110,10 +115,10 @@ func (h Hooks) ValueIn(data []byte, key string) (string, error) {
 	return values[key], nil
 }
 
-// Set is data with key set and the value in effect before. A change of another setting is refused: a step named in
-// config.yml replaces its whole default entry.
-func (h Hooks) Set(data []byte, key, value string) (out []byte, was string, err error) {
-	if out, err = config.SetValue(data, key, value); err != nil || h.Effective == nil {
+// Set is data with key set and the value in effect before; entry is SetEntry's. A change of another setting is
+// refused: a step named in config.yml replaces its whole default entry.
+func (h Hooks) Set(data []byte, key, value string, entry map[string]string) (out []byte, was string, err error) {
+	if out, err = config.SetEntry(data, key, value, entry); err != nil || h.Effective == nil {
 		return out, "", err
 	}
 
@@ -124,9 +129,48 @@ func (h Hooks) Set(data []byte, key, value string) (out []byte, was string, err 
 
 	was = before[key]
 
+	if _, err = h.effectiveAlone(before, out, key, "setting"); err != nil {
+		return nil, was, err
+	}
+
+	return out, was, nil
+}
+
+// Unset is data without key, back to its default; entry is SetEntry's. A change of another setting and a value left
+// other than the default are refused.
+func (h Hooks) Unset(data []byte, key string, entry map[string]string) (out []byte, err error) {
+	if out, err = config.Unset(data, key, entry); err != nil || h.Effective == nil {
+		return out, err
+	}
+
+	before, err := h.Effective(data)
+	if err != nil {
+		return nil, fmt.Errorf("settings in effect: %w", err)
+	}
+
+	after, err := h.effectiveAlone(before, out, key, "removing")
+	if err != nil {
+		return nil, err
+	}
+
+	want, err := h.ValueIn(nil, key)
+	if err != nil {
+		return nil, err
+	}
+
+	if got := after[key]; got != want {
+		return nil, fmt.Errorf("%w: without %s it is %s, not %s, as the file keeps other values beside it",
+			ErrNotDefault, key, cmp.Or(got, unset), cmp.Or(want, unset))
+	}
+
+	return out, nil
+}
+
+// effectiveAlone are the values in effect in out; act on key must change no other of before.
+func (h Hooks) effectiveAlone(before map[string]string, out []byte, key, act string) (map[string]string, error) {
 	after, err := h.Effective(out)
 	if err != nil {
-		return nil, was, fmt.Errorf("settings in effect: %w", err)
+		return nil, fmt.Errorf("settings in effect: %w", err)
 	}
 
 	names := maps.Clone(before)
@@ -135,11 +179,63 @@ func (h Hooks) Set(data []byte, key, value string) (out []byte, was string, err 
 	for _, k := range slices.Sorted(maps.Keys(names)) {
 		// A parent's own row, such as an empty `steps`, goes once it has the key.
 		if k != key && !strings.HasPrefix(key, k+".") && before[k] != after[k] {
-			return nil, was, fmt.Errorf("setting %s %w %s", key, ErrOtherSetting, k)
+			return nil, fmt.Errorf("%s %s %w %s", act, key, ErrOtherSetting, k)
 		}
 	}
 
-	return out, was, nil
+	return after, nil
+}
+
+// unset names a setting with no value.
+const unset = "unset"
+
+// Edit is one key of config.yml the user sets on the page; an empty Value takes it back to its default. Entry is
+// SetEntry's.
+type Edit struct {
+	Key, Value string
+	Entry      map[string]string
+}
+
+// EditSetting writes e into root's config.yml, whose hash the page showed is seen, by the same check and write as
+// Apply.
+func EditSetting(ctx context.Context, root, seen string, e Edit, h Hooks) error {
+	p := &Proposal{Target: Plain, Root: root, Path: ConfigFile, Setting: e.Key}
+
+	old, cur, err := Current(p.Root, p.Path)
+	if err != nil {
+		return err
+	}
+
+	if cur == "" || cur != seen {
+		return fmt.Errorf("%w: %s", ErrMoved, p.Display())
+	}
+
+	var data []byte
+	if e.Value == "" {
+		data, err = h.Unset(old, e.Key, e.Entry)
+	} else {
+		data, _, err = h.Set(old, e.Key, e.Value, e.Entry)
+	}
+
+	if errors.Is(err, config.ErrEdit) {
+		return fmt.Errorf("%w; %s", err, config.ByHand(e.Key, e.Value))
+	}
+
+	if err != nil || bytes.Equal(data, old) {
+		return err
+	}
+
+	// A proposal without a SHA is a deletion.
+	p.Base, p.SHA = cur, Sum(data)
+
+	err = check(ctx, p, data, cur, h.Check)
+	if err != nil {
+		return err
+	}
+
+	_, err = writeAndCommit(ctx, p, data, old, true, h.Commit)
+
+	return err
 }
 
 // Apply writes an open proposal over the file the user saw, whose hash is seen ("" for a missing one); a non-git
@@ -174,7 +270,7 @@ func (s *Store) Apply(ctx context.Context, id int64, seen string, h Hooks) (*Pro
 	was := ""
 
 	if p.Setting != "" {
-		if _, was, err = h.Set(old, p.Setting, p.Recommendation.Value); err != nil {
+		if _, was, err = h.Set(old, p.Setting, p.Recommendation.Value, p.Recommendation.Entry); err != nil {
 			return nil, err
 		}
 	}
@@ -197,7 +293,7 @@ func (s *Store) Apply(ctx context.Context, id int64, seen string, h Hooks) (*Pro
 	}
 
 	if p.Setting != "" {
-		note = strings.TrimSuffix(fmt.Sprintf("%s: %s → %s; %s", p.Setting, cmp.Or(was, "unset"), p.Recommendation.Value, note), "; ")
+		note = strings.TrimSuffix(fmt.Sprintf("%s: %s → %s; %s", p.Setting, cmp.Or(was, unset), p.Recommendation.Value, note), "; ")
 	}
 
 	err = store.Tx(ctx, s.db, func(ctx context.Context, tx *sql.Tx) error {

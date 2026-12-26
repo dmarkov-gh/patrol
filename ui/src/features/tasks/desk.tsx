@@ -5,7 +5,6 @@ import {
   ExternalLink,
   Infinity as AutoIcon,
   LayoutGrid,
-  List,
   MessagesSquare,
   Play,
   Plus,
@@ -21,6 +20,7 @@ import {
   Age,
   allTasks,
   banterAnchor,
+  BOARD_ID,
   chainsOf,
   chatActions,
   ChatLine,
@@ -38,6 +38,7 @@ import {
   DeskRow,
   deskRow,
   DeskShell,
+  LeaderConversation,
   DeskTabs,
   DiffCard,
   FOREMAN,
@@ -45,12 +46,14 @@ import {
   href,
   intakeOn,
   jumpCaps,
+  KeyOutward,
   MergeTagDialog,
   Md,
   Meta,
   mrActions,
   mrAnchor,
   MRLine,
+  NEW_BOX_ID,
   NewBox,
   NextBlock,
   openSession,
@@ -92,6 +95,7 @@ import {
   uniqueItems,
   useAvailable,
   useDesk,
+  useDeskHealth,
   useDeskArm,
   useDeskKept,
   useLoadedBoard,
@@ -134,11 +138,12 @@ import type {
   RolloutRow,
   StageLane,
   StepAct,
+  TalkEvent,
   TaskRow,
   Tone,
 } from '../../sdk'
 
-const VIEWS: DeskView[] = ['jira', 'local', 'research', 'runs']
+const VIEWS: DeskView[] = ['jira', 'local', 'research', 'log']
 const EPICS = 'epics'
 const PREFIX = 'desk:'
 
@@ -173,6 +178,7 @@ function taskItems(b: Board, key: string): Items {
       cmd: 'start',
       args: { task: key },
       start: 'tasks',
+      tone: 'accent',
       confirm: TAKE_CONFIRM,
       title: TAKE_CONFIRM,
       disabled: epic.why,
@@ -294,10 +300,35 @@ function landingOf(b: Board, anchor: string): DeskLanding<DeskView> | undefined 
       ? { view: viewOf(record.task), key: taskKeyOf(record.task), flash: anchor }
       : { view: 'local', key: record.key, flash: anchor }
   }
-  if (anchor === CHATS_ANCHOR || anchor === GROUP_ID.loose) return { view: 'local', flash: anchor }
-  if (anchor === GROUP_ID.research) return { view: 'research', flash: anchor }
-  if (anchor === GROUP_ID.work) return { view: 'jira', flash: anchor }
-  return anchor.startsWith('tasks-') ? { view: 'jira', flash: GROUP_ID.queued } : undefined
+  if (anchor === BOARD_ID.tasks || anchor.startsWith(BOARD_ID.tasks + '-')) return boardLanding(b, anchor)
+  return listLanding(b, anchor) ?? (anchor.startsWith('tasks-') ? { view: 'jira', flash: GROUP_ID.queued } : undefined)
+}
+
+// A Board group's anchor picks the group's first row, in `jira` else in `local`.
+function boardLanding(b: Board, anchor: string): DeskLanding<DeskView> {
+  const group = anchor.slice(BOARD_ID.tasks.length + 1)
+  const views = deskViews(b, '')
+  for (const view of ['jira', 'local'] as const) {
+    const key = views[view].groups.find(g => g.id === group)?.rows.at(0)?.key
+    if (key) return { view, key, flash: anchor }
+  }
+  return { view: 'jira', flash: anchor }
+}
+
+// A list's anchor picks the first row of the list, else of its view.
+function listLanding(b: Board, anchor: string): DeskLanding<DeskView> | undefined {
+  const status = anchor.startsWith(JIRA_GROUP) ? decodeURIComponent(anchor.slice(JIRA_GROUP.length)) : undefined
+  const list = status === undefined ? LISTS[anchor] : { view: 'jira' as const, group: undefined }
+  if (!list) return undefined
+  const { groups } = deskViews(b, '')[list.view]
+  const rows = groups.flatMap(g => g.rows)
+  const inStatus = new Set([
+    ...b.groups.filter(g => g.name === status).flatMap(g => g.tasks.map(t => t.key)),
+    ...(b.task_queue ?? []).filter(r => r.status === status).map(r => r.key),
+  ])
+  const listed =
+    status === undefined ? groups.find(g => g.id === list.group)?.rows.at(0) : rows.find(r => inStatus.has(r.of))
+  return { view: list.view, key: (listed ?? rows.at(0))?.key, flash: anchor }
 }
 
 // The anchors other pages link a group by.
@@ -308,6 +339,16 @@ const GROUP_ID = {
   loose: 'tasks-loose',
   research: 'tasks-research',
 }
+
+const LISTS: Partial<Record<string, { view: DeskView; group: string }>> = {
+  [GROUP_ID.chats]: { view: 'local', group: 'chats' },
+  [GROUP_ID.loose]: { view: 'local', group: 'loose' },
+  [GROUP_ID.research]: { view: 'research', group: 'research' },
+  [GROUP_ID.work]: { view: 'jira', group: 'work' },
+}
+
+// Ahead of a Jira status in the anchor of its group.
+const JIRA_GROUP = 'tasks-g-'
 
 const idOf = (group: string) => Object.entries(GROUP_ID).find(([k]) => k === group)?.[1]
 
@@ -534,7 +575,7 @@ function DiffBody({ taskKey, trees, sel, onSel }: { taskKey: string; trees: Tree
 
 const isStop = (a: Acts['inline'][number]) => !!a.cmd && ['stop', 'force'].includes(a.key)
 
-// The header's actions with the `x` cap on the Stop it presses.
+// The header's actions: `x` caps the Stop it presses, and a key on the task's `stop` asks twice.
 const capped = (acts: Acts): Acts => ({
   ...acts,
   inline: acts.inline.map(a => {
@@ -545,7 +586,7 @@ const capped = (acts: Acts): Acts => ({
         {a.cmd.icon}
       </>
     )
-    return { ...a, cmd: { ...a.cmd, icon } }
+    return { ...a, cmd: { ...a.cmd, icon, outward: a.cmd.cmd === 'stop' ? 'Stop work on this task?' : undefined } }
   }),
 })
 
@@ -560,7 +601,7 @@ type TaskRecordProps = Shared & {
   onTask: OnKey
 }
 
-// A task or led epic: its stages, what it asks, its parts and chains, then its feed; or the feed or a diff alone.
+// A task or led epic: its stages, then what it asks with its parts and chains, its feed or a diff.
 function TaskRecord({ item, hot, tab, onTab, onAnswer, start, onTask }: TaskRecordProps) {
   const b = useLoadedBoard()
   const taskKey = item.of
@@ -607,7 +648,11 @@ function TaskRecord({ item, hot, tab, onTab, onAnswer, start, onTask }: TaskReco
             // `x` presses the run's Stop only without a stop of the task's own.
             <HaltCap value={acts?.inline.some(isStop) ? undefined : 'x'}>{runOf(ship, intakeOn(b, FOREMAN))}</HaltCap>
           )}
-          {acts && <ActBar acts={capped(acts)} />}
+          {acts && (
+            <KeyOutward.Provider value>
+              <ActBar acts={capped(acts)} />
+            </KeyOutward.Provider>
+          )}
         </div>
         {err && (
           <p role="alert" className="flex flex-none items-center gap-2 px-3 pb-2 text-12h text-fail">
@@ -653,16 +698,7 @@ function TaskRecord({ item, hot, tab, onTab, onAnswer, start, onTask }: TaskReco
         )}
         {tab === 'diff' && <DiffBody taskKey={taskKey} trees={trees} sel={tree} onSel={setTree} />}
       </DeskRecord>
-      {tab !== 'diff' && (
-        <DeskFeed
-          taskKey={taskKey}
-          t={t}
-          detail={detail}
-          open={tab === 'activity'}
-          folded={item.yours}
-          onToggle={() => onTab(tab === 'activity' ? 'now' : 'activity')}
-        />
-      )}
+      {tab === 'activity' && <DeskFeed taskKey={taskKey} t={t} detail={detail} open onToggle={() => onTab('now')} />}
     </>
   )
 }
@@ -802,11 +838,13 @@ function LooseRecord({ item, hot, tab, onTab, onAnswer, onTask }: LooseRecordPro
   return (
     <>
       <DeskRecord item={item} hot={hot} fill={!chat}>
-        <OutwardConfirm.Provider value>
-          <div data-desk-ask data-desk-body role="presentation" onClickCapture={onAnswer} className={BODY}>
-            <RecordBody b={b} item={item} onTask={onTask} />
-          </div>
-        </OutwardConfirm.Provider>
+        {!(chat && tab === 'activity') && (
+          <OutwardConfirm.Provider value>
+            <div data-desk-ask data-desk-body role="presentation" onClickCapture={onAnswer} className={BODY}>
+              <RecordBody b={b} item={item} onTask={onTask} />
+            </div>
+          </OutwardConfirm.Provider>
+        )}
       </DeskRecord>
       {chat && (
         <SessionFeed
@@ -837,17 +875,20 @@ function Launcher({ b, repos, onClose }: { b: Board; repos: boolean; onClose: ()
   const [inRepos, setInRepos] = useState(repos)
   const [picking, setPicking] = useState(repos)
   const root = useRef<HTMLDivElement>(null)
+  const [filing, setFiling] = useState(false)
   const mode = inRepos ? REPOS : (picks.mode ?? '')
   const block = reposChatBlock(b)
   const pick = (id: string) => {
     setInRepos(id === REPOS)
     setPicking(id === REPOS)
+    if (id === REPOS) setFiling(false)
     if (id !== REPOS) setPicks(p => ({ ...p, mode: id, opened: true }))
   }
   const arm = useEffectEvent(() => setPicks(p => ({ ...p, opened: true })))
   useEffect(() => arm(), [])
   const onKeyDown = (e: KeyboardEvent) => {
-    if (!(e.target instanceof HTMLTextAreaElement) || e.metaKey || e.ctrlKey || e.altKey) return
+    if (!(e.target instanceof HTMLTextAreaElement) || e.target.id !== NEW_BOX_ID || e.metaKey || e.ctrlKey || e.altKey)
+      return
     if (e.key === 'Tab') {
       e.preventDefault()
       const at = MODES.findIndex(m => m.id === mode)
@@ -873,11 +914,11 @@ function Launcher({ b, repos, onClose }: { b: Board; repos: boolean; onClose: ()
             </span>
           </div>
         ) : (
-          <NewBox onStarted={onClose} onClose={onClose} />
+          <NewBox onStarted={onClose} onClose={onClose} onFiling={setFiling} />
         )}
         <div className="flex flex-wrap items-center gap-x-3 border-t border-line px-3 py-1.5 text-12 text-mute">
-          {!inRepos && <span>⏎ start</span>}
-          {!inRepos && <span>tab mode</span>}
+          {!inRepos && !filing && <span>⏎ start</span>}
+          {!inRepos && !filing && <span>tab mode</span>}
           <span>esc close</span>
         </div>
       </div>
@@ -914,15 +955,23 @@ function askerOf(b: Board, item: TaskItem, id: string): DeskAsker {
 
 type Open = 'launch' | 'repos' | 'reviewers' | 'read'
 
+type TaskDeskProps = {
+  q: string
+  setQ: (q: string) => void
+  keys?: boolean
+  events?: TalkEvent[] // the MR events of its Banter
+}
+
 // The Tasks page's desk in Bridge: views of what waits, runs and is queued on the left, the picked record and its feed
 // on the right, every action by key. `keys` off keeps the UI kit's desks silent and their choices to themselves.
-export function TaskDesk({ q, setQ, keys = true }: { q: string; setQ: (q: string) => void; keys?: boolean }) {
+export function TaskDesk({ q, setQ, keys = true, events }: TaskDeskProps) {
   const b = useLoadedBoard()
   const [byEpic, setByEpic] = useDeskKept(PREFIX, 'epics', false, keys)
   const [open, setOpen] = useState<Open>()
   const [merging, setMerging] = useState<string>()
   const [reporting, setReporting] = useState<number>()
   const starts = useAvailable('tasks')
+  const health = useDeskHealth(FOREMAN)
   const views = deskViews(b, q)
   const desk = useDesk<TaskItem, DeskView>({
     prefix: PREFIX,
@@ -982,10 +1031,6 @@ export function TaskDesk({ q, setQ, keys = true }: { q: string; setQ: (q: string
     readyArm.press(startReady, () => setSay(undefined))
   }
   const session = cur && (b.sessions.find(s => s.name === cur.of) ?? b.sessions.find(s => s.task === cur.of))
-  const epicsKey = () => {
-    showJira(mode !== EPICS)
-    desk.flash()
-  }
 
   const startAll = allTasks(b).filter(
     t => t.can.begin && b.groups.some(g => g.name === 'In Progress' && g.tasks.includes(t)),
@@ -997,7 +1042,7 @@ export function TaskDesk({ q, setQ, keys = true }: { q: string; setQ: (q: string
     cmd: 'start-all',
     start: 'tasks',
     confirm: startAllConfirm,
-    safe: true,
+    tone: 'accent',
   }
   const readyItem: DeskAct | false = ready.length > 0 && {
     label: `Start ${n}`,
@@ -1020,6 +1065,8 @@ export function TaskDesk({ q, setQ, keys = true }: { q: string; setQ: (q: string
     <>
       <DeskShell
         desk={desk}
+        widens="tasks"
+        health={health}
         keys={keys}
         q={q}
         setQ={setQ}
@@ -1027,8 +1074,8 @@ export function TaskDesk({ q, setQ, keys = true }: { q: string; setQ: (q: string
         modes={{
           jira: {
             items: [
-              { id: 'tasks', label: 'tasks', icon: <List className={i} /> },
-              { id: EPICS, label: EPICS, icon: <span aria-hidden>◆</span> },
+              { id: 'tasks', label: 'tasks' },
+              { id: EPICS, label: EPICS },
             ],
             value: byEpic ? EPICS : 'tasks',
             key: 'e',
@@ -1088,7 +1135,6 @@ export function TaskDesk({ q, setQ, keys = true }: { q: string; setQ: (q: string
         asker={(item, ask) => askerOf(b, item, ask)}
         terminal={session && (() => openSession(session, b.rollouts))}
         ownKeys={[
-          { code: 'KeyE', once: true, run: epicsKey },
           { code: 'KeyA', once: true, run: pressReady },
           { code: 'KeyN', once: true, run: () => setOpen('launch') },
         ]}
@@ -1096,7 +1142,7 @@ export function TaskDesk({ q, setQ, keys = true }: { q: string; setQ: (q: string
           ready.length > 0 && {
             keys: 'a',
             label: readyArm.armed ? (readyConfirm ?? '') : `start ${ready.length} ready`,
-            tone: readyArm.armed ? 'fail' : undefined,
+            tone: readyArm.armed ? 'you' : undefined,
             keep: readyArm.armed,
             onPress: pressReady,
           },
@@ -1117,10 +1163,10 @@ export function TaskDesk({ q, setQ, keys = true }: { q: string; setQ: (q: string
         ]}
         links={[
           { label: 'View epics', onSelect: () => showJira(true) },
-          { label: 'Board', icon: <LayoutGrid className={i} />, href: href('tasks', 'board') },
           { label: 'Banter', icon: <MessagesSquare className={i} />, href: href('tasks', 'banter') },
         ]}
         landOf={anchor => landingOf(b, anchor)}
+        banter={{ page: 'tasks', body: <LeaderConversation role={FOREMAN} events={events} headless /> }}
         filterId={FILTER_ID}
       />
       {(open === 'launch' || open === 'repos') && <Launcher b={b} repos={open === 'repos'} onClose={close} />}

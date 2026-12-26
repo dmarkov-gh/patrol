@@ -22,13 +22,28 @@ func (s *Server) askAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	fix, fixOK := formNumbers(r.PostForm["fix"])
+	accept, acceptOK := formNumbers(r.PostForm["accept"])
+
+	if !fixOK || !acceptOK {
+		s.answer(w, http.StatusBadRequest, "bad finding pick")
+
+		return
+	}
+
 	if s.desk == nil {
 		s.answer(w, http.StatusServiceUnavailable, errNoDesk.Error())
 
 		return
 	}
 
-	if status, msg := s.checkAnswer(r.Context(), id, key, text); status != http.StatusOK {
+	// The fix findings are the reply's text, so an empty comment passes.
+	checked := text
+	if checked == "" && len(fix) > 0 {
+		checked = "fix the picked findings"
+	}
+
+	if status, msg := s.checkAnswer(r.Context(), id, key, checked); status != http.StatusOK {
 		s.answer(w, status, msg)
 
 		return
@@ -41,7 +56,12 @@ func (s *Server) askAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = s.desk.Answer(r.Context(), id, key, text, images, docs)
+	if len(fix)+len(accept) > 0 {
+		err = s.desk.AnswerPicked(r.Context(), id, key, text, fix, accept, images, docs)
+	} else {
+		err = s.desk.Answer(r.Context(), id, key, text, images, docs)
+	}
+
 	s.notePhoneAnswer(r.Context(), onAsk+strconv.FormatInt(id, 10), err)
 
 	if err != nil {

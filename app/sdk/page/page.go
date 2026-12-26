@@ -7,12 +7,17 @@ import (
 
 	"patrol/internal/dashboard"
 	"patrol/internal/features"
+	"patrol/internal/mrwatch"
 	"patrol/internal/web"
 )
 
 type (
 	// Board is the dashboard's board.
 	Board = dashboard.Board
+	// MR is one MR of the board.
+	MR = mrwatch.MROut
+	// Action is the state of a command on the board.
+	Action = dashboard.Action
 	// Keeper is the dashboard's keeper.
 	Keeper = dashboard.Keeper
 	// ResearchReport is one research report.
@@ -31,6 +36,16 @@ type (
 	RecordLog = dashboard.RecordLog
 	// DevkubeRow is one devkube row.
 	DevkubeRow = web.DevkubeRow
+	// AwakeView is what keeps the Mac awake.
+	AwakeView = web.AwakeView
+	// AwakeHolder is one holder of a sleep assertion.
+	AwakeHolder = web.AwakeHolder
+	// MacView is what the heroes say of the Mac.
+	MacView = web.MacView
+	// MacHolder is one holder the heroes name.
+	MacHolder = web.MacHolder
+	// MacBattery is a battery about to die.
+	MacBattery = web.MacBattery
 	// DiskClass is one disk class row.
 	DiskClass = web.DiskClass
 	// RepoFact is one repository's facts.
@@ -39,6 +54,8 @@ type (
 	WorktreeFact = web.WorktreeFact
 	// WorktreeSetup is one worktree's setup facts.
 	WorktreeSetup = web.WorktreeSetupFact
+	// RunsRow is one service of a task's runs.
+	RunsRow = web.RunsRow
 	// RecordView is a record as the page shows it.
 	RecordView = web.RecordView
 	// Server is the web server.
@@ -51,6 +68,12 @@ type (
 
 // SyncWorktree is the sync target kind of a worktree.
 const SyncWorktree = dashboard.SyncWorktree
+
+// The states of an action not yet over.
+const (
+	ActionQueued  = dashboard.ActionQueued
+	ActionRunning = dashboard.ActionRunning
+)
 
 // ErrNoRecord is the error of a record the page does not hold.
 var ErrNoRecord = web.ErrNoRecord

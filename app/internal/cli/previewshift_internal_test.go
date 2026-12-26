@@ -74,7 +74,12 @@ const panel = () => Object.assign(new HTMLElement(), {
   closest: () => null,
   getBoundingClientRect: () => ({ x: 0, y: 0, width: 800, height: at().h }),
 })
+const log = []
+for (const name of ['localStorage', 'sessionStorage']) {
+  Object.defineProperty(globalThis, name, { configurable: true, value: { clear: () => log.push(name) } })
+}
 globalThis.document = {
+  documentElement: { dataset: { get fetching() { return at().fetching } } },
   getAnimations: () => [],
   body: { get innerText() { return at().text } },
   querySelectorAll: () => [panel()],
@@ -83,7 +88,7 @@ globalThis.document = {
 const page = {
   setDefaultTimeout() {},
   setDefaultNavigationTimeout() {},
-  goto: async () => {},
+  goto: async url => { log.push(url) },
   waitForTimeout: async n => { ms += n },
   locator: () => ({ evaluateAll: async (f, arg) => f([], arg) }),
 }
@@ -107,10 +112,14 @@ func TestShiftScriptWaitsForData(t *testing.T) {
 		"no placeholder":        {`[{from:0,h:96,text:done},{from:800,h:2163,text:done}]`, 0},
 		"after the first read":  {`[{from:0,h:96,text:done},{from:1200,h:2163,text:done}]`, 1},
 		"loading for good":      {`[{from:0,h:96,text:loading}]`, 0},
+		"a pending fetch":       {`[{from:0,h:96,text:done,fetching:1},{from:2000,h:2163,text:done}]`, 0},
+		"a fetch after the first read": {
+			`[{from:0,h:96,text:done},{from:1200,h:96,text:done,fetching:1},{from:4000,h:2163,text:done}]`, 1,
+		},
 	} {
 		code := "const loading = " + strconv.Quote(loading) + ", done = " + strconv.Quote(done) + "\n" +
 			"const scene = " + c.scene + "\n" + shiftPage +
-			strings.TrimSpace(preview.ShiftScript) + `({page: "", route: "", nonce: "n"})`
+			scriptCode(preview.ShiftScript, []byte(`{"page":"p","route":"#r","nonce":"n"}`)) + "\nconsole.log(log.join())"
 		cmd := exec.CommandContext(t.Context(), node, "--input-type=module")
 		cmd.Stdin = strings.NewReader(code)
 
@@ -118,6 +127,8 @@ func TestShiftScriptWaitsForData(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, raw)
 		}
+
+		wantAll(t, string(raw), "about:blank,p#r,localStorage,sessionStorage,about:blank,p#r\n")
 
 		payload, err := diffPayload(string(raw), "n")
 		if err != nil {
@@ -244,13 +255,57 @@ esac`
 	wantShiftAfterSleep(t)
 }
 
-// wantShiftAfterSleep checks that a route that timed out is read again only after a sleep, and that its cause is named.
+func TestPreviewShiftSessionsKeepTheOrder(t *testing.T) {
+	t.Parallel()
+
+	moved := base64.RawURLEncoding.EncodeToString([]byte(`{"first":{"#a":[0,0,10,10]},"second":{"#a":[0,20,10,10]}}`))
+	body := `case "$*" in
+(*prohibitedDomains*) echo '[]'; exit 0;;
+(*page.close*) exit 1;;
+esac
+nonce=$(printf '%s' "$*" | grep -o '"nonce":"[0-9a-f]*"' | cut -d'"' -f4)
+case "$*" in
+(*'"route":"#/a"'*) sleep 0.5;;
+(*'"route":"#/down"'*) echo down >&2; exit 1;;
+esac
+echo "<<patrol-diff:$nonce:begin>>` + moved + `<<patrol-diff:$nonce:end>>"`
+
+	run := func(sessions int) (stdout, calls string) {
+		calls = t.TempDir()
+		ctx, _ := diffCmuxCtx(t, bySession(calls, body))
+
+		var out bytes.Buffer
+
+		c := &PreviewShift{Sessions: sessions, Page: diffMain, Routes: []string{"#/a", "#/down", "#/b", "#/a"}}
+		if err := c.read(ctx, diffLive, &out); !errors.Is(err, errShifted) {
+			t.Fatalf("%d sessions: %v", sessions, err)
+		}
+
+		return out.String(), calls
+	}
+
+	want, _ := run(1)
+	wantAll(t, want, "shift #/a\n", "failed #/down: ", "shift #/b\n", "4 routes: 4 shifted or failed\n")
+
+	got, calls := run(3)
+	if got != want {
+		t.Errorf("3 sessions:\n%s\nwant:\n%s", got, want)
+	}
+
+	wantSessions(t, calls, 3)
+}
+
+// wantShiftAfterSleep checks that a route that timed out is read again only after a sleep or an about:blank timeout,
+// and that its cause is named.
 func wantShiftAfterSleep(t *testing.T) {
 	t.Helper()
 
 	still := base64.RawURLEncoding.EncodeToString([]byte(`{"first":{"#a":[0,0,10,10]},"second":{"#a":[0,0,10,10]}}`))
+	blank := `Timeout 15000ms exceeded while navigating to "about:blank"`
+	hung := replTimedOut + " after 60000ms"
 
 	for _, c := range []struct {
+		fail     string
 		slept    time.Duration
 		timeouts int
 		locks    int
@@ -258,10 +313,11 @@ func wantShiftAfterSleep(t *testing.T) {
 		calls    int
 		want     string
 	}{
-		{9 * time.Minute, 1, 99, nil, 5, "1 routes: 0 shifted or failed\n"},
-		{9 * time.Minute, 99, 99, errUnread, 3 + 2*diffRetries, "failed #/naps: the Mac slept for 9m0s during the eval: "},
-		{9 * time.Minute, 99, 1, errUnread, 4, "failed #/naps: the Mac slept for 9m0s during the eval: "},
-		{0, 99, 99, errUnread, 3, "failed #/naps: the eval hung past its 1m0s limit: "},
+		{hung, 9 * time.Minute, 1, 99, nil, 5, "1 routes: 0 shifted or failed\n"},
+		{hung, 9 * time.Minute, 99, 99, errUnread, 3 + 2*diffRetries, "failed #/naps: the Mac slept for 9m0s during the eval: "},
+		{hung, 9 * time.Minute, 99, 1, errUnread, 4, "failed #/naps: the Mac slept for 9m0s during the eval: "},
+		{hung, 0, 99, 99, errUnread, 3, "failed #/naps: the eval hung past its 1m0s limit: "},
+		{blank, 0, 1, 99, nil, 5, "1 routes: 0 shifted or failed\n"},
 	} {
 		dir := t.TempDir()
 		file := "'" + filepath.Join(dir, "evals") + "'"
@@ -275,7 +331,7 @@ exit 0;;
 esac
 nonce=$(printf '%s' "$*" | grep -o '"nonce":"[0-9a-f]*"' | cut -d'"' -f4)
 echo x >> `+file+`
-if [ $(wc -l < `+file+`) -le `+strconv.Itoa(c.timeouts)+` ]; then echo 'Error: `+replTimedOut+` after 60000ms' >&2; exit 1; fi
+if [ $(wc -l < `+file+`) -le `+strconv.Itoa(c.timeouts)+` ]; then echo 'Error: `+c.fail+`' >&2; exit 1; fi
 echo "<<patrol-diff:$nonce:begin>>`+still+`<<patrol-diff:$nonce:end>>"`)
 
 		var out bytes.Buffer

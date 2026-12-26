@@ -52,7 +52,7 @@ func userTaps() []string {
 		"delivery-retry", "delivery-cancel", "delivery-delete", "subscription-retry", "subscription-cancel",
 		"profile-capture", "patrol-release", "patrol-release-text", "remote-lan-make", "remote-lan-remove",
 		"remote-lan-check", "remote-lan-on", "remote-lan-off", "remote-tailnet-on", "remote-tailnet-off",
-		"proposal-apply", "proposal-reject"}
+		"proposal-apply", "proposal-reject", "config-set"}
 }
 
 // UserTaps are the page commands only the user's tap sends, the issue controls' among them.

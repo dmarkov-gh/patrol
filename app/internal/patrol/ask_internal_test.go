@@ -157,7 +157,7 @@ func answerLog(t *testing.T, answer map[string]any) string {
 	return string(b) + "\n"
 }
 
-// askingPatrol has the files of the designer, who holds browser tools, and the sage, who holds none.
+// askingPatrol has the files of the designer, who holds browser tools, and of the editor and the sage, who hold none.
 func askingPatrol(t *testing.T) *Patrol {
 	t.Helper()
 
@@ -167,12 +167,52 @@ func askingPatrol(t *testing.T) *Patrol {
 	noErr(t, os.MkdirAll(dir, 0o755))
 	noErr(t, os.WriteFile(filepath.Join(p.paths.Root, ".claude", "settings.json"), []byte("{}"), 0o600))
 
-	for agent, tools := range map[string]string{"designer": "Read, mcp__browser__*", "sage": "Read"} {
+	for agent, tools := range map[string]string{"designer": "Read, mcp__browser__*", "editor": "Read", "sage": "Read"} {
 		def := "---\nname: " + agent + "\ntools: " + tools + "\n---\nbody\n"
 		noErr(t, os.WriteFile(filepath.Join(dir, agent+".md"), []byte(def), 0o600))
 	}
 
 	return p
+}
+
+func TestHeadlessAnswer(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name   string
+		run    askDetacher
+		answer string
+		fails  bool
+	}{
+		{name: "answered", run: askDetacher{log: answerLog(t, map[string]any{"text": "x"})}, answer: `{"text":"x"}`},
+		{name: "no answer"},
+		{name: "no launch", run: askDetacher{err: errors.New("no launch")}, fails: true},
+	} {
+		p := askingPatrol(t)
+		def := "---\nname: editor\ntools: Read, StructuredOutput\n---\nbody\n"
+		noErr(t, os.WriteFile(filepath.Join(p.paths.Root, ".claude", "agents", "editor.md"), []byte(def), 0o600))
+
+		answer, end, err := p.headlessAnswer(t.Context(), &c.run,
+			&headlessAsk{agent: "editor", prompt: "write it", schema: "{}", poll: time.Millisecond})
+		if (err != nil) != c.fails || string(answer) != c.answer || (!c.fails && c.answer == "" && end != expert.EndNoAnswer) {
+			t.Errorf("%s: answer %s, end %q, %v", c.name, answer, end, err)
+		}
+
+		k := slices.Index(c.run.args, "--disallowedTools")
+		if k < 0 || k+1 >= len(c.run.args) {
+			t.Fatalf("%s: args %v", c.name, c.run.args)
+		}
+
+		for _, tool := range []string{"Read", "Edit", "Write"} {
+			if !slices.Contains(strings.Split(c.run.args[k+1], ","), tool) {
+				t.Errorf("%s: %s is not dropped: %v", c.name, tool, c.run.args)
+			}
+		}
+
+		if !strings.HasPrefix(c.run.got.Name, "ask:editor:") || c.run.prompt != "write it" {
+			t.Errorf("%s: session %+v, prompt %q", c.name, c.run.got, c.run.prompt)
+		}
+	}
 }
 
 func askEvents(t *testing.T, p *Patrol) []journal.Event {

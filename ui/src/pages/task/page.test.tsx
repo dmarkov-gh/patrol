@@ -180,8 +180,8 @@ describe('the task hero crew', () => {
       { ...base, name: 'item:6:coder:1', kind: 'step', item: 'part', task: 'K-2' },
     )
     render(<TaskPage taskKey="K-1" />)
-    const stops = screen.getAllByRole('button', { name: /^Stop / }).map(b => b.getAttribute('aria-label'))
-    expect(stops).toEqual(['Stop K-1', 'Stop item:5:coder:1'])
+    const heads = [...document.querySelectorAll('[data-crew-agent]')].map(b => b.getAttribute('data-crew-agent'))
+    expect(heads).toEqual(['K-1', 'item:5:coder:1'])
   })
 
   it('keeps the block with its empty text when nobody works', () => {

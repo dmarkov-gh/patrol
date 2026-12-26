@@ -150,6 +150,15 @@ func reviewedOrCarried(in *Input, step string) bool {
 	return in.Carried || acceptStands(in) || cleanFor(in, step) || step == tracker.StepDesign && resolvedCarry(in, step)
 }
 
+// DesignOf is the newest ended design round of a change that needs design, nil unless it is clean on the tree.
+func DesignOf(in *Input) *tracker.Step {
+	if !needsDesign(in) || !cleanFor(in, tracker.StepDesign) && !resolvedCarry(in, tracker.StepDesign) {
+		return nil
+	}
+
+	return LastEnded(in.Steps, tracker.StepDesign)
+}
+
 // resolvedCarry says the newest round of a check was clean on the lane set aside before a resolved conflict, nothing
 // since; design also carries over a chain of resolutions.
 func resolvedCarry(in *Input, step string) bool {
@@ -448,8 +457,8 @@ func kindOf(in *Input, a *tracker.Ask) string {
 	return AskFinal
 }
 
-// notesOf is the shoulds and nits of the newest review and design rounds, less those the user accepted at Ship, then
-// every routed finding.
+// notesOf is the shoulds and nits of the newest review and design rounds, dropped ones too, less those the user accepted
+// at a Ship or Land ask, then every routed finding.
 func notesOf(in *Input) []contract.Finding {
 	var out []contract.Finding
 
@@ -466,7 +475,8 @@ func notesOf(in *Input) []contract.Finding {
 	if !acceptStands(in) {
 		for _, step := range []string{tracker.StepReview, tracker.StepDesign} {
 			if c := LastEnded(in.Steps, step); c != nil {
-				out = append(out, contract.Only(unrouted(c.Output.Findings), contract.SeverityShould, contract.SeverityNit)...)
+				all := slices.Concat(c.Output.Findings, c.Output.Dropped)
+				out = append(out, contract.Only(unrouted(all), contract.SeverityShould, contract.SeverityNit)...)
 			}
 		}
 	}

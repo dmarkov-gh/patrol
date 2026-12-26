@@ -4,15 +4,19 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { Hammer } from 'lucide-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { testBoard } from '../fixtures/test-board'
 import { stubLayout } from '../fixtures/test-layout'
 import { Before } from '../lib/before'
 import { LayoutContext } from '../lib/panel'
 import { setTeam } from '../lib/roster'
+import { BoardFixture } from '../lib/store'
 import { updateTrail } from '../lib/update-trail'
 import { freezeTrailClock } from '../test-clock'
 import { CrewSlot, Hero, HeroBand, headIcon } from './hero'
 import { Query, Scene } from './scene'
 import { BigScene, GridSpots, MiniStrip, SayLine, Spot, Spots, type Face, type GridSpot, type Say } from './spots'
+
+import type { MacView } from '../api/web'
 
 const motion = vi.hoisted(() => ({ calm: false }))
 
@@ -143,7 +147,7 @@ describe('Hero Bridge layout', () => {
     expect((await screen.findByRole('menu')).textContent).toBe('Pause intake')
   })
 
-  it('draws the deputy under the scene and in the folded row before the crew, and no box without one', () => {
+  it('draws the deputy in the folded row only, before the crew, and no box without one', () => {
     const page = (folded: boolean, deputy?: ComponentProps<typeof Hero>['deputy']) =>
       render(
         <LayoutContext.Provider value={{ kind: 'bridge' }}>
@@ -153,9 +157,8 @@ describe('Hero Bridge layout', () => {
         </LayoutContext.Provider>,
       )
     const after = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
-    const open = page(false, <i data-testid="deputy" />)
-    const stage = scene(open.container)
-    expect(stage && after(stage, screen.getByTestId('deputy'))).toBe(true)
+    page(false, <i data-testid="deputy" />)
+    expect(screen.queryByTestId('deputy')).toBeNull()
     cleanup()
     page(true, <i data-testid="deputy" />)
     const slot = screen.getByTestId('deputy')
@@ -233,6 +236,50 @@ describe('Hero form', () => {
     const stepper = screen.getByTestId('stepper')
     expect(screen.getByTestId('page-slot').contains(form)).toBe(true)
     expect(form.compareDocumentPosition(stepper) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+describe('Hero stand-in', () => {
+  const standIn = { who: 'deputy', tip: 'Busy', href: '#/x', mascot: () => <span data-testid="stand" /> }
+  const page = (folded: boolean, over: Partial<ComponentProps<typeof Hero>>) => (
+    <LayoutContext.Provider value={{ kind: 'bridge' }}>
+      <HeroBand.Provider value={{ slot: () => {}, report: () => {}, folded }}>
+        {heroEl({ who: 'steward', ...over })}
+      </HeroBand.Provider>
+    </LayoutContext.Provider>
+  )
+
+  it.each([
+    ['under the scene', false],
+    ['in the folded row', true],
+  ])('replaces the mascot %s, also over away, until it leaves', (_, folded) => {
+    const { rerender } = render(page(folded, { standIn, away: true }))
+    expect(screen.queryByTestId('mascot')).toBeNull()
+    expect(screen.getByTestId('stand').closest('a')?.getAttribute('href')).toBe('#/x')
+    expect(screen.getByTestId('stand').closest('a')?.textContent).toBe('')
+    rerender(page(folded, { standIn: null }))
+    expect(screen.queryByTestId('stand')).toBeNull()
+    expect(screen.getByTestId('mascot')).toBeTruthy()
+  })
+
+  const kept: GridSpot = {
+    key: 'kept',
+    fit: { min: [1, 2], max: [1, 2], weight: 1 },
+    icon: Hammer,
+    label: 'Kept',
+    node: <span data-testid="kept" />,
+  }
+
+  it('keeps the spot in place of the away say', () => {
+    render(page(false, { standIn, away: true, kept }))
+    expect(screen.getByTestId('kept')).toBeTruthy()
+    expect(screen.queryByText('Gone for coffee')).toBeNull()
+  })
+
+  it('keeps the lamp of a feature that is off', () => {
+    render(page(false, { standIn, off: 'not-live', kept }))
+    expect(screen.queryByTestId('stand')).toBeNull()
+    expect(screen.queryByTestId('kept')).toBeNull()
   })
 })
 
@@ -587,7 +634,7 @@ describe('Hero layers', () => {
   afterEach(() => env.restore())
 
   it('keeps the layers still under the pointer', () => {
-    const { container } = hero({ tone: 'idle', act: spots(2) })
+    const { container } = hero({ tone: 'idle' })
     const root = container.firstElementChild
     if (!root) throw new Error('no hero')
     act(() => void root.dispatchEvent(new MouseEvent('pointermove', { clientX: 100, clientY: 100 })))
@@ -754,6 +801,19 @@ describe('Hero spots', () => {
     grid([gridSpot('a', { min: [2, 1], max: [2, 2], weight: 1, alone: [4, 4] })])
     expect(cellOf('Label a')?.style.gridColumn).toBe('1 / span 2')
     expect(cellOf('Label a')?.style.gridRow).toBe('1 / span 2')
+  })
+
+  it('shrinks a lighter spot where it stands to seat a heavier new one on a full grid', () => {
+    const at = (key: string, weight: number, min: [number, number], max: [number, number]) =>
+      gridSpot(key, { min, max, weight })
+    const [run, next] = [at('run', 9, [2, 2], [2, 2]), at('next', 10, [2, 2], [2, 2])]
+    const [outside, late] = [at('outside', 5, [2, 2], [4, 2]), at('late', 8, [2, 1], [2, 2])]
+    const { rerender } = render(<GridSpots spots={[run, next, outside]} />)
+    rerender(<GridSpots spots={[run, next, outside, late]} />)
+    expect(cellOf('Label outside')?.style.gridColumn).toBe('1 / span 2')
+    expect(cellOf('Label outside')?.style.gridRow).toBe('3 / span 2')
+    expect(cellOf('Label late')?.style.gridColumn).toBe('3 / span 2')
+    expect(screen.queryByTestId('mini-chip')).toBeNull()
   })
 
   it('keeps every staying spot’s cells and never overlaps as the set changes', async () => {
@@ -1194,6 +1254,219 @@ describe('Hero events', () => {
   })
 })
 
+describe('the Mac spot', () => {
+  const { innerWidth } = globalThis
+  beforeEach(() => stubLayout())
+  afterEach(() => Reflect.set(globalThis, 'innerWidth', innerWidth))
+
+  const HELD: MacView = { holders: [{ process: 'cmux', cause: 'cmux' }] }
+  const LOW: MacView = { battery: { percent: 18, left: 25 } }
+  const LINE = 'cmux button holds it'
+  const SAY: Say = { text: 'All clear', tone: 'idle' }
+
+  const work = (key: string, weight = 1, size: [number, number] = [2, 2]): GridSpot => ({
+    key,
+    fit: { min: size, max: size, weight },
+    icon: Hammer,
+    label: key,
+    node: (
+      <Spot key={key} icon={Hammer} label={key}>
+        <span />
+      </Spot>
+    ),
+    rank: weight,
+    chip: { text: key },
+  })
+  const four = ['a', 'b', 'c', 'd'].map((key, i) => work(key, i + 1))
+  const grid = (spots: GridSpot[]) => ({
+    kind: 'node' as const,
+    id: 'stage',
+    node: <GridSpots spots={spots} say={SAY} />,
+  })
+  const cells = (keys: string[]) => ({
+    kind: 'node' as const,
+    id: 'stage',
+    node: <Spots spots={keys.map(key => work(key).node)} say={SAY} />,
+  })
+  const page = (mac: MacView | undefined, over: Partial<ComponentProps<typeof Hero>>, folded?: boolean) => {
+    const el = <BoardFixture.Provider value={testBoard({ mac })}>{heroEl(over)}</BoardFixture.Provider>
+    if (folded === undefined) return el
+    return (
+      <LayoutContext.Provider value={{ kind: 'bridge' }}>
+        <HeroBand.Provider value={{ slot: () => {}, report: () => {}, folded }}>{el}</HeroBand.Provider>
+      </LayoutContext.Provider>
+    )
+  }
+  const onGrid = () => screen.queryAllByTestId('spot').map(s => s.textContent)
+  const strip = () => screen.queryAllByTestId('mini-chip').map(c => c.getAttribute('aria-label'))
+  const row = () => screen.queryAllByTestId('row-chip').map(c => c.getAttribute('aria-label'))
+
+  it.each([
+    ['a grid', { act: grid([]) }, 'All clear'],
+    ['a scene of cells', { act: cells([]) }, 'All clear'],
+    ['an away scene', { away: true }, 'Gone for coffee'],
+  ])('stands under the say of %s with no work', (_, over, say) => {
+    for (const folded of [undefined, false]) {
+      render(page(HELD, over, folded))
+      expect(screen.getByText(say)).toBeTruthy()
+      expect(onGrid()).toEqual([LINE])
+      cleanup()
+    }
+  })
+
+  it('takes the arrows to its link in Bridge', () => {
+    render(page(HELD, { act: grid([]) }, false))
+    const stop = screen.getByRole('group', { name: 'Mac' })
+    expect(stop.hasAttribute('data-hero-stop')).toBe(true)
+    expect(stop.querySelector('a')?.getAttribute('href')).toBe('#/patrol/feature/os#os-mac')
+  })
+
+  it.each([
+    ['a grid', { act: grid([]) }],
+    ['a scene of cells', { act: cells([]) }],
+    ['another scene', {}],
+    ['an away agent', { away: true }],
+  ])('is a chip of the folded row over %s', (_, over) => {
+    render(page(HELD, over, true))
+    expect(row()).toEqual(['Mac · cmux'])
+  })
+
+  it('is absent from a hero that is off and from one with nothing to say', () => {
+    for (const folded of [undefined, false, true]) {
+      render(page(HELD, { off: 'not-live' }, folded))
+      expect([...onGrid(), ...row()]).toEqual([])
+      cleanup()
+      render(page(undefined, { act: grid([]) }, folded))
+      expect([...onGrid(), ...row()]).toEqual([])
+      cleanup()
+    }
+  })
+
+  it('takes only the cells work leaves free and gives them up to new work', async () => {
+    const { rerender } = render(page(HELD, { act: grid(four.slice(0, 2)) }))
+    expect(onGrid()).toEqual(['b', 'a', LINE])
+    rerender(page(HELD, { act: grid(four) }))
+    await waitFor(() => expect(onGrid().sort()).toEqual(['a', 'b', 'c', 'd']))
+    expect(strip()).toEqual(['Mac'])
+    rerender(page(HELD, { act: grid(four.slice(0, 3)) }))
+    await waitFor(() => expect(onGrid()).toContain(LINE))
+    expect(strip()).toEqual([])
+    rerender(page(HELD, { act: grid([]) }))
+    expect(await screen.findByText('All clear')).toBeTruthy()
+    expect(onGrid()).toEqual([LINE])
+  })
+
+  it.each<[string, [number, number], string, string[]]>([
+    ['goes to the strip', [4, 2], '3 / span 2', ['Mac']],
+    ['keeps its cells', [4, 1], '4 / span 1', []],
+  ])('leaves new work its full size and %s', async (_, max, rows, chips) => {
+    const wide = work('wide', 3)
+    wide.fit = { ...wide.fit, min: [2, 1], max }
+    const { rerender } = render(page(HELD, { act: grid(four.slice(0, 2)) }))
+    rerender(page(HELD, { act: grid([...four.slice(0, 2), wide]) }))
+    const cell = await waitFor(() => {
+      const el = screen.getByText('wide').closest<HTMLElement>('[style*="grid-row"]')
+      expect(el?.style.gridRow).toBe(rows)
+      return el
+    })
+    expect(cell?.style.gridColumn).toBe('1 / span 4')
+    expect(strip()).toEqual(chips)
+    await waitFor(() => expect(onGrid().includes(LINE)).toBe(!chips.length))
+  })
+
+  it('gets in with a low battery, new on the scene or not, and sends the lightest work to the strip', async () => {
+    const eight = [...'abcdefgh'].map((key, i) => work(key, i + 1))
+    const shown = ['Battery 18% · 25m left', ...'bcdefgh'].sort()
+    for (const before of [LOW, HELD]) {
+      const { rerender } = render(page(before, { act: grid(eight) }, false))
+      rerender(page(LOW, { act: grid(eight) }, false))
+      await waitFor(() => expect(onGrid().sort()).toEqual(shown))
+      await waitFor(() => expect(strip()).toEqual(['a']))
+      cleanup()
+    }
+  })
+
+  // The four work spots of a narrow stage, their least above one row but for the heaviest.
+  const wide: [number, number] = [4, 2]
+  const tall = [
+    work('a', 1),
+    { ...work('b'), fit: { min: [2, 2], max: wide, weight: 2 } },
+    { ...work('c'), fit: { min: wide, max: wide, weight: 3 } },
+    { ...work('d'), fit: { min: [2, 1], max: [2, 2], weight: 4 } },
+  ] satisfies GridSpot[]
+  const ALL: MacView = { ...LOW, low_power: true, ...HELD }
+  const rowsOf = (key: string) =>
+    Number(
+      screen.getByText(key).closest<HTMLElement>('[style*="grid-row"]')?.style.gridRow.split(' / span ')[1] ??
+        Number.NaN,
+    )
+
+  it.each<[string, MacView | undefined, GridSpot[]]>([
+    ['drawn with it', ALL, tall],
+    ['a full scene without a Mac spot', undefined, tall],
+    ['a full scene with a light one', HELD, tall],
+    ['a full scene with a one-line battery', LOW, tall],
+    ['a lighter spot that comes later', ALL, tall.slice(1)],
+  ])('keeps work at one row under every line of a low battery on a narrow stage: %s', async (_, before, spots) => {
+    Reflect.set(globalThis, 'innerWidth', 390)
+    const { rerender } = render(page(before, { act: grid(spots) }))
+    rerender(page(ALL, { act: grid(tall) }))
+    await waitFor(() => expect(onGrid()).toHaveLength(5))
+    await waitFor(() => expect(strip()).toEqual([]))
+    expect(tall.map(s => rowsOf(s.key))).toEqual([1, 1, 1, 1])
+    expect(rowsOf('Battery 18% · 25m left')).toBe(2)
+  })
+
+  it.each<[string, MacView | undefined]>([
+    ['a light Mac spot', HELD],
+    ['no Mac spot', undefined],
+  ])('gives work its least back once the battery line is gone, with %s left', async (_, after) => {
+    Reflect.set(globalThis, 'innerWidth', 390)
+    const { rerender } = render(page(ALL, { act: grid(tall) }))
+    expect(rowsOf('b')).toBe(1)
+    rerender(page(after, { act: grid(tall) }))
+    await waitFor(() => expect([rowsOf('b'), rowsOf('c')]).toContain(2))
+    rerender(page(after, { act: grid(tall.slice(0, 2)) }))
+    await waitFor(() => expect([rowsOf('a'), rowsOf('b')]).toEqual([2, 2]))
+  })
+
+  it('says every line with a low battery, work shrinking for it but staying on the grid', async () => {
+    const all: MacView = { ...LOW, low_power: true, ...HELD }
+    const min: [number, number] = [2, 1]
+    const soft = four.map(s => ({ ...s, fit: { ...s.fit, min } }))
+    const shown = ['Battery 18% · 25m leftLow Power: slower' + LINE, 'a', 'b', 'c', 'd'].sort()
+    for (const before of [undefined, HELD, LOW])
+      for (const folded of [undefined, false]) {
+        const { rerender } = render(page(before ?? all, { act: grid(soft) }, folded))
+        rerender(page(all, { act: grid(soft) }, folded))
+        await waitFor(() => expect(onGrid().sort()).toEqual(shown))
+        expect(strip()).toEqual([])
+        cleanup()
+      }
+  })
+
+  it('leads the folded row with a low battery, and stands last without', () => {
+    Reflect.set(globalThis, 'innerWidth', 1488)
+    render(page(LOW, { act: grid(four.slice(0, 2)) }, true))
+    expect(row()).toEqual(['Mac · 18% 25m', 'a · a', 'b · b'])
+    cleanup()
+    render(page(HELD, { act: grid(four.slice(0, 2)) }, true))
+    expect(row()).toEqual(['a · a', 'b · b', 'Mac · cmux'])
+  })
+
+  it('takes a place left over among the cells, the last one with a low battery', () => {
+    const shown = (mac: MacView, keys: string[]) => {
+      const { unmount } = render(page(mac, { act: cells(keys) }))
+      const out = onGrid()
+      unmount()
+      return out
+    }
+    expect(shown(HELD, ['a', 'b', 'c'])).toEqual(['a', 'b', 'c', LINE])
+    expect(shown(HELD, ['a', 'b', 'c', 'd'])).toEqual(['a', 'b', 'c', 'd'])
+    expect(shown(LOW, ['a', 'b', 'c', 'd'])).toEqual(['a', 'b', 'c', 'Battery 18% · 25m left'])
+  })
+})
+
 describe('spots of a folded hero', () => {
   const { innerWidth } = globalThis
   beforeEach(() => stubLayout())
@@ -1256,6 +1529,11 @@ describe('spots of a folded hero', () => {
     expect(screen.getByTestId('deputy')).toBeTruthy()
     room.mockRestore()
     own.mockRestore()
+  })
+
+  it('leave a noChip spot out', () => {
+    draw(1280, [...some(1), { ...spot('home', -1), noChip: true }])
+    expect(chips()).toEqual(['s0'])
   })
 
   it('turn +N red for a hidden failure only and name the group where no chip fits', () => {

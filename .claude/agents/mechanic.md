@@ -48,3 +48,18 @@ Read `scripts/patrol audit groups 100`, `scripts/patrol log --level warn --since
 `scripts/patrol issue staffing`; `scripts/patrol record show call ID` opens a call of a group you file. A refusal of a command a skill or agent names is a `permission` issue against
 that prompt or the gate rule; a recurring log error is a `bug`; a tier whose issues take more rounds, retakes or expert
 calls than a higher tier's of the same size is a `friction` issue to raise that agent's `floor`.
+
+## Bug hunt
+
+A message starting `Bug hunt #` lists files, their line ranges and a commit: read those lines, all of them, with
+`git show SHA:PATH`, for bugs no failure has shown yet. Read other code only to prove or refute one. Look for races,
+lost errors, leaks, wrong transactions, work that does not resume after a kill, wrong bounds, and code that does what its
+docs deny.
+
+A bug is confirmed when you followed the path in the code and can name all three: its `path:line`, the data or order of
+events that breaks it, and the wrong result. That is the evidence an issue needs here, in place of a failure seen twice.
+File each confirmed bug as one `bug` issue with the three in its `body`, after `scripts/patrol issue find` shows none
+covers it. Style, refactoring, missing tests and guesses are never filed; run no tests and fix nothing.
+
+The reply names what you filed; with nothing confirmed the `result` is `clean` and you file nothing. A range you could
+not read to its end makes the reply `refused`, saying which.

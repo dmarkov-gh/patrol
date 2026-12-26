@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import {
   Check,
+  ChevronRight,
   ExternalLink,
   GitPullRequest,
   MessageCircle,
@@ -15,15 +16,20 @@ import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from
 
 import {
   actKey,
+  Actions,
   Age,
   answerAsk,
   answerConfirm,
   AskPort,
   ChatLaunch,
   Cmd,
+  CommandErrors,
   Composer,
+  CostChip,
   Crew,
+  DecidedLine,
   doersOf,
+  DoerTalk,
   draftLine,
   errorText,
   feedStamp,
@@ -32,6 +38,11 @@ import {
   gateWord,
   getIssue,
   getReview,
+  goHash,
+  HaltCap,
+  hasCost,
+  HeadChips,
+  href,
   INSPECTOR,
   ItemHead,
   ItemHero,
@@ -60,6 +71,7 @@ import {
   RecordLink,
   recordHref,
   RecordPeek,
+  RefusedRead,
   reviewCard,
   reviewCritter,
   roleInfo,
@@ -75,6 +87,7 @@ import {
   StageTrack,
   StepNote,
   Tag,
+  textAnchor,
   TextLinks,
   ToneText,
   totalsOf,
@@ -114,6 +127,7 @@ import type {
   ReadWindow,
   ReviewDetail,
   Step,
+  TextRow,
   Tone,
   Word,
 } from '../../sdk'
@@ -178,14 +192,18 @@ export function talkTo(b: Board, c: ItemView) {
 }
 
 const NO_QUESTION = 'Pick the findings to post below, then Post them.'
+const NO_QUESTION_ELSEWHERE = 'Pick the findings to post, then Post them.'
 
 // What a desk's button asks while it waits for its second press.
 const SURE =
   'absolute top-full left-0 z-10 max-w-full rounded-md border border-line bg-raised px-2 text-12h break-words text-fg'
 
+type PickBoxProps = { c: ItemView; picks?: FindingPicks; blockers?: number; findings?: string }
+
 // The open pick: the findings below carry the checkboxes and Post; here the other answers. `picks`, on a desk, lists the
-// ask for its menu with every answer and Approve then names the MR and its open `blockers`.
-export function PickBox({ c, picks, blockers }: { c: ItemView; picks?: FindingPicks; blockers?: number }) {
+// ask for its menu with every answer and Approve then names the MR and its open `blockers`; `findings` is their address
+// where they stand apart, which the box then opens with.
+export function PickBox({ c, picks, blockers, findings }: PickBoxProps) {
   const b = useLoadedBoard()
   const ask = openPick(c)
   const hold = useHeld(ask?.id)
@@ -206,14 +224,22 @@ export function PickBox({ c, picks, blockers }: { c: ItemView; picks?: FindingPi
   }
   const approveNow = () => void command.send('review-verdict', verdict)
   const sendAgain = (d: Draft) => again && d.submit((text, files) => answerAsk(ask.id, again.key, text, files))
+  const pickLabel = picks && ['Pick findings', !!picks.live && picks.live].filter(Boolean).join(' · ')
+  const canPick = !!picks && (picks.loading || picks.live > 0)
   const choices = (picked: FindingPicks, d?: Draft): AskChoice[] => {
     const n = picked.chosen.length
     const none = 'Post nothing'
+    const toFindings = () => goHash(href('reviews', String(c.id), 'findings'))
     return [
+      ...(canPick
+        ? [{ key: 'pick', label: pickLabel ?? '', leads: 'f', first: !n, textless: true, press: toFindings }]
+        : []),
       {
         key: 'post ' + picked.signature,
+        first: n > 0,
         label: n ? `Post ${plural(n, 'comment')}` : 'Post comments',
         confirm: answerConfirm('review', 'post', { key: 'Post', n, mr }),
+        tone: 'accent',
         off: postOff(picked),
         loading: picked.loading,
         textless: true,
@@ -232,12 +258,23 @@ export function PickBox({ c, picks, blockers }: { c: ItemView; picks?: FindingPi
       ...(again && d ? [{ key: again.key, label: 'Review again', write: !d.text, press: () => sendAgain(d) }] : []),
     ]
   }
+  const none = findings ? NO_QUESTION_ELSEWHERE : NO_QUESTION
+  const lead = findings && canPick && (
+    <a
+      href={findings}
+      data-main-act
+      className="inline-flex h-8 items-center gap-1 rounded-lg bg-accent pr-2 pl-3 text-body font-medium whitespace-nowrap text-[var(--on-accent)] shadow-sm hover:brightness-110"
+    >
+      {pickLabel}
+      <ChevronRight className="size-3.5" aria-hidden />
+    </a>
+  )
   const port = (d?: Draft) =>
     picks && (
       <AskPort
         id={String(ask.id)}
         ask={ask.id}
-        question={ask.question || NO_QUESTION}
+        question={ask.question || none}
         choices={choices(picks, d)}
         draft={d && draftLine(d)}
         blocked={hold.held ? 'Answer sent' : undefined}
@@ -290,7 +327,7 @@ export function PickBox({ c, picks, blockers }: { c: ItemView; picks?: FindingPi
             {ask.question}
           </Md>
         ) : (
-          <p className="text-body">{NO_QUESTION}</p>
+          <p className="text-body">{none}</p>
         )}
         <div className="relative flex min-w-0 flex-wrap items-center gap-2">
           {again ? (
@@ -302,6 +339,7 @@ export function PickBox({ c, picks, blockers }: { c: ItemView; picks?: FindingPi
               actions={d => (
                 <>
                   {port(d)}
+                  {lead}
                   <Cmd
                     cmd=""
                     size="md"
@@ -320,6 +358,7 @@ export function PickBox({ c, picks, blockers }: { c: ItemView; picks?: FindingPi
           ) : (
             <>
               {port()}
+              {lead}
               {nothing('sm')}
               {approve('sm')}
             </>
@@ -344,6 +383,8 @@ export function StandingAsk({ c, ask }: { c: ItemView; ask: Ask }) {
       key: o.key,
       label: o.label,
       drop: o.action === 'drop',
+      tone: o.action === 'approve' ? 'done' : undefined,
+      safe: o.action !== 'drop',
       confirm: o.action === 'drop' ? 'Post nothing?' : answerConfirm('review', o.action, { key: o.key, mr: mrRef(c) }),
       textless: true,
       press: () => void hold.send(() => answerAsk(ask.id, o.key, '')),
@@ -375,6 +416,8 @@ export function StandingAsk({ c, ask }: { c: ItemView; ask: Ask }) {
               cmd=""
               busy={hold.held}
               label={x.label}
+              tone={x.tone}
+              safe={x.safe}
               confirm={x.drop ? x.confirm : undefined}
               outward={x.drop ? undefined : x.confirm}
               onArm={on => (on ? setArmed(x.key) : setArmed(was => (was === x.key ? undefined : was)))}
@@ -786,6 +829,7 @@ export function useReviewControls(
         cmd: 'review-verdict',
         args: { id, verdict: 'need-work' },
         confirm: sure('need-work', 'Request changes'),
+        safe: true,
       },
       !!retry && {
         label: retry.label,
@@ -801,7 +845,108 @@ export function useReviewControls(
   }
 }
 
-type Controls = ReturnType<typeof useReviewControls>
+export type Controls = ReturnType<typeof useReviewControls>
+
+type HeadProps = { c: ItemView; ctl: Controls; acts: Act[]; now: number }
+
+// The review in the first of its columns: its ref, state and buttons, why one is off, the whole title, the track and a
+// line of facts.
+export function ReviewColumnHead({ c, ctl, acts, now }: HeadProps) {
+  // A note opened from the menu keeps the focus the menu gives back.
+  const toNote = (e: globalThis.Event) => {
+    const field = document.querySelector<HTMLElement>('[data-review-note] input')
+    if (!field) return
+    e.preventDefault()
+    field.focus()
+  }
+  return (
+    <div className="flex flex-col gap-0.5 px-3 pt-1.5 pb-1">
+      <div className="relative flex min-w-0 items-start gap-2 text-meta text-mute">
+        <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-body text-accent">{mrRef(c)}</span>
+          <HeadChips
+            items={[
+              <ToneText key="state" tone={ctl.word.tone}>
+                {ctl.word.state}
+              </ToneText>,
+              ...ctl.keep,
+            ]}
+          />
+        </div>
+        <div className="flex flex-none items-center gap-1.5">
+          <HaltCap value="x">
+            <Actions acts={acts} spacer={false} onMenuClose={toNote} />
+          </HaltCap>
+        </div>
+        {ctl.sure && <p className={clsx(SURE, 'right-0 left-auto')}>{ctl.sure}</p>}
+      </div>
+      {acts
+        .filter(a => a.disabled)
+        .map(a => (
+          <p key={a.label} className="font-sans text-12h break-words text-mute">
+            {a.label}: {a.disabled}
+          </p>
+        ))}
+      <h2 className="font-sans text-prose leading-snug font-semibold break-words">{c.title}</h2>
+      {ctl.lane && !isSettled(c) && <StageTrack t={trackOf(ctl.lane, STAGES)} head={ctl.lane.head} />}
+      <Meta
+        items={[
+          c.extra?.author,
+          shortRepo(c.repo),
+          ...ctl.meta.filter(m => !ctl.keep.some(k => k === m)),
+          <Age key="age" epoch={c.closed ?? c.created} className="text-time text-faint" />,
+          hasCost(c.stats) && <CostChip key="cost" stats={c.stats} now={now} />,
+        ]}
+      />
+    </div>
+  )
+}
+
+type NowProps = {
+  c: ItemView
+  ctl: Controls
+  picks: FindingPicks
+  blockers: number
+  findings: string // the address of the findings
+  outcome: ReactNode[]
+  onAct: OnAct
+}
+
+// What a review needs or does now: the session at work or what it waits for, its question, the replies and how it ended.
+export function ReviewNow({ c, ctl, picks, blockers, findings, outcome: texts, onAct }: NowProps) {
+  const b = useLoadedBoard()
+  const s = doersOf(b, c.id)[0]
+  const ask = askOfReview(c)
+  const replies = repliesOf(c)
+  return (
+    <>
+      {s ? (
+        <DoerTalk s={s} line={ctl.line} />
+      ) : (
+        ctl.waitLine && <p className="text-12h break-words text-mute">{ctl.waitLine}</p>
+      )}
+      <DecidedLine c={c} />
+      <CommandErrors target={String(c.id)} />
+      {ask &&
+        (pickOf(c) ? (
+          <PickBox key={ask.id} c={c} picks={picks} blockers={blockers} findings={findings} />
+        ) : (
+          <StandingAsk key={ask.id} c={c} ask={ask} />
+        ))}
+      {replies.some(r => r.unread) && (
+        <div className="-mx-3 border-t border-line">
+          <UnreadReplies c={c} again={ctl.again} onAct={onAct} />
+        </div>
+      )}
+      {texts.length > 0 && <ol className="flex flex-col gap-4">{texts}</ol>}
+      {replies.some(r => !r.unread) && (
+        <div className="-mx-3 border-t border-line">
+          <EarlierReplies c={c} />
+        </div>
+      )}
+    </>
+  )
+}
 
 // The hero under the head: the critter at work, the state word, the act line and the crew. In the Compare look it also
 // holds the old title line, the run toggle and the buttons.
@@ -862,33 +1007,74 @@ function ReviewItemHead({
   )
 }
 
+type FullCard = {
+  card?: ItemView
+  pending: boolean
+  missing: boolean // there is no such review
+  err?: string
+  retry: () => void
+}
+
+type GotCard = { id: number; k: string; full?: ItemView; missing?: boolean; err?: string }
+
 // The board holds a review's summary; this fetches the full review again on each move of the summary and lays the card
-// out with all of it, keeping the last full record of the same review while a fetch runs.
-export function useFullCard(base?: ItemView): { card?: ItemView; pending: boolean; err?: string } {
-  const summary = !!base && !base.steps
-  const id = base?.id
-  const k = [id, feedStamp(base), base?.updated].join('\0')
-  const [got, setGot] = useState<{ id: number; k: string; full?: ItemView; err?: string } | null>(null)
+// out with all of it, the last full record kept while a fetch runs. `wanted` names a review the board may not list.
+export function useFullCard(base?: ItemView, wanted?: number): FullCard {
+  const id = base?.id ?? wanted
+  const summary = base ? !base.steps : id !== undefined
+  const [tries, setTries] = useState(0)
+  const k = [id, feedStamp(base), base?.updated, tries].join('\0')
+  const [got, setGot] = useState<GotCard | null>(null)
   useEffect(() => {
     if (!summary || id === undefined) return
     const ctrl = new AbortController()
     getIssue(id, ctrl.signal)
-      .then(full => setGot({ id, k, full }))
-      .catch(
-        (e: unknown) =>
-          !ctrl.signal.aborted &&
-          setGot(was => ({ id, k, full: was?.id === id ? was.full : undefined, err: errorText(e) })),
-      )
+      .then(full => setGot(full.kind === 'review' ? { id, k, full } : { id, k, missing: true }))
+      .catch((e: unknown) => {
+        if (ctrl.signal.aborted) return
+        const missing = e instanceof RefusedRead && e.status === 404
+        setGot(was => ({ id, k, full: was?.id === id ? was.full : undefined, missing, err: errorText(e) }))
+      })
     return () => ctrl.abort()
   }, [summary, id, k])
   const same = got?.id === id ? got : null
   const full = same?.full
   const card = useMemo(() => {
-    if (!base || !full) return base
+    if (!base || !full) return base ?? full
     const { docs, steps, asks, comments, artifacts, events, calls } = full
     return { ...base, docs, steps, asks, comments, artifacts, events, calls, lean: false }
   }, [base, full])
-  return { card, pending: summary && !full && !same?.err, err: same?.k === k ? same.err : undefined }
+  return {
+    card,
+    pending: summary && !full && !same?.err && !same?.missing,
+    missing: !card && (id === undefined || !!same?.missing),
+    err: same?.k === k ? same.err : undefined,
+    retry: () => setTries(n => n + 1),
+  }
+}
+
+// Marks a review seen once it is drawn.
+export function useSeenDrawn(c: ItemView | undefined, on: boolean) {
+  const sent = useRef(new Set<number>())
+  const id = on && c?.extra?.unseen ? c.id : undefined
+  useEffect(() => {
+    if (id === undefined || sent.current.has(id)) return
+    sent.current.add(id)
+    void run('review-seen', { ids: [id] })
+  }, [id])
+}
+
+export const isSettled = (c: ItemView) => ['done', 'wontfix'].includes(c.state)
+
+// The open blockers of a review, by its card's count until its findings are read.
+export const blockersOf = (c: ItemView | undefined, data: ReviewDetail | undefined) =>
+  data ? data.findings.filter(f => f.severity === 'blocker' && f.status === 'open').length : (c?.findings?.blocker ?? 0)
+
+// The latest summary, which an open pick asks in its question already, then what was posted and the verdicts.
+export function outcomeTexts(rows: TextRow[], asked: boolean): ReactNode[] {
+  const summary = asked ? undefined : rows.findLast(r => r.anchor?.startsWith(textAnchor('summary')))
+  const last = rows.filter(r => [textAnchor('posted'), textAnchor('verdict')].includes(r.anchor ?? ''))
+  return [summary, ...last].flatMap(r => (r ? [r.node] : []))
 }
 
 export function Steps({ c, pending, err }: { c: ItemView; pending?: boolean; err?: string }) {

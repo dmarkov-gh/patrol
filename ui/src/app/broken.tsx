@@ -1,6 +1,9 @@
-import { ArrowLeftRight, RotateCw } from 'lucide-react'
-import { type ReactNode } from 'react'
+import clsx from 'clsx'
+import { ArrowDown, ArrowLeftRight, RotateCw } from 'lucide-react'
+import { useRef, type ReactNode, type RefObject } from 'react'
 
+import { fullPhone } from '../lib/entry'
+import { usePullReload } from '../lib/pull'
 import { reconnect, useNow } from '../lib/store'
 import { Critter } from '../scene/critter'
 
@@ -65,11 +68,96 @@ const clock = (at: number) => {
 
 const ago = (ms: number) => (ms < 60000 ? `${Math.floor(ms / 1000)} s` : `${Math.floor(ms / 60000)} min`)
 
+export function PullBadge({ progress, reload }: { progress: number; reload: boolean }) {
+  if (progress <= 0) return null
+  const ready = progress >= 1
+  const Icon = ready ? RotateCw : ArrowDown
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--safe-top)+8px)] z-[65] flex justify-center">
+      <span
+        role="status"
+        className={clsx(
+          'inline-flex items-center gap-1.5 rounded-full border bg-raised px-3.5 py-1.5 text-body shadow-md',
+          ready ? 'border-accent text-accent' : 'border-line text-mute',
+        )}
+      >
+        <Icon className="size-4" />
+        {ready ? 'Release' : 'Pull'} to {reload ? 'reload' : 'reconnect'}
+      </span>
+    </div>
+  )
+}
+
+// The pull of `scroller` and its badge, apart from the page so a move of the finger renders only this.
+export function PullToReload({ scroller, connected }: { scroller: RefObject<HTMLElement | null>; connected: boolean }) {
+  return <PullBadge {...usePullReload(scroller, connected)} />
+}
+
+// A paired phone's screen over the whole interface.
+function PhoneScreen(p: {
+  title: string
+  text: string
+  since?: string
+  action: string
+  onAction: () => void
+  hint: string
+  connected: boolean
+}) {
+  const root = useRef<HTMLDivElement>(null)
+  return (
+    <div ref={root} role="alert" className="fixed inset-0 z-[60] flex flex-col overflow-auto bg-bg">
+      <div className="m-auto flex w-full max-w-[430px] flex-col items-center gap-3 px-6 py-8 text-center">
+        <span className="robot-rock inline-block">
+          <Critter kind="patrol" name="patrol" mood="rest" size={96} />
+        </span>
+        <div className="mt-2 text-title font-semibold">{p.title}</div>
+        <div className="text-body text-mute">{p.text}</div>
+        {p.since && <pre className="max-w-full font-mono text-meta whitespace-pre-wrap text-mute">{p.since}</pre>}
+        <button
+          type="button"
+          className="mt-2 inline-flex h-12 w-44 cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent text-title font-semibold text-bg"
+          onClick={p.onAction}
+        >
+          <RotateCw className="size-4" />
+          {p.action}
+        </button>
+        <div className="text-body text-mute">{p.hint}</div>
+      </div>
+      <PullToReload scroller={root} connected={p.connected} />
+    </div>
+  )
+}
+
+export function OutdatedScreen() {
+  return (
+    <PhoneScreen
+      title="patrol was updated"
+      text="This screen is older than patrol."
+      action="Update"
+      onAction={() => location.reload()}
+      hint="or pull down to update"
+      connected
+    />
+  )
+}
+
 // `at` is the last board's time; 0 means none arrived.
 export function DownScreen({ lostAt, at }: { lostAt: number; at: number }) {
   const now = useNow(1000)
   const age = at > 0 ? now - at : 0
   const text = `since ${clock(lostAt)}` + (age > 0 ? ` · last board ${ago(age)} ago` : '')
+  if (fullPhone())
+    return (
+      <PhoneScreen
+        title="No connection to patrol"
+        text="Check that the phone is online and patrol is running on the Mac."
+        since={text}
+        action="Retry"
+        onAction={reconnect}
+        hint="or pull down to reconnect"
+        connected={false}
+      />
+    )
   return (
     <Broken title="patrol is not answering" text={text}>
       <button type="button" className={btn} onClick={reconnect}>

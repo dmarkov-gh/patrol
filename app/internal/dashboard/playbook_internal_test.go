@@ -86,6 +86,8 @@ func TestShippedPlaybookDiskEntries(t *testing.T) {
 	for _, text := range []string{
 		"area-logs: 200.5M of 200M", "golangci-lint: 4.0G of 4G", "work-misc: 50.8M of 50M",
 		"host-build-go-build: 4.0G of 4G", "item-logs: 3.0G of 3G",
+		"area-shots: 800.5M of 800M", "area-shots: 1.1G of 1G", "ask-logs: 310.5M of 300M",
+		"item-shots: 1.0G of 1G", "item-shots: 2.0G of 2G",
 	} {
 		if got := playbookFix(nil, text); got.Kind == "none" || got.How == "" {
 			t.Errorf("playbookFix(%q) = %+v, want a fix with a how", text, got)

@@ -28,8 +28,10 @@ export {
 } from './fixtures'
 export {
   DeskPins,
-  PagePins,
+  FOLDS,
+  PLACES,
   PinCatalog,
+  PinChoice,
   PinEditBar,
   PinWidget,
   PinsBlock,

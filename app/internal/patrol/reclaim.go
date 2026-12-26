@@ -1,9 +1,7 @@
 package patrol
 
 import (
-	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -12,43 +10,11 @@ import (
 	"slices"
 	"time"
 
-	"patrol/internal/dispatch"
 	"patrol/internal/features"
-	"patrol/internal/mrwatch"
-	"patrol/internal/store"
 	"patrol/internal/web"
 )
 
 var errUnknownClass = errors.New("unknown class")
-
-// reclaimRuns are the Keep, Held and Drop of every class the core binds, by class name.
-func (p *Patrol) reclaimRuns() map[string]features.Reclaim {
-	cfg := p.cfg
-	if cfg == nil {
-		cfg = &Config{}
-	}
-
-	repo := mrwatch.NewRepository(p.db).WithGoneGrace(cfg.GoneGrace)
-
-	return map[string]features.Reclaim{dispatch.ClassMREvents: {
-		Keep: cmp.Or(cfg.EventKeep, mrwatch.EventRetention),
-		Held: func(ctx context.Context, now time.Time, keep time.Duration) (features.Held, error) {
-			n, err := repo.StaleEvents(ctx, now, keep)
-
-			return features.Held{Count: int(n)}, err
-		},
-		Drop: func(ctx context.Context, now time.Time, keep time.Duration) (string, error) {
-			n, err := repo.StaleEvents(ctx, now, keep)
-			if err != nil {
-				return "", err
-			}
-
-			err = store.Tx(ctx, p.db, func(ctx context.Context, tx *sql.Tx) error { return repo.Prune(ctx, tx, now, keep) })
-
-			return features.SweepText(int(n), "old MR events"), err
-		},
-	}}
-}
 
 // Unowned are the tables of the schema and the entries of the work dir, its issues and the run dir that no class or module names.
 func (p *Patrol) Unowned(ctx context.Context) (features.Owned, error) {

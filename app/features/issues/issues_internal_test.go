@@ -3,12 +3,12 @@ package issues
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +33,17 @@ type fakeHost struct {
 
 	calls []string
 	ran   []string
+	// held are the goroutines GoDrained and GoCut got, not yet run; readErrs the board reads as ReadFailed left them.
+	held     []func()
+	readErrs map[string]error
+	// answer and answerErr are HeadlessAnswer's, asked what it got.
+	answer    string
+	answerErr error
+	asked     []string
+	// board replaces db for BoardTracker, unseen is the pull request PullSeen fails on, gh the calls of pushGH.
+	board  *sql.DB
+	unseen int
+	gh     []string
 }
 
 func newHost(t *testing.T) (h *fakeHost, work string) {
@@ -109,38 +120,65 @@ func (h *fakeHost) QueueUnblocks(context.Context, store.Querier, *journal.Event)
 	return nil
 }
 
-func (h *fakeHost) Release(_ context.Context, tag, notes string) error {
-	return h.command("Release", strings.TrimSpace(tag+" "+notes))
+func (h *fakeHost) CheckNames(context.Context, string, string) error { return nil }
+
+func (h *fakeHost) GoDrained(_ context.Context, cmd, url string, fn func()) {
+	h.calls = append(h.calls, "GoDrained "+cmd+" "+url)
+	h.held = append(h.held, fn)
 }
 
-func (h *fakeHost) WriteReleaseText(context.Context) error { return h.command("WriteReleaseText", "") }
+func (h *fakeHost) GoCut(_ context.Context, name string, fn func()) {
+	h.calls = append(h.calls, "GoCut "+name)
+	h.held = append(h.held, fn)
+}
 
-func (h *fakeHost) CheckRelease(context.Context) error {
-	h.calls = append(h.calls, "CheckRelease")
+func (h *fakeHost) ReadFailed(key string, err error) {
+	if h.readErrs == nil {
+		h.readErrs = map[string]error{}
+	}
+
+	h.readErrs[key] = err
+}
+
+func (h *fakeHost) HeadlessAnswer(_ context.Context, agent, prompt, _ string) (answer json.RawMessage, end string, err error) {
+	h.asked = []string{agent, prompt}
+
+	return json.RawMessage(h.answer), "no answer", h.answerErr
+}
+
+func (h *fakeHost) PullSeen(_ context.Context, number int, head, _ string) error {
+	h.calls = append(h.calls, "PullSeen "+strconv.Itoa(number)+" "+head)
+	if number == h.unseen {
+		return errBoom
+	}
 
 	return nil
 }
 
-func (h *fakeHost) CheckPulls(context.Context) error {
-	h.calls = append(h.calls, "CheckPulls")
-
-	return nil
+func (h *fakeHost) TakePull(_ context.Context, number int) error {
+	return h.command("TakePull", strconv.Itoa(number))
 }
 
-func (h *fakeHost) TakePull(_ context.Context, number string) error {
-	return h.command("TakePull", number)
+func (h *fakeHost) BoardTracker() *tracker.Store {
+	if h.board != nil {
+		return tracker.New(h.board)
+	}
+
+	return h.Tracker()
 }
 
 func (h *fakeHost) SetDeputyLevel(_ context.Context, level string) error {
 	return h.command("SetDeputyLevel", level)
 }
 
-func (h *fakeHost) AddDeputyStanding(_ context.Context, decision string) error {
-	return h.command("AddDeputyStanding", decision)
+func (h *fakeHost) AskDeputySummary(context.Context) error { return h.command("AskDeputySummary", "") }
+
+func (h *fakeHost) ReadDeputySummary(_ context.Context, id int64) error {
+	return h.command("ReadDeputySummary", strconv.FormatInt(id, 10))
 }
 
-func (h *fakeHost) DropDeputyStanding(_ context.Context, id int64) error {
-	return h.command("DropDeputyStanding", strconv.FormatInt(id, 10))
+func (h *fakeHost) TakeAsk(_ context.Context, id int64) error {
+	return h.command("TakeAsk", strconv.FormatInt(id, 10))
 }
 
 func (h *fakeHost) DeputyPass(context.Context) error {
@@ -157,6 +195,16 @@ func (h *fakeHost) NoteDeputyAnswer(context.Context, store.Querier, *journal.Eve
 
 func (h *fakeHost) SidebarIssues(context.Context) []sdk.SidebarRow { return nil }
 
+// pushGH is gh with the push right and no open pull request; it records its calls in h.
+func (h *fakeHost) pushGH(_ context.Context, _ string, args ...string) ([]byte, error) {
+	h.gh = append(h.gh, args[0])
+	if args[0] == "api" {
+		return []byte(`{"permissions":{"push":true}}`), nil
+	}
+
+	return []byte(`[]`), nil
+}
+
 func (h *fakeHost) command(name, arg string) error {
 	h.calls = append(h.calls, name+" "+arg)
 
@@ -167,7 +215,9 @@ func TestModuleBindsEveryRun(t *testing.T) {
 	t.Parallel()
 
 	h, work := newHost(t)
-	m := New(h, Config{Work: work, IssueKeep: time.Hour}).Module()
+	i := New(h, Config{Work: work, IssueKeep: time.Hour})
+	i.gh = h.pushGH
+	m := i.Module()
 
 	jobs := make([]string, 0, len(m.Jobs))
 	for _, j := range m.Jobs {
@@ -188,12 +238,8 @@ func TestModuleBindsEveryRun(t *testing.T) {
 		t.Error("the sidebar rows have no source")
 	}
 
-	if !slices.Contains(h.calls, "CheckRelease") {
-		t.Errorf("calls %v, want CheckRelease from release-check", h.calls)
-	}
-
-	if !slices.Contains(h.calls, "CheckPulls") {
-		t.Errorf("calls %v, want CheckPulls from pulls-check", h.calls)
+	if !slices.Contains(h.gh, "pr") {
+		t.Errorf("gh calls %v, want the list from pulls-check", h.gh)
 	}
 
 	if !slices.Contains(h.calls, "DeputyPass") {
@@ -411,11 +457,10 @@ func TestCommandsRunTheirJobs(t *testing.T) {
 		{CmdSkip, "7 design -- why", "IssueCommand issue-skip 7 design -- why", withItems},
 		{CmdLevel, "7 high -- urgent", "IssueCommand issue-level 7 high -- urgent", withItems},
 		{CmdSketch, "7", "AgentLaunch issue-sketch 7", sessionJobs},
-		{CmdRelease, "v1.0.2 Add b\nAdd c", "Release v1.0.2 Add b\nAdd c", nil},
-		{CmdReleaseText, "", "WriteReleaseText ", nil},
 		{CmdDeputy, "2", "SetDeputyLevel 2", []string{dispatch.JobItemSteps}},
-		{CmdDeputyStandingAdd, "-- docs -- go", "AddDeputyStanding docs -- go", []string{JobDeputy}},
-		{CmdDeputyStandingDrop, "3", "DropDeputyStanding 3", []string{JobDeputy}},
+		{CmdDeputySummary, "", "AskDeputySummary ", nil},
+		{CmdDeputySummaryRead, "3", "ReadDeputySummary 3", nil},
+		{CmdDeputyMine, "9", "TakeAsk 9", nil},
 	} {
 		for _, failing := range []bool{false, true} {
 			h, _ := newHost(t)
@@ -423,7 +468,9 @@ func TestCommandsRunTheirJobs(t *testing.T) {
 				h.commandErr = errBoom
 			}
 
-			m := New(h, Config{}).Module()
+			feature := New(h, Config{})
+			feature.gh = h.pushGH
+			m := feature.Module()
 
 			i := slices.IndexFunc(m.Commands, func(x features.Command) bool { return x.Name == c.name })
 			if i < 0 {
@@ -438,6 +485,13 @@ func TestCommandsRunTheirJobs(t *testing.T) {
 			if !slices.Equal(h.calls, []string{c.call}) || !slices.Equal(h.ran, c.ran) {
 				t.Errorf("%s (failing %t): calls %v, ran %v; want %q and %v", c.name, failing, h.calls, h.ran, c.call, c.ran)
 			}
+		}
+	}
+
+	for _, name := range []string{CmdDeputySummaryRead, CmdDeputyMine} {
+		h, _ := newHost(t)
+		if err := New(h, Config{}).run(t.Context(), name, "x"); !errors.Is(err, errBadArg) || len(h.calls) != 0 {
+			t.Errorf("%s of a bad id: %v, calls %v", name, err, h.calls)
 		}
 	}
 }

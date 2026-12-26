@@ -175,6 +175,7 @@ type Item struct {
 	Approvals  []Approval `json:"approvals,omitempty"` // where the user or an agent approves before the issue goes on
 	MainRed    []string   `json:"-"`                   // the failed names a main-red fix was filed for
 	Flaky      []string   `json:"-"`                   // the flaky names the issue was filed for
+	PlanRef    string     `json:"-"`                   // `<slug> N` of the plan item it was filed for
 	// AwaitsBuild: patrol does not yet run the commit the item landed as.
 	AwaitsBuild bool `json:"awaits_build,omitempty"`
 }
@@ -521,6 +522,8 @@ type PlanItem struct {
 	ID     int64
 	State  State
 	SHA    string
+	// Updated is the unix time of the issue's last change.
+	Updated int64
 }
 
 // Owner is the agent that filed the item.
@@ -537,13 +540,13 @@ func PlanSlug(ref string) string {
 }
 
 // planItemRows selects the issues of the area origins with a plan ref, as scanPlanItem reads them.
-const planItemRows = `SELECT plan_ref, title, origin, id, state, sha FROM item
+const planItemRows = `SELECT plan_ref, title, origin, id, state, sha, updated FROM item
 	WHERE kind = 'issue' AND origin LIKE '` + OriginArea + `%' AND plan_ref <> ''`
 
 func scanPlanItem(sc store.Scanner) (PlanItem, error) {
 	var it PlanItem
 
-	err := sc.Scan(&it.Ref, &it.Title, &it.Origin, &it.ID, &it.State, &it.SHA)
+	err := sc.Scan(&it.Ref, &it.Title, &it.Origin, &it.ID, &it.State, &it.SHA, &it.Updated)
 
 	return it, err
 }
@@ -713,7 +716,7 @@ const itemColumns = `id, created, updated, kind, category, origin, coalesce(pare
 	title, body, state, waiting_reason, waiting_ref, size, shape, files, attempt, coalesce(merged_into, 0), sha, move, closed,
 	author, head, base, reply_at, replies, verdict, auto, commented, unseen, ready, draft, pipeline, reviewer, described, skips,
 	level, level_by, run, verified_deps, approvals, main_red, flaky, filed_by, filed_step, gate_replay, from_phone,
-	replies_read, keep_draft, awaits_build`
+	replies_read, keep_draft, awaits_build, plan_ref`
 
 func scanItem(row interface{ Scan(dest ...any) error }) (Item, error) {
 	var (
@@ -728,7 +731,7 @@ func scanItem(row interface{ Scan(dest ...any) error }) (Item, error) {
 		&replies, &i.Extra.Verdict, &i.Extra.Auto, &i.Extra.Commented, &i.Extra.Unseen, &i.Extra.Ready, &i.Extra.Draft,
 		&i.Extra.Pipeline, &i.Extra.Reviewer, &i.Extra.Described, &skips, &i.Level, &i.LevelBy, &i.Run, &verified, &approvals,
 		&mainRed, &flaky, &i.FiledBy, &i.FiledStep, &gateReplay, &i.FromPhone, &i.Extra.RepliesRead,
-		&i.Extra.KeepDraft, &i.AwaitsBuild)
+		&i.Extra.KeepDraft, &i.AwaitsBuild, &i.PlanRef)
 	if err != nil {
 		return i, err
 	}

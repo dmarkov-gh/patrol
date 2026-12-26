@@ -2,8 +2,8 @@ Owner: designer; loads when a step works on a page it names.
 
 # Pins and widgets
 
-- Patrol's Pins block holds the pages the user pinned. Place `Top` (the default) puts it under the hero and above Garage, `Bottom`
-  after the last row of Patrol; `Static` always shows every pin; `Folds` makes the PINS head fold and unfold the whole block on click, like Activity, the head fixed while editing. The block is a grid of
+- Patrol's Pins block holds the pages the user pinned. In Lookout Place `Top` (the default) puts it under the hero and above Garage, `Bottom`
+  after the last row of Patrol; on Bridge's desk Garage is always first, and Pages follow it (`Top`) or stand last (`Bottom`). `Static` always shows every pin; `Folds` makes the PINS head fold and unfold the whole block on click, like Activity, the head fixed while editing. The block is a grid of
   square cells, 6 columns in the panel and in the expanded block: the cell is a sixth of the grid width, at most 64px (reached at 430px), so Bridge draws it as a 430px phone does;
   a widget is 1–4 columns by 1–2 rows (`cols x rows`, as a scene's Size; the largest 4x2). A 1x1 widget draws its icon (a member
   its face) with no title, the name in its Peek and the link's `aria-label`; only an own pin's count or mark has its name under
@@ -65,23 +65,25 @@ Owner: designer; loads when a step works on a page it names.
 - In a Pins section the default `feature` pin comes first, the own ones after it in their order; a feature without own pins offers the
   default alone. An own pin's Peek starts with `feature NAME` and has no kind line. An own pin whose feature is off, left out or
   no longer declares it is broken: no block draws it, Garage lists it.
-- The leader pages (Issues, Tasks, Reviews) and the task page draw the same Pins block for the pins made for them, `PagePins`: under the
-  hero, with the pencil, the grid and edit mode of Patrol's block and no Place and Fold settings, which are Patrol's alone. A pin shows
-  only on the page it was made for and survives a reload; a page with nothing pinned draws no block.
 - A feature page and a member page list their widgets in a Pins section: each at the page's own size and order, with its name
-  under it, then a strip of `size ▾`, `page ▾` (Patrol, Issues, Tasks, Reviews, Task; Patrol by default) and a Pin icon button (tip `Pin to
-  PAGE`), no trash and no unpin. A widget already on the picked page has the icon disabled with the tip `Already in PAGE`. A click pins that widget at the size picked; a feature may have several pins, one per widget.
+  under it, then a strip of `size ▾` and a Pin icon button (tip `Pin to Patrol`), no trash and no unpin. A widget already on Patrol has
+  the icon disabled with the tip `Already in Patrol`. A click pins that widget at the size picked; a feature may have several pins, one per widget.
   The size and order of the Patrol pin are the Patrol block's own.
 - Patrol in Lookout always draws the Pins block, with the Instructions and Critters rows and no Pins nav row. The grid is never cut by rows. A `Maximize` icon after the pencil opens the block alone at
-  `#/patrol/pins` (6 square columns, every pin) in both layouts. While the pins load, the block is a
+  `#/patrol/pins` (6 square columns, every pin), in Lookout and on the phone. While the pins load, the block is a
   skeleton of one fixed height, so the page below does not jump.
 - In Bridge Patrol's desk draws every pin (`DeskPins`) right of its Pins row: square cells of at most 80px that fill the
   width, four at least. Each widget has a `⋯`, one without actions too: Open its page, the widget's actions, its next
   size, Move up and down, Unpin with a confirm, then Place and Fold. The arrows go to the nearest widget, the focused
   one ringed, its Peek open; Enter opens its page, Space opens the same items. After a move the
   widget keeps the focus, after Unpin the one in its place takes it. There is no drag and no pencil there.
+  Esc on the first level of a page opened from a pin returns to that pin, Pins widened again if it was; deeper it goes
+  one column back.
+  In Bridge `#/patrol/pins` is that desk with Pins widened: the list is a 2rem strip, the same widgets take the rest,
+  and the focus is on the last focused widget, else the first. `o` widens and folds back, Esc, Back and a click on the
+  strip fold; the focused widget stays focused. Picking another row or view, a new find text or no pins left folds too.
 - A widget is pinned from the Pins section of a feature or member page, never from the page menu `⋯`, which has no pin
-  item. A pin is taken off in the Pins block of its page, by a widget's `⋯` or in edit mode, and on Patrol's desk. Only features, members and their widgets and pages are pinned:
+  item. A pin is taken off in Patrol's Pins block, by a widget's `⋯` or in edit mode, and on Patrol's desk. Only features, members and their widgets and pages are pinned:
   a record (delivery, subscription, event, issue, task, review) is temporary and `pin` refuses its route; a record pin
   made earlier stays on the board and unpins with its widget's Unpin.
 - Edit mode opens with the pencil in the block's head and ends with `Done` or Esc. The widgets stay on the grid at 430px;

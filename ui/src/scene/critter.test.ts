@@ -365,7 +365,7 @@ describe('Critter', () => {
     ['supervisor', '.binoc', '.binoc'],
     ['pipeline', '.clipboard', '.clipboard'],
     ['rollout', '.walkie', '.walkie'],
-    ['deputy', '.ledger', '.quill'],
+    ['deputy', '.clasp', '.clasp'],
   ])("makes the %s's paws part of its props", (kind, left, right) => {
     const { container } = render(createElement(Critter, { kind, name: kind, mood: 'busy' }))
     for (const [paw, prop] of [
@@ -378,10 +378,14 @@ describe('Critter', () => {
   })
 
   it('dresses the deputy by its level, and its moment draws one pair of paws', () => {
-    const draw = (name: string) => render(createElement(Critter, { kind: 'deputy', name, mood: 'busy' })).container
-    const looks = ['off', 'trial', '1', '2', '3'].map(name => draw(name).querySelector('svg')?.innerHTML)
-    expect(new Set(looks).size).toBe(5)
-    expect(['off', '1', '2', '3'].map(name => !!draw(name).querySelector('.robe'))).toEqual([false, true, true, true])
+    const draw = (name: string, head = false) =>
+      render(createElement(Critter, { kind: 'deputy', name, mood: 'busy', head })).container
+    for (const head of [false, true]) {
+      const looks = ['off', '1', '2', '3'].map(name => draw(name, head).querySelector('svg')?.innerHTML)
+      expect(new Set(looks).size, String(head)).toBe(4)
+    }
+    expect(draw('trial', true).innerHTML).toBe(draw('off', true).innerHTML)
+    expect(['off', '1', '2', '3'].map(name => !!draw(name).querySelector('.cloak'))).toEqual([false, true, true, true])
     expect(['1', '2', '3'].map(name => !!draw(name).querySelector('.aura'))).toEqual([false, false, true])
     for (const [moment, sel] of [
       ['judging', '.decree .script'],
@@ -589,13 +593,27 @@ describe('Critter', () => {
     }
   })
 
+  it('names the faces it draws in a class of the svg', () => {
+    for (const kind of [...Object.keys(CAST), 'robot', 'nobody'])
+      for (const head of [false, true])
+        for (const before of [false, true]) {
+          const el = createElement(Critter, { kind, name: kind, mood: 'busy', head })
+          const svg = render(createElement(Before.Provider, { value: before }, el)).container.querySelector('svg')
+          for (const [name, part] of [
+            ['rig-pose', '.face-brows'],
+            ['rig-bot', '.face-bsod'],
+          ])
+            expect(svg?.classList.contains(name), `${kind} ${name} ${head} ${before}`).toBe(!!svg?.querySelector(part))
+        }
+  })
+
   it('draws only the head in head mode', () => {
     const draw = (head?: boolean) =>
       render(createElement(Critter, { kind: 'lead', name: 'lead', mood: 'busy', head })).container.querySelector('svg')
     const full = draw()
     const cropped = draw(true)
     expect(cropped?.getAttribute('viewBox')).toBe('10 -4 44 44')
-    expect(cropped?.getAttribute('class')).toBe('critter busy head')
+    expect(cropped?.getAttribute('class')).toBe('critter busy head rig-pose')
     expect(cropped?.getAttribute('aria-label')).toBe('bear busy')
     for (const part of ['.tail', '.paw-l', '.paw-r', '.tool']) {
       expect(full?.querySelector(part)).not.toBeNull()
@@ -644,7 +662,7 @@ describe('Critter', () => {
       { kind: 'coder', name: 'opus' },
       { kind: 'worker', name: 'worker' },
       { kind: 'rollout', name: 'rollout:svc:prod:v1' },
-      { kind: 'deputy', name: '3' },
+      ...['off', '1', '2', '3'].map(name => ({ kind: 'deputy', name })),
     ]
     const box = (svg: SVGElement) => (svg.getAttribute('viewBox') ?? '').split(' ').map(Number)
 

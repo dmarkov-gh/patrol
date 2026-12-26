@@ -896,7 +896,7 @@ func (s *Store) Accepted(ctx context.Context, id int64) (*Accepted, error) {
 	return &a, nil
 }
 
-// AcceptedFindings are the findings the user accepted at Ship, oldest first.
+// AcceptedFindings are the findings the user accepted at a Ship or Land ask, oldest first.
 func (s *Store) AcceptedFindings(ctx context.Context, id int64) ([]contract.Finding, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT coalesce(payload -> 'findings', '') FROM event
 		WHERE item = ? AND kind = ? ORDER BY seq`, id, EventFindings)

@@ -39,22 +39,32 @@ func useHook(t *testing.T, script string) context.Context {
 	return proc.With(t.Context(), h)
 }
 
-// formReadyBatch forms the batch led by id outside a tick, so no member takes the single path.
+// formReadyBatch forms the batch led by id outside a tick, so no member takes the single path, and says it ran.
 func formReadyBatch(ctx context.Context, t *testing.T, r *Runner, id int64) bool {
 	t.Helper()
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
 
 	i, err := r.t.Get(ctx, id)
 	noErr(t, err)
 
+	r.mu.Lock()
 	in, err := r.Input(ctx, &i)
+
+	var picks bool
+
+	if err == nil {
+		d := flow.Next(in)
+		picks = r.formBatch(ctx, in, &d, true)
+	}
+	r.mu.Unlock()
 	noErr(t, err)
 
-	d := flow.Next(in)
+	if !picks {
+		t.Fatal("no pick started")
+	}
 
-	return r.formBatch(ctx, in, &d, true)
+	r.flights.Wait()
+
+	return len(batchRuns(t, r, id)) > 0
 }
 
 type laneState struct{ head, status, index string }

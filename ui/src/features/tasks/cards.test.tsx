@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BoardFixture } from '../../sdk'
+import { BoardFixture, PanelContext } from '../../sdk'
 import { testBoard } from '../../sdk/testing'
 import { Foreman } from './foreman'
 import { ChatsCard, GroupCard, InProgressCard, JiraCard, LooseCard, ResearchCard, TaskLists } from './tasks'
@@ -111,6 +111,13 @@ describe('the foreman hero row', () => {
     fireEvent.click(within(await screen.findByRole('menu')).getByText('Repos chat'))
     expect(await screen.findByLabelText('Repos chat launch')).toBeTruthy()
   })
+
+  it('keeps New chat in ⋯ alone in Bridge', async () => {
+    render(<Foreman q="" setQ={() => {}} />)
+    expect(screen.queryByRole('button', { name: 'New chat' })).toBeNull()
+    fireEvent.pointerDown(screen.getAllByRole('button', { name: 'More' })[0], { button: 0, ctrlKey: false })
+    expect(within(await screen.findByRole('menu')).getByText('New chat')).toBeTruthy()
+  })
 })
 
 describe('the foreman panel with an ask', () => {
@@ -164,7 +171,11 @@ describe('the card pages', () => {
 
 describe('the tasks Banter page', () => {
   it('opens the tasks Banter page with its MR events', async () => {
-    render(<Foreman view="banter" q="" setQ={() => {}} />)
+    render(
+      <PanelContext.Provider value>
+        <Foreman view="banter" q="" setQ={() => {}} />
+      </PanelContext.Provider>,
+    )
     expect(screen.getByRole('heading', { level: 1, name: 'Banter' })).toBeTruthy()
     expect(screen.getByLabelText(/^Write to /)).toBeTruthy()
     expect(await screen.findByText('MR merged')).toBeTruthy()

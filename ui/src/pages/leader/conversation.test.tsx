@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { testArea } from '../../fixtures/test-board'
 import { resetFolds } from '../../lib/fold'
 import { setTeam } from '../../lib/roster'
-import { Conversation } from './conversation'
+import { BanterColumn, Conversation } from './conversation'
 
 import type { Run } from '../../api/area'
 import type { BanterPage } from '../../api/web'
@@ -257,6 +257,25 @@ describe('the banter', () => {
     await waitFor(() => expect(container.querySelectorAll('li[id^="said-"]')).toHaveLength(25))
     expect(bantMock).toHaveBeenLastCalledWith('keeper', `${now - 99}:said:1`, expect.any(AbortSignal))
     expect(screen.queryByText(/Show more/)).toBeNull()
+  })
+
+  it('keeps the focus in the column after Show more', async () => {
+    const sent = Array.from({ length: 20 }, (_, i) => message(i + 6))
+    const older: BanterPage = {
+      entries: Array.from({ length: 5 }, (_, i) => entry(i + 1, now - 100 + i + 1)),
+      total: 25,
+      window: 20,
+    }
+    bantMock.mockImplementation((_agent, before) => (before ? Promise.resolve(older) : new Promise(() => {})))
+    const { container } = render(
+      <BanterColumn value>
+        <Conversation c={testArea('keeper', { sent, talk: 25 })} id="banter" />
+      </BanterColumn>,
+    )
+    const more = screen.getByText('Show more 5')
+    more.focus()
+    fireEvent.click(more)
+    await waitFor(() => expect(document.activeElement).toBe(turnOf(container, 5)))
   })
 
   it('opens the folded Banter for a run anchor', async () => {

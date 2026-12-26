@@ -191,6 +191,17 @@ describe('the stage chip of a your-move row', () => {
     expect(chip(container)?.textContent).toBe('land')
   })
 
+  it('draws the deputy mark in the critter’s place on a judged issue only', () => {
+    const judged = row(1, { state: 'asking' })
+    const base = held(1, 'new').flow
+    const a = render(
+      createElement(AskLine, { i: { ...judged, flow: base && { ...base, held: undefined, judging: true } } }),
+    )
+    expect(a.container.querySelector('.deputy-mark')).toBeTruthy()
+    const b = render(createElement(AskLine, { i: judged }))
+    expect(b.container.querySelector('.deputy-mark')).toBeNull()
+  })
+
   it('shows the stage of a stuck issue and keeps the truncated text', () => {
     const { container } = render(
       createElement(StuckLine, { i: { ...held(2, 'new', 'plan: which repo'), stage: 'review' } }),

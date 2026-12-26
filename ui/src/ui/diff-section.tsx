@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useEffectEvent, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import { errorText } from '../lib/error'
 import { useFold } from '../lib/fold'
@@ -17,11 +18,12 @@ type DiffSectionProps = {
   k: string // read again when it changes
   read: () => Promise<Diff>
   bare?: boolean // no fold around it: a desk's diff tab, read at once
+  slot?: HTMLElement | null // where a bare one draws its reload button, null until it is drawn; its count is left out
   children: (diff: Diff) => ReactNode
 }
 
 // A diff read from its route once unfolded, with a reload button; the reason stands in its place when it cannot be read.
-export function DiffSection({ id, title, count, k: rev, read, bare, children }: DiffSectionProps) {
+export function DiffSection({ id, title, count, k: rev, read, bare, slot, children }: DiffSectionProps) {
   const panel = usePanel()
   const [unfolded] = useFold(id)
   const open = !!bare || unfolded
@@ -46,6 +48,7 @@ export function DiffSection({ id, title, count, k: rev, read, bare, children }: 
       onClick={() => setN(n + 1)}
       title="Reload"
       aria-label="Reload the diff"
+      data-desk-aside
       className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-mute hover:bg-hover"
     >
       <RefreshCw className="size-3.5" />
@@ -61,10 +64,13 @@ export function DiffSection({ id, title, count, k: rev, read, bare, children }: 
   if (bare)
     return (
       <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex items-center justify-between text-12 text-faint">
-          <span>{count}</span>
-          {reload}
-        </div>
+        {slot === undefined && (
+          <div className="flex items-center justify-between text-12 text-faint">
+            <span>{count}</span>
+            {reload}
+          </div>
+        )}
+        {slot && createPortal(reload, slot)}
         {body}
       </div>
     )

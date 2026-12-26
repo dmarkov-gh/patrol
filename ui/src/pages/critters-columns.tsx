@@ -6,6 +6,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { KIT_ROUTE } from '../features/page'
 import { SecurityChecks } from '../features/security'
 import { run } from '../lib/api'
+import { planKey } from '../lib/plans'
 import { goHash, href, useAnchor } from '../lib/route'
 import { useHealth, usePersistent } from '../lib/store'
 import { Meta, ToneText } from '../rows/parts'
@@ -17,7 +18,8 @@ import { Skeleton } from '../ui/skeleton'
 import { goColumn, HOME, RowLine, useFoldKey } from './columns-parts'
 import { Face } from './member-face'
 import { CRITTERS_ROUTE, memberHref } from './patrol/feature-pages'
-import { MemberSearch, memberRows, useDirectory } from './team'
+import { usePlanColumns } from './plans-columns'
+import { MemberSearch, memberRows, useCoatDraw, useDirectory } from './team'
 import { CRITTERS_VIEW, type CrittersView } from './team-data'
 import {
   goKit,
@@ -168,19 +170,21 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
   const [q, setQ] = useState('')
   const [stored, setView] = usePersistent<CrittersView>(CRITTERS_VIEW, 'list')
   const gallery = stored === 'gallery'
-  const members = memberRows(list, q, gallery ? 'gallery' : 'list')
+  const draw = useCoatDraw(gallery)
+  const members = memberRows(list, q, gallery ? 'gallery' : 'list', draw)
 
   const numbered = isPromptAt(part)
   const tabAt = numbered ? 'prompt' : part
   const fileAt = numbered ? part : file
   const agentId = (r: string) => 'agent:' + r
   const filesId = (r: string, tab: string) => `files:${r}:${tab}`
+  const planAt = role && file && tabAt === 'plans' ? planKey({ agent: role, slug: file }) : undefined
   const { picks, pick, hold } = useColumnPicks({
     critters: role,
-    ...(role && { [agentId(role)]: tabAt, [filesId(role, tabAt ?? '')]: fileAt }),
+    ...(role && { [agentId(role)]: tabAt, [filesId(role, tabAt ?? '')]: planAt ?? fileAt }),
   })
   const shown = role ?? (members.find(m => m.key === picks.critters) ?? members.at(0))?.key ?? ''
-  const { d, reads, memoryErr } = useMemberData(shown)
+  const { d, reads, memoryErr, plansErr } = useMemberData(shown)
   const { gone } = useHealth()
   // Where a launch key left for the agent's column, to go back to when the launch is cancelled.
   const left = useRef<{ role: string; href: string }>(undefined)
@@ -240,6 +244,20 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
     ...actKeys.filter(k => k.letter !== 'i'),
     fold,
   ]
+
+  const plans = usePlanColumns({
+    id: filesId(shown, 'plans'),
+    title: 'Plans',
+    href: memberHref(shown, 'plans'),
+    rem: FILES_REM,
+    head: <FileHead>PLANS</FileHead>,
+    plans: reads.includes('plans') || !d ? null : d.plans,
+    err: plansErr,
+    at: tabAt === 'plans' ? planAt : undefined,
+    picks,
+    hrefOf: p => memberHref(p.agent, 'plans', p.slug),
+    keys: contentKeys(),
+  })
 
   const columns: Column[] = [
     {
@@ -303,6 +321,7 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
   }
 
   const contentColumns = (of: MemberData, tab: string, found?: ReturnType<typeof tabsOf>[number]): Column[] => {
+    if (tab === 'plans') return plans.columns
     const none = reads.includes(tab) ? <Skeleton /> : <Empty>{memoryErr || 'Nothing here now.'}</Empty>
     if (tab !== 'memory' && tab !== 'prompt') {
       if (tab === 'kit')
@@ -366,7 +385,7 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
       columns={columns}
       at={Math.min(depth, columns.length - 1)}
       home={HOME}
-      picks={picks}
+      picks={{ ...picks, ...plans.picks }}
       onPick={pick}
       onShow={hold}
       onGo={goColumn}

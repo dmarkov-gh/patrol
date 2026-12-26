@@ -51,6 +51,8 @@
 #/patrol/critters/steward
 #/patrol/critters/designer
 #/patrol/critters/guard/security
+#/patrol/critters/designer/plans/crew-tiles
+#/patrol/plans
 
 # UI kit
 #/patrol/feature/page/ui-kit/foundations/colours

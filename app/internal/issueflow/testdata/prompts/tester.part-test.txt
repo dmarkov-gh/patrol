@@ -10,14 +10,14 @@ Write report, findings, changed_note, lines, removed, asks, title and done_when 
 In asks, questions, reports, findings and notes put a command, code or SQL in a fenced block, a shell block tagged with its shell (```sh, ```nu) and starting with a `cd DIR` line, or in `command` and `dir` where the answer has them; never inline in the text.
 
 Only the user's taps, never yours:
-- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, awake-mode, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, part-threads, patrol-release, patrol-release-text, post, power, profile-capture, proposal-apply, proposal-reject, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, request-decline, request-start, request-task, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, awake-mode, cleanup, config-set, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, part-threads, patrol-release, patrol-release-text, post, power, profile-capture, proposal-apply, proposal-reject, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, request-decline, request-start, request-task, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
 - area: answer, clear
 - issue: accept, drop-dep, hold, level, skip, stop, take, unhold
 - item: answer, resume
 - kind: start, stop
 - proposal: apply
 
-#2 Part api (, working, from task:T-1)
+#2 Part api (working, from task:T-1)
 task T-1, repo grp/svc, branch T-1-api
 items:
 - add the api file

@@ -51,7 +51,12 @@ func TestAppFilesOpenWithoutCookie(t *testing.T) {
 		t.Fatalf("app files %v", paths)
 	}
 
-	for _, p := range paths {
+	worker := get(http.MethodGet, appPrefix+"sw.js").Header()
+	if !strings.HasPrefix(worker.Get("Content-Type"), "text/javascript") || worker.Get("Service-Worker-Allowed") != "/patrol" {
+		t.Errorf("sw.js headers %v", worker)
+	}
+
+	for _, p := range append(paths, appPrefix+"sw.js") {
 		w := get(http.MethodGet, p)
 		if body := w.Body.String(); w.Code != http.StatusOK || strings.Contains(body, tailnetHost) || strings.Contains(body, phoneLogin) {
 			t.Errorf("%s: %d, or it names the host or login", p, w.Code)

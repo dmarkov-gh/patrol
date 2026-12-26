@@ -19,6 +19,7 @@ import { StopBtn, stopOf } from '../crew/crew-section'
 import { getDeliveryWindow, getMemory, getMemoryFile, getPrompt } from '../lib/api'
 import { agentMovesOf, askOf, awayOf, featureOff, waitingMoves } from '../lib/board'
 import { errorText } from '../lib/error'
+import { planCounts, plansOf, usePlans, type Plan } from '../lib/plans'
 import { usePoll } from '../lib/poll'
 import { go, href, openKit, openWide, useAnchor, usePanel } from '../lib/route'
 import { memberOf } from '../lib/roster'
@@ -46,6 +47,7 @@ import { JobRuns } from './patrol/job-runs'
 import { KIT_ROUTE, kitSummary } from '../features/page'
 import { memberCatalog, PinCatalog } from '../features/pins'
 import { JOB_TONE, jobState } from './areas/areas'
+import { HuntPanel } from '../features/errors'
 import { SecurityCount } from '../features/security'
 import { strained, UsagePanel } from './areas/usage'
 import { deliveryOrder, DeliveryList, isUserMessage } from '../features/bus'
@@ -53,9 +55,11 @@ import { memberHref, memberRoute, pageRoute } from './patrol/feature-pages'
 import { Face } from './member-face'
 import { MemberHistory, useMemberHeroActs } from './member-actions'
 import { MemberQueue } from './member-queue'
+import { MemberPlans } from './plans'
 import { reaching, runsByMember, type MemberRun } from './team-data'
 
 import type { Run as AreaRun, StoredAsk } from '../api/area'
+import type { HuntView } from '../api/errors'
 import type { Run as JobRun } from '../api/jobrun'
 import type { Member } from '../api/roster'
 import type {
@@ -94,8 +98,10 @@ export type MemberData = {
   asks: StoredAsk[]
   accounts?: AccountUsage[]
   security: Security
+  hunt?: HuntView
   rollouts: RolloutRow[]
   memory: string[]
+  plans: Plan[]
   features?: FeatureRow[]
   // The user's page: the messages every agent sent them, open first.
   messages?: UserMessage[]
@@ -611,6 +617,7 @@ const PANELS: Record<string, Panel> = {
       tone: accounts.some(a => a.state === 'rejected') ? 'fail' : undefined,
     }),
   },
+  hunt: { label: 'Bug hunt', body: ({ hunt }) => <HuntPanel view={hunt} /> },
 }
 
 // The tab an anchor of the page lives on; a message sits in the Banter of its sender and in the user's Messages.
@@ -840,10 +847,10 @@ function MemberAccess({ seats, outputs }: { seats: SeatLine[]; outputs: string[]
   )
 }
 
-type FileAt = { file: number; showFile: boolean; memoryFile?: string; memoryText?: string }
+type FileAt = { file: number; showFile: boolean; memoryFile?: string; memoryText?: string; plan?: string }
 
 // The tabs that have something to show, in the strip's order.
-export function tabsOf(d: MemberData, { file, showFile, memoryFile, memoryText }: FileAt): TabDef[] {
+export function tabsOf(d: MemberData, { file, showFile, memoryFile, memoryText, plan }: FileAt): TabDef[] {
   const { m, card, deliveries, use } = d
   const seats = seatsOf(m.role, d.features ?? [])
   const delivered = d.deliveriesTotal ?? deliveries.length
@@ -886,6 +893,12 @@ export function tabsOf(d: MemberData, { file, showFile, memoryFile, memoryText }
           </div>
         </>
       ),
+    },
+    d.plans.length > 0 && {
+      id: 'plans',
+      label: 'Plans',
+      count: planCounts(d.plans).open,
+      body: <MemberPlans key={plan} plans={d.plans} slug={plan} />,
     },
     ...panels.filter(p => p.first).map(p => p.tab),
     !!card &&
@@ -963,7 +976,7 @@ export function useTabFlash(tab?: string) {
 
 // The member page: everything about one member, a tab each; an empty tab is not drawn.
 export function MemberView(props: MemberData & FileAt & { opens?: string }) {
-  const { file, showFile, opens, memoryFile, memoryText, ...d } = props
+  const { file, showFile, opens, memoryFile, memoryText, plan, ...d } = props
   const panel = usePanel()
   const anchor = useAnchor()
   const [picked, setPicked] = useState(opens ?? tabOfAnchor(anchor, d.m.role))
@@ -978,7 +991,7 @@ export function MemberView(props: MemberData & FileAt & { opens?: string }) {
     const t = tabOfAnchor(anchor, d.m.role)
     if (t) setPicked(t)
   }
-  const tabs = tabsOf(d, { file, showFile, memoryFile, memoryText })
+  const tabs = tabsOf(d, { file, showFile, memoryFile, memoryText, plan })
   const active = tabs.find(t => t.id === picked) ?? tabs[0]
   // A drained Queue drops the pick, so a refill leaves the open tab and its Composer alone.
   if (picked === 'queue' && active && active.id !== picked) setPicked(active.id)
@@ -1039,7 +1052,12 @@ const NO_PAGE: DeliveryPage = {
 
 // Everything a member's page shows, none without the board or for a role the roster lacks. `reads` are the tabs whose
 // first answer is still on its way; an empty role reads nothing.
-export function useMemberData(role: string): { d?: MemberData; reads: string[]; memoryErr: string } {
+export function useMemberData(role: string): {
+  d?: MemberData
+  reads: string[]
+  memoryErr: string
+  plansErr: string
+} {
   const b = useBoard()
   const m = memberOf(role)
   const readDeliveries = useCallback<ReadWindow<DeliveryRow, DeliveryPage>>(
@@ -1048,8 +1066,13 @@ export function useMemberData(role: string): { d?: MemberData; reads: string[]; 
   )
   const win = useWindow({ scope: role, stamp: useTick(10000), read: readDeliveries, order: deliveryOrder })
   const mem = usePoll(role, (r, signal) => (r ? getMemory(r, signal) : Promise.resolve([])), 10000)
-  const reads = [!win.ready && !win.err && 'inbox', !mem.data && !mem.err && 'memory'].filter(x => x !== false)
-  if (!m || !b) return { reads, memoryErr: mem.err }
+  const { plans, err: plansErr } = usePlans()
+  const reads = [
+    !win.ready && !win.err && 'inbox',
+    !mem.data && !mem.err && 'memory',
+    !plans && !plansErr && 'plans',
+  ].filter(x => x !== false)
+  if (!m || !b) return { reads, memoryErr: mem.err, plansErr }
   const d: MemberData = {
     m,
     card: b.areas?.find(c => c.area.agent === role),
@@ -1063,17 +1086,19 @@ export function useMemberData(role: string): { d?: MemberData; reads: string[]; 
     asks: agentMovesOf(b, role).map(askOf),
     accounts: b.accounts ?? [],
     security: b.security,
+    hunt: b.hunt,
     rollouts: b.rollouts,
     memory: mem.data ?? [],
+    plans: plansOf(plans ?? [], role),
     features: b.features ?? [],
     messages: role === 'user' ? userMessages(b.areas ?? [], waitingMoves(b)) : undefined,
   }
-  return { d, reads, memoryErr: mem.err }
+  return { d, reads, memoryErr: mem.err, plansErr }
 }
 
 export const isPromptAt = (part?: string) => part !== undefined && /^\d+$/.test(part)
 
-// `part` is a tab or the number of a prompt file, `file` a file of the Memory tab.
+// `part` is a tab or the number of a prompt file, `file` a file of the Memory tab or a plan's slug.
 export function MemberPage({ role, part, file }: { role: string; part?: string; file?: string }) {
   const panel = usePanel()
   const b = useBoard()
@@ -1086,6 +1111,7 @@ export function MemberPage({ role, part, file }: { role: string; part?: string; 
       file={numeric ? Number(part) : 0}
       showFile={!panel || numeric}
       memoryFile={part === 'memory' ? file : undefined}
+      plan={part === 'plans' ? file : undefined}
       opens={numeric ? 'prompt' : part}
     />
   )

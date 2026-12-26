@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import clsx from 'clsx'
 import { Check, Copy, Eye, FolderGit2, GitBranch, GitPullRequest, RefreshCw, Sparkles } from 'lucide-react'
+import { createContext, useContext } from 'react'
 
 import {
   Age,
@@ -31,11 +32,29 @@ import type { Board, InstructionRow, ItemView, MRRow, RepoFact, WorktreeFact, Wo
 const DASH = '—'
 const SPACE = /\s/
 
+// Blocks in a column: no cards, a line between them, tighter rows.
+const Flat = createContext(false)
+
+const useRowPad = () => (useContext(Flat) ? 'py-1' : 'py-2')
+
 function Block({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
   const panel = usePanel()
+  const flat = useContext(Flat)
   return (
-    <section data-sub-block={title} className={clsx('flex min-w-0 flex-col', !panel && 'card overflow-hidden')}>
-      <h2 className="border-b border-line px-3 pt-3 pb-1.5 text-label font-semibold tracking-wide text-mute uppercase">
+    <section
+      data-sub-block={title}
+      className={clsx(
+        'flex min-w-0 flex-col',
+        !panel && !flat && 'card overflow-hidden',
+        flat && 'border-b border-line last:border-b-0',
+      )}
+    >
+      <h2
+        className={clsx(
+          'border-b border-line px-3 text-label font-semibold tracking-wide text-mute uppercase',
+          flat ? 'py-1' : 'pt-3 pb-1.5',
+        )}
+      >
         {title}
         {count !== undefined && <span className="ml-2 normal-case tabular-nums">{count}</span>}
       </h2>
@@ -45,8 +64,9 @@ function Block({ title, count, children }: { title: string; count?: number; chil
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
+  const pad = useRowPad()
   return (
-    <div className="flex min-w-0 gap-3 border-b border-line px-3 py-2 text-body last:border-b-0">
+    <div className={clsx('flex min-w-0 gap-3 border-b border-line px-3 text-body last:border-b-0', pad)}>
       <div className="w-24 flex-none text-mute">{label}</div>
       <div className="min-w-0 flex-1 break-words">{children}</div>
     </div>
@@ -201,10 +221,14 @@ function Owner({ b, w }: { b: Board; w: WorktreeFact }) {
 }
 
 function Worktrees({ b, f }: { b: Board; f: RepoFact }) {
+  const pad = useRowPad()
   return (
     <Block title="Worktrees" count={f.worktrees.length}>
       {f.worktrees.map(w => (
-        <div key={w.path} className="flex min-w-0 items-start gap-2 border-b border-line px-3 py-2 last:border-b-0">
+        <div
+          key={w.path}
+          className={clsx('flex min-w-0 items-start gap-2 border-b border-line px-3 last:border-b-0', pad)}
+        >
           <GitBranch className="mt-0.5 size-4 flex-none text-mute" />
           <div className="min-w-0 flex-1">
             <div className="truncate font-mono text-14" title={w.path}>
@@ -230,10 +254,11 @@ function Worktrees({ b, f }: { b: Board; f: RepoFact }) {
 type RowProps = { to: string; icon: ReactNode; title: ReactNode; children: ReactNode }
 
 function Row({ to, icon, title, children }: RowProps) {
+  const pad = useRowPad()
   return (
     <a
       href={to}
-      className="flex min-w-0 items-start gap-2 border-b border-line px-3 py-2 last:border-b-0 hover:bg-hover"
+      className={clsx('flex min-w-0 items-start gap-2 border-b border-line px-3 last:border-b-0 hover:bg-hover', pad)}
     >
       <span className="mt-0.5 flex-none text-mute">{icon}</span>
       <span className="min-w-0 flex-1">
@@ -345,12 +370,53 @@ function Setup({ s }: { s: WorktreeSetupFact }) {
 }
 
 // Sync runs on the checkout's path, which patrol lists only for a checkout that read.
-function syncReason(f: RepoFact): string {
-  if (f.no_checkout) return 'No checkout to sync'
-  if (f.error) return 'The checkout did not read'
-  if (f.repo === 'patrol') return 'Patrol syncs itself on restart'
-  if (SPACE.test(f.path)) return 'A path with a space cannot be synced'
-  return 'Fetch and fast-forward the checkout'
+export function repoSync(f: RepoFact): { can: boolean; why: string } {
+  const no = (why: string) => ({ can: false, why })
+  if (f.no_checkout) return no('No checkout to sync')
+  if (f.error) return no('The checkout did not read')
+  if (f.repo === 'patrol') return no('Patrol syncs itself on restart')
+  if (SPACE.test(f.path)) return no('A path with a space cannot be synced')
+  return { can: true, why: 'Fetch and fast-forward the checkout' }
+}
+
+export function SyncButton({ f, cue }: { f: RepoFact; cue?: ReactNode }) {
+  const { can, why } = repoSync(f)
+  return (
+    <Cmd
+      cmd="repo-sync"
+      args={{ path: f.path }}
+      label="Sync"
+      icon={<RefreshCw className="size-3.5" />}
+      title={why}
+      disabled={!can}
+      inert={!can}
+      cue={cue}
+    />
+  )
+}
+
+// The sync word and the age of the read, beside the repo's name.
+export function repoMeta(f: RepoFact): ReactNode[] {
+  const [first] = syncParts(f)
+  return [
+    <ToneText key="s" tone={syncTone(first)}>
+      {first}
+    </ToneText>,
+    f.at > 0 && <Age key="a" epoch={f.at} />,
+  ]
+}
+
+export function RepoBlocks({ b, f, flat = false }: { b: Board; f: RepoFact; flat?: boolean }) {
+  return (
+    <Flat.Provider value={flat}>
+      <Checkout f={f} />
+      <About f={f} />
+      <Worktrees b={b} f={f} />
+      <Mrs b={b} f={f} />
+      <Instructions b={b} f={f} />
+      {f.setup && <Setup s={f.setup} />}
+    </Flat.Provider>
+  )
 }
 
 export function RepoCard({ repo }: { repo: string }) {
@@ -367,44 +433,18 @@ export function RepoCard({ repo }: { repo: string }) {
         <Empty>No such repo.</Empty>
       </div>
     )
-  const [first] = syncParts(f)
-  const can = !f.no_checkout && !f.error && f.repo !== 'patrol' && !SPACE.test(f.path)
   return (
     <div className="flex min-w-0 flex-col">
       <div className={clsx(panel && 'px-3 pt-2')}>
         <PageHead
           title={<span className="font-mono">{f.repo}</span>}
           icon={FolderGit2}
-          meta={
-            <HeadChips
-              items={[
-                <ToneText key="s" tone={syncTone(first)}>
-                  {first}
-                </ToneText>,
-                f.at > 0 && <Age key="a" epoch={f.at} />,
-              ]}
-            />
-          }
-          right={
-            <Cmd
-              cmd="repo-sync"
-              args={{ path: f.path }}
-              label="Sync"
-              icon={<RefreshCw className="size-3.5" />}
-              title={syncReason(f)}
-              disabled={!can}
-              inert={!can}
-            />
-          }
+          meta={<HeadChips items={repoMeta(f)} />}
+          right={<SyncButton f={f} />}
         />
       </div>
       <div className={clsx('flex min-w-0 flex-col', !panel && 'gap-3')}>
-        <Checkout f={f} />
-        <About f={f} />
-        <Worktrees b={b} f={f} />
-        <Mrs b={b} f={f} />
-        <Instructions b={b} f={f} />
-        {f.setup && <Setup s={f.setup} />}
+        <RepoBlocks b={b} f={f} />
       </div>
     </div>
   )

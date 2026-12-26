@@ -13,18 +13,21 @@ header, Lookout or Bridge `shell.md`; the cmux sidebar `cmux.md`; an issue, part
 ## Concept
 
 - `panel-first`: The page's width alone picks its layout: Lookout, for the phone and the Dock's column, works first, and
-  Bridge, on the Mac, draws the same hero and blocks, never repeats one. Check Lookout at 390, 768 and 1279 wide and
-  Bridge at 1280×800, 1488×994 and 1728×994.
+  Bridge, on the Mac, draws the same hero and blocks, never repeats one. Check Lookout at 390 wide, on a paired phone
+  and in the Dock's column, and Bridge at 1280×800 and 1488×994; a layout the change does not alter is not checked.
 - `bridge-blocks`: Bridge draws Lookout's blocks flat, with no cards (`PageBody`), in two columns.
   An issue or review page puts its blocks left and its Banter right, a diff outside the two columns at full width. The hero
-  band holds the item's head beside a larger scene, with no empty stretch; the crew keeps its Lookout tile size. A
-  block unfolds by its head and opens alone by its open link; ⇧J/⇧K step between block heads, Enter folds, `o` opens.
+  band holds the item's head beside a larger scene, with no empty stretch. A
+  block unfolds by its head and opens alone by its open link; ⇧J/⇧K step between block heads, Enter folds.
   The Patrol, Tasks, Issues and Reviews main pages draw the shared desk (`DeskShell`) there instead: views on the left, the picked record
   on the right, no block of Lookout's below the hero.
 - `input-by-layout`: Lookout, in the Dock's column and on the phone, is worked with a mouse or a finger: every action has
   a visible control, the more-menu included, and keys only add to it. Bridge is worked from the keyboard: every page
   action has a key, shown on screen without holding another and listed under `?`, a frequent action takes the fewest
   presses, and the mouse still works.
+
+- `o-widens`: In Bridge `o` only widens the picked record in place and folds it back, which Esc does too; Enter opens.
+  `o` is named only `widen` or `fold back`, and no other action takes it. `o` opening a block alone is Lookout's.
 
 ## Hero
 
@@ -54,11 +57,15 @@ Each page's own rules live in its file under `docs/ui/pages/`.
   the next one, Esc goes one back. Only nested content goes deeper; a link to another record leaves for its page and adds
   no column. The list and what its picked row opens stand whole, a passed column shrinks to a 2rem spine with its title,
   which returns through several at once, and the last column gets the most room: a third whole one stands beside them
-  only where the last keeps 50rem. A diff stands alone at full width with only spines beside it. The address holds the
+  only where the last keeps 50rem, or the less it asks for, as a plan's items do. A diff stands alone at full width with only spines beside it. The address holds the
   depth. A content is entered at its main action, else at its top, and Esc from the next column returns to the control
   that opened it. The move slides in under 200ms, not at all under reduced motion. One overlay at a time stands over the
-  columns. The paths from Patrol to an agent's content, from a feature to a job's run and from a task to a part's diff
-  are drawn so.
+  columns. The paths from Patrol to an agent's content, from a feature to a job's run, from a task to a part's diff and
+  from an issue or a review to its diff or a step's run are drawn so. On those of a task, an issue and a review `o` widens
+  the last column over the others and folds it back in place, keeping the address; Esc first drops an armed press, then folds back, then goes one column
+  back.
+- `no-separate-page`: In Bridge every address opens its desk or columns. The exceptions live in
+  `ui/src/app/bridge-routes.test.ts`: that list only shrinks, and the UI kit, its own tab, stays.
 - `summary-overflow`: A group of more than four summary chips shows one line and `+N`, the rest in a popover. Slices of
   one record are tabs, each label with its count; what the user decides on stays outside the tabs. A numeric series in a
   row is a sparkline with a text total and a `Peek` of the values; a table of numbers lives only on the record page.
@@ -138,7 +145,8 @@ Each page's own rules live in its file under `docs/ui/pages/`.
   spacing sizes. On the Mac every token is scaled by the size chosen in Settings; a width estimated from text takes the
   same scale.
 - `phone-targets`: On a paired phone every button and icon action has a hit area of at least 44×44px, neighbours never
-  overlapping, and titles wrap instead of cutting. A small button lying over content (`absolute`
+  overlapping, and titles wrap instead of cutting, except the screenshot viewer's file name, one line of its own cut with
+  an ellipsis. A small button lying over content (`absolute`
   `size-4`/`size-6`) keeps its size and widens only the hit area. A title button stretched over its tile
   (`data-stretched`) keeps its text height: the tile is the hit area. The scene, its spots and the stage stepper are the
   exception: their controls keep the Mac's sizes. Its rules hang on `html[data-phone]` (the `phone:` variant).

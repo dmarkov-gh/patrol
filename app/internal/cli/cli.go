@@ -188,7 +188,7 @@ type CLI struct {
 	Devkube     DevkubeCmd     `cmd:"" help:"the host steps of the /devkube skill for a part's test"`
 	MR          MRCmd          `cmd:"" name:"mr" help:"a task's MRs"`
 	Jira        JiraCmd        `cmd:"" help:"reads your Jira issues of the project, read-only; exit 3: not your issue"`
-	DB          DBCmd          `cmd:"" name:"db" help:"runs one read-only SQL query on a target of the db section, through the running patrol, and prints its rows as COPY's text does, \\N for NULL; the call and its cost are journaled; patrol limits writes, not reads: only a database role keeps a column with secrets from being read"`
+	DB          DBCmd          `cmd:"" name:"db" help:"runs one read-only SQL query on a target of the db section, through the running patrol, and prints its rows as COPY's text does, \\N for NULL; db list shows the running and last queries and db cancel ID stops a running one; the call and its cost are journaled; patrol limits writes, not reads: only a database role keeps a column with secrets from being read"`
 	Runtime     RuntimeCmd     `cmd:"" help:"what the running patrol does under the hood: goroutines, database pools, memory, busy jobs and the open writer hold; read-only"`
 	Tasks       TasksCmd       `cmd:"" help:"prints the task list; jira refreshes the cached issues first"`
 	Area        AreaCmd        `cmd:"" help:"the agents with the area role: each one's scope, topics and the jobs that watch it"`
@@ -217,7 +217,7 @@ type CLI struct {
 	Checks         ChecksCmd         `cmd:"" help:"runs every checks check and prints each that fails (exit 1 when one does); times: where the checks steps' time goes"`
 	Tests          TestsCmd          `cmd:"" help:"Go tests of an issue worktree: touched lists the new and changed ones per package"`
 	Disk           DiskCmd           `cmd:"" help:"the file classes: what patrol and claude leave on disk against their budgets and retention"`
-	Machine        MachineCmd        `cmd:"" help:"what loads the Mac: the last samples of CPU, power, temperatures and memory; --top the latest sample's processes with each one's priority, issue or part and step; --since PERIOD the min, median and max of each value; --fsevents DURATION counts the file events of / by tree for that long; read-only"`
+	Machine        MachineCmd        `cmd:"" help:"what loads the Mac: the last samples of CPU, power, temperatures and memory; --top the latest sample's processes with each one's priority, issue or part and step; --since PERIOD the min, median and max of each value; --fsevents DURATION counts the file events of / by tree for that long; --strain --start KEY=VALUE says why lighter settings are due, a small or overloaded Mac, and exits 1; read-only"`
 	Source         SourceCmd         `cmd:"" help:"the file and line of the command of each verb, as in the roles file, in the running build; read-only"`
 	Cleanup        CleanupCmd        `cmd:"" help:"what each feature keeps that its prune or a drop on request would remove: count, size and keep per class; read-only"`
 	Profile        ProfileCmd        `cmd:"" help:"captures of the runtime profiler, taken on a slow board or on the user's capture: pool stats against the previous capture, the top CPU functions and goroutine stacks grouped"`

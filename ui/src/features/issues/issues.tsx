@@ -16,6 +16,8 @@ import {
   landedCheck,
   Menu,
   Peek,
+  PlanMark,
+  planOfIssue,
   REF,
   roleName,
   Section,
@@ -63,9 +65,11 @@ function checkText(check: Extract<LandedCheck, { user: false }>, now = Date.now(
 }
 
 // A landed or closed issue on the Board: `#ID`, title and facts, a closed one with a Delete menu; a landed one says who
-// checks it, the check's due in place of its age; under 480px its facts, as the Compare look's, drop under the title.
+// checks it, the check's due in place of its age. Under 480px the facts of a landed one, of a plan's issue and of the
+// Compare look drop under the title.
 export function IssueLine({ i }: { i: IssueRow }) {
   const landed = i.state === 'landed'
+  const drop = landed || !!planOfIssue(i)
   const check = landed ? landedCheck(i) : undefined
   const now = useNow(30_000) / 1000
   const checks = check && (check.user ? <ToneText tone="you">asks you</ToneText> : <span>{checkText(check, now)}</span>)
@@ -87,7 +91,7 @@ export function IssueLine({ i }: { i: IssueRow }) {
       <div
         className={clsx(
           'relative -mx-3 flex h-7 min-w-0 items-center gap-2 rounded-lg px-3 text-12 hover:bg-hover/50',
-          landed && '@max-[479px]:h-auto @max-[479px]:flex-wrap @max-[479px]:gap-y-0',
+          drop && '@max-[479px]:h-auto @max-[479px]:flex-wrap @max-[479px]:gap-y-0',
           i.changed_note && 'h-auto items-start',
         )}
       >
@@ -112,9 +116,10 @@ export function IssueLine({ i }: { i: IssueRow }) {
         <span
           className={clsx(
             'flex h-7 flex-none items-center gap-1.5 text-meta whitespace-nowrap text-mute',
-            landed && '@max-[479px]:order-last @max-[479px]:h-auto @max-[479px]:basis-full @max-[479px]:pb-1',
+            drop && '@max-[479px]:order-last @max-[479px]:h-auto @max-[479px]:basis-full @max-[479px]:pb-1',
           )}
         >
+          <PlanMark i={i} />
           <span title={authorName(i.source, areas)} className="flex">
             <Who who={i.source} head />
           </span>

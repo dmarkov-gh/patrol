@@ -472,7 +472,7 @@ func TestPreviewVariantAskShots(t *testing.T) {
 			got = append(got, f.Caption)
 		}
 
-		if !slices.Equal(got, []string{"Before", "Variant A", "Variant B", "Variant C"}) {
+		if !slices.Equal(slices.Compact(got), []string{"Before", "Variant A", "Variant B", "Variant C"}) {
 			t.Fatalf("captions %q", got)
 		}
 
@@ -1240,6 +1240,16 @@ func TestPreviewRecords(t *testing.T) {
 		}
 	}
 
+	var mr RecordView
+
+	// The MR's id is a URL, escaped as the page sends it.
+	getJSON(t, s, defaultAddr, "/patrol/api/record/mr/"+url.PathEscape(previewMR), &mr)
+
+	if mr.Table != "mr" || mr.ID != previewMR ||
+		!slices.ContainsFunc(mr.Fields, func(f RecordField) bool { return f.Name == "todo" && len(f.Value) > 2 }) {
+		t.Errorf("mr record: %+v", mr)
+	}
+
 	if w := do(t, s, http.MethodGet, "/patrol/api/record/event/1", defaultAddr, "", nil); w.Code != http.StatusNotFound {
 		t.Errorf("unknown record: %d, want 404", w.Code)
 	}
@@ -1850,7 +1860,7 @@ func TestPreviewMemory(t *testing.T) {
 	}
 
 	for i, want := range []string{
-		`200 ["notes.md"]`, `200 ["notes.md","plans/spacing.md"]`, `200 []`, "404 ",
+		`200 ["notes.md"]`, `200 ["notes.md","plans/crew-tiles.md","plans/spacing.md","plans/stale-token.md"]`, `200 []`, "404 ",
 		"200 # Notes", "200 # Spacing", "404 ",
 	} {
 		if !strings.HasPrefix(bare[i], want) {

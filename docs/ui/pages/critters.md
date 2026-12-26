@@ -6,7 +6,7 @@ Owner: designer; loads when a step works on a page it names.
   and the phone as the pages below. Column by column: Critters (26rem, its search and switch on top), the agent (24rem),
   then a tab's content, or for Memory and Prompt the files (18rem) and the picked file's text.
   - The addresses are `#/patrol/critters`, `/NAME`, `/NAME/TAB`, `/NAME/memory/FILE` and `/NAME/N` for a prompt file by
-    its number; Lookout opens the same tab and file from them. An anchor of a tab puts the tab into the address.
+    its number, `/NAME/plans/SLUG` for a plan; Lookout opens the same tab and file from them. An anchor of a tab puts the tab into the address.
   - The agent's column holds the hero's facts without a scene: the face, the state, every action as a labelled
     button, Stop as its icon, the meta line, what it is and does now, its features and failed commands, then its tabs as rows with their counts and `UI kit ↗`,
     which only Enter opens.
@@ -15,11 +15,21 @@ Owner: designer; loads when a step works on a page it names.
     chat, `d` a sketch, `z` folds the hero, Space opens the actions of the agent, of a file its path to copy, and in a
     content those of the row with the focus. Where the agent's column is a spine, `t` and `d` first go back to it, and Esc
     or Cancel in that launch returns to the depth they left. A memory file that has gone says `No such file`.
+  - Plans opens as the columns of `#/patrol/plans` (`patrol.md`), of this agent alone; the agent's column stays whole
+    beside the plans and the picked plan's items.
+- The Plans tab, after Banter, only for an agent with plans, its count the open ones: a fold per plan with its goal,
+  closed of total, the time without progress and what it waits for; the first open one, or the one the address names, is
+  open. Inside, the items in order, each with its number, issue, state from the database and wait; the closed ones a plan
+  starts with fold to `Earlier N closed`, and the last line links the plan's file in Memory. A band parts two plans;
+  the open ones stand under an `Open` row, postponed and closed plans fold under them. Each fold is a button (44px on a
+  phone); each group and each item state has its icon. A postponed plan says what it starts on (`until`), or that no
+  start condition is set.
 - Critters (`#/patrol/critters`, a page inside Patrol opened from its Critters row, no nav section) is the page of every
   member and nothing else: a PageHead `Critters` with a gallery/list switch kept across visits (`critters:view`, list
-  by default). The gallery draws every critter large, one tile per member, a member of many swapping its variants in a
-  box of fixed size (still under reduced motion), with only its nick and role under it, each opening the member's page.
-  The UI kit shows the critter's poses and sizes.
+  by default). The gallery draws every critter large and still in its usual view, one tile per member, with only its
+  nick and role under it, each opening the member's page. A role of many coats shows a second, smaller critter of another
+  coat behind the first, the tile's tip `Comes in several coats`; the coats are picked at random when the gallery opens
+  and held until the next opening. The UI kit shows the critter's poses and sizes.
 - Patrol's desk draws the same list or gallery without the PageHead: the counts and the switch (`g`) stand in the
   record's head.
 - A role of many (planner, worker, chat, review, rollout) is one animal in its role's hat: planner a cat, chat a
@@ -58,7 +68,9 @@ Owner: designer; loads when a step works on a page it names.
   the deep job's ended last run has Continue, while its conversation can be resumed, and Fresh, when it left a report), Memory (the agent folder's top-level `*.md` and
   `plans/*.md` files, the picked file's text read-only, the old text staying until the new one has loaded), Instructions (the live ones that reach it and its share of the limit), Prompt (its files: wide shows
   the chosen file's text, the panel lists them and opens one wide), then one tab per panel of its registry row: the
-  docs/ui rules (`#rule-…` anchors) with the agent's text at the designer and the security checks link at the guard.
+  docs/ui rules (`#rule-…` anchors) with the agent's text at the designer, the security checks link at the guard and Bug
+  hunt at the mechanic (`HuntPanel`: the open or failed hunt, else when the next is due; Checked, each package with its
+  files read, age, commit, run, tokens and issues or `clean`; Not checked, folded; both ten rows and `Show more N`).
   The disk classes are a block of the store feature page, not a keeper tab; so is Tables, every schema table with its owner,
   rows and size, listed 10 at a time with `Show more M`, each opening to its newest 10 rows as RecordLinks, `Show more N` adding the next 10; the expansion resets
   when the page is left; at wide a row, anchored `#row-TABLE-ID`, picks its record on the right (`ListDetail`). A member holding the `kit` panel ends its

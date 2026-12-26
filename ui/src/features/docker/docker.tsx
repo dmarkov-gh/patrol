@@ -1,18 +1,6 @@
 import type { ReactNode } from 'react'
 
-import {
-  Activity,
-  Box,
-  Coffee,
-  Cpu,
-  Eye,
-  HardDrive,
-  Layers,
-  Network,
-  Power,
-  Square,
-  type LucideIcon,
-} from 'lucide-react'
+import { Activity, Box, Cpu, Eye, HardDrive, Layers, Network, Power, Square, type LucideIcon } from 'lucide-react'
 import { Fragment } from 'react'
 
 import {
@@ -38,17 +26,7 @@ import {
 } from '../../sdk'
 import { DevkubeLine, DevkubeWideRow } from '../../sdk/patrol'
 
-import type {
-  AwakeHolder,
-  AwakeView,
-  Board,
-  ContainerRow,
-  DiskRow,
-  DockerUsageView,
-  NamespaceRow,
-  PowerUnit,
-  Tone,
-} from '../../sdk'
+import type { Board, ContainerRow, DiskRow, DockerUsageView, NamespaceRow, PowerUnit, Tone } from '../../sdk'
 
 const DOCKER = 'docker'
 const KIND = 'kind'
@@ -752,7 +730,6 @@ export function PowerWidget({ b }: { b: Board }) {
       title="Power"
       count={upCount(b)}
       items={[
-        ...awakeRows(b),
         ...(load
           ? [
               <WRow
@@ -827,47 +804,4 @@ export function PowerWidget({ b }: { b: Board }) {
       ]}
     />
   )
-}
-
-const KIND_WORDS: Record<string, string> = {
-  PreventSystemSleep: 'system sleep',
-  PreventUserIdleSystemSleep: 'idle sleep',
-  PreventUserIdleDisplaySleep: 'display sleep',
-}
-
-function holderTitle(h: AwakeHolder): string {
-  const kinds = h.kinds.map(k => KIND_WORDS[k] ?? k).join(' · ')
-  return h.name ? `${kinds} · "${h.name}"` : kinds
-}
-
-function awakeNote(a: AwakeView | undefined): string {
-  if (!a) return 'no reading yet'
-  if (a.error) return 'failed · ' + a.error
-  return a.holders?.length ? '' : 'nothing keeps the Mac awake'
-}
-
-function awakeRows(b: Board): ReactNode[] {
-  const a = b.awake
-  const note = awakeNote(a)
-  if (note) {
-    return [
-      <WRow
-        key="awake"
-        lead={<Coffee className="size-3.5 text-faint" aria-hidden />}
-        refText="awake"
-        title={note}
-        tip={note}
-      />,
-    ]
-  }
-  return (a?.holders ?? []).map(h => (
-    <WRow
-      key={'a-' + h.pid}
-      lead={<Coffee className="size-3.5 text-faint" aria-hidden />}
-      refText={h.process}
-      title={holderTitle(h)}
-      tip={`pid ${h.pid} · ${h.kinds.join(', ')}`}
-      right={h.since ? <Age epoch={h.since} className="text-faint" /> : null}
-    />
-  ))
 }

@@ -118,11 +118,13 @@ export const EVENT_KINDS = {
     ],
     "keys": []
   },
-  "deputy.standing": {
+  "deputy.summary": {
     "features": [
       "issues"
     ],
-    "keys": []
+    "keys": [
+      "state"
+    ]
   },
   "deputy.told": {
     "features": [
@@ -153,6 +155,16 @@ export const EVENT_KINDS = {
       "tasks"
     ],
     "keys": []
+  },
+  "errors.hunt": {
+    "features": [
+      "errors"
+    ],
+    "keys": [
+      "hunt",
+      "result",
+      "run"
+    ]
   },
   "events.pruned": {
     "features": [
@@ -268,6 +280,12 @@ export const EVENT_KINDS = {
       "owner",
       "run"
     ]
+  },
+  "machine.low_power": {
+    "features": [
+      "machine"
+    ],
+    "keys": []
   },
   "mr": {
     "features": [
@@ -828,6 +846,12 @@ export const BOARD_SECTIONS = {
       "*"
     ]
   },
+  "db_queries": {
+    "feature": "db",
+    "routes": [
+      "patrol"
+    ]
+  },
   "decks": {
     "feature": "app",
     "routes": [
@@ -923,6 +947,12 @@ export const BOARD_SECTIONS = {
       "*"
     ]
   },
+  "hunt": {
+    "feature": "errors",
+    "routes": [
+      "patrol"
+    ]
+  },
   "instruction_targets": {
     "feature": "prompts",
     "routes": [
@@ -956,6 +986,12 @@ export const BOARD_SECTIONS = {
   },
   "leaders": {
     "feature": "team",
+    "routes": [
+      "*"
+    ]
+  },
+  "mac": {
+    "feature": "os",
     "routes": [
       "*"
     ]
@@ -1100,6 +1136,7 @@ export const BOARD_SECTIONS = {
     "routes": [
       "instructions",
       "list",
+      "patrol",
       "reviews",
       "tasks"
     ]
@@ -1459,6 +1496,21 @@ export const PAGE_COMMANDS = {
       "kind": "slug"
     }
   ],
+  "config-set": [
+    {
+      "name": "key",
+      "kind": "word"
+    },
+    {
+      "name": "sha256",
+      "kind": "digest"
+    },
+    {
+      "name": "value",
+      "kind": "word",
+      "optional": true
+    }
+  ],
   "console": [
     {
       "name": "task",
@@ -1474,6 +1526,18 @@ export const PAGE_COMMANDS = {
     }
   ],
   "db": [],
+  "db-cancel": [
+    {
+      "name": "id",
+      "kind": "id"
+    }
+  ],
+  "db-close": [
+    {
+      "name": "id",
+      "kind": "id"
+    }
+  ],
   "delete": [
     {
       "name": "name",
@@ -1516,13 +1580,14 @@ export const PAGE_COMMANDS = {
       ]
     }
   ],
-  "deputy-standing-add": [
+  "deputy-mine": [
     {
-      "name": "text",
-      "kind": "text"
+      "name": "id",
+      "kind": "id"
     }
   ],
-  "deputy-standing-drop": [
+  "deputy-summary": [],
+  "deputy-summary-read": [
     {
       "name": "id",
       "kind": "id"
@@ -1985,10 +2050,6 @@ export const PAGE_COMMANDS = {
       "kind": "enum",
       "values": [
         "patrol",
-        "issues",
-        "tasks",
-        "reviews",
-        "task",
         "sidebar"
       ],
       "optional": true
@@ -2682,16 +2743,20 @@ export type CommandArgs = {
   "check-run": { name: string }
   "check-run-all": Record<string, never>
   "cleanup": { class: string }
+  "config-set": { key: string; sha256: string; value?: string }
   "console": { task: string; repo: string; branch: string }
   "db": Record<string, never>
+  "db-cancel": { id: number }
+  "db-close": { id: number }
   "delete": { name: string }
   "delivery-cancel": { id: number }
   "delivery-delete": { id: number }
   "delivery-read": { ids: number[] }
   "delivery-retry": { id: number }
   "deputy": { level: "off" | "1" | "2" | "3" }
-  "deputy-standing-add": { text: string }
-  "deputy-standing-drop": { id: number }
+  "deputy-mine": { id: number }
+  "deputy-summary": Record<string, never>
+  "deputy-summary-read": { id: number }
   "design-approve": { task: string; hash?: string }
   "dismiss": { name: string }
   "drop": { task: string }
@@ -2733,7 +2798,7 @@ export type CommandArgs = {
   "part-threads": { id: number; note?: string }
   "patrol-release": { version: string; notes?: string }
   "patrol-release-text": Record<string, never>
-  "pin": { route: string; widget?: string; size?: "1x1" | "1x2" | "2x1" | "2x2" | "3x1" | "3x2" | "4x1" | "4x2"; page?: "patrol" | "issues" | "tasks" | "reviews" | "task" | "sidebar" }
+  "pin": { route: string; widget?: string; size?: "1x1" | "1x2" | "2x1" | "2x2" | "3x1" | "3x2" | "4x1" | "4x2"; page?: "patrol" | "sidebar" }
   "pin-order": { ids: number[] }
   "pin-size": { id: number; size: "1x1" | "1x2" | "2x1" | "2x2" | "3x1" | "3x2" | "4x1" | "4x2" | "s" | "l" }
   "pins-fold": { fold: "folds" | "static" }
@@ -2869,11 +2934,23 @@ export const PAGE_COMMAND_ENTRIES = {
     "loopback",
     "tailnet"
   ],
+  "config-set": [
+    "loopback",
+    "tailnet"
+  ],
   "console": [
     "loopback",
     "tailnet"
   ],
   "db": [
+    "loopback",
+    "tailnet"
+  ],
+  "db-cancel": [
+    "loopback",
+    "tailnet"
+  ],
+  "db-close": [
     "loopback",
     "tailnet"
   ],
@@ -2901,11 +2978,15 @@ export const PAGE_COMMAND_ENTRIES = {
     "loopback",
     "tailnet"
   ],
-  "deputy-standing-add": [
+  "deputy-mine": [
     "loopback",
     "tailnet"
   ],
-  "deputy-standing-drop": [
+  "deputy-summary": [
+    "loopback",
+    "tailnet"
+  ],
+  "deputy-summary-read": [
     "loopback",
     "tailnet"
   ],

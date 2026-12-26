@@ -1,6 +1,15 @@
 import clsx from 'clsx'
 import { Check, ChevronRight, Pencil, Plus, Trash2, X } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FocusEvent,
+  type ReactNode,
+} from 'react'
 
 import {
   addInstruction,
@@ -48,11 +57,13 @@ import {
   useAnchorFlash,
   useAvailable,
   useBoard,
+  useDeskLevel,
   useHeld,
   usePanel,
   usePersistent,
   useRecordRow,
 } from '../../sdk'
+import { instructionLead } from './instructions-cards'
 import { featureOf, groupByFeature, readBy, reposOf, targetOf, titleOf } from './target'
 import { TargetCard } from './target-card'
 
@@ -69,6 +80,8 @@ import type {
 const MAX_INSTRUCTION = 500
 const MAX_DETAIL = 8192
 const mrLabel = (url: string) => url.replace(/.*\/-\/merge_requests\//, '!')
+const CANCEL =
+  'flex-none cursor-pointer rounded px-1 text-faint outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent'
 
 // The ids an over-limit agent does not see: over instructions whose target it reads.
 function overErrors(list: InstructionRow[], use: InstructionUse[], targets: InstructionTarget[]) {
@@ -140,6 +153,7 @@ function Note({ id, mark }: { id: number; mark: InstructionMark }) {
     refocus.current = !panel
     close()
   }
+  const level = useDeskLevel(edit ? { close: closeToNote, changed: !!draft, to: 'back' } : undefined)
   if (!edit)
     return (
       <button
@@ -168,7 +182,7 @@ function Note({ id, mark }: { id: number; mark: InstructionMark }) {
     else setDraft({ text })
   }
   return (
-    <>
+    <span {...level} className="contents">
       <input
         ref={input}
         value={v}
@@ -203,14 +217,15 @@ function Note({ id, mark }: { id: number; mark: InstructionMark }) {
             type="button"
             title="Drop the changed note"
             data-page-act
+            data-desk-close
             onClick={closeToNote}
-            className="flex-none cursor-pointer text-faint hover:text-fg"
+            className={CANCEL}
           >
             Cancel
           </button>
         </>
       )}
-    </>
+    </span>
   )
 }
 
@@ -366,6 +381,7 @@ const verdictKey = (id: number) => `instruction:${id}:`
 
 // What waits for the user on a proposed or an off-asked instruction: ✓ agrees, ✗ sends the agent a reason.
 function Verdict({ w, onChange }: { w: InstructionRow; onChange: () => void }) {
+  const panel = usePanel()
   const target = targetOf(useBoard()?.instruction_targets ?? [], w.target)
   const proposed = w.state === 'proposed'
   const missing = proposed && target?.repos === 'required' && !reposOf(w).length
@@ -385,8 +401,15 @@ function Verdict({ w, onChange }: { w: InstructionRow; onChange: () => void }) {
   const reject = async () => {
     if (await send(() => rejectInstruction(w.id, reason.trim()), { text: reason })) setReason('')
   }
+  const input = useRef<HTMLInputElement>(null)
+  const dismiss = () => {
+    input.current?.closest<HTMLElement>('[data-record-row]')?.focus({ preventScroll: true })
+    setReason('')
+    setOpen(false)
+  }
+  const level = useDeskLevel(!panel && rejecting && !held ? { close: dismiss, changed: !!typed, to: 'row' } : undefined)
   return (
-    <div className="t-you mt-1.5 rounded-lg border border-[var(--t)]/40 px-2 py-1 text-12h">
+    <div {...level} className="t-you mt-1.5 rounded-lg border border-[var(--t)]/40 px-2 py-1 text-12h">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="min-w-0 flex-1 break-words">
           <span className="font-medium text-[var(--t)]">
@@ -428,6 +451,7 @@ function Verdict({ w, onChange }: { w: InstructionRow; onChange: () => void }) {
       {rejecting && (
         <div className="mt-1.5 flex items-center gap-2">
           <input
+            ref={input}
             value={reason}
             readOnly={held}
             onChange={e => setReason(e.target.value)}
@@ -444,6 +468,11 @@ function Verdict({ w, onChange }: { w: InstructionRow; onChange: () => void }) {
             disabled={!reason.trim()}
             busy={held}
           />
+          {!panel && (
+            <button type="button" data-page-act data-desk-close disabled={held} onClick={dismiss} className={CANCEL}>
+              Cancel
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -526,7 +555,8 @@ function InstructionLine({ w }: { w: InstructionRow }) {
       onSelect: () => void deleteInstruction(w.id),
     },
   ]
-  const mark = useRecordRow({ acts })
+  // The label of the menu's item, which it then lists once; Enter never presses Approve.
+  const mark = useRecordRow({ acts, enter: openForm, label: 'Edit' })
   // A later ask of the same words starts free.
   useEffect(() => {
     if (waits) return
@@ -551,6 +581,7 @@ function InstructionLine({ w }: { w: InstructionRow }) {
   return (
     <div
       {...mark}
+      data-desk-into
       id={'instruction-' + w.id}
       className={clsx(
         'relative flex min-w-0 items-start border-t border-line before:pointer-events-none before:absolute before:inset-0 before:bg-accent/10 before:opacity-0 before:transition-opacity first:border-t-0 data-[flash]:before:opacity-100 motion-reduce:before:transition-none',
@@ -632,25 +663,6 @@ function InstructionLine({ w }: { w: InstructionRow }) {
   )
 }
 
-function instructionState(list: InstructionRow[]): ReactNode[] {
-  const off = list.filter(w => w.state === 'off').length
-  const kinds = new Map<string, number>()
-  for (const w of list) {
-    const word = instructionWaiting(w)
-    if (word) kinds.set(word, (kinds.get(word) ?? 0) + 1)
-  }
-  if (kinds.size)
-    return [...kinds]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([word, n]) => (
-        <ToneText key={word} tone="you">
-          {n} {word}
-        </ToneText>
-      ))
-  if (off) return [`${off} off`]
-  return []
-}
-
 let addedAfter = 0
 
 const ALL = '*'
@@ -668,9 +680,42 @@ const SectionLabel = ({ children }: { children: ReactNode }) => (
   </div>
 )
 
+// The focus of the lines in the widened list: the anchored one, else the one that had it last, else the first. A line,
+// a menu or a field that holds the focus keeps it.
+function useLineFocus(wide: boolean, ready: boolean, anchor: string) {
+  const box = useRef<HTMLDivElement>(null)
+  const last = useRef<string>(undefined)
+  const entered = useRef(false)
+  const land = useEffectEvent(() => {
+    entered.current = true
+    const held = document.activeElement
+    if (!box.current || held?.closest('[role="menu"], [role="dialog"], input, textarea, select')) return
+    const lines = [...box.current.querySelectorAll<HTMLElement>('[data-record-row]')]
+    const own = lines.find(el => el.contains(held))
+    const to =
+      lines.find(el => el.id === anchor) ??
+      own ??
+      lines.find(el => el.id === last.current) ??
+      lines.at(0) ??
+      box.current.closest<HTMLElement>('[data-desk-detail]')
+    if (to !== own) to?.focus({ preventScroll: true })
+    to?.scrollIntoView?.({ block: 'nearest' })
+  })
+  useEffect(() => {
+    if (!wide) entered.current = false
+    if (!wide || !ready || (entered.current && !anchor)) return
+    const frame = requestAnimationFrame(() => land())
+    return () => cancelAnimationFrame(frame)
+  }, [wide, ready, anchor])
+  const onFocus = (e: FocusEvent) => {
+    last.current = e.target.closest('[data-record-row]')?.id ?? last.current
+  }
+  return { ref: box, onFocus }
+}
+
 // On Patrol's desk (`desk`) the list alone: the record's head holds the counts and New instruction, whose presses `news`
-// counts, and the desk flashes the anchors itself.
-export function Instructions({ desk }: { desk?: { news: number } }) {
+// counts. Widened there (`wide`) it takes the focus and flashes its anchors.
+export function Instructions({ desk }: { desk?: { news: number; wide?: boolean } }) {
   const b = useBoard()
   const anchor = useAnchor()
   const panel = usePanel()
@@ -695,13 +740,19 @@ export function Instructions({ desk }: { desk?: { news: number } }) {
   }
   const form = useRef<HTMLDivElement>(null)
   const drawnNews = useRef(news)
+  const before = useRef<Element>(null)
   // A kept draft opens the form without taking the focus.
   useEffect(() => {
     if (drawnNews.current === news) return
     drawnNews.current = news
-    form.current?.querySelector('textarea')?.focus()
+    const field = form.current?.querySelector('textarea')
+    if (!field) return
+    before.current = document.activeElement
+    field.focus()
   }, [news])
-  useAnchorFlash(undefined, !desk && !!b && !fresh)
+  const wide = !!desk?.wide
+  const lineFocus = useLineFocus(wide, !!b && !fresh, anchor)
+  useAnchorFlash(undefined, (!desk || wide) && !!b && !fresh)
   // A row waiting for the user always shows: the filters never hide what Your move offers.
   const pass = (w: InstructionRow, skip?: string) =>
     !!instructionWaiting(w) ||
@@ -724,9 +775,13 @@ export function Instructions({ desk }: { desk?: { news: number } }) {
   const use = b.instruction_use ?? []
   const targets = b.instruction_targets ?? []
   const repos = [...new Set(list.flatMap(reposOf))].sort()
-  const named = [...new Map(list.map(w => [targetKey(w), titleOf(targets, w.target)]))].sort(
-    ([a, x], [b, y]) => featureOf(a).localeCompare(featureOf(b)) || x.localeCompare(y),
-  )
+  // The picked target is listed with no instruction of it too.
+  const named = [
+    ...new Map([
+      ...targets.filter(t => t.id === target).map((t): [string, string] => [t.id, t.title]),
+      ...list.map((w): [string, string] => [targetKey(w), titleOf(targets, w.target)]),
+    ]),
+  ].sort(([a, x], [b, y]) => featureOf(a).localeCompare(featureOf(b)) || x.localeCompare(y))
   const authors = [...new Set(list.map(w => w.source))].sort()
   const shown = list.filter(w => pass(w))
   const waiting = shown.filter(w => instructionWaiting(w))
@@ -735,16 +790,6 @@ export function Instructions({ desk }: { desk?: { news: number } }) {
     ? offersOf(b).filter(o => !o.requests.length || o.requests.some(w => pass(w, 'state')))
     : []
   const count = (skip: string, f: (w: InstructionRow) => boolean) => list.filter(w => pass(w, skip) && f(w)).length
-  const lead = [
-    ...(offers.length
-      ? [
-          <ToneText key="offers" tone="you">
-            {offers.length} to start
-          </ToneText>,
-        ]
-      : []),
-    ...instructionState(shown),
-  ]
   const waits = waiting.length > 0 || offers.length > 0
   // A fourth option field is its group: a heading shows where it changes.
   const menu = (
@@ -757,7 +802,7 @@ export function Instructions({ desk }: { desk?: { news: number } }) {
       title={name}
       labelled
       align="start"
-      triggerClass={clsx(MENU_BTN, 'w-36')}
+      triggerClass={clsx(MENU_BTN, 'w-40')}
       trigger={<MenuLabel name={name} value={options.find(o => o[0] === value)?.[1] ?? 'All'} />}
       items={options.flatMap(([v, label, n, group], i) => [
         ...(group && group !== options[i - 1]?.[3] ? [{ label: group, info: true }] : []),
@@ -821,8 +866,13 @@ export function Instructions({ desk }: { desk?: { news: number } }) {
     </>
   )
   const limit = <LimitError list={list} use={use} targets={targets} />
-  const closeAdder = () => {
-    form.current?.closest<HTMLElement>('[data-desk-detail]')?.focus({ preventScroll: true })
+  const closeAdder = (saved?: boolean) => {
+    const was = before.current
+    const to =
+      !saved && was instanceof HTMLElement && was.isConnected && was !== document.body
+        ? was
+        : form.current?.closest<HTMLElement>('[data-desk-detail]')
+    to?.focus({ preventScroll: true })
     setAdding(false)
   }
   const adder = adding && <InstructionForm onClose={closeAdder} />
@@ -834,14 +884,16 @@ export function Instructions({ desk }: { desk?: { news: number } }) {
           {adder}
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">{filters}</div>
-        <div className="flex flex-col">{lines}</div>
+        <div {...lineFocus} role="presentation" className="flex flex-col">
+          {lines}
+        </div>
       </div>
     )
   return (
     <div id="patrol-instructions" className="flex min-w-0 flex-col">
       <PageHead
         title={pageLabel('instructions')}
-        meta={<HeadChips items={[...lead, `${shown.length} instructions`]} />}
+        meta={<HeadChips items={[...instructionLead(offers.length, shown), `${shown.length} instructions`]} />}
         acts={[
           {
             label: 'New instruction',
@@ -933,7 +985,13 @@ type FormEdit = { targetId?: string; picked?: string[]; text?: string; detail?: 
 const NO_EDIT: FormEdit = {}
 
 // Adds an instruction, or edits `instruction`. The changed fields are kept until Save or Close.
-export function InstructionForm({ instruction, onClose }: { instruction?: InstructionRow; onClose: () => void }) {
+export function InstructionForm({
+  instruction,
+  onClose,
+}: {
+  instruction?: InstructionRow
+  onClose: (saved?: boolean) => void
+}) {
   const stored = instruction ? reposOf(instruction).filter(isCheckout) : []
   const key = draftKey(instruction?.id ?? 'new')
   const [draft, setDraft] = usePersistent(key, NO_EDIT)
@@ -945,10 +1003,18 @@ export function InstructionForm({ instruction, onClose }: { instruction?: Instru
     detail = instruction?.detail ?? '',
     askOff = instruction?.ask_off ?? false,
   } = draft
-  const close = () => {
+  const close = (saved?: boolean) => {
     setPersistent(key, '')
-    onClose()
+    onClose(saved)
   }
+  const sorted = (list: string[]) => JSON.stringify([...list].sort())
+  const changed =
+    text !== (instruction?.text ?? '') ||
+    detail !== (instruction?.detail ?? '') ||
+    targetId !== (instruction?.target ?? '') ||
+    askOff !== (instruction?.ask_off ?? false) ||
+    sorted(picked) !== sorted(stored)
+  const level = useDeskLevel({ close: () => close(), changed, to: instruction ? 'row' : 'back' })
   const [busy, setBusy] = useState(false)
   const b = useBoard()
   const known = b?.instructions
@@ -973,10 +1039,10 @@ export function InstructionForm({ instruction, onClose }: { instruction?: Instru
       addedAfter = (known ?? []).reduce((m, w) => Math.max(m, w.id), 0)
       goHash(href(...pageRoute('instructions')) + '#instruction-new')
     }
-    close()
+    close(true)
   }
-  return (
-    <FormShell title={instruction ? 'Edit instruction #' + instruction.id : 'New instruction'} onClose={close}>
+  const shell = (
+    <FormShell title={instruction ? 'Edit instruction #' + instruction.id : 'New instruction'} onClose={() => close()}>
       <div className="flex max-w-[60rem] flex-col gap-2">
         <textarea
           value={text}
@@ -1045,4 +1111,5 @@ export function InstructionForm({ instruction, onClose }: { instruction?: Instru
       </div>
     </FormShell>
   )
+  return <div {...level}>{shell}</div>
 }

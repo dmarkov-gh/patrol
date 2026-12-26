@@ -23,6 +23,7 @@ describe('vm workers', () => {
   it('bounds each VM worker by a fixed size', () => {
     vi.stubEnv('PATROL_SESSION', 's')
     vi.stubEnv('PATROL_CPUS', '4')
+    vi.stubEnv('PATROL_MEMORY_GIB', '')
     const { test } = config({ command: 'serve', mode: 'test' })
     vi.unstubAllEnvs()
     expect(test).toMatchObject({ pool: 'vmThreads', maxWorkers: 2, testTimeout: 120000, hookTimeout: 120000 })
@@ -52,5 +53,16 @@ describe('vitestWorkers', () => {
 
   it('keeps vitest default without both', () => {
     expect(vitestWorkers({})).toBeUndefined()
+  })
+
+  it.each([
+    { env: { PATROL_CPUS: '6', PATROL_MEMORY_GIB: '4' }, want: 2 },
+    { env: { PATROL_CPUS: '2', PATROL_MEMORY_GIB: '8' }, want: 2 },
+    { env: { PATROL_CPUS: '6', PATROL_MEMORY_GIB: '1' }, want: 1 },
+    { env: { PATROL_MEMORY_GIB: '6' }, want: 3 },
+    { env: { PATROL_CPUS: '6', PATROL_MEMORY_GIB: '4GiB' }, want: 6 },
+    { env: { PATROL_MEMORY_GIB: '0' }, want: undefined },
+  ])('takes a worker per 2 GiB of $env', ({ env, want }) => {
+    expect(vitestWorkers(env)).toBe(want)
   })
 })

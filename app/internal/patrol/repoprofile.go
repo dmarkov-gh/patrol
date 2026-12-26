@@ -23,18 +23,6 @@ func (p *Patrol) noReview(repo string) bool {
 	return e.NoReview
 }
 
-// noRebase reads the entries file on each call; a missing entry is false.
-func (p *Patrol) noRebase(repo string) (bool, error) {
-	entries, err := repocfg.LoadEntries(p.entriesPath())
-	if err != nil {
-		return false, err
-	}
-
-	e, _ := entries.Of(repo)
-
-	return e.NoRebase, nil
-}
-
 // analysisProfile is the profile of the folders entry for the repo of a bootstrap, new-repo or re-analysis issue, the
 // Repos folder for a bootstrap; "" leaves the routing to the default.
 func (p *Patrol) analysisProfile(ctx context.Context, i *tracker.Item) string {

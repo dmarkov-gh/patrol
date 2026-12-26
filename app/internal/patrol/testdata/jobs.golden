@@ -10,14 +10,14 @@ auto-rebase|network|Auto rebase|GitLab||refresh=false stop=false busy=false quie
 plugins|network|Plugins|||refresh=true stop=false busy=false quiet=false own=false gated=false|reads the marketplaces; counts plugins behind
 turns|local|Missed turns|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads the cmux hook log; stamps turns hooks missed
 rollouts|network|Rollouts|Kubernetes||refresh=true stop=false busy=false quiet=true own=false gated=false|follows open rollouts; publishes their status
-releases|network|Releases|GitLab|mrs|refresh=true stop=false busy=false quiet=false own=false gated=false|builds release rows; updates holds
+releases|network|Releases|GitLab|mrs|refresh=true stop=false busy=true quiet=false own=false gated=false|builds release rows; updates holds
 items|local|Items|||refresh=false stop=false busy=false quiet=false own=true gated=false|advances item steps; takes new items; publishes leaders and reviews
-deployed|network|Deployed|Kubernetes|mrs|refresh=true stop=false busy=false quiet=false own=false gated=false|reads what each env runs; fills task run rows
+deployed|network|Deployed|Kubernetes|mrs|refresh=true stop=false busy=true quiet=true own=false gated=false|reads what each env runs; fills task run rows
 layout|local|Layout|||refresh=false stop=false busy=false quiet=false own=false gated=false|keeps workspace titles; moves tabs back
-issue-prune|local|Issue prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|prunes closed issues; removes orphan item dirs; removes orphan lane previews; drops settled proposals; removes old steward scratch
+issue-prune|local|Issue prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|prunes closed issues; removes orphan item dirs; removes orphan lane previews; drops settled proposals; removes old steward scratch; removes closed issues' old shots
 release-check|local|Release check|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads a pushed release's check; records its GitHub state; creates the GitHub Release; closes released pull requests
 pulls-check|local|Pulls check|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads open pull requests; reads each head's check
-deputy|local|Deputy|||refresh=false stop=false busy=false quiet=false own=false gated=false|has approvers judge asks; answers by rule or verdict; retries a stalled step; leaves the rest to the user
+deputy|local|Deputy|||refresh=false stop=false busy=false quiet=false own=false gated=false|has approvers judge asks; answers by rule or verdict; retries a stalled step; leaves the rest to the user; writes a summary after a break
 review-prune|local|Review prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|prunes settled reviews; removes their item dirs
 task-prune|local|Task prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|prunes finished rollouts; drops old marks; removes orphan rollout logs; removes empty card dirs; drops finished debriefs; removes old task scratch
 session-prune|local|Session prune|||refresh=false stop=false busy=false quiet=false own=false gated=false|removes old launch scripts; drops ended sessions; drops idle launches; removes ended transcripts
@@ -31,7 +31,7 @@ disk|local|Disk|||refresh=false stop=false busy=false quiet=false own=false gate
 power|local|Power|||refresh=true stop=false busy=false quiet=false own=true gated=false|reads the features with power; starts what is needed; stops what idles
 docker-usage|local|Docker usage|||refresh=true stop=false busy=false quiet=false own=false gated=false|reads containers and stats; reads kind namespaces
 docker-disk|local|Docker disk|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads docker disk use; reads reclaimable space
-awake|local|Awake|||refresh=true stop=false busy=false quiet=false own=false gated=false|reads sleep assertions; lists what keeps the Mac awake; reads the lock and the display; ends an expired mode
+awake|local|Awake|||refresh=true stop=false busy=false quiet=false own=false gated=false|reads sleep assertions; lists what keeps the Mac awake; reads the lock and the display; reads the battery; ends an expired mode
 machine|local|Machine|||refresh=false stop=false busy=false quiet=false own=false gated=false|samples CPU, power and RAM; names the heaviest processes; drops samples past 7 days
 config-check|local|Config check|||refresh=true stop=false busy=false quiet=false own=false gated=false|watches config.yml for edits; runs config check on a change
 areas|local|Area agents|||refresh=false stop=true busy=false quiet=false own=true gated=false|settles ended area runs; starts what area agents wait for
@@ -39,6 +39,7 @@ repos|local|Repos|||refresh=true stop=false busy=false quiet=false own=false gat
 bus|local|Bus|||refresh=false stop=false busy=false quiet=false own=false gated=false|closes ended deliveries; fails deliveries out of attempts; lists failed rows
 disk-free|local|Disk free|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads the free share of the disk; holds new work when it is low
 cache-clean|local|Cache clean|||refresh=false stop=false busy=false quiet=false own=false gated=false|empties a cache past its budget; trims a Go cache past its budget; leaves report-only classes
+bug-hunt|local|Bug hunt|||refresh=false stop=false busy=false quiet=false own=false gated=false|picks the packages to read; queues the weekly bug hunt; marks what a hunt checked
 prompt-audit|local|Prompt audit|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads the newest models; asks for a prompt audit
 publish|loop|Publish|||refresh=false stop=false busy=false quiet=false own=false gated=false|writes the board description; beats while the board is idle
 inbox|loop|Inbox|||refresh=false stop=false busy=false quiet=false own=false gated=false|reads dropped commands; runs them as the terminal would
@@ -50,5 +51,5 @@ agent-act|loop|Agent acts|||refresh=false stop=false busy=false quiet=false own=
 landed-pages|loop|Landed pages|||refresh=false stop=false busy=false quiet=false own=false gated=false|listens on the landed socket; serves pages to expert calls
 web|loop|Web|||refresh=false stop=false busy=false quiet=false own=false gated=false|serves the page; pushes board changes
 remote|loop|Remote|||refresh=false stop=false busy=false quiet=false own=false gated=false|listens on remote.addr; serves paired phones; reads tailscale serve status; turns tailscale serve on and off; checks the LAN certificate; serves paired phones on the LAN
-db-queries|loop|Database queries|||refresh=false stop=false busy=false quiet=false own=false gated=false|answers patrol db; opens a tunnel for each query; ends leftover tunnels at start
+db-queries|loop|Database queries|||refresh=false stop=false busy=false quiet=false own=false gated=false|answers patrol db; keeps tunnels open for a while; ends leftover tunnels at start
 repo-watch|loop|Repo watch|||refresh=false stop=false busy=false quiet=false own=false gated=false|watches worktrees and fetches; re-reads only changed repos

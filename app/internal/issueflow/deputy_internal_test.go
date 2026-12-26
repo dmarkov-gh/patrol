@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"patrol/internal/agents"
 	"patrol/internal/bus"
 	"patrol/internal/contract"
 	"patrol/internal/deputy"
@@ -591,9 +593,13 @@ func quietly(t *testing.T) Around {
 		t.Error("the pass asked for the lag")
 
 		return 0, nil
-	}, Limited: func(string) bool { return false }, Judge: func(_ context.Context, row *tracker.DeputyVerdict, _ string) {
+	}, Limited: func(string) bool { return false }, Instructions: instructed(nil, nil), Judge: func(_ context.Context, row *tracker.DeputyVerdict, _ string) {
 		t.Errorf("the pass started a run of %s on ask %d", row.Approver, row.Ask)
 	}}
+}
+
+func instructed(texts []string, over []int64) func(context.Context) ([]string, []int64, error) {
+	return func(context.Context) ([]string, []int64, error) { return texts, over, nil }
 }
 
 // judges are the runs passes started.
@@ -814,6 +820,7 @@ func TestDeputyPassHeld(t *testing.T) {
 			for range 2 {
 				passAt(t, r, 0, quietly(t))
 				wantTold(t, r, "held", tracker.ToldAnswer, "held")
+				wantKept(t, r, asksOf(t, r, id)[0].ID, false)
 			}
 
 			if !waitsAnswer(t, r, id) {
@@ -870,11 +877,97 @@ func TestDeputyPassLeaves(t *testing.T) {
 
 		passAt(t, r, 0, quietly(t))
 		wantTold(t, r, "in flight", tracker.ToldAnswer)
+		wantKept(t, r, asksOf(t, r, id)[0].ID, true)
 
 		delete(r.moving, id)
 		passAt(t, r, 0, quietly(t))
 		wantTold(t, r, "after the flight", tracker.ToldAnswer, "did Land")
 	})
+}
+
+// mockupAsked is an issue whose mockup asks the user.
+func mockupAsked(t *testing.T, r *Runner) (ask int64) {
+	t.Helper()
+
+	id := takeLane(t, r)
+	endRound(t, r, id, tracker.StepMockup, tracker.RoleDesigner, tracker.ResDone, "", &tracker.Output{})
+
+	steps := allSteps(t, r, id)
+	step := steps[len(steps)-1].ID
+	shot := filepath.Join(tracker.ItemDir(r.paths.Work, id), "a.png")
+
+	put(t, shot, "png")
+
+	_, err := r.t.AddArtifact(t.Context(), &tracker.Artifact{Item: id, Step: step, Kind: tracker.ArtMockup, Path: shot})
+	noErr(t, err)
+
+	ask, err = r.t.AskUser(t.Context(), &tracker.Ask{Item: id, Step: step, Question: "use it?", Options: []tracker.Option{
+		{Key: "Approve", Label: "use it", Action: tracker.ActApprove}, {Key: "Rework", Label: "redraw", Action: tracker.ActReply}}})
+	noErr(t, err)
+
+	return ask
+}
+
+func TestDeputyPassReadsInstructions(t *testing.T) {
+	t.Parallel()
+
+	const rule = "No new dependency without my word"
+
+	for name, c := range map[string]struct {
+		level    int
+		ask      func(*testing.T, *Runner, *fakeSessions) int64
+		approver string
+		left     string
+	}{
+		"a groom": {1, func(t *testing.T, r *Runner, f *fakeSessions) int64 {
+			t.Helper()
+
+			_, ask, _ := groomAsked(t, r, f)
+
+			return ask
+		}, deputy.Steward, "left Go"},
+		"a mockup": {3, func(t *testing.T, r *Runner, _ *fakeSessions) int64 {
+			t.Helper()
+
+			return mockupAsked(t, r)
+		}, deputy.Self, "left Approve"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, f, _ := newRunner(t)
+			ask := c.ask(t, r, f)
+			noErr(t, r.t.SetDeputyLevel(t.Context(), c.level))
+
+			j := judges{}
+			a := j.around(t)
+			a.Instructions = instructed([]string{rule}, nil)
+			passAt(t, r, 0, a)
+
+			if !slices.Equal(j.approvers(), []string{c.approver}) {
+				t.Fatalf("runs of %q, want %s", j.approvers(), c.approver)
+			}
+
+			head, _, marked := strings.Cut(j.prompts[0], "\n<<<")
+			if !marked || !strings.Contains(head, "- "+rule+"\n") {
+				t.Errorf("the prompt lacks the instruction above its data:\n%s", j.prompts[0])
+			}
+
+			noErr(t, r.t.FreeVerdict(t.Context(), j.rows[0].ID))
+
+			over := quietly(t)
+			over.Instructions = instructed([]string{rule}, []int64{7})
+
+			for range 2 {
+				passAt(t, r, 0, over)
+				wantTold(t, r, "over the limit", tracker.ToldAnswer, c.left)
+			}
+
+			if rows, err := r.t.Verdicts(t.Context(), ask); err != nil || len(rows) != 0 {
+				t.Errorf("rows %+v, %v; want none", rows, err)
+			}
+		})
+	}
 }
 
 func TestDeputyPassLeavesAgentDecision(t *testing.T) {
@@ -906,7 +999,7 @@ func TestDeputyPassJudgesOncePerVersion(t *testing.T) {
 	j := judges{}
 
 	held, limited := j.around(t), j.around(t)
-	held.Held = true
+	held.Held = "held"
 	limited.Limited = func(agent string) bool { return agent == deputy.Steward }
 
 	passAt(t, r, 0, held)
@@ -915,6 +1008,9 @@ func TestDeputyPassJudgesOncePerVersion(t *testing.T) {
 	if len(j.rows) != 0 {
 		t.Fatalf("runs %+v while no step may start", j.rows)
 	}
+
+	// A plain pending reload holds no run, and the run that outlives it gets no second one.
+	stub(r).reloadPending = func() bool { return true }
 
 	hour := func(runs int) {
 		t.Helper()
@@ -948,6 +1044,348 @@ func TestDeputyPassJudgesOncePerVersion(t *testing.T) {
 		Fix: []tracker.Fix{{Path: "docs/a.md", Change: "edit"}}, Asks: []string{"b.md?"}}, nil)
 	noErr(t, err)
 	hour(2)
+}
+
+func TestDeputyPassNotesWaits(t *testing.T) {
+	t.Parallel()
+
+	const reason = "held"
+
+	limited := func(agent string) bool { return agent == deputy.Steward }
+
+	for name, c := range map[string]struct {
+		set  func(t *testing.T, r *Runner, id int64, a *Around)
+		want string
+		kept bool
+	}{
+		"held":         {set: func(_ *testing.T, _ *Runner, _ int64, a *Around) { a.Held = reason }, want: reason},
+		"a reload":     {set: func(_ *testing.T, _ *Runner, _ int64, a *Around) { a.Held, a.Reload = reason, true }, want: reason, kept: true},
+		"flights held": {set: func(_ *testing.T, r *Runner, _ int64, _ *Around) { r.Hold() }, want: waitFlights, kept: true},
+		"a limited approver": {set: func(_ *testing.T, _ *Runner, _ int64, a *Around) { a.Limited = limited },
+			want: waitLimit + agents.Of(deputy.Steward).Nick},
+		"the runs taken": {set: func(t *testing.T, r *Runner, _ int64, _ *Around) {
+			t.Helper()
+
+			other, err := r.t.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "other"})
+			noErr(t, err)
+			ask, err := r.t.AskUser(t.Context(), &tracker.Ask{Item: other, Question: "land?", Options: []tracker.Option{
+				{Key: "Land", Label: "land it", Action: tracker.ActLand}}})
+			noErr(t, err)
+
+			rows := make([]tracker.DeputyVerdict, 0, judgeRuns)
+			for _, by := range []string{deputy.Steward, deputy.Guard, tracker.RoleSage} {
+				rows = append(rows, tracker.DeputyVerdict{Item: other, Ask: ask, Approver: by, Level: 1, Panel: judgeRuns,
+					Mode: tracker.ToldAct})
+			}
+
+			_, err = r.t.OpenVerdicts(t.Context(), rows)
+			noErr(t, err)
+		}, want: waitRuns, kept: true},
+		"a frozen item": {set: func(_ *testing.T, r *Runner, _ int64, a *Around) {
+			stub(r).frozenFn = func(context.Context, tracker.Kind) bool { return true }
+			a.Held = reason
+		}, want: reason},
+		"a user's stop": {set: func(t *testing.T, r *Runner, id int64, a *Around) {
+			t.Helper()
+			noErr(t, r.t.SetRun(t.Context(), id, tracker.AuthorUser, tracker.RunStop))
+
+			a.Held, a.Reload = reason, true
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, f, _ := newRunner(t)
+			id, ask, _ := groomAsked(t, r, f)
+			said := 0
+			stub(r).sayItem = func(item int64, _ string, args ...any) {
+				if item == id && len(args) == 2 && args[0] == any(ask) && args[1] == any(c.want) {
+					said++
+				}
+			}
+
+			noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
+
+			a := quietly(t)
+			c.set(t, r, id, &a)
+			passAt(t, r, 0, a)
+			passAt(t, r, time.Minute, a)
+
+			got := r.DeputyWaits()
+
+			wantKept(t, r, ask, c.kept)
+
+			if c.want == "" {
+				if len(got) != 0 || said != 0 {
+					t.Fatalf("waits %+v, said %d times; want none", got, said)
+				}
+
+				return
+			}
+
+			if len(got) != 1 || got[0].Ask != ask || got[0].Item != id || got[0].Why != c.want || said != 1 {
+				t.Fatalf("waits %+v, said %d times; want %q once", got, said, c.want)
+			}
+
+			noErr(t, r.t.SetDeputyLevel(t.Context(), 0))
+			passAt(t, r, time.Hour, a)
+
+			if got := r.DeputyWaits(); len(got) != 0 {
+				t.Errorf("waits %+v at off", got)
+			}
+		})
+	}
+
+	t.Run("gone once the run starts", func(t *testing.T) {
+		t.Parallel()
+
+		r, f, _ := newRunner(t)
+		groomAsked(t, r, f)
+
+		j := judges{}
+
+		noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
+
+		held := j.around(t)
+		held.Held = reason
+		passAt(t, r, 0, held)
+		passAt(t, r, 0, j.around(t))
+
+		if got := r.DeputyWaits(); len(j.rows) != 1 || len(got) != 0 {
+			t.Errorf("%d runs, waits %+v; want one run and no wait", len(j.rows), got)
+		}
+	})
+}
+
+// wantKept checks what the last pass says of a listed ask.
+func wantKept(t *testing.T, r *Runner, ask int64, want bool) {
+	t.Helper()
+
+	if kept, seen := r.DeputyKept(ask); kept != want || !seen {
+		t.Errorf("ask %d kept %t, seen %t; want %t, seen", ask, kept, seen, want)
+	}
+}
+
+func TestDeputyPassKeeps(t *testing.T) {
+	t.Parallel()
+
+	r, f, _ := newRunner(t)
+	_, ask, _ := groomAsked(t, r, f)
+	j := judges{}
+
+	noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
+
+	if _, seen := r.DeputyKept(ask); seen {
+		t.Fatal("an ask is seen before the first pass")
+	}
+
+	for range 2 {
+		passAt(t, r, 0, j.around(t))
+		wantKept(t, r, ask, true)
+	}
+
+	if len(j.rows) != 1 {
+		t.Fatalf("runs of %q, want one", j.approvers())
+	}
+
+	judged(t, r, &j.rows[0], "", "")
+	passAt(t, r, 0, j.around(t))
+	wantKept(t, r, ask, false)
+}
+
+// passAfter runs one pass with the clocks at after past the ask's time.
+func passAfter(t *testing.T, r *Runner, id int64, after time.Duration, a Around) {
+	t.Helper()
+
+	passAt(t, r, time.Until(time.Unix(asksOf(t, r, id)[0].At, 0).Add(after)), a)
+}
+
+func TestDeputyPassPauses(t *testing.T) {
+	t.Parallel()
+
+	const half = tracker.AnswerPause / 2
+
+	groom := func(t *testing.T, r *Runner, f *fakeSessions) int64 {
+		t.Helper()
+
+		id, _, _ := groomAsked(t, r, f)
+
+		return id
+	}
+	land := func(file, text string) func(*testing.T, *Runner, *fakeSessions) int64 {
+		return func(t *testing.T, r *Runner, _ *fakeSessions) int64 {
+			t.Helper()
+
+			id, _ := phoneAsked(t, r, &phoneRounds{}, file, text)
+
+			return id
+		}
+	}
+
+	for name, c := range map[string]struct {
+		asked  func(*testing.T, *Runner, *fakeSessions) int64
+		level  int // 0 for the trial
+		runs   int
+		told   []string
+		atOnce bool // here too
+	}{
+		"a groom":                 {asked: groom, level: 1, runs: 1},
+		"a groom on trial":        {asked: groom, runs: 1},
+		"a land by rule":          {asked: land(phoneLandFile, "one\n"), level: 1, told: []string{"did Land"}},
+		"one above the level":     {asked: land(guardFile, "one\n"), level: 1, told: []string{"left Land"}, atOnce: true},
+		"one that cannot be read": {asked: land(guardFile, "a\x00b"), level: 3, told: []string{"left Land"}, atOnce: true},
+	} {
+		for _, here := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, here %t", name, here), func(t *testing.T) {
+				t.Parallel()
+
+				r, f, _ := newRunner(t)
+				id := c.asked(t, r, f)
+				ask := asksOf(t, r, id)[0]
+				j := judges{}
+
+				if c.level > 0 {
+					noErr(t, r.t.SetDeputyLevel(t.Context(), c.level))
+				}
+
+				a := j.around(t)
+				a.Here = here
+
+				if here && !c.atOnce {
+					held := a
+					held.Held = "held"
+					passAfter(t, r, id, half, held)
+					wantTold(t, r, "in the pause", tracker.ToldAnswer)
+
+					dues, want := r.DeputyDues(), map[int64]int64{ask.ID: ask.At + int64(tracker.AnswerPause.Seconds())}
+					if len(j.rows) != 0 || !maps.Equal(dues, want) || len(r.DeputyWaits()) != 0 {
+						t.Fatalf("in the pause: runs of %q, dues %v, waits %+v; want only the due time %v", j.approvers(), dues,
+							r.DeputyWaits(), want)
+					}
+
+					wantKept(t, r, ask.ID, true)
+					passAfter(t, r, id, tracker.AnswerPause, a)
+				} else {
+					passAfter(t, r, id, half, a)
+				}
+
+				wantTold(t, r, "taken", tracker.ToldAnswer, c.told...)
+				// A run keeps the ask; an answer by rule and a left ask do not.
+				wantKept(t, r, ask.ID, c.runs > 0)
+
+				if dues := r.DeputyDues(); len(j.rows) != c.runs || len(dues) != 0 {
+					t.Errorf("runs of %q, dues %v; want %d runs and no due time", j.approvers(), dues, c.runs)
+				}
+			})
+		}
+	}
+}
+
+func TestDeputyPassDropsDues(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		next  func(*testing.T, *Runner) context.Context // the next pass's
+		fails bool
+	}{
+		"off": {next: func(t *testing.T, r *Runner) context.Context {
+			t.Helper()
+			noErr(t, r.t.SetDeputyLevel(t.Context(), 0))
+
+			return hostCtx(t, r)
+		}},
+		"the level unread": {fails: true, next: func(t *testing.T, r *Runner) context.Context {
+			t.Helper()
+
+			ctx, cancel := context.WithCancel(hostCtx(t, r))
+			cancel()
+
+			return ctx
+		}},
+		"the queue unread": {fails: true, next: func(t *testing.T, r *Runner) context.Context {
+			t.Helper()
+
+			_, err := dbOf(t, r).ExecContext(t.Context(), `ALTER TABLE item RENAME TO item_gone`)
+			noErr(t, err)
+
+			_, err = r.t.DeputyLevel(t.Context())
+			noErr(t, err)
+
+			return hostCtx(t, r)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, f, _ := newRunner(t)
+			id, _, _ := groomAsked(t, r, f)
+			a := quietly(t)
+			a.Here = true
+
+			passAfter(t, r, id, tracker.AnswerPause/2, a)
+
+			if dues := r.DeputyDues(); len(dues) != 1 {
+				t.Fatalf("dues %v in the pause, want one", dues)
+			}
+
+			err := r.DeputyPass(c.next(t, r), a)
+			if dues := r.DeputyDues(); (err != nil) != c.fails || len(dues) != 0 {
+				t.Errorf("error %v, dues %v; want no due time and an error %t", err, dues, c.fails)
+			}
+		})
+	}
+}
+
+func TestDeputyPassLeavesTaken(t *testing.T) {
+	t.Parallel()
+
+	left := func(t *testing.T, r *Runner, id int64) {
+		t.Helper()
+
+		for _, here := range []bool{true, false} {
+			for _, after := range []time.Duration{0, 2 * tracker.AnswerPause} {
+				a := quietly(t)
+				a.Here, a.Held = here, "held"
+				passAfter(t, r, id, after, a)
+			}
+		}
+
+		wantTold(t, r, "taken", tracker.ToldAnswer, "left")
+
+		if dues, waits := r.DeputyDues(), r.DeputyWaits(); !waitsAnswer(t, r, id) || len(dues) != 0 || len(waits) != 0 {
+			t.Errorf("ask open %t, dues %v, waits %+v; want it open with neither", waitsAnswer(t, r, id), dues, waits)
+		}
+	}
+
+	t.Run("before the deputy", func(t *testing.T) {
+		t.Parallel()
+
+		r, _, _ := newRunner(t)
+		id, ask := phoneAsked(t, r, &phoneRounds{}, phoneLandFile, "one\n")
+
+		noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
+		noErr(t, r.t.TakeAsk(t.Context(), ask))
+		left(t, r, id)
+	})
+
+	t.Run("during its run", func(t *testing.T) {
+		t.Parallel()
+
+		r, f, _ := newRunner(t)
+		id, ask, _ := groomAsked(t, r, f)
+		j := judges{}
+
+		noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
+		passAt(t, r, 0, j.around(t))
+
+		if len(j.rows) != 1 {
+			t.Fatalf("runs of %q, want one", j.approvers())
+		}
+
+		noErr(t, r.t.TakeAsk(t.Context(), ask))
+		judged(t, r, &j.rows[0], "Go", "")
+		left(t, r, id)
+	})
 }
 
 func TestDeputyPassAnswersOnVerdicts(t *testing.T) {
@@ -988,6 +1426,10 @@ func TestDeputyPassAnswersOnVerdicts(t *testing.T) {
 
 			if len(j.rows) != len(c.end) {
 				t.Fatalf("runs of %q, want %d", j.approvers(), len(c.end))
+			}
+
+			if c.file != "" && !strings.Contains(j.prompts[0], "an open note") {
+				t.Errorf("the approver's prompt holds no finding of the land ask:\n%s", j.prompts[0])
 			}
 
 			// A run that never started is freed, and its approver alone judges anew.
@@ -1108,21 +1550,93 @@ func TestDeputyShotsStayInItems(t *testing.T) {
 
 	add(kept)
 
-	if got, err := p.shotPaths(t.Context(), a); err != nil || !slices.Equal(got, []string{kept}) {
+	if got, err := p.shotPaths(t.Context(), id, a.Step); err != nil || !slices.Equal(got, []string{kept}) {
 		t.Errorf("shots %q, %v, want %s", got, err, kept)
 	}
 
 	noErr(t, os.Remove(kept))
 
-	if _, err := p.shotPaths(t.Context(), a); !errors.Is(err, deputy.ErrUser) {
+	if _, err := p.shotPaths(t.Context(), id, a.Step); !errors.Is(err, deputy.ErrUser) {
 		t.Errorf("a missing shot: %v, want %v", err, deputy.ErrUser)
 	}
 
 	put(t, kept, "png")
 	add(outside)
 
-	if _, err := p.shotPaths(t.Context(), a); !errors.Is(err, deputy.ErrUser) {
+	if _, err := p.shotPaths(t.Context(), id, a.Step); !errors.Is(err, deputy.ErrUser) {
 		t.Errorf("a shot outside the items: %v, want %v", err, deputy.ErrUser)
+	}
+}
+
+func TestDeputyLandCaseShowsDesign(t *testing.T) {
+	t.Parallel()
+
+	for name, design := range map[string]bool{"a page change": true, "no design": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, _, _ := newRunner(t)
+			id := takeLane(t, r)
+			shot := func(name string) string { return filepath.Join(tracker.ItemDir(r.paths.Work, id), name) }
+			round := func(step, role, result, tree, report, png, kind string) {
+				endRound(t, r, id, step, role, result, tree, &tracker.Output{Report: report})
+
+				if png == "" {
+					return
+				}
+
+				steps := allSteps(t, r, id)
+				put(t, shot(png), "png")
+
+				_, err := r.t.AddArtifact(t.Context(), &tracker.Artifact{Item: id, Step: steps[len(steps)-1].ID, Kind: kind, Path: shot(png)})
+				noErr(t, err)
+			}
+
+			file := phoneLandFile
+			if design {
+				file = "ui/src/a.tsx"
+
+				round(tracker.StepMockup, tracker.RoleDesigner, tracker.ResDone, "", "", "mockup.png", tracker.ArtMockup)
+			}
+
+			put(t, filepath.Join(r.Worktree(id), file), "one\n")
+			tree := treeOf(t, r, id)
+			round(tracker.StepCode, tracker.RoleCoder, tracker.ResDone, tree, "", "", "")
+
+			if design {
+				round(tracker.StepDesign, tracker.RoleDesigner, tracker.ResFindings, tree, "first look", "first.png", tracker.ArtShot)
+				round(tracker.StepDesign, tracker.RoleDesigner, tracker.ResClean, tree, "last look", "last.png", tracker.ArtShot)
+			}
+
+			round(tracker.StepReview, tracker.RoleReviewer, tracker.ResClean, tree, "", "", "")
+			round(tracker.StepChecks, tracker.RolePatrol, tracker.ResPassed, tree, "", "", "")
+			replayedClean(t, r, id)
+			landAsk(t, r, id)
+
+			in, a, err := r.deputyInput(hostCtx(t, r), asksOf(t, r, id)[0].ID)
+			noErr(t, err)
+
+			facts, _ := r.deputyFacts(hostCtx(t, r), in, a, tracker.ActLand)
+			noErr(t, facts.Err)
+
+			c := &deputy.Case{}
+			noErr(t, (&deputyPass{Runner: r, around: quietly(t)}).read(hostCtx(t, r), c, in, a, facts))
+
+			blocks := map[string]string{}
+			for _, d := range c.Data {
+				blocks[d.Name] = d.Text
+			}
+
+			var shots, report string
+			if design {
+				shots, report = shot("mockup.png")+"\n"+shot("last.png"), "last look"
+			}
+
+			if !c.Passed || blocks["shots"] != shots || blocks["design report"] != report {
+				t.Errorf("passed %t, shots %q, design report %q, want passed, %q and %q",
+					c.Passed, blocks["shots"], blocks["design report"], shots, report)
+			}
+		})
 	}
 }
 
@@ -1150,6 +1664,8 @@ func TestDeputyPassRetriesStall(t *testing.T) {
 	if _, ok := r.savedFailure(ctx, id); !ok || len(r.previewDelays) != 1 {
 		t.Fatalf("before the retry: failure %t, delays %v", ok, r.previewDelays)
 	}
+
+	stub(r).reloadPending = func() bool { return true }
 
 	for range 2 {
 		passAt(t, r, over, quietly(t))
@@ -1184,10 +1700,7 @@ func TestDeputyPassLeavesHeldStall(t *testing.T) {
 			t.Helper()
 			noErr(t, r.t.SetDecision(t.Context(), id, tracker.StepCode, "waits for a slot: 2 of 2 busy", time.Now().Unix()))
 		},
-		"a limit": func(_ *testing.T, _ *Runner, _ int64, a *Around) { a.Held = true },
-		"a pending reload": func(_ *testing.T, r *Runner, _ int64, _ *Around) {
-			stub(r).reloadPending = func() bool { return true }
-		},
+		"a limit": func(_ *testing.T, _ *Runner, _ int64, a *Around) { a.Held = "held" },
 		"a needs you": func(t *testing.T, r *Runner, id int64, _ *Around) {
 			t.Helper()
 			noErr(t, r.t.Problem(t.Context(), id, tracker.RolePatrol, "needs you: choose"))

@@ -70,7 +70,9 @@ func Waiting(ctx context.Context, q store.Querier) ([]Row, error) {
 
 	out := make([]Row, len(rows))
 	for i := range rows {
-		out[i] = Row(rows[i])
+		w := &rows[i]
+		out[i] = Row{ID: w.ID, Since: w.Since, Item: w.Item, Kind: w.Kind, ItemKind: w.ItemKind, Action: w.Action,
+			Sender: w.Sender, Task: w.Task, Offer: w.Offer}
 	}
 
 	return out, nil

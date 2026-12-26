@@ -9,8 +9,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"patrol/internal/machine"
+	"patrol/internal/paths"
 	"patrol/internal/proc"
+	"patrol/internal/store/storetest"
 	"patrol/internal/tracker"
 )
 
@@ -150,6 +154,60 @@ func TestChecksWallTriggerFiles(t *testing.T) {
 	}
 	if full != "m/internal/r" || !reflect.DeepEqual(deps, wantDeps) {
 		t.Errorf("deps of %s: %+v, want %+v", full, deps, wantDeps)
+	}
+}
+
+func TestChecksLowPower(t *testing.T) {
+	t.Parallel()
+
+	db, err := storetest.Open(t, &paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := machine.NewRepository(db)
+	// Step 1 has an on sample just before it, step 2 an off one, step 3 an unread one alone.
+	for at, on := range map[int64]*bool{970: new(true), 2010: new(false), 3010: nil} {
+		insertSample(t, repo, &machine.Sample{At: time.Unix(at, 0), LowPower: on})
+	}
+
+	steps := []tracker.Step{{Item: 3, Started: 3000, Ended: 3100}, {Item: 2, Started: 2000, Ended: 2100},
+		{Item: 1, Started: 1000, Ended: 1100}}
+
+	on, unread, err := lowPowerSteps(t.Context(), repo, steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(on, []bool{false, false, true}) || unread != 1 {
+		t.Fatalf("low power %v, %d unread", on, unread)
+	}
+
+	lines, medians, scripts := tracker.AggregateWall(steps)
+	for i := range lines {
+		lines[i].LowPower = on[i]
+	}
+
+	var wall, times strings.Builder
+
+	printWall(&wall, lines, medians, scripts, nil, 0, false, "")
+	printLowPowerUnread(&wall, unread, len(steps))
+	printLowPowerTimes(&times, steps, on, unread)
+
+	for line := range strings.SplitSeq(wall.String(), "\n") {
+		if strings.HasPrefix(line, "  #") && strings.HasSuffix(line, " low-power") != strings.HasPrefix(line, "  #1 ") {
+			t.Errorf("wall line marked wrong: %q", line)
+		}
+	}
+
+	for name, got := range map[string]string{"wall": wall.String(), "times": times.String()} {
+		if !strings.Contains(got, " 1 of 3 ") {
+			t.Errorf("%s does not count the unread step: %s", name, got)
+		}
+	}
+
+	if !strings.Contains(times.String(), ": #1\n") {
+		t.Errorf("times: %s", times.String())
 	}
 }
 

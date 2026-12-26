@@ -1,4 +1,4 @@
-import { Cat, FolderGit2, PawPrint, Ticket } from 'lucide-react'
+import { Cat, FolderGit2, ListChecks, PawPrint, Ticket } from 'lucide-react'
 
 import { memberOf } from '../lib/roster'
 import { featureIcon } from '../pages/patrol/feature-map'
@@ -11,6 +11,7 @@ import {
   memberRoute,
   PAGE_LABELS,
   pageRoute,
+  PLANS_ROUTE,
 } from '../pages/patrol/feature-pages'
 import { NAV, navIcon, navLabel } from './nav'
 
@@ -41,6 +42,7 @@ function patrolCrumbs(route: string[], board: Board | null): Crumb[] {
     if (page !== 'security') return [patrol, critters]
     return [patrol, critters, { label: memberLabel(name) ?? name, to: memberRoute(name), icon: Cat }]
   }
+  if (view === 'plans') return name ? [patrol, { label: 'Plans', to: PLANS_ROUTE, icon: ListChecks }] : [patrol]
   if (view === 'record') return [patrol]
   if (view !== 'feature' || !name) return []
   if (page === 'record') return [patrol, featureCrumb(name, board)]

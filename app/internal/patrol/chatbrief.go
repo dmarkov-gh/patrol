@@ -40,9 +40,9 @@ func (p *Patrol) chatBrief(ctx context.Context, agent string, run int64) (brief 
 	b.WriteString(chatActRules)
 
 	if leads {
-		b.WriteString(areabrief.LeaderRules + lb.Rules + areabrief.AnswerRules())
+		b.WriteString(areabrief.LeaderRules + lb.Rules + areabrief.LeaderIssuesRule() + areabrief.AnswerRules())
 	} else {
-		_, finding, _ := areabrief.RuleSet(&a, p.areaBrief().Targets(a.Agent))
+		_, finding, _ := areabrief.RuleSet(p.manifest, &a, p.areaBrief().Targets(a.Agent))
 		b.WriteString(finding + areabrief.AnswerRules())
 	}
 
@@ -84,12 +84,12 @@ func (p *Patrol) chatBrief(ctx context.Context, agent string, run int64) (brief 
 func (p *Patrol) briefQueued(ctx context.Context, b *strings.Builder, agent string) error {
 	runs := p.areaRuns()
 
-	people, failures, err := p.areaRunner().Waiting(ctx, runs, agent, false)
+	people, failures, hunts, err := p.areaRunner().Waiting(ctx, runs, agent, false)
 	if err != nil {
 		return err
 	}
 
-	if waiting := slices.Concat(people, failures); len(waiting) > 0 {
+	if waiting := slices.Concat(people, failures, hunts); len(waiting) > 0 {
 		b.WriteString("\nQueued messages, still waiting for your next run:\n")
 
 		for i := range waiting {

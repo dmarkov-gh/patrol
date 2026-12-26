@@ -46,7 +46,7 @@ type Ask struct {
 	// By is who answered, AuthorUser or AuthorDeputy, and Basis whose verdicts the deputy's answer rests on.
 	By    string   `json:"answered_by,omitempty"`
 	Basis []string `json:"basis,omitempty"`
-	// Findings are the notes a ship ask puts to the user's fix or accept pick, one each.
+	// Findings are the notes a ship or land ask puts to the user's fix or accept pick, one each.
 	Findings []contract.Finding `json:"findings,omitempty"`
 }
 
@@ -183,13 +183,15 @@ func switchOK(opts []Option, k int) bool {
 }
 
 // Answer records the user's option, with any text, on an open ask; it returns the option.
-func (s *Store) Answer(ctx context.Context, askID int64, key, text string) (Option, error) {
-	return s.AnswerPicked(ctx, askID, key, text, nil, nil)
+func (s *Store) Answer(ctx context.Context, askID int64, key, text string, files ...Files) (Option, error) {
+	return s.AnswerPicked(ctx, askID, key, text, nil, nil, files...)
 }
 
 // AnswerPicked is Answer that also journals the findings the user picked to fix and those accepted.
-func (s *Store) AnswerPicked(ctx context.Context, askID int64, key, text string, fixed, accepted []contract.Finding) (Option, error) {
-	return s.answer(ctx, askID, &answerOf{by: AuthorUser, key: key, text: text, fixed: fixed, accepted: accepted})
+func (s *Store) AnswerPicked(
+	ctx context.Context, askID int64, key, text string, fixed, accepted []contract.Finding, files ...Files,
+) (Option, error) {
+	return s.answer(ctx, askID, &answerOf{by: AuthorUser, key: key, text: text, fixed: fixed, accepted: accepted, files: files})
 }
 
 func (s *Store) answer(ctx context.Context, askID int64, a *answerOf) (Option, error) {
@@ -241,21 +243,31 @@ func (s *Store) answer(ctx context.Context, askID int64, a *answerOf) (Option, e
 			return err
 		}
 
-		if len(a.fixed)+len(a.accepted) > 0 {
-			err = t.log(ctx, EventFindings, a.by, item, 0, map[string]any{keyAsk: askID, "findings": a.accepted, "fix": a.fixed})
-			if err != nil {
-				return err
-			}
+		if ferr := t.logPicks(ctx, item, askID, a); ferr != nil {
+			return ferr
 		}
 
 		if rerr := t.replyAnswer(ctx, item, askID, &picked, a, text); rerr != nil {
 			return rerr
 		}
 
+		if ferr := t.attachReply(ctx, item, askID, a.files); ferr != nil {
+			return ferr
+		}
+
 		return t.handBack(ctx, item, askID, a.by, picked.Action, ref)
 	})
 
 	return picked, err
+}
+
+// logPicks journals the findings the answer picked to fix and those accepted.
+func (t *txn) logPicks(ctx context.Context, item, askID int64, a *answerOf) error {
+	if len(a.fixed)+len(a.accepted) == 0 {
+		return nil
+	}
+
+	return t.log(ctx, EventFindings, a.by, item, 0, map[string]any{keyAsk: askID, "findings": a.accepted, "fix": a.fixed})
 }
 
 func checkText(o *Option, text string) error {

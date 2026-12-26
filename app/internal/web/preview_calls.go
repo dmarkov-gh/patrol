@@ -100,7 +100,7 @@ func previewCalls(now int64) *CallPage {
 		{9 * minute, coder, gate.KindOther, "", "make check", gate.StatusOK, 65_000},
 		{12 * minute, coder, gate.KindGit, "lanes/i203", "git -C /work/lanes/i203 status --short", gate.StatusOK, 38},
 		{14 * minute, demo, gate.KindDatabase, "orders",
-			"local/bin/db orders 'SELECT id, status, created_at FROM orders WHERE status = 1 ORDER BY created_at DESC LIMIT 50'", gate.StatusOK, 1400},
+			"scripts/patrol db orders 'SELECT id, status, created_at FROM orders WHERE status = 1 ORDER BY created_at DESC LIMIT 50'", gate.StatusOK, 1400},
 		{19 * minute, demo, gate.KindLogs, "demo-stage", "kubectl -n demo-stage logs deploy/api --since=30m", gate.StatusInterrupted, 30_000},
 		{24 * minute, reviewer, gate.KindForge, "demo/api", "glab mr view 12 --repo demo/api", gate.StatusOK, 810},
 		{32 * minute, demo, "", "", "mcp__demo__jira_get_issue key=DEMO-101", gate.StatusOK, 640},
@@ -136,6 +136,10 @@ func previewCalls(now int64) *CallPage {
 
 		if r.ms > 0 {
 			c.RunMS = &r.ms
+		}
+
+		if strings.HasPrefix(r.command, "scripts/patrol db ") {
+			c.Query = previewCallQuery
 		}
 
 		page.Entries = append(page.Entries, c)

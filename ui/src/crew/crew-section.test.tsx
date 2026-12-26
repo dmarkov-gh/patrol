@@ -2,15 +2,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { frameBlock } from '../app/blocks'
+import { useKeyEcho, watchKeys } from '../app/key-echo'
 import { testBoard } from '../fixtures/test-board'
 import { stubLayout } from '../fixtures/test-layout'
 import { CrewSlot, HeroBand } from '../scene/hero'
-import { CrewMini } from './tiles'
 import { LayoutContext } from '../lib/panel'
 import { setTeam } from '../lib/roster'
-import { updateTrail } from '../lib/update-trail'
-import { freezeTrailClock } from '../test-clock'
-import { Crew, CREW_OFF, CREW_ON, CrewList } from './crew-section'
+import { Crew, CREW_OFF, CREW_ON, CrewList, StopBtn, stopOf } from './crew-section'
 import { crewEntries, featureOf } from './families'
 
 import type { FeatureRow } from '../api/web'
@@ -77,23 +75,36 @@ const entries = (): Entry[] => [
   },
 ]
 
-const stops = () => screen.queryAllByRole('button', { name: /^Stop / }).map(b => b.getAttribute('aria-label'))
+// Opens the card of the member `key`.
+const openCard = async (key: string) => {
+  const head = document.querySelector<HTMLElement>(`[data-crew-agent="${key}"]`)
+  if (head) fireEvent.click(head)
+  return screen.findByRole('menu')
+}
+const stopItem = (card: HTMLElement) => within(card).queryByRole('menuitem', { name: /Stop|click again/ })
 
 describe('the crew Stop', () => {
-  it.each(['pets', 'list'] as const)(
-    'shows on a running session but a rollout, an agent or a shell in %s mode',
-    mode => {
-      render(<CrewList entries={entries()} mode={mode} />)
-      expect(stops()).toEqual(['Stop AB-1', 'Stop AB-2', 'Stop item:7:coder:3'])
-    },
-  )
+  it('is in the card of a running session, not of a rollout, an agent, a shell or a parked chat', async () => {
+    render(<CrewList entries={entries()} />)
+    const stops: string[] = []
+    for (const e of entries()) {
+      const card = await openCard(e.key)
+      if (stopItem(card)) stops.push(e.key)
+      fireEvent.keyDown(card, { key: 'Escape', code: 'Escape' })
+    }
+    expect(stops).toEqual(['AB-1', 'AB-2', 'item:7:coder:3'])
+  })
 
-  it('sends session-stop for an on-call planner', async () => {
-    render(<CrewList entries={entries()} mode="pets" />)
-    const btn = screen.getByRole('button', { name: 'Stop AB-2' })
-    fireEvent.click(btn)
-    fireEvent.click(btn)
-    await waitFor(() => expect(runMock).toHaveBeenCalledWith('session-stop', { name: 'AB-2' }))
+  it.each([
+    ['an on-call planner', 'AB-2'],
+    ['a step', 'item:7:coder:3'],
+  ])('asks to confirm, then sends session-stop with the name of %s', async (_, name) => {
+    render(<CrewList entries={entries()} />)
+    const card = await openCard(name)
+    fireEvent.keyDown(card, { key: 'x', code: 'KeyX' })
+    expect(runMock).not.toHaveBeenCalled()
+    fireEvent.keyDown(card, { key: 'x', code: 'KeyX' })
+    await waitFor(() => expect(runMock).toHaveBeenCalledWith('session-stop', { name }))
   })
 
   describe('of a rollout', () => {
@@ -112,144 +123,33 @@ describe('the crew Stop', () => {
 
     it('sends rollout-stop with the row id when the row allows it', async () => {
       hold.rollouts = [row({ id: 4, can: {} }), row({ id: 5 })]
-      render(<CrewList entries={roll} mode="pets" />)
-      const btn = screen.getByRole('button', { name: 'Stop ' + rollout.name })
-      fireEvent.click(btn)
-      expect(btn.getAttribute('aria-label')).toContain('End the running check?')
-      fireEvent.click(btn)
+      render(<CrewList entries={roll} />)
+      const card = await openCard(rollout.name)
+      fireEvent.keyDown(card, { key: 'x', code: 'KeyX' })
+      fireEvent.keyDown(card, { key: 'x', code: 'KeyX' })
       await waitFor(() => expect(runMock).toHaveBeenCalledWith('rollout-stop', { id: 5 }))
     })
 
     it('has no Stop when the row does not allow it or is missing', () => {
-      hold.rollouts = [row({ can: {} })]
-      render(<CrewList entries={roll} mode="pets" />)
-      expect(stops()).toEqual([])
-      cleanup()
-      hold.rollouts = []
-      render(<CrewList entries={roll} mode="pets" />)
-      expect(stops()).toEqual([])
+      expect(stopOf(rollout, [row({ can: {} })])).toBeUndefined()
+      expect(stopOf(rollout, [])).toBeUndefined()
     })
   })
 
-  it('is absent in the mini mode', () => {
-    render(<CrewList entries={entries()} mode="mini" />)
-    expect(stops()).toEqual([])
-  })
-
-  it('asks to confirm, then sends session-stop with the name', async () => {
-    render(<CrewList entries={entries()} mode="pets" />)
-    const btn = screen.getByRole('button', { name: 'Stop item:7:coder:3' })
-    fireEvent.click(btn)
-    expect(runMock).not.toHaveBeenCalled()
-    expect(btn.getAttribute('aria-label')).toMatch(/^Confirm: /)
-    fireEvent.click(btn)
-    await waitFor(() => expect(runMock).toHaveBeenCalledWith('session-stop', { name: 'item:7:coder:3' }))
-  })
-
   it('says a planner stop ends it without saving', () => {
-    render(<CrewList entries={entries()} mode="pets" />)
-    const btn = screen.getByRole('button', { name: 'Stop AB-1' })
-    fireEvent.click(btn)
-    expect(btn.getAttribute('aria-label')).toContain('without saving')
+    expect(stopOf(planner, [])?.confirm).toContain('without saving')
   })
 
   it('is the kit size, untoned at rest and fail once armed', () => {
-    render(<CrewList entries={entries()} mode="pets" />)
+    const stop = stopOf(planner, [])
+    if (!stop) throw new Error('no stop')
+    render(<StopBtn stop={stop} />)
     const btn = screen.getByRole('button', { name: 'Stop AB-1' })
     expect(btn.className).toContain('h-7')
     expect(btn.className).not.toContain('t-fail')
     fireEvent.click(btn)
     expect(btn.className).toContain('t-fail')
     expect(btn.getAttribute('aria-label')).toMatch(/^Confirm: /)
-  })
-
-  it('leaves the age of a tile beside it', () => {
-    const s = { ...step, epoch: Math.floor(Date.now() / 1000) - 3600 }
-    render(<CrewList entries={[{ key: s.name, type: 'session', s }]} mode="pets" />)
-    const btn = screen.getByRole('button', { name: 'Stop item:7:coder:3' })
-    const tile = btn.closest('.tile')
-    expect(tile?.querySelector('time')?.textContent).toBe('1h')
-  })
-
-  it('keeps the state word whole beside it and shrinks the chip', () => {
-    render(<CrewList entries={[{ key: step.name, type: 'session', s: step }]} mode="pets" />)
-    const tile = screen.getByRole('button', { name: 'Stop item:7:coder:3' }).closest('.tile')
-    const chip = tile?.querySelector('.chip-t')
-    const word = chip?.nextElementSibling
-    expect(chip?.className).toContain('truncate')
-    expect(word?.textContent).toBeTruthy()
-    expect(word?.className).toContain('flex-none')
-    expect(word?.className).toContain('whitespace-nowrap')
-    expect(word?.className).not.toContain('truncate')
-  })
-
-  it('draws a planner tile without a chip and keeps the chip on its line', () => {
-    const entry: Entry[] = [{ key: planner.name, type: 'session', s: planner }]
-    const pets = render(<CrewList entries={entry} mode="pets" />)
-    const tile = screen.getByRole('button', { name: 'Stop AB-1' }).closest('.tile')
-    expect(tile?.querySelector('.chip-t')).toBeNull()
-    pets.unmount()
-    const list = render(<CrewList entries={entry} mode="list" />)
-    expect(list.container.querySelector('.chip-t')?.textContent).toBe('Planner')
-  })
-
-  it('names the profile on a chat tile, not on a step tile', () => {
-    const rows = [session('chat-1', 'chat', { profile: 'work' }), { ...step, profile: 'patrol' }]
-    render(<CrewList entries={rows.map((s): Entry => ({ key: s.name, type: 'session', s }))} mode="pets" />)
-    const tile = (name: string) => screen.getByRole('button', { name: `Stop ${name}` }).closest('.tile')
-    expect(tile('chat-1')?.textContent).toContain(' · work')
-    expect(tile('chat-1')?.querySelector('.chip-t')).toBeNull()
-    expect(tile('chat-1')?.querySelector('button[title$=" · work"]')).toBeTruthy()
-    expect(tile(step.name)?.textContent).not.toContain('patrol')
-    expect(tile(step.name)?.querySelector('.chip-t')).toBeTruthy()
-  })
-
-  it.each([
-    ['outside a hero band', undefined, 10],
-    ['in a hero band', null, 6],
-  ] as const)('folds the list %s', (_, slot, cap) => {
-    const many = Array.from({ length: 2 * cap + 1 }, (_, i): Entry => {
-      const s = session('AB-' + i, 'planner')
-      return { key: s.name, type: 'session', s }
-    })
-    render(
-      <CrewSlot.Provider value={slot}>
-        <CrewList entries={many} mode="list" />
-      </CrewSlot.Provider>,
-    )
-    expect(stops()).toHaveLength(cap)
-    const more = screen.getByRole('button', { name: `Show more ${cap + 1}` })
-    expect(more.className).not.toMatch(/\bpx-/)
-    fireEvent.click(more)
-    expect(stops()).toHaveLength(2 * cap)
-  })
-
-  it('draws only two rows and +N of a band crew at once', () => {
-    const real = window.getComputedStyle.bind(window)
-    const style = vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
-      const css = real(el, pseudo)
-      if (el.getAttribute('class')?.includes('auto-fill'))
-        Object.defineProperty(css, 'gridTemplateColumns', { value: '200px 200px' })
-      return css
-    })
-    const many = Array.from({ length: 10 }, (_, i): Entry => {
-      const s = session('AB-' + i, 'planner')
-      return { key: s.name, type: 'session', s }
-    })
-    render(
-      <CrewSlot.Provider value={null}>
-        <CrewList entries={many} mode="pets" />
-      </CrewSlot.Provider>,
-    )
-    style.mockRestore()
-    expect(stops()).toHaveLength(3)
-    expect(screen.getByText('+7')).toBeTruthy()
-  })
-
-  it('does not nest the buttons of a line', () => {
-    render(<CrewList entries={entries()} mode="list" />)
-    for (const btn of screen.getAllByRole('button', { name: /^Stop / }))
-      expect(btn.parentElement?.closest('button')).toBeNull()
   })
 })
 
@@ -284,6 +184,7 @@ describe('crewEntries', () => {
     session('ask:steward:5', 'step', { call: true }),
     session('ask:sage:6', 'step', { call: true }),
     session('ask:sage:7', 'step', { call: true, caller: 'area:keeper:2' }),
+    session('ask:lead:8', 'step', { call: true, caller: 'deputy' }),
   ]
   const rollouts: RolloutRow[] = [
     {
@@ -302,7 +203,8 @@ describe('crewEntries', () => {
   const AB1 = ['AB-1', 'ask:sage:2', 'item:7:coder:3', 'a1', 'sh1', 'ask:sage:3', 'chat-AB-1', 'rollout:svc:prod:v1']
 
   it('takes issue steps, steward runs and their asks on the steward', () => {
-    expect(keys({ kind: 'steward' })).toEqual(['item:3:reviewer:1', 'ask:sage:1', 'area:steward:1', 'ask:steward:5'])
+    const steward = ['item:3:reviewer:1', 'ask:sage:1', 'area:steward:1', 'ask:steward:5', 'ask:lead:8']
+    expect(keys({ kind: 'steward' })).toEqual(steward)
   })
 
   it('takes the planner, steps, research chat, rollout and their asks on task', () => {
@@ -390,26 +292,19 @@ describe('featureOf', () => {
     expect(below.map(e => featureOf({ ...e, parent: caller }, board))).toEqual(['tasks', 'tasks'])
   })
 
-  it('shows on the mini tip, the card, the pets tile and the list line', async () => {
+  it('shows on the head’s tip and the card', async () => {
     hold.features = experts
     const s = session('area:treasurer:2', 'step', { shells: [{ id: 'sh1', desc: 'make' }] })
     const both: Entry[] = [
       { key: s.name, type: 'session', s },
       { key: 'sh1', type: 'shell', sh: { id: 'sh1', desc: 'make' }, parent: s, issue: '' },
     ]
-    // jsdom lays nothing out, so the row is told how many heads to draw.
-    const mini = render(<CrewList entries={both} mode="mini" mini={{ heads: 2, onMore: () => {}, more: false }} />)
+    render(<CrewList entries={both} />)
     const [own, shell] = screen.getAllByRole('button')
     expect(own.title).toContain(' · costs · ')
     expect(shell.title).toBe('shell · costs · make')
     fireEvent.click(shell)
     expect(within(await screen.findByRole('menu')).getByText('costs')).toBeTruthy()
-    mini.unmount()
-    for (const mode of ['pets', 'list'] as const) {
-      const drawn = render(<CrewList entries={both} mode={mode} />)
-      expect(screen.getAllByText(/\bcosts\b/)).toHaveLength(2)
-      drawn.unmount()
-    }
   })
 })
 
@@ -419,7 +314,6 @@ describe('the Crew block', () => {
     expect(screen.getByText(CREW_OFF)).toBeTruthy()
     expect(screen.queryByText('Nobody is working here.')).toBeNull()
     expect(screen.queryByText(/steward/i)).toBeNull()
-    for (const name of ['Pets', 'List', 'Mini']) expect(screen.queryByLabelText(name)).toBeNull()
   })
 
   it('lights the bulb with the wall switch and puts it out again', () => {
@@ -434,34 +328,13 @@ describe('the Crew block', () => {
     expect(screen.getByText(CREW_OFF)).toBeTruthy()
   })
 
-  it('keeps the mode toggle when a session works', () => {
-    hold.sessions = [planner]
+  it('draws every head with more agents than fit one row, whatever `crew:mode` holds', () => {
+    localStorage.setItem('patrol:crew:mode', '"list"')
+    hold.sessions = Array.from({ length: 40 }, (_, i) => session('s' + i, 'step', { task: 'AB-1' }))
     render(<Crew scope={{ kind: 'task', key: 'AB-1' }} />)
-    for (const name of ['Pets', 'List', 'Mini']) expect(screen.getByLabelText(name)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Light switch' })).toBeNull()
-  })
-
-  it('drops the Crew label and keeps the toggle in one row in the mini mode', () => {
-    localStorage.setItem('patrol:crew:mode', JSON.stringify('mini'))
-    hold.sessions = [planner]
-    render(<Crew id="crew" scope={{ kind: 'task', key: 'AB-1' }} />)
+    expect(document.querySelectorAll('button[data-crew-agent]')).toHaveLength(40)
+    expect(screen.getAllByRole('button')).toHaveLength(40)
     expect(screen.queryByText('Crew')).toBeNull()
-    const toggle = screen.getByLabelText('Mini')
-    const critter = screen
-      .getAllByRole('button')
-      .find(b => !['Pets', 'List', 'Mini'].includes(b.getAttribute('aria-label') ?? ''))
-    const row = document.getElementById('crew')
-    if (!critter || !row) throw new Error('crew row or critter missing')
-    expect(row.className).toContain('flex')
-    expect(row.contains(toggle) && row.contains(critter)).toBe(true)
-    expect(row.children).toHaveLength(2)
-  })
-
-  it.each(['pets', 'list'])('keeps the Crew label in the %s mode', mode => {
-    localStorage.setItem('patrol:crew:mode', JSON.stringify(mode))
-    hold.sessions = [planner]
-    render(<Crew scope={{ kind: 'task', key: 'AB-1' }} />)
-    expect(screen.getByText('Crew')).toBeTruthy()
   })
 })
 
@@ -474,16 +347,18 @@ describe('a tap on a crew member', () => {
     issue: '7',
   })
   const own = (s: SessionRow): Entry => ({ key: s.name, type: 'session', s })
-  type Mode = 'pets' | 'list' | 'mini'
   // Taps the member and reads its card: the address of Open page and the labels of the actions.
-  const tap = async (e: Entry, mode: Mode = 'pets') => {
-    render(<CrewList entries={[e]} mode={mode} />)
+  const tap = async (e: Entry) => {
+    render(<CrewList entries={[e]} />)
     const btn = document.querySelector<HTMLElement>('[data-crew-agent]') ?? document.body
     fireEvent.click(btn)
     const card = await screen.findByRole('menu')
     const items = within(card).queryAllByRole('menuitem')
     const page = items.find(i => i.textContent?.includes('Open page'))?.getAttribute('href')
-    return { btn, card, page, has: (label: string) => items.some(i => i.textContent?.includes(label)) }
+    const facts = Object.fromEntries(
+      [...card.querySelectorAll('dt')].map(t => [t.textContent, t.nextElementSibling?.textContent]),
+    )
+    return { btn, card, page, facts, has: (label: string) => items.some(i => i.textContent?.includes(label)) }
   }
 
   it.each([
@@ -526,10 +401,10 @@ describe('a tap on a crew member', () => {
     expect((await tap(own(session('ask:sage:1', 'step', { call: true })))).page).toBe('#/team/sage')
   })
 
-  it.each(['pets', 'list', 'mini'] as const)('without a page or a tab offers neither in %s mode', async mode => {
+  it('without a page or a tab offers neither', async () => {
     const lone = session('ask:nobody:1', 'step', { call: true })
     for (const e of [own(lone), agent(lone), own(session('rollout:a:b:c', 'rollout', { call: true }))]) {
-      const card = await tap(e, mode)
+      const card = await tap(e)
       expect([card.page, card.has('Terminal')]).toEqual([undefined, false])
       expect(card.btn.getAttribute('aria-expanded')).toBe('true')
       cleanup()
@@ -537,12 +412,31 @@ describe('a tap on a crew member', () => {
   })
 
   it('shows its facts, and Terminal brings the tab forward and hands the focus back', async () => {
-    const { btn, card } = await tap(own(session('chat-1', 'chat', { model: 'opus', ctx: 55, tokens: 412_000 })))
-    for (const fact of ['opus', '412k', '55%']) expect(within(card).getByText(fact)).toBeTruthy()
+    const chat = session('chat-1', 'chat', { profile: 'work', model: 'opus', ctx: 55, tokens: 412_000 })
+    const { btn, card, facts } = await tap(own(chat))
+    expect(facts).toMatchObject({ state: 'asleep', profile: 'work', model: 'opus', tokens: '412k', context: '55%' })
+    expect(facts.role).toBeTruthy()
     fireEvent.keyDown(card, { key: 'е', code: 'KeyT' })
     expect(runMock).toHaveBeenCalledWith('focus', { name: 'chat-1' })
     expect(screen.queryByRole('menu')).toBeNull()
     expect(document.activeElement).toBe(btn)
+  })
+
+  it('names a step’s role and no profile, and a shell’s command where its name is not it', async () => {
+    const own7 = await tap(own({ ...step, profile: 'patrol' }))
+    expect(own7.facts.role).toBeTruthy()
+    expect(own7.facts.profile).toBeUndefined()
+    cleanup()
+    const shell = (desc: string): Entry => ({
+      key: 'sh1',
+      type: 'shell',
+      sh: { id: 'sh1', desc, cmd: 'make check' },
+      parent: step,
+      issue: '7',
+    })
+    expect((await tap(shell('make'))).facts).toMatchObject({ role: 'shell', command: 'make check' })
+    cleanup()
+    expect((await tap(shell('shell'))).facts.command).toBeUndefined()
   })
 
   it('stops the session on the second press only', async () => {
@@ -620,6 +514,8 @@ describe('the crew keys', () => {
     const card = await screen.findByRole('tooltip')
     const facts = () => [...card.querySelectorAll('dt')].map(t => [t.textContent, t.nextElementSibling?.textContent])
     expect(facts()).toEqual([
+      ['role', 'Planner'],
+      ['state', 'asleep'],
       ['feature', 'tasks'],
       ['model', 'opus'],
       ['tokens', '412k'],
@@ -629,7 +525,7 @@ describe('the crew keys', () => {
     press('ArrowRight')
     press('ArrowRight')
     expect(document.activeElement).toBe(second)
-    expect(screen.getByRole('tooltip').querySelector('dt')).toBeNull()
+    expect(screen.getByRole('tooltip').textContent).not.toContain('opus')
     press('ArrowUp')
     expect(document.activeElement).toBe(second)
     press('ArrowLeft')
@@ -638,14 +534,20 @@ describe('the crew keys', () => {
     expect(await screen.findByRole('menu')).toBeTruthy()
   })
 
-  it('leaves the arrows on the frame to the page and opens the crew’s settings on Space', async () => {
+  it('leaves the arrows on the frame to the page and answers Space with no action', () => {
     const root = draw()
+    onTestFinished(watchKeys(() => true))
+    const Echo = () => <output>{useKeyEcho()?.text}</output>
+    const echo = render(<Echo />)
     expect([press('ArrowDown'), press('ArrowRight')]).toEqual([true, true])
     expect(document.activeElement).toBe(root)
-    press('Space')
-    const menu = await screen.findByRole('menu', { name: 'Crew' })
-    fireEvent.keyDown(menu, { key: '2', code: 'Digit2' })
-    expect(localStorage.getItem('patrol:crew:mode')).toBe('"list"')
+    let kept = true
+    act(() => {
+      kept = press('Space')
+    })
+    expect(kept).toBe(false)
+    expect(echo.container.textContent).toBe('no action here')
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 
   it('steps a card with a held arrow and names Enter on an armed Stop', async () => {
@@ -663,35 +565,27 @@ describe('the crew keys', () => {
     ['its button', false],
     ['its open card', true],
   ])('frames the crew when the agent ends with the focus on %s, and its namesake opens nothing', async (_, open) => {
-    for (const mode of ['pets', 'list']) {
-      localStorage.setItem('patrol:crew:mode', JSON.stringify(mode))
-      draw()
-      act(() => agents()[0].focus())
-      if (open) {
-        fireEvent.click(agents()[0])
-        await screen.findByRole('menu')
-      }
-      const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockClear()
-      redraw([step])
-      await waitFor(() => expect(framed()).toBe('crew'))
-      expect(scroll).not.toHaveBeenCalled()
-      redraw([lead, step])
-      expect(screen.queryByRole('menu')).toBeNull()
-      expect(screen.queryByRole('tooltip')).toBeNull()
-      cleanup()
-      document.querySelector('[data-page-block="hero"]')?.remove()
+    draw()
+    act(() => agents()[0].focus())
+    if (open) {
+      fireEvent.click(agents()[0])
+      await screen.findByRole('menu')
     }
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockClear()
+    redraw([step])
+    await waitFor(() => expect(framed()).toBe('crew'))
+    expect(scroll).not.toHaveBeenCalled()
+    redraw([lead, step])
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 
   it.each([
     ['an agent', 'agent'],
     ['the frame', ''],
-    ['the settings', 'Space'],
   ])('frames the hero when the last agent leaves with the focus on %s', async (_, code) => {
     draw()
     if (code === 'agent') act(() => agents()[0].focus())
-    else if (code) press(code)
-    if (code === 'Space') await screen.findByRole('menu', { name: 'Crew' })
     const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockClear()
     redraw([])
     await waitFor(() => expect(framed()).toBe('hero'))
@@ -724,7 +618,7 @@ describe('the crew keys', () => {
   it('opens every agent of a folded hero from its +N and from Space on the frame', async () => {
     render(folded(6))
     const panel = () => document.querySelector<HTMLElement>('[data-hero-panel="crew"]')
-    const tiles = () => [...(panel()?.querySelectorAll<HTMLElement>('[data-crew-agent]') ?? [])]
+    const heads = () => [...(panel()?.querySelectorAll<HTMLElement>('[data-crew-agent]') ?? [])]
     onTestFinished(stubLayout())
     act(() => agents()[0].focus())
     press('ArrowDown')
@@ -732,9 +626,9 @@ describe('the crew keys', () => {
     const more = document.activeElement
     expect(more?.matches('[data-crew-more]')).toBe(true)
     if (more) fireEvent.click(more)
-    expect(tiles()).toHaveLength(6)
+    expect(heads()).toHaveLength(6)
     const walked = [0, 1, 2, 3, 4, 5].map(n => {
-      const on = tiles().findIndex(t => t === document.activeElement)
+      const on = heads().findIndex(t => t === document.activeElement)
       if (n < 5) press('ArrowDown')
       return on
     })
@@ -745,12 +639,8 @@ describe('the crew keys', () => {
 
     frameBlock('crew')
     press('Space')
-    const menu = await screen.findByRole('menu', { name: 'Crew' })
-    fireEvent.keyDown(menu, { key: '2', code: 'Digit2' })
-    expect(localStorage.getItem('patrol:crew:mode')).toBe('"list"')
-    press('Space')
     fireEvent.keyDown(await screen.findByRole('menu', { name: 'Crew' }), { key: 'Enter', code: 'Enter' })
-    expect(tiles()[0]).toBe(document.activeElement)
+    expect(heads()[0]).toBe(document.activeElement)
     press('KeyZ')
     expect(panel()).toBeNull()
     expect(framed()).toBe('crew')
@@ -760,16 +650,16 @@ describe('the crew keys', () => {
     render(folded(8))
     const more = document.querySelector<HTMLElement>('[data-crew-more]')
     if (more) fireEvent.click(more)
-    const tiles = [...document.querySelectorAll<HTMLElement>('[data-hero-panel="crew"] [data-crew-agent]')]
-    expect(tiles).toHaveLength(8)
+    const heads = [...document.querySelectorAll<HTMLElement>('[data-hero-panel="crew"] [data-crew-agent]')]
+    expect(heads).toHaveLength(8)
     const widths = [180, 20, 90, 30, 170, 60, 190, 40]
-    tiles.forEach((t, i) => {
+    heads.forEach((t, i) => {
       const box = new DOMRect((i % 3) * 200, Math.floor(i / 3) * 80, widths[i], 20)
       vi.spyOn(t, 'getBoundingClientRect').mockReturnValue(box)
     })
     const walk = (from: number, ...codes: string[]) => {
-      tiles[from].focus()
-      return codes.map(code => (press(code), tiles.findIndex(t => t === document.activeElement)))
+      heads[from].focus()
+      return codes.map(code => (press(code), heads.findIndex(t => t === document.activeElement)))
     }
     expect(walk(0, 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowDown')).toEqual([0, 3, 6, 6])
     expect(walk(2, 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowUp')).toEqual([5, 5, 2, 2])
@@ -780,16 +670,13 @@ describe('the crew keys', () => {
     [1280, 2],
     [1488, 4],
     [1728, 6],
-  ])('draws heads in a folded hero and keeps the mode, at %i px', (width, heads) => {
+  ])('draws heads and a +N in a folded hero, at %i px', (width, heads) => {
     const { innerWidth } = globalThis
     Reflect.set(globalThis, 'innerWidth', width)
-    localStorage.setItem('patrol:crew:mode', '"list"')
     const { rerender } = render(folded(9))
     const block = () => document.querySelector('[data-page-block="crew"]')
     expect(agents()).toHaveLength(heads)
     expect(screen.getByText('+' + (9 - heads)).title.split('\n')).toHaveLength(9 - heads)
-    expect(screen.queryByRole('button', { name: 'List' })).toBeNull()
-    expect(localStorage.getItem('patrol:crew:mode')).toBe('"list"')
     rerender(folded(0))
     expect(block()).toBeNull()
     Reflect.set(globalThis, 'innerWidth', innerWidth)
@@ -799,42 +686,5 @@ describe('the crew keys', () => {
     hold.sessions = [planner]
     render(<Crew scope={{ kind: 'task', key: 'AB-1' }} />)
     expect(document.querySelector('[data-page-block]')).toBeNull()
-  })
-})
-
-describe('CrewMini in the update trail', () => {
-  afterEach(() => vi.unstubAllGlobals())
-
-  const noted = (name: string) => Number(updateTrail().split(`${name}×`)[1]?.split(',')[0] ?? 0)
-
-  // Stubs ResizeObserver; the result runs every observer made.
-  const firingResize = () => {
-    const runs: (() => void)[] = []
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(run: () => void) {
-          runs.push(run)
-        }
-        observe() {}
-        disconnect() {}
-      },
-    )
-    return () => runs.forEach(run => run())
-  }
-
-  it('notes a changed fit only', () => {
-    freezeTrailClock()
-    const fire = firingResize()
-    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(100)
-    const before = noted('CrewMini')
-    render(<CrewMini items={[]} />)
-    expect(noted('CrewMini')).toBe(before + 1)
-    act(fire)
-    expect(noted('CrewMini')).toBe(before + 1)
-    width.mockReturnValue(300)
-    act(fire)
-    expect(noted('CrewMini')).toBe(before + 2)
-    width.mockRestore()
   })
 })

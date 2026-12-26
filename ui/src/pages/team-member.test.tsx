@@ -10,6 +10,7 @@ import { setTeam } from '../lib/roster'
 import { dropLocks } from '../ui/held'
 import { PageMenuContext } from '../ui/page-head'
 import { memberLine, MemberPage, MemberView, tabOfAnchor, type MemberData } from './team-member'
+import { MEMBER_TABS } from './team-route'
 
 import type { Run, StoredAsk } from '../api/area'
 import type { Member } from '../api/roster'
@@ -216,6 +217,7 @@ const data = (over: Partial<MemberData> = {}): MemberData => ({
   security: testBoard().security,
   rollouts: [],
   memory: [],
+  plans: [],
   ...over,
 })
 
@@ -824,6 +826,14 @@ describe('MemberView tabs', () => {
     })
     expect(tabNames()).toEqual(['Banter', 'Inbox', 'Jobs', 'Memory', 'Instructions', 'Pins', 'Prompt'])
     expect(tabNames()).not.toContain('Features')
+  })
+
+  it('draws the Plans tab only for an agent with plans', () => {
+    const { unmount } = view()
+    expect(tabNames()).not.toContain('Plans')
+    unmount()
+    view({ plans: [{ agent: 'keeper', slug: 'pond', state: 'open', closed: 0, total: 0, at: now, items: [] }] })
+    expect(tabNames().slice(0, 2)).toEqual(['Banter', 'Plans'])
   })
 
   it('lists the critter widget on the Pins tab, with a Pin icon and no trash', () => {
@@ -1687,6 +1697,14 @@ describe('MemberView panels', () => {
     expect(container.querySelector('#st-area-security a')?.getAttribute('href')).toBe(
       '#/patrol/critters/guard/security',
     )
+  })
+
+  it('opens the bug hunt from the hunt panel', () => {
+    const { container } = view({ m: withPanels('mechanic', ['hunt']), card: testArea('mechanic') })
+    expect(tabNames()).toEqual(['Banter', 'Pins', 'Bug hunt'])
+    openTab('Bug hunt')
+    expect(container.textContent).toContain('No hunt yet')
+    expect(MEMBER_TABS).toContain('hunt')
   })
 
   it('draws no panel the member does not hold', () => {

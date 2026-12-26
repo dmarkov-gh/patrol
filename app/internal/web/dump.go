@@ -51,10 +51,11 @@ type Dump struct {
 	Records       map[string]*RecordView       `json:"records,omitempty"`      // by table/id
 	RecordPages   map[string]*RecordPage       `json:"record_pages,omitempty"` // by table/id/in/src/col
 	Calls         *CallPage                    `json:"calls,omitempty"`        // the newest window
-	JobRuns       map[string]*jobrun.Page      `json:"job_runs,omitempty"`     // by job
-	CheckRuns     map[string]*CheckRunPage     `json:"check_runs,omitempty"`   // by check
-	Banter        map[string]*BanterPage       `json:"banter,omitempty"`       // by area/agent/before: the first two pages
-	Feeds         map[int64]*BanterFeed        `json:"feeds,omitempty"`        // by item
+	Plans         []Plan                       `json:"plans,omitempty"`
+	JobRuns       map[string]*jobrun.Page      `json:"job_runs,omitempty"`   // by job
+	CheckRuns     map[string]*CheckRunPage     `json:"check_runs,omitempty"` // by check
+	Banter        map[string]*BanterPage       `json:"banter,omitempty"`     // by area/agent/before: the first two pages
+	Feeds         map[int64]*BanterFeed        `json:"feeds,omitempty"`      // by item
 	Tables        []TableInfo                  `json:"tables,omitempty"`
 	TablePages    map[string]*TablePage        `json:"table_pages,omitempty"` // the first page by table
 	Runtime       *vitals.Reading              `json:"runtime,omitempty"`
@@ -306,6 +307,7 @@ func (s *Server) dumpBus(ctx context.Context, d *Dump, secs *[]Section) error {
 		{"event_records", s.dumpEventRecords},
 		// dumpJobRuns stops at a count of records, so these come after it.
 		{"calls", s.dumpCalls},
+		{"agent_plans", s.dumpPlans},
 		{"tables", s.dumpTables},
 		{"subscriptions", s.dumpSubscriptions},
 		{"sections", s.dumpSections},

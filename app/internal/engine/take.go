@@ -26,7 +26,7 @@ func (r *Engine) Bounded(ctx context.Context) (context.Context, context.CancelFu
 }
 
 // Limit is how many items of kind may have a step running at once, at least one.
-func (r *Engine) Limit(kind tracker.Kind) int { return max(r.KindSlots[kind], 1) }
+func (r *Engine) Limit(kind tracker.Kind) int { return max(r.Running().Slots[kind], 1) }
 
 // TakingOf counts the items of kind whose checkout is being created.
 func (r *Engine) TakingOf(kind tracker.Kind) int {

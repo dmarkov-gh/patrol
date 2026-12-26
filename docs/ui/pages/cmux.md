@@ -24,8 +24,8 @@ The JS sidebar patrol draws in cmux (`cmux/patrol.js`), one row per page.
   starts or stops the intake. At the right of Reviews stand `N new` and `N auto`.
 - A feature's rows form a block, a feature without rows has none. A block that starts with a leader has no head and
   stands above Chats, its rows indented under the leader; any other stands under its feature's name. A leader whose
-  intake is off or whose feature is not live stands alone. A feature the user hid has no block, its leader row included;
-  hidden tasks leave their chats' workspaces under Workspaces.
+  intake is off or whose feature is not live stands alone; a not-live one's shows no asks, held or item numbers. A
+  feature the user hid has no block, its leader row included; hidden tasks leave their chats' workspaces under Workspaces.
 - A review is a plain row: the title cut to 40 characters, `!IID REPO` and the status, the menu Copy ID.
 - The entries the user added from feature pages form one `Features` block after Chats and before the feature blocks, in
   the order added; with none there is no head. An entry is one or two lines: the dot, the title, at the right a count, a

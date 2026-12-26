@@ -27,6 +27,9 @@ const (
 	CheckLater  = tracker.CheckLater
 )
 
+// unpublishedDelay is the fallback of a check on an unpublished event, so a mistyped kind still gets checked.
+const unpublishedDelay = "168h"
+
 // StoredCheck is a check of an issue an agent runs once its bind and Delay are met; Due is 0 until the bind is.
 type StoredCheck struct {
 	ID      int64
@@ -93,7 +96,12 @@ func (r *Runs) AddItemCheck(ctx context.Context, item, run int64, agent string, 
 		dir = blocks.Commands[0].Dir
 	}
 
-	payload, err := json.Marshal(checkPayload{Bind: a.Bind, Delay: a.Delay, On: a.On, Approval: a.Approval})
+	delay := a.Delay
+	if delay == "" && a.On != nil && r.Published != nil && bus.CheckFilter(r.Published, a.On.Kind, a.On.Match) != nil {
+		delay = unpublishedDelay
+	}
+
+	payload, err := json.Marshal(checkPayload{Bind: a.Bind, Delay: delay, On: a.On, Approval: a.Approval})
 	if err != nil {
 		return 0, fmt.Errorf("check of #%d: %w", item, err)
 	}
@@ -251,13 +259,13 @@ func checkOn(a *tracker.StepAsk) error {
 	return nil
 }
 
-// checkEvent refuses `on` with a kind no feature publishes or a match key outside the kind's keys.
+// checkEvent refuses a malformed `on`; the issue may add its kind or keys, so publication is not checked.
 func (r *Runs) checkEvent(a *tracker.StepAsk) error {
 	if a.On == nil {
 		return nil
 	}
 
-	if err := bus.CheckFilter(r.Published, a.On.Kind, a.On.Match); err != nil {
+	if err := bus.CheckFilter(nil, a.On.Kind, a.On.Match); err != nil {
 		return fmt.Errorf("%w: %w", ErrAreas, err)
 	}
 
@@ -661,9 +669,17 @@ func checkMessage(c *StoredCheck) string {
 
 	fmt.Fprintf(&b, "\nRun it yourself, read-only, and answer in `checks` with `id` %d", c.ID)
 
-	if tracker.IsAfter(c.Bind) && c.Agent != tracker.RoleDesigner {
+	switch {
+	case !tracker.IsAfter(c.Bind):
+	case c.Agent == tracker.RoleDesigner:
+		b.WriteString("\nYour run cannot read patrol's live state: never answer `passed` on a part of the check that needs it.")
+	default:
+		b.WriteString("\nRead what patrol did without the live page: a job's runs with `scripts/patrol record rows job_run " +
+			"--where job=NAME --columns job,started,ended,status,error`, stored rows with `scripts/patrol record rows|show`, " +
+			"errors and refusals with `scripts/patrol log --level warn`.")
 		fmt.Fprintf(&b, "\nA browser look at the landed change goes to `scripts/patrol ask designer --issue %d -f FILE`, one "+
-			"issue per call; the call gets the page with the land and the page before it.", c.Item)
+			"issue per call; the call gets the page with the land and the page before it, on fixture data: it judges only "+
+			"how the change looks, never live state.", c.Item)
 	}
 
 	b.WriteString("\nOn `user`, put what the user must run in `command` and `dir`, else leave both empty; the check's is not copied.")

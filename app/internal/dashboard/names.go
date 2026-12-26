@@ -9,7 +9,7 @@ import (
 )
 
 // ShowRoute is the shape of a page route that show and page take.
-var ShowRoute = regexp.MustCompile(`^[A-Za-z0-9:._/-]*$`)
+var ShowRoute = regexp.MustCompile(`^[A-Za-z0-9:._/=&+%*-]*$`)
 
 type (
 	// JobClass and JobSpec are the features package's: the modules declare the jobs, not this package.

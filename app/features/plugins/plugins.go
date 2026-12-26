@@ -63,14 +63,12 @@ type Plugins struct {
 // New is the module over h, listing the marketplaces of c.
 func New(h Host, c *Config, d Deps) *Plugins { return &Plugins{h: h, c: c, d: d} }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return new(Section) },
-		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: JobPlugins, Rank: 90, Class: sdk.JobClassNetwork,
+		Jobs: []sdk.Job{{ID: JobPlugins, Rank: 90, Class: sdk.JobClassNetwork,
 			Every: time.Hour, Timeout: 2 * time.Minute,
-			Label: "Plugins", Refresh: true, Does: []string{"reads the marketplaces", "counts plugins behind"}})},
+			Label: "Plugins", Refresh: true, Does: []string{"reads the marketplaces", "counts plugins behind"}}},
 		Commands: []sdk.Command{sdk.PageCommand(sdk.CmdPlugins)},
 		Sections: []sdk.BoardSection{{Key: "plugins", Routes: []string{"patrol"}, Keeper: true}},
 	}

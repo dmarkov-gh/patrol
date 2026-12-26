@@ -18,7 +18,6 @@ var unjournaled = map[string]string{ //nolint:gosec // table names; G101 reads m
 	"disk_sample":      "derived: a log of disk samples",
 	"job_run":          "derived: a log of job runs",
 	"machine_proc":     "derived: a log of machine samples",
-	"machine_sample":   "derived: a log of machine samples",
 	"launch":           "derived: a log of launches",
 	"report_chat":      "derived: the conversation that wrote each report",
 	"account_limit":    "derived: a cache of the account's limit",
@@ -60,6 +59,8 @@ var unjournaled = map[string]string{ //nolint:gosec // table names; G101 reads m
 	"item_sweep":       "derived: a cache of a finished sweep",
 	"pin":              "derived: the page's pins, pushed to the board by the pins commands",
 	"pin_setting":      "derived: the pins block's place and fold",
+	"user_presence":    "derived: the beats of the page; what they start is journaled",
+	"hunt_file":        "derived: the files of a hunt, written with its hunt row, which journals",
 
 	"item":             "Go: tracker.txn.record",
 	"item_doc":         "Go: tracker.txn.record",
@@ -138,16 +139,19 @@ func TestStateTriggersJournal(t *testing.T) {
 			`UPDATE awake_mode SET at = 3 WHERE id = 1`,
 			`UPDATE awake_mode SET mode = '', until_at = 0, by = '', at = 9 WHERE id = 1`,
 		}, []string{"awake.mode user", "awake.mode user", "awake.mode patrol"}},
+		{"machine low power", []string{
+			`INSERT INTO machine_sample (at, low_power) VALUES (1, 0)`,
+			`INSERT INTO machine_sample (at, low_power) VALUES (2, 1)`,
+			`INSERT INTO machine_sample (at, low_power) VALUES (3, 1)`,
+			`INSERT INTO machine_sample (at) VALUES (4)`,
+			`INSERT INTO machine_sample (at, low_power) VALUES (5, 1)`,
+			`INSERT INTO machine_sample (at, low_power) VALUES (6, 0)`,
+		}, []string{"machine.low_power patrol", "machine.low_power patrol"}},
 		{"deputy level", []string{
 			`INSERT INTO deputy_level (id, level, by, at) VALUES (1, 2, 'user', 1)`,
 			`UPDATE deputy_level SET level = 0, at = 2 WHERE id = 1`,
 			`UPDATE deputy_level SET level = 0, at = 3 WHERE id = 1`,
 		}, []string{"deputy.level user", "deputy.level user"}},
-		{"deputy standing", []string{
-			`INSERT INTO deputy_standing (id, decision, by, at) VALUES (1, 'small lands go', 'user', 1)`,
-			`UPDATE deputy_standing SET ended = 2 WHERE id = 1`,
-			`UPDATE deputy_standing SET ended = 2 WHERE id = 1`,
-		}, []string{"deputy.standing user", "deputy.standing user"}},
 		{"deputy told", []string{
 			`INSERT INTO item (id, kind, category, origin, title, state, created, updated) VALUES (7, 'issue', 'bug', 'user', 'typo', 'new', 1, 1)`,
 			`INSERT INTO deputy_told (key, mode, item, act, outcome, at) VALUES ('stall', 'act', 7, 'retry', 'did', 1)`,
@@ -170,6 +174,17 @@ func TestStateTriggersJournal(t *testing.T) {
 			`UPDATE deputy_verdict SET matched = 1 WHERE id = 1`,
 			`UPDATE deputy_verdict SET matched = 1 WHERE id = 1`,
 		}, []string{"deputy.verdict deputy", "deputy.verdict deputy", "deputy.verdict deputy"}},
+		{"deputy summary", []string{
+			`INSERT INTO deputy_summary (id, since, until, cause, facts, started) VALUES (1, 1, 2, 'return', '[]', 2)`,
+			`UPDATE deputy_summary SET opening = 'x', ended = 3 WHERE id = 1`,
+			`UPDATE deputy_summary SET read_at = 4 WHERE id = 1`,
+			`UPDATE deputy_summary SET read_at = 5 WHERE id = 1`,
+		}, []string{"deputy.summary deputy", "deputy.summary deputy", "deputy.summary user"}},
+		{"hunt", []string{
+			`INSERT INTO hunt (id, at, head, message) VALUES (1, 1, 'abc', 5)`,
+			`UPDATE hunt SET ended = 2, result = 'clean' WHERE id = 1`,
+			`INSERT INTO hunt (id, at, head, message) VALUES (2, 3, 'abd', 6)`,
+		}, []string{"errors.hunt patrol", "errors.hunt patrol", "errors.hunt patrol"}},
 		{"review rule", []string{
 			`INSERT INTO review_rule (authors, repos, level, created) VALUES ('["ann"]', '[]', 'review', 1)`,
 			`UPDATE review_rule SET level = 'comment'`,

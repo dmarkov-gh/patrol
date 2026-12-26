@@ -477,8 +477,10 @@ func TestWireKeysSplitsGroupsAndDeputy(t *testing.T) {
 	dialogue := func(ask int64, why string) DeputyDialogue { return DeputyDialogue{Ask: ask, Why: why} }
 	decision := func(ask, id int64, act string) DeputyDecision { return DeputyDecision{Ask: ask, ID: id, Act: act} }
 	deputy := func(history []DeputyDialogue, decisions ...DeputyDecision) *DeputyBoard {
-		return &DeputyBoard{Level: "low", History: history, Decisions: decisions}
+		return &DeputyBoard{Level: "low", History: history, Decisions: decisions, Summaries: []DeputySummary{{ID: 8}, {ID: 7, Read: true}}}
 	}
+	read := deputy([]DeputyDialogue{dialogue(1, "a"), dialogue(2, "b")}, decision(4, 0, "a"), decision(0, 9, "b"))
+	read.Summaries[0].Read = true
 	split := func(g []TaskGroup, d *DeputyBoard) (keys, wire boardKeys) {
 		t.Helper()
 
@@ -539,6 +541,7 @@ func TestWireKeysSplitsGroupsAndDeputy(t *testing.T) {
 			[]string{"deputy/decisions/4"}, nil},
 		{"record changed", same, deputy(history, decided[0], decision(0, 9, "b2")),
 			[]string{"deputy/decisions/record-9"}, nil},
+		{"summary read", same, read, []string{"deputy/summaries/8"}, nil},
 	} {
 		_, cur := split(tc.groups, tc.deputy)
 
@@ -1099,6 +1102,114 @@ func TestHubPushSectionsRebuildsOnlyThoseKeys(t *testing.T) {
 
 		r.stop()
 	})
+}
+
+// A section whose Build fails or does not encode keeps its last value while the others go out, in a partial and a
+// full build; the hook hears the failure and the recovery once, and the failure builds nothing by itself.
+func TestHubFailedSectionKeepsItsValue(t *testing.T) {
+	t.Parallel()
+
+	for name, bad := range map[string]func() (any, error){
+		"error":       func() (any, error) { return nil, io.ErrUnexpectedEOF },
+		"unencodable": func() (any, error) { return make(chan int), nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				var (
+					failing           atomic.Bool
+					xBuilds, okBuilds atomic.Int64
+					mu                sync.Mutex
+					told              []string
+				)
+
+				all := []string{features.AllRoutes}
+				r := newBubbleRig(t, []features.BoardSection{
+					{Key: "x", Routes: all, Build: func(context.Context) (any, error) {
+						n := xBuilds.Add(1)
+
+						if failing.Load() {
+							return bad()
+						}
+
+						return n, nil
+					}},
+					{Key: "y", Routes: all, Build: func(context.Context) (any, error) { return okBuilds.Add(1), nil }},
+					{Key: "never", Routes: all, Build: func(context.Context) (any, error) { return bad() }},
+				})
+				r.s.OnSectionErr(func(key string, err error) {
+					mu.Lock()
+
+					told = append(told, fmt.Sprintf("%s %t", key, err != nil))
+					mu.Unlock()
+
+					r.s.Push()
+				})
+
+				check := func(step, x, y string) {
+					t.Helper()
+
+					time.Sleep(time.Minute)
+					synctest.Wait()
+
+					if r.key("x") != x || r.key("y") != y || r.key("never") != "" {
+						t.Errorf("%s: x %q y %q never %q, want x %q y %q", step, r.key("x"), r.key("y"), r.key("never"), x, y)
+					}
+				}
+
+				check("first build", "1", "1")
+				failing.Store(true)
+
+				// The partial build fails x, whose Push then makes every section once.
+				r.s.PushSections("x", "y")
+				check("partial build", "1", "3")
+
+				r.s.hub.subscribe([]string{"other"})
+				check("full build after a route change", "1", "4")
+
+				failing.Store(false)
+				r.s.PushSections("y")
+				check("recovery with another key's update", "6", "6")
+
+				if xBuilds.Load() != 6 {
+					t.Errorf("x built %d times, want 6", xBuilds.Load())
+				}
+
+				mu.Lock()
+				defer mu.Unlock()
+
+				if want := []string{"x true", "x false"}; !slices.Equal(told, want) {
+					t.Errorf("the hook heard %v, want %v", told, want)
+				}
+
+				r.stop()
+			})
+		})
+	}
+}
+
+// A section cancelled with its context is no failure: nothing is published and the build is made again.
+func TestHubFailedSectionCancelled(t *testing.T) {
+	t.Parallel()
+
+	s := seeded(t)
+	s.OnDashboard(func(Want) Dashboard { return Dashboard{} }, nil)
+	s.SetModules(nil, []features.BoardSection{{Key: "x", Routes: []string{features.AllRoutes},
+		Build: func(ctx context.Context) (any, error) { return nil, ctx.Err() }}})
+	s.OnSectionErr(func(key string, err error) { t.Errorf("the hook heard %s %v", key, err) })
+	s.hub.subscribe(nil)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	s.hub.build(ctx, nil)
+
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+
+	if s.hub.snap != nil || !s.hub.all {
+		t.Errorf("snapshot %v, all %v, want none and a build to make again", s.hub.snap, s.hub.all)
+	}
 }
 
 // A slow build says so once a minute with the count since the last line and the worst build's sections; a quick build

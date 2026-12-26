@@ -15,7 +15,6 @@ import { TabStrip } from '../../ui/tab-strip'
 import { Activity, useActivityCount } from './activity'
 import { TaskChains } from './chains'
 import { Files, listedFiles } from './files'
-import { PagePins } from '../../features/pins'
 import { EpicProgress, EpicTasks, PlannerHero, TaskTrack, PartCard } from '../../features/tasks'
 import { EpicRefLink } from '../../rows/task-row'
 import { openProposals } from '../../features/security'
@@ -188,7 +187,6 @@ export function TaskPage({ taskKey, tab: routeTab, sub }: { taskKey: string; tab
       <div className="flex min-w-0 flex-col gap-3">
         <TaskTrack t={t} taskKey={taskKey} parts={parts} />
         <PlannerHero t={t} taskKey={taskKey} parts={parts} />
-        <PagePins page="task" />
         <TaskMove t={t} taskKey={taskKey} detail={detail} chained onSent={reload} />
         <div className="flex flex-col empty:hidden">
           <NextBlock

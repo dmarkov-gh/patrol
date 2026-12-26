@@ -1,4 +1,4 @@
-import { ChevronsUpDown, List, Plus, Search } from 'lucide-react'
+import { ChevronsUpDown, Plus, Search } from 'lucide-react'
 import { Suspense, useState, type ReactNode } from 'react'
 
 import { WalkBar, type Walk } from '../../app/walk'
@@ -195,8 +195,8 @@ function DeskParts() {
   const [mode, setMode] = useState('epics')
   const modes = {
     items: [
-      { id: 'tasks', label: 'tasks', icon: <List className="size-3.5" /> },
-      { id: 'epics', label: 'epics', icon: <span aria-hidden>◆</span> },
+      { id: 'tasks', label: 'tasks' },
+      { id: 'epics', label: 'epics' },
     ],
     value: mode,
     key: 'e',

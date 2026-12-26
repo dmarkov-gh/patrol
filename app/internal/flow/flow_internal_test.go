@@ -4283,6 +4283,10 @@ func TestDecide(t *testing.T) {
 				t.Errorf("reason %q, next %+v; want one naming %q, next %+v", f.Reason, f.Next, c.fact, c.d)
 			}
 
+			if wait := c.effects.AskWait; wait != "" && f.Reason != wait {
+				t.Errorf("reason %q, want the ask's wording %q alone", f.Reason, wait)
+			}
+
 			if strings.Contains(f.Reason, reasonWaiting) || strings.Contains(f.Reason, reasonComment) {
 				t.Errorf("reason %q holds Next's internal wording", f.Reason)
 			}

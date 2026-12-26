@@ -112,6 +112,48 @@ exit 3
 	}
 }
 
+func TestLintScriptMemory(t *testing.T) {
+	t.Parallel()
+
+	needTools(t, "git", "zsh", "perl")
+
+	dir := t.TempDir()
+	copyRepoFile(t, dir, "scripts", "lint")
+	writeFile(t, filepath.Join(dir, "app", ".keep"), "")
+	gitInit(t, dir)
+
+	stubs := t.TempDir()
+	writeScript(t, filepath.Join(stubs, "go"), "#!/bin/sh\necho \"${GOMEMLIMIT-unset} $*\"\n")
+
+	base := append(envWithout("PATROL_MEMORY_GIB", "GOMEMLIMIT", "PATROL_CPUS", "GL_DEBUG", "PATH"),
+		"PATH="+stubs+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	for _, c := range []struct {
+		name, limit string
+		env         []string
+	}{
+		{"a number", "4GiB", []string{"PATROL_MEMORY_GIB=4"}},
+		{"unset", "unset", nil},
+		{"not a number", "unset", []string{"PATROL_MEMORY_GIB=4GiB"}},
+		{"zero", "unset", []string{"PATROL_MEMORY_GIB=0"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			cmd := exec.CommandContext(t.Context(), "zsh", "-f", filepath.Join(dir, "scripts", "lint"), "./x")
+
+			cmd.Env = append(slices.Clone(base), c.env...)
+
+			out, err := cmd.Output()
+			must(t, err)
+
+			if want := c.limit + " tool -modfile=../tools/go.mod golangci-lint run ./x\n"; string(out) != want {
+				t.Errorf("stdout %q, want %q", out, want)
+			}
+		})
+	}
+}
+
 func TestAppLintStreamsLint(t *testing.T) {
 	t.Parallel()
 

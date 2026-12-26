@@ -210,13 +210,15 @@ func (b *Board) loadRepeats(ctx context.Context, q store.Querier) error {
 		return fmt.Errorf("problems: %w", err)
 	}
 
-	// A user's retry without a text after a stopped step is the one patrol writes when it reruns that step.
-	b.retries, err = store.All(ctx, q, scan, `SELECT e.item, e.payload ->> 'step', count(*), min(e.at)
-		FROM event e JOIN item i ON i.id = e.item LEFT JOIN item_step s ON s.id = e.payload ->> 'after'
+	// Only failed rounds count, each once; a user's textless retry of a stopped one is patrol's own rerun.
+	b.retries, err = store.All(ctx, q, scan, `SELECT e.item, e.payload ->> 'step', count(DISTINCT s.id), min(e.at)
+		FROM event e JOIN item i ON i.id = e.item JOIN item_step s ON s.id = (SELECT max(r.id) FROM item_step r
+			WHERE r.item = e.item AND r.step = e.payload ->> 'step' AND r.id <= e.payload ->> 'after')
 		WHERE i.kind = ? AND i.state IN (SELECT value FROM json_each(?)) AND e.kind = ? AND e.actor IN (?, ?)
-			AND NOT (e.actor = ? AND coalesce(e.payload ->> 'text', '') = '' AND coalesce(s.result, '') = ?)
+			AND s.result IN (?, ?, ?, ?) AND NOT (e.actor = ? AND coalesce(e.payload ->> 'text', '') = '' AND s.result = ?)
 		GROUP BY 1, 2 ORDER BY 1, min(e.seq)`,
-		b.kind, open, tracker.EventRetried, tracker.AuthorUser, b.leader, tracker.AuthorUser, tracker.ResStopped)
+		b.kind, open, tracker.EventRetried, tracker.AuthorUser, b.leader,
+		tracker.ResFailed, tracker.ResBlocked, tracker.ResLost, tracker.ResStopped, tracker.AuthorUser, tracker.ResStopped)
 	if err != nil {
 		return fmt.Errorf("retries: %w", err)
 	}

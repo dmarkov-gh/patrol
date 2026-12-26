@@ -129,7 +129,7 @@ func TestTimedOutKeepsInner(t *testing.T) {
 		t.Fatalf("network = %q", slow)
 	}
 
-	answered := timedOut(errors.Join(inner, errAnswered), true, time.Minute)
+	answered := timedOut(errors.Join(inner, dispatch.ErrAnswered), true, time.Minute)
 	if errors.Is(answered, errNoAnswer) || !strings.Contains(answered.Error(), "first line") {
 		t.Fatalf("answered = %q", answered)
 	}

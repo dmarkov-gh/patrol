@@ -2648,6 +2648,7 @@ func TestProposalApplyIsTheUsers(t *testing.T) {
 	t.Parallel()
 
 	for _, cmd := range []string{"scripts/patrol proposal apply 3", "scripts/patrol -c x.yml proposal apply 3",
+		"scripts/patrol send config-set issues.parallel HASH 3", "scripts/patrol send config-set issues.parallel HASH",
 		"scripts/patrol send proposal-apply 3 HASH", "scripts/patrol send proposal-reject 3", "scripts/patrol send ship 4", "scripts/patrol send post 4 yes", "scripts/patrol send intake steward on",
 		"scripts/patrol power on docker", "scripts/patrol power start kind", "scripts/patrol send power on kind",
 		"scripts/patrol send power stop docker", "scripts/patrol kind start", "scripts/patrol kind stop",
@@ -4595,6 +4596,36 @@ func TestStepEnvPrefixedNonPatrol(t *testing.T) {
 					t.Errorf("%s in %s env: %q got %+v, want deny %v with %q", role, name, c.cmd, d, c.deny, c.reason)
 				}
 			}
+		}
+	}
+}
+
+func TestCoderPreviewServeHint(t *testing.T) {
+	t.Parallel()
+
+	env := testEnv(t)
+	part := env
+	part.Worktree = "/w/i5"
+	serve := "scripts/patrol preview serve --beside --for 15m"
+
+	d := judgeCall(serve, "item:5:coder:1", env)
+	for _, want := range []string{"make -C W preview-lane ADDR=", "scripts/patrol cmux repl url"} {
+		if d.Verdict != Deny || !strings.Contains(d.Reason, want) {
+			t.Errorf("coder %q got %+v, want deny naming %q", serve, d, want)
+		}
+	}
+
+	for _, c := range []struct {
+		role, cmd string
+		env       Env
+	}{
+		{"coder", "scripts/patrol issue close 1", env},
+		{"reviewer", serve, env},
+		{"coder", serve, part},
+	} {
+		d := judgeCall(c.cmd, "item:5:"+c.role+":1", c.env)
+		if d.Verdict != Deny || d.Reason != stepVerbMsg(testRoles, c.role, c.env.Worktree) {
+			t.Errorf("%s %q in %q got %+v", c.role, c.cmd, c.env.Worktree, d)
 		}
 	}
 }

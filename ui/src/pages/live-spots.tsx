@@ -17,15 +17,17 @@ import { motion, useReducedMotion } from 'motion/react'
 
 import { rolloutLive } from '../scene/acts'
 import { type DevkubeRow } from '../lib/devkube'
+import { roleInfo } from '../lib/registry'
 import { isLive } from '../lib/release'
 import { useReactionFlash } from '../live/reactions'
+import { Critter, sessionCritter, stepOf } from '../scene/critter'
 import { SPOT_KINDS, spotOf } from '../scene/spot-kinds'
 import { aloneFit, LINES, Lines, Spot, useSpotRoom, type GridSpot, type SpotChip } from '../scene/spots'
-import { useNow, usePageClock } from '../lib/store'
+import { useLoadedBoard, useNow, usePageClock } from '../lib/store'
 import { ageOf } from '../ui/marks'
 
 import type { DeliveryRow, MREventRow } from '../api/web'
-import type { Board, CommandAct, MRRow, ReleaseRow, RolloutRow, TalkRow, TaskRow } from '../lib/types'
+import type { Board, CommandAct, MRRow, ReleaseRow, RolloutRow, SessionRow, TalkRow, TaskRow } from '../lib/types'
 
 const CHIPS = 4
 const CHIP_LINE = 18
@@ -186,10 +188,10 @@ export function DeliveriesSpot({ rows, wide }: { rows: DeliveryRow[]; wide?: boo
           if (!r.ended) {
             return {
               key: String(r.id),
-              text: [r.recipient, r.transport, ageOf(r.at, now)].join(' · '),
-              go: r.transport === 'delivered',
+              text: [r.recipient, r.held ? 'waits for limit' : r.transport, ageOf(r.at, now)].join(' · '),
+              go: !r.held && r.transport === 'delivered',
               fail: r.stuck,
-              tip,
+              tip: r.held ? `${tip} · ${r.held}` : tip,
             }
           }
           const failed = r.transport === 'failed'
@@ -365,6 +367,30 @@ export function TalkSpot({
         current
       )}
     </Spot>
+  )
+}
+
+const TALK_S = 180
+
+// A session at work on an item: its critter, role and act line, then its recent talk with patrol.
+// `talkOnly` stands above the session's calls: the talk alone, and only one holding a message.
+export function DoerTalk({ s, line, talkOnly }: { s: SessionRow; line?: string; talkOnly?: boolean }) {
+  const b = useLoadedBoard()
+  const now = useNow(5000) / 1000
+  const role = stepOf(s)?.role ?? ''
+  const label = roleInfo(role)?.label || role
+  const { kind, name } = sessionCritter(s)
+  const talk = (b.talk ?? []).filter(r => r.session === s.name && now - r.at < TALK_S)
+  if (talkOnly) return talk.some(r => r.in) ? <TalkSpot rows={talk} head={label || undefined} /> : null
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 items-center gap-2 text-12h">
+        <Critter kind={kind} name={name} mood={s.busy ? 'busy' : 'idle'} size={24} />
+        <span className="flex-none font-medium">{label}</span>
+        <span className="min-w-0 break-words text-mute">{line ?? (s.busy ? 'at work' : 'waits')}</span>
+      </div>
+      {talk.length > 0 && <TalkSpot rows={talk} head={label || undefined} />}
+    </div>
   )
 }
 

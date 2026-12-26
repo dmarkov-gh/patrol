@@ -23,6 +23,8 @@ const (
 	Steward = tracker.RoleSteward
 	Guard   = "guard"
 	Sage    = tracker.RoleSage
+	// Self is the deputy judging in its own run.
+	Self = tracker.AuthorDeputy
 )
 
 const (
@@ -111,10 +113,12 @@ func Decide(f *Facts) Rule {
 			return users("the mockup ask has no shots")
 		}
 
-		return only(f, Rule{Level: levelSage, By: []string{Sage}}, tracker.ActApprove, tracker.ActReply)
+		return only(f, Rule{Level: levelSage, By: []string{Self}}, tracker.ActApprove, tracker.ActReply)
 	case flow.AskCap:
 		return only(f, Rule{Level: levelSage, By: []string{Sage}}, tracker.ActContinue)
-	case flow.AskWontfix, flow.AskTriage, AskStuck:
+	case flow.AskWontfix, flow.AskTriage:
+		return users("only you close an issue or keep it open")
+	case AskStuck:
 		return only(f, Rule{Level: levelSage, By: []string{Sage}}, tracker.ActReply)
 	}
 
@@ -213,11 +217,29 @@ func landBars(f *Facts) string {
 		switch r.Kind {
 		case flow.ReasonProtected, flow.ReasonRisky, flow.ReasonPlain, flow.ReasonReload, flow.ReasonMockup, flow.ReasonRemoved:
 		default:
-			return "its tap reason " + r.Kind + " is the user's"
+			return tapWhy(r.Kind)
 		}
 	}
 
 	return ""
+}
+
+// tapWhy words a tap reason that makes the land the user's.
+func tapWhy(kind string) string {
+	switch kind {
+	case flow.ReasonGateReplay:
+		return "the change touches the gate, changes its verdicts or its replay failed, so only you land it"
+	case flow.ReasonUnasked:
+		return "it takes out something the issue did not ask to"
+	case flow.ReasonAccepted:
+		return "it skipped to Land past review findings"
+	case flow.ReasonLandTap:
+		return "the issue lands only on your approval"
+	case flow.ReasonUnmet:
+		return "not every done-when line is met"
+	default:
+		return "only you may land it"
+	}
 }
 
 // classOf is who judges a changed path: Guard, Sage or "" for nobody; why is set on the user's own path.
@@ -283,9 +305,10 @@ func migration(p string) bool {
 	return len(p) >= len(migrationsDir) && strings.EqualFold(p[:len(migrationsDir)], migrationsDir)
 }
 
-// toldApprover says p holds what an approver is told.
+// toldApprover says p holds what an approver is told or what picks it.
 func toldApprover(p string) bool {
-	return slices.ContainsFunc([]string{"app/internal/issueflow/prompt.go", "app/internal/area/check.go", "docs/architecture.md"},
+	return slices.ContainsFunc([]string{"app/internal/issueflow/prompt.go", "app/internal/area/check.go", "docs/architecture.md",
+		"app/internal/instruction/instruction.go", "app/internal/instruction/target.go"},
 		func(file string) bool { return strings.EqualFold(p, file) })
 }
 

@@ -71,8 +71,7 @@ describe('patrolRoute', () => {
     expect(route('patrol/area/guard/security')).toEqual(member('guard', 'security'))
   })
 
-  it('sends the old config, instructions and repos routes to their feature pages', () => {
-    expect(route('patrol/config')).toEqual(['patrol', 'feature', 'app', 'config'])
+  it('sends the old instructions and repos routes to their feature pages', () => {
     expect(route('patrol/instructions')).toEqual(['patrol', 'feature', 'prompts', 'instructions'])
     expect(route('patrol/repos')).toEqual(['patrol', 'feature', 'repositories', 'list'])
     expect(route('patrol/repos/group/pictures')).toEqual([
@@ -152,6 +151,27 @@ describe('patrolRoute', () => {
   it('keeps Critters and a member inside Patrol, cutting a deeper route', () => {
     expect(route('patrol/critters')).toEqual(CRITTERS)
     expect(route('patrol/critters/designer')).toEqual(member('designer'))
+  })
+
+  it('keeps the plans, one plan by its agent and slug and a plan of a member, cutting a deeper route', () => {
+    const plans = ['patrol', 'plans']
+    expect(route('patrol/plans')).toEqual(plans)
+    expect(route('patrol/plans/guard')).toEqual(plans)
+    expect(route('patrol/plans/guard/pond/x')).toEqual([...plans, 'guard', 'pond'])
+    expect(teamRoute(['critters', 'guard', 'plans', 'pond', 'x'])).toEqual(member('guard', 'plans', 'pond'))
+  })
+
+  it('keeps a Settings section and cuts an unknown one', () => {
+    const settings = ['patrol', 'settings']
+    expect(route('patrol/settings')).toEqual(settings)
+    expect(route('patrol/settings/text-size/x')).toEqual([...settings, 'text-size'])
+    expect(route('patrol/settings/more')).toEqual(settings)
+  })
+
+  it('keeps Config and a group of it, cutting a deeper route', () => {
+    expect(route('patrol/config')).toEqual(['patrol', 'config'])
+    expect(route('patrol/config/kube')).toEqual(['patrol', 'config', 'kube'])
+    expect(route('patrol/config/kube/x')).toEqual(['patrol', 'config', 'kube'])
   })
 
   it('sends the old Features page to the expanded Engine', () => {

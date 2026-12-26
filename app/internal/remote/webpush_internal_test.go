@@ -3,9 +3,12 @@ package remote
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -90,6 +93,60 @@ func (f *fakeApple) count() int {
 	defer f.mu.Unlock()
 
 	return len(f.got)
+}
+
+// lastMessage is the last push's message, decrypted with the private key of the RFC 8291 subscription.
+func (f *fakeApple) lastMessage(t *testing.T) []byte {
+	t.Helper()
+
+	f.mu.Lock()
+	body := f.got[len(f.got)-1].body
+	f.mu.Unlock()
+
+	ua, err := ecdh.P256().NewPrivateKey(unbase64(t, "q1dXpw3UpT5VOmu_cf_v6ih07Aems3njxI-JWgLcM94"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The header is the salt, the record size, the key id's length and the sender's public key.
+	salt, sender, sealed := body[:16], body[21:21+int(body[20])], body[21+int(body[20]):]
+
+	as, err := ecdh.P256().NewPublicKey(sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secret, err := ua.ECDH(as)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	derive := func(secret, salt []byte, info string, n int) []byte {
+		out, derr := hkdf.Key(sha256.New, secret, salt, info, n)
+		if derr != nil {
+			t.Fatal(derr)
+		}
+
+		return out
+	}
+	ikm := derive(secret, unbase64(t, rfcAuth), "WebPush: info\x00"+string(ua.PublicKey().Bytes())+string(sender), 32)
+
+	block, err := aes.NewCipher(derive(ikm, salt, "Content-Encoding: aes128gcm\x00", 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plain, err := gcm.Open(nil, derive(ikm, salt, "Content-Encoding: nonce\x00", 12), sealed, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return plain[:bytes.LastIndexByte(plain, 2)]
 }
 
 func TestEncryptPushRFC8291(t *testing.T) {

@@ -155,8 +155,6 @@ func New(h Host, c *Config) *Store {
 	return s
 }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // sections are the keeper-moved board keys the patrol and disk pages read.
 func sections(keys ...string) []sdk.BoardSection {
 	out := make([]sdk.BoardSection, 0, len(keys))
@@ -171,27 +169,27 @@ func sections(keys ...string) []sdk.BoardSection {
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
-			job(&sdk.JobSpec{ID: JobStorePrune, Rank: 230, Class: sdk.JobClassLocal,
+			{ID: JobStorePrune, Rank: 230, Class: sdk.JobClassLocal,
 				Every: 10 * time.Minute, Timeout: 30 * time.Second,
 				Label: "Store prune",
 				Does: []string{"removes old make copies", "keeps what a run still uses", "drops old call rows",
-					"drops old disk samples", "compacts the database", "packs the loose git objects"}}),
-			job(&sdk.JobSpec{ID: JobBackupDB, Rank: 240, Class: sdk.JobClassLocal,
+					"drops old disk samples", "compacts the database", "packs the loose git objects"}},
+			{ID: JobBackupDB, Rank: 240, Class: sdk.JobClassLocal,
 				Every: time.Hour, Timeout: 2 * time.Minute,
 				Label: "Backup",
-				Does:  []string{"copies the database daily", "keeps the last 7 copies"}}),
-			job(&sdk.JobSpec{ID: JobDiskSample, Rank: 250, Class: sdk.JobClassLocal,
+				Does:  []string{"copies the database daily", "keeps the last 7 copies"}},
+			{ID: JobDiskSample, Rank: 250, Class: sdk.JobClassLocal,
 				Every: time.Hour, Timeout: 5 * time.Minute,
 				Label: "Disk",
-				Does:  []string{"measures file classes", "drops old samples"}}),
-			job(&sdk.JobSpec{ID: JobDiskFree, Rank: 350, Class: sdk.JobClassLocal,
+				Does:  []string{"measures file classes", "drops old samples"}},
+			{ID: JobDiskFree, Rank: 350, Class: sdk.JobClassLocal,
 				Every: time.Minute, Timeout: 10 * time.Second,
 				Label: "Disk free",
-				Does:  []string{"reads the free share of the disk", "holds new work when it is low"}}),
-			job(&sdk.JobSpec{ID: JobCacheClean, Rank: 360, Class: sdk.JobClassLocal,
+				Does:  []string{"reads the free share of the disk", "holds new work when it is low"}},
+			{ID: JobCacheClean, Rank: 360, Class: sdk.JobClassLocal,
 				Every: time.Hour, Timeout: 30 * time.Minute,
 				Label: "Cache clean",
-				Does:  []string{"empties a cache past its budget", "trims a Go cache past its budget", "leaves report-only classes"}}),
+				Does:  []string{"empties a cache past its budget", "trims a Go cache past its budget", "leaves report-only classes"}},
 		},
 		Reclaim: []sdk.Reclaim{
 			{Class: classMakeCopies, What: "copies a make run left", Owns: sdk.Owned{Entries: []string{"shared/make"}}},

@@ -38,6 +38,8 @@ type Registry struct {
 const StageLand = "land"
 
 func Reg() Registry {
+	const answering = "answering"
+
 	roles := []RoleInfo{
 		{Key: RoleSteward, Label: "Steward", Verb: "triaging"},
 		{Key: RoleLead, Label: "Lead", Expert: true, Stage: StepPlan, Verb: "grooming"},
@@ -46,7 +48,8 @@ func Reg() Registry {
 		{Key: RoleReviewer, Label: "Reviewer", Stage: StepReview, Verb: "reviewing"},
 		{Key: RoleTester, Label: "Test", Stage: StepTest, Verb: "testing the branch"},
 		{Key: RoleDesigner, Label: "Designer", Expert: true, Stage: StepDesign, Verb: "design review"},
-		{Key: RoleSage, Label: "Sage", Expert: true, Verb: "answering"},
+		{Key: RoleSage, Label: "Sage", Expert: true, Verb: answering},
+		{Key: AuthorDeputy, Label: "Deputy", Verb: answering},
 		{Key: RoleForeman, Label: "Foreman", Verb: "shipping"},
 		{Key: RoleInspector, Label: "Inspector", Verb: "inspecting"},
 		{Key: RoleEditor, Label: "Editor", Verb: "drafting"},

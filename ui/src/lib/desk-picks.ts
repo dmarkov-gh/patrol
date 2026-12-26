@@ -11,6 +11,9 @@ export function keepPicks(prefix: string, picks: Record<string, DeskPick>) {
 
 const PATH_ROW = 'path-row:'
 
+// The prefix of Patrol's desk.
+export const PATROL_DESK = 'desk:patrol:'
+
 // The row of a desk that leads into a path of columns, which the desk opens on until another one is picked.
 export const pathRow = (prefix: string): string | undefined => sessionStorage.getItem(PATH_ROW + prefix) ?? undefined
 

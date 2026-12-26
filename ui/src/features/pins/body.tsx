@@ -278,7 +278,12 @@ export function PinFace({ pin, menu }: { pin: PinView; menu?: boolean }) {
   const s = spanOf(pin)
   if (bareOf(s))
     return (
-      <span className="flex min-h-0 min-w-0 flex-1 items-center justify-center self-stretch [&>svg]:max-h-full [&>svg]:w-auto">
+      <span
+        className={clsx(
+          'flex min-h-0 min-w-0 flex-1 items-center justify-center self-stretch [&>svg]:max-h-full [&>svg]:w-auto',
+          menu && critterOf(pin) && '-mb-1 pt-2', // the head clears the ⋯ in the corner
+        )}
+      >
         <Bare p={pin} s={s} menu={menu} />
       </span>
     )

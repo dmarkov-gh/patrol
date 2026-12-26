@@ -41,6 +41,12 @@ describe('StageTrack', () => {
     expect(container.querySelector('[title="code"] span.bg-you')).toBeTruthy()
   })
 
+  it('marks a judged question with the deputy, not the “?”', () => {
+    const { container } = render(<StageTrack t={track({ tone: 'you', asks: true, judged: true })} />)
+    expect(container.querySelector('.deputy-mark')).toBeTruthy()
+    expect(container.querySelector('[aria-label="asks you"]')).toBeNull()
+  })
+
   it('lets the lines of a long route shrink to nothing so the steps stay in the track', () => {
     const long = Array.from({ length: 15 }, (_, n) => `step${n}`)
     const { container } = render(<StageTrack t={{ steps: long, at: 3 }} />)

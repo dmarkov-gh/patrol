@@ -5,6 +5,7 @@ import clsx from 'clsx'
 
 import { Cmd, phoneWhy } from '../../sdk'
 import { SEG_BOX, segCls } from '../../sdk/patrol'
+import { Holders } from './holders'
 
 import type { AwakeView } from '../../sdk'
 
@@ -32,6 +33,14 @@ const MODE_LINE: Record<Mode, string> = {
 
 const modeOf = (m?: string): Mode => (m === 'system' || m === 'display' ? m : 'off')
 
+// With the mode off the Mac sleeps as usual only when a good reading shows no holder.
+function offLine(view: AwakeView | undefined): string {
+  const kinds = (view?.holders ?? []).flatMap(h => h.kinds)
+  if (kinds.some(k => k !== 'PreventUserIdleDisplaySleep')) return 'Mac is kept awake'
+  if (kinds.length) return 'Screen is kept on'
+  return view?.at && !view.error ? MODE_LINE.off : 'Awake mode off'
+}
+
 const hourMinute = (epoch: number) =>
   new Date(epoch * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
@@ -54,7 +63,8 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-// The Mac's lock and screen and the user's awake mode with its end; `waits` are the features held while it is locked.
+// The Mac's lock and screen, what keeps it awake and the user's awake mode with its end; `waits` are the features held
+// while it is locked.
 export function Mac({ view, waits }: { view: AwakeView | undefined; waits: string[] }) {
   const mode = modeOf(view?.mode)
   const [picked, setPicked] = useState<Hours>()
@@ -68,6 +78,7 @@ export function Mac({ view, waits }: { view: AwakeView | undefined; waits: strin
           <span className="text-mute"> · {view?.display_off ? 'screen off' : 'screen on'}</span>
         </p>
         {waits.length > 0 && <p className="text-12h text-mute">While the Mac is locked, {waits.join(', ')} wait.</p>}
+        <Holders view={view} />
       </div>
       <div className="flex min-w-0 flex-col gap-2">
         <Row label="Awake">
@@ -97,7 +108,7 @@ export function Mac({ view, waits }: { view: AwakeView | undefined; waits: strin
           ))}
         </Row>
         <p className="text-12h text-mute" data-mode>
-          {MODE_LINE[mode]}
+          {mode === 'off' ? offLine(view) : MODE_LINE[mode]}
           {mode !== 'off' && view?.until ? ' · until ' + hourMinute(view.until) : ''}
         </p>
         {view?.error && <p className="t-fail text-12h text-[var(--t)]">{view.error}</p>}

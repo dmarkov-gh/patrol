@@ -43,6 +43,8 @@ type (
 		SharedFile(key, name string) (path string, image bool)
 		Question(ctx context.Context, id int64) (bus.QuestionBlock, error)
 		Answer(ctx context.Context, ask int64, key, text string, images, docs []tracker.Blob) error
+		// AnswerPicked is Answer with the ask's findings picked fix or accept, by index.
+		AnswerPicked(ctx context.Context, ask int64, key, text string, fix, accept []int, images, docs []tracker.Blob) error
 		AnswerTask(ctx context.Context, key string, id int64, option, text string, images, docs []tracker.Blob) error
 		DeliveryFile(id int64, n int) (path, kind string)
 		PostReplies(ctx context.Context, id int64, replies []tracker.Reply, answer string) error
@@ -961,6 +963,13 @@ const epochScript = `<script>(function(v){var k="patrol-preview:epoch";` +
 
 var hexValue = regexp.MustCompile(`^[0-9a-f]+$`)
 
+// isolateScript keeps tabs from sharing localStorage and counts pending fetches in <html data-fetching>.
+const isolateScript = `<script>(function(){` +
+	`Object.defineProperty(window,"localStorage",{configurable:true,get:function(){return sessionStorage}});` +
+	`var f=window.fetch,n=0,d=document.documentElement.dataset;` +
+	`window.fetch=function(){d.fetching=++n;` +
+	`return f.apply(window,arguments).finally(function(){d.fetching=--n})}})()</script>`
+
 // showApp serves the page's single-page app; its routes live in the URL fragment.
 func (s *Server) showApp(w http.ResponseWriter, r *http.Request) {
 	if s.dashboard == nil {
@@ -982,6 +991,10 @@ func (s *Server) showApp(w http.ResponseWriter, r *http.Request) {
 		if v := s.epoch(); hexValue.MatchString(v) {
 			head = fmt.Sprintf(epochScript, v) + head
 		}
+	}
+
+	if s.isolate {
+		head = isolateScript + head
 	}
 
 	if s.open {

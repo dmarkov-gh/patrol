@@ -34,6 +34,7 @@ const (
 	PanelDocs     = "docs"
 	PanelSecurity = "security"
 	PanelUsage    = "usage"
+	PanelHunt     = "hunt"
 
 	RoleStep    = "step"
 	RoleExpert  = "expert"
@@ -207,7 +208,7 @@ func (a *Agent) checkValues() error {
 	}
 
 	for what, v := range map[string]struct{ got, allowed []string }{
-		"panel":       {a.Panels, []string{PanelKit, PanelDocs, PanelSecurity, PanelUsage}},
+		"panel":       {a.Panels, []string{PanelKit, PanelDocs, PanelSecurity, PanelUsage, PanelHunt}},
 		"role":        {a.Roles, []string{RoleStep, RoleExpert, RoleArea, RoleLeader, RolePlanner, RoleChat}},
 		"brief rules": {nonEmpty(a.Brief.Rules), []string{RulesDesigner, RulesRenovator}},
 		"brief deep":  {a.Brief.Deep, []string{BriefDesign, BriefLanded, BriefQuality}},

@@ -48,19 +48,9 @@ import {
   type PinView,
 } from './board'
 import { PinBoundary } from './boundary'
-import {
-  PagePins,
-  PinCatalog,
-  PinEditBar,
-  PinsBlock,
-  PinsSkeleton,
-  PinsWidget,
-  PinWidget,
-  reordered,
-  SizePicker,
-} from './pins'
-import { BoardFixture, PanelContext } from '../../sdk'
-import { stubLayout, testBoard } from '../../sdk/testing'
+import { PinCatalog, PinEditBar, PinsBlock, PinsSkeleton, PinsWidget, PinWidget, reordered, SizePicker } from './pins'
+import { PanelContext } from '../../sdk'
+import { stubLayout } from '../../sdk/testing'
 
 import type { PinBody, PinPart, PinsView, PinView as Served } from '../../sdk'
 
@@ -227,67 +217,13 @@ describe('pinsOrder', () => {
   })
 })
 
-describe('pins by page', () => {
-  const items = [
-    served({ id: 1, page: 'patrol' }),
-    served({ id: 2, page: 'issues' }),
-    served({ id: 3 }),
-    served({ id: 4, page: 'issues', broken: 'gone' }),
-    served({ id: 5, page: 'task' }),
-  ]
-
-  it('draws a page its own pins only, an unset page being Patrol', () => {
-    const v = view(items)
-    expect(pinsOf(v).map(p => p.id)).toEqual([1, 3])
-    expect(pinsOf(v, 'issues').map(p => p.id)).toEqual([2])
-    expect(pinsOf(v, 'tasks')).toEqual([])
-    expect(pinsOf(v, 'task').map(p => p.id)).toEqual([5])
-  })
-
-  it('orders a page by its own ids, broken ones too', () => {
-    expect(pinsOrder(view(items), 'issues')).toEqual([2, 4])
-    expect(pinsOrder(view(items))).toEqual([1, 3])
-  })
-
-  it('marks a catalog entry pinned on the pages that hold it', () => {
-    const pins = view([served({ id: 1, page: 'issues' }), served({ id: 2, page: 'tasks' })])
+describe('sidebar pins', () => {
+  it('are in no Pins block and leave the catalog entry unpinned', () => {
+    const pins = view([served({ id: 1, page: 'sidebar' })])
+    expect(pinsOf(pins)).toEqual([])
+    expect(pinsOrder(pins)).toEqual([])
     const [core] = featureCatalog('bus', { pins, pin_catalog: [served({ id: -1 })] })
-    expect(core.pinnedOn).toEqual(['issues', 'tasks'])
     expect(core.pinned).toBe(false)
-  })
-
-  it('puts a sidebar pin in no Pins block', () => {
-    const v = view([served({ id: 1, page: 'sidebar' })])
-    expect(pinsOf(v)).toEqual([])
-    expect(pinsOrder(v)).toEqual([])
-  })
-})
-
-describe('PagePins', () => {
-  const draw = (pins: PinsView) =>
-    render(
-      <BoardFixture.Provider value={testBoard({ pins })}>
-        <PagePins page="issues" />
-      </BoardFixture.Provider>,
-    )
-
-  it('draws nothing while nothing is pinned on the page', () => {
-    const { container } = draw(view([served({ id: 1, page: 'patrol' }), served({ id: 2, page: 'tasks' })]))
-    expect(container.textContent).toBe('')
-  })
-
-  it('draws the page its own pins, with edit and no Patrol settings', () => {
-    const { container } = draw(
-      view([
-        served({ id: 1, page: 'patrol' }),
-        served({ id: 2, page: 'issues', route: 'patrol/feature/jobs', label: 'jobs' }),
-      ]),
-    )
-    expect(container.querySelector('[data-page="issues"]')).not.toBeNull()
-    expect(container.querySelector('#issues-pins')).not.toBeNull()
-    expect([...container.querySelectorAll('a')].map(x => x.getAttribute('href'))).toEqual(['#/patrol/feature/jobs'])
-    fireEvent.click(screen.getByRole('button', { name: 'Edit pins' }))
-    expect(screen.queryByText('Place')).toBeNull()
   })
 })
 
@@ -1028,7 +964,17 @@ describe('widget actions', () => {
   it('draws no button on 1x1, only ⋯', () => {
     render(<PinWidget pin={pin(1, 1)} />)
     expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'More' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'More' }).className).toContain('size-6')
+  })
+
+  it('keeps a 1x1 critter’s head below the ⋯, and whole where there is none', () => {
+    const critter: PinView = { ...PIN_CRITTER_S, cols: 1, rows: 1, actions: [OWN] }
+    const box = () => document.querySelector('svg.critter')?.parentElement?.className
+    render(<PinWidget pin={critter} />)
+    expect(box()).toContain('pt-2')
+    cleanup()
+    render(<PinWidget pin={critter} editing />)
+    expect(box()).not.toContain('pt-2')
   })
 
   it('lists every action in ⋯, runs a command from it and does not follow the link', async () => {
@@ -1134,7 +1080,6 @@ describe('PinCatalog', () => {
     expect(screen.queryByRole('link')).toBeNull()
     expect(screen.getByText(/Click one to pick/)).toBeTruthy()
     expect(screen.queryByLabelText(/^Size of /)).toBeNull()
-    expect(screen.queryByLabelText(/^Page of /)).toBeNull()
     expect(screen.queryByTitle(/^Pin to /)).toBeNull()
     expect(screen.queryByRole('button', { name: /Remove|Unpin/ })).toBeNull()
     expect(sent()).toEqual([])
@@ -1146,9 +1091,7 @@ describe('PinCatalog', () => {
     expect(screen.getAllByLabelText(/^Size of /)).toHaveLength(1)
     expect(screen.getAllByTitle('Pin to Patrol')).toHaveLength(1)
     await act(async () => void fireEvent.click(screen.getByTitle('Pin to Patrol')))
-    expect(sent()).toEqual([
-      ['pin', { route: 'patrol/feature/docker/checks', widget: 'page', size: '4x1', page: 'patrol' }],
-    ])
+    expect(sent()).toEqual([['pin', { route: 'patrol/feature/docker/checks', widget: 'page', size: '4x1' }]])
     await act(async () => void fireEvent.click(screen.getAllByRole('option')[0]))
     const held = screen.getByTitle('Already in Patrol')
     expect(held.getAttribute('aria-disabled')).toBe('true')
@@ -1160,9 +1103,7 @@ describe('PinCatalog', () => {
     render(<PinCatalog pins={CATALOG_OWN} />)
     await pick(/^sample · Open findings, 1x1/)
     await act(async () => void fireEvent.click(screen.getByTitle('Pin to Patrol')))
-    expect(sent()).toEqual([
-      ['pin', { route: 'patrol/feature/sample', widget: 'open-findings', size: '1x1', page: 'patrol' }],
-    ])
+    expect(sent()).toEqual([['pin', { route: 'patrol/feature/sample', widget: 'open-findings', size: '1x1' }]])
   })
 
   it('keeps each widget’s size apart', async () => {
@@ -1176,19 +1117,6 @@ describe('PinCatalog', () => {
     expect(screen.getByLabelText(/^Size of /)).toHaveProperty('value', '2x1')
   })
 
-  it('pins on the page picked, and holds the icon only where it is pinned already', async () => {
-    render(<PinCatalog pins={[{ ...CATALOG_FEATURE[1], pinnedOn: ['patrol', 'issues'] }]} />)
-    await pick(/^Checks, /)
-    expect(screen.getByTitle('Already in Patrol')).toBeTruthy()
-    await act(async () => void fireEvent.change(screen.getByLabelText(/^Page of /), { target: { value: 'issues' } }))
-    expect(screen.getByTitle('Already in Issues')).toBeTruthy()
-    await act(async () => void fireEvent.change(screen.getByLabelText(/^Page of /), { target: { value: 'tasks' } }))
-    await act(async () => void fireEvent.click(screen.getByTitle('Pin to Tasks')))
-    expect(sent()).toEqual([
-      ['pin', { route: 'patrol/feature/docker/checks', widget: 'page', size: '4x1', page: 'tasks' }],
-    ])
-  })
-
   it('names the selected widget in the bar, at 1x1 too', async () => {
     render(<PinCatalog pins={[{ ...CATALOG_FEATURE[1], cols: 1, rows: 1, sizes: [{ cols: 1, rows: 1 }] }]} />)
     await pick(/^Checks, /)
@@ -1200,9 +1128,7 @@ describe('PinCatalog', () => {
     await pick(/^Checks, /)
     await act(async () => void fireEvent.change(screen.getByLabelText(/^Size of /), { target: { value: '2x1' } }))
     await act(async () => void fireEvent.click(screen.getByTitle('Pin to Patrol')))
-    expect(sent()).toEqual([
-      ['pin', { route: 'patrol/feature/docker/checks', widget: 'page', size: '2x1', page: 'patrol' }],
-    ])
+    expect(sent()).toEqual([['pin', { route: 'patrol/feature/docker/checks', widget: 'page', size: '2x1' }]])
   })
 
   it('redraws a widget at the size picked and sends nothing', async () => {
@@ -1379,6 +1305,8 @@ describe('PinsBlock', () => {
 
   it('posts nothing when a widget is dropped where it was', async () => {
     render(block({ editing: true }))
+    // The phone's pull to reload skips a marked widget.
+    expect(screen.getAllByRole('option').filter(o => !o.matches('[data-drag]'))).toEqual([])
     await act(async () => reorder.drop(1))
     expect(sent()).toEqual([])
   })

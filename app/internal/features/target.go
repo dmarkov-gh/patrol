@@ -43,7 +43,8 @@ type (
 		Lifecycle       Lifecycle
 	}
 
-	// TargetReader is an agent at Step of an item of Kind, in an area run of kind Run, or, with none of them, in its session.
+	// TargetReader is an agent at Step of an item of Kind, in an area run of kind Run, or, with none of them, in its session;
+	// the deputy, which has none of them, reads on each ask it has judged.
 	TargetReader struct {
 		Agent string
 		Kind  tracker.Kind
@@ -133,6 +134,10 @@ func launched(name string) bool {
 
 func checkReader(r *TargetReader) error {
 	switch {
+	case r.Agent == tracker.AuthorDeputy:
+		if r.Kind != "" || r.Step != "" || r.Run != "" {
+			return fmt.Errorf("%w: reader %s has no step and no area run", ErrModule, r.Agent)
+		}
 	case !launched(r.Agent) || r.Agent == agents.RoleChat:
 		return fmt.Errorf("%w: reader %q is no agent", ErrModule, r.Agent)
 	case r.Run != "" && (r.Kind != "" || r.Step != ""):

@@ -38,6 +38,7 @@ type Control interface {
 	Switch(ctx context.Context, arg string) error
 	ServeRuntimeReads(ctx context.Context) error
 	CheckConfigFile(ctx context.Context) error
+	EditConfig(ctx context.Context, arg string) error
 }
 
 // Stale publishes whether main changed what a reload rebuilds since this build.

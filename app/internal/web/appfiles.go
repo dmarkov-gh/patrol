@@ -28,6 +28,11 @@ func (s *Server) appFile(w http.ResponseWriter, r *http.Request) {
 	// The names carry no content hash.
 	w.Header().Set("Cache-Control", "no-cache")
 
+	// A worker's scope stops at its own folder unless the response widens it.
+	if name == "sw.js" {
+		w.Header().Set("Service-Worker-Allowed", "/patrol")
+	}
+
 	if strings.HasSuffix(name, ".webmanifest") {
 		w.Header().Set("Content-Type", "application/manifest+json")
 	}

@@ -177,7 +177,7 @@ func TestSettleAreaRunResumedWithoutAnswerKeepsFirst(t *testing.T) {
 	resumedArgv(t, p, &run)
 
 	again := &Patrol{manifest: testManifest(), db: p.db, paths: p.paths, sessions: p.sessions, previews: p.previews, tracker: p.tracker, board: p.board, cfg: p.cfg}
-	again.Use(errorsfeature.New(again).Module())
+	again.Use(errorsfeature.New(again, errorsfeature.Config{}).Module())
 	useTeam(again)
 	useLoop(again, "")
 	noErr(t, again.areaRunner().Tick(ctx, false))

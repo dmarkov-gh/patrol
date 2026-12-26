@@ -22,8 +22,8 @@ const caffeinate = "/usr/bin/caffeinate"
 
 const darwin = "darwin"
 
-// lingerFor is how long a hold outlasts its work, so the Mac stays awake until the next step takes its own.
-const lingerFor = 2 * time.Minute
+// LingerFor is how long a hold outlasts its work, so the Mac stays awake until the next step takes its own.
+const LingerFor = 2 * time.Minute
 
 var errNoHold = errors.New("no sleep assertion off darwin")
 
@@ -33,22 +33,31 @@ func Hold(pid int) (release func(), err error) {
 		return nil, errNoHold
 	}
 
-	return hold(caffeinate, "-i", "-w", strconv.Itoa(pid))
+	return hold(pidCommand(caffeinate, pid))
 }
 
-// HoldRun is Hold that lasts lingerFor past pid and ends by itself, patrol gone or not.
+func pidCommand(bin string, pid int) *exec.Cmd {
+	return command(markPatrol, bin, "-i", "-w", strconv.Itoa(pid))
+}
+
+// HoldRun is Hold that lasts LingerFor past pid and ends by itself, patrol gone or not.
 func HoldRun(pid int) (release func(), err error) {
 	if runtime.GOOS != darwin {
 		return nil, errNoHold
 	}
 
-	return holdRun(caffeinate, pid, lingerFor)
+	return holdRun(caffeinate, pid, LingerFor)
 }
 
 // holdRun is one assertion over a shell that waits for pid, then sleeps, so no gap lies between the two.
 func holdRun(bin string, pid int, after time.Duration) (release func(), err error) {
-	return hold(bin, "-i", "/bin/sh", "-c", `"$0" -w "$1"; exec sleep "$2"`,
-		bin, strconv.Itoa(pid), strconv.Itoa(int(after/time.Second)))
+	return hold(runCommand(bin, pid, after))
+}
+
+// runCommand passes markPatrol as the shell's unused last argument, which marks the inner caffeinate by its parent.
+func runCommand(bin string, pid int, after time.Duration) *exec.Cmd {
+	return command(markPatrol, bin, "-i", "/bin/sh", "-c", `"$0" -w "$1"; exec sleep "$2"`,
+		bin, strconv.Itoa(pid), strconv.Itoa(int(after/time.Second)), markPatrol)
 }
 
 // HoldMode keeps the Mac awake by mode while pid lives, for d when d > 0, or until release.
@@ -57,7 +66,11 @@ func HoldMode(mode Mode, pid int, d time.Duration) (release func(), err error) {
 		return nil, errNoHold
 	}
 
-	return hold(caffeinate, append(modeFlags(mode, d), "-w", strconv.Itoa(pid))...)
+	return hold(modeCommand(caffeinate, mode, pid, d))
+}
+
+func modeCommand(bin string, mode Mode, pid int, d time.Duration) *exec.Cmd {
+	return command(markMode, bin, append(modeFlags(mode, d), "-w", strconv.Itoa(pid))...)
 }
 
 func modeFlags(mode Mode, d time.Duration) []string {
@@ -73,14 +86,20 @@ func modeFlags(mode Mode, d time.Duration) []string {
 	return flags
 }
 
-func hold(bin string, args ...string) (release func(), err error) {
+// command runs bin under the argv[0] mark.
+func command(mark, bin string, args ...string) *exec.Cmd {
 	//nolint:noctx // our own argv; it outlives patrol
 	cmd := exec.Command(bin, args...)
+	cmd.Args[0] = mark
 	// In a session of its own it survives a hang-up of patrol's terminal, as a detached run does.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
+	return cmd
+}
+
+func hold(cmd *exec.Cmd) (release func(), err error) {
 	if err = cmd.Start(); err != nil {
-		return nil, fmt.Errorf("%s: %w", bin, err)
+		return nil, fmt.Errorf("%s: %w", cmd.Path, err)
 	}
 
 	done := make(chan struct{})
@@ -92,7 +111,15 @@ func hold(bin string, args ...string) (release func(), err error) {
 	}()
 
 	return sync.OnceFunc(func() {
-		_ = cmd.Process.Kill()
+		select {
+		case <-done:
+			// Its pid may be another process's by now.
+			return
+		default:
+		}
+
+		// Setsid makes the pid its group's id: a kill of the pid alone leaves a run hold's inner caffeinate.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 
 		<-done
 	}), nil
@@ -103,7 +130,7 @@ type Keeper struct {
 	mu      sync.Mutex
 	take    func(pid int) (func(), error)
 	holders int
-	dropped bool
+	drops   int
 	release func() // nil while nothing is held
 }
 
@@ -129,30 +156,30 @@ func (k *Keeper) Hold() (release func()) {
 	})
 }
 
-// Linger keeps the hold for lingerFor from now, holders or not.
+// Linger keeps the hold for LingerFor from now, holders or not.
 func (k *Keeper) Linger() {
-	time.AfterFunc(lingerFor, k.Hold())
+	time.AfterFunc(LingerFor, k.Hold())
 }
 
-// Drop ends the hold and takes none until resume.
+// Drop ends the hold; none is taken until the resume of every Drop ran.
 func (k *Keeper) Drop() (resume func()) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 
-	k.dropped = true
+	k.drops++
 	k.letGo()
 
-	return func() {
+	return sync.OnceFunc(func() {
 		k.mu.Lock()
 		defer k.mu.Unlock()
 
-		k.dropped = false
+		k.drops--
 		k.retake()
-	}
+	})
 }
 
 func (k *Keeper) retake() {
-	if k.dropped || k.holders == 0 || k.release != nil {
+	if k.drops > 0 || k.holders == 0 || k.release != nil {
 		return
 	}
 
@@ -270,6 +297,33 @@ const (
 		`if (!d) throw new Error("no main display"); $.CGDisplayIsAsleep(d) ? "1" : "0"`
 )
 
+const (
+	lowPowerTimeout = 2 * time.Second
+	lowPowerScript  = `ObjC.import('Foundation'); $.NSProcessInfo.processInfo.isLowPowerModeEnabled`
+)
+
+var errLowPower = errors.New("unexpected Low Power Mode reply")
+
+// LowPower reads whether macOS's Low Power Mode is on; nil with the error when unread.
+func LowPower(ctx context.Context, run Exec) (*bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, lowPowerTimeout)
+	defer cancel()
+
+	out, err := run(ctx, "osascript", "-l", "JavaScript", "-e", lowPowerScript)
+	if err != nil {
+		return nil, fmt.Errorf("read Low Power Mode: %w", err)
+	}
+
+	s := strings.TrimSpace(string(out))
+
+	on, perr := strconv.ParseBool(s)
+	if perr != nil || s != strconv.FormatBool(on) {
+		return nil, fmt.Errorf("%w: %q", errLowPower, s)
+	}
+
+	return &on, nil
+}
+
 // Screen reads whether the session is locked and the main display is off; a failed display read counts as on.
 func Screen(ctx context.Context, run Exec) (locked, displayOff bool, err error) {
 	if locked, err = consoleIsLocked(ctx, run); err != nil {
@@ -293,13 +347,17 @@ func consoleIsLocked(ctx context.Context, run Exec) (bool, error) {
 	return strings.Contains(string(out), consoleLocked), nil
 }
 
-// Holder is one process holding sleep assertions; Since is 0 when its age is unknown.
+// Holder is one process holding sleep assertions; Since is 0 when its age is unknown. Behalf is the pid it asserts for,
+// 0 for none; Classify sets Cause and For.
 type Holder struct {
 	PID     int
 	Process string
 	Kinds   []string
 	Name    string
 	Since   int64
+	Behalf  int
+	Cause   string
+	For     string
 }
 
 const (
@@ -314,6 +372,8 @@ const (
 
 var (
 	entryRe = regexp.MustCompile(`^\s+pid (\d+)\((.+?)\): \[0x[0-9a-f]+\] (\S+) (\w+) named: "(.*)"\s*$`)
+	// behalfRe reads the pid an assertion was taken for out of the lines under its entry.
+	behalfRe = regexp.MustCompile(`^\s+(?:Details:.* on behalf of (?:Process ID |'.*' \(pid )|Created for PID: )(\d+)`)
 
 	errNoSection = errors.New("pmset output has no " + header + " section")
 )
@@ -337,6 +397,8 @@ func Parse(out []byte, now time.Time) ([]Holder, error) {
 	holders := []Holder{}
 	oldest := map[int]int64{}
 
+	above := -1 // the holder of the entry the line is under, -1 under a skipped one
+
 	for _, line := range lines[start+1:] {
 		if strings.HasPrefix(line, kernelEnd) {
 			break
@@ -344,6 +406,13 @@ func Parse(out []byte, now time.Time) ([]Holder, error) {
 
 		e, ok := parseEntry(line)
 		if !ok {
+			switch {
+			case strings.HasPrefix(strings.TrimSpace(line), "pid "):
+				above = -1
+			case above >= 0:
+				setBehalf(&holders[above], line)
+			}
+
 			continue
 		}
 
@@ -359,6 +428,7 @@ func Parse(out []byte, now time.Time) ([]Holder, error) {
 		}
 
 		oldest[e.pid] = max(oldest[e.pid], e.age)
+		above = i
 	}
 
 	for i := range holders {
@@ -368,6 +438,17 @@ func Parse(out []byte, now time.Time) ([]Holder, error) {
 	}
 
 	return holders, nil
+}
+
+func setBehalf(h *Holder, line string) {
+	m := behalfRe.FindStringSubmatch(line)
+	if len(m) == 0 {
+		return
+	}
+
+	if pid, err := strconv.Atoi(m[1]); err == nil {
+		h.Behalf = pid
+	}
 }
 
 // parseEntry reads an assertion line; ok is false for any other line, powerd's and kinds that do not hold the Mac awake.

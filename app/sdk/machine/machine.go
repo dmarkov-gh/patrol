@@ -4,6 +4,7 @@ package machine
 import (
 	"context"
 
+	"patrol/internal/awake"
 	"patrol/internal/features"
 	"patrol/internal/machine"
 )
@@ -41,6 +42,11 @@ func LastHost(list []Sample) *Sample { return machine.LastHost(list) }
 
 // HottestCPU is the hottest CPU sensor in °C.
 func HottestCPU(ctx context.Context) (float64, error) { return machine.HottestCPU(ctx) }
+
+// LowPower reads whether macOS's Low Power Mode is on; nil with the error when unread.
+func LowPower(ctx context.Context, run func(ctx context.Context, name string, args ...string) ([]byte, error)) (*bool, error) {
+	return awake.LowPower(ctx, run)
+}
 
 // PSArgs is the ps command line.
 func PSArgs() []string { return machine.PSArgs() }

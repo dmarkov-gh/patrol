@@ -1,10 +1,12 @@
 package patrol
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	issuesfeature "patrol/features/issues"
 	"patrol/internal/tracker"
@@ -59,28 +61,86 @@ func TestDeputyLevelOnlyFromThePage(t *testing.T) {
 		t.Errorf("the level was set by %q", by)
 	}
 
-	deputyListsOnlyFromThePage(t, p)
+	if err := p.AskDeputySummary(ctx); !errors.Is(err, errDeputyPage) {
+		t.Errorf("a session asked for a summary: %v", err)
+	}
+
+	row := &tracker.DeputySummary{Since: 1, Until: 2, Cause: tracker.SummaryAsked}
+	_, err := p.tracker.OpenSummary(ctx, row)
+	noErrT(t, err)
+	_, err = p.tracker.EndSummary(ctx, row.ID, &tracker.SummaryEnd{})
+	noErrT(t, err)
+
+	if err = p.ReadDeputySummary(ctx, row.ID); !errors.Is(err, errDeputyPage) {
+		t.Errorf("a session read a summary: %v", err)
+	}
+
+	noErrT(t, p.ReadDeputySummary(withCommandID(ctx, "b3"), row.ID))
+
+	ask, err := p.tracker.AskUser(ctx, &tracker.Ask{Item: fileBug(t, p, "typo"), Question: "land?", Options: []tracker.Option{
+		{Key: "Land", Label: "land it", Action: tracker.ActLand}}})
+	noErrT(t, err)
+
+	onlyFromThePage(t, p, []pageWrite{{issuesfeature.CmdDeputyMine, strconv.FormatInt(ask, 10), "1"}},
+		`SELECT count(*) FROM deputy_told`)
 }
 
-// deputyListsOnlyFromThePage runs each write of the deputy's lists with no page command, from an inbox file and as the page.
-func deputyListsOnlyFromThePage(t *testing.T, p *Patrol) {
+func TestDeputyKeeps(t *testing.T) {
+	t.Parallel()
+
+	p, _, _ := mainPatrol(t)
+	logOnFail(t, p)
+
+	ctx := t.Context()
+	ask, err := p.tracker.AskUser(ctx, &tracker.Ask{Item: fileBug(t, p, "typo"), Question: "land?", Options: []tracker.Option{
+		{Key: "Land", Label: "land it", Action: tracker.ActLand}}})
+	noErrT(t, err)
+
+	now := time.Now().Unix()
+	want := func(when string, since int64, keeps bool) {
+		t.Helper()
+
+		if got := p.DeputyKeeps(ctx, ask, since); got != keeps {
+			t.Errorf("%s: keeps %t, want %t", when, got, keeps)
+		}
+	}
+
+	want("on trial", now, false)
+	noErrT(t, p.tracker.SetDeputyLevel(ctx, 1))
+	want("before the first pass", now, true)
+	want("after the longest wait", now-int64(deputyKeepsFor.Seconds()), false)
+	noErrT(t, p.tracker.SetDeputyLevel(ctx, 0))
+	want("off", now, false)
+	noErrT(t, p.tracker.SetDeputyLevel(ctx, 1))
+	noErrT(t, p.tracker.TakeAsk(ctx, ask))
+	want("taken by the user", now, false)
+
+	item := fileBug(t, p, "held")
+	ask, err = p.tracker.AskUser(ctx, &tracker.Ask{Item: item, Question: "land?", Options: []tracker.Option{
+		{Key: "Land", Label: "land it", Action: tracker.ActLand}}})
+	noErrT(t, err)
+	_, err = p.tracker.AddComment(ctx, item, tracker.AuthorUser, "wait with it", 0)
+	noErrT(t, err)
+	noErrT(t, p.DeputyPass(ctx))
+	want("left to the user by a pass", now, false)
+}
+
+// pageWrite is a command of the page and the count it leaves.
+type pageWrite struct{ cmd, arg, after string }
+
+// onlyFromThePage runs each write with no page command, from an inbox file and as the page, count reading what it left.
+func onlyFromThePage(t *testing.T, p *Patrol, writes []pageWrite, count string) {
 	t.Helper()
 
 	ctx := t.Context()
-	_, err := p.tracker.AddDeputyStanding(ctx, "kept")
-	noErrT(t, err)
-
 	rows := func() (out string) {
 		t.Helper()
-		noErrT(t, p.db.QueryRowContext(ctx, `SELECT count(*) FROM deputy_standing WHERE ended = 0`).Scan(&out))
+		noErrT(t, p.db.QueryRowContext(ctx, count).Scan(&out))
 
 		return out
 	}
 
-	for k, c := range []struct{ cmd, arg, after string }{
-		{issuesfeature.CmdDeputyStandingAdd, "-- docs go", "2"},
-		{issuesfeature.CmdDeputyStandingDrop, "1", "1"},
-	} {
+	for k, c := range writes {
 		before := rows()
 
 		if _, cerr := p.command(ctx, c.cmd, c.arg); cerr == nil {

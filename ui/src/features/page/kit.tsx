@@ -14,6 +14,7 @@ import {
   MenuLabel,
   LayoutContext,
   layoutOf,
+  MacSpotShown,
   NARROW_AT,
   PanelContext,
   setSearch,
@@ -436,7 +437,11 @@ export function Kit({ section, slug }: { section?: string; slug?: string }) {
   const fixture = fixtures?.includes(s.fixture) ? s.fixture : 'default'
   useKitTheme(s.theme)
 
-  const body = <Body g={g} theme={s.theme} motion={s.motion} fixture={fixture} />
+  const body = (
+    <MacSpotShown.Provider value={false}>
+      <Body g={g} theme={s.theme} motion={s.motion} fixture={fixture} />
+    </MacSpotShown.Provider>
+  )
   const col = { group: g.id, item: s.item }
   const crumbs = home ? [] : [SECTIONS.find(([id]) => id === g.section)?.[1], g.parent, g.title, s.item].filter(Boolean)
 

@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { director } from './director'
 import { matches, merge, oldestSeq } from './journal'
 import { Timeline } from './timeline'
+import { PanelContext } from '../lib/route'
+import { ListDetail } from '../ui/list-detail'
 
 import type { Event } from '../api/journal'
 
@@ -100,7 +102,7 @@ describe('Timeline', () => {
     const { unmount } = render(<Timeline filter={{ task: 'K-6' }} extra={extra} />)
     await waitFor(() => expect(screen.getAllByText(/^row\d$/).length).toBeGreaterThan(0))
     expect(screen.getAllByText(/^(row|card)\d$/)).toHaveLength(10)
-    expect(screen.getByRole('button', { name: 'Show more 4' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Show more 4' }).hasAttribute('data-select-row')).toBe(true)
     unmount()
   })
 
@@ -244,6 +246,40 @@ describe('Timeline', () => {
     location.hash = '#/patrol/feature/events/events#event-999'
     render(<Timeline filter={{ session: 's-gone' }} />)
     await waitFor(() => expect(location.hash).toBe('#/patrol/record/event/999'))
+  })
+
+  it('in a desk cuts only the text of an event and keeps the address of a missed anchor', async () => {
+    getJournal.mockResolvedValue([ev(1, { text: 'long text', item: 7, task: undefined })])
+    const address = '#/patrol/feature/events/events#event-999'
+    location.hash = address
+    render(
+      <PanelContext.Provider value={false}>
+        <Timeline
+          filter={{ session: 's-desk' }}
+          frame={list => (
+            <ListDetail detail={a => <p>record {a}</p>} desk={{ wide: false }}>
+              {list}
+            </ListDetail>
+          )}
+        />
+      </PanelContext.Provider>,
+    )
+    const line = await screen.findByRole('link', { name: /long text$/ })
+    const clamped = line.closest('.line-clamp-2')
+    expect(clamped).toBeTruthy()
+    const ref = screen.getByText('#7')
+    const age = document.querySelector('#event-1 time')
+    expect(clamped?.contains(ref)).toBe(false)
+    expect(clamped?.querySelector('time')).toBeNull()
+    expect([ref.className, age?.className]).toEqual([
+      expect.stringContaining('truncate'),
+      expect.stringContaining('whitespace-nowrap'),
+    ])
+    expect(ref.parentElement).toBe(age?.parentElement)
+    expect(ref.parentElement?.className).toContain('flex-wrap')
+    expect(screen.getByText('record event-999')).toBeTruthy()
+    await act(async () => {})
+    expect(location.hash).toBe(address)
   })
 
   it('leaves an anchor that names no event alone', async () => {

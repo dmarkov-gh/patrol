@@ -110,8 +110,6 @@ type App struct{ h Host }
 // New is the module over h.
 func New(h Host) *App { return &App{h: h} }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // frame are the keys the page's frame reads on every route, moved by the in-memory board and by kinds.
 func frame(kinds []string, keys ...string) []sdk.BoardSection {
 	out := make([]sdk.BoardSection, 0, len(keys))
@@ -128,17 +126,19 @@ func Declaration() sdk.Module {
 	name := sdk.Field("name", sdk.ArgName)
 
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
-		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: JobRuntimeRead, Rank: 420, Class: sdk.JobClassLoop, Label: "Runtime reads",
-			Does: []string{"listens on the runtime socket", "sends a reading to each caller"}}),
-			job(&sdk.JobSpec{ID: JobConfigCheck, Rank: 310, Class: sdk.JobClassLocal,
+		Jobs: []sdk.Job{{ID: JobRuntimeRead, Rank: 420, Class: sdk.JobClassLoop, Label: "Runtime reads",
+			Does: []string{"listens on the runtime socket", "sends a reading to each caller"}},
+			{ID: JobConfigCheck, Rank: 310, Class: sdk.JobClassLocal,
 				Every: time.Minute, Timeout: 30 * time.Second,
 				Label: "Config check", Refresh: true,
-				Does: []string{"watches config.yml for edits", "runs config check on a change"}})},
+				Does: []string{"watches config.yml for edits", "runs config check on a change"}}},
 		Commands: []sdk.Command{
 			sdk.PageCommand(sdk.CmdForce, name), sdk.PageCommand(CmdCheckRun, name), sdk.PageCommand(CmdCheckRunAll),
 			sdk.PageCommand(sdk.CmdRefresh, sdk.Field("jobs", sdk.ArgJobs).Opt()),
 			sdk.PageCommand(sdk.CmdStop, sdk.Field("task", sdk.ArgTask)),
 			sdk.PageCommand(sdk.CmdFeature, sdk.Enum("state", "on", "off", "show", "hide"), name), sdk.PageCommand(sdk.CmdReload),
+			sdk.PageCommand(CmdConfigSet, sdk.Field("key", sdk.ArgWord), sdk.Field("sha256", sdk.ArgDigest),
+				sdk.Field("value", sdk.ArgWord).Opt()),
 			sdk.PageCommand(sdk.CmdLog), {Name: sdk.CmdCopy}, {Name: sdk.CmdQuit},
 		},
 		Keeps: sdk.Owned{Entries: []string{"issues/build"},
@@ -165,6 +165,7 @@ func (a *App) Module() sdk.Module {
 		sdk.CmdRefresh: func(ctx context.Context, arg string) error { return a.h.Refresh(ctx, strings.Fields(arg)) },
 		CmdCheckRun:    func(ctx context.Context, arg string) error { return a.h.RunCheck(ctx, strings.TrimSpace(arg)) },
 		CmdCheckRunAll: func(ctx context.Context, _ string) error { return a.h.RunChecks(ctx) },
+		CmdConfigSet:   a.h.EditConfig,
 		sdk.CmdFeature: a.h.Switch,
 		sdk.CmdReload:  func(ctx context.Context, _ string) error { return a.h.Reload(ctx) },
 		sdk.CmdForce:   a.h.ForceTask,

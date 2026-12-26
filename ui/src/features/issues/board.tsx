@@ -22,6 +22,8 @@ import {
   Lanes,
   LeaderBoardPage,
   matchRow,
+  PlanMark,
+  planOfIssue,
   QueuedFold,
   RunControl,
   sameList,
@@ -53,6 +55,7 @@ import {
   type StepperGroup,
   type Track,
 } from '../../sdk'
+import { BOARD_ID } from '../../sdk/feature'
 import { issueActs, levelChip, runHeld } from './issue-actions'
 import { placeCrew } from './hero'
 import { IssueLine, KindMenu } from './issues'
@@ -61,7 +64,7 @@ import { IssuePeek, StepPeek } from './peek'
 import type { IssueCategory, IssueRow, StewardCounts as Counts, StewardView } from '../../sdk'
 
 const CHIP = 'flex-none rounded bg-hover px-1.5 py-px text-time text-mute'
-const PREFIX = 'st-board'
+const PREFIX = BOARD_ID.issues
 const NO_KINDS: IssueCategory[] = []
 const rowId = (id: number) => PREFIX + '-row-' + id
 
@@ -210,6 +213,7 @@ export function issueTrack(i: IssueRow, list: string[], here: Placed[]): Track {
     at,
     tone: toneOf(i),
     asks: i.state === 'asking',
+    ...(i.flow?.judging ? { judged: true } : {}),
     stuck: !!i.flow?.held,
     round: stageRun(i, stage)?.round,
     skipped: n => skip.includes(list[n]),
@@ -243,6 +247,7 @@ function compactLane(i: IssueRow, list: string[], here: Placed[], run?: boolean)
       quiet={stopped}
       end={
         <>
+          <PlanMark i={i} />
           {levelChip(i)}
           <AuthorHead who={i.source} />
           {run && <StepMenu acts={issueActs(i)} />}
@@ -317,11 +322,12 @@ const queuedRow = (i: IssueRow, c: Counts): QueuedRow => {
     peek: peekOf(i),
     run: runOf(i, 'right'),
     note:
-      wait || levelChip(i) ? (
-        <span className="flex min-w-0 items-center gap-1.5">
+      wait || levelChip(i) || planOfIssue(i) ? (
+        <span className="flex min-w-0 items-center gap-1.5 phone:flex-wrap">
+          <PlanMark i={i} />
           {levelChip(i)}
           {wait && (
-            <span className="min-w-0 truncate">
+            <span className="min-w-0 truncate phone:flex-1 phone:basis-32">
               <ToneText tone="idle">{wait}</ToneText>
             </span>
           )}

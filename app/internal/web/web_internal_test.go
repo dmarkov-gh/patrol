@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -911,6 +912,12 @@ func (f *fakeDesk) Answer(_ context.Context, ask int64, key, text string, images
 	return nil
 }
 
+func (f *fakeDesk) AnswerPicked(_ context.Context, ask int64, key, text string, fix, accept []int, _, _ []tracker.Blob) error {
+	f.said = append(f.said, fmt.Sprintf("picked %d %s %q %v %v", ask, key, text, fix, accept))
+
+	return nil
+}
+
 func (f *fakeDesk) AnswerTask(_ context.Context, key string, id int64, option, text string, images, docs []tracker.Blob) error {
 	if id == 404 {
 		return tracker.ErrNoAsk
@@ -1466,6 +1473,61 @@ func TestPreviewEpochScript(t *testing.T) {
 		if script < 0 || script > end || !strings.Contains(body, `})("`+v+`")</script>`) {
 			t.Errorf("epoch %q: no clearing script before </head>", v)
 		}
+	}
+}
+
+func TestPreviewIsolationScript(t *testing.T) {
+	t.Parallel()
+
+	page := func(isolate bool) string {
+		s, err := New(&Config{
+			Manifest: testMan, Open: true, Page: testPage(), Isolate: isolate, Epoch: func() string { return "beef" },
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		s.OnDashboard(func(Want) Dashboard { return Dashboard{} }, func(string, string, string) {})
+
+		return do(t, s, http.MethodGet, "/patrol", defaultAddr, "", nil).Body.String()
+	}
+
+	if strings.Contains(page(false), isolateScript) {
+		t.Error("a page without Isolate has the script")
+	}
+
+	body := page(true)
+
+	at, epoch, end := strings.Index(body, isolateScript), strings.Index(body, "patrol-preview:epoch"),
+		strings.Index(body, "</head>")
+	if at < 0 || at > epoch || at > end {
+		t.Errorf("script at %d, epoch at %d, </head> at %d", at, epoch, end)
+	}
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skipf("no node: %v", err)
+	}
+
+	cmd := exec.CommandContext(t.Context(), node, "--input-type=module")
+	cmd.Stdin = strings.NewReader(`const sessionStorage = {}, document = {documentElement: {dataset: {}}}
+const calls = [], seen = () => document.documentElement.dataset.fetching
+const window = {fetch: () => new Promise((ok, fail) => calls.push({ok, fail}))};
+` + strings.TrimSuffix(strings.TrimPrefix(isolateScript, "<script>"), "</script>") + `
+const out = [window.localStorage === sessionStorage]
+const a = window.fetch(), b = window.fetch().catch(() => {})
+out.push(seen())
+calls[0].ok()
+await a
+out.push(seen())
+calls[1].fail()
+await b
+out.push(seen())
+console.log(out.join())`)
+
+	raw, err := cmd.CombinedOutput()
+	if err != nil || string(raw) != "true,2,1,0\n" {
+		t.Errorf("%v: %q", err, raw)
 	}
 }
 
@@ -2504,13 +2566,16 @@ func TestAskAnswerChecksQuestion(t *testing.T) {
 		{url.Values{"key": {"say"}, "text": {"  "}}, http.StatusBadRequest},
 		{url.Values{"key": {"say"}, "text": {"because"}}, http.StatusOK},
 		{url.Values{"key": {"ok"}}, http.StatusOK},
+		{url.Values{"key": {"say"}, "fix": {"x"}}, http.StatusBadRequest},
+		{url.Values{"key": {"say"}, "accept": {"1"}}, http.StatusBadRequest},
+		{url.Values{"key": {"say"}, "fix": {"0", "2"}, "accept": {"1"}}, http.StatusOK},
 	} {
 		if got := postForm(t, s, "ask/8", tc.v); got != tc.code {
 			t.Errorf("%v: %d, want %d", tc.v, got, tc.code)
 		}
 	}
 
-	if want := []string{`answer 8 say "because"`, `answer 8 ok ""`}; !slices.Equal(f.said, want) {
+	if want := []string{`answer 8 say "because"`, `answer 8 ok ""`, `picked 8 say "" [0 2] [1]`}; !slices.Equal(f.said, want) {
 		t.Errorf("reached the desk: %q, want %q", f.said, want)
 	}
 }

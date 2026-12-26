@@ -1,11 +1,16 @@
 import clsx from 'clsx'
-import { ArrowUpRight, ChevronLeft, ChevronRight, ExternalLink, Loader2, X } from 'lucide-react'
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, Loader2, X } from 'lucide-react'
+import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 
+import { KeyListContext } from '../app/hooks'
 import { Md } from './chat'
+import { fullPhone } from '../lib/entry'
 import { usePanel } from '../lib/route'
+import { usePersistent } from '../lib/store'
 import { Cmd } from './cmd'
+import { Kbd } from './marks'
+import { Menu } from './menu'
 
 import type { Attachment } from '../lib/types'
 
@@ -40,9 +45,60 @@ function DocBody({ url }: { url: string }) {
 
 const Doc = ({ text }: { text: string }) => <Md className="w-full px-4 py-3 text-body">{text}</Md>
 
+const grouped = (a: Attachment) => !!a.view || !!a.width
+
+const unique = <T,>(all: T[]) => [...new Set(all)]
+
+// The 1-based places of n's set: the shots of one row, view and width; n alone for any other item.
+function setOf(items: Attachment[], n: number): number[] {
+  const it = items[n - 1]
+  if (!it || !grouped(it)) return [n]
+  return items.flatMap((a, i) => (a.row === it.row && a.view === it.view && a.width === it.width ? [i + 1] : []))
+}
+
+// The views of n's row and the widths of n's view.
+function picks(items: Attachment[], n: number) {
+  const it = items[n - 1]
+  if (!it || !grouped(it)) return { views: [], widths: [] }
+  const row = items.filter(a => grouped(a) && a.row === it.row)
+  return {
+    views: unique(row.map(a => a.view ?? '')),
+    widths: unique(row.filter(a => a.view === it.view).map(a => a.width ?? 0)),
+  }
+}
+
+// The place in n's row with that view or width, keeping the other one and the variant where the row has them.
+function jump(items: Attachment[], n: number, to: { view?: string; width?: number }): number {
+  const it = items[n - 1]
+  const view = to.view ?? it.view ?? ''
+  const width = to.width ?? it.width ?? 0
+  let best = n
+  let score = -1
+  items.forEach((a, i) => {
+    if (!grouped(a) || a.row !== it.row || (a.view ?? '') !== view) return
+    if (to.width !== undefined && (a.width ?? 0) !== width) return
+    const s = ((a.width ?? 0) === width ? 2 : 0) + (a.caption === it.caption ? 1 : 0)
+    if (s > score) [best, score] = [i + 1, s]
+  })
+  return best
+}
+
+const after = <T,>(all: T[], at: T) => all[(all.indexOf(at) + 1) % all.length]
+
+const label = (a: Attachment) => a.caption || a.name
+const viewName = (v: string) => v || 'other'
+const widthName = (w: number) => (w ? String(w) : 'any')
+
+// A shot under this width is drawn in two columns side by side.
+const NARROW_SHOT = 600
+
 // An in-page overlay over an issue's attachments; n is 1-based, `onStep` and `onClose` change the route.
 export function Viewer(props: ViewerProps) {
-  return <ViewerBody key={props.n} {...props} />
+  const [side, setSide] = usePersistent('viewer-side', false)
+  const phone = props.phone ?? fullPhone()
+  return (
+    <ViewerBody key={setOf(props.items, props.n)[0]} {...props} phone={phone} side={side === true} onSide={setSide} />
+  )
 }
 
 type ViewerProps = {
@@ -54,7 +110,234 @@ type ViewerProps = {
   phone?: boolean // Prev and Next in a bar at the thumb, no raw file and no wide tab
 }
 
+type BodyProps = ViewerProps & { side: boolean; onSide: (side: boolean) => void }
+
 type Steps = { prev?: () => void; next?: () => void }
+
+const tool =
+  'flex cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-12h whitespace-nowrap phone:min-h-11'
+const toolTone = (on: boolean) =>
+  on ? 'border-accent bg-hover text-fg' : 'border-transparent text-mute hover:bg-hover'
+
+function Pick<T extends string | number>({
+  name,
+  value,
+  all,
+  text,
+  hint,
+  onPick,
+}: {
+  name: string
+  value: T
+  all: T[]
+  text: (v: T) => string
+  hint?: string
+  onPick: (v: T) => void
+}) {
+  const shown = (
+    <>
+      <span className="text-mute">{name}:</span>
+      <span className="min-w-0 truncate">{text(value)}</span>
+    </>
+  )
+  if (all.length < 2) return <span className="flex min-w-0 items-center gap-1 px-1 text-12h">{shown}</span>
+  return (
+    <Menu
+      title={name}
+      labelled
+      align="start"
+      triggerClass="min-w-0 flex-1 gap-1 border border-line px-3 py-1.5 text-12h !text-fg phone:min-h-11"
+      trigger={
+        <>
+          {shown}
+          <ChevronDown className="ml-auto size-3.5 flex-none text-mute" />
+          {hint && <Kbd>{hint}</Kbd>}
+        </>
+      }
+      items={all.map(v => ({ label: text(v), radio: true, checked: v === value, onSelect: () => onPick(v) }))}
+    />
+  )
+}
+
+// The switch of a set, side by side, and the pickers of the row's views and widths.
+function Tools({
+  items,
+  n,
+  onStep,
+  side,
+  onSide,
+  keys,
+  narrow,
+  bottom,
+}: Pick<BodyProps, 'items' | 'n' | 'onStep' | 'side' | 'onSide'> & {
+  keys: boolean
+  narrow: boolean
+  bottom: boolean
+}) {
+  const it = items[n - 1]
+  const set = setOf(items, n)
+  const { views, widths } = picks(items, n)
+  const many = set.length > 1
+  const go = (to: { view?: string; width?: number }) => onStep(jump(items, n, to))
+  const toggle = many && (
+    <button
+      type="button"
+      aria-label="Side by side"
+      aria-pressed={side}
+      title="Side by side"
+      onClick={() => onSide(!side)}
+      className={clsx(tool, 'flex-none', side ? 'border-accent bg-hover text-accent' : 'border-line text-fg')}
+    >
+      <Columns2 className="size-4" />
+      {!narrow && 'Side by side'}
+      {keys && <Kbd>S</Kbd>}
+    </button>
+  )
+  return (
+    <div
+      className={clsx(
+        'flex flex-none gap-2 border-line px-3 py-2',
+        narrow ? 'flex-col' : 'items-center',
+        bottom ? 'border-t' : 'border-b',
+      )}
+    >
+      {many && (
+        <div role="group" aria-label="Variant" className="flex flex-wrap rounded-xl border border-line p-0.5">
+          {set.map((m, i) => (
+            <button
+              key={m}
+              type="button"
+              aria-label={label(items[m - 1])}
+              aria-pressed={m === n}
+              onClick={() => onStep(m)}
+              className={clsx(tool, narrow && 'flex-auto !px-1', toolTone(m === n))}
+            >
+              <span>{label(items[m - 1])}</span>
+              {keys && i < 9 && <Kbd>{i + 1}</Kbd>}
+            </button>
+          ))}
+        </div>
+      )}
+      {!narrow && toggle}
+      <div className={clsx('flex min-w-0 items-center justify-end gap-2', !narrow && 'ml-auto w-96')}>
+        {(views.length > 1 || !!it.view) && (
+          <Pick
+            name="View"
+            value={it.view ?? ''}
+            all={views}
+            text={viewName}
+            hint={keys ? 'V' : undefined}
+            onPick={view => go({ view })}
+          />
+        )}
+        {(widths.length > 1 || !!it.width) && (
+          <Pick
+            name="Width"
+            value={it.width ?? 0}
+            all={widths}
+            text={widthName}
+            hint={keys ? 'W' : undefined}
+            onPick={width => go({ width })}
+          />
+        )}
+        {narrow && toggle}
+      </div>
+    </div>
+  )
+}
+
+// All members of a set at once; a press on one opens it alone.
+function Side({
+  items,
+  set,
+  n,
+  keys,
+  narrow,
+  onOpen,
+}: {
+  items: Attachment[]
+  set: number[]
+  n: number
+  keys: boolean
+  narrow: boolean
+  onOpen: (n: number) => void
+}) {
+  const width = items[n - 1].width
+  const two = !narrow || (!!width && width < NARROW_SHOT)
+  return (
+    <div
+      className={clsx('grid w-full gap-2', two ? 'grid-cols-2' : 'grid-cols-1', narrow && 'h-max auto-rows-max')}
+      style={narrow ? undefined : { gridAutoRows: set.length > 2 ? 'calc(50% - 0.25rem)' : '100%' }}
+    >
+      {set.map((m, i) => (
+        <button
+          key={m}
+          type="button"
+          aria-label={'Open ' + label(items[m - 1])}
+          onClick={() => onOpen(m)}
+          className={clsx(
+            'flex min-w-0 cursor-zoom-in flex-col gap-1 rounded-lg border p-1.5',
+            !narrow && 'min-h-0',
+            m === n ? 'border-accent' : 'border-line',
+          )}
+        >
+          <span className="flex flex-none items-center justify-center gap-2 text-12h font-medium">
+            {label(items[m - 1])}
+            {keys && i < 9 && <Kbd>{i + 1}</Kbd>}
+          </span>
+          <img
+            src={items[m - 1].url}
+            alt={items[m - 1].name}
+            className={clsx('w-full', !narrow && 'min-h-0 flex-1 object-contain')}
+          />
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const SWIPE_PX = 50
+
+// Whether the touch starts in a box that scrolls sideways itself.
+function scrollsSideways(from: EventTarget, box: Element) {
+  for (let el = from instanceof Element ? from : null; el && el !== box; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true
+  }
+  return false
+}
+
+const isPinched = () => (window.visualViewport?.scale ?? 1) > 1
+
+const onViewport = (l: () => void) => {
+  window.visualViewport?.addEventListener('resize', l)
+  return () => window.visualViewport?.removeEventListener('resize', l)
+}
+
+// A one-finger horizontal swipe steps; its touchend is cancelled, so no click zooms or closes.
+function useSwipe(zoomed: boolean, { prev, next }: Steps) {
+  const from = useRef<{ x: number; y: number } | null>(null)
+  return {
+    onTouchStart: (e: React.TouchEvent) => {
+      const t = e.touches[0]
+      const off = e.touches.length > 1 || zoomed || isPinched() || scrollsSideways(e.target, e.currentTarget)
+      from.current = off ? null : { x: t.clientX, y: t.clientY }
+    },
+    onTouchEnd: (e: React.TouchEvent) => {
+      const start = from.current
+      from.current = null
+      if (!start || e.touches.length) return
+      const dx = e.changedTouches[0].clientX - start.x
+      const dy = e.changedTouches[0].clientY - start.y
+      if (Math.abs(dx) < SWIPE_PX || Math.abs(dx) < 2 * Math.abs(dy)) return
+      e.preventDefault()
+      if (dx < 0) next?.()
+      else prev?.()
+    },
+    onTouchCancel: () => {
+      from.current = null
+    },
+  }
+}
 
 const phoneStep =
   'flex min-h-11 cursor-pointer items-center gap-1 px-1 text-14 text-accent aria-disabled:cursor-default aria-disabled:text-faint'
@@ -104,9 +387,10 @@ function DeskHead({
   onClose,
   prev,
   next,
-}: Steps & { it: Attachment; at: string; wideArg?: string; onClose: () => void }) {
+  keys,
+}: Steps & { it: Attachment; at: string; wideArg?: string; onClose: () => void; keys: boolean }) {
   return (
-    <div className="flex h-[49px] flex-none items-center gap-2 border-b border-line bg-bg px-3">
+    <div className="flex h-[49px] flex-none items-center gap-2 border-b border-line bg-bg px-3 phone:h-auto phone:flex-wrap phone:py-1">
       <button
         type="button"
         title="Previous"
@@ -117,7 +401,9 @@ function DeskHead({
       >
         <ChevronLeft className="size-4" />
       </button>
+      {keys && <Kbd>←</Kbd>}
       <span className="flex-none text-12 text-mute tabular-nums">{at}</span>
+      {keys && <Kbd>→</Kbd>}
       <button
         type="button"
         title="Next"
@@ -128,53 +414,80 @@ function DeskHead({
       >
         <ChevronRight className="size-4" />
       </button>
-      <span className="min-w-0 flex-1 truncate text-12h font-medium">{it.name}</span>
-      {wideArg && (
-        <Cmd
-          cmd="bridge"
-          args={{ route: wideArg }}
-          size="md"
-          icon={<ArrowUpRight className="size-4" />}
-          label="Bridge"
-          ariaLabel="Open in Bridge"
-          title="Open this view in Bridge"
-        />
-      )}
-      {!it.local && (
-        <a
-          href={it.url}
-          target="_blank"
-          rel="noreferrer"
-          title="Open the raw file"
-          aria-label="Open the raw file"
-          className={btn}
-        >
-          <ExternalLink className="size-4" />
-        </a>
-      )}
-      <button type="button" title="Close" aria-label="Close" onClick={onClose} className={btn}>
-        <X className="size-4" />
-      </button>
+      <span
+        title={it.name}
+        className="min-w-0 flex-1 overflow-hidden text-12h font-medium text-ellipsis whitespace-nowrap phone:order-last phone:basis-full"
+      >
+        {it.name}
+      </span>
+      <span className="ml-auto flex flex-none items-center gap-2">
+        {wideArg && (
+          <Cmd
+            cmd="bridge"
+            args={{ route: wideArg }}
+            size="md"
+            icon={<ArrowUpRight className="size-4" />}
+            label="Bridge"
+            ariaLabel="Open in Bridge"
+            title="Open this view in Bridge"
+          />
+        )}
+        {!it.local && (
+          <a
+            href={it.url}
+            target="_blank"
+            rel="noreferrer"
+            title="Open the raw file"
+            aria-label="Open the raw file"
+            className={btn}
+          >
+            <ExternalLink className="size-4" />
+          </a>
+        )}
+        <button type="button" title="Close" aria-label="Close" onClick={onClose} className={btn}>
+          <X className="size-4" />
+        </button>
+        {keys && <Kbd>Esc</Kbd>}
+      </span>
     </div>
   )
 }
 
-function ViewerBody({ items, n, onStep, onClose, wideArg, phone }: ViewerProps) {
+function ViewerBody({ items, n, onStep, onClose, wideArg, phone, side, onSide }: BodyProps) {
   const root = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
   const img = useRef<HTMLImageElement>(null)
   const anchor = useRef<{ fx: number; fy: number; cx: number; cy: number } | null>(null)
   const panel = usePanel()
+  const openKeys = useContext(KeyListContext)
   const it = items[n - 1]
-  const prev = n > 1 ? n - 1 : undefined
-  const next = n < items.length ? n + 1 : undefined
+  const set = setOf(items, n)
+  const all = side && set.length > 1
+  // Side by side shows a whole set, so a step there goes over the sets' first shots.
+  const stops = items.map((_, i) => i + 1).filter(i => !side || setOf(items, i)[0] === i)
+  const here = stops.indexOf(side ? set[0] : n)
+  const prev = stops[here - 1]
+  const next = stops[here + 1]
+  const steps: Steps = {
+    prev: prev === undefined ? undefined : () => onStep(prev),
+    next: next === undefined ? undefined : () => onStep(next),
+  }
+  const zoomed = zoom && !all
+  const swipe = useSwipe(zoomed, steps)
 
   useEffect(() => {
     const was = document.activeElement instanceof HTMLElement ? document.activeElement : null
     root.current?.focus()
     return () => was?.focus()
   }, [])
+
+  // A change of mode removes the shot that held the focus, and the keys are heard inside the dialog alone.
+  useEffect(() => {
+    if (!root.current?.contains(document.activeElement)) root.current?.focus()
+  }, [all])
+
+  const pinched = useSyncExternalStore(onViewport, isPinched)
 
   // Escape does what Close does, whatever holds the focus.
   const close = useEffectEvent(onClose)
@@ -201,10 +514,9 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone }: ViewerProps) 
   if (!it) return null
 
   const at = `${n} / ${items.length}`
-  const steps: Steps = {
-    prev: prev === undefined ? undefined : () => onStep(prev),
-    next: next === undefined ? undefined : () => onStep(next),
-  }
+  const { views, widths } = picks(items, n)
+  const tools = set.length > 1 || views.length > 1 || widths.length > 1
+  const keys = tools && !panel && !phone
 
   const toggleZoom = (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -223,10 +535,27 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone }: ViewerProps) 
     setZoom(!zoom)
   }
 
+  // The keys of a set and its row; false for any other key.
+  const own = (e: React.KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return false
+    const it = items[n - 1]
+    const digit = Number(/^(?:Digit|Numpad)([1-9])$/.exec(e.code)?.[1] ?? 0)
+    if (e.code === 'Slash' && e.shiftKey && tools) openKeys()
+    else if (digit && set.length > 1 && set[digit - 1]) onStep(set[digit - 1])
+    else if (e.code === 'KeyS' && set.length > 1) onSide(!side)
+    else if (e.code === 'KeyV' && views.length > 1) onStep(jump(items, n, { view: after(views, it.view ?? '') }))
+    else if (e.code === 'KeyW' && widths.length > 1) onStep(jump(items, n, { width: after(widths, it.width ?? 0) }))
+    else return false
+    return true
+  }
+
   const key = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') return
     e.stopPropagation()
-    if (e.key === 'ArrowLeft' && prev) onStep(prev)
+    // A picker's menu is a portal: its keys are its own.
+    if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return
+    if (own(e)) e.preventDefault()
+    else if (e.key === 'ArrowLeft' && prev) onStep(prev)
     else if (e.key === 'ArrowRight' && next) onStep(next)
     else if (e.key === 'Tab') {
       const f = [
@@ -242,6 +571,38 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone }: ViewerProps) 
     if (e.key !== 'Tab') e.preventDefault()
   }
 
+  const bar = tools && (
+    <Tools
+      items={items}
+      n={n}
+      onStep={onStep}
+      side={side}
+      onSide={onSide}
+      keys={keys}
+      narrow={panel || !!phone}
+      bottom={!!phone}
+    />
+  )
+
+  const shown =
+    it.kind === 'image' ? (
+      <button type="button" onClick={toggleZoom} className="group contents">
+        <img
+          ref={img}
+          src={it.url}
+          alt={it.name}
+          className={clsx(
+            'rounded-md group-focus-visible:outline-2 group-focus-visible:outline-accent',
+            zoom ? 'm-auto max-w-none cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in object-contain',
+          )}
+        />
+      </button>
+    ) : (
+      <div className="mx-auto flex min-h-24 w-full max-w-3xl rounded-lg border border-line bg-panel">
+        {it.text === undefined ? <DocBody key={it.url} url={it.url} /> : <Doc text={it.text} />}
+      </div>
+    )
+
   return createPortal(
     <div role="presentation" onKeyDown={key} className="fixed inset-0 z-50">
       <div
@@ -249,45 +610,49 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone }: ViewerProps) 
         role="dialog"
         aria-modal="true"
         aria-label={it.name}
+        data-viewer={tools || undefined}
         tabIndex={-1}
         className="flex size-full flex-col bg-bg outline-none"
       >
         {phone ? (
           <PhoneHead name={it.name} at={at} onClose={onClose} />
         ) : (
-          <DeskHead it={it} at={at} wideArg={wideArg} onClose={onClose} {...steps} />
+          <DeskHead it={it} at={at} wideArg={wideArg} onClose={onClose} keys={keys} {...steps} />
         )}
+        {!phone && bar}
         <div
           ref={scroller}
           role="presentation"
+          {...swipe}
           onClick={e => {
             e.stopPropagation()
             if (e.target === e.currentTarget) onClose()
           }}
           className={clsx(
             'flex min-h-0 flex-1 overflow-auto',
-            it.kind === 'image' ? !zoom && 'items-center justify-center' : 'items-start',
-            (it.kind === 'doc' || !zoom) && (panel ? 'p-2' : 'p-4'),
+            // A pinched page pans sideways only without these.
+            !zoomed && !pinched && 'touch-pan-y touch-pinch-zoom',
+            it.kind === 'image' ? !zoomed && !all && 'items-center justify-center' : 'items-start',
+            (it.kind === 'doc' || !zoomed) && (panel ? 'p-2' : 'p-4'),
           )}
         >
-          {it.kind === 'image' ? (
-            <button type="button" onClick={toggleZoom} className="group contents">
-              <img
-                ref={img}
-                src={it.url}
-                alt={it.name}
-                className={clsx(
-                  'rounded-md group-focus-visible:outline-2 group-focus-visible:outline-accent',
-                  zoom ? 'm-auto max-w-none cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in object-contain',
-                )}
-              />
-            </button>
+          {all ? (
+            <Side
+              items={items}
+              set={set}
+              n={n}
+              keys={keys}
+              narrow={panel || !!phone}
+              onOpen={m => {
+                onSide(false)
+                onStep(m)
+              }}
+            />
           ) : (
-            <div className="mx-auto flex min-h-24 w-full max-w-3xl rounded-lg border border-line bg-panel">
-              {it.text === undefined ? <DocBody key={it.url} url={it.url} /> : <Doc text={it.text} />}
-            </div>
+            shown
           )}
         </div>
+        {phone && bar}
         {phone && <PhoneBar {...steps} />}
       </div>
     </div>,

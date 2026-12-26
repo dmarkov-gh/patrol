@@ -3,10 +3,12 @@ import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { watchKeys } from '../app/key-echo'
+import { carryPinOrigin, openFromPin, pinOrigin, takePinReturn } from '../app/pin-return'
 import { testBoard } from '../fixtures/test-board'
 import { PanelContext } from '../lib/route'
 import { BoardFixture } from '../lib/store'
 import { Columns, firstWhole, useColumnPicks, type Column, type ColumnRow } from './columns'
+import { useRecordRow } from './desk-keys'
 
 const sent = vi.hoisted(() => vi.fn())
 
@@ -16,7 +18,15 @@ const rowsOf = (base: string, names: string[]): ColumnRow[] =>
 const POND = ['heron', 'newt', 'frog']
 
 // Pond → a bird → its files → a file, at the depth of `path`; `loading` leaves out what the picked row opens.
-function Pond({ start = [], loading = false }: { start?: string[]; loading?: boolean }) {
+function Pond({
+  start = [],
+  loading = false,
+  widens = false,
+}: {
+  start?: string[]
+  loading?: boolean
+  widens?: boolean
+}) {
   const [path, setPath] = useState(start)
   const [q, setQ] = useState('')
   const [bird, , file] = path
@@ -52,7 +62,7 @@ function Pond({ start = [], loading = false }: { start?: string[]; loading?: boo
       id: 'text',
       name: file ?? 'text',
       title: 'Text',
-      href: at(shown, 'files', file ?? 'a.md'),
+      href: at(shown, 'files', file ?? picks.files ?? 'a.md'),
       body: (
         <>
           <button type="button">One</button>
@@ -72,6 +82,7 @@ function Pond({ start = [], loading = false }: { start?: string[]; loading?: boo
           picks={picks}
           onPick={pick}
           onGo={href => setPath(href.split('/').slice(1))}
+          widens={widens}
         />
       </BoardFixture.Provider>
     </PanelContext.Provider>
@@ -124,6 +135,47 @@ it('goes deeper and back by key with the footer naming both', () => {
     expect(at()).toBe(path)
   }
   expect(picked()).toBe('newt')
+})
+
+it('goes back to the desk pin from the column it opened, one column back deeper', ({ onTestFinished }) => {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh') // draws the key caps
+  onTestFinished(() => void vi.restoreAllMocks())
+  location.hash = '#/patrol'
+  openFromPin({ route: '#pond/newt', id: 2, at: 1, wide: false })
+  render(<Pond start={['newt']} />)
+  expect(foot()).toMatch(/esc.*Patrol/)
+  expect(spines()).toEqual(['Patrol', 'Pond'])
+  expect(spine('Patrol').querySelector('kbd')).not.toBeNull()
+  expect(spine('Pond').querySelector('kbd')).toBeNull()
+  carryPinOrigin('#pond/newt/files', () => (location.hash = '#pond/newt/files'))
+  enter()
+  expect(foot()).toMatch(/esc.*Bird/)
+  press('Escape')
+  expect(at()).toBe('newt')
+  location.hash = '#pond/newt'
+  press('Escape')
+  expect(location.hash).toBe('#/patrol')
+  expect(takePinReturn()?.id).toBe(2)
+})
+
+it('keeps the desk pin when its page rewrites the address, as a feature sub-page does', async ({ onTestFinished }) => {
+  // A replace keeps the key of the history entry.
+  const observer = globalThis.ResizeObserver
+  vi.stubGlobal('NavigateEvent', class extends Event {})
+  vi.stubGlobal('navigation', { currentEntry: { key: 'page' } })
+  onTestFinished(() => {
+    vi.unstubAllGlobals()
+    vi.stubGlobal('ResizeObserver', observer)
+  })
+  location.hash = '#/patrol'
+  openFromPin({ route: '#pond/newt/garage', id: 2, at: 1, wide: false })
+  location.replace('#pond/newt')
+  await waitFor(() => expect(pinOrigin('#pond/newt')?.id).toBe(2))
+  render(<Pond start={['newt']} />)
+  expect(foot()).toMatch(/esc.*Patrol/)
+  press('Escape')
+  expect(location.hash).toBe('#/patrol')
+  expect(takePinReturn()?.id).toBe(2)
 })
 
 it('moves the row from the search, which Escape clears before it is left', () => {
@@ -273,7 +325,17 @@ it('leaves a draft in a content’s field by Escape and keeps it', () => {
 })
 
 // A list and its content, whose Ship is drawn once `ready`; `deep` opens the content after it, which stands alone.
-function Dock({ at, ready = true, deep = false }: { at: number; ready?: boolean; deep?: boolean }) {
+function Dock({
+  at,
+  ready = true,
+  deep = false,
+  widens = false,
+}: {
+  at: number
+  ready?: boolean
+  deep?: boolean
+  widens?: boolean
+}) {
   const columns: Column[] = [
     { id: 'dock', name: 'dock', title: 'Dock', href: '#dock', rem: 28, rows: rowsOf('#dock', ['boat']) },
     {
@@ -309,6 +371,7 @@ function Dock({ at, ready = true, deep = false }: { at: number; ready?: boolean;
           picks={{ dock: 'boat' }}
           onPick={sent}
           onGo={sent}
+          widens={widens}
         />
       </BoardFixture.Provider>
     </PanelContext.Provider>
@@ -361,6 +424,118 @@ it('keeps the main action in sight while the content is still drawn, until a key
   expect(shown).not.toHaveBeenCalled()
 })
 
+const Boat = ({ n }: { n: number }) => {
+  const [on, setOn] = useState(false)
+  const acts = [{ label: 'Drop', onSelect: sent }]
+  return (
+    <div {...useRecordRow({ enter: () => setOn(!on), label: on ? 'Unload' : 'Load', acts })} id={'boat-' + n}>
+      <input data-row-acts aria-label={'Note ' + n} />
+    </div>
+  )
+}
+
+const Boats = ({ marks }: { marks: boolean }) => (
+  <PanelContext.Provider value={false}>
+    <BoardFixture.Provider value={testBoard()}>
+      <Columns
+        columns={[
+          { id: 'dock', name: 'dock', title: 'Dock', href: '#dock', rem: 28, rows: rowsOf('#dock', ['boats']) },
+          {
+            id: 'boats',
+            name: 'boats',
+            title: 'Boats',
+            href: '#dock/boats',
+            marks,
+            main: ['#boat-1'],
+            body: [1, 2].map(n => <Boat key={n} n={n} />),
+            foot: <p>Two boats</p>,
+          },
+        ]}
+        at={1}
+        home={{ label: 'home', href: '#home' }}
+        picks={{ dock: 'boats' }}
+        onPick={sent}
+        onGo={sent}
+      />
+    </BoardFixture.Provider>
+  </PanelContext.Provider>
+)
+
+it('gives the marked rows of a content their own Enter, label and actions', async () => {
+  render(<Boats marks />)
+  expect(document.activeElement?.id).toBe('boat-1')
+  await waitFor(() => expect(foot()).toMatch(/⏎ ?Load/))
+  for (const id of ['boat-2', 'boat-1']) {
+    act(() => document.getElementById(id)?.focus())
+    expect(foot()).toMatch(/⏎ ?Load.*space ?actions/)
+  }
+  press('Enter')
+  await waitFor(() => expect(foot()).toMatch(/⏎ ?Unload/))
+  press('Space', ' ')
+  const items = [...(await screen.findByRole('menu')).querySelectorAll('[role="menuitem"]')]
+  expect(items.map(x => x.querySelector('.truncate')?.textContent)).toEqual(['Unload', 'Drop'])
+  press('Escape')
+  act(() => screen.getByLabelText('Note 1').focus())
+  press('Escape')
+  expect(document.activeElement?.id).toBe('boat-1')
+  expect(screen.getByText('Two boats').closest('[data-desk-body]')).toBeNull()
+  cleanup()
+  render(<Boats marks={false} />)
+  expect(document.querySelector('[data-record-row]')).toBeNull()
+})
+
+it('widens the content by o and folds it back, by Escape before it goes back', () => {
+  render(<Pond start={['newt', 'files']} widens />)
+  const narrow = [
+    ['home', 'Pond', 'Bird'],
+    ['files', 'text'],
+  ]
+  const wide = [['home', 'Pond', 'Bird', 'Files'], ['b.md']]
+  const drawn = () => [spines(), columns()]
+  press('ArrowDown')
+  expect(foot()).toMatch(/o ?widen/)
+  press('KeyO', 'o')
+  expect(at()).toBe('newt/files/b.md')
+  expect(drawn()).toEqual(wide)
+  expect(foot()).toMatch(/esc ?fold back/)
+  const one = screen.getByRole('button', { name: 'One' })
+  act(() => one.focus())
+  press('KeyO', 'o')
+  expect([drawn(), document.activeElement]).toEqual([[narrow[0], ['files', 'b.md']], one])
+  press('KeyO', 'o')
+  press('Escape')
+  expect([at(), drawn()]).toEqual(['newt/files/b.md', [narrow[0], ['files', 'b.md']]])
+  press('Escape')
+  expect([at(), picked()]).toEqual(['newt/files', 'b.md'])
+  enter()
+  press('KeyO', 'o')
+  fireEvent.click(spine('Files'))
+  enter()
+  expect(columns()).toEqual(['files', 'b.md'])
+})
+
+it('takes no o without widens, over a list, or in a content that stands alone', () => {
+  const answers = () => {
+    const was = [at(), columns()]
+    press('KeyO', 'o')
+    expect(foot()).not.toMatch(/widen|fold back/)
+    expect([at(), columns()]).toEqual(was)
+  }
+  render(<Pond start={['newt', 'files', 'a.md']} />)
+  answers()
+  cleanup()
+  render(<Pond start={['newt']} widens />)
+  answers()
+  cleanup()
+  const view = render(<Dock at={1} widens />)
+  press('KeyO', 'o')
+  expect(columns()).toEqual(['boat'])
+  view.rerender(<Dock at={2} deep widens />)
+  answers()
+  view.rerender(<Dock at={1} widens />)
+  expect(columns()).toEqual(['dock', 'boat'])
+})
+
 it.each([
   [1280, 1, 2],
   [1488, 1, 2],
@@ -369,6 +544,7 @@ it.each([
   const strip = (px - 24) / 16
   expect(firstWhole([{ rem: 26 }, { rem: 24 }, {}], strip)).toBe(three)
   expect(firstWhole([{ rem: 26 }, { rem: 24 }, { rem: 18 }, {}], strip)).toBe(four)
+  expect(firstWhole([{ rem: 26 }, { rem: 24 }, { rem: 18 }, { min: 28 }], strip)).toBe(1)
   expect(firstWhole([{ rem: 28 }, {}, { alone: true }], strip)).toBe(2)
   expect(firstWhole([{ rem: 28 }, { alone: true }], strip)).toBe(1)
 })

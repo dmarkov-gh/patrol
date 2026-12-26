@@ -109,6 +109,56 @@ func TestDesktopDeviceSurvivesRestart(t *testing.T) {
 	}
 }
 
+func TestRefusedDockLoadRekeys(t *testing.T) {
+	t.Parallel()
+
+	const dock = "/patrol?in=cmux"
+
+	s := seeded(t)
+
+	var (
+		log   strings.Builder
+		calls int
+	)
+
+	s.refusals = &log
+	s.OnTabRefused(func() { calls++ })
+
+	spent := s.KeyURL(dock)
+	loopbackReq(t, s, http.MethodGet, spent, nil)
+
+	_, key, _ := strings.Cut(spent, keyParam+"=")
+	stale := &http.Cookie{Name: s.cookieName(), Value: "stale-secret"} //nolint:gosec // a request cookie
+
+	for _, c := range []struct {
+		target, want string
+		hook         int
+	}{
+		{"/patrol/api/stream?in=cmux", "page=stale key=none", 0},
+		{dock + "&bridge", "bridge=true", 1},
+		{dock + "&kit", "kit=true", 0},
+		{dock, "desktop=\"absent\" page=stale key=none", 1},
+		{spent, "key=spent", 1},
+	} {
+		log.Reset()
+
+		calls = 0
+
+		s.tabRefusedAt.Store(0)
+
+		w := loopbackReq(t, s, http.MethodGet, c.target, nil, stale)
+		loopbackReq(t, s, http.MethodGet, c.target, nil, stale)
+
+		if w.Code != http.StatusForbidden || calls != c.hook || !strings.Contains(log.String(), c.want) {
+			t.Errorf("%s: %d, hook %d, log %q", c.target, w.Code, calls, log.String())
+		}
+
+		if strings.Contains(log.String(), key) || strings.Contains(log.String(), stale.Value) {
+			t.Errorf("%s: a secret in the log: %q", c.target, log.String())
+		}
+	}
+}
+
 func tokenRows(t *testing.T, db *sql.DB, token string) int {
 	t.Helper()
 

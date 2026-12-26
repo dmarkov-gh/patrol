@@ -5,22 +5,15 @@ import { phoneWhy } from '../lib/api'
 import { kilo } from '../lib/cards'
 import { DeskCard, DeskMenu, type DeskAct, type DeskFacts } from '../ui/desk'
 import { Age } from '../ui/marks'
-import { modelLine, useCrewMode, type CrewMode } from './tiles'
+import { modelLine } from './tiles'
 
 import type { View } from './crew-section'
 
-const MODES: [CrewMode, string][] = [
-  ['pets', 'Pets'],
-  ['list', 'List'],
-  ['mini', 'Mini'],
-]
-
-// Where `el`, or the whole tile it stands in, is now.
+// Where `el` is now.
 function useRect(el: HTMLElement) {
-  const read = () => (el.closest('.tile') ?? el).getBoundingClientRect()
-  const [rect, setRect] = useState(read)
+  const [rect, setRect] = useState(() => el.getBoundingClientRect())
   useEffect(() => {
-    const again = () => setRect((el.closest('.tile') ?? el).getBoundingClientRect())
+    const again = () => setRect(el.getBoundingClientRect())
     addEventListener('resize', again)
     document.addEventListener('scroll', again, true)
     return () => {
@@ -31,19 +24,12 @@ function useRect(el: HTMLElement) {
   return rect
 }
 
-type CrewSettingsProps = { at: HTMLElement; onCrew?: () => void; onClose: () => void }
+type CrewSettingsProps = { at: HTMLElement; onCrew: () => void; onClose: () => void }
 
 export function CrewSettings({ at, onCrew, onClose }: CrewSettingsProps) {
   const near = useRect(at)
-  const [mode, setMode] = useCrewMode()
-  const modes = MODES.map(([id, label], i): DeskAct => ({
-    label,
-    letter: String(i + 1),
-    checked: id === mode,
-    onSelect: () => setMode(id),
-  }))
-  const open = onCrew && { label: 'Open crew', letter: 'o', onSelect: onCrew }
-  return <DeskMenu title="Crew" items={[open, ...modes]} near={near} inset={0} onClose={onClose} />
+  const open = { label: 'Open crew', onSelect: onCrew }
+  return <DeskMenu title="Crew" items={[open]} near={near} inset={0} onClose={onClose} />
 }
 
 const i = 'size-3.5'
@@ -58,7 +44,7 @@ function actsOf(v: View): (DeskAct | false | undefined)[] {
       args: { name: v.terminal },
       disabled: phoneWhy('focus'),
     },
-    !!v.page && { label: 'Open page', letter: 'o', icon: <FileText className={i} />, href: v.page },
+    !!v.page && { label: 'Open page', icon: <FileText className={i} />, href: v.page },
     v.stop && {
       ...v.stop,
       title: undefined,
@@ -73,11 +59,22 @@ function actsOf(v: View): (DeskAct | false | undefined)[] {
 
 function factsOf(v: View): DeskFacts {
   const all: DeskFacts = [
+    ['role', v.role],
+    ['state', v.state],
+    ['profile', v.profile],
     ['feature', v.feature],
     ['model', modelLine(v.model, v.effort)],
     ['running', v.epoch ? <Age key="running" epoch={v.epoch} /> : undefined],
     ['tokens', v.tokens ? kilo(v.tokens) : undefined],
     ['context', v.ctx ? `${v.ctx}%` : undefined],
+    [
+      'command',
+      v.command ? (
+        <span key="command" className="break-all whitespace-normal">
+          {v.command}
+        </span>
+      ) : undefined,
+    ],
   ]
   return all.filter(([, value]) => !!value)
 }

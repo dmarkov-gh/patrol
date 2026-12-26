@@ -1,0 +1,4 @@
+#!/bin/zsh
+# Fails on a small or overloaded Mac, naming the review settings a small one starts with.
+cd ${0:A:h:h:h:h}
+exec bin/patrol machine --strain --start=reviews.slots=1

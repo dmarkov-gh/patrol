@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -590,8 +591,12 @@ func (p *Patrol) IssueCommand(ctx context.Context, cmd, arg string) error {
 // DeleteIssue erases the issue in arg.
 func (p *Patrol) DeleteIssue(ctx context.Context, arg string) error { return p.deleteIssue(ctx, arg) }
 
+// modeOffArg is the word that turns a level or a mode off.
+const modeOffArg = "off"
+
 var (
-	errDeputyPage  = errors.New("the deputy's level and standing decisions change only on patrol's page")
+	errDeputyPage = errors.New("the deputy's level and summaries (deputy-summary, deputy-summary-read) and the asks " +
+		"the user takes from it (deputy-mine) change only on patrol's page")
 	errDeputyLevel = errors.New("the deputy's level is off, 1, 2 or 3")
 )
 
@@ -618,30 +623,109 @@ func fromPage(ctx context.Context, write func() error) error {
 	return write()
 }
 
-// AddDeputyStanding stores a standing decision of the user.
-func (p *Patrol) AddDeputyStanding(ctx context.Context, decision string) error {
+// TakeAsk keeps the open ask id for the user.
+func (p *Patrol) TakeAsk(ctx context.Context, id int64) error {
 	return fromPage(ctx, func() error {
-		_, err := p.tracker.AddDeputyStanding(ctx, decision)
+		if err := p.tracker.TakeAsk(ctx, id); err != nil {
+			return err
+		}
 
-		return err
+		p.Push("leaders", keyDeputy)
+
+		return nil
 	})
 }
 
-// DropDeputyStanding ends a standing decision.
-func (p *Patrol) DropDeputyStanding(ctx context.Context, id int64) error {
-	return fromPage(ctx, func() error { return p.tracker.EndDeputyStanding(ctx, id) })
+// deputyKeepsFor is the longest an ask holds its push for a run that never starts.
+const deputyKeepsFor = 30 * time.Minute
+
+// DeputyKeeps says the deputy still has the ask, waiting since since, so no push of it goes yet; an ask no pass has
+// listed counts.
+func (p *Patrol) DeputyKeeps(ctx context.Context, ask, since int64) bool {
+	if p.runner == nil || time.Since(time.Unix(since, 0)) >= deputyKeepsFor {
+		return false
+	}
+
+	level, err := p.tracker.DeputyLevel(ctx)
+	if err != nil {
+		p.board.Errorf(ctx, "deputy-keeps", "  deputy: %v", err)
+
+		return false
+	}
+
+	if !level.Chosen || level.Level == 0 {
+		return false
+	}
+
+	taken, err := p.tracker.TakenAsks(ctx, []int64{ask})
+	if err != nil {
+		p.board.Errorf(ctx, "deputy-keeps", "  deputy: %v", err)
+
+		return false
+	}
+
+	if taken[ask] {
+		return false
+	}
+
+	kept, seen := p.runner.DeputyKept(ask)
+
+	return kept || !seen
 }
 
-// DeputyPass settles the approvers' runs an earlier process left, then runs the deputy over the issues' asks and stalled
-// steps; nothing while patrol stops.
+// userIsHere says the user is at a page; an unread presence counts as here, so the deputy never hurries past them.
+func (p *Patrol) userIsHere(ctx context.Context) bool {
+	at, err := p.tracker.Presence(ctx)
+	if err != nil {
+		p.board.Errorf(ctx, "deputy-presence", "  deputy: %v", err)
+
+		return true
+	}
+
+	return at.Here(time.Now())
+}
+
+// wakeDeputyAt runs the deputy's job at the earliest of the due times, in place of the wake set before.
+func (p *Patrol) wakeDeputyAt(dues map[int64]int64) {
+	p.deputyDueMu.Lock()
+	defer p.deputyDueMu.Unlock()
+
+	if p.deputyDue != nil {
+		p.deputyDue.Stop()
+		p.deputyDue = nil
+	}
+
+	if len(dues) == 0 {
+		return
+	}
+
+	first := slices.Min(slices.Collect(maps.Values(dues)))
+	p.deputyDue = time.AfterFunc(time.Until(time.Unix(first, 0)), func() { p.RunNow(jobDeputy) })
+}
+
+// DeputyPass settles the approvers' runs and the summary an earlier process left, starts a due summary at any level, then
+// runs the deputy over the issues' asks and stalled steps; nothing while patrol stops.
 func (p *Patrol) DeputyPass(ctx context.Context) error {
 	if p.stopping.Load() || p.runner == nil {
 		return nil
 	}
 
-	_, rejected := p.limitRejected(ctx, session.RoutePatrol)
+	settled := errors.Join(p.recoverJudgements(ctx), p.recoverSummaries(ctx), p.summaryPass(ctx, time.Now(), p.summarize))
 
-	return errors.Join(p.recoverJudgements(ctx), p.runner.DeputyPass(ctx, issueflow.Around{
+	waits, dues := p.runner.DeputyWaits(), p.runner.DeputyDues()
+	// A wait reason and a due time write no journal event, so only a push shows them.
+	defer func() {
+		now := p.runner.DeputyDues()
+		if !slices.Equal(waits, p.runner.DeputyWaits()) || !maps.Equal(dues, now) {
+			p.Push("leaders", keyDeputy)
+		}
+
+		p.wakeDeputyAt(now)
+	}()
+
+	held := p.deputyHeldWhy(ctx)
+
+	return errors.Join(settled, p.runner.DeputyPass(ctx, issueflow.Around{
 		Behind: func(ctx context.Context) (int, error) {
 			rev := p.runningRev()
 			if rev == "" {
@@ -651,10 +735,32 @@ func (p *Patrol) DeputyPass(ctx context.Context) error {
 			return selfrelease.Behind(ctx, p.paths.Root, rev)
 		},
 		Intake:  p.readIntake().On(ctx, tracker.RoleSteward),
-		Held:    rejected || p.usageHeld(session.RoutePatrol) != "" || p.reloadAwaited(),
+		Here:    p.userIsHere(ctx),
+		Held:    held,
+		Reload:  held == deputyWaitReload,
 		Limited: func(agent string) bool { return p.judgeLimited(ctx, agent) },
-		Judge:   p.judge,
+
+		Instructions: p.deputyInstructions,
+		Judge:        p.judge,
 	}))
+}
+
+const (
+	deputyWaitReload = "waits for patrol's reload"
+	deputyWaitUsage  = "waits for the usage limit"
+)
+
+// deputyHeldWhy is why the deputy may start no run or retry now, "" for none; a plain pending reload is none.
+func (p *Patrol) deputyHeldWhy(ctx context.Context) string {
+	if p.reloadHolds() || p.reloading.Load() {
+		return deputyWaitReload
+	}
+
+	if _, rejected := p.limitRejected(ctx, session.RoutePatrol); rejected || p.usageHeld(session.RoutePatrol) != "" {
+		return deputyWaitUsage
+	}
+
+	return ""
 }
 
 // NoteDeputyAnswer compares the user's answer e with the approvers' verdicts on its ask, through q.

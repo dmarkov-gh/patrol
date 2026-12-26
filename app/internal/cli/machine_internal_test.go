@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"patrol/internal/config"
 	"patrol/internal/fsevents"
 	"patrol/internal/machine"
 	"patrol/internal/paths"
@@ -165,6 +166,137 @@ func fseventsdReader(rerr error, list ...fseventsdReading) func(context.Context)
 	}
 }
 
+const (
+	smallMacReply = "10\n17179869184\n"
+	bigMacReply   = "18\n25769803776\n"
+)
+
+func strainStart() []string { return []string{"reviews.slots=1", "issues.steps.checks.memory=4"} }
+
+// strainOut is the output of `machine --strain`, which exits 1 exactly when it prints.
+func strainOut(t *testing.T, repo *machine.Repository, cfg, reply string) string {
+	t.Helper()
+
+	var out strings.Builder
+
+	lim := strainLimits{cpu: 80, swap: 8, pressure: 70, temp: 95}
+	err := (&MachineCmd{Strain: true, Start: strainStart()}).strain(t.Context(), &out, repo,
+		&config.YAML{Data: []byte(cfg)}, lim,
+		func(context.Context, string, ...string) ([]byte, error) { return []byte(reply), nil })
+
+	if ee, ok := errors.AsType[exitError](err); (out.Len() > 0) != (ok && ee.code == 1) || !ok && err != nil {
+		t.Fatalf("strain: %v after %q", err, out.String())
+	}
+
+	return out.String()
+}
+
+// sampledRepo holds n recent samples of h.
+func sampledRepo(t *testing.T, n int, h *machine.Host) *machine.Repository {
+	t.Helper()
+
+	db, err := storetest.Open(t, &paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	repo := machine.NewRepository(db)
+	now := time.Now()
+
+	for i := range n {
+		insertSample(t, repo, &machine.Sample{At: now.Add(-time.Duration(i+1) * time.Second), Host: h})
+	}
+
+	return repo
+}
+
+func TestMachineStrainSize(t *testing.T) {
+	t.Parallel()
+
+	repo := sampledRepo(t, 0, &machine.Host{})
+
+	got := strainOut(t, repo, "reviews: {}\n", smallMacReply)
+	for _, part := range []string{"10 cores", "16 GB", strings.Join(strainStart(), ", ")} {
+		if !strings.Contains(got, part) {
+			t.Errorf("small lacks %q: %q", part, got)
+		}
+	}
+
+	for _, cfg := range []string{"reviews:\n  slots: 2\n", "issues:\n  steps:\n    checks:\n      memory: 6\n"} {
+		if got = strainOut(t, repo, cfg, smallMacReply); got != "" {
+			t.Errorf("written %q: %q", cfg, got)
+		}
+	}
+
+	if got = strainOut(t, repo, "{}\n", bigMacReply); got != "" {
+		t.Errorf("a big Mac: %q", got)
+	}
+
+	if got = strainOut(t, repo, "{}\n", "?"); !strings.Contains(got, "cannot be read") {
+		t.Errorf("unreadable size: %q", got)
+	}
+}
+
+func TestMachineStrain(t *testing.T) {
+	t.Parallel()
+
+	for _, c := range []struct {
+		name string
+		host machine.Host
+		n    int
+		want string
+	}{
+		{"cpu", machine.Host{Tiers: []machine.Tier{{Cores: 10, ActiveRatio: 0.9}}}, 360, "CPU"},
+		{"cpu short", machine.Host{Tiers: []machine.Tier{{Cores: 10, ActiveRatio: 0.9}}}, 359, ""},
+		{"memory", machine.Host{SwapUsed: 9 << 30}, 60, "memory"},
+		{"pressure short", machine.Host{MemPressure: new(71)}, 59, ""},
+		{"temperature", machine.Host{CPUMax: 99}, 60, "temperature"},
+		{"temperature short", machine.Host{CPUMax: 99}, 59, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			repo := sampledRepo(t, c.n, &c.host)
+
+			got := strainOut(t, repo, "{}\n", bigMacReply)
+			if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+				t.Fatalf("%q, want %q", got, c.want)
+			}
+
+			c.host.CPUMax *= 1.01
+			insertSample(t, repo, &machine.Sample{At: time.Now(), Host: &c.host})
+
+			if again := strainOut(t, repo, "{}\n", bigMacReply); c.want != "" && again != got {
+				t.Errorf("another sample changed %q to %q", got, again)
+			}
+		})
+	}
+
+	over := &machine.Host{CPUMax: 99}
+	for _, c := range []struct {
+		on   *bool
+		want bool
+	}{{new(true), false}, {new(false), true}, {nil, true}} {
+		repo := sampledRepo(t, 0, over)
+		for i := range strainHeldSamples {
+			insertSample(t, repo, &machine.Sample{At: time.Now().Add(-time.Duration(i+1) * time.Second), Host: over, LowPower: c.on})
+		}
+
+		if got := strainOut(t, repo, "{}\n", bigMacReply); (got != "") != c.want {
+			t.Errorf("low power %v: %q, want overload %v", c.on, got, c.want)
+		}
+	}
+
+	for _, c := range []MachineCmd{
+		{Strain: true, Top: true}, {Strain: true, Since: "1h"}, {Start: strainStart()},
+		{Strain: true, Start: []string{"reviews.slots"}},
+	} {
+		if err := c.Run(&Ctx{}); !errors.Is(err, errUsage) {
+			t.Errorf("%+v: %v, want a usage error", c, err)
+		}
+	}
+}
+
 // wantNoCPUTime checks an unreadable and a restarted fseventsd: the counts print, a CPU time does not.
 func wantNoCPUTime(t *testing.T, trees []fsevents.Tree, watch watchFunc) {
 	t.Helper()
@@ -192,7 +324,7 @@ func wantNoCPUTime(t *testing.T, trees []fsevents.Tree, watch watchFunc) {
 func wantTop(t *testing.T, lines []string, at time.Time) {
 	t.Helper()
 
-	if len(lines) != 6 || lines[0] != "sample of "+at.Format(machineTime) || lines[1] != priLegend ||
+	if len(lines) != 6 || lines[0] != "sample of "+at.Format(machineTime)+"  low power unread" || lines[1] != priLegend ||
 		!strings.Contains(lines[2], "machine_swap_stop, 8 GiB") || !strings.Contains(strings.Join(strings.Fields(lines[3]), "|"), "FOOTPRINT|MiB|RSS|MiB") {
 		t.Fatalf("--top = %q", lines)
 	}
@@ -302,7 +434,33 @@ func TestMachineSince(t *testing.T) {
 		}
 	}
 
-	insertSample(t, repo, &machine.Sample{At: now.Add(-time.Second), Host: &machine.Host{CPUUsage: 0.3}})
+	insertSample(t, repo, &machine.Sample{At: now.Add(-time.Second), Host: &machine.Host{CPUUsage: 0.3}, LowPower: new(true)})
+
+	for _, part := range []string{"1 in Low Power Mode", "4 with the mode unread"} {
+		if marked := sinceOut(t, repo, "1h"); !strings.Contains(marked, part) {
+			t.Errorf("summary lacks %q: %s", part, marked)
+		}
+	}
+
+	var listed strings.Builder
+	if err = (&MachineCmd{}).run(t.Context(), &listed, repo, testSwapStop); err != nil {
+		t.Fatal(err)
+	}
+
+	insertSample(t, repo, &machine.Sample{At: now.Add(time.Second), LowPower: new(false)})
+
+	var top strings.Builder
+	if err = (&MachineCmd{Top: true}).run(t.Context(), &top, repo, testSwapStop); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := listed.String(); strings.Count(got, "  low power\n") != 1 || strings.Count(got, "  low power unread\n") != 5 {
+		t.Errorf("listing marks: %s", got)
+	}
+
+	if strings.Contains(top.String(), "low power") {
+		t.Errorf("--top marks a sample with the mode off: %s", top.String())
+	}
 
 	if even := sinceOut(t, repo, "1h"); !strings.Contains(strings.Join(strings.Fields(even), " "), "cpu % 10.0 35.0 90.0") {
 		t.Errorf("even median: %s", even)

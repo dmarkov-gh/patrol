@@ -315,6 +315,7 @@ export type StepAct = {
   required?: boolean
   confirm?: string
   tone?: Tone
+  safe?: boolean
 }
 
 // The planning step a Reset returns each kind to.
@@ -355,6 +356,7 @@ export function stepActs(
       args: { id, step: retry },
       label: `Retry ${words(retry)}`,
       confirm: retryConfirm,
+      ...(retryConfirm && { safe: true }),
       ...(retryRequired && { required: true }),
     })
   if (skip && kind !== 'review')

@@ -60,7 +60,7 @@ func (c *patchCache) valueNow(h proposal.Hooks, pr *proposal.Proposal, current s
 	}
 
 	if pr.State == proposal.Open {
-		_, _, err = h.Set(data, pr.Setting, pr.Recommendation.Value)
+		_, _, err = h.Set(data, pr.Setting, pr.Recommendation.Value, pr.Recommendation.Entry)
 
 		switch {
 		case errors.Is(err, proposal.ErrOtherSetting):
@@ -147,8 +147,9 @@ func (p *Patrol) proposalRow(ctx context.Context, pr *proposal.Proposal) web.Pro
 	}
 
 	if r := pr.Recommendation; r != nil {
-		row.Setting = &web.ProposalSetting{Agent: r.Agent, Key: pr.Setting, Value: r.Value, Why: r.Why, Reading: r.Reading,
-			Expect: r.Expect, Risk: r.Risk, ReadAfter: r.ReadAfter}
+		key, _ := p.setting(pr.Setting)
+		row.Setting = &web.ProposalSetting{Agent: r.Agent, Key: pr.Setting, Doc: key.Doc, Value: r.Value, Why: r.Why,
+			Reading: r.Reading, Expect: r.Expect, Risk: r.Risk, ReadAfter: r.ReadAfter}
 	}
 
 	v, err := p.patches.view(ctx, p.proposals, pr)

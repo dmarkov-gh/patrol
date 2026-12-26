@@ -6,6 +6,7 @@ import { ColPick, WaitUserAction } from '../api/tracker'
 import { testArea, testBoard } from '../fixtures/test-board'
 import { garageAnchor, waitingMoves, yourMove } from '../lib/board'
 import { shipAsks, shipTasks, tasksStage } from '../features/tasks'
+import { agentName } from '../lib/names'
 import { leaderName, STEWARD } from '../pages/leader/leader'
 import { PlannerQuestion } from '../pages/task/planner-ask'
 import { GridSpots } from '../scene/spots'
@@ -359,6 +360,27 @@ describe('issue asks in Your move', () => {
     expect(group('Area agents').map(e => e.title)).not.toContain('Run the deploy')
   })
 
+  it.each([
+    [{ judging: true }, `#7${agentName('deputy')} judges`],
+    [{ judge_wait: 'waits for a test' }, `#7${agentName('deputy')} waits for a test`],
+    [{ judge_left: 'only you land it' }, `#7${agentName('deputy')} left it to you: only you land it`],
+    [{ judge_due: Date.now() / 1000 + 40 }, `#7 · ${agentName('deputy')} in `],
+    [{ judge_due: Date.now() / 1000 - 1 }, /#7$/],
+    [{ ask_taken: true, judging: true, judge_due: Date.now() / 1000 + 40 }, /#7$/],
+  ])('says on a question row what the deputy does: %o', (over, want) => {
+    const row = issueRow('working')
+    const issues = [{ ...row, flow: row.flow && { ...row.flow, ...over } }]
+    const question = move({ id: 5, kind: 'question', sender: 'steward', item: 7, item_kind: 'issue', text: 'Land it?' })
+    const b = { ...board(), moves: [question], steward: { ...board().steward, issues } }
+    const entry = moveGroups(b)
+      .flatMap(([, items]) => items)
+      .find(e => e.key === 'issue7')
+    expect(entry?.to).toBe('#/issues/issue/7')
+    const said = render(<>{entry?.meta}</>).container.textContent
+    if (typeof want === 'string') expect(said).toContain(want)
+    else expect(said).toMatch(want)
+  })
+
   it('names approve, rework or wontfix on an approval row', () => {
     const b = withIssueAsk('working')
     const row = issueRow('working')
@@ -585,6 +607,29 @@ describe('proposals and instructions in Your move', () => {
     })
     expect(titles(b, 'Files')).toEqual([])
     expect(titles(b, leaderName(b, STEWARD))).toEqual([])
+  })
+
+  it('hides the entries of a not-live feature', () => {
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    const feature = (name: string, live: boolean) => ({ name, live }) as NonNullable<Board['features']>[number]
+    const mr = { url: 'u', name: 'g!1', title: 'MR', badge: 'review', approvals: 0, threads: 0, can: {} }
+    const b = testBoard({
+      mrs: [{ ...mr, tone: 'you', sha: '', behind: 0, draft: false }],
+      moves: [
+        move({ id: 1, kind: 'instruction', sender: 'foreman', text: 'offer', ref: 'offer:2' }),
+        move({ id: 2, item: 7, item_kind: 'issue', text: 'Run the deploy' }),
+        move({ id: 3, kind: 'proposal', ref: 'proposal:1' }),
+        move({ id: 4, kind: 'message', sender: 'guard', text: 'result' }),
+      ],
+    })
+    const stops = (live: boolean) => {
+      const groups = moveGroups({ ...b, features: ['gitlab', 'tasks', 'issues'].map(n => feature(n, live)) })
+      return [moveCount(groups), groups.flatMap(([, items]) => items.map(e => e.key))]
+    }
+    const all = [5, ['offer2', 'proposal3', 'u', 'ask2', 'inbox', 'message4']]
+    expect(stops(true)).toEqual(all)
+    expect(stops(false)).toEqual([2, ['proposal3', 'inbox', 'message4']])
+    expect(stops(true)).toEqual(all)
   })
 })
 

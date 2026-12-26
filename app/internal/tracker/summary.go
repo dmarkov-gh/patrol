@@ -27,9 +27,15 @@ type ItemSummary struct {
 	Decided   *Decided        `json:"decided,omitempty"`    // the runner's stored decision
 	Frozen    string          `json:"frozen,omitempty"`     // the step waiting to start while its leader's intake is off
 	AskWait   string          `json:"ask_wait,omitempty"`   // the user's open before:* ask its next step waits for
+	Judging   bool            `json:"judging,omitempty"`    // an approver runs on the open ask
+	JudgeWait string          `json:"judge_wait,omitempty"` // why no approver runs on the open ask yet
+	JudgeDue  int64           `json:"judge_due,omitempty"`  // when the deputy may take the open ask, unix
+	AskTaken  bool            `json:"ask_taken,omitempty"`  // the user answers the open ask, the deputy leaves it
+	JudgeLeft string          `json:"judge_left,omitempty"` // why the deputy left the open ask to the user
 	Breakage  bool            `json:"breakage,omitempty"`   // an issue patrol takes ahead of every other until it lands
 	HeldFor   []int64         `json:"held_for,omitempty"`   // the open breakage issues patrol holds this one for
 	Sketch    string          `json:"sketch,omitempty"`     // an issue's designer sketch: due, busy or open
+	Plan      string          `json:"plan,omitempty"`       // `<slug> N` of an issue whose agent keeps that plan's file
 	Stats     *Stats          `json:"stats,omitempty"`
 	Column    string          `json:"column,omitempty"` // a part's or review's board column
 	Route     []RouteStep     `json:"route,omitempty"`

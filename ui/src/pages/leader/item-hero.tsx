@@ -93,6 +93,7 @@ export function ItemHero({
   onMenuClose,
   extra,
   bare,
+  spots: more = [],
 }: {
   c?: ItemSummary
   idle: { role: string; critter: { kind: string; name: string } }
@@ -114,6 +115,8 @@ export function ItemHero({
   extra?: ReactNode
   // The page's chip row already shows the state.
   bare?: boolean
+  // The kind's own spots, drawn after the item's.
+  spots?: (GridSpot | false | undefined)[]
 }) {
   const b = useLoadedBoard()
   const flash = useItemFlash({ items: c ? [c.id] : [] })
@@ -145,7 +148,7 @@ export function ItemHero({
       act={{
         kind: 'node',
         id: 'stage',
-        node: <GridSpots spots={spots} say={said} />,
+        node: <GridSpots spots={[...spots, ...more]} say={said} />,
         line: line || (s || waits || steps.some(x => !x.ended) ? '' : 'no step running'),
       }}
       mascot={size => (

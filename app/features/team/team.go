@@ -31,6 +31,7 @@ const (
 	kindsItem       = "item.*"
 	kindsStep       = "step.*"
 	kindsRule       = "review_rule.*"
+	kindsDeputy     = "deputy.*"
 )
 
 // Row is the feature's built-in row.
@@ -129,8 +130,6 @@ func New(h Host, c *Config) *Team {
 	return &Team{h: h, c: *c}
 }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 func commands() []sdk.Command {
 	id, name, run := sdk.Field("id", sdk.ArgID), sdk.Field("name", sdk.ArgName), sdk.Field("item", sdk.ArgItem)
 	answer := sdk.Field("text", sdk.ArgText).Opt()
@@ -158,27 +157,27 @@ func Declaration() sdk.Module {
 
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
-			job(&sdk.JobSpec{ID: sdk.JobItemSteps, Rank: 130, Class: sdk.JobClassLocal,
+			{ID: sdk.JobItemSteps, Rank: 130, Class: sdk.JobClassLocal,
 				Every: time.Minute, Timeout: 30 * time.Second,
 				Label: "Items", OwnDeadline: true,
-				Does: []string{"advances item steps", "takes new items", "publishes leaders and reviews"}}),
-			job(&sdk.JobSpec{ID: JobRuleCites, Rank: 205, Class: sdk.JobClassLocal,
+				Does: []string{"advances item steps", "takes new items", "publishes leaders and reviews"}},
+			{ID: JobRuleCites, Rank: 205, Class: sdk.JobClassLocal,
 				Every: time.Hour, Timeout: 30 * time.Second,
 				Label: "Rule cites",
-				Does:  []string{"reads the journaled rule cites", "counts them per design rule"}}),
-			job(&sdk.JobSpec{ID: JobTeamPrune, Rank: 200, Class: sdk.JobClassLocal,
+				Does:  []string{"reads the journaled rule cites", "counts them per design rule"}},
+			{ID: JobTeamPrune, Rank: 200, Class: sdk.JobClassLocal,
 				Every: 10 * time.Minute, Timeout: 30 * time.Second,
 				Label: "Team prune",
 				Does: []string{"cuts old step logs", "removes old area logs", "removes old ask logs", "removes old agent run dirs",
-					"removes orphan proposed dirs", "drops old job runs", "drops old area runs"}}),
-			job(&sdk.JobSpec{ID: sdk.JobAreas, Rank: 320, Class: sdk.JobClassLocal,
+					"removes orphan proposed dirs", "drops old job runs", "drops old area runs"}},
+			{ID: sdk.JobAreas, Rank: 320, Class: sdk.JobClassLocal,
 				Every: 30 * time.Second, Timeout: 30 * time.Second,
 				Label: "Area agents", DuringStop: true,
-				OwnDeadline: true, Does: []string{"settles ended area runs", "starts what area agents wait for"}}),
-			job(&sdk.JobSpec{ID: JobAgentAct, Rank: 430, Class: sdk.JobClassLoop, Label: "Agent acts",
-				Does: []string{"listens on the act socket", "carries out a chat's answer"}}),
-			job(&sdk.JobSpec{ID: JobLandedPages, Rank: 435, Class: sdk.JobClassLoop, Label: "Landed pages",
-				Does: []string{"listens on the landed socket", "serves pages to expert calls"}}),
+				OwnDeadline: true, Does: []string{"settles ended area runs", "starts what area agents wait for"}},
+			{ID: JobAgentAct, Rank: 430, Class: sdk.JobClassLoop, Label: "Agent acts",
+				Does: []string{"listens on the act socket", "carries out a chat's answer"}},
+			{ID: JobLandedPages, Rank: 435, Class: sdk.JobClassLoop, Label: "Landed pages",
+				Does: []string{"listens on the landed socket", "serves pages to expert calls"}},
 		},
 		Commands: commands(),
 		Reclaim: []sdk.Reclaim{
@@ -195,7 +194,8 @@ func Declaration() sdk.Module {
 		Keeps: sdk.Owned{Tables: []string{"intake", "area_cleared", "run_first_output"}, Entries: []string{"team", ".run/jobs"}},
 		Sections: []sdk.BoardSection{
 			{
-				Key: "leaders", Routes: everywhere, Kinds: []string{kindsItem, kindsStep, kindsIntake, kindExpertCall, kindsRule},
+				Key: "leaders", Routes: everywhere,
+				Kinds:  []string{kindsItem, kindsStep, kindsIntake, kindExpertCall, kindsRule, kindsDeputy},
 				Keeper: true, Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks},
 			},
 			{Key: "moves", Routes: everywhere, Kinds: []string{"say", "say.*"}},

@@ -51,6 +51,8 @@ dump_keep: 6h
 rollout_repeat: 24h
 usage_threshold: 90
 seen_for: 168h
+hunt_lines: 4000
+hunt_model: opus
 settled_window: 24h
 live_result: 30s
 closed_window: 24h
@@ -93,11 +95,11 @@ backup_keep: 3
 # that long past it, a report_only class is measured only.
 disk_classes:
   - {name: item-logs, root: work, globs: ["shared/items/[0-9]*/steps"], owner: step runner, budget: 3G}
-  - {name: item-shots, root: work, globs: ["shared/items/[0-9]*/shots"], owner: step runner, budget: 1G}
+  - {name: item-shots, root: work, globs: ["shared/items/[0-9]*/shots"], owner: step runner, budget: 2G}
   - {name: item-files, root: work, globs: ["shared/items/[0-9]*/*"], owner: item cleanup, budget: 500M}
   - {name: launch, root: run, globs: ["launch/*.zsh", "launch/*.agents.json", "launch/*.instructions.md", "launch/*.settings.json"], retention: 24h, owner: session-prune job, budget: 500M}
   - {name: area-logs, root: run, globs: ["areas/*.jsonl"], retention: 168h, owner: team-prune job, budget: 400M}
-  - {name: ask-logs, root: run, globs: ["asks/*.jsonl"], retention: 336h, owner: team-prune job, budget: 50M}
+  - {name: ask-logs, root: run, globs: ["asks/*.jsonl"], retention: 336h, owner: team-prune job, budget: 300M}
   - {name: task-logs, root: run, globs: ["rollout", "*.log", "*.log.1"], owner: task-prune job, budget: 200M}
   - {name: database, root: run, globs: ["patrol.db*"], owner: store, budget: 500M}
   - {name: backups, root: run, globs: ["backup"], owner: backup job, budget: 2G}
@@ -108,7 +110,7 @@ disk_classes:
   - {name: batch-tree, root: work, globs: ["issues/batch"], owner: runner, budget: 600M}
   - {name: dumps, root: work, globs: ["issues/dumps"], owner: steward, budget: 500M}
   - {name: steward, root: work, globs: ["issues/*"], owner: steward, budget: 100M}
-  - {name: area-shots, root: work, globs: ["team/*/runs/*"], retention: 336h, owner: team-prune job, budget: 800M}
+  - {name: area-shots, root: work, globs: ["team/*/runs/*"], retention: 72h, owner: team-prune job, budget: 1G}
   - {name: agents, root: work, globs: ["team/*/*", "team/*"], owner: agents, budget: 70M}
   - {name: cards, root: work, globs: ["tasks/[A-Z]*-[0-9]*", "tasks/research", "tasks/epics", "cmux"], owner: planner, budget: 200M}
   - {name: profiles, root: run, globs: ["profiles"], owner: profile capture, budget: 500M}

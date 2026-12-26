@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"patrol/internal/config"
+	"patrol/internal/contract"
 	"patrol/internal/leader"
 	"patrol/internal/store/storetest"
 	"patrol/internal/tracker"
@@ -101,7 +102,8 @@ func newWatchFixture(t *testing.T) *watchFixture {
 	f := &watchFixture{k: k, question: strings.Repeat("q", 250) + " tail"}
 	f.id = file("asking", true)
 	f.ask, err = s.AskUser(ctx, &tracker.Ask{Item: f.id, Question: f.question,
-		Options: []tracker.Option{{Key: "a", Label: "Land it", Action: tracker.ActLand}}})
+		Findings: []contract.Finding{{Severity: contract.SeverityNit, Path: "a.go", Line: 4, Text: "read once"}},
+		Options:  []tracker.Option{{Key: "a", Label: "Land it", Action: tracker.ActLand}}})
 	must(err)
 
 	must((&leader.Intake{DB: db}).Set(ctx, leader.Steward, true, tracker.AuthorUser))
@@ -206,6 +208,7 @@ func TestItemAskCommand(t *testing.T) {
 	}
 
 	want := "ask " + strconv.FormatInt(f.ask, 10) + " #" + strconv.FormatInt(f.id, 10) + "\n" + f.question +
+		"\nfinding a.go:4 — read once" +
 		"\noption key=a action=land switch=false on=false required=false: Land it\n"
 	if text != want {
 		t.Errorf("text %q, want %q", text, want)
@@ -221,7 +224,7 @@ func TestItemAskCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !slices.Equal(slices.Sorted(maps.Keys(got)), []string{"id", "item", "options", "question"}) || got["question"] != f.question {
+	if !slices.Equal(slices.Sorted(maps.Keys(got)), []string{"findings", "id", "item", "options", "question"}) || got["question"] != f.question {
 		t.Errorf("json: %s", raw)
 	}
 

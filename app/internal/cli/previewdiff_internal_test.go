@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"patrol/internal/preview"
 	"patrol/internal/sandboxset"
 	"patrol/internal/testkit"
 )
@@ -150,8 +152,10 @@ func TestPreviewDiffRequestSize(t *testing.T) {
 	}
 
 	code := diffCode(args)
-	if len(code) > limit {
-		t.Errorf("%d bytes, want at most %d", len(code), limit)
+	for _, c := range []string{code, scriptCode(preview.ShiftScript, args)} {
+		if len(c) > limit {
+			t.Errorf("%d bytes, want at most %d", len(c), limit)
+		}
 	}
 
 	if !strings.HasSuffix(code, "("+string(args)+")") {
@@ -160,6 +164,46 @@ func TestPreviewDiffRequestSize(t *testing.T) {
 
 	if m := regexp.MustCompile(`(?m)^(?:\s|//).*$`).FindString(code); m != "" {
 		t.Errorf("a comment or indented line: %q", m)
+	}
+}
+
+func TestDiffScriptNamesWhatKeptChanging(t *testing.T) {
+	t.Parallel()
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skipf("no node: %v", err)
+	}
+
+	long := strings.Repeat("x", 200)
+
+	for name, c := range map[string]struct {
+		tree  string
+		wants []string
+	}{
+		"changing line": {`'main\n "rows ' + n + '"'`, []string{`- "rows 29"`, `+ "rows 30"`}},
+		"far in a line": {`'main\n ` + long + `' + n`, []string{"x29\n", "x30\n"}},
+		"added line":    {`'main' + '\n li'.repeat(n)`, []string{"- \n+ li\n"}},
+		"loading line":  {`'main\n  "Loading…"'`, []string{`/patrol#/x "Loading…"`}},
+		"fetch pending": {
+			`f([{parentNode: {dataset: {fetching: '1'}}}], origin)`,
+			[]string{`/patrol#/x "Loading…"`},
+		},
+		"loading phrase": {`'main\n "Loading the board…"'`, []string{`/patrol#/x "Loading the board…"`}},
+	} {
+		code := "let n = 0\nconst page = {setDefaultTimeout() {}, setDefaultNavigationTimeout() {}, goto: async () => {},\n" +
+			"waitForTimeout: async () => { n++ },\n" +
+			"locator: () => ({evaluateAll: async (f, origin) => origin && " + c.tree + "})}\n" +
+			diffCode([]byte(`{"before":"`+diffMain+`","after":"`+diffNew+`","route":"#/x","nonce":"n"}`))
+		cmd := exec.CommandContext(t.Context(), node, "--input-type=module")
+		cmd.Stdin = strings.NewReader(code)
+
+		raw, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Errorf("%s: settled\n%s", name, raw)
+		}
+
+		wantContains(t, string(raw), append(c.wants, "the page did not settle: "+diffMain+"#/x")...)
 	}
 }
 
@@ -240,6 +284,91 @@ func TestPreviewDiffReport(t *testing.T) {
 	wantNoRetry(t, log, "#/boom")
 }
 
+// bySession is body with each call also logged to a file of dir named by its session.
+func bySession(dir, body string) string {
+	return `s=$(printf '%s' "$*" | sed -n 's/.*--session \([^ ]*\).*/\1/p' | head -n 1)
+printf '%s\n' "$*" >> '` + dir + `'/"$s"
+` + body
+}
+
+// wantSessions checks that n sessions were each locked before their first route and closed.
+func wantSessions(t *testing.T, dir string, n int) {
+	t.Helper()
+
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != n {
+		t.Fatalf("%d sessions, want %d: %v", len(files), n, err)
+	}
+
+	for _, f := range files {
+		calls, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got := replCalls(string(calls))
+		if len(got) < 2 || got[0] != "lock" || got[len(got)-1] != "close" {
+			t.Errorf("%s: calls = %q", f.Name(), got)
+		}
+	}
+}
+
+func TestPreviewDiffSessionsKeepTheReport(t *testing.T) {
+	t.Parallel()
+
+	slow := strings.Replace(diffReplies(), "case \"$*\" in\n(*'\"route\"",
+		"case \"$*\" in\n(*'\"route\":\"#/differs?a\"'*) sleep 0.5 ;;\nesac\ncase \"$*\" in\n(*'\"route\"", 1)
+	slow = strings.Replace(slow, `'"route":"#/differs"'`, `'"route":"#/differs?'`, 1)
+	routes := []string{"#/differs?a", "#/boom", "#/same", "#/differs?b"}
+	run := func(sessions int) (stdout, report, calls string) {
+		calls = t.TempDir()
+		ctx, _ := diffCmuxCtx(t, bySession(calls, slow))
+		dir := t.TempDir()
+
+		var out bytes.Buffer
+
+		c := &PreviewDiff{Only: true, Sessions: sessions, Out: dir, Before: diffMain, After: diffNew, Routes: routes}
+		if err := c.compare(ctx, diffLive, &out); !errors.Is(err, errPagesDiffer) {
+			t.Fatalf("%d sessions: %v", sessions, err)
+		}
+
+		file, err := os.ReadFile(filepath.Join(dir, diffReportName))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// The report's path and a failed attempt's times differ between runs.
+		times := regexp.MustCompile(`session, \S+, \S+: `)
+
+		return strings.ReplaceAll(out.String(), dir, ""), times.ReplaceAllString(string(file), "session: "), calls
+	}
+
+	out, report, _ := run(1)
+	wantContains(t, report, "shared by 2 routes\n  #/differs?a\n  #/differs?b\n", "failed #/boom\n")
+
+	out3, report3, calls := run(3)
+	if out3 != out || report3 != report {
+		t.Errorf("3 sessions:\n%s%s\nwant:\n%s%s", out3, report3, out, report)
+	}
+
+	wantSessions(t, calls, 3)
+
+	mark := filepath.Join(t.TempDir(), "locked")
+	ctx, log := diffCmuxCtx(t, `case "$*" in
+(*'{lock: true}'*) [ -e '`+mark+`' ] && { echo 'locked out' >&2; exit 1; }; touch '`+mark+`';;
+esac`)
+
+	c := &PreviewDiff{Only: true, Sessions: 3, Before: diffMain, After: diffNew, Routes: routes}
+	if err := c.compare(ctx, diffLive, io.Discard); err == nil {
+		t.Error("no error on a failed second lock")
+	}
+
+	logged, _ := os.ReadFile(log)
+	if got, want := replCalls(string(logged)), []string{"lock", "lock", "close"}; !slices.Equal(got, want) {
+		t.Errorf("failed second lock: calls = %q, want %q", got, want)
+	}
+}
+
 // wantNoRetry checks that route was evaled once and no fresh session ran.
 func wantNoRetry(t *testing.T, log, route string) {
 	t.Helper()
@@ -278,9 +407,12 @@ func TestPreviewSelfDiff(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 
-	lines := strings.Fields(out.String())
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) < 2 || !strings.HasPrefix(lines[len(lines)-1], "1 sessions: ") {
+		t.Fatalf("output:\n%s", out.String())
+	}
 
-	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(lines[len(lines)-1])) })
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(lines[len(lines)-2])) })
 
 	calls, _ := os.ReadFile(log)
 	origins := regexp.MustCompile(`"(?:before|after)":"([^"]+)"`).FindAllStringSubmatch(string(calls), -1)
@@ -333,7 +465,7 @@ esac`)
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 
-	wantContains(t, out.String(), "1 routes: 0 shifted or failed\n")
+	wantContains(t, out.String(), "1 routes: 0 shifted or failed\n", "1 sessions: ")
 
 	calls, _ := os.ReadFile(log)
 
@@ -448,7 +580,7 @@ func wantFixturesStopped(t *testing.T, cancelled bool, want error) {
 }
 
 // diffBreaks is diffReplies where the eval of #/once, #/read, #/thrice and #/always loses the socket 1, 1, 3 and 99
-// times, counted in files under dir.
+// times, and that of #/blank times out on about:blank once, counted in files under dir.
 func diffBreaks(dir string) string {
 	arm := func(name, broke string, times int) string {
 		file := "'" + filepath.Join(dir, name) + "'"
@@ -460,7 +592,8 @@ reply ` + base64.RawURLEncoding.EncodeToString([]byte(`{"before":"a","after":"a"
 
 	return strings.Replace(diffReplies(), "case \"$*\" in\n(*'\"route\"",
 		"case \"$*\" in\n"+arm("once", diffSocketClosed, 1)+arm("read", diffSocketRead, 1)+
-			arm("thrice", diffSocketClosed, 3)+arm("always", diffSocketClosed, 99)+"(*'\"route\"", 1)
+			arm("thrice", diffSocketClosed, 3)+arm("always", diffSocketClosed, 99)+
+			arm("blank", `Timeout 15000ms exceeded while navigating to "about:blank"`, 1)+"(*'\"route\"", 1)
 }
 
 // checkAttempts checks the four attempts the report lists for #/always.
@@ -497,14 +630,14 @@ func TestPreviewDiffRetry(t *testing.T) {
 	var out bytes.Buffer
 
 	dir := t.TempDir()
-	routes := []string{"#/once", "#/read", "#/thrice", "#/always", "#/same"}
+	routes := []string{"#/once", "#/read", "#/thrice", "#/always", "#/blank", "#/same"}
 	c := &PreviewDiff{Only: true, Out: dir, Before: diffMain, After: diffNew, Routes: routes}
 
 	if err := c.compare(ctx, diffLive, &out); !errors.Is(err, errPagesDiffer) {
 		t.Errorf("error = %v", err)
 	}
 
-	wantContains(t, out.String(), "failed #/always line 1\n", "5 routes: 4 same, 0 differs, 1 failed\n")
+	wantContains(t, out.String(), "failed #/always line 1\n", "6 routes: 5 same, 0 differs, 1 failed\n")
 
 	report, err := os.ReadFile(filepath.Join(dir, diffReportName))
 	if err != nil {
@@ -521,7 +654,7 @@ func TestPreviewDiffRetry(t *testing.T) {
 	}
 
 	want := strings.Fields("lock once lock once read lock read thrice lock thrice lock thrice lock+ thrice+ close+ " +
-		"always lock always lock always lock+ always+ close+ same close")
+		"always lock always lock always lock+ always+ close+ blank lock blank same close")
 	if got := replCalls(string(calls)); !slices.Equal(got, want) {
 		t.Errorf("calls = %q, want %q", got, want)
 	}

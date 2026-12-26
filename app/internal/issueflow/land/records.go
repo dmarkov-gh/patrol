@@ -164,17 +164,28 @@ func (r *Land) batchRefusal(ctx context.Context, b *Batch) error {
 	return r.batchNames(ctx, b)
 }
 
+// MemberItem is the batch member's item now, ErrBatchRefused when it is deleted, out of work or stopped.
+func (r *Land) MemberItem(ctx context.Context, id int64) (tracker.Item, error) {
+	i, err := r.t.Get(ctx, id)
+
+	switch {
+	case errors.Is(err, tracker.ErrNoItem):
+		return i, fmt.Errorf("%w: #%d is deleted", ErrBatchRefused, id)
+	case err != nil:
+		return i, err
+	case i.State != tracker.StateWorking || i.Run == tracker.RunStop:
+		return i, fmt.Errorf("%w: #%d is %s, run %s", ErrBatchRefused, id, i.State, cmp.Or(string(i.Run), "auto"))
+	}
+
+	return i, nil
+}
+
 // memberRefusal is ErrBatchRefused when the member left work, was stopped, or its lane's tree or fork is not the picked one.
 func (r *Land) memberRefusal(ctx context.Context, m *Member) error {
 	id := m.in.Item.ID
 
-	i, err := r.t.Get(ctx, id)
-	if err != nil {
+	if _, err := r.MemberItem(ctx, id); err != nil {
 		return err
-	}
-
-	if i.State != tracker.StateWorking || i.Run == tracker.RunStop {
-		return fmt.Errorf("%w: #%d is %s, run %s", ErrBatchRefused, id, i.State, cmp.Or(string(i.Run), "auto"))
 	}
 
 	_, tree, err := r.host.State(ctx, id)

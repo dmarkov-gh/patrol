@@ -1,9 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BoardFixture, href, PanelContext, recordHref, useRoute } from '../../sdk'
+import { BoardFixture, callOrder, href, PanelContext, recordHref, runTime, useRoute } from '../../sdk'
 import { testBoard } from '../../sdk/testing'
-import { callOrder, CallsPage, runTime } from './calls'
+import { CallsPage } from './calls'
 import { callsRoute, parseCalls, printCalls } from './calls-query'
 
 import type { CallsFilter } from './calls-query'
@@ -120,6 +120,42 @@ describe('runTime', () => {
       '1m 12s',
       '2h 5m',
     ])
+  })
+})
+
+describe('CallsPage in a desk', () => {
+  const inDesk = (wide = false) => {
+    const Desk = () => <CallsPage query={useRoute()[4]} desk={{ wide }} />
+    return render(
+      <BoardFixture value={testBoard()}>
+        <PanelContext.Provider value={false}>
+          <Desk />
+        </PanelContext.Provider>
+      </BoardFixture>,
+    )
+  }
+
+  it('cuts neither the status nor the times of a row, whose command shows', async () => {
+    getCalls.mockResolvedValue(answer([call({ id: 1, target: 'a/long/target', status: 'failed' })]))
+    inDesk()
+    const line = await row(1)
+    const cut = [...line.querySelectorAll('.truncate')].map(x => x.textContent).join('|')
+    expect(cut).toContain('git status')
+    expect(cut).toContain('a/long/target')
+    for (const text of ['failed', '42ms', line.querySelector('time')?.textContent ?? 'no age']) {
+      expect(line.textContent).toContain(text)
+      expect(cut).not.toContain(text)
+    }
+  })
+
+  it('writes a filter to the address of Calls and reads by it', async () => {
+    inDesk()
+    await row(1)
+    const field = screen.getByRole('textbox', { name: 'Session' })
+    fireEvent.change(field, { target: { value: 'item:7:coder:1' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() => expect(location.hash).toBe(href(...callsRoute({ session: 'item:7:coder:1' }))))
+    await waitFor(() => expect(getCalls.mock.calls.at(-1)?.[0]).toBe('session=item%3A7%3Acoder%3A1'))
   })
 })
 
@@ -254,6 +290,28 @@ describe('CallsPage', () => {
     open({})
     draw(true)
     expect((await row(1)).getAttribute('href')).toBe(recordHref('call', 1))
+  })
+
+  it('opens a call with a query as its db_query record', async () => {
+    getCalls.mockResolvedValue(answer([call({ id: 1, query: 21 })]))
+    const rowOf = () =>
+      waitFor(() => {
+        const el = document.getElementById('call-1-query-21')
+        if (!el) throw new Error('no row')
+        return el
+      })
+    const { unmount } = draw()
+    const at = href(...callsRoute({})) + '#call-1-query-21'
+    expect((await rowOf()).getAttribute('href')).toBe(at)
+    act(() => {
+      location.hash = at
+    })
+    await waitFor(() => expect(getRecord).toHaveBeenCalledWith('db_query', '21', expect.anything()))
+    unmount()
+
+    open({})
+    draw(true)
+    expect((await rowOf()).getAttribute('href')).toBe(recordHref('db_query', 21))
   })
 
   it('reads the next portion below the last row on Show more', async () => {

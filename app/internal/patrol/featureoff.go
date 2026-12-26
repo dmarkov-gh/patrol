@@ -77,6 +77,14 @@ func (p *Patrol) Switch(ctx context.Context, arg string) error {
 
 	p.dismissSwitched(ctx)
 
+	var errs []error
+
+	p.switchModules(ctx, func(_ string, err error) { errs = append(errs, err) })
+
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+
 	for _, n := range slices.Sorted(maps.Keys(was)) {
 		if p.switched(n) {
 			continue

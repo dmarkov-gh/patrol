@@ -91,8 +91,8 @@ func newIdleFleet(tb testing.TB, steps, waiters int) *idleFleet {
 	f.live = true
 	f.answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
 	f.answers[tracker.RoleReviewer] = ans(tracker.ResClean, &tracker.Output{})
-	r.KindSlots[tracker.KindIssue] = 40
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
+	r.Running().Slots[tracker.KindIssue] = 40
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
 
 	fl := &idleFleet{r: r, f: f, rows: map[string][]int64{}}
 	add := func(row string, id int64) { fl.rows[row] = append(fl.rows[row], id) }

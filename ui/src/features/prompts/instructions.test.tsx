@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dropLocks, instructionWaiting, PanelContext, roleName, setTeam } from '../../sdk'
-import { pickMenu, testArea, testBoard } from '../../sdk/testing'
+import { DeskFrame, deskLevelOf, DeskRecordRows, pickMenu, testArea, testBoard } from '../../sdk/testing'
 import { InstructionForm, Instructions } from './instructions'
 import { InstructionsRow } from './instructions-cards'
 
@@ -556,6 +556,17 @@ describe('the Instructions page', () => {
     expect(document.getElementById('instruction-5')).toBeNull()
   })
 
+  it('names the picked target in its filter while it has no instruction', async () => {
+    localStorage.setItem('patrol:patrol:instructions:target-id', JSON.stringify(PLANS))
+    board.instructions = [row(TEXTS)]
+    render(<Instructions />)
+    const filter = screen.getByTitle('Target')
+    expect(filter.textContent).toContain('Plans')
+    fireEvent.pointerDown(filter, { button: 0, ctrlKey: false })
+    const items = await screen.findAllByRole('menuitemradio')
+    expect(items.map(i => i.textContent)).toEqual(['All 1', 'Plans 0', 'Team texts 1'])
+  })
+
   it("names the From menu's authors as the rows do and filters by source", async () => {
     board.areas = [testArea('guard')]
     board.instructions = [
@@ -581,6 +592,135 @@ describe('the Instructions page', () => {
       fireEvent.click(await screen.findByRole('menuitemradio', { name: new RegExp('^' + name + ' ') }))
       await vi.waitFor(() => expect(shown()).toEqual([id]))
     }
+  })
+})
+
+describe('Esc in a desk record', () => {
+  const rows = { set: vi.fn(), turn: vi.fn() }
+  const onBack = vi.fn()
+  const inDesk = () => {
+    cleanup()
+    rows.set.mockClear()
+    const page = (news: number) => (
+      <PanelContext.Provider value={false}>
+        <DeskFrame
+          label="Desk"
+          tabs={null}
+          list={null}
+          footer={null}
+          onBack={onBack}
+          detail={
+            <DeskRecordRows.Provider value={rows}>
+              <Instructions desk={{ news }} />
+            </DeskRecordRows.Provider>
+          }
+        />
+      </PanelContext.Provider>
+    )
+    const view = render(page(0))
+    return { add: () => view.rerender(page(1)) }
+  }
+  const esc = () => {
+    const at = document.activeElement
+    if (at instanceof HTMLElement && at.matches('input, textarea, select'))
+      return void fireEvent.keyDown(at, { key: 'Escape' })
+    act(() => {
+      deskLevelOf(at)?.escape()
+    })
+  }
+  const button = (name: string) => screen.getByRole('button', { name })
+  const focus = (el: HTMLElement) => act(() => el.focus())
+  const text = () => screen.queryByPlaceholderText<HTMLTextAreaElement>('What sessions should do')
+  const sent = () => Object.values(api).flatMap(f => f.mock.calls)
+
+  beforeEach(() => {
+    board.instructions = [
+      row(REQUEST, { id: 3, marks: [{ repo: 'group/pictures', note: 'half done' }] }),
+      ...WAITING.slice(0, 1),
+    ]
+    onBack.mockClear()
+  })
+
+  it.each([
+    ['edit', 'draft:instruction:3', () => text(), 'Close'],
+    ['new', 'draft:instruction:new', () => text(), 'Close'],
+    [
+      'note',
+      'draft:instruction:3:note:group/pictures',
+      () => screen.queryByLabelText('Note for group/pictures'),
+      'Cancel',
+    ],
+    ['reason', 'draft:instruction:2:reason', () => screen.queryByLabelText('Reason'), 'Cancel'],
+  ])('keeps a typed %s draft until the second press drops it', async (kind, key, field, shut) => {
+    const view = inDesk()
+    const origin = () => {
+      if (kind === 'edit') return document.getElementById('instruction-3')
+      if (kind === 'new') return screen.getByTitle('State')
+      if (kind === 'note') return screen.getByTitle('Edit the note')
+      return document.getElementById('instruction-2')
+    }
+    if (kind === 'edit') {
+      const edit = rows.set.mock.calls.findLast(([el]) => el.id === 'instruction-3')?.[1]
+      act(() => {
+        edit?.enter?.()
+      })
+    } else if (kind === 'new') {
+      focus(origin() ?? document.body)
+      view.add()
+    } else if (kind === 'note') {
+      fireEvent.click(screen.getByTitle('Edit the note'))
+    } else fireEvent.click(line(2).getByTitle('Reject with a reason'))
+    const type = () => {
+      const el = field() ?? document.body
+      focus(el)
+      fireEvent.change(el, { target: { value: 'typed' } })
+    }
+    type()
+    inDesk()
+    expect(field()).toHaveProperty('value', 'typed')
+    focus(field() ?? document.body)
+    esc()
+    expect(document.activeElement).toBe(button(shut))
+    expect(localStorage.getItem('patrol:' + key)).not.toBeNull()
+    esc()
+    await vi.waitFor(() => expect(field()).toBeNull())
+    expect(localStorage.getItem('patrol:' + key)).toBeNull()
+    expect(sent()).toEqual([])
+    expect(onBack).not.toHaveBeenCalled()
+    if (kind !== 'new') await vi.waitFor(() => expect(document.activeElement).toBe(origin()))
+  })
+
+  it('returns New instruction to where the focus was', () => {
+    const view = inDesk()
+    const state = screen.getByTitle('State')
+    focus(state)
+    view.add()
+    expect(document.activeElement).toBe(text())
+    esc()
+    expect([text(), document.activeElement]).toEqual([null, state])
+  })
+
+  it('edits a waiting instruction by Enter and never approves it', () => {
+    inDesk()
+    const facts = rows.set.mock.calls.findLast(([el]) => el.id === 'instruction-2')?.[1]
+    expect(facts?.label).toBe('Edit')
+    act(() => {
+      facts?.enter?.()
+    })
+    expect(screen.getByText('Edit instruction #2')).toBeTruthy()
+    expect(api.approveInstruction).not.toHaveBeenCalled()
+  })
+
+  it('closes an open repo list first', () => {
+    inDesk()
+    act(() => {
+      rows.set.mock.calls.findLast(([el]) => el.id === 'instruction-3')?.[1].enter?.()
+    })
+    const repos = screen.getByLabelText('Pick a repo')
+    focus(repos)
+    expect(screen.getByRole('listbox')).toBeTruthy()
+    esc()
+    expect([screen.queryByRole('listbox'), document.activeElement, !!text()]).toEqual([null, repos, true])
   })
 })
 

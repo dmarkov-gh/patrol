@@ -104,20 +104,18 @@ type Bus struct {
 // New is the module over h.
 func New(h Host, c Config) *Bus { return &Bus{h: h, c: c} }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound; the core's job order places its jobs.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
-			job(&sdk.JobSpec{ID: JobBusPrune, Rank: 220, Class: sdk.JobClassLocal,
+			{ID: JobBusPrune, Rank: 220, Class: sdk.JobClassLocal,
 				Every: 10 * time.Minute, Timeout: 30 * time.Second,
 				Label: "Bus prune",
-				Does:  []string{"drops settled deliveries", "drops closed subscriptions"}}),
-			job(&sdk.JobSpec{ID: JobBus, Rank: 340, Class: sdk.JobClassLocal,
+				Does:  []string{"drops settled deliveries", "drops closed subscriptions"}},
+			{ID: JobBus, Rank: 340, Class: sdk.JobClassLocal,
 				Every: time.Minute, Timeout: 30 * time.Second,
 				Label: "Bus",
-				Does:  []string{"closes ended deliveries", "fails deliveries out of attempts", "lists failed rows"}}),
+				Does:  []string{"closes ended deliveries", "fails deliveries out of attempts", "lists failed rows"}},
 		},
 		Reclaim: []sdk.Reclaim{
 			{Class: classDeliveryFiles, What: "delivery file dirs with no delivery row", Owns: sdk.Owned{Entries: []string{"bus/deliveries"}}},

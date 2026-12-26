@@ -112,6 +112,7 @@ type (
 		Cleanup            []CleanupClass      `json:"cleanup,omitempty"`
 		Reset              *ResetPlan          `json:"reset,omitempty"`
 		Awake              *AwakeView          `json:"awake,omitempty"`
+		Mac                *MacView            `json:"mac,omitempty"`
 		Research           []ResearchRow       `json:"research"`
 		Sessions           []SessionRow        `json:"sessions"`
 		MRs                []MRRow             `json:"mrs"`
@@ -143,10 +144,6 @@ type (
 		Reload *PendingReload `json:"reload,omitempty"`
 		// Ahead lists the commits under reloadPaths (app/, ui/, cmux/) that main has beyond this build and no issue note names.
 		Ahead []AheadCommit `json:"ahead,omitempty"`
-		// PatrolRelease is what main holds beyond patrol's last release tag and the last release run.
-		PatrolRelease *PatrolRelease `json:"patrol_release,omitempty"`
-		// PatrolPulls are the open pull requests of patrol's GitHub repository, newest first.
-		PatrolPulls []PatrolPull `json:"patrol_pulls,omitempty"`
 		// Deputy is what the deputy may answer, did and left to the user.
 		Deputy *DeputyBoard `json:"deputy,omitempty"`
 		// BuiltAt is the running build's commit time, unix seconds.
@@ -173,58 +170,49 @@ type (
 		Subject string `json:"subject"`
 	}
 
-	// PatrolRelease is the last release tag, the main commits since it (Subjects newest first), the next tags and the text
-	// editor wrote for them.
-	PatrolRelease struct {
-		Tag      string       `json:"tag,omitempty"`
-		Count    int          `json:"count"`
-		Subjects []string     `json:"subjects,omitempty"`
-		Patch    string       `json:"patch,omitempty"`
-		Minor    string       `json:"minor,omitempty"`
-		Run      *ReleaseRun  `json:"run,omitempty"`
-		Text     *ReleaseText `json:"text,omitempty"`
-	}
-
-	// ReleaseText is editor's last try at the next release's text: State is started, written or failed, At is unix seconds.
-	// Text is the newest written one, ID its event, Behind the main commits it lacks.
-	ReleaseText struct {
-		State  string `json:"state"`
-		Why    string `json:"why,omitempty"`
-		At     int64  `json:"at"`
-		ID     int64  `json:"id,omitempty"`
-		Text   string `json:"text,omitempty"`
-		Behind int    `json:"behind,omitempty"`
-	}
-
-	// PatrolPull is an open pull request; Check is pending, running, passed or failed. Issue is the issue that takes it
-	// with its State, SHA on main and newest Step's Result, zero with none; Stuck: it asks what to do, not for the decision.
-	PatrolPull struct {
-		Number int    `json:"number"`
-		Title  string `json:"title"`
-		Author string `json:"author"`
-		URL    string `json:"url"`
-		Check  string `json:"check"`
-		Take   bool   `json:"take,omitempty"` // no issue holds it and the user has push right on origin
-		Issue  int64  `json:"issue,omitempty"`
-		State  string `json:"state,omitempty"`
-		Step   string `json:"step,omitempty"`
-		Result string `json:"result,omitempty"`
-		SHA    string `json:"sha,omitempty"`
-		Stuck  bool   `json:"stuck,omitempty"`
-	}
-
 	// DeputyBoard is the deputy at Level, "" while the user chose none and the Trial only records; times are unix seconds
-	// and every list is newest first but Standing, oldest first.
+	// and every list is newest first.
 	DeputyBoard struct {
-		Level       string              `json:"level"`
-		Trial       bool                `json:"trial,omitempty"`
-		Levels      []DeputyLevelRow    `json:"levels"`
-		Judging     []DeputyRun         `json:"judging,omitempty"`
-		Decisions   []DeputyDecision    `json:"decisions,omitempty"`
-		TodayTokens int64               `json:"today_tokens"`
-		Left        []DeputyLeft        `json:"left,omitempty"`
-		History     []DeputyDialogue    `json:"history,omitempty"`
-		Standing    []DeputyStandingRow `json:"standing,omitempty"`
+		Level       string           `json:"level"`
+		Trial       bool             `json:"trial,omitempty"`
+		Levels      []DeputyLevelRow `json:"levels"`
+		Judging     []DeputyRun      `json:"judging,omitempty"`
+		Waiting     []DeputyWait     `json:"waiting,omitempty"`
+		Decisions   []DeputyDecision `json:"decisions,omitempty"`
+		TodayTokens int64            `json:"today_tokens"`
+		History     []DeputyDialogue `json:"history,omitempty"`
+		Summaries   []DeputySummary  `json:"summaries,omitempty"`
+		// SummaryTokens is what today's summaries cost, apart from TodayTokens; SummaryOff is why none can be asked for now.
+		SummaryTokens int64  `json:"summary_tokens,omitempty"`
+		SummaryOff    string `json:"summary_off,omitempty"`
+	}
+
+	// DeputySummary is the deputy's text on what happened from Since to Until, written on the user's return or when asked:
+	// Cause is return or asked, and Lines stand in the order of their sections.
+	DeputySummary struct {
+		ID      int64               `json:"id"`
+		Since   int64               `json:"since"`
+		Until   int64               `json:"until"`
+		Cause   string              `json:"cause"`
+		At      int64               `json:"at"`
+		Writing bool                `json:"writing,omitempty"`
+		Read    bool                `json:"read,omitempty"`
+		Tokens  int64               `json:"tokens,omitempty"`
+		Opening string              `json:"opening,omitempty"`
+		Lines   []DeputySummaryLine `json:"lines,omitempty"`
+	}
+
+	// DeputySummaryLine is a line in the Section waiting, mistakes, landed, decided or stops: Grounds is what a decision
+	// rests on, Reload that a land works after a reload, Plain that the words are patrol's own.
+	DeputySummaryLine struct {
+		Section string  `json:"section"`
+		Text    string  `json:"text"`
+		Items   []int64 `json:"items,omitempty"`
+		Ask     int64   `json:"ask,omitempty"`
+		At      int64   `json:"at"`
+		Grounds string  `json:"grounds,omitempty"`
+		Reload  bool    `json:"reload,omitempty"`
+		Plain   bool    `json:"plain,omitempty"`
 	}
 
 	// DeputyLevelRow is a level the user may choose: what it answers beyond the one below, and what a day of it costs in
@@ -245,6 +233,15 @@ type (
 		Since    int64  `json:"since"`
 	}
 
+	// DeputyWait is an open ask no approver's run may start on yet, and Why.
+	DeputyWait struct {
+		Ask   int64  `json:"ask"`
+		Item  int64  `json:"item"`
+		Title string `json:"title"`
+		Why   string `json:"why"`
+		Since int64  `json:"since"`
+	}
+
 	// DeputyDecision is what was decided on an ask or in the record ID: Act is answer, retry or idle, Outcome did, would, left,
 	// held, judged for an ask it only had judged, or closed for one that then closed; Result is of an approver that did not pass.
 	DeputyDecision struct {
@@ -262,20 +259,6 @@ type (
 		Why     string   `json:"why,omitempty"`
 		Tokens  int64    `json:"tokens,omitempty"`
 		At      int64    `json:"at"`
-	}
-
-	// DeputyLeft is the record ID of what waits for the user: an ask by its Step and Question, or a stall or idle of an
-	// issue.
-	DeputyLeft struct {
-		ID       int64  `json:"id"`
-		Ask      int64  `json:"ask,omitempty"`
-		Item     int64  `json:"item"`
-		Title    string `json:"title"`
-		Step     string `json:"step,omitempty"`
-		Question string `json:"question,omitempty"`
-		Act      string `json:"act"`
-		Why      string `json:"why"`
-		At       int64  `json:"at"`
 	}
 
 	// DeputyDialogue is the deputy's way with one ask: By is who answered, Grounds what the deputy's answer rests on, and
@@ -306,6 +289,7 @@ type (
 		Started  int64        `json:"started"`
 		Ended    int64        `json:"ended,omitempty"`
 		Tokens   int64        `json:"tokens,omitempty"`
+		Model    string       `json:"model,omitempty"`
 		Hidden   bool         `json:"hidden,omitempty"`
 		Result   string       `json:"result,omitempty"`
 		Pick     string       `json:"pick,omitempty"`
@@ -318,29 +302,6 @@ type (
 	DeputyFact struct {
 		Path string `json:"path"`
 		Fact string `json:"fact"`
-	}
-
-	// DeputyStandingRow is a standing decision of the user.
-	DeputyStandingRow struct {
-		ID       int64  `json:"id"`
-		Decision string `json:"decision"`
-		At       int64  `json:"at"`
-	}
-
-	// ReleaseRun is the last release run: State is started, refused, failed or pushed; Check is pending, running,
-	// passed or failed once pushed, URL its GitHub link; At is unix seconds. Page is the GitHub Release's link.
-	ReleaseRun struct {
-		Tag       string `json:"tag"`
-		SHA       string `json:"sha,omitempty"`
-		State     string `json:"state"`
-		Why       string `json:"why,omitempty"`
-		Check     string `json:"check,omitempty"`
-		URL       string `json:"url,omitempty"`
-		Page      string `json:"page,omitempty"`
-		PageWhy   string `json:"page_why,omitempty"`
-		PageRetry bool   `json:"page_retry,omitempty"`
-		Notes     string `json:"-"`
-		At        int64  `json:"at"`
 	}
 
 	// Alert is a banner; one with an ID is a problem `dismiss ID` clears.
@@ -369,11 +330,12 @@ type (
 	}
 
 	// NextRun is a leader's job or deep pass the page counts down to: At is its planned start (0 when none is
-	// planned), Start and Ended the newest run's, Ended 0 while it runs.
+	// planned), Every a job's interval, Start and Ended the newest run's, Ended 0 while it runs.
 	NextRun struct {
 		Kind  string `json:"kind"`
 		Name  string `json:"name"`
 		Does  string `json:"does"`
+		Every string `json:"every,omitempty"`
 		At    int64  `json:"at,omitempty"`
 		Start int64  `json:"start,omitempty"`
 		Ended int64  `json:"ended,omitempty"`
@@ -786,6 +748,7 @@ type (
 		Attempts     int            `json:"attempts"`
 		Limit        int            `json:"limit"`
 		Stuck        bool           `json:"stuck"`
+		Held         string         `json:"held,omitempty"`  // why an open row waits for the usage limit
 		Ended        int64          `json:"ended,omitempty"` // when a board row reached read or failed
 		Kind         string         `json:"kind"`
 		State        string         `json:"state"` // queued, delivered, read, failed or cancelled; a step or run: running or its result
@@ -1315,7 +1278,8 @@ type (
 	}
 
 	// AwakeView is the last `pmset -g assertions` read, Error set when a read failed; Mode is the user's awake mode
-	// ("" off, system, display) until Until (0: no end); Locked and DisplayOff are the session's lock and the main display.
+	// ("" off, system, display) until Until (0: no end); Locked and DisplayOff are the session's lock and the main display;
+	// LowPower is macOS's Low Power Mode read as on.
 	AwakeView struct {
 		At         int64         `json:"at,omitempty"`
 		Error      string        `json:"error,omitempty"`
@@ -1324,6 +1288,7 @@ type (
 		Until      int64         `json:"until,omitempty"`
 		Locked     bool          `json:"locked,omitempty"`
 		DisplayOff bool          `json:"display_off,omitempty"`
+		LowPower   bool          `json:"low_power,omitempty"`
 	}
 
 	// AwakeHolder is a process holding sleep assertions; Kinds are pmset's names, Since is 0 when its age is unknown.
@@ -1333,6 +1298,31 @@ type (
 		Kinds   []string `json:"kinds"`
 		Name    string   `json:"name,omitempty"`
 		Since   int64    `json:"since,omitempty"`
+		Cause   string   `json:"cause,omitempty"` // "cmux", "patrol", "mode", empty for any other
+		For     string   `json:"for,omitempty"`   // what another program's caffeinate runs for
+	}
+
+	// MacView is what every hero says of the Mac: a low battery, Low Power Mode and who but patrol's work holds it awake.
+	MacView struct {
+		Battery  *MacBattery `json:"battery,omitempty"`
+		LowPower bool        `json:"low_power,omitempty"`
+		Sleep    string      `json:"sleep,omitempty"` // in Low Power Mode, "may": nothing holds it, "runs": started runs still do
+		Holders  []MacHolder `json:"holders,omitempty"`
+	}
+
+	// MacBattery is a battery about to die; Left is the minutes left, 0 with no estimate.
+	MacBattery struct {
+		Percent int `json:"percent"`
+		Left    int `json:"left,omitempty"`
+	}
+
+	// MacHolder is AwakeHolder without its processes, one of each name.
+	MacHolder struct {
+		Process string `json:"process"`
+		Name    string `json:"name,omitempty"`
+		Cause   string `json:"cause,omitempty"`
+		For     string `json:"for,omitempty"`
+		Since   int64  `json:"since,omitempty"`
 	}
 
 	// ResearchRow is a report under _work/tasks/research; Files are the ones the page can open, report.md first.

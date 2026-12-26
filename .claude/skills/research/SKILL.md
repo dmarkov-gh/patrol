@@ -16,6 +16,8 @@ argument-hint: <question in your own words>
    conclusion with its evidence (`path:line`, a query, a metric) and no file dumps: the code (Explore; what each repo is, its tags,
    dependencies and limits: `scripts/patrol repos list`, `repos get REPO`), stage state (`k8s` skill), history (`git -C R log -S`), and Jira (a Jira MCP search for related
    issues, open or not). Skip what the chat already established. A second pass only for the questions the first one opened.
+   Every Explore call passes `model: "sonnet"` and follows the breadth and reading budget of the Explore bullet in
+   `.claude/skills/task-start/SKILL.md` While working.
 3. **Report.** Rewrite the report in English, holding only what the answer rests on, as:
    ```
    # <question>

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"reflect"
@@ -143,6 +144,31 @@ func TestLiveDeliveriesRecentResult(t *testing.T) {
 
 	if rows[0].Ended != 99990 || rows[1].Ended != 99980 {
 		t.Errorf("ended %d %d, want 99990 99980", rows[0].Ended, rows[1].Ended)
+	}
+}
+
+func TestDeliveriesHeld(t *testing.T) {
+	t.Parallel()
+
+	db := deliveryDB(t)
+	putDelivery(t, db, "steward", "queued", 0)
+
+	log := DeliveryLog{DB: db, Limit: 3, Held: func(_ context.Context, o *bus.OpenRow) string { return o.Recipient + " waits" }}
+
+	all, err := log.Deliveries(t.Context(), web.DeliveryFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	live, err := log.LiveDeliveries(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, rows := range [][]web.DeliveryRow{all, live} {
+		if len(rows) != 1 || rows[0].Held != "steward waits" {
+			t.Errorf("rows %+v, want the one held", rows)
+		}
 	}
 }
 

@@ -69,7 +69,7 @@ const usageLine = "commands: start KEY, task-chat KEY [model=M] [effort=E] [brow
 	"agent-chat NAME [model=M] [effort=E] [session=new], agent-sketch NAME [model=M] [effort=E] [session=new], " +
 	"issue-sketch ID [model=M] [effort=E] [session=new], worktree-chat [BRANCH] [model=M] [effort=E] [browser=cmux|none], " +
 	"repos-chat REPO[,REPO…] [BRANCH] [model=M] [effort=E] [browser=cmux|none], " +
-	"db, plugins, profile-capture, " +
+	"db, plugins, profile-capture, config-set KEY HASH [VALUE], " +
 	"proposal-apply KEY REPO BRANCH FILE, proposal-reject KEY FILE, " +
 	"power on|off|start|stop FEATURE, " +
 	"refresh [jira|sessions|reviews|mrs|plugins…], " +
@@ -710,7 +710,7 @@ func isRefusal(err error) bool {
 	return slices.ContainsFunc([]error{
 		area.ErrBusy, errShipForm, ErrStopping, reviews.ErrHead,
 		tasks.ErrPlannerRuns, tasks.ErrChatOpen, tasks.ErrKept, tasks.ErrGone, release.ErrRebaseTaken, release.ErrRebaseForeman,
-		profile.ErrBusy, errCaptureHeld, issueflow.ErrNotWaiting,
+		profile.ErrBusy, errCaptureHeld, issueflow.ErrNotWaiting, errConfigEdit, errConfigWaits,
 	}, func(refusal error) bool { return errors.Is(err, refusal) })
 }
 

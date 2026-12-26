@@ -2,9 +2,17 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 
 	"patrol/sdk/usage"
 )
+
+// Headless asks an agent without a chat.
+type Headless interface {
+	// HeadlessAnswer is agent's answer to prompt by schema from one headless run within the experts bounds, with no tool
+	// but that answer; with no answer, end says why.
+	HeadlessAnswer(ctx context.Context, agent, prompt, schema string) (answer json.RawMessage, end string, err error)
+}
 
 // Registry is the session store.
 type Registry interface {

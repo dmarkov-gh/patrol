@@ -30,12 +30,7 @@ export function workingStep(c: ItemView) {
   return run && !waitingStep(run.step) ? run : undefined
 }
 
-// The steps patrol only waits in; its make, ship and post run something.
-const PATROL_WAITS = ['ci', 'team-review', 'merged', 'rollout']
-
-// The open step that runs something. A review card of the Board carries its steps as `trail`.
-export const busyStep = (c: ItemView) =>
-  (c.steps ?? c.trail ?? []).findLast(s => s.attempt === c.attempt && !s.ended && !PATROL_WAITS.includes(s.step))
+export { busyStep } from '../../lib/board'
 
 // An open part whose current step waits for people: its doer row stays so the robot's visit shifts nothing.
 export const waitsOnPeople = (c: ItemView) => partOpen(c) && waitingStep(currentStep(c))

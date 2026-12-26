@@ -38,7 +38,7 @@ const eventsPerItem = 100
 
 // cardEvents are the feed kinds a card shows; steps, comments, asks and files have their own rows.
 const cardEvents = `'item.state', 'item.retried', 'item.accepted', 'item.groomed', 'item.doc', 'item.problem', 'item.mr', 'item.review',
-	'patrol.error'`
+	'patrol.error', 'deputy.verdict', 'deputy.told'`
 
 // Board is the open issues, full, and those settled since, lean.
 // A card, open or settled, is kept between builds and read again only when its row, journal, deliveries or an unended step moved.
@@ -1049,6 +1049,10 @@ func (s *Store) fillCalls(ctx context.Context, byID map[int64]*ItemView, full id
 
 	rows, err := s.callRows(ctx, calls)
 	if err != nil {
+		return err
+	}
+
+	if err := s.callVerdicts(ctx, calls); err != nil {
 		return err
 	}
 

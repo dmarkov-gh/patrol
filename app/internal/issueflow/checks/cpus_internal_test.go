@@ -221,8 +221,8 @@ func TestChecksShareFollowsRunningRuns(t *testing.T) {
 		t.Parallel()
 
 		r, _, _ := newChecks(t)
-		r.e.Queue = queue.Default()
-		r.e.Queue.Steps = map[string]queue.Step{tracker.StepChecks: {Commands: 1, CPUs: 3}}
+		r.e.Running().Levels = queue.Default()
+		r.e.Levels().Steps = map[string]queue.Step{tracker.StepChecks: {Commands: 1, CPUs: 3}}
 		holdCmds(r)
 
 		want := r.e.Levels().ChecksCPUs(runtime.NumCPU(), 1)
@@ -241,8 +241,37 @@ func TestChecksShareFollowsRunningRuns(t *testing.T) {
 			if held.share != want || end.Output.Runs[0].CPUs != want {
 				t.Errorf("a command takes %d cores, recorded %d, want %d", held.share, end.Output.Runs[0].CPUs, want)
 			}
+
+			if got := end.Output.Runs[0].Limit; got != 1 {
+				t.Errorf("recorded limit %d, want 1", got)
+			}
 		}
 	})
+}
+
+func TestCheckCommandTakesMemory(t *testing.T) {
+	t.Parallel()
+
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("no make")
+	}
+
+	r, _, _ := newChecks(t)
+	r.e.Running().Levels = queue.Default()
+	r.e.Levels().Steps = map[string]queue.Step{tracker.StepChecks: {Memory: 4}}
+	r.Exec = r.RunArgv
+
+	dir := t.TempDir()
+	put(t, filepath.Join(dir, "Makefile"), "ui-check:\n\t@echo gib=$$PATROL_MEMORY_GIB\n")
+
+	var out strings.Builder
+
+	exit, err := r.checkExec(t.Context(), dir, []string{"make", "-C", dir, "ui-check"}, &out)
+	noErr(t, err)
+
+	if exit != 0 || !slices.Contains(strings.Fields(out.String()), "gib=4") {
+		t.Errorf("exit %d, output %q, want gib=4", exit, out.String())
+	}
 }
 
 // checkSecondRunShare overlaps a run of one command, ended by end, with a run of three.
@@ -250,7 +279,7 @@ func checkSecondRunShare(t *testing.T, passes bool, end func(heldCmd, context.Ca
 	t.Helper()
 
 	r, _, _ := newChecks(t)
-	r.e.Queue = queue.Default()
+	r.e.Running().Levels = queue.Default()
 	holdCmds(r)
 
 	a, aDone := startRun(t.Context(), r, t.TempDir(), 3)
@@ -296,8 +325,8 @@ func TestHotMacTakesFewerCores(t *testing.T) {
 			t.Parallel()
 
 			r, _, _ := newChecks(t)
-			r.e.Queue = queue.Default()
-			r.e.Queue.Steps = map[string]queue.Step{tracker.StepChecks: {CPUs: most}}
+			r.e.Running().Levels = queue.Default()
+			r.e.Levels().Steps = map[string]queue.Step{tracker.StepChecks: {CPUs: most}}
 
 			var hot atomic.Bool
 
@@ -372,7 +401,7 @@ func checkQuickRunUncounted(t *testing.T) {
 	t.Helper()
 
 	r, _, _ := newChecks(t)
-	r.e.Queue = queue.Default()
+	r.e.Running().Levels = queue.Default()
 	holdCmds(r)
 
 	q, qDone := startRun(WithQuick(t.Context()), r, t.TempDir(), 1)
@@ -399,7 +428,7 @@ func checkWarmRunCounted(t *testing.T) {
 	t.Helper()
 
 	r, _, root := newChecks(t)
-	r.e.Queue = queue.Default()
+	r.e.Running().Levels = queue.Default()
 
 	put(t, filepath.Join(root, "Makefile"), "check-app: app-vet\napp-vet:\n")
 	git(t, root, "add", "-A")

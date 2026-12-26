@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -22,7 +23,7 @@ var errAdvice = errors.New("recommendation refused")
 
 // recommend files a setting recommendation of run as a config.yml proposal the user decides; patrol writes the file.
 func (p *Patrol) recommend(ctx context.Context, run *area.Run, s *area.SettingAdvice) (int64, error) {
-	rec, err := adviceOf(run.Area, s)
+	key, rec, err := p.adviceOf(run.Area, s)
 	if err != nil {
 		return 0, err
 	}
@@ -48,7 +49,7 @@ func (p *Patrol) recommend(ctx context.Context, run *area.Run, s *area.SettingAd
 		Recommendation: rec}
 	hooks := p.proposalHooks(pr)
 
-	out, now, err := setInEffect(hooks, data, s.Key, rec.Value)
+	out, now, err := setInEffect(hooks, data, key, rec)
 	if err != nil {
 		return 0, err
 	}
@@ -71,20 +72,22 @@ func (p *Patrol) recommend(ctx context.Context, run *area.Run, s *area.SettingAd
 }
 
 // setInEffect is data with key set and the value in effect before; a value already in effect is refused.
-func setInEffect(h proposal.Hooks, data []byte, key, value string) (out []byte, now string, err error) {
+func setInEffect(h proposal.Hooks, data []byte, key *config.AllowedKey, rec *proposal.Recommendation) (
+	out []byte, now string, err error,
+) {
 	if h.Effective == nil {
 		return nil, "", fmt.Errorf("%w: the settings in effect are unknown", errAdvice)
 	}
 
-	if now, err = h.ValueIn(data, key); err != nil {
+	if now, err = h.ValueIn(data, key.Key); err != nil {
 		return nil, "", err
 	}
 
-	if c, cerr := config.Canonical(key, now); cerr == nil && c == value {
-		return nil, "", fmt.Errorf("%w: %s is already %s", errAdvice, key, value)
+	if c, cerr := key.Canonical(now); cerr == nil && c == rec.Value {
+		return nil, "", fmt.Errorf("%w: %s is already %s", errAdvice, key.Key, rec.Value)
 	}
 
-	out, _, err = h.Set(data, key, value)
+	out, _, err = h.Set(data, key.Key, rec.Value, rec.Entry)
 	if errors.Is(err, proposal.ErrOtherSetting) {
 		err = fmt.Errorf("%w: %w", errAdvice, err)
 	}
@@ -92,15 +95,50 @@ func setInEffect(h proposal.Hooks, data []byte, key, value string) (out []byte, 
 	return out, now, err
 }
 
+// setting is the allowed key of the built-in features named name.
+func (p *Patrol) setting(name string) (config.AllowedKey, bool) {
+	if p.manifest == nil {
+		return config.AllowedKey{}, false
+	}
+
+	all := p.manifest.Settings()
+
+	i := slices.IndexFunc(all, func(k config.AllowedKey) bool { return k.Key == name })
+	if i < 0 {
+		return config.AllowedKey{}, false
+	}
+
+	return all[i], true
+}
+
+// entryOf are the built-in values of the map entry holding key, nil for a key outside one.
+func (p *Patrol) entryOf(key *config.AllowedKey) map[string]string {
+	sec := p.manifest.Section(key.Feature)
+
+	e, ok := sec.(interface{ SettingEntries() []string })
+	path := strings.TrimPrefix(key.Key, key.Feature+".")
+
+	if !ok || !slices.Contains(e.SettingEntries(), path) {
+		return nil
+	}
+
+	return config.EntryDefaults(sec, path[:strings.LastIndexByte(path, '.')])
+}
+
 // adviceOf checks what the agent wrote and gives the value its canonical form.
-func adviceOf(agent string, s *area.SettingAdvice) (*proposal.Recommendation, error) {
-	value, err := config.Canonical(s.Key, s.Value)
+func (p *Patrol) adviceOf(agent string, s *area.SettingAdvice) (*config.AllowedKey, *proposal.Recommendation, error) {
+	key, ok := p.setting(s.Key)
+	if !ok {
+		return nil, nil, fmt.Errorf("%w: %q", config.ErrNotAllowed, s.Key)
+	}
+
+	value, err := key.Canonical(s.Value)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if d, derr := time.ParseDuration(s.ReadAfter); derr != nil || d <= 0 {
-		return nil, fmt.Errorf("%w: read_after takes a duration above 0, not %q", errAdvice, s.ReadAfter)
+		return nil, nil, fmt.Errorf("%w: read_after takes a duration above 0, not %q", errAdvice, s.ReadAfter)
 	}
 
 	for _, f := range []struct{ name, text string }{
@@ -108,16 +146,16 @@ func adviceOf(agent string, s *area.SettingAdvice) (*proposal.Recommendation, er
 	} {
 		switch {
 		case strings.TrimSpace(f.text) == "":
-			return nil, fmt.Errorf("%w: %s is empty", errAdvice, f.name)
+			return nil, nil, fmt.Errorf("%w: %s is empty", errAdvice, f.name)
 		case utf8.RuneCountInString(f.text) > maxAdvice:
-			return nil, fmt.Errorf("%w: %s is over %d characters", errAdvice, f.name, maxAdvice)
+			return nil, nil, fmt.Errorf("%w: %s is over %d characters", errAdvice, f.name, maxAdvice)
 		case strings.ContainsFunc(f.text, hidden):
-			return nil, fmt.Errorf("%w: %s takes one line without control or bidi characters", errAdvice, f.name)
+			return nil, nil, fmt.Errorf("%w: %s takes one line without control or bidi characters", errAdvice, f.name)
 		}
 	}
 
-	return &proposal.Recommendation{Agent: agent, Value: value, Why: s.Why, Reading: s.Reading, Expect: s.Expect,
-		Risk: s.Risk, ReadAfter: s.ReadAfter}, nil
+	return &key, &proposal.Recommendation{Agent: agent, Value: value, Why: s.Why, Reading: s.Reading, Expect: s.Expect,
+		Risk: s.Risk, ReadAfter: s.ReadAfter, Entry: p.entryOf(&key)}, nil
 }
 
 // hidden is a character that breaks a line or reorders what the user reads.

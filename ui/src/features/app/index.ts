@@ -1,6 +1,18 @@
 export { ActivityView, ActivityWidget } from './activity'
 export { NoticeAlerts } from './alerts'
-export { ConfigBody, ConfigLoad, ConfigModeToggle, ConfigPage } from './config'
+export {
+  anchorKey,
+  ConfigBody,
+  ConfigEdit,
+  ConfigLoad,
+  ConfigModeToggle,
+  ConfigPage,
+  rowTitle,
+  setCount,
+  shownSections,
+  useConfig,
+  useConfigMode,
+} from './config'
 export type { ConfigMode } from './config'
 export { Engine, EngineWidget } from './engine'
 export { PatrolHero, PatrolPage } from './patrol'

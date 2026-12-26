@@ -1,4 +1,4 @@
-import { useContext } from 'react'
+import { useContext, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Bot, CircleDashed, Coffee, Inbox } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
@@ -24,7 +24,7 @@ import {
 } from '../../sdk'
 import { leaderRunSpot, useNextSpot } from '../../sdk/patrol'
 
-import type { IssueRow, SlotItem, TalkRow } from '../../sdk'
+import type { GridSpot, IssueRow, SlotItem, TalkRow } from '../../sdk'
 
 export type { Say }
 
@@ -76,25 +76,34 @@ export function InboxSpot({ fresh }: { fresh: IssueRow[] }) {
   )
 }
 
-// The issues at work outside the slots, a chip each in its tone with what it does: they drop in and fade out on leaving.
-export function OutsideSpot({ items, wide }: { items: SlotItem[]; wide?: boolean }) {
-  const calm = !!useReducedMotion()
+// A spot's chips, wrapped; those that do not fit scroll inside it.
+export function ChipScroll({ children }: { children: ReactNode }) {
   const lines = useSpotRoom(CHIP_H, CHIP_GAP)
   const { ref, top, bottom } = useEdges()
   const mask = `linear-gradient(to bottom, ${top ? `transparent, #000 ${CHIP_FADE}` : '#000'}, ${bottom ? `#000 calc(100% - ${CHIP_FADE}), transparent` : '#000'})`
   return (
+    <span
+      ref={ref}
+      className={clsx(
+        'flex min-w-0 flex-1 flex-wrap items-end gap-1',
+        lines !== undefined && '[scrollbar-width:none] overflow-y-auto [&::-webkit-scrollbar]:hidden',
+      )}
+      style={{
+        maxHeight: lines !== undefined ? chipsHeight(Math.max(1, lines)) : undefined,
+        maskImage: top || bottom ? mask : undefined,
+      }}
+    >
+      {children}
+    </span>
+  )
+}
+
+// The issues at work outside the slots, a chip each in its tone with what it does: they drop in and fade out on leaving.
+export function OutsideSpot({ items, wide }: { items: SlotItem[]; wide?: boolean }) {
+  const calm = !!useReducedMotion()
+  return (
     <Spot icon={CircleDashed} label="Outside slots" text={String(items.length)} wide={wide}>
-      <span
-        ref={ref}
-        className={clsx(
-          'flex min-w-0 flex-1 flex-wrap items-end gap-1',
-          lines !== undefined && '[scrollbar-width:none] overflow-y-auto [&::-webkit-scrollbar]:hidden',
-        )}
-        style={{
-          maxHeight: lines !== undefined ? chipsHeight(Math.max(1, lines)) : undefined,
-          maskImage: top || bottom ? mask : undefined,
-        }}
-      >
+      <ChipScroll>
         <AnimatePresence initial={false}>
           {items.map(it => (
             <motion.span
@@ -116,7 +125,7 @@ export function OutsideSpot({ items, wide }: { items: SlotItem[]; wide?: boolean
             </motion.span>
           ))}
         </AnimatePresence>
-      </span>
+      </ChipScroll>
     </Spot>
   )
 }
@@ -135,6 +144,7 @@ export function StewardStage({
   talk,
   stopping,
   say,
+  deputy,
 }: {
   fresh: IssueRow[]
   // The issues with work outside the slots, the groom and the land.
@@ -142,6 +152,7 @@ export function StewardStage({
   talk?: TalkRow[]
   stopping: boolean
   say?: Say
+  deputy?: GridSpot
 }) {
   const b = useLoadedBoard()
   const you = useUserAct(t => t.startsWith('issue:') || t.startsWith('ask:') || t === 'area:steward')
@@ -150,6 +161,7 @@ export function StewardStage({
     <GridSpots
       say={say}
       spots={[
+        deputy,
         leaderRunSpot(b, STEWARD),
         next,
         you && youSpot(you),

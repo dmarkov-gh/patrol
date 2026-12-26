@@ -1,19 +1,30 @@
 import type { KeyboardEvent, ReactNode } from 'react'
 
 import clsx from 'clsx'
-import { BookOpen, ChevronsUpDown, CornerDownLeft, Search, SquareTerminal } from 'lucide-react'
+import {
+  BookOpen,
+  ChevronsUpDown,
+  CornerDownLeft,
+  Maximize,
+  MessagesSquare,
+  Minimize,
+  Search,
+  SquareTerminal,
+} from 'lucide-react'
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
 import { run } from '../lib/api'
 import { keepPathRow, keepPicks, pathRow, picksOf, type DeskPick } from '../lib/desk-picks'
 import { routeOf } from '../lib/hash'
-import { useAnchor, useShortWindow } from '../lib/route'
+import { dropAnchor, go, href, replaceRoute, useAnchor, useRoute, useShortWindow } from '../lib/route'
 import { useAvailable, usePersistent } from '../lib/store'
+import { banterAnchor, BanterColumn } from '../pages/leader/conversation'
 import { AskBook, newAskBook, type AskChoice, type LiveAsk } from '../pages/task/planner-ask'
 import { inlineItem, type Acts } from '../rows/items'
 import { Meta, ToneText } from '../rows/parts'
 import { Md } from '../ui/chat'
-import { armedTone, disarmDrawn, OutwardConfirm, useArm } from '../ui/cmd'
+import { armedTone, armedToneOf, disarmDrawn, OutwardConfirm, useArm } from '../ui/cmd'
+import { Spine } from '../ui/columns'
 import {
   DeskDrawn,
   DeskFolds,
@@ -24,12 +35,15 @@ import {
   DeskPane,
   DeskRow,
   DeskTabs,
+  recordKey,
 } from '../ui/desk'
 import {
   DESK_MAIN,
   DeskRecordRows,
+  deskLevelOf,
   firstStop,
   FOCUSABLE,
+  nearest,
   pickDesk,
   recordRowOf,
   stepDesk,
@@ -49,7 +63,7 @@ import { ANSWER_MS, WalkContext, walkEsc, walkHint } from './walk'
 
 import type { StartScope } from '../lib/store'
 import type { Tone } from '../lib/types'
-import type { DeskAct, DeskEnter, DeskHint, DeskTab } from '../ui/desk'
+import type { DeskAct, DeskEnter, DeskHint, DeskTab, DeskTabMark } from '../ui/desk'
 import type { MenuItem } from '../ui/menu'
 import type { DeskPlace } from './walk'
 
@@ -65,6 +79,7 @@ export type DeskItem<K extends string = string> = {
   at?: number
   due?: number
   yours: boolean
+  log?: boolean // a row of a `log` view, its `ref` the row's type
 }
 
 export type DeskGroup<R extends DeskItem = DeskItem> = {
@@ -72,6 +87,7 @@ export type DeskGroup<R extends DeskItem = DeskItem> = {
   title: string
   tone?: Tone
   empty?: string
+  uncounted?: boolean // its head shows no count
   rows: R[]
 }
 
@@ -80,8 +96,11 @@ export type DeskViewRows<R extends DeskItem = DeskItem> = {
   groups: DeskGroup<R>[]
   yours: number
   total: number
-  badge?: { count: number; tone?: Tone }
-  keys?: string // the page's own key that opens the view
+  badge?: { count: number; tone?: Tone; text?: string } // `text` is drawn beside the label
+  mark?: DeskTabMark
+  label?: string // of the tab; else `mode`, else the view id
+  mode?: string // the grouping shown
+  other?: { mode: string; groups: DeskGroup<R>[] } // the grouping not shown
 }
 
 export function viewRows<R extends DeskItem>(groups: DeskGroup<R>[]): DeskViewRows<R> {
@@ -99,7 +118,7 @@ const TABS = ['now', 'activity', 'diff'] as const
 export type RecordTab = (typeof TABS)[number]
 
 const DESK_SIDES = new Set<string>(['list', 'record'])
-const HERO_BLOCKS = new Set<string>(['hero', 'asks', 'crew'])
+const HERO_BLOCKS = new Set<string>(['hero', 'crew'])
 
 // The `letter` of an item that a shifted arrow runs, by the arrow's code.
 const SHIFTED: Partial<Record<string, string>> = { ArrowUp: '⇧↑', ArrowDown: '⇧↓' }
@@ -112,6 +131,8 @@ export function useDeskKept<T>(prefix: string, key: string, initial: T, kept: bo
   const store = usePersistent(prefix + key, initial)
   return kept ? store : own
 }
+
+type LevelHint = { at: Element; esc: string; up: boolean; field: boolean }
 
 type Items = (MenuItem | false | '' | undefined)[]
 
@@ -134,6 +155,32 @@ export function uniqueItems(items: Items): MenuItem[] {
 }
 
 const detailOf = () => document.querySelector<HTMLElement>('[data-desk-detail]')
+
+// Where in the record the find field was opened from.
+function newFindOrigin() {
+  let pressed: Element | null = null
+  let from: HTMLElement | undefined
+  // A click focuses its button before it runs, so the focus is read at the press.
+  const press = (e: Event) => (pressed = e.type === 'keydown' ? null : document.activeElement)
+  return {
+    watch: () => {
+      addEventListener('pointerdown', press, true)
+      addEventListener('keydown', press, true)
+      return () => {
+        removeEventListener('pointerdown', press, true)
+        removeEventListener('keydown', press, true)
+      }
+    },
+    take: () => {
+      const at = pressed ?? document.activeElement
+      from = at instanceof HTMLElement && detailOf()?.contains(at) ? at : undefined
+    },
+    giveBack: (gone: () => void) => {
+      if (from?.isConnected) from.focus({ preventScroll: true })
+      else if (from) gone()
+    },
+  }
+}
 
 // The drawn stops of a desk's list, in order: its rows and each Show more.
 const listRows = () => [...document.querySelectorAll<HTMLElement>('[data-desk-row]')]
@@ -173,27 +220,37 @@ function focusIn(el: HTMLElement | undefined) {
 // The record row that has the focus, itself or by a control of it.
 const focusedRow = () => recordRowOf(document.activeElement)
 
-// The picked row's line, once drawn; never out of a menu or dialog that opened meanwhile.
-function focusRow(key: string, reveal?: boolean) {
-  requestAnimationFrame(() => {
-    if (document.activeElement?.closest('[role="menu"], [role="dialog"]')) return
+const inOverlay = () => !!document.activeElement?.closest('[role="menu"], [role="dialog"]')
+
+// The picked row's line, once drawn; never out of a menu or dialog that opened meanwhile. Returns its frame.
+function focusRow(key: string, reveal?: boolean): number {
+  return requestAnimationFrame(() => {
+    if (inOverlay()) return
     rowOf(key)?.focus({ preventScroll: true })
     if (reveal) revealRow(key)
   })
 }
 
 // Scrolls the list and the page to the row without focus, clear of the desk's footer, whose height depends on the
-// width; `page` keeps the page still, or from moving up.
-function revealRow(key: string, page?: 'still' | 'down') {
+// width; `page` keeps the page still, or from moving up; `back` keeps a list whose place the history entry restored.
+function revealRow(key: string, page?: 'still' | 'down', back?: boolean) {
   const row = rowOf(key)
   const main = row?.closest('main')
   const top = main?.scrollTop ?? 0
+  const kept = row?.closest<HTMLElement>('[data-kept]')
+  // A walk or arrow step drops the mark: the next return scrolls to its row again.
+  if (!back) kept?.removeAttribute('data-kept')
+  const list = back ? kept : undefined
+  const listTop = list?.scrollTop ?? 0
   row?.scrollIntoView?.({ block: 'nearest' })
+  if (list) list.scrollTop = listTop
   if (main && (page === 'still' || (page === 'down' && main.scrollTop < top))) main.scrollTop = top
   const footer = row?.closest('[data-desk]')?.querySelector('footer')
   if (row && main && footer && page !== 'still') {
+    const view = list?.getBoundingClientRect()
+    const hidden = !!view?.height && row.getBoundingClientRect().top >= view.bottom
     const under = row.getBoundingClientRect().bottom - footer.getBoundingClientRect().top
-    if (under > 0) main.scrollTop += Math.ceil(under)
+    if (under > 0 && !hidden) main.scrollTop += Math.ceil(under)
   }
   return row
 }
@@ -220,6 +277,7 @@ export const deskRow = <R extends DeskItem>(
     tone={r.tone}
     at={r.at}
     due={r.due}
+    log={r.log}
     on={r.key === cur?.key}
     hot={hot}
     dim={!r.yours}
@@ -265,7 +323,7 @@ export function DeskGroups<R extends DeskItem>({ groups, q, idOf, mark, rightOf,
         id={idOf?.(g.id)}
         title={g.title}
         tone={g.rows.length ? g.tone : undefined}
-        count={g.rows.length}
+        count={g.uncounted ? undefined : g.rows.length}
         on={pick.hot && (at >= 0 || pick.more === g.id || (n === 0 && !pick.cur && !pick.more))}
         reveal={at}
         empty={g.empty}
@@ -282,7 +340,7 @@ type Said = { text: string; tone: Tone }
 
 // Where a link's anchor lands: another page, a dialog, or a view, the row to pick there and the element to flash.
 export type DeskLanding<V extends string> =
-  { href: string } | { open: () => void } | { view: V; key?: string; flash: string }
+  { href: string } | { open: () => void } | { view: V; mode?: string; key?: string; flash: string }
 
 type DeskArming = { armedFor: string; setArmedFor: (id: string) => void }
 
@@ -319,9 +377,11 @@ export type Desk<R extends DeskItem, V extends string> = DeskArming & {
   turn: (d: number) => void
   toList: () => void
   toDetail: (stop?: (detail: HTMLElement) => HTMLElement | undefined) => void // the record's own box with no stop
-  land: (to: { view: V; key?: string }) => void
-  landOn: (view: V, key: string) => void // as `land`, a row the current grouping lists staying in it
+  land: (to: { view: V; mode?: string; key?: string }) => void
+  // As `land`, a row the current grouping lists staying in it, unless `mode` names another.
+  landOn: (view: V, key: string, mode?: string) => void
   restore: (at: DeskPlace) => void
+  home: () => void // the first view's first row, else the list's frame
 }
 
 type UseDeskProps<R extends DeskItem, V extends string> = {
@@ -332,8 +392,9 @@ type UseDeskProps<R extends DeskItem, V extends string> = {
   setQ: (q: string) => void
   rowsOf: (view: V) => { mode: string; rows: R[] } // `mode` is the view, or the name of its grouping
   group?: (view: V, mode: string) => void // turns the view to `mode`, its own name for none
-  // A row that leads into columns under `route`: left for them from it, the desk opens on it on the way back.
-  leads?: { row: string; route: string[] }
+  // The rows that lead into columns under `route`: left for them from one, the desk opens on it on the way back.
+  leads?: { row: string; route: string[] }[]
+  entry?: (view: V) => string | undefined // the row a view picks as the desk moves to it
 }
 
 // A desk's pick and choices. The page reads `cur` to give DeskShell the row's record and actions.
@@ -346,6 +407,7 @@ export function useDesk<R extends DeskItem, V extends string>({
   rowsOf,
   group,
   leads,
+  entry,
 }: UseDeskProps<R, V>): Desk<R, V> {
   const walk = useContext(WalkContext)
   const walking = !!walk?.on && keys
@@ -362,13 +424,23 @@ export function useDesk<R extends DeskItem, V extends string>({
   const [open, setOpen] = useState<Open>()
   const [near, setNear] = useState<DOMRect>()
   const [picked, setPicked] = useState<{ mode: string; pane: string }>()
+  const due = useRef(0) // the last frame that gives a row of the list the focus
 
   const view = views.find(v => v === keptView) ?? views[0]
   const { mode, rows } = rowsOf(view)
 
   // The pick stays while its row is listed; an answered row hands it to the next that waits, unless a walk does, one
   // that left to the row in its place.
-  let was: DeskPick | undefined = picks[mode]
+  const [opening] = useState(() => {
+    const key = picks[mode] ? undefined : entry?.(view)
+    return key === undefined ? undefined : { mode, key, at: 0 }
+  })
+  let was: DeskPick | undefined = picks[mode] ?? (opening?.mode === mode ? opening : undefined)
+  useEffect(() => {
+    if (!opening) return
+    const frame = requestAnimationFrame(() => revealRow(opening.key, 'still'))
+    return () => cancelAnimationFrame(frame)
+  }, [opening])
   const settled = !!answered && (answered.mode !== mode || !rows.find(r => r.key === answered.key)?.yours)
   if (settled) {
     setAnswered(undefined)
@@ -403,9 +475,9 @@ export function useDesk<R extends DeskItem, V extends string>({
     if (keys && leads) keepPathRow(prefix)
   })
   const leave = useEffectEvent(() => {
-    if (!keys || !leads || cur?.key !== leads.row) return
+    const lead = keys ? leads?.find(l => l.row === cur?.key) : undefined
     const to = routeOf(location.hash)
-    if (leads.route.every((part, n) => to[n] === part)) keepPathRow(prefix, leads.row)
+    if (lead?.route.every((part, n) => to[n] === part)) keepPathRow(prefix, lead.row)
   })
   useLayoutEffect(() => {
     arrive()
@@ -428,7 +500,7 @@ export function useDesk<R extends DeskItem, V extends string>({
     setSay(undefined)
     setSide('list')
     if (stay) return requestAnimationFrame(() => revealRow(key))
-    focusRow(key, reveal)
+    due.current = focusRow(key, reveal)
     // After the frame that focuses the row, which takes the keys from the hero.
     if (passes) flash()
   }
@@ -450,13 +522,17 @@ export function useDesk<R extends DeskItem, V extends string>({
   }
   const leaveMore = () => {
     setPicked(undefined)
-    if (row && document.activeElement === document.body) focusRow(row.key)
+    if (row && document.activeElement === document.body) due.current = focusRow(row.key)
   }
   const show = (v: V, keep = false) => {
     setView(v)
     if (!keep) group?.(v, v)
     setSide('list')
     setSay(undefined)
+    const key = v === view ? undefined : entry?.(v)
+    if (key === undefined) return
+    pickIn(rowsOf(v).mode, key)
+    requestAnimationFrame(() => revealRow(key, 'still'))
   }
   const turn = (d: number) => {
     show(views[(views.indexOf(view) + d + views.length) % views.length], true)
@@ -464,10 +540,16 @@ export function useDesk<R extends DeskItem, V extends string>({
   }
   const toList = () => {
     setSide('list')
-    if (stop) focusRow(stop, true)
+    if (!stop) return
+    const line = rowOf(stop)
+    if (line && !inOverlay()) line.focus({ preventScroll: true })
+    // A row not drawn yet, or in the inert column of a widened record, takes the focus on the next frame.
+    if (line && document.activeElement === line) revealRow(stop)
+    else due.current = focusRow(stop, true)
   }
   const toDetail = (stop: (detail: HTMLElement) => HTMLElement | undefined = firstStop) => {
     if (more !== undefined) return noAction()
+    cancelAnimationFrame(due.current)
     const was = document.activeElement
     setSide('detail')
     const box = detailOf()
@@ -485,17 +567,19 @@ export function useDesk<R extends DeskItem, V extends string>({
     setNear(rectOf(key))
     setOpen('menu')
   }
-  const land = (to: { view: V; key?: string }) => {
+  const land = (to: { view: V; mode?: string; key?: string }) => {
     if (q) setQ('')
-    show(to.view)
+    show(to.view, true)
+    group?.(to.view, to.mode ?? to.view)
     setTab('now')
-    if (to.key) pickIn(to.view, to.key)
+    if (to.key) pickIn(to.mode ?? to.view, to.key)
   }
-  const landOn = (v: V, key: string) => {
-    const here = v === view && rows.some(r => r.key === key)
-    show(v, here)
+  const landOn = (v: V, key: string, as?: string) => {
+    const here = v === view && (as === undefined || as === mode) && rows.some(r => r.key === key)
+    show(v, true)
+    if (!here) group?.(v, as ?? v)
     setTab('now')
-    pickIn(here ? mode : v, key)
+    pickIn(here ? mode : (as ?? v), key)
   }
   const restore = (at: DeskPlace) => {
     const v = views.find(x => x === at.view)
@@ -505,6 +589,22 @@ export function useDesk<R extends DeskItem, V extends string>({
     group?.(v, at.mode)
     setTab(at.tab)
     if (at.key) pickIn(at.mode, at.key)
+  }
+  const home = () => {
+    const to = rowsOf(views[0])
+    const first = to.rows.at(0)
+    const at = focusedBlock()
+    show(views[0], true)
+    // An answered row's hand-over would override the pick.
+    setAnswered(undefined)
+    if (!first) {
+      setPicked(undefined)
+      // A frame that has the keys already would answer `no action here`.
+      requestAnimationFrame(() => frameBlock('list', at?.block === 'list' && at.framed))
+      return
+    }
+    pickIn(to.mode, first.key)
+    landOnStop(first.key, true)
   }
 
   // The newest message shows, so it drops the answer to a key.
@@ -551,6 +651,7 @@ export function useDesk<R extends DeskItem, V extends string>({
     land,
     landOn,
     restore,
+    home,
   }
 }
 
@@ -625,6 +726,7 @@ export function DeskRecord({
   tab,
   onTab,
   fill,
+  paper,
   children,
 }: {
   item: DeskItem
@@ -632,11 +734,13 @@ export function DeskRecord({
   tab?: RecordTab
   onTab?: (t: RecordTab) => void
   fill?: boolean
+  paper?: boolean
   children: ReactNode
 }) {
   return (
     <DeskPane
       block="record"
+      paper={paper}
       title={
         <>
           <span className="text-accent">{item.ref}</span> {item.title}
@@ -655,7 +759,7 @@ export function DeskRecord({
       }
       className={clsx(
         'min-h-0 [@container_detail_(max-height:24rem)]:min-h-40',
-        onTab && '[clip-path:inset(-0.75rem_0_0)]',
+        onTab && 'pt-5! [clip-path:inset(-0.75rem_0_0)]',
         fill ? 'flex-1' : 'flex-initial',
       )}
     >
@@ -688,11 +792,12 @@ export function DeskAskBox({ onAnswer, children }: { onAnswer: () => void; child
 // The question as the menu opened with it, of the row `key`; `fresh`: an answer to another one opened it.
 type Asked = DeskAsker & { id: string; key: string; title: string; live: LiveAsk; fresh?: boolean }
 
-// A choice's letter is its place, as its label may hold no Latin one; `w` is the own words', `y` the walk's.
+// An answer's letter is its place, as its label may hold no Latin one; `w` is the own words', `y` the walk's.
 const CHOICE_LETTERS = 'abcdefghijklmnopqrstuvxz'
 
 // Which answers the card's draft goes with.
-function draftNote({ draft, choices }: LiveAsk): string {
+function draftNote({ draft, choices: all }: LiveAsk): string {
+  const choices = all.filter(c => !c.leads)
   const takers = choices.filter(c => !c.off && !c.textless)
   if (takers.length === choices.length) return `Your draft goes along: ${draft}`
   if (!takers.length) return `Your draft stays in the card: ${draft}`
@@ -716,6 +821,8 @@ function QuestionMenu({
   onBlocked: (why: string) => void
   onEnter: (now?: DeskEnter) => void
 }) {
+  const answers = live.choices.filter(c => !c.leads)
+  const letters = [...CHOICE_LETTERS].filter(l => !live.choices.some(c => c.leads === l))
   return (
     <DeskMenu
       title={title}
@@ -741,14 +848,16 @@ function QuestionMenu({
         </>
       }
       items={[
-        ...live.choices.map((c, n): DeskAct => ({
+        ...live.choices.map((c): DeskAct => ({
           label: c.label,
-          letter: CHOICE_LETTERS[n],
+          letter: c.leads ?? letters[answers.indexOf(c)],
+          first: c.first,
           confirm: c.confirm,
           tone: c.tone,
+          safe: c.safe,
           disabled: c.off,
           loading: c.loading,
-          sends: !c.write,
+          sends: !c.write && !c.leads,
           onSelect: () => onChoose(c),
         })),
         !live.wordless && { label: 'Answer in your own words…', letter: 'w', tone: 'idle', onSelect: onWrite },
@@ -770,20 +879,53 @@ const namedButton = (box: HTMLElement, label?: string) =>
   )
 
 // The drawn button that shows `x` as its key.
-const haltButton = (box: HTMLElement) =>
+export const haltButton = (box: HTMLElement) =>
   visible('button [data-cap]', box)
     .find(cap => cap.textContent === 'x')
     ?.closest('button') ?? undefined
 
+// The page's health: a row over the list that `h` or a click opens in the record's place.
+export type DeskHealth = {
+  standing: number
+  off?: string // the first figure worse than usual
+  body: ReactNode
+}
+
+function HealthRow({ health, on, onOpen }: { health: DeskHealth; on: boolean; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onOpen}
+      className={clsx(
+        'flex flex-none cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-left',
+        on ? 'border-accent/60 bg-accent/10' : 'border-line hover:bg-hover',
+      )}
+    >
+      {recordKey('h')}
+      <span className="flex-none font-medium">Health</span>
+      <span className="flex-none text-mute">{health.standing} standing</span>
+      <span className={clsx('ml-auto min-w-0 truncate text-12', health.off ? 't-fail tone' : 'text-faint')}>
+        {health.off ?? 'last 7 days'}
+      </span>
+    </button>
+  )
+}
+
 type DeskShellProps<R extends DeskItem, V extends string> = {
   desk: Desk<R, V>
+  health?: DeskHealth
+  wide?: { title: string; href: string; fold: () => void } // the record is widened over the list, a strip with `title`
+  widens?: 'issues' | 'tasks' | 'reviews' // the page of an item desk, whose `o` widens the picked record
   keys: boolean // off keeps the UI kit's desks silent
   q: string
   setQ: (q: string) => void
   views: Record<V, DeskViewRows<R>>
   modes?: Partial<Record<V, DeskTab['modes']>>
+  modesRight?: ReactNode // on the line of the view's modes
   tabsRight?: ReactNode
   list: ReactNode
+  grid?: boolean // the list's rows stand in two dimensions, so an arrow goes to the nearest on its side
   detail: ReactNode
   tabbed: boolean // the record has the tabs
   stepsFiles?: boolean // the diff tab's files take `,` and `.`
@@ -796,13 +938,16 @@ type DeskShellProps<R extends DeskItem, V extends string> = {
   terminal?: () => void
   ownKeys: DeskKey[]
   ownHints: (DeskHint | false)[]
-  typing?: DeskHint[] // the footer's keys while a field of the page takes the letters
   armedKey?: ArmedKey // the page's own key that waits for its second press
   extras: (DeskAct | false)[] // after the row's actions, in its menu and the commands
   commands: (DeskAct | false)[]
   links: (DeskAct | false)[]
   landOf: (anchor: string) => DeskLanding<V> | undefined
   filterId: string
+  onLeave?: () => void // where Esc goes from the list, else to its frame
+  onFind?: () => boolean // `/` with the focus in the record; false opens the desk's find
+  rowHints?: (row: HTMLElement) => (DeskHint | false)[] // while the focus stands on a record row
+  banter?: { page: 'issues' | 'tasks' | 'reviews'; body: ReactNode } // drawn at `<page>/banter`
 }
 
 // Kinds whose `of` may repeat the id of what waits.
@@ -816,13 +961,26 @@ type Landing = { key: string; ask?: string; auto?: boolean; back?: boolean; show
 type Spot = { row?: HTMLElement; presses?: boolean; toggles?: boolean; main?: HTMLElement }
 
 // What Enter does on the focused row: `label` for the footer, none for the row's menu; `act` runs through the row's arm.
-type RowPlan = { label?: string; confirm?: string; armed?: boolean; tone?: Tone; off?: string; start?: StartScope }
+type RowPlan = {
+  label?: string
+  confirm?: string
+  armed?: boolean
+  tone?: Tone
+  arms?: Tone // of `act` once armed
+  off?: string
+  start?: StartScope
+}
 type RowEnter = RowPlan & { act?: MenuItem; run?: () => void }
 
 const factsOf = ({ ask, label, acts }: RecordRow) =>
   JSON.stringify([ask, label, acts?.map(a => [a.label, a.cmd, a.args, a.disabled, a.confirm])])
 
 const NO_FACTS: RecordRow = {}
+
+// The record row `x` acts on and what it runs there.
+type RowHalt = { row: HTMLElement; act: DeskAct }
+
+const idOf = (it?: MenuItem) => it && JSON.stringify([it.label, it.cmd, it.args, it.confirm])
 
 const ROW_FIELD = 'textarea:not([readonly]), input:not([readonly], [type="hidden"], [type="file"])'
 
@@ -831,13 +989,18 @@ type RowMenu = { title: string; items: (DeskAct | false)[] }
 // The one desk of a Bridge page: its frame, view tabs, keys with their hints, menus, question and landing.
 export function DeskShell<R extends DeskItem, V extends string>({
   desk,
+  health,
+  wide,
+  widens,
   keys,
   q,
   setQ,
   views,
   modes,
+  modesRight,
   tabsRight,
   list,
+  grid,
   detail,
   tabbed,
   stepsFiles,
@@ -850,13 +1013,16 @@ export function DeskShell<R extends DeskItem, V extends string>({
   terminal,
   ownKeys,
   ownHints,
-  typing,
   armedKey,
   extras,
   commands,
   links,
   landOf,
   filterId,
+  onLeave,
+  onFind,
+  rowHints,
+  banter,
 }: DeskShellProps<R, V>) {
   const { cur, hot, tab, setTab, setSay, setSide, answered, answer, open, setOpen, near } = desk
   const { step, turn, show, toList, toDetail } = desk
@@ -879,10 +1045,71 @@ export function DeskShell<R extends DeskItem, V extends string>({
   }, [menuRow, open])
   const [menuEnter, setMenuEnter] = useState<DeskEnter>() // of the question menu
   const [finding, setFinding] = useState(false)
+  const [origin] = useState(newFindOrigin)
+  useEffect(() => origin.watch(), [origin])
+  const openFind = () => {
+    if (finding) return document.getElementById(filterId)?.focus()
+    origin.take()
+    setFinding(true)
+  }
+  const closeFind = () => {
+    setFinding(false)
+    origin.giveBack(desk.toList)
+  }
   const anchor = useAnchor()
   const context = useContext(WalkContext)
   const walk = keys ? context : null
   const openKeys = useContext(KeyListContext)
+
+  // Health stays open while the view, the pick and the tab under it do.
+  const under = `${desk.view}:${cur?.key}:${tab}`
+  const [openedOver, setOpenedOver] = useState<string>()
+  const closeHealth = () => setOpenedOver(undefined)
+  // Dropped, not only hidden: the same view, pick and tab again keep it shut.
+  if (openedOver !== undefined && openedOver !== under) closeHealth()
+  const healthOn = !!health && openedOver === under
+
+  // The leader's Banter stands in the record's column at its own address.
+  const route = useRoute()
+  const banterOn = keys && !!banter && route.length === 2 && route[0] === banter.page && route[1] === 'banter'
+  const shutBanter = () => {
+    if (banterOn) replaceRoute(banter.page)
+  }
+  // The record stays widened until another pick or other find text.
+  const [widened, setWidened] = useState<{ key: string; q: string }>()
+  if (widened && (banterOn || widened.key !== cur?.key || widened.q !== q)) setWidened(undefined)
+  const ownWide = !!widens && !banterOn && !!widened && widened.key === cur?.key && widened.q === q
+  const [folds, setFolds] = useState(0)
+  const foldOwn = () => {
+    setWidened(undefined)
+    setFolds(n => n + 1)
+  }
+  // Once the list is drawn again.
+  const focusFolded = useEffectEvent(() => {
+    if (folds) toList()
+  })
+  useLayoutEffect(() => focusFolded(), [folds])
+  const strip = widens && ownWide ? { title: desk.view, href: href(widens), fold: foldOwn } : wide
+  // An action that needs the record runs once the column is gone and the record shows.
+  const [covered] = useState(() => new Set<() => void>())
+  const onRecord = (act: () => void) => {
+    if (!banterOn) return act()
+    covered.add(act)
+    shutBanter()
+  }
+  const uncover = useEffectEvent(() => {
+    for (const act of covered) requestAnimationFrame(act)
+    covered.clear()
+  })
+  useEffect(() => {
+    if (!banterOn) uncover()
+  }, [banterOn])
+  const columnOf = () => detailOf()?.querySelector('[data-banter]')
+  const [inField, setInField] = useState(false)
+  const toBanter = () => {
+    setSide('detail')
+    columnOf()?.querySelector('textarea')?.focus({ preventScroll: true })
+  }
 
   // A record without tabs ignores the remembered one and keeps it for the next with them; a feed alone stays open.
   const drawn: RecordTab = tabbed || (feeds && tab === 'activity') ? tab : 'now'
@@ -964,7 +1191,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
     if (live.blocked) return refuse(live.blocked, 'idle')
     if (now.off) return blocked(now.off)
     if (now.write) return writeOwn()
-    answer(asked?.id)
+    if (!now.leads) answer(asked?.id)
     now.press()
   }
   // The offer's block in the record and the button it presses. Only the offered ask's own block: another part's button
@@ -1003,7 +1230,16 @@ export function DeskShell<R extends DeskItem, V extends string>({
       facts.set(el, row)
       if (focusedRow() === el && (!was || factsOf(was) !== factsOf(row))) setTurned(n => n + 1)
     },
+    turn: () => setTurned(n => n + 1),
   }))
+  // The open form the focus is in, as the footer names it.
+  const [level, setLevel] = useState<LevelHint>()
+  const relevel = () => {
+    const at = document.activeElement
+    const hint = at ? deskLevelOf(at)?.hint() : undefined
+    const next = at && hint ? { at, ...hint } : undefined
+    if (next?.at !== level?.at || next?.esc !== level?.esc || next?.up !== level?.up) setLevel(next)
+  }
   const [spot, setSpot] = useState<Spot>({})
   const [plan, setPlan] = useState<RowPlan>()
   const [rowMenu, setRowMenu] = useState<RowMenu>()
@@ -1033,13 +1269,16 @@ export function DeskShell<R extends DeskItem, V extends string>({
     )
     const on = buttons.filter(el => el.getAttribute('aria-disabled') !== 'true')
     const armed = on.find(el => el.dataset.armed)
-    if (armed) return { label: armed.title, armed: true, tone: 'fail', run: () => armed.click() }
+    if (armed) return { label: armed.title, armed: true, tone: armedToneOf(armed), run: () => armed.click() }
     if (ask && offer?.ask === ask) return { label: offer.label, tone: 'you', run: () => void enter(row) }
     const live = ask ? book.get(ask) : undefined
     if (ask && cur && live)
       return { label: live.blocked ? undefined : 'Answer', tone: 'you', run: () => void openAsk(cur, ask, { row }) }
     const act = mainOf(typed, cmds)
-    if (act) return { label: act.label, confirm: act.confirm ?? act.outward, tone: 'accent', start: act.start, act }
+    if (act) {
+      const arms = armedTone(act.tone, act.safe)
+      return { label: act.label, confirm: act.confirm ?? act.outward, tone: 'accent', arms, start: act.start, act }
+    }
     const why = mainOff(typed, cmds)
     if (why) return { off: why }
     const button = on.at(0)
@@ -1054,16 +1293,30 @@ export function DeskShell<R extends DeskItem, V extends string>({
   }
   const planOf = (row?: HTMLElement): RowPlan => {
     if (!row?.isConnected) return {}
-    const { label, confirm, armed, tone, off, start } = enterOf(row)
-    return { label, confirm, armed, tone, off, start }
+    const { label, confirm, armed, tone, arms, off, start } = enterOf(row)
+    return { label, confirm, armed, tone, arms, off, start }
   }
   const replan = (row?: HTMLElement) => {
     const next = planOf(row)
     if (JSON.stringify(next) !== JSON.stringify(plan ?? {})) setPlan(next)
   }
+  const [rowHalt, setRowHalt] = useState<RowHalt>()
+  // The focused row's halting act, else that of the row the open level names.
+  const haltIn = (): RowHalt | undefined => {
+    const at = document.activeElement
+    for (const row of [recordRowOf(at), deskLevelOf(at)?.row?.()]) {
+      const act = row && haltOf(facts.get(row)?.acts ?? [], cmds.halts)
+      if (act) return { row, act }
+    }
+  }
+  const rehalt = () => {
+    const next = haltIn()
+    if (next?.row !== rowHalt?.row || idOf(next?.act) !== idOf(rowHalt?.act)) setRowHalt(next)
+  }
   const onDetail = () => {
     setSide('detail')
     const active = document.activeElement
+    setInField(typingIn(active))
     const row = recordRowOf(active)
     const act = active instanceof HTMLElement && active.matches(DESK_MAIN) ? active : undefined
     if (row !== spot.row || act !== spot.main) desk.setArmedFor('')
@@ -1074,6 +1327,8 @@ export function DeskShell<R extends DeskItem, V extends string>({
       main: act,
     })
     replan(row)
+    relevel()
+    rehalt()
   }
   const rowCan = useAvailable(plan?.start)
   const rowArm = useDeskArm(desk, `row:${plan?.label}:${plan?.confirm}`, plan?.confirm)
@@ -1095,7 +1350,11 @@ export function DeskShell<R extends DeskItem, V extends string>({
   const row = hot ? undefined : spot.row
   const mainButton = !hot && spot.main?.isConnected ? spot.main : undefined
   const watched = row ?? mainButton
-  const follow = useEffectEvent(() => replan(row))
+  const follow = useEffectEvent(() => {
+    replan(row)
+    relevel()
+    rehalt()
+  })
   useEffect(() => {
     const frame = requestAnimationFrame(() => follow())
     return () => cancelAnimationFrame(frame)
@@ -1116,7 +1375,9 @@ export function DeskShell<R extends DeskItem, V extends string>({
   const mainButtonIn = (box: HTMLElement): HTMLElement | undefined => {
     if (drawn === 'diff') return undefined
     if (offer) return pastNow ? undefined : offerIn(box, offer).act
-    return namedButton(box, main?.label)
+    // A link to where the main action goes is its drawn control too.
+    const link = main?.href && visible('a[data-desk-into]', box).find(el => el.getAttribute('href') === main.href)
+    return link || namedButton(box, main?.label)
   }
   // The row that asks or runs the main action, or the control the offer names.
   const mainRowIn = (box: HTMLElement): HTMLElement | undefined => {
@@ -1140,13 +1401,21 @@ export function DeskShell<R extends DeskItem, V extends string>({
       const button = mainButtonIn(box)
       button?.setAttribute('data-desk-main', '')
       if (button) return button
-      const none = pastNow || (!offer && !main && !mainOff(acts, cmds))
-      return (none ? undefined : mainRowIn(box)) ?? (none || drawn !== 'now' ? firstStop(box) : undefined)
+      const idle = !offer && !main && !mainOff(acts, cmds)
+      return (
+        (pastNow || idle ? undefined : mainRowIn(box)) ??
+        visible('[data-desk-into]', box).at(0) ??
+        (idle || (!tabbed && drawn !== 'now') ? firstStop(box) : undefined)
+      )
     })
   const onEnter = () => {
+    // Its links take Enter themselves; nothing acts on the hidden record.
+    if (healthOn) return false
     const focused = document.activeElement
     if (focused instanceof HTMLElement && focused.dataset.deskRow?.startsWith(MORE)) return focused.click()
     if (desk.more !== undefined) return clickMore()
+    // Its own controls take Enter; the hidden record's action never runs.
+    if (banterOn) return columnOf()?.contains(focused) ? false : toBanter()
     if (!cur) return false
     if (hot) return path ? path.run() : toMain()
     const box = detailOf()
@@ -1156,8 +1425,19 @@ export function DeskShell<R extends DeskItem, V extends string>({
     const at = here()
     return at ? enterRow(at) : enter()
   }
-  const listMenu = () => (cur ? desk.picking.onMenu(cur.key) : false)
+  const toggleWide = () => {
+    if (ownWide) return foldOwn()
+    if (!cur) return noAction()
+    setWidened({ key: cur.key, q })
+    if (hot) toMain()
+  }
+  const listMenu = () => {
+    if (!cur) return false
+    if (!rowItems.some(Boolean)) return refuse('No actions here', 'idle')
+    desk.picking.onMenu(cur.key)
+  }
   const onSpace = () => {
+    if (healthOn || (banterOn && !hot)) return false
     const at = here()
     return at ? openRow(at) : listMenu()
   }
@@ -1169,8 +1449,9 @@ export function DeskShell<R extends DeskItem, V extends string>({
   })
   useEffect(() => follows(), [cur?.key])
 
-  const halt = haltOf([...acts, ...extras], cmds.halts)
-  const haltArm = useDeskArm(desk, `${cur?.key}:halt:${halt?.confirm}`, halt?.confirm)
+  const onRow = hot ? undefined : rowHalt
+  const halt = onRow?.act ?? haltOf([...acts, ...extras], cmds.halts)
+  const haltArm = useDeskArm(desk, `${cur?.key}:halt:${onRow ? idOf(onRow.act) : halt?.confirm}`, halt?.confirm)
   const runHalt = () => {
     if (!halt) return refuse('Nothing to stop', 'idle')
     haltArm.press(
@@ -1191,6 +1472,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
       tone,
     ]
     if (!box) return [[], 'fail']
+    if (haltArm.armed && onRow) return at(haltButton(onRow.row) ?? onRow.row, 'fail')
     if (haltArm.armed) return at(haltButton(box) ?? namedButton(box, halt?.label), 'fail')
     if (mainArm.armed) return at(mainButtonIn(box) ?? mainRowIn(box), armedTone(main?.tone, main?.safe))
     const act = rowArm.armed && spot.row ? enterOf(spot.row).act : undefined
@@ -1217,14 +1499,27 @@ export function DeskShell<R extends DeskItem, V extends string>({
     document.addEventListener('pointerdown', away)
     return () => document.removeEventListener('pointerdown', away)
   }, [waiting])
-  const back = () => {
+  const back = (from: Element | null = document.activeElement) => {
     const took = disarmDrawn()
     if (waiting) return desk.setArmedFor('')
     if (took) return
+    if (healthOn) {
+      closeHealth()
+      setSide('list')
+      return pickedKey() ? toList() : frameBlock('list')
+    }
+    const form = deskLevelOf(from)
+    if (form) return form.escape()
+    if (banterOn) return hot ? shutBanter() : toList()
+    if (strip) return strip.fold()
     if (!hot) return toList()
     if (drawn !== 'now') return setTab('now')
     if (q) return setQ('')
-    return frameBlock('list')
+    return onLeave ? onLeave() : frameBlock('list')
+  }
+  const onSlash = () => {
+    const inRecord = !hot && !!detailOf()?.contains(document.activeElement)
+    if (!inRecord || !onFind?.()) openFind()
   }
   const toggleFold = () => {
     if (short) return noAction()
@@ -1238,8 +1533,15 @@ export function DeskShell<R extends DeskItem, V extends string>({
   }
   const move = (d: 1 | -1) => (hot ? step(d) : within(box => stepDesk(box, d)))
   const arrow = (code: string) => {
+    if (!hot && code === 'ArrowUp' && deskLevelOf(document.activeElement)?.up()) return
+    const at = hot && grid ? rowOf(pickedKey() ?? '') : undefined
     if (!hot) within(box => pickDesk(box, code))
-    else if (code === 'ArrowUp' || code === 'ArrowDown') step(code === 'ArrowDown' ? 1 : -1)
+    else if (at) {
+      const rows = listRows()
+      const to = nearest(at, rows, code, { beyond: true })
+      if (to) step(rows.indexOf(to) - rows.indexOf(at))
+      else edge(at)
+    } else if (code === 'ArrowUp' || code === 'ArrowDown') step(code === 'ArrowDown' ? 1 : -1)
     else edge(rowOf(pickedKey() ?? ''))
   }
   // To the first row of the drawn group beside the picked one's; the first group stands for the one above it.
@@ -1281,6 +1583,20 @@ export function DeskShell<R extends DeskItem, V extends string>({
     else if (back) desk.flash()
   }
 
+  const nextMode = () => {
+    const of = modes?.[desk.view]
+    if (!of) return noAction()
+    const at = of.items.findIndex(m => m.id === of.value)
+    of.onPick(of.items[(at + 1) % of.items.length].id)
+    desk.flash()
+  }
+  // The page's own `e` runs first; false hands the key to the view's modes.
+  const onMode = () => {
+    closeHealth()
+    const own = ownKeys.find(k => k.code === 'KeyE' && !k.shift)
+    if (!own || own.run() === false) nextMode()
+  }
+
   const deskKeys: DeskKey[] = [
     ...['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map((code): DeskKey => ({ code, run: () => arrow(code) })),
     { code: 'KeyJ', run: () => move(1) },
@@ -1289,7 +1605,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
     { code: 'KeyK', shift: true, run: () => jump(-1) },
     { code: 'Enter', run: onEnter },
     { code: 'Space', run: onSpace },
-    { code: 'Escape', run: back },
+    { code: 'Escape', once: true, run: () => back() },
     { code: 'BracketLeft', run: () => turn(-1) },
     { code: 'BracketRight', run: () => turn(1) },
     { code: 'Equal', once: true, run: openHidden },
@@ -1308,19 +1624,54 @@ export function DeskShell<R extends DeskItem, V extends string>({
           { code: 'Period', run: () => toFile(1) },
         ]
       : []),
-    ...(cmds.halts ? [{ code: 'KeyX', once: true, run: runHalt }] : []),
+    ...(cmds.halts && !healthOn && !banterOn ? [{ code: 'KeyX', once: true, run: runHalt }] : []),
+    ...(banter
+      ? [
+          {
+            code: 'KeyB',
+            once: true,
+            run: () => {
+              closeHealth()
+              setWidened(undefined)
+              toList()
+              go(banter.page, 'banter')
+            },
+          },
+        ]
+      : []),
     { code: 'KeyZ', once: true, away: true, run: toggleFold },
-    {
-      code: 'Slash',
-      once: true,
-      run: () => (finding ? document.getElementById(filterId)?.focus() : setFinding(true)),
-    },
+    { code: 'Slash', once: true, run: onSlash },
+    ...(widens && cur && !banterOn && !healthOn ? [{ code: 'KeyO', once: true, run: toggleWide }] : []),
     { code: 'Semicolon', once: true, run: () => setOpen('commands') },
     { code: 'Semicolon', once: true, shift: true, run: () => setOpen('commands') },
-    ...ownKeys,
+    // Before the page's keys: the first match alone runs.
+    { code: 'KeyE', once: true, run: onMode },
+    // A page's own key acts on the record, so it brings the record back.
+    ...ownKeys.map(k => ({
+      ...k,
+      run: () => {
+        closeHealth()
+        const took = k.run()
+        if (took !== false) shutBanter()
+        return took
+      },
+    })),
   ]
   const crew = useHasCrew()
   useDeskKeys(deskKeys, keys)
+  const openHealth = () => {
+    shutBanter()
+    setWidened(undefined)
+    setOpenedOver(under)
+    setSide('detail')
+    // Once drawn.
+    requestAnimationFrame(() => {
+      const box = detailOf()
+      if (box) focusIn(firstStop(box) ?? box)
+    })
+  }
+  // Late, so a focused Next item keeps `h` for its Drop.
+  useDeskKeys([{ code: 'KeyH', once: true, away: true, run: () => (health ? openHealth() : false) }], keys, true)
   const focused = useFocusedBlock()
   const echo = useKeyEcho()
   const away = elsewhere(focused)
@@ -1331,25 +1682,61 @@ export function DeskShell<R extends DeskItem, V extends string>({
     return litWhenDrawn(() => (elsewhere(focusedBlock()) ? null : markedPane()))
   }, [hot, keys])
 
+  // The column goes with a view, a tab or a pick the user changes; one the board moves under it leaves it open.
+  const held = useRef<{ view: V; tab: RecordTab; key?: string }>(undefined)
+  const watchBanter = useEffectEvent(() => {
+    const was = held.current
+    const now = banterOn ? { view: desk.view, tab, key: pickedKey() } : undefined
+    held.current = now
+    if (!now) return
+    // The column and Health share the record's place.
+    if (!was) return closeHealth()
+    if (was.view !== now.view || was.tab !== now.tab || (hot && was.key !== undefined && was.key !== now.key))
+      shutBanter()
+  })
+  const pickNow = pickedKey()
+  useLayoutEffect(() => watchBanter(), [banterOn, desk.view, tab, pickNow])
+
+  // The Conversation lands an anchor of its own entries.
+  const taken = banterOn && !!banterAnchor(anchor)
   const land = useEffectEvent(() => {
-    if (!keys || !anchor) return
+    if (!keys || !anchor || taken) return
     const to = landOf(anchor)
     if (!to) return
     if ('href' in to) return location.replace(to.href)
     if ('open' in to) return to.open()
+    closeHealth()
+    setWidened(undefined)
     desk.land(to)
+    // A row anchor is not the flashed id, so the flash leaves it in the URL.
+    dropAnchor(anchor)
     flashTo(to.flash)
+    // In a frame after the flash's own: the picked row stays in sight.
+    const { key } = to
+    if (key) requestAnimationFrame(() => revealRow(key, 'still'))
   })
+  // A row the board has not brought yet has no landing.
+  const known = keys && !!anchor && !taken && !!landOf(anchor)
   useEffect(() => {
     const frame = requestAnimationFrame(() => land())
     return () => cancelAnimationFrame(frame)
-  }, [anchor])
+  }, [anchor, known])
 
   const seat = walk?.seat
   const place = useEffectEvent((): DeskPlace => ({ view: desk.view, mode: desk.mode, key: cur?.key, tab, q }))
   const cancel = useEffectEvent(() => {
-    if (waiting) desk.setArmedFor('')
-    return waiting
+    if (waiting) {
+      desk.setArmedFor('')
+      return true
+    }
+    const form = deskLevelOf(document.activeElement)
+    form?.escape()
+    return !!form
+  })
+  const home = useEffectEvent(() => {
+    shutBanter()
+    setWidened(undefined)
+    desk.home()
   })
   // A layout effect: its cleanup reads the page's scroll before the desk leaves it.
   useLayoutEffect(
@@ -1357,6 +1744,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
       seat?.(
         () => place(),
         () => cancel(),
+        () => home(),
       ),
     [seat],
   )
@@ -1364,19 +1752,25 @@ export function DeskShell<R extends DeskItem, V extends string>({
   const landing = walk?.landing
   const done = useRef<number>(undefined)
   const landed = useRef<Landing>(undefined)
-  const findStop = (of: string): { view: V; key: string } | undefined => {
+  const findStop = (of: string): { view: V; key: string; mode?: string } | undefined => {
     const isStop = (r: R) => r.of === of && !NO_STOP.has(r.kind)
     const own = desk.rows.find(isStop)
     if (own) return { view: desk.view, key: own.key }
-    const all = desk.views.flatMap(view =>
-      views[view].groups.flatMap(g => g.rows.filter(isStop).map(r => ({ view, key: r.key, yours: r.yours }))),
-    )
+    const all = desk.views.flatMap(view => {
+      const { groups, mode, other } = views[view]
+      return [{ groups, mode }, ...(other ? [other] : [])].flatMap(as =>
+        as.groups.flatMap(g => g.rows.filter(isStop).map(r => ({ view, mode: as.mode, key: r.key, yours: r.yours }))),
+      )
+    })
     return all.find(r => r.yours) ?? all.at(0)
   }
   const arrive = useEffectEvent(() => {
     if (!landing || done.current === landing.seq) return
     setFinding(false)
     setOpen(undefined)
+    closeHealth()
+    shutBanter()
+    setWidened(undefined)
     if ('back' in landing) {
       done.current = landing.seq
       landed.current = landing.back.key === undefined ? undefined : { key: landing.back.key, back: true }
@@ -1391,7 +1785,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
       return setSay({ text: `No row for ${landing.of} here`, tone: 'fail' })
     }
     landed.current = { key: at.key, ask: landing.ask, auto: landing.auto }
-    desk.landOn(at.view, at.key)
+    desk.landOn(at.view, at.key, at.mode)
     if (landing.auto) setSay({ text: 'answer sent · next opened', tone: 'done' })
   })
   useLayoutEffect(() => arrive(), [landing?.seq, q])
@@ -1404,7 +1798,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
       at.shown = true
       if (!at.back) document.querySelector('[data-desk]')?.scrollIntoView?.({ block: 'nearest' })
       // The walk puts the page back itself: only the list scrolls to the row of a return.
-      revealRow(at.key, at.back ? 'still' : undefined)?.focus({ preventScroll: true })
+      revealRow(at.key, at.back ? 'still' : undefined, at.back)?.focus({ preventScroll: true })
     }
     if (!at.ask) landed.current = undefined
     else if (openAsk(cur, at.ask, { sole: offer?.ask === at.ask && offer.sole, fresh: at.auto }))
@@ -1418,7 +1812,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
 
   // An anchor and a walk landing scroll the page themselves.
   const returned = useEffectEvent(() => !anchor && !desk.landing && (!!desk.path || desk.remembers(desk.mode)))
-  const reveal = useEffectEvent(() => cur && revealRow(cur.key, 'down'))
+  const reveal = useEffectEvent(() => cur && revealRow(cur.key, 'down', true))
   // In a frame: useScrollTop, whose effect runs after this one, has then put a fresh page at its top.
   useEffect(() => {
     if (!returned()) return
@@ -1458,6 +1852,11 @@ export function DeskShell<R extends DeskItem, V extends string>({
     icon: <BookOpen className={i} />,
     onSelect: () => setTab('diff'),
   }
+  // Wrapped once: a nested onRecord never runs its action.
+  const recorded = (a: DeskAct): DeskAct => {
+    const act = a.onSelect
+    return act ? { ...a, onSelect: () => onRecord(act) } : a
+  }
   // The row's actions, first the one Enter runs on the desk.
   const offered: DeskAct | undefined = offer && {
     label: offer.label,
@@ -1468,13 +1867,27 @@ export function DeskShell<R extends DeskItem, V extends string>({
   const press = offer?.press
   const own = press ? acts.find(a => !a.disabled && a.label.startsWith(press)) : undefined
   const first = own ?? offered ?? main
-  const rowActs = [...(first ? [first] : []), ...acts.filter(a => a !== first)].map((a): DeskAct =>
-    a.label === 'Open details' ? { ...a, letter: 'o' } : a,
+  const rowActs = [...(first ? [first] : []), ...acts.filter(a => a !== first)].map(recorded)
+  const WideIcon = ownWide ? Minimize : Maximize
+  const widenItem: DeskAct | false = !!widens &&
+    !!cur && {
+      label: ownWide ? 'Fold back' : 'Widen',
+      letter: 'o',
+      icon: <WideIcon className={i} />,
+      // After the closing menu has given the focus back.
+      onSelect: () => {
+        closeHealth()
+        requestAnimationFrame(() => toggleWide())
+      },
+    }
+  const rowItems = withHalt(
+    [...rowActs, widenItem && recorded(widenItem), ...extras, terminalItem, diffItem && recorded(diffItem)],
+    cmds.halts,
   )
-  const rowItems = withHalt([...rowActs, ...extras, terminalItem, diffItem], cmds.halts)
   // The desk's letters, the shell's `o` and `y` and the letters the row's items name keep their meaning in its menu.
   const kept = [
     'oy',
+    health ? 'h' : '',
     ...deskKeys.map(k => /^Key(.)$/.exec(k.code)?.[1].toLowerCase() ?? ''),
     ...rowItems.map(it => (it && it.letter) || ''),
   ].join('')
@@ -1489,127 +1902,210 @@ export function DeskShell<R extends DeskItem, V extends string>({
     perform(it)
   }
 
+  const inLevel = hot ? undefined : level
   const enterHint = (): DeskHint | false => {
     if (desk.more !== undefined) return { keys: '⏎', keep: true, label: 'show more', onPress: clickMore }
-    if (!cur) return false
+    if (!cur || inLevel?.field) return false
     const hint = { keys: '⏎', keep: true, onPress: () => void (row && !mainButton ? enterRow(row) : enter()) }
-    if (open === 'ask')
-      return !!menuEnter && { ...hint, label: menuEnter.label, tone: menuEnter.armed ? 'fail' : 'you' }
+    if (open === 'ask') return !!menuEnter && { ...hint, label: menuEnter.label, tone: menuEnter.tone ?? 'you' }
     if (hot && path) return { ...hint, label: path.label, tone: 'accent', onPress: path.run }
     if (hot) return { ...hint, label: cmds.into ?? 'open', tone: offer ? 'you' : 'accent', onPress: toMain }
     if (spot.toggles) return { keys: '⏎', keep: true, label: 'toggle' }
     if (spot.presses) return { keys: '⏎', keep: true, label: 'press' }
-    if (mainButton?.dataset.armed) return { ...hint, label: mainButton.title, tone: 'fail' }
+    if (mainButton?.dataset.armed) return { ...hint, label: mainButton.title, tone: armedToneOf(mainButton) }
     if (row && !mainButton) {
       if (!plan?.label || (plan.start && !rowCan.ok)) return false
-      if (rowArm.armed && plan.confirm) return { ...hint, label: plan.confirm, tone: 'fail' }
+      if (rowArm.armed && plan.confirm) return { ...hint, label: plan.confirm, tone: plan.arms }
       return { ...hint, label: plan.label, tone: plan.tone }
     }
     if (offer && drawn !== 'now' && tabbed) return { ...hint, label: 'now tab', tone: 'accent' }
     if (offer) return { ...hint, label: offer.label, tone: 'you' }
     if (!main || (main.cmd && !can.ok)) return false
-    if (mainArm.armed) return { ...hint, label: main.confirm ?? main.label, tone: 'fail' }
+    if (mainArm.armed) return { ...hint, label: main.confirm ?? main.label, tone: armedTone(main.tone, main.safe) }
     return { ...hint, label: main.label, tone: 'accent' }
   }
-  const spaceHint: DeskHint | false = !!cur && {
-    keys: 'space',
-    label: 'actions',
-    keep: true,
-    onPress: () => void (row ? openRow(row) : listMenu()),
-  }
+  const spaceHint: DeskHint | false = !!cur &&
+    (!!row || rowItems.some(Boolean)) && {
+      keys: 'space',
+      label: 'actions',
+      keep: true,
+      onPress: () => void (row ? openRow(row) : listMenu()),
+    }
+  const widenHint: DeskHint | false = !!widens &&
+    !!cur && { keys: 'o', label: ownWide ? 'fold back' : 'widen', keep: true, onPress: toggleWide }
   const haltHint: DeskHint | false = !!halt && {
     keys: 'x',
-    label: halt.confirm ?? halt.label,
-    tone: 'fail',
+    label: haltArm.armed ? (halt.confirm ?? halt.label) : halt.label.toLowerCase(),
+    tone: haltArm.armed ? 'fail' : undefined,
     keep: true,
     onPress: runHalt,
   }
-  const above = drawn !== 'now' || q ? 'back' : 'blocks'
-  const escLabel = hot ? above : 'list'
+  const above = drawn !== 'now' || q || onLeave ? 'back' : 'blocks'
+  const outer = hot ? above : 'list'
+  const escLabel = strip ? 'fold back' : outer
+  const escHint: DeskHint = { keys: 'esc', label: 'row', keep: true, onPress: () => void back() }
+  const columnHints: (DeskHint | false)[] = inField
+    ? [{ keys: '⌘⏎', keep: true, label: 'send' }, { keys: 'tab', keep: true, label: 'feed' }, escHint]
+    : [
+        { keys: '↑↓', label: 'move', keep: true, onPress: () => move(1) },
+        { keys: '?', label: 'keys', onPress: openKeys },
+        escHint,
+      ]
+  const listHints: (DeskHint | false)[] = [
+    { keys: '⏎', keep: true, label: 'write', onPress: toBanter },
+    { keys: '↑↓', label: 'move', keep: true, onPress: () => move(1) },
+    spaceHint,
+    { keys: '?', label: 'keys', onPress: openKeys },
+    { keys: 'esc', label: 'close banter', keep: true, onPress: () => void back() },
+  ]
   const hints: (DeskHint | false)[] = [
     enterHint(),
-    { keys: hot ? '↑↓' : '←↑↓→', label: 'move', keep: true, onPress: () => move(1) },
+    { keys: hot && !grid ? '↑↓' : '←↑↓→', label: 'move', keep: true, onPress: () => move(1) },
     spaceHint,
-    !!q && { keys: '/', label: `find: ${q}`, tone: 'accent', onPress: () => setFinding(true) },
-    haltArm.armed && haltHint,
+    widenHint,
+    !!q && { keys: '/', label: `find: ${q}`, tone: 'accent', onPress: openFind },
+    ...(row && rowHints ? rowHints(row) : []),
+    (haltArm.armed || !!onRow) && haltHint,
     ...ownHints.filter(h => h && h.keep),
     { keys: '?', label: 'keys', onPress: openKeys },
-    { keys: 'esc', label: waiting ? 'cancel' : escLabel, keep: true, onPress: () => void back() },
+    !!inLevel?.up && { keys: '↑', label: 'text', keep: true, onPress: () => void deskLevelOf(inLevel.at)?.up() },
+    {
+      keys: 'esc',
+      label: waiting ? 'cancel' : (inLevel?.esc ?? escLabel),
+      keep: true,
+      onPress: () => void back(inLevel?.at),
+    },
   ]
   // A framed block and the ones outside the desk's own two sides name their own keys, save under the question menu.
   const block =
     keys && open !== 'ask' && focused && (focused.framed || !DESK_SIDES.has(focused.block)) ? focused : undefined
   const blockHints = block && [...(DESK_SIDES.has(block.block) ? [spaceHint] : []), ...blockKeys(block, crew)]
-  const shownKeys = (blockHints ?? hints).filter(h => !!h)
-  const walkedKeys = walk?.on && !waiting ? [...shownKeys.filter(h => h.keys !== 'esc'), walkEsc(walk)] : shownKeys
-  const enterArmed = mainArm.armed || rowArm.armed || focused?.armed
+  const healthHints: (DeskHint | false)[] = [
+    { keys: '⏎', keep: true, label: 'open' },
+    { keys: '↑↓', label: 'move', keep: true, onPress: () => move(1) },
+    { keys: '?', label: 'keys', onPress: openKeys },
+    { keys: 'esc', label: 'back', keep: true, onPress: () => void back() },
+  ]
+  const bantering = hot ? listHints : columnHints
+  const deskHints = banterOn ? bantering : hints
+  const shownKeys = (blockHints ?? (healthOn ? healthHints : deskHints)).filter(h => !!h)
+  const walkedKeys =
+    walk?.on && !waiting && !inLevel ? [...shownKeys.filter(h => h.keys !== 'esc'), walkEsc(walk)] : shownKeys
+  // The tone of the press Enter waits for.
+  const enterArmed =
+    (mainArm.armed ? armedTone(main?.tone, main?.safe) : undefined) ??
+    (rowArm.armed ? (plan?.arms ?? 'fail') : undefined) ??
+    focused?.armed
   const armedCap = (enterArmed ? '⏎' : undefined) ?? (haltArm.armed ? 'x' : armedKey?.key)
   const again = armedCap && `Press ${armedCap} again`
+  const againTone = enterArmed ?? (haltArm.armed ? 'fail' : (armedKey?.tone ?? 'fail'))
   const close = () => setOpen(undefined)
+  const labelOf = (v: V) => views[v].label ?? views[v].mode ?? v
 
   return (
     <DeskDrawn.Provider value={settled}>
       <DeskFrame
         label="Desk"
         keep={keys ? 'desk' : undefined}
-        onList={() => setSide('list')}
+        onList={() => {
+          closeHealth()
+          setSide('list')
+        }}
         onDetail={onDetail}
-        onBack={toList}
+        onBack={ownWide ? () => detailOf()?.focus({ preventScroll: true }) : toList}
         away={keys && away}
+        strip={strip && <Spine title={strip.title} href={strip.href} cap onOpen={strip.fold} />}
         tabs={
-          <DeskTabs
-            label="Views"
-            tabs={desk.views.map(v => {
-              const { yours, total, badge, keys: opens } = views[v]
-              return {
-                id: v,
-                label: v,
-                count: badge ? badge.count || undefined : yours || total,
-                hot: !badge && yours > 0,
-                tone: badge?.tone,
-                modes: modes?.[v],
-                keys: opens,
+          <>
+            <DeskTabs
+              label="Views"
+              tabs={desk.views.map(v => {
+                const { yours, total, badge, mark } = views[v]
+                return {
+                  id: v,
+                  label: labelOf(v),
+                  badge: badge?.text,
+                  count: badge ? badge.count || undefined : yours || total,
+                  hot: !badge && yours > 0,
+                  tone: badge?.tone,
+                  mark,
+                  modes: modes?.[v],
+                }
+              })}
+              modesRight={modesRight}
+              overflow
+              value={desk.view}
+              onPick={id => show(desk.views.find(v => v === id) ?? desk.views[0], true)}
+              turnKeys={['[', ']']}
+              right={
+                <>
+                  {banter && (
+                    <DeskKeyButton
+                      keys="b"
+                      label="Banter"
+                      icon={<MessagesSquare className={i} />}
+                      pressed={banterOn}
+                      onPress={() => go(banter.page, 'banter')}
+                    />
+                  )}
+                  <DeskKeyButton keys="/" label="Find" icon={<Search className={i} />} onPress={openFind} />
+                  {!short && (
+                    <DeskKeyButton
+                      keys="z"
+                      label={folded ? 'Unfold' : 'Fold'}
+                      icon={<ChevronsUpDown className={i} />}
+                      onPress={toggleFold}
+                    />
+                  )}
+                  {tabsRight}
+                </>
               }
-            })}
-            overflow
-            value={desk.view}
-            onPick={id => show(desk.views.find(v => v === id) ?? desk.views[0], true)}
-            turnKeys={['[', ']']}
-            right={
-              <>
-                <DeskKeyButton keys="/" label="Find" icon={<Search className={i} />} onPress={() => setFinding(true)} />
-                {!short && (
-                  <DeskKeyButton
-                    keys="z"
-                    label={folded ? 'Unfold' : 'Fold'}
-                    icon={<ChevronsUpDown className={i} />}
-                    onPress={toggleFold}
-                  />
-                )}
-                {tabsRight}
-              </>
-            }
-          />
+            />
+            {health && <HealthRow health={health} on={healthOn} onOpen={openHealth} />}
+          </>
         }
         list={<DeskFolds.Provider value={{ limits, setLimit, picked: desk.more, hot }}>{list}</DeskFolds.Provider>}
         detail={
-          cur ? (
-            <DeskRecordRows.Provider value={rowsApi}>
-              <AskBook.Provider value={book}>{detail}</AskBook.Provider>
-            </DeskRecordRows.Provider>
-          ) : (
-            !q && desk.more === undefined && <p className="px-3 text-12h text-faint">Nothing here yet.</p>
-          )
+          <>
+            {healthOn && (
+              <DeskPane block="record" title="Health · last 7 days" on={!hot}>
+                <div className="px-3 pb-2">{health.body}</div>
+              </DeskPane>
+            )}
+            {banterOn && (
+              <DeskPane
+                block="record"
+                title="Banter"
+                on={!hot}
+                className="min-h-0 flex-1 animate-[enter_.18s_ease-out] motion-reduce:animate-none"
+              >
+                <div data-banter className="flex min-h-0 flex-1 flex-col">
+                  <BanterColumn.Provider value>{banter.body}</BanterColumn.Provider>
+                </div>
+              </DeskPane>
+            )}
+            {/* Hidden, not unmounted: what is typed in the record stays. */}
+            <div className={healthOn || banterOn ? 'hidden' : 'contents'}>
+              {cur ? (
+                <DeskRecordRows.Provider value={rowsApi}>
+                  <AskBook.Provider value={book}>{detail}</AskBook.Provider>
+                </DeskRecordRows.Provider>
+              ) : (
+                !q && desk.more === undefined && <p className="px-3 text-12h text-faint">Nothing here yet.</p>
+              )}
+            </div>
+          </>
         }
         footer={
           <DeskFooter
-            block={block?.name ?? (hot ? desk.mode : (cur?.ref ?? desk.mode))}
-            keys={typing ?? walkedKeys}
-            mark={walk && !typing ? walkHint(walk) : undefined}
+            block={block?.name ?? (banterOn && !hot ? 'banter' : (!hot && cur?.ref) || desk.mode)}
+            keys={walkedKeys}
+            mark={walk ? walkHint(walk) : undefined}
             echo={keys ? echo : undefined}
             onKeys={openKeys}
-            say={desk.say ?? (again ? { text: again, tone: 'fail' } : undefined)}
+            say={desk.say ?? (again ? { text: again, tone: againTone } : undefined)}
             again={again}
+            againTone={againTone}
             find={
               finding
                 ? {
@@ -1620,7 +2116,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
                       setQ(v)
                     },
                     onStep: d => step(d, true),
-                    onClose: () => setFinding(false),
+                    onClose: closeFind,
                   }
                 : undefined
             }
@@ -1630,7 +2126,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
       {open === 'menu' && cur && (
         <div role="presentation" className="contents" onKeyDownCapture={onShifted(rowItems)}>
           <DeskMenu
-            title={`${cur.ref} ${cur.title}`}
+            title={`${cur.ref} ${cur.title}`.trim()}
             near={near}
             kept={kept}
             items={stopsLast(rowItems, cmds)}
@@ -1671,7 +2167,7 @@ export function DeskShell<R extends DeskItem, V extends string>({
             [
               ...rowItems,
               ...commands,
-              ...desk.views.map((v): MenuItem => ({ label: 'View ' + v, onSelect: () => show(v) })),
+              ...desk.views.map((v): MenuItem => ({ label: 'View ' + labelOf(v), onSelect: () => show(v) })),
               ...links,
             ],
             cmds,

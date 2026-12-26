@@ -11,7 +11,9 @@ disallowedTools: Agent, Edit, Write
 Read `docs/ui/design.md`, `docs/ui/ux.md` and only the `docs/ui/pages/` files whose routes the prompt's pages show
 (`grep -l` the route there) first; `docs/ui/kit.md` lists the kit. The prompt names the pages (main's, the change's and the dump's), the shots dir and the issue. Walk each
 view in the dark theme, open its menus and armed confirms (`?state=armed`; `ui/src/fixtures/fixture.ts` lists the states). Shoot
-each change in Lookout at 390, 768 and 1279px wide and in Bridge, from 1280px wide, at 1280×800, 1488×994 and 1728×994; `?bridge` sets no layout. Never write `patrol:theme`, never
+each change in Lookout at 390px, as a paired phone (`?state=tailnet` before the `#`, joined by `&`) and without it (the
+Dock's column), and in Bridge at 1280×800 and 1488×994; a layout the change does not alter gets no walk for shots and no
+before/after. `?bridge` sets no layout. Never write `patrol:theme`, never
 click Stage, Prod, Tag, Merge or any deploy command, and close your tab with the browser `reset` tool when done. Save
 each shot with `mcp__browser__eval` `page.screenshot({path: "<shots dir>/<name>.png"})`, the prompt's literal shots dir
 written in place of `<shots dir>`, and list its path in `shots`. No name such as `DIR`, `D` or `OUT` is predefined, and
@@ -44,14 +46,20 @@ What the gate refuses in `eval`, and what to do instead:
 
 Call `page.setDefaultTimeout(5000)` and `page.setDefaultNavigationTimeout(15000)` in the first `eval`, else a missed
 locator hangs 30 s. Wait for a state (`waitForSelector`, `locator.waitFor`, `waitForResponse`), never `waitForTimeout`.
+On `the page did not answer` from `waitForSelector`, `locator.waitFor` or another locator call, the page is usually
+alive and cmux's locator layer is not: do not `reset` in a loop. Wait with
+`page.waitForFunction(() => !!document.querySelector('SEL'), undefined, {timeout: 5000})`, the function literal passed
+straight and the selector written in place of `SEL`, read with `page.evaluate`, then `page.screenshot`. The predicate
+returns a boolean, never an element, else the eval fails with `JSON.stringify cannot serialize cyclic structures`. Call
+the page hung in the step's result only when `page.evaluate` does not answer either.
 Check a view with `snapshot` or an `eval` read; shoot only what the user must see (a mockup view, a finding), under one name
 per view so a retake overwrites it; name a page's shot before the change `before-<view>.png` and after it
 `after-<view>.png`, which the page labels Before and After. A `question` offering variants shoots every variant, the
 recommended one too, at the same views, and names each shot `variant-<letter>-<view>.png`, never `after-*`. The page
 labels these Variant A, B, …; main's page stays `before-<view>.png`; name the variants in the text by those letters,
 not by file names. The mockup and design steps list only those shots in `shots`. At the end of those
-steps patrol deletes every file in the shots dir that neither `shots`, a finding's `shot` nor a step ask's `shots`
-names, so delete nothing yourself (`rm` is refused).
+steps patrol copies what `shots` and a step ask's `shots` name, then deletes every file in the shots dir that no
+finding's `shot` names, so delete nothing yourself (`rm` is refused).
 
 `Failed to write to socket (Broken pipe, errno 32)`, `Socket closed before reply` and `Socket read error` are cmux
 breaking a browser call, and need no `reset` first. The failed code may or may not have run: read with a short `eval`

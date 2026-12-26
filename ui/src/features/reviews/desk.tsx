@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 import { Infinity as AutoIcon, LayoutGrid, ListFilter, MessageSquare, MessagesSquare } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
 import {
   Actions,
@@ -18,11 +18,13 @@ import {
   DeskGroups,
   DeskRecord,
   DeskShell,
+  LeaderConversation,
   FILTER_ID,
   Findings,
   FindingsBar,
   FlatBlocks,
   flashTo,
+  focusFindings,
   getReview,
   href,
   INSPECTOR,
@@ -33,7 +35,6 @@ import {
   OutwardConfirm,
   reviewCard,
   ruleActed,
-  run,
   runActs,
   RunBody,
   runOfKey,
@@ -45,23 +46,26 @@ import {
   StepNote,
   stepOf,
   Tag,
-  textAnchor,
   ToneText,
   trackOf,
   unavailable,
   uniqueItems,
   useAvailable,
   useDesk,
+  useDeskHealth,
   useFindingPicks,
   useHeld,
   useItemBanter,
   useLoadedBoard,
   usePoll,
 } from '../../sdk'
-import { groupId, landingOf, reviewViews, type ReviewItem, type ReviewView } from './desk-rows'
+import { DESK_PREFIX, groupId, HALTS, landingOf, reviewViews, type ReviewItem, type ReviewView } from './desk-rows'
 import {
   askOfReview,
+  blockersOf,
   EarlierReplies,
+  isSettled,
+  outcomeTexts,
   PickBox,
   pickOf,
   reviewHeadActs,
@@ -71,6 +75,7 @@ import {
   UnreadReplies,
   useFullCard,
   useReviewControls,
+  useSeenDrawn,
 } from './review'
 import { ReviewDiff } from './review-diff'
 import { useReviewTexts } from './review-texts'
@@ -90,12 +95,10 @@ import type {
   StepAct,
 } from '../../sdk'
 
-const VIEWS: ReviewView[] = ['open', 'closed', 'runs']
-const PREFIX = 'desk:reviews:'
+const VIEWS: ReviewView[] = ['open', 'closed', 'log']
 const BODY = 'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-3'
 const RULES = 'sq-rules'
 const STOPS = ['item-stop', 'session-stop', 'Stop step']
-const HALTS = ['item-stop', 'Stop step', 'session-stop']
 // An anchor inside the picked review: a finding, or a text or a step of its feed.
 const IN_RECORD = /^(finding-\d+|review-findings|text-.+|step-\d+)$/
 
@@ -103,30 +106,6 @@ const i = 'size-3.5'
 
 // The comment box of the picked review, in its feed.
 const composerOf = () => document.querySelector<HTMLElement>('[data-page-block="activity"] textarea')
-
-// Heads the record's box with `el`, leaving the page where it is.
-function headBox(el: Element | null) {
-  const box = el?.closest('[data-desk-body]')
-  if (el && box) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top
-}
-
-// Focuses the next severity's box after the focus, wrapping; with none, the Findings' first control. False without one.
-function focusFindings() {
-  const detail = document.querySelector('[data-desk-detail]')
-  const boxes = [...(detail?.querySelectorAll<HTMLElement>('[data-pick-all]:not(:disabled)') ?? [])]
-  const at = document.activeElement ?? document.body
-  const box = boxes.find(el => at.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) ?? boxes.at(0)
-  const section = detail?.querySelector('#review-findings') ?? null
-  headBox(box ? box.closest('[role="group"]') : section)
-  const target = box ?? section?.querySelector<HTMLElement>('[data-record-row], a[href], button:not(:disabled)')
-  target?.focus({ preventScroll: true })
-  return !!target
-}
-
-const isSettled = (c: ItemView) => ['done', 'wontfix'].includes(c.state)
-
-const blockersOf = (c: ItemView | undefined, data: ReviewDetail | undefined) =>
-  data ? data.findings.filter(f => f.severity === 'blocker' && f.status === 'open').length : (c?.findings?.blocker ?? 0)
 
 // What stands in for the review's routes on the UI kit.
 export type ReviewReads = { detail?: ReviewDetail; banter?: ReadWindow }
@@ -152,8 +131,8 @@ type RecordProps = {
   onAnswer: () => void
 }
 
-// The review's track with its facts and actions, then what it asks with its findings, its replies, steps and texts; its
-// feed under it.
+// The review's track with its facts and actions, then what it asks with its findings, its replies, steps and texts, or
+// its feed instead.
 function ReviewRecord({
   item,
   hot,
@@ -181,9 +160,7 @@ function ReviewRecord({
   const asked = pickOf(base)
   const open = askOfReview(base)
   const shut = [...off, ...acts].filter(a => a.disabled)
-  // The now tab draws the outcome itself; the pick's question is the summary already.
-  const summary = asked ? undefined : rows.findLast(r => r.anchor?.startsWith(textAnchor('summary')))
-  const outcome = [summary, ...rows.filter(r => [textAnchor('posted'), textAnchor('verdict')].includes(r.anchor ?? ''))]
+  const outcome = outcomeTexts(rows, !!asked)
   const noteBox = useRef<HTMLDivElement>(null)
   const toNote = (e: Event) => {
     const field = noteBox.current?.querySelector('input')
@@ -264,8 +241,8 @@ function ReviewRecord({
                 ) : (
                   <Skeleton failed={!!err} />
                 )}
-                {outcome.some(Boolean) && (
-                  <ol className="flex flex-col gap-4 border-b border-line px-3 py-2.5">{outcome.map(r => r?.node)}</ol>
+                {outcome.length > 0 && (
+                  <ol className="flex flex-col gap-4 border-b border-line px-3 py-2.5">{outcome}</ol>
                 )}
                 <EarlierReplies c={c} />
                 <Steps c={c} pending={pending} err={fullErr} />
@@ -284,20 +261,15 @@ function ReviewRecord({
           </div>
         )}
       </DeskRecord>
-      {tab !== 'diff' && (
-        <DeskFeedPane
-          count={win.total + rows.length}
-          open={tab === 'activity'}
-          folded={item.yours}
-          onToggle={() => onTab(tab === 'activity' ? 'now' : 'activity')}
-        >
+      {tab === 'activity' && (
+        <DeskFeedPane count={win.total + rows.length} open onToggle={() => onTab('now')}>
           <ItemTalk
             bare
             item={c}
             id="review-talk"
             to={talkTo(b, c)}
             pending={pending || textsPending}
-            texts={tab === 'activity' ? rows : rows.filter(r => !outcome.includes(r))}
+            texts={rows}
             win={win}
           />
         </DeskFeedPane>
@@ -314,17 +286,6 @@ function waitsOf(ask: number | undefined, sent: boolean, offline?: string): Wait
   const why = offline ?? (sent ? 'Answer sent' : undefined)
   if (why) return { off: [{ label: 'Answer', disabled: why }] }
   return { offer: { label: 'Answer', ask: String(ask), sole: true }, off: [] }
-}
-
-// Marks a review seen once it is drawn, as its page does.
-function useSeenDrawn(c: ItemView | undefined, on: boolean) {
-  const sent = useRef(new Set<number>())
-  const id = on && c?.extra?.unseen ? c.id : undefined
-  useEffect(() => {
-    if (id === undefined || sent.current.has(id)) return
-    sent.current.add(id)
-    void run('review-seen', { ids: [id] })
-  }, [id])
 }
 
 const closedMark = (b: Board, r: ReviewItem) => {
@@ -346,15 +307,16 @@ type ReviewDeskProps = {
 }
 
 // The Reviews page's desk in Bridge: what waits, runs, waits for its author and is queued, the closed reviews and the
-// inspector's runs on the left, the picked record and its feed on the right. `keys` off keeps the UI kit's desks silent.
+// inspector's log on the left, the picked record and its feed on the right. `keys` off keeps the UI kit's desks silent.
 export function ReviewDesk({ q, setQ, keys = true, readOf }: ReviewDeskProps) {
   const b = useLoadedBoard()
   const [acting, setActing] = useState<{ of: string; act: StepAct }>()
   const [rules, setRules] = useState(false)
   const can = useAvailable()
+  const health = useDeskHealth(INSPECTOR)
   const views = reviewViews(b, q)
   const desk = useDesk<ReviewItem, ReviewView>({
-    prefix: PREFIX,
+    prefix: DESK_PREFIX,
     keys,
     views: VIEWS,
     q,
@@ -433,7 +395,6 @@ export function ReviewDesk({ q, setQ, keys = true, readOf }: ReviewDeskProps) {
           ...acts.filter(a => a.label.startsWith('Retry ')).map(a => a.label),
           'Go to chat',
           'Review now',
-          ...(c && !isSettled(c) ? ['Review again'] : []),
           'Open the run',
           'Open details',
         ],
@@ -501,6 +462,8 @@ export function ReviewDesk({ q, setQ, keys = true, readOf }: ReviewDeskProps) {
     <>
       <DeskShell
         desk={desk}
+        widens="reviews"
+        health={health}
         keys={keys}
         q={q}
         setQ={setQ}
@@ -531,11 +494,9 @@ export function ReviewDesk({ q, setQ, keys = true, readOf }: ReviewDeskProps) {
         ownHints={[!!c && { keys: 'f', label: 'findings', onPress: toFindings }]}
         extras={[]}
         commands={[{ label: 'Rules', icon: <ListFilter className={i} />, onSelect: openRules }]}
-        links={[
-          { label: 'Board', icon: <LayoutGrid className={i} />, href: href('reviews', 'board') },
-          { label: 'Banter', icon: <MessagesSquare className={i} />, href: href('reviews', 'banter') },
-        ]}
+        links={[{ label: 'Banter', icon: <MessagesSquare className={i} />, href: href('reviews', 'banter') }]}
         landOf={landOf}
+        banter={{ page: 'reviews', body: <LeaderConversation role={INSPECTOR} headless /> }}
         filterId={FILTER_ID}
       />
       {rules && (

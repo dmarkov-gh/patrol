@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -407,12 +408,12 @@ func TestRegistryRefusesDuplicateKeys(t *testing.T) {
 	}
 }
 
-// goodTarget is a target of feature with one reader at a step and one in an area run.
+// goodTarget is a target of feature with one reader at a step, one in an area run and the deputy.
 func goodTarget(feature string) features.Target {
 	return features.Target{ID: feature + ".rule", Title: "Rule", Does: "the reviewer reads it",
 		Repos: features.ReposOptional, Lifecycle: features.LifecycleStanding, Proposers: []string{"steward"},
 		Readers: []features.TargetReader{{Agent: "reviewer", Kind: tracker.KindPart, Step: tracker.StepReview},
-			{Agent: "foreman", Run: features.RunDeep}}}
+			{Agent: "foreman", Run: features.RunDeep}, {Agent: tracker.AuthorDeputy}}}
 }
 
 func TestRegistryRefusesTargets(t *testing.T) {
@@ -436,6 +437,8 @@ func TestRegistryRefusesTargets(t *testing.T) {
 		"a step of other items": func(x *features.Target) { x.Readers[0].Step = tracker.StepTriage },
 		"an unknown run":        func(x *features.Target) { x.Readers[1].Run = "nap" },
 		"a run and a step":      func(x *features.Target) { x.Readers[0].Run = features.RunDeep },
+		"the deputy at a step":  func(x *features.Target) { x.Readers[0].Agent = tracker.AuthorDeputy },
+		"the deputy in a run":   func(x *features.Target) { x.Readers[2].Run = features.RunDeep },
 	} {
 		mods, order := fixture()
 		taken, x := goodTarget("store"), goodTarget("store")
@@ -657,56 +660,66 @@ func TestRegistryJobOrder(t *testing.T) {
 	}
 }
 
-func TestBindRefusesMissingOrExtraRun(t *testing.T) {
+// runFixture is the fixture with every run but the loop's.
+func runFixture() (mods []features.Module, order []string) {
+	mods, order = fixture()
+
+	for i := range mods {
+		for k := range mods[i].Jobs {
+			if j := &mods[i].Jobs[k]; j.Scheduled() {
+				j.Run = func(context.Context) error { return nil }
+			}
+		}
+
+		for k := range mods[i].Commands {
+			mods[i].Commands[k].Run = func(context.Context, string) (bool, error) { return false, nil }
+		}
+
+		for k := range mods[i].Reclaim {
+			c, run := &mods[i].Reclaim[k], copiesRun()
+			c.Keep, c.Held, c.Drop = run.Keep, run.Held, run.Drop
+		}
+	}
+
+	return mods, order
+}
+
+// wantNoRun fails unless err is ErrModule naming the module and the id.
+func wantNoRun(t *testing.T, err error, module, id string) {
+	t.Helper()
+
+	if !errors.Is(err, features.ErrModule) || !strings.Contains(err.Error(), module) || !strings.Contains(err.Error(), strconv.Quote(id)) {
+		t.Errorf("got %v, want ErrModule naming %s and %s", err, module, id)
+	}
+}
+
+func TestCheckRunsRefusesMissingRun(t *testing.T) {
 	t.Parallel()
 
 	man := manifestFixture(t)
 
-	mods, order := fixture()
+	check := func(change func([]features.Module)) error {
+		mods, order := runFixture()
+		change(mods)
 
-	reg, err := features.NewRegistry(man, mods, order)
-	if err != nil {
-		t.Fatal(err)
+		reg, err := features.NewRegistry(man, mods, order)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := reg.PageCommands(); len(got) != 1 || got[0].Name != "usage" {
+			t.Errorf("page commands %v, want usage alone: dump has no pattern", got)
+		}
+
+		return reg.CheckRuns()
 	}
 
-	job := func(context.Context) error { return nil }
-	cmd := func(context.Context, string) (bool, error) { return false, nil }
-	jobs := map[string]func(context.Context) error{"backup": job, "docker-usage": job, "docker-disk": job}
-	cmds := map[string]func(context.Context, string) (bool, error){"usage": cmd, "dump": cmd}
-	runs := func() map[string]features.Reclaim { return map[string]features.Reclaim{"copies": copiesRun()} }
-
-	bound, err := reg.Bind(jobs, cmds, runs())
-	if err != nil {
+	if err := check(func([]features.Module) {}); err != nil {
 		t.Fatalf("a run for every job but the loop: %v", err)
 	}
 
-	if c, ok := bound.Command("usage"); !ok || c.Run == nil {
-		t.Error("the bound registry lost a command run")
-	}
-
-	if got := reg.PageCommands(); len(got) != 1 || got[0].Name != "usage" {
-		t.Errorf("page commands %v, want usage alone: dump has no pattern", got)
-	}
-
-	for name, change := range map[string]func(){
-		"a job without a run":    func() { delete(jobs, "backup") },
-		"a command without one":  func() { delete(cmds, "dump") },
-		"a run for an unknown":   func() { jobs["elsewhere"] = job },
-		"a command run unneeded": func() { cmds["elsewhere"] = cmd },
-	} {
-		jobs = map[string]func(context.Context) error{"backup": job, "docker-usage": job, "docker-disk": job}
-		cmds = map[string]func(context.Context, string) (bool, error){"usage": cmd, "dump": cmd}
-
-		change()
-
-		if _, err := reg.Bind(jobs, cmds, runs()); !errors.Is(err, features.ErrModule) {
-			t.Errorf("%s: got %v, want ErrModule", name, err)
-		}
-	}
-
-	if _, ok := bound.Command("usage"); !ok {
-		t.Error("a refused bind changed the registry")
-	}
+	wantNoRun(t, check(func(m []features.Module) { m[1].Jobs[0].Run = nil }), "store", "backup")
+	wantNoRun(t, check(func(m []features.Module) { m[1].Commands[0].Run = nil }), "store", "dump")
 }
 
 func TestRegistrySubscriptionChecks(t *testing.T) {
@@ -776,7 +789,7 @@ func TestSubscriptionNeedsRun(t *testing.T) {
 
 	man := manifestFixture(t)
 
-	mods, order := fixture()
+	mods, order := runFixture()
 	mods = append(mods, features.Module{Name: "jira",
 		Subscriptions: []features.Subscription{{Name: "a", Kind: "item.state", Match: map[string][]string{"to": {"x"}}}}})
 
@@ -785,14 +798,7 @@ func TestSubscriptionNeedsRun(t *testing.T) {
 		t.Fatalf("a declaration has no run yet: %v", err)
 	}
 
-	job := func(context.Context) error { return nil }
-	cmd := func(context.Context, string) (bool, error) { return false, nil }
-	jobs := map[string]func(context.Context) error{"backup": job, "docker-usage": job, "docker-disk": job}
-	cmds := map[string]func(context.Context, string) (bool, error){"usage": cmd, "dump": cmd}
-
-	if _, err = reg.Bind(jobs, cmds, map[string]features.Reclaim{"copies": copiesRun()}); !errors.Is(err, features.ErrModule) {
-		t.Errorf("bind of a subscription without a run: got %v, want ErrModule", err)
-	}
+	wantNoRun(t, reg.CheckRuns(), "jira", "a")
 
 	mods, order = fixture()
 
@@ -824,36 +830,30 @@ func TestBindRefusesClassRuns(t *testing.T) {
 
 	man := manifestFixture(t)
 
-	mods, order := fixture()
-
-	reg, err := features.NewRegistry(man, mods, order)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	job := func(context.Context) error { return nil }
-	cmd := func(context.Context, string) (bool, error) { return false, nil }
-	jobs := map[string]func(context.Context) error{"backup": job, "docker-usage": job, "docker-disk": job}
-	cmds := map[string]func(context.Context, string) (bool, error){"usage": cmd, "dump": cmd}
-
-	bound, err := reg.Bind(jobs, cmds, map[string]features.Reclaim{"copies": copiesRun()})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if c := bound.Modules()[0].Reclaim[0]; c.Held == nil || c.Drop == nil || c.Keep != time.Hour || c.What != "copies kept" || !c.OnRequest {
-		t.Errorf("bound class %+v lost its Keep, runs or declared What and OnRequest", c)
-	}
-
-	for name, classes := range map[string]map[string]features.Reclaim{
-		"a class without a run":  {},
-		"a run for no class":     {"copies": copiesRun(), "elsewhere": copiesRun()},
-		"a class without a drop": {"copies": {Held: copiesRun().Held}},
+	for name, change := range map[string]func(*features.Reclaim){
+		"a class without held": func(c *features.Reclaim) { c.Held = nil },
+		"a class without drop": func(c *features.Reclaim) { c.Drop = nil },
 	} {
-		if _, err = reg.Bind(jobs, cmds, classes); !errors.Is(err, features.ErrModule) {
-			t.Errorf("%s: got %v, want ErrModule", name, err)
+		mods, order := runFixture()
+		change(&mods[1].Reclaim[0])
+
+		reg, err := features.NewRegistry(man, mods, order)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
+
+		wantNoRun(t, reg.CheckRuns(), "store", "copies")
 	}
+
+	mods, _ := fixture()
+
+	reg, err := features.NewRegistry(man, mods[:1], []string{"docker-usage", "docker-disk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = reg.With([]features.Module{{Name: "store", Reclaim: []features.Reclaim{{Class: "copies"}}}})
+	wantNoRun(t, err, "store", "copies")
 }
 
 func localModule() features.Module {

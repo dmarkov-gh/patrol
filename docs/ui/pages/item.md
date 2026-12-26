@@ -3,13 +3,13 @@ Owner: designer; loads when a step works on a page it names.
 # Item page
 
 The detail page of an issue (`#/issues/issue/ID`), a part (`#/task/KEY/part/ID`), a review (`#/reviews/ID`) and a task
-(`#/task/KEY`). In Bridge a task and a part are columns (`docs/ui/pages/tasks.md`); what stands here of Bridge is of the
-issue and review pages.
+(`#/task/KEY`), in Lookout and on a paired phone. In Bridge a task, a part (`docs/ui/pages/tasks.md`), an issue
+(`docs/ui/pages/issues.md`) and a review (`docs/ui/pages/reviews.md`) are columns that draw the blocks of these pages.
 
 - One order: the head (`ItemHead`, the task's `PageHead`), at 430px the hero band, the your-move block (`MoveBlock`:
   the `you` ring, the author line `<nick> · Asks you · age` with the member's head, the body indented past it), the
   kind's blocks (a part's Chain and Test, an issue's Approvals), Changes (the one `DiffView`), then Banter last with its
-  one `Composer`. In Bridge Changes lists the files as a tree, and a diff takes the full page width, never one of the two columns; in the panel it lists only the files, and a tap opens the diff in Bridge, while a Bridge tab narrower than 1280px shows the diff itself; on a paired phone a tap opens nothing. A phase shows only in the stepper, never again in a meta line or an event row. What differs:
+  one `Composer`. In Bridge the diff column lists the files as a tree; in the panel it lists only the files, and a tap opens the diff in Bridge, while a Bridge tab narrower than 1280px shows the diff itself; on a paired phone a tap opens nothing. A phase shows only in the stepper, never again in a meta line or an event row. What differs:
   - Task: the stage track sits above the hero (the stage is the task's); Next and Chains precede the tabs, and the
     Activity tab is its Banter, holding the one composer to the planner; on the task and part pages a rollout's checks
     question and the prod deploy stay in its chain, on `#/tasks` they are only in the your-move block.
@@ -18,11 +18,17 @@ issue and review pages.
     has the Keep draft switch until the MR is marked ready, and Later beside Drop. A deferred part shows its ref and Resume, outside the your-move block.
   - Closed issue: no hero; its head's muted totals trigger is the cost line.
   - Issue: the Stuck box sits between the hero and the your-move block, saying whether the hold needs the user.
+  - Issue: while the deputy judges the open ask, the head has its chip (the hat alone under 480px), the stepper the hat
+    in place of `?`, and the your-move block the deputy `judging this question`, its answers usable. While the ask waits
+    for a run, the block says `<nick> <reason>`: after the age on the author line in Bridge, on its own line in Lookout.
+    Before the deputy takes the ask, the head has a chip with a ring and `<nick> in 42s` (the nick hidden under 480px),
+    and the block the same beside `I’ll answer`: at the end of the author line in Bridge, on one line under it in
+    Lookout. The button stays while the deputy judges or waits; after it `yours to answer` stands in its place.
+    An ask the deputy left or holds says `<nick> left it to you: <reason>` where the wait reason stands, with no button,
+    and Banter has the line.
   - Part: Banter has no box of its own; the ask's `Composer` is the part's one box, to the foreman.
   - Review: Banter's box stays beside the open pick's box, which writes to the inspector.
-- At 430px the page is one column. In Bridge the hero band holds the head, with the route stepper and the links; under
-  it two equal columns: the your-move block and the kind's blocks on the left, the Banter on the
-  right; under both, Changes.
+- At 430px the page is one column.
 - The hero in the panel has no title line: the critter (the running step's agent, else the kind's idle default), the
   act line, Talk and the crew; the head holds the title, the buttons, ⋯ and the stepper. A closed issue has no hero.
 - Every item and task head shows the same totals (tokens, minutes, rounds, asks with their wait, expert calls), drawn
@@ -64,3 +70,7 @@ issue and review pages.
   landed issue with no open ask. Split and merged issues point to their target. A landed issue's result is a patch note card with a `ScrollText` icon, above the
   take; both fold by height like any long text.
 - A comment's screenshots and files join the issue's routed viewer set (`…/view/N`); Escape does what Close does.
+  A one-finger horizontal swipe steps. A step's shots of one row, view and width are a set: a switch (keys 1–9) and
+  Side by side (S, kept across visits) under the head, on a paired phone above Prev and Next, and View and Width
+  pickers (V, W) across the row's sets. Side by side, a step shows each set once. Keys show in Bridge alone, and `?`
+  lists them.

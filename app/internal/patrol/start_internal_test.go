@@ -38,6 +38,7 @@ func starterPatrol(t *testing.T) (p *Patrol, execed *[]string) {
 	putFile(t, filepath.Join(p.paths.Root, "config.yml"), "app: {}\n")
 
 	p.lookPath = func(name string) (string, error) { return "/usr/bin/" + name, nil }
+	p.sysctl = sysctlReply("18\n25769803776\n", nil)
 	p.buildFn = func(_ context.Context, tmp string) error {
 		putFile(t, tmp, acceptingBuild)
 		noErr(t, os.Chmod(tmp, 0o700))
@@ -131,6 +132,48 @@ func TestStartRefuses(t *testing.T) {
 				t.Errorf("bin/patrol %q, exec %q; want the old build and no exec", got, *execed)
 			}
 		})
+	}
+}
+
+func sysctlReply(out string, err error) func(context.Context, string, ...string) ([]byte, error) {
+	return func(context.Context, string, ...string) ([]byte, error) { return []byte(out), err }
+}
+
+func TestStartAdvice(t *testing.T) {
+	t.Parallel()
+
+	const example = "jira:\n  site: \"\"\n"
+
+	seeded := map[string]bool{}
+
+	for _, tc := range []struct {
+		name, reply string
+		err         error
+		want, not   string
+	}{
+		{name: "small", reply: "10\n17179869184\n", want: "10 cores and 16 GB", not: "the defaults fit"},
+		{name: "fits", reply: "18\n25769803776\n", want: "18 cores and 24 GB of RAM: the defaults fit", not: "bigger one"},
+		{name: "unreadable", err: errors.New("sysctl gone"), want: "sysctl gone", not: "GB"},
+	} {
+		p, _ := starterPatrol(t)
+		p.sysctl = sysctlReply(tc.reply, tc.err)
+
+		root := p.paths.Root
+		noErr(t, os.Remove(filepath.Join(root, "config.yml")))
+		putFile(t, filepath.Join(root, "config.example.yml"), example)
+		treeGit(t, root, "add", "config.example.yml")
+		treeGit(t, root, "commit", "-q", "-m", "example")
+
+		err := p.start(t.Context(), io.Discard)
+		if !errors.Is(err, errSeeded) || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), tc.not) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+
+		seeded[readBin(t, filepath.Join(root, "config.yml"))] = true
+	}
+
+	if len(seeded) != 1 {
+		t.Errorf("config.yml differs between Macs: %v", seeded)
 	}
 }
 

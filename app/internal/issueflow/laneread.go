@@ -417,6 +417,39 @@ func (r *Runner) keptLane(ctx context.Context, in *flow.Input) error {
 	}
 }
 
+// holdLane keeps reads and the actions that end them off the issue's lane until free, once a running read ends. Called
+// without mu; nothing takes mu before free, as endRead waits for it under mu.
+func (r *Runner) holdLane(id int64) (free func()) {
+	held := &laneReading{done: make(chan struct{})}
+
+	for {
+		r.mu.Lock()
+		r.toldMu.Lock()
+
+		running := r.reads[id]
+		if running == nil {
+			held.gen = r.laneGen[id]
+			r.reads[id] = held
+		}
+
+		r.toldMu.Unlock()
+		r.mu.Unlock()
+
+		if running == nil {
+			break
+		}
+
+		<-running.done
+	}
+
+	return func() {
+		r.toldMu.Lock()
+		delete(r.reads, id)
+		r.toldMu.Unlock()
+		close(held.done)
+	}
+}
+
 // readPending says the issue's lane or its step's end is read outside the tick, or that read waits to move it.
 func (r *Runner) readPending(id int64) bool {
 	r.toldMu.Lock()

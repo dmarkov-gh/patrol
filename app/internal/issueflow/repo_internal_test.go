@@ -208,7 +208,7 @@ func TestSlotsPerKind(t *testing.T) {
 
 	issues := answeredGrooms(t, r, f, "a", "b")
 
-	r.KindSlots = map[tracker.Kind]int{tracker.KindIssue: 1, tracker.KindPart: 2}
+	r.Running().Slots = map[tracker.Kind]int{tracker.KindIssue: 1, tracker.KindPart: 2}
 	f.live = true
 	stub(r).aliveFn = func(*session.Session) bool { return true }
 
@@ -218,7 +218,7 @@ func TestSlotsPerKind(t *testing.T) {
 	checkSlots(t, r, f, issues, parts[2].ID)
 
 	stub(r).paused = func(_ context.Context, kind tracker.Kind) bool { return kind == tracker.KindPart }
-	r.KindSlots[tracker.KindPart] = 3
+	r.Running().Slots[tracker.KindPart] = 3
 	ticks(t, r, 2)
 
 	if last, _ := r.t.Get(t.Context(), parts[2].ID); last.State != tracker.StateNew {
@@ -912,7 +912,7 @@ func frozenPart(t *testing.T) (r *Runner, f *fakeSessions, id int64, on *bool) {
 
 	f.answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Add api", Report: "done"})
 	f.answers[tracker.RoleReviewer] = ans(tracker.ResClean, &tracker.Output{Report: "clean"})
-	r.KindSlots = map[tracker.Kind]int{tracker.KindPart: 2}
+	r.Running().Slots = map[tracker.Kind]int{tracker.KindPart: 2}
 
 	i := filePart(t, r, "x", tracker.SizeS)
 	on = new(bool)
@@ -987,7 +987,7 @@ func TestFrozenSlotWaiterNotResumed(t *testing.T) {
 	r, f, _ := newRunner(t)
 	issues := answeredGrooms(t, r, f, "a", "b")
 
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 	f.live = true
 	stub(r).aliveFn = func(*session.Session) bool { return true }
 
@@ -1003,7 +1003,7 @@ func TestFrozenSlotWaiterNotResumed(t *testing.T) {
 
 	freezeWhen(r, &on)
 
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 
 	ticks(t, r, 3)
 
@@ -1180,7 +1180,7 @@ func slotWaiterStaysWhileStopped(t *testing.T) {
 	r, f, _ := newRunner(t)
 	issues := answeredGrooms(t, r, f, "a", "b")
 
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 	f.live = true
 	stub(r).aliveFn = func(*session.Session) bool { return true }
 
@@ -1195,7 +1195,7 @@ func slotWaiterStaysWhileStopped(t *testing.T) {
 
 	noErr(t, r.SetRun(t.Context(), id, tracker.RunStop))
 
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 
 	ticks(t, r, 3)
 
@@ -1701,7 +1701,7 @@ func TestTakeCountsAgainstItsKindsSlots(t *testing.T) {
 	r, w, first := slowTake(t)
 	second := filePart(t, r, "ui", tracker.SizeM).ID
 
-	r.KindSlots = map[tracker.Kind]int{tracker.KindPart: 1}
+	r.Running().Slots = map[tracker.Kind]int{tracker.KindPart: 1}
 
 	r.Tick(hostCtx(t, r))
 	<-w.started

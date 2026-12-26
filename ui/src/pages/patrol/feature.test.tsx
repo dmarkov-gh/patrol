@@ -152,6 +152,11 @@ describe('FeaturePage', () => {
     expect(plain.container.textContent).not.toContain(' · os')
   })
 
+  it('holds the Mac block of os under the id the heroes link to', () => {
+    const { container } = show('os', { features: [feature({ name: 'os' })] })
+    expect(container.querySelector('#os-mac h2')?.textContent).toBe('Mac')
+  })
+
   it('says not live for a feature its check holds', () => {
     const features = [feature({ name: 'reviews', live: false, ready: false, holder: 'work-net', since: NOW - 60 })]
     const { container } = show('reviews', { features })

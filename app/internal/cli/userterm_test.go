@@ -2,10 +2,12 @@ package cli
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	issuesfeature "patrol/features/issues"
 	"patrol/internal/app"
 	"patrol/internal/area"
 	"patrol/internal/proposal"
@@ -87,6 +89,46 @@ func TestUserVerbsNeedOwnTerminal(t *testing.T) {
 
 	if got := processTerminal(); got.launcher || !got.claude {
 		t.Errorf("with the Claude Code variable: %+v", got)
+	}
+}
+
+func TestInstructionAddForDeputyTakesOwnTerminal(t *testing.T) {
+	t.Parallel()
+
+	_, a := builtApp(t)
+	add := func(term *terminal, target, text string) error {
+		return runCaller(t.Context(), t, a, &caller{}, term, "instruction", "add", "-t", target, text)
+	}
+	stored := func() []string {
+		t.Helper()
+
+		list, err := a.Instructions.ListAll(t.Context())
+		noErr(t, err)
+
+		out := make([]string, 0, len(list))
+		for k := range list {
+			out = append(out, list[k].Text+" "+list[k].State)
+		}
+
+		return out
+	}
+
+	for name, term := range map[string]terminal{"a Claude session": {claude: true, tty: true}, "no tty": {}} {
+		var exit exitError
+		if err := add(&term, issuesfeature.TargetDeputy, "lands go"); !errors.As(err, &exit) || exit.code != exitUsage {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+	}
+
+	if got := stored(); len(got) != 0 {
+		t.Errorf("stored %q after the refusals", got)
+	}
+
+	noErr(t, add(&terminal{}, issuesfeature.TargetTriage, "docs first"))
+	noErr(t, add(&terminal{tty: true}, issuesfeature.TargetDeputy, "lands go"))
+
+	if got := stored(); !slices.Equal(got, []string{"docs first on", "lands go on"}) {
+		t.Errorf("stored %q", got)
 	}
 }
 

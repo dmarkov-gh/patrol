@@ -18,14 +18,10 @@ import (
 	"patrol/internal/diskuse"
 	"patrol/internal/dispatch"
 	"patrol/internal/features"
-	forgepkg "patrol/internal/forge"
 	"patrol/internal/jobrun"
-	"patrol/internal/mrwatch"
 	"patrol/internal/release"
-	"patrol/internal/repocfg"
 	"patrol/internal/taskitem"
 	"patrol/internal/tasks"
-	"patrol/internal/tasktracker"
 )
 
 // job wraps a scheduled job's run: the not-live feature a refresh passes once, its timeout, the board and the next run.
@@ -43,6 +39,10 @@ func (p *Patrol) job(s *scheduledJob) func(context.Context) error {
 
 		if p.jobHeld(&spec, forced) {
 			return nil
+		}
+
+		if forced {
+			ctx = features.WithForced(ctx)
 		}
 
 		p.runScheduledJob(ctx, s, network)
@@ -178,7 +178,7 @@ func timedOut(err error, network bool, timeout time.Duration) error {
 		first, _, _ = strings.Cut(strings.TrimSpace(err.Error()), "\n")
 	}
 
-	if !network || errors.Is(err, errAnswered) {
+	if !network || errors.Is(err, dispatch.ErrAnswered) {
 		if first == "" {
 			return fmt.Errorf("timed out after %s", timeout)
 		}
@@ -191,21 +191,6 @@ func timedOut(err error, network bool, timeout time.Duration) error {
 	}
 
 	return fmt.Errorf("timed out after %s, site unreachable? (%w): %s", timeout, errNoAnswer, first)
-}
-
-func (p *Patrol) refreshJiraTasks(ctx context.Context) error {
-	err := p.tasks.RefreshJira(ctx)
-	if err != nil && !errors.Is(err, tasktracker.ErrConfig) {
-		return err
-	}
-
-	if p.sched != nil {
-		_ = p.sched.RunNow(dispatch.JobSessionUpkeep)
-	}
-
-	p.pilot.Sweep(ctx)
-
-	return nil
 }
 
 // publishTasks lists the tasks and puts them on the board.
@@ -233,11 +218,6 @@ func sameTasks(board, list []tasks.Task) bool {
 
 		return reflect.DeepEqual(a, b)
 	})
-}
-
-// sameList says a and b hold equal elements; nil equals empty.
-func sameList[T any](a, b []T) bool {
-	return slices.EqualFunc(a, b, func(x, y T) bool { return reflect.DeepEqual(x, y) })
 }
 
 // refreshHolds runs the releases job when the card, unfinished rollouts or, for an epic or one closed in Jira, open Next
@@ -510,132 +490,6 @@ func (p *Patrol) pruneMarks(ctx context.Context, keep time.Duration) error {
 	return nil
 }
 
-func (p *Patrol) refreshMRFlows(ctx context.Context) error {
-	// A run with some MRs failed still returns the board of the rest.
-	out, err := p.watcher.Run(ctx)
-	if out == nil {
-		return err
-	}
-
-	flowErr := errors.Join(err, p.release.MRFlows(ctx, out.MRs))
-
-	same := false
-
-	p.board.View(func(n *dashboard.Board) { same = sameList(n.Watch, out.Tasks) && sameList(n.MRs, out.MRs) })
-
-	if !same {
-		p.board.Update(func(n *dashboard.Board) { n.Watch, n.MRs = out.Tasks, out.MRs })
-	}
-
-	p.jobs[dispatch.JobMRFlows].every.Store(int64(p.mrsEvery(out)))
-
-	p.releasesForMerged(out.All)
-
-	// noPipelines goes last: it can wait on the runner's mutex, whatever its budget.
-	err = paintSteps(ctx, p.cfg.UI.PaintTimeout,
-		paintStep{"undraftReady", func(ctx context.Context) error { return p.undraftReady(ctx, out) }},
-		paintStep{"SyncStages", p.tasks.SyncStages},
-		paintStep{"noPipelines", func(ctx context.Context) error { return p.noPipelines(ctx, out) }},
-	)
-	if err != nil {
-		p.board.Failf(ctx, "paint", "  paint: %v", err)
-	}
-
-	p.purgeDone(ctx)
-
-	result := errors.Join(p.dispatch(ctx, out), flowErr)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return errors.Join(errAnswered, result)
-	}
-
-	return result
-}
-
-// releasesForMerged runs releases when the mrs run saw a merged MR: it left the board and has no release row yet.
-func (p *Patrol) releasesForMerged(mrs []mrwatch.MR) {
-	if !slices.ContainsFunc(mrs, func(m mrwatch.MR) bool { return m.State == mrwatch.StateMerged }) {
-		return
-	}
-
-	run := p.sched.RunNow
-	// An mrs run passing a reload's hold takes releases through with it.
-	if slices.Contains(p.sched.Through(), dispatch.JobMRFlows) {
-		run = p.sched.RunThrough
-	}
-
-	_ = run(dispatch.JobReleaseRows)
-}
-
-type paintStep struct {
-	name string
-	run  func(context.Context) error
-}
-
-// paintSteps runs each step on its own budget, ctx's cancel ignored; a step that outlives it fails even with a nil error.
-func paintSteps(ctx context.Context, budget time.Duration, steps ...paintStep) error {
-	var errs []error
-
-	took := make([]string, 0, len(steps))
-
-	for _, s := range steps {
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
-		started := time.Now()
-		err := s.run(sctx)
-
-		// One unit: the journal's fingerprint masks digits only.
-		took = append(took, fmt.Sprintf("%s %dms", s.name, time.Since(started).Milliseconds()))
-
-		if err == nil {
-			err = sctx.Err()
-		}
-
-		cancel()
-
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", s.name, err))
-		}
-	}
-
-	if len(errs) == 0 {
-		return nil
-	}
-
-	// The times go first: a stored error is truncated from the end.
-	return fmt.Errorf("took %s; %w", strings.Join(took, ", "), errors.Join(errs...))
-}
-
-// mrsEvery checks sooner while CI runs or something just changed, and rarely while every MR is a draft.
-func (p *Patrol) mrsEvery(out *mrwatch.Output) time.Duration {
-	cfg := p.cfg.Jobs[dispatch.JobMRFlows]
-	busy, quiet := false, true
-
-	for i := range out.Tasks {
-		t := &out.Tasks[i]
-
-		busy = busy || len(t.Events) > 0
-	}
-
-	for i := range out.MRs {
-		m := &out.MRs[i]
-
-		busy = busy || pipelineActive(m)
-		quiet = quiet && m.Draft
-	}
-
-	switch {
-	case busy:
-		return cfg.Busy
-	case quiet:
-		return cfg.Quiet
-	default:
-		return cfg.Every
-	}
-}
-
-func pipelineActive(m *mrwatch.MROut) bool {
-	return m.Pipeline != nil && slices.Contains([]string{forgepkg.StatusRunning, forgepkg.StatusPending, forgepkg.StatusCreated}, *m.Pipeline)
-}
-
 // pollChecks runs the poll checks before a network job: a failed stop check fails the job with its output, a
 // failed warn check is a problem on the page.
 func (p *Patrol) pollChecks(ctx context.Context, network bool) error {
@@ -659,77 +513,4 @@ func (p *Patrol) pollChecks(ctx context.Context, network bool) error {
 	p.pollAt, p.pollErr = time.Now(), err
 
 	return err
-}
-
-// undraftReady undrafts MRs a push drafted once CI passed or the branch has none; Undraft knows which were ready.
-func (p *Patrol) undraftReady(ctx context.Context, out *mrwatch.Output) error {
-	var errs []error
-
-	for i := range out.All {
-		m := &out.All[i]
-
-		if m.Key == "" || !needsUndraft(m, func() bool { return p.tasks.RunsCI(ctx, m.Repo, m.Branch) }) {
-			continue
-		}
-
-		if _, err := p.tasks.Undraft(ctx, m.Key, m.URL, m.FullSHA); err != nil {
-			errs = append(errs, fmt.Errorf("undraft %s: %w", m.URL, err))
-		}
-	}
-
-	return errors.Join(errs...)
-}
-
-// noPipelines ends the ci step of a part whose MR head has had no pipeline for the CI grace.
-func (p *Patrol) noPipelines(ctx context.Context, out *mrwatch.Output) error {
-	if p.runner == nil {
-		return nil
-	}
-
-	var (
-		entries repocfg.Entries
-		loaded  bool
-	)
-
-	for i := range out.All {
-		m := &out.All[i]
-
-		if !noPipeline(m) {
-			continue
-		}
-
-		if !loaded {
-			var err error
-
-			if entries, err = repocfg.LoadEntries(p.entriesPath()); err != nil {
-				return err
-			}
-
-			loaded = true
-		}
-
-		entry, _ := entries.Of(m.Repo)
-
-		p.runner.NoPipeline(ctx, m.URL, entry.CIOptional, p.cfg.CIGrace)
-	}
-
-	return nil
-}
-
-// noPipeline: an open keyed MR whose head has no pipeline.
-func noPipeline(m *mrwatch.MR) bool {
-	return m.State == mrwatch.StateOpened && m.Key != "" && (m.Pipeline == nil || m.PipelineSHA != m.FullSHA)
-}
-
-// needsUndraft: an open draft with a passed pipeline on its head, or with none where runsCI is false.
-func needsUndraft(m *mrwatch.MR, runsCI func() bool) bool {
-	if m.State != mrwatch.StateOpened || !m.Draft {
-		return false
-	}
-
-	if m.CIPassed() {
-		return true
-	}
-
-	return m.Pipeline == nil && !runsCI()
 }

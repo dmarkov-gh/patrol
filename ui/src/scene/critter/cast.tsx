@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { PatrolFaces, PoseFaces, type Fail } from './faces'
 import {
   BERET,
+  CAPOTAIN,
   CAPTAIN,
   CHAT_CAP,
   DEERSTALKER,
@@ -12,7 +13,6 @@ import {
   ROLLOUT_HAT,
   SAGE_HAT,
   SAILOR_CAP,
-  SLOUCH_HAT,
   type Hat,
 } from './hats'
 import {
@@ -80,8 +80,8 @@ export type Rig = {
   grips?: boolean // the prop draws its own paws
 }
 
-// The deputy is an owl darker than the sage in both themes.
-const DEPUTY_COAT: Coat = { body: '#80634a', dark: '#4f3a2b', light: '#ecd9bd' }
+// The deputy's heretic hunter owl; `db` keeps 3:1 on the dark `--hover`.
+const DEPUTY_COAT: Coat = { body: '#6a5850', dark: '#4a3c36', light: '#cdbda4', db: '#806c62' }
 
 // Shells take the robot coats after patrol's and the pipeline's.
 const SHELL_COATS = 2
@@ -225,7 +225,7 @@ export const CAST: Record<string, Rig> = {
   }),
   deputy: one('owl', {
     coat: () => DEPUTY_COAT,
-    hat: SLOUCH_HAT,
+    hat: CAPOTAIN,
     prop: name => <DeputyProp name={name} />,
     grips: true,
     faces: s => <PoseFaces species={s} fail="cross" face={{ work: 'focus', cheer: 'grin', sleep: 'drowse' }} />,
@@ -415,4 +415,9 @@ const STRAY: Rig = { species: 'cat', laptop: false }
 export function rigOf(kind: string): Rig {
   const k = kind === 'robot' ? 'shell' : kind
   return Object.hasOwn(CAST, k) ? CAST[k] : STRAY
+}
+
+export function coatOf(kind: string, name: string): number | Coat {
+  const rig = rigOf(kind)
+  return rig.coat?.(name, rig.species ?? 'cat') ?? 0
 }

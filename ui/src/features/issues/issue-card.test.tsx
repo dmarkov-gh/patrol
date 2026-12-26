@@ -3,7 +3,7 @@ import type { ReactElement } from 'react'
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { Before, dropLocks, isGroom, isResult, PanelContext, setRegistry, toIssueRow, Who } from '../../sdk'
+import { agentName, Before, dropLocks, isGroom, isResult, PanelContext, setRegistry, toIssueRow, Who } from '../../sdk'
 import { HEAD_SIZE, MemberHead, Name, newest, summed, TEST_NICKS, testArea, testBoard } from '../../sdk/testing'
 import { IssueCard } from './issue-card'
 
@@ -288,13 +288,13 @@ describe('a held issue page', () => {
   it('says to reply in the comments after a steward question', () => {
     const asked = { id: 1, item: 7, at: 5, author: 'steward', body: 'Which one?' }
     const { getByText, getAllByText } = render(<IssueCard id="7" issue={issueRow(REASON, [asked])} />)
-    expect(getByText(TEST_NICKS.steward + ' asks you in the comments: reply below')).toBeTruthy()
+    expect(getByText(TEST_NICKS.steward + ' asks you in the comments')).toBeTruthy()
     expect(getAllByText(REASON)).toHaveLength(1)
   })
 
-  it('says to reply below for a held issue with an open ask', () => {
+  it('points a held issue with an open ask to the comments', () => {
     const { getByText } = render(<IssueCard id="7" issue={{ ...issueRow(REASON), state: 'asking' }} />)
-    expect(getByText(TEST_NICKS.steward + ' asks you in the comments: reply below')).toBeTruthy()
+    expect(getByText(TEST_NICKS.steward + ' asks you in the comments')).toBeTruthy()
   })
 
   it('shows no Stuck box for an unheld issue', () => {
@@ -438,6 +438,82 @@ describe('an asking issue', () => {
     return container.querySelector('textarea')?.getAttribute('placeholder') ?? ''
   }
 
+  it.each([
+    ['judged', { judging: true }],
+    ['waiting', { judge_wait: 'waits for a test' }],
+    ['due', { judge_due: Date.now() / 1000 + 40 }],
+    ['overdue', { judge_due: Date.now() / 1000 - 1 }],
+    ['taken', { ask_taken: true, judging: true, judge_due: Date.now() / 1000 + 40 }],
+    ['plain', {}],
+  ])('shows who judges a %s ask, in its block and its head', (name, over) => {
+    const row = asking('groom', ['Go'])
+    const flow = row.flow && { ...row.flow, ...over }
+    const { container } = render(<IssueCard id="7" issue={{ ...row, flow }} />)
+    const block = container.querySelector('#steward-move')?.textContent ?? ''
+    const chips = within(container).getByTestId('chip-line').textContent
+    const judged = `${agentName('deputy')} judges`
+    expect(block.includes('judging this question')).toBe(name === 'judged')
+    expect(block.includes('asks you')).toBe(name !== 'judged')
+    expect(block.includes(`${agentName('deputy')} waits for a test`)).toBe(name === 'waiting')
+    expect(chips?.includes(judged)).toBe(name === 'judged')
+    const due = new RegExp(`${agentName('deputy')} in \\d+s`)
+    expect([due.test(block), due.test(chips ?? '')]).toEqual(name === 'due' ? [true, true] : [false, false])
+    expect(block.includes('yours to answer')).toBe(name === 'taken')
+  })
+
+  it.each([
+    ['in Bridge', false, {}, true],
+    ['in Lookout', true, {}, true],
+    ['taken', false, { ask_taken: true }, false],
+  ])('says why the deputy left a question, %s', (_, panel, over, said) => {
+    const row = asking('groom', ['Go'])
+    const flow = row.flow && { ...row.flow, judge_left: 'only you land it', ...over }
+    const { container } = render(
+      <PanelContext.Provider value={panel}>
+        <IssueCard id="7" issue={{ ...row, flow }} />
+      </PanelContext.Provider>,
+    )
+    const block = container.querySelector('#steward-move')?.textContent ?? ''
+    expect(block.includes(`${agentName('deputy')} left it to you: only you land it`)).toBe(said)
+    expect(screen.queryByRole('button', { name: /I’ll answer/ })).toBeNull()
+  })
+
+  it.each([
+    ['due', { judge_due: Date.now() / 1000 + 40 }, true],
+    ['judged', { judging: true }, true],
+    ['waiting', { judge_wait: 'waits for a test' }, true],
+    ['plain', {}, false],
+    ['taken', { ask_taken: true, judging: true }, false],
+  ])('takes a %s question by the button and by i', async (_, over, offered) => {
+    const row = asking('mockup', ['Approve'])
+    const shown = () =>
+      render(
+        <PanelContext.Provider value={false}>
+          <IssueCard id="7" issue={{ ...row, flow: row.flow && { ...row.flow, ...over } }} />
+        </PanelContext.Provider>,
+      )
+    const button = () => screen.queryByRole('button', { name: /I’ll answer/ })
+    const go = () => screen.getByRole('button', { name: 'Approve' }).getAttribute('aria-disabled')
+    const once = offered ? [['deputy-mine', { id: 9 }]] : []
+    runMock.mockClear()
+    const { unmount } = shown()
+    expect([!!button(), go()]).toEqual([offered, null])
+    fireEvent.keyDown(document.body, { code: 'KeyI', key: 'i' })
+    fireEvent.keyDown(document.body, { code: 'KeyI', key: 'i' })
+    await waitFor(() => expect(runMock.mock.calls).toEqual(once))
+    expect(go()).toBeNull()
+    unmount()
+    if (!offered) return
+    dropLocks('')
+    runMock.mockClear()
+    shown()
+    const mine = button()
+    if (mine) fireEvent.click(mine)
+    if (mine) fireEvent.click(mine)
+    await waitFor(() => expect(runMock.mock.calls).toEqual(once))
+    expect(go()).toBeNull()
+  })
+
   it('shows no Changes and says Answer, not Rework, on a triage ask', () => {
     const row = asking('triage', ['Answer', 'Drop'])
     const { queryByText } = render(<IssueCard id="7" issue={row} />)
@@ -466,6 +542,36 @@ describe('an asking issue', () => {
     answerMock.mockClear()
     fireEvent.click(getByText('Rework'))
     await waitFor(() => expect(answerMock).toHaveBeenCalledWith(9, 'Rework', 'why this?', []))
+  })
+
+  it('turns Land off on a fix pick and posts the picks with Rework', async () => {
+    const row = asking('review', ['Land', 'Rework', 'Drop'])
+    const findings = [
+      { severity: 'should' as const, path: 'a.go', line: 4, text: 'read once' },
+      { severity: 'nit' as const, path: 'b.go', line: 9, text: 'rename' },
+      { text: 'not checked: reads well' },
+      { severity: 'nit' as const, path: 'c.md', text: 'log it', routed: 'docs' },
+    ]
+    const card = (
+      <PanelContext value={false}>
+        <IssueCard id="7" issue={{ ...row, ask: row.ask && { ...row.ask, findings } }} />
+      </PanelContext>
+    )
+    const first = render(card)
+    fireEvent.click(first.getByRole('button', { name: 'Fix finding 1' }))
+    first.unmount()
+    const { getByText, getByRole } = render(card)
+    expect(getByRole('button', { name: 'Fix finding 1' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(getByRole('button', { name: 'Accept finding 1' }))
+    const land = () => getByRole('button', { name: /^Land(\(|$)/ }).getAttribute('aria-disabled')
+    getByText('Land leaves all 3 as is')
+    expect(land()).toBeNull()
+    fireEvent.keyDown(window, { code: 'KeyF', key: 'f' })
+    getByText('Land is off: 2 to fix, 1 accepted')
+    expect(land()).toBe('true')
+    fireEvent.click(getByRole('button', { name: 'Accept finding 2' }))
+    fireEvent.click(getByText('Rework'))
+    await waitFor(() => expect(answerMock).toHaveBeenCalledWith(9, 'Rework', '', [], [0], [1]))
   })
 
   it('answers Drop on the second press', async () => {
@@ -1111,7 +1217,9 @@ describe('Skip to Land', () => {
     const { getByRole } = render(<IssueCard id="7" issue={issueAt('working')} />)
     fireEvent.click(getByRole('button', { name: button }))
     expect(runMock).not.toHaveBeenCalled()
-    fireEvent.click(getByRole('button', { name: /Confirm: Skip to Land/ }))
+    const armed = getByRole('button', { name: /Confirm: Skip to Land/ })
+    expect(armed.classList.contains('t-done')).toBe(true)
+    fireEvent.click(armed)
     await waitFor(() => expect(runMock).toHaveBeenCalledWith('item-accept', { id: 7 }))
   })
 })
@@ -1510,12 +1618,23 @@ describe('the detail of a settled issue', () => {
     expect(getByText('Patch note', { selector: 'span' })).toBeTruthy()
   })
 
-  it('says a landed issue s changed note under the head, the banter left folded', async () => {
+  it('says a landed issue s changed note only in the Patch note', async () => {
     issueMock.mockResolvedValue(full)
+    docsMock.mockImplementation((_id, kind) =>
+      Promise.resolve(
+        kind === 'result'
+          ? [{ version: 1, at: 6, actor: '', body: { subject: 's', lines: [], changed_note: 'HEAD-NOTE' } }]
+          : [],
+      ),
+    )
     const row = settled(true)
     const flow = row.flow && { ...row.flow, changed_note: 'HEAD-NOTE' }
-    const { findByText } = render(<IssueCard id="7" issue={{ ...row, changed_note: 'HEAD-NOTE', flow }} />)
+    const landed = { ...row, changed_note: 'HEAD-NOTE', awaits_build: true, flow }
+    const { container, findByText, getAllByText, queryByText } = render(<IssueCard id="7" issue={landed} />)
     expect(await findByText('HEAD-NOTE')).toBeTruthy()
+    expect(getAllByText('HEAD-NOTE')).toHaveLength(1)
+    expect(container.querySelector('#text-result')?.textContent).toContain('HEAD-NOTE')
+    expect(queryByText('needs reload', { exact: false })).toBeNull()
   })
 
   it('shows the body and steps of a lean row sent without them', async () => {

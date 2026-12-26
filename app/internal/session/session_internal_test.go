@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -477,6 +478,110 @@ func TestDetachedHoldsAwake(t *testing.T) {
 	}
 
 	waitExit(t, exited)
+}
+
+func TestSetLowPowerHoldsRuns(t *testing.T) {
+	t.Parallel()
+
+	m := newSessions(t)
+	ctx := t.Context()
+
+	held := map[int]int{}
+	m.holdRun = func(pid int) (func(), error) {
+		held[pid]++
+
+		return func() { held[pid]-- }, nil
+	}
+	m.alive = func(s *Session) bool { return s.PID != 13 }
+
+	for _, s := range []Session{
+		{Name: "live", State: StateRunning, PID: 11},
+		{Name: "chat", State: StateRunning, PID: 12, Workspace: "ws"},
+		{Name: "gone", State: StateRunning, PID: 13},
+		{Name: "ended", State: StateEnded, PID: 14},
+	} {
+		s.Kind = KindStep
+		if err := m.Put(ctx, &s); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	set := func(on bool, want map[int]int) {
+		t.Helper()
+
+		if err := m.SetLowPower(ctx, on); err != nil {
+			t.Fatal(err)
+		}
+
+		maps.DeleteFunc(held, func(_, n int) bool { return n == 0 })
+
+		if !maps.Equal(held, want) {
+			t.Fatalf("low power %v: held %v, want %v", on, held, want)
+		}
+	}
+
+	set(false, map[int]int{11: 1})
+	set(false, map[int]int{11: 1})
+	set(true, map[int]int{})
+
+	exited := make(chan struct{}, 1)
+	run := &Session{Name: "item:1:coder:1", Kind: KindStep, Cwd: t.TempDir()}
+
+	err := m.Detached(ctx, run, []string{"sh", "-c", "exit 0"}, "p", filepath.Join(t.TempDir(), "log"),
+		func() { exited <- struct{}{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitExit(t, exited)
+
+	if len(held) != 0 {
+		t.Fatalf("a run started in low power: held %v", held)
+	}
+
+	set(false, map[int]int{11: 1})
+}
+
+// A CLI process gets no SetLowPower: each launch reads the mode.
+func TestCLILaunchSkipsHoldInLowPower(t *testing.T) {
+	t.Parallel()
+
+	m := newSessions(t)
+
+	takes := 0
+	take := func(int) (func(), error) {
+		takes++
+
+		return func() {}, nil
+	}
+	m.holdPID, m.holdRun = take, take
+
+	exited := make(chan struct{}, 1)
+
+	for i, c := range []struct {
+		on    bool
+		takes int
+	}{{true, 0}, {false, 2}} {
+		m.readLowPower = func(context.Context) bool { return c.on }
+		hand := &Session{Name: fmt.Sprintf("chat-%d", i), Kind: KindChat, Cwd: t.TempDir()}
+		run := &Session{Name: fmt.Sprintf("item:1:coder:%d", i), Kind: KindStep, Cwd: t.TempDir()}
+
+		if err := m.Exec(t.Context(), hand, []string{"sh", "-c", "exit 0"}, "p"); err != nil {
+			t.Fatal(err)
+		}
+
+		err := m.Detached(t.Context(), run, []string{"sh", "-c", "exit 0"}, "p", filepath.Join(t.TempDir(), "log"),
+			func() { exited <- struct{}{} })
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		waitExit(t, exited)
+
+		if takes != c.takes {
+			t.Fatalf("low power %v: %d takes, want %d", c.on, takes, c.takes)
+		}
+	}
 }
 
 func waitExit(t *testing.T, exited <-chan struct{}) {

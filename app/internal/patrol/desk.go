@@ -721,30 +721,6 @@ func (d desk) IssueFile(id, aid int64) (path, kind string) {
 	return "", ""
 }
 
-// attachAnswer stores the uploads on the answer's reply and links them as the ask's artifacts.
-func (d desk) attachAnswer(ctx context.Context, ask int64, ups []bus.Upload) error {
-	item, err := d.p.tracker.AskItem(ctx, ask)
-	if err != nil {
-		return err
-	}
-
-	reply, err := bus.ReplyOf(ctx, d.p.db, ask)
-	if err != nil {
-		return err
-	}
-
-	if reply == 0 {
-		return fmt.Errorf("ask %d has no answer", ask)
-	}
-
-	files, err := bus.Attach(ctx, d.p.db, d.p.paths.Work, reply, ups)
-	if err != nil {
-		return err
-	}
-
-	return d.p.tracker.Link(ctx, item, tracker.Owner{Ask: ask}, bus.Dir(d.p.paths.Work, reply), files)
-}
-
 func diffScope(asked string, pushed, beyond bool) string {
 	switch {
 	case asked == scopeBranch, !pushed:

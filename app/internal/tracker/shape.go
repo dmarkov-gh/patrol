@@ -244,7 +244,7 @@ func userFiles() []string {
 		"app/internal/issueflow/approval.go", "app/internal/issueflow/phoneland.go", "app/internal/issueflow/gatereplay.go",
 		"app/internal/patrol/gatereplay.go", "app/internal/flow/tap.go", "app/internal/flow/decide.go", "app/internal/issueflow/judge.go",
 		"app/internal/flow/phoneland.go", "app/internal/flow/issue.go", "app/internal/flow/pull.go",
-		".claude/agents/guard.md", ".claude/agents/sage.md", ".claude/agents/steward.md",
+		".claude/agents/deputy.md", ".claude/agents/guard.md", ".claude/agents/sage.md", ".claude/agents/steward.md",
 		// The settings an agent may recommend, and how one is written.
 		"app/internal/config/allow.go", "app/internal/config/set.go",
 		// The rights of a launch.
@@ -254,7 +254,7 @@ func userFiles() []string {
 		"app/internal/session/profile.go", "app/internal/session/profiles.go", "app/internal/session/resolve.go",
 		"app/internal/session/testdata/profiles.golden.json", "app/internal/engine/launch.go", "app/internal/engine/checkout.go",
 		"app/internal/arearun/start.go", "app/internal/arearun/settle.go", "app/internal/patrol/stepsettings.go",
-		"app/internal/patrol/ask.go", "app/internal/patrol/deputy_run.go", "app/internal/patrol/selfrelease.go",
+		"app/internal/patrol/ask.go", "app/internal/patrol/deputy_run.go",
 		"app/internal/release/rollout.go", "app/internal/tasks/commands.go", "app/internal/issueflow/pull.go", ".claude/worker/settings.json",
 		// Who the user is, who an answer is from and what a land holds.
 		"app/internal/web/cookie.go", "app/internal/web/passkey.go", "app/internal/bus/delivery.go",
@@ -264,7 +264,7 @@ func userFiles() []string {
 		// The user told from a session.
 		cliDir + "item.go", cliDir + "proposal.go", cliDir + "cli.go", cliDir + "hook.go",
 		cliDir + "agent.go", cliDir + "area.go", cliDir + "config.go", cliDir + "feature.go",
-		cliDir + "intake.go", cliDir + "issuectl.go", cliDir + "issue.go", cliDir + "kind.go",
+		cliDir + "instruction.go", cliDir + "intake.go", cliDir + "issuectl.go", cliDir + "issue.go", cliDir + "kind.go",
 		cliDir + "part.go", cliDir + "power.go", cliDir + "review.go", cliDir + "session.go", cliDir + "sys.go",
 		cliDir + "task.go", cliDir + "userterm.go", cliDir + "term_darwin.go", cliDir + "term_other.go",
 		"app/internal/patrol/inbox.go", "app/internal/web/routes.go", "app/internal/web/remote.go",

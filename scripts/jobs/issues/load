@@ -1,0 +1,4 @@
+#!/bin/zsh
+# Fails on a small or overloaded Mac, naming the issue settings a small one starts with.
+cd ${0:A:h:h:h:h}
+exec bin/patrol machine --strain --start=issues.parallel=2,issues.steps.checks.parallel=1,issues.steps.design.parallel=1,issues.steps.mockup.parallel=1,issues.steps.make.parallel=1,issues.steps.checks.commands=1,issues.steps.checks.memory=4

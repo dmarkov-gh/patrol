@@ -2,11 +2,15 @@ package patrol
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
+	jirafeature "patrol/features/jira"
 	"patrol/internal/autopilot"
 	"patrol/internal/card"
 	"patrol/internal/dashboard"
+	"patrol/internal/dispatch"
+	"patrol/internal/features"
 	"patrol/internal/leader"
 	"patrol/internal/paths"
 	"patrol/internal/rollouts"
@@ -103,7 +107,9 @@ func TestDoneTaskItemsStartNoPlanner(t *testing.T) {
 		p.board.Update(func(n *dashboard.Board) { n.Statuses.Done = []string{"Finished"} })
 		p.pilot = autopilot.New(p.paths, p.db, p.cards, p.tasks, nil, nil, nil)
 
-		noErr(t, p.refreshJiraTasks(ctx))
+		jira := jirafeature.New(p, jirafeature.Config{Tasks: p.tasks, Socket: JiraSocket}).Module()
+		at := slices.IndexFunc(jira.Jobs, func(j features.Job) bool { return j.ID == dispatch.JobJiraTasks })
+		noErr(t, jira.Jobs[at].Run(ctx))
 
 		if got := patrolMessages(t, p); len(rig.starts) != 0 || len(got) != 0 {
 			t.Errorf("%s: starts %v, messages %q", name, rig.starts, got)

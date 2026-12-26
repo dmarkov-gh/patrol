@@ -215,6 +215,8 @@ type CheckRun struct {
 	// command and for runs recorded before the fields.
 	CPUs int `json:"cpus,omitempty"`
 	Runs int `json:"runs,omitempty"`
+	// Limit is the checks.commands limit the command ran under, 0 without one and for older runs.
+	Limit int `json:"limit,omitempty"`
 	// Slept are the seconds the Mac slept during the command's last attempt, 0 below macsleep.Floor.
 	Slept int `json:"slept,omitempty"`
 	// PeakMiB is the peak footprint of the command's process tree, 0 when unknown.

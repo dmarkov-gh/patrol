@@ -34,7 +34,7 @@ func newReview(tb testing.TB, level string) (*rig, *flowtest.Sessions, *fakeRevi
 
 	r := &rig{Harness: h, st: st, f: New(h.E.ReviewHost(), Deps{Reviewer: stubReviewer{st}, Match: st})}
 	h.E.Handle(tracker.KindReview, r.f)
-	h.E.KindSlots[tracker.KindReview] = 2
+	h.E.Running().Slots[tracker.KindReview] = 2
 	h.F.Answers[tracker.RoleEditor] = editorWith(h.F, func(s string) string { return s })
 
 	return r, h.F, fr

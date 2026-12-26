@@ -250,7 +250,7 @@ func TestReadyLandRidesBatchFirst(t *testing.T) {
 	t.Parallel()
 
 	r, _, _ := newRunner(t)
-	r.Queue.Steps[queue.StepLand] = queue.Step{Parallel: 1, Batch: 2}
+	r.Levels().Steps[queue.StepLand] = queue.Step{Parallel: 1, Batch: 2}
 
 	ids, release := readyBatch(t, r, "docs/one.md", "docs/two.md", "docs/three.md")
 	ready := ids[2]

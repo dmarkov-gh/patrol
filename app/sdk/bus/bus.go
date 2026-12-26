@@ -3,6 +3,7 @@ package bus
 
 import (
 	"context"
+	"time"
 
 	"patrol/internal/bus"
 	"patrol/internal/features"
@@ -24,6 +25,8 @@ type (
 	FailedRow = bus.FailedRow
 	// Subscription is one subscription.
 	Subscription = bus.Subscription
+	// HuntMessage is where a bug hunt's message stands.
+	HuntMessage = bus.HuntMessage
 	// Querier is the database handle the service reads and writes through.
 	Querier = store.Querier
 )
@@ -97,6 +100,16 @@ func Delete(ctx context.Context, q Querier, id int64) (bool, error) {
 // RetrySubscription requeues the failed subscription id.
 func RetrySubscription(ctx context.Context, q Querier, id int64) (bool, error) {
 	return bus.RetrySubscription(ctx, features.Service(q, features.Writes), id)
+}
+
+// QueueHunt queues bug hunt id for agent in q's transaction and returns the message's id; text names what it reads.
+func QueueHunt(ctx context.Context, q Querier, agent string, id int64, text string, at time.Time) (int64, error) {
+	return bus.QueueHunt(ctx, features.Service(q, features.Writes), agent, id, text, at)
+}
+
+// HuntMessageAt reads the hunt message id; false once its row is gone.
+func HuntMessageAt(ctx context.Context, q Querier, id int64) (m HuntMessage, found bool, err error) {
+	return bus.HuntMessageAt(ctx, features.Service(q, features.Reads), id)
 }
 
 // CancelSubscription cancels the subscription id at at.

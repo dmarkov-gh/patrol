@@ -1,7 +1,6 @@
 import { Fragment, type ReactNode } from 'react'
 
 import {
-  ageOf,
   checkAnchor,
   ENGINE_ID,
   ENGINE_ROUTE,
@@ -19,26 +18,16 @@ import { RuntimeSection } from './runtime'
 
 import type { Board, FeatureRow } from '../../sdk'
 
-export const ALL_READY = 'All features ready'
+const ALL_READY = 'All features ready'
 
-// `kind` says what `key` names, `feature` the feature that shows it.
 type Named = {
   key: string
-  kind: 'feature' | 'check' | 'job'
-  feature: string
   text: string
   to: string
 }
 
-export function asleepTitle(b: Board, name: string): string {
-  const u = b.power?.units.find(x => x.name === name)
-  return u?.by ? 'power stopped by ' + u.by + (u.at ? ' · ' + ageOf(u.at) : '') : 'asleep · wakes on need'
-}
-
 const named = (f: FeatureRow): Named => ({
   key: f.name,
-  kind: 'feature',
-  feature: f.name,
   text: f.name,
   to: featureHref(f.name),
 })
@@ -55,17 +44,14 @@ export function problemGroups(b: Board): [string, Named[]][] {
         .map((c): Named => {
           const feature = c.features?.[0] || 'app'
           const to = featureHref(feature) + '#' + checkAnchor(c.name)
-          return { key: c.name, kind: 'check', feature, text: c.name, to }
+          return { key: c.name, text: c.name, to }
         }),
     ],
     [
       'failing',
       [...b.jobs, ...(b.other_jobs ?? [])]
         .filter(j => jobDown(j) && !quiet.has(j.feature || 'app'))
-        .map((j): Named => {
-          const feature = j.feature || 'app'
-          return { key: j.name, kind: 'job', feature, text: j.label, to: featureHref(feature) }
-        }),
+        .map((j): Named => ({ key: j.name, text: j.label, to: featureHref(j.feature || 'app') })),
     ],
   ]
   return groups.filter(([, list]) => list.length > 0)

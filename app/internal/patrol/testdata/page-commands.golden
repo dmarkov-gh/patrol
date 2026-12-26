@@ -11,16 +11,20 @@ chat model:pick? effort:pick? browser:pick[none|chrome|cmux]? text:line?
 check-run name:name
 check-run-all
 cleanup class:slug
+config-set key:word sha256:digest value:word?
 console task:task repo:path branch:path
 db
+db-cancel id:id
+db-close id:id
 delete name:name
 delivery-cancel id:id
 delivery-delete id:id
 delivery-read ids:ids
 delivery-retry id:id
 deputy level:enum[off|1|2|3]
-deputy-standing-add text:text
-deputy-standing-drop id:id
+deputy-mine id:id
+deputy-summary
+deputy-summary-read id:id
 design-approve task:task hash:digest?
 dismiss name:name
 drop task:task
@@ -62,7 +66,7 @@ part-stop id:id note:text?
 part-threads id:id note:text?
 patrol-release version:version notes:line?
 patrol-release-text
-pin route:route widget:word? size:enum[1x1|1x2|2x1|2x2|3x1|3x2|4x1|4x2]? page:enum[patrol|issues|tasks|reviews|task|sidebar]?
+pin route:route widget:word? size:enum[1x1|1x2|2x1|2x2|3x1|3x2|4x1|4x2]? page:enum[patrol|sidebar]?
 pin-order ids:ids
 pin-size id:id size:enum[1x1|1x2|2x1|2x2|3x1|3x2|4x1|4x2|s|l]
 pins-fold fold:enum[folds|static]

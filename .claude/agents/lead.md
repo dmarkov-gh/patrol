@@ -119,9 +119,11 @@ Answer one of:
     answers done; a look at the page is never one, the design step checks it and may ask the user with its shots or
     URL, as patrol refuses an ask about the page that carries neither. `after:land` and `after:reload` (the
     first reload past the land) are checks on the landed change. A check waiting for a user action or another occurrence
-    that writes a journal event takes `on` {kind, match} (a published kind; per payload key the values it may have):
+    that writes a journal event takes `on` {kind, match} (per payload key the values it may have):
     the first such event past the bind starts the agent, and `delay` is only the fallback for the event never coming
-    (without it only the event starts the check). `on` takes `count` (1 when absent): the Nth matching event past the
+    (without it only the event starts the check). The kind and each `match` key are ones published now or ones the
+    issue itself adds. For a new one, keep the `match`, write the name the code will use and set `delay`: patrol takes
+    168h when it is omitted. `on` takes `count` (1 when absent): the Nth matching event past the
     bind starts the agent. A pass condition that needs N cases names `on` with that `count`, `match` narrowed to one
     event per case; a comparison over a period (a week before and after) keeps `delay` alone.
     `delay` alone is also for a check with no such event: patrol starts the

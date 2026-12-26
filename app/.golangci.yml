@@ -166,7 +166,7 @@ linters:
         text: use proc
       - linters:
           - forbidigo
-        path: ^(cmd/localgen/main|features/(app/app|page/page|store/store)|internal/(awake/awake|checkprofile/checkprofile|checks/checks|cli/(devkube|devkube_inspect|make_long|session)|cmux/(cmux|get)|config/build|jobrun/script|localtest/localtest|onbase/onbase|patrol/(awake|configwatch|devkube|landfiles|reload)|reviews/prepare|issueflow/checks/exec|engine/make|secret/secret|security/(hook|repl)|session/(chat|clear)|preview/(previewlock|steward)|tasks/commands|testoverlap/testoverlap|vitestcmp/vitestcmp))\.go$
+        path: ^(cmd/localgen/main|features/(app/app|os/awake|page/page|store/store)|internal/(awake/awake|checkprofile/checkprofile|checks/checks|cli/(devkube|devkube_inspect|make_long|session)|cmux/(cmux|get)|config/build|jobrun/script|localtest/localtest|onbase/onbase|patrol/(configwatch|devkube|landfiles|reload)|reviews/prepare|issueflow/checks/exec|engine/make|secret/secret|security/(hook|repl)|session/(chat|clear)|preview/(previewlock|steward)|tasks/commands|testoverlap/testoverlap|vitestcmp/vitestcmp))\.go$
         text: use proc
       # A production ctx starts at a root proc.With wrapped; no call under the roots below reads proc.Host unwrapped.
       # The list only shrinks.

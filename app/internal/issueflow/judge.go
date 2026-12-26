@@ -1,6 +1,7 @@
 package issueflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,8 +13,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"patrol/internal/agents"
 	"patrol/internal/deputy"
 	"patrol/internal/flow"
+	"patrol/internal/instruction"
 	"patrol/internal/proc"
 	"patrol/internal/tracker"
 )
@@ -26,6 +29,11 @@ const (
 	judgeRuns = 3
 
 	diffHead = "diff --git "
+
+	// The reasons an approver's run waits, beside Around.Held; waitLimit goes before the approver's name.
+	waitFlights = "waits while patrol holds new work for a reload or a stop"
+	waitLimit   = "waits for the limit of "
+	waitRuns    = "waits for another approver's run to end"
 )
 
 // errUnshown leaves an ask to the user when an approver would not see all it judges.
@@ -104,21 +112,59 @@ func (p *deputyPass) verdicts(ctx context.Context, ask int64, tree string, card 
 	return out, nil
 }
 
-// judge opens the rows of the approvers by and queues their runs, which start once r.mu is free; nothing while no step
-// may start or judgeRuns are taken.
+// judge opens the rows of the approvers by and queues their runs, which start once r.mu is free; while none may start
+// or judgeRuns are taken it only notes why. An ask no approver can be shown gets no pause.
 func (p *deputyPass) judge(ctx context.Context, in *flow.Input, a *tracker.Ask, rule *deputy.Rule, by []string,
 	pick *tracker.Option, facts *deputy.Facts, card int64) error {
-	if len(by) == 0 || p.around.Held || p.flightsHeld() || p.lands.ReloadPending() || slices.ContainsFunc(by, p.around.Limited) {
+	if len(by) == 0 {
 		return nil
-	}
-
-	open, err := p.t.OpenRuns(ctx)
-	if err != nil || len(open)+len(by) > judgeRuns {
-		return err
 	}
 
 	c := &deputy.Case{Ask: a.ID, Item: a.Item, Card: card, Kind: facts.Ask, Tree: in.Tree, Level: rule.Level,
 		Offers: deputy.Offers(a.Options, pick, facts)}
+
+	if p.pause(a) {
+		err := p.read(ctx, c, in, a, facts)
+		if err != nil {
+			delete(p.dues, a.ID)
+
+			return err
+		}
+
+		p.keep(a.ID)
+
+		return nil
+	}
+
+	switch k := slices.IndexFunc(by, p.around.Limited); {
+	case p.around.Held != "":
+		p.note(a.Item, a.ID, p.around.Held)
+
+		if p.around.Reload {
+			p.keep(a.ID)
+		}
+	case p.flightsHeld():
+		p.note(a.Item, a.ID, waitFlights)
+		p.keep(a.ID)
+	case k >= 0:
+		p.note(a.Item, a.ID, waitLimit+cmp.Or(agents.Of(by[k]).Nick, by[k]))
+	}
+
+	if _, waits := p.noted[a.ID]; waits {
+		return nil
+	}
+
+	open, err := p.t.OpenRuns(ctx)
+	if err != nil {
+		return err
+	}
+
+	if len(open)+len(by) > judgeRuns {
+		p.note(a.Item, a.ID, waitRuns)
+		p.keep(a.ID)
+
+		return nil
+	}
 
 	if rerr := p.read(ctx, c, in, a, facts); rerr != nil {
 		return rerr
@@ -135,21 +181,25 @@ func (p *deputyPass) judge(ctx context.Context, in *flow.Input, a *tracker.Ask, 
 	for k := range opened {
 		c.Approver = opened[k].Approver
 		p.starts = append(p.starts, judgeStart{row: opened[k], prompt: c.Prompt()})
+		p.keep(a.ID)
 	}
 
 	return err
 }
 
-// read adds to c the user's standing decisions and, as data, every other text an approver reads of the ask.
+// read adds to c the user's instructions for the deputy, errUnshown when they do not all fit, and, as data, every other
+// text an approver reads of the ask.
 func (p *deputyPass) read(ctx context.Context, c *deputy.Case, in *flow.Input, a *tracker.Ask, facts *deputy.Facts) error {
-	standing, err := p.t.DeputyStanding(ctx)
+	texts, over, err := p.around.Instructions(ctx)
 	if err != nil {
 		return err
 	}
 
-	for k := range standing {
-		c.Standing = append(c.Standing, standing[k].Decision)
+	if len(over) > 0 {
+		return fmt.Errorf("%w: instructions %v are over the deputy's limit of %d bytes", errUnshown, over, instruction.Limit)
 	}
+
+	c.Instructions = texts
 
 	add := func(name, text string) {
 		if strings.TrimSpace(text) != "" {
@@ -160,6 +210,16 @@ func (p *deputyPass) read(ctx context.Context, c *deputy.Case, in *flow.Input, a
 	add("title", in.Item.Title)
 	add("request", in.Item.Body)
 	add("question", a.Question)
+
+	if len(a.Findings) > 0 {
+		found, merr := json.Marshal(a.Findings)
+		if merr != nil {
+			return fmt.Errorf("ask %d findings: %w", a.ID, merr)
+		}
+
+		add("ask findings", string(found))
+	}
+
 	add("options", optionsText(a.Options, c.Offers))
 
 	doc, err := p.t.LatestDoc(ctx, a.Item, tracker.DocGroom)
@@ -175,13 +235,19 @@ func (p *deputyPass) read(ctx context.Context, c *deputy.Case, in *flow.Input, a
 
 	switch facts.Ask {
 	case flow.AskMockup:
-		shots, serr := p.shotPaths(ctx, a)
+		shots, serr := p.shotPaths(ctx, a.Item, a.Step)
 		if serr != nil {
 			return serr
 		}
 
 		add("shots", strings.Join(shots, "\n"))
 	case flow.AskFinal:
+		c.Passed = facts.Passed
+
+		if serr := p.designCheck(ctx, in, a, add); serr != nil {
+			return serr
+		}
+
 		reasons := make([]string, 0, len(facts.Tap))
 		for k := range facts.Tap {
 			reasons = append(reasons, facts.Tap[k].Kind+": "+strings.Join(facts.Tap[k].Items, ", "))
@@ -251,9 +317,41 @@ func (p *deputyPass) reports(ctx context.Context, a *tracker.Ask, add func(name,
 	return nil
 }
 
-// shotPaths are the shots of the mockup ask, which an approver may read under the items' folder alone.
-func (p *deputyPass) shotPaths(ctx context.Context, a *tracker.Ask) ([]string, error) {
-	arts, err := p.t.Artifacts(ctx, a.Item)
+// designCheck adds the shots of the design round that stands and of the approved mockup, and that round's report
+// unless reports added it.
+func (p *deputyPass) designCheck(ctx context.Context, in *flow.Input, a *tracker.Ask, add func(name, text string)) error {
+	d := flow.DesignOf(in)
+	if d == nil {
+		return nil
+	}
+
+	steps, err := p.t.AllSteps(ctx, a.Item)
+	if err != nil {
+		return err
+	}
+
+	ids := []int64{d.ID}
+	if m := flow.LastEnded(steps, tracker.StepMockup); m != nil {
+		ids = append(ids, m.ID)
+	}
+
+	shots, err := p.shotPaths(ctx, a.Item, ids...)
+	if err != nil {
+		return err
+	}
+
+	add("shots", strings.Join(shots, "\n"))
+
+	if d.ID != a.Step {
+		add("design report", d.Output.Report)
+	}
+
+	return nil
+}
+
+// shotPaths are the shots of the steps, which an approver may read under the items' folder alone.
+func (p *deputyPass) shotPaths(ctx context.Context, item int64, steps ...int64) ([]string, error) {
+	arts, err := p.t.Artifacts(ctx, item)
 	if err != nil {
 		return nil, err
 	}
@@ -261,15 +359,15 @@ func (p *deputyPass) shotPaths(ctx context.Context, a *tracker.Ask) ([]string, e
 	var out []string
 
 	for k := range arts {
-		if arts[k].Step != a.Step || arts[k].Kind != tracker.ArtMockup {
+		if !slices.Contains(steps, arts[k].Step) || arts[k].Kind != tracker.ArtMockup && arts[k].Kind != tracker.ArtShot {
 			continue
 		}
 
-		rel, rerr := filepath.Rel(filepath.Dir(tracker.ItemDir(p.paths.Work, a.Item)), arts[k].Path)
+		rel, rerr := filepath.Rel(filepath.Dir(tracker.ItemDir(p.paths.Work, item)), arts[k].Path)
 		info, serr := os.Lstat(arts[k].Path)
 
 		if rerr != nil || !filepath.IsLocal(rel) || serr != nil || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%w: a shot of the mockup is not among the item's files", errUnshown)
+			return nil, fmt.Errorf("%w: a shot is not among the item's files", errUnshown)
 		}
 
 		out = append(out, arts[k].Path)

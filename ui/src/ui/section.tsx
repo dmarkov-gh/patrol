@@ -73,6 +73,7 @@ export function Section({
       className={clsx(FLASH, panel ? 'border-b border-line' : 'card overflow-hidden', className)}
     >
       <header
+        data-select-row
         className={clsx(
           'flex items-center gap-2 select-none',
           !fixed && 'hover:bg-hover/60',
@@ -83,11 +84,9 @@ export function Section({
           {fixed ? (
             <div
               data-block-head
+              data-select
               tabIndex={-1}
-              className={clsx(
-                'flex h-full w-full items-center outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent focus-visible:outline-solid',
-                panel ? 'gap-2' : 'gap-3',
-              )}
+              className={clsx('flex h-full w-full items-center', panel ? 'gap-2' : 'gap-3')}
             >
               {!flush && <span className="w-4 flex-none" aria-hidden />}
               {head}
@@ -96,6 +95,7 @@ export function Section({
             <button
               type="button"
               data-block-head
+              data-select
               aria-expanded={open}
               onClick={() => setOpen(!open)}
               className={clsx('flex h-full w-full cursor-pointer items-center text-left', panel ? 'gap-2' : 'gap-3')}

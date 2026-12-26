@@ -72,7 +72,8 @@ describe('Patrol and Team blocks modes', () => {
 
     const long = fixed('patrol-areas', 'long')
     expect(text(long, 'UsagePanel')).toContain('work-lesson-reconciliation-sandbox-eu-central')
-    expect(text(long, 'PatrolSection')).toContain('Show more')
+    cleanup()
+    expect(text(fixed('patrol-repos', 'long'), 'ReposList')).toContain('Show more')
   })
 
   it('draws the window, Skeleton and error states of both bus lists in the default fixture', () => {

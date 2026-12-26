@@ -3,7 +3,7 @@ package issueflow
 import (
 	"cmp"
 	"context"
-	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -11,6 +11,7 @@ import (
 	"patrol/internal/issueflow/land"
 	"patrol/internal/proposal"
 	"patrol/internal/queue"
+	"patrol/internal/supervise"
 	"patrol/internal/tracker"
 )
 
@@ -46,8 +47,8 @@ func (r *Runner) narrowToSplit(in *flow.Input, cands []land.Member, size int) ([
 	return cands, size, true
 }
 
-// formBatch lands the queued checks of in together with the next ready issues when the ticket is free: false leaves
-// in to the single path.
+// formBatch starts the pick of a land batch of in and the next ready issues when the ticket is free, or waits for their
+// lane reads; false leaves in to the single path.
 func (r *Runner) formBatch(ctx context.Context, in *flow.Input, d *flow.Decision, free bool) bool {
 	size := r.batchRoom(ctx, free)
 	if size < land.MinBatch || r.limitAhead(ctx, in.Item.ID, tracker.StepChecks) || !r.batchable(ctx, in, d) {
@@ -82,31 +83,103 @@ func (r *Runner) formBatch(ctx context.Context, in *flow.Input, d *flow.Decision
 		return false
 	}
 
-	b, err := r.land.Pick(ctx, cands, size)
-
-	return r.startPicked(ctx, b, err)
+	return r.pickAway(ctx, cands, size)
 }
 
-// startPicked starts the batch Pick returned with err; false for none, a failure or a hold, which drops its worktree.
-func (r *Runner) startPicked(ctx context.Context, b *land.Batch, err error) bool {
-	if err == nil && b != nil {
-		err = r.land.StartBatch(ctx, b)
+// pickAway holds the ticket and the candidates and picks their batch outside the tick; false while an update holds the
+// flights. Under mu.
+func (r *Runner) pickAway(ctx context.Context, cands []land.Member, size int) bool {
+	if r.flightsHeld() {
+		return false
 	}
 
-	switch {
-	case errors.Is(err, errHeld):
-		if rerr := r.land.RemoveBatch(ctx); rerr != nil {
-			r.errorf(ctx, "runner-land", rerr, "steward: land batch: %v", rerr)
+	p := r.land.HoldPick(cands)
+	first := p.First()
+	r.checksPrep[first] = true
+
+	free := context.WithoutCancel(ctx)
+
+	r.flights.Go("land batch pick "+strings.ReplaceAll(flow.IDList(p.IDs()), " ", ""), supervise.Drain, func() {
+		defer r.Keeper.Hold()()
+
+		pctx, cancel := r.bounded(free)
+
+		// A batch takes the ticket without a land reread, which refreshes the claim.
+		if holder := r.land.ClaimHolder(); holder != 0 {
+			r.land.RefreshClaim(pctx, holder)
 		}
 
-		return false
-	case err != nil:
-		r.land.BatchFailed(ctx, err)
+		b, err := r.land.Pick(pctx, cands, size)
 
-		return false
+		cancel()
+
+		r.mu.Lock()
+		err = r.startPicked(free, b, err)
+		delete(r.checksPrep, first)
+		r.mu.Unlock()
+
+		if err != nil || b == nil {
+			r.land.DropPick(free, p, b, err)
+		}
+
+		r.wake()
+	})
+
+	return true
+}
+
+// startPicked starts the batch Pick returned with err, nil for none, unless pickRefusal refuses it. Under mu.
+func (r *Runner) startPicked(ctx context.Context, b *land.Batch, err error) error {
+	if err != nil || b == nil {
+		return err
 	}
 
-	return b != nil
+	if rerr := r.pickRefusal(ctx, b); rerr != nil {
+		return rerr
+	}
+
+	return r.land.StartBatch(ctx, b)
+}
+
+// pickRefusal is ErrBatchRefused when a member left work, was stopped, changed or lost its ride since the batch's
+// forming, or main moved. Under mu.
+func (r *Runner) pickRefusal(ctx context.Context, b *land.Batch) error {
+	members := b.Members()
+
+	for k := range members {
+		id := members[k].ID()
+
+		i, err := r.land.MemberItem(ctx, id)
+		if err != nil {
+			return err
+		}
+
+		in, pending, err := r.tickInput(ctx, &i, false)
+		if err != nil {
+			return err
+		}
+
+		if pending || in.Tree != members[k].Tree() {
+			return fmt.Errorf("%w: #%d or main changed during the pick", land.ErrBatchRefused, id)
+		}
+
+		if rerr := r.stillRides(ctx, in); rerr != nil {
+			return rerr
+		}
+	}
+
+	return nil
+}
+
+// stillRides is ErrBatchRefused unless the issue, read afresh, would still take the ticket for its queued checks.
+func (r *Runner) stillRides(ctx context.Context, in *flow.Input) error {
+	next := flow.Next(in)
+	if next.Kind != flow.Launch || !next.Queued || !r.isReady(tracker.KindIssue) || !r.batchable(ctx, in, &next) {
+		return fmt.Errorf("%w: #%d would not land now (%s %s)", land.ErrBatchRefused, in.Item.ID, next.Kind,
+			cmp.Or(next.Reason, next.Step))
+	}
+
+	return nil
 }
 
 // batchRoom is the size a land batch may take now, 0 while batches are off or delayed, the ticket is taken, an update
@@ -127,7 +200,7 @@ func (r *Runner) batchRoom(ctx context.Context, free bool) int {
 }
 
 // batchCandidates are in and the other issues in work whose next move is queued checks and that may ride, in queue order;
-// reading says one's lane is read outside the tick.
+// reading says one's lane is read outside the tick. The claim bars them by its files as last read.
 func (r *Runner) batchCandidates(
 	ctx context.Context, lead *flow.Input, d *flow.Decision, free bool,
 ) (out []land.Member, reading bool, err error) {
@@ -137,11 +210,6 @@ func (r *Runner) batchCandidates(
 	}
 
 	slices.SortStableFunc(list, func(a, b tracker.Item) int { return r.lvl().Compare(&a, &b) })
-
-	// A batch takes the ticket without a land reread, which refreshes the claim.
-	if holder := r.land.ClaimHolder(); holder != 0 {
-		r.land.RefreshClaim(ctx, holder)
-	}
 
 	for k := range list {
 		i := &list[k]

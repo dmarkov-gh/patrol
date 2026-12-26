@@ -30,6 +30,7 @@ const (
 	maxRows     = 10000
 	maxBytes    = 2 << 20
 	maxTimeout  = 10 * time.Minute
+	maxKeep     = 12 * time.Hour
 
 	placeholder = "{name}"
 
@@ -91,14 +92,17 @@ type (
 		Rows       int           `yaml:"rows,omitempty"        doc:"the target's own rows"`
 		Bytes      int64         `yaml:"bytes,omitempty"       doc:"the target's own bytes"`
 		Timeout    time.Duration `yaml:"timeout,omitempty"     doc:"the target's own timeout"`
+		Keep       time.Duration `yaml:"keep,omitempty"        doc:"the target's own keep"`
 	}
 
-	// Config is the targets by name and the limits of one without its own.
+	// Config is the targets by name and the limits of one without its own; Keep is how long credentials and tunnel stay
+	// open, counted from the credential read, 0 for one query.
 	Config struct {
 		Targets map[string]Target
 		Rows    int
 		Bytes   int64
 		Timeout time.Duration
+		Keep    time.Duration
 	}
 )
 
@@ -150,13 +154,17 @@ func (s Secret) MarshalYAML() (any, error) {
 
 // Validate refuses a limit out of bounds and the first target, by name, that names no way or an incomplete one.
 func (c *Config) Validate() error {
-	if err := limits(c.Rows, c.Bytes, c.Timeout); err != nil {
+	if err := limits(c.Rows, c.Bytes, c.Timeout, c.Keep); err != nil {
 		return fmt.Errorf("db: %w", err)
 	}
 
 	for _, name := range slices.Sorted(maps.Keys(c.Targets)) {
 		if !nameShape.MatchString(name) {
 			return fmt.Errorf("db.targets: %w: %q: want a name of a-z, 0-9 and -", errTarget, name)
+		}
+
+		if slices.Contains([]string{OpList, OpCancel, "query"}, name) {
+			return fmt.Errorf("db.targets: %w: %q is a command of patrol db", errTarget, name)
 		}
 
 		t := c.Targets[name]
@@ -167,7 +175,7 @@ func (c *Config) Validate() error {
 		}
 
 		if err == nil {
-			err = limits(cmp.Or(t.Rows, 1), cmp.Or(t.Bytes, 1), cmp.Or(t.Timeout, time.Second))
+			err = limits(cmp.Or(t.Rows, 1), cmp.Or(t.Bytes, 1), cmp.Or(t.Timeout, time.Second), t.Keep)
 		}
 
 		if err != nil {
@@ -178,7 +186,7 @@ func (c *Config) Validate() error {
 	return nil
 }
 
-func limits(rows int, bytes int64, timeout time.Duration) error {
+func limits(rows int, bytes int64, timeout, keep time.Duration) error {
 	switch {
 	case rows < 1 || rows > maxRows:
 		return fmt.Errorf("%w: rows %d: want 1-%d", errTarget, rows, maxRows)
@@ -186,6 +194,8 @@ func limits(rows int, bytes int64, timeout time.Duration) error {
 		return fmt.Errorf("%w: bytes %d: want 1-%d", errTarget, bytes, maxBytes)
 	case timeout < time.Second || timeout > maxTimeout:
 		return fmt.Errorf("%w: timeout %s: want 1s-%s", errTarget, timeout, maxTimeout)
+	case keep < 0 || keep > maxKeep:
+		return fmt.Errorf("%w: keep %s: want 0-%s", errTarget, keep, maxKeep)
 	}
 
 	return nil
@@ -319,6 +329,7 @@ func (c *Config) find(spec string) (*Target, error) {
 	}
 
 	t.Rows, t.Bytes, t.Timeout = cmp.Or(t.Rows, c.Rows), cmp.Or(t.Bytes, c.Bytes), cmp.Or(t.Timeout, c.Timeout)
+	t.Keep = cmp.Or(t.Keep, c.Keep)
 
 	holds := false
 

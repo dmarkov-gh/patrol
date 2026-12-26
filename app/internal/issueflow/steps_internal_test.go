@@ -338,8 +338,8 @@ func TestPruneRunDir(t *testing.T) {
 	run := r.runDir(&st)
 	at := func(name string) string { return filepath.Join(run, name) }
 
-	kept := []string{"shot.png", "sub/rel.png", "finding.png", "dropped.png", "ask.png"}
-	gone := []string{"extra.png", "preview-diff.txt", "tmp/deep/x.png"}
+	kept := []string{"finding.png", "dropped.png"}
+	gone := []string{"shot.png", "sub/rel.png", "ask.png", "extra.png", "preview-diff.txt", "tmp/deep/x.png"}
 
 	for _, name := range slices.Concat(kept, gone) {
 		put(t, at(name), name)
@@ -525,14 +525,14 @@ func TestCodeStepWithMarkersEndsBlocked(t *testing.T) {
 	}
 
 	end := &tracker.End{Result: tracker.ResDone}
-	if err = r.Apply(ctx, st, tracker.KindIssue, end); err != nil || end.Result != tracker.ResBlocked {
+	if err = r.applyCode(ctx, id, end); err != nil || end.Result != tracker.ResBlocked {
 		t.Fatalf("end %+v %v", end, err)
 	}
 
 	put(t, filepath.Join(r.Worktree(id), "docs", "a.md"), "both\n")
 
 	end = &tracker.End{Result: tracker.ResDone}
-	if err = r.Apply(ctx, st, tracker.KindIssue, end); err != nil || end.Result != tracker.ResDone || len(r.conflicted(ctx, id)) != 0 {
+	if err = r.applyCode(ctx, id, end); err != nil || end.Result != tracker.ResDone || len(r.conflicted(ctx, id)) != 0 {
 		t.Fatalf("end %+v %v", end, err)
 	}
 }
@@ -628,7 +628,7 @@ func TestConflictWithoutMarkersNeedsAChoice(t *testing.T) {
 	}
 }
 
-// blockedCode applies and stores a code step that answered blocked, ticks once and returns the lane's held reason.
+// blockedCode settles and stores a code step that answered blocked, ticks once and returns the lane's held reason.
 func blockedCode(t *testing.T, r *Runner, id int64) string {
 	t.Helper()
 
@@ -638,7 +638,7 @@ func blockedCode(t *testing.T, r *Runner, id int64) string {
 	noErr(t, err)
 
 	end := &tracker.End{Result: tracker.ResBlocked, Output: tracker.Output{Report: "deadcode"}}
-	noErr(t, r.Apply(ctx, &st, tracker.KindIssue, end))
+	noErr(t, r.applyCode(ctx, id, end))
 
 	if end.Result != tracker.ResBlocked {
 		t.Fatalf("end %+v", end)
@@ -714,12 +714,12 @@ func TestBlockedCodeListsOnlyLeftFiles(t *testing.T) {
 	}
 }
 
-// applied ends the code step as done and returns what apply made of it.
+// applied ends the code step as done and returns what settling its lane made of it.
 func applied(t *testing.T, r *Runner, st *tracker.Step) *tracker.End {
 	t.Helper()
 
 	end := &tracker.End{Result: tracker.ResDone}
-	if err := r.Apply(t.Context(), st, tracker.KindIssue, end); err != nil {
+	if err := r.applyCode(t.Context(), st.Item, end); err != nil {
 		t.Fatal(err)
 	}
 
@@ -890,6 +890,57 @@ func TestDesignStepWithoutMockupSettles(t *testing.T) {
 
 		if c.result == tracker.ResLost && !strings.Contains(end.Output.Report, "no finding or ok for mockup") {
 			t.Errorf("%s: report %q", name, end.Output.Report)
+		}
+	}
+}
+
+func TestDesignCleanWithoutBrowserIsLost(t *testing.T) {
+	t.Parallel()
+
+	var out tracker.Output
+
+	for _, c := range contract.Checks(contract.ModeDesign) {
+		if c != contract.CheckMockup {
+			out.OK = append(out.OK, contract.OK{Check: c, Read: "x"})
+		}
+	}
+
+	browser := `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"mcp__browser__navigate"}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"a","content":"workspace gone","is_error":true}]}}
+`
+
+	should := out
+	should.OK = out.OK[1:]
+	should.Findings = []contract.Finding{{
+		Check: out.OK[0].Check, Severity: contract.SeverityShould, Path: "ui/src/a.tsx", Text: "t", Fix: "f", Confidence: 90,
+	}}
+
+	for name, c := range map[string]struct {
+		out    tracker.Output
+		shot   bool
+		result string
+	}{
+		"no shots":           {out, false, tracker.ResLost},
+		"a should, no shots": {should, false, tracker.ResLost},
+		"a shot":             {out, true, tracker.ResClean},
+	} {
+		r, _, _ := newRunner(t)
+		st := designIssue(t, r, false)
+		answered := c.out
+
+		if c.shot {
+			shot := filepath.Join(r.runDir(&st), "page.png")
+			put(t, shot, "png")
+			answered.Shots = []string{shot}
+		}
+
+		noErr(t, os.MkdirAll(filepath.Dir(r.stepLog(&st)), 0o700))
+		writeAnswer(t, r, &st, contract.VerdictApprove, &answered)
+		put(t, r.stepLog(&st), browser+fileText(t, r.stepLog(&st)))
+
+		end := r.endOf(t.Context(), &st, tracker.KindIssue)
+		if end.Result != c.result || c.result == tracker.ResLost && !strings.Contains(end.Output.Report, "workspace gone") {
+			t.Errorf("%s: ended %s: %+v", name, end.Result, end.Output)
 		}
 	}
 }

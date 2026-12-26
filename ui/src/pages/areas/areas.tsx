@@ -48,6 +48,12 @@ export const JOB_TONE: Record<JobState, Tone> = {
 
 export const openRun = (c: AreaCard) => c.runs?.find(r => !r.ended)
 
+// Why a deep pass cannot be queued now.
+export function deepReason(c: AreaCard): string | undefined {
+  if (c.deep_due) return 'deep pass queued'
+  if (openRun(c)?.kind === KindDeep) return 'deep pass running'
+}
+
 // The area an `area:AGENT` author names.
 export function areaOf(who: string, cards?: AreaCard[]): AreaCard | undefined {
   return who.startsWith('area:') ? cards?.find(c => c.area.agent === who.slice(5)) : undefined

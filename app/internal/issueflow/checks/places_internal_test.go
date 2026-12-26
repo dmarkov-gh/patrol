@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"patrol/internal/checkprofile"
+	"patrol/internal/engine"
 	"patrol/internal/queue"
 	"patrol/internal/testkit"
 	"patrol/internal/tracker"
@@ -20,8 +21,8 @@ import (
 
 // onePlace gives r one place.
 func onePlace(r *Checks) {
-	r.e.Queue = queue.Default()
-	r.e.Queue.Steps = map[string]queue.Step{tracker.StepChecks: {Commands: 1}}
+	r.e.Running().Levels = queue.Default()
+	r.e.Levels().Steps = map[string]queue.Step{tracker.StepChecks: {Commands: 1}}
 }
 
 func queued(r *Checks) int {
@@ -95,6 +96,59 @@ func TestCommandPlacesNeverOverlap(t *testing.T) {
 	if end := <-done; end.Result != tracker.ResPassed || !strings.Contains(end.Output.Report, "make ui-lint") {
 		t.Errorf("the run ended %s %q, want passed, naming its command that waited", end.Result, end.Output.Report)
 	}
+}
+
+func TestRaisedCommandsLimitFreesWaiters(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newChecks(t)
+	limit := func(commands int) {
+		levels := queue.Default()
+		levels.Steps[tracker.StepChecks] = queue.Step{Commands: commands}
+		r.e.SetRunning(&engine.Running{Levels: levels})
+		r.LimitsChanged()
+	}
+	started := make(chan func(), 4)
+	start := func() {
+		release, err := r.place(t.Context(), "make app-vet")
+		if err != nil {
+			t.Error(err)
+		}
+
+		started <- release
+	}
+
+	limit(0)
+	start()
+
+	release := <-started
+
+	limit(1) // the command started under no limit holds the one place
+
+	for range 3 {
+		go start()
+	}
+
+	waitQueued(t, r, 3)
+	limit(2)
+
+	<-started
+
+	if n := queued(r); n != 2 {
+		t.Fatalf("%d commands wait after one place more, want 2", n)
+	}
+
+	limit(1) // stops none, and the freed place is over it
+	release()
+
+	if n := queued(r); n != 2 {
+		t.Fatalf("%d commands wait under the lowered limit, want 2", n)
+	}
+
+	limit(0)
+
+	<-started
+	<-started
 }
 
 func TestCommandPlacesAfterDistGate(t *testing.T) {

@@ -1166,6 +1166,8 @@ type HomeProps = {
   onLit?: () => void
   // Called on each poke of an away home zone's scene.
   onPoke?: () => void
+  // A stand-in's tip and link, in place of the member's tip.
+  stand?: { tip: string; href: string }
 }
 
 // A feature that is down: the bulb hangs unlit; its switch lights it in a lamp's own warm light, for show.
@@ -1228,16 +1230,17 @@ export function HomeZone({
   lit,
   onLit,
   onPoke,
+  stand,
 }: HomeProps) {
   const before = useBefore()
-  const live = LIVE.has(who ?? '') && !away && !off && !before
+  const live = LIVE.has(who ?? '') && !stand && !away && !off && !before
   const scale = useContext(BigScene) ? BIG : 1
   const size = Math.round((live && who === 'patrol' ? ROBOT : MASCOT) * scale)
   let body: ReactNode
   if (off) body = <Lamp tip={offTip ?? off.replace('-', ' ')} lit={!!lit} onToggle={() => onLit?.()} />
   else if (away) body = <AwayScene role={who ?? ''} onPoke={onPoke} />
   else body = live ? <LiveCritter tone={tone}>{mascot(size, tone)}</LiveCritter> : mascot(size, tone)
-  const tip = who && !away && !off ? memberTip(who) : undefined
+  const tip = stand?.tip ?? (who && !away && !off ? memberTip(who) : undefined)
   return (
     <div className={clsx('relative flex h-full min-w-0 justify-center', off ? 'items-start' : 'items-center')}>
       <span
@@ -1252,9 +1255,17 @@ export function HomeZone({
             className="absolute inset-x-2 -bottom-1 h-2.5 rounded-[50%] bg-black/35 blur-[3px] dark:bg-black/50"
           />
         )}
-        <span className="relative block h-full">{body}</span>
+        {stand ? (
+          <a href={stand.href} aria-label={stand.tip} className="relative block h-full">
+            {body}
+          </a>
+        ) : (
+          <span className="relative block h-full">{body}</span>
+        )}
         {!!icons?.length && (
-          <span className="absolute -top-1 -right-2 flex flex-col gap-0.5 rounded-full bg-panel p-0.5">{icons}</span>
+          <span className="absolute -top-1 -right-2 z-[2] flex flex-col gap-0.5 rounded-full bg-panel p-0.5">
+            {icons}
+          </span>
         )}
       </span>
       {(!!guests?.length || expert) && (
@@ -1294,7 +1305,8 @@ export function Scene({ home, act }: { home: ReactNode; act: SceneAct }) {
     >
       <div className="min-w-0">{home}</div>
       <div aria-hidden className="mx-auto my-3 w-px bg-gradient-to-b from-transparent via-faint/50 to-transparent" />
-      <div className="relative min-w-0 overflow-hidden">
+      {/* A critter moves between the mascot place and a spot of a `node` act, which a clip would cut. */}
+      <div className={clsx('relative min-w-0', act.kind !== 'node' && 'overflow-hidden')}>
         <AnimatePresence initial={false}>
           <motion.div
             key={actKey(act)}

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	gitlabfeature "patrol/features/gitlab"
 	"patrol/internal/card"
 	"patrol/internal/dashboard"
 	"patrol/internal/proc"
@@ -174,6 +175,22 @@ func TestCleanupClass(t *testing.T) {
 
 	if n, m := itemRows(t, p, issue), itemRows(t, p, rev); n != 0 || m != 1 {
 		t.Errorf("after `cleanup issues` the issue has %d rows and the review %d, want 0 and 1", n, m)
+	}
+}
+
+func TestCleanupMREvents(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := cleanPatrol(t), t.Context()
+
+	old := time.Now().Add(-2 * p.cfg.EventKeep).Unix()
+	exec1(t, p, `INSERT INTO mr_event (task_key, text, action, seen_at, at) VALUES ('GONE-1', 'old', 0, ?, ?)`, old, old)
+	exec1(t, p, `INSERT INTO mr_event (task_key, text, action, at) VALUES ('GONE-1', 'fresh', 0, ?)`, time.Now().Unix())
+
+	noErrT(t, p.cleanup(ctx, gitlabfeature.ClassMREvents))
+
+	if n, m := rows(t, p, `SELECT count(*) FROM mr_event WHERE text = 'old'`), rows(t, p, `SELECT count(*) FROM mr_event`); n != 0 || m != 1 {
+		t.Errorf("after the clean %d old events and %d in all, want 0 and 1", n, m)
 	}
 }
 

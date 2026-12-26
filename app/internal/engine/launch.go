@@ -144,7 +144,7 @@ func (r *Engine) LaunchStep(ctx context.Context, st *tracker.Step, l *Launch) er
 
 	log, step, bg := r.StepLog(st), *st, context.WithoutCancel(ctx)
 	exited := func() {
-		r.dropLogImages(bg, &step, log)
+		r.slimLog(bg, &step, log)
 		r.Wake()
 	}
 
@@ -157,9 +157,9 @@ func (r *Engine) LaunchStep(ctx context.Context, st *tracker.Step, l *Launch) er
 	return nil
 }
 
-// dropLogImages empties the images in the step's log; a failure leaves the step's end as it is.
-func (r *Engine) dropLogImages(ctx context.Context, st *tracker.Step, log string) {
-	if err := claude.DropLogImages(log); err != nil {
+// slimLog empties the images and tool result copies in the step's log; a failure leaves the step's end as it is.
+func (r *Engine) slimLog(ctx context.Context, st *tracker.Step, log string) {
+	if err := claude.SlimLog(log); err != nil {
 		r.Errorf(ctx, "runner-step", err, "#%d %s: %v", st.Item, st.Step, err)
 	}
 }
@@ -242,7 +242,10 @@ func (r *Engine) Prepare(ctx context.Context, st *tracker.Step, i *tracker.Item)
 // StepSession is the session a step runs as, on cpus CPUs; an answer resumes the conversation it answers.
 func (r *Engine) StepSession(ctx context.Context, st *tracker.Step, i *tracker.Item, cwd string, cpus int,
 ) (*session.Session, error) {
-	s := &session.Session{Name: SessionName(st), Kind: session.KindStep, Cwd: cwd, Item: string(i.Kind), CPUs: cpus}
+	s := &session.Session{
+		Name: SessionName(st), Kind: session.KindStep, Cwd: cwd, Item: string(i.Kind),
+		CPUs: cpus, Memory: r.Levels().MemoryLimit(),
+	}
 
 	if i.Kind == tracker.KindPart {
 		s.Task, s.Repo, s.Branch = i.Task, i.Repo, i.Branch

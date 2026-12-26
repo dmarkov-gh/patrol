@@ -316,9 +316,12 @@ func blockOff(n *Board, role string) bool {
 		return true
 	}
 
-	feature := n.man.LedBy(role)
+	return ledDown(n, role)
+}
 
-	return slices.ContainsFunc(n.Features, func(f web.FeatureRow) bool { return f.Name == feature && !f.Live })
+// ledDown says the feature the role leads is not live; a board with no features may have no manifest.
+func ledDown(n *Board, role string) bool {
+	return slices.ContainsFunc(n.Features, func(f web.FeatureRow) bool { return !f.Live && f.Name == n.man.LedBy(role) })
 }
 
 // leaderRow heads the block of the feature the role leads; before the first items pass it has no state and no menu.
@@ -334,12 +337,14 @@ func leaderRow(n *Board, role, route, text string) features.SidebarRow {
 		row.Signs = append(row.Signs, features.SidebarSign{Kind: kind, Count: count})
 	}
 
+	down := ledDown(n, role)
+
 	switch {
-	case l.Held > 0:
+	case l.Held > 0 && !down:
 		row.Tone = features.ToneFail
 
 		sign(features.SignHeld, l.Held)
-	case l.Asking > 0:
+	case l.Asking > 0 && !down:
 		row.Tone = features.ToneYou
 
 		sign(features.SignAsks, l.Asking)
@@ -357,7 +362,9 @@ func leaderRow(n *Board, role, route, text string) features.SidebarRow {
 		sign(features.SignQueued, l.Queued)
 	}
 
-	row.Sub = leaderLine(l)
+	if !down {
+		row.Sub = leaderLine(l)
+	}
 
 	item := features.SidebarAction{Label: "Start intake", Icon: features.ActionPlay, Command: dispatch.CmdIntake + " " + role + " on"}
 	if l.On {

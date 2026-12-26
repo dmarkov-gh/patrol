@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { Header } from '../../app/header'
 import { NavFlashContext } from '../../app/nav-marks'
@@ -43,6 +43,20 @@ describe('the steward hero', () => {
     expect(await screen.findByLabelText('Worktree chat launch')).toBeTruthy()
   })
 
+  it('keeps New issue in ⋯ alone in Bridge', async () => {
+    const width = window.innerWidth
+    Reflect.set(globalThis, 'innerWidth', 1280)
+    onTestFinished(() => void Reflect.set(globalThis, 'innerWidth', width))
+    render(
+      <BoardFixture value={testBoard()}>
+        <StewardHero />
+      </BoardFixture>,
+    )
+    expect(screen.queryByRole('button', { name: 'New issue' })).toBeNull()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    expect(within(await screen.findByRole('menu')).getByText('New issue')).toBeTruthy()
+  })
+
   it('shows the dot and flash of its nav tab', () => {
     const b = testBoard({ steward: { running: true } })
     const { container } = render(
@@ -59,6 +73,22 @@ describe('the steward hero', () => {
     const hero = container.querySelector('[data-testid="hero"] [data-now]')
     expect(tab?.getAttribute('data-now')).toBe('ok')
     expect(hero?.getAttribute('data-now')).toBe('ok')
+  })
+
+  it.each([
+    ['gives a judging deputy a spot', [{ ask: 1, item: 2, title: 'T', approver: 'sage', since: 0 }], true],
+    ['keeps an idle deputy out', undefined, false],
+  ])('%s in Lookout’s hero, the mascot in place', (_, judging, spot) => {
+    Reflect.set(globalThis, 'innerWidth', 390)
+    const deputy = { level: '1', levels: [], today_tokens: 0, judging }
+    const { container } = render(
+      <BoardFixture value={testBoard({ deputy })}>
+        <StewardHero />
+      </BoardFixture>,
+    )
+    expect(!!container.querySelector('[data-testid="spot"] a[href$="#steward-deputy"]')).toBe(spot)
+    expect(container.querySelector('[data-home] [data-swap="deputy"]')).toBeNull()
+    expect(container.querySelector('[data-home] a[href$="#steward-deputy"]')).toBeNull()
   })
 
   it('opens New issue in the panel hero', () => {

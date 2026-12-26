@@ -36,7 +36,7 @@ type dumpDesk struct {
 func DumpPreview(d *Dump) (func() Dashboard, Desk) {
 	desk := &previewDesk{instructions: d.Board.Instructions, use: map[string]int{}, deliveries: d.Deliveries, subscriptions: d.Subscriptions,
 		records: d.Records, recordPages: d.RecordPages, jobRuns: d.JobRuns, checkRuns: d.CheckRuns, tables: d.Tables, tablePages: d.TablePages,
-		runtime: previewRuntime(time.Unix(d.Taken, 0)), memory: d.Memory}
+		plans: d.Plans, runtime: previewRuntime(time.Unix(d.Taken, 0)), memory: d.Memory}
 	if d.Runtime != nil {
 		desk.runtime = *d.Runtime
 	}

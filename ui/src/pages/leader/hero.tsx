@@ -3,21 +3,21 @@ import { ChevronRight, CirclePause, CirclePlay, Hand } from 'lucide-react'
 import { useContext, useMemo, type ReactNode } from 'react'
 
 import { useLeaderBeats, useNavNow } from '../../app/nav-marks'
-import { WalkContext, type DeskPage } from '../../app/walk'
 import { awayOf, featureOff, leaderTip } from '../../lib/board'
 import { controlTip, tipped } from '../../lib/controls'
 import { go, href, usePanel } from '../../lib/route'
 import { useBoardKey, useNow } from '../../lib/store'
 import { Sockets, type SlotItem } from '../../scene/beats'
 import { Critter, type Pose } from '../../scene/critter'
-import { Hero, HeroBand, toSays } from '../../scene/hero'
-import { Spots, type Face, type Say } from '../../scene/spots'
+import { Hero, HeroBand, toSays, type StandIn } from '../../scene/hero'
+import { Spots, type Face, type GridSpot, type Say } from '../../scene/spots'
 import { Cmd } from '../../ui/cmd'
 import { PageMenuContext } from '../../ui/page-head'
 import { LaneRow } from './compact'
 import { MiniBoard, type MiniRow } from './mini-board'
 import { working } from './next-run'
 import {
+  BOARD_ID,
   INTAKE_NOUN,
   intakeFlip,
   intakeOn,
@@ -34,6 +34,11 @@ import {
 import type { Tone } from '../../lib/types'
 import type { SceneAct } from '../../scene/scene'
 import type { Act, ActList } from '../../ui/menu'
+
+const BOARD_OF: Partial<Record<string, string>> = BOARD_ID
+
+// The Board address of a leader page's In work group.
+const workHref = (page: string) => href(page, 'board') + '#' + (BOARD_OF[page] ?? '') + '-work'
 
 export function IntakeToggle({ role }: { role: string }) {
   const on = useBoardKey(b => intakeOn(b, role))
@@ -75,7 +80,7 @@ export function AskRow({
   mood = 'asks',
   lead,
   step,
-  desk,
+  face,
 }: {
   role: string
   // Also names the row for the hero, which turns its critter to a new one.
@@ -87,18 +92,14 @@ export function AskRow({
   mood?: Pose
   lead?: ReactNode
   step?: string
-  // The row it stands for: where that desk is drawn a click picks the row instead of opening `to`.
-  desk?: { page: DeskPage; of: string }
+  face?: ReactNode // stands in the critter's box in its place
 }) {
   const c = useCritter(role)
-  const walk = useContext(WalkContext)
   return (
     <button
       type="button"
       data-ask={refText}
-      onClick={() => {
-        if (!(desk && walk?.pick?.(desk.page, desk.of))) go(...to)
-      }}
+      onClick={() => go(...to)}
       title={`${refText} · ${text}`}
       className={clsx(
         't-' + tone,
@@ -106,7 +107,12 @@ export function AskRow({
       )}
     >
       <span className="flex-none">
-        <Critter kind={c.kind} name={c.name} mood={mood} size={30} />
+        {face ? (
+          // The critter's own box: 30 wide, 58/64 as high.
+          <span className="flex h-[27.1875px] w-[30px] items-center justify-center">{face}</span>
+        ) : (
+          <Critter kind={c.kind} name={c.name} mood={mood} size={30} />
+        )}
       </span>
       {lead && <span className="flex flex-none items-center">{lead}</span>}
       <span className="tone flex-none font-mono text-12">{refText}</span>
@@ -164,6 +170,8 @@ type LeaderHeroProps = {
   asks?: ReactNode
   crew?: ReactNode
   deputy?: ReactNode // as in Hero
+  kept?: GridSpot // as in Hero
+  standIn?: StandIn | null // as in Hero
   // A UI kit demo: no intake control, no icons; the scene and deck come from `away`, `off` and `deck`.
   demo?: boolean
   // Read only with `demo`.
@@ -186,7 +194,7 @@ function intakeItem(role: string, on: boolean): Act {
 
 const POSE_MOOD: Partial<Record<Tone, Pose>> = { done: 'waits', fail: 'waits', you: 'asks' }
 
-// The one hero of every leader page: critter, state word, slots, intake toggle, lanes, your-move rows.
+// The one hero of every leader page: critter, state word, slots, intake toggle, lanes, Lookout's your-move rows.
 export function LeaderHero({
   role,
   act,
@@ -202,6 +210,8 @@ export function LeaderHero({
   asks,
   crew,
   deputy,
+  kept,
+  standIn,
   demo,
   deck: deckProp,
   away: awayProp,
@@ -266,6 +276,7 @@ export function LeaderHero({
       mascot={(size, pose) => (
         <Critter kind={c.kind} name={c.name} mood={startRuns ? 'busy' : poseMood(pose)} size={size} />
       )}
+      standIn={standIn}
       beats={demo ? undefined : beats}
       icons={icons}
       guests={guests}
@@ -283,23 +294,18 @@ export function LeaderHero({
       form={form}
       stepper={
         folded ? (
-          lanes && <LaneRow.Provider value={href(LEADER_PAGE[role] ?? '', 'board')}>{lanes}</LaneRow.Provider>
+          lanes && <LaneRow.Provider value={workHref(LEADER_PAGE[role] ?? '')}>{lanes}</LaneRow.Provider>
         ) : (
-          <div className="flex items-start gap-3 phone:flex-col phone:items-stretch">
+          <div className="flex items-start gap-3 @max-[480px]:flex-col @max-[480px]:items-stretch phone:flex-col phone:items-stretch">
             <div className="min-w-0 flex-1">{lanes}</div>
             {panel && <MiniBoard role={role} rows={board} />}
           </div>
         )
       }
-      extra={
-        asks && (
-          <div data-page-block={band ? 'asks' : undefined} className="relative mt-2.5 flex flex-col gap-1">
-            {asks}
-          </div>
-        )
-      }
+      extra={panel && asks && <div className="relative mt-2.5 flex flex-col gap-1">{asks}</div>}
       crew={crew}
       deputy={deputy}
+      kept={kept}
     />
   )
 }

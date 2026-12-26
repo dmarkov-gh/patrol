@@ -4,6 +4,7 @@ import clsx from 'clsx'
 import { getRecord } from '../../lib/api'
 import { replaceRoute, usePanel } from '../../lib/route'
 import { Fields } from '../../ui/fields'
+import { useRecordDrawn } from '../../ui/list-detail'
 import { Age, Tag } from '../../ui/marks'
 import { HeadChips, PageHead } from '../../ui/page-head'
 import { recordFields } from '../../ui/record-link'
@@ -156,7 +157,7 @@ export function PaneHead({
   )
 }
 
-// A record that is gone: the head with a `deleted` chip over what was last read, dimmed.
+// A record that is not there: one read before has a `deleted` chip over what was last read, dimmed.
 export function RecordDeleted({
   table,
   id,
@@ -173,7 +174,7 @@ export function RecordDeleted({
       table={table}
       id={id}
       kind={rec && word(rec, 'kind')}
-      chip={<Tag tone="fail">deleted</Tag>}
+      chip={rec && <Tag tone="fail">deleted</Tag>}
       aside={aside}
     />
   )
@@ -207,6 +208,7 @@ export function RecordPane({
   aside?: ReactNode
 }) {
   const mine = useRecord(table, id, !!gone)
+  useRecordDrawn(!!mine)
   if (!mine) return <Skeleton />
   if (mine.rec)
     return (

@@ -343,6 +343,44 @@ func TestRunRepeatedMedians(t *testing.T) {
 	}
 }
 
+func TestRunRepeatedFailure(t *testing.T) {
+	t.Parallel()
+
+	root, lane := fixture(t)
+
+	const report = `{"testResults":[{"name":"DIR/src/a.test.ts","status":"failed",` +
+		`"assertionResults":[{"fullName":"one","status":"failed","failureMessages":["boom"]}]}]}`
+
+	// two runs of two sides make four calls
+	for name, c := range map[string]struct {
+		reports, count int
+		want           string
+	}{
+		"a failed test":             {4, 4, "one: boom"},
+		"no report":                 {0, 4, "its last output:\ntail line"},
+		"no report after the first": {1, 1, "one: boom"},
+	} {
+		var out bytes.Buffer
+
+		calls := 0
+		run := func(_ context.Context, dir string, _ []string, reportPath, timesPath string) ([]byte, error) {
+			calls++
+			if calls <= c.reports {
+				write(t, reportPath, strings.ReplaceAll(report, "DIR", dir))
+			}
+
+			write(t, timesPath, `[{"file":"src/a.test.ts","tests":3}]`)
+
+			return []byte("tail line\n"), errors.ErrUnsupported
+		}
+
+		err := Run(t.Context(), &Options{Root: root, Lane: lane, Files: []string{"src/a.test.ts"}, Runs: 2, run: run}, &out)
+		if !errors.Is(err, ErrFailed) || strings.Count(out.String(), c.want) != c.count {
+			t.Errorf("%s: %v\n%s", name, err, out.String())
+		}
+	}
+}
+
 func TestMedianOf(t *testing.T) {
 	t.Parallel()
 

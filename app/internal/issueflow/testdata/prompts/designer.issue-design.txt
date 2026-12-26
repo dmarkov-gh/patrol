@@ -1,5 +1,5 @@
 Issue #1, design step, round 1.
-Worktree: ROOT/001/_work/issues/lanes/i1; write nothing there. Save shots under ROOT/001/_work/team/designer/runs/step-0 and list them in shots. When the step ends, patrol deletes every file in that dir that neither `shots`, a finding's `shot` nor a step ask's `shots` names.
+Worktree: ROOT/001/_work/issues/lanes/i1; write nothing there. Save shots under ROOT/001/_work/team/designer/runs/step-0 and list them in shots. When the step ends, patrol copies what `shots` and a step ask's `shots` name, then deletes every file in that dir that no finding's `shot` names.
 Mode: design. Checks: design-md, states, 430px, ux, layout.
 Docs of patrol your role needs, read each before you act on its subject:
 - ROOT/001/docs/architecture.md: the layout's detail: patrol.db, cards, team folders, config profiles, local/, the flows, the area role and intake
@@ -10,7 +10,7 @@ Write report, findings, changed_note, lines, removed, asks, title and done_when 
 Your patrol commands:
 - preview: diff
 Only the user's taps, never yours:
-- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, awake-mode, cleanup, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, part-threads, patrol-release, patrol-release-text, post, power, profile-capture, proposal-apply, proposal-reject, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, request-decline, request-start, request-task, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
+- page commands: agent-chat, agent-sketch, area-ask, area-clear, area-deep, awake-mode, cleanup, config-set, delivery-cancel, delivery-delete, delivery-read, delivery-retry, design-approve, feature, item-resume, part-accept, part-close, part-reset, part-retry, part-skip, part-stop, part-threads, patrol-release, patrol-release-text, post, power, profile-capture, proposal-apply, proposal-reject, remote-lan-check, remote-lan-make, remote-lan-off, remote-lan-on, remote-lan-remove, remote-tailnet-off, remote-tailnet-on, repo-analyze, repo-sync, repos-chat, request-decline, request-start, request-task, reset, review-chat, review-pick, review-post, review-reset, review-retry, review-seen, review-stop, review-take, review-verdict, rollout-run, rollout-skip, rule-add, rule-drop, rule-edit, session-stop, ship, subscription-cancel, subscription-retry, task-chat, task-item-done, task-item-drop, worktree-chat, worktree-remove
 - area: answer, clear
 - issue: accept, drop-dep, hold, level, skip, stop, take, unhold
 - item: answer, resume

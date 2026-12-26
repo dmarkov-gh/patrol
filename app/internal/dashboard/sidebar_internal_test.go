@@ -179,6 +179,24 @@ func TestLeaderRows(t *testing.T) {
 	}
 }
 
+func TestLeaderRowNotLive(t *testing.T) {
+	t.Parallel()
+
+	for name, l := range map[string]SideLeader{
+		"held":   {Held: 1, Stuck: []SideStuck{{ID: 7}}},
+		"asking": {Asking: 2, AskingIDs: []int64{1, 2}},
+	} {
+		l.Role, l.On, l.Queued = leader.Foreman, true, 3
+		n := &Board{man: testMan, Leaders: []SideLeader{l}, Features: []web.FeatureRow{{Name: "tasks"}}}
+
+		got := leaderRow(n, leader.Foreman, tasksRoute, "Tasks")
+		if got.Tone != features.ToneIdle || got.Sub != "" || len(got.Menu) != 1 ||
+			!reflect.DeepEqual(got.Signs, []features.SidebarSign{{Kind: features.SignQueued, Count: 3}}) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
 // A leader's row stands alone while its intake is off or its feature is not live; before the first items pass the block shows.
 func TestLeaderRowAlone(t *testing.T) {
 	t.Parallel()

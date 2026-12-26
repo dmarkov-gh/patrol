@@ -81,7 +81,7 @@ export function MiniBoard({ role, rows = [], to }: { role: string; rows?: MiniRo
       aria-label="Open the Board"
       data-miniboard
       data-flash={flash}
-      className="group relative mt-2 flex w-30 max-w-full flex-none flex-col gap-1 rounded-xl border border-line bg-bg/60 px-3 py-2 text-12 transition-[color,background-color,border-color,box-shadow] hover:border-accent/50 hover:bg-hover/60 focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:outline-none data-[flash]:ring-2 motion-reduce:transition-none phone:min-h-[44px] phone:w-full phone:flex-row phone:flex-wrap phone:items-center phone:gap-4"
+      className="group relative mt-2 flex w-30 max-w-full flex-none flex-col gap-1 rounded-xl border border-line bg-bg/60 px-3 py-2 text-12 transition-[color,background-color,border-color,box-shadow] hover:border-accent/50 hover:bg-hover/60 focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:outline-none data-[flash]:ring-2 motion-reduce:transition-none @max-[480px]:w-full @max-[480px]:flex-row @max-[480px]:flex-wrap @max-[480px]:items-center @max-[480px]:gap-4 phone:min-h-[44px] phone:w-full phone:flex-row phone:flex-wrap phone:items-center phone:gap-4"
     >
       <span className="text-10 font-semibold tracking-wide text-faint uppercase">Board</span>
       {any ? (
@@ -110,7 +110,7 @@ export function MiniBoard({ role, rows = [], to }: { role: string; rows?: MiniRo
       )}
       <span
         role="tooltip"
-        className="pointer-events-none absolute top-0 right-full z-30 mr-1 hidden w-max max-w-[80vw] flex-col gap-1 rounded-lg border border-line bg-panel p-2.5 text-meta shadow-lg shadow-black/30 group-hover:flex group-focus-visible:flex"
+        className="pointer-events-none absolute top-0 right-full z-30 mr-1 hidden w-max max-w-[80vw] flex-col gap-1 rounded-lg border border-line bg-panel p-2.5 text-meta shadow-lg shadow-black/30 group-hover:flex group-focus-visible:flex @max-[480px]:top-full @max-[480px]:right-auto @max-[480px]:left-0 @max-[480px]:mt-1 @max-[480px]:mr-0"
       >
         {rows.map(r => (
           <span key={r.label} className="flex flex-col">

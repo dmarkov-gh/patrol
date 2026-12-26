@@ -880,7 +880,7 @@ func TestPinOwnWidgetBroken(t *testing.T) {
 	off("sample")
 	want("turned off by you: sample")
 
-	if err := run(t, p, CmdPin, "patrol/feature/sample links 1x1 issues"); !errors.Is(err, errTarget) {
+	if err := run(t, p, CmdPin, "patrol/feature/sample links 1x1"); !errors.Is(err, errTarget) {
 		t.Errorf("pin of an off feature's own widget: %v, want %v", err, errTarget)
 	}
 
@@ -1098,10 +1098,7 @@ func TestPinsKeyedByPage(t *testing.T) {
 	p, _ := open(t)
 
 	mustRun(t, p, CmdPin, "patrol/feature/docker")
-	mustRun(t, p, CmdPin, "patrol/critters/designer member 1x1 issues")
-	mustRun(t, p, CmdPin, "patrol/critters/designer member 1x1 tasks")
-	mustRun(t, p, CmdPin, "patrol/feature/docker feature 1x1 issues")
-	mustRun(t, p, CmdPin, "patrol/feature/docker feature 2x1 task")
+	mustRun(t, p, CmdPin, "patrol/feature/docker feature 1x1 sidebar")
 
 	byPage := map[string][]string{}
 	for _, it := range view(t, p).Items {
@@ -1109,16 +1106,22 @@ func TestPinsKeyedByPage(t *testing.T) {
 	}
 
 	want := map[string][]string{
-		"patrol": {"patrol/feature/docker"},
-		"issues": {"patrol/critters/designer", "patrol/feature/docker"},
-		"tasks":  {"patrol/critters/designer"},
-		"task":   {"patrol/feature/docker"},
+		"patrol":  {"patrol/feature/docker"},
+		"sidebar": {"patrol/feature/docker"},
 	}
 	if !reflect.DeepEqual(byPage, want) {
 		t.Fatalf("pins by page = %v, want %v", byPage, want)
 	}
 
-	for _, arg := range []string{"patrol/feature/docker feature 1x1 issues", "patrol/feature/docker feature 1x1 nowhere"} {
+	for _, arg := range []string{
+		"patrol/feature/docker feature 1x1 patrol",
+		"patrol/feature/docker feature 1x1 sidebar",
+		"patrol/feature/bus feature 1x1 issues",
+		"patrol/feature/bus feature 1x1 tasks",
+		"patrol/feature/bus feature 1x1 reviews",
+		"patrol/feature/bus feature 1x1 task",
+		"patrol/feature/bus feature 1x1 nowhere",
+	} {
 		if err := run(t, p, CmdPin, arg); err == nil {
 			t.Errorf("pin %q was accepted", arg)
 		}
@@ -1168,13 +1171,13 @@ func TestPinOrderStaysOnItsPage(t *testing.T) {
 
 	p, _ := open(t)
 
-	mustRun(t, p, CmdPin, "patrol/feature/docker feature 1x1 issues")
-	mustRun(t, p, CmdPin, "patrol/feature/bus feature 1x1 tasks")
-	mustRun(t, p, CmdPin, "patrol/critters/designer member 1x1 issues")
-	mustRun(t, p, CmdPin, "patrol/critters/keeper member 1x1 tasks")
+	mustRun(t, p, CmdPin, "patrol/feature/docker")
+	mustRun(t, p, CmdPin, "patrol/feature/bus feature 1x1 sidebar")
+	mustRun(t, p, CmdPin, "patrol/critters/designer member 1x1")
+	mustRun(t, p, CmdPin, "patrol/feature/docker feature 1x1 sidebar")
 
 	items := view(t, p).Items
-	docker, bus, designer, keeper := items[0].ID, items[1].ID, items[2].ID, items[3].ID
+	docker, bus, designer, entry := items[0].ID, items[1].ID, items[2].ID, items[3].ID
 
 	mustRun(t, p, CmdPinOrder, itoa(designer)+" "+itoa(docker))
 
@@ -1183,8 +1186,8 @@ func TestPinOrderStaysOnItsPage(t *testing.T) {
 		got = append(got, it.ID)
 	}
 
-	if want := []int64{designer, bus, docker, keeper}; !slices.Equal(got, want) {
-		t.Fatalf("order = %v, want %v: the tasks page keeps its places", got, want)
+	if want := []int64{designer, bus, docker, entry}; !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v: the sidebar keeps its places", got, want)
 	}
 
 	for _, arg := range []string{itoa(designer), itoa(designer) + " " + itoa(docker) + " " + itoa(bus), itoa(bus) + " " + itoa(docker)} {

@@ -57,6 +57,13 @@ const run = (id: number, result?: string): Run => ({
 // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
 const part = (id: number) => ({ id }) as unknown as ItemView
 
+const opened = (id: number) =>
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+  ({ id, attempt: 1, steps: [{ attempt: 1, step: 'code' }] }) as unknown as ItemView
+
+// eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+const task = (p: ItemView) => ({ key: 'A-1', parts: [p] }) as unknown as NonNullable<Board['tasks']>[number]
+
 // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
 const issue = (id: number) => ({ id }) as unknown as IssueRow
 
@@ -114,9 +121,17 @@ describe('navMark', () => {
     expect(navMark(testBoard({ jobs: [job('a', { state: 'running' })] }), 'patrol').now).toBe('busy')
     expect(navMark(testBoard({ jobs: [job('a', { state: 'error' })] }), 'patrol').now).toBe('sleep')
     const busy = (x: Partial<LeaderCard>) => navMark(testBoard({ leaders: [leader('foreman', x)] }), 'tasks').now
-    expect(busy({ busy: 1 })).toBe('busy')
+    expect(busy({ busy: 1 })).toBe('sleep')
     expect(busy({ running: true })).toBe('busy')
     expect(busy({})).toBe('sleep')
+    const open = opened(1)
+    const at = (x: Partial<Board>, id = 'tasks') => navMark(testBoard(x), id).now
+    expect(at({ leaders: [leader('foreman')], tasks: [task(open)] })).toBe('busy')
+    const planner: SessionRow = { name: 'A-1', kind: 'planner', state: 'running', busy: true }
+    expect(at({ leaders: [leader('foreman')], sessions: [planner] })).toBe('busy')
+    expect(at({ leaders: [leader('inspector', { busy: 1 })] }, 'reviews')).toBe('sleep')
+    expect(at({ leaders: [leader('inspector', { cards: [open] })] }, 'reviews')).toBe('busy')
+    expect(at({ leaders: [leader('steward', { busy: 1 })] }, 'issues')).toBe('busy')
     expect(navMark(testBoard(), 'patrol', 'fail').now).toBe('fail')
   })
 })
@@ -314,7 +329,7 @@ describe('useNavNow', () => {
   }
 
   it('agrees with the nav tab: busy from the board, the flash over it, sleep with no board', () => {
-    const busy = testBoard({ leaders: [leader('foreman', { busy: 1 })], jobs: [job('a', { state: 'running' })] })
+    const busy = testBoard({ leaders: [leader('foreman', { running: true })], jobs: [job('a', { state: 'running' })] })
     expect(nav(busy, {})('tasks')).toBe(navMark(busy, 'tasks').now)
     expect(nav(busy, {})('tasks')).toBe('busy')
     expect(nav(busy, {})('patrol')).toBe('busy')

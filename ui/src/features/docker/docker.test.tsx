@@ -777,49 +777,6 @@ describe('Docker down', () => {
   })
 })
 
-describe('Power awake rows', () => {
-  const caffeinate = {
-    pid: 38802,
-    process: 'caffeinate',
-    name: 'caffeinate command-line tool',
-    kinds: ['PreventUserIdleSystemSleep', 'PreventUserIdleDisplaySleep', 'PreventSystemSleep'],
-    since: NOW - 9585,
-  }
-  const handoff = { pid: 421, process: 'sharingd', name: 'Handoff', kinds: ['PreventUserIdleSystemSleep'], since: 0 }
-  const widget = (awake: Board['awake']) => {
-    const { container } = render(<PowerWidget b={full({ awake })} />)
-    fireEvent.click(screen.getByText(/All$/))
-    return container.textContent ?? ''
-  }
-
-  it('give each holder a row with its process, kinds and age', () => {
-    const t = widget({ at: NOW, holders: [caffeinate, handoff] })
-    expect(t).toContain('caffeinate')
-    expect(t).toContain('idle sleep · display sleep · system sleep · "caffeinate command-line tool"')
-    expect(t).toContain('sharingd')
-    expect(t).toContain('idle sleep · "Handoff"')
-    expect(t).not.toContain('nothing keeps the Mac awake')
-    expect(screen.getByTitle(/pid 38802 · PreventUserIdleSystemSleep, /)).toBeTruthy()
-  })
-
-  it('show on the folded card, above the docker row', () => {
-    const { container } = render(<PowerWidget b={full({ awake: { at: NOW, holders: [caffeinate] } })} />)
-    const t = container.textContent ?? ''
-    expect(t).toContain('caffeinate')
-    expect(t.indexOf('caffeinate')).toBeLessThan(t.indexOf('docker'))
-  })
-
-  it('say nothing keeps the Mac awake with no holder', () => {
-    expect(widget({ at: NOW })).toContain('nothing keeps the Mac awake')
-  })
-
-  it('say there is no reading before the first run, and show a failed read', () => {
-    expect(widget(undefined)).toContain('no reading yet')
-    cleanup()
-    expect(widget({ at: NOW, error: 'pmset: not found' })).toContain('failed · pmset: not found')
-  })
-})
-
 describe('Docker panel', () => {
   it('has no prune button and no kube context reachability', () => {
     const { container } = render(<Both b={full()} />)

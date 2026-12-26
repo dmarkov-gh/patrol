@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { Command } from 'cmdk'
 import { useEffect } from 'react'
 
+import { agentName } from '../lib/names'
 import { useShortWindow } from '../lib/route'
 import { keyHintsOn } from './hooks'
 import { NAV, navLabel } from './nav'
@@ -31,20 +32,29 @@ const HEADER_KEYS: [string, string][] = [
   ['esc', 'Back to where the walk began'],
 ]
 
+// The keys of an open viewer of grouped shots, which leave the page's own behind it.
+const VIEWER_KEYS: [string, string][] = [
+  ['← →', 'Previous / next file'],
+  ['1 – 9', 'The variant'],
+  ['S', 'Side by side'],
+  ['V / W', 'Next view / width'],
+  ['Esc', 'Close the viewer'],
+]
+
 const UP = 'Close or clear, else one level up'
 
 const BLOCK_KEYS: [string, string][] = [
   ['c', 'Go to the crew'],
   ['↑ ↓ ← →', 'Nearest block on that side, inside a block the nearest control or agent'],
   ['Enter', 'Go inside the block; there: press, open or turn what is selected'],
-  ['Space', 'Actions of the hero or an agent, settings of the crew; presses nothing'],
+  ['Space', 'Actions of the hero or an agent; presses nothing'],
   ['Esc', 'From inside a block to its frame, from the page to the list'],
 ]
 
 // The panel of the spots or the crew a folded hero opens.
 const PANEL_KEYS: [string, string][] = [
   ['Enter', 'On +N of the spots or the crew: open their panel'],
-  ['Space o', 'On the frame of the folded hero or its crew: open the panel'],
+  ['Space Enter', 'On the frame of the folded hero or its crew: open the panel'],
   ['↑ ↓ ← →', 'In the panel: the nearest one on that side'],
   ['Enter', 'In the panel: open the spot or the agent'],
   ['Space', 'In the panel: actions or details; presses nothing'],
@@ -54,7 +64,7 @@ const PANEL_KEYS: [string, string][] = [
 // The keys of a page without a desk.
 const SUB_BLOCK_KEYS: [string, string][] = [
   ...BLOCK_KEYS.filter(([key]) => key !== 'Space' && key !== 'Esc'),
-  ['Space', 'Actions of the block and the page, settings of the crew; presses nothing'],
+  ['Space', 'Actions of the block and the page; presses nothing'],
   ['⇧ + arrow', 'In the pins edit mode: move the selected widget'],
   [':', 'All actions'],
   ['Esc', 'From inside a block to its frame, from the frame to the section'],
@@ -69,11 +79,13 @@ const DESK_KEYS: [string, string][] = [
   ['Esc', 'One level up: record to list'],
   ['[ / ]', 'Previous / next view'],
   ['=', 'The views that do not fit'],
+  ['1 – 4', 'This page’s key again: the first row of its first view'],
 ]
 
 const RECORD_KEYS: [string, string][] = [
   ['w', 'The now tab'],
   ['d', 'The diff tab, or back to now'],
+  ['o', 'Widen the record, or fold it back'],
   ['x', 'Stop what runs, on the second press'],
 ]
 
@@ -84,24 +96,38 @@ const NEXT_KEYS: [string, string][] = [
   ['h', 'Drop the focused Next item, twice for a rollout item'],
 ]
 
-const DESK_PAGE_KEYS: Record<DeskPage, [string, string][]> = {
+// A key and what it does; a function names an agent once the names are loaded.
+type KeyRow = [ReactNode, string | (() => string)]
+
+const KEEP_KEY: KeyRow = ['i', () => `Keep the question: ${agentName('deputy')} stays out`]
+
+const BANTER_KEY: KeyRow = ['b', 'Banter: open its column, Enter writes']
+
+const DESK_PAGE_KEYS: Record<DeskPage, KeyRow[]> = {
   tasks: [
+    BANTER_KEY,
     ...RECORD_KEYS,
     ...NEXT_KEYS,
-    ['e', 'Group Jira tasks by epic'],
+    ['e', 'On the jira tab: group tasks by epic'],
     ['a', 'Start the epic’s ready tasks'],
     ['n', 'Start a chat or a command'],
     HEALTH_KEY,
   ],
   issues: [
+    BANTER_KEY,
     ...RECORD_KEYS,
-    ['p', 'The deputy'],
-    ['n', 'New issue'],
-    ['n', 'In the deputy view: a new rule of yours'],
-    ['x', 'In the deputy view: delete your rule, on the second press'],
+    KEEP_KEY,
+    ['e', 'On the issues tab: open or closed'],
+    ['g', 'The plan of the issue'],
+    ['f', 'On a Land ask’s findings: Fix all'],
+    ['Enter', 'On a finding: turn Fix and Accept'],
+    ['n', 'On the issues tab: new issue'],
+    ['s', 'In the deputy view: summarize what happened'],
+    ['e', 'On an unread summary: mark it read'],
     HEALTH_KEY,
   ],
   reviews: [
+    BANTER_KEY,
     ...RECORD_KEYS,
     [', .', 'In the diff tab: previous / next file'],
     ['f', 'Findings: the next severity, Enter picks it'],
@@ -109,12 +135,18 @@ const DESK_PAGE_KEYS: Record<DeskPage, [string, string][]> = {
     HEALTH_KEY,
   ],
   patrol: [
-    ['x', 'Dismiss the row, unpin a pin'],
+    ['e', 'On the engine tab: engine or runtime'],
+    ['Enter', 'On an engine row: open the feature’s columns; on Captures: into the list, then open a capture'],
+    ['Enter', 'On an activity row: to its first entry; on an entry: open its record'],
+    ['x', 'Dismiss the row, unpin a pin, turn a feature off or on, cancel a delivery or a subscription'],
+    ['/', 'In the entries of Events and Calls: the list’s own field'],
     ['a', 'Ask the mechanic about a Garage row'],
     ['s', 'Mark all seen in Garage, the next size of a pin'],
     ['⇧↑ / ⇧↓', 'Move a pin'],
+    ['o', 'Garage, Engine, Runtime, Instructions, Pins, an activity list: widen, or fold back'],
     ['n', 'Instructions: new instruction'],
-    ['g', 'Critters: gallery or list'],
+    ['g', 'Critters: gallery or list; Config: all values or those set in the file; Engine: list or scheme'],
+    ['p', 'Update the plugin marketplaces'],
   ],
 }
 
@@ -136,9 +168,33 @@ const COLUMN_KEYS: [string, string][] = [
 
 const FOLD_KEY: [string, string] = ['z', 'Fold or unfold the hero']
 
-// The keys of each path of columns: from Critters to an agent's content, from a feature to a job's run, from a task to
-// a part's diff.
-const PATH_KEYS: Record<'critters' | 'feature' | 'task', [string, string][]> = {
+const WIDEN_KEY: [string, string] = ['o', 'Widen the block, or fold it back']
+
+const FILES_KEY: [string, string] = [', .', 'In a diff: previous / next file']
+
+export type PathName = 'critters' | 'plans' | 'settings' | 'config' | 'feature' | 'task' | 'issue' | 'review'
+
+// The keys of each path of columns: Critters to an agent's content, Plans to an item, Settings to a section, Config to
+// a group's keys, a feature to a job's run, a task to a part's diff, an issue or a review to a step's run.
+const PATH_KEYS: Record<PathName, KeyRow[]> = {
+  config: [
+    ...COLUMN_KEYS,
+    ['Enter', 'On a key: unfold the whole value, or fold it back'],
+    ['e', 'On an editable key: edit its value, Enter saves'],
+    ['x', 'On an editable key: remove it from the file, on the second press'],
+    ['g', 'All values, or only those set in the file'],
+    ['/', 'Find a key in every group'],
+    WIDEN_KEY,
+    FOLD_KEY,
+  ],
+  settings: [
+    ...COLUMN_KEYS,
+    ['Enter', 'On a setting: the next value; Turn off on the second press'],
+    ['/', 'Find a setting or a feature'],
+    WIDEN_KEY,
+    FOLD_KEY,
+  ],
+  plans: [...COLUMN_KEYS, FOLD_KEY],
   critters: [
     ...COLUMN_KEYS,
     ['g', 'Critters: gallery or list'],
@@ -150,31 +206,64 @@ const PATH_KEYS: Record<'critters' | 'feature' | 'task', [string, string][]> = {
   ],
   feature: [
     ...COLUMN_KEYS,
-    ['r', 'Refresh the job'],
+    ['r', 'Refresh the job; on a repo card, sync the checkout'],
     ['x', 'Turn the feature off, on the second press, or on'],
-    ['o', 'Open the record of the run'],
+    WIDEN_KEY,
     ['p', 'Update the plugin marketplaces'],
+    ['s', 'Stop the running query, on the second press; in the repo list, the Sync filter'],
+    ['g', 'In the repo list, the Kind filter'],
+    ['/', 'In the repo list or a card, find a repo by name or tag'],
+    ['w', 'Close the kept access'],
     FOLD_KEY,
   ],
-  task: [...COLUMN_KEYS, ['d', 'The part’s diff'], [', .', 'In a diff: previous / next file'], ...NEXT_KEYS, FOLD_KEY],
+  task: [
+    ...COLUMN_KEYS,
+    WIDEN_KEY,
+    ['v', 'The activity'],
+    ['w', 'What waits now'],
+    ['d', 'The part’s diff'],
+    FILES_KEY,
+    ...NEXT_KEYS,
+    FOLD_KEY,
+  ],
+  issue: [
+    ...COLUMN_KEYS,
+    WIDEN_KEY,
+    ['v', 'The activity'],
+    ['d', 'The diff'],
+    KEEP_KEY,
+    FILES_KEY,
+    ['g', 'The plan of the issue'],
+    ['f', 'On a Land ask’s findings: Fix all'],
+    ['x', 'Stop what runs, on the second press'],
+    FOLD_KEY,
+  ],
+  review: [
+    ...COLUMN_KEYS,
+    WIDEN_KEY,
+    ['v', 'The activity'],
+    ['d', 'The diff'],
+    FILES_KEY,
+    ['f', 'The findings; there the next severity, Enter picks'],
+    ['x', 'Stop what runs, on the second press'],
+    FOLD_KEY,
+  ],
 }
 
-const DESK_OWN = new Set(['j / k', '⇧J / ⇧K', 'Enter', 'Esc', '/'])
+const DESK_OWN = new Set(['j / k', '⇧J / ⇧K', 'Enter', 'o', 'Esc', '/'])
 
 const HINT_KEYS: [string, string][] = [
   ['hold ⌥', 'Show keys on the page'],
   ['⌥⇧ + letter', 'Open the block'],
 ]
 
-type KeyRow = [ReactNode, string]
-
 function Keys({ keys }: { keys: KeyRow[] }) {
   return (
-    <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-body">
+    <dl className="text-body">
       {keys.map(([key, what], n) => (
-        <div key={n} className="contents">
+        <div key={n} className="grid break-inside-avoid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 pb-1.5">
           <dt className="min-w-0 font-mono whitespace-nowrap text-mute">{key}</dt>
-          <dd className="break-words">{what}</dd>
+          <dd className="break-words">{typeof what === 'function' ? what() : what}</dd>
         </div>
       ))}
     </dl>
@@ -183,9 +272,13 @@ function Keys({ keys }: { keys: KeyRow[] }) {
 
 export function KeySection({ title, keys }: { title: string; keys: KeyRow[] }) {
   return (
-    <section className="mt-3 border-t border-line pt-3">
-      <h2 className="mb-1.5 text-12 text-mute">{title}</h2>
-      <Keys keys={keys} />
+    <section>
+      {/* One box, so a column never ends on the title: WebKit ignores `break-after: avoid`. */}
+      <div className="break-inside-avoid">
+        <h2 className="my-1.5 border-t border-line pt-3 text-12 text-mute">{title}</h2>
+        <Keys keys={keys.slice(0, 1)} />
+      </div>
+      <Keys keys={keys.slice(1)} />
     </section>
   )
 }
@@ -194,14 +287,16 @@ type KeyListProps = {
   open: boolean
   setOpen: (o: boolean) => void
   desk?: DeskPage | false // the page whose desk is open: its keys, which the page's own rows and filter give way to
-  path?: keyof typeof PATH_KEYS // the page is drawn as columns, whose keys take the place of the page's
+  path?: PathName // the page is drawn as columns, whose keys take the place of the page's
   bridge?: boolean // the header's keys
   main?: boolean // the keys of the page blocks
   children?: ReactNode // the page's actions
 }
 
 export function KeyList({ open, setOpen, desk, path, bridge, main, children }: KeyListProps) {
-  const own = desk || path ? KEYS.filter(([key]) => !DESK_OWN.has(key)) : KEYS
+  const shared = desk || path ? KEYS.filter(([key]) => !DESK_OWN.has(key)) : KEYS
+  // In Bridge `o` only widens.
+  const own = bridge ? shared.filter(([key]) => key !== 'o') : shared
   const named = (key: string, what: string) => {
     if (main && key === 'Esc') return UP
     return main && !desk && !path && key === '/' ? 'Find on the page' : what
@@ -209,7 +304,7 @@ export function KeyList({ open, setOpen, desk, path, bridge, main, children }: K
   const page = [...own.map(([key, what]): [string, string] => [key, named(key, what)]), ...(bridge ? HEADER_KEYS : [])]
   const keys = keyHintsOn() ? [...page, ...HINT_KEYS] : page
   const short = useShortWindow()
-  const foldable = (all: [string, string][]) => (short ? all.filter(([key]) => key !== 'z') : all)
+  const foldable = (all: KeyRow[]) => (short ? all.filter(([key]) => key !== 'z') : all)
   const blocks = desk || path ? [...BLOCK_KEYS, ...PANEL_KEYS] : SUB_BLOCK_KEYS
   useEffect(() => {
     if (!open) return
@@ -220,19 +315,30 @@ export function KeyList({ open, setOpen, desk, path, bridge, main, children }: K
         if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true })
       })
   }, [open])
+  const viewer = open && document.querySelector('[data-viewer]')
+  const size =
+    bridge && !viewer ? 'max-h-[85vh] w-[min(80rem,calc(100vw-3rem))]' : 'max-h-[80vh] w-[min(22rem,calc(100vw-1rem))]'
   return (
     <Command.Dialog
       open={open}
       onOpenChange={setOpen}
       label="Keyboard keys"
       overlayClassName="fixed inset-0 z-50 bg-black/30 backdrop-blur-[2px]"
-      contentClassName="fixed top-[10vh] left-1/2 z-50 max-h-[80vh] overflow-y-auto w-[min(22rem,calc(100vw-1rem))] -translate-x-1/2 rounded-xl border border-line bg-panel p-4 shadow-2xl shadow-black/20"
+      contentClassName={`fixed top-[10vh] left-1/2 z-50 overflow-y-auto ${size} -translate-x-1/2 rounded-xl border border-line bg-panel px-4 pt-4 pb-2.5 shadow-2xl shadow-black/20`}
     >
-      <Keys keys={keys} />
-      {main && <KeySection title="Blocks" keys={blocks} />}
-      {desk && <KeySection title="Desk" keys={[...DESK_KEYS, ...DESK_PAGE_KEYS[desk], ...foldable(DESK_MORE_KEYS)]} />}
-      {path && <KeySection title="Columns" keys={foldable(PATH_KEYS[path])} />}
-      {children}
+      {viewer ? (
+        <Keys keys={VIEWER_KEYS} />
+      ) : (
+        <div className="columns-[22rem] gap-10 [column-rule:1px_solid_var(--color-line)]">
+          <Keys keys={keys} />
+          {main && <KeySection title="Blocks" keys={blocks} />}
+          {desk && (
+            <KeySection title="Desk" keys={[...DESK_KEYS, ...DESK_PAGE_KEYS[desk], ...foldable(DESK_MORE_KEYS)]} />
+          )}
+          {path && <KeySection title="Columns" keys={foldable(PATH_KEYS[path])} />}
+          {children}
+        </div>
+      )}
     </Command.Dialog>
   )
 }

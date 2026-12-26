@@ -205,12 +205,8 @@ func (ms *Messages) AnswerUserComments(ctx context.Context, run *area.Run) {
 	}
 }
 
-// ReleaseMessages queues the messages of a message run that gave no answer again; one that failed twice raises a board alert.
+// ReleaseMessages queues the messages of a run that gave no answer again; one that failed twice raises a board alert.
 func (ms *Messages) ReleaseMessages(ctx context.Context, run *area.Run) {
-	if run.Kind != area.KindMessage {
-		return
-	}
-
 	var notBefore int64
 	if area.APIFailed(ms.h.AreaLog(run)) {
 		notBefore = time.Now().Add(cmp.Or(ms.h.LimitGrace(), engine.LimitGrace)).Unix()

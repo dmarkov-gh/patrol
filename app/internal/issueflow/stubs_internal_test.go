@@ -1217,7 +1217,7 @@ func reviewRunner(t *testing.T, level string) (*Runner, *fakeSessions, *fakeRevi
 
 	r, f, root := newRunner(t)
 	fr := &fakeReviewer{dir: root, head: git(t, root, "rev-parse", "HEAD")}
-	stub(r).reviewer, r.KindSlots[tracker.KindReview] = fr, 2
+	stub(r).reviewer, r.Running().Slots[tracker.KindReview] = fr, 2
 	stub(r).match = func(context.Context, *tracker.Item) (string, bool) { return level, true }
 	f.answers[tracker.RoleEditor] = editorWith(f, func(s string) string { return s })
 

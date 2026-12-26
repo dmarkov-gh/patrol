@@ -1,7 +1,7 @@
 export { PatrolHero } from '../features/app'
 export { usePatrolStage } from '../features/app'
 export { StewardHero } from '../features/issues'
-export { InboxSpot, OutsideSpot } from '../features/issues'
+export { deputySpot, InboxSpot, OutsideSpot } from '../features/issues'
 export { tasksStage } from '../features/tasks'
 export { useTaskStage } from '../features/tasks'
 export { demoState, PATROL_ACTS, PatrolDemo, QueryDemo, STEWARD_ACTS, TilesDemo, VIEW_DEMOS } from '../fixtures/demo'

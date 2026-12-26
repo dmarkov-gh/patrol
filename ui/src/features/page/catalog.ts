@@ -117,7 +117,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         covers: ['CommandErrors', 'ServerCmd'],
       },
       { name: 'Cmd · solid', note: 'one solid primary per row at most' },
-      { name: 'Cmd · tone you', note: 'Apply arms in you' },
+      { name: 'Cmd · tone you', note: 'the second press keeps the action’s tone; untoned: you when safe, else fail' },
       {
         name: 'Cmd · frozen step',
         note: 'a held item or part: a Frozen line with the step it waits to start, text only; its task or item has the run control',
@@ -278,7 +278,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'ListDetail',
-        note: 'a record list with its record beside it: the list full width until a row is picked, then a 34rem list column and the record on the right in Bridge; the picked row has a left accent, ↑/↓ move and Esc clears the pick, the pick is the hash anchor, a record gone from the list shows deleted; Lookout draws the list only',
+        note: 'a record list with its record beside it: the list full width until a row is picked, then a 34rem list column and the record on the right in Bridge; the picked row has a left accent, ↑/↓ move and Esc clears the pick, the pick is the hash anchor, a record gone from the list shows deleted; in a desk both columns scroll inside its record, the keys are the desk’s, Esc closes the record onto its row and the pick is written on the list’s own address; Lookout draws the list only',
         covers: ['PickHint', 'PaneHead', 'RecordDeleted', 'RecordPane'],
       },
       {
@@ -291,7 +291,10 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
     id: 'documents',
     title: 'Documents',
     items: [
-      { name: 'Viewer', note: 'an overlay over attachments: step, zoom an image, Esc closes' },
+      {
+        name: 'Viewer',
+        note: 'an overlay over attachments: step or swipe, zoom an image, Esc closes; shots of one view switch variants, stand side by side and pick a view and width',
+      },
       {
         name: 'DiffView',
         note: 'a branch’s diff at full width: a file tree beside the cards, bare inside a row, a file list in the panel, DiffPane in the wide tab',
@@ -362,7 +365,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       {
         name: 'Talk spot',
         note: 'a call to patrol, its answer or refusal, a message in; older lines when the spot is tall',
-        covers: ['TalkSpot'],
+        covers: ['TalkSpot', 'DoerTalk'],
       },
       { name: 'CISpot', note: 'failed pipelines as chips, else the running ones' },
       {
@@ -393,7 +396,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'IssueDesk',
-        note: 'the Issues page in Bridge under its hero, on the shared desk: the views open, closed and runs, the picked issue with its question, texts, diff and feed; a question the designer’s chat holds, a Start that is off with its reason, a pull request to take, empty groups',
+        note: 'the Issues page in Bridge under its hero, on the shared desk: the views issues (modes open and closed under the tabs), log and deputy, the picked issue with its question, texts, diff and feed; a question the designer’s chat holds, a Start that is off with its reason, a pull request to take, empty groups',
       },
       {
         name: 'Lanes',
@@ -402,7 +405,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       {
         name: 'IssueCard',
         note: 'an issue’s page: the four-line head (crumbs and buttons, the whole title, one-line chips with the info popover, the stepper with its facts), the hero with the critter and Talk, your move, links under the head to its Filed, Groom and Patch note texts, which stand in the banter at their time (no Groom or Patch note box), feed with its authors; one that is gone. Its comment form at every ask: plan, triage, groom, mockup, mockup only, mockup with the designer’s chat open (answers inert), cap, wontfix, land with the reload switch absent, off and on; a plain comment in work; Follow up once done; a waiting issue with a stored decision: its reason and age as the hero’s act line, cut to one line with the full reason on hover; in two columns at wide',
-        covers: ['Name', 'Who', 'Event', 'CommentView', 'Bullets', 'CommentBox'],
+        covers: ['Name', 'Who', 'Event', 'CommentView', 'Bullets', 'CommentBox', 'IssueColumnHead', 'IssueNow'],
       },
       {
         name: 'IssueLine',
@@ -416,8 +419,8 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'Stepper',
-        note: 'an issue’s stages: done, at, asks you, failed, stuck, skipped; compact inline',
-        covers: ['StageMark'],
+        note: 'an issue’s stages: done, at, asks you, judged by the deputy (its hat), failed, stuck, skipped; compact inline',
+        covers: ['StageMark', 'DeputyMark', 'DeputyDue'],
       },
       {
         name: 'IssueActions',
@@ -465,7 +468,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
     items: [
       {
         name: 'ReviewDesk',
-        note: 'the Reviews page in Bridge under its hero, on the shared desk: the views open, closed and runs, the picked review with its question, findings, steps, diff and feed; a pick ready to post, one with nothing picked and Post off, a Chat that is off with its reason, empty groups',
+        note: 'the Reviews page in Bridge under its hero, on the shared desk: the views open, closed and log, the picked review with its question, findings, steps, diff and feed; a pick ready to post, one with nothing picked and Post off, a Chat that is off with its reason, empty groups',
       },
       { name: 'Rules', note: 'the inspector’s rules, a broken one in fail, and the form to add one' },
       { name: 'RuleLine', note: 'a rule: who it takes, its level, how many it matched' },
@@ -486,7 +489,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       {
         name: 'ReviewPage',
         note: 'a review’s page: the shared head (crumbs, ref, run toggle, Open MR and ⋯; the whole title; chips; the stage track with totals; the links line), the hero without a title line in the panel, pick, findings, activity, then the Banter with the MR description, Summary, Posted and Verdict blocks; the skeleton while it loads; its chat: none, open, Close armed, Chat inert while a step runs; the pick with What to look at again, Review again and Post nothing, and with Post nothing alone; a waiting review with a stored decision: its reason and age as the hero’s act line, cut to one line with the full reason on hover',
-        covers: ['ItemHead', 'PickBox', 'ItemHero', 'DecidedLine', 'TextBlock'],
+        covers: ['ItemHead', 'PickBox', 'ItemHero', 'DecidedLine', 'TextBlock', 'ReviewColumnHead', 'ReviewNow'],
       },
     ],
   },
@@ -562,7 +565,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
     items: [
       {
         name: 'Desk',
-        note: 'the Tasks page in Bridge under its hero: the views jira, local, research and runs, their amber counts, Jira grouped by epic, the picked record with its question, parts, diff and feed, its actions in a menu, the launcher; empty groups, an armed Enter, a failed command, the footer’s no action here, the find field',
+        note: 'the Tasks page in Bridge under its hero: the views jira, local, research and log, their amber counts, Jira grouped by epic, the picked record with its question, parts, diff and feed, its actions in a menu, the launcher; empty groups, an armed Enter, a failed command, the footer’s no action here, the find field',
         covers: [
           'DeskFrame',
           'DeskTabs',
@@ -570,6 +573,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
           'DeskKeyButton',
           'DeskPane',
           'DeskRow',
+          'Ahead',
           'DeskMeter',
           'DeskFooter',
           'DeskMenu',
@@ -632,7 +636,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'PatrolDesk',
-        note: 'the Patrol page in Bridge under its hero, on the shared desk: the views home (Pages, Notices, Garage, Engine), engine (Features, Runtime) and activity, the picked row with its actions and feed; each of Pages picked: every pin as a widget or none pinned, the Instructions list, the Critters list; no problem, Pages at the bottom, a long Garage',
+        note: 'the Patrol page in Bridge under its hero, on the shared desk: the views home (Garage, Pages, Notices), engine or runtime by `e` and activity, the picked row with its actions and feed; engine is the features, those not ready first, with the picked one’s first column, or the scheme by `g`; runtime is eight rows, each with its own part; each of Pages picked: every pin as a widget, the Instructions list, the Critters list; a row of activity picked: its whole list with the filters; no problem, Pages at the bottom, a long Garage',
       },
     ],
   },
@@ -753,6 +757,10 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         note: 'each account’s windows against its threshold, the work a rejected limit holds',
       },
       {
+        name: 'HuntPanel',
+        note: 'the mechanic’s bug hunt: the running or failed one or the next, the packages checked and not checked',
+      },
+      {
         name: 'PatrolSection',
         note: 'Patrol’s pages: the repos, one repo, the config, the instructions',
       },
@@ -800,10 +808,6 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
         covers: ['top', 'bottom', 'folded', 'static', 'edit mode', 'empty block', 'PinBoundary'],
       },
       {
-        name: 'PagePins',
-        note: 'the Pins block of a leader page or the task page: only the pins made for that page, the grid and edit mode of Patrol’s block without its Place and Fold, nothing drawn while the page has no pin',
-      },
-      {
         name: 'PinsWidget',
         note: 'the expanded Pins block: a grid of 6 columns, every pin, the collapse icon; edit mode with the selection, size picker, drag and arrows',
       },
@@ -821,7 +825,7 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'PinCatalog',
-        note: 'the Pins section of a feature page and a member page: its widgets in one grid like the Pins block; a click opens the selected widget’s name, size select, page select and Pin icon (disabled when already pinned), no trash',
+        note: 'the Pins section of a feature page and a member page: its widgets in one grid like the Pins block; a click opens the selected widget’s name, size select and Pin icon (disabled when already pinned), no trash',
       },
       { name: 'PinsSkeleton', note: 'the loading block at a fixed height' },
     ],
@@ -837,7 +841,8 @@ export const CONTROL_SECTIONS: { id: string; title: string; items: Named[] }[] =
       },
       {
         name: 'Columns',
-        note: 'a path through nested lists: the first list and what its row opens, passed columns as spines, a content last, dimmed what a spine closes',
+        note: 'a path through nested lists: the first list and what its row opens, passed columns as spines, a content last, dimmed what a spine closes; with `widens`, `o` spreads the last one over the rest and folds it back; a content’s `foot` stands under what scrolls, and with `marks` its record rows have an Enter and actions of their own',
+        covers: ['Spine'],
       },
       { name: 'FeatureCrew', note: 'every member of a feature with its actions, then what runs now' },
       { name: 'MemberPage', note: 'a member’s page from the roster and the board; No such member' },
@@ -930,10 +935,7 @@ export const HERO_ITEMS: Named[] = [
   hero('Long state', 'a long state cut to one line with its tip, the title and two icon buttons kept at 430'),
   hero('Long act line', 'an act line of many #IDs and a wait on you'),
   hero('Long spots', 'spots and says with long text, cut where they must'),
-  hero(
-    'Helper tiles',
-    'crew in pets, list and mini modes, by the fixture: nobody, long names, a failing and an asking helper',
-  ),
+  hero('Helper tiles', 'crew as critter heads, by the fixture: nobody, long names, a failing and an asking helper'),
 ]
 
 export type Shape = 'box' | 'dot' | 'bar' | 'ring' | 'stripes'
@@ -964,6 +966,8 @@ export const KEYFRAMES: Keyframe[] = [
   { name: 'shimmer', note: 'a skeleton while loading', shape: 'bar', timing: '1.4s infinite' },
   { name: 'armed-run', note: 'the stripes of an armed control', shape: 'stripes', timing: '.8s linear infinite' },
   { name: 'board-idle', note: 'the mini board’s idle border blink', shape: 'ring', timing: '10s steps(1) infinite' },
+  { name: 'deputy-rock', note: 'the deputy’s hat while it judges', shape: 'box', timing: '1.8s ease-in-out infinite' },
+  { name: 'deputy-due', note: 'the time left before the deputy takes a question', shape: 'ring', timing: '60s linear' },
   { name: 'pop', note: 'tips and menus entrance', shape: 'box', timing: '.12s ease-out' },
   { name: 'enter', note: 'a page entering', shape: 'box', timing: '.18s ease-out' },
   { name: 'expand', note: 'an expanded block opening', shape: 'box', timing: '.18s cubic-bezier(.2,.8,.2,1)' },

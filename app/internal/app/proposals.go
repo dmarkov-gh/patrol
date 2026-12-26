@@ -48,14 +48,9 @@ func effectiveSettings(data []byte) (map[string]string, error) {
 		return nil, err
 	}
 
-	v, err := ConfigViewOf(y)
+	sh, err := readShared(y, os.Stderr)
 	if err != nil {
 		return nil, err
-	}
-
-	out := map[string]string{}
-	for _, s := range patrol.Settings(v) {
-		out[s.Section+"."+s.Key] = s.Value
 	}
 
 	secs, err := readSections(y)
@@ -63,14 +58,25 @@ func effectiveSettings(data []byte) (map[string]string, error) {
 		return nil, err
 	}
 
+	// The values only: ConfigViewOf also reads the whole config of an empty document to mark them.
+	out := map[string]string{}
+	for _, s := range patrol.Settings(View(y.Path, y.Data, effective(sh, secs), nil)) {
+		out[s.Section+"."+s.Key] = s.Value
+	}
+
 	// The view holds 0 or no row where the queue takes its default.
-	out["issues.parallel"] = strconv.Itoa(secs.patrol.Issues.Slots())
+	out["issues.budget"] = strconv.Itoa(secs.patrol.Issues.BudgetPercent())
 	out["issues.steps.land.batch"] = strconv.Itoa(secs.patrol.Issues.LandBatch())
+
+	for _, step := range []string{tracker.StepTriage, tracker.StepGroom} {
+		out["issues.steps."+step+".slot"] = strconv.FormatBool(secs.patrol.Issues.TakesSlot(step))
+	}
 
 	return out, nil
 }
 
-// subscribeRecommender has the agent told to read its setting again, ReadAfter after the start that runs the new value.
+// subscribeRecommender has the agent told to read its setting again, ReadAfter after the config.changed of the new value:
+// a live key's at once, another's at the next start.
 func subscribeRecommender(ctx context.Context, tx *sql.Tx, p *proposal.Proposal, old string) error {
 	r := p.Recommendation
 	if r == nil {
@@ -83,7 +89,7 @@ func subscribeRecommender(ctx context.Context, tx *sql.Tx, p *proposal.Proposal,
 	}
 
 	back := "recommend " + old + " again in `settings`"
-	if _, bad := config.Canonical(p.Setting, old); bad != nil {
+	if _, bad := config.Scalar(old); bad != nil {
 		back = "the key had no limit and `settings` cannot remove it: recommend a higher value, or file an issue to remove the key"
 	}
 

@@ -3,17 +3,24 @@ package patrol
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"patrol/internal/bus"
 	"patrol/internal/config"
 	"patrol/internal/dashboard"
+	"patrol/internal/journal"
+	"patrol/internal/leader"
 	"patrol/internal/paths"
+	"patrol/internal/queue"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
@@ -214,6 +221,214 @@ func TestStartEndsOvertakenAdvice(t *testing.T) {
 	w.edit("9", now)
 	w.p.noteSettings(ctx) // the value is applied and no pass ran yet
 	wants(1, 1)
+}
+
+// limitsDoc holds each live key and the plain tasks.slots, every value once.
+const limitsDoc = `issues: {parallel: 11, steps: {code: {parallel: 12}, checks: {parallel: 13, cpus: 14, commands: 15, memory: 16}}}
+tasks: {slots: 17, part_parallel: 18, steps: {test: {parallel: 19}}}
+reviews: {slots: 21, steps: {review: {parallel: 22}}}
+`
+
+// yamlRows are the leaves of n by path, each set.
+func yamlRows(n *yaml.Node, path string) []web.ConfigRow {
+	if n.Kind != yaml.MappingNode {
+		return []web.ConfigRow{{Key: path, Value: n.Value, Set: true}}
+	}
+
+	var out []web.ConfigRow
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		out = append(out, yamlRows(n.Content[i+1], strings.TrimPrefix(path+"."+n.Content[i].Value, "."))...)
+	}
+
+	return out
+}
+
+// fileView is the view of what the file sets.
+func (w *configWatch) fileView() (*web.ConfigView, error) {
+	body, err := os.ReadFile(w.path)
+	if err != nil {
+		return nil, err
+	}
+
+	var doc yaml.Node
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		return nil, err
+	}
+
+	v, top := &web.ConfigView{}, doc.Content[0]
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		v.Sections = append(v.Sections, web.ConfigSection{Name: top.Content[i].Value, Rows: yamlRows(top.Content[i+1], "")})
+	}
+
+	return v, nil
+}
+
+func (w *configWatch) limits() (issues *queue.Config, leaders *leader.Config, err error) {
+	y, err := config.Load(w.path)()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if issues, err = ReadIssues(w.p.manifest, y); err != nil {
+		return nil, nil, err
+	}
+
+	leaders, err = ReadLeaders(w.p.manifest, y)
+
+	return issues, leaders, err
+}
+
+// startLive is a patrol start over the file as it is, with a runner and live keys.
+func (w *configWatch) startLive() (published *int) {
+	w.t.Helper()
+
+	issues, leaders, err := w.limits()
+	noErrT(w.t, err)
+
+	loaded, err := w.fileView()
+	noErrT(w.t, err)
+
+	published = new(int)
+	w.p.runner = nil
+	w.p.tracker = tracker.New(w.p.db)
+	w.p.cfg.Issues, w.p.cfg.Leaders = *issues, *leaders
+	w.p.runner = w.p.newRunner()
+	w.p.SetConfigViews(func() (*web.ConfigView, error) { return loaded, nil }, w.fileView)
+	w.p.SetLiveConfig(w.limits, w.p.manifest.Live, func(*web.ConfigView) { *published++ })
+	w.p.noteSettings(w.t.Context())
+
+	return published
+}
+
+func TestCheckConfigFileAppliesLimits(t *testing.T) {
+	t.Parallel()
+
+	w, _ := newConfigWatch(t)
+	at := time.Now().Truncate(time.Second)
+	body := limitsDoc
+	// write saves the file with old replaced, at a new time.
+	write := func(old, value string) {
+		t.Helper()
+
+		if !strings.Contains(body, old) {
+			t.Fatalf("no %q in %s", old, body)
+		}
+
+		body, at = strings.Replace(body, old, value, 1), at.Add(time.Minute)
+		w.edit(body, at)
+	}
+
+	w.edit(body, at)
+	published := w.startLive()
+	r, steps := w.p.runner, maps.Clone(w.p.cfg.Issues.Steps)
+	issueStep := func(step string) func() int { return func() int { return r.Levels().StepLimit(step) } }
+
+	write("slots: 17", "slots: 117")
+
+	for _, row := range []struct {
+		value string
+		got   func() int
+	}{
+		{"11", func() int { return r.Limit(tracker.KindIssue) }},
+		{"12", issueStep(tracker.StepCode)},
+		{"13", issueStep(tracker.StepChecks)},
+		{"14", func() int { return r.Levels().Steps[tracker.StepChecks].CPUs }},
+		{"15", func() int { return r.Levels().CommandLimit() }},
+		{"16", func() int { return r.Levels().MemoryLimit() }},
+		{"18", func() int { return r.Limit(tracker.KindPart) }},
+		{"19", func() int { return r.Running().StepLimits[tracker.KindPart][tracker.StepTest] }},
+		{"21", w.p.reviewSlots},
+		{"22", func() int { return r.Running().StepLimits[tracker.KindReview][tracker.StepReview] }},
+	} {
+		if got := strconv.Itoa(row.got()); got != row.value {
+			t.Fatalf("limit %s before its edit, want %s", got, row.value)
+		}
+
+		write(": "+row.value, ": 1"+row.value)
+		w.run()
+
+		if got := strconv.Itoa(row.got()); got != "1"+row.value {
+			t.Errorf("limit %s after the edit of %s, want 1%s", got, row.value, row.value)
+		}
+
+		w.wantPending("tasks.slots")
+	}
+
+	write("code: {parallel: 112}", "groom: {parallel: 5}")
+	w.run()
+
+	if l := w.p.levels(); l.StepLimit(tracker.StepCode) != 0 || l.StepLimit(tracker.StepGroom) != 5 || l.TakesSlot(tracker.StepGroom) {
+		t.Errorf("steps %+v, want no code limit, groom at 5 and still off the slots", l.Steps)
+	}
+
+	was, n := r.Running(), *published
+	w.msg = "bad"
+
+	write(": 111", ": 1")
+	w.run()
+
+	if r.Running() != was || *published != n {
+		t.Error("a refused file changed the limits")
+	}
+
+	if !maps.Equal(w.p.cfg.Issues.Steps, steps) {
+		t.Errorf("the loaded steps changed: %+v", w.p.cfg.Issues.Steps)
+	}
+}
+
+func TestCheckConfigFileJournalsOnce(t *testing.T) {
+	t.Parallel()
+
+	w, _ := newConfigWatch(t)
+	ctx, at := t.Context(), time.Now().Truncate(time.Second)
+	// wants checks the config.changed events and the advice messages so far.
+	wants := func(messages int, keys ...string) {
+		t.Helper()
+		noErrT(t, (&bus.Subs{DB: w.p.db, Now: time.Now}).Deliver(ctx))
+
+		events, err := journal.List(ctx, w.p.db, &journal.Query{Kinds: []string{tracker.EventConfigChanged}})
+		noErrT(t, err)
+
+		got := make([]string, len(events))
+		for i := range events {
+			got[i], _, _ = strings.Cut(events[i].Text, ":")
+		}
+
+		slices.Sort(got)
+
+		rows, err := bus.MessagesTo(ctx, w.p.db, "keeper", 10, false, time.Now().Unix())
+		noErrT(t, err)
+
+		if !slices.Equal(got, keys) || len(rows) != messages {
+			t.Fatalf("events %v, %d messages; want %v, %d", got, len(rows), keys, messages)
+		}
+	}
+
+	w.edit(limitsDoc, at)
+	w.p.SetConfigViews(w.fileView, w.fileView)
+	w.run()
+
+	if w.p.cfgSeen != nil {
+		t.Error("a pass before the start's settings keeps the file as seen")
+	}
+
+	w.startLive()
+
+	for _, key := range []string{"issues.parallel", "tasks.slots"} {
+		section, name, _ := strings.Cut(key, ".")
+		_, err := bus.SubscribeOn(ctx, w.p.db, &bus.Subscription{Subscriber: "keeper", Kind: tracker.EventConfigChanged,
+			Match: map[string][]string{"section": {section}, "key": {name}, "new": {"9"}}, Text: AdvicePrefix + key}, at.Unix())
+		noErrT(t, err)
+	}
+
+	w.edit(strings.NewReplacer("parallel: 11", "parallel: 9", "slots: 17", "slots: 9").Replace(limitsDoc), at.Add(time.Minute))
+	w.run()
+	w.run()
+	wants(1, "issues.parallel") // the advice on the plain key waits for the reload
+	w.wantPending("tasks.slots")
+
+	w.startLive()
+	wants(2, "issues.parallel", "tasks.slots")
 }
 
 func TestCheckConfigFile(t *testing.T) {

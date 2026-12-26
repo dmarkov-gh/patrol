@@ -1008,6 +1008,10 @@ func rekeyTab(ctx context.Context, w io.Writer, workspace string, s *Surface, ba
 	if at == "" {
 		out, err := run(ctx, "browser", s.ID, "url")
 		if err != nil {
+			if s.Dock != "" {
+				fmt.Fprintln(w, "patrol: rekey tab", s.ID+":", err)
+			}
+
 			return
 		}
 
@@ -1023,14 +1027,35 @@ func rekeyTab(ctx context.Context, w io.Writer, workspace string, s *Surface, ba
 		params = map[string]any{keySurfaceID: s.ID, keyURL: key(at)}
 	}
 
-	if err := RPC(ctx, "browser.navigate", params, nil); err != nil {
+	if err := navigate(ctx, params); err != nil {
 		fmt.Fprintln(w, "patrol: rekey tab", s.ID+":", err)
 	}
 }
 
-func showTab(ctx context.Context, workspace, id, url string, navigate bool) error {
-	if navigate {
-		err := RPC(ctx, "browser.navigate", map[string]any{keyWorkspaceID: workspace, keySurfaceID: id, keyURL: url}, nil)
+// navigate is `browser.navigate`, sent once more after a transient failure and reported only if it still fails.
+func navigate(ctx context.Context, params map[string]any) error {
+	const method = "browser.navigate"
+
+	data, err := json.Marshal(params)
+	if err != nil {
+		return fmt.Errorf("cmux %s: %w", method, err)
+	}
+
+	_, err = runCLIIn(ctx, "", "rpc", method, string(data))
+	if err != nil && transientNavigation.MatchString(err.Error()) {
+		_, err = runCLIIn(ctx, "", "rpc", method, string(data))
+	}
+
+	reportFailure(ctx, method, err)
+
+	return err
+}
+
+var transientNavigation = regexp.MustCompile(`Command timed out|navigation_cancelled`)
+
+func showTab(ctx context.Context, workspace, id, url string, move bool) error {
+	if move {
+		err := navigate(ctx, map[string]any{keyWorkspaceID: workspace, keySurfaceID: id, keyURL: url})
 		if err != nil {
 			return err
 		}

@@ -6,7 +6,10 @@ import (
 	"os"
 	"slices"
 
+	dbfeature "patrol/features/db"
 	"patrol/features/docker"
+	errorsfeature "patrol/features/errors"
+	issuesfeature "patrol/features/issues"
 	machinefeature "patrol/features/machine"
 	"patrol/features/pins"
 	"patrol/internal/config"
@@ -29,7 +32,9 @@ func PreviewModules() ([]features.Command, []features.BoardSection, error) {
 	}
 
 	now := web.PreviewNow()
-	fixtures, secs := slices.Concat(docker.Preview(now), machinefeature.Preview(now), pins.Preview(man, now)), reg.Sections()
+	fixtures := slices.Concat(docker.Preview(now), machinefeature.Preview(now), pins.Preview(man, now), dbfeature.Preview(now),
+		errorsfeature.Preview(now), issuesfeature.Preview(now))
+	secs := reg.Sections()
 
 	for i := range secs {
 		if j := slices.IndexFunc(fixtures, func(f features.BoardSection) bool { return f.Key == secs[i].Key }); j >= 0 {
@@ -61,6 +66,7 @@ team:
     coder: {effort: high}
     designer: {deep: 168h}
 issues: {parallel: 4}
+tasks: {steps: {code: {parallel: 2}}}
 work-net:
   checks:
     work-net: {type: tcp, target: "gitlab.example:443", every: 30s}
@@ -91,10 +97,7 @@ func SampleView() *web.ConfigView {
 	}
 
 	v := View("config.yml", y.Data, effective(sh, s), routes(s.profiles, s.patrol.WorkAgents()))
-
-	if d, derr := defaultView(); derr == nil {
-		markDefaults(v, d)
-	}
+	mark(v, y.Data, s.man)
 
 	return v
 }

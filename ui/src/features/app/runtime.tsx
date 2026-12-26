@@ -72,14 +72,37 @@ export function upText(s: number): string {
 export const upNow = (r: Reading, seen: number) =>
   upText(r.uptime_s + Math.max(0, Math.floor((Date.now() - seen) / 1000)))
 
-export type RuntimePart = { id: 'server' | 'tabs' | 'tab'; title: string; line: string }
+export type RuntimePart = {
+  id: 'overview' | 'database' | 'jobs' | 'goroutines' | 'tabs' | 'tab' | 'day' | 'captures'
+  group: 'server' | 'page' | 'history'
+  title: string
+  line: string
+}
 
-// The parts of a reading, each with its main gauge; `line` is empty before the reading, and this tab's before a poll.
-export function runtimeParts(r: Reading | null, tab: TabReading | null): RuntimePart[] {
+const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+// The parts of Runtime, each with its main number; `line` is empty until what it counts is read.
+export function runtimeParts(
+  r: Reading | null,
+  tab: TabReading | null,
+  day?: VitalsDay | null,
+  captures?: Entry[] | null,
+): RuntimePart[] {
+  const part = (group: RuntimePart['group'], id: RuntimePart['id'], title: string, line: string) => ({
+    id,
+    group,
+    title,
+    line,
+  })
   return [
-    { id: 'server', title: 'Server', line: r ? mib(r.heap_live) + ' heap' : '' },
-    { id: 'tabs', title: 'Page · all tabs', line: r ? bytesText(r.stream_per_min) + '/min changes' : '' },
-    { id: 'tab', title: 'Page · this tab', line: tab ? tab.commits.perMin + ' commits/min' : '' },
+    part('server', 'overview', 'Overview', r ? mib(r.heap_live) + ' heap' : ''),
+    part('server', 'database', 'Database', r ? counted(r.writer.length, 'writer hold') : ''),
+    part('server', 'jobs', 'Jobs', r ? r.busy.length + ' running' : ''),
+    part('server', 'goroutines', 'Goroutines', r ? counted(r.goroutines, 'goroutine') : ''),
+    part('page', 'tabs', 'All tabs', r ? bytesText(r.stream_per_min) + '/min changes' : ''),
+    part('page', 'tab', 'This tab', tab ? tab.commits.perMin + ' commits/min' : ''),
+    part('history', 'day', 'Last day', day ? counted(day.starts.length, 'reload') : ''),
+    part('history', 'captures', 'Captures', captures ? counted(captures.length, 'capture') : ''),
   ]
 }
 
@@ -87,21 +110,25 @@ const ageText = (ms: number) => (ms < 1000 ? ms + 'ms' : Math.round(ms / 100) / 
 
 const HISTORY_BUCKETS = 96
 
-// The last day of minute points, read once at mount.
-function useDay() {
+// The last day of minute points, read once each time `on` turns on.
+export function useDay(on = true) {
   const [day, setDay] = useState<VitalsDay | null>(null)
+  const [err, setErr] = useState('')
   useEffect(() => {
-    if (isDry()) return
+    if (!on || isDry()) return
     const ac = new AbortController()
     fetch('/patrol/api/runtime/history', { signal: ac.signal, headers: { Accept: 'application/json' } })
       .then(r => (r.ok ? r.json() : Promise.reject(new Error(r.status + ' ' + r.statusText))))
       .then(
-        (v: VitalsDay) => setDay(Array.isArray(v?.points) ? v : null),
-        () => undefined,
+        (v: VitalsDay) => {
+          setDay(Array.isArray(v?.points) ? v : null)
+          setErr('')
+        },
+        (e: unknown) => ac.signal.aborted || setErr(errorText(e)),
       )
     return () => ac.abort()
-  }, [])
-  return day
+  }, [on])
+  return { day, err }
 }
 
 const MINUTE = 60
@@ -134,12 +161,14 @@ function DayRow({
   first,
   starts,
   text,
+  bare,
 }: {
   label: string
   values: (number | undefined)[]
   first: number
   starts: number[]
   text: (v: number) => string
+  bare?: boolean
 }) {
   const max = Math.max(...values.filter(v => v !== undefined), 1)
   const last = values.length - 1
@@ -161,18 +190,27 @@ function DayRow({
             />
           ))}
       </div>
-      <span className="w-16 flex-none text-right text-faint tabular-nums">max {text(max)}</span>
+      <span className={clsx('flex-none text-right text-faint tabular-nums', bare ? 'w-24 whitespace-nowrap' : 'w-16')}>
+        max {text(max)}
+      </span>
     </div>
   )
 }
 
 // A day of readings: goroutines, heap, allocation rate, pool waits per minute and the longest writer hold.
-export function DayBlock({ day }: { day: VitalsDay | null }): ReactNode {
+export function DayBlock({ day, bare }: { day: VitalsDay | null; bare?: boolean }): ReactNode {
   if (!day || day.points.length === 0) return null
   const first = day.points[0].at
   const size = Math.round((day.points[day.points.length - 1].at - first) / MINUTE) + 1
   const row = (label: string, pick: (p: VitalsPoint, i: number) => number | undefined, text: (v: number) => string) => (
-    <DayRow label={label} values={onGrid(day, first, size, pick)} first={first} starts={day.starts} text={text} />
+    <DayRow
+      label={label}
+      values={onGrid(day, first, size, pick)}
+      first={first}
+      starts={day.starts}
+      text={text}
+      bare={bare}
+    />
   )
   // A pool's waits count since the process started: a minute's waits are the rise over the minute before, none across a gap or a reload.
   const waits = (p: VitalsPoint, i: number) => {
@@ -180,7 +218,7 @@ export function DayBlock({ day }: { day: VitalsDay | null }): ReactNode {
     return before && p.at - before.at <= MINUTE * 1.5 ? Math.max(p.pool_waits - before.pool_waits, 0) : undefined
   }
   return (
-    <div className="flex flex-col gap-1.5 border-t border-line px-3 py-2.5">
+    <div className={clsx('flex flex-col gap-1.5', !bare && 'border-t border-line px-3 py-2.5')}>
       <div className={heading}>Last 24 hours</div>
       {row(
         'goroutines',
@@ -243,7 +281,7 @@ const labelClass = 'min-w-0 font-mono break-all'
 const extrasClass = 'flex items-center gap-2'
 
 // Counted rows under a heading, the top few until `expanded` or Show all opens them all; a row with a stack expands to show it.
-function Funcs({ heading: title, rows, expanded }: { heading: string; rows: FuncRow[]; expanded?: boolean }) {
+export function Funcs({ heading: title, rows, expanded }: { heading: string; rows: FuncRow[]; expanded?: boolean }) {
   const [open, setOpen] = useState(false)
   const [stacks, setStacks] = useState<string[]>([])
   const all = !!expanded || open
@@ -288,7 +326,7 @@ function Funcs({ heading: title, rows, expanded }: { heading: string; rows: Func
           </div>
         )
       })}
-      {rows.length > TOP && (
+      {rows.length > TOP && !expanded && (
         <button
           type="button"
           onClick={() => setOpen(!open)}
@@ -301,7 +339,7 @@ function Funcs({ heading: title, rows, expanded }: { heading: string; rows: Func
   )
 }
 
-function Holds({ list, expanded }: { list: Reading['writer']; expanded?: boolean }) {
+export function Holds({ list, expanded }: { list: Reading['writer']; expanded?: boolean }) {
   const [open, setOpen] = useState(false)
   const all = !!expanded || open
   const shown = all ? list : list.slice(0, TOP)
@@ -323,7 +361,7 @@ function Holds({ list, expanded }: { list: Reading['writer']; expanded?: boolean
         </div>
       ))}
       {list.length === 0 && <span className="text-12 text-faint">none over 100ms</span>}
-      {list.length > TOP && (
+      {list.length > TOP && !expanded && (
         <button
           type="button"
           onClick={() => setOpen(!open)}
@@ -343,7 +381,7 @@ function usText(us: number): string {
 }
 
 // One pool's callers by total statement time, in the given order.
-function Queries({ pool, list, expanded }: { pool: string; list: Query[]; expanded?: boolean }) {
+export function Queries({ pool, list, expanded }: { pool: string; list: Query[]; expanded?: boolean }) {
   const [open, setOpen] = useState(false)
   const all = !!expanded || open
   const shown = all ? list : list.slice(0, TOP)
@@ -366,7 +404,7 @@ function Queries({ pool, list, expanded }: { pool: string; list: Query[]; expand
           </span>
         </div>
       ))}
-      {list.length > TOP && (
+      {list.length > TOP && !expanded && (
         <button
           type="button"
           onClick={() => setOpen(!open)}
@@ -380,7 +418,7 @@ function Queries({ pool, list, expanded }: { pool: string; list: Query[]; expand
 }
 
 // The full board first, the other route sets by bytes.
-function Streams({ list, expanded }: { list: Reading['streams']; expanded?: boolean }) {
+export function Streams({ list, expanded }: { list: Reading['streams']; expanded?: boolean }) {
   const [open, setOpen] = useState(false)
   const all = !!expanded || open
   const full = (s: Reading['streams'][number]) => Number(s.routes.join() === '*')
@@ -432,7 +470,7 @@ function Streams({ list, expanded }: { list: Reading['streams']; expanded?: bool
           </div>
         )
       })}
-      {list.length > TOP && (
+      {list.length > TOP && !expanded && (
         <button
           type="button"
           onClick={() => setOpen(!open)}
@@ -498,7 +536,7 @@ export function FeatureTable({ r, expanded }: { r: Reading; expanded?: boolean }
           </span>
         </div>
       ))}
-      {rows.length > TOP && (
+      {rows.length > TOP && !expanded && (
         <button
           type="button"
           onClick={() => setOpen(!open)}
@@ -511,9 +549,9 @@ export function FeatureTable({ r, expanded }: { r: Reading; expanded?: boolean }
   )
 }
 
-const poolsOf = (r: Reading) => Object.entries(r.pools).sort(([a], [b]) => a.localeCompare(b))
+export const poolsOf = (r: Reading) => Object.entries(r.pools).sort(([a], [b]) => a.localeCompare(b))
 
-function Tiles({ r }: { r: Reading }) {
+export function Tiles({ r }: { r: Reading }) {
   return (
     <div className="grid grid-cols-4 gap-1.5">
       <Tile value={String(r.goroutines)} label="goroutines" />
@@ -524,7 +562,7 @@ function Tiles({ r }: { r: Reading }) {
   )
 }
 
-function Pools({ r }: { r: Reading }) {
+export function Pools({ r }: { r: Reading }) {
   return (
     <div className="flex flex-col gap-2">
       {poolsOf(r).map(([name, p]) => (
@@ -551,7 +589,7 @@ function buildLabel(name: string, at: unknown) {
   )
 }
 
-function PageTiles({ r }: { r: Reading }) {
+export function PageTiles({ r }: { r: Reading }) {
   const { last, worst } = r.builds
   return (
     <div className="grid grid-cols-3 gap-1.5">
@@ -563,7 +601,7 @@ function PageTiles({ r }: { r: Reading }) {
 }
 
 // The sections of the last hour's worst build, longest first.
-function WorstBuild({ worst, expanded }: { worst: Reading['builds']['worst']; expanded?: boolean }) {
+export function WorstBuild({ worst, expanded }: { worst: Reading['builds']['worst']; expanded?: boolean }) {
   const [open, setOpen] = useState(false)
   const all = !!expanded || open
   const list = worst?.sections ?? []
@@ -584,7 +622,7 @@ function WorstBuild({ worst, expanded }: { worst: Reading['builds']['worst']; ex
           </span>
         </div>
       ))}
-      {list.length > TOP && (
+      {list.length > TOP && !expanded && (
         <button
           type="button"
           onClick={() => setOpen(!open)}
@@ -597,11 +635,12 @@ function WorstBuild({ worst, expanded }: { worst: Reading['builds']['worst']; ex
   )
 }
 
-function TabPart({ tab, expanded }: { tab: TabReading; expanded?: boolean }) {
+// `bare` leaves out the divider and the head.
+export function TabPart({ tab, expanded, bare }: { tab: TabReading; expanded?: boolean; bare?: boolean }) {
   const { commits, top } = tab.commits
   return (
-    <div className="flex flex-col gap-3 border-t border-line pt-3">
-      <PartHead title="Page" note="this tab" />
+    <div className={clsx('flex flex-col gap-3', !bare && 'border-t border-line pt-3')}>
+      {!bare && <PartHead title="Page" note="this tab" />}
       <div className="grid grid-cols-3 gap-1.5">
         <CommitsTile tab={tab} />
       </div>
@@ -620,8 +659,27 @@ function TabPart({ tab, expanded }: { tab: TabReading; expanded?: boolean }) {
 
 type BodyProps = { r: Reading; tab?: TabReading | null; expanded?: boolean }
 
-function RuntimeBody({ r, tab, expanded }: BodyProps): ReactNode {
+export function BusyNow({ r }: { r: Reading }) {
   const label = useJobLabels()
+  return (
+    <div>
+      <div className={heading}>Busy now · {r.busy.length}</div>
+      {r.busy.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5">
+          {r.busy.map(id => (
+            <span key={id} className="rounded-md border border-line bg-panel px-2 py-0.5 text-12">
+              {label(id)}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <span className="text-12 text-faint">no job running</span>
+      )}
+    </div>
+  )
+}
+
+function RuntimeBody({ r, tab, expanded }: BodyProps): ReactNode {
   const pools = poolsOf(r)
   return (
     <div className="flex flex-col gap-3 px-3 py-2.5">
@@ -629,20 +687,7 @@ function RuntimeBody({ r, tab, expanded }: BodyProps): ReactNode {
       <Tiles r={r} />
       <Pools r={r} />
       <Holds list={r.writer} expanded={expanded} />
-      <div>
-        <div className={heading}>Busy now · {r.busy.length}</div>
-        {r.busy.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {r.busy.map(id => (
-              <span key={id} className="rounded-md border border-line bg-panel px-2 py-0.5 text-12">
-                {label(id)}
-              </span>
-            ))}
-          </div>
-        ) : (
-          <span className="text-12 text-faint">no job running</span>
-        )}
-      </div>
+      <BusyNow r={r} />
       <FeatureTable r={r} expanded={expanded} />
       <Funcs
         heading="Goroutines by function"
@@ -717,8 +762,9 @@ const getJSON = <T,>(path: string, signal: AbortSignal): Promise<T> =>
     r.ok ? r.json().then((v: T) => v) : Promise.reject(new Error(r.status + ' ' + r.statusText)),
   )
 
-// The capture list read once at mount, then its newest capture; `open` reads another.
-function useCaptures() {
+// The capture list read once each time `on` turns on, then with `newest` its newest capture; `open` reads another and
+// `close` drops it.
+export function useCaptures(on = true, newest = true) {
   const [list, setList] = useState<Entry[] | null>(null)
   const [opened, setOpened] = useState<Opened | null>(null)
   const [err, setErr] = useState('')
@@ -735,26 +781,30 @@ function useCaptures() {
       (e: unknown) => ac.signal.aborted || setErr(errorText(e)),
     )
   }, [])
+  const close = useCallback(() => {
+    pick.current?.abort()
+    setOpened(null)
+  }, [])
   useEffect(() => {
-    if (isDry()) return
+    if (!on || isDry()) return
     const ac = new AbortController()
     getJSON<Entry[]>('/patrol/api/profiles', ac.signal).then(
       l => {
         setList(l)
         setErr('')
-        if (l[0]) open(l[0].name)
+        if (newest && l[0]) open(l[0].name)
       },
       (e: unknown) => ac.signal.aborted || setErr(errorText(e)),
     )
     return () => {
       ac.abort()
-      pick.current?.abort()
+      close()
     }
-  }, [open])
-  return { list, opened, err, open }
+  }, [on, newest, open, close])
+  return { list, opened, err, open, close }
 }
 
-const when = (at: string) => at.slice(0, 16).replace('T', ' ')
+export const when = (at: string) => at.slice(0, 16).replace('T', ' ')
 const duration = (ns: number) => (ns < 0 ? '−' : '') + ageText(Math.round(Math.abs(ns) / 1e6))
 const poolValue = (field: string, v: number) => (field === 'WaitDuration' ? duration(v) : String(v))
 
@@ -800,7 +850,60 @@ function PoolTable({ opened }: { opened: Opened }) {
   )
 }
 
-// The captures, newest first, and the opened one: its pools against the capture before and its goroutine groups.
+// The captures under their count, newest first, each drawn by `row`; the top few until Show more, all when `expanded`.
+export function CaptureList({
+  list,
+  expanded,
+  pad,
+  row,
+}: {
+  list: Entry[]
+  expanded?: boolean
+  pad?: string
+  row: (c: Entry, at: number) => ReactNode
+}) {
+  const [more, setMore] = useState(false)
+  const shown = more || expanded ? list : list.slice(0, TOP)
+  return (
+    <div>
+      <div className={clsx(heading, pad)}>Captures · {list.length}</div>
+      {list.length === 0 && <span className={clsx('text-12 text-faint', pad)}>no captures</span>}
+      {shown.map(row)}
+      {list.length > TOP && !expanded && (
+        <button
+          type="button"
+          onClick={() => setMore(!more)}
+          className={clsx('inline-flex min-h-6 cursor-pointer items-center text-12 text-accent hover:underline', pad)}
+        >
+          {more ? 'Show less' : `Show more ${list.length - TOP}`}
+        </button>
+      )}
+    </div>
+  )
+}
+
+// A capture's pools against the capture before and its goroutine groups.
+export function OpenedCapture({ opened, expanded }: { opened: Opened; expanded?: boolean }) {
+  return (
+    <>
+      <PoolTable opened={opened} />
+      <Funcs
+        key={opened.name}
+        heading="Goroutines in capture"
+        rows={opened.groups.map((g, i) => ({
+          key: i + g.wait,
+          name: g.wait,
+          count: g.count,
+          mark: g.db_wait,
+          stack: g.stack,
+        }))}
+        expanded={expanded}
+      />
+    </>
+  )
+}
+
+// The captures, newest first, and the opened one.
 export function Captures({
   list,
   opened,
@@ -812,16 +915,13 @@ export function Captures({
   err: string
   onOpen: (name: string) => void
 }): ReactNode {
-  const [more, setMore] = useState(false)
   const fail = err && <div className="text-12h text-fail">{err}</div>
   if (!list) return <div className="border-t border-line px-3 py-2.5">{fail || <Empty compact>Loading…</Empty>}</div>
-  const shown = more ? list : list.slice(0, TOP)
   return (
     <div className="flex flex-col gap-3 border-t border-line px-3 py-2.5">
-      <div>
-        <div className={heading}>Captures · {list.length}</div>
-        {list.length === 0 && <span className="text-12 text-faint">no captures</span>}
-        {shown.map(c => (
+      <CaptureList
+        list={list}
+        row={c => (
           <button
             key={c.name}
             type="button"
@@ -835,34 +935,10 @@ export function Captures({
             <span className="min-w-0 flex-1 truncate">{c.reason}</span>
             <span className="flex-none text-mute tabular-nums">{when(c.at)}</span>
           </button>
-        ))}
-        {list.length > TOP && (
-          <button
-            type="button"
-            onClick={() => setMore(!more)}
-            className="inline-flex min-h-6 cursor-pointer items-center text-12 text-accent hover:underline"
-          >
-            {more ? 'Show less' : `Show more ${list.length - TOP}`}
-          </button>
         )}
-      </div>
+      />
       {fail}
-      {opened && (
-        <>
-          <PoolTable opened={opened} />
-          <Funcs
-            key={opened.name}
-            heading="Goroutines in capture"
-            rows={opened.groups.map((g, i) => ({
-              key: i + g.wait,
-              name: g.wait,
-              count: g.count,
-              mark: g.db_wait,
-              stack: g.stack,
-            }))}
-          />
-        </>
-      )}
+      {opened && <OpenedCapture opened={opened} />}
     </div>
   )
 }
@@ -871,7 +947,7 @@ export function Captures({
 // runtime and captures reads both fail.
 function RuntimeDetails({ reading, tab, err }: { reading: Reading | null; tab: TabReading | null; err: string }) {
   const caps = useCaptures()
-  const day = useDay()
+  const { day } = useDay()
   const runtimeFailed = !reading && !!err
   const history = (
     <>

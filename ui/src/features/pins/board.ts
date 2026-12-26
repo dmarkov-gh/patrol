@@ -16,20 +16,10 @@ import type { Board, PinAction, PinBody, PinPart, PinsView, PinView as Served } 
 // A widget's size in square cells: columns x rows.
 export type PinSpan = { cols: 1 | 2 | 3 | 4; rows: 1 | 2 }
 
-// The pages that show a Pins block, each pin showing on the page it was made for only.
-export const PIN_PAGES = [
-  { id: 'patrol', label: 'Patrol' },
-  { id: 'issues', label: 'Issues' },
-  { id: 'tasks', label: 'Tasks' },
-  { id: 'reviews', label: 'Reviews' },
-  { id: 'task', label: 'Task' },
-] as const
-
-export type PinPage = (typeof PIN_PAGES)[number]['id']
 export type PinPlace = 'top' | 'bottom'
 // The page of a pin that is a row of the sidebar's Features block; no Pins block shows it.
 const SIDEBAR = 'sidebar'
-type PinOn = PinPage | typeof SIDEBAR
+type PinOn = 'patrol' | typeof SIDEBAR
 type PinEntry = NonNullable<Served['entry']>
 // A row the Sidebar tab offers; `id` is its pin once added.
 export type SidebarPin = { route: string; widget: string; size: string; id?: number; entry: PinEntry }
@@ -46,7 +36,6 @@ export type PinView = {
   rows?: PinSpan['rows']
   sizes: PinSpan[]
   pinned?: boolean // a catalog entry already pinned on Patrol
-  pinnedOn?: PinOn[] // a catalog entry's pages it is pinned on
   page?: PinOn
   name?: string // a catalog entry's name in its bar
   label: string
@@ -134,8 +123,7 @@ export function spanOf(p: PinView): PinSpan {
   return sizes[sizes.length - 1]
 }
 
-const pageOf = (s: Served): PinOn =>
-  s.page === SIDEBAR ? SIDEBAR : (PIN_PAGES.find(p => p.id === s.page)?.id ?? 'patrol')
+const pageOf = (s: Served): PinOn => (s.page === SIDEBAR ? SIDEBAR : 'patrol')
 
 function viewOf(s: Served): PinView {
   let route = s.route.split('/')
@@ -162,9 +150,8 @@ function viewOf(s: Served): PinView {
   return pin
 }
 
-// The pins a page's block draws, in the board's order; a broken pin stays in the store and is not drawn.
-export const pinsOf = (v: PinsView, page: PinPage = 'patrol'): PinView[] =>
-  v.items.filter(s => !s.broken && pageOf(s) === page).map(viewOf)
+// The pins the Pins block draws, in the board's order; a broken pin stays in the store and is not drawn.
+export const pinsOf = (v: PinsView): PinView[] => v.items.filter(s => !s.broken && pageOf(s) === 'patrol').map(viewOf)
 
 type CatalogBoard = Pick<Board, 'pins' | 'pin_catalog'>
 
@@ -174,9 +161,11 @@ const catalogOf = (route: string, b: CatalogBoard): PinView[] =>
     .filter(s => s.route === route && !s.broken)
     .map(s => {
       const pin = viewOf(s)
-      const on = (b.pins?.items ?? []).filter(p => p.route === route && p.widget === s.widget).map(pageOf)
+      const pinned = (b.pins?.items ?? []).some(
+        p => p.route === route && p.widget === s.widget && pageOf(p) === 'patrol',
+      )
       const name = pin.feature ? s.name : route.split('/').slice(2).join('/')
-      return { ...pin, name, pinned: on.includes('patrol'), pinnedOn: on }
+      return { ...pin, name, pinned }
     })
 
 export const featureCatalog = (name: string, b: CatalogBoard) => catalogOf(`patrol/feature/${name}`, b)
@@ -204,9 +193,8 @@ export function sidebarPins(name: string, b: CatalogBoard): SidebarPin[] {
 
 export const memberCatalog = (role: string, b: CatalogBoard) => catalogOf(`patrol/critters/${role}`, b)
 
-// Every pinned id of a page in the board's order, broken ones too: `pin-order` refuses a list that misses one.
-export const pinsOrder = (v: PinsView, page: PinPage = 'patrol'): number[] =>
-  v.items.filter(s => pageOf(s) === page).map(s => s.id)
+// Every id of Patrol's pins in the board's order, broken ones too: `pin-order` refuses a list that misses one.
+export const pinsOrder = (v: PinsView): number[] => v.items.filter(s => pageOf(s) === 'patrol').map(s => s.id)
 
 export const pinsPlace = (v: PinsView): PinPlace => (v.place === 'bottom' ? 'bottom' : 'top')
 

@@ -173,7 +173,8 @@ func (r *Checks) RunArgv(ctx context.Context, wt string, argv []string, out io.W
 	watch := &idleWatch{out: scan, limit: r.idle, done: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = watch, watch
 
-	cmd.Env = append(checkEnv(os.Environ(), testFilesOf(ctx), r.checkCPUs(ctx, argv), r.slackCPUs(), caches), gitEnv...)
+	env := checkEnv(os.Environ(), testFilesOf(ctx), r.checkCPUs(ctx, argv), r.slackCPUs(), caches)
+	cmd.Env = append(proc.WithMemory(env, r.e.Levels().MemoryLimit()), gitEnv...)
 	proc.OwnSession(cmd)
 	cmd.WaitDelay = checkWaitDelay
 

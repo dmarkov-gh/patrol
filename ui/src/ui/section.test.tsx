@@ -35,6 +35,24 @@ describe('Section', () => {
     expect(screen.getByText('body')).toBeTruthy()
   })
 
+  it('marks a foldable and a fixed head for selection', () => {
+    render(
+      <>
+        {view()}
+        <Section id="f" title="Fixed" fixed>
+          <p>body</p>
+        </Section>
+      </>,
+    )
+    const heads = [...document.querySelectorAll('[data-block-head]')]
+    expect(
+      heads.map(h => [h.hasAttribute('data-select'), !!h.closest('header')?.hasAttribute('data-select-row')]),
+    ).toEqual([
+      [true, true],
+      [true, true],
+    ])
+  })
+
   it('opens from setFold before render', () => {
     setFold('s', true)
     render(view())

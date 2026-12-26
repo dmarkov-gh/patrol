@@ -215,6 +215,11 @@ describe('DeliveryList', () => {
     expect(open(22).textContent).toContain('reply · delivered · open')
   })
 
+  it('says a held row waits for the limit, the reason in its title', () => {
+    render(<DeliveryList rows={[row({ ...queued, id: 24, held: 'work rejected, resets 15:04' })]} />)
+    expect(within(open(24)).getByTitle('work rejected, resets 15:04').textContent).toContain('waits for limit')
+  })
+
   it('folds a body instead of clipping it', () => {
     render(<DeliveryList rows={[row({ id: 30, body: 'scripts/patrol checks tasks' })]} />)
 

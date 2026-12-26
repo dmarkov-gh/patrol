@@ -1,5 +1,15 @@
 import clsx from 'clsx'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 
 import { useAnchorFlash } from '../../app/hooks'
 import { Blocks, isUserMessage } from '../../features/bus'
@@ -373,6 +383,9 @@ const stampOf = (c: AreaCard) =>
     c.talk,
   ].join(' ')
 
+// Set around a Conversation that fills a desk's Banter column.
+export const BanterColumn = createContext(false)
+
 // The box to write to the area on top, then the window of its messages and runs, the newest first; `read` stands in for the route.
 export function Conversation({
   c,
@@ -430,16 +443,49 @@ export function Conversation({
     held.includes(n) || (win.hidden > 0 && n < oldest && n >= (c.oldest ?? Infinity))
       ? href(...route) + '#message-' + n
       : undefined
-  const body = (
+  const column = useContext(BanterColumn)
+  const list = useRef<HTMLUListElement>(null)
+  // In the column each turn is a stop of the desk's arrows.
+  useLayoutEffect(() => {
+    if (!column) return
+    for (const li of list.current?.children ?? []) {
+      li.setAttribute('data-record-row', '')
+      li.setAttribute('tabindex', '-1')
+    }
+  })
+  // Show more is disabled while it reads and drops the focus: the first turn it brings takes it.
+  const tail = useRef<Element>(null)
+  useLayoutEffect(() => {
+    const last = tail.current
+    if (!last || win.busy) return
+    tail.current = null
+    const to = last.nextElementSibling ?? last
+    if (to instanceof HTMLElement) to.focus()
+  })
+  const showMore = () => {
+    if (column) tail.current = list.current?.lastElementChild ?? null
+    win.more()
+  }
+  const toFeed = (e: KeyboardEvent) => {
+    if (e.key !== 'Tab' || e.shiftKey || !(e.target instanceof HTMLTextAreaElement)) return
+    const first = list.current?.firstElementChild
+    if (!(first instanceof HTMLElement)) return
+    e.preventDefault()
+    first.focus()
+  }
+  const box = (
+    <Composer
+      draft={`agent:${c.area.agent}`}
+      label={'Write to ' + c.area.name}
+      tight={overview}
+      inline={column}
+      onSend={(text, files) => sayArea(c.area.agent, text, files)}
+    />
+  )
+  const feed = (
     <>
-      <Composer
-        draft={`agent:${c.area.agent}`}
-        label={'Write to ' + c.area.name}
-        tight={overview}
-        onSend={(text, files) => sayArea(c.area.agent, text, files)}
-      />
       {shown.length > 0 ? (
-        <ul className={clsx('flex max-w-[60rem] flex-col gap-3 py-2.5', tight ? 'px-3' : 'px-4')}>
+        <ul ref={list} className={clsx('flex max-w-[60rem] flex-col gap-3 py-2.5', tight ? 'px-3' : 'px-4')}>
           {shown.map(t => {
             if (t.msg) {
               return (
@@ -461,10 +507,25 @@ export function Conversation({
         win.ready && <Empty compact>Nothing yet.</Empty>
       )}
       {win.err && <div className={clsx('pb-2.5 text-12 text-fail', tight ? 'px-3' : 'px-4')}>{win.err}</div>}
-      <ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />
+      <ShowMore hidden={win.hidden} busy={win.busy} onShow={showMore} />
       {view && (
         <Viewer items={view.items} n={view.n} onClose={() => setView(null)} onStep={n => setView({ ...view, n })} />
       )}
+    </>
+  )
+  if (column)
+    return (
+      <div id={id} role="presentation" onKeyDown={toFeed} className={clsx(FLASH, 'flex min-h-0 flex-1 flex-col')}>
+        {box}
+        <div data-desk-body className="min-h-0 flex-1 overflow-y-auto rounded-b-lg">
+          {feed}
+        </div>
+      </div>
+    )
+  const body = (
+    <>
+      {box}
+      {feed}
     </>
   )
   if (headless)

@@ -15,17 +15,13 @@ import (
 
 var errUnlistedVerb = errors.New("plan: a prompt names an unlisted command")
 
-// applyIssue stores what an issue's step produced: a groom, a plan, a settled code step's land, shots.
+// applyIssue stores what an issue's step produced: a groom, a plan, shots.
 func (r *Runner) applyIssue(ctx context.Context, st *tracker.Step, end *tracker.End) error {
 	switch st.Step {
 	case tracker.StepGroom:
 		return cycleRefused(r.applyGroom(ctx, st, end))
 	case tracker.StepPlan:
 		return r.ApplyPlan(ctx, st, end, r.checkPromptVerbs)
-	case tracker.StepCode:
-		if r.settlesCode(ctx, st.Item, end.Result) {
-			return r.applyCode(ctx, st.Item, end)
-		}
 	case tracker.StepMockup, tracker.StepDesign:
 		return r.addShots(ctx, st, r.runDir(st), end.Output.Shots)
 	}
@@ -74,13 +70,13 @@ func (r *Runner) checkPromptVerbs(p *tracker.Plan) error {
 	return nil
 }
 
-// settlesCode says an issue's code step that ended with result goes through applyCode.
+// settlesCode says the end flight runs applyCode for an issue's code step answered with result.
 func (r *Runner) settlesCode(ctx context.Context, id int64, result string) bool {
 	return result == tracker.ResDone || result == tracker.ResBlocked && len(r.conflicted(ctx, id)) > 0
 }
 
-// applyCode copies the proposed files in and settles a conflict with main; one left unresolved ends the step blocked,
-// and a blocked step stays so. The lane's migrations then get stamps past main's newest.
+// applyCode, run by the end flight, copies the proposed files in and settles a conflict with main; one left unresolved
+// ends the step blocked, and a blocked step stays so. The lane's migrations then get stamps past main's newest.
 func (r *Runner) applyCode(ctx context.Context, id int64, end *tracker.End) error {
 	if err := r.syncProposed(ctx, id); err != nil {
 		return err

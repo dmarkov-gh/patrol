@@ -175,13 +175,14 @@ issues:
     rounds_user: 6 # review/design rounds with blocker or should since user's answer before user is asked
     should_rounds: 1 # review rounds with only shoulds that send an issue back to the coder
     checks_blocked: 2 # checks runs in a row that could not run before the steward is told
-  parallel: 0 # the shared slots the issues' steps take; 0 takes 4
+  parallel: 4 # the shared slots the issues' steps take; 0 takes 4
   budget: 75 # percent of the Mac's cores checks commands and step sessions share; 0: 75
-  # NAME: {slot, parallel, batch, cpus, commands}; batch: land only; cpus, commands: checks only; NAME is triage, groom, plan, mockup, code, checks, review, design, make or
+  # NAME: {slot, parallel, batch, cpus, commands, memory}; batch: land only; cpus, commands, memory: checks only; NAME is triage, groom, plan, mockup, code, checks, review, design, make or
   # land: the land ticket holder's checks, no shared slot but one of checks.parallel, 0 off, 1 max; a checks run starts on the budget's cores / the checks runs then
   # running (issue, batch, land recheck, main's warm run but its UI), at most checks.cpus (0: no cap); app-test takes 4 of its 10 parts, ui-check 3, every other
   # command 2, at least 2 cores; on a hot Mac (machine_temp_stop) a starting command takes two thirds of its cores, at least 1; it keeps that share, later commands take the new one
   # checks.commands: check commands patrol runs at once, 0 no limit (default); a quick round's goes first, and each then takes the budget's cores / commands, at most cpus
+  # checks.memory: GiB one check command keeps to, soft, 0 no limit (default); check commands and step sessions get it as PATROL_MEMORY_GIB
   steps: # each step's limits, else none; land: ticket holder's checks, in checks.parallel; one not named still takes a slot
     triage: {slot: false, parallel: 1}
     groom: {slot: false, parallel: 2} # slot: false is valid only for triage and groom
@@ -412,6 +413,8 @@ bus:
 errors:
   error_repeat: 3 # recurrences in a week before an issue asks to ignore or fix
   seen_for: 168h # how long an error key and fingerprint count as seen after the newest event
+  hunt_lines: 4000 # the most lines one weekly bug hunt of the mechanic reads
+  hunt_model: opus # the model of a bug hunt; the mechanic's other runs keep their own
 store:
   # - {name, root, globs, retention, owner, budget, report_only, clean, trim}; globs match relative to the root
   # a retention makes a prune job remove entries by age (launch, area-logs, ask-logs, area-shots and make need one)
@@ -419,11 +422,11 @@ store:
   # a trim drops the entries of a Go cache that were unused that long, once the class is past its budget
   disk_classes: # the file classes patrol measures, the first glob match wins
     - {name: item-logs, root: work, globs: ["shared/items/[0-9]*/steps"], owner: step runner, budget: 3G}
-    - {name: item-shots, root: work, globs: ["shared/items/[0-9]*/shots"], owner: step runner, budget: 1G}
+    - {name: item-shots, root: work, globs: ["shared/items/[0-9]*/shots"], owner: step runner, budget: 2G}
     - {name: item-files, root: work, globs: ["shared/items/[0-9]*/*"], owner: item cleanup, budget: 500M}
     - {name: launch, root: run, globs: ["launch/*.zsh", "launch/*.agents.json", "launch/*.instructions.md", "launch/*.settings.json"], retention: 24h, owner: session-prune job, budget: 500M}
     - {name: area-logs, root: run, globs: ["areas/*.jsonl"], retention: 168h, owner: team-prune job, budget: 400M}
-    - {name: ask-logs, root: run, globs: ["asks/*.jsonl"], retention: 336h, owner: team-prune job, budget: 50M}
+    - {name: ask-logs, root: run, globs: ["asks/*.jsonl"], retention: 336h, owner: team-prune job, budget: 300M}
     - {name: task-logs, root: run, globs: ["rollout", "*.log", "*.log.1"], owner: task-prune job, budget: 200M}
     - {name: database, root: run, globs: ["patrol.db*"], owner: store, budget: 500M}
     - {name: backups, root: run, globs: ["backup"], owner: backup job, budget: 2G}
@@ -434,7 +437,7 @@ store:
     - {name: batch-tree, root: work, globs: ["issues/batch"], owner: runner, budget: 600M}
     - {name: dumps, root: work, globs: ["issues/dumps"], owner: steward, budget: 500M}
     - {name: steward, root: work, globs: ["issues/*"], owner: steward, budget: 100M}
-    - {name: area-shots, root: work, globs: ["team/*/runs/*"], retention: 336h, owner: team-prune job, budget: 800M}
+    - {name: area-shots, root: work, globs: ["team/*/runs/*"], retention: 72h, owner: team-prune job, budget: 1G}
     - {name: agents, root: work, globs: ["team/*/*", "team/*"], owner: agents, budget: 70M}
     - {name: cards, root: work, globs: ["tasks/[A-Z]*-[0-9]*", "tasks/research", "tasks/epics", "cmux"], owner: planner, budget: 200M}
     - {name: profiles, root: run, globs: ["profiles"], owner: profile capture, budget: 500M}
@@ -465,7 +468,7 @@ store:
   work_loose_max: 10240 # the KiB of loose objects from which the prune job repacks the work repo
   backup_keep: 3 # how many dated database copies stay
 db:
-  # NAME: {pod, ssh, direct, user, password, host, port, database, search_path, rows, bytes, timeout}; user, password, host, port and database are each a literal or an argv printing it; {name} takes NAME of `patrol db TARGET/NAME`
+  # NAME: {pod, ssh, direct, user, password, host, port, database, search_path, rows, bytes, timeout, keep}; user, password, host, port and database are each a literal or an argv printing it; {name} takes NAME of `patrol db TARGET/NAME`
   # a target in a pod: `services: {pod: {context: staging, namespace: apps, selector: "app={name}-postgres,role=master", port: 5432}, user: [pass, show, staging/user], password: [pass, show, staging/password], database: "{name}", search_path: "{name},public"}`
   targets: {} # the Postgres databases patrol db reads, by name; none keeps the feature off
   # a target behind a bastion: `replica: {ssh: {bastion: reader@bastion.example.com}, host: replica.example.com, port: 5432, user: reader, password: [pass, show, replica/password], database: shop}`
@@ -473,6 +476,7 @@ db:
   rows: 200 # the rows a query prints at most
   bytes: 262144 # the bytes a query prints at most
   timeout: 30s # how long a query may run
+  keep: 5m # how long a session's credentials and tunnel stay open, 0 for one query
 usage:
   usage_probe_timeout: 40s # how long one /usage read of an account may take
   usage_probe_attempts: 3 # how many times a failed /usage read of an account is tried

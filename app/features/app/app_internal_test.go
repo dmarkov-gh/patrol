@@ -15,18 +15,19 @@ import (
 // fakeHost is patrol's workspace P and its log; the loop's own commands do nothing.
 type fakeHost struct{ log string }
 
-func (*fakeHost) Workspace() string                       { return "P" }
-func (h *fakeHost) LogPath() string                       { return h.log }
-func (*fakeHost) Refresh(context.Context, []string) error { return nil }
-func (*fakeHost) RunCheck(context.Context, string) error  { return nil }
-func (*fakeHost) RunChecks(context.Context) error         { return nil }
-func (*fakeHost) Reload(context.Context) error            { return nil }
-func (*fakeHost) Switch(context.Context, string) error    { return nil }
-func (*fakeHost) ForceTask(context.Context, string) error { return nil }
-func (*fakeHost) Stop(context.Context, string) error      { return nil }
-func (*fakeHost) Quit(context.Context) error              { return nil }
-func (*fakeHost) ServeRuntimeReads(context.Context) error { return nil }
-func (*fakeHost) CheckConfigFile(context.Context) error   { return nil }
+func (*fakeHost) Workspace() string                        { return "P" }
+func (h *fakeHost) LogPath() string                        { return h.log }
+func (*fakeHost) Refresh(context.Context, []string) error  { return nil }
+func (*fakeHost) RunCheck(context.Context, string) error   { return nil }
+func (*fakeHost) RunChecks(context.Context) error          { return nil }
+func (*fakeHost) Reload(context.Context) error             { return nil }
+func (*fakeHost) Switch(context.Context, string) error     { return nil }
+func (*fakeHost) ForceTask(context.Context, string) error  { return nil }
+func (*fakeHost) Stop(context.Context, string) error       { return nil }
+func (*fakeHost) Quit(context.Context) error               { return nil }
+func (*fakeHost) ServeRuntimeReads(context.Context) error  { return nil }
+func (*fakeHost) CheckConfigFile(context.Context) error    { return nil }
+func (*fakeHost) EditConfig(context.Context, string) error { return nil }
 
 // logFixture is the module on a fake cmux whose surface.list answers tabs (a JSON array); calls holds the calls.
 func logFixture(t *testing.T, tabs string) (run func() error, log, calls string) {

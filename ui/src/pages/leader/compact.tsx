@@ -9,7 +9,7 @@ import { RowShare } from '../../scene/row-share'
 import { useRecordRow } from '../../ui/desk-keys'
 import { Peek } from '../../ui/peek'
 import { BottomFade, TopFade, useEdges } from '../../ui/scroll-fade'
-import { StuckMark } from '../steward/shared'
+import { DeputyMark, StuckMark } from '../steward/shared'
 import { RunAlign } from './run-control'
 
 import type { ApprovalView } from '../../lib/board'
@@ -27,6 +27,7 @@ export type Track = {
   label?: string // the current step's word, `steps[at]` by default
   round?: number
   asks?: boolean // a question is open at the current step
+  judged?: boolean // the deputy judges that question
   stuck?: boolean
   skipped?: (n: number) => boolean
   failed?: (n: number) => boolean
@@ -87,6 +88,7 @@ function Mark({ t, n }: { t: Track; n: number }) {
   const tone = t.tone ?? 'work'
   let mark: ReactNode
   if (cur && t.stuck) mark = <StuckMark />
+  else if (cur && t.asks && t.judged) mark = <DeputyMark />
   else if (cur && t.asks) mark = <CircleHelp className="t-you tone size-3 stroke-[2.6]" aria-label="asks you" />
   else if (t.failed?.(n)) mark = <X className="t-fail tone size-2.5 stroke-[3]" />
   else if (cur) mark = <span className={clsx('size-1.5 rounded-full ring-[3px]', RING[tone])} />

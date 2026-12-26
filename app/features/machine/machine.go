@@ -66,6 +66,7 @@ func Row() sdk.Entry {
 		Ready:     checkNames(),
 		Checks:    checkNames(),
 		CheckRows: checkRows(),
+		Publishes: sdk.Kinds("machine.low_power"),
 		Settings: []string{"machine_cpu_stop", "machine_swap_stop", "machine_pressure_stop",
 			"machine_temp_stop", "machine_sample_keep", "macmon_timeout"},
 		Grants: []sdk.Grant{{Verb: "machine", To: []string{sdk.GrantSet(sdk.SetExpert), sdk.GrantSeat("lead", Name)}}},
@@ -122,18 +123,16 @@ func New(h Host, c Config, d Deps) *Machine {
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
-		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: sdk.JobMachine, Rank: 300, Class: sdk.JobClassLocal,
+		Jobs: []sdk.Job{{ID: sdk.JobMachine, Rank: 300, Class: sdk.JobClassLocal,
 			Every: time.Minute, Timeout: 10 * time.Second,
 			Label: "Machine",
-			Does:  []string{"samples CPU, power and RAM", "names the heaviest processes", "drops samples past 7 days"}})},
+			Does:  []string{"samples CPU, power and RAM", "names the heaviest processes", "drops samples past 7 days"}}},
 		Sections: []sdk.BoardSection{{Key: KeyMachine, Routes: []string{routePatrol}, Keeper: true, View: (*MachineView)(nil)}},
 		Pins:     []sdk.Pin{{Name: pinTemperature, Sizes: []string{size1x1, size2x1, size4x2}}},
 		Reclaim: []sdk.Reclaim{{Class: classSamples, What: "machine samples and their processes past 7 days",
 			Owns: sdk.Owned{Tables: []string{"machine_sample", "machine_proc"}}}},
 	}
 }
-
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
 
 // Module is Declaration with the job's run and the class set.
 func (m *Machine) Module() sdk.Module {
@@ -165,8 +164,19 @@ func (m *Machine) Module() sdk.Module {
 // prunes through the repository: a prune through the host would journal an event at almost every run.
 func (m *Machine) sample(ctx context.Context) error {
 	env := append(proc.Environ("LC_ALL"), "LC_ALL=C")
+
+	// The mode is read beside the other tools, so it takes none of their time.
+	var (
+		wg       sync.WaitGroup
+		lowPower *bool
+	)
+
+	wg.Go(func() { lowPower = m.lowPower(ctx, env) })
+
 	host, herr := m.host(ctx, env)
 	procs, perr := m.procs(ctx, env)
+
+	wg.Wait()
 
 	if herr != nil && host == nil && procs == nil {
 		sdk.PushPins(m.h)
@@ -176,7 +186,7 @@ func (m *Machine) sample(ctx context.Context) error {
 
 	repo := machine.NewRepository(m.h.Store(Name).Write())
 	now := time.Now()
-	serr := repo.Insert(ctx, &machine.Sample{At: now, Host: host, Procs: procs})
+	serr := repo.Insert(ctx, &machine.Sample{At: now, Host: host, Procs: procs, LowPower: lowPower})
 	_, derr := repo.Prune(ctx, now.Add(-m.c.SampleKeep))
 
 	m.h.Push(KeyMachine)
@@ -188,6 +198,15 @@ func (m *Machine) sample(ctx context.Context) error {
 	}
 
 	return errors.Join(herr, perr, serr, derr, cerr)
+}
+
+// lowPower reads macOS's Low Power Mode, nil when unread, which is no error.
+func (m *Machine) lowPower(ctx context.Context, env []string) *bool {
+	on, _ := machine.LowPower(ctx, func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		return m.d.Run(ctx, env, name, args...)
+	})
+
+	return on
 }
 
 // verdict is what one sample says of a check.
@@ -226,24 +245,16 @@ func (m *Machine) judge(ctx context.Context, h *machine.Host, now time.Time) err
 }
 
 func (m *Machine) cpu(h *machine.Host) verdict {
-	var (
-		active float64
-		cores  int
-	)
+	share, ok := h.CPUShare()
+	if !ok {
+		return verdict{checkCPU, true, "no cluster in the sample"}
+	}
 
 	clusters := make([]string, 0, len(h.Tiers))
 
 	for _, t := range h.Tiers {
-		active += t.ActiveRatio * float64(t.Cores)
-		cores += t.Cores
 		clusters = append(clusters, fmt.Sprintf("%s cluster %.0f%%", t.Label, t.ActiveRatio*percent))
 	}
-
-	if cores == 0 {
-		return verdict{checkCPU, true, "no cluster in the sample"}
-	}
-
-	share := active / float64(cores) * percent
 
 	return verdict{checkCPU, share <= float64(m.c.CPUStop),
 		fmt.Sprintf("%.0f%% of all cores active, limit %d%%: %s", share, m.c.CPUStop, strings.Join(clusters, ", "))}
@@ -252,15 +263,14 @@ func (m *Machine) cpu(h *machine.Host) verdict {
 // memory is judged by the swap alone when the sample has no pressure.
 func (m *Machine) memory(h *machine.Host) verdict {
 	swap := float64(h.SwapUsed) / gib
-	ok := swap <= float64(m.c.SwapStop)
 	pressure := "pressure unread"
 
 	if p := h.MemPressure; p != nil {
-		ok = ok && *p <= m.c.PressureStop
 		pressure = fmt.Sprintf("pressure %d%%, limit %d%%", *p, m.c.PressureStop)
 	}
 
-	return verdict{checkMemory, ok, fmt.Sprintf("swap %.1f GiB, limit %d GiB; %s", swap, m.c.SwapStop, pressure)}
+	return verdict{checkMemory, !h.MemoryOver(m.c.SwapStop, m.c.PressureStop),
+		fmt.Sprintf("swap %.1f GiB, limit %d GiB; %s", swap, m.c.SwapStop, pressure)}
 }
 
 func (m *Machine) thermal(h *machine.Host) verdict {
@@ -269,7 +279,7 @@ func (m *Machine) thermal(h *machine.Host) verdict {
 		temps = fmt.Sprintf("hottest CPU sensor %.0f°C, average %.0f°C", h.Hottest(), h.CPUTemp)
 	}
 
-	return verdict{checkThermal, h.Hottest() <= float64(m.c.TempStop), fmt.Sprintf("%s, limit %d°C", temps, m.c.TempStop)}
+	return verdict{checkThermal, !h.TempOver(m.c.TempStop), fmt.Sprintf("%s, limit %d°C", temps, m.c.TempStop)}
 }
 
 // host is what macmon and the SMC read; without the SMC it comes with the error.

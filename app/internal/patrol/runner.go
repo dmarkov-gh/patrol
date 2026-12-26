@@ -18,12 +18,14 @@ import (
 	"patrol/internal/bus"
 	"patrol/internal/dashboard"
 	"patrol/internal/dispatch"
+	"patrol/internal/engine"
 	"patrol/internal/flow"
 	"patrol/internal/instruction"
 	"patrol/internal/issueflow"
 	"patrol/internal/leader"
 	"patrol/internal/preview"
 	"patrol/internal/proc"
+	"patrol/internal/queue"
 	"patrol/internal/repocfg"
 	"patrol/internal/selfrelease"
 	"patrol/internal/session"
@@ -106,7 +108,19 @@ func stepLimits(steps map[string]leader.StepLimit) map[string]int {
 	return out
 }
 
+// limitsOf are the limits the issues section and the leaders' settings give the runner.
+func limitsOf(levels *queue.Config, l *leader.Config) *engine.Running {
+	return &engine.Running{
+		Slots: map[tracker.Kind]int{tracker.KindIssue: levels.Slots(), tracker.KindPart: l.Foreman.PartParallel,
+			tracker.KindReview: l.Inspector.Slots},
+		StepLimits: map[tracker.Kind]map[string]int{tracker.KindPart: stepLimits(l.Foreman.Steps),
+			tracker.KindReview: stepLimits(l.Inspector.Steps)},
+		Levels: levels,
+	}
+}
+
 func (p *Patrol) newRunner() *issueflow.Runner {
+	limits := limitsOf(p.levels(), &p.cfg.Leaders)
 	c := &issueflow.Config{
 		Board: runnerBoard{p}, Gates: runnerGates{p}, Previews: runnerPreviews{p}, Lands: runnerLands{p},
 		Asks: runnerAsks{p}, Steps: runnerSteps{p}, Part: p.partDeps(), Review: p.reviewDeps(),
@@ -119,11 +133,9 @@ func (p *Patrol) newRunner() *issueflow.Runner {
 		ContextSave: p.cfg.Sessions.ContextSave,
 		Limits:      p.cfg.Flow.For(tracker.KindIssue),
 		PartLimits:  p.cfg.Flow.For(tracker.KindPart),
-		Slots: map[tracker.Kind]int{tracker.KindIssue: p.levels().Slots(),
-			tracker.KindPart: p.cfg.Leaders.Foreman.PartParallel, tracker.KindReview: p.cfg.Leaders.Inspector.Slots},
-		Levels: p.levels(),
-		StepLimits: map[tracker.Kind]map[string]int{tracker.KindPart: stepLimits(p.cfg.Leaders.Foreman.Steps),
-			tracker.KindReview: stepLimits(p.cfg.Leaders.Inspector.Steps)},
+		Slots:       limits.Slots,
+		Levels:      limits.Levels,
+		StepLimits:  limits.StepLimits,
 	}
 
 	if p.gate != nil {
@@ -485,7 +497,15 @@ func (p *Patrol) runsLanded(ctx context.Context, i *tracker.Item) bool {
 		return false
 	}
 
+	key := [2]string{i.SHA, rev}
+	if v, hit := p.ancestors.Load(key); hit {
+		return v == true
+	}
+
 	_, err := proc.Git(ctx, p.paths.Root, "merge-base", "--is-ancestor", i.SHA, rev)
+	if err == nil || proc.ExitCode(err) == 1 {
+		p.ancestors.Store(key, err == nil)
+	}
 
 	return err == nil
 }

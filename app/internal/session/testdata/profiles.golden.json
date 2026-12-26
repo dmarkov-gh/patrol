@@ -334,6 +334,61 @@
       }
     }
   },
+  "deputy": {
+    "prompt": ".claude/agents/deputy.md",
+    "notes": "",
+    "model": "opus",
+    "effort": "high",
+    "mcp": null,
+    "floor": {},
+    "ceiling": {},
+    "causes": [
+      "session"
+    ],
+    "rows": {
+      "session": {
+        "plugins": [
+          "local@patrol-local"
+        ],
+        "skills": null,
+        "deny_skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "schedule",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "drop": [
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "ScheduleWakeup",
+          "RemoteTrigger",
+          "EnterWorktree",
+          "ExitWorktree",
+          "SendMessage",
+          "Workflow",
+          "DesignSync",
+          "Monitor",
+          "LSP"
+        ]
+      }
+    }
+  },
   "designer": {
     "prompt": ".claude/agents/designer.md",
     "notes": "_work/team/designer/notes.md",

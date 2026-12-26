@@ -1,4 +1,4 @@
-import { Suspense } from 'react'
+import { Suspense, type ReactNode } from 'react'
 
 import { DeskSkeleton, IssueForm, LeaderPage, STEWARD, useBefore, usePersistent, useQueue } from '../../sdk'
 import { Hero } from './hero'
@@ -14,7 +14,13 @@ function FormNode({ form, onClose }: { form: Form | null; onClose: () => void })
   return <IssueForm onClose={onClose} />
 }
 
-export function Overview({ q, setQ }: { q: string; setQ: (q: string) => void }) {
+type OverviewProps = {
+  q: string
+  setQ: (q: string) => void
+  path?: ReactNode // an issue as columns in Bridge, in place of the desk
+}
+
+export function Overview({ q, setQ, path }: OverviewProps) {
   const { asking, applying, working } = useQueue()
   const [kinds] = useKinds()
   const before = useBefore()
@@ -35,11 +41,7 @@ export function Overview({ q, setQ }: { q: string; setQ: (q: string) => void }) 
           formNode={<FormNode form={form} onClose={close} />}
         />
       }
-      desk={
-        <Suspense fallback={<DeskSkeleton />}>
-          <LazyIssueDesk q={q} setQ={setQ} />
-        </Suspense>
-      }
+      desk={<Suspense fallback={<DeskSkeleton />}>{path ?? <LazyIssueDesk q={q} setQ={setQ} />}</Suspense>}
     >
       <PullRequests />
       <Deputy />

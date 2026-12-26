@@ -1,17 +1,19 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { testBoard } from '../fixtures/test-board'
+import { stubLayout } from '../fixtures/test-layout'
 import { forgetPicks } from '../lib/desk-picks'
 import { devkubeAnchor } from '../lib/devkube'
 import { PanelContext, useRoute } from '../lib/route'
 import { BoardFixture } from '../lib/store'
-import { FeatureColumns } from './feature-columns'
+import { recordHref } from '../ui/record-link'
+import { FeatureColumns, FeaturePreview } from './feature-columns'
 import { featureTabs } from './patrol/feature'
 
 import type { Page as RunPage, Run } from '../api/jobrun'
-import type { CheckRow, FeatureRow } from '../api/web'
-import type { Job } from '../lib/types'
+import type { CheckRow, FeatureRow, InstructionRow, RepoFact } from '../api/web'
+import type { Job, MRRow } from '../lib/types'
 
 const getJobRuns = vi.hoisted(() => vi.fn())
 const run = vi.hoisted(() => vi.fn(async () => true))
@@ -23,6 +25,11 @@ vi.mock('../lib/api', async orig => ({
   getFeatureSessions: () => Promise.resolve([]),
   getTables: () => Promise.resolve([]),
 }))
+// The store's link is lost from import: 30 s later `gone` drops the desk keys.
+vi.mock('../lib/store', async orig => {
+  const real = await orig<typeof import('../lib/store')>()
+  return { ...real, useHealth: () => ({ ...real.useHealth(), gone: false }) }
+})
 
 const NOW = Math.floor(Date.now() / 1000)
 const PAGE = 20
@@ -133,11 +140,11 @@ const footer = () => screen.getByRole('contentinfo').textContent ?? ''
 
 describe('FeatureColumns', () => {
   it.each([
-    ['', ['pond', 'Feed'], ['home'], 'job:pond/feed'],
-    ['/tab/access', ['pond', 'access'], ['home'], 'tab:access'],
-    ['/job/pond%2Ffeed', ['Feed', 'run'], ['home', 'pond'], '130'],
-    ['/job/pond%2Ffeed/125', ['Feed', 'run'], ['home', 'pond'], '125'],
-    ['/job/pond%2Fidle', ['pond', 'Idle'], ['home'], 'job:pond/idle'],
+    ['', ['pond', 'Feed'], ['Engine'], 'job:pond/feed'],
+    ['/tab/access', ['pond', 'access'], ['Engine'], 'tab:access'],
+    ['/job/pond%2Ffeed', ['Feed', 'run'], ['Engine', 'pond'], '130'],
+    ['/job/pond%2Ffeed/125', ['Feed', 'run'], ['Engine', 'pond'], '125'],
+    ['/job/pond%2Fidle', ['pond', 'Idle'], ['Engine'], 'job:pond/idle'],
   ])('opens the depth %s names', async (path, columns, passed, row) => {
     open(BASE + path)
     await waitFor(() => expect(picked()).toContain(row))
@@ -148,7 +155,7 @@ describe('FeatureColumns', () => {
   it('goes from the feature to a run and back by the keys, naming both at each step', async () => {
     open(BASE)
     await waitFor(() => expect(focused()).toBe('job:pond/feed'))
-    expect(footer()).toMatch(/^[^→]*⏎ ?Feed.*esc ?home/)
+    expect(footer()).toMatch(/^[^→]*⏎ ?Feed.*esc ?Engine/)
     press('Enter')
     expect(location.hash).toBe(FEED)
     await waitFor(() => expect(focused()).toBe('130'))
@@ -225,9 +232,61 @@ describe('FeatureColumns', () => {
     })
     history.replaceState(null, '', '/#/patrol/feature/plugins')
     render(<Page b={stale} />)
-    await waitFor(() => expect(focused()).toBe('tab:overview'))
+    await waitFor(() => expect(focused()).toBe('tab:plugins'))
     press('KeyP')
     expect(run).toHaveBeenLastCalledWith('plugins', undefined)
+  })
+
+  it('presses only the focused row on s and w, and names the query s arms', async () => {
+    Reflect.set(globalThis, 'innerWidth', 1280)
+    const query = { at: NOW, target: 'orders', who: 'planner', wait: 0, run: 0, rows: 0 }
+    const queried = testBoard({
+      features: [{ name: 'db', live: true, ready: true }],
+      db_queries: {
+        targets: [],
+        open: [
+          { id: 4, target: 'stage/orders', who: 'user', until: NOW + 1650 },
+          { id: 3, target: 'orders', who: 'user', until: NOW + 270 },
+        ],
+        running: [{ ...query, id: 22, status: 'running' }],
+        last: [{ ...query, id: 21, status: 'ok' }],
+      },
+    })
+    history.replaceState(null, '', '/#/patrol/feature/db')
+    render(<Page b={queried} />)
+    await waitFor(() => expect(focused()).toBe('tab:overview'))
+    const row = (id: number) => {
+      const link = document.querySelector<HTMLElement>(`[data-act-row] a[href="${recordHref('db_query', id)}"]`)
+      expect(link).toBeTruthy()
+      act(() => link?.focus())
+    }
+    press('Enter')
+    await waitFor(() => expect(footer()).toMatch(/s ?stop/))
+    run.mockClear()
+    expect(document.activeElement?.closest('[data-act-row]')).toBeNull()
+    press('KeyW')
+    await waitFor(() => expect(footer()).toMatch(/Select a row of Kept open first/))
+    expect(run).not.toHaveBeenCalled()
+    row(21)
+    press('KeyS')
+    await waitFor(() => expect(footer()).toMatch(/This query is not running/))
+    expect(screen.queryByRole('button', { name: /^Confirm:/ })).toBeNull()
+    row(22)
+    press('Space')
+    const items = (await screen.findAllByRole('menuitem')).map(x => x.textContent)
+    expect(items).toContainEqual(expect.stringMatching(/^sStop/))
+    press('Escape')
+    row(22)
+    press('KeyS')
+    await waitFor(() => expect(footer()).toMatch(/Stop query 22: s again/))
+    run.mockClear()
+    row(21)
+    press('KeyW')
+    await waitFor(() => expect(footer()).toMatch(/This row is not kept open/))
+    expect(run).not.toHaveBeenCalled()
+    act(() => screen.getAllByRole('button', { name: /^Close/ })[1].focus())
+    press('KeyW')
+    expect(run).toHaveBeenLastCalledWith('db-close', { id: 3 })
   })
 
   it('reaches every link and button of a store tab column', async () => {
@@ -288,6 +347,15 @@ describe('FeatureColumns', () => {
     await waitFor(() => expect(location.hash).toBe(to))
   })
 
+  it('has no Overview for a feature with nothing above its tabs', async () => {
+    const bare = testBoard({ features: [{ name: 'net', live: true, ready: true }] })
+    history.replaceState(null, '', '/#/patrol/feature/net/tab/overview')
+    render(<Page b={bare} />)
+    await waitFor(() => expect(location.hash).toBe('#/patrol/feature/net'))
+    expect(rowKeys()).not.toContain('tab:overview')
+    expect(names()).toEqual(['net', featureTabs(net, bare, [])[0].id])
+  })
+
   it('holds every tab of the page and what stands above them', async () => {
     open(BASE + '/tab/overview')
     const tabs = featureTabs(pond, board, []).map(t => 'tab:' + t.id)
@@ -295,7 +363,46 @@ describe('FeatureColumns', () => {
     expect(screen.getByRole('region', { name: 'Cascade' })).toBeTruthy()
   })
 
-  it('refreshes the job on r, turns the feature off on the second x and opens the record on o', async () => {
+  it('widens a run by o and marks the desk’s path row', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1700)
+    open(FEED + '/130')
+    await screen.findByRole('link', { name: 'job_run 130' })
+    expect(sessionStorage.getItem('path-row:desk:patrol:')).toBe('feature:pond')
+    press('KeyO')
+    await waitFor(() => expect(names()).toEqual(['run']))
+    expect(location.hash).toBe(FEED + '/130')
+    expect(footer()).toMatch(/o ?fold back/)
+    press('KeyO')
+    await waitFor(() => expect(names().length).toBeGreaterThan(1))
+  })
+
+  it('opens a devkube anchor in the kind Overview', async () => {
+    const devkubes = testBoard({ features: [{ name: 'kind', live: true, ready: true }] })
+    Reflect.set(devkubes, 'devkubes', [{ context: 'kind', namespace: 'ns-1', holder: '', since: NOW, queue: [] }])
+    Reflect.set(devkubes, 'power', { units: [{ name: 'kind', on: true, state: 'up' }] })
+    history.replaceState(null, '', `/#/patrol/feature/kind#${devkubeAnchor('ns-1')}`)
+    render(<Page b={devkubes} />)
+    await waitFor(() => expect(document.getElementById(devkubeAnchor('ns-1'))?.dataset.flash).toBe(''))
+    expect(location.hash).toBe('#/patrol/feature/kind/tab/overview')
+  })
+
+  it('previews the first column', async () => {
+    render(
+      <BoardFixture.Provider value={board}>
+        <FeaturePreview name="pond" wide={false} />
+      </BoardFixture.Provider>,
+    )
+    const tabs = featureTabs(pond, board, []).map(t => `${BASE}/tab/${t.id}`)
+    const jobs = [FEED, BASE + '/job/pond%2Fidle', BASE + '/tab/overview']
+    await waitFor(() => {
+      const links = screen.getAllByRole('link').map(a => a.getAttribute('href'))
+      expect(links.filter(h => h?.startsWith(BASE + '/'))).toEqual([...jobs, ...tabs])
+    })
+    expect(document.querySelector('[data-press="x"] button')).toBeTruthy()
+    expect(document.querySelector('a kbd')).toBeNull()
+  })
+
+  it('refreshes the job on r and turns the feature off on the second x', async () => {
     // Wide enough for the feature to stay whole beside its job.
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1700)
     open(FEED + '/130')
@@ -307,7 +414,145 @@ describe('FeatureColumns', () => {
     expect(await screen.findByRole('button', { name: 'Confirm: Turn off pond and hold reeds' })).toBeTruthy()
     press('KeyX')
     expect(run).toHaveBeenLastCalledWith('feature', { state: 'off', name: 'pond' })
+  })
+})
+
+describe('the repositories columns', () => {
+  const fact = (repo: string, over: Partial<RepoFact> = {}): RepoFact => ({
+    repo,
+    path: '/r/' + repo,
+    default: 'main',
+    branch: 'main',
+    dirty: false,
+    off_default: false,
+    behind: 0,
+    registered: true,
+    kind: 'work',
+    tags: [],
+    description: '',
+    limits: [],
+    worktrees: [],
+    depends: [],
+    at: 0,
+    ...over,
+  })
+  const tree = { path: '/w/1', branch: 'topic', owner: 'issue', ref: '7', task: '', devkube: '' }
+  const mr: MRRow = {
+    name: '!7',
+    url: 'https://gl/x/-/merge_requests/7',
+    title: 't',
+    badge: 'ready',
+    tone: 'done',
+    sha: '',
+    approvals: 0,
+    threads: 0,
+    behind: 0,
+    draft: false,
+    can: {},
+    repo: 'g/app',
+  }
+  const rule: InstructionRow = {
+    id: 3,
+    text: 'Do it',
+    target: 'repo',
+    source: 'user',
+    state: 'on',
+    marks: [{ repo: 'g/app' }],
+  }
+  const repos = testBoard({
+    features: [{ name: 'repositories', live: true, ready: true }],
+    repo_facts: [
+      fact('g/app', { depends: ['g/lib'], worktrees: [tree] }),
+      fact('g/lib', { tags: ['payments'] }),
+      fact('g/sub/deep', { dirty: true }),
+      fact('g/broken', { error: 'fatal: nope', kind: 'tool' }),
+    ],
+    mrs: [mr],
+    instructions: [rule],
+  })
+  const ROOT = '#/patrol/feature/repositories'
+  const LIST = ROOT + '/list'
+  const show = (path: string) => {
+    history.replaceState(null, '', '/' + path)
+    render(<Page b={repos} />)
+  }
+  const search = () => screen.getByRole('textbox', { name: 'Search repo or tag' })
+  const link = (href: string) => document.querySelector(`[data-column="repo"] a[href="${href}"]`)
+
+  it('opens a card address and goes back by Esc', async () => {
+    // The store adds its own `patrol:` to the key.
+    localStorage.setItem('patrol:patrol:repos:kind', JSON.stringify('tool'))
+    show(LIST + '/g/sub/deep')
+    await waitFor(() => expect(picked()).toContain('g/sub/deep'))
+    expect(names()).toEqual(['repos', 'repo'])
+    expect(rowKeys()).toEqual(['g/sub/deep', 'g/broken'])
+    press('Escape')
+    expect(location.hash).toBe(LIST)
+    await waitFor(() => expect(focused()).toBe('g/sub/deep'))
+    expect(rowKeys()).toEqual(['g/sub/deep', 'g/broken'])
+    press('Escape')
+    expect(location.hash).toBe(ROOT)
+    await waitFor(() => expect(focused()).toBe('page:list'))
+  })
+
+  it('searches and filters the repo list by keys', async () => {
+    show(LIST)
+    await waitFor(() => expect(focused()).toBe('g/app'))
+    press('Slash')
+    fireEvent.change(search(), { target: { value: 'paym' } })
+    press('ArrowDown')
+    press('Enter')
+    expect(rowKeys()).toEqual(['g/lib'])
+    press('Enter')
+    expect(location.hash).toBe(LIST + '/g/lib')
+    await waitFor(() => expect(names()).toContain('repo'))
+    press('Slash')
+    await waitFor(() => expect(document.activeElement).toBe(search()))
+    fireEvent.change(search(), { target: { value: '' } })
+    press('Escape')
+    for (const [key, item] of [
+      ['KeyS', /^dirty /],
+      ['KeyG', /^tool /],
+    ] as const) {
+      await waitFor(() => expect(focused()).toBeTruthy())
+      press(key)
+      fireEvent.click(await screen.findByRole('menuitem', { name: item }))
+    }
+    // The two picks leave no repo.
+    expect(await screen.findByText('No repo matches.')).toBeTruthy()
+    expect(names()).toEqual(['repos', 'repo'])
+    press('Slash')
+    expect(document.activeElement).toBe(search())
+  })
+
+  it('reaches all of a repo card by keys', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1700)
+    onTestFinished(stubLayout())
+    show(LIST + '/g/app')
+    const sync = await screen.findByRole('button', { name: 'Sync' })
+    await waitFor(() => expect(document.activeElement).toBe(sync))
+    press('KeyR')
+    expect(run).toHaveBeenLastCalledWith('repo-sync', { path: '/r/g/app' })
+    const seen = new Set<Element | null>()
+    for (let n = 0; n < 8; n++) {
+      press('ArrowDown')
+      seen.add(document.activeElement)
+    }
+    const instructions = document.querySelector('[data-column="repo"] a[href*="#instruction-3"]')
+    for (const el of [link(LIST + '/g/lib'), link('#/issues/issue/7'), link('https://gl/x/-/merge_requests/7')])
+      expect(seen).toContain(el)
+    expect(seen).toContain(instructions)
     press('KeyO')
-    expect(location.hash).toBe('#/patrol/record/job_run/130')
+    await waitFor(() => expect(names()).toEqual(['repo']))
+    press('KeyO')
+    await waitFor(() => expect(names()).toContain('repos'))
+    cleanup()
+    run.mockClear()
+    show(LIST + '/g/broken')
+    const copy = await screen.findByRole('button', { name: 'Copy' })
+    press('KeyR')
+    expect(run).not.toHaveBeenCalled()
+    for (let n = 0; n < 4 && document.activeElement !== copy; n++) press('ArrowDown')
+    expect(document.activeElement).toBe(copy)
   })
 })

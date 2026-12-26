@@ -16,6 +16,7 @@ import (
 	"patrol/internal/bus"
 	"patrol/internal/contract"
 	"patrol/internal/lang"
+	"patrol/internal/store"
 )
 
 const (
@@ -540,46 +541,74 @@ func depStuck(state State) bool {
 // ReleaseDeps moves an issue to groomed (without a groom, to new for a retry) once its deps are landed or done, verified
 // ones done and not awaiting a build, a part to new once merged, else keeps it waiting; it returns the stuck deps.
 func (s *Store) ReleaseDeps(ctx context.Context) ([]Blocked, error) {
-	var stuck []Blocked
+	var (
+		stuck []Blocked
+		moves bool
+	)
 
-	err := s.change(ctx, func(t *txn) error {
-		stuck = nil
+	// On the read pool, so a tick with nothing to move does not wait for the writer.
+	err := store.Tx(ctx, s.readDB(), func(ctx context.Context, tx *sql.Tx) (err error) {
+		t := &txn{Tx: tx, at: s.now().Unix(), bounds: s.bounds, noReview: s.noReview}
+		stuck, moves, err = t.release(ctx, false)
 
-		waiters, err := t.waiters(ctx, KindIssue)
-		if err != nil {
-			return err
-		}
-
-		for _, w := range waiters {
-			blocked, rerr := t.releaseDeps(ctx, w)
-			if rerr != nil {
-				return rerr
-			}
-
-			stuck = append(stuck, blocked...)
-		}
-
-		if waiters, err = t.waiters(ctx, KindIssue); err != nil {
-			return err
-		}
-
-		refs := map[int64][]int64{}
-		for _, w := range waiters {
-			refs[w.id] = refIDs(w.ref)
-		}
-
-		stuck = append(stuck, waitCycles(refs)...)
-
-		parts, perr := t.releaseParts(ctx)
-		stuck = append(stuck, parts...)
-
-		return perr
+		return err
 	})
+	if err == nil && moves {
+		err = s.change(ctx, func(t *txn) (err error) {
+			stuck, _, err = t.release(ctx, true)
+
+			return err
+		})
+	}
+
 	if err != nil {
 		return nil, err
 	}
 
 	return stuck, nil
+}
+
+// waitMove writes the change of one waiter's state or ref; nil when there is none.
+type waitMove func() error
+
+// release applies each waiter's move; without apply it writes nothing and stops at the first, reporting moves.
+func (t *txn) release(ctx context.Context, apply bool) (stuck []Blocked, moves bool, err error) {
+	waiters, err := t.waiters(ctx, KindIssue)
+	if err != nil {
+		return nil, false, err
+	}
+
+	for _, w := range waiters {
+		m, blocked, rerr := t.releaseDeps(ctx, w)
+		if rerr == nil && m != nil {
+			if !apply {
+				return nil, true, nil
+			}
+
+			rerr = m()
+		}
+
+		if rerr != nil {
+			return nil, false, rerr
+		}
+
+		stuck = append(stuck, blocked...)
+	}
+
+	if waiters, err = t.waiters(ctx, KindIssue); err != nil {
+		return nil, false, err
+	}
+
+	refs := map[int64][]int64{}
+	for _, w := range waiters {
+		refs[w.id] = refIDs(w.ref)
+	}
+
+	stuck = append(stuck, waitCycles(refs)...)
+
+	parts, moves, err := t.releaseParts(ctx, apply)
+
+	return append(stuck, parts...), moves, err
 }
 
 // waiter is an item of a kind waiting on its deps.
@@ -1193,10 +1222,10 @@ func (t *txn) leftDeps(ctx context.Context, id int64, deps []int64, strict bool)
 	return strings.Join(open, " "), blocked, nil
 }
 
-func (t *txn) releaseDeps(ctx context.Context, w waiter) ([]Blocked, error) {
+func (t *txn) releaseDeps(ctx context.Context, w waiter) (waitMove, []Blocked, error) {
 	deps, groomed, err := t.groomDeps(ctx, w.id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if !groomed {
@@ -1204,34 +1233,39 @@ func (t *txn) releaseDeps(ctx context.Context, w waiter) ([]Blocked, error) {
 	}
 
 	if len(deps) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	if deps, err = t.unpassed(ctx, w.id, deps); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	want, blocked, err := t.depsLeft(ctx, w.id, deps)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	id, ref := w.id, w.ref
+	to := func(state State, wait Waiting) waitMove {
+		return func() error { return t.setState(ctx, id, RolePatrol, state, wait) }
+	}
 
 	switch {
 	case want == "" && !groomed:
-		if serr := t.setState(ctx, id, RolePatrol, StateNew, Waiting{}); serr != nil {
-			return nil, serr
-		}
+		return func() error {
+			if serr := to(StateNew, Waiting{})(); serr != nil {
+				return serr
+			}
 
-		return nil, t.markRetried(ctx, id, RolePatrol, StepGroom)
+			return t.markRetried(ctx, id, RolePatrol, StepGroom)
+		}, nil, nil
 	case want == "":
-		return nil, t.setState(ctx, id, RolePatrol, StateGroomed, Waiting{})
+		return to(StateGroomed, Waiting{}), nil, nil
 	case want != ref:
-		return blocked, t.setState(ctx, id, RolePatrol, StateWaiting, Waiting{Reason: WaitDep, Ref: want})
+		return to(StateWaiting, Waiting{Reason: WaitDep, Ref: want}), blocked, nil
 	}
 
-	return blocked, nil
+	return nil, blocked, nil
 }
 
 // PutGroom stores a new groom version, sets the size, files and shape, and moves a new or waiting item to groomed, or

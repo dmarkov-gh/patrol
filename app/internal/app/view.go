@@ -17,6 +17,7 @@ import (
 	"patrol/internal/features"
 	"patrol/internal/lang"
 	"patrol/internal/patrol"
+	"patrol/internal/proposal"
 	"patrol/internal/session"
 	"patrol/internal/web"
 )
@@ -34,11 +35,33 @@ func (a *App) view(sh *shared, s *sections) *web.ConfigView {
 
 	v := View(file, data, effective(sh, s), routes(s.profiles, s.patrol.WorkAgents()))
 
+	mark(v, data, s.man)
+
+	return v
+}
+
+// mark adds to v, the view of the file data, its defaults, the file's hash and the kind of each key the page edits.
+func mark(v *web.ConfigView, data []byte, man *features.Manifest) {
 	if d, err := defaultView(); err == nil {
 		markDefaults(v, d)
 	}
 
-	return v
+	if len(data) == 0 {
+		return
+	}
+
+	v.Hash = proposal.Sum(data)
+
+	kinds := map[string]string{}
+	for _, k := range man.LiveSettings() {
+		kinds[k.Key] = k.Name()
+	}
+
+	for _, sec := range v.Sections {
+		for i := range sec.Rows {
+			sec.Rows[i].Edit = kinds[sec.Name+"."+sec.Rows[i].Key]
+		}
+	}
 }
 
 // defaultView is the view of an empty document: every value is the code default.
@@ -86,6 +109,55 @@ func markDefaults(v, d *web.ConfigView) {
 	}
 }
 
+// liveView is loaded with its hash and live rows as disk, already marked, has them; loaded stays as it is.
+func liveView(loaded, disk *web.ConfigView, live func(section, key string) bool) *web.ConfigView {
+	out := *loaded
+	out.Hash = disk.Hash
+	out.Sections = slices.Clone(loaded.Sections)
+
+	for i := range out.Sections {
+		sec := &out.Sections[i]
+
+		k := slices.IndexFunc(disk.Sections, func(s web.ConfigSection) bool { return s.Name == sec.Name })
+		if k >= 0 {
+			sec.Rows = liveRows(sec.Rows, disk.Sections[k].Rows, func(key string) bool { return live(sec.Name, key) })
+		}
+	}
+
+	return &out
+}
+
+// liveRows keeps loaded's order; a live row only disk has follows the one before it there.
+func liveRows(loaded, disk []web.ConfigRow, live func(key string) bool) []web.ConfigRow {
+	at := func(rows []web.ConfigRow, key string) int {
+		return slices.IndexFunc(rows, func(r web.ConfigRow) bool { return r.Key == key })
+	}
+	out := make([]web.ConfigRow, 0, len(loaded))
+
+	for _, r := range loaded {
+		if !live(r.Key) {
+			out = append(out, r)
+		} else if k := at(disk, r.Key); k >= 0 {
+			out = append(out, disk[k])
+		}
+	}
+
+	next := 0
+
+	for _, r := range disk {
+		k := at(out, r.Key)
+		if k < 0 && live(r.Key) {
+			out, k = slices.Insert(out, next, r), next
+		}
+
+		if k >= 0 {
+			next = k + 1
+		}
+	}
+
+	return out
+}
+
 // effective are the feature sections of the config in effect: what the file sets over the defaults, the features, jobs
 // and checks merged, and what patrol computed from them.
 func effective(sh *shared, s *sections) map[string]any {
@@ -93,6 +165,9 @@ func effective(sh *shared, s *sections) map[string]any {
 	if secs == nil {
 		return nil
 	}
+
+	issues := c.Issues
+	issues.Parallel = issues.Slots()
 
 	secs.PutTuning(&c.Tuning)
 	secs.Put("app", "log", sh.logger)
@@ -103,7 +178,7 @@ func effective(sh *shared, s *sections) map[string]any {
 	secs.Put("sessions", "", &c.Sessions)
 	secs.Put("team", "agents", agentRows(*s.agents, c))
 	secs.Put("team", "experts", &c.Experts)
-	secs.Put("issues", "", &c.Issues)
+	secs.Put("issues", "", &issues)
 	secs.Put("issues", "limits", c.Flow.Issues)
 	secs.Put("tasks", "make", &sh.gate.Make)
 	secs.Put("tasks", "limits", c.Flow.Parts)
@@ -556,10 +631,7 @@ func ConfigViewOf(y *config.YAML) (*web.ConfigView, error) {
 	}
 
 	v := View(y.Path, y.Data, effective(sh, s), nil)
-
-	if d, derr := defaultView(); derr == nil {
-		markDefaults(v, d)
-	}
+	mark(v, y.Data, s.man)
 
 	return v, nil
 }

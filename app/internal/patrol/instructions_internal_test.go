@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	issuesfeature "patrol/features/issues"
 	reviewsfeature "patrol/features/reviews"
 	tasksfeature "patrol/features/tasks"
 	"patrol/internal/area"
@@ -24,6 +25,7 @@ import (
 const (
 	targetIssueTriage = "issues.triage"
 	targetIssueReview = "issues.review"
+	targetDeputy      = issuesfeature.TargetDeputy
 	targetErrors      = "errors.triage"
 	targetGuide       = "tasks.guide"
 	targetPartReview  = "tasks.review"
@@ -62,7 +64,7 @@ func TestTargetDelivery(t *testing.T) {
 	const inB = "work in b"
 
 	texts := []string{targetReview, targetPartReview, targetIssueReview, targetIssueTriage, targetErrors, targetRequest, targetGuide,
-		targetTexts, inB}
+		targetTexts, targetDeputy, inB}
 	repoed := []string{targetReview, targetPartReview, targetRequest, targetGuide}
 
 	for _, x := range texts[:len(texts)-1] {
@@ -124,11 +126,53 @@ func TestTargetDelivery(t *testing.T) {
 		{tracker.RoleSteward, area.KindMessage, []string{targetIssueTriage}},
 		{tracker.RoleSteward, area.KindDeep, nil},
 		{"mechanic", area.KindDeep, []string{targetErrors}},
+		{"guard", area.KindDeep, nil},
+		{"guard", area.KindMessage, nil},
 	} {
 		var b strings.Builder
 
 		noErr(t, p.areaBrief().Instructions(ctx, &b, areabrief.AreaReader(&area.Area{Agent: c.agent}, c.run), instruction.WayRules))
 		check(c.agent+" in a run "+c.run, b.String(), c.want)
+	}
+}
+
+func TestDeputyInstructions(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := instructionPatrol(t), t.Context()
+
+	want := func(when string, texts ...string) {
+		t.Helper()
+
+		if got, over, err := p.deputyInstructions(ctx); err != nil || len(over) != 0 || !slices.Equal(got, texts) {
+			t.Errorf("%s: the deputy reads %q, over %v, %v; want %q", when, got, over, err, texts)
+		}
+	}
+
+	addFlagged(t, p, "on", targetDeputy)
+	asked := addFlagged(t, p, "asked off", targetDeputy)
+	gone := addFlagged(t, p, "off", targetDeputy)
+	addFlagged(t, p, "another's", targetIssueTriage)
+
+	noErr(t, p.instructions.AskOff(ctx, asked, "user", "done", ""))
+	noErr(t, p.instructions.AskOff(ctx, gone, "user", "done", ""))
+	noErr(t, p.instructions.Approve(ctx, gone))
+
+	proposed, err := p.instructions.Add(ctx, "proposed", "", targetDeputy, nil, "area:steward", false)
+	noErr(t, err)
+
+	want("with a proposal", "on", "asked off")
+
+	noErr(t, p.instructions.Approve(ctx, proposed))
+	want("after your yes", "on", "asked off", "proposed")
+
+	var last int64
+	for k := range instruction.Limit/instruction.MaxText + 1 {
+		last = addFlagged(t, p, strings.Repeat(string(rune('a'+k)), instruction.MaxText), targetDeputy)
+	}
+
+	if _, over, oerr := p.deputyInstructions(ctx); oerr != nil || !slices.Contains(over, last) {
+		t.Errorf("over %v, %v; want instruction %d among them", over, oerr, last)
 	}
 }
 

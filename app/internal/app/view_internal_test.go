@@ -10,6 +10,7 @@ import (
 	kindfeature "patrol/features/kind"
 	"patrol/internal/config"
 	"patrol/internal/devkube"
+	"patrol/internal/proposal"
 	"patrol/internal/repotest"
 	"patrol/internal/session"
 	"patrol/internal/web"
@@ -533,6 +534,102 @@ func TestViewLeaderLimitsByFeature(t *testing.T) {
 			}
 
 			t.Errorf("row %s is shown under agents", key)
+		}
+	}
+}
+
+func TestLiveKeys(t *testing.T) {
+	t.Parallel()
+
+	man, err := NewManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for key, want := range map[string]bool{
+		"issues.parallel": true, "issues.steps": true, "issues.steps.code": true, "issues.steps.code.parallel": true,
+		"issues.steps.checks.cpus": true, "issues.steps.checks.commands": true, "issues.steps.checks.memory": true,
+		"tasks.part_parallel": true, "tasks.steps": true, "tasks.steps.test.parallel": true,
+		"reviews.slots": true, "reviews.steps.review.parallel": true,
+		"issues.budget": false, "issues.steps.land.batch": false, "issues.steps.groom.slot": false, "issues.levels": false,
+		"tasks.slots": false, "tasks.stuck_after": false, "reviews.stale_after": false, "team.area_parallel": false,
+		"issues.nope": false, "nope.parallel": false,
+	} {
+		section, name, _ := strings.Cut(key, ".")
+		if got := man.Live(section, name); got != want {
+			t.Errorf("%s live %v, want %v", key, got, want)
+		}
+	}
+
+	loaded := viewOf(t, "issues: {parallel: 3, budget: 50}\ntasks: {steps: {plan: {parallel: 1}}}\n")
+	disk := viewOf(t, "issues: {parallel: 7, budget: 60}\ntasks: {steps: {code: {parallel: 2}, test: {parallel: 4}}}\n")
+	rows := viewRows(liveView(loaded, disk, man.Live))
+
+	for key, want := range map[string]string{
+		"issues.parallel": "*7", "issues.budget": "*50", "tasks.steps.plan.parallel": "",
+		"tasks.steps.code.parallel": "*2", "tasks.steps.test.parallel": "*4",
+	} {
+		if rows[key] != want {
+			t.Errorf("%s = %q, want %q", key, rows[key], want)
+		}
+	}
+
+	if got := viewRows(loaded)["issues.parallel"]; got != "*3" {
+		t.Errorf("the loaded view changed: issues.parallel %q", got)
+	}
+
+	y := &config.YAML{Data: []byte("issues: {parallel: 7}\n"), Strict: true}
+
+	marked, err := ConfigViewOf(y)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	edits := map[string]string{}
+
+	for _, sec := range marked.Sections {
+		for _, r := range sec.Rows {
+			if edits[sec.Name+"."+r.Key] = r.Edit; r.Edit != "" && (sec.Name == "security" || sec.Name == "remote") {
+				t.Errorf("%s.%s is editable", sec.Name, r.Key)
+			}
+		}
+	}
+
+	if edits["issues.parallel"] != "int" || edits["issues.steps.checks.parallel"] != "int" || edits["issues.steps.groom.slot"] != "" ||
+		edits["tasks.slots"] != "" {
+		t.Errorf("edit kinds %v", edits)
+	}
+
+	if want := proposal.Sum(y.Data); marked.Hash != want || liveView(loaded, marked, man.Live).Hash != want {
+		t.Errorf("hash %q, want the file's %q in both views", marked.Hash, want)
+	}
+}
+
+func TestViewIssueSlots(t *testing.T) {
+	t.Parallel()
+
+	for data, want := range map[string]web.ConfigRow{
+		"issues: {budget: 50}\n":  {Value: "4"},
+		"issues: {parallel: 0}\n": {Value: "4", Set: true, Default: true},
+		"issues: {parallel: 7}\n": {Value: "7", Set: true, Builtin: "4"},
+	} {
+		v, err := ConfigViewOf(&config.YAML{Data: []byte(data), Strict: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var got web.ConfigRow
+
+		for _, sec := range v.Sections {
+			for _, r := range sec.Rows {
+				if sec.Name == "issues" && r.Key == "parallel" {
+					got = web.ConfigRow{Value: r.Value, Set: r.Set, Default: r.Default, Builtin: r.Builtin}
+				}
+			}
+		}
+
+		if got != want {
+			t.Errorf("%q: issues.parallel %+v, want %+v", data, got, want)
 		}
 	}
 }

@@ -8,7 +8,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,7 +109,7 @@ func TestReadOnlyOnPostgres(t *testing.T) {
 			pg  *stateError
 		)
 
-		if _, err := b.runOn(t.Context(), tg, sql, &e, &res); !errors.As(err, &pg) {
+		if _, err := b.runOn(t.Context(), tg, &Request{Target: "pg", SQL: sql}, &e, &res); !errors.As(err, &pg) {
 			t.Errorf("%s: %v, want an error of Postgres", sql, err)
 		}
 	}
@@ -255,6 +258,215 @@ func TestCancelOnServer(t *testing.T) {
 	})
 }
 
+func TestCancelByID(t *testing.T) {
+	t.Parallel()
+
+	b := newBench(t, direct(t))
+	ctx := t.Context()
+
+	for _, tc := range []struct {
+		mark string
+		stop func(id int64)
+	}{
+		{"mark-cli", func(id int64) {
+			if rep := b.send(ctx, t, &Request{Op: OpCancel, ID: id}); rep.Out != fmt.Sprintf("query #%d was stopped\n", id) {
+				t.Errorf("cancel: %+v", rep)
+			}
+		}},
+		{"mark-page", func(id int64) {
+			done, err := b.Stop(ctx, id, "")
+			noErr(t, err)
+			<-done
+		}},
+	} {
+		got := make(chan *Reply, 1)
+
+		go func() { got <- b.send(ctx, t, &Request{Target: "pg", SQL: "select pg_sleep(600), '" + tc.mark + "'"}) }()
+
+		testkit.Eventually(t, "the query runs", func() bool { return active(t, tc.mark) == "1" })
+
+		tc.stop(b.runningIDs(t)[0])
+
+		if rep := <-got; rep.Error != errStopped.Error() {
+			t.Errorf("%s: %+v", tc.mark, rep)
+		}
+
+		testkit.Eventually(t, "the backend ends the query", func() bool {
+			return ownerValue(t, "select count(*) from pg_stat_activity where pid <> pg_backend_pid() and query like '%"+tc.mark+"%'") == "0"
+		})
+	}
+}
+
+// hanging is a bench whose queries run until stopped, as their password command does not end.
+func hanging(t *testing.T) *bench {
+	t.Helper()
+
+	return newBench(t, &Target{Direct: &Direct{}, User: Value{Literal: readerUser}, Password: Secret{Value{Argv: []string{"sleep", "600"}}},
+		Host: Value{Literal: "127.0.0.1"}, Port: Value{Literal: "1"}, Database: Value{Literal: "postgres"}})
+}
+
+func (b *bench) send(ctx context.Context, t *testing.T, r *Request) *Reply {
+	t.Helper()
+
+	line, err := json.Marshal(r)
+	if err != nil {
+		t.Error(err)
+	}
+
+	return b.answer(ctx, line)
+}
+
+// runningIDs are the ids of the running rows, newest first.
+func (b *bench) runningIDs(t *testing.T) []int64 {
+	t.Helper()
+
+	queries, err := b.repo.Queries(t.Context(), 0)
+	noErr(t, err)
+
+	ids := make([]int64, 0, len(queries))
+	for i := range queries {
+		ids = append(ids, queries[i].ID)
+	}
+
+	return ids
+}
+
+// start sends a query of session and returns its row's id once it runs, with what gets its reply.
+func (b *bench) start(t *testing.T, session string) (id int64, got <-chan *Reply) {
+	t.Helper()
+
+	before := len(b.runningIDs(t))
+	replied := make(chan *Reply, 1)
+
+	go func() { replied <- b.send(t.Context(), t, &Request{Target: "pg", SQL: "select 1", Session: session}) }()
+
+	testkit.Eventually(t, "the query is registered", func() bool {
+		ids := b.runningIDs(t)
+
+		return len(ids) > before && b.lookup(ids[0]) != nil
+	})
+
+	return b.runningIDs(t)[0], replied
+}
+
+func TestStop(t *testing.T) {
+	t.Parallel()
+
+	b := hanging(t)
+	id, got := b.start(t, "chat-1")
+	cancel := func(id int64, session string) *Reply {
+		return b.send(t.Context(), t, &Request{Op: OpCancel, ID: id, Session: session})
+	}
+
+	if rep := b.send(t.Context(), t, &Request{Op: OpList, Session: "chat-2"}); len(rep.Queries) != 1 || rep.Queries[0].ID != id {
+		t.Errorf("list: %+v", rep)
+	}
+
+	if rep := cancel(id, "chat-2"); rep.Refusal == "" || b.lookup(id) == nil {
+		t.Errorf("a foreign session: %+v", rep)
+	}
+
+	if rep := cancel(id+100, "chat-1"); rep.Refusal == "" {
+		t.Errorf("an unknown id: %+v", rep)
+	}
+
+	if rep := cancel(id, "chat-1"); rep.Out != fmt.Sprintf("query #%d was stopped\n", id) {
+		t.Errorf("its own session: %+v", rep)
+	}
+
+	if rep := <-got; rep.Error != errStopped.Error() || lastRow(t, b.db).Status != StatusCancelled {
+		t.Errorf("the stopped caller: %+v, row %+v", rep, lastRow(t, b.db))
+	}
+
+	if rep := cancel(id, "chat-1"); rep.Out != fmt.Sprintf("query #%d had already ended: cancelled\n", id) {
+		t.Errorf("an ended query: %+v", rep)
+	}
+
+	if _, err := b.Stop(t.Context(), id, ""); !errors.Is(err, ErrEnded) {
+		t.Errorf("Stop of an ended query: %v", err)
+	}
+
+	id, got = b.start(t, "chat-2")
+	done, err := b.Stop(t.Context(), id, "")
+	noErr(t, err)
+	<-done
+	<-got
+}
+
+func TestSwitchOffStopsQueries(t *testing.T) {
+	t.Parallel()
+
+	b := hanging(t)
+
+	var off atomic.Bool
+
+	b.o.Off = func(context.Context) bool { return off.Load() }
+
+	_, first := b.start(t, "")
+	_, second := b.start(t, "")
+
+	off.Store(true)
+
+	for _, got := range []<-chan *Reply{first, second} {
+		if rep := <-got; rep.Error != errStopped.Error() {
+			t.Errorf("a running query: %+v", rep)
+		}
+	}
+
+	if rep := b.send(t.Context(), t, &Request{Target: "pg", SQL: "select 1"}); rep.Refusal == "" || len(b.runningIDs(t)) != 0 {
+		t.Errorf("a new query: %+v", rep)
+	}
+}
+
+func TestCancelWhileFull(t *testing.T) {
+	t.Parallel()
+
+	b := hanging(t)
+	n := trackertest.New()
+	b.o.Wire = sock.Wire{Listen: n.Listen, Dial: n.Dial}
+
+	served := make(chan error, 1)
+	go func() { served <- b.Serve(t.Context(), "s") }()
+
+	testkit.Eventually(t, "the server listens", func() bool {
+		_, err := Ask(t.Context(), b.o.Wire, "s", &Request{Op: OpList})
+
+		return err == nil
+	})
+
+	var wg sync.WaitGroup
+
+	ctx, leave := context.WithCancel(t.Context())
+
+	for range maxRunning + 1 {
+		wg.Go(func() { _, _ = Ask(ctx, b.o.Wire, "s", &Request{Target: "pg", SQL: "select 1"}) })
+	}
+
+	t.Cleanup(func() {
+		if err := <-served; err != nil {
+			t.Error(err)
+		}
+	})
+
+	defer wg.Wait()
+	defer leave()
+
+	testkit.Eventually(t, "every place is taken", func() bool { return len(b.runningIDs(t)) == maxRunning })
+
+	id := b.runningIDs(t)[0]
+
+	rep, err := Ask(t.Context(), b.o.Wire, "s", &Request{Op: OpCancel, ID: id})
+	if err != nil || rep.Out != fmt.Sprintf("query #%d was stopped\n", id) {
+		t.Errorf("cancel: %+v, %v", rep, err)
+	}
+
+	testkit.Eventually(t, "the waiting query runs", func() bool {
+		ids := b.runningIDs(t)
+
+		return len(ids) == maxRunning && ids[0] > id && b.lookup(ids[0]) != nil
+	})
+}
+
 func TestExplain(t *testing.T) {
 	t.Parallel()
 
@@ -275,7 +487,7 @@ func TestExplain(t *testing.T) {
 	}
 
 	rep := b.ask(t.Context(), t, "select picky()")
-	if r := lastRow(t, b.db); *rep != (Reply{Out: "picky\n7\n"}) || r.Status != StatusOK || r.State != "" || r.Cost.Valid || r.Est.Valid {
+	if r := lastRow(t, b.db); !reflect.DeepEqual(rep, &Reply{Out: "picky\n7\n"}) || r.Status != StatusOK || r.State != "" || r.Cost.Valid || r.Est.Valid {
 		t.Errorf("a failed EXPLAIN: reply %+v, row %+v", rep, r)
 	}
 

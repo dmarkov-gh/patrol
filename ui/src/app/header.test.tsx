@@ -188,7 +188,7 @@ describe('Header', () => {
     const feature = (name: string, x: Partial<FeatureRow> = {}): FeatureRow => ({ name, live: true, ready: true, ...x })
 
     it('puts the dot on each leader icon, working while it holds work, grey while it sleeps', () => {
-      const { a, now } = draw(testBoard({ leaders }))
+      const { a, now } = draw(testBoard({ leaders: [{ ...leaders[0], running: true }, leaders[1]] }))
       expect(now('tasks')).toBe('busy')
       expect(a('tasks')?.querySelector('.animate-pulse')).not.toBeNull()
       expect(now('issues')).toBe('sleep')

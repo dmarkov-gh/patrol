@@ -15,15 +15,14 @@ import { useHeld } from '../../ui/held'
 import { Age, Tag } from '../../ui/marks'
 import { MoveBlock } from '../../ui/move-block'
 import { Switch } from '../../ui/switch'
+import { PickList, type Pick } from '../../rows/finding-picks'
 import { ReviewerMenu } from '../../rows/reviewer-menu'
 import { FOREMAN, leaderCritter, leaderName } from '../leader/leader'
-import { SEVERITY_HINT, SEVERITY_TONE } from '../review/findings'
 import { ProposalLine } from './move'
 import { askAction, deferred, deferredSay, partLabel, partTo, resumable, waitsForYou } from './part-route'
 import { AskPort, draftLine } from './planner-ask'
 import { isOpen } from '../../features/security'
 
-import type { Finding } from '../../api/contract'
 import type { Reply, Thread } from '../../api/tracker'
 import type { Proposal, TaskDetail } from '../../lib/types'
 
@@ -99,128 +98,10 @@ export function PartTaps({
 
 const shipPick = (part: ItemView) => openAsk(part)?.options.find(o => o.action === 'ship')?.pick ?? []
 
-type Pick = 'fix' | 'accept'
-
-const PICKS: [Pick, string, string][] = [
-  ['fix', 'Fix', 't-fail'],
-  ['accept', 'Accept', 't-done'],
-]
-
-const NOT_MET = 'not met: '
-const NOT_CHECKED = 'not checked: '
-
-const isNotMet = (f: Finding) => !f.path && f.text.startsWith(NOT_MET)
-const isNotChecked = (f: Finding) => !f.path && f.text.startsWith(NOT_CHECKED)
-
-function whereOf(f: Finding) {
-  if (f.path) return f.path + (f.line ? ':' + String(f.line) : '')
-  if (isNotChecked(f)) return 'done-when not checked'
-  return isNotMet(f) ? 'done-when not met' : ''
-}
-
-function tagOf(f: Finding) {
-  if (isNotChecked(f)) return { tone: 'idle' as const, title: 'Nobody checked this done-when line', label: 'unchecked' }
-  const severity = f.severity ?? ''
-  return {
-    tone: SEVERITY_TONE[severity] ?? 'idle',
-    title: isNotMet(f) ? 'A done-when line the checks did not confirm' : SEVERITY_HINT[severity],
-    label: f.severity ?? 'note',
-  }
-}
-
-const LINK = 'flex-none text-12 text-accent hover:underline'
-
-function RouteLink({ f, task }: { f: Finding; task: string }) {
-  const to = f.routed ?? ''
-  if (f.instruction)
-    return (
-      <a href={href('patrol', 'instructions') + '#instruction-' + String(f.instruction)} className={LINK}>
-        instruction #{f.instruction}
-      </a>
-    )
-  if (to.startsWith('#'))
-    return (
-      <a href={href('task', task, 'part', to.slice(1))} className={LINK}>
-        part {to}
-      </a>
-    )
-  return (
-    <span className="min-w-0 truncate font-mono text-12 text-mute" title={to}>
-      {to}
-    </span>
-  )
-}
-
 function shipTitle(rework: boolean, stray: boolean) {
   if (stray) return 'Files go with a comment · write it or pick a finding to fix'
   if (rework) return 'Send the part back to the coder with the comment and the findings picked fix'
   return 'Squash, push and open the MR with the drafted texts'
-}
-
-function FindingRow({
-  f,
-  n,
-  task,
-  pick,
-  held,
-  onPick,
-}: {
-  f: Finding
-  n: number
-  task: string
-  pick?: Pick
-  held: boolean
-  onPick: (p: Pick) => void
-}) {
-  const at = whereOf(f)
-  const unchecked = isNotChecked(f)
-  let text = f.text
-  if (unchecked) text = text.slice(NOT_CHECKED.length)
-  else if (isNotMet(f)) text = text.slice(NOT_MET.length)
-  const tag = tagOf(f)
-  return (
-    <li className="flex min-w-0 flex-col gap-1 border-t border-line px-3 py-2 first:border-t-0">
-      <div className="flex min-w-0 items-center gap-2 phone:flex-wrap">
-        <Tag tone={tag.tone} title={tag.title}>
-          {tag.label}
-        </Tag>
-        <span className="min-w-0 flex-1 truncate font-mono text-12 text-mute phone:basis-full" title={at}>
-          {at}
-        </span>
-        {f.routed ? (
-          <>
-            <Tag tone="idle" title="No file of this part fixes it">
-              routed
-            </Tag>
-            <RouteLink f={f} task={task} />
-          </>
-        ) : (
-          <span role="group" aria-label={`Finding ${String(n + 1)}`} className="flex flex-none gap-1 phone:basis-full">
-            {PICKS.filter(([p]) => !unchecked || p === 'accept').map(([p, label, tone]) => (
-              <button
-                key={p}
-                type="button"
-                aria-pressed={pick === p}
-                aria-label={`${label} finding ${String(n + 1)}`}
-                disabled={held}
-                onClick={() => onPick(p)}
-                className={clsx(
-                  'h-6 cursor-pointer rounded-md px-2 text-12 disabled:cursor-default',
-                  pick === p ? [tone, 'chip-t'] : 'text-mute enabled:hover:bg-hover enabled:hover:text-fg',
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </span>
-        )}
-      </div>
-      <Md className="max-w-[60rem] text-12h break-words">{text}</Md>
-      {unchecked && (
-        <p className="text-12 text-mute">No clean design check covers this line. Ship takes it unchecked.</p>
-      )}
-    </li>
-  )
 }
 
 type MrEdit = { open?: boolean; subject?: string; description?: string }
@@ -344,21 +225,14 @@ function ShipPicks({ part, children, onSent }: { part: ItemView; children?: Reac
   const problem = textsProblem(changed)
   return (
     <div className="flex w-full min-w-0 basis-full flex-col gap-2">
-      {findings.length > 0 && (
-        <ul className="min-w-0 rounded-lg border border-line bg-panel">
-          {findings.map((f, k) => (
-            <FindingRow
-              key={k}
-              f={f}
-              n={k}
-              task={part.task ?? ''}
-              pick={picks[k]}
-              held={held}
-              onPick={p => setPicks(s => ({ ...s, [k]: p }))}
-            />
-          ))}
-        </ul>
-      )}
+      <PickList
+        findings={findings}
+        picks={picks}
+        held={held}
+        onPick={(k, p) => setPicks(s => ({ ...s, [k]: p }))}
+        routeHref={id => href('task', part.task ?? '', 'part', id)}
+        verb="Ship"
+      />
       {children}
       {drafted && (
         <MrTexts
@@ -796,6 +670,7 @@ export function PartAsk({
         label: o.label,
         write: o.action === 'reply' && !d.text,
         tone: drop ? ('fail' as const) : undefined,
+        safe: !drop,
         confirm: answerConfirm('part', o.action),
         press: () =>
           d.submit(async (text, files) => {
@@ -860,6 +735,7 @@ export function PartAsk({
                     busy={d.busy}
                     inert={c.write}
                     tone={c.tone}
+                    safe={c.safe}
                     confirm={c.confirm}
                     onPress={c.press}
                   />

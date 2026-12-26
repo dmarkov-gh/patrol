@@ -29,7 +29,7 @@ func (h runHost) Settings() arearun.Settings {
 
 	return arearun.Settings{Areas: c.Areas, AreaParallel: c.AreaParallel, AreaTimeout: c.AreaTimeout, BatchQuiet: c.BatchQuiet,
 		BatchMax: c.BatchMax, NeedsQuiet: c.NeedsQuiet, NeedsMax: c.NeedsMax, FirstRecheck: c.FirstRecheck,
-		QualityWindow: c.QualityWindow}
+		QualityWindow: c.QualityWindow, HuntModel: c.HuntModel}
 }
 
 func (h runHost) Paths() *paths.Paths         { return h.p.paths }

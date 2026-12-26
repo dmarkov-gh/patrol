@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -204,7 +203,7 @@ func (c *InstructionAskOff) Run(k *Ctx) error {
 		return err
 	}
 
-	s, err := runningSession(k.Context, a)
+	s, err := runningSession(k.Context, a, k.caller().session)
 	if err != nil {
 		return err
 	}
@@ -244,9 +243,8 @@ func askOffRepo(a *app.App, repo string) (string, error) {
 	return path, nil
 }
 
-// runningSession is the session the command runs in, nil outside one.
-func runningSession(ctx context.Context, a *app.App) (*session.Session, error) {
-	name := os.Getenv(session.Env)
+// runningSession is the caller's session by its name, nil outside one.
+func runningSession(ctx context.Context, a *app.App, name string) (*session.Session, error) {
 	if name == "" {
 		return nil, nil //nolint:nilnil // no session is no error
 	}
@@ -311,7 +309,7 @@ func (c *InstructionAdd) Run(k *Ctx) error {
 		text, detail, _ = strings.Cut(text, "\n")
 	}
 
-	source, err := instructionSource(k.Context, a)
+	source, err := instructionSource(k.Context, a, k.caller().session)
 	if err != nil {
 		return err
 	}
@@ -321,13 +319,20 @@ func (c *InstructionAdd) Run(k *Ctx) error {
 		return err
 	}
 
-	agent, err := instructionAgent(k.Context, a)
+	agent, err := instructionAgent(k.Context, a, k.caller().session)
 	if err != nil {
 		return err
 	}
 
 	if err = a.Instructions.MayPropose(agent, c.Target); err != nil {
 		return exitError{err, exitUsage}
+	}
+
+	if agent == "" && a.Instructions.ForDeputy(c.Target) {
+		err = k.ownTerminal("writes an instruction for the deputy")
+		if err != nil {
+			return err
+		}
 	}
 
 	id, err := a.Instructions.Add(k.Context, text, detail, c.Target, repos, source, c.AskOff)
@@ -345,9 +350,9 @@ func (c *InstructionAdd) Run(k *Ctx) error {
 	return nil
 }
 
-// instructionAgent is the agent the session speaks as, empty for the user outside a session.
-func instructionAgent(ctx context.Context, a *app.App) (string, error) {
-	s, err := runningSession(ctx, a)
+// instructionAgent is the agent the named session speaks as, empty for the user outside a session.
+func instructionAgent(ctx context.Context, a *app.App, name string) (string, error) {
+	s, err := runningSession(ctx, a, name)
 	if err != nil || s == nil {
 		return "", err
 	}
@@ -355,9 +360,8 @@ func instructionAgent(ctx context.Context, a *app.App) (string, error) {
 	return instruction.Agent(s), nil
 }
 
-// instructionSource is the user, or for a session its task, `steward` or its name.
-func instructionSource(ctx context.Context, a *app.App) (string, error) {
-	name := os.Getenv(session.Env)
+// instructionSource is the user, or for a named session its task, `steward` or its name.
+func instructionSource(ctx context.Context, a *app.App, name string) (string, error) {
 	if name == "" {
 		return userSender, nil
 	}

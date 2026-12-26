@@ -438,8 +438,8 @@ func TestCloseEndsRunningChecks(t *testing.T) {
 
 	r, _, _ := newRunner(t)
 	r.checks.Exec = r.checks.RunArgv
-	r.Queue = queue.Default()
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Commands: 1}
+	r.Running().Levels = queue.Default()
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Commands: 1}
 	ctx := t.Context()
 	dir := t.TempDir()
 

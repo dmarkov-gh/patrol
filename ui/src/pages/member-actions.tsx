@@ -12,17 +12,12 @@ import { Cmd, useAction } from '../ui/cmd'
 import { Age } from '../ui/marks'
 import { type Act, type ActList, type MenuItem } from '../ui/menu'
 import { ShowMore, useShown } from '../ui/windowed-list'
-import { KIND_TEXT, openRun, runView } from './areas/areas'
+import { deepReason, KIND_TEXT, openRun, runView } from './areas/areas'
 import { memberHref } from './patrol/feature-pages'
 import { CHAT_CLOSE_CONFIRM } from './task/chat-open'
 
 import type { Member } from '../api/roster'
 import type { AreaCard } from '../lib/types'
-
-function deepReason(c: AreaCard) {
-  if (c.deep_due) return 'deep pass queued'
-  if (openRun(c)?.kind === 'deep') return 'deep pass running'
-}
 
 const SKETCH_TITLE = 'Sketch a UI idea in a worktree at HEAD with a live page'
 

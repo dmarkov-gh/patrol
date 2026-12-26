@@ -63,6 +63,7 @@ export function StepNote({
         {...call}
         label={act.label}
         tone={act.tone}
+        safe={act.safe}
         confirm={act.confirm}
         inert={!ready}
         title={tipped(ready ? undefined : 'Type a reason first', tip)}

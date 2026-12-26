@@ -1,7 +1,6 @@
 import clsx from 'clsx'
 import { ChevronRight, LayoutGrid, List, PawPrint, Search } from 'lucide-react'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useState, type ReactNode } from 'react'
 
 import { getDeliveries } from '../lib/api'
 import { usePoll } from '../lib/poll'
@@ -9,7 +8,7 @@ import { members, memberOf } from '../lib/roster'
 import { usePanel } from '../lib/route'
 import { useBoard, usePersistent } from '../lib/store'
 import { ToneText } from '../rows/parts'
-import { Critter, messageMood } from '../scene/critter'
+import { coatOf, Critter, messageMood } from '../scene/critter'
 import { HeroStandIn } from '../scene/hero'
 import { modeActs } from '../ui/mode-toggle'
 import { PageHead } from '../ui/page-head'
@@ -98,18 +97,26 @@ const GroupTitle = ({ title, n }: { title: string; n: number }) => (
 
 // The matching members in the directory's order as rows of a column, the first of a group under its title; in the
 // gallery each is its critter and name.
-export function memberRows(list: DirectoryMember[], q: string, view: CrittersView): ColumnRow[] {
+export function memberRows(
+  list: DirectoryMember[],
+  q: string,
+  view: CrittersView,
+  draw: ReturnType<typeof useCoatDraw>,
+): ColumnRow[] {
   const found = list.filter(m => matches(m, q))
   const row = (m: DirectoryMember) => ({ key: m.role, title: nickOf(m), href: memberHref(m.role) })
   if (view === 'gallery')
-    return found.map(m => ({
-      ...row(m),
-      line: (
-        <span className="flex min-w-0 flex-col items-center gap-1 p-3">
-          <TileBody m={m} />
-        </span>
-      ),
-    }))
+    return found.map(m => {
+      const names = draw(m)
+      return {
+        ...row(m),
+        line: (
+          <span title={coatsTip(names)} className="flex min-w-0 flex-col items-center gap-1 p-3">
+            <TileBody m={m} names={names} />
+          </span>
+        ),
+      }
+    })
   return GROUPS.flatMap(([key, title]) => {
     const ms = found.filter(m => groupOf(m) === key)
     return ms.map((m, n) => ({
@@ -196,65 +203,62 @@ export function TeamList({
   )
 }
 
-const SWAP_MS = 4000
-const BEAT_EVERY_MS = 7000
-const BEAT_MS = 1500
+// The variant a tile draws in front and, for a role of many coats, the one behind it.
+type TileNames = [front: string, behind?: string]
 
-// Every member once, at rest with an idle beat now and then; a member of many swaps variants in a fixed box.
-const MemberTile = ({ m }: { m: Member }) => (
-  <a href={memberHref(m.role)} className="card flex min-w-0 flex-col items-center gap-1 p-3 hover:bg-hover/70">
-    <TileBody m={m} />
+// Each member's names, picked at random on first ask and then held.
+function dealCoats() {
+  const picks = new Map<string, number>()
+  return (m: Member): TileNames => {
+    const names = m.many ?? [m.name ?? m.role]
+    let pick = picks.get(m.role)
+    if (pick === undefined) picks.set(m.role, (pick = Math.random()))
+    const at = Math.floor(pick * names.length)
+    const front = names[at]
+    const coat = coatOf(m.kind, front)
+    const behind = [...names.slice(at + 1), ...names.slice(0, at)].find(n => coatOf(m.kind, n) !== coat)
+    return [front, behind]
+  }
+}
+
+// A new draw each time `open` turns true or false, held otherwise.
+export function useCoatDraw(open: boolean) {
+  const [held, setHeld] = useState(() => ({ open, draw: dealCoats() }))
+  if (held.open !== open) setHeld({ open, draw: dealCoats() })
+  return held.draw
+}
+
+const coatsTip = ([, behind]: TileNames) => (behind ? 'Comes in several coats' : undefined)
+
+// Every member once, still; a role of many coats shows a second critter behind the first.
+const MemberTile = ({ m, names }: { m: Member; names: TileNames }) => (
+  <a
+    href={memberHref(m.role)}
+    title={coatsTip(names)}
+    className="card flex min-w-0 flex-col items-center gap-1 p-3 hover:bg-hover/70"
+  >
+    <TileBody m={m} names={names} />
   </a>
 )
 
-function TileBody({ m }: { m: Member }) {
-  const names = m.many ?? [m.name ?? m.role]
-  const calm = useReducedMotion()
-  const [i, setI] = useState(0)
-  const [beat, setBeat] = useState(false)
-  useEffect(() => {
-    if (calm) return
-    let off: ReturnType<typeof setTimeout> | undefined
-    const t = setInterval(() => {
-      setBeat(true)
-      off = setTimeout(() => setBeat(false), BEAT_MS)
-    }, BEAT_EVERY_MS)
-    return () => {
-      clearInterval(t)
-      clearTimeout(off)
-    }
-  }, [calm])
-  useEffect(() => {
-    if (calm || names.length < 2) return
-    const t = setInterval(() => setI(n => n + 1), SWAP_MS)
-    return () => clearInterval(t)
-  }, [calm, names.length])
-  const name = names[i % names.length]
-  const critter = (
-    <Critter kind={m.kind} name={name} mood={messageMood(m.kind, 'rest')} tone={beat ? 'idle' : undefined} size={96} />
+function TileBody({ m, names: [front, behind] }: { m: Member; names: TileNames }) {
+  const critter = (name: string, size: number) => (
+    <Critter kind={m.kind} name={name} mood={messageMood(m.kind, 'rest')} size={size} />
   )
   return (
     <>
-      <div className="relative h-[87px] w-24">
-        {calm || names.length < 2 ? (
-          <div className="absolute inset-0 flex justify-center" data-variant={name}>
-            {critter}
+      <div data-still className="relative h-[87px] w-24">
+        {behind && (
+          <div aria-hidden className="absolute bottom-3 left-[42px]" data-behind={behind}>
+            {critter(behind, 72)}
           </div>
-        ) : (
-          <AnimatePresence initial={false}>
-            <motion.div
-              key={name}
-              data-variant={name}
-              className="absolute inset-0 flex justify-center"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.6 }}
-            >
-              {critter}
-            </motion.div>
-          </AnimatePresence>
         )}
+        <div
+          className={clsx('absolute', behind ? 'bottom-0 -left-[9px]' : 'inset-0 flex justify-center')}
+          data-variant={front}
+        >
+          {critter(front, 96)}
+        </div>
       </div>
       <span className="max-w-full truncate text-title font-medium">{nickOf(m)}</span>
       {m.nick && <span className="max-w-full truncate text-meta text-mute">{m.role}</span>}
@@ -263,10 +267,11 @@ function TileBody({ m }: { m: Member }) {
 }
 
 export function CrittersGallery({ members: list }: { members: Member[] }) {
+  const draw = useCoatDraw(true)
   return (
     <div className="grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-3">
       {list.map(m => (
-        <MemberTile key={m.role} m={m} />
+        <MemberTile key={m.role} m={m} names={draw(m)} />
       ))}
     </div>
   )

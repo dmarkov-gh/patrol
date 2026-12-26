@@ -3,23 +3,35 @@ Owner: designer; loads when a step works on a page it names.
 # Leader pages
 
 - A leader page (`#/issues`, `#/tasks`, `#/reviews`) has one shape: hero (critter, work dot and state word, slots, intake toggle, a lane per
-  item in work, in Lookout the mini board beside the lanes, your-move rows), its own sections, in Bridge the Board
+  item in work, in Lookout the mini board beside the lanes and your-move rows), its own sections, in Bridge the Board
   block with an open icon to the Board page, then Banter in the right column beside the Board and sections: the shared multi-line `Composer` on top writing to the leader, the newest window of messages and runs
   below it with `Show more M` at the bottom; a message shows its `Q<id>`, and a `Q<id>` in a
   run's report or answer links to that message (scroll and flash; a `Q<id>` older than every message in the window,
   with pages left, links too and loads pages down to it first, a message in no page opening its delivery record; any other
   stays text);
-  the section's Banter page `#/<page>/banter` is a
-  PageHead with a crumb to the section over the composer and feed; `#/tasks/banter` holds the MR events too.
+  the section's Banter address `#/<page>/banter`:
+  - In Bridge it opens the desk with Banter as a column in the record's place: the composer on top, one line with Send
+    beside it, the feed scrolling below; the tasks one holds the MR events too. `b` or its button beside Find opens it,
+    the list keeping the keys; Enter enters at the composer, `⌘⏎` sends, Tab goes to the feed, where `↑↓` walk its
+    turns; Esc goes back to the picked row, the next Esc closes the column. Another row, view or record tab, the page's
+    digit, a walk step, a page's own record key and Health close it too, as does a row action, which then runs on the
+    record. After `Show more` the focus is on the first turn it brought.
+  - A link to a message, run or sent delivery opens the column, scrolled to it and flashed.
+  - In Lookout and on the phone it is the Banter page: a PageHead with a crumb to the section over the composer and feed,
+    the MR events in the tasks one.
 - The health panel lists the board's figures of the last 7 days, each with its usual level (above it in `fail`, with
   how long), then the standing findings with their age and every `#N` a link; `Nothing stuck` with none, and one
-  too-little-data line in place of figures with no usual level. In Bridge it stands under the scene with two findings,
-  `+N more`, `h` or a click opening all in an overlay, and a folded hero leaves it out; in Lookout it follows the hero
+  too-little-data line in place of figures with no usual level. The hero holds none of it. In Bridge a row over the
+  desk's list reads `h Health`, `N standing` and the first figure worse than usual (else `last 7 days`); `h` or a click
+  shows the figures and every standing finding, all lines open, in the record's place, Tab and Enter taking a `#N`,
+  Esc going back; a focused Next item keeps `h` for Drop. In Lookout it follows the leader's sections, before Banter,
   with three findings and `Show N more`.
 - A leader's Board (`#/issues/board`, `#/tasks/board`, `#/reviews/board`) is the items in work as an expanded
   stepper in the groups Your move, In work and Queued, in that order, then Landed on the steward's, and Closed last on the steward's and the inspector's; it has no bulk
   action, an item's actions stay on its card. This is the rule of all three Boards (issues, tasks, reviews) and of
-  the review page. Each row in work is two lines. Line 1: the ref in mono (`#ID`, a task key, an MR ref), one column as
+  the review page. The Board page is Lookout's and the phone's: in Bridge its address, `#/reviews/auto` too, opens
+  the leader's desk, bare on the first tab, with a row anchor on that row (waiting for it to reach the board), with a
+  group anchor on the group's first row. Each row in work is two lines. Line 1: the ref in mono (`#ID`, a task key, an MR ref), one column as
   wide as the longest ref of its group so the titles start at one x, the title cut with its full text in the tip, then
   at the right what the row has no room for: the steward's author head; a task's `tileLine` while it asks you or failed;
   a review's author and repo. Line 2: the run toggle, the `StageTrack`, then one muted wait word (`after #12`, `waits for
@@ -62,19 +74,20 @@ Owner: designer; loads when a step works on a page it names.
   Closed row with a changed note shows it under the title, with `needs reload` while pending. Landed lists the
   landed issues in the same line with no Delete, folding at 5: after the state `<agent> checks in <time>` (`now` once
   due) in place of the age, the age staying with no due, or `asks you` in `you` for a check handed to the user; those
-  first, then newest. Under 480px a landed row's facts drop to a second line. On the Issues desk the row's state is the
-  checking agent's name, with the time to due in place of the age (the age stays with no due), or `asks you` for a check
-  handed to the user. A queued row is
+  first, then newest. Under 480px the facts of a landed row, and of a plan's issue row, drop to a second line. On the
+  Issues desk the row's state is the checking agent's name, with the time to due in place of the age (the age stays with
+  no due), or `asks you` for a check handed to the user. A queued row is
   `#ID` and title on one line, the wait reason under it in muted small type, truncated; it draws no author, kind or
   size, those are in its Peek.
 - A leader hero's stage lanes share one shape on all three pages: the ref and a `mini` `StageTrack` on one line, at
-  most 4 lanes (the Steward hero adds a `+N in work` link to the Board under them past four). Right of them (below them under 430px, wrapping) stands the mini board, one link to the leader's Board
+  most 4 lanes (the Steward hero adds a `+N in work` link to the Board under them past four; it and a folded hero's
+  work chip go to the In work group, in Bridge its first desk row). Right of them (below them under 480px, wrapping) stands the mini board, one link to the leader's Board
   page: a rounded `w-30` tile, its height by its rows, headed `BOARD` with a row per Board group (muted label, mono
   count in the group's tone) and `Nothing on the Board` with no item. While a hero dot flies its border takes the dot's
   color (green, red over the others, blue). A change of its counts colors the border and a faint ring once, under 1s,
   none on load: yellow when Your move grows, green when Closed grows, blue when In work grows, else `--fg`. With neither,
   the border blinks `--fg` once every 10s, never under reduced motion. Hovering or focusing it opens a small card left of the tile,
-  its top level with the tile's top and as wide as its content, with each group's count and note, none about slots. With no lanes the
+  its top level with the tile's top (under 480px under the tile) and as wide as its content, with each group's count and note, none about slots. With no lanes the
   tile stands alone. The task page shows the task's stepper right under its head, as the issue page does, then the hero,
   whose stepper slot holds the open parts as `mini` lanes and the same tile; it opens `task/KEY/parts`, where the part
   lanes keep the stage grid.
@@ -91,9 +104,9 @@ Owner: designer; loads when a step works on a page it names.
   (a full `batch`, a `triage_now` level), an intake off for triage, and a deep pass held back by a busy agent, waiting
   messages, a usage hold, a full `area_parallel` or the user's request show no countdown, only the run. No schedule
   shows on hover of the name.
-- The issues hero shows at most 4 your-move rows, then one `+N more` link to Your move on the Board page; its tip
+- In Lookout the issues hero shows at most 4 your-move rows, then one `+N more` link to Your move on the Board page; its tip
   lists the hidden ones.
-- A leader's nav badge counts only the your-move rows its hero shows; each item it stands for has one visible row or
+- A leader's nav badge counts only the your-move rows its Lookout hero shows; each item it stands for has one visible row or
   stands in `+N more`. On `#/tasks` those rows are the `TaskMove` blocks, the badge
   counting their asks.
 - The tasks Banter holds the MR events among its messages and runs at their time, within the loaded window.

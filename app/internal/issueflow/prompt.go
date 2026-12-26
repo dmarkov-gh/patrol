@@ -50,7 +50,8 @@ func (r *Runner) prompt(ctx context.Context, st *tracker.Step, i *tracker.Item, 
 		b.WriteString(text)
 	case tracker.StepMockup, tracker.StepDesign:
 		fmt.Fprintf(&b, "Worktree: %s; write nothing there. Save shots under %s and list them in shots. When the step ends, "+
-			"patrol deletes every file in that dir that neither `shots`, a finding's `shot` nor a step ask's `shots` names.\n",
+			"patrol copies what `shots` and a step ask's `shots` name, then deletes every file in that dir that no finding's "+
+			"`shot` names.\n",
 			wt, r.runDir(st))
 	default:
 		fmt.Fprintf(&b, "Worktree: %s; %s.\n", wt, noWrite(st))
@@ -513,7 +514,10 @@ func (r *Runner) deltaPrompt(ctx context.Context, d *flow.Decision, i *tracker.I
 
 // snapshotDue is the engine's SnapshotDue on an issue's lane base.
 func (r *Runner) snapshotDue(ctx context.Context, i *tracker.Item, d *flow.Decision) bool {
-	return r.SnapshotDue(ctx, i, d, r.laneBase, r.prepAway)
+	return r.SnapshotDue(ctx, i, d, r.laneBase, func(pctx context.Context, id int64, work func(context.Context) bool) {
+		r.beginWork(id, "reviewed snapshot carry")
+		r.prepAway(pctx, id, work)
+	})
 }
 
 const designerPrompt = ".claude/agents/designer.md"

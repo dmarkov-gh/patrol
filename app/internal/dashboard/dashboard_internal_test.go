@@ -605,7 +605,7 @@ func TestChoosingRolloutRow(t *testing.T) {
 func TestInstructionRows(t *testing.T) {
 	t.Parallel()
 
-	const all, work, ofPlanner = "flow.all", "flow.work", "flow.session"
+	const all, work, ofPlanner, ofDeputy = "flow.all", "flow.work", "flow.session", "flow.deputy"
 
 	targets := []features.Target{
 		{ID: all, Title: "All", Does: "both read it", Repos: features.ReposNone, Lifecycle: features.LifecycleStanding,
@@ -614,14 +614,16 @@ func TestInstructionRows(t *testing.T) {
 		{ID: work, Repos: features.ReposRequired, Lifecycle: features.LifecycleRequest,
 			Readers: []features.TargetReader{{Agent: "foreman", Run: features.RunDeep}}},
 		{ID: ofPlanner, Repos: features.ReposNone, Lifecycle: features.LifecycleStanding, Readers: []features.TargetReader{{Agent: "planner"}}},
+		{ID: ofDeputy, Repos: features.ReposNone, Lifecycle: features.LifecycleStanding, Readers: []features.TargetReader{{Agent: "deputy"}}},
 	}
 
 	got := InstructionTargets(targets)
 
 	want := web.InstructionTarget{ID: all, Title: "All", Does: "both read it", Repos: "none", Readers: []string{"coder", "planner"},
 		Reads: []web.InstructionReader{{Agent: "coder", At: "part code"}, {Agent: "coder", At: "issue code"}, {Agent: "planner", At: "session"}}}
-	if len(got) != 3 || !reflect.DeepEqual(got[0], want) || !got[1].Request || got[1].Repos != "required" ||
-		!reflect.DeepEqual(got[1].Reads, []web.InstructionReader{{Agent: "foreman", At: "deep run"}}) {
+	if len(got) != 4 || !reflect.DeepEqual(got[0], want) || !got[1].Request || got[1].Repos != "required" ||
+		!reflect.DeepEqual(got[1].Reads, []web.InstructionReader{{Agent: "foreman", At: "deep run"}}) ||
+		!reflect.DeepEqual(got[3].Reads, []web.InstructionReader{{Agent: "deputy", At: "each ask it has judged"}}) {
 		t.Errorf("targets %+v", got)
 	}
 
@@ -639,6 +641,7 @@ func TestInstructionRows(t *testing.T) {
 		{ID: 9, Text: "proposed", Target: ofPlanner, Source: "area:keeper", State: instruction.StateProposed, Asker: "keeper"},
 		{ID: 10, Text: "free", Target: work, State: instruction.StateProposed, CreatedAt: 5, Marks: []instruction.Mark{{Repo: "x", Task: "A-1"}, {Repo: "y"}}},
 		{ID: 11, Text: "held", Target: work, State: instruction.StateOn, Marks: []instruction.Mark{{Repo: "x", Offer: 3}, {Repo: "y", Chat: "chat-1"}}},
+		{ID: 12, Text: "ask me", Target: ofDeputy, Source: "user", State: instruction.StateOn},
 	}
 
 	rows, use := InstructionRows(list, targets)
@@ -650,7 +653,7 @@ func TestInstructionRows(t *testing.T) {
 func checkInstructionRows(t *testing.T, rows []web.InstructionRow) {
 	t.Helper()
 
-	if len(rows) != 11 || len(rows[1].Marks) != 1 || rows[1].Marks[0].Task != "A-1" || rows[1].Marks[0].Done || !rows[1].AskOff {
+	if len(rows) != 12 || len(rows[1].Marks) != 1 || rows[1].Marks[0].Task != "A-1" || rows[1].Marks[0].Done || !rows[1].AskOff {
 		t.Fatalf("rows %+v", rows)
 	}
 
@@ -693,6 +696,10 @@ func checkInstructionUse(t *testing.T, use []web.InstructionUse) {
 
 	if c := meter["coder"]; c.Used == 0 || c.Over {
 		t.Errorf("coder meter %+v", c)
+	}
+
+	if d := meter["deputy"]; d.Used == 0 || d.Over {
+		t.Errorf("deputy meter %+v", d)
 	}
 
 	checkMeterAgents(t, meter)

@@ -2,6 +2,7 @@ package patrol
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,7 @@ import (
 	"patrol/internal/paths"
 	"patrol/internal/preview"
 	"patrol/internal/proc"
+	"patrol/internal/repotest"
 	"patrol/internal/reviewflow"
 	"patrol/internal/reviews"
 	"patrol/internal/roles"
@@ -78,7 +80,7 @@ func areaPatrol(t *testing.T) *Patrol {
 			}},
 		}},
 	}
-	p.Use(errorsfeature.New(p).Module())
+	p.Use(errorsfeature.New(p, errorsfeature.Config{}).Module())
 	useTeam(p)
 	useLoop(p, "")
 
@@ -316,9 +318,9 @@ func TestInstructionsRuleFollowsProposers(t *testing.T) {
 	}
 
 	for _, head := range []string{areabrief.FindingHead + areabrief.FindingFind, areabrief.FindingHead} {
-		got := areabrief.Findings(head, &area.Area{}, targets)
+		got := areabrief.Findings(p.manifest, head, &area.Area{}, targets)
 
-		if strings.Contains(areabrief.Findings(head, &area.Area{}, nil), "`instructions`") || !strings.Contains(got, "`instructions`") {
+		if strings.Contains(areabrief.Findings(p.manifest, head, &area.Area{}, nil), "`instructions`") || !strings.Contains(got, "`instructions`") {
 			t.Errorf("rules after %q", head)
 		}
 
@@ -473,15 +475,18 @@ func TestExpertReadsItsInstructions(t *testing.T) {
 	p, ctx := instructedPatrol(t), t.Context()
 	addFlagged(t, p, "Mechanic only.", targetErrors)
 	addFlagged(t, p, "Reviews in repo a.", targetReview, "a")
+	addFlagged(t, p, "Deputy only.", targetDeputy)
 
 	for _, tc := range []struct {
 		agent, repo string
 		want, lack  []string
 	}{
+		{"steward", "", nil, []string{"Deputy only."}},
+		{"guard", "", nil, []string{"Deputy only."}},
 		{"mechanic", "", []string{"Mechanic only."}, []string{"Reviews in repo a."}},
 		{"inspector", "a", []string{"Reviews in repo a."}, []string{"Mechanic only."}},
 		{"inspector", "", nil, []string{"Reviews in repo a.", "Mechanic only."}},
-		{"sage", "a", nil, []string{"Reviews in repo a.", "Mechanic only."}},
+		{"sage", "a", nil, []string{"Reviews in repo a.", "Mechanic only.", "Deputy only."}},
 	} {
 		got, err := p.expertInstructions(ctx, tc.agent, tc.repo)
 		noErr(t, err)
@@ -1800,9 +1805,11 @@ func TestOtherAreaAskIsStored(t *testing.T) {
 func TestPromptsOfferAsks(t *testing.T) {
 	t.Parallel()
 
-	for name, s := range map[string]string{"finding rules": areabrief.Findings(areabrief.FindingHead+areabrief.FindingFind, &area.Area{Scope: area.ScopeAny}, nil),
+	man := areaPatrol(t).manifest
+
+	for name, s := range map[string]string{"finding rules": areabrief.Findings(man, areabrief.FindingHead+areabrief.FindingFind, &area.Area{Scope: area.ScopeAny}, nil),
 		"message rules": areabrief.MessageRules(), "leader rules": areabrief.LeaderRules,
-		"renovator deep": areabrief.RenovatorDeep(), "renovator message": areabrief.RenovatorMessage()} {
+		"renovator deep": areabrief.RenovatorDeep(man), "renovator message": areabrief.RenovatorMessage()} {
 		if !strings.Contains(s, "entry of `asks`") || strings.Contains(s, "`notes`:") {
 			t.Errorf("%s: asks rule missing or a notes key left:\n%s", name, s)
 		}
@@ -2291,7 +2298,7 @@ func TestAreaBriefAutomationRule(t *testing.T) {
 	a := &p.cfg.Areas[0]
 
 	for _, head := range []string{areabrief.FindingHead + areabrief.FindingFind, areabrief.FindingHead} {
-		if got := strings.Count(areabrief.Findings(head, a, nil), areabrief.AutomationRule); got != 1 {
+		if got := strings.Count(areabrief.Findings(p.manifest, head, a, nil), areabrief.AutomationRule); got != 1 {
 			t.Fatalf("findings(%q) holds the rule %d times", head, got)
 		}
 	}
@@ -2309,8 +2316,100 @@ func TestAreaBriefAutomationRule(t *testing.T) {
 		t.Fatalf("message prompt:\n%s\n%v", msg, err)
 	}
 
-	if strings.Contains(areabrief.RenovatorDeep(), areabrief.AutomationRule) {
+	if strings.Contains(areabrief.RenovatorDeep(p.manifest), areabrief.AutomationRule) {
 		t.Fatal("renovator deep holds the rule")
+	}
+}
+
+func TestSettingsOwned(t *testing.T) {
+	t.Parallel()
+
+	man := areaPatrol(t).manifest
+	rules := map[string]string{}
+
+	areas := BuiltinAreas(man)
+	for i := range areas {
+		rules[areas[i].Agent] = areabrief.SettingsRule(man, areas[i].Agent)
+	}
+
+	keys := map[string]bool{}
+
+	for _, k := range man.Settings() {
+		keys[k.Key] = true
+		owner := cmp.Or(man.ExpertOf(k.Feature), "treasurer")
+
+		if k.Doc == "" || !strings.Contains(rules[owner], "`"+k.Key+"`") || !strings.Contains(rules[owner], k.Doc) {
+			t.Errorf("%s is not listed with its doc for %s", k.Key, owner)
+		}
+
+		for agent, rule := range rules {
+			if agent != owner && strings.Contains(rule, "`"+k.Key+"`") {
+				t.Errorf("%s is listed for %s too, its owner is %s", k.Key, agent, owner)
+			}
+		}
+	}
+
+	// The gate refuses the designer both commands.
+	for _, cmd := range []string{"scripts/patrol machine", "scripts/patrol checks wall"} {
+		if strings.Contains(rules["designer"], cmd) {
+			t.Errorf("the designer's rule names %s", cmd)
+		}
+	}
+
+	for _, key := range []string{"machine.machine_cpu_stop", "machine.machine_swap_stop", "machine.machine_pressure_stop",
+		"machine.machine_temp_stop", "issues.steps.checks.memory", "tasks.steps.test.parallel", "reviews.slots"} {
+		if !keys[key] {
+			t.Errorf("%s is not allowed", key)
+		}
+	}
+
+	for key := range keys {
+		if strings.HasPrefix(key, "security.") || strings.HasPrefix(key, "remote.") {
+			t.Errorf("%s is allowed", key)
+		}
+	}
+
+	for _, key := range []string{"app.paths.repos", "app.languages.team", "issues.order", "issues.steps.code.slot", "issues.jobs"} {
+		if keys[key] {
+			t.Errorf("%s is allowed", key)
+		}
+	}
+}
+
+func TestLoadJobs(t *testing.T) {
+	t.Parallel()
+
+	man := areaPatrol(t).manifest
+
+	for feature, agent := range map[string]string{"issues": "steward", "tasks": "foreman", "reviews": "inspector"} {
+		var every time.Duration
+
+		for _, s := range man.Builtin()[feature].Scripts {
+			if s.Name == "load" {
+				every = s.Every
+			}
+		}
+
+		if every != 24*time.Hour {
+			t.Errorf("%s load runs every %s", feature, every)
+		}
+
+		src, err := os.ReadFile(repotest.Path("scripts", "jobs", feature, "load"))
+		noErr(t, err)
+
+		_, list, ok := strings.Cut(string(src), "--start=")
+		if !ok {
+			t.Fatalf("%s load names no setting", feature)
+		}
+
+		rule := areabrief.SettingsRule(man, agent)
+
+		for kv := range strings.SplitSeq(strings.TrimSpace(list), ",") {
+			key, _, _ := strings.Cut(kv, "=")
+			if !strings.Contains(rule, "`"+key+"`") {
+				t.Errorf("%s load names %s, no setting of %s", feature, key, agent)
+			}
+		}
 	}
 }
 
@@ -3021,7 +3120,7 @@ func TestCheckAgentChat(t *testing.T) {
 	noErr(t, os.MkdirAll(filepath.Join(p.paths.Root, ".claude", "agents"), 0o755))
 
 	for agent, want := range map[string]string{
-		"nobody": "no agent", "planner": "research chat", "chat": "no agent", "keeper": "no file",
+		"nobody": "no agent", "planner": "research chat", "chat": "no agent", "keeper": "no file", "deputy": "no agent",
 	} {
 		if err := areachat.CheckAgentChat(p.sessions.Models(), p.paths.Root, agent); !errors.Is(err, areachat.ErrAgentChat) || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want a refusal with %q", agent, err, want)
@@ -3602,10 +3701,13 @@ func TestAskedDeepWaitsWhileStopping(t *testing.T) {
 func TestAskedDeepRunEndAnswersRequest(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct{ name, log, want string }{
-		{"clean", `{"type":"result","structured_output":{"result":"clean","report":"ok"}}`, "read answered"},
-		{"findings", `{"type":"result","structured_output":{"result":"findings","report":"x"}}`, "read answered"},
-		{"no answer", `{"type":"system"}`, "delivered"},
+	for _, tc := range []struct {
+		name, log, want string
+		held            bool
+	}{
+		{"clean", `{"type":"result","structured_output":{"result":"clean","report":"ok"}}`, "read answered", true},
+		{"findings", `{"type":"result","structured_output":{"result":"findings","report":"x"}}`, "read answered", true},
+		{"no answer", `{"type":"system"}`, "queued", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -3623,10 +3725,52 @@ func TestAskedDeepRunEndAnswersRequest(t *testing.T) {
 			noErr(t, p.db.QueryRowContext(ctx, `SELECT transport || CASE WHEN answered_at > 0 THEN ' answered' ELSE '' END,
 				coalesce(taken_by_run, 0) FROM delivery WHERE kind = 'deep'`).Scan(&state, &taken))
 
-			if state != tc.want || taken != run.ID {
-				t.Errorf("deep delivery %s by run %d, want %s by run %d", state, taken, tc.want, run.ID)
+			var holder int64
+			if tc.held {
+				holder = run.ID
+			}
+
+			if state != tc.want || taken != holder {
+				t.Errorf("deep delivery %s by run %d, want %s by run %d", state, taken, tc.want, holder)
 			}
 		})
+	}
+}
+
+func TestAPIFailedDeepRunWaits(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := agentRoot(t), t.Context()
+	p.cfg.LimitGrace = time.Hour
+	endedDeep(t, p, "keeper")
+	noErr(t, p.areaDeep(ctx, "keeper"))
+
+	settledRun(t, p, area.KindDeep, nil, `{"type":"result","subtype":"success","is_error":true,`+
+		`"terminal_reason":"api_error","api_error_status":429,"result":"rate limited"}`)
+
+	next := func() (kind, waits string) {
+		kind, _, err := p.areaRunner().NextRun(ctx, &p.cfg.Areas[0])
+		noErr(t, err)
+
+		w, err := p.areaRunner().AgentWait(ctx, p.areaRuns(), &p.cfg.Areas[0], nil)
+		noErr(t, err)
+
+		if w != nil {
+			waits = w.Next + w.Reason
+		}
+
+		return kind, waits
+	}
+
+	if kind, waits := next(); kind != "" || waits != "" {
+		t.Errorf("before not_before: next %q, waits %q, want neither", kind, waits)
+	}
+
+	_, err := p.db.ExecContext(ctx, `UPDATE delivery SET not_before = 0`)
+	noErr(t, err)
+
+	if kind, waits := next(); kind != area.KindDeep || waits != area.KindDeep {
+		t.Errorf("after not_before: next %q, waits %q, want deep", kind, waits)
 	}
 }
 

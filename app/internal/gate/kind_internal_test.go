@@ -44,6 +44,8 @@ func TestClassify(t *testing.T) {
 		{"scripts/patrol devkube status W", KindPatrol, ""},
 		{"bin/patrol issue list", KindPatrol, ""},
 		{"scripts/patrol db stage/billing 'select 1'", KindDatabase, "stage/billing"},
+		{"scripts/patrol db list", KindPatrol, ""},
+		{"scripts/patrol db cancel 12", KindPatrol, ""},
 		{"./local/bin/db-dump billing out.sql", KindOther, "local/bin/db-dump"},
 		{"local/bin/pmc '{}'", KindOther, "local/bin/pmc"},
 		{"G=scripts/patrol; $G db prod-core 'select 1'", KindDatabase, "prod-core"},

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"patrol/internal/bus"
 	"patrol/internal/checks"
 	"patrol/internal/dashboard"
 	"patrol/internal/session"
@@ -381,6 +382,31 @@ func (p *Patrol) limitRejected(ctx context.Context, profile string) (time.Time, 
 	}
 
 	return until, ok
+}
+
+// deliveryHeld is why a due open delivery waits for the usage limit, "" while it does not.
+func (p *Patrol) deliveryHeld(ctx context.Context, o *bus.OpenRow) string {
+	if o.Recipient == bus.SubscriberUser || o.NotBefore > time.Now().Unix() ||
+		o.Conversation != "" && o.Conversation != "open" {
+		return ""
+	}
+
+	switch {
+	case o.Channel == bus.ChannelRun && o.Transport == bus.TransportQueued && p.reg != nil:
+		return p.usageHeld(p.agentProfile(o.Recipient))
+	case o.Channel == bus.ChannelSession && p.sessions != nil &&
+		(o.Transport == bus.TransportQueued || o.Transport == bus.TransportDelivered):
+		profile := p.sessions.ProfileOf(ctx, o.Recipient)
+		if profile == "" {
+			return ""
+		}
+
+		if until, rejected := p.limitRejected(ctx, profile); rejected {
+			return fmt.Sprintf("%s rejected, resets %s", profile, clock(until.Unix()))
+		}
+	}
+
+	return ""
 }
 
 // agentProfile is the profile of the agent's runs and chat.

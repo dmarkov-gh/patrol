@@ -434,6 +434,17 @@ func WithCPUs(env []string, cpus int) []string {
 	return out
 }
 
+// WithMemory is env with PATROL_MEMORY_GIB set to gib; 0 leaves env as it is.
+func WithMemory(env []string, gib int) []string {
+	if gib <= 0 {
+		return env
+	}
+
+	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "PATROL_MEMORY_GIB=") })
+
+	return append(out, "PATROL_MEMORY_GIB="+strconv.Itoa(gib))
+}
+
 // WithGoFlag is env with flag in GOFLAGS, after any inherited flags and once.
 func WithGoFlag(env []string, flag string) []string {
 	out := slices.Clone(env)

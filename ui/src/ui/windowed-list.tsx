@@ -5,7 +5,7 @@ import { errorText } from '../lib/error'
 import { useAnchor, usePanel } from '../lib/route'
 import { shownRows } from '../lib/rows'
 
-import type { BanterEntry } from '../api/web'
+import type { BanterEntry, CallRow } from '../api/web'
 
 // A server answer: the newest `window` entries below a cursor, the count of the whole list and the cursor of the page below.
 export type WindowPage<T> = { entries: T[]; total: number; before?: string; window: number }
@@ -51,6 +51,21 @@ export function newest(a: BanterEntry, b: BanterEntry) {
 }
 
 export const banterOrder: Order<BanterEntry> = { key: e => e.key, cursor: cursorOf, newest }
+
+// The server's order of a window of calls: time, then id, newest first.
+export const callOrder: Order<CallRow> = {
+  key: c => String(c.id),
+  cursor: c => `${c.at}:${c.id}`,
+  newest: (a, b) => b.at - a.at || b.id - a.id,
+}
+
+const MCP = /^mcp__.*?__/
+
+export const callKind = (c: CallRow) => c.kind || (MCP.test(c.tool) ? 'mcp' : '')
+
+// What a call's row says: its command, else in a `bare` list its kind and target.
+export const callTitle = (c: CallRow, bare: boolean) =>
+  bare ? [callKind(c), c.target].filter(Boolean).join(' · ') || '—' : c.command.replace(MCP, '')
 
 function checked<P extends { entries: unknown }>(page: P) {
   if (!Array.isArray(page.entries)) throw new Error('not a window page')
@@ -221,6 +236,7 @@ export function ShowMore({
       onClick={onShow}
       data-list-row={rowKey ? '' : undefined}
       data-desk-row={rowKey}
+      data-select-row={rowKey || flush ? undefined : ''}
       aria-current={on || undefined}
       className={clsx(
         'block w-full cursor-pointer py-1.5 text-left text-12 text-mute hover:text-fg disabled:cursor-default disabled:opacity-60',

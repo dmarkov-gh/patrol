@@ -39,11 +39,38 @@ type host struct {
 
 	mu       sync.Mutex
 	problems map[string]string
+
+	// kept are the asks the deputy keeps.
+	kept map[int64]bool
+}
+
+func (h *host) DeputyKeeps(_ context.Context, ask, _ int64) bool { return h.kept[ask] }
+
+func TestNotifyHolds(t *testing.T) {
+	t.Parallel()
+
+	r := &Remote{h: &host{kept: map[int64]bool{1: true, 3: true, 4: true, 5: true}}}
+	rows := []sdkremote.Row{
+		{ID: 1, ItemKind: itemIssue, Kind: kindQuestion},
+		{ID: 2, ItemKind: itemIssue, Kind: kindQuestion},
+		{ID: 3, ItemKind: itemIssue, Kind: "action"},
+		{ID: 4, ItemKind: "part", Kind: kindQuestion},
+		{ID: 5, ItemKind: "review", Kind: kindQuestion},
+	}
+
+	r.hold(t.Context(), rows)
+
+	for i := range rows {
+		if want := rows[i].ID == 1; rows[i].Held != want {
+			t.Errorf("row %d held %t, want %t", rows[i].ID, rows[i].Held, want)
+		}
+	}
 }
 
 func (h *host) Store(string) *sdk.Store { return sdktest.OwnStore(Name, h.db) }
 func (h *host) Web() *web.Server        { return h.web }
 func (h *host) Push(...string)          {}
+func (h *host) Live(string) bool        { return true }
 
 func (h *host) Dismiss(key string) {
 	h.mu.Lock()

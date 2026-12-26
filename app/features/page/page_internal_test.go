@@ -134,9 +134,11 @@ func TestPageEncodedRoutes(t *testing.T) {
 	t.Parallel()
 
 	for raw, want := range map[string]string{
-		"patrol/feature/claude%2Fpatrol":                "patrol/feature/claude/patrol",
-		"patrol/record/session/area%3Ainspector%3A2208": "patrol/record/session/area:inspector:2208",
-		"patrol/record/session/area%3ainspector%3a2208": "patrol/record/session/area:inspector:2208",
+		"patrol/feature/claude%2Fpatrol":                           "patrol/feature/claude/patrol",
+		"patrol/record/session/area%3Ainspector%3A2208":            "patrol/record/session/area:inspector:2208",
+		"patrol/record/session/area%3ainspector%3a2208":            "patrol/record/session/area:inspector:2208",
+		"patrol/feature/events/calls/kind%3Dgit%26status%3Dfailed": "patrol/feature/events/calls/kind=git&status=failed",
+		"patrol/feature/events/calls/session%3Ditem%253A7":         "patrol/feature/events/calls/session=item%3A7",
 	} {
 		pg, h := newPage(&web.Server{}, nil)
 

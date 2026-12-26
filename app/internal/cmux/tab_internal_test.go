@@ -3,7 +3,6 @@ package cmux
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -390,9 +389,15 @@ func TestRekey(t *testing.T) {
 *"browser e url"*) exit 1;;
 esac`)
 
-	err := Rekey(ctx, io.Discard, []string{"http://x/patrol"}, func(u string) string { return u + "#k" })
+	var out strings.Builder
+
+	err := Rekey(ctx, &out, []string{"http://x/patrol"}, func(u string) string { return u + "#k" })
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	if !strings.Contains(out.String(), "rekey tab e:") {
+		t.Errorf("unread Dock tab not logged: %q", out.String())
 	}
 
 	calls, _ := os.ReadFile(log)
@@ -402,6 +407,52 @@ esac`)
 		strings.Count(string(calls), "browser e url") != 1 ||
 		strings.Count(string(calls), "browser.navigate") != 5 {
 		t.Errorf("calls: %s", calls)
+	}
+}
+
+func TestNavigateRetry(t *testing.T) {
+	t.Parallel()
+
+	const once = `[ "$(grep -c browser.navigate "$log")" -gt 1 ] && exit 0` + "\n"
+
+	for _, c := range []struct {
+		name, body    string
+		calls, faults int
+	}{
+		{"timed out once", once + "echo 'Error: Command timed out' >&2; exit 1", 2, 0},
+		{"cancelled once", once + "echo 'Error: navigation_cancelled' >&2; exit 1", 2, 0},
+		{"timed out twice", "echo 'Error: Command timed out' >&2; exit 1", 2, 1},
+		{"other error", "echo 'Error: boom' >&2; exit 1", 1, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, log := fakeCmux(t, `case "$*" in
+*surface.list*) echo '{"surfaces":[{"id":"d","type":"browser","url":"http://x/patrol","dock_scope":"window"}]}';;
+*browser.navigate*) `+c.body+`;;
+esac`)
+			client, reported := reports(t)
+
+			var out strings.Builder
+
+			err := RekeyDock(With(ctx, client), &out, "ws", "http://x/patrol", func(u string) string { return u + "#k" })
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			calls, _ := os.ReadFile(log)
+			if n := strings.Count(string(calls), "browser.navigate"); n != c.calls {
+				t.Errorf("%d calls, want %d: %s", n, c.calls, calls)
+			}
+
+			if got := reported(); len(got) != c.faults || c.faults > 0 && got[0] != "browser.navigate" {
+				t.Errorf("reported %q, want %d", got, c.faults)
+			}
+
+			if n := strings.Count(out.String(), "rekey tab d:"); n != c.faults {
+				t.Errorf("output %q, want %d rekey lines", out.String(), c.faults)
+			}
+		})
 	}
 }
 

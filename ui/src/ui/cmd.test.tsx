@@ -19,19 +19,28 @@ describe('boardTarget', () => {
 
 describe('Cmd', () => {
   it.each([
-    [false, false, true, 't-fail'],
-    [false, true, true, 't-you'],
-    [true, true, false, 't-fail'],
-  ])('gives an armed button the armed class in Bridge alone (panel %s, safe %s)', (panel, safe, has, tone) => {
-    render(
-      <PanelContext.Provider value={panel}>
-        <Cmd cmd="" label="Land" confirm="Land it?" className="shadow-none" safe={safe} armed onPress={() => {}} />
-      </PanelContext.Provider>,
-    )
-    const { classList } = screen.getByRole('button')
-    expect(classList.contains('armed')).toBe(has)
-    expect(classList.contains(tone)).toBe(true)
-  })
+    [false, undefined, false, 'fail'],
+    [false, undefined, true, 'you'],
+    [true, undefined, true, 'you'],
+    [false, 'done', false, 'done'],
+    [true, 'done', false, 'done'],
+    [false, 'work', false, 'work'],
+    [false, 'you', false, 'you'],
+    [false, 'fail', true, 'fail'],
+  ] as const)(
+    'arms a button in its tone, with the armed class in Bridge alone (panel %s, %s, safe %s)',
+    (panel, tone, safe, armed) => {
+      render(
+        <PanelContext.Provider value={panel}>
+          <Cmd cmd="" label="Land" confirm="Land it?" tone={tone} safe={safe} armed onPress={() => {}} />
+        </PanelContext.Provider>,
+      )
+      const button = screen.getByRole('button')
+      expect(button.classList.contains('armed')).toBe(!panel)
+      expect(button.classList.contains('t-' + armed)).toBe(true)
+      expect(button.dataset.armed).toBe(armed)
+    },
+  )
 
   it.each<CommandCall>([
     { cmd: 'focus', args: { name: 'w-1' } },

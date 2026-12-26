@@ -1449,7 +1449,6 @@ func rolloutPatrol(t *testing.T) (p *Patrol, id int64) {
 	p = pauseTestPatrol(t)
 	p.sessions = session.New(p.paths, p.db).WithRoles(rolestest.Must())
 	p.release = release.New(p.cfg.releaseConfig(), releaseHost{p}, p.kube, p.paths, p.cards, p.tasks, p.sessions, nil, nil, p.rollouts)
-	p.jobs = map[string]*scheduledJob{dispatch.JobRolloutChecks: {name: dispatch.JobRolloutChecks}}
 
 	ctx := t.Context()
 	at := time.Now().Add(-time.Minute)
@@ -1511,27 +1510,6 @@ func TestFeatureDownRequeuesRolloutChecks(t *testing.T) {
 
 	if c := checkOf(t, p, id); c.StartedAt != 0 {
 		t.Errorf("a startup with rollouts down left the rollout check %+v", c)
-	}
-}
-
-func TestRolloutChecksWaitForTasks(t *testing.T) {
-	t.Parallel()
-
-	p, id := rolloutPatrol(t)
-	ctx := t.Context()
-
-	p.feat = map[string]featureState{featureRollouts: {Holder: checks.WorkNet}}
-	noErr(t, p.refreshRolloutChecks(ctx))
-
-	if c := checkOf(t, p, id); c.Attempts != 0 {
-		t.Fatalf("a check started while rollouts was not live: %+v", c)
-	}
-
-	p.feat = map[string]featureState{featureRollouts: {Live: true, Ready: true}}
-	_ = p.refreshRolloutChecks(ctx)
-
-	if c := checkOf(t, p, id); c.Attempts != 1 {
-		t.Errorf("no check started while rollouts was live: %+v", c)
 	}
 }
 

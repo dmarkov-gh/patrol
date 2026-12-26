@@ -7,7 +7,7 @@ description: Add a built-in patrol feature — its package, row, icon, wiring, U
 
 Paths are from the worktree root; each test named is in the file beside it.
 
-1. **Package** `app/features/NAME/`, importing `patrol/sdk` only: `Declaration()`, `sdk.Declare` in `init` and a
+1. **Package** `app/features/NAME/`, importing `patrol/sdk` only: `Declaration()` and a
    complete `Row()` with `Order`, `What`, an `Icon` no other feature has, an area-agent `Expert` if and only if it has
    `Scripts` or `Deep`.
 2. **A new icon**: the const and its `All` entry in `app/internal/icon/icon.go`, the alias in `app/sdk/sdk.go`, the

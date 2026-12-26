@@ -739,6 +739,38 @@ func TestDevkubePromptHost(t *testing.T) {
 	}
 }
 
+// The prompt after a claim takes the claim's read; with none kept, as after a restart, it reads the Makefile.
+func TestDevkubePromptAfterClaimRunsNoMake(t *testing.T) {
+	t.Parallel()
+
+	r := devkubeRig(t)
+	ctx := t.Context()
+	part := devkubePart(t, r, "api")
+	wt := r.f.Dir(&part)
+	makefile := filepath.Join(wt, "Makefile")
+
+	restarted, err := r.f.DevkubePrompt(ctx, &part, wt)
+	noErr(t, err)
+
+	held, err := r.claim(ctx, &part)
+	if err != nil || held {
+		t.Fatalf("claim: held %v, %v", held, err)
+	}
+
+	noErr(t, os.Remove(makefile))
+
+	claimed, err := r.f.DevkubePrompt(ctx, &part, wt)
+	noErr(t, err)
+
+	// the first lines only: the removed Makefile is listed among the changed files
+	want, _, _ := strings.Cut(restarted, "\n")
+	if got, _, _ := strings.Cut(claimed, "\n"); got != want {
+		t.Errorf("the prompt after a claim opens %q, want the line read from the Makefile %q", got, want)
+	}
+
+	wantPrompt(t, restarted, "Service api,", "namespace core", "context kind-dev")
+}
+
 // A test step's browser REPL starts in the item's steps dir.
 func TestBrowserDirTest(t *testing.T) {
 	t.Parallel()

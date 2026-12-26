@@ -8,16 +8,35 @@ import { PanelContext, useRoute } from '../lib/route'
 import { setTeam } from '../lib/roster'
 import { BoardFixture } from '../lib/store'
 import { CrittersColumns } from './critters-columns'
+import { PlansColumns } from './plans-columns'
 import { tabsOf, type MemberData } from './team-member'
 
 import type { Member } from '../api/roster'
+import type { Plan } from '../lib/plans'
 import type { AreaCard, Board } from '../lib/types'
 
 const FILES = ['notes.md', 'plans/pond.md']
+const PLANS: Plan[] = [
+  {
+    agent: 'keeper',
+    slug: 'pond',
+    goal: 'The pond stays clean.',
+    state: 'open',
+    closed: 1,
+    total: 3,
+    at: 1,
+    items: [
+      { n: '1', title: 'Drain it', issue: 40, state: 'done', done: true },
+      { n: '2', title: 'Count the fish', issue: 41, state: 'asking', wait: { kind: 'user', ask: 7 } },
+      { n: '3', title: 'Fill it', wait: { kind: 'unfiled', text: 'after 2' } },
+    ],
+  },
+]
 
 vi.mock('../lib/api', async orig => ({
   ...(await orig<typeof import('../lib/api')>()),
   getDeliveries: () => Promise.resolve([]),
+  getPlans: () => Promise.resolve(PLANS),
   getAreaBanter: () => new Promise(() => {}),
   getMemory: (role: string) => Promise.resolve(role === 'keeper' ? FILES : []),
   getMemoryFile: (_agent: string, path: string) => Promise.resolve('text of ' + path),
@@ -29,6 +48,11 @@ vi.mock('../lib/api', async orig => ({
       counts: { stuck: 0, failed: 0, retrying: 0, open: 0, settled: 0 },
     }),
 }))
+// The store's link is lost from import: 30 s later `gone` drops the desk keys.
+vi.mock('../lib/store', async orig => {
+  const real = await orig<typeof import('../lib/store')>()
+  return { ...real, useHealth: () => ({ ...real.useHealth(), gone: false }) }
+})
 
 const m = (role: string, over: Partial<Member> = {}): Member => ({
   role,
@@ -169,6 +193,39 @@ describe('CrittersColumns', () => {
     expect(back).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the picked member and its focus across the gallery and the list', () => {
+    open('')
+    press('ArrowDown')
+    for (const gallery of [true, false]) {
+      press('KeyG')
+      expect(!!document.querySelector('[data-column="critters"] .grid')).toBe(gallery)
+      expect(picked()).toEqual(['keeper'])
+      expect(document.activeElement?.getAttribute('data-column-row')).toBe('keeper')
+    }
+  })
+
+  it('holds the columns gallery’s coats while a critter is picked', async () => {
+    const many = m('keeper', { many: ['opus', 'sonnet'] })
+    setTeam([{ id: 'ops', title: 'Ops', what: '', members: [m('guard'), many] }])
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    const front = () =>
+      document.querySelector('[data-column-row="keeper"] [data-variant]')?.getAttribute('data-variant')
+    open('')
+    press('KeyG')
+    expect(front()).toBe('opus')
+    random.mockReturnValue(0.9)
+    const row = document.querySelector('[data-column-row="keeper"]')
+    if (!row) throw new Error('no keeper row')
+    fireEvent.click(row)
+    await waitFor(() => expect(spines()).toContain('Critters'))
+    press('Escape')
+    await waitFor(() => expect(front()).toBe('opus'))
+    const box = screen.getByLabelText('Search members')
+    fireEvent.change(box, { target: { value: 'keeper' } })
+    fireEvent.change(box, { target: { value: '' } })
+    expect(front()).toBe('opus')
+  })
+
   it('returns to the row each column was left at', async () => {
     open('')
     press('ArrowDown')
@@ -200,6 +257,20 @@ describe('CrittersColumns', () => {
     expect(picked()).toEqual(['banter'])
     await waitFor(() => expect(picked()).toEqual(['memory']))
     expect(document.activeElement?.getAttribute('data-column-row')).toBe('memory')
+  })
+
+  it('returns the focus from the plans list to the agent’s Plans row on Escape', async () => {
+    // 1280px, where the agent stays whole beside the plans and their items.
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1256)
+    const focused = () => document.activeElement?.getAttribute('data-column-row')
+    open('/keeper/plans')
+    await waitFor(() => expect(focused()).toBe('keeper/pond'))
+    press('Escape')
+    await waitFor(() => expect(location.hash).toBe(BASE + '/keeper'))
+    await waitFor(() => expect(focused()).toBe('plans'))
+    expect(names()).toContain('keeper')
+    press('Enter')
+    await waitFor(() => expect(location.hash).toBe(BASE + '/keeper/plans'))
   })
 
   it('focuses the message field on i from any column of an agent with a chat', async () => {
@@ -264,6 +335,7 @@ describe('CrittersColumns', () => {
       security: board.security,
       rollouts: [],
       memory: role === 'keeper' ? FILES : [],
+      plans: role === 'keeper' ? PLANS : [],
       features: board.features ?? [],
       messages: role === 'user' ? [] : undefined,
     }
@@ -273,5 +345,53 @@ describe('CrittersColumns', () => {
       )
     const tabs = tabsOf(d, { file: 0, showFile: false }).map(t => t.id)
     await waitFor(() => expect(rows()).toEqual(tabs))
+  })
+})
+
+function AllPlans() {
+  return (
+    <PanelContext.Provider value={false}>
+      <BoardFixture.Provider value={board}>
+        <PlansColumns route={useRoute().slice(2)} />
+      </BoardFixture.Provider>
+    </PanelContext.Provider>
+  )
+}
+
+describe('the columns of plans', () => {
+  it.each([
+    ['of an agent', BASE + '/keeper/plans', BASE + '/keeper/plans/pond', () => <Page />],
+    ['of every agent', '#/patrol/plans', '#/patrol/plans/keeper/pond', () => <AllPlans />],
+  ])('lead by Enter from the list %s to an item’s ask and by Esc back', async (_, list, plan, page) => {
+    history.replaceState(null, '', '/' + list)
+    const { unmount } = render(page())
+    await waitFor(() => expect(picked()).toContain('keeper/pond'))
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-column-row')).toBe('keeper/pond'))
+    press('Enter')
+    await waitFor(() => expect(location.hash).toBe(plan))
+    // The item that waits for the user is the one the plan opens on.
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-column-row')).toBe('2'))
+    press('Escape')
+    await waitFor(() => expect(location.hash).toBe(list))
+    press('Enter')
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-column-row')).toBe('2'))
+    press('ArrowDown')
+    press('Enter')
+    expect(location.hash).toBe(plan)
+    press('ArrowUp')
+    press('Enter')
+    expect(location.hash).toBe('#/issues/issue/41#steward-move')
+    unmount()
+  })
+
+  it('open the picked item’s issue from its menu, under no o', async () => {
+    history.replaceState(null, '', '/#/patrol/plans/keeper/pond')
+    render(<AllPlans />)
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-column-row')).toBe('2'))
+    press('ArrowUp')
+    press('Space')
+    const item = screen.getByRole('menuitem', { name: /Open issue/ })
+    expect(item.querySelector('kbd')?.textContent).not.toBe('o')
+    expect(item.getAttribute('href')).toBe('#/issues/issue/40')
   })
 })

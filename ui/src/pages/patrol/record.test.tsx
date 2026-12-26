@@ -113,7 +113,7 @@ describe('RecordPane', () => {
     getRecord.mockRejectedValue(new Error('no such record'))
     render(<RecordPane table="item" id="9" />)
     await screen.findByText('No such record.')
-    expect(screen.getByText('deleted')).toBeTruthy()
+    expect(screen.queryByText('deleted')).toBeNull()
   })
 })
 

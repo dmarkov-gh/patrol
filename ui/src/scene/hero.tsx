@@ -25,7 +25,8 @@ import { BulbScene } from './bulb'
 import { Halo } from './halo'
 import { BIG_H, HomeZone, Scene, type SceneAct } from './scene'
 import { RowShare, useRowShare } from './row-share'
-import { BigScene, Spots, SpotsOpener, type Face, type Say } from './spots'
+import { useMacSpot } from './mac-spot'
+import { BigScene, GridSpots, Spots, SpotsOpener, StandingSpot, type Face, type GridSpot, type Say } from './spots'
 
 import type { DeckLine } from '../api/web'
 import type { Now } from '../lib/board'
@@ -60,9 +61,6 @@ export const HeroHead = createContext<ReactNode>(null)
 // Where a Bridge hero's crew draws, under the text in its column; null until it mounts, undefined in Lookout, where the
 // crew stays in the page slot.
 export const CrewSlot = createContext<HTMLElement | null | undefined>(undefined)
-
-// What a Bridge hero draws under its scene and deputy; the folded row and Lookout leave it out.
-export const HeroUnder = createContext<ReactNode>(null)
 
 // The kept choice of every desk page: its hero folded to one row.
 export const HERO_FOLD = 'hero:folded'
@@ -140,12 +138,52 @@ export function HeroStandIn() {
   )
 }
 
+// Who stands in the mascot's place for a while.
+export type StandIn = {
+  who: string
+  tip: string
+  href: string
+  mascot: (size: number) => ReactNode
+}
+
+// Who holds the mascot's place; `enter` plays the arrival.
+function Swap({ who, enter, done, children }: { who: string; enter: boolean; done: () => void; children: ReactNode }) {
+  const calm = useReducedMotion()
+  return (
+    <motion.span
+      key={who}
+      initial={enter && !calm ? { opacity: 0, scale: 0.6 } : false}
+      animate={{ opacity: 1, scale: 1 }}
+      transition={{ duration: 0.18, ease: 'easeOut' }}
+      onAnimationComplete={done}
+      data-swap={who}
+      className="relative z-[1] block size-full"
+    >
+      {children}
+    </motion.span>
+  )
+}
+
+// True from a change of `who` the mounted hero saw until `done`: a remount by fold or page load plays nothing.
+function useArrival(who: string | undefined) {
+  const [seen, setSeen] = useState(who)
+  const [enter, setEnter] = useState(false)
+  if (seen !== who) {
+    setSeen(who)
+    setEnter(seen !== undefined && who !== undefined)
+  }
+  const done = useCallback(() => setEnter(false), [])
+  return { enter, done }
+}
+
 type HeroProps = {
   act: SceneAct
   // The roster role whose nick, title and job the mascot's tip shows.
   who?: string
   // Drawn in the pose tone: the hero's, or a beat's or a new your-move row's for a moment.
   mascot: (size: number, tone: Tone) => ReactNode
+  // Replaces the mascot, also while away; null when nobody does but someone may.
+  standIn?: StandIn | null
   // The ends to draw: a dot from each one's spot or slot to the critter.
   beats?: HeroBeat[]
   // Draws the end state only, as reduced motion does.
@@ -188,9 +226,10 @@ type HeroProps = {
   extra?: ReactNode
   // Under `extra`; the folded row draws it too.
   crew?: ReactNode
-  // The deputy's tile: under the scene, and after the stages in the folded row, where its box is `group/deputy` with
-  // `data-row`.
+  // The deputy's tile after the stages in the folded row, where its box has `data-row`.
   deputy?: ReactNode
+  // A spot of the scene that the away one keeps.
+  kept?: GridSpot
   tiles?: { key: string; node: ReactNode }[]
   // Since when the act line holds, kept whole after the cut text.
   since?: ReactNode
@@ -280,12 +319,18 @@ function useFoldPlay(box: RefObject<HTMLElement | null>, slot: HTMLElement | nul
 const CRITTER = 28
 
 // The critter of the folded row, or what stands in for it, at its size.
-function RowCritter({ who, away, off, offTip, lit, onLit, children }: RowCritterProps) {
+function RowCritter({ who, away, off, offTip, lit, onLit, stand, children }: RowCritterProps) {
   if (off)
     return (
       <span data-enter title={offTip ?? off.replace('-', ' ')} className="flex-none">
         <BulbScene lit={lit} onToggle={onLit} warm />
       </span>
+    )
+  if (stand)
+    return (
+      <a data-enter href={stand.href} title={stand.tip} aria-label={stand.tip} className="block flex-none">
+        {children}
+      </a>
     )
   if (away)
     return (
@@ -305,6 +350,7 @@ function RowCritter({ who, away, off, offTip, lit, onLit, children }: RowCritter
 type RowCritterProps = Pick<HeroProps, 'who' | 'away' | 'off' | 'offTip'> & {
   lit: boolean
   onLit: () => void
+  stand?: StandIn
   children: ReactNode
 }
 
@@ -341,7 +387,7 @@ function RowTail({ box, stepper, deputy, deputySlot, crewSlot, children }: RowTa
     >
       {stepper && <div className="flex-none empty:hidden">{stepper}</div>}
       {deputy && (
-        <div ref={deputySlot} data-row className="group/deputy flex-none">
+        <div ref={deputySlot} data-row className="flex-none">
           {deputy}
         </div>
       )}
@@ -357,6 +403,7 @@ export function Hero({
   act,
   who,
   mascot,
+  standIn,
   beats = NO_BEATS,
   still,
   icons,
@@ -384,12 +431,12 @@ export function Hero({
   extra,
   crew,
   deputy,
+  kept,
   tiles,
   since,
 }: HeroProps) {
   const panel = usePanel()
   const head = useContext(HeroHead)
-  const under = useContext(HeroUnder)
   const band = useContext(HeroBand)
   const folded = !panel && !!band?.folded
   // The text column's first row, 32px high, centres on the header bar's line.
@@ -401,7 +448,6 @@ export function Hero({
       ? [
           {
             label: 'Open spots',
-            letter: 'o',
             icon: <LayoutGrid className="size-3.5" />,
             opens: true,
             onSelect: openSpots,
@@ -429,6 +475,8 @@ export function Hero({
     const t = setTimeout(() => setReact(undefined), REACT_MS)
     return () => clearTimeout(t)
   }, [react])
+  const mac = useMacSpot()
+  const standing = off ? undefined : mac
   const gone = away && !off
   const deep = !away && !off
   let shown: SceneAct = act
@@ -443,31 +491,47 @@ export function Hero({
     shown = {
       kind: 'node',
       id: 'away',
-      node: <Spots spots={[]} say={{ ...awaySay(who ?? ''), tone: 'idle', ...(line && { sub: awayFact(line) }) }} />,
+      node: (
+        <GridSpots spots={[kept]} say={{ ...awaySay(who ?? ''), tone: 'idle', ...(line && { sub: awayFact(line) }) }} />
+      ),
       line: act.line,
     }
+  const stand = off ? undefined : (standIn ?? undefined)
+  const holder = standIn === undefined ? undefined : (stand?.who ?? who ?? '')
+  const arrival = useArrival(holder)
+  const drawn = (size: number, tone: Tone) => {
+    if (holder === undefined) return mascot(size, tone)
+    return (
+      <Swap who={holder} {...arrival}>
+        {stand ? stand.mascot(size) : mascot(size, tone)}
+      </Swap>
+    )
+  }
   const reason = off ? (offTip ?? 'off · turn on in its feature') : 'back when work comes'
   const said = (gone || off) && (act.line == null || act.line === false || act.line === '') ? reason : act.line
   const scene = (
-    <Scene
-      act={shown}
-      home={
-        <HomeZone
-          who={who}
-          mascot={mascot}
-          tone={pose}
-          icons={icons}
-          guests={guests}
-          expert={expert}
-          away={away}
-          off={off}
-          offTip={offTip}
-          lit={lit}
-          onLit={() => setLit(v => !v)}
-          onPoke={line?.next}
-        />
-      }
-    />
+    <StandingSpot.Provider value={standing}>
+      <Scene
+        act={shown}
+        home={
+          <HomeZone
+            who={who}
+            mascot={drawn}
+            stand={stand}
+            tone={pose}
+            icons={icons}
+            guests={guests}
+            expert={expert}
+            away={away && !stand}
+            off={off}
+            offTip={offTip}
+            lit={lit}
+            onLit={() => setLit(v => !v)}
+            onPoke={line?.next}
+          />
+        }
+      />
+    </StandingSpot.Provider>
   )
   const dot = <NowDot now={gone || off ? 'sleep' : (now ?? (tone === 'work' ? 'busy' : 'sleep'))} loop={loop} />
   const row = () => {
@@ -477,8 +541,16 @@ export function Hero({
         <div className={ROW} data-hero-row data-testid="hero-row">
           {band && <BarSlot take={band.slot} row />}
           <span aria-hidden className="h-6 w-px flex-none bg-line" />
-          <RowCritter who={who} away={away} off={off} offTip={offTip} lit={lit} onLit={() => setLit(v => !v)}>
-            {mascot(CRITTER, pose)}
+          <RowCritter
+            who={who}
+            away={away}
+            off={off}
+            offTip={offTip}
+            lit={lit}
+            onLit={() => setLit(v => !v)}
+            stand={stand}
+          >
+            {drawn(CRITTER, pose)}
           </RowCritter>
           <div
             data-enter
@@ -500,9 +572,13 @@ export function Hero({
             </span>
           </div>
           <RowTail box={tail} stepper={stepper} deputy={deputy} deputySlot={setDeputyAt} crewSlot={setCrewAt}>
-            {deep && act.kind === 'node' && (
+            {!off && (
               <SpotsOpener.Provider value={takeSpots}>
-                <BigScene.Provider value="row">{act.node}</BigScene.Provider>
+                <StandingSpot.Provider value={standing}>
+                  <BigScene.Provider value="row">
+                    {deep && act.kind === 'node' ? act.node : <GridSpots spots={[]} />}
+                  </BigScene.Provider>
+                </StandingSpot.Provider>
               </SpotsOpener.Provider>
             )}
           </RowTail>
@@ -601,7 +677,6 @@ export function Hero({
       {panel ? (
         <div className="relative p-3">
           {scene}
-          {deputy && <div className="group/deputy mt-2">{deputy}</div>}
           <div aria-hidden className="h-1" />
           {text}
         </div>
@@ -628,16 +703,6 @@ export function Hero({
                         </div>
                       ) : (
                         scene
-                      )}
-                      {deputy && (
-                        <div data-enter className="group/deputy relative mt-2">
-                          {deputy}
-                        </div>
-                      )}
-                      {under && (
-                        <div data-enter className="relative">
-                          {under}
-                        </div>
                       )}
                     </div>
                   </BigScene.Provider>

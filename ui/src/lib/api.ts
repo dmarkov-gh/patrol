@@ -25,6 +25,7 @@ import type {
   PairReply,
   PasskeyChallengeReply,
   PasskeyOptionsReply,
+  Plan,
   PollReply,
   RecordPage,
   RecordView,
@@ -337,8 +338,19 @@ export const reportHere = async (): Promise<void> => {
 // On the desktop it sends a test notification to the device id; a phone sends one to itself.
 export const testPush = (id?: number) => act(REMOTE + 'push/test', id == null ? {} : { id: String(id) })
 
-export const answerAsk = (ask: number, key: string, text: string, files: File[] = []) =>
-  act(askPath(ask), { key, text }, files)
+export const answerAsk = (
+  ask: number,
+  key: string,
+  text: string,
+  files: File[] = [],
+  fix: number[] = [],
+  accept: number[] = [],
+) =>
+  act(
+    askPath(ask),
+    { key, text, ...(fix.length && { fix: fix.map(String) }), ...(accept.length && { accept: accept.map(String) }) },
+    files,
+  )
 
 // The user's answer to the planner's open question: an option key, free text, or both.
 export const answerTaskAsk = (key: string, id: number, option: string, text: string, files: File[] = []) =>
@@ -523,6 +535,8 @@ export const getMemory = (agent: string, signal?: AbortSignal) =>
   get<string[]>('/patrol/api/agent/' + enc(agent) + '/memory', signal)
 export const getMemoryFile = async (agent: string, path: string, signal?: AbortSignal) =>
   (await fetchOk('/patrol/api/agent/' + enc(agent) + '/memory/file?path=' + enc(path), signal)).text()
+// The plans of every agent, the open ones first, the longest without progress on top.
+export const getPlans = (signal?: AbortSignal) => get<Plan[]>('/patrol/api/plans', signal)
 export const getDiff = (key: string, repo: string, branch: string, scope = '') =>
   get<Diff>(
     '/patrol/api/task/' +

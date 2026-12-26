@@ -4,10 +4,12 @@ import {
   Boxes,
   Building2,
   CircleDashed,
+  Gavel,
   GitMerge,
   Hammer,
   Hand,
   Inbox,
+  Laptop,
   Mail,
   MailExclamationPoint,
   MessagesSquare,
@@ -50,6 +52,8 @@ export type SpotKindKey =
   | 'mail'
   | 'deliveries'
   | 'mrevents'
+  | 'deputy'
+  | 'mac'
 
 type SpotKind = {
   label: string
@@ -248,6 +252,22 @@ export const SPOT_KINDS: Record<SpotKindKey, SpotKind> = {
     fit: fit([2, 1], [2, 2], 2, [4, 4]),
     sets: ['patrol', 'leader'],
   },
+  deputy: {
+    label: 'Deputy',
+    icon: Gavel,
+    shows: "the leader's deputy and the issues it judges",
+    reads: ['deputy'],
+    fit: fit([2, 1], [2, 2], 8),
+    sets: ['leader'],
+  },
+  mac: {
+    label: 'Mac',
+    icon: Laptop,
+    shows: "the Mac's standing state: a low battery, Low Power Mode and who holds it awake",
+    reads: ['mac'],
+    fit: fit([2, 1], [2, 2], 0, [4, 2]),
+    sets: ['patrol', 'leader', 'item'],
+  },
 }
 
 // The members whose scenes draw each set; the item set is the agent at work on an item, and the planner's task scene.
@@ -267,13 +287,19 @@ export function spotSet(set: SpotSet): SpotKindKey[] {
   return KINDS.filter(k => SPOT_KINDS[k].sets.includes(set)).sort(byWeight)
 }
 
-// A grid spot of a kind: its label, icon and size from the registry, unless `o` overrides them for one scene, and
+type SpotOver = {
+  key?: string
+  label?: string
+  icon?: LucideIcon
+  fit?: SpotFit
+  busy?: boolean
+  rank?: number
+  chip?: SpotChip
+}
+
+// A grid spot of a kind: its label, icon, size and place from the registry, unless `o` overrides them for one scene, and
 // `chip`, what the folded hero's row says of it.
-export function spotOf(
-  kind: SpotKindKey,
-  node: ReactNode,
-  o: { key?: string; label?: string; icon?: LucideIcon; fit?: SpotFit; busy?: boolean; chip?: SpotChip } = {},
-): GridSpot {
+export function spotOf(kind: SpotKindKey, node: ReactNode, o: SpotOver = {}): GridSpot {
   const k = SPOT_KINDS[kind]
   return {
     key: o.key ?? kind,
@@ -282,7 +308,7 @@ export function spotOf(
     label: o.label ?? k.label,
     node,
     busy: o.busy,
-    rank: KINDS.indexOf(kind),
+    rank: o.rank ?? KINDS.indexOf(kind),
     chip: o.chip,
   }
 }

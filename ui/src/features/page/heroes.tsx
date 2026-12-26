@@ -28,6 +28,7 @@ import {
   HEADS,
   Hero,
   LiveCritter,
+  macSpot,
   MiniStrip,
   Peek,
   SET_MEMBERS,
@@ -47,6 +48,7 @@ import {
 import {
   Caption,
   demoState,
+  deputySpot,
   HERO_BUSY,
   HERO_IDLE,
   HeroEvents,
@@ -980,12 +982,24 @@ function SpotKinds() {
     ...item.spots,
     spotOf('inbox', <InboxSpot fresh={DEMO_FRESH} />),
     spotOf('outside', <OutsideSpot items={DEMO_OUTSIDE} />),
+    deputySpot({
+      level: '1',
+      levels: [],
+      today_tokens: 0,
+      judging: [7, 8].map(item => ({ ask: item, item, title: 'Demo issue', approver: 'sage', since: nowS() })),
+    }),
     spotOf(
       'desk',
       <Spot icon={SPOT_KINDS.desk.icon} label="Desk">
         <Crowd faces={[face('step', 'item:7:reviewer:1'), face('step', 'item:8:reviewer:1')]} />
       </Spot>,
     ),
+    macSpot({
+      battery: { percent: 18, left: 25 },
+      low_power: true,
+      sleep: 'runs',
+      holders: [{ process: 'cmux', cause: 'cmux', since: nowS() - 36 * 60 }],
+    }),
   ]
   for (const s of spots) if (s && !pool.has(s.key)) pool.set(s.key, s)
   return (

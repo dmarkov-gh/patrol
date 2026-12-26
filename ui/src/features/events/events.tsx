@@ -11,9 +11,11 @@ import {
   PageHead,
   pageLabel,
   PickHint,
+  pageRoute,
   RecordPane,
   usePanel,
   usePersistent,
+  type ListDesk,
 } from '../../sdk'
 import { Timeline } from '../../sdk/patrol'
 
@@ -34,14 +36,22 @@ export function refFilter(text: string): { item?: number; task?: string } | null
   return /^[a-z][a-z0-9]*-\d+$/i.test(t) ? { task: t.toUpperCase() } : null
 }
 
-// The record a picked row's `event-SEQ` anchor names.
+// The record an anchor names: a picked row's `event-SEQ`, or a linked MR's `mr-URL`.
 function eventDetail(anchor: string, gone: boolean) {
-  const m = /^event-(\d+)$/.exec(anchor)
-  return m ? <RecordPane table="event" id={m[1]} gone={gone} aside={<PickHint />} /> : undefined
+  const m = /^(event)-(\d+)$|^(mr)-(.+)$/.exec(anchor)
+  if (!m) return undefined
+  const [table, id] = m[1] ? [m[1], m[2]] : [m[3], decodeURIComponent(m[4])]
+  return <RecordPane key={anchor} table={table} id={id} gone={gone} aside={<PickHint />} />
 }
 
-// Every event of patrol under the family tabs, the agent and the item or task filters; `events` and `agent` let the UI kit draw fixtures.
-export function EventsPage({ events, agent: forced }: { events?: Event[]; agent?: string }) {
+type EventsPageProps = {
+  events?: Event[] // these and `agent` let the UI kit draw fixtures
+  agent?: string
+  desk?: ListDesk // the list Patrol's desk draws in its record
+}
+
+// Every event of patrol under the family tabs, the agent and the item or task filters.
+export function EventsPage({ events, agent: forced, desk }: EventsPageProps) {
   const panel = usePanel()
   const [saved, setAgent] = usePersistent<string>(AGENT_KEY, '')
   const roles = members().map(m => m.role)
@@ -98,19 +108,32 @@ export function EventsPage({ events, agent: forced }: { events?: Event[]; agent?
       )}
     </>
   )
+  const feed = {
+    filter: { ...(agent && { agent }), ...ref },
+    hide: isNoteCopy,
+    families: 'activity:events:family',
+    refresh: POLL_MS,
+    filters,
+    fixed: events,
+  }
+  if (desk)
+    return (
+      <Timeline
+        {...feed}
+        end={desk.end}
+        frame={list => (
+          <ListDetail detail={eventDetail} desk={desk} route={pageRoute('events')}>
+            {list}
+          </ListDetail>
+        )}
+      />
+    )
   return (
     <div id="patrol-events" className="flex min-w-0 flex-col">
       <PageHead title={pageLabel('events')} />
       <ListDetail detail={eventDetail}>
         <div className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
-          <Timeline
-            filter={{ ...(agent && { agent }), ...ref }}
-            hide={isNoteCopy}
-            families="activity:events:family"
-            refresh={POLL_MS}
-            filters={filters}
-            fixed={events}
-          />
+          <Timeline {...feed} />
         </div>
       </ListDetail>
     </div>

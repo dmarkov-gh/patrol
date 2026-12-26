@@ -13,7 +13,7 @@ import (
 )
 
 const sampleColumns = `at, tiers, cpu_usage, all_power, cpu_power, gpu_power, ane_power, ram_power, sys_power,
-	cpu_temp, gpu_temp, ram_used, ram_total, swap_used, swap_total, mem_pressure, fans, cpu_temp_max`
+	cpu_temp, gpu_temp, ram_used, ram_total, swap_used, swap_total, mem_pressure, fans, cpu_temp_max, low_power`
 
 // Repository keeps the samples; a sample's key is its time in Unix milliseconds.
 type Repository struct{ db *sql.DB }
@@ -31,7 +31,7 @@ func (r *Repository) Insert(ctx context.Context, s *Sample) error {
 		}
 
 		_, err = store.Exec(ctx, tx, `INSERT INTO machine_sample (`+sampleColumns+`)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append([]any{at}, args...)...)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, append(append([]any{at}, args...), s.LowPower)...)
 		if err != nil {
 			return fmt.Errorf("insert machine sample: %w", err)
 		}
@@ -91,15 +91,16 @@ func scanSample(s store.Scanner) (Sample, error) {
 
 		pressure *int
 		fans     sql.NullString
+		lowPower *bool
 	)
 
 	err := s.Scan(&at, &tiers, &f[0], &f[1], &f[2], &f[3], &f[4], &f[5], &f[6], &f[7], &f[8], &n[0], &n[1], &n[2], &n[3],
-		&pressure, &fans, &f[9])
+		&pressure, &fans, &f[9], &lowPower)
 	if err != nil {
 		return Sample{}, err
 	}
 
-	out := Sample{At: time.UnixMilli(at)}
+	out := Sample{At: time.UnixMilli(at), LowPower: lowPower}
 	if !tiers.Valid {
 		return out, nil
 	}

@@ -403,22 +403,17 @@ func (p *Patrol) releaseHolds() {
 	}
 }
 
-// dropAwake drops the runner's hold and the user's awake mode hold, each a no-op when unset.
+// dropAwake drops the runner's hold, none without a runner, and the modules' holds.
 func (p *Patrol) dropAwake() (resume func()) {
-	resumes := []func(){}
-
-	if p.runner != nil {
-		resumes = append(resumes, p.runner.DropAwake())
-	}
-
-	if p.userAwake != nil {
-		resumes = append(resumes, p.userAwake.Drop())
-	}
+	runner := p.DropRunnerAwake()
+	modules := p.dropModules()
 
 	return func() {
-		for _, r := range resumes {
-			r()
+		if runner != nil {
+			runner()
 		}
+
+		modules()
 	}
 }
 

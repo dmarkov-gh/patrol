@@ -245,7 +245,7 @@ func TestTriageCardAfterInBatchAndSplit(t *testing.T) {
 	r, f := heldRunner(t)
 	dep := openDep(t, r)
 	no := false
-	r.Queue.Steps[tracker.StepTriage] = queue.Step{Slot: &no, Parallel: 1, Batch: 3}
+	r.Levels().Steps[tracker.StepTriage] = queue.Step{Slot: &no, Parallel: 1, Batch: 3}
 
 	big, held, free := fileBug(t, r, "big"), fileBug(t, r, "held"), fileBug(t, r, "free")
 	f.answers[tracker.RoleSteward] = ans(tracker.ResSplit, &tracker.Output{Report: "two changes",

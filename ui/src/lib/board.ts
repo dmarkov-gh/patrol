@@ -4,7 +4,7 @@ import { garageMark, kindOf } from './garage'
 
 import type { Run, StoredAsk } from '../api/area'
 import type { Approval } from '../api/tracker'
-import type { AccountUsage, Cause, FeatureRow } from '../api/web'
+import type { AccountUsage, Cause, FeatureRow, LeaderCard } from '../api/web'
 import type { ItemView } from './cards'
 import type {
   Board,
@@ -442,8 +442,25 @@ export function navMark(b: Board | null, id: string, flash?: 'ok' | 'fail'): Nav
   const role = roleOfNav(id)
   if (!role) return { count: 0, now: 'sleep' }
   const l = leaderOf(b, role)
-  const busy = !!l && (l.busy > 0 || !!l.running)
+  const busy = !!l && (!!l.running || working(b, l))
   return { count: 0, now: flash ?? (busy ? 'busy' : 'sleep'), off: leaderOff(b, role) }
+}
+
+// The steps patrol only waits in; its make, ship and post run something.
+const PATROL_WAITS = ['ci', 'team-review', 'merged', 'rollout']
+
+// The open step that runs something. A review card of the Board carries its steps as `trail`.
+export const busyStep = (c: ItemView) =>
+  (c.steps ?? c.trail ?? []).findLast(s => s.attempt === c.attempt && !s.ended && !PATROL_WAITS.includes(s.step))
+
+// The foreman's and inspector's `busy` counts frozen slots too, so they work only on an open step or planner turn.
+function working(b: Board, l: LeaderCard): boolean {
+  if (l.role === 'inspector') return l.cards.some(c => !!busyStep(c))
+  if (l.role !== 'foreman') return l.busy > 0
+  return (
+    (b.tasks ?? []).some(t => t.parts.some(p => !!busyStep(p))) ||
+    b.sessions.some(s => s.kind === 'planner' && s.state === 'running' && s.busy)
+  )
 }
 
 // A leader's tip: what holds its feature, else its intake.

@@ -1,17 +1,19 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { href } from '../../sdk'
+import { href, PanelContext } from '../../sdk'
 import { SubscriptionList, subscriptionOrder, SubscriptionsPage } from './subscriptions'
 
 import type { SubscriptionPage, SubscriptionRow } from '../../sdk'
 
 const fetched = vi.hoisted(() => vi.fn())
+const recordMock = vi.hoisted(() => vi.fn())
 const runMock = vi.hoisted(() => vi.fn())
 
 vi.mock('../../lib/api', async orig => ({
   ...(await orig<typeof import('../../lib/api')>()),
   getSubscriptionWindow: fetched,
+  getRecord: recordMock,
   run: runMock,
 }))
 
@@ -269,6 +271,24 @@ describe('SubscriptionsPage', () => {
     location.hash = '#/patrol/feature/bus/subscriptions#subscription-9999'
     render(<SubscriptionsPage />)
     await waitFor(() => expect(location.hash).toBe('#/patrol/record/subscription/9999'))
+    location.hash = ''
+  })
+
+  it('in a desk draws the record of an anchor outside the window beside the list, the address unchanged', async () => {
+    fetched.mockImplementation(serve(() => many(3)))
+    recordMock.mockResolvedValue({ table: 'subscription', id: '9999', owner: 'bus', fields: [], in: [] })
+    const address = '#/patrol/feature/bus/subscriptions#subscription-9999'
+    location.hash = address
+    render(
+      <PanelContext.Provider value={false}>
+        <SubscriptionsPage desk={{ wide: false, end: <span>end</span> }} />
+      </PanelContext.Provider>,
+    )
+    await waitFor(() => expect(document.getElementById('subscription-100')).not.toBeNull())
+    await waitFor(() => expect(recordMock.mock.calls[0]?.slice(0, 2)).toEqual(['subscription', '9999']))
+    expect(screen.getByText('end')).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+    expect(location.hash).toBe(address)
     location.hash = ''
   })
 

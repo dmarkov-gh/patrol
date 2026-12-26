@@ -1,16 +1,17 @@
 import clsx from 'clsx'
 import { ArrowLeftRight, Check, CircleHelp, TriangleAlert, X } from 'lucide-react'
 import { motion } from 'motion/react'
-import { useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import { RefProposals, WaitDep, WaitFeature, WaitSlot } from '../../api/tracker'
 import { byQueue, closed, inWork, openIssueGroups, yourState, yours, youIssues } from '../../lib/board'
 import { listTip } from '../../crew/tiles'
+import { agentName } from '../../lib/names'
 import { stages, stepStage } from '../../lib/registry'
 import { href } from '../../lib/route'
 import { ToneText } from '../../rows/parts'
 import { blockersOf, statusLine } from '../../lib/cards'
-import { useBoardKey, useIssuePulse, useLoadedBoard } from '../../lib/store'
+import { useBoardKey, useIssuePulse, useLoadedBoard, useNow } from '../../lib/store'
 import { AskRow } from '../leader/hero'
 import { leaderName, STEWARD } from '../leader/leader'
 
@@ -220,21 +221,113 @@ export const StuckMark = ({ className }: { className?: string }) => (
   />
 )
 
+// The deputy's hat, rocking while it judges a question.
+export const DeputyMark = ({ className }: { className?: string }) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={2.4}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={clsx('deputy-mark t-work tone flex-none', className ?? 'size-3')}
+    role="img"
+    aria-label={`${agentName('deputy')} judges`}
+  >
+    <path d="M7 17L8.2 4h7.6L17 17M2.5 18c4 3 15 3 19 0M7.5 12.5h9" />
+    <rect x="10" y="10.8" width="4" height="3.4" fill="currentColor" stroke="none" />
+  </svg>
+)
+
+// The head chip of a judged issue; a narrow page keeps the hat alone.
+export const judgeChip = (i: IssueRow) =>
+  i.flow?.judging &&
+  !i.flow.ask_taken && (
+    <span key="j" className="t-work tone relative inline-flex items-center gap-1">
+      <span aria-hidden className="inline-flex">
+        <DeputyMark />
+      </span>
+      <span className="@max-[479px]:sr-only">{agentName('deputy')} judges</span>
+    </span>
+  )
+
+// Whether the deputy still waits to take the issue's question; turns false by itself at the due time.
+export function useDue(i?: IssueRow) {
+  const due = (!i?.flow?.ask_taken && i?.flow?.judge_due) || 0
+  const [over, setOver] = useState(() => (Date.now() >= due * 1000 ? due : 0))
+  useEffect(() => {
+    if (!due) return
+    const t = setTimeout(() => setOver(due), due * 1000 - Date.now())
+    return () => clearTimeout(t)
+  }, [due])
+  return due > 0 && over !== due
+}
+
+// A ring that empties from `from` to `to`, where it stands at the mount without motion.
+function DrainRing({ from, to }: { from: number; to: number }) {
+  const span = Math.max(1, to - from)
+  const [gone] = useState(() => Math.min(span, Math.max(0, Date.now() / 1000 - from)))
+  const ring = { cx: 6, cy: 6, r: 4.75, fill: 'none', stroke: 'currentColor', strokeWidth: 2 }
+  return (
+    <svg viewBox="0 0 12 12" className="size-3 flex-none -rotate-90" aria-hidden>
+      <circle {...ring} opacity={0.3} />
+      <circle
+        {...ring}
+        className="deputy-due"
+        pathLength={1}
+        strokeDasharray={1}
+        style={{ strokeDashoffset: gone / span, animationDuration: `${span}s`, animationDelay: `${-gone}s` }}
+      />
+    </svg>
+  )
+}
+
+// The seconds until the deputy takes the issue's question, nothing at zero. `narrows`: a narrow page keeps the number.
+export function DeputyDue({
+  i,
+  ring,
+  narrows,
+  lead,
+}: {
+  i: IssueRow
+  ring?: boolean
+  narrows?: boolean
+  lead?: string
+}) {
+  const now = useNow() / 1000
+  const due = i.flow?.judge_due ?? 0
+  const left = Math.ceil(due - now)
+  if (left <= 0 || i.flow?.ask_taken) return null
+  return (
+    <>
+      {lead}
+      <span className="t-work tone relative inline-flex items-center gap-1 whitespace-nowrap">
+        {ring && <DrainRing key={due} from={i.ask?.at ?? now} to={due} />}
+        <span className={narrows ? '@max-[479px]:sr-only' : undefined}>{agentName('deputy')} in </span>
+        <span className="tabular-nums">{left}s</span>
+      </span>
+    </>
+  )
+}
+
 export function StageMark({
   done,
   failed,
   stuck,
   at,
   ask,
+  judged,
 }: {
   done: boolean
   failed: boolean
   stuck: boolean
   at: boolean
   ask?: boolean
+  judged?: boolean
 }) {
   if (stuck) return <StuckMark />
   if (failed) return <X className="t-fail tone size-2.5 stroke-[3]" />
+  if (ask && judged) return <DeputyMark />
   if (ask) return <CircleHelp className="t-you tone size-2.5 stroke-[3]" aria-label="asks you" role="img" />
   if (done) return <Check className="size-2.5 stroke-[3] text-done" />
   return <span className={clsx('size-1.5 rounded-full', at ? 'bg-work' : 'bg-mute')} />
@@ -424,11 +517,13 @@ export function AskLine({ i, laned }: { i: IssueRow; laned?: boolean }) {
       refText={'#' + i.id}
       text={first(i.text)}
       to={['issues', 'issue', String(i.id)]}
-      desk={{ page: 'issues', of: String(i.id) }}
       step={laned ? undefined : stepText(i) || undefined}
+      face={judgedFace(i)}
     />
   )
 }
+
+const judgedFace = (i: IssueRow) => (i.flow?.judging ? <DeputyMark className="size-5" /> : undefined)
 
 // A held issue inside the hero: the steward's question when it asked, else the full hold reason; a tap to the issue.
 export function StuckLine({ i, laned }: { i: IssueRow; laned?: boolean }) {
@@ -441,9 +536,9 @@ export function StuckLine({ i, laned }: { i: IssueRow; laned?: boolean }) {
       text={asked ? `${name} asks you · ${heldHead(i)}` : `stuck · ${first(i.flow?.held ?? '').trim()}`}
       verb={asked ? 'Answer' : 'Open'}
       to={['issues', 'issue', String(i.id)]}
-      desk={{ page: 'issues', of: String(i.id) }}
       lead={<StuckMark />}
       step={laned ? undefined : stepText(i) || undefined}
+      face={judgedFace(i)}
     />
   )
 }

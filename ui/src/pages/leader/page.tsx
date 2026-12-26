@@ -2,10 +2,9 @@ import clsx from 'clsx'
 import { useContext, type ReactNode } from 'react'
 
 import { useAnchorFlash } from '../../app/hooks'
-import { PagePins } from '../../features/pins'
 import { useAnchor, usePanel } from '../../lib/route'
 import { useBoardKey } from '../../lib/store'
-import { HeroBox, HeroUnder } from '../../scene/hero'
+import { HeroBox } from '../../scene/hero'
 import { PageBody } from '../../ui/page-body'
 import { PageHead } from '../../ui/page-head'
 import { FlatBlocks } from '../../ui/section'
@@ -84,12 +83,6 @@ export function LeaderBoardPage({
   return <StepperPage prefix={prefix} groups={groups} right={right} />
 }
 
-// The Pins page a leader's page is.
-const pinPage = (role: string) => {
-  const page = LEADER_PAGE[role]
-  return page === 'tasks' || page === 'reviews' ? page : 'issues'
-}
-
 type LeaderPageProps = {
   role: string
   board: { prefix: string; groups: StepperGroup[]; right?: ReactNode }
@@ -100,7 +93,7 @@ type LeaderPageProps = {
   after?: ReactNode // sections after the conversation
   events?: TalkEvent[] // shown in the conversation at their time
   asks?: ReactNode // under the hero
-  desk?: ReactNode // in Bridge the rest of the page's height under the hero and pins, in place of all the rest
+  desk?: ReactNode // in Bridge the rest of the page's height under the hero, in place of all the rest
 }
 
 // One leader page shape: hero, asks, the leader's sections, the conversation, the rest. Bridge opens the sections with
@@ -110,10 +103,7 @@ export function LeaderPage({ role, board, hero, navs, rows, children, after, eve
   if (desk && !panel)
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <HeroBox>
-          <HeroUnder.Provider value={<BoardHealth role={role} />}>{hero}</HeroUnder.Provider>
-          <PagePins page={pinPage(role)} />
-        </HeroBox>
+        <HeroBox>{hero}</HeroBox>
         {desk}
       </div>
     )
@@ -121,7 +111,6 @@ export function LeaderPage({ role, board, hero, navs, rows, children, after, eve
     <div className="flex min-w-0 flex-col">
       {hero}
       {asks && <div className="px-3 py-3">{asks}</div>}
-      <BoardHealth role={role} />
       <PageBody side={<LeaderConversation role={role} events={events} />}>
         {!panel && (
           <StepperCard
@@ -131,10 +120,10 @@ export function LeaderPage({ role, board, hero, navs, rows, children, after, eve
             open={[LEADER_PAGE[role] ?? role, 'board']}
           />
         )}
-        <PagePins page={pinPage(role)} />
         {navs && <div className="flex flex-col border-b border-line">{navs}</div>}
         {rows && <div className="flex flex-col border-b border-line">{rows}</div>}
         {children}
+        <BoardHealth role={role} />
         {!panel && after}
       </PageBody>
       {panel && after}

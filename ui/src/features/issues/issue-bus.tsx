@@ -66,6 +66,8 @@ function WidgetRow({
 // Lowercase so the kit catalogue, which lists capitalised component exports, does not ask for it.
 export const widgetRow = WidgetRow
 
+export const busLines = BusLines
+
 type Line = {
   table: 'delivery' | 'subscription'
   id: number
@@ -163,9 +165,8 @@ export function IssueBus({ id }: { id: number }) {
   )
 }
 
-export function IssueDeliveries({ id }: { id: number }) {
-  const panel = usePanel()
-  const [all, setAll] = useState(false)
+// The issue's deliveries and subscriptions, read again while they are drawn.
+export function useIssueBus(id: number) {
   const { data, err } = usePoll(
     'issue-bus:' + id,
     async (_k, signal) => {
@@ -177,6 +178,14 @@ export function IssueDeliveries({ id }: { id: number }) {
     },
     POLL_MS,
   )
+  return { data, err }
+}
+
+export const IssueDeliveries = ({ id }: { id: number }) => <BusLines {...useIssueBus(id)} />
+
+function BusLines({ data, err }: ReturnType<typeof useIssueBus>) {
+  const panel = usePanel()
+  const [all, setAll] = useState(false)
   if (err && !data) return <div className="px-1 text-12 text-mute">{err}</div>
   if (!data?.length) return null
   const open = data.filter(l => l.open)

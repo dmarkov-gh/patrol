@@ -49,7 +49,7 @@ const (
 type (
 	// Config is the issues section: the slots, the steps' limits, and the queue order, Levels highest first, then Order.
 	Config struct {
-		Parallel   int                `yaml:"parallel"   doc:"the shared slots the issues' steps take; 0 takes 4"`
+		Parallel   int                `yaml:"parallel" doc:"the shared slots the issues' steps take; 0 takes 4" live:"true"`
 		Budget     int                `yaml:"budget,omitempty" doc:"percent of the Mac's cores checks commands and step sessions share; 0: 75"`
 		Steps      map[string]Step    `yaml:"steps"      doc:"each step's limits, else none; land: ticket holder's checks, in checks.parallel"`
 		Levels     []Level            `yaml:"levels"     doc:"the levels, highest first; for a slot, in work goes first unless takes or Start"`
@@ -60,10 +60,11 @@ type (
 	// Step is one step's limits.
 	Step struct {
 		Slot     *bool `yaml:"slot,omitempty"     doc:"false: the step takes no shared slot"`
-		Parallel int   `yaml:"parallel,omitempty" doc:"most of the step at once; 0: only the slots bound it; land: 1, or 0 for off"`
+		Parallel int   `yaml:"parallel,omitempty" doc:"most of the step at once; 0: only the slots bound it; land: 1, or 0 for off" live:"true"`
 		Batch    int   `yaml:"batch,omitempty"    doc:"land only: most one run lands, 1 off"`
-		CPUs     int   `yaml:"cpus,omitempty"     doc:"checks only: the most cores one run's command takes; 0: no cap"`
-		Commands int   `yaml:"commands,omitempty" doc:"checks only: check commands patrol runs at once; 0: no limit"`
+		CPUs     int   `yaml:"cpus,omitempty" doc:"checks only: the most cores one run's command takes; 0: no cap" live:"true"`
+		Commands int   `yaml:"commands,omitempty" doc:"checks only: check commands patrol runs at once; 0: no limit" live:"true"`
+		Memory   int   `yaml:"memory,omitempty" doc:"checks only: soft GiB one check command keeps to; 0: no limit" live:"true"`
 	}
 
 	// Level is one level: Holds bars the others while one of its issues is open.
@@ -134,6 +135,26 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+// WithLive is a copy of c with the live keys, those tagged live, as disk has them; c stays as it is.
+func (c *Config) WithLive(disk *Config) *Config {
+	out := *c
+	out.Parallel = disk.Parallel
+	out.Steps = make(map[string]Step, len(disk.Steps))
+
+	for name, s := range disk.Steps {
+		s.Slot, s.Batch = c.Steps[name].Slot, c.Steps[name].Batch
+		out.Steps[name] = s
+	}
+
+	for name, s := range c.Steps {
+		if _, ok := disk.Steps[name]; !ok && (s.Slot != nil || s.Batch != 0) {
+			out.Steps[name] = Step{Slot: s.Slot, Batch: s.Batch}
+		}
+	}
+
+	return &out
+}
+
 // IssueSteps are the steps an issue's flow runs, the keys of Steps.
 func IssueSteps() []string {
 	return []string{tracker.StepTriage, tracker.StepGroom, tracker.StepPlan, tracker.StepMockup, tracker.StepCode,
@@ -147,6 +168,22 @@ func btoi(b bool) int {
 
 	return 0
 }
+
+// SettingEntries are the step limits an agent may recommend a value of.
+func (*Config) SettingEntries() []string {
+	var out []string
+
+	for _, s := range IssueSteps() {
+		out = append(out, "steps."+s+".parallel")
+	}
+
+	return append(out, "steps."+tracker.StepTriage+".slot", "steps."+tracker.StepGroom+".slot",
+		"steps."+StepLand+".batch", "steps."+tracker.StepChecks+".cpus", "steps."+tracker.StepChecks+".commands",
+		"steps."+tracker.StepChecks+".memory")
+}
+
+// BudgetPercent is the budget in effect.
+func (c *Config) BudgetPercent() int { return cmp.Or(c.Budget, defaultBudget) }
 
 // Slots is the number of shared slots.
 func (c *Config) Slots() int { return cmp.Or(c.Parallel, defaultParallel) }
@@ -164,6 +201,9 @@ func (c *Config) ChecksCPUs(cores, running int) int {
 
 // CommandLimit is the checks step's commands, 0 for no limit.
 func (c *Config) CommandLimit() int { return c.Steps[tracker.StepChecks].Commands }
+
+// MemoryLimit is the checks step's memory in GiB, 0 for no limit.
+func (c *Config) MemoryLimit() int { return c.Steps[tracker.StepChecks].Memory }
 
 // StepCPUs is the share of the budget's cores, split between the shared slots, of a step session and of main's warm UI
 // commands.
@@ -334,15 +374,17 @@ func checkStep(name string, s *Step) error {
 }
 
 func checkStepCap(name string, s *Step) error {
-	if min(s.CPUs, s.Commands) < 0 || (s.CPUs != 0 || s.Commands != 0) && name != tracker.StepChecks {
-		return fmt.Errorf("%w: steps.%s: cpus and commands are 0 or more, and only checks takes them", ErrConfig, name)
+	if min(s.CPUs, s.Commands, s.Memory) < 0 ||
+		(s.CPUs != 0 || s.Commands != 0 || s.Memory != 0) && name != tracker.StepChecks {
+		return fmt.Errorf("%w: steps.%s: cpus, commands and memory are 0 or more, and only checks takes them",
+			ErrConfig, name)
 	}
 
 	return nil
 }
 
 func checkLandStep(s *Step) error {
-	if s.Parallel < 0 || s.Parallel > 1 || s.Slot != nil || s.Batch < 0 || s.CPUs != 0 || s.Commands != 0 {
+	if s.Parallel < 0 || s.Parallel > 1 || s.Slot != nil || s.Batch < 0 || s.CPUs != 0 || s.Commands != 0 || s.Memory != 0 {
 		return fmt.Errorf("%w: steps.%s takes parallel 0 or 1, batch 0 or more and no other key", ErrConfig, StepLand)
 	}
 
@@ -350,4 +392,4 @@ func checkLandStep(s *Step) error {
 }
 
 // budgetCores is the budget's part of cores.
-func (c *Config) budgetCores(cores int) int { return cores * cmp.Or(c.Budget, defaultBudget) / percent }
+func (c *Config) budgetCores(cores int) int { return cores * c.BudgetPercent() / percent }

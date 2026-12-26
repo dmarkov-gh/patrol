@@ -122,28 +122,26 @@ func New(h Host, c Config) *Sessions {
 	return &Sessions{h: h, c: c}
 }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
 	everywhere, lists := []string{sdk.AllRoutes}, []string{"tasks", "patrol", "issues"}
 
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
-			job(&sdk.JobSpec{ID: sdk.JobSessionUpkeep, Rank: 10, Class: sdk.JobClassLocal,
+			{ID: sdk.JobSessionUpkeep, Rank: 10, Class: sdk.JobClassLocal,
 				Every: 30 * time.Second, Timeout: 10 * time.Second,
 				Label: "Sessions", Slot: sdk.SlotTasks,
 				Refresh: true, DuringStop: true, Does: []string{"sweeps sessions", "delivers messages", "nudges", "clears idle",
-					"fills task lists", "checks holds", "checks devkube leases"}}),
-			job(&sdk.JobSpec{ID: JobSessionContext, Rank: 30, Class: sdk.JobClassLocal,
+					"fills task lists", "checks holds", "checks devkube leases"}},
+			{ID: JobSessionContext, Rank: 30, Class: sdk.JobClassLocal,
 				Every: time.Minute, Timeout: 5 * time.Second,
 				Label: "Context",
-				Does:  []string{"reads each session's context", "asks to save past the limit"}}),
-			job(&sdk.JobSpec{ID: JobSessionPrune, Rank: 190, Class: sdk.JobClassLocal,
+				Does:  []string{"reads each session's context", "asks to save past the limit"}},
+			{ID: JobSessionPrune, Rank: 190, Class: sdk.JobClassLocal,
 				Every: 10 * time.Minute, Timeout: 30 * time.Second,
 				Label: "Session prune",
 				Does: []string{"removes old launch scripts", "drops ended sessions", "drops idle launches",
-					"removes ended transcripts"}}),
+					"removes ended transcripts"}},
 		},
 		Reclaim: []sdk.Reclaim{
 			{Class: classLaunch, What: "launch scripts of sessions that started long ago", Owns: sdk.Owned{Entries: []string{".run/launch"}}},

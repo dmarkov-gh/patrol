@@ -25,5 +25,15 @@ Listed by owning process:
 	Timeout will fire in 259 secs Action=TimeoutActionRelease
    pid 416(WindowServer): [0x0005ea670009953a] 00:04:59 UserIsActive named: "com.apple.iohideventsystem.queue.tickle serviceID:100001011 service:AppleMultitouchDevice product:Apple Internal Keyboard / Trackpad eventType:11"
 	Timeout will fire in 300 secs Action=TimeoutActionRelease
+   pid 2001(caffeinate): [0x0005e074000193b1] 00:00:30 PreventUserIdleSystemSleep named: "caffeinate command-line tool"
+	Details: caffeinate asserting on behalf of Process ID 900
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   pid 2002(caffeinate): [0x0005e074000193b2] 00:00:20 PreventUserIdleSystemSleep named: "caffeinate command-line tool"
+	Details: caffeinate asserting on behalf of '/bin/sh' (pid 2000)
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   pid 700(cmux): [0x0005e074000193b3] 00:35:52 PreventUserIdleSystemSleep named: "cmux Keep Mac Awake"
+   pid 416(WindowServer): [0x0005ea670009953b] 00:00:01 UserIsActive named: "tickle"
+	Details: caffeinate asserting on behalf of Process ID 555
+	Created for PID: 556.
 Kernel Assertions: 0x100=MAGICWAKE
    id=591  level=255 0x100=MAGICWAKE creat=01/01/2026, 10:00  mod=02/01/2026, 10:00 description=en0 owner=IOSkywalkNetworkBSDClient

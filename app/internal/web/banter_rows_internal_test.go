@@ -3,10 +3,12 @@ package web
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"patrol/internal/agents"
 	"patrol/internal/contract"
 	"patrol/internal/journal"
 	"patrol/internal/tracker"
@@ -32,12 +34,24 @@ func feedLine(what, text string, tone Tone, note string) *FeedLine {
 	return &FeedLine{TS: 301, Who: "patrol", What: what, Text: text, Tone: tone, Note: note}
 }
 
+func verdictEvent(state string) *tracker.ItemView {
+	return withEvents(tracker.KindIssue, feedEvent(1, tracker.EventDeputyVerdict, `{"approver":"sage","state":"`+state+`"}`, ""))
+}
+
 func artOf(id, step int64, kind, path string) tracker.Artifact {
 	return tracker.Artifact{ID: id, Item: 7, Step: step, Kind: kind, Path: path}
 }
 
 func shotFile(id int64, name, caption string) Attachment {
 	return Attachment{Kind: AttachmentKindImage, URL: "/patrol/api/issue/7/file/" + strconv.FormatInt(id, 10), Name: name, Caption: caption}
+}
+
+// viewShot is a step shot of the page's first row with files.
+func viewShot(id int64, name, caption, view string, width int) Attachment {
+	f := shotFile(id, name, caption)
+	f.View, f.Width, f.Row = view, width, 1
+
+	return f
 }
 
 func feedStepOf(id int64, step, result string, out *tracker.Output) tracker.Step {
@@ -130,6 +144,27 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 		*v = *extras
 		v.Asks = []tracker.Ask{ask(func(a *tracker.Ask) { a.Step, a.Answered, a.AnswerKey, a.Options = 3, 0, "", nil })}
 	})
+	verdict := func(over string) *tracker.ItemView {
+		return feedItem(func(v *tracker.ItemView) {
+			v.Calls = []journal.Event{{Seq: 9, At: 300, Kind: tracker.EventExpert, Actor: tracker.AuthorDeputy,
+				Payload: json.RawMessage(`{"agent":"sage"` + over + `}`)}}
+		})
+	}
+	judged := func(kind, answer string) *FeedComment {
+		text := "asked by " + agents.Of(tracker.AuthorDeputy).Nick
+		if answer != "" {
+			text += "\n\n" + answer
+		}
+
+		return &FeedComment{ID: feedCall + 9, TS: 300, Who: "sage", Kind: kind, Text: text}
+	}
+	own := feedItem(func(v *tracker.ItemView) {
+		v.Calls = []journal.Event{{Seq: 9, At: 300, Kind: tracker.EventExpert, Actor: tracker.AuthorDeputy,
+			Payload: json.RawMessage(`{"agent":"deputy","model":"opus"}`)}}
+	})
+	told := func(seq int64, fields string) journal.Event {
+		return feedEvent(seq, tracker.EventDeputyTold, `{`+fields+`}`, "")
+	}
 	longQuestion := strings.Repeat("q\n", 12) + "last"
 	asleep := map[string][]string{"event: an asleep feature wakes": {"kind"}, "event: another feature asleep": {"docker"}}
 
@@ -138,6 +173,31 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 		pick func(p *BanterPage) any
 		want any
 	}{
+		"deputy: what it left or holds of an ask, and nothing else": {
+			withEvents(tracker.KindIssue,
+				told(1, `"ask":5,"act":"answer","outcome":"left","why":"`+tracker.ErrDeputy.Error()+`: guard is unsure"`),
+				told(2, `"ask":5,"act":"answer","outcome":"held","why":"comment 4 has no answer"`),
+				told(3, `"ask":5,"act":"answer","outcome":"did","why":"x"`),
+				told(4, `"ask":5,"act":"answer","outcome":"would","why":"x"`),
+				told(5, `"ask":0,"act":"retry","outcome":"left","why":"x"`),
+				told(6, `"ask":0,"act":"idle","outcome":"left","why":"x"`),
+				told(7, `"ask":5,"act":"answer","outcome":"left","why":"`+tracker.WhyTaken+`"`),
+				told(8, `"ask":5,"key":"ask:5:take","state":"dropped"`)),
+			func(p *BanterPage) any {
+				var out []string
+
+				for i := range p.Entries {
+					if l := p.Entries[i].Line; l != nil {
+						out = append(out, l.What+": "+l.Text)
+					}
+				}
+
+				slices.Sort(out)
+
+				return out
+			},
+			[]string{"left the question to you: comment 4 has no answer", "left the question to you: guard is unsure"},
+		},
 		"filed: the body, the user's uploads, the issue and step that filed it": {
 			feedItem(func(v *tracker.ItemView) {
 				v.Body, v.FiledBy, v.FiledStep = "line one\nline two", 5, tracker.StepGroom
@@ -210,7 +270,35 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 			}),
 			func(p *BanterPage) any { return rowAt(p, "ask-reply:5") },
 			&FeedComment{ID: feedAnswer + 5, TS: 1200, Who: tracker.AuthorDeputy, Kind: kindAnswered,
-				Text: "A — Land · waited 1m · on guard's verdict\ngo", View: 1, Files: []Attachment{shotFile(6, "deputy · Screenshot 1", "")}},
+				Text: "A — Land · waited 1m · on " + agents.Of("guard").Nick + "'s verdict\ngo", View: 1,
+				Files: []Attachment{shotFile(6, agents.Of(tracker.AuthorDeputy).Nick+" · Screenshot 1", "")}},
+		},
+		"call: a passed verdict shows the pick, the reason and a reply's note": {
+			verdict(`,"verdict":{"result":"passed","pick":"Rework","reason":"a test is missing","note":"add it","decides":"no"}`),
+			func(p *BanterPage) any { return rowAt(p, "call:9") }, judged(kindAnswered, "**Rework** a test is missing\nadd it"),
+		},
+		"call: an unsure verdict says why": {
+			verdict(`,"verdict":{"result":"unsure","reason":"two readings","decides":"no"}`),
+			func(p *BanterPage) any { return rowAt(p, "call:9") }, judged(kindAnswered, "**unsure** two readings"),
+		},
+		"call: a run with no parsed answer names its reason": {
+			verdict(`,"verdict":{"result":"unsure","why":"it ran over 5m0s"}`),
+			func(p *BanterPage) any { return rowAt(p, "call:9") }, judged(kindNoAnswer, "No answer: it ran over 5m0s"),
+		},
+		"call: a verdict on an open ask is hidden": {
+			verdict(`,"verdict":{"hidden":true,"result":"","decides":""}`),
+			func(p *BanterPage) any { return rowAt(p, "call:9") }, judged(kindJudged, "hidden until you answer"),
+		},
+		"call: a verdict on an ask closed unanswered stays hidden": {
+			verdict(`,"verdict":{"hidden":true,"closed":true}`),
+			func(p *BanterPage) any { return rowAt(p, "call:9") }, judged(kindJudged, "hidden: the ask closed without your answer"),
+		},
+		"call: the deputy's without a verdict is not one with no answer": {
+			verdict(""), func(p *BanterPage) any { return rowAt(p, "call:9") }, judged(kindJudged, ""),
+		},
+		"call: the deputy's own names no asker": {
+			own, func(p *BanterPage) any { return rowAt(p, "call:9") },
+			&FeedComment{ID: feedCall + 9, TS: 300, Who: "deputy", Kind: kindJudged, Text: "opus", Model: "opus"},
 		},
 		"answer: none for a closed ask": {
 			feedItem(func(v *tracker.ItemView) {
@@ -237,6 +325,13 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 			}),
 			func(p *BanterPage) any { return rowAt(p, "action-reply:5") },
 			&FeedComment{ID: feedAnswer + 5, TS: 1160, Who: tracker.AuthorUser, Kind: kindAnswered, Text: "done · waited 1m\npruned"},
+		},
+		"action: the answer lists its files": {
+			feedItem(func(v *tracker.ItemView) {
+				v.Actions = []tracker.Action{{ID: 5, At: 1100, AnsweredAt: 1160, Text: "Prune", State: "done"}}
+				v.Artifacts = []tracker.Artifact{{ID: 1, Ask: 5, Kind: tracker.ArtDoc, Path: "/w/n.md", Label: "n.md"}}
+			}),
+			func(p *BanterPage) any { return len(rowAt(p, "action-reply:5").Files) }, 1,
 		},
 		"step: result, tokens, minutes and model, anchored": {
 			feedItem(func(v *tracker.ItemView) {
@@ -277,27 +372,31 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 					artOf(3, 1, tracker.ArtShot, "a/Before_page.png")}
 			}),
 			func(p *BanterPage) any { return rowAt(p, "step:1").Files },
-			[]Attachment{shotFile(3, "Before · page.png", "Before"), shotFile(2, "designer · other.png", ""), shotFile(1, "After · page.png", "After")},
+			[]Attachment{viewShot(3, "Before · page.png", "Before", "page", 0),
+				viewShot(2, agents.Of("designer").Nick+" · other.png", "", "other", 0), viewShot(1, "After · page.png", "After", "page", 0)},
 		},
 		"step: variant shots by letter between before and the others": {
 			feedItem(func(v *tracker.ItemView) {
 				s := feedStepOf(1, tracker.StepMockup, tracker.ResQuestion, &tracker.Output{})
 				s.Role = "designer"
 				v.Steps = []tracker.Step{s}
-				v.Artifacts = []tracker.Artifact{artOf(1, 1, tracker.ArtMockup, "a/variant-b-wide.png"), artOf(2, 1, tracker.ArtMockup, "a/other.png"),
-					artOf(3, 1, tracker.ArtMockup, "a/variant-a-wide.png"), artOf(4, 1, tracker.ArtMockup, "a/before-wide.png"),
+				v.Artifacts = []tracker.Artifact{artOf(1, 1, tracker.ArtMockup, "a/variant-b-desk-1488.png"), artOf(2, 1, tracker.ArtMockup, "a/other.png"),
+					artOf(3, 1, tracker.ArtMockup, "a/variant-a-1488-desk.png"), artOf(4, 1, tracker.ArtMockup, "a/before-desk_1488.png"),
 					artOf(5, 1, tracker.ArtMockup, "a/variant-b-430.png")}
 			}),
 			func(p *BanterPage) any { return rowAt(p, "step:1").Files },
-			[]Attachment{shotFile(4, "Before · wide.png", "Before"), shotFile(3, "Variant A · wide.png", "Variant A"),
-				shotFile(1, "Variant B · wide.png", "Variant B"), shotFile(5, "Variant B · 430.png", "Variant B"), shotFile(2, "designer · other.png", "")},
+			[]Attachment{viewShot(4, "Before · desk_1488.png", "Before", "desk", 1488),
+				viewShot(3, "Variant A · 1488-desk.png", "Variant A", "desk", 1488),
+				viewShot(1, "Variant B · desk-1488.png", "Variant B", "desk", 1488),
+				viewShot(5, "Variant B · 430.png", "Variant B", "", 430),
+				viewShot(2, agents.Of("designer").Nick+" · other.png", "", "other", 0)},
 		},
 		"call: who asked, the question and the typed answer": {
 			call(`{"agent":"sage","caller":{"agent":"architect"},"question":"which way?","tokens":80000,"minutes":4,"model":"fable",
 				"answer":{"result":"answer","answer":"split the hook","why":["a.go:3"],"flip":"a test","risks":["slower start"]}}`),
 			func(p *BanterPage) any { return rowAt(p, "call:9") },
 			&FeedComment{ID: feedCall + 9, TS: 300, Who: "sage", Kind: kindAnswered, Model: "fable",
-				Text: "asked by architect · 80k tokens · 4m · fable\n\nwhich way?\n\n**answer** split the hook\n- a.go:3\nWould change it: a test\nRisks:\n- slower start"},
+				Text: "asked by " + agents.Of("architect").Nick + " · 80k tokens · 4m · fable\n\nwhich way?\n\n**answer** split the hook\n- a.go:3\nWould change it: a test\nRisks:\n- slower start"},
 		},
 		"call: no answer, the question cut to 12 lines": {
 			call(`{"agent":"sage","question":` + strings.ReplaceAll(`"`+longQuestion+`"`, "\n", `\n`) + `,"end":"timeout"}`),
@@ -353,6 +452,11 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 			func(p *BanterPage) any { return lineAt(p, "event:1") }, feedLine("reran", "code", "", "")},
 		"event: a skip to Land with its findings issue": {withEvents(tracker.KindIssue, feedEvent(1, tracker.EventAccepted, `{"child":12}`, "")),
 			func(p *BanterPage) any { return lineAt(p, "event:1") }, feedLine("skipped to Land", "findings in #12", ToneDone, "")},
+		"event: the deputy took the question": {verdictEvent("asked"), func(p *BanterPage) any { return lineAt(p, "event:1") },
+			feedLine("took the question", "and asked "+agents.Of(tracker.RoleSage).Nick, "", "")},
+		"event: no line for an ended run":   {verdictEvent("ended"), func(p *BanterPage) any { return lineAt(p, "event:1") }, (*FeedLine)(nil)},
+		"event: no line for a compared one": {verdictEvent("compared"), func(p *BanterPage) any { return lineAt(p, "event:1") }, (*FeedLine)(nil)},
+		"event: no line for a freed one":    {verdictEvent("freed"), func(p *BanterPage) any { return lineAt(p, "event:1") }, (*FeedLine)(nil)},
 		"event: a rebase": {withEvents(tracker.KindIssue, feedEvent(1, tracker.EventRebased, `{}`, "onto abc")),
 			func(p *BanterPage) any { return lineAt(p, "event:1") }, feedLine("rebased", "onto abc", "", "")},
 		"event: another kind by its name": {withEvents(tracker.KindIssue, feedEvent(1, "item.settled", `{}`, "")),
@@ -375,6 +479,17 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 					rowAt(p, "comment:1").View}
 			},
 			[]any{[]string{"1", "3", "4", "2"}, 1, 2, 3, 4},
+		},
+		"page: a step's shots carry their row, uploads none": {extras,
+			func(p *BanterPage) any {
+				rows := make([]int, 0, len(p.Files))
+				for _, f := range p.Files {
+					rows = append(rows, f.Row)
+				}
+
+				return rows
+			},
+			[]int{0, 2, 3, 0},
 		},
 		"page: an ask to land on a step without files shows the newest design's": {extras,
 			func(p *BanterPage) any { return p.Shots.ID }, int64(feedStep + 2)},

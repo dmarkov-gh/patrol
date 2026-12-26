@@ -30,7 +30,7 @@ func migrationWhy(p string, file *File) string {
 
 	low := bytes.ToLower(file.After)
 
-	for _, word := range []string{"deputy_", "delivery", "proposal", "approvals", "-- replaces:", "\x00"} {
+	for _, word := range []string{"deputy_", "instruction", "delivery", "proposal", "approvals", "-- replaces:", "\x00"} {
 		if bytes.Contains(low, []byte(word)) {
 			return "it names " + strings.TrimSpace(word)
 		}

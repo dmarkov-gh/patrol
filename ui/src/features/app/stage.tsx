@@ -165,7 +165,7 @@ function UpdateSpot({ b, phase }: { b: Board; phase?: string }) {
         type="button"
         aria-disabled={!!why || undefined}
         title={why}
-        data-armed={armed || undefined}
+        data-armed={armed ? 'you' : undefined}
         onClick={() => {
           if (why) return
           if (!armed) return arm()

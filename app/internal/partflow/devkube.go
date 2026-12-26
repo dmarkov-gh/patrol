@@ -192,6 +192,8 @@ func (f *Flow) ClaimDevkube(ctx context.Context, i *tracker.Item) (held bool, er
 		return held, err
 	}
 
+	f.prompts[i.ID] = read
+
 	// The host or UI worktree is made only for a taken lease.
 	if t.UI != "" {
 		if read.host {
@@ -764,11 +766,28 @@ func runArgv(ctx context.Context, argv []string, log io.Writer) error {
 	return nil
 }
 
+// devkubeService is the service the worktree's Makefile names, "" when it cannot be read.
+func (f *Flow) devkubeService(ctx context.Context, wt string) string {
+	svc, _ := devkube.Default(ctx, wt, f.devCfg.Makefile.Service)
+
+	return svc
+}
+
 // DevkubePrompt is where a test step works, what it checks and the commands it runs.
 func (f *Flow) DevkubePrompt(ctx context.Context, i *tracker.Item, wt string) (string, error) {
-	t, _, _ := f.DevkubeTarget(ctx, i)
+	var (
+		t   DevkubeTarget
+		svc string
+	)
 
-	svc, _ := devkube.Default(ctx, wt, f.devCfg.Makefile.Service)
+	if read := f.prompts[i.ID]; read != nil {
+		delete(f.prompts, i.ID)
+
+		t, svc = read.target, read.svc
+	} else {
+		t, _, _ = f.DevkubeTarget(ctx, i)
+		svc = f.devkubeService(ctx, wt)
+	}
 
 	spec, _, err := f.db().Spec(ctx, i.ID)
 	if err != nil {

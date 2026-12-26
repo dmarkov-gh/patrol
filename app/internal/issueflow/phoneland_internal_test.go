@@ -51,8 +51,10 @@ func phoneAsked(t *testing.T, r *Runner, rounds *phoneRounds, file, text string)
 	id = passedLane(t, r, rounds, file, text)
 	steps := allSteps(t, r, id)
 
-	ask, err := r.t.AskUser(t.Context(), &tracker.Ask{Item: id, Step: steps[len(steps)-1].ID, Question: "land?", Options: []tracker.Option{
-		{Key: "Land", Label: "land it", Action: tracker.ActLand}, {Key: "Rework", Label: "rework", Action: tracker.ActReply}}})
+	ask, err := r.t.AskUser(t.Context(), &tracker.Ask{Item: id, Step: steps[len(steps)-1].ID, Question: "land?",
+		Findings: []contract.Finding{{Severity: contract.SeverityNit, Path: file, Line: 1, Text: "an open note"}},
+		Options: []tracker.Option{
+			{Key: "Land", Label: "land it", Action: tracker.ActLand}, {Key: "Rework", Label: "rework", Action: tracker.ActReply}}})
 	noErr(t, err)
 
 	return id, ask
@@ -125,7 +127,7 @@ func TestAnswerPhoneLandRefuses(t *testing.T) {
 				Target: proposal.Plain, Root: r.paths.Root, Path: "config.yml", Why: "key", Data: []byte("a: 1\n")})
 			noErr(t, err)
 		}},
-		"the level reloads": {after: func(_ *testing.T, r *Runner, _ int64) { r.Queue.Levels[len(r.Queue.Levels)-1].Reload = true }},
+		"the level reloads": {after: func(_ *testing.T, r *Runner, _ int64) { r.Levels().Levels[len(r.Levels().Levels)-1].Reload = true }},
 		"the shape reloads": {after: func(t *testing.T, r *Runner, id int64) {
 			t.Helper()
 
@@ -280,7 +282,7 @@ func TestPhoneLandVoidedAfterAnswer(t *testing.T) {
 				r.land.ClearDelay(id)
 			}
 
-			r.Queue.Levels[len(r.Queue.Levels)-1].Reload = true
+			r.Levels().Levels[len(r.Levels().Levels)-1].Reload = true
 			ticks(t, r, 4)
 			wantAskedAgain(t, r, root, id, head)
 		})

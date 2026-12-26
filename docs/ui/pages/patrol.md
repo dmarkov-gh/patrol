@@ -2,38 +2,126 @@ Owner: designer; loads when a step works on a page it names.
 
 # Patrol, Engine and feature page
 
-- Settings (`app/settings`, from the Patrol menu and the palette): Theme (kept per browser), Text size (kept by
+- Settings in Bridge is a row of the desk's Pages: the address `app/settings`, the hero's button and the palette open the
+  desk on it.
+  - On the right its sections with their values: Theme, Text size, Intake, Power, Pins, Features; under a line the links
+    Review rules and Paired devices, which open their own pages. A section the board has nothing for is not listed.
+  - Enter opens the columns `#/patrol/settings[/SECTION]`: the sections with a search over settings and features, then
+    the picked section, one row per setting with its value. `esc` goes back the same way.
+  - Arrows only move. Enter changes the row's setting: the next value of a choice, the other state of a switch; Space
+    lists the values, the current one checked. Turn off asks for a second Enter, which another row or `esc` drops. A
+    feature another one holds says why it is off. The features keep their places while the section is open.
+  - `o` widens the section over the list and folds it back; `/` goes to the search from any column.
+- The Settings page (`app/settings`) of Lookout and a phone: Theme (kept per browser), Text size (kept by
   patrol, not shown on a paired phone), Intake of the three leaders, Power auto, Pins place and fold, links to Config (where config.yml stays), Instructions, review rules and
   paired devices, and every switchable feature with whom it holds, the turned-off ones and those they hold first, ten rows then `Show more`; wide, two columns with
   Features on the right. A picked segment is filled, never solid; an armed Turn off reads `Confirm` in the same width.
+- Config in Bridge is a row of the desk's Pages after Settings, with the number of keys the file sets; the address
+  `app/config`, the hero's button and the palette open the desk on it.
+  - On the right its groups: Profiles by session, Granted capabilities when there are any, then the features, each with its
+    keys counted (`7 set · 99`).
+  - Enter opens the columns `#/patrol/config[/GROUP]`: the groups under a search and the file, then the picked group, one
+    line per key with its value cut. Enter or a click on a key unfolds it in place to the whole value, whether the file
+    sets it, its built-in value and what it does. `esc` goes back to the same group.
+  - A live key, one that acts without a reload, has a pencil at the end of its line, and the group's head counts them
+    (`8 editable`, else `read only`). `e` unfolds it with its value in a field, `⏎` there saves, and `x`, pressed twice,
+    removes the key from the file. Under the field: the value now, its default, what it does and why patrol refused.
+  - `g`, here and on the desk's row, shows all values or only those set in the file, a choice shared with the page. `/`
+    finds a key by its name in every group and leaves the groups and keys that match. `o` widens the group over the list.
+  - An anchor of the page's address (`#config-SECTION-KEY`) opens the group with that key, unfolded and flashed,
+    whatever `g` and the search leave, and stays in the URL so that a reload shows it again; one of a section that is
+    gone finds the only key of that name.
+- The Config page (`app/config`) of Lookout and a phone: the file, Profiles by session, Granted capabilities and a folded
+  group per feature. A live key's pencil opens the same field under it, with Save and Back to default.
+- Save stays busy until the page shows the new value from the file. A refusal reads the file again: the reason shows with
+  the value the file holds now, and a key patrol cannot write comes with the line to write by hand.
 - Patrol has no pause: going offline holds the network jobs, by an unreachable site.
 - The desk (`PatrolDesk`), Patrol's main page in Bridge under the whole hero, is the shared desk with rows, a record and
   acts of its own.
-  - Left, three views: `home` (Pages, the rows Pins, Instructions and Critters, on top or last by the pins' Place;
-    Notices; Garage; Engine's problems, else one `All features ready` row; its count is only what needs attention, the
-    notices, the Garage rows not fine and Engine's problems, in the most senior tone, and no number without any),
-    `engine` (Features in the cards' order, Runtime's three parts) and `activity` (Deliveries, Subscriptions, Events). It
-    first opens on the most senior cause not fine, then an Engine problem, a notice, the ready row; a return opens on the
-    row picked before. The find text finds the Pins row by the label of a pin too.
+  - Left, three views: `home` (Garage; Pages, the rows Pins, Instructions, Critters, Settings, Config and Plans, second or
+    last by the pins' Place; Notices; its count is only what needs attention, the notices and the Garage rows not fine, in the most
+    senior tone, and no number without any), `engine` and `activity` (Deliveries and Subscriptions with their
+    counts, Events and Calls by name alone).
+    `engine` is two halves switched on the line under the tabs or by `e`, only while it is selected: engine (the
+    features) and runtime (Runtime's parts). The half is kept, each half has its own pick, and the tab's count is
+    the features not ready, asleep and turned-off ones apart, in the `fail` tone, none when all are ready.
+    Runtime stands in three groups of rows, each with one number: `Server · up N` (Overview, Database, Jobs,
+    Goroutines), `Page` (All tabs, This tab) and `History` (Last day, Captures). A History row has no number until it
+    was picked and its data read. Runtime is polled only on its rows, the day and the captures read only on their own.
+    The features stand in two groups, both in the cards' order: `Not ready` (the counted ones) on top, each row with what
+    holds it, else its state word, and how long; then `Features`, where a ready one has no state word and an asleep or
+    turned-off one has it. The find text matches a feature by name, what it does, state word, lead and expert.
+    `g` (the first group's head, the footer) puts the scheme of the cascade in the list's place, headed `g list`; its
+    nodes are the desk's rows, those the find text dims are not, arrows go to the nearest node on their side and `j`/`k`
+    keep the list's order, and the choice is the `features:mode` Lookout keeps.
+    Loaded with no pins, Pages has no Pins row. It first opens on the first listed row; a return opens on the row picked
+    before. The find text finds the Pins row by the label of a pin too, the Settings row by a setting or a feature.
   - Right, the picked row: its state and age, its first two actions, a cause's three, as buttons with the rest in `⋯`
-    (a feature's and a failing check's Open and Run check), and its body: a cause's why, fix and verdict; a feature's
-    holder, checks, failing jobs and needs, with `kind` its devkubes; all of Runtime's gauges on each of its rows; a
-    link's counts and the rows there that need a look.
+    and its body: a cause's why, fix and verdict; a Runtime row's own part alone.
+  - A row of `activity` draws its page's whole list on the right (`pages/bus.md`, `pages/events.md`), the page's filters
+    and Widen on one line over it, its counts on the left row alone. A list is read in portions, only while its row is
+    picked.
+    - Enter goes to the first entry, `↑` from it to the filters, `↓` from a filter back to the
+      entries; Enter or a click on an entry opens its record as a column on the right, the list narrowed to short rows.
+      `esc` closes the record onto its entry, then goes to the left row. A link in a record leads to its page.
+    - `o` widens the list over the rows; `o`, `esc`, another pick or new find text folds it. In the entries of Events and
+      Calls `/` focuses the list's own field, elsewhere the desk's find. `x`, on its second press, cancels the delivery
+      or the subscription with the focus, else that of the open record.
+    - The addresses of the four lists, a member or a filter in them included, and those of their records, open the desk
+      on that row, a record's with its column; leaving the row gives `#/patrol`.
+    - An MR record's address opens the Events row with the record as a column, which takes the focus; `esc` closes it
+      onto the list, then goes to the left row.
+  - A Runtime row's head has its number and Widen. Overview is goroutines, heap, alloc rate and GC CPU; Database the
+    pools, writer holds and queries by caller; Jobs what runs now and the features; Goroutines them by function; All
+    tabs the changes and builds, streams and the worst build; This tab its commits, sections, components and storage;
+    Last day the sparklines. `o` widens the part over the list with every list whole and no `Show more`; `o`, `esc`,
+    another pick or new find text folds it.
+  - Captures lists the captures, none open. Enter on the row steps into the list, Enter or a click on a capture opens it
+    as a column to the right (reason and time, pools, goroutine groups), and `esc` closes it back onto the same
+    capture.
+  - A feature's row: in the head its state, role and age with Run check for a failing check; in the body the first
+    column of the feature (below), its rows linking to their columns. `x` presses its Turn off (twice) or Turn on, `p`
+    its Update. Enter opens the columns, and `esc` out of the first one lands on the row. `o` widens the record over the
+    list, the description beside the jobs and rows, under the head's Fold back; `o`, `esc`, another pick or new find
+    text folds it, and the address stays.
   - A row of Pages draws its content whole on the right, its counts and one button with its key in the record's head:
-    every pin as a widget (`pages/pins.md`) with Open in full, the Instructions list with New instruction (`n`), the
-    Critters list or gallery with the other view (`g`). On the Critters row Enter opens the columns
-    (`docs/ui/pages/critters.md`), and `esc` out of them lands on this row.
-  - `v` opens the feed in the body's place: the item's or task's events of a cause, else its feature's, a feature's own,
-    all events on the Events row; its first line names whose events they are. A row without one has no feed.
+    every pin as a widget (`pages/pins.md`) with Widen or Fold back (`o`), the Instructions list with New instruction (`n`),
+    widened with Fold back too, the
+    Critters list or gallery with the other view (`g`), the sections of Settings, the groups of Config with the other
+    values (`g`), the Plans list. On the Critters, the Settings, the Config
+    and the Plans row Enter opens the columns (`docs/ui/pages/critters.md`, Settings and Config above, Plans below), and `esc` out
+    of them lands on the row.
+  - `v` opens the feed in the body's place: the item's or task's events of a cause, else its feature's, or a feature's
+    own; its first line names whose events they are. A closed feed is its head line alone. A row
+    without one has no feed.
   - In the record Enter runs a cause's fix, else its rule, Mark seen, Dismiss or Ask; on a row of Pages it steps into the content, on
-    a widget it opens the pin's page. `x` dismisses; `a` opens the mechanic's launch with Start in focus; `s` marks all
+    a widget it opens the pin's page. On Instructions it picks the first instruction, the filters above it; Enter there
+    edits it and never approves. The edit and New instruction forms, a repo note and a reject reason are levels for Esc
+    (`shell.md`), and a typed draft reopens its form after leaving the page. `x` dismisses; `a` opens the mechanic's launch with Start in focus; `s` marks all
     of Garage seen in `home`. With Pins picked `x`, on its second press, unpins the focused widget, `s` takes its
-    next size and `⇧↑` `⇧↓` move it, over its menu too; without one `s` and `x` only say to pick a widget. `o` opens the
-    row's block or page in full, named in the group's head; `t` opens the terminal of a session on the cause's item.
-    In a failing check's record Enter opens it on its feature's page.
-  - `:` holds Mark all seen, the pins' Place and Fold, the hero's actions and the four blocks in full mode.
-  - A link to a cause, a devkube (the `kind` feature; its page while the feature is absent) or a block picks its row and
-    flashes it; one to the crew goes to the hero.
+    next size and `⇧↑` `⇧↓` move it, over its menu too; without one `s` and `x` only say to pick a widget. `o` on a row
+    of Garage, on Instructions and on Pins widens the record over the list and folds it back, as the group's head and the
+    footer name it, and Esc folds before it goes to the list.
+  - The widened Garage is one record of every cause and error with the buttons of each, in its head the count, Mark all
+    seen and Fold back, and no feed. The focus starts on the picked cause; the row with the focus is the picked one, so `x`,
+    `a` and Space act on it and folding back leaves it selected. A row that leaves hands the focus to the next one. With
+    no row left it folds. The widened Instructions start on the line that had the focus last, else the first.
+  - The addresses `#/patrol/garage`, `#/patrol/pins` and Instructions' own open the desk with that record widened; an
+    anchor of a row focuses and flashes it.
+  - `t` opens the terminal of a session on the cause's item.
+  - `:` holds Mark all seen, the pins' Place and Fold, the hero's actions, and `Open Garage in full` and
+    `Open Pins in full`, which widen them.
+  - `#/patrol/engine` opens the desk on the engine half, `#/patrol/runtime` on the runtime half's first row.
+  - A link to a cause or a block picks its row and flashes it, Engine's and `patrol-problems` the first row of the
+    engine half, Runtime's on the runtime half; one to a devkube goes to the `kind` feature's columns, one to the crew
+    to the hero.
+- Plans (`#/patrol/plans`, `/AGENT/SLUG` one plan) is every agent's open plans, the longest without progress on top, the
+  postponed and the closed ones behind fold buttons with the group's icon; a narrow list parts its plans with a band. A
+  postponed plan's row and head say what it starts on, or that no start condition is set. A row is the owner's critter, the slug, the goal, closed of total, the item
+  the plan stands at with its wait, and the time without progress; only a wait for the user is in the `you` tone, and it
+  links the ask itself. Lookout and the phone draw the list, then one plan on its own page.
+  - Bridge draws columns: the plans (30rem), the picked plan's items (36rem), the picked item. A plan opens on the item it
+    stands at. On an item Enter opens its ask, else its issue, and says so of one not filed yet; its issue is also a link and `Open issue` in Space.
 - Patrol: crew in the hero, top level only; `Notices N`, the alerts without another place, each in full, Dismiss only
   with an id, shown while there are any; the Garage of root causes with the fix of each, shown while there are
   any, 6 rows then `Show more N` for all the rest (the expanded Garage draws all), its head the most senior group in its
@@ -46,7 +134,7 @@ Owner: designer; loads when a step works on a page it names.
   hours and captures right (one column when narrow); one Activity block: three link lines, `Deliveries · 3 stuck · 12 open · 2 in work`, `Subscriptions · 2 failed · 9 open`
   (a zero count left out) and `Events` (its label only), to the pages of bus and events, with no tabs; the
   block's head reads `M in work`, then `K stuck` in the fail tone while K deliveries are stuck. Activity has no page of
-  its own and no open icon; under it stand the lines `Instructions` (total, waiting, over limit) and `Critters` (`N roles`). A job shows its label (`Items`,
+  its own and no open icon; under it stand the lines `Instructions` (total, waiting, over limit), `Critters` (`N roles`) and `Plans` (`N open · N wait for you`). A job shows its label (`Items`,
   `Missed turns`, `Deployed`, `GitLab · Reviews`), the `refresh` argument being its id; a list row carries what it does as meta under the title, short fragments (at
   least two on a job, none wrapping), each kept whole on its line. A tile's and a wide chip's tip reads the head
   `label · every X · age`, a blank line and one fragment per line; the tile adds a blank line and `Refresh LABEL`, and a
@@ -82,7 +170,8 @@ Owner: designer; loads when a step works on a page it names.
   minute for an answer, one for all of them, and once a day before the pairing ends; none goes while the user moved on a
   visible page in the last 2 minutes. A push about issue or tasks questions follows the previous one of that type no
   sooner than 30 minutes, about review questions no sooner than 10; other questions count as issue ones; what gathered
-  meanwhile and is still open goes in one push. It is in English and says where, who and what is asked, several rows grouped under
+  meanwhile and is still open goes in one push. An issue question gets no push and no badge count while the deputy has
+  it, at most 30 minutes from the question; once it is the user's, it goes as any other. A push is in English and says where, who and what is asked, several rows grouped under
   their count. A tap lands on the oldest row, or opens Your move when it is gone. While the phone has no passkey, «No
   passkey on this phone» stands under its header with Add passkey, or past 10 minutes from the pairing with the text to
   Forget this device in the This phone block of the remote feature and pair again.
@@ -109,12 +198,12 @@ Owner: designer; loads when a step works on a page it names.
   asleep and turned-off features and their failing jobs are in no line, their state shows on the tiles and in `engine`),
   a search by name and at most 4 feature tiles (`app` and `page`, then the not ready, then the rest), each with its
   state word and a link to its page, then `See all +N` to the expanded Engine.
-- The expanded Engine (`#/patrol/engine`) is the same block with a Cards/Scheme toggle in its head, a search over both
+- Lookout's expanded Engine (`#/patrol/engine`) is the same block with a Cards/Scheme toggle in its head, a search over both
   (the scheme dims the nodes that do not match, `shown/all` shows only under a query) and every feature; it has no
   problem lines, Checks or Jobs, which the feature pages hold. There is no Features page.
 - Engine's features are a card per feature, `app` and `page` first, then the off ones, or a scheme of the cascade (one
   row per depth, ordered against crossings, over the links of the transitive reduction of `needs`, the full list on the
-  feature page), switched by one persisted `features:mode` as Crew is. The scheme's links and states:
+  feature page), switched by one persisted `features:mode`. The scheme's links and states:
   - The board under the scheme is a square-cornered silicon wafer: 14px dies, 56px exposure fields, an edge ring, a
     notch at the bottom centre in the colour of the surface below, and a faint sheen.
   - No view draws a need link at rest.
@@ -161,8 +250,12 @@ Owner: designer; loads when a step works on a page it names.
   icon, the
   expert's critter and the lead's, the state word with its age and why, the live, ready and power marks, a dot per
   check and job and up to three team critters then `+N`. A card or node opens `#/patrol/feature/NAME`: the fixed blocks (marks and why, Mac for
-  os above Cascade (lock and screen state, what waits for unlock, the Awake mode and its For), Parent, Needs and Needed by, Sub-features, Holds, the one
-  Pages row of a feature with a single page, a local feature's Status, Power for docker and kind, the only place the power panel is drawn) and a
+  os above Cascade (lock and screen state, what waits for unlock, who keeps the Mac awake, one row a cause opening to its processes, the Awake mode and its For), Parent, Needs and Needed by, Sub-features, Holds, the one
+  Pages row of a feature with a single page, a local feature's Status, Power for docker and kind, the only place the power panel is drawn; db has
+  above Holds: Targets, a chip per target with its way and `N running`, the last status and age or `no queries`; Kept open,
+  each access kept for a session with its session link, the time left and Close, one press (in Bridge `w` on its row); Running,
+  each query with its session, task and call links and Stop, confirmed by a second press (in Bridge `s`); Queries, the
+  last 5 then `Show more`, with `All in Calls`; a row opens the `db_query` record) and a
   `TabStrip` whose one picked tab holds the lists: Crew (the default), Checks (Live and Ready checks), Jobs, Pages (only
   with more than one page), Pins, Sidebar (the block switch, then the rows the feature offers the Features block, each
   drawn 240 points wide with a switch that adds or removes it at once), History, Targets (only for a feature that declares
@@ -198,6 +291,12 @@ Owner: designer; loads when a step works on a page it names.
   - A run: state, times, error, output and the links to its `job_run` and agent run. A run that ended with an error and
     the exit 0 reads `error`. An addressed run past the read pages stands below them.
   - `r` refreshes the job, `x` turns the feature off on the second press, or on, `p` updates the plugin marketplaces,
-    `o` opens the run's record, `z` folds the hero.
+    `o` widens the content column (a run, a tab) and folds it back, `z` folds the hero.
   - A `#job-…` anchor leads to the job, `#check-…`, `#seat-…` and `#page-…` to their tab, any other to `Overview`; one
     the feature lacks to the feature itself.
+  - The Repositories feature's first row is `List`, above its jobs, at `/list`; Lookout and the phone keep the list
+    and card pages.
+  - The list (28rem): the search (`/`), the head chips, Sync (`s`) and Kind (`g`), then every repo as a row; no
+    `Show more`. A repo the address names is listed past the filters.
+  - The card, at `/list/GROUP/REPO`: name, sync state and Sync (`r`, also in the Space actions) over the page's blocks,
+    drawn flat; `/` goes back to the list's search, `o` widens it, Esc goes to the list.

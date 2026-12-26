@@ -21,10 +21,12 @@ import { useBefore } from '../../lib/before'
 import { Critter } from '../../scene/critter'
 import { Peek } from '../../ui/peek'
 import { LaneLine, LaneRow, REF, refVar, StageTrack } from '../leader/compact'
+import { BOARD_ID } from '../leader/leader'
 import { openSession, sessionPage } from '../../crew/families'
 import { listTip } from '../../crew/tiles'
 import { closed } from '../../lib/board'
 import { stepHash } from '../../lib/cards'
+import { agentName } from '../../lib/names'
 import { stepStage } from '../../lib/registry'
 import { href, useWidth } from '../../lib/route'
 import { issuePulseKind, useIssuePulse } from '../../lib/store'
@@ -253,6 +255,8 @@ function Lane({
         const done = n < at && !busy.has(st)
         const failed = !!run?.failed && n !== at && !busy.has(st)
         const asks = n === at && g.state === 'asking'
+        const judged = asks && !!g.flow?.judging
+        const askTip = judged ? `${agentName('deputy')} judges` : 'asks you'
         const said = n === at ? caption(g) : ''
         const text = said === st ? '' : said
         const tip = stageTip(st, skipped, n === at ? held : undefined, run?.tip)
@@ -280,14 +284,21 @@ function Lane({
               {!full && <span className={lineTone(n - 1 < at, n === 0)} />}
               <a
                 href={run ? href('issues', 'issue', String(g.id)) + '#' + stepHash(run.last.id) : undefined}
-                title={asks && !held ? `asks you · ${tip}` : tip}
+                title={asks && !held ? `${askTip} · ${tip}` : tip}
                 className="relative flex flex-none items-center gap-1 px-1"
               >
                 <span className="relative flex size-3 items-center justify-center">
                   {skipped ? (
                     <Minus className="size-2.5 text-faint" />
                   ) : (
-                    <StageMark done={done} failed={failed} stuck={n === at && !!held} at={n === at} ask={asks} />
+                    <StageMark
+                      done={done}
+                      failed={failed}
+                      stuck={n === at && !!held}
+                      at={n === at}
+                      ask={asks}
+                      judged={judged}
+                    />
                   )}
                   {ended?.stage === st && (
                     <motion.span
@@ -381,7 +392,7 @@ export function Lanes({
     )
   const shown = full ? issues : issues.slice(0, LANES_MAX)
   const rest = !full && issues.length > LANES_MAX && (
-    <a href={href('issues', 'board')} className="text-12 text-mute hover:underline">
+    <a href={href('issues', 'board') + '#' + BOARD_ID.issues + '-work'} className="text-12 text-mute hover:underline">
       +{issues.length - LANES_MAX} in work
     </a>
   )

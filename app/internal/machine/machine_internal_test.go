@@ -1,6 +1,7 @@
 package machine
 
 import (
+	"context"
 	"math"
 	"os"
 	"path/filepath"
@@ -13,6 +14,28 @@ import (
 	"patrol/internal/paths"
 	"patrol/internal/store/storetest"
 )
+
+func TestSizeSmall(t *testing.T) {
+	t.Parallel()
+
+	read := func(out string) (Size, error) {
+		return ReadSize(t.Context(), func(context.Context, string, ...string) ([]byte, error) { return []byte(out), nil })
+	}
+
+	for reply, small := range map[string]bool{
+		"10\n17179869184\n": true, "18\n25769803776\n": false, "10\n68719476736\n": true, "18\n17179869184\n": true,
+	} {
+		if s, err := read(reply); err != nil || s.Small() != small {
+			t.Errorf("%q: %+v small %v, %v; want %v", reply, s, s.Small(), err, small)
+		}
+	}
+
+	for _, reply := range []string{"", "18\n", "x\n25769803776\n", "18\n0\n"} {
+		if s, err := read(reply); err == nil {
+			t.Errorf("%q read as %+v", reply, s)
+		}
+	}
+}
 
 func TestParsePS(t *testing.T) {
 	t.Parallel()

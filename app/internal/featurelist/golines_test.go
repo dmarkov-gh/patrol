@@ -10,47 +10,52 @@ import (
 	"testing"
 )
 
-// lineAllowlist holds the non-test Go files, relative to app/, still over maxGoLines; it only shrinks.
-var lineAllowlist = []string{
-	"internal/area/run.go",
-	"internal/bus/delivery.go",
-	"internal/bus/subscription.go",
-	"internal/cli/devkube.go",
-	"internal/cli/hook.go",
-	"internal/cli/make.go",
-	"internal/cli/sys.go",
-	"internal/cmux/cmux.go",
-	"internal/dashboard/board.go",
-	"internal/devkube/devkube.go",
-	"internal/features/features.go",
-	"internal/gate/browser.go",
-	"internal/gate/hook.go",
-	"internal/gate/shellast.go",
-	"internal/gate/writes.go",
-	"internal/instruction/instruction.go",
-	"internal/patrol/commands.go",
-	"internal/patrol/patrol.go",
-	"internal/patrol/pause.go",
-	"internal/preview/previewlock.go",
-	"internal/release/release.go",
-	"internal/release/rollout.go",
-	"internal/issueflow/lane.go",
-	"internal/issueflow/runner.go",
-	"internal/session/session.go",
-	"internal/tasks/worktree.go",
-	"internal/tracker/board.go",
-	"internal/tracker/doc.go",
-	"internal/tracker/item.go",
-	"internal/tracker/step.go",
-	"internal/tracker/tracker.go",
-	"internal/web/dashboard.go",
-	"internal/web/desk.go",
-	"internal/web/preview.go",
-	"internal/web/stream.go",
-	"internal/web/web.go",
+// lineAllowlist maps each non-test Go file, relative to app/, still over maxGoLines to the most lines it may have;
+// files only leave it and bounds only go down.
+var lineAllowlist = map[string]int{
+	"internal/area/run.go":                1400,
+	"internal/bus/delivery.go":            2400,
+	"internal/bus/subscription.go":        1200,
+	"internal/cli/devkube.go":             1500,
+	"internal/cli/hook.go":                1500,
+	"internal/cli/make.go":                1300,
+	"internal/cli/sys.go":                 1500,
+	"internal/cmux/cmux.go":               1500,
+	"internal/dashboard/board.go":         1700,
+	"internal/devkube/devkube.go":         1500,
+	"internal/features/features.go":       1200,
+	"internal/gate/browser.go":            1700,
+	"internal/gate/hook.go":               2900,
+	"internal/gate/shellast.go":           1400,
+	"internal/gate/writes.go":             1900,
+	"internal/instruction/instruction.go": 1300,
+	"internal/issueflow/lane.go":          2500,
+	"internal/issueflow/runner.go":        3300,
+	"internal/patrol/commands.go":         1400,
+	"internal/patrol/patrol.go":           1300,
+	"internal/patrol/pause.go":            1100,
+	"internal/preview/previewlock.go":     1200,
+	"internal/release/release.go":         1500,
+	"internal/release/rollout.go":         1600,
+	"internal/session/session.go":         1200,
+	"internal/tasks/worktree.go":          1200,
+	"internal/tracker/board.go":           1700,
+	"internal/tracker/doc.go":             1600,
+	"internal/tracker/item.go":            1400,
+	"internal/tracker/step.go":            1700,
+	"internal/tracker/tracker.go":         1500,
+	"internal/web/dashboard.go":           2200,
+	"internal/web/desk.go":                1100,
+	"internal/web/preview.go":             4700,
+	"internal/web/stream.go":              1400,
+	"internal/web/web.go":                 1200,
 }
 
-const maxGoLines = 1000
+const (
+	maxGoLines = 1000
+	// boundStep is what a bound is rounded up to, and the most a file may stay under it.
+	boundStep = 100
+)
 
 // longGoFiles maps each non-test Go file of app/ over maxGoLines, relative to app/, to its line count.
 func longGoFiles() (map[string]int, error) {
@@ -87,20 +92,29 @@ func longGoFiles() (map[string]int, error) {
 	return long, err
 }
 
-// lineFaults lists the files over maxGoLines missing from allow and the entries of allow that are not over it.
-func lineFaults(lines map[string]int, allow []string) []string {
+// lineFaults lists the files over maxGoLines missing from allow, and the entries of allow whose file is over its
+// bound, more than boundStep under it, or not over maxGoLines.
+func lineFaults(lines, allow map[string]int) []string {
 	var faults []string
 
 	for rel, n := range lines {
-		if n > maxGoLines && !slices.Contains(allow, rel) {
+		if _, listed := allow[rel]; n > maxGoLines && !listed {
 			faults = append(faults, fmt.Sprintf("%s has %d lines, over %d; split it", rel, n, maxGoLines))
 		}
 	}
 
-	for _, rel := range allow {
-		if lines[rel] <= maxGoLines {
+	for rel, bound := range allow {
+		switch n := lines[rel]; {
+		case n <= maxGoLines:
 			faults = append(faults, fmt.Sprintf("%s is in lineAllowlist but is not over %d lines or is gone; "+
 				"remove it from the list", rel, maxGoLines))
+		case n > bound:
+			faults = append(faults, fmt.Sprintf("%s has %d lines, over its bound %d; put the new code into another "+
+				"file of the same package and do not raise the bound, also when only the merge of two worktrees "+
+				"broke it", rel, n, bound))
+		case bound-n > boundStep:
+			faults = append(faults, fmt.Sprintf("%s has %d lines, more than %d under its bound %d; lower the bound "+
+				"to %d", rel, n, boundStep, bound, (n+boundStep-1)/boundStep*boundStep))
 		}
 	}
 
@@ -128,14 +142,17 @@ func TestLineFaults(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		lines map[string]int
-		allow []string
+		allow map[string]int
 		want  int
 	}{
 		{"at limit", map[string]int{"a.go": 1000}, nil, 0},
 		{"over limit", map[string]int{"a.go": 1001}, nil, 1},
-		{"listed", map[string]int{"a.go": 1001}, []string{"a.go"}, 0},
-		{"listed but shrunk", map[string]int{"a.go": 1000}, []string{"a.go"}, 1},
-		{"listed but gone", nil, []string{"a.go"}, 1},
+		{"at bound", map[string]int{"a.go": 1200}, map[string]int{"a.go": 1200}, 0},
+		{"over bound", map[string]int{"a.go": 1201}, map[string]int{"a.go": 1200}, 1},
+		{"step under bound", map[string]int{"a.go": 1100}, map[string]int{"a.go": 1200}, 0},
+		{"bound too high", map[string]int{"a.go": 1099}, map[string]int{"a.go": 1200}, 1},
+		{"listed but shrunk", map[string]int{"a.go": 1000}, map[string]int{"a.go": 1100}, 1},
+		{"listed but gone", nil, map[string]int{"a.go": 1100}, 1},
 	} {
 		t.Run(strings.ReplaceAll(c.name, " ", "_"), func(t *testing.T) {
 			t.Parallel()

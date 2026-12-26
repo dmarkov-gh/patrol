@@ -84,6 +84,7 @@ func TestLandStepConfig(t *testing.T) {
 		"negative batch": {Parallel: 1, Batch: -1},
 		"cpus":           {Parallel: 1, CPUs: 4},
 		"commands":       {Parallel: 1, Commands: 1},
+		"memory":         {Parallel: 1, Memory: 4},
 	} {
 		c := queue.Default()
 		c.Steps[queue.StepLand] = s
@@ -139,6 +140,8 @@ func TestValidateRefuses(t *testing.T) {
 			c.Steps[tracker.StepChecks] = queue.Step{Commands: -1}
 		},
 		"commands off checks": func(c *queue.Config) { c.Steps[tracker.StepCode] = queue.Step{Commands: 1} },
+		"negative memory":     func(c *queue.Config) { c.Steps[tracker.StepChecks] = queue.Step{Memory: -1} },
+		"memory off checks":   func(c *queue.Config) { c.Steps[tracker.StepCode] = queue.Step{Memory: 4} },
 	} {
 		c := queue.Default()
 		edit(c)

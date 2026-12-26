@@ -9,7 +9,7 @@ import { fullPhone } from '../../lib/entry'
 import { href, usePanel } from '../../lib/route'
 import { useAvailable, useBoard, usePersistent } from '../../lib/store'
 import { textSize } from '../../lib/text-size'
-import { parseTheme, type Theme } from '../../lib/theme'
+import { parseTheme } from '../../lib/theme'
 import { useAction } from '../../ui/cmd'
 import { PageHead } from '../../ui/page-head'
 import { Switch } from '../../ui/switch'
@@ -18,41 +18,42 @@ import { intakeFlip, intakeOn, LEADERS, leaderName } from '../leader/leader'
 import { Block, FeatureSwitch } from './feature'
 import { FeatureIcon, featureHref } from './feature-map'
 import { PAGE_LABELS, pageRoute } from './feature-pages'
+import { SETTINGS_LINKS, switchRows, TEXT_SIZES, THEMES } from './settings-model'
 
 import type { FeatureRow } from '../../api/web'
 import type { Board } from '../../lib/types'
 
-const THEMES: [Theme, string][] = [
-  ['system', 'System'],
-  ['dark', 'Dark'],
-  ['light', 'Light'],
-]
-
 const ROW = 'flex min-w-0 items-center gap-2 border-t border-line px-3 py-2 text-body first:border-t-0'
 
 // The theme is the browser's own: the app shell follows the same stored key.
-function ThemeBlock() {
+export function ThemeChoice() {
   const [stored, setTheme] = usePersistent<unknown>('theme', 'system')
   const theme = parseTheme(stored)
+  return (
+    <span role="radiogroup" aria-label="Theme" className={SEG_BOX}>
+      {THEMES.map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={theme === id}
+          onClick={() => setTheme(id)}
+          className={clsx('h-7 cursor-pointer px-2.5 text-12 font-medium', segCls(theme === id))}
+        >
+          {label}
+        </button>
+      ))}
+    </span>
+  )
+}
+
+function ThemeBlock() {
   return (
     <Block id="settings-theme" title="Theme">
       {/* Keeps the row's `first:` match under the heading. */}
       <div>
         <div className={ROW}>
-          <span role="radiogroup" aria-label="Theme" className={SEG_BOX}>
-            {THEMES.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={theme === id}
-                onClick={() => setTheme(id)}
-                className={clsx('h-7 cursor-pointer px-2.5 text-12 font-medium', segCls(theme === id))}
-              >
-                {label}
-              </button>
-            ))}
-          </span>
+          <ThemeChoice />
           <span className="text-meta text-mute">this browser</span>
         </div>
       </div>
@@ -60,46 +61,57 @@ function ThemeBlock() {
   )
 }
 
-const TEXT_SIZES: ['default' | 'large' | 'larger', string][] = [
-  ['default', 'Default'],
-  ['large', 'Large'],
-  ['larger', 'Larger'],
-]
+export function TextSizeChoice({ size }: { size: string }) {
+  const { ok, reason } = useAvailable()
+  return (
+    <span role="radiogroup" aria-label="Text size" className={SEG_BOX}>
+      {TEXT_SIZES.map(([id, label]) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={size === id}
+          disabled={!ok}
+          title={reason ?? undefined}
+          onClick={() => void run('text-size', { size: id })}
+          className={clsx('h-7 cursor-pointer px-2.5 text-12 font-medium', segCls(size === id))}
+        >
+          {label}
+        </button>
+      ))}
+    </span>
+  )
+}
 
 function TextSizeBlock({ size }: { size: string }) {
-  const { ok, reason } = useAvailable()
   return (
     <Block id="settings-text-size" title="Text size">
       <div>
         <div className={ROW}>
-          <span role="radiogroup" aria-label="Text size" className={SEG_BOX}>
-            {TEXT_SIZES.map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={size === id}
-                disabled={!ok}
-                title={reason ?? undefined}
-                onClick={() => void run('text-size', { size: id })}
-                className={clsx('h-7 cursor-pointer px-2.5 text-12 font-medium', segCls(size === id))}
-              >
-                {label}
-              </button>
-            ))}
-          </span>
+          <TextSizeChoice size={size} />
         </div>
       </div>
     </Block>
   )
 }
 
-// The knob moves on the click and stays there until the board shows the command done.
-function IntakeRow({ b, role }: { b: Board; role: string }) {
+// A leader's intake and its flip. `shown`, the knob, moves on the flip and stays there until the board shows the command
+// done; `why` is set while patrol takes no command.
+export function useIntake(b: Board, role: string) {
   const on = intakeOn(b, role)
   const { busy, fire } = useAction('intake', intakeFlip(role, on))
   const [want, setWant] = useState(on)
   const { ok, reason } = useAvailable()
+  const flip = () => {
+    if (busy) return
+    setWant(!on)
+    void fire()
+  }
+  return { on, shown: busy ? want : on, busy, flip, why: ok ? undefined : (reason ?? 'Not available now') }
+}
+
+function IntakeRow({ b, role }: { b: Board; role: string }) {
+  const { on, shown, flip, why } = useIntake(b, role)
   return (
     <div className={ROW}>
       <span className="min-w-0 flex-1">
@@ -111,23 +123,13 @@ function IntakeRow({ b, role }: { b: Board; role: string }) {
       <Switch
         small
         label={'Intake of ' + role}
-        on={busy ? want : on}
-        disabled={!ok}
-        title={reason ?? (on ? 'Pause intake' : 'Resume intake')}
-        onChange={next => {
-          if (busy) return
-          setWant(next)
-          void fire()
-        }}
+        on={shown}
+        disabled={!!why}
+        title={why ?? (on ? 'Pause intake' : 'Resume intake')}
+        onChange={flip}
       />
     </div>
   )
-}
-
-// What is off leads, each turned-off feature before the ones it holds.
-function switchRows(features: FeatureRow[]) {
-  const rank = (f: FeatureRow) => (f.off_by ? `0 ${f.off_by} ${f.off_by === f.name ? 0 : 1}` : '1')
-  return features.filter(f => f.switch || f.off_by).sort((a, b) => rank(a).localeCompare(rank(b)))
 }
 
 function FeaturesBlock({ features }: { features: FeatureRow[] }) {
@@ -208,10 +210,11 @@ export function SettingsPage() {
           )}
           <Block id="settings-more" title="More">
             <div>
-              <LinkRow to={href(...pageRoute('config'))} label="Config" meta="config.yml in effect, read only" />
+              <LinkRow to={href(...pageRoute('config'))} label="Config" meta="config.yml in effect" />
               <LinkRow to={href(...pageRoute('instructions'))} label="Instructions" meta="For repos and agents" />
-              <LinkRow to={href('reviews') + '#sq-rules'} label="Review rules" meta="On the inspector's page" />
-              <LinkRow to="#/patrol/feature/remote#page-tailnet" label="Paired devices" meta="On the remote feature" />
+              {SETTINGS_LINKS.map(l => (
+                <LinkRow key={l.id} to={l.to} label={l.label} meta={l.meta} />
+              ))}
             </div>
           </Block>
         </div>

@@ -542,6 +542,39 @@ func TestCheckSample(t *testing.T) {
 	if all.Steps[0].Wall != 30 || all.Steps[1].Wall != 70 || all.Median != 50 || all.Max != 70 {
 		t.Errorf("walls %d %d, median %d max %d, want 30 70, 50 and 70", all.Steps[0].Wall, all.Steps[1].Wall, all.Median, all.Max)
 	}
+
+	limit := func(step int64, limit int) {
+		_, err = s.db.ExecContext(ctx, `UPDATE item_step SET output = json_set(output, '$.runs', json_array(json_object('limit', ?)))
+			WHERE id = ?`, limit, step)
+		noErr(t, err)
+	}
+
+	for _, newest := range []int{1, 0} {
+		limit(last, newest)
+
+		var one CheckSample
+
+		one, err = s.CheckSample(ctx, 20, 0)
+		noErr(t, err)
+
+		want := 1
+		if newest == 0 {
+			want = 3
+		}
+
+		if len(one.Steps) != want || one.Matching != want || one.Steps[0].Step != last {
+			t.Errorf("newest under limit %d: %+v, want %d steps", newest, one, want)
+		}
+	}
+
+	limit(all.Steps[1].Step, 1)
+
+	mixed, err := s.CheckSample(ctx, 20, 0)
+	noErr(t, err)
+
+	if len(mixed.Steps) != 2 || mixed.Matching != 2 || mixed.Median != 50 || mixed.Max != 50 {
+		t.Errorf("unlimited newest over a limited one: %+v", mixed)
+	}
 }
 
 func TestCheckSampleBounds(t *testing.T) {

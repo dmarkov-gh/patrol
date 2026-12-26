@@ -660,8 +660,8 @@ func (r *Engine) HeldByAPIError(ctx context.Context, st *tracker.Step) (again, h
 // IsDesign says the step looks at a preview page: a design or mockup.
 func IsDesign(step string) bool { return step == tracker.StepDesign || step == tracker.StepMockup }
 
-// PruneRunDir removes the files of an ended design or mockup step's run dir that its answer names no shot by; a lost
-// step keeps all.
+// PruneRunDir removes the files of an ended design or mockup step's run dir that no finding, dropped ones included,
+// names as its shot; a lost step keeps all.
 func (r *Engine) PruneRunDir(st *tracker.Step, end *tracker.End) error {
 	if !IsDesign(st.Step) || end.Result == tracker.ResLost {
 		return nil
@@ -721,22 +721,13 @@ func removeUnnamed(root *os.Root, run string, keep map[string]bool) error {
 	return nil
 }
 
-// namedShots are the resolved files of the run dir that out names as a shot.
+// namedShots are the resolved files of the run dir that a finding of out names as its shot; nothing copies those.
 func namedShots(run, base string, out *tracker.Output) map[string]bool {
-	named := slices.Clone(out.Shots)
+	keep := map[string]bool{}
 
 	all := slices.Concat(out.Findings, out.Dropped)
 	for i := range all {
-		named = append(named, all[i].Shot)
-	}
-
-	for k := range out.StepAsks {
-		named = append(named, out.StepAsks[k].Shots...)
-	}
-
-	keep := map[string]bool{}
-
-	for _, p := range named {
+		p := all[i].Shot
 		if src, ok := Inside(run, base, p); ok && p != "" {
 			keep[src] = true
 		}

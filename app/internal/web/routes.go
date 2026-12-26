@@ -59,6 +59,7 @@ func (s *Server) routes() []route {
 		{"GET /patrol/api/record/{table}/{id}", phone, s.recordJSON},
 		{"GET /patrol/api/record/{table}/{id}/in/{src}/{col}", phone, s.recordInJSON},
 		{"GET /patrol/api/calls", phone, s.callsJSON},
+		{"GET /patrol/api/plans", phone, s.plansJSON},
 		{"GET /patrol/api/tables", phone, s.tablesJSON},
 		{"GET /patrol/api/tables/{table}", phone, s.tableRowsJSON},
 		{"GET /patrol/api/job-runs", phone, s.jobRunsJSON},

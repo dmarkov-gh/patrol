@@ -8,23 +8,45 @@ import {
   match,
   members,
   pageLabel,
+  planCounts,
   SENIOR,
   TONE,
   viewRows,
 } from '../../sdk'
-import { cardOrder, causeKey, causeLine, featureWord, markTone, pinsOf, pinsPlace } from '../../sdk/patrol'
+import {
+  cardOrder,
+  causeKey,
+  causeLine,
+  featureMatches,
+  featureWord,
+  holderOf,
+  markTone,
+  pinsOf,
+  pinsPlace,
+  settingSections,
+  turnedOff,
+} from '../../sdk/patrol'
 import { linkParts, type Links } from './activity'
 import { noticesOf } from './alerts'
-import { ALL_READY, problemGroups } from './engine'
+import { problemGroups } from './engine'
 import { runtimeParts, type RuntimePart } from './runtime'
 
-import type { Board, Cause, DeskGroup, DeskItem, DeskLanding, DeskViewRows, Tone } from '../../sdk'
+import type {
+  AgentPlan,
+  Board,
+  Cause,
+  DeskGroup,
+  DeskItem,
+  DeskLanding,
+  DeskViewRows,
+  FeatureRow,
+  ListPage,
+  Tone,
+} from '../../sdk'
 
 export type PatrolView = 'home' | 'engine' | 'activity'
 
-export type PatrolItem = DeskItem<
-  'section' | 'notice' | 'cause' | 'feature' | 'check' | 'job' | 'ready' | 'runtime' | 'link'
->
+export type PatrolItem = DeskItem<'section' | 'notice' | 'cause' | 'feature' | 'runtime' | 'link'>
 
 type Group = DeskGroup<PatrolItem>
 export type PatrolViews = Record<PatrolView, DeskViewRows<PatrolItem>>
@@ -35,29 +57,49 @@ const causeRow = (c: Cause) => 'cause:' + causeKey(c)
 const featureRow = (name: string) => 'feature:' + name
 
 // The pages the desk draws whole on its right.
-export const SECTIONS = ['pins', 'instructions', 'critters'] as const
+export const SECTIONS = ['pins', 'instructions', 'critters', 'settings', 'config', 'plans'] as const
 export type DeskSection = (typeof SECTIONS)[number]
 
 export const sectionTitle = (section: DeskSection) =>
-  ({ pins: 'Pins', instructions: pageLabel('instructions'), critters: 'Critters' })[section]
+  ({
+    pins: 'Pins',
+    instructions: pageLabel('instructions'),
+    critters: 'Critters',
+    settings: pageLabel('settings'),
+    config: pageLabel('config'),
+    plans: 'Plans',
+  })[section]
 
-export const LINKS = ['deliveries', 'subscriptions', 'events'] as const
-export type LinkPage = (typeof LINKS)[number]
+export const LINKS: ListPage[] = ['deliveries', 'subscriptions', 'events', 'calls']
 
 const GROUPS: { id: string; view: PatrolView }[] = [
   { id: 'pins', view: 'home' },
   { id: 'notices', view: 'home' },
   { id: 'garage', view: 'home' },
-  { id: 'engine', view: 'home' },
+  { id: 'unready', view: 'engine' },
   { id: 'features', view: 'engine' },
-  { id: 'runtime', view: 'engine' },
+  { id: 'server', view: 'engine' },
+  { id: 'page', view: 'engine' },
+  { id: 'history', view: 'engine' },
   { id: 'activity', view: 'activity' },
 ]
 
-// The anchors other pages link a group by; Engine's is on its features.
+// The halves of the engine view.
+export type Half = 'features' | 'runtime'
+
+const RUNTIME_GROUPS: { id: RuntimePart['group']; title: string }[] = [
+  { id: 'server', title: 'Server' },
+  { id: 'page', title: 'Page' },
+  { id: 'history', title: 'History' },
+]
+
+// The half of the engine view a group stands in.
+export const halfOf = (group: string): Half => (RUNTIME_GROUPS.some(g => g.id === group) ? 'runtime' : 'features')
+
+// The anchors other pages link a group by; Engine's is on the groups of its features, Runtime's on its three.
 export function groupId(group: string): string {
-  if (group === 'features') return ENGINE_ID
-  return group === 'engine' ? 'patrol-problems' : 'patrol-' + group
+  if (halfOf(group) === 'runtime') return 'patrol-runtime'
+  return group === 'features' || group === 'unready' ? ENGINE_ID : 'patrol-' + group
 }
 
 // How many instructions wait for the user, and how many agents are over their limit.
@@ -66,25 +108,36 @@ export const instructionCounts = (b: Board) => ({
   over: (b.instruction_use ?? []).filter(u => u.over).length,
 })
 
-function sectionState(b: Board, section: DeskSection): { state: string; tone: Tone; yours: boolean } {
+type SectionState = { state: string; tone: Tone; yours: boolean }
+
+// What the desk reads beside the board, null until read; `set`: how many config keys the file sets.
+export type DeskReads = { plans?: AgentPlan[] | null; set?: number | null }
+
+function sectionState(b: Board, section: DeskSection, { plans, set }: DeskReads): SectionState {
+  if (section === 'plans') return { state: plans ? planCounts(plans).open + ' open' : '', tone: 'idle', yours: false }
+  if (section === 'config') return { state: set ? set + ' set' : '', tone: 'idle', yours: false }
+  if (section === 'settings') {
+    const off = turnedOff(b)
+    return { state: off ? off + ' off' : '', tone: 'idle', yours: false }
+  }
   if (section === 'instructions') {
     const { wait, over } = instructionCounts(b)
     const state = [b.instructions.length, wait && wait + ' waiting', over && over + ' over'].filter(Boolean).join(' · ')
     const late: Tone = over ? 'fail' : 'idle'
     return { state, tone: wait ? 'you' : late, yours: wait > 0 }
   }
-  const pins = b.pins ? String(pinsOf(b.pins).length || 'none') : 'loading'
+  const pins = b.pins ? String(pinsOf(b.pins).length) : 'loading'
   return { state: section === 'pins' ? pins : members().length + ' roles', tone: 'idle', yours: false }
 }
 
-const sectionRows = (b: Board): PatrolItem[] =>
-  SECTIONS.map(section => ({
+const sectionRows = (b: Board, reads: DeskReads): PatrolItem[] =>
+  SECTIONS.filter(section => section !== 'pins' || !b.pins || pinsOf(b.pins).length > 0).map(section => ({
     key: 'section:' + section,
     kind: 'section',
     of: section,
     ref: 'page',
     title: sectionTitle(section),
-    ...sectionState(b, section),
+    ...sectionState(b, section, reads),
   }))
 
 const noticeRows = (b: Board): PatrolItem[] =>
@@ -111,47 +164,42 @@ const causeRows = (b: Board): PatrolItem[] =>
     ...causeLine(c, b.mechanic_run),
   }))
 
-const problemRows = (b: Board): PatrolItem[] =>
-  problemGroups(b).flatMap(([word, list]) =>
-    list.map(x => ({
-      key: `${x.kind}:${x.key}`,
-      kind: x.kind,
-      of: x.key,
-      ref: x.kind,
-      title: x.text,
-      state: word,
-      tone: 'fail',
-      yours: false,
-    })),
-  )
+// The features that are not ready, asleep and turned-off ones apart.
+const unreadyOf = (b: Board) => new Set((problemGroups(b).find(([word]) => word === 'off')?.[1] ?? []).map(x => x.key))
 
-const READY: PatrolItem = {
-  key: 'ready',
-  kind: 'ready',
-  of: 'ready',
-  ref: 'engine',
-  title: ALL_READY,
-  state: '',
-  tone: 'done',
-  yours: false,
+// A ready feature has no state word; one not ready reads what holds it.
+function stateOf(f: FeatureRow, b: Board, unready: boolean) {
+  const checks = b.checks ?? []
+  if (unready) return holderOf(f, checks) || featureWord(f, checks)
+  return f.asleep || f.off_by ? featureWord(f, checks) : ''
 }
 
-const featureRows = (b: Board): PatrolItem[] =>
-  cardOrder(b.features ?? []).map(f => ({
-    key: featureRow(f.name),
-    kind: 'feature',
-    of: f.name,
-    ref: 'feature',
-    title: f.name,
-    state: featureWord(f, b.checks ?? []),
-    tone: markTone(f),
-    at: f.ready ? undefined : f.since,
-    yours: false,
-  }))
+function featureGroups(b: Board, q: string): Group[] {
+  const unready = unreadyOf(b)
+  const found = cardOrder(b.features ?? []).filter(f => featureMatches(f, b, q))
+  const rows = (not: boolean): PatrolItem[] =>
+    found
+      .filter(f => unready.has(f.name) === not)
+      .map(f => ({
+        key: featureRow(f.name),
+        kind: 'feature',
+        of: f.name,
+        ref: 'feature',
+        title: f.name,
+        state: stateOf(f, b, not),
+        tone: markTone(f),
+        at: f.ready ? undefined : f.since,
+        yours: false,
+      }))
+  return [
+    { id: 'unready', title: 'Not ready', rows: rows(true) },
+    { id: 'features', title: 'Features', rows: rows(false) },
+  ]
+}
 
-// The state words of a link's page, red by its worst count.
-function linkState(links: Links, page: LinkPage): { state: string; tone: Tone } {
-  const list = page === 'events' ? [] : linkParts(links)[page]
+// The state words of a link's page, red by its worst count; none of Events and Calls.
+function linkState(links: Links, page: ListPage): { state: string; tone: Tone } {
+  const list = page === 'events' || page === 'calls' ? [] : linkParts(links)[page]
   const state = list.map(([n, word]) => `${n} ${word}`).join(' · ')
   return { state, tone: list.some(([, , fail]) => fail) ? 'fail' : 'idle' }
 }
@@ -179,12 +227,16 @@ const runtimeRows = (parts: RuntimePart[]): PatrolItem[] =>
     yours: false,
   }))
 
-// The views with a Runtime reading's gauges in their rows and its uptime in the group's head.
+// The views with each Runtime part's number in its row and the uptime in the Server head.
 export function withRuntime(views: PatrolViews, parts: RuntimePart[], up?: string): PatrolViews {
   const lineOf = (r: PatrolItem) => parts.find(p => p.id === r.of)?.line ?? ''
   const groups = views.engine.groups.map(g =>
-    g.id === 'runtime'
-      ? { ...g, title: up ? 'Runtime · up ' + up : g.title, rows: g.rows.map(r => ({ ...r, state: lineOf(r) })) }
+    halfOf(g.id) === 'runtime'
+      ? {
+          ...g,
+          title: g.id === 'server' && up ? g.title + ' · up ' + up : g.title,
+          rows: g.rows.map(r => ({ ...r, state: lineOf(r) })),
+        }
       : g,
   )
   return { ...views, engine: { ...views.engine, groups } }
@@ -196,32 +248,37 @@ const SENIOR_TONES = SENIOR.map(k => TONE[k])
 const seniorTone = (rows: PatrolItem[]) => SENIOR_TONES.find(t => rows.some(r => r.tone === t))
 
 // The desk's left views; home's badge counts the rows that need attention, never a page or a done row.
-export function patrolViews(b: Board, links: Links, q: string): PatrolViews {
-  const labels = b.pins ? pinsOf(b.pins).map(p => p.label) : []
+export function patrolViews(b: Board, links: Links, q: string, reads: DeskReads = {}): PatrolViews {
+  const held: Partial<Record<string, string[]>> = {
+    pins: b.pins ? pinsOf(b.pins).map(p => p.label) : [],
+    settings: settingSections(b).flatMap(s => [s.title, ...s.settings.map(x => x.name)]),
+  }
   const wordsOf = (r: PatrolItem) => {
     if (r.kind === 'cause') return [r.ref]
-    return r.kind === 'section' && r.of === 'pins' ? labels : []
+    return (r.kind === 'section' && held[r.of]) || []
   }
   const found = (rows: PatrolItem[]) => rows.filter(r => match(q, ...wordsOf(r), r.title, r.state))
   // Its id is the `patrol-pins` anchor other pages link.
-  const pages: Group = { id: 'pins', title: 'Pages', rows: found(sectionRows(b)) }
-  const broken = problemRows(b)
-  const blocks: Group[] = [
-    { id: 'notices', title: 'Notices', rows: found(noticeRows(b)) },
-    { id: 'garage', title: 'Garage', empty: 'Garage is empty.', rows: found(causeRows(b)) },
-    { id: 'engine', title: 'Engine', rows: found(broken.length ? broken : [READY]) },
-  ]
+  const pages: Group = { id: 'pins', title: 'Pages', rows: found(sectionRows(b, reads)) }
+  const garage: Group = { id: 'garage', title: 'Garage', empty: 'Garage is empty.', rows: found(causeRows(b)) }
+  const notices: Group = { id: 'notices', title: 'Notices', rows: found(noticeRows(b)) }
   const top = !b.pins || pinsPlace(b.pins) === 'top'
-  const due = blocks.flatMap(g => g.rows).filter(r => r.tone !== 'done')
+  const due = [garage, notices].flatMap(g => g.rows).filter(r => r.tone !== 'done')
   return {
     home: {
-      ...viewRows(top ? [pages, ...blocks] : [...blocks, pages]),
+      ...viewRows(top ? [garage, pages, notices] : [garage, notices, pages]),
       badge: { count: due.length, tone: seniorTone(due) },
     },
-    engine: viewRows([
-      { id: 'features', title: 'Features', rows: found(featureRows(b)) },
-      { id: 'runtime', title: 'Runtime', rows: found(runtimeRows(runtimeParts(null, null))) },
-    ]),
+    engine: {
+      ...viewRows([
+        ...featureGroups(b, q),
+        ...RUNTIME_GROUPS.map(g => ({
+          ...g,
+          rows: found(runtimeRows(runtimeParts(null, null).filter(p => p.group === g.id))),
+        })),
+      ]),
+      badge: { count: unreadyOf(b).size, tone: 'fail' },
+    },
     activity: viewRows([{ id: 'activity', title: 'Activity', rows: found(linkRows(links)) }]),
   }
 }
@@ -230,26 +287,21 @@ export function patrolViews(b: Board, links: Links, q: string): PatrolViews {
 export const listed = (groups: Group[]): Group[] =>
   groups.map(g => ({ ...g, rows: g.rows.map(r => (r.ref.endsWith(':') ? r : { ...r, ref: '' })) }))
 
-// The row the desk opens on: the most senior cause not fine, else an Engine problem, a notice, the ready row.
-export const firstPick = (views: PatrolViews): string | undefined => {
-  const rows = views.home.groups.flatMap(g => g.rows)
-  const of = (...kinds: PatrolItem['kind'][]) => rows.find(r => kinds.includes(r.kind))?.key
-  const causes = rows.filter(r => r.kind === 'cause')
-  const tone = seniorTone(causes)
-  return causes.find(r => r.tone === tone)?.key ?? of('feature', 'check', 'job') ?? of('notice') ?? of('ready')
-}
+// The row the desk opens on: the first listed home row.
+export const firstPick = (views: PatrolViews): string | undefined => views.home.groups.flatMap(g => g.rows).at(0)?.key
 
 // Where a `#/patrol#ANCHOR` link lands on the desk; the hero keeps its crew's.
 export function landingOf(b: Board, views: PatrolViews, anchor: string): DeskLanding<PatrolView> | undefined {
   if (anchor === CREW_ANCHOR) return undefined
-  if (anchor.startsWith(DEVKUBE_PREFIX)) {
-    if (!b.features?.some(f => f.name === 'kind')) return { href: featureHref('kind') + '#' + anchor }
-    return { view: 'engine', key: featureRow('kind'), flash: anchor }
-  }
+  if (anchor.startsWith(DEVKUBE_PREFIX)) return { href: featureHref('kind') + '#' + anchor }
   const cause = causesOf(b).find(c => garageAnchor(c) === anchor)
   if (cause) return { view: 'home', key: causeRow(cause), flash: anchor }
-  const at = GROUPS.find(g => groupId(g.id) === anchor)
+  // Engine's problems had an anchor of their own; its links land on the features.
+  const flash = anchor === 'patrol-problems' ? ENGINE_ID : anchor
+  const at = GROUPS.find(g => groupId(g.id) === flash)
   if (!at) return undefined
-  const key = views[at.view].groups.find(g => g.id === at.id)?.rows.at(0)?.key
-  return { view: at.view, key, flash: anchor }
+  const engine = at.view === 'engine'
+  const listedWith = (id: string) => (engine ? halfOf(id) === halfOf(at.id) : id === at.id)
+  const key = views[at.view].groups.filter(g => listedWith(g.id)).flatMap(g => g.rows)[0]?.key
+  return { view: at.view, ...(engine && { mode: halfOf(at.id) }), key, flash }
 }

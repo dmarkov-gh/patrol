@@ -33,8 +33,7 @@ func (p *Patrol) pickRollout(ctx context.Context, arg string) error {
 	if err == nil {
 		p.board.Sayf("%s %s", dispatch.CmdRolloutRun, arg)
 		p.journalRollout(ctx, dispatch.CmdRolloutRun, p.rolloutBefore(ctx, dispatch.CmdRolloutRun, id))
-
-		_, _ = p.publishRollouts(ctx)
+		p.republishRollouts(ctx)
 	}
 
 	return p.after(err, dispatch.JobRolloutChecks)
@@ -70,7 +69,7 @@ func (p *Patrol) rolloutCommand(ctx context.Context, cmd, arg string) error {
 		p.journalRollout(ctx, cmd, before)
 		err = p.settleFailedRollout(ctx, cmd, before)
 
-		_, _ = p.publishRollouts(ctx)
+		p.republishRollouts(ctx)
 	}
 
 	return p.after(err, dispatch.JobRolloutChecks)
@@ -84,6 +83,11 @@ const argDraft = "draft"
 
 // releaseCommand runs a release step on an MR.
 func (p *Patrol) releaseCommand(ctx context.Context, cmd string, args []string) error {
+	return p.releaseAs(ctx, cmd, args, func(ctx context.Context) { p.journalRelease(ctx, cmd, args) })
+}
+
+// releaseAs is releaseCommand with journal noting the success.
+func (p *Patrol) releaseAs(ctx context.Context, cmd string, args []string, journal func(context.Context)) error {
 	if len(args) == 0 || !mrURL.MatchString(args[0]) || !p.releaseArity(cmd, args) {
 		return fmt.Errorf("bad arguments %q", strings.Join(args, " "))
 	}
@@ -104,7 +108,7 @@ func (p *Patrol) releaseCommand(ctx context.Context, cmd string, args []string) 
 	err := act()
 	if err == nil {
 		p.board.Sayf("%s %s: done", cmd, link)
-		p.journalRelease(ctx, cmd, args)
+		journal(ctx)
 	}
 
 	// Past a reload's hold too, else the row offers the done step until the exec.

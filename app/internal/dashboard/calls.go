@@ -153,6 +153,11 @@ func (l CallLog) rows(ctx context.Context, calls []gate.Call) ([]web.CallRow, er
 		return nil, err
 	}
 
+	queries, err := callQueries(ctx, l.DB, calls)
+	if err != nil {
+		return nil, err
+	}
+
 	out := make([]web.CallRow, 0, len(calls))
 
 	for i := range calls {
@@ -160,7 +165,7 @@ func (l CallLog) rows(ctx context.Context, calls []gate.Call) ([]web.CallRow, er
 		o := owners[c.Session]
 		r := web.CallRow{ID: c.ID, At: c.At, Session: c.Session, Who: journal.CallActor(c.Session), Tool: c.Tool, Kind: c.Kind,
 			Target: c.Target, Command: c.Command, Status: cmp.Or(c.Status, gate.StatusUnknown), Item: o.item, ItemKind: o.kind,
-			Task: o.task}
+			Task: o.task, Query: queries[c.ID]}
 
 		if c.Verdict == gate.Deny {
 			r.Status = web.CallDenied
@@ -171,6 +176,37 @@ func (l CallLog) rows(ctx context.Context, calls []gate.Call) ([]web.CallRow, er
 		}
 
 		out = append(out, r)
+	}
+
+	return out, nil
+}
+
+// callQueries are the db_query ids of calls, by call id.
+func callQueries(ctx context.Context, q store.Querier, calls []gate.Call) (map[int64]int64, error) {
+	ids := make([]int64, len(calls))
+	for i := range calls {
+		ids[i] = calls[i].ID
+	}
+
+	list, err := json.Marshal(ids)
+	if err != nil {
+		return nil, fmt.Errorf("call queries: %w", err)
+	}
+
+	rows, err := store.All(ctx, q, func(s store.Scanner) ([2]int64, error) {
+		var r [2]int64
+
+		serr := s.Scan(&r[0], &r[1])
+
+		return r, serr
+	}, `SELECT call_id, id FROM db_query WHERE call_id IS NOT NULL AND call_id IN (SELECT value FROM json_each(?))`, string(list))
+	if err != nil {
+		return nil, fmt.Errorf("call queries: %w", err)
+	}
+
+	out := make(map[int64]int64, len(rows))
+	for _, r := range rows {
+		out[r[0]] = r[1]
 	}
 
 	return out, nil

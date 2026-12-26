@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -22,6 +23,8 @@ type Key struct {
 	Keys        []Key
 	Entry, List bool
 	Optional    bool // an example may leave it out
+	Live        bool // the field is tagged live:"true": an edit acts without a reload
+	Kind        Kind // of a number, duration or bool value, else 0
 }
 
 // Key is the section as a key without a description.
@@ -55,7 +58,14 @@ func keysIn(t reflect.Type, inEntry bool) []Key {
 			name = strings.ToLower(f.Name)
 		}
 
-		out = append(out, keyOf(name, f.Type, f.Tag.Get("doc"), inEntry))
+		k := keyOf(name, f.Type, f.Tag.Get("doc"), inEntry)
+		if f.Tag.Get("secret") == trueValue {
+			k.Kind, k.Keys = 0, nil
+		}
+
+		k.Live = f.Tag.Get("live") == trueValue
+
+		out = append(out, k)
 	}
 
 	return out
@@ -77,9 +87,29 @@ func keyOf(name string, t reflect.Type, doc string, inEntry bool) Key {
 		if e := deref(t.Elem()); e.Kind() == reflect.Struct && !marshals(e) {
 			k.Entry, k.List, k.Keys = true, t.Kind() == reflect.Slice, keysIn(e, true)
 		}
+	default:
+		k.Kind = kindOf(t)
 	}
 
 	return k
+}
+
+// kindOf is the kind of a leaf of type t.
+func kindOf(t reflect.Type) Kind {
+	if t == reflect.TypeFor[time.Duration]() {
+		return KindDuration
+	}
+
+	switch k := t.Kind(); {
+	case k == reflect.Bool:
+		return KindBool
+	case k >= reflect.Int && k <= reflect.Uint64:
+		return KindInt
+	case k == reflect.Float32 || k == reflect.Float64:
+		return KindFloat
+	}
+
+	return 0
 }
 
 func deref(t reflect.Type) reflect.Type {
@@ -115,7 +145,22 @@ func Shape(k Key) string {
 // Doc is the description of the row key path under root, a section's key; a map entry's name and a list index
 // step over to the entry, and a key under a leaf has the leaf's.
 func Doc(root Key, path string) string {
-	cur, doc, name := root, "", root.Entry && !root.List
+	k, _ := at(root, path)
+
+	return k.Doc
+}
+
+// Live says an edit of the row key path under root acts without a reload; an entry with no key of its own, or a map of
+// none, is live when one of its keys is.
+func Live(root Key, path string) bool {
+	k, ok := at(root, path)
+
+	return ok && (k.Live || k.Entry && slices.ContainsFunc(k.Keys, func(c Key) bool { return c.Live }))
+}
+
+// at is the key the row key path names under root, a map's own for the name of its entry; ok is false for none.
+func at(root Key, path string) (k Key, ok bool) {
+	cur, name := root, root.Entry && !root.List
 
 	for seg := range strings.SplitSeq(path, ".") {
 		field, _, _ := strings.Cut(seg, "[")
@@ -125,19 +170,19 @@ func Doc(root Key, path string) string {
 		case name:
 			name = false
 		case len(cur.Keys) == 0:
-			return doc
+			return cur, true
 		default:
 			i := slices.IndexFunc(cur.Keys, func(k Key) bool { return k.Name == field })
 			if i < 0 {
-				return ""
+				return Key{}, false
 			}
 
-			cur, doc = cur.Keys[i], cur.Keys[i].Doc
+			cur = cur.Keys[i]
 			name = cur.Entry && !cur.List
 		}
 	}
 
-	return doc
+	return cur, true
 }
 
 // Commented is data with every line that is neither blank nor a comment turned into a comment, so it holds no key.

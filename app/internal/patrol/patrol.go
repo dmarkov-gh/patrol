@@ -25,7 +25,6 @@ import (
 	"patrol/internal/areamsg"
 	"patrol/internal/areaout"
 	"patrol/internal/autopilot"
-	"patrol/internal/awake"
 	"patrol/internal/bus"
 	"patrol/internal/card"
 	"patrol/internal/checks"
@@ -84,7 +83,6 @@ var (
 	ErrOffline   = errors.New("feature held: starting a task or a review needs Jira and GitLab")
 
 	errPanic       = errors.New("panic")
-	errAnswered    = errors.New("GitLab answered")
 	errConfigCheck = errors.New("the new build refuses config.yml")
 )
 
@@ -124,13 +122,15 @@ type (
 		gateBuild func(ctx context.Context, appDir, bin string) error
 		gateJudge func(ctx context.Context, bin string, calls []gate.Call, settings string) ([]gate.Verdict, error)
 		// pollAt and pollErr cache the poll checks for a minute, so the network jobs share one run.
-		// cfgSeen is config.yml's stamp at the last config-check pass; configCheck nil runs this binary's.
+		// cfgMu is held over a whole config-check pass and guards cfgSeen, config.yml's stamp at the last one, and running.
 		cfgMu       sync.Mutex
 		cfgSeen     *cfgStamp
-		configCheck func(ctx context.Context) (string, error)
-		// runningView and diskView are config.yml as loaded and as on disk; running is the loaded one's settings.
+		configCheck func(ctx context.Context) (string, error) // nil runs this binary's
+		// runningView and diskView are config.yml as loaded and as on disk; running is the settings in effect: the loaded
+		// ones with each live key as the last applied edit has it.
 		runningView  func() (*web.ConfigView, error)
 		diskView     func() (*web.ConfigView, error)
+		liveConfig   liveConfig
 		running      []tracker.Setting
 		pollMu       sync.Mutex
 		pollAt       time.Time
@@ -154,6 +154,8 @@ type (
 		sched        *scheduler.Scheduler
 		board        *dashboard.Keeper
 		release      *release.Releaser
+		// publishRollouts puts the rollouts on the board; the rollouts feature sets it.
+		publishRollouts func(context.Context) error
 		// say replaces sessions.Say for the steward ping; tests set it.
 		say func(ctx context.Context, target, sender, text string) (bool, error)
 		// askClose replaces sessions.AskToClose; tests set it.
@@ -167,7 +169,7 @@ type (
 
 		workspace string
 		jobs      map[string]*scheduledJob
-		// mods is the module registry with this patrol's runs bound, made on first use; outer are the modules Use gave.
+		// mods is the module registry, made on first use; outer are the modules Use gave.
 		mods    *features.Registry
 		modOnce sync.Once
 		outer   []features.Module
@@ -214,6 +216,11 @@ type (
 		actMu sync.Mutex
 		// judging are the ids of the deputy verdicts whose runs this process waits for.
 		judging sync.Map
+		// deputyDueMu guards deputyDue, the timer that wakes the deputy when its pause for the user ends.
+		deputyDueMu sync.Mutex
+		deputyDue   *time.Timer
+		// summing are the ids of the deputy's summaries whose runs this process waits for.
+		summing sync.Map
 		// landedMu is held while an expert call has the landed pages.
 		landedMu sync.Mutex
 		// landedDial and landedStart replace the landed socket's dial and startLanded; tests set them.
@@ -226,6 +233,8 @@ type (
 		staleAt, staleHead atomic.Int64
 		// buildRev replaces the binary's own commit; tests set it.
 		buildRev string
+		// ancestors is runsLanded's merge-base answers by commit and build; a short sha misses proc's cache.
+		ancestors sync.Map
 		// rolledBack is why this start runs bin/patrol.prev, "" for a start of the build itself.
 		rolledBack string
 
@@ -251,12 +260,10 @@ type (
 		buildFn  func(ctx context.Context, tmp string) error
 		// lookPath replaces exec.LookPath for start's needs; tests set it.
 		lookPath func(string) (string, error)
+		// sysctl replaces the command that reads the Mac's size for start's advice; tests set it.
+		sysctl func(ctx context.Context, name string, args ...string) ([]byte, error)
 		// buildMu guards the build tree under issues/build.
 		buildMu sync.Mutex
-		// releasing is set while a release of patrol's main runs.
-		releasing atomic.Bool
-		// writingText is set while editor writes a release text.
-		writingText atomic.Bool
 		// focus is the page route to show, focusSeq counts its changes, focusExact marks an explicit show.
 		focusMu    sync.Mutex
 		focus      string
@@ -314,9 +321,6 @@ type (
 		boardTracker *tracker.Store
 		// boardLimit is the time limit of one board build, zero meaning notifyTimeout; only tests set it.
 		boardLimit time.Duration
-		// userAwake is the user's awake mode hold, nil: none; osExec replaces the os commands' runs, tests set it.
-		userAwake *awake.UserHold
-		osExec    awake.Exec
 	}
 
 	scheduledJob struct {
@@ -348,7 +352,7 @@ func New(cfg *Config, p *paths.Paths, db, ro *sql.DB, t *tasks.Tasks, c *card.Ca
 		board:  dashboard.NewKeeper(dashboard.BoardPath(p.Run), cfg.Manifest, jobSpecsOf(cfg.Manifest, cfg.Outer)),
 		jobs:   map[string]*scheduledJob{},
 		halted: make(chan error, 1), checksWake: make(chan struct{}, 1), standby: standby.DefaultConfig(), devkube: devkube.DefaultConfig(),
-		newChat: s.NewChatFor, userAwake: awake.NewUserHold(awake.HoldMode),
+		newChat: s.NewChatFor,
 	}
 	limits := pt.boardLimits()
 	pt.board.SetLimits(&limits)
@@ -396,13 +400,11 @@ func New(cfg *Config, p *paths.Paths, db, ro *sql.DB, t *tasks.Tasks, c *card.Ca
 
 	pt.setTargets(reg)
 
-	runs := pt.jobRuns()
-
 	scheduled := reg.ScheduledJobs()
 
 	for i := range scheduled {
 		id := scheduled[i].ID
-		s := &scheduledJob{name: id, run: runs[id]}
+		s := &scheduledJob{name: id, run: scheduled[i].Run}
 		s.every.Store(int64(cfg.Jobs[id].Every))
 		pt.jobs[id] = s
 	}
@@ -502,6 +504,7 @@ func (p *Patrol) Run(ctx context.Context) error {
 	p.rekeyOnReady(ctx)
 
 	p.startPage(ctx)
+	p.startModules(ctx)
 
 	if err = p.resumeStops(ctx); err != nil {
 		p.board.Failf(ctx, "stop-marks", "stop marks: %v", err)
@@ -510,7 +513,6 @@ func (p *Patrol) Run(ctx context.Context) error {
 	p.recoverRuns(ctx)
 	p.reportRollback(ctx)
 	p.adoptScripts(ctx)
-	p.restoreAwake(ctx)
 
 	p.beginChecks(ctx)
 
@@ -635,20 +637,6 @@ func (p *Patrol) waitJobs(ctx context.Context) {
 	_ = p.holdJobs(context.WithoutCancel(ctx), nil) // no stop func and an uncancelled ctx: it cannot fail
 }
 
-// jobRuns are the run functions of the jobs, by id.
-func (p *Patrol) jobRuns() map[string]func(context.Context) error {
-	return map[string]func(context.Context) error{
-		dispatch.JobJiraTasks:     p.refreshJiraTasks,
-		dispatch.JobMRFlows:       p.refreshMRFlows,
-		dispatch.JobAutoRebase:    p.autoRebase,
-		dispatch.JobRolloutChecks: p.refreshRolloutChecks,
-		dispatch.JobReleaseRows:   p.refreshReleaseRows,
-		dispatch.JobDeployedRefs:  p.refreshDeployedRefs,
-		dispatch.JobAwake:         p.refreshAwake,
-		dispatch.JobJiraRead:      p.serveJiraReads,
-	}
-}
-
 // runtimeReading is a Reading with the page streams' rates and the board build times.
 func (p *Patrol) runtimeReading() vitals.Reading {
 	r := p.sampler().Read()
@@ -711,20 +699,6 @@ func (p *Patrol) recordVitals(ctx context.Context) {
 			h.Record(&r)
 		}
 	}
-}
-
-// serveJiraReads answers the CLI's Jira reads on patrol's own client until ctx ends.
-func (p *Patrol) serveJiraReads(ctx context.Context) error {
-	if p.taskTracker == nil {
-		return nil
-	}
-
-	path, err := JiraSocket()
-	if err != nil {
-		return err
-	}
-
-	return tasktracker.Serve(ctx, sock.Wire{}, path, p.taskTracker, p.cards.Tracker().Timeout)
 }
 
 // preflight refuses a run outside cmux or with an agent whose files are missing.
@@ -807,8 +781,16 @@ func (p *Patrol) goGuarded(ctx context.Context, node *supervise.Node, name strin
 	node.Go(name, class, func() { p.guard(ctx, name, fn) })
 }
 
-// rekeyOnReady gives the page tabs open across a restart the new cookie once the page listens.
+// rekeyOnReady gives the page tabs open across a restart the new cookie once the page listens, and every page tab a
+// new one after a Dock or Bridge load is refused.
 func (p *Patrol) rekeyOnReady(ctx context.Context) {
+	p.web.OnTabRefused(func() {
+		p.goGuarded(ctx, &p.sup, "rekey refused", supervise.Cut, func() {
+			if err := cmux.Rekey(ctx, p.log, p.pageBases(), p.web.KeyURL); err != nil {
+				fmt.Fprintln(p.log, "patrol: rekey refused tabs:", err)
+			}
+		})
+	})
 	p.web.OnReady(func() {
 		p.goGuarded(ctx, &p.sup, "rekey", supervise.Cut, func() {
 			if err := cmux.Rekey(ctx, p.log, p.pageBases(), p.web.KeyURL); err != nil {
@@ -870,17 +852,20 @@ func (p *Patrol) wireWeb(ctx context.Context) {
 	p.web.OnJournal(bus.Journal{DB: p.db})
 	p.web.OnReadJournal(bus.Journal{DB: p.readDB()})
 	p.web.OnDeliveries(dashboard.DeliveryLog{DB: p.readDB(), Limit: p.cfg.DeliveryAttempts, Work: p.paths.Work, Settled: p.cfg.SettledWindow,
-		Live: p.cfg.LiveResult})
+		Live: p.cfg.LiveResult, Held: p.deliveryHeld})
 	p.web.OnSubscriptions(dashboard.SubscriptionLog{DB: p.readDB(), Closed: p.cfg.ClosedWindow})
 	records := p.Records()
 	p.web.OnRecords(records)
 	p.web.OnTables(records)
 	p.web.OnCalls(dashboard.CallLog{DB: p.readDB()})
+	p.web.OnPlans(p)
 	p.web.OnJobRuns(jobRunLog{&jobrun.Scripts{DB: p.readDB()}, p.readDB()})
 	p.web.OnCheckRuns(dashboard.CheckRunLog{DB: p.readDB()})
 	p.web.OnFeatureSessions(dashboard.FeatureEnded{DB: p.readDB(), Span: p.cfg.EndedSpan, Limit: featureEndedLimit,
 		Manifest: p.manifest})
 	p.web.OnSay(p.board.Sayf)
+	p.web.OnSectionErr(func(key string, err error) { p.sectionErr("section_"+key, labeled("board block "+key, err)) })
+	p.web.OnHere(func() { p.userHere(ctx) })
 	p.web.OnRuntime(func(context.Context) vitals.Reading { return p.runtimeReading() })
 	p.web.OnRuntimeHistory(func() vitals.Day { return p.history().Day() })
 	p.web.OnProfiles(profile.Store(profile.Dir(p.paths.Run)))

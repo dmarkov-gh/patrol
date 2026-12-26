@@ -247,6 +247,8 @@ type WallLine struct {
 	Scripts map[string]ScriptRun
 	// Pkg is the times of the package a wall query names, nil when the step recorded none.
 	Pkg *PackageTime
+	// LowPower says a machine sample of the step's time had macOS's Low Power Mode on.
+	LowPower bool
 	// Trigger is what the step changed and which deps of the queried package that touched, nil unless asked.
 	Trigger *TriggerLine
 }
@@ -595,8 +597,8 @@ type (
 		Wall              int
 	}
 
-	// CheckSample is the sample of the checks-time job: the newest passed, ended full checks steps of issues, Matching all
-	// the steps that fit the filter, Median the element at index len/2 of the ascending walls.
+	// CheckSample is the sample of the checks-time job: the newest passed full issue checks of one checks.commands mode,
+	// Matching all that fit the filter in it, Median the element at index len/2 of the ascending walls.
 	CheckSample struct {
 		Steps       []SampleStep
 		Matching    int
@@ -605,20 +607,38 @@ type (
 )
 
 // CheckSample reads the job's sample: passed, ended full checks steps run by patrol on issues that started at or after
-// startedAfter (0 is open), the n with the highest step id, highest first.
+// startedAfter (0 is open), in the newest one's mode, the n with the highest step id, highest first.
 func (s *Store) CheckSample(ctx context.Context, n int, startedAfter int64) (CheckSample, error) {
 	var out CheckSample
 
-	const fit = ` FROM item_step s JOIN item i ON i.id = s.item WHERE i.kind = 'issue' AND s.step = ? AND s.role = ?
+	const (
+		fit = ` FROM item_step s JOIN item i ON i.id = s.item WHERE i.kind = 'issue' AND s.step = ? AND s.role = ?
 		AND s.result = ? AND s.ended > 0 AND s.started >= ? AND coalesce(json_extract(s.output, '$.quick'), 0) = 0`
+		limited = `EXISTS (SELECT 1 FROM json_each(s.output, '$.runs') r WHERE json_extract(r.value, '$.limit') > 0)`
+		inMode  = fit + ` AND ` + limited + ` = ?`
+	)
 
-	err := s.db.QueryRowContext(ctx, `SELECT count(*)`+fit, StepChecks, RolePatrol, ResPassed, startedAfter).Scan(&out.Matching)
+	args := append(make([]any, 0, 6), StepChecks, RolePatrol, ResPassed, startedAfter) //nolint:mnd // with mode and n
+
+	var mode bool
+
+	err := s.db.QueryRowContext(ctx, `SELECT `+limited+fit+` ORDER BY s.id DESC LIMIT 1`, args...).Scan(&mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil
+	}
+
 	if err != nil {
 		return out, fmt.Errorf("check sample: %w", err)
 	}
 
+	args = append(args, mode)
+
+	if err = s.db.QueryRowContext(ctx, `SELECT count(*)`+inMode, args...).Scan(&out.Matching); err != nil {
+		return out, fmt.Errorf("check sample: %w", err)
+	}
+
 	rows, err := s.db.QueryContext(ctx, `SELECT s.item, s.id, s.ended, s.ended - s.started - coalesce(json_extract(s.output, '$.waited'), 0)`+
-		fit+` ORDER BY s.id DESC LIMIT ?`, StepChecks, RolePatrol, ResPassed, startedAfter, max(n, 0))
+		inMode+` ORDER BY s.id DESC LIMIT ?`, append(args, max(n, 0))...)
 	if err != nil {
 		return out, fmt.Errorf("check sample: %w", err)
 	}

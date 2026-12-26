@@ -42,7 +42,8 @@ func TestModelsDefaults(t *testing.T) {
 		"designer": {Model: "sonnet", Effort: "medium"}, "lead": {Model: "sonnet", Effort: "medium"},
 		"coder": {Model: "sonnet", Effort: "medium"}, "editor": {Model: "sonnet", Effort: "medium"},
 		"sage": {Model: "fable", Effort: "high"}, "planner": {Model: "opus", Effort: "medium"},
-		"chat": {Model: "sonnet", Effort: "medium"}, "rollout": {Model: "haiku", Effort: "medium"}}
+		"deputy": {Model: "opus", Effort: "high"},
+		"chat":   {Model: "sonnet", Effort: "medium"}, "rollout": {Model: "haiku", Effort: "medium"}}
 	for name, want := range agents {
 		if got := m.AgentProfile(name).Model; !reflect.DeepEqual(got, want) {
 			t.Errorf("agent %s: %v, want %v", name, got, want)

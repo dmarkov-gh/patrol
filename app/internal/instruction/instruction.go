@@ -133,18 +133,25 @@ var (
 	ErrNotRequest    = errors.New("the instruction is no request a task takes")
 )
 
-// Readers are the agents patrol launches: those with a role, a chat and a rollout check.
+// Readers are the agents patrol launches: those with a role, a chat, a rollout check and the deputy.
 func Readers() []string {
 	var out []string
 
 	rows := agents.All()
 	for i := range rows {
-		if a := &rows[i]; len(a.Roles) > 0 || a.Name == AgentChat || a.Name == AgentRollout {
+		if a := &rows[i]; len(a.Roles) > 0 || slices.Contains([]string{AgentChat, AgentRollout, tracker.AuthorDeputy}, a.Name) {
 			out = append(out, a.Name)
 		}
 	}
 
 	return out
+}
+
+// ForDeputy says the deputy reads the declared target, so a live instruction of it binds verdicts.
+func (w *Instructions) ForDeputy(target string) bool {
+	t := findTarget(w.declared(), target)
+
+	return t != nil && (&Reader{Agent: tracker.AuthorDeputy, AnyPlace: true}).reads(t)
 }
 
 func New(p *paths.Paths, db *sql.DB, s *session.Sessions) *Instructions {

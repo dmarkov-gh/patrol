@@ -61,6 +61,12 @@ func DefaultQueue() *Queue { return queue.Default() }
 // DefaultFlow is the flow section's defaults.
 func DefaultFlow() *Flow { return flow.DefaultConfig() }
 
+// PartSteps are the steps a part's step limits name.
+func PartSteps() []string { return leader.PartSteps() }
+
+// ReviewSteps are the steps a review's step limits name.
+func ReviewSteps() []string { return leader.ReviewSteps() }
+
 // DefaultRelease is the release settings' defaults.
 func DefaultRelease() *Release { return release.DefaultSettings() }
 

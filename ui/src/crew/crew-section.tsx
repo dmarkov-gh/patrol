@@ -8,17 +8,15 @@ import {
   useState,
   type FocusEvent,
   type KeyboardEvent,
-  type MouseEvent,
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { Square } from 'lucide-react'
-import { AnimatePresence } from 'motion/react'
 
 import { agentKind, askOf, Critter, moodOf, sessionCritter, stepOf, toneOfMood } from '../scene/critter'
 import { BulbScene } from '../scene/bulb'
-import { CrewSlot, HeroBand, Pop } from '../scene/hero'
+import { CrewSlot, HeroBand } from '../scene/hero'
 import { HeroPanel } from '../scene/hero-panel'
 import { rowCap, RowShare } from '../scene/row-share'
 import { useWindowWidth } from '../lib/panel'
@@ -26,36 +24,22 @@ import { usePanel } from '../lib/route'
 import { useBoard } from '../lib/store'
 import { Cmd, type CommandCall } from '../ui/cmd'
 import { nearest, STEP } from '../ui/desk-keys'
-import { Age } from '../ui/marks'
 import { Empty } from '../ui/section'
-import { ShowMore, useShown } from '../ui/windowed-list'
 import { frameBlock } from '../app/blocks'
 import { visible } from '../app/hooks'
-import { edge } from '../app/key-echo'
+import { edge, noAction } from '../app/key-echo'
 import { crewEntries, featureOf, rolloutOf, sessionPage, type CrewScope, type Entry } from './families'
 import {
-  agentMarks,
   agentRole,
   agentTip,
   agentWhat,
-  CREW_GRID,
   CrewMini,
-  CrewModeToggle,
-  CtxRing,
-  modelLine,
   moodText,
   moodTone,
   shellName,
   shellTip,
-  tipOf,
-  TILE,
-  TILE_LIVE,
-  TileBody,
-  TILES,
-  useCrewMode,
   useSessionTip,
   type CrewItem,
-  type CrewMode,
 } from './tiles'
 import { agentName, roleName } from '../lib/names'
 
@@ -66,11 +50,11 @@ export type Stop = CommandCall<'rollout-stop' | 'session-stop'> & { title: strin
 export type View = {
   key: string
   name: string
-  title: ReactNode
   role: string
+  state?: ReactNode
   feature?: string
-  noChip?: boolean
   profile?: string
+  command?: string
   model?: string
   effort?: string
   epoch?: number
@@ -78,8 +62,6 @@ export type View = {
   idle: boolean
   ctx?: number
   tokens?: number
-  hasRing: boolean
-  desc: ReactNode
   critter: (size: number) => ReactNode
   page?: string
   terminal?: string // the session whose tab it runs in
@@ -100,16 +82,6 @@ function roleOf(s: SessionRow) {
   return s.kind === 'step' ? 'agent' : roleName(s.kind)
 }
 
-// `#ID what`, the id in the accent.
-const issueTitle = (issue: string, what: string): ReactNode =>
-  issue ? (
-    <>
-      <span className="font-mono font-normal text-accent">#{issue}</span> {what}
-    </>
-  ) : (
-    what
-  )
-
 const nameOf = (issue: string, what: string) => (issue ? `#${issue} ${what}` : what)
 
 function viewOf(e: Entry, board: Board | null, sessionTip: ReturnType<typeof useSessionTip>): View {
@@ -124,15 +96,14 @@ function viewOf(e: Entry, board: Board | null, sessionTip: ReturnType<typeof use
   if (e.type === 'session') {
     const s = e.s
     const mood = moodOf(s, board)
-    const profile = s.kind === 'chat' ? s.profile : undefined
+    const state = moodText(s, mood)
     return {
       key: e.key,
       name: sessionTitle(s),
-      title: sessionTitle(s),
       role: roleOf(s),
+      state: state ? <span className={moodTone(mood)}>{state}</span> : undefined,
       feature,
-      noChip: s.kind === 'planner',
-      profile,
+      profile: s.kind === 'chat' ? s.profile : undefined,
       model: s.model,
       effort: s.effort,
       epoch: s.epoch,
@@ -140,13 +111,6 @@ function viewOf(e: Entry, board: Board | null, sessionTip: ReturnType<typeof use
       idle: mood === 'idle',
       ctx: s.ctx,
       tokens: s.tokens,
-      hasRing: true,
-      desc: (
-        <>
-          <span className={moodTone(mood)}>{moodText(s, mood)}</span>
-          {profile && ` · ${profile}`}
-        </>
-      ),
       critter: size => <Critter {...sessionCritter(s)} mood={mood} tone={toneOfMood(mood)} size={size} />,
       ...leads,
       stop: stopOf(s, rollouts),
@@ -159,7 +123,6 @@ function viewOf(e: Entry, board: Board | null, sessionTip: ReturnType<typeof use
     return {
       key: e.key,
       name: nameOf(e.issue, what),
-      title: issueTitle(e.issue, what),
       role: agentRole(a),
       feature,
       model: a.model,
@@ -167,8 +130,6 @@ function viewOf(e: Entry, board: Board | null, sessionTip: ReturnType<typeof use
       epoch: a.epoch,
       tip: agentTip(a, e.issue, feature),
       idle: false,
-      hasRing: false,
-      desc: a.model,
       critter: size => <Critter kind={agentKind(a)} name={a.model} mood="busy" tone="work" size={size} />,
       ...leads,
     }
@@ -177,14 +138,12 @@ function viewOf(e: Entry, board: Board | null, sessionTip: ReturnType<typeof use
   return {
     key: e.key,
     name: nameOf(e.issue, shellName(sh)),
-    title: issueTitle(e.issue, shellName(sh)),
     role: 'shell',
     feature,
+    command: sh.cmd !== shellName(sh) ? sh.cmd : undefined,
     epoch: sh.epoch,
     tip: shellTip(sh, e.issue, feature),
     idle: false,
-    hasRing: false,
-    desc: sh.cmd && sh.cmd !== shellName(sh) ? '$ ' + sh.cmd : undefined,
     critter: size => <Critter kind="robot" name={sh.id} mood="busy" tone="work" size={size} />,
     ...leads,
   }
@@ -219,105 +178,6 @@ export function StopBtn({ stop, className }: { stop: Stop; className?: string })
   )
 }
 
-// The agent whose card is drawn, and how to open one from its button.
-type Picking = { picked?: { key: string; menu: boolean }; onOpen: (key: string, el: HTMLElement) => void }
-
-const buttonOf = (v: View, { picked, onOpen }: Picking, tip = v.tip) => ({
-  ...agentMarks(v.key, picked?.key === v.key && picked.menu),
-  onClick: (e: MouseEvent<HTMLElement>) => onOpen(v.key, e.currentTarget),
-  title: picked?.key === v.key ? undefined : tip,
-  'aria-label': tip,
-})
-
-function Tile({ v, picking }: { v: View; picking: Picking }) {
-  // With a feature the chip has the second line to itself, and the third runs the tile's width, under Stop too.
-  const parts = v.role === 'shell' ? [v.feature, v.desc] : [v.desc, v.feature]
-  return (
-    <div className={clsx(TILE, TILE_LIVE, v.feature && 'flex-wrap content-center gap-y-px', v.idle && 'opacity-50')}>
-      <TileBody
-        critter={v.critter(26)}
-        title={
-          <button
-            type="button"
-            {...buttonOf(v, picking, tipOf(v.tip, v.profile))}
-            data-stretched
-            className="block max-w-full cursor-pointer truncate text-left after:absolute after:inset-0 after:rounded-xl after:ring-accent after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 aria-expanded:after:ring-2"
-          >
-            {v.title}
-          </button>
-        }
-        chip={v.noChip || v.profile ? undefined : v.role}
-        chipTone="t-idle"
-        desc={v.feature ? undefined : v.desc}
-        since={v.epoch ? <Age epoch={v.epoch} /> : undefined}
-        end={v.stop && <StopBtn stop={v.stop} className="relative z-10" />}
-        whole={!v.feature && v.hasRing && !v.profile}
-        foot={
-          v.feature && (
-            <>
-              {parts[0]}
-              {parts[0] && parts[1] ? ' · ' : ''}
-              {parts[1]}
-            </>
-          )
-        }
-      />
-    </div>
-  )
-}
-
-const CHIP = 'chip-t t-idle flex-none rounded-full px-1.5 font-mono text-10 leading-[15px]'
-
-// One line: who, role, model and effort, a context ring for a session, age.
-function Line({ v, picking }: { v: View; picking: Picking }) {
-  const meta = modelLine(v.model, v.effort)
-  return (
-    <div
-      className={clsx(
-        'flex h-8 w-full min-w-0 items-center gap-2 border-t border-line first:border-t-0 hover:bg-hover phone:h-auto phone:min-h-[44px]',
-        v.idle && 'opacity-50',
-      )}
-    >
-      <button
-        type="button"
-        {...buttonOf(v, picking)}
-        className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-2 text-left ring-accent ring-inset focus-visible:ring-2 focus-visible:outline-none aria-expanded:ring-2"
-      >
-        <span className="flex-none">{v.critter(22)}</span>
-        <span className="min-w-0 flex-auto truncate text-12h font-semibold">{v.title}</span>
-        <span className={CHIP}>{v.role}</span>
-        {v.feature && <span className="flex-none text-meta text-mute">{v.feature}</span>}
-        {/* The model is cut long before the title. */}
-        {meta && (
-          <span className={clsx('min-w-0 shrink-[1000] truncate text-meta text-mute', v.feature && '-ml-1')}>
-            {v.feature && '· '}
-            {meta}
-          </span>
-        )}
-        {v.hasRing && <CtxRing ctx={v.ctx} />}
-        {v.epoch ? <Age epoch={v.epoch} className="w-7 flex-none text-right text-time text-faint" /> : null}
-      </button>
-      {v.stop && <StopBtn stop={v.stop} className="flex-none" />}
-    </div>
-  )
-}
-
-const BAND_LINES = 6
-
-type ListProps = { views: View[]; picking: Picking }
-
-function Lines({ views, picking, band, className }: ListProps & { band: boolean; className?: string }) {
-  const { shown, hidden, more } = useShown(views, undefined, band ? BAND_LINES : undefined)
-  return (
-    <div className={className}>
-      {shown.map(v => (
-        <Line key={v.key} v={v} picking={picking} />
-      ))}
-      <ShowMore flush hidden={hidden} onShow={more} />
-    </div>
-  )
-}
-
 const loadMenu = () => import('./crew-menu')
 const AgentCard = lazy(() => loadMenu().then(m => ({ default: m.AgentCard })))
 const CrewSettings = lazy(() => loadMenu().then(m => ({ default: m.CrewSettings })))
@@ -326,15 +186,14 @@ const agentAt = (t: EventTarget) => (t instanceof Element ? t.closest<HTMLElemen
 
 type CrewListProps = {
   entries: Entry[]
-  mode: CrewMode
   inset?: boolean
   // Those of a folded hero's row.
   mini?: { heads: number; onMore: () => void; more: boolean }
 }
 
-// The entries as pets, lines or critters. A press opens the agent's card with its actions; in Bridge the keyboard's
-// focus alone shows its facts.
-export function CrewList({ entries, mode, inset, mini }: CrewListProps) {
+// The entries as critters. A press opens the agent's card with its actions; in Bridge the keyboard's focus alone shows
+// its facts.
+export function CrewList({ entries, inset, mini }: CrewListProps) {
   const board = useBoard()
   const panel = usePanel()
   const sessionTip = useSessionTip()
@@ -348,6 +207,15 @@ export function CrewList({ entries, mode, inset, mini }: CrewListProps) {
     el.focus({ preventScroll: true })
     setPicked({ key, el, menu: true })
   }
+  const items: CrewItem[] = views.map(x => ({
+    key: x.key,
+    tip: x.tip,
+    icon: x.critter(22),
+    idle: x.idle,
+    open: el => onOpen(x.key, el),
+    expanded: picked?.key === x.key && picked.menu,
+    carded: picked?.key === x.key,
+  }))
   return (
     <div
       role="presentation"
@@ -362,7 +230,9 @@ export function CrewList({ entries, mode, inset, mini }: CrewListProps) {
       }}
       onBlur={() => setPicked(p => (p?.menu ? p : undefined))}
     >
-      <CrewRows views={views} mode={mode} inset={inset} mini={mini} picking={{ picked: v && picked, onOpen }} />
+      <div className={clsx(inset && (panel ? 'px-3 py-2' : 'p-3'))}>
+        <CrewMini items={items} {...mini} />
+      </div>
       {v && (
         <Suspense>
           <AgentCard key={v.key} v={v} at={picked.el} menu={picked.menu} onClose={() => setPicked(undefined)} />
@@ -372,113 +242,11 @@ export function CrewList({ entries, mode, inset, mini }: CrewListProps) {
   )
 }
 
-function CrewRows({ views, picking, mode, inset, mini }: ListProps & Omit<CrewListProps, 'entries'>) {
-  const panel = usePanel()
-  const band = useContext(CrewSlot) !== undefined
-  const { picked, onOpen } = picking
-  if (mode === 'mini') {
-    const items: CrewItem[] = views.map(v => ({
-      key: v.key,
-      tip: v.tip,
-      icon: v.critter(22),
-      idle: v.idle,
-      open: el => onOpen(v.key, el),
-      expanded: picked?.key === v.key && picked.menu,
-      carded: picked?.key === v.key,
-    }))
-    return (
-      <div className={clsx(inset && panel && 'px-3 py-2', inset && !panel && 'p-3')}>
-        <CrewMini items={items} {...mini} />
-      </div>
-    )
-  }
-  if (mode === 'list')
-    return (
-      <Lines
-        views={views}
-        picking={picking}
-        band={band}
-        className={clsx(inset && panel && 'px-3', inset && !panel && 'px-4')}
-      />
-    )
-
-  if (band) return <BandTiles views={views} picking={picking} />
-  return (
-    <div className={clsx(inset && !panel ? CREW_GRID : TILES, inset && (panel ? 'px-3 py-2' : 'p-3'))}>
-      <AnimatePresence initial={false}>
-        {views.map((v, i) => (
-          <Pop key={v.key} i={i}>
-            <Tile v={v} picking={picking} />
-          </Pop>
-        ))}
-      </AnimatePresence>
-    </div>
-  )
-}
-
-const BAND_ROWS = 2
-
-// The columns `el`'s grid lays out, read before paint and on each resize; null before the first read.
-function useColumns(el: HTMLElement | null): number | null {
-  const [n, setN] = useState<number | null>(null)
-  useLayoutEffect(() => {
-    if (!el) return
-    const read = () => setN(getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length)
-    read()
-    if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(read)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [el])
-  return n
-}
-
-// A Bridge hero's tiles at their Lookout width, two rows, then `+N` with the rest in its tip.
-function BandTiles({ views, picking }: ListProps) {
-  const [el, setEl] = useState<HTMLDivElement | null>(null)
-  const cols = useColumns(el)
-  const cap = cols ? cols * BAND_ROWS : Infinity
-  const shown = views.length > cap ? views.slice(0, cap - 1) : views
-  const rest = views.slice(shown.length)
-  return (
-    <div ref={setEl} className="grid grid-cols-[repeat(auto-fill,12.5rem)] gap-1.5">
-      {/* A tile mounted before the count would animate out. */}
-      {cols !== null && (
-        <>
-          <AnimatePresence initial={false}>
-            {shown.map((v, i) => (
-              <Pop key={v.key} i={i}>
-                <Tile v={v} picking={picking} />
-              </Pop>
-            ))}
-          </AnimatePresence>
-          {rest.length > 0 && (
-            <div
-              title={rest.map(v => v.tip).join('\n')}
-              className="flex items-center justify-center rounded-xl border border-line text-12 text-mute"
-            >
-              +{rest.length}
-            </div>
-          )}
-        </>
-      )}
-    </div>
-  )
-}
-
-type CrewBodyProps = { scope: CrewScope; hide?: (e: Entry) => boolean; mode: CrewMode }
-
-function CrewBody({ scope, hide, mode }: CrewBodyProps) {
-  const board = useBoard()
-  const entries = crewEntries(board?.sessions ?? [], scope, board?.rollouts ?? []).filter(e => !hide?.(e))
-  return <CrewList entries={entries} mode={mode} />
-}
-
 export const CREW_OFF = 'Lights out.'
 export const CREW_ON = 'Still nobody.'
 
-// A hero's crew: who works for it, as pets or lines; the mode is shared by every crew. A Bridge hero draws it in its
-// CrewSlot, a folded one as heads and a `+N` that opens them all, whatever the mode.
+// A hero's crew: who works for it, as critters. A Bridge hero draws it in its CrewSlot, a folded one with a `+N` that
+// opens them all.
 export function Crew(props: { scope: CrewScope; hide?: (e: Entry) => boolean; id?: string }) {
   const slot = useContext(CrewSlot)
   if (slot === undefined) return <CrewBlock {...props} />
@@ -516,12 +284,8 @@ function useCrewFocus(entries: Entry[]) {
     if (!was || (entries.length && kept)) return
     held.current = undefined
     const at = document.activeElement
-    // A tile stays in the page while it animates out.
-    const tile = at && was.root.contains(at) ? agentAt(at) : null
-    const ended = tile && !here(tile.dataset.crewAgent)
     // Nobody pressed a key, so the page stays where the user scrolled it.
-    if (!at || at === document.body || at === was.root || ended)
-      void (frameBlock('crew', true) || frameBlock('hero', true))
+    if (!at || at === document.body || at === was.root) void (frameBlock('crew', true) || frameBlock('hero', true))
   })
   // The crew's menus are drawn elsewhere, yet their events come here too.
   const own = (e: FocusEvent<HTMLElement>) => e.currentTarget.contains(e.target)
@@ -545,13 +309,15 @@ function useCrewKeys(entries: Entry[], onCrew?: () => void) {
   const bridge = useContext(CrewSlot) !== undefined
   const focus = useCrewFocus(entries)
   const [settings, setSettings] = useState<HTMLElement>()
-  if (settings && !entries.length) setSettings(undefined)
+  if (settings && (!entries.length || !onCrew)) setSettings(undefined)
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     const root = e.currentTarget
     if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
     if (!(e.target instanceof Node) || !root.contains(e.target)) return
-    if (e.code === 'Space' && document.activeElement === root) setSettings(root)
-    else if (!stepAgent(root, e.code)) return
+    if (e.code === 'Space' && document.activeElement === root) {
+      if (onCrew) setSettings(root)
+      else noAction()
+    } else if (!stepAgent(root, e.code)) return
     e.preventDefault()
   }
   const block = bridge && {
@@ -560,7 +326,7 @@ function useCrewKeys(entries: Entry[], onCrew?: () => void) {
     onKeyDown,
     ...focus,
   }
-  const menu = settings && (
+  const menu = settings && onCrew && (
     <Suspense>
       <CrewSettings at={settings} onCrew={onCrew} onClose={() => setSettings(undefined)} />
     </Suspense>
@@ -586,14 +352,13 @@ function CrewBlock({ scope, hide, id }: { scope: CrewScope; hide?: (e: Entry) =>
   const { block, menu } = useCrewKeys(entries, folded ? () => setOpen(true) : undefined)
   const [root, setRoot] = useState<HTMLElement | null>(null)
   const heads = useRowHeads(folded ? entries.length : 0)
-  const [mode, setMode] = useCrewMode()
   const [lit, setLit] = useState(false)
   if (open && (!folded || !entries.length)) setOpen(false)
   if (folded)
     return (
       entries.length > 0 && (
         <div {...block} data-crew-folded ref={setRoot} id={id} className="relative">
-          <CrewList entries={entries} mode="mini" mini={{ heads, onMore: () => setOpen(o => !o), more: open }} />
+          <CrewList entries={entries} mini={{ heads, onMore: () => setOpen(o => !o), more: open }} />
           {menu}
           {open && root && (
             <HeroPanel
@@ -604,9 +369,7 @@ function CrewBlock({ scope, hide, id }: { scope: CrewScope; hide?: (e: Entry) =>
               at={root}
               onClose={() => setOpen(false)}
             >
-              <CrewSlot.Provider value={undefined}>
-                <CrewList entries={entries} mode="pets" inset />
-              </CrewSlot.Provider>
+              <CrewList entries={entries} inset />
             </HeroPanel>
           )}
         </div>
@@ -627,25 +390,9 @@ function CrewBlock({ scope, hide, id }: { scope: CrewScope; hide?: (e: Entry) =>
         </span>
       </div>
     )
-  if (mode === 'mini')
-    return (
-      <div {...block} id={id} className="relative mt-2.5 flex items-center gap-2 border-t border-line pt-1.5">
-        <div className="min-w-0 flex-1">
-          <CrewBody scope={scope} hide={hide} mode={mode} />
-        </div>
-        <div className="flex-none">
-          <CrewModeToggle value={mode} onChange={setMode} />
-        </div>
-        {menu}
-      </div>
-    )
   return (
     <div {...block} id={id} className="relative mt-2.5 border-t border-line pt-1.5">
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-label tracking-wide text-mute uppercase">Crew</span>
-        <CrewModeToggle value={mode} onChange={setMode} />
-      </div>
-      <CrewBody scope={scope} hide={hide} mode={mode} />
+      <CrewList entries={entries} />
       {menu}
     </div>
   )

@@ -7,9 +7,17 @@ import (
 
 const herePath = "/patrol/api/here"
 
-// here keeps when the user was last on the page, in memory only.
+// OnHere calls fn, which must not block, on each beat of a page the user is on; set before Run.
+func (s *Server) OnHere(fn func()) { s.onHere = fn }
+
+// here keeps when the user was last on the page in memory and hands the beat on.
 func (s *Server) here(w http.ResponseWriter, _ *http.Request) {
 	s.seenAt.Store(time.Now().UnixNano())
+
+	if s.onHere != nil {
+		s.onHere()
+	}
+
 	s.answer(w, http.StatusOK, "")
 }
 

@@ -69,6 +69,7 @@ import {
   DEMO_ASK_URL,
   demoShotUrl,
   DEMO_ATTACHMENTS,
+  DEMO_SHOTS,
   DEMO_BLOCKS,
   DEMO_APPROVAL_ASK,
   DEMO_COMMAND,
@@ -480,7 +481,7 @@ function TabStripDemo() {
   )
 }
 
-const VIEWABLE = DEMO_ATTACHMENTS.filter(a => !a.local)
+const VIEWABLE = [...DEMO_SHOTS, ...DEMO_ATTACHMENTS.filter(a => !a.local)]
 
 const DESIGN_CRUMBS: Crumb[] = [
   { label: 'Patrol', to: ['patrol'] },
@@ -580,6 +581,18 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
           <Cell name="armed">
             <Press label="Apply" confirm="Apply the files?" tone="you" armed />
           </Cell>
+          <Cell name="armed done">
+            <Press label="Land" confirm="Land it on main?" tone="done" solid armed />
+          </Cell>
+          <Cell name="armed work">
+            <Press label="Stage" confirm="Deploy branch to stage?" tone="work" armed />
+          </Cell>
+          <Cell name="armed untoned, safe">
+            <Press label="Restart" confirm="Restart patrol?" safe armed />
+          </Cell>
+          <Cell name="armed untoned">
+            <Press label="Drop" confirm="Drop this card?" armed />
+          </Cell>
         </Row>
       )
     case 'Cmd · frozen step':
@@ -611,6 +624,7 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
             items={[
               { label: 'Copy key', icon: <Check className="size-4" />, copy: 'DEMO-101' },
               { label: 'Stop', onSelect: noop },
+              { label: 'Merge', tone: 'done', confirm: 'Squash and merge?', onSelect: noop },
               { label: 'Force stop', tone: 'fail', confirm: 'End its sessions now?', onSelect: noop },
               { label: 'DEMO-101', info: true },
             ]}

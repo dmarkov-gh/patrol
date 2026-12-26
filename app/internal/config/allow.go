@@ -3,25 +3,31 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Kind is how an allowed key's value parses.
-type Kind string
+// Kind is how a key's value parses.
+type Kind uint8
 
+// The kinds of value, the zero Kind for text and the like.
 const (
-	KindInt      Kind = "int"
-	KindDuration Kind = "duration"
+	KindInt Kind = iota + 1
+	KindFloat
+	KindDuration
+	KindBool
 )
 
-// AllowedKey is a dotted config.yml key an agent may recommend a value of.
+const trueValue = "true"
+
+// AllowedKey is a dotted config.yml key an agent may recommend a value of, with its doc and the feature it belongs to.
 type AllowedKey struct {
 	Kind
 
-	Key string
+	Key, Doc, Feature string
 }
 
 var (
@@ -29,59 +35,144 @@ var (
 	ErrValue      = errors.New("bad value")
 )
 
-// Allowed are the only keys a recommendation may name. None may weaken a check, a question to the user or the Mac's
-// protection.
-func Allowed() []AllowedKey {
-	ints := strings.Fields("issues.parallel issues.steps.checks.cpus issues.steps.land.batch tasks.part_parallel")
-	for step := range strings.FieldsSeq("triage groom plan mockup design code checks review make") {
-		ints = append(ints, "issues.steps."+step+".parallel")
+// Settable are the number, duration and bool keys of the section s, the root keys of skip left out, a map only through
+// entries, each a path such as steps.code.parallel. The security and remote sections have none.
+func Settable(s Section, skip, entries []string) []AllowedKey {
+	// What these two hold guards the Mac and the board from an agent.
+	if s.Name == "security" || s.Name == "remote" {
+		return nil
 	}
 
-	for step := range strings.FieldsSeq("plan code checks review test make draft") {
-		ints = append(ints, "tasks.steps."+step+".parallel")
+	root := s.Key()
+
+	var out []AllowedKey
+
+	add := func(path, doc string, kind Kind) {
+		if kind != 0 {
+			out = append(out, AllowedKey{Kind: kind, Key: s.Name + "." + path, Doc: doc, Feature: s.Name})
+		}
 	}
 
-	durations := strings.Fields("issues.land_retry_first issues.land_retry_max docker.idle docker.start_wait docker.retry")
+	var walk func(prefix string, keys []Key)
 
-	out := make([]AllowedKey, 0, len(ints)+len(durations))
-	for _, k := range ints {
-		out = append(out, AllowedKey{KindInt, k})
+	walk = func(prefix string, keys []Key) {
+		for _, k := range keys {
+			switch {
+			case prefix == "" && slices.Contains(skip, k.Name), k.Entry:
+			case k.Keys != nil:
+				walk(prefix+k.Name+".", k.Keys)
+			default:
+				add(prefix+k.Name, k.Doc, k.Kind)
+			}
+		}
 	}
 
-	for _, k := range durations {
-		out = append(out, AllowedKey{KindDuration, k})
+	walk("", root.Keys)
+
+	for _, path := range entries {
+		if k, ok := entryKey(root, path); ok {
+			add(path, k.Doc, k.Kind)
+		}
 	}
 
 	return out
 }
 
-// Canonical is value in the one form patrol writes it for key; it refuses a key outside Allowed, a value that does not
-// parse as the key's kind and one not above 0.
-func Canonical(key, value string) (string, error) {
-	list := Allowed()
+// entryKey is the key of the map entry path MAP.NAME.LEAF under root.
+func entryKey(root Key, path string) (Key, bool) {
+	parts := strings.Split(path, ".")
+	cur := root
 
-	i := slices.IndexFunc(list, func(a AllowedKey) bool { return a.Key == key })
-	if i < 0 {
-		return "", fmt.Errorf("%w: %q", ErrNotAllowed, key)
-	}
-
-	value = strings.TrimSpace(value)
-
-	if list[i].Kind == KindInt {
-		n, err := strconv.Atoi(value)
-		if err != nil || n <= 0 {
-			return "", fmt.Errorf("%w: %s takes a whole number above 0, not %q", ErrValue, key, value)
+	for i, name := range parts {
+		if i > 0 && cur.Entry && i == len(parts)-2 {
+			continue // the entry's name
 		}
 
-		return strconv.Itoa(n), nil
+		at := slices.IndexFunc(cur.Keys, func(k Key) bool { return k.Name == name })
+		if at < 0 {
+			return Key{}, false
+		}
+
+		cur = cur.Keys[at]
 	}
 
-	d, err := time.ParseDuration(value)
-	if err != nil || d <= 0 {
-		return "", fmt.Errorf("%w: %s takes a duration above 0, not %q", ErrValue, key, value)
+	return cur, true
+}
+
+// Canonical is value in the one form patrol writes it for the key; it refuses one that does not parse as the key's kind
+// and a number or duration not above 0.
+func (a AllowedKey) Canonical(value string) (string, error) {
+	out, ok := a.parse(strings.TrimSpace(value))
+	if !ok {
+		return "", fmt.Errorf("%w: %s takes %s, not %q", ErrValue, a.Key, a.form(), value)
 	}
 
-	return Short(d.String()), nil
+	return out, nil
+}
+
+// Name is the kind's name for the page's field, "" for no kind.
+func (k Kind) Name() string {
+	switch k {
+	case KindInt:
+		return "int"
+	case KindFloat:
+		return "float"
+	case KindDuration:
+		return "duration"
+	case KindBool:
+		return "bool"
+	}
+
+	return ""
+}
+
+func (k Kind) form() string {
+	switch k {
+	case KindInt:
+		return "a whole number above 0"
+	case KindFloat:
+		return "a number above 0"
+	case KindDuration:
+		return "a duration above 0"
+	case KindBool:
+		return "true or false"
+	}
+
+	return "no value"
+}
+
+func (k Kind) parse(value string) (string, bool) {
+	switch k {
+	case KindInt:
+		n, err := strconv.Atoi(value)
+
+		return strconv.Itoa(n), err == nil && n > 0
+	case KindFloat:
+		f, err := strconv.ParseFloat(value, 64)
+
+		return strconv.FormatFloat(f, 'f', -1, 64), err == nil && f > 0 && !math.IsInf(f, 0)
+	case KindDuration:
+		d, err := time.ParseDuration(value)
+
+		return Short(d.String()), err == nil && d > 0
+	case KindBool:
+		return value, value == trueValue || value == "false"
+	}
+
+	return "", false
+}
+
+// Scalar is value in the form patrol writes a number, duration or bool in, for a key of unknown kind.
+func Scalar(value string) (string, error) {
+	value = strings.TrimSpace(value)
+
+	for _, k := range []Kind{KindBool, KindInt, KindFloat, KindDuration} {
+		if out, ok := k.parse(value); ok {
+			return out, nil
+		}
+	}
+
+	return "", fmt.Errorf("%w: %q is no number or duration above 0, nor true or false", ErrValue, value)
 }
 
 // Short drops a duration's zero minutes and seconds: 24h, not 24h0m0s.

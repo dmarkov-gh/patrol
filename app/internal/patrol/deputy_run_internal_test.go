@@ -13,6 +13,7 @@ import (
 	"patrol/internal/deputy"
 	"patrol/internal/session"
 	"patrol/internal/tracker"
+	"patrol/internal/web"
 )
 
 const limitedLog = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":9}}` + "\n" +
@@ -130,6 +131,20 @@ func TestDeputyRunOnlyReads(t *testing.T) {
 	}
 }
 
+func TestDeputyRunStoresItsModel(t *testing.T) {
+	t.Parallel()
+
+	p := askingPatrol(t)
+	row := judgedAsk(t, p)
+	init := `{"type":"system","subtype":"init","model":"claude-opus-4"}` + "\n"
+
+	noErr(t, p.runJudge(t.Context(), &askDetacher{log: init + passedLog(t)}, row, "judge it", time.Millisecond))
+
+	if got := verdictsOn(t, p, row.Ask); len(got) != 1 || got[0].Model != "claude-opus-4" {
+		t.Errorf("verdicts %+v, want the model of the run's log", got)
+	}
+}
+
 func TestDeputyRunEnds(t *testing.T) {
 	t.Parallel()
 
@@ -178,6 +193,64 @@ func TestDeputyRunEnds(t *testing.T) {
 
 			if asks, err := p.tracker.Asks(t.Context(), row.Item); err != nil || asks[0].Answered != 0 || users != 0 || now != deliveries {
 				t.Errorf("ask %+v, %v, %d events of the user, %d new messages; want the ask open and none", asks, err, users, now-deliveries)
+			}
+		})
+	}
+}
+
+func TestDeputyRunShowsItsVerdictInTheFeed(t *testing.T) {
+	t.Parallel()
+
+	for name, answer := range map[string]func(t *testing.T, p *Patrol, row *tracker.DeputyVerdict){
+		"the user answers": userLands,
+		"the deputy answers": func(t *testing.T, p *Patrol, row *tracker.DeputyVerdict) {
+			t.Helper()
+
+			noErr(t, p.tracker.SetDeputyLevel(t.Context(), 3))
+			_, err := p.tracker.AnswerDeputy(t.Context(), row.Ask, &tracker.DeputyAnswer{Key: "Land", Tree: "t1",
+				Basis: []string{"sage"}, Level: 3})
+			noErr(t, err)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			p := askingPatrol(t)
+			p.boardTracker = p.tracker
+			row := judgedAsk(t, p)
+
+			noErr(t, p.runJudge(t.Context(), &askDetacher{log: passedLog(t)}, row, "judge it", time.Millisecond))
+
+			call := func() *web.FeedComment {
+				page, err := desk{p: p}.IssueBanter(t.Context(), row.Item, "")
+				noErr(t, err)
+
+				for i := range page.Entries {
+					if r := page.Entries[i].Row; r != nil && r.Who == "sage" {
+						return r
+					}
+				}
+
+				t.Fatalf("no call row in %+v", page.Entries)
+
+				return nil
+			}
+
+			if r := call(); strings.Contains(r.Text, "it holds") || strings.Contains(r.Text, "**") || r.Kind == "gave no answer" {
+				t.Errorf("open ask: %q %q, want the verdict hidden", r.Kind, r.Text)
+			}
+
+			page, err := desk{p: p}.IssueBanter(t.Context(), row.Item, "")
+			noErr(t, err)
+
+			if !slices.ContainsFunc(page.Entries, func(e web.BanterEntry) bool { return e.Line != nil && e.Line.What == "took the question" }) {
+				t.Errorf("no line that the deputy took the question in %+v", page.Entries)
+			}
+
+			answer(t, p, row)
+
+			if r := call(); !strings.Contains(r.Text, "**Land** it holds") || r.Kind == "gave no answer" {
+				t.Errorf("answered ask: %q %q, want the pick and the reason", r.Kind, r.Text)
 			}
 		})
 	}

@@ -17,30 +17,29 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
   56px with 12px sides and 44px buttons and shows no label: the underline marks the tab.
 - Keys: j/k move across list rows, Enter opens the focused one, on the four desks ⇧J/⇧K
   pick the first row of the next or previous group of the list, elsewhere they move across block heads, where Enter folds or
-  unfolds the block and `o` opens it alone, Esc closes or clears what is open, else goes back in Lookout and one level up in Bridge, 1-4 open the main pages
+  unfolds the block and in Lookout `o` opens it alone, Esc closes or clears what is open, else goes back in Lookout and one level up in Bridge, 1-4 open the main pages
   in header order, `?` lists the keys, `/` focuses the tasks filter, on a page that walks blocks its search, ⌘K opens the palette. All but Esc and ⌘K are
   silent in a text field and under an overlay. Every key goes by its physical place, so every keyboard layout presses
   the same ones. In Bridge `m` opens Your move and `u` Updates, at 0 too, on the tab's first row, never Update, else
   on the tab; in that menu ↑↓ walk the rows, ←→ and `m`/`u` switch tabs. Esc hands
   back the focus and the page's scroll. A held `1`-`4`, `m`, `u`, `c` or key of a menu item acts once, held arrows
   and j/k repeat. A row takes j/k through `data-list-row`, a block head ⇧J/⇧K through
-  `data-block-head` and `o` through its `data-block-open` link.
-  On the four main pages in Bridge the keyboard walks page blocks (`data-page-block`): hero, asks (a
-  leader hero's rows that wait for the user), crew, list, record, activity, in this order, an absent one skipped. Esc
+  `data-block-head` and Lookout's `o` through its `data-block-open` link.
+  On the four main pages in Bridge the keyboard walks page blocks (`data-page-block`): hero, crew, list, record, activity, in this order, an absent one skipped. Esc
   goes one level up, from inside a block to its frame, from anywhere else to the list's frame, and stops there, never
   leaving the page, while patrol is down too. The arrows select by place on the screen (`arrows-select` in
   `docs/ui/design.md`): on a framed block they move the frame, Enter
-  goes inside and Space opens its actions: the hero's buttons, its `⋯` and Switch to Lookout, or the crew's mode. `c`
+  goes inside and Space opens its actions: the hero's buttons, its `⋯` and Switch to Lookout, or a folded crew's `Open crew`. `c`
   frames the crew, where Enter goes to its agents and the arrows pick one; the footer of a framed block and of a page without a desk offers it only
   while somebody is in the crew. A press of the mouse frames nothing. A menu or dialog over the page
   keeps the frame and hands the focus back to it. The footer names the block with the
   focus and its keys, wrapped to a second line where they do not fit.
-  Inside the hero or its asks an arrow goes to the nearest button, spot, mini chip or link, ↑↓ over a closed menu's
+  Inside the hero an arrow goes to the nearest button, spot, mini chip or link, ↑↓ over a closed menu's
   button too and, with nothing in line or near it, to the nearest one wholly above or below. A spot's card opens on
   focus, and Esc closes it and frames the block. Enter presses a button, Space opens the hero's actions, and a removed
   spot passes the focus to a neighbour or the hero's frame.
   In Bridge the active block shows by its accent border: a framed block, and on a desk the pane that has the keys, the
-  group with the picked row or the record, at 35% while the hero, asks, crew or activity has them. Every other block
+  group with the picked row or the record, at 35% while the hero, crew or activity has them. Every other block
   keeps a quiet border. The active block flashes once, 300ms, as the page opens and when the keys pass to another block
   or group. The flash of an opened page, desk side or column starts once no skeleton is left in the desk, columns or
   page, at most 3s later, and a move of the user before then drops it. Every key without ⌘, ⌃ or ⌥ gets an answer (`key-echo.ts`):
@@ -80,16 +79,22 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
   frames its block; from a frame it opens the section's desk with the view, row and scroll it was left at. A repeated Esc
   and one that ends IME composition are ignored; the drafts of a part's Post form, of an instruction and its changed
   repo note, and a finding's unsaved comment stay for the return. The footer offers Esc alone in a text field, `⏎ toggle` on a checkbox, and on a button Space as the
-  actions. `?` lists every action with the keys that reach it: Space and its
-  digit, its block's name and Space, or `:`. A button is an action by `data-page-act`, a toggle, menu or field by its
+  actions. A form open in a desk's record is a level for Esc: unchanged, one press closes it and the footer names `esc row`
+  or `esc back`; changed, the first moves the focus to its Close or Cancel (`esc close`) and the next (`esc delete
+  changes`) or Enter there closes it and drops the draft, while ↑ (`↑ text`) goes back to the text. A held or composing
+  press does nothing, and an open list closes first. `?` lists every action with the keys that reach it: Space and its
+  digit, its block's name and Space, or `:`. In Bridge the `?` list is wide and laid out in columns. A button is an action by `data-page-act`, a toggle, menu or field by its
   role. One in a `data-act-row` or list item also takes the row's name: the path the row carries as `data-act-name`, else the words of the part so marked.
   The Patrol, Tasks, Issues and Reviews desks in Bridge take their keys first (`useDeskKeys`): ↑↓ and j/k pick a row, Enter goes into its record
   with the main action selected, on its button or its row, else on the record itself, and the next Enter runs it,
-  Space opens the actions, Esc drops a waiting second press or armed button, on a sub-page too, else goes one level up, `[` `]` turn the view, `=` `n` `t` `v` `z` `/` `:`, on Tasks `e` and `a`
-  too, on Reviews `r` in place of `n`, on Patrol `x` `a` `s` `o`, `⇧↑` `⇧↓`, `n` with Instructions picked and `g` with Critters, act on the desk, once while held; `?` lists them under Desk. They are silent in a text field, under an overlay and with ⌘, ⌃ or ⌥.
+  Space opens the actions, Esc drops a waiting second press or armed button, on a sub-page too, else goes one level up, `[` `]` turn the view, `=` `n` `t` `v` `z` `/` `:`, on Tasks, Issues and
+  Reviews `o` widens the record and folds it back, on Tasks `e` and `a`
+  too, on Reviews `r` in place of `n`, on Patrol `x` `a` `s` `o`, `⇧↑` `⇧↓`, `n` with Instructions picked and `g` with Critters or Config, act on the desk, once while held; `?` lists them under Desk. They are silent in a text field, under an overlay and with ⌘, ⌃ or ⌥.
+  - The open desk's own digit, from any block or view, picks the first view's first row and focuses it, keeping the
+    find text; an empty list gets its frame.
   - `Show more N` of a group is a stop of the arrows: Enter adds the next rows and picks the first of them, and the
     list stays unfolded while the page is open. The heads of the next and previous groups with rows show `⇧J` and
-    `⇧K`; Patrol's `o full` shows only on the picked row's group.
+    `⇧K`; Patrol's `o widen` shows only on the picked row's group.
   - In the `/` filter field ↑↓ move the picked row, and Enter only closes the field.
   - In a record the arrows go to its nearest row (`data-record-row`), j/k to the next one: a question, a proposal, a finding, a part, an MR, a Next
     item, an instruction, a pinned widget. The row with the focus, or whose menu is open, has an accent fill and a bar at its left, a widget an accent ring. With no row
@@ -97,17 +102,19 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
     names what Enter does there; Space only opens its actions, titled by the row.
   - On the Reviews `diff` tab `,` and `.`, from the list or the record, put the previous or next file at the top and
     focus its head, stopping at the ends; the head stays at the top with its number of total (`3/26`).
-  - The arrows skip the record's tabs and head buttons (`data-desk-skip`), the entered main one aside. On Tasks, Issues and Reviews `w`, `v` and
-    `d` open `now`, `activity` and `diff`, a second `v` or `d` goes back to `now`; `x` stops what runs on its second
-    press, and the head's other actions are in Space on the list.
+  - The arrows skip the record's tabs. ↑ from the content reaches the record's head buttons, Stop included, ←→ walk
+    along them and ↓ goes back, a task's head Stop taking a second Enter; j/k and the entry from the list pass them,
+    the main one aside. On Tasks, Issues and Reviews `w`, `v` and
+    `d` open `now`, `activity` and `diff`, a second `v` or `d` goes back to `now`; a record shows one of them, `now` by
+    default. `x` stops what runs on its second press, and the head's other actions are in Space on the list.
   - The view row never wraps. Views that do not fit go behind `+N`, which `=` or a click opens as a list with their
-    counts, `+N` and each item in the tone of a hidden count; the active view and a view with its own key are
-    always drawn, and `[` `]` walk the hidden ones too. A view's modes are icons inside its tab, named by their tooltips, all drawn so a switch moves
-    nothing.
-  - A desk's footer holds only `⏎` (`open` on the list, the action in the record), `↑↓` on the list, `←↑↓→` in the record, `space`, `?` `keys` (opens the list of all keys), `esc`, the active
-    find words and a key waiting for its second press.
+    counts, `+N` and each item in the tone of a hidden count; the active view is always drawn, and `[` `]` walk the
+    hidden ones too. The selected view's modes stand as words on a line under the tabs, and `e` picks the next one. A page's
+    own `e` goes first (an unread summary on `deputy`); else on a view without modes `e` has no action.
+  - A desk's footer holds only `⏎` (`open` on the list, the action in the record), `↑↓` on the list, `←↑↓→` in the record, `space`, on Tasks, Issues and Reviews `o` `widen` or `fold back`, `?` `keys` (opens the list of all keys), `esc`, the active
+    find words and a key waiting for its second press; beside the open find field it keeps `↑↓`.
   - A key with a visible tab or button shows as a highlighted cap on it: the record's tabs at any width (smaller under
-    28rem), `[ ]` after the view tabs, `=` on `+N`, a view's own key (`p` on `deputy`) and its mode key inside its tab,
+    28rem), `[ ]` after the view tabs, `=` on `+N`, the mode key after the modes,
     `x` on Stop (on Tasks a running rollout's too), Dismiss and Unpin, `a` on Ask, `f` on the Findings head. Find (`/`)
     and fold (`z`) buttons stand beside the view tabs; in a window below 800px high there is no fold button and `z` has
     no action. The list on `?` alone names the others.
@@ -157,6 +164,13 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
 - Right above the bottom header a paired phone has one `● N chats · Remote Control` row that opens and closes the list
   of running chats with Remote Control: title, state, Claude profile, name (`pick <name>` until its claude.ai/code id is
   known) and `Открыть в Claude`. The list scrolls only when it does not fit above the bar; no block without a chat.
+- On a paired phone a one-finger pull down from the top of the page, with nothing under the finger scrolled, no
+  text field and no widget of Pins in edit mode, reloads it; while patrol is lost or the phone offline it only reopens the stream. A badge at the top says
+  `Pull to reload`, past the threshold `Release to reload`, or the same with `reconnect`. A page older than patrol is
+  covered by the robot screen `patrol was updated` with Update, and patrol not answering by `No connection to patrol`
+  with Retry, a few seconds after the link is lost, also after the app is shown again; both take the pull. The Mac keeps
+  the `older than patrol` line and its down screen in the page. A cold
+  start without patrol shows the service worker's `No connection to patrol` with a Retry link and no pull.
 - The page column is capped at `max-w-page` (108rem) in Bridge, only its margins growing past it, and fills the width in
   Lookout; a view adds no width of its own. `?bridge` sets no layout: it marks only the tab the switch opens.
 - Bridge shows navigation, ⌘K and Your move in its header, and on every page the hero Lookout draws, its band holding
@@ -172,17 +186,22 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
 - While a page in Bridge loads, before the stream opens too, a desk-shaped skeleton fills it, under the hero stand-in on a
   page with a hero.
 - Critters and an agent, a feature and its jobs in Bridge are columns under Patrol's hero, a task and its parts under the
-  Tasks hero, in the desk's place (`Columns`, `docs/ui/pages/critters.md`, `patrol.md`, `tasks.md`): the hero stays drawn between the desk and any depth, and the header stands in it, with no
+  Tasks hero, an issue under the Issues hero, a review under the Reviews hero, in the desk's place (`Columns`,
+  `docs/ui/pages/critters.md`, `patrol.md`, `tasks.md`, `issues.md`, `reviews.md`): the hero stays drawn between the desk and any depth, and the header stands in it, with no
   crumbs. They take their keys first, show the active column and answer every key, as a desk does. The footer names the column and what `⏎` and `esc` do in it, and
   leaves out a key that does nothing there; on a focused spine it names what `⏎` returns to. `?` lists them under
   Columns. ⌘K opens nothing over an open menu. The shown row stays selected while it is listed, however the list
-  re-sorts. `esc` first disarms an armed button.
+  re-sorts. `esc` first drops a waiting second press or an armed button, then folds back a column `o` widened. The address holds the depth; in
+  Lookout an address of a column opens the record's page, at the block that column shows.
 - A block of a main page that has a page of its own opens it from one `OpenLink` icon at the right end of its head;
   Banter keeps the member page's ↗ and takes no second icon.
 - Patrol's Garage, Engine, Runtime and Pins have no page of their own: a `Maximize` icon in the head, in Lookout even
   while the block is folded, draws the same block in full mode alone over the whole area, flat in Lookout, with no
-  `PageHead` or crumbs below it, and a `Minimize` icon in its head goes back to Patrol. In Bridge `o` on the block's row
-  or `:` opens it, and Esc goes back to the desk.
+  `PageHead` or crumbs below it, and a `Minimize` icon in its head goes back to Patrol. In Bridge Engine and Runtime
+  have no page of their own: `#/patrol/engine` and `#/patrol/runtime` open the desk's half. Garage, Pins, Instructions,
+  a feature's record, a Runtime part and a record of Tasks, Issues or Reviews widen in place instead: the desk's list shrinks to a 2rem strip and the record
+  takes the rest, under 200ms and with no motion under reduced motion; `o` and Esc fold it, Back too on the three with
+  an address, and the next Esc goes to the list.
 - One component draws a card in two modes: `compact` among a page's blocks and `full` on its page (span 12, every item, no fold,
   no icon or foot link). A card's own page opens with `PageHead` and fetches the card's own board keys (`FullCard`,
   `/patrol/api/card/NAME`), showing a `Skeleton` until the first answer, fetching again when a key it holds moves on

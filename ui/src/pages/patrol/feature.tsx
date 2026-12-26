@@ -8,6 +8,7 @@ import { sessionPage } from '../../crew/families'
 import { getFeatureSessions, MAC_ONLY, phoneWhy } from '../../lib/api'
 import { span } from '../../lib/cards'
 import { fullPhone, onTailnet } from '../../lib/entry'
+import { MAC_ANCHOR } from '../../lib/holders'
 import { memberOf } from '../../lib/roster'
 import { href, openKit, useAnchor, usePanel } from '../../lib/route'
 import { setPersistent, useAvailable, useBoard, usePersistent } from '../../lib/store'
@@ -23,7 +24,7 @@ import { TabStrip, type TabItem } from '../../ui/tab-strip'
 import { ShowMore, useShown } from '../../ui/windowed-list'
 import { ToneText } from '../../rows/parts'
 import { Account } from '../areas/usage'
-import { CheckLine, featureDoes, featureTone, featureWord, holderOf } from './checks'
+import { CheckLine, featureDoes, featureMeta, featureTone, featureWord, holderOf } from './checks'
 import { checkAnchor, configAnchor } from './anchors'
 import { KIT_PAGE } from '../../features/page'
 import { NAV } from '../../app/nav'
@@ -37,6 +38,7 @@ import { Load } from '../../features/machine'
 import { Mac } from '../../features/os'
 import { ConfirmLine, DesktopBlock, ForgetDevice, LANBlock, PushBlock, TailnetBlock } from '../../features/remote'
 import { Disk, Tables } from '../../features/store'
+import { DbBlocks } from '../../features/db'
 import { PowerPanel } from '../../features/docker'
 import { GarageWidget } from '../../features/errors'
 import { ErrLine, EventRows, failure, useJournalPages, type JournalPages } from './feature-events'
@@ -61,7 +63,7 @@ import {
   pageRoute,
 } from './feature-pages'
 import { JobLine } from './jobs'
-import { LocalPage } from './local-page'
+import { hasLocalPage, LocalPage } from './local-page'
 import { partTo } from '../task/part-route'
 
 import type { Event } from '../../api/journal'
@@ -78,11 +80,13 @@ export function Block({
   id,
   title,
   count,
+  right,
   children,
 }: {
   id?: string
   title: string
   count?: number
+  right?: ReactNode
   children: ReactNode
 }) {
   const panel = usePanel()
@@ -96,6 +100,7 @@ export function Block({
       <h2 className="border-b border-line px-3 pt-3 pb-1.5 text-label font-semibold tracking-wide text-mute uppercase">
         {title}
         {count !== undefined && <span className="ml-2 normal-case tabular-nums">{count}</span>}
+        {right && <span className="float-right font-normal tracking-normal normal-case">{right}</span>}
       </h2>
       {children}
     </section>
@@ -963,16 +968,20 @@ export const PluginsUpdate = ({ f, b, cue }: { f: FeatureRow; b: Board; cue?: Re
   return cue === undefined ? button : <span data-press="p">{button}</span>
 }
 
+type OnArm = (armed: boolean) => void
+
 export function TurnOff({
   name,
   held,
   track,
   cue,
+  onArm,
 }: {
   name: string
   held: string[]
   track?: boolean
   cue?: ReactNode
+  onArm?: OnArm
 }) {
   const [armed, setArmed] = useState(false)
   const mac = macOnly(name)
@@ -986,13 +995,16 @@ export function TurnOff({
       label={armed ? 'Confirm' : 'Turn off'}
       cue={cue}
       confirm={offConfirm(name, held)}
-      onArm={setArmed}
+      onArm={on => {
+        setArmed(on)
+        onArm?.(on)
+      }}
       className={clsx(cue ? 'w-27' : 'w-18', 'flex-none justify-center')}
     />
   )
 }
 
-function SwitchRow({ f, held, lead }: { f: FeatureRow; held: string[]; lead: ReactNode }) {
+function SwitchRow({ f, held, lead, onArm }: { f: FeatureRow; held: string[]; lead: ReactNode; onArm?: OnArm }) {
   const by = f.off_by && f.off_by !== f.name ? f.off_by : undefined
   let note: ReactNode = held.length > 0 && <span data-holds>holds {held.join(', ')}</span>
   if (by) note = 'off: you turned off ' + by
@@ -1005,7 +1017,7 @@ function SwitchRow({ f, held, lead }: { f: FeatureRow; held: string[]; lead: Rea
         {note && <div className="text-meta text-mute">{note}</div>}
       </div>
       {!by && f.off_by && <Cmd cmd="feature" args={{ state: 'on', name: f.name }} label="Turn on" track={false} />}
-      {!f.off_by && f.switch && <TurnOff name={f.name} held={held} track={false} />}
+      {!f.off_by && f.switch && <TurnOff name={f.name} held={held} track={false} onArm={onArm} />}
     </div>
   )
 }
@@ -1038,9 +1050,19 @@ function BlockSwitch({ f }: { f: FeatureRow }) {
 }
 
 // The user's off switch: the feature off with what needs it, named before any click, or on again; `lead` makes it a list
-// row.
-export function FeatureSwitch({ f, features, lead }: { f: FeatureRow; features: FeatureRow[]; lead?: ReactNode }) {
-  if (lead) return <SwitchRow f={f} held={dependantsOf(features, f.name)} lead={lead} />
+// row, whose armed Turn off `onArm` hears.
+export function FeatureSwitch({
+  f,
+  features,
+  lead,
+  onArm,
+}: {
+  f: FeatureRow
+  features: FeatureRow[]
+  lead?: ReactNode
+  onArm?: OnArm
+}) {
+  if (lead) return <SwitchRow f={f} held={dependantsOf(features, f.name)} lead={lead} onArm={onArm} />
   if (f.off_by && f.off_by !== f.name)
     return (
       <div className="t-idle mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--t)]/40 px-3 py-2 text-12h text-mute">
@@ -1072,15 +1094,6 @@ export function FeatureSwitch({ f, features, lead }: { f: FeatureRow; features: 
   )
 }
 
-// The feature's state word, role and how long it is in the state.
-export const featureMeta = (f: FeatureRow, b: Board): ReactNode[] => [
-  <ToneText key="w" tone={f.ready ? undefined : featureTone(f)}>
-    {featureWord(f, b.checks ?? [])}
-  </ToneText>,
-  f.role ? f.role + ' · ' + f.name : null,
-  f.since ? <RowAge key="a" ts={f.since} /> : null,
-]
-
 export const ErrorsGo = () => (
   <>
     Errors go to{' '}
@@ -1098,6 +1111,26 @@ export function NotReady({ f, b }: { f: FeatureRow; b: Board }) {
       <span className="text-[var(--t)]">{holderOf(f, b.checks ?? []) || featureWord(f, b.checks ?? [])}</span>
       <span className="text-mute"> · {featureDoes(f)}</span>
     </div>
+  )
+}
+
+// Whether FeatureBlocks draws anything: one term per block of it.
+export function hasFeatureBlocks(f: FeatureRow, b: Board): boolean {
+  const features = b.features ?? []
+  return (
+    (f.name === 'remote' && fullPhone()) ||
+    f.name === 'os' ||
+    features.some(
+      x => f.needs?.includes(x.name) || f.needed_by?.includes(x.name) || x.parent === f.name || x.name === f.parent,
+    ) ||
+    (f.name === 'db' && !!b.db_queries) ||
+    !!f.profile ||
+    (b.tasks ?? []).some(t =>
+      t.parts.some(p => p.state === StateWaiting && p.waiting.reason === WaitFeature && p.waiting.ref === f.name),
+    ) ||
+    ownedPages(f).rows.length === 1 ||
+    hasLocalPage(f, b) ||
+    !!b.power?.units.some(u => u.name === f.name)
   )
 }
 
@@ -1123,7 +1156,7 @@ export function FeatureBlocks({ f, b }: { f: FeatureRow; b: Board }) {
         </Block>
       )}
       {f.name === 'os' && (
-        <Block title="Mac">
+        <Block id={MAC_ANCHOR} title="Mac">
           <Mac view={b.awake} waits={dependantsOf(features, f.name)} />
         </Block>
       )}
@@ -1156,6 +1189,7 @@ export function FeatureBlocks({ f, b }: { f: FeatureRow; b: Board }) {
           })}
         </Block>
       )}
+      {f.name === 'db' && b.db_queries && <DbBlocks view={b.db_queries} Block={Block} />}
       <FeatureHolds b={b} f={f} />
       {pages.rows.length === 1 && <PageRows rows={pages.rows} />}
       <LocalPage f={f} b={b} />

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"patrol/internal/area"
+	"patrol/internal/bus"
 	"patrol/internal/checks"
 	"patrol/internal/dashboard"
 	"patrol/internal/dispatch"
@@ -198,6 +199,48 @@ func TestUsageVerdict(t *testing.T) {
 		down, out := usageVerdict(c.k, &c.acc, now)
 		if down != c.down || out != c.out {
 			t.Errorf("%s: %v %q, want %v %q", c.name, down, out, c.down, c.out)
+		}
+	}
+}
+
+func TestDeliveryHeld(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+
+	p := accountPatrol(t)
+	ctx := t.Context()
+	useChecks(t, p, "{limit-work: {type: usage, profile: work}, limit-patrol: {type: usage, profile: patrol}}")
+	p.sessions = session.New(p.paths, p.db).WithRoles(rolestest.Must())
+	noErr(t, p.sessions.Put(ctx, &session.Session{Name: "KEY", Kind: session.KindPlanner, Task: "KEY", State: session.StateRunning}))
+
+	run := bus.OpenRow{Recipient: "steward", Channel: bus.ChannelRun, Transport: bus.TransportQueued}
+	note := bus.OpenRow{Recipient: "KEY", Channel: bus.ChannelSession, Transport: bus.TransportDelivered}
+
+	if got := p.deliveryHeld(ctx, &note); got != "" {
+		t.Errorf("held %q before any rejection", got)
+	}
+
+	reset := time.Now().Add(time.Hour).Unix()
+	rejected := fiveHour(100, usage.StatusRejected, time.Unix(reset, 0))
+	rejected.Rejected, rejected.Until = true, reset
+
+	for _, profile := range []string{"work", "patrol"} {
+		p.NoteLimits(ctx, profile, "", rejected)
+	}
+
+	for _, o := range []bus.OpenRow{run, note} {
+		if got := p.deliveryHeld(ctx, &o); !strings.Contains(got, "rejected, resets "+clock(reset)) {
+			t.Errorf("%s row held %q, want the reset time", o.Channel, got)
+		}
+	}
+
+	toUser, later, settled := run, note, note
+	toUser.Recipient = bus.SubscriberUser
+	later.NotBefore = reset
+	settled.Transport = bus.TransportRead
+
+	for _, o := range []bus.OpenRow{toUser, later, settled} {
+		if got := p.deliveryHeld(ctx, &o); got != "" {
+			t.Errorf("row %+v held %q, want none", o, got)
 		}
 	}
 }

@@ -69,8 +69,8 @@ func New(h Host) *Chats { return &Chats{h: h} }
 // ErrAgentChat is a chat with an agent that cannot open.
 var ErrAgentChat = errors.New("no agent chat")
 
-// CheckAgentChat is nil for an agent with a model in the registry and a file in root's .claude/agents; the planner
-// talks in a research chat.
+// CheckAgentChat is nil for an agent with roles and a model in the registry and a file in root's .claude/agents; the
+// planner talks in a research chat.
 func CheckAgentChat(models *session.Models, root, agent string) error {
 	if slices.Contains(agents.Of(agent).Roles, agents.RolePlanner) {
 		return fmt.Errorf("%w: %s is the task's planner; talk to it in the task's research chat (the page's Research chat)",
@@ -78,7 +78,7 @@ func CheckAgentChat(models *session.Models, root, agent string) error {
 	}
 
 	p := models.AgentProfile(agent)
-	if p.Model.Model == "" || !strings.HasPrefix(p.Prompt, ".claude/agents/") {
+	if p.Model.Model == "" || len(agents.Of(agent).Roles) == 0 || !strings.HasPrefix(p.Prompt, ".claude/agents/") {
 		return fmt.Errorf("%w: %q is no agent of the registry", ErrAgentChat, agent)
 	}
 

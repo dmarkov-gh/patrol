@@ -22,12 +22,13 @@ type placeWaiter struct {
 	ready chan struct{}
 }
 
-// join takes a free place, else queues for one and returns the waiter and what holds the places.
-func (p *places) join(limit int, what string, quick bool) (w *placeWaiter, held []string) {
+// join takes a free place, else queues for one and returns the waiter and what holds the places. Every limit of places
+// is read under mu, so a swap of the limits strands no waiter.
+func (p *places) join(limit func() int, what string, quick bool) (w *placeWaiter, held []string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if len(p.queue) == 0 && len(p.taken) < limit {
+	if len(p.queue) == 0 && p.openLocked(limit()) {
 		p.taken = append(p.taken, what)
 
 		return nil, nil
@@ -48,7 +49,7 @@ func (p *places) join(limit int, what string, quick bool) (w *placeWaiter, held 
 }
 
 // leave takes w out of the queue, or gives back the place granted to it meanwhile.
-func (p *places) leave(limit int, w *placeWaiter) {
+func (p *places) leave(limit func() int, w *placeWaiter) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -58,22 +59,37 @@ func (p *places) leave(limit int, w *placeWaiter) {
 		return
 	}
 
-	p.freeLocked(limit, w.what)
+	p.freeLocked(limit(), w.what)
 }
 
-func (p *places) free(limit int, what string) {
+func (p *places) free(limit func() int, what string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	p.freeLocked(limit, what)
+	p.freeLocked(limit(), what)
 }
+
+// grant gives the queued waiters the places a new limit opens.
+func (p *places) grant(limit func() int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.grantLocked(limit())
+}
+
+// openLocked says a place is free; a limit of 0 or less is none.
+func (p *places) openLocked(limit int) bool { return limit <= 0 || len(p.taken) < limit }
 
 func (p *places) freeLocked(limit int, what string) {
 	if k := slices.Index(p.taken, what); k >= 0 {
 		p.taken = slices.Delete(p.taken, k, k+1)
 	}
 
-	for len(p.queue) > 0 && (limit <= 0 || len(p.taken) < limit) {
+	p.grantLocked(limit)
+}
+
+func (p *places) grantLocked(limit int) {
+	for len(p.queue) > 0 && p.openLocked(limit) {
 		w := p.queue[0]
 		p.queue = slices.Delete(p.queue, 0, 1)
 		p.taken = append(p.taken, w.what)
@@ -89,20 +105,21 @@ func (p *places) busy(limit int) bool {
 	return limit > 0 && len(p.taken)+len(p.queue) >= limit
 }
 
-// place waits for a place to run the command what in; its holder waits for nothing else. It fails only once ctx ends.
-func (r *Checks) place(ctx context.Context, what string) (release func(), err error) {
-	limit := r.e.Levels().CommandLimit()
-	if limit <= 0 {
-		return func() {}, nil
-	}
+// commandLimit is checks.commands in effect.
+func (r *Checks) commandLimit() int { return r.e.Levels().CommandLimit() }
 
+// LimitsChanged starts the waiting commands that fit the checks.commands now in effect; a lower one stops none.
+func (r *Checks) LimitsChanged() { r.places.grant(r.commandLimit) }
+
+// place waits for a place to run what in, counted even under no limit; its holder waits for nothing else. Only ctx fails it.
+func (r *Checks) place(ctx context.Context, what string) (release func(), err error) {
 	clock := clockOf(ctx)
 	release = func() {
 		clock.count(0, -1)
-		r.places.free(r.e.Levels().CommandLimit(), what)
+		r.places.free(r.commandLimit, what)
 	}
 
-	w, held := r.places.join(limit, what, isQuick(ctx))
+	w, held := r.places.join(r.commandLimit, what, isQuick(ctx))
 	if w == nil {
 		clock.count(0, 1)
 
@@ -126,7 +143,7 @@ func (r *Checks) place(ctx context.Context, what string) (release func(), err er
 
 	if err := ctx.Err(); err != nil {
 		clock.count(-1, 0)
-		r.places.leave(r.e.Levels().CommandLimit(), w)
+		r.places.leave(r.commandLimit, w)
 
 		return nil, fmt.Errorf("wait for a place: %w", err)
 	}

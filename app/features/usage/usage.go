@@ -82,18 +82,16 @@ func New(h Host, c *Config, d Deps) *Usage {
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
-			job(&sdk.JobSpec{ID: JobLaunchStats, Rank: 40, Class: sdk.JobClassLocal,
+			{ID: JobLaunchStats, Rank: 40, Class: sdk.JobClassLocal,
 				Every: time.Minute, Timeout: 5 * time.Second,
-				Label: "Launches", Does: []string{"reads transcripts", "sums tokens and minutes"}}),
-			job(&sdk.JobSpec{ID: JobUsageProbe, Rank: 50, Class: sdk.JobClassNetwork,
+				Label: "Launches", Does: []string{"reads transcripts", "sums tokens and minutes"}},
+			{ID: JobUsageProbe, Rank: 50, Class: sdk.JobClassNetwork,
 				Every: 30 * time.Minute, Timeout: 5 * time.Minute,
-				Label: "Usage probe", Does: []string{"reads limits with /usage", "makes no model turn", "records their windows"}}),
+				Label: "Usage probe", Does: []string{"reads limits with /usage", "makes no model turn", "records their windows"}},
 		},
 		Keeps: sdk.Owned{Tables: []string{"account_usage", "account_limit"}},
 	}
 }
-
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
 
 // Module is Declaration with the jobs' runs set.
 func (u *Usage) Module() sdk.Module {

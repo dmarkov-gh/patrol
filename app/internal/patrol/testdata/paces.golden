@@ -3,13 +3,14 @@ areas|patrol|30s|30s|0s|0s
 auto-rebase|patrol|30m0s|1m0s|0s|0s
 awake|patrol|1m0s|10s|0s|0s
 backup|patrol|1h0m0s|2m0s|0s|0s
+bug-hunt|patrol|1h0m0s|1m0s|0s|0s
 bus|patrol|1m0s|30s|0s|0s
 bus-prune|patrol|10m0s|30s|0s|0s
 cache-clean|patrol|1h0m0s|30m0s|0s|0s
 config-check|patrol|1m0s|30s|0s|0s
 context|patrol|1m0s|5s|0s|0s
 db-queries|patrol|0s|0s|0s|0s
-deployed|patrol|5m0s|1m0s|0s|0s
+deployed|patrol|5m0s|1m0s|1m0s|15m0s
 deputy|patrol|5m0s|1m0s|0s|0s
 disk|patrol|1h0m0s|5m0s|0s|0s
 disk-free|patrol|1m0s|10s|0s|0s
@@ -34,7 +35,7 @@ prompt-audit|patrol|1h0m0s|30s|0s|0s
 publish|patrol|0s|0s|0s|0s
 pulls-check|patrol|5m0s|1m0s|0s|0s
 release-check|patrol|1m0s|1m0s|0s|0s
-releases|patrol|5m0s|1m0s|0s|0s
+releases|patrol|5m0s|1m0s|1m0s|0s
 remote|patrol|0s|0s|0s|0s
 repo-watch|patrol|0s|0s|0s|0s
 repos|patrol|1h0m0s|5m0s|0s|0s

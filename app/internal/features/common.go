@@ -47,7 +47,7 @@ type (
 		Owner   string        `yaml:"owner,omitempty"   doc:"patrol or the agent that owns the job"`
 		Every   time.Duration `yaml:"every,omitempty"   doc:"the job's interval"`
 		Timeout time.Duration `yaml:"timeout,omitempty" doc:"how long a run of the job may take"`
-		Busy    time.Duration `yaml:"busy,omitempty"    doc:"mrs interval while CI runs or events came; reviews while one waits"`
-		Quiet   time.Duration `yaml:"quiet,omitempty"   doc:"mrs interval while every MR is a draft; rollouts while none is near"`
+		Busy    time.Duration `yaml:"busy,omitempty"    doc:"mrs: CI runs or events came; reviews: one waits; releases, deployed: a deploy runs"`
+		Quiet   time.Duration `yaml:"quiet,omitempty"   doc:"mrs: every MR a draft; rollouts: none near; deployed: nothing to deploy"`
 	}
 )

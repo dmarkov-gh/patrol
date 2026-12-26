@@ -18,6 +18,7 @@ import (
 	"patrol/internal/dispatch"
 	"patrol/internal/features"
 	"patrol/internal/issueflow"
+	"patrol/internal/machine"
 	"patrol/internal/paths"
 	"patrol/internal/preview"
 	"patrol/internal/proc"
@@ -105,7 +106,7 @@ func (p *Patrol) start(ctx context.Context, out io.Writer) error {
 
 	// The example's lines are all commented out, and a config of defaults passes the check.
 	if seeded {
-		return fmt.Errorf("%s: %w", filepath.Join(p.paths.Root, "config.yml"), errSeeded)
+		return fmt.Errorf("%s: %w\n%s", filepath.Join(p.paths.Root, "config.yml"), errSeeded, p.startAdvice(ctx))
 	}
 
 	unclaim, err := p.claim(ctx)
@@ -135,6 +136,34 @@ func (p *Patrol) start(ctx context.Context, out io.Writer) error {
 	err = p.execFunc()(bin, []string{bin, dispatch.CmdRun}, loopEnv(os.Environ()))
 
 	return fmt.Errorf("exec %s: %w", bin, err)
+}
+
+const smallMacAdvice = `patrol: this Mac has %d cores and %d GB of RAM. The defaults suit a bigger one:
+  the checks of one issue start three heavy commands at once, and the linter alone can take 8 GB.
+  Once patrol runs, its agents propose lighter settings in Your move; you apply or reject each.
+  No check is dropped. The price of lighter settings is speed.
+  Nothing is changed for you: until you apply them patrol runs on the defaults.
+  Docker's virtual machine is not counted: its memory limit is a setting of OrbStack or Docker Desktop.`
+
+// startAdvice is what a first start says of this Mac's size.
+func (p *Patrol) startAdvice(ctx context.Context) string {
+	run := p.sysctl
+	if run == nil {
+		run = proc.Output
+	}
+
+	size, err := machine.ReadSize(ctx, run)
+	if err != nil {
+		return fmt.Sprintf("patrol: the cores and RAM of this Mac cannot be read: %v", err)
+	}
+
+	gb := size.Memory >> 30 //nolint:mnd // bytes to GB
+
+	if size.Small() {
+		return fmt.Sprintf(smallMacAdvice, size.Cores, gb)
+	}
+
+	return fmt.Sprintf("patrol: this Mac has %d cores and %d GB of RAM: the defaults fit it.", size.Cores, gb)
 }
 
 // startRefusal names a missing need or the dirty root checkout; nil lets the start go on.

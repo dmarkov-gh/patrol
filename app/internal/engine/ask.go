@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"patrol/internal/contract"
@@ -65,6 +66,12 @@ func (r *Engine) Ask(ctx context.Context, in *flow.Input, d *flow.Decision, page
 		q = flow.Lead(TextForeignDone)
 	case flow.AskCI:
 		q = ciQuestion(in, d)
+	case flow.AskFinal:
+		if len(d.Notes) > 0 && slices.ContainsFunc(d.Ask.Options, func(o tracker.Option) bool { return o.Action == tracker.ActReply }) {
+			bare := *d
+			bare.Notes = nil
+			q, findings = Question(in, &bare), d.Notes
+		}
 	}
 
 	if d.Ask.Shots {

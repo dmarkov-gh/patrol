@@ -89,6 +89,20 @@ type JobSpec struct {
 	Gated bool
 }
 
+type forcedKey struct{}
+
+// WithForced marks ctx as a job run the user asked for.
+func WithForced(ctx context.Context) context.Context {
+	return context.WithValue(ctx, forcedKey{}, true)
+}
+
+// Forced says ctx is a job run the user asked for.
+func Forced(ctx context.Context) bool {
+	forced, _ := ctx.Value(forcedKey{}).(bool)
+
+	return forced
+}
+
 // Scheduled says the job runs on a period; a loop runs for the life of the process.
 func (s *JobSpec) Scheduled() bool { return s.Class != JobClassLoop }
 
@@ -182,6 +196,12 @@ type (
 		Asleep        func(context.Context) map[string]time.Time // the features its power holds stopped, each since
 		// SidebarEntries are the rows of the Features block; only a built-in module's are read.
 		SidebarEntries func(context.Context) []SidebarRow
+		// Start runs once at patrol's start, after the page is up and before stop marks and jobs; only a built-in module's is read.
+		Start func(context.Context)
+		// Drop gives up the machine holds around a reload's exec, resume taking them back; only a built-in module's is read.
+		Drop func() (resume func())
+		// Switched runs after the user's feature switch and after the start's first checks; only a built-in module's is read.
+		Switched func(context.Context) error
 	}
 
 	// Registry is the modules in manifest order and the start order of their jobs.
@@ -292,50 +312,16 @@ func addSections(m *Module, keys, routes map[string]bool) error {
 	return nil
 }
 
-// Bind returns a copy of the registry with the runs set; it refuses a scheduled job, a command, a class or a subscription
-// without a run and a run that names none declared. A class takes its Keep, Held and Drop from reclaims. A loop needs no run.
-func (r *Registry) Bind(
-	jobs map[string]func(context.Context) error, cmds map[string]func(context.Context, string) (bool, error),
-	reclaims map[string]Reclaim,
-) (*Registry, error) {
-	b := &Registry{man: r.man, order: r.order, jobs: maps.Clone(r.jobs), cmds: maps.Clone(r.cmds), classes: maps.Clone(r.classes),
-		subNames: maps.Clone(r.subNames), subKinds: maps.Clone(r.subKinds), targets: maps.Clone(r.targets)}
-
-	if err := b.setRuns(jobs, cmds, reclaims); err != nil {
-		return nil, err
-	}
-
-	if err := b.checkClasses(); err != nil {
-		return nil, err
-	}
-
-	for _, id := range b.order {
-		if j := b.jobs[id]; j.Scheduled() && j.Run == nil {
-			return nil, fmt.Errorf("%w: job %q has no run", ErrModule, id)
+// CheckRuns refuses a module that declares a scheduled job, a command, a class or a subscription without its run, or a pin
+// without its Build. A loop needs no run.
+func (r *Registry) CheckRuns() error {
+	for i := range r.mods {
+		if err := checkRuns(&r.mods[i]); err != nil {
+			return err
 		}
 	}
 
-	for _, name := range slices.Sorted(maps.Keys(b.cmds)) {
-		if b.cmds[name].Run == nil {
-			return nil, fmt.Errorf("%w: command %q has no run", ErrModule, name)
-		}
-	}
-
-	if err := checkRuns(r.Subscriptions()); err != nil {
-		return nil, err
-	}
-
-	b.mods = slices.Clone(r.mods)
-
-	for i := range b.mods {
-		if err := checkPins(&r.mods[i]); err != nil {
-			return nil, err
-		}
-
-		b.mods[i] = b.bound(&r.mods[i])
-	}
-
-	return b, nil
+	return nil
 }
 
 // Modules are the modules in manifest order.
@@ -582,27 +568,14 @@ func PageSection(name string, rows func(context.Context) []PageRow) BoardSection
 	}
 }
 
-// addRuns puts the module's jobs in the start order and refuses a scheduled job, a command or a subscription without a run and a
-// pin without a build.
+// addRuns checks the module's runs and puts its jobs in the start order.
 func (r *Registry) addRuns(m *Module) error {
-	if err := errors.Join(checkRuns(m.Subscriptions), checkPins(m)); err != nil {
+	if err := checkRuns(m); err != nil {
 		return err
 	}
 
 	for i := range m.Jobs {
-		j := &m.Jobs[i]
-		if j.Scheduled() && j.Run == nil {
-			return fmt.Errorf("%w: job %q has no run", ErrModule, j.ID)
-		}
-
-		r.order = append(r.order, j.ID)
-	}
-
-	for i := range m.Commands {
-		c := &m.Commands[i]
-		if c.Run == nil {
-			return fmt.Errorf("%w: command %q has no run", ErrModule, c.Name)
-		}
+		r.order = append(r.order, m.Jobs[i].ID)
 	}
 
 	return nil
@@ -674,14 +647,37 @@ func checkSenders(c *Command, set Set) error {
 	return nil
 }
 
-func checkRuns(subs []Subscription) error {
-	for _, s := range subs {
-		if s.Run == nil {
-			return fmt.Errorf("%w: subscription %q has no run", ErrModule, s.Name)
+// checkRuns is CheckRuns of one module.
+func checkRuns(m *Module) error {
+	missing := func(what, id string) error {
+		return fmt.Errorf("%w %s: %s %q has no run", ErrModule, m.Name, what, id)
+	}
+
+	for i := range m.Jobs {
+		if j := &m.Jobs[i]; j.Scheduled() && j.Run == nil {
+			return missing("job", j.ID)
 		}
 	}
 
-	return nil
+	for i := range m.Commands {
+		if m.Commands[i].Run == nil {
+			return missing("command", m.Commands[i].Name)
+		}
+	}
+
+	for i := range m.Reclaim {
+		if c := &m.Reclaim[i]; c.Held == nil || c.Drop == nil {
+			return missing("class", c.Class)
+		}
+	}
+
+	for _, s := range m.Subscriptions {
+		if s.Run == nil {
+			return missing("subscription", s.Name)
+		}
+	}
+
+	return checkPins(m)
 }
 
 // addSubscriptions refuses an empty name or kind, either twice (one `patrol` row per kind), an unpublished kind, a match key
@@ -810,55 +806,6 @@ func Older(work string, patterns []string, keep time.Duration, now time.Time) []
 	return out
 }
 
-// setRuns puts each run on the job, command or class it names.
-func (r *Registry) setRuns(
-	jobs map[string]func(context.Context) error, cmds map[string]func(context.Context, string) (bool, error),
-	reclaims map[string]Reclaim,
-) error {
-	for id, run := range jobs {
-		j, ok := r.jobs[id]
-		if !ok {
-			return fmt.Errorf("%w: run for job %q, which no module declares", ErrModule, id)
-		}
-
-		j.Run = run
-		r.jobs[id] = j
-	}
-
-	for name, run := range cmds {
-		c, ok := r.cmds[name]
-		if !ok {
-			return fmt.Errorf("%w: run for command %q, which no module declares", ErrModule, name)
-		}
-
-		c.Run = run
-		r.cmds[name] = c
-	}
-
-	for name, run := range reclaims {
-		c, ok := r.classes[name]
-		if !ok {
-			return fmt.Errorf("%w: run for class %q, which no module declares", ErrModule, name)
-		}
-
-		c.Keep, c.Held, c.Drop = run.Keep, run.Held, run.Drop
-		r.classes[name] = c
-	}
-
-	return nil
-}
-
-// checkClasses refuses a class without both runs.
-func (r *Registry) checkClasses() error {
-	for _, name := range slices.Sorted(maps.Keys(r.classes)) {
-		if c := r.classes[name]; c.Held == nil || c.Drop == nil {
-			return fmt.Errorf("%w: class %q has no run", ErrModule, name)
-		}
-	}
-
-	return nil
-}
-
 // checkOrder refuses a jobOrder that misses a job, repeats one or names one no module declares.
 func (r *Registry) checkOrder() error {
 	seen := map[string]bool{}
@@ -876,30 +823,6 @@ func (r *Registry) checkOrder() error {
 	}
 
 	return nil
-}
-
-// bound is the module with its jobs, commands and classes taken from the registry, which holds their runs.
-func (r *Registry) bound(m *Module) Module {
-	out := *m
-	out.Subscriptions = slices.Clone(m.Subscriptions)
-	out.Targets = slices.Clone(m.Targets)
-	out.Jobs = make([]Job, len(m.Jobs))
-	out.Commands = make([]Command, len(m.Commands))
-	out.Reclaim = make([]Reclaim, len(m.Reclaim))
-
-	for i := range m.Reclaim {
-		out.Reclaim[i] = r.classes[m.Reclaim[i].Class]
-	}
-
-	for i := range m.Jobs {
-		out.Jobs[i] = r.jobs[m.Jobs[i].ID]
-	}
-
-	for i := range m.Commands {
-		out.Commands[i] = r.cmds[m.Commands[i].Name]
-	}
-
-	return out
 }
 
 func (r *Registry) pick(keep func(*Job) bool) []Job {

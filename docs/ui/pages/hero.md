@@ -11,14 +11,14 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
   (`HeroHead`): the bar and under it the scene, its critter 1.3 times larger (`BigScene`), sit left, and the
   head, title, act line, page slot and crew right. Both columns start at the band's top: the page head or title line is
   level with the header bar whatever stands under it, and everything under it grows downwards. The scene under the bar is 200px high in every state, the halo under
-  the critter inside it. On the main pages the hero, a leader hero's waiting rows (`asks`) and the crew are page blocks (`shell.md`). The crew (`CrewSlot`) draws tiles of 12.5rem, two rows at most, then `+N`. A leader hero's mini Board shows only
+  the critter inside it. On the main pages the hero and the crew are page blocks (`shell.md`); a leader hero's waiting rows are Lookout only. The crew (`CrewSlot`) draws every critter head, wrapping. A leader hero's mini Board shows only
   in Lookout, Bridge drawing the Board block.
 - On the four desks in Bridge `z` folds the hero to one 48px row and unfolds it, one choice for all of them, kept across
   reloads; Lookout, a paired phone and every other page keep the whole hero. In a window below 800px high the hero of a
   desk is always folded, `z` does nothing and `?` leaves it out: the kept choice returns in a taller window. A desk's hero
   too tall for the window scrolls inside its own box (`HeroBox`) under the header bar, the edges that hide content
   faded; a focused block comes into view whole with its frame. The row holds the header bar, the critter at 28px (away or off its empty scene or lamp), the name, the work dot and state word with the act line in its tip, the
-  `N in work` chip, the spots as chips, a divider, the crew as heads whatever its mode, and `⋯` with every button; an
+  `N in work` chip, the spots as chips, a divider, the crew as heads, and `⋯` with every button; an
   open form stands under it. The state word and a ref are never cut; the row is 48px whatever comes and goes.
 - The `N in work` chip is the size of a spot chip, in `fail` when an item is stuck, reads `fail` or failed its current
   step. It links the leader's Board; its `Peek` lists every item with its ref, title and stepper, ten rows high, then
@@ -32,7 +32,7 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
   its spot is on screen. The spots' `+N` turns `fail` when a hidden spot failed; a group with no item in sight puts its
   own icon in its `+N`.
 - A `+N` opens the group's panel over the desk, right under the row, on Enter or a click: the spots at full size, or the
-  crew's tiles with their cards. `Open spots` and `Open crew`, key `o`, lead the actions Space opens on the frame. The
+  crew's heads with their cards. `Open spots` and `Open crew` lead the actions Space opens on the frame. The
   panel's head holds the group's name, its count and the fold button with its key `z`; its body scrolls without a bar,
   the edges that hide content faded. The desk does not move; under reduced motion the panel only fades. The footer's `⏎`
   names the button Enter presses, `open` for a link or an agent, and says `Press ⏎ again` once the button is armed.
@@ -56,8 +56,6 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
   you`) the line drops the "waits for you" lead. It is never blank on a member: `working` the act (`#ID · step ·
   age`), `idle` the last run, `away` when it is back, `off` how to turn it on; a quiet leader reads `intake on · …` or
   `intake off · …`.
-- A leader hero's waiting row picks and focuses its item's row on a Bridge desk; in Lookout, on the phone and on the UI
-  kit it opens the item.
 - A state word is a state, never a verb: `idle`, `working`, `waiting`, `asks you`, `apply`, `finishing`, `resting`,
   `stopping`, `off`, `away`, `not responding`; a turn the planner ended with nothing open reads `waiting`. The act line
   says what runs now and what it waits for, with `#ID`s.
@@ -69,8 +67,8 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
   steward clears; every start is inert while patrol stops; a network start (Start, Start planner, Start all, Review
   now) is inert with the reason `patrol offline` while patrol is offline.
 - A hold the leader settles has no hero row: it shows in the act line (`<leader> decides #ID`) and on the Board with a
-  stuck mark; `waits for you` never names it. A held issue the user must answer is one hero row, `<leader> asks you` in
-  the you tone with `Answer`; its full reason shows only on the issue page. A held issue with an open question (an
+  stuck mark; `waits for you` never names it. A held issue the user must answer is one hero row in Lookout,
+  `<leader> asks you` in the you tone with `Answer`; its full reason shows only on the issue page. A held issue with an open question (an
   ask, or the leader's unanswered comment) reads `asks you` with the `asks` pose; the leader's unanswered comment moves
   only the hero and the issue page, not the Your move count or filter, since such a comment can be a report.
 - The critter stands centred, unlabelled, on a soft canvas halo in the hero's tone: `work` shimmers, `you` pulses,
@@ -79,16 +77,23 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
 - The scene shows every live process of its page, each a spot of its set's kinds; a scene may override a kind's label,
   icon or size (the steward's Patrol spot is the `talk` kind labelled Patrol). The UI kit's Spot kinds draws every kind.
   The steward's own subagents and shells, and a task's planner experts, stand in the home zone as guests.
-- With no spot, the steward says its state (`All clear`, `On a break`, `On it`, `Waits only for you`, `Not
+- With no spot but the Mac's, the steward says its state (`All clear`, `On a break`, `On it`, `Waits only for you`, `Not
   responding`); off, `Lights out.`, then `Still nobody.` once its lamp is lit; away, its empty scene's say; Patrol says
   `Watching` or `Disconnected`.
-- A spot shows current work only, a result a few seconds at most; it is frameless (`raised` tint, rounded). A say is
-  one block of two lines at most, cut with its whole text in the tip.
-- On the spot grid a spot keeps its cells and size while on screen. A new one takes free cells, else the mini strip; a
-  leaving one fades in its cells, which are free only once it is gone. A mini chip keeps its slot while on screen, a
-  leaving one leaves its slot empty and a new one takes the first free slot. After 5 s with no change to the strip, and
-  with no pointer or focus in it, the chips slide together to close the gap. The grid's four rows and the strip keep
-  their height.
+- A spot shows current work only, a result a few seconds at most, the Mac spot aside; it is frameless (`raised` tint,
+  rounded). A say is one block of two lines at most, cut with its whole text in the tip.
+- The Mac spot is a standing state on every hero, the away one too, never at off: a low battery in `fail`, Low Power
+  Mode, who else holds the Mac awake (the first by name, `+N` for the others, all in the tip), in that order, with no
+  spot when there is nothing to say. Its first line is its head and its chip. It links to the Mac block of the os page.
+  Alone, it stands under the say, which stays; beside work it has only cells the work leaves free, else a mini chip.
+  With a low battery it always has room for all its lines and leads the folded row: work spots move once as it comes and
+  shrink to one row, below their usual least, and only those that still do not fit go to the strip. Once the battery
+  line is gone, a spot below its least takes it back as cells are free.
+- On the spot grid a spot keeps its cells while on screen, and its size unless a new heavier spot finds no free cells:
+  then lighter ones shrink to their least where they stand. A new one takes free cells, else the cells that shrinking
+  frees, else goes to the mini strip; a leaving one fades in its cells, which are free only once it is gone. A mini chip
+  keeps its slot while on screen, a leaving one leaves its slot empty and a new one takes the first free slot. After 5 s with no change to the strip, and with no pointer or focus in it, the chips slide
+  together to close the gap. The grid's four rows and the strip keep their height.
 - A spot loses nothing by shrinking: a spot below its full size and every mini chip open a `Peek` holding the spot at
   full size; the `+N` chip's card lists the hidden spots at full size. A spot at full size has no card, a chip no
   native title.
@@ -102,15 +107,27 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
 - A leader's hero draws what just happened (reduced motion: the end state only): a run of the leader that ends flies a
   dot from its run spot to the critter, `done` green or `fail` red, and the critter takes that pose for 1.4 s; a new
   spot gets a dot from the critter. A step of an item that ends flies a dot from the item's slot socket to the critter
-  and lights the background in its tone, no pose change; a stopped step or closed run draws nothing. A new your-move
+  and lights the background in its tone, no pose change; a stopped step or closed run draws nothing. In Lookout a new your-move
   row turns the critter to `you` with the ⇊ cue for 1.6 s. What the first board holds draws nothing.
-- The steward's hero in Bridge holds the deputy's tile under the scene: its critter, its level in words and what it
-  judges, no count of waiting asks. The folded row draws it after the `N in work` chip, before the spots, as the
-  critter at 28px and `lv 2`, its words in the tip; it is never cut, the spots and crew share what it and the chip
-  leave. A click opens the deputy (`issues.md`).
-- The deputy is an owl in a wide-brimmed hat. Its outfit grows with the level: a coat from 1, a seal and a book from 2,
-  a glowing medallion at 3; at off it sleeps, on trial it writes in a ledger without a coat. It reads a parchment while
-  it judges, seals it on an answer and burns it on a rework.
+- The steward's scene, the away one too, holds the deputy's spot while it judges or a summary is unread, never at off:
+  a spot two columns wide, laid out as any other, with the deputy's nick in its head, its critter and a chip per issue it
+  judges. A chip opens the issue; the head and the critter open the deputy (`issues.md`). The head adds `judging`, else
+  `new summary`, on a wide spot only. The level is in the tip.
+- An issue page's scene holds the deputy's spot only while it judges that issue, with no issue chip for it; folded, its
+  row draws that spot as a spot chip, `judging`.
+- The folded row draws the deputy after the `N in work` chip, before the spots and not as a spot chip: its critter at
+  28px and `lv 2`, its words in the tip; it is never cut, the spots and crew share what it and the chip leave. An unread
+  summary puts an accent `1` on the corner of the critter in the spot and in the folded row, also while it judges.
+- A verdict or rework not yet seen puts the deputy in the steward's mascot place for 6 s, once, when the Issues hero is
+  next visible within 10 min of it; its tip and a click are as the spot's, also over an away steward; a feature off
+  keeps its lamp. Judging alone does not, and what the very first load holds plays nothing. Title, state word, slots and
+  actions stay the steward's. Each arrives in 180ms, at once under reduced motion; reload, fold and unfold repeat no
+  played one.
+- The deputy is a heretic hunter owl: a tall buckled hat, a red eye implant and a scar. Head and outfit grow with the
+  level: at 1 a red hat band, a lit implant and a black cloak with a red lining; at 2 sealed scrolls on the brim, a
+  cable, a seal and a tome; at 3 a red feather, gold trim and a glowing medallion. At off the implant is dim and it
+  sleeps; with no level chosen it looks as at off, awake. It reads a parchment while it judges, seals it on an answer
+  and burns it on a rework.
 - A critter with nothing busy and no run for 15 minutes is away, a `resting` leader excepted: its role's empty scene
   stands in the home zone, the state word reads `away` in `idle`, and the stage says the scene's say. The mechanic's
   garage rolls its door up on a click (`Tinkering in the garage`); the inspector's board pins a sticker per click and
@@ -187,16 +204,14 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
 - Crew shows on every hero, scoped, with the empty text `Nobody is working here.`: Steward its issue steps with their
   subagents and shells, Reviews all review steps, Tasks the planner and steps of every task, a task its planner and
   steps, a review item its own steps, Patrol every running top-level session, headless rollout checks included.
-- Three modes switched by one persisted `crew:mode`: `pets` (`#ID · what it does`, the role chip and the model, the
-  feature on a third line across the tile after the state word or model, a shell's before its command), `list` (one line: role · feature · model · effort · context ring · age) and `mini`
-  (critters, then `+N`, then the mode toggle, no Crew label; the feature only in the tip and card). The card names the
-  feature as a fact; an agent or shell has its session's, a chat no feature started has none.
-  The list shows 10 lines, 6 in a Bridge hero, then `Show more N`. A tip reads `#ID · role · feature · what it does` and never says where a click goes; a tip listing members
+- One view: every member's critter head, wrapping, with no Crew label; a folded hero's row draws heads, then `+N`. The
+  card names the feature as a fact; an agent or shell has its session's, a chat no feature started has none.
+  A tip reads `#ID · role · feature · what it does` and never says where a click goes; a tip listing members
   (`+N`) shows each on one line, cut at a word boundary. A click or a tap on a crew member opens its card in every layout: the facts
-  (model, running, tokens, context) and the actions Terminal, Open page and Stop, each drawn only when it has one, Stop
+  (role, a session's state, a chat's profile, feature, model, running, tokens, context, a shell's command when its name
+  is not it) and the actions Terminal, Open page and Stop, each drawn only when it has one, Stop
   on a second press, one the phone may not send inert with its reason. An armed action names its second press: Enter
   in Bridge, a click in Lookout, a tap on a phone. In Bridge the keyboard's focus alone shows the facts; when the
   focused agent ends, its card closes and the focus goes to the crew's frame, or the hero's with nobody left. A hero partner opens its own tab, else its page.
-- A role chip names the role its critter plays (`pipeline`, `sage`, `explore`, `agent`, `shell`), never the agent type;
-  the "what" drops a leading role word. The meta beside it is the model (list: `model · effort`, `med` for medium),
-  11.5px mute; a session's state word is never cut.
+- A card's role is the role its critter plays (`pipeline`, `sage`, `explore`, `agent`, `shell`), never the agent type;
+  the "what" drops a leading role word. The model reads `model · effort`, `med` for medium.

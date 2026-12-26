@@ -178,7 +178,7 @@ describe('PairPage opened by a notification', () => {
   })
 })
 
-it('has no service worker', () => {
+it('has one service worker, registered in one place, with no push and no cache', () => {
   const sources = {
     ...import.meta.glob<string>(['../../**/*.{ts,tsx}', '!../../**/*.test.{ts,tsx}'], {
       query: '?raw',
@@ -194,5 +194,14 @@ it('has no service worker', () => {
   expect(Object.keys(sources).filter(f => /index\.html$|webmanifest$/.test(f))).toHaveLength(2)
   expect(Object.keys(sources).length).toBeGreaterThan(100)
   const using = Object.entries(sources).filter(([, src]) => /serviceWorker|service_worker/.test(src))
-  expect(using.map(([file]) => file)).toEqual([])
+  expect(using.map(([file]) => file)).toEqual(['../../lib/worker.ts'])
+  const [sw] = Object.values(
+    import.meta.glob<string>('../../../../app/internal/web/appfiles/sw.js', {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    }),
+  )
+  expect(sw).toContain("addEventListener('fetch'")
+  expect(sw).not.toMatch(/\bcaches\b|'push'|notification/i)
 })

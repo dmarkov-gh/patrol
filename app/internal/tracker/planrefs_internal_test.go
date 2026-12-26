@@ -51,14 +51,21 @@ func TestPlanItems(t *testing.T) {
 		ids = append(ids, id)
 	}
 
-	_, err := s.db.ExecContext(ctx, `UPDATE item SET state = 'done', sha = 'abc' WHERE id = ?`, ids[0])
+	_, err := s.db.ExecContext(ctx, `UPDATE item SET state = 'done', sha = 'abc', updated = 7 WHERE id = ?`, ids[0])
 	noErr(t, err)
+
+	other, err := s.Get(ctx, ids[3])
+	noErr(t, err)
+
+	if other.PlanRef != "p 1" {
+		t.Errorf("plan ref %q of the item, want p 1", other.PlanRef)
+	}
 
 	got, err := s.PlanItems(ctx)
 	noErr(t, err)
 
-	want := []PlanItem{{Ref: "p 1", Title: "one", Origin: OriginRenovator, ID: ids[0], State: StateDone, SHA: "abc"},
-		{Ref: "p 1", Title: "two", Origin: OriginArea + "keeper", ID: ids[3], State: StateNew}}
+	want := []PlanItem{{Ref: "p 1", Title: "one", Origin: OriginRenovator, ID: ids[0], State: StateDone, SHA: "abc", Updated: 7},
+		{Ref: "p 1", Title: "two", Origin: OriginArea + "keeper", ID: ids[3], State: StateNew, Updated: other.Updated}}
 	if !slices.Equal(got, want) {
 		t.Errorf("items %+v, want %+v", got, want)
 	}

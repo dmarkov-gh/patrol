@@ -32,6 +32,8 @@ const path = require('path')
 const name = process.argv[4]
 const files = process.argv.slice(6)
 fs.appendFileSync(__dirname + '/calls', name + ' ' + files.join(' ') + '\\n')
+fs.appendFileSync(__dirname + '/order', 'start ' + name + '\\n')
+process.on('exit', () => fs.appendFileSync(__dirname + '/order', 'end ' + name + '\\n'))
 fs.writeFileSync(__dirname + '/pid-' + name, String(process.pid))
 const pass = !!process.env.FAKE_PASS
 const vitest = JSON.parse(process.env.FAKE_VITEST || '{"states":{},"unhandledErrors":0,"reason":"passed"}')
@@ -117,6 +119,7 @@ const options = (dir: string, env: Record<string, string>) => ({
     PATROL_UI_STEPS_JSON: join(dir, 'steps.json'),
     PATROL_VITEST_JSON: join(dir, 'vitest.json'),
     PATROL_UI_CACHE: join(dir, 'store'),
+    PATROL_MEMORY_GIB: '',
     ...env,
   },
 })
@@ -126,6 +129,7 @@ const untimed = (out: string) => out.replace(/\d+\.\ds/g, 'Ns')
 function check(dir: string, env: Record<string, string>) {
   const stepsFile = join(dir, 'steps.json')
   rmSync(join(dir, 'calls'), { force: true })
+  rmSync(join(dir, 'order'), { force: true })
   for (const name of ['typecheck', 'lint:files', 'format:check', 'test']) {
     rmSync(join(dir, `pid-${name}`), { force: true })
     rmSync(join(dir, `seen-${name}`), { force: true })
@@ -176,6 +180,29 @@ describe('check.mjs steps file', () => {
     for (const s of failing.steps) expect(s).not.toHaveProperty('peak_mib')
     expect(failing.status).toBe(ok.status)
     expect(settled(failing.out)).toBe(settled(ok.out))
+  })
+
+  it('runs the scripts one after another under a memory limit, past a red one', { timeout: 60000 }, () => {
+    const dir = fixture()
+    const limited = check(dir, { PATROL_MEMORY_GIB: '4', FAKE_PASS: '1', FAKE_TEST_RED: '1' })
+    expect(limited.status).toBe(1)
+    const scripts = ['typecheck', 'lint:files', 'format:check', 'test']
+    expect(readFileSync(join(dir, 'order'), 'utf8').trimEnd().split('\n')).toEqual(
+      scripts.flatMap(s => [`start ${s}`, `end ${s}`]),
+    )
+  })
+
+  it.each([
+    { gib: '4', workers: false },
+    { gib: '6', workers: true },
+    { gib: '', workers: true },
+    { gib: 'much', workers: true },
+  ])('gives ESLint workers: $workers at PATROL_MEMORY_GIB "$gib"', { timeout: 60000 }, ({ gib, workers }) => {
+    const dir = fixture(Array.from({ length: 50 }, (_, i) => `t${i}.test.ts`))
+    const run = check(dir, { PATROL_MEMORY_GIB: gib, FAKE_PASS: '1' })
+    const args = run.calls.find(c => c.startsWith('lint:files '))?.split(' ') ?? []
+    expect(args).toContain('src/a.ts')
+    expect(args.includes('--concurrency=2')).toBe(workers)
   })
 
   it('writes progress while a step still runs', { timeout: 60000 }, async () => {

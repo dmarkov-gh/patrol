@@ -21,9 +21,6 @@ const (
 	repoHolder   = "{owner}/{repo}"
 )
 
-// KindPulls is the journal kind of the open pull requests; its payload is the list.
-const KindPulls = "patrol.pulls"
-
 // ErrNotGitHub is GH's error for an origin on another host.
 var ErrNotGitHub = errors.New("not on GitHub")
 

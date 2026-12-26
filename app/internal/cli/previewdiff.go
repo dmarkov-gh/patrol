@@ -38,7 +38,7 @@ const (
 	// diffMaxOutput holds both trees of the largest page: a cut payload loses its end marker.
 	diffMaxOutput = 16 << 20
 
-	// diffRetries bounds the same-session repeats of a route whose eval lost the cmux socket; the n-th waits n pauses.
+	// diffRetries bounds the same-session repeats of a route whose eval failed in passing; the n-th waits n pauses.
 	diffRetries      = 2
 	diffRetryPause   = time.Second
 	diffSocketClosed = "Socket closed before reply"
@@ -59,11 +59,12 @@ const (
 
 // PreviewDiff is `preview diff`.
 type PreviewDiff struct {
-	Only   bool     `help:"compare only the ROUTE arguments, not the built-in list"`
-	Out    string   `placeholder:"DIR" help:"directory under the work dir for preview-diff.txt, default a new temp dir"`
-	Before string   `arg:"" help:"main's page, http://127.0.0.1:PORT/patrol"`
-	After  string   `arg:"" help:"the changed page, http://127.0.0.1:PORT/patrol"`
-	Routes []string `arg:"" optional:"" placeholder:"ROUTE" help:"more routes, each starting with ? or #/"`
+	Only     bool     `help:"compare only the ROUTE arguments, not the built-in list"`
+	Out      string   `placeholder:"DIR" help:"directory under the work dir for preview-diff.txt, default a new temp dir"`
+	Sessions int      `default:"4" help:"browser REPL sessions that share the routes"`
+	Before   string   `arg:"" help:"main's page, http://127.0.0.1:PORT/patrol"`
+	After    string   `arg:"" help:"the changed page, http://127.0.0.1:PORT/patrol"`
+	Routes   []string `arg:"" optional:"" placeholder:"ROUTE" help:"more routes, each starting with ? or #/"`
 
 	look  lookNote
 	slept sleepGauge
@@ -198,36 +199,43 @@ func (c *PreviewDiff) compare(ctx context.Context, page string, out io.Writer) e
 		name = strconv.Itoa(os.Getpid())
 	}
 
-	repl := "diff-" + session.BrowserSession(name)
 	ctx = inBrowserWorkspace(ctx)
-
 	locked := livePagePatterns(page)
-	lerr := cmux.LockPage(ctx, repl, "", locked)
-	marked := c.look.note(ctx, lerr)
+	repl := "diff-" + session.BrowserSession(name)
 
-	if lerr != nil {
-		return fmt.Errorf("preview diff: %w", lockRefusal(lerr))
+	repls, closeAll, err := openSessions(ctx, repl, locked, min(c.Sessions, len(routes)), c.look)
+	if err != nil {
+		return fmt.Errorf("preview diff: %w", err)
 	}
 
-	if marked != nil {
-		return fmt.Errorf("preview diff: %w", marked)
-	}
-
-	defer closePage(ctx, repl)
+	defer closeAll()
 
 	report, err := c.createReport()
 	if err != nil {
 		return err
 	}
 
-	return writeReport(ctx, report, out, routes, func(route string) (string, string, []diffHunk, error) {
+	type compared struct {
+		verdict, failure string
+		hunks            []diffHunk
+		err              error
+	}
+
+	next, wait := spreadRoutes(repls, routes, func(repl, route string) compared {
 		if ctx.Err() != nil {
-			return "", "", nil, fmt.Errorf("preview diff: %w", context.Cause(ctx))
+			return compared{err: fmt.Errorf("preview diff: %w", context.Cause(ctx))}
 		}
 
 		verdict, failure, hunks := diffRoute(ctx, repl, locked, before, after, route, c.slept)
 
-		return verdict, failure, hunks, nil
+		return compared{verdict: verdict, failure: failure, hunks: hunks}
+	})
+	defer wait()
+
+	return writeReport(ctx, report, out, routes, func(string) (string, string, []diffHunk, error) {
+		r := next()
+
+		return r.verdict, r.failure, r.hunks, r.err
 	})
 }
 
@@ -584,8 +592,14 @@ func diffRoute(ctx context.Context, repl string, locked []string, before, after,
 	return diffDiffers, "", lineDiff(strings.Split(trees.Before, "\n"), strings.Split(trees.After, "\n"))
 }
 
-func socketBroke(err error) bool {
-	return strings.Contains(err.Error(), diffSocketClosed) || strings.Contains(err.Error(), diffSocketRead)
+// blankTimedOut is a sweep script's page.goto of about:blank that ran out of time.
+func blankTimedOut(err error) bool {
+	return strings.Contains(err.Error(), `while navigating to "about:blank"`)
+}
+
+// evalBroke is a failed eval that another try may pass.
+func evalBroke(err error) bool {
+	return strings.Contains(err.Error(), diffSocketClosed) || strings.Contains(err.Error(), diffSocketRead) || blankTimedOut(err)
 }
 
 // diffAttempt is one try of a route: its session, when it started, how long it took, lock included, and how it ended.
@@ -597,7 +611,7 @@ type diffAttempt struct {
 	err   error
 }
 
-// retryTrees is readTrees, tried again, locked first, after a sleep or a broken socket, the latter at last by
+// retryTrees is readTrees, tried again, locked first, after a sleep or an evalBroke failure, the latter at last by
 // freshTrees. It returns every attempt made; err is the last one's.
 func retryTrees(ctx context.Context, repl string, locked []string, before, after, route string, gauge sleepGauge) (trees pageTrees, attempts []diffAttempt, err error) {
 	try := func(fresh bool, run func() (string, pageTrees, error)) {
@@ -611,11 +625,11 @@ func retryTrees(ctx context.Context, repl string, locked []string, before, after
 
 	try(false, read)
 
-	if err == nil || !socketBroke(err) && !errors.Is(err, errSlept) {
+	if err == nil || !evalBroke(err) && !errors.Is(err, errSlept) {
 		return trees, attempts, err
 	}
 
-	slept := !socketBroke(err)
+	slept := !evalBroke(err)
 
 	for retry := 1; retry <= diffRetries; retry++ {
 		select {
@@ -636,7 +650,7 @@ func retryTrees(ctx context.Context, repl string, locked []string, before, after
 			return trees, attempts, nil
 		}
 
-		if slept && !errors.Is(err, errSlept) && !socketBroke(err) {
+		if slept && !errors.Is(err, errSlept) && !evalBroke(err) {
 			break
 		}
 	}
@@ -726,12 +740,14 @@ func readTrees(ctx context.Context, repl, before, after, route string, gauge sle
 	return raw, trees, nil
 }
 
-// diffCode is preview.DiffScript without full-line comments and indentation, applied to args: the cmux CLI drops requests
-// over 4 KB.
-func diffCode(args []byte) string {
+func diffCode(args []byte) string { return scriptCode(preview.DiffScript, args) }
+
+// scriptCode is script without full-line comments and indentation, applied to args: the cmux CLI drops requests over
+// 4 KB.
+func scriptCode(script string, args []byte) string {
 	var b strings.Builder
 
-	for line := range strings.Lines(preview.DiffScript) {
+	for line := range strings.Lines(script) {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "//") {
 			b.WriteString(line + "\n")
 		}

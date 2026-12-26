@@ -25,6 +25,11 @@ vi.mock('../lib/api', async orig => ({
   getJournal: () => Promise.resolve([]),
   getIssueBanter: () => Promise.resolve({ entries: [], total: 0, window: 20 }),
 }))
+// The store's link is lost from import: 30 s later `gone` drops the desk keys.
+vi.mock('../lib/store', async orig => {
+  const real = await orig<typeof import('../lib/store')>()
+  return { ...real, useHealth: () => ({ ...real.useHealth(), gone: false }) }
+})
 
 const BASE = '#/task/' + KIT_TASK
 const PICTURES = BASE + '/part/310'
@@ -127,6 +132,20 @@ describe('TaskColumns', () => {
     await waitFor(() => expect(focused()).toBe('part:310'))
     press('KeyD', 'd')
     expect(location.hash).toBe(PICTURES + '/diff')
+  })
+
+  it('opens activity and now by `v` and `w` from the part and its diff', async () => {
+    for (const from of [PICTURES, PICTURES + '/diff'])
+      for (const [code, key, to] of [
+        ['KeyV', 'v', BASE + '/activity'],
+        ['KeyW', 'w', BASE + '/now'],
+      ]) {
+        open(from)
+        await waitFor(() => expect(pane().contains(document.activeElement)).toBe(true))
+        press(code, key)
+        expect(location.hash).toBe(to)
+        cleanup()
+      }
   })
 
   it.each([

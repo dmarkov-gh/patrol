@@ -47,6 +47,10 @@ const (
 	routePatrol = "patrol"
 	actor       = "patrol"
 
+	// The item kind and the row kind of an issue's question, which the deputy may answer.
+	itemIssue    = "issue"
+	kindQuestion = "question"
+
 	kindOff     = "feature.off"
 	kindOn      = "feature.on"
 	subSwitched = "remote-switch"
@@ -118,6 +122,9 @@ func Row() sdk.Entry {
 type Host interface {
 	sdk.CoreHost
 	Web() *page.Server
+	Live(feature string) bool
+	// DeputyKeeps says the deputy still has the issue's question ask, waiting since since.
+	DeputyKeeps(ctx context.Context, ask, since int64) bool
 }
 
 // Transport is how the tailnet reaches the listener: the guard of a request, whether Tailscale is stopped, where serve
@@ -241,8 +248,6 @@ func New(h Host, sec *Section, run string) *Remote {
 	return r
 }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
 	match := map[string][]string{keyFeature: {Name}}
@@ -255,7 +260,7 @@ func Declaration() sdk.Module {
 			sdk.PageCommand(CmdLANCheck, sdk.Field("sha256", sdk.ArgDigest)).MacOnly(),
 			sdk.PageCommand(CmdLANOn).MacOnly(), sdk.PageCommand(CmdLANOff).MacOnly(),
 		},
-		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: JobRemote, Rank: 450, Class: sdk.JobClassLoop, Label: "Remote",
+		Jobs: []sdk.Job{{ID: JobRemote, Rank: 450, Class: sdk.JobClassLoop, Label: "Remote",
 			Does: []string{
 				"listens on remote.addr",
 				"serves paired phones",
@@ -263,7 +268,7 @@ func Declaration() sdk.Module {
 				"turns tailscale serve on and off",
 				"checks the LAN certificate",
 				"serves paired phones on the LAN",
-			}})},
+			}}},
 		Subscriptions: []sdk.Subscription{
 			{Name: subSwitched, Kind: kindOff, Match: match},
 			{Name: subOn, Kind: kindOn, Match: match},
@@ -565,6 +570,8 @@ func (r *Remote) notify(ctx context.Context) {
 
 		rows, err := sdkremote.Waiting(ctx, r.h.Store(Name).Read())
 		if err == nil {
+			r.hold(ctx, rows)
+
 			web := r.h.Web()
 			err = r.devices.Notify(ctx, rows, web != nil && web.UserSeen(presentWithin),
 				sdkremote.ServeTransport(r.sec.Host))
@@ -573,6 +580,16 @@ func (r *Remote) notify(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			r.h.Failf(ctx, Name+"-push", "remote: notifications: %v", err)
 		}
+	}
+}
+
+// hold marks the rows no push goes for now: a switched-off feature's, and an issue question the deputy keeps.
+func (r *Remote) hold(ctx context.Context, rows []sdkremote.Row) {
+	for i := range rows {
+		row := &rows[i]
+		feature := row.Feature()
+		row.Held = feature != "" && !r.h.Live(feature) ||
+			row.ItemKind == itemIssue && row.Kind == kindQuestion && r.h.DeputyKeeps(ctx, row.ID, row.Since)
 	}
 }
 

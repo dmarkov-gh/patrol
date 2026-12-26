@@ -44,7 +44,7 @@ func stubEffective(data []byte) (map[string]string, error) {
 	flatten("", doc)
 
 	if !strings.Contains(string(data), "groom:") {
-		out["issues.steps.groom.slot"] = "false"
+		out["issues.steps.groom.slot"], out["issues.steps.groom.parallel"] = "false", "2"
 	}
 
 	return out, nil
@@ -79,10 +79,12 @@ func TestRecommendationFilesOneLine(t *testing.T) {
 
 	p, _ := advicePatrol(t)
 	ctx := t.Context()
-	run := area.Run{Area: "keeper", Kind: area.KindMessage, Output: area.Output{Settings: []area.SettingAdvice{*advice(nil)}}}
+	run := area.Run{Area: "keeper", Kind: area.KindMessage, Output: area.Output{Settings: []area.SettingAdvice{
+		*advice(nil), *advice(func(s *area.SettingAdvice) { s.Key, s.Value = "issues.steps.groom.slot", "true" }),
+	}}}
 
 	o := p.carryOut(ctx, &run)
-	if len(o.Settings) != 1 || len(o.Errors) != 0 {
+	if len(o.Settings) != 2 || len(o.Errors) != 0 {
 		t.Fatalf("outcome %+v", o)
 	}
 
@@ -109,10 +111,22 @@ func TestRecommendationRowRefused(t *testing.T) {
 	p, path := advicePatrol(t)
 	p.cfg.MaxPatch = 1 << 20
 	ctx := t.Context()
-	writeConfig(t, path, adviceConfig+"    groom: {parallel: 1}\n")
+	// The stub drops the default slot once the file names groom, as an entry the recommendation does not fill would.
+	moves := false
 
-	id, err := p.recommend(ctx, &area.Run{Area: "keeper"},
-		advice(func(s *area.SettingAdvice) { s.Key = "issues.steps.groom.parallel" }))
+	p.SetProposals(p.proposals, func(*proposal.Proposal) proposal.Hooks {
+		return proposal.Hooks{Effective: func(data []byte) (map[string]string, error) {
+			out, err := stubEffective(data)
+			if moves && strings.Contains(string(data), "parallel: 3") {
+				out["issues.other"] = "moved"
+			}
+
+			return out, err
+		}}
+	})
+	writeConfig(t, path, adviceConfig)
+
+	id, err := p.recommend(ctx, &area.Run{Area: "keeper"}, advice(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,10 +140,12 @@ func TestRecommendationRowRefused(t *testing.T) {
 		t.Fatalf("row refused: %s", row.Error)
 	}
 
-	writeConfig(t, path, adviceConfig)
+	moves = true
+
+	writeConfig(t, path, adviceConfig+"\n")
 
 	row := p.proposalRow(ctx, pr)
-	if !strings.Contains(row.Error, "issues.steps.groom.slot") || row.Patch == "" {
+	if !strings.Contains(row.Error, "issues.other") || row.Patch == "" || row.Setting.Doc == "" {
 		t.Errorf("error %q, patch %q", row.Error, row.Patch)
 	}
 }
@@ -149,7 +165,10 @@ func TestRecommendationBounds(t *testing.T) {
 		}
 	}
 
-	refused("key", config.ErrNotAllowed, "issues.budget", func(s *area.SettingAdvice) { s.Key = "issues.budget" })
+	refused("closed section", config.ErrNotAllowed, "security.", func(s *area.SettingAdvice) { s.Key = "security.gate.x" })
+	refused("text", config.ErrNotAllowed, "app.paths.repos", func(s *area.SettingAdvice) { s.Key = "app.paths.repos" })
+	refused("bool", config.ErrValue, "true or false",
+		func(s *area.SettingAdvice) { s.Key, s.Value = "issues.steps.groom.slot", "1" })
 	refused("value", config.ErrValue, "issues.parallel", func(s *area.SettingAdvice) { s.Value = "0" })
 	refused("read_after", errAdvice, "read_after", func(s *area.SettingAdvice) { s.ReadAfter = "soon" })
 	refused("empty", errAdvice, "why", func(s *area.SettingAdvice) { s.Why = " " })
@@ -158,8 +177,6 @@ func TestRecommendationBounds(t *testing.T) {
 	refused("control", errAdvice, "risk", func(s *area.SettingAdvice) { s.Risk = "a\x1bb" })
 	refused("bidi", errAdvice, "risk", func(s *area.SettingAdvice) { s.Risk = "a\u202eb" })
 	refused("in effect", errAdvice, "already 2", func(s *area.SettingAdvice) { s.Value = "2" })
-	refused("default slot", errAdvice, "issues.steps.groom.slot",
-		func(s *area.SettingAdvice) { s.Key = "issues.steps.groom.parallel" })
 
 	id, err := p.recommend(ctx, run, advice(nil))
 	if err != nil {

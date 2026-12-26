@@ -45,6 +45,8 @@ type EndFound struct {
 	ReviewBase string // a part review's origin base
 	Reviewed   string // the commit of the tree a review round read, its ref not moved yet
 	ReviewErr  error
+	Settled    *tracker.End // what an issue's end flight settled its lane into; nil when it left the lane alone
+	SettleErr  error
 }
 
 // EndReader reads a step's end in its flight, stopping its session first when stop says.
@@ -82,7 +84,7 @@ func (r *Engine) EndAway(ctx context.Context, st *tracker.Step, i *tracker.Item,
 
 		// A step that outlived a patrol reload has no exit hook.
 		if e.Found.StopErr == nil {
-			r.dropLogImages(bg, &step, r.StepLog(&step))
+			r.slimLog(bg, &step, r.StepLog(&step))
 		}
 
 		close(e.done)
@@ -225,6 +227,8 @@ type LogResult struct {
 	Model    string
 	Limits   usage.Limits
 	APIError string // "api error STATUS: RESULT" when the log ends in an API error that is no usage limit
+
+	BrowserError string // set when the log has browser calls and none succeeded
 }
 
 // Fenced is the JSON a step wrote in its result text, fences stripped.
@@ -256,6 +260,7 @@ func ReadLog(path string) (LogResult, bool) {
 	out := parse(&r)
 	out.Model = initModel(bytes.Split(data, []byte("\n")))
 	out.Limits, _ = usage.ParseLimits(data)
+	out.BrowserError = claude.BrowserFailure(data)
 
 	if out.Limits.Rejected {
 		out.APIError = ""

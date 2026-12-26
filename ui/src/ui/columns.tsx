@@ -5,15 +5,30 @@ import { useReducedMotion } from 'motion/react'
 import { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { blockKeys, useFocusedBlock, useHasCrew } from '../app/blocks'
+import { haltButton } from '../app/desk-shell'
 import { KeyListContext, overlayOpen, TOGGLE, typingIn, useEntry, useKeptScroll, visible } from '../app/hooks'
 import { edge, litWhenDrawn, unavailable, useKeyEcho } from '../app/key-echo'
 import { rowActsOf, wordsOf } from '../app/page-acts'
+import { backToPin, pinOrigin } from '../app/pin-return'
 import { WalkContext, walkEsc, walkHint } from '../app/walk'
 import { keepPicks, picksOf } from '../lib/desk-picks'
 import { keepForEntry } from '../lib/history-store'
-import { disarmDrawn } from './cmd'
+import { armedToneOf, disarmDrawn } from './cmd'
 import { DeskFooter, DeskMenu, recordKey, type DeskAct, type DeskHint } from './desk'
-import { FOCUSABLE, nearest, pickDesk, stepDesk, useDeskKeys, type DeskKey } from './desk-keys'
+import {
+  DeskRecordRows,
+  FOCUSABLE,
+  nearest,
+  pickDesk,
+  recordRowOf,
+  stepDesk,
+  useDeskKeys,
+  type DeskKey,
+  type RecordRow,
+  type RecordRowsApi,
+} from './desk-keys'
+
+import type { Tone } from '../lib/types'
 
 export type ColumnRow = {
   key: string
@@ -25,9 +40,16 @@ export type ColumnRow = {
   away?: () => void // opens another page instead of the next column
 }
 
-// A letter of a column, or `,` or `.`. `hint` names it in the footer, `cap` with other keys; a text it returns says there
-// why it cannot run.
-export type ColumnKey = { letter: string; label: string; hint?: boolean; cap?: string; run: () => string | void }
+// A letter of a column, or `,`, `.` or `/`. `hint` names it in the footer, `cap` with other keys; a text it returns says there
+// why it cannot run. `wait` is set while it waits for its second press: what that press confirms and how to drop it.
+export type ColumnKey = {
+  letter: string
+  label: string
+  hint?: boolean
+  cap?: string
+  run: () => string | { text: string; tone: Tone } | void
+  wait?: { confirm: string; drop: () => void }
+}
 
 // A list with `rows`, or a content with a `body`. `id` keeps what is drawn through its states, `href` is its address.
 export type Column = {
@@ -39,6 +61,7 @@ export type Column = {
   title: string
   href: string
   rem?: number // the width of a list
+  min?: number // the rem it needs as the last column beside a third whole one
   head?: ReactNode // a box marked `data-find` in it holds the list's search
   rows?: ColumnRow[]
   grid?: boolean
@@ -48,6 +71,8 @@ export type Column = {
   acts?: DeskAct[] // of the picked row
   actsOf?: string // what they are of instead, which titles their menu
   loading?: boolean // its rows are still coming
+  marks?: boolean // the `useRecordRow` rows of its body are its stops, each with its own Enter and actions
+  foot?: ReactNode // under the scrolling body
 }
 
 export type ColumnPicks = Record<string, string | undefined>
@@ -111,19 +136,19 @@ const REM = 16
 const GAP = 0.75
 const SPINE = 2
 const LIST = 26
-// The width a content keeps before a third column stands whole.
+// The width a last column without a `min` keeps before a third column stands whole.
 const CONTENT = 50
 const SLIDE_MS = 160
 
 // The first of `columns` drawn whole: the list and what it opens, and the column before them where the last one keeps
 // its width; the last one itself when it stands alone. `strip` is the page's width in rem, 0 before it is measured.
-export function firstWhole(columns: Pick<Column, 'rem' | 'alone'>[], strip: number): number {
+export function firstWhole(columns: Pick<Column, 'rem' | 'alone' | 'min'>[], strip: number): number {
   if (columns.at(-1)?.alone) return columns.length - 1
   const list = Math.max(0, columns.length - 2)
   if (list === 0) return 0
   const spines = list * (SPINE + GAP)
   const whole = [columns[list - 1], columns[list]].reduce((sum, c) => sum + (c.rem ?? LIST) + GAP, 0)
-  return strip - spines - whole >= CONTENT ? list - 1 : list
+  return strip - spines - whole >= (columns.at(-1)?.min ?? CONTENT) ? list - 1 : list
 }
 
 const plain = (e: MouseEvent) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
@@ -133,7 +158,7 @@ const PRESSES = 'button, a[href], summary'
 const ITEM = '[data-record-row], [data-act-row], li'
 const OFF = ':disabled, [aria-disabled="true"]'
 
-const CODES: Partial<Record<string, string>> = { ',': 'Comma', '.': 'Period' }
+const CODES: Partial<Record<string, string>> = { ',': 'Comma', '.': 'Period', '/': 'Slash' }
 const codeOf = (letter: string) => CODES[letter] ?? 'Key' + letter.toUpperCase()
 
 const drawnOf = (box: HTMLElement, selectors: string[]) => {
@@ -163,7 +188,8 @@ type Hover = (at?: number) => {
   onBlur: () => void
 }
 
-function Spine({
+// A folded list as a strip with its title, which a click opens; `cap` shows Esc on it.
+export function Spine({
   title,
   href,
   cap,
@@ -174,8 +200,8 @@ function Spine({
   title: string
   href: string
   cap: boolean
-  closing: boolean
-  dims: ReturnType<Hover>
+  closing?: boolean
+  dims?: ReturnType<Hover>
   onOpen: () => void
 }) {
   return (
@@ -259,6 +285,7 @@ function Row({
 
 type PaneProps = {
   column: Column
+  marks: RecordRowsApi
   role: 'list' | 'record' | undefined // the page block it is
   hot: boolean
   keep: boolean
@@ -275,6 +302,7 @@ type PaneProps = {
 
 function Pane({
   column: c,
+  marks,
   role,
   hot,
   keep,
@@ -339,8 +367,9 @@ function Pane({
               ))}
             </div>
           )}
-          {c.body}
+          {c.marks ? <DeskRecordRows.Provider value={marks}>{c.body}</DeskRecordRows.Provider> : c.body}
         </div>
+        {c.foot && <div className="flex-none">{c.foot}</div>}
       </section>
     </div>
   )
@@ -356,10 +385,12 @@ type ColumnsProps = {
   onGo: (href: string, back?: boolean) => void // back: to the column before
   keys?: boolean // off keeps the UI kit's columns silent
   focusOn?: string // what the UI kit shows as hovered: a spine's title
+  widens?: boolean // `o` gives the content the whole width, or folds it back
 }
 
 // A path through nested lists: the passed ones as spines on the left, then the list and what its picked row opens.
-export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys = true, focusOn }: ColumnsProps) {
+export function Columns(props: ColumnsProps) {
+  const { columns, at, home, picks, onPick, onShow, onGo, keys = true, focusOn, widens } = props
   const last = columns.length - 1
   const hold = useEffectEvent(() => {
     columns.forEach((c, n) => {
@@ -370,13 +401,19 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
     })
   })
   useEffect(() => hold())
-  const list = Math.max(0, last - 1)
+  const list = Math.max(0, Math.min(at, last - 1))
   const now = columns[at]
   const rows = now.rows ?? []
   const picked = picks[now.id]
   const row = rows.find(r => r.key === picked) ?? rows.at(0)
   const inside = at === last && !now.rows
+  // Set on the first level of a page opened from a desk pin: Esc and the home spine go back to the pin.
+  const pinned = keys ? pinOrigin(now.href) : undefined
+  const root = pinned ? { ...home, label: 'Patrol' } : home
 
+  const waiting = keys ? now.keys?.find(k => k.wait) : undefined
+  const waits = !!waiting
+  const frame = useRef<HTMLElement>(null)
   const strip = useRef<HTMLDivElement>(null)
   const panes = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
@@ -388,11 +425,22 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
     seen.observe(strip.current)
     return () => seen.disconnect()
   }, [])
-  const whole = firstWhole(columns, width)
+
+  // The address of the widened content; `entered` once the keys were in it.
+  const [wide, setWide] = useState<{ href: string; entered: boolean }>()
+  const end = columns[last]
+  const widenable = !!widens && last > 0 && !end.rows && !end.alone && !!end.href
+  if (wide) {
+    if (!widenable || wide.href !== end.href || (wide.entered && at !== last)) setWide(undefined)
+    else if (!wide.entered && at === last) setWide({ ...wide, entered: true })
+  }
+  const widened = widenable && at === last && wide?.href === end.href
+  const alone = !!end.alone || widened
+  const whole = alone ? last : firstWhole(columns, width)
 
   // A column a click or Enter leads back to: what stands right of it closes.
   const [over, setOver] = useState<{ of: string; at: number }>()
-  const spineOf = (title: string) => (title === home.label ? -1 : columns.findIndex(c => c.title === title))
+  const spineOf = (title: string) => (title === root.label ? -1 : columns.findIndex(c => c.title === title))
   const [spine, setSpine] = useState<{ of: string; title: string }>() // the focused one
   if (over && over.of !== now.href) setOver(undefined)
   if (spine && spine.of !== now.href) setSpine(undefined)
@@ -455,6 +503,7 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
   // it later does not push it out of sight.
   const lateMain = useEffectEvent(() => {
     const box = pane()
+    if (landed.current && !landed.current.isConnected) return focusNow()
     if (landed.current && landed.current === document.activeElement)
       landed.current.scrollIntoView?.({ block: 'nearest' })
     if (!awaits.current || !box || document.activeElement !== box || overlayOpen()) return
@@ -501,15 +550,18 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
   }
   const back = () => {
     if (spine !== undefined) return focusBack()
+    if (widened) return setWide(undefined)
+    if (pinned) return backToPin(pinned)
     const to = at > 0 ? columns[at - 1] : home
     onGo(to.href, true)
   }
   const focusBack = () => (inside ? pane() : rowEl(row?.key))?.focus(FOCUS)
-  // An armed button takes the first Esc.
+  // A waiting key or an armed button takes the first Esc.
   const escape = () => {
     const box = drawn()
-    if (box && disarmDrawn(box)) return
-    back()
+    const took = !!box && disarmDrawn(box)
+    if (waiting) return waiting.wait?.drop()
+    if (!took) back()
   }
   const pick = (key: string) => {
     if (key !== picked) onPick(now.id, key)
@@ -545,13 +597,28 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
     else if (code === 'ArrowUp' || code === 'ArrowDown') step(code === 'ArrowDown' ? 1 : -1)
     else atEdge()
   }
+  // What each marked row of the content says of itself; `relabelled` counts the changes of the focused one.
+  const [facts] = useState(() => new WeakMap<HTMLElement, RecordRow>())
+  const [relabelled, setRelabelled] = useState(0)
+  const [marks] = useState((): RecordRowsApi => {
+    const turn = () => setRelabelled(n => n + 1)
+    const set = (el: HTMLElement, row: RecordRow) => {
+      const was = facts.get(el)
+      facts.set(el, row)
+      if (el === document.activeElement && was?.label !== row.label) turn()
+    }
+    return { set, turn }
+  })
+  const markOf = (el: Element | null) => (el instanceof HTMLElement ? facts.get(el) : undefined)
   const actions = () => {
     const box = inside ? pane() : undefined
     const held = document.activeElement
-    const item = box?.contains(held) ? held?.closest<HTMLElement>(ITEM) : undefined
+    const item = box?.contains(held) ? (recordRowOf(held) ?? held?.closest<HTMLElement>(ITEM)) : undefined
     const own = item && box?.contains(item) ? rowActsOf(item) : undefined
+    const { enter, label = '', acts: typed = [] } = (item && facts.get(item)) ?? {}
+    const all = [...(enter ? [{ label, onSelect: enter }] : []), ...typed, ...(own?.acts ?? [])]
     const acts = now.acts ?? []
-    const items = [...(own?.acts ?? []).filter(a => !acts.some(x => x.label === a.label)), ...acts]
+    const items = [...all.filter((a, n) => ![...all.slice(0, n), ...acts].some(x => x.label === a.label)), ...acts]
     if (!items.length) return refuse('No actions here')
     const near = (item ?? rowEl(row?.key))?.getBoundingClientRect()
     const title = own?.name || (now.actsOf ?? (inside ? now.title : (row?.title ?? now.title)))
@@ -562,16 +629,61 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
     field()?.select()
   }
 
-  const letters = now.keys ?? []
+  const widen = () => {
+    if (widened) return setWide(undefined)
+    setWide({ href: end.href, entered: at === last })
+    if (at !== last) onGo(end.href)
+  }
+  const letters: ColumnKey[] = [
+    ...(now.keys ?? []),
+    ...(widenable ? [{ letter: 'o', label: widened ? 'fold back' : 'widen', hint: true, run: widen }] : []),
+  ]
   const pressKey = (k: ColumnKey) => {
-    const text = k.run()
-    if (text) refuse(text)
+    const said = k.run()
+    if (typeof said === 'string') refuse(said)
+    else if (said) unavailable(said.text, said.tone)
+  }
+
+  // What the waiting key acts on: the button with its cap, else the spine of the column its actions are of.
+  useLayoutEffect(() => {
+    if (!waiting) return
+    const box = drawn()
+    const spines = [...(strip.current?.querySelectorAll<HTMLElement>('[data-spine]') ?? [])]
+    const el = (box && haltButton(box)) ?? spines.find(x => x.dataset.spine === now.actsOf)
+    el?.setAttribute('data-waits', 'fail')
+    return () => el?.removeAttribute('data-waits')
+  })
+  const dropWait = useEffectEvent(() => waiting?.wait?.drop())
+  useEffect(() => {
+    if (!waits) return
+    const away = (e: PointerEvent) => {
+      if (!(e.target instanceof Element) || !e.target.closest('[data-desk] footer, [data-waits]')) dropWait()
+    }
+    // `disarmDrawn` finds the frame by its `data-armed`.
+    const drop = (e: Event) => {
+      if (e.target !== frame.current) return
+      e.preventDefault()
+      dropWait()
+    }
+    const el = frame.current
+    el?.addEventListener('disarm', drop)
+    document.addEventListener('pointerdown', away)
+    return () => {
+      el?.removeEventListener('disarm', drop)
+      document.removeEventListener('pointerdown', away)
+    }
+  }, [waits])
+  const enterMark = () => {
+    const mark = inside && markOf(document.activeElement)
+    if (!mark) return false
+    if (mark.enter) mark.enter()
+    else actions()
   }
   const deskKeys: DeskKey[] = [
     ...['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map((code): DeskKey => ({ code, run: () => go(code) })),
     { code: 'KeyJ', run: () => step(1) },
     { code: 'KeyK', run: () => step(-1) },
-    { code: 'Enter', run: () => (!inside && row ? open(row) : false) },
+    { code: 'Enter', run: () => (!inside && row ? open(row) : enterMark()) },
     { code: 'Escape', once: true, run: escape },
     { code: 'Space', run: actions },
     ...(now.find ? [{ code: 'Slash', once: true, run: find }] : []),
@@ -592,12 +704,17 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
       e.preventDefault()
     } else if (e.key === 'Escape') {
       e.preventDefault()
-      pane()?.focus(FOCUS)
+      const to = recordRowOf(el) ?? pane()
+      to?.focus(FOCUS)
     }
   }
 
   // What the focus can do: write in a field, in a content move at all and press what it stands on.
-  const [spot, setSpot] = useState({ writes: false, moves: false, presses: '', armed: false })
+  const [spot, setSpot] = useState<{ writes: boolean; moves: boolean; presses: string; armed?: Tone }>({
+    writes: false,
+    moves: false,
+    presses: '',
+  })
   const look = useEffectEvent(() => {
     const box = pane()
     const held = document.activeElement
@@ -606,16 +723,16 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
     const scrolls = !!body && body.scrollHeight > body.clientHeight + 1
     const moves = inside && !!box && (scrolls || visible(FOCUSABLE, box).length > 0)
     const on = inside && held instanceof HTMLElement && held.matches(PRESSES) && !!box?.contains(held)
-    let presses = ''
+    const mark = inside ? markOf(held) : undefined
+    let presses = mark ? (mark.label ?? 'actions') : ''
     if (on) presses = now.main ? pressName(held) : 'open'
-    const next = { writes, moves, presses, armed: on && held.matches('[data-armed]') }
-    if (
-      next.writes !== spot.writes ||
-      next.moves !== spot.moves ||
-      next.presses !== spot.presses ||
-      next.armed !== spot.armed
+    const next = { writes, moves, presses, armed: on ? armedToneOf(held) : undefined }
+    // A focus move looks twice before a render: at the row it leaves and at the one it enters.
+    setSpot(was =>
+      next.writes === was.writes && next.moves === was.moves && next.presses === was.presses && next.armed === was.armed
+        ? was
+        : next,
     )
-      setSpot(next)
   })
   useEffect(() => {
     const box = panes.current
@@ -637,6 +754,11 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
     }
   }, [keys, inside, now.href])
 
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => look())
+    return () => cancelAnimationFrame(frame)
+  }, [relabelled])
+
   // The focus in a shown content opens it; a frame around it holds the focus itself.
   const enterContent = (e: FocusEvent) => {
     if (inside || columns[last].rows || !columns[last].href || !keys) return
@@ -645,9 +767,8 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
   }
 
   // A column drawn before and after a move slides from its old place, with what stands beside it; one that stands alone,
-  // or takes its place, from where the last column stood.
+  // is widened or takes its place, from where the last column stood.
   const calm = useReducedMotion()
-  const alone = !!columns[last].alone
   const places = useRef<{ of: string; left: Map<string, number>; alone: boolean; last: number }>(undefined)
   useLayoutEffect(() => {
     const box = panes.current
@@ -655,11 +776,11 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
     const shownNow = [...box.children].filter((el): el is HTMLElement => el instanceof HTMLElement)
     const left = new Map(shownNow.map((el, n) => [columns[whole + n]?.id ?? '', el.offsetLeft + box.offsetLeft]))
     const was = places.current
-    const end = [...left.values()].at(-1) ?? 0
-    places.current = { of: now.href, left, alone, last: end }
-    if (!was || was.of === now.href || calm) return
+    const edgeNow = [...left.values()].at(-1) ?? 0
+    places.current = { of: now.href, left, alone, last: edgeNow }
+    if (!was || (was.of === now.href && was.alone === alone) || calm) return
     const shared = [...left].find(([id]) => was.left.has(id))
-    const turned = alone || was.alone ? was.last - end : 0
+    const turned = alone || was.alone ? was.last - edgeNow : 0
     const d = shared ? (was.left.get(shared[0]) ?? 0) - shared[1] : turned
     if (!d) return
     for (const el of shownNow)
@@ -674,7 +795,10 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
   const walk = keys ? context : null
   const crew = useHasCrew()
   const focused = useFocusedBlock()
-  const before = at > 0 ? columns[at - 1].title : home.label
+  const before = at > 0 && !pinned ? columns[at - 1].title : root.label
+  const foldLabel = widened ? 'fold back' : before
+  const escLabel = waiting ? 'cancel' : foldLabel
+  const again = waiting && `Press ${waiting.letter} again`
   const hints = (): (DeskHint | false)[] => {
     const all: DeskHint = { keys: '?', label: 'keys', onPress: openKeys }
     if (spine !== undefined)
@@ -700,7 +824,7 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
         keys: '⏎',
         label: spot.presses,
         keep: true,
-        ...(now.main && { tone: spot.armed ? 'you' : 'accent' }),
+        tone: spot.armed ?? (now.main ? 'accent' : undefined),
       }
     return [
       !!now.main && press,
@@ -712,7 +836,7 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
           keep: true,
           onPress: () => open(row),
         },
-      { keys: 'esc', label: before, keep: true, onPress: back },
+      { keys: 'esc', label: escLabel, keep: true, onPress: escape },
       (inside ? spot.moves : rows.length > 1) && {
         keys: inside || now.grid ? '←↑↓→' : '↑↓',
         label: 'move',
@@ -720,11 +844,23 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
         onPress: () => step(1),
       },
       !now.main && press,
+      !!waiting?.wait && {
+        keys: waiting.letter,
+        label: waiting.wait.confirm,
+        tone: 'fail',
+        keep: true,
+        onPress: () => pressKey(waiting),
+      },
       !!now.find && { keys: '/', label: now.find.q ? `find: ${now.find.q}` : 'find', onPress: find },
       ...letters
         .filter(k => k.hint && k.label !== spot.presses.toLowerCase())
         .map((k): DeskHint => ({ keys: k.cap ?? k.letter, label: k.label, onPress: () => pressKey(k) })),
-      !!now.acts?.length && { keys: 'space', label: 'actions', keep: true, onPress: actions },
+      (!!now.acts?.length || (!!now.marks && spot.presses !== '')) && {
+        keys: 'space',
+        label: 'actions',
+        keep: true,
+        onPress: actions,
+      },
       all,
     ]
   }
@@ -739,13 +875,15 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
   }, [keys, away, at, now.id])
 
   const spines = [
-    { title: home.label, href: home.href, n: -1 },
+    { title: root.label, href: root.href, n: -1 },
     ...columns.slice(0, whole).map((c, n) => ({ title: c.title, href: c.href, n })),
   ]
   return (
     <section
+      ref={frame}
       aria-label="Columns"
       data-desk
+      data-armed={waits || undefined}
       data-away={away || undefined}
       className="flex min-h-72 min-w-0 flex-1 flex-col gap-2 bg-bg px-3 pt-3 font-mono text-body"
     >
@@ -755,7 +893,7 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
             key={s.n}
             title={s.title}
             href={s.href}
-            cap={!inside && s.n === at - 1}
+            cap={pinned ? s.n === -1 : !inside && s.n === at - 1}
             closing={closing(s.n)}
             dims={{
               ...dims(s.n),
@@ -769,7 +907,9 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
               },
             }}
             onOpen={() => {
-              if (keys) onGo(s.href, s.n === at - 1)
+              if (!keys) return
+              if (pinned && s.n === -1) backToPin(pinned)
+              else onGo(s.href, s.n === at - 1)
             }}
           />
         ))}
@@ -782,6 +922,7 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
               <Pane
                 key={c.id}
                 column={c}
+                marks={marks}
                 role={record ? 'record' : lists}
                 hot={n === at && spine === undefined}
                 keep={keys}
@@ -801,9 +942,11 @@ export function Columns({ columns, at, home, picks, onPick, onShow, onGo, keys =
       </div>
       <DeskFooter
         block={other ? focused.name : now.name}
-        keys={walk?.on ? [...shown.filter(h => h.keys !== 'esc'), walkEsc(walk)] : shown}
+        keys={walk?.on && !waiting ? [...shown.filter(h => h.keys !== 'esc'), walkEsc(walk)] : shown}
         mark={walk ? walkHint(walk) : undefined}
         echo={keys ? echo : undefined}
+        say={again ? { text: again, tone: 'fail' } : undefined}
+        again={again}
         onKeys={openKeys}
       />
       {menu && (

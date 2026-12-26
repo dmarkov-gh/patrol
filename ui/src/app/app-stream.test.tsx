@@ -93,7 +93,8 @@ describe('the Issues page on the live stream', () => {
     const { Component, Profiler, createElement } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { App } = await import('./app-shell')
-    await import('../pages/steward/page')
+    // eslint-disable-next-line import-x/no-restricted-paths -- a preload names the module React.lazy imports
+    await import('../features/issues/page')
     const { testBoard } = await import('../fixtures/test-board')
     const [src] = FakeSource.all
 

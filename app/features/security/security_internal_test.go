@@ -18,8 +18,18 @@ import (
 
 // fakeHost records what the module tells the task's owner.
 type fakeHost struct {
-	mu   sync.Mutex
-	told []string
+	mu     sync.Mutex
+	told   []string
+	checks int // CheckConfigFile calls
+}
+
+func (h *fakeHost) CheckConfigFile(context.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	h.checks++
+
+	return nil
 }
 
 func (h *fakeHost) Store(string) *sdk.Store {
@@ -116,8 +126,8 @@ func TestApplyProposalFromThePage(t *testing.T) {
 	}
 
 	b, _ := os.ReadFile(filepath.Join(root, "settings.json"))
-	if told := h.said(); string(b) != `{"a":1}` || len(told) != 1 {
-		t.Fatalf("file %q, told %v", b, told)
+	if told := h.said(); string(b) != `{"a":1}` || len(told) != 1 || h.checks != 1 {
+		t.Fatalf("file %q, told %v, %d config checks", b, told, h.checks)
 	}
 
 	got, _ := s.d.Proposals.Get(t.Context(), pr.ID)

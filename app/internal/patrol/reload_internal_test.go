@@ -18,6 +18,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	gitlabfeature "patrol/features/gitlab"
+	osfeature "patrol/features/os"
 	"patrol/internal/area"
 	"patrol/internal/awake"
 	"patrol/internal/bus"
@@ -509,7 +511,7 @@ func TestReloadRunsAndAwaitsReleaseRefresh(t *testing.T) {
 	noErr(t, p.sched.Add(dispatch.JobMRFlows, func() time.Duration { return time.Hour }, func(context.Context) error {
 		mrs.Add(1)
 		<-letMRs
-		p.releasesForMerged([]mrwatch.MR{{State: mrwatch.StateMerged}})
+		gitlabfeature.New(p, gitlabfeature.Config{}).ReleasesForMerged([]mrwatch.MR{{State: mrwatch.StateMerged}})
 
 		return nil
 	}))
@@ -526,7 +528,7 @@ func TestReloadRunsAndAwaitsReleaseRefresh(t *testing.T) {
 
 	testkit.Eventually(t, "the reload waits past the job hold", func() bool { return reloadAction(p).Detail == "waiting for runner/land #7" })
 
-	if err := p.releaseCommand(t.Context(), "stage", []string{autoRebaseURL("6")}); err == nil {
+	if err := p.releaseCommand(t.Context(), "stage", []string{"https://gl.test/g/x/-/merge_requests/6"}); err == nil {
 		t.Fatal("stage without a deploy job returned nil")
 	}
 
@@ -1696,8 +1698,18 @@ func TestExecRunDropsAwake(t *testing.T) {
 
 	defer keeper.Hold()()
 
+	var moduleDropped atomic.Bool
+
+	m := osfeature.New(p, osfeature.Config{}).Module()
+	m.Drop = func() func() {
+		moduleDropped.Store(true)
+
+		return func() { moduleDropped.Store(false) }
+	}
+	p.Use(m)
+
 	p.execFn = func(string, []string, []string) error {
-		if held.Load() {
+		if held.Load() || !moduleDropped.Load() {
 			t.Error("held at the exec")
 		}
 
@@ -1706,8 +1718,16 @@ func TestExecRunDropsAwake(t *testing.T) {
 
 	_ = p.execRun(t.Context())
 
-	if !held.Load() {
+	if !held.Load() || moduleDropped.Load() {
 		t.Fatal("not held after the failed exec")
+	}
+
+	p.runner.DropAwake()
+
+	_ = p.execRun(t.Context())
+
+	if held.Load() {
+		t.Fatal("a failed exec in Low Power Mode took the hold back")
 	}
 }
 
@@ -2017,8 +2037,25 @@ func TestBuiltByRunningCommit(t *testing.T) {
 
 	p.buildRev = later
 
-	if !p.runsLanded(ctx, &tracker.Item{SHA: base}) {
-		t.Fatal("a build of the later commit lacks its ancestor")
+	// A short sha, as a land stores it: proc caches only full ones.
+	host := proc.From(ctx)
+	calls := 0
+
+	defer host.TraceGit(func(_ string, args []string) {
+		if args[0] == "merge-base" {
+			calls++
+		}
+	})()
+
+	hctx := proc.With(ctx, host)
+	for range 2 {
+		if !p.runsLanded(hctx, &tracker.Item{SHA: base[:10]}) {
+			t.Fatal("a build of the later commit lacks its ancestor")
+		}
+	}
+
+	if calls != 1 {
+		t.Fatalf("asked git %d times for one commit and build", calls)
 	}
 
 	id := landBreakage(t, p, issueflow.LocalSHAPrefix+"abc")

@@ -23,7 +23,7 @@ import { jiraGroups, ledEpicRows, openEpicRows, queueRows } from './tasks'
 
 import type { Board, DeskGroup, DeskItem, DeskViewRows, MRRow, ReleaseRow, RolloutRow, TaskRow, Tone } from '../../sdk'
 
-export type DeskView = 'jira' | 'local' | 'research' | 'runs'
+export type DeskView = 'jira' | 'local' | 'research' | 'log'
 
 type DeskKind = 'task' | 'queue' | 'epic' | 'chat' | 'mr' | 'release' | 'rollout' | 'research' | 'run'
 
@@ -221,9 +221,13 @@ const researchRows = (b: Board, q: string): Groups => [
 function runRows(b: Board, q: string): Groups {
   const runs = leaderRuns(b, FOREMAN).filter(r => match(q, r.item.ref, r.item.title, r.item.state))
   const rollouts = b.rollouts
-    .filter(r => match(q, r.service, r.env, r.ref, r.key, r.status))
-    .map(r => ({ item: rolloutItem(r), ended: r.status === 'done' || r.status === 'stopped' }))
-  return runGroups<TaskItem>([...rollouts, ...runs])
+    .map(r => ({
+      r,
+      item: { ...rolloutItem(r), ref: 'deploy', title: `${r.service} · ${r.env} ${r.ref}`, log: true },
+      ended: r.status === 'done' || r.status === 'stopped',
+    }))
+    .filter(({ r, item }) => match(q, item.ref, item.title, item.state, r.key, r.status))
+  return runGroups<TaskItem>([...rollouts, ...runs], 'running and planned')
 }
 
 // The desk's left views, each with its groups in order, how many of its rows wait for the user and how many it holds.
@@ -231,7 +235,7 @@ export const deskViews = (b: Board, q: string): Record<DeskView, DeskViewRows<Ta
   jira: viewRows(jiraRows(b, q)),
   local: viewRows(localRows(b, q)),
   research: viewRows(researchRows(b, q)),
-  runs: viewRows(runRows(b, q)),
+  log: viewRows(runRows(b, q)),
 })
 
 export type EpicPane = { epic: TaskItem; done: number; work: number; total: number; rows: TaskItem[] }

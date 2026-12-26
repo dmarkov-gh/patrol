@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"patrol/sdk"
@@ -17,6 +19,8 @@ import (
 	"patrol/sdk/journal"
 	"patrol/sdk/preview"
 	"patrol/sdk/proposal"
+	"patrol/sdk/selfrelease"
+	sdksession "patrol/sdk/session"
 	"patrol/sdk/store"
 	"patrol/sdk/tracker"
 )
@@ -32,6 +36,8 @@ const (
 	agentReviewer   = "reviewer"
 	agentDesigner   = "designer"
 	agentSupervisor = "supervisor"
+	agentDeputy     = "deputy"
+	agentEditor     = "editor"
 	// subUnblocks hears an issue landing, which unblocks the issues after it, and settling; keyTo is the item.state key.
 	subUnblocks = "unblocks"
 	keyTo       = "to"
@@ -52,9 +58,9 @@ func Row() sdk.Entry {
 		Icon:  sdk.IconHardHat,
 		Needs: []string{"net", "claude", "store"},
 		Publishes: append(sdk.Kinds(append([]string{"issues.pruned", "patrol.main-checked", kindPulls, kindPullLanded,
-			tracker.EventDeputyLevel, tracker.EventDeputyTold, tracker.EventDeputyStanding,
-			tracker.EventDeputyVerdict}, releaseKinds()...)...),
-			sdk.Publish{Kind: tracker.EventPrepared, Keys: []string{"step", "outcome"}}),
+			tracker.EventDeputyLevel, tracker.EventDeputyTold, tracker.EventDeputyVerdict}, releaseKinds()...)...),
+			sdk.Publish{Kind: tracker.EventPrepared, Keys: []string{"step", "outcome"}},
+			sdk.Publish{Kind: tracker.EventDeputySummary, Keys: []string{"state"}}),
 		Hears: []sdk.Hear{{Kind: tracker.EventState, Match: []string{keyTo}, By: subUnblocks},
 			{Kind: tracker.EventAsked, By: subDeputyAsk}, {Kind: tracker.EventDeputyLevel, By: subDeputyLevel},
 			{Kind: tracker.EventAnswered, By: subDeputyAnswer}},
@@ -68,6 +74,7 @@ func Row() sdk.Entry {
 			{Name: "board", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 			{Name: "groups", Every: 6 * time.Hour, Timeout: 5 * time.Minute},
 			{Name: "health", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
+			{Name: "load", Every: 24 * time.Hour, Timeout: time.Minute},
 		},
 		Deep:     72 * time.Hour,
 		Route:    Name,
@@ -201,17 +208,23 @@ func controls() []sdk.Control {
 		{Name: "delete", Does: "erases a closed issue and its files", Page: []string{CmdDelete}, Who: []string{user}},
 		{Name: "deputy", Does: "sets which asks the deputy answers: off, 1, 2 or 3", Page: []string{CmdDeputy}, Who: []string{user}},
 		{
-			Name: "deputy-lists", Does: "adds and drops the deputy's standing decisions",
-			Page: []string{CmdDeputyStandingAdd, CmdDeputyStandingDrop},
+			Name: "deputy-summary", Does: "asks for a summary of what happened since the last one you read, and marks one read",
+			Page: []string{CmdDeputySummary, CmdDeputySummaryRead},
 			Who:  []string{user},
+		},
+		{
+			Name: "deputy-mine", Does: "keeps a question for you to answer: the deputy neither judges nor answers it",
+			Page: []string{CmdDeputyMine}, Who: []string{user},
 		},
 	}
 }
 
-// The commands of the deputy's standing decisions: `deputy-standing-add -- TEXT` and `deputy-standing-drop ID`.
+// The commands of the deputy's summaries, `deputy-summary` and `deputy-summary-read ID`, and `deputy-mine ID`, which keeps
+// the ask ID for the user.
 const (
-	CmdDeputyStandingAdd  = "deputy-standing-add"
-	CmdDeputyStandingDrop = "deputy-standing-drop"
+	CmdDeputyMine        = "deputy-mine"
+	CmdDeputySummary     = "deputy-summary"
+	CmdDeputySummaryRead = "deputy-summary-read"
 )
 
 // The issue commands, `issue-close ID -- TEXT` and the like, `pull-take NUMBER`, which files a pull request,
@@ -237,11 +250,15 @@ const (
 const (
 	classIssues    = "issues"
 	classItemDirs  = "item-dirs"
+	classItemShots = "item-shots"
 	classWorktrees = "issue-worktrees"
 	classPreviews  = "preview-files"
 	classProposals = "proposals"
 	classScratch   = "steward-scratch"
 )
+
+// shotKeep is how long a settled issue keeps its step screenshots.
+const shotKeep = 48 * time.Hour
 
 // scratch are the steward sessions' loose files in issues and the check logs of main in issues/flaky.
 func scratch() []string {
@@ -257,24 +274,29 @@ type Host interface {
 	tracker.Items
 	area.Chats
 	issues.Service
+	selfrelease.Host
+	sdksession.Headless
 }
 
-// Config is what the module reads of the site: Work is the card dir, IssueKeep the age from which a settled issue goes.
+// Config is what the module reads of the site: Work is the card dir, Root patrol's checkout, IssueKeep the age from which
+// a settled issue goes.
 type Config struct {
-	Work      string
-	IssueKeep time.Duration
+	Work, Root string
+	IssueKeep  time.Duration
 }
 
 // Issues is the module over h.
 type Issues struct {
 	h Host
 	c Config
+	// releasing is set while a release of patrol's main runs, writingText while editor writes a release text.
+	releasing, writingText atomic.Bool
+	// gh reads the pull requests; tests replace it.
+	gh selfrelease.Runner
 }
 
 // New is the module over h.
-func New(h Host, c Config) *Issues { return &Issues{h: h, c: c} }
-
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
+func New(h Host, c Config) *Issues { return &Issues{h: h, c: c, gh: selfrelease.GH} }
 
 func commands() []sdk.Command {
 	id, text := sdk.Field("id", sdk.ArgID), sdk.Field("text", sdk.ArgText)
@@ -292,7 +314,8 @@ func commands() []sdk.Command {
 		sdk.PageCommand(CmdRelease, sdk.Field("version", sdk.ArgVersion), sdk.Field("notes", sdk.ArgLine).Opt()),
 		sdk.PageCommand(CmdReleaseText),
 		sdk.PageCommand(CmdDeputy, sdk.Enum("level", "off", "1", "2", "3")),
-		sdk.PageCommand(CmdDeputyStandingAdd, text), sdk.PageCommand(CmdDeputyStandingDrop, id),
+		sdk.PageCommand(CmdDeputySummary), sdk.PageCommand(CmdDeputySummaryRead, id),
+		sdk.PageCommand(CmdDeputyMine, id),
 	}
 }
 
@@ -310,7 +333,7 @@ const keyRelease = "patrol_release"
 const (
 	keyPulls       = "patrol_pulls"
 	kindPulls      = "patrol.pulls"
-	kindPullLanded = "patrol.pull-landed"
+	kindPullLanded = tracker.EventPullLanded
 )
 
 // releaseKinds are the events of a release of patrol's main and of its text.
@@ -324,28 +347,31 @@ func releaseKinds() []string {
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
-			job(&sdk.JobSpec{ID: JobIssuePrune, Rank: 160, Class: sdk.JobClassLocal,
+			{ID: JobIssuePrune, Rank: 160, Class: sdk.JobClassLocal,
 				Every: 10 * time.Minute, Timeout: 30 * time.Second,
 				Label: "Issue prune",
 				Does: []string{"prunes closed issues", "removes orphan item dirs", "removes orphan lane previews", "drops settled proposals",
-					"removes old steward scratch"}}),
-			job(&sdk.JobSpec{ID: JobReleaseCheck, Rank: 165, Class: sdk.JobClassLocal,
+					"removes old steward scratch", "removes closed issues' old shots"}},
+			{ID: JobReleaseCheck, Rank: 165, Class: sdk.JobClassLocal,
 				Every: time.Minute, Timeout: time.Minute,
 				Label: "Release check",
 				Does: []string{"reads a pushed release's check", "records its GitHub state", "creates the GitHub Release",
-					"closes released pull requests"}}),
-			job(&sdk.JobSpec{ID: JobPulls, Rank: 166, Class: sdk.JobClassLocal,
+					"closes released pull requests"}},
+			{ID: JobPulls, Rank: 166, Class: sdk.JobClassLocal,
 				Every: 5 * time.Minute, Timeout: time.Minute,
 				Label: "Pulls check",
-				Does:  []string{"reads open pull requests", "reads each head's check"}}),
-			job(&sdk.JobSpec{ID: JobDeputy, Rank: 167, Class: sdk.JobClassLocal,
+				Does:  []string{"reads open pull requests", "reads each head's check"}},
+			{ID: JobDeputy, Rank: 167, Class: sdk.JobClassLocal,
 				Every: 5 * time.Minute, Timeout: time.Minute,
 				Label: "Deputy",
-				Does:  []string{"has approvers judge asks", "answers by rule or verdict", "retries a stalled step", "leaves the rest to the user"}}),
+				Does: []string{"has approvers judge asks", "answers by rule or verdict", "retries a stalled step", "leaves the rest to the user",
+					"writes a summary after a break"}},
 		},
 		Sections: []sdk.BoardSection{
-			{Key: keyRelease, Routes: []string{sdk.AllRoutes}, Kinds: append(releaseKinds(), kindItems)},
-			{Key: keyPulls, Routes: []string{Name}, Kinds: []string{kindPulls, kindPullLanded, kindItems}},
+			{Key: keyRelease, Routes: []string{sdk.AllRoutes}, Kinds: append(releaseKinds(), kindItems),
+				View: (*PatrolRelease)(nil)},
+			{Key: keyPulls, Routes: []string{Name}, Kinds: []string{kindPulls, kindPullLanded, kindItems},
+				View: []PatrolPull(nil)},
 			{Key: keyDeputy, Routes: []string{Name}, Kinds: []string{"deputy.*", kindItems}},
 		},
 		Reclaim: []sdk.Reclaim{
@@ -354,6 +380,7 @@ func Declaration() sdk.Module {
 					"item_slot_wait", "item_decision", "item_land_wait", "item_land", "item_land_batch", "item_flight", "item_pull", "land_intent",
 					"step_retry", "step_cut", "item_failure", "item_failed_run", "main_filed", "make_pass", "item_sweep"}}},
 			{Class: classItemDirs, What: "item dirs with no item row", Owns: sdk.Owned{Entries: []string{"shared/items"}}},
+			{Class: classItemShots, What: "step screenshots of issues closed past their keep", Settled: true},
 			{Class: classWorktrees, What: "worktrees and branches of gone or settled issues", Owns: sdk.Owned{Entries: []string{"issues/lanes"}}},
 			{Class: classPreviews, What: "preview logs and locks with no worktree dir",
 				Owns: sdk.Owned{Entries: []string{".run/steward"}}},
@@ -362,8 +389,8 @@ func Declaration() sdk.Module {
 			{Class: classScratch, What: "loose files of the steward's sessions in issues and old check logs in issues/flaky, past their keep",
 				Owns: sdk.Owned{Entries: scratch()}},
 		},
-		Keeps: sdk.Owned{Tables: []string{"land_batch", "notice", "unsent", "step_sleep", "deputy_level", "deputy_standing",
-			"deputy_told", "deputy_verdict", "board_finding", "board_figure"},
+		Keeps: sdk.Owned{Tables: []string{"land_batch", "notice", "unsent", "step_sleep", "deputy_level",
+			"deputy_told", "deputy_verdict", "deputy_summary", "user_presence", "board_finding", "board_figure"},
 			Entries: []string{"issues", "issues/.claude", "issues/.DS_Store", "issues/main", "issues/main.lock", "issues/flaky",
 				"issues/batch", "issues/idle"}},
 		Subscriptions: []sdk.Subscription{{Name: subUnblocks, Kind: tracker.EventState,
@@ -380,6 +407,7 @@ func Declaration() sdk.Module {
 const (
 	TargetTriage = "issues.triage"
 	TargetReview = "issues.review"
+	TargetDeputy = "issues.deputy"
 )
 
 func targets() []sdk.Target {
@@ -392,6 +420,10 @@ func targets() []sdk.Target {
 		{ID: TargetReview, Title: "Issue review", Repos: sdk.ReposNone, Lifecycle: sdk.LifecycleStanding,
 			Does:    "The reviewer reads it when it reviews the code of a patrol issue: it changes what it flags",
 			Readers: []sdk.TargetReader{{Agent: agentReviewer, Kind: tracker.KindIssue, Step: sdk.StepReview}}},
+		{ID: TargetDeputy, Title: "Deputy rules", Repos: sdk.ReposNone, Lifecycle: sdk.LifecycleStanding,
+			Does: "The deputy reads it on each ask it has judged and passes it to the approvers it calls: it binds their " +
+				"verdicts; answers by rule alone do not read it",
+			Readers: []sdk.TargetReader{{Agent: agentDeputy}}},
 	}
 }
 
@@ -402,8 +434,8 @@ func (i *Issues) Module() sdk.Module {
 
 	runs := map[string]func(context.Context) error{
 		JobIssuePrune:   func(ctx context.Context) error { return i.h.Prune(ctx, Name) },
-		JobReleaseCheck: i.h.CheckRelease,
-		JobPulls:        i.h.CheckPulls,
+		JobReleaseCheck: i.checkRelease,
+		JobPulls:        i.checkPulls,
 		JobDeputy:       i.h.DeputyPass,
 	}
 
@@ -427,6 +459,15 @@ func (i *Issues) Module() sdk.Module {
 		}
 	}
 
+	for k := range m.Sections {
+		switch m.Sections[k].Key {
+		case keyRelease:
+			m.Sections[k].Build = i.releaseBlock
+		case keyPulls:
+			m.Sections[k].Build = i.pullsBlock
+		}
+	}
+
 	i.classes(m.Reclaim)
 
 	return m
@@ -445,40 +486,44 @@ func (i *Issues) run(ctx context.Context, name, arg string) error {
 	case CmdDelete:
 		return i.after(i.h.DeleteIssue(ctx, arg), sdk.JobItemSteps)
 	case CmdPullTake:
-		return i.after(i.h.TakePull(ctx, arg), sdk.JobItemSteps)
+		return i.after(i.takePull(ctx, arg), sdk.JobItemSteps)
 	case CmdSketch, CmdWorktreeChat:
 		return i.after(i.h.AgentLaunch(ctx, name, arg), sdk.JobSessionUpkeep, sdk.JobWorkspacesDock)
 	case CmdRelease:
 		tag, notes, _ := strings.Cut(strings.TrimSpace(arg), " ")
 
-		return i.h.Release(ctx, tag, notes)
+		return i.release(ctx, tag, notes)
 	case CmdReleaseText:
-		return i.h.WriteReleaseText(ctx)
+		return i.writeReleaseText(ctx)
 	case CmdDeputy:
 		return i.after(i.h.SetDeputyLevel(ctx, arg), sdk.JobItemSteps)
-	case CmdDeputyStandingAdd, CmdDeputyStandingDrop:
-		return i.after(i.deputyList(ctx, name, arg), JobDeputy)
+	case CmdDeputySummary:
+		return i.h.AskDeputySummary(ctx)
+	case CmdDeputySummaryRead, CmdDeputyMine:
+		id, err := deputyID(arg)
+		if err != nil {
+			return err
+		}
+
+		if name == CmdDeputyMine {
+			return i.h.TakeAsk(ctx, id)
+		}
+
+		return i.h.ReadDeputySummary(ctx, id)
 	}
 
 	return i.after(i.h.IssueCommand(ctx, name, arg), sdk.JobSessionUpkeep, sdk.JobWorkspacesDock, sdk.JobItemSteps)
 }
 
-var errDeputyArg = errors.New("bad argument")
+var errBadArg = errors.New("bad argument")
 
-// deputyList runs a change of the deputy's standing decisions: `-- TEXT` or `ID`.
-func (i *Issues) deputyList(ctx context.Context, name, arg string) error {
-	if name == CmdDeputyStandingAdd {
-		_, text, _ := strings.Cut(" "+arg, " -- ")
-
-		return i.h.AddDeputyStanding(ctx, strings.TrimSpace(text))
-	}
-
+func deputyID(arg string) (int64, error) {
 	id, err := strconv.ParseInt(strings.TrimSpace(arg), 10, 64)
 	if err != nil {
-		return fmt.Errorf("%w %q: %w", errDeputyArg, arg, err)
+		return 0, fmt.Errorf("%w %q: %w", errBadArg, arg, err)
 	}
 
-	return i.h.DropDeputyStanding(ctx, id)
+	return id, nil
 }
 
 func (i *Issues) after(err error, jobs ...string) error {
@@ -545,8 +590,28 @@ func (i *Issues) classes(rec []sdk.Reclaim) {
 		return sdk.SweepText(n, "orphan lane preview files"), err
 	}
 
+	i.shotClass(byClass[classItemShots])
 	i.proposalClass(byClass[classProposals])
 	i.scratchClass(byClass[classScratch])
+}
+
+func (i *Issues) shotClass(c *sdk.Reclaim) {
+	c.Keep = shotKeep
+	c.Held = func(ctx context.Context, now time.Time, keep time.Duration) (sdk.Held, error) {
+		ids, err := i.h.Tracker().ShotDirs(ctx, i.c.Work, settledCutoff(now, keep))
+		dirs := i.itemDirs(ids)
+
+		for k := range dirs {
+			dirs[k] = filepath.Join(dirs[k], "shots")
+		}
+
+		return held(ctx, dirs), err
+	}
+	c.Drop = func(ctx context.Context, now time.Time, keep time.Duration) (string, error) {
+		ids, err := i.h.Tracker().PruneShots(ctx, i.c.Work, settledCutoff(now, keep))
+
+		return sdk.SweepText(len(ids), "closed issues' shot dirs"), err
+	}
 }
 
 func (i *Issues) proposalClass(c *sdk.Reclaim) {

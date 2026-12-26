@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { TaskDesk } from './desk'
 import { deskViews, epicPanes, startable } from './desk-rows'
 import { Foreman } from './foreman'
-import { BoardFixture, mrAnchor, TaskFixture } from '../../sdk'
+import { BoardFixture, mrAnchor, setFold, TaskFixture } from '../../sdk'
 import { stubLayout, testArea, testBoard } from '../../sdk/testing'
 
 import type { DeskView } from './desk-rows'
@@ -217,8 +217,22 @@ const BOARD = testBoard({
       busy: 0,
       cards: [],
       next: [
-        { kind: 'job', name: 'stuck tasks', does: 'Looks for a task that stopped moving', at: ahead(12) },
-        { kind: 'deep', name: 'deep pass', does: 'Reads its zone', at: ahead(90) },
+        {
+          kind: 'job',
+          name: 'stuck tasks',
+          does: 'Looks for a task that stopped moving',
+          at: ahead(12),
+          start: ahead(-60),
+          ended: ahead(-59),
+        },
+        {
+          kind: 'deep',
+          name: 'deep pass',
+          does: 'Reads its zone',
+          at: ahead(90),
+          start: ahead(-130),
+          ended: ahead(-120),
+        },
       ],
     },
   ],
@@ -255,6 +269,30 @@ const desk = (b: Board, data = DATA) => (
   </BoardFixture.Provider>
 )
 
+it('draws the MR events in the Banter column, Tab and ↓ walking its turns', async () => {
+  onTestFinished(() => history.replaceState(null, '', '/'))
+  history.replaceState(null, '', '/#/tasks/banter')
+  const events = ['tools!7 merged', 'tools!7 opened'].map((body, n) => ({ key: body, at: NOW - n, lead: null, body }))
+  render(
+    <BoardFixture.Provider value={BOARD}>
+      <TaskFixture.Provider value={DATA}>
+        <TaskDesk q="" setQ={() => {}} events={events} />
+      </TaskFixture.Provider>
+    </BoardFixture.Provider>,
+  )
+  const turns = (await screen.findByText('tools!7 merged')).closest('ul')?.children ?? []
+  // jsdom lays nothing out: the turns stand one under another.
+  Array.from(turns).forEach((li, n) =>
+    vi.spyOn(li, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100 + n * 50, 300, 40)),
+  )
+  const field = document.querySelector<HTMLTextAreaElement>('[data-banter] textarea')
+  field?.focus()
+  fireEvent.keyDown(field ?? document.body, { key: 'Tab', code: 'Tab' })
+  expect(document.activeElement?.textContent).toContain('tools!7 merged')
+  press('ArrowDown', { key: 'ArrowDown' })
+  expect(document.activeElement?.textContent).toContain('tools!7 opened')
+})
+
 describe('the desk views', () => {
   const views = deskViews(BOARD, '')
   const refs = (view: DeskView) => Object.fromEntries(views[view].groups.map(g => [g.id, g.rows.map(r => r.ref)]))
@@ -267,14 +305,27 @@ describe('the desk views', () => {
     })
     expect(refs('local')).toMatchObject({ yours: ['tools!7'], work: ['NOTASK-3'], chats: ['chat-12', 'chat-13'] })
     expect(refs('research')).toEqual({ research: ['gate-split'] })
-    const runs = views.runs.groups.map(g => [g.id, g.rows.map(r => r.title)])
-    expect(runs).toEqual([
-      ['soon', ['stuck tasks', 'stage v1.2.2', 'deep pass']],
-      ['results', ['stage v1.2.1', 'Every task moves.']],
+    const log = views.log.groups.map(g => [g.id, g.rows.map(r => [r.ref, r.title, r.state])])
+    expect(log).toEqual([
+      [
+        'next',
+        [
+          ['check', 'Looks for a task that stopped moving', expect.stringMatching(/^last /)],
+          ['deploy', 'gate · stage v1.2.2', 'checking 30m'],
+          ['deep pass', 'Reads its zone', 'when due'],
+        ],
+      ],
+      [
+        'done',
+        [
+          ['deploy', 'gate · stage v1.2.1', 'checked'],
+          ['deep pass', 'Every task moves.', 'no action'],
+        ],
+      ],
     ])
   })
 
-  it.each(['jira', 'local', 'research', 'runs'] as const)('count the rows of %s that wait for the user', view => {
+  it.each(['jira', 'local', 'research', 'log'] as const)('count the rows of %s that wait for the user', view => {
     const rows = views[view].groups.flatMap(g => g.rows)
     expect(views[view].yours).toBe(rows.filter(r => r.yours).length)
     expect(new Set(rows.map(r => r.key)).size).toBe(rows.length)
@@ -285,6 +336,22 @@ describe('the desk views', () => {
     const twins = { ...first, tasks: [EPIC, { ...EPIC, key: 'DEMO-201' }] }
     const panes = epicPanes({ ...BOARD, groups: [twins, ...groups] }, '')
     expect(new Set(panes.flatMap(p => p.rows.map(r => r.key))).size).toBe(12)
+  })
+})
+
+describe('the health key', () => {
+  it('leaves h to a focused Next item, which drops it', async () => {
+    const health = { figures: [], findings: [] }
+    const b = { ...BOARD, areas: [testArea('foreman', { health })] }
+    const items = [{ id: 51, kind: 'plain', text: 'check the logs', state: 'open' }] as const
+    render(desk(b, { ...DATA, detail: DATA.detail && { ...DATA.detail, items: [...items], can_edit_items: true } }))
+    setFold('t-next', true)
+    const row = screen.getByRole('button', { name: /^Health/ })
+    const drop = await screen.findByRole('button', { name: 'Drop: check the logs' })
+    drop.focus()
+    press('KeyH')
+    await waitFor(() => expect(posts('/patrol/task-item-drop')).toHaveLength(1))
+    expect(row.getAttribute('aria-pressed')).toBe('false')
   })
 })
 
@@ -413,7 +480,7 @@ describe('the desk keys', () => {
     expect([items.at(0)?.label, items.at(-1)?.label]).toEqual(['Ship', 'Stop'])
     const own = items.filter(x => /^[adejknotvwxz]$/.test(x.letter ?? ''))
     expect(own).toEqual([
-      { letter: 'o', label: 'Open details' },
+      { letter: 'o', label: 'Widen' },
       { letter: 't', label: 'Terminal' },
       { letter: 'd', label: 'Diff' },
       { letter: 'x', label: 'Stop' },
@@ -424,6 +491,20 @@ describe('the desk keys', () => {
     fireEvent.keyDown(menu, { key: 'Enter', code: 'Enter' })
     expect(screen.getByLabelText('Confirm: Ship it?')).toBeTruthy()
     expect(posts('/patrol/api/part/')).toHaveLength(0)
+  })
+
+  it('stops the task from its head on the second key press', async () => {
+    const groups = BOARD.groups.map(g => ({
+      ...g,
+      tasks: g.tasks.map(t => (t.key === 'DEMO-101' ? { ...t, can: { stop: true } } : t)),
+    }))
+    const tasks = BOARD.tasks.map(t => ({ ...t, can: { stop: true } }))
+    render(desk({ ...BOARD, groups, tasks }))
+    const head = within(document.querySelector<HTMLElement>('[data-desk-detail]') ?? document.body)
+    fireEvent.click(head.getByRole('button', { name: /Stop/ }))
+    expect(posts('/patrol/stop')).toHaveLength(0)
+    fireEvent.click(head.getByRole('button', { name: 'Confirm: Stop work on this task?' }))
+    await waitFor(() => expect(posts('/patrol/stop')).toHaveLength(1))
   })
 
   it('ship a part on the Enter after its confirm, past a proposed file above it', async () => {
@@ -539,6 +620,29 @@ describe('the desk keys', () => {
     )
   })
 
+  const openDeep = { ...RUN, id: 33, ended: undefined, result: '', output: { result: '', report: '' } }
+
+  it.each([
+    ['deep pass queued', { deep_due: true, runs: [RUN] }, 'next:foreman:deep:deep pass'],
+    ['deep pass running', { runs: [openDeep] }, 'next:foreman:deep:deep pass'],
+  ])('turn Deep pass off with %s', (why, card, key) => {
+    render(desk({ ...BOARD, areas: [testArea('foreman', card)] }))
+    press('BracketLeft')
+    while (picked() !== key) press('ArrowDown')
+    press('Space')
+    const item = within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Deep pass' })
+    expect(document.getElementById(item.getAttribute('aria-describedby') ?? '')?.textContent).toBe(why)
+  })
+
+  it('speak of a running run in the present tense', () => {
+    render(desk({ ...BOARD, areas: [testArea('foreman', { runs: [openDeep] })] }))
+    press('BracketLeft')
+    while (picked() !== 'run:33') press('ArrowDown')
+    expect(document.querySelector('[data-desk-detail]')?.textContent).toContain(
+      'What Foreman is looking for in everything it owns.',
+    )
+  })
+
   it('keep the record tab for the next visit', () => {
     const tab = () =>
       within(screen.getByLabelText('Record')).getByRole('button', { name: 'activity' }).getAttribute('aria-pressed')
@@ -584,14 +688,65 @@ describe('the desk keys', () => {
     }
   })
 
-  it('switches the jira grouping inside its tab', () => {
+  it.each([
+    ['tasks-chats', 'local', 'chat:chat-12', BOARD],
+    ['tasks-loose', 'local', 'mr:' + LOOSE_MR.url, { ...BOARD, mrs: [{ ...LOOSE_MR, tone: 'work' as const }] }],
+    ['tasks-research', 'research', 'research:gate-split', BOARD],
+    [
+      'tasks-progress',
+      'jira',
+      'task:DEMO-106',
+      {
+        ...BOARD,
+        groups: BOARD.groups.map(g =>
+          g.name === 'In Progress' ? { ...g, tasks: [...g.tasks, row('DEMO-106', { stage: 'parts' })] } : g,
+        ),
+      },
+    ],
+    ['tasks-g-To%20Do', 'jira', 'task:DEMO-110', BOARD],
+    ['tasks-chats', 'local', 'mr:' + LOOSE_MR.url, { ...BOARD, chats: [] }],
+    ['tasks-g-Gone', 'jira', 'task:DEMO-101', BOARD],
+    [
+      'sh-board-work',
+      'jira',
+      'task:DEMO-106',
+      {
+        ...BOARD,
+        groups: BOARD.groups.map(g =>
+          g.name === 'In Progress' ? { ...g, tasks: [...g.tasks, row('DEMO-106', { stage: 'parts' })] } : g,
+        ),
+      },
+    ],
+    [
+      'sh-board-work',
+      'local',
+      'task:NOTASK-1',
+      { ...BOARD, groups: [{ name: 'In Progress', open: true, tasks: [row('NOTASK-1', { stage: 'parts' })] }] },
+    ],
+  ])('picks on %s the row of its list, else the first of the view', async (anchor, view, key, board) => {
+    localStorage.setItem('patrol:desk:view', '"log"')
+    location.hash = '#/tasks#' + anchor
+    try {
+      render(desk(board))
+      await waitFor(() => expect(picked()).toBe(key))
+      expect(localStorage.getItem('patrol:desk:view')).toBe(`"${view}"`)
+    } finally {
+      cleanup()
+      location.hash = ''
+    }
+  })
+
+  it('switches the jira grouping under its tab, and on no other one', () => {
     localStorage.setItem('patrol:desk:view', '"local"')
     render(desk(BOARD))
-    const views = within(screen.getByLabelText('Views'))
-    fireEvent.click(views.getByRole('button', { name: 'epics' }))
+    press('KeyE')
+    expect(localStorage.getItem('patrol:desk:view')).toBe('"local"')
+    expect(screen.queryByRole('group', { name: 'jira modes' })).toBeNull()
+    fireEvent.click(within(screen.getByLabelText('Views')).getByRole('button', { name: /^jira/ }))
+    const epics = () => within(screen.getByRole('group', { name: 'jira modes' })).getByRole('button', { name: 'epics' })
+    fireEvent.click(epics())
     expect(onEpics()).toBe(true)
-    expect(views.getByRole('button', { name: 'epics' }).getAttribute('aria-pressed')).toBe('true')
-    expect(localStorage.getItem('patrol:desk:view')).toBe('"jira"')
+    expect(epics().getAttribute('aria-pressed')).toBe('true')
     expect(localStorage.getItem('patrol:desk:epics')).toBe('true')
     press('KeyE')
     expect(onEpics()).toBe(false)
@@ -619,6 +774,20 @@ describe('the desk keys', () => {
       '/task-new',
       'Repos chat',
     ])
+  })
+
+  it('leave Tab and Enter of New issue in the launcher to its text', () => {
+    render(desk(BOARD))
+    press('KeyN')
+    const dialog = within(screen.getByRole('dialog', { name: 'New chat' }))
+    const mode = () => [...screen.getByLabelText('Mode').querySelectorAll('[aria-pressed="true"]')]
+    const before = mode()
+    fireEvent.click(dialog.getByRole('button', { name: 'New issue' }))
+    const text = dialog.getAllByRole('textbox')[0]
+    fireEvent.keyDown(text, { key: 'Tab' })
+    expect(fireEvent.keyDown(text, { key: 'Enter' })).toBe(true)
+    expect(mode()).toEqual(before)
+    expect(dialog.queryByText(/⏎ start|tab mode/)).toBeNull()
   })
 })
 
@@ -854,18 +1023,14 @@ describe('the desk by keyboard', () => {
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
   })
 
-  it('folds a waiting task’s feed until v opens it', () => {
-    render(desk(BOARD))
-    expect(picked()).toBe('task:DEMO-101')
-    expect(feed()?.lastElementChild?.classList).toContain('hidden')
+  it('draws a chat’s row or its feed', () => {
+    render(desk({ ...BOARD, mrs: [] }))
+    press('BracketRight')
+    while (picked()?.startsWith('chat:') !== true) press('ArrowDown')
+    const bodies = () => [...document.querySelectorAll('[data-desk-body]')].map(b => !!feed()?.contains(b))
+    expect(bodies()).toEqual([false])
     press('KeyV')
-    expect(feed()?.lastElementChild?.classList).not.toContain('hidden')
-  })
-
-  it('leaves a working task’s feed open', () => {
-    const groups = [{ name: 'In Progress', open: true, tasks: [row('DEMO-300', { stage: 'parts', tone: 'work' })] }]
-    render(desk({ ...BOARD, groups, tasks: [] }, { detail: null, events: [] }))
-    expect(feed()?.lastElementChild?.classList).not.toContain('hidden')
+    expect(bodies()).toEqual([true])
   })
 
   const MERGEABLE: MRRow = {
@@ -926,6 +1091,15 @@ describe('the desk by keyboard', () => {
     const stop = within(document.querySelector<HTMLElement>('[data-desk-detail]') ?? document.body)
     expect(stop.getByRole('button', { name: /Stop/ }).querySelector('kbd')?.textContent).toBe('x')
     agent.mockRestore()
+  })
+
+  it('stops a rollout check on one click', async () => {
+    render(desk({ ...BOARD, rollouts: [rollout(1, { can: { stop: true } })] }))
+    press('BracketLeft')
+    while (picked() !== 'ro:1') press('ArrowDown')
+    const record = within(document.querySelector<HTMLElement>('[data-desk-detail]') ?? document.body)
+    fireEvent.click(record.getByRole('button', { name: /Stop/ }), { detail: 1 })
+    await waitFor(() => expect(posts('/patrol/rollout-stop')).toHaveLength(1))
   })
 
   it('opens a task’s rollout report from `:`', () => {

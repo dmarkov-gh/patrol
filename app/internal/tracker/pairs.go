@@ -100,6 +100,12 @@ func pairRules() []placeRule {
 			Test:     "TestUICommandsArePageCommands",
 		},
 		{
+			File:     "scripts/jobs/*/load",
+			Rule:     "with the `Settings` of `app/features/*/*.go`: each `--start` key is a setting of the job's agent",
+			TestFile: "app/internal/patrol/areas_internal_test.go",
+			Test:     "TestLoadJobs",
+		},
+		{
 			File: "Makefile",
 			Rule: "with the build constraints of the Go files under `app/`: `VET_PKGS` lists the package of every file " +
 				"`app-lint` does not read (`!preview` or cgo-only)",

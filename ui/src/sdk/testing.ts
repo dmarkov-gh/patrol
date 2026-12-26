@@ -1,5 +1,6 @@
 export type { Comment, Extra, State } from '../api/tracker'
 export type { BanterPage } from '../api/web'
+export { backToPin, pinOrigin } from '../app/pin-return'
 export { TEST_NICKS, testArea, testBoard } from '../fixtures/test-board'
 export { stubLayout } from '../fixtures/test-layout'
 export type { Move } from '../lib/types'
@@ -11,6 +12,8 @@ export { partNow } from '../pages/task/part-route'
 export { HEAD_SIZE, MemberHead } from '../scene/critter'
 export { pickMenu } from '../test-menu'
 export { newest } from '../ui/windowed-list'
+export { DeskFrame } from '../ui/desk'
+export { DeskRecordRows, deskLevelOf } from '../ui/desk-keys'
 export {
   at,
   BLOCKS,

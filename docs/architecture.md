@@ -15,7 +15,7 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   and `files/`, the files sent with messages, not committed. Any agent with the area role keeps its plans there as
   `plans/<slug>.md`; other sessions read them; their items are filed as issues that go to work after their groom. patrol
   takes a plan item's state from its issue in `patrol.db`, lists the agent's own items and the other agents' open ones in
-  each brief and writes no plan file. It starts the owner's run when an item lands, is dropped, is merged or fails a
+  each brief, shows every plan on the page and writes no plan file. It starts the owner's run when an item lands, is dropped, is merged or fails a
   check (`app/internal/areaplan`). A message run files only items of the agent's own plans, but for the leaders and the
   mechanic.
 - Instructions: shown and edited on the page; each reaches the readers of its target, which a feature declares in
@@ -25,6 +25,8 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   chat's `chat done KEY` marks the requests taken. An open offer and a running chat hold a request by their state alone,
   so a chat that ends with no task frees it.
 - `config.yml`: its root keys the feature names; the page's Config section shows every value in effect.
+  An edit of a key whose field is tagged `live:"true"` (the limits) acts within a minute, any other at the next reload.
+  The Config section edits the live keys alone (`config-set`), written into the file and in effect at once.
   `claude.profiles` maps a profile name to its Claude config dir; what changes this repo runs on the profile named
   `patrol`, what touches the work repos (the planner, chats, part and review steps, rollouts, the foreman and inspector)
   on the one named `work`, and a name `claude.profiles` lacks runs on Claude's default config dir. A steward issue's
@@ -59,7 +61,8 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   under the same rules, across attempts. A code round is followed by quick checks of the changed files
   (`Output.Quick`). A quick round has one place of its own, outside `checks.parallel`, and its commands take the least
   cores. With `checks.commands` all of patrol's check commands share that many places, a quick round's first, and each
-  takes the same cores. An issue's Land question follows clean review, design and gate replay with the quick round passed; the full
+  takes the same cores. `checks.memory` reaches check commands and step sessions as `PATROL_MEMORY_GIB`, which
+  `scripts/lint`, vitest and `ui/check.mjs` keep to softly. An issue's Land question follows clean review, design and gate replay with the quick round passed; the full
   checks run after the answer, queued. A repo-wide test calls `repotest.Contract(t)` to run in the quick round; patrol
   starts docker before the checks run a package whose tests call `repotest.Docker(t)`. Under `make app-test`,
   `scripts/appkeys` keys each dir of `app/` by content, and go test's cache holds a package whose `TestMain` runs
@@ -87,8 +90,10 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   cookie: it refuses every POST and shows no page token. patrol hands its URL over `view.sock` in the state dir only to
   a running area agent's chat with the cmux browser (`app/internal/patrol/pageview.go`).
 - `patrol db` sends its query over `db.sock` in the state dir to the running patrol, which alone reads the credentials
-  of `db.targets`, opens the tunnel and closes both after the query (`app/internal/db`); each query is a `db_query` row,
-  without its results. `patrol jira` shares the socket server (`app/internal/sock/serve.go`).
+  of `db.targets` and opens the tunnel, and keeps both in memory per target and session for `keep` from the credential
+  read (`app/internal/db/keep.go`); the page's Close, the feature's switch and patrol's end close them sooner. Each query
+  connects anew and is a `db_query` row, without its results. `patrol jira` shares the socket server
+  (`app/internal/sock/serve.go`).
 - A feature is `app/features/<name>/`, importing only `patrol/sdk` (`app/sdk/imports_test.go`): its row, commands,
   grants, jobs and page sections, over the sdk's services (`app/sdk/<service>/`); a local one registers with
   `sdk.RegisterLocal`. A module's `Pins` are composed from the sdk's parts (`docs/ui/pages/pins.md`).
@@ -118,6 +123,9 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   `scripts/patrol area asks`): the user answers done, refused or with text, a decision with an option, refused or text,
   and the agent gets the answer as a message. It tells itself what to remember in `notes.md`, and patrol tells it when
   an issue it filed settles.
+- The mechanic's bug hunt: the job `bug-hunt` queues it one message a week, taken last in its queue and in a run of
+  its own; `hunt` holds each hunt, `hunt_file` the files each hunt reads, counted as checked only when its run ended
+  `clean`, `findings` or `answer`.
 - The area role's code stands in `app/internal/area` (rows, runs, outputs) and its clusters: `areaboard` (the board),
   `areaout` (outcomes), `areachat` (chats), `areamsg` (message settling), `areabrief` (the prompts, the leaders'
   share included) and `arearun` (the run lifecycle, deep passes and waits, over small collaborator interfaces). Each
@@ -133,9 +141,19 @@ The detail of `CLAUDE.md`'s Map, by the same paths.
   takes no message and gets every agent's text as marked data. Its typed verdict is a row of `deputy_verdict`; patrol
   checks the rules again and answers only at the chosen level, when every approver passed the same option. On trial the
   row is all it writes, and the page, the records and the events show a verdict only after the user's answer, matched
-  with it. Only the user, from the page, sets its level and writes its standing decisions: no CLI verb exists, and
-  each write is refused without a page command.
-- `item answer`, `area answer` and `proposal apply` run only in the user's own terminal, which
-  `app/internal/cli/userterm.go` tells by no session name, no `PATROL_LAUNCHER`, no `CLAUDECODE` and a tty on stdin. The
-  gate refuses the three to a Claude session of this repo with no name too (`app/internal/gate/ownterm.go`). A process
-  of the same user that clears the environment and opens a pty passes.
+  with it. While the last page beat is under 10 minutes old, no run starts and no rule answers until the ask is 60 s
+  old. The user's take of an ask (`deputy-mine`, a page command alone) is a told item kept over a reload: the deputy
+  neither judges nor answers that ask, and the verdict of an open run is not applied. At a chosen level the asks the last
+  pass left to the deputy, and those no pass has listed yet, hold the phone push, at most 30 minutes from the ask.
+  A mockup is judged by the deputy's own run, on its agent file. Only the user, from the page, sets its level: no CLI
+  verb exists, and the write is refused without a page command. The user's rules for it are the instructions of the
+  target `issues.deputy`, live ones alone: patrol puts their texts in the prompt of every approver's run and the deputy's
+  own, marked as binding, and an answer by rule alone reads none. Over the target's size limit the ask stays the user's.
+  Its summary (`app/internal/patrol/deputy_summary.go`) tells what happened since the last one the user read: at any level, when a page beat ends a break of 3 hours or on the page's `summarize`,
+  only with news and at most 4 runs a local day; a stop inside an off intake of the steward is no news. Code collects
+  the facts from the read pool; one headless `editor` run without tools words them, and a fact it left out, or worded
+  with an issue the fact does not hold, stays in patrol's words.
+- `item answer`, `area answer`, `proposal apply` and an `instruction add` of the user's into `issues.deputy` run only in
+  the user's own terminal, which `app/internal/cli/userterm.go` tells by no session name, no `PATROL_LAUNCHER`, no
+  `CLAUDECODE` and a tty on stdin. The gate refuses the first three to a Claude session of this repo with no name too
+  (`app/internal/gate/ownterm.go`). A process of the same user that clears the environment and opens a pty passes.

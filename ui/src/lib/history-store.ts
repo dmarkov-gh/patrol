@@ -1,7 +1,7 @@
 const INDEX = 'history-entries'
 const MAX = 50
 // The keys kept per history entry, which is their second `:` part.
-const KEPT = /^(columns|scroll):/
+const KEPT = /^(columns|scroll|pin):/
 
 function written(): string[] {
   const raw: unknown = JSON.parse(sessionStorage.getItem(INDEX) ?? '[]')

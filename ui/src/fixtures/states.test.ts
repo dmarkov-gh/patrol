@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { leaderTip } from '../lib/board'
+import { toIssueRow } from '../lib/cards'
 import { withState } from './states'
 import { testBoard } from './test-board'
 
@@ -41,9 +42,12 @@ describe('withState', () => {
     expect(withState('docker-blank', board()).power).toBeUndefined()
   })
 
-  it('unreachable holds tasks and reviews by work-net and marks its check down', () => {
-    const b = withState('unreachable', board())
+  it('unreachable holds the features that need work-net and marks its check down', () => {
+    const features = ['gitlab', 'rollouts', 'tasks', 'reviews', 'os'].map(name => ({ name, live: true, ready: true }))
+    const b = withState('unreachable', { ...board(), features })
     expect(b.features?.map(f => [f.name, f.live, f.holder])).toEqual([
+      ['gitlab', false, 'work-net'],
+      ['rollouts', false, 'work-net'],
       ['tasks', false, 'work-net'],
       ['reviews', false, 'work-net'],
       ['os', true, undefined],
@@ -57,7 +61,31 @@ describe('withState', () => {
   it('mac-off unlocks the Mac with no mode, mac-error adds a read error', () => {
     const locked = { ...board(), awake: { mode: 'display', until: 9, locked: true, display_off: true } }
     expect(withState('mac-off', locked).awake).toMatchObject({ locked: false, display_off: false, mode: undefined })
+    const free = withState('mac-free', { ...locked, awake: { ...locked.awake, holders: [], error: 'x' } }).awake
+    expect(free).toMatchObject({ mode: undefined, holders: undefined, error: undefined })
+    const kinds = withState('mac-screen', locked).awake?.holders?.flatMap(h => h.kinds)
+    expect(kinds).toEqual(['PreventUserIdleDisplaySleep'])
+    expect(withState('mac-failed', locked).awake).toMatchObject({ holders: undefined, error: 'pmset: signal: killed' })
+    expect(withState('mac-unread', locked).awake).toBeUndefined()
+    const holder = (pid: number, cause: string) => ({ pid, cause, process: 'caffeinate', kinds: [] })
+    const held = [holder(1, 'patrol'), holder(2, 'mode'), holder(3, '')]
+    const runs = withState('mac-runs', { ...locked, awake: { ...locked.awake, holders: held } }).awake
+    expect(runs).toMatchObject({ low_power: true, mode: undefined, until: undefined, holders: [holder(1, 'patrol')] })
     expect(withState('mac-error', locked).awake).toMatchObject({ mode: 'display', error: 'ioreg: signal: killed' })
+  })
+
+  it('gives the heroes the word of the Mac that fits each mac state', () => {
+    const [cmux, mode] = ['cmux', 'mode'].map(cause => ({ process: 'p', cause }))
+    const said = (state: string) =>
+      withState(state, { ...board(), mac: { battery: { percent: 12 }, holders: [cmux, mode] } }).mac
+    expect(said('mac-off')).toEqual({ battery: { percent: 12 }, holders: [cmux] })
+    expect(said('mac-unread')).toBeUndefined()
+    expect(said('calm')).toBeUndefined()
+    expect(said('mac-runs')).toEqual({ low_power: true, sleep: 'runs' })
+    expect(said('mac-free')).toEqual({ low_power: true, sleep: 'may' })
+    for (const state of ['mac-screen', 'mac-failed']) expect(said(state)).toEqual({ low_power: true })
+    expect(said('mac-battery')).toEqual({ battery: { percent: 18, left: 25 } })
+    expect(said('mac-alone')?.holders?.map(h => h.cause)).toEqual(['cmux'])
   })
 
   it('docker-failed shows docker and kind units with both features not ready', () => {
@@ -142,18 +170,67 @@ describe('withState', () => {
   })
 
   it.each([
-    ['deputy-trial', { level: '', trial: true, left: [{ item: 1 }] }],
-    ['deputy-off', { level: 'off', trial: undefined, left: undefined }],
-    ['deputy-3', { level: '3', trial: undefined, left: [{ item: 1 }] }],
+    ['deputy-trial', { level: '', trial: true }],
+    ['deputy-off', { level: 'off', trial: undefined }],
+    ['deputy-3', { level: '3', trial: undefined }],
     ['deputy-empty', { level: '2', levels: [{ level: '1', measured: undefined }], today_tokens: 0 }],
+    ['summary-writing', { summaries: [{ writing: true }, { id: 1, read: true }], summary_off: 'one is being written' }],
+    ['summary-ready', { summaries: [{ id: 1, read: true }], summary_off: undefined }],
   ])('%s turns the deputy', (state, want) => {
     const deputy = {
+      summaries: [{ id: 1, since: 1, until: 2, cause: 'return', at: 2 }],
+      summary_off: 'nothing new since the last one',
       level: '2',
       levels: [{ level: '1', does: 'x', tokens: 5, measured: true }],
-      left: [{ id: 1, item: 1, title: 'T', act: 'answer', why: 'w', at: 1 }],
       today_tokens: 7,
     }
     expect(withState(state, testBoard({ deputy })).deputy).toMatchObject(want)
+  })
+
+  it('deputy-due restarts a countdown that ran out and touches no other issue', () => {
+    const past = Date.now() / 1000 - 600
+    const due = toIssueRow({
+      id: 4,
+      created: 1,
+      updated: 1,
+      kind: 'issue',
+      category: 'bug',
+      origin: 'user',
+      title: 'T',
+      state: 'asking',
+      waiting: {},
+      shape: { plan: false, review: 'none', rounds: 1, design: 'none', land: 'auto' },
+      files: [],
+      attempt: 1,
+      ask: { id: 13, item: 4, at: past, question: 'Land?', options: [] },
+      judge_due: past + 60,
+    })
+    const b = board()
+    const [got, other] = withState('deputy-due', { ...b, steward: { ...b.steward, issues: [due, issue(5, 'open')] } })
+      .steward.issues
+    expect(got.flow?.judge_due).toBeGreaterThan(Date.now() / 1000)
+    expect(got.flow?.judge_due).toBe((got.ask?.at ?? 0) + 60)
+    expect(got.flow?.ask).toEqual(got.ask)
+    expect(other).toEqual(issue(5, 'open'))
+  })
+
+  it.each([
+    ['hunt-queued', { open: { state: 'queued', run: undefined }, checked: [{}], unchecked: [{}] }],
+    ['hunt-failed', { open: undefined, last: [{ state: 'failed' }, { state: 'done' }] }],
+    ['hunt-first', { last: [], checked: [], unchecked: [{ hunt: undefined }, {}] }],
+    ['hunt-all', { open: undefined, last: [{ state: 'done' }], checked: [{ read: 3 }, { read: 2 }], unchecked: [] }],
+  ])('%s turns the bug hunt', (state, want) => {
+    const run = { id: 1, packages: ['a'], lines: 9, head: 'abc', at: 1, run: 7 }
+    const done = { ...run, state: 'done' }
+    const hunt = {
+      limit: 9,
+      next: 5,
+      open: { ...run, state: 'running' },
+      last: [{ ...run, state: 'failed' }, done],
+      checked: [{ name: 'a', files: 3, lines: 9, read: 1, hunt: done }],
+      unchecked: [{ name: 'b', files: 2, lines: 4, read: 0 }],
+    }
+    expect(withState(state, testBoard({ hunt })).hunt).toMatchObject(want)
   })
 
   it('keeps the same board for an unknown state', () => {

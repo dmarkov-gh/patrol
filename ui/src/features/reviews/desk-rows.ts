@@ -9,14 +9,17 @@ import {
   gateWord,
   href,
   INSPECTOR,
+  keepPicks,
   leaderRuns,
   LevelReview,
   levelOf,
   match,
   mrRef,
+  picksOf,
   reviewCards,
   ruleActed,
   runGroups,
+  setPersistent,
   shortRepo,
   stateWord,
   viewRows,
@@ -25,7 +28,7 @@ import { PREFIX } from './inspector'
 
 import type { Board, DeskGroup, DeskItem, DeskLanding, DeskViewRows, ItemView } from '../../sdk'
 
-export type ReviewView = 'open' | 'closed' | 'runs'
+export type ReviewView = 'open' | 'closed' | 'log'
 
 export type ReviewItem = DeskItem<'review' | 'run'>
 
@@ -119,13 +122,16 @@ const closedRows = (b: Board, q: string): Groups => [
 ]
 
 const runRows = (b: Board, q: string): Groups =>
-  runGroups<ReviewItem>(leaderRuns(b, INSPECTOR, true).filter(r => match(q, r.item.ref, r.item.title, r.item.state)))
+  runGroups<ReviewItem>(
+    leaderRuns(b, INSPECTOR).filter(r => match(q, r.item.ref, r.item.title, r.item.state)),
+    'starts by itself',
+  )
 
 // The desk's left views.
 export const reviewViews = (b: Board, q: string): Record<ReviewView, DeskViewRows<ReviewItem>> => ({
   open: viewRows(openRows(b, q)),
   closed: viewRows(closedRows(b, q)),
-  runs: viewRows(runRows(b, q)),
+  log: viewRows(runRows(b, q)),
 })
 
 // The view and the group a review is listed in.
@@ -141,6 +147,20 @@ export function placeOf(b: Board, id: number): { view: ReviewView; key: string; 
   return undefined
 }
 
+export const DESK_PREFIX = 'desk:reviews:'
+
+// What `x` stops, commands or labels: the review, else its running step, else its chat.
+export const HALTS = ['item-stop', 'Stop step', 'session-stop']
+
+// Puts the desk's view and pick on the review's row, where the desk opens next.
+export function keepReviewPick(b: Board, id: number) {
+  const at = placeOf(b, id)
+  if (!at) return
+  setPersistent(DESK_PREFIX + 'view', at.view)
+  const picks = picksOf(DESK_PREFIX)
+  if (picks?.[at.view]?.key !== at.key) keepPicks(DESK_PREFIX, { ...picks, [at.view]: { key: at.key, at: 0 } })
+}
+
 // Where a `#/reviews#ANCHOR` link lands on the desk.
 export function landingOf(b: Board, anchor: string): DeskLanding<ReviewView> | undefined {
   if (banterAnchor(anchor)) return { href: href('reviews', 'banter') + '#' + anchor }
@@ -148,5 +168,7 @@ export function landingOf(b: Board, anchor: string): DeskLanding<ReviewView> | u
   const at = row && placeOf(b, Number(row[1]))
   if (at) return { view: at.view, key: at.key, flash: groupId(at.group) }
   if (!anchor.startsWith(PREFIX)) return undefined
-  return { view: anchor === groupId('closed') ? 'closed' : 'open', flash: anchor }
+  const view = anchor === groupId('closed') ? 'closed' : 'open'
+  const groups = view === 'closed' ? closedRows(b, '') : openRows(b, '')
+  return { view, key: groups.find(g => groupId(g.id) === anchor)?.rows.at(0)?.key, flash: anchor }
 }

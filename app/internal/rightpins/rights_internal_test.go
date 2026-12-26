@@ -41,8 +41,8 @@ func (u uses) add(what, file string) {
 // rightNames are counted wherever they are used, rightCalls where called as a method, rightFields where written,
 // rightWords in a string.
 func rightNames() []string {
-	return []string{"SetDeputyLevel", "DeputyPass", "RetryDeputy", "AddDeputyStanding", "EndDeputyStanding",
-		"DropDeputyStanding", "AnswerDeputy", "AnswerPicked", "AnswerTree", "AnswerItemAsk", "AnswerAskWord", "tapAsk", "answerApproval", "approvedOf",
+	return []string{"SetDeputyLevel", "DeputyPass", "RetryDeputy", "TakeAsk", "AnswerDeputy",
+		"AnswerPicked", "AnswerTree", "AnswerItemAsk", "AnswerAskWord", "tapAsk", "answerApproval", "approvedOf",
 		"withCommandID", "commandIDKey", "stepSettings", "StepArgs", "StepArgv", "pullArgv", "LaunchMCP", "LaunchSpec", "ExecTo", "detach",
 		"startLongBuild", "OpenVerdicts", "EndVerdict", "FreeVerdict", "NoteDeputyAnswer", "runJudge", "judgeArgs", "JudgeSettings"}
 }
@@ -262,12 +262,11 @@ func pinnedUses() uses {
 	return uses{
 		// The deputy's level.
 		`"deputy_"`: {"features/issues/issues.go": 4, "internal/dashboard/records.go": 4, "internal/deputy/migration.go": 1,
-			"internal/patrol/patrol.go": 1, "internal/tracker/deputy.go": 14, "internal/tracker/deputy_page.go": 5, "internal/tracker/shape.go": 2},
+			"internal/patrol/patrol.go": 1, "internal/tracker/deputy.go": 12, "internal/tracker/deputy_page.go": 5,
+			"internal/tracker/deputy_summary.go": 10, "internal/tracker/shape.go": 2},
 		"SetDeputyLevel": {"features/issues/issues.go": 1, "internal/patrol/host.go": 1},
-		// The deputy's lists.
-		"AddDeputyStanding":  {"features/issues/issues.go": 1, "internal/patrol/host.go": 1},
-		"DropDeputyStanding": {"features/issues/issues.go": 1},
-		"EndDeputyStanding":  {"internal/patrol/host.go": 1},
+		// Who keeps an ask from the deputy.
+		"TakeAsk": {"features/issues/issues.go": 1, "internal/patrol/host.go": 1},
 		// The deputy's pass.
 		"DeputyPass":    {"features/issues/issues.go": 1, "internal/patrol/host.go": 1},
 		"RetryDeputy":   {"internal/issueflow/deputy.go": 1},
@@ -288,7 +287,7 @@ func pinnedUses() uses {
 			"internal/web/answers.go": 1},
 		"AnswerAskWord": {"internal/cli/area.go": 1},
 		"tapAsk":        {"internal/patrol/commands.go": 2, "internal/patrol/reviewcmd.go": 1, "internal/patrol/reviewdesk.go": 1},
-		"AnswerPicked":  {"internal/patrol/answers.go": 2, "internal/tracker/talk.go": 1},
+		"AnswerPicked":  {"internal/patrol/answers.go": 2, "internal/tracker/talk.go": 1, "internal/web/answers.go": 1},
 		"AnswerTree":    {"internal/issueflow/phoneland.go": 1},
 		"AnswerItemAsk": {"internal/patrol/answers.go": 2},
 		"ReplyRow{": {"internal/area/ask.go": 1, "internal/area/check.go": 1, "internal/bus/delivery.go": 2,
@@ -311,11 +310,11 @@ func pinnedUses() uses {
 		"issueflow.Build": {"internal/cli/issue.go": 1, "internal/cli/issuectl.go": 1, "internal/cli/item.go": 2, "internal/cli/part.go": 1,
 			"internal/patrol/runner.go": 1},
 		"LaunchSpec": {"internal/arearun/start.go": 2, "internal/engine/launch.go": 1, "internal/patrol/ask.go": 1,
-			"internal/patrol/selfrelease.go": 1, "internal/patrol/stepsettings.go": 1, "internal/release/rollout.go": 2,
+			"internal/patrol/stepsettings.go": 1, "internal/release/rollout.go": 2,
 			"internal/session/chat.go": 1, "internal/session/resolve.go": 5, "internal/tasks/commands.go": 1},
 		"LaunchMCP": {"internal/arearun/start.go": 1, "internal/engine/launch.go": 1, "internal/session/resolve.go": 1},
 		"claude.Launch": {"internal/arearun/start.go": 1, "internal/engine/launch.go": 1, "internal/patrol/ask.go": 1,
-			"internal/patrol/selfrelease.go": 1, "internal/release/rollout.go": 2, "internal/session/chat.go": 4, "internal/tasks/commands.go": 1},
+			"internal/release/rollout.go": 2, "internal/session/chat.go": 4, "internal/tasks/commands.go": 1},
 		"StepArgs":     {"internal/engine/launch.go": 1},
 		"StepArgv":     {"internal/engine/launch.go": 1, "internal/issueflow/pull.go": 1},
 		"pullArgv":     {"internal/issueflow/steps.go": 1},

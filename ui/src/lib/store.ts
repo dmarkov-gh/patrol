@@ -21,7 +21,7 @@ import { director } from '../live/director'
 import { setTeam } from './roster'
 import { fixtureState } from '../fixtures/fixture'
 import { GONE_MS, handWhy, linkState } from './board'
-import { onTailnet, tailnetToken } from './entry'
+import { fullPhone, onTailnet, tailnetToken } from './entry'
 
 import type { CommandArgs } from '../api/manifest'
 import type { ItemSummary, ItemView } from '../api/tracker'
@@ -33,6 +33,7 @@ import type {
   Dashboard,
   DeputyBoard,
   DeputyDecision,
+  DeputySummary,
   DeputyDialogue,
   FeatureRow,
   Job,
@@ -43,10 +44,11 @@ import type {
 } from '../api/web'
 import type { Board, IssueRow, StewardView } from './types'
 
-type Live = { board: Board | null; connected: boolean; at: number; lostAt: number }
+// `shownAt` is when a paired phone's page was last shown again, apart from `lostAt`, which the down screen prints.
+type Live = { board: Board | null; connected: boolean; at: number; lostAt: number; shownAt: number }
 type RawBoard = Dashboard
 
-let live: Live = { board: null, connected: false, at: 0, lostAt: Date.now() }
+let live: Live = { board: null, connected: false, at: 0, lostAt: Date.now(), shownAt: 0 }
 const listeners = new Set<() => void>()
 const reportFrameError = (e: unknown) => {
   const [message, stack] = e instanceof Error ? [e.message, e.stack ?? ''] : [String(e), '']
@@ -155,9 +157,10 @@ type AreaHead = Omit<AreaCard, 'runs' | 'messages' | 'sent'> & {
   messages?: (number | AreaMessage)[]
   sent?: (number | AreaSent)[]
 }
-type DeputyHead = Omit<DeputyBoard, 'history' | 'decisions'> & {
+type DeputyHead = Omit<DeputyBoard, 'history' | 'decisions' | 'summaries'> & {
   history?: (number | DeputyDialogue)[]
   decisions?: (string | DeputyDecision)[]
+  summaries?: (number | DeputySummary)[]
 }
 type Wire = Omit<RawBoard, 'leaders' | 'tasks' | 'areas' | 'jobs' | 'features' | 'groups' | 'deputy'> & {
   groups?: GroupHead[]
@@ -179,7 +182,7 @@ type Wire = Omit<RawBoard, 'leaders' | 'tasks' | 'areas' | 'jobs' | 'features' |
     [key: `${typeof GROUP_KEYS}${string}`]: TaskRow | undefined
   } & { [key: `${typeof DEPUTY_KEYS}${number}`]: DeputyDialogue | undefined } & {
     [key: `${typeof DEPUTY_KEYS}decisions/${string}`]: DeputyDecision | undefined
-  } & {
+  } & { [key: `${typeof DEPUTY_KEYS}summaries/${number}`]: DeputySummary | undefined } & {
     [key: `${typeof JOB_KEYS}${string}`]: Job | undefined
   } & { [key: `${typeof FEATURE_KEYS}${string}`]: FeatureRow | undefined } & {
     [key: `${typeof FEATURE_KEYS}${string}:work`]: FeatureWork | undefined
@@ -259,6 +262,7 @@ function deputyOf(h: DeputyHead, keys: Wire, old: DeputyBoard | undefined): Depu
     ...h,
     history: keptList(old?.history, h.history, (id: number) => keys[`${DEPUTY_KEYS}${id}`]),
     decisions: keptList(old?.decisions, h.decisions, (id: string) => keys[`${DEPUTY_KEYS}decisions/${id}`]),
+    summaries: keptList(old?.summaries, h.summaries, (id: number) => keys[`${DEPUTY_KEYS}summaries/${id}`]),
   })
 }
 
@@ -570,6 +574,37 @@ export function reconnect() {
   connect(lastSeq)
 }
 
+// A paired phone's GONE_MS outside a reload or reset.
+export const PHONE_GONE_MS = 3000
+let shownTimer: ReturnType<typeof setTimeout> | undefined
+
+// A sleeping phone's stream can die with no error, so it is reopened when the page shows again; a reopened one can hang
+// with no error too.
+function reconnectPhone() {
+  if (!fullPhone()) return
+  const at = Date.now()
+  set({ shownAt: at })
+  reconnect()
+  clearTimeout(shownTimer)
+  shownTimer = setTimeout(() => {
+    // Any open stream counts: a route change may have opened another since.
+    if (openSources.some(es => es.readyState === EventSource.OPEN)) return
+    set({ connected: false, lostAt: live.lostAt || at })
+  }, PHONE_GONE_MS)
+}
+let wasHidden = false
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') wasHidden = true
+  else if (wasHidden) {
+    wasHidden = false
+    reconnectPhone()
+  }
+})
+addEventListener('pageshow', e => {
+  if (e.persisted) reconnectPhone()
+})
+addEventListener('online', reconnectPhone)
+
 const subscribe = (l: () => void) => {
   listeners.add(l)
   return () => listeners.delete(l)
@@ -633,6 +668,7 @@ export function useBoardKey<T>(select: (b: Board) => T, equal: (a: T, b: T) => b
 
 const useConnected = () => useSyncExternalStore(subscribe, () => live.connected)
 const useLost = () => useSyncExternalStore(subscribe, () => live.lostAt)
+const useShown = () => useSyncExternalStore(subscribe, () => live.shownAt)
 const useFrameAt = () => useSyncExternalStore(subscribe, () => live.at)
 // The live board is there and its stream is lost.
 const useCut = () => useSyncExternalStore(subscribe, () => !!live.board && !live.connected)
@@ -659,13 +695,17 @@ export function useHealth() {
   const phase = useUpdate()
   const [goneLostAt] = useState(() => Date.now() - 31000)
   const offline = FIXTURE_STATE === 'offline'
-  const goneFixture = FIXTURE_STATE === 'gone'
+  const goneFixture = FIXTURE_STATE === 'gone' || FIXTURE_STATE === 'phone-gone'
   const hbStale = FIXTURE_STATE === 'hb-stale'
   const at = hbStale ? last - 5 * 60_000 : last
   const up = connected && !offline && !goneFixture
   const lostAt = goneFixture ? goneLostAt : lost
   const late = useDeadline(up && last > 0 ? last + STALE_MS : 0)
-  const out = useDeadline(!up && lostAt > 0 ? lostAt + GONE_MS : 0)
+  const shownAt = useShown()
+  // Until the first board the link is not lost yet, only unopened.
+  const short = fullPhone() && !!b && !reloadPhase(b)
+  const due = short ? Math.max(lostAt, shownAt) + PHONE_GONE_MS : lostAt + GONE_MS
+  const out = useDeadline(!up && lostAt > 0 ? due : 0)
   return {
     b,
     connected: up,

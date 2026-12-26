@@ -30,6 +30,8 @@ type (
 		Item     int64  `json:"item,omitempty"`
 		ItemKind string `json:"item_kind,omitempty"`
 		Task     string `json:"task,omitempty"`
+		// Query is the id of the call's db_query row, 0 for none.
+		Query int64 `json:"query,omitempty"`
 	}
 
 	// CallPage is the newest Window calls of a filter below a cursor; Total counts all of them, Before is the cursor of

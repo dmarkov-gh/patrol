@@ -18,6 +18,8 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
 - run: one execution of an agent (a step, an expert call, a deep pass, a message) or of a job.
 - deep: an agent's analysis pass over its whole zone, queued by its feature's deep job `FEATURE/deep` on its `Deep` interval, the
   user's ▶ or the renovator's `deep` block.
+- bug hunt: the mechanic's weekly read of a few packages of patrol's code for bugs no failure has shown, a run apart from
+  its deep pass.
 - planner: the task's agent for research and design (session kind `planner`).
 - instruction: a text for the readers of its target (`patrol instruction`).
 - target: whom an instruction is for, declared by a feature with its readers, whether it takes repos and its
@@ -29,6 +31,8 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
   parts or worktrees; its children stay tasks.
 - item: an issue, a part or a review; part: one repo's change of a task; review: an item for someone else's MR only,
   the reviewer's check is "the review step"; a part's step `team-review` reads "team review".
+- plan: an area agent's file `plans/<slug>.md` with a goal and numbered items, open, postponed or closed; plan item: one
+  of them, filed as an issue or not filed yet; plan mark: the slug and item number on an issue's row and page.
 - Next item: a line of a task's Next checklist (`patrol task item`), never "item" alone.
 - leader: the steward, foreman or inspector; intake: a leader's switch for
   taking new work and for the next step of its items in work; hold: a task kept from new parts; route: a part's steps.
@@ -45,12 +49,15 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
   (`task ask`) and an expert call (`patrol ask`). Decision ask: an agent ask with 2 to 4 options and the agent's pick,
   answered with an option, with text or refused; it approves nothing.
 - deputy: the script that has an ask's approvers judge it, answers it on their verdicts or by rule and retries a stalled
-  step once, within the level the user chose; it has a critter and a nick but no role or model; trial: no level chosen,
-  so it only records.
-- standing decision (`Your rules for the` deputy on the page, each a rule): a text of the user's the deputy's
-  approvers read with every ask; told item: the deputy's record of what it did, would do or left to the user on one ask
-  or step, with no name on the page. Retired: deferred check.
-- approver: the steward, guard or sage a rule names for an ask; verdict: an approver's typed answer on one ask, the change
+  step once, within the level the user chose; it has a critter, a nick and a model but no role, and judges mockups itself
+  in its own run; trial: no level chosen, so it only records.
+- the deputy's rules (`Rules` on the page): the instructions of the target `issues.deputy`, which its approvers read
+  with every ask; told item: the deputy's record of what it did, would do or left to the user on one ask or step, with no
+  name on the page; take: the user keeping an ask from the deputy with `I’ll answer`. Retired: deferred check, standing
+  decision.
+- summary: the deputy's report of what happened since the last one the user read, in patrol's facts and an `editor` run's
+  words; `summarize` asks for one, `Read` marks it and the older ones read.
+- approver: the steward, guard, sage or deputy a rule names for an ask; verdict: an approver's typed answer on one ask, the change
   or card version it judged with it, matched against the user's own answer.
 - crew: the block of sessions on a hero and the wide page, and a feature page's block of its lead, expert, step agents,
   seat agents and planner, each with its duty; one member stays a session.
@@ -83,7 +90,7 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
 - ship: squash and push, the page then says "Merged"; land: the steward only; release: a tag; deploy: a rollout in
   user text.
 - devkube: a kind namespace a part's test step leases; the page says devkube.
-- Power: the wide widget of what patrol starts and stops itself and what keeps the Mac awake.
+- Power: the wide widget of what patrol starts and stops itself.
 - switch: the user's on or off of any feature (`feature on|off`, "turned off"), never a failure; power's auto switch is "auto".
 - held: a feature that is not live, and its jobs; the page says held, never offline.
 - tailnet entry, LAN entry: the two ways a phone opens the page, through `tailscale serve` and through patrol's own TLS

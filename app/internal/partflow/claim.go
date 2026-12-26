@@ -21,6 +21,7 @@ type claimRead struct {
 	target DevkubeTarget
 	skip   string
 	err    error
+	svc    string // the service of the part's own worktree, for the step's prompt
 	ns     devkube.NamespaceState
 	nsErr  error
 	flying bool
@@ -43,6 +44,7 @@ func (f *Flow) ClaimWaits(ctx context.Context, i *tracker.Item) bool {
 		got.target, got.skip, got.err = f.DevkubeTarget(wctx, &item)
 		if got.err == nil && got.skip == "" {
 			got.ns, got.nsErr = f.kube.Namespace(wctx, got.target.Kctx, got.target.NS)
+			got.svc = f.devkubeService(wctx, got.target.WT)
 		}
 
 		return nil

@@ -1,0 +1,6 @@
+Now drawing from 'AC Power'
+ -InternalBattery-0 (id=1234567)	80%; AC attached; not charging present: true
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=1234567)	80%; discharging; (no estimate) present: true
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=1234567)	80%; discharging; 4:07 remaining present: true

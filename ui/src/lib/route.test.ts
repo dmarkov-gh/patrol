@@ -205,8 +205,28 @@ describe('streamRoutes', () => {
       ['patrol', 'feature', 'store', 'disk'],
       ['patrol', 'disk'],
     ],
+    [['patrol', 'feature', 'prompts', 'instructions'], ['patrol']],
+    [['patrol', 'feature', 'app', 'settings'], ['patrol']],
+    [['patrol', 'feature', 'app', 'config'], ['patrol']],
+    [['patrol', 'feature', 'bus', 'deliveries'], ['patrol']],
+    [['patrol', 'feature', 'bus', 'deliveries', 'planner'], ['patrol']],
+    [['patrol', 'feature', 'bus', 'subscriptions'], ['patrol']],
+    [['patrol', 'feature', 'events', 'events'], ['patrol']],
+    [['patrol', 'feature', 'events', 'calls', 'status=failed'], ['patrol']],
     [['patrol', 'feature', 'store', 'job', 'sync', '7'], ['patrol']],
     [['patrol', 'feature', 'store', 'tab', 'access'], ['patrol']],
+    [
+      ['patrol', 'feature', 'repositories'],
+      ['patrol', 'list'],
+    ],
+    [
+      ['patrol', 'feature', 'repositories', 'list'],
+      ['patrol', 'list'],
+    ],
+    [
+      ['patrol', 'feature', 'repositories', 'list', 'g', 'app'],
+      ['patrol', 'list'],
+    ],
     [['patrol', 'critters', 'guard'], ['patrol']],
     [['critters'], ['patrol']],
     [['team'], ['patrol']],
@@ -242,6 +262,8 @@ describe('usePageReport', () => {
     rerender({ r: ['task', 'K-1'] })
     expect(api.reportPage).toHaveBeenLastCalledWith('task/K-1')
     expect(api.reportPage).toHaveBeenCalledTimes(2)
+    rerender({ r: ['patrol', 'feature', 'events', 'calls', 'kind=git&target=a*b'] })
+    expect(api.reportPage).toHaveBeenLastCalledWith('patrol/feature/events/calls/kind%3Dgit%26target%3Da%2Ab')
   })
 
   it('reports an empty route as tasks', () => {

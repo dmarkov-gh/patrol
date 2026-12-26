@@ -1,7 +1,6 @@
 package issueflow
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"os"
@@ -39,6 +38,7 @@ func (h landHost) LockMain() (func(), error)                    { return h.r.loc
 func (h landHost) MainHead(ctx context.Context) (string, error) { return h.r.mainHead(ctx) }
 func (h landHost) Landing(id int64) bool                        { return h.r.landing[id] }
 func (h landHost) OwnTimeout() time.Duration                    { return h.r.OwnTimeout() }
+func (h landHost) HoldLane(id int64) (free func())              { return h.r.holdLane(id) }
 
 func (h landHost) Pull(ctx context.Context, id int64) (*tracker.Pull, error) {
 	return h.r.t.PullOf(ctx, id)
@@ -154,12 +154,7 @@ func (h landHost) MemberGates(ctx context.Context, id int64) error {
 		return err
 	}
 
-	next := flow.Next(in)
-	if next.Kind != flow.Launch || !next.Queued || !r.isReady(tracker.KindIssue) || !r.batchable(ctx, in, &next) {
-		return fmt.Errorf("%w: #%d would not land now (%s %s)", land.ErrBatchRefused, id, next.Kind, cmp.Or(next.Reason, next.Step))
-	}
-
-	return nil
+	return r.stillRides(ctx, in)
 }
 
 // dirtyKeyOf names what StillDirty reads: the proposed local/ files and the live HEAD, the live files they name, the

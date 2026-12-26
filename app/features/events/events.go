@@ -75,22 +75,20 @@ type Events struct {
 // New is the module over h.
 func New(h Host, c Config) *Events { return &Events{h: h, c: c} }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound; the core's job order places its jobs.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
-			job(&sdk.JobSpec{ID: JobJournalPrune, Rank: 210, Class: sdk.JobClassLocal,
+			{ID: JobJournalPrune, Rank: 210, Class: sdk.JobClassLocal,
 				Every: 10 * time.Minute, Timeout: 30 * time.Second,
 				Label: "Journal prune",
-				Does:  []string{"drops old chatter", "drops lines past their keep"}}),
-			job(&sdk.JobSpec{ID: JobPublish, Rank: 370, Class: sdk.JobClassLoop, Label: "Publish",
-				Does: []string{"writes the board description", "beats while the board is idle"}}),
-			job(&sdk.JobSpec{ID: JobInbox, Rank: 380, Class: sdk.JobClassLoop, Label: "Inbox",
-				Does: []string{"reads dropped commands", "runs them as the terminal would"}}),
-			job(&sdk.JobSpec{ID: JobJournal, Rank: 400, Class: sdk.JobClassLoop, Label: "Journal",
-				Does: []string{"plays the journal", "fills the Now lines"}}),
+				Does:  []string{"drops old chatter", "drops lines past their keep"}},
+			{ID: JobPublish, Rank: 370, Class: sdk.JobClassLoop, Label: "Publish",
+				Does: []string{"writes the board description", "beats while the board is idle"}},
+			{ID: JobInbox, Rank: 380, Class: sdk.JobClassLoop, Label: "Inbox",
+				Does: []string{"reads dropped commands", "runs them as the terminal would"}},
+			{ID: JobJournal, Rank: 400, Class: sdk.JobClassLoop, Label: "Journal",
+				Does: []string{"plays the journal", "fills the Now lines"}},
 		},
 		Reclaim: []sdk.Reclaim{
 			{Class: classJournal, What: "journal lines past their keep", Owns: sdk.Owned{Tables: []string{"event"}}},

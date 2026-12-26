@@ -77,6 +77,8 @@ export function Critter({
   const posed = !before && !!rig.by
   const pose = posed ? (forced ?? poseOf(mood, tone, rig.by)) : undefined
   const bot = posed && !!rig.body && !head
+  // What the pose rules of index.css select by: a `:has()` on the faces is matched again at every insert into the page.
+  const faces = posed && (rig.body ? 'rig-bot' : 'rig-pose')
   const species: Species = rig.species ?? 'cat'
   const sage = kind === 'sage'
   const brimmed = sage || kind === 'deputy' // the hat covers the ears
@@ -125,11 +127,15 @@ export function Critter({
         </g>
         {posed && (rig.faces?.(species) ?? (rig.fail && <PoseFaces species={species} fail={rig.fail} />))}
         <Face species={species} c={c} />
-        <circle cx="22.5" cy="26" r="2" fill="#ff8fa3" opacity=".45" />
-        <circle cx="41.5" cy="26" r="2" fill="#ff8fa3" opacity=".45" />
+        {kind !== 'deputy' && (
+          <>
+            <circle cx="22.5" cy="26" r="2" fill="#ff8fa3" opacity=".45" />
+            <circle cx="41.5" cy="26" r="2" fill="#ff8fa3" opacity=".45" />
+          </>
+        )}
       </g>
       <ellipse className="face-glow" cx="32" cy="28" rx="11" ry="6" fill="var(--accent)" />
-      <g className="hat">{rig.hat?.draw()}</g>
+      <g className="hat">{rig.hat?.draw(name)}</g>
       {species === 'chameleon' && (
         <g className="tongue">
           <Tongue />
@@ -142,7 +148,7 @@ export function Critter({
       viewBox={head ? HEAD_BOX.join(' ') : '0 0 64 58'}
       width={size}
       height={head ? size : (size * 58) / 64}
-      className={clsx('critter', mood, sage && 'sage', posed && head && 'head')}
+      className={clsx('critter', mood, sage && 'sage', posed && head && 'head', faces)}
       data-body={head && toned ? undefined : pose?.body}
       data-head={pose?.head}
       style={style}

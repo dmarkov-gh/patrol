@@ -83,7 +83,7 @@ func (c *changes) all() [][]string {
 	return slices.Clone(c.calls)
 }
 
-func soloLands(r *Runner) { r.Queue.Steps[queue.StepLand] = queue.Step{Parallel: 1, Batch: 1} }
+func soloLands(r *Runner) { r.Levels().Steps[queue.StepLand] = queue.Step{Parallel: 1, Batch: 1} }
 
 // wantOneBatch fails unless each issue ran checks once, in one batch of all of them on base, and is done; it returns the tip.
 func wantOneBatch(t *testing.T, r *Runner, ids []int64, base string) string {
@@ -331,6 +331,155 @@ func TestBatchSkipsAConflictingPick(t *testing.T) {
 	}
 }
 
+// tickPicking runs a tick and its flights, with act once in the pick's flight after its last pick. The tick ends before
+// act, so it hangs if the pick holds r.mu.
+func tickPicking(t *testing.T, r *Runner, act func()) {
+	t.Helper()
+
+	var (
+		once  sync.Once
+		acted atomic.Bool
+	)
+
+	ticked := make(chan struct{})
+
+	r.land.SetFault(func(at string) error {
+		if at == "picked" {
+			once.Do(func() {
+				<-ticked
+				acted.Store(true)
+				act()
+			})
+		}
+
+		return nil
+	})
+
+	r.Tick(hostCtx(t, r))
+	close(ticked)
+	r.flights.Wait()
+
+	if !acted.Load() {
+		t.Fatal("nothing was picked")
+	}
+}
+
+func TestBatchPickRunsOutsideTheLock(t *testing.T) {
+	t.Parallel()
+
+	r, _, root := newRunner(t)
+	ctx := hostCtx(t, r)
+	ids, release := readyBatch(t, r, "docs/one.md", "docs/two.md", "docs/three.md")
+	members, outsider := ids[:2], ids[2]
+	base := git(t, root, "rev-parse", mainBranch)
+
+	r.land.MarkSolo(outsider)
+
+	release()
+	tickPicking(t, r, func() {
+		r.Tick(ctx)
+
+		open, err := r.t.OpenSteps(ctx)
+		if err != nil || slices.ContainsFunc(open, func(s tracker.Step) bool { return s.Step == tracker.StepChecks }) {
+			t.Errorf("open steps %+v (%v) during the pick, want no checks", open, err)
+		}
+
+		for _, id := range members {
+			if !r.land.HoldsTicket(id) {
+				t.Errorf("#%d is off the ticket during the pick", id)
+			}
+
+			if d, _, derr := r.t.Decision(ctx, id); derr != nil || d.Reason != reasonBatchPick {
+				t.Errorf("#%d waits for %q (%v), want %q", id, d.Reason, derr, reasonBatchPick)
+			}
+		}
+
+		if r.land.HoldsTicket(outsider) {
+			t.Errorf("#%d took the ticket during the pick", outsider)
+		}
+
+		if m, merr := r.t.LandMarks(ctx); merr != nil || m.Ticket != 0 || m.Batch != nil {
+			t.Errorf("stored marks %+v (%v) during the pick, want neither ticket nor batch", m, merr)
+		}
+	})
+
+	wantOneBatch(t, r, members, base)
+	ticks(t, r, 4)
+
+	if got := stateOf(t, r, outsider); got != tracker.StateDone || len(batchRuns(t, r, outsider)) != 0 {
+		t.Fatalf("#%d %s, want it landed alone after the batch", outsider, got)
+	}
+}
+
+func TestPickedBatchDropped(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		act     func(t *testing.T, r *Runner, root string, id int64)
+		delayed bool
+	}{
+		"member stopped": {delayed: true, act: func(t *testing.T, r *Runner, _ string, id int64) {
+			t.Helper()
+
+			if err := r.StopIssue(t.Context(), id, ""); err != nil {
+				t.Error(err)
+			}
+		}},
+		"new commit": {delayed: true, act: func(t *testing.T, r *Runner, _ string, id int64) {
+			t.Helper()
+			commitLane(t, r, id, "docs/more.md")
+		}},
+		"main moved": {delayed: true, act: func(t *testing.T, _ *Runner, root string, _ int64) {
+			t.Helper()
+			moveMain(t, root, "docs/other.md", "other\n")
+		}},
+		"update's hold": {act: func(_ *testing.T, r *Runner, _ string, _ int64) { r.Hold() }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, _, root := newRunner(t)
+			ids, release := readyBatch(t, r, "docs/one.md", "docs/two.md")
+
+			var (
+				acted atomic.Bool
+				head  string
+			)
+
+			// A read the refusal starts must not move its issue on before the asserts.
+			still := stub(r).sketching
+			stub(r).sketching = func(ctx context.Context, id int64) bool { return acted.Load() || still(ctx, id) }
+
+			release()
+			tickPicking(t, r, func() {
+				acted.Store(true)
+				c.act(t, r, root, ids[1])
+				head = git(t, root, "rev-parse", mainBranch)
+			})
+
+			if got := git(t, root, "rev-parse", mainBranch); got != head {
+				t.Errorf("main moved to %s", got)
+			}
+
+			if exists(land.BatchDir(r.paths.Work)) || r.land.Queued(0) || r.land.RunsChecks(ids[0]) {
+				t.Errorf("batch worktree %t, ticket taken %t, checks place %t; want none", exists(land.BatchDir(r.paths.Work)),
+					r.land.Queued(0), r.land.RunsChecks(ids[0]))
+			}
+
+			if got := r.land.BatchDelayed(); got != c.delayed {
+				t.Errorf("next batch delayed %t, want %t", got, c.delayed)
+			}
+
+			for _, id := range ids {
+				if len(batchRuns(t, r, id)) != 0 || r.inflight[id] || r.checksPrep[id] {
+					t.Errorf("#%d batch runs %+v, inflight %t, checks prepared %t; want none", id, batchRuns(t, r, id),
+						r.inflight[id], r.checksPrep[id])
+				}
+			}
+		})
+	}
+}
+
 // batchInput is the flow input and queued decision of a ready lane changing file.
 func batchInput(t *testing.T, r *Runner, file string) (*flow.Input, flow.Decision) {
 	t.Helper()
@@ -364,8 +513,8 @@ func TestBatchLeavesSoloIssuesOut(t *testing.T) {
 		}},
 		"breakage level": {edit: func(_ *testing.T, _ *Runner, in *flow.Input, _ *flow.Decision) { in.Item.Level = "breakage" }},
 		"reload level": {edit: func(_ *testing.T, r *Runner, in *flow.Input, _ *flow.Decision) {
-			r.Queue.Levels[2].Reload = true
-			in.Item.Level = r.Queue.Levels[2].Name
+			r.Levels().Levels[2].Reload = true
+			in.Item.Level = r.Levels().Levels[2].Name
 		}},
 		"decision reload": {edit: func(_ *testing.T, _ *Runner, _ *flow.Input, d *flow.Decision) { d.Reload = true }},
 		"new migration": {edit: func(_ *testing.T, _ *Runner, in *flow.Input, _ *flow.Decision) {

@@ -68,7 +68,7 @@ func workOf(member string, sessions []session.Session) string {
 
 // sectionOf is the title of the Team section that lists the agent.
 func sectionOf(a *area.Agent) string {
-	titles := map[string]string{"you": "You", pagePatrol: "Patrol", pageTasks: "Tasks", pageReviews: "Reviews", "rollouts": "Deploys",
+	titles := map[string]string{"you": "You", pagePatrol: "Patrol", "tasks": "Tasks", "reviews": "Reviews", "rollouts": "Deploys",
 		"leaders": "Leaders", "areas": "Area agents", "steward": "Issues"}
 
 	return cmp.Or(titles[a.Department], a.Department)

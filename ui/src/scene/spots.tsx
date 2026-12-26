@@ -186,22 +186,36 @@ export function Spot({
   anchor,
   role,
   'aria-label': ariaLabel,
+  href,
+  slim,
+  head,
+  tip,
+  tone,
   children,
 }: {
   icon: LucideIcon
   label: string
   text?: string
+  // Stands for `label` and `text` in the head line, cut, with `tip` as its whole text.
+  head?: ReactNode
+  tip?: string
+  tone?: 'fail'
   wide?: boolean
   flash?: Flash
   // Names the spot for the hero's signals, which start and end at it.
   anchor?: string
   role?: string
   'aria-label'?: string
+  // Where the head line leads.
+  href?: string
+  // A narrow spot drops `text`.
+  slim?: boolean
   children: ReactNode
 }) {
   const cell = useContext(SpotCell)
   const calm = useReducedMotion()
   const out = calm ? { opacity: 0 } : { opacity: 0, scale: 0.9 }
+  const Head = href ? 'a' : 'span'
   return (
     <motion.div
       layout={cell ? undefined : 'position'}
@@ -215,17 +229,30 @@ export function Spot({
       className={clsx(
         'relative flex min-w-0 flex-col gap-1 rounded-lg bg-raised/70 px-2 py-1.5',
         cell ? 'h-full min-h-0' : wide && 'col-span-full',
+        slim && '@container',
       )}
     >
-      <span className="flex min-w-0 items-center gap-1.5 text-meta leading-[16px] text-mute">
+      <Head
+        href={href}
+        className={clsx(
+          'flex min-w-0 items-center gap-1.5 text-meta leading-[16px] text-mute',
+          href && 'rounded hover:text-fg focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none',
+        )}
+      >
         <Icon className="size-3.5 flex-none" />
-        <span className={cell && !cell.full ? 'truncate' : 'flex-none'}>{label}</span>
+        {head ? (
+          <span className={clsx('truncate', tone === 'fail' && 'text-fail')} title={tip}>
+            {head}
+          </span>
+        ) : (
+          <span className={cell && !cell.full ? 'truncate' : 'flex-none'}>{label}</span>
+        )}
         {text && (
-          <span className="truncate" title={text}>
+          <span className={clsx('truncate', slim && '@max-[11rem]:hidden')} title={text}>
             · {text}
           </span>
         )}
-      </span>
+      </Head>
       {cell?.rows !== 1 && (
         <div className={clsx('flex min-h-[30px] min-w-0 items-end gap-1.5', cell && 'flex-1')}>{children}</div>
       )}
@@ -376,25 +403,152 @@ export function gridLayout<K>(items: { key: K; fit: SpotFit }[]): { placed: Plac
 }
 
 // Every key of `prev`, gone ones included, holds its cells; the other items, heaviest first, take free ones at max,
-// else at min, else go to the mini strip. With `prev` empty it is `gridLayout`.
+// else at min, else shrink lighter ones to their min where they stand, else go to the mini strip. With `prev` empty it
+// is `gridLayout`.
 export function keepLayout<K>(
   prev: Placed<K>[],
   items: { key: K; fit: SpotFit }[],
 ): { placed: Placed<K>[]; mini: K[] } {
   if (!prev.length) return gridLayout(items)
-  const used = emptyGrid()
+  let used = emptyGrid()
   for (const p of prev) take(used, p)
   const old = new Map(prev.map(p => [p.key, p]))
   const placed: Placed<K>[] = []
   const mini: K[] = []
-  for (const { key, fit } of [...items].sort((a, b) => b.fit.weight - a.fit.weight)) {
+  const order = [...items].sort((a, b) => b.fit.weight - a.fit.weight)
+  // Room for `fit`, taken from the lightest first; nothing shrinks unless it gets in.
+  const squeeze = ({ max, min, weight }: SpotFit) => {
+    const free = used.map(r => [...r])
+    const shrunk: Placed<K>[] = []
+    for (const { key, fit } of [...order].reverse()) {
+      const p = old.get(key)
+      if (!p || fit.weight >= weight || (p.cols <= fit.min[0] && p.rows <= fit.min[1])) continue
+      const small = { ...p, cols: Math.min(p.cols, fit.min[0]), rows: Math.min(p.rows, fit.min[1]) }
+      for (let r = p.row; r < p.row + p.rows; r++) free[r].fill(false, p.col, p.col + p.cols)
+      take(free, small)
+      shrunk.push(small)
+      const at = claim(free, max) ?? claim(free, min)
+      if (!at) continue
+      for (const s of shrunk) old.set(s.key, s)
+      used = free
+      return at
+    }
+  }
+  for (const { key, fit } of order) {
     const kept = old.get(key)
-    const at = kept ? undefined : (claim(used, fit.max) ?? claim(used, fit.min))
+    const at = kept ? undefined : (claim(used, fit.max) ?? claim(used, fit.min) ?? squeeze(fit))
     if (kept) placed.push(kept)
     else if (at) placed.push({ key, ...at })
     else mini.push(key)
   }
   return { placed, mini }
+}
+
+const byWeight = (a: { fit: SpotFit }, b: { fit: SpotFit }) => a.fit.weight - b.fit.weight
+
+// `own` always gets in at its least or more, the lightest others leaving for the mini strip; as it comes, all are laid
+// out afresh if that keeps more of them off the strip.
+function heavyLayout<K>(
+  prev: Placed<K>[],
+  items: { key: K; fit: SpotFit }[],
+  { key, fit }: { key: K; fit: SpotFit },
+): { placed: Placed<K>[]; mini: K[] } {
+  const work = items.filter(it => it.key !== key)
+  const { min, max } = fit
+  const held = prev.filter(p => p.key !== key || (p.cols >= min[0] && p.rows >= min[1]))
+  let best = keepLayout(held, items)
+  const out: K[] = []
+  const lightest = [...work].sort(byWeight)
+  while (best.mini.includes(key)) {
+    const { placed } = best
+    const gone = lightest.find(it => placed.some(p => p.key === it.key))
+    if (!gone) break
+    out.push(gone.key)
+    best = keepLayout(
+      held.filter(p => !out.includes(p.key)),
+      items.filter(it => !out.includes(it.key)),
+    )
+  }
+  best = { placed: best.placed, mini: [...best.mini, ...out.reverse()] }
+  const keys = new Set(items.map(it => it.key))
+  if (held.some(p => p.key === key || !keys.has(p.key))) return best
+  for (const size of [max, min]) {
+    const afresh = gridLayout([...work, { key, fit: { ...fit, max: size } }])
+    if (afresh.mini.length < best.mini.length) best = afresh
+  }
+  return best
+}
+
+// `prev` where a spot cut to one row takes the first free cells of its least, the heaviest first.
+function regrow<K>(prev: Placed<K>[], items: { key: K; fit: SpotFit }[]): Placed<K>[] {
+  let out = prev
+  for (const { key, fit } of [...items].sort((a, b) => byWeight(b, a))) {
+    const p = out.find(p => p.key === key)
+    if (!p || p.rows > 1 || fit.min[1] <= 1) continue
+    const used = emptyGrid()
+    for (const other of out) if (other !== p) take(used, other)
+    const at = claim(used, fit.min)
+    if (at) out = out.map(o => (o === p ? { key, ...at } : o))
+  }
+  return out
+}
+
+// `keepLayout` with one spot, `standing`, that is no work: light, it has only cells the work needs not; heavy, it always
+// gets in, and work goes down to one row, the lightest first, before any leaves for the mini strip.
+export function standingLayout<K>(
+  prev: Placed<K>[],
+  items: { key: K; fit: SpotFit }[],
+  standing?: { key: K; heavy: boolean },
+): { placed: Placed<K>[]; mini: K[] } {
+  const own = standing && items.find(it => it.key === standing.key)
+  if (!own) return keepLayout(regrow(prev, items), items)
+  const { key } = own
+  const work = items.filter(it => it !== own)
+  const { min, max } = own.fit
+  if (standing.heavy) {
+    let best = heavyLayout(prev, items, own)
+    const short = new Map<K, Size>()
+    for (const { key, fit } of [...work].sort(byWeight)) {
+      if (!best.mini.length) break
+      short.set(key, [Math.min(fit.min[0], GRID_COLS / 2), 1])
+      const next = heavyLayout(
+        // Held cells that need no cut stay the same object, which SpotGrid compares.
+        prev.map(p => {
+          const [cols, rows] = short.get(p.key) ?? [p.cols, p.rows]
+          if (p.cols <= cols && p.rows <= rows) return p
+          return { ...p, cols: Math.min(p.cols, cols), rows: Math.min(p.rows, rows) }
+        }),
+        items.map(it => {
+          const size = short.get(it.key)
+          return size ? { ...it, fit: { ...it.fit, min: size, max: size } } : it
+        }),
+        own,
+      )
+      if (next.mini.length < best.mini.length) best = next
+    }
+    return best
+  }
+  const rest = regrow(
+    prev.filter(p => p.key !== key),
+    work,
+  )
+  const without = keepLayout(rest, work)
+  if (rest.length < prev.length) {
+    const kept = keepLayout(prev, items)
+    const size = new Map(kept.placed.map(p => [p.key, p]))
+    const whole = without.placed.every(p => {
+      const k = size.get(p.key)
+      return k && k.cols >= p.cols && k.rows >= p.rows
+    })
+    if (whole) return kept
+  }
+  // The cells of the work and of the spots still leaving.
+  const live = new Set(work.map(it => it.key))
+  const used = emptyGrid()
+  for (const p of [...without.placed, ...rest.filter(p => !live.has(p.key))]) take(used, p)
+  const at = claim(used, max) ?? claim(used, min)
+  if (!at) return { placed: without.placed, mini: [...without.mini, key] }
+  return { placed: [...without.placed, { key, ...at }], mini: without.mini }
 }
 
 // A count or a short state, a failure in the `fail` tone.
@@ -411,6 +565,8 @@ export type GridSpot = {
   // Its place among the kinds in the folded hero's row, the last without one.
   rank?: number
   chip?: SpotChip
+  // No chip of the folded hero's row, which draws it another way.
+  noChip?: boolean
 }
 
 const CHIP =
@@ -644,19 +800,56 @@ export function MiniStrip({ chips }: { chips: (GridSpot | undefined)[] }) {
   )
 }
 
+// The hero's spot of a standing state, which `GridSpots` and `Spots` add to their own.
+export const StandingSpot = createContext<GridSpot | undefined>(undefined)
+
+// Whether a standing spot goes before work.
+const isHeavy = (s: GridSpot) => s.fit.weight > 0
+
+// The standing spot with no work beside it: at full size under the say, which it does not silence.
+function StandingAlone({ spot, say }: { spot: GridSpot; say?: Say }) {
+  const stop = useContext(BigScene) === 'low'
+  const [cols, rows] = fullOf(spot)
+  const node = <SpotCell.Provider value={{ rows, cols, full: true }}>{spot.node}</SpotCell.Provider>
+  return (
+    <div className="flex max-h-full min-w-0 flex-col items-center justify-center gap-1.5">
+      {say && <SayLine say={say} />}
+      <div className="w-full min-w-0 flex-none" style={{ height: rows * UNIT_H + (rows - 1) * GAP }}>
+        {stop ? (
+          // eslint-disable-next-line jsx-a11y-x/no-noninteractive-tabindex -- a keyboard stop whose Enter opens its first link
+          <div data-hero-stop tabIndex={0} role="group" aria-label={spot.label} className={STOP}>
+            {node}
+          </div>
+        ) : (
+          node
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function GridSpots({ spots, say }: { spots: (GridSpot | false | undefined)[]; say?: Say }) {
-  const live = spots.filter((s): s is GridSpot => !!s)
-  return useContext(BigScene) === 'row' ? <SpotRow spots={live} /> : <SpotGrid live={live} say={say} />
+  const work = spots.filter((s): s is GridSpot => !!s)
+  const standing = useContext(StandingSpot)
+  const live = standing ? [...work, standing] : work
+  return useContext(BigScene) === 'row' ? (
+    <SpotRow spots={live.filter(s => !s.noChip)} />
+  ) : (
+    <SpotGrid live={live} standing={standing} say={say} />
+  )
 }
 
 // The Patrol stage: a 4×4 grid of 74×30 units over the mini strip. A spot keeps its cells while on screen, and a
-// leaving one holds them until it has faded.
-function SpotGrid({ live, say }: { live: GridSpot[]; say?: Say }) {
+// leaving one holds them until it has faded. `standing` is one of `live`.
+function SpotGrid({ live, standing, say }: { live: GridSpot[]; standing?: GridSpot; say?: Say }) {
   const stop = useContext(BigScene) === 'low'
   const [held, setHeld] = useState<(Placed<string> & { gone: boolean })[]>([])
-  const { placed, mini } = keepLayout(
+  const lone = standing && live.length === 1 && held.every(h => h.key === standing.key) ? standing : undefined
+  const items = lone ? [] : live.map(s => ({ key: s.key, fit: s.fit }))
+  const { placed, mini } = standingLayout(
     held,
-    live.map(s => ({ key: s.key, fit: s.fit })),
+    items,
+    standing && !lone ? { key: standing.key, heavy: isHeavy(standing) } : undefined,
   )
   const by = new Map(live.map(s => [s.key, s]))
   const [slots, setSlots] = useState<(string | undefined)[]>([])
@@ -674,11 +867,14 @@ function SpotGrid({ live, say }: { live: GridSpot[]; say?: Say }) {
     return () => window.clearTimeout(timer)
   }, [slots])
   const known = new Set<Placed<string>>(held)
-  if (placed.some(p => !known.has(p)) || held.some(h => h.gone === by.has(h.key)))
+  if (lone) {
+    if (held.length) setHeld([])
+  } else if (placed.some(p => !known.has(p)) || held.some(h => h.gone === by.has(h.key)))
     setHeld([
       ...placed.map(p => ({ ...p, gone: false })),
       ...held.filter(h => !by.has(h.key)).map(h => ({ ...h, gone: true })),
     ])
+  if (lone) return <StandingAlone spot={lone} say={say} />
   if (!live.length && !held.length)
     return say ? (
       <div className="flex min-w-0 items-center justify-center">
@@ -731,13 +927,19 @@ function SpotGrid({ live, say }: { live: GridSpot[]; say?: Say }) {
 
 const isWide = (n: ReactNode) => isValidElement<{ wide?: boolean }>(n) && !!n.props.wide
 
-// At most four spots on two columns, wide ones counting two, the last to go; none in the folded hero's row.
+// At most four spots on two columns, wide ones counting two, the last to go; in the folded hero's row the standing one
+// alone. A light standing spot takes a place left over, a heavy one the last place.
 export function Spots({ spots, say }: { spots: (ReactNode | false | undefined)[]; say?: Say }) {
-  if (useContext(BigScene) === 'row') return null
+  const standing = useContext(StandingSpot)
+  if (useContext(BigScene) === 'row') return standing ? <SpotRow spots={[standing]} /> : null
   const live = spots.filter(Boolean)
   const wide = live.filter(isWide)
-  const kept = new Set([...wide, ...live.filter(n => !isWide(n))].slice(0, wide.length ? SPOTS_MAX - 1 : SPOTS_MAX))
-  const shown = live.filter(n => kept.has(n))
+  const max = wide.length ? SPOTS_MAX - 1 : SPOTS_MAX
+  const heavy = !!standing && isHeavy(standing)
+  const kept = new Set([...wide, ...live.filter(n => !isWide(n))].slice(0, heavy ? max - 1 : max))
+  const work = live.filter(n => kept.has(n))
+  if (standing && !work.length) return <StandingAlone spot={standing} say={say} />
+  const shown = standing && work.length < max ? [...work, standing.node] : work
   if (!shown.length)
     return say ? (
       <div className="flex min-w-0 items-center justify-center">

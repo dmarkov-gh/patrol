@@ -6,21 +6,21 @@ import { Fragment, useEffect, useState } from 'react'
 
 import { ExitLost } from '../api/jobrun'
 import { useAnchorFlash } from '../app/hooks'
-import { whyOff } from '../app/key-echo'
 import { getJobRuns } from '../lib/api'
+import { keepPathRow, PATROL_DESK } from '../lib/desk-picks'
 import { errorText } from '../lib/error'
-import { goHash, href, useAnchor } from '../lib/route'
+import { href, useAnchor } from '../lib/route'
 import { useBoard, useHealth } from '../lib/store'
 import { ToneText } from '../rows/parts'
 import { Cmd } from '../ui/cmd'
 import { Columns, useColumnPicks, type Column, type ColumnKey, type ColumnRow } from '../ui/columns'
-import { recordKey, type DeskAct } from '../ui/desk'
+import { recordKey } from '../ui/desk'
 import { Age, Dot, fullDate } from '../ui/marks'
 import { RecordLink, recordHref } from '../ui/record-link'
 import { Empty } from '../ui/section'
 import { Skeleton } from '../ui/skeleton'
 import { JOB_TONE, jobState } from './areas/areas'
-import { goColumn, HOME, RowLine, useFoldKey } from './columns-parts'
+import { goColumn, HELD_ROW, HOME, pressCap, RowLine, useFoldKey } from './columns-parts'
 import {
   anchorTab,
   dependantsOf,
@@ -28,8 +28,8 @@ import {
   failingFirst,
   featureActs,
   FeatureBlocks,
-  featureMeta,
   featureTabs,
+  hasFeatureBlocks,
   jobAnchor,
   NotReady,
   PluginsUpdate,
@@ -37,11 +37,14 @@ import {
   useFeatureSessions,
   type FeatureTab,
 } from './patrol/feature'
+import { featureMeta } from './patrol/checks'
 import { useJournalPages } from './patrol/feature-events'
 import { featureHref, featureJobs, Gates, jobTone } from './patrol/feature-map'
+import { pageRoute } from './patrol/feature-pages'
 import { tookOf, useJobRuns } from './patrol/job-runs'
 import { JobStrip } from './patrol/job-strip'
 import { jobMeta, jobWhy, nextRun, RefreshButton, refreshAct, stateTone, stateWord } from './patrol/jobs'
+import { useRepoColumns } from './repo-columns'
 
 import type { Run } from '../api/jobrun'
 import type { FeatureRow } from '../api/web'
@@ -89,16 +92,6 @@ const Failed = ({ children }: { children: ReactNode }) => (
   <p className="t-fail tone px-3 py-2 text-12h break-words">{children}</p>
 )
 
-// Presses the drawn button of `letter`, arming one that asks for a second press; answers why it cannot.
-function pressCap(letter: string, act: DeskAct, column: string): string | undefined {
-  const button = document.querySelector<HTMLElement>(`[data-column] [data-press="${letter}"] button`)
-  if (!button) return `${act.label} from the ${column} column`
-  if (button.getAttribute('aria-disabled')) return whyOff(button)
-  const asks = act.confirm && button.dataset.armed === undefined
-  button.click()
-  return asks ? `${act.confirm}: ${letter} again` : undefined
-}
-
 function FeatureSwitching({ f, b }: { f: FeatureRow; b: Board }) {
   const held = dependantsOf(b.features ?? [], f.name)
   const holds = held.length > 0 && <span data-holds>holds {held.join(', ')}</span>
@@ -134,9 +127,10 @@ function FeatureSwitching({ f, b }: { f: FeatureRow; b: Board }) {
   )
 }
 
-const FeatureHead = ({ f, b }: { f: FeatureRow; b: Board }) => (
+// `untitled` under a head that names the feature itself.
+const FeatureHead = ({ f, b, untitled }: { f: FeatureRow; b: Board; untitled?: boolean }) => (
   <div className="flex flex-col gap-2 px-3 py-2">
-    <Title meta={featureMeta(f, b)}>{f.name}</Title>
+    {!untitled && <Title meta={featureMeta(f, b)}>{f.name}</Title>}
     <div className="text-12h text-mute empty:hidden">
       {f.what && <p>{f.what}</p>}
       {!f.expert && (
@@ -178,20 +172,71 @@ function jobRow(name: string, j: Job): ColumnRow {
   }
 }
 
-// The jobs of the feature, then what its page holds above its tabs and the tabs.
-function featureRows(f: FeatureRow, jobs: Job[], tabs: FeatureTab[]): ColumnRow[] {
+const REPOS = 'repositories'
+const LIST_ROW = 'page:list'
+
+// The pages Bridge draws as columns, the jobs of the feature, then what its page holds above its tabs and the tabs.
+function featureRows(f: FeatureRow, jobs: Job[], tabs: FeatureTab[], blocks: boolean): ColumnRow[] {
+  const pageRows: ColumnRow[] =
+    f.name === REPOS
+      ? [
+          {
+            key: LIST_ROW,
+            title: 'List',
+            href: href(...pageRoute('list')),
+            line: <RowLine title="List" mark={into} />,
+            head: <Group title="Pages" />,
+          },
+        ]
+      : []
   const jobRows = jobs.map((j, n) => ({
     ...jobRow(f.name, j),
-    head: n === 0 && <Group title="Jobs" count={jobs.length} />,
+    head: n === 0 && <Group title="Jobs" count={jobs.length} line={pageRows.length > 0} />,
   }))
-  const tabRows = [{ id: OVERVIEW, label: 'Overview', count: undefined }, ...tabs].map((t, n) => ({
+  const overview = blocks ? [{ id: OVERVIEW, label: 'Overview', count: undefined }] : []
+  const tabRows = [...overview, ...tabs].map((t, n) => ({
     key: 'tab:' + t.id,
     title: t.label,
     href: tabHref(f.name, t.id),
     line: <RowLine title={t.label} count={t.count} mark={into} />,
-    head: n === 0 && <Group title="Feature" line={jobs.length > 0} />,
+    head: n === 0 && <Group title="Feature" line={pageRows.length + jobs.length > 0} />,
   }))
-  return [...jobRows, ...tabRows]
+  return [...pageRows, ...jobRows, ...tabRows]
+}
+
+// What the first column of a feature lists, and what it is built from.
+function useFeatureList(name: string) {
+  const b = useBoard()
+  const history = useJournalPages(new URLSearchParams({ kind: 'feature.state', feature: name }).toString())
+  const sessions = useFeatureSessions(name)
+  const f = b?.features?.find(x => x.name === name)
+  const jobs = b && f ? failingFirst(featureJobs(f, b)) : []
+  const tabs = b && f ? featureTabs(f, b, [], { transitions: history.events, history, ...sessions }) : []
+  const blocks = !!b && !!f && hasFeatureBlocks(f, b)
+  const rows = f ? featureRows(f, jobs, tabs, blocks) : []
+  return { b, f, jobs, tabs, blocks, rows, loading: sessions.loading }
+}
+
+// The first column of a feature as a desk's record: its rows link to their columns, `wide` puts them beside the head.
+export function FeaturePreview({ name, wide }: { name: string; wide: boolean }) {
+  const { b, f, rows } = useFeatureList(name)
+  if (!b) return <Skeleton />
+  if (!f) return null
+  return (
+    <div className={clsx(wide && 'grid grid-cols-2 items-start')}>
+      <FeatureHead f={f} b={b} untitled />
+      <div className={clsx('min-w-0 border-line', wide ? 'border-l' : 'border-t')}>
+        {rows.map(r => (
+          <Fragment key={r.key}>
+            {r.head}
+            <a href={r.href} className="block min-w-0 outline-none hover:bg-hover/60 focus-visible:bg-accent/15">
+              {r.line}
+            </a>
+          </Fragment>
+        ))}
+      </div>
+    </div>
+  )
 }
 
 // A tab's cards; an anchor into it flashes.
@@ -307,10 +352,7 @@ const RunBody = ({ r }: { r: Run }) => (
     <Group title="Output" />
     {r.output ? <pre className={PRE}>{r.output}</pre> : <p className="px-3 pb-1 text-12 text-faint">No output.</p>}
     <div className="mt-2 flex flex-wrap items-center gap-3 border-t border-line px-3 py-2 text-12">
-      <span className="inline-flex items-center gap-3">
-        <RecordLink kind="job_run" id={r.id} href={recordHref('job_run', r.id)} bare />
-        {recordKey('o')}
-      </span>
+      <RecordLink kind="job_run" id={r.id} href={recordHref('job_run', r.id)} bare />
       {!!r.area_run && <RecordLink kind="run" id={r.area_run} href={recordHref('area_run', r.area_run)} bare />}
     </div>
   </>
@@ -351,47 +393,57 @@ function useRunsOf(j: Job | undefined, wanted: string | undefined) {
 }
 
 // Where an anchor of the feature's page leads: a job its column, a row of a tab or a block above the tabs its content.
-function anchorHref(name: string, anchor: string, jobs: Job[], tabs: FeatureTab[]): string {
+function anchorHref(name: string, anchor: string, jobs: Job[], tabs: FeatureTab[], blocks: boolean): string {
   if (anchor.startsWith('job-')) {
     const job = jobs.find(j => jobAnchor(j.name) === anchor)
     return job ? jobHref(name, job.name) : featureHref(name)
   }
   const tab = anchorTab(anchor)
-  if (tab && !tabs.some(t => t.id === tab)) return featureHref(name)
+  if (tab ? !tabs.some(t => t.id === tab) : !blocks) return featureHref(name)
   return `${tabHref(name, tab ?? OVERVIEW)}#${anchor}`
 }
 
-// A feature, its job or tab and the job's run as columns under Patrol's hero; `route` is what follows the feature
-// page's own.
-export function FeatureColumns({ route: [name, kind, id, run] }: { route: string[] }) {
-  const b = useBoard()
+// A feature, its job or tab and the job's run, or the repo list and a card, as columns under Patrol's hero; `route` is
+// what follows the feature page's own.
+export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { route: string[] }) {
+  const repo = kind === 'list' ? [id, run, ...rest].filter(Boolean).join('/') || undefined : undefined
   const { gone } = useHealth()
   const anchor = useAnchor()
   const fold = useFoldKey()
-  const history = useJournalPages(new URLSearchParams({ kind: 'feature.state', feature: name }).toString())
-  const sessions = useFeatureSessions(name)
-  const f = b?.features?.find(x => x.name === name)
-  const jobs = b && f ? failingFirst(featureJobs(f, b)) : []
-  const tabs = b && f ? featureTabs(f, b, [], { transitions: history.events, history, ...sessions }) : []
-  const rows = f ? featureRows(f, jobs, tabs) : []
+  const { b, f, jobs, tabs, blocks, rows, loading } = useFeatureList(name)
 
   const featureId = 'feature:' + name
+  // Patrol's desk opens on this feature on the way back.
+  useEffect(() => keepPathRow(PATROL_DESK, featureId), [featureId])
   const runsId = (job: string) => `runs:${name}:${job}`
-  const told = kind && id ? `${kind}:${id}` : undefined
+  let told = kind && id ? `${kind}:${id}` : undefined
+  if (kind === 'list') told = LIST_ROW
   const { picks, pick, hold } = useColumnPicks({
     [featureId]: told,
     ...(kind === 'job' && id && { [runsId(id)]: run }),
+    ...(repo && { repos: repo }),
   })
+  const repos = useRepoColumns({ b, opened: repo, picks })
   const row = told ?? (rows.find(r => r.key === picks[featureId]) ?? rows.at(0))?.key ?? ''
   const j = jobs.find(x => 'job:' + x.name === row)
   const { runs, total, hidden, busy, err, more, ready, seeking, loneErr } = useRunsOf(j, j && picks[runsId(j.name)])
 
-  const to = anchor && f && !told ? anchorHref(name, anchor, jobs, tabs) : undefined
+  const lost = !!f && !blocks && told === 'tab:' + OVERVIEW
+  let to = lost ? featureHref(name) : undefined
+  if (anchor && f && !told) to = anchorHref(name, anchor, jobs, tabs, blocks)
   useEffect(() => {
     if (to) location.replace(to)
   }, [to])
 
-  const shared = { home: HOME, picks, onPick: pick, onShow: hold, onGo: goColumn, keys: !gone }
+  const shared = {
+    home: { ...HOME, label: 'Engine' },
+    picks,
+    onPick: pick,
+    onShow: hold,
+    onGo: goColumn,
+    keys: !gone,
+    widens: true,
+  }
   if (!b || !f) {
     const body = b ? <Empty>No such feature.</Empty> : <Skeleton />
     return (
@@ -424,7 +476,7 @@ export function FeatureColumns({ route: [name, kind, id, run] }: { route: string
     keys: [...headKeys(true), ...refreshKey(), fold],
     acts: [...(refresh ? [refresh] : []), ...own],
     actsOf: f.name,
-    loading: sessions.loading,
+    loading,
   }
 
   const tabColumn = (tab: string): Column => {
@@ -441,10 +493,28 @@ export function FeatureColumns({ route: [name, kind, id, run] }: { route: string
         </div>
       ),
       body: <TabBody key={tab}>{tab === OVERVIEW ? <FeatureBlocks f={f} b={b} /> : found?.body}</TabBody>,
-      keys: [...headKeys(), fold],
+      keys: [...(tab === OVERVIEW ? [...stopKey(), ...closeKey()] : []), ...headKeys(), fold],
       acts: own,
       actsOf: f.name,
     }
+  }
+
+  // `s` stops a running query on the db feature's Overview.
+  const stopKey = () => {
+    if (name !== 'db' || !b.db_queries?.running?.length) return []
+    const stop = { label: 'stop', confirm: 'Stop the query' }
+    const run = () => pressCap('s', stop, 'Overview', 'This query is not running')
+    return [{ letter: 's', label: stop.label, hint: true, run }]
+  }
+
+  // `w` closes the focused row's kept access on the db feature's Overview, never the first drawn.
+  const closeKey = () => {
+    if (name !== 'db' || !b.db_queries?.open?.length) return []
+    const run = () =>
+      document.activeElement?.closest(HELD_ROW)
+        ? pressCap('w', { label: 'close' }, 'Overview', 'This row is not kept open')
+        : 'Select a row of Kept open first'
+    return [{ letter: 'w', label: 'close', hint: true, run }]
   }
 
   const runColumn = (of: Job, key: string | undefined): Column => {
@@ -458,14 +528,7 @@ export function FeatureColumns({ route: [name, kind, id, run] }: { route: string
       const none = loneErr ? <Failed>{loneErr}</Failed> : <Empty>No such run.</Empty>
       return { ...base, title, body: seeking ? <Skeleton /> : none, keys }
     }
-    const open = () => goHash(recordHref('job_run', r.id))
-    return {
-      ...base,
-      title,
-      head: <RunHead r={r} job={of.label} />,
-      body: <RunBody r={r} />,
-      keys: [{ letter: 'o', label: 'open record', hint: true, run: open }, ...keys],
-    }
+    return { ...base, title, head: <RunHead r={r} job={of.label} />, body: <RunBody r={r} />, keys }
   }
 
   const jobColumns = (of: Job): Column[] => {
@@ -492,7 +555,6 @@ export function FeatureColumns({ route: [name, kind, id, run] }: { route: string
       })
     const none = ready ? <p className="px-3 py-2 text-12 text-mute">no runs yet</p> : <Skeleton />
     const key = run ?? (list.find(r => r.key === picks[runsId(of.name)]) ?? list.at(0))?.key
-    const shown = runs.find(r => String(r.id) === key)
     const column: Column = {
       id: runsId(of.name),
       name: of.label,
@@ -502,12 +564,7 @@ export function FeatureColumns({ route: [name, kind, id, run] }: { route: string
       rows: list.length || !ready ? list : undefined,
       loading: seeking,
       body: err ? <Failed>{err}</Failed> : !list.length && none,
-      keys: [
-        ...refreshKey(true),
-        ...headKeys(),
-        ...(shown ? [{ letter: 'o', label: 'open record', run: () => goHash(recordHref('job_run', shown.id)) }] : []),
-        fold,
-      ],
+      keys: [...refreshKey(true), ...headKeys(), fold],
       acts: refresh ? [refresh] : [],
       actsOf: of.label,
     }
@@ -516,6 +573,7 @@ export function FeatureColumns({ route: [name, kind, id, run] }: { route: string
 
   const next = (): Column[] => {
     if (j) return jobColumns(j)
+    if (row === LIST_ROW) return repos.columns([...headKeys(), fold]).slice(0, told ? undefined : 1)
     if (kind !== 'job') return [tabColumn(row.slice('tab:'.length))]
     const missing = id ?? ''
     return [
@@ -531,6 +589,12 @@ export function FeatureColumns({ route: [name, kind, id, run] }: { route: string
   }
 
   const columns = [feature, ...next()]
-  const depth = [told, run].filter(x => x !== undefined).length
-  return <Columns {...shared} columns={columns} at={Math.min(depth, columns.length - 1)} />
+  // The second level is a job's run, or a repo's card.
+  const depth = [told, run && kind === 'job' ? run : repo].filter(x => x !== undefined).length
+  return (
+    <>
+      <Columns {...shared} columns={columns} at={Math.min(depth, columns.length - 1)} />
+      {repos.menu}
+    </>
+  )
 }

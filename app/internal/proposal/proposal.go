@@ -124,6 +124,8 @@ type Recommendation struct {
 	Expect    string `json:"expect"`
 	Risk      string `json:"risk"`
 	ReadAfter string `json:"read_after"`
+	// Entry are the built-in values of the key's map entry, written with it when the file lacks the entry.
+	Entry map[string]string `json:"entry,omitempty"`
 }
 
 // SettingClosed is how long a rejected recommendation closes its key.

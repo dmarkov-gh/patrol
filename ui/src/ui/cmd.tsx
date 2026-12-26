@@ -197,8 +197,14 @@ export function useArm(confirm?: string, forced?: boolean, within?: RefObject<HT
   return { armed: show, needs: !!confirm && !armed, arm, disarm: () => setArmed(false) }
 }
 
-// The tone of an armed control in Bridge: `fail` for a destructive act, and for one with neither a tone nor `safe`.
-export const armedTone = (tone?: Tone, safe?: boolean): Tone => (tone !== 'fail' && (tone || safe) ? 'you' : 'fail')
+// The tone of an armed control: its own, else `you` when `safe`, else `fail`.
+export const armedTone = (tone?: Tone, safe?: boolean): Tone => tone ?? (safe ? 'you' : 'fail')
+
+const ARMED_TONES: readonly Tone[] = ['work', 'you', 'fail', 'done', 'claude', 'team', 'idle', 'accent']
+
+// The tone a drawn control is armed in, `fail` for an unknown one; undefined while it is not armed.
+export const armedToneOf = (el: HTMLElement): Tone | undefined =>
+  el.dataset.armed === undefined ? undefined : (oneOf(ARMED_TONES, el.dataset.armed) ?? 'fail')
 
 // Disarms every drawn armed button under `root`; true when one took it.
 export function disarmDrawn(root: ParentNode = document) {
@@ -228,7 +234,7 @@ type BtnProps = {
   confirm?: string
   outward?: string // the confirm of an act that leaves patrol, asked only under OutwardConfirm or KeyOutward
   armed?: boolean // shows the armed look without a click: the UI kit
-  safe?: boolean // destroys nothing: armed in Bridge it is `you`, at rest unchanged
+  safe?: boolean // destroys nothing: untoned, it arms in `you`, at rest unchanged
   title?: string
   ariaLabel?: string
   solid?: boolean
@@ -249,8 +255,7 @@ type BtnProps = {
 
 const TINT = 'chip-t border border-[color-mix(in_srgb,var(--t)_40%,transparent)]'
 
-function effTone(armed: boolean, phase: Phase, tone?: Tone): Tone | undefined {
-  if (armed) return tone ?? 'fail'
+function effTone(phase: Phase, tone?: Tone): Tone | undefined {
   if (phase === 'ok') return 'done'
   if (phase === 'fail') return 'fail'
   return tone
@@ -355,7 +360,8 @@ function Btn({
   const result = a.phase === 'ok' || a.phase === 'fail'
   const filled = solid && !inert
   const striped = !usePanel() && armed
-  const eff = striped ? armedTone(tone, solid || safe) : effTone(armed, a.phase, tone)
+  const armTone = armedTone(tone, solid || safe)
+  const eff = armed ? armTone : effTone(a.phase, tone)
   const shown = a.phase === 'ok' && doneLabel != null ? doneLabel : label
   // With no icon to swap, the busy and result glyphs lie over the hidden label, so the box keeps its size.
   const over = !icon && label != null && (a.busy || (result && shown === label))
@@ -372,9 +378,11 @@ function Btn({
       title={armed ? confirm : title}
       aria-label={armed ? 'Confirm: ' + confirm : (ariaLabel ?? (label == null ? title : undefined))}
       aria-disabled={off || undefined}
+      aria-busy={(a.busy && !inert && !disabled) || undefined}
       data-page-act
       data-outward={ownConfirm ? undefined : outward}
-      data-armed={armed || undefined}
+      data-arm-tone={!ownConfirm && outward ? armTone : undefined}
+      data-armed={armed ? armTone : undefined}
       data-main-act={(always && tone !== 'fail') || undefined}
       aria-describedby={describedBy}
       className={clsx(

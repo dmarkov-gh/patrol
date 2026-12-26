@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { testBoard } from '../fixtures/test-board'
+import { GONE_MS } from './board'
 import {
   BoardFixture,
   covers,
@@ -116,6 +117,7 @@ describe('covers', () => {
 
 class FakeSource {
   static all: FakeSource[] = []
+  static OPEN = 1
   static CLOSED = 2
   readyState = 0
   onmessage: ((ev: { data: string }) => void) | null = null
@@ -425,7 +427,9 @@ describe('the stream follows the route', () => {
       levels: [],
       history,
       decisions: ['4', 'record-9'],
+      summaries: [8, 7],
     })
+    const summary = (id: number, read = false) => ({ id, read })
     act(() =>
       src.emit('message', {
         ...wired([]),
@@ -438,6 +442,8 @@ describe('the stream follows the route', () => {
         'deputy/2': dialogue(2),
         'deputy/decisions/4': { ask: 4 },
         'deputy/decisions/record-9': { id: 9 },
+        'deputy/summaries/7': summary(7, true),
+        'deputy/summaries/8': summary(8),
         areas: ['guard'],
         'areas/guard': agent('guard', [5, 6]),
         'areas/guard/5': run(5),
@@ -455,6 +461,7 @@ describe('the stream follows the route', () => {
       ...deputy([]),
       history: [dialogue(1), dialogue(2)],
       decisions: [{ ask: 4 }, { id: 9 }],
+      summaries: [summary(8), summary(7, true)],
     })
     expect(first.areas[0]).toEqual({
       area: { agent: 'guard' },
@@ -475,6 +482,10 @@ describe('the stream follows the route', () => {
     expect(shown().deputy?.history?.[0]).toBe(first.deputy?.history?.[0])
     expect(shown().deputy?.history?.[1].why).toBe('y')
     expect(shown().deputy?.decisions).toBe(first.deputy?.decisions)
+    expect(shown().deputy?.summaries).toBe(first.deputy?.summaries)
+    act(() => src.emit('patch', { set: { 'deputy/summaries/8': summary(8, true) } }))
+    expect(shown().deputy?.summaries?.[0].read).toBe(true)
+    expect(shown().deputy?.summaries?.[1]).toBe(first.deputy?.summaries?.[1])
     expect(shown().areas[0].runs?.[0]).toBe(first.areas[0].runs?.[0])
     expect(shown().areas[0].runs?.[1].kind).toBe('z')
     expect(shown().areas[0].messages).toBe(first.areas[0].messages)
@@ -796,6 +807,130 @@ describe('the stream follows the route', () => {
     } finally {
       entry.remove()
       token.remove()
+    }
+  })
+
+  it('reopens the stream of a phone page shown again', async () => {
+    const metas = [
+      ['patrol-entry', 'tailnet'],
+      ['patrol-token', 'tail-tok'],
+    ].map(([name, content]) =>
+      document.head.appendChild(Object.assign(document.createElement('meta'), { name, content })),
+    )
+    const state = vi.spyOn(document, 'visibilityState', 'get')
+    const shown = (v: DocumentVisibilityState) => {
+      state.mockReturnValue(v)
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    try {
+      await openStore('/patrol')
+      const reopens = (event: () => void) => {
+        const last = FakeSource.all.at(-1)
+        event()
+        return last?.closed
+      }
+      expect(reopens(() => shown('visible'))).toBe(false)
+      shown('hidden')
+      expect(reopens(() => shown('visible'))).toBe(true)
+      expect(reopens(() => dispatchEvent(new Event('online')))).toBe(true)
+      expect(reopens(() => dispatchEvent(new PageTransitionEvent('pageshow')))).toBe(false)
+      expect(reopens(() => dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))).toBe(true)
+    } finally {
+      state.mockRestore()
+      for (const m of metas) m.remove()
+    }
+  })
+
+  // A fresh store and its useHealth under fake timers, on a paired phone or the Mac.
+  async function openHealth(phone: boolean) {
+    const metas = phone
+      ? [
+          ['patrol-entry', 'tailnet'],
+          ['patrol-token', 'tail-tok'],
+        ].map(([name, content]) =>
+          document.head.appendChild(Object.assign(document.createElement('meta'), { name, content })),
+        )
+      : []
+    vi.useFakeTimers()
+    await openStore('/#/issues')
+    const store = await import('./store')
+    const { act, renderHook: render } = await import('@testing-library/react')
+    const health = render(() => store.useHealth())
+    return {
+      store,
+      gone: () => health.result.current.gone,
+      since: () => health.result.current.lostAt,
+      wait: (ms: number) => {
+        act(() => {
+          vi.advanceTimersByTime(ms)
+        })
+      },
+      emit: (commands: CommandRow[] = []) => {
+        act(() => {
+          FakeSource.all.at(-1)?.emit('message', testBoard({ routes: ['issues'], commands }))
+        })
+      },
+      lose: () => {
+        act(() => {
+          FakeSource.all.at(-1)?.onerror?.()
+        })
+      },
+      done: () => {
+        health.unmount()
+        for (const m of metas) m.remove()
+        vi.useRealTimers()
+      },
+    }
+  }
+
+  it.each([
+    ['a paired phone', true, [], 'PHONE_GONE_MS'],
+    ['a paired phone during a reload', true, [{ cmd: 'reload', state: 'running' }], 'GONE_MS'],
+    ['the Mac', false, [], 'GONE_MS'],
+    ['a paired phone before its first board', true, null, 'GONE_MS'],
+  ] as const)('a lost link is gone on %s after its own threshold', async (_, phone, commands, limit) => {
+    const page = await openHealth(phone)
+    try {
+      const ms = limit === 'GONE_MS' ? GONE_MS : page.store.PHONE_GONE_MS
+      if (commands) page.emit([...commands])
+      page.lose()
+      page.wait(ms - 1)
+      expect(page.gone()).toBe(false)
+      page.wait(1)
+      expect(page.gone()).toBe(true)
+    } finally {
+      page.done()
+    }
+  })
+
+  it('a phone page shown again goes gone when its stream hangs, and restarts a lost link', async () => {
+    const page = await openHealth(true)
+    const ms = page.store.PHONE_GONE_MS
+    try {
+      page.emit()
+      dispatchEvent(new Event('online'))
+      page.wait(ms - 1)
+      expect(page.gone()).toBe(false)
+      // The hung stream is found at `ms`; the down screen's own timer, already due, fires on the next tick.
+      page.wait(1)
+      page.wait(1)
+      expect(page.gone()).toBe(true)
+
+      const lost = page.since()
+      act(() => void dispatchEvent(new Event('online')))
+      expect(page.gone()).toBe(false)
+      page.wait(ms)
+      expect(page.gone()).toBe(true)
+      expect(page.since()).toBe(lost)
+
+      act(() => void dispatchEvent(new Event('online')))
+      const opened = FakeSource.all.at(-1)
+      if (opened) opened.readyState = FakeSource.OPEN
+      page.emit()
+      page.wait(GONE_MS)
+      expect(page.gone()).toBe(false)
+    } finally {
+      page.done()
     }
   })
 

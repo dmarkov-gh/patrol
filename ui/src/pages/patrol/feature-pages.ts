@@ -25,6 +25,20 @@ export const pageRoute = (page: string, ...rest: string[]): string[] => [
 // The Critters page inside Patrol, outside any feature: the members as a gallery or a list; a member is CRITTERS_ROUTE/ROLE.
 export const CRITTERS_ROUTE: string[] = ['patrol', 'critters']
 
+// The plans of every agent; one plan is PLANS_ROUTE/AGENT/SLUG.
+export const PLANS_ROUTE: string[] = ['patrol', 'plans']
+export const plansHref = (...rest: string[]): string => href(...PLANS_ROUTE, ...rest)
+
+// The columns of Settings, which Bridge alone draws; a section is SETTINGS_ROUTE/ID.
+export const SETTINGS_ROUTE: string[] = ['patrol', 'settings']
+export const SETTINGS_SECTIONS = ['theme', 'text-size', 'intake', 'power', 'pins', 'features'] as const
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
+export const settingsHref = (id?: SettingsSection): string => href(...SETTINGS_ROUTE, ...(id ? [id] : []))
+
+// The columns of Config, which Bridge alone draws; a group is CONFIG_ROUTE/GROUP.
+export const CONFIG_ROUTE: string[] = ['patrol', 'config']
+export const configHref = (group?: string): string => href(...CONFIG_ROUTE, ...(group ? [group] : []))
+
 // The address of one expanded Patrol block.
 export const GARAGE_ROUTE: string[] = ['patrol', 'garage']
 export const ENGINE_ROUTE: string[] = ['patrol', 'engine']

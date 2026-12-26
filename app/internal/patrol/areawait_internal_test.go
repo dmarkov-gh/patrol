@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,6 +109,36 @@ func TestAgentWaitReasons(t *testing.T) {
 
 			return "", area.KindMessage
 		}},
+		{"hunt with the feature off", agentMechanic, func(t *testing.T, p *Patrol) (string, string) {
+			t.Helper()
+
+			owner := testManifest().OwnerOfAgent(agentMechanic)
+			p.feat = map[string]featureState{owner: {OffBy: owner}}
+
+			queueHunt(t, p, agentMechanic, 1)
+
+			return "feature off", ""
+		}},
+		{"hunt behind a batch", agentMechanic, func(t *testing.T, p *Patrol) (string, string) {
+			t.Helper()
+
+			queueHunt(t, p, agentMechanic, 1)
+
+			_, err := p.areaRuns().Say(t.Context(), agentMechanic, bus.SubAuthor, "x")
+			noErr(t, err)
+
+			msgs, err := p.areaRuns().Messages(t.Context(), agentMechanic, queuedCountMax, true)
+			noErr(t, err)
+
+			return "batching until " + time.Unix(msgs[len(msgs)-1].At, 0).Add(p.cfg.BatchQuiet).Format("15:04"), ""
+		}},
+		{"hunt alone", agentMechanic, func(t *testing.T, p *Patrol) (string, string) {
+			t.Helper()
+
+			queueHunt(t, p, agentMechanic, 1)
+
+			return "", area.KindMessage
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -165,6 +196,8 @@ func TestAgentWaitQueueOrder(t *testing.T) {
 		t.Fatalf("empty queue: %+v, %v", w, err)
 	}
 
+	hunt := queueHunt(t, p, "keeper", 1)
+
 	failJob(t, p, "check-app", "FAIL x")
 	failJob(t, p, "disk", "FAIL y")
 
@@ -177,7 +210,7 @@ func TestAgentWaitQueueOrder(t *testing.T) {
 	w, err = p.areaRunner().AgentWait(ctx, runs, keeper, nil)
 	noErr(t, err)
 
-	kinds := []string{area.KindMessage, arearun.KindFinding, arearun.KindFinding, area.KindDeep}
+	kinds := []string{area.KindMessage, arearun.KindFinding, arearun.KindFinding, area.KindDeep, area.KindMessage}
 	if w == nil || len(w.Queue) != len(kinds) {
 		t.Fatalf("queue %+v, want kinds %v", w, kinds)
 	}
@@ -201,5 +234,82 @@ func TestAgentWaitQueueOrder(t *testing.T) {
 	first := w.Queue[0]
 	if fmt.Sprint(first.ID, first.Text, first.Author) != fmt.Sprint(said, "why?", "user") {
 		t.Errorf("first row %+v, want message %d from user with its first line", first, said)
+	}
+
+	if last := w.Queue[len(w.Queue)-1]; last.ID != hunt {
+		t.Errorf("last row %+v, want hunt message %d", last, hunt)
+	}
+}
+
+func queueHunt(t *testing.T, p *Patrol, agent string, id int64) int64 {
+	t.Helper()
+
+	msg, err := bus.QueueHunt(t.Context(), p.db, agent, id, "read a", time.Now())
+	noErr(t, err)
+
+	return msg
+}
+
+func TestHuntRunsAlone(t *testing.T) {
+	t.Parallel()
+
+	p := waitPatrol(t)
+	ctx := argvClaude(t, p)
+	runs := p.areaRuns()
+	first := queueHunt(t, p, agentMechanic, 1)
+	queueHunt(t, p, agentMechanic, 2)
+
+	mechanic, _ := p.cfg.Areas.Get(agentMechanic)
+	next := func(step, kind string, ids ...int64) []area.Message {
+		t.Helper()
+
+		got, msgs, err := p.areaRunner().NextRun(ctx, &mechanic)
+		noErr(t, err)
+
+		have := make([]int64, 0, len(msgs))
+		for i := range msgs {
+			have = append(have, msgs[i].ID)
+		}
+
+		if got != kind || !slices.Equal(have, ids) {
+			t.Fatalf("%s: next run %q of %v, want %q of %v", step, got, have, kind, ids)
+		}
+
+		return msgs
+	}
+	model := func(id int64) string {
+		t.Helper()
+
+		run, err := runs.Start(ctx, agentMechanic, area.KindMessage, "h", []int64{id})
+		noErr(t, err)
+		noErr(t, p.areaRunner().Launch(ctx, &run, "x"))
+
+		argv := strings.Split(string(areaOutput(t, p, &run)), "\n")
+		run.Result = area.EndLost
+		noErr(t, runs.End(ctx, &run))
+
+		return argv[slices.Index(argv, "--model")+1]
+	}
+
+	said, err := runs.Say(ctx, agentMechanic, userName, "why?")
+	noErr(t, err)
+	next("a message waits", area.KindMessage, said)
+
+	if got, own := model(said), p.sessions.Models().AgentProfile(agentMechanic).Model.Model; got != own || own == p.cfg.HuntModel {
+		t.Errorf("a message's run has model %q, want the agent's %q and not the hunt's %q", got, own, p.cfg.HuntModel)
+	}
+
+	_, _, err = runs.QueueDeep(ctx, agentMechanic, bus.SubscriberUser, "delta", "", 0, "")
+	noErr(t, err)
+	next("a deep pass waits", area.KindDeep)
+
+	if _, err = p.db.ExecContext(ctx, `DELETE FROM delivery WHERE kind = 'deep'`); err != nil {
+		t.Fatal(err)
+	}
+
+	next("only hunts wait", area.KindMessage, first)
+
+	if got := model(first); got != p.cfg.HuntModel {
+		t.Errorf("a hunt's run has model %q, want %q", got, p.cfg.HuntModel)
 	}
 }

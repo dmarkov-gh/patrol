@@ -101,18 +101,14 @@ func pinSizes() []string {
 	return out
 }
 
-// The pages that show a Pins block and the sidebar's Features block; a pin shows where it was made for only.
+// A pin is on Patrol's Pins block or in the sidebar's Features block.
 const (
 	pagePatrol  = "patrol"
-	pageIssues  = "issues"
-	pageTasks   = "tasks"
-	pageReviews = "reviews"
-	pageTask    = "task"
 	pageSidebar = "sidebar"
 )
 
 func pinPages() []string {
-	return []string{pagePatrol, pageIssues, pageTasks, pageReviews, pageTask, pageSidebar}
+	return []string{pagePatrol, pageSidebar}
 }
 
 var (

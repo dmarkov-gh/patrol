@@ -1,22 +1,26 @@
 import type { ReactNode } from 'react'
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { useState } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Suspense, useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { DeskGroups, DeskShell, useDesk, viewRows, type DeskItem } from './desk-shell'
 import { KeyListContext, useScrollTop } from './hooks'
 import { watchKeys } from './key-echo'
 import { WalkContext, type Walk, type WalkLanding } from './walk'
+import { EventsPage, LazyCallsPage } from '../features/events'
 import { testBoard } from '../fixtures/test-board'
 import { stubLayout } from '../fixtures/test-layout'
 import { keepPicks } from '../lib/desk-picks'
+import { PanelContext } from '../lib/route'
 import { shownRows } from '../lib/rows'
 import { BoardFixture } from '../lib/store'
 import { AskPort, type AskChoice } from '../pages/task/planner-ask'
 import { Cmd } from '../ui/cmd'
 import { fitTabs } from '../ui/desk'
-import { RecordBox } from '../ui/desk-keys'
+import { RecordBox, useDeskLevel } from '../ui/desk-keys'
+
+import type { Tone } from '../lib/types'
 
 beforeEach(() => localStorage.clear())
 afterEach(cleanup)
@@ -47,7 +51,13 @@ type NotesProps = {
   confirm?: string // of Read
   record?: ReactNode
   onStop?: () => void
+  onFind?: () => boolean
   groups?: string[][] // the refs of each group, in place of the one of each view
+  done?: string[] // the refs of a second grouping of `open`
+  landOf?: (anchor: string) => undefined
+  health?: boolean
+  onComment?: () => void // an act of the row beside Read
+  tone?: Tone // of Read
 }
 
 function NotesDesk(props: NotesProps) {
@@ -69,14 +79,25 @@ function NotesDesk(props: NotesProps) {
       })),
     )
   }
-  const views = { open: viewOf('open'), closed: viewOf('closed') }
+  const [shut, setShut] = useState(false)
+  const second = viewRows([{ id: 'done', title: 'Done', rows: (props.done ?? []).map(row) }])
+  const first = viewOf('open')
+  let open = first
+  if (props.done)
+    open = shut
+      ? { ...second, mode: 'done', other: { mode: 'open', groups: first.groups } }
+      : { ...first, other: { mode: 'done', groups: second.groups } }
+  const views = { open, closed: viewOf('closed') }
   const desk = useDesk({
     prefix: PREFIX,
     keys: true,
     views: VIEWS,
     q,
     setQ,
-    rowsOf: v => ({ mode: v, rows: rowsOf(v) }),
+    rowsOf: v => ({ mode: views[v].mode ?? v, rows: views[v].groups.flatMap(g => g.rows) }),
+    group: (v, as) => {
+      if (v === 'open') setShut(as === 'done')
+    },
   })
   const { cur } = desk
   return (
@@ -104,7 +125,14 @@ function NotesDesk(props: NotesProps) {
       offer={choices && { label: 'Answer', ask: '7', sole: true }}
       tabbed
       feeds
-      acts={cur ? [{ label: 'Read', confirm, onSelect: () => onRead(cur.ref) }] : []}
+      acts={
+        cur
+          ? [
+              { label: 'Read', confirm, tone: props.tone, onSelect: () => onRead(cur.ref) },
+              ...(props.onComment ? [{ label: 'Comment', onSelect: props.onComment }] : []),
+            ]
+          : []
+      }
       cmds={{ main: [], labels: ['Read'], stops: ['Stop'], halts: ['Stop'] }}
       asker={() => ({ from: '' })}
       ownKeys={[]}
@@ -112,8 +140,11 @@ function NotesDesk(props: NotesProps) {
       extras={[!!onStop && { label: 'Stop', onSelect: onStop }]}
       commands={[]}
       links={[]}
-      landOf={() => undefined}
+      landOf={props.landOf ?? (() => undefined)}
+      banter={{ page: 'tasks', body: <textarea aria-label="Write" /> }}
+      health={props.health ? { standing: 0, body: 'All well' } : undefined}
       filterId="notes-filter"
+      onFind={props.onFind}
     />
   )
 }
@@ -257,6 +288,91 @@ it('shows the jump keys on the neighbouring groups with rows', () => {
   }
 })
 
+it('opens Banter by b, enters it and leaves it by Esc', async () => {
+  onTestFinished(() => history.replaceState(null, '', '/'))
+  history.replaceState(null, '', '/#/tasks')
+  const onRead = vi.fn()
+  const landOf = vi.fn()
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={onRead} landOf={landOf} />
+    </BoardFixture.Provider>,
+  )
+  const field = () => screen.queryByRole('textbox', { name: 'Write' })
+  const open = async () => {
+    press('KeyB')
+    await waitFor(() => expect(field()).toBeTruthy())
+  }
+  const shut = () => waitFor(() => expect([field(), location.hash]).toEqual([null, '#/tasks']))
+
+  await open()
+  press('Enter')
+  expect(document.activeElement).toBe(field())
+  press('Escape', 'Escape')
+  expect(document.activeElement?.getAttribute('data-desk-row')).toBe('note:N1')
+  expect(field()).toBeTruthy()
+  press('Escape', 'Escape')
+  await shut()
+  expect(onRead).not.toHaveBeenCalled()
+
+  await open()
+  press('ArrowDown')
+  await shut()
+  expect(picked()).toBe('note:N2')
+
+  await act(async () => {
+    location.hash = '#/tasks/banter#message-5'
+    await frames()
+  })
+  expect(field()).toBeTruthy()
+  expect(landOf).not.toHaveBeenCalled()
+})
+
+it('gives Banter the place of Health, and the record back to a menu answer', async () => {
+  onTestFinished(() => history.replaceState(null, '', '/'))
+  history.replaceState(null, '', '/#/tasks')
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={NOOP} choices={[choice('Post')]} health />
+    </BoardFixture.Provider>,
+  )
+  const field = () => screen.queryByRole('textbox', { name: 'Write' })
+  press('KeyH')
+  expect(screen.queryByText('All well')).not.toBeNull()
+  await act(async () => {
+    location.hash = '#/tasks/banter'
+    await frames()
+  })
+  expect([!!field(), screen.queryByText('All well')]).toEqual([true, null])
+  press('Enter')
+  expect(document.activeElement).toBe(field())
+  press('Escape', 'Escape')
+
+  press('Space', ' ')
+  const answer = screen.getAllByRole('menuitem').find(x => x.textContent.includes('Answer'))
+  fireEvent.click(answer ?? document.body)
+  await waitFor(() => expect(screen.getByRole('menu').textContent).toContain('Post'))
+  expect([field(), location.hash]).toEqual([null, '#/tasks'])
+})
+
+it('closes Banter for a row act that needs the record, its tab already picked', async () => {
+  onTestFinished(() => history.replaceState(null, '', '/'))
+  history.replaceState(null, '', '/#/tasks')
+  const comment = () => screen.getByRole('textbox', { name: 'Comment' }).focus()
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={NOOP} record={<textarea aria-label="Comment" />} onComment={comment} />
+    </BoardFixture.Provider>,
+  )
+  press('KeyV')
+  press('KeyB')
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Write' })).toBeTruthy())
+  press('Space', ' ')
+  fireEvent.click(screen.getByRole('menuitem', { name: /Comment/ }))
+  await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Comment'))
+  expect(location.hash).toBe('#/tasks')
+})
+
 it('keeps the picked row of each view across a remount', async () => {
   const { unmount } = render(notes())
   press('ArrowDown')
@@ -335,6 +451,35 @@ it('keeps the picked row above a tall footer', async () => {
   }
 })
 
+it('leaves the restored list scroll where it was on a return', async () => {
+  const list = () => screen.getByRole('region', { name: /./ }).querySelector<HTMLElement>('.overflow-y-auto')
+  const into = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+    const box = this.closest('[data-kept]')
+    if (box) box.scrollTop = 0
+  })
+  try {
+    const { unmount } = render(notes())
+    await frames()
+    const box = list()
+    if (!box) throw new Error('no list')
+    box.scrollTop = 300
+    fireEvent.scroll(box)
+    unmount()
+
+    render(notes())
+    await frames()
+    expect(into).toHaveBeenCalled()
+    expect(list()?.scrollTop).toBe(300)
+
+    // A pick step leaves the restored place: the next return reveals the row.
+    press('ArrowDown')
+    await frames()
+    expect(list()?.hasAttribute('data-kept')).toBe(false)
+  } finally {
+    into.mockRestore()
+  }
+})
+
 function NotesPage({ route, drawn }: { route: string; drawn: boolean }) {
   const main = useScrollTop([route])
   return (
@@ -405,6 +550,7 @@ const choice = (label: string, more?: Partial<AskChoice>): AskChoice => ({
 })
 
 it('starts the question menu on the first answer that is on, its letters kept', () => {
+  Reflect.set(globalThis, 'innerWidth', 1280)
   const onLand = vi.fn()
   render(
     <BoardFixture.Provider value={testBoard()}>
@@ -469,6 +615,7 @@ it('arrows in the filter pick a row', async () => {
   )
   press('Slash', '/')
   const field = screen.getByRole('textbox', { name: 'Filter' })
+  expect(screen.getByRole('contentinfo').textContent).toContain('↑↓')
   const moved = async (key: string) => {
     press(key, key)
     await frames()
@@ -687,6 +834,13 @@ it('lands a step on its row with the question open', async () => {
   expect(document.activeElement?.getAttribute('data-desk-row')).toBe('note:N3')
 })
 
+it('turns a view to the grouping not shown that lists a walk’s row', async () => {
+  const { rerender } = render(walked(walkAt(), { done: ['N9'] }))
+  rerender(walked(walkAt({ seq: 1, of: 'N9', auto: false }), { done: ['N9'] }))
+  await frames()
+  expect(picked()).toBe('note:N9')
+})
+
 it('restores the place a walk began at', async () => {
   let read: Parameters<Walk['seat']>[0] | undefined
   const seat: Walk['seat'] = r => {
@@ -706,6 +860,46 @@ it('restores the place a walk began at', async () => {
   rerender(walked({ ...walkAt({ seq: 2, back }, seat), on: false }, {}))
   await frames()
   expect(read?.()).toEqual(back)
+})
+
+describe('the seated home', () => {
+  let stop = NOOP
+  beforeEach(() => void (stop = watchKeys(() => true)))
+  afterEach(() => stop())
+
+  const seated = (props: Partial<NotesProps>) => {
+    let home: Parameters<Walk['seat']>[2]
+    let read: Parameters<Walk['seat']>[0] | undefined
+    const seat: Walk['seat'] = (r, _, h) => {
+      read = r
+      home = h
+      return NOOP
+    }
+    render(walked(walkAt(undefined, seat), props))
+    return { home: () => act(() => home?.()), read: () => read?.() }
+  }
+
+  it('picks the first view’s first found row from another view and the record, keeping the find text', async () => {
+    const desk = seated({ find: 'N', record: <button id="only">Only</button> })
+    press('BracketRight')
+    press('ArrowDown')
+    press('Enter')
+    await frames()
+    desk.home()
+    await frames()
+    expect(desk.read()).toMatchObject({ view: 'open', key: 'note:N1', q: 'N' })
+    expect(document.activeElement?.getAttribute('data-desk-row')).toBe('note:N1')
+  })
+
+  it('frames an empty list, saying nothing when asked again', async () => {
+    const desk = seated({ find: 'absent' })
+    for (let n = 0; n < 2; n++) {
+      desk.home()
+      await frames()
+    }
+    expect(document.activeElement?.getAttribute('data-page-block')).toBe('list')
+    expect(document.querySelector('[data-echo]')).toBeNull()
+  })
 })
 
 it('leaves the hand-over of an answered row to the walk, which hears Enter on its main action', () => {
@@ -942,6 +1136,20 @@ it('keeps the main keys in the footer, with an armed one, and ? opens the list',
   expect(keys()).toContain('x')
 })
 
+it('keeps a green main action’s tone while its second press waits', () => {
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={NOOP} confirm="Read it?" tone="done" />
+    </BoardFixture.Provider>,
+  )
+  press('Enter', 'Enter')
+  press('Enter', 'Enter')
+  const footer = within(screen.getByRole('contentinfo'))
+  expect(footer.getByRole('button', { name: /Read it\?/ }).classList.contains('t-done')).toBe(true)
+  expect(footer.getByText('Press ⏎ again').classList.contains('t-done')).toBe(true)
+  expect(document.querySelector('[data-waits]')?.getAttribute('data-waits')).toBe('done')
+})
+
 it('says to press ⏎ again for an armed button of a hero panel', async () => {
   render(notes())
   document.body.insertAdjacentHTML(
@@ -1027,6 +1235,107 @@ it('drops a waiting second press before Esc leaves the walk', () => {
   expect(cancel?.()).toBe(false)
 })
 
+function Level({ changed, onClose }: { changed: boolean; onClose: () => void }) {
+  const level = useDeskLevel({ close: onClose, changed, to: 'row' })
+  return (
+    <div {...level}>
+      <button type="button" data-desk-close>
+        Close
+      </button>
+      <input aria-label="Text" type="text" defaultValue="typed" />
+      <button type="button">Other</button>
+    </div>
+  )
+}
+
+it('a record level takes Esc before the list, its Close first when changed', async () => {
+  const close = vi.fn()
+  const page = (changed: boolean) => (
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={NOOP} confirm="Read it?" record={<Level changed={changed} onClose={close} />} />
+    </BoardFixture.Provider>
+  )
+  const { rerender } = render(page(false))
+  const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Text' })
+  const shut = screen.getByRole('button', { name: 'Close' })
+  const other = screen.getByRole('button', { name: 'Other' })
+  const esc = (more?: KeyboardEventInit) =>
+    fireEvent.keyDown(document.activeElement ?? document.body, { code: 'Escape', key: 'Escape', ...more })
+
+  act(() => shut.focus())
+  press('ArrowUp')
+  expect(document.activeElement).not.toBe(field)
+  act(() => other.focus())
+  expect(footer()).toContain('escrow')
+  esc()
+  act(() => field.focus())
+  esc()
+  expect(close).toHaveBeenCalledTimes(2)
+
+  rerender(page(true))
+  await frames()
+  act(() => field.focus())
+  field.setSelectionRange(2, 2)
+  expect([footer()?.includes('escclose'), footer()?.includes('⏎')]).toEqual([true, false])
+  esc({ repeat: true })
+  esc({ isComposing: true })
+  expect(document.activeElement).toBe(field)
+  esc()
+  expect(document.activeElement).toBe(shut)
+  expect([footer()?.includes('↑text'), footer()?.includes('escdelete changes')]).toEqual([true, true])
+  esc({ repeat: true })
+  expect(close).toHaveBeenCalledTimes(2)
+  press('ArrowUp')
+  expect([document.activeElement, field.selectionStart]).toEqual([field, 2])
+  act(() => other.focus())
+  esc()
+  expect(document.activeElement).toBe(shut)
+  esc()
+  expect(close).toHaveBeenCalledTimes(3)
+
+  act(() => other.focus())
+  press('Enter', 'Enter')
+  press('ArrowLeft')
+  press('Escape', 'Escape')
+  expect(close).toHaveBeenCalledTimes(3)
+})
+
+it('drops an armed second press before a record level takes Esc', () => {
+  const close = vi.fn()
+  const stop = vi.fn()
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={NOOP} onStop={stop} record={<Level changed={false} onClose={close} />} />
+    </BoardFixture.Provider>,
+  )
+  act(() => screen.getByRole('button', { name: 'Other' }).focus())
+  press('KeyX', 'x')
+  press('Escape', 'Escape')
+  expect(close).not.toHaveBeenCalled()
+  press('Escape', 'Escape')
+  expect(close).toHaveBeenCalledOnce()
+})
+
+it('enters a record at the row marked to be entered', () => {
+  const record = (
+    <>
+      <RecordBox>
+        <button type="button">First</button>
+      </RecordBox>
+      <div data-record-row data-desk-into tabIndex={-1}>
+        Marked
+      </div>
+    </>
+  )
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={NOOP} record={record} />
+    </BoardFixture.Provider>,
+  )
+  press('Enter', 'Enter')
+  expect(focused()).toBe('Marked')
+})
+
 const waited = () => [...document.querySelectorAll('[data-waits]')].map(x => x.getAttribute('data-desk-row'))
 
 it.each([
@@ -1052,6 +1361,123 @@ it.each([
   drop()
   expect(waited()).toEqual([])
   expect(stop).not.toHaveBeenCalled()
+})
+
+function RowsLevel({ stop }: { stop: (row: string) => void }) {
+  const first = useRef<HTMLDivElement>(null)
+  const level = useDeskLevel({
+    close: NOOP,
+    changed: false,
+    to: 'close record',
+    row: () => first.current?.querySelector<HTMLElement>('[data-record-row]') ?? undefined,
+  })
+  const stops = (row: string) => ({ acts: [{ label: 'Stop', onSelect: () => stop(row) }] })
+  return (
+    <div>
+      <div ref={first}>
+        <RecordBox row={stops('one')}>One</RecordBox>
+      </div>
+      <RecordBox row={stops('two')}>Two</RecordBox>
+      <div {...level}>
+        <button type="button">In the level</button>
+      </div>
+    </div>
+  )
+}
+
+it('x stops the focused record row on the second press, and in a level the row it names', async () => {
+  const stop = vi.fn()
+  const deskStop = vi.fn()
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={NOOP} onStop={deskStop} record={<RowsLevel stop={stop} />} />
+    </BoardFixture.Provider>,
+  )
+  const row = (text: string) => screen.getByText(text).closest<HTMLElement>('[data-record-row]')
+  const marked = () => [...document.querySelectorAll('[data-waits]')].map(x => x.textContent)
+  act(() => row('One')?.focus())
+  press('KeyX', 'x')
+  expect(marked()).toEqual(['One'])
+  act(() => row('Two')?.focus())
+  await frames()
+  press('KeyX', 'x')
+  expect(stop).not.toHaveBeenCalled()
+  expect(marked()).toEqual(['Two'])
+  press('KeyX', 'x')
+  expect(stop.mock.calls).toEqual([['two']])
+  act(() => screen.getByRole('button', { name: 'In the level' }).focus())
+  await frames()
+  press('KeyX', 'x')
+  press('KeyX', 'x')
+  expect(stop.mock.calls).toEqual([['two'], ['one']])
+  expect(deskStop).not.toHaveBeenCalled()
+})
+
+it('/ in the record goes to the page’s field, and to the desk’s find without one or from the list', () => {
+  const onFind = vi.fn(() => true)
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={NOOP} onFind={onFind} record={<button type="button">In</button>} />
+    </BoardFixture.Provider>,
+  )
+  const find = () => document.activeElement?.id === 'notes-filter'
+  act(() => screen.getByRole('button', { name: 'In' }).focus())
+  press('Slash', '/')
+  expect([onFind.mock.calls.length, find()]).toEqual([1, false])
+  onFind.mockReturnValue(false)
+  press('Slash', '/')
+  expect([onFind.mock.calls.length, find()]).toEqual([2, true])
+  act(() => document.querySelector<HTMLElement>('[data-desk-row]')?.focus())
+  press('Slash', '/')
+  expect([onFind.mock.calls.length, find()]).toEqual([2, true])
+})
+
+describe('the arrows in the filters of a list', () => {
+  const call = {
+    id: 1,
+    at: 1000,
+    session: 'item:7:coder:1',
+    who: 'coder',
+    tool: 'Bash',
+    kind: 'git',
+    target: 'lanes/i7',
+    command: 'git status',
+    status: 'ok',
+  }
+  const calls = { entries: [call], total: 1, window: 2, kinds: ['git'], statuses: ['ok'] }
+  const events = [{ seq: 1, at: 1000, kind: 'mr.changed', actor: 'patrol', text: 'sent' }]
+
+  it.each([
+    ['Calls', 'Task or issue', 'call-1', <LazyCallsPage key="calls" desk={{ wide: false }} />],
+    [
+      'Events',
+      'Item or task',
+      'event-1',
+      <EventsPage key="events" events={events} desk={{ wide: false, end: <i /> }} />,
+    ],
+  ])('lead out of a text field of %s to the first entry and back over the fields', async (_, name, id, list) => {
+    onTestFinished(stubLayout())
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    fetched.mockImplementation(() => Promise.resolve(new Response(JSON.stringify(calls))))
+    onTestFinished(() => fetched.mockRestore())
+    render(
+      <BoardFixture.Provider value={testBoard()}>
+        <PanelContext.Provider value={false}>
+          <NotesDesk onRead={NOOP} record={<Suspense>{list}</Suspense>} />
+        </PanelContext.Provider>
+      </BoardFixture.Provider>,
+    )
+    await waitFor(() => expect(document.getElementById(id)).toBeTruthy())
+    const field = screen.getByRole('textbox', { name })
+    const agent = screen.getByRole('button', { name: /^Agent/ })
+    const walk = (code: string, there: () => boolean) => {
+      for (let n = 0; n < 9 && !there(); n++) press(code, code)
+      expect(there()).toBe(true)
+    }
+    act(() => field.focus())
+    walk('ArrowDown', () => !!document.activeElement?.closest('#' + id))
+    walk('ArrowUp', () => document.activeElement === agent)
+  })
 })
 
 it('Esc disarms a clicked button before it leaves the record', () => {

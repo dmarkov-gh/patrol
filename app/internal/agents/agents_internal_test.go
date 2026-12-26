@@ -85,7 +85,7 @@ func TestRosterRoles(t *testing.T) {
 
 	noRoles := map[string]bool{
 		"scout": true, "agent": true, "patrol": true,
-		"shell": true, "user": true, "review": true, "rollout": true,
+		"shell": true, "user": true, "review": true, "rollout": true, "deputy": true,
 	}
 
 	for _, a := range All() {

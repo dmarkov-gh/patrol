@@ -213,11 +213,15 @@ function ChainBlock({ c, sessions, ...p }: LineProps & { c: Chain; sessions: Ses
   const state = c.part ? <ToneText tone={partTone(c.part)}>{stateOf(c.part, c.mr)}</ToneText> : 'no part'
   return (
     <div data-chain={label} className="min-w-0 border-t border-line py-2.5 first:border-t-0">
-      <div className="flex min-w-0 items-center gap-2 px-3 py-1">
+      <div data-select-row className="flex min-w-0 items-center gap-2 px-3 py-1">
         {c.part ? (
           <>
             <WorkerCritter worker={workerOf(sessions, p.taskKey, c.repo)} repo={c.repo} size={18} />
-            <a href={partTo(p.taskKey, c.part)} className="min-w-0 truncate font-mono text-body text-accent">
+            <a
+              data-select
+              href={partTo(p.taskKey, c.part)}
+              className="min-w-0 truncate font-mono text-body text-accent"
+            >
               {label}
             </a>
           </>

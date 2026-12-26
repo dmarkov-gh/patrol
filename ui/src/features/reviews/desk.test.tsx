@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { ReviewDesk } from './desk'
 import { landingOf, reviewViews, type ReviewView } from './desk-rows'
 import { BoardFixture, ColAuthor, ColNew, ColPick, ColReviewing, ColVerdict } from '../../sdk'
-import { stubLayout, testBoard } from '../../sdk/testing'
+import { stubLayout, testArea, testBoard } from '../../sdk/testing'
 
 import type { Ask, Board, Diff, ItemView, ReviewDetail } from '../../sdk'
 
@@ -164,11 +164,49 @@ describe('the review views', () => {
     expect(views.open).toMatchObject({ total: 4, yours: 1 })
   })
 
+  it('list in the log what starts next and what was done', () => {
+    const ran = { id: 7, area: 'inspector', kind: 'message', started: NOW - 120, ended: NOW - 60, result: 'clean' }
+    const inspector = {
+      role: 'inspector',
+      cards: [],
+      next: [
+        { kind: 'job', name: 'stuck', does: 'Looks for reviews that wait long', at: NOW + 600, ended: NOW - 300 },
+        { kind: 'deep', name: 'deep pass', does: 'Reads its zone' },
+      ],
+    }
+    const log = reviewViews(
+      testBoard({
+        areas: [
+          testArea('inspector', { runs: [{ ...ran, output: { result: 'clean', report: 'All move.' }, outcome: {} }] }),
+        ],
+        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+        leaders: [inspector] as unknown as Board['leaders'],
+      }),
+      '',
+    ).log
+    expect(log.groups.map(g => [g.id, g.rows.map(r => [r.ref, r.title, r.state])])).toEqual([
+      [
+        'next',
+        [
+          ['deep pass', 'Reads its zone', 'when due'],
+          ['check', 'Looks for reviews that wait long', expect.stringMatching(/^last /)],
+        ],
+      ],
+      ['done', [['reply', 'All move.', 'no action']]],
+    ])
+  })
+
   it('land a link to a review on its row', () => {
     expect(landingOf(b, 'review-2')).toMatchObject({ view: 'open', key: 'review:2' })
     expect(landingOf(b, 'review-5')).toMatchObject({ view: 'closed', key: 'review:5' })
     expect(landingOf(b, 'no-such')).toBeUndefined()
   })
+
+  it.each([
+    ['sq-board', { view: 'open' }],
+    ['sq-board-work', { view: 'open', key: 'review:2' }],
+    ['sq-board-closed', { view: 'closed', key: 'review:5' }],
+  ])('land a link to the group %s', (anchor, want) => expect(landingOf(b, anchor)).toEqual({ ...want, flash: anchor }))
 
   it('turn on [ and ]', () => {
     render(desk(b))
@@ -195,8 +233,9 @@ describe('a review’s question', () => {
       expect([onEnter(), menu()]).toEqual(['Answer', null])
       enter()
       expect(menu()?.textContent).toContain('It changes the clock.')
-      expect(items().map(x => x.querySelector('kbd')?.textContent)).toEqual(['a', 'b', 'c', 'd', 'w'])
-      expect(items()[0].textContent).toContain('Post 2 comments')
+      expect(items().map(x => x.querySelector('kbd')?.textContent)).toEqual(['f', 'a', 'b', 'c', 'd', 'w'])
+      expect(items()[0].textContent).toContain('Pick findings · 3')
+      expect(onEnter()).toBe('Post 2 comments')
       vi.advanceTimersByTime(450)
       enter()
       vi.advanceTimersByTime(600)
@@ -242,16 +281,26 @@ describe('a review’s question', () => {
     expect(writes()).toEqual([])
   })
 
-  it('has Post off with its reason while nothing is picked, and starts on the next answer', async () => {
+  it('has Post off with its reason while nothing is picked, and leads to the findings on the third Enter', async () => {
     findings = [finding(1)]
     render(desk(board([asking(1, askOf(14))])))
     await loaded(1)
     enterMain()
-    expect(items()[0].getAttribute('aria-disabled')).toBe('true')
-    expect(items()[0].textContent).toContain('Pick a finding to post')
-    expect(onEnter()).toBe('Post nothing')
+    expect(items()[1].getAttribute('aria-disabled')).toBe('true')
+    expect(items()[1].textContent).toContain('Pick a finding to post')
     letter('a')
     expect(said()).toBe('Pick a finding to post')
+    press('Escape', { key: 'Escape' })
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
+    try {
+      enter()
+      vi.advanceTimersByTime(600)
+      expect(onEnter()).toBe('Pick findings · 1')
+      enter()
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(location.hash).toBe('#/reviews/1/findings')
     expect(writes()).toEqual([])
   })
 
@@ -270,26 +319,29 @@ describe('a review’s question', () => {
 
   it.each([
     ['with picks stored', PICKS, 18, 'Post 2 comments'],
-    ['with nothing picked', [finding(1)], 19, 'Post nothing'],
-  ])('waits on Post while the findings load, then turns it on, %s', async (_, stored, ask, hint) => {
+    ['with nothing picked', [finding(1)], 19, 'Pick findings · 1'],
+  ])('holds Post while the findings load, then starts on what to do next, %s', async (_, stored, ask, hint) => {
     findings = stored
     const arrive = holdDetail()
     render(desk(board([asking(1, askOf(ask))])))
-    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
-    try {
-      enterMain()
-      vi.advanceTimersByTime(600)
-      expect(items()[0].textContent).toContain('The findings are loading')
-      enter()
-      expect(said()).toBe('The findings are loading')
-      enter()
-      expect(writes()).toEqual([])
-    } finally {
-      vi.useRealTimers()
-    }
+    enterMain()
+    expect(items()[1].textContent).toContain('The findings are loading')
+    expect(onEnter()).toBe('Pick findings')
     arrive()
     await waitFor(() => expect(onEnter()).toBe(hint))
     expect(writes()).toEqual([])
+  })
+
+  it('keeps the answer the user moved to when no finding is left to pick', async () => {
+    const arrive = holdDetail()
+    render(desk(board([asking(1, askOf(25))])))
+    enterMain()
+    press('ArrowDown', { key: 'ArrowDown' })
+    press('ArrowDown', { key: 'ArrowDown' })
+    expect(onEnter()).toBe('Post nothing')
+    arrive()
+    await waitFor(() => expect(items()[0].textContent).toContain('No open finding to post'))
+    expect(onEnter()).toBe('Post nothing')
   })
 
   it('arms Approve anew when the findings name a blocker', async () => {
@@ -297,10 +349,12 @@ describe('a review’s question', () => {
     const arrive = holdDetail()
     render(desk(board([asking(1, askOf(20))])))
     enterMain()
+    letter('a')
+    expect(said()).toBe('The findings are loading')
     letter('c')
     const before = onEnter()
     arrive()
-    await waitFor(() => expect(items()[0].textContent).not.toContain('The findings are loading'))
+    await waitFor(() => expect(items()[1].textContent).not.toContain('The findings are loading'))
     await waitFor(() => expect(onEnter()).toBe('Approve'))
     letter('c')
     expect(onEnter()).not.toBe(before)
@@ -561,16 +615,38 @@ it('keeps the focus in the note after a pick in the record’s more menu', async
 describe('the desk’s own keys', () => {
   const dialog = () => screen.queryByRole('dialog', { name: 'Rules' })
 
+  it.each([
+    ['done', review(5, ColVerdict, 'done', { closed: NOW })],
+    ['waiting', review(5, ColAuthor, 'waiting', { waiting: { reason: 'author' } })],
+  ])('leads by Enter to the columns of a review that is %s with no question', (state, card) => {
+    const open = vi.spyOn(globalThis, 'open').mockReturnValue(null)
+    render(desk(board([card])))
+    if (state === 'done') press('BracketRight')
+    enterMain()
+    expect(open.mock.calls.map(([url, target]) => [url, target])).toEqual([['#/reviews/5', '_self']])
+    expect(writes()).toEqual([])
+    open.mockRestore()
+  })
+
+  it('leads by Open details in the row’s actions to the columns of a review', async () => {
+    render(desk(board([asking(5, askOf(70))])))
+    press('Space', { key: ' ' })
+    fireEvent.click(screen.getByRole('menuitem', { name: /Open details/ }))
+    await waitFor(() => expect(location.hash).toBe('#/reviews/5'))
+  })
+
   it('opens the rules on r and closes them on Esc, and has no key for the Board', async () => {
     render(desk(board([review(2, ColReviewing, 'working')])))
     press('KeyB', { key: 'b' })
-    expect(location.hash).toBe('')
+    expect(location.hash).toBe('#/reviews/banter')
+    history.replaceState(null, '', '/')
     press('KeyR', { key: 'r' })
     expect(dialog()).toBeTruthy()
     press('Escape', { key: 'Escape' })
     await waitFor(() => expect(dialog()).toBeNull())
     press('Semicolon', { key: ';' })
-    expect(menu()?.textContent).toContain('Board')
+    expect(menu()?.textContent).toContain('Banter')
+    expect(menu()?.textContent).not.toContain('Board')
   })
 
   it('opens the rules on a link to them', async () => {

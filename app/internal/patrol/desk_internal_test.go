@@ -247,6 +247,80 @@ func TestStepAskAnswerFilesOnReply(t *testing.T) {
 	}
 }
 
+func TestCommentIssueStepAskKeepsFiles(t *testing.T) {
+	t.Parallel()
+
+	p, id, ask := commentPatrol(t, "before:code", tracker.StateGroomed, tracker.StateWorking)
+	ctx := t.Context()
+
+	_, err := (desk{p}).CommentIssue(ctx, id, "see the note", nil, []tracker.Blob{{Name: "n.md", Data: []byte("x")}}, false)
+	noErr(t, err)
+
+	got, err := p.areaRuns().AskByID(ctx, ask)
+	if err != nil || got.State != area.AskAnswered {
+		t.Fatalf("ask %+v, %v; want answered", got, err)
+	}
+
+	arts, err := p.tracker.Artifacts(ctx, id)
+	if err != nil || len(arts) != 1 || arts[0].Ask != ask || arts[0].Kind != tracker.ArtDoc {
+		t.Fatalf("artifacts %+v, %v; want the doc on the ask", arts, err)
+	}
+
+	brief, err := p.tracker.Brief(ctx, id, tracker.RoleSteward)
+	if err != nil || !strings.Contains(brief, arts[0].Path) {
+		t.Errorf("brief %q does not list %s, %v", brief, arts[0].Path, err)
+	}
+}
+
+func TestAnswerFileErrorKeepsAskOpen(t *testing.T) {
+	t.Parallel()
+
+	shot := []tracker.Blob{{Name: "shot.png", Data: []byte("\x89PNG\r\n\x1a\n")}}
+
+	for name, answer := range map[string]func(context.Context, desk, int64) error{
+		"answer": func(ctx context.Context, d desk, ask int64) error {
+			return d.Answer(ctx, ask, "Answer", "see", shot, nil)
+		},
+		"rework": func(ctx context.Context, d desk, ask int64) error {
+			return d.AnswerPicked(ctx, ask, "Answer", "see", nil, nil, shot, nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			p, id := commentIssue(t)
+			ctx := t.Context()
+
+			ask, err := p.tracker.AskUser(ctx, &tracker.Ask{Item: id, Question: "which?",
+				Options: []tracker.Option{{Key: "Answer", Label: "reply", Action: tracker.ActReply}}})
+			noErr(t, err)
+
+			blocked := filepath.Dir(bus.Dir(p.paths.Work, 1))
+			noErr(t, os.MkdirAll(filepath.Dir(blocked), 0o755))
+			noErr(t, os.WriteFile(blocked, nil, 0o600))
+
+			if err = answer(ctx, desk{p}, ask); err == nil {
+				t.Fatal("answered with no place for the files")
+			}
+
+			asks, err := p.tracker.Asks(ctx, id)
+			if err != nil || len(asks) != 1 || asks[0].Answered != 0 {
+				t.Fatalf("asks %+v, %v; want the ask open", asks, err)
+			}
+
+			reply, err := bus.ReplyOf(ctx, p.db, ask)
+			if err != nil || reply != 0 {
+				t.Errorf("reply %d, %v; want none", reply, err)
+			}
+
+			arts, err := p.tracker.Artifacts(ctx, id)
+			if err != nil || len(arts) != 0 {
+				t.Errorf("artifacts %+v, %v; want none", arts, err)
+			}
+		})
+	}
+}
+
 func TestAnswerRefusedWhileSketchChatOpen(t *testing.T) {
 	t.Parallel()
 
@@ -856,6 +930,42 @@ func TestShipPartReworkCarriesTextAndFixFindings(t *testing.T) {
 
 	if !slices.Equal(required, shipFindings[:1]) {
 		t.Errorf("required %+v, want the fix pick", required)
+	}
+}
+
+func TestAnswerPickedReworksALandAsk(t *testing.T) {
+	t.Parallel()
+
+	p := designPatrol(t)
+	p.web = &web.Server{}
+	p.sched = scheduler.New(t.Context())
+
+	id, err := p.tracker.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo"})
+	noErr(t, err)
+
+	ask, err := p.tracker.AskUser(t.Context(), &tracker.Ask{Item: id, Question: "Land?", Findings: shipFindings,
+		Options: []tracker.Option{{Key: "Land", Label: "Land", Action: tracker.ActLand},
+			{Key: "Rework", Label: "Rework", Action: tracker.ActReply}}})
+	noErr(t, err)
+
+	if err = (desk{p: p}).AnswerPicked(t.Context(), ask, "Land", "", []int{0}, nil, nil, nil); err == nil {
+		t.Error("picks with the Land option were taken")
+	}
+
+	noErr(t, desk{p: p}.AnswerPicked(t.Context(), ask, "Rework", "", []int{0}, nil, nil, nil))
+
+	asks, err := p.tracker.Asks(t.Context(), id)
+	noErr(t, err)
+
+	if a := asks[len(asks)-1]; a.AnswerKey != "Rework" || a.AnswerText != "Fix these findings:\n- a.go:4 — read once" {
+		t.Errorf("answer %q %q, want Rework with the fix list", a.AnswerKey, a.AnswerText)
+	}
+
+	got, err := p.tracker.AcceptedFindings(t.Context(), id)
+	noErr(t, err)
+
+	if !slices.Equal(got, shipFindings[1:]) {
+		t.Errorf("accepted %+v, want the nit", got)
 	}
 }
 

@@ -179,6 +179,15 @@ func TestDeputyLeft(t *testing.T) {
 	tell("needs:2:5:act", ToldIdle, ToldLeft, "it asks for a key", other, 0)
 	left("it asks for a key", "it stalled again", "guard is unsure")
 
+	said, err := s.AddComment(ctx, item, AuthorUser, "wait", 0)
+	noErr(t, err)
+	tell(fmt.Sprintf("ask:1:held:check0:comment%d", said), ToldAnswer, ToldHeld, "a comment has no answer", item, ask)
+	left("a comment has no answer", "it asks for a key", "it stalled again")
+
+	_, err = s.AddComment(ctx, item, RoleSteward, "noted", said)
+	noErr(t, err)
+	left("it asks for a key", "it stalled again", "guard is unsure")
+
 	userSays(t, s, ask, "a")
 	left("it asks for a key", "it stalled again")
 

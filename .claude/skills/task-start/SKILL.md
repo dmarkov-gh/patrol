@@ -129,10 +129,12 @@ Before every `editor` call for a Jira description, read `jira.md` and pass its p
   and drop a question the fresh state already answers. Options that name issues give their keys.
 - A few reads or one narrow search of repo code you do yourself; a question that spans several repos or needs a wide
   search goes to an Explore agent, every Explore call with `model: "sonnet"`.
-  Ask only what the design needs, naming the repo and directories to search, at thoroughness `medium`; "very thorough"
-  only when a first answer left the question open. Do not split it into more, smaller calls: each pays about 17k tokens
-  for its own context. Keep your context small: an agent is asked
-  for a conclusion with its evidence and no file dumps; bound every command's output.
+  Ask only what the design needs, at most 3 points per call, at thoroughness `medium`. The prompt names the repo and
+  directories to search and gives the agent its reading budget: at most 12 tool calls, search before reading, read line
+  ranges rather than whole files, then answer in under 500 words and list what stayed open. What stayed open gets one
+  follow-up call under the same budget. Do not split it into more, smaller calls: each pays about 17k tokens for its
+  own context. Keep your context small: an agent is asked for a conclusion with its evidence and no file dumps; bound
+  every command's output.
   Run every research agent in the foreground (`run_in_background` false) and never end a turn while one is pending: the
   headless session exits with the turn and its agents die.
 - Keep `task.md` current before every turn end: a stop or a context clear gives no save step, and the next run reads

@@ -5,11 +5,14 @@ Owner: designer; loads when a step works on a page it names.
 - Instructions (`#/patrol/feature/prompts/instructions`, Patrol's row): New instruction in the
   title line, the meta chips under it, filters (state, target, repo, author), a limit error naming the readers past it.
 - Patrol's desk draws the same list without the title line: the counts and New instruction (`n`) stand in the record's
-  head. ↑↓ walk the instructions and offers, Space lists the actions of one.
+  head. ↑↓ walk the instructions and offers, Space lists the actions of one. In Bridge the address is that desk with the
+  list widened (`o`), its head counting what waits by kind (to start, to approve, to turn off), and an
+  `#instruction-N` or `#offer-N` anchor focuses and flashes its line.
 - A row's chips: its target's title, its repos, may ask off. Marks per repo show only for a target that takes requests.
 - The Target filter lists the targets grouped by feature, a heading above each group.
 - The form: a target picker grouped by feature, and under the picked target its card: what it does, each reader as a
-  critter with its agent name and when it reads (step of an item, deep or message run, or its session), and whether it
+  critter with its agent name and when it reads (step of an item, deep or message run, or its session; the deputy at
+  each ask it has judged), and whether it
   is a standing rule or a request done once. The repo picker shows only when the target takes repos, its label says
   required or optional; Save is inert with the reason until a target, and a repo the target needs, is picked.
 - A proposed row shows the card of its target under the verdict, with Change before Approve: Change opens the form for

@@ -1,9 +1,7 @@
 import { Suspense, useMemo, useState, type ReactNode } from 'react'
 
 import { Hold } from '../../app/changes'
-import { testBoard } from '../../fixtures/test-board'
 import { PanelContext } from '../../lib/route'
-import { BoardFixture } from '../../lib/store'
 import { Empty, Section } from '../../ui/section'
 import { Spark } from '../../ui/spark'
 import { WideGrid } from '../../ui/widget'
@@ -15,6 +13,9 @@ import { AreaCritter } from '../areas/areas'
 import { PatrolSection } from '../areas/page'
 import { SecurityChecks, SecurityCount } from '../../features/security'
 import { UsagePanel } from '../areas/usage'
+import { ConfigPreview } from '../config-columns'
+import { DeskPlans } from '../plans'
+import { SettingsPreview } from '../settings-columns'
 import { Critters } from '../team'
 import { MultiSelect } from '../instructions/multi-select'
 import { AgentList, AgentSelect } from '../../ui/agent-select'
@@ -46,9 +47,9 @@ import { Load } from '../../features/machine'
 import { PowerPanel, PowerWidget } from '../../features/docker'
 import { FeaturesBody } from '../patrol/features'
 import { FeaturePicks } from '../patrol/feature-map'
-import { GarageWidget } from '../../features/errors'
+import { GarageWidget, HuntPanel } from '../../features/errors'
 import { ExitLost } from '../../api/jobrun'
-import { ListDetail, PickHint } from '../../ui/list-detail'
+import { ListDetail, PickHint, type ListDesk } from '../../ui/list-detail'
 import { RecordLink } from '../../ui/record-link'
 import { PaneHead, RecordBody, RecordDeleted } from '../patrol/record'
 import { RecordPeekCard } from '../../ui/record-links'
@@ -83,7 +84,6 @@ import {
   PINS_OWN,
   PINS_SIZES,
   gridCls,
-  PagePins,
   PinCatalog,
   PinEditBar,
   PinsBlock,
@@ -117,6 +117,7 @@ import {
 import type { Page as RunPage, Run } from '../../api/jobrun'
 import type { PinView as ServedPin } from '../../api/pins'
 import type { CheckRun, CheckRunPage, RecordView } from '../../api/web'
+import type { ListPage } from '../../lib/hash'
 import type { Board } from '../../lib/types'
 
 const LOAD_ERROR = 'patrol not answering: Failed to fetch'
@@ -356,6 +357,15 @@ function ListDetailStates({ fixture }: { fixture: Fixture }) {
           </State>
         )),
       )}
+      <State name="in a desk · a row picked: short rows, both columns scroll in the panel">
+        <PanelContext.Provider value={false}>
+          <div className="flex h-[24rem] max-w-[72rem] flex-col">
+            <ListDetail detail={detail} fixed={{ anchor: 'delivery-' + id }} desk={{ wide: false }}>
+              <DeliveryList rows={rows} />
+            </ListDetail>
+          </div>
+        </PanelContext.Provider>
+      </State>
     </>
   )
 }
@@ -508,8 +518,6 @@ const pagePin = (id: number, page: string, name: string, cols: number): ServedPi
   body: { tone: 'done', head: { title: name }, parts: [{ kind: 'line', spans: [{ text: 'ready', tone: 'done' }] }] },
 })
 
-const PAGE_PINS = [pagePin(1, 'issues', 'issues', 2), pagePin(2, 'patrol', 'tasks', 1)]
-
 const DESK_PINS: ServedPin[] = [
   pagePin(11, 'patrol', 'tasks', 1),
   { ...pagePin(12, 'patrol', 'store', 2), actions: [{ cmd: 'refresh', args: { jobs: ['free'] }, label: 'Refresh' }] },
@@ -518,6 +526,24 @@ const DESK_PINS: ServedPin[] = [
 ]
 
 const HERO_ACTS = [{ label: 'Restart', confirm: 'Rebuild patrol?', onSelect: () => {} }]
+
+// A list of the activity view from the fixtures, nothing picked.
+function KitList({ page, desk }: { page: ListPage; desk: ListDesk }) {
+  const rows = {
+    deliveries: () => <DeliveryList rows={pageDeliveries('default') ?? []} />,
+    subscriptions: () => <SubscriptionList rows={pageSubscriptions('default') ?? []} />,
+    events: () => none('the journal is not read in the kit'),
+    calls: () => none('the calls are not read in the kit'),
+  }
+  return (
+    <>
+      <div className="flex flex-none justify-end px-3 pb-2">{desk.end}</div>
+      <ListDetail detail={() => undefined} fixed={{ anchor: '' }} desk={desk}>
+        {rows[page]()}
+      </ListDetail>
+    </>
+  )
+}
 
 function DeskOn({ name, b, pick }: { name: string; b: Board; pick?: string }) {
   const [q, setQ] = useState('')
@@ -531,6 +557,10 @@ function DeskOn({ name, b, pick }: { name: string; b: Board; pick?: string }) {
               setQ={setQ}
               heroActs={HERO_ACTS}
               critters={<Critters desk />}
+              plans={<DeskPlans />}
+              settings={<SettingsPreview />}
+              config={<ConfigPreview />}
+              list={(page, desk) => <KitList page={page} desk={desk} />}
               keys={false}
               pick={pick}
             />
@@ -563,44 +593,14 @@ function DeskDemo({ fixture }: { fixture: Fixture }) {
           b={boards.full}
           pick="section:pins"
         />
-        <DeskOn name="Pins picked with nothing pinned" b={boards.calm} pick="section:pins" />
         <DeskOn name="Instructions picked" b={boards.full} pick="section:instructions" />
         <DeskOn name="Critters picked" b={boards.full} pick="section:critters" />
+        <DeskOn name="Deliveries picked in activity: the whole list" b={boards.full} pick="link:deliveries" />
         <DeskOn name="no problem" b={boards.calm} />
         <DeskOn name="Pages at the bottom, by the pins' Place" b={boards.bottom} />
         <DeskOn name="a long Garage behind Show more" b={boards.long} />
       </div>
     </PanelContext.Provider>
-  )
-}
-
-function PagePinsStates() {
-  const draw = (items: ServedPin[]) => (
-    <BoardFixture.Provider value={testBoard({ pins: { place: 'top', fold: 'folds', items } })}>
-      <PagePins page="issues" />
-    </BoardFixture.Provider>
-  )
-  return (
-    <>
-      <State name="the pins made for the page only; the Patrol pin is not drawn">
-        <Column>{draw(PAGE_PINS)}</Column>
-      </State>
-      <State name="nothing pinned for the page: no block">
-        <Column>{draw(PAGE_PINS.slice(1))}</Column>
-      </State>
-      <State name="a Section with a long count: the title whole, the count cut, its full text in the tip">
-        <Column>
-          <Section
-            id="kit-long-count"
-            title="Garage"
-            count="1 broken · 1 running · 4 new · 1 issue · 4 fix · 2 fine"
-            fixed
-          >
-            <Empty compact>rows</Empty>
-          </Section>
-        </Column>
-      </State>
-    </>
   )
 }
 
@@ -629,6 +629,18 @@ function PinsStates({ fixture }: { fixture: Fixture }) {
       </State>
       <State name="the empty block in edit mode">
         <PinsDemo pins={PINS_NONE} place="top" editing />
+      </State>
+      <State name="a Section with a long count: the title whole, the count cut, its full text in the tip">
+        <Column>
+          <Section
+            id="kit-long-count"
+            title="Garage"
+            count="1 broken · 1 running · 4 new · 1 issue · 4 fix · 2 fine"
+            fixed
+          >
+            <Empty compact>rows</Empty>
+          </Section>
+        </Column>
       </State>
     </>
   )
@@ -807,8 +819,6 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
       return <PinWidgetStates fixture={fixture} />
     case 'PinsBlock':
       return <PinsStates fixture={fixture} />
-    case 'PagePins':
-      return <PagePinsStates />
     case 'PinsWidget':
       return (
         <>
@@ -1203,6 +1213,12 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
       return (
         <Page>
           <UsagePanel accounts={b.accounts ?? []} />
+        </Page>
+      )
+    case 'HuntPanel':
+      return (
+        <Page>
+          <HuntPanel view={b.hunt} />
         </Page>
       )
     case 'PatrolSection': {

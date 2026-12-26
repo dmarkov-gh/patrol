@@ -264,7 +264,8 @@ func kubectlReach(args []string) reach {
 // patrolReach is patrol, except db and the devkube verbs that read logs or a database.
 func patrolReach(args []string) reach {
 	ops := positionals(args, func(f string) bool { return slices.Contains(devkubeValueFlags(), f) })
-	if len(ops) > 1 && ops[0] == "db" {
+	// `db list` and `db cancel` ask patrol itself.
+	if len(ops) > 1 && ops[0] == "db" && !slices.Contains(strings.Fields("list cancel"), ops[1]) {
 		return reach{kind: KindDatabase, target: literalAt(ops, 1), away: true}
 	}
 

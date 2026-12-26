@@ -3,7 +3,7 @@ import { RotateCcw, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 
 import {
-  Actions,
+  actMenu,
   Age,
   Cmd,
   Dot,
@@ -11,24 +11,35 @@ import {
   Fields,
   getSubscriptionWindow,
   HeadChips,
+  ListDetail,
   PageHead,
   pageLabel,
+  pageRoute,
   PatrolRow,
+  PICKED,
+  PickHint,
   Reason,
   RecordLink,
   recordHref,
+  RecordPane,
   ShowMore,
   Skeleton,
   Tag,
   ToneText,
   useAnchor,
   useAnchorFlash,
+  useListDesk,
   usePanel,
+  usePick,
+  usePickRow,
   useTick,
   useWindow,
+  type Act,
   type Field,
+  type ListDesk,
   type Order,
 } from '../../sdk'
+import { cancelFace, RowActs, ShortRow } from './deliveries'
 
 import type { SubscriptionRow, Tone } from '../../sdk'
 
@@ -107,16 +118,74 @@ function SubscriptionDetail({ s }: { s: SubscriptionRow }) {
   )
 }
 
-function SubscriptionLine({ s }: { s: SubscriptionRow }) {
-  const [more, setMore] = useState(false)
+function rowActions(s: SubscriptionRow, desk: boolean): Act[] {
   const id = String(s.id)
-  const tone = stateTone(s)
   const failed = s.state === 'failed'
   const cancel = !s.fixed && (s.state === 'open' || failed)
   const cancelCmd = { cmd: 'subscription-cancel' as const, args: { id: s.id } }
-  return (
+  const acts: (Act | false)[] = [
+    s.state === 'open' &&
+      cancel && {
+        label: 'Cancel',
+        icon: <X className="size-4" />,
+        ...cancelCmd,
+        button: (
+          <Cmd
+            {...cancelCmd}
+            {...cancelFace(desk)}
+            track={false}
+            icon={<X className="size-3.5" />}
+            title={'End subscription ' + id}
+          />
+        ),
+      },
+    failed && {
+      label: 'Retry',
+      icon: <RotateCcw className="size-4" />,
+      cmd: 'subscription-retry',
+      args: { id: s.id },
+      button: (
+        <Cmd
+          cmd="subscription-retry"
+          args={{ id: s.id }}
+          track={false}
+          label="Retry"
+          icon={<RotateCcw className="size-3.5" />}
+          title={'Reopen subscription ' + id}
+        />
+      ),
+    },
+    failed && cancel && { label: 'Cancel', icon: <X className="size-4" />, ...cancelCmd, tone: 'fail' as const },
+  ]
+  return acts.filter(a => !!a)
+}
+
+function SubscriptionLine({ s }: { s: SubscriptionRow }) {
+  const [more, setMore] = useState(false)
+  const anchor = 'subscription-' + s.id
+  const tone = stateTone(s)
+  const failed = s.state === 'failed'
+  const desk = useListDesk()
+  const acts = rowActions(s, !!desk)
+  const row = usePickRow(anchor, actMenu(acts))
+  const picked = usePick(anchor)
+  const short = desk?.beside && (
+    <ShortRow
+      picked={picked}
+      cancels={acts.some(a => a.cmd === 'subscription-cancel')}
+      title={s.subscriber}
+      text={<span className="font-mono">{s.filter || 'any event'}</span>}
+      foot={
+        <span className="truncate">
+          <ToneText tone={tone}>{s.state}</ToneText> · fired {s.fired_count}
+        </span>
+      }
+    />
+  )
+  const line = short || (
     <PatrolRow
-      id={'subscription-' + s.id}
+      id={anchor}
+      className={desk ? 'border-t-0!' : undefined}
       nowrap
       lead={<Dot tone={tone} />}
       title={
@@ -132,43 +201,7 @@ function SubscriptionLine({ s }: { s: SubscriptionRow }) {
             <ToneText tone={tone}>{s.state}</ToneText>
           </span>
           <div className="flex items-center gap-1.5">
-            <Actions
-              acts={[
-                s.state === 'open' &&
-                  cancel && {
-                    label: 'Cancel',
-                    icon: <X className="size-4" />,
-                    ...cancelCmd,
-                    button: (
-                      <Cmd
-                        {...cancelCmd}
-                        track={false}
-                        label="Cancel"
-                        icon={<X className="size-3.5" />}
-                        title={'End subscription ' + id}
-                      />
-                    ),
-                  },
-                failed && {
-                  label: 'Retry',
-                  icon: <RotateCcw className="size-4" />,
-                  cmd: 'subscription-retry',
-                  args: { id: s.id },
-                  button: (
-                    <Cmd
-                      cmd="subscription-retry"
-                      args={{ id: s.id }}
-                      track={false}
-                      label="Retry"
-                      icon={<RotateCcw className="size-3.5" />}
-                      title={'Reopen subscription ' + id}
-                    />
-                  ),
-                },
-                failed &&
-                  cancel && { label: 'Cancel', icon: <X className="size-4" />, ...cancelCmd, tone: 'fail' as const },
-              ]}
-            />
+            <RowActs acts={acts} />
           </div>
         </>
       }
@@ -188,14 +221,16 @@ function SubscriptionLine({ s }: { s: SubscriptionRow }) {
         <span className="text-faint">
           created <Age epoch={s.created} />
         </span>
-        <button
-          type="button"
-          aria-expanded={more}
-          onClick={() => setMore(!more)}
-          className="relative z-10 cursor-pointer text-accent hover:underline"
-        >
-          {more ? 'Hide' : 'Details'}
-        </button>
+        {!desk && (
+          <button
+            type="button"
+            aria-expanded={more}
+            onClick={() => setMore(!more)}
+            className="relative z-10 cursor-pointer text-accent hover:underline"
+          >
+            {more ? 'Hide' : 'Details'}
+          </button>
+        )}
       </div>
       {s.state !== 'open' && s.reason && (
         <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 text-meta text-mute">
@@ -203,8 +238,18 @@ function SubscriptionLine({ s }: { s: SubscriptionRow }) {
           {s.closed_at ? <Age epoch={s.closed_at} className="text-faint" /> : null}
         </div>
       )}
-      {more && <SubscriptionDetail s={s} />}
+      {more && !desk && <SubscriptionDetail s={s} />}
     </PatrolRow>
+  )
+  if (!desk) return line
+  return (
+    <div
+      {...row}
+      id={short ? anchor : undefined}
+      className={clsx('group/pick cursor-pointer border-t border-line first:border-t-0', picked && PICKED)}
+    >
+      {line}
+    </div>
   )
 }
 
@@ -221,8 +266,15 @@ export function SubscriptionList({ rows, more }: { rows: SubscriptionRow[]; more
   )
 }
 
-// The Subscriptions page of bus: the open and failed subscriptions and those closed in the last day.
-export function SubscriptionsPage() {
+// The record a picked row's anchor names.
+function subscriptionDetail(anchor: string, gone: boolean) {
+  const id = ANCHOR.exec(anchor)?.[1]
+  return id ? <RecordPane table="subscription" id={id} gone={gone} aside={<PickHint />} /> : undefined
+}
+
+// The Subscriptions page of bus: the open and failed subscriptions and those closed in the last day. With `desk` the
+// list Patrol's desk draws in its record.
+export function SubscriptionsPage({ desk }: { desk?: ListDesk }) {
   const panel = usePanel()
   const anchor = useAnchor()
   const link = Number(ANCHOR.exec(anchor)?.[1] ?? 0)
@@ -235,11 +287,29 @@ export function SubscriptionsPage() {
     beyond: link ? s => s.id < link : undefined,
   })
   const loaded = !!win.first
-  useAnchorFlash(undefined, loaded && win.ready && !win.missed)
+  const inDesk = !!desk
+  useAnchorFlash(undefined, loaded && win.ready && !win.missed, inDesk)
   useEffect(() => {
-    if (link && win.missed) location.replace(recordHref('subscription', link))
-  }, [link, win.missed])
+    if (link && win.missed && !inDesk) location.replace(recordHref('subscription', link))
+  }, [link, win.missed, inDesk])
   const counts = win.first?.counts
+  const drawn = loaded || !!win.err
+  const body = loaded ? (
+    <SubscriptionList rows={win.entries} more={<ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />} />
+  ) : (
+    <div className="px-3 py-2">
+      <Reason>{win.err}</Reason>
+    </div>
+  )
+  if (desk)
+    return (
+      <>
+        <div className="flex flex-none justify-end px-3 pb-2">{desk.end}</div>
+        <ListDetail detail={subscriptionDetail} desk={desk} route={pageRoute('subscriptions')}>
+          {drawn ? <div className="flex flex-col">{body}</div> : <Skeleton />}
+        </ListDetail>
+      </>
+    )
   return (
     <div id="patrol-subscriptions" className="flex min-w-0 flex-col">
       <PageHead
@@ -261,18 +331,9 @@ export function SubscriptionsPage() {
         }
       />
       <div className="flex min-w-0 flex-col gap-3">
-        {loaded || win.err ? (
+        {drawn ? (
           <div data-sub-block="Subscriptions" className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
-            {loaded ? (
-              <SubscriptionList
-                rows={win.entries}
-                more={<ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />}
-              />
-            ) : (
-              <div className="px-3 py-2">
-                <Reason>{win.err}</Reason>
-              </div>
-            )}
+            {body}
           </div>
         ) : (
           <Skeleton />

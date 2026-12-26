@@ -177,6 +177,7 @@ export function useIssueActions(
             cmd: 'item-accept' as const,
             args: { id },
             confirm: 'Skip to Land?',
+            tone: 'done' as const,
             title: tip('item-accept'),
             button: (
               <Cmd
@@ -185,6 +186,7 @@ export function useIssueActions(
                 icon={iconOnly ? <SkipForward className="size-3.5" /> : undefined}
                 {...only('Skip to Land')}
                 confirm="Skip to Land?"
+                tone="done"
                 title={tipped(ACCEPT_TITLE, tip('item-accept'))}
               />
             ),

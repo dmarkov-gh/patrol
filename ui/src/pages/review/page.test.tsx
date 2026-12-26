@@ -138,13 +138,13 @@ afterEach(() => dropLocks(''))
 
 describe('the review hero crew', () => {
   const step = (name: string): SessionRow => ({ name, kind: 'step', item: 'review', state: 'running' })
-  const stops = () => screen.queryAllByRole('button', { name: /^Stop item:/ }).map(b => b.getAttribute('aria-label'))
+  const heads = () => [...document.querySelectorAll('[data-crew-agent]')].map(b => b.getAttribute('data-crew-agent'))
 
   it('shows its own steps and none of another review', () => {
     hold.cards = [review({})]
     hold.sessions = [step('item:7:reviewer:1'), step('item:8:reviewer:1')]
     render(<ReviewPage id="7" />)
-    expect(stops()).toEqual(['Stop item:7:reviewer:1'])
+    expect(heads()).toEqual(['item:7:reviewer:1'])
   })
 
   it('keeps the block with its empty text when no step runs', () => {
@@ -226,6 +226,7 @@ describe('the standing answer of a review', () => {
     ]
     const asks = [{ id: 3, item: 7, at: 5, question: 'Post them?', options }]
     hold.cards = [review({ state: 'asking', shape: { level: 'comment' }, asks })]
+    Reflect.set(globalThis, 'innerWidth', 1280)
     render(
       <PanelContext.Provider value={false}>
         <KeyOutward.Provider value>

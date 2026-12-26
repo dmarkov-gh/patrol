@@ -136,13 +136,11 @@ func (r *Engine) StartTick(ctx context.Context) (list []tracker.Item, hold map[t
 	}
 
 	if issues, tasks := r.IsReady(tracker.KindIssue), r.IsReady(tracker.KindPart); issues || tasks {
-		timed("releaseDeps", func() {
-			if r.issues != nil {
-				r.issues.ClearBuilt(sctx)
-			}
+		if r.issues != nil {
+			timed("clearBuilt", func() { r.issues.ClearBuilt(sctx) })
+		}
 
-			r.ReleaseDeps(sctx)
-		})
+		timed("releaseDeps", func() { r.ReleaseDeps(sctx) })
 	}
 
 	if r.IsReady(tracker.KindPart) && r.parts != nil {

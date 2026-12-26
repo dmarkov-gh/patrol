@@ -16,11 +16,19 @@ const TONES: Tone[] = ['idle', 'work', 'you', 'fail', 'done']
 
 const isRows = (v: unknown): v is PageRow[] => Array.isArray(v)
 
-// A local feature's page: its own ui/index.tsx when it has one, else the rows of its board section.
-export function LocalPage({ f, b, uis = localPages }: { f: FeatureRow; b: Board; uis?: Record<string, LocalUi> }) {
+function rowsOf(f: FeatureRow, b: Board): PageRow[] {
   const key = 'local_' + f.name
   const found = Object.entries(b).find(([k]) => k === key)?.[1]
-  const rows = isRows(found) ? found : []
+  return isRows(found) ? found : []
+}
+
+// Whether LocalPage draws anything.
+export const hasLocalPage = (f: FeatureRow, b: Board): boolean =>
+  !!localPages[f.name]?.default || rowsOf(f, b).length > 0 || !!f.page_why
+
+// A local feature's page: its own ui/index.tsx when it has one, else the rows of its board section.
+export function LocalPage({ f, b, uis = localPages }: { f: FeatureRow; b: Board; uis?: Record<string, LocalUi> }) {
+  const rows = rowsOf(f, b)
   const Own = uis[f.name]?.default
   if (Own) return <Own f={f} b={b} rows={rows} />
   if (!rows.length && !f.page_why) return null

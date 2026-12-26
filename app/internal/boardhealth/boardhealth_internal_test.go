@@ -161,8 +161,17 @@ func TestRules(t *testing.T) {
 
 	const reason = "coder blocked: the brief contradicts the plan"
 
-	retry := func(b *board, item int64, actor, payload string) {
-		b.event(10, tracker.EventRetried, actor, "", item, payload)
+	retry := func(b *board, item int64, actor, step, text string, after int64) {
+		b.exec(`INSERT INTO event (at, kind, actor, item, payload) VALUES (10, ?, ?, ?, json_object('step', ?, 'text', ?, 'after', ?))`,
+			tracker.EventRetried, actor, item, step, text, after)
+	}
+	// retried seeds one round of the code step per result, each rerun by the actor.
+	retried := func(actor, text string, results ...string) func(*board, int64) {
+		return func(b *board, i int64) {
+			for n, result := range results {
+				retry(b, i, actor, tracker.StepCode, text, b.step(i, tracker.StepCode, n+1, 100, result, "", ""))
+			}
+		}
 	}
 
 	for _, c := range []struct {
@@ -209,25 +218,29 @@ func TestRules(t *testing.T) {
 			b.step(i, tracker.StepCode, 3, 300, tracker.ResDone, "t2", "b1")
 		}, ""},
 
-		{"one retry", func(b *board, i int64) { retry(b, i, tracker.AuthorUser, `{"step":"code","text":"x"}`) }, ""},
+		{"one retry", retried(tracker.AuthorUser, "x", tracker.ResFailed), ""},
 		{"retries of two steps", func(b *board, i int64) {
-			retry(b, i, tracker.AuthorUser, `{"step":"code","text":"x"}`)
-			retry(b, i, tracker.AuthorUser, `{"step":"review","text":"x"}`)
-		}, ""},
-		{"a step retried by the user and the leader", func(b *board, i int64) {
-			retry(b, i, tracker.AuthorUser, `{"step":"code","after":0}`)
-			retry(b, i, tracker.RoleSteward, `{"step":"code","text":"x"}`)
-		}, RuleRetried},
-		{"patrol's and the deputy's retries", func(b *board, i int64) {
-			for _, actor := range []string{tracker.RolePatrol, tracker.AuthorDeputy, tracker.RolePatrol} {
-				retry(b, i, actor, `{"step":"code","text":"x"}`)
+			for _, step := range []string{tracker.StepCode, tracker.StepReview} {
+				retry(b, i, tracker.AuthorUser, step, "x", b.step(i, step, 1, 100, tracker.ResFailed, "", ""))
 			}
 		}, ""},
-		{"reruns of a stopped step", func(b *board, i int64) {
-			id := b.step(i, tracker.StepCode, 1, 100, tracker.ResStopped, "", "")
-			b.exec(`INSERT INTO event (at, kind, actor, item, payload) SELECT 10, ?, 'user', ?, json_object('step', 'code', 'after', ?)
-				FROM (SELECT 1 UNION ALL SELECT 2)`, tracker.EventRetried, i, id)
+		{"two failed rounds retried by the user and the leader", func(b *board, i int64) {
+			retry(b, i, tracker.AuthorUser, tracker.StepCode, "", b.step(i, tracker.StepCode, 1, 100, tracker.ResFailed, "", ""))
+			retry(b, i, tracker.RoleSteward, tracker.StepCode, "x", b.step(i, tracker.StepCode, 2, 200, tracker.ResBlocked, "", ""))
+		}, RuleRetried},
+		{"one failed round retried twice", func(b *board, i int64) {
+			id := b.step(i, tracker.StepCode, 1, 100, tracker.ResFailed, "", "")
+			retry(b, i, tracker.AuthorUser, tracker.StepCode, "x", id)
+			retry(b, i, tracker.RoleSteward, tracker.StepCode, "x", id)
 		}, ""},
+		{"reruns after an answer", retried(tracker.AuthorUser, "", tracker.ResWontfix, tracker.ResWontfix), ""},
+		{"reruns after a comment", retried(tracker.RoleSteward, "x", tracker.ResGroomed, tracker.ResGroomed), ""},
+		{"patrol's and the deputy's retries", func(b *board, i int64) {
+			for n, actor := range []string{tracker.RolePatrol, tracker.AuthorDeputy, tracker.RolePatrol} {
+				retry(b, i, actor, tracker.StepCode, "x", b.step(i, tracker.StepCode, n+1, 100, tracker.ResFailed, "", ""))
+			}
+		}, ""},
+		{"reruns of stopped rounds", retried(tracker.AuthorUser, "", tracker.ResStopped, tracker.ResStopped), ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

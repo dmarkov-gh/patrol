@@ -332,19 +332,17 @@ function placeholderOf(detail: TaskDetail | null, firstRun: boolean) {
   return firstRun && !detail?.call ? 'Planner reads it when it starts' : undefined
 }
 
-// `bare` leaves the card to the caller, who frames it; `short` keeps only the rows, for a low pane.
+// `bare` leaves the card to the caller, who frames it.
 export function Activity({
   t,
   taskKey,
   detail,
   bare,
-  short,
 }: {
   t?: TaskRow
   taskKey: string
   detail: TaskDetail | null
   bare?: boolean
-  short?: boolean
 }) {
   const panel = usePanel()
   const firstRun = !!t?.can.start
@@ -390,7 +388,7 @@ export function Activity({
   )
   return (
     <div id="t-activity" className={clsx(!panel && !bare && 'card overflow-hidden')}>
-      {!short && head}
+      {head}
       <Timeline
         filter={{ task: taskKey }}
         families="activity:family"

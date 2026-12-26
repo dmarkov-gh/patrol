@@ -1,16 +1,18 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 
+import { armedToneOf } from '../ui/cmd'
 import { firstStop, FOCUSABLE, nearest, pressToggle, spaceTakes, STEP } from '../ui/desk-keys'
 import { focusRow } from '../ui/peek'
 import { HOLD_MS, overlayOpen, TOGGLE, typingIn, USER_MOVES, visible } from './hooks'
 import { edge, lit, litWhenDrawn, missed, noAction } from './key-echo'
 
+import type { Tone } from '../lib/types'
 import type { DeskHint } from '../ui/desk'
 
 // The parts of a Bridge page the keyboard walks, each the root of its `data-page-block`. A framed block holds the
 // focus itself. On a page without a desk a Section, a `data-sub-block` and the page head are blocks too.
-export type PageBlock = 'hero' | 'asks' | 'crew' | 'list' | 'record' | 'activity'
+export type PageBlock = 'hero' | 'crew' | 'list' | 'record' | 'activity'
 // The groups of a folded hero that open in a panel over the desk (`data-hero-panel`).
 export type PanelBlock = 'spots' | 'crew'
 // `on`: the control inside with the focus that changes the footer; a `field` takes every key but Esc, a `link` is a block
@@ -21,7 +23,7 @@ export type At = {
   framed: boolean
   on?: 'field' | 'check' | 'tab' | 'spot' | 'link' | 'button'
   label?: string
-  armed?: boolean
+  armed?: Tone
   panel?: PanelBlock
   folded?: boolean
   // A frame Enter goes nowhere from.
@@ -30,7 +32,7 @@ export type At = {
 
 const BLOCK = '[data-page-block]'
 const SUB_BLOCK = `${BLOCK}, [data-block-root], [data-sub-block], [data-page-head]`
-const BLOCKS: readonly PageBlock[] = ['hero', 'asks', 'crew', 'list', 'record', 'activity']
+const BLOCKS: readonly PageBlock[] = ['hero', 'crew', 'list', 'record', 'activity']
 const ENTERS = new Set(['Enter', 'NumpadEnter'])
 
 const onSub = () => !document.querySelector('[data-desk]')
@@ -39,8 +41,7 @@ const nameOf = (el: HTMLElement) => BLOCKS.find(b => b === el.dataset.pageBlock)
 
 // A spot of a Bridge hero, which is no control.
 const STOP = '[data-hero-stop]'
-// The asks stand in the hero and share its own keys.
-const inHero = (name: string | undefined) => name === 'hero' || name === 'asks'
+const inHero = (name: string | undefined) => name === 'hero'
 
 // `sub` is `onSub()`'s answer: a caller looping over elements asks once, as each ask walks the document.
 function rootOf(el: Element | null, sub = onSub()): HTMLElement | null {
@@ -144,7 +145,7 @@ export function upLevel(): boolean {
   const el = blockOf(at)
   if (onSub() && (!el || el === at)) return false
   if (el && el !== at) frame(el)
-  else frameBlock('list')
+  else if (!frameBlock('list')) frameBlock('record')
   return true
 }
 
@@ -502,7 +503,7 @@ function pressAt(at: Element | null): Pick<At, 'on' | 'label' | 'armed'> | undef
   const first = at?.matches(STOP) ? at.querySelector<HTMLElement>(PANEL_OPENS) : null
   if (!first || first.matches('[aria-disabled="true"]')) return undefined
   if (first.matches('a[href], [data-face]')) return { on: 'link' }
-  return { on: 'button', label: buttonLabel(first), armed: first.hasAttribute('data-armed') }
+  return { on: 'button', label: buttonLabel(first), armed: armedToneOf(first) }
 }
 
 function panelAt(at: Element | null): At | undefined {
@@ -600,7 +601,7 @@ export function blockKeys({ block, framed, on, label = '', armed, panel, folded 
     return [
       MOVE,
       ...(on === 'link' ? [{ keys: '⏎', label: 'open', keep: true }] : []),
-      ...(on === 'button' ? [{ keys: '⏎', label, keep: true, tone: armed ? ('fail' as const) : undefined }] : []),
+      ...(on === 'button' ? [{ keys: '⏎', label, keep: true, tone: armed }] : []),
       ...(on === 'link' && panel === 'crew' ? [{ keys: 'space', label: 'actions', keep: true }] : []),
       { keys: 'z', label: 'fold', keep: true },
       { keys: '?', label: 'keys', keep: true },
@@ -617,13 +618,11 @@ export function blockKeys({ block, framed, on, label = '', armed, panel, folded 
     const inside: DeskHint[] = block === 'crew' ? [AGENTS, { keys: 'space', label: 'actions', keep: true }] : [MOVE]
     return [...inside, ESC(block)]
   }
-  if (block === 'crew')
-    return [{ keys: 'space', label: folded ? 'actions' : 'settings', keep: true }, BLOCKS_HINT, INSIDE]
   return [
-    ...(block === 'hero' ? [{ keys: 'space', label: 'actions', keep: true }] : []),
+    ...(block === 'hero' || (block === 'crew' && folded) ? [{ keys: 'space', label: 'actions', keep: true }] : []),
     BLOCKS_HINT,
     INSIDE,
-    ...(crew ? [CREW_HINT] : []),
+    ...(crew && block !== 'crew' ? [CREW_HINT] : []),
   ]
 }
 
@@ -640,7 +639,7 @@ export type PageKeyActs = {
 
 function spaceKey(at: At | undefined, onActs: PageKeyActs['onActs']): DeskHint[] {
   const space = (label: string, onPress?: () => void): DeskHint => ({ keys: 'space', label, keep: true, onPress })
-  if (at?.block === 'crew') return [space(at.framed && !at.folded ? 'settings' : 'actions')]
+  if (at?.block === 'crew') return at.framed && !at.folded ? [] : [space('actions')]
   return [space('actions', () => onActs(false))]
 }
 

@@ -2,6 +2,8 @@
 // board rows. A name no core file reads belongs to its feature.
 package dispatch
 
+import "errors"
+
 // Command names.
 const (
 	CmdDismiss        = "dismiss"
@@ -85,7 +87,6 @@ const (
 	JobSessionUpkeep  = "sessions"
 	JobWorkspacesDock = "workspaces"
 	JobJiraTasks      = "jira"
-	JobJiraRead       = "jira-read"
 	JobReviewMRs      = "reviews"
 	JobMRFlows        = "mrs"
 	JobAutoRebase     = "auto-rebase"
@@ -102,8 +103,8 @@ const (
 	JobRepoFacts      = "repos"
 )
 
-// ClassMREvents is the reclaim class of the MR events; the core reclaims it by name.
-const ClassMREvents = "mr-events"
+// ErrAnswered marks a job's deadline that came after GitLab had answered: the site is not lost.
+var ErrAnswered = errors.New("GitLab answered")
 
 // CheckPlugins is the job check the Plugins job feeds.
 const CheckPlugins = "plugins"

@@ -6,8 +6,13 @@ import {
   INLINE_PAGES,
   isBlockView,
   pageRoute,
+  PLANS_ROUTE,
+  SETTINGS_ROUTE,
+  SETTINGS_SECTIONS,
 } from '../patrol/feature-pages'
 import { teamRoute } from '../team-route'
+
+import type { ListPage } from '../../lib/hash'
 
 // A page of the feature `name` with a route of its own: not the kit, its own tab, nor an inline block of the feature page.
 export const ownPage = (name: string, page?: string): page is string =>
@@ -38,14 +43,36 @@ function featureRoute(route: string[]): string[] {
   return page === 'list' || page === 'deliveries' ? pageRoute(page, ...rest) : pageRoute(page)
 }
 
+const LIST_OF: Partial<Record<string, ListPage>> = {
+  delivery: 'deliveries',
+  subscription: 'subscriptions',
+  event: 'events',
+  call: 'calls',
+  mr: 'events',
+}
+
+// Where Patrol's desk shows the record a route names: its list with the record's anchor; none for one of another table.
+export function listEntry(route: string[]): { to: string[]; anchor: string } | undefined {
+  const [section, view, ...rest] = route
+  const [table = '', id = '', ...more] = view === 'feature' && rest[1] === 'record' ? rest.slice(2) : rest
+  const record = view === 'record' || (view === 'feature' && rest[1] === 'record')
+  const page = LIST_OF[table]
+  const url = table === 'mr'
+  if (section !== 'patrol' || !record || !page || more.length || !(url ? id : RUN_ID.test(id))) return undefined
+  return { to: pageRoute(page), anchor: `${table}-${url ? encodeURIComponent(id) : id}` }
+}
+
 // The route Patrol shows for `route`: an unknown sub-route is Patrol itself; the old pages and area routes go to their features.
 export function patrolRoute(route: string[]): string[] {
   const [, view, sub, part, group] = route
-  if (view === 'instructions' || view === 'config') return pageRoute(view)
+  if (view === 'instructions') return pageRoute(view)
+  if (view === 'config') return route.slice(0, 3)
   if (view === 'repos') return pageRoute('list', ...route.slice(2))
   if (view === 'record' && sub && part) return ['patrol', 'record', sub, part]
   if (view === 'feature' && sub) return featureRoute(route)
   if (view === 'critters') return teamRoute(route)
+  if (view === 'plans') return sub && part ? [...PLANS_ROUTE, sub, part] : PLANS_ROUTE
+  if (view === 'settings') return SETTINGS_SECTIONS.some(id => id === sub) ? [...SETTINGS_ROUTE, sub] : SETTINGS_ROUTE
   if (view === 'areas') return CRITTERS_ROUTE
   if (view === 'features') return ENGINE_ROUTE
   if (isBlockView(view)) return ['patrol', view]

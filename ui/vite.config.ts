@@ -84,10 +84,13 @@ export const strictBundleLog =
     defaultHandler(strict && log.code === 'INEFFECTIVE_DYNAMIC_IMPORT' ? 'error' : level, log)
   }
 
-// PATROL_CPUS is patrol's share of cores; parallel sessions take at most 2 workers each.
+// At most 2 workers a session within patrol's PATROL_CPUS share, and one per 2 GiB of PATROL_MEMORY_GIB, at least one.
 export const vitestWorkers = (env: Record<string, string | undefined>): number | undefined => {
   const share = env.PATROL_CPUS ? Number(env.PATROL_CPUS) : undefined
-  return env.PATROL_SESSION ? Math.min(2, share ?? 2) : share
+  const workers = env.PATROL_SESSION ? Math.min(2, share ?? 2) : share
+  if (!/^[1-9]\d*$/.test(env.PATROL_MEMORY_GIB ?? '')) return workers
+  const cap = Math.max(1, Math.floor(Number(env.PATROL_MEMORY_GIB) / 2))
+  return Math.min(workers ?? cap, cap)
 }
 
 const pkgs = (names: string) => new RegExp(`node_modules[\\\\/](?:${names})[\\\\/]`)

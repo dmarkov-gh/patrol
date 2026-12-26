@@ -100,7 +100,7 @@ export function OpenItem({
   onClosing: (state: Closing) => void
 }) {
   const closing = useBefore() ? undefined : closingNow
-  const [armed, setArmed] = useState(false)
+  const [armed, setArmed] = useState<'done' | 'fail'>() // the tone of the button that waits
   const waits = waitsOf(it, parts)
   const rollout = it.kind === 'rollout'
   const text = textOf(it)
@@ -109,7 +109,14 @@ export function OpenItem({
     track: false,
     inert: !canEdit || !!closing,
     confirm: rollout ? CHECKED : undefined,
-    onArm: rollout ? setArmed : undefined,
+  }
+  const armsIn = (tone: 'done' | 'fail') => {
+    if (!rollout) return undefined
+    return (on: boolean) =>
+      setArmed(was => {
+        if (on) return tone
+        return was === tone ? undefined : was
+      })
   }
   const tip = (ready: string) => {
     if (closing) return 'Closing'
@@ -132,6 +139,7 @@ export function OpenItem({
             ariaLabel={`Done: ${text}`}
             title={tip(waits ? `Waits for ${waits}` : 'Mark it done')}
             tone="done"
+            onArm={armsIn('done')}
             onDone={ok => ok && onClosing('done')}
           />
         </span>
@@ -154,6 +162,7 @@ export function OpenItem({
             ariaLabel={`Drop: ${text}`}
             title={tip('Drop it: it no longer applies')}
             tone="fail"
+            onArm={armsIn('fail')}
             onDone={ok => ok && onClosing('dropped')}
           />
         </span>
@@ -162,7 +171,7 @@ export function OpenItem({
       {rollout && (
         <div className="pl-10 text-12 text-mute">
           patrol checks it · {where(it)}
-          {armed && <span className="t-you tone"> · press again to close it by hand</span>}
+          {armed && <span className={`t-${armed} tone`}> · press again to close it by hand</span>}
         </div>
       )}
     </li>

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { director, PanelContext, setTeam } from '../../sdk'
-import { testBoard } from '../../sdk/testing'
+import { DeskRecordRows, deskLevelOf, testBoard } from '../../sdk/testing'
 import { EventsPage, refFilter } from './events'
 
 import type { Board, Event } from '../../sdk'
@@ -199,6 +199,33 @@ describe('EventsPage', () => {
         </PanelContext.Provider>,
       )
       await waitFor(() => expect(location.hash).toBe('#/patrol/record/event/777'))
+    } finally {
+      location.hash = ''
+    }
+  })
+
+  it('the desk list draws an MR record for its anchor and Esc closes it', async () => {
+    const url = 'https://git.example/g/p/-/merge_requests/7'
+    try {
+      location.hash = '#/patrol/feature/events/events#mr-' + encodeURIComponent(url)
+      getRecord.mockResolvedValue({ table: 'mr', id: url, owner: 'bus', fields: [], in: [] })
+      const events: Event[] = [{ seq: 1, at: 1_700_000_000, kind: 'step.started', actor: 'steward', text: 'fixed row' }]
+      render(
+        <PanelContext.Provider value={false}>
+          <DeskRecordRows.Provider value={{ set: () => {}, turn: () => {} }}>
+            <EventsPage events={events} agent="" desk={{ wide: false }} />
+          </DeskRecordRows.Provider>
+        </PanelContext.Provider>,
+      )
+      expect(await screen.findByText(`mr ${url}`, {}, { timeout: 10_000 })).toBeTruthy()
+      expect(getRecord).toHaveBeenCalledWith('mr', url, expect.anything())
+
+      // The record has no row, so the focus lost on the way goes into it.
+      expect(document.activeElement?.closest('[data-desk-body]')?.textContent).toContain(`mr ${url}`)
+      deskLevelOf(document.activeElement)?.escape()
+
+      await waitFor(() => expect(location.hash).toBe('#/patrol/feature/events/events'))
+      expect(document.activeElement?.closest('[data-pick="event-1"]')).toBeTruthy()
     } finally {
       location.hash = ''
     }

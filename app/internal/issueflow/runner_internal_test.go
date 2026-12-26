@@ -1025,7 +1025,7 @@ func TestOfflineTickSettlesAndHolds(t *testing.T) {
 	}
 
 	offline = false
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 
 	ticks(t, r, 1)
 
@@ -1859,6 +1859,46 @@ func TestAskDemoLink(t *testing.T) {
 	}
 }
 
+func TestLandAskCarriesNotesAsFindings(t *testing.T) {
+	t.Parallel()
+
+	note := contract.Finding{Severity: contract.SeverityNit, Path: "a.go", Line: 4, Text: "read once"}
+	drop := tracker.Option{Key: "Drop", Label: "Drop", Action: tracker.ActDrop}
+
+	for _, c := range []struct {
+		name    string
+		options []tracker.Option
+		picked  bool
+	}{
+		{"with a reply option", []tracker.Option{drop, {Key: "Rework", Label: "Rework", Action: tracker.ActReply}}, true},
+		{"without one", []tracker.Option{drop}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			r, _, _ := newRunner(t)
+			ctx := t.Context()
+
+			id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo"})
+			noErr(t, err)
+
+			in := &flow.Input{Item: tracker.Item{ID: id}}
+			d := &flow.Decision{Notes: []contract.Finding{note}, Ask: &flow.AskSpec{Kind: flow.AskFinal, Options: c.options}}
+			noErr(t, r.ask(ctx, in, d))
+
+			asks, err := r.t.Asks(ctx, id)
+			if err != nil || len(asks) != 1 {
+				t.Fatalf("asks %+v %v", asks, err)
+			}
+
+			listed := strings.Contains(asks[0].Question, note.Text)
+			if listed == c.picked || (len(asks[0].Findings) == 1) != c.picked {
+				t.Errorf("findings %+v, question:\n%s", asks[0].Findings, asks[0].Question)
+			}
+		})
+	}
+}
+
 func TestBlockedAnsweredDoneGoesToChecks(t *testing.T) {
 	t.Parallel()
 
@@ -1940,7 +1980,7 @@ func TestAnswersWaitForASlot(t *testing.T) {
 
 	f.live = true
 	stub(r).aliveFn = func(*session.Session) bool { return true }
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 	ticks(t, r, 1)
 
 	if got := countWorking(t, r, ids...); got != 2 || stateOf(t, r, ids[2]) != tracker.StateWaiting {
@@ -1955,7 +1995,7 @@ func TestAnswersWaitForASlot(t *testing.T) {
 		t.Fatalf("coders %d, slots %d/%d, waiting %v; want 2 coders and #%d waiting", n, busy, limit, waiting, ids[2])
 	}
 
-	r.KindSlots[tracker.KindIssue] = 3
+	r.Running().Slots[tracker.KindIssue] = 3
 	ticks(t, r, 2)
 
 	if n := strings.Count(strings.Join(f.ran, " "), "coder"); n != 3 {
@@ -1979,7 +2019,7 @@ func liveRunner(t *testing.T, limit, n int) (r *Runner, f *fakeSessions, ids []i
 	f.live = true
 	f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
 	stub(r).aliveFn = func(*session.Session) bool { return true }
-	r.KindSlots[tracker.KindIssue] = limit
+	r.Running().Slots[tracker.KindIssue] = limit
 
 	for range n {
 		ids = append(ids, groomedIssue(t, r))
@@ -2057,8 +2097,8 @@ func TestTickStoresSlotWaits(t *testing.T) {
 
 	r, f, _ := newRunner(t)
 	f.live = true
-	r.KindSlots[tracker.KindIssue] = 2
-	r.Queue.Steps[tracker.StepCode] = queue.Step{Parallel: 1}
+	r.Running().Slots[tracker.KindIssue] = 2
+	r.Levels().Steps[tracker.StepCode] = queue.Step{Parallel: 1}
 
 	stale := groomedIssue(t, r)
 	noErr(t, r.t.SetSlotWaits(t.Context(), map[int64]string{stale: tracker.StepChecks}))
@@ -2087,8 +2127,8 @@ func TestTickStoresSlotWaits(t *testing.T) {
 		t.Fatalf("heavy waits %v, holders %v; want a step limit wait and a full pool", heavy, r.SlotHolders())
 	}
 
-	r.KindSlots[tracker.KindIssue] = 4
-	r.Queue.Steps[tracker.StepCode] = queue.Step{Parallel: 4}
+	r.Running().Slots[tracker.KindIssue] = 4
+	r.Levels().Steps[tracker.StepCode] = queue.Step{Parallel: 4}
 
 	ticks(t, r, 2)
 
@@ -2332,7 +2372,7 @@ func TestWaiterTakenAfterFinish(t *testing.T) {
 			f.live = true
 			f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
 			stub(r).aliveFn = func(*session.Session) bool { return true }
-			r.KindSlots[tracker.KindIssue] = 1
+			r.Running().Slots[tracker.KindIssue] = 1
 
 			ticks(t, r, 3)
 
@@ -2381,7 +2421,7 @@ func answeredGrooms(t *testing.T, r *Runner, f *fakeSessions, titles ...string) 
 	f.answers["lead"] = ans(tracker.ResGroomed, g)
 	f.answers["coder"] = ans(tracker.ResQuestion, &tracker.Output{Report: "?"})
 
-	r.KindSlots[tracker.KindIssue] = len(titles)
+	r.Running().Slots[tracker.KindIssue] = len(titles)
 	ticks(t, r, 3*len(titles))
 
 	for _, id := range ids {
@@ -3509,7 +3549,7 @@ func TestDropClosesWithFullPool(t *testing.T) {
 	f.live = true
 	f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
 	stub(r).aliveFn = func(*session.Session) bool { return true }
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 	other := groomedIssue(t, r)
 
 	ticks(t, r, 3)
@@ -4177,7 +4217,7 @@ func TestTwoLanesRefreshTogether(t *testing.T) {
 	t.Parallel()
 
 	r, _, root := newRunner(t)
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 	a, b := checksRetried(t, r, "b"), checksRetried(t, r, "c")
 	unqueue(t, r, a, b)
 
@@ -6934,7 +6974,7 @@ func TestSlowPreviewFailsOnlyItsIssue(t *testing.T) {
 	f.answers["lead"] = ans(tracker.ResGroomed, g)
 	f.answers["designer"] = ans(tracker.ResDone, &tracker.Output{Report: "ok"})
 
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 	stub(r).preview = func(ctx context.Context, lane string, _ bool) (string, error) {
 		if lane == Lane(slow) {
 			if _, ok := ctx.Deadline(); !ok {
@@ -6998,7 +7038,7 @@ func TestPreviewBuildOutsideTick(t *testing.T) {
 	f.answers["lead"] = ans(tracker.ResGroomed, g)
 	f.answers["designer"] = ans(tracker.ResDone, &tracker.Output{Report: "ok"})
 
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 	r.ItemWait = 20 * time.Second
 
 	var (
@@ -7226,7 +7266,7 @@ func TestSlowDumpRunsOutsideTick(t *testing.T) {
 
 	r, f, _ := newRunner(t)
 	ids := []int64{uiIssue(t, r, f), uiIssue(t, r, f)}
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 	r.ItemWait = 20 * time.Second
 
 	var (
@@ -7343,7 +7383,7 @@ func TestPreviewServedOutsideTick(t *testing.T) {
 
 	r, f, _ := newRunner(t)
 	ids := []int64{uiIssue(t, r, f), uiIssue(t, r, f)}
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 
 	var (
 		mu     sync.Mutex
@@ -10045,7 +10085,7 @@ func landAskedBesideBusy(t *testing.T) (r *Runner, root string, id, busy, ask in
 		t.Fatalf("asks %v %v, want the Land ask", asks, err)
 	}
 
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 	f.live = true
 	stub(r).aliveFn = func(*session.Session) bool { return true }
 	f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
@@ -10251,7 +10291,7 @@ func landRecheckInSlot(t *testing.T) {
 
 	r, root, id, busy, seen := landMovedBesideBusy(t)
 	ctx := t.Context()
-	r.Queue.Steps[queue.StepLand] = queue.Step{}
+	r.Levels().Steps[queue.StepLand] = queue.Step{}
 
 	for range 3 {
 		ticks(t, r, 1)
@@ -13099,7 +13139,7 @@ func retriedBehindBusySlot(t *testing.T, r *Runner, f *fakeSessions) int64 {
 	noErr(t, r.t.SetState(ctx, other, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
 	openStepOf(t, r, other, tracker.StepCode, tracker.RoleCoder)
 
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 	f.live = true
 	stub(r).aliveFn = func(*session.Session) bool { return true }
 
@@ -13124,7 +13164,7 @@ func TestRetriedIssueWaitingForSlotIsNotHeld(t *testing.T) {
 		t.Fatalf("held %v, waiting %v, ran %v; want #%d waiting, not held, no coder", r.Held(), waiting, f.ran[ran:], id)
 	}
 
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 	ticks(t, r, 1)
 
 	if got := f.ran[ran:]; !slices.Contains(got, tracker.RoleCoder) {
@@ -13152,7 +13192,7 @@ func TestNextStepsNamesTheWaitingStep(t *testing.T) {
 	}
 
 	stub(r).readyFn = nil
-	r.KindSlots[tracker.KindIssue] = 2
+	r.Running().Slots[tracker.KindIssue] = 2
 	ticks(t, r, 1)
 
 	if got := r.NextSteps(); len(got) != 0 {
@@ -13843,7 +13883,7 @@ func TestAdvanceIgnoresDockerForOtherMoves(t *testing.T) {
 	stub(r).featureReady = func(string) bool { return false }
 
 	noErr(t, r.Take(t.Context(), &m))
-	r.KindSlots = map[tracker.Kind]int{tracker.KindPart: 2}
+	r.Running().Slots = map[tracker.Kind]int{tracker.KindPart: 2}
 	ticks(t, r, 1)
 
 	if !slices.Contains(f.ran, tracker.RoleArchitect) || stateOf(t, r, m.ID) == tracker.StateWaiting {
@@ -14512,7 +14552,7 @@ func TestAcceptWithBusySlots(t *testing.T) {
 
 	f.live = true
 	stub(r).aliveFn = func(*session.Session) bool { return true }
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 
 	id := reviewedLane(t, r, 1)
 	noErr(t, r.Accept(ctx, id, tracker.AuthorUser, "", 0))
@@ -14532,7 +14572,7 @@ func TestAheadOfQueue(t *testing.T) {
 	declineChildren(f)
 
 	runs := countChecks(r)
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 
 	f.live = true
 	f.answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
@@ -14584,7 +14624,7 @@ func TestResumedIssueIsTakenFirst(t *testing.T) {
 	r, _, _ := newRunner(t)
 	ctx := t.Context()
 
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 
 	older := groomedIssue(t, r)
 	resumed := groomedIssue(t, r)
@@ -14605,7 +14645,7 @@ func TestResumedHoldsTheQueue(t *testing.T) {
 
 	r, _, _ := newRunner(t)
 	ctx := t.Context()
-	r.KindSlots[tracker.KindIssue] = 2 // a slot for the queued one beside the resumed one
+	r.Running().Slots[tracker.KindIssue] = 2 // a slot for the queued one beside the resumed one
 
 	resumed := takeLane(t, r)
 	noErr(t, r.t.SetState(ctx, resumed, tracker.AuthorUser, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"}))
@@ -14652,7 +14692,7 @@ func TestIssueTakeOffLock(t *testing.T) {
 	t.Parallel()
 
 	r, _, ids := groomedRunner(t, 2)
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 	started, release := slowLane(r)
 
 	r.Tick(hostCtx(t, r))
@@ -15404,6 +15444,41 @@ func TestLaneModulesReinstallsStaleLock(t *testing.T) {
 
 	if *installs != 1 {
 		t.Fatalf("a lane without ui/package.json ran npm ci")
+	}
+}
+
+func TestLaneModulesRefreshesStaleRoot(t *testing.T) {
+	t.Parallel()
+
+	r, _, root := newRunner(t)
+	pageRoot(t, root)
+
+	rootUI := filepath.Join(root, "ui")
+	old := time.Now().Add(-48 * time.Hour)
+	noErr(t, os.Chtimes(filepath.Join(rootUI, "node_modules", ".package-lock.json"), old, old))
+
+	var installed []string
+
+	stub(r).npmCI = func(_ context.Context, ui string) error {
+		installed = append(installed, ui)
+		installModules(t, ui)
+
+		return nil
+	}
+
+	for _, id := range []int64{7, 8} {
+		wt := r.Worktree(id)
+		put(t, filepath.Join(wt, "ui", "package.json"), "{}\n")
+		put(t, filepath.Join(wt, "ui", "package-lock.json"), "{}\n")
+		noErr(t, r.laneModules(t.Context(), wt))
+
+		if _, err := os.Stat(filepath.Join(wt, "ui", "node_modules", ".bin", "vite")); err != nil {
+			t.Fatalf("lane %d has no clone: %v", id, err)
+		}
+	}
+
+	if !slices.Equal(installed, []string{rootUI}) {
+		t.Fatalf("npm ci ran in %v, want once in %s", installed, rootUI)
 	}
 }
 
@@ -16508,14 +16583,19 @@ func TestStepSessionCPUs(t *testing.T) {
 	step := &tracker.Step{Item: 1, Step: tracker.StepGroom}
 
 	for _, parallel := range []int{1, 4} {
-		r.Queue = queue.Default()
-		r.Queue.Parallel = parallel
+		r.Running().Levels = queue.Default()
+		r.Levels().Parallel = parallel
+		r.Levels().Steps = map[string]queue.Step{tracker.StepChecks: {Memory: 4}}
 
 		for _, kind := range []tracker.Kind{tracker.KindIssue, tracker.KindPart} {
 			s, err := r.stepSession(t.Context(), step, &tracker.Item{Kind: kind}, "wt")
 			noErr(t, err)
 
-			if want := r.Queue.StepCPUs(runtime.NumCPU()); s.CPUs != want {
+			if s.Memory != 4 {
+				t.Errorf("%s with parallel %d: Memory = %d, want 4", kind, parallel, s.Memory)
+			}
+
+			if want := r.Levels().StepCPUs(runtime.NumCPU()); s.CPUs != want {
 				t.Errorf("%s with parallel %d: CPUs = %d, want %d", kind, parallel, s.CPUs, want)
 			}
 		}

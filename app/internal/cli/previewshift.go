@@ -32,8 +32,9 @@ const shiftTolerance = 1.0
 
 // PreviewShift is `preview shift`.
 type PreviewShift struct {
-	Page   string   `arg:"" help:"the page, http://127.0.0.1:PORT/patrol"`
-	Routes []string `arg:"" optional:"" placeholder:"ROUTE" help:"routes to read, each starting with ? or #/; none: preview diff's built-in list"`
+	Sessions int      `default:"4" help:"browser REPL sessions that share the routes"`
+	Page     string   `arg:"" help:"the page, http://127.0.0.1:PORT/patrol"`
+	Routes   []string `arg:"" optional:"" placeholder:"ROUTE" help:"routes to read, each starting with ? or #/; none: preview diff's built-in list"`
 
 	look  lookNote
 	slept sleepGauge
@@ -74,29 +75,40 @@ func (c *PreviewShift) read(ctx context.Context, live string, out io.Writer) err
 	locked := livePagePatterns(live)
 	ctx = inBrowserWorkspace(ctx)
 
-	lerr := cmux.LockPage(ctx, repl, "", locked)
-	marked := c.look.note(ctx, lerr)
+	routes := c.routes()
 
-	if lerr != nil {
-		return fmt.Errorf("preview shift: %w", lockRefusal(lerr))
+	repls, closeAll, err := openSessions(ctx, repl, locked, min(c.Sessions, len(routes)), c.look)
+	if err != nil {
+		return fmt.Errorf("preview shift: %w", err)
 	}
 
-	if marked != nil {
-		return fmt.Errorf("preview shift: %w", marked)
+	defer closeAll()
+
+	type result struct {
+		reads shiftReads
+		err   error
 	}
 
-	defer closePage(ctx, repl)
+	next, wait := spreadRoutes(repls, routes, func(repl, route string) result {
+		reads, rerr := retryShift(ctx, repl, locked, origin, route, c.slept)
 
-	return shiftRoutes(c.routes(), out, func(route string) (shiftReads, error) {
-		return retryShift(ctx, repl, locked, origin, route, c.slept)
+		return result{reads, rerr}
+	})
+	defer wait()
+
+	return shiftRoutes(routes, out, func(string) (shiftReads, error) {
+		r := next()
+
+		return r.reads, r.err
 	})
 }
 
-// retryShift is readShift, tried again after a sleep of the Mac; each retry first locks the session out of locked.
+// retryShift is readShift, tried again after a sleep of the Mac or an about:blank timeout; each retry first locks
+// the session out of locked.
 func retryShift(ctx context.Context, repl string, locked []string, origin, route string, gauge sleepGauge) (shiftReads, error) {
 	reads, err := readShift(ctx, repl, origin, route, gauge)
 
-	for retry := 1; retry <= diffRetries && errors.Is(err, errSlept); retry++ {
+	for retry := 1; retry <= diffRetries && err != nil && (errors.Is(err, errSlept) || blankTimedOut(err)); retry++ {
 		select {
 		case <-ctx.Done():
 			return reads, err
@@ -236,7 +248,7 @@ func readShift(ctx context.Context, repl, origin, route string, gauge sleepGauge
 	ectx, cancel := context.WithTimeout(ctx, diffTimeout)
 	defer cancel()
 
-	code := strings.TrimSpace(preview.ShiftScript) + "(" + string(args) + ")"
+	code := scriptCode(preview.ShiftScript, args)
 	start := time.Now()
 
 	raw, err := cmux.ReplEval(ectx, &cmux.Repl{Session: repl, Code: code, Timeout: diffTimeout, MaxOutput: diffMaxOutput})

@@ -200,8 +200,8 @@ func TestBlockedTakerTakesNoSlot(t *testing.T) {
 
 	r, _, _ := newRunner(t)
 	ctx := t.Context()
-	r.KindSlots[tracker.KindIssue] = 2
-	r.Queue.Steps[tracker.StepCode] = queue.Step{Parallel: 1}
+	r.Running().Slots[tracker.KindIssue] = 2
+	r.Levels().Steps[tracker.StepCode] = queue.Step{Parallel: 1}
 
 	limitIssue(t, r, tracker.StepCode)
 
@@ -238,7 +238,7 @@ func TestBlockedTakerTakesNoSlot(t *testing.T) {
 		}
 	}
 
-	r.Queue.Steps[tracker.StepCode] = queue.Step{}
+	r.Levels().Steps[tracker.StepCode] = queue.Step{}
 
 	if p := seat(tracker.StepCode); p.holds(holder) || !slices.Equal(p.takers, []int64{taker}) {
 		t.Errorf("taker free to step: holders %v, takers %v; want #%d's slot given to #%d", p.ids, p.takers, holder, taker)
@@ -411,8 +411,8 @@ func TestWaiterBeatsLaterTakenWorking(t *testing.T) {
 			r, f, _ := liveRunner(t, 1, 0)
 
 			if stepWaits {
-				r.KindSlots[tracker.KindIssue] = 2
-				r.Queue.Steps[tracker.StepCode] = queue.Step{Parallel: 1}
+				r.Running().Slots[tracker.KindIssue] = 2
+				r.Levels().Steps[tracker.StepCode] = queue.Step{Parallel: 1}
 				takenIssue(t, r) // its code waits for the step's limit
 			}
 
@@ -541,7 +541,7 @@ func TestFullChecksLimitLeavesTake(t *testing.T) {
 	t.Parallel()
 
 	r, f, _ := liveRunner(t, 4, 0)
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
 
 	waiter := groomedIssue(t, r)
 	ticks(t, r, 3)
@@ -570,7 +570,7 @@ func TestChecksWaiterTakesFreedSlot(t *testing.T) {
 
 	r, _, ids := liveRunner(t, 2, 1)
 	busy := ids[0]
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
 
 	ticks(t, r, 3)
 
@@ -612,7 +612,7 @@ func TestFirstStepLimitKeepsTakenSlot(t *testing.T) {
 	t.Parallel()
 
 	r, f, _ := liveRunner(t, 2, 0)
-	r.Queue.Steps[tracker.StepCode] = queue.Step{Parallel: 1}
+	r.Levels().Steps[tracker.StepCode] = queue.Step{Parallel: 1}
 
 	limitIssue(t, r, tracker.StepCode)
 

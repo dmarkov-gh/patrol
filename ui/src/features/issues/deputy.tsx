@@ -1,63 +1,85 @@
 import clsx from 'clsx'
-import { ArrowRight, ChevronRight, Power, Trash2, X } from 'lucide-react'
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ArrowRight, Check, ChevronRight, Gavel, Power } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 
 import {
   Age,
   agentName,
-  area,
   Cmd,
   Critter,
   Empty,
+  goHash,
   href,
   kilo,
   Meta,
   oneOf,
-  run,
+  recordKey,
   Section,
   ServerCmd,
+  setPersistent,
   ShowMore,
+  Spot,
+  spotOf,
   ToneText,
   useAnchorFlash,
   useBoardKey,
   useFold,
   useNow,
-  usePanel,
+  usePersistent,
   useShown,
 } from '../../sdk'
+import {
+  periodText,
+  earlierSummaries,
+  EarlierSummaries,
+  isUnread,
+  NewSummary,
+  sinceText,
+  SummaryReport,
+  UnreadMark,
+  unreadSummary,
+  unreadText,
+  WritingNote,
+  type Summary,
+} from './deputy-summary'
+import { ChipScroll } from './stage'
 
-import type { Board, CommandCall, DeskItem, MenuItem, Pose, Tone } from '../../sdk'
+import type { Board, DeskItem, GridSpot, MenuItem, Pose, StandIn, Tone } from '../../sdk'
 
 export const DEPUTY = 'deputy'
 // The anchor of the deputy: Lookout's block and the desk's view.
 export const DEPUTY_ID = 'steward-deputy'
 
 export type DeputyBoard = NonNullable<Board['deputy']>
-type Row<K extends 'left' | 'decisions' | 'standing'> = NonNullable<DeputyBoard[K]>[number]
 type Level = DeputyBoard['levels'][number]
 type Dialogue = NonNullable<DeputyBoard['history']>[number]
-type Decision = Row<'decisions'>
+type Decision = NonNullable<DeputyBoard['decisions']>[number]
 
 // A row of the deputy by the group it stands in.
 export type DeputyEntry =
-  | { in: 'left'; key: string; row: Row<'left'> }
   | { in: 'level'; key: string; row: Level }
-  | { in: 'standing'; key: string; row: Row<'standing'> }
+  | { in: 'rules'; key: string } // leads to the instructions of its target
   | { in: 'decision'; key: string; row: Decision }
+  | { in: 'summary'; key: string; row: Summary }
+
+type Told = Exclude<DeputyEntry, { in: 'summary' }>
 
 const askKey = (r: { id?: number; ask?: number }) => (r.ask ? String(r.ask) : `record-${r.id}`)
 
 export const deputyEntries = (d: DeputyBoard): DeputyEntry[] => [
-  ...(d.left ?? []).map((row): DeputyEntry => ({ in: 'left', key: 'left:' + askKey(row), row })),
   ...d.levels.map((row): DeputyEntry => ({ in: 'level', key: 'level:' + row.level, row })),
-  ...(d.standing ?? []).map((row): DeputyEntry => ({ in: 'standing', key: 'standing:' + row.id, row })),
+  { in: 'rules', key: 'rules' },
   ...(d.decisions ?? []).map((row): DeputyEntry => ({ in: 'decision', key: 'decision:' + askKey(row), row })),
+  ...(d.summaries ?? []).map((row): DeputyEntry => ({ in: 'summary', key: 'summary:' + row.id, row })),
 ]
 
 export const dialogueOf = (d: DeputyBoard, ask?: number) => (ask ? d.history?.find(h => h.ask === ask) : undefined)
 
 const LEVELS = ['off', '1', '2', '3'] as const
 const OFF = 'off'
+
+export const ROMAN: Partial<Record<string, string>> = { '1': 'I', '2': 'II', '3': 'III' }
+export const levelMark = (level: string) => ROMAN[level] ?? level
 
 const isOn = (d: DeputyBoard, level: string) => !d.trial && d.level === level
 const rankOf = (level: string) => Number(level) || 0
@@ -81,8 +103,6 @@ export const levelCostShort = (l: Level) => {
   if (l.level === OFF) return ''
   return l.measured ? `≈${kilo(l.tokens ?? 0)}/day` : 'not measured'
 }
-
-const waiting = (d: DeputyBoard) => d.left?.length ?? 0
 
 const OUTCOME: Record<string, [string, Tone]> = {
   open: ['open', 'idle'],
@@ -136,9 +156,15 @@ export function decisionText(x: Decision): string {
   return lead + (x.outcome === 'would' ? 'would answer ' : '') + x.pick
 }
 
-// Who a decision stands on, with its tokens.
-export function decisionBy(x: Decision): string {
-  const by = x.by?.join(', ') || (x.act !== 'idle' && isRuled(x.outcome) ? BY_RULE : '')
+// Who a decision stands on, with its tokens; `named` is the approver the caller has named already.
+export function decisionBy(x: Decision, named?: string): string {
+  const ruled = x.act !== 'idle' && isRuled(x.outcome) ? BY_RULE : ''
+  const by = x.by?.length
+    ? x.by
+        .filter(a => a !== named)
+        .map(agentName)
+        .join(', ')
+    : ruled
   return [by, x.tokens ? kilo(x.tokens) : ''].filter(Boolean).join(' · ')
 }
 
@@ -154,7 +180,12 @@ const unjudged = (x: Dialogue) => {
   return isLeft(x) ? madeOf('answer', x.told ?? '') : ''
 }
 
-function verdictText(v: NonNullable<Dialogue['verdicts']>[number], outcome: string): string {
+type Verdict = NonNullable<Dialogue['verdicts']>[number]
+
+// The model is no part of a hidden verdict.
+const verdictText = (v: Verdict, outcome: string) => [verdictSaid(v, outcome), v.model].filter(Boolean).join(' · ')
+
+function verdictSaid(v: Verdict, outcome: string): string {
   if (v.hidden && outcome === 'closed') return 'hidden: the ask closed without your answer'
   if (!v.ended) return v.hidden ? `${JUDGING}, ${HIDDEN}` : JUDGING
   if (v.hidden) return HIDDEN
@@ -182,20 +213,28 @@ const lookAs = (level: string, moment?: 'judging' | 'verdict' | 'rework'): Look 
 
 const nowName = (d: DeputyBoard) => (d.trial ? 'trial' : d.level)
 
-export function deputyLook(d: DeputyBoard, now: number): Look {
-  const level = nowName(d)
-  if (level === OFF) return ASLEEP
-  if (d.judging?.length) return lookAs(level, 'judging')
+// What keeps the deputy busy: an ask it judges, or an answer still fresh.
+function momentNow(d: DeputyBoard, now: number) {
+  if (nowName(d) === OFF) return undefined
+  if (d.judging?.length) return 'judging'
   const fresh = d.decisions?.find(x => x.act === 'answer' && x.outcome === 'did' && now - x.at < FRESH)
-  if (fresh) return lookAs(level, dialogueOf(d, fresh.ask)?.outcome === 'reworked' ? 'rework' : 'verdict')
-  return lookAs(level)
+  if (!fresh) return undefined
+  return dialogueOf(d, fresh.ask)?.outcome === 'reworked' ? 'rework' : 'verdict'
 }
+
+export const deputyLook = (d: DeputyBoard, now: number): Look => lookAs(nowName(d), momentNow(d, now))
 
 const Portrait = ({ look, size }: { look: Look; size: number }) => (
   <Critter kind={DEPUTY} name={look.name} mood={look.mood} tone={look.tone} size={size} />
 )
 
-const judges = (d: DeputyBoard) => [...new Set((d.judging ?? []).map(r => '#' + r.item))].join(', ')
+// One row per issue it judges.
+const judged = (d: DeputyBoard) => [...new Map((d.judging ?? []).map(r => [r.item, r])).values()]
+
+const judges = (d: DeputyBoard) =>
+  judged(d)
+    .map(r => '#' + r.item)
+    .join(', ')
 
 function restText(d: DeputyBoard) {
   if (d.trial) return 'no level chosen, only records'
@@ -210,54 +249,172 @@ function Doing({ d, children }: { d: DeputyBoard; children?: ReactNode }) {
   return <Meta items={[rest, judging && 'judges ' + judging, !rest && !judging && 'nothing to judge', children]} />
 }
 
-// The deputy on the hero: its critter with the level in words, at 28px in the folded row. It opens the deputy.
+const shortState = (d: DeputyBoard) => stateWord(d).replace('level', 'lv')
+
+const deputyHref = () => href('issues') + '#' + DEPUTY_ID
+
+function deputyTip(d: DeputyBoard) {
+  const unread = unreadSummary(d)
+  const body = [doings(d), unread && unreadText(unread)].filter(Boolean).join(' · ')
+  return `${agentName(DEPUTY)} · ${stateWord(d)}\n\n${body}`
+}
+
+const STAND_MS = 6000
+const REPLAY_S = 600 // seconds a verdict not yet shown still plays
+const PLAYED = 'deputy:played'
+
+type Answered = { key: string; at: number; moment: 'verdict' | 'rework' }
+
+const answersOf = (d: DeputyBoard): Answered[] =>
+  (d.decisions ?? [])
+    .filter(x => x.act === 'answer' && x.outcome === 'did')
+    .map(x => {
+      const moment = dialogueOf(d, x.ask)?.outcome === 'reworked' ? 'rework' : 'verdict'
+      return { key: `${askKey(x)} ${moment}`, at: x.at, moment }
+    })
+
+const markPlayed = (rows: Answered[]) =>
+  setPersistent(
+    PLAYED,
+    rows.map(r => r.key),
+  )
+
+const subscribeVisible = (l: () => void) => {
+  document.addEventListener('visibilitychange', l)
+  return () => document.removeEventListener('visibilitychange', l)
+}
+const pageVisible = () => document.visibilityState === 'visible'
+
+// The deputy in the leader's place on the hero for a moment after a verdict or rework not yet shown on a visible page;
+// what the first board ever holds plays nothing.
+export function useDeputyStandIn(d: DeputyBoard | undefined): StandIn | undefined {
+  const now = useNow(5000) / 1000
+  const visible = useSyncExternalStore(subscribeVisible, pageVisible)
+  const [played] = usePersistent<string[] | null>(PLAYED, null)
+  const rows = d ? answersOf(d) : []
+  const current = useRef(rows)
+  useEffect(() => {
+    current.current = rows
+  })
+  const first = !!d && !played
+  useEffect(() => {
+    if (first) markPlayed(current.current)
+  }, [first])
+  const due = rows.filter(r => played && !played.includes(r.key) && now - r.at < REPLAY_S)
+  const next = visible && d && nowName(d) !== OFF ? due.sort((a, b) => b.at - a.at)[0] : undefined
+  const key = next?.key
+  useEffect(() => {
+    if (!key) return
+    const t = setTimeout(() => markPlayed(current.current), STAND_MS)
+    return () => clearTimeout(t)
+  }, [key])
+  if (!next || !d) return undefined
+  const look = lookAs(nowName(d), next.moment)
+  const mascot = (size: number) => <Portrait look={look} size={size} />
+  return { who: DEPUTY, tip: deputyTip(d), href: deputyHref(), mascot }
+}
+
+// The deputy in the folded hero's row: its critter at 28px and its level. It opens the deputy. An unread summary marks
+// the critter's corner, here and in the spot.
 export function DeputyTile({ d }: { d: DeputyBoard }) {
   const look = deputyLook(d, useNow(5000) / 1000)
-  const name = agentName(DEPUTY)
-  const tip = `${name} · ${stateWord(d)}\n\n${doings(d)}`
+  const tip = deputyTip(d)
   return (
     <a
-      href={href('issues') + '#' + DEPUTY_ID}
+      href={deputyHref()}
       title={tip}
-      aria-label={tip.replace('\n\n', ' · ')}
-      className="flex w-fit max-w-full min-w-0 items-center gap-3 rounded-xl bg-raised py-2 pr-4 pl-3 transition-colors group-data-row/deputy:gap-1.5 group-data-row/deputy:rounded-lg group-data-row/deputy:bg-transparent group-data-row/deputy:px-1 group-data-row/deputy:py-0 hover:bg-hover"
+      aria-label={tip.replaceAll('\n\n', ' · ')}
+      className="flex w-fit items-center gap-2.5 rounded-lg px-1 transition-colors hover:bg-hover"
     >
-      <span className="w-12 flex-none group-data-row/deputy:w-7 [&>svg]:h-auto [&>svg]:w-full">
+      <span className="relative w-7 flex-none [&_svg]:h-auto [&_svg]:w-full">
         <Portrait look={look} size={48} />
+        {unreadSummary(d) && <UnreadMark className="-top-0.5 -right-1.5" />}
       </span>
-      <span className="min-w-0 group-data-row/deputy:hidden">
-        <span className="block truncate text-body font-medium">
-          {name} · {stateWord(d)}
-        </span>
-        <Doing d={d} />
-      </span>
-      <span className="hidden items-center gap-1 text-12 whitespace-nowrap text-mute group-data-row/deputy:flex">
-        {stateWord(d).replace('level', 'lv')}
-      </span>
+      <span className="text-12 whitespace-nowrap text-mute">{shortState(d)}</span>
     </a>
   )
 }
 
-type Drop = CommandCall<'deputy-standing-drop'>
+function DeputyNode({ d, item }: { d: DeputyBoard; item?: number }) {
+  const look = deputyLook(d, useNow(5000) / 1000)
+  const tip = deputyTip(d)
+  const judging = judged(d)
+  const chips = judging.filter(r => r.item !== item)
+  return (
+    <Spot
+      icon={Gavel}
+      label={agentName(DEPUTY)}
+      text={judging.length ? 'judging' : 'new summary'}
+      href={deputyHref()}
+      slim
+    >
+      <a
+        href={deputyHref()}
+        title={tip}
+        aria-label={tip.replaceAll('\n\n', ' · ')}
+        className="relative size-7.5 flex-none rounded-md focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+      >
+        <Portrait look={look} size={30} />
+        {unreadSummary(d) && <UnreadMark className="-top-0.5 -right-1.5" />}
+      </a>
+      <ChipScroll>
+        {chips.map(r => (
+          <a
+            key={r.item}
+            href={href('issues', 'issue', String(r.item))}
+            title={r.title}
+            className="rounded border border-line bg-panel px-1 font-mono text-time leading-[16px] text-accent shadow-sm"
+          >
+            #{r.item}
+          </a>
+        ))}
+      </ChipScroll>
+    </Spot>
+  )
+}
 
-const DELETE_RULE = 'Delete the rule'
+// The deputy's spot on the steward's scene while it judges or holds an unread summary, on the scene of `item` only while
+// it judges that issue; none at off.
+export function deputySpot(d: DeputyBoard, item?: number): GridSpot | undefined {
+  const busy = item === undefined ? !!d.judging?.length : !!d.judging?.some(r => r.item === item)
+  const there = busy || (item === undefined && !!unreadSummary(d))
+  if (nowName(d) === OFF || !there) return undefined
+  const node = <DeputyNode key="deputy" d={d} item={item} />
+  // The Issues hero's folded row draws `DeputyTile` instead of a chip; an item's row has only the chip.
+  const chip = { text: 'judging' }
+  return { ...spotOf('deputy', node, { label: agentName(DEPUTY), busy, chip }), noChip: item === undefined }
+}
 
-const dropOf = (id: number): Drop => ({ cmd: 'deputy-standing-drop', args: { id } })
+// The instruction target of the user's rules for the deputy.
+const RULES = 'issues.deputy'
+export const OPEN_RULES = 'Open Instructions'
+
+const rulesHref = () => href('patrol', 'instructions')
+const pickRules = () => setPersistent('patrol:instructions:target-id', RULES)
+export const liveRules = (list: Board['instructions']) =>
+  list.filter(w => w.target === RULES && (w.state === 'on' || w.state === 'off-asked')).length
 
 const i = 'size-3.5'
 
-// What a row of the desk's view runs: a level turns on, the issue opens, a record of the user's is deleted.
+// What a row of the desk's view runs: a level turns on, the issue or the rules open, an unread summary is marked read.
 export function deputyActs(d: DeputyBoard, e: DeputyEntry, open: (item: number) => void): MenuItem[] {
+  if (e.in === 'summary') {
+    if (!isUnread(e.row)) return []
+    return [{ label: 'Read', icon: <Check className={i} />, cmd: 'deputy-summary-read', args: { id: e.row.id } }]
+  }
   if (e.in === 'level') {
     const level = oneOf(LEVELS, e.row.level)
     if (!level || isOn(d, level)) return []
-    const label = level === OFF ? 'Turn off' : 'Turn on level ' + level
+    const label = level === OFF ? 'Turn off' : 'Turn on ' + levelWord(levelMark(level))
     const confirm = raises(d, level) ? label + '?' : undefined
-    return [{ label, icon: <Power className={i} />, cmd: 'deputy', args: { level }, confirm }]
+    return [{ label, icon: <Power className={i} />, cmd: 'deputy', args: { level }, confirm, safe: true }]
   }
-  if (e.in === 'standing') {
-    const confirm = DELETE_RULE + '?'
-    return [{ label: DELETE_RULE, icon: <Trash2 className={i} />, ...dropOf(e.row.id), tone: 'fail', confirm }]
+  if (e.in === 'rules') {
+    const onSelect = () => {
+      pickRules()
+      goHash(rulesHref())
+    }
+    return [{ label: OPEN_RULES, icon: recordKey('⏎') || <ArrowRight className={i} />, tone: 'accent', onSelect }]
   }
   const { item } = e.row
   return [{ label: `Go to #${item}`, icon: <ArrowRight className={i} />, onSelect: () => open(item) }]
@@ -279,9 +436,9 @@ function dialogueFacts(x: Dialogue): [string, ReactNode][] {
   const verdicts = x.verdicts ?? []
   return [
     ['Ask', [x.step, x.question].filter(Boolean).join(' · ')],
-    ['Asked', askedOf(x).join(', ') || ['nobody', unjudged(x)].filter(Boolean).join(': ')],
+    ['Asked', askedOf(x).map(agentName).join(', ') || ['nobody', unjudged(x)].filter(Boolean).join(': ')],
     ...verdicts.flatMap((v): [string, ReactNode][] => [
-      [verdicts.length > 1 ? 'Verdict ' + v.approver : 'Verdict', verdictText(v, x.outcome)],
+      [verdicts.length > 1 ? 'Verdict ' + agentName(v.approver) : 'Verdict', verdictText(v, x.outcome)],
       ...(v.facts ?? []).map((f): [string, ReactNode] => [
         '',
         <span key={f.path + f.fact}>
@@ -302,7 +459,7 @@ function dialogueFacts(x: Dialogue): [string, ReactNode][] {
 
 const levelFacts = (d: DeputyBoard): [string, ReactNode][] => [
   ...d.levels.map((l): [string, ReactNode] => [
-    levelWord(l.level),
+    levelWord(levelMark(l.level)),
     [levelDoes(l), levelCost(l), isOn(d, l.level) && 'on now'].filter(Boolean).join(' · '),
   ]),
   ['Always you', 'changes of rights, approvers, CI, hooks and files outside git, and this level'],
@@ -315,7 +472,7 @@ const momentOf = (outcome: string) => {
 
 type Head = { text: string; look: Look; meta: ReactNode[]; facts: [string, ReactNode][] }
 
-function headOf(d: DeputyBoard, e: DeputyEntry): Head {
+function headOf(d: DeputyBoard, e: Told): Head {
   const level = nowName(d)
   const factsOf = (r: { ask?: number; step?: string; question?: string }): [string, ReactNode][] => {
     const x = dialogueOf(d, r.ask)
@@ -324,13 +481,6 @@ function headOf(d: DeputyBoard, e: DeputyEntry): Head {
     return ask ? [['Ask', ask]] : []
   }
   switch (e.in) {
-    case 'left':
-      return {
-        text: `Left to you: ${e.row.why}`,
-        look: lookAs(level),
-        meta: [<Age key="at" epoch={e.row.at} />],
-        facts: factsOf(e.row),
-      }
     case 'level':
       return {
         text: levelDoes(e.row),
@@ -342,12 +492,17 @@ function headOf(d: DeputyBoard, e: DeputyEntry): Head {
         ],
         facts: levelFacts(d),
       }
-    case 'standing':
+    case 'rules':
       return {
-        text: e.row.decision,
+        text: `The ${agentName(DEPUTY)}’s rules are instructions`,
         look: lookAs(level),
-        meta: ['your rule', <Age key="at" epoch={e.row.at} />],
-        facts: [],
+        meta: [],
+        facts: [
+          ['Target', RULES],
+          ['Read', 'at each ask it has judged, and passed to the approvers it calls'],
+          ['Not read', 'by an answer by rule alone'],
+          ['Binds', 'once on; a proposed one only after your yes'],
+        ],
       }
     case 'decision': {
       const ending = dialogueOf(d, e.row.ask)?.outcome
@@ -355,30 +510,55 @@ function headOf(d: DeputyBoard, e: DeputyEntry): Head {
       return {
         text: [decisionText(e.row), e.row.why].filter(Boolean).join(' · '),
         look: lookAs(level, isJudging(e.row) ? 'judging' : moment),
-        meta: [decisionBy(e.row), <Age key="at" epoch={e.row.at} />],
+        meta: [decisionBy(e.row, DEPUTY), <Age key="at" epoch={e.row.at} />],
         facts: factsOf(e.row),
       }
     }
   }
 }
 
-// The record's border names the issue, or the level or decision itself.
+function summaryHead(s: Summary) {
+  if (s.writing) return 'being written'
+  if (s.read) return periodText(s) + ' · read'
+  return sinceText(s).replace(/^S/, 's')
+}
+
+// The record's border names the issue, or the level, rules or summary itself.
 export function recordHead(e: DeputyEntry, item: DeskItem): DeskItem {
-  if (e.in === 'level') return { ...item, ref: 'Level', title: e.row.level }
-  if (e.in === 'standing') return { ...item, ref: 'Your rule', title: item.ref }
+  if (e.in === 'summary') return { ...item, ref: 'Summary', title: summaryHead(e.row) }
+  if (e.in === 'level') return { ...item, ref: 'Level', title: levelMark(e.row.level) }
+  if (e.in === 'rules') return { ...item, ref: '', title: 'Rules' }
   return { ...item, title: e.row.title }
 }
 
-// The picked row of the desk's view: the critter in the row's outfit, one sentence, then its facts and controls.
-export function DeputyRecord({ d, e, acts }: { d: DeputyBoard; e: DeputyEntry; acts: MenuItem[] }) {
+type RecordProps<E> = { d: DeputyBoard; e: E; acts: MenuItem[]; onIssue: (id: number) => void }
+
+// The picked row of the desk's view: a summary as its report, any other as ToldRecord.
+export function DeputyRecord({ e, ...rest }: RecordProps<DeputyEntry>) {
+  if (e.in !== 'summary') return <ToldRecord e={e} {...rest} />
+  return (
+    <div data-desk-body className="m-1 min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-2">
+      {e.row.writing ? (
+        <WritingNote />
+      ) : (
+        <SummaryReport s={e.row} meta={[agentName(DEPUTY), stateWord(rest.d)]} desk onIssue={rest.onIssue} />
+      )}
+    </div>
+  )
+}
+
+// The critter in the row's outfit, one sentence, then its facts and controls.
+function ToldRecord({ d, e, acts }: RecordProps<Told>) {
   const { text, look, meta, facts } = headOf(d, e)
+  const now = e.in === 'level' || e.in === 'rules' ? 'now ' : ''
   return (
     <div data-desk-body className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-3">
-      <div className="flex flex-none items-center gap-4 border-b border-line pb-3">
+      {/* the hat rises above the portrait's frame, which the scroller would clip */}
+      <div className="flex flex-none items-center gap-4 border-b border-line pt-2.5 pb-3">
         <Portrait look={look} size={72} />
         <div className="min-w-0">
           <p className="font-semibold break-words">{text}</p>
-          <Meta items={[agentName(DEPUTY), (e.in === 'level' ? 'now ' : '') + stateWord(d), ...meta]} />
+          <Meta items={[agentName(DEPUTY), now + stateWord(d), ...meta]} />
         </div>
       </div>
       {facts.length > 0 && <Facts rows={facts} />}
@@ -391,9 +571,9 @@ export function DeputyRecord({ d, e, acts }: { d: DeputyBoard; e: DeputyEntry; a
   )
 }
 
-function ActButton({ act: { cmd, args, icon, label, confirm, tone, onSelect } }: { act: MenuItem }) {
+function ActButton({ act: { cmd, args, icon, label, confirm, tone, safe, onSelect } }: { act: MenuItem }) {
   const [armed, setArmed] = useState(false)
-  if (!cmd) return <Cmd cmd="" onPress={onSelect} local icon={icon} label={label} />
+  if (!cmd) return <Cmd cmd="" onPress={onSelect} local icon={icon} label={label} tone={tone} outline={!!tone} />
   return (
     <ServerCmd
       cmd={cmd}
@@ -402,61 +582,9 @@ function ActButton({ act: { cmd, args, icon, label, confirm, tone, onSelect } }:
       label={armed ? confirm : label}
       confirm={confirm}
       onArm={setArmed}
-      tone={tone ?? (armed ? 'you' : undefined)}
+      tone={tone}
+      safe={safe}
     />
-  )
-}
-
-// Adds a rule of the user's, a standing decision. Enter sends, Esc leaves.
-export function RecordForm({ onClose }: { onClose?: () => void }) {
-  const panel = usePanel()
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const line = text.replace(/\s+/g, ' ').trim()
-  const reason = line ? undefined : 'No text'
-  const send = async () => {
-    if (reason || busy) return
-    setBusy(true)
-    const ok = await run('deputy-standing-add', { text: line })
-    setBusy(false)
-    if (!ok) return
-    setText('')
-    onClose?.()
-  }
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault()
-      void send()
-    }
-    if (e.key === 'Escape' && onClose) {
-      e.preventDefault()
-      e.stopPropagation()
-      onClose()
-    }
-  }
-  return (
-    <div role="group" aria-label="Add a rule" data-deputy-form className="flex flex-wrap items-end gap-2">
-      <textarea
-        aria-label="New rule"
-        placeholder="New rule"
-        rows={1}
-        value={text}
-        onChange={e => setText(e.target.value)}
-        onKeyDown={onKeyDown}
-        className={clsx(area, 'field-sizing-content max-h-40 min-w-40 !flex-1', panel ? 'min-h-11' : 'min-h-8 !py-1.5')}
-      />
-      <Cmd
-        cmd=""
-        onPress={() => void send()}
-        label="Add"
-        tone="accent"
-        outline
-        disabled={!!reason}
-        title={reason}
-        busy={busy}
-        className={clsx('justify-center', panel ? '!h-11 min-w-16' : '!h-8')}
-      />
-    </div>
   )
 }
 
@@ -467,47 +595,65 @@ function LevelSwitch({ d }: { d: DeputyBoard }) {
   const [armed, setArmed] = useState('')
   const shown = d.levels.find(l => l.level === armed) ?? d.levels.find(l => isOn(d, l.level))
   const cost = shown ? levelCost(shown) : ''
+  const rules = liveRules(useBoardKey(b => b.instructions) ?? [])
   return (
     <div className="flex flex-col gap-1.5 px-3 py-2.5">
-      <div
-        role="group"
-        aria-label="Deputy level"
-        className="flex divide-x divide-line overflow-hidden rounded-lg border border-line"
-      >
-        {d.levels.map(l => {
-          const level = oneOf(LEVELS, l.level)
-          if (!level) return null
-          if (isOn(d, level))
+      <div className="flex gap-2">
+        <div
+          role="group"
+          aria-label="Deputy level"
+          className="flex min-w-0 flex-1 divide-x divide-line overflow-hidden rounded-lg border border-line"
+        >
+          {d.levels.map(l => {
+            const level = oneOf(LEVELS, l.level)
+            if (!level) return null
+            const numeral = level !== OFF && 'font-serif tracking-wider'
+            if (isOn(d, level))
+              return (
+                <span
+                  key={level}
+                  aria-current="true"
+                  aria-label={levelWord(level) + ', on now'}
+                  className={clsx(
+                    'flex h-11 min-w-0 flex-1 items-center justify-center bg-accent/15 text-body font-semibold text-accent',
+                    numeral,
+                  )}
+                >
+                  {levelMark(level)}
+                </span>
+              )
             return (
-              <span
+              <Cmd
                 key={level}
-                aria-current="true"
-                aria-label={levelWord(level) + ', on now'}
-                className="flex h-11 min-w-0 flex-1 items-center justify-center bg-accent/15 text-body font-semibold text-accent"
-              >
-                {level}
-              </span>
+                cmd="deputy"
+                args={{ level }}
+                label={levelMark(level)}
+                ariaLabel={levelWord(level)}
+                confirm={raises(d, level) ? `Turn on level ${levelMark(level)}?` : undefined}
+                safe
+                onArm={on => {
+                  if (on) setArmed(level)
+                  else setArmed(was => (was === level ? '' : was))
+                }}
+                className={clsx(SEGMENT, numeral)}
+              />
             )
-          return (
-            <Cmd
-              key={level}
-              cmd="deputy"
-              args={{ level }}
-              label={level}
-              ariaLabel={levelWord(level)}
-              confirm={raises(d, level) ? `Turn on level ${level}?` : undefined}
-              tone={armed === level ? 'you' : undefined}
-              onArm={on => {
-                if (on) setArmed(level)
-                else setArmed(was => (was === level ? '' : was))
-              }}
-              className={SEGMENT}
-            />
-          )
-        })}
+          })}
+        </div>
+        <div id={partId('rules')} className="flex flex-none">
+          <a
+            href={rulesHref()}
+            onClick={pickRules}
+            className="flex h-11 items-center gap-1.5 rounded-lg border border-line px-3 text-body whitespace-nowrap text-accent hover:bg-hover/60"
+          >
+            Rules
+            {rules > 0 && <span className="text-mute tabular-nums">{rules}</span>}
+            <span aria-hidden>→</span>
+          </a>
+        </div>
       </div>
       <p className="text-meta break-words text-mute">
-        {armed && <span className="t-you tone">Press {armed} again to turn it on. </span>}
+        {armed && <span className="t-you tone">Press {levelMark(armed)} again to turn it on. </span>}
         {shown
           ? [levelDoes(shown), cost].filter(Boolean).join(' · ')
           : 'Trial: no level chosen. It answers nothing and only records what it would do.'}
@@ -516,23 +662,7 @@ function LevelSwitch({ d }: { d: DeputyBoard }) {
   )
 }
 
-function Drops({ drop, label }: { drop: Drop; label: string }) {
-  const [armed, setArmed] = useState(false)
-  return (
-    <Cmd
-      {...drop}
-      icon={armed ? undefined : <X className={i} />}
-      label={armed ? 'Delete?' : undefined}
-      ariaLabel={label}
-      title={label}
-      confirm="Delete?"
-      onArm={setArmed}
-      className="!h-11 min-w-11 flex-none justify-center !border-transparent !bg-transparent data-armed:!bg-[var(--t)]"
-    />
-  )
-}
-
-type LineProps = { item?: number; text: string; why?: string; end?: ReactNode; foot?: ReactNode; drop?: ReactNode }
+type LineProps = { item: number; text: string; why?: string; end?: ReactNode; foot?: ReactNode }
 
 const LINE = 'flex min-h-11 min-w-0 flex-1 flex-col justify-center py-1.5'
 
@@ -554,13 +684,13 @@ function useCut(text: string | undefined, full: boolean) {
 }
 
 // A row of Lookout's block, a tap opening its issue; a long why folds to two lines.
-function Line({ item, text, why, end, foot, drop }: LineProps) {
+function Line({ item, text, why, end, foot }: LineProps) {
   const [full, setFull] = useState(false)
   const [whyRef, cut] = useCut(why, full)
   const body = (
     <>
       <span className="flex min-w-0 items-baseline gap-2">
-        {!!item && <span className="flex-none font-mono text-12 text-accent">#{item}</span>}
+        <span className="flex-none font-mono text-12 text-accent">#{item}</span>
         <span className="min-w-0 flex-1 text-body break-words">{text}</span>
         {end && <span className="max-w-[45%] flex-none text-right text-meta text-mute">{end}</span>}
       </span>
@@ -587,15 +717,10 @@ function Line({ item, text, why, end, foot, drop }: LineProps) {
   )
   return (
     <div className="flex min-w-0 items-center gap-1 border-t border-line pr-1 pl-3 first:border-t-0 hover:bg-hover/60">
-      {item ? (
-        <a data-list-row href={href('issues', 'issue', String(item))} className={clsx(LINE, !drop && !cut && 'pr-2')}>
-          {body}
-        </a>
-      ) : (
-        <div className={LINE}>{body}</div>
-      )}
+      <a data-list-row href={href('issues', 'issue', String(item))} className={clsx(LINE, !cut && 'pr-2')}>
+        {body}
+      </a>
       {unfold}
-      {drop}
     </div>
   )
 }
@@ -636,29 +761,13 @@ function Lines<T>({ rows, empty, line }: { rows?: T[]; empty: string; line: (row
 
 const partId = (name: string) => `${DEPUTY_ID}-${name}`
 
-export const rulesTitle = () => `Your rules for the ${agentName(DEPUTY)}`
-
 function Parts({ d }: { d: DeputyBoard }) {
   return (
     <div className="border-t border-line">
       <LevelSwitch d={d} />
       <div className="border-t border-line">
-        <Section id={partId('left')} title="Left to you" count={waiting(d)} fixed flush>
-          <Lines
-            rows={d.left}
-            empty="Nothing is left to you."
-            line={x => <Line key={askKey(x)} item={x.item} text={x.title} why={x.why} end={<Age epoch={x.at} />} />}
-          />
-        </Section>
-        <Section id={partId('standing')} title={rulesTitle()} count={d.standing?.length ?? 0}>
-          <Lines
-            rows={d.standing}
-            empty="No rule of yours yet."
-            line={x => <Line key={x.id} text={x.decision} drop={<Drops drop={dropOf(x.id)} label={DELETE_RULE} />} />}
-          />
-          <div className="border-t border-line px-3 py-2">
-            <RecordForm />
-          </div>
+        <Section id={partId('summaries')} title="Summaries" count={earlierSummaries(d).length}>
+          <EarlierSummaries d={d} />
         </Section>
         <Section
           id={partId('decisions')}
@@ -675,7 +784,7 @@ function Parts({ d }: { d: DeputyBoard }) {
   )
 }
 
-// Lookout's block of the deputy: its head says the level and what it judges; the rest unfolds.
+// Lookout's block of the deputy: its head says the level and what it judges, then the unread summary; the rest unfolds.
 export function Deputy() {
   const d = useBoardKey(b => b.deputy)
   const now = useNow(5000) / 1000
@@ -698,11 +807,15 @@ export function Deputy() {
               <span className="block text-body font-semibold">
                 {agentName(DEPUTY)} · {stateWord(d)}
               </span>
-              <Doing d={d}>{kilo(d.today_tokens)} tokens today</Doing>
+              <Doing d={d}>
+                {kilo(d.today_tokens)} tokens today
+                {!!d.summary_tokens && `, ${kilo(d.summary_tokens)} on summaries`}
+              </Doing>
             </span>
             <ChevronRight className={clsx('size-4 flex-none text-faint transition-transform', open && 'rotate-90')} />
           </button>
         </h2>
+        <NewSummary d={d} />
         {open && <Parts d={d} />}
       </section>
       {/* The gap that ends the block: Banter below has section heads like the ones inside. */}

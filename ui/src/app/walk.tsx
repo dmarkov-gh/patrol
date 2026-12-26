@@ -7,7 +7,7 @@ import { createContext, useCallback, useEffect, useEffectEvent, useLayoutEffect,
 import { splitHash } from '../lib/hash'
 import { goHash, href } from '../lib/route'
 import { disarmDrawn } from '../ui/cmd'
-import { pickDesk } from '../ui/desk-keys'
+import { onOpenStep, pickDesk } from '../ui/desk-keys'
 import { HOLD_MS, overlayOpen, typingIn, USER_MOVES } from './hooks'
 import { edge, unavailable } from './key-echo'
 
@@ -34,11 +34,11 @@ export type Walk = {
   next: () => void
   prev: () => void
   leave: () => void
-  // A drawn desk says where it stands; `cancel` drops a key's waiting second press and says whether there was one.
-  seat: (read: () => DeskPlace, cancel: () => boolean) => () => void
+  // A drawn desk says where it stands; `cancel` drops a key's waiting second press and says whether there was one,
+  // `home` picks the first view's first row.
+  seat: (read: () => DeskPlace, cancel: () => boolean, home?: () => void) => () => void
+  home?: () => boolean // false when no desk is drawn
   press: () => void // a desk's key ran an action without a click
-  // Lands the drawn desk on the row of `of` without starting the walk; false when `page`'s desk is not drawn.
-  pick?: (page: DeskPage, of: string) => boolean
 }
 
 export const WalkContext = createContext<Walk | null>(null)
@@ -185,7 +185,7 @@ export function useWalk({
   const settled = useRef<string>(undefined)
   const taken = useRef('')
   const landed = useRef<HTMLElement>(null)
-  const seated = useRef<{ read: () => DeskPlace; cancel: () => boolean }>(undefined)
+  const seated = useRef<{ read: () => DeskPlace; cancel: () => boolean; home?: () => void }>(undefined)
   const left = useRef(new Map<string, { place: DeskPlace; top: number }>())
 
   const here = pageOf(href(...route))
@@ -281,7 +281,7 @@ export function useWalk({
       if (e.repeat) return
       if (stops.length) step(e.shiftKey ? -1 : 1)
       else unavailable('Nothing waits for you', 'idle')
-    } else if (!on || (e.code === 'Escape' ? foreignOverlay() : overlayOpen())) return
+    } else if (!on || (e.code === 'Escape' ? foreignOverlay() || onOpenStep(el) : overlayOpen())) return
     else if (e.code === 'Escape') {
       take()
       if (e.repeat) return
@@ -339,8 +339,8 @@ export function useWalk({
   }, [seq, back, reveal, main])
 
   const seat = useCallback(
-    (read: () => DeskPlace, cancel: () => boolean) => {
-      const now = { read, cancel }
+    (read: () => DeskPlace, cancel: () => boolean, home?: () => void) => {
+      const now = { read, cancel, home }
       const at = pageOf(location.hash)
       seated.current = now
       return () => {
@@ -363,22 +363,15 @@ export function useWalk({
     pressed.current = performance.now()
   }, [])
 
-  const pick = (page: DeskPage, of: string) => {
-    if (page !== desk) return false
-    const seq = st.seq + 1
-    pressed.current = undefined
-    setSt({
-      seq,
-      origin: st.origin,
-      key: st.key,
-      to: href(...route),
-      landing: { page, to: { seq, of, auto: false } },
-    })
-    return true
+  const home = () => {
+    const go = seated.current?.home
+    go?.()
+    return !!go
   }
 
   const at = on ? stops.findIndex(e => keyOf(e) === cursor) + 1 : 0
   return {
+    home,
     on,
     n: stops.length,
     at: at || undefined,
@@ -390,7 +383,6 @@ export function useWalk({
     toDesk,
     seat,
     press,
-    pick,
   }
 }
 

@@ -57,7 +57,8 @@ export function FormShell({
           title="Close"
           aria-label="Close"
           onClick={onClose}
-          className="grid size-6 cursor-pointer place-items-center rounded-lg text-mute hover:bg-hover hover:text-fg"
+          data-desk-close
+          className="grid size-6 cursor-pointer place-items-center rounded-lg text-mute outline-none hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
         >
           <X className="size-3.5" />
         </button>

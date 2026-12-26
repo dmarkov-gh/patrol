@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,32 +14,110 @@ import (
 )
 
 // ErrEdit is a config.yml patrol cannot change in one key.
-var ErrEdit = errors.New("cannot set the key in config.yml")
+var ErrEdit = errors.New("cannot edit the key in config.yml")
 
 const nullTag = "!!null"
 
-// SetValue is data with the allowed key set to value and every other byte kept: its scalar is replaced, or the lines of
-// an absent key are added. A value already there returns data as it is.
+// SetValue is data with key set to the number, duration or bool value and every other byte kept: its scalar is replaced,
+// or the lines of an absent key are added. A value already there returns data as it is.
 func SetValue(data []byte, key, value string) ([]byte, error) {
-	value, err := Canonical(key, value)
+	value, err := Scalar(value)
 	if err != nil {
 		return nil, err
 	}
 
-	var doc yaml.Node
-	if err = yaml.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrEdit, err)
+	return set(data, key, value)
+}
+
+// SetEntry is SetValue for a key of a map entry: an entry the file lacks also gets the built-in values, which the
+// file's entry would replace.
+func SetEntry(data []byte, key, value string, builtin map[string]string) ([]byte, error) {
+	at := strings.LastIndexByte(key, '.')
+	if at < 0 || len(builtin) == 0 || holds(data, key[:at]) {
+		return SetValue(data, key, value)
 	}
 
-	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%w: it holds no mapping", ErrEdit)
+	out, err := SetValue(data, key, value)
+
+	for _, name := range slices.Sorted(maps.Keys(builtin)) {
+		if err != nil || name == key[at+1:] {
+			continue
+		}
+
+		out, err = set(out, key[:at+1]+name, builtin[name])
+	}
+
+	return out, err
+}
+
+// EntryDefaults are the scalar values section holds in its map entry at the dotted path entry, nil for no such entry.
+func EntryDefaults(section any, entry string) map[string]string {
+	var doc yaml.Node
+	if doc.Encode(section) != nil {
+		return nil
+	}
+
+	n, ok := nodeAt(&doc, entry)
+	if !ok || n.Kind != yaml.MappingNode {
+		return nil
+	}
+
+	out := map[string]string{}
+
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if v := n.Content[i+1]; v.Kind == yaml.ScalarNode && v.Tag != nullTag {
+			out[n.Content[i].Value] = v.Value
+		}
+	}
+
+	return out
+}
+
+// nodeAt is the node at the dotted path under the mapping n.
+func nodeAt(n *yaml.Node, path string) (*yaml.Node, bool) {
+	for name := range strings.SplitSeq(path, ".") {
+		if _, n = entry(n, name); n == nil {
+			return nil, false
+		}
+	}
+
+	return n, true
+}
+
+// holds says data writes a value, not null, at path.
+func holds(data []byte, path string) bool {
+	var doc yaml.Node
+	if yaml.Unmarshal(data, &doc) != nil || len(doc.Content) == 0 {
+		return false
+	}
+
+	n, ok := nodeAt(doc.Content[0], path)
+
+	return ok && (n.Kind != yaml.ScalarNode || n.Tag != nullTag)
+}
+
+func set(data []byte, key, value string) ([]byte, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrEdit, err)
 	}
 
 	path := strings.Split(key, ".")
 
-	out, err := setAt(data, doc.Content[0], path, key, value)
-	if err != nil {
-		return nil, err
+	var (
+		out []byte
+		err error
+	)
+
+	switch {
+	case len(doc.Content) == 0:
+		out = insertLines(data, len(data), lines(path, value, 0))
+	case doc.Content[0].Kind != yaml.MappingNode:
+		return nil, fmt.Errorf("%w: it holds no mapping", ErrEdit)
+	default:
+		if out, err = setAt(data, doc.Content[0], path, key, value); err != nil {
+			return nil, err
+		}
 	}
 
 	if bytes.Equal(out, data) {
@@ -53,8 +132,8 @@ func setAt(data []byte, n *yaml.Node, path []string, key, value string) ([]byte,
 	var owner *yaml.Node // the key node of n
 
 	for i, name := range path {
-		if n.Anchor != "" || n.Kind == yaml.AliasNode {
-			return nil, fmt.Errorf("%w: an anchor or alias on the path of %s", ErrEdit, key)
+		if err := noAnchor(n, key); err != nil {
+			return nil, err
 		}
 
 		if n.Kind == yaml.ScalarNode && n.Tag == nullTag && n.Value == "" && owner != nil {
@@ -74,6 +153,15 @@ func setAt(data []byte, n *yaml.Node, path []string, key, value string) ([]byte,
 	}
 
 	return replace(data, n, key, value)
+}
+
+// noAnchor refuses a node on the path of key that another place of the file shares.
+func noAnchor(n *yaml.Node, key string) error {
+	if n.Anchor != "" || n.Kind == yaml.AliasNode {
+		return fmt.Errorf("%w: an anchor or alias on the path of %s", ErrEdit, key)
+	}
+
+	return nil
 }
 
 func entry(n *yaml.Node, name string) (key, value *yaml.Node) {
@@ -116,8 +204,22 @@ func splice(data []byte, from, to int, with string) []byte {
 }
 
 func replace(data []byte, n *yaml.Node, key, value string) ([]byte, error) {
+	from, to, err := scalarAt(data, n, key)
+	if err != nil {
+		return nil, err
+	}
+
+	if was, err := Scalar(n.Value); err == nil && was == value {
+		return data, nil
+	}
+
+	return splice(data, from, to, value), nil
+}
+
+// scalarAt is where data holds the value n of key, which must be a scalar on one line.
+func scalarAt(data []byte, n *yaml.Node, key string) (from, to int, err error) {
 	if n.Kind != yaml.ScalarNode || n.Anchor != "" || n.Value == "" {
-		return nil, fmt.Errorf("%w: %s is no plain value", ErrEdit, key)
+		return 0, 0, fmt.Errorf("%w: %s is no plain value", ErrEdit, key)
 	}
 
 	token := n.Value
@@ -129,21 +231,17 @@ func replace(data []byte, n *yaml.Node, key, value string) ([]byte, error) {
 	case yaml.SingleQuotedStyle:
 		token = "'" + token + "'"
 	case yaml.TaggedStyle, yaml.LiteralStyle, yaml.FoldedStyle, yaml.FlowStyle:
-		return nil, fmt.Errorf("%w: %s is written in a style patrol does not edit", ErrEdit, key)
+		return 0, 0, fmt.Errorf("%w: %s is written in a style patrol does not edit", ErrEdit, key)
 	default:
-		return nil, fmt.Errorf("%w: %s is written in a style patrol does not edit", ErrEdit, key)
+		return 0, 0, fmt.Errorf("%w: %s is written in a style patrol does not edit", ErrEdit, key)
 	}
 
 	at := offset(data, n)
 	if !bytes.HasPrefix(data[at:], []byte(token)) {
-		return nil, fmt.Errorf("%w: %s is not on one line as written", ErrEdit, key)
+		return 0, 0, fmt.Errorf("%w: %s is not on one line as written", ErrEdit, key)
 	}
 
-	if was, err := Canonical(key, n.Value); err == nil && was == value {
-		return data, nil
-	}
-
-	return splice(data, at, at+len(token), value), nil
+	return at, at + len(token), nil
 }
 
 // lines are the block lines of path ending in value, the first at indent.
@@ -290,9 +388,11 @@ func quoteEnd(data []byte, i int) int {
 
 // onlyKeyChanged refuses new when it differs from old in anything but the key at path holding value.
 func onlyKeyChanged(old, cur []byte, path []string, value string) error {
-	var was, now map[string]any
+	var now map[string]any
 
 	var v any
+
+	was := map[string]any{} // a document of comments decodes into nothing
 
 	err := errors.Join(yaml.Unmarshal(old, &was), yaml.Unmarshal(cur, &now), yaml.Unmarshal([]byte(value), &v))
 	if err != nil {

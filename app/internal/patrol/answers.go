@@ -76,7 +76,52 @@ func (d desk) ShipPart(
 	return d.p.after(err, dispatch.JobItemSteps)
 }
 
-// rework answers the ask with its reply option, then attaches the uploads to the answer.
+// AnswerPicked reworks an issue's Land ask with the findings picked fix; a finding picked neither way is accepted.
+func (d desk) AnswerPicked(
+	ctx context.Context, ask int64, key, text string, fix, accept []int, images, docs []tracker.Blob,
+) error {
+	if err := tracker.CheckUploads(images, docs); err != nil {
+		return err
+	}
+
+	if err := d.p.mayAnswer(ctx, ask, key); err != nil {
+		return err
+	}
+
+	id, err := d.p.tracker.AskItem(ctx, ask)
+	if err != nil {
+		return err
+	}
+
+	asks, err := d.p.tracker.Asks(ctx, id)
+	if err != nil {
+		return err
+	}
+
+	k := slices.IndexFunc(asks, func(a tracker.Ask) bool { return a.ID == ask && a.Answered == 0 })
+	if k < 0 {
+		return fmt.Errorf("ask %d is not open", ask)
+	}
+
+	open := asks[k]
+	if _, opt, ok := openAsk(asks[k:k+1], tracker.ActReply); !ok || opt.Key != key {
+		return fmt.Errorf("ask %d takes picks only with the option that sends it back", ask)
+	}
+
+	fixed, accepted, err := pickFindings(open.Findings, fix, accept)
+	if err != nil {
+		return err
+	}
+
+	err = d.rework(ctx, &open, reworkText(strings.TrimSpace(text), fixed), fixed, accepted, uploads(images, docs))
+
+	d.p.stepExited()
+	d.p.web.Push()
+
+	return err
+}
+
+// rework answers the ask with its reply option, storing the uploads with the answer.
 func (d desk) rework(
 	ctx context.Context, ask *tracker.Ask, text string, fixed, accepted []contract.Finding, ups []bus.Upload,
 ) error {
@@ -85,15 +130,10 @@ func (d desk) rework(
 		return fmt.Errorf("ask %d has no option to send it back", ask.ID)
 	}
 
-	if _, err := d.p.tracker.AnswerPicked(ctx, ask.ID, opt.Key, text, fixed, accepted); err != nil {
-		return err
-	}
+	_, err := d.p.tracker.AnswerPicked(ctx, ask.ID, opt.Key, text, fixed, accepted,
+		tracker.Files{Work: d.p.paths.Work, Ups: ups})
 
-	if len(ups) == 0 {
-		return nil
-	}
-
-	return d.attachAnswer(ctx, ask.ID, ups)
+	return err
 }
 
 func (p *Patrol) answerAsk(ctx context.Context, arg string) error {
@@ -161,8 +201,7 @@ func (p *Patrol) answerStored(ctx context.Context, ask *area.StoredAsk, verdict,
 	return p.runner.AnswerItemAsk(ctx, ask.Item, ask.ID, ask.Bind, verdict, strings.TrimSpace(text), answer)
 }
 
-// Answer records the user's option on an ask and has the runner act on it now.
-// Answer stores the uploads before waking the runner, so the next step's brief lists them.
+// Answer records the user's option on an ask, with its uploads, and has the runner act on it now.
 func (d desk) Answer(ctx context.Context, ask int64, key, text string, images, docs []tracker.Blob) error {
 	if err := tracker.CheckUploads(images, docs); err != nil {
 		return err
@@ -172,10 +211,7 @@ func (d desk) Answer(ctx context.Context, ask int64, key, text string, images, d
 		return err
 	}
 
-	_, err := d.p.tracker.Answer(ctx, ask, key, text)
-	if err == nil && len(images)+len(docs) > 0 {
-		err = d.attachAnswer(ctx, ask, uploads(images, docs))
-	}
+	_, err := d.p.tracker.Answer(ctx, ask, key, text, tracker.Files{Work: d.p.paths.Work, Ups: uploads(images, docs)})
 
 	d.p.stepExited()
 	d.p.web.Push()
@@ -205,7 +241,15 @@ func (d desk) CommentIssue(ctx context.Context, id int64, text string, images, d
 		}
 
 		if ok {
-			answer := func(ctx context.Context) error { return d.p.areaRuns().Answer(ctx, ask.ID, area.VerdictReply, reply) }
+			// The files go first: a failed write leaves the ask open.
+			answer := func(ctx context.Context) error {
+				owner := tracker.Owner{Ask: ask.ID}
+				if aerr := d.p.tracker.Attach(ctx, d.p.paths.Work, id, owner, images, docs); aerr != nil {
+					return aerr
+				}
+
+				return d.p.areaRuns().Answer(ctx, ask.ID, area.VerdictReply, reply)
+			}
 			err = d.p.runner.AnswerItemAsk(ctx, id, ask.ID, ask.Bind, area.VerdictReply, reply, answer)
 
 			d.p.web.Push()

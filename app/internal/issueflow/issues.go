@@ -2,10 +2,12 @@ package issueflow
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
 
+	"patrol/internal/contract"
 	"patrol/internal/engine"
 	"patrol/internal/proposal"
 	"patrol/internal/tracker"
@@ -51,11 +53,10 @@ func (h issueHooks) StepStart(ctx context.Context, st *tracker.Step) error {
 	return h.r.launch(ctx, st, extra)
 }
 
-// StepEnd applies the end unless one of its asks is refused, files its step asks, and re-reads the lane when the apply
-// may have moved it; refused holds the texts to the user refused only for a command in them, kept as is.
+// StepEnd applies the end unless one of its asks is refused or the end flight failed to settle the lane, and files its
+// step asks; refused holds the texts to the user refused only for a command in them, kept as is.
 func (h issueHooks) StepEnd(ctx context.Context, st *tracker.Step, end *tracker.End, f *endFound) (refused, err error) {
 	r := h.r
-	defer h.refreshTree(ctx, st, end, f)
 
 	if st.Step == tracker.StepReview {
 		p, perr := r.t.PullOf(ctx, st.Item)
@@ -73,6 +74,11 @@ func (h issueHooks) StepEnd(ctx context.Context, st *tracker.Step, end *tracker.
 		err = engine.Normalize(st, tracker.KindIssue, end, waived)
 	}
 
+	if err == nil && st.Step == tracker.StepDesign && !contract.Blocking(end.Output.Findings) &&
+		len(end.Output.Shots) == 0 && f.Log.BrowserError != "" {
+		err = fmt.Errorf("design found no blocker with no shots and no browser call succeeded: %s", f.Log.BrowserError)
+	}
+
 	if err == nil {
 		err = r.checkStepAsks(ctx, st, end)
 	}
@@ -82,6 +88,10 @@ func (h issueHooks) StepEnd(ctx context.Context, st *tracker.Step, end *tracker.
 	}
 
 	refused = engine.CheckQuestions(end)
+	if serr := takeSettled(f, end); serr != nil {
+		return refused, serr
+	}
+
 	if err = r.Apply(ctx, st, tracker.KindIssue, end); err == nil {
 		r.fileStepAsks(ctx, st, tracker.KindIssue, end)
 	}
@@ -213,22 +223,4 @@ func (h issueHooks) Idle(ctx context.Context, all []tracker.Item) {
 	}
 
 	h.r.logIdle(ctx, all)
-}
-
-// refreshTree re-reads f's tree and base when the step's apply may have moved the lane after the end flight read it.
-func (h issueHooks) refreshTree(ctx context.Context, st *tracker.Step, end *tracker.End, f *endFound) {
-	if !engine.TreeStep(st.Step) {
-		return
-	}
-
-	i, err := h.r.t.Get(ctx, st.Item)
-	if err != nil {
-		return
-	}
-
-	if f.Read && len(end.Output.Conflict) == 0 && !h.r.codeMoved(ctx, st, &i, f) {
-		return
-	}
-
-	f.Tree, f.Base, _ = h.r.treeAndBase(ctx, &i)
 }

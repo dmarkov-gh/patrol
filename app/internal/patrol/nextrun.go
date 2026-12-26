@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"patrol/internal/area"
+	"patrol/internal/dashboard"
 	"patrol/internal/jobrun"
 	"patrol/internal/leader"
 	"patrol/internal/web"
@@ -32,6 +33,8 @@ func doesOf(id string) string {
 		return "Looks for reviews that wait long"
 	case "issues/health", "tasks/health", "reviews/health":
 		return "Checks the board for circles, repeats and idling"
+	case "issues/load", "tasks/load", "reviews/load":
+		return "Checks whether the Mac needs lighter settings"
 	}
 
 	return ""
@@ -86,7 +89,7 @@ func (p *Patrol) jobsNext(ctx context.Context, scripts *jobrun.Scripts, a *area.
 	for k := range a.Jobs {
 		j := &a.Jobs[k]
 		id := j.ID()
-		n := web.NextRun{Kind: "job", Name: j.Name, Does: textOr(doesOf(id), j.Name)}
+		n := web.NextRun{Kind: "job", Name: j.Name, Does: textOr(doesOf(id), j.Name), Every: dashboard.Span(j.Every)}
 
 		open, _ := scripts.Running(ctx, id)
 		if open {

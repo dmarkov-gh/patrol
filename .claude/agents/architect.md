@@ -77,7 +77,8 @@ Answer one of:
   check settles). A check waiting for a user action or another occurrence that writes a journal event takes `on`
   {kind, match} instead of a bare `delay`: the first such event past the bind starts it, and `delay` is then only the
   fallback for the event never coming (without it only the event starts the check). `on` takes `count` (1 when
-  absent): the Nth matching event past the bind starts it. A pass condition that needs N cases names `on` with that
+  absent): the Nth matching event past the bind starts it. The kind or a `match` key may be one the issue adds and
+  publishes only after land: name it as the code will, `delay` the fallback (168h when omitted). A pass condition that needs N cases names `on` with that
   `count`, `match` narrowed to one event per case; a comparison over a period (a week before and after) keeps `delay`
   alone. `delay` alone is also for a check with no such event, sized to what it waits for, none when it can be checked
   at the bind. Code plus a check or action is one issue with a step ask, never a plan step that waits for the user;

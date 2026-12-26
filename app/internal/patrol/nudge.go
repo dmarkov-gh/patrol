@@ -115,6 +115,11 @@ func (p *Patrol) redeliverTo(ctx context.Context, name string, rows []session.Ev
 		return err
 	}
 
+	// A nudge or reopen counts an attempt, which a session refused by its limit cannot use.
+	if _, rejected := p.limitRejected(ctx, p.sessions.ProfileOf(ctx, name)); rejected {
+		return nil
+	}
+
 	switch {
 	case s.State != session.StateRunning:
 		return p.reopen(ctx, s, rows)

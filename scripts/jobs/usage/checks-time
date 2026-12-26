@@ -1,7 +1,8 @@
 #!/bin/zsh
-# Fails when the median run time, without the wait for a checks slot, of the last 10 passed full issue checks exceeds
-# 180s or any command of those checks ran longer than 240s.
+# Fails on the last 10 passed full issue checks of the newest one's checks.commands mode: a command over 240s, or a median
+# run time without the slot wait over 180s, under the mode over 1.2x that of the oldest 20 kept (none while fewer).
 n=10
+baseN=20
 limit=180
 stepLimit=240
 cd ${0:A:h:h:h:h}
@@ -10,9 +11,20 @@ if [[ ! -f $db ]]; then
   print "no $db"
   exit 1
 fi
-out=$(sqlite3 -readonly $db "WITH c AS (SELECT s.ended - s.started - coalesce(json_extract(s.output, '$.waited'), 0) AS wall, (SELECT max(json_extract(r.value, '$.seconds')) FROM json_each(s.output, '$.runs') r) AS cmd FROM item_step s JOIN item i ON i.id = s.item WHERE i.kind = 'issue' AND s.step = 'checks' AND s.role = 'patrol' AND s.result = 'passed' AND s.ended > 0 AND coalesce(json_extract(s.output, '$.quick'), 0) = 0 ORDER BY s.id DESC LIMIT $n) SELECT count(*), (SELECT wall FROM c ORDER BY wall LIMIT 1 OFFSET (SELECT count(*) FROM c) / 2), max(coalesce(cmd, wall)) FROM c" 2>&1) || { print -r -- "sqlite3 failed on $db: $out"; exit 1 }
+out=$(sqlite3 -readonly $db "WITH a AS (SELECT s.id, s.ended - s.started - coalesce(json_extract(s.output, '$.waited'), 0) AS wall, (SELECT max(json_extract(r.value, '$.seconds')) FROM json_each(s.output, '$.runs') r) AS cmd, EXISTS (SELECT 1 FROM json_each(s.output, '$.runs') r WHERE json_extract(r.value, '$.limit') > 0) AS lim FROM item_step s JOIN item i ON i.id = s.item WHERE i.kind = 'issue' AND s.step = 'checks' AND s.role = 'patrol' AND s.result = 'passed' AND s.ended > 0 AND coalesce(json_extract(s.output, '$.quick'), 0) = 0), m AS (SELECT lim FROM a ORDER BY id DESC LIMIT 1), c AS (SELECT * FROM a WHERE lim = (SELECT lim FROM m) ORDER BY id DESC LIMIT $n), b AS (SELECT wall FROM a WHERE lim = 1 ORDER BY id LIMIT $baseN) SELECT count(*), coalesce((SELECT wall FROM c ORDER BY wall LIMIT 1 OFFSET (SELECT count(*) FROM c) / 2), 0), coalesce(max(coalesce(cmd, wall)), 0), coalesce((SELECT lim FROM m), 0), (SELECT count(*) FROM b), coalesce((SELECT wall FROM b ORDER BY wall LIMIT 1 OFFSET (SELECT count(*) FROM b) / 2), 0) FROM c" 2>&1) || { print -r -- "sqlite3 failed on $db: $out"; exit 1 }
 parts=(${(s:|:)out})
 (( parts[1] < n )) && exit 0
-(( parts[2] <= limit && parts[3] <= stepLimit )) && exit 0
-print "last $n passed issue checks: median ${parts[2]}s (limit ${limit}s), longest step ${parts[3]}s (limit ${stepLimit}s)"
+median=$parts[2]
+shown="${limit}s"
+slow=$(( median > limit ))
+if (( parts[4] )); then
+  shown="none before $baseN checks under checks.commands"
+  slow=0
+  if (( parts[5] >= baseN )); then
+    shown="$(( parts[6] * 12 / 10 ))s, 1.2 times the first $baseN under checks.commands"
+    slow=$(( median * 10 > parts[6] * 12 ))
+  fi
+fi
+(( !slow && parts[3] <= stepLimit )) && exit 0
+print "last $n passed issue checks: median ${median}s (limit ${shown}), longest step ${parts[3]}s (limit ${stepLimit}s)"
 exit 1

@@ -39,6 +39,9 @@ func TestWaitingLeavesMessages(t *testing.T) {
 	task := ins(t, db, &bus.Row{Channel: bus.ChannelNote, Recipient: "user", Sender: "ACME-1", Task: "ACME-1",
 		Kind: bus.KindAction, Expects: bus.ExpectsAnswer, Transport: bus.TransportDelivered, At: 3})
 
+	offer := ins(t, db, &bus.Row{Channel: bus.ChannelNote, Recipient: "user", Sender: "keeper", Ref: "offer:1",
+		Kind: bus.KindInstruction, Expects: bus.ExpectsAnswer, Transport: bus.TransportDelivered, At: 4})
+
 	got, err := bus.Waiting(ctx, db)
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +50,7 @@ func TestWaitingLeavesMessages(t *testing.T) {
 	want := []bus.WaitingRow{
 		{ID: area, Since: 2, Kind: bus.KindAction, Sender: "designer"},
 		{ID: task, Since: 3, Kind: bus.KindAction, Sender: "planner", Task: true},
+		{ID: offer, Since: 4, Kind: bus.KindInstruction, Sender: "keeper", Offer: true},
 		{ID: plain, Since: 5, Kind: bus.KindAction, Sender: "keeper"},
 		{ID: due, Since: now - 60, Kind: bus.KindAction, Sender: "keeper"},
 	}

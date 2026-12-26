@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"patrol/internal/bus"
+	"patrol/internal/journal"
 	"patrol/internal/store"
 )
 
@@ -152,15 +153,27 @@ func (s *Store) stepsAt(ctx context.Context, ids []int64) (map[int64]stepAt, err
 
 // DeputyDialogues are the newest limit asks the deputy judged or told of, newest first.
 func (s *Store) DeputyDialogues(ctx context.Context, limit int) ([]DeputyDialogue, error) {
-	out, err := store.All(ctx, s.readDB(), func(r store.Scanner) (d DeputyDialogue, err error) {
-		return d, r.Scan(&d.Ask, &d.Item, &d.At)
-	}, `SELECT ask, item, max(at) FROM (SELECT ask, item, started AS at FROM deputy_verdict
+	out, err := store.All(ctx, s.readDB(), scanDialogue, `SELECT ask, item, max(at) FROM (SELECT ask, item, started AS at FROM deputy_verdict
 			UNION ALL SELECT ask, item, at FROM deputy_told WHERE ask > 0)
 		GROUP BY ask ORDER BY max(at) DESC, ask DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("the deputy's dialogues: %w", err)
 	}
 
+	if err := s.fillDialogues(ctx, out); err != nil {
+		return nil, err
+	}
+
+	return out, nil
+}
+
+// scanDialogue scans the ask, its item and its time; fillDialogues reads the rest.
+func scanDialogue(r store.Scanner) (d DeputyDialogue, err error) {
+	return d, r.Scan(&d.Ask, &d.Item, &d.At)
+}
+
+// fillDialogues reads the ask, the runs, the newest record and the outcome of each of the rows.
+func (s *Store) fillDialogues(ctx context.Context, out []DeputyDialogue) error {
 	ids, items := make([]int64, len(out)), map[int64]bool{}
 	for k := range out {
 		ids[k], items[out[k].Item] = out[k].Ask, true
@@ -170,12 +183,12 @@ func (s *Store) DeputyDialogues(ctx context.Context, limit int) ([]DeputyDialogu
 
 	of, err := s.deputyItems(ctx, itemIDs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	asks, err := s.asksOf(ctx, itemIDs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	var byDeputy, stepIDs []int64
@@ -191,17 +204,17 @@ func (s *Store) DeputyDialogues(ctx context.Context, limit int) ([]DeputyDialogu
 
 	steps, err := s.stepsAt(ctx, stepIDs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	runs, err := s.deputyReads(ctx, ids, byDeputy)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	told, err := s.toldOf(ctx, ids)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	for k := range out {
@@ -224,7 +237,7 @@ func (s *Store) DeputyDialogues(ctx context.Context, limit int) ([]DeputyDialogu
 		d.Outcome = d.ended(i, step.attempt)
 	}
 
-	return out, nil
+	return nil
 }
 
 func (d *DeputyDialogue) answered(a *Ask) {
@@ -294,17 +307,17 @@ func (s *Store) deputyReads(ctx context.Context, asks, byDeputy []int64) (map[in
 	rows, err := store.All(ctx, s.readDB(), func(r store.Scanner) (v DeputyRead, err error) {
 		var facts string
 
-		serr := r.Scan(&v.ID, &v.Item, &v.Ask, &v.Approver, &v.Level, &v.Mode, &v.Tokens, &v.Started, &v.Ended, &v.Shown,
-			&v.Matched, &v.Result, &v.Pick, &v.Action, &v.Note, &v.Reason, &v.Why, &facts)
+		serr := r.Scan(&v.ID, &v.Item, &v.Ask, &v.Approver, &v.Level, &v.Mode, &v.Tokens, &v.Model, &v.Started, &v.Ended, &v.Shown,
+			&v.Matched, &v.Result, &v.Pick, &v.Action, &v.Note, &v.Decides, &v.Reason, &v.Why, &facts)
 		if serr != nil {
 			return v, serr
 		}
 
 		return v, json.Unmarshal([]byte(facts), &v.Facts)
 	}, `WITH may AS (SELECT id, ended > 0 AND (answered_at > 0 OR ask IN (`+marks(len(byDeputy))+`)) AS shown FROM deputy_verdict)
-		SELECT v.id, item, ask, approver, level, mode, tokens, started, ended, shown, iif(shown, matched = 1, 0),
-			iif(shown, result, ''), iif(shown, pick, ''), iif(shown, action, ''), iif(shown, note, ''), iif(shown, reason, ''),
-			iif(shown, end_why, ''), iif(shown, facts, '[]')
+		SELECT v.id, item, ask, approver, level, mode, tokens, model, started, ended, shown, iif(shown, matched = 1, 0),
+			iif(shown, result, ''), iif(shown, pick, ''), iif(shown, action, ''), iif(shown, note, ''), iif(shown, decides, ''),
+			iif(shown, reason, ''), iif(shown, end_why, ''), iif(shown, facts, '[]')
 		FROM deputy_verdict v JOIN may ON may.id = v.id
 		WHERE ask IN (`+marks(len(asks))+`) ORDER BY v.id`, append(idArgs(byDeputy), idArgs(asks)...)...)
 	if err != nil {
@@ -317,6 +330,76 @@ func (s *Store) deputyReads(ctx context.Context, asks, byDeputy []int64) (map[in
 	}
 
 	return out, nil
+}
+
+// callVerdicts puts on each of the deputy's calls, under `verdict`, its ended run as deputyReads shows it.
+func (s *Store) callVerdicts(ctx context.Context, calls []journal.Event) error {
+	items := map[int64]bool{}
+
+	for k := range calls {
+		if calls[k].Actor == AuthorDeputy {
+			items[calls[k].Item] = true
+		}
+	}
+
+	if len(items) == 0 {
+		return nil
+	}
+
+	asks, err := s.asksOf(ctx, slices.Sorted(maps.Keys(items)))
+	if err != nil {
+		return err
+	}
+
+	var byDeputy []int64
+
+	for id := range asks {
+		if asks[id].By == AuthorDeputy {
+			byDeputy = append(byDeputy, id)
+		}
+	}
+
+	reads, err := s.deputyReads(ctx, slices.Sorted(maps.Keys(asks)), byDeputy)
+	if err != nil {
+		return err
+	}
+
+	// A call is its run's by the session `ask:<approver>:<row id>` and the item.
+	type run struct {
+		session string
+		item    int64
+	}
+
+	ended := map[run]DeputyRead{}
+
+	for _, runs := range reads {
+		for k := range runs {
+			if v := &runs[k]; v.Ended != 0 {
+				ended[run{fmt.Sprintf("ask:%s:%d", v.Approver, v.ID), v.Item}] = *v
+			}
+		}
+	}
+
+	for k := range calls {
+		v, ok := ended[run{calls[k].Session, calls[k].Item}]
+		if !ok || calls[k].Actor != AuthorDeputy {
+			continue
+		}
+
+		var m map[string]any
+		if uerr := json.Unmarshal(calls[k].Payload, &m); uerr != nil {
+			return fmt.Errorf("call of event %d: %w", calls[k].Seq, uerr)
+		}
+
+		m["verdict"] = callVerdict{Hidden: !v.Shown, Result: v.Result, Pick: v.Pick, Note: v.Note, Reason: v.Reason,
+			Why: v.Why, Decides: v.Decides, Closed: asks[v.Ask].AnswerKey == bus.AnswerClosed}
+
+		if calls[k].Payload, err = json.Marshal(m); err != nil {
+			return fmt.Errorf("call of event %d: %w", calls[k].Seq, err)
+		}
+	}
+
+	return nil
 }
 
 // DeputyToldRow is a stored record of the deputy with its item's Title; its Why is the reason alone.
@@ -332,13 +415,13 @@ const toldQuery = `SELECT t.id, t.key, t.mode, t.item, t.ask, t.act, t.outcome, 
 
 func scanTold(r store.Scanner) (t DeputyToldRow, err error) {
 	err = r.Scan(&t.ID, &t.Key, &t.Mode, &t.Item, &t.Ask, &t.Act, &t.Outcome, &t.Pick, &t.Why, &t.At, &t.Title)
-	t.Why = toldWhy(t.Why)
+	t.Why = ToldWhy(t.Why)
 
 	return t, err
 }
 
-// toldWhy is the first line of why without the words of the refusal it came from.
-func toldWhy(why string) string {
+// ToldWhy is the first line of why without the words of the refusal it came from.
+func ToldWhy(why string) string {
 	why, _, _ = strings.Cut(strings.TrimSpace(why), "\n")
 
 	for _, refused := range []error{ErrDeputyHeld, ErrDeputy} {
@@ -404,9 +487,11 @@ func (s *Store) DeputyLeft(ctx context.Context) ([]DeputyLeft, error) {
 		return nil, fmt.Errorf("what the deputy left: %w", err)
 	}
 
-	if rows, err = s.unansweredTold(ctx, newestTold(rows)); err != nil {
+	if rows, err = s.unansweredTold(ctx, rows); err != nil {
 		return nil, err
 	}
+
+	rows = newestTold(rows)
 
 	items := map[int64]bool{}
 
@@ -447,12 +532,28 @@ func (s *Store) DeputyLeft(ctx context.Context) ([]DeputyLeft, error) {
 // toldComment starts the key of a record about a comment, before the comment's id.
 const toldComment = "comment:"
 
+// heldComment is the id of the comment a record is about or holds its ask for, "" for none.
+func heldComment(t *DeputyToldRow) string {
+	rest, about := strings.CutPrefix(t.Key, toldComment)
+	if !about && t.Outcome == ToldHeld {
+		_, rest, about = strings.Cut(t.Key, ":comment")
+	}
+
+	if !about {
+		return ""
+	}
+
+	id, _, _ := strings.Cut(rest, ":")
+
+	return id
+}
+
 // unansweredTold drops of the rows those about a comment that has its answer.
 func (s *Store) unansweredTold(ctx context.Context, rows []DeputyToldRow) ([]DeputyToldRow, error) {
 	open := map[string]bool{}
 
 	for k := range rows {
-		if !strings.HasPrefix(rows[k].Key, toldComment) {
+		if heldComment(&rows[k]) == "" {
 			continue
 		}
 
@@ -467,10 +568,9 @@ func (s *Store) unansweredTold(ctx context.Context, rows []DeputyToldRow) ([]Dep
 	}
 
 	return slices.DeleteFunc(rows, func(t DeputyToldRow) bool {
-		rest, about := strings.CutPrefix(t.Key, toldComment)
-		id, _, _ := strings.Cut(rest, ":")
+		id := heldComment(&t)
 
-		return about && !open[id]
+		return id != "" && !open[id]
 	}), nil
 }
 

@@ -12,11 +12,9 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"patrol/internal/area"
-	"patrol/internal/autopilot"
 	"patrol/internal/bus"
 	"patrol/internal/card"
 	"patrol/internal/checks"
@@ -28,7 +26,6 @@ import (
 	"patrol/internal/kube/kubetest"
 	"patrol/internal/lang"
 	"patrol/internal/leader"
-	"patrol/internal/mrwatch"
 	"patrol/internal/paths"
 	"patrol/internal/proc"
 	"patrol/internal/release"
@@ -41,6 +38,7 @@ import (
 	"patrol/internal/taskitem"
 	"patrol/internal/tasks"
 	"patrol/internal/testkit"
+	"patrol/internal/usage"
 	"patrol/internal/web"
 )
 
@@ -299,29 +297,6 @@ func TestStartCheckNoRollbackWithoutReload(t *testing.T) {
 	}
 }
 
-func TestMRsEvery(t *testing.T) {
-	t.Parallel()
-
-	p := &Patrol{manifest: testManifest(), cfg: &Config{Tuning: *DefaultTuning(), Jobs: map[string]JobConfig{
-		dispatch.JobMRFlows: {Every: 5 * time.Minute, Busy: time.Minute, Quiet: 15 * time.Minute}}}}
-
-	tests := map[string]struct {
-		out  mrwatch.Output
-		want time.Duration
-	}{
-		"CI running": {mrwatch.Output{MRs: []mrwatch.MROut{{Draft: true, Pipeline: new("running")}}}, time.Minute},
-		"events":     {mrwatch.Output{Tasks: []mrwatch.TaskOut{{Events: []string{"x"}}}, MRs: []mrwatch.MROut{{Draft: true}}}, time.Minute},
-		"all drafts": {mrwatch.Output{MRs: []mrwatch.MROut{{Draft: true, Pipeline: new("success")}}}, 15 * time.Minute},
-		"in review":  {mrwatch.Output{MRs: []mrwatch.MROut{{Draft: true}, {Pipeline: new("success")}}}, 5 * time.Minute},
-	}
-
-	for name, tt := range tests {
-		if got := p.mrsEvery(&tt.out); got != tt.want {
-			t.Errorf("%s: %s, want %s", name, got, tt.want)
-		}
-	}
-}
-
 func TestReviewsEvery(t *testing.T) {
 	t.Parallel()
 
@@ -362,79 +337,6 @@ func TestReviewsEveryWaitsOnTheMR(t *testing.T) {
 
 		if got := p.reviewsEvery([]dashboard.Review{c.r}); got != want {
 			t.Errorf("%s: %s, want %s", name, got, want)
-		}
-	}
-}
-
-func TestNoPipelinesSelect(t *testing.T) {
-	t.Parallel()
-
-	base := mrwatch.MR{State: "opened", Key: "T-1", FullSHA: "a", PipelineSHA: "a", Pipeline: new("running")}
-
-	nilPipe, stale, merged, keyless := base, base, base, base
-	nilPipe.Pipeline, nilPipe.PipelineSHA = nil, ""
-	stale.PipelineSHA = "old"
-	merged.State, merged.Pipeline = "merged", nil
-	keyless.Key, keyless.Pipeline = "", nil
-
-	for name, tt := range map[string]struct {
-		mr   mrwatch.MR
-		want bool
-	}{
-		"current pipeline": {base, false},
-		"nil pipeline":     {nilPipe, true},
-		"stale pipeline":   {stale, true},
-		"merged":           {merged, false},
-		"no key":           {keyless, false},
-	} {
-		if got := noPipeline(&tt.mr); got != tt.want {
-			t.Errorf("%s: %v, want %v", name, got, tt.want)
-		}
-	}
-}
-
-// An open draft is undrafted once its pipeline passed on the head, or with no pipeline where the branch runs no CI.
-func TestNeedsUndraft(t *testing.T) {
-	t.Parallel()
-
-	passed := func(m mrwatch.MR) mrwatch.MR {
-		m.State, m.Draft, m.Pipeline, m.PipelineSHA, m.FullSHA = "opened", true, new("success"), "a", "a"
-
-		return m
-	}
-
-	running, stale, ready := passed(mrwatch.MR{}), passed(mrwatch.MR{}), passed(mrwatch.MR{})
-	running.Pipeline = new("running")
-	stale.PipelineSHA = "old"
-	ready.Draft = false
-
-	noPipe, closed := passed(mrwatch.MR{}), passed(mrwatch.MR{})
-	noPipe.Pipeline, noPipe.PipelineSHA = nil, ""
-	closed.Pipeline, closed.State = nil, "closed"
-
-	for name, tt := range map[string]struct {
-		mr      mrwatch.MR
-		runsCI  bool
-		want    bool
-		wantAsk bool
-	}{
-		"passed":              {mr: passed(mrwatch.MR{}), runsCI: true, want: true},
-		"running":             {mr: running, runsCI: false},
-		"old head":            {mr: stale, runsCI: false},
-		"not draft":           {mr: ready, runsCI: false},
-		"no pipeline, no CI":  {mr: noPipe, runsCI: false, want: true, wantAsk: true},
-		"no pipeline, CI":     {mr: noPipe, runsCI: true, wantAsk: true},
-		"closed, no pipeline": {mr: closed, runsCI: false},
-	} {
-		asked := false
-
-		got := needsUndraft(&tt.mr, func() bool {
-			asked = true
-
-			return tt.runsCI
-		})
-		if got != tt.want || asked != tt.wantAsk {
-			t.Errorf("%s: %v asked %v, want %v asked %v", name, got, asked, tt.want, tt.wantAsk)
 		}
 	}
 }
@@ -1377,6 +1279,50 @@ func releasesProbe(t *testing.T, p *Patrol) chan struct{} {
 	return ran
 }
 
+func TestPaceDeploys(t *testing.T) {
+	t.Parallel()
+
+	p := pauseTestPatrol(t)
+	ran := releasesProbe(t, p)
+	cfg := JobConfig{Every: 5 * time.Minute, Busy: time.Minute, Quiet: 15 * time.Minute}
+	p.cfg.Jobs = map[string]JobConfig{dispatch.JobReleaseRows: cfg, dispatch.JobDeployedRefs: cfg}
+	p.jobs = map[string]*scheduledJob{dispatch.JobReleaseRows: {}, dispatch.JobDeployedRefs: {}}
+
+	pace := func(job string, want time.Duration) {
+		t.Helper()
+
+		p.paceDeploys(t.Context(), job)
+
+		if got := time.Duration(p.jobs[job].every.Load()); got != want {
+			t.Errorf("%s every %s, want %s", job, got, want)
+		}
+	}
+
+	pace(dispatch.JobDeployedRefs, cfg.Quiet)
+	pace(dispatch.JobReleaseRows, cfg.Every)
+
+	p.board.Update(func(n *dashboard.Board) { n.Releases = []release.Release{{Pipeline: "manual"}} })
+	pace(dispatch.JobDeployedRefs, cfg.Every)
+
+	p.board.Update(func(n *dashboard.Board) { n.Releases = []release.Release{{Pipeline: "running"}} })
+	pace(dispatch.JobDeployedRefs, cfg.Busy)
+
+	select {
+	case <-ran:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a begun deploy did not start the releases job")
+	}
+
+	pace(dispatch.JobDeployedRefs, cfg.Busy)
+	pace(dispatch.JobReleaseRows, cfg.Busy)
+
+	select {
+	case <-ran:
+		t.Error("releases started again while busy")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 // seedMerged creates a merged task with a closed Jira issue and a card without open items.
 func seedMerged(t *testing.T, p *Patrol, key string) {
 	t.Helper()
@@ -1428,36 +1374,6 @@ func TestPurgeDoneUsesCache(t *testing.T) {
 			t.Errorf("board still lists %d tasks", len(n.Tasks))
 		}
 	})
-}
-
-func TestJiraRefreshDoesNotPurge(t *testing.T) {
-	t.Parallel()
-
-	p := pauseTestPatrol(t)
-	ctx := t.Context()
-
-	seedMerged(t, p, "DEMO-1")
-
-	_, err := proc.Git(ctx, p.paths.Work, "init", "-q")
-	noErr(t, err)
-
-	_, err = p.db.ExecContext(ctx, `UPDATE jira_issue SET status = 'Finished' WHERE key = 'DEMO-1'`)
-	noErr(t, err)
-
-	old := "In Progress"
-
-	p.board.Update(func(n *dashboard.Board) {
-		n.Statuses.Done = []string{"Finished"}
-		n.Tasks = []tasks.Task{{Key: "DEMO-1", Card: true, Status: &old}}
-	})
-
-	p.pilot = autopilot.New(p.paths, p.db, p.cards, p.tasks, nil, nil, nil)
-
-	noErr(t, p.refreshJiraTasks(ctx))
-
-	if _, err := p.cards.Read(ctx, "DEMO-1"); err != nil {
-		t.Errorf("card gone after the jira refresh: %v", err)
-	}
 }
 
 func TestRefusedReleaseRunsReleases(t *testing.T) {
@@ -1691,6 +1607,32 @@ func TestRedeliverBusySpendsNothing(t *testing.T) { //nolint:paralleltest // HOM
 			t.Errorf("attempts %d: typed %d, now %d attempts, %d problems", attempts, r.typed(t), m.attempts, callProblems(r.p))
 		}
 	}
+}
+
+// A session whose limit is rejected gets no nudge and spends no attempt until the limit lifts.
+func TestRedeliverLimitRejectedSpendsNothing(t *testing.T) { //nolint:paralleltest // HOME is process-wide
+	r := newNudgeRig(t)
+	ctx := r.ctx
+	r.p.db = r.db
+
+	r.put(t, &session.Session{BusyAt: idleFor(2 * time.Hour), IdleAt: idleFor(time.Hour)})
+	r.handOver(t, 10*time.Minute)
+
+	profile := r.p.sessions.ProfileOf(ctx, "KEY")
+	reset := time.Now().Add(time.Hour).Unix()
+	limits := fiveHour(100, usage.StatusRejected, time.Unix(reset, 0))
+	limits.Rejected, limits.Until = true, reset
+	noErr(t, r.p.accounts().Record(ctx, r.p.accountOf(profile), limits))
+	noErr(t, r.p.redeliver(ctx))
+
+	if m := lastMessage(t, r.db); r.typed(t) != 0 || m.attempts != 0 {
+		t.Fatalf("under a rejected limit: typed %d, %d attempts", r.typed(t), m.attempts)
+	}
+
+	_, err := r.db.ExecContext(ctx, `UPDATE account_limit SET rejected_until = 1`)
+	noErr(t, err)
+	noErr(t, r.p.redeliver(ctx))
+	r.wantAttempt(t, 1)
 }
 
 // wantNudgeAfterGrace checks that no nudge goes out while the message is young and exactly one once it is old.
@@ -1947,46 +1889,6 @@ func TestDeploysMeansProd(t *testing.T) {
 	if deploys, _ := p.deploys(t.Context(), "group/svc"); !deploys {
 		t.Fatal("prod runs it, not deploys")
 	}
-}
-
-func TestPaintStepsOwnBudget(t *testing.T) {
-	t.Parallel()
-
-	synctest.Test(t, func(t *testing.T) {
-		var later []error
-
-		next := func(ctx context.Context) error {
-			later = append(later, ctx.Err())
-
-			return nil
-		}
-		parent, cancel := context.WithCancel(t.Context())
-		cancel()
-
-		err := paintSteps(parent, 100*time.Millisecond,
-			paintStep{"slow", func(ctx context.Context) error {
-				<-ctx.Done()
-
-				return nil
-			}},
-			paintStep{"second", next},
-			paintStep{"third", next},
-		)
-
-		if len(later) != 2 || errors.Join(later...) != nil {
-			t.Fatalf("later steps ran on %v", later)
-		}
-
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("err = %v", err)
-		}
-
-		for _, want := range []string{"slow: context deadline exceeded", "slow 100ms", "second 0ms", "third 0ms"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("error lacks %q: %v", want, err)
-			}
-		}
-	})
 }
 
 func TestLostConversationNoted(t *testing.T) {

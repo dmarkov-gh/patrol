@@ -46,6 +46,8 @@ type Host interface {
 	// CommitMove squashes the lane into one commit on its fork from main; RebaseMove rebases it onto main.
 	CommitMove(ctx context.Context, id int64, wt, subject string) error
 	RebaseMove(ctx context.Context, id int64, wt string) error
+	// HoldLane holds the lane until free against reads and every action that ends one. Called without mu.
+	HoldLane(id int64) (free func())
 	LocalEdits(ctx context.Context, id int64) ([]LocalEdit, error)
 	// CheckLocalLive is a LocalDirtyError or LocalMovedError for a live local/ file the edits would overwrite.
 	CheckLocalLive(ctx context.Context, id int64, edits []LocalEdit) error
@@ -151,10 +153,10 @@ type Land struct {
 	landYield    map[int64]int64       // each issue's newest done code step at its first land-path conflict, 0 for none; under toldMu
 	landDelays   map[int64]Delay       // when a failed land may run again; under toldMu
 	landPath     map[int64]bool        // issues from their land to main; one holds a slot only while a step runs; stored; under toldMu
-	batchHeld    *Batch                // the land batch holding the ticket, nil for none; stored; under toldMu
+	batchHeld    *Batch                // the land batch holding the ticket, nil for none; stored unless it is picking; under toldMu
 	batchSize    int                   // the next land batch's size, 0 for issues.steps.land.batch; stored; under toldMu
 	batchDelay   Delay                 // when a land batch may form again after one failed to build or land; under toldMu
-	batchFault   func(at string) error // the land error at outside, landed, forwarded, land-forward, land-forwarded, land-local
+	batchFault   func(at string) error // the land error at picked, outside, landed, forwarded, land-forward, land-forwarded, land-local
 	landSolo     map[int64]bool        // issues that land alone until they go to code or close; stored; under toldMu
 	landSplit    [][]int64             // the halves of a failed land batch, each checked as a batch next, first first; under toldMu
 	landStored   tracker.LandMarks     // the land marks last read or stored; under mu
@@ -275,6 +277,11 @@ func (r *Land) StoreErr(ctx context.Context) error {
 		Solo: slices.Sorted(maps.Keys(r.landSolo)), Batch: r.batchHeld.stored(), Size: r.batchSize,
 		Delay: r.batchDelay.stored(), Split: cloneGroups(r.landSplit)}
 
+	// A batch being picked dies with the process: its members queue again.
+	if r.batchHeld != nil && r.batchHeld.picking {
+		m.Ticket = 0
+	}
+
 	for id, d := range r.landDelays {
 		if m.Delays == nil {
 			m.Delays = map[int64]tracker.LandDelay{}
@@ -378,6 +385,14 @@ func (r *Land) BatchIDs() []int64 {
 	}
 
 	return r.batchHeld.IDs()
+}
+
+// Picking says the land batch is being picked outside the tick.
+func (r *Land) Picking() bool {
+	r.toldMu.Lock()
+	defer r.toldMu.Unlock()
+
+	return r.batchHeld != nil && r.batchHeld.picking
 }
 
 // TicketHolder names the land batch or the issue holding the land ticket.

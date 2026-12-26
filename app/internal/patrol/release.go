@@ -4,18 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"reflect"
+	"slices"
 	"time"
 
-	"patrol/internal/card"
 	"patrol/internal/dashboard"
 	"patrol/internal/dispatch"
 	"patrol/internal/mrwatch"
 	"patrol/internal/release"
 	"patrol/internal/rollouts"
 	"patrol/internal/supervise"
-	"patrol/internal/web"
 )
 
 // releaseHost is the loop as the releases see it.
@@ -93,138 +90,48 @@ func (h releaseHost) OpenRollouts(ctx context.Context) ([]release.RolloutWait, e
 
 func (h releaseHost) Workspace() string { return h.p.workspace }
 
-// refreshReleaseRows publishes every merged MR of a card that prod does not run yet.
-func (p *Patrol) refreshReleaseRows(ctx context.Context) error {
-	var running map[string]map[string][]release.Runs
-
-	p.board.View(func(n *dashboard.Board) { running = n.Running })
-
-	rels, holds, noted, err := p.release.CheckReleases(ctx, running)
-	if rels == nil {
-		return err
-	}
-
-	same := false
-
-	p.board.View(func(n *dashboard.Board) {
-		same = reflect.DeepEqual(n.Releases, rels) && reflect.DeepEqual(n.Holds, holds)
-	})
-
-	if !same {
-		p.board.Update(func(n *dashboard.Board) {
-			n.Releases = rels
-			n.Holds = holds
-		})
-	}
-
-	// The MRs run hands the notes to the HQs.
-	if noted {
-		_ = p.sched.RunNow(dispatch.JobMRFlows)
-	}
-
-	return err
-}
-
-func (p *Patrol) refreshRolloutChecks(ctx context.Context) error {
-	var running map[string]map[string][]release.Runs
-
-	p.board.View(func(n *dashboard.Board) { running = n.Running })
-
-	now := time.Now()
-	err := p.release.CheckRollouts(ctx, now, !p.live(p.manifest.OwnerOfJob(dispatch.JobRolloutChecks)), running)
-
-	list, lerr := p.publishRollouts(ctx)
-	if lerr == nil {
-		p.jobs[dispatch.JobRolloutChecks].every.Store(int64(p.release.RolloutEvery(list, now)))
-	}
-
-	return errors.Join(err, lerr)
-}
-
-func (p *Patrol) publishRollouts(ctx context.Context) ([]*rollouts.Rollout, error) {
-	list, err := p.rollouts.List(ctx)
-	if err != nil {
-		return list, err
-	}
-
-	chats := map[int64]bool{}
-
-	for _, o := range list {
-		if _, ok := p.rolloutConversation(o); ok {
-			chats[o.ID] = true
-		}
-	}
-
-	same := false
-
-	p.board.View(func(n *dashboard.Board) {
-		same = reflect.DeepEqual(n.Rollouts, list) && maps.Equal(n.RolloutChats, chats)
-	})
-
-	if !same {
-		p.board.Update(func(n *dashboard.Board) { n.Rollouts, n.RolloutChats = list, chats })
-	}
-
-	return list, err
-}
-
-// refreshDeployedRefs publishes what each env runs of the services of the listed MRs and of the cards, and the task runs.
-func (p *Patrol) refreshDeployedRefs(ctx context.Context) error {
-	cards, cerr := p.cards.Load(ctx)
-
+// paceDeploys stores the next interval of job, a deploy job, and starts the other deploy jobs when a deploy begins.
+func (p *Patrol) paceDeploys(ctx context.Context, job string) {
 	var (
-		prev    map[string][]web.RunsRow
+		rels    []release.Release
+		mrs     []mrwatch.MROut
 		running map[string]map[string][]release.Runs
 	)
 
-	p.board.View(func(n *dashboard.Board) { prev, running = n.TaskRuns, n.Running })
+	p.board.View(func(n *dashboard.Board) { rels, mrs, running = n.Releases, n.MRs, n.Running })
 
-	out, runs, err := p.release.Running(ctx, cards, p.boardServices(cards), prev)
-
-	setRunning := !reflect.DeepEqual(running, out)
-	setRuns := cerr == nil && !reflect.DeepEqual(prev, runs)
-
-	if setRunning || setRuns {
-		p.board.Update(func(n *dashboard.Board) {
-			if setRunning {
-				n.Running = out
-			}
-
-			if setRuns {
-				n.TaskRuns = runs
-			}
-		})
+	list, err := p.rollouts.List(ctx)
+	if err != nil {
+		return
 	}
 
-	if setRunning {
-		_ = p.sched.RunNow(dispatch.JobReleaseRows)
-		_ = p.sched.RunNow(dispatch.JobRolloutChecks)
+	waits, werr := releaseHost{p}.OpenRollouts(ctx)
+	busy := p.release.DeployBusy(rels, list, running, time.Now())
+	deploys := []string{dispatch.JobReleaseRows, dispatch.JobDeployedRefs}
+
+	if s := p.jobs[job]; s != nil && slices.Contains(deploys, job) {
+		cfg := p.cfg.Jobs[job]
+		every := cfg.Every
+
+		switch {
+		case busy:
+			every = cfg.Busy
+		case job == dispatch.JobDeployedRefs && werr == nil && release.DeployIdle(rels, list, waits, mrs):
+			every = cfg.Quiet
+		}
+
+		s.every.Store(int64(every))
 	}
 
-	return errors.Join(cerr, err)
-}
-
-// boardServices are the services of the listed MRs and releases and of the cards' tasks.
-func (p *Patrol) boardServices(cards []card.Card) map[string]bool {
-	services := map[string]bool{}
-
-	p.board.View(func(n *dashboard.Board) {
-		for i := range n.MRs {
-			services[release.ServiceOf(n.MRs[i].Name)] = true
-		}
-
-		for i := range n.Releases {
-			services[release.ServiceOf(n.Releases[i].Name)] = true
-		}
-	})
-
-	for i := range cards {
-		for _, svc := range release.CardServices(&cards[i]) {
-			services[svc] = true
-		}
+	if !p.release.BusyBegan(busy) || p.sched == nil {
+		return
 	}
 
-	return services
+	for _, id := range deploys {
+		if id != job {
+			_ = p.sched.RunNow(id)
+		}
+	}
 }
 
 // rolloutBefore is the rollout a command the feed notes acts on, read before a delete drops its task links.

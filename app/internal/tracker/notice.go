@@ -75,9 +75,21 @@ func (s *Store) Notices(ctx context.Context) ([]Notice, error) {
 	return out, nil
 }
 
-// SetNotice stores the text last sent of a kind for an item.
+// SetNotice stores the text last sent of a kind for an item; it writes only when the text changes.
 func (s *Store) SetNotice(ctx context.Context, kind NoticeKind, item int64, text string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO notice (kind, item, text, at) VALUES (?, ?, ?, ?)
+	var same bool
+
+	err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notice WHERE kind = ? AND item = ? AND text = ?)`,
+		kind, item, text).Scan(&same)
+	if err != nil {
+		return fmt.Errorf("set notice: %w", err)
+	}
+
+	if same {
+		return nil
+	}
+
+	_, err = s.db.ExecContext(ctx, `INSERT INTO notice (kind, item, text, at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (kind, item) DO UPDATE SET text = excluded.text, at = excluded.at`, kind, item, text, s.now().Unix())
 	if err != nil {
 		return fmt.Errorf("set notice: %w", err)

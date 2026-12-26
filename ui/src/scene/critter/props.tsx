@@ -2,6 +2,8 @@ import type { ReactNode } from 'react'
 
 import { Bot } from 'lucide-react'
 
+import { deputyLook, EDGE } from './hats'
+
 import type { Coat } from './species'
 
 // The steward's drill, pointing down, with its own paws on the handles. Its pose rules key on `drill` and `bit`.
@@ -312,29 +314,28 @@ export const Scroll = () => (
   </g>
 )
 
-// The deputy's critter name is its level, then the moment it plays: `2 judging`.
-const deputyLook = (name: string) => {
-  const [level, moment] = name.split(' ')
-  return { rank: Number(level) || 0, off: level === 'off', moment }
-}
-
-// What the deputy wears over its feathers: the coat from level 1, the seal and the book from 2.
+// What the deputy wears over its feathers: the black cloak from level 1, the seal and the tome from 2.
 export function DeputyOutfit({ name }: { name: string }) {
   const { rank } = deputyLook(name)
   return (
     <>
       {rank >= 1 && (
-        <g className="robe">
-          <path d="M19 37.5 Q32 33.5 45 37.5 L51 57 L37 57 L32 44 L27 57 L13 57 Z" fill="#7d5d8f" />
-          <path d="M32 44 L24.5 36.2 Q32 34.4 39.5 36.2 Z" fill="#c9a45c" />
+        <g className="cloak">
+          <path
+            d="M19 36 Q25 33 27 33 L32 46 L37 33 Q39 33 45 36 L54 57 L39 57 L32 46 L25 57 L10 57 Z"
+            fill="#1d1a20"
+            {...EDGE}
+          />
+          <path d="M27 34 L32 46 L28.5 49 L22.5 36 Z M37 34 L32 46 L35.5 49 L41.5 36 Z" fill="#8c2029" />
+          <path d="M19 36 L14 26 L27 33.5 Z M45 36 L50 26 L37 33.5 Z" fill="#2a262e" {...EDGE} />
         </g>
       )}
       {rank >= 2 && (
         <>
-          <path d="M18.4 45 L17 55 L20 53.4 L22.6 55.4 L23.4 45 Z" fill="#eadfc0" />
-          <circle cx="21" cy="44.6" r="3" fill="#c24b45" />
-          <rect x="41" y="47" width="9.4" height="8" rx="1.2" fill="#8a5a32" />
-          <path d="M42.6 49.4 L48.8 49.4" stroke="#eadfc0" strokeWidth="1.2" />
+          <path d="M17 45 L15.5 56 L18.8 54.4 L21.6 56.4 L22.4 45 Z" fill="#e6dcc3" />
+          <circle cx="19.7" cy="44.6" r="3" fill="#a8262c" />
+          <rect x="42" y="45" width="11" height="11" rx="1" fill="#3a1f1c" {...EDGE} />
+          <path d="M43.5 45 V56 M42 50.5 H53" stroke="#b9bcc8" strokeWidth="1" />
         </>
       )}
     </>
@@ -343,10 +344,10 @@ export function DeputyOutfit({ name }: { name: string }) {
 
 const Medallion = () => (
   <>
-    <circle className="aura" cx="32" cy="41.5" r="7" fill="#ffd166" opacity=".4" />
-    <path d="M25.5 35.5 Q32 42.5 38.5 35.5" stroke="#ffd166" strokeWidth="1.2" fill="none" />
-    <circle cx="32" cy="41.5" r="3.3" fill="#ffd166" stroke="#8a5a32" strokeWidth=".6" />
-    <circle cx="32" cy="41.5" r="1.4" fill="#7fd1c7" />
+    <circle className="aura" cx="32" cy="41.5" r="7.5" fill="#ff7a2e" opacity=".4" />
+    <path d="M24 34.5 Q32 44 40 34.5" stroke="#b9bcc8" strokeWidth="1.2" fill="none" />
+    <path d="M32 37 L36.5 41.5 L32 48 L27.5 41.5 Z" fill="#c9ccd6" {...EDGE} />
+    <path d="M32 39 Q35 42.5 32 45.5 Q29 42.5 32 39 Z" fill="#d93a2b" />
   </>
 )
 
@@ -358,73 +359,48 @@ export const DeputyProp = ({ name }: { name: string }) => (
   </>
 )
 
-const Parchment = ({ children }: { children: ReactNode }) => (
-  <g className="decree grip" transform="translate(0 3)">
-    <rect x="22" y="42" width="20" height="12" rx="1" fill="#f3e6c8" stroke="#b89a68" strokeWidth=".6" />
-    <path d="M25 45 L39 45 M25 47.6 L39 47.6 M25 50.2 L33 50.2" stroke="#b89a68" strokeWidth=".8" />
+const Parchment = ({ ink, children }: { ink: string; children?: ReactNode }) => (
+  <g className="decree grip">
+    <rect x="21" y="44" width="22" height="13" rx="1" fill="#e6dcc3" stroke="#8a7a58" strokeWidth=".7" />
+    <path
+      className={ink === 'script' ? ink : undefined}
+      d="M24 47.5 H40 M24 50.5 H40 M24 53.5 H33"
+      stroke={ink === 'script' ? '#3d1014' : '#8a7a58'}
+      strokeWidth={ink === 'script' ? 1 : 0.8}
+    />
     {children}
-    <PL x={22} y={48} />
-    <PR x={42} y={48} />
+    <PL x={21} y={51} />
+    <PR x={43} y={51} />
   </g>
 )
 
-// What the deputy holds: the parchment it judges by, sealed on a verdict or burnt on a rework, else the ledger it only
-// records in or its own paws.
+// What the deputy holds: the parchment it judges by, sealed on a verdict or burnt on a rework, else its own paws.
 function DeputyHeld({ name }: { name: string }) {
-  const { rank, off, moment } = deputyLook(name)
-  if (moment === 'judging')
-    return (
-      <Parchment>
-        <path className="script" d="M25 46.3 L38 46.3 M25 48.9 L36 48.9" stroke="#3d2f6b" strokeWidth=".9" />
-      </Parchment>
-    )
+  const { moment } = deputyLook(name)
+  if (moment === 'judging') return <Parchment ink="script" />
   if (moment === 'verdict')
     return (
-      <Parchment>
+      <Parchment ink="faded">
         <g className="sealing">
-          <path d="M35.4 50 L34.4 55.4 L36.8 54.2 L39 55.6 L38.6 50 Z" fill="#a83c37" />
-          <circle cx="37" cy="49.6" r="3.2" fill="#c24b45" />
-          <circle cx="37" cy="49.6" r="1.4" fill="#eadfc0" />
+          <path d="M35.4 53 L34 58 L36.8 56.4 L39.4 58 L39 53 Z" fill="#7d1f27" />
+          <circle cx="37" cy="52" r="4" fill="#b3222a" />
+          <circle cx="37" cy="52" r="1.7" fill="#e6dcc3" />
         </g>
       </Parchment>
     )
   if (moment === 'rework')
     return (
-      <Parchment>
-        <path d="M42 42 L34 42 L36.5 45 L35 48 L38.5 50 L38 54 L42 54 Z" fill="#3a2a22" />
-        <path
-          className="ember"
-          d="M37 44 Q34.5 39.5 38 35.5 Q38.4 38.4 40.6 39.6 Q42.6 42 40.6 44.6 Z"
-          fill="#f08a24"
-        />
-        <path className="ember e1" d="M38 44 Q37 41.6 38.8 39.8 Q40.6 42 39.8 44.4 Z" fill="#ffd166" />
+      <Parchment ink="faded">
+        <path d="M43 44 L33 44 L36 48 L34 51 L38 53 L37 57 L43 57 Z" fill="#1b1210" />
+        <path className="ember" d="M37.5 47 Q33 40 39 33 Q39.5 38 43 40 Q46 44.5 42 48 Z" fill="#ff6a1f" />
+        <path className="ember e1" d="M39 47 Q37.5 43 40 40 Q43 44 41.5 47 Z" fill="#ffd166" />
       </Parchment>
     )
-  if (rank || off)
-    return (
-      <g className="clasp grip">
-        <PL x={26.5} y={49} />
-        <PR x={37.5} y={49} />
-      </g>
-    )
   return (
-    <>
-      <g className="ledger grip">
-        <rect x="20" y="43" width="18" height="11" rx="1" fill="#8a5a32" />
-        <rect x="21.4" y="44.2" width="15.2" height="8.6" fill="#f3e6c8" />
-        <path d="M29 44.2 L29 52.8 M23 46.6 L27.4 46.6 M23 49 L27.4 49" stroke="#b89a68" strokeWidth=".7" />
-        <PL x={20.5} y={49} />
-      </g>
-      <g className="quill grip">
-        <path
-          d="M34 50 L43 36 Q47 34.6 46.4 39 Q43 44.6 36.4 47.6 Z"
-          fill="#eadfc0"
-          stroke="#b89a68"
-          strokeWidth=".6"
-        />
-        <PR x={40.5} y={48} />
-      </g>
-    </>
+    <g className="clasp grip">
+      <PL x={26.5} y={50} />
+      <PR x={37.5} y={50} />
+    </g>
   )
 }
 

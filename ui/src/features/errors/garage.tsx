@@ -49,6 +49,7 @@ import {
   takeOf,
   TONE,
   useAnchor,
+  useRecordRow,
   Widget,
   type Act,
   type CardMode,
@@ -448,70 +449,89 @@ function Followers({ c }: { c: Cause }) {
   )
 }
 
-function GarageRow({
-  c,
-  checks,
-  b,
-  run,
-  inert,
-}: {
+// The row whose Ask launch is open, by its cause's key; `byAct`: the row's action opened it, not its button.
+type AskHeld = { open?: string; set: (key: string, open: boolean, byAct?: boolean) => void }
+
+type GarageRowProps = {
   c: Cause
   checks: CheckRow[]
   b?: Board
   run?: MechanicRun
   inert?: boolean
-}) {
+  onFocus?: (key: string) => void
+  ask?: AskHeld
+}
+
+function GarageRow({ c, checks, b, run, inert, onFocus, ask }: GarageRowProps) {
+  const key = causeKey(c)
   const kind = kindOf(c, run)
   const tone = TONE[kind]
   const ctx = { b, checks, run, inert }
   const action = actionOf(c, ctx)
-  const acts = causeActs(c, ctx)
+  const acts = causeActs(c, ctx, ask && (() => ask.set(key, true, true)))
+  // A record row on a desk alone.
+  const mark = useRecordRow({ acts })
   const button = (...ids: string[]) =>
     ids.map(id => <Fragment key={id}>{acts.find(a => a.id === id)?.button}</Fragment>)
   const take = takeOf(c, run)
   const hasFix = kind === 'running' || (action.kind !== 'ask' && !ruleRefreshes(c, action)) || !!c.verdict?.action
   const common = (
-    <div data-block="common" className="flex shrink-0 items-center gap-2">
-      {button('feature', 'ask')}
+    <div data-block="common" data-row-acts className="flex shrink-0 items-center gap-2">
+      {button('feature')}
+      {ask && acts.some(a => a.id === 'ask') ? (
+        <AskButton c={c} inert={inert} b={b} open={ask.open === key} onOpenChange={on => ask.set(key, on)} />
+      ) : (
+        button('ask')
+      )}
     </div>
   )
   const note = noteOf(c, run)
   const hasTail = (c.items?.length ?? 0) > 0 || !!note
   return (
-    <PatrolRow
-      lead={<Dot tone={tone} pulse={kind === 'running'} />}
-      title={c.feature ? c.feature + ': ' + c.what : c.what}
-      titleClass="break-words"
-      right={
-        <>
-          <RowAge ts={c.since} className="text-meta text-faint" />
-          {button('copy', 'dismiss', 'seen')}
-          {!hasFix && common}
-        </>
-      }
-      below={
-        hasFix || hasTail ? (
-          <>
-            {hasFix && (
-              <div className="mt-1.5 flex min-h-7 items-center justify-between gap-2">
-                <div data-block="fix" className="flex min-w-0 items-center gap-2">
-                  {kind === 'running' ? (
-                    <MechanicScene since={run?.started || take.take?.at} />
-                  ) : (
-                    button('fix', 'end', 'rule')
-                  )}
-                </div>
-                {common}
-              </div>
-            )}
-            <Followers c={c} />
-            {note && <Note note={note} />}
-          </>
-        ) : undefined
-      }
+    <motion.div
+      {...mark}
+      id={garageAnchor(c)}
+      className={'ref' in mark ? clsx('ring-inset', FLASH) : undefined}
+      onFocus={() => onFocus?.(key)}
+      exit={{ opacity: 0, height: 0 }}
     >
-      <CauseText c={c} run={run} />
-    </PatrolRow>
+      <PatrolRow
+        lead={<Dot tone={tone} pulse={kind === 'running'} />}
+        title={c.feature ? c.feature + ': ' + c.what : c.what}
+        titleClass="break-words"
+        right={
+          <>
+            <RowAge ts={c.since} className="text-meta text-faint" />
+            <span data-row-acts className="contents">
+              {button('copy', 'dismiss', 'seen')}
+            </span>
+            {!hasFix && common}
+          </>
+        }
+        below={
+          hasFix || hasTail ? (
+            <>
+              {hasFix && (
+                <div className="mt-1.5 flex min-h-7 items-center justify-between gap-2">
+                  <div data-block="fix" data-row-acts className="flex min-w-0 items-center gap-2">
+                    {kind === 'running' ? (
+                      <MechanicScene since={run?.started || take.take?.at} />
+                    ) : (
+                      button('fix', 'end', 'rule')
+                    )}
+                  </div>
+                  {common}
+                </div>
+              )}
+              <Followers c={c} />
+              {note && <Note note={note} />}
+            </>
+          ) : undefined
+        }
+      >
+        <CauseText c={c} run={run} />
+      </PatrolRow>
+    </motion.div>
   )
 }
 
@@ -643,28 +663,17 @@ function MechanicScene({ since }: { since?: number }) {
   )
 }
 
-// The rows, each with what, why, the mechanic's mark and its buttons; what follows from a cause folds under it.
+// The rows, each with what, why, the mechanic's mark and its buttons; what follows from a cause folds under it. On a
+// desk `onFocus` hears the row that takes the focus and `ask` holds the open Ask launch.
 export function GarageList({
   causes,
   errors = [],
-  run,
-  checks,
-  b,
-  inert,
-}: {
-  causes: Cause[]
-  errors?: Cause[]
-  run?: MechanicRun
-  checks: CheckRow[]
-  b?: Board
-  inert?: boolean
-}): ReactNode {
+  ...row
+}: Omit<GarageRowProps, 'c'> & { causes: Cause[]; errors?: Cause[] }): ReactNode {
   return (
     <AnimatePresence initial={false}>
       {[...causes, ...errors].map(c => (
-        <motion.div key={causeKey(c)} id={garageAnchor(c)} exit={{ opacity: 0, height: 0 }}>
-          <GarageRow c={c} checks={checks} b={b} run={run} inert={inert} />
-        </motion.div>
+        <GarageRow key={causeKey(c)} c={c} {...row} />
       ))}
     </AnimatePresence>
   )

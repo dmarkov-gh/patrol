@@ -6,14 +6,17 @@ Owner: designer; loads when a step works on a page it names.
   Done and Refuse (outline) and the AskReply field below them. The block wraps and shows exactly what is copied:
   `cd DIR && COMMAND` in zsh or `cd DIR; COMMAND` in nushell (`app.languages.shell`), the command alone without a
   directory.
+- A feature that is not live puts no rows in Your move, its count, the walk, the phone's badge or a push; they return
+  when it is live.
 - An ask an open approval waits on, in Your move and on the issue page, has instead the field `What to change, or why
   wontfix` over outline Approve (green), Rework and Wontfix (red), the last two inert while it is empty; it has no Send,
   and Enter sends Rework. Its Your move row's verb is `Approve, rework or wontfix`.
 - A decision ask holds its page link, an outline button per option with `agent’s pick` on the recommended one, Refuse and
   the AskReply field, and no Done; typed text goes along with an option. Its row's verb is `Pick an option`. One about a
   landed change shows once the running build holds the land.
-- A recommended setting is a row in Files titled `key now → value`: the changed lines of `config.yml`, then the
-  agent's why, reading, expected gain, risk and read after, marked as not checked by patrol, then Apply and Reject.
+- A recommended setting is a row in Files titled `key now → value`: the changed lines of `config.yml`, what the
+  setting means in patrol's words, then the agent's why, reading, expected gain, risk and read after, marked as not
+  checked by patrol, then Apply and Reject.
   Selecting the row goes nowhere; in Bridge `a` and `r` on it press Apply and Reject, each on the second press. The
   walk opens Your move on the row, as no page shows it.
 - A task offer is a row in Tasks with the same Start, No and requests as on Instructions; a proposed request with a free

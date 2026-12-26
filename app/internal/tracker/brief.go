@@ -105,7 +105,11 @@ func (b *brief) roundList(c *Step, what string, items []string) {
 func (b *brief) head(role string) {
 	i := b.item
 
-	fmt.Fprintf(b, "#%d %s (%s, ", i.ID, i.Title, i.Category)
+	fmt.Fprintf(b, "#%d %s (", i.ID, i.Title)
+
+	if i.Category != "" {
+		fmt.Fprintf(b, "%s, ", i.Category)
+	}
 
 	from := b.Len()
 
@@ -834,7 +838,7 @@ func newestLand(asks []Ask) *Ask {
 	return land
 }
 
-// briefAccepted lists what was left as is: the notes the newest answered Land came after, the findings taken at Ship.
+// briefAccepted lists what was left as is: the notes the newest answered Land came after, the findings taken at Ship or Land.
 func briefAccepted(ctx context.Context, b *brief) error {
 	asks, err := b.s.Asks(ctx, b.item.ID)
 	if err != nil {
@@ -846,7 +850,7 @@ func briefAccepted(ctx context.Context, b *brief) error {
 		return err
 	}
 
-	b.list("accepted by the user at Ship; not blockers", contract.Lines(shipped))
+	b.list("accepted by the user; not blockers", contract.Lines(shipped))
 
 	land := newestLand(asks)
 	if land == nil {

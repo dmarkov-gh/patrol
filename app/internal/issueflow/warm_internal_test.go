@@ -100,7 +100,7 @@ func TestWarmMainRunsOutsideSlots(t *testing.T) {
 	t.Parallel()
 
 	r, ran := warmRunner(t, func() int { return 0 })
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 	ctx := t.Context()
 
 	var held []int
@@ -112,7 +112,7 @@ func TestWarmMainRunsOutsideSlots(t *testing.T) {
 		return 0, nil
 	}
 
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
 	limitIssue(t, r, tracker.StepChecks)
 
 	r.WarmMain(ctx)
@@ -133,7 +133,7 @@ func TestWarmMainWaitsForChecksLimit(t *testing.T) {
 
 	r, ran := warmRunner(t, func() int { return 0 })
 	ctx := t.Context()
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
 	r.Waiting, r.LimitWait, r.Slotless = map[int64]string{}, map[int64]bool{}, map[int64]bool{}
 
 	var said []string
@@ -273,7 +273,7 @@ func TestWarmMainBesideChecksLimit(t *testing.T) {
 			t.Parallel()
 
 			r, ran := warmRunner(t, func() int { return 0 })
-			r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: tc.limit}
+			r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: tc.limit}
 			id, _ := limitIssue(t, r, tracker.StepChecks)
 
 			if tc.lane {
@@ -297,7 +297,7 @@ func TestPendingReloadClaimsNoChecksLimit(t *testing.T) {
 	t.Parallel()
 
 	r, _, _ := newRunner(t)
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
 	pending := true
 	stub(r).reloadPending = func() bool { return pending }
 	r.checks.QueueWarm(false)
@@ -582,7 +582,7 @@ func TestFullLintWaitsForChecksWaiter(t *testing.T) {
 
 	r, ran := lintRunner(t, 0)
 	ctx := t.Context()
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
 	waits := func(on bool) {
 		r.LimitWait, r.Waiting = map[int64]bool{7: on}, map[int64]string{7: tracker.StepChecks}
 	}

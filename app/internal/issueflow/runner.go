@@ -85,7 +85,9 @@ type Runner struct {
 	part     *partflow.Flow
 	review   *reviewflow.Flow
 
-	idleSaid   map[int64]string // the step and reason last logged per idle issue; under mu
+	idleSaid   map[int64]string   // the step and reason last logged per idle issue; under mu
+	works      map[int64]laneWork // the named work each issue's lane does outside the tick; under mu
+	paused     map[int64]pauses   // under mu
 	pageFormat string
 	tun        *Tunables
 	proposals  Proposals
@@ -93,6 +95,7 @@ type Runner struct {
 	protected  []string
 	checks     *checks.Checks
 	land       *land.Land
+	judgeWaits deputyWaits
 
 	// Facts in table notice, the maps their cache: told, flagged, dirtyTold, described, orphaned. Facts in memory only:
 	// previewDelays, takeDelays; failedAt and apiRetried live in item_failure and step_retry. The rest is cache.
@@ -180,7 +183,7 @@ func Build(p *paths.Paths, t *tracker.Store, s Sessions, c *Config) *Runner {
 		pageFormat: c.PageFormat, tun: sh.Tunables,
 		told: sh.Told, flagged: sh.Flagged, orphaned: sh.Orphaned, dirtyTold: sh.DirtyTold,
 		described: sh.Described, inflight: sh.Inflight,
-		idleSaid:  map[int64]string{},
+		idleSaid: map[int64]string{}, works: map[int64]laneWork{}, paused: map[int64]pauses{},
 		proposals: c.Proposals,
 		protected: c.Protected,
 		landing:   map[int64]bool{}, preparing: map[int64]*lanePrep{}, unseated: map[int64]bool{},
@@ -222,6 +225,13 @@ func (r *Runner) SetProposals(p Proposals) {
 	r.proposals = p
 	r.Engine.SetProposals(p)
 	r.land.SetProposals(p)
+}
+
+// SetRunning puts v in effect: check commands that wait for a place take the ones it adds, and a tick runs soon.
+func (r *Runner) SetRunning(v *engine.Running) {
+	r.Engine.SetRunning(v)
+	r.checks.LimitsChanged()
+	r.wake()
 }
 
 const keyBuildFailed = "runner-build-failed"
@@ -2162,6 +2172,7 @@ func (r *Runner) buildAway(ctx context.Context, i *tracker.Item, step string, ke
 			fmt.Errorf("preview build timed out after %s: %w", r.tun.PreviewBuildTimeout, context.DeadlineExceeded))
 	}
 
+	r.beginWork(id, "preview build")
 	r.prepAwayWithin(ctx, id, bound, func(bctx context.Context) bool {
 		defer cancel()
 		defer r.Keeper.Hold()()
@@ -2307,6 +2318,7 @@ func (r *Runner) prepAwayWithin(
 ) {
 	if !r.PrepAwayWithin(ctx, id, bound, work, func(free context.Context, again bool) { r.prepDone(free, id, again) }) {
 		delete(r.moving, id)
+		delete(r.works, id)
 		r.dropFlight(ctx, id)
 	}
 }
@@ -2315,6 +2327,7 @@ func (r *Runner) prepAwayWithin(
 func (r *Runner) prepDone(free context.Context, id int64, again bool) {
 	delete(r.moving, id)
 	r.dropFlight(free, id)
+	r.endWork(free, id)
 
 	seated := !r.land.RunsChecks(id) // work outside the shared slots leaves no slot to the next step
 	r.land.DropChecks(id, tracker.StepChecks)
@@ -2374,6 +2387,7 @@ func (r *Runner) landAway(ctx context.Context, in *flow.Input, f *flow.Final) st
 	free := context.WithoutCancel(ctx)
 
 	r.holdFlight(free, id, flightLand)
+	r.beginWork(id, "land")
 
 	r.flights.Go(fmt.Sprintf("land #%d", id), supervise.Drain, func() {
 		defer r.Keeper.Hold()()
@@ -2398,6 +2412,7 @@ func (r *Runner) landAway(ctx context.Context, in *flow.Input, f *flow.Final) st
 		delete(r.inflight, id)
 		delete(r.landing, id)
 		r.dropFlight(free, id)
+		r.endWork(free, id)
 		r.land.Store(free)
 		r.mu.Unlock()
 
@@ -2843,18 +2858,15 @@ func (r *Runner) launchMove(ctx context.Context, in *flow.Input, f *flow.Final, 
 	return d.Kind, err
 }
 
-// queuedHolds says queued checks wait: they leave the ticket to a ready land, formed a land batch or the land ticket is
-// not theirs. A free ticket that checks.parallel alone bars stays untaken, and the checks go on to wait for that limit.
+// queuedHolds says queued checks wait: they leave the ticket to a ready land, a land batch reads or picks them,
+// or the land ticket is not theirs. A free ticket checks.parallel alone bars stays untaken: the checks wait for that limit.
 func (r *Runner) queuedHolds(ctx context.Context, in *flow.Input, f *flow.Final, free bool) bool {
 	if r.leavesTicket(in.Item.ID, f) {
 		return true
 	}
 
 	if r.formBatch(ctx, in, &f.Move, free) {
-		f.Reason = reasonBatchRead
-		if ids := r.land.BatchIDs(); len(ids) > 0 {
-			f.Reason = batchRunReason(ids)
-		}
+		f.Reason = r.batchReason()
 
 		return true
 	}

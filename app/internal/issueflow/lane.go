@@ -130,14 +130,24 @@ func copyModules(ctx context.Context, src, dst string) error {
 	return nil
 }
 
-// seedModules gives the lane's ui the root's node modules: a clone of them when the lane has none or stale ones and the
-// root's are fresh with the same lock, a copy when it has none; done says the modules are in place.
-func seedModules(ctx context.Context, stale func(ui string) bool, rootUI, ui string) (done bool, err error) {
+// seedModules clones the root's node modules into a lane with the same lock, reinstalling stale root ones first, else
+// copies them into a lane that has none; done says the modules are in place.
+func seedModules(ctx context.Context, stale func(ui string) bool,
+	install func(ctx context.Context, ui string) error, rootUI, ui string,
+) (done bool, err error) {
 	src, dst := filepath.Join(rootUI, "node_modules"), filepath.Join(ui, "node_modules")
 	_, dstErr := os.Stat(dst)
+	wanted := (dstErr != nil || stale(ui)) && sameLock(rootUI, ui)
+
+	if wanted && stale(rootUI) {
+		if err = nodemodules.Ensure(ctx, rootUI, stale, nil, install); err != nil {
+			return false, fmt.Errorf("root node modules: %w", err)
+		}
+	}
+
 	_, srcErr := os.Stat(src)
 
-	if srcErr == nil && (dstErr != nil || stale(ui)) && sameLock(rootUI, ui) && !stale(rootUI) {
+	if srcErr == nil && wanted && !stale(rootUI) {
 		return true, cloneModules(ctx, src, dst)
 	}
 
@@ -149,7 +159,7 @@ func seedModules(ctx context.Context, stale func(ui string) bool, rootUI, ui str
 }
 
 // laneModules clones the root's ui/node_modules into a lane that lacks them or holds stale ones when the lane's lock
-// is the root's and the root's modules are fresh; otherwise it reinstalls when the lock is newer.
+// is the root's, reinstalling the root's stale modules first; otherwise it reinstalls when the lock is newer.
 func (r *Runner) laneModules(ctx context.Context, wt string) error {
 	ui := filepath.Join(wt, "ui")
 
@@ -157,16 +167,16 @@ func (r *Runner) laneModules(ctx context.Context, wt string) error {
 		return nil //nolint:nilerr // a lane without a page has no modules
 	}
 
+	install := func(ctx context.Context, ui string) error {
+		return r.stoppable(ctx, func(ctx context.Context) error { return r.steps.NPMCI(ctx, ui) })
+	}
+
 	seed := func(ctx context.Context) (bool, error) {
 		if err := dropModulesLink(filepath.Join(ui, "node_modules")); err != nil {
 			return false, err
 		}
 
-		return seedModules(ctx, r.laneHost.ModulesStale, filepath.Join(r.paths.Root, "ui"), ui)
-	}
-
-	install := func(ctx context.Context, ui string) error {
-		return r.stoppable(ctx, func(ctx context.Context) error { return r.steps.NPMCI(ctx, ui) })
+		return seedModules(ctx, r.laneHost.ModulesStale, install, filepath.Join(r.paths.Root, "ui"), ui)
 	}
 
 	return nodemodules.Ensure(ctx, ui, r.laneHost.ModulesStale, seed, install)

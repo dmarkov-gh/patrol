@@ -24,11 +24,12 @@ type RefTarget struct{ Table, Column string }
 
 // References maps each reference column, "table.column", to its target; 0 and the empty string are the schema's none.
 var References = referencesTo(map[string][]string{ //nolint:gochecknoglobals // read-only schema map
-	"area_run.id": {"area_cleared.run", "delivery.about_run", "delivery.taken_by_run", "run_first_output.run"},
+	"area_run.id": {"area_cleared.run", "delivery.about_run", "delivery.taken_by_run", "hunt.run", "run_first_output.run"},
 	"call.id":     {"db_query.call_id"},
 	"delivery.id": {"delivery.cause_command", "delivery.cause_delivery", "delivery.reply_to", "deputy_told.ask", "deputy_verdict.ask",
-		"item_artifact.ask", "item_artifact.comment", "remote_push_row.delivery_id"},
+		"hunt.message", "item_artifact.ask", "item_artifact.comment", "remote_push_row.delivery_id"},
 	"event.seq":      {"delivery.cause_event", "subscription.seq"},
+	"hunt.id":        {"hunt_file.hunt"},
 	"instruction.id": {"instruction_repo.instruction_id"},
 	"item_step.id": {"delivery.cause_step", "event.step", "item_artifact.step", "item_finding.step",
 		"step_cut.step", "step_retry.step", "step_sleep.step", "unsent.step", "mr_text.step", "make_pass.step"},
@@ -69,7 +70,7 @@ func referencesTo(by map[string][]string) map[string]RefTarget {
 // NotRefs are the columns named like a table that reference no row.
 var NotRefs = []string{ //nolint:gochecknoglobals // read-only schema list
 	"machine_sample.all_power", "machine_sample.cpu_power", "machine_sample.gpu_power", "machine_sample.ane_power",
-	"machine_sample.ram_power", "machine_sample.sys_power",
+	"machine_sample.ram_power", "machine_sample.sys_power", "machine_sample.low_power",
 }
 
 const (

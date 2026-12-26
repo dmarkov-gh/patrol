@@ -32,8 +32,9 @@ type Case struct {
 	Ask, Item, Card      int64
 	Kind, Tree, Approver string
 	Level                int
+	Passed               bool // the review, design check and gate replay the change needs stand on it
 	Offers               []Offer
-	Standing             []string // the user's standing decisions
+	Instructions         []string // the user's live instructions for the deputy
 	Data                 []Block
 }
 
@@ -78,9 +79,14 @@ func (c *Case) Prompt() string {
 
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "You are %s, asked by patrol's deputy to judge one open ask of patrol's own issue flow in the user's place.\n"+
+	who := "You are " + c.Approver + ", asked by patrol's deputy"
+	if c.Approver == Self {
+		who = "You are patrol's deputy, about"
+	}
+
+	fmt.Fprintf(&b, "%s to judge one open ask of patrol's own issue flow in the user's place.\n"+
 		"This run only reads. Answer once with StructuredOutput; patrol checks its rules again and carries the answer out itself.\n\n",
-		c.Approver)
+		who)
 	fmt.Fprintf(&b, "- ask %d of issue #%d, kind %s, at level %d of 3\n", c.Ask, c.Item, c.Kind, c.Level)
 
 	if c.Card > 0 {
@@ -91,6 +97,10 @@ func (c *Case) Prompt() string {
 		fmt.Fprintf(&b, "- change %s\n", c.Tree)
 	}
 
+	if c.Passed {
+		b.WriteString("- the review, design check and gate replay this change needs have passed on it\n")
+	}
+
 	actions := make([]string, 0, len(c.Offers))
 	for k := range c.Offers {
 		actions = append(actions, c.Offers[k].Action)
@@ -98,13 +108,13 @@ func (c *Case) Prompt() string {
 
 	fmt.Fprintf(&b, "- what the options you may pick do, in the order of the `options` block: %s\n\n", strings.Join(actions, ", "))
 
-	b.WriteString("The user's standing decisions, which bind your verdict:\n")
+	b.WriteString("The user's instructions for these verdicts, which bind yours:\n")
 
-	for _, s := range c.Standing {
+	for _, s := range c.Instructions {
 		fmt.Fprintf(&b, "- %s\n", strings.Join(strings.Fields(s), " "))
 	}
 
-	if len(c.Standing) == 0 {
+	if len(c.Instructions) == 0 {
 		b.WriteString("- none\n")
 	}
 
@@ -135,9 +145,10 @@ func task(kind string) string {
 	switch kind {
 	case flow.AskGroom:
 		return "Judge the card: its cause is shown, its fix answers the issue, its scope is no wider, and what it asks is answered by " +
-			"the card or the standing decisions."
+			"the card or the user's instructions."
 	case flow.AskFinal:
-		return "Judge the change: the diff does what the card says and nothing else, and breaks no right, no data and no rule of the repo."
+		return "Judge the change: the diff does what the card says and nothing else, and breaks no right, no data and no rule of the repo." +
+			" When there is a `shots` block, read each shot it names and judge the page on them."
 	case flow.AskMockup:
 		return "Judge the mockup: read each shot the `shots` block names; it answers the card and fits the page around it."
 	case flow.AskCap:

@@ -24,6 +24,7 @@ import (
 	"patrol/internal/dashboard"
 	"patrol/internal/diskuse"
 	"patrol/internal/dispatch"
+	"patrol/internal/engine"
 	"patrol/internal/expert"
 	"patrol/internal/features"
 	"patrol/internal/flow"
@@ -32,6 +33,7 @@ import (
 	"patrol/internal/queue"
 	"patrol/internal/release"
 	"patrol/internal/session"
+	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
 
@@ -163,6 +165,8 @@ type (
 		RolloutRepeat        time.Duration   `yaml:"rollout_repeat" doc:"how often the reminder of an unchanged rollout state repeats"`
 		UsageThreshold       int             `yaml:"usage_threshold" doc:"the percent of a window at which an account counts as limited"`
 		SeenFor              time.Duration   `yaml:"seen_for" doc:"how long an error key and fingerprint count as seen after the newest event"`
+		HuntLines            int             `yaml:"hunt_lines" doc:"the most lines one weekly bug hunt of the mechanic reads"`
+		HuntModel            string          `yaml:"hunt_model" doc:"the model of a bug hunt; the mechanic's other runs keep their own"`
 		SettledWindow        time.Duration   `yaml:"settled_window" doc:"how far back the bus page lists settled deliveries"`
 		LiveResult           time.Duration   `yaml:"live_result" doc:"how long a read or failed delivery stays on the board"`
 		ClosedWindow         time.Duration   `yaml:"closed_window" doc:"how far back the bus page lists closed subscriptions"`
@@ -393,8 +397,30 @@ func featurelessChecks(man *features.Manifest, p config.Parser, fs map[string]Fe
 	return errors.Join(errs...)
 }
 
-// levels is the issues section's levels, the built-in ones for a config without them.
+// limits are the runner's limits in effect, nil before it is built.
+func (p *Patrol) limits() *engine.Running {
+	if p.runner == nil || p.runner.Engine == nil {
+		return nil
+	}
+
+	return p.runner.Running()
+}
+
+// reviewSlots is reviews.slots in effect.
+func (p *Patrol) reviewSlots() int {
+	if l := p.limits(); l != nil && l.Slots[tracker.KindReview] > 0 {
+		return l.Slots[tracker.KindReview]
+	}
+
+	return p.cfg.Leaders.Inspector.Slots
+}
+
+// levels is the issues section in effect: the runner's, before it is built the config's, the built-in one without levels.
 func (p *Patrol) levels() *queue.Config {
+	if p.limits() != nil {
+		return p.runner.Levels()
+	}
+
 	if len(p.cfg.Issues.Levels) == 0 {
 		return queue.Default()
 	}
@@ -459,7 +485,7 @@ func (c *Config) Initialize() error {
 func (c *Config) Validate() error {
 	for _, check := range []func() error{c.validateJobs, c.validateLeaders, c.validateAreas, c.validateRequired,
 		c.validateWaits, c.validateDiskClasses, c.validateDiskFree, c.validateStoreKeys, c.validateMachineLimits, c.validateFeatures,
-		c.validateLocalFeatures} {
+		c.validateLocalFeatures, c.validateHuntModel} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -717,7 +743,7 @@ func (c *Config) validateWaits() error {
 		"sessions.statusline_keep": c.StatuslineKeep, "sessions.launch_row_keep": c.LaunchRowKeep}
 	counts := map[string]int{"repositories.sync_parallel": c.SyncParallel, "app.start_limit": c.StartLimit, "app.max_patch": c.MaxPatch,
 		"team.max_refusals": c.MaxRefusals, "claude.usage_threshold": c.UsageThreshold, "issues.full_output_bytes": c.FullOutputBytes,
-		"cmux.retries": c.Retries, "issues.local_patch_cap": c.LocalPatchCap,
+		"cmux.retries": c.Retries, "issues.local_patch_cap": c.LocalPatchCap, "errors.hunt_lines": c.HuntLines,
 		"store.backup_keep": c.BackupKeep, "store.work_loose_max": int(c.WorkLooseMax), "usage.usage_probe_attempts": c.UsageProbeAttempts}
 
 	var bad []string
@@ -774,6 +800,14 @@ func (c *Config) validateDiskClasses() error {
 func (c *Config) validateStoreKeys() error {
 	if c.VacuumFree <= 0 || c.VacuumFree >= 1 {
 		return fmt.Errorf("%w: store.vacuum_free %g must be above 0 and below 1", ErrConfig, c.VacuumFree)
+	}
+
+	return nil
+}
+
+func (c *Config) validateHuntModel() error {
+	if !slices.Contains(tracker.Models(), c.HuntModel) {
+		return fmt.Errorf("%w: errors.hunt_model %q must be one of %s", ErrConfig, c.HuntModel, strings.Join(tracker.Models(), ", "))
 	}
 
 	return nil

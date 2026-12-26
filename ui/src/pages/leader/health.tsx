@@ -1,16 +1,13 @@
-import * as DM from '@radix-ui/react-dropdown-menu'
 import clsx from 'clsx'
-import { Fragment, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useState } from 'react'
 
-import { usePanel } from '../../lib/route'
 import { useBoardKey } from '../../lib/store'
-import { useDeskKeys } from '../../ui/desk-keys'
-import { Age, Kbd } from '../../ui/marks'
+import { Age } from '../../ui/marks'
 import { recordHref } from '../../ui/record-link'
-import { BottomFade, TopFade, useEdges } from '../../ui/scroll-fade'
 import { leaderCard } from './leader'
 
 import type { BoardHealth as Health, HealthFigure, HealthFinding } from '../../api/web'
+import type { DeskHealth } from '../../app/desk-shell'
 
 // The rule whose findings show on their figure, not in the list.
 const FIGURES = 'figures'
@@ -24,16 +21,13 @@ function linesOf(text: string): [string, string[]] {
   return [head.charAt(0).toUpperCase() + head.slice(1), rest.map(l => l.trim())]
 }
 
-// `link` wraps each `#N` link, as a menu makes it an item.
-function Refs({ text, link = a => a }: { text: string; link?: (a: ReactNode) => ReactNode }) {
+function Refs({ text }: { text: string }) {
   return text.split(REF).map((part, n) => (
     <Fragment key={n}>
       {n % 2 ? (
-        link(
-          <a href={recordHref('item', part.slice(1))} className="font-mono text-accent hover:underline">
-            {part}
-          </a>,
-        )
+        <a href={recordHref('item', part.slice(1))} className="font-mono text-accent hover:underline">
+          {part}
+        </a>
       ) : (
         <>{part}</>
       )}
@@ -81,25 +75,16 @@ function Figures({ health }: { health: Health }) {
   )
 }
 
-const Head = ({ right }: { right?: ReactNode }) => (
-  <div className="mb-2 flex items-center gap-2">
-    <h2 className="text-label tracking-wide text-mute uppercase">Health</h2>
-    <span className="text-time text-faint">last 7 days</span>
-    {right && <span className="ml-auto">{right}</span>}
-  </div>
-)
-
 const ROW = 'border-t border-line py-1.5 text-body'
 const SUB = 'ml-1 border-l border-line pl-3 text-meta text-mute'
 const MORE = 'cursor-pointer text-body text-accent hover:underline'
-const NOTHING = <div className={clsx(ROW, 'text-mute')}>Nothing stuck</div>
 
 const PANEL_ROWS = 3
 const PANEL_SUBS = 2
-const BAND_ROWS = 2
 
-function PanelFinding({ f }: { f: HealthFinding }) {
-  const [open, setOpen] = useState(false)
+// `full` opens every line under the head.
+function Finding({ f, full = false }: { f: HealthFinding; full?: boolean }) {
+  const [open, setOpen] = useState(full)
   const [head, subs] = linesOf(f.text)
   const shown = open ? subs : subs.slice(0, PANEL_SUBS)
   return (
@@ -128,24 +113,35 @@ function PanelFinding({ f }: { f: HealthFinding }) {
   )
 }
 
-// Lookout: the panel under the hero.
-function Stacked({ health, found }: { health: Health; found: HealthFinding[] }) {
+const standing = (health: Health) => (health.findings ?? []).filter(f => f.rule !== FIGURES)
+
+function Findings({ found, full }: { found: HealthFinding[]; full?: boolean }) {
+  if (!found.length) return <div className={clsx(ROW, 'text-mute')}>Nothing stuck</div>
+  return (
+    <ul>
+      {found.map(f => (
+        <Finding key={f.rule + f.subject} f={f} full={full} />
+      ))}
+    </ul>
+  )
+}
+
+// A leader's board figures beside their usual level and its standing findings, as a section of its page.
+export function BoardHealth({ role }: { role: string }) {
+  const health = useBoardKey(b => leaderCard(b, role).health)
   const [all, setAll] = useState(false)
+  if (!health) return null
+  const found = standing(health)
   const shown = all ? found : found.slice(0, PANEL_ROWS)
   return (
     <section aria-label="Health" className="border-b border-line px-3 py-3">
-      <Head />
+      <div className="mb-2 flex items-center gap-2">
+        <h2 className="text-label tracking-wide text-mute uppercase">Health</h2>
+        <span className="text-time text-faint">last 7 days</span>
+      </div>
       <Figures health={health} />
       <div className="mt-2">
-        {found.length ? (
-          <ul>
-            {shown.map(f => (
-              <PanelFinding key={f.rule + f.subject} f={f} />
-            ))}
-          </ul>
-        ) : (
-          NOTHING
-        )}
+        <Findings found={shown} />
         {found.length > shown.length && (
           <button type="button" onClick={() => setAll(true)} className={MORE}>
             Show {found.length - shown.length} more
@@ -156,134 +152,22 @@ function Stacked({ health, found }: { health: Health; found: HealthFinding[] }) 
   )
 }
 
-const menuLink = (a: ReactNode) => <DM.Item asChild>{a}</DM.Item>
-
-function Scrolled({ children }: { children: ReactNode }) {
-  const { ref, top, bottom } = useEdges()
-  return (
-    <div ref={ref} className="min-h-0 scroll-py-8 [scrollbar-width:none] overflow-y-auto [&::-webkit-scrollbar]:hidden">
-      <TopFade show={top} />
-      <div>{children}</div>
-      <BottomFade show={bottom} />
-    </div>
-  )
-}
-
-// Bridge: two findings under the scene, all of them in an overlay on `h` or a click.
-function Banded({ health, found }: { health: Health; found: HealthFinding[] }) {
-  const [open, setOpen] = useState(false)
-  const from = useRef<Element | null>(null)
-  const show = (on: boolean) => {
-    if (on) from.current = document.activeElement
-    setOpen(on)
-  }
-  useDeskKeys(
-    [
-      {
-        code: 'KeyH',
-        away: true,
-        run: () => {
-          if (!found.length) return false
-          show(true)
-        },
-      },
-    ],
-    true,
-    true,
-  )
-  const more = found.length - BAND_ROWS
-  return (
-    <section aria-label="Health" className="mt-3">
-      <DM.Root modal={false} open={open} onOpenChange={show}>
-        <Head
-          right={
-            !!found.length && (
-              <DM.Trigger asChild>
-                <button type="button" title="All findings" aria-label="All findings" className="cursor-pointer">
-                  <Kbd>h</Kbd>
-                </button>
-              </DM.Trigger>
-            )
-          }
-        />
+// The same for a leader's desk: the row over its list and what the record's column shows.
+export function useDeskHealth(role: string): DeskHealth | undefined {
+  const health = useBoardKey(b => leaderCard(b, role).health)
+  if (!health) return undefined
+  const found = standing(health)
+  const off = health.figures?.find(f => f.off)
+  return {
+    standing: found.length,
+    off: off && `${off.label} ${off.value} above usual`,
+    body: (
+      <>
         <Figures health={health} />
         <div className="mt-2">
-          {found.length ? (
-            <ul>
-              {found.slice(0, BAND_ROWS).map(f => {
-                const [head] = linesOf(f.text)
-                return (
-                  <li key={f.rule + f.subject} className={clsx(ROW, 'flex items-baseline gap-2')}>
-                    <span className="min-w-0 flex-1 truncate" title={head}>
-                      <Refs text={head} />
-                    </span>
-                    <Since at={f.since} />
-                  </li>
-                )
-              })}
-            </ul>
-          ) : (
-            NOTHING
-          )}
-          {more > 0 && (
-            <button type="button" onClick={() => show(true)} className={MORE}>
-              +{more} more
-            </button>
-          )}
+          <Findings found={found} full />
         </div>
-        <DM.Portal>
-          <DM.Content
-            align="end"
-            sideOffset={6}
-            collisionPadding={8}
-            onCloseAutoFocus={e => {
-              e.preventDefault()
-              // A click outside has already moved the focus.
-              if (document.activeElement && document.activeElement !== document.body) return
-              if (from.current instanceof HTMLElement) from.current.focus({ preventScroll: true })
-            }}
-            className="z-50 flex max-h-(--radix-dropdown-menu-content-available-height) w-[min(40rem,var(--radix-dropdown-menu-content-available-width))] flex-col rounded-xl border border-line bg-panel p-3 shadow-2xl shadow-black/20"
-          >
-            <div className="mb-1.5 flex items-baseline gap-2">
-              <span className="text-label tracking-wide text-mute uppercase">Health · standing {found.length}</span>
-              <span className="ml-auto text-time text-faint">↑↓ move · ⏎ open · esc close</span>
-            </div>
-            <Scrolled>
-              {found.map(f => {
-                const [head, subs] = linesOf(f.text)
-                return (
-                  <div key={f.rule + f.subject} className={ROW}>
-                    <div className="flex items-baseline gap-2">
-                      <span className="min-w-0 flex-1 break-words">
-                        <Refs text={head} link={menuLink} />
-                      </span>
-                      <Since at={f.since} />
-                    </div>
-                    {!!subs.length && (
-                      <div className={SUB}>
-                        {subs.map((l, n) => (
-                          <div key={n} className="break-words">
-                            <Refs text={l} link={menuLink} />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </Scrolled>
-          </DM.Content>
-        </DM.Portal>
-      </DM.Root>
-    </section>
-  )
-}
-
-// A leader's board figures beside their usual level and its standing findings.
-export function BoardHealth({ role }: { role: string }) {
-  const health = useBoardKey(b => leaderCard(b, role).health)
-  const panel = usePanel()
-  if (!health) return null
-  const found = (health.findings ?? []).filter(f => f.rule !== FIGURES)
-  return panel ? <Stacked health={health} found={found} /> : <Banded health={health} found={found} />
+      </>
+    ),
+  }
 }

@@ -132,25 +132,23 @@ func New(h Host, cfg Config) *Cmux {
 		retry: cfg.EventsRetry, stable: eventsStable}
 }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound; the core's job order places its jobs.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() }, Jobs: []sdk.Job{
-		job(&sdk.JobSpec{ID: sdk.JobWorkspacesDock, Rank: 20, Class: sdk.JobClassLocal,
+		{ID: sdk.JobWorkspacesDock, Rank: 20, Class: sdk.JobClassLocal,
 			Every: 30 * time.Second, Timeout: 10 * time.Second,
 			Label: "Dock", Slot: sdk.SlotTasks,
-			Refresh: true, DuringStop: true, Does: []string{"checks the Dock is shown", "checks it holds the page"}}),
-		job(&sdk.JobSpec{ID: JobMissedTurns, Rank: 100, Class: sdk.JobClassLocal,
+			Refresh: true, DuringStop: true, Does: []string{"checks the Dock is shown", "checks it holds the page"}},
+		{ID: JobMissedTurns, Rank: 100, Class: sdk.JobClassLocal,
 			Every: time.Minute, Timeout: 10 * time.Second,
 			Label: "Missed turns",
-			Does:  []string{"reads the cmux hook log", "stamps turns hooks missed"}}),
-		job(&sdk.JobSpec{ID: JobWorkspaceLayout, Rank: 150, Class: sdk.JobClassLocal,
+			Does:  []string{"reads the cmux hook log", "stamps turns hooks missed"}},
+		{ID: JobWorkspaceLayout, Rank: 150, Class: sdk.JobClassLocal,
 			Every: 5 * time.Minute, Timeout: 10 * time.Second,
 			Label: "Layout",
-			Does:  []string{"keeps workspace titles", "moves tabs back"}}),
-		job(&sdk.JobSpec{ID: JobEvents, Rank: 390, Class: sdk.JobClassLoop, Label: "Events",
-			Does: []string{"listens to cmux events", "runs sessions and workspaces"}}),
+			Does:  []string{"keeps workspace titles", "moves tabs back"}},
+		{ID: JobEvents, Rank: 390, Class: sdk.JobClassLoop, Label: "Events",
+			Does: []string{"listens to cmux events", "runs sessions and workspaces"}},
 	}, Keeps: sdk.Owned{Entries: []string{"cmux"}}}
 }
 

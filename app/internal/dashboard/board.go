@@ -151,6 +151,8 @@ type (
 		Reset *web.ResetPlan `json:"reset,omitempty"`
 		// Awake is what keeps the Mac awake, as the last awake run read it.
 		Awake *web.AwakeView `json:"awake,omitempty"`
+		// Mac is what the heroes say of the Mac, nil with nothing to say.
+		Mac *web.MacView `json:"mac,omitempty"`
 		// Checks are the periodic checks' states.
 		Checks []web.CheckRow `json:"checks,omitempty"`
 		// Features are the states of patrol, issues, tasks and reviews.

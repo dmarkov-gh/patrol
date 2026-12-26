@@ -444,7 +444,7 @@ func TestReviewSlots(t *testing.T) {
 
 	r.st.match = func(context.Context, *tracker.Item) (string, bool) { return "", false }
 	extra := fileReview(t, r, 4, fr.head)
-	r.E.KindSlots[tracker.KindReview] = 9
+	r.E.Running().Slots[tracker.KindReview] = 9
 
 	r.Ticks(t, 1)
 
@@ -695,7 +695,7 @@ func TestRuleSkipsGatedReview(t *testing.T) {
 		for _, c := range cases {
 			r, f, fr := newReview(t, level)
 			f.Live = true
-			r.E.KindSlots[tracker.KindReview] = 1
+			r.E.Running().Slots[tracker.KindReview] = 1
 
 			gated := pollReview(t, r, 1, fr.head, c.draft, c.pipeline)
 			free := pollReview(t, r, 2, fr.head, false, "success")

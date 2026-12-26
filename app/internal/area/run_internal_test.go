@@ -991,6 +991,31 @@ func TestDeepPrecedence(t *testing.T) {
 	}
 }
 
+func TestQueueDeepRewriteResetsAttempts(t *testing.T) {
+	t.Parallel()
+
+	r, ctx := areaRuns(t), t.Context()
+	queueDeep(t, r, "guard", bus.SubscriberPatrol)
+
+	run, err := r.Start(ctx, "guard", KindDeep, "h", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = r.Release(ctx, run.ID, EndNoAnswer, r.Now().Unix()+3600); err != nil {
+		t.Fatal(err)
+	}
+
+	queueDeep(t, r, "guard", bus.SubscriberUser)
+
+	var attempts, notBefore int64
+
+	err = r.DB.QueryRowContext(ctx, `SELECT attempts, not_before FROM delivery WHERE kind = 'deep'`).Scan(&attempts, &notBefore)
+	if err != nil || attempts != 0 || notBefore != 0 {
+		t.Errorf("attempts %d, not_before %d, %v, want 0 and 0", attempts, notBefore, err)
+	}
+}
+
 func TestEndRecordsRunDone(t *testing.T) {
 	t.Parallel()
 

@@ -34,8 +34,9 @@ The rules of one shared component, on whatever page draws it; each is in the UI 
   right (`RecordPane`); the picked row has a left accent and the record head the hint `↑↓ move · Esc clears`. Both
   columns scroll inside. ↑/↓ from the list and j/k move the pick and Esc clears it, save on a framed block (`shell.md`); the pick is the hash anchor (`#delivery-ID`, `#event-SEQ`,
   `#row-TABLE-ID`), and a record the poll removed shows the `deleted` look. In Lookout no column is drawn and a
-  pick opens the record route. Deliveries, Events and the store Tables take it; Issues and
-  Reviews have their desks.
+  pick opens the record route. In a desk its keys are the desk's: the arrows walk the rows without a pick, Enter opens
+  the record, Esc closes it onto its row, and both columns scroll inside the panel. The four lists of Patrol's
+  `activity` take it in the desk, the store Tables on a page; Issues and Reviews have their desks.
 - `DiffSection`: a diff read from its route once its fold opens, or at once in a desk's `diff` tab, with a reload button
   and the reason when it cannot be read; an issue's and a review's diff stand on it.
 - `DeskShell` with `useDesk` (`ui/src/app/desk-shell.tsx`): the one desk every Bridge desk is built on. It owns the pick,
@@ -50,7 +51,7 @@ The rules of one shared component, on whatever page draws it; each is in the UI 
   caused under it, and Chatter (every-turn kinds) behind an icon-only toggle. It shows the journal's newest window and
   loads older pages under `Show more`, without a count. A kind the registry (`lib/events.ts`) lacks renders generic.
 - Show more: 10 is the one limit before `Show more` for every list that grows without bound or carries its own window
-  or fold; a smaller fold keeps it (stepper 4, Board 5, a Bridge hero's crew list 6).
+  or fold; a smaller fold keeps it (stepper 4, Board 5).
   Work lists stay whole: Tasks, a task's parts, Next, MRs and repos, a review's findings, instructions, Board's Your
   move and In work. A windowed list loads the newest N, a new entry joining on top; its last row `Show more M` (M not
   loaded yet) fetches the next page, after which nothing drops until the page is left, and an anchor outside the window
@@ -88,15 +89,16 @@ The rules of one shared component, on whatever page draws it; each is in the UI 
   other launches keep none across opens. A caller may give each mode a one-line hint shown under Mode. Cancel and Start
   end it, Start naming the mode. Once New chat's popover was opened, a solid Start button stays beside the trigger while
   the popover is closed, until Cancel or a successful Start. Inert, it opens nothing and gives the reason as its tip.
-- Confirm: a second click; armed it turns solid in its tone (untoned arms `fail`) and keeps its label, a menu row too,
+- Confirm: a second click. The second press keeps the action's tone; an untoned action arms `you` if it destroys, stops
+  and closes nothing (`safe`), else `fail`. Button, menu row, Enter, letter and footer take that one tone at once.
+  Armed, a control turns solid and keeps its label, a menu row too,
   which disarms when the highlight leaves it; on a desk (`OutwardConfirm`) an armed menu row shows its confirm text in place of the label, and a step's note shows it
   under its field. On a Bridge sub-page (`KeyOutward`) an `outward` button arms on a key press alone, till the focus
   leaves it, and runs on one mouse click. An `outward` menu row does the same on a sub-page and on a desk; in a desk's
-  action menu it takes two clicks too. Destructive confirms are `fail`, Apply arms in `you`. An armed confirm over a list shows only the rows it acts on;
+  action menu it takes two clicks too. An armed confirm over a list shows only the rows it acts on;
   any change to its set or filters disarms it. In Bridge every armed control, a split button as a whole and the footer's
-  `Press x again` included, has one look (`.armed`): running diagonal stripes over `you`, or over `fail` for a
-  destructive one and an untoned one not marked `safe`, and a 2px ring, still under reduced motion. Esc, a press
-  elsewhere and expiry disarm it.
+  `Press x again` included, has one look (`.armed`): running diagonal stripes over its tone and a 2px ring, still under
+  reduced motion. Stripes and ring only say press again. Esc, a press elsewhere and expiry disarm it.
 - The ⌘K palette: a group shows at most 4 items; its Show all counts and opens only the group's items, keeps focus in
   the input and the highlight on the first new row, and sorts last in its group under any query. The cap holds on the
   short view for My tasks and under a query for Issues. A query matches hidden text (excerpts, keywords) only by word

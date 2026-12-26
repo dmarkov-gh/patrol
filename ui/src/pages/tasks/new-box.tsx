@@ -21,7 +21,13 @@ const HINTS = {
   '/incident': 'Looks into an alert or failure on stage or prod and ranks causes',
 }
 
-export function NewBox({ onStarted, onClose }: { onStarted: () => void; onClose: () => void }) {
+type NewBoxProps = {
+  onStarted: () => void
+  onClose: () => void
+  onFiling?: (on: boolean) => void // New issue's form takes the box's place, or leaves it
+}
+
+export function NewBox({ onStarted, onClose, onFiling }: NewBoxProps) {
   const [text, setText] = usePersistent('draft:chat', '')
   const { files, setFiles, thumbs, paste, drop } = useUploads(true, 'chat')
   const [filing, setFiling] = useState(false)
@@ -30,6 +36,7 @@ export function NewBox({ onStarted, onClose }: { onStarted: () => void; onClose:
   const file = (on: boolean) => {
     filingNow.current = on
     setFiling(on)
+    onFiling?.(on)
   }
   const filed = (id: number) => {
     file(false)

@@ -172,6 +172,8 @@ func readerAt(r *features.TargetReader) string {
 		return string(r.Kind) + " " + r.Step
 	case r.Run != "":
 		return r.Run + " run"
+	case r.Agent == tracker.AuthorDeputy:
+		return "each ask it has judged"
 	}
 
 	return "session"
@@ -286,6 +288,18 @@ func Build(b *Board, checks map[string][]string, browse string, rc *release.Tagg
 		}
 
 		d.Awake = &a
+	}
+
+	if b.Mac != nil {
+		m := *b.Mac
+		m.Holders = slices.Clone(m.Holders)
+
+		if m.Battery != nil {
+			battery := *m.Battery
+			m.Battery = &battery
+		}
+
+		d.Mac = &m
 	}
 
 	d.Sessions = append(d.Sessions, sessionRows(b, ctx)...)

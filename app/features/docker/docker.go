@@ -86,26 +86,24 @@ func New(h Host, c Config) *Docker {
 	return &Docker{h: h, c: c}
 }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
 	routes := []string{"patrol"}
 
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
-			job(&sdk.JobSpec{ID: sdk.JobPower, Rank: 260, Class: sdk.JobClassLocal,
+			{ID: sdk.JobPower, Rank: 260, Class: sdk.JobClassLocal,
 				Every: 30 * time.Second, Timeout: 5 * time.Minute,
 				Label: "Power", Refresh: true,
-				OwnDeadline: true, Does: []string{"reads the features with power", "starts what is needed", "stops what idles"}}),
-			job(&sdk.JobSpec{ID: JobDockerUsage, Rank: 270, Class: sdk.JobClassLocal,
+				OwnDeadline: true, Does: []string{"reads the features with power", "starts what is needed", "stops what idles"}},
+			{ID: JobDockerUsage, Rank: 270, Class: sdk.JobClassLocal,
 				Every: 2 * time.Minute, Timeout: 30 * time.Second,
 				Label: "Docker usage", Refresh: true,
-				Does: []string{"reads containers and stats", "reads kind namespaces"}}),
-			job(&sdk.JobSpec{ID: JobDockerDisk, Rank: 280, Class: sdk.JobClassLocal,
+				Does: []string{"reads containers and stats", "reads kind namespaces"}},
+			{ID: JobDockerDisk, Rank: 280, Class: sdk.JobClassLocal,
 				Every: time.Hour, Timeout: 31 * time.Minute,
 				Label: "Docker disk",
-				Does:  []string{"reads docker disk use", "reads reclaimable space"}}),
+				Does:  []string{"reads docker disk use", "reads reclaimable space"}},
 		},
 		Keeps: sdk.Owned{Tables: []string{"power"}},
 		Commands: []sdk.Command{sdk.PageCommand(CmdPower, sdk.Enum("action", "on", "off", "start", "stop"),

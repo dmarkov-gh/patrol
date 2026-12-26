@@ -195,6 +195,11 @@ describe('useShortcuts', () => {
     expect(open).toHaveBeenCalledTimes(2)
     press('o', 'KeyO', document.getElementsByTagName('textarea')[0])
     expect(open).toHaveBeenCalledTimes(2)
+    // In Bridge, which has a level up, `o` never opens.
+    cleanup()
+    shortcuts({ up: vi.fn() })
+    press('o', 'KeyO')
+    expect(open).toHaveBeenCalledTimes(2)
   })
 
   it('is silent in a text field and under a dialog, but `?` closes the key list', () => {

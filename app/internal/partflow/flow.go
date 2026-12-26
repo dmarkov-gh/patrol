@@ -183,6 +183,7 @@ type Flow struct {
 	describing map[int64]bool  // parts whose MR text is being written
 	readying   map[int64]bool  // parts whose MR is being taken out of draft
 	claims     map[int64]*claimRead
+	prompts    map[int64]*claimRead // by part, a taken lease's read until its step's prompt
 
 	threadsMu sync.Mutex
 	threads   map[int64]*threadsRead // by part
@@ -198,7 +199,8 @@ func New(h Host, d *Deps) *Flow {
 		devCfg: d.Devkube, targets: d.MakeTargets, after: d.MakeAfterReview, envWait: d.EnvWait,
 		outputs: d.MakeOutputs, fixes: d.MakeFixes,
 		removeWatch: d.RemoveWatch, lost: d.Lost, DevDowns: map[int64]bool{}, chatDowns: map[string]bool{},
-		describing: map[int64]bool{}, readying: map[int64]bool{}, claims: map[int64]*claimRead{}, threads: map[int64]*threadsRead{},
+		describing: map[int64]bool{}, readying: map[int64]bool{}, claims: map[int64]*claimRead{}, prompts: map[int64]*claimRead{},
+		threads:  map[int64]*threadsRead{},
 		ExecDown: runArgv}
 	f.DevDown = f.makeDown
 

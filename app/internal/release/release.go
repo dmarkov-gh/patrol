@@ -84,6 +84,7 @@ type Releaser struct {
 	stages map[int64]bool
 	// tagIn caches whether a release tag contains a commit, by repo, commit and tag.
 	tagIn map[[3]string]bool
+	pace  deployPace
 	// held maps a due check to the running count that held it back; heldMu guards it.
 	heldMu sync.Mutex
 	held   map[string]int
@@ -457,12 +458,6 @@ func (p *Releaser) DeployProd(ctx context.Context, url, tag string) error {
 	return nil
 }
 
-// JournalMR notes the user's act on the MR in the journal of the task it belongs to, else patrol-wide.
-func (p *Releaser) JournalMR(ctx context.Context, url, text string) {
-	key, _, _ := p.cardOf(ctx, url)
-	p.host.Note(ctx, key, text)
-}
-
 // DropProdRollout drops, by patrol, the prod rollout item of the MR's card row; no open item is not an error.
 func (p *Releaser) DropProdRollout(ctx context.Context, url, why string) error {
 	cards, err := p.cards.Load(ctx)
@@ -490,23 +485,6 @@ func (p *Releaser) DropProdRollout(ctx context.Context, url, why string) error {
 	}
 
 	return nil
-}
-
-// cardOf is the key of the task card and the repo of the row holding the MR url; "" for an unknown MR.
-func (p *Releaser) cardOf(ctx context.Context, url string) (key, repo string, err error) {
-	cards, err := p.cards.Load(ctx)
-	if err != nil {
-		return "", "", err
-	}
-
-	for i := range cards {
-		j := slices.IndexFunc(slices.Concat(cards[i].Worktrees, cards[i].Done), func(r card.Row) bool { return r.URL == url })
-		if j >= 0 {
-			return cards[i].Key, slices.Concat(cards[i].Worktrees, cards[i].Done)[j].Repo, nil
-		}
-	}
-
-	return "", "", nil
 }
 
 // waitMergeCommit rereads the MR until it has its merge commit, as GitLab may answer before it exists.

@@ -87,6 +87,14 @@ describe('stepDesk', () => {
     expect(walk(detail, -1, 3)).toEqual(['r2', 'r1', 'r1'])
   })
 
+  it('never enters at an aside control, which the arrows still reach', () => {
+    document.body.innerHTML = '<div id="d"><button id="aside" data-desk-aside></button><button id="b">b</button></div>'
+    const detail = document.querySelector<HTMLElement>('#d') ?? document.body
+    expect(firstStop(detail)?.id).toBe('b')
+    document.getElementById('b')?.focus()
+    expect(walk(detail, -1, 1)).toEqual(['aside'])
+  })
+
   it('walks the controls of a row once inside, then leaves it', () => {
     const detail = rows()
     document.querySelector<HTMLElement>('#a')?.focus()
@@ -123,16 +131,21 @@ describe('stepDesk', () => {
 })
 
 describe('pickDesk', () => {
-  // A head button with keys of its own, two rows side by side, a row with two controls and a loose button under it.
+  // A top bar, three head buttons, two rows side by side, a row with two controls and a loose button under it.
   function record() {
     const place = (id: string, x: number, y: number, w: number, h = 20) =>
       ((document.getElementById(id) ?? document.body).getBoundingClientRect = () => new DOMRect(x, y, w, h))
     document.body.innerHTML =
-      '<div id="d" tabindex="-1"><div data-desk-skip><button id="main">m</button></div><div data-desk-body>' +
-      '<div id="l" data-record-row tabindex="-1"></div><div id="r" data-record-row tabindex="-1"></div>' +
+      '<div id="d" tabindex="-1"><div data-desk-skip data-desk-tabs><button id="tab">t</button></div>' +
+      '<div data-desk-skip><button id="anchor" aria-hidden="true"></button><button id="main">m</button><button id="ask">a</button><button id="more">…</button></div>' +
+      '<div data-desk-body><div id="l" data-record-row tabindex="-1"></div><div id="r" data-record-row tabindex="-1"></div>' +
       '<div id="row" data-record-row tabindex="-1"><button id="a">a</button><button id="b">b</button></div>' +
       '<button id="low">l</button></div></div>'
+    place('tab', 0, -30, 40)
+    place('anchor', -10, 0, 0)
     place('main', 0, 0, 40)
+    place('ask', 50, 0, 40)
+    place('more', 100, 0, 40)
     place('l', 0, 40, 90)
     place('r', 110, 40, 90)
     place('row', 0, 120, 200)
@@ -162,7 +175,14 @@ describe('pickDesk', () => {
     ['b', 'ArrowDown', 'low'],
     ['a', 'ArrowUp', 'l'],
     ['low', 'ArrowDown', false],
-    ['l', 'ArrowUp', false],
+    ['l', 'ArrowUp', 'main'],
+    ['main', 'ArrowRight', 'ask'],
+    ['main', 'ArrowLeft', false],
+    ['ask', 'ArrowRight', 'more'],
+    ['more', 'ArrowRight', false],
+    ['more', 'ArrowLeft', 'ask'],
+    ['ask', 'ArrowDown', 'l'],
+    ['main', 'ArrowUp', false],
   ])('goes from %s with %s to %s', (id, code, to) => {
     expect(from(record(), id, code)).toBe(to)
   })
@@ -172,6 +192,37 @@ describe('pickDesk', () => {
     document.getElementById('main')?.setAttribute('data-desk-main', '')
     expect(from(detail, 'l', 'ArrowUp')).toBe('main')
     expect(from(detail, 'main', 'ArrowDown')).toBe('l')
+  })
+
+  it('walks the steps of a head’s track, never entering the record at one', () => {
+    const detail = record()
+    document
+      .getElementById('main')
+      ?.insertAdjacentHTML(
+        'beforebegin',
+        '<span data-track><span id="s1" role="button" tabindex="0"></span><span id="s2" role="button" tabindex="0"></span></span>',
+      )
+    for (const [id, x] of [
+      ['s1', -60],
+      ['s2', -30],
+    ] as const)
+      (document.getElementById(id) ?? document.body).getBoundingClientRect = () => new DOMRect(x, 0, 12, 20)
+    expect(firstStop(detail)?.id).toBe('l')
+    expect(from(detail, 's1', 'ArrowRight')).toBe('s2')
+    expect(from(detail, 's2', 'ArrowRight')).toBe('main')
+    expect(from(detail, 'main', 'ArrowLeft')).toBe('s2')
+    expect(from(detail, 's2', 'ArrowDown')).toBe('l')
+    document.getElementById('main')?.remove()
+    document.getElementById('ask')?.remove()
+    document.getElementById('more')?.remove()
+    expect(from(detail, 'l', 'ArrowUp')).toBe('s2')
+  })
+
+  it('keeps → from a row out of the head', () => {
+    const detail = record()
+    const ask = document.getElementById('ask') ?? document.body
+    ask.getBoundingClientRect = () => new DOMRect(300, 40, 40, 20)
+    expect(from(detail, 'r', 'ArrowRight')).toBe(false)
   })
 
   it('takes → from a tall row to its own controls before a button of the bar under the body', () => {
@@ -221,6 +272,18 @@ describe('useDeskKeys', () => {
     expect(press({ code: 'ArrowDown' }, at('#in'))).toBe(true)
     expect(press({ code: 'KeyE' }, at('i'))).toBe(false)
     expect(press({ code: 'Slash' }, at('i'))).toBe(true)
+  })
+
+  it('leaves Esc to the open card of a track’s step', () => {
+    renderHook(() => useDeskKeys([{ code: 'Escape', run: () => run('Escape') }], true))
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<span data-track><span aria-describedby="card"><span role="button" tabindex="0"></span></span></span>',
+    )
+    expect(press({ code: 'Escape' }, at('[role="button"]'))).toBe(false)
+    at('[aria-describedby]').removeAttribute('aria-describedby')
+    expect(press({ code: 'Escape' }, at('[role="button"]'))).toBe(true)
+    expect(run.mock.calls).toEqual([['Escape']])
   })
 
   it.each([

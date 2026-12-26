@@ -132,11 +132,18 @@ func landPick(in *flow.Input, a *tracker.Ask, o *tracker.Option) error {
 }
 
 // Around is what the deputy's pass takes from outside the runner: Behind counts main's commits the running build lacks,
-// Intake that the steward takes new issues, Held that no step may start now, Limited that an approver's account may not.
+// Intake that the steward takes new issues, Here that the user is at a page and gets AnswerPause before the deputy takes an
+// ask, Held why no step may start now or "", Limited that an approver's account may not.
 type Around struct {
-	Behind       func(context.Context) (int, error)
-	Intake, Held bool
-	Limited      func(agent string) bool
+	Behind func(context.Context) (int, error)
+	Intake bool
+	Here   bool
+	Held   string
+	// Reload says Held is patrol's own reload, which leaves a held ask to the deputy.
+	Reload  bool
+	Limited func(agent string) bool
+	// Instructions are the texts of the live instructions the deputy reads; over are the ids of those that do not fit.
+	Instructions func(context.Context) (texts []string, over []int64, err error)
 	// Judge starts the run of the opened row on the prompt and returns at once.
 	Judge func(ctx context.Context, row *tracker.DeputyVerdict, prompt string)
 }
@@ -150,22 +157,38 @@ type deputyPass struct {
 	now    time.Time
 	w      tracker.Watch
 	starts []judgeStart
+	noted  map[int64]DeputyWait // the pass's waits by ask
+	dues   map[int64]int64      // when it may take the asks it pauses before
+	kept   map[int64]bool       // the listed asks, true for one still the deputy's
 }
 
 // DeputyPass settles asks by rule or verdict, retries stalled steps and tells of an idle steward; on trial it only records,
 // at off nothing. The one model it starts is an approver's run, once per ask, tree and card version.
 func (r *Runner) DeputyPass(ctx context.Context, a Around) error {
 	level, err := r.t.DeputyLevel(ctx)
-	if err != nil || level.Chosen && level.Level == 0 {
+	if err != nil {
+		r.judgeWaits.dropDues()
+
 		return err
 	}
 
-	p := deputyPass{Runner: r, level: level, around: a, now: r.now()}
+	if level.Chosen && level.Level == 0 {
+		r.judgeWaits.put(nil, nil, nil, 0)
+
+		return nil
+	}
+
+	p := deputyPass{Runner: r, level: level, around: a, now: r.now(), noted: map[int64]DeputyWait{},
+		dues: map[int64]int64{}, kept: map[int64]bool{}}
 	if p.w, err = r.t.Watch(ctx, p.now); err != nil {
+		r.judgeWaits.dropDues()
+
 		return err
 	}
 
 	for k := range p.w.Asks {
+		p.kept[p.w.Asks[k].ID] = false
+
 		if aerr := p.answer(ctx, &p.w.Asks[k]); aerr != nil {
 			r.errorf(ctx, "runner-deputy", aerr, "#%d ask %d of the deputy: %v", p.w.Asks[k].Item, p.w.Asks[k].ID, aerr)
 		}
@@ -177,7 +200,36 @@ func (r *Runner) DeputyPass(ctx context.Context, a Around) error {
 		p.starts = nil
 	}
 
+	for _, w := range r.judgeWaits.put(p.noted, p.dues, p.kept, p.now.Unix()) {
+		r.board.SayItemf(w.Item, "deputy: ask %d %s", w.Ask, w.Why)
+	}
+
 	return errors.Join(p.stalls(ctx), p.idle(ctx))
+}
+
+func (p *deputyPass) note(item, ask int64, why string) {
+	p.noted[ask] = DeputyWait{Ask: ask, Item: item, Why: why}
+}
+
+// keep leaves the ask to the deputy, which holds its push.
+func (p *deputyPass) keep(ask int64) { p.kept[ask] = true }
+
+// noteHeld notes Around.Held on a held ask, unless the user stopped its issue.
+func (p *deputyPass) noteHeld(ctx context.Context, w *tracker.WatchAsk) error {
+	if p.around.Held == "" {
+		return nil
+	}
+
+	i, err := p.t.Get(ctx, w.Item)
+	if err != nil {
+		return err
+	}
+
+	if p.runOf(ctx, &i) != tracker.RunStop {
+		p.note(w.Item, w.ID, p.around.Held)
+	}
+
+	return nil
 }
 
 // keyed is key under the pass's mode, so a trial's record never stands for an acting one.
@@ -204,8 +256,12 @@ func (p *deputyPass) tell(ctx context.Context, d *tracker.DeputyTold, outcome, w
 }
 
 // answer settles the ask or tells why it is the user's, once per ask, card version and level; a held ask, one whose lane is
-// in flight and one its approvers judge wait for the next pass.
+// in flight and one its approvers judge wait for the next pass, and one the user took is left alone.
 func (p *deputyPass) answer(ctx context.Context, w *tracker.WatchAsk) error {
+	if taken, err := p.t.Told(ctx, tracker.TakenKey(w.ID)); err != nil || taken {
+		return err
+	}
+
 	card, err := p.cardVersion(ctx, w.Item)
 	if err != nil {
 		return err
@@ -220,8 +276,13 @@ func (p *deputyPass) answer(ctx context.Context, w *tracker.WatchAsk) error {
 		return terr
 	}
 
-	if wait, jerr := p.judging(ctx, w.ID, card); jerr != nil || wait {
+	switch wait, jerr := p.judging(ctx, w.ID, card); {
+	case jerr != nil:
 		return jerr
+	case wait:
+		p.keep(w.ID)
+
+		return nil
 	}
 
 	p.mu.Lock()
@@ -245,7 +306,14 @@ func (p *deputyPass) answer(ctx context.Context, w *tracker.WatchAsk) error {
 	err = p.settle(ctx, w.ID, card, told)
 
 	switch {
-	case errors.Is(err, tracker.ErrDeputyHeld), errors.Is(err, ErrFlight), errors.Is(err, tracker.ErrState):
+	case errors.Is(err, tracker.ErrDeputyHeld):
+		return p.noteHeld(ctx, w)
+	case errors.Is(err, ErrFlight):
+		p.note(w.Item, w.ID, "")
+		p.keep(w.ID)
+
+		return nil
+	case errors.Is(err, tracker.ErrState):
 		return nil
 	case errors.Is(err, deputy.ErrUser), errors.Is(err, tracker.ErrDeputy):
 		return p.tell(ctx, told, tracker.ToldLeft, err.Error())
@@ -254,8 +322,8 @@ func (p *deputyPass) answer(ctx context.Context, w *tracker.WatchAsk) error {
 	return err
 }
 
-// settle answers the ask by rule or on its approvers' verdicts, has them judge it, or stores told in its place; under
-// r.mu.
+// settle answers the ask by rule or on its approvers' verdicts, has them judge it, pauses for a user who is here, or
+// stores told in its place; under r.mu.
 func (p *deputyPass) settle(ctx context.Context, ask, card int64, told *tracker.DeputyTold) error {
 	in, a, err := p.deputyInput(ctx, ask)
 	if err != nil {
@@ -298,6 +366,11 @@ func (p *deputyPass) settle(ctx context.Context, ask, card int64, told *tracker.
 	case deputy.ToldJudge:
 		return p.judge(ctx, in, a, &rule, by, &option, facts, card)
 	case tracker.ToldDid:
+		if p.pause(a) {
+			p.keep(a.ID)
+
+			return nil
+		}
 	default:
 		return p.tell(ctx, told, outcome, why)
 	}
@@ -432,7 +505,7 @@ func (p *deputyPass) stood(ctx context.Context, i *tracker.Item) (*deputy.Stall,
 		return nil, err
 	}
 
-	held := hold != nil || p.around.Held || p.flightsHeld() || p.lands.ReloadPending() || p.holds(ctx, i)
+	held := hold != nil || p.around.Held != "" || p.flightsHeld() || p.holds(ctx, i)
 
 	return &deputy.Stall{Now: p.now, Since: time.Unix(max(since, i.Updated, d.At, retried), 0), Launch: true, Held: held,
 		Reason: d.Reason}, nil

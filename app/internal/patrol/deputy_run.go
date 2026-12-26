@@ -9,6 +9,7 @@ import (
 	"patrol/internal/claude"
 	"patrol/internal/deputy"
 	"patrol/internal/expert"
+	"patrol/internal/instruction"
 	"patrol/internal/issueflow"
 	"patrol/internal/journal"
 	"patrol/internal/session"
@@ -79,7 +80,7 @@ func (p *Patrol) endJudge(ctx context.Context, row *tracker.DeputyVerdict, out *
 	j := p.judgement(row, out)
 
 	ended, err := p.tracker.EndVerdict(ctx, row.ID, &tracker.VerdictEnd{Result: j.Result, Pick: j.Key, Action: j.Action, Note: j.Text,
-		Decides: j.Decides, Reason: j.Reason, Why: j.Why, Facts: j.Facts, Tokens: int64(out.Tokens)})
+		Decides: j.Decides, Reason: j.Reason, Why: j.Why, Facts: j.Facts, Tokens: int64(out.Tokens), Model: out.Model})
 	if err != nil || !ended {
 		return err
 	}
@@ -172,6 +173,26 @@ func (p *Patrol) recoverJudge(ctx context.Context, row *tracker.DeputyVerdict) e
 	out.End = end
 
 	return p.endJudge(ctx, row, &out)
+}
+
+// deputyInstructions are the texts of the live instructions the deputy reads, and the ids of the live ones past the limit.
+func (p *Patrol) deputyInstructions(ctx context.Context) (texts []string, over []int64, err error) {
+	if p.instructions == nil {
+		return nil, nil, nil
+	}
+
+	list, over, err := p.instructions.For(ctx, &instruction.Reader{Agent: deputy.Self})
+	if err != nil {
+		return nil, nil, fmt.Errorf("instructions of the deputy: %w", err)
+	}
+
+	for k := range list {
+		if list[k].Live() {
+			texts = append(texts, list[k].Text)
+		}
+	}
+
+	return texts, over, nil
 }
 
 // judgeLimited says an approver's account takes no session now.

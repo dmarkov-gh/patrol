@@ -1,6 +1,7 @@
 package areabrief
 
 import (
+	"cmp"
 	_ "embed"
 	"fmt"
 	"strings"
@@ -8,7 +9,6 @@ import (
 	"patrol/internal/agents"
 	"patrol/internal/area"
 	"patrol/internal/bus"
-	"patrol/internal/config"
 	"patrol/internal/expert"
 	"patrol/internal/features"
 	"patrol/internal/flow"
@@ -139,11 +139,11 @@ func MechanicMessage() string {
 }
 
 // RenovatorDeep is the renovator's finding rules.
-func RenovatorDeep() string {
+func RenovatorDeep(man *features.Manifest) string {
 	return "Write each idea into a plan, then file its new items by the plan rules, each also with " + issueKind() +
 		" and `title` one imperative line. A filed issue goes to work after its groom without the user's approval, so file it " +
 		"with no `approve`; a real choice for the user goes into `asks`. File nothing an open issue below covers.\n" +
-		SettingsRule() + AsksRule +
+		SettingsRule(man, agents.RulesRenovator) + AsksRule +
 		"- `result`: `findings` when you return any of these, else `clean`; `report` one line on what you checked and filed.\n"
 }
 
@@ -160,10 +160,18 @@ func issueKind() string {
 }
 
 func findingTail() string {
-	return "covers it; if one does, say so in `report`. Scope: one issue per file or code path.\n" +
-		"- `issues`: a change to this repo; " + issueKind() + ", `title` one imperative line, `body` what happened, where " +
+	return "covers it; if one does, say so in `report`. Scope: one issue per file or code path.\n" + issuesRule()
+}
+
+func issuesRule() string {
+	return "- `issues`: a change to this repo; " + issueKind() + ", `title` one imperative line, `body` what happened, where " +
 		"it shows with `path:line`, and what done looks like, both in your session's language; `level` its queue level only " +
 		"as an instruction you read says, else leave it: the steward sets or changes it."
+}
+
+// LeaderIssuesRule is the `issues` rule of a leader's chat, whose LeaderRules hold no finding rules.
+func LeaderIssuesRule() string {
+	return issuesRule() + refusalsRule + "\n"
 }
 
 // InstructionRules is the instructions rule with a line per target of the agent, its id, `repos` and what it does; empty
@@ -185,7 +193,7 @@ func InstructionRules(targets []features.Target) string {
 }
 
 // Findings is the finding rules after head, the instructions rule only for an agent with targets to propose into.
-func Findings(head string, a *area.Area, targets []features.Target) string {
+func Findings(man *features.Manifest, head string, a *area.Area, targets []features.Target) string {
 	rule := InstructionRules(targets)
 
 	refusals, asks := refusalsRule, AsksRule
@@ -193,21 +201,55 @@ func Findings(head string, a *area.Area, targets []features.Target) string {
 		refusals, asks = "", designerAsksRule
 	}
 
-	return head + findingTail() + refusals + "\n" + AutomationRule + rule + SettingsRule() + asks + resultRule
+	return head + findingTail() + refusals + "\n" + AutomationRule + rule + SettingsRule(man, a.Agent) + asks + resultRule
 }
 
-// SettingsRule is the rule of the `settings` block, its keys from the allowlist.
-func SettingsRule() string {
-	keys := config.Allowed()
-	names := make([]string, len(keys))
+// settingsOwner takes the settings of the features without an Expert.
+const settingsOwner = "treasurer"
 
-	for i, k := range keys {
-		names[i] = k.Key
+// SettingsRule is the rule of the `settings` block with the keys of the agent's features, each with its doc; empty for
+// an agent without one.
+func SettingsRule(man *features.Manifest, agent string) string {
+	var (
+		docs []string
+		keys = map[string][]string{}
+	)
+
+	for _, k := range man.Settings() {
+		if cmp.Or(man.ExpertOf(k.Feature), settingsOwner) != agent {
+			continue
+		}
+
+		if keys[k.Doc] == nil {
+			docs = append(docs, k.Doc)
+		}
+
+		keys[k.Doc] = append(keys[k.Doc], "`"+k.Key+"`")
 	}
 
-	return "- `settings`: a better value of a `config.yml` setting, never an issue: `key` one of " + strings.Join(names, ", ") +
-		"; `value` above 0; `why`, `reading` (the command and its figure), `expect` (the gain) and `risk`, one short line each; " +
-		"`read_after` a Go duration like `24h`. patrol writes the file and the user decides.\n"
+	if len(docs) == 0 {
+		return ""
+	}
+
+	measure := "; measure with `scripts/patrol machine --since 24h` and `scripts/patrol checks wall`"
+	if agent == agents.RulesDesigner {
+		measure = " and take the figure from what you can read"
+	}
+
+	var b strings.Builder
+
+	b.WriteString("- `settings`: better values of your features' `config.yml` settings, never an issue. Propose in one answer " +
+		"all the changes your figures support, when the Mac is overloaded, checks or tasks are slow, or headroom is unused. " +
+		"Compare `config.yml` with `config.example.yml`" + measure + ". `key` one of those below; `value` a number or " +
+		"duration above 0, or `true` or `false`; `why`, `reading` (the command and its figure), `expect` (the gain) and " +
+		"`risk`, one short line each; `read_after` a Go duration like `24h`. patrol writes the file and the user decides " +
+		"each.\n")
+
+	for _, d := range docs {
+		fmt.Fprintf(&b, "  - %s: %s\n", strings.Join(keys[d], ", "), d)
+	}
+
+	return b.String()
 }
 
 // AreaReader is the reader of an area run of kind run, over every repo.
@@ -216,14 +258,14 @@ func AreaReader(a *area.Area, run string) *instruction.Reader {
 }
 
 // RuleSet is the rules, the finding rules and the message-run rules the agent's prompt opens with.
-func RuleSet(a *area.Area, targets []features.Target) (rules, finding, message string) {
-	rules, finding, message = AreaRules, Findings(FindingHead+FindingFind, a, targets), MessageRules()
+func RuleSet(man *features.Manifest, a *area.Area, targets []features.Target) (rules, finding, message string) {
+	rules, finding, message = AreaRules, Findings(man, FindingHead+FindingFind, a, targets), MessageRules()
 
 	switch a.Rules {
 	case agents.RulesDesigner:
-		rules, finding, message = DesignerRules, Findings(FindingHead, a, targets), QuietMessage(designerAsksRule)
+		rules, finding, message = DesignerRules, Findings(man, FindingHead, a, targets), QuietMessage(designerAsksRule)
 	case agents.RulesRenovator:
-		rules, finding, message = RenovatorRules, RenovatorDeep(), RenovatorMessage()
+		rules, finding, message = RenovatorRules, RenovatorDeep(man), RenovatorMessage()
 	}
 
 	if a.Agent == Mechanic {

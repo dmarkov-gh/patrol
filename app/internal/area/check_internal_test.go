@@ -160,8 +160,6 @@ func TestAddItemCheckRefusesBadDelayAndDuplicate(t *testing.T) {
 		"an agent with no area role":  {tracker.RoleCoder, &tracker.StepAsk{Text: "x", Bind: tracker.BindAfterLand}, false},
 		"no text":                     {tracker.RoleSteward, &tracker.StepAsk{Bind: tracker.BindAfterLand}, false},
 		"on a before bind":            {tracker.RoleSteward, onCheck("before:code", "remote.refused", "", ""), false},
-		"an unpublished kind":         {tracker.RoleSteward, onCheck(tracker.BindAfterLand, "remote.nope", "", ""), false},
-		"an unknown match key":        {tracker.RoleSteward, onCheck(tracker.BindAfterLand, "remote.refused", "nope", ""), false},
 	} {
 		_, err := r.AddItemCheck(t.Context(), 5, 0, c.agent, c.a)
 		if err == nil || errors.Is(err, ErrDuplicateAsk) != c.dup {
@@ -416,6 +414,57 @@ func TestCheckOnEventKeepsFallbackDelay(t *testing.T) {
 	*now = due + 60
 	if got := refuse(t, r, "origin"); got != due {
 		t.Errorf("due %d after an event past it, want %d", got, due)
+	}
+}
+
+func TestCheckOnUnpublishedEvent(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ kind, key, delay, want string }{
+		"an unpublished kind":  {"remote.added", "", "", unpublishedDelay},
+		"an unknown match key": {"remote.refused", "added", "", unpublishedDelay},
+		"a set delay":          {"remote.added", "", "1h", "1h"},
+		"a published kind":     {"remote.refused", "reason", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, now := clocked(t)
+			r.Published = refusals
+			itemAt(t, r, 5, tracker.StateLanded)
+
+			a := onCheck(tracker.BindAfterLand, c.kind, c.key, c.delay)
+			checkOK(t, r.CheckStepAsk(t.Context(), 5, tracker.RoleSteward, a, false))
+			mustCheck(t, r, 5, a)
+			checkOK(t, r.ArmLanded(t.Context(), 5))
+
+			delay, err := parseDelay(c.want)
+			checkOK(t, err)
+
+			fallback := int64(0)
+			if c.want != "" {
+				fallback = *now + int64(delay/time.Second)
+			}
+
+			if got := openChecks(t, r)[0]; got.Delay != c.want || got.Due != fallback {
+				t.Fatalf("armed: delay %q due %d, want %q and %d", got.Delay, got.Due, c.want, fallback)
+			}
+
+			key := c.key
+			if key == "" {
+				key = "reason"
+			}
+
+			*now += 60
+			_, err = r.DB.ExecContext(t.Context(), `INSERT INTO event (at, kind, actor, payload)
+				VALUES (?, ?, '', json_object(?, 'origin'))`, *now, c.kind, key)
+			checkOK(t, err)
+			checkOK(t, r.Bus().Deliver(t.Context()))
+
+			if due := openChecks(t, r)[0].Due; due != *now {
+				t.Errorf("due %d after the event, want %d", due, *now)
+			}
+		})
 	}
 }
 
@@ -1352,6 +1401,12 @@ func TestCheckMessageNamesTheDesignerCall(t *testing.T) {
 
 		if got := strings.Contains(msgs[0].Body, call); got != tc.want {
 			t.Errorf("%s %s: names the designer call %v, want %v: %q", tc.agent, tc.bind, got, tc.want, msgs[0].Body)
+		}
+
+		for _, read := range []string{"record rows job_run --where job=", "record rows|show", "patrol log --level warn"} {
+			if got := strings.Contains(msgs[0].Body, read); got != tc.want {
+				t.Errorf("%s %s: names %q %v, want %v: %q", tc.agent, tc.bind, read, got, tc.want, msgs[0].Body)
+			}
 		}
 	}
 }

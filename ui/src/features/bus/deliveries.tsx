@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 
 import {
   Actions,
+  actMenu,
   Age,
   AgentList,
   asCall,
@@ -20,6 +21,7 @@ import {
   href,
   isUnbound,
   ListDetail,
+  type ListDesk,
   members,
   Menu,
   MENU_BTN,
@@ -31,6 +33,7 @@ import {
   PICKED,
   PickHint,
   Reason,
+  recordKey,
   RecordLink,
   recordHref,
   RecordPane,
@@ -44,10 +47,12 @@ import {
   useAnchorFlash,
   useCopied,
   useInListDetail,
+  useListDesk,
   usePageClock,
   usePanel,
   usePick,
   usePickHref,
+  usePickRow,
   useTick,
   useWindow,
   type Act,
@@ -120,8 +125,23 @@ function causeKind(c: DeliveryCause): string {
   return c.kind === 'step' ? 'item_step' : c.kind
 }
 
+// The face of a row's Cancel. In a desk its key shows while the row, a `group/pick`, has the focus, in a place kept for it.
+export function cancelFace(desk?: boolean): { label: ReactNode; className?: string } {
+  const cap = desk && recordKey('x')
+  if (!cap) return { label: 'Cancel' }
+  return {
+    label: (
+      <>
+        <span className="invisible absolute left-2 inline-flex group-focus-within/pick:visible">{cap}</span>
+        Cancel
+      </>
+    ),
+    className: 'px-9',
+  }
+}
+
 // The row's one button by state, and the rest of its actions, all in one list for the ⋯ menu to repeat.
-function rowActions(d: DeliveryRow): Act[] {
+function rowActions(d: DeliveryRow, desk?: boolean): Act[] {
   const id = d.id
   const open = OPEN_STATES.includes(d.state)
   const mine = !NO_ACTIONS.includes(d.kind)
@@ -137,10 +157,8 @@ function rowActions(d: DeliveryRow): Act[] {
   }
   const withButton = (a: Act, title: string): Act => {
     const call = asCall(a.cmd, a.args)
-    return {
-      ...a,
-      button: call && <Cmd {...call} track={false} label={a.label} icon={a.icon} title={title} />,
-    }
+    const face = a.label === cancel.label ? cancelFace(desk) : { label: a.label }
+    return { ...a, button: call && <Cmd {...call} {...face} track={false} icon={a.icon} title={title} /> }
   }
   if (d.state === 'failed')
     return [
@@ -214,16 +232,89 @@ const CONVERSATION_TIPS: Record<string, string> = {
   closed: 'The conversation was closed without an answer',
 }
 
+// A row's drawn actions, marked in a desk, whose Space menu has them already.
+export function RowActs({ acts }: { acts: Act[] }) {
+  const desk = useListDesk()
+  const drawn = <Actions acts={acts} />
+  if (!desk) return drawn
+  return (
+    <span data-row-acts="" className="contents">
+      {drawn}
+    </span>
+  )
+}
+
+// A row beside the open record of a desk, its Cancel named while the row is the picked or focused one.
+export function ShortRow({
+  title,
+  text,
+  foot,
+  cancels,
+  picked,
+}: {
+  title: ReactNode
+  text: ReactNode
+  foot: ReactNode
+  cancels: boolean
+  picked: boolean
+}) {
+  return (
+    <div className="flex flex-col gap-0.5 px-3 py-2">
+      <div className="truncate text-12h font-medium">{title}</div>
+      <div className="truncate text-12 text-mute">{text}</div>
+      <div className="flex min-w-0 items-center gap-2 text-meta text-mute">
+        {foot}
+        {cancels && (
+          <span
+            className={clsx(
+              'ml-auto flex-none items-center gap-1 rounded-md border border-line bg-panel px-1.5 text-fg',
+              picked ? 'inline-flex' : 'hidden group-focus-within/pick:inline-flex',
+            )}
+          >
+            {recordKey('x')} Cancel
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function DeliveryLine({ d }: { d: DeliveryRow }) {
   const tone = stateTone(d)
   const read = isRun(d)
   const table = d.source === 'step' ? 'item_step' : 'area_run'
   const open = OPEN_STATES.includes(d.state)
   const inList = useInListDetail()
+  const desk = useListDesk()
+  const acts = read ? [] : rowActions(d, !!desk)
+  const row = usePickRow(anchorOf(d), actMenu(acts))
   const picked = usePick(anchorOf(d))
   const to = usePickHref(anchorOf(d), recordHref(read ? table : 'delivery', d.id))
   const now = usePageClock()
-  const line = (
+  const text = <Blocks blocks={d.blocks} fallback={d.body} time={false} />
+  const short = desk?.beside && (
+    <ShortRow
+      picked={picked}
+      cancels={acts.some(a => a.cmd === 'delivery-cancel')}
+      title={
+        <>
+          {d.sender} <span className="font-normal text-mute">→</span> {d.recipient}
+          {d.channel && <span className="font-normal text-mute"> · {d.channel}</span>}
+        </>
+      }
+      text={d.body}
+      foot={
+        <>
+          <span className="truncate">
+            <ToneText tone={tone}>{d.state}</ToneText>
+            {d.held && <span title={d.held}> · waits for limit</span>}
+          </span>
+          <span className="flex-none font-mono">{read ? `${d.source} ${d.id}` : 'D' + d.id}</span>
+        </>
+      }
+    />
+  )
+  const line = short || (
     <PatrolRow
       id={anchorOf(d)}
       className={inList ? 'border-t-0!' : undefined}
@@ -252,17 +343,18 @@ function DeliveryLine({ d }: { d: DeliveryRow }) {
                 {d.conversation}
               </span>
             )}
+            {d.held && (
+              <span className="block" title={d.held}>
+                waits for limit
+              </span>
+            )}
           </span>
-          <div className="flex items-center gap-1.5">
-            {read ? <StopOnly d={d} /> : <Actions acts={rowActions(d)} />}
-          </div>
+          <div className="flex items-center gap-1.5">{read ? <StopOnly d={d} /> : <RowActs acts={acts} />}</div>
         </>
       }
     >
       <div className="text-12 break-words text-mute" title={d.body}>
-        <Fold>
-          <Blocks blocks={d.blocks} fallback={d.body} time={false} />
-        </Fold>
+        {desk ? <div className="line-clamp-2">{text}</div> : <Fold>{text}</Fold>}
       </div>
       {d.log && <LogPath path={d.log} />}
       <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-meta text-mute">
@@ -319,8 +411,9 @@ function DeliveryLine({ d }: { d: DeliveryRow }) {
   if (!inList) return line
   return (
     <div
-      data-pick={anchorOf(d)}
-      className={clsx('cursor-pointer border-t border-line first:border-t-0', picked && PICKED)}
+      {...row}
+      id={short ? anchorOf(d) : undefined}
+      className={clsx('group/pick cursor-pointer border-t border-line first:border-t-0', picked && PICKED)}
     >
       {line}
     </div>
@@ -434,8 +527,8 @@ const num = (n: number, word: string, tone?: Tone) =>
   n > 0 && (tone ? <span className={clsx('t-' + tone, 'tone tabular-nums')}>{`${n} ${word}`}</span> : `${n} ${word}`)
 
 // The Deliveries page of bus: the open deliveries, item steps and area runs and, with Settled on, those that ended in the
-// last day; `member` narrows them to that member from the start.
-export function DeliveriesPage({ member = '' }: { member?: string }) {
+// last day; `member` narrows them to that member from the start. With `desk` the list Patrol's desk draws in its record.
+export function DeliveriesPage({ member = '', desk }: { member?: string; desk?: ListDesk }) {
   const panel = usePanel()
   const [who, setWho] = useState(member)
   const [kind, setKind] = useState(ALL)
@@ -461,6 +554,65 @@ export function DeliveriesPage({ member = '' }: { member?: string }) {
   const counts = win.first?.counts
   const loaded = !!win.first
   const roles = [...new Set([...members().map(m => m.role), ...(member ? [member] : [])])].sort()
+  const filters = (
+    <>
+      <Menu
+        title="Member"
+        labelled
+        align="start"
+        triggerClass={clsx(MENU_BTN, 'w-40')}
+        trigger={<MenuLabel name="Member" value={who || 'All'} />}
+        items={[]}
+        panel={close => (
+          <AgentList
+            items={['', ...roles]}
+            picked={who}
+            onPick={a => {
+              setWho(a === who ? '' : a)
+              close()
+            }}
+          />
+        )}
+      />
+      <FilterMenu name="Kind" value={kind} options={KINDS} onPick={setKind} />
+      <FilterMenu name="State" value={state} options={STATES} onPick={setState} />
+      <button
+        type="button"
+        aria-pressed={settled}
+        onClick={() => setSettled(!settled)}
+        title="Also the deliveries that ended in the last day"
+        className={clsx(headBtn, headPressed)}
+      >
+        Settled
+      </button>
+    </>
+  )
+  const body = (
+    <>
+      <DeliveriesAnchor {...anchorProps} />
+      <div className={clsx('flex flex-col', !panel && !desk && 'card overflow-hidden')}>
+        <DeliveriesBody
+          data={loaded ? win.entries : null}
+          err={win.err}
+          empty="No delivery matches."
+          more={<ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />}
+        />
+      </div>
+    </>
+  )
+  const drawn = loaded || !!win.err
+  if (desk)
+    return (
+      <>
+        <div className="flex flex-none items-start gap-2 px-3 pb-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{filters}</div>
+          {desk.end}
+        </div>
+        <ListDetail detail={deliveryDetail} desk={desk} route={pageRoute('deliveries', ...(member ? [member] : []))}>
+          {drawn ? body : <Skeleton />}
+        </ListDetail>
+      </>
+    )
   return (
     <div id="patrol-deliveries" className="flex min-w-0 flex-col">
       <PageHead
@@ -481,51 +633,9 @@ export function DeliveriesPage({ member = '' }: { member?: string }) {
       />
       <div className="flex min-w-0 flex-col gap-3">
         <div data-sub-block="Filters" className="flex min-w-0 flex-wrap items-center gap-2">
-          <Menu
-            title="Member"
-            labelled
-            align="start"
-            triggerClass={clsx(MENU_BTN, 'w-40')}
-            trigger={<MenuLabel name="Member" value={who || 'All'} />}
-            items={[]}
-            panel={close => (
-              <AgentList
-                items={['', ...roles]}
-                picked={who}
-                onPick={a => {
-                  setWho(a === who ? '' : a)
-                  close()
-                }}
-              />
-            )}
-          />
-          <FilterMenu name="Kind" value={kind} options={KINDS} onPick={setKind} />
-          <FilterMenu name="State" value={state} options={STATES} onPick={setState} />
-          <button
-            type="button"
-            aria-pressed={settled}
-            onClick={() => setSettled(!settled)}
-            title="Also the deliveries that ended in the last day"
-            className={clsx(headBtn, headPressed)}
-          >
-            Settled
-          </button>
+          {filters}
         </div>
-        {loaded || win.err ? (
-          <ListDetail detail={deliveryDetail}>
-            <DeliveriesAnchor {...anchorProps} />
-            <div className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
-              <DeliveriesBody
-                data={loaded ? win.entries : null}
-                err={win.err}
-                empty="No delivery matches."
-                more={<ShowMore hidden={win.hidden} busy={win.busy} onShow={win.more} />}
-              />
-            </div>
-          </ListDetail>
-        ) : (
-          <Skeleton />
-        )}
+        {drawn ? <ListDetail detail={deliveryDetail}>{body}</ListDetail> : <Skeleton />}
       </div>
     </div>
   )

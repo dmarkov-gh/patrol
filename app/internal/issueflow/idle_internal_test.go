@@ -87,7 +87,7 @@ func TestIdleLogNamesSlotWait(t *testing.T) {
 
 	r, f, _ := newRunner(t)
 	lines, later := idleLines(r)
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 
 	busy := takeLane(t, r)
 	st, err := r.t.StartStep(t.Context(), busy, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
@@ -128,7 +128,7 @@ func TestIdleLogNamesKeptSlot(t *testing.T) {
 
 	r, f, _ := newRunner(t)
 	lines, later := idleLines(r)
-	r.KindSlots[tracker.KindIssue] = 3
+	r.Running().Slots[tracker.KindIssue] = 3
 
 	busy := takeLane(t, r)
 	st, err := r.t.StartStep(t.Context(), busy, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})

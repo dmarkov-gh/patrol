@@ -837,6 +837,42 @@ func TestReleaseDepsReportsCycle(t *testing.T) {
 	requireState(t, s, head, StateGroomed)
 }
 
+func TestReleaseDepsIdleWritesNothing(t *testing.T) {
+	t.Parallel()
+
+	p := &paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")}
+	db, err := storetest.Open(t, p)
+	noErr(t, err)
+	ro, err := storetest.OpenRead(t, p)
+	noErr(t, err)
+
+	s := New(db)
+	s.OnReadDB(ro)
+
+	dead := file(t, s, "dead")
+	onDead := waiterOn(t, s, dead)
+	noErr(t, s.SetState(t.Context(), dead, RolePatrol, StateWontfix, Waiting{}))
+	noErr(t, s.SetNotice(t.Context(), NoticeTold, onDead, "stuck"))
+
+	// The writer's one connection is held: a write transaction would time out.
+	writer, err := db.Conn(t.Context())
+	noErr(t, err)
+
+	defer func() { _ = writer.Close() }()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	blocked, err := s.ReleaseDeps(ctx)
+	noErr(t, err)
+
+	if want := []Blocked{{ID: onDead, Dep: dead, State: StateWontfix}}; !slices.Equal(blocked, want) {
+		t.Fatalf("blocked %v, want %v", blocked, want)
+	}
+
+	noErr(t, s.SetNotice(ctx, NoticeTold, onDead, "stuck"))
+}
+
 // finish takes a new issue to done.
 func finish(t *testing.T, s *Store, id int64) {
 	t.Helper()
@@ -9632,7 +9668,7 @@ func TestBriefAcceptedListsShipAccepts(t *testing.T) {
 	brief, err := s.Brief(ctx, id, RoleReviewer)
 	noErr(t, err)
 
-	if !strings.Contains(brief, "accepted by the user at Ship; not blockers") || !strings.Contains(brief, "a.go:4 — read once") ||
+	if !strings.Contains(brief, "accepted by the user; not blockers") || !strings.Contains(brief, "a.go:4 — read once") ||
 		strings.Contains(brief, "rename") {
 		t.Errorf("reviewer brief:\n%s", brief)
 	}

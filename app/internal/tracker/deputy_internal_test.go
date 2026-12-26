@@ -293,11 +293,32 @@ func TestVerdictRows(t *testing.T) {
 		t.Errorf("open runs %+v, %v, want sage's", open, oerr)
 	}
 
-	if got := verdictEvents(t, s); len(got) != 4 || slices.ContainsFunc(got, func(p string) bool {
+	if got := verdictEvents(t, s); len(got) != 5 || !strings.Contains(got[2], `"freed"`) || slices.ContainsFunc(got, func(p string) bool {
 		return strings.Contains(p, "result") || strings.Contains(p, "pick") || strings.Contains(p, "reason")
 	}) {
-		t.Errorf("events %q, want three rows asked and one ended with no verdict in them", got)
+		t.Errorf("events %q, want three rows asked, one freed and one ended with no verdict in them", got)
 	}
+}
+
+func TestDeputyOwnVerdict(t *testing.T) {
+	t.Parallel()
+
+	s, ctx := newStore(t), t.Context()
+	item := watchWorking(t, s, "lands")
+	ask := watchAsk(t, s, item, "land it?")
+	opened := openedVerdicts(t, s, []DeputyVerdict{verdictOf(item, ask, AuthorDeputy)}, 1)
+
+	_, err := s.EndVerdict(ctx, opened[0].ID, &VerdictEnd{Result: "passed", Pick: "a", Model: "opus"})
+	noErr(t, err)
+
+	if rows, verr := s.Verdicts(ctx, ask); verr != nil || len(rows) != 1 || rows[0].Model != "opus" {
+		t.Fatalf("rows %+v, %v, want the deputy's with its model", rows, verr)
+	}
+
+	noErr(t, s.SetDeputyLevel(ctx, DeputyLevelMax))
+
+	_, err = s.AnswerDeputy(ctx, ask, &DeputyAnswer{Key: "a", Tree: "t1", Basis: []string{AuthorDeputy}, Level: DeputyLevelMax})
+	noErr(t, err)
 }
 
 func TestVerdictComparedWithAnswer(t *testing.T) {
@@ -406,6 +427,57 @@ func TestVerdictComparedWithAnswer(t *testing.T) {
 	}
 }
 
+func TestTakeAsk(t *testing.T) {
+	t.Parallel()
+
+	s, ctx := newStore(t), t.Context()
+	item := watchWorking(t, s, "lands")
+	ask := watchAsk(t, s, item, "land it?")
+
+	noErr(t, s.SetDeputyLevel(ctx, 2))
+
+	run := openedVerdicts(t, s, []DeputyVerdict{verdictOf(item, ask, "guard")}, 1)[0]
+
+	for range 2 {
+		noErr(t, s.TakeAsk(ctx, ask))
+	}
+
+	if n := toldRows(t, s); n != 1 {
+		t.Errorf("%d told rows after two takes, want 1", n)
+	}
+
+	if taken, err := s.TakenAsks(ctx, []int64{ask, ask + 1}); err != nil || len(taken) != 1 || !taken[ask] {
+		t.Errorf("taken %v, %v, want ask %d", taken, err, ask)
+	}
+
+	ended, err := s.EndVerdict(ctx, run.ID, &passedVerdict)
+	noErr(t, err)
+
+	if rows, verr := s.Verdicts(ctx, ask); verr != nil || !ended || rows[0].Pick != passedVerdict.Pick {
+		t.Errorf("rows %+v, %v, want the verdict of the run stored", rows, verr)
+	}
+
+	openedVerdicts(t, s, []DeputyVerdict{verdictOf(item, ask, RoleSage)}, 0)
+
+	for _, by := range []string{"guard", BasisRule} {
+		_, err = s.AnswerDeputy(ctx, ask, &DeputyAnswer{Key: "a", Tree: "t1", Basis: []string{by}, Level: 1})
+		if a, aerr := s.AskByID(ctx, ask); !errors.Is(err, ErrDeputy) || aerr != nil || a.Answered != 0 {
+			t.Errorf("an answer on %s: %v, ask %+v, %v; want ErrDeputy and the ask open", by, err, a, aerr)
+		}
+	}
+
+	_, err = s.Answer(ctx, ask, "a", "")
+	noErr(t, err)
+
+	if err = s.TakeAsk(ctx, ask); !errors.Is(err, ErrState) {
+		t.Errorf("a take of an answered ask: %v, want ErrState", err)
+	}
+
+	if err = s.TakeAsk(ctx, ask+100); !errors.Is(err, ErrNoAsk) {
+		t.Errorf("a take of an unknown ask: %v, want ErrNoAsk", err)
+	}
+}
+
 func TestDeputyStateSurvivesReopen(t *testing.T) {
 	t.Parallel()
 
@@ -423,34 +495,25 @@ func TestDeputyStateSurvivesReopen(t *testing.T) {
 	item := watchWorking(t, s, "kept")
 	told := stallTold(item)
 
-	ended, err := s.AddDeputyStanding(ctx, "ended one")
-	noErr(t, err)
-	noErr(t, s.EndDeputyStanding(ctx, ended))
-
-	stands, err := s.AddDeputyStanding(ctx, "small lands go")
-	noErr(t, err)
-
 	if ok, terr := s.Tell(ctx, told); terr != nil || !ok {
 		t.Fatalf("tell: %t, %v", ok, terr)
 	}
 
+	ask := watchAsk(t, s, item, "land it?")
+	noErr(t, s.TakeAsk(ctx, ask))
 	noErr(t, s.db.Close())
 
 	s = open()
 
-	if got, gerr := s.DeputyStanding(ctx); gerr != nil || len(got) != 1 || got[0].ID != stands || got[0].Decision != "small lands go" {
-		t.Errorf("standing decisions %+v, %v", got, gerr)
+	if taken, terr := s.TakenAsks(ctx, []int64{ask}); terr != nil || !taken[ask] {
+		t.Errorf("the take: %v, %v", taken, terr)
 	}
 
 	if ok, terr := s.Told(ctx, told.Key); terr != nil || !ok {
 		t.Errorf("the told key: %t, %v", ok, terr)
 	}
 
-	if ok, terr := s.Tell(ctx, told); terr != nil || ok || toldRows(t, s) != 1 {
+	if ok, terr := s.Tell(ctx, told); terr != nil || ok || toldRows(t, s) != 2 {
 		t.Errorf("tell again: %t, %v, %d rows", ok, terr, toldRows(t, s))
-	}
-
-	if eerr := s.EndDeputyStanding(ctx, ended); !errors.Is(eerr, ErrInvalid) {
-		t.Errorf("ending a standing decision that is not open: %v, want ErrInvalid", eerr)
 	}
 }

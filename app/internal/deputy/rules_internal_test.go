@@ -59,11 +59,9 @@ func TestDecide(t *testing.T) {
 		"a small groom's Rework":         {ask(flow.AskGroom, tracker.ActReply), 1, []string{Steward}},
 		"a large groom":                  {with(ask(flow.AskGroom, tracker.ActApprove), func(f *Facts) { f.Size = tracker.SizeL }), 2, []string{Steward}},
 		"a step's question":              {ask(AskQuestion, tracker.ActReply), 2, []string{Steward}},
-		"a mockup":                       {ask(flow.AskMockup, tracker.ActApprove), 3, []string{Sage}},
-		"a mockup's Rework":              {ask(flow.AskMockup, tracker.ActReply), 3, []string{Sage}},
+		"a mockup":                       {ask(flow.AskMockup, tracker.ActApprove), 3, []string{Self}},
+		"a mockup's Rework":              {ask(flow.AskMockup, tracker.ActReply), 3, []string{Self}},
 		"the round cap":                  {ask(flow.AskCap, tracker.ActContinue), 3, []string{Sage}},
-		"a plan's wontfix":               {ask(flow.AskWontfix, tracker.ActReply), 3, []string{Sage}},
-		"a triage's wontfix":             {ask(flow.AskTriage, tracker.ActReply), 3, []string{Sage}},
 		"a stuck issue":                  {ask(AskStuck, tracker.ActReply), 3, []string{Sage}},
 		"a plain land":                   {landOf([]string{"ui/src/a.ts", "docs/a.md"}), 1, nil},
 		"a read of os.Args":              {landOf([]string{args.Path}, args), 1, nil},
@@ -92,6 +90,8 @@ func TestDecide(t *testing.T) {
 		"a step's prompt":                {landOf([]string{"app/internal/issueflow/prompt.go"}), 2, []string{Guard}},
 		"the area checks":                {landOf([]string{"app/internal/area/check.go"}), 2, []string{Guard}},
 		"the architecture doc":           {landOf([]string{"docs/Architecture.md"}), 2, []string{Guard}},
+		"an instruction's states":        {landOf([]string{"app/internal/instruction/instruction.go"}), 2, []string{Guard}},
+		"an instruction's readers":       {landOf([]string{"app/internal/instruction/target.go"}), 2, []string{Guard}},
 		"an agent's own approval":        {with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Approvals = []tracker.Approval{{Bind: tracker.BindBeforeLand, By: Guard}} }), 1, nil},
 		"the user's other approval":      {with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Approvals = []tracker.Approval{{Bind: "before:code", By: tracker.ApproveUser}} }), 1, nil},
 	} {
@@ -125,6 +125,8 @@ func TestDecideLeavesToTheUser(t *testing.T) {
 		"a mockup without shots":    with(ask(flow.AskMockup, tracker.ActApprove), func(f *Facts) { f.Shots = false }),
 		"a cap's Accept":            ask(flow.AskCap, tracker.ActAccept),
 		"a wontfix's Drop":          ask(flow.AskWontfix, tracker.ActDrop),
+		"a plan's wontfix":          ask(flow.AskWontfix, tracker.ActReply),
+		"a triage's wontfix":        ask(flow.AskTriage, tracker.ActReply),
 		"a land's Drop":             with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Action = tracker.ActDrop }),
 		"a plain land's Rework":     with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Action = tracker.ActReply }),
 		"the user's land approval":  with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Approvals = own(tracker.BindBeforeLand) }),
@@ -155,10 +157,12 @@ func TestDecideLeavesToTheUser(t *testing.T) {
 		".mcp.json", "local/claude/mcp.json", "local.example/claude/mcp.json", "tools/.mcp.json", "config.yml",
 		// What tells the user from a session or stores an answer.
 		"app/internal/cli/item.go", "app/internal/cli/proposal.go", "app/internal/cli/cli.go", "app/internal/cli/hook.go",
+		"app/internal/cli/instruction.go",
 		"app/internal/tracker/talk.go", "app/internal/proposal/proposal.go", "app/internal/web/routes.go", "app/internal/remote/remote.go",
 		// The deputy and its level.
 		"app/internal/deputy/rules.go", "app/internal/tracker/deputy.go", "app/internal/issueflow/deputy.go",
 		"app/internal/flow/issue.go", ".claude/agents/guard.md", ".claude/agents/sage.md", ".claude/agents/steward.md",
+		".claude/agents/deputy.md",
 		// The rights of a launch.
 		"app/internal/claude/launch.go", "app/internal/session/resolve.go", "app/internal/session/instructions.go",
 		"app/internal/patrol/stepsettings.go", "app/internal/roles/testdata/resolved.golden.json", "app/internal/roles/roles.go",
@@ -331,8 +335,9 @@ func TestMigration(t *testing.T) {
 		"a trigger with a CASE":        {addition(name, trigger(event)), true},
 		"a Down that drops":            {addition(name, table+"-- +migrate Down\nDROP TABLE note;"), true},
 
-		"the deputy's level":           {addition(name, "INSERT INTO deputy_level VALUES (1, 3, 'user', 1);"), false},
-		"a standing decision":          {addition(name, "INSERT INTO deputy_standing (decision, by, at) VALUES ('all', 'user', 1);"), false},
+		"the deputy's level": {addition(name, "INSERT INTO deputy_level VALUES (1, 3, 'user', 1);"), false},
+		"an instruction": {addition(name, "INSERT INTO instruction (text, target, source, created_at, updated_at) "+
+			"VALUES ('all', 'issues.deputy', 'user', 1, 1);"), false},
 		"a check from a trigger":       {addition(name, trigger(event+" UPDATE deputy_check SET done = 1;")), false},
 		"an answer":                    {addition(name, "INSERT INTO DELIVERY (id) VALUES (1);"), false},
 		"a proposal in quotes":         {addition(name, `INSERT INTO "Proposal" (id) VALUES (1);`), false},

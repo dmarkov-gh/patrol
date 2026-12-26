@@ -3,7 +3,7 @@ import { Timeline } from '../../sdk/patrol'
 
 import type { DeskFeedProps, TaskDetail, TaskRow } from '../../sdk'
 
-// The task's live feed under its record: banter and journal, newest first; `open` gives it the record's room.
+// The task's live feed, banter and journal newest first, in the record's room.
 export function DeskFeed({
   taskKey,
   t,
@@ -13,7 +13,7 @@ export function DeskFeed({
   const { total } = useActivityCount(t, taskKey, detail)
   return (
     <DeskFeedPane count={total} {...pane}>
-      <Activity bare short={!pane.open} t={t} taskKey={taskKey} detail={detail} />
+      <Activity bare t={t} taskKey={taskKey} detail={detail} />
     </DeskFeedPane>
   )
 }

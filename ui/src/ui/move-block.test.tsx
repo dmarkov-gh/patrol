@@ -15,4 +15,11 @@ describe('MoveBlock', () => {
     expect(svg?.getAttribute('viewBox')).toBe('10 -4 44 44')
     expect(svg?.getAttribute('width')).toBe(String(HEAD_SIZE))
   })
+
+  it('draws the note after the age', () => {
+    const { container } = render(
+      <MoveBlock critter={{ kind: 'steward', name: 'steward' }} nick="Name" head="asks you" at={1} note="why" />,
+    )
+    expect(container.textContent).toMatch(/asks you·.+·why/)
+  })
 })

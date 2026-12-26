@@ -39,7 +39,7 @@ func grants() []sdk.Grant {
 
 const groupRollout = "rollout"
 
-// Declaration is the module with no run bound; the core binds the runs of its jobs by id.
+// Declaration is the module with no run bound.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
@@ -49,7 +49,7 @@ func Declaration() sdk.Module {
 				Service: sdk.ServiceKubernetes, Refresh: true,
 				Does: []string{"follows open rollouts", "publishes their status"}},
 			{ID: sdk.JobDeployedRefs, Rank: 140, Class: sdk.JobClassNetwork,
-				Every: 5 * time.Minute, Timeout: time.Minute,
+				Every: 5 * time.Minute, Timeout: time.Minute, Busy: time.Minute, Quiet: 15 * time.Minute,
 				Label:   "Deployed",
 				Service: sdk.ServiceKubernetes, Slot: sdk.SlotMRs, Refresh: true,
 				Does: []string{"reads what each env runs", "fills task run rows"}},

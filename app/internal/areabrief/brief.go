@@ -33,7 +33,7 @@ func (p *Brief) Prompt(ctx context.Context, a *area.Area, run *area.Run, msgs []
 	var b strings.Builder
 
 	targets := p.Targets(a.Agent)
-	rules, finding, message := RuleSet(a, targets)
+	rules, finding, message := RuleSet(p.Manifest(), a, targets)
 
 	fmt.Fprintf(&b, "Run #%d of %s (%s), scope %s: a %s run.%s\n%s",
 		run.ID, a.Title, a.Agent, a.Scope, run.Kind, ExpertClause(p.Manifest(), a.Agent), rules)
@@ -619,7 +619,8 @@ func (p *Brief) MessageLine(m *area.Message) string {
 	return line + "\nFiles: " + strings.Join(paths, ", ")
 }
 
-// Conversation is the agent's last messages, each with the answer of the run that took it, the queued and run's own left out.
+// Conversation is the agent's last messages, each with the answer of the run that took it; the queued, run's own and bug
+// hunts are left out.
 func (p *Brief) Conversation(ctx context.Context, agent string, run int64, queued []area.Message) ([]string, error) {
 	all, err := p.Runs().Messages(ctx, agent, History, false)
 	if err != nil {
@@ -644,6 +645,10 @@ func (p *Brief) Conversation(ctx context.Context, agent string, run int64, queue
 		m := &all[i]
 
 		if cleared.Hides(m) || m.Run != 0 && m.Run == run || slices.ContainsFunc(queued, func(q area.Message) bool { return q.ID == m.ID }) {
+			continue
+		}
+
+		if _, hunt := bus.HuntID(m.Author, m.Body); hunt {
 			continue
 		}
 
@@ -712,7 +717,7 @@ func (p *Brief) leaderRun(ctx context.Context, a *area.Area, run *area.Run, msgs
 	targets := p.Targets(a.Agent)
 
 	fmt.Fprintf(&b, "%s run #%d: a %s run.%s\n%s%s%s%s", lb.Name, run.ID, run.Kind, ExpertClause(p.Manifest(), a.Agent), LeaderRules,
-		lb.Rules, Findings(FindingHead+FindingFind, a, targets), AnswerRules())
+		lb.Rules, Findings(p.Manifest(), FindingHead+FindingFind, a, targets), AnswerRules())
 	b.WriteString(AreaGrants(p.Roles(), a, len(targets) > 0))
 
 	if lb.Sections != "" {

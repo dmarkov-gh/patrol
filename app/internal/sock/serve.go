@@ -2,6 +2,7 @@ package sock
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,10 +30,11 @@ type (
 		Dial   func(ctx context.Context, path string) (net.Conn, error)
 	}
 
-	// Options are one server's name in errors and its bound on a whole exchange.
+	// Options are one server's name in errors, its bound on a whole exchange and on the connections served at once, 0 for 8.
 	Options struct {
 		Name    string
 		Timeout time.Duration
+		Conns   int
 	}
 
 	// Handler answers one request line; line is nil when no whole line came within MaxRequest. Its ctx ends when the
@@ -55,7 +57,7 @@ func (w Wire) Serve(ctx context.Context, path string, o Options, handle Handler)
 	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
 	defer stop()
 
-	slots := make(chan struct{}, maxConns)
+	slots := make(chan struct{}, cmp.Or(o.Conns, maxConns))
 
 	var wg sync.WaitGroup
 	defer wg.Wait()

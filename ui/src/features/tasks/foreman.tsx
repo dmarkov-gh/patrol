@@ -52,6 +52,7 @@ import {
   useJournal,
   useLoadedBoard,
   useNow,
+  usePanel,
   usePersistent,
   useUserAct,
   workingStep,
@@ -61,6 +62,7 @@ import {
   type StageLane,
   type StepAct,
 } from '../../sdk'
+import { BOARD_ID } from '../../sdk/feature'
 import { leaderRunSpot, useNextSpot } from '../../sdk/patrol'
 import { tasksAct, tasksStage } from './stage'
 import {
@@ -105,7 +107,7 @@ export function partActs(c: ItemView): StepAct[] {
   })
 }
 
-const PREFIX = 'sh-board'
+const PREFIX = BOARD_ID.tasks
 const MR_EVENTS = { kinds: ['mr.changed'] }
 
 // The step the task's parts are at: the first working part's, else the first open one's.
@@ -451,13 +453,14 @@ export function Foreman({ view, sub, q, setQ, path }: ForemanProps) {
   const [newOpen, setNewOpen] = usePersistent(NEW_BOX_OPEN, false)
   const [reposOpen, setReposOpen] = useState(false)
   const can = useAvailable()
+  const panel = usePanel()
   const now = useNow(5000) / 1000
   const mrEvents = useJournal(MR_EVENTS).events
   const tasks = shipTasks(b)
   const groups = foremanGroups(tasks, intakeOn(b, FOREMAN))
   if (view === 'board') return <LeaderBoardPage prefix={PREFIX} groups={groups} />
-  if (view === 'banter') return <LeaderBanterPage role={FOREMAN} events={mrEvents.map(mrEventTurn)} />
-  if (view && TASK_VIEWS.includes(view)) return <CardPage view={view} sub={sub} />
+  if (view === 'banter' && panel) return <LeaderBanterPage role={FOREMAN} events={mrEvents.map(mrEventTurn)} />
+  if (view && view !== 'banter' && TASK_VIEWS.includes(view)) return <CardPage view={view} sub={sub} />
   const inWork = tasks.filter(t => t.stage !== 'done')
   const lanes = inWork.map(t => lane(t))
   const word = leaderWord(b, leaderOf(b, FOREMAN), runningTasks(inWork, b.sessions).length)
@@ -506,7 +509,7 @@ export function Foreman({ view, sub, q, setQ, path }: ForemanProps) {
               icon: <Plus className="size-3.5" />,
               onSelect: () => setNewOpen(!newOpen),
               sends: true,
-              button: toggle,
+              button: panel ? toggle : undefined,
             },
             {
               label: 'Repos chat',
@@ -523,7 +526,7 @@ export function Foreman({ view, sub, q, setQ, path }: ForemanProps) {
           crew={<Crew scope={{ kind: 'tasks' }} />}
         />
       }
-      desk={<Suspense fallback={<DeskSkeleton />}>{path ?? <LazyDesk q={q} setQ={setQ} />}</Suspense>}
+      desk={<Suspense fallback={<DeskSkeleton />}>{path ?? <LazyDesk q={q} setQ={setQ} events={events} />}</Suspense>}
       asks={asks.length > 0 && <div className="flex flex-col gap-2.5">{asks}</div>}
       events={events}
       after={<ChatsSection q={q} />}

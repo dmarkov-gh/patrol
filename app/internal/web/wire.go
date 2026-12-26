@@ -164,6 +164,10 @@ func splitDeputy(out boardKeys, raw json.RawMessage) (json.RawMessage, error) {
 		return nil, err
 	}
 
+	if err := splitField(out, head, "summaries", deputyKey+"/summaries", func(e element) int64 { return e.ID }); err != nil {
+		return nil, err
+	}
+
 	return encode(head)
 }
 

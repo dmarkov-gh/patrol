@@ -444,6 +444,9 @@ func Older(work string, patterns []string, keep time.Duration, now time.Time) []
 	return features.Older(work, patterns, keep, now)
 }
 
+// Forced says ctx is a job run the user asked for.
+func Forced(ctx context.Context) bool { return features.Forced(ctx) }
+
 // What a core feature reads of patrol.
 type (
 	CoreHost = features.Host
@@ -533,15 +536,16 @@ const (
 	JobAwake          = dispatch.JobAwake
 	CmdAwakeMode      = dispatch.CmdAwakeMode
 	JobJiraTasks      = dispatch.JobJiraTasks
-	JobJiraRead       = dispatch.JobJiraRead
 	JobReleaseRows    = dispatch.JobReleaseRows
 	JobRolloutChecks  = dispatch.JobRolloutChecks
 	JobDeployedRefs   = dispatch.JobDeployedRefs
 	ServiceJira       = features.ServiceJira
 	ServiceKubernetes = features.ServiceKubernetes
 	SlotMRs           = dashboard.SlotMRs
-	ClassMREvents     = dispatch.ClassMREvents
 )
+
+// ErrAnswered marks a job's deadline that came after its service had answered.
+var ErrAnswered = dispatch.ErrAnswered
 
 const (
 	StateOn  = leader.StateOn

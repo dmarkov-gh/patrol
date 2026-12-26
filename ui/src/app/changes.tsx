@@ -8,6 +8,7 @@ import { typingIn } from './hooks'
 import { phoneWhy } from '../lib/api'
 import { checksOf } from '../lib/board'
 import { fullPhone } from '../lib/entry'
+import { BOARD_ID } from '../pages/leader/leader'
 import { Bullets, ChangedNote, first, stateLabel, stateTone } from '../pages/steward/shared'
 import { goHash, href, useNarrow, usePanel } from '../lib/route'
 import { keepKeys, MergeTagBody } from '../rows/merge-tag'
@@ -23,7 +24,8 @@ import { moveCount, moveGroups, OPEN_MOVES, YourMoveList } from './your-move'
 
 import type { Board, IssueRow, Tone } from '../lib/types'
 
-const HEAD = 'flex h-9 items-center gap-1.5 px-3 text-label font-semibold uppercase tracking-wide text-mute'
+const HEAD =
+  'flex h-9 items-center gap-1.5 px-3 text-label font-semibold uppercase tracking-wide text-mute phone:h-auto phone:min-h-9 phone:py-1'
 const ROW =
   'flex items-start gap-2 border-t border-line px-3 py-2 text-12h outline-none cursor-pointer first:border-t-0 data-[highlighted]:bg-hover'
 const EARLIER = 6
@@ -210,7 +212,7 @@ export function ReleaseBlock({ r }: { r: Release }) {
   }
   return (
     <div className="relative flex-none border-t border-line px-3 pb-2">
-      <div className="flex h-10 items-center gap-1.5 text-label font-semibold tracking-wide text-mute uppercase">
+      <div className="flex h-10 items-center gap-1.5 text-label font-semibold tracking-wide text-mute uppercase phone:h-auto phone:min-h-10 phone:py-1">
         Release <span className="font-normal text-faint tabular-nums">{r.count}</span>
         <button
           type="button"
@@ -690,7 +692,10 @@ function Pill({ b, caps, keys }: { b: Board; caps?: boolean; keys?: boolean }) {
                     ) : null,
                   )}
                   {older.length > EARLIER && (
-                    <DM.Item className={clsx(ROW, 'text-accent')} onSelect={() => goHash(href('issues', 'board'))}>
+                    <DM.Item
+                      className={clsx(ROW, 'text-accent')}
+                      onSelect={() => goHash(href('issues', 'board') + '#' + BOARD_ID.issues + '-closed')}
+                    >
                       Show all
                     </DM.Item>
                   )}

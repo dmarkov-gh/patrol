@@ -17,12 +17,14 @@ await (async args => {
         return out
       }
       const loading = /Loading the board…|Waiting for patrol…/.test(document.body.innerText)
+      const fetching = document.documentElement.dataset.fetching > 0
       // A panel still fetching its own data.
-      const pending = document.body.innerText.split('\n').includes('Loading…')
+      const pending = fetching || document.body.innerText.split('\n').includes('Loading…')
       return {
         sections: measure('section[id]', () => true),
         ids: measure('main [id]', (el, r) => el instanceof HTMLElement && !el.closest('svg') && r.width > 0 && r.height > 0),
         loading,
+        fetching,
         pending,
         drawn: !loading && !!document.querySelector('main')?.innerText.trim(),
       }
@@ -31,8 +33,16 @@ await (async args => {
   const both = read => JSON.stringify([read.sections, read.ids])
 
   // A change of the hash alone would keep the document.
-  await page.goto('about:blank')
-  await page.goto(args.page + args.route)
+  const load = async () => {
+    await page.goto('about:blank')
+    await page.goto(args.page + args.route)
+  }
+  await load()
+  await page.locator('body').evaluateAll(() => {
+    localStorage.clear()
+    sessionStorage.clear()
+  })
+  await load()
   let now = await boxes()
   // The first read waits for the data: no loading text, and blocks that held for 5 polls.
   let held = 0
@@ -50,7 +60,7 @@ await (async args => {
     await page.waitForTimeout(400)
     now = await boxes()
     const cur = both(now)
-    settled = cur === last && !now.loading ? settled + 1 : 0
+    settled = cur === last && !now.loading && !now.fetching ?settled + 1 : 0
     last = cur
   }
   const set = count(first.sections) || count(now.sections) ? 'sections' : 'ids'

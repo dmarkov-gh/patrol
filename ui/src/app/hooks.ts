@@ -139,7 +139,7 @@ function onEntry(l: () => void) {
 // The history entry the page shows: Back and a reload keep it.
 export const useEntry = () => useSyncExternalStore(onEntry, entryId)
 
-function entryId(): string {
+export function entryId(): string {
   if (typeof NavigateEvent !== 'undefined') return navigation.currentEntry?.key ?? ''
   const st: unknown = history.state
   const old = st && typeof st === 'object' ? st : {}
@@ -240,6 +240,7 @@ export function useKeptScroll(key?: string, onNew?: (el: HTMLElement) => void) {
     if (!el || at === undefined) return
     const kept = sessionStorage.getItem(at)
     const save = () => keepForEntry(entry, at, String(el.scrollTop))
+    el.toggleAttribute('data-kept', kept !== null)
     const held = kept === null ? undefined : settleAt(el, Number(kept) || 0)
     held?.place()
     // A new entry of the same box goes on from where it stands.
@@ -388,7 +389,7 @@ export function useShortcuts(actions: Shortcuts) {
     // A key held in a menu that closed never acts on the page.
     if (e.repeat && (page || e.code === 'KeyC')) return e.preventDefault()
     if (step) (e.shiftKey ? stepBlock : stepRow)(step)
-    else if (e.code === 'KeyO' && !e.shiftKey) {
+    else if (e.code === 'KeyO' && !e.shiftKey && !actions.up) {
       if (!openBlock()) return missed(e)
     } else if (page) actions.openPage(page)
     else if (slash) actions.toggleKeys()

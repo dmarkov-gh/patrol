@@ -1,8 +1,11 @@
 import { CategoryBug, CategoryFriction, CategoryKnowledge, CategoryPermission, CategorySecurity } from '../api/tracker'
 
 import type { ItemView } from './cards'
+import type * as db from '../api/db'
 import type * as docker from '../api/docker'
+import type * as errors from '../api/errors'
 import type * as events from '../api/events'
+import type * as issues from '../api/issues'
 import type * as machine from '../api/machine'
 import type * as page from '../api/page'
 import type * as pins from '../api/pins'
@@ -88,6 +91,8 @@ export type StewardView = web.LeaderCard & {
   says?: { queued?: string[]; closed?: string[] }
 }
 export type Board = web.Dashboard & {
+  db_queries?: db.QueriesView
+  hunt?: errors.HuntView
   power?: docker.PowerView
   docker_usage?: docker.DockerUsageView
   docker_disk?: docker.DockerDiskView
@@ -97,6 +102,8 @@ export type Board = web.Dashboard & {
   text_size?: page.TextSizeView
   pin_catalog?: pins.PinView[]
   outcomes?: events.Outcome[]
+  patrol_release?: issues.PatrolRelease
+  patrol_pulls?: issues.PatrolPull[]
 } & { steward: StewardView }
 
 // A board card; the issue page fills docs, steps and asks from the full record.

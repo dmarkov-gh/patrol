@@ -39,7 +39,7 @@ func TestPartFollowsTaskRun(t *testing.T) {
 
 			f.answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Add api", Report: "done"})
 			f.answers[tracker.RoleReviewer] = ans(tracker.ResClean, &tracker.Output{Report: "clean"})
-			r.KindSlots = map[tracker.Kind]int{tracker.KindPart: 2}
+			r.Running().Slots = map[tracker.Kind]int{tracker.KindPart: 2}
 
 			on := true
 

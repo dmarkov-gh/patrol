@@ -91,8 +91,7 @@ func (r *Engine) stepFile(ctx context.Context, st *tracker.Step, kind tracker.Ki
 	}
 }
 
-// stepTree keeps the tree and base the end flight read, an issue's as its StepEnd refreshed them; a conflict re-reads a
-// part's or review's tree.
+// stepTree keeps the tree and base the end flight read; a conflict re-reads a part's or review's tree.
 func (r *Engine) stepTree(ctx context.Context, _ *tracker.Step, i *tracker.Item, end *tracker.End, f *EndFound,
 ) (tree, base string) {
 	if r.issueSide(i.Kind) || f.Read && len(end.Output.Conflict) == 0 {

@@ -58,6 +58,8 @@ var errArg = errors.New("want ID HASH (- for a missing file) to apply, ID to rej
 type Host interface {
 	sdk.CoreHost
 	proposal.Owners
+	// CheckConfigFile puts the live keys of an edited config.yml in effect.
+	CheckConfigFile(ctx context.Context) error
 }
 
 // Deps are the store of the proposals and the hooks of each target; a nil Proposals refuses both commands.
@@ -125,12 +127,14 @@ func (s *Security) apply(ctx context.Context, arg string) error {
 
 	s.h.Push()
 
+	checked := s.h.CheckConfigFile(ctx)
+
 	text := fmt.Sprintf("The user applied proposal %s: %q", f[0], pr.Display())
 	if pr.Note != "" {
 		text += " (" + pr.Note + ")"
 	}
 
-	return s.h.TellOwner(ctx, pr, text+".")
+	return errors.Join(checked, s.h.TellOwner(ctx, pr, text+"."))
 }
 
 // reject is the user's no.

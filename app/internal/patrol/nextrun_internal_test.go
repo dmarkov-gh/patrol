@@ -61,7 +61,7 @@ func TestJobsNextPlansAndRuns(t *testing.T) {
 	now := time.Now().Unix()
 	idle := p.jobsNext(ctx, p.scripts(), a, true)
 
-	if n := by(idle, "board"); n.At < now+50 || n.At > now+70 || n.Does == "" || n.Start != 0 {
+	if n := by(idle, "board"); n.At < now+50 || n.At > now+70 || n.Does == "" || n.Every != "1m" || n.Start != 0 {
 		t.Errorf("idle board %+v, want planned about a minute out", n)
 	}
 

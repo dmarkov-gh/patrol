@@ -3,6 +3,7 @@ import { Check, Copy, Play, RotateCw, ScrollText } from 'lucide-react'
 import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 
 import {
+  Actions,
   actKey,
   Age,
   AgentAsk,
@@ -29,9 +30,12 @@ import {
   CommentView,
   Composer,
   copyToClipboard,
+  CostChip,
   Critter,
   dataUrl,
+  DeputyDue,
   doersOf,
+  DoerTalk,
   Dot,
   draftLine,
   Empty,
@@ -40,11 +44,15 @@ import {
   feedStamp,
   FileList,
   first,
+  fixable,
   Fold,
   getIssue,
   getIssueBanter,
+  goHash,
   GroomBody,
   GroomChangeList,
+  HaltCap,
+  hasCost,
   HeadChips,
   heldForReason,
   href,
@@ -54,25 +62,34 @@ import {
   ItemHead,
   ItemHero,
   itemMovesOf,
+  judgeChip,
   leaderName,
   Md,
+  Meta,
   MoveBlock,
   moveChip,
+  onTailnet,
   onUser,
   OutwardConfirm,
   PageBody,
   PageHead,
   PageTop,
+  PickList,
+  PlanMark,
+  planOfIssue,
   ProposalActions,
   ProposalSummary,
   RecordBox,
+  recordKey,
   RecordLink,
   recordHref,
   RecordPeek,
+  RefusedRead,
   relatedOf,
   routed,
   RowFrame,
   Section,
+  setPersistent,
   ShowMore,
   StageTrack,
   stagesOfAll,
@@ -96,10 +113,15 @@ import {
   useAvailable,
   useBefore,
   useCopied,
+  useDeskKeys,
+  useDue,
+  useHeld,
+  useHeldCommand,
   useItemDocs,
   useLoadedBoard,
   useNow,
   usePanel,
+  usePersistent,
   useRoute,
   useSteward,
   useWindow,
@@ -107,16 +129,20 @@ import {
   WaitUserAction,
   Who,
   type Files,
+  type FindingPick,
   type ReadWindow,
 } from '../../sdk'
 import { Switch, SwitchButton } from '../../sdk/patrol'
 import { placeCrew, useIssueCrew } from './hero'
 import { issueHead, issueTrack } from './board'
+import { DEPUTY, deputyLook, deputySpot } from './deputy'
 import { IssueActions, issueFacts, levelChip, RESUME_TITLE, useIssueActions, WaitLine } from './issue-actions'
 import { IssueBus, IssueDeliveries, IssueMessages, widgetRow } from './issue-bus'
 import { IssueDiff } from './issue-diff'
+import { LiveRun, liveRunOf, openStep } from './live-run'
 
 import type {
+  ActList,
   ApprovalView,
   Ask,
   AskChoice,
@@ -264,14 +290,24 @@ function AskOptions({
   who,
   d,
   held,
+  picks = NO_PICKS,
 }: {
   ask: Ask
   triage?: boolean
   who: string
   d: Draft
   held?: boolean
+  picks?: Picks
 }) {
   const desk = useContext(OutwardConfirm)
+  const findings = ask.findings ?? []
+  const at = (p: FindingPick) => findings.map((_, k) => k).filter(k => picks[k] === p)
+  const fix = at('fix')
+  const accept = at('accept')
+  const open = listsFindings(ask) ? findings.filter(f => !f.routed).length : 0
+  const summary = fix.length
+    ? `Land is off: ${String(fix.length)} to fix, ${String(open - fix.length)} accepted`
+    : `Land leaves all ${String(open)} as is`
   const can = useAvailable()
   const [turned, setTurned] = useState<Partial<Record<string, boolean>>>({})
   const choices = ask.options.flatMap((o, k): Choice[] => {
@@ -281,6 +317,9 @@ function AskOptions({
     const on = !!toggle && (!!toggle.required || (turned[toggle.key] ?? !!toggle.on))
     const key = toggle && on ? toggle.key : o.key
     const reply = o.action === 'reply'
+    let tone: Choice['tone']
+    if (gives(o)) tone = 'done'
+    else if (o.action === 'drop') tone = 'fail'
     return [
       {
         o,
@@ -289,15 +328,27 @@ function AskOptions({
         key,
         label: key === o.label ? key : `${key} · ${o.label}`,
         confirm: answerConfirm('issue', o.action, { key }),
-        tone: o.action === 'drop' ? 'fail' : undefined,
-        write: reply && !d.text,
-        off: !reply && !d.empty ? TAKES_NONE : undefined,
-        press: () => d.submit((text, files) => answerAsk(ask.id, key, text, files)),
+        tone,
+        write: reply && !d.text && !fix.length,
+        off: offReason(o, d, fix.length),
+        press: () =>
+          d.submit(
+            async (text, files) => {
+              const ok = await (reply && fix.length + accept.length > 0
+                ? answerAsk(ask.id, key, text, files, fix, accept)
+                : answerAsk(ask.id, key, text, files))
+              if (ok) setPersistent(picksKey(ask.id), '')
+              return ok
+            },
+            open > 0 ? { picks } : undefined,
+          ),
       },
     ]
   })
   const stop = held ? SKETCH_OPEN : can.reason
-  const off = stop ?? offLine(choices, !!d.text)
+  const takesNone = choices.some(c => c.off === TAKES_NONE)
+  const off = stop ?? (open > 0 && !takesNone ? summary : offLine(choices, !!d.text))
+  const says = (desk || open > 0) && off && !d.busy
   return (
     <>
       <AskPort
@@ -319,12 +370,15 @@ function AskOptions({
           held={held}
         />
       ))}
-      {desk && off && !d.busy && <p className="basis-full text-12h break-words text-mute">{off}</p>}
+      {says && <p className="basis-full text-12h break-words text-mute">{off}</p>}
     </>
   )
 }
 
 type AskOption = Ask['options'][number]
+
+// An answer that lets the work through.
+const gives = ({ action }: AskOption) => action === 'land' || action === 'approve' || action === 'accept'
 
 // An option as its button and as a choice of the desk's question menu. `key` is what it sends now: the switch's own
 // while `on`.
@@ -333,10 +387,24 @@ type Choice = AskChoice & { o: AskOption; toggle?: AskOption; on: boolean }
 export const SKETCH_OPEN = "The designer's chat on this issue is open; answer once it closes"
 const TAKES_NONE = 'takes no comment or files: clear them, or answer with them'
 
+type Picks = Partial<Record<number, FindingPick>>
+
+const NO_PICKS: Picks = {}
+
+const picksKey = (ask?: number) => `ask-picks:${String(ask ?? 0)}`
+
+// A Land ask lists its findings to pick.
+const listsFindings = (ask: Ask) => !!ask.findings?.length && ask.options.some(o => o.action === 'land')
+
+function offReason(o: AskOption, d: Draft, fix: number): string | undefined {
+  if (o.action !== 'reply' && !d.empty) return TAKES_NONE
+  return o.action === 'land' && fix ? 'findings are picked to fix: Rework sends them' : undefined
+}
+
 // Why some buttons are off, in one line.
 function offLine(choices: Choice[], typed: boolean): string | undefined {
   const keys = (list: Choice[]) => list.map(c => c.o.key).join(', ')
-  const none = choices.filter(c => c.off)
+  const none = choices.filter(c => c.off === TAKES_NONE)
   if (none.length) return `${keys(none)}: ${TAKES_NONE}`
   const write = typed ? [] : choices.filter(c => c.write)
   return write.length ? `${keys(write)}: type a text first` : undefined
@@ -365,7 +433,6 @@ function AskButton({
   if (held) tip = SKETCH_OPEN
   else if (c.write) tip += ' · type it first'
   else if (c.off) tip += ' · ' + c.off
-  const gives = o.action === 'land' || o.action === 'approve' || o.action === 'accept'
   const split = !!toggle && !before
   const button = (
     <Cmd
@@ -376,11 +443,14 @@ function AskButton({
       busy={busy}
       inert={c.write || !!c.off || held}
       title={tip}
-      solid={gives}
-      tone={gives ? 'done' : c.tone}
+      solid={gives(o)}
+      tone={c.tone}
       confirm={answerConfirm('issue', o.action)}
       outward={c.confirm}
-      className={split ? 'min-w-0 flex-1 justify-center rounded-r-none !px-1 shadow-none' : undefined}
+      className={clsx(
+        'phone:h-auto phone:min-h-[44px]',
+        split && 'min-w-0 flex-1 justify-center rounded-r-none !px-1 shadow-none phone:!px-3',
+      )}
       onArm={setArmed}
       onPress={c.press}
     />
@@ -393,14 +463,17 @@ function AskButton({
         <Switch label="reload" on={on} onChange={onTurn} disabled={busy} title={toggle.label} />
       </span>
     )
-  // One split button of a fixed width: Land, then the ⟳ toggle, lit while the land reloads and fixed lit when it must.
+  // One split button, of a fixed width off the phone: Land, then the ⟳ toggle, lit while the land reloads and fixed lit when it must.
   const must = !!toggle.required
-  const locked = must || busy || held
+  // Picks to fix put both halves out, drawn as one button that is off.
+  const dead = !!c.off && c.off !== TAKES_NONE
+  const locked = must || busy || held || dead
   return (
     <span
       className={clsx(
-        armed && !panel ? 'armed t-you' : 't-done',
-        'tone inline-flex h-8 w-[86px] flex-none items-stretch rounded-lg shadow-sm',
+        armed && !panel && 'armed',
+        't-done tone inline-flex h-8 w-[86px] flex-none items-stretch rounded-lg phone:h-auto phone:min-h-[44px] phone:w-auto',
+        !dead && 'shadow-sm',
       )}
     >
       {button}
@@ -411,10 +484,13 @@ function AskButton({
         title={must ? 'This land reloads patrol' : toggle.label}
         onClick={() => !locked && onTurn(!on)}
         className={clsx(
-          'flex w-7 flex-none items-center justify-center rounded-r-lg border-l border-[color-mix(in_srgb,var(--on-t)_25%,transparent)] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--on-t)] focus-visible:ring-inset',
-          on
-            ? 'bg-[var(--t)] text-[var(--on-t)]'
-            : 'bg-[color-mix(in_srgb,var(--t)_45%,var(--panel))] text-[color-mix(in_srgb,var(--on-t)_55%,transparent)]',
+          'flex w-7 flex-none items-center justify-center rounded-r-lg transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--on-t)] focus-visible:ring-inset',
+          dead && 'border-y border-r border-line bg-panel text-mute',
+          !dead && 'border-l border-[color-mix(in_srgb,var(--on-t)_25%,transparent)]',
+          !dead && on && 'bg-[var(--t)] text-[var(--on-t)]',
+          !dead &&
+            !on &&
+            'bg-[color-mix(in_srgb,var(--t)_45%,var(--panel))] text-[color-mix(in_srgb,var(--on-t)_55%,transparent)]',
           locked ? 'cursor-default' : 'cursor-pointer hover:brightness-110',
         )}
       >
@@ -446,9 +522,11 @@ function CommentBox({
   askStep,
   followUp,
   held,
+  picks,
   onSent,
 }: {
   id: number
+  picks?: Picks
   ask?: Ask
   bare?: boolean
   triage?: boolean
@@ -488,36 +566,48 @@ function CommentBox({
       sendLabel={followUp ? 'Follow up' : 'Send'}
       sendTip={sendTip}
       onSend={replyOnly ? undefined : send}
-      actions={ask && (d => <AskOptions key={ask.id} ask={ask} triage={triage} who={who} d={d} held={held} />)}
+      actions={
+        ask && (d => <AskOptions key={ask.id} ask={ask} triage={triage} who={who} d={d} held={held} picks={picks} />)
+      }
     />
   )
 }
 
-type FullIssue = { issue?: IssueRow; pending: boolean; err?: string }
+type FullIssue = {
+  issue?: IssueRow
+  pending: boolean
+  missing: boolean // there is no such issue
+  err?: string
+  retry: () => void
+}
 
-// The board holds an issue's summary; this fetches the full issue again on each move of the summary and lays the row
-// out with all of it, keeping the last full record of the same issue while a fetch runs.
-export function useFullIssue(base?: IssueRow): FullIssue {
-  const summary = !!base?.flow && !base.flow.steps
-  const id = base?.id
-  const k = [id, feedStamp(base?.flow), base?.flow?.updated].join('\0')
-  const [got, setGot] = useState<{ id: number; k: string; full?: ItemView; err?: string } | null>(null)
+type GotIssue = { id: number; k: string; full?: ItemView; missing?: boolean; err?: string }
+
+// The board's summary with all of the issue, fetched again on each move of the summary, the last full record kept
+// while a fetch runs. `wanted` names an issue the board may not list.
+export function useFullIssue(base?: IssueRow, wanted?: number): FullIssue {
+  const id = base?.id ?? wanted
+  const summary = base ? !!base.flow && !base.flow.steps : id !== undefined
+  const [tries, setTries] = useState(0)
+  const k = [id, feedStamp(base?.flow), base?.flow?.updated, tries].join('\0')
+  const [got, setGot] = useState<GotIssue | null>(null)
   useEffect(() => {
     if (!summary || id === undefined) return
     const ctrl = new AbortController()
     getIssue(id, ctrl.signal)
-      .then(full => setGot({ id, k, full }))
-      .catch(
-        (e: unknown) =>
-          !ctrl.signal.aborted &&
-          setGot(was => ({ id, k, full: was?.id === id ? was.full : undefined, err: errorText(e) })),
-      )
+      .then(full => setGot(full.id === id ? { id, k, full } : { id, k, missing: true }))
+      .catch((e: unknown) => {
+        if (ctrl.signal.aborted) return
+        const missing = e instanceof RefusedRead && e.status === 404
+        setGot(was => ({ id, k, full: was?.id === id ? was.full : undefined, missing, err: errorText(e) }))
+      })
     return () => ctrl.abort()
   }, [summary, id, k])
   const same = got?.id === id ? got : null
   const full = same?.full
   const issue = useMemo(() => {
-    if (!base?.flow || !full) return base
+    if (!base) return full && toIssueRow(full)
+    if (!base.flow || !full) return base
     const { docs, steps, asks, comments, artifacts, events, calls, body, files } = full
     return {
       ...base,
@@ -525,6 +615,7 @@ export function useFullIssue(base?: IssueRow): FullIssue {
         ...base.flow,
         docs,
         steps,
+        trail: base.flow.trail ?? full.trail,
         asks,
         comments,
         artifacts,
@@ -536,7 +627,13 @@ export function useFullIssue(base?: IssueRow): FullIssue {
       }),
     }
   }, [base, full])
-  return { issue, pending: summary && !full && !same?.err, err: same?.k === k ? same.err : undefined }
+  return {
+    issue,
+    pending: summary && !full && !same?.err && !same?.missing,
+    missing: !issue && (id === undefined || !!same?.missing),
+    err: same?.k === k ? same.err : undefined,
+    retry: () => setTries(n => n + 1),
+  }
 }
 
 const idLead = (i: IssueRow) => <span className="font-mono text-body text-accent">#{i.id}</span>
@@ -555,6 +652,17 @@ const stateChip = (i: IssueRow, counts: Parameters<typeof stateLabel>[1]) => (
 
 const sourceChips = (i: IssueRow) => [i.category, i.size && 'size ' + i.size, <Author key="who" who={i.source} />]
 
+// The plan the issue is an item of, `g` its key in Bridge.
+function PlanChip({ i }: { i: IssueRow }) {
+  const panel = usePanel()
+  return (
+    <span className="inline-flex max-w-full items-center gap-1.5">
+      <PlanMark i={i} />
+      {!panel && recordKey('g')}
+    </span>
+  )
+}
+
 const taskChip = (i: IssueRow) =>
   i.task && (
     <a key="t" href={href('task', i.task)} className="font-mono text-accent">
@@ -563,6 +671,10 @@ const taskChip = (i: IssueRow) =>
   )
 
 const ageChip = (i: IssueRow) => <Age key="age" epoch={i.at} className="text-time text-faint" />
+
+// The deputy on the issue's question, for a head: the time left before it takes the question, or that it judges.
+const useDeputyChip = (i?: IssueRow) =>
+  useDue(i) && i ? <DeputyDue key="due" i={i} ring narrows /> : i && judgeChip(i)
 
 // The issue page's head: crumbs and buttons, the whole title, one line of chips, the track with its facts and the links to its texts.
 function IssueHead({
@@ -583,13 +695,24 @@ function IssueHead({
   const here = placeCrew(undefined, [i], b.sessions).get(String(i.id)) ?? []
   const actions = useIssueActions(i, accept, onAct, true)
   const live = !closed(i)
+  const panel = usePanel()
+  const plan = planOfIssue(i)
+  const chip = useDeputyChip(i)
+  const mine = useTakeAsk(i)
+  useDeskKeys(
+    [
+      { code: 'KeyG', once: true, run: () => (plan ? goHash(plan.href) : false) },
+      { code: 'KeyI', once: true, run: () => (mine.offered ? void mine.take() : false) },
+    ],
+    !panel && (!!plan || mine.offered),
+  )
   return (
     <ItemHead
       lead={idLead(i)}
       title={first(i.text)}
       actions={actions}
-      keep={[stateChip(i, counts), levelChip(i), moveChip(i)]}
-      chips={[...sourceChips(i), taskChip(i), ageChip(i)]}
+      keep={[stateChip(i, counts), chip, levelChip(i), moveChip(i)]}
+      chips={[plan && <PlanChip key="plan" i={i} />, ...sourceChips(i), taskChip(i), ageChip(i)]}
       stats={i.flow?.stats}
       now={now}
       stepper={live && <StageTrack t={issueTrack(i, stagesOfAll([i]), here)} head={issueHead(i, here)} />}
@@ -599,18 +722,89 @@ function IssueHead({
   )
 }
 
+// The issue in the first of its columns: its id and buttons, the whole title, the track, a line of chips and the facts.
+export function IssueColumnHead({ i, now, acts }: { i: IssueRow; now: number; acts: ActList }) {
+  const b = useLoadedBoard()
+  const chip = useDeputyChip(i)
+  const counts = useSteward()
+  const here = placeCrew(undefined, [i], b.sessions).get(String(i.id)) ?? []
+  const live = !closed(i)
+  const idle = live && !here.length && !openStep(i)
+  const facts = [...issueFacts(i, now), idle && 'no step running'].filter(Boolean)
+  // A note opened from the menu keeps the focus the menu gives back.
+  const toNote = (e: Event) => {
+    const field = document.querySelector<HTMLElement>('[data-issue-note] input')
+    if (!field) return
+    e.preventDefault()
+    field.focus()
+  }
+  return (
+    <div className="flex flex-col gap-0.5 px-3 pt-1.5 pb-1">
+      <div className="flex min-w-0 items-start gap-2 text-meta text-mute">
+        <div className="flex min-h-7 min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          {idLead(i)}
+          <HeadChips items={[stateChip(i, counts), chip, levelChip(i), moveChip(i)]} />
+        </div>
+        {live && (
+          <div className="flex flex-none items-center gap-1.5">
+            <HaltCap value="x">
+              <Actions acts={acts} spacer={false} onMenuClose={toNote} />
+            </HaltCap>
+          </div>
+        )}
+      </div>
+      <h2 className="font-sans text-prose leading-snug font-semibold break-words">{first(i.text)}</h2>
+      {live && <StageTrack t={issueTrack(i, stagesOfAll([i]), here)} />}
+      <Meta
+        items={[
+          ...sourceChips(i),
+          planOfIssue(i) && <PlanChip key="plan" i={i} />,
+          taskChip(i),
+          ageChip(i),
+          hasCost(i.flow?.stats) && <CostChip key="cost" stats={i.flow?.stats} now={now} />,
+        ]}
+      />
+      {facts.length > 0 && <div className="text-meta leading-snug break-words text-mute">{facts.join(' · ')}</div>}
+    </div>
+  )
+}
+
+// An open step patrol runs itself says it runs, an agent's step with no session says so.
+function idleLineOf(i: IssueRow): string | undefined {
+  const open = openStep(i)
+  if (!open) return undefined
+  return (open.role || stepRole(open.step)) === 'patrol' ? `${open.step} running` : `${open.step} step, no session`
+}
+
+// The agent at work on the issue with its recent talk with patrol, else why nothing moves.
+function IssueAgent({ i }: { i: IssueRow }) {
+  const b = useLoadedBoard()
+  if (closed(i)) return null
+  const s = doersOf(b, i.id)[0]
+  if (!s) {
+    if (i.flow?.wait) return <WaitLine i={i} />
+    const line = idleLineOf(i)
+    return line ? <p className="text-12h text-mute">{line}</p> : null
+  }
+  const line = s.agents?.[0]?.desc ?? i.flow?.wait
+  if (!liveRunOf(b, i)) return <DoerTalk s={s} line={line} />
+  return (
+    <>
+      {i.flow?.wait && <p className="text-12h break-words text-mute">{i.flow.wait}</p>}
+      <DoerTalk s={s} talkOnly />
+      <LiveRun i={i} />
+    </>
+  )
+}
+
 // An open issue's hero: the running step's agent, else the steward at rest; the head draws its title, track and actions.
 function IssueHero({ i }: { i: IssueRow }) {
   const b = useLoadedBoard()
   const counts = useSteward()
   const s = doersOf(b, i.id)[0]
   const panel = usePanel()
-  // Bridge has no WaitLine under the hero: an open step patrol runs itself says it runs, an agent's step with no session says so.
-  const open = panel || s ? undefined : i.flow?.trail?.findLast(x => !x.ended)
-  let idleLine: string | undefined
-  if (open)
-    idleLine =
-      (open.role || stepRole(open.step)) === 'patrol' ? `${open.step} running` : `${open.step} step, no session`
+  // Bridge has no WaitLine under the hero.
+  const idleLine = panel || s ? undefined : idleLineOf(i)
   // A landed issue runs nothing: `work` would draw the scene at work, `idle` would put it to sleep and say `All clear`.
   const settled = i.state === 'landed' && !i.flow?.held
   const word = { state: stateLabel(i, counts), tone: settled ? ('done' as const) : stateTone(i) }
@@ -627,6 +821,7 @@ function IssueHero({ i }: { i: IssueRow }) {
       bare
       untitled
       line={s?.agents?.[0]?.desc ?? i.flow?.wait ?? idleLine}
+      spots={[b.deputy && deputySpot(b.deputy, i.id)]}
     />
   )
 }
@@ -684,7 +879,7 @@ function TextRowView({ i, r, panel }: { i: IssueRow; r: TextRow; panel?: boolean
     >
       <Fold>
         {doc.body.changed_note ? (
-          <ChangedNote i={{ changed_note: doc.body.changed_note, awaits_build: r.last && i.awaits_build }} />
+          <ChangedNote i={{ changed_note: doc.body.changed_note }} />
         ) : (
           <Bullets text={doc.body.lines.join('\n')} />
         )}
@@ -735,7 +930,7 @@ type Bantered = { key: string; x: FeedComment | FeedLine | TextRow; local?: File
 // The banter entry an anchor names: a step, or a version of the groom or the patch note.
 function entryOfAnchor(anchor: string): ((e: BanterEntry) => boolean) | undefined {
   const step = /^step-(\d+)$/.exec(anchor)
-  if (step) return e => e.kind === 'step' && e.id === Number(step[1])
+  if (step) return isStep(Number(step[1]))
   const text = ['groom', 'result'] as const
   if (!text.some(k => anchor === textAnchor(k) || anchor.startsWith(textAnchor(k) + '-v'))) return undefined
   return e =>
@@ -804,7 +999,7 @@ export function IssueStatus({ i, said }: { i: IssueRow; said?: string }) {
           </Fold>
           <div className="mt-1.5 text-12 text-mute">
             {stewardAsked(i)
-              ? `${leaderName(b, STEWARD)} asks you in the comments: reply below`
+              ? `${leaderName(b, STEWARD)} asks you in the comments`
               : `${leaderName(b, STEWARD)} decides; nothing needed from you`}
           </div>
         </Box>
@@ -813,68 +1008,174 @@ export function IssueStatus({ i, said }: { i: IssueRow; said?: string }) {
   )
 }
 
+// The deputy's outfit while it judges, also before its own board block says so.
+const judgingName = (b: Board) => (b.deputy?.judging?.length ? deputyLook(b.deputy, Infinity).name : 'trial judging')
+
+// The user's take of an issue's question from the deputy; `why` says why there is none to make.
+export function useTakeAsk(i: IssueRow | undefined) {
+  const ask = i?.ask?.id
+  const hold = useHeldCommand('deputy-mine:' + ask, String(ask))
+  const flow = i?.state === 'asking' && ask ? i.flow : undefined
+  const taken = !!flow?.ask_taken
+  const offered = !taken && !!(flow?.judge_due || flow?.judging || flow?.judge_wait)
+  let why: string | undefined
+  if (hold.held && offered) why = 'Sent already'
+  else if (taken) why = 'Yours to answer already'
+  else if (!offered) why = `No question ${agentName(DEPUTY)} would take`
+  const take = () => (ask && !why ? hold.send('deputy-mine', { id: ask }) : Promise.resolve(false))
+  return { offered, taken, held: hold.held, why, take }
+}
+
 // The your-move block: the issue's question with its answers, or why it stopped, then the asks of its steps.
 export function AskBlock({ i, move, talk }: { i: IssueRow; move: IssueMove; talk: IssueTalk }) {
   const b = useLoadedBoard()
   const { asking, stopped, stepAsks, kind } = move
+  const panel = usePanel()
+  const mine = useTakeAsk(i)
+  const sent = useHeld(i.ask?.id)
+  // Stored by the ask, so the picks outlive the desk's tabs and rows.
+  const [own, setOwn] = usePersistent<Picks>(picksKey(i.ask?.id), NO_PICKS)
+  const listed = !!i.ask && listsFindings(i.ask)
+  useDeskKeys(
+    [
+      {
+        code: 'KeyF',
+        once: true,
+        run: () => {
+          const button = document.querySelector<HTMLButtonElement>('[data-fix-all]:not(:disabled)')
+          if (!button) return false
+          button.click()
+        },
+      },
+    ],
+    !panel && move.asking && listed,
+  )
   if (!move.any) return null
+  const picks = sent.kept?.picks ?? own
+  const pick = (more: Picks) => setOwn({ ...picks, ...more })
+  const findings = i.ask?.findings ?? []
   const asksYou = asking || stepAsks.length > 0
+  const resting = asksYou ? 'asks' : 'waits'
   const open = i.ask?.question
   const shots = talk.first?.shots
+  const judged = asking && mine.offered && !!i.flow?.judging
+  const deputy = agentName(DEPUTY)
+  const wait = asking && mine.offered && !judged && i.flow?.judge_wait ? `${deputy} ${i.flow.judge_wait}` : ''
+  const left =
+    asking && !mine.taken && !judged && i.flow?.judge_left ? `${deputy} left it to you: ${i.flow.judge_left}` : ''
+  const asks = asksYou ? 'asks you' : 'waits for you'
+  const head = judged ? <span className="t-work tone">judging this question</span> : asks
+  const yours = asking && mine.taken && <span className="text-12 text-mute">yours to answer</span>
+  const due = asking && <DeputyDue i={i} ring />
+  const take = asking && mine.offered && (
+    <Cmd
+      cmd=""
+      onPress={() => void mine.take()}
+      busy={mine.held}
+      label="I’ll answer"
+      cue={!panel && recordKey('i')}
+      title={`${deputy} leaves this question to you`}
+      className="phone:h-auto phone:min-h-[44px]"
+    />
+  )
+  const row = { ask: i.ask && String(i.ask.id) }
+  const said = (
+    <>
+      {panel && yours}
+      {panel && take && (
+        <div className="flex min-w-0 items-center gap-2 text-12">
+          {wait ? <span className="min-w-0 text-mute">{wait}</span> : due}
+          <span className="ml-auto flex-none">{take}</span>
+        </div>
+      )}
+      {panel && left && <span className="text-12 text-mute">{left}</span>}
+      {open && (
+        <Md issueLinks breaks className="max-w-[60rem] text-body leading-relaxed break-words">
+          {open}
+        </Md>
+      )}
+      {shots?.files?.length ? (
+        <FileList items={shots.files} link={routed(i.id, shots.view ? shots.view - 1 : undefined)} onView={() => {}} />
+      ) : null}
+    </>
+  )
+  const box = (
+    <CommentBox
+      id={i.id}
+      ask={i.ask}
+      bare
+      triage={kind === 'triage'}
+      askStep={kind}
+      held={i.flow?.sketch === 'open'}
+      picks={picks}
+      onSent={talk.onSent}
+    />
+  )
+  // Listed findings are record rows of their own, so only the box keeps the ask's row.
+  const question = listed ? (
+    <div className="flex min-w-0 flex-col gap-2">
+      {said}
+      <PickList
+        findings={findings}
+        picks={picks}
+        held={sent.held}
+        onPick={(k, p) => pick({ [k]: p })}
+        onFixAll={() => pick(Object.fromEntries(findings.flatMap((f, k) => (fixable(f) ? [[k, 'fix']] : []))))}
+        verb="Land"
+        keyed={!panel}
+        readOnly={onTailnet()}
+      />
+      <RecordBox row={row} className="flex min-w-0 flex-col gap-2">
+        {box}
+      </RecordBox>
+    </div>
+  ) : (
+    <RecordBox row={row} className="flex min-w-0 flex-col gap-2">
+      {said}
+      {box}
+    </RecordBox>
+  )
   return (
     <MoveBlock
       id="steward-move"
-      critter={{ kind: 'steward', name: 'steward' }}
-      mood={asksYou ? 'asks' : 'waits'}
-      nick={leaderName(b, STEWARD)}
-      head={asksYou ? 'asks you' : 'waits for you'}
+      critter={judged ? { kind: DEPUTY, name: judgingName(b) } : { kind: 'steward', name: 'steward' }}
+      mood={judged ? 'busy' : resting}
+      nick={judged ? deputy : leaderName(b, STEWARD)}
+      head={head}
       at={(asking && i.ask?.at) || (stopped && i.flow?.updated) || stepAsks[0]?.at || undefined}
-    >
-      {asking ? (
-        <RecordBox row={{ ask: i.ask && String(i.ask.id) }} className="flex min-w-0 flex-col gap-2">
-          {open && (
-            <Md issueLinks breaks className="max-w-[60rem] text-body leading-relaxed break-words">
-              {open}
-            </Md>
-          )}
-          {shots?.files?.length ? (
-            <FileList
-              items={shots.files}
-              link={routed(i.id, shots.view ? shots.view - 1 : undefined)}
-              onView={() => {}}
-            />
-          ) : null}
-          <CommentBox
-            id={i.id}
-            ask={i.ask}
-            bare
-            triage={kind === 'triage'}
-            askStep={kind}
-            held={i.flow?.sketch === 'open'}
-            onSent={talk.onSent}
-          />
-        </RecordBox>
-      ) : (
-        stopped && (
-          <RecordBox
-            row={{ acts: [{ label: 'Resume', cmd: 'item-resume', args: { id: i.id }, title: RESUME_TITLE }] }}
-            className="flex min-w-0 flex-col gap-2"
-          >
-            <p className="max-w-[60rem] text-body leading-relaxed break-words">{i.flow?.waiting?.ref}</p>
-            <div data-row-acts>
-              <Cmd
-                cmd="item-resume"
-                args={{ id: i.id }}
-                icon={<Play className="size-3.5" />}
-                label="Resume"
-                tone="you"
-                outline
-                title={RESUME_TITLE}
-              />
-            </div>
-          </RecordBox>
+      note={panel ? undefined : wait || left}
+      right={
+        !panel &&
+        (yours || take) && (
+          <>
+            {yours}
+            {due}
+            {take}
+          </>
         )
-      )}
+      }
+    >
+      {asking
+        ? question
+        : stopped && (
+            <RecordBox
+              row={{ acts: [{ label: 'Resume', cmd: 'item-resume', args: { id: i.id }, title: RESUME_TITLE }] }}
+              className="flex min-w-0 flex-col gap-2"
+            >
+              <p className="max-w-[60rem] text-body leading-relaxed break-words">{i.flow?.waiting?.ref}</p>
+              <div data-row-acts>
+                <Cmd
+                  cmd="item-resume"
+                  args={{ id: i.id }}
+                  icon={<Play className="size-3.5" />}
+                  label="Resume"
+                  tone="you"
+                  outline
+                  title={RESUME_TITLE}
+                />
+              </div>
+            </RecordBox>
+          )}
       {stepAsks.map(a => (
         <RecordBox key={a.id} row={{ ask: 'step-' + a.id, label: 'Reply' }} className="flex min-w-0 flex-col gap-1.5">
           <div className="max-w-[60rem] text-body leading-relaxed break-words">{a.text}</div>
@@ -890,7 +1191,7 @@ export function AfterLand({ i }: { i: IssueRow }) {
   if (closed(i)) return null
   return checksOf(i).map(a => (
     <div key={a.id} className="flex min-w-0 flex-col gap-1.5 px-1 text-mute">
-      <div className="flex flex-wrap items-center gap-x-1.5 text-12 leading-4 font-medium text-faint">
+      <div className="flex flex-wrap items-center gap-x-1.5 text-12 leading-4 font-medium text-faint *:whitespace-nowrap">
         <span>{bindLabel(a.bind, a.delay)}</span>
         <span>· {a.agent} checks</span>
         {(a.on?.count ?? 0) > 1 && (
@@ -903,8 +1204,8 @@ export function AfterLand({ i }: { i: IssueRow }) {
             · <Until epoch={a.due} />
           </span>
         )}
-        <span>
-          ·{' '}
+        <span className="inline-flex items-center gap-1">
+          ·
           <RecordLink
             kind="delivery"
             id={a.id}
@@ -919,6 +1220,86 @@ export function AfterLand({ i }: { i: IssueRow }) {
   ))
 }
 
+// What a closed issue says of itself with no patch note.
+function ClosedNote({ i }: { i: IssueRow }) {
+  if (!closed(i) || i.result || i.changed_note || !i.note) return null
+  return (
+    <div className="text-12h text-mute">
+      Note: <span className="font-mono">{i.note}</span>
+    </div>
+  )
+}
+
+// The issues it relates to; the feed states split-from and merged-here with a link, so only the other relations get a row.
+function RelatedIssues({ i, fixed }: { i: IssueRow; fixed?: boolean }) {
+  const b = useLoadedBoard()
+  const counts = useSteward()
+  const panel = usePanel()
+  const related = relatedOf(i, b.steward.issues)
+    .filter(({ rel }) => rel !== 'Merged here')
+    .sort((p, q) => p.x.id - q.x.id)
+  if (!related.length) return null
+  const rows = related.map(({ rel, x }) => (
+    <RowFrame
+      key={rel + x.id}
+      compact
+      to={href('issues', 'issue', String(x.id))}
+      dim={closed(x)}
+      lead={<Dot tone={stateTone(x)} title={stateLabel(x, counts)} />}
+      titleClass="block truncate"
+      title={
+        <>
+          <span className="text-time font-normal text-faint">{rel}</span>{' '}
+          <span className="font-mono font-normal text-accent">#{x.id}</span> {first(x.text)}
+        </>
+      }
+    />
+  ))
+  if (panel) return rows
+  return (
+    <Section id="steward-related" title="Related" count={related.length} fixed={fixed}>
+      {rows}
+    </Section>
+  )
+}
+
+function TranscriptPath({ path }: { path?: string }) {
+  const [copied, flash] = useCopied()
+  if (!path) return null
+  return (
+    <button
+      type="button"
+      title={copied ? 'Copied' : 'Copy the transcript path'}
+      aria-label={copied ? 'Copied' : 'Copy transcript path'}
+      className="flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-mute hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+      onClick={() => void copyToClipboard(path, flash)}
+    >
+      {copied ? <Check className="size-3 flex-none text-done" /> : <Copy className="size-3 flex-none" />}
+      <span className="min-w-0 truncate font-mono text-time">{path}</span>
+    </button>
+  )
+}
+
+// The issue as it stands in its `now` column: who works or why nothing moves, what it asks, and what is left of it.
+export function IssueNow({ i, talk }: { i: IssueRow; talk: IssueTalk }) {
+  const b = useLoadedBoard()
+  const move = issueMove(b, i)
+  const files = openFilesOf(b, i)
+  return (
+    <>
+      <IssueAgent i={i} />
+      <IssueStatus i={i} said={i.flow?.wait} />
+      <IssueMessages id={i.id} />
+      <AskBlock i={i} move={move} talk={talk} />
+      <AfterLand i={i} />
+      {files.length > 0 && <IssueFiles files={files} />}
+      <ClosedNote i={i} />
+      <RelatedIssues i={i} fixed />
+      <TranscriptPath path={i.transcript} />
+    </>
+  )
+}
+
 export type IssueTalk = {
   first?: BanterPage // the newest page, with what was filed
   count: number
@@ -931,11 +1312,19 @@ export type IssueTalk = {
   groom?: DocVersion
   result?: DocVersion
   settled: boolean // the texts and the first page are in
+  run?: ReactNode // the row of the `step` asked for
+  texts: { filed?: ReactNode; groom?: ReactNode; result?: ReactNode } // the latest of each as a row
   onSent: (text: string, files: Files) => void
 }
 
-// An issue's banter with its texts and the echo of what the user just sent.
-export function useIssueTalk({ issue: i, pending: stepsPending, err }: FullIssue, read?: ReadBanter): IssueTalk {
+const isStep = (id: number) => (e: BanterEntry) => e.kind === 'step' && e.id === id
+
+// An issue's banter with its texts and the echo of what the user just sent, read down to `step` when it is given.
+export function useIssueTalk(
+  { issue: i, pending: stepsPending, err }: Pick<FullIssue, 'issue' | 'pending' | 'err'>,
+  read?: ReadBanter,
+  step?: number,
+): IssueTalk {
   const b = useLoadedBoard()
   const [pending, setPending] = useState<{ id: number; text: string; seen: number[]; files: Files }[]>([])
   const [cview, setCview] = useState<{ items: Files; n: number } | null>(null)
@@ -946,12 +1335,13 @@ export function useIssueTalk({ issue: i, pending: stepsPending, err }: FullIssue
   const resultGot = useItemDocs(itemId, 'result', before ? '' : revOf(i?.flow?.docs?.result))
   const docsPending = (!groomGot.docs && !groomGot.err) || (!resultGot.docs && !resultGot.err)
   const readBanter = useCallback<ReadBanter>((from, signal) => getIssueBanter(itemId, from, signal), [itemId])
+  const anchored = entryOfAnchor(useAnchor())
   const win = useWindow({
     scope: 'issue:' + itemId,
     stamp: feedStamp(i?.flow),
     read: i ? (read ?? readBanter) : IDLE,
     order: banterOrder,
-    want: entryOfAnchor(useAnchor()),
+    want: step === undefined ? anchored : isStep(step),
   })
   const mine = pending.filter(p => p.id === i?.id)
   const userComments = win.entries.flatMap(e => (e.comment?.author === 'user' ? [e.comment.id] : []))
@@ -1005,6 +1395,8 @@ export function useIssueTalk({ issue: i, pending: stepsPending, err }: FullIssue
     )
   }
   const textsErr = groomGot.err || resultGot.err
+  const run = step === undefined ? undefined : win.entries.find(isStep(step))?.row
+  const textOf = (r?: TextRow) => r && bantered({ key: r.block, x: r })
   return {
     first: win.first,
     count: win.total + tail.length + sent.length,
@@ -1025,6 +1417,12 @@ export function useIssueTalk({ issue: i, pending: stepsPending, err }: FullIssue
     groom: groomRows.at(-1)?.doc,
     result: resultRows.at(-1)?.doc,
     settled: !!i && !docsPending && win.ready,
+    run: run && bantered({ key: 'run', x: run }),
+    texts: {
+      filed: tail.map(bantered).at(0),
+      groom: textOf(groomRows.at(-1)),
+      result: textOf(resultRows.at(-1)),
+    },
     onSent,
   }
 }
@@ -1033,13 +1431,12 @@ export function useIssueTalk({ issue: i, pending: stepsPending, err }: FullIssue
 export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: string; read?: ReadBanter }) {
   const full = useFullIssue(base)
   const i = full.issue
+  const chip = useDeputyChip(i)
   const talked = useIssueTalk(full, read)
   const b = useLoadedBoard()
   const counts = useSteward()
   const { lane } = useIssueCrew()
   const now = useNow(5000) / 1000
-  const transcript = i?.transcript
-  const [copied, flash] = useCopied()
   const [acting, setActing] = useState<StepAct | null>(null)
   const panel = usePanel()
   const before = useBefore()
@@ -1058,26 +1455,6 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
       </div>
     )
 
-  // The feed states split-from and merged-here with a link; only the other relations get a row.
-  const related = relatedOf(i, b.steward.issues)
-    .filter(({ rel }) => rel !== 'Merged here')
-    .sort((p, q) => p.x.id - q.x.id)
-  const relatedRows = related.map(({ rel, x }) => (
-    <RowFrame
-      key={rel + x.id}
-      compact
-      to={href('issues', 'issue', String(x.id))}
-      dim={closed(x)}
-      lead={<Dot tone={stateTone(x)} title={stateLabel(x, counts)} />}
-      titleClass="block truncate"
-      title={
-        <>
-          <span className="text-time font-normal text-faint">{rel}</span>{' '}
-          <span className="font-mono font-normal text-accent">#{x.id}</span> {first(x.text)}
-        </>
-      }
-    />
-  ))
   const move = issueMove(b, i)
   const accept = canAccept(i, move)
   const openFiles = openFilesOf(b, i)
@@ -1122,6 +1499,7 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
             <HeadChips
               items={[
                 stateChip(i, counts),
+                chip,
                 levelChip(i),
                 moveChip(i),
                 ...sourceChips(i),
@@ -1157,7 +1535,6 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
       {before && <WaitLine i={i} />}
       {panel && hero}
       <IssueStatus i={i} said={!panel && hero ? i.flow?.wait : undefined} />
-      {!before && (closed(i) || i.state === 'landed') && <ChangedNote i={i} />}
     </>
   )
 
@@ -1171,6 +1548,7 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
         lead={
           <>
             {status}
+            {!before && <LiveRun i={i} />}
 
             <Approvals i={i} />
             {!before && (wide ? <IssueMessages id={i.id} /> : <IssueBus id={i.id} />)}
@@ -1200,14 +1578,16 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
               </span>
             }
           >
-            <Fold>{i.changed_note ? <ChangedNote i={i} /> : <Bullets text={i.result_plain ?? ''} />}</Fold>
+            <Fold>
+              {i.changed_note ? (
+                <ChangedNote i={{ changed_note: i.changed_note }} />
+              ) : (
+                <Bullets text={i.result_plain ?? ''} />
+              )}
+            </Fold>
           </Box>
         )}
-        {closed(i) && !i.result && !i.changed_note && i.note && (
-          <div className="text-12h text-mute">
-            Note: <span className="font-mono">{i.note}</span>
-          </div>
-        )}
+        <ClosedNote i={i} />
 
         {view > 0 && (
           <Viewer
@@ -1239,27 +1619,9 @@ export function IssueCard({ issue: base, id, read }: { issue?: IssueRow; id: str
 
         {!wide && diff}
 
-        {related.length > 0 &&
-          (panel ? (
-            relatedRows
-          ) : (
-            <Section id="steward-related" title="Related" count={related.length}>
-              {relatedRows}
-            </Section>
-          ))}
+        <RelatedIssues i={i} />
 
-        {transcript && (
-          <button
-            type="button"
-            title={copied ? 'Copied' : 'Copy the transcript path'}
-            aria-label={copied ? 'Copied' : 'Copy transcript path'}
-            className="flex w-fit max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-mute hover:bg-fg/10 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
-            onClick={() => void copyToClipboard(transcript, flash)}
-          >
-            {copied ? <Check className="size-3 flex-none text-done" /> : <Copy className="size-3 flex-none" />}
-            <span className="min-w-0 truncate font-mono text-time">{transcript}</span>
-          </button>
-        )}
+        <TranscriptPath path={i.transcript} />
       </Body>
     </div>
   )

@@ -38,6 +38,8 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - shimmer: a skeleton while loading
 - armed-run: the stripes of an armed control
 - board-idle: the mini board’s idle border blink
+- deputy-rock: the deputy’s hat while it judges
+- deputy-due: the time left before the deputy takes a question
 - pop: tips and menus entrance
 - enter: a page entering
 - expand: an expanded block opening
@@ -181,7 +183,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 - Cmd: sm h-7 · md h-8 · one box in every phase; a failed command’s reason shows as a CommandErrors alert
 - Cmd · solid: one solid primary per row at most
-- Cmd · tone you: Apply arms in you
+- Cmd · tone you: the second press keeps the action’s tone; untoned: you when safe, else fail
 - Cmd · frozen step: a held item or part: a Frozen line with the step it waits to start, text only; its task or item has the run control
 - Cmd · run control: an issue’s, review’s or task’s run as one icon, ■ while it runs and ▶ while held; a click opens Stop or Start and Auto (∞, the intake decides) over it, Esc and a click outside close it
 - Menu: the more-menu; Ellipsis only here; Actions draws the buttons of one action list and a ⋯ that lists them first
@@ -251,12 +253,12 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - Fields: every field of a record, folded: refs as RecordLink, times as ages, JSON folded with Copy, empty ones behind Show empty N
 - RecordLinks: the references a record holds and the rows that reference it, by table and column, Show more N reading the rest
 - Timeline: an entity’s history: pages, live events, chatter off; each event one banter line with its deliveries, Chatter an icon toggle
-- ListDetail: a record list with its record beside it: the list full width until a row is picked, then a 34rem list column and the record on the right in Bridge; the picked row has a left accent, ↑/↓ move and Esc clears the pick, the pick is the hash anchor, a record gone from the list shows deleted; Lookout draws the list only
+- ListDetail: a record list with its record beside it: the list full width until a row is picked, then a 34rem list column and the record on the right in Bridge; the picked row has a left accent, ↑/↓ move and Esc clears the pick, the pick is the hash anchor, a record gone from the list shows deleted; in a desk both columns scroll inside its record, the keys are the desk’s, Esc closes the record onto its row and the pick is written on the list’s own address; Lookout draws the list only
 - RemoteChats: a paired phone’s running chats with Remote Control, each with its link into claude.ai/code; pick and the name until the id is known; a collapsed count row that opens the list
 
 ## Components · Documents
 
-- Viewer: an overlay over attachments: step, zoom an image, Esc closes
+- Viewer: an overlay over attachments: step or swipe, zoom an image, Esc closes; shots of one view switch variants, stand side by side and pick a view and width
 - DiffView: a branch’s diff at full width: a file tree beside the cards, bare inside a row, a file list in the panel, DiffPane in the wide tab
 - FileList: a message’s files: thumbnails, names, one sending
 - UploadThumbs: the files a form will send, each with a remove button
@@ -284,12 +286,12 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 ## Components · Issues
 
 - Hero: the steward’s hero on the board: issue rows, your-move rows, inbox; its crew run and the doers over a stage
-- IssueDesk: the Issues page in Bridge under its hero, on the shared desk: the views open, closed and runs, the picked issue with its question, texts, diff and feed; a question the designer’s chat holds, a Start that is off with its reason, a pull request to take, empty groups
+- IssueDesk: the Issues page in Bridge under its hero, on the shared desk: the views issues (modes open and closed under the tabs), log and deputy, the picked issue with its question, texts, diff and feed; a question the designer’s chat holds, a Start that is off with its reason, a pull request to take, empty groups
 - Lanes: a row per issue in work, its doers over their stage, 4 then +N in work
 - IssueCard: an issue’s page: the four-line head (crumbs and buttons, the whole title, one-line chips with the info popover, the stepper with its facts), the hero with the critter and Talk, your move, links under the head to its Filed, Groom and Patch note texts, which stand in the banter at their time (no Groom or Patch note box), feed with its authors; one that is gone. Its comment form at every ask: plan, triage, groom, mockup, mockup only, mockup with the designer’s chat open (answers inert), cap, wontfix, land with the reload switch absent, off and on; a plain comment in work; Follow up once done; a waiting issue with a stored decision: its reason and age as the hero’s act line, cut to one line with the full reason on hover; in two columns at wide
 - IssueLine: a closed issue on the Board: #id, title, author · kind · state age, comments, Delete menu; the facts under the title at 430px
 - AskLines: the hero’s your-move rows: a question, a stuck issue, 4 then +N more
-- Stepper: an issue’s stages: done, at, asks you, failed, stuck, skipped; compact inline
+- Stepper: an issue’s stages: done, at, asks you, judged by the deputy (its hat), failed, stuck, skipped; compact inline
 - IssueActions: the buttons and the run control in one wrapping row, the rest in its menu, in the issue head; why the issue does not move
 - ControlsTable: the controls table of the issues feature’s Access tab: who may do what to an issue, and what it does
 - IssueDiff: the issue’s change, folded until opened
@@ -305,7 +307,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 ## Components · Reviews
 
-- ReviewDesk: the Reviews page in Bridge under its hero, on the shared desk: the views open, closed and runs, the picked review with its question, findings, steps, diff and feed; a pick ready to post, one with nothing picked and Post off, a Chat that is off with its reason, empty groups
+- ReviewDesk: the Reviews page in Bridge under its hero, on the shared desk: the views open, closed and log, the picked review with its question, findings, steps, diff and feed; a pick ready to post, one with nothing picked and Post off, a Chat that is off with its reason, empty groups
 - Rules: the inspector’s rules, a broken one in fail, and the form to add one
 - RuleLine: a rule: who it takes, its level, how many it matched
 - Rule form: authors, repos and a level for a review rule
@@ -334,7 +336,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 ## Components · Lists
 
-- Desk: the Tasks page in Bridge under its hero: the views jira, local, research and runs, their amber counts, Jira grouped by epic, the picked record with its question, parts, diff and feed, its actions in a menu, the launcher; empty groups, an armed Enter, a failed command, the footer’s no action here, the find field
+- Desk: the Tasks page in Bridge under its hero: the views jira, local, research and log, their amber counts, Jira grouped by epic, the picked record with its question, parts, diff and feed, its actions in a menu, the launcher; empty groups, an armed Enter, a failed command, the footer’s no action here, the find field
 - TaskLists · TaskListsWide: the Tasks lists in the panel and wide: research, one Jira block of in progress and the Jira groups, not linked; the filter; each wide card in grid and full mode
 - ChatsSection · ChatsWide: the chats: running, busy, parked, a command failing; none: no section; the card in grid and full mode
 - TaskCard: a task in a list with its MRs, releases and deploys folded or open
@@ -387,7 +389,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 ## Components · Crew
 
-- Helper tiles: crew in pets, list and mini modes, by the fixture: nobody, long names, a failing and an asking helper
+- Helper tiles: crew as critter heads, by the fixture: nobody, long names, a failing and an asking helper
 
 ## Components · Widgets
 
@@ -398,7 +400,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - PowerWidget: the wide widget of what patrol powers itself: docker and the kind cluster with their auto, CPU, disk, foreign containers, devkubes and namespaces
 - NoticeAlerts: the Notices N block of notice alerts, each in full, Dismiss only with an id; empty without one
 - PatrolBlockPage: one Patrol block expanded over the whole area with the collapse icon and no page head; Runtime adds its last 24 hours and captures
-- PatrolDesk: the Patrol page in Bridge under its hero, on the shared desk: the views home (Pages, Notices, Garage, Engine), engine (Features, Runtime) and activity, the picked row with its actions and feed; each of Pages picked: every pin as a widget or none pinned, the Instructions list, the Critters list; no problem, Pages at the bottom, a long Garage
+- PatrolDesk: the Patrol page in Bridge under its hero, on the shared desk: the views home (Garage, Pages, Notices), engine or runtime by `e` and activity, the picked row with its actions and feed; engine is the features, those not ready first, with the picked one’s first column, or the scheme by `g`; runtime is eight rows, each with its own part; each of Pages picked: every pin as a widget, the Instructions list, the Critters list; a row of activity picked: its whole list with the filters; no problem, Pages at the bottom, a long Garage
 
 ## Components · Bodies
 
@@ -433,6 +435,7 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 - SecurityCount: failing in fail or done, then the checks that are yours
 - SecurityChecks: the security checks, failing first; no run yet
 - UsagePanel: each account’s windows against its threshold, the work a rejected limit holds
+- HuntPanel: the mechanic’s bug hunt: the running or failed one or the next, the packages checked and not checked
 - PatrolSection: Patrol’s pages: the repos, one repo, the config, the instructions
 
 ## Components · Repos
@@ -450,18 +453,17 @@ Owner: designer; generated from ui/src/features/page/catalog.ts by `npm --prefix
 
 - PinWidget: a pinned widget on the grid of square cells, 6 columns: every kind at its sizes, the rest in a Peek, the account widget of a claude/NAME profile and the claude summary, a feature’s own pins with a count, a check, a fail mark and a button at rest and inert with its reason; edit mode adds the selection, the size picker, the grip, arrow keys and the trash at rest and armed
 - PinsBlock: Patrol’s Pins block at 430px: a grid of 6 square columns, top or bottom, folding on the PINS head click or static, edit mode with Place, Fold, Done, selection, drag and arrows, the empty block
-- PagePins: the Pins block of a leader page or the task page: only the pins made for that page, the grid and edit mode of Patrol’s block without its Place and Fold, nothing drawn while the page has no pin
 - PinsWidget: the expanded Pins block: a grid of 6 columns, every pin, the collapse icon; edit mode with the selection, size picker, drag and arrows
 - PinPeek: what a Peek on a widget with less room than its content opens: the rest whole and the kind word, an own pin’s feature first instead, no +N and no link
 - SizePicker: the widget’s sizes that fit the grid, the current one marked; inert One size when fewer than two fit
 - PinEditBar: the selected widget’s bar in edit mode: size picker and trash, at rest and armed (two clicks remove)
-- PinCatalog: the Pins section of a feature page and a member page: its widgets in one grid like the Pins block; a click opens the selected widget’s name, size select, page select and Pin icon (disabled when already pinned), no trash
+- PinCatalog: the Pins section of a feature page and a member page: its widgets in one grid like the Pins block; a click opens the selected widget’s name, size select and Pin icon (disabled when already pinned), no trash
 - PinsSkeleton: the loading block at a fixed height
 
 ## Components · Team blocks
 
 - Critters: the list, the gallery, a member, or No such member
-- Columns: a path through nested lists: the first list and what its row opens, passed columns as spines, a content last, dimmed what a spine closes
+- Columns: a path through nested lists: the first list and what its row opens, passed columns as spines, a content last, dimmed what a spine closes; with `widens`, `o` spreads the last one over the rest and folds it back; a content’s `foot` stands under what scrolls, and with `marks` its record rows have an Enter and actions of their own
 - FeatureCrew: every member of a feature with its actions, then what runs now
 - MemberPage: a member’s page from the roster and the board; No such member
 - Face: a member’s critter: asleep, at work, a stack with ×N past one run

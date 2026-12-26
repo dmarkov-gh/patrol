@@ -20,27 +20,43 @@ type (
 	Filter = tracker.Filter
 	// NewItem is an item to file.
 	NewItem = tracker.NewItem
+	// Step is one step of an item.
+	Step = tracker.Step
+	// LandedPull is the payload of EventPullLanded.
+	LandedPull = tracker.LandedPull
+	// PullItem is a pull request's newest issue.
+	PullItem = tracker.PullItem
+	// Option is an answer an ask offers.
+	Option = tracker.Option
 )
+
+// ErrNoItem is the error of an item the tracker does not hold.
+var ErrNoItem = tracker.ErrNoItem
 
 // The kinds, states, category and origin a feature names.
 const (
-	EventState          = tracker.EventState
-	EventAsked          = tracker.EventAsked
-	EventAnswered       = tracker.EventAnswered
-	EventDeputyVerdict  = tracker.EventDeputyVerdict
-	EventPrepared       = tracker.EventPrepared
-	EventDeputyLevel    = tracker.EventDeputyLevel
-	EventDeputyTold     = tracker.EventDeputyTold
-	EventDeputyStanding = tracker.EventDeputyStanding
-	KindIssue           = tracker.KindIssue
-	KindPart            = tracker.KindPart
-	KindReview          = tracker.KindReview
-	StateLanded         = tracker.StateLanded
-	StateDone           = tracker.StateDone
-	StateWontfix        = tracker.StateWontfix
-	StateMerged         = tracker.StateMerged
-	CategoryKnowledge   = tracker.CategoryKnowledge
-	OriginSteward       = tracker.OriginSteward
+	EventState         = tracker.EventState
+	EventAsked         = tracker.EventAsked
+	EventAnswered      = tracker.EventAnswered
+	EventDeputyVerdict = tracker.EventDeputyVerdict
+	EventPrepared      = tracker.EventPrepared
+	EventDeputyLevel   = tracker.EventDeputyLevel
+	EventDeputyTold    = tracker.EventDeputyTold
+	EventDeputySummary = tracker.EventDeputySummary
+	EventPullLanded    = tracker.EventPullLanded
+	KindIssue          = tracker.KindIssue
+	KindPart           = tracker.KindPart
+	KindReview         = tracker.KindReview
+	StateLanded        = tracker.StateLanded
+	StateDone          = tracker.StateDone
+	StateWontfix       = tracker.StateWontfix
+	StateMerged        = tracker.StateMerged
+	StateAsking        = tracker.StateAsking
+	ActApprove         = tracker.ActApprove
+	ActLand            = tracker.ActLand
+	CategoryKnowledge  = tracker.CategoryKnowledge
+	OriginSteward      = tracker.OriginSteward
+	RolePatrol         = tracker.RolePatrol
 )
 
 // SettledStates are the states an item ends in.

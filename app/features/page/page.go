@@ -95,13 +95,11 @@ func New(h Host, cm Cmux) *Page {
 	return pg
 }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound; the core's job order places its job.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
-		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: sdk.JobWeb, Rank: 440, Class: sdk.JobClassLoop, Label: "Web",
-			Does: []string{"serves the page", "pushes board changes"}})},
+		Jobs: []sdk.Job{{ID: sdk.JobWeb, Rank: 440, Class: sdk.JobClassLoop, Label: "Web",
+			Does: []string{"serves the page", "pushes board changes"}}},
 		Keeps:    sdk.Owned{Tables: []string{"text_size"}},
 		Sections: []sdk.BoardSection{{Key: keyTextSize, Routes: []string{sdk.AllRoutes}, Keeper: true, View: (*TextSizeView)(nil)}},
 		Reclaim: []sdk.Reclaim{{Class: classProfiles, What: "captures of the runtime profiler", OnRequest: true,
@@ -403,9 +401,10 @@ func (pg *Page) closeBridge(ctx context.Context) error {
 }
 
 // show asks the page to open a route.
-func (pg *Page) show(route string) error {
-	if !page.ShowRoute().MatchString(route) {
-		return badRoute(route)
+func (pg *Page) show(raw string) error {
+	route, err := url.PathUnescape(raw)
+	if err != nil || !page.ShowRoute().MatchString(route) {
+		return badRoute(raw)
 	}
 
 	pg.h.SetFocus(route, true)

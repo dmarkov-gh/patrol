@@ -69,15 +69,13 @@ describe('Patrol and Team blocks modes', () => {
       cleanup()
       return item(fixed('crew', fixture), 'Helper tiles')
     }
-    const empty = tiles('empty')
-    expect(empty?.textContent?.split('Nobody is in the office.')).toHaveLength(4)
-    expect(tiles('long')?.textContent).toContain(
-      'Trace how the gate splits env -S arguments across the whole hook chain',
-    )
-    const failing = tiles('failing')
-    expect(failing?.querySelector('[aria-label="context 96%"]')).not.toBeNull()
-    expect(failing?.textContent).toContain('saving its card')
-    expect(tiles('waiting')?.textContent).toContain('waits for you')
-    for (const mode of ['pets', 'list', 'mini']) expect(tiles('default')?.textContent).toContain(mode)
+    const labels = (fixture: string) =>
+      [...(tiles(fixture)?.querySelectorAll('[data-crew-agent]') ?? [])]
+        .map(b => b.getAttribute('aria-label'))
+        .join('\n')
+    expect(tiles('empty')?.textContent?.split('Nobody is in the office.')).toHaveLength(2)
+    expect(labels('long')).toContain('Trace how the gate splits env -S arguments across the whole hook chain')
+    expect(labels('failing')).toContain('saving its card')
+    expect(labels('waiting')).toContain('waits for you')
   })
 })

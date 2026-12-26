@@ -38,7 +38,9 @@ const (
 	// listedRows is the most distinct phrases a notification names.
 	listedRows = 10
 
-	keyAction = "action"
+	keyAction       = "action"
+	keyProposal     = "proposal"
+	keyInstructions = "instruction"
 
 	// The kinds of what a push holds.
 	sentTest   = "test"
@@ -57,6 +59,21 @@ type Row struct {
 	ItemKind, Action string
 	Sender           string
 	Task             bool
+	Offer            bool
+	// Held keeps r out of the push and the badge without marking it.
+	Held bool
+}
+
+// Feature is the feature whose row r is, "" for none.
+func (r *Row) Feature() string {
+	switch {
+	case r.Offer:
+		return groupTasks
+	case r.Kind == keyProposal || r.Kind == keyInstructions:
+		return ""
+	}
+
+	return r.where()
 }
 
 // label is what a notification calls r, `[where: ]who what`, of fixed words and a team member's id only.
@@ -64,8 +81,8 @@ func (r *Row) label() string {
 	what, ok := map[string]string{"land": "asks to land", "ship": "asks to ship", "post": "asks to post",
 		"approve": "asks for approval", "continue": "asks to continue"}[r.Action]
 	if !ok {
-		what, ok = map[string]string{keyAction: "needs an action from you", "proposal": "has a proposal",
-			"instruction": "has an instruction"}[r.Kind]
+		what, ok = map[string]string{keyAction: "needs an action from you", keyProposal: "has a proposal",
+			keyInstructions: "has an instruction"}[r.Kind]
 	}
 
 	if !ok {
@@ -157,7 +174,10 @@ func (d *Devices) Notify(ctx context.Context, rows []Row, present bool, t Transp
 
 	now := d.now()
 
-	fresh = ungapped(fresh, states, now.Unix())
+	held := func(r Row) bool { return r.Held }
+	fresh = ungapped(slices.DeleteFunc(fresh, held), states, now.Unix())
+	waiting := len(slices.DeleteFunc(slices.Clone(rows), held))
+
 	if len(fresh) > 0 && now.Unix()-fresh[0].Since < int64(notifyAfter/time.Second) {
 		fresh = nil
 	}
@@ -179,7 +199,7 @@ func (d *Devices) Notify(ctx context.Context, rows []Row, present bool, t Transp
 	for i := range phones {
 		state := states[phones[i].ID]
 
-		sent, err := d.sendDue(ctx, &phones[i], &state, t.Host, fresh, len(rows))
+		sent, err := d.sendDue(ctx, &phones[i], &state, t.Host, fresh, waiting)
 		if err != nil {
 			return err
 		}

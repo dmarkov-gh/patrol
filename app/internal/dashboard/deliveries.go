@@ -47,6 +47,8 @@ type DeliveryLog struct {
 	// Settled is how far back the settled deliveries are listed and Live how long a read or failed one stays on the board;
 	// zero takes the default.
 	Settled, Live time.Duration
+	// Held is why an open delivery waits, "" while it does not; nil for never.
+	Held func(context.Context, *bus.OpenRow) string
 }
 
 // Deliveries are the open ones and, with f.Settled, those closed in the last day, oldest first; f.Runs adds steps and runs, newest first.
@@ -74,7 +76,7 @@ func (l DeliveryLog) Deliveries(ctx context.Context, f web.DeliveryFilter) ([]we
 
 	for i := range list {
 		e := &list[i]
-		r := l.row(&e.OpenRow)
+		r := l.row(ctx, &e.OpenRow)
 
 		if !matchMember(&r, f.Member) {
 			continue
@@ -234,7 +236,7 @@ func (l DeliveryLog) LiveDeliveries(ctx context.Context) ([]web.DeliveryRow, err
 			continue
 		}
 
-		r := l.row(&live[i])
+		r := l.row(ctx, &live[i])
 
 		switch live[i].Transport {
 		case bus.TransportRead:
@@ -249,12 +251,16 @@ func (l DeliveryLog) LiveDeliveries(ctx context.Context) ([]web.DeliveryRow, err
 	return rows, nil
 }
 
-func (l DeliveryLog) row(o *bus.OpenRow) web.DeliveryRow {
+func (l DeliveryLog) row(ctx context.Context, o *bus.OpenRow) web.DeliveryRow {
 	r := web.DeliveryRow{ID: o.ID, Source: sourceDelivery, Recipient: o.Recipient, Channel: o.Channel, Transport: o.Transport,
 		State: o.Transport, Conversation: o.Conversation, Sender: o.Sender, Body: o.Body, Blocks: o.Blocks, Expects: o.Expects, At: o.At,
 		NotBefore: o.NotBefore, Attempts: int(o.Attempts), Limit: l.Limit, History: []web.DeliveryStep{}}
 	r.Stuck = l.Limit > 0 && r.Attempts >= l.Limit && (o.Transport == bus.TransportQueued || o.Transport == bus.TransportDelivered)
 	r.Member = memberOf(r.Recipient)
+
+	if l.Held != nil {
+		r.Held = l.Held(ctx, o)
+	}
 
 	return r
 }

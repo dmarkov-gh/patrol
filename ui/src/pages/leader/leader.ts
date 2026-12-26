@@ -22,6 +22,13 @@ export const LEADER_PAGE: Record<string, string> = {
   [INSPECTOR]: 'reviews',
 }
 
+// Each leader page's Board anchor, the prefix of its groups and rows.
+export const BOARD_ID: Record<'issues' | 'tasks' | 'reviews', string> = {
+  issues: 'st-board',
+  tasks: 'sh-board',
+  reviews: 'sq-board',
+}
+
 const registryRole = (b: Board, role: string) => b.registry.roles.find(r => r.key === role)
 
 // What a leader's intake takes.

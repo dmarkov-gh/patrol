@@ -434,6 +434,8 @@ func TestJobConfigRefused(t *testing.T) {
 		"app: {job_run_keep: 0s}\n":                          "job_run_keep",
 		"app: {job_handover_wait: 0s}\n":                     "job_handover_wait",
 		"errors: {error_repeat: 0}\n":                        "error_repeat",
+		"errors: {hunt_lines: 0}\n":                          "errors.hunt_lines",
+		"errors: {hunt_model: nomodel}\n":                    "errors.hunt_model",
 	} {
 		_, err := read(t, data)
 
@@ -991,8 +993,8 @@ func TestRunnerLimitsByKind(t *testing.T) {
 	p.cfg.Flow, p.cfg.Leaders = c.Flow, c.Leaders
 
 	r := p.newRunner()
-	if part, review := r.StepLimits[tracker.KindPart][tracker.StepTest],
-		r.StepLimits[tracker.KindReview][tracker.StepReview]; part != 1 || review != 2 {
+	if part, review := r.Running().StepLimits[tracker.KindPart][tracker.StepTest],
+		r.Running().StepLimits[tracker.KindReview][tracker.StepReview]; part != 1 || review != 2 {
 		t.Errorf("step limits: a part's test %d, a review's review %d, want 1 and 2", part, review)
 	}
 

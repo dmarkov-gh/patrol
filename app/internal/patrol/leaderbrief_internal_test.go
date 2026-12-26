@@ -1753,6 +1753,24 @@ func TestRebaseFailedRetriesCode(t *testing.T) {
 	})
 }
 
+func TestRebaseFailedAfterPushRetriesCode(t *testing.T) {
+	t.Parallel()
+
+	p, part := rebaseMRPart(t)
+	ctx := t.Context()
+	p.sched = scheduler.New(ctx)
+
+	for range 2 {
+		held, err := p.RebaseFailed(ctx, rebaseMR, "Rebase failed: conflicts")
+		if !held || err != nil {
+			t.Fatalf("RebaseFailed = %v, %v; want true, nil", held, err)
+		}
+
+		wantRebaseBrief(t, p, part)
+		p.rebasePushed(ctx, "DEMO-1", "svc/api", "DEMO-1-api", false)
+	}
+}
+
 func TestRebaseFailedApprovedPart(t *testing.T) {
 	t.Parallel()
 

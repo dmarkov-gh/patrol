@@ -84,6 +84,8 @@ func TestTargetValidate(t *testing.T) {
 		{"rows past the most", directYAML, func(tg *Target) { tg.Rows = maxRows + 1 }},
 		{"bytes past the most", directYAML, func(tg *Target) { tg.Bytes = maxBytes + 1 }},
 		{"a timeout past the most", directYAML, func(tg *Target) { tg.Timeout = maxTimeout + 1 }},
+		{"a keep below 0", directYAML, func(tg *Target) { tg.Keep = -time.Second }},
+		{"a keep past the most", directYAML, func(tg *Target) { tg.Keep = maxKeep + 1 }},
 	} {
 		tg := targetOf(t, tc.from)
 		tc.edit(&tg)
@@ -99,6 +101,12 @@ func TestTargetValidate(t *testing.T) {
 		t.Error("a target name with a slash is valid")
 	}
 
+	for _, name := range []string{"list", "cancel", "query"} {
+		if tg := targetOf(t, directYAML); check(name, &tg) == nil {
+			t.Errorf("a target named as the command %s is valid", name)
+		}
+	}
+
 	out, err := yaml.Marshal(targetOf(t, directYAML))
 	if err != nil || strings.Contains(string(out), "hidden-word") {
 		t.Errorf("the target as YAML: %v\n%s", err, out)
@@ -108,11 +116,21 @@ func TestTargetValidate(t *testing.T) {
 func TestFindTarget(t *testing.T) {
 	t.Parallel()
 
-	c := Config{Targets: map[string]Target{"stage": targetOf(t, podYAML), "core": targetOf(t, sshYAML)}, Rows: 7, Bytes: 8, Timeout: time.Second}
+	c := Config{Targets: map[string]Target{"stage": targetOf(t, podYAML+"keep: 30m\n"), "core": targetOf(t, sshYAML)}, Rows: 7, Bytes: 8,
+		Timeout: time.Second, Keep: time.Minute}
 
 	got, err := c.find("stage/pay-2")
 	if err != nil {
 		t.Fatal(err)
+	}
+
+	core, err := c.find("core")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Keep != 30*time.Minute || core.Keep != time.Minute {
+		t.Errorf("keep %s and %s, want the target's own 30m and the section's 1m", got.Keep, core.Keep)
 	}
 
 	if got.Pod.Selector != "app=pay-2,role=master" || got.Pod.Namespace != "ns-pay-2" || got.Database.Literal != "pay-2" || got.Rows != 7 {
@@ -121,10 +139,6 @@ func TestFindTarget(t *testing.T) {
 
 	if kept := c.Targets["stage"]; kept.Pod.Namespace != "ns-{name}" {
 		t.Errorf("the config's own target changed: %+v", kept.Pod)
-	}
-
-	if _, err = c.find("core"); err != nil {
-		t.Error(err)
 	}
 
 	for _, spec := range []string{"", "other", "stage", "stage/", "stage/A,b", "stage/x/y", "core/x"} {

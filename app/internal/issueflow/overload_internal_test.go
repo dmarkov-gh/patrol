@@ -178,7 +178,7 @@ func TestOverloadSkipsSlotless(t *testing.T) {
 	ctx := t.Context()
 
 	overload(r)
-	r.Queue.Steps[tracker.StepGroom] = queue.Step{Slot: new(false)}
+	r.Levels().Steps[tracker.StepGroom] = queue.Step{Slot: new(false)}
 	openStepOf(t, r, workingIssue(t, r), tracker.StepCode, tracker.RoleCoder)
 
 	id := workingIssue(t, r)

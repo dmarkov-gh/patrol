@@ -242,7 +242,7 @@ func TestShow(t *testing.T) {
 
 	useOuter(p)
 
-	for _, bad := range []string{"task/KEY?x=1", "a b", "../%2e", "tasks#x", "<b>"} {
+	for _, bad := range []string{"task/KEY?x=1", "a b", "a%zz", "tasks#x", "<b>"} {
 		if _, err := p.command(ctx, "show", bad); err == nil {
 			t.Errorf("show %q accepted", bad)
 		}
@@ -260,6 +260,14 @@ func TestShow(t *testing.T) {
 		if got, seq, exact := p.focused(); got != route || seq != int64(i+1) || !exact {
 			t.Errorf("focus %q #%d exact %v, want %q #%d true", got, seq, exact, route, i+1)
 		}
+	}
+
+	if _, err := p.command(ctx, "show", "patrol/feature/events/calls/kind%3Dgit%26status%3Dfailed"); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, _, _ := p.focused(); got != "patrol/feature/events/calls/kind=git&status=failed" {
+		t.Errorf("focus %q, want the decoded filter route", got)
 	}
 }
 
@@ -435,7 +443,7 @@ func sidebarErrorPatrol(t *testing.T) (p *Patrol, events func() []journal.Event)
 	}
 
 	p = &Patrol{manifest: testManifest(), cfg: &Config{Tuning: *DefaultTuning()}, db: db, sessions: session.New(nil, db).WithRoles(rolestest.Must()), board: dashboard.NewKeeper("", testManifest(), jobSpecs())}
-	p.Use(errorsfeature.New(p).Module())
+	p.Use(errorsfeature.New(p, errorsfeature.Config{}).Module())
 	p.board.SetJournal(db)
 
 	return p, func() []journal.Event {
@@ -1202,7 +1210,7 @@ func TestEveryJobHasARunAndTuning(t *testing.T) {
 	t.Parallel()
 
 	p := &Patrol{manifest: testManifest(), cfg: &Config{Tuning: *DefaultTuning()}}
-	runs := p.jobRuns()
+	runs := map[string]func(context.Context) error{}
 	tuned := DefaultJobs(testManifest(), featurelist.Declarations()...)
 
 	useOuter(p)
@@ -1774,7 +1782,7 @@ func stopPatrol(t *testing.T) *Patrol {
 	tr := tracker.New(db)
 
 	p := &Patrol{manifest: testManifest(), db: db, board: dashboard.NewKeeper("", testManifest(), jobSpecs()), sched: scheduler.New(t.Context()), cfg: NewConfig(testManifest()), paths: pp, cards: cards,
-		sessions: sessions, tracker: tr, tasks: tasks.New(pp, db, sessions, nil, cards)}
+		sessions: sessions, tracker: tr, tasks: tasks.New(pp, db, sessions, nil, cards), rollouts: rollouts.NewRepository(db)}
 	p.runner = issueflow.Build(pp, tr, sessions, &issueflow.Config{Gates: gatesStub{taskRun: p.taskRun, setTaskRun: p.setTaskRun}})
 	useSessions(p)
 	useWork(p)
@@ -2517,6 +2525,11 @@ func rolloutPart(t *testing.T, p *Patrol, openStep bool, verdict string) (part, 
 	noErr(t, err)
 	noErr(t, p.tracker.SetMR(ctx, part, "patrol", rolloutMR))
 
+	merged, err := p.tracker.StartStep(ctx, part, tracker.StepMerged, tracker.RolePatrol, tracker.Tier{})
+	noErr(t, err)
+	_, err = p.tracker.EndStep(ctx, merged.ID, &tracker.End{Result: tracker.ResMerged})
+	noErr(t, err)
+
 	st, err := p.tracker.StartStep(ctx, part, tracker.StepRollout, tracker.RolePatrol, tracker.Tier{})
 	noErr(t, err)
 
@@ -2561,7 +2574,6 @@ func choosingPatrol(t *testing.T, ref string) (p *Patrol, id string) {
 	t.Helper()
 
 	p, ctx := stopPatrol(t), t.Context()
-	p.rollouts = rollouts.NewRepository(p.db)
 
 	n, err := p.rollouts.Open(ctx, &rollouts.Deploy{Repo: "grp/svc", Service: "svc", Env: "stage", Ref: ref, SHA: ref},
 		[]rollouts.MR{{Key: "AB-1", URL: rolloutMR}}, time.Now())
@@ -2593,6 +2605,12 @@ func TestRolloutRunCommand(t *testing.T) {
 	if o.Status != rollouts.Running || len(o.Checks) != 2 || o.Checks[0].Name != "0m" || o.Checks[1].Name != "4h" || o.Checks[0].DueAt == 0 {
 		t.Fatalf("picked rollout %+v", o)
 	}
+
+	p.board.View(func(b *dashboard.Board) {
+		if len(b.Rollouts) != 1 || b.Rollouts[0].Status != rollouts.Running {
+			t.Errorf("the pick left the board's rollouts %+v", b.Rollouts)
+		}
+	})
 
 	if err = p.pickRollout(ctx, id+" 0m"); !errors.Is(err, rollouts.ErrState) {
 		t.Errorf("second pick: %v", err)
@@ -2833,7 +2851,7 @@ func TestPageCommandOutcomeJournalsID(t *testing.T) {
 
 	p := powerCommandPatrol(t)
 	p.board = dashboard.NewKeeper("", testManifest(), testSpecs())
-	p.Use(errorsfeature.New(p).Module())
+	p.Use(errorsfeature.New(p, errorsfeature.Config{}).Module())
 
 	ctx := t.Context()
 	if _, err := p.command(withCommandID(ctx, "b1-1"), dispatch.CmdDismiss, "../x"); err == nil {

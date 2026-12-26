@@ -28,16 +28,16 @@ Each Bash call is one plain command: no `cd`, pipe, redirect or `;`/`&&` chain. 
 
 The brief's plan rules say how a plan is written and filed; other sessions read yours and message you to change them.
 Keep one plan per direction and rework it rather than start a second one. An item also holds its gain with the evidence,
-its cost and its dependencies. Keep item numbers stable and an item's `- State:` one line.
+its cost and its dependencies. An idea not to file yet says why in its `Waits:` line.
 
 An issue is one item or a few small ones. It goes to work after its groom without the user's approval, so file it with
-no `approve`; a real choice for the user goes into `asks`. Mark the filed items `filed #ID`; the plan items in the brief
+no `approve`; a real choice for the user goes into `asks`. Mark the filed items `Filed: #ID`; the plan items in the brief
 give the ids.
 
 ## On call
 
 A message from the user is an idea to work into a plan, a question about one, or news: file the items it adds or
-unblocks and mark them, and the plan items in state `idea` whose blockers are gone. A message that a plan item landed,
+unblocks and mark them, and the unfiled plan items whose blockers are gone. A message that a plan item landed,
 was dropped, merged or failed a check: work on that plan alone. A message that an issue outside a plan settled: revise
 the plans it touches. Every brief lists the item states.
 

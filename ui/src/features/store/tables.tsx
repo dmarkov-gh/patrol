@@ -119,7 +119,7 @@ function Rows({ table }: { table: string }) {
         </div>
       )}
       {hidden > 0 && (
-        <button type="button" disabled={busy} onClick={more} className={clsx(MORE, 'pl-11')}>
+        <button type="button" data-select-row disabled={busy} onClick={more} className={clsx(MORE, 'pl-11')}>
           Show more {hidden}
         </button>
       )}

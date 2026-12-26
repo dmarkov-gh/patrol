@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import type { Box } from './species'
 
 // A hat with its drawn extent, which the head crop fits with the species' head.
-export type Hat = { draw: () => ReactNode; box: Box }
+export type Hat = { draw: (name: string) => ReactNode; box: Box }
 
 // The planner's captain cap.
 function CaptainHat() {
@@ -196,18 +196,91 @@ export function Beard() {
   )
 }
 
-// The deputy's wide-brimmed hat; its pose rules key on `slouch`.
-function SlouchHat() {
+// The deputy's critter name is its level, then the moment it plays: `2 judging`.
+export const deputyLook = (name: string) => {
+  const [level, moment] = name.split(' ')
+  return { rank: Number(level) || 0, moment }
+}
+
+// The outline of the deputy's black cloth.
+export const EDGE = { stroke: 'var(--grim-edge)', strokeWidth: 0.8, strokeLinejoin: 'round' } as const
+
+const BUCKLES = ['#80848f', '#e3e6ee', '#e3e6ee', '#ffc94a']
+
+// The deputy's buckled hat, red eye implant and scar by level; its pose rules key on `capotain`.
+function Capotain({ rank }: { rank: number }) {
+  const buckle = BUCKLES[Math.min(rank, 3)]
   return (
-    <g className="slouch">
-      <path d="M21.5 12.5 L24 3 Q32 -1 40 3 L42.5 12.5 Z" fill="#8f6ba2" />
-      <path d="M22.4 9 L41.6 9 L42.5 12.5 L21.5 12.5 Z" fill="#c9a45c" />
-      <ellipse cx="32" cy="12.5" rx="19" ry="3.2" fill="#7d5d8f" />
-    </g>
+    <>
+      {/* holds every level to the hat's one box */}
+      <rect x="9" y="-7.5" width="46" height="38.9" fill="none" />
+      <path d="M23.2 25 L27.6 30" stroke="#b3302c" strokeWidth="1" strokeLinecap="round" fill="none" />
+      <path d="M21 15.6 L31 19.4 L30.8 17.4 L22 14.2 Z M43 15.6 L33 19.4 L33.2 17.4 L42 14.2 Z" fill="#241a18" />
+      <path d="M41 17.5 L47.5 18 L46.2 26 L41 25.5 Z" fill="#8b8f9c" {...EDGE} />
+      <circle cx="37.5" cy="21" r="4.3" fill="none" stroke="#a7abb8" strokeWidth="1.3" />
+      <circle cx="44.5" cy="20" r=".7" fill="#22222a" />
+      <circle cx="44" cy="23.8" r=".7" fill="#22222a" />
+      {rank ? (
+        <g className="implant">
+          <circle cx="37.5" cy="21.4" r="4" fill="#ff3b30" opacity=".28" />
+          <circle cx="37.5" cy="21.4" r="2.4" fill="#ff2a20" opacity=".8" />
+          <circle cx="38.2" cy="20.6" r=".6" fill="#fff" />
+        </g>
+      ) : (
+        <circle className="implant" cx="37.5" cy="21.4" r="2.4" fill="#8e1f1a" opacity=".6" />
+      )}
+      {rank >= 2 && (
+        <>
+          <path d="M45.5 25 Q51 25 49 13" fill="none" stroke="#a7abb8" strokeWidth="1.2" strokeLinecap="round" />
+          <circle cx="45.5" cy="25" r="1.1" fill={rank >= 3 ? '#ffc94a' : '#ff3b30'} />
+        </>
+      )}
+      <g className="capotain">
+        <path d="M22.5 12.5 L24.5 -5 Q32 -7.5 39.5 -5 L41.5 12.5 Z" fill="#1d1a20" {...EDGE} />
+        {rank ? (
+          <path d="M22.9 7.4 L41.1 7.4 L41.6 12 L22.4 12 Z" fill="#c1272d" />
+        ) : (
+          <path d="M22.6 8.6 L41.3 8.6 L41.6 12 L22.4 12 Z" fill="#34323c" />
+        )}
+        <rect x="28.6" y="6.6" width="6.8" height="6.2" fill="none" stroke={buckle} strokeWidth="1.5" />
+        <path d="M9 15.5 Q14 9.5 32 10.5 Q50 9.5 55 15.5 Q44 12.8 32 13.8 Q20 12.8 9 15.5 Z" fill="#1d1a20" {...EDGE} />
+        {rank >= 2 && (
+          <g className="scrolls">
+            <path
+              d="M11 14.6 L15 14 L15.6 31 L13.6 29.4 L11.4 31.4 Z M16.6 13.6 L20 13.4 L20.6 26 L18.8 24.8 L17 26.4 Z"
+              fill="#efe3c4"
+            />
+            <path d="M12.2 20 h2 M12.3 23 h2 M12.4 26 h2 M17.6 19 h1.6" stroke="#7a6a48" strokeWidth=".7" />
+            <circle cx="13" cy="14.4" r="2.2" fill="#b3222a" />
+            <circle cx="18.3" cy="13.8" r="1.8" fill="#b3222a" />
+          </g>
+        )}
+        {rank >= 3 && (
+          <g className="plume">
+            <path
+              d="M24.5 9.5 Q12 9 10.5 -4.5 Q14 -2 15.5 -6 Q19 -2.5 21.5 -4.5 Q20.5 2 26 5.5 Z"
+              fill="#e5383b"
+              {...EDGE}
+            />
+            <path
+              d="M10 15.3 Q15 10.4 32 11.1 Q49 10.4 54 15.3"
+              fill="none"
+              stroke="#ffc94a"
+              strokeWidth="1.3"
+              strokeLinecap="round"
+            />
+            <circle cx="24.2" cy="7.8" r="2" fill="#ffc94a" />
+          </g>
+        )}
+      </g>
+    </>
   )
 }
 
-export const SLOUCH_HAT: Hat = { draw: () => <SlouchHat />, box: [13, -1, 38, 16.7] }
+export const CAPOTAIN: Hat = {
+  draw: name => <Capotain rank={deputyLook(name).rank} />,
+  box: [9, -7.5, 46, 38.9],
+}
 export const CAPTAIN: Hat = { draw: () => <CaptainHat />, box: [19, 4.5, 26, 12.9] }
 export const HEADPHONES: Hat = { draw: () => <Headphones />, box: [13.6, 5.5, 36.8, 21.5] }
 export const CHAT_CAP: Hat = { draw: () => <ChatCap />, box: [19, 4.2, 31, 10.2] }

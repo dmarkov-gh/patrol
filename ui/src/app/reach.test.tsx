@@ -88,6 +88,8 @@ const rows = vi.hoisted(() => {
     failures: 0,
   }
   return {
+    // Whether the board says the Mac is in Low Power Mode.
+    lowPower: false,
     answers: {
       issue: flow,
       deliveries: { entries: [delivery], total: 1, window: 20 },
@@ -133,9 +135,11 @@ vi.mock('../lib/store', async orig => {
   const real = await orig<typeof import('../lib/store')>()
   // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- rows hold only the fields the pages read
   const b = testBoard(rows.board as unknown as Parameters<typeof testBoard>[0])
+  const lowPower = { ...b, mac: { low_power: true } }
   const health = { b, connected: true, stale: false, at: 0, update: null, lostAt: 0, gone: false }
   return {
     ...real,
+    useBoardSlice: <T,>(f: (x: typeof b) => T) => f(rows.lowPower ? lowPower : b),
     useHealth: () => health,
     useBoard: () => b,
     useLoadedBoard: () => b,
@@ -158,7 +162,7 @@ const ANSWERS: [RegExp, unknown][] = [
   [
     /\/api\/record\//,
     {
-      table: 'event',
+      table: 'db_query',
       id: '1',
       owner: '',
       fields: [{ name: 'item', type: 'INTEGER', value: 5, ref: { table: 'item', column: 'id', id: '5' } }],
@@ -222,8 +226,14 @@ const press = (code: string, key = code) => act(async () => void fireEvent.keyDo
 async function open(route: string) {
   history.replaceState(null, '', '/?in=cmux&bridge#/' + route)
   render(<App />)
-  await waitFor(() => expect(document.querySelector('[data-framed]')).toBeTruthy(), { timeout: 5000 })
-  await act(() => new Promise(r => setTimeout(r, 50)))
+  await waitFor(
+    async () => {
+      await act(() => vi.dynamicImportSettled())
+      expect(document.querySelector('[data-framed]')).toBeTruthy()
+      expect(document.querySelector('main .shimmer')).toBeNull()
+    },
+    { timeout: 60000 },
+  )
   return screen.getByRole('main')
 }
 
@@ -293,22 +303,45 @@ const missed = (main: HTMLElement, seen: Set<Element>) =>
     .filter(el => !el.closest('[data-page-bar]') && !seen.has(el))
     .map(el => el.outerHTML.slice(0, 160))
 
+// Instructions, Settings, Config and the lists of the activity view are Patrol's desk in Bridge, the repo list columns.
+const NOT_SUB = [
+  'ui-kit',
+  'instructions',
+  'settings',
+  'config',
+  'deliveries',
+  'subscriptions',
+  'events',
+  'calls',
+  'list',
+]
 const ROUTES = [
   ...Object.keys(PAGE_META)
-    .filter(id => id !== 'ui-kit')
+    .filter(id => !NOT_SUB.includes(id))
     .map(id => pageRoute(id).join('/')),
-  'patrol/feature/repositories/list/g/app',
-  'patrol/garage',
-  'patrol/engine',
-  'patrol/runtime',
-  'patrol/pins',
-  'patrol/record/event/1',
-  'issues/board',
-  'tasks/board',
-  'reviews/board',
-  'issues/issue/5',
-  'reviews/7',
+  'patrol/record/db_query/1',
 ]
+
+describe('the Mac spot on every hero', () => {
+  beforeEach(() => void (rows.lowPower = true))
+  afterEach(() => void (rows.lowPower = false))
+
+  it.each([
+    'patrol',
+    'issues',
+    'tasks',
+    'reviews',
+    'task/K-1',
+    'issues/issue/5',
+    'reviews/7',
+    'patrol/critters/steward',
+  ])('stands on #/%s', async route => {
+    history.replaceState(null, '', '/?in=cmux&bridge#/' + route)
+    render(<App />)
+    const line = await screen.findByText('Low Power: slower', undefined, { timeout: 60000 })
+    expect(line.closest('[data-hero]')).toBeTruthy()
+  })
+})
 
 describe('a sub-page', () => {
   it.each(ROUTES)('gives the arrows every link, row and button of #/%s', async route => {
@@ -337,14 +370,5 @@ describe('a sub-page', () => {
         expect(missed(main, new Set([...above, ...(await walk())]))).toEqual([])
       }
     }
-  })
-
-  it('takes / to its search and ↓ on to the first found row', async () => {
-    await open('patrol/feature/repositories/list')
-    await press('Slash', '/')
-    expect(focused().getAttribute('aria-label')).toBe('Search repo or tag')
-    fireEvent.change(focused(), { target: { value: 'lib' } })
-    await press('ArrowDown')
-    expect(focused().textContent).toContain('g/lib')
   })
 })

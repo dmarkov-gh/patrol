@@ -21,7 +21,7 @@ func featureRules() []placeRule {
 	return []placeRule{
 		{
 			File: featureRows,
-			Rule: "new package with `Declaration()` and `sdk.Declare`; `Row()` has `Order`, `What`, an unused `Icon`, and " +
+			Rule: "new package with `Declaration()`; `Row()` has `Order`, `What`, an unused `Icon`, and " +
 				"an area-agent `Expert` if and only if it has `Scripts` or `Deep`",
 			TestFile: builtinTest,
 			Test:     rowsComplete,

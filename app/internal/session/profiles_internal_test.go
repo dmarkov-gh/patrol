@@ -561,7 +561,7 @@ func TestSessionEnvDropsHostCaches(t *testing.T) {
 	}
 }
 
-func TestSessionEnvCPUs(t *testing.T) { //nolint:paralleltest // t.Setenv
+func TestSessionEnvCPUs(t *testing.T) {
 	m := &Sessions{transcripts: t.TempDir(), profiles: &Profiles{}}
 
 	for _, c := range []struct {
@@ -597,6 +597,17 @@ func TestSessionEnvCPUs(t *testing.T) { //nolint:paralleltest // t.Setenv
 
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: env holds %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	t.Setenv("PATROL_MEMORY_GIB", "8")
+
+	for limit, want := range map[int]string{4: "PATROL_MEMORY_GIB=4", 0: "PATROL_MEMORY_GIB=8"} {
+		env := m.sessionEnv(&Session{Name: "item:1:coder:1", Kind: KindStep, Memory: limit})
+		got := slices.DeleteFunc(env, func(kv string) bool { return !strings.HasPrefix(kv, "PATROL_MEMORY_GIB=") })
+
+		if !slices.Equal(got, []string{want}) {
+			t.Errorf("memory %d: env holds %v, want %s", limit, got, want)
 		}
 	}
 }

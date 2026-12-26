@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { ChevronDown, Play } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import { span } from '../../lib/cards'
 import { Cmd } from '../../ui/cmd'
@@ -10,7 +10,7 @@ import { CheckRuns } from './check-runs'
 import { PatrolRow, Reason } from './row'
 
 import type { CheckRow, CheckRunPage, FeatureRow } from '../../api/web'
-import type { Tone } from '../../lib/types'
+import type { Board, Tone } from '../../lib/types'
 
 const TONE: Record<string, Tone> = { up: 'done', down: 'fail' }
 
@@ -60,6 +60,15 @@ export const featureWord = (f: FeatureRow, checks: CheckRow[]) => {
 }
 
 export const featureTone = (f: FeatureRow): Tone => FEATURE[featureKind(f)].tone
+
+// The feature's state word, role and how long it is in the state.
+export const featureMeta = (f: FeatureRow, b: Board): ReactNode[] => [
+  <ToneText key="w" tone={f.ready ? undefined : featureTone(f)}>
+    {featureWord(f, b.checks ?? [])}
+  </ToneText>,
+  f.role ? f.role + ' · ' + f.name : null,
+  f.since ? <RowAge key="a" ts={f.since} /> : null,
+]
 
 export const featureDoes = (f: FeatureRow) => FEATURE[featureKind(f)].does
 

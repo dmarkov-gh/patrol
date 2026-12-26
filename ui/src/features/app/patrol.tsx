@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Braces, Database, FileCode, PawPrint, RotateCw, ScrollText, Settings } from 'lucide-react'
+import { Braces, Database, FileCode, ListChecks, PawPrint, RotateCw, ScrollText, Settings } from 'lucide-react'
 import { Suspense, useContext, useState, type ReactNode } from 'react'
 
 import { usePatrolStage } from './stage'
@@ -15,11 +15,14 @@ import {
   headIcon,
   href,
   members,
+  Meta,
   NavRow,
   PageBody,
   PageMenuContext,
   pageRoute,
   pillOf,
+  PLANS_ROUTE,
+  plansMeta,
   DeskSkeleton,
   startUpdate,
   useAnchor,
@@ -28,6 +31,7 @@ import {
   useHealth,
   useNavNow,
   usePanel,
+  usePlans,
   type BlockView,
 } from '../../sdk'
 import {
@@ -46,7 +50,7 @@ import { Engine } from './engine'
 import { LazyPatrolDesk } from './lazy'
 import { PatrolBlockPage } from './wide'
 
-import type { Act, Board, MenuItem } from '../../sdk'
+import type { Act, Board, ListDesk, ListPage, MenuItem } from '../../sdk'
 
 const RESTART = 'Rebuild patrol, refresh the sidebar and reload this page?'
 
@@ -72,12 +76,14 @@ export const patrolActions = (b: Board, page: MenuItem[] = []): (Act | false)[] 
     label: 'Restart',
     icon: <RotateCw className="size-4" />,
     confirm: RESTART,
+    safe: true,
     onSelect: startUpdate,
     button: (
       <Cmd
         cmd=""
         icon={<RotateCw className="size-3.5" />}
         confirm={RESTART}
+        safe
         title="Restart: rebuild patrol and reload this page"
         className="size-7 justify-center !px-0"
         onPress={startUpdate}
@@ -123,16 +129,34 @@ const foldOf = (anchor: string) => {
   return 'feature-kind'
 }
 
+function PlansRow() {
+  const { plans } = usePlans()
+  return (
+    <NavRow
+      to={PLANS_ROUTE}
+      icon={ListChecks}
+      label="Plans"
+      note={plans && <Meta items={plansMeta(plans, false, true)} />}
+    />
+  )
+}
+
 type PatrolPageProps = {
   view?: BlockView
   q: string // the desk's find text
   setQ: (q: string) => void
   critters?: ReactNode // the desk's Critters
+  plans?: ReactNode // the desk's Plans
+  settings?: ReactNode // the desk's Settings
+  config?: ReactNode // the desk's Config
+  feature?: (name: string, wide: boolean) => ReactNode // the desk's record of a feature
+  list?: (page: ListPage, desk: ListDesk) => ReactNode // a list of the desk's activity
   path?: ReactNode // the columns that stand in place of the desk
 }
 
 // Lookout's blocks, or in Bridge the desk under the hero.
-export function PatrolPage({ view, q, setQ, critters, path }: PatrolPageProps) {
+export function PatrolPage(props: PatrolPageProps) {
+  const { view, q, setQ, critters, plans, settings, config, feature, list, path } = props
   const b = useBoard()
   const panel = usePanel()
   const pageMenu = useContext(PageMenuContext)
@@ -150,7 +174,19 @@ export function PatrolPage({ view, q, setQ, critters, path }: PatrolPageProps) {
           <PatrolHero b={b} />
         </HeroBox>
         <Suspense fallback={<DeskSkeleton />}>
-          {path ?? <LazyPatrolDesk q={q} setQ={setQ} heroActs={patrolActions(b, pageMenu)} critters={critters} />}
+          {path ?? (
+            <LazyPatrolDesk
+              q={q}
+              setQ={setQ}
+              heroActs={patrolActions(b, pageMenu)}
+              critters={critters}
+              plans={plans}
+              settings={settings}
+              config={config}
+              feature={feature}
+              list={list}
+            />
+          )}
         </Suspense>
       </div>
     )
@@ -158,6 +194,7 @@ export function PatrolPage({ view, q, setQ, critters, path }: PatrolPageProps) {
     <div className="flex flex-col border-b border-line">
       <InstructionsRow list={b.instructions} use={b.instruction_use ?? []} />
       <NavRow to={CRITTERS_ROUTE} icon={PawPrint} label="Critters" note={members().length + ' roles'} />
+      <PlansRow />
     </div>
   )
   const place = b.pins ? pinsPlace(b.pins) : 'top'

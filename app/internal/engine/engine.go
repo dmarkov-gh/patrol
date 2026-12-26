@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"patrol/internal/awake"
@@ -132,15 +133,21 @@ type Engine struct {
 	LastRead  ClockReading // under mu
 	MakeRun   func(ctx context.Context, wt, target string, checks int64, log io.Writer) error
 
-	KindSlots  map[tracker.Kind]int            // Config.Slots
-	StepLimits map[tracker.Kind]map[string]int // Config.StepLimits
-	ItemWait   time.Duration                   // zero: ItemTimeout
-	EndWait    time.Duration                   // how long a settle waits for its end flights; zero: EndWaitAfter
+	limits atomic.Pointer[Running]
 
-	Queue           *queue.Config // Config.Levels
+	ItemWait time.Duration // zero: ItemTimeout
+	EndWait  time.Duration // how long a settle waits for its end flights; zero: EndWaitAfter
+
 	StepTimeout     time.Duration
 	MakeAfterReview []string // the make targets a part runs after its review
 	ContextSave     int      // Config.ContextSave
+}
+
+// Running are the limits in effect, as Config names them. SetRunning swaps them whole; only tests change a set one.
+type Running struct {
+	Slots      map[tracker.Kind]int
+	StepLimits map[tracker.Kind]map[string]int
+	Levels     *queue.Config
 }
 
 // Build is the engine of the loop and the CLI; c may leave any dependency nil for its no-op.
@@ -158,13 +165,16 @@ func Build(p *paths.Paths, t *tracker.Store, s Sessions, c *Config) *Engine {
 		inflight: map[int64]bool{}, moves: map[int64]LastMove{}, taking: map[int64]tracker.Kind{}, Busy: map[tracker.Kind]int{},
 		ends: map[int64]*StepEnd{}, moved: map[MovedKey]string{}, synced: map[int64]string{},
 		trees: map[int64]treeSeen{}, treeReads: map[int64]chan struct{}{},
-		KindSlots: map[tracker.Kind]int{}, SlotWait: map[tracker.Kind][]int64{},
-		Resumable: map[int64]string{}, ContextSave: c.ContextSave, StepLimits: c.StepLimits,
+		SlotWait:  map[tracker.Kind][]int64{},
+		Resumable: map[int64]string{}, ContextSave: c.ContextSave,
 		Keeper: cmp.Or(c.Awake, awake.NewKeeper(awake.Hold)), Clock: time.Now, Started: time.Now(),
-		Queue: cmp.Or(c.Levels, queue.Default()), StepTimeout: c.StepTimeout,
+		StepTimeout: c.StepTimeout,
 	}
 
-	maps.Copy(r.KindSlots, c.Slots)
+	slots := map[tracker.Kind]int{}
+	maps.Copy(slots, c.Slots)
+	r.SetRunning(&Running{Slots: slots, StepLimits: c.StepLimits, Levels: cmp.Or(c.Levels, queue.Default())})
+
 	r.ReadClock = r.wallReading
 	r.LastRead = r.Reading()
 	r.MakeRun = r.patrolMake
@@ -172,13 +182,25 @@ func Build(p *paths.Paths, t *tracker.Store, s Sessions, c *Config) *Engine {
 	return r
 }
 
-// Levels is the issues section's levels, the built-in ones for an engine built without them.
-func (r *Engine) Levels() *queue.Config {
-	if r.Queue == nil {
-		return queue.Default()
+// Running are the limits in effect now; a decision reads them anew and keeps no copy.
+func (r *Engine) Running() *Running {
+	if v := r.limits.Load(); v != nil {
+		return v
 	}
 
-	return r.Queue
+	return &Running{}
+}
+
+// SetRunning puts v in effect; a step already running goes on.
+func (r *Engine) SetRunning(v *Running) { r.limits.Store(v) }
+
+// Levels is the issues section in effect, the built-in one for an engine built without it.
+func (r *Engine) Levels() *queue.Config {
+	if l := r.Running().Levels; l != nil {
+		return l
+	}
+
+	return queue.Default()
 }
 
 // Handle registers h as the handler of kind's items.

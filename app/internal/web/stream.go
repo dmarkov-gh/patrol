@@ -93,6 +93,12 @@ type hub struct {
 	// failed is the last encode error said, so a board that keeps failing says it once; unclaimed the keys said to have no section.
 	failed    string
 	unclaimed map[string]bool
+	// built is the last value of each Build section that encoded, broken the keys failing now; turns keeps
+	// onSectionErr's calls in the order of the changes.
+	built        map[string]json.RawMessage
+	broken       map[string]bool
+	onSectionErr func(key string, err error)
+	turns        sync.Mutex
 	// subs counts the open streams, routes them by page route; gen counts pauses and route moves, so a build across one is dropped.
 	subs   int
 	routes map[string]int
@@ -128,8 +134,8 @@ func newHub(s *Server) *hub {
 		say: func(format string, args ...any) { fmt.Fprintf(s.log, format+"\n", args...) }}
 }
 
-// sectionKeys splits the encoded board and builds the snapshot's keys section by section: a Build sends its own value
-// under its key, no Build takes the key from the split board. A key no section claims, or want refuses, is left out.
+// sectionKeys takes each wanted section's key from its Build (its last value when that fails), else from the split
+// board; a key no section claims is left out.
 func (h *hub) sectionKeys(ctx context.Context, board []byte, want Want) (boardKeys, error) {
 	split, err := splitKeys(board)
 	if err != nil {
@@ -156,19 +162,70 @@ func (h *hub) sectionKeys(ctx context.Context, board []byte, want Want) (boardKe
 			continue
 		}
 
-		built, err := sec.Build(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("build board key %s: %w", sec.Key, err)
+		v, err := buildSection(ctx, sec)
+		if canceled(ctx, err) {
+			return nil, err
 		}
 
-		if keys[sec.Key], err = encode(built); err != nil {
-			return nil, err
+		if v = h.sectionBuilt(sec.Key, v, err); v != nil {
+			keys[sec.Key] = v
 		}
 	}
 
 	h.sayUnclaimed(split, claimed)
 
 	return keys, nil
+}
+
+// buildSection is the encoded value of a section's Build.
+func buildSection(ctx context.Context, sec *features.BoardSection) (json.RawMessage, error) {
+	v, err := sec.Build(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("build board key %s: %w", sec.Key, err)
+	}
+
+	return encode(v)
+}
+
+// sectionBuilt keeps v, or on err answers with the value kept before; a key that starts or stops failing is told once.
+func (h *hub) sectionBuilt(key string, v json.RawMessage, err error) json.RawMessage {
+	h.turns.Lock()
+	defer h.turns.Unlock()
+
+	h.mu.Lock()
+
+	turned := h.broken[key] != (err != nil)
+
+	if err == nil {
+		if h.built == nil {
+			h.built = map[string]json.RawMessage{}
+		}
+
+		h.built[key] = v
+		delete(h.broken, key)
+	} else {
+		v = h.built[key]
+
+		if h.broken == nil {
+			h.broken = map[string]bool{}
+		}
+
+		h.broken[key] = true
+
+		if turned {
+			fmt.Fprintf(h.s.log, "web: board key %q keeps its last value: %v\n", key, err)
+		}
+	}
+
+	hook := h.onSectionErr
+	h.mu.Unlock()
+
+	// The hook calls Push, which takes mu.
+	if turned && hook != nil {
+		hook(key, err)
+	}
+
+	return v
 }
 
 // sayUnclaimed says each split key no section claims, once.
@@ -210,6 +267,14 @@ func (s *Server) OnSay(say func(format string, args ...any)) {
 	defer s.hub.mu.Unlock()
 
 	s.hub.say = say
+}
+
+// OnSectionErr sets a hook that runs when a section starts failing (its error) and when it builds again (nil).
+func (s *Server) OnSectionErr(fn func(key string, err error)) {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+
+	s.hub.onSectionErr = fn
 }
 
 // OnSlow sets a hook that runs with each slow-build line, after it is printed.
@@ -850,6 +915,13 @@ func (h *hub) build(ctx context.Context, pending map[string]bool) {
 	}
 
 	h.publish(&snapshot{keys: h.merged(keys, keysMade, pending), head: head}, stamps, pending == nil)
+
+	// No wake: a failed section waits for the next update.
+	for k := range h.broken {
+		if keysMade[k] {
+			h.mark(k)
+		}
+	}
 }
 
 // render is the dashboard for a build; a build of core keys alone skips the dashboard's own build.

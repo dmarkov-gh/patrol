@@ -74,6 +74,7 @@ agents:
     model: sonnet
     effort: medium
     roles: [area, expert]
+    panels: [hunt]
     area:
       title: Errors
       topics: [errors, refusals, permissions, patrol log, app]
@@ -278,11 +279,15 @@ agents:
     title: Deploy check
     what: "Watches a deploy: pods, logs, metrics, and says whether it is healthy"
   - name: deputy
-    nick: Inquisitor
+    nick: Sealbearer
     kind: deputy
     department: steward
     title: Deputy
-    what: Answers issue asks in the user's place up to the level the user chose, by rule or on an approver's verdict
+    what: >-
+      Answers issue asks in the user's place up to the level the user chose, by rule or on an approver's verdict;
+      judges mockups itself
+    model: opus
+    effort: high
 # Old page routes and the leader page each now opens at.
 moved:
   handyman: issues

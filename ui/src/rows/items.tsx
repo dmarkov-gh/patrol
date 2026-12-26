@@ -214,6 +214,7 @@ export function taskActions(t: TaskRow, big?: boolean): Acts {
         args: { task: t.key },
         start: 'tasks',
         confirm: 'Save and start anew?',
+        safe: true,
       },
       t.url && { label: 'Open in Jira', icon: <ExternalLink className={i} />, href: t.url },
       t.can.release && {
@@ -304,6 +305,7 @@ export function mrActions(m: MRRow, onReviewers?: () => void): Acts {
         args: { mr: m.url, draft: !m.draft },
         // Turning a draft ready tells the reviewers.
         outward: m.draft ? 'Mark ready?' : 'Mark as draft?',
+        safe: true,
       },
       m.can.reviewers && {
         label: 'Reviewers',

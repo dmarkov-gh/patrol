@@ -38,9 +38,11 @@ const (
 	failChecksApply = "checks-apply"
 )
 
-// beginChecks holds the features of unanswered checks and starts watchChecks among the loops.
+// beginChecks holds the features of unanswered checks, runs the modules' Switched hooks and starts watchChecks among
+// the loops.
 func (p *Patrol) beginChecks(ctx context.Context) {
 	p.startChecks(ctx)
+	p.switchModules(ctx, func(module string, err error) { p.board.Failf(ctx, module, "%v", err) })
 	p.loops.Go("watch checks", supervise.Loop, func() { p.watchChecks(ctx) })
 }
 
@@ -448,6 +450,9 @@ func (p *Patrol) live(feature string) bool {
 
 	return !ok || s.Live
 }
+
+// Live is live, for a feature module's host.
+func (p *Patrol) Live(feature string) bool { return p.live(feature) }
 
 // ready says the feature takes new work; a feature that is live and not ready finishes what it holds.
 func (p *Patrol) ready(feature string) bool {

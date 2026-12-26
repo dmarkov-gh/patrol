@@ -104,6 +104,9 @@ export interface Attachment {
   url: string;
   name: string;
   caption?: string;
+  view?: string;
+  width?: number /* int */;
+  row?: number /* int */;
 }
 export interface FeedMeta {
   from?: number /* int64 */;
@@ -154,6 +157,7 @@ export interface CallRow {
   item?: number /* int64 */;
   item_kind?: string;
   task?: string;
+  query?: number /* int64 */;
 }
 export interface CallPage {
   entries: CallRow[];
@@ -233,6 +237,7 @@ export interface Dashboard {
   cleanup?: CleanupClass[];
   reset?: ResetPlan;
   awake?: AwakeView;
+  mac?: MacView;
   research: ResearchRow[];
   sessions: SessionRow[];
   mrs: MRRow[];
@@ -253,8 +258,6 @@ export interface Dashboard {
   stale?: boolean;
   reload?: PendingReload;
   ahead?: AheadCommit[];
-  patrol_release?: PatrolRelease;
-  patrol_pulls?: PatrolPull[];
   deputy?: DeputyBoard;
   built_at?: number /* int64 */;
   routes: string[];
@@ -269,47 +272,40 @@ export interface AheadCommit {
   sha: string;
   subject: string;
 }
-export interface PatrolRelease {
-  tag?: string;
-  count: number /* int */;
-  subjects?: string[];
-  patch?: string;
-  minor?: string;
-  run?: ReleaseRun;
-  text?: ReleaseText;
-}
-export interface ReleaseText {
-  state: string;
-  why?: string;
-  at: number /* int64 */;
-  id?: number /* int64 */;
-  text?: string;
-  behind?: number /* int */;
-}
-export interface PatrolPull {
-  number: number /* int */;
-  title: string;
-  author: string;
-  url: string;
-  check: string;
-  take?: boolean;
-  issue?: number /* int64 */;
-  state?: string;
-  step?: string;
-  result?: string;
-  sha?: string;
-  stuck?: boolean;
-}
 export interface DeputyBoard {
   level: string;
   trial?: boolean;
   levels: DeputyLevelRow[];
   judging?: DeputyRun[];
+  waiting?: DeputyWait[];
   decisions?: DeputyDecision[];
   today_tokens: number /* int64 */;
-  left?: DeputyLeft[];
   history?: DeputyDialogue[];
-  standing?: DeputyStandingRow[];
+  summaries?: DeputySummary[];
+  summary_tokens?: number /* int64 */;
+  summary_off?: string;
+}
+export interface DeputySummary {
+  id: number /* int64 */;
+  since: number /* int64 */;
+  until: number /* int64 */;
+  cause: string;
+  at: number /* int64 */;
+  writing?: boolean;
+  read?: boolean;
+  tokens?: number /* int64 */;
+  opening?: string;
+  lines?: DeputySummaryLine[];
+}
+export interface DeputySummaryLine {
+  section: string;
+  text: string;
+  items?: number /* int64 */[];
+  ask?: number /* int64 */;
+  at: number /* int64 */;
+  grounds?: string;
+  reload?: boolean;
+  plain?: boolean;
 }
 export interface DeputyLevelRow {
   level: string;
@@ -322,6 +318,13 @@ export interface DeputyRun {
   item: number /* int64 */;
   title: string;
   approver: string;
+  since: number /* int64 */;
+}
+export interface DeputyWait {
+  ask: number /* int64 */;
+  item: number /* int64 */;
+  title: string;
+  why: string;
   since: number /* int64 */;
 }
 export interface DeputyDecision {
@@ -338,17 +341,6 @@ export interface DeputyDecision {
   by?: string[];
   why?: string;
   tokens?: number /* int64 */;
-  at: number /* int64 */;
-}
-export interface DeputyLeft {
-  id: number /* int64 */;
-  ask?: number /* int64 */;
-  item: number /* int64 */;
-  title: string;
-  step?: string;
-  question?: string;
-  act: string;
-  why: string;
   at: number /* int64 */;
 }
 export interface DeputyDialogue {
@@ -375,6 +367,7 @@ export interface DeputyVerdict {
   started: number /* int64 */;
   ended?: number /* int64 */;
   tokens?: number /* int64 */;
+  model?: string;
   hidden?: boolean;
   result?: string;
   pick?: string;
@@ -385,23 +378,6 @@ export interface DeputyVerdict {
 export interface DeputyFact {
   path: string;
   fact: string;
-}
-export interface DeputyStandingRow {
-  id: number /* int64 */;
-  decision: string;
-  at: number /* int64 */;
-}
-export interface ReleaseRun {
-  tag: string;
-  sha?: string;
-  state: string;
-  why?: string;
-  check?: string;
-  url?: string;
-  page?: string;
-  page_why?: string;
-  page_retry?: boolean;
-  at: number /* int64 */;
 }
 export interface Alert {
   id?: string;
@@ -425,6 +401,7 @@ export interface NextRun {
   kind: string;
   name: string;
   does: string;
+  every?: string;
   at?: number /* int64 */;
   start?: number /* int64 */;
   ended?: number /* int64 */;
@@ -751,6 +728,7 @@ export interface DeliveryRow {
   attempts: number /* int */;
   limit: number /* int */;
   stuck: boolean;
+  held?: string;
   ended?: number /* int64 */;
   kind: string;
   state: string;
@@ -1175,12 +1153,32 @@ export interface AwakeView {
   until?: number /* int64 */;
   locked?: boolean;
   display_off?: boolean;
+  low_power?: boolean;
 }
 export interface AwakeHolder {
   pid: number /* int */;
   process: string;
   kinds: string[];
   name?: string;
+  since?: number /* int64 */;
+  cause?: string;
+  for?: string;
+}
+export interface MacView {
+  battery?: MacBattery;
+  low_power?: boolean;
+  sleep?: string;
+  holders?: MacHolder[];
+}
+export interface MacBattery {
+  percent: number /* int */;
+  left?: number /* int */;
+}
+export interface MacHolder {
+  process: string;
+  name?: string;
+  cause?: string;
+  for?: string;
   since?: number /* int64 */;
 }
 export interface ResearchRow {
@@ -1429,6 +1427,7 @@ export interface Dump {
   records?: { [key: string]: RecordView | undefined};
   record_pages?: { [key: string]: RecordPage | undefined};
   calls?: CallPage;
+  plans?: Plan[];
   job_runs?: { [key: string]: jobrun.Page | undefined};
   check_runs?: { [key: string]: CheckRunPage | undefined};
   banter?: { [key: string]: BanterPage | undefined};
@@ -1443,6 +1442,46 @@ export interface Dump {
   docs: { [key: number /* int64 */]: { [key: string]: tracker.DocVersion[]}};
   sections?: { [key: string]: unknown};
 }
+
+//////////
+// source: plans.go
+
+export type PlanWaitKind = string;
+export const PlanWaitIssue: PlanWaitKind = "issue";
+export const PlanWaitCheck: PlanWaitKind = "check";
+export const PlanWaitUser: PlanWaitKind = "user";
+export const PlanWaitSlot: PlanWaitKind = "slot";
+export const PlanWaitUnfiled: PlanWaitKind = "unfiled";
+export const PlanWaitOther: PlanWaitKind = "other";
+export interface Plan {
+  agent: string;
+  slug: string;
+  goal?: string;
+  state: string;
+  until?: string;
+  closed: number /* int */;
+  total: number /* int */;
+  at: number /* int64 */;
+  items: PlanEntry[];
+}
+export interface PlanEntry {
+  n: string;
+  title: string;
+  issue?: number /* int64 */;
+  state?: string;
+  done?: boolean;
+  closed?: string;
+  wait?: PlanWait;
+}
+export interface PlanWait {
+  kind: PlanWaitKind;
+  text?: string;
+  issues?: number /* int64 */[];
+  ask?: number /* int64 */;
+  due?: number /* int64 */;
+  agent?: string;
+}
+export type Plans = unknown;
 
 //////////
 // source: record.go
@@ -1496,6 +1535,7 @@ export interface TablePage {
 
 export interface ConfigView {
   file: string;
+  hash?: string;
   sections: ConfigSection[];
   routes: ProfileRoute[];
   allowed?: ConfigGrant[];
@@ -1516,6 +1556,7 @@ export interface ConfigRow {
   default?: boolean;
   builtin?: string;
   doc?: string;
+  edit?: string;
 }
 export interface ProfileRoute {
   sessions: string;
@@ -1609,6 +1650,7 @@ export interface Proposal {
 export interface ProposalSetting {
   agent: string;
   key: string;
+  doc?: string;
   now: string;
   value: string;
   why: string;

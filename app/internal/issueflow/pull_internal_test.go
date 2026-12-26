@@ -307,7 +307,7 @@ func TestPullLandsAsItsAuthor(t *testing.T) {
 		t.Parallel()
 
 		r, _, root, _ := pullRunner(t, map[string]string{pullFileA: "new\n"})
-		r.KindSlots[tracker.KindIssue] = 3
+		r.Running().Slots[tracker.KindIssue] = 3
 		user := git(t, root, "log", "-1", "--format=%an", mainBranch)
 		id := takenPull(t, r)
 		ids, release := readyBatch(t, r, "docs/one.md")

@@ -22,13 +22,15 @@ const MinBatch = 2
 // halvesOf is how many parts a failed batch is split into.
 const halvesOf = 2
 
-// ErrBatchRefused is a passed land batch that lands nothing: a member changed or left, main moved or a names check refused.
+// ErrBatchRefused is a picked or passed land batch that lands nothing: a member changed or left, main moved or a names
+// check refused.
 var ErrBatchRefused = errors.New("the land batch did not land")
 
 // Batch is the batch of ready issues one checks run on its tip lands together, apart from the triage batches.
 type Batch struct {
 	members       []Member
 	tip, base, wt string
+	picking       bool         // its members are the candidates of a pick that runs, and it has no tip; never stored
 	changed       []string     // the union of the members' changed files
 	forwarded     bool         // main was moved to the tip; under toldMu
 	dropped       bool         // a member left it, so it lands nothing; under toldMu
@@ -60,6 +62,12 @@ func NewMember(in *flow.Input, d *flow.Decision) Member { return Member{in: in, 
 
 // ID is the member's issue.
 func (m *Member) ID() int64 { return m.in.Item.ID }
+
+// Tree is the hash of the member's change at its pick.
+func (m *Member) Tree() string { return m.tree }
+
+// Members are the batch's members in pick order.
+func (b *Batch) Members() []Member { return slices.Clone(b.members) }
 
 // IDs are the members' issues in pick order.
 func (b *Batch) IDs() []int64 {
@@ -94,9 +102,9 @@ func (b *Batch) has(id int64) bool {
 	return slices.ContainsFunc(b.members, func(m Member) bool { return m.in.Item.ID == id })
 }
 
-// stored is the batch as the land marks keep it, nil for none.
+// stored is the batch as the land marks keep it, nil for none or one being picked.
 func (b *Batch) stored() *tracker.LandBatch {
-	if b == nil {
+	if b == nil || b.picking {
 		return nil
 	}
 
@@ -140,8 +148,91 @@ func sameBatch(a, b *tracker.LandBatch) bool {
 	return a.Tip == b.Tip && a.Base == b.Base && a.Forwarded == b.Forwarded && slices.Equal(a.Members, b.Members)
 }
 
+// HoldPick gives the ticket to the batch being picked from cands and holds every candidate until StartBatch or
+// DropPick. Under mu.
+func (r *Land) HoldPick(cands []Member) *Batch {
+	p := &Batch{picking: true, members: slices.Clone(cands)}
+
+	r.toldMu.Lock()
+	r.batchHeld, r.landTicket = p, p.First()
+	r.toldMu.Unlock()
+
+	for _, id := range p.IDs() {
+		r.inflight[id] = true
+	}
+
+	r.MarkChecks(p.First())
+
+	return p
+}
+
+// DropPick removes the worktree of the pick p that started no batch, b being what it picked, then ends its hold. Every
+// err but an update's hold delays the next batch. Called without mu.
+func (r *Land) DropPick(ctx context.Context, p, b *Batch, err error) {
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrBatchRefused), errors.Is(err, engine.ErrHeld):
+		if rerr := r.RemoveBatch(ctx); rerr != nil {
+			r.Errorf(ctx, "runner-land", rerr, "steward: land batch: %v", rerr)
+		}
+
+		if errors.Is(err, engine.ErrHeld) {
+			break
+		}
+
+		ids := p.IDs()
+		if b != nil {
+			ids = b.IDs()
+		}
+
+		r.Sayf("steward: land batch %s: %v", flow.IDList(ids), err)
+		r.DelayBatch()
+	default:
+		r.BatchFailed(ctx, err)
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.endPick(p)
+	r.Store(ctx)
+}
+
+// endPick frees the ticket, the checks place and the candidates the pick p holds. Under mu.
+func (r *Land) endPick(p *Batch) {
+	r.toldMu.Lock()
+
+	if r.batchHeld == p {
+		r.batchHeld = nil
+
+		if r.landTicket == p.First() {
+			r.landTicket = 0
+		}
+	}
+
+	if r.landChecks == p.First() {
+		r.landChecks = 0
+	}
+	r.toldMu.Unlock()
+
+	for _, id := range p.IDs() {
+		delete(r.inflight, id)
+	}
+}
+
+// squashMember is SquashCommit of the member under its lane's hold, ErrBatchRefused once it left.
+func (r *Land) squashMember(ctx context.Context, id int64, subject string) (sha, fork string, err error) {
+	defer r.host.HoldLane(id)()
+
+	if _, err = r.MemberItem(ctx, id); err != nil {
+		return "", "", err
+	}
+
+	return r.SquashCommit(ctx, id, subject)
+}
+
 // Pick cuts the batch worktree from main and picks the candidates' squashed lanes onto it in order, up to size; a
-// conflicting pick stays out to land alone. Fewer than two picked is no batch.
+// conflicting pick stays out to land alone. Fewer than two picked is no batch. Called without mu.
 func (r *Land) Pick(ctx context.Context, cands []Member, size int) (*Batch, error) {
 	wt, base, err := r.cutBatch(ctx)
 	if err != nil {
@@ -159,7 +250,7 @@ func (r *Land) Pick(ctx context.Context, cands []Member, size int) (*Batch, erro
 		id := c.in.Item.ID
 		c.subject, _ = Subject(c.in, r.cleanText(ctx))
 
-		sha, fork, serr := r.SquashCommit(ctx, id, c.subject)
+		sha, fork, serr := r.squashMember(ctx, id, c.subject)
 		_, unproposed := errors.AsType[*UnproposedError](serr)
 
 		if _, changed := errors.AsType[*PullChangedError](serr); unproposed || changed {
@@ -194,6 +285,10 @@ func (r *Land) Pick(ctx context.Context, cands []Member, size int) (*Batch, erro
 		b.changed = append(b.changed, c.in.Changed...)
 	}
 
+	if ferr := r.fault("picked"); ferr != nil {
+		return nil, ferr
+	}
+
 	if len(b.members) < MinBatch {
 		return nil, r.RemoveBatch(ctx)
 	}
@@ -205,7 +300,8 @@ func (r *Land) Pick(ctx context.Context, cands []Member, size int) (*Batch, erro
 	return b, nil
 }
 
-// StartBatch opens each member's checks step, gives the batch the ticket and runs its checks outside the tick.
+// StartBatch opens each member's checks step, gives the batch the ticket of its pick and runs its checks outside the
+// tick; an error leaves the pick held. Under mu.
 func (r *Land) StartBatch(ctx context.Context, b *Batch) error {
 	if r.FlightsHeld() {
 		return engine.ErrHeld
@@ -225,6 +321,15 @@ func (r *Land) StartBatch(ctx context.Context, b *Batch) error {
 		}
 
 		b.members[k].step = st.ID
+	}
+
+	r.toldMu.Lock()
+	p := r.batchHeld
+	picked := p != nil && p.picking
+	r.toldMu.Unlock()
+
+	if picked {
+		r.endPick(p)
 	}
 
 	r.toldMu.Lock()

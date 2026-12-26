@@ -1,5 +1,5 @@
 export { defineFeature } from './feature'
-export { FOREMAN, INSPECTOR, STEWARD } from './feature'
+export { BOARD_ID, FOREMAN, INSPECTOR, STEWARD } from './feature'
 export type { FeatureNav, FeaturePage, FeatureUi } from './feature'
 
 export { AgentAsk, bindLabel } from '../app/agent-ask'
@@ -35,6 +35,7 @@ export { flashTo, useAnchorFlash } from '../app/hooks'
 export { edge, unavailable } from '../app/key-echo'
 export { useItemFlash, useNavNow } from '../app/nav-marks'
 export { NavRow } from '../app/nav-row'
+export { backToPin, openFromPin, pinOrigin, takePinReturn, type PinOrigin } from '../app/pin-return'
 export { OfferAnswer, OfferRequests, requestCount, StartTask } from '../app/your-move'
 
 export { Crew, StopBtn } from '../crew/crew-section'
@@ -99,6 +100,7 @@ export {
 } from '../lib/api'
 export type { Sent } from '../lib/api'
 export { commitStats } from '../lib/commit-trail'
+export { keepPicks, picksOf } from '../lib/desk-picks'
 export { draftStats } from '../lib/drafts'
 export { Before, useBefore } from '../lib/before'
 export {
@@ -126,6 +128,7 @@ export {
   awaySince,
   checksOf,
   clockOf,
+  featureOff,
   garageAnchor,
   garageMoves,
   landedCheck,
@@ -160,6 +163,7 @@ export {
   blockersOf,
   commentCount,
   feedStamp,
+  hasCost,
   isGroom,
   isResult,
   kilo,
@@ -182,6 +186,7 @@ export { plainLine } from '../lib/markdown'
 export { agentName, roleName } from '../lib/names'
 export { releaseState } from '../lib/release'
 export { reportOnce } from '../lib/page-errors'
+export { planCounts, usePlans, type Plan as AgentPlan } from '../lib/plans'
 export { usePoll } from '../lib/poll'
 export { critterStage, roleByCritter, roleInfo, setRegistry, stages, stepRole, stepStage } from '../lib/registry'
 export { memberOf, members, setTeam } from '../lib/roster'
@@ -205,7 +210,7 @@ export {
   useSearch,
   useWidth,
 } from '../lib/route'
-export { routeOf } from '../lib/hash'
+export { isConfigPage, isSettingsPage, listPage, routeOf, type ListPage } from '../lib/hash'
 export { controlTip, tipped, useControlTip } from '../lib/controls'
 export type { ControlRow } from '../api/web'
 export { ruleId } from '../lib/rule'
@@ -323,6 +328,7 @@ export { AskRow, LeaderHero, leaderMood, quietSay } from '../pages/leader/hero'
 export { CommentView, Event as FeedEvent, ItemTalk, routed, useItemBanter, Who } from '../pages/leader/item-feed'
 export type { Files, TextRow } from '../pages/leader/item-feed'
 export { ItemHead } from '../pages/leader/item-head'
+export { useDeskHealth } from '../pages/leader/health'
 export { DecidedLine, decidedWait, ItemHero } from '../pages/leader/item-hero'
 export {
   GroomBody,
@@ -338,7 +344,7 @@ export { StageLanes, trackOf, useDoerSize } from '../pages/leader/lanes'
 export type { StageLane } from '../pages/leader/lanes'
 export { intakeOn, leaderCritter, leaderName, leaderOf, leaderWord } from '../pages/leader/leader'
 export type { Word } from '../pages/leader/leader'
-export { LeaderBanterPage, LeaderBoardPage, LeaderPage } from '../pages/leader/page'
+export { LeaderBanterPage, LeaderBoardPage, LeaderConversation, LeaderPage } from '../pages/leader/page'
 export { RunControl } from '../pages/leader/run-control'
 export { StepMenu, StepNote } from '../pages/leader/step-actions'
 export {
@@ -350,6 +356,7 @@ export {
   deploySpot,
   devkubeChip,
   DevkubeSpot,
+  DoerTalk,
   liveOf,
   movingDeliveries,
   MREventsSpot,
@@ -360,6 +367,7 @@ export { checkAnchor, configAnchor } from '../pages/patrol/anchors'
 export { checkTone } from '../pages/patrol/checks'
 export { featureHref, FeatureIcon, FeaturePicks, jobTone } from '../pages/patrol/feature-map'
 export {
+  CONFIG_ROUTE,
   CRITTERS_ROUTE,
   ENGINE_ID,
   ENGINE_ROUTE,
@@ -367,13 +375,24 @@ export {
   memberHref,
   pageLabel,
   pageRoute,
+  PLANS_ROUTE,
+  plansHref,
   RUNTIME_ROUTE,
+  SETTINGS_ROUTE,
   type BlockView,
 } from '../pages/patrol/feature-pages'
+export { GROUP_ICON, PlanMark, planOfIssue, plansMeta } from '../pages/plan-mark'
 export { FeaturesView, useFeaturesMode } from '../pages/patrol/features'
 export { RecordPane } from '../pages/patrol/record'
 export { PatrolRow, Reason } from '../pages/patrol/row'
-export { Findings, FindingsBar, postOff, useFindingPicks, type FindingPicks } from '../pages/review/findings'
+export {
+  Findings,
+  FindingsBar,
+  focusFindings,
+  postOff,
+  useFindingPicks,
+  type FindingPicks,
+} from '../pages/review/findings'
 export { area, bytes, field, FormShell, IssueForm } from '../pages/steward/issue-form'
 export { Doer as IssueDoer, Lanes, LANES_MAX as STEWARD_LANES_MAX, stageNow } from '../pages/steward/lanes'
 export type { Placed } from '../pages/steward/lanes'
@@ -384,9 +403,12 @@ export {
   Bullets,
   ChangedNote,
   closed,
+  DeputyDue,
+  DeputyMark,
   first,
   heldForReason,
   inWork,
+  judgeChip,
   moveChip,
   relatedOf,
   skippedStages,
@@ -399,6 +421,7 @@ export {
   stewardAsked,
   StuckMark,
   stuckOf,
+  useDue,
   useQueue,
 } from '../pages/steward/shared'
 export type { Counts as StewardCounts } from '../pages/steward/shared'
@@ -441,7 +464,7 @@ export {
 } from '../pages/task/part-route'
 export { Doer as PartDoer, PartMiniLanes, RouteStepper } from '../pages/task/parts'
 export { TaskFixture } from '../pages/task/shared'
-export { NEW_BOX_OPEN, NewBox } from '../pages/tasks/new-box'
+export { NEW_BOX_ID, NEW_BOX_OPEN, NewBox } from '../pages/tasks/new-box'
 export { ChatWRow, mrRow, releaseRow, rolloutRow, taskRow } from '../pages/tasks/rows'
 export { TaskCard as TaskCardView } from '../pages/tasks/task-card'
 export type { MotionFilter, ThemeFilter } from '../pages/kit/item'
@@ -478,8 +501,9 @@ export {
   stepOf,
   type Pose,
 } from '../scene/critter'
-export { headBtn, headIcon, headPressed, Hero, HeroBox } from '../scene/hero'
+export { headBtn, headIcon, headPressed, Hero, HeroBox, type StandIn } from '../scene/hero'
 export { LiveCritter } from '../scene/live-critter'
+export { macSpot, MacSpotShown } from '../scene/mac-spot'
 export { Query, type SceneAct, type SceneJob } from '../scene/scene'
 export { SET_MEMBERS, SPOT_KINDS, spotOf, spotSet, type SpotKindKey, type SpotSet } from '../scene/spot-kinds'
 export {
@@ -515,6 +539,7 @@ export {
   Cmd,
   oneOf,
   OpenBtn,
+  KeyOutward,
   OutwardConfirm,
   ServerCmd,
   shortTarget,
@@ -528,6 +553,7 @@ export { CommandErrors } from '../ui/command-errors'
 export { Composer } from '../ui/composer'
 export type { Draft } from '../ui/composer'
 export { CopyText } from '../ui/copy-text'
+export { CostChip } from '../ui/cost-chip'
 export {
   DeskButton,
   DeskDialog,
@@ -542,7 +568,8 @@ export {
   type DeskAct,
   type DeskFeedProps,
 } from '../ui/desk'
-export { FOCUSABLE, nearest, RecordBox, useRecordRow } from '../ui/desk-keys'
+export { FOCUSABLE, nearest, RecordBox, useDeskKeys, useDeskLevel, useRecordRow } from '../ui/desk-keys'
+export { fixable, PickList, type Pick as FindingPick } from '../rows/finding-picks'
 export { MergeTagDialog } from '../rows/merge-tag-dialog'
 export { Counts as DiffCounts, DiffView, patchCounts, patchFiles } from '../ui/diff'
 export { DiffSection } from '../ui/diff-section'
@@ -550,13 +577,24 @@ export { Fields, type Field } from '../ui/fields'
 export { FileList } from '../ui/file-list'
 export { Fold } from '../ui/fold'
 export { FullCard, useCardBoard } from '../ui/full-card'
-export { ListDetail, PICKED, PickHint, useInListDetail, usePick, usePickHref } from '../ui/list-detail'
+export {
+  ListDetail,
+  PICKED,
+  PickHint,
+  useInListDetail,
+  useListDesk,
+  usePick,
+  usePickHref,
+  usePickRow,
+  type ListDesk,
+} from '../ui/list-detail'
 export {
   ActLine,
   Age,
   ageOf,
   clockTime,
   Dot,
+  fullDate,
   isUnbound,
   Kbd,
   RowAge,
@@ -571,7 +609,7 @@ export { MoveBlock } from '../ui/move-block'
 export { dropLocks, useHeld, useHeldCommand, useHeldKeys } from '../ui/held'
 export type { Over } from '../ui/held'
 export { PageBody, PageTop } from '../ui/page-body'
-export { HeadChips, PageHead, PageMenuContext } from '../ui/page-head'
+export { goBack, HeadChips, PageHead, PageMenuContext } from '../ui/page-head'
 export { Peek } from '../ui/peek'
 export { RecordLink, recordHref } from '../ui/record-link'
 export { RecordPeek } from '../ui/record-links'
@@ -580,13 +618,25 @@ export { Empty, FlatBlocks, Section, titleClass } from '../ui/section'
 export { DeskSkeleton, Skeleton } from '../ui/skeleton'
 export { Spark } from '../ui/spark'
 export { TabStrip, type TabItem } from '../ui/tab-strip'
-export { plural } from '../ui/text'
+export { plural, runTime } from '../ui/text'
 export { dataUrl, Viewer } from '../ui/viewer'
 export { FLASH, OpenLink, WideGrid, Widget, WRow, type CardMode } from '../ui/widget'
-export { banterOrder, ShowMore, useShown, useTick, useWindow, type Order, type ReadWindow } from '../ui/windowed-list'
+export {
+  banterOrder,
+  callKind,
+  callOrder,
+  callTitle,
+  ShowMore,
+  useShown,
+  useTick,
+  useWindow,
+  type Order,
+  type ReadWindow,
+} from '../ui/windowed-list'
 
 export type { Blocks as BusBlocks, Meta as BusMeta, QuestionBlock, Ref as BusRef } from '../api/bus'
 export type { Plan } from '../api/contract'
+export type { OpenView, QueriesView, QueryView, TargetView } from '../api/db'
 export type {
   ContainerRow,
   DiskRow,
@@ -596,6 +646,7 @@ export type {
   PowerUnit,
   PowerView,
 } from '../api/docker'
+export type { HuntPackage, HuntRun, HuntView } from '../api/errors'
 export type { Outcome } from '../api/events'
 export type { Event } from '../api/journal'
 export type { LoadPoint, LoadProc, MachineView, WorstMinute } from '../api/machine'

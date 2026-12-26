@@ -23,8 +23,14 @@ var (
 
 // Has tells whether ref names a plan of agent: its slug has a file in the agent's plans folder, no symlink on the way.
 func Has(root, agent, ref string) bool {
-	slug := tracker.PlanSlug(ref)
-	if agent == "" || !slugRe.MatchString(slug) {
+	_, ok := planFile(root, agent, tracker.PlanSlug(ref))
+
+	return ok && plansDir(root, agent)
+}
+
+// plansDir says agent has a plans folder, no symlink on the way.
+func plansDir(root, agent string) bool {
+	if agent == "" {
 		return false
 	}
 
@@ -34,9 +40,18 @@ func Has(root, agent, ref string) bool {
 		}
 	}
 
+	return true
+}
+
+// planFile is the regular file of a plan in agent's plans folder.
+func planFile(root, agent, slug string) (os.FileInfo, bool) {
+	if !slugRe.MatchString(slug) {
+		return nil, false
+	}
+
 	info, err := os.Lstat(filepath.Join(root, file(agent, slug)))
 
-	return err == nil && info.Mode().IsRegular()
+	return info, err == nil && info.Mode().IsRegular()
 }
 
 func file(agent, slug string) string { return sandboxset.PlansDir(agent) + "/" + slug + ".md" }

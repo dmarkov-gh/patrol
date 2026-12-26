@@ -11,7 +11,7 @@ import { actorOf, FAMILIES, familyOf } from '../pages/task/actors'
 import { usePanel, useAnchor } from '../lib/route'
 import { usePersistent } from '../lib/store'
 import { Age } from '../ui/marks'
-import { PICKED, useInListDetail, usePick, usePickHref } from '../ui/list-detail'
+import { PICKED, useInListDetail, useListDesk, usePick, usePickHref, usePickRow } from '../ui/list-detail'
 import { Peek } from '../ui/peek'
 import { RecordLink, recordHref } from '../ui/record-link'
 import { Empty } from '../ui/section'
@@ -136,8 +136,10 @@ function FeedItem({ r, calm, fresh, played }: { r: FeedRow; calm: boolean; fresh
   const anchor = 'event-' + r.seq
   const inList = useInListDetail()
   const picked = usePick(anchor) && journal
+  const row = usePickRow(journal ? anchor : undefined)
   return (
     <motion.div
+      {...row}
       layout={calm ? false : 'position'}
       // Rows slide only for a played event, never when the block around them moves.
       layoutDependency={played}
@@ -145,7 +147,6 @@ function FeedItem({ r, calm, fresh, played }: { r: FeedRow; calm: boolean; fresh
       animate={{ opacity: 1 }}
       transition={{ duration: 0.15 }}
       id={journal ? anchor : undefined}
-      data-pick={journal && inList ? anchor : undefined}
       className={clsx(
         'border-t border-line transition-colors first:border-t-0 data-[flash]:bg-accent/10 motion-reduce:transition-none',
         journal && inList && 'cursor-pointer',
@@ -157,11 +158,29 @@ function FeedItem({ r, calm, fresh, played }: { r: FeedRow; calm: boolean; fresh
   )
 }
 
-// An event as one wrapping line, as the issue Banter draws it: critter, actor, line, refs, age and its deliveries; its Peek card holds the rest.
+// An event as one wrapping line, as the issue Banter draws it: critter, actor, line, refs, age and its deliveries; its
+// Peek card holds the rest. In a desk's list only the text is cut, at two lines, the refs and the age after it; a ref
+// ends in an ellipsis only when it is wider than the list.
 function EventBanter({ e, omit = [], playing }: { e: Event; omit?: string[]; playing?: boolean }) {
   const panel = usePanel()
+  const desk = useListDesk()
   const a = actorOf(e.actor, e.kind, e.task ?? '')
   const refs = refsOf(e).filter(r => !omit.includes(r.kind))
+  const line = (
+    <EventLink e={e}>
+      <span className="font-medium">{a.label}</span> {lineOf(e)}
+    </EventLink>
+  )
+  const tail = (
+    <>
+      {refs.map(r => (
+        <span key={r.text} className={clsx('font-mono text-faint', desk ? 'max-w-full truncate' : 'ml-1')}>
+          {r.text}
+        </span>
+      ))}
+      <Age epoch={e.at} className={clsx('text-time text-faint', desk ? 'flex-none whitespace-nowrap' : 'ml-2')} />
+    </>
+  )
   return (
     <Peek card={<EventPeek e={e} />} block>
       <div
@@ -176,15 +195,17 @@ function EventBanter({ e, omit = [], playing }: { e: Event; omit?: string[]; pla
           <MemberHead kind={a.kind} name={a.name} />
         </span>
         <div className="min-w-0 flex-1 text-12 leading-5 break-words">
-          <EventLink e={e}>
-            <span className="font-medium">{a.label}</span> {lineOf(e)}
-          </EventLink>
-          {refs.map(r => (
-            <span key={r.text} className="ml-1 font-mono text-faint">
-              {r.text}
-            </span>
-          ))}
-          <Age epoch={e.at} className="ml-2 text-time text-faint" />
+          {desk ? (
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <div className="line-clamp-2 max-w-full min-w-0">{line}</div>
+              <div className="flex max-w-full flex-none flex-wrap items-baseline gap-x-2">{tail}</div>
+            </div>
+          ) : (
+            <>
+              {line}
+              {tail}
+            </>
+          )}
           <Recipients e={e} />
         </div>
       </div>
@@ -196,7 +217,15 @@ function EventBanter({ e, omit = [], playing }: { e: Event; omit?: string[]; pla
 const impliedBy = (f: Filter) =>
   [f.item && 'item', f.task && 'task', f.session && 'session'].filter((x): x is string => typeof x === 'string')
 
-function Bar({ children }: { children: ReactNode }) {
+// With `end`, its last control, the bar wraps and leaves the line under it to what it stands above.
+function Bar({ end, children }: { end?: ReactNode; children: ReactNode }) {
+  if (end)
+    return (
+      <div data-desk-body className="flex min-w-0 flex-none items-start gap-2 px-3 pb-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">{children}</div>
+        {end}
+      </div>
+    )
   return (
     <div className="flex min-w-0 flex-nowrap items-center gap-0.5 border-b border-line px-3 py-1.5">{children}</div>
   )
@@ -224,6 +253,10 @@ type TimelineProps = {
   filters?: ReactNode
   // Reloads the newest page every this many ms.
   refresh?: number
+  // The last control of the bar, after Chatter.
+  end?: ReactNode
+  // Draws the rows and Show more, under the bar, in a list of its own; a missed anchor is then that list's.
+  frame?: (list: ReactNode) => ReactNode
 }
 
 // One entity's history, newest first: the journal's pages, then each event as the director plays it.
@@ -237,6 +270,8 @@ export function Timeline({
   loading,
   filters,
   refresh,
+  end,
+  frame,
 }: TimelineProps) {
   const panel = usePanel()
   const calm = useReducedMotion()
@@ -245,7 +280,8 @@ export function Timeline({
   const [open, setOpen] = useState<Set<number>>(new Set())
   const [shown, setShown] = useState(shownRows)
   const anchor = useAnchor()
-  const inDetail = useInListDetail()
+  const inList = useInListDetail()
+  const inDetail = inList || !!frame
   const [live, setLive] = useState<Set<number>>(new Set())
   const loaded = useJournal(filter, chatter, !!fixed, refresh)
   const feed = fixed ? { ...loaded, events: fixed, loading: !!loading } : loaded
@@ -311,9 +347,58 @@ export function Timeline({
   useAnchorFlash(undefined, inShown, inDetail)
   const fold = clsx(FOLD, panel ? 'pr-3 pl-9' : 'pr-4 pl-11') // the row title indent
   const count = (f: string) => (f === 'all' ? all.length : all.filter(r => r.family === f).length)
+  const body = (
+    <>
+      {/* A new subject mounts fresh rows; the clip keeps a moving row off the Bar. */}
+      <div key={JSON.stringify(filter)} className="relative overflow-clip">
+        {rows.map((r, n) =>
+          isMore(r) ? (
+            <button
+              key={'m' + n}
+              type="button"
+              data-select-row
+              onClick={() => setOpen(new Set(open).add(r.at))}
+              className={fold}
+            >
+              +{r.n} more like these
+            </button>
+          ) : (
+            <FeedItem key={r.key} r={r} calm={!!calm} fresh={live.has(r.seq)} played={played} />
+          ),
+        )}
+        {!rows.length && !feed.loading && !feed.err && <Empty compact>{empty ?? 'Nothing happened here yet.'}</Empty>}
+        {!rows.length && feed.loading && (
+          <div className="flex justify-center py-3 text-faint">
+            <Loader2 className="size-4 animate-spin" aria-label="Loading" />
+          </div>
+        )}
+        {feed.err && !rows.length && <div className="px-3 py-2 text-12 text-fail">{feed.err}</div>}
+      </div>
+      {hidden > 0 ? (
+        <button type="button" data-select-row onClick={() => setShown(shown + shownRows())} className={fold}>
+          {feed.more ? 'Show more' : `Show more ${hidden}`}
+        </button>
+      ) : (
+        feed.more && (
+          <button
+            type="button"
+            data-select-row
+            disabled={feed.loading}
+            onClick={() => {
+              setShown(shown + shownRows())
+              feed.older()
+            }}
+            className={fold}
+          >
+            {feed.loading ? <Loader2 className="size-3.5 animate-spin" aria-label="Loading" /> : 'Show more'}
+          </button>
+        )
+      )}
+    </>
+  )
   return (
     <>
-      <Bar>
+      <Bar end={end}>
         {families &&
           FAMILIES.map(([f, label]) => {
             const n = count(f)
@@ -343,44 +428,7 @@ export function Timeline({
           <MessageSquare className="size-3.5" />
         </button>
       </Bar>
-      {/* A new subject mounts fresh rows; the clip keeps a moving row off the Bar. */}
-      <div key={JSON.stringify(filter)} className="relative overflow-clip">
-        {rows.map((r, n) =>
-          isMore(r) ? (
-            <button key={'m' + n} type="button" onClick={() => setOpen(new Set(open).add(r.at))} className={fold}>
-              +{r.n} more like these
-            </button>
-          ) : (
-            <FeedItem key={r.key} r={r} calm={!!calm} fresh={live.has(r.seq)} played={played} />
-          ),
-        )}
-        {!rows.length && !feed.loading && !feed.err && <Empty compact>{empty ?? 'Nothing happened here yet.'}</Empty>}
-        {!rows.length && feed.loading && (
-          <div className="flex justify-center py-3 text-faint">
-            <Loader2 className="size-4 animate-spin" aria-label="Loading" />
-          </div>
-        )}
-        {feed.err && !rows.length && <div className="px-3 py-2 text-12 text-fail">{feed.err}</div>}
-      </div>
-      {hidden > 0 ? (
-        <button type="button" onClick={() => setShown(shown + shownRows())} className={fold}>
-          {feed.more ? 'Show more' : `Show more ${hidden}`}
-        </button>
-      ) : (
-        feed.more && (
-          <button
-            type="button"
-            disabled={feed.loading}
-            onClick={() => {
-              setShown(shown + shownRows())
-              feed.older()
-            }}
-            className={fold}
-          >
-            {feed.loading ? <Loader2 className="size-3.5 animate-spin" aria-label="Loading" /> : 'Show more'}
-          </button>
-        )
-      )}
+      {frame ? frame(body) : body}
     </>
   )
 }

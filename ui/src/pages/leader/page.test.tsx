@@ -1,13 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { testArea, testBoard } from '../../fixtures/test-board'
-import { stubLayout } from '../../fixtures/test-layout'
 import { PanelContext } from '../../lib/route'
 import { STEWARD } from './leader'
 import { TaskLists } from '../../features/tasks'
-import { blockKey, frameBlock } from '../../app/blocks'
-import { HeroBand } from '../../scene/hero'
 import { AskRow, LeaderHero } from './hero'
 import { LeaderPage } from './page'
 
@@ -95,10 +92,10 @@ describe('LeaderPage health', () => {
     hold.health = undefined
   })
 
-  it('stands under the scene of a desk, where h opens every finding', () => {
+  it('is neither in the hero nor around the desk in Bridge', () => {
     hold.health = {
       figures: [{ name: 'rounds', label: 'rounds per item', value: '4.2', usual: '2.6' }],
-      findings: [97, 98, 99].map(n => ({ ...finding, subject: `#${n}`, text: `#${n}: retried` })),
+      findings: [{ ...finding, text }],
     }
     render(
       <PanelContext.Provider value={false}>
@@ -112,10 +109,8 @@ describe('LeaderPage health', () => {
         />
       </PanelContext.Provider>,
     )
-    expect(screen.getByText('rounds per item')).toBeTruthy()
-    expect(screen.queryByRole('link', { name: '#99' })).toBeNull()
-    fireEvent.keyDown(document.body, { code: 'KeyH' })
-    expect(screen.getByRole('menuitem', { name: '#99' })).toBeTruthy()
+    expect(screen.queryByText('rounds per item')).toBeNull()
+    expect(screen.queryByRole('link', { name: '#97' })).toBeNull()
     hold.health = undefined
   })
 })
@@ -186,8 +181,10 @@ describe('LeaderPage in Bridge', () => {
     expect(container.querySelector('section.card')).toBeNull()
   })
 
-  it('makes the hero’s waiting rows a page block in the band only', () => {
-    onTestFinished(stubLayout())
+  it.each([
+    ['Lookout', true, 1],
+    ['Bridge', false, 0],
+  ])('draws the hero’s waiting rows in %s: %s', (_, panel, rows) => {
     const hero = (
       <LeaderHero
         role={STEWARD}
@@ -197,24 +194,11 @@ describe('LeaderPage in Bridge', () => {
         asks={<AskRow role={STEWARD} refText="#5" text="Answer it" to={['issues', 'issue', '5']} />}
       />
     )
-    const draw = (band: { slot: () => void; report: () => void } | null) =>
-      render(
-        <PanelContext.Provider value={!band}>
-          <HeroBand.Provider value={band}>
-            <LeaderPage role={STEWARD} board={{ prefix: 'st', groups: [] }} hero={hero} />
-          </HeroBand.Provider>
-        </PanelContext.Provider>,
-      )
-    const press = (code: string) => blockKey(new KeyboardEvent('keydown', { code }), () => {})
-    const { unmount } = draw({ slot: () => {}, report: () => {} })
-    frameBlock('hero')
-    press('ArrowDown')
-    expect(document.activeElement?.getAttribute('data-page-block')).toBe('asks')
-    press('Enter')
-    expect(document.activeElement?.getAttribute('data-ask')).toBe('#5')
-    unmount()
-    draw(null)
-    expect(document.querySelector('[data-ask]')).toBeTruthy()
-    expect(document.querySelector('[data-page-block="asks"]')).toBeNull()
+    render(
+      <PanelContext.Provider value={panel}>
+        <LeaderPage role={STEWARD} board={{ prefix: 'st', groups: [] }} hero={hero} />
+      </PanelContext.Provider>,
+    )
+    expect(document.querySelectorAll('[data-ask]')).toHaveLength(rows)
   })
 })

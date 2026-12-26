@@ -287,17 +287,6 @@ func (p *Patrol) buildParallel(ctx context.Context, d *web.Dashboard, now time.T
 			p.changesBoard(ctx, d, issues, &secsA)
 		}
 
-		if want.Has(keyPatrolRelease) {
-			lap := time.Now()
-
-			p.releaseBoard(ctx, d)
-			web.Lap(&secsA, "releaseBoard", lap)
-		}
-
-		if want.Has(keyPatrolPulls) {
-			p.pullsBoard(ctx, d)
-		}
-
 		if want.Has(keyDeputy) {
 			p.deputyBoard(ctx, d)
 		}
@@ -399,45 +388,54 @@ func (p *Patrol) unbuilt(ctx context.Context) []int64 {
 	return ids
 }
 
+// runnerFields fills what the runner holds of issues, their waits included, and returns the issue slots and the busy ones.
+func (p *Patrol) runnerFields(ctx context.Context, issues []tracker.ItemView) (limit, busy int) {
+	held := p.runner.Held()
+	limit, busy, waiting := p.runner.Slots(tracker.KindIssue)
+	next, frozen, askWait := p.runner.NextSteps(), p.runner.Frozen(), p.runner.AskWaits()
+	sketches, designerBusy := p.areaChats().SketchRuns(ctx)
+	_, limitWaiting := p.runner.LimitHolds()
+	breakage := p.runner.Breakage()
+	preparing := p.runner.PreviewBuilds()
+
+	items := make([]tracker.Item, len(issues))
+	for k := range issues {
+		items[k] = issues[k].Item
+	}
+
+	heldFor := p.runner.HeldFor(items)
+
+	for k := range issues {
+		issues[k].Breakage = slices.Contains(breakage, issues[k].ID)
+		issues[k].HeldFor = heldFor[issues[k].ID]
+		issues[k].LimitWait = slices.Contains(limitWaiting, issues[k].ID)
+		issues[k].Held = held[issues[k].ID]
+		issues[k].SlotWait = slices.Contains(waiting, issues[k].ID)
+		issues[k].NextStep = next[issues[k].ID]
+		issues[k].Frozen = frozen[issues[k].ID]
+		issues[k].AskWait = askWait[issues[k].ID]
+		issues[k].Preparing = preparing[issues[k].ID]
+		issues[k].Sketch = areachat.SketchView(&issues[k], sketches, designerBusy)
+	}
+
+	p.markJudged(ctx, issues)
+
+	p.annotateIssues(ctx, issues, &issueSlots{limit: limit, busy: busy, paused: p.runner.Paused(ctx, tracker.KindIssue),
+		leaderHold: p.runner.LeaderHold(), mainRed: p.runner.MainRed(), unbuilt: p.unbuilt(ctx)})
+
+	return limit, busy
+}
+
 // stewardCard fills the steward's card with the issues and their run state, and marks the ahead commits no issue names.
 func (p *Patrol) stewardCard(ctx context.Context, d *web.Dashboard, issues []tracker.ItemView, ahead []web.AheadCommit) {
 	sc := d.Leader(leader.Steward)
 	sc.Working, sc.Asking = 0, 0
 
 	if p.runner != nil {
-		held := p.runner.Held()
-		limit, busy, waiting := p.runner.Slots(tracker.KindIssue)
-		next, frozen, askWait := p.runner.NextSteps(), p.runner.Frozen(), p.runner.AskWaits()
-		sketches, designerBusy := p.areaChats().SketchRuns(ctx)
-		_, limitWaiting := p.runner.LimitHolds()
-		breakage := p.runner.Breakage()
-		preparing := p.runner.PreviewBuilds()
-
-		items := make([]tracker.Item, len(issues))
-		for k := range issues {
-			items[k] = issues[k].Item
-		}
-
-		heldFor := p.runner.HeldFor(items)
-
-		for k := range issues {
-			issues[k].Breakage = slices.Contains(breakage, issues[k].ID)
-			issues[k].HeldFor = heldFor[issues[k].ID]
-			issues[k].LimitWait = slices.Contains(limitWaiting, issues[k].ID)
-			issues[k].Held = held[issues[k].ID]
-			issues[k].SlotWait = slices.Contains(waiting, issues[k].ID)
-			issues[k].NextStep = next[issues[k].ID]
-			issues[k].Frozen = frozen[issues[k].ID]
-			issues[k].AskWait = askWait[issues[k].ID]
-			issues[k].Preparing = preparing[issues[k].ID]
-			issues[k].Sketch = areachat.SketchView(&issues[k], sketches, designerBusy)
-		}
-
-		paused := p.runner.Paused(ctx, tracker.KindIssue)
-		sc.Slots, sc.Busy = limit, busy
-		p.annotateIssues(ctx, issues, &issueSlots{limit: limit, busy: busy, paused: paused,
-			leaderHold: p.runner.LeaderHold(), mainRed: p.runner.MainRed(), unbuilt: p.unbuilt(ctx)})
+		sc.Slots, sc.Busy = p.runnerFields(ctx, issues)
 	}
+
+	p.markPlans(issues)
 
 	sc.Cards = tracker.Summaries(issues)
 	sc.InWork = p.inWork(ctx, issues)
@@ -668,7 +666,8 @@ func (p *Patrol) liveBoard(ctx context.Context, d *web.Dashboard, db *sql.DB, wa
 
 		var err error
 
-		d.Deliveries, err = dashboard.DeliveryLog{DB: db, Limit: p.cfg.DeliveryAttempts, Live: p.cfg.LiveResult}.LiveDeliveries(ctx)
+		d.Deliveries, err = dashboard.DeliveryLog{DB: db, Limit: p.cfg.DeliveryAttempts, Live: p.cfg.LiveResult,
+			Held: p.deliveryHeld}.LiveDeliveries(ctx)
 
 		web.Lap(secs, "LiveDeliveries", lap)
 		p.sectionErr("deliveries", err)

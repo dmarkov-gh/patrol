@@ -4,13 +4,16 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"patrol/internal/agents"
 	"patrol/internal/bus"
 	"patrol/internal/contract"
+	"patrol/internal/deputy"
 	"patrol/internal/journal"
 	"patrol/internal/tracker"
 )
@@ -30,6 +33,10 @@ type (
 		URL     string         `json:"url"`
 		Name    string         `json:"name"`
 		Caption string         `json:"caption,omitempty"`
+		// View, Width and Row group a step's shots: those equal in all three show one view.
+		View  string `json:"view,omitempty"`
+		Width int    `json:"width,omitempty"`
+		Row   int    `json:"row,omitempty"`
 	}
 
 	// FeedMeta are the item ids a row's label or lead names, and whether the user wrote it on a phone.
@@ -92,6 +99,8 @@ const (
 	kindComment  = "comment"
 	kindAsked    = "asked"
 	kindAnswered = "answered"
+	kindJudged   = "judged"
+	kindNoAnswer = "gave no answer"
 	sideBefore   = "before"
 	sideAfter    = "after"
 	eventError   = "patrol.error"
@@ -156,6 +165,27 @@ func sideRank(a *tracker.Artifact) int {
 	return rankPlain
 }
 
+// shotView is the view and width a step shot's file name carries, the width its last token of 3 or 4 digits.
+func shotView(name string) (view string, width int) {
+	name = strings.TrimSuffix(name, path.Ext(name))
+	if m := shotVariant.FindString(name); m != "" {
+		name = name[len(m):]
+	} else {
+		name = shotSide.ReplaceAllString(name, "")
+	}
+
+	tokens := strings.FieldsFunc(name, func(r rune) bool { return r == '-' || r == '_' })
+
+	for i, token := range slices.Backward(tokens) {
+		n, err := strconv.Atoi(token)
+		if err == nil && n > 0 && (len(token) == 3 || len(token) == 4) {
+			return strings.Join(slices.Delete(tokens, i, i+1), "-"), n
+		}
+	}
+
+	return strings.Join(tokens, "-"), 0
+}
+
 // filesOf are the shots, mockups and documents of arts as the page shows them: a step's before shots, its variants by
 // letter, the others, then its after shots.
 func filesOf(arts []tracker.Artifact, author string) []Attachment {
@@ -181,31 +211,31 @@ func filesOf(arts []tracker.Artifact, author string) []Attachment {
 
 		n++
 
-		if letter, rest := variantOf(a); letter != "" {
-			caption := "Variant " + letter
-			out = append(out, Attachment{Kind: AttachmentKindImage, URL: url, Name: caption + " · " + rest, Caption: caption})
-
-			continue
+		shot := Attachment{Kind: AttachmentKindImage, URL: url}
+		if a.Step != 0 {
+			shot.View, shot.Width = shotView(base)
 		}
 
-		if side := sideOf(a); side != "" {
-			caption := "After"
+		if letter, rest := variantOf(a); letter != "" {
+			shot.Caption = "Variant " + letter
+			shot.Name = shot.Caption + " · " + rest
+		} else if side := sideOf(a); side != "" {
+			shot.Caption = "After"
 			if side == sideBefore {
-				caption = "Before"
+				shot.Caption = "Before"
 			}
 
-			rest := cmp.Or(shotSide.ReplaceAllString(base, ""), base)
-			out = append(out, Attachment{Kind: AttachmentKindImage, URL: url, Name: caption + " · " + rest, Caption: caption})
+			shot.Name = shot.Caption + " · " + cmp.Or(shotSide.ReplaceAllString(base, ""), base)
+		} else {
+			name := "Screenshot " + strconv.Itoa(n)
+			if a.Step != 0 {
+				name = base
+			}
 
-			continue
+			shot.Name = author + " · " + name
 		}
 
-		name := "Screenshot " + strconv.Itoa(n)
-		if a.Step != 0 {
-			name = base
-		}
-
-		out = append(out, Attachment{Kind: AttachmentKindImage, URL: url, Name: author + " · " + name})
+		out = append(out, shot)
 	}
 
 	return out
@@ -235,12 +265,15 @@ func uploadsOf(v *tracker.ItemView) map[int64][]tracker.Artifact {
 	return out
 }
 
+// nick is the name an agent goes by; an id with none stays.
+func nick(id string) string { return cmp.Or(agents.Of(id).Nick, id) }
+
 func byWho(who string) string {
 	if who == tracker.AuthorUser {
 		return "You"
 	}
 
-	return who
+	return nick(who)
 }
 
 // kilo is a count as 950 or 12k.
@@ -359,8 +392,9 @@ func askAnswerRow(a *tracker.Ask, up map[int64][]tracker.Artifact) *FeedComment 
 	return row
 }
 
-func actionAnswerRow(a *tracker.Action) *FeedComment {
-	return answerRow(a.ID, a.AnsweredAt, joinSet("\n", a.State+" · waited "+span(a.AnsweredAt-a.At), a.Answer), nil)
+func actionAnswerRow(a *tracker.Action, up map[int64][]tracker.Artifact) *FeedComment {
+	return answerRow(a.ID, a.AnsweredAt, joinSet("\n", a.State+" · waited "+span(a.AnsweredAt-a.At), a.Answer),
+		filesOf(up[feedAnswer+a.ID], byWho(tracker.AuthorUser)))
 }
 
 // runsLine is each command patrol ran itself, without the worktree it ran in: its time, or how it ended when not passed.
@@ -424,7 +458,7 @@ func stepRow(s *tracker.Step, arts []tracker.Artifact, ask *tracker.Ask) *FeedCo
 	own := slices.DeleteFunc(slices.Clone(arts), func(a tracker.Artifact) bool { return a.Step != s.ID })
 	r := &FeedComment{ID: feedStep + s.ID, TS: cmp.Or(s.Ended, s.Started), Who: s.Role, Kind: s.Step,
 		Text:  joinSet("\n", stepHead(s), report, runsLine(s.Output.Runs)),
-		Files: filesOf(own, s.Role), Model: s.Model, Anchor: "step-" + strconv.FormatInt(s.ID, 10)}
+		Files: filesOf(own, byWho(s.Role)), Model: s.Model, Anchor: "step-" + strconv.FormatInt(s.ID, 10)}
 
 	if s.Result == tracker.ResStopped || s.Result == tracker.ResFailed || s.Result == tracker.ResLost {
 		r.Tone = ToneFail
@@ -486,7 +520,11 @@ func callRow(e *journal.Event) *FeedComment {
 	a, caller := payloadMap(p, "answer"), payloadMap(p, "caller")
 	tokens, _ := strconv.ParseFloat(payloadWord(p, "tokens"), 64)
 
-	head := []string{"asked by " + cmp.Or(payloadWord(caller, "agent"), e.Actor, "the user"), "", "", payloadWord(p, "model")}
+	head := []string{"", "", "", payloadWord(p, "model")}
+	if by := cmp.Or(payloadWord(caller, "agent"), e.Actor, "the user"); by != payloadWord(p, "agent") {
+		head[0] = "asked by " + nick(by)
+	}
+
 	if tokens > 0 {
 		head[1] = kilo(int(tokens)) + " tokens"
 	}
@@ -497,7 +535,7 @@ func callRow(e *journal.Event) *FeedComment {
 
 	result := payloadWord(a, "result")
 	answer := "No answer: " + payloadWord(p, "end")
-	kind := "gave no answer"
+	kind := kindNoAnswer
 
 	if result != "" {
 		lines := append([]string{"**" + result + "** " + payloadWord(a, "answer")}, bullets(payloadStrs(a, "why"))...)
@@ -512,9 +550,37 @@ func callRow(e *journal.Event) *FeedComment {
 		answer, kind = joinSet("\n", lines...), kindAnswered
 	}
 
+	if v := payloadMap(p, "verdict"); v != nil {
+		answer, kind = verdictAnswer(v)
+	} else if e.Actor == tracker.AuthorDeputy && result == "" && payloadWord(p, "end") == "" {
+		answer, kind = "", kindJudged
+	}
+
 	return &FeedComment{ID: feedCall + e.Seq, TS: e.At, Who: payloadWord(p, "agent"), Kind: kind,
-		Text:  strings.Join([]string{joinSet(" · ", head...), clip(payloadWord(p, "question")), answer}, "\n\n"),
+		Text:  joinSet("\n\n", joinSet(" · ", head...), clip(payloadWord(p, "question")), answer),
 		Model: payloadWord(p, "model")}
+}
+
+// verdictAnswer is an approver's run as its call row's answer and kind; decides is set only when its answer parsed.
+func verdictAnswer(v map[string]any) (answer, kind string) {
+	if hidden, _ := v["hidden"].(bool); hidden {
+		if closed, _ := v["closed"].(bool); closed {
+			return "hidden: the ask closed without your answer", kindJudged
+		}
+
+		return "hidden until you answer", kindJudged
+	}
+
+	why := payloadWord(v, "why")
+
+	switch {
+	case payloadWord(v, "decides") == "":
+		return "No answer: " + why, kindNoAnswer
+	case payloadWord(v, "result") == deputy.ResultUnsure:
+		return "**unsure** " + cmp.Or(why, payloadWord(v, "reason")), kindAnswered
+	}
+
+	return joinSet("\n", "**"+payloadWord(v, "pick")+"** "+payloadWord(v, "reason"), payloadWord(v, "note")), kindAnswered
 }
 
 // depsOf are the deps of a dep wait as #12 and Next #3.
@@ -621,6 +687,13 @@ func eventLine(kind tracker.Kind, e *journal.Event, changes, asleep []string) *F
 		l.What, l.Text = "linked MR", mrName(payloadWord(p, "mr"))
 	case tracker.EventReview:
 		l.What, l.Text = reviewWord, strings.Join(changes, " · ")
+	case tracker.EventDeputyVerdict:
+		l.What = "took the question"
+		if by := payloadWord(p, "approver"); by != e.Actor {
+			l.Text = "and asked " + nick(by)
+		}
+	case tracker.EventDeputyTold:
+		l.What, l.Text = "left the question to you", tracker.ToldWhy(payloadWord(p, "why"))
 	case tracker.EventRetried:
 		l.What, l.Text = "reran", payloadWord(p, "step")
 	case tracker.EventDoc:
@@ -712,6 +785,13 @@ func withExtras(p *BanterPage, v *tracker.ItemView, filed *FeedComment, all []Ba
 	for _, r := range slices.Concat([]*FeedComment{filed}, rows) {
 		if len(r.Files) > 0 {
 			r.View = len(p.Files) + 1
+
+			for i := range r.Files {
+				if f := &r.Files[i]; f.View != "" || f.Width != 0 {
+					f.Row = r.View
+				}
+			}
+
 			p.Files = append(p.Files, r.Files...)
 		}
 	}

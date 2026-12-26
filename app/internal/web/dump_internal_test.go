@@ -133,7 +133,7 @@ func TestDumpSaysParts(t *testing.T) {
 	}
 
 	checkDumpLineParts(t, lines[0], "board", "cards", "tasks", "banter", "memory", "runtime", "captures", "deliveries",
-		"journal", "records", "job_runs", "event_records", "tables", "subscriptions", "sections")
+		"journal", "records", "job_runs", "event_records", "agent_plans", "tables", "subscriptions", "sections")
 
 	if !strings.HasPrefix(lines[0], "web: dump took ") || strings.Contains(lines[0], "failed:") {
 		t.Errorf("successful dump line %q", lines[0])

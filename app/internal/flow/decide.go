@@ -500,10 +500,6 @@ func slotsOf(kind tracker.Kind, s *SlotGate) string {
 func moveReason(in *Input, d *Decision) string {
 	switch d.Kind {
 	case Hold:
-		if d.UserAsk {
-			return "waits for the user's ask: " + spoken(d.Reason)
-		}
-
 		return cmp.Or(spoken(d.Reason), "held")
 	case Leader:
 		return "handed to the " + tracker.LeaderOf(in.Item.Kind) + ": " + spoken(d.Reason)

@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { testArea, testBoard } from '../fixtures/test-board'
 import { KIT_ROUTE } from '../features/page'
-import { setTeam } from '../lib/roster'
+import { members, setTeam } from '../lib/roster'
 import { setPersistent } from '../lib/store'
-import { Critters, Team, TeamList, type DirectoryMember } from './team'
+import { coatOf } from '../scene/critter'
+import { Critters, CrittersGallery, Team, TeamList, type DirectoryMember } from './team'
 import { teamRoute } from './team-route'
 import { CRITTERS_VIEW, garageCount, groupOf, inboxCounts, reaching, runsByMember } from './team-data'
 
@@ -251,74 +252,85 @@ describe('Critters', () => {
     expect(container.textContent).toContain('Watches security')
   })
 
-  describe("swaps a member's variants in one tile", () => {
-    const variants = (container: HTMLElement) =>
-      [...container.querySelectorAll('[data-variant]')].map(e => e.getAttribute('data-variant'))
-    const media = window.matchMedia
-    const still = (matches: boolean) =>
-      Object.defineProperty(window, 'matchMedia', {
-        configurable: true,
-        writable: true,
-        value: (query: string) => ({
-          matches,
-          media: query,
-          addEventListener: () => {},
-          removeEventListener: () => {},
-          addListener: () => {},
-          removeListener: () => {},
-        }),
-      })
+  const variants = (container: HTMLElement) =>
+    [...container.querySelectorAll('[data-variant]')].map(e => e.getAttribute('data-variant'))
 
-    afterEach(() => {
-      vi.useRealTimers()
-      Object.defineProperty(window, 'matchMedia', { configurable: true, writable: true, value: media })
-    })
-
-    it('swaps by the timer in a box of one size', () => {
-      vi.useFakeTimers()
-      still(false)
-      const { container } = render(<Critters />)
-      fireEvent.click(screen.getByRole('button', { name: 'Gallery' }))
-      expect(variants(container)).toContain('kitten')
-      act(() => {
-        vi.advanceTimersByTime(5000)
-      })
-      expect(variants(container)).toContain('kitten-2')
-      expect(container.querySelectorAll('a[href^="#/patrol/critters/"]')).toHaveLength(2)
-      expect(container.querySelectorAll('.h-\\[87px\\]')).toHaveLength(2)
-    })
-
-    it('keeps the first variant under reduced motion', () => {
-      vi.useFakeTimers()
-      still(true)
-      const { container } = render(<Critters />)
-      fireEvent.click(screen.getByRole('button', { name: 'Gallery' }))
-      act(() => {
-        vi.advanceTimersByTime(10000)
-      })
-      expect(variants(container)).toContain('kitten')
-      expect(variants(container)).not.toContain('kitten-2')
-    })
-  })
-
-  it('keeps a tile at rest and sleeps it for an idle beat now and then', () => {
+  it('keeps every gallery critter still', () => {
     vi.useFakeTimers()
     try {
-      setTeam([{ id: 'core', title: 'Core', what: '', members: [m('steward', [], { kind: 'steward' })] }])
       const { container } = render(<Critters />)
       fireEvent.click(screen.getByRole('button', { name: 'Gallery' }))
-      const body = () => container.querySelector('svg[width="96"]')?.getAttribute('data-body')
-      expect(body()).toBeNull()
-      act(() => {
-        vi.advanceTimersByTime(7000)
+      const drawn = () => ({
+        variants: variants(container),
+        bodies: [...container.querySelectorAll('svg.critter')].map(e => e.getAttribute('data-body')),
       })
-      expect(body()).toBe('sleep')
-      act(() => {
-        vi.advanceTimersByTime(1500)
-      })
-      expect(body()).toBeNull()
+      const first = drawn()
+      for (let s = 0; s < 30; s++) {
+        act(() => {
+          vi.advanceTimersByTime(1000)
+        })
+        expect(drawn()).toEqual(first)
+      }
+      expect(first.bodies).not.toContain('sleep')
+      expect(container.querySelectorAll('[data-still]')).toHaveLength(2)
     } finally {
       vi.useRealTimers()
+    }
+  })
+
+  it('draws a second critter of another coat for a role of many', () => {
+    const many = (role: string, names: string[]) => m(role, [], { kind: role, many: names })
+    setTeam([
+      {
+        id: 'core',
+        title: 'Core',
+        what: '',
+        members: [
+          many('planner', ['DEMO-1', 'DEMO-2', 'DEMO-5']),
+          many('shell', ['b1', 'b2', 'b3']),
+          many('coder', ['opus', 'sonnet', 'haiku']),
+          many('chat', ['chat-1', 'chat-1']),
+          m('guard', []),
+        ],
+      },
+    ])
+    const { container } = render(<CrittersGallery members={members()} />)
+    const tile = (role: string) => {
+      const a = container.querySelector(`a[href="#/patrol/critters/${role}"]`)
+      if (!a) throw new Error('no tile of ' + role)
+      return a
+    }
+    for (const role of ['planner', 'shell', 'coder']) {
+      const front = tile(role).querySelector('[data-variant]')?.getAttribute('data-variant') ?? ''
+      const behind = tile(role).querySelector('[data-behind]')?.getAttribute('data-behind') ?? ''
+      expect(coatOf(role, behind)).not.toEqual(coatOf(role, front))
+      expect(tile(role).querySelectorAll('svg.critter')).toHaveLength(2)
+      expect(tile(role).getAttribute('title')).toBe('Comes in several coats')
+    }
+    for (const role of ['chat', 'guard']) {
+      expect(tile(role).querySelectorAll('svg.critter')).toHaveLength(1)
+      expect(tile(role).hasAttribute('title')).toBe(false)
+    }
+  })
+
+  it('draws the coats when the gallery opens and holds them', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
+    try {
+      const { container } = render(<Critters />)
+      const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+      const search = (q: string) => fireEvent.change(screen.getByLabelText('Search members'), { target: { value: q } })
+      press('Gallery')
+      expect(variants(container)).toContain('kitten')
+      random.mockReturnValue(0.9)
+      search('security')
+      search('')
+      await act(() => Promise.resolve())
+      expect(variants(container)).toContain('kitten')
+      press('List')
+      press('Gallery')
+      expect(variants(container)).toContain('kitten-2')
+    } finally {
+      random.mockRestore()
     }
   })
 

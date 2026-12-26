@@ -1,0 +1,4 @@
+#!/bin/zsh
+# Fails on a small or overloaded Mac, naming the task settings a small one starts with.
+cd ${0:A:h:h:h:h}
+exec bin/patrol machine --strain --start=tasks.part_parallel=2,tasks.steps.test.parallel=1,tasks.steps.make.parallel=1,tasks.steps.checks.parallel=1

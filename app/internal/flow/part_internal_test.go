@@ -1278,6 +1278,24 @@ func TestPartShipAskCarriesDraftGaps(t *testing.T) {
 	}
 }
 
+func TestNotesOfCarriesDropped(t *testing.T) {
+	t.Parallel()
+
+	nit := contract.Finding{Severity: contract.SeverityNit, Path: "a.tsx", Line: 4, Text: "gap", Confidence: 70}
+	h := part(&partS).passed().do(tracker.StepDesign, tracker.ResClean)
+	h.in.Steps[len(h.in.Steps)-1].Output.Dropped = []contract.Finding{nit}
+
+	if got := notesOf(&h.in); len(got) != 1 || got[0] != nit {
+		t.Errorf("notes %+v, want the dropped nit", got)
+	}
+
+	h.in.AcceptedNotes = []contract.Finding{nit}
+
+	if got := notesOf(&h.in); len(got) != 0 {
+		t.Errorf("notes %+v, want the accepted nit gone", got)
+	}
+}
+
 func TestNotesOfCarriesRouted(t *testing.T) {
 	t.Parallel()
 

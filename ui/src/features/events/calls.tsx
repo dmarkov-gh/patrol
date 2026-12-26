@@ -5,6 +5,9 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   Age,
   AgentList,
+  callKind,
+  callOrder,
+  callTitle,
   Critter,
   Empty,
   getCalls,
@@ -23,18 +26,21 @@ import {
   recordHref,
   RecordPane,
   replaceRoute,
+  runTime,
   ShowMore,
   Skeleton,
   ToneText,
   useAnchor,
   useAnchorFlash,
   useInListDetail,
+  useListDesk,
   usePanel,
   usePick,
   usePickHref,
+  usePickRow,
   useTick,
   useWindow,
-  type Order,
+  type ListDesk,
   type ReadWindow,
 } from '../../sdk'
 import { callsRoute, parseCalls, printCalls, type CallsFilter } from './calls-query'
@@ -45,14 +51,12 @@ import type { CallPage, CallRow, Tone } from '../../sdk'
 const POLL_MS = 10000
 const NONE = '—'
 
-const anchorOf = (c: CallRow) => 'call-' + c.id
-const idOf = (anchor: string) => /^call-(\d+)$/.exec(anchor)?.[1]
-
-// The server's order of a window of calls: time, then id, newest first.
-export const callOrder: Order<CallRow> = {
-  key: anchorOf,
-  cursor: c => `${c.at}:${c.id}`,
-  newest: (a, b) => b.at - a.at || b.id - a.id,
+// A call with a query anchors and opens as that db_query record.
+const anchorOf = (c: CallRow) => (c.query ? 'call-' + c.id + '-query-' + c.query : 'call-' + c.id)
+const recordOf = (anchor: string) => {
+  const [, call, query] = /^call-(\d+)(?:-query-(\d+))?$/.exec(anchor) ?? []
+  if (query) return { table: 'db_query', id: query }
+  return call ? { table: 'call', id: call } : undefined
 }
 
 type Mark = { icon: LucideIcon; tone: Tone; fill?: boolean }
@@ -78,19 +82,7 @@ function Status({ status }: { status: string }) {
   )
 }
 
-/** A run time in ms: `42ms`, `1.4s`, `1m 12s`, `2h 5m`. */
-export function runTime(ms: number): string {
-  if (ms < 1000) return `${ms}ms`
-  const s = Math.floor(ms / 1000)
-  if (s < 60) return `${Math.floor(ms / 100) / 10}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
-  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
-}
-
-const MCP = /^mcp__.*?__/
-const kindOf = (c: CallRow) => c.kind || (MCP.test(c.tool) ? 'mcp' : '')
 const runOf = (c: CallRow) => (c.run_ms === undefined ? NONE : runTime(c.run_ms))
-const placeOf = (c: CallRow) => [kindOf(c), c.target].filter(Boolean).join(' · ') || NONE
 
 // The head of the call's member, in a slot of one size.
 const Head = ({ who }: { who: string }) => (
@@ -110,7 +102,7 @@ function WideCells({ c, title }: { c: CallRow; title: string }) {
         <Head who={c.who} />
         <span className="truncate">{c.who}</span>
       </span>
-      <span className="truncate text-mute">{kindOf(c) || NONE}</span>
+      <span className="truncate text-mute">{callKind(c) || NONE}</span>
       <span className="truncate font-mono text-mute" title={c.target}>
         {c.target || NONE}
       </span>
@@ -123,7 +115,10 @@ function WideCells({ c, title }: { c: CallRow; title: string }) {
   )
 }
 
+// In a desk's list the age stands after what the line under the command cuts.
 function NarrowCells({ c, title, bare }: { c: CallRow; title: string; bare: boolean }) {
+  const desk = !!useListDesk()
+  const age = <Age epoch={c.at} className="text-faint" />
   return (
     <>
       <Head who={c.who} />
@@ -131,17 +126,19 @@ function NarrowCells({ c, title, bare }: { c: CallRow; title: string; bare: bool
         <span className="block truncate font-mono" title={bare ? undefined : c.command}>
           {title}
         </span>
-        <span className="block truncate text-meta text-mute">
-          {c.who}
-          {!bare && kindOf(c) && ` · ${kindOf(c)}`}
-          {!bare && c.target && (
-            <>
-              {' · '}
-              <span className="font-mono">{c.target}</span>
-            </>
-          )}
-          {' · '}
-          <Age epoch={c.at} className="text-faint" />
+        <span className="flex text-meta text-mute">
+          <span className="truncate">
+            {c.who}
+            {!bare && callKind(c) && ` · ${callKind(c)}`}
+            {!bare && c.target && (
+              <>
+                {' · '}
+                <span className="font-mono">{c.target}</span>
+              </>
+            )}
+            {!desk && <> · {age}</>}
+          </span>
+          {desk && <span className="flex-none whitespace-pre"> · {age}</span>}
         </span>
       </span>
       <span className="flex flex-col items-end">
@@ -155,13 +152,14 @@ function NarrowCells({ c, title, bare }: { c: CallRow; title: string; bare: bool
 function CallLine({ c, bare, narrow }: { c: CallRow; bare: boolean; narrow: boolean }) {
   const anchor = anchorOf(c)
   const picked = usePick(anchor)
-  const to = usePickHref(anchor, recordHref('call', c.id))
-  const title = bare ? placeOf(c) : c.command.replace(MCP, '')
+  const row = usePickRow(anchor)
+  const to = usePickHref(anchor, c.query ? recordHref('db_query', c.query) : recordHref('call', c.id))
+  const title = callTitle(c, bare)
   return (
     <a
+      {...row}
       id={anchor}
       href={to}
-      data-pick={anchor}
       data-list-row
       className={clsx(
         'grid min-w-0 border-t border-line text-12 first:border-t-0 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
@@ -330,8 +328,12 @@ function TimePanel({ span, onPick }: { span: Span; onPick: (s: Span, label?: str
   )
 }
 
-function Filters({ f, kinds, statuses }: { f: CallsFilter; kinds: string[]; statuses: string[] }) {
+type FiltersProps = { f: CallsFilter; kinds: string[]; statuses: string[]; desk?: ListDesk }
+
+function Filters({ f, kinds, statuses, desk }: FiltersProps) {
   const [preset, setPreset] = useState<{ from?: number; label: string }>()
+  const wide = (page: string) => (desk ? 'grow basis-32 max-w-44' : page)
+  const menu = (page: string) => (desk ? 'grow basis-32 max-w-44! min-w-fit!' : page) // the picked value stays whole
   const set = (part: CallsFilter) => replaceRoute(...callsRoute({ ...f, ...part }))
   const apply = (part: CallsFilter) => {
     set(part)
@@ -342,13 +344,13 @@ function Filters({ f, kinds, statuses }: { f: CallsFilter; kinds: string[]; stat
   ].sort()
   const byPreset = preset?.from !== undefined && preset.from === f.from && !f.to
   const time = byPreset ? preset.label : spanLabel(f)
-  return (
-    <div data-sub-block="Filters" className="grid min-w-0 grid-cols-2 items-center gap-2 @2xl:flex @2xl:flex-wrap">
+  const fields = (
+    <>
       <Menu
         title="Agent"
         labelled
         align="start"
-        triggerClass={clsx(MENU_BTN, 'w-full @2xl:w-36')}
+        triggerClass={clsx(MENU_BTN, menu('w-full @2xl:w-36'))}
         trigger={<MenuLabel name="Agent" value={f.agent ?? 'All'} />}
         items={[]}
         panel={close => (
@@ -367,20 +369,20 @@ function Filters({ f, kinds, statuses }: { f: CallsFilter; kinds: string[]; stat
         value={f.kind ?? ''}
         options={kinds}
         onPick={kind => set({ kind })}
-        className="w-full @2xl:w-36"
+        className={menu('w-full @2xl:w-36')}
       />
       <PickMenu
         name="Status"
         value={f.status ?? ''}
         options={statuses}
         onPick={status => set({ status })}
-        className="w-full @2xl:w-40"
+        className={menu('w-full @2xl:w-40')}
       />
       <Menu
         title={'Time: ' + time}
         labelled
         align="start"
-        triggerClass={clsx(MENU_BTN, 'w-full @2xl:w-44')}
+        triggerClass={clsx(MENU_BTN, menu('w-full @2xl:w-44'))}
         trigger={<MenuLabel name="Time" value={time} />}
         items={[]}
         panel={close => (
@@ -402,10 +404,20 @@ function Filters({ f, kinds, statuses }: { f: CallsFilter; kinds: string[]; stat
           const ref = refOf(text)
           return !!ref && apply({ item: ref.item, task: ref.task })
         }}
-        className="@2xl:w-40"
+        className={wide('@2xl:w-40')}
       />
-      <FilterField name="Session" value={f.session ?? ''} apply={session => apply({ session })} className="@2xl:w-44" />
-      <FilterField name="Target" value={f.target ?? ''} apply={target => apply({ target })} className="@2xl:w-36" />
+      <FilterField
+        name="Session"
+        value={f.session ?? ''}
+        apply={session => apply({ session })}
+        className={wide('@2xl:w-44')}
+      />
+      <FilterField
+        name="Target"
+        value={f.target ?? ''}
+        apply={target => apply({ target })}
+        className={wide('@2xl:w-36')}
+      />
       {printCalls(f) && (
         <button
           type="button"
@@ -415,71 +427,95 @@ function Filters({ f, kinds, statuses }: { f: CallsFilter; kinds: string[]; stat
           Reset
         </button>
       )}
+    </>
+  )
+  if (desk)
+    return (
+      <div data-desk-body className="flex flex-none items-start gap-2 px-3 pb-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{fields}</div>
+        {desk.end}
+      </div>
+    )
+  return (
+    <div data-sub-block="Filters" className="grid min-w-0 grid-cols-2 items-center gap-2 @2xl:flex @2xl:flex-wrap">
+      {fields}
     </div>
   )
 }
 
 // Flashes the anchored row; in Lookout an anchor outside the rows read opens the call's record page.
-function CallsAnchor({ ready, id, held }: { ready: boolean; id?: string; held: boolean }) {
+function CallsAnchor({ ready, anchor, held }: { ready: boolean; anchor: string; held: boolean }) {
   const active = useInListDetail()
   useAnchorFlash(undefined, ready && held, active)
   useEffect(() => {
-    if (ready && id && !held && !active) location.replace(recordHref('call', id))
-  }, [ready, id, held, active])
+    const record = recordOf(anchor)
+    if (ready && record && !held && !active) location.replace(recordHref(record.table, record.id))
+  }, [ready, anchor, held, active])
   return null
 }
 
 function callDetail(anchor: string, gone: boolean) {
-  const id = idOf(anchor)
-  return id ? <RecordPane table="call" id={id} gone={gone} aside={<PickHint />} /> : undefined
+  const record = recordOf(anchor)
+  return record ? <RecordPane {...record} gone={gone} aside={<PickHint />} /> : undefined
 }
 
 // The Calls page of events: the agents' tool calls, newest first, narrowed by `query`, the filter segment of its address.
-export function CallsPage({ query }: { query?: string }) {
+// With `desk` the list Patrol's desk draws in its record.
+export function CallsPage({ query, desk }: { query?: string; desk?: ListDesk }) {
   const panel = usePanel()
   const f = parseCalls(query)
   const key = printCalls(f)
   const read = useCallback<ReadWindow<CallRow, CallPage>>((before, signal) => getCalls(key, before, signal), [key])
   const win = useWindow<CallRow, CallPage>({ scope: key, stamp: useTick(POLL_MS), read, order: callOrder })
   const anchor = useAnchor()
-  const id = idOf(anchor)
+  const picked = !!recordOf(anchor)
   const first = win.first
   const [lists, setLists] = useState<{ kinds: string[]; statuses: string[] }>({ kinds: [], statuses: [] })
   if (first && (first.kinds.join() !== lists.kinds.join() || first.statuses.join() !== lists.statuses.join()))
     setLists({ kinds: first.kinds, statuses: first.statuses })
   const bare = !!first?.bare
   const rows = win.entries
+  const narrow = panel || picked || bare || desk?.wide === false
+  const drawn = !!first || !!win.err
+  const body = (
+    <>
+      <CallsAnchor ready={!!first} anchor={anchor} held={rows.some(c => anchorOf(c) === anchor)} />
+      <div className={clsx('flex flex-col', !desk && 'card overflow-hidden')}>
+        {win.err && (
+          <div className="px-3 py-2">
+            <Reason>{win.err}</Reason>
+          </div>
+        )}
+        {first && !rows.length && <Empty compact>No call matches.</Empty>}
+        {rows.map(c => (
+          <CallLine key={c.id} c={c} bare={bare} narrow={narrow} />
+        ))}
+        {win.hidden > 0 && (
+          <div className="border-t border-line">
+            <ShowMore hidden busy={win.busy} onShow={win.more} />
+          </div>
+        )}
+      </div>
+    </>
+  )
+  const note = 'This list leaves out the commands; a call’s page shows its own.'
+  if (desk)
+    return (
+      <>
+        <Filters f={f} {...lists} desk={desk} />
+        {bare && <div className="flex-none px-3 pb-2 text-meta text-mute">{note}</div>}
+        <ListDetail detail={callDetail} desk={desk} route={callsRoute(f)}>
+          {drawn ? body : <Skeleton />}
+        </ListDetail>
+      </>
+    )
   return (
     <div id="patrol-calls" className="@container flex min-w-0 flex-col">
       <PageHead title={pageLabel('calls')} />
       <div className="flex min-w-0 flex-col gap-3">
         <Filters f={f} {...lists} />
-        {bare && (
-          <div className="text-meta text-mute">This list leaves out the commands; a call’s page shows its own.</div>
-        )}
-        {!first && !win.err ? (
-          <Skeleton />
-        ) : (
-          <ListDetail detail={callDetail}>
-            <CallsAnchor ready={!!first} id={id} held={rows.some(c => anchorOf(c) === anchor)} />
-            <div className="card flex flex-col overflow-hidden">
-              {win.err && (
-                <div className="px-3 py-2">
-                  <Reason>{win.err}</Reason>
-                </div>
-              )}
-              {first && !rows.length && <Empty compact>No call matches.</Empty>}
-              {rows.map(c => (
-                <CallLine key={c.id} c={c} bare={bare} narrow={panel || !!id || bare} />
-              ))}
-              {win.hidden > 0 && (
-                <div className="border-t border-line">
-                  <ShowMore hidden busy={win.busy} onShow={win.more} />
-                </div>
-              )}
-            </div>
-          </ListDetail>
-        )}
+        {bare && <div className="text-meta text-mute">{note}</div>}
+        {drawn ? <ListDetail detail={callDetail}>{body}</ListDetail> : <Skeleton />}
       </div>
     </div>
   )

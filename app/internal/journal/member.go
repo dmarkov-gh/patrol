@@ -83,7 +83,8 @@ func isSession(name string) bool {
 // isMember says name is a row of agents.yml.
 func isMember(name string) bool { return name != "" && agents.Of(name).Name == name }
 
-// known is name when a session may stand for its row of agents.yml, else "": the deputy is a script with no session.
+// known is name when a session may stand for its row of agents.yml, else "": none stands for the deputy, which signs
+// answers.
 func known(name string) string {
 	if name != deputy && isMember(name) {
 		return name

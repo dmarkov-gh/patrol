@@ -70,6 +70,7 @@ func (r *Runner) refreshDue(ctx context.Context, in *flow.Input) (due, ok bool) 
 		keep = answeredRef(id)
 	}
 
+	r.beginWork(id, "move onto main")
 	r.prepAway(ctx, id, func(pctx context.Context) bool {
 		main, rerr := r.refreshKeeping(pctx, id, keep)
 		if _, conflict := errors.AsType[*ConflictError](rerr); conflict {

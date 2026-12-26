@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func TestDBWithoutServer(t *testing.T) {
 	k, markers := jiraConfigCtx(t, "https://jira.invalid")
 	k.dbSocket = socketAt(filepath.Join(t.TempDir(), "db.sock"))
 
-	if err := (&DBCmd{Target: "pg", SQL: "select 1"}).Run(k); !errors.Is(err, ErrNotRunning) {
+	if err := (&DBQueryCmd{Target: "pg", SQL: "select 1"}).Run(k); !errors.Is(err, ErrNotRunning) {
 		t.Errorf("Run: %v, want %v", err, ErrNotRunning)
 	}
 
@@ -95,6 +96,9 @@ func TestDBPrintsReply(t *testing.T) { //nolint:paralleltest // captureStdout sw
 		"cut":     {Out: "id\n1\n", Notice: "cut after 1 rows"},
 		"refused": {Refusal: "refused SQL"},
 		"failed":  {Error: "the connection failed"},
+		"list":    {Queries: []pgdb.Query{{ID: 4, Status: "running", Target: "pg", Who: "chat", SQL: "select\n1"}}},
+		"cancel4": {Out: "query #4 was stopped\n"},
+		"cancel5": {Refusal: "refused: no query #5"},
 	}
 
 	done := make(chan error, 1)
@@ -107,7 +111,16 @@ func TestDBPrintsReply(t *testing.T) { //nolint:paralleltest // captureStdout sw
 					t.Errorf("request %q: %v", line, err)
 				}
 
-				out, _ := json.Marshal(replies[q.Target])
+				key := q.Target
+				if q.Op != "" {
+					key = q.Op
+				}
+
+				if q.Op == pgdb.OpCancel {
+					key += strconv.FormatInt(q.ID, 10)
+				}
+
+				out, _ := json.Marshal(replies[key])
 
 				return out
 			})
@@ -125,14 +138,22 @@ func TestDBPrintsReply(t *testing.T) { //nolint:paralleltest // captureStdout sw
 		return err == nil
 	})
 
+	type runner = interface{ Run(k *Ctx) error }
+
+	query := func(target string) runner { return &DBQueryCmd{Target: target, SQL: "select 1"} }
+
 	for _, tc := range []struct {
 		target, out, notice string
 		code                int
+		cmd                 runner
 	}{
-		{target: "rows", out: "id\n1\n"},
-		{target: "cut", out: "id\n1\n", notice: "db: cut after 1 rows\n"},
-		{target: "refused", code: exitUsage},
-		{target: "failed", code: 1},
+		{target: "rows", cmd: query("rows"), out: "id\n1\n"},
+		{target: "cut", cmd: query("cut"), out: "id\n1\n", notice: "db: cut after 1 rows\n"},
+		{target: "refused", cmd: query("refused"), code: exitUsage},
+		{target: "failed", cmd: query("failed"), code: 1},
+		{target: "list", cmd: &DBListCmd{}, out: "#4\trunning\tpg\tchat\twait 0s\trun 0s\t0 rows\tselect 1\n"},
+		{target: "cancel 4", cmd: &DBCancelCmd{ID: 4}, out: "query #4 was stopped\n"},
+		{target: "cancel 5", cmd: &DBCancelCmd{ID: 5}, code: exitUsage},
 	} {
 		var (
 			err error
@@ -140,7 +161,7 @@ func TestDBPrintsReply(t *testing.T) { //nolint:paralleltest // captureStdout sw
 		)
 
 		notice := captureStderr(t, func() {
-			out = captureStdout(t, func() { err = (&DBCmd{Target: tc.target, SQL: "select 1"}).Run(k) })
+			out = captureStdout(t, func() { err = tc.cmd.Run(k) })
 		})
 
 		code := 0

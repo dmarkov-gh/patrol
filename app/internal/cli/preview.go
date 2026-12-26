@@ -36,7 +36,7 @@ type PreviewCmd struct {
 
 	SelfDiff PreviewSelfDiff `cmd:"" name:"selfdiff" help:"serves the fixtures on a free loopback port and runs diff with that page as both BEFORE and AFTER; needs a Bash timeout of 600000"`
 
-	SelfShift PreviewSelfShift `cmd:"" name:"selfshift" help:"serves the fixtures on a free loopback port and runs shift on each ROUTE of that page; needs a Bash timeout of 600000"`
+	SelfShift PreviewSelfShift `cmd:"" name:"selfshift" help:"serves the fixtures on a free loopback port and runs shift on each ROUTE of that page, with none on the built-in list; needs a Bash timeout of 600000"`
 }
 
 // PreviewDump is `preview dump`.
@@ -199,7 +199,7 @@ func previewServer(root string, cfg *web.Config, view func() web.Dashboard, desk
 		return nil, err
 	}
 
-	cfg.Manifest = man
+	cfg.Manifest, cfg.Isolate = man, true
 
 	tb, err := roles.New(man)
 	if err != nil {
@@ -292,10 +292,14 @@ func onSources(srv *web.Server, desk web.Desk) {
 	onRunLogs(srv, desk)
 }
 
-// onRunLogs serves the job-runs, check-runs and calls routes from desk when it holds them.
+// onRunLogs serves the job-runs, check-runs, calls and plans routes from desk when it holds them.
 func onRunLogs(srv *web.Server, desk web.Desk) {
 	if d, ok := desk.(web.Calls); ok {
 		srv.OnCalls(d)
+	}
+
+	if d, ok := desk.(web.Plans); ok {
+		srv.OnPlans(d)
 	}
 
 	if d, ok := desk.(web.JobRuns); ok {

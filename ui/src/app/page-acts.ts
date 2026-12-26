@@ -3,6 +3,7 @@ import { createElement } from 'react'
 
 import { run } from '../lib/api'
 import { isBridgeTab, routePath } from '../lib/route'
+import { oneOf } from '../ui/cmd'
 import { FOCUSABLE } from '../ui/desk-keys'
 import { actMenu, type ActList, type MenuItem } from '../ui/menu'
 import { blockOf, pageBlocks, type At } from './blocks'
@@ -10,6 +11,7 @@ import { TOGGLE, visible } from './hooks'
 import { whyOff } from './key-echo'
 import { pressControl } from './key-hints'
 
+import type { Tone } from '../lib/types'
 import type { DeskAct } from '../ui/desk'
 
 export const DIGITS = 9
@@ -30,7 +32,9 @@ export function itemsOf(
     .flatMap((it): DeskAct[] => {
       if (runs(it)) return [it]
       const button = buttons.find(el => nameOf(el).startsWith(it.label))
-      return button ? [{ ...it, confirm: it.confirm ?? button.dataset.outward, onSelect: pressOf(button) }] : []
+      if (!button) return []
+      const arm = it.tone || it.safe ? {} : armLook(button)
+      return [{ ...it, ...arm, confirm: it.confirm ?? button.dataset.outward, onSelect: pressOf(button) }]
     })
   if (isBridgeTab())
     own.push({
@@ -130,6 +134,16 @@ function pressOf(el: HTMLElement): () => void {
     })
 }
 
+const ITEM_TONES: readonly Tone[] = ['work', 'done', 'claude', 'team', 'idle', 'accent']
+
+// What a menu item of a drawn button needs to arm in the button's tone.
+function armLook(el: HTMLElement): Pick<MenuItem, 'tone' | 'safe'> {
+  const arm = el.dataset.armTone
+  if (arm === 'you') return { safe: true }
+  const tone = arm ? oneOf(ITEM_TONES, arm) : undefined
+  return tone ? { tone } : {}
+}
+
 function itemOf(el: HTMLElement, label: string): MenuItem {
   const off = el.matches(':disabled, [aria-disabled="true"]')
   const href = el instanceof HTMLAnchorElement ? el.getAttribute('href') : null
@@ -138,6 +152,7 @@ function itemOf(el: HTMLElement, label: string): MenuItem {
     checked: checkedOf(el),
     disabled: off ? whyOff(el) : undefined,
     confirm: el.dataset.outward,
+    ...armLook(el),
     ...(href ? { href } : { onSelect: pressOf(el) }),
   }
 }
@@ -187,14 +202,17 @@ export function pageActs(acts: ActList, route: string[]): PageAct[] {
 
 // A desk record's row: its name and the actions of its drawn controls and links, save those a `data-row-acts` box draws
 // from its typed ones and links to where the row's own link goes. A button of the record's questions asks for its second
-// press itself.
-export function rowActsOf(row: HTMLElement): { name: string; acts: MenuItem[] } {
+// press itself. A control keeps the letter its `data-press` names.
+export function rowActsOf(row: HTMLElement): { name: string; acts: DeskAct[] } {
   const own = row.querySelector('[data-list-row]')?.getAttribute('href')
   const found = visible(`${MARKED}, ${LABELLED}, a[href]`, row).filter(
     el => isAct(el) && !el.closest('[data-row-acts], [data-desk-skip]') && !(own && el.getAttribute('href') === own),
   )
   const acts = found.map(el => {
-    const it = itemOf(el, labelOf(el).label)
+    const it: DeskAct = {
+      ...itemOf(el, labelOf(el).label),
+      letter: el.closest<HTMLElement>('[data-press]')?.dataset.press,
+    }
     return el.closest('[data-desk-ask]') ? { ...it, confirm: undefined } : it
   })
   return { name: rowNameOf(row), acts }

@@ -11,3 +11,4 @@ export {
   garageCount,
   seenSeqs,
 } from './garage'
+export { HuntPanel } from './hunt'

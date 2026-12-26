@@ -187,6 +187,15 @@ it('returns on one Escape over the question menu alone', async () => {
   }
   expect(await over('menu', false)).toEqual(['team/guard', 'true 1/3'])
   expect(await over('dialog', false)).toEqual(['team/guard', 'true 1/3'])
+  // The open card of a track's step takes the Escape itself.
+  document.body.insertAdjacentHTML(
+    'beforeend',
+    '<span data-track><span aria-describedby="card"><button id="step">s</button></span></span>',
+  )
+  document.getElementById('step')?.focus()
+  await press('Escape')
+  expect([page(), place()]).toEqual(['team/guard', 'true 1/3'])
+  document.querySelector('[data-track]')?.remove()
   expect(await over('menu', true)).toEqual(['patrol', 'false -/3'])
 })
 

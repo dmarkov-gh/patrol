@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -304,6 +305,8 @@ type fakeTools struct {
 	ran     []string
 	// left is the time macmon had when it was called.
 	left time.Duration
+	// lowPower is the mode script's reply, "" for a failed read.
+	lowPower string
 }
 
 func (f *fakeTools) cpuMax(context.Context) (float64, error) {
@@ -315,6 +318,15 @@ func (f *fakeTools) cpuMax(context.Context) (float64, error) {
 }
 
 func (f *fakeTools) run(ctx context.Context, env []string, name string, _ ...string) ([]byte, error) {
+	// The mode is read beside the others, so it stays out of ran.
+	if name == "osascript" {
+		if f.lowPower == "" {
+			return nil, errFailed
+		}
+
+		return []byte(f.lowPower + "\n"), nil
+	}
+
 	if at, ok := ctx.Deadline(); ok && name == toolMacmon {
 		f.left = time.Until(at)
 	}
@@ -355,6 +367,45 @@ func latest(t *testing.T, repo *machine.Repository) *machine.Sample {
 	}
 
 	return s
+}
+
+func TestSampleLowPower(t *testing.T) {
+	t.Parallel()
+
+	reply, err := os.ReadFile("../../internal/machine/testdata/macmon.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := storetest.Open(t, &paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tools := &fakeTools{t: t, reply: reply}
+	run := New(newHost(t, db), testLimits(), Deps{Run: tools.run, CPUMax: tools.cpuMax}).Module().Jobs[0].Run
+	repo := machine.NewRepository(sdktest.OwnStore("machine", db).Write())
+
+	for _, c := range []struct {
+		reply string
+		want  *bool
+	}{{"true", new(true)}, {"false", new(false)}, {"", nil}} {
+		// A sample's key is its millisecond.
+		time.Sleep(2 * time.Millisecond)
+
+		tools.lowPower = c.reply
+		if err = run(t.Context()); err != nil {
+			t.Fatalf("reply %q: %v", c.reply, err)
+		}
+
+		if got := latest(t, repo).LowPower; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("reply %q: stored %v, want %v", c.reply, got, c.want)
+		}
+	}
+
+	wantRows(t, db, `SELECT count(*) FROM machine_sample WHERE low_power IS NULL`, 1)
+	wantRows(t, db, `SELECT count(*) FROM event WHERE kind = 'machine.low_power' AND payload ->> 'on' = 1`, 1)
+	wantRows(t, db, `SELECT count(*) FROM event WHERE kind = 'machine.low_power' AND payload ->> 'on' = 0`, 1)
 }
 
 func TestSampleKeepAndMacmonTimeoutAreConfigured(t *testing.T) {

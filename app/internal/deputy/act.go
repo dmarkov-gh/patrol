@@ -77,7 +77,7 @@ func Answers(rule *Rule, level tracker.DeputyLevel, hold *tracker.DeputyHold, ve
 	case rule.Level < 1:
 		return tracker.ToldLeft, rule.Why
 	case level.Chosen && rule.Level > level.Level:
-		return tracker.ToldLeft, fmt.Sprintf("it takes level %d, the deputy is at %d", rule.Level, level.Level)
+		return tracker.ToldLeft, fmt.Sprintf("it takes level %d, yours is %d", rule.Level, level.Level)
 	case judged && (!level.Chosen || len(verdicts) == 0):
 		return ToldJudge, "it takes a verdict of " + strings.Join(rule.By, " and ")
 	case judged:

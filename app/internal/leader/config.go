@@ -37,7 +37,7 @@ type (
 
 	// StepLimit is a step's own limit across the kind's items; 0: none.
 	StepLimit struct {
-		Parallel int `yaml:"parallel" doc:"how many of the step run at once"`
+		Parallel int `yaml:"parallel" doc:"how many of the step run at once" live:"true"`
 	}
 )
 
@@ -116,14 +116,22 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("%w: tasks.stuck_after and reviews.stale_after must be above 0", ErrConfig)
 	}
 
-	err := validSteps("tasks", c.Foreman.Steps, tracker.StepPlan, tracker.StepCode, tracker.StepChecks,
-		tracker.StepReview, tracker.StepTest, tracker.StepMake, tracker.StepDraft)
-	if err != nil {
+	if err := validSteps("tasks", c.Foreman.Steps, PartSteps()...); err != nil {
 		return err
 	}
 
-	return validSteps("reviews", c.Inspector.Steps, tracker.StepReview, tracker.StepRefute, tracker.StepEdit,
-		tracker.StepAnswer, tracker.StepAnswerEdit)
+	return validSteps("reviews", c.Inspector.Steps, ReviewSteps()...)
+}
+
+// PartSteps are the steps tasks.steps may limit.
+func PartSteps() []string {
+	return []string{tracker.StepPlan, tracker.StepCode, tracker.StepChecks, tracker.StepReview, tracker.StepTest,
+		tracker.StepMake, tracker.StepDraft}
+}
+
+// ReviewSteps are the steps reviews.steps may limit.
+func ReviewSteps() []string {
+	return []string{tracker.StepReview, tracker.StepRefute, tracker.StepEdit, tracker.StepAnswer, tracker.StepAnswerEdit}
 }
 
 // validSteps refuses a limit no launch of the section's steps would read.

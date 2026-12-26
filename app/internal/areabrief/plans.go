@@ -13,13 +13,17 @@ import (
 
 // planRules lets any area agent keep plans in its folder and file their items.
 const planRules = "\nPlans: a problem of your zone that needs several steps gets a plan, `plans/<slug>.md` in your folder, the " +
-	"slug in lowercase and dashes: its goal, then numbered items, each with what changes and what it waits on. A single fix " +
-	"is a plain issue, not a plan. One problem has one plan and one owner, the agent whose zone it is in.\n" +
+	"slug in lowercase and dashes. A single fix is a plain issue, not a plan. One problem has one plan and one owner, the " +
+	"agent whose zone it is in.\n" +
+	"- The page reads the file by its lines. On top `State: open`, `postponed` or `closed`, and `Goal:` with one sentence. " +
+	"A postponed plan also has `Until:` on top, one sentence that reads after \"starts\": a date, `#ID` or condition, " +
+	"as `Until: when #12 lands`. " +
+	"Each item is a heading `## N. Title` whose number never changes, then what changes and these lines: `Waits:` what an " +
+	"unfiled item waits for, `Filed: #ID` once filed, `Closed:` how an item with no issue was settled.\n" +
 	"- File a plan's whole chain at once, in order, in `issues`: each entry with `item` (`<slug> N`), `after` the refs or " +
 	"`#ID`s it waits on, each an earlier issue of this answer or of an earlier run, and `body` naming the plan and items, " +
 	"with their context or the plan's file, what changes at `path:line` and what done looks like.\n" +
-	"- The state of a filed item is the one listed here, from the database; the file says only `idea` or `filed #ID`, never " +
-	"done or dropped.\n" +
+	"- The state of a filed item is the one listed here, from the database; the file never says it landed or was dropped.\n" +
 	"- Before you file, read the other agents' open plan items, listed here when there are any: wait on one with its `#ID` " +
 	"in `after`, or message its owner, and never file it again.\n" +
 	"- patrol starts your run when an item of your plan lands, is dropped, is merged or fails a check: file or change what " +

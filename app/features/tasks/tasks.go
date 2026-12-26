@@ -64,6 +64,7 @@ func Row() sdk.Entry {
 		Scripts: []sdk.Script{
 			{Name: "stuck", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 			{Name: "health", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
+			{Name: "load", Every: 24 * time.Hour, Timeout: time.Minute},
 		},
 		Deep:   24 * time.Hour,
 		Route:  Name,
@@ -196,8 +197,6 @@ type Config struct {
 // New is the module over h.
 func New(h Host, c Config) *Tasks { return &Tasks{h: h, c: c} }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 func taskCommands() []sdk.Command {
 	task, mr := sdk.Field("task", sdk.ArgTask), sdk.Field("mr", sdk.ArgMR)
 	onRepoBranch := []sdk.Arg{task, sdk.Field("repo", sdk.ArgPath), sdk.Field("branch", sdk.ArgPath)}
@@ -264,11 +263,11 @@ func partCommands() []sdk.Command {
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
-		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: JobTaskPrune, Rank: 180, Class: sdk.JobClassLocal,
+		Jobs: []sdk.Job{{ID: JobTaskPrune, Rank: 180, Class: sdk.JobClassLocal,
 			Every: 10 * time.Minute, Timeout: 30 * time.Second,
 			Label: "Task prune",
 			Does: []string{"prunes finished rollouts", "drops old marks", "removes orphan rollout logs", "removes empty card dirs",
-				"drops finished debriefs", "removes old task scratch"}})},
+				"drops finished debriefs", "removes old task scratch"}}},
 		Reclaim: []sdk.Reclaim{
 			{Class: classCardDirs, What: "empty card dirs of tasks nothing holds", Owns: sdk.Owned{Entries: []string{"tasks/[A-Z]*-[0-9]*"}}},
 			{Class: classMarks, What: "retry, refusal, CI and MR marks past their grace", Owns: sdk.Owned{Tables: []string{"mark"}}},

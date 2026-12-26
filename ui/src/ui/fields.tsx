@@ -100,6 +100,7 @@ export function Fields({ id, title = 'Fields', fields }: { id: string; title?: s
       {empty.length > 0 && (
         <button
           type="button"
+          data-select-row
           aria-expanded={showEmpty}
           onClick={() => setShowEmpty(!showEmpty)}
           className="block w-full cursor-pointer border-t border-line px-4 py-1.5 text-left text-12 text-mute hover:bg-hover hover:text-fg"

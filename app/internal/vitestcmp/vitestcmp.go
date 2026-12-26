@@ -2,6 +2,7 @@
 package vitestcmp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -262,6 +263,14 @@ func runSides(ctx context.Context, o *Options, sides []side, tmp string, w io.Wr
 // runSide runs one side and prints its files; ok is false when a file, a report or vitest itself failed.
 func runSide(ctx context.Context, run runFunc, s side, tmp string, w io.Writer) (results []fileResult, ok bool, err error) {
 	report, times := filepath.Join(tmp, s.label+"-report.json"), filepath.Join(tmp, s.label+"-times.json")
+
+	// A run that writes no report must not read the previous run's.
+	for _, f := range []string{report, times} {
+		if err = os.Remove(f); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, false, fmt.Errorf("%s: %w", s.label, err)
+		}
+	}
+
 	output, runErr := run(ctx, s.ui, s.files, report, times)
 
 	if ctx.Err() != nil {
@@ -475,7 +484,9 @@ func runRepeated(ctx context.Context, o *Options, sides []side, tmp string, w io
 				continue
 			}
 
-			results, ok, err := runSide(ctx, o.run, s, tmp, io.Discard)
+			var detail bytes.Buffer
+
+			results, ok, err := runSide(ctx, o.run, s, tmp, &detail)
 			if err != nil {
 				return err
 			}
@@ -491,6 +502,10 @@ func runRepeated(ctx context.Context, o *Options, sides []side, tmp string, w io
 			bad = bad || !ok
 
 			_, _ = fmt.Fprintf(w, "run %d %s: tests %d ms%s\n", n, s.label, sum, map[bool]string{true: "", false: ", FAILED"}[ok])
+
+			if !ok {
+				_, _ = w.Write(detail.Bytes())
+			}
 		}
 	}
 

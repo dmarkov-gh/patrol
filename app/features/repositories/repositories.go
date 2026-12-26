@@ -105,24 +105,22 @@ type Repositories struct {
 // New is the module over h.
 func New(h Host, c Config) *Repositories { return &Repositories{h: h, c: c} }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
-		Jobs: []sdk.Job{job(&sdk.JobSpec{ID: sdk.JobRepoFacts, Rank: 330, Class: sdk.JobClassLocal,
+		Jobs: []sdk.Job{{ID: sdk.JobRepoFacts, Rank: 330, Class: sdk.JobClassLocal,
 			Every: time.Hour, Timeout: 5 * time.Minute,
 			Label: "Repos", Refresh: true, Gated: true, Does: []string{"reads checkouts and worktrees", "maps worktrees to owners",
-				"files new and gone repo issues"}}),
-			job(&sdk.JobSpec{ID: JobRepoWatch, Rank: 460, Class: sdk.JobClassLoop, Label: "Repo watch",
-				Does: []string{"watches worktrees and fetches", "re-reads only changed repos"}})},
+				"files new and gone repo issues"}},
+			{ID: JobRepoWatch, Rank: 460, Class: sdk.JobClassLoop, Label: "Repo watch",
+				Does: []string{"watches worktrees and fetches", "re-reads only changed repos"}}},
 		Commands: []sdk.Command{
 			sdk.PageCommand(CmdAnalyze, sdk.Field("repo", sdk.ArgRepo)),
 			sdk.PageCommand(CmdRepoSync, sdk.Field("path", sdk.ArgAbsPath)),
 		},
 		Sections: []sdk.BoardSection{
 			{Key: KeyFacts, Routes: []string{routeList}, Keeper: true},
-			{Key: KeyRepos, Routes: []string{"tasks", "reviews", routeList, "instructions"}, Keeper: true},
+			{Key: KeyRepos, Routes: []string{"tasks", "reviews", routeList, "patrol", "instructions"}, Keeper: true},
 		},
 	}
 }

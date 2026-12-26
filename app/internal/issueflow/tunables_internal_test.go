@@ -100,7 +100,7 @@ func TestIdleAfterIsConfigured(t *testing.T) {
 	r, f, _ := newRunner(t)
 	lines, later := idleLines(r)
 	r.tun.IdleAfter = 3 * time.Hour
-	r.KindSlots[tracker.KindIssue] = 1
+	r.Running().Slots[tracker.KindIssue] = 1
 
 	busy := takeLane(t, r)
 	st, err := r.t.StartStep(t.Context(), busy, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})

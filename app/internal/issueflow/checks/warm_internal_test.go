@@ -268,10 +268,10 @@ func TestWarmRunTakesStepShare(t *testing.T) {
 
 		return 0, nil
 	})
-	r.e.Queue.Parallel = 6
-	r.e.Queue.Steps = map[string]queue.Step{tracker.StepChecks: {Parallel: 1}}
+	r.e.Levels().Parallel = 6
+	r.e.Levels().Steps = map[string]queue.Step{tracker.StepChecks: {Parallel: 1}}
 
-	step, checks := r.e.Queue.StepCPUs(runtime.NumCPU()), r.e.Queue.ChecksCPUs(runtime.NumCPU(), 1)
+	step, checks := r.e.Levels().StepCPUs(runtime.NumCPU()), r.e.Levels().ChecksCPUs(runtime.NumCPU(), 1)
 
 	r.warmStart(t.Context(), true)
 	r.flights.Wait()

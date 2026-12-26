@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   Scale,
+  ScrollText,
   Trash2,
 } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
@@ -18,7 +19,6 @@ import {
   Actions,
   actKey,
   Age,
-  agentName,
   answerConfirm,
   boardProposals,
   Bullets,
@@ -32,13 +32,15 @@ import {
   DeskDialog,
   DeskFeedPane,
   DeskGroups,
-  DeskPane,
   DeskRecord,
   DeskShell,
+  LeaderConversation,
   Empty,
   FILTER_ID,
+  fixable,
   FlatBlocks,
   go,
+  goHash,
   GroomBody,
   href,
   isGroom,
@@ -50,6 +52,9 @@ import {
   Md,
   Meta,
   openSession,
+  PlanMark,
+  planOfIssue,
+  run,
   runActs,
   RunBody,
   runOfKey,
@@ -61,10 +66,13 @@ import {
   stepOf,
   STEWARD,
   ToneText,
+  unavailable,
   uniqueItems,
   useAvailable,
   useControlTip,
   useDesk,
+  useDeskHealth,
+  useDeskKept,
   useHeld,
   useHeldKeys,
   useLoadedBoard,
@@ -72,14 +80,16 @@ import {
   type Act,
 } from '../../sdk'
 import { issueTrack } from './board'
-import { decisionBy, DEPUTY, deputyActs, deputyEntries, DeputyRecord, RecordForm, recordHead } from './deputy'
+import { decisionBy, deputyActs, deputyEntries, DeputyRecord, levelMark, OPEN_RULES, recordHead } from './deputy'
+import { isUnread } from './deputy-summary'
 import {
-  deputyFirst,
+  deputyEntry,
   groupId,
   issueKey,
   issueViews,
   landingOf,
   placeOf,
+  PREFIX,
   type IssueItem,
   type IssueView,
 } from './desk-rows'
@@ -101,21 +111,22 @@ import {
   SKETCH_OPEN,
   useFullIssue,
   useIssueTalk,
+  useTakeAsk,
   type ReadBanter,
 } from './issue-card'
 import { IssueDiff } from './issue-diff'
 import { Author, PullControl, pullState, type PatrolPull } from './issues'
+import { LiveRun, liveRunOf } from './live-run'
 
 import type { Board, DeskCmds, DeskOffer, IssueRow, MenuItem, RecordTab, StepAct } from '../../sdk'
 
-const VIEWS: IssueView[] = ['open', 'closed', 'runs', 'deputy']
-const PREFIX = 'desk:issues:'
+const VIEWS: IssueView[] = ['open', 'log', 'deputy']
 const BODY = 'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-3'
 
 const i = 'size-3.5'
 
-const STOPS = ['item-stop', 'issue-delete', 'deputy-standing-drop', 'Stop step', 'Close as wontfix']
-const HALTS = ['item-stop', 'deputy-standing-drop', 'Stop step']
+const STOPS = ['item-stop', 'issue-delete', 'Stop step', 'Close as wontfix']
+const HALTS = ['item-stop', 'Stop step']
 
 // The comment box of the picked issue, in its feed.
 const composerOf = () => document.querySelector<HTMLElement>('[data-page-block="activity"] textarea')
@@ -128,7 +139,7 @@ const Text = ({ id, title, children }: { id: string; title: string; children: Re
   </Section>
 )
 
-// The issue's track with its facts and actions, then what it asks, why it waits and its texts; its feed under it.
+// The issue's track with its facts and actions, then what it asks, why it waits and its texts, or its feed instead.
 function IssueRecord({
   item,
   hot,
@@ -185,6 +196,7 @@ function IssueRecord({
                   </a>
                 ),
                 levelChip(issue),
+                planOfIssue(issue) && <PlanMark key="plan" i={issue} />,
                 <Age key="age" epoch={(!live && issue.closed_at) || issue.at} className="text-time text-faint" />,
               ]}
             />
@@ -211,6 +223,9 @@ function IssueRecord({
         {tab === 'now' && (
           <FlatBlocks.Provider value>
             <div data-desk-body className={BODY}>
+              <div className="flex-none px-3 empty:hidden">
+                <LiveRun i={issue} />
+              </div>
               <DeskAskBox onAnswer={onAnswer}>
                 {(move.any || files.length > 0) && (
                   <div className="flex flex-col gap-3">
@@ -221,8 +236,8 @@ function IssueRecord({
               </DeskAskBox>
               <div className="flex flex-none flex-col gap-3 px-3 empty:hidden">
                 <IssueStatus i={issue} />
-                {issue.changed_note && (!live || issue.state === 'landed') ? (
-                  <ChangedNote i={issue} />
+                {!live && issue.changed_note ? (
+                  <ChangedNote i={{ changed_note: issue.changed_note }} />
                 ) : (
                   !live && isResult(result) && <Bullets text={result.lines.join('\n')} />
                 )}
@@ -259,13 +274,8 @@ function IssueRecord({
           </div>
         )}
       </DeskRecord>
-      {tab !== 'diff' && (
-        <DeskFeedPane
-          count={talk.count}
-          open={tab === 'activity'}
-          folded={item.yours && !commentAsked(issue)}
-          onToggle={() => onTab(tab === 'activity' ? 'now' : 'activity')}
-        >
+      {tab === 'activity' && (
+        <DeskFeedPane count={talk.count} open onToggle={() => onTab('now')}>
           {talk.composer}
           {talk.loading && (
             <div className="px-3 py-2.5">
@@ -340,35 +350,6 @@ function waitsOf(
 const applyable = (b: Board, issue?: IssueRow) =>
   issue && boardProposals(b, 'issue:' + issue.id).find(p => isOpen(p) && !applyOff(p))
 
-const FORM_HINTS = [
-  { keys: '⏎', label: 'adds', keep: true },
-  { keys: 'esc', label: 'leaves', keep: true },
-]
-
-type NewRecordProps = {
-  onTyping: (on: boolean) => void // whether the field has the focus
-  onClose: () => void
-}
-
-// The form of a new rule of the user's for the deputy, under the picked record.
-function NewRecord({ onTyping, onClose }: NewRecordProps) {
-  return (
-    <DeskPane title="New rule">
-      <div
-        className="flex flex-col gap-1.5 px-3 pb-3"
-        onFocus={e => onTyping(e.target.matches('textarea'))}
-        onBlur={() => onTyping(false)}
-      >
-        <RecordForm onClose={onClose} />
-        <p className="text-12 text-faint">⏎ adds · esc leaves</p>
-      </div>
-    </DeskPane>
-  )
-}
-
-const focusForm = () =>
-  requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-deputy-form] textarea')?.focus())
-
 type IssueDeskProps = {
   q: string
   setQ: (q: string) => void
@@ -376,7 +357,7 @@ type IssueDeskProps = {
   readOf?: (i: IssueRow) => ReadBanter
 }
 
-// The Issues page's desk in Bridge: what waits, runs and is queued, the closed issues and the steward's runs on the left,
+// The Issues page's desk in Bridge: what waits, runs and is queued, the closed issues and the steward's log on the left,
 // the picked record and its feed on the right. `keys` off keeps the UI kit's desks silent, and `readOf` stands in there
 // for the banter route.
 export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
@@ -384,30 +365,42 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
   const [filing, setFiling] = useState(false)
   const [filed, setFiled] = useState<number>()
   const [acting, setActing] = useState<{ of: string; act: StepAct }>()
-  const [adding, setAdding] = useState(false)
-  const [typing, setTyping] = useState(false)
   const can = useAvailable()
-  const views = issueViews(b, q)
+  const health = useDeskHealth(STEWARD)
+  const [done, setDone] = useDeskKept(PREFIX, 'closed', false, keys)
+  const views = issueViews(b, q, done)
+  const closedCount = (done ? views.open.groups : views.open.other?.groups)?.flatMap(g => g.rows).length
   const desk = useDesk<IssueItem, IssueView>({
     prefix: PREFIX,
     keys,
     views: VIEWS,
     q,
     setQ,
-    rowsOf: v => ({ mode: v, rows: views[v].groups.flatMap(g => g.rows) }),
+    rowsOf: v => ({ mode: views[v].mode ?? v, rows: views[v].groups.flatMap(g => g.rows) }),
+    group: (v, as) => {
+      if (v === 'open') setDone(as === 'closed')
+    },
+    entry: v => (v === 'deputy' ? deputyEntry(b) : undefined),
   })
   const { cur } = desk
+  const showList = (shut: boolean) => {
+    desk.show('open', true)
+    setDone(shut)
+  }
   const issue = cur?.kind === 'issue' ? b.steward.issues.find(x => String(x.id) === cur.of) : undefined
   const pull = cur?.kind === 'pull' ? b.patrol_pulls?.find(p => String(p.number) === cur.of) : undefined
   const move = issue && issueMove(b, issue)
   const { deputy } = b
   const entry = cur?.kind === 'deputy' ? deputy && deputyEntries(deputy).find(e => e.key === cur.of) : undefined
 
+  const mine = useTakeAsk(issue)
   const askHeld = useHeld(issue?.ask?.id).held
   const fileId = applyable(b, issue)?.id
   const fileHeld = useHeld(fileId === undefined ? undefined : 'proposal:' + fileId).held
   const steps = useHeldKeys((move?.stepAsks ?? []).map(a => stepHold(a.id)))
   const { offer, off } = waitsOf(b, issue, { ask: askHeld, file: fileHeld, steps }, can.reason)
+
+  const live = issue && !off.length ? liveRunOf(b, issue) : undefined
 
   const onAct = (act: StepAct) => {
     const confirm = act.cmd === 'issue-close' ? answerConfirm('issue', 'close', { key: act.label }) : act.confirm
@@ -424,22 +417,39 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
     if (at) desk.land(at)
     else desk.setSay({ text: `No #${id} on the board`, tone: 'idle' })
   }
-  // An issue off the board still has its page.
+  // An issue off the board still opens by its number.
   const fromDeputy = (id: number) => (placeOf(b, id) ? toIssue(id) : go('issues', 'issue', String(id)))
-  const toDeputy = () => desk.land({ view: 'deputy', key: deputyFirst(b) })
-  const addRule = () => {
-    if (desk.view !== 'deputy') toDeputy()
-    setAdding(true)
-    focusForm()
+  const toDeputy = () => desk.land({ view: 'deputy', key: deputyEntry(b) })
+  const toPlan = () => {
+    const plan = issue && planOfIssue(issue)
+    if (plan) goHash(plan.href)
+    else unavailable('No plan holds this row', 'idle')
   }
-  const closeRule = () => {
-    setAdding(false)
-    setTyping(false)
-    desk.toList()
+  const send = async (sending: Promise<boolean>, label: string) => {
+    const ok = await sending
+    desk.setSay({ text: label + (ok ? ' sent' : ' failed'), tone: ok ? 'done' : 'fail' })
   }
+  const takeAsk = () => {
+    if (mine.why) unavailable(mine.why, 'idle')
+    else void send(mine.take(), 'I’ll answer')
+  }
+  const summarize = () => {
+    if (deputy?.summary_off) unavailable(deputy.summary_off, 'idle')
+    else void send(run('deputy-summary'), 'Summarize')
+  }
+  const unread = entry?.in === 'summary' && isUnread(entry.row) ? entry.row : undefined
+  const markRead = () => unread && void send(run('deputy-summary-read', { id: unread.id }), 'Read')
   const write = () => {
     desk.setTab('activity')
     requestAnimationFrame(() => composerOf()?.focus())
+  }
+
+  // A Land ask with findings offers Fix all; the card's own button does it.
+  const fixesAll = desk.tab === 'now' && !askHeld && !!move?.asking && !!issue?.ask?.findings?.some(fixable)
+  const fixAll = () => {
+    const button = document.querySelector<HTMLButtonElement>('[data-fix-all]:not(:disabled)')
+    if (!button) return false
+    button.click()
   }
 
   // The steward's question in the comments, answered in the comment box.
@@ -463,6 +473,11 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
         icon: <MessageSquare className={i} />,
         onSelect: write,
       },
+    !!live && {
+      label: 'Open run',
+      icon: <ScrollText className={i} />,
+      href: href('issues', 'issue', String(x.id), 'now', 'run', String(live.step.id)),
+    },
     { label: 'Open details', icon: <LayoutGrid className={i} />, href: href('issues', 'issue', String(x.id)) },
     !!x.task && { label: 'Open the task', icon: <LayoutGrid className={i} />, href: href('task', x.task) },
     !closed(x) &&
@@ -492,10 +507,10 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
   else if (cur?.kind === 'run') acts = runActs(b, cur.of)
   else if (deputy && entry) acts = deputyActs(deputy, entry, fromDeputy)
 
-  // With its main act off, Enter says why; it never opens the page instead.
+  // With its main act off, Enter says why; it never opens the details instead.
   const barred = off.length > 0 || acts.some(a => a.cmd === 'item-start' && a.disabled)
   const cmds: DeskCmds = {
-    main: off.length || answersComment ? [] : ['item-start', 'pull-take', 'area-deep', 'deputy'],
+    main: off.length || answersComment ? [] : ['item-start', 'pull-take', 'area-deep', 'deputy', 'deputy-summary-read'],
     labels: [
       'Answer',
       'Reply',
@@ -503,6 +518,8 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
       'Resume',
       ...acts.filter(a => a.label.startsWith('Retry ') || a.label.startsWith('Go to #')).map(a => a.label),
       'Open the run',
+      'Open run',
+      OPEN_RULES,
       ...(barred ? [] : ['Open details', 'Open on GitHub']),
     ],
     stops: STOPS,
@@ -546,8 +563,8 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
     detail = <PullRecord key={cur.key} {...shared} p={pull} onIssue={() => toIssue(pull.issue ?? 0)} />
   else if (shared && deputy && entry)
     detail = (
-      <DeskRecord key={cur.key} item={recordHead(entry, cur)} hot={shared.hot} fill>
-        <DeputyRecord d={deputy} e={entry} acts={acts} />
+      <DeskRecord key={cur.key} item={recordHead(entry, cur)} hot={shared.hot} fill paper={entry.in === 'summary'}>
+        <DeputyRecord d={deputy} e={entry} acts={acts} onIssue={fromDeputy} />
       </DeskRecord>
     )
   else if (shared && cur.kind === 'run')
@@ -560,24 +577,47 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
     )
 
   const onDeputy = desk.view === 'deputy'
-  // What stands in the head of a deputy's group: the level now, the way to a new rule or the day's tokens.
+  // What stands in the head of a deputy's group: the level now or the day's tokens.
   const rightOf = (group: string) => {
     if (!deputy) return undefined
     if (group === 'deputy-level')
-      return <span className="text-mute">{deputy.trial ? 'trial, none chosen' : 'now ' + deputy.level}</span>
-    if (group === 'deputy-standing') return <DeskButton keys="n" label="add" onPress={addRule} />
-    return group === 'deputy-decisions' && <span className="text-mute">{kilo(deputy.today_tokens)} today</span>
+      return <span className="text-mute">{deputy.trial ? 'trial, none chosen' : 'now ' + levelMark(deputy.level)}</span>
+    const spent = { 'deputy-decisions': deputy.today_tokens, 'deputy-summaries': deputy.summary_tokens ?? 0 }[group]
+    return spent !== undefined && <span className="text-mute">{kilo(spent)} today</span>
   }
+  const summarizes = (
+    <DeskButton
+      keys="s"
+      label="summarize"
+      title={deputy?.summary_off || 'Summarize what happened'}
+      className={deputy?.summary_off ? 'text-faint' : undefined}
+      onPress={summarize}
+    />
+  )
 
   return (
     <>
       <DeskShell
         desk={desk}
+        widens="issues"
+        health={health}
         keys={keys}
         q={q}
         setQ={setQ}
         views={views}
-        tabsRight={!onDeputy && <DeskButton keys="n" label="new issue" onPress={() => setFiling(true)} />}
+        modes={{
+          open: {
+            items: [
+              { id: 'open', label: 'open' },
+              { id: 'closed', label: 'closed', count: closedCount },
+            ],
+            value: done ? 'closed' : 'open',
+            key: 'e',
+            onPick: id => showList(id === 'closed'),
+          },
+        }}
+        modesRight={<DeskButton keys="n" label="new issue" onPress={() => setFiling(true)} />}
+        tabsRight={onDeputy && deputy && summarizes}
         list={
           <DeskGroups
             groups={views[desk.view].groups}
@@ -589,25 +629,30 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
               if (deputy && !deputy.trial && r.key === 'level:' + deputy.level)
                 return <span role="img" aria-label="on now" className="size-1.5 flex-none rounded-full bg-accent" />
               const made = r.kind === 'deputy' && deputy ? deputyEntries(deputy).find(e => e.key === r.of) : undefined
+              // Its margin takes the empty column of the ages.
+              if (made?.in === 'rules')
+                return (
+                  <span aria-hidden className="-mr-10 flex-none text-faint">
+                    →
+                  </span>
+                )
               if (made?.in === 'decision') {
                 const by = decisionBy(made.row)
                 return by && <span className="flex-none text-12 text-faint">{by}</span>
               }
               const x = r.kind === 'issue' && b.steward.issues.find(y => issueKey(y.id) === r.key)
-              return x && levelChip(x)
+              return (
+                x && (
+                  <>
+                    <PlanMark i={x} plain />
+                    {levelChip(x)}
+                  </>
+                )
+              )
             }}
           />
         }
-        detail={
-          onDeputy && adding ? (
-            <>
-              {detail}
-              <NewRecord onTyping={setTyping} onClose={closeRule} />
-            </>
-          ) : (
-            detail
-          )
-        }
+        detail={detail}
         tabbed={!!issue}
         feeds={!!issue}
         acts={acts}
@@ -616,22 +661,38 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
         asker={() => ({ from: leaderName(b, STEWARD), at: issue?.ask?.at })}
         terminal={session && (() => openSession(session, b.rollouts))}
         ownKeys={[
-          { code: 'KeyN', once: true, run: () => (onDeputy ? addRule() : setFiling(true)) },
-          { code: 'KeyP', once: true, run: toDeputy },
+          {
+            code: 'KeyN',
+            once: true,
+            run: () => {
+              if (desk.view !== 'open') return false
+              setFiling(true)
+            },
+          },
+          { code: 'KeyG', once: true, run: toPlan },
+          { code: 'KeyI', once: true, run: takeAsk },
+          { code: 'KeyE', once: true, run: () => (onDeputy && unread ? void markRead() : false) },
+          { code: 'KeyS', once: true, run: () => (onDeputy && deputy ? summarize() : false) },
+          { code: 'KeyF', once: true, run: fixAll },
         ]}
-        ownHints={[]}
-        typing={onDeputy && adding && typing ? FORM_HINTS : undefined}
+        ownHints={[fixesAll && { keys: 'f', label: 'fix all', keep: true, onPress: fixAll }]}
         extras={[]}
         commands={[
           { label: 'New issue', icon: <Plus className={i} />, onSelect: () => setFiling(true) },
           { label: 'Deputy', icon: <Scale className={i} />, onSelect: toDeputy },
-          { label: `Add a rule for the ${agentName(DEPUTY)}`, icon: <Plus className={i} />, onSelect: addRule },
+          !!deputy && {
+            label: 'Summarize',
+            icon: <ScrollText className={i} />,
+            cmd: 'deputy-summary',
+            disabled: deputy.summary_off,
+          },
         ]}
         links={[
-          { label: 'Board', icon: <LayoutGrid className={i} />, href: href('issues', 'board') },
+          { label: 'View closed', onSelect: () => showList(true) },
           { label: 'Banter', icon: <MessagesSquare className={i} />, href: href('issues', 'banter') },
         ]}
         landOf={anchor => landingOf(b, anchor)}
+        banter={{ page: 'issues', body: <LeaderConversation role={STEWARD} headless /> }}
         filterId={FILTER_ID}
       />
       {filing && (

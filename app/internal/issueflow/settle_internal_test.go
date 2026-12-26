@@ -3,8 +3,10 @@ package issueflow
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +16,7 @@ import (
 	"patrol/internal/contract"
 	"patrol/internal/engine"
 	"patrol/internal/flow"
+	"patrol/internal/proposal"
 	"patrol/internal/session"
 	"patrol/internal/store/storetest"
 	"patrol/internal/testkit"
@@ -282,6 +285,142 @@ func TestSlowWorktreeReadEndsOutsideLock(t *testing.T) {
 			i := &tracker.Item{ID: id, Kind: tracker.KindIssue}
 			if row.step == tracker.StepReview && !r.ReviewedBy(ctx, i, st.ID) {
 				t.Errorf("the reviewed ref does not name review step %d", st.ID)
+			}
+		})
+	}
+}
+
+// TestSettleCodeGitOutsideLock has the end flight settle the lane, so the apply only records it.
+func TestSettleCodeGitOutsideLock(t *testing.T) {
+	t.Parallel()
+
+	const rule = ".claude/agents/x.md"
+
+	resolving := func(text string) func(t *testing.T) (*Runner, int64) {
+		return func(t *testing.T) (*Runner, int64) {
+			t.Helper()
+
+			r, _, root := newRunner(t)
+			id := conflictLane(t, r, root)
+			checkConflict(t, r, root, id, r.refresh(t.Context(), id))
+
+			if text != "" {
+				put(t, filepath.Join(r.Worktree(id), "docs", "a.md"), text)
+			}
+
+			return r, id
+		}
+	}
+	proposing := func(rel string) func(t *testing.T) (*Runner, int64) {
+		return func(t *testing.T) (*Runner, int64) {
+			t.Helper()
+
+			r, _, _ := newRunner(t)
+			id := takeLane(t, r)
+
+			_, err := store(t, r).Add(t.Context(), &proposal.Draft{Issue: id, Author: "item:1:coder:1",
+				Target: proposal.Lane, Root: r.Worktree(id), Path: rel, Why: "why", Data: []byte("rule\n")})
+			noErr(t, err)
+
+			return r, id
+		}
+	}
+
+	for _, row := range []struct {
+		name     string
+		setup    func(t *testing.T) (*Runner, int64)
+		limited  bool
+		result   string // "" leaves the step open
+		conflict []string
+		unmerged []string
+		settled  func(t *testing.T, r *Runner, id int64)
+	}{
+		{name: "resolved conflict", setup: resolving("both\n"), result: tracker.ResDone, conflict: []string{"docs/a.md"}},
+		{name: "markers left", setup: resolving(""), result: tracker.ResBlocked, conflict: []string{"docs/a.md"},
+			unmerged: []string{"docs/a.md"}},
+		{name: "old migration", setup: func(t *testing.T) (*Runner, int64) {
+			t.Helper()
+
+			r, _, root := newRunner(t)
+			moveMain(t, root, migrationsDir+mainStamp, "-- main\n")
+			id := takeLane(t, r)
+			put(t, filepath.Join(r.Worktree(id), migrationsDir, oldStamp), "-- lane\n")
+			put(t, filepath.Join(r.Worktree(id), oldStampRef), `const m = "20190101000000_lane.sql" // 20190101000000_lane`+"\n")
+
+			return r, id
+		}, result: tracker.ResDone, settled: func(t *testing.T, r *Runner, id int64) {
+			t.Helper()
+			wantRestamped(t, r.Worktree(id), strings.Join(patrolNotes(t, r, id), "\n"))
+		}},
+		{name: "proposed file", setup: proposing(rule), result: tracker.ResDone,
+			settled: func(t *testing.T, r *Runner, id int64) {
+				t.Helper()
+
+				if _, err := os.Stat(filepath.Join(r.Worktree(id), rule)); err != nil {
+					t.Errorf("the proposed file is not in the lane: %v", err)
+				}
+			}},
+		{name: "refused proposal", setup: proposing("docs/x.md"), result: tracker.ResLost},
+		{name: "usage limit", setup: resolving("both\n"), limited: true, unmerged: []string{"docs/a.md"}},
+	} {
+		t.Run(strings.ReplaceAll(row.name, " ", "_"), func(t *testing.T) {
+			t.Parallel()
+
+			r, id := row.setup(t)
+			ctx := hostCtx(t, r)
+
+			st, err := r.t.StartStep(ctx, id, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
+			noErr(t, err)
+
+			put(t, r.stepLog(&st),
+				resultLog(t, false, &answer{Result: tracker.ResDone, Subject: "Fix docs", Lines: []string{"docs read right"}}))
+
+			// A settle holds a limited step before any flight, so that row reads the end itself.
+			if row.limited {
+				reset := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+				put(t, r.stepLog(&st),
+					strings.Replace(limitedLog(reset), `"usage":`, `"structured_output":{"result":"done"},"usage":`, 1))
+
+				i, gerr := r.t.Get(ctx, id)
+				noErr(t, gerr)
+
+				if f := r.readEnd(ctx, &st, &i, false); f.Settled != nil || !f.Log.Limits.Rejected {
+					t.Fatalf("end read %+v, want a limited step's lane left alone", f)
+				}
+			} else {
+				g := newHeldGate(t)
+				gateEnds(t, r, g, &gitUsers{})
+				r.EndWait = 50 * time.Millisecond
+
+				quickTick(t, r)
+				testkit.Await(t, "the end flight reads", g.entered)
+				g.release()
+				r.waitEnd(id)
+			}
+
+			if left := r.conflicted(ctx, id); !slices.Equal(left, row.unmerged) {
+				t.Fatalf("unmerged %q after the flight, want %q", left, row.unmerged)
+			}
+
+			if row.settled != nil {
+				row.settled(t, r, id)
+			}
+
+			_, tree, err := r.state(ctx, id)
+			noErr(t, err)
+			base, err := r.laneBase(ctx, r.Worktree(id))
+			noErr(t, err)
+
+			r.settle(ctx, false)
+
+			got := stepOf(t, r, id, st.ID)
+			if got.Result != row.result || !slices.Equal(got.Output.Conflict, row.conflict) {
+				t.Fatalf("step %q %q conflict %q, want %q conflict %q", got.Result, got.Output.Report, got.Output.Conflict,
+					row.result, row.conflict)
+			}
+
+			if row.result == tracker.ResDone && (got.Tree != tree || got.Base != base) {
+				t.Errorf("tree %s base %s, want %s %s", got.Tree, got.Base, tree, base)
 			}
 		})
 	}

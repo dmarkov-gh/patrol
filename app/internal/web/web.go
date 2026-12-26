@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -56,6 +57,8 @@ type (
 		Key string `yaml:"-"`
 		// Epoch is a preview's current hex epoch; a page whose localStorage holds another one clears it.
 		Epoch func() string `yaml:"-"`
+		// Isolate marks a preview page: its localStorage is per tab and its pending fetches are counted.
+		Isolate bool `yaml:"-"`
 		// Page is the built page, rooted at its index.html; nil serves none.
 		Page fs.FS `yaml:"-"`
 		// Manifest is the features' owners the page reads for its journal filters; the App sets it.
@@ -75,12 +78,16 @@ type (
 		open   bool
 		locked bool
 		epoch  func() string
-		keys   *keyring
-		ro     readOnlyView
-		tail   tailnet
-		phone  *phoneLimit
+		// isolate is Config.Isolate.
+		isolate bool
+		keys    *keyring
+		ro      readOnlyView
+		tail    tailnet
+		phone   *phoneLimit
 		// seenAt is the last beat of a page the user was on, in Unix nanoseconds.
 		seenAt atomic.Int64
+		// onHere hears each such beat; nil hears none.
+		onHere func()
 		// challenges counts the passkey routes' requests.
 		challenges *phoneLimit
 		// phoneIssues and phoneComments count an hour's new issues and comments from a phone.
@@ -92,12 +99,16 @@ type (
 		root     string
 		memory   AgentMemory
 		team     []roster.Dept
-		config   *ConfigView
+		config   atomic.Pointer[ConfigView]
 		runtime  func(context.Context) vitals.Reading
 		history  func() vitals.Day
 		profiles Profiles
 		// log takes the warning lines; nil writes os.Stderr.
 		log *logs.Logger
+		// refusals takes a line per page-cookie refusal; nil writes none.
+		refusals     io.Writer
+		tabRefused   func()
+		tabRefusedAt atomic.Int64
 
 		dashboard func(Want) Dashboard
 		run       func(cmd, arg, id string)
@@ -120,6 +131,7 @@ type (
 		subscriptions   Subscriptions
 		records         Records
 		calls           Calls
+		plans           Plans
 		jobRuns         JobRuns
 		checkRuns       CheckRuns
 		tables          Tables
@@ -135,8 +147,11 @@ type (
 	}
 )
 
-// SetLog sends the warning lines to l.
-func (s *Server) SetLog(l *logs.Logger) { s.log = l }
+// SetLog sends the warning and refusal lines to l.
+func (s *Server) SetLog(l *logs.Logger) { s.log, s.refusals = l, l }
+
+// OnTabRefused calls f, at most once a minute, after a Dock or Bridge load of the page is refused; set before Run.
+func (s *Server) OnTabRefused(f func()) { s.tabRefused = f }
 
 var entryScript = regexp.MustCompile(`<script[^>]*\ssrc="[^"]*/([^"/]+)"`)
 
@@ -281,7 +296,7 @@ func New(cfg *Config, r Reviews) (*Server, error) {
 	s := &Server{
 		ui: bundleName(page), page: page, addr: addr, port: port, token: token, secret: secret, open: cfg.Open,
 		keys: newKeyring(limits.KeyLife), ro: readOnlyView{keys: newKeyring(limits.KeyLife)},
-		reviews: r, done: make(chan struct{}), themes: cmux.Themes, epoch: cfg.Epoch, limits: limits,
+		reviews: r, done: make(chan struct{}), themes: cmux.Themes, epoch: cfg.Epoch, isolate: cfg.Isolate, limits: limits,
 		cmdBoot: strconv.FormatInt(time.Now().UnixMilli(), 36), man: cfg.Manifest, roles: cfg.Roles,
 		phone:         newPhoneLimit(phoneActs, phoneWindow, limitMinute),
 		challenges:    newPhoneLimit(phoneChallenges, phoneWindow, limitMinute),

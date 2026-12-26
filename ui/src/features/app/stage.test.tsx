@@ -383,6 +383,12 @@ describe('Deliveries and MR events spots', () => {
     expect(screen.getByText('K-2 · queued · 2m').className).not.toContain('text-fail')
   })
 
+  it('draws a held delivery as waiting for the limit, not by its transport', () => {
+    const held = { ...delivery(1, 'steward'), held: 'work rejected, resets 15:04' }
+    render(<Full b={testBoard({ deliveries: [held] })} />)
+    expect(screen.getByText('steward · waits for limit · 2m')).toBeTruthy()
+  })
+
   it('draws no Deliveries spot when every delivery ended long ago', () => {
     const old = { ...delivery(1, 'steward'), transport: 'read', state: 'read', ended: now() - 60 }
     render(<Stage b={testBoard({ deliveries: [old] })} />)

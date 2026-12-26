@@ -35,6 +35,7 @@ type Settings struct {
 	AreaTimeout                                time.Duration
 	BatchQuiet, BatchMax, NeedsQuiet, NeedsMax time.Duration
 	FirstRecheck, QualityWindow                time.Duration
+	HuntModel                                  string
 }
 
 // Env is where the runs live: the config, the working tree, the sessions and the board.

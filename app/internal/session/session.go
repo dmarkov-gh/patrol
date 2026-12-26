@@ -100,6 +100,8 @@ type (
 		Bridge string `json:"-"`
 		// CPUs is the launch's share of cores, 0 for none; not stored.
 		CPUs int `json:"-"`
+		// Memory is the soft GiB a check command of the launch keeps to, 0 for none; not stored.
+		Memory int `json:"-"`
 	}
 
 	Sessions struct {
@@ -115,6 +117,12 @@ type (
 		kill    func(ctx context.Context, name string) error
 		// holdPID keeps the Mac awake while a claude's pid lives, holdRun a while longer; tests replace them.
 		holdPID, holdRun func(pid int) (func(), error)
+		// holdMu guards low, nil until SetLowPower read the mode, and holds, the detached runs' holds by pid.
+		holdMu sync.Mutex
+		low    *bool
+		holds  map[int]func()
+		// readLowPower reads the mode for a CLI process, which gets no SetLowPower; tests replace it.
+		readLowPower func(context.Context) bool
 		// show selects a workspace and lists its tabs; focusTab focuses one.
 		show     func(ctx context.Context, workspace string) ([]cmux.Surface, error)
 		focusTab func(ctx context.Context, workspace, surface string) error
@@ -251,7 +259,7 @@ func (m *Sessions) Models() *Models {
 func New(p *paths.Paths, db *sql.DB) *Sessions {
 	m := &Sessions{paths: p, db: db, now: time.Now, alive: (*Session).Alive, message: cmux.AgentMessageFrom,
 		transcripts: transcriptDir(), windPoll: windEvery, launches: launch.New(db),
-		holdPID: awake.Hold, holdRun: awake.HoldRun}
+		holdPID: awake.Hold, holdRun: awake.HoldRun, readLowPower: readLowPower}
 	m.kill = m.Stop
 	m.startClear = spawnClear
 	m.startHandIn, m.runHandIn = spawnHandIn, m.ExecTo
@@ -584,9 +592,12 @@ func (m *Sessions) ExecTo(ctx context.Context, s *Session, args []string, prompt
 
 	m.noteLaunch(ctx, s, args)
 
+	lowPower := m.readLowPower(ctx)
 	release := func() {}
 	started := func(pid int) error {
-		release = m.holdAwake(m.holdPID, s.Name, pid)
+		if !lowPower {
+			release = m.holdAwake(m.holdPID, s.Name, pid)
+		}
 
 		return m.Set(ctx, s.Name, map[string]any{colPID: pid, colPIDStart: pidStart(pid)})
 	}
@@ -703,12 +714,15 @@ func (m *Sessions) Detached(ctx context.Context, s *Session, args []string, prom
 	}
 
 	name, profile := s.Name, s.Profile
-	// Never released: it ends by itself after the run, also one that outlives patrol's reload.
-	m.holdAwake(m.holdRun, name, pid)
+	// Written before the hold, so a concurrent SetLowPower cannot miss the run.
+	err = m.Set(ctx, name, map[string]any{colPID: pid, colPIDStart: pidStart(pid)})
+	// Never released at exit: it ends by itself after the run, also one that outlives patrol's reload.
+	ended := m.holdRunFor(ctx, name, pid)
 
 	m.Sup.Go("run "+name, supervise.Cut, func() {
 		_ = wait()
 
+		ended()
 		m.endRun(context.WithoutCancel(ctx), name, pid)
 
 		if l, ok := usage.ReadLimits(log); ok && m.OnLimits != nil {
@@ -720,7 +734,7 @@ func (m *Sessions) Detached(ctx context.Context, s *Session, args []string, prom
 		}
 	})
 
-	return m.Set(ctx, s.Name, map[string]any{colPID: pid, colPIDStart: pidStart(pid)})
+	return err
 }
 
 // Stop ends the session's claude, killing it when SIGTERM is ignored, and closes its workspace or tab; the row stays resumable.
@@ -933,18 +947,6 @@ func (m *Sessions) shut(ctx context.Context, s *Session) error {
 	return nil
 }
 
-// holdAwake holds the Mac awake with take for name's claude; a failed hold is only logged.
-func (m *Sessions) holdAwake(take func(int) (func(), error), name string, pid int) (release func()) {
-	release, err := take(pid)
-	if err != nil {
-		slog.Warn("keep the Mac awake", "session", name, "err", err)
-
-		return func() {}
-	}
-
-	return release
-}
-
 // endRun ends the row unless a newer run than pid's owns it: the SessionEnd hook frees it before the process exits.
 func (m *Sessions) endRun(ctx context.Context, name string, pid int) {
 	_, _ = m.db.ExecContext(ctx, `UPDATE session SET state = CASE state WHEN ? THEN state ELSE ? END, ended_at = ?,
@@ -1056,7 +1058,7 @@ func (m *Sessions) sessionEnv(s *Session) []string {
 		env = proc.WithCPUs(env, s.CPUs)
 	}
 
-	return env
+	return proc.WithMemory(env, s.Memory)
 }
 
 // script writes the launch file that reports its pid and execs claude in cwd with the session named in the environment

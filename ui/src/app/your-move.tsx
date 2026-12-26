@@ -35,13 +35,13 @@ import {
   yourState,
 } from '../lib/board'
 import { answerAsk, run } from '../lib/api'
-import { areaLabel } from '../lib/names'
+import { agentName, areaLabel } from '../lib/names'
 import { releaseState } from '../lib/release'
 import { titleOf } from '../features/prompts'
 import { taskMoves } from '../features/tasks'
 import { leaderName, STEWARD } from '../pages/leader/leader'
 import { GARAGE_ROUTE } from '../pages/patrol/feature-pages'
-import { first } from '../pages/steward/shared'
+import { DeputyDue, DeputyMark, first } from '../pages/steward/shared'
 import { goHash, href } from '../lib/route'
 import { useBoard, usePersistent } from '../lib/store'
 import { mrState, mrTitle } from '../rows/mr-row'
@@ -60,7 +60,7 @@ import { useInsideKeys, usePanel } from '../lib/panel'
 import type * as bus from '../api/bus'
 import type { Offer } from '../lib/board'
 import type { ItemView } from '../lib/cards'
-import type { Board, InstructionRow, Move, PlannerAsk, Proposal, Tone } from '../lib/types'
+import type { Board, InstructionRow, IssueRow, Move, PlannerAsk, Proposal, Tone } from '../lib/types'
 
 const ROW =
   'flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-12h outline-none cursor-pointer data-[highlighted]:bg-hover'
@@ -482,9 +482,35 @@ function answerBelow(m?: Move) {
 const partQuestionOf = (waiting: Move[], key: string) =>
   waiting.find(m => m.kind === 'question' && m.item_kind === 'part' && key.endsWith(':' + m.item))
 
+// The deputy on an issue's question: judging it, or why it does not yet.
+function judgeMeta(i?: IssueRow) {
+  const name = agentName('deputy')
+  if (i?.flow?.ask_taken) return undefined
+  if (i?.flow?.judging)
+    return (
+      <span key="judge" className="t-work tone">
+        <span aria-hidden className="mr-1 inline-block align-[-2px]">
+          <DeputyMark />
+        </span>
+        {name} judges
+      </span>
+    )
+  if (i?.flow?.judge_left) return <span key="judge">{`${name} left it to you: ${i.flow.judge_left}`}</span>
+  return i?.flow?.judge_wait && <span key="judge">{`${name} ${i.flow.judge_wait}`}</span>
+}
+
+// An issue's id with the time left before the deputy takes its question, one item so that no separator outlives the time.
+const issueId = (id: number, i?: IssueRow) => (
+  <span key="id">
+    {mono('id', '#' + id, true)}
+    {i && <DeputyDue i={i} lead=" · " />}
+  </span>
+)
+
 // An issue's open question as a row, titled by the issue; one that expects an answer holds its options or text field.
 function issueQuestionEntry(b: Board, m: Move, stewardName: string): MoveEntry {
-  const text = b.steward.issues.find(i => i.id === m.item)?.text ?? m.text
+  const issue = b.steward.issues.find(i => i.id === m.item)
+  const text = issue?.text ?? m.text
   return {
     below: answerBelow(m),
     key: 'issue' + m.item,
@@ -494,7 +520,7 @@ function issueQuestionEntry(b: Board, m: Move, stewardName: string): MoveEntry {
     tone: 'you',
     icon: <TypeIcon icon={Wrench} tone="you" title={stewardName} />,
     verb: 'Answer ' + stewardName,
-    meta: [state('you', 'asks you'), mono('id', '#' + m.item, true)],
+    meta: [state('you', 'asks you'), issueId(m.item ?? 0, issue), judgeMeta(issue)],
     to: href('issues', 'issue', String(m.item)),
     desk: { page: 'issues', of: String(m.item), ask: String(m.id) },
   }
@@ -569,8 +595,19 @@ function reviewAsk(c: ItemView) {
   return ask && String(ask.id)
 }
 
+// The feature of an ask's item kind.
+const ITEM_FEATURE: Record<string, string> = { issue: 'issues', part: 'tasks', review: 'reviews' }
+
 export function moveGroups(b: Board): [string, MoveEntry[]][] {
-  const { mrs, rel, rev, ro, moves: waiting, issues } = yourMove(b)
+  const live = (feature?: string) => !b.features?.some(f => f.name === feature && !f.live)
+  const on = <T,>(feature: string, list: T[]) => (live(feature) ? list : [])
+  const all = yourMove(b)
+  const { moves: waiting } = all
+  const mrs = on('gitlab', all.mrs)
+  const rel = on('gitlab', all.rel)
+  const rev = on('reviews', all.rev)
+  const ro = on('rollouts', all.ro)
+  const issues = on('issues', all.issues)
   const moves = taskMoves(b)
   const taskKey = (k: string) => mono('key', k, true)
   const chatOf = (key: string) => allTasks(b).find(t => t.key === key)?.chat
@@ -579,7 +616,7 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
   return [
     [
       'Tasks',
-      [
+      on('tasks', [
         ...moves.asks.map(a => ({
           key: a.key,
           rows: [a.ask?.id, partQuestionOf(waiting, a.key)?.id].filter(id => id !== undefined),
@@ -615,7 +652,7 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
           }
         }),
         ...waiting.filter(isOffer).map(m => offerEntry(b, m)),
-      ],
+      ]),
     ],
     ['Files', waiting.filter(m => m.kind === 'proposal').map(m => fileEntry(b, m))],
     [
@@ -681,7 +718,7 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
     [
       stewardName,
       [
-        ...waiting
+        ...on('issues', waiting)
           .filter(m => m.kind === 'question' && m.item_kind === 'issue')
           .map(m => issueQuestionEntry(b, m, stewardName)),
         ...issues.map(i => ({
@@ -691,12 +728,12 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
           tone: 'you' as const,
           icon: <TypeIcon icon={Wrench} tone="you" title={stewardName} />,
           verb: 'Answer ' + stewardName,
-          meta: [state('you', yourState(i)), mono('id', '#' + i.id, true)],
+          meta: [state('you', yourState(i)), issueId(i.id, i), judgeMeta(i)],
           to: href('issues', 'issue', String(i.id)),
           desk: { page: 'issues' as const, of: String(i.id), ask: i.ask && String(i.ask.id) },
         })),
         ...waiting
-          .filter(m => m.kind === 'action' && m.item)
+          .filter(m => m.kind === 'action' && m.item && live(ITEM_FEATURE[m.item_kind ?? '']))
           .map(m => ({
             key: 'ask' + m.id,
             rows: [m.id],

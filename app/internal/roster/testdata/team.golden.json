@@ -472,6 +472,9 @@
           "area",
           "expert"
         ],
+        "panels": [
+          "hunt"
+        ],
         "writes": true,
         "chat": {
           "model": "sonnet",
@@ -994,7 +997,12 @@
         "role": "deputy",
         "kind": "deputy",
         "title": "Deputy",
-        "what": "Answers issue asks in the user's place up to the level the user chose, by rule or on an approver's verdict"
+        "what": "Answers issue asks in the user's place up to the level the user chose, by rule or on an approver's verdict; judges mockups itself",
+        "model": "opus",
+        "effort": "high",
+        "prompts": [
+          ".claude/agents/deputy.md"
+        ]
       }
     ]
   }

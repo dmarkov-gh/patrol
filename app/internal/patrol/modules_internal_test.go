@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
@@ -32,6 +33,7 @@ import (
 	netfeature "patrol/features/net"
 	osfeature "patrol/features/os"
 	pagefeature "patrol/features/page"
+	"patrol/features/pins"
 	"patrol/features/plugins"
 	"patrol/features/prompts"
 	remotefeature "patrol/features/remote"
@@ -51,13 +53,13 @@ import (
 	"patrol/internal/features"
 	"patrol/internal/paths"
 	"patrol/internal/release"
+	"patrol/internal/repocfg"
 	"patrol/internal/repotest"
-	"patrol/internal/rollouts"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
 
-// testRegistry is the core's modules with the outer modules declared, no runs bound.
+// testRegistry is the core's modules with the outer modules declared, without runs.
 func testRegistry(t *testing.T) *features.Registry {
 	t.Helper()
 
@@ -310,10 +312,11 @@ func useOuter(p *Patrol) {
 	p.Use(busfeature.New(p, busfeature.Config{}).Module())
 	p.Use(claudefeature.New(p).Module())
 	p.Use(docker.New(p, docker.Config{}).Module())
-	p.Use(errorsfeature.New(p).Module())
+	p.Use(errorsfeature.New(p, errorsfeature.Config{}).Module())
 	p.Use(events.New(p, events.Config{}).Module())
 	p.Use(kind.Declaration())
 	p.Use(machinefeature.New(p, machinefeature.Config{}, machinefeature.Deps{}).Module())
+	p.Use(pins.New(p).Module())
 	p.Use(plugins.New(p, &plugins.Config{}, plugins.Deps{}).Module())
 	p.Use(prompts.New(p, "").Module())
 	p.Use(repositories.New(p, repositories.Config{}).Module())
@@ -333,7 +336,7 @@ func useMoved(p *Patrol) {
 		DeliveryFailedKeep: p.cfg.DeliveryFailedKeep}).Module())
 	p.Use(storefeature.New(p, &storefeature.Config{Paths: p.paths, DBOpen: p.cfg.UI.DBOpen, DiskClasses: p.cfg.DiskClasses,
 		MakeKeep: p.cfg.Retention(diskuse.ClassMake), CallKeep: p.cfg.CallKeep}).Module())
-	p.Use(errorsfeature.New(p).Module())
+	p.Use(errorsfeature.New(p, errorsfeature.Config{}).Module())
 	p.Use(repositories.New(p, repositories.Config{}).Module())
 	useSessions(p)
 	useTeam(p)
@@ -347,16 +350,27 @@ func useWork(p *Patrol) {
 	cfg, pp := p.reclaimEnv()
 
 	p.Use(netfeature.Declaration())
-	p.Use(osfeature.Declaration())
-	p.Use(jirafeature.Declaration())
-	p.Use(gitlabfeature.Declaration())
-	p.Use(rolloutsfeature.Declaration())
-	p.Use(autorebase.Declaration())
+	p.Use(osfeature.New(p, osfeature.Config{}).Module())
+	p.Use(jirafeature.New(p, jirafeature.Config{Tasks: p.tasks, Socket: JiraSocket}).Module())
+	p.Use(gitlabModule(p))
+	p.Use(rolloutsfeature.New(p, rolloutsfeature.Config{Rollouts: p.rollouts}).Module())
+	p.Use(autorebase.New(p, autorebase.Config{Tracker: p.tracker, Tasks: p.tasks,
+		Every: cfg.Jobs[dispatch.JobAutoRebase].Every}).Module())
 
 	p.Use(issuesfeature.New(p, issuesfeature.Config{Work: pp.Work, IssueKeep: cfg.IssueKeep}).Module())
 	p.Use(reviewsfeature.New(p, reviewsfeature.Config{Work: pp.Work, IssueKeep: cfg.IssueKeep}).Module())
 	p.Use(tasksfeature.New(p, tasksfeature.Config{Work: pp.Work, Run: pp.Run, Tasks: p.tasks, Rollouts: p.rollouts,
 		RolloutKeep: cfg.Release.Rollout.Keep, MarkKeep: cfg.MarkKeep}).Module())
+}
+
+// gitlabModule is the gitlab module over p's config and paths.
+func gitlabModule(p *Patrol) features.Module {
+	cfg, pp := p.reclaimEnv()
+	mrs := cfg.Jobs[dispatch.JobMRFlows]
+
+	return gitlabfeature.New(p, gitlabfeature.Config{Tasks: p.tasks, Every: mrs.Every, Busy: mrs.Busy, Quiet: mrs.Quiet,
+		PaintTimeout: cfg.UI.PaintTimeout, CIGrace: cfg.CIGrace, EventKeep: cfg.EventKeep, GoneGrace: cfg.GoneGrace,
+		EntriesFile: filepath.Join(pp.Local, repocfg.EntriesFile)}).Module()
 }
 
 // teamModule is the team module over p's config and paths, an empty config where it has none.
@@ -419,17 +433,13 @@ func usedRegistry(t *testing.T, p *Patrol) *features.Registry {
 	return reg
 }
 
-// wantModuleRuns fails for a command of names that has no run in reg or that the core still binds.
-func wantModuleRuns(t *testing.T, p *Patrol, reg *features.Registry, names ...string) {
+// wantModuleRuns fails for a command of names that has no run in reg.
+func wantModuleRuns(t *testing.T, reg *features.Registry, names ...string) {
 	t.Helper()
 
 	for _, name := range names {
 		if c, ok := reg.Command(name); !ok || c.Run == nil {
 			t.Errorf("the command %s %+v has no run from its module", name, c)
-		}
-
-		if _, ok := p.commandRuns()[name]; ok {
-			t.Errorf("the core still binds %s", name)
 		}
 	}
 }
@@ -439,8 +449,12 @@ func TestEveryDeclarationHasRun(t *testing.T) {
 
 	p := &Patrol{manifest: testManifest(), cfg: &Config{Tuning: *DefaultTuning()}}
 
-	reg, err := usedRegistry(t, p).Bind(p.jobRuns(), p.commandRuns(), p.reclaimRuns())
-	if err != nil {
+	for _, m := range featurelist.Declarations() {
+		p.Use(m)
+	}
+
+	reg := usedRegistry(t, p)
+	if err := reg.CheckRuns(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -452,12 +466,16 @@ func TestEveryDeclarationHasRun(t *testing.T) {
 		t.Errorf("the power command %+v has no run from the docker module", c)
 	}
 
-	wantModuleRuns(t, p, reg, "proposal-apply", "proposal-reject", "issue-delete", "review-take",
+	wantModuleRuns(t, reg, "proposal-apply", "proposal-reject", "issue-delete", "review-take",
 		remotefeature.CmdLANMake, remotefeature.CmdLANRemove, remotefeature.CmdLANCheck, remotefeature.CmdLANOn,
-		remotefeature.CmdLANOff)
+		remotefeature.CmdLANOff, dispatch.CmdAwakeMode)
 
-	if _, err = testRegistry(t).Bind(p.jobRuns(), p.commandRuns(), p.reclaimRuns()); err == nil {
-		t.Error("the outer modules' jobs bound with no run")
+	if key, lock := actionKey(dispatch.CmdAwakeMode, "system 1"); key != dispatch.CmdAwakeMode || lock {
+		t.Errorf("actionKey(%s) = %q, %v", dispatch.CmdAwakeMode, key, lock)
+	}
+
+	if err := testRegistry(t).CheckRuns(); !errors.Is(err, features.ErrModule) {
+		t.Errorf("the declarations alone: got %v, want ErrModule", err)
 	}
 }
 
@@ -468,7 +486,7 @@ func TestOuterLoopsCarryRuns(t *testing.T) {
 
 	outer := []string{"publish", "inbox", "events", "journal", dispatch.JobWeb}
 
-	want := append(slices.Insert(slices.Clone(outer), len(outer)-1, dispatch.JobJiraRead, "runtime-read",
+	want := append(slices.Insert(slices.Clone(outer), len(outer)-1, jirafeature.JobRead, "runtime-read",
 		"agent-act", "landed-pages"), remotefeature.JobRemote, dbfeature.JobQueries, repositories.JobRepoWatch)
 	if got := reg.LoopIDs(); !slices.Equal(got, want) {
 		t.Fatalf("loops %v, want %v", got, want)
@@ -722,6 +740,15 @@ func TestUnchangedRefreshesSkipUpdate(t *testing.T) {
 
 	p.modOnce.Do(func() { p.mods = reg })
 
+	var releases func(context.Context) error
+
+	jobs := gitlabModule(p).Jobs
+	for i := range jobs {
+		if jobs[i].ID == dispatch.JobReleaseRows {
+			releases = jobs[i].Run
+		}
+	}
+
 	for _, c := range []struct {
 		name   string
 		run    func() error
@@ -732,19 +759,10 @@ func TestUnchangedRefreshesSkipUpdate(t *testing.T) {
 
 			return nil
 		}, func(n *dashboard.Board) { n.Reviews = []dashboard.Review{{ID: "1"}} }},
-		{"releases", func() error { return p.refreshReleaseRows(ctx) },
+		{"releases", func() error { return releases(ctx) },
 			func(n *dashboard.Board) { n.Releases = []release.Release{{Name: "svc"}} }},
-		{"holds", func() error { return p.refreshReleaseRows(ctx) },
+		{"holds", func() error { return releases(ctx) },
 			func(n *dashboard.Board) { n.Holds = map[string][]string{"DEMO-1": {"svc"}} }},
-		{"rollouts", func() error {
-			_, err := p.publishRollouts(ctx)
-
-			return err
-		}, func(n *dashboard.Board) { n.Rollouts = []*rollouts.Rollout{{}} }},
-		{"deployed refs", func() error { return p.refreshDeployedRefs(ctx) },
-			func(n *dashboard.Board) { n.Running = map[string]map[string][]release.Runs{"svc": {"prod": nil}} }},
-		{"task runs", func() error { return p.refreshDeployedRefs(ctx) },
-			func(n *dashboard.Board) { n.TaskRuns = map[string][]web.RunsRow{"DEMO-1": nil} }},
 		{"cleanup", func() error { return p.refreshCleanup(ctx) },
 			func(n *dashboard.Board) { n.Cleanup = []web.CleanupClass{{Class: "other"}} }},
 	} {
@@ -801,38 +819,39 @@ func TestTopicsMarkSections(t *testing.T) {
 	}
 }
 
-func TestPublishAwakeSkipsSame(t *testing.T) {
+func TestModuleHooks(t *testing.T) {
 	t.Parallel()
 
-	p := &Patrol{manifest: testManifest(), cfg: &Config{Tuning: *DefaultTuning()}, board: dashboard.NewKeeper("", testManifest(), testSpecs())}
-	calls := recordTopics(p)
+	p := areaPatrol(t)
+	started, switched := 0, 0
+	refused := errors.New("refused")
+	m := osfeature.New(p, osfeature.Config{}).Module()
+	m.Start = func(context.Context) { started++ }
+	m.Switched = func(context.Context) error {
+		switched++
 
-	view := func(at, since int64, name string) *web.AwakeView {
-		return &web.AwakeView{At: at, Holders: []web.AwakeHolder{{PID: 1, Process: name, Kinds: []string{"PreventUserIdleSystemSleep"}, Since: since}}}
+		return refused
+	}
+	p.Use(m)
+	p.cfg.Features = map[string]Feature{m.Name: {}}
+
+	p.startModules(t.Context())
+
+	if err := p.Switch(t.Context(), "off "+m.Name); !errors.Is(err, refused) {
+		t.Errorf("switch: %v, want the hook's error", err)
 	}
 
-	for _, c := range []struct {
-		name  string
-		v     *web.AwakeView
-		calls int
-	}{
-		{"first", view(100, 50, "caffeinate"), 1},
-		{"only At and a 1 s drift", view(130, 51, "caffeinate"), 1},
-		{"a 5 s drift", view(160, 56, "caffeinate"), 2},
-		{"another holder", view(190, 56, "other"), 3},
-		{"an error", &web.AwakeView{At: 220, Error: "pmset failed"}, 4},
-		{"a mode", &web.AwakeView{At: 250, Error: "pmset failed", Mode: "system"}, 5},
-		{"its end", &web.AwakeView{At: 280, Error: "pmset failed", Mode: "system", Until: 900}, 6},
-		{"locked", &web.AwakeView{At: 310, Error: "pmset failed", Mode: "system", Until: 900, Locked: true}, 7},
-		{"screen off", &web.AwakeView{At: 340, Error: "pmset failed", Mode: "system", Until: 900, Locked: true, DisplayOff: true}, 8},
-		{"only At", &web.AwakeView{At: 370, Error: "pmset failed", Mode: "system", Until: 900, Locked: true, DisplayOff: true}, 8},
-	} {
-		publishAwake(p.board, c.v)
+	p.beginChecks(t.Context())
 
-		if len(*calls) != c.calls {
-			t.Errorf("%s: %d updates, want %d", c.name, len(*calls), c.calls)
+	if started != 1 || switched != 2 {
+		t.Errorf("%d starts, want 1; %d switches, want 2", started, switched)
+	}
+
+	p.board.View(func(n *dashboard.Board) {
+		if _, ok := n.Problems[m.Name]; !ok {
+			t.Errorf("problems %v, want one under %s", n.Problems, m.Name)
 		}
-	}
+	})
 }
 
 func TestCoreDeclaresNoMovedFeature(t *testing.T) {
@@ -850,11 +869,11 @@ func TestCoreDeclaresNoMovedFeature(t *testing.T) {
 		}
 	}
 
-	if _, ok := reg.Class(dispatch.ClassMREvents); ok {
-		t.Errorf("the core declares the class %s", dispatch.ClassMREvents)
+	if _, ok := reg.Class(gitlabfeature.ClassMREvents); ok {
+		t.Errorf("the core declares the class %s", gitlabfeature.ClassMREvents)
 	}
 
-	for _, id := range []string{dispatch.JobAwake, dispatch.JobJiraTasks, dispatch.JobJiraRead,
+	for _, id := range []string{dispatch.JobAwake, dispatch.JobJiraTasks, jirafeature.JobRead,
 		dispatch.JobMRFlows, dispatch.JobReleaseRows, dispatch.JobRolloutChecks, dispatch.JobDeployedRefs, "journal-prune", "bus", "bus-prune", "store-prune", "backup", "disk",
 		"publish", "inbox", "journal", dispatch.JobWorkspacesDock, "turns",
 		"layout", "events", dispatch.JobWeb, dispatch.JobSessionUpkeep, "context",
@@ -966,19 +985,28 @@ func pageRig(t *testing.T) (p *Patrol, ran *[]string) {
 	t.Helper()
 
 	p, ran = &Patrol{manifest: testManifest(), cfg: &Config{Tuning: *DefaultTuning()}, board: dashboard.NewKeeper("", testManifest(), testSpecs())}, new([]string)
-	runs := p.commandRuns()
-	runs[dispatch.CmdPage] = func(_ context.Context, arg string) (bool, error) {
-		*ran = append(*ran, arg)
+	useOuter(p)
 
-		return false, nil
+	stubbed := false
+
+	for i := range p.outer {
+		cmds := slices.Clone(p.outer[i].Commands)
+
+		for k := range cmds {
+			if cmds[k].Name == dispatch.CmdPage {
+				cmds[k].Run = func(_ context.Context, arg string) (bool, error) {
+					*ran = append(*ran, arg)
+
+					return false, nil
+				}
+				p.outer[i].Commands, stubbed = cmds, true
+			}
+		}
 	}
 
-	bound, err := usedRegistry(t, p).Bind(p.jobRuns(), runs, p.reclaimRuns())
-	if err != nil {
-		t.Fatal(err)
+	if !stubbed {
+		t.Fatalf("no used module has the command %s", dispatch.CmdPage)
 	}
-
-	p.modOnce.Do(func() { p.mods = bound })
 
 	return p, ran
 }
@@ -1337,6 +1365,11 @@ func TestEverySectionNamesItsRoutes(t *testing.T) {
 	for _, s := range testRegistry(t).Sections() {
 		if len(s.Routes) == 0 {
 			t.Errorf("board key %q names no route", s.Key)
+		}
+
+		// The Instructions address streams the patrol route alone.
+		if slices.Contains(s.Routes, "instructions") && !slices.Contains(s.Routes, "patrol") {
+			t.Errorf("board key %q reaches instructions but not patrol, whose stream the Instructions page reads", s.Key)
 		}
 	}
 }

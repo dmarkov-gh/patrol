@@ -1,6 +1,7 @@
 package tracker
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"patrol/internal/agents"
 	"patrol/internal/bus"
 	"patrol/internal/contract"
 	"patrol/internal/journal"
@@ -20,8 +22,6 @@ const (
 	EventDeputyLevel = "deputy.level"
 	// EventDeputyTold journals what the deputy did, would do or left to the user.
 	EventDeputyTold = "deputy.told"
-	// EventDeputyStanding journals a standing decision of the user added or ended.
-	EventDeputyStanding = "deputy.standing"
 	// EventDeputyVerdict journals an approver's run asked, ended and, after the user's answer alone, compared with it.
 	EventDeputyVerdict = "deputy.verdict"
 	// DeputyLevelMax is the highest level the deputy answers at; 0 is off.
@@ -30,6 +30,9 @@ const (
 	BasisRule = "rule"
 
 	keyBasis = "basis"
+
+	// WhyTaken is the record's reason of an ask the user took.
+	WhyTaken = "you answer it yourself"
 )
 
 // The modes, acts and outcomes of a DeputyTold.
@@ -107,7 +110,7 @@ type DeputyAnswer struct {
 	Told            *DeputyTold
 }
 
-func deputyBases() []string { return []string{RoleSteward, "guard", RoleSage} }
+func deputyBases() []string { return []string{RoleSteward, "guard", RoleSage, AuthorDeputy} }
 
 // AnswerDeputy records the deputy's option on an open ask while the user's level still allows it and nothing holds its
 // item.
@@ -130,8 +133,17 @@ func (s *Store) AnswerDeputy(ctx context.Context, askID int64, a *DeputyAnswer) 
 				return err
 			}
 
-			if err = deputyFree(ctx, t, item); err != nil || a.Told == nil {
-				return err
+			if ferr := deputyFree(ctx, t, item); ferr != nil {
+				return ferr
+			}
+
+			switch taken, terr := isTold(ctx, t, TakenKey(askID)); {
+			case terr != nil:
+				return terr
+			case taken:
+				return fmt.Errorf("%w: the user answers ask %d", ErrDeputy, askID)
+			case a.Told == nil:
+				return nil
 			}
 
 			_, err = t.tell(ctx, a.Told)
@@ -184,13 +196,92 @@ type DeputyTold struct {
 
 // Told says a record of the key is stored.
 func (s *Store) Told(ctx context.Context, key string) (bool, error) {
+	return isTold(ctx, s.db, key)
+}
+
+func isTold(ctx context.Context, q store.Querier, key string) (bool, error) {
 	var n int
 
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM deputy_told WHERE key = ?`, key).Scan(&n); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT count(*) FROM deputy_told WHERE key = ?`, key).Scan(&n); err != nil {
 		return false, fmt.Errorf("deputy told %s: %w", key, err)
 	}
 
 	return n > 0, nil
+}
+
+// TakenKey is the key of the record that the user answers the ask, which keeps the deputy off it.
+func TakenKey(ask int64) string { return fmt.Sprintf("ask:%d:mine", ask) }
+
+// TakeAsk keeps an issue's open ask for the user: the deputy neither judges nor answers it, and the verdict of a run
+// already going answers nothing. A second take changes nothing.
+func (s *Store) TakeAsk(ctx context.Context, ask int64) error {
+	return s.change(ctx, func(t *txn) error {
+		item, _, conversation, err := bus.QuestionRow(ctx, t.Tx, ask)
+
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			return fmt.Errorf("%w %d", ErrNoAsk, ask)
+		case err != nil:
+			return fmt.Errorf("take of ask %d: %w", ask, err)
+		case conversation != bus.ConversationOpen:
+			return fmt.Errorf("%w: ask %d is answered", ErrState, ask)
+		}
+
+		kind, _, err := t.kindState(ctx, item)
+		if err != nil {
+			return err
+		}
+
+		if kind != KindIssue {
+			return invalid("ask %d is of %s #%d, which the deputy never answers", ask, kind, item)
+		}
+
+		level, err := deputyLevel(ctx, t)
+		if err != nil {
+			return err
+		}
+
+		mode := ToldTrial
+		if level.Chosen {
+			mode = ToldAct
+		}
+
+		_, err = t.tell(ctx, &DeputyTold{Key: TakenKey(ask), Mode: mode, Act: ToldAnswer, Outcome: ToldLeft, Item: item, Ask: ask,
+			Why: WhyTaken})
+
+		return err
+	})
+}
+
+// TakenAsks are those of the asks the user answers himself.
+func (s *Store) TakenAsks(ctx context.Context, asks []int64) (map[int64]bool, error) {
+	out := make(map[int64]bool, len(asks))
+	if len(asks) == 0 {
+		return out, nil
+	}
+
+	keys := make([]any, 0, len(asks))
+	for _, id := range asks {
+		keys = append(keys, TakenKey(id))
+	}
+
+	scan := func(r store.Scanner) (id int64, err error) {
+		err = r.Scan(&id)
+
+		return id, err
+	}
+
+	rows, err := store.All(ctx, s.readDB(), scan,
+		`SELECT ask FROM deputy_told WHERE key IN (`+marks(len(keys))+`)`, keys...)
+	if err != nil {
+		return nil, fmt.Errorf("asks the user took: %w", err)
+	}
+
+	for _, id := range rows {
+		out[id] = true
+	}
+
+	return out, nil
 }
 
 // Tell stores d; false when its key is stored already.
@@ -282,36 +373,6 @@ func (t *txn) stalled(ctx context.Context, id int64) error {
 	return nil
 }
 
-// Standing is a standing decision of the user.
-type Standing struct {
-	ID       int64
-	Decision string
-	At       int64
-}
-
-// AddDeputyStanding stores a standing decision of the user.
-func (s *Store) AddDeputyStanding(ctx context.Context, decision string) (int64, error) {
-	if strings.TrimSpace(decision) == "" {
-		return 0, invalid("an empty standing decision")
-	}
-
-	return s.addDeputy(ctx, "standing decision", func(t *txn) (sql.Result, error) {
-		return t.ExecContext(ctx, `INSERT INTO deputy_standing (decision, by, at) VALUES (?, ?, ?)`, decision, AuthorUser, t.at)
-	})
-}
-
-// EndDeputyStanding ends a standing decision.
-func (s *Store) EndDeputyStanding(ctx context.Context, id int64) error {
-	return s.endDeputy(ctx, "standing decision", id, `UPDATE deputy_standing SET ended = ? WHERE id = ? AND ended = 0`)
-}
-
-// DeputyStanding is the decisions that stand, oldest first.
-func (s *Store) DeputyStanding(ctx context.Context) ([]Standing, error) {
-	return store.All(ctx, s.db, func(r store.Scanner) (d Standing, err error) {
-		return d, r.Scan(&d.ID, &d.Decision, &d.At)
-	}, `SELECT id, decision, at FROM deputy_standing WHERE ended = 0 ORDER BY id`)
-}
-
 // DeputyOffer is an option of an ask an approver may pick.
 type DeputyOffer struct {
 	Key    string `json:"key"`
@@ -342,13 +403,26 @@ type VerdictEnd struct {
 	Result, Pick, Action, Note, Decides, Reason, Why string
 	Facts                                            []DeputyFact
 	Tokens                                           int64
+	Model                                            string
 }
 
-// errVerdictOpen rolls back the rows of an ask that one of its approvers has already.
+// callVerdict is a run as the payload of its expert call carries it to the feed.
+type callVerdict struct {
+	Hidden  bool   `json:"hidden"`
+	Closed  bool   `json:"closed"`
+	Result  string `json:"result"`
+	Pick    string `json:"pick"`
+	Note    string `json:"note"`
+	Reason  string `json:"reason"`
+	Why     string `json:"why"`
+	Decides string `json:"decides"`
+}
+
+// errVerdictOpen rolls back the rows of an ask that one of its approvers has already or that needs none.
 var errVerdictOpen = errors.New("the approver has a verdict on this version")
 
-// OpenVerdicts opens the rows of an open ask's approvers, all or none; none when one is stored already or the ask has an
-// answer.
+// OpenVerdicts opens the rows of an open ask's approvers, all or none; none when one is stored already, the ask has an
+// answer or the user took it.
 func (s *Store) OpenVerdicts(ctx context.Context, rows []DeputyVerdict) (opened []DeputyVerdict, err error) {
 	err = s.change(ctx, func(t *txn) error {
 		opened = slices.Clone(rows)
@@ -378,7 +452,12 @@ func (t *txn) openVerdict(ctx context.Context, v *DeputyVerdict) error {
 		return fmt.Errorf("verdict on ask %d: %w", v.Ask, err)
 	}
 
-	if conversation != bus.ConversationOpen {
+	taken, err := isTold(ctx, t, TakenKey(v.Ask))
+	if err != nil {
+		return err
+	}
+
+	if taken || conversation != bus.ConversationOpen {
 		return errVerdictOpen
 	}
 
@@ -423,8 +502,9 @@ func (s *Store) EndVerdict(ctx context.Context, id int64, end *VerdictEnd) (ende
 		var ask int64
 
 		uerr := t.QueryRowContext(ctx, `UPDATE deputy_verdict SET result = ?, pick = ?, action = ?, note = ?, decides = ?,
-			reason = ?, facts = ?, tokens = ?, end_why = ?, ended = ? WHERE id = ? AND ended = 0 RETURNING ask`,
-			end.Result, end.Pick, end.Action, end.Note, end.Decides, end.Reason, string(facts), end.Tokens, end.Why, t.at, id).Scan(&ask)
+			reason = ?, facts = ?, tokens = ?, model = ?, end_why = ?, ended = ? WHERE id = ? AND ended = 0 RETURNING ask`,
+			end.Result, end.Pick, end.Action, end.Note, end.Decides, end.Reason, string(facts), end.Tokens, end.Model, end.Why,
+			t.at, id).Scan(&ask)
 		if errors.Is(uerr, sql.ErrNoRows) {
 			return nil
 		}
@@ -444,11 +524,22 @@ func (s *Store) EndVerdict(ctx context.Context, id int64, end *VerdictEnd) (ende
 // FreeVerdict deletes the open row of a run that never started, so a later pass opens it again.
 func (s *Store) FreeVerdict(ctx context.Context, id int64) error {
 	return s.change(ctx, func(t *txn) error {
-		if _, err := t.ExecContext(ctx, `DELETE FROM deputy_verdict WHERE id = ? AND ended = 0`, id); err != nil {
+		var (
+			item, ask int64
+			approver  string
+		)
+
+		err := t.QueryRowContext(ctx, `DELETE FROM deputy_verdict WHERE id = ? AND ended = 0 RETURNING item, ask, approver`,
+			id).Scan(&item, &ask, &approver)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+
+		if err != nil {
 			return fmt.Errorf("free verdict %d: %w", id, err)
 		}
 
-		return nil
+		return t.log(ctx, EventDeputyVerdict, AuthorDeputy, item, 0, map[string]any{"ask": ask, "approver": approver, "state": "freed"})
 	})
 }
 
@@ -467,14 +558,14 @@ func verdicts(ctx context.Context, q store.Querier, where string, args ...any) (
 		var offers, facts string
 
 		serr := r.Scan(&v.ID, &v.Item, &v.Ask, &v.Approver, &v.Level, &v.Panel, &v.Mode, &v.Tree, &v.Card, &offers, &v.Result,
-			&v.Pick, &v.Action, &v.Note, &v.Decides, &v.Reason, &facts, &v.Tokens, &v.Why, &v.Started, &v.Ended)
+			&v.Pick, &v.Action, &v.Note, &v.Decides, &v.Reason, &facts, &v.Tokens, &v.Model, &v.Why, &v.Started, &v.Ended)
 		if serr != nil {
 			return v, serr
 		}
 
 		return v, errors.Join(json.Unmarshal([]byte(offers), &v.Offers), json.Unmarshal([]byte(facts), &v.Facts))
 	}, `SELECT id, item, ask, approver, level, panel, mode, tree, card, offers, result, pick, action, note, decides, reason,
-		facts, tokens, end_why, started, ended FROM deputy_verdict WHERE `+where+` ORDER BY id`, args...)
+		facts, tokens, model, end_why, started, ended FROM deputy_verdict WHERE `+where+` ORDER BY id`, args...)
 }
 
 // NoteDeputyAnswer sets the user's answer of the event e beside the verdicts on its ask and compares them; an answer of
@@ -516,44 +607,6 @@ func compareVerdicts(ctx context.Context, q store.Querier, ask int64) error {
 	return nil
 }
 
-func (s *Store) addDeputy(ctx context.Context, what string, insert func(t *txn) (sql.Result, error)) (id int64, err error) {
-	err = s.change(ctx, func(t *txn) error {
-		res, ierr := insert(t)
-		if ierr != nil {
-			return fmt.Errorf("%s: %w", what, ierr)
-		}
-
-		if id, ierr = res.LastInsertId(); ierr != nil {
-			return fmt.Errorf("%s: %w", what, ierr)
-		}
-
-		return nil
-	})
-
-	return id, err
-}
-
-// endDeputy runs the update that ends the open row id at the time of its first argument.
-func (s *Store) endDeputy(ctx context.Context, what string, id int64, update string) error {
-	return s.change(ctx, func(t *txn) error {
-		res, err := t.ExecContext(ctx, update, t.at, id)
-		if err != nil {
-			return fmt.Errorf("%s %d: %w", what, id, err)
-		}
-
-		n, err := res.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("%s %d: %w", what, id, err)
-		}
-
-		if n == 0 {
-			return invalid("no open %s %d", what, id)
-		}
-
-		return nil
-	})
-}
-
 func deputyMay(ctx context.Context, t *txn, a *DeputyAnswer, o *Option) error {
 	l, err := deputyLevel(ctx, t)
 
@@ -581,11 +634,15 @@ func (a *Ask) AnsweredBy() string {
 		return AuthorUser
 	}
 
-	return AuthorDeputy + ", " + a.Grounds()
+	return AuthorDeputy + ", " + a.grounds(func(id string) string { return id })
 }
 
-// Grounds are what the deputy's answer rests on, `on guard's verdict` or `by rule`, "" for the user's.
+// Grounds are what the deputy's answer rests on, approvers named by nick, `by rule`, or "" for the user's.
 func (a *Ask) Grounds() string {
+	return a.grounds(func(id string) string { return cmp.Or(agents.Of(id).Nick, id) })
+}
+
+func (a *Ask) grounds(name func(string) string) string {
 	if a.By != AuthorDeputy {
 		return ""
 	}
@@ -596,7 +653,7 @@ func (a *Ask) Grounds() string {
 
 	names := make([]string, 0, len(a.Basis))
 	for _, b := range a.Basis {
-		names = append(names, b+"'s")
+		names = append(names, name(b)+"'s")
 	}
 
 	verdict := " verdict"
@@ -612,6 +669,7 @@ type answerOf struct {
 	by, key, text, tree string
 	basis               []string
 	fixed, accepted     []contract.Finding
+	files               []Files
 	check               func(ctx context.Context, t *txn, o *Option) error
 }
 

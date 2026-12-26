@@ -1,16 +1,11 @@
-import type { ReactNode } from 'react'
-
-import clsx from 'clsx'
-import { ChevronRight, ExternalLink, Layers, MessageSquareText } from 'lucide-react'
+import { ExternalLink, Layers, MessageSquareText } from 'lucide-react'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { useAnchorFlash } from '../app/hooks'
-import { edge } from '../app/key-echo'
 import { pressControl } from '../app/key-hints'
 import { itemsOf } from '../app/page-acts'
 import { isUserMessage } from '../features/bus'
-import { PagePins } from '../features/pins'
 import { openProposals } from '../features/security'
 import { noTree, partActs, PartColumn, PlannerFacts, TaskTrack, usePlannerActs } from '../features/tasks'
 import { findTask, plannerAskOf } from '../lib/board'
@@ -19,16 +14,14 @@ import { href, useAnchor, useRoute } from '../lib/route'
 import { useAvailable, useBoard, useHealth, usePersistent } from '../lib/store'
 import { ToneText } from '../rows/parts'
 import { EpicRefLink } from '../rows/task-row'
-import { Cmd, OpenBtn } from '../ui/cmd'
+import { OpenBtn } from '../ui/cmd'
 import { Columns, useColumnPicks, type Column, type ColumnKey, type ColumnRow } from '../ui/columns'
 import { CostChip } from '../ui/cost-chip'
 import { recordKey, type DeskAct } from '../ui/desk'
-import { stepFile } from '../ui/desk-keys'
-import { Dot } from '../ui/marks'
 import { HeadChips } from '../ui/page-head'
 import { Empty, FlatBlocks } from '../ui/section'
 import { Skeleton } from '../ui/skeleton'
-import { goColumn, useFoldKey } from './columns-parts'
+import { Failed, FILE_KEYS, goColumn, Group, Line, mainOf, Title, useFoldKey } from './columns-parts'
 import { Activity, useActivityCount } from './task/activity'
 import { chainsOf, TaskChains, type Chain } from './task/chains'
 import { PLANNER_RUNS } from './task/chat-open'
@@ -45,7 +38,7 @@ import { ACTIVITY, CHANGES, DIFF_LEVEL, FILES, NOW, PART, PARTS, RENAMED } from 
 import { designAsked, TaskMove, waitingProds } from './task/task-move'
 import { FilesWide } from './task/wide'
 
-import type { Board, TaskDetail, TaskRow, Tone } from '../lib/types'
+import type { Board, TaskDetail, TaskRow } from '../lib/types'
 
 const TASK_REM = 28
 const DONE = 'done'
@@ -56,58 +49,14 @@ const DIFF_BUTTON = '[data-diff-open]'
 const BARE_ACTS = new Set(['Stop', 'Force stop', 'Continue', 'Release', 'Purge'])
 const i = 'size-3.5'
 
-const into = <ChevronRight className={i} />
-
 const partKey = (p: ItemView) => 'part:' + p.id
 const changesKey = (tree: string) => 'changes:' + tree
 const diffHref = (task: string, p: ItemView) => href('task', task, PART, String(p.id), DIFF_LEVEL)
-
-// The action a your-move block asks for: one that leaves patrol or takes a second press, else its first button.
-const mainOf = (id: string) => [
-  `#${id} :is([data-main-act], [data-outward])`,
-  `#${id} button[data-page-act]:not(.t-fail)`,
-  `#${id} button:not(.t-fail)`,
-]
 
 const NOW_MAIN = [...mainOf(MOVE_ANCHOR), '[data-next-open] [data-close="done"] button', DIFF_BUTTON]
 const PART_MAIN = [...mainOf('part-move'), '#part-threads button', DIFF_BUTTON]
 const DIFF_MAIN = ['[data-diff-head]']
 const FILES_MAIN = [...mainOf('t-proposal'), 'button']
-
-const Group = ({ title, line }: { title: string; line?: boolean }) => (
-  <h3 className={clsx('px-3 pt-2 pb-1 text-label tracking-wide text-mute uppercase', line && 'border-t border-line')}>
-    {title}
-  </h3>
-)
-
-type TitleProps = { children: string; meta?: ReactNode; slot?: (el: HTMLElement | null) => void }
-
-const Title = ({ children, meta, slot }: TitleProps) => (
-  <div className="flex min-w-0 items-center gap-2 px-3 py-2">
-    <h2 className="flex-none text-prose font-medium">{children}</h2>
-    <span className="min-w-0 truncate text-mute">{meta}</span>
-    {slot && <span ref={slot} className="ml-auto flex flex-none items-center gap-2" />}
-  </div>
-)
-
-const Failed = ({ children, reload }: { children: string; reload: () => void }) => (
-  <p role="alert" className="flex items-center gap-2 px-3 py-2 text-12h text-fail">
-    <span className="min-w-0 break-words">{children}</span>
-    <Cmd cmd="" label="Retry" onPress={reload} local />
-  </p>
-)
-
-const Line = ({ title, tone, mute, end }: { title: string; tone?: Tone; mute?: string; end?: ReactNode }) => (
-  <span className="flex h-7 items-center gap-2 px-3">
-    {tone && <Dot tone={tone} />}
-    <span className="min-w-0 flex-1 truncate">
-      {title}
-      {mute && <span className="text-mute"> {mute}</span>}
-    </span>
-    <span className="flex-none text-12 text-mute tabular-nums">{end}</span>
-    <span className="flex w-4 flex-none justify-center text-faint">{into}</span>
-  </span>
-)
 
 // What a part's row says of it: what it asks the user, else that it waits, its step or its state.
 function partWords(p: ItemView, b: Board | null): string {
@@ -194,7 +143,6 @@ function NowBody({ t, taskKey, detail, parts, reload, onDiff }: BodyProps & { on
           onDiff={onDiff}
         />
         {t?.epic && <EpicSection t={t} />}
-        <PagePins page="task" />
       </div>
       <div className="hidden peer-empty:block">
         <Empty>Nothing here now.</Empty>
@@ -213,16 +161,6 @@ function DiffBody({ taskKey, tree, slot }: { taskKey: string; tree: string; slot
     </div>
   )
 }
-
-const step = (d: 1 | -1) => () => {
-  const pane = document.querySelector<HTMLElement>('[data-desk-detail]')
-  if (!pane || !stepFile(pane, d)) edge(document.activeElement)
-}
-
-const FILE_KEYS: ColumnKey[] = [
-  { letter: ',', cap: ', .', label: 'file', hint: true, run: step(-1) },
-  { letter: '.', label: 'next file', run: step(1) },
-]
 
 // The research chat's launch in the task's head, opened by its button once the menu gave the focus back; an open chat
 // has its actions among the planner's.
@@ -315,7 +253,7 @@ export function TaskColumns({ route }: { route: string[] }) {
     if (to) lead(to)
   }, [to])
 
-  const shared = { home: TASKS, picks, onPick: pick, onShow: hold, onGo: goColumn, keys: !gone }
+  const shared = { home: TASKS, picks, onPick: pick, onShow: hold, onGo: goColumn, keys: !gone, widens: true }
   const own = { id: taskId, name: taskKey, title: taskKey, href: href('task', taskKey), rem: TASK_REM }
   const failed = err && <Failed reload={reload}>{err}</Failed>
   if (!t && !card && (!detail || holdsNothing(detail))) {
@@ -337,6 +275,7 @@ export function TaskColumns({ route }: { route: string[] }) {
       line: (
         <Line
           title="now"
+          cap={recordKey('w')}
           tone={waits ? 'you' : 'idle'}
           end={waits > 0 && <ToneText tone="you">{`${waits} ${waits === 1 ? 'waits' : 'wait'} for you`}</ToneText>}
         />
@@ -349,6 +288,7 @@ export function TaskColumns({ route }: { route: string[] }) {
       line: (
         <Line
           title="activity"
+          cap={recordKey('v')}
           end={
             <>
               {unseen > 0 && <ToneText tone="accent">{unseen} new · </ToneText>}
@@ -446,18 +386,24 @@ export function TaskColumns({ route }: { route: string[] }) {
     ...(epic && epicTo ? [{ label: `Open ${epic.key}`, icon: <Layers className={i} />, href: epicTo }] : []),
   ]
 
+  const pathKeys: ColumnKey[] = [
+    { letter: 'v', label: 'activity', run: () => goColumn(href('task', taskKey, ACTIVITY)) },
+    { letter: 'w', label: 'now', run: () => goColumn(href('task', taskKey, NOW)) },
+    fold,
+  ]
+
   const task: Column = {
     ...own,
     head: <TaskHead t={t} taskKey={taskKey} parts={parts} detail={detail} />,
     rows,
     body: failed,
-    keys: [...(picked ? [diffKey(picked)] : []), fold],
+    keys: [...(picked ? [diffKey(picked)] : []), ...pathKeys],
     acts: picked ? bothActs(picked) : taskActs,
     loading: !read,
   }
 
   const common = { t, taskKey, detail, parts, reload }
-  const plain = { keys: [fold], acts: taskActs, actsOf: taskKey }
+  const plain = { keys: pathKeys, acts: taskActs, actsOf: taskKey }
 
   const diffColumn = (id: string, name: string, address: string, tree: string | undefined, none: string): Column => ({
     ...plain,
@@ -472,7 +418,7 @@ export function TaskColumns({ route }: { route: string[] }) {
     ),
     body: tree ? <DiffBody key={tree} taskKey={taskKey} tree={tree} slot={diffSlot} /> : <Empty>{none}</Empty>,
     main: DIFF_MAIN,
-    keys: [...(tree ? FILE_KEYS : []), fold],
+    keys: [...(tree ? FILE_KEYS : []), ...pathKeys],
   })
 
   const partColumn = (p: ItemView | undefined): Column => {
@@ -503,7 +449,7 @@ export function TaskColumns({ route }: { route: string[] }) {
           />
         </DiffCap.Provider>
       ),
-      keys: [diffKey(p, !!treeOf(p)), fold],
+      keys: [diffKey(p, !!treeOf(p)), ...pathKeys],
       acts: bothActs(p),
       actsOf: partLabel(p),
     }

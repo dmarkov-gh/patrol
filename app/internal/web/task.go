@@ -104,11 +104,12 @@ type (
 		Setting *ProposalSetting `json:"setting,omitempty"`
 	}
 
-	// ProposalSetting is a recommendation as the page shows it: Now the value in effect as the row is built, the other
-	// texts the agent's own.
+	// ProposalSetting is a recommendation as the page shows it: Now the value in effect as the row is built, Doc what the
+	// key means, the other texts the agent's own.
 	ProposalSetting struct {
 		Agent     string `json:"agent"`
 		Key       string `json:"key"`
+		Doc       string `json:"doc,omitempty"`
 		Now       string `json:"now"`
 		Value     string `json:"value"`
 		Why       string `json:"why"`

@@ -10,6 +10,7 @@ import { type Fixture } from '../../features/page'
 import type { TabReading } from '../../features/app'
 import type { ItemView } from '../../api/tracker'
 import type { DockerDiskView, DockerUsageView, PowerUnit } from '../../api/docker'
+import type { HuntRun, HuntView } from '../../api/errors'
 import type { Event } from '../../api/journal'
 import type { Run } from '../../api/area'
 import type { Member } from '../../api/roster'
@@ -2050,6 +2051,74 @@ function patrolAccounts(f: Fixture): AccountUsage[] {
   return [WORK_ACCOUNT, OWN_ACCOUNT]
 }
 
+const daysAgo = (d: number) => minutesAgo(d * 24 * 60)
+
+const HUNT_FOUND: HuntRun = {
+  id: 3,
+  state: 'done',
+  packages: ['app/internal/bus'],
+  lines: 4000,
+  head: 'a4b2e01c55',
+  at: daysAgo(5),
+  ended: daysAgo(5),
+  run: 2790,
+  result: 'findings',
+  tokens: 184_000,
+  issues: [212, 214],
+}
+const HUNT_CLEAN: HuntRun = {
+  id: 2,
+  state: 'done',
+  packages: ['app/features/pins'],
+  lines: 1180,
+  head: '91c0d3e2fa',
+  at: daysAgo(12),
+  ended: daysAgo(12),
+  run: 2641,
+  result: 'clean',
+  tokens: 96_000,
+}
+
+const unread = (name: string, n: number) => ({ name, files: 4 + n, lines: 640 + n * 310, read: 0 })
+
+// The mechanic's bug hunt: none yet, one running, one failed, one queued, else the next one due.
+function patrolHunt(f: Fixture): HuntView {
+  const names = ['area', 'gate', 'store', 'jobs', 'roster', 'session', 'tracker', 'vitals', 'web', 'cli', 'icon']
+  const unchecked = names.map((n, i) => unread('app/internal/' + n, i))
+  if (blank(f)) return { limit: 4000, last: [], checked: [], unchecked }
+  const view: HuntView = {
+    limit: 4000,
+    next: hoursOn(48),
+    last: [HUNT_FOUND, HUNT_CLEAN],
+    checked: [
+      { name: 'app/internal/bus', files: 14, lines: 9200, read: 6, hunt: HUNT_FOUND },
+      { name: 'app/features/pins', files: 3, lines: 1180, read: 3, hunt: HUNT_CLEAN },
+    ],
+    unchecked,
+  }
+  const packages = ['app/internal/area']
+  const open: HuntRun = { id: 4, state: 'queued', packages, lines: 3870, head: 'c81d9f04b7', at: minutesAgo(6) }
+  if (f === 'failing')
+    return {
+      ...view,
+      last: [
+        { ...open, state: 'failed', ended: daysAgo(2), run: 2831, result: 'timeout', tokens: 41_000 },
+        ...view.last,
+      ],
+    }
+  if (f === 'waiting') return { ...view, open }
+  if (f === 'long') {
+    const name = 'ui/src/features/' + LONG_NAME
+    return {
+      ...view,
+      open: { ...open, state: 'running', started: minutesAgo(5), run: 2831, packages: [name, ...packages] },
+      checked: [{ ...view.checked[0], name }, ...view.checked],
+      unchecked: [unread(name + '-next', 9), ...unchecked],
+    }
+  }
+  return view
+}
+
 // The tasks feature's usage check reads the work account: rejected, it holds two steps and a part waits on the feature.
 export const ENGINE_BOARD: Board = {
   ...ACTIVITY_BOARD,
@@ -2317,6 +2386,7 @@ function baseBoard(f: Fixture): Board {
     reset: patrolReset(f),
     security: patrolSecurity(f),
     accounts: patrolAccounts(f),
+    hunt: patrolHunt(f),
     repo_facts: facts,
     repos: facts.map(r => r.repo),
     mrs: blank(f) ? [] : [{ ...kitRows(f).mr, repo: 'acme/pictures' }],

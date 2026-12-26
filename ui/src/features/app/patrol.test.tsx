@@ -12,7 +12,7 @@ const PatrolPage = ({ view }: { view?: BlockView }) => <FindPage view={view} q="
 const runMock = vi.hoisted(() => vi.fn(async () => true))
 const updateMock = vi.hoisted(() => vi.fn())
 const reported = vi.hoisted(() => vi.fn())
-const shown = vi.hoisted((): { pins?: PinsView; alerts?: Board['alerts'] } => ({}))
+const shown = vi.hoisted((): { pins?: PinsView; alerts?: Board['alerts']; awake?: Board['awake'] } => ({}))
 
 vi.mock('../../lib/api', async orig => ({
   ...(await orig<typeof import('../../lib/api')>()),
@@ -32,6 +32,7 @@ vi.mock('../../lib/store', async orig => ({
       causes: [{ kind: 'problem', what: 'thing', why: 'it broke', fix: { kind: 'none' } }],
       ...(shown.pins && { pins: shown.pins }),
       ...(shown.alerts && { alerts: shown.alerts }),
+      ...(shown.awake && { awake: shown.awake }),
     }),
   useHealth: () => ({ b: null, connected: true, stale: false, update: undefined }),
 }))
@@ -53,6 +54,7 @@ afterEach(() => {
   reported.mockClear()
   shown.pins = undefined
   shown.alerts = undefined
+  shown.awake = undefined
 })
 
 const pin = (id: number, over: Partial<PinView> = {}): PinView => ({
@@ -227,6 +229,12 @@ describe('PatrolPage notices', () => {
     expect(screen.queryByText('gitlab: 502')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(runMock).toHaveBeenCalledWith('dismiss', { name: 'usage:work' })
+  })
+
+  it('leaves Low Power Mode to the hero', () => {
+    shown.awake = { low_power: true }
+    const { container } = render(<PatrolPage />)
+    expect(container.querySelector('#patrol-notices')).toBeNull()
   })
 
   it('lists an alert without notice and id, without Dismiss', () => {

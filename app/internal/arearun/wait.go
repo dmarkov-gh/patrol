@@ -20,6 +20,8 @@ const (
 
 	KindFinding = "finding"
 	deepRequest = "deep request"
+
+	heldFeatureOff = "feature off"
 )
 
 // Waits sets Wait of each card of d.
@@ -41,46 +43,62 @@ func (r *Runner) Waits(ctx context.Context, d *web.Dashboard, runs *area.Runs) e
 // AgentWait is the agent's queue in the dispatcher's order and why startAreaRuns has not started it; nil for an empty
 // queue. It only reads: a stale `needs you` is left out, not superseded.
 func (r *Runner) AgentWait(ctx context.Context, runs *area.Runs, a *area.Area, open []area.Run) (*web.AreaWait, error) {
-	people, failures, err := r.Waiting(ctx, runs, a.Agent, false)
-	if err != nil {
+	var (
+		q   queue
+		err error
+	)
+
+	if q.people, q.failures, q.hunts, err = r.Waiting(ctx, runs, a.Agent, false); err != nil {
 		return nil, err
 	}
 
-	deep, err := runs.QueuedDeep(ctx, a.Agent)
-	if err != nil {
+	if q.deep, err = runs.QueuedDeep(ctx, a.Agent); err != nil {
 		return nil, err
 	}
 
-	if len(people)+len(failures)+len(deep) == 0 {
+	q.deep = dueDeep(q.deep, time.Now().Unix())
+
+	rows := q.rows()
+	if len(rows) == 0 {
 		return nil, nil //nolint:nilnil // nil is the empty queue
 	}
 
-	w := &web.AreaWait{Queue: queueRows(people, failures, deep)}
-	w.Reason, w.Next = r.waitReason(ctx, a, open, people, failures, deep)
+	w := &web.AreaWait{Queue: rows}
+	w.Reason, w.Next = r.waitReason(ctx, a, open, &q)
 
 	return w, nil
 }
 
+// queue is what waits for an agent's next runs.
+type queue struct {
+	people, failures, hunts []area.Message
+	deep                    []bus.DeepRow
+}
+
 // waitReason is why the dispatcher skips the agent, checked in its order, else the kind of run it starts next.
-func (r *Runner) waitReason(ctx context.Context, a *area.Area, open []area.Run, people, failures []area.Message,
-	deep []bus.DeepRow) (reason, next string) {
+func (r *Runner) waitReason(ctx context.Context, a *area.Area, open []area.Run, q *queue) (reason, next string) {
 	if why := r.agentHeld(a.Agent, open); why != "" {
 		return why, ""
 	}
 
 	var until time.Time
 
+	people := q.people
 	if end, ok := r.batchEnd(a.Agent, people); ok && time.Now().Before(end) {
 		people, until = nil, end
 	}
 
-	held := len(deep) > 0 && r.DeepHeld(ctx, a.Agent) != ""
+	held := len(q.deep) > 0 && r.DeepHeld(ctx, a.Agent) != ""
 
-	kind := pickRun(people, failures, deep, held)
+	kind := pickRun(people, q.failures, q.deep, held)
 
 	switch {
 	case kind == "" && !until.IsZero():
 		return "batching until " + until.Format("15:04"), ""
+	case kind == "" && len(q.deep) == 0 && r.featureOff(a.Agent):
+		return heldFeatureOff, ""
+	case kind == "" && len(q.deep) == 0:
+		return "", area.KindMessage
 	case kind == "":
 		return "held · " + HeldIntakeOff, ""
 	}
@@ -94,7 +112,7 @@ func (r *Runner) startBlock(agent, kind string, open []area.Run) (reason, next s
 	case kind == area.KindDeep && deepRunning(open) >= r.cfg().AreaParallel:
 		return fmt.Sprintf("deep slots full (%d of %d)", deepRunning(open), r.cfg().AreaParallel), ""
 	case r.AutoRunHeld(agent, kind):
-		return "feature off", ""
+		return heldFeatureOff, ""
 	}
 
 	return "", kind
@@ -127,9 +145,9 @@ func deepRunning(open []area.Run) int {
 	return n
 }
 
-// queueRows are the waiting deliveries in the dispatcher's order: people's messages, job findings, deep requests.
-func queueRows(people, failures []area.Message, deep []bus.DeepRow) []web.QueueRow {
-	rows := make([]web.QueueRow, 0, len(people)+len(failures)+len(deep))
+// rows are the waiting deliveries in the dispatcher's order: people's messages, job findings, deep requests, bug hunts.
+func (q *queue) rows() []web.QueueRow {
+	rows := make([]web.QueueRow, 0, len(q.people)+len(q.failures)+len(q.deep)+len(q.hunts))
 
 	add := func(kind string, msgs []area.Message) {
 		for i := range msgs {
@@ -138,13 +156,15 @@ func queueRows(people, failures []area.Message, deep []bus.DeepRow) []web.QueueR
 		}
 	}
 
-	add(area.KindMessage, people)
-	add(KindFinding, failures)
+	add(area.KindMessage, q.people)
+	add(KindFinding, q.failures)
 
-	for i := range deep {
-		rows = append(rows, web.QueueRow{Kind: area.KindDeep, ID: deep[i].ID, Author: deep[i].Sender, Text: deepRequest,
+	for i := range q.deep {
+		rows = append(rows, web.QueueRow{Kind: area.KindDeep, ID: q.deep[i].ID, Author: q.deep[i].Sender, Text: deepRequest,
 			Anchor: AnchorDeepJob})
 	}
+
+	add(area.KindMessage, q.hunts)
 
 	return rows
 }

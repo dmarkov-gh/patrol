@@ -1376,7 +1376,7 @@ describe('the part card hero', () => {
   it('lists the part’s step sessions in the hero crew', () => {
     hold.sessions = [coding()]
     renderPart(partOf({}))
-    expect(within(hero()).getByText('Crew')).toBeTruthy()
+    expect(hero().querySelector(`[data-crew-agent="${coding().name}"]`)).not.toBeNull()
     expect(within(hero()).queryByTitle('Nobody is working here.')).toBeNull()
   })
 })

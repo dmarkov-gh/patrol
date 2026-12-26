@@ -217,7 +217,7 @@ func (r *Engine) OpenStepsOf(ctx context.Context, kind tracker.Kind) ([]tracker.
 
 // stepLimit fills the limit of a part's or review's step from the kind's open ones; unread ones count as full.
 func (r *Engine) stepLimit(ctx context.Context, kind tracker.Kind, step string, s *flow.SlotGate) {
-	limit := r.StepLimits[kind][step]
+	limit := r.Running().StepLimits[kind][step]
 	if limit <= 0 {
 		return
 	}

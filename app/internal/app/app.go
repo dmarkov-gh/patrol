@@ -65,6 +65,7 @@ import (
 	"patrol/internal/kindcli"
 	"patrol/internal/kube"
 	"patrol/internal/lang"
+	"patrol/internal/leader"
 	"patrol/internal/logs"
 	"patrol/internal/mrwatch"
 	"patrol/internal/paths"
@@ -72,6 +73,8 @@ import (
 	"patrol/internal/preview"
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
+	"patrol/internal/queue"
+	"patrol/internal/repocfg"
 	"patrol/internal/reviews"
 	"patrol/internal/roles"
 	"patrol/internal/rollouts"
@@ -84,6 +87,7 @@ import (
 	"patrol/internal/tasktracker"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
+	sdkmachine "patrol/sdk/machine"
 )
 
 // Base is what every command needs: the config, the paths and the database.
@@ -407,7 +411,8 @@ func (a *App) build(ctx context.Context, bundle iofs.FS) error {
 		return err
 	}
 
-	a.Web.OnConfig(a.view(sh, s))
+	view := a.view(sh, s)
+	a.Web.OnConfig(view)
 
 	pilot := autopilot.New(p, db, a.Cards, a.Tasks, a.Sessions, a.GitLab, a.Instructions)
 	pilot.SetInfraReasons(s.patrol.InfraReasons)
@@ -417,7 +422,7 @@ func (a *App) build(ctx context.Context, bundle iofs.FS) error {
 	a.Patrol.SetChecks(a.Checks)
 	a.Patrol.SetStandby(a.Standby)
 	a.useModules(s)
-	a.setConfigViews()
+	a.setConfigViews(view)
 	a.Patrol.SetDevkube(a.Devkube)
 	a.Patrol.SetProposals(a.Proposals, a.ProposalHooks)
 	a.Sessions.OnLost = a.Patrol.LostConversation
@@ -431,23 +436,44 @@ func (a *App) build(ctx context.Context, bundle iofs.FS) error {
 	return nil
 }
 
-// setConfigViews gives patrol the loaded config.yml and the file as it is now, both read the same way.
-func (a *App) setConfigViews() {
+// setConfigViews gives patrol the loaded config.yml and the file as it is now, both read the same way, and what puts the
+// file's live keys in effect; loaded is the page's view of this start.
+func (a *App) setConfigViews(loaded *web.ConfigView) {
 	y, ok := a.Config.(*config.YAML)
 	if !ok {
 		return
 	}
 
+	load := config.Load(config.File(a.Paths.Root))
+
 	a.Patrol.SetConfigViews(
 		func() (*web.ConfigView, error) { return ConfigViewOf(y) },
 		func() (*web.ConfigView, error) {
-			disk, err := config.Load(config.File(a.Paths.Root))()
+			disk, err := load()
 			if err != nil {
 				return nil, fmt.Errorf("config view: %w", err)
 			}
 
 			return ConfigViewOf(disk)
 		})
+	a.Patrol.SetLiveConfig(
+		func() (*queue.Config, *leader.Config, error) {
+			disk, err := load()
+			if err != nil {
+				return nil, nil, fmt.Errorf("config limits: %w", err)
+			}
+
+			issues, err := patrol.ReadIssues(a.Manifest, disk)
+			if err != nil {
+				return nil, nil, err
+			}
+
+			leaders, err := patrol.ReadLeaders(a.Manifest, disk)
+
+			return issues, leaders, err
+		},
+		a.Manifest.Live,
+		func(disk *web.ConfigView) { a.Web.OnConfig(liveView(loaded, disk, a.Manifest.Live)) })
 }
 
 // buildParts makes the stores and clients the config sets up, from the paths and database.
@@ -581,11 +607,16 @@ func (a *App) useModules(s *sections) {
 		SampleKeep: s.patrol.MachineSampleKeep, MacmonTimeout: s.patrol.MacmonTimeout},
 		machinefeature.Deps{}).Module())
 	a.Patrol.Use(netfeature.Declaration())
-	a.Patrol.Use(osfeature.Declaration())
-	a.Patrol.Use(jirafeature.Declaration())
-	a.Patrol.Use(gitlabfeature.Declaration())
-	a.Patrol.Use(rolloutsfeature.Declaration())
-	a.Patrol.Use(autorebase.Declaration())
+	a.Patrol.Use(osfeature.New(a.Patrol, osfeature.Config{Hold: sdkmachine.NewUserHold(sdkmachine.HoldMode)}).Module())
+	a.Patrol.Use(jirafeature.New(a.Patrol, jirafeature.Config{Tasks: a.Tasks, Socket: patrol.JiraSocket}).Module())
+
+	mrs := s.patrol.Jobs[dispatch.JobMRFlows]
+	a.Patrol.Use(gitlabfeature.New(a.Patrol, gitlabfeature.Config{Tasks: a.Tasks, Every: mrs.Every, Busy: mrs.Busy, Quiet: mrs.Quiet,
+		PaintTimeout: s.patrol.UI.PaintTimeout, CIGrace: s.patrol.CIGrace, EventKeep: s.patrol.EventKeep,
+		GoneGrace: s.patrol.GoneGrace, EntriesFile: filepath.Join(a.Paths.Local, repocfg.EntriesFile)}).Module())
+	a.Patrol.Use(rolloutsfeature.New(a.Patrol, rolloutsfeature.Config{Rollouts: a.Rollouts}).Module())
+	a.Patrol.Use(autorebase.New(a.Patrol, autorebase.Config{Tracker: a.Tracker, Tasks: a.Tasks,
+		Every: s.patrol.Jobs[dispatch.JobAutoRebase].Every}).Module())
 	a.Patrol.Use(prompts.New(a.Patrol, a.Paths.Root).Module())
 	a.Patrol.Use(securityfeature.New(a.Patrol, securityfeature.Deps{Proposals: a.Proposals, Hooks: a.ProposalHooks}).Module())
 	a.Patrol.Use(events.New(a.Patrol, events.Config{JournalKeep: s.patrol.JournalKeep, ChatterKeep: s.patrol.ChatterKeep}).Module())
@@ -597,7 +628,7 @@ func (a *App) useModules(s *sections) {
 		DiskClasses: s.patrol.DiskClasses, MakeKeep: s.patrol.Retention(diskuse.ClassMake), CallKeep: s.patrol.CallKeep,
 		DiskFreeWarn: s.patrol.DiskFreeWarn, DiskFreeStop: s.patrol.DiskFreeStop, DiskSampleKeep: s.patrol.DiskSampleKeep,
 		VacuumFree: s.patrol.VacuumFree, LooseMaxKiB: s.patrol.WorkLooseMax, BackupKeep: s.patrol.BackupKeep}).Module())
-	a.Patrol.Use(errorsfeature.New(a.Patrol).Module())
+	a.Patrol.Use(errorsfeature.New(a.Patrol, errorsfeature.Config{Root: a.Paths.Root, Lines: s.patrol.HuntLines}).Module())
 	a.Patrol.Use(sessionsfeature.New(a.Patrol, sessionsfeature.Config{Work: a.Paths.Work, Run: a.Paths.Run,
 		ContextSave: s.patrol.Sessions.ContextSave, LaunchKeep: s.patrol.Retention(diskuse.ClassLaunch),
 		StatuslineKeep: s.patrol.StatuslineKeep, LaunchRowKeep: s.patrol.LaunchRowKeep}).Module())
@@ -605,7 +636,8 @@ func (a *App) useModules(s *sections) {
 		ItemsTimeout: s.patrol.Jobs[dispatch.JobItemSteps].Timeout, StepLogKeep: s.patrol.StepLogKeep, JobRunKeep: s.patrol.JobRunKeep,
 		AreaLogKeep: s.patrol.Retention(diskuse.ClassAreaLogs),
 		AskLogKeep:  s.patrol.Retention(diskuse.ClassAskLogs), ShotKeep: s.patrol.Retention(diskuse.ClassAreaShots)}).Module())
-	a.Patrol.Use(issuesfeature.New(a.Patrol, issuesfeature.Config{Work: a.Paths.Work, IssueKeep: s.patrol.IssueKeep}).Module())
+	a.Patrol.Use(issuesfeature.New(a.Patrol, issuesfeature.Config{Work: a.Paths.Work, Root: a.Paths.Root,
+		IssueKeep: s.patrol.IssueKeep}).Module())
 	a.Patrol.Use(reviewsfeature.New(a.Patrol, reviewsfeature.Config{Work: a.Paths.Work, IssueKeep: s.patrol.IssueKeep}).Module())
 	a.Patrol.Use(tasksfeature.New(a.Patrol, tasksfeature.Config{Work: a.Paths.Work, Run: a.Paths.Run, Tasks: a.Tasks, Rollouts: a.Rollouts,
 		RolloutKeep: s.patrol.Release.Rollout.Keep, MarkKeep: s.patrol.MarkKeep}).Module())

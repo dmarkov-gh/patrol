@@ -14,30 +14,35 @@ Owner: designer; loads when a step works on a page it names.
   files a task, /research <question> digs in"; its one `ChatLaunch` button picks the mode (Chat, /task-new, /research,
   /incident) in its popover. Under the New chat title one quiet line reads "For work questions and tools. To change
   patrol: New issue"; New issue swaps the New issue form in, and closing it brings the chat form back with its text and
-  files; File issue there opens the steward's Board with the new row flashed. The hero's title buttons are "+" (New chat) and the intake toggle; Repos chat is a ⋯ item that
+  files; File issue there opens the steward's Board with the new row flashed. The hero's title buttons are "+" (New chat, Lookout only) and the intake toggle; in Bridge New
+  chat is a ⋯ item and the desk's `n`. Repos chat is a ⋯ item that
   opens the popover of a hidden ChatLaunch anchor, with a Repos pick (the board's repos but
   patrol, none picked at open, Start inert «Pick a repo first» until one is), a Branch field (`generated` when empty)
   and the None and cmux browsers, which opens the coder's chat on a new worktree of each picked repo; while the
   coder's chat is open the item is greyed, its reason as title. The kit's ChatLaunch section shows the pick with none picked,
   two picked and a long repo name, and the inert button.
-- The desk (`TaskDesk`), Bridge's Tasks main page; the card pages, the Board and the Banter keep their own routes, which
-  `:` links.
+- The desk (`TaskDesk`), Bridge's Tasks main page; the Banter, the MR events in it, is its column at `tasks/banter`
+  (`leaders.md`), opened by `b` or `:`. The list addresses open the desk on their view and the list's first row: `tasks/chats` and `tasks/loose` on
+  `local`, `tasks/research` on `research`, `tasks/progress` on `jira`'s In work, `tasks/group/NAME` on `jira`'s first
+  row in that status; with no such row, the view's first row.
   - Left, four views, each tab with its row count, amber when it counts rows that wait for the user: `jira` (Your move,
     In work, Not started, Queue), `local` (the same groups for tasks without a Jira key, then Chats and Not linked to a
-    task), `research` (reports), `runs` (Soon: deploys and the foreman's runs; Results: the ended ones). The `jira` tab
-    holds its modes `tasks` and `epics` as icons, switched by `e` or a click; views that do not fit sit behind `+N`.
-    New chat stands beside them as `+ n`. `epics` groups jira by epic: each led epic with its share done and its tasks as in work, ready, blocked or done, those that wait for the
+    task), `research` (reports), `log` (`Next · running and planned` and `Done`: deploys and the foreman's runs, rows and
+    records as in `issues.md`; a deploy row is `deploy`, its service, env and ref, and its state). While `jira` is
+    selected, its modes `tasks` and `epics` stand under the tabs, switched by `e` or a click; `e` works only there.
+    Views that do not fit sit behind `+N`. New chat stands beside the tabs as `+ n`. `epics` groups jira by epic: each led epic with its share done and its tasks as in work, ready, blocked or done, those that wait for the
     user first, then Epics not taken.
   - Right, the picked record: a task's stages, its question, an epic's tasks, its parts, Next and chains, with the tabs
-    `now`, `activity` and `diff`; under them its feed of banter and events, newest first. Any other record is its row as
-    the other pages draw it, a chat with its feed. The desk draws no live terminal output.
+    `now`, `activity` and `diff`, `activity` its feed of banter and events, newest first. Any other record is its row as
+    the other pages draw it; a chat's feed, a head line while closed, opens by `v` in place of its row. The desk draws no
+    live terminal output.
   - A picked row stays picked while it is listed. After an answer the next Your move row is picked; a row that leaves by
     itself hands the pick to the row in its place.
   - `a`, pressed twice, starts the ready tasks of the picked epic: unblocked, the user's or nobody's, and only those
     patrol offers to start. Space opens the row's actions, `:` those with the desk's own commands; an action patrol has
     no command for is not drawn. `n` opens New chat with the modes Chat, /research, /incident, /task-new and Repos chat.
-  - The pins stay between the hero and the desk. A task's MR, release and deploy actions are on its chains at the right
-    and in `:`; those tied to no task are rows of `local`, and every deploy is a row of `runs`.
+  - A task's MR, release and deploy actions are on its chains at the right
+    and in `:`; those tied to no task are rows of `local`, and every deploy is a row of `log`.
   - A disabled action says why: in the row's actions under its label, under the epic record's button and under the
     Lookout row. Enter on it repeats the reason in the footer, which offers no `⏎` for it.
   - Enter goes into the record with its main action selected, and the next Enter runs it, the one the footer names. An
@@ -52,13 +57,13 @@ Owner: designer; loads when a step works on a page it names.
     the menu shows, or after an arrow, so a double Enter sends nothing. A question with the
     MR's Ship, Post, a switch or a pick stays in the card.
   - The row's actions and `:` start with the main action and end with Stop. A letter that is a desk key keeps its meaning
-    in the actions (`t` Terminal, `a` the ready tasks), and `o` opens the details; no other action takes one of them. The
-    question menu's letters are its own.
+    in the actions (`t` Terminal, `a` the ready tasks), and `o` is Widen or Fold back; no other action takes one of them.
+    The question menu's letters are its own.
+  - `o` widens the desk's record over the list and folds it back, as Esc does.
   - A row's title keeps at least 12 letters: the epic's key folds to its ◆ in a narrow list, then the state is cut. The
     full texts are in their titles.
   - The desk fills the window's rest under the hero at any height (`hero.md`) and the page does not scroll, only the
-    list and the record do. Where the desk's right side is under 42rem, a waiting row's feed
-    folds to its head until `v` opens it.
+    list and the record do.
   - In the record ↑↓ and `j`/`k` scroll a long body before moving past it. Its rows (`shell.md`) are the
     question of the planner and of each part, a proposal, a message, the design and the release, a part, a Next item, an
     MR, a release and a deploy. Enter on a row answers its question, applies the proposal, opens the part or runs the
@@ -141,11 +146,13 @@ Owner: designer; loads when a step works on a page it names.
     and the planner's state with its buttons; then the rows `now` (how many things wait for the user), `activity`,
     `files`, `changes` for each worktree no part claims, and the parts, each with what it asks or its step. Done parts
     fold behind `Show done N`; an opened one stays listed.
-  - `now` holds the questions, Next, Chains, an epic's Tasks and the pins; `activity` the composer and feed; `files`
+  - `now` holds the questions, Next, Chains and an epic's Tasks; `activity` the composer and feed; `files`
     Proposed and Card beside the picked file.
   - A part has its head, ask, `Unanswered threads`, Chain, texts and Banter, without the hero and the diff. It is entered
     at the action its ask waits for, else at `Diff`.
   - `d` opens the part's diff from its row and its column. There `,` and `.` go to the previous and next file.
+  - `v` opens `activity` and `w` `now` from any column, shown on their rows.
+  - `o` widens the last column over the others and folds it back; `esc` folds it back first.
   - Space opens the picked part's step actions, then the task's: the planner's, `Research chat` and its epic.
   - An old address keeps its anchor and opens the column that holds it: `parts` the task, `changes` and `diff` the
     diff of the part that claims the worktree.

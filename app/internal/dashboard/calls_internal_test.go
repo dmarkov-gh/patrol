@@ -41,6 +41,8 @@ func TestCallsFilters(t *testing.T) {
 		(5, 500, 'chat-agent-coder', 'git log', 'allow', '', 'interrupted', 5, 'git', 'lane'),
 		(6, 600, '', 'old', '', '', 'background', NULL, '', '')`)
 
+	callExec(t, db, `INSERT INTO db_query (id, target, session, sql, at, status, call_id) VALUES (9, 'pg', 'chat-1', 'select 1', 300, 'ok', 3)`)
+
 	l := CallLog{DB: db}
 
 	for name, c := range map[string]struct {
@@ -106,12 +108,12 @@ func checkCallRows(t *testing.T, l CallLog) {
 
 	for i, want := range []*web.CallRow{
 		{ID: 4, Who: "planner", Status: "denied", Task: "DEMO-1"},
-		{ID: 3, Who: "chat", Status: "unknown", Task: "DEMO-1"},
+		{ID: 3, Who: "chat", Status: "unknown", Task: "DEMO-1", Query: 9},
 		{ID: 2, Who: "coder", Status: "failed", Item: 8, ItemKind: "part", Task: "DEMO-1"},
 		{ID: 1, Who: "coder", Status: "ok", Item: 7, ItemKind: "issue"},
 	} {
 		r := next.Entries[i]
-		if got := (web.CallRow{ID: r.ID, Who: r.Who, Status: r.Status, Item: r.Item, ItemKind: r.ItemKind, Task: r.Task}); got != *want {
+		if got := (web.CallRow{ID: r.ID, Who: r.Who, Status: r.Status, Item: r.Item, ItemKind: r.ItemKind, Task: r.Task, Query: r.Query}); got != *want {
 			t.Errorf("row %+v, want %+v", got, *want)
 		}
 

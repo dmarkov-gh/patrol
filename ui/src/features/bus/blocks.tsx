@@ -218,11 +218,12 @@ export function QuestionAnswer({
                 cmd=""
                 label={<span className="min-w-0 truncate">{o.label}</span>}
                 title={locked ?? (needs ? 'Type a text first' : o.label)}
-                className="max-w-full min-w-0"
+                className="max-w-full min-w-0 phone:h-auto phone:py-2"
                 busy={held}
                 inert={!!locked || needs}
                 confirm={confirm}
                 tone={confirm && o.action === 'drop' ? 'fail' : undefined}
+                safe={o.action !== 'drop'}
                 onPress={() => void go(o.key)}
                 local
               />

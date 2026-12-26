@@ -13,16 +13,20 @@ import type { PlannerAsk, TaskDetail, Tone } from '../../lib/types'
 export const MOVE_ANCHOR = 'task-move'
 
 // `write`: the option needs a text first, so it goes to the field. `off`: why it cannot be chosen now; `loading`: only
-// until its data arrives. `textless`: the card's draft does not go with it.
+// until its data arrives. `textless`: the card's draft does not go with it. `leads`: it answers nothing and opens where
+// to choose, under this letter of the desk. `first`: the menu opens on it.
 export type AskChoice = {
   key: string
   label: string
   confirm?: string
   tone?: Tone
+  safe?: boolean
   write?: boolean
   off?: string
   loading?: boolean
   textless?: boolean
+  leads?: string
+  first?: boolean
   press: () => void
 }
 
@@ -156,7 +160,11 @@ export function PlannerQuestion({
         label={<span className={clsx('min-w-0', sheet ? 'text-left break-words' : 'truncate')}>{o.label}</span>}
         title={locked ?? o.label}
         size={onWrite ? 'sm' : 'md'}
-        className={sheet ? '!h-auto min-h-11 w-full min-w-0 py-2 !whitespace-normal' : 'max-w-full min-w-0'}
+        className={
+          sheet
+            ? '!h-auto min-h-11 w-full min-w-0 py-2 !whitespace-normal'
+            : 'max-w-full min-w-0 phone:h-auto phone:py-2'
+        }
         busy={hold.held || d?.busy}
         inert={!!locked}
         onPress={() => (d ? submit(d, o.key) : void press(o.key))}

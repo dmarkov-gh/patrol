@@ -17,6 +17,8 @@ part, and its work starts now. Create nothing in Jira before step 3's answer.
    unclosed issues (a Jira MCP search, `text ~ "<words>" AND statusCategory != Done`). Skip what the chat already
    established, and what a `_work/tasks/research/<slug>/report.md` the user names holds: read it instead. Collect where
    the problem lives, the evidence, the repos it touches. A likely duplicate → ask whether to start it instead.
+   Every Explore call passes `model: "sonnet"` and follows the breadth and reading budget of the Explore bullet in
+   `.claude/skills/task-start/SKILL.md` While working.
 2. **Draft**, through the `editor` agent (`CLAUDE.md` Text for people), handing it the facts as English bullets, never
    a text drafted in the target language:
    - summary and description in the shape `/task-start` `jira.md` gives, the summary under ~70 chars; the description

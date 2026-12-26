@@ -91,7 +91,8 @@ export const useWidth = () => {
   return useContext(PanelContext) ? Math.min(w, NARROW_AT) : w
 }
 
-export const routePath = (route: string[]) => route.map(encodeURIComponent).join('/')
+// The server's route shapes refuse a bare `*`, which encodeURIComponent leaves.
+export const routePath = (route: string[]) => route.map(s => encodeURIComponent(s).replaceAll('*', '%2A')).join('/')
 
 // The tab the switch to Bridge opens.
 export const isBridgeTab = () => new URLSearchParams(location.search).has('bridge')

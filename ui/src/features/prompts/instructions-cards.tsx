@@ -34,6 +34,24 @@ export function instructionsBrief(list: InstructionRow[], use: InstructionUse[])
   }
 }
 
+// What waits for the user by its kind, the task offers first; with no instruction waiting, how many are off.
+export function instructionLead(offers: number, list: InstructionRow[]): ReactNode[] {
+  const kinds = new Map<string, number>()
+  for (const w of list) {
+    const word = instructionWaiting(w)
+    if (word) kinds.set(word, (kinds.get(word) ?? 0) + 1)
+  }
+  const waits = [...kinds].sort(([a], [b]) => a.localeCompare(b))
+  const off = kinds.size ? 0 : list.filter(w => w.state === 'off').length
+  if (offers) waits.unshift(['to start', offers])
+  const lead: ReactNode[] = waits.map(([word, n]) => (
+    <ToneText key={word} tone="you">
+      {n} {word}
+    </ToneText>
+  ))
+  return off ? [...lead, `${off} off`] : lead
+}
+
 // Patrol's nav row, at the first instruction waiting for the user: total, waiting, agents over the limit.
 export function InstructionsRow({ list, use }: { list: InstructionRow[]; use: InstructionUse[] }) {
   const { note, anchor } = instructionsBrief(list, use)

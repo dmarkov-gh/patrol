@@ -42,6 +42,7 @@ func Row() sdk.Entry {
 		Scripts: []sdk.Script{
 			{Name: "stuck", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 			{Name: "health", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
+			{Name: "load", Every: 24 * time.Hour, Timeout: time.Minute},
 		},
 		Deep:  168 * time.Hour,
 		Route: Name,
@@ -98,8 +99,6 @@ type Reviews struct {
 // New is the module over h.
 func New(h Host, c Config) *Reviews { return &Reviews{h: h, c: c} }
 
-func job(spec *sdk.JobSpec) sdk.Job { return sdk.Job{JobSpec: *spec} }
-
 // Declaration is the module with no run bound.
 func Declaration() sdk.Module {
 	id, ids := sdk.Field("id", sdk.ArgID), sdk.Field("ids", sdk.ArgIDs)
@@ -122,15 +121,15 @@ func Declaration() sdk.Module {
 
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Jobs: []sdk.Job{
-			job(&sdk.JobSpec{ID: sdk.JobReviewMRs, Rank: 70, Class: sdk.JobClassNetwork,
+			{ID: sdk.JobReviewMRs, Rank: 70, Class: sdk.JobClassNetwork,
 				Every: 15 * time.Minute, Timeout: 30 * time.Second, Busy: 5 * time.Minute,
 				Label:   "Reviews",
 				Service: sdk.ServiceGitLab, Slot: sdk.SlotReviews, Refresh: true,
-				Does: []string{"files MRs to review", "settles gone ones", "forwards authors' replies"}}),
-			job(&sdk.JobSpec{ID: JobReviewPrune, Rank: 170, Class: sdk.JobClassLocal,
+				Does: []string{"files MRs to review", "settles gone ones", "forwards authors' replies"}},
+			{ID: JobReviewPrune, Rank: 170, Class: sdk.JobClassLocal,
 				Every: 10 * time.Minute, Timeout: 30 * time.Second,
 				Label: "Review prune",
-				Does:  []string{"prunes settled reviews", "removes their item dirs"}}),
+				Does:  []string{"prunes settled reviews", "removes their item dirs"}},
 		},
 		Reclaim: []sdk.Reclaim{{Class: classReviews, What: "settled reviews with their rows and item dirs", Settled: true,
 			Owns: sdk.Owned{Tables: []string{"item"}, Entries: []string{"shared/items"}}}},

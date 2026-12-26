@@ -341,7 +341,7 @@ func scopeStep(role string, env *Env) {
 	}
 }
 
-// roleMatcher refuses what stepMayRun refuses and notes a refused call that held an expanding argument.
+// roleMatcher refuses what stepMayRun refuses and notes a refused `preview serve` or call with an expanding argument.
 func roleMatcher(role string, env *Env) *matcher {
 	m := strictFor(nil, env)
 	m.fn = func(args []string) bool {
@@ -353,6 +353,7 @@ func roleMatcher(role string, env *Env) *matcher {
 		}
 
 		m.expandArg = m.expandArg || refused && slices.Contains(words, unknownArg)
+		m.previewServe = m.previewServe || refused && len(words) > 1 && words[0] == wordPreview && words[1] == "serve"
 
 		return refused
 	}
@@ -370,7 +371,14 @@ func stepRefusal(m *matcher, tb *roles.Table, role, worktree string) string {
 		return wrappedPatrolMsg
 	}
 
-	return verbOrOpaque(m, stepVerbMsg(tb, role, worktree))
+	msg := stepVerbMsg(tb, role, worktree)
+	// only a part step has a worktree here, and its repo is not patrol's
+	if m.previewServe && role == agentCoder && worktree == "" {
+		msg = strings.TrimSuffix(msg, guide) + "; for a page of your worktree start `make -C W preview-lane ADDR=…` " +
+			"in the background, ADDR from `scripts/patrol cmux repl url`" + guide
+	}
+
+	return verbOrOpaque(m, msg)
 }
 
 const devkubeWriteMsg = "patrol policy: a test step edits only files its worktree tracks and writes new .sql and .php " +
@@ -1592,8 +1600,9 @@ type matcher struct {
 
 	unparsed bool // the call fn reads, or one around it, is split Complex, so its `--help` may be no word of it
 
-	expandArg bool // set when a refused call held an expanding argument
-	wrapped   bool // set when the refused call is an unknown command around a patrol path
+	expandArg    bool // set when a refused call held an expanding argument
+	wrapped      bool // set when the refused call is an unknown command around a patrol path
+	previewServe bool // set when a refused call's words start `preview serve`
 }
 
 func strictFor(fn func([]string) bool, env *Env) *matcher {

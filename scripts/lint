@@ -14,6 +14,8 @@ done
 (( ! bad )) || exit 1
 # cgo output in the shared cache keeps the absolute path of the worktree that built it
 export GOWORK=off GOFLAGS=-trimpath CGO_ENABLED=0
+# a malformed GOMEMLIMIT kills a Go program
+if [[ ${PATROL_MEMORY_GIB-} == <1-> ]]; then export GOMEMLIMIT=${PATROL_MEMORY_GIB}GiB; fi
 lint=(go tool -modfile=../tools/go.mod golangci-lint run ${PATROL_CPUS:+--concurrency=$PATROL_CPUS})
 run=($lint "$@")
 if [[ ${*:-./...} == ./... ]]; then

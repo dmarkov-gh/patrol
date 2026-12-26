@@ -116,6 +116,68 @@ func TestNotifyAfterAMinuteOnce(t *testing.T) {
 	wantPushEvent(t, rig, pushSent, 2)
 }
 
+func TestNotifyHeld(t *testing.T) {
+	t.Parallel()
+
+	rig := newPushRig(t)
+	rig.subscribed(t, pushEndpoint)
+
+	since := rig.now().Add(-notifyAfter)
+	sent, held := rig.ask(t, 1, since), rig.ask(t, 2, since)
+	held.Held = true
+
+	badge := func(want string) {
+		t.Helper()
+
+		var got struct {
+			Notification map[string]string `json:"notification"`
+		}
+		if err := json.Unmarshal(rig.apple.lastMessage(t), &got); err != nil {
+			t.Fatal(err)
+		}
+
+		if got.Notification["app_badge"] != want {
+			t.Errorf("badge %q, want %q", got.Notification["app_badge"], want)
+		}
+	}
+
+	if n := rig.notifyRows(t, false, sent, held); n != 1 {
+		t.Fatalf("with a held row: %d pushes", n)
+	}
+
+	badge("1")
+	rig.clock.add(issuesGap)
+
+	if n := rig.notifyRows(t, false, sent, held); n != 0 {
+		t.Errorf("still held: %d pushes", n)
+	}
+
+	held.Held = false
+
+	if n := rig.notifyRows(t, false, sent, held); n != 1 {
+		t.Fatalf("no longer held: %d pushes", n)
+	}
+
+	badge("2")
+
+	if marked := rig.count(t, `SELECT count(*) FROM remote_push_row`); marked != 2 {
+		t.Errorf("marked %d rows", marked)
+	}
+
+	for want, r := range map[string]Row{
+		groupTasks: {Kind: "instruction", Offer: true},
+		"":         {Kind: "instruction"},
+	} {
+		if got := r.Feature(); got != want {
+			t.Errorf("%+v: feature %q, want %q", r, got, want)
+		}
+	}
+
+	if got := (&Row{Kind: "proposal", ItemKind: itemIssue}).Feature(); got != "" {
+		t.Errorf("a proposal: feature %q", got)
+	}
+}
+
 func TestNotifyGap(t *testing.T) {
 	t.Parallel()
 

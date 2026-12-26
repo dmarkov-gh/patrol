@@ -42,10 +42,12 @@ var (
 )
 
 type (
-	// route reaches a target's Postgres while one query runs; why is the tunnel's last words, "" with none.
+	// route reaches a target's Postgres; why is the tunnel's last words, "" with none, and done closes when its process
+	// ends, nil with no tunnel.
 	route struct {
 		dial pgconn.DialFunc
 		why  func() string
+		done <-chan struct{}
 	}
 
 	// child is a tunnel process in its own group.
@@ -219,7 +221,7 @@ func writeRecord(file string, pid int) {
 }
 
 func (c *child) route(dial pgconn.DialFunc) *route {
-	return &route{dial: dial, why: c.errs.lastLine}
+	return &route{dial: dial, why: c.errs.lastLine, done: c.done}
 }
 
 // await returns once ready holds, or fails when the child exits or ctx ends first.

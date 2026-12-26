@@ -239,8 +239,17 @@ func echoes(e *journal.Event, comments []tracker.Comment) bool {
 
 // shown tells a feed event the page draws a line for: an issue's groom and result are blocks of their own.
 func shown(v *tracker.ItemView, e *journal.Event) bool {
-	if e.Kind == tracker.EventComment {
+	switch e.Kind {
+	case tracker.EventComment:
 		return false
+	case tracker.EventDeputyVerdict:
+		return payloadWord(payloadOf(e), "state") == "asked"
+	case tracker.EventDeputyTold:
+		p := payloadOf(e)
+		outcome, ask := payloadWord(p, "outcome"), payloadWord(p, "ask")
+
+		return payloadWord(p, "act") == tracker.ToldAnswer && (outcome == tracker.ToldLeft || outcome == tracker.ToldHeld) &&
+			ask != "" && ask != "0" && payloadWord(p, "why") != tracker.WhyTaken
 	}
 
 	if v.Kind == tracker.KindIssue {
@@ -264,7 +273,7 @@ func IssueBanter(
 	v *tracker.ItemView, groom, result []tracker.DocVersion, before string, window int, asleep ...string,
 ) (*BanterPage, error) {
 	up := uploadsOf(v)
-	all := slices.Concat(commentEntries(v, up), askEntries(v, up), actionEntries(v), workEntries(v, asleep),
+	all := slices.Concat(commentEntries(v, up), askEntries(v, up), actionEntries(v, up), workEntries(v, asleep),
 		docEntries(groom, result))
 
 	p, err := pageOf(slices.Clone(all), len(all), before, true, window)
@@ -307,7 +316,7 @@ func askEntries(v *tracker.ItemView, up map[int64][]tracker.Artifact) (out []Ban
 }
 
 // actionEntries are each settled action asked of the user and its answer.
-func actionEntries(v *tracker.ItemView) (out []BanterEntry) {
+func actionEntries(v *tracker.ItemView, up map[int64][]tracker.Artifact) (out []BanterEntry) {
 	for i := range v.Actions {
 		a := &v.Actions[i]
 		if !tracker.SettledUserAction(a) {
@@ -316,7 +325,7 @@ func actionEntries(v *tracker.ItemView) (out []BanterEntry) {
 
 		asked, replied := entryOf(BanterAction, a.ID, a.At), entryOf(BanterActionReply, a.ID, a.AnsweredAt)
 		asked.Action, replied.Action = a, a
-		asked.Row, replied.Row = askedRow(v.Kind, a.ID, a.At, a.Text, nil), actionAnswerRow(a)
+		asked.Row, replied.Row = askedRow(v.Kind, a.ID, a.At, a.Text, nil), actionAnswerRow(a, up)
 		out = append(out, asked, replied)
 	}
 

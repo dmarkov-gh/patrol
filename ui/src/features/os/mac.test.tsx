@@ -16,6 +16,17 @@ afterEach(() => {
 
 const UNTIL = new Date(2026, 11, 19, 18, 40).getTime() / 1000
 
+const NOW = Math.floor(Date.now() / 1000)
+const cmux = {
+  pid: 700,
+  process: 'cmux',
+  name: 'cmux Keep Mac Awake',
+  kinds: ['PreventUserIdleSystemSleep'],
+  since: NOW - 2152,
+  cause: 'cmux',
+}
+const shown = { pid: 5, process: 'player', kinds: ['PreventUserIdleDisplaySleep'], since: NOW - 90 }
+
 const button = (name: string) =>
   screen.getByRole('button', { name: new RegExp('^' + name.replace('+', '\\+') + '\\s*(selected)?$') })
 
@@ -33,9 +44,67 @@ describe('Mac', () => {
   })
 
   it('reads an unlocked Mac with its screen on and no mode', () => {
-    const { container } = render(<Mac view={{}} waits={[]} />)
+    const { container } = render(<Mac view={{ at: NOW }} waits={[]} />)
     expect(container.querySelector('[data-state]')?.textContent).toBe('Unlocked · screen on')
     expect(container.querySelector('[data-mode]')?.textContent).toBe('Mac sleeps as usual')
+    expect(screen.queryByRole('list')).toBeNull()
+  })
+
+  it.each<[string, AwakeView | undefined, string]>([
+    ['a system holder', { at: NOW, holders: [cmux] }, 'Mac is kept awake'],
+    ['a display holder', { at: NOW, holders: [shown] }, 'Screen is kept on'],
+    ['a failed read', { at: NOW, error: 'pmset: not found' }, 'Awake mode off'],
+    ['no reading', undefined, 'Awake mode off'],
+  ])('does not say the Mac sleeps with %s', (_, view, line) => {
+    const { container } = render(<Mac view={view} waits={[]} />)
+    expect(container.querySelector('[data-mode]')?.textContent).toBe(line)
+    expect(container.textContent).toContain(view?.error ?? line)
+    expect(container.textContent.includes('no reading yet')).toBe(!view)
+  })
+
+  it('gives each cause one row with its age', () => {
+    const holders = [
+      cmux,
+      { ...cmux, pid: 7, process: 'caffeinate', name: 'tool', cause: undefined, for: 'rsync' },
+      { ...cmux, pid: 8, process: 'caffeinate', name: 'tool', cause: undefined },
+      { ...cmux, pid: 9, process: 'sharingd', name: 'Handoff', cause: undefined },
+      { ...shown, cause: 'mode' },
+    ]
+    render(<Mac view={{ at: NOW, holders }} waits={[]} />)
+    const rows = screen.getAllByRole('button', { expanded: false }).map(b => b.textContent)
+    expect(rows).toEqual([
+      'cmux Keep Mac Awake button · idle sleep35m',
+      'caffeinate for rsync · idle sleep35m',
+      'caffeinate, unrecognised · idle sleep35m',
+      'sharingd · Handoff · idle sleep35m',
+      'Your Awake mode · display sleep1m',
+    ])
+  })
+
+  it("folds patrol's holders into one row that opens to each process", () => {
+    const patrol = { ...cmux, process: 'caffeinate', name: 'tool', cause: 'patrol' }
+    const holders = [
+      { ...patrol, pid: 11 },
+      { ...patrol, pid: 12, kinds: ['PreventUserIdleDisplaySleep'], since: NOW - 7200 },
+    ]
+    const { container } = render(<Mac view={{ at: NOW, holders }} waits={[]} />)
+    const row = screen.getByRole('button', { expanded: false })
+    expect(row.textContent).toBe("patrol's work · 2 · idle sleep · display sleep2h")
+    fireEvent.click(row)
+    const list = container.querySelector('ul ul')?.textContent ?? ''
+    expect(list).toContain('pid 11 · caffeinate · idle sleep')
+    expect(list).toContain('pid 12 · caffeinate · display sleep')
+  })
+
+  it('shows the first ten processes of a cause, then the rest', () => {
+    const holders = Array.from({ length: 12 }, (_, i) => ({ ...cmux, pid: 100 + i, cause: 'patrol' }))
+    const { container } = render(<Mac view={{ at: NOW, holders }} waits={[]} />)
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+    const list = () => container.querySelector('ul ul')?.textContent ?? ''
+    expect(list()).toContain('pid 109')
+    expect(list()).not.toContain('pid 110')
+    fireEvent.click(screen.getByRole('button', { name: 'Show more 2' }))
+    expect(list()).toContain('pid 111')
   })
 
   it('sends the picked mode with the picked hours', async () => {

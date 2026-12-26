@@ -1,7 +1,16 @@
 import type { ReactNode } from 'react'
 
 import clsx from 'clsx'
-import { createContext, createElement, useContext, useEffect, useEffectEvent, useLayoutEffect, useState } from 'react'
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import { overlayOpen, TOGGLE, typingIn, visible } from '../app/hooks'
 import { noAction } from '../app/key-echo'
@@ -95,14 +104,77 @@ function owned(el: Element | null, code: string) {
 export const FOCUSABLE =
   'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary'
 
+// What a record walks: a track's steps too, spans with no tag of `FOCUSABLE`.
+const STOPS = `${FOCUSABLE}, [data-track] [role="button"]`
+
 // What the desk does on a focused record row. `ask`: the question of the record's ask book Enter opens; `acts`: Enter
 // runs the desk's main one, Space lists them first; `enter` runs instead of both, `label` names it in the footer.
 export type RecordRow = { ask?: string; acts?: MenuItem[]; enter?: () => void; label?: string }
 
-export type RecordRowsApi = { set: (el: HTMLElement, row: RecordRow) => void }
+export type RecordRowsApi = { set: (el: HTMLElement, row: RecordRow) => void; turn: () => void }
 
 // Only a desk's record provides it: anywhere else a row draws no mark and takes no focus.
 export const DeskRecordRows = createContext<RecordRowsApi | null>(null)
+
+// An open form or column in a desk's record: `close` is its Close or Cancel, `to` where Esc leads with nothing changed.
+// `row`: the record row `x` acts on while the focus is elsewhere in the level.
+export type DeskLevel = {
+  close: () => void
+  changed: boolean
+  to: 'row' | 'back' | 'close capture' | 'close record'
+  row?: () => HTMLElement | undefined
+}
+
+// Sent to a level's focused control on Esc; a list it holds open cancels it and closes.
+export const DESK_POPUP = 'desk-popup-close'
+
+const LEVEL = '[data-desk-level]'
+const levels = new WeakMap<Element, DeskLevel & { from?: Element }>()
+
+// The props of the element that holds an open form; none outside a desk's record.
+export function useDeskLevel(level?: DeskLevel) {
+  const rows = useContext(DeskRecordRows)
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || !level) return
+    const was = levels.get(el)
+    levels.set(el, { ...level, from: was?.from })
+    if (was?.changed !== level.changed) rows?.turn()
+  })
+  return rows && level ? { ref, 'data-desk-level': '' } : {}
+}
+
+// The level holding `el`, with what Esc and ↑ do from it; a changed one closes only from its `data-desk-close`.
+export function deskLevelOf(el: Element | null) {
+  const box = el?.closest(LEVEL)
+  const at = box && levels.get(box)
+  if (!box || !at) return
+  const button = box.querySelector<HTMLElement>('[data-desk-close]')
+  const on = el === button
+  const focus = (to?: Element | null) => to instanceof HTMLElement && to.focus({ preventScroll: true })
+  const word = on ? 'delete changes' : 'close'
+  return {
+    row: at.row,
+    escape() {
+      if (el && !el.dispatchEvent(new CustomEvent(DESK_POPUP, { cancelable: true }))) return
+      focus(el)
+      if (!at.changed || on || !button) return at.close()
+      at.from = el ?? undefined
+      focus(button)
+    },
+    up() {
+      if (!on || !at.changed) return false
+      focus(at.from && box.contains(at.from) ? at.from : box.querySelector('textarea, input:not([type="checkbox"])'))
+      return true
+    },
+    hint: () => ({
+      esc: at.changed ? word : at.to,
+      up: at.changed && on,
+      field: !!el?.matches('textarea, input:not([type="checkbox"])'),
+    }),
+  }
+}
 
 const NO_ROW: RecordRow = {}
 
@@ -146,17 +218,22 @@ export function recordRowOf(el: Element | null): HTMLElement | undefined {
   return row
 }
 
-const controlsOf = (row: HTMLElement) => visible(FOCUSABLE, row).filter(el => !el.closest(SKIP))
+const controlsOf = (row: HTMLElement) => visible(STOPS, row).filter(el => !el.closest(SKIP))
 
-// The rows of a record and its controls outside them; of a `data-desk-skip` box only the picked main action.
-const stopsOf = (detail: HTMLElement) =>
-  visible(`${ROW}, ${FOCUSABLE}`, detail).filter(
-    el => (!el.closest(SKIP) || el.matches(DESK_MAIN)) && (recordRowOf(el) ?? el) === el,
-  )
+// A control in a `data-desk-skip` box of a record's head; never one in a pane's top bar.
+const isHead = (el: Element) => !!el.parentElement?.closest(SKIP) && !recordRowOf(el) && !el.closest('[data-desk-tabs]')
 
-// Where the focus enters a record; none at a text field and at a control below the sight of its scrolling body.
+// The rows of a record and its controls outside them; of a `data-desk-skip` box only the picked main action, and with
+// `heads` every head control not `aria-hidden`.
+const stopsOf = (detail: HTMLElement, heads?: boolean) =>
+  visible(`${ROW}, ${STOPS}`, detail).filter(el => {
+    const head = heads && isHead(el) && !el.matches('[aria-hidden="true"]')
+    return (!el.closest(SKIP) || el.matches(DESK_MAIN) || head) && (recordRowOf(el) ?? el) === el
+  })
+
+// Where the focus enters a record; never at `data-desk-aside`, a text field or a control below its body's sight.
 export function firstStop(detail: HTMLElement): HTMLElement | undefined {
-  const first = stopsOf(detail).at(0)
+  const first = stopsOf(detail).find(el => !el.matches('[data-desk-aside]'))
   if (!first || isText(first)) return
   const body = !first.matches(ROW) && first.closest('[data-desk-body]')
   if (body && first.getBoundingClientRect().bottom > body.getBoundingClientRect().bottom) return
@@ -204,7 +281,8 @@ function stopAt(detail: HTMLElement, active: HTMLElement, code: string): HTMLEle
     if (own || code === 'ArrowLeft') return own ?? row
   }
   const from = row ?? active
-  const stops = stopsOf(detail).filter(el => el !== from)
+  const heads = code === 'ArrowUp' || code === 'ArrowDown' || isHead(active)
+  const stops = stopsOf(detail, heads).filter(el => el !== from)
   const body = active.closest(BODY)
   const pools = body
     ? [stops.filter(el => body.contains(el)), stops.filter(el => !body.contains(el) && !scrolledOut(el, code))]
@@ -306,6 +384,9 @@ function passes(el: Element | null, code: string) {
   return el.selectionStart === edge && el.selectionEnd === edge
 }
 
+// A track's step with its card open: Esc there is the card's.
+export const onOpenStep = (el: Element | null) => !!el?.closest('[data-track] [aria-describedby]')
+
 // The desk's keys while `on`: caught before the page's own, silent over an open dialog or menu, with ⌘, ⌃ or ⌥ and in a
 // field, save the keys a record's field has no use for. `late` keys run after every desk's.
 export function useDeskKeys(keys: DeskKey[], on: boolean, late = false) {
@@ -314,6 +395,7 @@ export function useDeskKeys(keys: DeskKey[], on: boolean, late = false) {
     const el = e.target instanceof Element ? e.target : null
     if ((typingIn(el) && !passes(el, e.code)) || overlayOpen()) return
     if (owned(el, e.code) || (late && !keys.some(k => k.code === e.code))) return
+    if (e.code === 'Escape' && onOpenStep(el)) return
     // A held Enter never confirms what its first press armed, on a focused button too.
     if (e.repeat && ENTERS.has(e.code)) return e.preventDefault()
     if (keys.some(k => k.code === 'Enter') && pressToggle(e)) return

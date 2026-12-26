@@ -98,6 +98,7 @@ The tasks feature works on your Jira tasks of one project; `jira.statuses` names
    from the templates in `local.example/`, and `_work/` and `.run/`, builds HEAD into `bin/patrol`, which takes a while
    the first time, migrates the database and runs patrol. Having just seeded `config.yml`, it stops before the build.
    Only `scripts/start` and a reload build `bin/patrol`; `scripts/patrol COMMAND` runs it and never builds.
+   On a small Mac `scripts/start` says so, and once patrol runs its agents propose lighter settings in Your move.
 2. In `config.yml` uncomment and set at least:
    - `app.paths.repos` — the dir holding your repos
    - `jira` — `site`, `project`, `email_cmd` and `token_cmd` (argv lists that print the account email and an

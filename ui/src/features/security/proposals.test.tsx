@@ -98,14 +98,15 @@ describe('proposals', () => {
     await ask(prop(), 'Confirm: Reject config.yml?')
   })
 
-  it('turns Apply off on a refused recommendation and says why', () => {
-    const p = prop({ setting, error: 'would also change x' })
+  it('turns Apply off on a refused recommendation and says why, over what the setting means', () => {
+    const p = prop({ setting: { ...setting, doc: 'the shared slots' }, error: 'would also change x' })
     render(
       <>
         <SettingAdvice p={p} />
         <ProposalActions p={p} />
       </>,
     )
+    expect(screen.getByText('the shared slots').closest('.t-claude')).toBeNull()
     expect(screen.getByRole('alert').textContent).toContain('would also change x')
     expect(screen.getByRole('button', { name: 'Apply' }).getAttribute('aria-disabled')).toBe('true')
   })

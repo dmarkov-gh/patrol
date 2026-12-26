@@ -51,7 +51,7 @@ func Rules() []Rule {
 	return []Rule{
 		{RuleNeedsYou, fmt.Sprintf("%d equal reasons on an item", times), needsYouAgain},
 		{RuleSameInput, "2 rounds in a row on one tree and brief", sameInput},
-		{RuleRetried, fmt.Sprintf("%d retries of a step", times), retriedTwice},
+		{RuleRetried, fmt.Sprintf("%d retries of a failed step", times), retriedTwice},
 		{RuleAllWait, idle, allWait},
 		{RuleIdle, idle, nothingRuns},
 		{RuleFigures, fmt.Sprintf("%.1f× the median of the weeks before and above each", overUsual), offFigures},

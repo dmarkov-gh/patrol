@@ -3,6 +3,7 @@ import { Suspense, type ReactNode } from 'react'
 
 import {
   AskRow,
+  BOARD_ID,
   busyStep,
   closedCards,
   ColAuthor,
@@ -45,6 +46,7 @@ import {
   sessionCritter,
   shortRepo,
   DeskSkeleton,
+  usePanel,
   Spot,
   spotOf,
   StageLanes,
@@ -75,7 +77,7 @@ import { closedReviewLines, ReviewLine, useSeenOnOpen } from './settled'
 
 import type { Board, ItemView, SceneAct, SessionRow, Tone, UserAct } from '../../sdk'
 
-export const PREFIX = 'sq-board'
+export const PREFIX = BOARD_ID.reviews
 
 const cardTo = (c: ItemView) => href('reviews', String(c.id))
 
@@ -348,13 +350,21 @@ export function actLine(cards: ItemView[]) {
     .join(' · ')
 }
 
-export function Inspector({ view, q, setQ }: { view?: string; q: string; setQ: (q: string) => void }) {
+type InspectorProps = {
+  view?: string
+  q: string
+  setQ: (q: string) => void
+  path?: ReactNode // the review as columns under the hero, in Bridge
+}
+
+export function Inspector({ view, q, setQ, path }: InspectorProps) {
   const b = useBoardKey(pick, INSPECTOR_READS)
   const you = useUserAct(t => t === 'area:inspector')
   const next = useNextSpot(b, INSPECTOR)
+  const panel = usePanel()
   const groups = reviewGroups(b)
   if (view === 'board' || view === 'auto') return <InspectorBoard />
-  if (view === 'banter') return <LeaderBanterPage role={INSPECTOR} />
+  if (view === 'banter' && panel) return <LeaderBanterPage role={INSPECTOR} />
   const cards = reviewCards(b)
   const lanes = reviewLanes(b)
   const word = leaderWord(b, leaderOf(b, INSPECTOR), runningReviews(cards).length)
@@ -392,18 +402,13 @@ export function Inspector({ view, q, setQ }: { view?: string; q: string; setQ: (
                 refText={mrRef(c)}
                 text={[shortRepo(c.repo), findingCounts(c) || 'findings'].join(' · ') + ' to pick and post'}
                 to={['reviews', String(c.id)]}
-                desk={{ page: 'reviews', of: String(c.id) }}
                 verb="Pick"
               />
             ))
           }
         />
       }
-      desk={
-        <Suspense fallback={<DeskSkeleton />}>
-          <LazyReviewDesk q={q} setQ={setQ} />
-        </Suspense>
-      }
+      desk={<Suspense fallback={<DeskSkeleton />}>{path ?? <LazyReviewDesk q={q} setQ={setQ} />}</Suspense>}
     >
       <Rules />
     </LeaderPage>

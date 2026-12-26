@@ -388,7 +388,7 @@ func (p *Patrol) inspectorBrief(ctx context.Context) *areabrief.LeaderBrief {
 			return err
 		}
 
-		b.WriteString(leader.IntakeBrief(p.intake().On(ctx, leader.Inspector), "reviews.slots", p.cfg.Leaders.Inspector.Slots))
+		b.WriteString(leader.IntakeBrief(p.intake().On(ctx, leader.Inspector), "reviews.slots", p.reviewSlots()))
 		leader.BriefRules(b, rules, items)
 		leader.BriefReviews(b, items, p.held())
 

@@ -79,9 +79,9 @@ function treesText(f: RepoFact): string {
   return f.no_checkout ? '' : 'no worktrees'
 }
 
-function RepoLine({ f, mrs }: { f: RepoFact; mrs: number }) {
-  const panel = usePanel()
+export function RepoLineBody({ f, b }: { f: RepoFact; b: Board }) {
   const sync = syncOf(f)
+  const mrs = Object.values(repoWork(b, f.repo)).reduce((n, l) => n + l.length, 0)
   const line = [
     f.kind || '—',
     branchText(f),
@@ -89,6 +89,23 @@ function RepoLine({ f, mrs }: { f: RepoFact; mrs: number }) {
     mrs ? plural(mrs, 'MR') : '',
     emptyEntry(f) ? 'no facts' : '',
   ].filter(Boolean)
+  return (
+    <>
+      <FolderGit2 className="size-4 flex-none text-mute" />
+      <span className="min-w-0 flex-1">
+        <span title={f.repo} className="block truncate font-mono text-14">
+          {f.repo}
+        </span>
+        <span className="block text-12 break-words text-mute">{line.join(' · ')}</span>
+      </span>
+      <Tag tone={syncTone(sync)}>{sync}</Tag>
+      <ChevronRight className="size-3.5 flex-none text-faint" />
+    </>
+  )
+}
+
+function RepoLine({ f, b }: { f: RepoFact; b: Board }) {
+  const panel = usePanel()
   return (
     <a
       data-list-row
@@ -98,13 +115,7 @@ function RepoLine({ f, mrs }: { f: RepoFact; mrs: number }) {
         panel ? 'gap-2 px-3 py-2' : 'gap-3 px-4 py-2.5',
       )}
     >
-      <FolderGit2 className="size-4 flex-none text-mute" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-mono text-14">{f.repo}</span>
-        <span className="block text-12 break-words text-mute">{line.join(' · ')}</span>
-      </span>
-      <Tag tone={syncTone(sync)}>{sync}</Tag>
-      <ChevronRight className="size-3.5 flex-none text-faint" />
+      <RepoLineBody f={f} b={b} />
     </a>
   )
 }
@@ -124,59 +135,109 @@ const matchText = (f: RepoFact, q: string) => {
   return !needle || [f.repo, ...f.tags].some(s => s.toLowerCase().includes(needle))
 }
 
+// The persisted Sync and Kind picks, which the page and the list column share.
+export function useRepoFilters() {
+  const [sync, setSync] = usePersistent<string>('patrol:repos:sync', ALL)
+  const [kind, setKind] = usePersistent<string>('patrol:repos:kind', ALL)
+  return { sync, setSync, kind, setKind }
+}
+
+export type RepoFilter = {
+  name: string
+  value: string
+  set: (v: string) => void
+  options: [value: string, label: string, count: number][]
+}
+
+export const filterItems = ({ value, set, options }: RepoFilter) =>
+  options.map(([v, label, n]) => ({
+    label: `${label} ${n}`,
+    checked: value === v,
+    radio: true,
+    onSelect: () => set(v),
+  }))
+
+export const RepoFilterMenu = ({ filter }: { filter: RepoFilter }) => (
+  <Menu
+    title={filter.name}
+    labelled
+    align="start"
+    triggerClass={clsx(MENU_BTN, 'w-32')}
+    trigger={<MenuLabel name={filter.name} value={filter.options.find(o => o[0] === filter.value)?.[1] ?? 'All'} />}
+    items={filterItems(filter)}
+  />
+)
+
+// The repos the search and the filters leave, `keep` past the filters, with each filter's options.
+export function repoList(facts: RepoFact[], q: string, f: ReturnType<typeof useRepoFilters>, keep?: string) {
+  const pass = (x: RepoFact, skip?: string) =>
+    (skip === 'sync' || matchSync(x, f.sync)) && (skip === 'kind' || matchKind(x, f.kind)) && matchText(x, q)
+  const shown = facts.filter(x => (x.repo === keep ? matchText(x, q) : pass(x)))
+  const kinds = [...new Set(facts.map(x => x.kind || NO_KIND))].sort()
+  const bySync: RepoFilter = {
+    name: 'Sync',
+    value: f.sync,
+    set: f.setSync,
+    options: [
+      [ALL, 'All', facts.filter(x => pass(x, 'sync')).length],
+      ...SYNCS.map((s): [string, string, number] => [
+        s,
+        s,
+        facts.filter(x => pass(x, 'sync') && matchSync(x, s)).length,
+      ]),
+    ],
+  }
+  const byKind: RepoFilter = {
+    name: 'Kind',
+    value: f.kind,
+    set: f.setKind,
+    options: [
+      [ALL, 'All', facts.filter(x => pass(x, 'kind')).length],
+      ...kinds.map((k): [string, string, number] => [
+        k,
+        k === NO_KIND ? '—' : k,
+        facts.filter(x => pass(x, 'kind') && matchKind(x, k)).length,
+      ]),
+    ],
+  }
+  return { shown, bySync, byKind }
+}
+
+export function RepoChips({ shown }: { shown: RepoFact[] }) {
+  const { error, check } = brief(shown)
+  return (
+    <HeadChips
+      items={[
+        error > 0 && (
+          <ToneText key="error" tone="fail">
+            {error} error
+          </ToneText>
+        ),
+        check > 0 && (
+          <ToneText key="check" tone="you">
+            {check} to check
+          </ToneText>
+        ),
+        `${shown.length} repos`,
+      ]}
+    />
+  )
+}
+
 export function ReposList() {
   const b = useBoard()
   const [q, setQ] = useState('')
-  const [sync, setSync] = usePersistent<string>('patrol:repos:sync', ALL)
-  const [kind, setKind] = usePersistent<string>('patrol:repos:kind', ALL)
+  const filters = useRepoFilters()
   const [more, setMore] = useState(false)
   const panel = usePanel()
   if (!b) return null
   const facts = b.repo_facts ?? []
-  const pass = (f: RepoFact, skip?: string) =>
-    (skip === 'sync' || matchSync(f, sync)) && (skip === 'kind' || matchKind(f, kind)) && matchText(f, q)
-  const shown = facts.filter(f => pass(f))
+  const { shown, bySync, byKind } = repoList(facts, q, filters)
   const visible = more ? shown : shown.slice(0, SHOWN)
-  const { error, check } = brief(shown)
-  const kinds = [...new Set(facts.map(f => f.kind || NO_KIND))].sort()
-  const menu = (name: string, value: string, set: (v: string) => void, options: [string, string, number][]) => (
-    <Menu
-      title={name}
-      labelled
-      align="start"
-      triggerClass={clsx(MENU_BTN, 'w-32')}
-      trigger={<MenuLabel name={name} value={options.find(o => o[0] === value)?.[1] ?? 'All'} />}
-      items={options.map(([v, label, n]) => ({
-        label: `${label} ${n}`,
-        checked: value === v,
-        radio: true,
-        onSelect: () => set(v),
-      }))}
-    />
-  )
   return (
     <div id="patrol-repos" className="flex min-w-0 flex-col">
       <div className={clsx(panel && 'px-3 pt-2')}>
-        <PageHead
-          title={pageLabel('list')}
-          meta={
-            <HeadChips
-              items={[
-                error > 0 && (
-                  <ToneText key="error" tone="fail">
-                    {error} error
-                  </ToneText>
-                ),
-                check > 0 && (
-                  <ToneText key="check" tone="you">
-                    {check} to check
-                  </ToneText>
-                ),
-                `${shown.length} repos`,
-              ]}
-            />
-          }
-        />
+        <PageHead title={pageLabel('list')} meta={<RepoChips shown={shown} />} />
       </div>
       <div className="flex min-w-0 flex-col gap-3">
         <div data-sub-block="Filters" className={clsx('flex min-w-0 flex-wrap items-center gap-2', panel && 'px-3')}>
@@ -192,26 +253,12 @@ export function ReposList() {
               className="h-7 w-full rounded-lg border border-line bg-panel pr-2 pl-8 text-body outline-none focus:border-accent/60"
             />
           </div>
-          {menu('Sync', sync, setSync, [
-            [ALL, 'All', facts.filter(f => pass(f, 'sync')).length],
-            ...SYNCS.map((s): [string, string, number] => [
-              s,
-              s,
-              facts.filter(f => pass(f, 'sync') && matchSync(f, s)).length,
-            ]),
-          ])}
-          {menu('Kind', kind, setKind, [
-            [ALL, 'All', facts.filter(f => pass(f, 'kind')).length],
-            ...kinds.map((k): [string, string, number] => [
-              k,
-              k === NO_KIND ? '—' : k,
-              facts.filter(f => pass(f, 'kind') && matchKind(f, k)).length,
-            ]),
-          ])}
+          <RepoFilterMenu filter={bySync} />
+          <RepoFilterMenu filter={byKind} />
         </div>
         <div data-sub-block="Repos" className={clsx('flex flex-col', !panel && 'card overflow-hidden')}>
           {visible.map(f => (
-            <RepoLine key={f.repo} f={f} mrs={Object.values(repoWork(b, f.repo)).reduce((n, l) => n + l.length, 0)} />
+            <RepoLine key={f.repo} f={f} b={b} />
           ))}
           {shown.length > visible.length && (
             <button

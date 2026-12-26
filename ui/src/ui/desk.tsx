@@ -2,19 +2,20 @@ import type { KeyboardEvent, ReactNode } from 'react'
 
 import clsx from 'clsx'
 import { Hand } from 'lucide-react'
+import { useReducedMotion } from 'motion/react'
 import { createContext, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 
-import { keyHintsOn, useKeptScroll } from '../app/hooks'
+import { composing, keyHintsOn, useKeptScroll } from '../app/hooks'
 import { run } from '../lib/api'
 import { match } from '../lib/board'
 import { fullPhone } from '../lib/entry'
-import { usePanel } from '../lib/route'
+import { usePanel, useWindowWidth } from '../lib/route'
 import { shownRows } from '../lib/rows'
-import { useAvailable } from '../lib/store'
+import { useAvailable, usePageClock } from '../lib/store'
 import { copyToClipboard } from './clipboard'
 import { armedTone, useArm } from './cmd'
-import { DeskRecordRows, FOCUSABLE } from './desk-keys'
+import { DeskRecordRows, deskLevelOf, FOCUSABLE } from './desk-keys'
 import { useUnseen } from './held'
 import { Age, Kbd, Until } from './marks'
 import { BottomFade, TopFade, useEdges } from './scroll-fade'
@@ -29,6 +30,9 @@ export { useUnseen }
 
 const toneOf = (tone?: Tone) => tone && ['t-' + tone, 'tone']
 
+const STRIP_WIDTH = 32
+const SLIDE_MS = 160
+
 // A page's keyboard desk: a list on the left, the picked record on the right, the focused block's keys always in view.
 // It fills the page's rest under the hero, never lower than 18rem: a taller hero shrinks and scrolls inside its box.
 export function DeskFrame({
@@ -42,8 +46,10 @@ export function DeskFrame({
   onDetail,
   onBack,
   away,
+  strip,
 }: {
   label: string
+  strip?: ReactNode // stands in the list's place, which stays mounted but unseen, and gives the record the rest
   keep?: string // keeps the list's scroll per history entry under this key
   tabs: ReactNode
   list: ReactNode
@@ -55,25 +61,55 @@ export function DeskFrame({
   away?: boolean // another block has the keys, so the marked pane goes quiet
 }) {
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || e.defaultPrevented || !onBack) return
+    if (e.key !== 'Escape' || e.defaultPrevented) return
     if (!(e.target instanceof HTMLElement) || !e.target.matches('input, textarea, select')) return
+    const level = deskLevelOf(e.target)
+    if (level) {
+      e.preventDefault()
+      if (!e.repeat && !composing(e.nativeEvent)) level.escape()
+      return
+    }
+    if (!onBack) return
     e.preventDefault()
     e.target.blur()
     onBack()
   }
   const box = useKeptScroll(keep)
+  const column = useRef<HTMLDivElement>(null)
+  const record = useRef<HTMLDivElement>(null)
+  const calm = useReducedMotion()
+  const wide = !!strip
+  const drawnWide = useRef(wide)
+  // The record slides from its old place.
+  const slide = useEffectEvent(() => {
+    if (drawnWide.current === wide) return
+    drawnWide.current = wide
+    const d = (column.current?.offsetWidth ?? 0) - STRIP_WIDTH
+    if (calm || d <= 0) return
+    record.current?.animate?.([{ transform: `translateX(${wide ? d : -d}px)` }, { transform: 'none' }], {
+      duration: SLIDE_MS,
+      easing: 'ease-out',
+    })
+  })
+  useLayoutEffect(() => slide(), [wide])
   return (
     <section
       aria-label={label}
       data-desk
       data-away={away || undefined}
-      className="flex min-h-72 min-w-0 flex-1 flex-col gap-2 bg-bg px-3 pt-3 font-mono text-body"
+      className="flex min-h-72 min-w-0 flex-1 flex-col gap-2 overflow-x-clip bg-bg px-3 pt-3 font-mono text-body"
     >
-      <div className="flex min-h-0 flex-1 gap-3">
+      <div className="relative flex min-h-0 flex-1 gap-3">
+        {strip && <div className="flex flex-none pt-2.5 pb-1">{strip}</div>}
         <div
-          data-page-block="list"
+          ref={column}
+          data-page-block={wide ? undefined : 'list'}
+          inert={wide}
           onFocus={onList}
-          className="flex w-[clamp(34rem,100%-57.5rem,42rem)] flex-none flex-col gap-2"
+          className={clsx(
+            'flex w-[clamp(34rem,100%-57.5rem,42rem)] flex-none flex-col gap-2',
+            wide && 'invisible absolute inset-y-0 left-0',
+          )}
         >
           {tabs}
           <div ref={box} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pt-2.5 pb-1">
@@ -81,12 +117,13 @@ export function DeskFrame({
           </div>
         </div>
         <div
+          ref={record}
           data-desk-detail
           role="presentation"
           tabIndex={-1}
           onFocus={onDetail}
           onKeyDown={onKeyDown}
-          className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto pt-2.5 pb-1 outline-none [container:detail/size]"
+          className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto bg-bg pt-2.5 pb-1 outline-none [container:detail/size]"
         >
           {detail}
         </div>
@@ -120,11 +157,13 @@ export function DeskKeyButton({
   keys,
   label,
   icon,
+  pressed,
   onPress,
 }: {
   keys: string
   label: string
   icon: ReactNode
+  pressed?: boolean
   onPress: () => void
 }) {
   return (
@@ -132,14 +171,21 @@ export function DeskKeyButton({
       type="button"
       title={label}
       aria-label={label}
+      aria-pressed={pressed}
       onClick={onPress}
-      className="inline-flex h-6 cursor-pointer items-center gap-1 rounded px-1 text-mute hover:bg-hover hover:text-fg"
+      className={clsx(
+        'inline-flex h-6 cursor-pointer items-center gap-1 rounded px-1 text-mute hover:bg-hover hover:text-fg',
+        pressed && 'bg-hover text-fg',
+      )}
     >
       {icon}
       {recordKey(keys)}
     </button>
   )
 }
+
+// A corner count that takes no width from the tab; `label` says it in words.
+export type DeskTabMark = { count: number; tone: Tone; label: string }
 
 // hot: the count waits for the user; `tone` colours it instead.
 export type DeskTab = {
@@ -148,9 +194,11 @@ export type DeskTab = {
   count?: number
   hot?: boolean
   tone?: Tone
+  mark?: DeskTabMark
+  badge?: string // a gilt mark beside the label
   keys?: string
   modes?: {
-    items: { id: string; label: string; icon: ReactNode }[]
+    items: { id: string; label: string; count?: number }[]
     value: string
     key: string
     onPick: (id: string) => void
@@ -181,12 +229,14 @@ export function DeskTabs({
   right,
   turnKeys,
   overflow,
+  modesRight,
 }: {
   label: string
   tabs: DeskTab[]
   value: string
   onPick: (id: string) => void
   right?: ReactNode
+  modesRight?: ReactNode
   turnKeys?: [previous: string, next: string]
   overflow?: boolean
 }) {
@@ -194,7 +244,7 @@ export function DeskTabs({
   const [hidden, setHidden] = useState<number[]>([])
   const [menu, setMenu] = useState<DOMRect>()
   const stays = tabs.flatMap((t, n) => (t.id === value || t.keys ? [n] : [])).join(' ')
-  const sizes = tabs.map(t => `${t.id}:${t.count ?? ''}`).join(' ')
+  const sizes = tabs.map(t => `${t.id}:${t.count ?? ''}:${t.badge ?? ''}`).join(' ')
   useLayoutEffect(() => {
     const el = box.current
     if (!overflow || !el) return
@@ -235,9 +285,11 @@ export function DeskTabs({
   )
   const turn = turnKeys && recordKey(turnKeys.join(' '))
   const away = tabs.filter((_, n) => hidden.includes(n))
-  const tones = away.map(t => (t.count ? countTone(t) : undefined))
+  const tones = away.map(t => (t.count ? countTone(t) : undefined) ?? t.mark?.tone)
   const awayTone = tones.includes('you') ? 'you' : tones.find(Boolean)
-  return (
+  const current = tabs.find(t => t.id === value)
+  const modes = current?.modes
+  const strip = (
     <div className={clsx('flex min-h-7 flex-none items-center', overflow ? 'min-w-0 gap-x-0.5' : 'flex-wrap gap-x-1')}>
       {overflow ? (
         <div ref={box} className="relative flex min-w-0 flex-1 items-center gap-0.5">
@@ -286,6 +338,39 @@ export function DeskTabs({
       )}
     </div>
   )
+  // A fragment in both cases: the strip stays mounted, so its measuring holds.
+  return (
+    <>
+      {strip}
+      {current && modes && (
+        <div className="-mt-1 flex h-6 flex-none items-center gap-0.5">
+          <div role="group" aria-label={`${current.label} modes`} className="flex items-center gap-0.5">
+            {modes.items.map(m => {
+              const picked = m.id === modes.value
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-label={m.label}
+                  aria-pressed={picked}
+                  onClick={() => modes.onPick(m.id)}
+                  className={clsx(
+                    'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded px-1.5 text-12h whitespace-nowrap',
+                    picked ? 'bg-hover text-fg' : 'text-mute hover:text-fg',
+                  )}
+                >
+                  {m.label}
+                  {m.count !== undefined && <span className="text-faint tabular-nums">{m.count}</span>}
+                </button>
+              )
+            })}
+          </div>
+          {recordKey(modes.key)}
+          {modesRight && <div className="ml-auto flex items-center">{modesRight}</div>}
+        </div>
+      )}
+    </>
+  )
 }
 
 const countTone = (t: DeskTab): Tone | undefined => t.tone ?? (t.hot ? 'you' : undefined)
@@ -303,24 +388,20 @@ function DeskTabItem({
   away: boolean // behind `+N`: still drawn, to be measured
   onPick: () => void
 }) {
-  const { label, count, keys, modes } = tab
-  const gone = away && 'invisible absolute top-0 left-0'
-  const button = (
+  const { label, count, keys, mark, badge } = tab
+  return (
     <button
       type="button"
-      data-tab={modes ? undefined : ''}
-      inert={away && !modes}
+      data-tab
+      inert={away}
       aria-pressed={on}
       onClick={onPick}
       className={clsx(
         'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded text-12h transition-colors motion-reduce:transition-none',
-        strip ? 'flex-none whitespace-nowrap' : 'max-w-full',
-        strip ? 'px-1.5' : 'px-2',
-        modes && 'pr-1',
-        on ? 'text-accent' : 'text-mute hover:text-fg',
-        on && !modes && 'bg-accent/15',
+        strip ? 'flex-none px-1.5 whitespace-nowrap' : 'max-w-full px-2',
+        on ? 'bg-accent/15 text-accent' : 'text-mute hover:text-fg',
         keys && NARROW_TAB,
-        !modes && gone,
+        away ? 'invisible absolute top-0 left-0' : 'relative',
       )}
     >
       {keys && recordKey(keys)}
@@ -328,38 +409,25 @@ function DeskTabItem({
       {count !== undefined && (
         <span className={clsx('tabular-nums', toneOf(countTone(tab)) ?? 'text-faint')}>{count}</span>
       )}
+      {badge && (
+        <span className="flex h-3.5 flex-none items-center rounded-full border border-[var(--gilt)] bg-[var(--gilt)]/10 px-1 text-9 font-semibold text-[var(--gilt)]">
+          {badge}
+        </span>
+      )}
+      {mark && (
+        <span
+          role="img"
+          aria-label={mark.label}
+          title={mark.label}
+          className={clsx(
+            `t-${mark.tone}`,
+            'badge-t absolute -top-2 -right-1.5 z-10 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-9 font-semibold tabular-nums',
+          )}
+        >
+          {mark.count}
+        </span>
+      )}
     </button>
-  )
-  if (!modes) return button
-  return (
-    <span
-      data-tab
-      inert={away}
-      className={clsx('inline-flex h-6 flex-none items-center rounded pr-0.5', on && 'bg-accent/15', gone)}
-    >
-      {button}
-      {modes.items.map(m => {
-        const picked = m.id === modes.value
-        return (
-          <button
-            key={m.id}
-            type="button"
-            title={m.label}
-            aria-label={m.label}
-            aria-pressed={picked}
-            onClick={() => modes.onPick(m.id)}
-            className={clsx(
-              'inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded text-12h hover:bg-hover',
-              !picked && 'text-faint hover:text-fg',
-              picked && (on ? 'text-accent' : 'text-accent/60'),
-            )}
-          >
-            {m.icon}
-          </button>
-        )
-      })}
-      {recordKey(modes.key)}
-    </span>
   )
 }
 
@@ -411,7 +479,7 @@ export function DeskButton({
       type="button"
       title={tip}
       aria-pressed={pressed}
-      data-armed={armed || undefined}
+      data-armed={armed ? armedTone(tone) : undefined}
       onClick={onPress}
       className={clsx(cls, 'cursor-pointer hover:bg-hover hover:text-fg')}
     >
@@ -429,7 +497,7 @@ export const DeskFolds = createContext<{
 } | null>(null)
 
 // A pane with its title in its top border. `rows` past the window fold behind Show more; the one at `reveal` always
-// shows. `block` makes it a page block; `ownKeys` are the codes it keeps from the desk.
+// shows. `block` makes it a page block; `ownKeys` are the codes it keeps from the desk; `paper` draws it as a sheet.
 export function DeskPane({
   id,
   block,
@@ -443,6 +511,7 @@ export function DeskPane({
   reveal = -1,
   empty,
   className,
+  paper,
   paneId,
   jumpCap,
   children,
@@ -461,6 +530,7 @@ export function DeskPane({
   reveal?: number
   empty?: string
   className?: string
+  paper?: boolean
   children?: ReactNode
 }) {
   const folds = useContext(DeskFolds)
@@ -489,7 +559,9 @@ export function DeskPane({
       data-on={on || undefined}
       className={clsx(
         'relative flex min-w-0 flex-col rounded-lg border pt-3 transition-colors duration-150 data-[flash]:border-accent motion-reduce:transition-none',
-        on ? 'border-accent bg-accent/5 in-data-away:border-accent/35 in-data-away:bg-transparent' : 'border-line',
+        paper && ['paper', on && 'border-accent in-data-away:border-accent/35'],
+        !paper &&
+          (on ? 'border-accent bg-accent/5 in-data-away:border-accent/35 in-data-away:bg-transparent' : 'border-line'),
         className ?? 'flex-none',
       )}
     >
@@ -499,7 +571,7 @@ export function DeskPane({
           {count !== undefined && <span className="flex-none text-faint tabular-nums">{count}</span>}
         </h2>
         {(cap || right) && (
-          <div data-desk-skip className="flex flex-none items-center gap-1 bg-bg px-1">
+          <div data-desk-skip data-desk-tabs className="flex flex-none items-center gap-1 bg-bg px-1">
             {cap}
             {right}
           </div>
@@ -525,18 +597,15 @@ export function DeskPane({
   )
 }
 
-// `folded`: a desk's right side under 42rem shows the head alone until the feed is opened.
-export type DeskFeedProps = { open: boolean; folded?: boolean; onToggle: () => void }
+export type DeskFeedProps = { open: boolean; onToggle: () => void }
 
-// The live feed under a record; `open` gives it the record's room.
+// The live feed of a record; `open` gives it the record's room, closed it is its head alone.
 export function DeskFeedPane({
   count,
   open,
-  folded,
   onToggle,
   children,
 }: DeskFeedProps & { count?: number; children: ReactNode }) {
-  const fold = folded && !open
   return (
     <DeskPane
       block="activity"
@@ -544,21 +613,25 @@ export function DeskFeedPane({
       title="Activity"
       count={count}
       right={<DeskButton keys="v" label={open ? 'less' : 'more'} pressed={open} onPress={onToggle} />}
-      className={clsx(
-        '[@container_detail_(min-height:42rem)]:min-h-52 [@container_detail_(min-height:42rem)]:flex-1',
-        fold ? 'flex-none' : 'min-h-28 flex-1',
-      )}
+      className={open ? 'min-h-28 flex-1 [@container_detail_(min-height:42rem)]:min-h-52' : 'flex-none'}
     >
-      <div
-        data-desk-body={open || undefined}
-        className={clsx(
-          'min-h-0 flex-1 overflow-y-auto rounded-b-lg',
-          fold && 'hidden [@container_detail_(min-height:42rem)]:block',
-        )}
-      >
-        <DeskRecordRows.Provider value={null}>{children}</DeskRecordRows.Provider>
-      </div>
+      {open && (
+        <div data-desk-body className="min-h-0 flex-1 overflow-y-auto rounded-b-lg">
+          <DeskRecordRows.Provider value={null}>{children}</DeskRecordRows.Provider>
+        </div>
+      )}
     </DeskPane>
+  )
+}
+
+// `in 5m`, or `now` under a minute.
+export function Ahead({ epoch }: { epoch: number }) {
+  const now = usePageClock()
+  return (
+    <>
+      {epoch - now >= 60 && 'in '}
+      <Until epoch={epoch} />
+    </>
   )
 }
 
@@ -577,6 +650,7 @@ export function DeskRow({
   tone,
   at,
   due,
+  log,
   on,
   hot,
   indent,
@@ -593,6 +667,7 @@ export function DeskRow({
   tone: Tone
   at?: number
   due?: number // a future time in place of the age
+  log?: boolean // the ref is the row's type, and `due` reads `in …`
   on?: boolean
   hot?: boolean
   indent?: boolean
@@ -602,6 +677,7 @@ export function DeskRow({
 }) {
   const drawn = useContext(DeskDrawn)
   const [fades] = useState(drawn)
+  const Left = log ? Ahead : Until
   return (
     // A group's first row scrolls into sight with the pane's title over it.
     <li className={clsx('@container/row first:*:scroll-mt-7', fades && 'motion-safe:animate-[enter_.18s_ease-out]')}>
@@ -611,7 +687,7 @@ export function DeskRow({
         data-list-row
         data-desk-row={rowKey}
         aria-current={on || undefined}
-        title={`${refText} ${title}`}
+        title={`${refText} ${title}`.trim()}
         data-tip-side
         onClick={onPick}
         onContextMenu={e => {
@@ -629,7 +705,10 @@ export function DeskRow({
       >
         <span
           data-tip-part
-          className={clsx('max-w-[40%] flex-none truncate text-12h', on ? 'text-accent' : 'text-mute')}
+          className={clsx(
+            'max-w-[40%] flex-none truncate text-12h empty:hidden',
+            on || log ? 'text-accent' : 'text-mute',
+          )}
         >
           {refText}
         </span>
@@ -642,8 +721,8 @@ export function DeskRow({
             {state}
           </span>
         )}
-        <span className="w-8 flex-none text-right text-time text-faint">
-          {due ? <Until epoch={due} /> : at && <Age epoch={at} />}
+        <span className={clsx('flex-none text-right text-time whitespace-nowrap text-faint', log ? 'w-11' : 'w-8')}>
+          {due ? <Left epoch={due} /> : at && <Age epoch={at} />}
         </span>
       </button>
     </li>
@@ -789,6 +868,7 @@ export function DeskFooter({
   keys,
   say,
   again,
+  againTone = 'fail',
   find,
   mark,
   echo,
@@ -798,6 +878,7 @@ export function DeskFooter({
   keys: DeskHint[]
   say?: { text: string; tone: Tone }
   again?: string
+  againTone?: Tone // of the press that waits
   find?: DeskFindProps
   mark?: DeskMark
   echo?: KeyAnswer
@@ -817,7 +898,14 @@ export function DeskFooter({
         >
           {block}
         </span>
-        {find ? <DeskFind {...find} /> : shown.map(k => <Hint key={k.keys + k.label} hint={k} said={!!say} />)}
+        {find ? (
+          <>
+            <DeskFind {...find} />
+            <Hint hint={{ keys: '↑↓', label: 'move', onPress: () => find.onStep(1) }} />
+          </>
+        ) : (
+          shown.map(k => <Hint key={k.keys + k.label} hint={k} said={!!say} />)
+        )}
         <div data-echo={echo && ''} className={echo ? 'absolute inset-0 flex items-center gap-1.5 bg-bg' : 'contents'}>
           {echo?.key && (
             <span key={echo.id} className="inline-flex flex-none [&>kbd]:border-fg [&>kbd]:text-fg">
@@ -844,7 +932,7 @@ export function DeskFooter({
             </span>
           )}
           {echo && again && (
-            <span key="again" className={clsx('ml-auto flex-none', toneOf('fail'), PILL)}>
+            <span key="again" className={clsx('ml-auto flex-none', toneOf(againTone), PILL)}>
               {again}
             </span>
           )}
@@ -865,12 +953,14 @@ const LETTER = /[a-z]/
 // The key a letter, a digit or `:` names.
 const codeOf = (l: string) => (l === ':' ? 'Semicolon' : (/\d/.test(l) ? 'Digit' : 'Key') + l.toUpperCase())
 
-// An action with the letter, or the digit, its key has on the desk; `loading`: disabled only until its data arrives.
-export type DeskAct = MenuItem & { letter?: string; loading?: boolean }
+// An action with the letter, or the digit, its key has on the desk; `loading`: disabled only until its data arrives;
+// `first`: its menu opens on it.
+export type DeskAct = MenuItem & { letter?: string; loading?: boolean; first?: boolean }
 
-// A letter for each item: the one it names, else the first free one of its label. `kept` letters go only to who names them.
+// A letter for each item: the one it names, else the first free one of its label. `kept` letters and `o`, which only
+// widens, go only to who names them.
 function lettersOf(items: DeskAct[], kept: string): string[] {
-  const used = new Set(kept)
+  const used = new Set(kept + 'o')
   return items.map(it => {
     if (it.letter) return it.letter
     const own = [...it.label.toLowerCase()].find(c => LETTER.test(c) && !used.has(c)) ?? ''
@@ -880,7 +970,7 @@ function lettersOf(items: DeskAct[], kept: string): string[] {
 }
 
 // What Enter does in a menu: the picked item, or its confirm once armed.
-export type DeskEnter = { label: string; armed: boolean }
+export type DeskEnter = { label: string; armed: boolean; tone?: Tone }
 
 function DeskMenuRow({
   it,
@@ -907,6 +997,7 @@ function DeskMenuRow({
   const can = useAvailable(it.start)
   const pointer = fullPhone() ? 'tap again' : 'click again'
   const panel = usePanel()
+  const narrow = useWindowWidth() < 480
   const again = panel ? pointer : '⏎ again'
   const striped = !panel && armed
   const reset = useEffectEvent(disarm)
@@ -920,10 +1011,11 @@ function DeskMenuRow({
   const sends = it.sends || (!!it.cmd && !it.onSelect && it.copy === undefined)
   const off = it.disabled ?? (sends && !can.ok ? can.reason : undefined)
   const label = armed ? (confirm ?? it.label) : it.label
+  const tone = armed ? armedTone(it.tone, it.safe) : it.tone
   const report = useEffectEvent((now?: DeskEnter) => onEnter?.(now))
   useEffect(() => {
-    if (on) report(off ? undefined : { label, armed })
-  }, [on, off, label, armed])
+    if (on) report(off ? undefined : { label, armed, tone: armed ? tone : undefined })
+  }, [on, off, label, armed, tone])
   const cls = clsx(
     'flex w-full gap-2.5 px-3 text-left text-12h outline-none phone:h-auto phone:min-h-11 phone:py-1 [&>svg]:flex-none',
     '[&_[data-cap]]:hidden', // the item shows its own letter
@@ -931,14 +1023,14 @@ function DeskMenuRow({
     wrap && 'leading-5',
     armed || off || wrap ? 'min-h-7 py-1' : 'h-7',
     off ? 'cursor-not-allowed' : 'cursor-pointer',
-    toneOf(striped ? armedTone(it.tone, it.safe) : (it.tone ?? (armed ? 'fail' : undefined))),
+    toneOf(tone),
     on && !armed && 'bg-accent/15',
     armed && 'bg-[var(--t)] !text-[var(--on-t)]',
     striped && 'armed',
   )
   const body = (
     <>
-      {letter && (
+      {letter && !narrow && (
         <span className={clsx('inline-flex flex-none phone:hidden', off && '-mt-px opacity-60')}>
           <Kbd>{letter}</Kbd>
         </span>
@@ -1133,14 +1225,19 @@ export function DeskMenu({
   onEnter?: (now?: DeskEnter) => void // hears what Enter does, nothing on a disabled item
 }) {
   const root = useRef<HTMLDivElement>(null)
-  const [at, setAt] = useState<number>() // where the user moved
+  const [at, setAt] = useState<{ n: number; letter?: string }>() // where the user moved
   const [q, setQ] = useState('')
   const panel = usePanel()
   const list = items.filter((x): x is DeskAct => !!x && match(q, x.label))
   const letters = search ? [] : lettersOf(list, kept)
-  // Until then a question's menu stands on its first answer that can be given, or will be once loaded.
-  const first = body ? list.findIndex(x => !x.disabled || x.loading) : 0
-  const cur = Math.min(at ?? Math.max(0, first), list.length - 1)
+  // Until then the menu stands on its `first` item, else a question's on the first answer that can be given, or will be
+  // once loaded.
+  const named = list.findIndex(x => x.first)
+  const first = body && named < 0 ? list.findIndex(x => !x.disabled || x.loading) : named
+  // An answer of a question stays picked by its letter when an item above it comes or goes.
+  const moved = at?.letter ? list.findIndex(x => x.letter === at.letter) : -1
+  const cur = Math.min(moved < 0 ? (at?.n ?? Math.max(0, first)) : moved, list.length - 1)
+  const move = (n: number) => setAt({ n, letter: body ? list[n]?.letter : undefined })
   const close = useEffectEvent(onClose)
   const bodyId = useId()
   const place: Place = body ? askPlaceOf(near) : { ...placeOf(near, inset), width: MENU_WIDTH }
@@ -1173,7 +1270,7 @@ export function DeskMenu({
   const step = (d: number) => {
     const next = (cur + d + list.length) % list.length
     unseen.seen()
-    setAt(next)
+    move(next)
     root.current?.querySelectorAll('[role="menuitem"]')[next]?.scrollIntoView({ block: 'nearest' })
   }
   const onKeyDown = (e: KeyboardEvent) => {
@@ -1193,7 +1290,7 @@ export function DeskMenu({
       if (!unseen.held()) press(cur)
     } else if (own >= 0) {
       if (!fresh || !unseen.held()) {
-        setAt(own)
+        move(own)
         press(own)
       }
     } else if (e.key !== 'Tab') return
@@ -1231,7 +1328,7 @@ export function DeskMenu({
             on={n === cur}
             letter={letters[n] ?? ''}
             wrap={!!body}
-            onHover={() => setAt(n)}
+            onHover={() => move(n)}
             onClose={onClose}
             onBlocked={onBlocked}
             onEnter={onEnter}
@@ -1252,7 +1349,7 @@ export function DeskMenu({
             autoComplete="off"
             onChange={e => {
               setQ(e.target.value)
-              setAt(0)
+              move(0)
             }}
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-faint"
           />

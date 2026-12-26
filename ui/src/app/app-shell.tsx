@@ -18,7 +18,16 @@ import { Toaster } from 'sonner'
 
 import { fixtureState } from '../fixtures/fixture'
 import { PageSection } from '../lib/commit-trail'
-import { isFeaturePath, routeOf } from '../lib/hash'
+import {
+  isConfigPage,
+  isFeaturePath,
+  isInstructionsPath,
+  isIssuePath,
+  isReviewPath,
+  isSettingsPage,
+  listPage,
+  routeOf,
+} from '../lib/hash'
 import { OFFLINE_WHY } from '../lib/state'
 import {
   LayoutContext,
@@ -37,19 +46,23 @@ import {
 import { covers, FeatureSurface, OWN_UI, useHealth, useNow, usePersistent } from '../lib/store'
 import { moved as movedPages, registryLoaded } from '../lib/registry'
 import { stewardRoute } from '../pages/steward/route'
-import { DIFF_LEVEL, NOW, PART, TASK_TAB_IDS } from '../pages/task/tabs'
-import { patrolRoute } from '../pages/areas/route'
+import { ACTIVITY, DIFF_LEVEL, NOW, PART, TASK_TAB_IDS } from '../pages/task/tabs'
+import { listEntry, patrolRoute } from '../pages/areas/route'
 import { teamRoute } from '../pages/team-route'
+import { BOARD_ID } from '../pages/leader/leader'
 import {
+  CONFIG_ROUTE,
   CRITTERS_ROUTE,
   FEATURE_PAGES,
   featureLabel,
   isBlockView,
   memberRoute,
+  pageLabel,
   pageRoute,
   pageTitle,
 } from '../pages/patrol/feature-pages'
 import { useOutcomes } from '../features/events'
+import { LazySteward as Steward } from '../features/issues'
 import { LazyKit as Kit, isKit, KIT_PAGE, kitRoute } from '../features/page'
 import { PairPage, PasskeyBlock } from '../features/remote'
 import { fullPhone, installedFixture, onTailnet, tailnetToken } from '../lib/entry'
@@ -90,15 +103,16 @@ import { CrumbsContext, goBack, HeadActsContext, PageMenuContext } from '../ui/p
 import { RemoteChats } from '../ui/remote-chats'
 import { DeskSkeleton, PageSkeleton } from '../ui/skeleton'
 import { Tips } from '../ui/tip'
-import { DownScreen, NarrowScreen } from './broken'
+import { DownScreen, NarrowScreen, OutdatedScreen, PullToReload } from './broken'
 import { COLUMN_ID } from './changes'
 import { ErrorBoundary } from './error-boundary'
 import { Header, pillOf } from './header'
 import { noAction, watchKeys } from './key-echo'
 import { KeyHints } from './key-hints'
-import { KeyList } from './keys'
+import { KeyList, type PathName } from './keys'
 import { NavFlashContext, useNavFlash, type Flash } from './nav-marks'
 import { Palette } from './palette'
+import { backToPin, pinOrigin } from './pin-return'
 import { usePresence } from './presence'
 import { usePushRow } from './push-row'
 import { useWalk, WalkBar, WalkContext, type DeskPage } from './walk'
@@ -111,7 +125,8 @@ const HeroMenu = lazy(() => import('./block-layer').then(m => ({ default: m.Hero
 const PageMenu = lazy(() => import('./block-layer').then(m => ({ default: m.PageMenu })))
 const PageFooter = lazy(() => import('./block-layer').then(m => ({ default: m.PageFooter })))
 const PageKeys = lazy(() => import('./block-layer').then(m => ({ default: m.PageKeys })))
-const Steward = lazy(() => import('../pages/steward/page').then(m => ({ default: m.Steward })))
+const IssueColumns = lazy(() => import('../pages/issue-columns').then(m => ({ default: m.IssueColumns })))
+const ReviewColumns = lazy(() => import('../pages/review-columns').then(m => ({ default: m.ReviewColumns })))
 const TaskPage = lazy(() => import('../pages/task/page').then(m => ({ default: m.TaskPage })))
 const TaskColumns = lazy(() => import('../pages/task-columns').then(m => ({ default: m.TaskColumns })))
 const PatrolSection = lazy(() => import('../pages/areas/page').then(m => ({ default: m.PatrolSection })))
@@ -158,37 +173,32 @@ const taskPage = (c: Ctx) => {
   return onSurface('tasks', <Foreman q={c.q} setQ={c.setQ} path={<TaskColumns key={key} route={c.route.slice(1)} />} />)
 }
 
-// The inspector's views; any other second part of a reviews route is a review id.
-const INSPECTOR_VIEWS = ['board', 'auto', 'banter']
+const reviewPage = ({ route, q, setQ, path }: Ctx) => {
+  const id = route[1]
+  if (!isReviewPath(route)) return <Inspector view={id} q={q} setQ={setQ} />
+  if (!path) return <ReviewPage key={id} id={id} />
+  return <Inspector q={q} setQ={setQ} path={<ReviewColumns key={id} route={route.slice(1)} />} />
+}
 
 const PAGES = new Map<string, (c: Ctx) => ReactNode>([
   ['task', taskPage],
   ['tasks', foremanPage],
-  [
-    'reviews',
-    ({ route, q, setQ, bar }) =>
-      onSurface(
-        'reviews',
-        later(
-          route[1] && !INSPECTOR_VIEWS.includes(route[1]) ? (
-            <ReviewPage key={route[1]} id={route[1]} />
-          ) : (
-            <Inspector view={route[1]} q={q} setQ={setQ} />
-          ),
-          bar,
-        ),
-      ),
-  ],
+  ['reviews', c => onSurface('reviews', later(reviewPage(c), c.bar))],
   [
     'patrol',
     ({ route, q, setQ, bar }) => later(<PatrolSection view={route[1]} rest={route.slice(2)} q={q} setQ={setQ} />, bar),
   ],
   [
     'issues',
-    ({ route, q, setQ, bar }) =>
-      later(<Steward id={route[1] === 'issue' ? route[2] : undefined} view={route[1]} q={q} setQ={setQ} />, bar),
+    ({ route, q, setQ, bar, path }) => {
+      const id = route[1] === 'issue' ? route[2] : undefined
+      const columns = path && <IssueColumns key={id} route={route.slice(2)} />
+      return later(<Steward id={id} view={route[1]} q={q} setQ={setQ} path={columns || undefined} />, bar)
+    },
   ],
 ])
+
+export const PAGE_SECTIONS: readonly string[] = [...PAGES.keys()]
 
 // The title of a feature page route: the page it owns, a repo card's path; none for any other feature.
 function featureTitle(route: string[]): string | undefined {
@@ -202,9 +212,11 @@ export function viewTitle(route: string[], _b: Board | null): string {
   if (isKit(route)) return 'UI kit'
   if (s === 'task' && id) return id
   if (s === 'tasks' && id && TASK_VIEWS.includes(id) && id !== 'board') return taskViewTitle(id, n) || 'Tasks'
-  if (s === 'reviews' && id && !INSPECTOR_VIEWS.includes(id)) return 'Review ' + id
+  if (isReviewPath(route)) return 'Review ' + id
   if (s === 'issues' && id === 'issue' && n) return '#' + n
   if (s === 'patrol' && id === 'critters') return (n && memberLabel(n)) || 'Critters'
+  if (s === 'patrol' && id === 'plans') return route[3] || 'Plans'
+  if (s === 'patrol' && (id === 'settings' || id === 'config')) return pageLabel(id)
   if (s === 'patrol' && isBlockView(id)) return id.charAt(0).toUpperCase() + id.slice(1)
   if (s === 'patrol' && id === 'record' && n && route[3]) return n + ' ' + route[3]
   if (s === 'patrol' && id === 'feature' && route[3] === 'record' && route[4] && route[5])
@@ -218,9 +230,9 @@ export function viewTitle(route: string[], _b: Board | null): string {
 
 const MAX_DEPTH = new Map([
   ['tasks', 3],
-  ['reviews', 2],
+  ['reviews', 5],
   ['task', 5],
-  ['issues', 5],
+  ['issues', 6],
   ['patrol', 9],
 ])
 
@@ -252,6 +264,26 @@ function tasksRoute(r: string[]): string[] {
   return TASK_VIEWS.includes(view) ? ['tasks', view] : ['tasks']
 }
 
+const TASK_LISTS = new Set(['chats', 'loose', 'research', 'progress'])
+
+// Where the Tasks desk shows the list a route names: the desk with the list's anchor.
+export function taskListEntry(route: string[]): { to: string[]; anchor: string } | undefined {
+  const [section, view = '', name] = route
+  if (section !== 'tasks') return undefined
+  if (view === 'group' && name) return { to: ['tasks'], anchor: 'tasks-g-' + encodeURIComponent(name) }
+  return TASK_LISTS.has(view) ? { to: ['tasks'], anchor: 'tasks-' + view } : undefined
+}
+
+const BOARD_PAGES = ['issues', 'tasks', 'reviews'] as const
+
+// Where a desk shows what a Board address names: the desk with the Board's anchor.
+export function boardEntry(route: string[]): { to: string[]; anchor: string } | undefined {
+  const [section, view] = route
+  const page = BOARD_PAGES.find(p => p === section)
+  const board = view === 'board' || (page === 'reviews' && view === 'auto')
+  return page && board ? { to: [page], anchor: BOARD_ID[page] } : undefined
+}
+
 // A task's route: the levels only its columns have give way to the block of the page without them.
 function taskRoute(route: string[], bridge: boolean): Canonical {
   const [, id, tab, sub, level] = route
@@ -263,8 +295,66 @@ function taskRoute(route: string[], bridge: boolean): Canonical {
   return { to: route.slice(0, 4), anchor: diff ? 'part-diff' : undefined }
 }
 
+// How deep each column of an item goes below the item, and the anchor of its block on the page without columns.
+type Levels = Map<string, { depth: number; anchor?: string }>
+
+const TEXT_LEVELS: [string, { depth: number; anchor?: string }][] = [
+  ['text', { depth: 2 }],
+  ['step', { depth: 3 }],
+]
+
+const ISSUE_LEVELS: Levels = new Map([
+  [NOW, { depth: 1 }],
+  [ACTIVITY, { depth: 1 }],
+  [DIFF_LEVEL, { depth: 1, anchor: 'issue-diff' }],
+  ['bus', { depth: 1, anchor: 'issue-bus' }],
+  ['approvals', { depth: 1, anchor: 'issue-approvals' }],
+  ...TEXT_LEVELS,
+])
+
+const REVIEW_LEVELS: Levels = new Map([
+  [NOW, { depth: 1 }],
+  ['findings', { depth: 1, anchor: 'review-findings' }],
+  [ACTIVITY, { depth: 1, anchor: 'review-talk' }],
+  [DIFF_LEVEL, { depth: 1, anchor: 'review-diff' }],
+  ['events', { depth: 1, anchor: 'review-activity' }],
+  ...TEXT_LEVELS,
+])
+
+// The route of an item, `own` parts long: the levels only its columns have give way to the blocks of the page without
+// them.
+function itemRoute(route: string[], own: number, levels: Levels, bridge: boolean): Canonical {
+  const [level = '', sub, n] = route.slice(own)
+  const at = levels.get(level)
+  if (bridge) return { to: route.slice(0, own + (at?.depth ?? 0)) }
+  const to = route.slice(0, own)
+  if (level === 'step' && n) return { to, anchor: 'step-' + n }
+  return { to, anchor: level === 'text' && sub ? 'text-' + sub : at?.anchor }
+}
+
+// An issue's route; a file of it opens over its activity in Bridge, over the page without columns.
+function issueRoute(route: string[], bridge: boolean): Canonical {
+  const [, , , level = '', sub, n] = route
+  if (level === 'view') return { to: route.slice(0, 5) }
+  if (level === ACTIVITY && sub === 'view' && n)
+    return { to: bridge ? route.slice(0, 6) : [...route.slice(0, 3), 'view', n] }
+  // The run `now` opens: its column in Bridge, its step's row without columns.
+  if (level === NOW && sub === 'run' && n)
+    return bridge ? { to: route.slice(0, 6) } : { to: route.slice(0, 3), anchor: 'step-' + n }
+  return itemRoute(route, 3, ISSUE_LEVELS, bridge)
+}
+
+// Patrol's route: in Bridge a record of a desk's list goes to the list and the Config page with an anchor to its columns;
+// the columns of Settings and Config go to the page without them.
+function patrolTo(route: string[], bridge: boolean, anchor: string): Canonical {
+  if (bridge && anchor && isConfigPage(route)) return { to: CONFIG_ROUTE }
+  if (bridge) return listEntry(route) ?? { to: patrolRoute(route) }
+  const [, view] = route
+  return { to: view === 'settings' || view === 'config' ? pageRoute(view) : patrolRoute(route) }
+}
+
 // The route whose page `route` shows: a URL that shows something else is replaced by it.
-export function canonicalRoute(route: string[], bridge = false, search = ''): Canonical {
+export function canonicalRoute(route: string[], bridge = false, search = '', anchor = ''): Canonical {
   const [section = ''] = route
   if (!section) return { to: route }
   const item = new URLSearchParams(search).get('item') ?? undefined
@@ -275,13 +365,15 @@ export function canonicalRoute(route: string[], bridge = false, search = ''): Ca
   const moved = MOVED.get(section)
   if (moved) return { to: [HOME], anchor: moved }
   const old = renamed(route)
-  if (old) return canonicalRoute(old, bridge)
+  if (old) return canonicalRoute(old, bridge, '', anchor)
   if (!PAGES.has(section)) return { to: registryLoaded() ? [] : route }
   const r = route.slice(0, MAX_DEPTH.get(section) ?? 1)
   if (section === 'task') return taskRoute(r, bridge)
-  if (section === 'issues') return { to: stewardRoute(r) }
-  if (section === 'patrol') return { to: patrolRoute(r) }
-  if (section === 'tasks') return { to: tasksRoute(r) }
+  const board = (to: string[]) => (bridge && boardEntry(to)) || { to }
+  if (section === 'issues') return isIssuePath(r) ? issueRoute(r, bridge) : board(stewardRoute(r))
+  if (section === 'reviews') return isReviewPath(r) ? itemRoute(r, 2, REVIEW_LEVELS, bridge) : board(r.slice(0, 2))
+  if (section === 'patrol') return patrolTo(r, bridge, anchor)
+  if (section === 'tasks') return (bridge && taskListEntry(r)) || board(tasksRoute(r))
   return { to: r }
 }
 
@@ -292,7 +384,7 @@ export function isFlush(panel: boolean, route: string[]): boolean {
   if (section === '') return true
   if (id === 'banter' && ['issues', 'tasks', 'reviews'].includes(section)) return true
   if (section === 'patrol' && id === 'critters') return route[3] !== 'security'
-  if (section === 'patrol' && isBlockView(id)) return true
+  if (section === 'patrol' && (id === 'plans' || isBlockView(id))) return true
   if (section === 'patrol' && id === 'feature') return route[2] === 'repositories' && route[3] === 'list'
   if (section === 'issues' || section === 'patrol') return !id
   if (section === 'tasks') return !id || !TASK_VIEWS.includes(id)
@@ -301,21 +393,45 @@ export function isFlush(panel: boolean, route: string[]): boolean {
 }
 
 // The routes Bridge draws as columns under a leader's hero.
-function pathOf(route: string[]): 'critters' | 'feature' | 'task' | undefined {
+export function pathOf(route: string[]): PathName | undefined {
   if (route[0] === 'task' && route[1]) return 'task'
-  if (route[0] === 'patrol' && route[1] === 'critters') return 'critters'
+  if (isIssuePath(route)) return 'issue'
+  if (isReviewPath(route)) return 'review'
+  const [section, view] = route
+  if (section === 'patrol' && (view === 'critters' || view === 'plans' || view === 'settings' || view === 'config'))
+    return view
   return isFeaturePath(route) ? 'feature' : undefined
 }
 
 const isPath = (route: string[]) => !!pathOf(route)
 
+// The routes Bridge draws as Patrol's desk, those past `patrol` with one record widened or the row of a list picked.
+const isPatrolDesk = (route: string[]) =>
+  ['patrol', 'patrol/pins', 'patrol/garage', 'patrol/engine', 'patrol/runtime'].includes(route.join('/')) ||
+  isInstructionsPath(route) ||
+  isSettingsPage(route) ||
+  isConfigPage(route) ||
+  !!listPage(route)
+
+// The desk Bridge draws at the route.
+export function deskAt(route: string[]): DeskPage | undefined {
+  const [section = '', id] = route
+  // The leader's Banter is a column of its desk.
+  if (id === 'banter' && route.length === 2 && (section === 'tasks' || section === 'issues' || section === 'reviews'))
+    return section
+  if (section === '' || (section === 'tasks' && !TASK_VIEWS.includes(id ?? ''))) return 'tasks'
+  if ((section === 'issues' || section === 'reviews') && !id) return section
+  return isPatrolDesk(route) ? 'patrol' : undefined
+}
+
 // The pages that open with a hero band run edge to edge in Bridge too.
 export function bridgeFlush(route: string[]): boolean {
   const [section = '', id] = route
+  if (id === 'banter' && deskAt(route)) return true
   if (section === 'tasks') return !id
-  if (section === 'patrol') return !id || isPath(route)
+  if (section === 'patrol') return isPatrolDesk(route) || isPath(route)
   if (section === 'issues') return !id || id === 'issue'
-  if (section === 'reviews') return !id || !INSPECTOR_VIEWS.includes(id)
+  if (section === 'reviews') return !id || isReviewPath(route)
   return false
 }
 
@@ -332,10 +448,14 @@ const DESK_PAGES: readonly DeskPage[] = ['tasks', 'issues', 'reviews', 'patrol']
 // The desk a sub-page belongs to.
 const deskOf = (route: string[]): DeskPage => DESK_PAGES.find(p => p === navActive(route)) ?? 'tasks'
 
-// The page a hash shows, home as the tasks page, a task's tabs and parts as the task, a member's as the member.
-function pageOf(hash: string): string {
-  const { to } = canonicalRoute(routeOf(hash))
-  if (to[0] === 'task') return to.slice(0, 2).join('/')
+// The page a hash shows, home as the tasks page, a task's tabs and parts as the task, a member's as the member, a plan
+// as Plans, in Bridge alone a record of a desk's list as the list and a Tasks list as the desk.
+function pageOf(hash: string, bridge: boolean): string {
+  const route = routeOf(hash)
+  const { to } = (bridge && (listEntry(route) ?? taskListEntry(route) ?? boardEntry(route))) || canonicalRoute(route)
+  const under = bridge && to[1] === 'banter' ? deskAt(to) : undefined
+  if (under) return under
+  if (to[0] === 'task' || pathOf(to) === 'plans') return to.slice(0, 2).join('/')
   return (isPath(to) ? to.slice(0, 3) : to).join('/') || 'tasks'
 }
 
@@ -436,7 +556,12 @@ export function App() {
 }
 
 function Desk() {
-  const route = useRoute()
+  const address = useRoute()
+  const [shell, setShell] = useState<HTMLDivElement | null>(null)
+  const layout = useMeasuredLayout(shell)
+  const panel = layout.kind === 'lookout'
+  // A Board address draws its desk at once, so the desk stays mounted while the URL follows.
+  const route = (!panel && boardEntry(address)?.to) || address
   const { b, connected, stale, at, gone, lostAt } = useHealth()
   const [, , dark] = useTheme()
   useTextSize(b)
@@ -445,9 +570,6 @@ function Desk() {
   const [reviewFind, setReviewFind] = useState('')
   const [patrolFind, setPatrolFind] = useState('')
   const [palette, setPalette] = useState(false)
-  const [shell, setShell] = useState<HTMLDivElement | null>(null)
-  const layout = useMeasuredLayout(shell)
-  const panel = layout.kind === 'lookout'
   const narrow = useNarrow()
   if (narrow && palette) setPalette(false)
   const mainRef = useScrollTop(route)
@@ -469,22 +591,21 @@ function Desk() {
   const [section = ''] = route
   const home = section === ''
   const onTasks = home || section === 'tasks' || (section === 'task' && !route[1])
-  const tasksDesk = !panel && (home || (section === 'tasks' && !TASK_VIEWS.includes(route[1] ?? '')))
-  const issuesDesk = !panel && section === 'issues' && !route[1]
-  const reviewsDesk = !panel && section === 'reviews' && !route[1]
-  const patrolDesk = !panel && section === 'patrol' && !route[1]
-  const desk = tasksDesk || issuesDesk || reviewsDesk || patrolDesk
+  const deskPage = panel ? undefined : deskAt(route)
+  const patrolDesk = deskPage === 'patrol'
   const drawn = panel || kit ? undefined : pathOf(route)
   const path = !!drawn
-  const filled = desk || path
+  const filled = !!deskPage || path
   // The find text and its owner; no other page has one.
   let [q, setQ] = ['', setTaskFind]
   if (onTasks) q = taskFind
-  else if (issuesDesk) [q, setQ] = [issueFind, setIssueFind]
-  else if (reviewsDesk) [q, setQ] = [reviewFind, setReviewFind]
+  else if (deskPage === 'issues') [q, setQ] = [issueFind, setIssueFind]
+  else if (deskPage === 'reviews') [q, setQ] = [reviewFind, setReviewFind]
   else if (patrolDesk) [q, setQ] = [patrolFind, setPatrolFind]
   const openPage = (n: number) => {
     const { id } = NAV[n - 1]
+    // The open desk's own digit keeps the address: on the '' route `go` would leave it.
+    if (deskPage === id && walk.home?.()) return
     if (isMainRoute(route) && navActive(route) === id) noAction()
     go(id)
   }
@@ -493,12 +614,6 @@ function Desk() {
   const blocks = !panel && !gone
   const sub = !panel && !kit && !filled
   useEffect(() => (sub ? guardHeldKeys() : undefined), [sub])
-  const deskPage =
-    (tasksDesk && 'tasks') ||
-    (issuesDesk && 'issues') ||
-    (reviewsDesk && 'reviews') ||
-    (patrolDesk && 'patrol') ||
-    undefined
   const bridgeKeys = !panel && !kit && !narrow && !gone
   // Before the walk's layout effect, so a key is heard ahead of every listener that answers it.
   const heard = useEffectEvent(() => bridgeKeys)
@@ -506,10 +621,11 @@ function Desk() {
   const render = PAGES.get(section) ?? (home ? foremanPage : undefined)
   const ready = !!render && !!b && covers(b, streamRoutes(route))
   const opensFirst = sub && bridgeKeys && ready
-  const address = route.join('/')
+  const drawnPath = route.join('/')
   const openFirst = useEffectEvent(() => (anchor ? undefined : frameFirst()))
-  useEffect(() => (opensFirst ? openFirst() : undefined), [opensFirst, address])
+  useEffect(() => (opensFirst ? openFirst() : undefined), [opensFirst, drawnPath])
   const stops = useMemo(() => (b && !kit ? moveStops(moveGroups(b)) : NO_STOPS), [b, kit])
+  const walkPage = useCallback((hash: string) => pageOf(hash, !panel), [panel])
   const walk = useWalk({
     stops,
     route,
@@ -518,7 +634,7 @@ function Desk() {
     top: isMainRoute(route),
     desk: deskPage,
     main: mainRef,
-    pageOf,
+    pageOf: walkPage,
   })
   const { host, above, take } = useHeaderHost(gone)
   const told = useRef<{ hero: ActList; head: ActList }>({ hero: [], head: [] })
@@ -543,7 +659,10 @@ function Desk() {
   useEffect(() => (spaced ? guardSpace(sub ? () => onSpace() : undefined) : undefined), [spaced, sub])
   const up = () => {
     if (!gone && upLevel()) return
-    if (sub) walk.toDesk(deskOf(route))
+    if (!sub) return
+    const pinned = pinOrigin(location.hash)
+    if (pinned) backToPin(pinned)
+    else walk.toDesk(deskOf(route))
   }
   // A menu over the columns keeps the palette closed.
   const togglePalette = () => {
@@ -584,8 +703,8 @@ function Desk() {
     keysOpen: keys,
     enabled: !kit && !narrow,
   })
-  const canon = canonicalRoute(route, !panel, useSearch())
-  useCanonicalRoute(route, canon.to, anchor || canon.anchor)
+  const canon = canonicalRoute(address, !panel, useSearch(), anchor)
+  useCanonicalRoute(address, canon.to, anchor || canon.anchor)
   useDocumentTitle(viewTitle(route, b) + (connected ? '' : ' · disconnected'))
 
   const link = pillOf({ b: null, connected, stale })
@@ -621,8 +740,13 @@ function Desk() {
     />
   )
 
+  const older = !!b?.ui && !!OWN_UI && b.ui !== OWN_UI
+  // A paired phone's full screens stand over the whole interface.
+  const outdated = phone && !gone && (older || FIXTURE_STATE === 'phone-outdated')
+  const covered = outdated || (phone && gone)
+
   const ctx: Ctx = { route, q, setQ, bar, path }
-  // A task's columns share the tasks page's element, so the hero stays.
+  // The columns and a widened record share the element of their section's desk, so the hero stays.
   const wrapper = drawn === 'task' ? 'tasks' : section
   const page = (
     <KeyListContext.Provider value={toggleKeys}>
@@ -636,7 +760,9 @@ function Desk() {
         <NavFlashContext.Provider value={flash}>
           {FIXTURE_STATE === 'crash' && <Crash />}
           {narrow && <NarrowScreen width={narrow.width} target={narrow.target} />}
-          <div id={COLUMN_ID} inert={!!narrow} className="flex h-full flex-col">
+          {outdated && <OutdatedScreen />}
+          {phone && gone && <DownScreen lostAt={lostAt} at={b ? at : 0} />}
+          <div id={COLUMN_ID} inert={!!narrow || covered} className="flex h-full flex-col">
             <div
               ref={setShell}
               className={clsx('@container flex min-h-0 flex-1 flex-col', phone && 'pt-[var(--safe-top)]')}
@@ -645,7 +771,7 @@ function Desk() {
               {!panel && <div ref={above} className={bar ? 'mx-auto w-full max-w-page' : 'contents'} />}
               {!panel && createPortal(header, host)}
               {!panel && !gone && (!connected || stale) && <StaleBanner connected={connected} at={at} link={link} />}
-              {b?.ui && OWN_UI && b.ui !== OWN_UI && (
+              {!phone && older && (
                 <div className="t-you flex items-center gap-3 border-b border-line bg-[var(--t)]/10 px-4 py-1.5 text-body">
                   <span className="flex-1">The page is older than patrol</span>
                   <button type="button" className="cursor-pointer underline" onClick={() => location.reload()}>
@@ -654,14 +780,15 @@ function Desk() {
                 </div>
               )}
               {phone && <PasskeyBlock />}
+              {phone && <PullToReload scroller={mainRef} connected={connected} />}
               <main
                 ref={mainRef}
                 className={clsx('flex-1 [scrollbar-gutter:stable] overflow-auto', !phone && 'pb-[var(--safe-bottom)]')}
               >
-                {gone && <DownScreen lostAt={lostAt} at={b ? at : 0} />}
+                {!phone && gone && <DownScreen lostAt={lostAt} at={b ? at : 0} />}
                 <div className={gone ? 'hidden' : 'contents'}>
                   <div
-                    key={path ? wrapper : section + (route[1] ?? '')}
+                    key={path || patrolDesk ? wrapper : (deskPage ?? section + (route[1] ?? ''))}
                     data-sub-block={sub ? shortPage(route) : undefined}
                     className={clsx(
                       'mx-auto',
@@ -678,7 +805,7 @@ function Desk() {
                         {FIXTURE_STATE === 'page-crash' && <Crash />}
                         <HeroBand.Provider value={panel ? null : band}>
                           {ready ? (
-                            <CrumbsContext.Provider value={path ? [] : crumbs(route, b)}>
+                            <CrumbsContext.Provider value={path || patrolDesk ? [] : crumbs(route, b)}>
                               <PageMenuContext.Provider value={pageMenu}>
                                 <KeyOutward.Provider value={sub || path}>
                                   <HeadActsContext.Provider value={panel ? null : headActs}>

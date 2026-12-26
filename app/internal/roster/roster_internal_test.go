@@ -246,7 +246,7 @@ func TestChatLaunch(t *testing.T) { //nolint:gocyclo // one scenario per member
 		}
 	}
 
-	for _, role := range []string{"planner", "shell", "review"} {
+	for _, role := range []string{"planner", "shell", "review", "deputy"} {
 		if all[role].Chat != nil {
 			t.Errorf("%s carries a chat launch", role)
 		}

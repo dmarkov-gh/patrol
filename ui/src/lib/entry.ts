@@ -14,10 +14,12 @@ const PAIRED_FIXTURES = new Map<string, PasskeyState>([
   ['push-off', 'on'],
   ['push-on', 'on'],
   ['push-none', 'on'],
+  ['phone-outdated', 'on'],
+  ['phone-gone', 'on'],
 ])
 
 // The preview states that draw the page as the app on the home screen.
-const INSTALLED_FIXTURES = ['installed', 'pair-installed']
+const INSTALLED_FIXTURES = ['installed', 'pair-installed', 'phone-outdated', 'phone-gone']
 
 export const installedFixture = () => INSTALLED_FIXTURES.includes(fixtureState() ?? '')
 
@@ -65,7 +67,10 @@ export function passkeyState(): PasskeyState {
   return Number(state) * 1000 > Date.now() ? 'add' : 'late'
 }
 
-// Declarative Web Push without a service worker: iOS 18.4 and up, only in the app on the home screen.
+// jsdom redefines neither `location` nor its `reload`: a test mocks this.
+export const reloadPage = () => location.reload()
+
+// Declarative Web Push needs no service worker: iOS 18.4 and up, only in the app on the home screen.
 export function pushManager(): PushManager | undefined {
   const w: Window & { pushManager?: PushManager } = window
   return w.pushManager

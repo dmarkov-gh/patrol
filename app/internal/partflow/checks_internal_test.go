@@ -308,7 +308,7 @@ func TestPartChecksTakesASlot(t *testing.T) {
 
 	r, f := newRig(t)
 	partRepos(t, r)
-	r.E.KindSlots[tracker.KindPart] = 1
+	r.E.Running().Slots[tracker.KindPart] = 1
 	f.Answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Add api", Report: "done"})
 
 	checking := r.take(t, filePart(t, r, "api", tracker.SizeS).ID)
@@ -333,7 +333,10 @@ func TestPartStepLimit(t *testing.T) {
 
 			r, f := newRig(t)
 			partRepos(t, r)
-			r.E.StepLimits = map[tracker.Kind]map[string]int{tracker.KindPart: {step: 1}}
+			limits := *r.E.Running()
+			limits.StepLimits = map[tracker.Kind]map[string]int{tracker.KindPart: {step: 1}}
+			r.E.SetRunning(&limits)
+
 			f.Answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Add web", Report: "done"})
 			ctx := t.Context()
 

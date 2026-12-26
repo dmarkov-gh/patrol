@@ -7,6 +7,7 @@
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+  --font-serif: ui-serif, 'New York', 'Iowan Old Style', Georgia, serif;
   --color-bg: var(--bg);
   --color-panel: var(--panel);
   --color-raised: var(--raised);
@@ -69,6 +70,12 @@
   --on-team: #fff;
   --on-done: #fff;
   --on-accent: #fff;
+  --grim-edge: #4a4752; /* the outline of the deputy's black cloth */
+  --paper: color-mix(in srgb, var(--bg) 88%, #c9a45a); /* a summary's sheet */
+  --gilt: #a58a45;
+  --seal: #b02a35;
+  --seal-deep: #6d141d;
+  --seal-fur: #f0dcbc;
   --safe-top: env(safe-area-inset-top);
   --safe-bottom: env(safe-area-inset-bottom);
   color-scheme: light;
@@ -99,6 +106,11 @@
   --on-done: var(--bg);
   --on-accent: var(--bg);
   --on-idle: var(--bg);
+  --grim-edge: #918da0;
+  --paper: color-mix(in srgb, var(--bg) 94%, #c9a45a);
+  --gilt: #8f7a45;
+  --seal: #c4343f;
+  --seal-deep: #7c1a24;
   color-scheme: dark;
 }
 
@@ -420,6 +432,38 @@ html[data-phone]
   }
 }
 
+/* The deputy's hat rocks about its brim while it judges. */
+@media (prefers-reduced-motion: no-preference) {
+  .deputy-mark {
+    animation: deputy-rock 1.8s ease-in-out infinite;
+    transform-origin: 50% 75%;
+  }
+}
+@keyframes deputy-rock {
+  0%,
+  100% {
+    rotate: -9deg;
+  }
+  50% {
+    rotate: 9deg;
+  }
+}
+
+/* The ring of the time left before the deputy takes a question; its mark sets the span and the time already gone. */
+@media (prefers-reduced-motion: no-preference) {
+  .deputy-due {
+    animation: deputy-due linear both;
+  }
+}
+@keyframes deputy-due {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+
 /* The mini board's border: a hero dot's tone, else its own flash, else a blink. */
 @media (prefers-reduced-motion: no-preference) {
   [data-miniboard] {
@@ -519,18 +563,22 @@ html[data-phone]
     outline-offset: -2px;
   }
   /* Important: a row's own background is a utility. */
-  [data-record-row] {
+  :is([data-record-row], [data-select-row]) {
     outline: none;
     transition:
       background-color 0.12s ease-out,
       box-shadow 0.12s ease-out;
   }
-  [data-record-row]:is(:focus-visible, [data-menu-open]) {
+  [data-record-row]:is(:focus-visible, [data-menu-open]),
+  [data-select-row]:is(:focus-visible, :has([data-select]:focus-visible)) {
     background-color: color-mix(in oklab, var(--color-accent) 12%, transparent) !important;
     box-shadow: inset 2px 0 0 var(--color-accent) !important;
   }
+  [data-select]:focus-visible {
+    outline: none;
+  }
   @media (prefers-reduced-motion: reduce) {
-    [data-record-row] {
+    :is([data-record-row], [data-select-row]) {
       transition: none;
     }
   }
@@ -542,10 +590,6 @@ html[data-phone]
   }
   :is([data-page-block], [data-block-root], [data-sub-block], [data-page-head])[data-framed] {
     outline-color: var(--color-accent);
-  }
-  [data-page-block='asks'] {
-    border-radius: 6px;
-    outline-offset: 3px;
   }
   [data-page-block='crew'] {
     border-radius: 2px;
@@ -567,10 +611,40 @@ html[data-phone]
     --armed: var(--fail);
     --on-armed: var(--on-fail);
   }
+  .armed.t-work,
+  [data-waits='work'] {
+    --armed: var(--work);
+    --on-armed: var(--on-work);
+  }
   .armed.t-you,
   [data-waits='you'] {
     --armed: var(--you);
     --on-armed: var(--on-you);
+  }
+  .armed.t-done,
+  [data-waits='done'] {
+    --armed: var(--done);
+    --on-armed: var(--on-done);
+  }
+  .armed.t-accent,
+  [data-waits='accent'] {
+    --armed: var(--accent);
+    --on-armed: var(--on-accent);
+  }
+  .armed.t-claude,
+  [data-waits='claude'] {
+    --armed: var(--claude);
+    --on-armed: var(--on-claude);
+  }
+  .armed.t-team,
+  [data-waits='team'] {
+    --armed: var(--team);
+    --on-armed: var(--on-team);
+  }
+  .armed.t-idle,
+  [data-waits='idle'] {
+    --armed: var(--idle);
+    --on-armed: var(--on-idle);
   }
   .armed,
   button[data-waits]:not([data-list-row]) {
@@ -644,6 +718,14 @@ html[data-phone]
 }
 
 @layer components {
+  /* A sheet in a double gilt frame, its border the outer line, which a border utility recolours. */
+  .paper {
+    border-color: var(--gilt);
+    background: var(--paper);
+    box-shadow:
+      inset 0 0 0 2px var(--paper),
+      inset 0 0 0 3px var(--gilt);
+  }
   .md {
     font-size: var(--text-prose);
     line-height: 1.6;
@@ -887,6 +969,9 @@ html[data-phone]
 .critter.waits .body {
   animation: tilt 1.6s ease-in-out infinite alternate;
 }
+[data-still] .critter.waits * {
+  animation: none !important;
+}
 
 .critter.idle .eyes {
   transform: scaleY(0.15);
@@ -915,8 +1000,8 @@ html[data-phone]
 }
 
 /* A posed critter carries a pose as `data-body` and `data-head`: its hero tone's inside a live critter, else its
-   mood's. patrol's robot (`:has(.face-bsod)`) layers its mood class over the tone's pose, as below. */
-.critter:has(.face-bsod)
+   mood's. patrol's robot (`.rig-bot`) layers its mood class over the tone's pose, as below. */
+.critter.rig-bot
   :is(.arm, .face-shut, .face-happy, .face-off, .face-bsod, .light, .pupil, .antenna, .dock, .sparks, .loader) {
   transform-box: fill-box;
   transition:
@@ -924,98 +1009,97 @@ html[data-phone]
     opacity 0.3s ease-out,
     fill 0.3s ease-out;
 }
-.critter:has(.face-bsod) .arm {
+.critter.rig-bot .arm {
   transform-origin: 50% 0%;
 }
-.critter:has(.face-bsod) .bit {
+.critter.rig-bot .bit {
   transform-box: fill-box;
   transform-origin: center;
 }
-.critter:has(.face-bsod) .antenna {
+.critter.rig-bot .antenna {
   transform-origin: center;
 }
-.critter:has(.face-bsod) .arm-l {
+.critter.rig-bot .arm-l {
   transform: rotate(8deg);
 }
-.critter:has(.face-bsod) .arm-r {
+.critter.rig-bot .arm-r {
   transform: rotate(-8deg);
 }
-.critter:has(.face-bsod)
-  :is(.face-shut, .face-happy, .face-off, .face-bsod, .face-work, .bit, .dock, .sparks, .loader) {
+.critter.rig-bot :is(.face-shut, .face-happy, .face-off, .face-bsod, .face-work, .bit, .dock, .sparks, .loader) {
   opacity: 0;
 }
 .critter[data-body] .zzz {
   display: none;
 }
-.critter:has(.face-bsod) .light {
+.critter.rig-bot .light {
   fill: var(--faint);
 }
-.critter:has(.face-bsod) .eyes {
+.critter.rig-bot .eyes {
   transition: opacity 0.3s ease-out;
 }
 
 /* busy or work: zeros and ones rise off the panel, the lights run blue */
-.critter.busy:has(.face-bsod) .bit,
-.critter[data-body='work']:has(.face-bsod) .bit {
+.critter.busy.rig-bot .bit,
+.critter[data-body='work'].rig-bot .bit {
   animation: bot-bit 1.8s ease-out infinite;
 }
-.critter.busy:has(.face-bsod) .bit.b1,
-.critter[data-body='work']:has(.face-bsod) .bit.b1 {
+.critter.busy.rig-bot .bit.b1,
+.critter[data-body='work'].rig-bot .bit.b1 {
   animation-delay: 0.36s;
 }
-.critter.busy:has(.face-bsod) .bit.b2,
-.critter[data-body='work']:has(.face-bsod) .bit.b2 {
+.critter.busy.rig-bot .bit.b2,
+.critter[data-body='work'].rig-bot .bit.b2 {
   animation-delay: 0.72s;
 }
-.critter.busy:has(.face-bsod) .bit.b3,
-.critter[data-body='work']:has(.face-bsod) .bit.b3 {
+.critter.busy.rig-bot .bit.b3,
+.critter[data-body='work'].rig-bot .bit.b3 {
   animation-delay: 1.08s;
 }
-.critter.busy:has(.face-bsod) .bit.b4,
-.critter[data-body='work']:has(.face-bsod) .bit.b4 {
+.critter.busy.rig-bot .bit.b4,
+.critter[data-body='work'].rig-bot .bit.b4 {
   animation-delay: 1.44s;
 }
-.critter.busy:has(.face-bsod) .light,
-.critter[data-body='work']:has(.face-bsod) .light {
+.critter.busy.rig-bot .light,
+.critter[data-body='work'].rig-bot .light {
   fill: var(--work);
   animation: bot-light 1.2s steps(1) infinite;
 }
-.critter.busy:has(.face-bsod) .light.l2,
-.critter[data-body='work']:has(.face-bsod) .light.l2 {
+.critter.busy.rig-bot .light.l2,
+.critter[data-body='work'].rig-bot .light.l2 {
   animation-delay: 0.4s;
 }
-.critter.busy:has(.face-bsod) .light.l3,
-.critter[data-body='work']:has(.face-bsod) .light.l3 {
+.critter.busy.rig-bot .light.l3,
+.critter[data-body='work'].rig-bot .light.l3 {
   animation-delay: 0.8s;
 }
 /* work: the screens narrow to scan bars (the shell's to `>` marks), the hands type, the shell's caret blinks */
-.critter[data-body='work']:has(.face-bsod) .face-work {
+.critter[data-body='work'].rig-bot .face-work {
   opacity: 1;
 }
-.critter[data-body='work']:has(.face-bsod) .eyes {
+.critter[data-body='work'].rig-bot .eyes {
   opacity: 0;
 }
-.critter:has(.face-bsod) :is(.scanline, .caret) {
+.critter.rig-bot :is(.scanline, .caret) {
   transform-box: fill-box;
   transform-origin: 0 50%;
 }
-.critter:is(.idle, [data-body='sleep'], [data-body='slump']):has(.face-bsod) .prompt {
+.critter:is(.idle, [data-body='sleep'], [data-body='slump']).rig-bot .prompt {
   opacity: 0.3;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .critter[data-body='work']:has(.face-bsod) .hand {
+  .critter[data-body='work'].rig-bot .hand {
     animation: lead-bounce 0.25s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-bsod) .hand.h2 {
+  .critter[data-body='work'].rig-bot .hand.h2 {
     animation-delay: 0.12s;
   }
-  .critter[data-body='work']:has(.face-bsod) .scanline {
+  .critter[data-body='work'].rig-bot .scanline {
     animation: lead-scanbar 0.9s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-bsod) .caret {
+  .critter[data-body='work'].rig-bot .caret {
     animation: lead-glint 0.9s steps(1) infinite;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-bsod) .caret {
+  .critter-live.poked .critter[data-body='work'].rig-bot .caret {
     animation:
       lead-glint 0.9s steps(1) infinite,
       lead-print 0.5s ease-out;
@@ -1023,191 +1107,191 @@ html[data-phone]
 }
 
 /* waits or cheer: on the charging pad, the lights fill green one by one */
-.critter.waits:has(.face-bsod) .dock,
-.critter[data-body='cheer']:has(.face-bsod) .dock {
+.critter.waits.rig-bot .dock,
+.critter[data-body='cheer'].rig-bot .dock {
   opacity: 1;
 }
-.critter.waits:has(.face-bsod) .dock-led,
-.critter[data-body='cheer']:has(.face-bsod) .dock-led {
+.critter.waits.rig-bot .dock-led,
+.critter[data-body='cheer'].rig-bot .dock-led {
   animation: bot-pulse 2.4s ease-in-out infinite;
 }
-.critter.waits:has(.face-bsod) .light,
-.critter[data-body='cheer']:has(.face-bsod) .light {
+.critter.waits.rig-bot .light,
+.critter[data-body='cheer'].rig-bot .light {
   fill: var(--done);
   animation: bot-charge 2.4s steps(1) infinite;
 }
-.critter.waits:has(.face-bsod) .light.l2,
-.critter[data-body='cheer']:has(.face-bsod) .light.l2 {
+.critter.waits.rig-bot .light.l2,
+.critter[data-body='cheer'].rig-bot .light.l2 {
   animation-name: bot-charge-2;
 }
-.critter.waits:has(.face-bsod) .light.l3,
-.critter[data-body='cheer']:has(.face-bsod) .light.l3 {
+.critter.waits.rig-bot .light.l3,
+.critter[data-body='cheer'].rig-bot .light.l3 {
   animation-name: bot-charge-3;
 }
 
 /* stale: it waits on old data, dots turning in a bubble, eyes up, the lights amber */
-.critter.stale:has(.face-bsod) .loader {
+.critter.stale.rig-bot .loader {
   opacity: 1;
 }
-.critter.stale:has(.face-bsod) .loader .dot {
+.critter.stale.rig-bot .loader .dot {
   animation: bot-pulse 1.2s ease-in-out infinite;
 }
-.critter.stale:has(.face-bsod) .loader .d1 {
+.critter.stale.rig-bot .loader .d1 {
   animation-delay: 0.2s;
 }
-.critter.stale:has(.face-bsod) .loader .d2 {
+.critter.stale.rig-bot .loader .d2 {
   animation-delay: 0.4s;
 }
-.critter.stale:has(.face-bsod) .pupil {
+.critter.stale.rig-bot .pupil {
   transform: translate(0.6px, -1.2px);
 }
-.critter.stale:has(.face-bsod) .light {
+.critter.stale.rig-bot .light {
   fill: var(--gold);
   animation: bot-pulse 2s ease-in-out infinite;
 }
 
 /* winding: the lights go out one by one */
-.critter.winding:has(.face-bsod) .light {
+.critter.winding.rig-bot .light {
   fill: var(--work);
   animation: bot-off 2.4s steps(1) infinite;
 }
-.critter.winding:has(.face-bsod) .light.l2 {
+.critter.winding.rig-bot .light.l2 {
   animation-delay: 0.4s;
 }
-.critter.winding:has(.face-bsod) .light.l1 {
+.critter.winding.rig-bot .light.l1 {
   animation-delay: 0.8s;
 }
-.critter.winding[data-body]:has(.face-bsod) .bit {
+.critter.winding[data-body].rig-bot .bit {
   animation: none;
 }
 
 /* idle: powered off, dark screens, the antenna grey, no breath */
-.critter.idle:has(.face-bsod) .eyes {
+.critter.idle.rig-bot .eyes {
   opacity: 0;
 }
-.critter.idle:has(.face-bsod) .face-off {
+.critter.idle.rig-bot .face-off {
   opacity: 1;
 }
-.critter.idle:has(.face-bsod) .antenna {
+.critter.idle.rig-bot .antenna {
   fill: var(--faint);
 }
-.critter.idle:has(.face-bsod) {
+.critter.idle.rig-bot {
   filter: saturate(0.35) brightness(0.8);
 }
-.critter.idle:has(.face-bsod) .body {
+.critter.idle.rig-bot .body {
   animation: none;
 }
-.critter.idle:has(.face-bsod) .arm-l {
+.critter.idle.rig-bot .arm-l {
   transform: rotate(2deg);
 }
-.critter.idle:has(.face-bsod) .arm-r {
+.critter.idle.rig-bot .arm-r {
   transform: rotate(-2deg);
 }
 
 /* shut: asleep, the eyes shut, the antenna grey, the arms down */
-.critter[data-head='shut']:has(.face-bsod) .eyes {
+.critter[data-head='shut'].rig-bot .eyes {
   opacity: 0;
 }
-.critter[data-head='shut']:has(.face-bsod):not(.idle) .face-shut {
+.critter[data-head='shut'].rig-bot:not(.idle) .face-shut {
   opacity: 1;
 }
-.critter[data-head='shut']:has(.face-bsod) .antenna {
+.critter[data-head='shut'].rig-bot .antenna {
   fill: var(--faint);
 }
-.critter[data-head='shut']:has(.face-bsod) .arm-l {
+.critter[data-head='shut'].rig-bot .arm-l {
   transform: rotate(2deg);
 }
-.critter[data-head='shut']:has(.face-bsod) .arm-r {
+.critter[data-head='shut'].rig-bot .arm-r {
   transform: rotate(-2deg);
 }
 
 /* happy: pleased, the eyes happy arcs */
-.critter[data-head='happy']:has(.face-bsod) .eyes {
+.critter[data-head='happy'].rig-bot .eyes {
   opacity: 0;
 }
-.critter[data-head='happy']:has(.face-bsod) .face-happy {
+.critter[data-head='happy'].rig-bot .face-happy {
   opacity: 1;
 }
 
 /* slump or a fail head: broken, a blue screen with a sad face, an arm hanging loose, sparks off the antenna */
-.critter[data-body='slump']:has(.face-bsod) .eyes,
-.critter[data-head='fail']:has(.face-bsod) .eyes {
+.critter[data-body='slump'].rig-bot .eyes,
+.critter[data-head='fail'].rig-bot .eyes {
   opacity: 0;
 }
-.critter[data-body='slump']:has(.face-bsod) .face-bsod,
-.critter[data-head='fail']:has(.face-bsod) .face-bsod {
+.critter[data-body='slump'].rig-bot .face-bsod,
+.critter[data-head='fail'].rig-bot .face-bsod {
   opacity: 1;
 }
-.critter[data-body='slump']:has(.face-bsod) .sparks {
+.critter[data-body='slump'].rig-bot .sparks {
   animation: bot-spark 0.9s steps(1) infinite;
 }
-.critter[data-body='slump']:has(.face-bsod) .antenna {
+.critter[data-body='slump'].rig-bot .antenna {
   fill: var(--fail);
   animation: bot-pulse 0.9s steps(2) infinite;
 }
-.critter[data-body='slump']:has(.face-bsod) .arm-l {
+.critter[data-body='slump'].rig-bot .arm-l {
   transform: rotate(-4deg);
 }
-.critter[data-body='slump']:has(.face-bsod) .arm-r {
+.critter[data-body='slump'].rig-bot .arm-r {
   transform: translateY(1.5px) rotate(-3deg);
 }
-.critter[data-body='slump']:has(.face-bsod) .body {
+.critter[data-body='slump'].rig-bot .body {
   rotate: -6deg;
 }
-.critter[data-body='slump']:has(.face-bsod) .light {
+.critter[data-body='slump'].rig-bot .light {
   fill: var(--line);
 }
-.critter[data-body='slump']:has(.face-bsod) .light,
-.critter[data-body='slump']:has(.face-bsod) .light.l2,
-.critter[data-body='slump']:has(.face-bsod) .light.l3 {
+.critter[data-body='slump'].rig-bot .light,
+.critter[data-body='slump'].rig-bot .light.l2,
+.critter[data-body='slump'].rig-bot .light.l3 {
   animation: none;
 }
-.critter[data-body='slump']:has(.face-bsod) .light.l2 {
+.critter[data-body='slump'].rig-bot .light.l2 {
   fill: var(--fail);
   animation: bot-pulse 0.9s steps(2) infinite;
 }
-.critter[data-body='slump']:has(.face-bsod) .dock,
-.critter[data-body='slump']:has(.face-bsod) .loader {
+.critter[data-body='slump'].rig-bot .dock,
+.critter[data-body='slump'].rig-bot .loader {
   opacity: 0;
 }
-.critter[data-body='slump']:has(.face-bsod) .bit {
+.critter[data-body='slump'].rig-bot .bit {
   opacity: 0;
   animation: none;
 }
 
 /* asks or point: one arm up, the question over its head, the lights yellow */
-.critter.asks:has(.face-bsod) .arm-l,
-.critter[data-body='point']:has(.face-bsod) .arm-l {
+.critter.asks.rig-bot .arm-l,
+.critter[data-body='point'].rig-bot .arm-l {
   transform: rotate(160deg);
 }
-.critter.asks:has(.face-bsod) .light,
-.critter[data-body='point']:has(.face-bsod) .light {
+.critter.asks.rig-bot .light,
+.critter[data-body='point'].rig-bot .light {
   fill: var(--you);
 }
 
 /* The antenna carries the mood on a head too, where the panel and the props are cropped out. */
-.critter.busy:has(.face-bsod) .antenna {
+.critter.busy.rig-bot .antenna {
   fill: var(--work);
   animation: bot-pulse 0.6s steps(2) infinite;
 }
-.critter.waits:has(.face-bsod) .antenna {
+.critter.waits.rig-bot .antenna {
   fill: var(--done);
 }
-.critter.stale:has(.face-bsod) .antenna {
+.critter.stale.rig-bot .antenna {
   fill: var(--gold);
   animation: bot-pulse 2s ease-in-out infinite;
 }
-.critter.asks:has(.face-bsod) .antenna {
+.critter.asks.rig-bot .antenna {
   fill: var(--you);
 }
-.critter.winding:has(.face-bsod) .antenna {
+.critter.winding.rig-bot .antenna {
   animation: bot-off 2.4s steps(1) infinite;
 }
 
-/* A rig with pose faces (`:has(.face-brows)`) poses only by its hero tone: the beaver drills, the pelican steers
+/* A rig with pose faces (`.rig-pose`) poses only by its hero tone: the beaver drills, the pelican steers
    over waves, the chameleon scans; the area critters work their own prop (map, broom, abacus, binoculars, brush, key,
    torch, sheets, loupe). */
-.critter:has(.face-brows)
+.critter.rig-pose
   :is(
     .face-shut,
     .face-happy,
@@ -1249,15 +1333,15 @@ html[data-phone]
 .critter .scr-bad {
   opacity: 0;
 }
-.critter:is([data-body='cheer'], [data-body='slump']):has(.face-brows) .screen {
+.critter:is([data-body='cheer'], [data-body='slump']).rig-pose .screen {
   opacity: 0;
   animation: none;
 }
-.critter[data-body='cheer']:has(.face-brows) .scr-ok,
-.critter[data-body='slump']:has(.face-brows) .scr-bad {
+.critter[data-body='cheer'].rig-pose .scr-ok,
+.critter[data-body='slump'].rig-pose .scr-bad {
   opacity: 1;
 }
-.critter:has(.face-brows)
+.critter.rig-pose
   :is(
     .drill,
     .helm,
@@ -1329,67 +1413,67 @@ html[data-phone]
     translate 0.35s ease-out,
     scale 0.35s ease-out;
 }
-.critter:has(.face-brows) :is(.badge, .cbrim, .hp-cup, .code, .note, .arrow, .talk) {
+.critter.rig-pose :is(.badge, .cbrim, .hp-cup, .code, .note, .arrow, .talk) {
   transform-origin: center;
 }
-.critter:has(.face-brows) :is(.pencil, .blueprint, .lid, .captain, .chatcap, .hp-band) {
+.critter.rig-pose :is(.pencil, .blueprint, .lid, .captain, .chatcap, .hp-band) {
   transform-origin: 50% 100%;
 }
-.critter:has(.face-brows) :is(.thread, .scribble, .tk) {
+.critter.rig-pose :is(.thread, .scribble, .tk) {
   transform-origin: 0 50%;
 }
-.critter:has(.face-brows) .sheet {
+.critter.rig-pose .sheet {
   transform-origin: 100% 50%;
 }
-.critter:has(.face-brows) :is(.flame, .lens, .tape-strip, .reel, .specs, .bug, .coffee, .glow) {
+.critter.rig-pose :is(.flame, .lens, .tape-strip, .reel, .specs, .bug, .coffee, .glow) {
   transform-origin: center;
 }
-.critter:has(.face-brows) .flap {
+.critter.rig-pose .flap {
   transform-origin: 50% 0;
 }
-.critter:has(.face-brows) .script {
+.critter.rig-pose .script {
   transform-origin: 0 50%;
 }
-.critter:has(.face-brows) :is(.wiz, .stalker) {
+.critter.rig-pose :is(.wiz, .stalker) {
   transform-origin: 50% 100%;
 }
-.critter:has(.face-brows) .eyes {
+.critter.rig-pose .eyes {
   transition: opacity 0.3s ease-out;
 }
-.critter:has(.face-brows) .drill {
+.critter.rig-pose .drill {
   transform-origin: 50% 50%;
 }
-.critter:has(.face-brows) :is(.helm, .sparkle) {
+.critter.rig-pose :is(.helm, .sparkle) {
   transform-origin: center;
 }
-.critter:has(.face-brows) :is(.hardhat, .sailor, .broom, .brush) {
+.critter.rig-pose :is(.hardhat, .sailor, .broom, .brush) {
   transform-origin: 50% 100%;
 }
-.critter:has(.face-brows) :is(.map, .sheets, .scroll) {
+.critter.rig-pose :is(.map, .sheets, .scroll) {
   transform-origin: 0 50%;
 }
-.critter:has(.face-brows) :is(.tape, .clipboard) {
+.critter.rig-pose :is(.tape, .clipboard) {
   transform-origin: 50% 100%;
 }
-.critter:has(.face-brows) :is(.binoc, .torch, .audit-key, .loupe-d, .bead, .net) {
+.critter.rig-pose :is(.binoc, .torch, .audit-key, .loupe-d, .bead, .net) {
   transform-origin: center;
 }
-.critter:has(.face-brows) .tongue {
+.critter.rig-pose .tongue {
   transform-origin: 100% 100%;
 }
-.critter:has(.face-brows) :is(.magnifier, .stamp, .walkie, .laptop, .yarn, .steam) {
+.critter.rig-pose :is(.magnifier, .stamp, .walkie, .laptop, .yarn, .steam) {
   transform-origin: 50% 100%;
 }
-.critter:has(.face-brows) .lantern {
+.critter.rig-pose .lantern {
   transform-origin: 50% 0;
 }
-.critter:has(.face-brows) :is(.key, .tdot, .arc, .glint, .wheel, .splash) {
+.critter.rig-pose :is(.key, .tdot, .arc, .glint, .wheel, .splash) {
   transform-box: fill-box;
   transform-origin: center;
 }
 
 /* work */
-.critter[data-body='work']:has(.face-brows)
+.critter[data-body='work'].rig-pose
   :is(
     .keys,
     .talk,
@@ -1408,264 +1492,264 @@ html[data-phone]
   ) {
   opacity: 1;
 }
-.critter[data-body='work']:has(.face-brows) .pencil {
+.critter[data-body='work'].rig-pose .pencil {
   rotate: -8deg;
 }
-.critter[data-body='work']:has(.face-brows) .glow {
+.critter[data-body='work'].rig-pose .glow {
   opacity: 0.8;
 }
-.critter[data-body='work']:has(.face-brows) .magnifier {
+.critter[data-body='work'].rig-pose .magnifier {
   rotate: -6deg;
 }
-.critter[data-body='work']:has(.face-brows) .stamp {
+.critter[data-body='work'].rig-pose .stamp {
   translate: 0 -1px;
 }
-.critter[data-body='work']:has(.face-brows) .walkie {
+.critter[data-body='work'].rig-pose .walkie {
   rotate: -4deg;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .critter[data-body='work']:has(.face-brows) .key {
+  .critter[data-body='work'].rig-pose .key {
     animation: lead-key 0.5s ease-in-out infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .key.k1 {
+  .critter[data-body='work'].rig-pose .key.k1 {
     animation-delay: 0.17s;
   }
-  .critter[data-body='work']:has(.face-brows) .key.k2 {
+  .critter[data-body='work'].rig-pose .key.k2 {
     animation-delay: 0.34s;
   }
-  .critter[data-body='work']:has(.face-brows) .tdot {
+  .critter[data-body='work'].rig-pose .tdot {
     animation: lead-key 0.9s ease-in-out infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .tdot.t1 {
+  .critter[data-body='work'].rig-pose .tdot.t1 {
     animation-delay: 0.15s;
   }
-  .critter[data-body='work']:has(.face-brows) .tdot.t2 {
+  .critter[data-body='work'].rig-pose .tdot.t2 {
     animation-delay: 0.3s;
   }
-  .critter[data-body='work']:has(.face-brows) .magnifier {
+  .critter[data-body='work'].rig-pose .magnifier {
     animation: lead-lens 1.8s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .glint {
+  .critter[data-body='work'].rig-pose .glint {
     animation: lead-sparkle 1.2s ease-in-out infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .arc {
+  .critter[data-body='work'].rig-pose .arc {
     animation: lead-signal 1s ease-out infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .arc.a1 {
+  .critter[data-body='work'].rig-pose .arc.a1 {
     animation-delay: 0.3s;
   }
-  .critter[data-body='work']:has(.face-brows) .lantern {
+  .critter[data-body='work'].rig-pose .lantern {
     animation: lead-sway 1.6s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .glow {
+  .critter[data-body='work'].rig-pose .glow {
     animation: lead-glow 1.6s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .stamp {
+  .critter[data-body='work'].rig-pose .stamp {
     animation: lead-stamp 0.9s ease-in infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .imprint {
+  .critter[data-body='work'].rig-pose .imprint {
     animation: lead-imprint 0.9s steps(1) infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .steam {
+  .critter[data-body='work'].rig-pose .steam {
     animation: lead-steam 1.6s ease-in-out infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .yarn {
+  .critter[data-body='work'].rig-pose .yarn {
     animation: lead-roll 1.4s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .thread {
+  .critter[data-body='work'].rig-pose .thread {
     animation: lead-write 1.4s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .laptop .paw-l {
+  .critter[data-body='work'].rig-pose .laptop .paw-l {
     animation: tap 0.3s steps(2) infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .laptop .paw-r {
+  .critter[data-body='work'].rig-pose .laptop .paw-r {
     animation: tap 0.3s steps(2) infinite 0.15s;
   }
-  .critter[data-body='work']:has(.face-brows) .pencil {
+  .critter[data-body='work'].rig-pose .pencil {
     animation: lead-sway 0.5s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .scribble {
+  .critter[data-body='work'].rig-pose .scribble {
     animation: lead-write 1.2s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .sheet {
+  .critter[data-body='work'].rig-pose .sheet {
     animation: lead-unfold 1.2s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .blueprint {
+  .critter[data-body='work'].rig-pose .blueprint {
     animation: lead-bounce 1.2s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .code {
+  .critter[data-body='work'].rig-pose .code {
     animation: lead-scroll 1s steps(4) infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .hp-band {
+  .critter[data-body='work'].rig-pose .hp-band {
     animation: lead-bounce 0.4s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows):not(:has(.notes)) .hp-cup {
+  .critter[data-body='work'].rig-pose:not(:has(.notes)) .hp-cup {
     animation: lead-gleam 0.6s ease-in-out infinite;
   }
-  .critter[data-body='work']:has(.face-brows):has(.notes) .hp-cup {
+  .critter[data-body='work'].rig-pose:has(.notes) .hp-cup {
     animation: lead-bounce 0.5s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .note {
+  .critter[data-body='work'].rig-pose .note {
     animation: lead-note 1.6s ease-out infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .note.n1 {
+  .critter[data-body='work'].rig-pose .note.n1 {
     animation-delay: 0.5s;
   }
-  .critter[data-body='work']:has(.face-brows) .note.n2 {
+  .critter[data-body='work'].rig-pose .note.n2 {
     animation-delay: 1s;
   }
-  .critter[data-body='work']:has(.face-brows) .tk {
+  .critter[data-body='work'].rig-pose .tk {
     animation: lead-tick 2.4s infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .tk.k1 {
+  .critter[data-body='work'].rig-pose .tk.k1 {
     animation-delay: 0.4s;
   }
-  .critter[data-body='work']:has(.face-brows) .tk.k2 {
+  .critter[data-body='work'].rig-pose .tk.k2 {
     animation-delay: 0.8s;
   }
-  .critter[data-body='work']:has(.face-brows) .badge {
+  .critter[data-body='work'].rig-pose .badge {
     animation: lead-gleam 1s ease-in-out infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .talk {
+  .critter[data-body='work'].rig-pose .talk {
     animation: lead-pop 1.2s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .cbrim {
+  .critter[data-body='work'].rig-pose .cbrim {
     animation: lead-bounce 0.5s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .arrow {
+  .critter[data-body='work'].rig-pose .arrow {
     animation: lead-cross 1.6s ease-in-out infinite;
   }
 }
-.critter[data-body='work']:has(.face-brows) .dirt-c {
+.critter[data-body='work'].rig-pose .dirt-c {
   animation: lead-clod 0.9s linear infinite;
 }
-.critter[data-body='work']:has(.face-brows) .dirt-c.c1 {
+.critter[data-body='work'].rig-pose .dirt-c.c1 {
   animation-delay: 0.45s;
 }
-.critter[data-body='work']:has(.face-brows) .dirt-c.c2 {
+.critter[data-body='work'].rig-pose .dirt-c.c2 {
   animation-delay: 0.15s;
 }
-.critter[data-body='work']:has(.face-brows) .dirt-c.c3 {
+.critter[data-body='work'].rig-pose .dirt-c.c3 {
   animation-delay: 0.6s;
 }
-.critter[data-body='work']:has(.face-brows) .dirt-c.c4 {
+.critter[data-body='work'].rig-pose .dirt-c.c4 {
   animation-delay: 0.3s;
 }
-.critter[data-body='work']:has(.face-brows) .dirt-c.c5 {
+.critter[data-body='work'].rig-pose .dirt-c.c5 {
   animation-delay: 0.75s;
 }
-.critter[data-body='work']:has(.face-brows) .ground {
+.critter[data-body='work'].rig-pose .ground {
   opacity: 1;
 }
-.critter[data-body='work']:has(.face-brows) .drill {
+.critter[data-body='work'].rig-pose .drill {
   animation: lead-plunge 0.18s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .bit {
+.critter[data-body='work'].rig-pose .bit {
   animation: lead-bit 0.3s linear infinite;
 }
-.critter[data-body='work']:has(.face-brows) .helm {
+.critter[data-body='work'].rig-pose .helm {
   animation: lead-steer 2.4s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .waves {
+.critter[data-body='work'].rig-pose .waves {
   opacity: 1;
   animation: lead-waves 0.9s linear infinite;
 }
-.critter[data-body='work']:has(.face-brows) .waves.w1 {
+.critter[data-body='work'].rig-pose .waves.w1 {
   animation-delay: -0.45s;
 }
-.critter[data-body='work']:has(.face-brows) .splash {
+.critter[data-body='work'].rig-pose .splash {
   opacity: 1;
   animation: lead-splash 0.9s ease-out infinite;
 }
-.critter[data-body='work']:has(.face-brows) .splash.p1 {
+.critter[data-body='work'].rig-pose .splash.p1 {
   animation-delay: -0.6s;
 }
-.critter[data-body='work']:has(.face-brows) .splash.p2 {
+.critter[data-body='work'].rig-pose .splash.p2 {
   animation-delay: -0.3s;
 }
-.critter[data-body='work']:has(.face-brows) .scan {
+.critter[data-body='work'].rig-pose .scan {
   opacity: 0.7;
   animation: lead-scan 1.6s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .map {
+.critter[data-body='work'].rig-pose .map {
   animation: lead-bounce 0.8s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .route {
+.critter[data-body='work'].rig-pose .route {
   animation: lead-march 0.8s linear infinite;
 }
-.critter[data-body='work']:has(.face-brows) .broom {
+.critter[data-body='work'].rig-pose .broom {
   animation: lead-swing 0.7s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .dust {
+.critter[data-body='work'].rig-pose .dust {
   opacity: 1;
   animation: lead-chip 0.9s ease-out infinite;
 }
-.critter[data-body='work']:has(.face-brows) .bead {
+.critter[data-body='work'].rig-pose .bead {
   animation: lead-slide 1.2s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .bead:nth-child(even) {
+.critter[data-body='work'].rig-pose .bead:nth-child(even) {
   animation-delay: -0.6s;
 }
-.critter[data-body='work']:has(.face-brows) .binoc {
+.critter[data-body='work'].rig-pose .binoc {
   animation: lead-sweep 1.8s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .binoc-glint {
+.critter[data-body='work'].rig-pose .binoc-glint {
   opacity: 1;
   animation: lead-glint 1.2s ease-in-out infinite;
 }
-.critter[data-body='work']:has(.face-brows) .brush {
+.critter[data-body='work'].rig-pose .brush {
   animation: lead-swing 0.5s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .dab {
+.critter[data-body='work'].rig-pose .dab {
   opacity: 1;
   animation: lead-glint 1.4s ease-in-out infinite;
 }
-.critter[data-body='work']:has(.face-brows) .audit-key {
+.critter[data-body='work'].rig-pose .audit-key {
   animation: lead-swing 1s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .torch {
+.critter[data-body='work'].rig-pose .torch {
   animation: lead-flicker 0.4s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .sheets {
+.critter[data-body='work'].rig-pose .sheets {
   animation: lead-bounce 0.4s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .loupe-d {
+.critter[data-body='work'].rig-pose .loupe-d {
   animation: lead-sweep 1.4s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .scroll {
+.critter[data-body='work'].rig-pose .scroll {
   animation: lead-unfold 1.2s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .clipboard {
+.critter[data-body='work'].rig-pose .clipboard {
   animation: lead-stamp 0.9s ease-in infinite;
 }
-.critter[data-body='work']:has(.face-brows) .net {
+.critter[data-body='work'].rig-pose .net {
   animation: lead-swoop 1.6s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .bug {
+.critter[data-body='work'].rig-pose .bug {
   animation: lead-scurry 0.45s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .flame {
+.critter[data-body='work'].rig-pose .flame {
   animation: lead-flicker 0.4s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .lens {
+.critter[data-body='work'].rig-pose .lens {
   animation: lead-zoom 1.8s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .tape-strip {
+.critter[data-body='work'].rig-pose .tape-strip {
   animation: lead-pull 1.4s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .reel {
+.critter[data-body='work'].rig-pose .reel {
   animation: lead-spin 1.2s linear infinite;
 }
-.critter[data-body='work']:has(.face-brows) .script {
+.critter[data-body='work'].rig-pose .script {
   animation: lead-write 1.2s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows) .wiz {
+.critter[data-body='work'].rig-pose .wiz {
   animation: lead-hat-sway 2s ease-in-out infinite alternate;
 }
-.critter[data-body='work']:has(.face-brows):has(.stalker) .magnifier {
+.critter[data-body='work'].rig-pose:has(.stalker) .magnifier {
   animation: lead-sniff 1.1s ease-in-out infinite;
 }
-.critter[data-body='work']:has(.face-brows) .flap {
+.critter[data-body='work'].rig-pose .flap {
   animation: lead-wiggle 0.5s ease-in-out infinite alternate;
 }
 .critter[data-body='work']:has(.tongue) .pupil {
@@ -1677,7 +1761,7 @@ html[data-phone]
 
 /* The area critters, the pipeline and the rollout hold their prop in their own paws: each works its own and wears a hat
    that lifts on cheer, tilts on slump and sinks asleep */
-.critter:has(.face-brows)
+.critter.rig-pose
   :is(
     .palette,
     .loupe,
@@ -1703,120 +1787,120 @@ html[data-phone]
     translate 0.35s ease-out,
     scale 0.35s ease-out;
 }
-.critter:has(.face-brows) :is(.beret, .mhelmet, .rhat, .whip) {
+.critter.rig-pose :is(.beret, .mhelmet, .rhat, .whip) {
   transform-origin: 50% 100%;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .critter[data-body='work']:has(.face-brows) .pom {
+  .critter[data-body='work'].rig-pose .pom {
     animation: lead-bounce 0.4s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .lamp {
+  .critter[data-body='work'].rig-pose .lamp {
     animation: lead-glow 0.3s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .beacon {
+  .critter[data-body='work'].rig-pose .beacon {
     animation: lead-glint 0.8s steps(1) infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .whip {
+  .critter[data-body='work'].rig-pose .whip {
     animation: lead-sway 0.5s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .shield {
+  .critter[data-body='work'].rig-pose .shield {
     animation: lead-gleam 1s ease-in-out infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .box {
+  .critter[data-body='work'].rig-pose .box {
     animation: lead-sway 1.1s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .clip,
-  .critter[data-body='work']:has(.face-brows) .palette {
+  .critter[data-body='work'].rig-pose .clip,
+  .critter[data-body='work'].rig-pose .palette {
     animation: lead-bounce 0.5s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .loupe {
+  .critter[data-body='work'].rig-pose .loupe {
     animation: lead-sweep 1.6s ease-in-out infinite alternate;
   }
-  .critter[data-body='work']:has(.face-brows) .ck {
+  .critter[data-body='work'].rig-pose .ck {
     animation: lead-check 2.4s infinite;
   }
-  .critter[data-body='work']:has(.face-brows) .ck.c1 {
+  .critter[data-body='work'].rig-pose .ck.c1 {
     animation-delay: 0.4s;
   }
-  .critter[data-body='work']:has(.face-brows) .ck.c2 {
+  .critter[data-body='work'].rig-pose .ck.c2 {
     animation-delay: 0.8s;
   }
 }
-.critter[data-body='cheer']:has(.face-brows) :is(.beret, .mhelmet, .rhat, .loupe, .abacus) {
+.critter[data-body='cheer'].rig-pose :is(.beret, .mhelmet, .rhat, .loupe, .abacus) {
   translate: 0 -2px;
 }
-.critter[data-body='cheer']:has(.face-brows) .pom {
+.critter[data-body='cheer'].rig-pose .pom {
   scale: 1.4;
 }
-.critter[data-body='cheer']:has(.face-brows) .lamp {
+.critter[data-body='cheer'].rig-pose .lamp {
   scale: 1.35;
 }
-.critter[data-body='cheer']:has(.face-brows) .beacon {
+.critter[data-body='cheer'].rig-pose .beacon {
   scale: 1.2;
 }
-.critter[data-body='cheer']:has(.face-brows) .whip {
+.critter[data-body='cheer'].rig-pose .whip {
   rotate: 14deg;
 }
-.critter[data-body='slump']:has(.face-brows) .beret {
+.critter[data-body='slump'].rig-pose .beret {
   rotate: -12deg;
   translate: -1px 1px;
 }
-.critter[data-body='slump']:has(.face-brows) .mhelmet {
+.critter[data-body='slump'].rig-pose .mhelmet {
   rotate: 9deg;
   translate: 1px 1px;
 }
-.critter[data-body='slump']:has(.face-brows) .rhat {
+.critter[data-body='slump'].rig-pose .rhat {
   rotate: -8deg;
   translate: -1px 1px;
 }
-.critter[data-body='slump']:has(.face-brows) :is(.lamp, .beacon) {
+.critter[data-body='slump'].rig-pose :is(.lamp, .beacon) {
   opacity: 0.5;
 }
-.critter[data-body='slump']:has(.face-brows) .loupe {
+.critter[data-body='slump'].rig-pose .loupe {
   rotate: -20deg;
   translate: 0 3px;
 }
-.critter[data-body='slump']:has(.face-brows) .abacus {
+.critter[data-body='slump'].rig-pose .abacus {
   translate: 0 3px;
 }
-.critter[data-body='slump']:has(.face-brows) .whip {
+.critter[data-body='slump'].rig-pose .whip {
   rotate: -40deg;
 }
-.critter[data-body='sleep']:has(.face-brows) :is(.beret, .mhelmet, .rhat) {
+.critter[data-body='sleep'].rig-pose :is(.beret, .mhelmet, .rhat) {
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) :is(.pom, .lamp, .beacon) {
+.critter[data-body='sleep'].rig-pose :is(.pom, .lamp, .beacon) {
   opacity: 0.45;
 }
-.critter[data-body='sleep']:has(.face-brows) :is(.loupe, .abacus) {
+.critter[data-body='sleep'].rig-pose :is(.loupe, .abacus) {
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) .whip {
+.critter[data-body='sleep'].rig-pose .whip {
   rotate: -20deg;
 }
 
 /* cheer: happy arcs and a sparkle; the beaver raises its drill, the pelican salutes, the chameleon turns green,
    the area critters lift their props */
-.critter[data-body='cheer']:has(.face-brows) :is(.broom, .brush, .binoc, .torch, .audit-key, .loupe-d) {
+.critter[data-body='cheer'].rig-pose :is(.broom, .brush, .binoc, .torch, .audit-key, .loupe-d) {
   rotate: 12deg;
   translate: 0 -3px;
 }
-.critter[data-body='cheer']:has(.face-brows) :is(.map, .sheets, .box, .shield, .clip, .palette) {
+.critter[data-body='cheer'].rig-pose :is(.map, .sheets, .box, .shield, .clip, .palette) {
   translate: 0 -2px;
 }
-.critter[data-body='cheer']:has(.face-brows) .eyes,
-.critter[data-body='sleep']:has(.face-brows) .eyes {
+.critter[data-body='cheer'].rig-pose .eyes,
+.critter[data-body='sleep'].rig-pose .eyes {
   opacity: 0;
 }
-.critter[data-body='cheer']:has(.face-brows) .face-happy,
-.critter[data-body='sleep']:has(.face-brows) .face-shut {
+.critter[data-body='cheer'].rig-pose .face-happy,
+.critter[data-body='sleep'].rig-pose .face-shut {
   opacity: 1;
 }
-.critter[data-body='cheer']:has(.face-brows) .sparkle {
+.critter[data-body='cheer'].rig-pose .sparkle {
   opacity: 1;
   animation: lead-sparkle 1.6s ease-in-out infinite;
 }
-.critter[data-body='cheer']:has(.face-brows) .drill {
+.critter[data-body='cheer'].rig-pose .drill {
   rotate: -20deg;
   translate: 0 -2px;
 }
@@ -1829,54 +1913,54 @@ html[data-phone]
 
 /* slump: worried brows, a sweat drop and each one's own fail face; the beaver lays its drill down smoking, the chameleon flushes
    red, the area critters let their props sag */
-.critter[data-body='slump']:has(.face-brows) :is(.broom, .brush, .binoc, .torch, .audit-key, .loupe-d) {
+.critter[data-body='slump'].rig-pose :is(.broom, .brush, .binoc, .torch, .audit-key, .loupe-d) {
   rotate: -25deg;
   translate: 0 3px;
 }
-.critter[data-body='slump']:has(.face-brows) :is(.map, .sheets, .box, .shield, .clip, .palette) {
+.critter[data-body='slump'].rig-pose :is(.map, .sheets, .box, .shield, .clip, .palette) {
   translate: 0 3px;
 }
-.critter[data-body='slump']:has(.face-brows) .bead {
+.critter[data-body='slump'].rig-pose .bead {
   translate: 0 2px;
 }
-.critter[data-body='slump']:has(.face-brows):not(:has(.fail-cross)) .eyes {
+.critter[data-body='slump'].rig-pose:not(:has(.fail-cross)) .eyes {
   opacity: 0;
 }
 .critter[data-body='slump']:has(.fail-cross) .pupil {
   opacity: 0;
 }
-.critter[data-body='slump']:has(.face-brows) :is(.face-fail, .face-brows) {
+.critter[data-body='slump'].rig-pose :is(.face-fail, .face-brows) {
   opacity: 1;
 }
-.critter[data-body='slump']:has(.face-brows) .drop {
+.critter[data-body='slump'].rig-pose .drop {
   opacity: 1;
   animation: lead-drop 1.4s ease-in infinite;
 }
-.critter[data-body='slump']:has(.face-brows) .hardhat {
+.critter[data-body='slump'].rig-pose .hardhat {
   rotate: -14deg;
   translate: -1px 1px;
 }
-.critter[data-body='slump']:has(.face-brows) .drill {
+.critter[data-body='slump'].rig-pose .drill {
   rotate: -40deg;
   translate: -3px 4px;
 }
-.critter[data-body='slump']:has(.face-brows) .smoke {
+.critter[data-body='slump'].rig-pose .smoke {
   opacity: 1;
 }
-.critter[data-body='slump']:has(.face-brows) .puff {
+.critter[data-body='slump'].rig-pose .puff {
   animation: lead-smoke 1.8s ease-out infinite;
 }
-.critter[data-body='slump']:has(.face-brows) .puff.s1 {
+.critter[data-body='slump'].rig-pose .puff.s1 {
   animation-delay: 0.6s;
 }
-.critter[data-body='slump']:has(.face-brows) .puff.s2 {
+.critter[data-body='slump'].rig-pose .puff.s2 {
   animation-delay: 1.2s;
 }
-.critter[data-body='slump']:has(.face-brows) .sailor {
+.critter[data-body='slump'].rig-pose .sailor {
   rotate: 18deg;
   translate: 3px -3px;
 }
-.critter[data-body='slump']:has(.face-brows) .helm .wheel {
+.critter[data-body='slump'].rig-pose .helm .wheel {
   animation: lead-spin 0.6s linear infinite;
 }
 .critter[data-body='slump']:has(.tongue) {
@@ -1887,18 +1971,18 @@ html[data-phone]
 }
 
 /* sleep: the beaver's drill down, the pelican's cap pulled low, the chameleon grey, the area critters' props lowered */
-.critter[data-body='sleep']:has(.face-brows) :is(.broom, .brush, .binoc, .torch, .audit-key, .loupe-d) {
+.critter[data-body='sleep'].rig-pose :is(.broom, .brush, .binoc, .torch, .audit-key, .loupe-d) {
   rotate: -10deg;
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) :is(.map, .sheets, .box, .shield, .clip, .palette) {
+.critter[data-body='sleep'].rig-pose :is(.map, .sheets, .box, .shield, .clip, .palette) {
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) .drill {
+.critter[data-body='sleep'].rig-pose .drill {
   rotate: 8deg;
   translate: 0 1px;
 }
-.critter[data-body='sleep']:has(.face-brows) .sailor {
+.critter[data-body='sleep'].rig-pose .sailor {
   translate: 0 2px;
 }
 .critter[data-body='sleep']:has(.tongue) {
@@ -1906,119 +1990,118 @@ html[data-phone]
 }
 
 /* the props of every posed kind but the area's: lifted on cheer, dropped on slump, laid down asleep */
-.critter[data-body='cheer']:has(.face-brows)
+.critter[data-body='cheer'].rig-pose
   :is(.magnifier, .walkie, .stamp, .yarn, .tape, .clipboard, .net, .scroll, .pencil, .blueprint) {
   translate: 0 -3px;
 }
-.critter[data-body='cheer']:has(.face-brows) .laptop {
+.critter[data-body='cheer'].rig-pose .laptop {
   translate: 0 -1px;
 }
-.critter[data-body='cheer']:has(.face-brows) .glow {
+.critter[data-body='cheer'].rig-pose .glow {
   opacity: 1;
 }
-.critter[data-body='slump']:has(.face-brows)
-  :is(.magnifier, .walkie, .tape, .clipboard, .net, .scroll, .pencil, .blueprint) {
+.critter[data-body='slump'].rig-pose :is(.magnifier, .walkie, .tape, .clipboard, .net, .scroll, .pencil, .blueprint) {
   rotate: -25deg;
   translate: 0 3px;
 }
-.critter[data-body='slump']:has(.face-brows) .lantern {
+.critter[data-body='slump'].rig-pose .lantern {
   rotate: 18deg;
   translate: 0 2px;
 }
-.critter[data-body='slump']:has(.face-brows) .stamp {
+.critter[data-body='slump'].rig-pose .stamp {
   rotate: -20deg;
   translate: -2px 3px;
 }
-.critter[data-body='slump']:has(.face-brows) .yarn {
+.critter[data-body='slump'].rig-pose .yarn {
   translate: -8px 1px;
 }
-.critter[data-body='slump']:has(.face-brows) .steam {
+.critter[data-body='slump'].rig-pose .steam {
   opacity: 0;
 }
-.critter[data-body='sleep']:has(.face-brows)
+.critter[data-body='sleep'].rig-pose
   :is(.magnifier, .walkie, .stamp, .tape, .clipboard, .net, .scroll, .pencil, .blueprint, .yarn) {
   rotate: -10deg;
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) .lantern {
+.critter[data-body='sleep'].rig-pose .lantern {
   opacity: 0.6;
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) .steam {
+.critter[data-body='sleep'].rig-pose .steam {
   opacity: 0.3;
 }
 
 /* the hats and mug of the scout, reviewer, review, lead, tester, user and sage: the hat lifts and the spectacles gleam
    on cheer, the flaps droop and the wizard hat tilts on slump, the hats sink and the spectacles slip asleep */
-.critter[data-body='cheer']:has(.face-brows) :is(.stalker, .wiz) {
+.critter[data-body='cheer'].rig-pose :is(.stalker, .wiz) {
   translate: 0 -2px;
 }
-.critter[data-body='cheer']:has(.face-brows) .coffee {
+.critter[data-body='cheer'].rig-pose .coffee {
   translate: 0 -2px;
 }
-.critter[data-body='slump']:has(.face-brows) .flap-l {
+.critter[data-body='slump'].rig-pose .flap-l {
   rotate: 28deg;
 }
-.critter[data-body='slump']:has(.face-brows) .flap-r {
+.critter[data-body='slump'].rig-pose .flap-r {
   rotate: -28deg;
 }
-.critter[data-body='slump']:has(.face-brows) .wiz {
+.critter[data-body='slump'].rig-pose .wiz {
   rotate: 12deg;
   translate: 1px 1px;
 }
-.critter[data-body='slump']:has(.face-brows) .stalker {
+.critter[data-body='slump'].rig-pose .stalker {
   rotate: -6deg;
   translate: 0 1px;
 }
-.critter[data-body='slump']:has(.face-brows) .coffee {
+.critter[data-body='slump'].rig-pose .coffee {
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) .wiz {
+.critter[data-body='sleep'].rig-pose .wiz {
   rotate: -8deg;
   translate: 0 3px;
 }
-.critter[data-body='sleep']:has(.face-brows) .stalker {
+.critter[data-body='sleep'].rig-pose .stalker {
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) .specs {
+.critter[data-body='sleep'].rig-pose .specs {
   translate: 0 1.5px;
 }
-.critter[data-body='sleep']:has(.face-brows) .coffee {
+.critter[data-body='sleep'].rig-pose .coffee {
   translate: 0 1px;
 }
 
 /* the writers' hats: the cap and the headphones lift on cheer, slide on slump and sink asleep with the lid closed and the
    cup leds dimmed */
-.critter[data-body='cheer']:has(.face-brows) :is(.captain, .chatcap, .hp-band, .hp-cup) {
+.critter[data-body='cheer'].rig-pose :is(.captain, .chatcap, .hp-band, .hp-cup) {
   translate: 0 -2px;
 }
-.critter[data-body='slump']:has(.face-brows) .captain {
+.critter[data-body='slump'].rig-pose .captain {
   rotate: -10deg;
   translate: -1px 1px;
 }
-.critter[data-body='slump']:has(.face-brows) .chatcap {
+.critter[data-body='slump'].rig-pose .chatcap {
   rotate: 8deg;
   translate: 1px 1px;
 }
-.critter[data-body='slump']:has(.face-brows) :is(.hp-band, .hp-cup) {
+.critter[data-body='slump'].rig-pose :is(.hp-band, .hp-cup) {
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) :is(.captain, .chatcap, .hp-band) {
+.critter[data-body='sleep'].rig-pose :is(.captain, .chatcap, .hp-band) {
   translate: 0 2px;
 }
-.critter[data-body='sleep']:has(.face-brows) .hp-cup {
+.critter[data-body='sleep'].rig-pose .hp-cup {
   translate: 0 3px;
 }
-.critter[data-body='sleep']:has(.face-brows) .led {
+.critter[data-body='sleep'].rig-pose .led {
   opacity: 0.3;
 }
-.critter[data-body='sleep']:has(.face-brows) .lid {
+.critter[data-body='sleep'].rig-pose .lid {
   scale: 1 0.12;
 }
 
-/* The deputy: its hat sinks over the eyes asleep, the seal lands on a verdict, a rework burns the parchment and the
+/* The deputy: its hat sinks towards the eyes asleep, the seal lands on a verdict, a rework burns the parchment and the
    medallion glows; with no motion each stands in its end pose. */
-.critter:has(.slouch) :is(.slouch, .sealing, .ember, .aura) {
+.critter:has(.capotain) :is(.capotain, .sealing, .ember, .aura) {
   transform-box: fill-box;
   transform-origin: center;
   transition:
@@ -2026,19 +2109,19 @@ html[data-phone]
     translate 0.35s ease-out,
     scale 0.35s ease-out;
 }
-.critter:has(.slouch) .ember {
+.critter:has(.capotain) .ember {
   transform-origin: 50% 100%;
 }
-.critter[data-body='cheer'] .slouch {
+.critter[data-body='cheer'] .capotain {
   translate: 0 -2px;
 }
-.critter[data-body='slump'] .slouch {
+.critter[data-body='slump'] .capotain {
   rotate: 10deg;
   translate: 1px 1px;
 }
-.critter[data-body='sleep'] .slouch {
+.critter[data-body='sleep'] .capotain {
   rotate: -4deg;
-  translate: 0 7px;
+  translate: 0 2.5px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .critter[data-body] .sealing {
@@ -2056,50 +2139,50 @@ html[data-phone]
 }
 
 /* point, the same for every rig with pose faces: it turns to the your-move row below, eyes down, the cue under it */
-.critter:has(.face-brows) {
+.critter.rig-pose {
   transition: rotate 0.4s cubic-bezier(0.3, 1.6, 0.5, 1);
   transform-origin: 50% 100%;
 }
-.critter:has(.face-brows) .point {
+.critter.rig-pose .point {
   opacity: 0;
   transition: opacity 0.3s ease-out;
 }
-.critter[data-body='point']:has(.face-brows) {
+.critter[data-body='point'].rig-pose {
   rotate: 8deg;
   translate: 0 2px;
 }
-.critter[data-body='point']:has(.face-brows) .pupil {
+.critter[data-body='point'].rig-pose .pupil {
   translate: 0.6px 1.4px;
 }
-.critter[data-body='point']:has(.face-brows) .point {
+.critter[data-body='point'].rig-pose .point {
   opacity: 1;
   animation: lead-point 0.5s ease-in-out infinite alternate;
 }
 
 /* A poke, each its own: the beaver bonks its hat, the pelican tosses its cap and at work yanks its helm, the
    chameleon flicks its tongue. */
-.critter-live.poked .critter[data-body='work']:has(.face-brows) .helm {
+.critter-live.poked .critter[data-body='work'].rig-pose .helm {
   animation:
     lead-steer 2.4s ease-in-out infinite alternate,
     lead-yank 0.5s ease-in-out;
 }
-.critter-live.poked .critter:has(.face-brows) .drill {
+.critter-live.poked .critter.rig-pose .drill {
   animation: lead-bonk 0.5s ease-in-out;
 }
-.critter-live.poked .critter:has(.face-brows) .hardhat {
+.critter-live.poked .critter.rig-pose .hardhat {
   animation: lead-hat-jump 0.5s ease-out 0.15s;
 }
-.critter-live.poked .critter:has(.face-brows) .sailor {
+.critter-live.poked .critter.rig-pose .sailor {
   animation: lead-toss 0.6s cubic-bezier(0.3, 0.7, 0.4, 1);
 }
-.critter-live.poked .critter:has(.face-brows):has(.tongue) {
+.critter-live.poked .critter.rig-pose:has(.tongue) {
   animation: lead-hue 0.6s linear;
 }
-.critter-live.poked .critter:has(.face-brows) .tongue {
+.critter-live.poked .critter.rig-pose .tongue {
   animation: lead-flick 0.5s ease-out;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .critter:has(.face-bsod):not(:where(.idle, [data-head='shut'])):hover .arm-r {
+  .critter.rig-bot:not(:where(.idle, [data-head='shut'])):hover .arm-r {
     animation: bot-hover-wave 0.8s ease-in-out;
   }
 }
@@ -2117,102 +2200,102 @@ html[data-phone]
    the tester swats the net down, the user thumps the stamp twice, the sage rolls the scroll out in full. Asleep,
    cheering or slumped, the seven and their hats flourish, shiver or nudge. */
 @media (prefers-reduced-motion: no-preference) {
-  .critter[data-body='cheer']:has(.face-brows) .specs {
+  .critter[data-body='cheer'].rig-pose .specs {
     animation: lead-gleam 1.6s ease-in-out infinite;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .lantern {
+  .critter-live.poked .critter[data-body='work'].rig-pose .lantern {
     animation:
       lead-sway 1.6s ease-in-out infinite alternate,
       lead-raise 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .glow {
+  .critter-live.poked .critter[data-body='work'].rig-pose .glow {
     animation:
       lead-glow 1.6s ease-in-out infinite alternate,
       lead-flare 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows):not(:has(.stalker)) .magnifier {
+  .critter-live.poked .critter[data-body='work'].rig-pose:not(:has(.stalker)) .magnifier {
     animation:
       lead-lens 1.8s ease-in-out infinite alternate,
       lead-zoom-in 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.stalker) .magnifier {
+  .critter-live.poked .critter[data-body='work'].rig-pose:has(.stalker) .magnifier {
     animation:
       lead-sniff 1.1s ease-in-out infinite,
       lead-dip 0.5s ease-in-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.stalker) .flap {
+  .critter-live.poked .critter[data-body='work'].rig-pose:has(.stalker) .flap {
     animation:
       lead-wiggle 0.5s ease-in-out infinite alternate,
       lead-wiggle 0.1s ease-in-out 5 alternate;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .tape-strip {
+  .critter-live.poked .critter[data-body='work'].rig-pose .tape-strip {
     animation:
       lead-pull 1.4s ease-in-out infinite alternate,
       lead-snap 0.4s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .net {
+  .critter-live.poked .critter[data-body='work'].rig-pose .net {
     animation:
       lead-swoop 1.6s ease-in-out infinite alternate,
       lead-swat 0.5s ease-in;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .stamp {
+  .critter-live.poked .critter[data-body='work'].rig-pose .stamp {
     animation:
       lead-stamp 0.9s ease-in infinite,
       lead-thump 0.6s ease-in-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .scroll {
+  .critter-live.poked .critter[data-body='work'].rig-pose .scroll {
     animation:
       lead-unfold 1.2s ease-in-out infinite alternate,
       lead-roll-out 0.6s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .pencil {
+  .critter-live.poked .critter[data-body='work'].rig-pose .pencil {
     animation:
       lead-sway 0.5s ease-in-out infinite alternate,
       lead-flip 0.5s ease-in-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .sheet {
+  .critter-live.poked .critter[data-body='work'].rig-pose .sheet {
     animation:
       lead-unfold 1.2s ease-in-out infinite alternate,
       lead-snap 0.4s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.code) .laptop .paw-l {
+  .critter-live.poked .critter[data-body='work'].rig-pose:has(.code) .laptop .paw-l {
     animation:
       tap 0.3s steps(2) infinite,
       lead-slam 0.4s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.code) .laptop .paw-r {
+  .critter-live.poked .critter[data-body='work'].rig-pose:has(.code) .laptop .paw-r {
     animation:
       tap 0.3s steps(2) infinite 0.15s,
       lead-slam 0.4s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.code) .lid {
+  .critter-live.poked .critter[data-body='work'].rig-pose:has(.code) .lid {
     animation: lead-flash 0.4s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .captain {
+  .critter-live.poked .critter[data-body='work'].rig-pose .captain {
     animation: lead-tip 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows):has(.notes) .hp-cup {
+  .critter-live.poked .critter[data-body='work'].rig-pose:has(.notes) .hp-cup {
     animation:
       lead-bounce 0.5s ease-in-out infinite alternate,
       lead-jolt 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .talk {
+  .critter-live.poked .critter[data-body='work'].rig-pose .talk {
     animation:
       lead-pop 1.2s ease-in-out infinite alternate,
       lead-squawk 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .arrow {
+  .critter-live.poked .critter[data-body='work'].rig-pose .arrow {
     animation:
       lead-cross 1.6s ease-in-out infinite,
       lead-dblclick 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .yarn {
+  .critter-live.poked .critter[data-body='work'].rig-pose .yarn {
     animation:
       lead-roll 1.4s ease-in-out infinite alternate,
       lead-hop 0.5s ease-out;
   }
   .critter-live.poked
-    .critter[data-body='cheer']:has(.face-brows)
+    .critter[data-body='cheer'].rig-pose
     :is(
       .lantern,
       .magnifier,
@@ -2234,7 +2317,7 @@ html[data-phone]
     animation: lead-flourish 0.6s ease-out;
   }
   .critter-live.poked
-    .critter[data-body='slump']:has(.face-brows)
+    .critter[data-body='slump'].rig-pose
     :is(
       .lantern,
       .magnifier,
@@ -2256,7 +2339,7 @@ html[data-phone]
     animation: lead-shiver 0.5s ease-in-out;
   }
   .critter-live.poked
-    .critter[data-body='sleep']:has(.face-brows)
+    .critter[data-body='sleep'].rig-pose
     :is(
       .lantern,
       .magnifier,
@@ -2285,95 +2368,95 @@ html[data-phone]
    binoculars and glints, the pipeline stamps every check at once, the rollout flashes its beacon and bursts its arcs.
    Cheering, slumped or asleep, their props and hats flourish, shiver or nudge. */
 @media (prefers-reduced-motion: no-preference) {
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .dab {
+  .critter-live.poked .critter[data-body='work'].rig-pose .dab {
     animation:
       lead-glint 1.4s ease-in-out infinite,
       lead-splat 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .shield {
+  .critter-live.poked .critter[data-body='work'].rig-pose .shield {
     animation:
       lead-gleam 1s ease-in-out infinite,
       lead-bash 0.5s ease-in;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .broom {
+  .critter-live.poked .critter[data-body='work'].rig-pose .broom {
     animation:
       lead-swing 0.7s ease-in-out infinite alternate,
       lead-swish 0.6s ease-in-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .box {
+  .critter-live.poked .critter[data-body='work'].rig-pose .box {
     animation:
       lead-sway 1.1s ease-in-out infinite alternate,
       lead-hop 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .loupe-d {
+  .critter-live.poked .critter[data-body='work'].rig-pose .loupe-d {
     animation:
       lead-sweep 1.4s ease-in-out infinite alternate,
       lead-zoom-in 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .audit-key {
+  .critter-live.poked .critter[data-body='work'].rig-pose .audit-key {
     animation:
       lead-swing 1s ease-in-out infinite alternate,
       lead-twist 0.5s ease-in-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .lamp {
+  .critter-live.poked .critter[data-body='work'].rig-pose .lamp {
     animation:
       lead-glow 0.3s ease-in-out infinite alternate,
       lead-flare 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .bead {
+  .critter-live.poked .critter[data-body='work'].rig-pose .bead {
     animation:
       lead-slide 1.2s ease-in-out infinite alternate,
       lead-rattle 0.5s ease-in-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .bead:nth-child(even) {
+  .critter-live.poked .critter[data-body='work'].rig-pose .bead:nth-child(even) {
     animation-delay: -0.6s, 0s;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .map {
+  .critter-live.poked .critter[data-body='work'].rig-pose .map {
     animation:
       lead-bounce 0.8s ease-in-out infinite alternate,
       lead-snap 0.4s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .loupe {
+  .critter-live.poked .critter[data-body='work'].rig-pose .loupe {
     animation:
       lead-sweep 1.6s ease-in-out infinite alternate,
       lead-zoom-in 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .binoc {
+  .critter-live.poked .critter[data-body='work'].rig-pose .binoc {
     animation:
       lead-sweep 1.8s ease-in-out infinite alternate,
       lead-raise 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .binoc-glint {
+  .critter-live.poked .critter[data-body='work'].rig-pose .binoc-glint {
     animation:
       lead-glint 1.2s ease-in-out infinite,
       lead-flare 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .ck {
+  .critter-live.poked .critter[data-body='work'].rig-pose .ck {
     animation:
       lead-check 2.4s infinite,
       lead-stampok 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .ck.c1 {
+  .critter-live.poked .critter[data-body='work'].rig-pose .ck.c1 {
     animation-delay: 0.4s, 0s;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .ck.c2 {
+  .critter-live.poked .critter[data-body='work'].rig-pose .ck.c2 {
     animation-delay: 0.8s, 0s;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .beacon {
+  .critter-live.poked .critter[data-body='work'].rig-pose .beacon {
     animation:
       lead-glint 0.8s steps(1) infinite,
       lead-flare 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .arc {
+  .critter-live.poked .critter[data-body='work'].rig-pose .arc {
     animation:
       lead-signal 1s ease-out infinite,
       lead-burst 0.5s ease-out;
   }
-  .critter-live.poked .critter[data-body='work']:has(.face-brows) .arc.a1 {
+  .critter-live.poked .critter[data-body='work'].rig-pose .arc.a1 {
     animation-delay: 0.3s, 0s;
   }
   .critter-live.poked
-    .critter[data-body='cheer']:has(.face-brows)
+    .critter[data-body='cheer'].rig-pose
     :is(
       .loupe,
       .abacus,
@@ -2397,7 +2480,7 @@ html[data-phone]
     animation: lead-flourish 0.6s ease-out;
   }
   .critter-live.poked
-    .critter[data-body='slump']:has(.face-brows)
+    .critter[data-body='slump'].rig-pose
     :is(
       .loupe,
       .abacus,
@@ -2421,7 +2504,7 @@ html[data-phone]
     animation: lead-shiver 0.5s ease-in-out;
   }
   .critter-live.poked
-    .critter[data-body='sleep']:has(.face-brows)
+    .critter[data-body='sleep'].rig-pose
     :is(
       .loupe,
       .abacus,
@@ -3168,13 +3251,13 @@ html[data-phone]
 }
 /* A head opens its session on a click, so it reacts to the pointer instead: the antenna flashes, the eyes blink. */
 @media (prefers-reduced-motion: no-preference) {
-  .critter.head:has(.face-bsod):not(:where(.idle, [data-head='shut'])):hover .antenna {
+  .critter.head.rig-bot:not(:where(.idle, [data-head='shut'])):hover .antenna {
     animation: bot-flash 0.5s ease-out;
   }
-  .critter.head:has(.face-bsod):not(:where(.idle, [data-head='shut'])):hover .eyes {
+  .critter.head.rig-bot:not(:where(.idle, [data-head='shut'])):hover .eyes {
     animation: bot-blink-once 0.3s ease-in-out;
   }
-  .critter.head[data-head='fail']:has(.face-bsod):hover .face-bsod {
+  .critter.head[data-head='fail'].rig-bot:hover .face-bsod {
     animation: bot-pulse 0.3s steps(2) 2;
   }
 }
@@ -3235,23 +3318,23 @@ html[data-phone]
   animation: bot-breathe 3.4s ease-in-out infinite;
   transform-origin: 50% 100%;
 }
-.critter-live .critter:has(.face-bsod) .pupil {
+.critter-live .critter.rig-bot .pupil {
   transform: translate(var(--look-x, 0px), var(--look-y, 0px));
   transition: transform 0.2s ease-out;
 }
-.critter-live .critter.stale:has(.face-bsod) .pupil {
+.critter-live .critter.stale.rig-bot .pupil {
   transform: translate(calc(var(--look-x, 0px) + 0.6px), calc(var(--look-y, 0px) - 1.2px));
 }
-.critter-live .critter:has(.face-bsod) g.head {
+.critter-live .critter.rig-bot g.head {
   transform-box: fill-box;
   transform-origin: 50% 100%;
   rotate: var(--head-tilt, 0deg);
   transition: rotate 0.2s ease-out;
 }
-.critter-live .critter:has(.face-bsod) .eyes {
+.critter-live .critter.rig-bot .eyes {
   animation: none;
 }
-.critter-live.blink .critter:has(.face-bsod) .eyes {
+.critter-live.blink .critter.rig-bot .eyes {
   transform: scaleY(0.1);
   transition:
     transform 0.07s ease-in,
@@ -3277,13 +3360,13 @@ html[data-phone]
 .critter-live.poked:has(.critter.idle .face-bsod) {
   animation: none;
 }
-.critter-live.poked .critter.idle:has(.face-bsod) .eyes {
+.critter-live.poked .critter.idle.rig-bot .eyes {
   animation: bot-wake 0.6s ease-in-out;
 }
 .critter-live.poked:has(.critter[data-body='slump'] .face-bsod) {
   animation: bot-jitter 0.5s steps(6);
 }
-.critter-live.poked .critter[data-body='slump']:has(.face-bsod) .sparks {
+.critter-live.poked .critter[data-body='slump'].rig-bot .sparks {
   animation: bot-spark 0.15s steps(1) infinite;
 }
 @keyframes bot-burst {
@@ -3326,7 +3409,7 @@ html[data-phone]
     transform: translateX(1.5px);
   }
 }
-.critter-live.poked .critter:has(.face-bsod) .antenna {
+.critter-live.poked .critter.rig-bot .antenna {
   animation: bot-flash 0.5s ease-out;
 }
 
@@ -3382,9 +3465,9 @@ html[data-phone]
     animation: none !important;
     transition: none !important;
   }
-  .critter-live .critter:has(.face-bsod) .pupil,
-  .critter-live .critter:has(.face-bsod) g.head,
-  .critter-live .critter:has(.face-bsod) .eyes {
+  .critter-live .critter.rig-bot .pupil,
+  .critter-live .critter.rig-bot g.head,
+  .critter-live .critter.rig-bot .eyes {
     transform: none !important;
     rotate: none !important;
   }
@@ -3635,23 +3718,13 @@ html[data-phone]
 }
 @media (prefers-reduced-motion: no-preference) {
   .critter:not(
-      :where(
-        .idle:not([data-body]),
-        .idle:has(.face-bsod),
-        [data-body='sleep'][data-head='shut'],
-        [data-head='shut']:has(.face-bsod)
-      )
+      :where(.idle:not([data-body]), .idle.rig-bot, [data-body='sleep'][data-head='shut'], [data-head='shut'].rig-bot)
     ):hover
     .paw-r {
     animation: critter-wave 0.8s ease-in-out;
   }
   .critter:not(
-      :where(
-        .idle:not([data-body]),
-        .idle:has(.face-bsod),
-        [data-body='sleep'][data-head='shut'],
-        [data-head='shut']:has(.face-bsod)
-      )
+      :where(.idle:not([data-body]), .idle.rig-bot, [data-body='sleep'][data-head='shut'], [data-head='shut'].rig-bot)
     ):hover
     .body {
     animation: critter-perk 0.8s ease-out;
@@ -3660,9 +3733,9 @@ html[data-phone]
 /* A sleeping critter peeks on hover: its second eye half-opens. */
 .critter:is(
     .idle:not([data-body]),
-    .idle:has(.face-bsod),
+    .idle.rig-bot,
     [data-body='sleep'][data-head='shut'],
-    [data-head='shut']:has(.face-bsod)
+    [data-head='shut'].rig-bot
   ):hover
   .eyes {
   opacity: 1;
@@ -3670,9 +3743,9 @@ html[data-phone]
 }
 .critter:is(
     .idle:not([data-body]),
-    .idle:has(.face-bsod),
+    .idle.rig-bot,
     [data-body='sleep'][data-head='shut'],
-    [data-head='shut']:has(.face-bsod)
+    [data-head='shut'].rig-bot
   ):hover
   .eyes
   > g {
@@ -3682,16 +3755,16 @@ html[data-phone]
 }
 .critter:is(
     .idle:not([data-body]),
-    .idle:has(.face-bsod),
+    .idle.rig-bot,
     [data-body='sleep'][data-head='shut'],
-    [data-head='shut']:has(.face-bsod)
+    [data-head='shut'].rig-bot
   ):hover
   .eyes
   > g
   + g {
   scale: 1 0.5;
 }
-.critter:is([data-body='sleep'][data-head='shut'], [data-head='shut']:has(.face-bsod), .idle:has(.face-bsod)):hover
+.critter:is([data-body='sleep'][data-head='shut'], [data-head='shut'].rig-bot, .idle.rig-bot):hover
   :is(.eyes > g:first-child, .face-shut path + path, .face-off rect + rect) {
   opacity: 0;
 }
@@ -3842,7 +3915,7 @@ html[data-phone]
   animation: lit-in 0.3s ease-out;
 }
 [data-desk] [data-on][data-lit],
-:is([data-page-block='asks'], [data-page-block='crew'], [data-desk] [data-page-block])[data-lit] {
+:is([data-page-block='crew'], [data-desk] [data-page-block])[data-lit] {
   animation: lit 0.3s ease-out;
 }
 [data-nudge] {

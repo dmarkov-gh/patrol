@@ -207,7 +207,8 @@ func (r *Checks) stressAll(ctx context.Context, wt string) (string, error) {
 	run := r.Stress
 
 	cpus := r.checkCPUs(ctx, []string{goBin})
-	env := checkEnv(os.Environ(), testFiles{}, cpus, r.slackCPUs(), append(caches, proc.TempVars(proc.ChecksVolume)...))
+	env := proc.WithMemory(checkEnv(os.Environ(), testFiles{}, cpus, r.slackCPUs(),
+		append(caches, proc.TempVars(proc.ChecksVolume)...)), r.e.Levels().MemoryLimit())
 
 	var out strings.Builder
 
@@ -581,6 +582,7 @@ func (r *Checks) execTurn(
 	ctx context.Context, i *tracker.Item, wt string, c *Cmd, log *strings.Builder, run *tracker.CheckRun,
 ) execResult {
 	run.CPUs, run.Runs = r.checkCPUs(ctx, c.Argv), int(r.checking.Load())
+	run.Limit = r.e.Levels().CommandLimit()
 
 	began := time.Now()
 	cell := &memoryCell{}

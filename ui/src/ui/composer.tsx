@@ -35,6 +35,7 @@ export function Composer({
   actions,
   bare,
   tight,
+  inline,
   disabled,
   draft: draftKey,
   ask,
@@ -49,6 +50,7 @@ export function Composer({
   actions?: (d: Draft) => ReactNode
   bare?: boolean
   tight?: boolean
+  inline?: boolean // one line high, the buttons beside the field
   // The reason the box takes nothing now: it shows as the placeholder and the title of Send.
   disabled?: string
   // The open ask the buttons in `actions` answer: an ok answer holds the box until it changes. `onSend` never holds.
@@ -104,18 +106,20 @@ export function Composer({
           if (!empty) void send(onSend)
         }
       }}
-      rows={2}
+      rows={inline ? 1 : 2}
       readOnly={frozen}
       disabled={!!disabled}
       placeholder={says}
       aria-label={label}
       className={clsx(
         FIELD,
-        'field-sizing-content min-h-[3.25rem] resize-y bg-raised outline-none focus:border-accent',
+        'field-sizing-content bg-raised outline-none focus:border-accent',
+        inline ? 'block max-h-40 resize-none' : 'min-h-[3.25rem] resize-y',
         desk && 'h-full',
       )}
     />
   )
+  const sized = inline ? <div className="min-w-0 flex-1">{field}</div> : field
   return (
     <div
       onDrop={closed ? undefined : drop}
@@ -124,9 +128,9 @@ export function Composer({
       }}
       className={clsx(!bare && 'border-b border-line py-2.5', !bare && (panel || tight ? 'px-3' : 'px-4'))}
     >
-      <div className="flex max-w-[60rem] flex-col gap-2">
+      <div className={clsx('flex max-w-[60rem] gap-2', inline ? 'flex-wrap items-center' : 'flex-col')}>
         {desk ? (
-          <div className="grid min-w-0 *:col-start-1 *:row-start-1">
+          <div className={clsx('grid min-w-0 *:col-start-1 *:row-start-1', inline && 'flex-1')}>
             {field}
             {!text && (
               <div
@@ -141,15 +145,17 @@ export function Composer({
             )}
           </div>
         ) : (
-          field
+          sized
         )}
-        <UploadThumbs
-          files={files}
-          thumbs={thumbs}
-          onRemove={f => {
-            if (!frozen) setFiles(files.filter(g => g !== f))
-          }}
-        />
+        <div className={inline ? 'order-last w-full empty:hidden' : 'contents'}>
+          <UploadThumbs
+            files={files}
+            thumbs={thumbs}
+            onRemove={f => {
+              if (!frozen) setFiles(files.filter(g => g !== f))
+            }}
+          />
+        </div>
         {(onSend || actions) && (
           <div className="flex flex-wrap items-center gap-2">
             {onSend && (

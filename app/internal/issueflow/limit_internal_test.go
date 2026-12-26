@@ -62,7 +62,7 @@ func TestHeavyGateHoldsThirdHeavyStep(t *testing.T) {
 	t.Parallel()
 
 	r, _, _ := newRunner(t)
-	r.KindSlots[tracker.KindIssue] = 4
+	r.Running().Slots[tracker.KindIssue] = 4
 	r.Waiting, r.LimitWait = map[int64]string{}, map[int64]bool{}
 
 	a, stepA := limitIssue(t, r, tracker.StepChecks)
@@ -95,6 +95,45 @@ func TestHeavyGateHoldsThirdHeavyStep(t *testing.T) {
 
 	if st, err := r.t.Steps(t.Context(), c, 0); err != nil || !slices.ContainsFunc(st, func(s tracker.Step) bool { return s.Step == tracker.StepChecks }) {
 		t.Fatalf("steps of #%d: %v %v, want a checks step", c, st, err)
+	}
+}
+
+func TestLoweredLimitHoldsNewSteps(t *testing.T) {
+	t.Parallel()
+
+	r, f, _ := newRunner(t)
+	f.live = true
+	f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
+	r.Waiting, r.LimitWait = map[int64]string{}, map[int64]bool{}
+
+	// limits puts slots issue slots and a code limit of code in effect.
+	limits := func(slots, code int) {
+		disk := queue.Default()
+		disk.Parallel = slots
+		disk.Steps[tracker.StepCode] = queue.Step{Parallel: code}
+		levels := r.Levels().WithLive(disk)
+		r.SetRunning(&engine.Running{Slots: map[tracker.Kind]int{tracker.KindIssue: levels.Slots()}, Levels: levels})
+	}
+	limits(4, 3)
+
+	a, _ := limitIssue(t, r, tracker.StepCode)
+	b, _ := limitIssue(t, r, tracker.StepCode)
+	next := groomedIssue(t, r)
+
+	for _, low := range [][2]int{{4, 1}, {1, 0}} {
+		limits(low[0], low[1])
+		ticks(t, r, 2)
+
+		if got := openStepIDs(t, r); !slices.Equal(got, []int64{a, b}) {
+			t.Fatalf("%d slots, code limit %d: open steps of %v, want those of #%d and #%d alone", low[0], low[1], got, a, b)
+		}
+	}
+
+	limits(4, 3)
+	ticks(t, r, 2)
+
+	if len(allSteps(t, r, next)) == 0 {
+		t.Errorf("#%d has no step under the raised limits", next)
 	}
 }
 
@@ -140,8 +179,8 @@ func TestQuickChecksHaveTheirOwnPlace(t *testing.T) {
 
 	r, _, _ := newRunner(t)
 	ctx := t.Context()
-	r.KindSlots[tracker.KindIssue] = 8
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Running().Slots[tracker.KindIssue] = 8
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
 	r.Waiting, r.LimitWait = map[int64]string{}, map[int64]bool{}
 
 	full, fullStep := limitIssue(t, r, tracker.StepChecks)
@@ -189,7 +228,13 @@ func TestLateQuickRoundSaysWhatItWaited(t *testing.T) {
 	r, _, _ := newRunner(t)
 	ctx := t.Context()
 	lines, _ := idleLines(r)
-	r.Clock = func() time.Time { return time.Now().Add(2 * time.Minute) }
+	start := time.Now()
+
+	var offset atomic.Int64
+
+	offset.Store(int64(2 * time.Minute))
+
+	r.Clock = func() time.Time { return start.Add(time.Duration(offset.Load())) }
 	r.Waiting, r.LimitWait = map[int64]string{}, map[int64]bool{}
 
 	limitIssue(t, r, tracker.StepChecks) // a gated step, so the Mac holds
@@ -212,11 +257,60 @@ func TestLateQuickRoundSaysWhatItWaited(t *testing.T) {
 	*lines = nil
 	stub(r).overload = func() string { return "" }
 
+	r.mu.Lock()
+	r.beginWork(id, "move onto main")
+	r.StoreReason(ctx, id, tracker.StepChecks, flow.ReasonOutsideTick)
+	offset.Store(int64(5 * time.Minute))
+	r.prepAway(ctx, id, func(context.Context) bool { return false })
+	r.mu.Unlock()
+	r.flights.Wait()
+
 	launchHeld(t, r, id)
 
-	if got := linesFor(*lines, id); len(got) == 0 || !strings.Contains(got[0], "CPU") {
-		t.Errorf("lines %q at the late start of #%d, want what it waited for", got, id)
+	got := strings.Join(linesFor(*lines, id), "\n")
+	for _, want := range []string{"CPU", "move onto main for 3m0s"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lines %q at the late start of #%d lack %q", got, id, want)
+		}
 	}
+}
+
+func TestIdleLineNamesLaneWork(t *testing.T) {
+	t.Parallel()
+
+	r, f, _ := newRunner(t)
+	f.answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"}) // the step after the move
+	ctx := t.Context()
+	lines, _ := idleLines(r)
+	id := takeLane(t, r)
+	start := time.Now()
+
+	var offset atomic.Int64
+
+	r.Clock = func() time.Time { return start.Add(time.Duration(offset.Load())) }
+
+	i, err := r.t.Get(ctx, id)
+	noErr(t, err)
+
+	in, err := r.Input(ctx, &i)
+	noErr(t, err)
+
+	r.mu.Lock()
+	defer r.flights.Wait()
+	defer r.mu.Unlock() // the flight cannot end while mu is held
+
+	if due, ok := r.refreshDue(ctx, in); !due && !r.moving[id] {
+		t.Fatalf("no move onto main: due %t, ok %t", due, ok)
+	}
+
+	r.StoreReason(ctx, id, tracker.StepCode, flow.ReasonOutsideTick)
+
+	for _, at := range []time.Duration{6 * time.Minute, 7 * time.Minute} {
+		offset.Store(int64(at))
+		r.logIdle(ctx, []tracker.Item{i})
+	}
+
+	wantIdleLine(t, *lines, id, flow.ReasonOutsideTick+": move onto main for 6m0s")
 }
 
 func TestHeavyWaitKeepsSlot(t *testing.T) {
@@ -224,8 +318,8 @@ func TestHeavyWaitKeepsSlot(t *testing.T) {
 
 	r, f, _ := newRunner(t)
 	f.live = true
-	r.KindSlots[tracker.KindIssue] = 2
-	r.Queue.Steps[tracker.StepCode] = queue.Step{Parallel: 1}
+	r.Running().Slots[tracker.KindIssue] = 2
+	r.Levels().Steps[tracker.StepCode] = queue.Step{Parallel: 1}
 
 	running, _ := limitIssue(t, r, tracker.StepCode)
 	waiting := groomedIssue(t, r)
@@ -261,7 +355,7 @@ func TestOffPoolChecksWaiterLeavesGroomedTake(t *testing.T) {
 	t.Parallel()
 
 	r, _, _ := liveRunner(t, 3, 0)
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
 
 	waiter := groomedIssue(t, r)
 	ticks(t, r, 3)
@@ -321,9 +415,9 @@ func TestInputCachesLaneWhileWaiting(t *testing.T) {
 	t.Parallel()
 
 	r, f, _ := newRunner(t)
-	r.KindSlots[tracker.KindIssue] = 3
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
-	r.Queue.Steps[queue.StepLand] = queue.Step{} // no checks run outside the limit
+	r.Running().Slots[tracker.KindIssue] = 3
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Levels().Steps[queue.StepLand] = queue.Step{} // no checks run outside the limit
 	limitIssue(t, r, tracker.StepChecks)
 
 	id := groomedIssue(t, r)
@@ -440,7 +534,7 @@ func TestHeavyQueueTakesLandPathFirst(t *testing.T) {
 	t.Parallel()
 
 	r, _, _ := newRunner(t)
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
 	r.Waiting, r.LimitWait = map[int64]string{}, map[int64]bool{}
 
 	plain := groomedIssue(t, r)
@@ -532,8 +626,8 @@ func holderBesideFullSlots(t *testing.T) (r *Runner, root string, first, yielder
 	f.live = true
 	f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
 	ctx := t.Context()
-	r.KindSlots[tracker.KindIssue] = 2
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
+	r.Running().Slots[tracker.KindIssue] = 2
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
 
 	landed, first, yielder, holder := codedIssue(t, r), codedIssue(t, r), codedIssue(t, r), codedIssue(t, r)
 
@@ -714,8 +808,8 @@ func fullChecksLimit(t *testing.T) *fullChecks {
 	r, f, _ := newRunner(t)
 	f.live = true
 	ctx := t.Context()
-	r.KindSlots[tracker.KindIssue] = 3
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
+	r.Running().Slots[tracker.KindIssue] = 3
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
 
 	first, second, waiter, holder := codedIssue(t, r), codedIssue(t, r), codedIssue(t, r), codedIssue(t, r)
 	for _, id := range []int64{first, second, waiter, holder} {
@@ -862,7 +956,7 @@ func TestPreparingWaiterKeepsChecksPlace(t *testing.T) {
 	const ahead = 9999
 
 	r, _, _ := newRunner(t)
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
 	id := codedIssue(t, r)
 	unqueue(t, r, id)
 
@@ -907,7 +1001,7 @@ func TestPreparingBlockerTakesOneCheckPlace(t *testing.T) {
 			t.Parallel()
 
 			r, _, _ := newRunner(t)
-			r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: row.limit}
+			r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: row.limit}
 			id := codedIssue(t, r)
 			unqueue(t, r, id)
 
@@ -1117,7 +1211,7 @@ func TestLandHolderOnChecksLimitReleasesSlot(t *testing.T) {
 			t.Parallel()
 
 			r, _, _ := newRunner(t)
-			r.Queue.Steps[queue.StepLand] = queue.Step{Parallel: row.landLane}
+			r.Levels().Steps[queue.StepLand] = queue.Step{Parallel: row.landLane}
 			r.Waiting = map[int64]string{holder: tracker.StepChecks, plain: tracker.StepChecks, stepping: tracker.StepChecks, onMac: tracker.StepChecks}
 			r.LimitWait = map[int64]bool{holder: true, plain: true, stepping: true, onMac: true}
 			r.MacWait = map[int64]string{onMac: "hot"}
@@ -1204,7 +1298,7 @@ func TestQueuedChecksOnFullLimitKeepTicketWaits(t *testing.T) {
 
 	r, _, _ := newRunner(t)
 	ctx := t.Context()
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
 	r.Waiting, r.LimitWait, r.Slotless = map[int64]string{}, map[int64]bool{}, map[int64]bool{}
 
 	queued, claimer, other := codedIssue(t, r), codedIssue(t, r), codedIssue(t, r)
@@ -1271,7 +1365,7 @@ func TestLandChecksOneAtATime(t *testing.T) {
 
 	r, _, _ := newRunner(t)
 	ctx := t.Context()
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 2}
 	r.Waiting, r.LimitWait, r.Slotless = map[int64]string{}, map[int64]bool{}, map[int64]bool{}
 
 	first, second := codedIssue(t, r), codedIssue(t, r)
@@ -1457,8 +1551,8 @@ func wantTakesCheckSlot(t *testing.T, mark func(*Runner, int64)) {
 	r, f, _ := newRunner(t)
 	f.live = true
 	ctx := t.Context()
-	r.KindSlots[tracker.KindIssue] = 2
-	r.Queue.Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
+	r.Running().Slots[tracker.KindIssue] = 2
+	r.Levels().Steps[tracker.StepChecks] = queue.Step{Parallel: 1}
 
 	running, waiter, holder := codedIssue(t, r), codedIssue(t, r), codedIssue(t, r)
 
@@ -1467,7 +1561,7 @@ func wantTakesCheckSlot(t *testing.T, mark func(*Runner, int64)) {
 	}
 
 	unqueue(t, r, waiter)
-	r.Queue.Steps[queue.StepLand] = queue.Step{} // the holder's checks take a slot, not the land lane
+	r.Levels().Steps[queue.StepLand] = queue.Step{} // the holder's checks take a slot, not the land lane
 
 	checks := openStepOf(t, r, running, tracker.StepChecks, tracker.RolePatrol)
 	r.seated(running)
@@ -1515,7 +1609,7 @@ func TestNormalStepStartsWhileHeavyFull(t *testing.T) {
 	r, f, _ := newRunner(t)
 	f.live = true
 	f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
-	r.KindSlots[tracker.KindIssue] = 4
+	r.Running().Slots[tracker.KindIssue] = 4
 	r.Waiting, r.LimitWait = map[int64]string{}, map[int64]bool{}
 
 	limitIssue(t, r, tracker.StepChecks)

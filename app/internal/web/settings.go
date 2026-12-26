@@ -5,7 +5,9 @@ import "net/http"
 type (
 	// ConfigView is the effective config the Patrol page shows: every section's values, defaults included.
 	ConfigView struct {
-		File     string          `json:"file"`
+		File string `json:"file"`
+		// Hash is the sha256 of the file these values were read from, "" without one.
+		Hash     string          `json:"hash,omitempty"`
 		Sections []ConfigSection `json:"sections"`
 		Routes   []ProfileRoute  `json:"routes"`
 		// Allowed are the dangerous capabilities the config grants, by feature.
@@ -24,7 +26,8 @@ type (
 		Rows []ConfigRow `json:"rows"`
 	}
 
-	// ConfigRow is one value; Set: the file sets it, Default: equal to the default, Builtin: the default it differs from.
+	// ConfigRow is one value; Set: the file sets it, Default: equal to the default, Builtin: the default it differs from,
+	// Edit: the kind of value config-set takes for it, "" for a key the page does not edit.
 	ConfigRow struct {
 		Key     string `json:"key"`
 		Value   string `json:"value"`
@@ -32,6 +35,7 @@ type (
 		Default bool   `json:"default,omitempty"`
 		Builtin string `json:"builtin,omitempty"`
 		Doc     string `json:"doc,omitempty"`
+		Edit    string `json:"edit,omitempty"`
 	}
 
 	// ProfileRoute is the profile one kind of session runs on, and its config dir, "" for claude's default.
@@ -42,11 +46,12 @@ type (
 	}
 )
 
-// OnConfig serves v as the page's config.
-func (s *Server) OnConfig(v *ConfigView) { s.config = v }
+// OnConfig serves v as the page's config from now on; v is not changed after.
+func (s *Server) OnConfig(v *ConfigView) { s.config.Store(v) }
 
 func (s *Server) configJSON(w http.ResponseWriter, _ *http.Request) {
-	if s.config == nil {
+	v := s.config.Load()
+	if v == nil {
 		http.Error(w, "no config", http.StatusServiceUnavailable)
 
 		return
@@ -54,5 +59,5 @@ func (s *Server) configJSON(w http.ResponseWriter, _ *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	s.writeJSON(w, s.config)
+	s.writeJSON(w, v)
 }

@@ -143,6 +143,7 @@ export function SettingAdvice({ p }: { p: Proposal }) {
           ))}
         </div>
       )}
+      {s.doc && <p className="break-words text-mute">{s.doc}</p>}
       <div className="t-claude border-l-2 border-[var(--t)] pl-2.5">
         <div className="text-label tracking-wide text-mute uppercase">{s.agent} writes · not checked by patrol</div>
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4">

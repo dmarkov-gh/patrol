@@ -19,7 +19,7 @@ export type MenuItem = (CommandCall | { cmd?: undefined; args?: undefined }) & {
   confirm?: string
   outward?: string // the confirm of an act that leaves patrol, under OutwardConfirm or KeyOutward: a mouse click skips it
   tone?: Tone
-  safe?: boolean // destroys nothing: armed in Bridge it is `you`
+  safe?: boolean // destroys nothing: untoned, it arms in `you`
   href?: string
   onSelect?: () => void
   info?: boolean
@@ -239,11 +239,11 @@ function MenuRow({ it, onPick }: { it: MenuItem; onPick: () => void }) {
         {it.label}
       </DM.Label>
     )
-  const tone = striped ? armedTone(it.tone, it.safe) : it.tone
+  const tone = armed ? armedTone(it.tone, it.safe) : it.tone
   const cls = clsx(
-    'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-body outline-none select-none',
+    'flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-body outline-none select-none phone:min-h-11',
     'data-[highlighted]:bg-hover [&>svg]:flex-none',
-    tone ? ['t-' + tone, 'tone'] : armed && 't-fail',
+    tone && ['t-' + tone, 'tone'],
     striped && 'armed',
     armed && '!bg-[var(--t)] !text-[var(--on-t)]',
   )

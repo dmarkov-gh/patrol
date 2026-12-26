@@ -218,21 +218,33 @@ func coverOf(in *flow.Input, id int64) *tracker.Step {
 const (
 	reasonOutsideTick = engine.ReasonOutsideTick
 	reasonBatchRead   = "the land waits while patrol reads the worktrees of its batch"
+	reasonBatchPick   = "the land waits while patrol picks its batch"
 )
 
 // skippedReason is the issue's own reason the engine's PassedOver stores, "" for the engine's.
 func (r *Runner) skippedReason(ctx context.Context, i *tracker.Item) string {
-	ids := r.land.BatchIDs()
-
 	switch {
-	case r.inflight[i.ID] && slices.Contains(ids, i.ID):
-		return batchRunReason(ids)
+	case r.inflight[i.ID] && slices.Contains(r.land.BatchIDs(), i.ID):
+		return r.batchReason()
 	case r.inflight[i.ID], r.endPending(i.ID):
 	case slotWaiter(i):
 		return r.waiterReason(ctx, i)
 	}
 
 	return ""
+}
+
+// batchReason is why a member of the land batch waits: its lanes are read, it is picked or its checks run.
+func (r *Runner) batchReason() string {
+	if r.land.Picking() {
+		return reasonBatchPick
+	}
+
+	if ids := r.land.BatchIDs(); len(ids) > 0 {
+		return batchRunReason(ids)
+	}
+
+	return reasonBatchRead
 }
 
 func batchRunReason(ids []int64) string {

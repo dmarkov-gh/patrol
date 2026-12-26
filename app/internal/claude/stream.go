@@ -137,31 +137,90 @@ func DropImages(data []byte) []byte {
 	})
 }
 
-// DropLogImages runs DropImages over the log at path, keeping its mode and modification time; a missing log is fine.
-func DropLogImages(path string) error {
+const resultCopyKey = "tool_use_result"
+
+// DropResultCopies cuts each JSONL record's top-level `tool_use_result` to its `backgroundTaskId`, leaving every other
+// byte.
+func DropResultCopies(data []byte) []byte {
+	lines := bytes.Split(data, []byte("\n"))
+	for i, line := range lines {
+		lines[i] = dropResultCopy(line)
+	}
+
+	return bytes.Join(lines, []byte("\n"))
+}
+
+func dropResultCopy(line []byte) []byte {
+	if !bytes.Contains(line, []byte(resultCopyKey)) || !json.Valid(line) {
+		return line
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(line))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return line
+	}
+
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return line
+		}
+
+		var value json.RawMessage
+		if dec.Decode(&value) != nil {
+			return line
+		}
+
+		if key != resultCopyKey {
+			continue
+		}
+
+		var kept struct {
+			ID string `json:"backgroundTaskId,omitempty"` //nolint:tagliatelle // Claude's field name
+		}
+		if json.Unmarshal(value, &kept) != nil {
+			kept.ID = ""
+		}
+
+		short, err := json.Marshal(kept)
+		if err != nil || len(short) >= len(value) {
+			return line
+		}
+
+		end := int(dec.InputOffset())
+
+		return slices.Concat(line[:end-len(value)], short, line[end:])
+	}
+
+	return line
+}
+
+// SlimLog runs DropImages and DropResultCopies over the log at path, keeping its mode and modification time; a missing
+// log is fine.
+func SlimLog(path string) error {
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 
 	if err != nil {
-		return fmt.Errorf("drop images: %w", err)
+		return fmt.Errorf("slim log: %w", err)
 	}
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("drop images: %w", err)
+		return fmt.Errorf("slim log: %w", err)
 	}
 
-	// DropImages only removes bytes.
-	out := DropImages(data)
+	// Both only remove bytes.
+	out := DropResultCopies(DropImages(data))
 	if len(out) == len(data) {
 		return nil
 	}
 
 	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
-		return fmt.Errorf("drop images: %w", err)
+		return fmt.Errorf("slim log: %w", err)
 	}
 
 	defer func() { _ = os.Remove(f.Name()) }() // gone once renamed
@@ -178,10 +237,76 @@ func DropLogImages(path string) error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("drop images: %w", err)
+		return fmt.Errorf("slim log: %w", err)
 	}
 
 	return nil
+}
+
+const browserTool = "mcp__browser__"
+
+// BrowserFailure is the first error of the log's browser calls when none succeeded, `reset` not counted; else empty.
+func BrowserFailure(log []byte) string {
+	if !bytes.Contains(log, []byte(browserTool)) {
+		return ""
+	}
+
+	calls, first := map[string]bool{}, ""
+
+	for line := range bytes.SplitSeq(log, []byte("\n")) {
+		r, ok := ParseLine(line)
+		if !ok {
+			continue
+		}
+
+		var blocks []struct {
+			Type      string          `json:"type"`
+			ID        string          `json:"id"`
+			Name      string          `json:"name"`
+			ToolUseID string          `json:"tool_use_id"`
+			IsError   bool            `json:"is_error"`
+			Content   json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(r.Message.Content, &blocks) != nil {
+			continue
+		}
+
+		for _, b := range blocks {
+			switch {
+			case b.Type == "tool_use" && strings.HasPrefix(b.Name, browserTool) && b.Name != browserTool+"reset":
+				calls[b.ID] = true
+			case b.Type != "tool_result" || !calls[b.ToolUseID]:
+			case !b.IsError:
+				return ""
+			case first == "":
+				first = blockText(b.Content)
+			}
+		}
+	}
+
+	return first
+}
+
+// blockText is a tool result's content: a string, or the texts of its blocks.
+func blockText(content json.RawMessage) string {
+	var s string
+	if json.Unmarshal(content, &s) == nil {
+		return s
+	}
+
+	var blocks []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(content, &blocks) != nil {
+		return string(content)
+	}
+
+	texts := make([]string, 0, len(blocks))
+	for _, b := range blocks {
+		texts = append(texts, b.Text)
+	}
+
+	return strings.Join(texts, " ")
 }
 
 // LastResult is the last `result` record of a log and its line.

@@ -11,7 +11,20 @@ import (
 	"unicode"
 
 	"patrol/internal/proc"
+	"patrol/internal/tracker"
 )
+
+// PullCheck is the GitHub check state as the issue flow reads it.
+func PullCheck(state string) string {
+	switch state {
+	case CheckPassed:
+		return tracker.PullCheckPassed
+	case CheckFailed:
+		return tracker.PullCheckFailed
+	}
+
+	return state
+}
 
 const (
 	pullBase = "main"

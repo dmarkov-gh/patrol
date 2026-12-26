@@ -207,6 +207,7 @@ export interface PlanItem {
   ID: number /* int64 */;
   State: State;
   SHA: string;
+  Updated: number /* int64 */;
 }
 export const EventTitle = "item.title";
 
@@ -626,6 +627,7 @@ export interface CheckRun {
   started?: number /* int64 */;
   cpus?: number /* int */;
   runs?: number /* int */;
+  limit?: number /* int */;
   slept?: number /* int */;
   peak_mib?: number /* int */;
   tests?: TestTime[];
@@ -786,9 +788,15 @@ export interface ItemSummary extends Item {
   decided?: Decided;
   frozen?: string;
   ask_wait?: string;
+  judging?: boolean;
+  judge_wait?: string;
+  judge_due?: number /* int64 */;
+  ask_taken?: boolean;
+  judge_left?: string;
   breakage?: boolean;
   held_for?: number /* int64 */[];
   sketch?: string;
+  plan?: string;
   stats?: Stats;
   column?: string;
   route?: RouteStep[];

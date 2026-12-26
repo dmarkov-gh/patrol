@@ -163,7 +163,7 @@ func (b *build) launch(a *agents.Agent) *ChatLaunch {
 	switch {
 	case a.Name == roles.Chat:
 		browser = session.BrowserCmux
-	case a.Model == "":
+	case a.Model == "" || len(a.Roles) == 0:
 		return nil
 	case session.AgentBrowser(b.root, a.Name):
 		browser = session.BrowserCmux

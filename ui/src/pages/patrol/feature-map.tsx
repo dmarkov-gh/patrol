@@ -678,8 +678,19 @@ export function layers(features: FeatureRow[]): FeatureRow[][] {
   return rows.filter(Boolean)
 }
 
+type SchemeProps = {
+  b: Board
+  icons?: boolean
+  q?: string
+  row?: (f: FeatureRow) => { 'data-desk-row': string; 'aria-current'?: true } | undefined // a node as a desk's row
+  picked?: string // what the readout shows while nothing is lit
+}
+
+// The room a desk's scheme keeps on both sides of the board.
+const INSET = 12
+
 // The cascade as icons, one row per depth, each tied to the features it needs; `q` dims the ones it does not match.
-export function FeatureScheme({ b, icons, q = '' }: { b: Board; icons?: boolean; q?: string }) {
+export function FeatureScheme({ b, icons, q = '', row, picked }: SchemeProps) {
   const features = b.features ?? []
   const links = schemeLinks(features)
   const [lit, setLit] = useState<string | null>(null)
@@ -698,19 +709,24 @@ export function FeatureScheme({ b, icons, q = '' }: { b: Board; icons?: boolean;
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
+  const inset = row ? INSET : 0
   const { placed, traces, boxes, height } = useMemo(() => {
     const fs = b.features ?? []
     const ls = schemeLinks(fs)
-    const pl = placeChips(orderRows(layers(fs), ls), width, ls, { icons: iconsOnly })
+    const pl = placeChips(orderRows(layers(fs), ls), width - 2 * inset, ls, { icons: iconsOnly }).map(p => ({
+      ...p,
+      x: p.x + inset,
+    }))
     const tr = routeTraces(pl, ls)
     const fr = frames(pl, fs)
     const bottom = Math.max(0, ...pl.map(p => p.y + p.h), ...tr.flatMap(t => t.points.map(p => p[1])))
     return { placed: pl, traces: tr, boxes: fr, height: bottom + BOARD_PAD }
-  }, [b.features, width, iconsOnly])
+  }, [b.features, width, iconsOnly, inset])
   const byName = new Map(features.map(f => [f.name, f]))
+  const read = lit ?? picked
   return (
     <div className="flex flex-col gap-2 px-2 py-3">
-      <SchemeReadout f={lit ? byName.get(lit) : undefined} b={b} />
+      <SchemeReadout f={read ? byName.get(read) : undefined} b={b} />
       <div ref={box} className="scheme-board relative" style={{ height }}>
         {boxes.map(fr => (
           <span
@@ -771,6 +787,7 @@ export function FeatureScheme({ b, icons, q = '' }: { b: Board; icons?: boolean;
               dim={lit === null ? !featureMatches(f, b, q) : lit !== p.name && !linked.has(p.name)}
               onLight={setLit}
               icons={iconsOnly}
+              row={row?.(f)}
             />
           ) : null
         })}
@@ -1139,6 +1156,7 @@ function SchemeNode({
   dim,
   onLight,
   icons,
+  row,
 }: {
   f: FeatureRow
   at: Placed
@@ -1146,6 +1164,7 @@ function SchemeNode({
   dim: boolean
   onLight: (name: string | null) => void
   icons: boolean
+  row?: ReturnType<NonNullable<SchemeProps['row']>>
 }) {
   const failed = isFailed(f)
   const own = [...(f.live_checks ?? []), ...(f.ready_checks ?? [])]
@@ -1172,11 +1191,13 @@ function SchemeNode({
         onFocus={() => onLight(f.name)}
         onBlur={() => onLight(null)}
         className={clsx('group relative block size-full transition-opacity', dim && 'opacity-40')}
+        {...row}
       >
         <span
           className={clsx(
             't-' + tone,
             'chip-body relative flex size-full flex-col items-center justify-center rounded-md border bg-raised px-1 group-hover:bg-hover',
+            'group-aria-[current=true]:bg-accent/15 group-aria-[current=true]:outline-2 group-aria-[current=true]:outline-accent',
             lit && 'bg-hover shadow-[0_0_12px_var(--accent)] motion-safe:animate-[chip-pulse_1s_ease-in-out_infinite]',
             f.ready ? 'border-line' : 'border-[var(--t)]',
             failure === 'cascade' && 'border-dashed',

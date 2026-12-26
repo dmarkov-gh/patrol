@@ -28,6 +28,7 @@ import (
 	"patrol/internal/gate"
 	"patrol/internal/journal"
 	"patrol/internal/logs"
+	"patrol/internal/machine"
 	"patrol/internal/paths"
 	"patrol/internal/patrol"
 	"patrol/internal/proc"
@@ -713,7 +714,7 @@ type ChecksCmd struct {
 	Wall   ChecksWall   `cmd:"" help:"one line per passed issue checks step (wall, waited, the run's peak memory, the checks runs running at its start when recorded, seconds of each command with its cores as /Nc when recorded and its peak memory, and seconds and peak MiB of the ui-check scripts typecheck, lint, format and test), the median seconds and peak per make target and other command, the run's median peak and each script's medians, the reload times and the last changes of the issues and machine settings; --pkg adds one Go package's build, link and run to each step line; --triggers, with --pkg, adds each step's changed Go packages and the package's test deps they touched, then ranks the deps by the reruns they triggered, a batch run counted once; the deps are those of the current checkout, and files marked landed are the final commit's, an approximation of the step's; --after and --before split at a time, --after also names the first reload after it"`
 	Stress ChecksStress `cmd:"" help:"an issue's code step only: runs the whole Go package of the worktree under load, --count times with --parallel tests at once (--race builds with the race detector), and shows the runs, failures and first failure output only of the tests --tests names or --run matches, with the number of other failed tests; an unfinished run is a failure shown with its cause and log; run it with the Bash timeout at 600000, lower --count when it does not fit; one stress run at a time on the Mac"`
 	Lint   ChecksLint   `cmd:"" help:"an issue's code step only: runs app-vet and app-lint of the worktree on the named app/ packages outside the sandbox; run it with the Bash timeout at 600000; a run longer than the call's wait goes on detached, and exit 75 means run the same command again"`
-	Sample ChecksSample `cmd:"" help:"the sample of the job treasurer/checks-time: the newest passed issue checks steps run by patrol, each with its run time without the wait for a slot, then the median and max; --started-after or --after-land keeps only checks started from then on, and the output says how many of the wanted N came"`
+	Sample ChecksSample `cmd:"" help:"the sample of the job usage/checks-time: the newest passed issue checks steps run by patrol, only those of the newest one's checks.commands mode, each with its run time without the wait for a slot, then the median and max; --started-after or --after-land keeps only checks started from then on, and the output says how many of the wanted N came"`
 }
 
 // ChecksSample is `patrol checks sample`.
@@ -844,6 +845,15 @@ func (c *ChecksWall) Run(k *Ctx) error {
 
 	lines, medians, scripts := tracker.AggregateWall(steps)
 
+	lowPower, unread, err := lowPowerSteps(k.Context, machine.NewRepository(a.Read), steps)
+	if err != nil {
+		return err
+	}
+
+	for i := range lines {
+		lines[i].LowPower = lowPower[i]
+	}
+
 	pkg := ""
 
 	var report *tracker.TriggerReport
@@ -872,6 +882,7 @@ func (c *ChecksWall) Run(k *Ctx) error {
 	}
 
 	printWall(os.Stdout, lines, medians, scripts, restarts, after, c.Oldest, pkg)
+	printLowPowerUnread(os.Stdout, unread, len(steps))
 
 	changes, err := a.WallSettingChanges(k.Context, wallSettings)
 	if err != nil {
@@ -983,6 +994,10 @@ func printWall(w io.Writer, lines []tracker.WallLine, medians map[string]float64
 			runs = fmt.Sprintf(" runs=%d", l.Runs)
 		}
 
+		if l.LowPower {
+			b.WriteString(" low-power")
+		}
+
 		_, _ = fmt.Fprintf(w, "  #%d %s wall=%d waited=%d peak=%s%s%s\n",
 			l.Item, stamp(l.Ended), l.Wall, l.Waited, peakText(l.Peak), runs, b.String())
 
@@ -1049,6 +1064,74 @@ func printReloads(w io.Writer, stamp func(int64) string, restarts []int64, after
 	}
 }
 
+// lowPowerSlack reaches back for the sample taken just before a step, one machine job period.
+const lowPowerSlack = time.Minute
+
+// lowPowerSteps says of each step whether a machine sample of its time had Low Power Mode on, and counts the steps with
+// no reading at all.
+func lowPowerSteps(ctx context.Context, repo *machine.Repository, steps []tracker.Step) (on []bool, unread int, err error) {
+	on = make([]bool, len(steps))
+	if len(steps) == 0 {
+		return on, 0, nil
+	}
+
+	from := slices.MinFunc(steps, func(a, b tracker.Step) int { return cmp.Compare(a.Started, b.Started) }).Started
+
+	samples, err := repo.Since(ctx, time.Unix(from, 0).Add(-lowPowerSlack))
+	if err != nil {
+		return nil, 0, err
+	}
+
+	for i := range steps {
+		start, end := time.Unix(steps[i].Started, 0).Add(-lowPowerSlack), time.Unix(steps[i].Ended, 0)
+		read := false
+
+		for j := range samples {
+			s := &samples[j]
+			if s.LowPower == nil || s.At.Before(start) || s.At.After(end) {
+				continue
+			}
+
+			read = true
+			on[i] = on[i] || *s.LowPower
+		}
+
+		if !read {
+			unread++
+		}
+	}
+
+	return on, unread, nil
+}
+
+// printLowPowerUnread counts the steps that cannot be told from ones with the mode off.
+func printLowPowerUnread(w io.Writer, unread, steps int) {
+	if unread > 0 {
+		_, _ = fmt.Fprintf(w, "\nno Low Power Mode reading for %d of %d steps\n", unread, steps)
+	}
+}
+
+// printLowPowerTimes names the items of the steps taken in Low Power Mode, ahead of the tables that hold their times.
+func printLowPowerTimes(w io.Writer, steps []tracker.Step, on []bool, unread int) {
+	var items []string
+
+	for i := range steps {
+		if on[i] {
+			items = append(items, fmt.Sprintf("#%d", steps[i].Item))
+		}
+	}
+
+	if len(items) > 0 {
+		_, _ = fmt.Fprintf(w, "%d steps in Low Power Mode: %s\n", len(items), strings.Join(items, " "))
+	}
+
+	printLowPowerUnread(w, unread, len(steps))
+
+	if len(items) > 0 || unread > 0 {
+		_, _ = fmt.Fprintln(w)
+	}
+}
+
 // ChecksTimes is `patrol checks times`.
 type ChecksTimes struct {
 	Last   int    `short:"n" name:"last" default:"40" help:"how many issue checks steps to read: the latest, or with --oldest the first; with --after or --oldest, passed steps only"`
@@ -1073,7 +1156,13 @@ func (c *ChecksTimes) Run(k *Ctx) error {
 		return fmt.Errorf("checks steps: %w", err)
 	}
 
+	lowPower, unread, err := lowPowerSteps(k.Context, machine.NewRepository(a.Read), steps)
+	if err != nil {
+		return err
+	}
+
 	times := tracker.AggregateTimes(steps)
+	printLowPowerTimes(os.Stdout, steps, lowPower, unread)
 	printTimes(os.Stdout, &times)
 
 	return nil

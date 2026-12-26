@@ -26,6 +26,13 @@ describe('the spot registry', () => {
     expect(leader.indexOf('next')).toBeLessThan(leader.indexOf('run'))
   })
 
+  it('puts the Mac in every set as its lightest kind', () => {
+    for (const set of sets) {
+      expect(spotSet(set).at(-1)).toBe('mac')
+      expect(SPOT_KINDS[spotSet(set).at(-2) ?? 'mac'].fit.weight).toBeGreaterThan(SPOT_KINDS.mac.fit.weight)
+    }
+  })
+
   it('sizes every kind within the 4×4 grid, min ≤ max ≤ alone', () => {
     for (const [, { fit }] of kinds) {
       const { min, max, alone } = fit

@@ -1,11 +1,12 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { LayoutContext, PanelContext } from '../lib/route'
 import { updateTrail } from '../lib/update-trail'
 import { freezeTrailClock } from '../test-clock'
-import { ListDetail, PICKED, PickHint, useInListDetail, usePick, usePickHref } from './list-detail'
+import { deskLevelOf, DeskRecordRows } from './desk-keys'
+import { ListDetail, PICKED, PickHint, useInListDetail, usePick, usePickHref, usePickRow } from './list-detail'
 
 beforeEach(() => {
   location.hash = '#/list'
@@ -173,6 +174,77 @@ describe('ListDetail', () => {
     location.hash = '#/list#row-9'
     render(<List />)
     expect(screen.getByText('record row-9')).toBeTruthy()
+  })
+})
+
+describe('ListDetail in a desk', () => {
+  function DeskRow({ id }: { id: string }) {
+    const to = usePickHref(id, '#/record/' + id)
+    return (
+      <div {...usePickRow(id)} data-testid={id} tabIndex={-1}>
+        <a data-list-row href={to}>
+          link {id}
+        </a>
+      </div>
+    )
+  }
+
+  const rowsApi = { set: () => {}, turn: () => {} }
+  const inDesk = (ids = ['row-1', 'row-2', 'row-3']) => (
+    <LayoutContext.Provider value={{ kind: 'bridge' }}>
+      <DeskRecordRows value={rowsApi}>
+        <ListDetail detail={detail} desk={{ wide: false }} route={['own', 'list']}>
+          {ids.map(id => (
+            <DeskRow key={id} id={id} />
+          ))}
+        </ListDetail>
+      </DeskRecordRows>
+    </LayoutContext.Provider>
+  )
+  const at = (id: string) => screen.getByTestId(id)
+
+  it('writes a pick on its own route and leaves the arrows and Escape to the desk', async () => {
+    render(inDesk())
+    fireEvent.click(screen.getByRole('link', { name: 'link row-2' }))
+    expect(location.hash).toBe('#/own/list#row-2')
+    const record = await screen.findByText(/record row-2/)
+    expect(screen.queryByText(/Esc clears/)).toBeNull()
+    expect(document.activeElement?.contains(record)).toBe(true)
+    expect([press('ArrowDown'), press('Escape')]).toEqual([true, true])
+    expect(location.hash).toBe('#/own/list#row-2')
+  })
+
+  it('closes onto the picked row and drops the anchor', () => {
+    location.hash = '#/own/list#row-3'
+    const { container } = render(inDesk())
+    act(() => deskLevelOf(container.querySelector('[data-desk-level]'))?.escape())
+    expect(location.hash).toBe('#/own/list')
+    expect(document.activeElement).toBe(at('row-3'))
+  })
+
+  it('hands the focus of a row that leaves to the one now at its place', () => {
+    const { rerender } = render(inDesk())
+    act(() => at('row-2').focus())
+    rerender(inDesk(['row-1', 'row-3']))
+    expect(document.activeElement).toBe(at('row-3'))
+    rerender(inDesk(['row-1']))
+    expect(document.activeElement).toBe(at('row-1'))
+  })
+
+  it('keeps the focus for the rows of a list that was empty meanwhile, unless it went elsewhere', () => {
+    const { rerender } = render(inDesk())
+    act(() => at('row-2').focus())
+    rerender(inDesk([]))
+    expect(document.activeElement).toBe(document.body)
+    rerender(inDesk(['row-7', 'row-8']))
+    expect(document.activeElement).toBe(at('row-8'))
+    rerender(inDesk([]))
+    const other = document.body.appendChild(document.createElement('button'))
+    act(() => other.focus())
+    act(() => other.blur())
+    other.remove()
+    rerender(inDesk(['row-9']))
+    expect(document.activeElement).toBe(document.body)
   })
 })
 

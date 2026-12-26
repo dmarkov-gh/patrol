@@ -89,24 +89,30 @@ func (t *txn) mergedState(ctx context.Context, id int64) (State, error) {
 
 // releaseParts moves each part waiting on parts to new once all are merged, or to the user once the rest are wontfix
 // or deleted; it returns those deps.
-func (t *txn) releaseParts(ctx context.Context) ([]Blocked, error) {
+func (t *txn) releaseParts(ctx context.Context, apply bool) (stuck []Blocked, moves bool, err error) {
 	waiters, err := t.waiters(ctx, KindPart)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	var stuck []Blocked
-
 	for _, w := range waiters {
-		blocked, err := t.releasePart(ctx, w)
-		if err != nil {
-			return nil, err
+		m, blocked, rerr := t.releasePart(ctx, w)
+		if rerr == nil && m != nil {
+			if !apply {
+				return nil, true, nil
+			}
+
+			rerr = m()
+		}
+
+		if rerr != nil {
+			return nil, false, rerr
 		}
 
 		stuck = append(stuck, blocked...)
 	}
 
-	return stuck, nil
+	return stuck, false, nil
 }
 
 // unmerged is the refs of the spec's deps not done, those of them that never will be, and a text for each of those.
@@ -144,34 +150,38 @@ func (t *txn) unmerged(
 	return append(open, next...), blocked, why, err
 }
 
-func (t *txn) releasePart(ctx context.Context, w waiter) ([]Blocked, error) {
+func (t *txn) releasePart(ctx context.Context, w waiter) (waitMove, []Blocked, error) {
 	var spec PartSpec
 	if err := t.latestInto(ctx, w.id, DocSpec, &spec); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	byName, err := t.partNames(ctx, w.task)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	open, blocked, why, err := t.unmerged(ctx, w.id, w.task, &spec, byName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+
+	to := func(state State, wait Waiting) waitMove {
+		return func() error { return t.setState(ctx, w.id, RolePatrol, state, wait) }
 	}
 
 	switch want := strings.Join(open, " "); {
 	case want == "":
-		return nil, t.setState(ctx, w.id, RolePatrol, StateNew, Waiting{})
+		return to(StateNew, Waiting{}), nil, nil
 	case len(blocked) == len(open):
 		ref := stuckPrefix + strings.Join(why, "; "+stuckPrefix)
 
-		return blocked, t.setState(ctx, w.id, RolePatrol, StateWaiting, Waiting{Reason: WaitUserAction, Ref: ref})
+		return to(StateWaiting, Waiting{Reason: WaitUserAction, Ref: ref}), blocked, nil
 	case want != w.ref:
-		return blocked, t.setState(ctx, w.id, RolePatrol, StateWaiting, Waiting{Reason: WaitDep, Ref: want})
+		return to(StateWaiting, Waiting{Reason: WaitDep, Ref: want}), blocked, nil
 	}
 
-	return blocked, nil
+	return nil, blocked, nil
 }
 
 const stuckPrefix = "waiting on "

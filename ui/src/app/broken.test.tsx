@@ -54,6 +54,24 @@ describe('DownScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(reconnect).toHaveBeenCalledTimes(1)
   })
+
+  it('covers a paired phone with its own screen, the same times and Retry', () => {
+    const metas = [
+      ['patrol-entry', 'tailnet'],
+      ['patrol-token', 'tail-tok'],
+    ].map(([name, content]) =>
+      document.head.appendChild(Object.assign(document.createElement('meta'), { name, content })),
+    )
+    try {
+      reconnect.mockClear()
+      render(<DownScreen lostAt={at} at={now - 31000} />)
+      expect(screen.getByRole('alert').querySelector('pre')?.textContent).toBe('since 12:04 · last board 31 s ago')
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      expect(reconnect).toHaveBeenCalledTimes(1)
+    } finally {
+      for (const m of metas) m.remove()
+    }
+  })
 })
 
 describe('NarrowScreen', () => {

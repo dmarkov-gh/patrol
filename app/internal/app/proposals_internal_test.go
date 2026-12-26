@@ -1,20 +1,24 @@
 package app
 
 import (
+	"bytes"
 	"cmp"
 	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"patrol/internal/bus"
 	"patrol/internal/config"
+	"patrol/internal/features"
 	"patrol/internal/paths"
 	"patrol/internal/proposal"
 	"patrol/internal/repocfg"
+	"patrol/internal/repotest"
 	"patrol/internal/store/storetest"
 	"patrol/internal/tracker"
 )
@@ -66,6 +70,120 @@ func TestAppliedRecommendationSubscribes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestEverySettingAppliesAlone: each allowed key takes its value and moves no other, on a commented and a filled config;
+// a live key the commented one lacks goes back to its default.
+func TestEverySettingAppliesAlone(t *testing.T) {
+	t.Parallel()
+
+	man, err := NewManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	example, err := os.ReadFile(repotest.Path(config.ExampleName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	keys := man.Settings()
+	live := man.LiveSettings()
+
+	for name, c := range map[string]struct {
+		data []byte
+		take func(config.AllowedKey) bool
+	}{
+		"commented": {config.Commented(example), func(config.AllowedKey) bool { return true }},
+		"filled": {example, func(k config.AllowedKey) bool {
+			return slices.Contains([]string{"issues.steps.checks.memory", "issues.steps.groom.slot", "issues.steps.land.batch",
+				"tasks.steps.code.parallel", "reviews.steps.review.parallel", "issues.budget", "issues.parallel"}, k.Key)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			before, err := effectiveSettings(c.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, k := range keys {
+				if c.take(k) {
+					t.Run(k.Key, func(t *testing.T) {
+						t.Parallel()
+						checkAppliesAlone(t, man, c.data, before, k, name == "commented" && slices.Contains(live, k))
+					})
+				}
+			}
+		})
+	}
+}
+
+func checkAppliesAlone(t *testing.T, man *features.Manifest, data []byte, before map[string]string, k config.AllowedKey, back bool) {
+	t.Helper()
+
+	var builtin map[string]string
+
+	sec := man.Section(k.Feature)
+	path := strings.TrimPrefix(k.Key, k.Feature+".")
+
+	if e, ok := sec.(interface{ SettingEntries() []string }); ok && slices.Contains(e.SettingEntries(), path) {
+		builtin = config.EntryDefaults(sec, path[:strings.LastIndexByte(path, '.')])
+	}
+
+	value := otherValue(k, before[k.Key])
+
+	var after map[string]string
+
+	// data is the only other document Set reads, and it is read once per file.
+	hooks := proposal.Hooks{Effective: func(d []byte) (map[string]string, error) {
+		if bytes.Equal(d, data) {
+			return before, nil
+		}
+
+		out, err := effectiveSettings(d)
+		after = out
+
+		return out, err
+	}}
+
+	set, _, err := hooks.Set(data, k.Key, value, builtin)
+	if err != nil {
+		t.Fatalf("%s: %v", value, err)
+	}
+
+	if after[k.Key] != value {
+		t.Errorf("in effect %q, want %q", after[k.Key], value)
+	}
+
+	if !back {
+		return
+	}
+
+	// Equal bytes have equal settings in effect.
+	if got, err := hooks.Unset(set, k.Key, builtin); err != nil || !bytes.Equal(got, data) {
+		t.Errorf("back to default: %v, the file differs from the first: %v", err, !bytes.Equal(got, data))
+	}
+}
+
+// otherValue is a value of the key's kind that is not now and that the config takes.
+func otherValue(k config.AllowedKey, now string) string {
+	// The keys bound to each other, whose value must lie within another's.
+	bound := map[string]string{"kind.devkube.ports.last": "65000", "issues.limits.rounds_user": "9",
+		"store.disk_free_warn": "40"}
+	if v, ok := bound[k.Key]; ok {
+		return v
+	}
+
+	values := map[config.Kind][]string{config.KindInt: {"3", "1"}, config.KindFloat: {"0.5", "0.25"},
+		config.KindDuration: {"7m", "9m"}, config.KindBool: {"false", "true"}}[k.Kind]
+
+	if now != values[0] {
+		return values[0]
+	}
+
+	return values[1]
 }
 
 func TestApplyRefusesAnotherSetting(t *testing.T) {

@@ -1,6 +1,6 @@
 import { type LucideIcon } from 'lucide-react'
 
-export { FOREMAN, INSPECTOR, STEWARD } from '../pages/leader/leader'
+export { BOARD_ID, FOREMAN, INSPECTOR, STEWARD } from '../pages/leader/leader'
 
 // `meta` and `icon` draw the page's row in the Pages block of the feature page.
 export type FeatureNav = { id: string; label: string; order: number; leader?: string; meta: string; icon: LucideIcon }
