@@ -767,8 +767,19 @@ func TestSidebarProjection(t *testing.T) {
 		tasks.Task{Key: "A-7", Stage: &done, Status: &released}, tasks.Task{Key: "A-8", Stage: &design})
 	st := &tasktracker.Statuses{Start: start, Done: []string{released}}
 
-	if n := AsksYou(list, map[string]bool{"A-4": true}, map[string]int{"A-3": 2, "A-5": 1}, nil, st); n != 6 {
-		t.Errorf("foreman asks %d, want 6: two parts, a design, two planner questions and one release", n)
+	if n := AsksYou(list, map[string]bool{"A-4": true}, map[string]int{"A-3": 2, "A-5": 1}, nil, st); n != 7 {
+		t.Errorf("foreman asks %d, want 7: two parts, a design, three planner questions and one release", n)
+	}
+}
+
+func TestAsksYouCountsQuestionOfReleasableTask(t *testing.T) {
+	t.Parallel()
+
+	start, done := "In Progress", "done"
+	list := []tasks.Task{{Key: "A-1", Status: &start, Stage: &done, Asks: true}}
+
+	if n := AsksYou(list, nil, nil, nil, &tasktracker.Statuses{Start: start, Done: []string{"Finished"}}); n != 2 {
+		t.Errorf("foreman asks %d, want the release and the planner's question", n)
 	}
 }
 
@@ -1429,25 +1440,29 @@ func TestConfigPendingAlert(t *testing.T) {
 	t.Parallel()
 
 	b, _ := journaled(t)
-	alerts := func() []web.Alert {
+	head := func() ([]web.Alert, []string) {
 		d := &web.Dashboard{}
 
 		b.View(func(n *Board) { dashboardHead(n, d) })
 
-		return d.Alerts
+		return d.Alerts, d.ConfigPending
 	}
 
 	b.SetConfigPending([]string{"issues.cpus"})
 
-	got := alerts()
+	got, keys := head()
 	if len(got) != 1 || got[0].ID != "" || !got[0].Notice || !strings.Contains(got[0].Text, "issues.cpus") {
 		t.Fatalf("alerts %+v, want one notice without id naming the key", got)
 	}
 
+	if !slices.Equal(keys, []string{"issues.cpus"}) {
+		t.Errorf("config_pending %v, want issues.cpus", keys)
+	}
+
 	b.SetConfigPending(nil)
 
-	if got = alerts(); len(got) != 0 {
-		t.Errorf("alerts %+v, want none", got)
+	if got, keys = head(); len(got) != 0 || len(keys) != 0 {
+		t.Errorf("alerts %+v and config_pending %v, want none", got, keys)
 	}
 }
 

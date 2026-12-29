@@ -2,9 +2,12 @@ package cli
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"patrol/internal/app"
@@ -34,11 +37,13 @@ type ConfigMigrate struct{}
 // ConfigShow is `config show`.
 type ConfigShow struct {
 	Feature string `arg:"" optional:"" help:"the feature to show; empty shows all"`
+	JSON    bool   `name:"json" help:"prints the values with their defaults, descriptions and stores as JSON"`
+	Stdin   bool   `name:"stdin" help:"reads the document from stdin instead of the config"`
 }
 
 // Run prints the values by feature.
 func (c *ConfigShow) Run(k *Ctx) error {
-	y, err := k.Parser()
+	y, err := c.load(k)
 	if err != nil {
 		return err
 	}
@@ -48,6 +53,10 @@ func (c *ConfigShow) Run(k *Ctx) error {
 		return err
 	}
 
+	if c.JSON {
+		return c.printJSON(v)
+	}
+
 	for _, sec := range v.Sections {
 		if c.Feature != "" && sec.Name != c.Feature {
 			continue
@@ -55,9 +64,39 @@ func (c *ConfigShow) Run(k *Ctx) error {
 
 		fmt.Println(sec.Name + ":")
 
-		for _, r := range sec.Rows {
-			fmt.Printf("  %s = %s  [%s]\n", r.Key, r.Value, source(&r))
+		for i := range sec.Rows {
+			r := &sec.Rows[i]
+			fmt.Printf("  %s = %s  [%s]\n", r.Key, r.Value, source(r))
 		}
+	}
+
+	return nil
+}
+
+func (c *ConfigShow) load(k *Ctx) (*config.YAML, error) {
+	if !c.Stdin {
+		return k.Parser()
+	}
+
+	data, err := io.ReadAll(io.LimitReader(os.Stdin, proposal.MaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("config show: %w", err)
+	}
+
+	if len(data) > proposal.MaxBytes {
+		return nil, proposal.ErrBig
+	}
+
+	return config.Bytes(data)
+}
+
+func (c *ConfigShow) printJSON(v *web.ConfigView) error {
+	if c.Feature != "" {
+		v.Sections = slices.DeleteFunc(v.Sections, func(s web.ConfigSection) bool { return s.Name != c.Feature })
+	}
+
+	if err := json.NewEncoder(os.Stdout).Encode(v); err != nil {
+		return fmt.Errorf("config show: %w", err)
 	}
 
 	return nil

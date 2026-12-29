@@ -62,7 +62,7 @@ func loopbackEntry(addr string) security.Entry {
 				return nil, err
 			}
 
-			return &security.Twin{Handler: s.Handler(), KeyURL: s.KeyURL("http://" + addr + "/patrol")}, nil
+			return keyedTwin(&security.Twin{Handler: s.Handler(), KeyURL: s.KeyURL("http://" + addr + "/patrol")}), nil
 		},
 	}
 }
@@ -91,9 +91,17 @@ func viewEntry(addr string) security.Entry {
 				return nil, err
 			}
 
-			return &security.Twin{Handler: s.ViewHandler(), KeyURL: key, Main: s.Handler(), MainKeyURL: s.KeyURL(web.PageURL(addr))}, nil
+			return keyedTwin(&security.Twin{Handler: s.ViewHandler(), KeyURL: key, Main: s.Handler(),
+				MainKeyURL: s.KeyURL(web.PageURL(addr))}), nil
 		},
 	}
+}
+
+// keyedTwin is tw with the page's own key exchange.
+func keyedTwin(tw *security.Twin) *security.Twin {
+	tw.OpenPath, tw.KeyHeader, tw.CredentialHeader = web.OpenPath, web.KeyHeader, web.CredentialHeader
+
+	return tw
 }
 
 // remoteEntry is the tailnet entry serve forwards host to on addr; names are what the session gate refuses for it.
@@ -304,8 +312,8 @@ func (p *phoneTwin) twin() (*security.Twin, error) {
 		return nil, err
 	}
 
-	return &security.Twin{Handler: s.TailnetHandler(p.via.Name, p.refuse), KeyURL: s.KeyURL("http://" + twinAddr + "/patrol"),
-		Desktop: s.Handler()}, nil
+	return keyedTwin(&security.Twin{Handler: s.TailnetHandler(p.via.Name, p.refuse), KeyURL: s.KeyURL("http://" + twinAddr + "/patrol"),
+		Desktop: s.Handler()}), nil
 }
 
 // twinAddr is the desktop address of a phone's twin, which nothing listens on.

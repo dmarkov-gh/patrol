@@ -207,7 +207,6 @@ describe('streamRoutes', () => {
     ],
     [['patrol', 'feature', 'prompts', 'instructions'], ['patrol']],
     [['patrol', 'feature', 'app', 'settings'], ['patrol']],
-    [['patrol', 'feature', 'app', 'config'], ['patrol']],
     [['patrol', 'feature', 'bus', 'deliveries'], ['patrol']],
     [['patrol', 'feature', 'bus', 'deliveries', 'planner'], ['patrol']],
     [['patrol', 'feature', 'bus', 'subscriptions'], ['patrol']],

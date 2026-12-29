@@ -39,6 +39,8 @@ type Launch struct {
 	BaseMinutes int             `json:"-"`
 	BaseCalls   map[string]Call `json:"-"`
 	BaseUsage   *Usage          `json:"-"`
+	// Log marks a Transcript that is the run's own output, truncated at its start; not stored.
+	Log bool `json:"-"`
 }
 
 // Facts are what a launch's SessionStart can be checked by; "" is unknown.
@@ -63,7 +65,12 @@ func (s *Store) Note(ctx context.Context, l *Launch) error {
 		return err
 	}
 
-	base := Read(l.Transcript)
+	path := l.Transcript
+	if l.Log {
+		path = ""
+	}
+
+	base := Read(path)
 
 	calls, err := json.Marshal(base.Calls)
 	if err != nil {
@@ -163,10 +170,11 @@ func (s *Store) Collect(ctx context.Context, live func(session, claudeID string)
 }
 
 // Recount rereads done launches started since, skipping gone transcripts and any launch with a later one of its
-// conversation; it returns how many changed minutes.
+// conversation or transcript; it returns how many changed minutes.
 func (s *Store) Recount(ctx context.Context, since int64) (int, error) {
 	list, err := s.list(ctx, `WHERE done = 1 AND started >= ?
-		AND (claude_id = '' OR id IN (SELECT max(id) FROM launch GROUP BY claude_id)) ORDER BY id`, since)
+		AND (claude_id = '' OR id IN (SELECT max(id) FROM launch GROUP BY claude_id))
+		AND id IN (SELECT max(id) FROM launch GROUP BY transcript) ORDER BY id`, since)
 	if err != nil {
 		return 0, err
 	}
@@ -254,9 +262,16 @@ func (s *Store) PruneRows(ctx context.Context, before int64) (int64, error) {
 	return n, nil
 }
 
-// closeEarlier reads and closes the conversation's open rows of other sessions, which would else take l's turns.
+// closeEarlier reads and closes the open rows that would else take l's turns: the conversation's of other sessions, and
+// for a log those of other conversations on its path.
 func (s *Store) closeEarlier(ctx context.Context, l *Launch) error {
-	open, err := s.list(ctx, `WHERE claude_id = ? AND session <> ? AND done = 0 ORDER BY id`, l.ClaudeID, l.Session)
+	log := ""
+	if l.Log {
+		log = l.Transcript
+	}
+
+	open, err := s.list(ctx, `WHERE done = 0 AND (claude_id = ? AND session <> ? OR ? <> '' AND transcript = ? AND claude_id <> ?)
+		ORDER BY id`, l.ClaudeID, l.Session, log, log, l.ClaudeID)
 	if err != nil {
 		return err
 	}

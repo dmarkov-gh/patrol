@@ -50,7 +50,7 @@ func (s *Server) routes() []route {
 		{"GET /patrol/api/board", local, s.boardJSON},
 		{"GET /patrol/api/dump", local, s.dumpJSON},
 		{"GET /patrol/api/card/{name}", phone, s.cardJSON},
-		{"GET /patrol/api/stream", phone, s.stream},
+		{"GET " + streamPath, phone, s.stream},
 		{"GET /patrol/api/journal", phone, s.journalJSON},
 		{"GET /patrol/api/deliveries", phone, s.deliveriesJSON},
 		{"GET /patrol/api/deliveries/window", phone, s.deliveryWindowJSON},
@@ -92,6 +92,7 @@ func (s *Server) routes() []route {
 		{"GET /patrol/api/issue/{id}", phone, s.issueView},
 		{"GET /patrol/api/issue/{id}/banter", phone, s.issueBanter},
 		{"GET /patrol/api/area/{agent}/banter", phone, s.areaBanter},
+		{"GET /patrol/api/area/{agent}/figure/{name}", phone, s.healthFigure},
 		{"GET /patrol/api/item/{id}/docs/{kind}", phone, s.itemDocs},
 		{"POST /patrol/api/task/{key}/comment", phone, s.taskComment},
 		{"POST /patrol/api/task/{key}/ask/{id}", phone, s.taskAsk},
@@ -136,9 +137,8 @@ func (s *Server) withReviews(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// guard refuses a rebound DNS name, a request without the page's cookie, a route the entry point does not serve and a
-// POST that is not the page's own form; the tailnet entry asks for a device instead of the Host and the page's cookie,
-// and the read-only view answers by viewGuard.
+// guard refuses a rebound DNS name, any request but the shell's without a credential, a route the entry point does not
+// serve and a POST that is not the page's own form; the tailnet entry and the view have guards of their own.
 func (s *Server) guard(entry features.EntryPoint, mux *http.ServeMux, served map[string]features.Entries) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
@@ -166,7 +166,9 @@ func (s *Server) guard(entry features.EntryPoint, mux *http.ServeMux, served map
 			return
 		}
 
-		if (!s.open || s.locked) && !s.cookieOK(w, r, entry) {
+		s.expireCookies(w, r)
+
+		if s.keyed() && !s.credentialOK(w, r) {
 			return
 		}
 

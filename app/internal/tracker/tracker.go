@@ -63,6 +63,8 @@ const (
 	EventExpert    = "expert.call"
 	// EventPrepared is an ended preview preparation of a step, a kind checks count.
 	EventPrepared = "preview.prepared"
+	// EventLivePage is a change of an issue's live page, or the user's ask for it.
+	EventLivePage = "issue.live_page"
 
 	keyFrom     = "from"
 	keyTo       = "to"
@@ -477,6 +479,21 @@ func (s *Store) RetriedByOthersAfter(ctx context.Context, id int64) (int64, erro
 
 	if err != nil {
 		return 0, fmt.Errorf("retried by others after: %w", err)
+	}
+
+	return after, nil
+}
+
+// RetriedByUserAfter is the newest step when a code or review rerun by neither patrol nor the steward was asked for;
+// 0 for none.
+func (s *Store) RetriedByUserAfter(ctx context.Context, id int64) (int64, error) {
+	var after int64
+
+	err := s.db.QueryRowContext(ctx, `SELECT coalesce(max(payload ->> 'after'), 0) FROM event WHERE item = ? AND kind = ?
+		AND actor NOT IN (?, ?) AND payload ->> 'step' IN (?, ?)`,
+		id, EventRetried, RolePatrol, RoleSteward, StepCode, StepReview).Scan(&after)
+	if err != nil {
+		return 0, fmt.Errorf("retried by user after #%d: %w", id, err)
 	}
 
 	return after, nil

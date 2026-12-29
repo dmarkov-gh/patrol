@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,7 +70,7 @@ func (r *Engine) Advance(ctx context.Context, i *tracker.Item, free bool) (strin
 		if held {
 			why := "held until its shape or rollout check lets it go on"
 			if p := r.FlaggedProblem(i.ID); p != "" {
-				why = "problem: " + p
+				why = tracker.ReasonProblem + p
 			}
 
 			r.StoreSkipped(ctx, i, why)
@@ -145,9 +146,15 @@ func (r *Engine) decide(ctx context.Context, i *tracker.Item, free bool) (*flow.
 		tree = r.seenTree(&aside)
 	}
 
-	in, err := r.InputWith(ctx, i, nil, tree)
+	in, all, err := r.stepsInput(ctx, i)
 	if err != nil {
 		return nil, flow.Final{}, err
+	}
+
+	if !awaiting(in) {
+		if rerr := r.restInput(ctx, in, all, nil, tree); rerr != nil {
+			return nil, flow.Final{}, rerr
+		}
 	}
 
 	d := flow.Next(in)
@@ -171,6 +178,14 @@ func (r *Engine) decide(ctx context.Context, i *tracker.Item, free bool) (*flow.
 	d = flow.Next(in)
 
 	return in, r.Final(ctx, in, &d, free), nil
+}
+
+// awaiting says in is a part in work whose open step only an MR or rollout event ends: its steps alone decide the hold.
+func awaiting(in *flow.Input) bool {
+	i := &in.Item
+
+	return i.Kind == tracker.KindPart && (i.State == tracker.StateWorking || i.State == tracker.StateAsking) &&
+		slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.Ended == 0 && flow.Awaited(s.Step) })
 }
 
 // Final is the decision for the move d of in: the slot is read only for a launch no hold stops, a make reads only its
@@ -251,7 +266,7 @@ func (r *Engine) moveItem(ctx context.Context, in *flow.Input, f *flow.Final, fr
 	case flow.Launch:
 		return r.LaunchMove(ctx, in, f, free)
 	case flow.AskUser:
-		return d.Kind, r.Ask(ctx, in, d, func() string { return "" })
+		return d.Kind, r.Ask(ctx, in, d, "")
 	case flow.Drop, flow.Done:
 		defer r.TickStage("settle "+d.Kind, time.Now())
 
@@ -437,7 +452,7 @@ func (r *Engine) AdvanceFailed(ctx context.Context, i *tracker.Item, err error) 
 
 	r.ErrorfFor(ctx, "runner-advance", i.ID, i.Task, err, "%s #%d: %v", tracker.LeaderOf(i.Kind), i.ID, err)
 	r.Problem(context.WithoutCancel(ctx), i.ID, err.Error())
-	r.StoreSkipped(ctx, i, "problem: "+err.Error())
+	r.StoreSkipped(ctx, i, tracker.ReasonProblem+err.Error())
 }
 
 // movedUnderTick says a state refusal came from an item that left its snapshot state during the tick; the next tick moves it.
@@ -523,6 +538,13 @@ func (r *Engine) prepFlight(ctx context.Context, id int64,
 // LeaderMove hands the item of in to its leader for the move d, with the retry command or the user's action as a hint.
 func (r *Engine) LeaderMove(ctx context.Context, in *flow.Input, d *flow.Decision) {
 	i := &in.Item
+
+	// a retry newer than the input voids d; the retry wakes a tick that decides anew
+	if _, _, seq, err := r.t.Retried(ctx, i.ID); err != nil {
+		r.Errorf(ctx, "runner-problem", err, "%s #%d retry: %v", i.Kind, i.ID, err)
+	} else if seq != in.RetrySeq {
+		return
+	}
 
 	hint := fmt.Sprintf("; once the cause is fixed, `scripts/patrol %s retry %d [STEP]` reruns it in its worktree", i.Kind, i.ID)
 	if strings.Contains(d.Reason, "coder blocked") {

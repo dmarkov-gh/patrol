@@ -180,12 +180,13 @@ func issueLaunchFlags(in *Input, d *Decision) Decision {
 
 	switch d.Step {
 	case tracker.StepChecks:
-		d.Refresh, d.Queued = true, !d.Quick && !ReplayPending(in) && !LandVoid(in) && !landUnapproved(in) &&
+		d.Refresh, d.Queued = true, !d.Quick && !ReplayPending(in) && !in.ConfigPending && !LandVoid(in) && !landUnapproved(in) &&
 			len(uncovered(TapReasons(in), in.Approved)) == 0
 	case tracker.StepPlan, tracker.StepCode:
 		d.Refresh = true
 	case tracker.StepReview:
-		d.Refresh, d.Narrow, d.Delta = true, narrowed(in), deltaOf(in)
+		d.Refresh, d.Delta = true, deltaOf(in)
+		d.Narrow, d.Chain = narrowed(in)
 	}
 
 	if len(in.Conflict) > 0 {
@@ -228,16 +229,16 @@ func issueWork(in *Input) Decision {
 }
 
 func issueMove(in *Input, last *tracker.Step) Decision {
-	retry := retryDue(in) && (!in.accepted || in.RetrySeq > in.Accepted.Seq)
+	unaccepted := !in.accepted || in.RetrySeq > in.Accepted.Seq
 
 	if len(in.Conflict) > 0 {
-		if d, ok := atConflict(in, last, retry); ok {
+		if d, ok := atConflict(in, last, retryDue(in) && unaccepted); ok {
 			return d
 		}
 	}
 
-	// A rerun no step has started since starts before anything else.
-	if retry {
+	// A due rerun starts before anything else.
+	if rerunDue(in) && unaccepted {
 		d := launch(in, in.RetryStep)
 		d.Refresh = true
 
@@ -304,7 +305,7 @@ func landable(in *Input) string {
 	return judged(in)
 }
 
-// judged says why the review, design or gate replay of the tree is missing, "" for none.
+// judged says why the review, design, gate replay or config check of the tree is missing, "" for none.
 func judged(in *Input) string {
 	if in.shape().Review != tracker.ReviewNone && !reviewedOrCarried(in, tracker.StepReview) {
 		return "no clean review of this tree"
@@ -316,6 +317,10 @@ func judged(in *Input) string {
 
 	if ReplayPending(in) {
 		return "no gate replay of this tree"
+	}
+
+	if in.ConfigPending {
+		return "its build has not checked config.yml"
 	}
 
 	return ""
@@ -375,10 +380,10 @@ func issueStart(in *Input) Decision {
 	}
 
 	switch {
-	case in.Item.Shape.Plan:
-		return launch(in, tracker.StepPlan)
 	case in.Item.Shape.Design == tracker.DesignMockup:
 		return launch(in, tracker.StepMockup)
+	case in.Item.Shape.Plan:
+		return launch(in, tracker.StepPlan)
 	}
 
 	return launch(in, tracker.StepCode)
@@ -416,13 +421,6 @@ func QuestionOptions(picks []tracker.Option) []tracker.Option {
 func afterQuestion(in *Input, last *tracker.Step, reason string) Decision {
 	switch {
 	case !groomedAfter(in, last):
-		if paths, ok := autoReplan(in, last); ok {
-			d := launch(in, replanStep(in))
-			d.Add = paths
-
-			return d
-		}
-
 		return Decision{Kind: Leader, Reason: reason}
 	case last.Step == tracker.StepCode && in.Item.Shape.Plan && LastEnded(in.Steps, tracker.StepPlan) == nil:
 		return launch(in, tracker.StepPlan)
@@ -434,6 +432,10 @@ func afterQuestion(in *Input, last *tracker.Step, reason string) Decision {
 func issueAfterStep(in *Input, last *tracker.Step) Decision {
 	switch last.Result {
 	case tracker.ResQuestion:
+		if last.Step == tracker.StepMockup && unreadNotes(in, last) {
+			return amend()
+		}
+
 		return afterQuestion(in, last, last.Step+reasonAsks+questionOf(last.Output.Question, last.Output.Report))
 	case tracker.ResOpen:
 		return afterQuestion(in, last, reasonPlanOpen+openText(last))
@@ -465,12 +467,16 @@ func issueAfterStep(in *Input, last *tracker.Step) Decision {
 }
 
 // codeBounce is the move after a done code step: files outside the plan send it back to the coder, the same files
-// twice in a row to the leader, else an issue goes on to its review and a part to its checks. A file named since that
-// step no longer counts.
+// twice in a row to the leader, planned tests left unwritten to the coder, else an issue goes on to its review and a
+// part to its checks. A file named since that step no longer counts.
 func codeBounce(in *Input, last *tracker.Step) Decision {
 	paths := tracker.StillOutside(contract.PlanOnly(last.Output.Findings), slices.Concat(in.Steps, in.grooms),
 		in.Item.Files, last.ID)
 	if len(paths) == 0 {
+		if len(last.Output.MissingTests) > 0 {
+			return launch(in, tracker.StepCode)
+		}
+
 		if in.Item.Kind == tracker.KindIssue {
 			if quickDue(in, last) {
 				return quick(in)
@@ -593,34 +599,45 @@ func reviewHolds(in *Input) bool {
 	return !slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.Step == tracker.StepCode && s.ID > r.ID })
 }
 
-// issueAfterCheck follows a review or design round: blockers send the change back, and so do a review's shoulds up to should_rounds.
+// issueAfterCheck follows a review or design round: blockers send the change back, and so do shoulds alone up to
+// should_rounds; a review's findings wait for the design round the change still needs.
 func issueAfterCheck(in *Input, last *tracker.Step) Decision {
-	if !contract.Blocking(last.Output.Findings) || in.Item.Extra.Skips[last.Step] != "" {
-		if last.Step == tracker.StepReview && in.Item.Extra.Skips[last.Step] == "" && shouldOnly(last) &&
-			shouldRounds(in, last.Step) <= in.limits().ShouldRounds {
-			return launch(in, tracker.StepCode)
+	review := reviewReturns(in)
+
+	if last.Step == tracker.StepReview {
+		if review == nil {
+			return issueDesignOrFinish(in)
 		}
 
-		if last.Step == tracker.StepDesign {
-			return issueFinish(in)
-		}
+		d := returnMove(in, review)
 
-		return issueDesignOrFinish(in)
+		return designFirst(in, review, &d)
 	}
 
-	return disputeLadder(in, last)
+	skipped := in.Item.Extra.Skips[tracker.StepDesign] != ""
+
+	switch {
+	case !skipped && blocking(last):
+		return disputeLadder(in, last)
+	case review != nil:
+		return returnMove(in, review)
+	case !skipped && shouldsReturn(in, last):
+		return launch(in, tracker.StepCode)
+	}
+
+	return issueFinish(in)
 }
 
 func issueDesignOrFinish(in *Input) Decision {
-	if needsDesign(in) && !cleanFor(in, tracker.StepDesign) && !resolvedCarry(in, tracker.StepDesign) {
+	if DesignDue(in) {
 		return launch(in, tracker.StepDesign)
 	}
 
 	return issueFinish(in)
 }
 
-// issueFinish ends clean rounds: missing review, design, done-when, gate replay, then a tap-worthy or void Land's ask
-// (a quick round first behind main or on an unseen tree), then missing checks, else land.
+// issueFinish ends clean rounds: missing review, design, done-when, gate replay, config check, then a tap-worthy or void
+// Land's ask (a quick round first behind main or on an unseen tree), then missing checks, else land.
 func issueFinish(in *Input) Decision {
 	switch {
 	case in.shape().Review != tracker.ReviewNone && !reviewedOrCarried(in, tracker.StepReview):
@@ -633,12 +650,13 @@ func issueFinish(in *Input) Decision {
 		return afterUnmet(in, unmet)
 	}
 
-	if ReplayPending(in) {
-		if in.Behind {
-			return quick(in)
-		}
-
+	switch replay := ReplayPending(in); {
+	case (replay || in.ConfigPending) && in.Behind:
+		return quick(in)
+	case replay:
 		return Decision{Kind: Hold, Reason: ReasonReplayRuns}
+	case in.ConfigPending:
+		return Decision{Kind: Hold, Reason: ReasonConfigRuns}
 	}
 
 	notes := notesOf(in)
@@ -688,9 +706,9 @@ func autoReload(in *Input) bool {
 	return carriesReload(in) || addsMigration(in)
 }
 
-// carriesReload says the Land the land goes on from had the reload toggle on, so a land after a rebase reloads too.
+// carriesReload says the Land the land goes on from had the reload toggle on, so a land after new rounds reloads too.
 func carriesReload(in *Input) bool {
-	return in.LandReload && in.Carried
+	return in.LandReload && in.LandStands
 }
 
 // capGate stops a move going on with a check at RoundsSteward counted rounds (the steward hears once, until a newer retry)
@@ -722,7 +740,7 @@ func capGate(in *Input, last *tracker.Step, d *Decision) Decision {
 
 // rerunAsked says d launches a rerun that was asked for: the due retry, or the round that gave no result.
 func rerunAsked(in *Input, last *tracker.Step, d *Decision) bool {
-	return d.Kind == Launch && (retryDue(in) && d.Step == in.RetryStep || last.Result == tracker.ResLost && d.Step == last.Step)
+	return d.Kind == Launch && (rerunDue(in) && d.Step == in.RetryStep || last.Result == tracker.ResLost && d.Step == last.Step)
 }
 
 // cappedCheck is the check a move goes on with: the one d launches, or the one whose blocked round came last; "" for none.
@@ -863,12 +881,12 @@ func issueReread(in *Input, d *Decision) Decision {
 
 	*d = reworked(in, d)
 
-	if replan(in, d) {
-		return launch(in, tracker.StepPlan)
-	}
-
 	if redraw(in, d) {
 		return launch(in, tracker.StepMockup)
+	}
+
+	if replan(in, d) {
+		return launch(in, tracker.StepPlan)
 	}
 
 	return *d
@@ -878,27 +896,48 @@ func issueReread(in *Input, d *Decision) Decision {
 func askedRerun(in *Input, d *Decision) bool {
 	read := readAt(in)
 
-	return d.Kind == Launch && d.Step == in.RetryStep && retryDue(in) &&
+	return d.Kind == Launch && d.Step == in.RetryStep && rerunDue(in) &&
 		!slices.ContainsFunc(in.Comments, func(c tracker.Comment) bool { return c.Kind == tracker.CmtMerged && c.At > read })
 }
 
-// redraw is a code launch of a mockup shape that must wait for an approved mockup.
+// redraw is a plan or code launch of a mockup shape that must wait for an approved mockup.
 func redraw(in *Input, d *Decision) bool {
-	return d.Kind == Launch && d.Step == tracker.StepCode && in.Item.Shape.Design == tracker.DesignMockup && mockupDue(in)
+	return d.Kind == Launch && (d.Step == tracker.StepPlan || d.Step == tracker.StepCode) &&
+		in.Item.Shape.Design == tracker.DesignMockup && mockupDue(in)
 }
 
 // replan is a move to build on a plan older than the card.
 func replan(in *Input, d *Decision) bool {
-	return d.Kind == Launch && (d.Step == tracker.StepCode || d.Step == tracker.StepMockup) && in.Item.Shape.Plan &&
-		in.PlanAt > 0 && in.CardAt > in.PlanAt
+	return d.Kind == Launch && d.Step == tracker.StepCode && in.Item.Shape.Plan && in.PlanAt > 0 && in.CardAt > in.PlanAt
 }
 
-// newsAt is when the newest thing the card may not hold was said: an answer with text, a user's comment or a merge.
+// worded says the answer a holds text the card may lack, its fix picks alone aside.
+func worded(a *tracker.Ask) bool {
+	return a.AnswerKey != tracker.AnswerClosed && !a.PicksOnly && strings.TrimSpace(a.AnswerText) != ""
+}
+
+// mockupNote says a sends the mockup back to the designer with text.
+func mockupNote(in *Input, a *tracker.Ask) bool {
+	return worded(a) && kindOf(in, a) == AskMockup && answerAction(a) == tracker.ActReply
+}
+
+// unreadNotes says mockup notes the card may lack stand and no groom came since the step last.
+func unreadNotes(in *Input, last *tracker.Step) bool {
+	read := readAt(in)
+
+	return !slices.ContainsFunc(in.grooms, func(s tracker.Step) bool { return s.ID > last.ID }) &&
+		slices.ContainsFunc(in.Asks, func(a tracker.Ask) bool { return a.Answered > read && mockupNote(in, &a) })
+}
+
+// newsAt is when the newest thing the card may not hold was said: a worded answer, a user's comment or a merge.
+// Mockup notes are the designer's until the mockup is approved.
 func newsAt(in *Input) int64 {
 	var at int64
 
+	drawing := in.Item.Shape.Design == tracker.DesignMockup && mockupDue(in)
+
 	for k := range in.Asks {
-		if a := &in.Asks[k]; a.Answered > at && a.AnswerKey != tracker.AnswerClosed && strings.TrimSpace(a.AnswerText) != "" {
+		if a := &in.Asks[k]; a.Answered > at && worded(a) && (!drawing || !mockupNote(in, a)) {
 			at = a.Answered
 		}
 	}

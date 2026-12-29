@@ -35,7 +35,7 @@ func (s *Store) UncheckedLanded(ctx context.Context, limit int) (list []Landed, 
 			return nil, 0, gerr
 		}
 
-		list[i].DoneWhen = g.DoneWhen
+		list[i].DoneWhen = DoneTexts(g.DoneWhen)
 	}
 
 	return list, total, nil

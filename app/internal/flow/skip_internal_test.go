@@ -7,6 +7,15 @@ import (
 	"patrol/internal/tracker"
 )
 
+func TestQuickChecksOnDocsUI(t *testing.T) {
+	t.Parallel()
+
+	h := issue(&small).changed("docs/ui/kit.md").do(tracker.StepCode, tracker.ResDone)
+	expect(t, h, "a docs/ui change is checked quick", func(d Decision) bool {
+		return d.Kind == Launch && d.Step == tracker.StepChecks && d.Quick
+	})
+}
+
 func TestSkippedChecks(t *testing.T) {
 	t.Parallel()
 

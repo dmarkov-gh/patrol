@@ -2,11 +2,33 @@ package web
 
 import (
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 
 	"patrol/internal/features"
 )
+
+// streamRoutes is the page routes a stream reads; none named means every key.
+func streamRoutes(r *http.Request) []string {
+	var routes []string
+
+	for _, route := range r.URL.Query()["route"] {
+		if route != "" && len(route) <= maxRoute && len(routes) < maxRoutes && !slices.Contains(routes, route) {
+			routes = append(routes, route)
+		}
+	}
+
+	return routesOrAll(routes)
+}
+
+func routesOrAll(routes []string) []string {
+	if len(routes) == 0 {
+		return []string{features.AllRoutes}
+	}
+
+	return routes
+}
 
 // routeView is what one stream's routes read of a snapshot; a nil reads is every key.
 type routeView struct {

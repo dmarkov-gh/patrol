@@ -30,6 +30,7 @@ import (
 	"patrol/internal/checks"
 	"patrol/internal/clusters"
 	"patrol/internal/cmux"
+	"patrol/internal/config"
 	"patrol/internal/containers"
 	"patrol/internal/dashboard"
 	"patrol/internal/devkube"
@@ -57,6 +58,7 @@ import (
 	"patrol/internal/roster"
 	"patrol/internal/scheduler"
 	"patrol/internal/session"
+	"patrol/internal/settingrows"
 	"patrol/internal/sock"
 	"patrol/internal/standby"
 	"patrol/internal/store"
@@ -112,15 +114,20 @@ type (
 		commandCheck area.CommandCheck // refuses a command block an agent files; nil checks nothing
 		// commandRefusal is the call of a command an agent's area run may not run; nil refuses nothing.
 		commandRefusal func(agent, command string) string
+		// commandAgentRun says agent's area run may run all of command; nil routes no step ask to an agent.
+		commandAgentRun func(agent, command string) bool
 
 		proposals     *proposal.Store
 		proposalHooks func(*proposal.Proposal) proposal.Hooks
 		patches       patchCache
+		settings      settingrows.Reader
 		buildCheck    func(ctx context.Context, appDir string, data []byte) error // nil: config.BuildCheck
 		runningCheck  func(ctx context.Context, data []byte) error                // nil: config.CheckWith of bin/patrol
 		// gateBuild and gateJudge replace config.Build and the `audit judge` run of the gate replay; tests set them.
 		gateBuild func(ctx context.Context, appDir, bin string) error
-		gateJudge func(ctx context.Context, bin string, calls []gate.Call, settings string) ([]gate.Verdict, error)
+		gateJudge func(ctx context.Context, bin string, from config.Origin, calls []gate.Call, settings string) ([]gate.Verdict, error)
+		// fileState replaces version.FileState of bin/patrol; tests set it.
+		fileState func(path string) (rev string, dirty bool, err error)
 		// pollAt and pollErr cache the poll checks for a minute, so the network jobs share one run.
 		// cfgMu is held over a whole config-check pass and guards cfgSeen, config.yml's stamp at the last one, and running.
 		cfgMu       sync.Mutex
@@ -433,6 +440,9 @@ func (p *Patrol) SetCommandCheck(f area.CommandCheck) { p.commandCheck = f }
 // SetCommandRefusal sets the call of a command an agent's area run may not run; call it before Run.
 func (p *Patrol) SetCommandRefusal(f func(agent, command string) string) { p.commandRefusal = f }
 
+// SetCommandAgentRun sets whether an agent's area run may run all of a command; call it before Run.
+func (p *Patrol) SetCommandAgentRun(f func(agent, command string) bool) { p.commandAgentRun = f }
+
 // SetDevkube sets the devkube section the runner's test steps run with.
 func (p *Patrol) SetDevkube(c *devkube.Config) { *p.devkube = *c }
 
@@ -489,10 +499,11 @@ func (p *Patrol) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer p.endRun(ctx, cancel)
 
-	var was string
+	was, err := p.recordStart(ctx, rolledBack)
+	if err != nil {
+		return err
+	}
 
-	was, p.known = p.board.Load()
-	p.recordStart(ctx, rolledBack)
 	p.startLoops(ctx)
 
 	p.wireWeb(ctx)
@@ -781,8 +792,8 @@ func (p *Patrol) goGuarded(ctx context.Context, node *supervise.Node, name strin
 	node.Go(name, class, func() { p.guard(ctx, name, fn) })
 }
 
-// rekeyOnReady gives the page tabs open across a restart the new cookie once the page listens, and every page tab a
-// new one after a Dock or Bridge load is refused.
+// rekeyOnReady gives the page tabs open across a restart a new key once the page listens, and every page tab one after
+// a Dock or Bridge page is refused.
 func (p *Patrol) rekeyOnReady(ctx context.Context) {
 	p.web.OnTabRefused(func() {
 		p.goGuarded(ctx, &p.sup, "rekey refused", supervise.Cut, func() {
@@ -877,6 +888,7 @@ func (p *Patrol) wireWeb(ctx context.Context) {
 	p.sup.Adopt("profile", p.profiles.Supervisor())
 	p.web.OnSlow(func() { p.profiles.Capture("slow-board") })
 	p.web.SetModules(p.modules().PageCommands(), p.boardSections())
+	p.web.OnSettings(p.settingsView)
 	p.board.SetSidebarRows(p.sidebarRows)
 	p.board.SetGarageLink(p.garageLink)
 
@@ -1231,12 +1243,17 @@ func (p *Patrol) refreshSidebar(ctx context.Context) {
 	}
 }
 
-// recordStart notes what the start found: a rollback, the lost sessions, the local features and the schema.
-func (p *Patrol) recordStart(ctx context.Context, rolledBack string) {
+// recordStart loads the saved board, whose description it returns, and notes what the start found: a rollback, the lost
+// sessions, the local and the new features and the schema.
+func (p *Patrol) recordStart(ctx context.Context, rolledBack string) (was string, err error) {
+	was, p.known = p.board.Load()
+
 	p.noteRollback(ctx, rolledBack)
 	p.markLost(ctx)
 	p.loadLocal(ctx)
 	p.noteSchemaAtStart(ctx)
 	p.reportLacks(ctx)
 	p.noteSettings(ctx)
+
+	return was, p.syncKnown(ctx)
 }

@@ -30,17 +30,21 @@ func TestChecksTimeJob(t *testing.T) {
 	s := New(db)
 	id := working(t, s)
 
-	passed := func(n, wall, limit int) {
+	ran := func(n, wall, limit int, batch *BatchRun) {
 		t.Helper()
 
 		for range n {
 			st := startedStep(t, s, id, StepChecks, RolePatrol)
 			_, err := s.EndStep(ctx, st.ID, &End{Result: ResPassed,
-				Output: Output{Runs: []CheckRun{{Cmd: "app-test", Seconds: 100, Limit: limit}}}})
+				Output: Output{Batch: batch, Runs: []CheckRun{{Cmd: "app-test", Seconds: 100, Limit: limit}}}})
 			noErr(t, err)
 			_, err = s.db.ExecContext(ctx, `UPDATE item_step SET started = 1000, ended = ? WHERE id = ?`, 1000+wall, st.ID)
 			noErr(t, err)
 		}
+	}
+	passed := func(n, wall, limit int) {
+		t.Helper()
+		ran(n, wall, limit, nil)
 	}
 	wantFail := func(what string, fail bool) {
 		t.Helper()
@@ -54,7 +58,8 @@ func TestChecksTimeJob(t *testing.T) {
 	passed(10, 200, 0)
 	wantFail("over 180s without a limit", true)
 
-	passed(10, 300, 1)
+	ran(11, 1000, 1, &BatchRun{Tip: "base"})
+	passed(9, 300, 1)
 	wantFail("10 under the limit", false)
 
 	passed(9, 300, 1)
@@ -69,4 +74,7 @@ func TestChecksTimeJob(t *testing.T) {
 
 	passed(10, 170, 0)
 	wantFail("back without a limit, under 180s", false)
+
+	ran(6, 500, 0, &BatchRun{Tip: "last"})
+	wantFail("a batch run once in the last 10", false)
 }

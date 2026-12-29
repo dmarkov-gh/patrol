@@ -110,9 +110,19 @@ type Proposal struct {
 	Note      string `json:"note,omitempty"`
 	CreatedAt int64  `json:"created_at"`
 	DecidedAt int64  `json:"decided_at,omitempty"`
-	// Setting is the dotted config.yml key of a recommendation, "" for a proposed file.
+	// Setting is the key of a recommendation, a dotted one of config.yml or a switch's without a dot; "" for a proposed file.
 	Setting        string          `json:"setting,omitempty"`
 	Recommendation *Recommendation `json:"recommendation,omitempty"`
+	// Card marks a config.yml whose values the user decides after the land; Based says the file it was made against is kept.
+	Card  bool `json:"card,omitempty"`
+	Based bool `json:"based,omitempty"`
+	// CheckTree and CheckFile are the worktree's tree and the file hash its build was asked about.
+	CheckTree string `json:"check_tree,omitempty"`
+	CheckFile string `json:"check_file,omitempty"`
+	// AgreedAt is when the user applied an open proposal that waits for a reload to be written.
+	AgreedAt int64 `json:"agreed_at,omitempty"`
+
+	base string // the file read at Add, stored when Based
 }
 
 // Recommendation is an agent's case for a setting's value, each text in its own words.
@@ -126,6 +136,9 @@ type Recommendation struct {
 	ReadAfter string `json:"read_after"`
 	// Entry are the built-in values of the key's map entry, written with it when the file lacks the entry.
 	Entry map[string]string `json:"entry,omitempty"`
+	// Was is a switch's value in effect at the filing, Command the command line that sets Value.
+	Was     string `json:"was,omitempty"`
+	Command string `json:"command,omitempty"`
 }
 
 // SettingClosed is how long a rejected recommendation closes its key.
@@ -153,8 +166,13 @@ type Draft struct {
 // Deletes says the proposal removes its file: its hash is "", what Current gives for a missing file.
 func (p *Proposal) Deletes() bool { return p.SHA == "" }
 
-// Display is the file as the user knows it: the repo path, local/…, or a file's full path with ~ for home.
+// Display is the file as the user knows it: the repo path, local/…, or a file's full path with ~ for home; of a switch
+// its key.
 func (p *Proposal) Display() string {
+	if p.IsSwitch() {
+		return p.Setting
+	}
+
 	switch p.Target {
 	case Local:
 		return "local/" + p.Path
@@ -188,6 +206,8 @@ func (p *Proposal) Owner() string {
 type Store struct {
 	db  *sql.DB
 	now func() time.Time
+	// cardless says the database lacks the columns of a values card.
+	cardless bool
 }
 
 func New(db *sql.DB) *Store { return &Store{db: db, now: time.Now} }
@@ -288,7 +308,7 @@ func (s *Store) Add(ctx context.Context, d *Draft) (*Proposal, error) {
 		return nil, err
 	}
 
-	_, base, err := Current(d.Root, rel)
+	old, base, err := Current(d.Root, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -316,6 +336,10 @@ func (s *Store) Add(ctx context.Context, d *Draft) (*Proposal, error) {
 		p.State = Waiting
 	}
 
+	if p.keepsBase() {
+		p.base, p.Based = string(old), len(old) > 0
+	}
+
 	err = store.Tx(ctx, s.db, func(ctx context.Context, tx *sql.Tx) error { return s.insert(ctx, tx, p, content) })
 
 	return p, err
@@ -331,7 +355,8 @@ func scan(sc store.Scanner) (*Proposal, error) {
 	)
 
 	err := sc.Scan(&p.ID, &p.Task, &p.Issue, &p.Author, &p.Target, &p.Repo, &p.Branch, &p.Root, &p.Path, &p.Why,
-		&p.SHA, &p.Base, &p.Exec, &p.State, &p.Note, &p.CreatedAt, &p.DecidedAt, &p.Fork, &p.Setting, &rec)
+		&p.SHA, &p.Base, &p.Exec, &p.State, &p.Note, &p.CreatedAt, &p.DecidedAt, &p.Fork, &p.Setting, &rec,
+		&p.Card, &p.Based, &p.CheckTree, &p.CheckFile, &p.AgreedAt)
 	if err != nil {
 		return nil, fmt.Errorf("scan proposal: %w", err)
 	}
@@ -372,7 +397,7 @@ func (s *Store) SettingBlocked(ctx context.Context, q store.Querier, key string)
 func (s *Store) Querier() store.Querier { return s.db }
 
 func (s *Store) Get(ctx context.Context, id int64) (*Proposal, error) {
-	p, err := store.One(ctx, s.db, scan, `SELECT `+columns+` FROM proposal WHERE id = ?`, id)
+	p, err := store.One(ctx, s.db, scan, `SELECT `+s.columns()+` FROM proposal WHERE id = ?`, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, fmt.Errorf("%w: %d", ErrNoProposal, id)
 	}
@@ -404,22 +429,6 @@ func (s *Store) Content(ctx context.Context, p *Proposal) ([]byte, error) {
 	return data, nil
 }
 
-// AppliedPatch is the diff a non-git proposal's apply wrote, "" for any other.
-func (s *Store) AppliedPatch(ctx context.Context, id int64) (string, error) {
-	patch, err := store.One(ctx, s.db, func(sc store.Scanner) (string, error) {
-		var t string
-
-		err := sc.Scan(&t)
-
-		return t, err
-	}, `SELECT applied_patch FROM proposal WHERE id = ?`, id)
-	if err != nil {
-		return "", fmt.Errorf("applied patch of proposal %d: %w", id, err)
-	}
-
-	return patch, nil
-}
-
 // Filter selects proposals; zero fields do not filter, and no State means the live ones.
 type Filter struct {
 	Task   string
@@ -429,7 +438,7 @@ type Filter struct {
 }
 
 func (s *Store) List(ctx context.Context, f Filter) ([]*Proposal, error) {
-	q, args := `SELECT `+columns+` FROM proposal WHERE 1`, []any{}
+	q, args := `SELECT `+s.columns()+` FROM proposal WHERE 1`, []any{}
 
 	switch {
 	case f.Task != "":
@@ -472,7 +481,7 @@ func (s *Store) Applied(ctx context.Context, task, repo, branch string) (map[str
 		out[r.path] = append(out[r.path], r.sha)
 	}
 
-	return out, s.legacyApplied(ctx, task, repo, branch, out)
+	return out, nil
 }
 
 // Reject is the user's no to an open proposal; a waiting one goes with its issue.
@@ -754,7 +763,7 @@ func (s *Store) insert(ctx context.Context, tx *sql.Tx, p *Proposal, content []b
 		rec = string(raw)
 	}
 
-	old, err := store.All(ctx, tx, scan, `SELECT `+columns+` FROM proposal WHERE `+same,
+	old, err := store.All(ctx, tx, scan, `SELECT `+s.columns()+` FROM proposal WHERE `+same,
 		p.Task, p.Issue, p.Target, p.Root, p.Path, p.Setting)
 	if err != nil {
 		return fmt.Errorf("supersede: %w", err)
@@ -766,10 +775,10 @@ func (s *Store) insert(ctx context.Context, tx *sql.Tx, p *Proposal, content []b
 	}
 
 	res, err := store.Exec(ctx, tx, `INSERT INTO proposal (task, item, author, target, repo, branch, root, path, why,
-		content, sha, base, fork, exec, state, created_at, setting, recommendation)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		content, sha, base, fork, exec, state, created_at, setting, recommendation, base_content)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		p.Task, p.Issue, p.Author, p.Target, p.Repo, p.Branch, p.Root, p.Path, p.Why, content, p.SHA, p.Base,
-		p.Fork, p.Exec, p.State, p.CreatedAt, p.Setting, rec)
+		p.Fork, p.Exec, p.State, p.CreatedAt, p.Setting, rec, []byte(p.base))
 	if err != nil {
 		return fmt.Errorf("add proposal: %w", err)
 	}
@@ -782,7 +791,12 @@ func (s *Store) insert(ctx context.Context, tx *sql.Tx, p *Proposal, content []b
 		return aerr
 	}
 
-	return s.record(ctx, tx, p, KindAdded, p.Author, p.Display()+": "+p.Why)
+	text := p.Display() + ": " + p.Why
+	if p.IsSwitch() {
+		text = p.Why // it starts with the key
+	}
+
+	return s.record(ctx, tx, p, KindAdded, p.Author, text)
 }
 
 // asks answers the deliveries of the proposals p superseded and, when p is Open, writes its own.
@@ -853,8 +867,14 @@ func (s *Store) settle(ctx context.Context, tx *sql.Tx, p *Proposal, to State, a
 	from ...State,
 ) error {
 	at := s.now().Unix()
-	q := `UPDATE proposal SET state = ?, note = ?, decided_at = ?, applied_patch = ? WHERE id = ? AND state IN (?` +
-		strings.Repeat(`, ?`, len(from)-1) + `)`
+	set := `state = ?, note = ?, decided_at = ?, applied_patch = ?`
+
+	if to != Open && !s.cardless {
+		// Only a card the user was asked about settles its issue's checks.
+		set += `, card = (card AND state = 'open')`
+	}
+
+	q := `UPDATE proposal SET ` + set + ` WHERE id = ? AND state IN (?` + strings.Repeat(`, ?`, len(from)-1) + `)`
 
 	head := []any{to, note, at, patch, p.ID}
 	args := make([]any, 0, len(head)+len(from))
@@ -882,7 +902,7 @@ func (s *Store) settle(ctx context.Context, tx *sql.Tx, p *Proposal, to State, a
 		kind = KindRejected
 	case Superseded:
 		kind = KindSuperseded
-	case Open, Waiting, Applied:
+	case Open, Waiting, Applied, agreed:
 	}
 
 	if to == Open {
@@ -928,31 +948,6 @@ func (s *Store) closeAsk(ctx context.Context, tx *sql.Tx, p *Proposal, to State,
 		Body: note, Key: string(to), Task: p.Task, Ref: ref(p.ID), Transport: bus.TransportRead, Item: p.Issue, ReplyTo: id})
 	if err != nil {
 		return fmt.Errorf("proposal %d: %w", p.ID, err)
-	}
-
-	return nil
-}
-
-// legacyApplied adds the hashes `worktree apply` journaled as `apply-blob` before proposals, `REPO BRANCH PATH SHA`.
-func (s *Store) legacyApplied(ctx context.Context, task, repo, branch string, out map[string][]string) error {
-	prefix := repo + " " + branch + " "
-
-	texts, err := store.All(ctx, s.db, func(sc store.Scanner) (string, error) {
-		var t string
-
-		err := sc.Scan(&t)
-
-		return t, err
-	}, `SELECT text FROM event WHERE task = ? AND kind = 'apply-blob' AND text LIKE ?`, task, prefix+"%")
-	if err != nil {
-		return fmt.Errorf("applied blobs: %w", err)
-	}
-
-	for _, t := range texts {
-		rest := strings.TrimPrefix(t, prefix)
-		if i := strings.LastIndex(rest, " "); i > 0 {
-			out[rest[:i]] = append(out[rest[:i]], rest[i+1:])
-		}
 	}
 
 	return nil

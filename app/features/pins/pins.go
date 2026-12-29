@@ -80,6 +80,8 @@ const (
 const (
 	settingPlace = "place"
 	settingFold  = "fold"
+	// settingStore is where both are kept, as a Switch names it.
+	settingStore = "patrol.db: pin_setting"
 
 	// routeHead is the segments of `patrol/KIND/NAME`.
 	routeHead = 3
@@ -206,6 +208,12 @@ func Declaration() sdk.Module {
 			{Key: KeyPins, Routes: []string{sdk.AllRoutes}, Keeper: true, View: (*PinsView)(nil)},
 			{Key: sdk.KeyPinCatalog, Routes: []string{pagePatrol}, Keeper: true, View: []PinView(nil)},
 		},
+		Switches: []sdk.Switch{
+			{Key: CmdPlace, Doc: "Where the Pins block sits on the Patrol page", Default: defaultPlace, Store: settingStore,
+				Values: sdk.Choices(CmdPlace, settingPlace, nil, "top", "bottom")},
+			{Key: CmdFold, Doc: "Whether the Pins block folds or always stays open", Default: defaultFold, Store: settingStore,
+				Values: sdk.Choices(CmdFold, settingFold, nil, "folds", "static")},
+		},
 	}
 }
 
@@ -245,6 +253,11 @@ func (p *Pins) Module() sdk.Module {
 	}
 	for i := range m.Sections {
 		m.Sections[i].Build = builds[m.Sections[i].Key]
+	}
+
+	settings := map[string]string{CmdPlace: settingPlace, CmdFold: settingFold}
+	for i := range m.Switches {
+		m.Switches[i].IsSet = sdk.SetByRow(p.h, Name, `SELECT count(*) FROM pin_setting WHERE key = ?`, settings[m.Switches[i].Key])
 	}
 
 	m.OnPublish = p.syncOnce

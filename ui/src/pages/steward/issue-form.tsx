@@ -9,6 +9,7 @@ import { clearDraft, loadFiles, saveFiles } from '../../lib/drafts'
 import { usePersistent } from '../../lib/store'
 import { ISSUE_CATEGORIES, type IssueCategory } from '../../lib/types'
 import { Cmd, oneOf } from '../../ui/cmd'
+import { FormKeys } from '../../ui/form-keys'
 import { UploadThumbs } from '../../ui/uploads'
 import { dataUrl } from '../../ui/viewer'
 
@@ -32,15 +33,18 @@ export function FormShell({
   title,
   onClose,
   onDrop,
+  unsent,
   children,
 }: {
   title: ReactNode
   onClose: () => void
   onDrop?: (e: DragEvent) => void
+  unsent?: boolean // holds keyboard navigation
   children: ReactNode
 }) {
   return (
     <div
+      data-unsent={unsent || undefined}
       onDrop={onDrop}
       onDragOver={
         onDrop &&
@@ -134,7 +138,13 @@ function issueReason(n: number) {
   return undefined
 }
 
-export function IssueForm({ onClose, onFiled }: { onClose: () => void; onFiled?: (id: number) => void }) {
+type IssueFormProps = {
+  onClose: () => void
+  onFiled?: (id: number) => void
+  escapes?: boolean // Esc calls `onClose`, not the dialog around it
+}
+
+export function IssueForm({ onClose, onFiled, escapes }: IssueFormProps) {
   const [kind, setKind] = usePersistent<IssueCategory>('draft:issue:new:picked', CategoryFriction)
   const other = oneOf(OTHER_KINDS, kind)
   const [text, setText] = usePersistent('draft:issue:new', '')
@@ -154,8 +164,8 @@ export function IssueForm({ onClose, onFiled }: { onClose: () => void; onFiled?:
       else onClose()
     }
   }
-  return (
-    <FormShell title="New issue" onClose={onClose} onDrop={drop}>
+  const form = (
+    <FormShell title="New issue" onClose={onClose} onDrop={drop} unsent={!!text.trim() || files.length > 0}>
       <div className="flex max-w-[60rem] flex-col gap-2">
         <textarea
           value={text}
@@ -167,64 +177,68 @@ export function IssueForm({ onClose, onFiled }: { onClose: () => void; onFiled?:
         />
         <UploadThumbs files={files} thumbs={thumbs} onRemove={f => setFiles(files.filter(g => g !== f))} />
         <div className="flex flex-wrap items-center gap-3">
-          <div role="radiogroup" aria-label="Kind" className="flex gap-2">
-            {MAIN_KINDS.map(m => (
-              <button
-                key={m.kind}
-                type="button"
-                role="radio"
-                aria-checked={m.kind === kind}
-                onClick={() => setKind(m.kind)}
+          <div data-form-row className="contents">
+            <div role="radiogroup" aria-label="Kind" className="flex gap-2">
+              {MAIN_KINDS.map(m => (
+                <button
+                  key={m.kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={m.kind === kind}
+                  onClick={() => setKind(m.kind)}
+                  className={clsx(
+                    m.tone,
+                    'h-8 cursor-pointer rounded-lg border px-3 text-12 outline-none focus-visible:ring-2 focus-visible:ring-accent/60 phone:h-[44px]',
+                    m.kind === kind ? 'chip-t border-(--t) font-semibold' : 'tone border-line hover:bg-hover',
+                  )}
+                >
+                  {m.kind}
+                </button>
+              ))}
+            </div>
+            <span className="relative flex">
+              <select
+                aria-label="Other kind"
+                value={other ?? ''}
+                onChange={e => {
+                  const picked = oneOf(OTHER_KINDS, e.target.value)
+                  if (picked) setKind(picked)
+                }}
+                // WebKit ignores a height on a native menulist.
                 className={clsx(
-                  m.tone,
-                  'h-8 cursor-pointer rounded-lg border px-3 text-12 outline-none focus-visible:ring-2 focus-visible:ring-accent/60 phone:h-[44px]',
-                  m.kind === kind ? 'chip-t border-(--t) font-semibold' : 'tone border-line hover:bg-hover',
+                  'h-8 cursor-pointer rounded-lg border px-2 text-12 outline-none focus:border-accent/60 phone:h-[44px] phone:appearance-none phone:pr-8',
+                  other ? 'border-fg bg-hover font-semibold' : 'border-line bg-bg text-mute',
                 )}
               >
-                {m.kind}
-              </button>
-            ))}
-          </div>
-          <span className="relative flex">
-            <select
-              aria-label="Other kind"
-              value={other ?? ''}
-              onChange={e => {
-                const picked = oneOf(OTHER_KINDS, e.target.value)
-                if (picked) setKind(picked)
-              }}
-              // WebKit ignores a height on a native menulist.
-              className={clsx(
-                'h-8 cursor-pointer rounded-lg border px-2 text-12 outline-none focus:border-accent/60 phone:h-[44px] phone:appearance-none phone:pr-8',
-                other ? 'border-fg bg-hover font-semibold' : 'border-line bg-bg text-mute',
-              )}
-            >
-              <option value="" disabled>
-                other
-              </option>
-              {OTHER_KINDS.map(k => (
-                <option key={k} value={k}>
-                  {k}
+                <option value="" disabled>
+                  other
                 </option>
-              ))}
-            </select>
-            <ChevronsUpDown
-              aria-hidden
-              className="pointer-events-none absolute top-1/2 right-2 hidden size-4 -translate-y-1/2 phone:block"
+                {OTHER_KINDS.map(k => (
+                  <option key={k} value={k}>
+                    {k}
+                  </option>
+                ))}
+              </select>
+              <ChevronsUpDown
+                aria-hidden
+                className="pointer-events-none absolute top-1/2 right-2 hidden size-4 -translate-y-1/2 phone:block"
+              />
+            </span>
+          </div>
+          <span data-form-send className="contents">
+            <Cmd
+              cmd=""
+              onPress={() => void send()}
+              solid
+              size="md"
+              tone="accent"
+              icon={<Send className="size-3.5" />}
+              label="File issue"
+              busy={busy}
+              inert={!!reason}
+              title={reason}
             />
           </span>
-          <Cmd
-            cmd=""
-            onPress={() => void send()}
-            solid
-            size="md"
-            tone="accent"
-            icon={<Send className="size-3.5" />}
-            label="File issue"
-            busy={busy}
-            inert={!!reason}
-            title={reason}
-          />
           <span className="flex gap-3 text-meta tabular-nums">
             <span className={n > MAX_ISSUE ? 't-fail tone' : 'text-faint'}>
               {n} / {MAX_ISSUE} bytes
@@ -236,5 +250,10 @@ export function IssueForm({ onClose, onFiled }: { onClose: () => void; onFiled?:
         </div>
       </div>
     </FormShell>
+  )
+  return (
+    <FormKeys send="file" esc={escapes ? 'back' : 'close'} onEscape={escapes ? onClose : undefined}>
+      {form}
+    </FormKeys>
   )
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"patrol/internal/bus"
 	"patrol/internal/engine"
 	"patrol/internal/flow"
+	"patrol/internal/linecap"
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
 	"patrol/internal/tracker"
@@ -40,7 +42,12 @@ func (r *Runner) prompt(ctx context.Context, st *tracker.Step, i *tracker.Item, 
 			return "", err
 		}
 
-		b.WriteString(text)
+		expect, err := r.expectPrompt(ctx, st.Item)
+		if err != nil {
+			return "", err
+		}
+
+		b.WriteString(text + expect)
 	case tracker.StepCode, tracker.StepReview:
 		text, err := r.workPrompt(ctx, st, wt)
 		if err != nil {
@@ -221,7 +228,40 @@ func (r *Runner) codePrompt(ctx context.Context, st *tracker.Step, wt string) (s
 
 	b.WriteString(red)
 
+	b.WriteString(lineBoundPrompt(wt, tracker.PlannedPaths(steps, item.Files)))
+
 	return b.String(), nil
+}
+
+// lineBoundPrompt lists the planned files near their line bound, or names a bounds.json the code step has to mend.
+func lineBoundPrompt(wt string, planned []string) string {
+	var files []linecap.File
+
+	bounds, err := linecap.Load(wt)
+	if err == nil {
+		files, err = bounds.Near(wt, planned)
+	} else if errors.Is(err, fs.ErrNotExist) {
+		return ""
+	}
+
+	if err != nil {
+		return fmt.Sprintf("The line bounds of the planned files are unknown, mend this: %v\n", err)
+	}
+
+	if len(files) == 0 {
+		return ""
+	}
+
+	var b strings.Builder
+
+	b.WriteString("These planned files are near their line bound; a file over it fails `checks lint`, `lint:files` and " +
+		"the line tests:\n")
+
+	for _, f := range files {
+		fmt.Fprintf(&b, "- %s: %d lines, bound %d; %s\n", f.Path, f.Lines, f.Bound, f.Advice)
+	}
+
+	return b.String()
 }
 
 // readyChecks is coder.md's check commands with the worktree path written in.
@@ -478,7 +518,7 @@ func (r *Runner) redispute(ctx context.Context, st *tracker.Step) string {
 	return disputePrompt(&d)
 }
 
-// narrowPrompt limits a review to the files a conflict resolution changed; "" for any other launch. With a resolution
+// narrowPrompt limits a review to the files conflict resolutions changed; "" for any other launch. With one resolution
 // base it gives the diff command of the resolution alone, else it warns that the diff holds main's changes too.
 func (r *Runner) narrowPrompt(ctx context.Context, d *flow.Decision, id int64) string {
 	if len(d.Narrow) == 0 {
@@ -487,11 +527,22 @@ func (r *Runner) narrowPrompt(ctx context.Context, d *flow.Decision, id int64) s
 
 	wt := r.Worktree(id)
 
-	text := "Narrowed review: only a conflict resolution with main changed the change since a review round found no " +
-		"blockers. Review only these files and report new findings only on lines the resolution changed. List each " +
+	what, whose := "a conflict resolution", "the resolution"
+	if d.Chain > 1 {
+		what, whose = "several conflict resolutions", "the resolutions"
+	}
+
+	text := "Narrowed review: only " + what + " with main changed the change since a review round found no " +
+		"blockers. Review only these files and report new findings only on lines " + whose + " changed. List each " +
 		"earlier finding that is not settled in `findings` again, with its severity, path and line, whatever file it " +
-		"is in; you may read a file outside the list to check it. The version before the resolution is `git -C " + wt +
-		" show " + conflictRef(id) + ":<path>`.\n"
+		"is in; you may read a file outside the list to check it. "
+	list := "- " + strings.Join(d.Narrow, "\n- ") + "\n"
+
+	if d.Chain > 1 {
+		return text + r.chainBase(ctx, d, id) + list
+	}
+
+	text += "The version before the resolution is `git -C " + wt + " show " + conflictRef(id) + ":<path>`.\n"
 
 	if base := r.resolutionBase(ctx, id); base != "" {
 		text += "What the resolution changed in a file is `git -C " + wt + " diff " + base + " -- <path>`, one plain call per " +
@@ -504,7 +555,20 @@ func (r *Runner) narrowPrompt(ctx context.Context, d *flow.Decision, id int64) s
 			"with the worktree, not HEAD, and also holds main's changes, so it is not the resolution alone.\n"
 	}
 
-	return text + "- " + strings.Join(d.Narrow, "\n- ") + "\n"
+	return text + list
+}
+
+// chainBase names the version the clean round read, the base of a review narrowed over several resolutions.
+func (r *Runner) chainBase(ctx context.Context, d *flow.Decision, id int64) string {
+	if d.Delta == nil || !r.ReviewedBy(ctx, &tracker.Item{ID: id, Kind: tracker.KindIssue}, d.Delta.Step) {
+		return "No snapshot of the version that round read is left: read the listed files whole.\n"
+	}
+
+	git, ref := "`git -C "+r.Worktree(id), reviewedRef(id)
+
+	return "The version that round read is " + git + " show " + ref + ":<path>`; compare a file with " + git + " diff " +
+		ref + " -- <path>`, one plain call per file. That diff also holds main's changes. " + git +
+		" status` lists files outside the index.\n"
 }
 
 // deltaPrompt is the engine's DeltaPrompt on an issue's lane base.

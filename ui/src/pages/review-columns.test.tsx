@@ -117,17 +117,18 @@ function Page() {
 }
 
 const go = (path: string) => history.replaceState(null, '', '/' + path)
+const tree = (b: Board) => (
+  <PanelContext.Provider value={false}>
+    <KeyOutward.Provider value>
+      <BoardFixture.Provider value={b}>
+        <Page />
+      </BoardFixture.Provider>
+    </KeyOutward.Provider>
+  </PanelContext.Provider>
+)
 const open = (path: string, b = boardOf([reviewOf()])) => {
   go(path)
-  return render(
-    <PanelContext.Provider value={false}>
-      <KeyOutward.Provider value>
-        <BoardFixture.Provider value={b}>
-          <Page />
-        </BoardFixture.Provider>
-      </KeyOutward.Provider>
-    </PanelContext.Provider>,
-  )
+  return render(tree(b))
 }
 
 const observer = globalThis.ResizeObserver
@@ -216,6 +217,40 @@ describe('ReviewColumns', () => {
     await waitFor(() => expect(focused()).toBe('step:review'))
     press('Escape')
     expect(location.hash).toBe('#/reviews')
+  })
+
+  it('opens the only run of a step at once', async () => {
+    open(BASE)
+    await waitFor(() => expect(focused()).toBe('now'))
+    walkTo('step:check')
+    await waitFor(() => expect(names()).toEqual(['!7', 'run']))
+    press('Enter')
+    await waitFor(() => expect(location.hash).toBe(BASE + '/step/check/13'))
+    expect(await screen.findByText('Report 13')).toBeTruthy()
+    press('Escape')
+    await waitFor(() => expect(focused()).toBe('step:check'))
+    expect(location.hash).toBe(BASE)
+    cleanup()
+
+    open(BASE + '/step/check')
+    await waitFor(() => expect(location.hash).toBe(BASE + '/step/check/13'))
+    cleanup()
+
+    const view = open(BASE + '/step/check/13')
+    const pane = () => document.querySelector<HTMLElement>('[data-desk-detail]')
+    await waitFor(() => expect(document.activeElement).toBe(pane()))
+    const held = pane()
+    const steps = [...STEPS, stepOf(14, 'check', 2)]
+    const more = reviewOf({ updated: 2, steps, trail: steps })
+    getIssue.mockResolvedValue(more)
+    view.rerender(tree(boardOf([more])))
+    await waitFor(() => expect(names()).toEqual(['check', 'run']))
+    expect([location.hash, document.activeElement === held, pane() === held]).toEqual([
+      BASE + '/step/check/13',
+      true,
+      true,
+    ])
+    expect(screen.getByText('Report 13')).toBeTruthy()
   })
 
   it.each([
@@ -343,6 +378,11 @@ describe('ReviewColumns', () => {
     open(BASE, boardOf([card], { sessions }))
     await waitFor(() => expect(focused()).toBe('now'))
     press('KeyX', 'x')
+    // The run's Stop is picked before it arms.
+    if (cmd === 'item-stop') {
+      expect(document.activeElement?.hasAttribute('data-run-stop')).toBe(true)
+      press('KeyX', 'x')
+    }
     expect(footer()).toContain('Press x again')
     expect(sentOf(cmd)).toEqual([])
     press('KeyX', 'x')

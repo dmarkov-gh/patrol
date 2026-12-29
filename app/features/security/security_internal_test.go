@@ -5,11 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"patrol/internal/checks"
+	"patrol/internal/config"
 	"patrol/internal/paths"
 	"patrol/internal/proposal"
 	"patrol/internal/store/storetest"
@@ -113,6 +115,28 @@ func propose(t *testing.T, s *Security, root string) *proposal.Proposal {
 	}
 
 	return pr
+}
+
+// The page's Apply of a landed issue's config.yml the installed build refuses keeps the consent and says so.
+func TestApplyBeforeTheReloadFromThePage(t *testing.T) {
+	t.Parallel()
+
+	s, h, root := rig(t)
+	ctx := t.Context()
+	s.d.Hooks = func(*proposal.Proposal) proposal.Hooks {
+		return proposal.Hooks{Running: func(context.Context, *proposal.Proposal, []byte) error { return config.ErrRefused }}
+	}
+
+	pr, err := s.d.Proposals.Add(ctx, &proposal.Draft{Issue: 7, Author: "coder", Target: proposal.Plain, Root: root,
+		Path: proposal.ConfigFile, Why: "key", Data: []byte("a: 1\n")})
+	if err = errors.Join(err, s.d.Proposals.Landed(ctx, 7, "abc"), command(t, s, CmdApplyProposal, "1 -")); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.d.Proposals.Get(ctx, pr.ID)
+	if told := h.said(); err != nil || !got.Consented() || h.checks != 0 || len(told) != 1 || !strings.Contains(told[0], "agreed") {
+		t.Errorf("proposal %+v, %v, told %v, %d config checks; want the consent alone", got, err, told, h.checks)
+	}
 }
 
 func TestApplyProposalFromThePage(t *testing.T) {

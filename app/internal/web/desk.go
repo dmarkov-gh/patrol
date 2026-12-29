@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"patrol/internal/bus"
+	"patrol/internal/features"
 	"patrol/internal/instruction"
 	"patrol/internal/jobrun"
 	"patrol/internal/journal"
@@ -38,6 +39,7 @@ type (
 		IssueBanter(ctx context.Context, id int64, before string) (*BanterPage, error)
 		IssueFeed(ctx context.Context, id int64) (*BanterFeed, error)
 		AreaBanter(ctx context.Context, agent, before string) (*BanterPage, error)
+		HealthFigure(ctx context.Context, agent, name string) (*HealthFigureDetail, error)
 		ItemDocs(ctx context.Context, id int64, kind string) ([]tracker.DocVersion, error)
 		CommentTask(ctx context.Context, key, text string, images, docs []tracker.Blob) error
 		SharedFile(key, name string) (path string, image bool)
@@ -963,8 +965,9 @@ const epochScript = `<script>(function(v){var k="patrol-preview:epoch";` +
 
 var hexValue = regexp.MustCompile(`^[0-9a-f]+$`)
 
-// isolateScript keeps tabs from sharing localStorage and counts pending fetches in <html data-fetching>.
-const isolateScript = `<script>(function(){` +
+// isolateScript keeps tabs from sharing localStorage, leaving the shared one as patrolStorage for the page's credential,
+// and counts pending fetches in <html data-fetching>.
+const isolateScript = `<script>(function(){window.patrolStorage=window.localStorage;` +
 	`Object.defineProperty(window,"localStorage",{configurable:true,get:function(){return sessionStorage}});` +
 	`var f=window.fetch,n=0,d=document.documentElement.dataset;` +
 	`window.fetch=function(){d.fetching=++n;` +
@@ -995,6 +998,10 @@ func (s *Server) showApp(w http.ResponseWriter, r *http.Request) {
 
 	if s.isolate {
 		head = isolateScript + head
+	}
+
+	if e := entryPointOf(r.Context()); e == entryView || e == features.EntryLoopback && s.keyed() {
+		head = `<meta name="patrol-keyed">` + head
 	}
 
 	if s.open {

@@ -23,8 +23,6 @@ func doesOf(id string) string {
 	switch id {
 	case "issues/board":
 		return "Checks the board of issues for drift"
-	case "issues/stuck":
-		return "Looks for issues that stand still"
 	case "issues/groups":
 		return "Groups the issues by theme"
 	case "tasks/stuck":

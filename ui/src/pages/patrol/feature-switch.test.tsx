@@ -6,6 +6,7 @@ import { BoardFixture } from '../../lib/store'
 import { handWhy, patrolLines } from '../../lib/board'
 import { dependantsOf, FeaturePage, FeatureSwitch } from './feature'
 import { featureWord, holderOf } from './checks'
+import { turnedOff } from './settings-model'
 
 import type { FeatureRow } from '../../api/web'
 
@@ -64,6 +65,21 @@ describe('feature switch', () => {
     show(FEATURES[4])
     expect(screen.getByText(/you turned off/i).textContent).toContain('dotfiles')
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('says a new feature waits to be turned on, and names it on what it holds', () => {
+    const fresh = FEATURES.map(f => (f.off_by ? { ...f, new: true } : f))
+    const { container } = show(fresh[3])
+    expect(container.textContent).toMatch(/new · waits to be turned on/i)
+    expect(screen.getByRole('button', { name: /turn on/i })).toBeTruthy()
+    cleanup()
+    expect(show(fresh[4]).container.textContent).toContain('dotfiles is new')
+    expect([featureWord(fresh[3], []), holderOf(fresh[4], [])]).toEqual(['new', 'dotfiles is new'])
+    const b = testBoard({ features: fresh })
+    expect(handWhy(b, 'sync')).not.toContain('by you')
+    expect(patrolLines(b)).toContain('New: dotfiles, sync')
+    expect(turnedOff(b)).toBe(0)
+    expect(turnedOff(testBoard({ features: FEATURES }))).toBe(1)
   })
 
   const openTab = (f: FeatureRow) => {

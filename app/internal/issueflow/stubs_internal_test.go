@@ -52,7 +52,9 @@ type stubs struct {
 	setTaskRun   func(ctx context.Context, task string, run tracker.Run) error
 
 	preview      func(ctx context.Context, lane string, mainOnly bool) (string, error)
-	livePage     func(lane string) string
+	runningPage  func(lane string) string
+	live         *fakeLive // nil: the lanes have no live pages
+	lanePage     func(lane string) (string, error)
 	buildPreview func(ctx context.Context, lane string) error
 	endPreview   func(ctx context.Context, lane string, last bool)
 	dumpPreview  func(ctx context.Context) DumpStart
@@ -68,6 +70,7 @@ type stubs struct {
 	reloadPending func() bool
 	builtFn       func(ctx context.Context, i *tracker.Item) bool
 	gateReplay    func(ctx context.Context, issue int64, wt string, changed []string) (tracker.GateReplay, error)
+	acceptsConfig func(ctx context.Context, issue int64, worktree string) (file string, accepted bool, err error)
 
 	stepAsks       func(ctx context.Context, item int64) ([]tracker.StepAsk, error)
 	filedAsks      func(ctx context.Context, item int64) ([]tracker.FiledAsk, error)
@@ -138,6 +141,14 @@ func stubBuild(p *paths.Paths, t *tracker.Store, s Sessions, c *Config, st *stub
 	st.part.Worker, st.part.Repos = st, stubRepos{st}
 	c.Part = st.part
 	c.Review = reviewflow.Deps{Reviewer: stubReviewer{st}, Match: st}
+
+	if c.LaneHeld == nil {
+		c.LaneHeld = stubLaneHeld
+	}
+
+	if c.UnlistedCalls == nil {
+		c.UnlistedCalls = stubUnlistedCalls
+	}
 
 	r := Build(p, t, s, c)
 	r.EndWait = time.Hour
@@ -366,17 +377,17 @@ func (s *stubs) Preview(ctx context.Context, lane string, mainOnly bool) (string
 	return s.preview(ctx, lane, mainOnly)
 }
 
-func (s *stubs) LivePage(lane string) string {
-	if s.livePage == nil {
+func (s *stubs) RunningPage(lane string) string {
+	if s.runningPage == nil {
 		return ""
 	}
 
-	return s.livePage(lane)
+	return s.runningPage(lane)
 }
 
 func (s *stubs) Ahead() bool { return s.buildPreview != nil || s.dumpPreview != nil || s.sweep != nil }
 
-func (s *stubs) Sweep(ctx context.Context, lane string) (Sweep, error) {
+func (s *stubs) Sweep(ctx context.Context, lane string, _ []PairLine) (Sweep, error) {
 	if s.sweep == nil {
 		return Sweep{}, nil
 	}

@@ -215,7 +215,7 @@ func TestTalkDropsStaleWarning(t *testing.T) {
 				t.Errorf("dropStale = %q, want %q", got, c.drop)
 			}
 
-			if got := cut(dropStale(c.in)); got != c.answer {
+			if got := talkLine(dropStale(c.in)); got != c.answer {
 				t.Errorf("answer = %q, want %q", got, c.answer)
 			}
 		})

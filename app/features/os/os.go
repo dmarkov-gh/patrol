@@ -76,6 +76,7 @@ func (o *OS) Module() sdk.Module {
 	m.Start = o.restore
 	m.Drop = o.drop
 	m.Switched = o.endLowPower
+	m.Switches[0].IsSet = sdk.SetByRow(o.h, Name, `SELECT count(*) FROM awake_mode`)
 
 	return m
 }
@@ -96,5 +97,8 @@ func Declaration() sdk.Module {
 			{Key: "awake", Routes: []string{"patrol"}, Keeper: true},
 			{Key: "mac", Routes: []string{sdk.AllRoutes}, Keeper: true},
 		},
+		Switches: []sdk.Switch{{Key: "awake-mode", Doc: "What patrol keeps awake until you turn it off: nothing, the Mac or its display too",
+			Default: sdk.StateOff, Store: "patrol.db: awake_mode",
+			Values: sdk.Choices(sdk.CmdAwakeMode, "mode", map[string]string{"hours": "0"}, sdk.StateOff, "system", "display")}},
 	}
 }

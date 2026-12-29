@@ -65,8 +65,8 @@ function checkText(check: Extract<LandedCheck, { user: false }>, now = Date.now(
 }
 
 // A landed or closed issue on the Board: `#ID`, title and facts, a closed one with a Delete menu; a landed one says who
-// checks it, the check's due in place of its age. Under 480px the facts of a landed one, of a plan's issue and of the
-// Compare look drop under the title.
+// checks it, the check's due in place of its age. Under 480px the facts of a landed one, of a plan's issue, of the
+// Compare look and, on a paired phone, of every one drop under the title.
 export function IssueLine({ i }: { i: IssueRow }) {
   const landed = i.state === 'landed'
   const drop = landed || !!planOfIssue(i)
@@ -91,7 +91,9 @@ export function IssueLine({ i }: { i: IssueRow }) {
       <div
         className={clsx(
           'relative -mx-3 flex h-7 min-w-0 items-center gap-2 rounded-lg px-3 text-12 hover:bg-hover/50',
-          drop && '@max-[479px]:h-auto @max-[479px]:flex-wrap @max-[479px]:gap-y-0',
+          drop
+            ? '@max-[479px]:h-auto @max-[479px]:flex-wrap @max-[479px]:gap-y-0'
+            : 'phone:@max-[479px]:h-auto phone:@max-[479px]:flex-wrap phone:@max-[479px]:gap-y-0',
           i.changed_note && 'h-auto items-start',
         )}
       >
@@ -116,7 +118,9 @@ export function IssueLine({ i }: { i: IssueRow }) {
         <span
           className={clsx(
             'flex h-7 flex-none items-center gap-1.5 text-meta whitespace-nowrap text-mute',
-            drop && '@max-[479px]:order-last @max-[479px]:h-auto @max-[479px]:basis-full @max-[479px]:pb-1',
+            drop
+              ? '@max-[479px]:order-last @max-[479px]:h-auto @max-[479px]:basis-full @max-[479px]:pb-1'
+              : 'phone:@max-[479px]:order-last phone:@max-[479px]:h-auto phone:@max-[479px]:basis-full phone:@max-[479px]:pb-1',
           )}
         >
           <PlanMark i={i} />

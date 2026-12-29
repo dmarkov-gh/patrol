@@ -80,6 +80,21 @@ describe('Header', () => {
       expect(runMock).toHaveBeenCalledWith('lookout', { route: 'task/K-1' })
     })
 
+    it('switches the Bridge tab to Lookout on ⌥z outside a text field, with no ⌘K button', () => {
+      history.replaceState(null, '', '/?in=cmux&bridge')
+      render(<Header panel={false} route={['task', 'K-1']} b={testBoard()} link={LINK} onPalette={() => {}} />)
+      expect(screen.queryByRole('button', { name: 'Command palette (⌘K)' })).toBeNull()
+      const press = (at: Element, altKey: boolean) => fireEvent.keyDown(at, { code: 'KeyZ', key: 'z', altKey })
+      const field = document.body.appendChild(document.createElement('input'))
+      field.focus()
+      press(field, true)
+      field.remove()
+      press(document.body, false)
+      expect(runMock).not.toHaveBeenCalled()
+      press(document.body, true)
+      expect(runMock).toHaveBeenCalledExactlyOnceWith('lookout', { route: 'task/K-1' })
+    })
+
     it('draws none in Bridge outside the Bridge tab or on a full phone', () => {
       expect(tapSwitch(false)).toBeNull()
       for (const [name, content] of [

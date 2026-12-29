@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"patrol/internal/confine"
 	"patrol/internal/proc"
 )
 
@@ -33,9 +34,39 @@ func BuildCheck(ctx context.Context, appDir string, data []byte) error {
 	return checkWith(ctx, bin, filepath.Dir(appDir), data)
 }
 
+// Origin says whose code a build holds; the zero one runs nothing.
+type Origin struct {
+	own   bool
+	box   *confine.Box
+	reads []string
+}
+
+// Own is a build of main or the running one.
+func Own() Origin { return Origin{own: true} }
+
+// Worktree is a build of worktree code, run confined by box with reads as the files it opens in spite of it.
+func Worktree(box *confine.Box, reads ...string) Origin { return Origin{box: box, reads: reads} }
+
+var errNoOrigin = errors.New("not run: a build of unknown origin or without a deny list")
+
 // RunBuild runs the patrol build at bin with args from root outside any session and with only HOME, PATH and TMPDIR of
 // the host env, in on its stdin, and returns its stdout; an error carries its stderr, and a reload or stop ends it.
-func RunBuild(ctx context.Context, bin, root string, in []byte, args ...string) ([]byte, error) {
+func RunBuild(ctx context.Context, bin, root string, from Origin, in []byte, args ...string) ([]byte, error) {
+	var tmp string
+
+	if !from.own {
+		if from.box == nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(bin), errNoOrigin)
+		}
+
+		var err error
+		if tmp, err = os.MkdirTemp("", "patrol-build-*"); err != nil {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(bin), err)
+		}
+
+		defer func() { _ = os.RemoveAll(tmp) }()
+	}
+
 	env := []string{}
 
 	for _, k := range []string{"HOME", "PATH", "TMPDIR"} {
@@ -54,9 +85,18 @@ func RunBuild(ctx context.Context, bin, root string, in []byte, args ...string) 
 		cmd.Dir, cmd.Env = root, env
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(in), &out, &errOut
 
+		if !from.own {
+			// A refused cmd keeps the error, and its start returns it.
+			_ = from.box.Wrap(cmd, &confine.Run{Read: from.reads, Tmp: tmp})
+		}
+
 		return cmd
 	})
 	if err != nil {
+		if !from.own && confine.Refused(errOut.String()) {
+			err = fmt.Errorf("%w: %w", confine.ErrConfine, err)
+		}
+
 		return nil, fmt.Errorf("%s %s: %w: %s", filepath.Base(bin), strings.Join(args, " "), err, strings.TrimSpace(errOut.String()))
 	}
 
@@ -88,7 +128,8 @@ func Build(ctx context.Context, appDir, bin string) error {
 	return nil
 }
 
-// CheckWith has the build at bin load data as config.yml; ErrRefused when it refuses it.
+// CheckWith has the build at bin load data as config.yml; ErrRefused only when it ran and refused it: a missing binary,
+// a signal and the end of ctx are other errors.
 func CheckWith(ctx context.Context, bin string, data []byte) error {
 	return checkWith(ctx, bin, filepath.Dir(filepath.Dir(bin)), data)
 }
@@ -111,11 +152,14 @@ func checkWith(ctx context.Context, bin, root string, data []byte) error {
 	// A session's `config check` refuses cfg, which lies outside _work.
 	check.Env = proc.Environ("PATROL_SESSION")
 
-	if out, cerr := check.CombinedOutput(); cerr != nil {
-		msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "patrol:"))
-
-		return fmt.Errorf("%w: %s", ErrRefused, msg)
+	out, err := check.CombinedOutput()
+	if err == nil {
+		return nil
 	}
 
-	return nil
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || !exit.Exited() || ctx.Err() != nil {
+		return fmt.Errorf("config check did not finish: %w", errors.Join(ctx.Err(), err))
+	}
+
+	return fmt.Errorf("%w: %s", ErrRefused, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "patrol:")))
 }

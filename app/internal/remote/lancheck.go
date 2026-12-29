@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"patrol/internal/textcut"
 )
 
 // The steps of a phone check, in their order, and how one ended.
@@ -312,11 +314,11 @@ func answerLAN(w http.ResponseWriter, status int, body map[string]string) {
 
 // plain is s on one line, cut to maxValue.
 func plain(s string) string {
-	return strings.ToValidUTF8(cut(strings.Map(func(r rune) rune {
+	return textcut.Bytes(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return ' '
 		}
 
 		return r
-	}, s)), "")
+	}, s), maxValue)
 }

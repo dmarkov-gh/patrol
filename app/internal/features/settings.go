@@ -2,7 +2,6 @@ package features
 
 import (
 	"reflect"
-	"slices"
 	"strings"
 
 	"patrol/internal/config"
@@ -15,18 +14,27 @@ func (m *Manifest) Live(section, key string) bool {
 		return false
 	}
 
-	return config.Live(config.Section{Name: section, Type: reflect.TypeOf(sec).Elem()}.Key(), key)
+	root := config.Section{Name: section, Type: reflect.TypeOf(sec).Elem()}.Key()
+
+	return config.Live(&root, key)
 }
 
-// LiveSettings are the keys of Settings an edit of which acts without a reload: those the user edits on the page.
-func (m *Manifest) LiveSettings() []config.AllowedKey {
-	return slices.DeleteFunc(m.Settings(), func(k config.AllowedKey) bool {
-		return !m.Live(k.Feature, strings.TrimPrefix(k.Key, k.Feature+"."))
-	})
-}
-
-// Settings are the keys an agent may recommend a value of, from every built-in feature's section in page order.
+// Settings are the keys the user edits on the page and an agent may recommend a value of, from every built-in feature's
+// section in page order.
 func (m *Manifest) Settings() []config.AllowedKey {
+	var out []config.AllowedKey
+
+	for _, name := range m.names {
+		if sec := m.Section(name); sec != nil {
+			out = append(out, SectionSettings(name, sec)...)
+		}
+	}
+
+	return out
+}
+
+// SectionSettings are the Settings of the section sec, a pointer to the struct of the feature name.
+func SectionSettings(name string, sec any) []config.AllowedKey {
 	blocks := config.Keys(reflect.TypeFor[Common]())
 	common := make([]string, len(blocks))
 
@@ -34,21 +42,21 @@ func (m *Manifest) Settings() []config.AllowedKey {
 		common[i] = blocks[i].Name
 	}
 
-	var out []config.AllowedKey
+	var entries []string
+	if e, ok := sec.(interface{ SettingEntries() []string }); ok {
+		entries = e.SettingEntries()
+	}
 
-	for _, name := range m.names {
-		sec := m.Section(name)
-		if sec == nil {
-			continue
+	out := config.Settable(config.Section{Name: name, Type: reflect.TypeOf(sec).Elem()}, common, entries)
+
+	if z, ok := sec.(interface{ SettingZeros() map[string]string }); ok {
+		zeros := z.SettingZeros()
+
+		for i := range out {
+			if meaning, ok := zeros[strings.TrimPrefix(out[i].Key, name+".")]; ok {
+				out[i].Zero = meaning
+			}
 		}
-
-		var entries []string
-		if e, ok := sec.(interface{ SettingEntries() []string }); ok {
-			entries = e.SettingEntries()
-		}
-
-		s := config.Section{Name: name, Type: reflect.TypeOf(sec).Elem()}
-		out = append(out, config.Settable(s, common, entries)...)
 	}
 
 	return out

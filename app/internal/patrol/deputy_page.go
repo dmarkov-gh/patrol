@@ -33,13 +33,13 @@ const (
 
 // deputyDoes is what each level answers beyond the one below, from off up, as deputy.Decide has it.
 func deputyDoes() []string {
+	own := agents.Of(deputy.Self).Nick + "'s own verdict"
+
 	return []string{
 		"Every ask stays yours",
-		"S and M grooms on steward's verdict, plain lands by rule, a retry of a stalled step",
-		"L grooms and step questions on steward's verdict; lands with scripts, a migration or protected text on guard's; " +
-			"big diffs and flow paths on sage's",
-		"Mockups on " + agents.Of(deputy.Self).Nick + "'s own verdict; disputed designs, capped rounds and " +
-			"stuck steps on sage's",
+		"S and M grooms on steward's verdict, plain lands by rule",
+		"L grooms and step questions on steward's verdict; every other land with no path of rights on " + own,
+		"On " + own + ": lands with paths of rights off the short list, disputed designs, mockups, capped rounds and stuck steps",
 	}
 }
 
@@ -181,7 +181,7 @@ func deputyPage(ctx context.Context, t *tracker.Store, now time.Time, waits []is
 		return nil, err
 	}
 
-	b := &web.DeputyBoard{Trial: !level.Chosen, Levels: levelRows(&spend), TodayTokens: spend.Today,
+	b := &web.DeputyBoard{Levels: levelRows(&spend), TodayTokens: spend.Today,
 		Decisions: decisions(history, told)}
 	if level.Chosen {
 		b.Level = b.Levels[level.Level].Level
@@ -209,7 +209,57 @@ func deputyPage(ctx context.Context, t *tracker.Store, now time.Time, waits []is
 		b.History = append(b.History, dialogueRow(&history[k]))
 	}
 
+	counted, last, err := t.LastRechecks(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	b.Recheck = recheckBoard(counted, last)
+
 	return b, nil
+}
+
+func recheckBoard(counted int, last []tracker.Recheck) *web.DeputyRecheck {
+	if counted == 0 && len(last) == 0 {
+		return nil
+	}
+
+	out := web.DeputyRecheck{Counted: min(counted, tracker.RecheckBatch), Of: tracker.RecheckBatch}
+
+	for k := range last {
+		r := &last[k]
+		row := web.DeputyRecheckRow{Item: r.Item, Title: r.Title, Answered: r.Answered, Right: r.Right, Widened: r.Widened, Why: r.Why,
+			Filed: r.Filed}
+
+		if n := len(r.Answers); n > 0 {
+			row.Answer = r.Answers[n-1].Option
+		}
+
+		out.Rows, out.Sent = append(out.Rows, row), r.Sent
+
+		switch {
+		case r.Answered == 0 && r.Sends > tracker.RecheckSends:
+			out.Lost++
+
+			continue
+		case r.Answered == 0:
+			out.Waiting++
+
+			continue
+		}
+
+		out.Checked++
+
+		if !r.Right {
+			out.Wrong++
+		}
+
+		if r.Widened {
+			out.Widened++
+		}
+	}
+
+	return &out
 }
 
 func levelRows(spend *tracker.DeputySpend) []web.DeputyLevelRow {

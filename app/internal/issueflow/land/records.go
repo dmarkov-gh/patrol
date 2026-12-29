@@ -11,6 +11,7 @@ import (
 
 	"patrol/internal/flow"
 	"patrol/internal/proc"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -144,7 +145,7 @@ func (r *Land) batchRefusal(ctx context.Context, b *Batch) error {
 	if head, err := r.host.MainHead(ctx); err != nil {
 		return err
 	} else if head != b.base {
-		return fmt.Errorf("%w: main moved to %s", ErrBatchRefused, short(head))
+		return fmt.Errorf("%w: main moved to %s", ErrBatchRefused, textcut.Cut(head, shortSHA))
 	}
 
 	if err := r.host.ReadBreakage(ctx); err != nil {
@@ -338,7 +339,7 @@ func recordState(i *tracker.Item, pick string) (why string, recorded bool) {
 func (r *Land) shortCommit(ctx context.Context, sha string) string {
 	out, err := proc.Git(ctx, r.paths.Root, "rev-parse", "--short", sha)
 	if err != nil {
-		return short(sha)
+		return textcut.Cut(sha, shortSHA)
 	}
 
 	return out
@@ -363,7 +364,7 @@ func (r *Land) reportLost(ctx context.Context, b *Batch, lost []lostMember) {
 func (r *Land) reportUnheld(ctx context.Context, base, tip string, members []Member) {
 	out, err := proc.Git(ctx, r.paths.Root, "rev-list", "--reverse", base+".."+tip)
 	if err != nil {
-		r.Errorf(ctx, "runner-land", err, "steward: land batch tip %s: %v", short(tip), err)
+		r.Errorf(ctx, "runner-land", err, "steward: land batch tip %s: %v", textcut.Cut(tip, shortSHA), err)
 
 		return
 	}
@@ -375,7 +376,7 @@ func (r *Land) reportUnheld(ctx context.Context, base, tip string, members []Mem
 
 		r.Tell(ctx, &tracker.Item{Kind: tracker.KindIssue}, fmt.Sprintf(
 			"The land batch tip %s moved main with commit %s, not recorded as landed: its issue was deleted.",
-			short(tip), r.shortCommit(ctx, sha)))
+			textcut.Cut(tip, shortSHA), r.shortCommit(ctx, sha)))
 	}
 }
 
@@ -456,7 +457,7 @@ func (r *Land) noteBatchGoHead(ctx context.Context, b *Batch, end *tracker.End) 
 		r.Errorf(ctx, "runner-main", err, "steward: main checks: %v", err)
 	case head == b.tip:
 		r.Sayf("steward: the land batch %s passed the Go checks on main %s; the warm run skips them, "+
-			"the full lint of main still runs later", flow.IDList(b.IDs()), short(head))
+			"the full lint of main still runs later", flow.IDList(b.IDs()), textcut.Cut(head, shortSHA))
 	}
 }
 
@@ -545,7 +546,7 @@ func (r *Land) recordsFailed(ctx context.Context, b *Batch, err error) {
 
 	// No error text in the reason: a standing one is not told again.
 	reason := fmt.Sprintf("the land batch %s moved main to %s and its records keep failing; it holds the land ticket",
-		flow.IDList(b.IDs()), short(b.tip))
+		flow.IDList(b.IDs()), textcut.Cut(b.tip, shortSHA))
 
 	for _, id := range b.IDs() {
 		if _, gerr := r.t.Get(ctx, id); gerr == nil {

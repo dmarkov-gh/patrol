@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"patrol/internal/config"
 	"patrol/internal/gate"
 	"patrol/internal/paths"
 	"patrol/internal/proc"
@@ -69,13 +71,19 @@ func replayPatrol(t *testing.T) (p *Patrol, wt string) {
 }
 
 // replayJudge judges as the running build (root's bin/patrol) and the worktree's, whose verdicts the reply func may
-// rewrite; it keeps the settings each worktree run got.
-func replayJudge(p *Patrol, reply func([]gate.Verdict) []gate.Verdict, settings *[]string) {
+// rewrite; it keeps the settings each worktree run got and fails when only one of the two is patrol's own.
+func replayJudge(t *testing.T, p *Patrol, reply func([]gate.Verdict) []gate.Verdict, settings *[]string) {
+	t.Helper()
+
 	running := filepath.Join(p.paths.Root, "bin", "patrol")
 	was := map[string]string{replayDrop: gate.Deny, replayStatus: gate.Allow, replayPush: gate.Deny}
 	now := map[string]string{replayDrop: gate.Allow, replayStatus: gate.Deny, replayPush: gate.Deny}
 
-	p.gateJudge = func(_ context.Context, bin string, calls []gate.Call, s string) ([]gate.Verdict, error) {
+	p.gateJudge = func(_ context.Context, bin string, from config.Origin, calls []gate.Call, s string) ([]gate.Verdict, error) {
+		if own := reflect.DeepEqual(from, config.Own()); own != (bin == running) {
+			t.Errorf("%s runs as patrol's own: %t", bin, own)
+		}
+
 		by := now
 		if bin == running {
 			by = was
@@ -140,7 +148,7 @@ func TestGateReplayLists(t *testing.T) {
 
 				return c.buildErr
 			}
-			replayJudge(p, c.reply, &settings)
+			replayJudge(t, p, c.reply, &settings)
 
 			got, err := p.gateReplay(ctx, wt, c.changed)
 
@@ -155,6 +163,53 @@ func TestGateReplayLists(t *testing.T) {
 
 			wantReplay(t, wt, c.changed, c.errWant, c.interrupted, &got, err, settings)
 		})
+	}
+}
+
+// The replay compares the defaults on the candidate it built, with no second build of the worktree.
+func TestGateReplayDefaults(t *testing.T) {
+	t.Parallel()
+
+	p, _ := replayPatrol(t)
+
+	wt, run, _ := buildRepo(t)
+	run("branch", "-M", "main")
+	run("commit", "-q", "--allow-empty", "-m", "base")
+	head := strings.TrimSpace(run("rev-parse", "HEAD"))
+
+	var (
+		built, read []string
+		settings    []string
+	)
+
+	p.gateBuild = func(_ context.Context, _, bin string) error {
+		built = append(built, bin)
+
+		return nil
+	}
+	replayJudge(t, p, nil, &settings)
+	p.fileState = func(string) (string, bool, error) { return head, false, nil }
+	p.SetSettingReads(defaultReads())
+
+	running := filepath.Join(p.paths.Root, "bin", "patrol")
+	p.settings.By.Run = func(_ context.Context, bin string, doc []byte) ([]byte, error) {
+		read = append(read, bin)
+
+		value := "2"
+		if bin == running {
+			value = "1"
+		}
+
+		return buildShows(map[string]string{"a.n": value}, doc)
+	}
+
+	got, err := p.gateReplay(t.Context(), wt, []string{"app/internal/roles/x.go"})
+	if err != nil || got.DefaultsError != "" || !slices.Equal(defaultLines(got.Defaults), []string{"a.n 1>2"}) {
+		t.Fatalf("replay %+v, %v", got, err)
+	}
+
+	if len(built) != 1 || !slices.Equal(read, []string{running, built[0]}) {
+		t.Errorf("built %q, read %q", built, read)
 	}
 }
 

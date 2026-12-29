@@ -61,7 +61,7 @@ export function ruleBrief(r: Pick<RuleRow, 'authors' | 'repos'>): string {
 }
 
 // The `rule-add` args with comma lists and `-` for none; undefined when both are empty.
-export function ruleArgs(level: string, authors: string[], repos: string[]): CommandArgs['rule-add'] | undefined {
+function ruleArgs(level: string, authors: string[], repos: string[]): CommandArgs['rule-add'] | undefined {
   const lv = oneOf(LEVELS, level)
   if ((!authors.length && !repos.length) || !lv) return undefined
   return {

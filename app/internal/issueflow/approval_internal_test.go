@@ -420,7 +420,7 @@ func TestApprovalBeforeLand(t *testing.T) {
 		asked         bool // the user is asked once guard passed it
 	}{
 		"an auto land":                  {file: phoneLandFile},
-		"a tap land":                    {file: guardFile, asked: true},
+		"a tap land":                    {file: judgedFile, asked: true},
 		"the tree moves before the yes": {file: phoneLandFile, before: true},
 		"the tree moves after the yes":  {file: phoneLandFile, after: true},
 	} {

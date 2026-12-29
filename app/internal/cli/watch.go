@@ -17,6 +17,7 @@ import (
 	"patrol/internal/paths"
 	"patrol/internal/session"
 	"patrol/internal/store"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 	"patrol/internal/usage"
 )
@@ -147,7 +148,7 @@ func (v *watchView) print(w io.Writer) {
 
 	for i := range v.Asks {
 		a := &v.Asks[i]
-		fmt.Fprintf(w, "  ask %d #%d %s: %s\n    %s\n", a.ID, a.Item, a.State, a.Title, oneLine(a.Text))
+		fmt.Fprintf(w, "  ask %d #%d %s: %s\n    %s\n", a.ID, a.Item, a.State, a.Title, textcut.OneLine(a.Text))
 
 		for _, o := range a.Options {
 			fmt.Fprintf(w, "    option key=%s action=%s switch=%t on=%t required=%t\n", o.Key, o.Action, o.Switch, o.On, o.Required)
@@ -178,13 +179,18 @@ func (v *watchView) printIssues(w io.Writer) {
 			run = "auto"
 		}
 
-		fmt.Fprintf(w, "  #%d run=%s %s %dm\n", a.Item, run, stepName(a.Step, a.Result), a.Minutes)
+		stalled := ""
+		if a.Reason != "" {
+			stalled = " stalled: " + textcut.OneLine(a.Reason)
+		}
+
+		fmt.Fprintf(w, "  #%d run=%s %s %dm%s\n", a.Item, run, stepName(a.Step, a.Result), a.Minutes, stalled)
 	}
 
 	watchSection(w, "needs you", len(v.NeedsYou))
 
 	for _, p := range v.NeedsYou {
-		fmt.Fprintf(w, "  #%d %dm %s\n", p.Item, p.Minutes, oneLine(p.Text))
+		fmt.Fprintf(w, "  #%d %dm %s\n", p.Item, p.Minutes, textcut.OneLine(p.Text))
 	}
 
 	watchSection(w, "new over 60m", len(v.Stale))
@@ -196,7 +202,7 @@ func (v *watchView) printIssues(w io.Writer) {
 	watchSection(w, "unanswered comments", len(v.Comments))
 
 	for _, c := range v.Comments {
-		fmt.Fprintf(w, "  comment %d #%d %s %dm %s\n", c.ID, c.Item, c.State, c.Minutes, oneLine(c.Text))
+		fmt.Fprintf(w, "  comment %d #%d %s %dm %s\n", c.ID, c.Item, c.State, c.Minutes, textcut.OneLine(c.Text))
 	}
 }
 

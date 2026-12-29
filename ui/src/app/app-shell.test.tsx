@@ -6,7 +6,7 @@ import { stubLayout } from '../fixtures/test-layout'
 import { KIT_ROUTE } from '../features/page'
 import { setRegistry } from '../lib/registry'
 import { setTeam } from '../lib/roster'
-import { KIT_CONFIG } from '../pages/kit/fixtures'
+import { KIT_CONFIG } from '../pages/kit/setting-fixtures'
 import { Cmd } from '../ui/cmd'
 import { bridgeFlush, canonicalRoute, deskAt, isFlush, viewTitle } from './app-shell'
 import { COLUMN_ID } from './changes'
@@ -115,7 +115,7 @@ describe('canonicalRoute of the pages moved into their features', () => {
   beforeAll(() => setRegistry({ ...testBoard().registry, stages: ['plan'] }))
 
   it('sends the old Config, Instructions and Repos URLs to their feature pages', () => {
-    expect(to('patrol/config')).toEqual(['patrol', 'feature', 'app', 'config'])
+    expect(to('patrol/config')).toEqual(['patrol', 'feature', 'app', 'settings'])
     expect(to('patrol/instructions')).toEqual(['patrol', 'feature', 'prompts', 'instructions'])
     expect(to('issues/instructions')).toEqual(['patrol', 'feature', 'prompts', 'instructions'])
     expect(to('steward/instructions')).toEqual(['patrol', 'feature', 'prompts', 'instructions'])
@@ -156,21 +156,29 @@ describe('canonicalRoute of the pages moved into their features', () => {
     expect(canonicalRoute(route, true)).toEqual({ to: route })
   })
 
-  it.each(['patrol/settings', 'patrol/settings/theme', 'patrol/config', 'patrol/config/kube'])(
-    'keeps %s in Bridge and sends it to the page in Lookout',
-    at => {
-      const route = at.split('/')
-      expect(canonicalRoute(route, true)).toEqual({ to: route })
-      expect(canonicalRoute(route)).toEqual({ to: ['patrol', 'feature', 'app', route[1]] })
-    },
-  )
+  const page = ['patrol', 'feature', 'app', 'settings']
+  it.each([
+    ['patrol/settings', undefined],
+    ['patrol/settings/kube', 'kube'],
+    ['patrol/settings/theme', 'page'],
+    ['patrol/settings/intake', 'issues'],
+    ['patrol/settings/features', undefined],
+    ['patrol/config', undefined],
+    ['patrol/config/kube', 'kube'],
+    ['patrol/config/profiles', 'claude'],
+  ])('sends %s to the columns in Bridge and to the page in Lookout', (at, feature) => {
+    const route = at.split('/')
+    const columns = ['patrol', 'settings', ...(feature ? [feature] : [])]
+    expect(canonicalRoute(route, true)).toEqual({ to: columns })
+    expect(canonicalRoute(route)).toEqual({ to: page, anchor: feature && `config-${feature}-` })
+  })
 
-  it('sends the Config page to its columns only in Bridge and with an anchor', () => {
-    const route = ['patrol', 'feature', 'app', 'config']
+  it.each(['settings', 'config'])('sends the %s page to its columns only in Bridge and with an anchor', id => {
+    const route = ['patrol', 'feature', 'app', id]
     const anchor = 'config-kube-timeout'
-    expect(canonicalRoute(route, true, '', anchor)).toEqual({ to: ['patrol', 'config'] })
-    expect(canonicalRoute(route, true)).toEqual({ to: route })
-    expect(canonicalRoute(route, false, '', anchor)).toEqual({ to: route })
+    expect(canonicalRoute(route, true, '', anchor)).toEqual({ to: ['patrol', 'settings'] })
+    expect(canonicalRoute(route, true)).toEqual({ to: page })
+    expect(canonicalRoute(route, false, '', anchor)).toMatchObject({ to: page })
   })
 
   it('sends the old repositories repos routes to the list page', () => {
@@ -224,7 +232,6 @@ describe('canonicalRoute of the pages moved into their features', () => {
   })
 
   it('sends the old team feature’s members and gallery to Critters, keeping the feature page', () => {
-    expect(to('patrol/feature/app/config')).toEqual(['patrol', 'feature', 'app', 'config'])
     expect(to('patrol/feature/team')).toEqual(['patrol', 'feature', 'team'])
     expect(to('patrol/feature/team/keeper')).toEqual(['patrol', 'critters', 'keeper'])
     expect(to('patrol/feature/team/keeper/2')).toEqual(['patrol', 'critters', 'keeper', '2'])
@@ -296,7 +303,7 @@ describe('isFlush on Critters and the feature pages', () => {
     expect(isFlush(false, ['patrol', 'engine'])).toBe(false)
     expect(isFlush(true, ['patrol', 'critters', 'guard', 'security'])).toBe(false)
     expect(isFlush(true, ['patrol', 'feature', 'team'])).toBe(false)
-    expect(isFlush(true, ['patrol', 'feature', 'app', 'config'])).toBe(false)
+    expect(isFlush(true, ['patrol', 'feature', 'app', 'settings'])).toBe(true)
     expect(isFlush(true, ['patrol', 'feature', 'prompts', 'instructions'])).toBe(false)
   })
 })
@@ -339,15 +346,14 @@ describe('viewTitle on Critters and the feature pages', () => {
       },
     ])
     const title = (path: string) => viewTitle(path.split('/'), null)
-    expect(title('patrol/feature/app/config')).toBe('App · Config')
+    expect(title('patrol/feature/app/settings')).toBe('App · Settings')
     expect(title('patrol/feature/prompts/instructions')).toBe('Prompts · Instructions')
     expect(title('patrol/feature/repositories/list')).toBe('Repositories · List')
     expect(title('patrol/feature/repositories/list/g/pictures')).toBe('g/pictures')
     expect(title('patrol/critters')).toBe('Critters')
     expect(title('patrol/critters/keeper')).toBe('Keepnick')
     expect(title('patrol/critters/nobody')).toBe('Critters')
-    expect(title('patrol/settings/theme')).toBe('Settings')
-    expect(title('patrol/config/kube')).toBe('Config')
+    expect(title('patrol/settings/kube')).toBe('Settings')
     expect(title('patrol/garage')).toBe('Garage')
     expect(title('patrol/engine')).toBe('Engine')
     expect(title('patrol/runtime')).toBe('Runtime')
@@ -543,6 +549,7 @@ const issueDesk = () => import('../features/issues/desk')
 const steward = () => import('../features/issues/page')
 const reviewDesk = () => import('../features/reviews/desk')
 const taskDesk = () => import('../features/tasks/desk')
+const launcher = () => import('../features/tasks/launcher')
 /* eslint-enable import-x/no-restricted-paths */
 
 // Renders App on `route` in a Bridge-wide Bridge tab unless `at` says otherwise; `lazy` loads its lazy modules first,
@@ -984,6 +991,7 @@ describe('Escape and the header in Bridge', () => {
       await hero()
       await waitFor(() => expect(document.querySelector('[data-page-block="list"]')).toBeTruthy())
       escape(document.body)
+      escape(document.activeElement ?? document.body)
       const framed = document.activeElement
       if (framed) escape(framed)
       const button = document.querySelector<HTMLElement>('main button:not(:disabled)')
@@ -1032,7 +1040,7 @@ describe('Escape and the header in Bridge', () => {
 
   it('returns from a task to the view and the row the desk was left at', async () => {
     const tasks = ['K-1', 'K-2', 'K-3'].map(key => ({ ...task, key, summary: 'Task ' + key }))
-    const row = (key: string) => screen.findByTitle(new RegExp(`^${key} `))
+    const row = (key: string) => screen.findByRole('button', { name: new RegExp(`^${key}\\s*Task ${key}`) })
     const current = async (key: string) => expect((await row(key)).getAttribute('aria-current')).toBe('true')
     await onRoute(
       'tasks',
@@ -1055,7 +1063,24 @@ describe('Escape and the header in Bridge', () => {
     )
   })
 
-  it('picks the first row on the open desk’s own digit, keeping the address', async () => {
+  it('stays on the page on a digit and a palette destination while a field holds unsent text', () =>
+    onRoute(
+      'tasks',
+      async () => {
+        await hero()
+        const field = document.body.appendChild(document.createElement('input'))
+        field.toggleAttribute('data-unsent', true)
+        fireEvent.keyDown(document.body, { key: '1', code: 'Digit1' })
+        fireEvent.keyDown(document.body, { key: 'k', metaKey: true })
+        fireEvent.click(await screen.findByRole('option', { name: /issues/i }))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        field.remove()
+        return location.hash === '#/tasks'
+      },
+      pages,
+    ))
+
+  it('picks the first row on the open desk’s own digit, keeping the address, and focuses it on return', async () => {
     const tasks = ['K-1', 'K-2'].map(key => ({ ...task, key, summary: 'Task ' + key }))
     const digit = () =>
       fireEvent.keyDown(document.activeElement ?? document.body, { key: '3', code: 'Digit3', cancelable: true })
@@ -1064,8 +1089,8 @@ describe('Escape and the header in Bridge', () => {
       '',
       async () => {
         fireEvent.click(await screen.findByRole('button', { name: /^jira/ }))
-        const first = await screen.findByTitle(/^K-1 /)
-        fireEvent.click(await screen.findByTitle(/^K-2 /))
+        const first = await screen.findByRole('button', { name: /^K-1\s*Task K-1/ })
+        fireEvent.click(await screen.findByRole('button', { name: /^K-2\s*Task K-2/ }))
         await frame()
         for (let n = 0; n < 2; n++) {
           digit()
@@ -1073,7 +1098,13 @@ describe('Escape and the header in Bridge', () => {
           await frame()
         }
         expect(document.querySelector('[data-echo]')?.textContent ?? '').not.toContain('no action here')
-        return location.hash === '#/'
+        expect(location.hash).toBe('#/')
+        act(() => screen.getByRole('link', { name: /^Patrol/ }).focus())
+        fireEvent.click(document.activeElement ?? document.body, { detail: 1 })
+        await waitFor(() => expect(document.activeElement?.closest('[data-desk-row]')).toBeTruthy())
+        digit()
+        await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^K-1/))
+        return location.hash === '#/tasks'
       },
       pages,
       undefined,
@@ -1155,6 +1186,12 @@ describe('Escape and the header in Bridge', () => {
           await waitFor(() => expect(!!document.querySelector('[data-spine]')).toBe(wide))
           expect(desk()).toBe(was)
         }
+        location.hash = '#/' + route
+        await waitFor(() => expect(document.querySelector('[data-spine]')).toBeTruthy())
+        fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape', shiftKey: true })
+        await waitFor(() => expect(location.hash).toBe('#/patrol'))
+        await act(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+        expect(document.querySelector('[data-framed]')?.getAttribute('data-page-block')).toBe('list')
         return was
       },
       pages,
@@ -1267,8 +1304,7 @@ describe('Escape and the header in Bridge', () => {
 
   it.each([
     ['critters', ['critters', 'critters/steward', 'critters/steward/pins']],
-    ['settings', ['settings', 'settings/theme']],
-    ['config', ['config', 'config/profiles']],
+    ['settings', ['settings', 'settings/claude']],
     ['plans', ['plans', 'plans/guard/pond']],
   ])('leads by Enter from the %s row through the columns under the same hero and by Esc back to it', (of, deeper) =>
     onRoute(
@@ -1301,30 +1337,28 @@ describe('Escape and the header in Bridge', () => {
         await screen.findByRole('group', { name: 'Views' })
         return document.querySelector(`[data-desk-row="section:${of}"][aria-current]`)
       },
-      [
-        ...pages,
-        columns,
-        () => import('../pages/plans-columns'),
-        () => import('../pages/settings-columns'),
-        () => import('../pages/config-columns'),
-      ],
+      [...pages, columns, () => import('../pages/plans-columns'), () => import('../pages/settings-columns')],
     ),
   )
 
-  it.each([
-    [
-      'settings',
-      () => screen.findByRole('region', { name: 'Theme' }),
-      [() => import('../pages/patrol/settings'), () => import('../pages/settings-columns')],
-    ],
-    [
-      'config',
-      () => screen.findByRole('heading', { name: 'Config' }),
-      [() => import('../features/app'), () => import('../pages/config-columns')],
-    ],
-  ])('opens the page address of %s on its row of the desk, a page of its own in Lookout', async (page, own, lazy) => {
+  it('opens the anchor of a key of the old Config on its row, in Bridge and in Lookout', async () => {
+    const load = [...pages, () => import('../pages/patrol/settings'), () => import('../pages/settings-columns')]
+    for (const at of [undefined, { search: '', width: 500 }])
+      await onRoute(
+        'patrol/feature/app/config#config-kube-timeout',
+        async () => {
+          await waitFor(() => expect(document.getElementById('config-kube-timeout')?.textContent).toContain('30s'))
+          return location.hash.endsWith('#config-kube-timeout') && !location.hash.includes('app/config')
+        },
+        load,
+        at,
+      )
+  })
+
+  it('opens the page address of settings on its row of the desk, a page of its own in Lookout', async () => {
+    const page = 'settings'
     const route = 'patrol/feature/app/' + page
-    const load = [...pages, ...lazy]
+    const load = [...pages, () => import('../pages/patrol/settings'), () => import('../pages/settings-columns')]
     const row = (key: string) => document.querySelector(`[data-desk-row="section:${key}"][aria-current]`)
     await onRoute(
       route,
@@ -1342,7 +1376,7 @@ describe('Escape and the header in Bridge', () => {
     await onRoute(
       route,
       async () => {
-        await own()
+        await screen.findByRole('heading', { name: 'Settings' })
         return !document.querySelector('[data-desk], [data-column]')
       },
       load,
@@ -1544,10 +1578,9 @@ describe('Escape and the header in Bridge', () => {
     onRoute(
       'issues',
       async () => {
-        const fold = () => screen.queryByRole('button', { name: /^(Fold|Unfold)$/ })
         await screen.findByRole('group', { name: 'Views' })
         expect(row()).toBeTruthy()
-        expect(fold()).toBeNull()
+        expect(screen.queryByRole('button', { name: /^(Fold|Unfold) the hero$/ })).toBeNull()
         key('z')
         expect(localStorage.getItem('patrol:hero:folded')).toBeNull()
         fireEvent.keyDown(document.body, { code: 'Slash', key: '?', shiftKey: true })
@@ -1559,7 +1592,8 @@ describe('Escape and the header in Bridge', () => {
         expect(z()).toBeTruthy()
         fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-        expect(fold()).toBeTruthy()
+        fireEvent.click(screen.getByRole('button', { name: 'Fold the hero' }))
+        key('z')
         return !row()
       },
       pages,
@@ -1695,13 +1729,45 @@ describe('width sets the layout', () => {
         await screen.findByRole('group', { name: 'Views' })
         const [header] = screen.getAllByRole('banner')
         expect(within(header).getByRole('link', { name: /^Issues/ })).toBeTruthy()
-        expect(within(header).getByRole('button', { name: 'Command palette (⌘K)' })).toBeTruthy()
         expect(within(header).queryByRole('button', { name: /^Switch to/ })).toBeNull()
-        return pageBox()?.classList.contains('max-w-page')
+        fireEvent.click(within(screen.getByRole('contentinfo')).getByRole('button', { name: /commands/ }))
+        return !!(await screen.findByRole('dialog', { name: 'Command palette' })) && !!pageBox()?.matches('.max-w-page')
       },
       [steward, issueDesk],
       { search: '', width: 1280 },
     ))
+
+  it.each([
+    ['issues', 'New issue', 'new issue', [steward, issueDesk]],
+    ['tasks', 'New chat', 'New chat', [taskDesk, launcher]],
+  ])('opens the form dialog in Bridge from the hero’s menu and the desk’s button on %s', (route, name, button, lazy) =>
+    onRoute(
+      route,
+      async () => {
+        await screen.findByRole('group', { name: 'Views' })
+        const hero = within(document.querySelector<HTMLElement>('[data-hero]') ?? document.body)
+        const more = hero.getByRole('button', { name: 'More' })
+        fireEvent.pointerDown(more, { button: 0, ctrlKey: false })
+        fireEvent.click(await screen.findByRole('menuitem', { name: new RegExp(name) }))
+        // The hero's open form is persisted, so each dialog is closed for the next test.
+        const closed = async () => {
+          const dialog = await screen.findByRole('dialog', { name })
+          // Radix gives the focus back on a timer of its own.
+          await act(() => new Promise(done => setTimeout(done)))
+          expect(document.activeElement).toBe(within(dialog).getByRole('textbox'))
+          fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape', code: 'Escape' })
+          await waitFor(() => expect(screen.queryByRole('dialog', { name })).toBeNull())
+        }
+        await closed()
+        expect(document.activeElement).toBe(more)
+        fireEvent.click(screen.getByTitle(button))
+        await closed()
+        return true
+      },
+      lazy,
+      { search: '', width: 1280 },
+    ),
+  )
 
   it.each([
     ['issues', ['On the issues tab: open or closed', 'On the issues tab: new issue'], [steward, issueDesk]],

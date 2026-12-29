@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"math/big"
 	"time"
+
+	"patrol/internal/textcut"
 )
 
 const (
@@ -100,7 +102,7 @@ func (p *pairing) take(now time.Time, t TransportName, key, login, node, name st
 		return Claim{}, ErrWrongKey
 	}
 
-	c := &claim{transport: t, login: login, node: node, name: cutName(name), at: now, until: now.Add(pairLife)}
+	c := &claim{transport: t, login: login, node: node, name: textcut.Cut(name, nameMax), at: now, until: now.Add(pairLife)}
 
 	var err error
 	if c.ID, err = randText(claimIDBytes); err != nil {
@@ -205,13 +207,4 @@ func randCode() (string, error) {
 	}
 
 	return fmt.Sprintf("%06d", n.Int64()), nil
-}
-
-func cutName(s string) string {
-	r := []rune(s)
-	if len(r) > nameMax {
-		return string(r[:nameMax])
-	}
-
-	return s
 }

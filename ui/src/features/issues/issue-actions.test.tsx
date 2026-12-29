@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { CommandErrors } from '../../sdk'
 import { summed, testBoard } from '../../sdk/testing'
-import { IssueActions, issueActs, issueFacts, WaitLine } from './issue-actions'
+import { IssueActions, issueActs, issueFacts, stallChip, WaitLine } from './issue-actions'
 
 import type { IssueRow, ItemView } from '../../sdk'
 
@@ -70,6 +70,20 @@ describe('issue actions', () => {
     expect(render(<IssueActions i={row({})} />).queryByRole('button', { name: /Take now/ })).toBeNull()
     cleanup()
     expect(render(<IssueActions i={row({ state: 'done' })} />).container.textContent).toBe('')
+  })
+
+  it('starts a stopped live page, links one that is up and offers none without it', async () => {
+    const button = (r: ReturnType<typeof render>) => r.queryByRole('button', { name: 'Open live page' })
+    const down = button(render(<IssueActions i={row({ live_page: { state: 'down' } })} />))
+    if (!down) throw new Error('no button')
+    fireEvent.click(down)
+    await waitFor(() => expect(runMock).toHaveBeenCalledWith('issue-live', { id: 7 }))
+    cleanup()
+    const url = 'http://[::1]:7363/patrol/'
+    const up = render(<IssueActions i={row({ live_page: { state: 'up', url } })} />)
+    expect(up.getByRole('link', { name: 'Open live page' }).getAttribute('href')).toBe(url)
+    cleanup()
+    expect(button(render(<IssueActions i={row({})} />))).toBeNull()
   })
 
   it('sends issue-sketch from the Sketch button while a mockup is due', async () => {
@@ -360,6 +374,21 @@ describe('why it waits and what failed', () => {
     cleanup()
     const none = render(<WaitLine i={row({ state: 'working', decided: { step: 'code', at } })} />)
     expect(none.container.textContent).toBe('')
+  })
+
+  it('shows the stall reason of a stalled issue instead of the wait, also with no wait', () => {
+    const since = Math.floor(Date.now() / 1000) - 1200
+    const stalled = { since, reason: 'preview exited: exit status 2' }
+    for (const wait of ['patrol works on its worktree outside the tick', undefined]) {
+      const { container } = render(<WaitLine i={row({ state: 'working', wait, stalled })} />)
+      expect(container.textContent).toContain(stalled.reason)
+      expect(container.textContent).not.toContain('outside the tick')
+      expect(container.querySelector('time')?.getAttribute('datetime')).toBe(new Date(since * 1000).toISOString())
+      cleanup()
+    }
+    const chip = render(<>{stallChip(row({ state: 'working', stalled }))}</>)
+    expect(chip.getByTitle(stalled.reason)).toBeTruthy()
+    expect(stallChip(row({ state: 'working' }))).toBeUndefined()
   })
 
   it("shows a failed command's reason", () => {

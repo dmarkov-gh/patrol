@@ -413,13 +413,13 @@ func TestCheckVerdict(t *testing.T) {
 		want                  web.Verdict
 	}{
 		{"usage-patrol", checks.TypeUsage, timed, groupFine,
-			fine(timed + "; nothing to fix, the features come back by themselves after the reset at 20:30")},
+			fine("nothing to fix, the features come back by themselves after the reset at 20:30")},
 		{"limit-work", checks.TypeUsage, rejected, groupFine,
-			fine(rejected + "; nothing to fix, the features come back by themselves after the reset at 11:05")},
+			fine("nothing to fix, the features come back by themselves after the reset at 11:05")},
 		{"usage-patrol", checks.TypeUsage, untimed, groupFine,
-			fine(untimed + "; nothing to fix, the features come back once a usage read shows the limit clear")},
+			fine("nothing to fix, the features come back once a usage read shows the limit clear")},
 		{"usage-x", checks.TypeTCP, timed, groupFix,
-			web.Verdict{Kind: VerdictUser, Source: SourceRule, Text: timed + "; fix its cause, then Run check re-tests it"}},
+			web.Verdict{Kind: VerdictUser, Source: SourceRule, Text: "fix its cause, then Run check re-tests it"}},
 	} {
 		b := &Board{
 			man:      testMan,

@@ -59,14 +59,14 @@ func checkMapping(errs []error, path string, n *yaml.Node, keys []config.Key, to
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		j := slices.IndexFunc(keys, func(k config.Key) bool { return k.Name == n.Content[i].Value })
 		if j >= 0 {
-			errs = checkKey(errs, join(path, keys[j].Name), n.Content[i], n.Content[i+1], keys[j], top)
+			errs = checkKey(errs, join(path, keys[j].Name), n.Content[i], n.Content[i+1], &keys[j], top)
 		}
 	}
 
 	return errs
 }
 
-func checkKey(errs []error, path string, kn, vn *yaml.Node, k config.Key, top bool) []error {
+func checkKey(errs []error, path string, kn, vn *yaml.Node, k *config.Key, top bool) []error {
 	if top {
 		errs = checkDocs(errs, path, k.Keys)
 	} else {
@@ -100,7 +100,7 @@ func checkDocs(errs []error, path string, keys []config.Key) []error {
 	return errs
 }
 
-func checkComment(errs []error, path string, kn, vn *yaml.Node, k config.Key) []error {
+func checkComment(errs []error, path string, kn, vn *yaml.Node, k *config.Key) []error {
 	if k.Doc == "" {
 		return errs
 	}

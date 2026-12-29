@@ -62,6 +62,25 @@ describe('AskReply', () => {
     expect(runMock).not.toHaveBeenCalled()
   })
 
+  it('keeps an over-limit reply whole and sends nothing', async () => {
+    const long = 'я'.repeat(8001)
+    render(<AskReply id={5} to="the agent" options={[{ key: 'a', label: 'Plan A' }]} />)
+    type(long)
+    expect(box().value).toBe(long)
+    expect(screen.getByText('8001 / 8000')).toBeTruthy()
+    await act(async () => {
+      for (const name of [/^Send/, /^Plan A/, /^Refuse/]) fireEvent.click(screen.getByRole('button', { name }))
+      fireEvent.keyDown(box(), { key: 'Enter' })
+    })
+    expect(runMock).not.toHaveBeenCalled()
+
+    type(long.slice(1))
+    await act(async () => {
+      fireEvent.click(send())
+    })
+    expect(runMock).toHaveBeenCalledWith('area-ask', { id: 5, answer: 'reply', text: long.slice(1) })
+  })
+
   it('keeps its draft across remounts and clears it after a send that went', async () => {
     const first = render(<AskReply id={5} to="the agent" />)
     type('half a thought')

@@ -141,6 +141,7 @@ func (r *Engine) RestoreNotices(ctx context.Context) {
 			setMissing(r.unready, n.Item, n.Text)
 		case tracker.NoticeOrphaned:
 			setMissing(r.orphaned, n.Item, true)
+		case tracker.NoticeStalled:
 		}
 	}
 
@@ -322,7 +323,7 @@ func (r *Engine) Forget(ctx context.Context, id int64) {
 	delete(r.orphaned, id)
 	r.toldMu.Unlock()
 
-	r.DropNotices(ctx, id, tracker.NoticeDescribed, tracker.NoticeUnready, tracker.NoticeOrphaned)
+	r.DropNotices(ctx, id, tracker.NoticeDescribed, tracker.NoticeUnready, tracker.NoticeOrphaned, tracker.NoticeStalled)
 }
 
 // Noticed is the items holding a told, described, unready or orphaned notice; under toldMu.

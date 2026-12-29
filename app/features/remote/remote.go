@@ -274,8 +274,24 @@ func Declaration() sdk.Module {
 			{Name: subOn, Kind: kindOn, Match: match},
 		},
 		Sections: []sdk.BoardSection{{Key: KeyRemote, Routes: []string{routePatrol}, Keeper: true, View: RemoteView{}}},
+		Switches: []sdk.Switch{
+			{Key: keySwitchTailnet, Doc: "Whether paired phones open the page through tailscale serve; it needs remote.host",
+				Default: sdk.StateOn, Store: ".run/" + tailnetOff,
+				Values: []sdk.Choice{{Value: sdk.StateOn, Command: CmdTailnetOn}, {Value: sdk.StateOff, Command: CmdTailnetOff}}},
+			{Key: keySwitchLAN, Doc: "Whether paired phones open the page on the home network; it needs the LAN certificate",
+				Default: sdk.StateOff, Store: ".run/" + lanDir + "/entry.json",
+				Values: []sdk.Choice{{Value: sdk.StateOn, Command: CmdLANOn}, {Value: sdk.StateOff, Command: CmdLANOff}}},
+		},
+		Links: []sdk.SettingLink{{Key: "remote-devices", Doc: "The phones paired to the tailnet and LAN entries",
+			To: "#/patrol/feature/remote#page-tailnet"}},
 	}
 }
+
+// The keys of the feature's switches.
+const (
+	keySwitchTailnet = "remote-tailnet"
+	keySwitchLAN     = "remote-lan"
+)
 
 // Module is Declaration with the loop, the command runs, the subscriptions and the section's build set.
 func (r *Remote) Module() sdk.Module {
@@ -316,6 +332,11 @@ func (r *Remote) Module() sdk.Module {
 	}
 
 	m.Sections[0].Build = func(ctx context.Context) (any, error) { return r.board(ctx) }
+
+	set := map[string]func(context.Context) (bool, error){keySwitchTailnet: r.tailnetSet, keySwitchLAN: r.lanSet}
+	for i := range m.Switches {
+		m.Switches[i].IsSet = set[m.Switches[i].Key]
+	}
 
 	return m
 }
@@ -402,6 +423,26 @@ func (r *Remote) enabled() bool {
 	_, err := os.Stat(r.offMark)
 
 	return errors.Is(err, fs.ErrNotExist)
+}
+
+// tailnetSet says the marker file keeps the user's or patrol's off.
+func (r *Remote) tailnetSet(context.Context) (bool, error) {
+	_, err := os.Stat(r.offMark)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("remote: read the tailnet entry's switch: %w", err)
+	}
+
+	return true, nil
+}
+
+func (r *Remote) lanSet(context.Context) (bool, error) {
+	_, on, err := sdkremote.ReadLANSwitch(r.lan.dir)
+
+	return on, err
 }
 
 // markOff switches the tailnet entry off; reason is OffStopped or empty.

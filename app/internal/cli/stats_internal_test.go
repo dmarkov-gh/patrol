@@ -355,19 +355,6 @@ func TestChainGroups(t *testing.T) {
 	}
 }
 
-func TestWeighted(t *testing.T) {
-	t.Parallel()
-
-	usage := launch.Launch{Tokens: 7, Usage: &launch.Usage{Input: 100, CacheCreation: 200, Output: 300, CacheRead: new(1000)}}
-	if got := weighted(&usage); got != 700 {
-		t.Errorf("weighted with usage = %d, want 700", got)
-	}
-
-	if got := weighted(&launch.Launch{Tokens: 7}); got != 7 {
-		t.Errorf("weighted without usage = %d, want 7", got)
-	}
-}
-
 func TestHasBase(t *testing.T) {
 	t.Parallel()
 

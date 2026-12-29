@@ -34,13 +34,15 @@ func fakeReplCalls(t *testing.T, log string) []string {
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
-func laneEvalOf(code string) *laneEval {
-	return &laneEval{Code: code, Addr: "127.0.0.1:7311", WebPorts: []int{7307, 7306},
+func laneEvalOf(code string) *laneEval { return laneEvalAt("127.0.0.1:7311", code) }
+
+func laneEvalAt(addr, code string) *laneEval {
+	return &laneEval{Code: code, Addr: addr, WebPorts: []int{7307, 7306},
 		WebHosts: []string{"patrol.tail0.ts.net", "patrol"}, Timeout: time.Second, MaxOutput: 100}
 }
 
 // checkReplCalls checks the lock, eval and reset calls of one eval and returns the temp working dir of the lock.
-func checkReplCalls(t *testing.T, calls []string) string {
+func checkReplCalls(t *testing.T, origin string, calls []string) string {
 	t.Helper()
 
 	lock, eval, reset := calls[1], calls[2], calls[3]
@@ -52,7 +54,7 @@ func checkReplCalls(t *testing.T, calls []string) string {
 		}
 	}
 
-	if !strings.Contains(lock, `allowedDomains(["http://127.0.0.1:7311"], {lock: true})`) || strings.Contains(lock, "prohibitedDomains") {
+	if !strings.Contains(lock, `allowedDomains(["`+origin+`"], {lock: true})`) || strings.Contains(lock, "prohibitedDomains") {
 		t.Errorf("lock %q", lock)
 	}
 
@@ -71,22 +73,38 @@ func checkReplCalls(t *testing.T, calls []string) string {
 func TestCmuxReplEval(t *testing.T) {
 	t.Parallel()
 
-	ctx, log := fakeCmuxRepl(t, "NEVER")
+	for addr, origin := range map[string]string{"127.0.0.1:7311": "http://127.0.0.1:7311", "[::1]:7363": "http://::1:7363"} {
+		ctx, log := fakeCmuxRepl(t, "NEVER")
 
-	out, err := laneEvalOf("await page.goto('http://127.0.0.1:7311/patrol')").run(ctx)
-	if err != nil || strings.TrimSpace(out) != "out" {
-		t.Fatalf("eval = %q, %v", out, err)
+		out, err := laneEvalAt(addr, "await page.goto('http://"+addr+"/patrol/')").run(ctx)
+		if err != nil || strings.TrimSpace(out) != "out" {
+			t.Fatalf("eval on %s = %q, %v", addr, out, err)
+		}
+
+		calls := fakeReplCalls(t, log)
+		if len(calls) != 4 {
+			t.Fatalf("cmux calls %q", calls)
+		}
+
+		cwd := checkReplCalls(t, origin, calls)
+
+		if _, serr := os.Stat(cwd); !os.IsNotExist(serr) {
+			t.Errorf("the temp working dir %s stays", cwd)
+		}
+	}
+}
+
+func TestCmuxReplURL(t *testing.T) {
+	t.Parallel()
+
+	const live = "http://[::1]:7363/patrol/"
+
+	if got := (&replLaneInfo{addr: "[::1]:7363", live: live}).where(); got != live+"\n" {
+		t.Errorf("with a live page: %q", got)
 	}
 
-	calls := fakeReplCalls(t, log)
-	if len(calls) != 4 {
-		t.Fatalf("cmux calls %q", calls)
-	}
-
-	cwd := checkReplCalls(t, calls)
-
-	if _, serr := os.Stat(cwd); !os.IsNotExist(serr) {
-		t.Errorf("the temp working dir %s stays", cwd)
+	if got := (&replLaneInfo{addr: "127.0.0.1:7311"}).where(); got != "ADDR=127.0.0.1:7311\nhttp://127.0.0.1:7311/patrol\n" {
+		t.Errorf("without a live page: %q", got)
 	}
 }
 

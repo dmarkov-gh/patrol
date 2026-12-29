@@ -22,6 +22,7 @@ func Row() sdk.Entry {
 	const order = 270
 
 	return sdk.Entry{
+		Caps:   []sdk.Capability{sdk.CapStoreRead},
 		Order:  order,
 		Role:   sdk.RoleCluster,
 		What:   "The kind cluster whose devkube namespaces a part's test step leases",
@@ -57,9 +58,34 @@ func grants() []sdk.Grant {
 	}...)
 }
 
-// Declaration is the module with no run bound; the sessions job fills the section's value in the board.
+// Host is what the module reads of the core.
+type Host interface {
+	// Store is the feature's database access, nil without a database.
+	Store(feature string) *sdk.Store
+}
+
+// Kind is the module over a host.
+type Kind struct{ h Host }
+
+// New is the module over h.
+func New(h Host) *Kind { return &Kind{h: h} }
+
+// Declaration is the module with no run bound; the sessions job fills the section's value in the board. The docker feature
+// owns the power command.
 func Declaration() sdk.Module {
 	return sdk.Module{Name: Name, Feature: Row(), Section: func() any { return DefaultSection() },
 		Sections: []sdk.BoardSection{{Key: KeyDevkubes, Routes: []string{"tasks", "patrol"}, Keeper: true}},
+		Switches: []sdk.Switch{{Key: "kind-power", Doc: "Whether patrol starts the kind cluster when work needs it and stops it when idle",
+			Default: sdk.StateOff, Store: "patrol.db: power", Advised: true,
+			Values: sdk.Choices("power", "action", map[string]string{"feature": Name}, sdk.StateOn, sdk.StateOff)}},
 	}
+}
+
+// Module is Declaration with the switch bound.
+func (k *Kind) Module() sdk.Module {
+	m := Declaration()
+	m.Switches[0].IsSet = sdk.SetByRow(k.h, Name, `SELECT count(*) FROM power WHERE feature = ? AND by <> ''`, Name)
+	m.Switches[0].InEffect = sdk.StateByRow(k.h, Name, `SELECT count(*) FROM power WHERE feature = ? AND "on" = 1`, Name)
+
+	return m
 }

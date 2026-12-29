@@ -1,8 +1,9 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BoardFixture, dropLocks, refId, yourMove } from '../../sdk'
-import { ProposalActions, ProposalMark, ProposalSummary, SettingAdvice, targetLabel } from './proposals'
+import { ProposalActions, ProposalMark, ProposalSummary, targetLabel } from './proposals'
+import { SettingCard } from './setting-proposal'
 
 import type { Board, Proposal } from '../../sdk'
 
@@ -102,7 +103,7 @@ describe('proposals', () => {
     const p = prop({ setting: { ...setting, doc: 'the shared slots' }, error: 'would also change x' })
     render(
       <>
-        <SettingAdvice p={p} />
+        <SettingCard p={p} />
         <ProposalActions p={p} />
       </>,
     )
@@ -132,6 +133,85 @@ describe('proposals', () => {
       </BoardFixture>,
     )
     expect(screen.getByRole('alert').textContent).toBe('proposal-apply failed: the file changed')
+  })
+
+  it("sends the switch's own command on Apply", async () => {
+    const args = { leader: 'steward', state: 'on' }
+    const own = { ...setting, key: 'steward-intake', now: 'off', value: 'on', command: 'intake', args }
+    const foreman = { ...own, key: 'foreman-intake', args: { leader: 'foreman', state: 'on' } }
+    const cards = [
+      prop({ path: 'steward-intake', patch: '', current: '', setting: own }),
+      prop({ id: 8, path: 'foreman-intake', patch: '', current: '', setting: foreman }),
+    ]
+    const shown = (ts?: number) => {
+      const commands = ts ? [{ cmd: 'intake', state: 'failed', error: 'stopping ' + ts, ts }] : []
+      // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+      const b = { ...emptyBoard, commands, features: [] } as unknown as Board
+      return (
+        <BoardFixture value={b}>
+          {cards.map(p => (
+            <div key={p.id} data-testid={p.path}>
+              <ProposalActions p={p} />
+            </div>
+          ))}
+        </BoardFixture>
+      )
+    }
+    const card = (path: string) => within(screen.getByTestId(path))
+    const alerts = () => cards.map(p => card(p.path).queryByRole('alert')?.textContent)
+    const off = (path: string) => card(path).getByRole('button', { name: 'Apply' }).getAttribute('aria-disabled')
+    const pressOn = async (path: string, name: string) => {
+      await act(async () => {
+        fireEvent.click(card(path).getByRole('button', { name }))
+      })
+      await act(async () => {
+        fireEvent.click(card(path).getByRole('button', { name: /^Confirm/ }))
+      })
+    }
+
+    const { rerender } = render(shown(1))
+    expect(alerts()).toEqual([undefined, undefined])
+
+    await pressOn('steward-intake', 'Apply')
+    expect(runMock.mock.calls).toEqual([['intake', args]])
+    expect(off('steward-intake')).toBe('true')
+    expect(off('foreman-intake')).not.toBe('true')
+
+    rerender(shown(2))
+    expect(alerts()).toEqual(['intake failed: stopping 2', undefined])
+    expect(off('steward-intake')).not.toBe('true')
+
+    cleanup()
+    const again = render(shown(2))
+    expect(alerts()).toEqual(['intake failed: stopping 2', undefined])
+
+    await pressOn('foreman-intake', 'Apply')
+    again.rerender(shown(3))
+    expect(alerts()).toEqual([undefined, 'intake failed: stopping 3'])
+
+    await pressOn('steward-intake', 'Reject')
+    expect(runMock).toHaveBeenLastCalledWith('proposal-reject', { id: 7 })
+
+    cleanup()
+    dropLocks('')
+    render(<ProposalActions p={prop({ setting: { ...own, command: 'gone' } })} />)
+    expect(screen.getByRole('button', { name: 'Apply' }).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('gives a config.yml card its buttons by what may still happen to it', () => {
+    const card = { owner: 'issue:3', card: true }
+    const cases: [Partial<Proposal>, string[], string][] = [
+      [{}, ['Apply', 'Reject'], 'waits for your Apply'],
+      [{ conflict: true, error: 'the file changed' }, ['Reject'], 'waits for your Reject'],
+      [{ agreed: true }, ['Reload', 'Reject'], 'you applied it'],
+      [{ state: 'waiting' }, [], 'stays for you after the land'],
+    ]
+    for (const [over, buttons, says] of cases) {
+      const { container } = render(<ProposalMark p={prop({ ...card, ...over })} />)
+      expect(screen.queryAllByRole('button').map(b => b.textContent?.trim())).toEqual(buttons)
+      expect(container.textContent).toContain(says)
+      cleanup()
+    }
   })
 
   it('leaves a cut patch to the terminal', () => {

@@ -40,7 +40,7 @@ const (
 	tokenBytes = 16
 	keyParam   = "k"
 	csp        = "frame-ancestors 'none'; default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; " +
-		"img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'"
+		"img-src 'self' data: blob:;font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'"
 )
 
 type (
@@ -51,9 +51,9 @@ type (
 		Addr      string   `yaml:"addr"       doc:"the address the page listens on"`
 		DBOpen    []string `yaml:"db_open"    doc:"argv the page's Open patrol.db item runs with the database path appended"`
 		CmuxHooks string   `yaml:"cmux_hooks" doc:"the file cmux's claude hooks write"`
-		// Open serves without the cookie and marks the page as a fixture page, for the preview.
+		// Open serves without a credential and marks the page as a fixture page, for the preview.
 		Open bool `yaml:"-"`
-		// Key is a preview's one-time key: the page then needs the cookie it sets, though it stays Open.
+		// Key is a preview's one-time key: the page then needs the credential it gives, though it stays Open.
 		Key string `yaml:"-"`
 		// Epoch is a preview's current hex epoch; a page whose localStorage holds another one clears it.
 		Epoch func() string `yaml:"-"`
@@ -100,12 +100,13 @@ type (
 		memory   AgentMemory
 		team     []roster.Dept
 		config   atomic.Pointer[ConfigView]
+		settings func(context.Context, ConfigView) ConfigView
 		runtime  func(context.Context) vitals.Reading
 		history  func() vitals.Day
 		profiles Profiles
 		// log takes the warning lines; nil writes os.Stderr.
 		log *logs.Logger
-		// refusals takes a line per page-cookie refusal; nil writes none.
+		// refusals takes a line per request refused for its credential or key; nil writes none.
 		refusals     io.Writer
 		tabRefused   func()
 		tabRefusedAt atomic.Int64
@@ -150,7 +151,7 @@ type (
 // SetLog sends the warning and refusal lines to l.
 func (s *Server) SetLog(l *logs.Logger) { s.log, s.refusals = l, l }
 
-// OnTabRefused calls f, at most once a minute, after a Dock or Bridge load of the page is refused; set before Run.
+// OnTabRefused calls f, at most once a minute, after the stream of a Dock or Bridge page is refused; set before Run.
 func (s *Server) OnTabRefused(f func()) { s.tabRefused = f }
 
 var entryScript = regexp.MustCompile(`<script[^>]*\ssrc="[^"]*/([^"/]+)"`)

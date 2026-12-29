@@ -304,9 +304,13 @@ func bridgeFixture(t *testing.T, tab bool, fail string) (ctx context.Context, pg
 		t.Fatal(err)
 	}
 
-	list := `{"tabs":[]}`
+	listed := func(id string) string {
+		return `{"tabs":[{"id":"` + id + `","url":"` + srv.DashboardURL() + `?in=cmux&bridge#/steward"}]}`
+	}
+
+	list, loaded := `{"tabs":[]}`, listed("nb")
 	if tab {
-		list = `{"tabs":[{"id":"b","url":"` + srv.DashboardURL() + `?in=cmux&bridge#/steward"}]}`
+		list, loaded = listed("b"), listed("b")
 	}
 
 	var script string
@@ -314,7 +318,9 @@ func bridgeFixture(t *testing.T, tab bool, fail string) (ctx context.Context, pg
 		script = "[ \"$2\" = browser.tab.list ] && echo 'Error: " + fail + "' >&2 && exit 1\n"
 	}
 
-	ctx, log = fakeCmux(t, script+"[ \"$2\" = browser.tab.list ] && echo '"+list+"'\n"+
+	// A new tab is listed under its URL once `$log.loaded` exists.
+	ctx, log = fakeCmux(t, script+"[ \"$2\" = browser.tab.list ] && { l='"+list+"'; [ -f \"$log.loaded\" ] && l='"+loaded+
+		"'; echo \"$l\"; }\n"+
 		// A new tab is listed only once it is created.
 		"[ \"$2\" = surface.list ] && { s=; "+
 		"grep -q '^new-surface' \"$log\" && s='{\"id\":\"nd\",\"type\":\"browser\",\"dock_scope\":\"workspace\"}'; "+
@@ -383,8 +389,63 @@ func TestBridge(t *testing.T) {
 
 			if c.tab {
 				checkBridgeBack(ctx, t, pg, h, log)
+			} else {
+				checkFocusOnLoad(ctx, t, pg, log, `surface.focus {"surface_id":"nb","workspace_id":"P"}`)
 			}
 		})
+	}
+
+	t.Run("panel dock before the load", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, pg, _, log := bridgeFixture(t, false, "")
+
+		if err := pg.bridge(ctx, ""); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := pg.panel(ctx, "dock"); err != nil {
+			t.Fatal(err)
+		}
+
+		checkFocusOnLoad(ctx, t, pg, log, "")
+	})
+}
+
+// checkFocusOnLoad reports a page before and twice after the new Bridge tab loads; want is the one focus call, or none.
+func checkFocusOnLoad(ctx context.Context, t *testing.T, pg *Page, log, want string) {
+	t.Helper()
+
+	if err := os.Truncate(log, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	for i := range 3 {
+		if i == 1 {
+			if err := os.WriteFile(log+".loaded", nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := pg.page(ctx, "issues"); err != nil {
+			t.Fatal(err)
+		}
+
+		calls, _ := os.ReadFile(log)
+		if i == 0 && strings.Contains(string(calls), "surface.focus") {
+			t.Errorf("focused before the tab was listed: %s", calls)
+		}
+	}
+
+	calls, _ := os.ReadFile(log)
+
+	n := 0
+	if want != "" {
+		n = 1
+	}
+
+	if strings.Count(string(calls), "surface.focus") != n || !strings.Contains(string(calls), want) {
+		t.Errorf("want focus %q once: %s", want, calls)
 	}
 }
 
@@ -641,7 +702,8 @@ func TestBridgeTabFollowsCmux(t *testing.T) {
 func TestKit(t *testing.T) {
 	t.Parallel()
 
-	ctx, log := fakeCmux(t, "[ \"$2\" = browser.tab.list ] && echo '{\"tabs\":[]}'\n[ \"$2\" = surface.list ] && echo '{\"surfaces\":[]}'\n")
+	ctx, log := fakeCmux(t, "[ \"$2\" = browser.tab.list ] && echo '{\"tabs\":[]}'\n[ \"$2\" = surface.list ] && { s=; "+
+		"grep -q '^rpc surface.create' \"$log\" && s='{\"id\":\"k\",\"type\":\"browser\"}'; echo \"{\\\"surfaces\\\":[$s]}\"; }\n")
 
 	srv, err := web.New(&web.Config{}, nil)
 	if err != nil {

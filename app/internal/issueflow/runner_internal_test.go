@@ -33,357 +33,15 @@ import (
 	"patrol/internal/flow"
 	"patrol/internal/flowtest"
 	"patrol/internal/issueflow/land"
-	"patrol/internal/journal"
-	"patrol/internal/paths"
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
 	"patrol/internal/queue"
 	"patrol/internal/repocfg"
-	"patrol/internal/repotest"
 	"patrol/internal/session"
 	"patrol/internal/store/storetest"
 	"patrol/internal/testkit"
 	"patrol/internal/tracker"
 )
-
-func TestMain(m *testing.M) {
-	os.Exit(repotest.InTwo(func() int { return flowtest.Main(m) }))
-}
-
-// git runs git outside proc's config gate, stderr in its output.
-func git(tb testing.TB, dir string, args ...string) string {
-	tb.Helper()
-
-	out, err := exec.CommandContext(tb.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput()
-	if err != nil {
-		tb.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-
-	return strings.TrimSpace(string(out))
-}
-
-func put(tb testing.TB, path, text string) {
-	tb.Helper()
-	flowtest.Put(tb, path, text)
-}
-
-var errNoAnswer = errors.New("no answer")
-
-// fakeSessions answers each step at once: act edits the worktree, the answer goes to the log as claude's result line.
-type fakeSessions struct {
-	t         testing.TB
-	r         *Runner
-	answers   map[string]func(st string) (answer, func())
-	ran       []string
-	prompts   map[string][]string // the prompts each role was given
-	launched  []session.Session
-	argv      [][]string // the claude argv of each launch
-	models    *session.Models
-	live      bool       // every launched step runs on
-	stopMu    sync.Mutex // end flights stop sessions concurrently
-	stops     []string
-	stopErr   error             // what Stop answers
-	stopHook  func(name string) // runs in Stop before it answers
-	rows      map[string]*session.Session
-	percent   map[string]int    // context percent per session name
-	logs      map[string]string // the conversation log path per claude id; an id with none has no log
-	chats     []openedChat
-	folders   map[string]string // the profile of each folder; any other path is on work
-	probed    []string          // the profile of each Transcript probe
-	host      *proc.Host        // the Host hostCtx hands the runners built on f
-	detachErr error             // fails every launch when set
-}
-
-// Triage answers the triage message of issue id as the steward's delivery run does: its answer for the steward role is
-// the decision on that issue, its `others` and `levels` further ones, carried out through the runner.
-func (f *fakeSessions) Triage(ctx context.Context, id int64) (others []int64) {
-	f.ran = append(f.ran, tracker.RoleSteward)
-
-	if f.prompts == nil {
-		f.prompts = map[string][]string{}
-	}
-
-	card, _ := f.r.t.Brief(ctx, id, tracker.RoleSteward)
-	f.prompts[tracker.RoleSteward] = append(f.prompts[tracker.RoleSteward], bus.TriageBody(id, "")+"\n"+card)
-
-	answers := f.answers[tracker.RoleSteward]
-	if answers == nil {
-		f.t.Errorf("%v for %s", errNoAnswer, tracker.RoleSteward)
-
-		return nil
-	}
-
-	a, act := answers(fmt.Sprintf("item:%d:%s:0", id, tracker.RoleSteward))
-	if act != nil {
-		act()
-	}
-
-	own := tracker.Triaged{Issue: id, Result: a.Result, Report: a.Report, Into: a.Into, Deps: a.Deps, Related: a.Related,
-		CardAfter: a.CardAfter, Verified: a.Verified, Title: a.Title, Level: a.Level, Unsure: a.Unsure, Approve: a.Approve,
-		Parts: a.Parts, Instructions: a.Instructions}
-	got := TriageAnswer{Decisions: append([]tracker.Triaged{own}, a.Others...), Levels: a.Levels, Delivered: []int64{id}}
-
-	for k := range a.Others {
-		others = append(others, a.Others[k].Issue)
-	}
-
-	got.Delivered = append(got.Delivered, others...)
-
-	if _, err := f.r.ApplyTriage(ctx, &got); err != nil {
-		f.t.Logf("triage #%d: %v", id, err)
-	}
-
-	return others
-}
-
-func (f *fakeSessions) FolderProfile(path string) string {
-	best, profile := -1, session.RouteWork
-
-	for dir, p := range f.folders {
-		if strings.HasPrefix(path, dir) && len(dir) > best {
-			best, profile = len(dir), p
-		}
-	}
-
-	return profile
-}
-
-// openedChat is a review chat the fake opened.
-type openedChat struct {
-	id                             int64
-	cwd, claudeID, profile, prompt string
-}
-
-func (f *fakeSessions) ContextPercent(s *session.Session, _ string) int { return f.percent[s.Name] }
-
-func (f *fakeSessions) Transcript(s *session.Session) string {
-	f.probed = append(f.probed, s.Profile)
-
-	if p, ok := f.logs[s.ClaudeID]; ok {
-		return p
-	}
-
-	return filepath.Join(os.TempDir(), "no-such-log", s.ClaudeID)
-}
-
-func (f *fakeSessions) OpenReviewChat(_ context.Context, id int64, cwd, claudeID, profile, prompt string, _ session.Model) error {
-	f.chats = append(f.chats, openedChat{id: id, cwd: cwd, claudeID: claudeID, profile: profile, prompt: prompt})
-
-	if f.rows == nil {
-		f.rows = map[string]*session.Session{}
-	}
-
-	name := session.ReviewChatName(id)
-	f.rows[name] = &session.Session{Name: name, Kind: session.KindChat, State: session.StateRunning, Cwd: cwd, ClaudeID: claudeID,
-		StartedAt: time.Now().Unix()}
-
-	return nil
-}
-
-func (f *fakeSessions) Detached(_ context.Context, s *session.Session, args []string, prompt, log string, _ func()) error {
-	if f.detachErr != nil {
-		return f.detachErr
-	}
-
-	role := ""
-
-	for k := range args {
-		if args[k] == "--agent" {
-			role = args[k+1]
-		}
-	}
-
-	f.ran = append(f.ran, role)
-	f.launched = append(f.launched, *s)
-	f.argv = append(f.argv, args)
-
-	if f.prompts == nil {
-		f.prompts = map[string][]string{}
-	}
-
-	f.prompts[role] = append(f.prompts[role], prompt)
-
-	answers := f.answers[role]
-	if answers == nil {
-		err := fmt.Errorf("%w for %s (%s)", errNoAnswer, role, s.Name)
-		f.t.Errorf("%v", err)
-
-		return err
-	}
-
-	a, act := answers(s.Name)
-	if act != nil {
-		act()
-	}
-
-	if f.live {
-		return nil
-	}
-
-	out, err := json.Marshal(a)
-	if err != nil {
-		return err
-	}
-
-	line, err := json.Marshal(map[string]any{"type": "result", "result": "", "structured_output": json.RawMessage(out)})
-	if err != nil {
-		return err
-	}
-
-	return os.WriteFile(log, append(line, '\n'), 0o600)
-}
-
-func (f *fakeSessions) Get(_ context.Context, name string) (*session.Session, error) {
-	if s := f.rows[name]; s != nil {
-		return s, nil
-	}
-
-	if f.live {
-		return &session.Session{Name: name, PID: 1, State: session.StateRunning}, nil
-	}
-
-	return nil, nil //nolint:nilnil // no session, as Sessions.Get
-}
-
-func (f *fakeSessions) Models() *session.Models {
-	if f.models != nil {
-		return f.models
-	}
-
-	return session.NewModels().WithRoles(flowtest.Roles())
-}
-
-func (f *fakeSessions) Stop(_ context.Context, name string) error {
-	if f.stopHook != nil {
-		f.stopHook(name)
-	}
-
-	f.stopMu.Lock()
-	defer f.stopMu.Unlock()
-
-	f.stops = append(f.stops, name)
-
-	return f.stopErr
-}
-
-func newRunner(tb testing.TB) (r *Runner, f *fakeSessions, root string) {
-	tb.Helper()
-
-	root = tb.TempDir()
-	if err := os.CopyFS(root, os.DirFS(flowtest.Template().Repo)); err != nil {
-		tb.Fatal(err)
-	}
-
-	p := &paths.Paths{Root: root, Work: filepath.Join(root, "_work"), Run: filepath.Join(root, ".run"), DB: filepath.Join(tb.TempDir(), "patrol.db")}
-
-	db, err := storetest.Open(tb, p)
-	if err != nil {
-		tb.Fatal(err)
-	}
-
-	f = &fakeSessions{t: tb, host: proc.NewTestHost(), answers: map[string]func(string) (answer, func()){
-		tracker.RoleSteward: ans(tracker.ResAccept, &tracker.Output{Report: "take it"}),
-	}}
-
-	runs := &taskRuns{m: map[string]tracker.Run{}}
-	st := &stubs{settings: func(string) (string, error) { return "settings.json", nil },
-		worker: func(role string) (string, error) {
-			return filepath.Join(root, "bin", "worker-settings-"+role+".json"), nil
-		},
-		taskRun: runs.get, setTaskRun: runs.set}
-	r = stubBuild(p, tracker.New(db), f, &Config{Proposals: proposal.New(db),
-		Awake: awake.NewKeeper(func(int) (func(), error) { return func() {}, nil })}, st)
-	f.r = r
-	stub(r).steward = f.Triage
-	r.checks.Exec = passMake
-	r.addLane = flowtest.AddLane
-
-	return r, f, root
-}
-
-// steppedClock puts r's store on a clock that moves only when the returned func is called, by two seconds.
-func steppedClock(r *Runner) (step func()) {
-	var off atomic.Int64
-
-	base := time.Now()
-
-	r.t.SetClock(func() time.Time { return base.Add(time.Duration(off.Load()) * time.Second) })
-
-	return func() { off.Add(2) }
-}
-
-// taskRuns keeps the tests' task runs in memory.
-type taskRuns struct {
-	mu sync.Mutex
-	m  map[string]tracker.Run
-}
-
-func (c *taskRuns) get(_ context.Context, task string) tracker.Run {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	return c.m[task]
-}
-
-func (c *taskRuns) set(_ context.Context, task string, run tracker.Run) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	c.m[task] = run
-
-	return nil
-}
-
-// passMake passes make, which the test repo has nothing for, and runs every other check.
-func passMake(ctx context.Context, _ string, argv []string, out io.Writer) (int, error) {
-	if argv[0] == "make" {
-		return 0, nil
-	}
-
-	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr = out, out
-
-	if err := cmd.Run(); err != nil {
-		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-			return ee.ExitCode(), nil
-		}
-
-		return 0, err
-	}
-
-	return 0, nil
-}
-
-func ans(result string, out *tracker.Output) func(string) (answer, func()) {
-	return flowtest.Ans(result, out)
-}
-
-func groomed(fix ...string) *tracker.Output {
-	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}}
-	for _, p := range fix {
-		g.Fix = append(g.Fix, tracker.Fix{Path: p, Change: "edit"})
-	}
-
-	return &tracker.Output{Report: "groomed", Groom: g}
-}
-
-func ticks(t *testing.T, r *Runner, n int) {
-	t.Helper()
-
-	ticksIn(hostCtx(t, r), t, r, n)
-}
-
-// hostCtx is t.Context() with the one proc.Host of r's fake sessions, so its git checks stay cached between calls.
-func hostCtx(tb testing.TB, r *Runner) context.Context {
-	tb.Helper()
-
-	f, ok := r.sessions.(*fakeSessions)
-	if !ok {
-		return tb.Context()
-	}
-
-	return proc.With(tb.Context(), f.host)
-}
 
 func TestHostCtxKeepsRunnerHost(t *testing.T) {
 	t.Parallel()
@@ -826,6 +484,10 @@ func TestSchemaUserAction(t *testing.T) {
 		if !slices.Equal(a.Required, []string{"text"}) || len(a.Properties) != 3 || slices.Contains(s.Required, "user_action") {
 			t.Errorf("%s: user_action %+v, required %v", kind, a, s.Required)
 		}
+
+		if _, ok := s.Properties["page_checks"]; ok != (kind == tracker.KindIssue) || slices.Contains(s.Required, "page_checks") {
+			t.Errorf("%s: page_checks in the answer %t, required %v", kind, ok, s.Required)
+		}
 	}
 }
 
@@ -1242,12 +904,12 @@ func TestAnsweredLandSurvivesShiftedContext(t *testing.T) {
 	const both = "1\n2\nboth\n4\n5\n"
 
 	for name, c := range map[string]landCase{
-		"passed checks":                   {main: shifted, landed: true},
-		"failed checks and a fix":         {main: shifted, fails: true, coder: []string{"1\n2\nfixed\n4\n5\n"}},
-		"a conflict, then checks and fix": {main: clashing, fails: true, coder: []string{both, "1\n2\nfixed\n4\n5\n"}},
-		"a conflict, patrol's retry":      {main: clashing, coder: []string{both}, retry: tracker.RolePatrol, landed: true},
+		"passed checks":                   {main: shifted},
+		"failed checks and a fix":         {main: shifted, fails: true, coder: []string{"1\n2\nfixed\n4\n5\n"}, reviewed: true},
+		"a conflict, then checks and fix": {main: clashing, fails: true, coder: []string{both, "1\n2\nfixed\n4\n5\n"}, reviewed: true},
+		"a conflict, patrol's retry":      {main: clashing, coder: []string{both}, retry: tracker.RolePatrol},
 		"a conflict, a retry and a new file": {main: clashing, coder: []string{both}, retry: tracker.RoleSteward,
-			added: "docs/e.md"},
+			added: "docs/e.md", reviewed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1262,11 +924,10 @@ type landCase struct {
 	fails        bool     // the first full checks after Land
 	coder        []string // docs/d.md as each code round after the first leaves it
 	retry, added string   // who retries code after Land; the file the next code round adds
-	landed       bool
+	reviewed     bool     // a review follows the last code round
 }
 
-// answeredLandAfterMainMoved answers Land, moves main's docs/d.md and fails unless the change lands with that one ask
-// when landed, else is asked about again with main untouched.
+// answeredLandAfterMainMoved answers Land, moves main's docs/d.md and fails unless the change lands with that one ask.
 func answeredLandAfterMainMoved(t *testing.T, c *landCase) {
 	t.Helper()
 
@@ -1330,21 +991,13 @@ func answeredLandAfterMainMoved(t *testing.T, c *landCase) {
 	git(t, root, "add", "-A")
 	git(t, root, "commit", "-q", "-m", "user commit")
 
-	head := git(t, root, "rev-parse", "main")
-
 	if c.retry != "" {
 		noErr(t, r.t.Retry(ctx, id, c.retry, tracker.StepCode, "go on", 0))
 	}
 
 	ticks(t, r, 12)
 
-	if !c.landed {
-		asks = asksOf(t, r, id)
-		if len(asks) != 2 || asks[1].Answered != 0 || git(t, root, "rev-parse", "main") != head {
-			logSteps(t, r, id)
-			t.Fatalf("asks %+v, want a second Land question and main untouched", asks)
-		}
-
+	if c.reviewed {
 		steps, err := r.t.Steps(ctx, id, 100)
 		noErr(t, err)
 		slices.SortFunc(steps, func(a, b tracker.Step) int { return cmp.Compare(a.ID, b.ID) })
@@ -1363,10 +1016,8 @@ func answeredLandAfterMainMoved(t *testing.T, c *landCase) {
 
 		if last(tracker.StepReview) < last(tracker.StepCode) {
 			logSteps(t, r, id)
-			t.Fatal("asked again with no review of the new code")
+			t.Fatal("landed with no review of the new code")
 		}
-
-		return
 	}
 
 	want := "one\n2\nthree\n4\n5"
@@ -1481,10 +1132,8 @@ func TestFinalQuestionLeadsWithReasons(t *testing.T) {
 		t.Fatalf("removed item must appear once:\n%s", got)
 	}
 
-	for k := range d.Ask.Reasons {
-		if !named(got, &d.Ask.Reasons[k]) {
-			t.Errorf("reason %s not named by its ask:\n%s", d.Ask.Reasons[k].Kind, got)
-		}
+	for _, r := range d.Ask.Reasons {
+		mustContain(t, "the ask", got, append([]string{engine.ReasonTexts()[r.Kind]}, r.Items...)...)
 	}
 }
 
@@ -1841,7 +1490,7 @@ func TestAskDemoLink(t *testing.T) {
 			id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo"})
 			noErr(t, err)
 
-			stub(r).livePage = c.page
+			stub(r).runningPage = c.page
 			in := &flow.Input{Item: tracker.Item{ID: id}}
 			d := &flow.Decision{Ask: &flow.AskSpec{Kind: flow.AskFinal, Shots: c.shots,
 				Options: []tracker.Option{{Key: "Drop", Label: "Drop", Action: tracker.ActDrop}}}}
@@ -1966,438 +1615,6 @@ func wantQuestionAsk(t *testing.T, r *Runner, id int64) tracker.Ask {
 	}
 
 	return asks[0]
-}
-
-func TestAnswersWaitForASlot(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	ids := answeredGrooms(t, r, f, "a", "b", "c")
-
-	for _, id := range ids {
-		wantSlotWaiting(t, r, id)
-	}
-
-	f.live = true
-	stub(r).aliveFn = func(*session.Session) bool { return true }
-	r.Running().Slots[tracker.KindIssue] = 2
-	ticks(t, r, 1)
-
-	if got := countWorking(t, r, ids...); got != 2 || stateOf(t, r, ids[2]) != tracker.StateWaiting {
-		t.Fatalf("%d working after one tick, want the two earliest resumed into the two free slots", got)
-	}
-
-	ticks(t, r, 2)
-
-	limit, busy, waiting := r.Slots(tracker.KindIssue)
-	if n := strings.Count(strings.Join(f.ran, " "), "coder"); n != 2 || limit != 2 || busy != 2 ||
-		!slices.Equal(waiting, ids[2:]) {
-		t.Fatalf("coders %d, slots %d/%d, waiting %v; want 2 coders and #%d waiting", n, busy, limit, waiting, ids[2])
-	}
-
-	r.Running().Slots[tracker.KindIssue] = 3
-	ticks(t, r, 2)
-
-	if n := strings.Count(strings.Join(f.ran, " "), "coder"); n != 3 {
-		t.Fatalf("coders %d after a slot freed, want 3: %v", n, f.ran)
-	}
-}
-
-func wantSlotWaiting(t *testing.T, r *Runner, id int64) {
-	t.Helper()
-
-	if i, err := r.t.Get(t.Context(), id); err != nil || i.State != tracker.StateWaiting || i.Waiting.Reason != tracker.WaitSlot {
-		t.Fatalf("#%d: %+v %v, want waiting slot", id, i, err)
-	}
-}
-
-// liveRunner is a runner whose launched steps stay open, with n groomed issues and limit issue slots.
-func liveRunner(t *testing.T, limit, n int) (r *Runner, f *fakeSessions, ids []int64) {
-	t.Helper()
-
-	r, f, _ = newRunner(t)
-	f.live = true
-	f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
-	stub(r).aliveFn = func(*session.Session) bool { return true }
-	r.Running().Slots[tracker.KindIssue] = limit
-
-	for range n {
-		ids = append(ids, groomedIssue(t, r))
-	}
-
-	return r, f, ids
-}
-
-func TestParallelOneKeepsOneIssueWorking(t *testing.T) {
-	t.Parallel()
-
-	r, _, ids := liveRunner(t, 1, 3)
-
-	for tick := 1; tick <= 5; tick++ {
-		ticks(t, r, 1)
-
-		if got := workingIDs(t, r, ids); !slices.Equal(got, ids[:1]) {
-			t.Fatalf("after tick %d: working %v, want only #%d", tick, got, ids[0])
-		}
-	}
-}
-
-// askedIssue asks the user about the first of two groomed issues while its coder runs; the second is then taken.
-func askedIssue(t *testing.T, limit int) (r *Runner, f *fakeSessions, ids []int64, ask int64) {
-	t.Helper()
-
-	r, f, ids = liveRunner(t, limit, 2)
-	ticks(t, r, 2)
-
-	ask, err := r.t.AskUser(t.Context(), &tracker.Ask{Item: ids[0], Question: "which way?", Options: []tracker.Option{
-		{Key: "Answer", Label: "reply", Action: tracker.ActReply},
-	}})
-	noErr(t, err)
-
-	ticks(t, r, 1)
-
-	if got := stateOf(t, r, ids[0]); got != tracker.StateAsking {
-		t.Fatalf("#%d is %s, want asking", ids[0], got)
-	}
-
-	return r, f, ids, ask
-}
-
-// storedSlotWaits is the item_slot_wait rows as item to step.
-func storedSlotWaits(t *testing.T, r *Runner) map[int64]string {
-	t.Helper()
-
-	db, err := storetest.Open(t, r.paths)
-	noErr(t, err)
-
-	rows, err := db.QueryContext(t.Context(), `SELECT item, step FROM item_slot_wait`)
-	noErr(t, err)
-
-	defer func() { _ = rows.Close() }()
-
-	out := map[int64]string{}
-
-	for rows.Next() {
-		var (
-			id   int64
-			step string
-		)
-
-		noErr(t, rows.Scan(&id, &step))
-		out[id] = step
-	}
-
-	noErr(t, rows.Err())
-
-	return out
-}
-
-func TestTickStoresSlotWaits(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	f.live = true
-	r.Running().Slots[tracker.KindIssue] = 2
-	r.Levels().Steps[tracker.StepCode] = queue.Step{Parallel: 1}
-
-	stale := groomedIssue(t, r)
-	noErr(t, r.t.SetSlotWaits(t.Context(), map[int64]string{stale: tracker.StepChecks}))
-	ticks(t, r, 1)
-
-	if got := storedSlotWaits(t, r); got[stale] == tracker.StepChecks {
-		t.Fatalf("stored %v after the first tick, want the stale row cleared", got)
-	}
-
-	noErr(t, r.t.SetState(t.Context(), stale, tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
-	limitIssue(t, r, tracker.StepCode)
-
-	ids := []int64{groomedIssue(t, r), groomedIssue(t, r)}
-	for _, id := range ids {
-		noErr(t, r.t.SetState(t.Context(), id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
-	}
-
-	ticks(t, r, 1)
-
-	got := storedSlotWaits(t, r)
-	if !maps.Equal(got, r.NextSteps()) || got[ids[0]] != tracker.StepCode || got[ids[1]] != tracker.StepCode {
-		t.Fatalf("stored %v, next steps %v; want #%d and #%d waiting for code", got, r.NextSteps(), ids[0], ids[1])
-	}
-
-	if _, heavy := r.LimitHolds(); len(heavy) == 0 || len(r.SlotHolders()) != 2 {
-		t.Fatalf("heavy waits %v, holders %v; want a step limit wait and a full pool", heavy, r.SlotHolders())
-	}
-
-	r.Running().Slots[tracker.KindIssue] = 4
-	r.Levels().Steps[tracker.StepCode] = queue.Step{Parallel: 4}
-
-	ticks(t, r, 2)
-
-	if got = storedSlotWaits(t, r); len(got) != 0 {
-		t.Fatalf("stored %v once the waits ended, want none", got)
-	}
-}
-
-// storedLandWaits is the item_land_wait rows as item to the wait's end.
-func storedLandWaits(t *testing.T, r *Runner) map[int64]int64 {
-	t.Helper()
-
-	db, err := storetest.Open(t, r.paths)
-	noErr(t, err)
-
-	rows, err := db.QueryContext(t.Context(), `SELECT item, ended FROM item_land_wait`)
-	noErr(t, err)
-
-	defer func() { _ = rows.Close() }()
-
-	out := map[int64]int64{}
-
-	for rows.Next() {
-		var id, ended int64
-
-		noErr(t, rows.Scan(&id, &ended))
-		out[id] = ended
-	}
-
-	noErr(t, rows.Err())
-
-	return out
-}
-
-func TestTickStoresLandWaits(t *testing.T) {
-	t.Parallel()
-
-	r, _, _ := newRunner(t)
-
-	stale := groomedIssue(t, r)
-	noErr(t, r.t.SetState(t.Context(), stale, tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
-	noErr(t, r.t.SetLandWaits(t.Context(), []int64{stale}, 1))
-	ticks(t, r, 1)
-
-	if got := storedLandWaits(t, r); len(got) != 1 || got[stale] == 0 {
-		t.Fatalf("stored %v after the first tick, want the leftover wait of #%d ended", got, stale)
-	}
-
-	held := func(id int64, changed ...string) {
-		t.Helper()
-
-		i, err := r.t.Get(t.Context(), id)
-		noErr(t, err)
-
-		in := &flow.Input{Item: i, Changed: changed}
-		if kind := landAwayOf(t.Context(), r, in, &flow.Decision{Kind: flow.Land}); kind != flow.Hold {
-			t.Fatalf("land of #%d answered %q, want it held", id, kind)
-		}
-	}
-
-	queued, delayed, barred := groomedIssue(t, r), groomedIssue(t, r), groomedIssue(t, r)
-	holder := takeLane(t, r)
-
-	r.land.DelayLand(delayed)
-	held(delayed)
-	r.land.Hold(stale)
-	held(queued)
-	r.land.Release(stale)
-	r.land.Yield(holder, 1)
-	r.land.Yield(holder, 2)
-	held(barred, "go.mod")
-	r.storeLandWaits(t.Context(), r.landWait)
-
-	got := storedLandWaits(t, r)
-	if !maps.Equal(got, map[int64]int64{stale: got[stale], queued: 0, barred: 0}) {
-		t.Fatalf("stored %v, want #%d and #%d waiting beside #%d and no row for #%d", got, queued, barred, stale, delayed)
-	}
-
-	for _, id := range []int64{holder, queued, delayed, barred} {
-		noErr(t, r.t.SetState(t.Context(), id, tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
-	}
-
-	ticks(t, r, 1)
-
-	if got = storedLandWaits(t, r); got[queued] == 0 || got[barred] == 0 {
-		t.Fatalf("stored %v once the waits ended, want #%d and #%d ended", got, queued, barred)
-	}
-
-	db, err := storetest.Open(t, r.paths)
-	noErr(t, err)
-
-	_, err = db.ExecContext(t.Context(), `UPDATE item_land_wait SET ended = 1 WHERE item = ?`, queued)
-	noErr(t, err)
-	ticks(t, r, 2)
-
-	if got = storedLandWaits(t, r); got[queued] != 1 {
-		t.Fatalf("stored %v after later ticks, want the end of #%d kept", got, queued)
-	}
-}
-
-func TestAskingIssueFreesItsSlot(t *testing.T) {
-	t.Parallel()
-
-	r, _, ids, _ := askedIssue(t, 1)
-
-	if got := workingIDs(t, r, ids); !slices.Equal(got, ids[1:]) {
-		t.Fatalf("working %v, want #%d taken once #%d asks", got, ids[1], ids[0])
-	}
-}
-
-func TestAnsweredIssueWaitsForASlot(t *testing.T) {
-	t.Parallel()
-
-	r, f, ids, ask := askedIssue(t, 1)
-	ctx := t.Context()
-
-	f.live = true
-
-	ticks(t, r, 1)
-
-	extra := groomedIssue(t, r)
-	before, err := r.t.Get(ctx, ids[0])
-	noErr(t, err)
-
-	marker := filepath.Join(r.Worktree(ids[0]), "docs", "marker.md")
-	put(t, marker, "kept\n")
-
-	_, err = r.t.Answer(ctx, ask, "Answer", "go on")
-	noErr(t, err)
-
-	ticks(t, r, 3)
-
-	i, err := r.t.Get(ctx, ids[0])
-	noErr(t, err)
-
-	_, _, waiting := r.Slots(tracker.KindIssue)
-	if i.State != tracker.StateWaiting || i.Waiting.Reason != tracker.WaitSlot || !slices.Contains(waiting, ids[0]) {
-		t.Fatalf("#%d: %s %+v, waiting %v; want waiting slot while #%d works", ids[0], i.State, i.Waiting, waiting, ids[1])
-	}
-
-	noErr(t, r.t.SetState(ctx, ids[1], tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
-	ticks(t, r, 1)
-
-	i, err = r.t.Get(ctx, ids[0])
-	noErr(t, err)
-
-	if i.State != tracker.StateWorking || i.Attempt != before.Attempt || stateOf(t, r, extra) != tracker.StateGroomed {
-		t.Fatalf("#%d: %s attempt %d (was %d), #%d %s; want the answered issue back first, same attempt",
-			ids[0], i.State, i.Attempt, before.Attempt, extra, stateOf(t, r, extra))
-	}
-
-	if _, err = os.Stat(marker); err != nil {
-		t.Fatalf("the worktree was recreated: %v", err)
-	}
-}
-
-// slotWaiting files an issue that was answered out of asking and waits for a slot.
-func slotWaiting(t *testing.T, r *Runner) int64 {
-	t.Helper()
-
-	id := groomedIssue(t, r)
-	noErr(t, r.t.SetState(t.Context(), id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
-	noErr(t, r.t.SetState(t.Context(), id, tracker.RolePatrol, tracker.StateAsking, tracker.Waiting{}))
-	noErr(t, r.t.SetState(t.Context(), id, tracker.RolePatrol, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitSlot}))
-
-	return id
-}
-
-// refusingAsks has the runner's move on every issue fail with a state refusal.
-func refusingAsks(r *Runner) {
-	stub(r).stepAsks = func(context.Context, int64) ([]tracker.StepAsk, error) {
-		return nil, fmt.Errorf("%w: item is waiting", tracker.ErrState)
-	}
-}
-
-func TestAdvanceOneStateMovedUnderTick(t *testing.T) {
-	t.Parallel()
-
-	r, _, ids, ask := askedIssue(t, 1)
-	ctx := t.Context()
-	keys, _ := sinkKeys(r)
-
-	snapshot, err := r.t.Get(ctx, ids[0])
-	noErr(t, err)
-
-	_, err = r.t.Answer(ctx, ask, "Answer", "go on")
-	noErr(t, err)
-
-	if got := stateOf(t, r, ids[0]); got != tracker.StateWaiting {
-		t.Fatalf("#%d is %s, want waiting", ids[0], got)
-	}
-
-	before := problems(t, r, ids[0])
-
-	refusingAsks(r)
-	r.advanceOne(hostCtx(t, r), &snapshot, true)
-
-	if got := problems(t, r, ids[0]); len(*keys) != 0 || !slices.Equal(got, before) {
-		t.Fatalf("errors %v, problems %q (were %q): want none new for an item that moved under the tick", *keys, got, before)
-	}
-}
-
-func TestAdvanceOneStateRefusalReported(t *testing.T) {
-	t.Parallel()
-
-	r, _, ids, _ := askedIssue(t, 2)
-	ctx := t.Context()
-	keys, _ := sinkKeys(r)
-
-	snapshot, err := r.t.Get(ctx, ids[0])
-	noErr(t, err)
-
-	before := problems(t, r, ids[0])
-
-	refusingAsks(r)
-	r.advanceOne(hostCtx(t, r), &snapshot, true)
-
-	if got := problems(t, r, ids[0]); !slices.Equal(*keys, []string{"runner-advance"}) || len(got) != len(before)+1 {
-		t.Fatalf("errors %v, problems %q (were %q): want one runner-advance and one new problem", *keys, got, before)
-	}
-}
-
-// wantStepsKept wants id's coder the one open step and none stopped.
-func wantStepsKept(t *testing.T, r *Runner, f *fakeSessions, id int64) {
-	t.Helper()
-
-	open, err := r.t.OpenSteps(t.Context())
-	if err != nil || len(open) != 1 || open[0].Item != id || len(f.stops) != 0 {
-		t.Fatalf("open steps %+v %v, stops %v: want #%d's step running and none stopped", open, err, f.stops, id)
-	}
-}
-
-func TestWaiterTakenAfterFinish(t *testing.T) {
-	t.Parallel()
-
-	for _, paused := range []bool{false, true} {
-		t.Run(fmt.Sprintf("intake off %v", paused), func(t *testing.T) {
-			t.Parallel()
-
-			r, f, ids := groomedRunner(t, 2)
-			f.live = true
-			f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
-			stub(r).aliveFn = func(*session.Session) bool { return true }
-			r.Running().Slots[tracker.KindIssue] = 1
-
-			ticks(t, r, 3)
-
-			if got := workingIDs(t, r, ids); !slices.Equal(got, ids[:1]) {
-				t.Fatalf("working %v; want #%d", got, ids[0])
-			}
-
-			waiter := slotWaiting(t, r)
-
-			if paused {
-				stub(r).paused = func(context.Context, tracker.Kind) bool { return true }
-			}
-
-			ticks(t, r, 3)
-			wantStepsKept(t, r, f, ids[0])
-
-			noErr(t, r.t.SetState(t.Context(), ids[0], tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
-			ticks(t, r, 2)
-
-			// The slot waiter fills the one slot: the groomed one is not taken.
-			if got := workingIDs(t, r, append(ids, waiter)); !slices.Equal(got, []int64{waiter}) || stateOf(t, r, ids[1]) != tracker.StateGroomed {
-				t.Fatalf("working %v, #%d %s; want the waiter #%d resumed first", got, ids[1], stateOf(t, r, ids[1]), waiter)
-			}
-		})
-	}
 }
 
 // answeredGrooms files an issue per title and runs each to a groom ask the user then answered Go.
@@ -3005,7 +2222,7 @@ func TestRewrittenCardRecodes(t *testing.T) {
 	step()
 
 	amended := groomed("docs/b.md").Groom
-	amended.DoneWhen = append(amended.DoneWhen, "works anew")
+	amended.DoneWhen = append(amended.DoneWhen, tracker.DoneLine{Text: "works anew"})
 	noErr(t, r.applyAmend(ctx, id, &tracker.End{Result: tracker.ResGroomed,
 		Output: tracker.Output{Report: "rewrote", Groom: amended}}))
 
@@ -3155,7 +2372,7 @@ func TestAmendBackWithDepWaits(t *testing.T) {
 		t.Fatalf("step ended %s with groom %v, want groomed without one", end.Result, end.Output.Groom)
 	}
 
-	if !slices.Equal(now.Deps, []int64{dep}) || now.DoneWhen[0] != "works" ||
+	if !slices.Equal(now.Deps, []int64{dep}) || now.DoneWhen[0].Text != "works" ||
 		i.State != tracker.StateWaiting || i.Waiting.Ref != fmt.Sprintf("#%d", dep) {
 		t.Fatalf("deps %v, issue %+v", now.Deps, i)
 	}
@@ -4092,7 +3309,7 @@ func TestDepStartsOver(t *testing.T) {
 
 			var g tracker.Groom
 			noErr(t, r.t.LatestInto(t.Context(), id, tracker.DocGroom, &g))
-			g.DoneWhen = []string{"works twice"}
+			g.DoneWhen = []tracker.DoneLine{{Text: "works twice"}}
 			_, err := r.t.Amend(t.Context(), id, tracker.RoleSteward, &g, nil)
 			noErr(t, err)
 		},
@@ -5004,7 +4221,7 @@ func TestDeltaPromptShowsTheCardDiff(t *testing.T) {
 
 		r.t.SetClock(func() time.Time { return at })
 		noErr(t, r.t.PutGroom(ctx, id, tracker.RoleLead, &tracker.Groom{Size: tracker.SizeS, Cause: "same cause",
-			Fix: []tracker.Fix{{Path: "a.go", Change: "fix it"}}, DoneWhen: []string{done}}))
+			Fix: []tracker.Fix{{Path: "a.go", Change: "fix it"}}, DoneWhen: []tracker.DoneLine{{Text: done}}}))
 	}
 
 	groom("the old line")
@@ -5809,8 +5026,8 @@ func TestMarkersLeftGoToTheSteward(t *testing.T) {
 	}
 }
 
-// approvalLane is a lane editing a protected file and the conflicting docs/a.md, with a Land answer that named the
-// protected file; approved reads the reasons that answer covers now, and resolve settles the conflict with main.
+// approvalLane is a lane editing a protected file and the conflicting docs/a.md, with an answered Land whose scope is
+// that change; approved reads the reasons that answer covers now, and resolve settles the conflict with main.
 func approvalLane(t *testing.T) (in *flow.Input, wt string, approved func() ([]flow.Reason, bool), resolve func()) {
 	t.Helper()
 
@@ -5824,19 +5041,17 @@ func approvalLane(t *testing.T) (in *flow.Input, wt string, approved func() ([]f
 	in = &flow.Input{
 		Item:  tracker.Item{ID: id},
 		Steps: []tracker.Step{{ID: 5, Step: tracker.StepReview}, {ID: 6, Step: tracker.StepCode}},
-		Asks: []tracker.Ask{{Step: 5, Answered: 1, AnswerKey: "Land", Options: []tracker.Option{{Key: "Land", Action: tracker.ActLand}},
-			Question: "Protected files changed:\n  - .claude/a.md"}},
 	}
+	readChange(t, r, in)
+	in.Asks = []tracker.Ask{scopedLand(t, in, 1, 5, 1)}
 
 	approved = func() ([]flow.Reason, bool) {
 		t.Helper()
+		readChange(t, r, in)
 
-		var err error
-		if in.Changed, _, err = r.state(ctx, id); err != nil {
-			t.Fatal(err)
-		}
+		c := r.approvedOf(ctx, in)
 
-		return r.approvedOf(ctx, in)
+		return c.Approved, c.Carried
 	}
 
 	resolve = func() {
@@ -6025,9 +5240,9 @@ func rebaseLane(t *testing.T) (r *Runner, id int64, in *flow.Input, moveMain fun
 	in = &flow.Input{
 		Item:  tracker.Item{ID: id},
 		Steps: []tracker.Step{{ID: 5, Step: tracker.StepReview}},
-		Asks: []tracker.Ask{{Step: 5, Answered: 1, AnswerKey: "Land", Options: []tracker.Option{{Key: "Land", Action: tracker.ActLand}},
-			Question: "Protected files changed:\n  - .claude/a.md"}},
 	}
+	readChange(t, r, in)
+	in.Asks = []tracker.Ask{scopedLand(t, in, 1, 5, 1)}
 
 	moveMain = func(file string) {
 		t.Helper()
@@ -6040,12 +5255,11 @@ func rebaseLane(t *testing.T) (r *Runner, id int64, in *flow.Input, moveMain fun
 	approved = func() ([]flow.Reason, bool) {
 		t.Helper()
 
-		var err error
-		if in.Changed, _, err = r.state(ctx, id); err != nil {
-			t.Fatal(err)
-		}
+		readChange(t, r, in)
 
-		return r.approvedOf(ctx, in)
+		c := r.approvedOf(ctx, in)
+
+		return c.Approved, c.Carried
 	}
 
 	return r, id, in, moveMain, approved
@@ -6643,8 +5857,8 @@ func landedSteps(tree string) []tracker.Step {
 	}
 }
 
-func landOn(id, step, at int64, question string) tracker.Ask {
-	return tracker.Ask{ID: id, Step: step, Answered: at, AnswerKey: "Land", Question: question,
+func landOn(id, step, at int64) tracker.Ask {
+	return tracker.Ask{ID: id, Step: step, Answered: at, AnswerKey: "Land",
 		Options: []tracker.Option{{Key: "Land", Action: tracker.ActLand}}}
 }
 
@@ -6660,8 +5874,9 @@ func issueInput(t *testing.T, r *Runner, id int64, steps []tracker.Step, asks ..
 
 	var err error
 
-	in.Changed, in.Tree, err = r.state(t.Context(), id)
+	_, in.Tree, err = r.state(t.Context(), id)
 	noErr(t, err)
+	readChange(t, r, in)
 
 	return in
 }
@@ -6669,7 +5884,7 @@ func issueInput(t *testing.T, r *Runner, id int64, steps []tracker.Step, asks ..
 func wantLands(t *testing.T, r *Runner, in *flow.Input) {
 	t.Helper()
 
-	in.Approved, in.Carried = r.approvedOf(t.Context(), in)
+	in.LandCover = r.approvedOf(t.Context(), in)
 
 	if d := flow.Next(in); d.Kind != flow.Land {
 		t.Fatalf("decision %+v, want Land with no question and no review", d)
@@ -6681,11 +5896,11 @@ func TestApprovedOfCarriesALandOnTheCurrentTree(t *testing.T) {
 
 	r, id, _, _, _ := rebaseLane(t) //nolint:dogsled // the test needs only the runner and the issue
 	tree := issueInput(t, r, id, nil).Tree
-	in := issueInput(t, r, id, landedSteps(tree), landOn(1, 5, 100, ""))
+	in := issueInput(t, r, id, landedSteps(tree), landOn(1, 5, 100))
 
-	got, carried := r.approvedOf(t.Context(), in)
-	if want := flow.TapReasons(in); len(want) == 0 || fmt.Sprint(got) != fmt.Sprint(want) || !carried {
-		t.Fatalf("approved %+v %t, want every tap reason %+v carried", got, carried, want)
+	got := r.approvedOf(t.Context(), in)
+	if want := flow.TapReasons(in); len(want) == 0 || fmt.Sprint(got.Approved) != fmt.Sprint(want) || !got.Carried || !got.LandStands {
+		t.Fatalf("%+v, want every tap reason %+v carried", got, want)
 	}
 
 	wantLands(t, r, in)
@@ -6695,7 +5910,7 @@ func TestLandThroughACleanRebaseNeedsNoSecondTap(t *testing.T) {
 	t.Parallel()
 
 	r, id, _, moveMain, _ := rebaseLane(t)
-	before := issueInput(t, r, id, nil).Tree
+	asked := issueInput(t, r, id, nil)
 
 	moveMain("docs/a.md")
 
@@ -6703,8 +5918,8 @@ func TestLandThroughACleanRebaseNeedsNoSecondTap(t *testing.T) {
 		t.Fatalf("land %v", err)
 	}
 
-	in := issueInput(t, r, id, landedSteps(before), landOn(1, 5, 100, "Protected files changed:\n  - .claude/a.md"))
-	if in.Tree == before {
+	in := issueInput(t, r, id, landedSteps(asked.Tree), scopedLand(t, asked, 1, 5, 100))
+	if in.Tree == asked.Tree {
 		t.Fatal("the rebase left the tree as it was")
 	}
 
@@ -6713,54 +5928,12 @@ func TestLandThroughACleanRebaseNeedsNoSecondTap(t *testing.T) {
 	wantLands(t, r, in)
 }
 
-func TestApprovedOfKeepsAReasonNamedInAnEarlierLand(t *testing.T) {
-	t.Parallel()
-
-	r, id, _, moveMain, _ := rebaseLane(t)
-
-	moveMain("docs/a.md")
-
-	if _, err := r.land.Commit(t.Context(), id, "edit", laneChecks(t, r, id)); !errors.Is(err, ErrMoved) {
-		t.Fatalf("land %v", err)
-	}
-
-	asks := []tracker.Ask{landOn(1, 4, 100, "Protected files changed:\n  - .claude/a.md"), landOn(2, 5, 101, "")}
-
-	got, carried := r.approvedOf(t.Context(), issueInput(t, r, id, landedSteps(""), asks...))
-	if len(got) != 1 || got[0].Kind != flow.ReasonProtected || !carried {
-		t.Fatalf("a reason an earlier Land named: %+v %t", got, carried)
-	}
-}
-
-func TestApprovedOfStopsEarlierLandsAtAnotherAnswer(t *testing.T) {
-	t.Parallel()
-
-	r, id, _, moveMain, _ := rebaseLane(t)
-
-	moveMain("docs/a.md")
-
-	if _, err := r.land.Commit(t.Context(), id, "edit", laneChecks(t, r, id)); !errors.Is(err, ErrMoved) {
-		t.Fatalf("land %v", err)
-	}
-
-	named := "Protected files changed:\n  - .claude/a.md"
-	rework := tracker.Ask{ID: 2, Step: 5, Answered: 101, AnswerKey: "Rework", Options: []tracker.Option{{Key: "Rework", Action: tracker.ActReply}}}
-
-	for name, asks := range map[string][]tracker.Ask{
-		"a Rework between":          {landOn(1, 4, 100, named), rework, landOn(3, 5, 102, "")},
-		"a step not of the attempt": {landOn(1, 99, 100, named), landOn(2, 5, 101, "")},
-	} {
-		got, carried := r.approvedOf(t.Context(), issueInput(t, r, id, landedSteps(""), asks...))
-		if len(got) != 0 || carried {
-			t.Errorf("%s: an earlier Land named a reason: %+v %t", name, got, carried)
-		}
-	}
-}
-
 func TestApprovedOfAsksAgainWhenAnEarlierLandsPatchChanged(t *testing.T) {
 	t.Parallel()
 
 	r, id, _, moveMain, _ := rebaseLane(t)
+	asked := issueInput(t, r, id, nil)
+	asks := []tracker.Ask{scopedLand(t, asked, 1, 4, 100), scopedLand(t, asked, 2, 5, 101)}
 
 	moveMain(".claude/a.md")
 
@@ -6768,11 +5941,9 @@ func TestApprovedOfAsksAgainWhenAnEarlierLandsPatchChanged(t *testing.T) {
 		t.Fatalf("land %v", err)
 	}
 
-	asks := []tracker.Ask{landOn(1, 4, 100, "Protected files changed:\n  - .claude/a.md"), landOn(2, 5, 101, "")}
-
-	got, carried := r.approvedOf(t.Context(), issueInput(t, r, id, landedSteps(""), asks...))
-	if len(got) != 0 || carried {
-		t.Fatalf("a protected file whose patch changed stayed approved: %+v %t", got, carried)
+	got := r.approvedOf(t.Context(), issueInput(t, r, id, landedSteps(""), asks...))
+	if len(got.Approved) != 0 || got.Carried {
+		t.Fatalf("a protected file whose patch changed stayed approved: %+v", got)
 	}
 }
 
@@ -6950,1072 +6121,6 @@ func checkOnMain(t *testing.T, wt, root string) {
 
 	if git(t, wt, "rev-parse", "HEAD") != git(t, root, "rev-parse", "main") || git(t, wt, "diff", "--name-only", "main") != "docs/a.md" {
 		t.Fatal("the worktree is not main plus its edit")
-	}
-}
-
-func TestSlowPreviewFailsOnlyItsIssue(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	ctx := t.Context()
-
-	slow, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "slow"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	fast, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "fast"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	g := groomed("ui/src/a.tsx")
-	g.Groom.UIMajor = true
-	f.answers["lead"] = ans(tracker.ResGroomed, g)
-	f.answers["designer"] = ans(tracker.ResDone, &tracker.Output{Report: "ok"})
-
-	r.Running().Slots[tracker.KindIssue] = 2
-	stub(r).preview = func(ctx context.Context, lane string, _ bool) (string, error) {
-		if lane == Lane(slow) {
-			if _, ok := ctx.Deadline(); !ok {
-				t.Error("preview context has no deadline")
-			}
-
-			return "", context.DeadlineExceeded
-		}
-
-		return "Main's page as it is: http://x/patrol\n", nil
-	}
-
-	ticks(t, r, 6)
-
-	got := problems(t, r, slow)
-	if len(got) == 0 || slices.ContainsFunc(got, func(p string) bool { return !strings.Contains(p, "deadline exceeded") }) {
-		t.Fatalf("slow issue problems %q", got)
-	}
-
-	if got = problems(t, r, fast); len(got) != 0 {
-		t.Fatalf("fast issue got problems %q", got)
-	}
-
-	if !slices.Contains(f.ran, "designer") {
-		t.Fatalf("the fast issue's step did not start: %v", f.ran)
-	}
-}
-
-// tickUntil ticks, waiting for no flight, until done.
-func tickUntil(t *testing.T, r *Runner, done func() bool) {
-	t.Helper()
-
-	testkit.Eventually(t, "ticks get there", func() bool {
-		r.Tick(hostCtx(t, r))
-
-		return done()
-	})
-}
-
-func TestPreviewBuildOutsideTick(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	r.tun.PreviewBuildTimeout = 7 * time.Minute
-	ctx := t.Context()
-	ids := make([]int64, 2)
-
-	for k, title := range []string{"slow", "fast"} {
-		id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: title})
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		ids[k] = id
-	}
-
-	slow, fast := ids[0], ids[1]
-
-	g := groomed("ui/src/a.tsx")
-	g.Groom.UIMajor = true
-	f.answers["lead"] = ans(tracker.ResGroomed, g)
-	f.answers["designer"] = ans(tracker.ResDone, &tracker.Output{Report: "ok"})
-
-	r.Running().Slots[tracker.KindIssue] = 2
-	r.ItemWait = 20 * time.Second
-
-	var (
-		mu       sync.Mutex
-		builds   int
-		deadline time.Duration
-		started  = map[string]int{} // slow's builds when the lane's first preview started
-	)
-
-	release := make(chan struct{})
-	free := sync.OnceFunc(func() { close(release) })
-
-	t.Cleanup(func() {
-		free()
-		r.flights.Wait()
-	})
-
-	stub(r).buildPreview = func(bctx context.Context, lane string) error {
-		if lane != Lane(slow) {
-			return nil
-		}
-
-		mu.Lock()
-		builds++
-
-		if d, ok := bctx.Deadline(); ok {
-			deadline = time.Until(d)
-		}
-		mu.Unlock()
-
-		<-release
-
-		return nil
-	}
-	stub(r).preview = func(_ context.Context, lane string, _ bool) (string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-
-		if _, ok := started[lane]; !ok {
-			started[lane] = builds
-		}
-
-		return "Main's page as it is: http://x/patrol\n", nil
-	}
-
-	seen := func(lane string) bool {
-		mu.Lock()
-		defer mu.Unlock()
-
-		_, ok := started[lane]
-
-		return ok
-	}
-
-	tickUntil(t, r, func() bool {
-		ok := seen(Lane(fast))
-
-		mu.Lock()
-		defer mu.Unlock()
-
-		return ok && builds > 0
-	})
-
-	mu.Lock()
-	_, early := started[Lane(slow)]
-	left := deadline
-	mu.Unlock()
-
-	if early {
-		t.Fatal("the slow issue's step started while its preview built")
-	}
-
-	if left <= r.ItemWait || left > r.tun.PreviewBuildTimeout {
-		t.Fatalf("build deadline in %v; want past the item budget %v, within %v", left, r.ItemWait, r.tun.PreviewBuildTimeout)
-	}
-
-	if got := r.PreviewBuilds()[slow]; got != tracker.StepMockup {
-		t.Fatalf("preview builds name %q for the slow issue while it builds, want mockup", got)
-	}
-
-	free()
-	tickUntil(t, r, func() bool { return seen(Lane(slow)) })
-
-	if got, ok := r.PreviewBuilds()[slow]; ok {
-		t.Fatalf("preview builds still name %q after the build", got)
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-
-	if started[Lane(slow)] != 1 {
-		t.Fatalf("%d builds before the slow issue's designer, want 1", started[Lane(slow)])
-	}
-}
-
-// uiIssue files an issue whose groom asks a mockup and design.
-func uiIssue(t *testing.T, r *Runner, f *fakeSessions) int64 {
-	t.Helper()
-
-	id, err := r.t.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	g := groomed("ui/src/a.tsx")
-	g.Groom.UIMajor = true
-	f.answers["lead"] = ans(tracker.ResGroomed, g)
-	f.answers["designer"] = ans(tracker.ResDone, &tracker.Output{Report: "ok"})
-	stub(r).preview = func(context.Context, string, bool) (string, error) { return "Fixture page: http://x/patrol\n", nil }
-
-	return id
-}
-
-func TestPreviewRebuiltForChangedLane(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	id := uiIssue(t, r, f)
-
-	var builds atomic.Int64
-
-	stub(r).buildPreview = func(context.Context, string) error {
-		if builds.Add(1) > 1 {
-			return nil
-		}
-
-		// The lane changes under the first build, so no launch may use it up.
-		return os.WriteFile(filepath.Join(r.Worktree(id), "changed.txt"), []byte("x\n"), 0o600)
-	}
-	stub(r).preview = func(context.Context, string, bool) (string, error) {
-		return fmt.Sprintf("page-of-build=%d\n", builds.Load()), nil
-	}
-
-	ticks(t, r, 6)
-
-	if got := f.prompts["designer"]; len(got) == 0 || !strings.Contains(got[0], "page-of-build=2\n") {
-		t.Fatalf("designer prompts %q, want the first on the second build", got)
-	}
-}
-
-func TestCloseStopsPreviewBuild(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	id := uiIssue(t, r, f)
-	entered := make(chan struct{})
-
-	var inWorktree atomic.Bool
-
-	stub(r).buildPreview = func(ctx context.Context, _ string) error {
-		close(entered)
-		<-ctx.Done()
-
-		_, err := os.Stat(r.Worktree(id))
-		inWorktree.Store(err == nil)
-
-		return context.Cause(ctx)
-	}
-
-	tickUntil(t, r, func() bool {
-		select {
-		case <-entered:
-			return true
-		default:
-			return false
-		}
-	})
-
-	if err := r.Close(t.Context(), id, "not needed"); err != nil {
-		t.Fatal(err)
-	}
-
-	r.flights.Wait()
-
-	if !inWorktree.Load() {
-		t.Fatal("the worktree went before the build ended")
-	}
-
-	if got := problems(t, r, id); len(got) != 0 {
-		t.Fatalf("problems %q after the close", got)
-	}
-
-	if _, err := os.Stat(r.Worktree(id)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("worktree stat = %v, want it gone", err)
-	}
-}
-
-// runUIMajor files an issue whose groom asks a mockup and design and ticks until the designer ran, answering with
-// dump; it returns the designer's prompts and the dirs DumpPreview was asked for.
-func runUIMajor(t *testing.T, dump func(lane, dir string) string) (prompts, dirs []string) {
-	t.Helper()
-
-	r, f, _ := newRunner(t)
-
-	id, err := r.t.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	g := groomed("ui/src/a.tsx")
-	g.Groom.UIMajor = true
-	f.answers["lead"] = ans(tracker.ResGroomed, g)
-	f.answers["designer"] = ans(tracker.ResDone, &tracker.Output{Report: "ok"})
-
-	stub(r).preview = func(context.Context, string, bool) (string, error) { return "Fixture page: http://x/patrol\n", nil }
-	stub(r).dumpPreview = func(context.Context) DumpStart {
-		return func(_ context.Context, lane, dir string) string {
-			if lane != Lane(id) {
-				t.Errorf("dump lane %q, want %q", lane, Lane(id))
-			}
-
-			dirs = append(dirs, dir)
-
-			return dump(lane, dir)
-		}
-	}
-
-	ticks(t, r, 6)
-
-	return f.prompts["designer"], dirs
-}
-
-func TestSlowDumpRunsOutsideTick(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	ids := []int64{uiIssue(t, r, f), uiIssue(t, r, f)}
-	r.Running().Slots[tracker.KindIssue] = 2
-	r.ItemWait = 20 * time.Second
-
-	var (
-		mu      sync.Mutex
-		started = map[string]bool{}
-		dumps   atomic.Int64
-		bounded atomic.Bool
-	)
-
-	release := make(chan struct{})
-	free := sync.OnceFunc(func() { close(release) })
-
-	t.Cleanup(func() {
-		free()
-		r.flights.Wait()
-	})
-
-	stub(r).preview = func(_ context.Context, lane string, _ bool) (string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-
-		started[lane] = true
-
-		return "Fixture page: http://x/patrol\n", nil
-	}
-	stub(r).dumpPreview = func(ctx context.Context) DumpStart {
-		if dumps.Add(1) == 1 {
-			_, ok := ctx.Deadline()
-			bounded.Store(ok)
-
-			<-release
-		}
-
-		return func(_ context.Context, lane, _ string) string { return "Dump page of " + lane + "\n" }
-	}
-
-	seen := func() int {
-		mu.Lock()
-		defer mu.Unlock()
-
-		return len(started)
-	}
-
-	tickUntil(t, r, func() bool { return seen() == 1 })
-
-	// The held dump's issue is the one that has not started.
-	mu.Lock()
-
-	slow := Lane(ids[0])
-	if started[slow] {
-		slow = Lane(ids[1])
-	}
-	mu.Unlock()
-
-	if bounded.Load() {
-		t.Fatal("the item budget bounds the dump")
-	}
-
-	free()
-	tickUntil(t, r, func() bool { return seen() == 2 })
-	r.flights.Wait()
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if !slices.ContainsFunc(f.prompts["designer"], func(p string) bool { return strings.Contains(p, "Dump page of "+slow+"\n") }) {
-		t.Fatalf("no designer prompt carries the held dump's lines: %q", f.prompts["designer"])
-	}
-}
-
-func TestCloseStopsSlowDump(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	id := uiIssue(t, r, f)
-	entered := make(chan struct{})
-
-	var canceled atomic.Bool
-
-	stub(r).dumpPreview = func(ctx context.Context) DumpStart {
-		close(entered)
-		<-ctx.Done()
-		canceled.Store(true)
-
-		return func(context.Context, string, string) string { return "" }
-	}
-
-	tickUntil(t, r, func() bool {
-		select {
-		case <-entered:
-			return true
-		default:
-			return false
-		}
-	})
-
-	if err := r.Close(t.Context(), id, "not needed"); err != nil {
-		t.Fatal(err)
-	}
-
-	r.flights.Wait()
-
-	if !canceled.Load() {
-		t.Fatal("the close left the dump running")
-	}
-
-	if got := problems(t, r, id); len(got) != 0 {
-		t.Fatalf("problems %q after the close", got)
-	}
-}
-
-func TestPreviewServedOutsideTick(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	ids := []int64{uiIssue(t, r, f), uiIssue(t, r, f)}
-	r.Running().Slots[tracker.KindIssue] = 2
-
-	var (
-		mu     sync.Mutex
-		served = map[string]bool{}
-		held   string
-	)
-
-	release := make(chan struct{})
-	free := sync.OnceFunc(func() { close(release) })
-
-	t.Cleanup(func() {
-		free()
-		r.flights.Wait()
-	})
-
-	stub(r).dumpPreview = func(context.Context) DumpStart {
-		return func(_ context.Context, lane, _ string) string { return "Dump page of " + lane + "\n" }
-	}
-	stub(r).preview = func(_ context.Context, lane string, _ bool) (string, error) {
-		mu.Lock()
-
-		first := held == ""
-		if first {
-			held = lane
-		}
-		mu.Unlock()
-
-		if first {
-			<-release
-		}
-
-		mu.Lock()
-		defer mu.Unlock()
-
-		served[lane] = true
-
-		return "Fixture page of " + lane + "\n", nil
-	}
-
-	other := func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-
-		return len(served) == 1
-	}
-
-	tickUntil(t, r, other)
-	tickUntil(t, r, func() bool {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-
-		return len(f.prompts["designer"]) > 0
-	})
-
-	free()
-	r.flights.Wait()
-	ticks(t, r, 4)
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if held != Lane(ids[0]) && held != Lane(ids[1]) {
-		t.Fatalf("held lane %q", held)
-	}
-
-	both := func(p string) bool {
-		page := strings.Index(p, "Fixture page of "+held+"\n")
-
-		return page >= 0 && strings.Index(p, "Dump page of "+held+"\n") > page
-	}
-
-	if !slices.ContainsFunc(f.prompts["designer"], both) {
-		t.Fatalf("no designer prompt carries the held lane's pages: %q", f.prompts["designer"])
-	}
-}
-
-func TestStopEndsServedPreview(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name string
-		// rebuild is the build after the lane changed under the served pages; nil: the lane stays.
-		rebuild func(ctx context.Context) error
-	}{
-		{name: "waiting for the step"},
-		{name: "during a rebuild", rebuild: func(ctx context.Context) error {
-			<-ctx.Done()
-
-			return context.Cause(ctx)
-		}},
-		{name: "after a failed rebuild", rebuild: func(context.Context) error { return errNoAnswer }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			r, f, _ := newRunner(t)
-			id := uiIssue(t, r, f)
-
-			var ended []string
-
-			stub(r).dumpPreview = func(context.Context) DumpStart {
-				return func(_ context.Context, _, dir string) string {
-					put(t, filepath.Join(dir, "dump.json"), "{}")
-
-					return "Dump page\n"
-				}
-			}
-			stub(r).preview = func(context.Context, string, bool) (string, error) { return "Fixture page\n", nil }
-			stub(r).endPreview = func(_ context.Context, lane string, last bool) {
-				ended = append(ended, lane+" "+strconv.FormatBool(last))
-			}
-
-			// The pages are served outside the tick and the step waits for the next one.
-			r.mu.Lock()
-			i, err := r.t.Get(t.Context(), id)
-			noErr(t, err)
-			r.buildAway(t.Context(), &i, tracker.StepDesign, &previewDelay{})
-			r.mu.Unlock()
-			r.flights.Wait()
-
-			dump := filepath.Join(r.dumpDir(id), "dump.json")
-			if _, err = os.Stat(dump); err != nil {
-				t.Fatalf("no dump served: %v", err)
-			}
-
-			ended = nil
-
-			if tc.rebuild != nil {
-				stub(r).buildPreview = func(ctx context.Context, _ string) error { return tc.rebuild(ctx) }
-
-				r.mu.Lock()
-				r.previewDue(t.Context(), &flow.Input{Item: i, Tree: "changed"}, tracker.StepDesign)
-				r.mu.Unlock()
-			}
-
-			noErr(t, r.Close(t.Context(), id, "not needed"))
-			r.flights.Wait()
-
-			if !slices.Equal(ended, []string{Lane(id) + " true"}) {
-				t.Errorf("EndPreview calls %q, want the lane's with last", ended)
-			}
-
-			if _, err = os.Stat(dump); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("the dump stayed: %v", err)
-			}
-		})
-	}
-}
-
-func TestBuildAwayLogsParts(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		outcome string
-		build   error
-		cut     bool
-		parts   string
-	}{
-		{outcome: "ready", parts: "pages 2s, diff 3s, shift 4s"},
-		{outcome: "failed", build: errNoAnswer, parts: "pages 0s, diff 0s, shift 0s"},
-		{outcome: "cut", cut: true, parts: "pages 0s, diff 0s, shift 0s"},
-	} {
-		t.Run(tc.outcome, func(t *testing.T) {
-			t.Parallel()
-
-			r, f, _ := newRunner(t)
-			id := uiIssue(t, r, f)
-
-			var (
-				mu   sync.Mutex
-				said []string
-			)
-
-			stub(r).say = func(format string, args ...any) {
-				mu.Lock()
-				defer mu.Unlock()
-
-				if line := fmt.Sprintf(format, args...); strings.HasPrefix(line, "preview prep") {
-					said = append(said, line)
-				}
-			}
-			stub(r).buildPreview = func(ctx context.Context, _ string) error {
-				if tc.cut {
-					<-ctx.Done()
-
-					return context.Cause(ctx)
-				}
-
-				return tc.build
-			}
-			stub(r).sweep = func(context.Context, string) (Sweep, error) {
-				return Sweep{Pages: 2 * time.Second, Diff: 3 * time.Second, Shift: 4 * time.Second}, errNoAnswer
-			}
-
-			r.mu.Lock()
-			i, err := r.t.Get(t.Context(), id)
-			noErr(t, err)
-			r.buildAway(t.Context(), &i, tracker.StepDesign, &previewDelay{})
-			r.mu.Unlock()
-
-			if tc.cut {
-				r.stopBuild(t.Context(), id)
-			}
-
-			r.flights.Wait()
-
-			mu.Lock()
-			defer mu.Unlock()
-
-			head := fmt.Sprintf("preview prep #%d %s %s:", id, tracker.StepDesign, tc.outcome)
-			if len(said) != 1 || !strings.HasPrefix(said[0], head) || !strings.Contains(said[0], tc.parts) {
-				t.Errorf("preparation lines %q, want one %q with %q", said, head, tc.parts)
-			}
-
-			db, err := storetest.Open(t, r.paths)
-			noErr(t, err)
-
-			events, err := journal.List(t.Context(), db, &journal.Query{Item: id, Kinds: []string{tracker.EventPrepared}})
-			noErr(t, err)
-
-			got := make([]string, 0, len(events))
-			for k := range events {
-				got = append(got, string(events[k].Payload))
-			}
-
-			want := fmt.Sprintf(`{"outcome":%q,"step":%q}`, tc.outcome, tracker.StepDesign)
-			if !slices.Equal(got, []string{want}) {
-				t.Errorf("preparation events %q of #%d, want %s", got, id, want)
-			}
-		})
-	}
-}
-
-func TestPreviewDueSkipsConflictedMockup(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	i, err := r.t.Get(t.Context(), uiIssue(t, r, f))
-	noErr(t, err)
-
-	var built atomic.Int32
-
-	stub(r).buildPreview = func(context.Context, string) error {
-		built.Add(1)
-
-		return nil
-	}
-
-	due := func(conflict ...string) bool {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-
-		return r.previewDue(t.Context(), &flow.Input{Item: i, Conflict: conflict}, tracker.StepMockup)
-	}
-
-	conflicted := due("ui/src/a.tsx")
-
-	r.flights.Wait()
-
-	if conflicted || built.Load() != 0 {
-		t.Errorf("conflicted lane: due %v, %d builds, want none", conflicted, built.Load())
-	}
-
-	clean := due()
-
-	r.flights.Wait()
-
-	if !clean || built.Load() != 1 {
-		t.Errorf("clean lane: due %v, %d builds, want one", clean, built.Load())
-	}
-}
-
-func TestDesignStepNamesDumpPage(t *testing.T) {
-	t.Parallel()
-
-	prompts, dirs := runUIMajor(t, func(_, dir string) string { return "Dump page: http://d/patrol (dump: " + dir + "/dump.json)\n" })
-
-	if len(prompts) == 0 || len(dirs) != len(prompts) {
-		t.Fatalf("%d designer prompts for %d dumps", len(prompts), len(dirs))
-	}
-
-	for k, p := range prompts {
-		fixture, dump := strings.Index(p, "Fixture page: http://x/patrol"), strings.Index(p, "Dump page: http://d/patrol (dump: "+dirs[k])
-
-		if fixture < 0 || dump < fixture {
-			t.Errorf("prompt %d lacks the dump lines after the fixture ones: %s", k, p)
-		}
-
-		if !strings.Contains(dirs[k], filepath.Join("issues", "dumps", "i")) {
-			t.Errorf("dump dir %q is not the lane's dump dir", dirs[k])
-		}
-	}
-}
-
-func TestDumpFailureKeepsStep(t *testing.T) {
-	t.Parallel()
-
-	prompts, _ := runUIMajor(t, func(_, _ string) string { return "No dump page: patrol is not running; walk the fixture page only.\n" })
-
-	if len(prompts) == 0 {
-		t.Fatal("the designer step did not start")
-	}
-
-	for _, p := range prompts {
-		if !strings.Contains(p, "No dump page: ") || !strings.Contains(p, "Fixture page: http://x/patrol") {
-			t.Errorf("prompt lacks the failure line or the fixture page: %s", p)
-		}
-	}
-}
-
-func TestFailedPreviewStopsMainWhenAlone(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	ctx := t.Context()
-
-	id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "a"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	g := groomed("ui/src/a.tsx")
-	g.Groom.UIMajor = true
-	f.answers["lead"] = ans(tracker.ResGroomed, g)
-
-	var got []string
-
-	stub(r).preview = func(context.Context, string, bool) (string, error) { return "", tracker.ErrInvalid }
-	stub(r).endPreview = func(_ context.Context, lane string, last bool) { got = append(got, lane+" "+strconv.FormatBool(last)) }
-
-	ticks(t, r, 6)
-
-	if len(got) == 0 || got[0] != Lane(id)+" true" {
-		t.Fatalf("EndPreview calls %q, want the lane's with last", got)
-	}
-}
-
-// brokenPreview counts a runner's failing preview on a frozen clock: tries, failures and the errors logged for them.
-type brokenPreview struct {
-	now, attempts, fails, errs atomic.Int64
-	fixed                      atomic.Bool
-}
-
-// breakPreview makes the preview's build or start, as failing says, fail until fixed.
-func breakPreview(r *Runner, failing string) *brokenPreview {
-	p := &brokenPreview{}
-	p.now.Store(time.Now().UnixNano())
-
-	r.Clock = func() time.Time { return time.Unix(0, p.now.Load()) }
-	stub(r).errSink = func(_ context.Context, key string, _ int64, _, _ string, _ ...any) {
-		if key == "runner-advance" {
-			p.errs.Add(1)
-		}
-	}
-
-	try := func(at string) error {
-		if at != failing {
-			return nil
-		}
-
-		p.attempts.Add(1)
-
-		if p.fixed.Load() {
-			return nil
-		}
-
-		p.fails.Add(1)
-
-		return errNoAnswer
-	}
-	stub(r).buildPreview = func(context.Context, string) error { return try("build") }
-	stub(r).preview = func(context.Context, string, bool) (string, error) {
-		return "Fixture page: http://x/patrol\n", try("start")
-	}
-
-	return p
-}
-
-// ticksAway ticks eight times, waiting out each tick's flights.
-func ticksAway(t *testing.T, r *Runner) {
-	t.Helper()
-
-	for range 8 {
-		r.Tick(t.Context())
-		r.flights.Wait()
-	}
-}
-
-func TestFailedPreviewWaitsBeforeRetry(t *testing.T) {
-	t.Parallel()
-
-	for _, failing := range []string{"build", "start"} {
-		t.Run(failing, func(t *testing.T) {
-			t.Parallel()
-
-			r, f, _ := newRunner(t)
-			id := uiIssue(t, r, f)
-			p := breakPreview(r, failing)
-
-			expect := func(when string, want int64) {
-				t.Helper()
-
-				ticksAway(t, r)
-
-				if p.attempts.Load() != want || p.errs.Load() != p.fails.Load() {
-					t.Fatalf("%s: %d attempts, %d errors for %d failures; want %d attempts",
-						when, p.attempts.Load(), p.errs.Load(), p.fails.Load(), want)
-				}
-			}
-			pass := func(d time.Duration) { p.now.Add(int64(d)) }
-
-			expect("frozen clock", 1)
-
-			if got := problems(t, r, id); !slices.ContainsFunc(got, func(p string) bool { return strings.HasPrefix(p, "preview: ") }) {
-				t.Fatalf("problems %q, want the preview's", got)
-			}
-
-			if r.flaggedProblem(id) == "" || slices.Contains(r.Holders, id) {
-				t.Fatalf("flagged %q, holders %v; want the problem to stand and no slot", r.flaggedProblem(id), r.Holders)
-			}
-
-			pass(previewRetryFirst)
-			expect("first pause over", 2)
-			pass(previewRetryFirst)
-			expect("within the doubled pause", 2)
-			pass(previewRetryFirst)
-			expect("doubled pause over", 3)
-
-			noErr(t, r.t.Retry(t.Context(), id, tracker.RoleSteward, r.previewDelays[id].step, "", 0))
-			expect("retry", 4)
-
-			key := r.previewDelays[id]
-			for range 8 {
-				r.delayPreview(id, &key)
-			}
-
-			if got := r.previewDelays[id].wait; got != previewRetryMax {
-				t.Fatalf("pause %v, want the cap %v", got, previewRetryMax)
-			}
-
-			put(t, filepath.Join(r.Worktree(id), "changed.txt"), "x\n")
-			r.dropLane(id)
-			expect("changed lane", 5)
-
-			p.fixed.Store(true)
-			pass(previewRetryMax)
-			ticksAway(t, r)
-
-			if !slices.Contains(f.ran, "designer") || len(r.previewDelays) != 0 {
-				t.Fatalf("ran %v, delays %v; want the step started and no delay", f.ran, r.previewDelays)
-			}
-		})
-	}
-}
-
-func TestDesignStepEndPathsEndPreview(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name string
-		end  func(ctx context.Context, r *Runner, i *tracker.Item) error
-		want []string
-	}{
-		{"failed launch", func(ctx context.Context, r *Runner, i *tracker.Item) error {
-			return r.start(ctx, i, &flow.Decision{Step: tracker.StepDesign, Role: tracker.RoleDesigner})
-		}, []string{"true"}},
-		{"failed rerun", func(ctx context.Context, r *Runner, i *tracker.Item) error {
-			st, err := r.t.StartStep(ctx, i.ID, tracker.StepDesign, tracker.RoleDesigner, tracker.Tier{Model: "m"})
-			if err != nil {
-				return err
-			}
-
-			return r.Rerun(ctx, &st, "after a patrol restart", r.settleHooks())
-		}, []string{"false", "true"}},
-		{"new attempt", func(ctx context.Context, r *Runner, i *tracker.Item) error {
-			st, err := r.t.StartStep(ctx, i.ID, tracker.StepDesign, tracker.RoleDesigner, tracker.Tier{Model: "m"})
-			if err != nil {
-				return err
-			}
-
-			st.Attempt = i.Attempt - 1
-			if !r.Stale(ctx, &st, r.settleHooks()) {
-				return tracker.ErrInvalid
-			}
-
-			return errNoAnswer
-		}, []string{"true"}},
-	} {
-		r, f, _ := newRunner(t)
-		ctx := t.Context()
-		f.detachErr = errNoAnswer
-
-		id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "a"})
-		noErr(t, err)
-
-		for _, state := range []tracker.State{tracker.StateGroomed, tracker.StateWorking} {
-			noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, state, tracker.Waiting{}))
-		}
-
-		i, err := r.t.Get(ctx, id)
-		noErr(t, err)
-
-		var got []string
-
-		stub(r).preview = func(context.Context, string, bool) (string, error) { return "", nil }
-		stub(r).endPreview = func(_ context.Context, _ string, last bool) { got = append(got, strconv.FormatBool(last)) }
-
-		if err := tc.end(ctx, r, &i); !errors.Is(err, errNoAnswer) {
-			t.Errorf("%s: err %v", tc.name, err)
-		}
-
-		if !slices.Equal(got, tc.want) {
-			t.Errorf("%s: EndPreview last %q, want %q", tc.name, got, tc.want)
-		}
-	}
-}
-
-func TestEndPreviewLastOnly(t *testing.T) {
-	t.Parallel()
-
-	r, _, _ := newRunner(t)
-	ctx := t.Context()
-
-	steps := make([]tracker.Step, 0, 2)
-
-	for _, title := range []string{"a", "b"} {
-		id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: title})
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for _, state := range []tracker.State{tracker.StateGroomed, tracker.StateWorking} {
-			if err = r.t.SetState(ctx, id, tracker.RolePatrol, state, tracker.Waiting{}); err != nil {
-				t.Fatal(err)
-			}
-		}
-
-		st, err := r.t.StartStep(ctx, id, tracker.StepDesign, tracker.RoleDesigner, tracker.Tier{Model: "m"})
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		steps = append(steps, st)
-	}
-
-	var got []string
-
-	stub(r).endPreview = func(_ context.Context, lane string, last bool) { got = append(got, lane+" "+strconv.FormatBool(last)) }
-
-	for k := range steps {
-		_, err := r.t.EndStep(ctx, steps[k].ID, &tracker.End{Result: tracker.ResClean})
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		r.stopPreview(ctx, &steps[k])
-	}
-
-	// A build before another issue's design step sweeps main's page, so main's stays up until it ends.
-	r.building[99] = &previewRun{step: tracker.StepDesign}
-	r.stopPreview(ctx, &steps[1])
-	delete(r.building, 99)
-
-	// So do a mockup's build and served pages waiting for their step.
-	r.building[99] = &previewRun{step: tracker.StepMockup}
-	r.stopPreview(ctx, &steps[1])
-	delete(r.building, 99)
-
-	r.served[99] = servedPreview{step: tracker.StepDesign}
-	r.stopPreview(ctx, &steps[1])
-	delete(r.served, 99)
-
-	kept := Lane(steps[1].Item) + " false"
-
-	want := []string{Lane(steps[0].Item) + " false", Lane(steps[1].Item) + " true", kept, kept, kept}
-	if !slices.Equal(got, want) {
-		t.Fatalf("EndPreview calls %q, want %q", got, want)
-	}
-}
-
-func TestStopPreviewRemovesDump(t *testing.T) {
-	t.Parallel()
-
-	r, _, _ := newRunner(t)
-	ctx := t.Context()
-
-	for i, tc := range []struct {
-		name    string
-		step    string
-		preview bool
-		want    bool
-	}{
-		{"design", tracker.StepDesign, true, false},
-		{"mockup", tracker.StepMockup, true, false},
-		{"no callback", tracker.StepDesign, false, false},
-		{"code", tracker.StepCode, true, true},
-	} {
-		st := &tracker.Step{ID: int64(i) + 100, Item: 1, Step: tc.step, Role: tracker.RoleDesigner}
-
-		dir := r.runDir(st)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-
-		dump, shot := filepath.Join(dir, "dump.json"), filepath.Join(dir, "shot.png")
-		lane := filepath.Join(r.dumpDir(st.Item), "dump.json")
-		noErr(t, os.MkdirAll(filepath.Dir(lane), 0o755))
-
-		for _, f := range []string{dump, shot, lane} {
-			if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-
-		stub(r).endPreview = nil
-		if tc.preview {
-			stub(r).endPreview = func(context.Context, string, bool) {}
-		}
-
-		r.stopPreview(ctx, st)
-
-		if _, err := os.Stat(dump); (err == nil) != tc.want {
-			t.Errorf("%s: dump kept %v, want %v", tc.name, err == nil, tc.want)
-		}
-
-		if _, err := os.Stat(lane); (err == nil) != tc.want {
-			t.Errorf("%s: lane dump kept %v, want %v", tc.name, err == nil, tc.want)
-		}
-
-		if _, err := os.Stat(shot); err != nil {
-			t.Errorf("%s: shot gone: %v", tc.name, err)
-		}
 	}
 }
 
@@ -8450,12 +6555,24 @@ func TestSyncProposedKeepsLocalOutOfTheLane(t *testing.T) {
 func TestSyncLaneHoldsASiteName(t *testing.T) {
 	t.Parallel()
 
-	for name, site := range map[string][]string{"listed": {".gitlab-ci.yml"}, "unlisted": nil} {
+	for name, c := range map[string]struct {
+		site          []string
+		noRule, syncs bool
+	}{
+		"listed":   {site: []string{".gitlab-ci.yml"}, syncs: true},
+		"unlisted": {},
+		"no rule":  {noRule: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			r, _, _ := newRunner(t)
-			r.protected = site
+			r.laneHeld = func(rel string) bool { return tracker.Protected(rel) || slices.Contains(c.site, rel) }
+
+			if c.noRule {
+				r.laneHeld = nil
+			}
+
 			ctx := t.Context()
 
 			noErr(t, r.createWorktree(ctx, &tracker.Item{ID: 7}))
@@ -8465,7 +6582,7 @@ func TestSyncLaneHoldsASiteName(t *testing.T) {
 			noErr(t, err)
 
 			err = r.syncProposed(ctx, 7)
-			if site == nil {
+			if !c.syncs {
 				if !errors.Is(err, tracker.ErrInvalid) {
 					t.Fatalf("an unlisted name synced: %v", err)
 				}
@@ -10061,428 +8178,6 @@ func wantLandHeld(t *testing.T, r *Runner, id int64, when string) {
 	}
 }
 
-// landAskedBesideBusy runs an issue with a protected file to its Land ask, then fills the one issue slot with another
-// issue's running coder; it returns the asking issue, the busy one and the ask.
-func landAskedBesideBusy(t *testing.T) (r *Runner, root string, id, busy, ask int64) {
-	t.Helper()
-
-	r, f, root := newRunner(t)
-	ctx := t.Context()
-
-	id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "agent rule"})
-	noErr(t, err)
-
-	f.answers["lead"] = ans(tracker.ResGroomed, groomed(".claude/agents/coder.md"))
-	f.answers["coder"] = func(string) (answer, func()) {
-		return answer{Result: tracker.ResDone, Subject: "Tell the coder its worktree"},
-			func() { proposeLane(t, r, id, ".claude/agents/coder.md", "rule\n") }
-	}
-
-	ticks(t, r, 8)
-
-	asks, err := r.t.Asks(ctx, id)
-	if err != nil || len(asks) != 1 || stateOf(t, r, id) != tracker.StateAsking {
-		t.Fatalf("asks %v %v, want the Land ask", asks, err)
-	}
-
-	r.Running().Slots[tracker.KindIssue] = 1
-	f.live = true
-	stub(r).aliveFn = func(*session.Session) bool { return true }
-	f.answers["coder"] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
-
-	busy = groomedIssue(t, r)
-	b, err := r.t.Get(ctx, busy)
-	noErr(t, err)
-	noErr(t, r.Take(ctx, &b))
-	ticks(t, r, 1)
-
-	if n := strings.Count(strings.Join(f.ran, " "), "coder"); n != 2 {
-		t.Fatalf("ran %v, want the busy issue's coder running", f.ran)
-	}
-
-	return r, root, id, busy, asks[0].ID
-}
-
-func TestLandTakesNoSeat(t *testing.T) {
-	t.Parallel()
-
-	r, root, id, busy, ask := landAskedBesideBusy(t)
-	ctx := t.Context()
-
-	var seen [][]int64
-
-	stub(r).landCheck = func(cctx context.Context, _ int64, _ string) error {
-		list, err := r.t.List(cctx, openItems())
-		noErr(t, err)
-
-		seen = append(seen, r.workingIDs(cctx, list))
-
-		return nil
-	}
-
-	_, err := r.t.Answer(ctx, ask, "Land", "")
-	noErr(t, err)
-
-	if i, gerr := r.t.Get(ctx, id); gerr != nil || i.State != tracker.StateWorking || i.Waiting != (tracker.Waiting{}) {
-		t.Fatalf("answered #%d: %+v %v, want working at once", id, i, gerr)
-	}
-
-	ticks(t, r, 2)
-
-	if got := git(t, root, "show", "main:.claude/agents/coder.md"); got != "rule" || stateOf(t, r, id) != tracker.StateDone {
-		t.Fatalf("main %q, #%d %s; want it landed with the slot full", got, id, stateOf(t, r, id))
-	}
-
-	if len(seen) == 0 || slices.ContainsFunc(seen, func(ids []int64) bool { return !slices.Equal(ids, []int64{busy}) }) {
-		t.Fatalf("issues holding a slot during the land %v, want only #%d", seen, busy)
-	}
-}
-
-func TestLandStaleChecksWaitsForSeat(t *testing.T) {
-	t.Parallel()
-
-	r, _, id, busy, ask := landAskedBesideBusy(t)
-	ctx := t.Context()
-
-	var seen [][]int64
-
-	r.checks.Exec = func(cctx context.Context, _ string, _ []string, _ io.Writer) (int, error) {
-		list, err := r.t.List(cctx, openItems())
-		noErr(t, err)
-
-		seen = append(seen, r.workingIDs(cctx, list))
-
-		return 0, nil
-	}
-
-	_, err := r.t.Answer(ctx, ask, "Land", "")
-	noErr(t, err)
-	unqueue(t, r, id) // the land path's checks take no slot
-
-	ticks(t, r, 2)
-
-	wantSlotsWithin(t, r)
-
-	if _, _, waiting := r.Slots(tracker.KindIssue); len(seen) != 0 || r.NextSteps()[id] != tracker.StepChecks ||
-		!slices.Contains(waiting, id) {
-		t.Fatalf("checks ran %v, next %v, waiting %v; want #%d's rerun waiting with no step open", seen, r.NextSteps(), waiting, id)
-	}
-
-	queued := groomedIssue(t, r)
-
-	noErr(t, r.t.SetState(ctx, busy, tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
-	ticks(t, r, 1)
-
-	if len(seen) != 1 || !slices.Contains(seen[0], id) || stateOf(t, r, queued) != tracker.StateGroomed {
-		t.Fatalf("holders during the checks %v, #%d %s; want #%d's rerun in the freed slot before the pick",
-			seen, queued, stateOf(t, r, queued), id)
-	}
-
-	ticks(t, r, 1)
-
-	steps, err := r.t.Steps(ctx, id, 0)
-	noErr(t, err)
-
-	checks := slices.DeleteFunc(steps, func(s tracker.Step) bool {
-		return s.Step != tracker.StepChecks || s.Result != tracker.ResPassed || s.Output.Quick
-	})
-	if len(checks) != 1 || stateOf(t, r, id) == tracker.StateDone {
-		t.Fatalf("passed checks %d, #%d %s; want one full run and the land held for its approval", len(checks), id, stateOf(t, r, id))
-	}
-}
-
-// landMovedBesideBusy answers Land on an issue beside another issue's running coder in the one slot, after main moved a
-// build file, so the land rebases and its checks rerun.
-func landMovedBesideBusy(t *testing.T) (r *Runner, root string, id, busy int64, seen *landSeen) {
-	t.Helper()
-
-	r, root, id, busy, ask := landAskedBesideBusy(t)
-	ctx := t.Context()
-
-	got := &landSeen{}
-
-	r.checks.Exec = func(cctx context.Context, _ string, _ []string, _ io.Writer) (int, error) {
-		list, err := r.t.List(cctx, openItems())
-		noErr(t, err)
-
-		got.holders = append(got.holders, r.workingIDs(cctx, list))
-
-		r.mu.Lock()
-		got.inWork = append(got.inWork, r.issuesInWork(cctx, list))
-		r.mu.Unlock()
-
-		return 0, nil
-	}
-
-	_, err := r.t.Answer(ctx, ask, "Land", "")
-	noErr(t, err)
-
-	put(t, filepath.Join(root, "Makefile"), "other:\n")
-	git(t, root, "add", "-A")
-	git(t, root, "commit", "-q", "-m", "user commit")
-
-	return r, root, id, busy, got
-}
-
-// landSeen is what each check command of a land's rerun saw: the issues holding a slot and the count of issues in work.
-type landSeen struct {
-	holders [][]int64
-	inWork  []int
-}
-
-// wantSlotsWithin fails when the issue pool counts more busy slots or holders than its limit.
-func wantSlotsWithin(t *testing.T, r *Runner) {
-	t.Helper()
-
-	if limit, busy, _ := r.Slots(tracker.KindIssue); busy > limit || len(r.SlotHolders()) > busy {
-		t.Fatalf("issue slots %d/%d, holders %v; want busy within the limit", busy, limit, r.SlotHolders())
-	}
-}
-
-func TestLandRecheckHoldsSlot(t *testing.T) {
-	t.Parallel()
-
-	t.Run("in a slot", landRecheckInSlot)
-	t.Run("outside the limits", landRecheckOutside)
-}
-
-func landRecheckOutside(t *testing.T) {
-	t.Parallel()
-
-	r, root, id, busy, seen := landMovedBesideBusy(t)
-
-	for range 3 {
-		ticks(t, r, 1)
-		wantSlotsWithin(t, r)
-	}
-
-	if len(seen.holders) == 0 || slices.ContainsFunc(seen.holders, func(ids []int64) bool { return !slices.Equal(ids, []int64{busy}) }) {
-		t.Fatalf("issues holding a slot during the rerun %v, want only the busy #%d beside #%d", seen.holders, busy, id)
-	}
-
-	if !slices.Equal(slices.Compact(seen.inWork), []int{1}) {
-		t.Fatalf("issues in work during the rerun of #%d %v, want the busy #%d alone", id, seen.inWork, busy)
-	}
-
-	if got := git(t, root, "show", "main:.claude/agents/coder.md"); got != "rule" || stateOf(t, r, id) != tracker.StateDone {
-		t.Fatalf("main %q, #%d %s; want it landed after the rerun", got, id, stateOf(t, r, id))
-	}
-
-	if stateOf(t, r, busy) != tracker.StateWorking {
-		t.Fatalf("busy #%d %s, want it working through the land", busy, stateOf(t, r, busy))
-	}
-}
-
-// wantRerunSeen fails unless every check of the rerun saw id holding a slot and counted in work.
-func wantRerunSeen(t *testing.T, seen *landSeen, id int64) {
-	t.Helper()
-
-	if len(seen.holders) == 0 || slices.ContainsFunc(seen.holders, func(ids []int64) bool { return !slices.Contains(ids, id) }) {
-		t.Fatalf("issues holding a slot during the rerun %v, want #%d among them", seen.holders, id)
-	}
-
-	if !slices.Equal(slices.Compact(seen.inWork), []int{1}) {
-		t.Fatalf("issues in work during the rerun %v, want the rerun counted", seen.inWork)
-	}
-}
-
-func landRecheckInSlot(t *testing.T) {
-	t.Parallel()
-
-	r, root, id, busy, seen := landMovedBesideBusy(t)
-	ctx := t.Context()
-	r.Levels().Steps[queue.StepLand] = queue.Step{}
-
-	for range 3 {
-		ticks(t, r, 1)
-		wantSlotsWithin(t, r)
-	}
-
-	if len(seen.holders) != 0 || r.NextSteps()[id] != tracker.StepChecks || !r.land.OnPath(id) {
-		t.Fatalf("checks ran %v, next %v, on the land path %t; want the rerun on the moved main waiting for the busy slot",
-			seen.holders, r.NextSteps(), r.land.OnPath(id))
-	}
-
-	noErr(t, r.t.SetState(ctx, busy, tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
-
-	for range 3 {
-		ticks(t, r, 1)
-		wantSlotsWithin(t, r)
-	}
-
-	wantRerunSeen(t, seen, id)
-
-	if got := git(t, root, "show", "main:.claude/agents/coder.md"); got != "rule" || stateOf(t, r, id) != tracker.StateDone {
-		t.Fatalf("main %q, #%d %s; want it landed after the rerun", got, id, stateOf(t, r, id))
-	}
-}
-
-func TestOneLandPathAtATime(t *testing.T) {
-	t.Parallel()
-
-	r, _, root := newRunner(t)
-	ctx := t.Context()
-	first, second := takeLane(t, r), takeLane(t, r)
-	commitLane(t, r, second, "docs/two.md")
-
-	in := func(id int64) *flow.Input {
-		i, err := r.t.Get(ctx, id)
-		noErr(t, err)
-
-		return &flow.Input{Item: i}
-	}
-
-	r.land.Hold(first)
-
-	if kind := landAwayOf(ctx, r, in(second), &flow.Decision{Kind: flow.Land}); kind != flow.Hold || r.landing[second] {
-		t.Fatalf("second land %q, landing %t; want it held while #%d is on the land path", kind, r.landing[second], first)
-	}
-
-	r.land.Keep(in(first), &flow.Decision{Kind: flow.Launch, Step: tracker.StepCode})
-
-	var during bool
-
-	stub(r).landCheck = func(context.Context, int64, string) error {
-		during = r.land.Queued(first)
-
-		return nil
-	}
-
-	if kind := landAwayOf(ctx, r, withChecks(t, r, in(second)), &flow.Decision{Kind: flow.Land}); kind != flow.Land {
-		t.Fatalf("second land %q once #%d left the land path, want it landing", kind, first)
-	}
-
-	r.flights.Wait()
-
-	if !during || r.land.Queued(first) || stateOf(t, r, second) != tracker.StateDone {
-		t.Fatalf("first held during the land %t, after %t, #%d %s; want the ticket held until #%d landed",
-			during, r.land.Queued(first), second, stateOf(t, r, second), second)
-	}
-
-	if got := git(t, root, "show", "main:docs/two.md"); got != "docs/two.md" {
-		t.Fatalf("main docs/two.md %q", got)
-	}
-}
-
-// slotOrder is one issue slot held by a running coder and, waiting for it, an issue on the land path, an issue in work
-// back from a hold, a new issue, a groomed one and main's warm run.
-type slotOrder struct {
-	r                               *Runner
-	f                               *fakeSessions
-	busy, land, back, fresh, queued int64
-}
-
-func slotOrderRunner(t *testing.T) *slotOrder {
-	t.Helper()
-
-	r, f, ids := liveRunner(t, 1, 1)
-	o := &slotOrder{r: r, f: f, busy: ids[0]}
-	f.answers[tracker.RoleLead] = ans(tracker.ResGroomed, groomed("docs/a.md"))
-
-	ticks(t, r, 2)
-
-	if got := launchedFor(f, o.busy); !slices.Equal(got, []string{tracker.RoleCoder}) {
-		t.Fatalf("busy #%d launched %v, want its coder", o.busy, got)
-	}
-
-	o.land, o.back = takeLane(t, r), takeLane(t, r)
-
-	r.toldMu.Lock()
-	r.land.Seam().Path[o.land], r.unseated[o.land], r.unseated[o.back] = true, true, true
-	r.toldMu.Unlock()
-
-	o.fresh, o.queued = fileIssue(t, r), groomedIssue(t, r)
-
-	put(t, filepath.Join(r.paths.Root, "Makefile"), "check-app:\n")
-	r.checks.QueueWarm(false)
-
-	return o
-}
-
-func TestFreeSlotOrder(t *testing.T) {
-	t.Parallel()
-
-	o := slotOrderRunner(t)
-	r, f, busy, lander, back, fresh, queued := o.r, o.f, o.busy, o.land, o.back, o.fresh, o.queued
-	ctx := t.Context()
-
-	next := func(closed int64, want string) {
-		t.Helper()
-
-		noErr(t, r.t.SetState(ctx, closed, tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
-		ticks(t, r, 1)
-		wantSlotsWithin(t, r)
-
-		got := map[string]bool{"land": len(launchedFor(f, lander)) > 0, "back": len(launchedFor(f, back)) > 0}
-		order := []string{"land", "back"}
-		at := slices.Index(order, want)
-
-		for k, step := range order {
-			if got[step] != (k <= at) {
-				t.Fatalf("after #%d freed its slot: %v; want the slot to go to %s", closed, got, want)
-			}
-		}
-	}
-
-	ticks(t, r, 1)
-
-	if len(launchedFor(f, lander)) != 0 || len(launchedFor(f, back)) != 0 {
-		t.Fatal("a step that takes a slot started while the one slot was busy")
-	}
-
-	if triageOf(t, r, fresh) == "" || r.checks.Due() || stateOf(t, r, queued) != tracker.StateGroomed {
-		t.Fatalf("triage %q, warm due %v, #%d %s; want the triage and the warm run outside the slot and no take into the busy one",
-			triageOf(t, r, fresh), r.checks.Due(), queued, stateOf(t, r, queued))
-	}
-
-	next(busy, "land")
-	next(lander, "back")
-}
-
-func TestBusyNeverExceedsParallel(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := liveRunner(t, 2, 3)
-	ctx := t.Context()
-	f.answers["lead"] = ans(tracker.ResGroomed, groomed("docs/a.md"))
-
-	for range 2 {
-		fileIssue(t, r)
-	}
-
-	put(t, filepath.Join(r.paths.Root, "Makefile"), "check-app:\n")
-	r.checks.QueueWarm(false)
-
-	for tick := range 10 {
-		ticks(t, r, 1)
-		wantSlotsWithin(t, r)
-
-		open, err := r.t.OpenSteps(ctx)
-		noErr(t, err)
-
-		list, err := r.t.List(ctx, openItems())
-		noErr(t, err)
-
-		running := 0
-
-		for k := range list {
-			if list[k].Kind == tracker.KindIssue && slices.ContainsFunc(open, func(s tracker.Step) bool {
-				return s.Item == list[k].ID && r.lvl().TakesSlot(s.Step)
-			}) {
-				running++
-			}
-		}
-
-		if running > 2 {
-			t.Fatalf("tick %d: %d issues run a step that takes a slot, want at most 2", tick, running)
-		}
-
-		if holders := r.SlotHolders(); len(holders) > 0 && tick%2 == 1 {
-			noErr(t, r.t.SetState(ctx, holders[0], tracker.RolePatrol, tracker.StateWontfix, tracker.Waiting{}))
-		}
-	}
-}
-
 func TestRunsALocalOnlyIssueToTheLocalRepo(t *testing.T) {
 	t.Parallel()
 
@@ -10772,7 +8467,7 @@ func TestStewardRegroomRerunsCodeOnStaleUnmet(t *testing.T) {
 	}
 
 	next := groomed("app/a.go")
-	next.Groom.DoneWhen = []string{"works anew"}
+	next.Groom.DoneWhen = []tracker.DoneLine{{Text: "works anew", By: tracker.ByCode}}
 	f.answers["lead"] = ans(tracker.ResGroomed, next)
 	f.answers["coder"] = coder("package a // c\n")
 
@@ -10801,7 +8496,7 @@ func TestStewardRegroomRerunsBlockedCode(t *testing.T) {
 	id, tells := blockedIssue(t, r, f)
 
 	next := groomed("docs/a.md")
-	next.Groom.DoneWhen = []string{"works anew"}
+	next.Groom.DoneWhen = []tracker.DoneLine{{Text: "works anew", By: tracker.ByCode}}
 	f.answers["lead"] = ans(tracker.ResGroomed, next)
 	f.answers["coder"] = func(string) (answer, func()) {
 		return answer{Result: tracker.ResDone, Subject: "Fix docs", Lines: []string{"docs read right"}},
@@ -11019,6 +8714,88 @@ func TestTickClearsAwaitsBuild(t *testing.T) {
 			}
 		})
 	}
+}
+
+// fileReads counts the reads of an issue's plain files, which only a full pass makes.
+type fileReads struct {
+	Proposals
+
+	n int
+}
+
+func (f *fileReads) Files(ctx context.Context, issue int64, target proposal.Target) ([]proposal.File, error) {
+	f.n++
+
+	return f.Proposals.Files(ctx, issue, target)
+}
+
+func TestLandedHoldSkipsFullRead(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := t.Context()
+
+	reads := &fileReads{Proposals: r.proposals}
+	r.SetProposals(reads)
+
+	asks := []tracker.StepAsk{{Text: "run it", Bind: tracker.BindAfterLand}}
+
+	var askErr error
+
+	stub(r).stepAsks = func(context.Context, int64) ([]tracker.StepAsk, error) {
+		err := askErr
+		askErr = nil
+
+		return asks, err
+	}
+	built := false
+	stub(r).builtFn = func(context.Context, *tracker.Item) bool { return built }
+
+	id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo"})
+	noErr(t, err)
+	noErr(t, r.t.PutGroom(ctx, id, tracker.RoleLead, groomed("docs/b.md").Groom))
+	noErr(t, r.t.SetLevel(ctx, id, tracker.RoleSteward, "breakage", ""))
+	noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
+	noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tracker.StateLanded, tracker.Waiting{}))
+
+	advance := func(want int, state tracker.State, reason string) {
+		t.Helper()
+
+		i, gerr := r.t.Get(ctx, id)
+		noErr(t, gerr)
+		r.advanceOne(ctx, &i, true)
+
+		i, gerr = r.t.Get(ctx, id)
+		noErr(t, gerr)
+
+		d, _, derr := r.t.Decision(ctx, id)
+		noErr(t, derr)
+
+		if reads.n != want || i.State != state || !strings.Contains(d.Reason, reason) {
+			t.Fatalf("%d full reads, %s, %q; want %d, %s, %q", reads.n, i.State, d.Reason, want, state, reason)
+		}
+	}
+
+	advance(1, tracker.StateLanded, "run it")
+	advance(1, tracker.StateLanded, "run it")
+
+	askErr = errors.New("asks unread")
+
+	advance(1, tracker.StateLanded, "asks unread")
+	advance(2, tracker.StateLanded, "run it")
+
+	asks[0].Text = "check it"
+
+	advance(3, tracker.StateLanded, "check it")
+
+	asks = nil
+
+	advance(4, tracker.StateLanded, flow.ReasonAwaitsBuild)
+	advance(4, tracker.StateLanded, flow.ReasonAwaitsBuild)
+
+	built = true
+
+	advance(5, tracker.StateDone, "")
 }
 
 func TestLandCallsMainChangedAfterClose(t *testing.T) {
@@ -11484,7 +9261,7 @@ func groupBug(t *testing.T, r *Runner, file string) int64 {
 
 	id := fileBug(t, r, "small")
 	noErr(t, r.t.PutGroom(t.Context(), id, tracker.RoleLead, &tracker.Groom{
-		Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"first works", "second works"},
+		Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "first works"}, {Text: "second works"}},
 		Fix: []tracker.Fix{{Path: file, Change: "edit it"}}, NotDoing: []string{"extras"},
 		Tests: []contract.Test{{Name: "TestIt", Covers: "the case"}},
 	}))
@@ -11499,7 +9276,7 @@ func TestManualMergeCard(t *testing.T) {
 	ctx := t.Context()
 	into, source := fileBug(t, r, "keep"), fileBug(t, r, "small")
 	noErr(t, r.t.PutGroom(ctx, source, tracker.RoleLead, &tracker.Groom{
-		Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"it works"},
+		Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "it works", By: tracker.ByTest, Test: "TestIt"}},
 		Fix: []tracker.Fix{{Path: "a.go", Change: "edit it"}}, NotDoing: []string{"extras"},
 		Tests: []contract.Test{{Name: "TestIt", Covers: "the case"}}, Asks: []string{"which name?"},
 		StepAsks: []tracker.StepAsk{{Text: "settled check", Bind: tracker.BindAfterLand}},
@@ -11553,7 +9330,7 @@ func TestManualMergeCard(t *testing.T) {
 	body := merged[0].Body
 
 	for _, want := range []string{
-		"done_when:\n- it works", "fix:\n- a.go: edit it", "tests:\n- TestIt: the case", "not_doing:\n- extras",
+		"done_when:\n- it works [test `TestIt`]", "fix:\n- a.go: edit it", "tests:\n- TestIt: the case", "not_doing:\n- extras",
 		"asks:\n- which name?",
 		"step_asks:\n- after:land: from the groom\n  command: make it\n  dir: /d\n  delay: 24h\n- before:code: from the plan\n",
 		"answers:\n- which name?\n  answer: call it merge", "approvals:\n- before:code:keeper",
@@ -14538,251 +12315,6 @@ func TestAcceptRefusals(t *testing.T) {
 	}
 }
 
-func TestAcceptWithBusySlots(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	ctx := t.Context()
-
-	declineChildren(f)
-
-	busy := takeLane(t, r)
-	_, err := r.t.StartStep(ctx, busy, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
-	noErr(t, err)
-
-	f.live = true
-	stub(r).aliveFn = func(*session.Session) bool { return true }
-	r.Running().Slots[tracker.KindIssue] = 1
-
-	id := reviewedLane(t, r, 1)
-	noErr(t, r.Accept(ctx, id, tracker.AuthorUser, "", 0))
-	ticks(t, r, 1)
-
-	if got := launchedFor(f, id); len(got) != 0 || len(asksOf(t, r, id)) != 1 {
-		t.Fatalf("with every slot busy: launched %v, asks %d; want the Land question", got, len(asksOf(t, r, id)))
-	}
-}
-
-func TestAheadOfQueue(t *testing.T) {
-	t.Parallel()
-
-	r, f, _ := newRunner(t)
-	ctx := t.Context()
-
-	declineChildren(f)
-
-	runs := countChecks(r)
-	r.Running().Slots[tracker.KindIssue] = 1
-
-	f.live = true
-	f.answers[tracker.RoleCoder] = ans(tracker.ResDone, &tracker.Output{Subject: "Fix"})
-	stub(r).aliveFn = func(*session.Session) bool { return true }
-
-	earlier := takenIssue(t, r)
-	accepted := reviewedLane(t, r, 1)
-	noErr(t, r.Accept(ctx, accepted, tracker.AuthorUser, "", 0))
-	put(t, filepath.Join(r.Worktree(accepted), "docs", "a.md"), "c\n")
-
-	ticks(t, r, 1)
-
-	if got := launchedFor(f, earlier); !slices.Contains(got, tracker.RoleCoder) || runs[r.Worktree(accepted)] != 0 {
-		t.Fatalf("launched %v for the earlier take #%d, %d checks of the accepted #%d; want the slot to the earlier take",
-			got, earlier, runs[r.Worktree(accepted)], accepted)
-	}
-}
-
-// A tick whose context expired keeps the id order and makes no Ahead query, so it records no runner-tick error.
-func TestAheadFirstSkipsExpiredCtx(t *testing.T) {
-	t.Parallel()
-
-	r, _, _ := newRunner(t)
-
-	var errs int
-
-	stub(r).errSink = func(context.Context, string, int64, string, string, ...any) { errs++ }
-
-	older, resumed := takeLane(t, r), takeLane(t, r)
-
-	noErr(t, r.t.SetState(t.Context(), resumed, tracker.AuthorUser, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"}))
-	noErr(t, r.t.SetState(t.Context(), resumed, tracker.AuthorUser, tracker.StateGroomed, tracker.Waiting{}))
-
-	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
-	defer cancel()
-
-	list := []tracker.Item{{ID: older, Kind: tracker.KindIssue}, {ID: resumed, Kind: tracker.KindIssue}}
-
-	got, resumedIDs := r.aheadFirst(ctx, list)
-
-	if got[0].ID != older || got[1].ID != resumed || resumedIDs != nil || errs != 0 {
-		t.Errorf("aheadFirst: order %v, resumed %v, errors %d; want id order, no resumed, no error", got, resumedIDs, errs)
-	}
-}
-
-func TestResumedIssueIsTakenFirst(t *testing.T) {
-	t.Parallel()
-
-	r, _, _ := newRunner(t)
-	ctx := t.Context()
-
-	r.Running().Slots[tracker.KindIssue] = 1
-
-	older := groomedIssue(t, r)
-	resumed := groomedIssue(t, r)
-
-	noErr(t, r.t.SetState(ctx, older, tracker.RolePatrol, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"}))
-	noErr(t, r.t.SetState(ctx, older, tracker.RolePatrol, tracker.StateGroomed, tracker.Waiting{}))
-	noErr(t, r.t.SetState(ctx, resumed, tracker.AuthorUser, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"}))
-	noErr(t, r.t.SetState(ctx, resumed, tracker.AuthorUser, tracker.StateGroomed, tracker.Waiting{}))
-
-	ticks(t, r, 1)
-
-	wantState(t, r, resumed, tracker.StateWorking)
-	wantState(t, r, older, tracker.StateGroomed)
-}
-
-func TestResumedHoldsTheQueue(t *testing.T) {
-	t.Parallel()
-
-	r, _, _ := newRunner(t)
-	ctx := t.Context()
-	r.Running().Slots[tracker.KindIssue] = 2 // a slot for the queued one beside the resumed one
-
-	resumed := takeLane(t, r)
-	noErr(t, r.t.SetState(ctx, resumed, tracker.AuthorUser, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"}))
-	noErr(t, r.t.SetState(ctx, resumed, tracker.AuthorUser, tracker.StateGroomed, tracker.Waiting{}))
-
-	i, err := r.t.Get(ctx, resumed)
-	noErr(t, err)
-	noErr(t, r.Take(ctx, &i))
-	comment(t, r, resumed, tracker.AuthorUser, "wait for me", 0)
-
-	queued := takeLane(t, r)
-	noErr(t, r.t.SetState(ctx, queued, tracker.RolePatrol, tracker.StateGroomed, tracker.Waiting{}))
-	noErr(t, r.t.SetState(ctx, queued, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
-	noErr(t, r.t.SetState(ctx, queued, tracker.RolePatrol, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"}))
-	noErr(t, r.t.SetState(ctx, queued, tracker.RolePatrol, tracker.StateGroomed, tracker.Waiting{}))
-
-	stub(r).leaderBusy = func(context.Context, string) bool { return true }
-	ticks(t, r, 1)
-
-	wantState(t, r, queued, tracker.StateGroomed)
-
-	stub(r).leaderBusy = func(context.Context, string) bool { return false }
-	ticks(t, r, 1)
-
-	wantState(t, r, queued, tracker.StateWorking)
-}
-
-// slowLane blocks each worktree add of r until release is closed; started gets its branch.
-func slowLane(r *Runner) (started chan string, release chan struct{}) {
-	started, release = make(chan string, 4), make(chan struct{})
-	add := r.addLane
-	r.addLane = func(ctx context.Context, repoDir, dir string, k checkout.Kind, branch, start string) error {
-		started <- branch
-
-		<-release
-
-		return add(ctx, repoDir, dir, k, branch, start)
-	}
-
-	return started, release
-}
-
-func TestIssueTakeOffLock(t *testing.T) {
-	t.Parallel()
-
-	r, _, ids := groomedRunner(t, 2)
-	r.Running().Slots[tracker.KindIssue] = 1
-	started, release := slowLane(r)
-
-	r.Tick(hostCtx(t, r))
-	<-started
-	r.Tick(hostCtx(t, r))
-
-	if len(started) != 0 {
-		t.Errorf("%d more worktree adds while the one slot is being taken", len(started))
-	}
-
-	close(release)
-	r.flights.Wait()
-
-	if got := workingIDs(t, r, ids); !slices.Equal(got, ids[:1]) {
-		t.Errorf("working %v, want #%d alone", got, ids[0])
-	}
-
-	list, err := r.t.List(t.Context(), openItems())
-	noErr(t, err)
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if p := r.slotHolders(t.Context(), list); !p.holds(ids[0]) {
-		t.Errorf("slot holders %v, want #%d", p.ids, ids[0])
-	}
-}
-
-func TestIssueTakeDroppedMidway(t *testing.T) {
-	t.Parallel()
-
-	for name, tc := range map[string]struct {
-		from, to tracker.State
-		was, now tracker.Waiting
-		kept     bool
-	}{
-		"closed": {from: tracker.StateGroomed, to: tracker.StateWontfix},
-		"waits for another reason": {
-			from: tracker.StateWaiting, to: tracker.StateWaiting, kept: true,
-			was: tracker.Waiting{Reason: tracker.WaitSlot}, now: tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"},
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			r, _, ids := groomedRunner(t, 1)
-			ctx, id := t.Context(), ids[0]
-
-			if tc.from != tracker.StateGroomed {
-				noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tc.from, tc.was))
-			}
-
-			started, release := slowLane(r)
-
-			r.Tick(hostCtx(t, r))
-			<-started
-			noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tc.to, tc.now))
-			close(release)
-			r.flights.Wait()
-
-			wantState(t, r, id, tc.to)
-
-			if _, err := os.Stat(r.Worktree(id)); (err == nil) != tc.kept {
-				t.Errorf("worktree kept %t, want %t", err == nil, tc.kept)
-			}
-		})
-	}
-}
-
-func TestResumeTakesOffLock(t *testing.T) {
-	t.Parallel()
-
-	r, _, ids := groomedRunner(t, 1)
-	ctx, id := t.Context(), ids[0]
-	started, release := slowLane(r)
-
-	noErr(t, r.t.SetState(ctx, id, tracker.AuthorUser, tracker.StateWaiting, tracker.Waiting{Reason: tracker.WaitUserAction, Ref: "x"}))
-	noErr(t, r.Resume(ctx, id))
-	<-started
-	r.Tick(hostCtx(t, r))
-	close(release)
-	r.flights.Wait()
-
-	wantState(t, r, id, tracker.StateWorking)
-
-	if !r.unseated[id] {
-		t.Error("the resumed issue holds a slot before a step")
-	}
-}
-
 func TestCapAsksTheUserAndAcceptReachesTheQuestion(t *testing.T) {
 	t.Parallel()
 
@@ -17310,7 +14842,6 @@ func TestRestampKeepsVerdictsAndLand(t *testing.T) {
 
 		in := &flow.Input{Item: item, Steps: steps, Asks: asks, GateReplay: &tracker.GateReplay{}}
 		noErr(t, r.treeFrom(ctx, in, r.readLane))
-		in.Approved, in.Carried = r.approvedOf(ctx, in)
 
 		return in
 	}
@@ -17324,7 +14855,7 @@ func TestRestampKeepsVerdictsAndLand(t *testing.T) {
 	code.Output.DesignLines = []string{"the page"}
 	steps := append(make([]tracker.Step, 0, 5), code, ended(5, tracker.StepChecks, tracker.ResPassed),
 		ended(6, tracker.StepDesign, tracker.ResClean), ended(7, tracker.StepReview, tracker.ResClean))
-	answered := landOn(1, 7, 100, "")
+	answered := landOn(1, 7, 100)
 
 	if _, err := r.land.Commit(ctx, id, "Add a migration", laneChecks(t, r, id)); !errors.Is(err, ErrMoved) {
 		t.Fatalf("land %v, want ErrMoved", err)
@@ -17829,31 +15360,6 @@ func TestLaneGitCallsPerStep(t *testing.T) {
 
 		if got > limit {
 			t.Errorf("tick %d ran %d git calls, want at most %d", tick+1, got, limit)
-		}
-	}
-}
-
-func TestAddPrompt(t *testing.T) {
-	t.Parallel()
-
-	for _, c := range []struct {
-		name string
-		d    flow.Decision
-		want []string
-	}{
-		{"plan", flow.Decision{Step: tracker.StepPlan, Add: []string{"a.go", "b.go"}}, []string{"plan's `files`", "a.go, b.go"}},
-		{"groom", flow.Decision{Step: tracker.StepGroom, Add: []string{"a.go"}}, []string{"groom's `fix`", "a.go"}},
-		{"none", flow.Decision{Step: tracker.StepPlan}, nil},
-	} {
-		got := addPrompt(&c.d)
-		if len(c.want) == 0 && got != "" {
-			t.Errorf("%s: %q, want empty", c.name, got)
-		}
-
-		for _, w := range c.want {
-			if !strings.Contains(got, w) {
-				t.Errorf("%s: %q lacks %q", c.name, got, w)
-			}
 		}
 	}
 }

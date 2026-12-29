@@ -30,18 +30,18 @@ var addedMigration = regexp.MustCompile(`(?m)^diff --git \S*?` + regexp.QuoteMet
 	`(\d{14}_[a-z0-9_]+)\.sql \S+\nnew file mode `)
 
 // stampless is patch with the stamp of each migration it adds replaced wherever its stem occurs.
-func stampless(patch string) string {
-	added := addedMigration.FindAllStringSubmatch(patch, -1)
-	if len(added) == 0 {
-		return patch
-	}
+func stampless(patch string) string { return stampReplacer(patch).Replace(patch) }
 
+// stampReplacer replaces the stamp of each migration patch adds wherever its stem occurs.
+func stampReplacer(patch string) *strings.Replacer {
+	added := addedMigration.FindAllStringSubmatch(patch, -1)
 	stems := make([]string, 0, len(added)+len(added)) // old, new, …
+
 	for _, m := range added {
 		stems = append(stems, m[1], "STAMP"+m[1][len(stampLayout):])
 	}
 
-	return strings.NewReplacer(stems...).Replace(patch)
+	return strings.NewReplacer(stems...)
 }
 
 // moveTexts word a clean move onto main: its event, the files after it and the comment a rename adds.

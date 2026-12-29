@@ -1,77 +1,151 @@
 {
-  "app": [],
-  "autorebase": [
-    "tasks"
-  ],
-  "bus": [
-    "events"
-  ],
-  "claude": [],
-  "cmux": [],
-  "db": [],
-  "deps": [],
-  "docker": [],
-  "errors": [],
-  "events": [],
-  "gitlab": [
-    "work-net"
-  ],
-  "issues": [
-    "net",
-    "claude",
-    "store"
-  ],
-  "jira": [
-    "os",
-    "net"
-  ],
-  "kind": [
-    "docker"
-  ],
-  "machine": [],
-  "net": [],
-  "os": [],
-  "page": [
-    "cmux"
-  ],
-  "pins": [
-    "page"
-  ],
-  "plugins": [
-    "os",
-    "net"
-  ],
-  "prompts": [],
-  "remote": [
-    "page"
-  ],
-  "repositories": [],
-  "reviews": [
-    "os",
-    "claude",
-    "gitlab",
-    "store"
-  ],
-  "roadmap": [],
-  "rollouts": [
-    "os",
-    "work-net"
-  ],
-  "security": [],
-  "sessions": [],
-  "store": [],
-  "tasks": [
-    "claude",
-    "jira",
-    "gitlab",
-    "rollouts",
-    "store"
-  ],
-  "team": [],
-  "usage": [
-    "claude"
-  ],
-  "work-net": [
-    "net"
-  ]
+  "app": {
+    "needs": [],
+    "class": "core"
+  },
+  "autorebase": {
+    "needs": [
+      "tasks"
+    ]
+  },
+  "bus": {
+    "needs": [
+      "events"
+    ],
+    "class": "core"
+  },
+  "claude": {
+    "needs": []
+  },
+  "cmux": {
+    "needs": []
+  },
+  "db": {
+    "needs": []
+  },
+  "deps": {
+    "needs": []
+  },
+  "docker": {
+    "needs": []
+  },
+  "errors": {
+    "needs": [],
+    "class": "core"
+  },
+  "events": {
+    "needs": [],
+    "class": "core"
+  },
+  "gitlab": {
+    "needs": [
+      "work-net"
+    ]
+  },
+  "issues": {
+    "needs": [
+      "net",
+      "claude",
+      "store"
+    ]
+  },
+  "jira": {
+    "needs": [
+      "os",
+      "net"
+    ]
+  },
+  "kind": {
+    "needs": [
+      "docker"
+    ]
+  },
+  "machine": {
+    "needs": []
+  },
+  "net": {
+    "needs": []
+  },
+  "os": {
+    "needs": []
+  },
+  "page": {
+    "needs": [
+      "cmux"
+    ],
+    "class": "core"
+  },
+  "pins": {
+    "needs": [
+      "page"
+    ]
+  },
+  "plugins": {
+    "needs": [
+      "os",
+      "net"
+    ]
+  },
+  "prompts": {
+    "needs": []
+  },
+  "remote": {
+    "needs": [
+      "page"
+    ]
+  },
+  "repositories": {
+    "needs": []
+  },
+  "reviews": {
+    "needs": [
+      "os",
+      "claude",
+      "gitlab",
+      "store"
+    ]
+  },
+  "roadmap": {
+    "needs": []
+  },
+  "rollouts": {
+    "needs": [
+      "os",
+      "work-net"
+    ]
+  },
+  "security": {
+    "needs": []
+  },
+  "sessions": {
+    "needs": [],
+    "class": "core"
+  },
+  "store": {
+    "needs": [],
+    "class": "core"
+  },
+  "tasks": {
+    "needs": [
+      "claude",
+      "jira",
+      "gitlab",
+      "rollouts",
+      "store"
+    ]
+  },
+  "team": {
+    "needs": [],
+    "class": "core"
+  },
+  "usage": {
+    "needs": [
+      "claude"
+    ]
+  },
+  "work-net": {
+    "needs": [
+      "net"
+    ]
+  }
 }

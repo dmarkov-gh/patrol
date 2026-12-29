@@ -23,6 +23,7 @@ func (r *Runner) decide(ctx context.Context, i *tracker.Item, free bool) (*flow.
 		return in, reading, nil
 	}
 
+	in.PageFailed = r.pageFailed(in)
 	fresh := r.takeLandFresh(i.ID)
 	d := flow.Next(in)
 	f := r.final(ctx, in, &d, free)

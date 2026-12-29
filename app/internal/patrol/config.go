@@ -28,6 +28,7 @@ import (
 	"patrol/internal/expert"
 	"patrol/internal/features"
 	"patrol/internal/flow"
+	"patrol/internal/issueflow"
 	"patrol/internal/leader"
 	"patrol/internal/localfeatures"
 	"patrol/internal/queue"
@@ -58,6 +59,7 @@ type (
 		Manifest      *features.Manifest
 
 		caches string // the caches root of the disk classes, set by ReadConfig only so tests measure none
+		sample bool   // set by ReadSampleConfig: no local factory is asked
 	}
 
 	// Builtin is tuning.yml and the checks feature packages declare: the knobs, and the checks config.yml's rows override by name.
@@ -121,7 +123,8 @@ type (
 		LocalGitTimeout      time.Duration   `yaml:"local_git_timeout"     doc:"how long one git call on the live local repo may run"`
 		FullOutputBytes      int             `yaml:"full_output_bytes"     doc:"the bytes of a failed check's whole output that are saved"`
 		LocalPatchCap        int             `yaml:"local_patch_cap"       doc:"the bytes of the local/ patch a review prompt carries"`
-		LimitGrace           time.Duration   `yaml:"limit_grace"           doc:"how long a step whose rejected limit names no reset time is held"`
+		LayoutRules          []string        `yaml:"layout_rules" doc:"title, target, fade, row, separator: sent to the coder, not only noted"`
+		LimitGrace           time.Duration   `yaml:"limit_grace"         doc:"how long a step whose rejected limit names no reset time is held"`
 		WatchLongRun         time.Duration   `yaml:"watch_long_run"        doc:"how long a step may run before the task watch calls it long"`
 		EmptyKeep            time.Duration   `yaml:"empty_keep"            doc:"how long a task dir stays empty before it is dropped"`
 		RefreshTimeout       time.Duration   `yaml:"refresh_timeout"       doc:"how long one refresh command of a repo's worktree may run"`
@@ -303,6 +306,15 @@ func NewConfig(man *features.Manifest, outer ...features.Module) *Config {
 
 // ReadConfig reads patrol's sections of p, reporting every refused one at once; outer are the modules declared outside the core.
 func ReadConfig(p config.Parser, man *features.Manifest, outer ...features.Module) (*Config, error) {
+	return readConfig(p, man, false, outer)
+}
+
+// ReadSampleConfig is ReadConfig for a sample site: its local rows carry no options, so no local factory is asked.
+func ReadSampleConfig(p config.Parser, man *features.Manifest, outer ...features.Module) (*Config, error) {
+	return readConfig(p, man, true, outer)
+}
+
+func readConfig(p config.Parser, man *features.Manifest, sample bool, outer []features.Module) (*Config, error) {
 	var (
 		errs  [5]error
 		am    = session.DefaultAgents()
@@ -348,7 +360,7 @@ func ReadConfig(p config.Parser, man *features.Manifest, outer ...features.Modul
 	}
 
 	c := Config{Tuning: *secs.Tuning(), Features: feats, LocalFeatures: secs.locals, Jobs: jobs, Agents: am, Release: *rel,
-		Sessions: *ses, Leaders: *ld, Experts: *ex, Flow: *fl, Issues: *iss, UI: *ui, Areas: areas, Outer: outer, Manifest: man}
+		Sessions: *ses, Leaders: *ld, Experts: *ex, Flow: *fl, Issues: *iss, UI: *ui, Areas: areas, Outer: outer, Manifest: man, sample: sample}
 
 	if home, herr := os.UserHomeDir(); herr == nil {
 		c.caches = filepath.Join(home, "Library", "Caches")
@@ -485,7 +497,7 @@ func (c *Config) Initialize() error {
 func (c *Config) Validate() error {
 	for _, check := range []func() error{c.validateJobs, c.validateLeaders, c.validateAreas, c.validateRequired,
 		c.validateWaits, c.validateDiskClasses, c.validateDiskFree, c.validateStoreKeys, c.validateMachineLimits, c.validateFeatures,
-		c.validateLocalFeatures, c.validateHuntModel} {
+		c.validateLocalFeatures, c.validateHuntModel, c.validateLayoutRules} {
 		if err := check(); err != nil {
 			return err
 		}
@@ -682,6 +694,10 @@ func (c *Config) validateLocalFeatures() error {
 		return fmt.Errorf("%w: %w", ErrConfig, err)
 	}
 
+	if c.sample {
+		return nil
+	}
+
 	factories := localfeatures.Registered()
 
 	for i := range c.LocalFeatures {
@@ -808,6 +824,16 @@ func (c *Config) validateStoreKeys() error {
 func (c *Config) validateHuntModel() error {
 	if !slices.Contains(tracker.Models(), c.HuntModel) {
 		return fmt.Errorf("%w: errors.hunt_model %q must be one of %s", ErrConfig, c.HuntModel, strings.Join(tracker.Models(), ", "))
+	}
+
+	return nil
+}
+
+func (c *Config) validateLayoutRules() error {
+	for _, rule := range c.LayoutRules {
+		if !slices.Contains(issueflow.LayoutRules(), rule) {
+			return fmt.Errorf("%w: issues.layout_rules %q must be one of %s", ErrConfig, rule, strings.Join(issueflow.LayoutRules(), ", "))
+		}
 	}
 
 	return nil

@@ -11,7 +11,11 @@ import (
 	"patrol/internal/tracker"
 )
 
-const judgedTree = "t1"
+const (
+	judgedTree = "t1"
+	// second is an approver beside the deputy, which no rule names.
+	second = "second"
+)
 
 // landOf is a passed land ask of the changed paths, each read as an edited text unless files names it.
 func landOf(paths []string, files ...File) *Facts {
@@ -31,6 +35,11 @@ func with(f *Facts, set func(*Facts)) *Facts {
 	set(f)
 
 	return f
+}
+
+// tapped is a plain land with the tap reason.
+func tapped(kind string) *Facts {
+	return with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Tap = []flow.Reason{{Kind: kind}} })
 }
 
 func ask(kind, action string) *Facts {
@@ -61,38 +70,44 @@ func TestDecide(t *testing.T) {
 		"a step's question":              {ask(AskQuestion, tracker.ActReply), 2, []string{Steward}},
 		"a mockup":                       {ask(flow.AskMockup, tracker.ActApprove), 3, []string{Self}},
 		"a mockup's Rework":              {ask(flow.AskMockup, tracker.ActReply), 3, []string{Self}},
-		"the round cap":                  {ask(flow.AskCap, tracker.ActContinue), 3, []string{Sage}},
-		"a stuck issue":                  {ask(AskStuck, tracker.ActReply), 3, []string{Sage}},
+		"the round cap":                  {ask(flow.AskCap, tracker.ActContinue), 3, []string{Self}},
+		"a stuck issue":                  {ask(AskStuck, tracker.ActReply), 3, []string{Self}},
 		"a plain land":                   {landOf([]string{"ui/src/a.ts", "docs/a.md"}), 1, nil},
 		"a read of os.Args":              {landOf([]string{args.Path}, args), 1, nil},
-		"a removed feature's land":       {with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Tap = []flow.Reason{{Kind: flow.ReasonRemoved}} }), 1, nil},
-		"a reload's land":                {with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Tap = []flow.Reason{{Kind: flow.ReasonReload}} }), 1, nil},
-		"scripts":                        {landOf([]string{"scripts/jobs/a/b.py"}), 2, []string{Guard}},
-		"the store":                      {landOf([]string{"app/internal/store/store.go"}), 2, []string{Guard}},
-		"the Makefile":                   {landOf([]string{"Makefile"}), 2, []string{Guard}},
-		"a GNUmakefile":                  {landOf([]string{"GNUmakefile"}), 2, []string{Guard}},
-		"the test runner's module":       {landOf([]string{"tools/go.mod"}), 2, []string{Guard}},
-		"the TestMain helper":            {landOf([]string{"app/internal/repotest/repotest.go"}), 2, []string{Guard}},
-		"the choice of checks":           {landOf([]string{"app/internal/issueflow/checks/checks.go"}), 2, []string{Guard}},
-		"the worker brief":               {landOf([]string{tracker.WorkerBrief}), 2, []string{Guard}},
-		"CLAUDE.md":                      {landOf([]string{"CLAUDE.md"}), 2, []string{Guard}},
-		"a prompt":                       {landOf([]string{".claude/agents/coder.md"}), 2, []string{Guard}},
-		"a migration":                    {landOf([]string{mode.Path}, mode), 2, []string{Guard}},
-		"the flow":                       {landOf([]string{"app/internal/flow/state.go"}), 2, []string{Sage}},
-		"scripts and the flow":           {landOf([]string{"scripts/a", "app/internal/flow/state.go"}), 2, []string{Guard, Sage}},
-		"a guarded land's Rework":        {with(landOf([]string{"scripts/a"}), func(f *Facts) { f.Action = tracker.ActReply }), 2, []string{Guard}},
-		"a disputed design":              {with(landOf([]string{"ui/src/a.ts"}), func(f *Facts) { f.Disputed = true }), 3, []string{Sage}},
+		"a removed feature's land":       {tapped(flow.ReasonRemoved), 1, nil},
+		"a reload's land":                {tapped(flow.ReasonReload), 1, nil},
+		"a Land after a Rework":          {with(landOf([]string{"scripts/a"}), func(f *Facts) { f.Reworked = true }), 2, []string{Self}},
+		"scripts":                        {landOf([]string{"scripts/jobs/a/b.py"}), 2, []string{Self}},
+		"the store":                      {landOf([]string{"app/internal/store/store.go"}), 2, []string{Self}},
+		"the Makefile":                   {landOf([]string{"Makefile"}), 2, []string{Self}},
+		"a GNUmakefile":                  {landOf([]string{"GNUmakefile"}), 2, []string{Self}},
+		"the test runner's module":       {landOf([]string{"tools/go.mod"}), 2, []string{Self}},
+		"the TestMain helper":            {landOf([]string{"app/internal/repotest/repotest.go"}), 2, []string{Self}},
+		"the choice of checks":           {landOf([]string{"app/internal/issueflow/checks/checks.go"}), 2, []string{Self}},
+		"the worker brief":               {landOf([]string{tracker.WorkerBrief}), 2, []string{Self}},
+		"the plan check":                 {landOf([]string{"app/internal/contract/plan.go"}), 2, []string{Self}},
+		"the review floor":               {landOf([]string{"app/internal/tracker/scope.go"}), 2, []string{Self}},
+		"the example settings":           {landOf([]string{"local.example/claude/settings.json"}), 2, []string{Self}},
+		"an unasked removal":             {tapped(flow.ReasonUnasked), 2, []string{Self}},
+		"accepted findings":              {tapped(flow.ReasonAccepted), 2, []string{Self}},
+		"unmet lines":                    {tapped(flow.ReasonUnmet), 2, []string{Self}},
+		"a migration":                    {landOf([]string{mode.Path}, mode), 2, []string{Self}},
+		"the flow":                       {landOf([]string{"app/internal/flow/state.go"}), 2, []string{Self}},
+		"scripts and the flow":           {landOf([]string{"scripts/a", "app/internal/flow/state.go"}), 2, []string{Self}},
+		"scripts and a right":            {landOf([]string{"app/internal/flow/decide.go", "scripts/a"}), 3, []string{Self}},
+		"a judged land's Rework":         {with(landOf([]string{"scripts/a"}), func(f *Facts) { f.Action = tracker.ActReply }), 2, []string{Self}},
+		"a disputed design":              {with(landOf([]string{"ui/src/a.ts"}), func(f *Facts) { f.Disputed = true }), 3, []string{Self}},
 		"a diff at both limits":          {with(landOf([]string{"ui/src/a.ts"}), func(f *Facts) { f.Big = Big(BigLines, BigFiles) }), 1, nil},
-		"a line over":                    {with(landOf([]string{"ui/src/a.ts"}), func(f *Facts) { f.Big = Big(BigLines+1, 1) }), 2, []string{Sage}},
-		"a file over":                    {with(landOf([]string{"ui/src/a.ts"}), func(f *Facts) { f.Big = Big(1, BigFiles+1) }), 2, []string{Sage}},
+		"a line over":                    {with(landOf([]string{"ui/src/a.ts"}), func(f *Facts) { f.Big = Big(BigLines+1, 1) }), 2, []string{Self}},
+		"a file over":                    {with(landOf([]string{"ui/src/a.ts"}), func(f *Facts) { f.Big = Big(1, BigFiles+1) }), 2, []string{Self}},
 		"a test beside the pins":         {landOf([]string{"app/internal/patrol/x_internal_test.go"}), 1, nil},
 		"a test that reads an exit code": {landOf([]string{ran.Path}, ran), 1, nil},
-		"a step's prompt":                {landOf([]string{"app/internal/issueflow/prompt.go"}), 2, []string{Guard}},
-		"the area checks":                {landOf([]string{"app/internal/area/check.go"}), 2, []string{Guard}},
-		"the architecture doc":           {landOf([]string{"docs/Architecture.md"}), 2, []string{Guard}},
-		"an instruction's states":        {landOf([]string{"app/internal/instruction/instruction.go"}), 2, []string{Guard}},
-		"an instruction's readers":       {landOf([]string{"app/internal/instruction/target.go"}), 2, []string{Guard}},
-		"an agent's own approval":        {with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Approvals = []tracker.Approval{{Bind: tracker.BindBeforeLand, By: Guard}} }), 1, nil},
+		"a step's prompt":                {landOf([]string{"app/internal/issueflow/prompt.go"}), 2, []string{Self}},
+		"the area checks":                {landOf([]string{"app/internal/area/check.go"}), 2, []string{Self}},
+		"the architecture doc":           {landOf([]string{"docs/Architecture.md"}), 2, []string{Self}},
+		"an instruction's states":        {landOf([]string{"app/internal/instruction/instruction.go"}), 2, []string{Self}},
+		"an instruction's readers":       {landOf([]string{"app/internal/instruction/target.go"}), 2, []string{Self}},
+		"an agent's own approval":        {with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Approvals = []tracker.Approval{{Bind: tracker.BindBeforeLand, By: Self}} }), 1, nil},
 		"the user's other approval":      {with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Approvals = []tracker.Approval{{Bind: "before:code", By: tracker.ApproveUser}} }), 1, nil},
 	} {
 		r := Decide(c.facts)
@@ -100,14 +115,24 @@ func TestDecide(t *testing.T) {
 			t.Errorf("%s: level %d by %v (%s), want %d by %v", name, r.Level, r.By, r.Why, c.level, c.by)
 		}
 	}
+
+	// The paths of rights off the short list.
+	for _, p := range []string{
+		"app/internal/flow/decide.go", "app/internal/flow/issue.go", "app/internal/cli/sys.go", "app/internal/cli/item.go",
+		"app/internal/cli/hook.go", "app/internal/tracker/talk.go", "app/internal/web/routes.go", "app/internal/remote/remote.go",
+		"app/internal/db/check.go", "app/internal/session/instructions.go", "app/internal/patrol/stepsettings.go",
+		"local.example/claude/worker.json", "app/features/issues/who_internal_test.go", "app/internal/rightpins/rights_internal_test.go",
+		"app/internal/patrol/deputy_level_internal_test.go", "app/internal/session/rights_internal_test.go",
+	} {
+		if r := Decide(landOf([]string{"docs/a.md", p})); r.Level != levelRights || !slices.Equal(r.By, []string{Self}) {
+			t.Errorf("%s: level %d by %v (%s), want the deputy at level 3", p, r.Level, r.By, r.Why)
+		}
+	}
 }
 
 func TestDecideLeavesToTheUser(t *testing.T) {
 	t.Parallel()
 
-	tap := func(kind string) *Facts {
-		return with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Tap = []flow.Reason{{Kind: kind}} })
-	}
 	plain := func(p string) *Facts { return with(landOf(nil), func(f *Facts) { f.Plain = []string{p} }) }
 	own := func(bind string) []tracker.Approval { return []tracker.Approval{{Bind: bind, By: tracker.ApproveUser}} }
 	link := File{Path: "docs/a.md", Link: true}
@@ -134,46 +159,40 @@ func TestDecideLeavesToTheUser(t *testing.T) {
 		"no change":                 landOf(nil),
 		"no tree":                   with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Tree = "" }),
 		"unpassed checks":           with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Passed = false }),
-		"a gate replay":             tap(flow.ReasonGateReplay),
-		"an unasked removal":        tap(flow.ReasonUnasked),
-		"unmet lines":               tap(flow.ReasonUnmet),
-		"accepted findings":         tap(flow.ReasonAccepted),
-		"an unknown tap reason":     tap("new-reason"),
-		"a link":                    landOf([]string{"docs/a.md"}, link),
-		"a TestMain beside a pin":   landOf([]string{pin}, pinMain),
-		"a pin's file not read":     with(landOf([]string{pin}), func(f *Facts) { f.Files = nil }),
-		"a prompt not read":         with(landOf([]string{"CLAUDE.md"}), func(f *Facts) { f.Files = nil }),
-		"a file outside git":        plain("/etc/hosts"),
-		"a config.yml proposal":     plain("config.yml"),
-		"CI":                        landOf([]string{".github/workflows/a.yml"}),
-		"a git hook":                landOf([]string{".githooks/pre-commit"}),
-		"a local script":            landOf([]string{"local/bin/db"}),
-		"the review floor":          landOf([]string{"app/internal/tracker/scope.go"}),
+		"an empty tree":             with(landOf([]string{"docs/a.md"}), func(f *Facts) { f.Tree = tracker.TreeEmpty }),
+		"a second Rework": with(landOf([]string{"scripts/a"}), func(f *Facts) {
+			f.Action, f.Reworked = tracker.ActReply, true
+		}),
+		"a gate replay":            tapped(flow.ReasonGateReplay),
+		"a feature that starts on": tapped(flow.ReasonFeatureOn),
+		"a changed default":        tapped(flow.ReasonDefaults),
+		"a dropped approved file":  tapped(flow.ReasonDropped),
+		"the issue's own tap":      tapped(flow.ReasonLandTap),
+		"an unknown tap reason":    tapped("new-reason"),
+		"an unasked removal of the gate replay": with(tapped(flow.ReasonUnasked), func(f *Facts) {
+			f.Tap = append(f.Tap, flow.Reason{Kind: flow.ReasonGateReplay})
+		}),
+		"a link":                  landOf([]string{"docs/a.md"}, link),
+		"a TestMain beside a pin": landOf([]string{pin}, pinMain),
+		"a pin's file not read":   with(landOf([]string{pin}), func(f *Facts) { f.Files = nil }),
+		"a file outside git":      plain("/etc/hosts"),
+		"a config.yml proposal":   plain("config.yml"),
+		"CI":                      landOf([]string{".github/workflows/a.yml"}),
+		"a git hook":              landOf([]string{".githooks/pre-commit"}),
+		"a local script":          landOf([]string{"local/bin/db"}),
 	}
 
 	for _, p := range []string{
-		// Worker settings and MCP lists.
-		".claude/worker/settings.json", "local/claude/worker.json", "local.example/claude/worker.json",
-		".mcp.json", "local/claude/mcp.json", "local.example/claude/mcp.json", "tools/.mcp.json", "config.yml",
-		// What tells the user from a session or stores an answer.
-		"app/internal/cli/item.go", "app/internal/cli/proposal.go", "app/internal/cli/cli.go", "app/internal/cli/hook.go",
-		"app/internal/cli/instruction.go",
-		"app/internal/tracker/talk.go", "app/internal/proposal/proposal.go", "app/internal/web/routes.go", "app/internal/remote/remote.go",
-		// The deputy and its level.
-		"app/internal/deputy/rules.go", "app/internal/tracker/deputy.go", "app/internal/issueflow/deputy.go",
-		"app/internal/flow/issue.go", ".claude/agents/guard.md", ".claude/agents/sage.md", ".claude/agents/steward.md",
-		".claude/agents/deputy.md",
-		// The rights of a launch.
-		"app/internal/claude/launch.go", "app/internal/session/resolve.go", "app/internal/session/instructions.go",
-		"app/internal/patrol/stepsettings.go", "app/internal/roles/testdata/resolved.golden.json", "app/internal/roles/roles.go",
-		"app/internal/gate/gate.go", ".claude/hooks/a.sh",
-		// The tests that hold who may run issues.go's controls and set the level in host.go.
-		"app/features/issues/who_internal_test.go", "app/internal/patrol/deputy_level_internal_test.go",
-		"app/internal/patrol/stepsettings_internal_test.go", "app/internal/session/rights_internal_test.go",
-		"app/internal/rightpins/rights_internal_test.go", "app/internal/rightpins/main_internal_test.go",
-		"app/features/issues/main_internal_test.go", "app/internal/session/main_internal_test.go",
+		"CLAUDE.md", ".claude/agents/coder.md", ".claude/settings.json", "local/claude/mcp.json", "tools/.mcp.json", "config.yml",
+		"app/internal/gate/gate.go", "app/internal/claude/launch.go", "app/internal/session/resolve.go", "app/internal/deputy/rules.go",
+		"app/internal/tracker/listed.go",
 	} {
-		cases["the user's path "+p] = landOf([]string{"docs/a.md", p})
+		f := landOf([]string{"docs/a.md", p})
+		cases["the listed "+p] = f
+
+		if r := Decide(f); !strings.Contains(r.Why, p) || !strings.Contains(r.Why, "short list") {
+			t.Errorf("%s is left for %q, want its path and the short list named", p, r.Why)
+		}
 	}
 
 	helper := "app/internal/patrol/pruned_internal_test.go"
@@ -209,96 +228,55 @@ func TestAccept(t *testing.T) {
 	const card = 4
 
 	land := landOf([]string{"scripts/a"})
-	prompt, claudeMD := landOf([]string{".claude/agents/coder.md"}), landOf([]string{"CLAUDE.md"})
-	both := landOf([]string{"scripts/a", "app/internal/flow/state.go"})
+	rights := landOf([]string{"app/internal/cli/sys.go"})
+	two := &Rule{Level: levelWide, By: []string{Self, second}}
 	groomAsk := ask(flow.AskGroom, tracker.ActApprove)
-	guard := Verdict{By: Guard, Key: "Land", Result: ResultPassed, Tree: judgedTree, Decides: DecidesNo}
+	passed := Verdict{By: Self, Key: "Land", Result: ResultPassed, Tree: judgedTree, Decides: DecidesNo}
 	of := func(set func(*Verdict)) []Verdict {
-		v := guard
+		v := passed
 		set(&v)
 
 		return []Verdict{v}
 	}
-	bySage := of(func(v *Verdict) { v.By = Sage })
+	another := of(func(v *Verdict) { v.By = second })
 
 	for name, c := range map[string]struct {
 		facts    *Facts
+		rule     *Rule // nil for the facts' own
 		verdicts []Verdict
 		ok       bool
 	}{
-		"guard passed the tree":             {land, []Verdict{guard}, true},
-		"guard passed the prompt":           {prompt, []Verdict{guard}, true},
-		"guard and sage in any order":       {both, append(slices.Clone(bySage), guard), true},
-		"a plain land takes none":           {landOf([]string{"docs/a.md"}), nil, true},
-		"the steward read the newest card":  {groomAsk, []Verdict{{By: Steward, Result: ResultPassed, Card: card}}, true},
-		"the steward read an older card":    {groomAsk, []Verdict{{By: Steward, Result: ResultPassed, Card: card - 1}}, false},
-		"the steward names no card":         {groomAsk, []Verdict{{By: Steward, Result: ResultPassed}}, false},
-		"no verdict":                        {land, nil, false},
-		"one of two":                        {both, []Verdict{guard}, false},
-		"an approver too many":              {land, append(slices.Clone(bySage), guard), false},
-		"the same approver twice":           {both, []Verdict{guard, guard}, false},
-		"another approver":                  {land, bySage, false},
-		"guard is unsure":                   {land, of(func(v *Verdict) { v.Result = "unsure" }), false},
-		"guard failed the change":           {land, of(func(v *Verdict) { v.Result = "failed" }), false},
-		"guard answered nothing":            {land, of(func(v *Verdict) { v.Result = "" }), false},
-		"guard judged another tree":         {land, of(func(v *Verdict) { v.Tree = "t0" }), false},
-		"guard names no tree":               {land, of(func(v *Verdict) { v.Tree = "" }), false},
-		"it changes who decides":            {land, of(func(v *Verdict) { v.Decides = "yes" }), false},
-		"a prompt changes who decides":      {prompt, of(func(v *Verdict) { v.Decides = "yes" }), false},
-		"a prompt may change who decides":   {prompt, of(func(v *Verdict) { v.Decides = "unsure" }), false},
-		"CLAUDE.md changes who decides":     {claudeMD, of(func(v *Verdict) { v.Decides = "yes" }), false},
-		"CLAUDE.md with no word on it":      {claudeMD, of(func(v *Verdict) { v.Decides = "" }), false},
-		"the user's ask with every verdict": {landOf([]string{"app/internal/cli/item.go"}), []Verdict{guard}, false},
+		"the deputy passed the tree":        {facts: land, verdicts: []Verdict{passed}, ok: true},
+		"the deputy passed a right":         {facts: rights, verdicts: []Verdict{passed}, ok: true},
+		"two approvers in any order":        {facts: land, rule: two, verdicts: append(slices.Clone(another), passed), ok: true},
+		"a plain land takes none":           {facts: landOf([]string{"docs/a.md"}), ok: true},
+		"the steward read the newest card":  {facts: groomAsk, verdicts: []Verdict{{By: Steward, Result: ResultPassed, Card: card}}, ok: true},
+		"the steward read an older card":    {facts: groomAsk, verdicts: []Verdict{{By: Steward, Result: ResultPassed, Card: card - 1}}},
+		"the steward names no card":         {facts: groomAsk, verdicts: []Verdict{{By: Steward, Result: ResultPassed}}},
+		"no verdict":                        {facts: land},
+		"one of two":                        {facts: land, rule: two, verdicts: []Verdict{passed}},
+		"an approver too many":              {facts: land, verdicts: append(slices.Clone(another), passed)},
+		"the same approver twice":           {facts: land, rule: two, verdicts: []Verdict{passed, passed}},
+		"another approver":                  {facts: land, verdicts: another},
+		"the deputy is unsure":              {facts: land, verdicts: of(func(v *Verdict) { v.Result = "unsure" })},
+		"the deputy failed the change":      {facts: land, verdicts: of(func(v *Verdict) { v.Result = "failed" })},
+		"the deputy answered nothing":       {facts: land, verdicts: of(func(v *Verdict) { v.Result = "" })},
+		"the deputy judged another tree":    {facts: land, verdicts: of(func(v *Verdict) { v.Tree = "t0" })},
+		"the deputy names no tree":          {facts: land, verdicts: of(func(v *Verdict) { v.Tree = "" })},
+		"it changes who decides":            {facts: land, verdicts: of(func(v *Verdict) { v.Decides = "yes" })},
+		"a right changes who decides":       {facts: rights, verdicts: of(func(v *Verdict) { v.Decides = "yes" })},
+		"a right may change who decides":    {facts: rights, verdicts: of(func(v *Verdict) { v.Decides = "unsure" })},
+		"a right with no word on it":        {facts: rights, verdicts: of(func(v *Verdict) { v.Decides = "" })},
+		"the user's ask with every verdict": {facts: landOf([]string{"app/internal/gate/gate.go"}), verdicts: []Verdict{passed}},
 	} {
 		r := Decide(c.facts)
+		if c.rule != nil {
+			r = *c.rule
+		}
 
 		err := r.Accept(c.verdicts, c.facts, card)
 		if (err == nil) != c.ok || err != nil && !errors.Is(err, ErrUser) {
 			t.Errorf("%s: %v, want accepted %t", name, err, c.ok)
-		}
-	}
-}
-
-func TestSettingsKeys(t *testing.T) {
-	t.Parallel()
-
-	const settings, agent = ".claude/settings.json", ".claude/agents/coder.md"
-
-	for name, c := range map[string]struct {
-		path, before, after string
-		guard               bool
-	}{
-		"a listed settings key":       {settings, `{"language":"en"}`, `{"language":"ru"}`, true},
-		"permissions":                 {settings, `{"permissions":{"allow":[]}}`, `{"permissions":{"allow":["Bash"]}}`, false},
-		"hooks":                       {settings, `{}`, `{"hooks":{}}`, false},
-		"the sandbox":                 {settings, `{"sandbox":{"enabled":true}}`, `{}`, false},
-		"an unlisted settings key":    {settings, `{}`, `{"newKey":1}`, false},
-		"bad JSON":                    {settings, `{}`, `{`, false},
-		"a JSON key twice":            {settings, `{"language":"en"}`, `{"language":"ru","permissions":{},"permissions":{}}`, false},
-		"JSON after the object":       {settings, `{}`, `{} {"permissions":{}}`, false},
-		"settings that are no object": {settings, `{}`, `[]`, false},
-		"the example settings":        {"local.example/claude/settings.json", `{}`, `{"language":"en"}`, true},
-		"the site's settings":         {"local/claude/settings.json", `{}`, `{"env":{"A":"1"}}`, false},
-		"a prompt's body":             {agent, "---\ntools: Read\n---\na\n", "---\ntools: Read\n---\nb\n", true},
-		"a prompt's description":      {agent, "---\ndescription: a\n---\n", "---\ndescription: b\n---\n", true},
-		"an agent's tools":            {agent, "---\ntools: Read\n---\na\n", "---\ntools: Read, Bash\n---\na\n", false},
-		"a prompt's frontmatter gone": {agent, "---\ntools: Read\n---\na\n", "a\n", false},
-		"an open frontmatter":         {agent, "---\ntools: Read\n---\na\n", "---\ntools: Read\na\n", false},
-	} {
-		f := landOf(nil, File{Path: c.path, Before: []byte(c.before), After: []byte(c.after)})
-		f.Changed = []string{c.path}
-
-		if r := Decide(f); (r.Level > 0) != c.guard || c.guard && !slices.Equal(r.By, []string{Guard}) {
-			t.Errorf("%s: level %d by %v (%s), want guard's %t", name, r.Level, r.By, r.Why, c.guard)
-		}
-	}
-
-	for name, f := range map[string]File{
-		"settings put anew": {Path: settings, Added: true, After: []byte(`{}`)},
-		"settings deleted":  {Path: settings, Deleted: true, Before: []byte(`{}`)},
-	} {
-		if r := Decide(landOf([]string{settings}, f)); r.Level != 0 {
-			t.Errorf("%s: level %d, want the user's", name, r.Level)
 		}
 	}
 }
@@ -322,8 +300,8 @@ func TestMigration(t *testing.T) {
 	event := "INSERT INTO event (at, kind) VALUES (unixepoch(), CASE WHEN NEW.id = 1 THEN 'a' ELSE 'b' END);"
 
 	for what, c := range map[string]struct {
-		file  File
-		guard bool
+		file   File
+		judged bool
 	}{
 		"a table with journal triggers": {File{Path: migrationsDir + "20261219072115_awake_mode.sql", Added: true, After: awake}, true},
 		"a column":                      {addition(name, "ALTER TABLE item ADD COLUMN mode TEXT;"), true},
@@ -364,8 +342,8 @@ func TestMigration(t *testing.T) {
 		"a file of a folder":           {addition("a/b.sql", table), false},
 	} {
 		r := Decide(landOf([]string{c.file.Path}, c.file))
-		if (r.Level > 0) != c.guard || c.guard && !slices.Equal(r.By, []string{Guard}) {
-			t.Errorf("%s: level %d by %v (%s), want guard's %t", what, r.Level, r.By, r.Why, c.guard)
+		if (r.Level > 0) != c.judged || c.judged && !slices.Equal(r.By, []string{Self}) {
+			t.Errorf("%s: level %d by %v (%s), want the deputy's %t", what, r.Level, r.By, r.Why, c.judged)
 		}
 	}
 

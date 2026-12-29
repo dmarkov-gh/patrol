@@ -6,10 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 
 	"patrol/internal/cmux"
@@ -28,8 +27,8 @@ const (
 // CmuxRepl is `cmux repl`.
 type CmuxRepl struct {
 	Guide CmuxReplGuide `cmd:"" help:"prints the text of cmux browser repl guide, the REPL's globals and its defaults: --timeout 120000 ms, --max-output 25000"`
-	URL   CmuxReplURL   `cmd:"" name:"url" help:"for an issue's coder step: prints ADDR of the lane's preview page, to pass to make preview-lane, and the page's URL"`
-	Eval  CmuxReplEval  `cmd:"" help:"for an issue's coder step: runs CODE or the lane file -f FILE in a new browser REPL session that reaches only the lane's preview page; the gate judges the code first"`
+	URL   CmuxReplURL   `cmd:"" name:"url" help:"for an issue's coder step: prints the URL of the issue's live page, else ADDR of the lane's preview page, to pass to make preview-lane, and that page's URL"`
+	Eval  CmuxReplEval  `cmd:"" help:"for an issue's coder step: runs CODE or the lane file -f FILE in a new browser REPL session that reaches only the page url prints; the gate judges the code first"`
 }
 
 // CmuxReplGuide is `cmux repl guide`.
@@ -57,7 +56,7 @@ func (c *CmuxReplURL) Run(k *Ctx) error {
 		return err
 	}
 
-	fmt.Printf("ADDR=%s\nhttp://%s/patrol\n", lane.addr, lane.addr)
+	fmt.Print(lane.where())
 
 	return nil
 }
@@ -70,8 +69,17 @@ type CmuxReplEval struct {
 	MaxOutput int    `help:"the characters the eval prints" default:"25000"`
 }
 
-// replLaneInfo is the coder step's lane: its directory and the address of its preview page.
-type replLaneInfo struct{ dir, addr string }
+// replLaneInfo is the coder step's lane: its directory and the address of its live page, whose URL is live, or without
+// one of its preview page.
+type replLaneInfo struct{ dir, addr, live string }
+
+func (l *replLaneInfo) where() string {
+	if l.live != "" {
+		return l.live + "\n"
+	}
+
+	return fmt.Sprintf("ADDR=%s\nhttp://%s/patrol\n", l.addr, l.addr)
+}
 
 // replLane resolves the lane of the issue coder step the call runs in; any other session is refused.
 func replLane(k *Ctx) (replLaneInfo, error) {
@@ -94,7 +102,13 @@ func replLane(k *Ctx) (replLaneInfo, error) {
 
 	a.Previews.SetPages(a.Web.Addr(), web.Offset(a.Web.Addr(), web.DevPort), web.Offset)
 
-	addr, err := a.Previews.LanePage(issueflow.Lane(n.Item))
+	lane := issueflow.Lane(n.Item)
+
+	if live, uerr := url.Parse(a.Previews.LivePage(lane)); uerr == nil && live.Host != "" {
+		return replLaneInfo{dir: dir, addr: live.Host, live: live.String()}, nil
+	}
+
+	addr, err := a.Previews.LanePage(lane)
 	if err != nil {
 		return replLaneInfo{}, err
 	}
@@ -189,18 +203,11 @@ type laneEval struct {
 // run has the gate judge the code before any cmux call, then runs it in a new session, in a new empty working
 // directory, locked to the preview's origin; a failed lock stops it before the code. The session is reset at the end.
 func (e *laneEval) run(ctx context.Context) (string, error) {
-	_, portText, _ := strings.Cut(e.Addr, ":")
-
-	port, err := strconv.Atoi(portText)
-	if err != nil {
-		return "", fmt.Errorf("lane preview address %q has no port", e.Addr)
-	}
-
 	if gate.ReachesHost(e.Code, e.WebHosts) {
 		return "", exitError{errors.New(gate.WebMsg), exitUsage}
 	}
 
-	if d := gate.JudgeLaneBrowser(e.Code, e.WebPorts, port); d.Verdict == gate.Deny {
+	if d := gate.JudgeLaneBrowser(e.Code, e.WebPorts, e.Addr); d.Verdict == gate.Deny {
 		return "", exitError{fmt.Errorf("%s", d.Reason), exitUsage}
 	}
 

@@ -8,11 +8,11 @@ import { splitHash } from '../lib/hash'
 import { goHash, href } from '../lib/route'
 import { disarmDrawn } from '../ui/cmd'
 import { onOpenStep, pickDesk } from '../ui/desk-keys'
-import { HOLD_MS, overlayOpen, typingIn, USER_MOVES } from './hooks'
+import { composing, HOLD_MS, leaveHeld, overlayOpen, typingIn, USER_MOVES } from './hooks'
 import { edge, unavailable } from './key-echo'
 
 import type { DeskMark } from '../ui/desk'
-import type { RecordTab } from './desk-shell'
+import type { RecordTab } from './use-desk'
 import type { MoveEntry } from './your-move'
 
 // How long after an answer its item may leave Your move and count as answered.
@@ -23,7 +23,9 @@ export type DeskPage = 'tasks' | 'issues' | 'reviews' | 'patrol'
 export type DeskPlace = { view: string; mode: string; key?: string; tab: RecordTab; q: string }
 
 // Where a step or the return puts a desk; `auto`: an answer, not a key, opened it.
-export type WalkLanding = { seq: number } & ({ of: string; ask?: string; auto: boolean } | { back: DeskPlace })
+export type WalkLanding = { seq: number } & (
+  { of: string; ask?: string; auto: boolean } | { back: DeskPlace } | { root: true }
+)
 
 export type Walk = {
   on: boolean
@@ -34,6 +36,7 @@ export type Walk = {
   next: () => void
   prev: () => void
   leave: () => void
+  toRoot: () => void // the framed list column of the route's desk, unless unsent text holds the page
   // A drawn desk says where it stands; `cancel` drops a key's waiting second press and says whether there was one,
   // `home` picks the first view's first row.
   seat: (read: () => DeskPlace, cancel: () => boolean, home?: () => void) => () => void
@@ -52,7 +55,7 @@ const showMove = (key?: string) => dispatchEvent(new CustomEvent(WALK_MOVE, { de
 
 // The stop `d` from `at`, past the ends round to the other one. One that has left counts from its place in `seen`, the
 // order it was last in.
-export function stepFrom(stops: MoveEntry[], seen: string[], at: string | undefined, d: 1 | -1): MoveEntry | undefined {
+function stepFrom(stops: MoveEntry[], seen: string[], at: string | undefined, d: 1 | -1): MoveEntry | undefined {
   const order = stops.some(e => keyOf(e) === at) ? stops.map(keyOf) : seen
   const from = at === undefined ? -1 : order.indexOf(at)
   if (from < 0) return stops.at(d > 0 ? 0 : -1)
@@ -162,12 +165,13 @@ type UseWalkProps = {
   keys: boolean
   top: boolean // a main page
   desk?: DeskPage // the one drawn
+  under: DeskPage // the one the route belongs to
   main: RefObject<HTMLElement | null>
   pageOf: (hash: string) => string
 }
 
 // The one walk over what waits for the user, in Your move's order: `y`, Shift+Y and Esc in Bridge, WalkBar in Lookout.
-// `toDesk` opens a page's desk where it was left.
+// `toDesk` opens a page's desk where it was left. ⇧Esc in Bridge goes to the top, from a text field too.
 export function useWalk({
   stops,
   route,
@@ -175,6 +179,7 @@ export function useWalk({
   keys,
   top,
   desk,
+  under,
   main,
   pageOf,
 }: UseWalkProps): Walk & { toDesk: (page: DeskPage) => void } {
@@ -244,6 +249,17 @@ export function useWalk({
     })
     if (splitHash(location.hash)[0] !== from.route) goHash(to)
   }
+  const openRoot = () => {
+    disarmDrawn()
+    const seq = st.seq + 1
+    const to = href(under)
+    landed.current = null
+    setSt({ seq, key: st.key, to, landing: { page: under, to: { seq, root: true } } })
+    if (under !== desk || !top) goHash(to)
+  }
+  const toRoot = () => {
+    if (!leaveHeld()) openRoot()
+  }
 
   // A stop that leaves on the user's answer opens the next one; unsent words or an open menu keep the page for good.
   const settle = useEffectEvent(() => {
@@ -265,12 +281,22 @@ export function useWalk({
   const onKey = useEffectEvent((e: KeyboardEvent) => {
     const el = e.target instanceof Element ? e.target : null
     if (e.key === 'Enter' && typingIn(el) && el?.closest(INSIDE)) pressed.current = performance.now()
-    if (!keys || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typingIn(el)) return
+    if (!keys || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
     const take = () => {
       taken.current = e.code
       e.preventDefault()
       e.stopImmediatePropagation()
     }
+    if (e.code === 'Escape' && e.shiftKey && !composing(e)) {
+      if (e.repeat) return take()
+      const held = leaveHeld()
+      // A menu or a dialog takes it as Esc, unless that would drop unsent text.
+      if (!held && document.querySelector('[role="menu"], [role="dialog"]:not([data-hero-panel])')) return
+      take()
+      if (!held) openRoot()
+      return
+    }
+    if (typingIn(el)) return
     if (!e.repeat) taken.current = ''
     // Held on, a key the walk took never reaches the page it led to.
     else if (taken.current === e.code && !ARROWS[e.code]) return take()
@@ -279,14 +305,14 @@ export function useWalk({
       if (foreignOverlay()) return
       take()
       if (e.repeat) return
-      if (stops.length) step(e.shiftKey ? -1 : 1)
-      else unavailable('Nothing waits for you', 'idle')
+      if (!stops.length) unavailable('Nothing waits for you', 'idle')
+      else if (!leaveHeld()) step(e.shiftKey ? -1 : 1)
     } else if (!on || (e.code === 'Escape' ? foreignOverlay() || onOpenStep(el) : overlayOpen())) return
     else if (e.code === 'Escape') {
       take()
       if (e.repeat) return
       const drawn = disarmDrawn()
-      if (!seated.current?.cancel() && !drawn) leave()
+      if (!seated.current?.cancel() && !drawn && !leaveHeld()) leave()
     } else if (d && !desk && landed.current?.contains(document.activeElement)) {
       take()
       if (!pickDesk(landed.current, e.code)) edge(document.activeElement)
@@ -380,6 +406,7 @@ export function useWalk({
     next: () => step(1),
     prev: () => step(-1),
     leave,
+    toRoot,
     toDesk,
     seat,
     press,
@@ -401,6 +428,8 @@ export const walkHint = (walk: Walk): DeskMark => ({
 })
 
 export const walkEsc = (walk: Walk) => ({ keys: 'esc', label: 'return', keep: true, onPress: walk.leave })
+
+export const topHint = (walk: Walk) => ({ keys: '⇧esc', label: 'top', onPress: walk.toRoot })
 
 function BarButton({ title, onPress, children }: { title: string; onPress: () => void; children: ReactNode }) {
   return (

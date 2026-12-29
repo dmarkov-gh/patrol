@@ -6,15 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 
 	"patrol/internal/launch"
 	"patrol/internal/tracker"
 )
-
-const cacheReadWeight = 0.1
 
 // chainFacts is what the window shows of one issue: weighted tokens, minutes and review rounds.
 type chainFacts struct {
@@ -108,21 +105,11 @@ func issueFacts(item *tracker.Item, steps []tracker.Step, launches []*launch.Lau
 	}
 
 	for _, l := range launches {
-		f.weighted += weighted(l)
+		f.weighted += l.Weighted()
 		f.minutes += l.Minutes
 	}
 
 	return f
-}
-
-// weighted is input + cache creation + output + 0.1 x cache read; a launch without usage counts its Tokens.
-func weighted(l *launch.Launch) int {
-	u := l.Usage
-	if u == nil {
-		return l.Tokens
-	}
-
-	return u.Input + u.CacheCreation + u.Output + int(math.Round(cacheReadWeight*float64(valueOr(u.CacheRead))))
 }
 
 // reviewRounds are a review item's review steps, Round numbered across attempts.
@@ -172,14 +159,6 @@ func laterRounds(steps []tracker.Step, why map[int64]string, launches []*launch.
 	}
 
 	return out
-}
-
-func valueOr(p *int) int {
-	if p == nil {
-		return 0
-	}
-
-	return *p
 }
 
 // hasBase tells a launch that resumed a transcript; one whose base is all zero started fresh.

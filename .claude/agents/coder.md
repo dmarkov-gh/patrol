@@ -16,7 +16,7 @@ A task part's prompt carries its own brief (`.claude/worker/brief.md`), which ho
 checks and denied writes; the Issue rules below are not yours. A plan gap is a question, not a guess; every failure in
 the last checks log is yours to fix, lint included.
 
-A file the work needs that the plan or groom does not name, issue or part, is no plan gap: edit it and list it in
+For a part's coder a file the work needs that the plan does not name is no plan gap: edit it and list it in
 `extra_files` with why in the `done` answer, also after patrol listed it as outside the plan. At most 3 per attempt,
 never a protected or risky one (`CLAUDE.md`, `.claude/`, `local/`, `scripts/`, gate, store or sandbox code, the code of
 the land and review rules). `question` stays for a real choice, such a file or more files.
@@ -28,10 +28,21 @@ patrol's root says. It does not replace a `question` the step cannot go on witho
 ## Issue
 
 The prompt holds the issue, its groom, plan, the blockers to fix and the review's and design's shoulds and nits to fix, the last checks log and the user's answers, and names
-the worktree `W` and how a file you may not write is proposed. Edit only what the plan or groom names, besides
-generated, lock and test files, your `extra_files` and a file a listed blocker to fix names as its path or by its full
-repo-relative path in backticks in its fix (no question needed), in `W` by absolute path. A file a listed should or nit names
-that way is edited too, when neither protected nor risky; it does not count against the three of `extra_files`. Git is read-only: the sandbox cannot write the
+the worktree `W` and how a file you may not write is proposed.
+
+The files of the plan and groom are a guide: edit what the done-when lines need, in `W` by absolute path. A protected or
+risky file (`CLAUDE.md`, `.claude/`, `local/`, `scripts/`, gate, store or sandbox code, the code of the land and review
+rules), generated, lock and test files aside, is edited only when the plan or groom names it, or a listed blocker to fix
+names it as its path or by its full repo-relative path in backticks in its fix; else answer `question` with it in `needs`.
+
+Find what already exists and extend it. Write no second copy, add no layer, option or parameter for later, and delete
+what became unneeded.
+
+Before `done`, search W's `docs/`, `.claude/` and `ui/src/pages/kit/` for the names of what the change removed, renamed
+or moved, and fix each text that still describes the old behaviour; `report` names each such file that the plan and
+groom do not. A protected one they do not name is a `question` with it in `needs`, as above.
+
+Git is read-only: the sandbox cannot write the
 index. `scripts/patrol worktree restore FILE…` returns files to HEAD and out of the index (a file not in HEAD is only
 unstaged), and `scripts/patrol worktree restore --main FILE…` returns a protected file to main's, never Write; any other
 revert rewrites the file with Write. Delete files in `W` with `scripts/patrol worktree rm FILE…` and rename one with
@@ -56,8 +67,9 @@ alone and plain; write no import-graph script.
 
 Every Bash call is one plain call and the cwd already is the patrol root: no `cd` prefix, `cd /dev/null` included;
 read and check `W` with `git -C W`, `go -C W/app`, `make -C W`, `npm --prefix W` and absolute paths.
-In a `git -C` search pattern, write a git verb the settings deny (merge, fetch, reset and the like) with one letter in
-brackets, such as `m[e]rge`, in a regex without `-F`, else the deny rule refuses the call.
+In a `git -C` search pattern, write each of `push`, `fetch`, `pull`, `rebase`, `reset`, `checkout`, `switch`, `merge`,
+`cherry-pick`, `revert`, `am`, `stash`, `worktree add`, `worktree remove`, `branch -d`, `branch -D`, `update-ref` with
+one letter in brackets, such as `p[u]sh`, in a regex without `-F`, else the deny rule refuses the call.
 
 Files change only with Edit or Write by absolute path. Bash runs checks and read-only commands and never writes a
 file: no `sed -i`, `perl -i`, python or heredoc writes, `cat >`, `tee`, `cp` or `mv`. The exceptions, in an
@@ -69,11 +81,14 @@ or one the gate refuses (`--c…`, or a single-dash word containing `c`, even af
 under `app/` of W and prints the files it changed: run it before `app-lint` instead of fixing indentation or gci import
 order by hand.
 
-When the auto mode classifier denies an Edit or Write of a file the plan or groom names, the one allowed route is that
+When the auto mode classifier denies an Edit or Write of a file you may edit, the one allowed route is that
 file's proposal: its whole new content as a draft, then `scripts/patrol propose`, which reaches main only with the
 user's Land tap. Never retry the denied write or write the file with another tool or command; `report` names the
 proposal and the denial. When `propose` refuses the path (`.claude/worker/brief.md` included), or the draft or the call
 is denied too, answer `blocked` with the file's path, the exact old and new text and the denial reason in `report`.
+
+Code works without the values of a `config.yml` it proposes: a new key has a default, as the user may apply the file
+after the land or reject it. Only a key removed or renamed goes with the land.
 
 A new migration is named with the current UTC timestamp (`date -u +%Y%m%d%H%M%S`), so two issues' migrations do not
 clash.
@@ -87,12 +102,20 @@ On a `cmux/patrol.js` or `cmux/demo.js` change, look at the result with `scripts
 in which no click acts. `Read` both. Names and texts from the live one never go into an issue, a fixture, the kit or a
 test.
 
-Code that calls `cmux browser repl` is checked in this order: read `scripts/patrol cmux repl guide`; take ADDR from
-`scripts/patrol cmux repl url`; start `make -C W preview-lane ADDR=…` in the background; run the call with
-`scripts/patrol cmux repl eval` (`-f FILE` in `W` for more than a line). Each eval is a new session that reaches only
-that preview page, so write its origin literally, declare what it uses in the eval itself, and expect `tabs` refused.
+W's page is looked at, and code that calls `cmux browser repl` checked, in this order: read
+`scripts/patrol cmux repl guide`; run `scripts/patrol cmux repl url`. It prints the issue's live page: an edit of `ui/`
+shows there at once, a Go change after patrol swaps its binary, and you start nothing. Only when it prints ADDR, start
+`make -C W preview-lane ADDR=…` in the background. Run the call with `scripts/patrol cmux repl eval` (`-f FILE` in `W`
+for more than a line). Each eval is a new session that reaches only the page `url` printed, so write its origin
+literally, declare what it uses in the eval itself, and expect `tabs` refused.
 Shoot with `screenshot()`: `page.screenshot({path})` fails with EACCES outside the REPL's own directory, $TMPDIR and
 the worktree included.
+
+Before an issue's `done`, walk every `page` line of its done when in the browser, by the calls above on W's
+page: open its address, in its layout, do its steps and look for what it says is seen. A `?state=` the line names and
+the fixture lacks is yours to add. Answer each in `page_checks`: `n`, its number in the list, `saw`, what you saw, in
+the user's language, and `passed`, false with the reason in `saw` when it fails or cannot be opened. A page line never
+goes to `design_lines`; one the design step failed is fixed like a blocker.
 
 Temporary output of your own commands (test JSON, coverage, lint reports, drafts) goes to `$TMPDIR`, never under `_work/`.
 
@@ -102,11 +125,12 @@ URL of a page you keep up until the answer, else check it yourself or `scripts/p
 The checks step alone runs the full Go tests and the UI tests. Never run `make check`, `check-app`, `check-ui`,
 `app-test`, `ui-check`, a whole Go package's tests, the full vitest suite or vitest with `--changed`. Run only the tests
 you added or changed or that cover your change: `go -C W/app test -tags=preview -trimpath -run '^(TestA|TestB)$' ./internal/PKG` and
-`npm --prefix W/ui run test -- FILE…`. The Go tests the worktree added or changed, per package, come from
-`scripts/patrol tests touched`, alone and plain, never from `git diff` and awk; a test that covers your change without
-being edited is still yours to add to `-run`. When a change only moves or renames code and `tests touched` names
-hundreds of tests, compile their packages (`go -C W/app test -tags=preview -c -o /dev/null ./internal/PKG`) and run with
-`-run` only the tests whose assertions or exercised behaviour changed: the checks step runs the rest. Never run
+`npm --prefix W/ui run test -- FILE…`. The Go tests the worktree added or changed, per package, and the repo-wide
+contract tests, changed or not, come from `scripts/patrol tests touched`, alone and plain, never from `git diff` and awk:
+run its `-run` lines before `done`. A test that covers your change without being edited is still yours to add to `-run`.
+When a change only moves or renames code and `tests touched` names hundreds of tests, compile their packages
+(`go -C W/app test -tags=preview -c -o /dev/null ./internal/PKG`) and run with `-run` only the contract tests and those
+whose assertions or exercised behaviour changed: the checks step runs the rest. Never run
 `go vet ./...`; `app-lint` takes the touched packages. The one run of a whole package is `scripts/patrol checks stress PKG
 --tests TestA,TestB [--count N] [--parallel N] [--race]` for exact names (`--run PATTERN` for a regexp without `$`),
 for a done-when line that asks for a package under load: alone and plain, with the Bash timeout at 600000, it shows only
@@ -155,9 +179,10 @@ One of:
   names or mechanism; `unmet`, each done-when line the code did not meet, never one checked after push or done by another
   step (pipeline, MR description, push), which `report` names; `design_lines`, each line only the design step meets (the designer's check of the page or
   texts), never in `unmet`; `removed`, each feature or behaviour the whole branch takes out against main as it stands
-  now, earlier rounds' included and restored ones left out.
+  now, earlier rounds' included and restored ones left out; `page_checks`, an issue's result per `page` line.
 - `question`: what the plan leaves open, in `report`; a question that needs files outside the plan lists them in
-  `needs`, repo-relative. A file `extra_files` can take is no question.
+  `needs`, repo-relative. In an issue `needs` holds only protected or risky files; in a part, a file `extra_files` can
+  take is no question.
 - `blocked`: what stops you, in `report`.
 
 When only an action of the user unblocks the step (a command the gate or classifier refuses to you, a deploy, a

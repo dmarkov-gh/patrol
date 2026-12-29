@@ -5,8 +5,10 @@ import { ChevronRight, Search } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { keepFrame } from '../app/blocks'
+import { pickStop } from '../app/desk-shell'
 import { edge, noAction, whyOff } from '../app/key-echo'
 import { carryPinOrigin } from '../app/pin-return'
+import { run as send } from '../lib/api'
 import { kilo, span } from '../lib/cards'
 import { routeOf, splitHash } from '../lib/hash'
 import { agentName, roleName } from '../lib/names'
@@ -35,9 +37,10 @@ export const RowLine = ({ title, count, mark }: { title: string; count?: number;
   </span>
 )
 
-export const Group = ({ title, line }: { title: string; line?: boolean }) => (
+export const Group = ({ title, count, line }: { title: string; count?: number; line?: boolean }) => (
   <h3 className={clsx('px-3 pt-2 pb-1 text-label tracking-wide text-mute uppercase', line && 'border-t border-line')}>
     {title}
+    {count !== undefined && ' ' + count}
   </h3>
 )
 
@@ -57,20 +60,44 @@ export const FindField = ({ q, setQ, label, placeholder }: FindProps) => (
   </div>
 )
 
-type TitleProps = { children: ReactNode; meta?: ReactNode; slot?: (el: HTMLElement | null) => void }
+type TitleProps = {
+  children: ReactNode
+  meta?: ReactNode
+  slot?: (el: HTMLElement | null) => void
+  // For a head that pads itself.
+  bare?: boolean
+  // The name truncates and the meta stays whole.
+  cut?: boolean
+}
 
-export const Title = ({ children, meta, slot }: TitleProps) => (
-  <div className="flex min-w-0 items-center gap-2 px-3 py-2">
-    <h2 className="flex-none text-prose font-medium">{children}</h2>
-    <span className="min-w-0 truncate text-mute">{meta}</span>
+export const Title = ({ children, meta, slot, bare, cut }: TitleProps) => (
+  <div className={clsx('flex min-w-0 items-center gap-2', !bare && 'px-3 py-2')}>
+    <h2
+      title={cut && typeof children === 'string' ? children : undefined}
+      className={clsx('text-prose font-medium', cut ? 'min-w-0 truncate' : 'flex-none')}
+    >
+      {children}
+    </h2>
+    <span className={clsx('text-mute', cut ? 'flex-none text-12' : 'min-w-0 truncate')}>{meta}</span>
     {slot && <span ref={slot} className="ml-auto flex flex-none items-center gap-2" />}
   </div>
 )
 
-export const Failed = ({ children, reload }: { children: string; reload: () => void }) => (
-  <p role="alert" className="flex items-center gap-2 px-3 py-2 text-12h text-fail">
-    <span className="min-w-0 break-words">{children}</span>
-    <Cmd cmd="" label="Retry" onPress={reload} local />
+type FailedProps = { children: string; reload: () => void; reading?: boolean; flush?: boolean }
+
+export const Failed = ({ children, reload, reading, flush }: FailedProps) => (
+  <p role={reading ? undefined : 'alert'} className={clsx('flex items-center gap-2 py-2 text-12h', !flush && 'px-3')}>
+    <span className="grid min-w-0 items-center">
+      <span className={clsx('col-start-1 row-start-1 min-w-0 break-words text-fail', reading && 'invisible')}>
+        {children}
+      </span>
+      {reading && (
+        <span role="status" className="col-start-1 row-start-1 text-mute">
+          Reading…
+        </span>
+      )}
+    </span>
+    <Cmd cmd="" label="Retry" onPress={reload} busy={reading} className="flex-none" local />
   </p>
 )
 
@@ -109,7 +136,7 @@ function runTone(s: StepHead): Tone {
   return s.result === 'stopped' ? 'idle' : 'done'
 }
 
-export const minutesOf = (runs: StepHead[]) => {
+const minutesOf = (runs: StepHead[]) => {
   const all = runs.reduce((sum, s) => sum + (s.minutes ?? 0), 0)
   return all > 0 ? span(all * 60) : ''
 }
@@ -206,21 +233,36 @@ export const focusColumn = () =>
     to?.focus({ preventScroll: true })
   })
 
-type Halt = { label: string; confirm?: string; run: () => void }
+type Halt = { label: string; cmd?: string; confirm?: string; run: () => void }
 
-// `x`: what stops the item `of`, on the second press; without a `halt` nothing runs.
-export function useStopKey(of: number | undefined, halt?: Halt): ColumnKey {
+// The first enabled of `acts` that `halts` name by command or label, as on the desk.
+export function haltOf(acts: DeskAct[], halts: string[]): Halt | undefined {
+  const on = acts.filter(a => !a.disabled)
+  const a = halts.map(id => on.find(x => x.cmd === id || x.label === id)).find(Boolean)
+  if (!a) return undefined
+  const run = () => {
+    if (a.onSelect) a.onSelect()
+    else if (a.cmd) void send(a.cmd, a.args)
+  }
+  return { label: a.label, cmd: a.cmd, confirm: a.confirm ?? a.label + '?', run }
+}
+
+// `x`: what stops the item `of`, on the second press; without a `halt` or with `off`, the reason it is held, nothing runs.
+export function useStopKey(of: number | string | undefined, halt?: Halt, off?: string): ColumnKey {
   const { armed, arm, disarm } = useArm()
   const [on, setOn] = useState('')
   const what = `${of}:${halt?.label}`
-  const waits = armed && !!halt && on === what
+  const waits = armed && !off && !!halt && on === what
   return {
     letter: 'x',
     label: 'stop',
     wait: waits ? { confirm: halt.confirm ?? 'Stop?', drop: disarm } : undefined,
     run: () => {
       if (of === undefined || !halt) return 'Nothing to stop'
+      if (off) return off
       if (!waits) {
+        // A page's own halt names no command: it stops the run.
+        if (pickStop(halt.cmd ?? 'item-stop')) return
         setOn(what)
         return arm()
       }

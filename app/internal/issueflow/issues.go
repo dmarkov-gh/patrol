@@ -53,8 +53,8 @@ func (h issueHooks) StepStart(ctx context.Context, st *tracker.Step) error {
 	return h.r.launch(ctx, st, extra)
 }
 
-// StepEnd applies the end unless one of its asks is refused or the end flight failed to settle the lane, and files its
-// step asks; refused holds the texts to the user refused only for a command in them, kept as is.
+// StepEnd applies the end and files its step asks unless a done_when line, page result or ask is refused or the end
+// flight failed to settle the lane; refused holds the texts to the user refused only for a command in them, kept as is.
 func (h issueHooks) StepEnd(ctx context.Context, st *tracker.Step, end *tracker.End, f *endFound) (refused, err error) {
 	r := h.r
 
@@ -69,6 +69,8 @@ func (h issueHooks) StepEnd(ctx context.Context, st *tracker.Step, end *tracker.
 		}
 	}
 
+	end.Output.MissingTests = nil
+
 	waived, err := r.designWaived(ctx, st)
 	if err == nil {
 		err = engine.Normalize(st, tracker.KindIssue, end, waived)
@@ -77,6 +79,14 @@ func (h issueHooks) StepEnd(ctx context.Context, st *tracker.Step, end *tracker.
 	if err == nil && st.Step == tracker.StepDesign && !contract.Blocking(end.Output.Findings) &&
 		len(end.Output.Shots) == 0 && f.Log.BrowserError != "" {
 		err = fmt.Errorf("design found no blocker with no shots and no browser call succeeded: %s", f.Log.BrowserError)
+	}
+
+	if err == nil && st.Step == tracker.StepDesign {
+		err = r.addLayout(ctx, st, end, f.Tree)
+	}
+
+	if err == nil {
+		err = r.checkDoneLines(ctx, st, end)
 	}
 
 	if err == nil {
@@ -91,6 +101,12 @@ func (h issueHooks) StepEnd(ctx context.Context, st *tracker.Step, end *tracker.
 	if serr := takeSettled(f, end); serr != nil {
 		return refused, serr
 	}
+
+	if st.Step == tracker.StepCode && end.Result == tracker.ResDone && len(end.Output.Conflict) == 0 {
+		r.checkPlannedTests(ctx, st, end)
+	}
+
+	r.addPairs(ctx, st, end, f.Tree)
 
 	if err = r.Apply(ctx, st, tracker.KindIssue, end); err == nil {
 		r.fileStepAsks(ctx, st, tracker.KindIssue, end)
@@ -163,6 +179,8 @@ func (h issueHooks) Advance(
 ) (kind string, skipped bool) {
 	r, issues := h.r, h.r.tickPool
 	if r.resumedInTurn(ctx, list, snapshot, i.ID, issues, leaderHold) || r.PassedOver(ctx, i, nil, r.skippedReason) {
+		delete(r.parked, i.ID) // the stored reason is no longer the parked Hold
+
 		return "", true
 	}
 
@@ -173,8 +191,8 @@ func (h issueHooks) Advance(
 	return kind, false
 }
 
-// AdvanceEnd stores the land marks and the steps' limit holders; used and holders are the issue pool's, waiting the
-// slot waiters of list.
+// AdvanceEnd stores the land marks and the steps' limit holders and keeps the live pages; used and holders are the issue
+// pool's, waiting the slot waiters of list.
 func (h issueHooks) AdvanceEnd(ctx context.Context, list []tracker.Item, leaderHold bool) (used int, holders, waiting []int64) {
 	r, issues := h.r, h.r.tickPool
 
@@ -191,6 +209,7 @@ func (h issueHooks) AdvanceEnd(ctx context.Context, list []tracker.Item, leaderH
 	r.leaderHeld = leaderHold
 	r.toldMu.Unlock()
 	r.storeLandWaits(ctx, r.landWait)
+	r.keepLivePages(ctx, list)
 
 	r.tickPool, r.tickHolds = nil, nil
 

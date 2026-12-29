@@ -9,13 +9,17 @@ import (
 	"patrol/internal/launch"
 )
 
-// noteLaunch records the conversation s runs now with args; a launch never fails on it.
-func (m *Sessions) noteLaunch(ctx context.Context, s *Session, args []string) {
+// noteLaunch records the conversation s runs now with args, its output in log if any; a launch never fails on it.
+func (m *Sessions) noteLaunch(ctx context.Context, s *Session, args []string, log string) {
 	profile := m.profiles.Route(s)
 	l := &launch.Launch{Session: s.Name, Kind: string(s.Kind), Task: s.Task, ClaudeID: s.ClaudeID, Profile: profile,
 		Transcript: m.Transcript(s), Model: flagOf(args, claude.FlagModel), Effort: flagOf(args, claude.FlagEffort)}
 	l.Expected = launch.Facts{Cwd: s.Cwd, Agent: flagOf(args, claude.FlagAgent), Model: l.Model, Effort: l.Effort,
 		Mode: flagOf(args, claude.FlagPermissionMode)}
+
+	if log != "" && !claude.Persists(args) {
+		l.Transcript, l.Log = log, true
+	}
 
 	if err := m.launches.Note(ctx, l); err != nil {
 		slog.Warn("launch not recorded", "session", s.Name, "err", err)

@@ -68,13 +68,11 @@ func partMove(in *Input) Decision {
 		return launch(in, startStep(in))
 	}
 
-	retry := retryDue(in)
-
-	if d, ok := atConflict(in, last, retry); ok && len(in.Conflict) > 0 {
+	if d, ok := atConflict(in, last, retryDue(in)); ok && len(in.Conflict) > 0 {
 		return d
 	}
 
-	if retry {
+	if rerunDue(in) {
 		d := tested(in, new(partLaunch(in, in.RetryStep)))
 		d.Refresh = d.Kind == Launch
 
@@ -116,7 +114,7 @@ func firstStep(sh *tracker.Shape) string {
 // partHold is the moves no step result decides: a step open, a part not in work, a comment for the leader.
 func partHold(in *Input) (Decision, bool) {
 	if i := openStep(in.Steps); i >= 0 {
-		if awaited(in.Steps[i].Step) {
+		if Awaited(in.Steps[i].Step) {
 			return Decision{Kind: Hold, Reason: "waiting for " + in.Steps[i].Step}, true
 		}
 
@@ -137,8 +135,8 @@ func partHold(in *Input) (Decision, bool) {
 	return Decision{}, false
 }
 
-// awaited is a step an MR or rollout event ends.
-func awaited(step string) bool {
+// Awaited says an MR or rollout event ends the step.
+func Awaited(step string) bool {
 	return slices.Contains([]string{tracker.StepCI, tracker.StepTeamReview, tracker.StepMerged, tracker.StepRollout}, step)
 }
 
@@ -151,7 +149,7 @@ func partLaunch(in *Input, step string) Decision {
 		return Decision{Kind: Post, Step: step, Role: tracker.RolePatrol}
 	case step == tracker.StepMake:
 		return Decision{Kind: Make, Step: step, Role: tracker.RolePatrol}
-	case awaited(step):
+	case Awaited(step):
 		return Decision{Kind: Await, Step: step, Role: tracker.RolePatrol}
 	case step == tracker.StepReview:
 		return Decision{Kind: Launch, Step: step, Role: tracker.RoleReviewer, Tier: tracker.PartReviewer(&in.Item.Shape, in.Changed),
@@ -565,7 +563,7 @@ func RepliesStale(in *Input, draft *tracker.Step) bool {
 }
 
 // errUnsorted sends unsorted threads to the foreman under the reason its prompt knows.
-func errUnsorted() Decision { return Decision{Kind: Leader, Reason: "the team review left threads"} }
+func errUnsorted() Decision { return Decision{Kind: Leader, Reason: ReasonThreadsLeft} }
 
 // ready says checks passed on the tree as it stands and its review is clean, or the user took its blockers.
 func ready(in *Input) bool {

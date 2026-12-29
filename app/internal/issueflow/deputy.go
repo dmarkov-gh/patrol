@@ -15,7 +15,6 @@ import (
 	"patrol/internal/flow"
 	"patrol/internal/issueflow/land"
 	"patrol/internal/proc"
-	"patrol/internal/proposal"
 	"patrol/internal/tracker"
 )
 
@@ -28,9 +27,10 @@ func (r *Runner) AnswerDeputy(ctx context.Context, ask int64, key, text string, 
 	return r.answerDeputy(ctx, ask, key, text, verdicts, nil)
 }
 
-// deputyInput is askInput with the lane read anew; an issue that holds keeps is tracker.ErrDeputyHeld.
+// deputyInput is askInput with the lane read anew; an issue that holds keeps is tracker.ErrDeputyHeld, one whose
+// config.yml the worktree's build has not judged is ErrFlight and starts that check.
 func (r *Runner) deputyInput(ctx context.Context, ask int64) (*flow.Input, *tracker.Ask, error) {
-	return r.askInput(ctx, ask, func(id int64) error {
+	in, a, err := r.askInput(ctx, ask, func(id int64) error {
 		i, gerr := r.t.Get(ctx, id)
 		if gerr != nil {
 			return gerr
@@ -45,6 +45,13 @@ func (r *Runner) deputyInput(ctx context.Context, ask int64) (*flow.Input, *trac
 
 		return ferr
 	})
+	if err != nil || !in.ConfigPending {
+		return in, a, err
+	}
+
+	r.startConfigCard(ctx, in)
+
+	return nil, nil, fmt.Errorf("%w: #%d %s", ErrFlight, in.Item.ID, flow.ReasonConfigRuns)
 }
 
 // answerDeputy is AnswerDeputy under r.mu; told, when set, is stored with the answer.
@@ -92,6 +99,10 @@ func (r *Runner) answerDeputy(ctx context.Context, ask int64, key, text string, 
 
 	answer.Level, answer.Basis = rule.Level, basisOf(&rule)
 
+	if facts.Ask == flow.AskFinal && len(rule.By) > 0 {
+		answer.Recheck = recheckFacts(facts)
+	}
+
 	if _, err = r.t.AnswerDeputy(ctx, ask, &answer); err != nil {
 		return err
 	}
@@ -99,6 +110,15 @@ func (r *Runner) answerDeputy(ctx context.Context, ask int64, key, text string, 
 	r.wake()
 
 	return nil
+}
+
+func recheckFacts(f *deputy.Facts) *tracker.RecheckFacts {
+	out := tracker.RecheckFacts{Files: slices.Concat(f.Changed, f.Plain)}
+	for _, r := range f.Tap {
+		out.Tap = append(out.Tap, tracker.RecheckTap{Kind: r.Kind, Items: r.Items})
+	}
+
+	return &out
 }
 
 func basisOf(rule *deputy.Rule) []string {
@@ -162,8 +182,8 @@ type deputyPass struct {
 	kept   map[int64]bool       // the listed asks, true for one still the deputy's
 }
 
-// DeputyPass settles asks by rule or verdict, retries stalled steps and tells of an idle steward; on trial it only records,
-// at off nothing. The one model it starts is an approver's run, once per ask, tree and card version.
+// DeputyPass settles asks by rule or verdict and tells of an idle steward; at off, as with no level
+// chosen, it does nothing. The one model it starts is an approver's run, once per ask, tree and card version.
 func (r *Runner) DeputyPass(ctx context.Context, a Around) error {
 	level, err := r.t.DeputyLevel(ctx)
 	if err != nil {
@@ -172,7 +192,7 @@ func (r *Runner) DeputyPass(ctx context.Context, a Around) error {
 		return err
 	}
 
-	if level.Chosen && level.Level == 0 {
+	if level.Level == 0 {
 		r.judgeWaits.put(nil, nil, nil, 0)
 
 		return nil
@@ -204,7 +224,7 @@ func (r *Runner) DeputyPass(ctx context.Context, a Around) error {
 		r.board.SayItemf(w.Item, "deputy: ask %d %s", w.Ask, w.Why)
 	}
 
-	return errors.Join(p.stalls(ctx), p.idle(ctx))
+	return p.idle(ctx)
 }
 
 func (p *deputyPass) note(item, ask int64, why string) {
@@ -232,16 +252,8 @@ func (p *deputyPass) noteHeld(ctx context.Context, w *tracker.WatchAsk) error {
 	return nil
 }
 
-// keyed is key under the pass's mode, so a trial's record never stands for an acting one.
-func (p *deputyPass) keyed(key string) string { return key + ":" + p.mode() }
-
-func (p *deputyPass) mode() string {
-	if p.level.Chosen {
-		return tracker.ToldAct
-	}
-
-	return tracker.ToldTrial
-}
+// keyed is the stored form of a stall's or an idle steward's key.
+func keyed(key string) string { return key + ":" + tracker.ToldAct }
 
 // tell stores d once; a key stored already runs no write, which would take the writer lock.
 func (p *deputyPass) tell(ctx context.Context, d *tracker.DeputyTold, outcome, why string) error {
@@ -249,7 +261,7 @@ func (p *deputyPass) tell(ctx context.Context, d *tracker.DeputyTold, outcome, w
 		return err
 	}
 
-	d.Mode, d.Outcome, d.Why = p.mode(), outcome, why
+	d.Mode, d.Outcome, d.Why = tracker.ToldAct, outcome, why
 	_, err := p.t.Tell(ctx, d)
 
 	return err
@@ -268,15 +280,11 @@ func (p *deputyPass) answer(ctx context.Context, w *tracker.WatchAsk) error {
 	}
 
 	key := fmt.Sprintf("ask:%d:card%d:%d", w.ID, card, p.level.Level)
-	if !p.level.Chosen {
-		key = fmt.Sprintf("ask:%d:card%d:%s", w.ID, card, tracker.ToldTrial)
-	}
-
 	if told, terr := p.t.Told(ctx, key); terr != nil || told {
 		return terr
 	}
 
-	switch wait, jerr := p.judging(ctx, w.ID, card); {
+	switch wait, jerr := p.judging(ctx, w.ID); {
 	case jerr != nil:
 		return jerr
 	case wait:
@@ -380,7 +388,7 @@ func (p *deputyPass) settle(ctx context.Context, ask, card int64, told *tracker.
 		told.Pick, text = judged[0].Key, judged[0].Text
 	}
 
-	told.Mode, told.Outcome, told.Why = p.mode(), outcome, why
+	told.Mode, told.Outcome, told.Why = tracker.ToldAct, outcome, why
 
 	if aerr := p.answerDeputy(ctx, ask, told.Pick, text, judged, told); aerr != nil {
 		return aerr
@@ -392,154 +400,13 @@ func (p *deputyPass) settle(ctx context.Context, ask, card int64, told *tracker.
 	return nil
 }
 
-// stalls retries each working issue that stands without a step.
-func (p *deputyPass) stalls(ctx context.Context) error {
-	items, err := p.t.List(ctx, tracker.Filter{Kinds: []tracker.Kind{tracker.KindIssue}, States: []tracker.State{tracker.StateWorking}})
-	if err != nil {
-		return err
-	}
-
-	open, err := p.t.OpenSteps(ctx)
-	if err != nil {
-		return err
-	}
-
-	for k := range items {
-		i := &items[k]
-		if i.Shape.Pull || !stepless(i, open) || p.waits(i.ID) {
-			continue
-		}
-
-		if serr := p.stall(ctx, i); serr != nil {
-			p.errorf(ctx, "runner-deputy", serr, "#%d stall of the deputy: %v", i.ID, serr)
-		}
-	}
-
-	return nil
-}
-
-// waits says the issue has an open ask or a standing `needs you`.
-func (p *deputyPass) waits(id int64) bool {
-	return slices.ContainsFunc(p.w.Asks, func(a tracker.WatchAsk) bool { return a.Item == id }) ||
-		slices.ContainsFunc(p.w.NeedsYou, func(n tracker.WatchProblem) bool { return n.Item == id })
-}
-
-// stall retries the issue's next step once per attempt and rerun asked by others; the lane is read last.
-func (p *deputyPass) stall(ctx context.Context, i *tracker.Item) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	s, err := p.stood(ctx, i)
-	if err != nil {
-		return err
-	}
-
-	if act, _ := s.Verdict(); act == "" {
-		return nil
-	}
-
-	if ferr := p.laneFlight(ctx, i.ID); ferr != nil {
-		if errors.Is(ferr, ErrFlight) {
-			return nil
-		}
-
-		return ferr
-	}
-
-	in, err := p.Input(ctx, i)
-	if err != nil {
-		return err
-	}
-
-	seq, err := p.t.RetriedByOthers(ctx, i.ID)
-	if err != nil {
-		return err
-	}
-
-	next := flow.Next(in)
-	told := &tracker.DeputyTold{Key: p.keyed(fmt.Sprintf("stall:%d:%d:%s:%d", i.ID, i.Attempt, next.Step, seq)),
-		Act: tracker.ToldRetry, Item: i.ID, Pick: next.Step}
-
-	s.Launch = next.Kind == flow.Launch
-	if s.Told, err = p.t.Told(ctx, told.Key); err != nil {
-		return err
-	}
-
-	act, why := s.Verdict()
-
-	switch {
-	case act == "" || s.Told && !p.level.Chosen:
-		return nil
-	case !p.level.Chosen:
-		return p.tell(ctx, told, tracker.ToldWould, why)
-	case act == tracker.ToldLeft:
-		told.Key += ":" + tracker.ToldLeft
-
-		return p.tell(ctx, told, act, why)
-	}
-
-	told.Mode, told.Outcome, told.Why = p.mode(), tracker.ToldDid, why
-
-	return p.retry(ctx, i.ID, next.Step, told)
-}
-
-// stood are the stall facts that need no lane, Launch assumed.
-func (p *deputyPass) stood(ctx context.Context, i *tracker.Item) (*deputy.Stall, error) {
-	since, _, err := p.lastStepEnd(ctx, i)
-	if err != nil {
-		return nil, err
-	}
-
-	d, _, err := p.t.Decision(ctx, i.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	retried, err := p.t.DeputyRetried(ctx, i.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	hold, err := p.t.DeputyHold(ctx, i.ID)
-	if err != nil {
-		return nil, err
-	}
-
-	held := hold != nil || p.around.Held != "" || p.flightsHeld() || p.holds(ctx, i)
-
-	return &deputy.Stall{Now: p.now, Since: time.Unix(max(since, i.Updated, d.At, retried), 0), Launch: true, Held: held,
-		Reason: d.Reason}, nil
-}
-
-// retry stores the retry and drops what the runner keeps against the step's next start; under r.mu.
-func (p *deputyPass) retry(ctx context.Context, id int64, step string, told *tracker.DeputyTold) error {
-	done, err := p.t.RetryDeputy(ctx, step, told)
-	if errors.Is(err, tracker.ErrDeputy) || errors.Is(err, tracker.ErrState) {
-		return nil
-	}
-
-	if err != nil || !done {
-		return err
-	}
-
-	p.dropFailure(ctx, id)
-	p.dropPreviewDelay(id)
-	p.land.ClearDelay(id)
-	p.wake()
-
-	return nil
-}
-
 // idle tells once of each `needs you`, new issue and user comment the steward leaves standing.
 func (p *deputyPass) idle(ctx context.Context) error {
-	outcome := tracker.ToldLeft
-	if !p.level.Chosen {
-		outcome = tracker.ToldWould
-	}
-
 	over := func(minutes int64, limit time.Duration) bool { return time.Duration(minutes)*time.Minute >= limit }
 	say := func(item int64, key, format string, args ...any) error {
-		return p.tell(ctx, &tracker.DeputyTold{Key: p.keyed(key), Act: tracker.ToldIdle, Item: item}, outcome, fmt.Sprintf(format, args...))
+		d := &tracker.DeputyTold{Key: keyed(key), Act: tracker.ToldIdle, Item: item}
+
+		return p.tell(ctx, d, tracker.ToldLeft, fmt.Sprintf(format, args...))
 	}
 
 	var errs []error
@@ -613,7 +480,7 @@ func (r *Runner) deputyLandStands(ctx context.Context, in *flow.Input, a *tracke
 	facts.Passed = true
 	rule := deputy.Decide(facts)
 
-	return level.Chosen && rule.Level > 0 && rule.Level <= level.Level &&
+	return rule.Level > 0 && rule.Level <= level.Level &&
 		!slices.ContainsFunc(rule.By, func(by string) bool { return !slices.Contains(a.Basis, by) })
 }
 
@@ -643,7 +510,7 @@ func (r *Runner) deputyFacts(ctx context.Context, in *flow.Input, a *tracker.Ask
 		f.Files, f.Err = r.deputyFiles(ctx, in)
 
 		if f.Err == nil {
-			f.Err = r.deputyPlain(ctx, in.Item.ID, f)
+			f.Err = r.deputyPlain(ctx, in, f)
 		}
 
 		if f.Err == nil && !f.Conflict && in.Base != "" {
@@ -652,9 +519,22 @@ func (r *Runner) deputyFacts(ctx context.Context, in *flow.Input, a *tracker.Ask
 			stat, f.Err = r.laneStat(ctx, in.Item.ID, in.Base)
 			f.Big = deputy.Big(stat.lines, stat.files)
 		}
+
+		if f.Err == nil {
+			f.Reworked, f.Err = r.deputyReworked(ctx, a.Item)
+		}
 	}
 
 	return f, card
+}
+
+// deputyReworked says the deputy answered an earlier land ask of the issue with Rework.
+func (r *Runner) deputyReworked(ctx context.Context, item int64) (bool, error) {
+	asks, err := r.t.Asks(ctx, item)
+
+	return slices.ContainsFunc(asks, func(x tracker.Ask) bool {
+		return x.Answered != 0 && x.By == tracker.AuthorDeputy && x.AnswerKey == tracker.KeyRework && tracker.LandAsk(x.Options)
+	}), err
 }
 
 // deputyAskKind tells the ask by the step it follows, that step's result and what its options do; "" for no match.
@@ -917,22 +797,4 @@ func blobOf(ctx context.Context, wt, sha string) ([]byte, error) {
 	out, err := proc.GitRaw(ctx, wt, "cat-file", "blob", sha)
 
 	return []byte(out), err
-}
-
-// deputyPlain adds the issue's waiting files outside git to f by their shown names.
-func (r *Runner) deputyPlain(ctx context.Context, id int64, f *deputy.Facts) error {
-	if r.proposals == nil {
-		return nil
-	}
-
-	files, err := r.proposals.Files(ctx, id, proposal.Plain)
-	if err != nil {
-		return err
-	}
-
-	for k := range files {
-		f.Plain = append(f.Plain, files[k].Shown)
-	}
-
-	return nil
 }

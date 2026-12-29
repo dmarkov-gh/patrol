@@ -160,6 +160,43 @@ func TestCommandRefusal(t *testing.T) {
 	}
 }
 
+func TestCommandAgentRun(t *testing.T) {
+	t.Parallel()
+
+	man, err := app.NewManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tb, err := roles.New(man)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runs := commandAgentRun(tb, t.TempDir())
+
+	const diff = "scripts/patrol preview selfdiff --sessions "
+
+	for command, want := range map[string]bool{
+		diff + "8; " + diff + "4":         true,
+		"":                                false,
+		diff + "8; make x":                false,
+		diff + `"$N"`:                     false,
+		"A=1 " + diff + "8":               false,
+		diff + "8 > out":                  false,
+		diff + "8 2>&1":                   false,
+		diff + "8 | tail":                 false,
+		diff + "8 &":                      false,
+		diff + "$(echo 8)":                false,
+		"scripts/patrol nosuch":           false,
+		"scripts/patrol feature check kb": false,
+	} {
+		if got := runs("steward", command); got != want {
+			t.Errorf("%q: %v, want %v", command, got, want)
+		}
+	}
+}
+
 func TestCommandCheckParseWrap(t *testing.T) {
 	t.Parallel()
 

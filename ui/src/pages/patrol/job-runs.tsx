@@ -9,6 +9,7 @@ import { Age } from '../../ui/marks'
 import { RecordLink, recordHref } from '../../ui/record-link'
 import { RecordPeek } from '../../ui/record-links'
 import { JOB_TONE, jobState } from '../areas/areas'
+import { Failed } from '../columns-parts'
 
 import type { Page, Run } from '../../api/jobrun'
 
@@ -63,7 +64,8 @@ export function useJobRuns(
 ) {
   const [held, setHeld] = useState<Partial<Record<string, { page: Page; stamp?: number }>>>({})
   const [busyOf, setBusyOf] = useState<string>()
-  const [failed, setFailed] = useState<{ job: string; err: string }>()
+  const [failed, setFailed] = useState<{ job: string; err: string; more?: boolean; reading?: boolean }>()
+  const [tries, setTries] = useState(0)
   const mine = job === undefined ? undefined : held[job]
   const fresh = !!mine && mine.stamp === stamp
   useEffect(() => {
@@ -81,14 +83,14 @@ export function useJobRuns(
       },
     )
     return () => ac.abort()
-  }, [on, fresh, job, stamp, load])
+  }, [on, fresh, job, stamp, load, tries])
   const runs = mine?.page.runs ?? []
   const busy = !!job && busyOf === job
   const more = async (): Promise<Run | undefined> => {
     if (!job || busy) return undefined
     const before = runs.at(-1)?.id ?? 0
     setBusyOf(job)
-    setFailed(undefined)
+    setFailed(f => (f?.job === job ? { ...f, reading: true } : f))
     return (load ? load(before) : getJobRuns(job, before)).then(
       next => {
         setHeld(was => {
@@ -97,24 +99,36 @@ export function useJobRuns(
           const all = [...now.page.runs, ...next.runs]
           return { ...was, [job]: { ...now, page: { runs: all, total: next.runs.length ? next.total : all.length } } }
         })
+        setFailed(f => (f?.job === job ? undefined : f))
         setBusyOf(undefined)
         return next.runs.at(0)
       },
       (e: unknown) => {
-        setFailed({ job, err: errorText(e) })
+        setFailed({ job, err: errorText(e), more: true })
         setBusyOf(undefined)
         return undefined
       },
     )
   }
+  const mineFailed = failed?.job === job ? failed : undefined
+  const retry = () => {
+    if (mineFailed?.reading) return
+    if (mineFailed?.more) void more()
+    else {
+      setFailed(f => f && { ...f, reading: true })
+      setTries(n => n + 1)
+    }
+  }
   const total = mine?.page.total ?? 0
   return {
+    retry,
     runs,
     read: !!mine,
     total,
     hidden: total - runs.length,
     busy,
-    err: failed?.job === job ? failed?.err : undefined,
+    err: mineFailed?.err,
+    reading: !!mineFailed?.reading,
     more,
   }
 }
@@ -130,7 +144,7 @@ export function JobRuns({
   defaultOpen?: boolean
 }): ReactNode {
   const [open, setOpen] = useState(defaultOpen)
-  const { runs, read, hidden, busy, err, more } = useJobRuns(job, { on: open, load })
+  const { runs, read, hidden, busy, err, reading, retry, more } = useJobRuns(job, { on: open, load })
   return (
     <div className="mt-1 min-w-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={FOLD}>
@@ -139,7 +153,11 @@ export function JobRuns({
       </button>
       {open && (
         <div className="mt-1 pl-4">
-          {err && <div className="text-12 text-fail">{err}</div>}
+          {err && (
+            <Failed reload={retry} reading={reading} flush>
+              {err}
+            </Failed>
+          )}
           {read && !runs.length && <div className="text-12 text-mute">no runs yet</div>}
           {runs.length > 0 && (
             <ul className="flex flex-col">

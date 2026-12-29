@@ -5,7 +5,7 @@ set -euo pipefail
 cd ${0:A:h:h}/app
 if [[ ${1-} == fmt ]]; then
   shift
-  GOWORK=off exec go tool -modfile=../tools/go.mod golangci-lint fmt "${@:-./...}"
+  GOWORK=off exec go tool -modfile=../tools/go.mod golangci-lint fmt -E gofmt,gci,goimports "${@:-./...}"
 fi
 bad=0
 for f in ${(f)"$(git -C .. ls-files -co --exclude-standard -- '*-e')"}; do

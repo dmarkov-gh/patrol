@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"patrol/internal/gitlab"
 	"patrol/internal/paths"
@@ -825,6 +826,15 @@ func TestDownloadModulesFailureReported(t *testing.T) {
 
 	if n := len(err.Error()); n > modulesErrMax+len("go mod download: ") {
 		t.Errorf("error is %d bytes, want it cut to %d", n, modulesErrMax)
+	}
+
+	// The odd offset makes a byte cut split a letter.
+	ctx, _ = stubGo(t, "x"+strings.Repeat("я", 2000), 1)
+
+	err = downloadModules(ctx, dir, 0)
+	if err == nil || !utf8.ValidString(err.Error()) ||
+		utf8.RuneCountInString(err.Error()) != modulesErrMax+len("go mod download: ") {
+		t.Errorf("err = %v, want %d whole runes of the stub's stderr", err, modulesErrMax)
 	}
 }
 

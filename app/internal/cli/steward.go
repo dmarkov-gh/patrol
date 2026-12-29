@@ -66,7 +66,8 @@ type StewardPreview struct {
 
 // StewardPreviewServe is `steward -l LANE preview`.
 type StewardPreviewServe struct {
-	Dev bool `help:"stay in the foreground and add vite on port + 2"`
+	Dev  bool `xor:"vite" help:"stay in the foreground and add vite on port + 2"`
+	Live bool `xor:"vite" help:"stay in the foreground and serve the issue's live page on ports of its own, as patrol run starts it (log live-LANE.log)"`
 }
 
 // Run serves the lane's page.
@@ -80,11 +81,17 @@ func (c *StewardPreviewServe) Run(k *Ctx, s *StewardCmd) error {
 		return err
 	}
 
+	if c.Live {
+		return a.Previews.ServeLive(k.Context, s.Lane)
+	}
+
 	return a.Previews.Preview(k.Context, s.Lane, c.Dev)
 }
 
 // StewardPreviewStop is `steward -l LANE preview stop`.
-type StewardPreviewStop struct{}
+type StewardPreviewStop struct {
+	Live bool `help:"end the issue's live page instead"`
+}
 
 // Run ends the lane's preview.
 func (c *StewardPreviewStop) Run(k *Ctx, s *StewardCmd) error {
@@ -95,6 +102,10 @@ func (c *StewardPreviewStop) Run(k *Ctx, s *StewardCmd) error {
 	a, err := k.App()
 	if err != nil {
 		return err
+	}
+
+	if c.Live {
+		return a.Previews.StopLivePage(k.Context, s.Lane)
 	}
 
 	return a.Previews.StopLane(k.Context, s.Lane, os.Stdout)

@@ -150,7 +150,7 @@ func (p *Patrol) askExpert(ctx context.Context, d session.Detacher, c *expert.Ca
 		return errors.Join(err, p.settleCall(ctx, c))
 	}
 
-	if lerr := dropLogImages(log); lerr != nil {
+	if lerr := claude.SlimLog(log); lerr != nil {
 		p.board.Errorf(ctx, "ask-log", "  ask %s: %v", c.Agent, lerr)
 	}
 
@@ -232,19 +232,6 @@ func (p *Patrol) runAsk(ctx context.Context, d session.Detacher, r *headlessAsk)
 
 	return session.RunHeadless(ctx, d, &session.Session{Name: r.name, Kind: session.KindStep, Cwd: p.paths.Root, Caller: r.caller,
 		Profile: r.profile}, args, r.prompt, r.log, session.Bounds{Timeout: r.timeout, Poll: r.poll, Tokens: p.cfg.Experts.Tokens}, r.opened)
-}
-
-func dropLogImages(log string) error {
-	data, err := os.ReadFile(log)
-	if err != nil {
-		return fmt.Errorf("call log: %w", err)
-	}
-
-	if err = os.WriteFile(log, claude.DropImages(data), 0o600); err != nil { //nolint:gosec // askExpert builds the path
-		return fmt.Errorf("call log: %w", err)
-	}
-
-	return nil
 }
 
 // fileAskIssues files the issues of c's answer for triage; a refused one is reported and kept on c.

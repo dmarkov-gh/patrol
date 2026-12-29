@@ -20,7 +20,7 @@ type PreviewSelfDiff struct {
 	Routes   []string `arg:"" optional:"" placeholder:"ROUTE" help:"more routes, each starting with ? or #/"`
 }
 
-// Run compares a fixture page it serves itself with itself, as `preview diff` does.
+// Run compares a fixture page it serves itself with itself, as `preview diff --layout` does.
 func (c *PreviewSelfDiff) Run(k *Ctx) error {
 	if !hasFixtures {
 		return runSelfInFixtureBin(k.Root)
@@ -35,7 +35,7 @@ func (c *PreviewSelfDiff) Run(k *Ctx) error {
 }
 
 func (c *PreviewSelfDiff) selfCompare(ctx context.Context, root, page string, ui fs.FS, out io.Writer) error {
-	diff := PreviewDiff{Only: c.Only, Sessions: c.Sessions, Routes: c.Routes}
+	diff := PreviewDiff{Only: c.Only, Sessions: c.Sessions, Routes: c.Routes, Layout: true}
 	if _, err := diff.routes(); err != nil {
 		return err
 	}
@@ -43,7 +43,10 @@ func (c *PreviewSelfDiff) selfCompare(ctx context.Context, root, page string, ui
 	return withFixtures(ctx, root, ui, func(pageURL string) error {
 		diff.Before, diff.After = pageURL, pageURL
 
-		return timeSessions(out, c.Sessions, func() error { return diff.compare(ctx, page, out) })
+		err := timeSessions(out, c.Sessions, func() error { return diff.compare(ctx, page, out) })
+		fmt.Fprintf(out, "layout: %d new breaches, %d routes not measured\n", len(diff.measured.Breaches), len(diff.measured.Failed))
+
+		return err
 	})
 }
 

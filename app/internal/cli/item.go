@@ -24,6 +24,7 @@ import (
 	"patrol/internal/proposal"
 	"patrol/internal/reviewflow"
 	"patrol/internal/session"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -54,12 +55,6 @@ func issueExit(err error) error {
 	}
 
 	return err
-}
-
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-
-	return line
 }
 
 var errOtherKind = errors.New("another kind of item")
@@ -762,7 +757,7 @@ func printGroom(docs map[string]tracker.Doc) {
 		fmt.Printf("  fix %s: %s\n", f.Path, f.Change)
 	}
 
-	for _, w := range g.DoneWhen {
+	for _, w := range tracker.DoneStrings(g.DoneWhen) {
 		fmt.Printf("  done when %s\n", w)
 	}
 }
@@ -799,7 +794,7 @@ func printCalls(calls []journal.Event) {
 			continue
 		}
 
-		fmt.Printf("expert call %s %s by %s: %s\n  %s\n", stamp(e.At), c.Agent, e.Actor, firstLine(c.Question), indented(c.Text()))
+		fmt.Printf("expert call %s %s by %s: %s\n  %s\n", stamp(e.At), c.Agent, e.Actor, textcut.FirstLine(c.Question), indented(c.Text()))
 	}
 }
 
@@ -822,7 +817,7 @@ func closingAttempt(v *issueDetail, ask *tracker.Ask) int {
 func printTalk(v *issueDetail) {
 	for k := range v.Steps {
 		st := &v.Steps[k]
-		fmt.Printf("attempt %d %s %d: %s %s\n", st.Attempt, st.Step, st.Round, cmp.Or(st.Result, "running"), firstLine(st.Output.Report))
+		fmt.Printf("attempt %d %s %d: %s %s\n", st.Attempt, st.Step, st.Round, cmp.Or(st.Result, "running"), textcut.FirstLine(st.Output.Report))
 	}
 
 	for k := range v.Asks {
@@ -839,7 +834,7 @@ func printTalk(v *issueDetail) {
 			}
 		}
 
-		fmt.Printf("ask %d: %s — %s\n", ask.ID, firstLine(ask.Question), answer)
+		fmt.Printf("ask %d: %s — %s\n", ask.ID, textcut.FirstLine(ask.Question), answer)
 	}
 
 	for _, c := range v.Comments {

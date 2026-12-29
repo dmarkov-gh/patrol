@@ -6,7 +6,6 @@ import { useNow } from '../../lib/store'
 import type { Event } from '../../api/journal'
 import type { Board, Diff, TaskDetail, TaskRow, WorktreeRow } from '../../lib/types'
 
-export type Open = (id: string, ...r: string[]) => void
 export type Sessions = NonNullable<Board['sessions']>
 
 export type TaskData = {

@@ -74,10 +74,11 @@ func TestKeys(t *testing.T) {
 		}
 	}
 
-	checkEntries(t, by("rows"), by("list"))
+	rows, list := by("rows"), by("list")
+	checkEntries(t, &rows, &list)
 }
 
-func checkEntries(t *testing.T, rows, list Key) {
+func checkEntries(t *testing.T, rows, list *Key) {
 	t.Helper()
 
 	if !rows.Entry || rows.List || !slices.Equal(keyNames(rows.Keys), []string{"name", "port"}) {
@@ -136,18 +137,18 @@ func TestDoc(t *testing.T) {
 		"rows.a":       "rows by name",
 		"nope":         "",
 	} {
-		if got := Doc(root, path); got != want {
+		if got := Doc(&root, path); got != want {
 			t.Errorf("Doc(%q) = %q, want %q", path, got, want)
 		}
 	}
 
 	m := Section{Name: "m", Type: reflect.TypeFor[map[string]docEntry]()}.Key()
-	if got := Doc(m, "x.port"); got != "the entry port" {
+	if got := Doc(&m, "x.port"); got != "the entry port" {
 		t.Errorf("a map section: %q", got)
 	}
 
 	l := Section{Name: "l", Type: reflect.TypeFor[[]docEntry]()}.Key()
-	if got := Doc(l, "[0].name"); got != "the entry name" {
+	if got := Doc(&l, "[0].name"); got != "the entry name" {
 		t.Errorf("a list section: %q", got)
 	}
 }

@@ -59,7 +59,7 @@ func (s *Store) grouping(ctx context.Context, l GroupLevels) (*grouping, error) 
 			return nil, serr
 		}
 
-		g.paths[items[k].ID] = PlannedPaths(steps, items[k].Files)
+		g.paths[items[k].ID] = TouchedPaths(steps, items[k].Files)
 	}
 
 	return g, nil

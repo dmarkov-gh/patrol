@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { leaderTip } from '../lib/board'
 import { toIssueRow } from '../lib/cards'
 import { withState } from './states'
-import { testBoard } from './test-board'
+import { testArea, testBoard } from './test-board'
 
 import type { FeatureRow } from '../api/web'
 import type { Board, IssueRow } from '../lib/types'
@@ -170,9 +170,9 @@ describe('withState', () => {
   })
 
   it.each([
-    ['deputy-trial', { level: '', trial: true }],
-    ['deputy-off', { level: 'off', trial: undefined }],
-    ['deputy-3', { level: '3', trial: undefined }],
+    ['deputy-unset', { level: '' }],
+    ['deputy-off', { level: 'off' }],
+    ['deputy-3', { level: '3' }],
     ['deputy-empty', { level: '2', levels: [{ level: '1', measured: undefined }], today_tokens: 0 }],
     ['summary-writing', { summaries: [{ writing: true }, { id: 1, read: true }], summary_off: 'one is being written' }],
     ['summary-ready', { summaries: [{ id: 1, read: true }], summary_off: undefined }],
@@ -185,6 +185,22 @@ describe('withState', () => {
       today_tokens: 7,
     }
     expect(withState(state, testBoard({ deputy })).deputy).toMatchObject(want)
+  })
+
+  it.each([
+    ['deputy-check-counted', {}, []],
+    ['deputy-check-waiting', { waiting: 3 }, ['waits', 'waits', 'waits']],
+    ['deputy-check-lost', { checked: 1, lost: 2 }, ['told', 'waits', 'waits']],
+    ['deputy-check-widened', { checked: 3, widened: 1 }, ['widened', 'told', 'told']],
+  ])('%s turns the recheck', (state, want, told) => {
+    const rows = [4, 5, 6].map(item => ({ item, title: 'T', answer: 'Land', answered: 5, right: true }))
+    const recheck = { counted: 3, of: 10, checked: 3, rows }
+    const deputy = { level: '2', levels: [], today_tokens: 0, recheck }
+    const got = withState(state, testBoard({ deputy })).deputy?.recheck
+    const { checked, waiting, lost, widened } = got ?? {}
+    expect({ checked, waiting, lost, widened }).toEqual(want)
+    const said = (got?.rows ?? []).map(r => (r.widened && 'widened') || (r.answered ? 'told' : 'waits'))
+    expect(said).toEqual(told)
   })
 
   it('deputy-due restarts a countdown that ran out and touches no other issue', () => {
@@ -231,6 +247,14 @@ describe('withState', () => {
       unchecked: [{ name: 'b', files: 2, lines: 4, read: 0 }],
     }
     expect(withState(state, testBoard({ hunt })).hunt).toMatchObject(want)
+  })
+
+  it('classes-empty leaves the agents with no finding class, classes-rare with those under three issues', () => {
+    const rare = { id: 2, key: 'narrow-first', kind: 'rule', state: 'counted' as const, issues: 2 }
+    const classes = [{ id: 1, key: 'one-row', kind: 'rule', state: 'counted' as const, issues: 3 }, rare]
+    const b = testBoard({ areas: [testArea('supervisor', { classes }), testArea('guard')] })
+    expect(withState('classes-empty', b).areas?.map(c => c.classes)).toEqual([undefined, undefined])
+    expect(withState('classes-rare', b).areas?.map(c => c.classes)).toEqual([[rare], undefined])
   })
 
   it('keeps the same board for an unknown state', () => {

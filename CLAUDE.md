@@ -90,7 +90,7 @@ Detail: `docs/architecture.md`.
 - A file a session may not write (a settings `deny` rule, which the write hook names) reaches the user as a
   proposal: `scripts/patrol propose PATH -f FILE -m WHY` stores the bytes for that file, wherever it lives under this
   repo, `REPOS` or a Claude config dir, and the user applies or rejects it from Your move; a steward issue's proposals
-  go with its land. No session applies one.
+  go with its land, except `config.yml` values its build starts without, a card for the user. No session applies one.
 - A session patrol launched never fixes this repo itself: it files `patrol issue add` and the steward's flow fixes it;
   the coder's worktree chat and repos chat, the designer's Sketch and an agent chat edit code in their own worktree.
 - Change repo code only through a part's coder; the exceptions are a proposal the user applied and those chats in their

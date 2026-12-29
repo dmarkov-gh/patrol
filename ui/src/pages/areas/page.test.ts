@@ -85,7 +85,7 @@ describe('patrolRoute', () => {
   })
 
   it('keeps a feature page and, for repos, a repo path of any depth', () => {
-    expect(route('patrol/feature/app/config')).toEqual(['patrol', 'feature', 'app', 'config'])
+    expect(route('patrol/feature/app/settings')).toEqual(['patrol', 'feature', 'app', 'settings'])
     expect(route('patrol/feature/prompts/instructions')).toEqual(['patrol', 'feature', 'prompts', 'instructions'])
     expect(route('patrol/feature/repositories/list')).toEqual(['patrol', 'feature', 'repositories', 'list'])
     expect(route('patrol/feature/repositories/list/a/b/c/d/e')).toEqual([
@@ -161,17 +161,16 @@ describe('patrolRoute', () => {
     expect(teamRoute(['critters', 'guard', 'plans', 'pond', 'x'])).toEqual(member('guard', 'plans', 'pond'))
   })
 
-  it('keeps a Settings section and cuts an unknown one', () => {
+  it('keeps the settings of a feature and sends the old Settings sections and Config to them', () => {
     const settings = ['patrol', 'settings']
-    expect(route('patrol/settings')).toEqual(settings)
-    expect(route('patrol/settings/text-size/x')).toEqual([...settings, 'text-size'])
-    expect(route('patrol/settings/more')).toEqual(settings)
-  })
-
-  it('keeps Config and a group of it, cutting a deeper route', () => {
-    expect(route('patrol/config')).toEqual(['patrol', 'config'])
-    expect(route('patrol/config/kube')).toEqual(['patrol', 'config', 'kube'])
-    expect(route('patrol/config/kube/x')).toEqual(['patrol', 'config', 'kube'])
+    for (const old of ['settings', 'config', 'settings/features', 'config/granted'])
+      expect(route('patrol/' + old)).toEqual(settings)
+    for (const old of ['settings/kube/x', 'config/kube', 'config/kube/x'])
+      expect(route('patrol/' + old)).toEqual([...settings, 'kube'])
+    expect(route('patrol/settings/text-size')).toEqual([...settings, 'page'])
+    expect(route('patrol/settings/power')).toEqual([...settings, 'docker'])
+    expect(route('patrol/config/profiles')).toEqual([...settings, 'claude'])
+    expect(route('patrol/feature/app/config')).toEqual(['patrol', 'feature', 'app', 'settings'])
   })
 
   it('sends the old Features page to the expanded Engine', () => {
@@ -302,10 +301,11 @@ describe('isFlush', () => {
     expect(isFlush(true, member('keeper', '1'))).toBe(true)
   })
 
-  it('keeps the repos list and card flush in a panel, the config page not', () => {
+  it('keeps the repos list and card and the settings flush in a panel, the instructions not', () => {
     expect(isFlush(true, ['patrol', 'feature', 'repositories', 'list'])).toBe(true)
     expect(isFlush(true, ['patrol', 'feature', 'repositories', 'list', 'group', 'pictures'])).toBe(true)
-    expect(isFlush(true, ['patrol', 'feature', 'app', 'config'])).toBe(false)
+    expect(isFlush(true, ['patrol', 'feature', 'app', 'settings'])).toBe(true)
+    expect(isFlush(true, ['patrol', 'feature', 'prompts', 'instructions'])).toBe(false)
   })
 
   it('keeps a margin on a record in a panel', () => {

@@ -23,6 +23,7 @@ import {
   phaseOf,
   plainLine,
   plannerAskOf,
+  recordKey,
   shipTasks,
   Spot,
   spotOf,
@@ -42,6 +43,7 @@ import {
 } from '../../sdk'
 import { finishedEpic } from './asks'
 import { lane } from './foreman'
+import { TaskStageCard } from './stage-card'
 import { taskSay, useTaskStage } from './task-stage'
 
 import type { ActList, ItemView, SessionRow, TaskRow } from '../../sdk'
@@ -49,13 +51,23 @@ import type { ActList, ItemView, SessionRow, TaskRow } from '../../sdk'
 export const ICON_ONLY = 'size-7 justify-center !px-0'
 
 // An inline act as an icon-only title button: its label is the tip and the aria-label.
-function InlineBtn({ a }: { a: Inline }) {
+function InlineBtn({ a, cap }: { a: Inline; cap?: string }) {
   if (a.link) return <OpenBtn href={a.link.href} title={a.link.title} />
   if (!a.cmd) return null
   const { label, title, ariaLabel, icon } = a.cmd
   const text = ariaLabel ?? (typeof label === 'string' ? label : title)
   if (!icon) return <Cmd {...a.cmd} ariaLabel={text} />
-  return <Cmd {...a.cmd} label={undefined} size="sm" title={text} ariaLabel={text} className={ICON_ONLY} />
+  return (
+    <Cmd
+      {...a.cmd}
+      label={undefined}
+      cue={cap && recordKey(cap)}
+      size="sm"
+      title={text}
+      ariaLabel={text}
+      className={cap ? 'justify-center !px-1.5' : ICON_ONLY}
+    />
+  )
 }
 
 const plannerState = (t?: TaskRow) => (t?.asks ? 'Planner waits for your answer' : 'Planner running')
@@ -139,11 +151,15 @@ export function TaskTrack({ t, taskKey, parts }: { t?: TaskRow; taskKey: string;
   const panel = usePanel()
   const found = shipTasks(b).find(x => x.key === taskKey)
   const stage = t && finishedEpic(t) ? 'done' : t?.stage || found?.stage || ''
-  const own = t && lane({ ...(found ?? ownCard(t, taskKey, parts)), stage })
-  if (!own) return null
+  const ship = t && { row: t, ...(found ?? ownCard(t, taskKey, parts)), stage }
+  if (!ship) return null
+  const own = lane(ship)
   return (
     <div className={panel ? 'px-3' : 'pb-1'}>
-      <StageTrack t={trackOf(own, TASK_STAGES)} head={own.head} />
+      <StageTrack
+        t={trackOf({ ...own, card: st => <TaskStageCard t={ship} stage={st} /> }, TASK_STAGES)}
+        head={own.head}
+      />
     </div>
   )
 }
@@ -153,7 +169,9 @@ function plannerActs(
   { planner, acts }: ReturnType<typeof usePlanner>,
   t: TaskRow | undefined,
   taskKey: string,
+  keyed?: boolean,
 ): ActList {
+  const capOf = (a: Inline) => (keyed && (a.key === 'stop' || a.key === 'force') ? 'x' : undefined)
   const start = !planner && !t?.asks && t?.can.start && (
     <Cmd
       cmd="start"
@@ -177,7 +195,8 @@ function plannerActs(
       button: start,
     },
     ...inlineItems.map(
-      (item, n) => item && (n === 0 ? { ...item, id: 'run', button: <InlineBtn a={inline[n]} /> } : item),
+      (item, n) =>
+        item && (n === 0 ? { ...item, id: 'run', button: <InlineBtn a={inline[n]} cap={capOf(inline[n])} /> } : item),
     ),
     !!t?.chat && {
       label: 'Focus research chat',
@@ -213,7 +232,7 @@ export function PlannerFacts({ t, taskKey }: { t?: TaskRow; taskKey: string }) {
         <span data-task-chat className="contents">
           <ChatOpen t={t} taskKey={taskKey} />
         </span>
-        <Actions acts={plannerActs(p, t, taskKey)} spacer={false} />
+        <Actions acts={plannerActs(p, t, taskKey, true)} spacer={false} />
       </span>
     </div>
   )

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"patrol/internal/proc"
+	"patrol/internal/textcut"
 )
 
 type ShipRow struct {
@@ -41,14 +42,14 @@ var (
 type LandedError struct{ Repo, Branch, SHA string }
 
 func (e *LandedError) Error() string {
-	return fmt.Sprintf("%s %s: head %s already sits on the default branch", e.Repo, e.Branch, short(e.SHA))
+	return fmt.Sprintf("%s %s: head %s already sits on the default branch", e.Repo, e.Branch, textcut.Cut(e.SHA, shaShort))
 }
 
 // PushedError: HEAD holds nothing past SHA, the tip pushed to the branch's open MR.
 type PushedError struct{ Repo, Branch, SHA, MR string }
 
 func (e *PushedError) Error() string {
-	return fmt.Sprintf("%s %s: nothing past %s, already pushed to the open MR %s", e.Repo, e.Branch, short(e.SHA), e.MR)
+	return fmt.Sprintf("%s %s: nothing past %s, already pushed to the open MR %s", e.Repo, e.Branch, textcut.Cut(e.SHA, shaShort), e.MR)
 }
 
 // row is one worktree's ship row, in review mode once someone else commented on its MR.
@@ -174,18 +175,6 @@ func (t *Tasks) reviewed(ctx context.Context, mr, me string) bool {
 	}
 
 	return false
-}
-
-func short(sha string) string {
-	return sha[:min(len(sha), shaShort)]
-}
-
-func or(s, def string) string {
-	if s == "" {
-		return def
-	}
-
-	return s
 }
 
 // Patches are the sorted patch ids of ref's commits past the default branch.

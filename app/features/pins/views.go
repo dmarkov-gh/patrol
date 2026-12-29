@@ -69,19 +69,19 @@ type PinAction struct {
 // facts is what the pins read of the board, taken once per build.
 type facts struct {
 	features []string
-	offBy    map[string]string
+	offWhy   map[string]string
 	icons    map[string]sdk.Icon
 	sessions []session.Session
 }
 
 func (p *Pins) facts() *facts {
-	f := &facts{offBy: map[string]string{}, icons: map[string]sdk.Icon{}}
+	f := &facts{offWhy: map[string]string{}, icons: map[string]sdk.Icon{}}
 
 	p.h.Board().View(func(b *page.Board) {
 		for i := range b.Features {
 			row := &b.Features[i]
 			f.features = append(f.features, row.Name)
-			f.offBy[row.Name], f.icons[row.Name] = row.OffBy, row.Icon
+			f.offWhy[row.Name], f.icons[row.Name] = row.OffWhy(), row.Icon
 		}
 
 		f.sessions = slices.Clone(b.Sessions)
@@ -268,8 +268,8 @@ func (p *Pins) widgetOf(t *target, name string, f *facts) (w sdk.Widget, why str
 		return coreWidget(t.kind), ""
 	case !ok:
 		return sdk.Widget{Name: name}, fmt.Sprintf("widget %s of %s is not declared", name, t.name)
-	case name != kindFeature && f.offBy[t.name] != "":
-		return w, "turned off by you: " + f.offBy[t.name]
+	case name != kindFeature && f.offWhy[t.name] != "":
+		return w, f.offWhy[t.name]
 	}
 
 	return w, ""
@@ -321,16 +321,10 @@ func (p *Pins) build(ctx context.Context, feature, widget string) sdk.PinBody {
 	p.note(ctx, feature, widget, err)
 
 	if err != nil {
-		return failBody(firstLine(err))
+		return failBody(sdk.FirstLine(err.Error()))
 	}
 
 	return body
-}
-
-func firstLine(err error) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
-
-	return line
 }
 
 func (p *Pins) call(ctx context.Context, feature, widget string) (body sdk.PinBody, err error) {
@@ -363,7 +357,7 @@ func (p *Pins) note(ctx context.Context, feature, widget string, err error) {
 
 	switch {
 	case err != nil && !was:
-		p.h.Failf(ctx, key, "pin %s of %s: %s", widget, feature, firstLine(err))
+		p.h.Failf(ctx, key, "pin %s of %s: %s", widget, feature, sdk.FirstLine(err.Error()))
 	case err == nil && was:
 		p.h.Dismiss(key)
 	}

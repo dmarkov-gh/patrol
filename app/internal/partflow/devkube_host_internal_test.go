@@ -739,7 +739,8 @@ func TestDevkubePromptHost(t *testing.T) {
 	}
 }
 
-// The prompt after a claim takes the claim's read; with none kept, as after a restart, it reads the Makefile.
+// The prompt after a claim takes the claim's read; with none kept, as after a restart, it reads the Makefile and the
+// worktree's changes.
 func TestDevkubePromptAfterClaimRunsNoMake(t *testing.T) {
 	t.Parallel()
 
@@ -758,11 +759,22 @@ func TestDevkubePromptAfterClaimRunsNoMake(t *testing.T) {
 	}
 
 	noErr(t, os.Remove(makefile))
+	noErr(t, os.WriteFile(filepath.Join(wt, "late.txt"), []byte("x"), 0o600))
 
 	claimed, err := r.f.DevkubePrompt(ctx, &part, wt)
 	noErr(t, err)
 
-	// the first lines only: the removed Makefile is listed among the changed files
+	wantPrompt(t, claimed, "Files the branch changes: Makefile")
+
+	if strings.Contains(claimed, "late.txt") {
+		t.Errorf("the prompt after a claim reads the worktree again:\n%s", claimed)
+	}
+
+	// with no claim read kept, the prompt reads the changes itself
+	again, err := r.f.DevkubePrompt(ctx, &part, wt)
+	noErr(t, err)
+	wantPrompt(t, again, "late.txt")
+
 	want, _, _ := strings.Cut(restarted, "\n")
 	if got, _, _ := strings.Cut(claimed, "\n"); got != want {
 		t.Errorf("the prompt after a claim opens %q, want the line read from the Makefile %q", got, want)

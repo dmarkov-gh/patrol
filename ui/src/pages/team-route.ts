@@ -19,6 +19,7 @@ export const MEMBER_TABS: readonly string[] = [
   'docs',
   'security',
   'hunt',
+  'classes',
 ]
 
 // The route of ['team'|'critters'|'patrol','critters', ROLE, PART, FILE]: a member, its tab, a memory file or a plan's

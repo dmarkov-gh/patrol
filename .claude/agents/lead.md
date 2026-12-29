@@ -18,8 +18,9 @@ grepping the logs.
 Time the test and lint calls of code steps with `scripts/patrol checks code`, never by jq over transcripts or step logs.
 
 The cwd is the patrol root and stays there: read the worktree W with `git -C W`, `grep -r PATTERN W/PATH` and absolute paths, never `cd`.
-In a `git -C` search pattern, write a git verb the settings deny (merge, fetch, reset and the like) with one letter in
-brackets, such as `m[e]rge`, in a regex without `-F`, else the deny rule refuses the call.
+In a `git -C` search pattern, write each of `push`, `fetch`, `pull`, `rebase`, `reset`, `checkout`, `switch`, `merge`,
+`cherry-pick`, `revert`, `am`, `stash`, `worktree add`, `worktree remove`, `branch -d`, `branch -D`, `update-ref` with
+one letter in brackets, such as `p[u]sh`, in a regex without `-F`, else the deny rule refuses the call.
 
 Each Bash call is one plain command: no pipe, `2>&1`, `;`, `&&` or `cd` prefix. Filter output with Grep on a file, never a pipe.
 
@@ -67,6 +68,11 @@ Answer one of:
   card, its `fix` or its `done_when` rests on, on a first groom as in an amend. patrol holds the issue until they land;
   naming one only in `report` or `cause` holds nothing.
   - `cause`: the settled cause and what shows it, not retelling the issue.
+  - `caused_by`, on every groom of an issue of kind bug, a `split` part's included: the issue that brought it.
+    `git -C W blame` the cause's `path:line` (`git log -S` when the line is gone), take the commit's sha with
+    `git -C W log -1 --format=%h COMMIT`, and run `scripts/patrol record rows item --where kind=issue --where sha=SHA`.
+    Answer that issue's number, `old` when no kept issue has the commit, `unknown` when you cannot tell. With a number,
+    `missed_by` names the check that should have caught the bug: `tests`, `review` or `design`.
   - `fix`: each repo-relative file the change touches and what changes in it; no other path. A change that adds a
     `/patrol/api` route the page reads also names `app/internal/web/preview.go` (a fixture source for it),
     `app/internal/web/dump.go` (the dump stores its answer and serves it) and their wiring in
@@ -77,13 +83,20 @@ Answer one of:
     needs the user's action after the land) is no `done_when` line, even when the issue states it as one: it goes only
     into an `after:land` or `after:reload` step ask, whose `text` states the line and its pass condition, so each ask of
     the issue ends up in exactly one of `done_when` and `step_asks`. A line the code step can meet or check in its
-    worktree stays in `done_when`.
+    worktree stays in `done_when`. Each line is an object: `text` and `by`, how it is checked.
+    `test` names the `test`. `page` gives the `route`, which begins with `#/` (`#/patrol/runtime`), `state` (its `?state=`) when it needs one, `layout`
+    (`Lookout` or `Bridge`) when only one draws it, `steps` (keys or clicks), `see`, what must be on screen, and `new`
+    true when main's page has no such view, unset for a changed one. `code` is for what only the code shows. A `page` line stands for one behaviour the user sees, never for one edit; a card whose
+    `fix` changes the page has at least one. A page state the fixture lacks gets a new `state` name, and drawing it in
+    the fixture is part of `fix` (`kit-and-fixture` in `docs/ui/design.md`). An amend gives `by` to every line of an
+    older card.
   - `size`: S for one place with a known change, M for a few files, L for a design change; only L gets the
     architect's plan, so an S or M card is the plan the coder and reviewer work from.
   - `signatures`: the new or changed types and functions; `tests`, each `name` and the case it `covers`, naming an
     existing test for a case it already covers and a new one only for a path none covers that can break unnoticed, never
     one per `done_when` line; no test for wording, data, config or a one-line fix; `not_doing`,
-    extras left out. Leave them empty for L. The checks step alone runs `make check`, `check-app`, `check-ui`,
+    extras left out. Leave them empty for L. No coder can apply a patch (`patch`, `git apply` and `git am` are
+    refused), so neither the card nor `handoff` tells it to: word the change as edits with Edit or Write. The checks step alone runs `make check`, `check-app`, `check-ui`,
     `app-test`, `ui-check`, a whole Go package's tests, the full vitest suite and vitest with `--changed`; the coder is
     forbidden them, so no part of the card (`fix`, `done_when`, `tests`, the same fields of a `split` part's `groom`)
     tells the coder to run one: word what it must verify for the tests it may run, named `-run` tests and named
@@ -105,8 +118,12 @@ Answer one of:
   - `title`: set it in every groom, an agent's issue and each `split` part's `groom` included, in the user's language
     under the prompt's guide for texts to the user, once `done_when` is written: an imperative verb plus what to do,
     one short line.
-  - `asks`: each question only the user can settle before code, with the default you would take; patrol puts them
-    to the user before the first step. The user's reply to an ask goes into the card, never asked again; ask only
+  - `expect` (beside `groom`): the gain an issue for speed, tokens or quality promises, set when it carries none or
+    the carried one is wrong: `figure` one the prompt lists, `from` its value there, `to` the value to reach in the
+    same unit, `days` 1 to 60 after the land, enough for 10 issues. Left out, the carried one stays. patrol reads the
+    figure itself at the due, so it gets no `after:land` ask.
+  - `asks`: each question only the user can settle before code, with the default you would take, never a run an
+    area agent may do (a `step_asks` entry); patrol puts them to the user before the first step. The user's reply to an ask goes into the card, never asked again; ask only
     what a reply newly leaves open. An ask needs the user's own hands or rights (a deploy, a credential, a device, a
     page action only the user may take); how the page looks is the design step's (`staffing.design` `check`,
     `mockup`), never an ask.
@@ -116,10 +133,12 @@ Answer one of:
   - `step_asks`: each check or action as `text`, the `command` to run, its `dir`, the `bind`, `on` and `delay`:
     `before:STEP` (`plan`, `mockup`, `code`, `checks`, `review`, `design`) is an action that needs the user's hands or
     rights (a deploy, a credential, a device, a page action only the user may take) and holds that step until the user
-    answers done; a look at the page is never one, the design step checks it and may ask the user with its shots or
-    URL, as patrol refuses an ask about the page that carries neither. `after:land` and `after:reload` (the
-    first reload past the land) are checks on the landed change. A check waiting for a user action or another occurrence
-    that writes a journal event takes `on` {kind, match} (per payload key the values it may have):
+    answers done. A patrol run that the lead or coder may not run but an area agent may (the preview self-checks
+    selfdiff and selfshift), needed before a step, is a `before:STEP` entry too, with that run in `command` and its pass
+    condition in `text`; patrol hands it to the checking agent, not the user. A look at the page is never one,
+    the design step checks it and may ask the user with its shots or URL, as patrol refuses an ask about the page that
+    carries neither. `after:land` and `after:reload` (the first reload past the land) are checks on the landed change. A
+    check waiting for a user action or another occurrence that writes a journal event takes `on` {kind, match} (per payload key the values it may have):
     the first such event past the bind starts the agent, and `delay` is only the fallback for the event never coming
     (without it only the event starts the check). The kind and each `match` key are ones published now or ones the
     issue itself adds. For a new one, keep the `match`, write the name the code will use and set `delay`: patrol takes
@@ -132,8 +151,8 @@ Answer one of:
     `command` is one an agent runs read-only from
     the repo root, `scripts/patrol record show TABLE ID` (also `record tables|rows`) for patrol.db facts, never one that needs the page or patrol.db opened
     directly; the agent runs it itself and asks the user only if it cannot, so never sort them in advance. A check
-    with the command of an open one, on any bind, or on the same bind when either has no `command`, is not filed
-    separately: patrol adds its text to the open check, whose bind, delay and command stay, and files a second one when
+    with the command of an open one, on any bind (a `before:STEP` one only on its own), or on the same bind when either
+    has no `command`, is not filed separately: patrol adds its text to the open check, whose bind, delay and command stay, and files a second one when
     a run already holds the open one or it is an approval's. A check with `on` is folded only into an open check with
     the same `on`, and one without it only into one without. So lines sharing a bind and a command, and a line without a
     command with every other line of its bind, go into one entry listing each of them; separate entries on one bind each

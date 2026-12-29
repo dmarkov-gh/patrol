@@ -2,14 +2,19 @@ package patrol
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"patrol/internal/area"
 	"patrol/internal/dashboard"
+	"patrol/internal/issueflow"
 	"patrol/internal/paths"
 	"patrol/internal/roles/rolestest"
 	"patrol/internal/session"
@@ -219,21 +224,64 @@ func TestSweepOf(t *testing.T) {
 		diff, shift        string
 		diffErr, shiftErr  error
 		wantErr, wantEmpty bool
+		wantUnread         string
 	}{
-		{"both pass", same, still, nil, nil, false, true},
-		{"a route differs", differs, still, exit, nil, false, false},
-		{"a panel shifted", same, "shift #/a\n  #b: 0,0 1x1 -> 0,9 1x1\n3 routes: 1 shifted or failed\n", nil, exit, false, false},
-		{"unmeasured", same, "unmeasured #/a: none\n3 routes: 0 shifted or failed, 1 unmeasured\n", nil, nil, false, false},
-		{"diff refused", "patrol: preview diff: cmux is unavailable\n", still, exit, nil, true, false},
-		{"shift refused", same, "patrol: preview shift: cmux is unavailable\n", nil, exit, true, false},
+		{"both pass", same, still, nil, nil, false, true, ""},
+		{"a route differs", differs, still, exit, nil, false, false, ""},
+		{"a panel shifted", same, "shift #/a\n  #b: 0,0 1x1 -> 0,9 1x1\n3 routes: 1 shifted or failed\n", nil, exit, false, false, ""},
+		{"unmeasured", same, "unmeasured #/a: none\n3 routes: 0 shifted or failed, 1 unmeasured\n", nil, nil, false, false, ""},
+		{"diff refused", "patrol: preview diff: cmux is unavailable\n", still, exit, nil, true, false, ""},
+		{"shift refused", same, "patrol: preview shift: cmux is unavailable\n", nil, exit, true, false, ""},
+		{"a few routes unread", "failed #/a line 1\nfailed #/b line 3\n4 routes: 2 same, 0 differs, 2 failed\n",
+			"failed #/b: t\nfailed #/c: t: u\n4 routes: 2 shifted or failed\n", exit, exit, false, false,
+			"design sweep: 3 of 4 routes not read: #/a, #/b, #/c"},
+		{"most diff routes unread", "3 routes: 1 same, 0 differs, 2 failed\n", still, exit, nil, true, false, ""},
+		{"most shift routes unread", same, "failed #/a: t\nfailed #/b: t\n3 routes: 2 shifted or failed\n", nil, exit, true, false, ""},
 	} {
 		sw, err := sweepOf([]byte(c.diff), []byte(c.shift), c.diffErr, c.shiftErr, "/w/preview-diff.txt")
 		if (err != nil) != c.wantErr || err == nil && sw.Empty != c.wantEmpty {
 			t.Errorf("%s: %+v %v", c.name, sw, err)
 		}
 
+		if unread := strings.HasPrefix(c.name, "most "); errors.Is(err, issueflow.ErrSweepUnread) != unread {
+			t.Errorf("%s: unread %v, got %v", c.name, unread, err)
+		}
+
 		if err == nil && sw.File != "/w/preview-diff.txt" {
 			t.Errorf("%s: file %q", c.name, sw.File)
+		}
+
+		if sw.Unread != c.wantUnread || !strings.Contains(sw.Report, c.wantUnread) {
+			t.Errorf("%s: unread %q, report %q", c.name, sw.Unread, sw.Report)
+		}
+	}
+}
+
+func TestSweepUnreadLine(t *testing.T) {
+	t.Parallel()
+
+	up := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(up.Close)
+
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+
+	partial := issueflow.Sweep{Unread: "1 of 3"}
+	over := fmt.Errorf("2 of 3 %w", issueflow.ErrSweepUnread)
+
+	for _, c := range []struct {
+		name  string
+		sw    issueflow.Sweep
+		err   error
+		after string
+		want  string
+	}{
+		{"all read", issueflow.Sweep{}, nil, up.URL, ""},
+		{"partial", partial, nil, up.URL, "1 of 3; lane page answers, main page silent"},
+		{"over half", issueflow.Sweep{}, over, down.URL, over.Error() + "; lane page silent, main page silent"},
+	} {
+		if got := unreadLine(t.Context(), &c.sw, c.err, c.after, down.URL); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
 	}
 }

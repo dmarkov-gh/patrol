@@ -242,9 +242,9 @@ func TestOutsideSkipsDerivedFiles(t *testing.T) {
 func TestOutsideSkipsKitDoc(t *testing.T) {
 	t.Parallel()
 
-	const catalog, other = "ui/src/features/page/catalog.ts", "docs/ui/design.md"
+	const catalog, other = "ui/src/features/page/catalog/index.ts", "docs/ui/design.md"
 
-	gen := Generated(fstest.MapFS{"app/tygo.yaml": {}})
+	gen := Generated(fstest.MapFS{"app/tygo.yaml": {}, catalog: {}})
 	out := Outside([]string{catalog, "docs/ui/kit.md", other}, []string{catalog}, gen, anyFile)
 
 	if len(out) != 1 || out[0].Path != other {
@@ -263,6 +263,10 @@ func TestGeneratedParsesTygo(t *testing.T) {
 		"app/internal/roster/dept.go":      {},
 		"app/internal/roster/dept_test.go": {},
 		"app/internal/roster/note.txt":     {},
+
+		"ui/src/features/page/catalog/index.ts":     {},
+		"ui/src/features/page/catalog/rows.ts":      {},
+		"ui/src/features/page/catalog/rows.test.ts": {},
 	}
 
 	want := map[string][]string{
@@ -270,7 +274,7 @@ func TestGeneratedParsesTygo(t *testing.T) {
 		"ui/src/api/roster.ts":   {"app/internal/roster/dept.go"},
 		"ui/src/api/needs.json":  {"app/internal/featurelist/needs.go"},
 		"ui/src/api/manifest.ts": {"app/internal/featurelist/manifest.go"},
-		"docs/ui/kit.md":         {"ui/src/features/page/catalog.ts"},
+		"docs/ui/kit.md":         {"ui/src/features/page/catalog/index.ts", "ui/src/features/page/catalog/rows.ts"},
 	}
 	if got := Generated(fsys); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
@@ -529,7 +533,7 @@ func TestSchema(t *testing.T) {
 
 	for mode, extra := range map[Mode][]string{
 		ModeIssue: {"handoff", "removed", "unrun"}, ModePart: {"handoff", "instructions", "removed", "unrun"},
-		ModeMR: {"instructions", "unrun"}, ModeDesign: {"handoff", "rules", "shots"},
+		ModeMR: {"instructions", "unrun"}, ModeDesign: {"handoff", "page_checks", "rules", "shots"},
 	} {
 		extra = append(extra, "ask_off", "patrol_notes")
 
@@ -576,7 +580,7 @@ func TestSchema(t *testing.T) {
 			t.Errorf("%s: question allowed %t", mode, got)
 		}
 
-		for _, k := range []string{"ask_off", "instructions", "handoff"} {
+		for _, k := range []string{"ask_off", "instructions", "handoff", "page_checks"} {
 			if slices.Contains(s.Required, k) {
 				t.Errorf("%s: %s is required", mode, k)
 			}
@@ -775,18 +779,5 @@ func checkControlPaths(t *testing.T, tests []Test) {
 				t.Errorf("path %q to %q: %v", f.Path, f.To, err)
 			}
 		}
-	}
-}
-
-func TestPlanReadsBareTestNames(t *testing.T) {
-	t.Parallel()
-
-	var p Plan
-	if err := json.Unmarshal([]byte(`{"tests":["TestA",{"name":"TestB","covers":"b"}]}`), &p); err != nil {
-		t.Fatal(err)
-	}
-
-	if want := []Test{{Name: "TestA"}, {Name: "TestB", Covers: "b"}}; !reflect.DeepEqual(p.Tests, want) {
-		t.Fatalf("tests %+v, want %+v", p.Tests, want)
 	}
 }

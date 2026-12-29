@@ -8,6 +8,7 @@ const PEEK_W = 320
 const PEEK_FILL_W = 340
 const PEEK_GAP = 4
 const PEEK_EDGE = 8
+const PEEK_TAIL = 4 // the tail's reach past the gap
 const PEEK_DELAY = 300
 // Past the scroll that brings the focused one into sight, which would close the card.
 const HELD_DELAY = 50
@@ -109,8 +110,22 @@ export function Peek({
     const below = r.bottom + PEEK_GAP
     const flip = below + h > window.innerHeight - PEEK_EDGE && r.top - PEEK_GAP - h >= PEEK_EDGE
     el.style.left = `${left}px`
-    el.style.top = `${flip ? r.top - PEEK_GAP - h : below}px`
-  }, [open, pinned, align, width])
+    const tail = document.documentElement.dataset.keyCue ? PEEK_TAIL : 0
+    el.style.top = `${flip ? r.top - PEEK_GAP - h - tail : below + tail}px`
+    el.style.setProperty('--tail', `${Math.min(w - 16, Math.max(16, r.left + r.width / 2 - left))}px`)
+    el.toggleAttribute('data-above', flip)
+    if (shown) return
+    // A layout change moves the trigger with no event, so its box is read each frame.
+    let frame = 0
+    const watch = () => {
+      // A key nudge shifts the box and puts it back.
+      const now = from.closest('[data-nudge]') ? r : from.getBoundingClientRect()
+      if ((['left', 'top', 'width', 'height'] as const).some(k => Math.abs(now[k] - r[k]) > 1)) setOpen(false)
+      else frame = requestAnimationFrame(watch)
+    }
+    frame = requestAnimationFrame(watch)
+    return () => cancelAnimationFrame(frame)
+  }, [open, pinned, align, width, shown])
   const wrap = clsx(block || fill ? 'block min-w-0' : 'flex flex-none', fill && 'h-full', className)
   if (!card) return <span className={wrap}>{children}</span>
   return (
@@ -132,6 +147,7 @@ export function Peek({
             ref={box}
             id={id}
             role="tooltip"
+            data-peek
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.12 }}

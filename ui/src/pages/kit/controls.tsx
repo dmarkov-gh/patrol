@@ -40,6 +40,8 @@ import { PanelContext } from '../../lib/route'
 import { FileList } from '../../ui/file-list'
 import { Fields, type Field } from '../../ui/fields'
 import { Fold } from '../../ui/fold'
+import { LabelRow } from '../../ui/label-row'
+import { LivePageButton } from '../../ui/live-page'
 import { CountBadge, IntakeMark } from '../../app/header'
 import { Age, ActLine, CtxMark, Dot, Kbd, RowAge, Tag, TypeIcon, Until, WideMark } from '../../ui/marks'
 import { Menu, type MenuItem } from '../../ui/menu'
@@ -58,6 +60,7 @@ import { UploadThumbs } from '../../ui/uploads'
 import { Viewer } from '../../ui/viewer'
 import { Pane, WRow, WideGrid, Widget } from '../../ui/widget'
 import { frozenStep } from '../../features/issues'
+import { DEMO_PAIRS } from '../../fixtures/land-shots'
 import { RunControl } from '../leader/run-control'
 import { CONTROL_SECTIONS, type Fixture } from '../../features/page'
 import {
@@ -1025,6 +1028,26 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
       )
     case 'OpenBtn':
       return <OpenBtn href="#" />
+    case 'OpenLivePage':
+      return (
+        <Row>
+          <Cell name="up">
+            <LivePageButton issue={7} page={{ state: 'up', url: '#' }} />
+          </Cell>
+          <Cell name="up, icon">
+            <LivePageButton issue={7} page={{ state: 'up', url: '#' }} iconOnly />
+          </Cell>
+          <Cell name="down">
+            <LivePageButton issue={7} page={{ state: 'down', reason: 'over the limit of 2 live pages' }} />
+          </Cell>
+          <Cell name="starting">
+            <LivePageButton issue={7} page={{ state: 'starting' }} />
+          </Cell>
+          <Cell name="failed">
+            <LivePageButton issue={7} page={{ state: 'failed', reason: 'the port is taken' }} />
+          </Cell>
+        </Row>
+      )
     case 'Kbd':
       return (
         <Row>
@@ -1263,13 +1286,13 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
             </Cell>
           </PanelContext.Provider>
           <PanelContext.Provider value>
-            <Cell name="file list, the panel">
+            <Cell name="file list, Lookout">
               <div className="w-full min-w-0">
                 <DiffView diff={DEMO_DIFF} />
               </div>
             </Cell>
           </PanelContext.Provider>
-          <Cell name="DiffPane, the wide tab">
+          <Cell name="DiffPane, Bridge">
             <div className="flex w-full min-w-0">
               <DiffPane diff={DEMO_DIFF} />
             </div>
@@ -1284,6 +1307,9 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
           </Cell>
           <Cell name="routed links">
             <FileList items={DEMO_ATTACHMENTS} link={() => '#'} onView={noop} />
+          </Cell>
+          <Cell name="pairs of shots: four, then Show more">
+            <FileList items={DEMO_PAIRS} onView={noop} />
           </Cell>
         </div>
       )
@@ -1518,6 +1544,22 @@ function demo(name: string, fixture: Fixture, demos: KitDemo[]): ReactNode {
         </div>
       )
     }
+    case 'LabelRow':
+      return (
+        <div className="card flex max-w-md flex-col py-1 text-12">
+          <LabelRow label="Name" className="px-4 py-1.5">
+            <span className="font-mono">demo.local</span>
+          </LabelRow>
+          <LabelRow label="Ends" className="px-4 py-1.5">
+            12 Mar · in 90d
+          </LabelRow>
+          <LabelRow label="Error" className="px-4 py-1.5">
+            <span className="text-fail">
+              the listener could not start: another process already holds the address the entry asks for
+            </span>
+          </LabelRow>
+        </div>
+      )
     case 'Fields': {
       const at = Math.floor(Date.now() / 1000)
       const payload = JSON.stringify({

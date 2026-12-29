@@ -96,8 +96,14 @@ const ROW_BLOCKS = new Set(['list', 'record'])
 // The keys the focus keeps from the desk: those of a framed page block, or the codes its `data-own-keys` box lists.
 // Space on a framed list or record stays the row's actions.
 function owned(el: Element | null, code: string) {
-  if (el instanceof HTMLElement && el.dataset.pageBlock && el === document.activeElement)
-    return FRAME_KEYS.has(code) || (code === 'Space' && !ROW_BLOCKS.has(el.dataset.pageBlock))
+  if (el instanceof HTMLElement && el === document.activeElement) {
+    // A desk's own Esc goes up from a block of its list column, and from the column's frame.
+    const column = el.matches('[data-list-block][data-framed]')
+    const list = '[data-desk] [data-page-block="list"]:has([data-list-block])'
+    if (code === 'Escape' && (column || el.matches(list))) return false
+    if (column) return FRAME_KEYS.has(code)
+    if (el.dataset.pageBlock) return FRAME_KEYS.has(code) || (code === 'Space' && !ROW_BLOCKS.has(el.dataset.pageBlock))
+  }
   return !!el?.closest<HTMLElement>('[data-own-keys]')?.dataset.ownKeys?.split(' ').includes(code)
 }
 
@@ -108,8 +114,9 @@ export const FOCUSABLE =
 const STOPS = `${FOCUSABLE}, [data-track] [role="button"]`
 
 // What the desk does on a focused record row. `ask`: the question of the record's ask book Enter opens; `acts`: Enter
-// runs the desk's main one, Space lists them first; `enter` runs instead of both, `label` names it in the footer.
-export type RecordRow = { ask?: string; acts?: MenuItem[]; enter?: () => void; label?: string }
+// runs the desk's main one, Space lists them first; `enter` runs instead of both, `label` names it in the footer,
+// `inPlace`: it opens nothing beside, acting where it is or leaving the page.
+export type RecordRow = { ask?: string; acts?: MenuItem[]; enter?: () => void; label?: string; inPlace?: boolean }
 
 export type RecordRowsApi = { set: (el: HTMLElement, row: RecordRow) => void; turn: () => void }
 
@@ -176,6 +183,14 @@ export function deskLevelOf(el: Element | null) {
   }
 }
 
+// Closes the box's levels with nothing changed, the inner first.
+export function closeLevels(box: ParentNode) {
+  for (const el of [...box.querySelectorAll(LEVEL)].reverse()) {
+    const level = levels.get(el)
+    if (level && !level.changed) level.close()
+  }
+}
+
 const NO_ROW: RecordRow = {}
 
 // The props of an element the desk's arrows walk as one row of the record.
@@ -218,7 +233,13 @@ export function recordRowOf(el: Element | null): HTMLElement | undefined {
   return row
 }
 
-const controlsOf = (row: HTMLElement) => visible(STOPS, row).filter(el => !el.closest(SKIP))
+// Below the edge of a clipped `Fold`, where a focus would scroll its box.
+const cut = (el: Element) => {
+  const box = el.closest('[data-fold="clipped"]')?.getBoundingClientRect()
+  return !!box && el.getBoundingClientRect().bottom > box.bottom
+}
+
+const controlsOf = (row: HTMLElement) => visible(STOPS, row).filter(el => !el.closest(SKIP) && !cut(el))
 
 // A control in a `data-desk-skip` box of a record's head; never one in a pane's top bar.
 const isHead = (el: Element) => !!el.parentElement?.closest(SKIP) && !recordRowOf(el) && !el.closest('[data-desk-tabs]')
@@ -228,7 +249,7 @@ const isHead = (el: Element) => !!el.parentElement?.closest(SKIP) && !recordRowO
 const stopsOf = (detail: HTMLElement, heads?: boolean) =>
   visible(`${ROW}, ${STOPS}`, detail).filter(el => {
     const head = heads && isHead(el) && !el.matches('[aria-hidden="true"]')
-    return (!el.closest(SKIP) || el.matches(DESK_MAIN) || head) && (recordRowOf(el) ?? el) === el
+    return (!el.closest(SKIP) || el.matches(DESK_MAIN) || head) && (recordRowOf(el) ?? el) === el && !cut(el)
   })
 
 // Where the focus enters a record; never at `data-desk-aside`, a text field or a control below its body's sight.
@@ -294,7 +315,9 @@ function stopAt(detail: HTMLElement, active: HTMLElement, code: string): HTMLEle
     }
     return undefined
   }
-  if (row !== active || code === 'ArrowUp' || code === 'ArrowDown') return pick(false)
+  if (code === 'ArrowUp' || code === 'ArrowDown')
+    return pick(false) ?? nearest(active, pools.flat(), code, { beyond: true })
+  if (row !== active) return pick(false)
   const bar = (el: Element) => {
     const { left, right, top, bottom } = el.getBoundingClientRect()
     return { left, right: el === row ? left : right, top, bottom }
@@ -322,7 +345,7 @@ export const stepDesk = (detail: HTMLElement, d: 1 | -1): boolean =>
   moveTo(detail, nextStop(detail, document.activeElement, d), d)
 
 // The caret lands on the far edge of a text field, so the same arrow goes on.
-function land(el: HTMLElement | undefined, d: 1 | -1) {
+export function land(el: HTMLElement | undefined, d: 1 | -1) {
   el?.focus({ preventScroll: true })
   el?.scrollIntoView?.({ block: 'nearest' })
   if (!isText(el)) return

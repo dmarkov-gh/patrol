@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { testBoard } from '../fixtures/test-board'
 import { stubLayout } from '../fixtures/test-layout'
 import { pageRoute } from '../pages/patrol/feature-pages'
-import { KIT_CONFIG } from '../pages/kit/fixtures'
+import { KIT_CONFIG } from '../pages/kit/setting-fixtures'
 import { PAGE_META } from '../sdk/registry'
 import { App } from './app-shell'
 
@@ -303,18 +303,8 @@ const missed = (main: HTMLElement, seen: Set<Element>) =>
     .filter(el => !el.closest('[data-page-bar]') && !seen.has(el))
     .map(el => el.outerHTML.slice(0, 160))
 
-// Instructions, Settings, Config and the lists of the activity view are Patrol's desk in Bridge, the repo list columns.
-const NOT_SUB = [
-  'ui-kit',
-  'instructions',
-  'settings',
-  'config',
-  'deliveries',
-  'subscriptions',
-  'events',
-  'calls',
-  'list',
-]
+// Instructions, Settings and the lists of the activity view are Patrol's desk in Bridge, the repo list columns.
+const NOT_SUB = ['ui-kit', 'instructions', 'settings', 'deliveries', 'subscriptions', 'events', 'calls', 'list']
 const ROUTES = [
   ...Object.keys(PAGE_META)
     .filter(id => !NOT_SUB.includes(id))

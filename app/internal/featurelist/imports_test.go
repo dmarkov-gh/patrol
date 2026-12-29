@@ -198,9 +198,9 @@ var flowBans = map[string][]string{
 	"flowtest":         {"issueflow", "partflow", "reviewflow"},
 	"partflow":         {"issueflow", "reviewflow", "gate", "area", "preview"},
 	"reviewflow":       {"issueflow", "partflow", "gate", "area", "preview"},
-	"issueflow":        nil,
+	"issueflow":        {"gate"},
 	"issueflow/checks": {"issueflow", "issueflow/land", "partflow", "reviewflow"},
-	"issueflow/land":   {"issueflow", "issueflow/checks", "partflow", "reviewflow"},
+	"issueflow/land":   {"issueflow", "issueflow/checks", "partflow", "reviewflow", "gate"},
 }
 
 func TestFlowPackagesStandApart(t *testing.T) {

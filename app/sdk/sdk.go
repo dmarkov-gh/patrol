@@ -15,6 +15,7 @@ import (
 	"patrol/internal/leader"
 	"patrol/internal/localfeatures"
 	"patrol/internal/roles"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -149,6 +150,9 @@ const (
 	OutputTasks         = features.OutputTasks
 	OutputSettings      = features.OutputSettings
 
+	OutputDeputyRechecked = features.OutputDeputyRechecked
+	OutputFindingClasses  = features.OutputFindingClasses
+
 	SessionPlanner      = roles.Planner
 	SessionChat         = roles.Chat
 	SessionResearchChat = roles.ResearchChat
@@ -191,6 +195,37 @@ type (
 	Subscription = features.Subscription
 	Topic        = features.Topic
 )
+
+// A feature's settings outside config.yml, from Module.Switches and Module.Links.
+type (
+	Switch      = features.Switch
+	Choice      = features.Choice
+	SettingLink = features.SettingLink
+)
+
+// Choices are the values of a Switch that the page command sets with the value in its field arg beside the fixed fields.
+func Choices(command, arg string, fixed map[string]string, values ...string) []Choice {
+	return features.Choices(command, arg, fixed, values...)
+}
+
+// SetByRow is a Switch's IsSet: the feature's count query finds a row; h is the feature's host.
+func SetByRow(h interface{ Store(feature string) *Store }, feature, query string, args ...any) func(context.Context) (bool, error) {
+	return features.SetByRow(h, feature, query, args...)
+}
+
+// StateByRow is a Switch's InEffect: StateOn when the feature's count query finds a row, else StateOff.
+func StateByRow(h interface{ Store(feature string) *Store }, feature, query string, args ...any) func(context.Context) (string, error) {
+	found := SetByRow(h, feature, query, args...)
+
+	return func(ctx context.Context) (string, error) {
+		on, err := found(ctx)
+		if err != nil {
+			return "", err
+		}
+
+		return leader.OnOff(on), nil
+	}
+}
 
 // What an instruction is addressed to, from Module.Targets.
 type (
@@ -443,6 +478,9 @@ func PrunedText(ids []int64, what string) string { return features.PrunedText(id
 func Older(work string, patterns []string, keep time.Duration, now time.Time) []string {
 	return features.Older(work, patterns, keep, now)
 }
+
+// FirstLine is the first line of the trimmed s, itself trimmed.
+func FirstLine(s string) string { return textcut.FirstLine(s) }
 
 // Forced says ctx is a job run the user asked for.
 func Forced(ctx context.Context) bool { return features.Forced(ctx) }

@@ -110,7 +110,7 @@ export function MiniBoard({ role, rows = [], to }: { role: string; rows?: MiniRo
       )}
       <span
         role="tooltip"
-        className="pointer-events-none absolute top-0 right-full z-30 mr-1 hidden w-max max-w-[80vw] flex-col gap-1 rounded-lg border border-line bg-panel p-2.5 text-meta shadow-lg shadow-black/30 group-hover:flex group-focus-visible:flex @max-[480px]:top-full @max-[480px]:right-auto @max-[480px]:left-0 @max-[480px]:mt-1 @max-[480px]:mr-0"
+        className="pointer-events-none absolute top-0 right-full z-30 mr-1 hidden w-max max-w-[80vw] flex-col gap-1 rounded-lg border border-line bg-panel p-2.5 text-meta shadow-lg shadow-black/30 group-hover:flex group-focus-visible:flex @max-[480px]:top-auto @max-[480px]:right-auto @max-[480px]:bottom-full @max-[480px]:left-0 @max-[480px]:mr-0 @max-[480px]:mb-1"
       >
         {rows.map(r => (
           <span key={r.label} className="flex flex-col">

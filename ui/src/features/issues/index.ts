@@ -5,6 +5,7 @@ export { CrewRun, StewardHero, placeCrew } from './hero'
 export { keepIssuePick } from './desk-rows'
 export { IssueActions, useIssueActions, WaitLine } from './issue-actions'
 export { busLines, IssueBus, useIssueBus } from './issue-bus'
+export { issueMove, useTakeAsk } from './issue-ask'
 export {
   Approvals,
   canAccept,
@@ -14,13 +15,10 @@ export {
   IssueCard,
   IssueColumnHead,
   IssueNow,
-  issueMove,
   openFilesOf,
-  useFullIssue,
-  useIssueTalk,
-  useTakeAsk,
 } from './issue-card'
 export { IssueDiff } from './issue-diff'
+export { useFullIssue, useIssueTalk } from './issue-hooks'
 export { Author, IssueLine, MENU_BTN, MenuLabel, authorName } from './issues'
 export { LazyIssueDesk, LazySteward } from './lazy'
 export { LiveRun } from './live-run'

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 
 	"patrol/internal/agents"
@@ -207,16 +208,18 @@ func Findings(man *features.Manifest, head string, a *area.Area, targets []featu
 // settingsOwner takes the settings of the features without an Expert.
 const settingsOwner = "treasurer"
 
-// SettingsRule is the rule of the `settings` block with the keys of the agent's features, each with its doc; empty for
-// an agent without one.
+// SettingsRule is the rule of the `settings` block with the keys and the marked switches of the agent's features, each
+// with its doc; empty for an agent without one.
 func SettingsRule(man *features.Manifest, agent string) string {
 	var (
-		docs []string
-		keys = map[string][]string{}
+		docs     []string
+		keys     = map[string][]string{}
+		owns     = func(feature string) bool { return cmp.Or(man.ExpertOf(feature), settingsOwner) == agent }
+		switches = slices.DeleteFunc(man.AdvisedSwitches(), func(s features.AdvisedSwitch) bool { return !owns(s.Feature) })
 	)
 
 	for _, k := range man.Settings() {
-		if cmp.Or(man.ExpertOf(k.Feature), settingsOwner) != agent {
+		if !owns(k.Feature) {
 			continue
 		}
 
@@ -227,7 +230,7 @@ func SettingsRule(man *features.Manifest, agent string) string {
 		keys[k.Doc] = append(keys[k.Doc], "`"+k.Key+"`")
 	}
 
-	if len(docs) == 0 {
+	if len(docs) == 0 && len(switches) == 0 {
 		return ""
 	}
 
@@ -247,6 +250,11 @@ func SettingsRule(man *features.Manifest, agent string) string {
 
 	for _, d := range docs {
 		fmt.Fprintf(&b, "  - %s: %s\n", strings.Join(keys[d], ", "), d)
+	}
+
+	for _, s := range switches {
+		fmt.Fprintf(&b, "  - `%s`, a switch outside `config.yml`, `value` `%s`, set only by the user's own command: %s\n", s.Key,
+			strings.Join(s.Values, "` or `"), s.Doc)
 	}
 
 	return b.String()
@@ -323,8 +331,8 @@ const (
 	stewardRules = "- A comment on an issue the lead kept the card of goes to the sage instead until the sage has " +
 		"answered on it.\n" +
 		"- `retry` takes `files`, the repo-relative files outside the plan its decision adds: required, `[]` for none, " +
-		"on a `retry` `code` of a `code asks` issue; patrol refuses a `retry` `code` that adds any, which goes to `plan` " +
-		"(or `groom` when no plan runs) with them in `files`, and that step is told to name them.\n" +
+		"on a `retry` `code` of a `code asks` issue; patrol refuses a `retry` `code` that adds a protected or risky one, " +
+		"which goes to `plan` (or `groom` when no plan runs) with it in `files`, and that step is told to name it.\n" +
 		"- `reject` with `item` an issue, `proposal` its id and `text` why: cancels a waiting proposal of that issue for its " +
 		"worktree, and patrol removes its file from the branch without a code step. The user has no button for it: never " +
 		"send them to one.\n" +

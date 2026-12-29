@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"patrol/internal/agents"
+	"patrol/internal/contract"
 	"patrol/internal/deputy"
 	"patrol/internal/flow"
 	"patrol/internal/instruction"
@@ -55,28 +56,11 @@ func (r *Runner) cardVersion(ctx context.Context, item int64) (int64, error) {
 	return int64(d.Version), err
 }
 
-// judging says the ask waits for a run, or has on trial the verdicts of all its approvers on this card, which are its
-// record.
-func (p *deputyPass) judging(ctx context.Context, ask, card int64) (bool, error) {
+// judging says the ask waits for a run.
+func (p *deputyPass) judging(ctx context.Context, ask int64) (bool, error) {
 	rows, err := p.t.Verdicts(ctx, ask)
-	if err != nil {
-		return false, err
-	}
 
-	have := map[string]int{}
-
-	for k := range rows {
-		v := &rows[k]
-		if v.Card == card {
-			have[v.Tree]++
-		}
-
-		if v.Ended == 0 || !p.level.Chosen && v.Card == card && have[v.Tree] >= v.Panel {
-			return true, nil
-		}
-	}
-
-	return false, nil
+	return slices.ContainsFunc(rows, func(v tracker.DeputyVerdict) bool { return v.Ended == 0 }), err
 }
 
 // missing are the rule's approvers without a verdict among have.
@@ -173,7 +157,7 @@ func (p *deputyPass) judge(ctx context.Context, in *flow.Input, a *tracker.Ask, 
 	rows := make([]tracker.DeputyVerdict, 0, len(by))
 	for _, approver := range by {
 		rows = append(rows, tracker.DeputyVerdict{Item: a.Item, Ask: a.ID, Approver: approver, Level: rule.Level, Panel: len(rule.By),
-			Mode: p.mode(), Tree: in.Tree, Card: card, Offers: c.Offers})
+			Mode: tracker.ToldAct, Tree: in.Tree, Card: card, Offers: c.Offers})
 	}
 
 	opened, err := p.t.OpenVerdicts(ctx, rows)
@@ -242,7 +226,9 @@ func (p *deputyPass) read(ctx context.Context, c *deputy.Case, in *flow.Input, a
 
 		add("shots", strings.Join(shots, "\n"))
 	case flow.AskFinal:
-		c.Passed = facts.Passed
+		// An accept that stands makes facts.Passed true with no review of the change.
+		c.Skipped = slices.ContainsFunc(facts.Tap, func(r flow.Reason) bool { return r.Kind == flow.ReasonAccepted })
+		c.Passed = facts.Passed && !c.Skipped
 
 		if serr := p.designCheck(ctx, in, a, add); serr != nil {
 			return serr
@@ -254,15 +240,48 @@ func (p *deputyPass) read(ctx context.Context, c *deputy.Case, in *flow.Input, a
 		}
 
 		add("tap reasons", strings.Join(reasons, "\n"))
+
+		if c.Skipped {
+			if serr := skippedFindings(in, add); serr != nil {
+				return serr
+			}
+		}
+
 		add("files", strings.Join(facts.Changed, "\n"))
 
-		diff, derr := p.wholeDiff(ctx, in)
+		diff, rest, derr := p.wholeDiff(ctx, in)
 		if derr != nil {
 			return derr
 		}
 
 		add("diff", diff)
+		add("other files", strings.Join(rest, "\n"))
 	}
+
+	return nil
+}
+
+// skippedFindings adds the findings of the newest review and design rounds of a land that skipped them, which its ask
+// leaves out.
+func skippedFindings(in *flow.Input, add func(name, text string)) error {
+	var found []contract.Finding
+
+	for _, step := range []string{tracker.StepReview, tracker.StepDesign} {
+		if s := flow.LastEnded(in.Steps, step); s != nil {
+			found = append(found, s.Output.Findings...)
+		}
+	}
+
+	if len(found) == 0 {
+		return nil
+	}
+
+	data, err := json.Marshal(found)
+	if err != nil {
+		return fmt.Errorf("skipped findings of #%d: %w", in.Item.ID, err)
+	}
+
+	add("skipped findings", string(data))
 
 	return nil
 }
@@ -376,10 +395,17 @@ func (p *deputyPass) shotPaths(ctx context.Context, item int64, steps ...int64) 
 	return out, nil
 }
 
-// diffStat is what a change counts: its added and removed lines, its files, and the first file git shows no text of.
+// diffStat is what a change counts: its added and removed lines, its files, those of the lane by name, and the first file
+// git shows no text of.
 type diffStat struct {
 	lines, files int
+	lane         []fileStat
 	binary       string
+}
+
+type fileStat struct {
+	path        string
+	added, gone int
 }
 
 // laneStat counts the staged change against base and the proposed local/ edits.
@@ -409,6 +435,7 @@ func (r *Runner) laneStat(ctx context.Context, id int64, base string) (diffStat,
 		}
 
 		s.lines += added + gone
+		s.lane = append(s.lane, fileStat{path: f[2], added: added, gone: gone})
 	}
 
 	edits, err := r.localEdits(ctx, id)
@@ -447,41 +474,73 @@ func patchLines(patch string) (n int, text bool) {
 	return n, true
 }
 
-// wholeDiff is the change of the lane with the proposed local/ edits; errUnshown when a file of it has no text or it is
-// over judgeDiffMax.
-func (r *Runner) wholeDiff(ctx context.Context, in *flow.Input) (string, error) {
+// wholeDiff is the change of the lane with the proposed local/ edits. Over judgeDiffMax it keeps of the lane only the
+// user paths, and rest lists the other files with their sizes; errUnshown when it is still over, or a file has no text.
+func (r *Runner) wholeDiff(ctx context.Context, in *flow.Input) (diff string, rest []string, err error) {
 	id := in.Item.ID
 
 	stat, err := r.laneStat(ctx, id, in.Base)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
 	if stat.binary != "" {
-		return "", fmt.Errorf("%w: %s is binary", errUnshown, stat.binary)
-	}
-
-	diff, err := proc.GitRaw(ctx, r.Worktree(id), "diff", noRenames, "--no-ext-diff", "--no-textconv", "--no-color", judgeContext,
-		"--cached", in.Base)
-	if err != nil {
-		return "", err
+		return "", nil, fmt.Errorf("%w: %s is binary", errUnshown, stat.binary)
 	}
 
 	local, err := r.LocalPatch(ctx, id)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 
-	diff += local
+	lane, err := r.laneDiff(ctx, id, in.Base)
+	if err != nil {
+		return "", nil, err
+	}
 
-	switch shown := strings.Count("\n"+diff, "\n"+diffHead); {
-	case shown != stat.files:
-		return "", fmt.Errorf("%w: its diff shows %d of %d files", errUnshown, shown, stat.files)
+	if !utf8.ValidString(lane + local) {
+		return "", nil, fmt.Errorf("%w: its diff is no UTF-8 text", errUnshown)
+	}
+
+	if len(lane)+len(local) > judgeDiffMax {
+		if lane, rest, err = r.cutDiff(ctx, id, in.Base, stat.lane); err != nil {
+			return "", nil, err
+		}
+	}
+
+	diff = lane + local
+
+	switch shown, want := strings.Count("\n"+diff, "\n"+diffHead), stat.files-len(rest); {
+	case shown != want:
+		return "", nil, fmt.Errorf("%w: its diff shows %d of %d files", errUnshown, shown, want)
 	case len(diff) > judgeDiffMax:
-		return "", fmt.Errorf("%w: its diff is %d KB, over %d", errUnshown, len(diff)>>10, judgeDiffMax>>10) //nolint:mnd // bytes in a KB
-	case !utf8.ValidString(diff):
-		return "", fmt.Errorf("%w: its diff is no UTF-8 text", errUnshown)
+		return "", nil, fmt.Errorf("%w: its diff is %d KB, over %d", errUnshown, len(diff)>>10, judgeDiffMax>>10) //nolint:mnd // bytes in a KB
 	}
 
-	return diff, nil
+	return diff, rest, nil
+}
+
+// cutDiff is the lane's diff of the user paths among files, "" for none, and a line of path and size for each other one.
+func (r *Runner) cutDiff(ctx context.Context, id int64, base string, files []fileStat) (diff string, rest []string, err error) {
+	var paths []string
+
+	for _, f := range files {
+		if tracker.UserPath(f.path) {
+			paths = append(paths, f.path)
+		} else {
+			rest = append(rest, fmt.Sprintf("%s +%d -%d", f.path, f.added, f.gone))
+		}
+	}
+
+	if len(paths) > 0 {
+		diff, err = r.laneDiff(ctx, id, base, paths...)
+	}
+
+	return diff, rest, err
+}
+
+// laneDiff is the staged change of the lane against base, of the paths alone when it names any.
+func (r *Runner) laneDiff(ctx context.Context, id int64, base string, paths ...string) (string, error) {
+	return proc.GitRaw(ctx, r.Worktree(id), slices.Insert(slices.Clone(paths), 0, "--literal-pathspecs", "diff", noRenames,
+		"--no-ext-diff", "--no-textconv", "--no-color", judgeContext, "--cached", base, "--")...)
 }

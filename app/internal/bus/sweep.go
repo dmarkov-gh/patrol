@@ -311,13 +311,13 @@ func (s *sweep) closeTopic(ctx context.Context, r *sweepRow, t Topic, reason str
 	return r.conversation, nil
 }
 
-// closeDone closes a row about a done task that was created before the task reached done, but not a rollout's or a reply to
-// the user.
+// closeDone closes a row about a done task that was created before the task reached done, but not a rollout's, a question
+// to the user or a reply to the user.
 func (s *sweep) closeDone(ctx context.Context, r *sweepRow, stageAt int64) (bool, error) {
 	rollout := strings.HasPrefix(r.recipient, rolloutMark) || strings.HasPrefix(r.sender, rolloutMark)
-	userReply := r.kind == KindReply && r.recipient == SubscriberUser
+	toUser := r.recipient == SubscriberUser && (r.kind == KindReply || r.kind == KindQuestion)
 
-	if r.at >= stageAt || rollout || userReply {
+	if r.at >= stageAt || rollout || toUser {
 		return false, nil
 	}
 

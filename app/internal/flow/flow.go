@@ -69,12 +69,16 @@ const (
 	ReasonAwaitsBuild = "waits for a reload that runs its landed commit"
 	// ReasonBuildFailed starts the steward's reason for a breakage whose reload failed; the error follows.
 	ReasonBuildFailed = "the reload after its land failed: "
+	// ReasonThreadsLeft starts the leader's work on the unsorted threads of a team review.
+	ReasonThreadsLeft = "the team review left threads"
 	// ReasonThreadsAnswered marks the message that relays the user's answer to the leader.
 	ReasonThreadsAnswered = "the user answered the question threads"
 	// ReasonSortReworked starts the leader's reason for the user's Rework of the thread sort; the user's text follows.
 	ReasonSortReworked = "the user reworked the thread sort: "
 	// ReasonReplayRuns holds an issue until the gate replay of its tree is stored.
 	ReasonReplayRuns = "waits for the gate replay of its tree"
+	// ReasonConfigRuns holds an issue until its worktree's build has judged config.yml as it is now.
+	ReasonConfigRuns = "waits for its build to check config.yml"
 
 	reasonWaiting = "waiting for the user"
 	reasonRuns    = "a step runs"
@@ -91,6 +95,8 @@ type Resolution struct {
 
 // Input is everything the decision reads.
 type Input struct {
+	LandCover
+
 	Item         tracker.Item
 	Steps        []tracker.Step // the current attempt, oldest first
 	Past         []tracker.Step // the ended review and design steps of earlier attempts
@@ -104,23 +110,24 @@ type Input struct {
 	Unanswered   []tracker.Comment
 	Changed      []string // the worktree's files against main
 	Stops        []string // changed files that are links or alter what stops tests
+	StartsOn     []string // the new features the change adds that start on, or why they are not known
 	Tree         string   // the worktree's tree as it stands
 	Base         string   // the main commit an issue's worktree sits on; empty for a part
 	SameReview   int64    // the newest review step whose snapshot, moved onto Base, is the tree with the same local/ edits; 0: none
 	Conflict     []string // the worktree's files still holding a conflict with main
 	Behind       bool     // main is not an ancestor of an issue's worktree HEAD
 	Resolved     *Resolution
-	Approved     []Reason // tap reasons the user's answered Land already covered
-	LandReload   bool     // the newest answered Land had the reload toggle on
-	LevelReload  bool     // the issue's confirm level reloads patrol right after its land
-	Carried      bool     // that Land covered a reviewed tree and only a rebase onto main or a conflict resolution changed it since
-	CardAt       int64    // when the newest groom was stored
-	PlanAt       int64    // when the newest plan was stored
-	WorkAt       int64    // when the newest groom version that added or changed a fix or done_when entry was stored
+	Patches      map[string]FilePatch // every changed file by its path; nil when the diff was not read
+	LandReload   bool                 // the newest answered Land had the reload toggle on
+	LevelReload  bool                 // the issue's confirm level reloads patrol right after its land
+	CardAt       int64                // when the newest groom was stored
+	PlanAt       int64                // when the newest plan was stored
+	WorkAt       int64                // when the newest groom version that added or changed a fix or done_when entry was stored
 	Comments     []tracker.Comment
-	Plain        []string         // the files outside git the land writes
-	Threads      *tracker.Threads // a part's newest threads doc
-	ThreadsAt    int64            // when it was stored
+	Plain        []string          // the files outside git the land writes
+	PlainSums    map[string]string // what each proposed file outside git holds, a config.yml not in Plain included
+	Threads      *tracker.Threads  // a part's newest threads doc
+	ThreadsAt    int64             // when it was stored
 	// ResolvedThreads are the ids of the doc's threads settled on the MR, read only once a Post follows the thread round.
 	ResolvedThreads []string
 	// ThreadsUnread says the question threads' state on the MR is not read yet.
@@ -136,6 +143,7 @@ type Input struct {
 	ChecksRetriedAfter int64 // the newest step when a leader's checks retry carried text; 0 for none
 	AcceptRetrySeq     int64 // the feed seq of the newest retry not made by patrol, the only one that voids an accept
 	OthersRetriedAfter int64 // the newest step when that retry was asked for; 0 for none
+	UserRetriedAfter   int64 // the newest step when the user last asked to rerun code or review; 0 for none
 
 	AcceptedNotes []contract.Finding // the findings the user accepted at a Ship or Land ask
 
@@ -145,7 +153,12 @@ type Input struct {
 	GateReplay *tracker.GateReplay // the gate replay of Tree; nil when there is none yet
 	DeputyVoid bool                // the rules or the user's level no longer allow the newest answer, the deputy's Land
 
+	ConfigPending bool // the build of Tree has not judged config.yml as it is now, so whether Plain holds it is unknown
+	ConfigCard    bool // that build accepts it: the proposed config.yml stays a card for the user after the land
+
 	Pull *tracker.Pull // the pull request the issue lands; nil for none
+
+	PageFailed bool // the design step's preview failed to build or start at this tree
 
 	Gates Gates // the runner's facts about Next's move, which only Decide reads
 
@@ -176,8 +189,10 @@ type Decision struct {
 	// Refresh moves the worktree onto main before the step: a rerun should see main's fixes.
 	Refresh bool `json:"refresh,omitempty"`
 	Queued  bool `json:"queued,omitempty"` // checks only the land ticket holder runs
-	// Narrow is the files a review launch is limited to: the conflict resolution changed only these.
+	// Narrow is the files a review launch is limited to: conflict resolutions changed only these.
 	Narrow []string `json:"narrow,omitempty"`
+	// Chain is how many resolutions Narrow spans.
+	Chain int `json:"chain,omitempty"`
 	// Delta is the newest earlier review round with a verdict a review launch reads; with Whole empty it limits the
 	// review to the change since that round.
 	Delta *Delta `json:"delta,omitempty"`
@@ -193,8 +208,6 @@ type Decision struct {
 	PastApproval bool `json:"past_approval,omitempty"`
 	// Quick is a checks launch that runs only the quick set before review.
 	Quick bool `json:"quick,omitempty"`
-	// Add is the files the launched plan or groom must name.
-	Add []string `json:"add,omitempty"`
 }
 
 // MovedFile is a waiting proposal of a file outside git whose live file changed since it was proposed.

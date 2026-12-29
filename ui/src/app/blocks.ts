@@ -4,7 +4,18 @@ import { flushSync } from 'react-dom'
 import { armedToneOf } from '../ui/cmd'
 import { firstStop, FOCUSABLE, nearest, pressToggle, spaceTakes, STEP } from '../ui/desk-keys'
 import { focusRow } from '../ui/peek'
-import { HOLD_MS, overlayOpen, TOGGLE, typingIn, USER_MOVES, visible } from './hooks'
+import {
+  blockAroundRow,
+  columnBlocks,
+  columnKind,
+  columnName,
+  framedColumnBlock,
+  listFramed,
+  offColumnRow,
+  TABS_BLOCK,
+  type ColumnKind,
+} from './desk-levels'
+import { HOLD_MS, leaveHeld, overlayOpen, TOGGLE, typingIn, USER_MOVES, visible } from './hooks'
 import { edge, lit, litWhenDrawn, missed, noAction } from './key-echo'
 
 import type { Tone } from '../lib/types'
@@ -28,6 +39,8 @@ export type At = {
   folded?: boolean
   // A frame Enter goes nowhere from.
   bare?: boolean
+  // A block of a desk's list column, framed, or the tabs block with the focus on a tab.
+  column?: ColumnKind
 }
 
 const BLOCK = '[data-page-block]'
@@ -35,7 +48,7 @@ const SUB_BLOCK = `${BLOCK}, [data-block-root], [data-sub-block], [data-page-hea
 const BLOCKS: readonly PageBlock[] = ['hero', 'crew', 'list', 'record', 'activity']
 const ENTERS = new Set(['Enter', 'NumpadEnter'])
 
-const onSub = () => !document.querySelector('[data-desk]')
+export const onSub = () => !document.querySelector('[data-desk]')
 
 const nameOf = (el: HTMLElement) => BLOCKS.find(b => b === el.dataset.pageBlock)
 
@@ -99,14 +112,20 @@ export const PANEL_OPENS = 'a[href], button:not(:disabled)'
 
 // The root takes focus only while framed, so a mouse press never frames it. It stays framed while the window or an
 // overlay, which hands the focus back, holds the focus. `still` leaves the page's scroll and does not flash.
-function frame(el: HTMLElement, still = false) {
-  if (document.activeElement === el) {
+export function frame(el: HTMLElement, still = false) {
+  // A Health row stop has the focus and no frame yet.
+  const held = document.activeElement === el
+  if (held && el.hasAttribute('data-framed')) {
     if (!still) noAction()
   } else {
-    el.tabIndex = -1
-    el.focus({ preventScroll: true })
-    if (!el.hasAttribute('data-framed')) {
-      el.dataset.framed = ''
+    const fresh = !el.hasAttribute('data-framed')
+    // Before the focus, whose readers take the frame by it.
+    el.dataset.framed = ''
+    if (!held) {
+      el.tabIndex = -1
+      el.focus({ preventScroll: true })
+    }
+    if (fresh) {
       if (!still) lit(el)
       const settle = (to: EventTarget | null) => {
         if (document.activeElement === el || (to instanceof Element && to.closest(OVERLAY))) return
@@ -136,6 +155,64 @@ export function keepFrame(redraw: () => void) {
   flushSync(redraw)
   if (!held || held === 'section' || document.activeElement !== document.body) return
   if (!frameBlock(held, true)) frameBlock('hero', true)
+}
+
+function frameColumnBlock(el: HTMLElement) {
+  frame(el)
+  el.scrollIntoView?.({ block: 'nearest' })
+}
+
+function stepColumnBlock(from: HTMLElement, d: 1 | -1) {
+  const all = columnBlocks()
+  const to = all[all.findIndex(b => b.el === from) + d]
+  if (to) frameColumnBlock(to.el)
+  else edge(from)
+}
+
+const HEALTH_FROM = 'data-health-from'
+
+// What a desk's keys do above the rows of its list column.
+export const column = {
+  // j, k and their shifts: a column block steps, the column's frame has no row to pick. False from a row down.
+  step(d: 1 | -1): boolean {
+    const block = framedColumnBlock()
+    if (block) stepColumnBlock(block, d)
+    else if (listFramed()) noAction()
+    else return false
+    return true
+  },
+  // Space has no actions where no row is selected.
+  off: offColumnRow,
+  // Esc from a column block or from a tab of the tabs block; false elsewhere.
+  leave(): boolean {
+    const tabs = document.activeElement?.closest<HTMLElement>(TABS_BLOCK)
+    if (framedColumnBlock()) frameBlock('list')
+    else if (tabs) frameColumnBlock(tabs)
+    else return false
+    return true
+  },
+  // Esc from a row, the focused one or `picked`, to its block; only the column's frame runs `onLeave`.
+  up(picked: HTMLElement | undefined, onLeave?: () => void) {
+    const at = document.activeElement
+    const other = at?.closest('[data-page-block]:not([data-page-block="list"])')
+    const row = at instanceof HTMLElement && at.matches('[data-desk-row]') ? at : picked
+    const block = !other && !listFramed() && row && blockAroundRow(row)
+    if (block) return frameColumnBlock(block)
+    if (onLeave && (other || listFramed())) {
+      if (!leaveHeld()) onLeave()
+    } else frameBlock('list')
+  },
+  // Keeps the frame Health opens over, for `reframe` to give back.
+  mark() {
+    for (const el of document.querySelectorAll(`[${HEALTH_FROM}]`)) el.removeAttribute(HEALTH_FROM)
+    framedColumnBlock()?.setAttribute(HEALTH_FROM, '')
+  },
+  reframe(): boolean {
+    const el = document.querySelector<HTMLElement>(`[${HEALTH_FROM}]`)
+    el?.removeAttribute(HEALTH_FROM)
+    if (el) frameColumnBlock(el)
+    return !!el
+  },
 }
 
 // From inside a block to its frame, which is the top of a page with a desk; from anywhere else there, a framed block
@@ -214,6 +291,40 @@ export function focusOn(el: HTMLElement | null | undefined): boolean {
   return true
 }
 
+const TAB_ARROWS = 'ArrowUp ArrowDown ArrowLeft ArrowRight'
+
+// Only this entry keeps the arrows in the tabs block: a tab a press focused leaves them to the rows.
+function enterTabs(box: HTMLElement) {
+  box.dataset.ownKeys = TAB_ARROWS
+  if (!focusOn(box.querySelector<HTMLElement>('[data-tab][aria-pressed="true"]'))) return noAction()
+  const left = (e: FocusEvent) => {
+    if (!(e.target instanceof Element) || box.contains(e.target) || e.target.closest(OVERLAY)) return
+    delete box.dataset.ownKeys
+    document.removeEventListener('focusin', left)
+  }
+  document.addEventListener('focusin', left)
+}
+
+function enterColumnBlock(el: HTMLElement) {
+  const kind = columnKind(el)
+  if (kind === 'health') return el.click()
+  if (kind === 'tabs') return enterTabs(el)
+  const row =
+    el.querySelector<HTMLElement>('[data-desk-row][aria-current]') ?? el.querySelector<HTMLElement>('[data-desk-row]')
+  // A press picks the row; one that is a link would leave the page.
+  if (row && !row.matches('[aria-current], a[href]')) row.click()
+  if (!focusOn(row)) noAction()
+}
+
+// The keys of a framed block of a desk's list column.
+function columnKey(code: string, el: HTMLElement): boolean {
+  if (code === 'ArrowUp' || code === 'ArrowDown') stepColumnBlock(el, code === 'ArrowUp' ? -1 : 1)
+  else if (STEP[code]) edge(el)
+  else if (ENTERS.has(code)) enterColumnBlock(el)
+  else return false
+  return true
+}
+
 // A block around others stands where the controls none of them holds do.
 function stepFrame(from: HTMLElement, code: string) {
   const all = present()
@@ -232,11 +343,11 @@ function stepFrame(from: HTMLElement, code: string) {
   else edge(from)
 }
 
-// False with no control that way.
-function stepControl(block: HTMLElement, code: string): boolean {
+// False with no control that way, in `within` when the arrows stay there.
+function stepControl(block: HTMLElement, code: string, within = block): boolean {
   const at = document.activeElement
   if (!at) return false
-  const all = controls(block)
+  const all = controls(block).filter(c => within.contains(c) && !c.closest('[inert]'))
   // A spot's own links come first: the spot around them is at no distance and would win.
   const spot = at.closest(STOP)
   const own = all.filter(c => c !== spot && spot?.contains(c))
@@ -317,15 +428,20 @@ export function blockKey(e: KeyboardEvent, onActs: (all: boolean) => void): bool
   if (e.shiftKey) return false
   // A held Enter or Space never presses what its first press focused.
   if (e.repeat && ENTERS.has(e.code)) return true
+  const framedBlock = framedColumnBlock()
+  if (framedBlock) return columnKey(e.code, framedBlock)
   const arrow = !!STEP[e.code]
   if (inside) {
     if (!arrow || name === 'crew' || name === 'record') return false
-    if (!stepControl(el, e.code)) edge(document.activeElement)
+    const tabs = document.activeElement?.closest<HTMLElement>(TABS_BLOCK)
+    if (!stepControl(el, e.code, tabs ?? el)) edge(document.activeElement)
     return true
   }
   if (arrow) stepFrame(el, e.code)
   else if (ENTERS.has(e.code)) {
-    if (!focusOn(firstOf(name, el))) noAction()
+    const first = name === 'list' ? columnBlocks().at(0) : undefined
+    if (first) frameColumnBlock(first.el)
+    else if (!focusOn(firstOf(name, el))) noAction()
   } else if (e.code === 'Space' && name === 'hero') {
     if (!e.repeat) onActs(false)
   } else return false
@@ -513,6 +629,22 @@ function panelAt(at: Element | null): At | undefined {
   return { block: panel === 'crew' ? 'crew' : 'hero', name: panel, framed: false, panel, ...pressAt(at) }
 }
 
+// A framed block of a desk's list column, or a tab of the tabs block entered by key.
+function columnAt(at: Element | null): At | undefined {
+  const framedBlock = framedColumnBlock()
+  const el = framedBlock ?? at?.closest<HTMLElement>(`${TABS_BLOCK}[data-own-keys]`)
+  if (!el) return undefined
+  const kind = columnKind(el)
+  return {
+    block: 'list',
+    name: columnName(el),
+    framed: !!framedBlock,
+    column: kind,
+    ...(!framedBlock && { on: 'tab' as const }),
+    ...(kind === 'group' && !el.querySelector('[data-desk-row]') && { bare: true }),
+  }
+}
+
 export function focusedBlock(): At | undefined {
   const at = document.activeElement
   const over = panelAt(at)
@@ -523,6 +655,8 @@ export function focusedBlock(): At | undefined {
   const framed = el === at
   const folded = el.hasAttribute('data-crew-folded') && { folded: true }
   if (!onSub()) {
+    const inColumn = columnAt(at)
+    if (inColumn) return inColumn
     const on = at?.matches(`${STOP}:not(button, a[href])`) && { on: 'spot' as const }
     return block && { block, name: block, framed, ...on, ...folded }
   }
@@ -540,7 +674,8 @@ const sameAt = (a?: At, b?: At) =>
   a?.armed === b?.armed &&
   a?.panel === b?.panel &&
   a?.folded === b?.folded &&
-  a?.bare === b?.bare
+  a?.bare === b?.bare &&
+  a?.column === b?.column
 
 // The block that holds the focus; a menu or dialog over the page, save a hero's panel, leaves it as it was.
 export function useFocusedBlock(): At | undefined {
@@ -562,7 +697,9 @@ export function useFocusedBlock(): At | undefined {
       // Content may come into a frame after it took the focus.
       if (on === document.body || on?.hasAttribute('data-framed') || on?.closest(PANEL)) read()
     })
-    drawn.observe(document.body, { childList: true, subtree: true, attributeFilter: ['data-armed'] })
+    // `data-framed`: a focused Health row takes its frame with no focus event.
+    const attributeFilter = ['data-armed', 'data-framed']
+    drawn.observe(document.body, { childList: true, subtree: true, attributeFilter })
     document.addEventListener('focusin', look)
     document.addEventListener('focusout', look)
     read() // the focus may have moved since the first render
@@ -590,13 +727,23 @@ const ESC = (label: string): DeskHint => ({ keys: 'esc', label, keep: true })
 const AGENTS: DeskHint = { keys: '←↑↓→', label: 'agents', keep: true }
 const MOVE: DeskHint = { keys: '←↑↓→', label: 'move', keep: true }
 const BLOCKS_HINT: DeskHint = { keys: '←↑↓→', label: 'blocks', keep: true }
-const INSIDE: DeskHint = { keys: '⏎', label: 'inside', keep: true }
+const INSIDE: DeskHint = { keys: '⏎', label: 'inside', keep: true, beside: true }
 const TABS: DeskHint = { keys: '←→', label: 'tabs', keep: true }
 const SEARCH: DeskHint = { keys: '/', label: 'search', keep: true }
-export const CREW_HINT: DeskHint = { keys: 'c', label: 'crew', onPress: () => void frameBlock('crew') }
+const CREW_HINT: DeskHint = { keys: 'c', label: 'crew', onPress: () => void frameBlock('crew') }
+const UP_DOWN: DeskHint = { keys: '↑↓', label: 'blocks', keep: true }
+const ENTER = (label: string): DeskHint => ({ keys: '⏎', label, keep: true })
+
+function columnKeys({ framed, column: kind, bare }: At, crew: boolean): DeskHint[] {
+  if (!framed) return [TABS, ENTER('open'), ESC('blocks')]
+  const inside = kind === 'health' ? ENTER('open') : INSIDE
+  return [...(bare ? [] : [inside]), UP_DOWN, ...(crew ? [CREW_HINT] : []), ESC('list')]
+}
 
 // The footer's keys of a framed block, of what is inside one, and of a hero's panel.
-export function blockKeys({ block, framed, on, label = '', armed, panel, folded }: At, crew: boolean): DeskHint[] {
+export function blockKeys(at: At, crew: boolean): DeskHint[] {
+  const { block, framed, on, label = '', armed, panel, folded } = at
+  if (at.column) return columnKeys(at, crew)
   if (panel)
     return [
       MOVE,
@@ -642,8 +789,6 @@ function spaceKey(at: At | undefined, onActs: PageKeyActs['onActs']): DeskHint[]
   if (at?.block === 'crew') return at.framed && !at.folded ? [] : [space('actions')]
   return [space('actions', () => onActs(false))]
 }
-
-const ENTER = (label: string): DeskHint => ({ keys: '⏎', label, keep: true })
 
 // The footer's keys of a page without a desk.
 export function pageKeys(at: At | undefined, { more, to, search, onActs, onUp }: PageKeyActs): DeskHint[] {

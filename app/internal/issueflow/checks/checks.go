@@ -816,10 +816,11 @@ func (r *Checks) coolCPUs(ctx context.Context, argv []string) int {
 	return commandCPUs(r.e.Levels().ChecksCPUs(runtime.NumCPU(), int(r.checking.Load())), makeTarget(&Cmd{Argv: argv}))
 }
 
-// A run's share of cores is runParts parts: app-test, or check-app holding it, takes testParts, ui-check, or check-ui
-// holding it, uiCheckParts, every other command otherParts.
+// A run's share of cores is runParts parts: app-test, or check-app holding it, takes testParts, app-lint lintParts,
+// ui-check, or check-ui holding it, uiCheckParts, every other command otherParts.
 const (
 	testParts    = 4
+	lintParts    = 4
 	uiCheckParts = 3
 	otherParts   = 2
 	runParts     = 10
@@ -832,6 +833,8 @@ func commandCPUs(share int, target string) int {
 	switch target {
 	case appTestTarget, checkAppTarget:
 		parts = testParts
+	case lintTarget:
+		parts = lintParts
 	case uiCheckTarget, checkUITarget:
 		parts = uiCheckParts
 	}

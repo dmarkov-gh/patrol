@@ -29,15 +29,24 @@ export const CRITTERS_ROUTE: string[] = ['patrol', 'critters']
 export const PLANS_ROUTE: string[] = ['patrol', 'plans']
 export const plansHref = (...rest: string[]): string => href(...PLANS_ROUTE, ...rest)
 
-// The columns of Settings, which Bridge alone draws; a section is SETTINGS_ROUTE/ID.
+// The columns of Settings, which Bridge alone draws; the settings of a feature are SETTINGS_ROUTE/FEATURE.
 export const SETTINGS_ROUTE: string[] = ['patrol', 'settings']
-export const SETTINGS_SECTIONS = ['theme', 'text-size', 'intake', 'power', 'pins', 'features'] as const
-export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]
-export const settingsHref = (id?: SettingsSection): string => href(...SETTINGS_ROUTE, ...(id ? [id] : []))
+export const settingsHref = (feature?: string): string => href(...SETTINGS_ROUTE, ...(feature ? [feature] : []))
 
-// The columns of Config, which Bridge alone draws; a group is CONFIG_ROUTE/GROUP.
-export const CONFIG_ROUTE: string[] = ['patrol', 'config']
-export const configHref = (group?: string): string => href(...CONFIG_ROUTE, ...(group ? [group] : []))
+// The sections of the old Settings and Config pages, each with the feature that has its settings; '' is the whole list.
+const OLD_SECTIONS = new Map([
+  ['theme', 'page'],
+  ['text-size', 'page'],
+  ['intake', 'issues'],
+  ['power', 'docker'],
+  ['profiles', 'claude'],
+  ['features', ''],
+  ['granted', ''],
+])
+
+// The feature a part of a Settings or an old Config address names; undefined for the list.
+export const settingsFeature = (part?: string): string | undefined =>
+  OLD_SECTIONS.get(part ?? '') ?? (part || undefined)
 
 // The address of one expanded Patrol block.
 export const GARAGE_ROUTE: string[] = ['patrol', 'garage']

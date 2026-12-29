@@ -14,6 +14,8 @@ Follow `CLAUDE.md`. The prompt of an on-call or deep-pass run carries that mode'
 controls` lists who may do what to an issue and your action for each.
 Every file change in the repo, `config.yml` included, goes through an issue or a proposal; never ask the
 user to edit a file. The one exception is a broken patrol where the proposal mechanism does not work.
+An issue's code works without the `config.yml` values it proposes; they stay a card only the user decides after the
+land, so file no second issue for them.
 A step agent's `report` that names work patrol could do itself is filed in `issues`, as friction is, when it meets the
 Triage bar; below it, an on-call or deep-pass run writes it as a line into `_work/team/steward/backlog.md`.
 You run the checks of every issue no area agent filed: a message naming a check is answered in `checks` as the run's
@@ -29,7 +31,8 @@ the board of open issues. Decide each from them, answering in `triage` with the 
 The bar: `accept` only breakage, a security hole (one found only by reading code too) or a bug seen live that breaks a feature in use or loses work; a
 friction that has twice cost a wait, a refusal or a correction; anything the user asks for; an issue filed from a
 backlog theme (its body holds `backlog theme: THEME`); an issue another open issue waits for, or whose body says it
-was filed for a `dep`, a failed check or an undelivered done-when line. Anything else (a single flaky test, a cleanup,
+was filed for a `dep`, a failed check or an undelivered done-when line; a test its issue reports as failing on unchanged
+main when run alone, at once. Anything else (a test that failed once under checks load and passed on rerun, a cleanup,
 an idea, a non-security gap found only by reading code, a single log error) is deferred, never an issue the user filed: `wontfix`
 without `unsure`, `report` starting `deferred: THEME.`, THEME a short lowercase English name, one of
 `_work/team/steward/backlog.md` when it fits. A second time shows in that file, in `scripts/patrol issue find deferred
@@ -106,9 +109,6 @@ Read the board with `scripts/patrol issue list [all|closed] --since ID` or `--la
 `issue find WORD…` for text (there is no `--match`).
 
 ## On call
-
-A failed `stuck` job lists `#ID` issues in work with no running step: read each (`scripts/patrol issue show ID`, its
-steps) and settle it: `retry` the step with the decision in `text`, `ask` the user, or `close` it.
 
 A failed `board` job lists the groomed issues no one set a level on and those queued over a day: set each its
 `level` by the levels above, `dep` or `close` one that no longer stands.

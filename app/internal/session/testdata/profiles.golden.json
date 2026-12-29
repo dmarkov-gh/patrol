@@ -338,7 +338,7 @@
     "prompt": ".claude/agents/deputy.md",
     "notes": "",
     "model": "opus",
-    "effort": "high",
+    "effort": "medium",
     "mcp": null,
     "floor": {},
     "ceiling": {},

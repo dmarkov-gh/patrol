@@ -155,6 +155,32 @@ describe('Peek', () => {
     })
   })
 
+  it('closes when its trigger moves with no resize or scroll', async () => {
+    let x = 10
+    const spy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(() => DOMRect.fromRect({ x, y: 10, width: 40, height: 20 }))
+    draw()
+    const link = screen.getByRole('link')
+    fireEvent.focus(link)
+    await screen.findByRole('tooltip')
+    const frames = () => act(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    await frames()
+    expect(screen.getByRole('tooltip')).toBeTruthy()
+    link.parentElement?.setAttribute('data-nudge', 'right')
+    x = 14
+    await frames()
+    x = 10
+    link.parentElement?.removeAttribute('data-nudge')
+    await frames()
+    expect(screen.getByRole('tooltip')).toBeTruthy()
+    x = 60
+    await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull())
+    fireEvent.focus(link)
+    expect((await screen.findByRole('tooltip')).style.left).toBe('60px')
+    spy.mockRestore()
+  })
+
   it('keeps the card inside the viewport at both edges', async () => {
     const rect = (left: number) => () => DOMRect.fromRect({ x: left, y: 10, width: 40, height: 20 })
     const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(rect(-30))

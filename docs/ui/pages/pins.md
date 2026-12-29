@@ -40,8 +40,8 @@ Owner: designer; loads when a step works on a page it names.
   with the rest whole (a description wraps, never cut) and what the pin is (`Feature pin`; an account pin names its feature instead). There is no `+N` and no `Pinned from`
   line: a click on the widget opens the pinned page. Its link has no `title` tip beside the card; a widget without a card keeps
   it. The Peek is drawn in a portal, so no panel, Section or scroll box clips it on
-  the bottom row or the right column; it opens below the widget and flips above when there is no room, and closes on Esc, resize
-  and scroll. A widget whose content fits has no Peek, and neither has one in edit mode. No fact lives only in the Peek (see
+  the bottom row or the right column; it opens below the widget and flips above when there is no room, and closes on Esc, resize,
+  scroll and when the widget moves. A widget whose content fits has no Peek, and neither has one in edit mode. No fact lives only in the Peek (see
   design.md Pages): every fact is also on the pinned page.
 - Every pin, built in or of a local feature, is composed in Go from `patrol/sdk`: a `PinBody` of a head, its parts with the
   most important first, buttons and a tone. A feature ships no CSS and no UI code. The page draws the parts that fit a size
@@ -75,8 +75,9 @@ Owner: designer; loads when a step works on a page it names.
 - In Bridge Patrol's desk draws every pin (`DeskPins`) right of its Pins row: square cells of at most 80px that fill the
   width, four at least. Each widget has a `⋯`, one without actions too: Open its page, the widget's actions, its next
   size, Move up and down, Unpin with a confirm, then Place and Fold. The arrows go to the nearest widget, the focused
-  one ringed, its Peek open; Enter opens its page, Space opens the same items. After a move the
-  widget keeps the focus, after Unpin the one in its place takes it. There is no drag and no pencil there.
+  one ringed, its Peek open; Enter opens its page, Space opens the same items. The `⋯` shows only under the mouse,
+  keyboard focus or its open menu, always where nothing hovers, and keeps room only beside a widget's buttons. After a
+  move the widget keeps the focus, after Unpin the one in its place takes it. There is no drag and no pencil there.
   Esc on the first level of a page opened from a pin returns to that pin, Pins widened again if it was; deeper it goes
   one column back.
   In Bridge `#/patrol/pins` is that desk with Pins widened: the list is a 2rem strip, the same widgets take the rest,

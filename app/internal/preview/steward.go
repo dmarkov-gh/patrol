@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"patrol/internal/bus"
+	"patrol/internal/confine"
 	"patrol/internal/leader"
 	"patrol/internal/logs"
 	"patrol/internal/nodemodules"
@@ -80,6 +81,11 @@ type (
 		npmCIFailed map[string]npmCIFailure
 		// ps reads one field of a process; nil: psField.
 		ps func(ctx context.Context, pid int, field string) string
+		// group reads a live page's processes; nil: proc.GroupCommands.
+		group    groupReader
+		livePoll time.Duration // zero: defaultLivePoll
+		// wrap replaces the sandbox of the lanes' commands; tests set it.
+		wrap func(cmd *exec.Cmd, run *confine.Run) error
 		// log takes the stop and exit lines; nil writes os.Stderr.
 		log *logs.Logger
 	}
@@ -306,33 +312,6 @@ type npmCIFailure struct {
 	err error
 }
 
-// npmBundle runs `npm run bundle`, its output going both to stderr and back to the caller.
-func npmBundle(ctx context.Context, ui string, skip []string) (string, error) {
-	var buf bytes.Buffer
-
-	// One writer for both streams: exec then copies them in one goroutine.
-	w := io.MultiWriter(&buf, os.Stderr)
-
-	caches, err := proc.HostCacheVars(proc.BuildCaches)
-	if err != nil {
-		return "", fmt.Errorf("npm run bundle: %w", err)
-	}
-
-	err = proc.RunHeld(ctx, func(ctx context.Context) *exec.Cmd {
-		cmd := exec.CommandContext(ctx, proc.Binary(ctx, "npm"), "--prefix", ui, "run", "bundle")
-
-		cmd.Env = append(append(os.Environ(), "NO_COLOR=1", localPagesSkip+"="+strings.Join(skip, ",")), caches...)
-		cmd.Stdout, cmd.Stderr = w, w
-
-		return cmd
-	})
-	if err != nil {
-		return buf.String(), proc.Report(ctx, fmt.Errorf("npm run bundle: %w", err))
-	}
-
-	return buf.String(), nil
-}
-
 // ModulesStale reports whether node_modules lacks vite or predates the lock, which a new dependency moves.
 func ModulesStale(ui string) bool {
 	if _, err := os.Stat(filepath.Join(ui, "node_modules", ".bin", "vite")); err != nil {
@@ -446,14 +425,18 @@ func (s *Host) StartDumpPreview(ctx context.Context, lane, dump string) (string,
 	defer release()
 
 	cmds := previewCmds(ctx, bin, wt, lock, false, forever, addr, s.devAddr, dump)
+	logPath := dumpLog(s.paths.Work, lane)
+
+	if err = s.confineServe(cmds[0], wt, addr); err != nil {
+		return "", refused(logPath, err)
+	}
+
 	s.withEpoch(cmds[0])
 
 	keyed, err := keyDump(cmds[0], "http://"+addr+"/patrol")
 	if err != nil {
 		return "", err
 	}
-
-	logPath := dumpLog(s.paths.Work, lane)
 
 	err = s.detachPreview(ctx, cmds[0], lock, lane, addr, logPath)
 	if err != nil {
@@ -486,9 +469,17 @@ func keyDump(cmd *exec.Cmd, url string) (string, error) {
 	return url + "?k=" + key, nil
 }
 
-// StartDevPreview serves the lane's fixture page with vite detached and returns the dev URL; a dev address a lane
-// holds already gives errDevHeld. It leaves signals alone, so patrol run may call it.
+// StartDevPreview returns the lane's live page while up, else serves its fixture page with vite detached on the dev
+// address; a held one gives errDevHeld. It leaves signals alone, so patrol run may call it.
 func (s *Host) StartDevPreview(ctx context.Context, lane string) (string, error) {
+	if url := s.LivePage(lane); url != "" {
+		return url, nil
+	}
+
+	if err := s.StopLivePage(ctx, lane); err != nil {
+		return "", err
+	}
+
 	devPath := devLock(s.paths.Work)
 	if previewHeld(devPath) {
 		return "", devHeld(devPath)
@@ -498,16 +489,10 @@ func (s *Host) StartDevPreview(ctx context.Context, lane string) (string, error)
 		return "", err
 	}
 
-	exe := s.exe
-	if exe == "" {
-		var err error
-		if exe, err = os.Executable(); err != nil {
-			return "", fmt.Errorf("dev page: %w", err)
-		}
+	cmd, err := s.selfCmd(ctx, "steward", "-l", lane, "preview", "--dev")
+	if err != nil {
+		return "", err
 	}
-
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), exe, "steward", "-l", lane, "preview", "--dev")
-	cmd.Dir = s.paths.Root
 
 	logPath := laneLog(s.paths.Work, lane)
 	if err := startDetached(cmd, logPath); err != nil {
@@ -586,6 +571,27 @@ func (s *Host) StartBasePreview(ctx context.Context, lane, rev, bin string) (str
 	return "http://" + addr + "/patrol", nil
 }
 
+// InstallCmd is `npm ci` of ui, scripts off, with the host's npm cache, confined for a lane.
+func (s *Host) InstallCmd(ctx context.Context, ui string) (*exec.Cmd, error) {
+	caches, err := proc.HostCacheVars(proc.BuildCaches)
+	if err != nil {
+		return nil, err
+	}
+
+	// Flags win over ui's .npmrc, which could name a program of its own as git.
+	cmd := exec.CommandContext(ctx, proc.Binary(ctx, "npm"), "ci", "--ignore-scripts", noGit, noGitProgram, "--prefix", ui)
+
+	cmd.Env = append(os.Environ(), caches...)
+
+	if tree := s.treeOf(ui); tree != "" {
+		if err := s.confineInstall(cmd, tree, caches); err != nil {
+			return nil, err
+		}
+	}
+
+	return cmd, nil
+}
+
 func (s *Host) startPreview(ctx context.Context, lane string, life time.Duration) (string, error) {
 	wt, bin, err := s.buildPreview(ctx, lane)
 	if err != nil {
@@ -608,6 +614,10 @@ func (s *Host) startPreview(ctx context.Context, lane string, life time.Duration
 	defer release()
 
 	cmds := previewCmds(ctx, bin, wt, lock, false, life, addr, s.devAddr, "")
+	if err = s.confineServe(cmds[0], wt, addr); err != nil {
+		return "", refused(laneLog(s.paths.Work, lane), err)
+	}
+
 	s.withEpoch(cmds[0])
 
 	if _, clock := s.baseState(lane); clock != "" {
@@ -661,6 +671,16 @@ func (s *Host) previewDev(ctx context.Context, lane string) error {
 	}
 
 	cmds := previewCmds(ctx, bin, wt, lock, true, s.life, addr, s.devAddr, "")
+	if err := s.confineServe(cmds[0], wt, addr); err != nil {
+		return err
+	}
+
+	for _, vite := range cmds[1:] {
+		if err := s.confineVite(vite, wt, s.devAddr, addr); err != nil {
+			return err
+		}
+	}
+
 	errs := make(chan error, len(cmds))
 
 	if err := startPreviews(ctx, s.log, cmds, cancel, errs, lock, lane); err != nil {
@@ -711,6 +731,22 @@ func reportStop(ctx, parent context.Context, sigs <-chan os.Signal, cancel conte
 	}
 }
 
+// selfCmd runs patrol itself at the root, past ctx's end.
+func (s *Host) selfCmd(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	exe := s.exe
+	if exe == "" {
+		var err error
+		if exe, err = os.Executable(); err != nil {
+			return nil, fmt.Errorf("patrol's binary: %w", err)
+		}
+	}
+
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), exe, args...)
+	cmd.Dir = s.paths.Root
+
+	return cmd, nil
+}
+
 // devReady checks that vite is installed and its port is free.
 func devReady(ctx context.Context, wt, devAddr string) error {
 	if _, err := os.Stat(filepath.Join(wt, "ui", "node_modules", ".bin", "vite")); err != nil {
@@ -759,7 +795,7 @@ func previewCmds(ctx context.Context, bin, wt string, lock *os.File, dev bool, l
 	cmds := []*exec.Cmd{serve}
 
 	if host, port, err := net.SplitHostPort(devAddr); dev && err == nil {
-		vite := exec.CommandContext(ctx, "npm", "--prefix", filepath.Join(wt, "ui"), "run", "dev", argsEnd,
+		vite := exec.CommandContext(ctx, proc.Binary(ctx, "npm"), "--prefix", filepath.Join(wt, "ui"), "run", "dev", argsEnd,
 			"--host", host, "--port", port, "--strictPort")
 
 		caches, cerr := proc.HostCacheVars(proc.BuildCaches)
@@ -768,7 +804,7 @@ func previewCmds(ctx context.Context, bin, wt string, lock *os.File, dev bool, l
 			vite.Err = cerr
 		}
 
-		vite.Env = append(append(os.Environ(), "PATROL_URL=http://"+previewAddr), caches...)
+		vite.Env = append(append(os.Environ(), urlEnv+"=http://"+previewAddr), caches...)
 		cmds = append(cmds, vite)
 	}
 
@@ -781,7 +817,7 @@ func runPreview(ctx context.Context, w io.Writer, cmd *exec.Cmd, cancel context.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = time.Second
-	name := filepath.Base(cmd.Path)
+	name := confine.Name(cmd)
 	proc.UtilityCmd(cmd)
 
 	if err := cmd.Start(); err != nil {
@@ -828,7 +864,7 @@ func (s *Host) ensureWorktree(_ context.Context, lane string) error {
 }
 
 func (s *Host) buildUI(ctx context.Context, ui string) error {
-	return s.buildUIWith(ctx, ui, npmBundle)
+	return s.buildUIWith(ctx, ui, s.npmBundle)
 }
 
 // buildUIWith bundles the page; a failure with local pages listed is retried once without the ones its output names,
@@ -872,11 +908,52 @@ func (s *Host) buildUIWith(ctx context.Context, ui string, run bundleFn) error {
 		return fmt.Errorf("bundle: %w", err)
 	}
 
+	// The bundle that just ran wrote dist and may have left a link there.
+	if tree := s.treeOf(ui); tree != "" {
+		if err = insideLane(tree, filepath.Join(distDir, localPagesOff)); err != nil {
+			return fmt.Errorf("bundle: %w", err)
+		}
+	}
+
 	if err = os.WriteFile(filepath.Join(filepath.Dir(ui), distDir, localPagesOff), data, newFileMode); err != nil {
 		return fmt.Errorf("bundle: %w", err)
 	}
 
 	return nil
+}
+
+// npmBundle runs `npm run bundle`, confined for a lane, its output going both to stderr and back to the caller.
+func (s *Host) npmBundle(ctx context.Context, ui string, skip []string) (string, error) {
+	var buf bytes.Buffer
+
+	// One writer for both streams: exec then copies them in one goroutine.
+	w := io.MultiWriter(&buf, os.Stderr)
+
+	caches, err := proc.HostCacheVars(proc.BuildCaches)
+	if err != nil {
+		return "", fmt.Errorf("npm run bundle: %w", err)
+	}
+
+	err = proc.RunHeld(ctx, func(ctx context.Context) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, proc.Binary(ctx, "npm"), "--prefix", ui, "run", "bundle")
+
+		cmd.Env = append(append(os.Environ(), noColor+"=1", localPagesSkip+"="+strings.Join(skip, ",")), caches...)
+		cmd.Stdout, cmd.Stderr = w, w
+
+		if tree := s.treeOf(ui); tree != "" {
+			if werr := s.confineBundle(cmd, tree); werr != nil {
+				// A set Err fails Start.
+				cmd.Err = werr
+			}
+		}
+
+		return cmd
+	})
+	if err != nil {
+		return buf.String(), proc.Report(ctx, fmt.Errorf("npm run bundle: %w", err))
+	}
+
+	return buf.String(), nil
 }
 
 // npmCI installs ui's locked dependencies, scripts off, with the host build caches. After a failure it returns the
@@ -893,10 +970,10 @@ func (s *Host) npmCI(ctx context.Context, ui string) error {
 
 	w := io.MultiWriter(&buf, os.Stderr)
 
-	caches, err := proc.HostCacheVars(proc.BuildCaches)
+	cmd, err := s.InstallCmd(ctx, ui)
 	if err == nil {
-		err = proc.AttachedWatched(ctx, w, w, caches, func(int) {},
-			"npm", "ci", "--ignore-scripts", "--prefix", ui)
+		cmd.Stdout, cmd.Stderr = w, w
+		err = proc.RunWatched(ctx, "npm", cmd, func(int) {})
 	}
 
 	if err != nil {

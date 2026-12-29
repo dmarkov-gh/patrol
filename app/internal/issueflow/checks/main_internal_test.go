@@ -200,5 +200,5 @@ func queuedIssue(t *testing.T, r *Checks, title string, mainRed ...string) int64
 }
 
 func groom(path string) *tracker.Groom {
-	return &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: path, Change: "edit"}}}
+	return &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: path, Change: "edit"}}}
 }

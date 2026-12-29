@@ -2,6 +2,7 @@ package issueflow
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"patrol/internal/tracker"
@@ -14,22 +15,38 @@ type prepTimes struct {
 	stored                    bool // the sweep is the database's, none ran
 }
 
-// buildParts builds the lane's preview under bctx, then under run takes the dump and, for a design step, the sweep; it
-// returns the build's failure.
+// buildParts builds the lane's preview under bctx while it takes the dump under run, then, for a design step, the sweep;
+// it returns the build's failure, which drops the dump.
 func (r *Runner) buildParts(bctx, run context.Context, id int64, at builtAt, step string, took *prepTimes) (DumpStart,
 	*sweepResult, error,
 ) {
+	dctx, drop := context.WithCancel(run)
+	defer drop()
+
+	var (
+		dump    DumpStart
+		dumping sync.WaitGroup
+	)
+
+	dumping.Go(func() {
+		start := time.Now()
+		dump = r.previews.Dump(dctx)
+		took.dump = time.Since(start)
+	})
+
 	start := time.Now()
 	err := r.previews.Build(bctx, Lane(id))
 	took.build = time.Since(start)
 
+	if err != nil {
+		drop()
+	}
+
+	dumping.Wait()
+
 	if err != nil || run.Err() != nil {
 		return nil, nil, err
 	}
-
-	start = time.Now()
-	dump := r.previews.Dump(run)
-	took.dump = time.Since(start)
 
 	var swept *sweepResult
 

@@ -3,8 +3,9 @@ Owner: designer; loads when a step works on a page it names.
 # Critters and member page
 
 - Bridge draws both as columns under Patrol's hero (`CrittersColumns`, `nested-columns` in `docs/ui/design.md`), Lookout
-  and the phone as the pages below. Column by column: Critters (26rem, its search and switch on top), the agent (24rem),
-  then a tab's content, or for Memory and Prompt the files (18rem) and the picked file's text.
+  and the phone as the pages below. Column by column: Critters (26rem as a list, the desk record's width as a gallery,
+  which folds to a spine once a member is entered; its search and switch on top), the agent (24rem), then a tab's
+  content, or for Memory and Prompt the files (18rem) and the picked file's text.
   - The addresses are `#/patrol/critters`, `/NAME`, `/NAME/TAB`, `/NAME/memory/FILE` and `/NAME/N` for a prompt file by
     its number, `/NAME/plans/SLUG` for a plan; Lookout opens the same tab and file from them. An anchor of a tab puts the tab into the address.
   - The agent's column holds the hero's facts without a scene: the face, the state, every action as a labelled
@@ -12,7 +13,7 @@ Owner: designer; loads when a step works on a page it names.
     which only Enter opens.
   - Keys: ↑↓ and j/k pick a row, all four arrows a tile of the gallery, a stop of the content or a spine, Enter goes a
     column deeper and Esc one back, `/` finds an agent, `g` turns the gallery, `i` goes to the message field, `t` opens a
-    chat, `d` a sketch, `z` folds the hero, Space opens the actions of the agent, of a file its path to copy, and in a
+    chat, `d` a sketch, `x` on the second press stops the member's one live run or closes its chat, `z` folds the hero, Space opens the actions of the agent, of a file its path to copy, and in a
     content those of the row with the focus. Where the agent's column is a spine, `t` and `d` first go back to it, and Esc
     or Cancel in that launch returns to the depth they left. A memory file that has gone says `No such file`.
   - Plans opens as the columns of `#/patrol/plans` (`patrol.md`), of this agent alone; the agent's column stays whole
@@ -68,7 +69,9 @@ Owner: designer; loads when a step works on a page it names.
   the deep job's ended last run has Continue, while its conversation can be resumed, and Fresh, when it left a report), Memory (the agent folder's top-level `*.md` and
   `plans/*.md` files, the picked file's text read-only, the old text staying until the new one has loaded), Instructions (the live ones that reach it and its share of the limit), Prompt (its files: wide shows
   the chosen file's text, the panel lists them and opens one wide), then one tab per panel of its registry row: the
-  docs/ui rules (`#rule-…` anchors) with the agent's text at the designer, the security checks link at the guard and Bug
+  docs/ui rules (`#rule-…` anchors) with the agent's text at the designer, Classes at the supervisor (its count the finding classes in work: a
+  row per class, anchored `#class-KEY`, with its issues in 14 days, `was → now` after a recount, its state, issues and Fix, the issue closing it;
+  what came back first, counted-only ones last without issues; `Closed` and `Under 3 issues` fold; a row opens its Fix, else its newest issue), the security checks link at the guard and Bug
   hunt at the mechanic (`HuntPanel`: the open or failed hunt, else when the next is due; Checked, each package with its
   files read, age, commit, run, tokens and issues or `clean`; Not checked, folded; both ten rows and `Show more N`).
   The disk classes are a block of the store feature page, not a keeper tab; so is Tables, every schema table with its owner,

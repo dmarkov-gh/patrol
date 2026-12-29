@@ -298,6 +298,10 @@ func Declaration() sdk.Module {
 			{Key: "research", Routes: []string{Name}, Keeper: true, Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicSessions}},
 		},
 		Targets: targets(),
+		Switches: []sdk.Switch{{Key: "foreman-intake",
+			Doc:     "Whether the foreman takes new parts of tasks into work; off also holds the next step of auto parts in work",
+			Default: sdk.StateOff, Store: "patrol.db: intake", Advised: true,
+			Values: sdk.Choices(sdk.CmdIntake, "state", map[string]string{"leader": agentForeman}, sdk.StateOn, sdk.StateOff)}},
 	}
 }
 
@@ -356,6 +360,9 @@ func (t *Tasks) Module() sdk.Module {
 			return false, run(ctx, arg)
 		}
 	}
+
+	m.Switches[0].IsSet = sdk.SetByRow(t.h, Name, `SELECT count(*) FROM intake WHERE leader = ?`, agentForeman)
+	m.Switches[0].InEffect = sdk.StateByRow(t.h, Name, `SELECT count(*) FROM intake WHERE leader = ? AND "on" = 1`, agentForeman)
 
 	t.classes(m.Reclaim)
 

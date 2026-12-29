@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
 	"patrol/internal/bus"
 	"patrol/internal/config"
+	"patrol/internal/dashboard"
 	"patrol/internal/leader"
 	"patrol/internal/queue"
 	"patrol/internal/store"
@@ -70,7 +72,7 @@ func (p *Patrol) CheckConfigFile(ctx context.Context) error {
 	if err != nil {
 		p.board.Failf(ctx, failConfig, "config.yml, edited %s, is refused by this build: %s; the next start fails",
 			time.Unix(0, stamp.mtime).Format("15:04"), cmp.Or(msg, err.Error()))
-		p.board.SetConfigPending(nil)
+		p.setPending(nil)
 
 		return nil
 	}
@@ -105,7 +107,8 @@ func Settings(v *web.ConfigView) []tracker.Setting {
 	var out []tracker.Setting
 
 	for _, sec := range v.Sections {
-		for _, r := range sec.Rows {
+		for i := range sec.Rows {
+			r := &sec.Rows[i]
 			out = append(out, tracker.Setting{Section: sec.Name, Key: r.Key, Value: r.Value, Set: r.Set})
 		}
 	}
@@ -187,9 +190,21 @@ func (p *Patrol) applyFile(ctx context.Context, stamp cfgStamp) bool {
 	}
 
 	p.board.Dismiss(failSettings)
-	p.board.SetConfigPending(keys)
+	p.setPending(keys)
 
 	return true
+}
+
+// setPending names on the board the keys of config.yml that wait for a reload; the proposals that wrote them show it.
+func (p *Patrol) setPending(keys []string) {
+	var same bool
+
+	p.board.View(func(b *dashboard.Board) { same = slices.Equal(b.ConfigPending, keys) })
+	p.board.SetConfigPending(keys)
+
+	if !same {
+		p.Push(keyProposals)
+	}
 }
 
 // applyLive journals the live keys of the file's view v, then swaps the limits; false: the file moved since its check.

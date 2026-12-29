@@ -11,6 +11,7 @@ import (
 
 	"patrol/internal/area"
 	"patrol/internal/areabrief"
+	"patrol/internal/areaplan"
 	"patrol/internal/bus"
 	"patrol/internal/claude"
 	"patrol/internal/cmux"
@@ -139,7 +140,7 @@ func (r *Runner) args(ctx context.Context, run *area.Run, name string) ([]string
 
 	m := sess.Models().AgentProfile(run.Area).Model
 
-	model, err := r.runModel(ctx, run, m.Model)
+	tier, err := r.runModel(ctx, run, m)
 	if err != nil {
 		return nil, err
 	}
@@ -154,28 +155,36 @@ func (r *Runner) args(ctx context.Context, run *area.Run, name string) ([]string
 		return nil, err
 	}
 
-	return claude.Launch(sess.Roles(), run.Area, claude.Headless, &claude.Params{Cause: roles.Area, Model: model, Effort: m.Effort,
+	return claude.Launch(sess.Roles(), run.Area, claude.Headless, &claude.Params{Cause: roles.Area, Model: tier.Model, Effort: tier.Effort,
 		Name: name, Schema: r.acts.Schema(run.Area), Settings: res.Settings, MCP: mcp, Browser: browser != "", Stream: true}), nil
 }
 
-// runModel is the hunt model for a run that took a bug hunt, else the agent's own.
-func (r *Runner) runModel(ctx context.Context, run *area.Run, own string) (string, error) {
-	model := r.cfg().HuntModel
-	if run.Kind != area.KindMessage || model == "" {
+// runModel is own with the hunt model for a run that took a bug hunt, the agent's landed tier for one that took only
+// patrol's landed plan items, else own.
+func (r *Runner) runModel(ctx context.Context, run *area.Run, own session.Model) (session.Model, error) {
+	if run.Kind != area.KindMessage {
 		return own, nil
 	}
 
 	msgs, err := r.st.Runs().Taken(ctx, run.ID)
 	if err != nil {
-		return "", err
+		return session.Model{}, err
 	}
 
-	if slices.ContainsFunc(msgs, func(m area.Message) bool {
-		_, hunt := bus.HuntID(m.Author, m.Body)
+	if hunt := r.cfg().HuntModel; hunt != "" && slices.ContainsFunc(msgs, func(m area.Message) bool {
+		_, ok := bus.HuntID(m.Author, m.Body)
 
-		return hunt
+		return ok
 	}) {
-		return model, nil
+		own.Model = hunt
+
+		return own, nil
+	}
+
+	if len(msgs) > 0 && !slices.ContainsFunc(msgs, func(m area.Message) bool {
+		return m.Author != patrolName || !areaplan.Landed(m.Body)
+	}) {
+		return own.With(r.env.Sessions().Models().Agents[run.Area].Landed), nil
 	}
 
 	return own, nil

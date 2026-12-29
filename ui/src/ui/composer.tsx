@@ -122,6 +122,8 @@ export function Composer({
   const sized = inline ? <div className="min-w-0 flex-1">{field}</div> : field
   return (
     <div
+      // A closed box cannot be cleared, so it holds no navigation.
+      data-unsent={(!closed && (!!text.trim() || files.length > 0)) || undefined}
       onDrop={closed ? undefined : drop}
       onDragOver={e => {
         if (!closed && e.dataTransfer.types.includes('Files')) e.preventDefault()

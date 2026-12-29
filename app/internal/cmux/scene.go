@@ -124,14 +124,12 @@ func SidebarRuntimePath() (string, error) {
 	return path, nil
 }
 
-// EvalScene runs runtime, then program, then sets each data key, in a JS engine with only the language built-ins and
-// bridge stubs that record calls, and returns the view tree the program built.
-func EvalScene(ctx context.Context, runtime, program []byte, data []SceneData) (*Scene, error) {
-	return evalScene(ctx, runtime, program, data, defaultLimits())
-}
-
 // DemoScene is the scene of from's cmux/patrol.js on its cmux/demo.js fixture, with the checkout root, at now.
 func DemoScene(ctx context.Context, runtime []byte, root, from string, now time.Time) (*Scene, error) {
+	return demoScene(ctx, runtime, root, from, now, defaultLimits())
+}
+
+func demoScene(ctx context.Context, runtime []byte, root, from string, now time.Time, lim sceneLimits) (*Scene, error) {
 	src, err := readCheckout(from, "patrol.js")
 	if err != nil {
 		return nil, err
@@ -152,11 +150,15 @@ func DemoScene(ctx context.Context, runtime []byte, root, from string, now time.
 		return nil, fmt.Errorf("%w: %w", ErrScene, err)
 	}
 
-	return EvalScene(ctx, runtime, program, []SceneData{{Key: dataClock, JSON: clock}})
+	return evalScene(ctx, runtime, program, []SceneData{{Key: dataClock, JSON: clock}}, lim)
 }
 
 // LiveScene is the scene of from's cmux/patrol.js, with the checkout root, on the snapshot's data.
 func LiveScene(ctx context.Context, runtime []byte, root, from string, snap *Snapshot) (*Scene, error) {
+	return liveScene(ctx, runtime, root, from, snap, defaultLimits())
+}
+
+func liveScene(ctx context.Context, runtime []byte, root, from string, snap *Snapshot, lim sceneLimits) (*Scene, error) {
 	src, err := readCheckout(from, "patrol.js")
 	if err != nil {
 		return nil, err
@@ -185,7 +187,7 @@ func LiveScene(ctx context.Context, runtime []byte, root, from string, snap *Sna
 		data = append(data, SceneData{Key: d.key, JSON: b})
 	}
 
-	return EvalScene(ctx, runtime, program, data)
+	return evalScene(ctx, runtime, program, data, lim)
 }
 
 func readCheckout(from, name string) ([]byte, error) {
@@ -260,6 +262,8 @@ func opJSON(o *SceneOp) map[string]any {
 	return m
 }
 
+// evalScene runs runtime, then program, then sets each data key, in a JS engine with only the language built-ins and
+// bridge stubs that record calls, and returns the view tree the program built.
 func evalScene(ctx context.Context, runtime, program []byte, data []SceneData, lim sceneLimits) (*Scene, error) {
 	s := newSceneVM(lim)
 
@@ -390,7 +394,7 @@ func (s *sceneVM) record(kind string, arg goja.Value) {
 	}
 
 	text, _ := arg.Export().(string)
-	s.host = append(s.host, kind+" "+clip([]byte(text)))
+	s.host = append(s.host, kind+" "+replyText([]byte(text)))
 }
 
 // fail keeps the first error and stops the program, which JS cannot catch.
@@ -465,7 +469,7 @@ func (s *sceneVM) cause(name string, err error) error {
 		}
 	}
 
-	return fmt.Errorf("%w: %s: %s", ErrScene, name, clip([]byte(err.Error())))
+	return fmt.Errorf("%w: %s: %s", ErrScene, name, replyText([]byte(err.Error())))
 }
 
 type sceneNode struct {
@@ -528,7 +532,7 @@ func (t *sceneTree) batch(b []byte) error {
 func checkIDs(ids ...string) error {
 	for _, id := range ids {
 		if !nodeID.MatchString(id) {
-			return fmt.Errorf("%w: node id %q", ErrScene, clip([]byte(id)))
+			return fmt.Errorf("%w: node id %q", ErrScene, replyText([]byte(id)))
 		}
 	}
 
@@ -546,7 +550,7 @@ func (t *sceneTree) apply(op *SceneOp) error {
 
 	n := t.nodes[op.ID]
 	if n == nil {
-		return fmt.Errorf("%w: %s on unknown node %s", ErrScene, clip([]byte(op.Op)), op.ID)
+		return fmt.Errorf("%w: %s on unknown node %s", ErrScene, replyText([]byte(op.Op)), op.ID)
 	}
 
 	return t.change(n, op)
@@ -573,7 +577,7 @@ func (t *sceneTree) change(n *sceneNode, op *SceneOp) error {
 	case opRoot:
 		t.root = op.ID
 	default:
-		return fmt.Errorf("%w: unknown op %q", ErrScene, clip([]byte(op.Op)))
+		return fmt.Errorf("%w: unknown op %q", ErrScene, replyText([]byte(op.Op)))
 	}
 
 	return nil
@@ -581,7 +585,7 @@ func (t *sceneTree) change(n *sceneNode, op *SceneOp) error {
 
 func (t *sceneTree) create(op *SceneOp) error {
 	if !listed(sceneTypes, op.Type) {
-		return fmt.Errorf("%w: unknown node type %q", ErrScene, clip([]byte(op.Type)))
+		return fmt.Errorf("%w: unknown node type %q", ErrScene, replyText([]byte(op.Type)))
 	}
 
 	if t.nodes[op.ID] != nil {
@@ -609,7 +613,7 @@ func (t *sceneTree) update(n *sceneNode, op *SceneOp) error {
 	}
 
 	if !listed(sceneKeys, op.Key) {
-		return fmt.Errorf("%w: unknown prop key %q", ErrScene, clip([]byte(op.Key)))
+		return fmt.Errorf("%w: unknown prop key %q", ErrScene, replyText([]byte(op.Key)))
 	}
 
 	if op.Key == keyAutofocus {
@@ -626,7 +630,7 @@ func (t *sceneTree) update(n *sceneNode, op *SceneOp) error {
 		}
 
 		if op.Key == keySystem && !systemName.MatchString(v) {
-			return fmt.Errorf("%w: image name %q", ErrScene, clip([]byte(v)))
+			return fmt.Errorf("%w: image name %q", ErrScene, replyText([]byte(v)))
 		}
 	default:
 		return fmt.Errorf("%w: %s of %s is not a string, bool, number or null", ErrScene, op.Key, op.ID)

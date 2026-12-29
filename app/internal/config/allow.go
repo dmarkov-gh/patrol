@@ -21,13 +21,19 @@ const (
 	KindBool
 )
 
-const trueValue = "true"
+const (
+	trueValue    = "true"
+	zeroValue    = "0"
+	zeroDuration = "0s" // yaml reads no duration from a bare 0
+)
 
-// AllowedKey is a dotted config.yml key an agent may recommend a value of, with its doc and the feature it belongs to.
+// AllowedKey is a dotted config.yml key the user edits on the page and an agent may recommend a value of, with its doc
+// and the feature it belongs to.
 type AllowedKey struct {
 	Kind
 
 	Key, Doc, Feature string
+	Zero              string // Key.Zero
 }
 
 var (
@@ -47,9 +53,9 @@ func Settable(s Section, skip, entries []string) []AllowedKey {
 
 	var out []AllowedKey
 
-	add := func(path, doc string, kind Kind) {
-		if kind != 0 {
-			out = append(out, AllowedKey{Kind: kind, Key: s.Name + "." + path, Doc: doc, Feature: s.Name})
+	add := func(path string, k Key) {
+		if k.Kind != 0 {
+			out = append(out, AllowedKey{Kind: k.Kind, Key: s.Name + "." + path, Doc: k.Doc, Feature: s.Name, Zero: k.Zero})
 		}
 	}
 
@@ -62,7 +68,7 @@ func Settable(s Section, skip, entries []string) []AllowedKey {
 			case k.Keys != nil:
 				walk(prefix+k.Name+".", k.Keys)
 			default:
-				add(prefix+k.Name, k.Doc, k.Kind)
+				add(prefix+k.Name, k)
 			}
 		}
 	}
@@ -70,8 +76,8 @@ func Settable(s Section, skip, entries []string) []AllowedKey {
 	walk("", root.Keys)
 
 	for _, path := range entries {
-		if k, ok := entryKey(root, path); ok {
-			add(path, k.Doc, k.Kind)
+		if k, ok := entryKey(&root, path); ok {
+			add(path, k)
 		}
 	}
 
@@ -79,9 +85,9 @@ func Settable(s Section, skip, entries []string) []AllowedKey {
 }
 
 // entryKey is the key of the map entry path MAP.NAME.LEAF under root.
-func entryKey(root Key, path string) (Key, bool) {
+func entryKey(root *Key, path string) (Key, bool) {
 	parts := strings.Split(path, ".")
-	cur := root
+	cur := *root
 
 	for i, name := range parts {
 		if i > 0 && cur.Entry && i == len(parts)-2 {
@@ -108,6 +114,24 @@ func (a AllowedKey) Canonical(value string) (string, error) {
 	}
 
 	return out, nil
+}
+
+// Typed is Canonical for a value the user types, which may also be 0 for a key that declares what 0 means; a duration's
+// 0 is written 0s.
+func (a AllowedKey) Typed(value string) (string, error) {
+	zero := strings.TrimSpace(value)
+
+	switch {
+	case a.Zero == "":
+	case a.Kind == KindDuration:
+		if d, err := time.ParseDuration(zero); err == nil && d == 0 {
+			return zeroDuration, nil
+		}
+	case zero == zeroValue:
+		return zeroValue, nil
+	}
+
+	return a.Canonical(value)
 }
 
 // Name is the kind's name for the page's field, "" for no kind.

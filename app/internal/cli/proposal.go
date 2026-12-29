@@ -815,12 +815,14 @@ func (c *ProposalList) Run(k *Ctx) error {
 	return nil
 }
 
+const waitsReload = "waits for the reload: the installed build does not take the file yet"
+
 // ProposalShow is `proposal show`.
 type ProposalShow struct {
 	ID int64 `arg:"" help:"proposal id"`
 }
 
-// Run prints the proposal and its patch.
+// Run prints the proposal and its patch, of an applied one what the apply wrote.
 func (c *ProposalShow) Run(k *Ctx) error {
 	a, err := k.App()
 	if err != nil {
@@ -832,15 +834,22 @@ func (c *ProposalShow) Run(k *Ctx) error {
 		return err
 	}
 
+	if p.State == proposal.Applied {
+		return showApplied(k.Context, a.Proposals, p)
+	}
+
 	v, err := a.Proposals.View(k.Context, p)
 	if err != nil {
 		return err
 	}
 
-	fmt.Printf("#%d %s %s %s %s by %s %s\n%s\n", p.ID, p.State, p.Owner(), p.Target, p.Display(), p.Author,
-		time.Unix(p.CreatedAt, 0).Format(time.DateTime), p.Why)
+	printHead(p)
 
 	switch {
+	case v.Conflict:
+		fmt.Println("cannot apply: " + v.Reason)
+	case p.Consented():
+		fmt.Println(waitsReload)
 	case v.Held:
 		fmt.Println("the file holds it")
 	case v.Stale:
@@ -852,6 +861,33 @@ func (c *ProposalShow) Run(k *Ctx) error {
 	}
 
 	fmt.Print(v.Patch)
+
+	return nil
+}
+
+func printHead(p *proposal.Proposal) {
+	fmt.Printf("#%d %s %s %s %s by %s %s\n%s\n", p.ID, p.State, p.Owner(), p.Target, p.Display(), p.Author,
+		time.Unix(p.CreatedAt, 0).Format(time.DateTime), p.Why)
+}
+
+// showApplied prints the patch the apply of p wrote, whatever the file holds now.
+func showApplied(ctx context.Context, s *proposal.Store, p *proposal.Proposal) error {
+	patch, err := s.AppliedPatch(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+
+	printHead(p)
+
+	if p.Note != "" {
+		fmt.Println(p.Note)
+	}
+
+	if patch == "" {
+		fmt.Println("the apply stored no patch")
+	}
+
+	fmt.Print(patch)
 
 	return nil
 }
@@ -885,6 +921,12 @@ func (c *ProposalApply) Run(k *Ctx) error {
 	p, err = a.Proposals.Apply(k.Context, c.ID, cur, a.ProposalHooks(p))
 	if err != nil {
 		return err
+	}
+
+	if p.Consented() {
+		fmt.Printf("agreed #%d %s: %s\n", p.ID, p.Display(), waitsReload)
+
+		return nil
 	}
 
 	fmt.Printf("applied #%d %s: %s\n", p.ID, p.Display(), p.Note)

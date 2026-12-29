@@ -296,27 +296,6 @@ func Lap(secs *[]Section, name string, start time.Time) {
 	*secs = append(*secs, Section{Name: name, Took: time.Since(start)})
 }
 
-// streamRoutes is the page routes a stream reads; none named means every key.
-func streamRoutes(r *http.Request) []string {
-	var routes []string
-
-	for _, route := range r.URL.Query()["route"] {
-		if route != "" && len(route) <= maxRoute && len(routes) < maxRoutes && !slices.Contains(routes, route) {
-			routes = append(routes, route)
-		}
-	}
-
-	return routesOrAll(routes)
-}
-
-func routesOrAll(routes []string) []string {
-	if len(routes) == 0 {
-		return []string{features.AllRoutes}
-	}
-
-	return routes
-}
-
 // subscribe counts one more open stream on routes; a route new to the union drops the snapshot.
 func (h *hub) subscribe(routes []string) {
 	h.mu.Lock()
@@ -1211,6 +1190,10 @@ func (s *Server) journalStart(r *http.Request) int64 {
 	return s.hub.head(r.Context())
 }
 
+// tailPing is the pause before the ping that follows what the desktop is sent: WebKit's fetch holds the end of a big
+// frame until more bytes come.
+const tailPing = 50 * time.Millisecond
+
 // streamTo starts with a patch from the snapshot have names while it is kept, else with the whole board.
 func (s *Server) streamTo(ctx context.Context, w http.ResponseWriter, fl http.Flusher, seq int64, routes []string,
 	have string, zip bool,
@@ -1250,8 +1233,11 @@ func (s *Server) streamTo(ctx context.Context, w http.ResponseWriter, fl http.Fl
 
 	first := true
 
+	var tail <-chan time.Time
+
 	for {
 		snap, fresh := s.hub.current(ctx)
+		before := metered.sent
 
 		if snap != nil {
 			narrow := own.narrow(snap.wire)
@@ -1276,11 +1262,21 @@ func (s *Server) streamTo(ctx context.Context, w http.ResponseWriter, fl http.Fl
 			}
 		}
 
+		if !phone && metered.sent > before {
+			tail = time.After(tailPing)
+		}
+
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.done:
 			return
+		case <-tail:
+			if !sendPing(out, fl) {
+				return
+			}
+
+			tail = nil
 		case <-ping.C:
 			if !sendPing(out, fl) {
 				return

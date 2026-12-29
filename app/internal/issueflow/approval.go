@@ -3,6 +3,7 @@ package issueflow
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -11,7 +12,6 @@ import (
 
 	"patrol/internal/area"
 	"patrol/internal/contract"
-	"patrol/internal/engine"
 	"patrol/internal/flow"
 	"patrol/internal/proc"
 	"patrol/internal/tracker"
@@ -343,7 +343,7 @@ func (r *Runner) readApproved(ctx context.Context, in *flow.Input) {
 		in.DeputyVoid = !r.deputyLandStands(ctx, in, a)
 	}
 
-	in.Approved, in.Carried = r.approvedOf(ctx, in)
+	in.LandCover = r.approvedOf(ctx, in)
 	in.LandReload = landReloadAnswered(in.Asks)
 }
 
@@ -358,27 +358,12 @@ func landAnswer(a *tracker.Ask) bool {
 	return slices.ContainsFunc(a.Options, func(o tracker.Option) bool { return o.Key == a.AnswerKey && o.Action == tracker.ActLand })
 }
 
-// named says the question carries the reason's line and every one of its items.
-func named(question string, r *flow.Reason) bool {
-	return strings.Contains(question, engine.ReasonTexts()[r.Kind]) &&
-		!slices.ContainsFunc(r.Items, func(it string) bool { return !strings.Contains(question, it) })
-}
-
 // blockedSince says a review or design round started at or after since found blockers.
 func blockedSince(steps []tracker.Step, since int64) bool {
 	return slices.ContainsFunc(steps, func(s tracker.Step) bool {
 		return (s.Step == tracker.StepReview || s.Step == tracker.StepDesign) && s.Started >= since &&
 			contract.Blocking(s.Output.Findings)
 	})
-}
-
-// guarded are the files of a protected or risky reason, nil for any other.
-func guarded(r *flow.Reason) []string {
-	if r.Kind == flow.ReasonProtected || r.Kind == flow.ReasonRisky {
-		return r.Items
-	}
-
-	return nil
 }
 
 // answeredOnTree says the step a was asked on saw the tree the checkout has now.
@@ -388,95 +373,121 @@ func answeredOnTree(in *flow.Input, a *tracker.Ask) bool {
 	return k >= 0 && in.Tree != "" && in.Steps[k].Tree == in.Tree
 }
 
-// landQuestions are the newest Land's question, then the earlier Lands' of the attempt back to the first other answer,
-// the tree-bound ones of a phone and the deputy left out.
-func landQuestions(in *flow.Input, newest *tracker.Ask) []string {
-	earlier := slices.DeleteFunc(slices.Clone(in.Asks), func(a tracker.Ask) bool {
-		return a.Answered == 0 || a.Answered >= newest.Answered
-	})
-	slices.SortFunc(earlier, func(x, y tracker.Ask) int { return cmp.Compare(y.Answered, x.Answered) })
-
-	out := []string{newest.Question}
-
-	for k := range earlier {
-		a := &earlier[k]
-		if a.Tree != "" {
-			continue
-		}
-
-		if !landAnswer(a) || !slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.ID == a.Step }) {
-			break
-		}
-
-		out = append(out, a.Question)
-	}
-
-	return out
-}
-
-// approvedOf are the tap reasons the newest answered Land covered, with no blocked round since: all on its tree, else,
-// unless tree-bound, after a conflict or rebase with no new code those a Land question named; carried: no guarded change.
-func (r *Runner) approvedOf(ctx context.Context, in *flow.Input) (approved []flow.Reason, carried bool) {
+// approvedOf is what the newest answered Land covers with no blocked round since: everything on its tree; a desk Land
+// also on another tree that only rebases, resolved conflicts and fixes of failed checks led to, by its ask's scope.
+func (r *Runner) approvedOf(ctx context.Context, in *flow.Input) flow.LandCover {
 	a := flow.NewestAnswer(in.Asks)
 	if a == nil || !landAnswer(a) || blockedSince(in.Steps, a.Answered) ||
 		a.Tree != "" && (!answeredOnTree(in, a) || flow.LandVoid(in)) {
-		return nil, false
+		return flow.LandCover{}
 	}
 
 	if a.Tree != "" || answeredOnTree(in, a) {
-		return flow.TapReasons(in), true
+		return flow.LandCover{Approved: flow.TapReasons(in), LandStands: true, Carried: true}
 	}
 
-	if fixedAfterChecks(in.Steps, a.Step) || r.recodedSince(ctx, in, a) {
-		return nil, false
+	scope, ok := landScope(in, a)
+	if !ok {
+		return flow.LandCover{}
 	}
 
-	ref := conflictRef(in.Item.ID)
-	if !r.unchangedSince(ctx, in.Item.ID, ref, a.Answered, nil) {
-		ref = answeredRef(in.Item.ID)
-		if !landAnsweredLast(in) || !r.unchangedSince(ctx, in.Item.ID, ref, a.Answered, nil) {
-			return nil, false
-		}
+	since := r.codeSince(ctx, in, a)
+	aside := since.kept && (since.resolves || !since.done) && r.setAsideSince(ctx, in, a)
+
+	if !since.kept || !since.done && !aside {
+		return flow.LandCover{}
 	}
 
-	carried = true
-	questions := landQuestions(in, a)
+	approved, dropped := scope.Covers(in)
 
-	for _, reason := range flow.TapReasons(in) {
-		files := guarded(&reason)
-
-		if slices.ContainsFunc(questions, func(q string) bool { return named(q, &reason) }) &&
-			r.unchangedSince(ctx, in.Item.ID, ref, a.Answered, files) {
-			approved = append(approved, reason)
-		} else if files != nil {
-			carried = false
-		}
-	}
-
-	return approved, carried
+	return flow.LandCover{Approved: approved, Dropped: dropped, LandStands: true,
+		Carried: aside && since.resolves && len(dropped) == 0 && filesApproved(in, approved)}
 }
 
-// recodedSince says a code step after the Land's ask did more than resolve a conflict; patrol's own retries don't count.
-func (r *Runner) recodedSince(ctx context.Context, in *flow.Input, a *tracker.Ask) bool {
-	later := func(s tracker.Step) bool { return s.Step == tracker.StepCode && s.ID > a.Step }
-	if !slices.ContainsFunc(in.Steps, later) {
-		return false
+// landScope is what the ask of this attempt put to the user, false when it stored nothing that reads.
+func landScope(in *flow.Input, a *tracker.Ask) (scope flow.LandScope, ok bool) {
+	asked := slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.ID == a.Step })
+
+	return scope, asked && len(a.Land) > 0 && json.Unmarshal(a.Land, &scope) == nil
+}
+
+// filesApproved says approved holds every tap reason that names files.
+func filesApproved(in *flow.Input, approved []flow.Reason) bool {
+	return !slices.ContainsFunc(flow.TapReasons(in), func(r flow.Reason) bool {
+		return flow.FileReason(r.Kind) && !slices.ContainsFunc(approved, func(a flow.Reason) bool { return a.Kind == r.Kind })
+	})
+}
+
+// setAsideSince says a conflict, or a move onto main with no code step after the ask, set a lane commit aside after the
+// answer.
+func (r *Runner) setAsideSince(ctx context.Context, in *flow.Input, a *tracker.Ask) bool {
+	id := in.Item.ID
+
+	return r.unchangedSince(ctx, id, conflictRef(id), a.Answered, nil) ||
+		landAnsweredLast(in) && r.unchangedSince(ctx, id, answeredRef(id), a.Answered, nil)
+}
+
+// codeSince is what the code steps after a Land's ask did, on the card the Land read.
+type codeSince struct {
+	done     bool // one ended done
+	kept     bool // each done one resolved a conflict or fixed failed checks, with no rerun but patrol's and the steward's
+	resolves bool // each done one only resolved a conflict, with no rerun but patrol's
+}
+
+func (r *Runner) codeSince(ctx context.Context, in *flow.Input, a *tracker.Ask) codeSince {
+	if !slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.Step == tracker.StepCode && s.ID > a.Step }) {
+		return codeSince{kept: true, resolves: true}
 	}
 
-	if in.CardAt > a.Answered || slices.ContainsFunc(in.Steps, func(s tracker.Step) bool {
-		return later(s) && s.Result == tracker.ResDone && len(s.Output.Conflict) == 0
-	}) {
-		return true
+	if in.CardAt > a.Answered {
+		return codeSince{}
 	}
 
 	retries, err := r.t.Reruns(ctx, in.Item.ID, tracker.StepCode, a.Step)
 	if err != nil {
 		r.sayf("#%d: the Land is not carried: %v", in.Item.ID, err)
 
-		return true
+		return codeSince{}
 	}
 
-	return slices.ContainsFunc(retries, func(re tracker.Rerun) bool { return re.Actor != tracker.RolePatrol })
+	out := codeSince{kept: true, resolves: !fixedAfterChecks(in.Steps, a.Step)}
+
+	for _, re := range retries {
+		out.resolves = out.resolves && re.Actor == tracker.RolePatrol
+		out.kept = out.kept && (re.Actor == tracker.RolePatrol || re.Actor == tracker.RoleSteward)
+	}
+
+	for k := range in.Steps {
+		s := &in.Steps[k]
+		if s.Step != tracker.StepCode || s.ID <= a.Step || s.Result != tracker.ResDone {
+			continue
+		}
+
+		out.done = true
+
+		if len(s.Output.Conflict) == 0 {
+			out.resolves = false
+			out.kept = out.kept && fixesChecks(in.Steps[:k], a.Step)
+		}
+	}
+
+	return out
+}
+
+// fixesChecks says a code round after steps followed checks that failed after the step asked, not as main does; grooms,
+// code steps that did not end done and rounds returned only for files outside the plan stand between them.
+func fixesChecks(steps []tracker.Step, asked int64) bool {
+	for k := range slices.Backward(steps) {
+		s := &steps[k]
+		if s.Step == tracker.StepGroom ||
+			s.Step == tracker.StepCode && (s.Result != tracker.ResDone || len(contract.PlanOnly(s.Output.Findings)) > 0) {
+			continue
+		}
+
+		return s.ID > asked && s.Step == tracker.StepChecks && s.Result == tracker.ResFailed && s.Output.MainRed == ""
+	}
+
+	return false
 }
 
 // fixedAfterChecks says full checks failed after the step asked, main not red, and a code step then ended done.

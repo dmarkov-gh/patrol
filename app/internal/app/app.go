@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	appfeature "patrol/features/app"
@@ -81,6 +82,7 @@ import (
 	"patrol/internal/scheduler"
 	"patrol/internal/security"
 	"patrol/internal/session"
+	"patrol/internal/settingrows"
 	"patrol/internal/standby"
 	"patrol/internal/store"
 	"patrol/internal/tasks"
@@ -313,6 +315,13 @@ func (s *sections) readGitlab(p config.Parser) error {
 
 // readSections reads every section, so a broken config reports all its errors at once.
 func readSections(p config.Parser) (*sections, error) {
+	return readSectionsWith(p, patrol.ReadConfig)
+}
+
+// readSectionsWith is readSections with patrol's sections read by read.
+func readSectionsWith(
+	p config.Parser, read func(config.Parser, *features.Manifest, ...features.Module) (*patrol.Config, error),
+) (*sections, error) {
 	var (
 		s    sections
 		errs [8]error
@@ -328,7 +337,7 @@ func readSections(p config.Parser) (*sections, error) {
 	errs[0], errs[1] = s.readJira(p), s.readGitlab(p)
 	s.profiles, errs[3] = config.ReadOptional(p, "claude:profiles", new(session.Profiles))
 	s.worktree, errs[4] = config.ReadOptional(p, "repositories:worktree", tasks.DefaultWorktree())
-	s.patrol, errs[5] = patrol.ReadConfig(p, man, featurelist.Declarations()...)
+	s.patrol, errs[5] = read(p, man, featurelist.Declarations()...)
 	s.secs, _ = patrol.ReadSections(man, p)
 	s.plugins, errs[6] = plugins.ReadConfig(p)
 	errs[7] = readFolders(p, s.profiles, errs[3])
@@ -456,6 +465,32 @@ func (a *App) setConfigViews(loaded *web.ConfigView) {
 
 			return ConfigViewOf(disk)
 		})
+
+	secrets := sync.OnceValues(secretKeys)
+
+	a.Patrol.SetSettingReads(settingrows.SettingReads{
+		View: func(data []byte) (*web.ConfigView, error) {
+			doc, err := config.Bytes(data)
+			if err != nil {
+				return nil, fmt.Errorf("config view: %w", err)
+			}
+
+			return ConfigViewOf(doc)
+		},
+		Secret: func(key string) bool {
+			keys, err := secrets()
+
+			return err != nil || holdsSecret(key, keys)
+		},
+		Mask: func(data []byte) ([]byte, error) {
+			keys, err := secrets()
+			if err != nil {
+				return nil, err
+			}
+
+			return maskSecrets(data, keys)
+		},
+	})
 	a.Patrol.SetLiveConfig(
 		func() (*queue.Config, *leader.Config, error) {
 			disk, err := load()
@@ -601,7 +636,7 @@ func (a *App) useModules(s *sections) {
 	a.Patrol.Use(plugins.New(a.Patrol, s.plugins, plugins.Deps{Root: a.Paths.Root, Sessions: a.Sessions}).Module())
 	a.Patrol.Use(repositories.New(a.Patrol,
 		repositories.Config{Paths: a.Paths, Tracker: a.Tracker, Tasks: a.Tasks, Reviews: a.Reviews}).Module())
-	a.Patrol.Use(kind.Declaration())
+	a.Patrol.Use(kind.New(a.Patrol).Module())
 	a.Patrol.Use(machinefeature.New(a.Patrol, machinefeature.Config{CPUStop: s.patrol.MachineCPUStop,
 		SwapStop: s.patrol.MachineSwapStop, PressureStop: s.patrol.MachinePressureStop, TempStop: s.patrol.MachineTempStop,
 		SampleKeep: s.patrol.MachineSampleKeep, MacmonTimeout: s.patrol.MacmonTimeout},

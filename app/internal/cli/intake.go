@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"patrol/internal/app"
+	"patrol/internal/dispatch"
 	"patrol/internal/leader"
 )
 
@@ -35,10 +37,23 @@ func (c *IntakeCmd) Run(k *Ctx) error {
 	in := &leader.Intake{DB: a.DB, Now: time.Now}
 
 	if c.State != nil {
-		return in.Set(k.Context, *c.Leader, *c.State == leader.StateOn, k.caller().actor())
+		if err := in.Set(k.Context, *c.Leader, *c.State == leader.StateOn, k.caller().actor()); err != nil {
+			return err
+		}
+
+		return settleSwitch(k.Context, a, dispatch.CmdIntake+" "+*c.Leader+" "+*c.State)
 	}
 
 	return printIntakes(k.Context, in)
+}
+
+// settleSwitch closes as applied the open recommendation that the user's command line just followed.
+func settleSwitch(ctx context.Context, a *app.App, line string) error {
+	if _, err := a.Proposals.SettleSwitch(ctx, line, a.ProposalHooks); err != nil {
+		return fmt.Errorf("the switch is set, its recommendation stays open: %w", err)
+	}
+
+	return nil
 }
 
 func printIntakes(ctx context.Context, in *leader.Intake) error {

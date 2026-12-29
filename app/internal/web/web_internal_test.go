@@ -186,7 +186,7 @@ func TestHandlersKeepServeCtxValues(t *testing.T) {
 	}
 
 	req.Host = s.addr
-	req.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.secret}) //nolint:gosec // a request cookie
+	req.Header.Set(CredentialHeader, s.secret)
 
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -206,10 +206,34 @@ func TestHandlersKeepServeCtxValues(t *testing.T) {
 	}
 }
 
-// serve sends req with the page's cookie.
+// serve sends req with the page's credential.
 func serve(s *Server, w http.ResponseWriter, req *http.Request) {
-	req.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.secret}) //nolint:gosec // a request cookie
+	req.Header.Set(CredentialHeader, s.secret)
 	s.handler(features.EntryLoopback).ServeHTTP(w, req)
+}
+
+// trade sends h the key of link as the page it opens does, beside credential unless it is empty.
+func trade(t *testing.T, h http.Handler, host, link, credential string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	u, err := url.Parse(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, OpenPath, http.NoBody)
+	req.Host = host
+	req.Header.Set("User-Agent", "Firefox/200")
+	req.Header.Set(KeyHeader, u.Query().Get(keyParam))
+
+	if credential != "" {
+		req.Header.Set(CredentialHeader, credential)
+	}
+
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+
+	return w
 }
 
 func bare(t *testing.T, s *Server, method, target string) *httptest.ResponseRecorder {
@@ -228,15 +252,26 @@ func bare(t *testing.T, s *Server, method, target string) *httptest.ResponseReco
 func TestCookieGate(t *testing.T) {
 	t.Parallel()
 	s := seeded(t)
+	s.OnDashboard(func(Want) Dashboard { return Dashboard{} }, func(string, string, string) {})
 
-	for _, p := range []string{"/patrol", "/patrol/api/board", "/patrol/api/stream", "/patrol/api/review/g-p-1"} {
-		if w := bare(t, s, http.MethodGet, p); w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), s.token) {
+	for _, p := range []string{"/patrol/api/board", "/patrol/api/stream", "/patrol/api/review/g-p-1", "/patrol/api/board?k=" + s.secret,
+		"/patrol/", "/patrol/x"} {
+		if w := bare(t, s, http.MethodGet, p); w.Code != http.StatusForbidden || w.Header().Get(refusedHeader) == "" ||
+			strings.Contains(w.Body.String(), s.token) {
 			t.Errorf("GET %s: %d", p, w.Code)
 		}
 	}
 
-	if w := bare(t, s, http.MethodPost, "/patrol/api/page-error"); w.Code != http.StatusForbidden {
-		t.Errorf("POST: %d", w.Code)
+	for _, p := range []string{"/patrol/api/page-error", "/patrol", "/patrol/assets/x.js", OpenPath} {
+		if w := bare(t, s, http.MethodPost, p); w.Code != http.StatusForbidden {
+			t.Errorf("POST %s: %d", p, w.Code)
+		}
+	}
+
+	w := bare(t, s, http.MethodGet, "/patrol")
+	if body := w.Body.String(); w.Code != http.StatusOK || !strings.Contains(body, `<meta name="patrol-keyed">`) ||
+		strings.Contains(body, s.token) || strings.Contains(body, s.secret) {
+		t.Errorf("the bare shell: %d %q", w.Code, body)
 	}
 
 	for _, p := range []string{"/patrol/assets/x.js", "/patrol/theme.css"} {
@@ -246,7 +281,7 @@ func TestCookieGate(t *testing.T) {
 	}
 
 	if w := do(t, s, http.MethodGet, "/patrol/api/review/g-p-1", defaultAddr, "", nil); w.Code != http.StatusOK || strings.Contains(w.Body.String(), s.token) {
-		t.Errorf("with cookie: %d", w.Code)
+		t.Errorf("with the credential: %d", w.Code)
 	}
 
 	if w := do(t, s, http.MethodGet, "/review/g-p-1", defaultAddr, "", nil); w.Code != http.StatusNotFound {
@@ -265,17 +300,18 @@ func TestKeyedLink(t *testing.T) {
 
 	u, _ := url.Parse(link)
 
-	w := bare(t, s, http.MethodGet, u.RequestURI())
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/patrol?in=cmux&bridge" {
-		t.Fatalf("keyed GET: %d %q", w.Code, w.Header().Get("Location"))
+	if w := bare(t, s, http.MethodGet, OpenPath+"?"+u.RawQuery); w.Code != http.StatusForbidden {
+		t.Errorf("a key in the query: %d", w.Code)
 	}
 
-	if c := w.Result().Cookies(); len(c) != 1 || c[0].Name != "patrol-7307" || !c[0].HttpOnly || c[0].SameSite != http.SameSiteStrictMode {
-		t.Errorf("cookie %+v", c)
+	w := trade(t, s.Handler(), defaultAddr, link, "")
+	if w.Code != http.StatusOK || w.Body.String() != s.secret || w.Header().Get("Cache-Control") != "no-store" ||
+		len(w.Result().Cookies()) != 0 {
+		t.Fatalf("the exchange: %d %v", w.Code, w.Header())
 	}
 
-	if w = bare(t, s, http.MethodGet, u.RequestURI()); w.Code != http.StatusForbidden {
-		t.Errorf("reused key: %d", w.Code)
+	if w = trade(t, s.Handler(), defaultAddr, link, ""); w.Code != http.StatusForbidden || w.Header().Get(refusedHeader) != "" {
+		t.Errorf("reused key: %d %v", w.Code, w.Header())
 	}
 }
 
@@ -294,9 +330,8 @@ func TestExpiredKey(t *testing.T) {
 	s := seeded(t)
 
 	s.keys.life = -time.Second
-	u, _ := url.Parse(s.KeyURL("http://" + defaultAddr + "/patrol"))
 
-	if w := bare(t, s, http.MethodGet, u.RequestURI()); w.Code != http.StatusForbidden {
+	if w := trade(t, s.Handler(), defaultAddr, s.KeyURL("/patrol"), ""); w.Code != http.StatusForbidden {
 		t.Errorf("expired key: %d", w.Code)
 	}
 }
@@ -337,28 +372,18 @@ func TestKeyedPreviewKeyOnce(t *testing.T) {
 	t.Parallel()
 	s := keyed(t)
 
-	w := bare(t, s, http.MethodGet, "/patrol?k=preview-key")
-	if w.Code != http.StatusSeeOther {
-		t.Fatalf("keyed GET: %d", w.Code)
+	const link = "/patrol?k=preview-key"
+
+	w := trade(t, s.Handler(), defaultAddr, link, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("the exchange: %d", w.Code)
 	}
 
-	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != "patrol-7307" {
-		t.Fatalf("cookie %+v", cookies)
+	if rec := loopbackReq(t, s, http.MethodGet, "/patrol/api/board", nil, w.Body.String()); rec.Code == http.StatusForbidden {
+		t.Errorf("board with the credential: %d", rec.Code)
 	}
 
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/patrol/api/board", nil)
-	req.Host = defaultAddr
-	req.AddCookie(cookies[0])
-
-	rec := httptest.NewRecorder()
-	s.handler(features.EntryLoopback).ServeHTTP(rec, req)
-
-	if rec.Code == http.StatusForbidden {
-		t.Errorf("board with cookie: %d", rec.Code)
-	}
-
-	if w = bare(t, s, http.MethodGet, "/patrol?k=preview-key"); w.Code != http.StatusForbidden {
+	if w = trade(t, s.Handler(), defaultAddr, link, ""); w.Code != http.StatusForbidden {
 		t.Errorf("reused key: %d", w.Code)
 	}
 }
@@ -795,6 +820,7 @@ func TestDashboard(t *testing.T) {
 		{"repos-chat", `{"repos":["a/b","c"],"branch":"feat/x","model":"opus","browser":"cmux"}`, "repos-chat a/b,c feat/x model=opus browser=cmux"},
 		{"repos-chat", `{"repos":"a/b"}`, ""},
 		{"quit", `{}`, ""},
+		{"area-ask", `{"id":3,"text":"` + strings.Repeat("я", 8000) + `"}`, "area-ask 3 -- " + strings.Repeat("я", 8000)},
 		{"chat", `{"text":"hi\nstop"}`, "chat hi\nstop"},
 		{"chat", `{"text":"a\tb"}`, "chat a\tb"},
 		{"chat", `{"model":"opus","effort":"high","browser":"chrome","text":"/research x"}`, "chat model=opus effort=high browser=chrome /research x"},
@@ -1512,9 +1538,10 @@ func TestPreviewIsolationScript(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), node, "--input-type=module")
 	cmd.Stdin = strings.NewReader(`const sessionStorage = {}, document = {documentElement: {dataset: {}}}
 const calls = [], seen = () => document.documentElement.dataset.fetching
-const window = {fetch: () => new Promise((ok, fail) => calls.push({ok, fail}))};
+const real = {}
+const window = {localStorage: real, fetch: () => new Promise((ok, fail) => calls.push({ok, fail}))};
 ` + strings.TrimSuffix(strings.TrimPrefix(isolateScript, "<script>"), "</script>") + `
-const out = [window.localStorage === sessionStorage]
+const out = [window.localStorage === sessionStorage, window.patrolStorage === real]
 const a = window.fetch(), b = window.fetch().catch(() => {})
 out.push(seen())
 calls[0].ok()
@@ -1526,7 +1553,7 @@ out.push(seen())
 console.log(out.join())`)
 
 	raw, err := cmd.CombinedOutput()
-	if err != nil || string(raw) != "true,2,1,0\n" {
+	if err != nil || string(raw) != "true,true,2,1,0\n" {
 		t.Errorf("%v: %q", err, raw)
 	}
 }
@@ -1536,8 +1563,11 @@ func fixtureCommands() []features.Command {
 	name, task := features.Field("name", features.ArgName), features.Field("task", features.ArgTask)
 	model, effort, session := features.Pick("model"), features.Pick("effort"), features.Pick("session", "new")
 	browser := features.Pick("browser", "none", "chrome", "cmux")
+	answer := features.Field("text", features.ArgText).Opt()
+	answer.Max = 8000
 
 	return []features.Command{
+		features.PageCommand("area-ask", features.Field("id", features.ArgID), answer),
 		features.PageCommand("refresh", features.Field("jobs", features.ArgJobs).Opt()),
 		features.PageCommand("check-run", name),
 		features.PageCommand("check-run-all"),

@@ -1,8 +1,8 @@
-import { RunStart, RunStop } from '../api/tracker'
+import { ClassIssues, RunStart, RunStop } from '../api/tracker'
 import { closed } from '../lib/board'
 
 import type { KindMessage, Run } from '../api/area'
-import type { Action, Run as ItemRun } from '../api/tracker'
+import type { Action, FindingClass, Run as ItemRun } from '../api/tracker'
 import type { PowerUnit } from '../api/docker'
 import type { Cause, CheckRow, CommandRow, DeliveryRow, FeatureRow } from '../api/web'
 import type { Board, Move, SessionRow } from '../lib/types'
@@ -407,23 +407,60 @@ function withHunt(b: Board, state: string): Board {
   return { ...b, hunt: { ...b.hunt, open: undefined, last: done, checked: all, unchecked: [] } }
 }
 
-const DEPUTY_STATES = ['deputy-trial', 'deputy-off', 'deputy-1', 'deputy-3', 'deputy-empty']
+const DEPUTY_STATES = ['deputy-unset', 'deputy-off', 'deputy-1', 'deputy-3', 'deputy-empty']
 
-// The deputy on trial, asleep, at level 1 or 3 with nothing to judge, or with no record at all.
+// The deputy with no level chosen, asleep, at level 1 or 3 with nothing to judge, or with no record at all.
 function withDeputy(b: Board, state: string): Board {
   if (!b.deputy) return b
   const what = state.slice('deputy-'.length)
-  const trial = what === 'trial' || undefined
-  const deputy = { ...b.deputy, trial, level: trial ? '' : what, judging: undefined }
+  const deputy = { ...b.deputy, level: what === 'unset' ? '' : what, judging: undefined }
   if (what !== 'empty') return { ...b, deputy }
   const levels = b.deputy.levels.map(l => ({ ...l, tokens: undefined, measured: undefined }))
   return { ...b, deputy: { level: '2', levels, today_tokens: 0 } }
 }
 
+type Recheck = NonNullable<NonNullable<Board['deputy']>['recheck']>
+type Rechecked = NonNullable<Recheck['rows']>[number]
+
+const LOST = 2 // issues guard never answered in deputy-check-lost
+
+const unanswered = ({ item, title, answer }: Rechecked): Rechecked => ({ item, title, answer })
+
+// The recheck before its first batch, sent and not answered, left without the last answers, or with a widening found.
+const RECHECKS: Record<string, (r: Recheck, rows: Rechecked[]) => Recheck> = {
+  'deputy-check-counted': r => ({ counted: r.counted, of: r.of }),
+  'deputy-check-waiting': (r, rows) => ({
+    counted: 0,
+    of: r.of,
+    waiting: rows.length,
+    sent: nowSec() - 240,
+    rows: rows.map(unanswered),
+  }),
+  'deputy-check-lost': (r, rows) => {
+    const [told, lost] = [rows.slice(0, -LOST), rows.slice(-LOST)]
+    return { ...r, checked: told.length, lost: lost.length, rows: [...told, ...lost.map(unanswered)] }
+  },
+  'deputy-check-widened': (r, rows) => {
+    const why = 'The new grant lets coder run one more script'
+    return { ...r, widened: 1, rows: rows.map((x, n) => (n ? x : { ...x, widened: true, why, filed: 108 })) }
+  },
+}
+
+function withRecheck(b: Board, state: string): Board {
+  const recheck = b.deputy?.recheck
+  if (!b.deputy || !recheck) return b
+  return { ...b, deputy: { ...b.deputy, recheck: RECHECKS[state](recheck, recheck.rows ?? []) } }
+}
+
+const rare = (c: FindingClass) => c.state === 'counted' && !c.count_only && c.issues < ClassIssues
+
 // The board the preview shows for ?state=STATE; a state with no overlay keeps the board as it is.
 export function withState(state: string, b: Board): Board {
   if (DEPUTY_STATES.includes(state)) return withDeputy(b, state)
+  if (state in RECHECKS) return withRecheck(b, state)
   if (HUNT_STATES.includes(state)) return withHunt(b, state)
+  if (state === 'classes-empty') return { ...b, areas: b.areas?.map(c => ({ ...c, classes: undefined })) }
+  if (state === 'classes-rare') return { ...b, areas: b.areas?.map(c => ({ ...c, classes: c.classes?.filter(rare) })) }
   if (state === 'summary-writing' || state === 'summary-ready') return withSummary(b, state === 'summary-writing')
   const off: Offline | undefined = OFFLINE[state]
   if (off) return offline(b, off)

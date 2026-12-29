@@ -106,7 +106,7 @@ func TestDiffDesignAdoptedPart(t *testing.T) {
 }
 
 // test is the list of what the test step checks: absent or empty leaves the step off, a string or a blank entry is
-// refused. A stored dev_env reads as test, and an unknown field of a part stays refused.
+// refused, and so is an unknown field of a part.
 func TestParseDesignTest(t *testing.T) {
 	t.Parallel()
 
@@ -119,12 +119,10 @@ func TestParseDesignTest(t *testing.T) {
 		raw  string
 		want []string
 	}{
-		"a list":     {part(`, "test": ["POST /apps answers 201", "the migration ran"]`), []string{"POST /apps answers 201", "the migration ran"}},
-		"absent":     {part(""), nil},
-		"empty":      {part(`, "test": []`), nil},
-		"padding":    {part(`, "test": ["  a  "]`), []string{"  a  "}},
-		"stored":     {part(`, "dev_env": ["POST /apps answers 201"]`), []string{"POST /apps answers 201"}},
-		"both named": {part(`, "dev_env": ["old"], "test": ["new"]`), []string{"new"}},
+		"a list":  {part(`, "test": ["POST /apps answers 201", "the migration ran"]`), []string{"POST /apps answers 201", "the migration ran"}},
+		"absent":  {part(""), nil},
+		"empty":   {part(`, "test": []`), nil},
+		"padding": {part(`, "test": ["  a  "]`), []string{"  a  "}},
 	} {
 		d, err := ParseDesign([]byte(c.raw))
 		if err != nil || !slices.Equal(d.Parts[0].Test, c.want) {
@@ -142,7 +140,7 @@ func TestParseDesignTest(t *testing.T) {
 		"a string":      part(`, "test": "POST /apps"`),
 		"a blank one":   part(`, "test": ["a", "  "]`),
 		"an object":     part(`, "test": {"a": 1}`),
-		"a stored text": part(`, "dev_env": "POST /apps"`),
+		"dev_env":       part(`, "dev_env": ["x"]`),
 		"unknown field": part(`, "tests": ["a"]`),
 	} {
 		if _, err := ParseDesign([]byte(raw)); !errors.Is(err, ErrDesign) {

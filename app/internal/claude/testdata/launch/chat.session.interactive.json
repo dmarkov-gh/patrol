@@ -9,7 +9,7 @@
     "chat-0101-0000",
     "--strict-mcp-config",
     "--mcp-config",
-    "{\"mcpServers\":{\"browser\":{\"args\":[\"-c\",\"cd \\\"$TMPDIR\\\" \\u0026\\u0026 exec cmux browser repl mcp --session chat-0101-0000\"],\"command\":\"zsh\"}}}",
+    "{\"mcpServers\":{\"browser\":{\"args\":[\"-c\",\"cd \\\"$TMPDIR\\\" \\u0026\\u0026 exec 'ROOT/bin/patrol' cmux mcp --session chat-0101-0000\"],\"command\":\"zsh\"}}}",
     "--disallowedTools",
     "CronCreate,CronDelete,CronList,ScheduleWakeup,RemoteTrigger,EnterWorktree,ExitWorktree,SendMessage,Workflow,DesignSync,Monitor,LSP",
     "--settings",

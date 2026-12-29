@@ -156,7 +156,9 @@ describe('the task hero stepper', () => {
       </BoardFixture>,
     )
     const track = container.querySelector('[data-track]')
-    expect([...(track?.querySelectorAll('[title]') ?? [])].map(c => c.getAttribute('title'))).toEqual(TASK_STAGES)
+    expect([...(track?.querySelectorAll('[aria-label]') ?? [])].map(c => c.getAttribute('aria-label'))).toEqual(
+      TASK_STAGES,
+    )
     expect(track?.textContent).toBe('design')
     expect(track?.querySelectorAll('svg.lucide-check')).toHaveLength(1)
   })
@@ -188,7 +190,34 @@ describe('TaskTrack', () => {
     const { container } = inBoard(<TaskTrack t={task()} taskKey="K-1" parts={[]} />)
     const tracks = container.querySelectorAll('[data-track]')
     expect(tracks).toHaveLength(1)
-    expect([...tracks[0].querySelectorAll('[title]')].map(c => c.getAttribute('title'))).toEqual(TASK_STAGES)
+    const steps = [...tracks[0].querySelectorAll('[aria-label]')]
+    expect(steps.map(c => c.getAttribute('aria-label'))).toEqual(TASK_STAGES)
+  })
+
+  it('says in a stage card what is done and what is left', async () => {
+    const parts = [part({ id: 1, name: 'pay' }), part({ id: 2, name: 'lesson', state: 'merged' })]
+    const tasks = [{ key: 'K-1', summary: 'Retry the poster', stage: 'parts', parts }]
+    const b = testBoard({ groups: [{ name: 'In Progress', open: true, tasks: [task()] }], tasks })
+    const { container } = render(
+      <BoardFixture value={b}>
+        <TaskTrack t={task()} taskKey="K-1" parts={parts} />
+      </BoardFixture>,
+    )
+    const step = container.querySelector<HTMLElement>('[data-track] [aria-label="parts"]')
+    if (!step) throw new Error('no parts step')
+    fireEvent.focus(step)
+    const card = (await screen.findByRole('tooltip')).textContent
+    for (const fact of ['current', '1/2 parts merged', 'pay: code']) expect(card).toContain(fact)
+  })
+
+  it('leaves in a passed stage card only the stages from the task’s own', async () => {
+    const { container } = inBoard(<TaskTrack t={{ ...task(), stage: 'release' }} taskKey="K-1" parts={[]} />)
+    const step = container.querySelector<HTMLElement>('[data-track] [aria-label="research"]')
+    if (!step) throw new Error('no research step')
+    fireEvent.focus(step)
+    const card = (await screen.findByRole('tooltip')).textContent
+    expect(card).toContain('release and done')
+    expect(card).not.toContain('design')
   })
 
   it('draws nothing without a task row', () => {

@@ -216,18 +216,18 @@ const (
 	agentRows     = "app/internal/agents/agents.yml"
 	cliDir        = "app/internal/cli/"
 	rolesDir      = "app/internal/roles/"
+	scriptsDir    = "scripts/"
+	toolsDir      = "tools/"
 	grantsGolden  = "app/internal/roles/testdata/resolved.golden.json"
 	exampleClaude = "local.example/claude/"
 	exampleRules  = "local.example/claude/settings.json"
 )
 
-// userDirs are the dirs whose every file is a user path.
+// userDirs are the dirs whose every file is a user path, beside listedDirs.
 func userDirs() []string {
 	return []string{
-		// The deputy, and who approves.
-		"app/internal/deputy/", "app/internal/proposal/",
 		// The rights of a launch.
-		"app/internal/gate/", "app/internal/sandboxset/", rolesDir, "app/internal/workerset/", "app/internal/claude/", ".claude/hooks/",
+		".claude/hooks/",
 		// The user told from a session.
 		"app/internal/remote/",
 		// The SQL bound of `patrol db`.
@@ -235,15 +235,15 @@ func userDirs() []string {
 	}
 }
 
-// userFiles are the single user paths.
+// userFiles are the single user paths, beside listedFiles.
 func userFiles() []string {
 	return []string{
 		// The deputy, and who approves.
-		"app/internal/issueflow/deputy.go", "app/internal/tracker/deputy.go", "app/internal/tracker/approval.go",
-		"app/internal/tracker/talk.go", "app/internal/tracker/shape.go", "app/internal/tracker/control.go",
+		"app/internal/tracker/approval.go", "app/internal/tracker/talk.go", "app/internal/tracker/control.go",
 		"app/internal/issueflow/approval.go", "app/internal/issueflow/phoneland.go", "app/internal/issueflow/gatereplay.go",
-		"app/internal/patrol/gatereplay.go", "app/internal/flow/tap.go", "app/internal/flow/decide.go", "app/internal/issueflow/judge.go",
+		"app/internal/patrol/gatereplay.go", "app/internal/flow/tap.go", "app/internal/flow/decide.go",
 		"app/internal/flow/phoneland.go", "app/internal/flow/issue.go", "app/internal/flow/pull.go",
+		"app/internal/flow/landscope.go", "app/internal/issueflow/patches.go", "app/internal/tracker/askrow.go",
 		".claude/agents/deputy.md", ".claude/agents/guard.md", ".claude/agents/sage.md", ".claude/agents/steward.md",
 		// The settings an agent may recommend, and how one is written.
 		"app/internal/config/allow.go", "app/internal/config/set.go",
@@ -251,16 +251,16 @@ func userFiles() []string {
 		agentRows, "app/internal/session/agentflag.go", "app/internal/session/agents.go", "app/internal/session/audit.go",
 		"app/internal/session/browser.go", "app/internal/session/headless.go", "app/internal/session/instructions.go",
 		"app/internal/session/kind.go", "app/internal/session/launches.go", "app/internal/session/models.go",
-		"app/internal/session/profile.go", "app/internal/session/profiles.go", "app/internal/session/resolve.go",
+		"app/internal/session/profile.go", "app/internal/session/profiles.go",
 		"app/internal/session/testdata/profiles.golden.json", "app/internal/engine/launch.go", "app/internal/engine/checkout.go",
 		"app/internal/arearun/start.go", "app/internal/arearun/settle.go", "app/internal/patrol/stepsettings.go",
-		"app/internal/patrol/ask.go", "app/internal/patrol/deputy_run.go",
-		"app/internal/release/rollout.go", "app/internal/tasks/commands.go", "app/internal/issueflow/pull.go", ".claude/worker/settings.json",
+		"app/internal/patrol/ask.go", "app/internal/release/rollout.go", "app/internal/tasks/commands.go",
+		"app/internal/issueflow/pull.go", ".claude/worker/settings.json",
 		// Who the user is, who an answer is from and what a land holds.
 		"app/internal/web/cookie.go", "app/internal/web/passkey.go", "app/internal/bus/delivery.go",
 		"app/internal/area/ask.go", "app/internal/issueflow/lane.go", "app/internal/engine/diff.go",
 		"app/internal/patrol/landfiles.go", "app/internal/patrol/answers.go", "app/internal/web/answers.go",
-		"local/claude/worker.json", "local/claude/mcp.json", "config.yml",
+		"local/claude/worker.json", "local/claude/mcp.json",
 		// The user told from a session.
 		cliDir + "item.go", cliDir + "proposal.go", cliDir + "cli.go", cliDir + "hook.go",
 		cliDir + "agent.go", cliDir + "area.go", cliDir + "config.go", cliDir + "feature.go",
@@ -273,16 +273,16 @@ func userFiles() []string {
 		"app/internal/patrol/deputy_level_internal_test.go", "app/internal/patrol/stepsettings_internal_test.go",
 		"app/internal/patrol/main_internal_test.go", "app/internal/rightpins/rights_internal_test.go",
 		"app/internal/rightpins/main_internal_test.go", "app/internal/session/rights_internal_test.go",
-		"app/internal/session/main_internal_test.go",
+		"app/internal/session/main_internal_test.go", "app/internal/patrol/deputy_recheck_internal_test.go",
 	}
 }
 
-// UserPath tells a path whose every change is the user's own to approve: who approves, what a launch may do and how the
-// user is told from a session. It reads names as Protected does.
+// UserPath tells a path of rights: who approves, what a launch may do and how the user is told from a session. The deputy
+// lands one off the short list (ListedPath) at its highest level alone. It reads names as Protected does.
 func UserPath(p string) bool { return gitNamed(p, userPathName) }
 
 func userPathName(p string) bool {
-	if slices.ContainsFunc(userDirs(), func(dir string) bool { return hasPrefixFold(p, dir) }) ||
+	if listedName(p) || slices.ContainsFunc(userDirs(), func(dir string) bool { return hasPrefixFold(p, dir) }) ||
 		slices.ContainsFunc(userFiles(), func(file string) bool { return strings.EqualFold(p, file) }) {
 		return true
 	}
@@ -303,7 +303,7 @@ func userPathName(p string) bool {
 func RunsTests(p string) bool {
 	return gitNamed(p, func(p string) bool {
 		return strings.EqualFold(p, "Makefile") || strings.EqualFold(p, "GNUmakefile") ||
-			slices.ContainsFunc([]string{"tools/", "app/internal/repotest/", "app/internal/issueflow/checks/"}, func(dir string) bool {
+			slices.ContainsFunc([]string{toolsDir, "app/internal/repotest/", "app/internal/issueflow/checks/"}, func(dir string) bool {
 				return hasPrefixFold(p, dir)
 			})
 	})
@@ -316,7 +316,7 @@ func Risky(p string) bool {
 		return true
 	}
 
-	for _, prefix := range []string{"app/internal/store/", ".claude/worker/", "scripts/", ".claude/settings", workflowsDir} {
+	for _, prefix := range []string{"app/internal/store/", ".claude/worker/", scriptsDir, ".claude/settings", workflowsDir} {
 		if hasPrefixFold(p, prefix) {
 			return true
 		}
@@ -774,7 +774,7 @@ func StopRef(before, after []byte, funcs []string) string {
 	return slices.Min(found)
 }
 
-// MaxExtraFiles is the most files outside the plan patrol allows by itself.
+// MaxExtraFiles is the most files outside the plan a part's coder gets by its own ask.
 const MaxExtraFiles = 3
 
 // Extendable tells a clean repo-relative path patrol may add to a change by itself: neither protected nor risky.

@@ -106,39 +106,54 @@ func editPattern(rule string) (string, bool) {
 	return inner, inner != ""
 }
 
-// compile anchors a gitignore-style pattern: `//` at /, `~/` at home, `/` at the source's dir, else at cwd, where a
-// single name or `name/**` matches at any depth.
 func compile(pat, anchor, cwd, home string) (*regexp.Regexp, error) {
-	var base string
+	re, err := regexp.Compile(Expr(pat, anchor, cwd, home))
+	if err != nil {
+		return nil, fmt.Errorf("pattern %s: %w", pat, err)
+	}
 
-	anyDepth := false
+	return re, nil
+}
 
+// split anchors a gitignore-style pattern: `//` at /, `~/` at home, `/` at the source's dir, else at cwd, where a
+// single name or `name/**` matches at any depth.
+func split(pat, anchor, cwd, home string) (base, rest string, anyDepth bool) {
 	switch {
 	case strings.HasPrefix(pat, "//"):
-		base, pat = "/", pat[2:]
+		return "/", pat[2:], false
 	case strings.HasPrefix(pat, "~/"):
-		base, pat = home, pat[2:]
+		return home, pat[2:], false
 	case strings.HasPrefix(pat, "/"):
-		base, pat = anchor, pat[1:]
-	default:
-		pat = strings.TrimPrefix(pat, "./")
-		base = cwd
-		anyDepth = !strings.Contains(strings.TrimSuffix(pat, "/**"), "/")
+		return anchor, pat[1:], false
 	}
+
+	rest = strings.TrimPrefix(pat, "./")
+
+	return cwd, rest, !strings.Contains(strings.TrimSuffix(rest, "/**"), "/")
+}
+
+// Expr is the anchored expression of the paths a rule's pattern covers, each with all under it.
+func Expr(pat, anchor, cwd, home string) string {
+	base, rest, anyDepth := split(pat, anchor, cwd, home)
 
 	expr := "^" + regexp.QuoteMeta(strings.TrimSuffix(filepath.Clean(base), "/")) + "/"
 	if anyDepth {
 		expr += "(.*/)?"
 	}
 
-	expr += glob(strings.TrimSuffix(pat, "/")) + "(/.*)?$"
+	return expr + glob(strings.TrimSuffix(rest, "/")) + "(/.*)?$"
+}
 
-	re, err := regexp.Compile(expr)
-	if err != nil {
-		return nil, fmt.Errorf("pattern %s: %w", pat, err)
+// Literal is the one path a rule's pattern covers with all under it; ok is false for a pattern that covers more.
+func Literal(pat, anchor, cwd, home string) (path string, ok bool) {
+	base, rest, anyDepth := split(pat, anchor, cwd, home)
+	rest = strings.TrimSuffix(rest, "/**")
+
+	if anyDepth || strings.ContainsAny(rest, "*?") {
+		return "", false
 	}
 
-	return re, nil
+	return filepath.Join(base, rest), true
 }
 
 func glob(pat string) string {

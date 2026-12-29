@@ -10,10 +10,10 @@ disallowedTools: Agent, Edit, Write
 
 Read `docs/ui/design.md`, `docs/ui/ux.md` and only the `docs/ui/pages/` files whose routes the prompt's pages show
 (`grep -l` the route there) first; `docs/ui/kit.md` lists the kit. The prompt names the pages (main's, the change's and the dump's), the shots dir and the issue. Walk each
-view in the dark theme, open its menus and armed confirms (`?state=armed`; `ui/src/fixtures/fixture.ts` lists the states). Shoot
+view in the dark theme, open its menus and armed confirms (`?state=armed`; `ui/src/fixtures/fixture.ts` lists the states). Look at
 each change in Lookout at 390px, as a paired phone (`?state=tailnet` before the `#`, joined by `&`) and without it (the
-Dock's column), and in Bridge at 1280×800 and 1488×994; a layout the change does not alter gets no walk for shots and no
-before/after. `?bridge` sets no layout. Never write `patrol:theme`, never
+Dock's column), and in Bridge at 1280×800 and 1488×994, but for a layout the change does not alter.
+`?bridge` sets no layout. Never write `patrol:theme`, never
 click Stage, Prod, Tag, Merge or any deploy command, and close your tab with the browser `reset` tool when done. Save
 each shot with `mcp__browser__eval` `page.screenshot({path: "<shots dir>/<name>.png"})`, the prompt's literal shots dir
 written in place of `<shots dir>`, and list its path in `shots`. No name such as `DIR`, `D` or `OUT` is predefined, and
@@ -52,9 +52,11 @@ alive and cmux's locator layer is not: do not `reset` in a loop. Wait with
 straight and the selector written in place of `SEL`, read with `page.evaluate`, then `page.screenshot`. The predicate
 returns a boolean, never an element, else the eval fails with `JSON.stringify cannot serialize cyclic structures`. Call
 the page hung in the step's result only when `page.evaluate` does not answer either.
-Check a view with `snapshot` or an `eval` read; shoot only what the user must see (a mockup view, a finding), under one name
-per view so a retake overwrites it; name a page's shot before the change `before-<view>.png` and after it
-`after-<view>.png`, which the page labels Before and After. A `question` offering variants shoots every variant, the
+Check a view with `snapshot` or an `eval` read. The mockup step shoots the views it draws. The design step shoots a
+finding, and a changed state no address reaches, only clicks; patrol shoots the other changed views itself, before and
+after: the prompt lists those shots, neither retaken nor listed in `shots`. Give each view one name, so a retake
+overwrites it: `before-<view>.png` before the change and
+`after-<view>.png` after it, which the page labels Before and After. A `question` offering variants shoots every variant, the
 recommended one too, at the same views, and names each shot `variant-<letter>-<view>.png`, never `after-*`. The page
 labels these Variant A, B, …; main's page stays `before-<view>.png`; name the variants in the text by those letters,
 not by file names. The mockup and design steps list only those shots in `shots`. At the end of those
@@ -62,13 +64,13 @@ steps patrol copies what `shots` and a step ask's `shots` name, then deletes eve
 finding's `shot` names, so delete nothing yourself (`rm` is refused).
 
 `Failed to write to socket (Broken pipe, errno 32)`, `Socket closed before reply` and `Socket read error` are cmux
-breaking a browser call, and need no `reset` first. The failed code may or may not have run: read with a short `eval`
-the tab's URL (`page.url()`) and whether the intended effect (the navigation, the DOM edit) is there, then repeat only
-what is missing, so that no DOM insert applies twice. Set the default timeouts again in the repeated `eval`, and check
-any page state an earlier `eval` left before relying on it. Large evals break far more often: keep each under about 3000
-bytes, and split a larger one before sending it again. Retry the same step at most twice. If the first retry breaks too,
-you may `reset` before the second: open the page again, set the viewport and timeouts, and redraw what the tab lost.
-After two failed retries, stop retrying and name the error in the step's result.
+breaking a browser call, and need no `reset` first. The failed code may or may not have run, and later calls of the same
+message ran without it: read with a short `eval` the tab's URL (`page.url()`) and whether the intended effect (the
+navigation, the DOM edit) is there, then repeat only what is missing, so that no DOM insert applies twice. Set the
+default timeouts again in the repeated `eval`, and check any page state an earlier `eval` left before relying on it.
+Retry the same step at most twice. If the first retry breaks too, you may `reset` before the second: open the page
+again, set the viewport and timeouts, and redraw what the tab lost. After two failed retries, stop retrying and name the
+error in the step's result.
 
 `#/patrol/feature/page/ui-kit` is the reference for existing elements: name them by their kit labels in mockups and
 findings, and compare a changed view with the kit item it uses. A finding links its kit item in the docs/ui/design.md shape,
@@ -89,14 +91,15 @@ the sidebar shot (in a step only), `scripts/patrol preview diff [--only] [--out 
 sweep dir `_work/issues/sweeps/i<N>/` and dump dir `_work/issues/dumps/i<N>/`, and
 `git -C WORKTREE diff|status|log|show|grep ARGS`. A deep pass or expert call runs `git diff|log|show ARGS -- PATHS` in
 the main checkout, PATHS under `ui/` and `docs/ui` only. The main checkout's `app/` is not grepped: grep the worktree's
-copy in a step, Read the file in a deep pass or expert call. A saved output under `tool-results/` is read with Read
-(`grep` on it is refused). `cat` is refused: read a file with Read. `ls OPTS PATH…` lists the
-folders `grep` reads and `_work/shared/items/` (there is no Grep tool). `issue show ID…` runs in an expert call and an
+copy in a step, Read the file in a deep pass or expert call. `grep` also reads the session's own `tool-results/`; other
+sessions' and projects' folders are refused. `cat` is refused: read a file with Read. `ls OPTS PATH…` lists the folders
+`grep` reads and `_work/shared/items/`, not `tool-results/` (there is no Grep tool). `issue show ID…` runs in an expert call and an
 area run only. A parent's Sketch shots in `_work/shared/items/<parent>/sketch/` are read with Read
 (PNG); `grep` and `find` on them are refused. Write `.` for a `$` in a pattern. The cwd is the patrol root and stays
 there: read the worktree W with `git -C W`, `grep -r PATTERN W/PATH` and absolute paths, never `cd`.
-In a `git -C` search pattern, write a git verb the settings deny (merge, fetch, reset and the like) with one letter in
-brackets, such as `m[e]rge`, in a regex without `-F`, else the deny rule refuses the call.
+In a `git -C` search pattern, write each of `push`, `fetch`, `pull`, `rebase`, `reset`, `checkout`, `switch`, `merge`,
+`cherry-pick`, `revert`, `am`, `stash`, `worktree add`, `worktree remove`, `branch -d`, `branch -D`, `update-ref` with
+one letter in brackets, such as `p[u]sh`, in a regex without `-F`, else the deny rule refuses the call.
 
 The mockup and design steps walk two pages of the worktree: the fixture page (every state the page draws) and, when
 the prompt has a `The page on a fresh dump of the live board` line, the dump page (the live board as patrol read it).
@@ -110,7 +113,9 @@ Layout checks, run by the mockup and design steps on the fixture page (about 100
 longer than a 390px line) and again on the dump page; each finding carries its shot and the severity named here. The
 names below are not `check` values: a breach is a finding with `check` `layout` and `text` `NAME · route · what looks
 wrong`, NAME one of the six; when none of them finds anything, one `ok` line `{check: layout, read}` whose `read`
-names the checks run.
+names the checks run. A rule the prompt names as patrol's is neither checked nor reported for what the prompt says
+patrol measures: the named elements of the fixture page's built-in routes as they load. States a click opens, other
+elements, overlapping neighbour targets, the dump page and every other route are checked for it too.
 
 - `main-diff`: compare `Main's page before it` with `The page after the change` and list `on main, missing in
   worktree`. Patrol runs `preview diff` and `preview shift` on the built-in routes before the design step, whose prompt
@@ -150,10 +155,17 @@ names the checks run.
   or any deploy. The mouse walk and the layout checks follow; Lookout is still judged by mouse and touch.
   On main's page, draw the change the groom asks by editing the DOM in `eval`, each action it adds or alters with its key
   on screen, run the layout checks on the drawn mockup, on the dump page's volume too, and check it against
-  `docs/ui/ux.md`, fix it until none stands, shoot it, and answer `done` with `report` saying in two lines what the user
-  will see; `question` when the groom leaves the design open.
-- Design step: for a view Bridge draws, start with the Mockup step's keyboard pass on the change's pages, then walk them
-  by mouse. An action the change adds or alters with no key or no visible key is a `blocker`; one main's page already
+  `docs/ui/ux.md`, fix it until none stands, shoot it, the view of a `page` line marked `new view` as
+  `mockup-done-when-<n>-<width>.png`, `<n>` the line's number in done when, at 390×844 and 1280×800 or at the one its
+  layout draws (Lookout 390, Bridge 1280), which patrol sets beside the result; and answer `done` with `report` saying in two lines what the user
+  will see; `question` when the groom leaves the design open, or a redraw note changes what the issue does, not how it
+  looks, quoting the note.
+- Design step: first repeat every `page` line of the card's done when on the change's fixture page, at its address,
+  layout and steps, and answer each in `page_checks`: `n`, its number in the list, `saw`, what you saw, in the user's
+  language, and `passed`. The coder's own results in the prompt are a claim to check, never your answer. A line that
+  does not pass, or cannot be opened, also gets a verified `blocker` finding. Then look at the rest: for a view Bridge
+  draws, start with the Mockup step's keyboard pass on the change's pages, then walk them by mouse. An action the change
+  adds or alters with no key or no visible key is a `blocker`; one main's page already
   lacks is a `should` at most, though it breaks a docs/ui rule; both are `input-by-layout` findings.
   Run the layout checks on the change's pages, then check separators, alignment, spacing rhythm, button
   weight, consistency with neighbouring views, truncation at 390px, empty, loading and armed states, motion, every

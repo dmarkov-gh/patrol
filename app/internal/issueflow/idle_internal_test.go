@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"patrol/internal/bus"
 	"patrol/internal/contract"
 	"patrol/internal/session"
 	"patrol/internal/tracker"
@@ -190,6 +191,116 @@ func TestIdleLineNamesFlaggedProblem(t *testing.T) {
 	}
 
 	wantIdleLine(t, *lines, id, "after review clean", want)
+}
+
+func TestStallTold(t *testing.T) {
+	t.Parallel()
+
+	// stalls captures r's stall messages and moves its clock past the stall threshold.
+	stalls := func(r *Runner) *[]string {
+		got := &[]string{}
+		stub(r).tell = func(_ context.Context, leader, text string, _ bus.Topic) {
+			if strings.Contains(text, " stalled ") {
+				*got = append(*got, leader+": "+text)
+			}
+		}
+		r.Clock = func() time.Time { return time.Now().Add(20 * time.Minute) }
+
+		return got
+	}
+
+	for name, c := range map[string]struct {
+		hold func(t *testing.T, r *Runner, id int64)
+		want bool
+	}{
+		"a repeating failure": {func(*testing.T, *Runner, int64) {}, true},
+		"a dependency wait": {func(t *testing.T, r *Runner, id int64) {
+			t.Helper()
+			noErr(t, r.t.SetState(t.Context(), id, tracker.RolePatrol, tracker.StateWaiting,
+				tracker.Waiting{Reason: tracker.WaitDep, Ref: "#1"}))
+		}, false},
+		"an answer wait": {func(t *testing.T, r *Runner, id int64) {
+			t.Helper()
+
+			_, err := dbOf(t, r).ExecContext(t.Context(), `INSERT INTO delivery (at, channel, recipient, sender, body, blocks,
+				expects, conversation, transport, kind, item, payload) VALUES (1, 'note', 'user', 'steward', '', '{}', 'answer',
+				'open', 'delivered', 'action', 0, json_object('waits', json_array(?)))`, id)
+			noErr(t, err)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			r, f, _ := newRunner(t)
+			id := findingsLane(t, r)
+			noErr(t, r.t.SetDecision(t.Context(), id, tracker.StepCode, tracker.ReasonProblem+"preview exited", time.Now().Unix()))
+			c.hold(t, r, id)
+
+			// pass is a tick's idle log alone, which keeps the stored failure.
+			pass := func(r *Runner) {
+				items, err := r.t.List(t.Context(), tracker.Filter{})
+				noErr(t, err)
+				r.logIdle(t.Context(), items)
+			}
+
+			got := stalls(r)
+			pass(r)
+			pass(r)
+
+			r2 := rebuilt(r, f)
+			again := stalls(r2)
+			pass(r2)
+
+			want := []string{}
+			if c.want {
+				want = []string{fmt.Sprintf("%s: #%d stalled 20 min with no step: preview exited",
+					tracker.LeaderOf(tracker.KindIssue), id)}
+			}
+
+			if !slices.Equal(*got, want) || len(*again) != 0 {
+				t.Errorf("told %q, then %q; want %q once", *got, *again, want)
+			}
+		})
+	}
+
+	t.Run("a land wait", func(t *testing.T) {
+		t.Parallel()
+
+		r, f, _ := newRunner(t)
+		_, id := landBehindBusy(t, r, f)
+		r.problem(t.Context(), id, "land failed: push refused")
+
+		got := stalls(r)
+		ticks(t, r, 2)
+
+		if len(*got) != 0 {
+			t.Errorf("told %q of a land wait", *got)
+		}
+	})
+
+	t.Run("a slot wait", func(t *testing.T) {
+		t.Parallel()
+
+		r, f, _ := newRunner(t)
+		r.Running().Slots[tracker.KindIssue] = 1
+
+		busy := takeLane(t, r)
+		st, err := r.t.StartStep(t.Context(), busy, tracker.StepCode, tracker.RoleCoder, tracker.Tier{})
+		noErr(t, err)
+		r.seated(busy)
+
+		f.rows = stepRow(&st, session.StateRunning, os.Getpid(), time.Now())
+		f.live = true
+
+		findingsLane(t, r)
+
+		got := stalls(r)
+		ticks(t, r, 2)
+
+		if len(*got) != 0 {
+			t.Errorf("told %q of a slot wait", *got)
+		}
+	})
 }
 
 // landBehindBusy is a clean-reviewed issue whose land waits for the ticket another issue, busy with its code step, holds.

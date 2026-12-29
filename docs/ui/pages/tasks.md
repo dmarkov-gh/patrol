@@ -11,11 +11,11 @@ Owner: designer; loads when a step works on a page it names.
   from the bottom (`AskSheet`), the rest of the row the task. In the sheet the question scrolls between the head with
   Close and the options with the field, which scroll only when they do not fit themselves; for the first half second
   after it shows, an option and Send send nothing. The New chat placeholder is "A prompt or /command — /task-new <problem>
-  files a task, /research <question> digs in"; its one `ChatLaunch` button picks the mode (Chat, /task-new, /research,
-  /incident) in its popover. Under the New chat title one quiet line reads "For work questions and tools. To change
+  files a task, /research <question> digs in"; in Lookout its one `ChatLaunch` button picks the mode (Chat, /task-new, /research,
+  /incident) in its popover; in Bridge the mode row, Browser, Model, Effort and Start stand in the form. Under the New chat title one quiet line reads "For work questions and tools. To change
   patrol: New issue"; New issue swaps the New issue form in, and closing it brings the chat form back with its text and
-  files; File issue there opens the steward's Board with the new row flashed. The hero's title buttons are "+" (New chat, Lookout only) and the intake toggle; in Bridge New
-  chat is a ⋯ item and the desk's `n`. Repos chat is a ⋯ item that
+  files; File issue there opens the steward's Board with the new row flashed. The hero's title buttons are "+" (New chat, Lookout only) and the intake toggle; in Bridge the ⋯ New
+  chat item, the desk's `n New chat` button and `n` open the same dialog, over the task columns too; Esc in its New issue returns to New chat. Repos chat is a ⋯ item that
   opens the popover of a hidden ChatLaunch anchor, with a Repos pick (the board's repos but
   patrol, none picked at open, Start inert «Pick a repo first» until one is), a Branch field (`generated` when empty)
   and the None and cmux browsers, which opens the coder's chat on a new worktree of each picked repo; while the
@@ -152,6 +152,7 @@ Owner: designer; loads when a step works on a page it names.
     at the action its ask waits for, else at `Diff`.
   - `d` opens the part's diff from its row and its column. There `,` and `.` go to the previous and next file.
   - `v` opens `activity` and `w` `now` from any column, shown on their rows.
+  - `x` in any column stops the task, or force stops a stopping one, on the second press; `esc` drops the wait.
   - `o` widens the last column over the others and folds it back; `esc` folds it back first.
   - Space opens the picked part's step actions, then the task's: the planner's, `Research chat` and its epic.
   - An old address keeps its anchor and opens the column that holds it: `parts` the task, `changes` and `diff` the

@@ -425,7 +425,7 @@ function Cards({ fixture }: { fixture: Fixture }) {
               </Panel>
             </State>
           ))}
-          <State name="waiting · stored decision: hero in the panel">
+          <State name="waiting · stored decision: hero in Lookout">
             <Panel>
               <div className="px-3 pt-2">
                 <PartCard
@@ -569,7 +569,7 @@ function demo(name: string, fixture: Fixture): ReactNode {
 }
 
 // The task's chains: a part with worktree, devkube, MR, release, a choosing and a failed rollout; a done part;
-// `no part` worktree and MR chains. Then one part's own Chain, and none.
+// `no part` worktree and MR chains. Then one part's own Chain, open and closed on the Board, and none.
 function Chains({ fixture }: { fixture: Fixture }) {
   const b = useLoadedBoard()
   const parts = useParts(KIT_TASK) ?? []
@@ -615,8 +615,11 @@ function Chains({ fixture }: { fixture: Fixture }) {
     can: {},
     ...over,
   })
+  const withGate = (part: ItemView) =>
+    b.tasks.map(x => (x.key === KIT_TASK ? { ...x, parts: x.parts.map(p => (p.id === gate.id ? part : p)) } : x))
   const board = {
     ...b,
+    tasks: withGate(failed),
     mrs: [
       mr0,
       { ...mr0, name: 'gate!17', url: gate.mr, title: 'Gate the split' },
@@ -670,6 +673,20 @@ function Chains({ fixture }: { fixture: Fixture }) {
           </State>
           <State name="a part's own Chain: no head line, Accept and Retry rollout">
             <OnBoard b={board}>
+              <Panel>
+                <TaskChains
+                  taskKey={KIT_TASK}
+                  detail={d.detail}
+                  parts={shown}
+                  part={failed}
+                  sessions={sessions}
+                  onDiff={noop}
+                />
+              </Panel>
+            </OnBoard>
+          </State>
+          <State name="a part closed on the Board, its record still failed: no Accept, no Retry rollout">
+            <OnBoard b={{ ...board, tasks: withGate({ ...failed, state: 'done' }) }}>
               <Panel>
                 <TaskChains
                   taskKey={KIT_TASK}

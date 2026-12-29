@@ -1,13 +1,16 @@
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode, RefObject } from 'react'
 
 import * as DM from '@radix-ui/react-dropdown-menu'
 import clsx from 'clsx'
 import { Check, ChevronDown, Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
+import { composing } from '../app/hooks'
 import { startChat } from '../lib/api'
+import { usePanel } from '../lib/route'
 import { useAvailable, usePersistent, watchBoard, type StartScope } from '../lib/store'
 import { asCall, useAction, type CmdName, type CommandCall } from './cmd'
+import { FormKeys } from './form-keys'
 
 import type { ChatLaunch as Launch } from '../api/roster'
 
@@ -69,51 +72,91 @@ const dedupe = (...lists: (string[] | undefined)[]) => [...new Set(lists.flatMap
 
 const LABEL = 'pb-1 text-meta text-faint'
 
-function Segments({
-  label,
-  options,
-  value,
-  onChange,
-  hint,
-}: {
+// A choice under its label; in Bridge the label stands beside it, in accent while the choice has the focus.
+function Field({ label, as: Tag = 'div', children }: { label: string; as?: 'div' | 'label'; children: ReactNode }) {
+  const panel = usePanel()
+  return (
+    <Tag className={panel ? 'block pb-2.5' : 'group/field flex items-start gap-3 pb-2'}>
+      <div
+        className={panel ? LABEL : 'w-16 flex-none pt-1.5 text-meta text-faint group-focus-within/field:text-accent'}
+      >
+        {label}
+      </div>
+      <div className={panel ? undefined : 'min-w-0 flex-1'}>{children}</div>
+    </Tag>
+  )
+}
+
+type SegmentsProps = {
   label: string
   options: { id: string; label: string; title?: string }[]
   value: string
   onChange: (v: string) => void
   hint?: string
-}) {
-  return (
-    <div className="pb-2.5">
-      <div className={LABEL}>{label}</div>
-      <div
-        role="radiogroup"
-        aria-label={label}
-        className="grid auto-cols-fr grid-flow-col overflow-hidden rounded-lg border border-line"
-      >
-        {options.map((o, i) => (
-          <button
-            key={o.id}
-            type="button"
-            role="radio"
-            aria-checked={o.id === value}
-            title={o.title}
-            onClick={() => onChange(o.id)}
-            className={clsx(
-              'h-7 min-w-0 cursor-pointer truncate px-2 text-12 outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset',
-              i > 0 && 'border-l border-line',
-              o.id === value ? 'bg-accent font-medium text-[var(--on-accent)]' : 'text-mute hover:bg-hover',
-            )}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
-      {hint && <div className="pt-1 text-meta break-words text-mute">{hint}</div>}
+  fit?: boolean // as wide as its options need in Bridge
+  tabs?: boolean // drawn as a strip of tabs, its label for the screen reader alone
+}
+
+// One choice of a few; in Bridge the ring of the focus is around the whole group.
+export function Segments({ label, options, value, onChange, hint, fit, tabs }: SegmentsProps) {
+  const panel = usePanel()
+  const segment = (on: boolean, i: number) =>
+    clsx(
+      'h-7 min-w-0 cursor-pointer truncate text-12 outline-none',
+      panel && 'focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-inset',
+      panel && 'px-2',
+      !panel && (fit ? 'px-4' : 'px-1'),
+      i > 0 && 'border-l border-line',
+      on ? 'bg-accent font-medium text-[var(--on-accent)]' : 'text-mute hover:bg-hover',
+    )
+  const tab = (on: boolean) =>
+    clsx(
+      'h-6 cursor-pointer rounded px-2 text-12h outline-none',
+      on ? 'bg-accent/15 text-accent' : 'text-mute hover:bg-hover hover:text-fg',
+    )
+  const group = (
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className={clsx(
+        tabs
+          ? 'flex w-fit flex-wrap items-center gap-0.5 rounded'
+          : 'grid auto-cols-fr grid-flow-col overflow-hidden rounded-lg border border-line',
+        !tabs && fit && !panel && 'w-fit max-w-full',
+        !panel && 'has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent',
+      )}
+    >
+      {options.map((o, i) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={o.id === value}
+          title={o.title}
+          onClick={() => onChange(o.id)}
+          className={tabs ? tab(o.id === value) : segment(o.id === value, i)}
+        >
+          {o.label}
+        </button>
+      ))}
     </div>
+  )
+  if (tabs)
+    return (
+      <>
+        <div className="border-b border-line px-2 py-1.5">{group}</div>
+        {hint && <div className="px-3 py-1.5 text-meta break-words text-mute">{hint}</div>}
+      </>
+    )
+  return (
+    <Field label={label}>
+      {group}
+      {hint && <div className="pt-1 text-meta break-words text-mute">{hint}</div>}
+    </Field>
   )
 }
 
-function Pick({
+function PickOne({
   label,
   all,
   value,
@@ -142,9 +185,10 @@ function Pick({
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
+  const panel = usePanel()
   return (
-    <div className="flex gap-2 py-0.5 text-12">
-      <span className="w-14 flex-none text-faint">{label}</span>
+    <div className={clsx('flex py-0.5 text-12', panel ? 'gap-2' : 'gap-3')}>
+      <span className={clsx('flex-none text-faint', panel ? 'w-14' : 'w-16')}>{label}</span>
       <span className="min-w-0 flex-1 break-words text-fg">{children}</span>
     </div>
   )
@@ -154,8 +198,7 @@ export type NameField = { label: string; placeholder: string }
 
 function NameInput({ field, value, onChange }: { field: NameField; value: string; onChange: (v: string) => void }) {
   return (
-    <label className="block pb-2.5">
-      <div className={LABEL}>{field.label}</div>
+    <Field label={field.label} as="label">
       <input
         type="text"
         value={value}
@@ -165,32 +208,86 @@ function NameInput({ field, value, onChange }: { field: NameField; value: string
         onChange={e => onChange(e.target.value)}
         className="h-7 w-full min-w-0 rounded-lg border border-line bg-bg px-2 font-mono text-12 outline-none placeholder:text-faint focus:border-accent/60"
       />
-    </label>
+    </Field>
   )
 }
 
 function RepoPick({ all, picked, onPick }: { all: string[]; picked: string[]; onPick: (p: string[]) => void }) {
+  const panel = usePanel()
   return (
-    <fieldset className="min-w-0 pb-2.5">
-      <legend className={LABEL}>Repos</legend>
-      <div className="max-h-40 overflow-x-hidden overflow-y-auto rounded-lg border border-line px-2 py-1">
+    <Field label="Repos">
+      <div
+        role="group"
+        aria-label="Repos"
+        className="max-h-40 overflow-x-hidden overflow-y-auto rounded-lg border border-line px-2 py-1"
+      >
         {all.map(r => (
-          <label key={r} className="flex cursor-pointer items-center gap-2 py-0.5 font-mono text-12 text-fg">
+          <label
+            key={r}
+            className={clsx(
+              'flex cursor-pointer items-center gap-2 py-0.5 font-mono text-12 text-fg',
+              !panel && '-mx-1 rounded px-1 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent',
+            )}
+          >
             <input
               type="checkbox"
               checked={picked.includes(r)}
               onChange={e => onPick(e.target.checked ? [...picked, r] : picked.filter(p => p !== r))}
-              className="size-3.5 flex-none cursor-pointer accent-[var(--accent)]"
+              // The margin keeps the ring of the row in sight as the focus scrolls to it.
+              className={clsx(
+                'size-3.5 flex-none cursor-pointer accent-[var(--accent)]',
+                !panel && 'scroll-my-2 outline-none',
+              )}
             />
             <span className="min-w-0 truncate">{r}</span>
           </label>
         ))}
       </div>
-    </fieldset>
+    </Field>
   )
 }
 
-// The arg of a launch with a repo pick: the picked repos, in list order, joined by commas, then the typed name.
+// The choice of a model and an effort: two selects in one row, in Bridge a row of segments each.
+function Ladder({
+  launch,
+  model,
+  effort,
+  onModel,
+  onEffort,
+  fit,
+}: Pick<ChatLaunchPanelProps, 'model' | 'effort' | 'onModel' | 'onEffort'> & { launch: Launch; fit?: boolean }) {
+  const panel = usePanel()
+  if (launch.models.length < 2 && launch.efforts.length < 2) return null
+  if (!panel) {
+    const options = (all: string[]) => all.map(id => ({ id, label: id }))
+    return (
+      <>
+        {launch.models.length > 1 && (
+          <Segments label="Model" options={options(launch.models)} value={model ?? ''} onChange={onModel} fit={fit} />
+        )}
+        {launch.efforts.length > 1 && (
+          <Segments
+            label="Effort"
+            options={options(launch.efforts)}
+            value={effort ?? ''}
+            onChange={onEffort}
+            fit={fit}
+          />
+        )}
+      </>
+    )
+  }
+  return (
+    <div className="pb-2.5">
+      <div className={LABEL}>Model · Effort</div>
+      <div className="grid grid-cols-2 gap-2">
+        <PickOne label="Model" all={launch.models} value={model} onChange={onModel} />
+        <PickOne label="Effort" all={launch.efforts} value={effort} onChange={onEffort} />
+      </div>
+    </div>
+  )
+}
+
 // A menu's typeahead, arrows and Tab handling never reach the controls inside the panel; only Escape does.
 const keepKeys = (e: KeyboardEvent) => {
   if (e.key !== 'Escape') e.stopPropagation()
@@ -219,9 +316,18 @@ type ChatLaunchPanelProps = {
   fresh?: boolean // Fresh is picked: Start opens a new conversation
   onFresh?: (f: boolean) => void
   files?: string[]
-  onCancel: () => void
+  inline?: boolean // stands in a form that has its own keys, the mode choice included
+  startLabel?: string
+  why?: string // Start is off, the reason; '' without one
+  opener?: RefObject<HTMLElement | null> // FormKeys'
+  onCancel?: () => void // no Cancel without it
   onStart: () => void
 }
+
+const START =
+  'inline-flex cursor-pointer items-center rounded-lg bg-accent text-12 font-medium text-[var(--on-accent)] ring-offset-2 ring-offset-panel hover:brightness-110 focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none'
+const START_OFF =
+  'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:brightness-100'
 
 // The popover's body: what the chat starts with and the choices before Start. Plain elements, so the kit draws it on its own.
 export function ChatLaunchPanel({
@@ -247,20 +353,48 @@ export function ChatLaunchPanel({
   fresh,
   onFresh,
   files,
+  inline,
+  startLabel,
+  why: whyProp,
+  opener,
   onCancel,
   onStart,
 }: ChatLaunchPanelProps) {
+  const panel = usePanel()
   const context = dedupe(launch?.files, files)
-  const waiting = !!repos && picked.length === 0
+  const why = whyProp ?? (repos && picked.length === 0 ? 'Pick a repo first' : undefined)
+  const off = why !== undefined
   const shown = browsers ? BROWSERS.filter(b => browsers.includes(b.id)) : BROWSERS
   const ladder = launch?.efforts ?? []
   const bound = ladder.length > 1 ? ` (floor ${ladder[0]}, ceiling ${ladder[ladder.length - 1]})` : ''
-  const choosable = !!launch && (launch.models.length > 1 || launch.efforts.length > 1)
-  return (
-    <div role="presentation" onKeyDown={keepKeys}>
+  const buttons = (
+    <div
+      data-form-row={onCancel ? '' : undefined}
+      className={clsx('flex items-center gap-2', !inline && 'mt-3 justify-end')}
+    >
+      {!inline && onCancel && <CancelButton onCancel={onCancel} />}
+      {/* Off in Bridge it stays a stop of the form's keys, which read out why. */}
+      <button
+        type="button"
+        data-form-send
+        onClick={() => {
+          if (!off) onStart()
+        }}
+        disabled={off && panel}
+        aria-disabled={(off && !panel) || undefined}
+        title={why || undefined}
+        className={clsx(START, START_OFF, inline ? 'h-8 px-3.5' : 'h-7 px-3')}
+      >
+        {startLabel ?? (modes && mode ? 'Start ' + modeLabel(mode) : 'Start')}
+      </button>
+      {inline && onCancel && <CancelButton onCancel={onCancel} />}
+    </div>
+  )
+  const body = (
+    <>
       {repos && <RepoPick all={repos} picked={picked} onPick={p => onPick?.(p)} />}
       {name && <NameInput field={name} value={nameValue} onChange={v => onName?.(v)} />}
-      {modes && (
+      {modes && !inline && (
         <Segments
           label="Mode"
           options={modes.map(m => ({ id: m, label: modeLabel(m) }))}
@@ -275,6 +409,7 @@ export function ChatLaunchPanel({
           options={shown}
           value={browser}
           onChange={v => onBrowser(shown.find(b => b.id === v)?.id ?? browser)}
+          fit={inline}
         />
       )}
       {resume && (
@@ -286,19 +421,15 @@ export function ChatLaunchPanel({
           ]}
           value={fresh ? 'fresh' : 'continue'}
           onChange={v => onFresh?.(v === 'fresh')}
+          fit={inline}
         />
       )}
-      {choosable && (
-        <div className="pb-2.5">
-          <div className={LABEL}>Model · Effort</div>
-          <div className="grid grid-cols-2 gap-2">
-            <Pick label="Model" all={launch.models} value={model} onChange={onModel} />
-            <Pick label="Effort" all={launch.efforts} value={effort} onChange={onEffort} />
-          </div>
-        </div>
-      )}
       {launch && (
-        <div className="border-t border-line pt-2">
+        <Ladder launch={launch} model={model} effort={effort} onModel={onModel} onEffort={onEffort} fit={inline} />
+      )}
+      {inline && buttons}
+      {launch && (
+        <div className={clsx('border-t border-line pt-2', inline && 'mt-2.5')}>
           <div className="pb-1 text-label tracking-wide text-faint uppercase">Starts with</div>
           <Fact label="Model">{[model, effort].filter(Boolean).join(' · ') + bound}</Fact>
           {!browser && launch.browser === 'cmux' && <Fact label="Browser">cmux browser</Fact>}
@@ -316,29 +447,29 @@ export function ChatLaunchPanel({
           )}
         </div>
       )}
-      <div className="mt-3 flex items-center justify-end gap-2">
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="inline-flex h-7 cursor-pointer items-center rounded-lg border border-line px-2.5 text-12 text-mute hover:bg-hover"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onStart}
-            disabled={waiting}
-            title={waiting ? 'Pick a repo first' : undefined}
-            className="inline-flex h-7 cursor-pointer items-center rounded-lg bg-accent px-3 text-12 font-medium text-[var(--on-accent)] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100"
-          >
-            {modes && mode ? 'Start ' + modeLabel(mode) : 'Start'}
-          </button>
-        </div>
-      </div>
+      {!inline && buttons}
+    </>
+  )
+  if (inline) return <div>{body}</div>
+  // The key line runs to the sides of the popover's padding.
+  return (
+    <div role="presentation" onKeyDown={keepKeys} className="-mx-3">
+      <FormKeys send="start" opener={opener}>
+        <div className={clsx('px-3', !panel && 'pb-3')}>{body}</div>
+      </FormKeys>
     </div>
   )
 }
+
+const CancelButton = ({ onCancel }: { onCancel: () => void }) => (
+  <button
+    type="button"
+    onClick={onCancel}
+    className="inline-flex h-7 cursor-pointer items-center rounded-lg border border-line px-2.5 text-12 text-mute hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent focus-visible:outline-none"
+  >
+    Cancel
+  </button>
+)
 
 function Glyph({ busy, ok, icon }: { busy: boolean; ok: boolean; icon?: ReactNode }) {
   if (busy) return <Loader2 className="size-3.5 animate-spin" />
@@ -386,6 +517,7 @@ type ChatLaunchProps = {
   open?: boolean // the popover's state when the caller holds it, to open it from a `⋯` row
   onOpenChange?: (open: boolean) => void
   anchor?: boolean // a hidden trigger: the popover opens only through `open`
+  inline?: boolean // the panel in place, inside a FormKeys that draws the mode choice; a Cancel only with `onClose`
 }
 
 // The one way to start a chat: a minimal button whose popover shows what the chat starts with and lets the user pick
@@ -419,8 +551,11 @@ export function ChatLaunch({
   open: openProp,
   onOpenChange,
   anchor,
+  inline,
 }: ChatLaunchProps) {
   const can = useAvailable(start)
+  const panel = usePanel()
+  const opener = useRef<HTMLElement>(null)
   const [shown, setOpen] = useState(false)
   const open = openProp ?? shown
   const [stored, setStored] = usePersistent(keep ?? 'chat:none', NO_PICKS)
@@ -522,6 +657,41 @@ export function ChatLaunch({
       {inert && tip && <span className="sr-only"> ({tip})</span>}
     </button>
   )
+  const drawn = {
+    launch,
+    modes,
+    mode,
+    onMode: (m: string) => choose({ mode: m }),
+    hints,
+    browser: browser && web,
+    onBrowser: (b: BrowserMode) => choose({ web: b }),
+    browsers,
+    name,
+    nameValue: typed,
+    onName: setTyped,
+    repos,
+    picked,
+    onPick: setPicked,
+    model,
+    effort,
+    onModel: (m: string) => choose({ model: m }),
+    onEffort: (e: string) => choose({ effort: e }),
+    resume,
+    fresh,
+    onFresh: setFresh,
+    files,
+  }
+  if (inline)
+    return (
+      <ChatLaunchPanel
+        {...drawn}
+        inline
+        startLabel={'Start ' + (modes ? modeLabel(mode) : label)}
+        why={off ? (inert && tip) || (busy ? 'Starting' : '') : undefined}
+        onCancel={onClose && (() => onClose(true))}
+        onStart={() => void fire()}
+      />
+    )
   if (off)
     return (
       <>
@@ -539,33 +709,30 @@ export function ChatLaunch({
           collisionPadding={8}
           updatePositionStrategy="always"
           onClick={e => e.stopPropagation()}
-          onEscapeKeyDown={() => (escaped.current = true)}
+          onEscapeKeyDown={e => {
+            if (!panel && (e.repeat || composing(e))) e.preventDefault()
+            else escaped.current = true
+          }}
+          onCloseAutoFocus={e => {
+            const to = opener.current
+            opener.current = null
+            if (panel || !to?.isConnected) return
+            e.preventDefault()
+            const at = document.activeElement
+            if (!at || at === document.body) to.focus({ preventScroll: true })
+          }}
           aria-label={label + ' launch'}
-          className="z-50 w-[min(26rem,calc(100vw-1rem))] rounded-xl border border-line bg-panel p-3 shadow-2xl shadow-black/20 data-[state=open]:animate-[pop_.12s_ease-out]"
+          className={clsx(
+            'z-50 w-[min(26rem,calc(100vw-1rem))] rounded-xl border border-line bg-panel px-3 pt-3 shadow-2xl shadow-black/20 motion-safe:data-[state=open]:animate-[pop_.12s_ease-out]',
+            // The sticky key line stops at the bottom padding, so Bridge has none.
+            panel && 'pb-3',
+            !panel &&
+              'max-h-[var(--radix-dropdown-menu-content-available-height)] scroll-pb-12 overflow-x-hidden overflow-y-auto',
+          )}
         >
           <ChatLaunchPanel
-            launch={launch}
-            modes={modes}
-            mode={mode}
-            onMode={m => choose({ mode: m })}
-            hints={hints}
-            browser={browser && web}
-            onBrowser={b => choose({ web: b })}
-            browsers={browsers}
-            name={name}
-            nameValue={typed}
-            onName={setTyped}
-            repos={repos}
-            picked={picked}
-            onPick={setPicked}
-            model={model}
-            effort={effort}
-            onModel={m => choose({ model: m })}
-            onEffort={e => choose({ effort: e })}
-            resume={resume}
-            fresh={fresh}
-            onFresh={setFresh}
-            files={files}
+            {...drawn}
+            opener={opener}
             onCancel={() => {
               setPicks(NO_PICKS)
               toggle(false, true)

@@ -607,7 +607,7 @@ type (
 )
 
 // CheckSample reads the job's sample: passed, ended full checks steps run by patrol on issues that started at or after
-// startedAfter (0 is open), in the newest one's mode, the n with the highest step id, highest first.
+// startedAfter (0 is open), in the newest one's mode, a land batch's run once, the n with the highest step id first.
 func (s *Store) CheckSample(ctx context.Context, n int, startedAfter int64) (CheckSample, error) {
 	var out CheckSample
 
@@ -616,6 +616,7 @@ func (s *Store) CheckSample(ctx context.Context, n int, startedAfter int64) (Che
 		AND s.result = ? AND s.ended > 0 AND s.started >= ? AND coalesce(json_extract(s.output, '$.quick'), 0) = 0`
 		limited = `EXISTS (SELECT 1 FROM json_each(s.output, '$.runs') r WHERE json_extract(r.value, '$.limit') > 0)`
 		inMode  = fit + ` AND ` + limited + ` = ?`
+		run     = `coalesce(json_extract(s.output, '$.batch.tip'), s.id)`
 	)
 
 	args := append(make([]any, 0, 6), StepChecks, RolePatrol, ResPassed, startedAfter) //nolint:mnd // with mode and n
@@ -633,12 +634,13 @@ func (s *Store) CheckSample(ctx context.Context, n int, startedAfter int64) (Che
 
 	args = append(args, mode)
 
-	if err = s.db.QueryRowContext(ctx, `SELECT count(*)`+inMode, args...).Scan(&out.Matching); err != nil {
+	if err = s.db.QueryRowContext(ctx, `SELECT count(DISTINCT `+run+`)`+inMode, args...).Scan(&out.Matching); err != nil {
 		return out, fmt.Errorf("check sample: %w", err)
 	}
 
-	rows, err := s.db.QueryContext(ctx, `SELECT s.item, s.id, s.ended, s.ended - s.started - coalesce(json_extract(s.output, '$.waited'), 0)`+
-		inMode+` ORDER BY s.id DESC LIMIT ?`, append(args, max(n, 0))...)
+	rows, err := s.db.QueryContext(ctx, `SELECT s.item, max(s.id), s.ended,
+		s.ended - s.started - coalesce(json_extract(s.output, '$.waited'), 0)`+inMode+
+		` GROUP BY `+run+` ORDER BY max(s.id) DESC LIMIT ?`, append(args, max(n, 0))...)
 	if err != nil {
 		return out, fmt.Errorf("check sample: %w", err)
 	}

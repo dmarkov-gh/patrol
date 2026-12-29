@@ -6,13 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
 
+	lanes "patrol/internal/checkout/lane"
 	"patrol/internal/devkube"
+	"patrol/internal/linecap"
 	"patrol/internal/proc"
 	"patrol/internal/tracker"
 )
@@ -60,6 +63,10 @@ func (c *ChecksLint) Run(k *Ctx) error {
 
 // lintLong lints the packages of lane detached, or joins the run going, and waits up to lb.wait.
 func lintLong(ctx context.Context, lb longBuilds, sess, lane string, pkgs []string) error {
+	if err := lintLineBounds(ctx, lane); err != nil {
+		return err
+	}
+
 	data, err := json.Marshal(pkgs)
 	if err != nil {
 		return fmt.Errorf("lint packages: %w", err)
@@ -74,6 +81,32 @@ func lintLong(ctx context.Context, lb longBuilds, sess, lane string, pkgs []stri
 
 	return lb.run(ctx, &devkube.LongBuild{Key: key, Worktree: lane, Target: lintKeyTarget, Lint: data, Item: n.Item,
 		Limit: measureLimit}, sess)
+}
+
+// lintLineBounds fails on a changed file of app/ over its line bound; a lane without bounds.json has none.
+func lintLineBounds(ctx context.Context, lane string) error {
+	bounds, err := linecap.Load(lane)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return exitError{err, 2}
+	}
+
+	changed, err := lanes.Changed(ctx, lane, "app")
+	if err != nil {
+		return exitError{err, 2}
+	}
+
+	faults, err := bounds.Over(lane, changed)
+	if err != nil {
+		return exitError{err, 2}
+	}
+
+	if len(faults) > 0 {
+		return fmt.Errorf("%w:\n%s", errLintFailed, strings.Join(faults, "\n"))
+	}
+
+	return nil
 }
 
 // lintJob is the detached lint run of b, written to w.

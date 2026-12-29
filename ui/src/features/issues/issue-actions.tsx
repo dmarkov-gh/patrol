@@ -10,6 +10,7 @@ import {
   controlTip,
   heldForReason,
   kilo,
+  livePageAct,
   memberOf,
   RETRY_STEPS,
   retryStep,
@@ -95,7 +96,7 @@ export const RESUME_TITLE = 'Put it back to work while a slot is free, else into
 
 const ICON_ONLY = 'size-7 justify-center !px-0'
 
-// The issue's offers as acts: two text or icon-only buttons, the run control, then `⋯` rows; none once it is closed.
+// The issue's offers as acts: two text or icon-only buttons, the run control, the live page, then `⋯` rows; none once it is closed.
 export function useIssueActions(
   i: IssueRow | undefined,
   accept: boolean | undefined,
@@ -195,6 +196,7 @@ export function useIssueActions(
       : []),
   ]
   const held = runHeld(i)
+  const live = livePageAct(id, f.live_page, iconOnly)
   const rows: Act[] = [
     ...offers.slice(0, BUTTONS),
     {
@@ -207,6 +209,7 @@ export function useIssueActions(
       disabled: held ? barred : undefined,
       button: <RunControl target={id} run={f.run} held={held} blocked={barred} issue />,
     },
+    ...(live ? [live] : []),
     ...offers.slice(BUTTONS).map(o => ({ ...o, button: undefined })),
     ...(lifts
       ? [
@@ -285,6 +288,17 @@ export function issueFacts(i: IssueRow, now: number): (string | false | undefine
 
 // Why the issue does not move now, as the board saw it.
 export function WaitLine({ i }: { i: IssueRow }) {
+  const stalled = open(i) ? i.flow?.stalled : undefined
+  if (stalled)
+    return (
+      <div className="text-12h break-words">
+        <ToneText tone="fail">
+          {stalled.reason}
+          {' · '}
+          <Age epoch={stalled.since} />
+        </ToneText>
+      </div>
+    )
   const wait = open(i) ? i.flow?.wait : undefined
   if (!wait) return null
   const decided = i.flow?.decided
@@ -300,6 +314,17 @@ export function WaitLine({ i }: { i: IssueRow }) {
         )}
       </ToneText>
     </div>
+  )
+}
+
+// The mark of a stalled issue, its reason in the tip.
+export function stallChip(i: IssueRow) {
+  const stalled = open(i) ? i.flow?.stalled : undefined
+  if (!stalled) return undefined
+  return (
+    <Tag key="stalled" tone="fail" className="flex-none" title={stalled.reason}>
+      stalled
+    </Tag>
   )
 }
 

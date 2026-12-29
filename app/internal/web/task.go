@@ -89,7 +89,12 @@ type (
 		Why    string `json:"why"`
 		State  string `json:"state"`
 		Note   string `json:"note,omitempty"`
-		// Failed is why the land did not write an open proposal.
+		// Card is a config.yml only the user writes after the land, Agreed one of the user's Apply that waits for a reload,
+		// Conflict a card that no longer fits the file: Error says why, Patch is its own change.
+		Card     bool `json:"card,omitempty"`
+		Agreed   bool `json:"agreed,omitempty"`
+		Conflict bool `json:"conflict,omitempty"`
+		// Failed is why the land did not write an open proposal, or a reload one the user agreed to.
 		Failed  string `json:"failed,omitempty"`
 		At      int64  `json:"at"`
 		Current string `json:"current"`
@@ -102,10 +107,33 @@ type (
 		Error string `json:"error,omitempty"`
 		// Setting is set on an agent's recommendation of a config.yml value.
 		Setting *ProposalSetting `json:"setting,omitempty"`
+		// Changes is set on a proposal of the site's config.yml patrol reads as settings.
+		Changes *ProposalChanges `json:"changes,omitempty"`
+	}
+
+	// ProposalChanges are the settings a config.yml proposal changes. Other says the file also differs in something no row
+	// shows, Waits why the rows are not read yet, Error why they cannot be.
+	ProposalChanges struct {
+		Rows  []SettingChange `json:"rows"`
+		Other bool            `json:"other,omitempty"`
+		Waits string          `json:"waits,omitempty"`
+		Error string          `json:"error,omitempty"`
+	}
+
+	// SettingChange is one key of config.yml with its value after the change; Was is the value in effect before, "" for
+	// none. New is a key the running build does not know, Gone one the new file no longer has.
+	SettingChange struct {
+		ConfigRow `tstype:",extends"`
+
+		Feature string `json:"feature"`
+		Was     string `json:"was"`
+		New     bool   `json:"new,omitempty"`
+		Gone    bool   `json:"gone,omitempty"`
 	}
 
 	// ProposalSetting is a recommendation as the page shows it: Now the value in effect as the row is built, Doc what the
-	// key means, the other texts the agent's own.
+	// key means, the other texts the agent's own. Command and Args are the page command that sets a switch, "" for a key of
+	// config.yml.
 	ProposalSetting struct {
 		Agent     string `json:"agent"`
 		Key       string `json:"key"`
@@ -117,6 +145,9 @@ type (
 		Expect    string `json:"expect"`
 		Risk      string `json:"risk"`
 		ReadAfter string `json:"read_after"`
+
+		Command string            `json:"command,omitempty"`
+		Args    map[string]string `json:"args,omitempty"`
 	}
 
 	// Tree counts the lines a worktree adds and deletes against its fork; Dir and Branch name it as WorktreeRow does.

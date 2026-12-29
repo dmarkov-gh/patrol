@@ -529,6 +529,11 @@ describe('spanOf, sizesOf and fits', () => {
     expect(screen.getByRole('link').style.paddingRight).toBe('')
     rerender(<PinWidget pin={PIN_ACCOUNT_2X1} />)
     expect(screen.getByRole('link').style.paddingRight).toBe('')
+    // On a desk the hidden ⋯ keeps its room beside a button, else the buttons would lie on the content.
+    rerender(<PinWidget pin={{ ...PIN_PAGE, cols: 4, rows: 1, actions: PIN_PAGE.actions?.slice(0, 1) }} block={[]} />)
+    expect(screen.getByRole('link').style.paddingRight).toBe('60px')
+    rerender(<PinWidget pin={PIN_PAGE_2X1} block={[]} />)
+    expect(screen.getByRole('link').style.paddingRight).toBe('')
   })
 })
 

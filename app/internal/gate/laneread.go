@@ -60,7 +60,7 @@ func readTools() map[string]readTool {
 
 	return map[string]readTool{
 		toolCat: {flags: "n"}, toolHead: count, toolTail: count,
-		toolWc: {flags: "lwcm"}, toolNl: {long: []string{"-ba"}}, toolLs: {flags: "la1htrSRd"},
+		toolWc: {flags: "lwcm"}, toolNl: {long: []string{"-ba"}}, toolLs: {flags: "la1htrSRdT"},
 		toolGrep: grep, toolEgrep: grep, toolFgrep: grep,
 		cmdRg: {
 			flags: "nliFwvco", values: "mABCgte", long: []string{flagFiles, flagGlob + "="}, longValues: []string{flagGlob},

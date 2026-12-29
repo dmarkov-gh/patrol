@@ -7,7 +7,7 @@ import { director } from '../../live/director'
 import { BoardFixture } from '../../lib/store'
 import { shard } from './kit-page-test-kit'
 
-export const items = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-kit-item]')]
+const items = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>('[data-kit-item]')]
 export const item = (c: HTMLElement, name: string) => c.querySelector<HTMLElement>(`[data-kit-item="${name}"]`)
 
 export function kitMocks(): { readonly fetched: MockInstance<typeof fetch> } {

@@ -21,7 +21,7 @@
     "SETTINGS",
     "--strict-mcp-config",
     "--mcp-config",
-    "{\"mcpServers\":{\"browser\":{\"args\":[\"-c\",\"cd \\\"$TMPDIR\\\" \\u0026\\u0026 exec cmux browser repl mcp --session rollout-svc-stage-v1\"],\"command\":\"zsh\"}}}"
+    "{\"mcpServers\":{\"browser\":{\"args\":[\"-c\",\"cd \\\"$TMPDIR\\\" \\u0026\\u0026 exec 'ROOT/bin/patrol' cmux mcp --session rollout-svc-stage-v1\"],\"command\":\"zsh\"}}}"
   ],
   "cwd": "ROOT",
   "dropped": [

@@ -19,6 +19,10 @@ const messageHead = "Plan "
 var (
 	slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	bodyRe = regexp.MustCompile(`^` + messageHead + `([a-z0-9][a-z0-9-]*): `)
+
+	landedRe = regexp.MustCompile(`^` + messageHead + `[a-z0-9][a-z0-9-]*: item [^\n]*: landed\.\nPlan file: [^\n]*$`)
+	// failedRe tells a CheckFailed body whose check text ends like a landed one.
+	failedRe = regexp.MustCompile(`: check \d+ failed: `)
 )
 
 // Has tells whether ref names a plan of agent: its slug has a file in the agent's plans folder, no symlink on the way.
@@ -70,6 +74,9 @@ func Settled(it *tracker.PlanItem, to tracker.State, into int64) string {
 
 	return head(it) + what + "." + tail(it)
 }
+
+// Landed says body is what Settled words for a landed item.
+func Landed(body string) bool { return landedRe.MatchString(body) && !failedRe.MatchString(body) }
 
 // CheckFailed is the message to the owner of it that a check of it failed with text; followUp is the issue filed for it, 0
 // for none.

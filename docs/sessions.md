@@ -39,9 +39,9 @@ commands, `patrol run` the loop.
 - An item step's shared CLAUDE.md and rules go in the system prompt (`--append-system-prompt-file`, subagents too);
   its settings' `claudeMdExcludes` keeps Claude Code from loading them again. A review step's checkout files stay
   Claude Code's to load.
-- Each conversation patrol launches is a `launch` row; `scripts/patrol stats` sums what they took from their transcripts:
-  tokens, active minutes, model, and the subagents and experts each called. The row also holds what the launch asked for
-  (cwd, agent, model, effort, permission mode) and what its SessionStart reported; a mismatch at a start or resume is a
+- Each conversation patrol launches is a `launch` row; `scripts/patrol stats` sums what they took from their transcripts,
+  or from its log for a run that keeps none: tokens, active minutes, model, and the subagents and experts each called.
+  The row also holds what the launch asked for (cwd, agent, model, effort, permission mode) and what its SessionStart reported; a mismatch at a start or resume is a
   `patrol.error`, journaled once per field with its expected and actual value, not on each repeated start.
 - An agent chat runs its agent's area-run grants plus `agent act` and `chat done`; the coder's worktree and repos chats
   keep their own. One executor in patrol carries out a typed answer, from an area run's output, a mid-chat

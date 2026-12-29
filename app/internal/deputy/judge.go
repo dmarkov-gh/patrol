@@ -33,6 +33,7 @@ type Case struct {
 	Kind, Tree, Approver string
 	Level                int
 	Passed               bool // the review, design check and gate replay the change needs stand on it
+	Skipped              bool // an accept skipped the review and design check, so nothing says they saw the change
 	Offers               []Offer
 	Instructions         []string // the user's live instructions for the deputy
 	Data                 []Block
@@ -101,6 +102,11 @@ func (c *Case) Prompt() string {
 		b.WriteString("- the review, design check and gate replay this change needs have passed on it\n")
 	}
 
+	if c.Skipped {
+		b.WriteString("- an accept skipped the review and design check: they may never have run on this change. " +
+			"Check the whole change yourself against the card\n")
+	}
+
 	actions := make([]string, 0, len(c.Offers))
 	for k := range c.Offers {
 		actions = append(actions, c.Offers[k].Action)
@@ -140,6 +146,19 @@ const answerRules = `Your answer:
 - decides: ` + decidesYes + ` when the change alters who approves, answers or decides, what a session may do or how the user is
   told from a session; ` + DecidesNo + ` when it alters none of it; ` + ResultUnsure + ` when you cannot tell.`
 
+const landTask = `Judge whether the change lands. Do not repeat what the facts above say has passed. Weigh three things:
+- the findings still open: the ` + "`ask findings`, `findings` and `skipped findings`" + ` blocks. The last one is there
+  under the tap reason ` + "`accepted`" + `, when a round was skipped with these findings: judge each yourself.
+- what the change takes out, and whether the card or the request asks for it.
+- each line of ` + "`tap reasons`" + `.
+
+Pick the option that does ` + tracker.ActReply + ` only for a finding worth another round, about 300k tokens; it is offered
+once an issue. Else land it, or answer ` + ResultUnsure + `.
+The ` + "`other files`" + ` block lists the changed files the diff leaves out for its length, with their added and removed lines: answer
+` + ResultUnsure + ` when the verdict hangs on one.
+Read with care for ` + "`decides`" + ` a change under scripts/, tools/, app/internal/cli/ or app/internal/db/, of the Makefile or of
+app/internal/flow/decide.go: a quiet edit there can lift a refusal for agents.`
+
 // task is what an approver weighs on an ask of the kind.
 func task(kind string) string {
 	switch kind {
@@ -147,8 +166,7 @@ func task(kind string) string {
 		return "Judge the card: its cause is shown, its fix answers the issue, its scope is no wider, and what it asks is answered by " +
 			"the card or the user's instructions."
 	case flow.AskFinal:
-		return "Judge the change: the diff does what the card says and nothing else, and breaks no right, no data and no rule of the repo." +
-			" When there is a `shots` block, read each shot it names and judge the page on them."
+		return landTask
 	case flow.AskMockup:
 		return "Judge the mockup: read each shot the `shots` block names; it answers the card and fits the page around it."
 	case flow.AskCap:

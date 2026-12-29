@@ -320,41 +320,9 @@ func readsWrapper(cmd string, rest []string) bool {
 	})
 }
 
-// scriptPackage is the index in rest of a `./internal/patrol` PKG operand of scripts/withdrafts or scripts/onbase, -1
-// otherwise.
-func scriptPackage(cmd string, rest []string) int {
-	i := 0
-
-	switch cmd {
-	case "scripts/withdrafts":
-		for i < len(rest) && rest[i] == "--draft" {
-			i += 2
-		}
-	case "scripts/onbase":
-	default:
-		return -1
-	}
-
-	i++ // W precedes PKG
-
-	if i < len(rest) && rest[i] == "./internal/patrol" {
-		return i
-	}
-
-	return -1
-}
-
-// patrolPathArg is the index of the first patrol path in cmd's arguments, scriptPackage's operand aside, -1 for none.
-func patrolPathArg(cmd string, rest []string) int {
-	pkg := scriptPackage(cmd, rest)
-
-	for i, t := range rest {
-		if i != pkg && isPatrolPath(t) {
-			return i
-		}
-	}
-
-	return -1
+// patrolPathArg is the index of the first patrol path in a command's arguments, -1 for none.
+func patrolPathArg(rest []string) int {
+	return slices.IndexFunc(rest, isPatrolPath)
 }
 
 var urlSchemeRE = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*)://`)
@@ -371,7 +339,8 @@ func isURL(t string) bool {
 	return first == m[1]+":"
 }
 
-// isPatrolPath is a path word naming the binary; a URL, a `pages/patrol` or `features/patrol` directory and a word ending in `/` are not.
+// isPatrolPath is a path word naming the binary; a URL, a `pages/patrol`, `features/patrol` or `internal/patrol`
+// directory and a word ending in `/` are not.
 func isPatrolPath(t string) bool {
 	if t == unknownArg || isURL(t) || !strings.Contains(t, "/") || strings.HasSuffix(t, "/") {
 		return false
@@ -379,11 +348,13 @@ func isPatrolPath(t string) bool {
 
 	parent := path.Base(path.Dir(t))
 
-	return isPatrolName(path.Base(t)) && parent != "pages" && parent != "features"
+	return isPatrolName(path.Base(t)) && !slices.Contains([]string{"pages", "features", "internal"}, parent)
 }
 
 func isPatrolName(base string) bool {
 	pid, next := strings.CutPrefix(base, patrolNext)
+	sha, ofMain := strings.CutPrefix(base, BaseBinPrefix)
 
-	return slices.Contains([]string{patrolBin, patrolPrev, patrolPreview, patrolBase, patrolLanded}, base) || next && isDigits(pid)
+	return slices.Contains([]string{patrolBin, patrolPrev, patrolPreview, patrolBase, patrolLanded}, base) || next && isDigits(pid) ||
+		ofMain && sha != ""
 }

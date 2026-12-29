@@ -194,6 +194,10 @@ func TestLeaderCardsCarryHealth(t *testing.T) {
 	for _, q := range []string{
 		`INSERT INTO board_finding (leader, rule, subject, text, since) VALUES ('steward', 'all-wait', 'board', 'stuck', 7)`,
 		`INSERT INTO board_figure (leader, name, day, sum, n) VALUES ('steward', 'rounds', unixepoch() / 86400 * 86400, 6, 2)`,
+		`INSERT INTO issue_expect (item, title, filer, figure, label, was, target, days, landed, due)
+			VALUES (5, 'waits', 'user', 'rounds', 'rounds per item', '3.0', '2.0', 7, 1, 9)`,
+		`INSERT INTO issue_expect (item, title, filer, figure, label, was, target, days, landed, due, verdict, value, n, settled)
+			VALUES (4, 'gone', 'user', 'rounds', 'rounds per item', '4.0', '3.0', 7, 1, 8, 'met', '3.0', 12, 8)`,
 	} {
 		if _, err := p.db.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
@@ -206,8 +210,14 @@ func TestLeaderCardsCarryHealth(t *testing.T) {
 	}
 
 	want := &web.BoardHealth{
-		Figures:  []web.HealthFigure{{Name: "rounds", Label: "rounds per item"}},
+		Figures:  []web.HealthFigure{{Name: "rounds", Label: "rounds per item", Value: "3.0"}},
 		Findings: []web.HealthFinding{{Rule: "all-wait", Subject: "board", Text: "stuck", Since: 7}},
+		Expected: []tracker.Expected{
+			{Figure: "rounds", Label: "rounds per item", From: "4.0", To: "3.0", Days: 7, Item: 4, Title: "gone",
+				Filer: "user", Landed: 1, Due: 8, Verdict: tracker.GainMet, Value: "3.0", N: 12, Settled: 8, Gone: true},
+			{Figure: "rounds", Label: "rounds per item", From: "3.0", To: "2.0", Days: 7, Item: 5, Title: "waits",
+				Filer: "user", Landed: 1, Due: 9, Gone: true},
+		},
 	}
 	if len(d.Areas) != 2 || !reflect.DeepEqual(d.Areas[0].Health, want) || d.Areas[1].Health != nil {
 		t.Errorf("cards %+v, want the health on the steward's only", d.Areas)
@@ -250,6 +260,12 @@ func TestAreasStampMovesOnAgentMoves(t *testing.T) {
 	moves("the end of an agent job's run")
 	exec(`INSERT INTO job_run (id, job, owner, feature, started) VALUES (2, ?, 'patrol', 'f', 40)`, loops[0])
 	moves("a loop's start")
+	exec(`INSERT INTO issue_expect (item, title, filer, figure, label, was, target, days) VALUES (5, 'a', 'user', 'rounds', 'l', '3.0', '2.0', 7)`)
+	moves("an expectation")
+	exec(`UPDATE issue_expect SET landed = 1, due = 9`)
+	moves("its land")
+	exec(`UPDATE issue_expect SET verdict = 'met', settled = 9`)
+	moves("its verdict")
 
 	if _, err := p.areaRuns().Start(ctx, "keeper", area.KindDeep, "h", nil); err != nil {
 		t.Fatal(err)

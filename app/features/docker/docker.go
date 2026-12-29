@@ -113,6 +113,9 @@ func Declaration() sdk.Module {
 			{Key: KeyDisk, Routes: routes, Keeper: true, View: (*DockerDiskView)(nil)},
 			{Key: KeyPower, Routes: routes, Keeper: true, View: (*PowerView)(nil)},
 		},
+		Switches: []sdk.Switch{{Key: "docker-power", Doc: "Whether patrol starts docker when work needs it and stops it when idle",
+			Default: sdk.StateOff, Store: "patrol.db: power", Advised: true,
+			Values: sdk.Choices(CmdPower, "action", map[string]string{"feature": Name}, sdk.StateOn, sdk.StateOff)}},
 	}
 }
 
@@ -140,6 +143,8 @@ func (d *Docker) Module() sdk.Module {
 	}
 
 	m.Asleep = d.Asleep
+	m.Switches[0].IsSet = sdk.SetByRow(d.h, Name, `SELECT count(*) FROM power WHERE feature = ? AND by <> ''`, Name)
+	m.Switches[0].InEffect = sdk.StateByRow(d.h, Name, `SELECT count(*) FROM power WHERE feature = ? AND "on" = 1`, Name)
 
 	return m
 }

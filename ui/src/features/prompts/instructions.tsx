@@ -189,6 +189,7 @@ function Note({ id, mark }: { id: number; mark: InstructionMark }) {
         onChange={e => change(e.target.value)}
         maxLength={MAX_INSTRUCTION}
         aria-label={'Note for ' + mark.repo}
+        data-unsent={!!draft || undefined}
         title={can.reason}
         aria-describedby={!panel && draft ? hintId : undefined}
         onKeyDown={e => {
@@ -458,6 +459,7 @@ function Verdict({ w, onChange }: { w: InstructionRow; onChange: () => void }) {
             maxLength={MAX_INSTRUCTION}
             placeholder="Why not: the agent reads this"
             aria-label="Reason"
+            data-unsent={(!!reason.trim() && !held) || undefined}
             className={clsx(field, 'h-6 min-w-40 flex-1')}
           />
           <Cmd
@@ -1042,7 +1044,11 @@ export function InstructionForm({
     close(true)
   }
   const shell = (
-    <FormShell title={instruction ? 'Edit instruction #' + instruction.id : 'New instruction'} onClose={() => close()}>
+    <FormShell
+      title={instruction ? 'Edit instruction #' + instruction.id : 'New instruction'}
+      onClose={() => close()}
+      unsent={changed && !busy}
+    >
       <div className="flex max-w-[60rem] flex-col gap-2">
         <textarea
           value={text}

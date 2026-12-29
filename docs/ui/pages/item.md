@@ -18,6 +18,7 @@ The detail page of an issue (`#/issues/issue/ID`), a part (`#/task/KEY/part/ID`)
     has the Keep draft switch until the MR is marked ready, and Later beside Drop. A deferred part shows its ref and Resume, outside the your-move block.
   - Closed issue: no hero; its head's muted totals trigger is the cost line.
   - Issue: the Stuck box sits between the hero and the your-move block, saying whether the hold needs the user.
+  - Issue: an expected gain stands above the after-land checks, with its due or outcome, a closed issue's too.
   - Issue: while the deputy judges the open ask, the head has its chip (the hat alone under 480px), the stepper the hat
     in place of `?`, and the your-move block the deputy `judging this question`, its answers usable. While the ask waits
     for a run, the block says `<nick> <reason>`: after the age on the author line in Bridge, on its own line in Lookout.
@@ -74,3 +75,6 @@ The detail page of an issue (`#/issues/issue/ID`), a part (`#/task/KEY/part/ID`)
   Side by side (S, kept across visits) under the head, on a paired phone above Prev and Next, and View and Width
   pickers (V, W) across the row's sets. Side by side, a step shows each set once. Keys show in Bridge alone, and `?`
   lists them.
+- Under the question a Land ask of an issue that changes the page shows the design step's shots. Before and After, or
+  Mockup and Result, of one view and width stand side by side, captioned, under `view · width`: four such pairs, then
+  `Show N more`; the other shots follow. One muted line under them says why there is no pair, or how many views have none.

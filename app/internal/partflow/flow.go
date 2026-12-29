@@ -429,7 +429,7 @@ func CountProposals(list []*proposal.Proposal, i *tracker.Item) (open int, rejec
 }
 
 // Awaits says step waits on an MR or rollout event.
-func (*Flow) Awaits(step string) bool { return Awaited(step) }
+func (*Flow) Awaits(step string) bool { return flow.Awaited(step) }
 
 // SyncSettled says a sync's err leaves nothing to report.
 func (*Flow) SyncSettled(err error) bool { return SyncSettled(err) }

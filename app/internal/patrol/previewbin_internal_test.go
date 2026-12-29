@@ -3,9 +3,9 @@ package patrol
 import (
 	"errors"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -14,9 +14,26 @@ import (
 	"patrol/internal/testkit"
 )
 
-// baseStub stands for patrol's preview: it prints the URL of its last argument and serves until killed.
-const baseStub = "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"time\"\n)\n\nfunc main() {\n" +
-	"\t_ = root\n\tfmt.Println(\"http://\" + os.Args[len(os.Args)-1] + \"/patrol\")\n\ttime.Sleep(time.Hour)\n}\n"
+// baseStub stands for patrol's preview: it serves its last argument and prints the URL; while EXE.mute exists a request
+// ends it unanswered.
+const baseStub = "package main\n\nimport (\n\t\"fmt\"\n\t\"net\"\n\t\"net/http\"\n\t\"os\"\n)\n\nfunc main() {\n" +
+	"\t_ = root\n\taddr := os.Args[len(os.Args)-1]\n\tl, err := net.Listen(\"tcp\", addr)\n\tif err != nil {\n\t\tpanic(err)\n\t}\n" +
+	"\tfmt.Println(\"http://\" + addr + \"/patrol\")\n" +
+	"\tpanic(http.Serve(l, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {\n" +
+	"\t\tif _, err := os.Stat(os.Args[0] + \".mute\"); err == nil {\n\t\t\tos.Exit(0)\n\t\t}\n\t})))\n}\n"
+
+// freeAddr is a loopback address nothing listens on.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+
+	var lc net.ListenConfig
+
+	l, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	noErr(t, err)
+	noErr(t, l.Close())
+
+	return l.Addr().String()
+}
 
 func TestPagesServeMainFromTheLaneBase(t *testing.T) {
 	t.Parallel()
@@ -25,7 +42,10 @@ func TestPagesServeMainFromTheLaneBase(t *testing.T) {
 	ctx, root := t.Context(), p.paths.Root
 	p.buildRev = old
 	p.previews.SetPreviewTimes(time.Minute, testkit.Bound(time.Minute))
-	p.previews.SetPages("127.0.0.1", "", func(addr string, n int) string { return addr + ":" + strconv.Itoa(n) })
+
+	addr := freeAddr(t)
+
+	p.previews.SetPages("127.0.0.1", "", func(string, int) string { return addr })
 
 	putFile(t, filepath.Join(root, "app", "cmd", "patrol", "main.go"), baseStub)
 	treeGit(t, root, "commit", "-q", "-am", "ahead")
@@ -65,6 +85,20 @@ func TestPagesServeMainFromTheLaneBase(t *testing.T) {
 	if mockup != previewLines("", url, true) || !maps.Equal(pids, preview.LivePreviews(p.paths.Work)) {
 		t.Errorf("the mockup got %q, want the base page %q and no second one", mockup, url)
 	}
+
+	putFile(t, bin+".mute", "")
+
+	_, err = p.basePage(ctx, "i1")
+	noErr(t, err)
+
+	restarted := preview.LivePreviews(p.paths.Work)
+	if len(restarted) != 1 || maps.Equal(pids, restarted) {
+		t.Errorf("pages %v after %v went silent, want one new page", restarted, pids)
+	}
+
+	pids = restarted
+
+	noErr(t, os.Remove(bin+".mute"))
 
 	treeGit(t, root, "commit", "-q", "--allow-empty", "-m", "newer")
 	newer := treeGit(t, root, "rev-parse", "HEAD")

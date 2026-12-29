@@ -63,7 +63,7 @@ export function ProposalLine({ taskKey, p }: { taskKey: string; p: Proposal }) {
   )
 }
 
-export const namedMoveId = (taskKey: string) => MOVE_ANCHOR + '-' + taskKey
+const namedMoveId = (taskKey: string) => MOVE_ANCHOR + '-' + taskKey
 
 // What waits for the user on this task, in one block: the planner's question, the files its sessions proposed, then the gates
 // (a pending design, the parts' asks). `named` heads it with the task, for a page that lists several.

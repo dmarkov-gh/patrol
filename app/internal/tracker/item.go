@@ -167,6 +167,8 @@ type Item struct {
 	SHA        string     `json:"sha,omitempty"`
 	Move       string     `json:"move,omitempty"`
 	Closed     int64      `json:"closed,omitempty"`
+	CausedBy   int64      `json:"caused_by,omitempty"` // the issue that brought this bug
+	MissedBy   string     `json:"missed_by,omitempty"` // the check that missed it
 	Extra      Extra      `json:"extra,omitzero"`
 	Level      string     `json:"level,omitempty"`    // the queue level, "" the default
 	LevelBy    string     `json:"level_by,omitempty"` // who set Level: the user, an agent or a creator's proposal
@@ -640,8 +642,13 @@ func (t *txn) fileDeps(ctx context.Context, n *NewItem, filedDeps []int64) (int6
 		return 0, fmt.Errorf("file: %w", err)
 	}
 
-	return id, t.logTask(ctx, EventFiled, n.Origin, n.Task, id, map[string]any{keyKind: kind, keyCategory: n.Category, keyTitle: title,
+	err = t.logTask(ctx, EventFiled, n.Origin, n.Task, id, map[string]any{keyKind: kind, keyCategory: n.Category, keyTitle: title,
 		"parent": n.Parent})
+	if err != nil || n.Expect == nil {
+		return id, err
+	}
+
+	return id, t.setExpect(ctx, id, n.Expect)
 }
 
 // filedNames is the JSON of the two lists of names n is filed for.
@@ -716,7 +723,7 @@ const itemColumns = `id, created, updated, kind, category, origin, coalesce(pare
 	title, body, state, waiting_reason, waiting_ref, size, shape, files, attempt, coalesce(merged_into, 0), sha, move, closed,
 	author, head, base, reply_at, replies, verdict, auto, commented, unseen, ready, draft, pipeline, reviewer, described, skips,
 	level, level_by, run, verified_deps, approvals, main_red, flaky, filed_by, filed_step, gate_replay, from_phone,
-	replies_read, keep_draft, awaits_build, plan_ref`
+	replies_read, keep_draft, awaits_build, plan_ref, caused_by, missed_by`
 
 func scanItem(row interface{ Scan(dest ...any) error }) (Item, error) {
 	var (
@@ -731,7 +738,7 @@ func scanItem(row interface{ Scan(dest ...any) error }) (Item, error) {
 		&replies, &i.Extra.Verdict, &i.Extra.Auto, &i.Extra.Commented, &i.Extra.Unseen, &i.Extra.Ready, &i.Extra.Draft,
 		&i.Extra.Pipeline, &i.Extra.Reviewer, &i.Extra.Described, &skips, &i.Level, &i.LevelBy, &i.Run, &verified, &approvals,
 		&mainRed, &flaky, &i.FiledBy, &i.FiledStep, &gateReplay, &i.FromPhone, &i.Extra.RepliesRead,
-		&i.Extra.KeepDraft, &i.AwaitsBuild, &i.PlanRef)
+		&i.Extra.KeepDraft, &i.AwaitsBuild, &i.PlanRef, &i.CausedBy, &i.MissedBy)
 	if err != nil {
 		return i, err
 	}
@@ -997,6 +1004,10 @@ func (t *txn) writeState(ctx context.Context, id int64, actor string, kind Kind,
 
 	if cerr := t.closeOnMove(ctx, id, to, fresh == 1); cerr != nil {
 		return cerr
+	}
+
+	if eerr := t.moveExpect(ctx, id, to); eerr != nil {
+		return eerr
 	}
 
 	return t.log(ctx, EventState, actor, id, 0, map[string]any{keyFrom: from, keyTo: to, keyWaiting: w})
@@ -1284,6 +1295,10 @@ func (t *txn) merge(ctx context.Context, id, into int64, actor string) error {
 
 	if cerr := t.closeSettled(ctx, id, bus.ReasonItemSettled); cerr != nil {
 		return cerr
+	}
+
+	if eerr := t.mergeExpect(ctx, id, into); eerr != nil {
+		return eerr
 	}
 
 	return t.log(ctx, EventState, actor, id, 0, map[string]any{keyFrom: from, keyTo: StateMerged, "into": into})

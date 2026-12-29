@@ -118,13 +118,17 @@ func (p *Patrol) installStaged(ctx context.Context, bin string) error {
 	return replaceBinary(ctx, stagedBuild(bin), bin, nil)
 }
 
-// stageBuild puts the build at tmp at staged once it accepts the pending landed config.yml, else the live one.
+// stageBuild puts the build at tmp at staged once it accepts config.yml as the reload will write it, else the live one.
 func (p *Patrol) stageBuild(ctx context.Context, tmp, staged string) error {
-	_, pending, err := p.pendingConfig(ctx, tmp)
+	list, pending, err := p.pendingConfig(ctx, tmp)
 	if err != nil {
 		_ = os.Remove(tmp)
 
 		return err
+	}
+
+	if len(list) == 0 {
+		pending = nil
 	}
 
 	return replaceBinary(ctx, tmp, staged, pending)
@@ -250,7 +254,7 @@ func (p *Patrol) handOver(ctx context.Context, head string) error {
 	defer unlock()
 
 	if head != "" {
-		err := p.writePendingConfig(ctx, stagedBuild(bin))
+		err := p.writePendingConfig(ctx, stagedBuild(bin), p.settings.RecordBy(stagedBuild(bin)))
 		if err == nil {
 			err = p.installStaged(ctx, bin)
 		}

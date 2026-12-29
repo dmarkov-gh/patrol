@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -495,7 +497,7 @@ const (
 		"literal string; use a browser global in a function literal passed straight to `page.evaluate`"
 )
 
-var gotoOrigin = regexp.MustCompile(`^https?://[^/?#:@\\]+(:\d+)?([/?#]|$)`)
+var gotoOrigin = regexp.MustCompile(`^https?://(\[::1\]|[^/?#:@\\]+)(:\d+)?([/?#]|$)`)
 
 // declaredGlobal is the first, alphabetically, name the script declares that is a REPL global, or "".
 func declaredGlobal(d *declSet) string {
@@ -1638,9 +1640,9 @@ func judgeBracket(toks []jsTok, i int) string {
 	return ""
 }
 
-// JudgeLaneBrowser is JudgeTesterBrowser for an eval a coder runs on its lane's preview, the only origin it names:
+// JudgeLaneBrowser is JudgeTesterBrowser for an eval a coder runs on its lane's page at laneAddr, the only origin it names:
 // patrol's own page, by its ports in webPorts, is refused first, and so is any `tabs`, which would list the user's tabs.
-func JudgeLaneBrowser(code string, webPorts []int, lanePort int) Decision {
+func JudgeLaneBrowser(code string, webPorts []int, laneAddr string) Decision {
 	if ReachesWeb(code, webPorts) {
 		return Decision{Verdict: Deny, Reason: WebMsg}
 	}
@@ -1649,5 +1651,18 @@ func JudgeLaneBrowser(code string, webPorts []int, lanePort int) Decision {
 		return Decision{Verdict: Deny, Reason: "patrol policy: `tabs` is not allowed in a lane eval: it would list the user's tabs"}
 	}
 
-	return JudgeTesterBrowser(code, lanePort, lanePort)
+	host, portText, err := net.SplitHostPort(laneAddr)
+	port, perr := strconv.Atoi(portText)
+
+	if err != nil || perr != nil {
+		return Decision{Verdict: Deny, Reason: fmt.Sprintf("patrol policy: the lane's page address %q has no port", laneAddr)}
+	}
+
+	if host == "::1" { // the live page's host alone: patrol's page and the other lanes' previews are on 127.0.0.1
+		origin := "http://" + laneAddr
+
+		return judgeOrigins(code, origin, func(named, _ string) bool { return named == origin })
+	}
+
+	return JudgeTesterBrowser(code, port, port)
 }

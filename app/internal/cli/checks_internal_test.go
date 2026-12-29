@@ -76,7 +76,7 @@ func TestChecksWallTriggerFiles(t *testing.T) {
 			return item
 		}
 
-		groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
+		groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
 		if err = s.PutGroom(ctx, item, tracker.RoleLead, groom); err != nil {
 			t.Fatal(err)
 		}
@@ -222,7 +222,7 @@ func TestChecksTimesSteps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
+	groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
 	if err := s.PutGroom(ctx, item, tracker.RoleLead, groom); err != nil {
 		t.Fatal(err)
 	}

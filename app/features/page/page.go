@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"patrol/sdk"
@@ -84,6 +85,8 @@ type Cmux interface {
 type Page struct {
 	h  Host
 	cm Cmux
+	// focusOnLoad is set while a Bridge tab `bridge` opened still needs the keyboard once its page has loaded.
+	focusOnLoad atomic.Bool
 }
 
 // New is the module over h; it follows the workspace on screen through cm's events.
@@ -115,6 +118,8 @@ func Declaration() sdk.Module {
 				sdk.PageCommand(sdk.CmdProfileCapture),
 				sdk.PageCommand(CmdTextSize, sdk.Enum("size", sizeDefault, "large", "larger")),
 			}),
+		Switches: []sdk.Switch{{Key: CmdTextSize, Doc: "How large the page's text is", Default: sizeDefault, Store: "patrol.db: text_size",
+			Values: sdk.Choices(CmdTextSize, "size", nil, sizeDefault, "large", "larger")}},
 	}
 }
 
@@ -144,6 +149,7 @@ func (pg *Page) Module() sdk.Module {
 	}
 
 	m.Sections[0].Build = pg.textSize
+	m.Switches[0].IsSet = sdk.SetByRow(pg.h, Name, `SELECT count(*) FROM text_size`)
 
 	m.Reclaim[0].Held = func(ctx context.Context, now time.Time, keep time.Duration) (sdk.Held, error) {
 		files := pg.captures(now, keep)
@@ -239,12 +245,18 @@ func (pg *Page) bridge(ctx context.Context, route string) error {
 		link += "#/" + route
 	}
 
+	// Armed before the tab opens: its page may report while `BrowseOpening` still runs.
+	if !was {
+		pg.focusOnLoad.Store(true)
+	}
+
 	err := cmux.Select(ctx, ws)
 	if err == nil {
 		err = cmux.BrowseOpening(ctx, ws, link, pg.h.Web().KeyURL(link))
 	}
 
 	if err != nil {
+		pg.focusOnLoad.Store(false)
 		pg.setBridge(was, surface)
 
 		return err
@@ -350,6 +362,7 @@ func (pg *Page) panel(ctx context.Context, arg string) error {
 func (pg *Page) dock(ctx context.Context, route string, focus bool) error {
 	fromBridge := false
 
+	pg.focusOnLoad.Store(false)
 	pg.h.Board().View(func(b *page.Board) { fromBridge = b.BridgeTab })
 
 	if err := cmux.RightSidebar(ctx, "dock"); err != nil {
@@ -365,7 +378,7 @@ func (pg *Page) dock(ctx context.Context, route string, focus bool) error {
 		rekey = func(string) string { return pg.h.Web().KeyURL(open) }
 	}
 
-	// The Dock tab may have lost its cookie while hidden; a new one opens keyed below.
+	// The Dock tab may have lost its credential while hidden; a new one opens keyed below.
 	if fromBridge {
 		if err := cmux.RekeyDock(ctx, pg.h.Stderr(), pg.h.Workspace(), dash, rekey); err != nil {
 			fmt.Fprintln(pg.h.Stderr(), "patrol: rekey the Dock page:", err)
@@ -413,7 +426,7 @@ func (pg *Page) show(raw string) error {
 }
 
 // page records the route the page reports; it asks the page for nothing. A Bridge tab still without its surface id is
-// looked up: a new tab is listed under its URL only once it has loaded.
+// looked up: a new tab is listed under its URL only once it has loaded, and then gets the focus `bridge` left for it.
 func (pg *Page) page(ctx context.Context, raw string) error {
 	// The decoded route must pass ShowRoute.
 	route, err := url.PathUnescape(raw)
@@ -427,8 +440,17 @@ func (pg *Page) page(ctx context.Context, raw string) error {
 
 	pg.h.Board().View(func(b *page.Board) { unlisted = b.BridgeTab && b.BridgeSurface == "" })
 
-	if unlisted {
+	// An earlier report may have found no tab and cleared BridgeTab, so an armed focus looks it up too.
+	if unlisted || pg.focusOnLoad.Load() {
 		pg.checkBridge(ctx)
+	}
+
+	surface := ""
+
+	pg.h.Board().View(func(b *page.Board) { surface = b.BridgeSurface })
+
+	if surface != "" && pg.focusOnLoad.CompareAndSwap(true, false) {
+		return cmux.FocusSurface(ctx, pg.h.Workspace(), surface)
 	}
 
 	return nil

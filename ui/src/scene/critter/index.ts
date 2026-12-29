@@ -1,6 +1,6 @@
-export { byModel, CAST, coatOf, rigOf, type Rig } from './cast'
+export { byModel, CAST, coatOf, rigOf } from './cast'
 export { Critter, MemberHead } from './critter'
-export { BODIES, HEADS, poseOf, PoseTone, toneOfMood, type BodyId, type HeadId, type PoseIds } from './poses'
+export { BODIES, HEADS, poseOf, PoseTone, toneOfMood } from './poses'
 export {
   agentKind,
   askOf,
@@ -12,7 +12,6 @@ export {
   moodOf,
   reviewCritter,
   sessionCritter,
-  sessionKey,
   stepOf,
   type Mood,
   type Pose,

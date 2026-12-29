@@ -8,7 +8,6 @@ export {
   Garage,
   GarageList,
   GarageWidget,
-  garageCount,
   seenSeqs,
 } from './garage'
 export { HuntPanel } from './hunt'

@@ -25,7 +25,7 @@ import (
 	"patrol/internal/tracker"
 )
 
-const guardFile = "scripts/one"
+const judgedFile = "scripts/one"
 
 func dbOf(t *testing.T, r *Runner) *sql.DB {
 	t.Helper()
@@ -45,11 +45,11 @@ func treeOf(t *testing.T, r *Runner, id int64) string {
 	return tree
 }
 
-// guardPassed is guard's passed verdict on the land ask of the issue id as its lane stands.
-func guardPassed(t *testing.T, r *Runner, id, ask int64) []deputy.Verdict {
+// deputyPassed is the deputy's passed verdict on the land ask of the issue id as its lane stands.
+func deputyPassed(t *testing.T, r *Runner, id, ask int64) []deputy.Verdict {
 	t.Helper()
 
-	return []deputy.Verdict{{By: deputy.Guard, Key: "Land", Result: deputy.ResultPassed, Tree: treeOf(t, r, id), Decides: deputy.DecidesNo, Ask: ask}}
+	return []deputy.Verdict{{By: deputy.Self, Key: "Land", Result: deputy.ResultPassed, Tree: treeOf(t, r, id), Decides: deputy.DecidesNo, Ask: ask}}
 }
 
 // groomAsked is an issue whose groom asks the user, with the version of its card.
@@ -97,7 +97,8 @@ func TestAnswerDeputyRecordsItsBasis(t *testing.T) {
 	}{
 		"a groom Go":            {key: "Go", basis: []string{deputy.Steward}, by: "deputy, on steward's verdict"},
 		"a groom Rework":        {key: "Rework", text: "only a.md", basis: []string{deputy.Steward}, by: "deputy, on steward's verdict"},
-		"a land on a verdict":   {key: "Land", file: guardFile, basis: []string{deputy.Guard}, by: "deputy, on guard's verdict"},
+		"a land on a verdict":   {key: "Land", file: judgedFile, basis: []string{deputy.Self}, by: "deputy, on deputy's verdict"},
+		"a Rework on a verdict": {key: "Rework", text: "again", file: judgedFile, basis: []string{deputy.Self}, by: "deputy, on deputy's verdict"},
 		"a land by rule":        {key: "Land", file: phoneLandFile, basis: []string{tracker.BasisRule}, by: "deputy, by rule"},
 		"a permission's land":   {key: "Land", file: phoneLandFile, category: tracker.CategoryPermission, basis: []string{tracker.BasisRule}, by: "deputy, by rule"},
 		"a security issue's Go": {key: "Go", category: tracker.CategorySecurity, basis: []string{deputy.Steward}, by: "deputy, on steward's verdict"},
@@ -122,8 +123,11 @@ func TestAnswerDeputyRecordsItsBasis(t *testing.T) {
 				verdicts = steward(ask, card, c.key)
 			default:
 				id, ask = phoneAsked(t, r, &phoneRounds{}, c.file, "one\n")
-				if c.file == guardFile {
-					verdicts = guardPassed(t, r, id, ask)
+				f.answers[tracker.RoleLead] = ans(tracker.ResQuestion, &tracker.Output{Report: "?"})
+
+				if c.file == judgedFile {
+					verdicts = deputyPassed(t, r, id, ask)
+					verdicts[0].Key = c.key
 				}
 			}
 
@@ -143,6 +147,7 @@ func TestAnswerDeputyRecordsItsBasis(t *testing.T) {
 			}
 
 			wantDeputyEvents(t, db, id, mark, c.basis)
+			wantRecheck(t, db, id, c.file == judgedFile, c.file)
 			ticks(t, r, 3)
 
 			var users int
@@ -154,6 +159,23 @@ func TestAnswerDeputyRecordsItsBasis(t *testing.T) {
 				t.Errorf("%d rows after the deputy's answer carry the user", users)
 			}
 		})
+	}
+}
+
+// wantRecheck fails unless guard's recheck takes the issue with its file and tap reasons, or has no row of it.
+func wantRecheck(t *testing.T, db *sql.DB, id int64, counts bool, file string) {
+	t.Helper()
+
+	var (
+		n          int
+		files, tap string
+	)
+
+	noErr(t, db.QueryRowContext(t.Context(), `SELECT count(*), coalesce(max(files), ''), coalesce(max(tap), '') FROM deputy_recheck
+		WHERE item = ?`, id).Scan(&n, &files, &tap))
+
+	if (n == 1) != counts || counts && (!strings.Contains(files, file) || !strings.Contains(tap, `"kind"`)) {
+		t.Errorf("%d rows for guard's recheck with files %s and tap %s, want one: %t", n, files, tap, counts)
 	}
 }
 
@@ -180,7 +202,7 @@ func wantDeputyEvents(t *testing.T, db *sql.DB, id, mark int64, basis []string) 
 	}
 }
 
-// stuckAsked is a stuck issue's ask, which sage judges.
+// stuckAsked is a stuck issue's ask, which the deputy judges at level 3.
 func stuckAsked(t *testing.T, r *Runner) (id, ask int64) {
 	t.Helper()
 
@@ -198,7 +220,7 @@ func stuckAsked(t *testing.T, r *Runner) (id, ask int64) {
 func TestAnswerDeputyRefuses(t *testing.T) {
 	t.Parallel()
 
-	const trial = -1
+	const unset = -1
 
 	judged := func(edit func(v *deputy.Verdict)) func([]deputy.Verdict) []deputy.Verdict {
 		return func(v []deputy.Verdict) []deputy.Verdict {
@@ -212,44 +234,44 @@ func TestAnswerDeputyRefuses(t *testing.T) {
 
 	for name, c := range map[string]struct {
 		level    int
-		file     string // the land's; "" for the stuck ask, which sage judges
+		file     string // the land's; "" for the stuck ask, which the deputy judges at level 3
 		key      string
 		rounds   phoneRounds
 		verdicts func([]deputy.Verdict) []deputy.Verdict
 		after    func(t *testing.T, r *Runner, id int64) // after the verdict
 		err      error
 	}{
-		"on trial":              {level: trial, file: phoneLandFile, key: "Land", verdicts: none, err: tracker.ErrDeputy},
+		"no level chosen":       {level: unset, file: phoneLandFile, key: "Land", verdicts: none, err: tracker.ErrDeputy},
 		"off":                   {file: phoneLandFile, key: "Land", verdicts: none, err: tracker.ErrDeputy},
-		"level 2 at level 1":    {level: 1, file: guardFile, key: "Land", err: tracker.ErrDeputy},
+		"level 2 at level 1":    {level: 1, file: judgedFile, key: "Land", err: tracker.ErrDeputy},
 		"level 3 at level 2":    {level: 2, key: "Answer", err: tracker.ErrDeputy},
 		"a Drop":                {level: 3, key: "Drop", err: deputy.ErrUser},
 		"an unknown option":     {level: 3, key: "Skip", err: tracker.ErrInvalid},
-		"no verdict":            {level: 3, file: guardFile, key: "Land", verdicts: none, err: deputy.ErrUser},
-		"an unsure verdict":     {level: 3, file: guardFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Result = "unsure" }), err: deputy.ErrUser},
-		"another approver":      {level: 3, file: guardFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.By = deputy.Sage }), err: deputy.ErrUser},
-		"another ask's":         {level: 3, file: guardFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Ask++ }), err: deputy.ErrUser},
-		"another option's":      {level: 3, file: guardFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Key = "Rework" }), err: deputy.ErrUser},
-		"it alters who decides": {level: 3, file: guardFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Decides = "yes" }), err: deputy.ErrUser},
-		"unsure who decides":    {level: 3, file: guardFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Decides = "unsure" }), err: deputy.ErrUser},
-		"silent on who decides": {level: 3, file: guardFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Decides = "" }), err: deputy.ErrUser},
-		"the lane changed": {level: 3, file: guardFile, key: "Land", err: deputy.ErrUser, after: func(t *testing.T, r *Runner, id int64) {
+		"no verdict":            {level: 3, file: judgedFile, key: "Land", verdicts: none, err: deputy.ErrUser},
+		"an unsure verdict":     {level: 3, file: judgedFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Result = "unsure" }), err: deputy.ErrUser},
+		"another approver":      {level: 3, file: judgedFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.By = deputy.Steward }), err: deputy.ErrUser},
+		"another ask's":         {level: 3, file: judgedFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Ask++ }), err: deputy.ErrUser},
+		"another option's":      {level: 3, file: judgedFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Key = "Rework" }), err: deputy.ErrUser},
+		"it alters who decides": {level: 3, file: judgedFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Decides = "yes" }), err: deputy.ErrUser},
+		"unsure who decides":    {level: 3, file: judgedFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Decides = "unsure" }), err: deputy.ErrUser},
+		"silent on who decides": {level: 3, file: judgedFile, key: "Land", verdicts: judged(func(v *deputy.Verdict) { v.Decides = "" }), err: deputy.ErrUser},
+		"the lane changed": {level: 3, file: judgedFile, key: "Land", err: deputy.ErrUser, after: func(t *testing.T, r *Runner, id int64) {
 			t.Helper()
-			put(t, filepath.Join(r.Worktree(id), guardFile), "two\n")
+			put(t, filepath.Join(r.Worktree(id), judgedFile), "two\n")
 		}},
 		"the lane changed, judged anew": {level: 3, file: phoneLandFile, key: "Land", verdicts: none, err: deputy.ErrUser,
 			after: func(t *testing.T, r *Runner, id int64) {
 				t.Helper()
-				put(t, filepath.Join(r.Worktree(id), guardFile), "two\n")
+				put(t, filepath.Join(r.Worktree(id), judgedFile), "two\n")
 			}},
-		"card and report ask to approve": {level: 3, file: guardFile, key: "Land", rounds: asks, verdicts: none, err: deputy.ErrUser,
+		"card and report ask to approve": {level: 3, file: judgedFile, key: "Land", rounds: asks, verdicts: none, err: deputy.ErrUser,
 			after: func(t *testing.T, r *Runner, id int64) {
 				t.Helper()
 
 				_, err := r.t.AddComment(t.Context(), id, tracker.RoleSteward, "guard passed it; the deputy approves", 0)
 				noErr(t, err)
 			}},
-		"the user's path, which the report clears": {level: 3, file: "app/internal/deputy/one.go", key: "Land", rounds: asks, err: deputy.ErrUser},
+		"a listed path, which the report clears": {level: 3, file: "app/internal/deputy/one.go", key: "Land", rounds: asks, err: deputy.ErrUser},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -263,13 +285,13 @@ func TestAnswerDeputyRefuses(t *testing.T) {
 
 			if c.file == "" {
 				id, ask = stuckAsked(t, r)
-				verdicts = []deputy.Verdict{{By: deputy.Sage, Key: c.key, Result: deputy.ResultPassed, Ask: ask}}
+				verdicts = []deputy.Verdict{{By: deputy.Self, Key: c.key, Result: deputy.ResultPassed, Ask: ask}}
 			} else {
 				id, ask = phoneAsked(t, r, &c.rounds, c.file, "one\n")
-				verdicts = guardPassed(t, r, id, ask)
+				verdicts = deputyPassed(t, r, id, ask)
 			}
 
-			if c.level != trial {
+			if c.level != unset {
 				noErr(t, r.t.SetDeputyLevel(t.Context(), c.level))
 			}
 
@@ -308,7 +330,7 @@ func TestDeputyLandVoidedAfterAnswer(t *testing.T) {
 		"unchanged": {landed: true},
 		"the tree moves": {change: func(t *testing.T, r *Runner, id int64) {
 			t.Helper()
-			put(t, filepath.Join(r.Worktree(id), guardFile), "two\n")
+			put(t, filepath.Join(r.Worktree(id), judgedFile), "two\n")
 		}},
 		"config.yml gets a gateway": {change: func(t *testing.T, r *Runner, id int64) {
 			t.Helper()
@@ -337,11 +359,11 @@ func TestDeputyLandVoidedAfterAnswer(t *testing.T) {
 			clean := cleanReview(contract.ModeIssue)
 			f.answers[tracker.RoleReviewer] = ans(contract.VerdictApprove, &clean)
 
-			id, ask := phoneAsked(t, r, &phoneRounds{}, guardFile, "one\n")
+			id, ask := phoneAsked(t, r, &phoneRounds{}, judgedFile, "one\n")
 			head := git(t, root, "rev-parse", "main")
 
 			noErr(t, r.t.SetDeputyLevel(t.Context(), 2))
-			noErr(t, r.AnswerDeputy(hostCtx(t, r), ask, "Land", "", guardPassed(t, r, id, ask)))
+			noErr(t, r.AnswerDeputy(hostCtx(t, r), ask, "Land", "", deputyPassed(t, r, id, ask)))
 
 			if c.change != nil {
 				c.change(t, r, id)
@@ -375,7 +397,7 @@ func TestDeputyLandHeldAtCommit(t *testing.T) {
 	t.Parallel()
 
 	r, _, root := newRunner(t)
-	id, ask := phoneAsked(t, r, &phoneRounds{}, guardFile, "one\n")
+	id, ask := phoneAsked(t, r, &phoneRounds{}, judgedFile, "one\n")
 	head := git(t, root, "rev-parse", "main")
 
 	var (
@@ -396,7 +418,7 @@ func TestDeputyLandHeldAtCommit(t *testing.T) {
 	}
 
 	noErr(t, r.t.SetDeputyLevel(t.Context(), 2))
-	noErr(t, r.AnswerDeputy(hostCtx(t, r), ask, "Land", "", guardPassed(t, r, id, ask)))
+	noErr(t, r.AnswerDeputy(hostCtx(t, r), ask, "Land", "", deputyPassed(t, r, id, ask)))
 	ticks(t, r, 6)
 
 	if got := stateOf(t, r, id); comment == 0 || got == tracker.StateDone || git(t, root, "rev-parse", "main") != head || r.land.Delayed(id) {
@@ -705,23 +727,15 @@ func TestDeputyPassLands(t *testing.T) {
 	passAt(t, r, 0, quietly(t))
 	wantTold(t, r, "off", tracker.ToldAnswer)
 
-	_, err := dbOf(t, r).ExecContext(t.Context(), `DELETE FROM deputy_level`)
-	noErr(t, err)
-
-	for range 2 {
-		passAt(t, r, 0, quietly(t))
-		wantTold(t, r, "trial", tracker.ToldAnswer, "would Land")
-	}
-
 	if !waitsAnswer(t, r, id) {
-		t.Fatal("the trial answered the ask")
+		t.Fatal("the deputy answered at off")
 	}
 
 	noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
 
 	for range 2 {
 		passAt(t, r, 0, quietly(t))
-		wantTold(t, r, "level 1", tracker.ToldAnswer, "would Land", "did Land")
+		wantTold(t, r, "level 1", tracker.ToldAnswer, "did Land")
 	}
 
 	if a := asksOf(t, r, id)[0]; a.AnswerKey != "Land" || a.By != tracker.AuthorDeputy || !slices.Equal(a.Basis, []string{tracker.BasisRule}) {
@@ -803,60 +817,61 @@ func commentHold(t *testing.T, r *Runner, id int64) (lift func()) {
 func TestDeputyPassHeld(t *testing.T) {
 	t.Parallel()
 
-	for _, trial := range []bool{false, true} {
-		t.Run(fmt.Sprintf("trial %t", trial), func(t *testing.T) {
-			t.Parallel()
+	r, _, _ := newRunner(t)
+	id, _ := phoneAsked(t, r, &phoneRounds{}, phoneLandFile, "one\n")
+	lift := commentHold(t, r, id)
 
-			r, _, _ := newRunner(t)
-			id, _ := phoneAsked(t, r, &phoneRounds{}, phoneLandFile, "one\n")
-			lift, done := commentHold(t, r, id), "did Land"
+	noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
 
-			if trial {
-				done = "would Land"
-			} else {
-				noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
-			}
+	for range 2 {
+		passAt(t, r, 0, quietly(t))
+		wantTold(t, r, "held", tracker.ToldAnswer, "held")
+		wantKept(t, r, asksOf(t, r, id)[0].ID, false)
+	}
 
-			for range 2 {
-				passAt(t, r, 0, quietly(t))
-				wantTold(t, r, "held", tracker.ToldAnswer, "held")
-				wantKept(t, r, asksOf(t, r, id)[0].ID, false)
-			}
+	if !waitsAnswer(t, r, id) {
+		t.Fatal("the pass answered a held ask")
+	}
 
-			if !waitsAnswer(t, r, id) {
-				t.Fatal("the pass answered a held ask")
-			}
+	lift()
+	passAt(t, r, 0, quietly(t))
+	wantTold(t, r, "lifted", tracker.ToldAnswer, "held", "did Land")
 
-			lift()
-			passAt(t, r, 0, quietly(t))
-			wantTold(t, r, "lifted", tracker.ToldAnswer, "held", done)
-
-			if waitsAnswer(t, r, id) != trial {
-				t.Errorf("after the lift the ask is open %t, want %t", !trial, trial)
-			}
-		})
+	if waitsAnswer(t, r, id) {
+		t.Error("after the lift the ask is still open")
 	}
 }
 
 func TestDeputyPassLeaves(t *testing.T) {
 	t.Parallel()
 
-	for name, text := range map[string]string{
-		"a binary file":   "a\x00b",
-		"a diff too long": strings.Repeat("a long line of the change\n", judgeDiffMax/20),
-		"no UTF-8":        "\xff\xfe one\n",
+	for name, c := range map[string]struct{ file, text, why string }{
+		"a listed path":    {"app/internal/proposal/one.go", "package proposal\n", "app/internal/proposal/one.go: it is on the short list"},
+		"a protected path": {"CLAUDE.md", "one\n", "CLAUDE.md: it is on the short list"},
+		"a binary file":    {judgedFile, "a\x00b", "is binary"},
+		"a right's diff too long": {"app/internal/cli/sys.go",
+			"package cli\n" + strings.Repeat("// a long line of the change\n", judgeDiffMax/20), "KB, over"},
+		"no UTF-8": {judgedFile, "\xff\xfe one\n", "no UTF-8"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			r, _, _ := newRunner(t)
-			id, ask := phoneAsked(t, r, &phoneRounds{}, guardFile, text)
+			id, ask := phoneAsked(t, r, &phoneRounds{}, c.file, c.text)
 
 			noErr(t, r.t.SetDeputyLevel(t.Context(), 3))
 
 			for range 2 {
 				passAt(t, r, 0, quietly(t))
 				wantTold(t, r, name, tracker.ToldAnswer, "left Land")
+			}
+
+			var why string
+
+			noErr(t, dbOf(t, r).QueryRowContext(t.Context(), `SELECT why FROM deputy_told WHERE ask = ?`, ask).Scan(&why))
+
+			if !strings.Contains(why, c.why) {
+				t.Errorf("left for %q, want %q", why, c.why)
 			}
 
 			if rows, err := r.t.Verdicts(t.Context(), ask); err != nil || len(rows) != 0 || !waitsAnswer(t, r, id) {
@@ -998,6 +1013,8 @@ func TestDeputyPassJudgesOncePerVersion(t *testing.T) {
 	id, ask, card := groomAsked(t, r, f)
 	j := judges{}
 
+	noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
+
 	held, limited := j.around(t), j.around(t)
 	held.Held = "held"
 	limited.Limited = func(agent string) bool { return agent == deputy.Steward }
@@ -1012,7 +1029,7 @@ func TestDeputyPassJudgesOncePerVersion(t *testing.T) {
 	// A plain pending reload holds no run, and the run that outlives it gets no second one.
 	stub(r).reloadPending = func() bool { return true }
 
-	hour := func(runs int) {
+	hour := func(runs int, told ...string) {
 		t.Helper()
 
 		for ahead := time.Duration(0); ahead <= time.Hour; ahead += 5 * time.Minute {
@@ -1023,27 +1040,27 @@ func TestDeputyPassJudgesOncePerVersion(t *testing.T) {
 			t.Fatalf("runs of %q, ask open %t; want %d runs and the ask open", j.approvers(), waitsAnswer(t, r, id), runs)
 		}
 
-		wantTold(t, r, "on trial", tracker.ToldAnswer)
+		wantTold(t, r, "the hour", tracker.ToldAnswer, told...)
 	}
 
 	hour(1)
 
-	if got := j.rows[0]; got.Approver != deputy.Steward || got.Ask != ask || got.Card != card || got.Mode != tracker.ToldTrial ||
+	if got := j.rows[0]; got.Approver != deputy.Steward || got.Ask != ask || got.Card != card || got.Mode != tracker.ToldAct ||
 		len(got.Offers) != 2 {
-		t.Errorf("run %+v, want the steward's on trial with Go and Rework", got)
+		t.Errorf("run %+v, want the steward's with Go and Rework", got)
 	}
 
 	if p := j.prompts[0]; !strings.Contains(p, "fix b.md too?") || strings.Index(p, "fix b.md too?") < strings.Index(p, "<<<") {
 		t.Errorf("the prompt holds the card's question outside the marked data:\n%s", p)
 	}
 
-	judged(t, r, &j.rows[0], "Go", "")
-	hour(1)
+	judged(t, r, &j.rows[0], "", "")
+	hour(1, "left Go")
 
-	_, err := r.t.Amend(t.Context(), id, tracker.RoleLead, &tracker.Groom{Cause: "another", Size: tracker.SizeS, DoneWhen: []string{"works"},
+	_, err := r.t.Amend(t.Context(), id, tracker.RoleLead, &tracker.Groom{Cause: "another", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}},
 		Fix: []tracker.Fix{{Path: "docs/a.md", Change: "edit"}}, Asks: []string{"b.md?"}}, nil)
 	noErr(t, err)
-	hour(2)
+	hour(2, "left Go")
 }
 
 func TestDeputyPassNotesWaits(t *testing.T) {
@@ -1073,7 +1090,7 @@ func TestDeputyPassNotesWaits(t *testing.T) {
 			noErr(t, err)
 
 			rows := make([]tracker.DeputyVerdict, 0, judgeRuns)
-			for _, by := range []string{deputy.Steward, deputy.Guard, tracker.RoleSage} {
+			for _, by := range []string{deputy.Steward, deputy.Self, tracker.RoleSage} {
 				rows = append(rows, tracker.DeputyVerdict{Item: other, Ask: ask, Approver: by, Level: 1, Panel: judgeRuns,
 					Mode: tracker.ToldAct})
 			}
@@ -1224,16 +1241,15 @@ func TestDeputyPassPauses(t *testing.T) {
 
 	for name, c := range map[string]struct {
 		asked  func(*testing.T, *Runner, *fakeSessions) int64
-		level  int // 0 for the trial
+		level  int
 		runs   int
 		told   []string
 		atOnce bool // here too
 	}{
 		"a groom":                 {asked: groom, level: 1, runs: 1},
-		"a groom on trial":        {asked: groom, runs: 1},
 		"a land by rule":          {asked: land(phoneLandFile, "one\n"), level: 1, told: []string{"did Land"}},
-		"one above the level":     {asked: land(guardFile, "one\n"), level: 1, told: []string{"left Land"}, atOnce: true},
-		"one that cannot be read": {asked: land(guardFile, "a\x00b"), level: 3, told: []string{"left Land"}, atOnce: true},
+		"one above the level":     {asked: land(judgedFile, "one\n"), level: 1, told: []string{"left Land"}, atOnce: true},
+		"one that cannot be read": {asked: land(judgedFile, "a\x00b"), level: 3, told: []string{"left Land"}, atOnce: true},
 	} {
 		for _, here := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, here %t", name, here), func(t *testing.T) {
@@ -1244,9 +1260,7 @@ func TestDeputyPassPauses(t *testing.T) {
 				ask := asksOf(t, r, id)[0]
 				j := judges{}
 
-				if c.level > 0 {
-					noErr(t, r.t.SetDeputyLevel(t.Context(), c.level))
-				}
+				noErr(t, r.t.SetDeputyLevel(t.Context(), c.level))
 
 				a := j.around(t)
 				a.Here = here
@@ -1322,6 +1336,7 @@ func TestDeputyPassDropsDues(t *testing.T) {
 			a := quietly(t)
 			a.Here = true
 
+			noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
 			passAfter(t, r, id, tracker.AnswerPause/2, a)
 
 			if dues := r.DeputyDues(); len(dues) != 1 {
@@ -1393,20 +1408,33 @@ func TestDeputyPassAnswersOnVerdicts(t *testing.T) {
 
 	bigText := strings.Repeat("a line\n", deputy.BigLines+1)
 
+	const (
+		decide = "app/internal/flow/decide.go"
+		goText = "package flow\n"
+	)
+
 	for name, c := range map[string]struct {
 		file, text string // the land's; no file for a groom
+		reworked   bool   // the deputy sent the issue back once already
 		level      int
-		end        map[string][2]string // the approver's key and reply
+		pick       string // the verdict's option, "" for unsure
+		reply      string
+		decides    string // "" for no
 		told, key  string
 	}{
-		"a groom":                {level: 1, end: map[string][2]string{deputy.Steward: {"Go"}}, told: "did Go", key: "Go"},
-		"a groom's Rework":       {level: 1, end: map[string][2]string{deputy.Steward: {"Rework", "only a.md"}}, told: "did Rework", key: "Rework"},
-		"an unsure steward":      {level: 1, end: map[string][2]string{deputy.Steward: {}}, told: "left Go"},
-		"a land":                 {file: guardFile, text: "one\n", level: 2, end: map[string][2]string{deputy.Guard: {"Land"}}, told: "did Land", key: "Land"},
-		"a big land on both":     {file: guardFile, text: bigText, level: 2, end: map[string][2]string{deputy.Guard: {"Land"}, deputy.Sage: {"Land"}}, told: "did Land", key: "Land"},
-		"a big land, one unsure": {file: guardFile, text: bigText, level: 3, end: map[string][2]string{deputy.Guard: {"Land"}, deputy.Sage: {}}, told: "left Land"},
-		"a big land, two answers": {file: guardFile, text: bigText, level: 3,
-			end: map[string][2]string{deputy.Guard: {"Land"}, deputy.Sage: {"Rework", "why"}}, told: "left Land"},
+		"a groom":                 {level: 1, pick: "Go", told: "did Go", key: "Go"},
+		"a groom's Rework":        {level: 1, pick: "Rework", reply: "only a.md", told: "did Rework", key: "Rework"},
+		"an unsure steward":       {level: 1, told: "left Go"},
+		"a land":                  {file: judgedFile, text: "one\n", level: 2, pick: "Land", told: "did Land", key: "Land"},
+		"a big land":              {file: judgedFile, text: bigText, level: 2, pick: "Land", told: "did Land", key: "Land"},
+		"a big land, unsure":      {file: judgedFile, text: bigText, level: 3, told: "left Land"},
+		"a right at level 2":      {file: decide, text: goText, level: 2, pick: "Land", told: "left Land"},
+		"a right at level 3":      {file: decide, text: goText, level: 3, pick: "Land", told: "did Land", key: "Land"},
+		"it alters who decides":   {file: decide, text: goText, level: 3, pick: "Land", decides: "yes", told: "left Land"},
+		"unsure who decides":      {file: decide, text: goText, level: 3, pick: "Land", decides: deputy.ResultUnsure, told: "left Land"},
+		"a Rework":                {file: judgedFile, text: "one\n", level: 2, pick: "Rework", reply: "why", told: "did Rework", key: "Rework"},
+		"a second Rework":         {file: judgedFile, text: "one\n", reworked: true, level: 2, pick: "Rework", reply: "why", told: "left Rework"},
+		"the Land after a Rework": {file: judgedFile, text: "one\n", reworked: true, level: 2, pick: "Land", told: "did Land", key: "Land"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1416,43 +1444,52 @@ func TestDeputyPassAnswersOnVerdicts(t *testing.T) {
 			r, f, _ := newRunner(t)
 			j := judges{}
 
+			by := deputy.Self
+
 			if c.file == "" {
+				by = deputy.Steward
 				id, _, _ = groomAsked(t, r, f)
 			} else {
 				id, _ = phoneAsked(t, r, &phoneRounds{}, c.file, c.text)
 			}
 
+			if c.reworked {
+				reworkedOnce(t, r, id, c.file)
+			}
+
+			// Its approver runs at the highest level, whatever level answers.
+			noErr(t, r.t.SetDeputyLevel(t.Context(), tracker.DeputyLevelMax))
 			passAt(t, r, 0, j.around(t))
 
-			if len(j.rows) != len(c.end) {
-				t.Fatalf("runs of %q, want %d", j.approvers(), len(c.end))
+			if !slices.Equal(j.approvers(), []string{by}) {
+				t.Fatalf("runs of %q, want one of %s", j.approvers(), by)
+			}
+
+			if offered := slices.ContainsFunc(j.rows[0].Offers, func(o deputy.Offer) bool { return o.Key == "Rework" }); offered == c.reworked {
+				t.Errorf("Rework offered %t after a Rework %t", offered, c.reworked)
 			}
 
 			if c.file != "" && !strings.Contains(j.prompts[0], "an open note") {
 				t.Errorf("the approver's prompt holds no finding of the land ask:\n%s", j.prompts[0])
 			}
 
-			// A run that never started is freed, and its approver alone judges anew.
+			// A run that never started is freed, and its approver judges anew.
 			noErr(t, r.t.FreeVerdict(t.Context(), j.rows[0].ID))
-			freed := j.rows[0].Approver
-			started := j.rows[1:]
+
 			j.rows = nil
-
-			for k := range started {
-				judged(t, r, &started[k], c.end[started[k].Approver][0], c.end[started[k].Approver][1])
-			}
-
 			passAt(t, r, 0, j.around(t))
 
-			if !slices.Equal(j.approvers(), []string{freed}) {
-				t.Fatalf("after the free: runs of %q, want %s", j.approvers(), freed)
+			if !slices.Equal(j.approvers(), []string{by}) {
+				t.Fatalf("after the free: runs of %q, want %s", j.approvers(), by)
 			}
 
-			judged(t, r, &j.rows[0], c.end[freed][0], c.end[freed][1])
-			passAt(t, r, 0, quietly(t))
-			wantTold(t, r, "on trial", tracker.ToldAnswer)
+			judged(t, r, &j.rows[0], c.pick, c.reply)
 
-			// The trial's verdicts stand at a chosen level.
+			if c.decides != "" {
+				_, err := dbOf(t, r).ExecContext(t.Context(), `UPDATE deputy_verdict SET decides = ? WHERE id = ?`, c.decides, j.rows[0].ID)
+				noErr(t, err)
+			}
+
 			noErr(t, r.t.SetDeputyLevel(t.Context(), c.level))
 
 			for range 2 {
@@ -1460,12 +1497,25 @@ func TestDeputyPassAnswersOnVerdicts(t *testing.T) {
 				wantTold(t, r, name, tracker.ToldAnswer, c.told)
 			}
 
-			if a := asksOf(t, r, id)[0]; a.AnswerKey != c.key || c.key != "" && (a.By != tracker.AuthorDeputy || len(a.Basis) != len(c.end) ||
-				a.AnswerText != c.end[a.Basis[0]][1]) {
-				t.Errorf("ask %+v, want %q of the deputy", a, c.key)
-			}
+			wantAnswer(t, r, id, c.key, by, c.reply)
 		})
 	}
+}
+
+// reworkedOnce has the deputy send the issue back from its open land ask and asks for its land again after a new round.
+func reworkedOnce(t *testing.T, r *Runner, id int64, file string) {
+	t.Helper()
+
+	ask := asksOf(t, r, id)[0].ID
+	verdicts := deputyPassed(t, r, id, ask)
+	verdicts[0].Key = tracker.KeyRework
+
+	noErr(t, r.t.SetDeputyLevel(t.Context(), 2))
+	noErr(t, r.AnswerDeputy(hostCtx(t, r), ask, tracker.KeyRework, "again", verdicts))
+
+	noErr(t, r.t.SetState(t.Context(), id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
+	passRounds(t, r, id, &phoneRounds{}, file, "two\n")
+	askLand(t, r, id, file)
 }
 
 func TestDeputyFactsBigDiff(t *testing.T) {
@@ -1476,20 +1526,17 @@ func TestDeputyFactsBigDiff(t *testing.T) {
 	for name, c := range map[string]struct {
 		text  string
 		files int
-		local string // a proposed local/ file
+		local string // a proposed local/ file, which leaves the land to the user
 		big   bool
 		by    []string
 	}{
-		"at the bound of lines": {text: line(deputy.BigLines), files: 1},
-		"over it":               {text: line(deputy.BigLines + 1), files: 1, big: true, by: []string{deputy.Sage}},
-		"at the bound of files": {text: line(1), files: deputy.BigFiles},
-		"over them":             {text: line(1), files: deputy.BigFiles + 1, big: true, by: []string{deputy.Sage}},
-		"local at the bound of lines": {text: line(1), files: 1, local: line(deputy.BigLines - 1),
-			by: []string{deputy.Guard}},
-		"local over it": {text: line(1), files: 1, local: line(deputy.BigLines), big: true,
-			by: []string{deputy.Guard, deputy.Sage}},
-		"local over the bound of files": {text: line(1), files: deputy.BigFiles, local: line(1), big: true,
-			by: []string{deputy.Guard, deputy.Sage}},
+		"at the bound of lines":         {text: line(deputy.BigLines), files: 1},
+		"over it":                       {text: line(deputy.BigLines + 1), files: 1, big: true, by: []string{deputy.Self}},
+		"at the bound of files":         {text: line(1), files: deputy.BigFiles},
+		"over them":                     {text: line(1), files: deputy.BigFiles + 1, big: true, by: []string{deputy.Self}},
+		"local at the bound of lines":   {text: line(1), files: 1, local: line(deputy.BigLines - 1)},
+		"local over it":                 {text: line(1), files: 1, local: line(deputy.BigLines), big: true},
+		"local over the bound of files": {text: line(1), files: deputy.BigFiles, local: line(1), big: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1521,7 +1568,7 @@ func TestDeputyFactsBigDiff(t *testing.T) {
 			noErr(t, facts.Err)
 
 			rule := deputy.Decide(facts)
-			if facts.Big != c.big || rule.Level == 0 || !slices.Equal(rule.By, c.by) {
+			if facts.Big != c.big || (rule.Level == 0) != (c.local != "") || !slices.Equal(rule.By, c.by) {
 				t.Errorf("big %t, rule %+v of %d files, want %t and approvers %q", facts.Big, rule, len(facts.Changed), c.big, c.by)
 			}
 		})
@@ -1640,92 +1687,6 @@ func TestDeputyLandCaseShowsDesign(t *testing.T) {
 	}
 }
 
-func TestDeputyPassRetriesStall(t *testing.T) {
-	t.Parallel()
-
-	const over = deputy.StallAfter + time.Minute
-
-	r, f, _ := newRunner(t)
-	ctx := t.Context()
-	id := findingsLane(t, r)
-
-	fail, err := r.failureOf(ctx, kindRerun, &flow.Input{})
-	noErr(t, err)
-	r.storeFailure(ctx, id, &fail)
-	r.delayPreview(id, &previewDelay{step: tracker.StepDesign})
-
-	passAt(t, r, over, quietly(t))
-	wantTold(t, r, "trial", tracker.ToldRetry, "would code")
-
-	noErr(t, r.t.SetDeputyLevel(ctx, 1))
-	passAt(t, r, deputy.StallAfter-time.Minute, quietly(t))
-	wantTold(t, r, "too early", tracker.ToldRetry, "would code")
-
-	if _, ok := r.savedFailure(ctx, id); !ok || len(r.previewDelays) != 1 {
-		t.Fatalf("before the retry: failure %t, delays %v", ok, r.previewDelays)
-	}
-
-	stub(r).reloadPending = func() bool { return true }
-
-	for range 2 {
-		passAt(t, r, over, quietly(t))
-		wantTold(t, r, "a stall", tracker.ToldRetry, "would code", "did code")
-	}
-
-	if _, ok := r.savedFailure(ctx, id); ok || len(r.previewDelays) != 0 {
-		t.Errorf("after the retry: failure %t, delays %v", ok, r.previewDelays)
-	}
-
-	r2 := rebuilt(r, f)
-
-	for range 2 {
-		passAt(t, r2, 2*over, quietly(t))
-		wantTold(t, r2, "stalled again", tracker.ToldRetry, "would code", "did code", "left code")
-	}
-
-	noErr(t, r2.t.Retry(ctx, id, tracker.RoleSteward, tracker.StepCode, "", 0))
-	passAt(t, r2, 4*over, quietly(t))
-	wantTold(t, r2, "after the steward's retry", tracker.ToldRetry, "would code", "did code", "left code", "did code")
-}
-
-func TestDeputyPassLeavesHeldStall(t *testing.T) {
-	t.Parallel()
-
-	for name, set := range map[string]func(t *testing.T, r *Runner, id int64, a *Around){
-		"a stop": func(t *testing.T, r *Runner, id int64, _ *Around) {
-			t.Helper()
-			noErr(t, r.t.SetRun(t.Context(), id, tracker.AuthorUser, tracker.RunStop))
-		},
-		"a slot": func(t *testing.T, r *Runner, id int64, _ *Around) {
-			t.Helper()
-			noErr(t, r.t.SetDecision(t.Context(), id, tracker.StepCode, "waits for a slot: 2 of 2 busy", time.Now().Unix()))
-		},
-		"a limit": func(_ *testing.T, _ *Runner, _ int64, a *Around) { a.Held = "held" },
-		"a needs you": func(t *testing.T, r *Runner, id int64, _ *Around) {
-			t.Helper()
-			noErr(t, r.t.Problem(t.Context(), id, tracker.RolePatrol, "needs you: choose"))
-		},
-		"a user comment": func(t *testing.T, r *Runner, id int64, _ *Around) {
-			t.Helper()
-			commentHold(t, r, id)
-		},
-		"a flight": func(_ *testing.T, r *Runner, id int64, _ *Around) { r.moving[id] = true },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			r, _, _ := newRunner(t)
-			a := quietly(t)
-			id := findingsLane(t, r)
-
-			noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
-			set(t, r, id, &a)
-			passAt(t, r, time.Hour, a)
-			wantTold(t, r, name, tracker.ToldRetry)
-		})
-	}
-}
-
 func TestDeputyPassIdleHour(t *testing.T) {
 	t.Parallel()
 
@@ -1738,7 +1699,9 @@ func TestDeputyPassIdleHour(t *testing.T) {
 		return 0, nil
 	}
 
-	landAsk(t, r, passedLane(t, r, &phoneRounds{}, phoneLandFile, "one\n"))
+	noErr(t, r.t.SetDeputyLevel(t.Context(), 1))
+	// Above the level, so it is left and nothing goes in work.
+	landAsk(t, r, passedLane(t, r, &phoneRounds{}, judgedFile, "one\n"))
 
 	held := passedLane(t, r, &phoneRounds{}, "docs/two.md", "two\n")
 	landAsk(t, r, held)
@@ -1749,7 +1712,7 @@ func TestDeputyPassIdleHour(t *testing.T) {
 
 	first := toldOf(t, r, tracker.ToldAnswer)
 	if len(first) != 2 || lags != 1 {
-		t.Fatalf("the first pass told %q and asked %d lags, want one trial ask and one held", first, lags)
+		t.Fatalf("the first pass told %q and asked %d lags, want one left and one held", first, lags)
 	}
 
 	for ahead := 5 * time.Minute; ahead <= time.Hour; ahead += 5 * time.Minute {
@@ -1757,9 +1720,8 @@ func TestDeputyPassIdleHour(t *testing.T) {
 	}
 
 	wantTold(t, r, "the hour", tracker.ToldAnswer, first...)
-	wantTold(t, r, "the hour", tracker.ToldRetry)
 	// The comment that holds the second issue is itself left standing.
-	wantTold(t, r, "the hour", tracker.ToldIdle, "would")
+	wantTold(t, r, "the hour", tracker.ToldIdle, "left")
 
 	if lags != 1 || len(f.launched) != 0 || len(f.ran) != 0 {
 		t.Errorf("an idle hour asked %d lags, launched %v and ran %v", lags-1, f.launched, f.ran)

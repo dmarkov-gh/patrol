@@ -38,7 +38,6 @@
 #/patrol/pins
 #/patrol/feature/store
 #/patrol/feature/security
-#/patrol/feature/app/config
 #/patrol/feature/app/settings
 #/patrol/feature/bus/deliveries
 #/patrol/feature/bus/subscriptions
@@ -69,6 +68,13 @@
 ?state=offline#/patrol
 ?state=unreachable#/tasks
 ?state=stale#/tasks
+
+# a paired phone
+?state=tailnet#/tasks
+?state=tailnet#/issues
+?state=tailnet#/issues/issue/97
+?state=tailnet#/patrol
+?state=tailnet#/reviews
 
 # the Bridge tab
 ?in=cmux&bridge#/tasks

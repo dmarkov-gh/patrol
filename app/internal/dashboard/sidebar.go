@@ -16,6 +16,7 @@ import (
 	"patrol/internal/session"
 	"patrol/internal/tasks"
 	"patrol/internal/tasktracker"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
@@ -196,19 +197,7 @@ const (
 
 // NewStuck is a held item with its reason cut to the first line and stuckRunes runes.
 func NewStuck(id int64, reason string) SideStuck {
-	return SideStuck{ID: id, Reason: cutLine(reason, stuckRunes)}
-}
-
-// cutLine is the first line of s cut to n runes.
-func cutLine(s string, n int) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-
-	r := []rune(strings.TrimSpace(line))
-	if len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-
-	return string(r)
+	return SideStuck{ID: id, Reason: textcut.Fit(textcut.FirstLine(reason), stuckRunes)}
 }
 
 // Stuck are the first stuckShown of items, which arrive sorted by id.
@@ -728,8 +717,9 @@ func ReviewRows(n *Board) []features.SidebarRow {
 }
 
 func reviewRow(r *Review) features.SidebarRow {
-	row := features.SidebarRow{Key: "r:" + r.ID, Level: 1, Tone: reviewTone(r.Status), Text: cutLine(r.Title, titleRunes),
-		Sub: "!" + r.URL[strings.LastIndex(r.URL, "/")+1:], Status: r.Status, Route: reviewsRoute + "/" + r.ID,
+	row := features.SidebarRow{Key: "r:" + r.ID, Level: 1, Tone: reviewTone(r.Status),
+		Text: textcut.Fit(textcut.FirstLine(r.Title), titleRunes),
+		Sub:  "!" + r.URL[strings.LastIndex(r.URL, "/")+1:], Status: r.Status, Route: reviewsRoute + "/" + r.ID,
 		Menu: []features.SidebarAction{{Label: "Copy " + r.ID, Copy: r.ID}}}
 
 	if repo := r.Repo[strings.LastIndex(r.Repo, "/")+1:]; repo != "" {

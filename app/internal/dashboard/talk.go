@@ -12,6 +12,7 @@ import (
 	"patrol/internal/bus"
 	"patrol/internal/features"
 	"patrol/internal/gate"
+	"patrol/internal/textcut"
 	"patrol/internal/web"
 )
 
@@ -61,7 +62,7 @@ func PatrolMail(ctx context.Context, db *sql.DB, now time.Time, span time.Durati
 
 	for i := range rows {
 		r := web.MailRow{At: rows[i].At, To: rows[i].To, Kind: rows[i].Kind, Task: rows[i].Task}
-		r.Text = cut(strings.TrimPrefix(strings.TrimSpace(rows[i].Text), "patrol: "))
+		r.Text = talkLine(strings.TrimPrefix(strings.TrimSpace(rows[i].Text), "patrol: "))
 		out = append(out, r)
 	}
 
@@ -164,16 +165,16 @@ func talkRows(ctx context.Context, db *sql.DB, rootCmd string, in bool, query st
 
 		r.In = in
 		r.Shell = !in && !strings.HasPrefix(r.Text, patrolCmd) && !strings.HasPrefix(r.Text, rootCmd)
-		r.Text = cut(trimTalk(r.Text))
+		r.Text = talkLine(trimTalk(r.Text))
 
 		if r.From == patrolName {
 			r.From = ""
 		}
 
 		if verdict == gate.Deny {
-			r.Answer, r.Denied = cut(reason), true
+			r.Answer, r.Denied = talkLine(reason), true
 		} else {
-			r.Answer = cut(dropStale(result))
+			r.Answer = talkLine(dropStale(result))
 		}
 
 		out = append(out, r)
@@ -209,12 +210,9 @@ func dropStale(s string) string {
 	}
 }
 
-// cut keeps the first line of s, at most talkText runes of it.
-func cut(s string) string {
+// talkLine keeps the first line of s, at most talkText runes of it.
+func talkLine(s string) string {
 	s, _, _ = strings.Cut(s, "\n")
-	if r := []rune(s); len(r) > talkText {
-		return string(r[:talkText]) + "…"
-	}
 
-	return s
+	return textcut.Ellipsis(s, talkText)
 }

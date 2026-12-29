@@ -32,7 +32,7 @@ export function checkCount(checks: CheckRow[]) {
 
 // A feature is ready, asleep (its power stopped it on purpose), held (live, not ready: it finishes what it holds) or not live (its jobs stop too).
 function featureKind(f: FeatureRow) {
-  if (f.off_by) return 'off'
+  if (f.off_by) return f.new ? 'new' : 'off'
   if (f.asleep) return 'asleep'
   if (f.ready) return 'ready'
   return f.live ? 'held' : 'down'
@@ -41,6 +41,7 @@ function featureKind(f: FeatureRow) {
 const FEATURE: Record<ReturnType<typeof featureKind>, { word: string; tone: Tone; does: string }> = {
   ready: { word: 'live', tone: 'done', does: '' },
   off: { word: 'turned off', tone: 'idle', does: 'takes nothing new · its jobs stop · you turned it off' },
+  new: { word: 'new', tone: 'idle', does: 'takes nothing new · its jobs stop · waits to be turned on' },
   asleep: { word: 'asleep', tone: 'idle', does: 'takes nothing new · wakes on need' },
   held: { word: 'not ready', tone: 'idle', does: 'takes nothing new · finishes what it holds' },
   down: { word: 'not live', tone: 'fail', does: 'takes nothing new · its jobs stop' },
@@ -74,6 +75,7 @@ export const featureDoes = (f: FeatureRow) => FEATURE[featureKind(f)].does
 
 // The check holding a feature back, with its state: "work-net down".
 export function holderOf(f: FeatureRow, checks: CheckRow[]) {
+  if (f.off_by && f.new) return f.off_by === f.name ? 'waits to be turned on' : f.off_by + ' is new'
   if (f.off_by) return f.off_by === f.name ? 'by you' : 'you turned off ' + f.off_by
   const c = checks.find(k => k.name === f.holder)
   if (!f.holder) return ''

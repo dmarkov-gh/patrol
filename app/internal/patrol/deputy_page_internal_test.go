@@ -288,7 +288,7 @@ func groomAsk(t *testing.T, p *Patrol, title string) (item, ask int64) {
 	ctx, id := t.Context(), fileBug(t, p, title)
 
 	noErr(t, p.tracker.SetRun(ctx, id, tracker.AuthorUser, tracker.RunStart))
-	noErr(t, p.tracker.PutGroom(ctx, id, tracker.RoleLead, &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"},
+	noErr(t, p.tracker.PutGroom(ctx, id, tracker.RoleLead, &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}},
 		Fix: []tracker.Fix{{Path: "docs/a.md", Change: "edit"}}}))
 	noErr(t, p.tracker.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
 
@@ -310,6 +310,8 @@ func TestDeputyMarksDueAndTaken(t *testing.T) {
 	p := askingPatrol(t)
 	p.runner = p.newRunner()
 	ctx := t.Context()
+	noErr(t, p.tracker.SetDeputyLevel(ctx, 1))
+
 	row := judgedAsk(t, p)
 	id, ask := groomAsk(t, p, "waits for the user")
 
@@ -376,6 +378,7 @@ func TestDeputyWakesAtDue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, ctx := askingPatrol(t), t.Context()
 		p.runner, p.sched = p.newRunner(), scheduler.New(ctx)
+		noErr(t, p.tracker.SetDeputyLevel(ctx, 1))
 
 		var runs atomic.Int32
 
@@ -444,15 +447,15 @@ func TestDeputyBoard(t *testing.T) {
 		return d.Deputy
 	}
 
-	if b := board(); !b.Trial || b.Level != "" || len(b.Levels) != tracker.DeputyLevelMax+1 || b.Levels[1].Measured {
-		t.Errorf("with no level chosen: %+v, want an unmeasured trial", b)
+	if b := board(); b.Level != "" || len(b.Levels) != tracker.DeputyLevelMax+1 || b.Levels[1].Measured {
+		t.Errorf("with no level chosen: %+v, want no level and nothing measured", b)
 	}
 
 	for n, want := range []string{"off", "1", "2", "3"} {
 		noErrT(t, p.tracker.SetDeputyLevel(ctx, n))
 
-		if b := board(); b.Trial || b.Level != want {
-			t.Errorf("at %d: trial %t, level %q, want %q", n, b.Trial, b.Level, want)
+		if b := board(); b.Level != want {
+			t.Errorf("at %d: level %q, want %q", n, b.Level, want)
 		}
 	}
 
@@ -485,5 +488,67 @@ func TestDeputyBoard(t *testing.T) {
 
 	if b = board(); len(b.Decisions) != deputyHistory || b.Decisions[0].Ask != 0 || b.Decisions[0].Act != tracker.ToldRetry {
 		t.Errorf("%d decisions, first %+v; want yesterday's retry among the bounded list", len(b.Decisions), b.Decisions[0])
+	}
+
+	if b.Recheck != nil {
+		t.Errorf("recheck %+v before any issue counts", b.Recheck)
+	}
+
+	wantOldTrialRows(t, p, item, board)
+}
+
+// wantOldTrialRows stores rows of the mode `trial` and wants them in the history and the decisions.
+func wantOldTrialRows(t *testing.T, p *Patrol, item int64, board func() *web.DeputyBoard) {
+	t.Helper()
+
+	ctx := t.Context()
+	ask, err := p.tracker.AskUser(ctx, &tracker.Ask{Item: item, Question: "land?", Options: []tracker.Option{
+		{Key: "Land", Label: "land it", Action: tracker.ActLand}}})
+	noErrT(t, err)
+	_, err = p.tracker.Tell(ctx, &tracker.DeputyTold{Key: "old", Mode: "trial", Act: tracker.ToldAnswer,
+		Outcome: tracker.ToldWould, Pick: "Land", Item: item, Ask: ask})
+	noErrT(t, err)
+	_, err = p.db.ExecContext(ctx, `INSERT INTO deputy_verdict (item, ask, approver, level, mode, result, pick, started, ended)
+		VALUES (?, ?, 'guard', 2, 'trial', 'passed', 'Land', unixepoch(), unixepoch())`, item, ask)
+	noErrT(t, err)
+
+	b := board()
+
+	k := slices.IndexFunc(b.History, func(h web.DeputyDialogue) bool { return h.Ask == ask })
+	if k < 0 || len(b.History[k].Verdicts) != 1 ||
+		!slices.ContainsFunc(b.Decisions, func(d web.DeputyDecision) bool { return d.Ask == ask && d.Outcome == tracker.ToldWould }) {
+		t.Errorf("the trial rows of ask %d: history %+v, decisions %+v", ask, b.History, b.Decisions)
+	}
+}
+
+func TestDeputyBoardRecheck(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := deputyPatrol(t), t.Context()
+
+	_, err := p.db.ExecContext(ctx, `INSERT INTO deputy_recheck (item, ask, answers, at, title, settled, batch, sends, sent, answered, "right",
+		widened, why, filed) VALUES
+		(1, 1, '[{"option":"Rework"},{"option":"Land"}]', 1, 'one', 2, 5, 1, 3, 4, 0, 1, 'wrong', 8), (2, 2, '[]', 1, 'two', 2, 5, 1, 3, 4, 1, 0, 'ok', 0),
+		(3, 3, '[]', 1, 'three', 2, 5, 1, 3, 0, 0, 0, '', 0), (4, 4, '[]', 1, 'four', 2, 5, 4, 3, 0, 0, 0, '', 0),
+		(5, 5, '[]', 1, 'five', 2, 0, 0, 0, 0, 0, 0, '', 0), (6, 6, '[]', 1, 'six', 0, 0, 0, 0, 0, 0, 0, '', 0)`)
+	noErrT(t, err)
+
+	var d web.Dashboard
+
+	p.deputyBoard(ctx, &d)
+
+	if d.Deputy == nil {
+		t.Fatal("no deputy on the board")
+	}
+
+	r := d.Deputy.Recheck
+	if r == nil || r.Counted != 1 || r.Of != tracker.RecheckBatch || r.Checked != 2 || r.Wrong != 1 || r.Widened != 1 || r.Waiting != 1 ||
+		r.Lost != 1 || r.Sent != 3 || len(r.Rows) != 4 {
+		t.Fatalf("recheck %+v", r)
+	}
+
+	want := web.DeputyRecheckRow{Item: 1, Title: "one", Answer: "Land", Answered: 4, Widened: true, Why: "wrong", Filed: 8}
+	if !slices.Contains(r.Rows, want) {
+		t.Errorf("rows %+v lack %+v", r.Rows, want)
 	}
 }

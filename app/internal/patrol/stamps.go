@@ -9,6 +9,7 @@ import (
 
 	"patrol/internal/bus"
 	"patrol/internal/features"
+	"patrol/internal/proposal"
 )
 
 // The board keys a stamp moves.
@@ -131,7 +132,8 @@ func agentJobRunStamp(ids []string) string {
 	return `SELECT COALESCE((SELECT MAX(id)` + in + `), 0) || ':' || COALESCE((SELECT MAX(ended)` + in + `), 0) || ':' || ` + deleted
 }
 
-// areasStamp moves with the area runs, their messages and the runs of the agents' jobs and the loops.
+// areasStamp moves with the area runs, their messages, the runs of the agents' jobs and the loops, the finding classes and
+// the expectations.
 func (p *Patrol) areasStamp(ctx context.Context) (string, error) {
 	var ids []string
 
@@ -148,6 +150,12 @@ func (p *Patrol) areasStamp(ctx context.Context) (string, error) {
 	stamp, err := p.stampOf(ctx,
 		`SELECT COALESCE(MAX(id), 0) || ':' || COUNT(*) || ':' || COALESCE(MAX(ended), 0) || ':' || COALESCE(SUM(ended = 0), 0) FROM area_run`,
 		agentJobRunStamp(ids),
+		`SELECT COUNT(*) || ':' || COALESCE(MAX(updated), 0) || ':' || COALESCE(SUM(issues), 0) FROM finding_class`,
+		`SELECT COUNT(*) || ':' || COALESCE(MAX(id), 0) FROM finding_hit`,
+		`SELECT COUNT(*) || ':' || COALESCE(MAX(e.settled), 0) || ':' || COALESCE(SUM(e.verdict != ''), 0) || ':' ||
+			COALESCE(SUM(i.id IS NULL), 0) || ':' || COALESCE(group_concat(e.item || '|' || coalesce(i.title, '') || '|' || e.figure || '|' ||
+			e.was || '|' || e.target || '|' || e.days || '|' || e.due) FILTER (WHERE e.verdict = ''), '')
+			FROM issue_expect e LEFT JOIN item i ON i.id = e.item`,
 		bus.StampQuery(`channel = 'run'`))
 
 	return stamp + p.areaBoard().CitesStamp(), err
@@ -180,10 +188,14 @@ func (p *Patrol) instructionStamp(ctx context.Context) (string, error) {
 			COALESCE(SUM(s.name IS NOT NULL), 0) FROM request_offer o LEFT JOIN session s ON s.name = o.session AND s.state = 'running'`)
 }
 
-// proposalStamp moves with the proposals and their states.
+// proposalStamp moves with the proposals and their states, and with the steps of the issues whose live one changes a
+// config.yml outside git.
 func (p *Patrol) proposalStamp(ctx context.Context) (string, error) {
 	return p.stampOf(ctx, `SELECT COALESCE(MAX(id), 0) || ':' || COUNT(*) || ':' || COALESCE(SUM(state = 'open'), 0) || ':' ||
-		COALESCE(SUM(state = 'waiting'), 0) || ':' || COALESCE(SUM(state = 'applied'), 0) FROM proposal`)
+		COALESCE(SUM(state = 'waiting'), 0) || ':' || COALESCE(SUM(state = 'applied'), 0) || ':' ||
+		COALESCE(SUM(card), 0) || ':' || COALESCE(SUM(agreed_at != 0), 0) FROM proposal`,
+		`SELECT COALESCE(MAX(id), 0) || ':' || COALESCE(MAX(ended), 0) FROM item_step WHERE item IN (SELECT item FROM proposal
+			WHERE state IN ('open', 'waiting') AND target = '`+string(proposal.Plain)+`' AND path = '`+proposal.ConfigFile+`' AND item != 0)`)
 }
 
 // movesStamp moves with the set of deliveries waiting for the user.

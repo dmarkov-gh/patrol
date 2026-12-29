@@ -41,7 +41,7 @@ const (
 	NotReady     = "s are not ready: " // after the item's kind
 
 	// ReasonOutsideTick is the decision of an item whose worktree patrol works on outside the tick.
-	ReasonOutsideTick = "patrol works on its worktree outside the tick"
+	ReasonOutsideTick = tracker.ReasonOutsideTick
 	// ReasonCacheClean is why no tick advances an item while a cache clean runs.
 	ReasonCacheClean = "a cache clean runs"
 	// ReasonStepEnding is why no tick advances an item whose step's end is read outside it.
@@ -136,7 +136,7 @@ type Effects struct {
 	Freeze    string // the step held from starting this tick
 	Rerun     string // the user-stopped step that runs again
 	AskWait   string // the user's open ask the hold waits on
-	Arm       string // the bind of the agent's check to queue
+	Arm       string // the bind the hold is on, whose held asks are shown and checks queued
 	Wait      *tracker.Waiting
 	Approval  *ApprovalAsk
 	Slot      string // SlotWaits, LimitWaits, MacWaits; "" for a launch that starts
@@ -165,7 +165,7 @@ func DecideMove(in *Input, d *Decision) Final {
 	}
 
 	if problemShows(in, &f) {
-		f.Reason = "problem: " + in.Gates.Problem
+		f.Reason = tracker.ReasonProblem + in.Gates.Problem
 	}
 
 	return f
@@ -198,10 +198,11 @@ func moveEffects(f *Final) {
 	e.Release = hold || m.Kind == AskUser || m.Kind == Await
 	e.MainHeld = hold && m.Reason == ReasonMainRed
 
-	switch {
-	case hold && m.UserAsk:
+	if hold && m.UserAsk {
 		e.AskWait = m.Reason
-	case hold && m.Bind != "":
+	}
+
+	if hold {
 		e.Arm = m.Bind
 	}
 }
@@ -363,7 +364,7 @@ func lacking(in *Input, bind string) (a *tracker.Approval, cover int64) {
 	return a, step.ID
 }
 
-// mockupApproves says the user's mockup Approve covers the work of cover: a plan newer than the mockup is not covered.
+// mockupApproves says the user's mockup Approve covers the work of cover: of the plans newer than the mockup, the first.
 func mockupApproves(in *Input, cover *tracker.Step) bool {
 	if mockupDue(in) {
 		return false
@@ -371,7 +372,11 @@ func mockupApproves(in *Input, cover *tracker.Step) bool {
 
 	m := LastEnded(in.Steps, tracker.StepMockup)
 
-	return askOf(in, m).By != tracker.AuthorDeputy && (cover.Step != tracker.StepPlan || cover.ID < m.ID)
+	earlier := func(s tracker.Step) bool {
+		return s.Step == tracker.StepPlan && s.Result == tracker.ResPlan && s.ID > m.ID && s.ID < cover.ID
+	}
+
+	return askOf(in, m).By != tracker.AuthorDeputy && (cover.Step != tracker.StepPlan || !slices.ContainsFunc(in.Steps, earlier))
 }
 
 // settled says the approval was answered on the work of step and, before the land, given on the tree as it stands.

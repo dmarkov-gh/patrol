@@ -12,7 +12,7 @@ export function UploadThumbs({
 }) {
   if (!files.length) return null
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div data-form-row className="flex flex-wrap items-center gap-2">
       {files.map((f, k) => (
         <div key={f.name + k} className="relative">
           {thumbs[k] ? (
@@ -26,8 +26,9 @@ export function UploadThumbs({
           <button
             type="button"
             aria-label={'Remove ' + f.name}
+            data-form-press="remove"
             onClick={() => onRemove(f)}
-            className="absolute -top-1.5 -right-1.5 grid size-4 cursor-pointer place-items-center rounded-full border border-line bg-panel text-mute hover:text-fg"
+            className="absolute -top-1.5 -right-1.5 grid size-4 cursor-pointer place-items-center rounded-full border border-line bg-panel text-mute outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent"
           >
             <X className="size-3" />
           </button>

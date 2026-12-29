@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"patrol/internal/areaplan"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
@@ -203,15 +204,15 @@ func userWait(v *tracker.ItemView) *web.PlanWait {
 
 	for k := range v.Asks {
 		if a := &v.Asks[k]; a.Answered == 0 {
-			w.Ask, w.Text = a.ID, firstLine(a.Question)
+			w.Ask, w.Text = a.ID, textcut.FirstLine(a.Question)
 
 			return w
 		}
 	}
 
 	for k := range v.Actions {
-		if a := &v.Actions[k]; a.State == bindOpen && a.Agent == "" {
-			w.Ask, w.Text = a.ID, firstLine(a.Text)
+		if a := &v.Actions[k]; a.State == bindOpen && a.Agent == "" && !a.Held {
+			w.Ask, w.Text = a.ID, textcut.FirstLine(a.Text)
 
 			return w
 		}
@@ -228,12 +229,6 @@ func userWait(v *tracker.ItemView) *web.PlanWait {
 
 // bindOpen is the State of an action or check not yet settled.
 const bindOpen = "open"
-
-func firstLine(text string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-
-	return line
-}
 
 // checkWait is the open after-land check of v due first, one with no time yet last; nil for none.
 func checkWait(v *tracker.ItemView) *web.PlanWait {

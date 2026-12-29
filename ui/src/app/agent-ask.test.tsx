@@ -83,6 +83,33 @@ describe('AgentAsk', () => {
     expect(queryByAltText('Shot of the page')).toBeNull()
   })
 
+  it('links the live page of an issue’s ask, once, and none for an agent’s own', () => {
+    const page = { state: 'up', url: 'http://[::1]:7363/patrol/' }
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    const board = {
+      ...boardWith([]),
+      steward: {
+        issues: [
+          { id: 9, flow: { live_page: page } },
+          { id: 8, flow: {} },
+        ],
+      },
+    } as unknown as Board
+    const links = (item: number, inBlock?: boolean) => {
+      cleanup()
+      render(
+        <BoardFixture value={board}>
+          <AgentAsk ask={ask({ item })} inBlock={inBlock} />
+        </BoardFixture>,
+      )
+      return screen.queryAllByRole('link', { name: 'Open live page' }).map(a => a.getAttribute('href'))
+    }
+    expect(links(9)).toEqual([page.url])
+    expect(links(9, true)).toEqual([])
+    expect(links(8)).toEqual([])
+    expect(links(0)).toEqual([])
+  })
+
   const blocked = () =>
     screen.getAllByRole('button', { name: /^(Done|Refuse|Send)/ }).map(b => b.getAttribute('aria-disabled'))
 

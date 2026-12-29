@@ -1,6 +1,7 @@
 package card
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -253,14 +254,6 @@ func mrLink(url string) string {
 	}
 
 	return "[link](" + url + ")"
-}
-
-func or(s, def string) string {
-	if s == "" {
-		return def
-	}
-
-	return s
 }
 
 // Create writes a card; a task.md on disk keeps its text and prose is ignored, a card row refuses.
@@ -741,7 +734,7 @@ func (s *Cards) header(c *Card) string {
 	}
 
 	b.WriteString(Note + "\n\n| | |\n|---|---|\n")
-	fmt.Fprintf(&b, "| Status | %s |\n", or(c.Status, "—"))
+	fmt.Fprintf(&b, "| Status | %s |\n", cmp.Or(c.Status, "—"))
 
 	if c.Epic != "" {
 		fmt.Fprintf(&b, "| Epic | %s %s |\n", s.epicLink(c.Epic), c.EpicTitle)

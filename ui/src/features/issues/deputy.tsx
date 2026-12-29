@@ -54,11 +54,14 @@ export type DeputyBoard = NonNullable<Board['deputy']>
 type Level = DeputyBoard['levels'][number]
 type Dialogue = NonNullable<DeputyBoard['history']>[number]
 type Decision = NonNullable<DeputyBoard['decisions']>[number]
+type Recheck = NonNullable<DeputyBoard['recheck']>
+type Rechecked = NonNullable<Recheck['rows']>[number]
 
 // A row of the deputy by the group it stands in.
 export type DeputyEntry =
   | { in: 'level'; key: string; row: Level }
   | { in: 'rules'; key: string } // leads to the instructions of its target
+  | { in: 'recheck'; key: string; row: Rechecked }
   | { in: 'decision'; key: string; row: Decision }
   | { in: 'summary'; key: string; row: Summary }
 
@@ -69,6 +72,7 @@ const askKey = (r: { id?: number; ask?: number }) => (r.ask ? String(r.ask) : `r
 export const deputyEntries = (d: DeputyBoard): DeputyEntry[] => [
   ...d.levels.map((row): DeputyEntry => ({ in: 'level', key: 'level:' + row.level, row })),
   { in: 'rules', key: 'rules' },
+  ...(d.recheck?.rows ?? []).map((row): DeputyEntry => ({ in: 'recheck', key: 'recheck:' + row.item, row })),
   ...(d.decisions ?? []).map((row): DeputyEntry => ({ in: 'decision', key: 'decision:' + askKey(row), row })),
   ...(d.summaries ?? []).map((row): DeputyEntry => ({ in: 'summary', key: 'summary:' + row.id, row })),
 ]
@@ -81,17 +85,14 @@ const OFF = 'off'
 export const ROMAN: Partial<Record<string, string>> = { '1': 'I', '2': 'II', '3': 'III' }
 export const levelMark = (level: string) => ROMAN[level] ?? level
 
-const isOn = (d: DeputyBoard, level: string) => !d.trial && d.level === level
+const isOn = (d: DeputyBoard, level: string) => d.level === level
 const rankOf = (level: string) => Number(level) || 0
 
 // More answers without the user than now: it asks for a second press.
 const raises = (d: DeputyBoard, level: string) => rankOf(level) > rankOf(d.level)
 
 const levelWord = (level: string) => (level === OFF ? OFF : 'level ' + level)
-const stateWord = (d: DeputyBoard) => (d.trial ? 'trial' : levelWord(d.level))
-
-// A level past the first adds to those below it.
-export const levelDoes = (l: Level) => (rankOf(l.level) > 1 ? '+ ' : '') + l.does
+const stateWord = (d: DeputyBoard) => (d.level ? levelWord(d.level) : 'not set')
 
 const levelCost = (l: Level) => {
   if (l.level === OFF) return ''
@@ -198,6 +199,49 @@ function answeredBy(x: Dialogue): string {
   return [who, x.text].filter(Boolean).join(' · ')
 }
 
+const GUARD = 'guard'
+
+// What guard said of an issue; an unanswered one waits, or is lost once the messages about it ran out.
+export function recheckedOf(d: DeputyBoard, x: Rechecked): [string, Tone] {
+  if (!x.answered) return d.recheck?.lost ? ['no answer', 'fail'] : ['waits for ' + agentName(GUARD), 'work']
+  const faults = [!x.right && 'wrong', x.widened && 'widened rights'].filter(Boolean).join(', ')
+  return faults ? [faults, 'fail'] : ['right', 'done']
+}
+
+const countedText = (r: Recheck) => `${r.counted} of ${r.of} counted`
+
+// The newest recheck in a head: its results and what it waits for, or before the first one the issues counted.
+export function RecheckState({ r }: { r: Recheck }) {
+  if (!r.rows?.length) return countedText(r)
+  return (
+    <Meta
+      items={[
+        !!r.checked && r.checked + ' rechecked',
+        !!r.checked && (
+          <ToneText key="wrong" tone={r.wrong ? 'fail' : undefined}>
+            {r.wrong ?? 0} wrong
+          </ToneText>
+        ),
+        !!r.widened && (
+          <ToneText key="widened" tone="fail">
+            {r.widened} widened rights
+          </ToneText>
+        ),
+        !!r.waiting && (
+          <span key="waiting">
+            {r.waiting} {r.waiting === 1 ? 'waits' : 'wait'} for {agentName(GUARD)} <Age epoch={r.sent ?? 0} />
+          </span>
+        ),
+        !!r.lost && (
+          <ToneText key="lost" tone="fail">
+            {r.lost} with no answer
+          </ToneText>
+        ),
+      ]}
+    />
+  )
+}
+
 const FRESH = 60 // seconds a new answer shows on the critter
 
 type Look = { name: string; mood: Pose; tone?: Tone }
@@ -211,7 +255,7 @@ const lookAs = (level: string, moment?: 'judging' | 'verdict' | 'rework'): Look 
   return level === OFF ? ASLEEP : { name: level, mood: 'waits' }
 }
 
-const nowName = (d: DeputyBoard) => (d.trial ? 'trial' : d.level)
+const nowName = (d: DeputyBoard) => d.level || OFF
 
 // What keeps the deputy busy: an ask it judges, or an answer still fresh.
 function momentNow(d: DeputyBoard, now: number) {
@@ -237,7 +281,7 @@ const judges = (d: DeputyBoard) =>
     .join(', ')
 
 function restText(d: DeputyBoard) {
-  if (d.trial) return 'no level chosen, only records'
+  if (!d.level) return 'no level chosen, off until you choose one'
   return d.level === OFF ? 'asleep, every ask is yours' : ''
 }
 
@@ -414,10 +458,16 @@ export function deputyActs(d: DeputyBoard, e: DeputyEntry, open: (item: number) 
       pickRules()
       goHash(rulesHref())
     }
-    return [{ label: OPEN_RULES, icon: recordKey('⏎') || <ArrowRight className={i} />, tone: 'accent', onSelect }]
+    const icon = recordKey('⏎') || <ArrowRight className={i} />
+    return [{ label: OPEN_RULES, icon, tone: 'accent', onSelect, leaves: true }]
   }
-  const { item } = e.row
-  return [{ label: `Go to #${item}`, icon: <ArrowRight className={i} />, onSelect: () => open(item) }]
+  const goTo = (id: number): MenuItem => ({
+    label: `Go to #${id}`,
+    icon: <ArrowRight className={i} />,
+    onSelect: () => open(id),
+    leaves: true,
+  })
+  return [goTo(e.row.item), ...(e.in === 'recheck' && e.row.filed ? [goTo(e.row.filed)] : [])]
 }
 
 const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
@@ -460,9 +510,13 @@ function dialogueFacts(x: Dialogue): [string, ReactNode][] {
 const levelFacts = (d: DeputyBoard): [string, ReactNode][] => [
   ...d.levels.map((l): [string, ReactNode] => [
     levelWord(levelMark(l.level)),
-    [levelDoes(l), levelCost(l), isOn(d, l.level) && 'on now'].filter(Boolean).join(' · '),
+    [l.does, levelCost(l), isOn(d, l.level) && 'on now'].filter(Boolean).join(' · '),
   ]),
-  ['Always you', 'changes of rights, approvers, CI, hooks and files outside git, and this level'],
+  [
+    'Always you',
+    'the short list: files agents may only propose, config.yml, CI and hooks, files outside git, code that grants rights, the deputy itself. ' +
+      'Also this level, a migration that alters or drops, a change that switches off a rights test, a conflict, checks not passed, your own approval and a gate replay',
+  ],
 ]
 
 const momentOf = (outcome: string) => {
@@ -483,7 +537,7 @@ function headOf(d: DeputyBoard, e: Told): Head {
   switch (e.in) {
     case 'level':
       return {
-        text: levelDoes(e.row),
+        text: e.row.does,
         look: lookAs(e.row.level),
         meta: [
           levelCost(e.row),
@@ -504,6 +558,26 @@ function headOf(d: DeputyBoard, e: Told): Head {
           ['Binds', 'once on; a proposed one only after your yes'],
         ],
       }
+    case 'recheck': {
+      const { answer, answered, right, widened, why, filed } = e.row
+      const [word, tone] = recheckedOf(d, e.row)
+      const moment = right && !widened ? 'verdict' : 'rework'
+      return {
+        text: [word, why].filter(Boolean).join(' · '),
+        look: lookAs(level, answered ? moment : undefined),
+        meta: [answered && <Age key="at" epoch={answered} />],
+        facts: [
+          ['Answer', answer],
+          [
+            'Recheck',
+            <ToneText key="recheck" tone={tone}>
+              {word}
+            </ToneText>,
+          ],
+          ...(filed ? [['Filed', '#' + filed] satisfies [string, ReactNode]] : []),
+        ],
+      }
+    }
     case 'decision': {
       const ending = dialogueOf(d, e.row.ask)?.outcome
       const moment = momentOf(ending === 'reworked' || ending === 'landed' ? ending : e.row.outcome)
@@ -550,7 +624,7 @@ export function DeputyRecord({ e, ...rest }: RecordProps<DeputyEntry>) {
 // The critter in the row's outfit, one sentence, then its facts and controls.
 function ToldRecord({ d, e, acts }: RecordProps<Told>) {
   const { text, look, meta, facts } = headOf(d, e)
-  const now = e.in === 'level' || e.in === 'rules' ? 'now ' : ''
+  const now = d.level && (e.in === 'level' || e.in === 'rules') ? 'now ' : ''
   return (
     <div data-desk-body className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3 pb-3">
       {/* the hat rises above the portrait's frame, which the scroller would clip */}
@@ -655,14 +729,23 @@ function LevelSwitch({ d }: { d: DeputyBoard }) {
       <p className="text-meta break-words text-mute">
         {armed && <span className="t-you tone">Press {levelMark(armed)} again to turn it on. </span>}
         {shown
-          ? [levelDoes(shown), cost].filter(Boolean).join(' · ')
-          : 'Trial: no level chosen. It answers nothing and only records what it would do.'}
+          ? [shown.does, cost].filter(Boolean).join(' · ')
+          : 'No level chosen: the deputy is off and every ask is yours. Choose a level.'}
       </p>
     </div>
   )
 }
 
-type LineProps = { item: number; text: string; why?: string; end?: ReactNode; foot?: ReactNode }
+// `low` puts the row's controls under `end`: the unfold button and `link`, a link of its own.
+type LineProps = {
+  item: number
+  text: string
+  why?: string
+  end?: ReactNode
+  foot?: ReactNode
+  low?: boolean
+  link?: ReactNode
+}
 
 const LINE = 'flex min-h-11 min-w-0 flex-1 flex-col justify-center py-1.5'
 
@@ -684,9 +767,19 @@ function useCut(text: string | undefined, full: boolean) {
 }
 
 // A row of Lookout's block, a tap opening its issue; a long why folds to two lines.
-function Line({ item, text, why, end, foot }: LineProps) {
+function Line({ item, text, why, end, foot, low, link }: LineProps) {
   const [full, setFull] = useState(false)
   const [whyRef, cut] = useCut(why, full)
+  const below = (
+    <>
+      {why && (
+        <span ref={whyRef} className={clsx('text-meta break-words text-mute', !full && 'line-clamp-2')}>
+          {why}
+        </span>
+      )}
+      {foot}
+    </>
+  )
   const body = (
     <>
       <span className="flex min-w-0 items-baseline gap-2">
@@ -694,12 +787,20 @@ function Line({ item, text, why, end, foot }: LineProps) {
         <span className="min-w-0 flex-1 text-body break-words">{text}</span>
         {end && <span className="max-w-[45%] flex-none text-right text-meta text-mute">{end}</span>}
       </span>
-      {why && (
-        <span ref={whyRef} className={clsx('text-meta break-words text-mute', !full && 'line-clamp-2')}>
-          {why}
+      {low ? (
+        <span
+          className={clsx(
+            'flex min-w-0 flex-col',
+            (link || cut) && 'min-h-11',
+            link && (cut ? 'pr-28' : 'pr-16'),
+            !link && cut && 'pr-12',
+          )}
+        >
+          {below}
         </span>
+      ) : (
+        below
       )}
-      {foot}
     </>
   )
   const unfold = cut && (
@@ -716,12 +817,53 @@ function Line({ item, text, why, end, foot }: LineProps) {
     </button>
   )
   return (
-    <div className="flex min-w-0 items-center gap-1 border-t border-line pr-1 pl-3 first:border-t-0 hover:bg-hover/60">
-      <a data-list-row href={href('issues', 'issue', String(item))} className={clsx(LINE, !cut && 'pr-2')}>
+    <div
+      className={clsx(
+        'flex min-w-0 items-center gap-1 border-t border-line pr-1 pl-3 first:border-t-0 hover:bg-hover/60',
+        low && 'relative',
+      )}
+    >
+      <a data-list-row href={href('issues', 'issue', String(item))} className={clsx(LINE, (low || !cut) && 'pr-2')}>
         {body}
       </a>
-      {unfold}
+      {low ? (
+        <div className="absolute right-3 bottom-1.5 flex items-center">
+          {unfold}
+          {link}
+        </div>
+      ) : (
+        unfold
+      )}
     </div>
+  )
+}
+
+function RecheckLine({ d, x }: { d: DeputyBoard; x: Rechecked }) {
+  const [word, tone] = recheckedOf(d, x)
+  return (
+    <Line
+      item={x.item}
+      text={x.title}
+      why={x.why}
+      end={!!x.answered && <Age epoch={x.answered} />}
+      foot={
+        <span className="text-meta break-words text-mute">
+          {x.answer} · <ToneText tone={tone}>{word}</ToneText>
+        </span>
+      }
+      low
+      link={
+        !!x.filed && (
+          <a
+            href={href('issues', 'issue', String(x.filed))}
+            aria-label={`Filed #${x.filed}`}
+            className="flex h-11 min-w-11 flex-none items-center justify-end font-mono text-12 text-accent"
+          >
+            →#{x.filed}
+          </a>
+        )
+      }
+    />
   )
 }
 
@@ -766,9 +908,22 @@ function Parts({ d }: { d: DeputyBoard }) {
     <div className="border-t border-line">
       <LevelSwitch d={d} />
       <div className="border-t border-line">
+        <Section id={partId('levels')} title="Levels">
+          <div className="px-3 py-2">
+            <Facts rows={levelFacts(d)} />
+          </div>
+        </Section>
         <Section id={partId('summaries')} title="Summaries" count={earlierSummaries(d).length}>
           <EarlierSummaries d={d} />
         </Section>
+        {d.recheck && (
+          <Section id={partId('checks')} title="Recheck" count={<RecheckState r={d.recheck} />}>
+            <Lines rows={d.recheck.rows} empty="No recheck yet." line={x => <RecheckLine key={x.item} d={d} x={x} />} />
+            {!!d.recheck.rows?.length && (
+              <p className="border-t border-line px-3 py-2 text-meta text-mute">Next: {countedText(d.recheck)}</p>
+            )}
+          </Section>
+        )}
         <Section
           id={partId('decisions')}
           title="Decisions"
@@ -818,8 +973,8 @@ export function Deputy() {
         <NewSummary d={d} />
         {open && <Parts d={d} />}
       </section>
-      {/* The gap that ends the block: Banter below has section heads like the ones inside. */}
-      <div aria-hidden className="h-3 border-b border-line" />
+      {/* A gap ends the open block: the section heads below look like the ones inside. */}
+      {open && <div aria-hidden className="h-3 border-b border-line" />}
     </>
   )
 }

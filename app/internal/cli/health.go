@@ -91,6 +91,12 @@ func boardState(ctx context.Context, a *app.App, who string, now time.Time) (boa
 
 		st.Slots, st.HoldTake = levels.Slots(), levels.Holding(queue.HoldTake)
 
+		st.Reaches = func(agent string) bool {
+			_, ok := a.Patrol.Areas().Get(agent)
+
+			return ok
+		}
+
 		return st, nil
 	}
 

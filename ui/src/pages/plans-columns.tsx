@@ -108,6 +108,7 @@ type PlanColumnsProps = {
   title: string
   href: string
   rem?: number
+  shares?: boolean
   head?: ReactNode
   plans: Plan[] | null
   err: string
@@ -165,6 +166,7 @@ export function usePlanColumns(c: PlanColumnsProps): { columns: Column[]; picks:
     title: c.title,
     href: c.href,
     rem: c.rem,
+    shares: c.shares,
     head: c.head,
     rows: rows.length ? rows : undefined,
     body: rows.length ? undefined : none,

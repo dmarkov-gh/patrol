@@ -7,7 +7,7 @@ import { visible } from './hooks'
 import { unavailable, useKeyEcho } from './key-echo'
 import { KeySection } from './keys'
 import { itemsOf, menuOf, numbered, pageActs, reachOf } from './page-acts'
-import { walkEsc, walkHint, type Walk } from './walk'
+import { topHint, walkEsc, walkHint, type Walk } from './walk'
 
 import type { ActList } from '../ui/menu'
 
@@ -135,11 +135,12 @@ export function PageFooter({ walk, page, to, onActs, onUp, onKeys, ...reported }
   const at = useFocusedBlock()
   const drawn = useDrawn(reported, at?.name)
   const keys = pageKeys(at, { ...drawn, to, onActs, onUp })
+  const escKeys = walk.on ? [...keys.filter(k => k.keys !== 'esc'), walkEsc(walk)] : keys
   return (
     <div role="presentation" className="px-3 font-mono" onMouseDown={e => e.preventDefault()}>
       <DeskFooter
         block={at?.name ?? page}
-        keys={walk.on ? [...keys.filter(k => k.keys !== 'esc'), walkEsc(walk)] : keys}
+        keys={[...escKeys, topHint(walk)]}
         mark={walkHint(walk)}
         echo={useKeyEcho()}
         onKeys={onKeys}

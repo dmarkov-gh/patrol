@@ -84,10 +84,10 @@ func (r *Land) Commit(ctx context.Context, id int64, subject string, checked *tr
 	return r.LandMain(ctx, id, subject)
 }
 
-// checkLandConfig runs landCheck; its failure is a ConfigError unless ctx ended.
+// checkLandConfig runs landCheck; its failure is a ConfigError unless it is ErrStale or ctx ended.
 func (r *Land) checkLandConfig(ctx context.Context, id int64) error {
 	err := r.lands.Check(ctx, id, r.host.Worktree(id))
-	if err != nil && ctx.Err() == nil {
+	if err != nil && !errors.Is(err, ErrStale) && ctx.Err() == nil {
 		return &ConfigError{Err: err}
 	}
 

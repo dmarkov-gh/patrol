@@ -435,7 +435,7 @@ describe('proposals and instructions in Your move', () => {
       .find(([l]) => l === label)?.[1]
       .map(e => e.title) ?? []
 
-  it('shows a recommended setting with Apply and Reject inside its row', () => {
+  it('shows a recommended setting with Apply and Reject inside its row', async () => {
     const setting = {
       agent: 'renovator',
       key: 'issues.parallel',
@@ -447,9 +447,17 @@ describe('proposals and instructions in Your move', () => {
       risk: 'more memory',
       read_after: '24h',
     }
-    const patch = '--- a/config.yml\n+++ b/config.yml\n@@ -1 +1 @@\n-  parallel: 2\n+  parallel: 3\n'
+    const row = {
+      feature: 'issues',
+      key: 'parallel',
+      was: '2',
+      value: '3',
+      set: true,
+      builtin: '4',
+      store: 'config.yml',
+    }
     const b = testBoard({
-      proposals: [proposal(1, { path: 'config.yml', current: 'abc', patch, setting })],
+      proposals: [proposal(1, { path: 'config.yml', current: 'abc', setting, changes: { rows: [row] } })],
       moves: [move({ id: 5, kind: 'proposal', ref: 'proposal:1' })],
     })
     const entry = moveGroups(b).find(([l]) => l === 'Files')?.[1][0]
@@ -462,8 +470,8 @@ describe('proposals and instructions in Your move', () => {
         {entry?.below}
       </div>,
     )
-    for (const text of ['14 queued', 'shorter wait', 'more memory', 'parallel: 3']) {
-      expect(container.textContent).toContain(text)
+    for (const text of ['14 queued', 'shorter wait', 'more memory', 'default: 4']) {
+      await waitFor(() => expect(container.textContent).toContain(text))
     }
     fireEvent.click(screen.getByRole('button', { name: /Reject/ }))
     expect(screen.queryByRole('button', { name: /issues\.parallel → 3\?/ })).not.toBeNull()

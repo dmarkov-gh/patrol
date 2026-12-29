@@ -104,6 +104,7 @@ func TestEveryCommandParses(t *testing.T) {
 	for _, line := range []string{
 		"run",
 		"claude --resume x",
+		"cmux mcp --session s --workspace w",
 		"send start DEMO-1",
 		"send steward-duty recheck",
 		"task start DEMO-1",

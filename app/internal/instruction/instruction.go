@@ -24,6 +24,7 @@ import (
 	"patrol/internal/paths"
 	"patrol/internal/session"
 	"patrol/internal/store"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -1245,20 +1246,12 @@ func AskedLine(x *Instruction) string {
 		state = "rejected"
 	}
 
-	line := fmt.Sprintf("#%d [%s] %s", x.ID, state, firstChars(x.Text))
+	line := fmt.Sprintf("#%d [%s] %s", x.ID, state, textcut.Cut(x.Text, MaxAskedText))
 	if x.State == StateOff && x.Rejected != "" {
-		line += " — rejected: " + firstChars(x.Rejected)
+		line += " — rejected: " + textcut.Cut(x.Rejected, MaxAskedText)
 	}
 
 	return line
-}
-
-func firstChars(s string) string {
-	if r := []rune(s); len(r) > MaxAskedText {
-		return string(r[:MaxAskedText])
-	}
-
-	return s
 }
 
 // AskedBlock is the index of what was asked, under its heading; empty for none.

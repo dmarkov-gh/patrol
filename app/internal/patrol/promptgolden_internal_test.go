@@ -32,6 +32,11 @@ func promptPatrol(t *testing.T) *Patrol {
 	p.cards = card.New(&card.Config{}, p.paths, p.db)
 	p.tasks = tasks.New(p.paths, p.db, p.sessions, nil, p.cards)
 
+	_, err := p.db.ExecContext(t.Context(), `INSERT INTO board_figure (leader, name, day, sum, n)
+		VALUES ('steward', 'own-time-ui', unixepoch() / 86400 * 86400, 258, 10), ('steward', 'queue-growth', unixepoch() / 86400 * 86400, 3, 5),
+			('steward', 'bugs', unixepoch() / 86400 * 86400, 1, 10)`)
+	noErr(t, err)
+
 	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"}} {
 		_, err := proc.Git(t.Context(), p.paths.Root, args...)
 		noErr(t, err)
@@ -119,6 +124,7 @@ func TestDesignerPromptNamesOnlyRowCommands(t *testing.T) {
 
 func TestChatBriefGolden(t *testing.T) {
 	t.Parallel()
+	repotest.Contract(t)
 
 	p, ctx := promptPatrol(t), t.Context()
 	p.cfg.Areas = area.Builtin()

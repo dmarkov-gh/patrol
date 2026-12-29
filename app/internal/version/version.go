@@ -68,18 +68,28 @@ func Base() (rev string, dirty bool) {
 
 // FileBase is the full commit of the Go binary at path; "" without VCS info.
 func FileBase(path string) (string, error) {
+	rev, _, err := FileState(path)
+
+	return rev, err
+}
+
+// FileState is FileBase and whether the tree of that build had uncommitted changes.
+func FileState(path string) (rev string, dirty bool, err error) {
 	info, err := buildinfo.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("build info of %s: %w", path, err)
+		return "", false, fmt.Errorf("build info of %s: %w", path, err)
 	}
 
 	for _, s := range info.Settings {
-		if s.Key == keyRev {
-			return s.Value, nil
+		switch s.Key {
+		case keyRev:
+			rev = s.Value
+		case keyDirty:
+			dirty = s.Value == valTrue
 		}
 	}
 
-	return "", nil
+	return rev, dirty, nil
 }
 
 // BuiltAt is the build's commit time in unix seconds; 0 without VCS info.

@@ -1,15 +1,20 @@
 package app
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	kindfeature "patrol/features/kind"
 	"patrol/internal/config"
 	"patrol/internal/devkube"
+	"patrol/internal/featurelist"
+	"patrol/internal/features"
+	"patrol/internal/patrol"
 	"patrol/internal/proposal"
 	"patrol/internal/repotest"
 	"patrol/internal/session"
@@ -211,9 +216,9 @@ func defaultRow(t *testing.T, section, key string) string {
 	}
 
 	for _, sec := range d.Sections {
-		for _, r := range sec.Rows {
-			if sec.Name+"."+r.Key == nk(section+"."+key) {
-				return r.Value
+		for i := range sec.Rows {
+			if sec.Name+"."+sec.Rows[i].Key == nk(section+"."+key) {
+				return sec.Rows[i].Value
 			}
 		}
 	}
@@ -313,14 +318,16 @@ func checkBuiltin(t *testing.T, v *web.ConfigView) {
 	t.Helper()
 
 	for _, sec := range v.Sections {
-		for _, r := range sec.Rows {
+		for i := range sec.Rows {
+			r := &sec.Rows[i]
+
 			switch {
 			case sec.Name == "team" && r.Key == "agents.reviewer.effort":
 				if r.Builtin == "" || r.Builtin == r.Value {
 					t.Errorf("reviewer.effort Builtin %q", r.Builtin)
 				}
-			case r.Builtin != "" && (!r.Set || r.Default):
-				t.Errorf("%s.%s has Builtin %q", sec.Name, r.Key, r.Builtin)
+			case (!r.Set || r.Default) && r.Builtin != r.Value:
+				t.Errorf("%s.%s = %q has Builtin %q", sec.Name, r.Key, r.Value, r.Builtin)
 			}
 		}
 	}
@@ -358,8 +365,8 @@ func viewRows(v *web.ConfigView) map[string]string {
 	rows := map[string]string{}
 
 	for _, sec := range v.Sections {
-		for _, r := range sec.Rows {
-			mark := " "
+		for i := range sec.Rows {
+			r, mark := &sec.Rows[i], " "
 			if r.Set {
 				mark = "*"
 			}
@@ -439,6 +446,55 @@ func viewOf(t *testing.T, data string) *web.ConfigView {
 	}
 
 	return View("config.yml", y.Data, effective(sh, s), nil)
+}
+
+// What another build gets of config.yml holds no secret, by key, alias, merge or comment, and still loads.
+func TestMaskSecrets(t *testing.T) {
+	t.Parallel()
+
+	keys, err := secretKeys()
+	if err != nil || !slices.Contains(keys, "kind.devkube.sign.secret") {
+		t.Fatalf("secret keys %q, %v", keys, err)
+	}
+
+	for key, want := range map[string]bool{
+		"kind.devkube.sign.secret": true, "kind.devkube.tools_auth.headers[0]": true, "kind.devkube": true,
+		"kind.devkube.sign.header": false, "issues.parallel": false,
+	} {
+		if holdsSecret(key, keys) != want {
+			t.Errorf("%s holds a secret: %t", key, !want)
+		}
+	}
+
+	masked, err := maskSecrets([]byte(`# hush in a comment
+issues: {parallel: 3} # hush
+x: &key hush
+base: &sign
+  secret: hush
+kind:
+  devkube:
+    sign:
+      <<: *sign
+      header: X-Sign
+    tools_auth:
+      headers: ['X-Api: hush', *key]
+`), keys)
+	if err != nil || strings.Contains(string(masked), "hush") || !strings.Contains(string(masked), "parallel: 3") {
+		t.Fatalf("masked %v:\n%s", err, masked)
+	}
+
+	masked, err = maskSecrets([]byte("kind: {devkube: {sign: {header: X-Sign, secret: hush}, tools_auth: {headers: ['X-Api: hush']}}}\n"), keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := viewRows(viewOf(t, string(masked)))["kind.devkube.sign.header"]; got != "*X-Sign" {
+		t.Errorf("the masked document shows %q", got)
+	}
+
+	if _, err = maskSecrets([]byte("a: {hush: &x [*x]}"), keys); err == nil || strings.Contains(err.Error(), "hush") {
+		t.Errorf("a document that holds itself: %v", err)
+	}
 }
 
 func TestViewRedactsSecrets(t *testing.T) {
@@ -538,6 +594,51 @@ func TestViewLeaderLimitsByFeature(t *testing.T) {
 	}
 }
 
+func TestViewZeroKeys(t *testing.T) {
+	t.Parallel()
+
+	v, err := ConfigViewOf(&config.YAML{Data: []byte("issues: {steps: {land: {parallel: 0}}}\n"), Strict: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rows := map[string]web.ConfigRow{}
+
+	var steps []string // of issues, in row order
+
+	for _, sec := range v.Sections {
+		for _, r := range sec.Rows {
+			rows[sec.Name+"."+r.Key] = r
+
+			if rest, ok := strings.CutPrefix(r.Key, "steps."); ok && sec.Name == "issues" {
+				step, _, _ := strings.Cut(rest, ".")
+				steps = append(steps, step)
+			}
+		}
+	}
+
+	if got := slices.Compact(steps); !slices.IsSorted(got) || !slices.Contains(got, "code") {
+		t.Errorf("issues steps stand as %v, want them sorted, the added ones too", got)
+	}
+
+	for _, c := range []struct {
+		key, value, zero string
+		set              bool
+	}{
+		{"issues.steps.land.parallel", "0", "off", true},
+		{"tasks.steps.code.parallel", "0", "no limit of its own", false},
+		{"issues.steps.checks.memory", "0", "no limit", false},
+	} {
+		if r := rows[c.key]; r.Value != c.value || r.Zero != c.zero || r.Set != c.set || r.Edit != "int" {
+			t.Errorf("%s = %+v, want %q meaning %q, set %v", c.key, r, c.value, c.zero, c.set)
+		}
+	}
+
+	if z := rows["issues.parallel"].Zero; z != "" {
+		t.Errorf("issues.parallel declares no 0, got %q", z)
+	}
+}
+
 func TestLiveKeys(t *testing.T) {
 	t.Parallel()
 
@@ -566,7 +667,7 @@ func TestLiveKeys(t *testing.T) {
 	rows := viewRows(liveView(loaded, disk, man.Live))
 
 	for key, want := range map[string]string{
-		"issues.parallel": "*7", "issues.budget": "*50", "tasks.steps.plan.parallel": "",
+		"issues.parallel": "*7", "issues.budget": "*50", "tasks.steps.plan.parallel": " 0",
 		"tasks.steps.code.parallel": "*2", "tasks.steps.test.parallel": "*4",
 	} {
 		if rows[key] != want {
@@ -595,8 +696,8 @@ func TestLiveKeys(t *testing.T) {
 		}
 	}
 
-	if edits["issues.parallel"] != "int" || edits["issues.steps.checks.parallel"] != "int" || edits["issues.steps.groom.slot"] != "" ||
-		edits["tasks.slots"] != "" {
+	if edits["issues.parallel"] != "int" || edits["issues.steps.checks.parallel"] != "int" ||
+		edits["issues.steps.groom.slot"] != "bool" || edits["tasks.slots"] != "int" {
 		t.Errorf("edit kinds %v", edits)
 	}
 
@@ -605,12 +706,81 @@ func TestLiveKeys(t *testing.T) {
 	}
 }
 
+// The page's rows and pieces of a key that acts after a reload follow the file where the value stays the same.
+func TestLiveViewFollowsFile(t *testing.T) {
+	t.Parallel()
+
+	view := func(data string) *web.ConfigView {
+		v, err := ConfigViewOf(&config.YAML{Data: []byte(data), Strict: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return v
+	}
+	live := manifestOf(t).Live
+
+	set, unset := view("issues: {budget: 75}\n"), view("app: {paths: {repos: ../x}}\n")
+
+	if got := viewRows(liveView(set, unset, live))["issues.budget"]; got != " 75" {
+		t.Errorf("a key removed at its default shows %q", got)
+	}
+
+	if got := viewRows(liveView(unset, set, live))["issues.budget"]; got != "*75" {
+		t.Errorf("a key written at its default shows %q", got)
+	}
+
+	for _, sec := range liveView(set, unset, live).Sections {
+		if sec.Name == "app" && (len(sec.Pieces) != 1 || sec.Pieces[0].Key != "paths" || sec.Pieces[0].Line != 1) {
+			t.Errorf("pieces %+v, want the file's", sec.Pieces)
+		}
+	}
+
+	loaded := &web.ConfigView{}
+	if got := liveView(loaded, unset, live).Sections; len(got) != 1 || got[0].Name != "app" || len(got[0].Rows) != 0 {
+		t.Errorf("sections %+v, want app alone with its pieces", got)
+	}
+}
+
+// Every key of Settings has a row with its form and a value, also where the file replaces a step's defaults.
+func TestEverySettingHasForm(t *testing.T) {
+	t.Parallel()
+
+	settings := manifestOf(t).Settings()
+
+	for _, data := range []string{"issues: {parallel: 7}\n",
+		"issues: {steps: {triage: {parallel: 1}, groom: {parallel: 1}, land: {parallel: 1}}}\nremote: {confirm_minutes: 9}\n"} {
+		v, err := ConfigViewOf(&config.YAML{Data: []byte(data), Strict: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rows := map[string]web.ConfigRow{}
+
+		for _, sec := range v.Sections {
+			for _, r := range sec.Rows {
+				rows[sec.Name+"."+r.Key] = r
+
+				if r.Edit != "" && (sec.Name == "security" || sec.Name == "remote") {
+					t.Errorf("%s.%s has a form", sec.Name, r.Key)
+				}
+			}
+		}
+
+		for _, k := range settings {
+			if r := rows[k.Key]; r.Edit == "" || r.Edit != k.Name() || r.Value == "" {
+				t.Errorf("%q: %s is %+v, want a form of %s", data, k.Key, r, k.Name())
+			}
+		}
+	}
+}
+
 func TestViewIssueSlots(t *testing.T) {
 	t.Parallel()
 
 	for data, want := range map[string]web.ConfigRow{
-		"issues: {budget: 50}\n":  {Value: "4"},
-		"issues: {parallel: 0}\n": {Value: "4", Set: true, Default: true},
+		"issues: {budget: 50}\n":  {Value: "4", Builtin: "4"},
+		"issues: {parallel: 0}\n": {Value: "4", Set: true, Default: true, Builtin: "4"},
 		"issues: {parallel: 7}\n": {Value: "7", Set: true, Builtin: "4"},
 	} {
 		v, err := ConfigViewOf(&config.YAML{Data: []byte(data), Strict: true})
@@ -630,6 +800,81 @@ func TestViewIssueSlots(t *testing.T) {
 
 		if got != want {
 			t.Errorf("%q: issues.parallel %+v, want %+v", data, got, want)
+		}
+	}
+}
+
+// TestEverySettingDescribed: every config row and every switch says what it does, where it is kept and its default.
+func TestEverySettingDescribed(t *testing.T) {
+	t.Parallel()
+
+	man, err := NewManifest()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	example, err := os.ReadFile(repotest.Path(config.ExampleName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	v, err := ConfigViewOf(&config.YAML{Data: append(example, "\ndots: {enable: true, path: ~/d, mode: fast}\n"...), Strict: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, sec := range v.Sections {
+		for _, r := range sec.Rows {
+			if name := sec.Name + "." + r.Key; r.Doc == "" || r.Store != "config.yml" || r.Live != man.Live(sec.Name, r.Key) {
+				t.Errorf("%s: doc %q, store %q, live %v", name, r.Doc, r.Store, r.Live)
+			}
+
+			if sec.Name == "dots" && slices.Contains([]string{"enable", "path", "mode"}, r.Key) && (!r.Set || r.Default || r.Builtin != "") {
+				t.Errorf("dots.%s %+v, want it set with an empty default", r.Key, r)
+			}
+		}
+	}
+
+	for _, key := range []string{"dots.enable", "dots.path", "dots.mode"} {
+		if _, ok := viewRows(v)[key]; !ok {
+			t.Errorf("no row %s", key)
+		}
+	}
+
+	if row, err := json.Marshal(web.ConfigRow{}); err != nil || !strings.Contains(string(row), `"builtin":""`) {
+		t.Errorf("an empty default is left out of %s: %v", row, err)
+	}
+
+	checkSwitches(t, man)
+}
+
+// checkSwitches: the registry takes every built-in switch, and each command is a page command that takes its fields.
+func checkSwitches(t *testing.T, man *features.Manifest) {
+	t.Helper()
+
+	reg, err := patrol.Registry(man, featurelist.Declarations()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mods := reg.Modules()
+	for i := range mods {
+		for _, s := range mods[i].Switches {
+			for _, c := range s.Values {
+				if c.Command == "" {
+					continue
+				}
+
+				args := map[string]json.RawMessage{}
+				for name, value := range c.Args {
+					args[name] = json.RawMessage(strconv.Quote(value))
+				}
+
+				cmd, ok := reg.Command(c.Command)
+				if _, err := cmd.Line(args); !ok || !cmd.Page || err != nil {
+					t.Errorf("%s = %q: page command %q %v: %v", s.Key, c.Value, c.Command, c.Args, err)
+				}
+			}
 		}
 	}
 }

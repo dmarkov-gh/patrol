@@ -33,16 +33,17 @@ describe('Tips in the update trail', () => {
 })
 
 describe('Tips on a desk row', () => {
-  it('tips only when cut, beside the row', () => {
+  it('tips only when cut, beside the row, never the picked one', async () => {
     vi.useFakeTimers()
-    render(
+    const page = (on?: boolean) => (
       <>
         <ul>
-          <DeskRow refText="#7" title="A long title" state="working" tone="work" onPick={() => {}} />
+          <DeskRow refText="#7" title="A long title" state="working" tone="work" on={on} onPick={() => {}} />
         </ul>
         <Tips />
-      </>,
+      </>
     )
+    const { rerender } = render(page())
     const row = screen.getByRole('button')
     const cut = (text: string) => {
       const el = screen.getByText(text)
@@ -67,6 +68,12 @@ describe('Tips on a desk row', () => {
     hover()
     expect(screen.getByRole('tooltip').textContent).toBe('#7 A long title')
     expect(parseFloat(screen.getByRole('tooltip').style.left)).toBeGreaterThan(300)
+
+    await act(async () => rerender(page(true)))
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    fireEvent.pointerOver(document.body)
+    hover()
+    expect(screen.queryByRole('tooltip')).toBeNull()
   })
 })
 

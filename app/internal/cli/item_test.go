@@ -109,7 +109,7 @@ func TestIssueCLI(t *testing.T) { //nolint:paralleltest // captureStdout swaps o
 		row{[]string{"add", "-t", "DEMO-1", "second"}, "filed #2"},
 	)
 
-	groom := &tracker.Groom{Cause: "design derived from text", Size: tracker.SizeM, DoneWhen: []string{"lands"},
+	groom := &tracker.Groom{Cause: "design derived from text", Size: tracker.SizeM, DoneWhen: []tracker.DoneLine{{Text: "lands"}},
 		Fix: []tracker.Fix{{Path: "ui/src/a.tsx", Change: "x"}}}
 	if err := a.Tracker.PutGroom(t.Context(), 1, tracker.RoleLead, groom); err != nil {
 		t.Fatal(err)
@@ -151,8 +151,8 @@ func regroomedIssue(t *testing.T) *app.App {
 	a, _ := issueApp(t)
 	runIssue(t, a, "add", "x")
 
-	first := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"one"}, Fix: []tracker.Fix{{Path: "a.go", Change: "x"}}}
-	second := &tracker.Groom{Cause: "c2", Size: tracker.SizeM, DoneWhen: []string{"one", "two"},
+	first := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "one"}}, Fix: []tracker.Fix{{Path: "a.go", Change: "x"}}}
+	second := &tracker.Groom{Cause: "c2", Size: tracker.SizeM, DoneWhen: []tracker.DoneLine{{Text: "one"}, {Text: "two"}},
 		Fix: []tracker.Fix{{Path: "a.go", Change: "x"}, {Path: "b.go", Change: "y"}}}
 
 	noErr(t, a.Tracker.PutGroom(t.Context(), 1, tracker.RoleLead, first))
@@ -165,7 +165,7 @@ func TestIssueOverlap(t *testing.T) { //nolint:paralleltest // captureStdout swa
 	a := regroomedIssue(t)
 	runIssue(t, a, "add", "y")
 	noErr(t, a.Tracker.PutGroom(t.Context(), 2, tracker.RoleLead, &tracker.Groom{Cause: "c", Size: tracker.SizeS,
-		DoneWhen: []string{"one"}, Fix: []tracker.Fix{{Path: "b.go", Change: "x"}}}))
+		DoneWhen: []tracker.DoneLine{{Text: "one"}}, Fix: []tracker.Fix{{Path: "b.go", Change: "x"}}}))
 
 	for _, c := range []struct {
 		args []string

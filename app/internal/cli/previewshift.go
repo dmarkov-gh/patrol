@@ -11,14 +11,18 @@ import (
 	"maps"
 	"math"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"patrol/internal/cmux"
 	"patrol/internal/preview"
 	"patrol/internal/session"
+	"patrol/internal/textcut"
 )
 
 var (
@@ -51,7 +55,10 @@ func (c *PreviewShift) Run(k *Ctx) error {
 
 	c.look = stepLook(k)
 
-	return c.read(k.Context, page, os.Stdout)
+	ctx, stop := signal.NotifyContext(k.Context, syscall.SIGTERM)
+	defer stop()
+
+	return c.read(ctx, page, os.Stdout)
 }
 
 func (c *PreviewShift) read(ctx context.Context, live string, out io.Writer) error {
@@ -89,14 +96,17 @@ func (c *PreviewShift) read(ctx context.Context, live string, out io.Writer) err
 		err   error
 	}
 
+	// Set once the fresh-session retry of a hung route hung too.
+	var noRetry atomic.Bool
+
 	next, wait := spreadRoutes(repls, routes, func(repl, route string) result {
-		reads, rerr := retryShift(ctx, repl, locked, origin, route, c.slept)
+		reads, rerr := retryShift(ctx, repl, locked, origin, route, c.slept, &noRetry)
 
 		return result{reads, rerr}
 	})
 	defer wait()
 
-	return shiftRoutes(routes, out, func(string) (shiftReads, error) {
+	return shiftRoutes(ctx, routes, out, func(string) (shiftReads, error) {
 		r := next()
 
 		return r.reads, r.err
@@ -104,11 +114,29 @@ func (c *PreviewShift) read(ctx context.Context, live string, out io.Writer) err
 }
 
 // retryShift is readShift, tried again after a sleep of the Mac or an about:blank timeout; each retry first locks
-// the session out of locked.
-func retryShift(ctx context.Context, repl string, locked []string, origin, route string, gauge sleepGauge) (shiftReads, error) {
+// the session out of locked. A first read that hung otherwise is tried once in a fresh session unless noRetry is set,
+// which a hung retry sets.
+func retryShift(ctx context.Context, repl string, locked []string, origin, route string, gauge sleepGauge, noRetry *atomic.Bool) (shiftReads, error) {
 	reads, err := readShift(ctx, repl, origin, route, gauge)
 
-	for retry := 1; retry <= diffRetries && err != nil && (errors.Is(err, errSlept) || blankTimedOut(err)); retry++ {
+	again := func() bool { return errors.Is(err, errSlept) || err != nil && blankTimedOut(err) }
+
+	if hungEval(err) && !again() && ctx.Err() == nil && !noRetry.Load() {
+		lerr := inFreshSession(ctx, repl, locked, route, func(repl string) {
+			reads, err = readShift(ctx, repl, origin, route, gauge)
+		})
+		if lerr != nil {
+			return reads, fmt.Errorf("%w; retry: %w", err, lerr)
+		}
+
+		if hungEval(err) {
+			noRetry.Store(true)
+		}
+
+		return reads, err
+	}
+
+	for retry := 1; retry <= diffRetries && again(); retry++ {
 		select {
 		case <-ctx.Done():
 			return reads, err
@@ -143,12 +171,17 @@ type shiftReads struct {
 }
 
 // shiftRoutes prints each route that has a block moved or resized beyond the tolerance, has none to measure, or failed
-// to read, and the total; it returns errShifted when a block moved and errUnread when a route failed to read.
-func shiftRoutes(routes []string, out io.Writer, read func(route string) (shiftReads, error)) error {
+// to read, and the total; it returns errShifted when a block moved and errUnread when a route failed to read. A read
+// that fails once ctx ended stops the run with no total.
+func shiftRoutes(ctx context.Context, routes []string, out io.Writer, read func(route string) (shiftReads, error)) error {
 	shifted, unread, unmeasured := 0, 0, 0
 
 	for _, route := range routes {
 		reads, err := read(route)
+		if err != nil && ctx.Err() != nil {
+			return fmt.Errorf("preview shift: %w", context.Cause(ctx))
+		}
+
 		if errors.Is(err, errNothingToMeasure) {
 			unmeasured++
 
@@ -160,7 +193,7 @@ func shiftRoutes(routes []string, out io.Writer, read func(route string) (shiftR
 		if err != nil {
 			unread++
 
-			fmt.Fprintf(out, "failed %s: %s\n", route, clip(oneLine(err.Error()), diffRawRunes))
+			fmt.Fprintf(out, "failed %s: %s\n", route, textcut.Ellipsis(textcut.OneLine(err.Error()), diffRawRunes))
 
 			continue
 		}
@@ -240,7 +273,7 @@ func readShift(ctx context.Context, repl, origin, route string, gauge sleepGauge
 
 	nonce := hex.EncodeToString(random)
 
-	args, err := json.Marshal(map[string]string{"page": origin, routeKey: route, nonceKey: nonce})
+	args, err := json.Marshal(map[string]string{pageKey: origin, routeKey: route, nonceKey: nonce})
 	if err != nil {
 		return reads, fmt.Errorf("encode the route: %w", err)
 	}
@@ -255,7 +288,7 @@ func readShift(ctx context.Context, repl, origin, route string, gauge sleepGauge
 	if err != nil {
 		err = fmt.Errorf("eval of %d bytes: %w", len(code), err)
 		if ctx.Err() == nil {
-			err = evalCause(err, gauge.since(start))
+			err = evalCause(err, gauge.since(start), func() bool { return answersEval(ctx, repl) })
 		}
 
 		return reads, err

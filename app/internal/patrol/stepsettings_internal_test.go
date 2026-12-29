@@ -5,11 +5,31 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"patrol/internal/gate"
+	"patrol/internal/issueflow"
 	"patrol/internal/reviews"
 	"patrol/internal/roles"
 	"patrol/internal/session"
 	"patrol/internal/tracker"
 )
+
+func TestLaneRulesAreTheGates(t *testing.T) {
+	t.Parallel()
+
+	var c issueflow.Config
+
+	(&Patrol{gate: &gate.Config{Protected: []string{".gitlab-ci.yml"}}}).laneRules(&c)
+
+	for rel, want := range map[string]bool{".gitlab-ci.yml": true, ".claude/agents/coder.md": true, "app/main.go": false} {
+		if got := c.LaneHeld(rel); got != want {
+			t.Errorf("LaneHeld(%q) = %t, want %t", rel, got, want)
+		}
+	}
+
+	if c.UnlistedCalls == nil {
+		t.Error("the loop's runner has no UnlistedCalls")
+	}
+}
 
 func TestStepSettingsComeFromResolve(t *testing.T) {
 	t.Parallel()

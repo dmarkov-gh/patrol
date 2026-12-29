@@ -14,8 +14,10 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
   the critter inside it. On the main pages the hero and the crew are page blocks (`shell.md`); a leader hero's waiting rows are Lookout only. The crew (`CrewSlot`) draws every critter head, wrapping. A leader hero's mini Board shows only
   in Lookout, Bridge drawing the Board block.
 - On the four desks in Bridge `z` folds the hero to one 48px row and unfolds it, one choice for all of them, kept across
-  reloads; Lookout, a paired phone and every other page keep the whole hero. In a window below 800px high the hero of a
-  desk is always folded, `z` does nothing and `?` leaves it out: the kept choice returns in a taller window. A desk's hero
+  reloads; Lookout, a paired phone and every other page keep the whole hero. Wherever `z` folds it, a `z` pill with a
+  chevron on the band's bottom line, centred, folds and unfolds it by mouse; the hero's Space bar stands under it. In a
+  window below 800px high the hero of a desk is always folded, with no pill, `z` does nothing and `?` leaves it out: the
+  kept choice returns in a taller window. A desk's hero
   too tall for the window scrolls inside its own box (`HeroBox`) under the header bar, the edges that hide content
   faded; a focused block comes into view whole with its frame. The row holds the header bar, the critter at 28px (away or off its empty scene or lamp), the name, the work dot and state word with the act line in its tip, the
   `N in work` chip, the spots as chips, a divider, the crew as heads, and `⋯` with every button; an
@@ -125,8 +127,8 @@ review, an issue, a part (their routes in `item.md`) and a member (`#/patrol/cri
   played one.
 - The deputy is a heretic hunter owl: a tall buckled hat, a red eye implant and a scar. Head and outfit grow with the
   level: at 1 a red hat band, a lit implant and a black cloak with a red lining; at 2 sealed scrolls on the brim, a
-  cable, a seal and a tome; at 3 a red feather, gold trim and a glowing medallion. At off the implant is dim and it
-  sleeps; with no level chosen it looks as at off, awake. It reads a parchment while it judges, seals it on an answer
+  cable, a seal and a tome; at 3 a red feather, gold trim and a glowing medallion. At off, as with no level
+  chosen, the implant is dim and it sleeps. It reads a parchment while it judges, seals it on an answer
   and burns it on a rework.
 - A critter with nothing busy and no run for 15 minutes is away, a `resting` leader excepted: its role's empty scene
   stands in the home zone, the state word reads `away` in `idle`, and the stage says the scene's say. The mechanic's

@@ -38,7 +38,7 @@ describe('Patrol and Team blocks modes', () => {
     expect(text(failing, 'JobLine')).toContain('Items: exit status 1')
     expect(text(failing, 'PowerPanel')).toContain('start docker: exit 1')
     expect(text(failing, 'DeliveriesBody')).toContain('patrol not answering')
-    expect(text(failing, 'ConfigBody')).toContain('patrol not answering')
+    expect(text(failing, 'SettingRows')).toContain('patrol not answering')
     expect(text(failing, 'Hold')).toContain('Reload after #405: new work waits for it')
     expect(text(failing, 'Hold')).toContain('Reload after a land: new work waits for it')
     expect(item(failing, 'Hold')?.querySelectorAll('button')).toHaveLength(1)
@@ -53,14 +53,14 @@ describe('Patrol and Team blocks modes', () => {
 
     const empty = fixed('patrol-bodies', 'empty')
     expect(text(empty, 'DeliveryList')).toContain('No open deliveries.')
-    expect(text(empty, 'ConfigBody')).toContain('Nothing is set in the file.')
+    expect(text(empty, 'SettingRows')).toContain('No settings.')
     expect(text(empty, 'Disk')).toContain('No samples yet.')
     expect(text(empty, 'JobLine')).toContain('no job: nothing drawn')
     cleanup()
 
     const loading = fixed('patrol-bodies', 'loading')
     expect(text(loading, 'DeliveriesBody')).toContain('loading: nothing drawn')
-    expect(text(loading, 'ConfigBody')).toContain('Loading…')
+    expect(item(loading, 'SettingRows')?.querySelector('.shimmer')).not.toBeNull()
     expect(text(loading, 'PowerPanel')).toContain('no reading yet')
     cleanup()
 

@@ -125,7 +125,7 @@ export const PIN_RECORD: PinView = {
   ],
 }
 
-export const PIN_LONG: PinView = {
+const PIN_LONG: PinView = {
   ...PIN_PAGE,
   id: 7,
   label: LONG,

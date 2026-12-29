@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,9 +28,20 @@ func (a *App) ProposalHooks(p *proposal.Proposal) proposal.Hooks {
 	case proposal.Local:
 		return proposal.Hooks{Check: a.checkLocal, Commit: a.commitLocal}
 	case proposal.Plain:
+		if p.IsSwitch() {
+			return proposal.Hooks{Applied: subscribeSwitch}
+		}
+
 		h := proposal.Hooks{Check: a.checkPlain, Effective: effectiveSettings}
 		if p.Setting != "" {
 			h.Applied = subscribeRecommender
+		}
+
+		if p.Root == a.Paths.Root && p.Path == proposal.ConfigFile {
+			h.Record = a.Patrol.RecordSettings
+			h.Running = func(ctx context.Context, _ *proposal.Proposal, data []byte) error {
+				return a.Patrol.CheckRunning(ctx, data)
+			}
 		}
 
 		return h
@@ -64,14 +74,6 @@ func effectiveSettings(data []byte) (map[string]string, error) {
 		out[s.Section+"."+s.Key] = s.Value
 	}
 
-	// The view holds 0 or no row where the queue takes its default.
-	out["issues.budget"] = strconv.Itoa(secs.patrol.Issues.BudgetPercent())
-	out["issues.steps.land.batch"] = strconv.Itoa(secs.patrol.Issues.LandBatch())
-
-	for _, step := range []string{tracker.StepTriage, tracker.StepGroom} {
-		out["issues.steps."+step+".slot"] = strconv.FormatBool(secs.patrol.Issues.TakesSlot(step))
-	}
-
 	return out, nil
 }
 
@@ -88,18 +90,16 @@ func subscribeRecommender(ctx context.Context, tx *sql.Tx, p *proposal.Proposal,
 		return fmt.Errorf("read_after: %w", err)
 	}
 
-	back := "recommend " + old + " again in `settings`"
+	back := again(old)
 	if _, bad := config.Scalar(old); bad != nil {
-		back = "the key had no limit and `settings` cannot remove it: recommend a higher value, or file an issue to remove the key"
+		back = "the key was 0, which `settings` cannot set back: recommend another value, or file an issue to put 0 back"
 	}
 
 	section, key, _ := strings.Cut(p.Setting, ".")
 	s := &bus.Subscription{
 		Subscriber: r.Agent, Kind: tracker.EventConfigChanged, Delay: delay,
 		Match: map[string][]string{"section": {section}, "key": {key}, "new": {r.Value}},
-		Text: fmt.Sprintf(patrol.AdvicePrefix+"%s %s → %s. You wrote — reading: %q; expected: %q. "+
-			"Take the reading again and write it beside what you expected; if the gain is missing, %s.",
-			p.Setting, cmp.Or(old, "unset"), r.Value, r.Reading, r.Expect, back),
+		Text:  adviceText(p, cmp.Or(old, "unset"), back),
 	}
 
 	if bad := s.Check(); bad != nil {
@@ -109,6 +109,37 @@ func subscribeRecommender(ctx context.Context, tx *sql.Tx, p *proposal.Proposal,
 	_, err = bus.SubscribeOn(ctx, tx, s, time.Now().Unix())
 
 	return err
+}
+
+// subscribeSwitch has the agent told to read its setting again ReadAfter from now: a switch acts at once.
+func subscribeSwitch(ctx context.Context, tx *sql.Tx, p *proposal.Proposal, old string) error {
+	delay, err := time.ParseDuration(p.Recommendation.ReadAfter)
+	if err != nil {
+		return fmt.Errorf("read_after: %w", err)
+	}
+
+	now := time.Now()
+	s := &bus.Subscription{Subscriber: p.Recommendation.Agent, At: now.Add(delay).Unix(),
+		Text: adviceText(p, old, again(old))}
+
+	if bad := s.Check(); bad != nil {
+		return bad
+	}
+
+	_, err = bus.SubscribeOn(ctx, tx, s, now.Unix())
+
+	return err
+}
+
+func again(old string) string { return "recommend " + old + " again in `settings`" }
+
+// adviceText tells the agent of its applied recommendation; back is what to do when the gain is missing.
+func adviceText(p *proposal.Proposal, old, back string) string {
+	r := p.Recommendation
+
+	return fmt.Sprintf(patrol.AdvicePrefix+"%s %s → %s. You wrote — reading: %q; expected: %q. "+
+		"Take the reading again and write it beside what you expected; if the gain is missing, %s.",
+		p.Setting, old, r.Value, r.Reading, r.Expect, back)
 }
 
 var errRoot = errors.New("not a dir patrol writes proposals in")

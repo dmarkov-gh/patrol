@@ -1,7 +1,17 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { GroomChangeList, PlanBody, SpecBody, TextBlock, TextLinks, textAnchor, useItemDocs } from './item-texts'
+import { isGroom } from '../../lib/cards'
+import {
+  GroomBody,
+  GroomChangeList,
+  PlanBody,
+  SpecBody,
+  TextBlock,
+  TextLinks,
+  textAnchor,
+  useItemDocs,
+} from './item-texts'
 
 import type { Plan } from '../../api/contract'
 import type { DocVersion, GroomChange, PartSpec } from '../../api/tracker'
@@ -74,6 +84,28 @@ describe('GroomChangeList of a plan', () => {
   })
 })
 
+describe('GroomBody', () => {
+  it('says how each done-when line is checked, a stored string as it is', () => {
+    const page = { text: 'It shows', by: 'page', route: '#/issues', state: 'armed', steps: 'press j', see: 'the row' }
+    const stored: unknown = {
+      cause: 'c',
+      fix: [],
+      done_when: [{ text: 'It holds', by: 'test', test: 'TestA' }, page, { text: 'It reads', by: 'code' }, 'It is old'],
+      size: 'S',
+    }
+    if (!isGroom(stored)) throw new Error('no groom')
+    render(<GroomBody groom={stored} />)
+    const lines = screen.getAllByRole('listitem').map(li => li.textContent)
+    expect(lines).toHaveLength(4)
+    expect(lines[1]).toContain('press j')
+    expect(lines[1]).toContain('the row')
+    expect(lines[2]).toMatch(/^It reads.*code$/)
+    expect(lines[3]).toBe('It is old')
+    expect(screen.getByText('TestA').tagName).toBe('CODE')
+    expect(screen.getByText('?state=armed#/issues').tagName).toBe('CODE')
+  })
+})
+
 describe('SpecBody and PlanBody', () => {
   const spec: PartSpec = {
     name: 'retry',
@@ -94,9 +126,6 @@ describe('SpecBody and PlanBody', () => {
     expect(screen.getByText('POST /apps answers 201')).toBeTruthy()
     rerender(<SpecBody spec={spec} />)
     expect(screen.queryByText('Test')).toBeNull()
-    const stored = { ...spec, dev_env: ['the migration ran'] }
-    rerender(<SpecBody spec={stored} />)
-    expect(screen.getByText('the migration ran')).toBeTruthy()
   })
 
   it('shows a plan’s cause, fix, tests and what it leaves out', () => {

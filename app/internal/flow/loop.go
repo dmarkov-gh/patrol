@@ -22,6 +22,19 @@ func retryDue(in *Input) bool {
 	return in.RetryStep != "" && !slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.ID > in.RetriedAfter })
 }
 
+// rerunDue is retryDue, or a retry of plan that only conflict code steps ran past.
+func rerunDue(in *Input) bool {
+	if retryDue(in) {
+		return true
+	}
+
+	k := slices.IndexFunc(in.Steps, func(s tracker.Step) bool { return s.ID > in.RetriedAfter })
+
+	// k 0 is a retry an earlier attempt's card was given.
+	return in.RetryStep == tracker.StepPlan && len(in.Conflict) == 0 && k > 0 &&
+		!slices.ContainsFunc(in.Steps[k:], func(s tracker.Step) bool { return s.Step != tracker.StepCode })
+}
+
 // openStep is the index of a step still running, -1 for none.
 func openStep(steps []tracker.Step) int {
 	return slices.IndexFunc(steps, func(s tracker.Step) bool { return s.Ended == 0 })

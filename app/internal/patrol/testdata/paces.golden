@@ -17,6 +17,7 @@ disk-free|patrol|1m0s|10s|0s|0s
 docker-disk|patrol|1h0m0s|31m0s|0s|0s
 docker-usage|patrol|2m0s|30s|0s|0s
 events|patrol|0s|0s|0s|0s
+finding-classes|patrol|24h0m0s|1m0s|0s|0s
 inbox|patrol|0s|0s|0s|0s
 issue-prune|patrol|10m0s|30s|0s|0s
 items|patrol|1m0s|30s|0s|0s

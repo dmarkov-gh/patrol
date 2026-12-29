@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"patrol/internal/secret"
+	"patrol/internal/textcut"
 )
 
 const (
@@ -65,14 +66,14 @@ func ReadSize(ctx context.Context, run func(ctx context.Context, name string, ar
 
 	f := strings.Fields(string(out))
 	if len(f) != 2 { //nolint:mnd // cores and bytes
-		return Size{}, fmt.Errorf("sysctl: %w %q", errReply, cut(string(out)))
+		return Size{}, fmt.Errorf("sysctl: %w %q", errReply, textcut.Cut(string(out), commandRunes))
 	}
 
 	cores, e1 := strconv.Atoi(f[0])
 	memory, e2 := strconv.ParseInt(f[1], 10, 64)
 
 	if err = errors.Join(e1, e2); err != nil || cores <= 0 || memory <= 0 {
-		return Size{}, fmt.Errorf("sysctl: %w %q", errReply, cut(string(out)))
+		return Size{}, fmt.Errorf("sysctl: %w %q", errReply, textcut.Cut(string(out), commandRunes))
 	}
 
 	return Size{Cores: cores, Memory: memory}, nil
@@ -277,7 +278,7 @@ func ParsePS(out []byte) ([]Proc, error) {
 
 		p, err := parseProc(line)
 		if err != nil {
-			return nil, fmt.Errorf("ps line %q: %w", cut(line), err)
+			return nil, fmt.Errorf("ps line %q: %w", textcut.Cut(line, commandRunes), err)
 		}
 
 		procs = append(procs, p)
@@ -359,7 +360,7 @@ func ParseFSEventsD(out []byte) (Usage, error) {
 		rss, e3 := strconv.ParseInt(f[2], 10, 64)
 
 		if err := errors.Join(e1, e2, e3); err != nil {
-			return Usage{}, fmt.Errorf("ps line %q: %w", cut(line), err)
+			return Usage{}, fmt.Errorf("ps line %q: %w", textcut.Cut(line, commandRunes), err)
 		}
 
 		return Usage{PID: pid, CPUTime: cpu, RSS: rss * kib}, nil
@@ -505,7 +506,7 @@ func Heavy(procs []Proc) []Proc {
 	list = slices.DeleteFunc(list, func(p Proc) bool { return !keep[p.PID] })
 
 	for i := range list {
-		list[i].Command = cut(secret.Mask(list[i].Command))
+		list[i].Command = textcut.Cut(secret.Mask(list[i].Command), commandRunes)
 	}
 
 	return list
@@ -537,13 +538,4 @@ func itemRoots(procs []Proc) map[int]bool {
 	}
 
 	return roots
-}
-
-// cut keeps the start of a command: its argv may hold a whole prompt or a secret.
-func cut(s string) string {
-	if r := []rune(s); len(r) > commandRunes {
-		return string(r[:commandRunes])
-	}
-
-	return s
 }

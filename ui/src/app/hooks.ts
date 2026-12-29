@@ -13,6 +13,7 @@ import { run } from '../lib/api'
 import { fullPhone } from '../lib/entry'
 import { dropAnchor, go, href, useAnchor } from '../lib/route'
 import { setFold } from '../lib/fold'
+import { routeOf } from '../lib/hash'
 import { keepForEntry } from '../lib/history-store'
 import { usePersistent } from '../lib/store'
 import { textScale } from '../lib/text-size'
@@ -20,7 +21,7 @@ import { applyTheme, isDark, parseTheme, type Theme } from '../lib/theme'
 import { CRITTERS_ROUTE } from '../pages/patrol/feature-pages'
 import { disarmDrawn } from '../ui/cmd'
 import { focusRow } from '../ui/peek'
-import { edge, missed } from './key-echo'
+import { echoDrawn, edge, missed, unavailable } from './key-echo'
 
 import type { Board } from '../lib/types'
 
@@ -28,6 +29,9 @@ const darkQuery = '(prefers-color-scheme: dark)'
 
 // Opens the list of the keys.
 export const KeyListContext = createContext<() => void>(() => {})
+
+// Opens the command palette from a footer; unset where the header has its own button.
+export const PaletteContext = createContext<(() => void) | undefined>(undefined)
 
 export function useTheme(): [Theme, (t: Theme) => void, boolean] {
   const [stored, setTheme] = usePersistent<unknown>('theme', 'system')
@@ -289,6 +293,18 @@ const ROW_STEP: Partial<Record<string, number>> = { KeyJ: 1, KeyK: -1 }
 export const visible = (sel: string, root: ParentNode = document) =>
   [...root.querySelectorAll<HTMLElement>(sel)].filter(r => r.checkVisibility?.() ?? true)
 
+const UNSENT = 'Unsent text: send or cancel it first'
+
+// True, the refusal said, while a drawn field holds unsent text; a `to` on the drawn route leaves nothing.
+export function leaveHeld(to?: string): boolean {
+  if (to !== undefined && routeOf(to).join('/') === routeOf(location.hash).join('/')) return false
+  if (!visible('[data-unsent]').length) return false
+  // No footer is read under an overlay.
+  if (echoDrawn() && !overlayOpen()) unavailable(UNSENT, 'idle')
+  else toast(UNSENT, { id: 'unsent' })
+  return true
+}
+
 function stepRow(step: number) {
   const rows = visible('main [data-list-row]')
   const at = rows.findIndex(r => r === document.activeElement)
@@ -352,7 +368,7 @@ export function useShortcuts(actions: Shortcuts) {
       if (actions.up) {
         if (typing && el) actions.leaveField?.(el)
         else actions.up()
-      } else if (el === document.body || el?.matches('[data-list-row]')) actions.back()
+      } else if (el === document.body || el?.matches('[data-list-row], [data-focus-held]')) actions.back()
       return
     }
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return
@@ -377,7 +393,11 @@ export function useShortcuts(actions: Shortcuts) {
       actions.toggleKeys()
       return
     }
-    if (overlayOpen()) return
+    if (overlayOpen()) {
+      const digit = actions.enabled && !e.shiftKey && !e.repeat && pageOf(e)
+      if (digit && !document.querySelector('[data-viewer]') && leaveHeld()) e.preventDefault()
+      return
+    }
     if (slash && !e.shiftKey) {
       e.preventDefault()
       actions.focusFilter()
@@ -397,10 +417,28 @@ export function useShortcuts(actions: Shortcuts) {
     else if (!actions.blockKey?.(e)) return missed(e)
     e.preventDefault()
   })
+  // A key's click and a script's `.click()` have no `detail`; a mouse press is never held.
+  const onClick = useEffectEvent((e: MouseEvent) => {
+    if (e.detail !== 0 || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    const at = e.target instanceof Element ? e.target : null
+    // The nearest control: a button inside a row that leaves stays its own.
+    const el = at?.closest<HTMLElement>('a[href], button, input, [data-leaves]')
+    if (!el?.matches('a[href^="#"], [data-leaves]') || el.closest('[data-column-row], [data-spine]')) return
+    if (el instanceof HTMLAnchorElement && el.target && el.target !== '_self') return
+    const to = el.dataset.leaves ?? el.getAttribute('href')
+    if (to === null || !leaveHeld(to)) return
+    e.preventDefault()
+    e.stopPropagation()
+  })
   useEffect(() => {
     const listen = (e: KeyboardEvent) => onKey(e)
+    const click = (e: MouseEvent) => onClick(e)
     addEventListener('keydown', listen)
-    return () => removeEventListener('keydown', listen)
+    addEventListener('click', click, true)
+    return () => {
+      removeEventListener('keydown', listen)
+      removeEventListener('click', click, true)
+    }
   }, [])
 }
 

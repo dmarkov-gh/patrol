@@ -9,6 +9,7 @@ import (
 	"patrol/internal/flow"
 	"patrol/internal/tasks"
 	"patrol/internal/tasktracker"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -317,11 +318,11 @@ func BriefFindings(b *strings.Builder, list []tracker.Reviewed) {
 
 		for j := range r.Findings[:n] {
 			f := &r.Findings[j]
-			fmt.Fprintf(b, "  - finding %d, %s, %s: %s\n", f.N, f.Severity, cmp.Or(f.Status, "kept"), oneLine(f.Text, findingTextMax))
+			fmt.Fprintf(b, "  - finding %d, %s, %s: %s\n", f.N, f.Severity, cmp.Or(f.Status, "kept"), briefLine(f.Text, findingTextMax))
 		}
 
 		for _, reply := range r.Replies {
-			fmt.Fprintf(b, "  - reply: %s\n", oneLine(reply, replyTextMax))
+			fmt.Fprintf(b, "  - reply: %s\n", briefLine(reply, replyTextMax))
 		}
 	}
 
@@ -330,14 +331,14 @@ func BriefFindings(b *strings.Builder, list []tracker.Reviewed) {
 	}
 }
 
-// oneLine is s on one line, cut to at most n bytes on a rune boundary with the cut marked.
-func oneLine(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
+// briefLine is s on one line, cut to at most n bytes on a rune boundary with the cut marked.
+func briefLine(s string, n int) string {
+	s = textcut.OneLine(s)
 	if len(s) <= n {
 		return s
 	}
 
-	return strings.ToValidUTF8(s[:n], "") + "…"
+	return textcut.Bytes(s, n) + "…"
 }
 
 // BriefStale names the reviews waiting for their author past after and the new MRs no rule takes.

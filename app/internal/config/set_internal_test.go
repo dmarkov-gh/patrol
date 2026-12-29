@@ -32,6 +32,35 @@ func TestAllowedKeys(t *testing.T) {
 			t.Errorf("kind %d Canonical(%q) = %q, %v; want %q, %v", c.kind, c.value, got, err, c.want, c.err)
 		}
 	}
+
+	declared := AllowedKey{Kind: KindInt, Key: "k", Zero: "off"}
+	if got, err := declared.Typed(" 0 "); got != "0" || err != nil {
+		t.Errorf("Typed of a declared 0 = %q, %v", got, err)
+	}
+
+	if _, err := declared.Canonical("0"); !errors.Is(err, ErrValue) {
+		t.Errorf("Canonical of a declared 0: %v", err)
+	}
+
+	if _, err := (AllowedKey{Kind: KindInt, Key: "k"}).Typed("0"); !errors.Is(err, ErrValue) {
+		t.Errorf("Typed of an undeclared 0: %v", err)
+	}
+
+	span := AllowedKey{Kind: KindDuration, Key: "k", Zero: "for one query"}
+
+	for _, zero := range []string{"0", " 0s "} {
+		if got, err := span.Typed(zero); got != "0s" || err != nil {
+			t.Errorf("Typed(%q) of a duration with a declared 0 = %q, %v", zero, got, err)
+		}
+
+		if _, err := span.Canonical(zero); !errors.Is(err, ErrValue) {
+			t.Errorf("Canonical(%q) of a duration with a declared 0: %v", zero, err)
+		}
+
+		if _, err := (AllowedKey{Kind: KindDuration, Key: "k"}).Typed(zero); !errors.Is(err, ErrValue) {
+			t.Errorf("Typed(%q) of a duration with an undeclared 0: %v", zero, err)
+		}
+	}
 }
 
 func TestSetValueKeepsTheRest(t *testing.T) {
@@ -48,6 +77,7 @@ func TestSetValueKeepsTheRest(t *testing.T) {
 			"issues.steps.code.parallel", "4", "issues:\n  steps: {x: {what: ü, parallel: 1}, code: {parallel: 4}}\n"},
 		{"quoted", "docker:\n  idle: \"30m\"\n", "docker.idle", "1h", "docker:\n  idle: 1h\n"},
 		{"same value", "docker:\n  idle: 60m\n", "docker.idle", "1h", "docker:\n  idle: 60m\n"},
+		{"zero duration", "db:\n  keep: 5m # one query\n", "db.keep", "0s", "db:\n  keep: 0s # one query\n"},
 		{"missing key", "issues:\n  budget: 75\n\n# docker\ndocker:\n  idle: 30m\n", "issues.parallel", "3",
 			"issues:\n  budget: 75\n  parallel: 3\n\n# docker\ndocker:\n  idle: 30m\n"},
 		{"missing parents", "issues:\n  budget: 75\nx: 1\n", "issues.steps.code.parallel", "2",

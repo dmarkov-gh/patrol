@@ -4,7 +4,7 @@ import { Command } from 'cmdk'
 import { useEffect } from 'react'
 
 import { agentName } from '../lib/names'
-import { useShortWindow } from '../lib/route'
+import { isBridgeTab, useShortWindow } from '../lib/route'
 import { keyHintsOn } from './hooks'
 import { NAV, navLabel } from './nav'
 
@@ -24,8 +24,12 @@ const KEYS: [string, string][] = [
 
 const HEADER_KEYS: [string, string][] = [
   ['m', 'Your move'],
-  ['a', 'Apply a recommended setting in Your move, on the second press'],
-  ['r', 'Reject a recommended setting in Your move, on the second press'],
+  ['a', 'Apply a proposed config.yml in Your move, on the second press; Reload one that waits for it'],
+  ['r', 'Reject a proposed config.yml in Your move, on the second press'],
+  ['a / r', 'Turn on / keep off a new feature in Your move'],
+  ['s', 'All settings of a new feature in Your move'],
+  ['l', 'Rows or the file of a proposed config.yml in Your move'],
+  ['p', 'Open the live page of an issue in Your move, or start it'],
   ['u', 'Updates'],
   ['y', 'Next item that waits for you'],
   ['⇧Y', 'Previous item that waits for you'],
@@ -38,6 +42,7 @@ const VIEWER_KEYS: [string, string][] = [
   ['1 – 9', 'The variant'],
   ['S', 'Side by side'],
   ['V / W', 'Next view / width'],
+  ['Enter', 'On a desk: the answers of the picture’s question'],
   ['Esc', 'Close the viewer'],
 ]
 
@@ -68,25 +73,31 @@ const SUB_BLOCK_KEYS: [string, string][] = [
   ['⇧ + arrow', 'In the pins edit mode: move the selected widget'],
   [':', 'All actions'],
   ['Esc', 'From inside a block to its frame, from the frame to the section'],
+  ['⇧Esc', 'To the top'],
 ]
 
 const DESK_KEYS: [string, string][] = [
-  ['↑ ↓ ← →', 'Nearest row or control on that side; never to another level'],
-  ['j / k', 'Next / previous row'],
-  ['⇧J / ⇧K', 'Next / previous group of the list'],
-  ['Enter', 'From the list: into the record, on its main action. There: press it, twice for an outward one'],
+  ['↑ ↓ ← →', 'Nearest row, control or list block that way; same level'],
+  ['j / k', 'Next / previous row or block'],
+  ['⇧J / ⇧K', 'Next / previous group or block'],
+  ['Enter', 'Into a block, row, record; there press, twice if outward'],
   ['Space', 'Open actions or details; presses nothing'],
-  ['Esc', 'One level up: record to list'],
+  ['Esc', 'Out a level: record, row, block, list'],
+  ['⇧Esc', 'To the top'],
   ['[ / ]', 'Previous / next view'],
   ['=', 'The views that do not fit'],
   ['1 – 4', 'This page’s key again: the first row of its first view'],
 ]
 
+// The `x` of a page with the Auto / Stop pair.
+const RUN_STOP = 'Pick ■ of a run, then stop what runs on the second press'
+
 const RECORD_KEYS: [string, string][] = [
   ['w', 'The now tab'],
   ['d', 'The diff tab, or back to now'],
   ['o', 'Widen the record, or fold it back'],
-  ['x', 'Stop what runs, on the second press'],
+  ['p', 'The record’s pictures'],
+  ['x', RUN_STOP],
 ]
 
 const HEALTH_KEY: [string, string] = ['h', 'All findings of the board’s health']
@@ -98,6 +109,8 @@ const NEXT_KEYS: [string, string][] = [
 
 // A key and what it does; a function names an agent once the names are loaded.
 type KeyRow = [ReactNode, string | (() => string)]
+
+const SIDE_KEY: KeyRow = ['l', 'In the diff and Files for you: rows or the file of a proposed config.yml']
 
 const KEEP_KEY: KeyRow = ['i', () => `Keep the question: ${agentName('deputy')} stays out`]
 
@@ -117,6 +130,7 @@ const DESK_PAGE_KEYS: Record<DeskPage, KeyRow[]> = {
     BANTER_KEY,
     ...RECORD_KEYS,
     KEEP_KEY,
+    SIDE_KEY,
     ['e', 'On the issues tab: open or closed'],
     ['g', 'The plan of the issue'],
     ['f', 'On a Land ask’s findings: Fix all'],
@@ -145,7 +159,7 @@ const DESK_PAGE_KEYS: Record<DeskPage, KeyRow[]> = {
     ['⇧↑ / ⇧↓', 'Move a pin'],
     ['o', 'Garage, Engine, Runtime, Instructions, Pins, an activity list: widen, or fold back'],
     ['n', 'Instructions: new instruction'],
-    ['g', 'Critters: gallery or list; Config: all values or those set in the file; Engine: list or scheme'],
+    ['g', 'Critters: gallery or list; Settings: all or the set ones only; Engine: list or scheme'],
     ['p', 'Update the plugin marketplaces'],
   ],
 }
@@ -163,6 +177,7 @@ const COLUMN_KEYS: [string, string][] = [
   ['j / k', 'Next / previous row'],
   ['Enter', 'Open the row in the next column'],
   ['Esc', 'Back to the previous column'],
+  ['⇧Esc', 'To the top'],
   ['Space', 'Open the actions of the row; presses nothing'],
 ]
 
@@ -172,25 +187,19 @@ const WIDEN_KEY: [string, string] = ['o', 'Widen the block, or fold it back']
 
 const FILES_KEY: [string, string] = [', .', 'In a diff: previous / next file']
 
-export type PathName = 'critters' | 'plans' | 'settings' | 'config' | 'feature' | 'task' | 'issue' | 'review'
+export type PathName = 'critters' | 'plans' | 'settings' | 'feature' | 'task' | 'issue' | 'review'
 
-// The keys of each path of columns: Critters to an agent's content, Plans to an item, Settings to a section, Config to
-// a group's keys, a feature to a job's run, a task to a part's diff, an issue or a review to a step's run.
+// The keys of each path of columns: Critters to an agent's content, Plans to an item, Settings to a feature's settings,
+// a feature to a job's run, a task to a part's diff, an issue or a review to a step's run.
 const PATH_KEYS: Record<PathName, KeyRow[]> = {
-  config: [
-    ...COLUMN_KEYS,
-    ['Enter', 'On a key: unfold the whole value, or fold it back'],
-    ['e', 'On an editable key: edit its value, Enter saves'],
-    ['x', 'On an editable key: remove it from the file, on the second press'],
-    ['g', 'All values, or only those set in the file'],
-    ['/', 'Find a key in every group'],
-    WIDEN_KEY,
-    FOLD_KEY,
-  ],
   settings: [
     ...COLUMN_KEYS,
-    ['Enter', 'On a setting: the next value; Turn off on the second press'],
-    ['/', 'Find a setting or a feature'],
+    ['Enter', 'On a switch: the next value; one that asks, on the second press'],
+    ['Enter', 'On a folded entry: unfold it, or fold it back'],
+    ['e', 'On an editable key: edit its value, Enter saves'],
+    ['x', 'On an editable key: back to its default, on the second press'],
+    ['g', 'All settings, or the set ones only'],
+    ['/', 'Find a setting by its name or description'],
     WIDEN_KEY,
     FOLD_KEY,
   ],
@@ -201,13 +210,15 @@ const PATH_KEYS: Record<PathName, KeyRow[]> = {
     ['i', 'Write to the agent'],
     ['t', 'Open a chat with the agent'],
     ['d', 'Start a sketch'],
+    ['x', 'Stop what runs, on the second press'],
     FOLD_KEY,
     ['/', 'Critters: find an agent'],
   ],
   feature: [
     ...COLUMN_KEYS,
     ['r', 'Refresh the job; on a repo card, sync the checkout'],
-    ['x', 'Turn the feature off, on the second press, or on'],
+    ['x', 'Turn the feature off, on the second press, or on; on the Settings tab, an editable key back to its default'],
+    ['e', 'On the Settings tab: edit an editable key, Enter saves'],
     WIDEN_KEY,
     ['p', 'Update the plugin marketplaces'],
     ['s', 'Stop the running query, on the second press; in the repo list, the Sync filter'],
@@ -224,6 +235,7 @@ const PATH_KEYS: Record<PathName, KeyRow[]> = {
     ['d', 'The part’s diff'],
     FILES_KEY,
     ...NEXT_KEYS,
+    ['x', 'Stop what runs, on the second press'],
     FOLD_KEY,
   ],
   issue: [
@@ -233,9 +245,10 @@ const PATH_KEYS: Record<PathName, KeyRow[]> = {
     ['d', 'The diff'],
     KEEP_KEY,
     FILES_KEY,
+    SIDE_KEY,
     ['g', 'The plan of the issue'],
     ['f', 'On a Land ask’s findings: Fix all'],
-    ['x', 'Stop what runs, on the second press'],
+    ['x', RUN_STOP],
     FOLD_KEY,
   ],
   review: [
@@ -245,7 +258,7 @@ const PATH_KEYS: Record<PathName, KeyRow[]> = {
     ['d', 'The diff'],
     FILES_KEY,
     ['f', 'The findings; there the next severity, Enter picks'],
-    ['x', 'Stop what runs, on the second press'],
+    ['x', RUN_STOP],
     FOLD_KEY,
   ],
 }
@@ -302,6 +315,7 @@ export function KeyList({ open, setOpen, desk, path, bridge, main, children }: K
     return main && !desk && !path && key === '/' ? 'Find on the page' : what
   }
   const page = [...own.map(([key, what]): [string, string] => [key, named(key, what)]), ...(bridge ? HEADER_KEYS : [])]
+  if (bridge && isBridgeTab()) page.push(['⌥z', 'Switch to Lookout'])
   const keys = keyHintsOn() ? [...page, ...HINT_KEYS] : page
   const short = useShortWindow()
   const foldable = (all: KeyRow[]) => (short ? all.filter(([key]) => key !== 'z') : all)

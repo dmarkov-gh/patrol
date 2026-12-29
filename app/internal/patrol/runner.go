@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"net/http"
 	"path"
 	"slices"
 	"strings"
@@ -15,6 +15,7 @@ import (
 
 	"patrol/internal/area"
 	"patrol/internal/areamsg"
+	"patrol/internal/boardhealth"
 	"patrol/internal/bus"
 	"patrol/internal/dashboard"
 	"patrol/internal/dispatch"
@@ -136,11 +137,13 @@ func (p *Patrol) newRunner() *issueflow.Runner {
 		Slots:       limits.Slots,
 		Levels:      limits.Levels,
 		StepLimits:  limits.StepLimits,
+		LayoutRules: p.cfg.LayoutRules,
+		Figures: func(ctx context.Context) (string, error) {
+			return boardhealth.FigureLines(ctx, p.readDB(), time.Now())
+		},
 	}
 
-	if p.gate != nil {
-		c.Protected = p.gate.Protected
-	}
+	p.laneRules(c)
 
 	return issueflow.Build(p.paths, p.tracker, p.sessions, c)
 }
@@ -260,6 +263,9 @@ func (p *Patrol) fileStepAsk(ctx context.Context, item, run int64, a *tracker.St
 		err error
 	)
 
+	routed := p.routeStepAsk(ctx, item, a)
+	a = &routed
+
 	if tracker.IsAfter(a.Bind) || a.Agent != "" {
 		id, err = p.areaRuns().AddItemCheck(ctx, item, run, cmp.Or(a.Agent, p.checkerOf(ctx, item)), a)
 	} else {
@@ -275,6 +281,9 @@ func (p *Patrol) fileStepAsk(ctx context.Context, item, run int64, a *tracker.St
 
 // checkStepAsk refuses what fileStepAsk would, and a plan step's page look when a design step runs; it writes nothing.
 func (p *Patrol) checkStepAsk(ctx context.Context, item int64, step string, a *tracker.StepAsk) error {
+	routed := p.routeStepAsk(ctx, item, a)
+	a = &routed
+
 	agent := tracker.RoleSteward
 	if tracker.IsAfter(a.Bind) || a.Agent != "" {
 		agent = cmp.Or(a.Agent, p.checkerOf(ctx, item))
@@ -286,6 +295,25 @@ func (p *Patrol) checkStepAsk(ctx context.Context, item int64, step string, a *t
 	}
 
 	return p.areaRuns().CheckStepAsk(ctx, item, agent, a, design)
+}
+
+// routeStepAsk gives a before:* ask that only runs a command to the checker, else the steward, when its run may run it.
+func (p *Patrol) routeStepAsk(ctx context.Context, item int64, a *tracker.StepAsk) tracker.StepAsk {
+	out := *a
+	if p.commandAgentRun == nil || !strings.HasPrefix(a.Bind, "before:") || a.Agent != "" || a.Look || a.URL != "" ||
+		len(a.Shots) > 0 || a.Approval {
+		return out
+	}
+
+	for _, agent := range []string{p.checkerOf(ctx, item), tracker.RoleSteward} {
+		if p.commandAgentRun(agent, a.Command) {
+			out.Agent = agent
+
+			break
+		}
+	}
+
+	return out
 }
 
 // checkerOf is the area agent that filed the issue, else the steward.
@@ -460,14 +488,15 @@ func (p *Patrol) deploys(_ context.Context, repo string) (deploys, known bool) {
 }
 
 // npmCI installs the locked page dependencies, scripts off, before an issue's code or checks step when they are stale.
-func npmCI(ctx context.Context, ui string) error {
-	caches, err := proc.HostCacheVars(proc.BuildCaches)
+func (p *Patrol) npmCI(ctx context.Context, ui string) error {
+	ctx = proc.Failing(ctx, "npm-ci")
+
+	cmd, err := p.previews.InstallCmd(ctx, ui)
 	if err != nil {
-		return fmt.Errorf("npm ci in %s: %w", ui, err)
+		return proc.Report(ctx, fmt.Errorf("npm ci in %s: %w", ui, err))
 	}
 
-	env := append(os.Environ(), caches...)
-	if _, err = proc.OutputEnv(proc.Failing(ctx, "npm-ci"), env, "npm", "ci", "--ignore-scripts", "--prefix", ui); err != nil {
+	if _, err = proc.RunOutput(ctx, "npm ci", cmd); err != nil {
 		return fmt.Errorf("npm ci in %s: %w", ui, err)
 	}
 
@@ -761,7 +790,11 @@ func (p *Patrol) basePage(ctx context.Context, lane string) (string, error) {
 	}
 
 	if url := p.previews.BasePreview(lane, rev); url != "" {
-		return url, nil
+		if pageAnswers(ctx, url) {
+			return url, nil
+		}
+
+		p.board.Sayf("  main's page of lane %s does not answer: starting it again", lane)
 	}
 
 	// Held until the page serves, so no other lane renames its rev over the binary meanwhile.
@@ -773,7 +806,36 @@ func (p *Patrol) basePage(ctx context.Context, lane string) (string, error) {
 		return "", err
 	}
 
+	// A holder that ignores SIGTERM keeps the slot until ctx ends.
+	ctx, cancel := context.WithTimeout(ctx, baseStartTimeout)
+	defer cancel()
+
 	return p.previews.StartBasePreview(ctx, lane, rev, bin)
+}
+
+const (
+	baseStartTimeout  = time.Minute
+	pageAnswerTimeout = 5 * time.Second
+)
+
+// pageAnswers says url gives any HTTP response in time.
+func pageAnswers(ctx context.Context, url string) bool {
+	ctx, cancel := context.WithTimeout(ctx, pageAnswerTimeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return false
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return false
+	}
+
+	_ = resp.Body.Close()
+
+	return true
 }
 
 // pageFormat is the designer's line naming main's page, ADDR standing for host:port.
@@ -808,7 +870,7 @@ func (p *Patrol) dumpPreview(ctx context.Context) issueflow.DumpStart {
 		}
 
 		return fmt.Sprintf("The page on a fresh dump of the live board: %s (dump: %s). The URL carries a one-time key: open it "+
-			"as is, first, in the browser REPL; the cookie it sets keeps the page open for the rest of the step. The fixture "+
+			"as is, first, in the browser REPL; the page then stays open in that browser for the rest of the step. The fixture "+
 			"page above stays for armed, empty groups, errors and `asks you`.\n", url, file)
 	}
 }

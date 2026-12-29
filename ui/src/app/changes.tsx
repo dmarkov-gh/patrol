@@ -68,6 +68,7 @@ export function Hold({ issue }: { issue?: number }) {
     <button
       type="button"
       onClick={() => goHash(href('issues', 'issue', String(issue)))}
+      data-leaves={href('issues', 'issue', String(issue))}
       className="block w-full cursor-pointer px-3 py-2 text-left text-12h text-mute outline-none hover:text-fg"
     >
       {text}
@@ -78,12 +79,16 @@ export function Hold({ issue }: { issue?: number }) {
 function Change({ i }: { i: IssueRow }) {
   const open = i.state === 'landed' ? checksOf(i).length : 0
   return (
-    <DM.Item className={ROW} onSelect={() => goHash(href('issues', 'issue', String(i.id)))}>
+    <DM.Item
+      className={ROW}
+      data-leaves={href('issues', 'issue', String(i.id))}
+      onSelect={() => goHash(href('issues', 'issue', String(i.id)))}
+    >
       <span className="mt-1 flex size-4 flex-none items-center justify-center">
         <Dot tone={stateTone(i)} title={stateLabel(i)} />
       </span>
       <div className="min-w-0 flex-1">
-        <span className="line-clamp-2 font-medium">
+        <span className="line-clamp-2 font-medium break-words">
           <span className="font-mono font-normal text-accent">#{i.id}</span> {first(i.text)}
         </span>
         <Meta
@@ -124,7 +129,7 @@ function Commit({ c }: { c: Ahead }) {
       <span className="mt-1 flex size-4 flex-none items-center justify-center">
         <Dot tone="done" title="Available" />
       </span>
-      <span className="line-clamp-2 min-w-0 flex-1 font-medium">
+      <span className="line-clamp-2 min-w-0 flex-1 font-medium break-words">
         <span className="font-mono font-normal text-mute">{c.sha.slice(0, 7)}</span> {c.subject}
       </span>
     </div>
@@ -183,7 +188,7 @@ function writeLabel(text?: ReleaseText): string {
 
 // The release block at the foot of Updates: commits since the last tag, the last run and Release, or Retry after a
 // failed push with its tag.
-export function ReleaseBlock({ r }: { r: Release }) {
+function ReleaseBlock({ r }: { r: Release }) {
   const run = r.run
   const retry = run?.state === 'failed' ? run.tag : ''
   const [open, setOpen] = useState(false)
@@ -212,7 +217,7 @@ export function ReleaseBlock({ r }: { r: Release }) {
   }
   return (
     <div className="relative flex-none border-t border-line px-3 pb-2">
-      <div className="flex h-10 items-center gap-1.5 text-label font-semibold tracking-wide text-mute uppercase phone:h-auto phone:min-h-10 phone:py-1">
+      <div className="flex min-h-10 flex-wrap items-center gap-1.5 py-1 text-label font-semibold tracking-wide text-mute uppercase">
         Release <span className="font-normal text-faint tabular-nums">{r.count}</span>
         <button
           type="button"
@@ -497,6 +502,16 @@ function Pill({ b, caps, keys }: { b: Board; caps?: boolean; keys?: boolean }) {
     else if (tab === t) setOpen(false)
     else show(t)
   }
+  const close = () => {
+    setWalked(undefined)
+    setOpen(false)
+  }
+  // Heard in the capture phase: a row's body stops the click on its way up.
+  const onFollow = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey) return
+    const link = e.target instanceof Element && e.target.closest('a[href^="#"]')
+    if (link && e.currentTarget.contains(link)) close()
+  }
   const ringed = (t: Tab) => open && tab === t
   // Set while the next body drawn takes the focus.
   const aimed = useRef(false)
@@ -572,10 +587,7 @@ function Pill({ b, caps, keys }: { b: Board; caps?: boolean; keys?: boolean }) {
         modal={false}
         open={open && !narrow}
         onOpenChange={o => {
-          if (!o) {
-            setWalked(undefined)
-            return setOpen(false)
-          }
+          if (!o) return close()
           // Only a key on the trigger gets here: its pointer press is prevented.
           aimed.current = true
           openOn('updates')
@@ -631,6 +643,7 @@ function Pill({ b, caps, keys }: { b: Board; caps?: boolean; keys?: boolean }) {
             style={sheet ? { width: sheet.width, height: sheet.height } : undefined}
             className={clsx(MENU, phone ? 'border-t pt-[var(--safe-top)]' : 'border-b')}
             data-walk-menu={walked === undefined ? undefined : ''}
+            onClickCapture={onFollow}
             onKeyDown={onMenuKey}
             onKeyDownCapture={e => {
               // A held Enter or Space presses nothing, the row an opening key focused included.
@@ -694,6 +707,7 @@ function Pill({ b, caps, keys }: { b: Board; caps?: boolean; keys?: boolean }) {
                   {older.length > EARLIER && (
                     <DM.Item
                       className={clsx(ROW, 'text-accent')}
+                      data-leaves={href('issues', 'board')}
                       onSelect={() => goHash(href('issues', 'board') + '#' + BOARD_ID.issues + '-closed')}
                     >
                       Show all

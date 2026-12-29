@@ -319,7 +319,7 @@ function demo(name: string, fixture: Fixture): ReactNode {
               <ReviewPage id={id} fixed={fixed} />
             </OnBoard>
           </State>
-          <State name="stored decision: the hero in the panel">
+          <State name="stored decision: the hero in Lookout">
             <OnBoard b={kitDecidedBoard(fixture)}>
               <PanelContext.Provider value>
                 <ReviewPage id={id} fixed={fixed} />

@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -44,7 +45,7 @@ func (r *Checks) TestLossLine(ctx context.Context, wt string) string {
 		now := nowTestNames(wt, dir)
 
 		for name := range was {
-			if !now[name] {
+			if _, ok := now[name]; !ok {
 				gone = append(gone, dir+": "+name)
 			}
 		}
@@ -61,6 +62,18 @@ func (r *Checks) TestLossLine(ctx context.Context, wt string) string {
 
 // changedGoTests are the sorted _test.go files under app/ the worktree changed against base, untracked ones included.
 func changedGoTests(ctx context.Context, wt, base string) ([]string, error) {
+	files, err := changedPaths(ctx, wt, base)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(files, func(f string) bool {
+		return !strings.HasPrefix(f, "app/") || !strings.HasSuffix(f, "_test.go")
+	}), nil
+}
+
+// changedPaths are the sorted files the worktree changed against base, untracked ones included.
+func changedPaths(ctx context.Context, wt, base string) ([]string, error) {
 	changed, err := proc.GitRaw(ctx, wt, "diff", "--name-only", "-z", "--no-renames", base)
 	if err != nil {
 		return nil, fmt.Errorf("changed files: %w", err)
@@ -74,7 +87,7 @@ func changedGoTests(ctx context.Context, wt, base string) ([]string, error) {
 	var files []string
 
 	for f := range strings.SplitSeq(changed+others, "\x00") {
-		if strings.HasPrefix(f, "app/") && strings.HasSuffix(f, "_test.go") {
+		if f != "" {
 			files = append(files, f)
 		}
 	}
@@ -116,18 +129,19 @@ func uniqueDirs(files []string) []string {
 	return dirs
 }
 
-// testNames are the top-level Test functions of a Go test file's source.
-func testNames(name string, src []byte) map[string]bool {
-	out := map[string]bool{}
+// testNames are the top-level Test functions of a Go test file's source, each with its own source.
+func testNames(name string, src []byte) map[string]string {
+	out := map[string]string{}
+	fset := token.NewFileSet()
 
-	f, err := parser.ParseFile(token.NewFileSet(), name, src, parser.SkipObjectResolution)
+	f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
 	if err != nil {
 		return out
 	}
 
 	for _, d := range f.Decls {
 		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") && fn.Name.Name != "TestMain" {
-			out[fn.Name.Name] = true
+			out[fn.Name.Name] = string(src[fset.Position(fn.Pos()).Offset:fset.Position(fn.End()).Offset])
 		}
 	}
 
@@ -135,13 +149,13 @@ func testNames(name string, src []byte) map[string]bool {
 }
 
 // baseTestNames are the test names of every _test.go file of dir at base.
-func baseTestNames(ctx context.Context, wt, base, dir string) (map[string]bool, error) {
+func baseTestNames(ctx context.Context, wt, base, dir string) (map[string]string, error) {
 	list, err := proc.GitRaw(ctx, wt, "ls-tree", "--name-only", "-z", base, dir+"/")
 	if err != nil {
 		return nil, fmt.Errorf("base tests: %w", err)
 	}
 
-	out := map[string]bool{}
+	out := map[string]string{}
 
 	for f := range strings.SplitSeq(list, "\x00") {
 		if !strings.HasSuffix(f, "_test.go") {
@@ -153,17 +167,15 @@ func baseTestNames(ctx context.Context, wt, base, dir string) (map[string]bool, 
 			return nil, fmt.Errorf("base %s: %w", f, gerr)
 		}
 
-		for n := range testNames(f, []byte(src)) {
-			out[n] = true
-		}
+		maps.Copy(out, testNames(f, []byte(src)))
 	}
 
 	return out, nil
 }
 
 // nowTestNames are the test names of every _test.go file of dir in the worktree.
-func nowTestNames(wt, dir string) map[string]bool {
-	out := map[string]bool{}
+func nowTestNames(wt, dir string) map[string]string {
+	out := map[string]string{}
 
 	entries, err := os.ReadDir(filepath.Join(wt, dir))
 	if err != nil {
@@ -176,9 +188,7 @@ func nowTestNames(wt, dir string) map[string]bool {
 		}
 
 		if src, rerr := os.ReadFile(filepath.Join(wt, dir, e.Name())); rerr == nil {
-			for n := range testNames(e.Name(), src) {
-				out[n] = true
-			}
+			maps.Copy(out, testNames(e.Name(), src))
 		}
 	}
 

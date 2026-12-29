@@ -347,13 +347,6 @@ describe('the part card test checks', () => {
     expect(screen.queryByText('Test')).toBeNull()
   })
 
-  it('lists the checks of a spec stored with dev_env', async () => {
-    renderPart(partOf({ docs: { spec: { ...spec, dev_env: ['POST /apps answers 201', 'the migration ran'] } } }))
-    expect(await screen.findByText('Test')).toBeTruthy()
-    expect(screen.getByText('POST /apps answers 201')).toBeTruthy()
-    expect(screen.getByText('the migration ran')).toBeTruthy()
-  })
-
   it('shows what each check sent and got, and the files put back', () => {
     const step = {
       id: 7,

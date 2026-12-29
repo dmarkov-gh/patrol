@@ -80,17 +80,18 @@ function Page() {
 }
 
 const go = (path: string) => history.replaceState(null, '', '/' + path)
+const tree = (b: ReturnType<typeof boardOf>) => (
+  <PanelContext.Provider value={false}>
+    <KeyOutward.Provider value>
+      <BoardFixture.Provider value={b}>
+        <Page />
+      </BoardFixture.Provider>
+    </KeyOutward.Provider>
+  </PanelContext.Provider>
+)
 const open = (path: string, b = boardOf(viewOf())) => {
   go(path)
-  return render(
-    <PanelContext.Provider value={false}>
-      <KeyOutward.Provider value>
-        <BoardFixture.Provider value={b}>
-          <Page />
-        </BoardFixture.Provider>
-      </KeyOutward.Provider>
-    </PanelContext.Provider>,
-  )
+  return render(tree(b))
 }
 
 const observer = globalThis.ResizeObserver
@@ -176,6 +177,39 @@ describe('IssueColumns', () => {
     await waitFor(() => expect(focused()).toBe('step:code'))
     press('Escape')
     expect(location.hash).toBe('#/issues')
+  })
+
+  it('opens the only run of a step at once', async () => {
+    open(BASE)
+    await waitFor(() => expect(focused()).toBe('now'))
+    walkTo('step:plan')
+    await waitFor(() => expect(names()).toEqual(['#7', 'run']))
+    press('Enter')
+    await waitFor(() => expect(location.hash).toBe(BASE + '/step/plan/11'))
+    expect(await screen.findByText('Report 11')).toBeTruthy()
+    press('Escape')
+    await waitFor(() => expect(focused()).toBe('step:plan'))
+    expect(location.hash).toBe(BASE)
+    cleanup()
+
+    open(BASE + '/step/plan')
+    await waitFor(() => expect(location.hash).toBe(BASE + '/step/plan/11'))
+    cleanup()
+
+    const view = open(BASE + '/step/plan/11')
+    await waitFor(() => expect(document.activeElement).toBe(pane()))
+    const held = pane()
+    const steps = [...STEPS, stepOf(14, 'plan', 2)]
+    const more = viewOf({ updated: 2, steps, trail: steps })
+    getIssue.mockResolvedValue(more)
+    view.rerender(tree(boardOf(more)))
+    await waitFor(() => expect(names()).toEqual(['plan', 'run']))
+    expect([location.hash, document.activeElement === held, pane() === held]).toEqual([
+      BASE + '/step/plan/11',
+      true,
+      true,
+    ])
+    expect(screen.getByText('Report 11')).toBeTruthy()
   })
 
   it.each([
@@ -293,7 +327,16 @@ describe('IssueColumns', () => {
     ]
     const calm = [undefined, false, false]
     press('KeyX', 'x')
+    expect([armed(), document.activeElement?.hasAttribute('data-run-stop')]).toEqual([calm, true])
+    // The head's button takes Enter itself and has no actions.
+    await waitFor(() => expect(footer()).toMatch(/⏎ ?press/))
+    expect(footer()).not.toMatch(/space/)
+    expect(fireEvent.keyDown(document.activeElement ?? document.body, { code: 'Enter', key: 'Enter' })).toBe(true)
+    press('Space', ' ')
+    expect(screen.queryByRole('menu')).toBeNull()
+    press('KeyX', 'x')
     expect(armed()).toEqual(['BUTTON', true, true])
+    expect(document.activeElement?.hasAttribute('data-waits')).toBe(true)
     press('Escape')
     expect([armed(), location.hash]).toEqual([calm, BASE])
     press('KeyX', 'x')
@@ -379,6 +422,63 @@ describe('IssueColumns', () => {
     getIssue.mockResolvedValue(asks)
     open(BASE + '/now', { ...boardOf(asks), sessions: [session] })
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Go'))
+  })
+
+  it('returns to the column the viewer was opened from', async () => {
+    const shot = { path: 'a.png', name: 'a.png', url: '/a.png', image: true }
+    const filed = { id: -7, ts: 1, who: 'user', kind: 'filed', text: 'The body' }
+    getIssueBanter.mockResolvedValue({ entries: [], total: 0, window: 20, filed, files: [shot] })
+    const viewer = () => screen.queryByRole('button', { name: 'Close' })
+    const entry = (index: number, hash: string) => ({ index, url: location.origin + location.pathname + hash })
+
+    for (const from of [BASE + '/now', BASE]) {
+      open(from)
+      await waitFor(() => expect(names()).toEqual(['#7', 'now']))
+      vi.stubGlobal('NavigateEvent', Event)
+      vi.stubGlobal('navigation', {
+        canGoBack: true,
+        currentEntry: entry(1, BASE + '/activity/view/1'),
+        entries: () => [entry(0, from), entry(1, BASE + '/activity/view/1')],
+      })
+      const back = vi.spyOn(history, 'back').mockImplementation(() => location.replace(from))
+      act(() => void (location.hash = BASE + '/view/1'))
+      await waitFor(() => expect(viewer()).toBeTruthy())
+      expect(location.hash).toBe(BASE + '/activity/view/1')
+      press('Escape')
+      await waitFor(() => expect(viewer()).toBeNull())
+      expect(back).toHaveBeenCalledOnce()
+      expect(location.hash).toBe(from)
+      await waitFor(() => expect(names()).toEqual(['#7', 'now']))
+      back.mockRestore()
+      vi.unstubAllGlobals()
+      vi.stubGlobal('ResizeObserver', observer)
+      cleanup()
+      forgetPicks()
+    }
+
+    open(BASE + '/activity/view/1')
+    await waitFor(() => expect(viewer()).toBeTruthy())
+    press('Escape')
+    await waitFor(() => expect(location.hash).toBe(BASE + '/activity'))
+  })
+
+  it('draws the text, done-when and patch note of a landed issue on now', async () => {
+    const groom = { cause: 'c', fix: [], done_when: ['the port is named'], not_doing: [] }
+    const landed = viewOf({ state: 'landed', sha: 'abcdef1234', changed_note: 'It reconnects', docs: { groom } })
+    getIssue.mockResolvedValue(landed)
+    open(BASE + '/now', boardOf(landed))
+    for (const words of ['The body', 'the port is named', 'It reconnects'])
+      expect(await screen.findByText(words)).toBeTruthy()
+  })
+
+  it('says now holds nothing for a closed issue with no text, groom or note', async () => {
+    const bare = viewOf({ state: 'wontfix', closed: 20, body: '' })
+    getIssue.mockResolvedValue(bare)
+    open(BASE + '/now', boardOf(bare))
+    await waitFor(() => expect(names()).toContain('now'))
+    const now = document.querySelector('[data-column="now"] .peer')
+    expect(screen.getByText('Nothing here now.')).toBeTruthy()
+    expect(now?.childNodes).toHaveLength(0)
   })
 
   it('stops nothing on a landed issue', async () => {

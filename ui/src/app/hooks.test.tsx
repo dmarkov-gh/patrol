@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, renderHook } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { testBoard } from '../fixtures/test-board'
 import { useDeskKeys } from '../ui/desk-keys'
@@ -10,6 +10,9 @@ import type { Board } from '../lib/types'
 const route = vi.hoisted(() => ({ go: vi.fn(), dropAnchor: vi.fn(), href: vi.fn(), useAnchor: vi.fn() }))
 vi.mock('../lib/route', () => route)
 vi.mock('../lib/api', () => ({ run: vi.fn() }))
+const toast = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast }))
+const UNSENT = 'Unsent text: send or cancel it first'
 const phone = vi.hoisted(() => ({ on: false }))
 vi.mock('../lib/entry', async orig => ({
   ...(await orig<typeof import('../lib/entry')>()),
@@ -218,15 +221,50 @@ describe('useShortcuts', () => {
     expect(a.toggleKeys).toHaveBeenCalledTimes(2)
   })
 
+  it('says why a page digit under a dialog with an unsent field does nothing', () => {
+    const a = shortcuts()
+    const dialog = '<div role="dialog"><textarea data-unsent></textarea></div>'
+    document.body.insertAdjacentHTML('beforeend', dialog)
+    expect(press('1', 'Digit1')).toBe(false)
+    expect(a.openPage).not.toHaveBeenCalled()
+    expect(toast).toHaveBeenCalledWith(UNSENT, { id: 'unsent' })
+  })
+
   it.each([
-    ['from the body', false, false, 1],
-    ['after another handler took Escape', true, false, 0],
-    ['after it cleared the filter', false, true, 0],
-  ])('goes back on Escape %s', (_, prevented, clears, times) => {
+    ['refuses a key’s click to another route', '#/issues', {}, false],
+    ['passes an anchor of the drawn route', '#/tasks#mr-7', {}, true],
+    ['passes a mouse click', '#/issues', { detail: 1 }, true],
+    ['passes a column’s row', '#/issues', { row: true }, true],
+  ])('%s with an unsent field', (_, to, how: { detail?: number; row?: boolean }, passes) => {
+    shortcuts()
+    history.replaceState(null, '', '/#/tasks')
+    onTestFinished(() => history.replaceState(null, '', '/'))
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<input data-unsent><div ${how.row ? 'data-column-row' : ''}><a id="to" href="${to}">to</a></div>`,
+    )
+    const link = document.getElementById('to') ?? document.body
+    const reached = vi.fn((e: Event) => e.preventDefault())
+    link.addEventListener('click', reached)
+    fireEvent.click(link, { detail: how.detail ?? 0 })
+    expect(reached).toHaveBeenCalledTimes(passes ? 1 : 0)
+    document.querySelector('[data-unsent]')?.removeAttribute('data-unsent')
+    fireEvent.click(link)
+    expect(reached).toHaveBeenCalledTimes(passes ? 2 : 1)
+  })
+
+  it.each([
+    ['from the body', false, false, 1, false],
+    ['after another handler took Escape', true, false, 0, false],
+    ['after it cleared the filter', false, true, 0, false],
+    ['from a box that took a lost focus over', false, false, 1, true],
+  ])('goes back on Escape %s', (_, prevented, clears, times, boxed) => {
     const a = shortcuts({ clears })
     const taken = (e: Event) => e.preventDefault()
     if (prevented) document.addEventListener('keydown', taken)
-    press('Escape')
+    const box = document.body.appendChild(document.createElement('div'))
+    box.toggleAttribute('data-focus-held', boxed)
+    press('Escape', 'Escape', boxed ? box : document.body)
     document.removeEventListener('keydown', taken)
     expect(a.back).toHaveBeenCalledTimes(times)
   })

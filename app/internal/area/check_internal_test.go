@@ -314,6 +314,28 @@ func TestAddItemCheckRefusesSameBindWithoutCommand(t *testing.T) {
 	}
 }
 
+func TestAddItemCheckKeepsBeforeAndAfterApart(t *testing.T) {
+	t.Parallel()
+
+	before := &tracker.StepAsk{Text: "reproduce", Command: "grep x log", Bind: "before:code"}
+	after := &tracker.StepAsk{Text: "verify", Command: "grep x log", Bind: tracker.BindAfterLand}
+
+	for name, c := range map[string][2]*tracker.StepAsk{"before first": {before, after}, "after first": {after, before}} {
+		r, _ := clocked(t)
+		itemAt(t, r, 5, tracker.StateGroomed)
+
+		mustCheck(t, r, 5, c[0])
+		mustCheck(t, r, 5, c[1])
+
+		checks, err := r.OpenChecksOfItem(t.Context(), 5)
+		checkOK(t, err)
+
+		if len(checks) != 2 || checks[0].Bind != c[0].Bind || checks[1].Bind != c[1].Bind {
+			t.Errorf("%s: checks %+v, want one per bind", name, checks)
+		}
+	}
+}
+
 func TestAddItemCheckAllowsOtherBindOrCommand(t *testing.T) {
 	t.Parallel()
 
@@ -1376,6 +1398,21 @@ func TestCheckMessageRefusalLine(t *testing.T) {
 
 	if without := checkMessage(&StoredCheck{ID: 1, Item: 2, Bind: tracker.BindAfterLand, Text: "t"}); strings.Contains(without, "never `passed`") {
 		t.Errorf("message without a command has the refusal line: %q", without)
+	}
+
+	for name, tc := range map[string]struct {
+		check         StoredCheck
+		held, regroom bool
+	}{
+		"steward":  {StoredCheck{Bind: "before:code", Agent: tracker.RoleSteward}, true, true},
+		"keeper":   {StoredCheck{Bind: "before:code", Agent: "keeper"}, true, false},
+		"approval": {StoredCheck{Bind: "before:code", Agent: tracker.RoleSteward, Approval: true}, false, false},
+		"after":    {StoredCheck{Bind: tracker.BindAfterLand, Agent: tracker.RoleSteward}, false, false},
+	} {
+		got := checkMessage(&tc.check)
+		if strings.Contains(got, "code step waits") != tc.held || strings.Contains(got, "step `groom`") != tc.regroom {
+			t.Errorf("%s: %q", name, got)
+		}
 	}
 }
 

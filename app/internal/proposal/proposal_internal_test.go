@@ -477,7 +477,33 @@ func TestApplyStoresThePlainPatch(t *testing.T) {
 	if err != nil || !strings.Contains(patch, "-old") || !strings.Contains(patch, "+new") {
 		t.Fatalf("plain patch: %v %q", err, patch)
 	}
+
+	// What Record gives is kept with the patch; its failure keeps nothing and stops no apply.
+	for text, rerr := range map[string]error{"rows": nil, "lost": errRecord} {
+		pr, aerr := s.Add(ctx, draft(root, "file", "a.txt", text+"\n"))
+		if aerr != nil {
+			t.Fatal(aerr)
+		}
+
+		_, cur, _ = Current(root, "a.txt")
+		hooks := Hooks{Record: func(_ context.Context, _, data []byte) (string, error) { return string(data), rerr }}
+
+		if _, aerr = s.Apply(ctx, pr.ID, cur, hooks); aerr != nil {
+			t.Fatal(aerr)
+		}
+
+		want := text + "\n"
+		if rerr != nil {
+			want = ""
+		}
+
+		if got, gerr := s.AppliedSettings(ctx, pr.ID); gerr != nil || got != want {
+			t.Errorf("settings %q, %v; want %q", got, gerr, want)
+		}
+	}
 }
+
+var errRecord = errors.New("no rows")
 
 func TestFailKeepsTheReasonOfAnOpenProposal(t *testing.T) {
 	t.Parallel()
@@ -1059,23 +1085,6 @@ func TestFailedDeleteKeepsMode(t *testing.T) {
 
 	if fi, serr := os.Stat(filepath.Join(root, "dir", "run.sh")); serr != nil || fi.Mode().Perm() != 0o755 {
 		t.Fatalf("mode: %v %v", fi, serr)
-	}
-}
-
-func TestAppliedReadsLegacyBlobs(t *testing.T) {
-	t.Parallel()
-
-	s, _ := newStore(t)
-	ctx := t.Context()
-
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO event (at, kind, actor, text, task) VALUES (1, 'apply-blob', 'p', ?, 'A-1')`,
-		"g/x A-1 Makefile abc"); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := s.Applied(ctx, "A-1", "g/x", "A-1")
-	if err != nil || len(got["Makefile"]) != 1 || got["Makefile"][0] != "abc" {
-		t.Fatalf("applied %v %v", got, err)
 	}
 }
 

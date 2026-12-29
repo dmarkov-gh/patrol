@@ -16,6 +16,7 @@ import (
 	"patrol/internal/journal"
 	"patrol/internal/session"
 	"patrol/internal/store"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -150,7 +151,7 @@ func (t *Tasks) storeAsk(ctx context.Context, key, question string, options []tr
 	}
 
 	_, err = journal.Record(ctx, t.db, &journal.Event{At: at, Kind: KindPlannerAsked, Actor: actor, Task: key,
-		Text: firstLine(question), Payload: json.RawMessage(fmt.Sprintf(`{"ask":%d}`, id))})
+		Text: askLine(question), Payload: json.RawMessage(fmt.Sprintf(`{"ask":%d}`, id))})
 	if err != nil {
 		return id, fmt.Errorf("log %s: %w", key, err)
 	}
@@ -171,12 +172,11 @@ func (t *Tasks) askable(ctx context.Context, key, question string, options []tra
 	return t.ChatLock(ctx, key)
 }
 
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	line = strings.TrimSpace(line)
-
+// askLine is the first line of s, cut to askLineMax bytes.
+func askLine(s string) string {
+	line := textcut.FirstLine(s)
 	if len(line) > askLineMax {
-		line = strings.ToValidUTF8(line[:askLineMax], "") + "…"
+		return textcut.Bytes(line, askLineMax) + "…"
 	}
 
 	return line
@@ -280,7 +280,7 @@ func askOf(x *bus.Question) (Ask, error) {
 }
 
 func answerPrefix(question string) string {
-	return fmt.Sprintf("Answer to the planner's question %q: ", firstLine(question))
+	return fmt.Sprintf("Answer to the planner's question %q: ", askLine(question))
 }
 
 // userText is the user's own words in the reply body, without the question, the option's label and the files line.

@@ -4,7 +4,7 @@ import { AWAY_MS } from '../../lib/board'
 import { members } from '../../lib/roster'
 import { toSays } from '../../scene/hero'
 import { LEADER_PAGE } from '../leader/leader'
-import { KIT_CONFIG, KIT_CONFIG_EMPTY, LONG_TEXT, kitRows } from './fixtures'
+import { LONG_TEXT, kitRows } from './fixtures'
 import { type Fixture } from '../../features/page'
 
 import type { TabReading } from '../../features/app'
@@ -22,7 +22,6 @@ import type {
   CheckRow,
   CleanupClass,
   CommandRow,
-  ConfigView,
   DeckLine,
   DeliveryRow,
   DiskClass,
@@ -118,7 +117,7 @@ export const PAGE_CAUSES: Cause[] = [
     since: 1_700_000_000,
     fix: { kind: 'check', name: 'gitlab' },
     group: 'fix',
-    verdict: { kind: 'user', source: 'rule', text: 'GitLab answers 502; fix its cause, then Run check re-tests it' },
+    verdict: { kind: 'user', source: 'rule', text: 'fix its cause, then Run check re-tests it' },
     items: [
       { kind: 'feature', name: 'tasks' },
       { kind: 'feature', name: 'reviews' },
@@ -2307,28 +2306,6 @@ export function pageSubscriptions(f: Fixture): SubscriptionRow[] | null {
       })),
     ).flat()
   return PAGE_SUBSCRIPTIONS
-}
-
-// The config view; null while it loads or when it fails.
-export function patrolConfig(f: Fixture): ConfigView | null {
-  if (f === 'loading' || f === 'failing') return null
-  if (f === 'empty') return KIT_CONFIG_EMPTY
-  if (f === 'long')
-    return {
-      ...KIT_CONFIG,
-      file: '/Users/demo/projects/' + LONG_NAME + '/patrol/config.yml',
-      sections: [
-        ...KIT_CONFIG.sections,
-        {
-          name: 'features.' + LONG_NAME,
-          rows: [
-            { key: 'power.start', value: LONG_TEXT, set: true },
-            { key: 'checks.' + LONG_CHECK.name, value: '30s', set: false },
-          ],
-        },
-      ],
-    }
-  return KIT_CONFIG
 }
 
 const KIT_FACT: DeckLine = { text: '2 runs today' }

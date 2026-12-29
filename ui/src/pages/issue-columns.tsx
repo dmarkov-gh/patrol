@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { ClipboardList, Infinity as AutoIcon, LayoutGrid } from 'lucide-react'
 import { useEffect, useEffectEvent, useState } from 'react'
 
-import { useAnchorFlash } from '../app/hooks'
+import { leaveHeld, useAnchorFlash } from '../app/hooks'
 import { itemsOf } from '../app/page-acts'
 import { isUserMessage } from '../features/bus'
 import {
@@ -31,7 +31,7 @@ import { actKey, type StepAct } from '../lib/cards'
 import { goHash, href, useAnchor, useRoute } from '../lib/route'
 import { useHealth, useLoadedBoard, useNow } from '../lib/store'
 import { ToneText } from '../rows/parts'
-import { Columns, useColumnPicks, type Column, type ColumnKey, type ColumnRow } from '../ui/columns'
+import { Columns, type Column, type ColumnKey, type ColumnRow } from '../ui/columns'
 import { recordKey, type DeskAct } from '../ui/desk'
 import { Age } from '../ui/marks'
 import { goBack } from '../ui/page-head'
@@ -49,23 +49,18 @@ import {
   Loading,
   mainOf,
   noReport,
-  runKey,
   runMeta,
-  runName,
-  runRows,
-  runs,
   RunSession,
   stepKey,
   stepRow,
-  stepsOf,
   Title,
-  turnOf,
   useFoldKey,
   useStopKey,
 } from './columns-parts'
 import { textAnchor } from './leader/item-texts'
 import { StepNote } from './leader/step-actions'
 import { planOfIssue } from './plan-mark'
+import { atHead, loadingSteps, runColumnsOf, useRunPicks } from './run-columns'
 import { closed } from './steward/shared'
 import { ACTIVITY, DIFF_LEVEL, NOW } from './task/tabs'
 
@@ -73,7 +68,6 @@ import type { ItemView, StepHead } from '../api/tracker'
 import type { Attachment, Board, IssueRow } from '../lib/types'
 
 const ISSUE_REM = 28
-const RUNS_REM = 26
 const ISSUES = { label: 'Issues', href: href('issues') }
 const BUS = 'bus'
 const APPROVALS = 'approvals'
@@ -149,7 +143,10 @@ function RowBody({ talk, row, none }: { talk: Talk; row: ReactNode; none: string
 function RunBody({ i, s, full, talk }: { i: IssueRow; s: StepHead; full?: ItemView; talk: Talk }) {
   return (
     <>
-      {!talk.run && <p className="px-3 pt-2 text-12h break-words text-mute">{runMeta(s)}</p>}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 px-3 pt-2 text-12h text-mute">
+        <span className="min-w-0 break-words">{runMeta(s)}</span>
+        <Age epoch={s.started} className="text-time text-faint" />
+      </div>
       <RowBody talk={talk} row={talk.run} none={noReport(s)} />
       <RunSession session={full?.steps?.find(x => x.id === s.id)?.session} />
       {!s.ended && (
@@ -212,24 +209,17 @@ export function IssueColumns({ route }: { route: string[] }) {
   if (tab === TEXT && sub) told = textKey(sub)
   else if (tab === STEP && sub) told = stepKey(sub)
   else if (tab && [NOW, ACTIVITY, DIFF_LEVEL, BUS, APPROVALS].includes(tab)) told = tab
-  const runsId = (step: string) => `runs:${id}:${step}`
   const inStep = tab === STEP ? sub : undefined
-  const { picks, pick, hold } = useColumnPicks({
-    [issueId]: told,
-    ...(inStep && { [runsId(inStep)]: level && runKey(level) }),
-  })
-
-  const steps = stepsOf(i?.flow?.trail)
-  // The run the address names, else the picked one, the newest until one is.
-  const runOf = (name: string) => {
-    const all = steps.get(name) ?? []
-    if (level) return all.find(s => String(s.id) === level)
-    return all.find(s => runKey(s.id) === picks[runsId(name)]) ?? all.at(-1)
-  }
+  const viewing = tab === ACTIVITY && sub === VIEW
+  // The viewer's address leaves the issue's picked column alone.
+  const kept = viewing ? undefined : told
+  const { picks, pick, hold, steps, runOf, soleOf } = useRunPicks(id, issueId, kept, inStep, level, i?.flow?.trail)
   // The run `now` opens stands right after it.
   const fromNow = tab === NOW && sub === 'run' && !!level
   const nowRun = fromNow ? i?.flow?.trail?.find(s => String(s.id) === level) : undefined
-  const shownRun = nowRun ?? (inStep ? runOf(inStep) : undefined)
+  const row = told ?? picks[issueId]
+  const previewed = row?.startsWith('step:') ? soleOf(row.slice('step:'.length)) : undefined
+  const shownRun = nowRun ?? (inStep ? runOf(inStep) : previewed)
 
   const talk = useIssueTalk(full, undefined, shownRun?.id)
   const bus = useIssueBus(num ?? 0)
@@ -243,7 +233,10 @@ export function IssueColumns({ route }: { route: string[] }) {
   // The anchor of a new address may be drawn before its route.
   const settled = here.join('\0') === route.join('\0')
   const known = i?.flow?.trail ?? (full.pending ? undefined : [])
-  const to = settled ? movedTo({ id, tab, sub, anchor }, known, waiting) : undefined
+  // The address of a sole report names its run, so a second run leaves it open.
+  const only = inStep && !level ? soleOf(inStep) : undefined
+  const pinnedTo = only && onIssue(STEP, only.step, String(only.id))
+  const to = settled ? (movedTo({ id, tab, sub, anchor }, known, waiting) ?? pinnedTo) : undefined
   useEffect(() => {
     if (to) location.replace(to)
   }, [to])
@@ -355,29 +348,22 @@ export function IssueColumns({ route }: { route: string[] }) {
   ]
 
   const toActivity = () => goColumn(onIssue(ACTIVITY))
+  const toPlan = () => {
+    if (!plan) return 'No plan holds this issue'
+    if (!leaveHeld(plan.href)) goHash(plan.href)
+  }
   const keysOf = (...more: ColumnKey[]): ColumnKey[] => [
     ...more,
     { letter: 'v', label: 'activity', run: toActivity },
     { letter: 'd', label: 'diff', run: () => (changes ? goColumn(onIssue(DIFF_LEVEL)) : 'No changes yet') },
     { letter: 'i', label: 'I’ll answer', run: () => mine.why ?? void mine.take() },
-    { letter: 'g', label: 'plan', run: () => (plan ? goHash(plan.href) : 'No plan holds this issue') },
+    { letter: 'g', label: 'plan', run: toPlan },
     stop,
     fold,
   ]
 
-  // The chat a button opens hangs from it, so its item goes to the column that draws it.
-  const atHead = (a: DeskAct): DeskAct =>
-    a.opens && a.onSelect
-      ? {
-          ...a,
-          onSelect: () => {
-            if (tab) goColumn(own.href)
-            a.onSelect?.()
-          },
-        }
-      : a
   const acts: DeskAct[] = [
-    ...itemsOf(buttons, ['issues', 'issue', ...route], []).map(atHead),
+    ...itemsOf(buttons, ['issues', 'issue', ...route], []).map(atHead(tab, own.href)),
     ...(!closed(i) && i.flow?.run
       ? [{ label: 'Auto', icon: <AutoIcon className={i14} />, cmd: 'item-auto' as const, args: { item: i.id } }]
       : []),
@@ -395,43 +381,18 @@ export function IssueColumns({ route }: { route: string[] }) {
     loading: full.pending || !talk.settled,
   }
 
-  const loadingSteps = <Loading label="Loading the steps" />
-  const runColumn = (all: StepHead[], s: StepHead, to: string): Column => ({
-    ...plain,
-    id: 'run:' + id,
-    name: 'run',
-    main: [],
-    href: to,
-    title: runName(all, s),
-    head: <Title meta={dotted([s.step, ...turnOf(s)])}>{runName(all, s)}</Title>,
-    body: <RunBody key={s.id} i={i} s={s} full={i.flow && 'steps' in i.flow ? i.flow : undefined} talk={talk} />,
+  const { runColumn, runColumns } = runColumnsOf({
+    id,
+    steps,
+    soleOf,
+    hrefOf: onIssue,
+    plain,
+    pending: full.pending,
+    inStep,
+    level,
+    shownRun,
+    body: s => <RunBody key={s.id} i={i} s={s} full={i.flow && 'steps' in i.flow ? i.flow : undefined} talk={talk} />,
   })
-  const runColumns = (name: string): Column[] => {
-    const all = steps.get(name) ?? []
-    const list: Column = {
-      ...plain,
-      id: runsId(name),
-      name,
-      title: name,
-      href: onIssue(STEP, name),
-      rem: RUNS_REM,
-      head: <Title meta={runs(all.length)}>{name}</Title>,
-      rows: runRows(all, run => onIssue(STEP, name, run)),
-      body: !all.length && (full.pending ? loadingSteps : <Empty>{`No ${name} step ran.`}</Empty>),
-    }
-    if (inStep === undefined) return [list]
-    const content = {
-      ...plain,
-      id: 'run:' + id,
-      name: 'run',
-      main: [],
-      href: onIssue(STEP, name, level ?? String(shownRun?.id)),
-    }
-    if (shownRun) return [list, runColumn(all, shownRun, content.href)]
-    if (!level) return [list]
-    const none = full.pending ? loadingSteps : <Empty>{`No run ${level} of ${name}.`}</Empty>
-    return [list, { ...content, title: 'run', body: none }]
-  }
 
   const content = (key: string, title: string, over: Partial<Column>): Column => ({
     ...plain,
@@ -521,7 +482,7 @@ export function IssueColumns({ route }: { route: string[] }) {
 
   const columns = [issue, ...opened()]
   let at = told ? 1 : 0
-  if ((inStep && level) || fromNow) at = 2
+  if ((inStep && level) || fromNow) at = columns.length - 1
   // The desk opens the run over its own `now` tab, so Esc from `now`'s run goes back to it.
   const onGo = (next: string, back?: boolean) => {
     if (back && fromNow && next === onIssue(NOW) && goBack(hash => hash === href('issues'))) return
@@ -552,7 +513,7 @@ export function IssueColumns({ route }: { route: string[] }) {
     }
 
   const files: Attachment[] = talk.first?.files ?? []
-  const view = tab === ACTIVITY && sub === VIEW ? Number(level) : 0
+  const view = viewing ? Number(level) : 0
   return (
     <>
       <Columns {...shared} onGo={onGo} columns={columns} at={at} />
@@ -561,7 +522,9 @@ export function IssueColumns({ route }: { route: string[] }) {
         <Viewer
           items={files}
           n={view}
-          onClose={() => location.replace(onIssue(ACTIVITY))}
+          onClose={() => {
+            if (!goBack()) location.replace(onIssue(ACTIVITY))
+          }}
           onStep={n => location.replace(onIssue(ACTIVITY, VIEW, String(n)))}
         />
       )}

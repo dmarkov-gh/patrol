@@ -19,6 +19,7 @@ import (
 	"patrol/internal/checkout"
 	"patrol/internal/forge"
 	"patrol/internal/proc"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -121,7 +122,7 @@ func (r *Reviews) Prepare(ctx context.Context, i *tracker.Item) (*Target, error)
 	ph.mark("api")
 
 	t := &Target{URL: i.MR, Repo: i.Repo, Worktree: r.Dir(i), Branch: mr.SourceBranch, Target: mr.TargetBranch,
-		Title: mr.Title, Author: mr.Author.Username, Description: truncate(mr.Description, descriptionMax)}
+		Title: mr.Title, Author: mr.Author.Username, Description: textcut.Cut(mr.Description, descriptionMax)}
 
 	fetched, perr := r.place(ctx, repoDir, iid, t, ph)
 	if perr != nil {
@@ -131,7 +132,7 @@ func (r *Reviews) Prepare(ctx context.Context, i *tracker.Item) (*Target, error)
 	if derr := downloadModules(ctx, t.Worktree, r.modulesWait); errors.Is(derr, proc.ErrStopped) {
 		return nil, derr
 	} else if derr != nil {
-		t.ModulesErr = truncate(strings.TrimSpace(derr.Error()), modulesErrMax)
+		t.ModulesErr = textcut.Cut(strings.TrimSpace(derr.Error()), modulesErrMax)
 	}
 
 	ph.mark("modules")
@@ -209,7 +210,7 @@ func downloadModules(ctx context.Context, dir string, wait time.Duration) error 
 
 	if err != nil {
 		if msg := strings.TrimSpace(out.String()); msg != "" {
-			return fmt.Errorf("%w: %s", ErrModules, truncate(msg, modulesErrMax))
+			return fmt.Errorf("%w: %s", ErrModules, textcut.Cut(msg, modulesErrMax))
 		}
 
 		return fmt.Errorf("%w: %w", ErrModules, err)
@@ -358,12 +359,4 @@ func appendLine(file, line string) error {
 	}
 
 	return nil
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-
-	return s[:n]
 }

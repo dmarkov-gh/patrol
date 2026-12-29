@@ -6,7 +6,7 @@ import { useBoard } from '../../lib/store'
 import { chainsOf, TaskChains } from './chains'
 
 import type { ItemView } from '../../lib/cards'
-import type { MRRow, ReleaseRow, RolloutRow, TaskRow } from '../../lib/types'
+import type { MRRow, ReleaseRow, RolloutRow, TaskCard, TaskRow } from '../../lib/types'
 
 const live = vi.hoisted(() => ({ rollouts: new Array<RolloutRow>() }))
 
@@ -131,6 +131,7 @@ afterEach(() => {
   if (b) {
     b.mrs.length = 0
     b.releases.length = 0
+    b.tasks.length = 0
   }
 })
 
@@ -306,6 +307,16 @@ describe('TaskChains', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
     fireEvent.click(await screen.findByLabelText(/^Confirm: Accept the failed rollout/))
     await waitFor(() => expect(api.run).toHaveBeenCalledWith('part-accept', { id: 6 }))
+  })
+
+  it('offers no rollout taps once the board shows the part done, though the passed copy still failed', () => {
+    put(failedRow())
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
+    useBoard()?.tasks.push({ key: 'K-1', parts: [partOf({ state: 'done' })] } as unknown as TaskCard)
+    show({ parts: [partOf()] })
+    expect(screen.getByText('svc1')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry rollout' })).toBeNull()
   })
 
   it('gives Accept once per part, though two of its rollouts failed', () => {

@@ -50,7 +50,7 @@ internal/patrol/dashboard_internal_test.go 1
 internal/patrol/design_internal_test.go 2
 internal/patrol/desk_internal_test.go 2
 internal/patrol/feature_internal_test.go 2
-internal/patrol/leaderbrief_internal_test.go 10
+internal/patrol/leaderbrief_internal_test.go 9
 internal/patrol/patrol_internal_test.go 2
 internal/patrol/reload_internal_test.go 3
 internal/patrol/subscriptions_internal_test.go 1
@@ -64,7 +64,7 @@ internal/reviewflow/review_internal_test.go 4
 internal/sandboxset/kubeclusters_internal_test.go 3
 internal/security/security_internal_test.go 1
 internal/security/settings_internal_test.go 1
-internal/session/chat_internal_test.go 2
+internal/session/chat_internal_test.go 1
 internal/store/hold_internal_test.go 3
 internal/tasks/chat_internal_test.go 4
 internal/tasks/design_internal_test.go 3

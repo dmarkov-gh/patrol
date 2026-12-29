@@ -37,6 +37,7 @@ import (
 	"patrol/internal/selfrelease"
 	"patrol/internal/session"
 	"patrol/internal/tasks"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 	"patrol/internal/version"
 )
@@ -387,7 +388,7 @@ func printRefusalGroups(w io.Writer, groups []gate.RefusalGroup) {
 
 	for _, g := range groups {
 		total += len(g.IDs)
-		reason := truncate(strings.Join(strings.Fields(g.Reason), " "), auditReasonMax)
+		reason := textcut.Cut(strings.Join(strings.Fields(g.Reason), " "), auditReasonMax)
 		fmt.Fprintf(w, "%d %s: %s\n ", len(g.IDs), g.Role, reason)
 
 		for _, id := range g.IDs {
@@ -711,7 +712,7 @@ type ChecksCmd struct {
 
 	Run    ChecksRun    `cmd:"" default:"1" help:"runs every checks check and prints each that fails; exit 1 when one does"`
 	Times  ChecksTimes  `cmd:"" help:"medians and maxima of N issue checks steps (the last, or with --oldest the first) per Go package, Go test and vitest file, slowest first; --after or --oldest reads passed steps only; ran is the steps with a time out of the steps read: a vitest file counts every step where it ran in a passed command (steps recorded before files were all kept hold only the 10 slowest files), a Go test only the hits in each command's slowest-tests list"`
-	Wall   ChecksWall   `cmd:"" help:"one line per passed issue checks step (wall, waited, the run's peak memory, the checks runs running at its start when recorded, seconds of each command with its cores as /Nc when recorded and its peak memory, and seconds and peak MiB of the ui-check scripts typecheck, lint, format and test), the median seconds and peak per make target and other command, the run's median peak and each script's medians, the reload times and the last changes of the issues and machine settings; --pkg adds one Go package's build, link and run to each step line; --triggers, with --pkg, adds each step's changed Go packages and the package's test deps they touched, then ranks the deps by the reruns they triggered, a batch run counted once; the deps are those of the current checkout, and files marked landed are the final commit's, an approximation of the step's; --after and --before split at a time, --after also names the first reload after it"`
+	Wall   ChecksWall   `cmd:"" help:"one line per passed issue checks step (wall, waited, the run's peak memory, the checks runs running at its start when recorded, seconds of each command with its cores as /Nc when recorded and its peak memory, and seconds and peak MiB of the ui-check scripts typecheck, knip, lint, format and test), the median seconds and peak per make target and other command, the run's median peak and each script's medians, the reload times and the last changes of the issues and machine settings; --pkg adds one Go package's build, link and run to each step line; --triggers, with --pkg, adds each step's changed Go packages and the package's test deps they touched, then ranks the deps by the reruns they triggered, a batch run counted once; the deps are those of the current checkout, and files marked landed are the final commit's, an approximation of the step's; --after and --before split at a time, --after also names the first reload after it"`
 	Stress ChecksStress `cmd:"" help:"an issue's code step only: runs the whole Go package of the worktree under load, --count times with --parallel tests at once (--race builds with the race detector), and shows the runs, failures and first failure output only of the tests --tests names or --run matches, with the number of other failed tests; an unfinished run is a failure shown with its cause and log; run it with the Bash timeout at 600000, lower --count when it does not fit; one stress run at a time on the Mac"`
 	Lint   ChecksLint   `cmd:"" help:"an issue's code step only: runs app-vet and app-lint of the worktree on the named app/ packages outside the sandbox; run it with the Bash timeout at 600000; a run longer than the call's wait goes on detached, and exit 75 means run the same command again"`
 	Sample ChecksSample `cmd:"" help:"the sample of the job usage/checks-time: the newest passed issue checks steps run by patrol, only those of the newest one's checks.commands mode, each with its run time without the wait for a slot, then the median and max; --started-after or --after-land keeps only checks started from then on, and the output says how many of the wanted N came"`
@@ -930,7 +931,7 @@ func firstStart(restarts []int64, after int64) (int64, bool) {
 
 // eachScript calls f on the ui-check scripts of m in the order printWall shows them.
 func eachScript(m map[string]tracker.ScriptRun, f func(name string, s tracker.ScriptRun)) {
-	for _, name := range []string{"typecheck", "lint", "format", "test"} {
+	for _, name := range []string{"typecheck", "knip", "lint", "format", "test"} {
 		if s, ok := m[name]; ok {
 			f(name, s)
 		}

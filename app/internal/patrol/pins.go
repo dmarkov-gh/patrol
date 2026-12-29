@@ -48,11 +48,11 @@ func (p *Patrol) sidebarRows(ctx context.Context) []features.SidebarRow {
 	return p.modules().SidebarRows(ctx, p.blocked)
 }
 
-// blocked is why the feature's commands do not run, "" when they do: the switch the user turned off or a dangerous
-// capability the config does not grant.
+// blocked is why the feature's commands do not run, "" when they do: a switch that is off or a dangerous capability the
+// config does not grant.
 func (p *Patrol) blocked(feature string) string {
-	if by := p.switchedBy(feature); by != "" {
-		return errSwitchedOff(by).Error()
+	if why := p.offReason(feature); why != "" {
+		return why
 	}
 
 	if lacks := features.CapLacks(features.Set{feature: p.Features()[feature]}); len(lacks) > 0 {

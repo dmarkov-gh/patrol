@@ -6,7 +6,7 @@ import { useReducedMotion } from 'motion/react'
 import { createContext, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 
-import { composing, keyHintsOn, useKeptScroll } from '../app/hooks'
+import { composing, keyHintsOn, PaletteContext, useKeptScroll } from '../app/hooks'
 import { run } from '../lib/api'
 import { match } from '../lib/board'
 import { fullPhone } from '../lib/entry'
@@ -16,7 +16,9 @@ import { useAvailable, usePageClock } from '../lib/store'
 import { copyToClipboard } from './clipboard'
 import { armedTone, useArm } from './cmd'
 import { DeskRecordRows, deskLevelOf, FOCUSABLE } from './desk-keys'
+import { formStart } from './form-keys'
 import { useUnseen } from './held'
+import { KeyCue } from './key-cue'
 import { Age, Kbd, Until } from './marks'
 import { BottomFade, TopFade, useEdges } from './scroll-fade'
 import { ShowMore } from './windowed-list'
@@ -32,6 +34,9 @@ const toneOf = (tone?: Tone) => tone && ['t-' + tone, 'tone']
 
 const STRIP_WIDTH = 32
 const SLIDE_MS = 160
+
+// The desk record's width in rem on a page `strip` rem wide: what the list's clamp below and the gap leave.
+export const deskRecordRem = (strip: number) => strip - Math.min(42, Math.max(34, strip - 57.5)) - 0.75
 
 // A page's keyboard desk: a list on the left, the picked record on the right, the focused block's keys always in view.
 // It fills the page's rest under the hero, never lower than 18rem: a taller hero shrinks and scrolls inside its box.
@@ -184,7 +189,7 @@ export function DeskKeyButton({
   )
 }
 
-// A corner count that takes no width from the tab; `label` says it in words.
+// A count inside the tab; `label` says it in words.
 export type DeskTabMark = { count: number; tone: Tone; label: string }
 
 // hot: the count waits for the user; `tone` colours it instead.
@@ -244,7 +249,7 @@ export function DeskTabs({
   const [hidden, setHidden] = useState<number[]>([])
   const [menu, setMenu] = useState<DOMRect>()
   const stays = tabs.flatMap((t, n) => (t.id === value || t.keys ? [n] : [])).join(' ')
-  const sizes = tabs.map(t => `${t.id}:${t.count ?? ''}:${t.badge ?? ''}`).join(' ')
+  const sizes = tabs.map(t => `${t.id}:${t.count ?? ''}:${t.badge ?? ''}:${t.mark?.count ?? ''}`).join(' ')
   useLayoutEffect(() => {
     const el = box.current
     if (!overflow || !el) return
@@ -338,8 +343,8 @@ export function DeskTabs({
       )}
     </div>
   )
-  // A fragment in both cases: the strip stays mounted, so its measuring holds.
-  return (
+  // A fragment around the strip in both cases: it stays mounted, so its measuring holds.
+  const parts = (
     <>
       {strip}
       {current && modes && (
@@ -370,6 +375,13 @@ export function DeskTabs({
         </div>
       )}
     </>
+  )
+  // Overflowing tabs head a desk's list column, whose first block they are.
+  if (!overflow) return parts
+  return (
+    <div data-list-block="tabs" className="flex flex-none flex-col gap-2">
+      {parts}
+    </div>
   )
 }
 
@@ -421,7 +433,7 @@ function DeskTabItem({
           title={mark.label}
           className={clsx(
             `t-${mark.tone}`,
-            'badge-t absolute -top-2 -right-1.5 z-10 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 text-9 font-semibold tabular-nums',
+            'badge-t flex h-3.5 min-w-3.5 flex-none items-center justify-center rounded-full px-1 text-9 font-semibold tabular-nums',
           )}
         >
           {mark.count}
@@ -503,6 +515,7 @@ export function DeskPane({
   block,
   ownKeys,
   title,
+  tip,
   tone,
   count,
   right,
@@ -522,6 +535,7 @@ export function DeskPane({
   block?: PageBlock
   ownKeys?: string
   title: ReactNode
+  tip?: string // the title in full, shown when it is cut
   tone?: Tone
   count?: ReactNode
   right?: ReactNode
@@ -555,6 +569,7 @@ export function DeskPane({
     <section
       id={id}
       data-page-block={block}
+      data-list-block={block ? undefined : 'group'}
       data-own-keys={ownKeys}
       data-on={on || undefined}
       className={clsx(
@@ -567,7 +582,9 @@ export function DeskPane({
     >
       <div className="absolute inset-x-3 -top-3 flex h-6 items-center justify-between gap-3 text-12">
         <h2 className="flex min-w-0 items-center gap-2 bg-bg px-1.5">
-          <span className={clsx('min-w-0 truncate', toneOf(tone))}>{title}</span>
+          <span className={clsx('min-w-0 truncate', toneOf(tone))} title={tip}>
+            {title}
+          </span>
           {count !== undefined && <span className="flex-none text-faint tabular-nums">{count}</span>}
         </h2>
         {(cap || right) && (
@@ -651,6 +668,7 @@ export function DeskRow({
   at,
   due,
   log,
+  live,
   on,
   hot,
   indent,
@@ -668,6 +686,7 @@ export function DeskRow({
   at?: number
   due?: number // a future time in place of the age
   log?: boolean // the ref is the row's type, and `due` reads `in …`
+  live?: boolean // `state` depends on when the page is read
   on?: boolean
   hot?: boolean
   indent?: boolean
@@ -687,7 +706,7 @@ export function DeskRow({
         data-list-row
         data-desk-row={rowKey}
         aria-current={on || undefined}
-        title={`${refText} ${title}`.trim()}
+        title={on ? undefined : `${refText} ${title}`.trim()}
         data-tip-side
         onClick={onPick}
         onContextMenu={e => {
@@ -698,7 +717,6 @@ export function DeskRow({
         className={clsx(
           'flex h-7 w-full cursor-pointer scroll-mb-16 items-center gap-2 px-3 text-left transition-colors duration-100 outline-none focus-visible:outline-none data-[flash]:bg-accent/25 motion-reduce:transition-none',
           indent && 'pl-7',
-          on && 'shadow-[inset_2px_0_0_var(--color-accent)]',
           on && (hot ? 'bg-accent/15' : 'bg-hover'),
           !on && 'hover:bg-hover/60',
         )}
@@ -717,7 +735,7 @@ export function DeskRow({
         </span>
         {mark}
         {state && (
-          <span className={clsx('min-w-0 truncate text-12', toneOf(tone))} title={state}>
+          <span className={clsx('min-w-0 truncate text-12', toneOf(tone))} title={state} data-live={live || undefined}>
             {state}
           </span>
         )}
@@ -745,8 +763,16 @@ export function DeskMeter({ done, work = 0, total }: { done: number; work?: numb
   )
 }
 
-// keep: the hint gives no width to the others; without `onPress` it is plain text.
-export type DeskHint = { keys: string; label: string; tone?: Tone; keep?: boolean; onPress?: () => void }
+// keep: the hint gives no width to the others; without `onPress` it is plain text; `beside`: Enter opens beside the
+// picked element, else it acts or leaves the page.
+export type DeskHint = {
+  keys: string
+  label: string
+  tone?: Tone
+  keep?: boolean
+  beside?: boolean
+  onPress?: () => void
+}
 
 const FOCUS: FocusOptions = { preventScroll: true }
 
@@ -889,12 +915,19 @@ export function DeskFooter({
   const said = echo ?? say
   const tone = echo?.tone === 'idle' ? 'text-fg' : toneOf(said?.tone)
   const waits = !!again && said?.text === again
+  const wide = keys.find(k => k.keys === 'o')?.label
+  const openPalette = useContext(PaletteContext)
   return (
     <footer className="sticky bottom-0 z-10 flex min-h-8 flex-none items-end gap-x-0.5 border-t border-line bg-bg py-1 text-12 text-mute">
+      <KeyCue
+        enter={find ? undefined : keys.find(k => k.keys === ENTER_CAP)}
+        space={!find && keys.some(k => k.keys === 'space')}
+        wide={!find && (wide === 'widen' || wide === 'fold back') ? wide : undefined}
+      />
       <div className={clsx('relative flex min-h-6 min-w-0 flex-1 items-center gap-x-0.5', !say && 'flex-wrap')}>
         <span
           title={block}
-          className="mr-1 max-w-full flex-none truncate rounded bg-accent px-1.5 text-[var(--on-accent)]"
+          className="mr-1 max-w-[min(100%,32ch)] flex-none truncate rounded bg-accent px-1.5 text-[var(--on-accent)]"
         >
           {block}
         </span>
@@ -941,6 +974,11 @@ export function DeskFooter({
       {esc && (
         <div className="flex-none">
           <Hint hint={esc} />
+        </div>
+      )}
+      {openPalette && (
+        <div className="flex-none">
+          <Hint hint={{ keys: '⌘K', label: 'commands', onPress: openPalette }} />
         </div>
       )}
       {mark && <Mark {...mark} />}
@@ -1183,8 +1221,20 @@ type FloatProps = { title: string; near?: DOMRect; inset?: number }
 
 // The facts of what is at `near`, beside it: the frame of a DeskMenu with no actions, which takes no focus.
 export function DeskCard({ title, facts, near, inset }: FloatProps & { facts: DeskFacts }) {
+  const root = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!el || !near) return
+    const r = el.getBoundingClientRect()
+    const above = r.bottom <= near.top + 1
+    // A card beside what it tells of has no tail.
+    el.toggleAttribute('data-peek', above || r.top >= near.bottom - 1)
+    el.toggleAttribute('data-above', above)
+    el.style.setProperty('--tail', `${Math.min(r.width - 16, Math.max(16, near.left + near.width / 2 - r.left))}px`)
+  })
   return createPortal(
     <div
+      ref={root}
       role="tooltip"
       style={{ ...placeOf(near, inset), width: MENU_WIDTH }}
       className={clsx(FLOAT, 'pointer-events-none')}
@@ -1385,9 +1435,11 @@ export function DeskDialog({
   children: ReactNode
 }) {
   const root = useRef<HTMLDivElement>(null)
-  const start = useEffectEvent(
-    (box: HTMLElement) => (!sheet && box.querySelector<HTMLElement>('textarea, [data-autofocus]')) || box,
-  )
+  const start = useEffectEvent((box: HTMLElement) => {
+    if (sheet) return box
+    const form = box.querySelector<HTMLElement>('[data-form-keys]')
+    return (form ? formStart(form) : box.querySelector<HTMLElement>('textarea, [data-autofocus]')) ?? box
+  })
   useEffect(() => {
     const was = document.activeElement
     const box = root.current
@@ -1410,7 +1462,7 @@ export function DeskDialog({
         e.preventDefault()
         if (paged) pageBox(root.current, e.key === 'PageDown' ? 1 : -1)
         else if (e.key === 'Tab') tabWithin(root.current, e.shiftKey ? -1 : 1)
-        else onClose()
+        else if (sheet || !(e.repeat || composing(e.nativeEvent))) onClose()
       }}
     >
       <div
@@ -1423,7 +1475,7 @@ export function DeskDialog({
           'border-accent/70 bg-panel text-body shadow-xl shadow-black/40 outline-none',
           sheet
             ? 'absolute inset-x-0 bottom-0 flex max-h-[85dvh] flex-col overflow-hidden border-t pb-[var(--safe-bottom)] font-sans motion-safe:animate-[enter_.18s_ease-out]'
-            : 'mx-auto mt-28 max-h-[calc(100vh-8rem)] w-[min(44rem,calc(100vw-1.5rem))] overflow-y-auto rounded-lg border font-mono motion-safe:animate-[pop_.12s_ease-out]',
+            : 'mx-auto mt-28 max-h-[calc(100vh-8rem)] w-[min(44rem,calc(100vw-1.5rem))] overflow-y-auto rounded-lg border font-mono has-[[data-form-keys]]:scroll-pb-12 motion-safe:animate-[pop_.12s_ease-out]',
         )}
       >
         {children}

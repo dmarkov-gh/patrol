@@ -179,6 +179,15 @@ func (h *hist) with(edit func(in *Input)) *hist {
 
 func lastStep(in *Input) *tracker.Step { return &in.Steps[len(in.Steps)-1] }
 
+func TestNewestAnswerOfOneSecond(t *testing.T) {
+	t.Parallel()
+
+	asks := []tracker.Ask{{ID: 1, Answered: 5}, {ID: 2, Answered: 5}, {ID: 3}}
+	if a := NewestAnswer(asks); a == nil || a.ID != 2 {
+		t.Errorf("newest answer %+v, want ask 2", a)
+	}
+}
+
 func TestPhoneLandRefusals(t *testing.T) {
 	t.Parallel()
 
@@ -227,7 +236,7 @@ func TestPhoneLandRefusals(t *testing.T) {
 		t.Error("an answer for another tree passes")
 	}
 
-	for _, kind := range []string{ReasonLandTap, ReasonUnmet, "a new reason"} {
+	for _, kind := range []string{ReasonLandTap, ReasonUnmet, ReasonDropped, "a new reason"} {
 		if phoneReason([]Reason{{Kind: ReasonMockup}, {Kind: kind}}) == nil {
 			t.Errorf("the reason %q passes", kind)
 		}

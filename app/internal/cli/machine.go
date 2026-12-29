@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -652,7 +653,7 @@ func machineTop(ctx context.Context, w io.Writer, repo *machine.Repository, swap
 		}
 
 		fmt.Fprintf(tw, "%.1f\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\n", p.CPU, pri, footprintCell(p.Footprint, swapStop), p.RSS/mib,
-			time.Duration(p.Elapsed)*time.Second, item, orDash(p.Owner.Step), orDash(owner), p.Command)
+			time.Duration(p.Elapsed)*time.Second, item, cmp.Or(p.Owner.Step, "-"), cmp.Or(owner, "-"), p.Command)
 	}
 
 	if err = tw.Flush(); err != nil {
@@ -673,12 +674,4 @@ func footprintCell(f *int64, swapStop int) string {
 	}
 
 	return cell
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-
-	return s
 }

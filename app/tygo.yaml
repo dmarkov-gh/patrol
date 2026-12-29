@@ -5,7 +5,7 @@ type_mappings:
 packages:
   - path: patrol/internal/web
     output_path: ../ui/src/api/web.ts
-    include_files: [answer.go, banter.go,banter_rows.go, calls.go, dashboard.go, dump.go, plans.go, record.go, settings.go, stream.go, task.go, useracts.go]
+    include_files: [answer.go, banter.go,banter_rows.go, calls.go, dashboard.go, dump.go, health.go, plans.go, record.go, settings.go, stream.go, task.go, useracts.go]
     enum_style: union
     fallback_type: unknown
     preserve_comments: none
@@ -42,6 +42,8 @@ packages:
       tracker.Action: tracker.Action
       tracker.Comment: tracker.Comment
       tracker.DocVersion: tracker.DocVersion
+      tracker.Expected: tracker.Expected
+      tracker.FindingClass: tracker.FindingClass
       tracker.ItemSummary: tracker.ItemSummary
       tracker.ItemView: tracker.ItemView
       tracker.Option: tracker.Option
@@ -137,7 +139,7 @@ packages:
 
   - path: patrol/internal/tracker
     output_path: ../ui/src/api/tracker.ts
-    include_files: [approval.go, board.go, doc.go, history.go, item.go, kind.go, part.go, registry.go, review.go, route.go, shape.go, state.go, stats.go, step.go, summary.go, talk.go]
+    include_files: [approval.go, board.go, class.go, doc.go, donewhen.go, expect.go, history.go, item.go, kind.go, livepage.go, part.go, registry.go, review.go, route.go, shape.go, state.go, stats.go, step.go, summary.go, talk.go]
     enum_style: union
     fallback_type: unknown
     preserve_comments: none
@@ -152,6 +154,7 @@ packages:
       contract.Finding: contract.Finding
       contract.Handoff: contract.Handoff
       contract.OK: contract.OK
+      contract.PageCheck: contract.PageCheck
       contract.Plan: contract.Plan
       contract.Refuted: contract.Refuted
       contract.Test: contract.Test

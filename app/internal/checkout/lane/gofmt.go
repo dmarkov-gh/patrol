@@ -239,7 +239,8 @@ func readSole(f *os.File, fi os.FileInfo, name string) ([]byte, error) {
 // fmtBytes passes data through the formatters; golangci-lint gets no path, so it writes no file.
 func fmtBytes(ctx context.Context, runDir, rel string, data []byte) ([]byte, error) {
 	//nolint:forbidigo // golangci-lint fmt, not git
-	cmd := exec.CommandContext(ctx, proc.Binary(ctx, "golangci-lint"), "fmt", "--config", ".golangci.yml", "--stdin")
+	cmd := exec.CommandContext(ctx, proc.Binary(ctx, "golangci-lint"), "fmt", "--config", ".golangci.yml",
+		"-E", "gofmt,gci,goimports", "--stdin") // -E replaces the config's list
 	cmd.Dir = runDir
 
 	// goimports may run go unsandboxed: these keep it from fetching a toolchain or a module.
@@ -295,27 +296,37 @@ func fmtWrite(dir *os.Root, name string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// fmtable lists the unprotected .go names under app/ that differ from the merge-base with main or are untracked.
-func fmtable(ctx context.Context, g *gate.Config, lane string) ([]string, error) {
+// Changed lists the names under dir of lane that differ from the merge-base with main or are untracked.
+func Changed(ctx context.Context, lane, dir string) ([]string, error) {
 	base, err := proc.Git(ctx, lane, "merge-base", mainRef, "HEAD")
 	if err != nil {
-		return nil, fmt.Errorf("worktree fmt: %w", err)
+		return nil, fmt.Errorf("changed files: %w", err)
 	}
 
-	diff, err := proc.Git(ctx, lane, "diff", "--name-only", "--no-renames", "-z", base, argsEnd, "app")
+	diff, err := proc.Git(ctx, lane, "diff", "--name-only", "--no-renames", "-z", base, argsEnd, dir)
 	if err != nil {
-		return nil, fmt.Errorf("worktree fmt: %w", err)
+		return nil, fmt.Errorf("changed files: %w", err)
 	}
 
-	untracked, err := proc.Git(ctx, lane, "ls-files", "--others", "--exclude-standard", "-z", argsEnd, "app")
+	untracked, err := proc.Git(ctx, lane, "ls-files", "--others", "--exclude-standard", "-z", argsEnd, dir)
 	if err != nil {
-		return nil, fmt.Errorf("worktree fmt: %w", err)
+		return nil, fmt.Errorf("changed files: %w", err)
 	}
 
 	names := strings.Split(diff+"\x00"+untracked, "\x00")
 	slices.Sort(names)
 
-	return slices.DeleteFunc(slices.Compact(names), func(rel string) bool {
+	return slices.DeleteFunc(slices.Compact(names), func(rel string) bool { return rel == "" }), nil
+}
+
+// fmtable lists the unprotected .go names of Changed under app/.
+func fmtable(ctx context.Context, g *gate.Config, lane string) ([]string, error) {
+	names, err := Changed(ctx, lane, "app")
+	if err != nil {
+		return nil, fmt.Errorf("worktree fmt: %w", err)
+	}
+
+	return slices.DeleteFunc(names, func(rel string) bool {
 		return !strings.HasSuffix(rel, ".go") || g.ProtectedPath(rel)
 	}), nil
 }

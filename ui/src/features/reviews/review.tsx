@@ -92,6 +92,7 @@ import {
   ToneText,
   totalsOf,
   trackOf,
+  COLUMNS,
   useAnchorFlash,
   useAvailable,
   useBefore,
@@ -112,6 +113,7 @@ import { Timeline } from '../../sdk/patrol'
 import { ReviewDiff } from './review-diff'
 import { useReviewTexts } from './review-texts'
 import { reviewActs, reviewLane } from './inspector'
+import { ReviewStepCard } from './step-card'
 import { LEVEL_DOES, LEVEL_TONE, ruleWho } from './rules'
 
 import type {
@@ -492,7 +494,6 @@ export function useReviewControls(
   const s = doers[0]
   const answering = c?.trail?.filter(x => !x.ended).at(-1)?.step === 'answer'
   const word = reviewWord(c, !!s?.busy && !answering)
-  const lane = c && reviewLane(b, c)
   const level = levelOf(c)
   const reviewed = data?.reviewed_sha || c?.sha || ''
   const head = data?.head || c?.extra?.head || ''
@@ -520,6 +521,11 @@ export function useReviewControls(
         : `${waitsOnMR ? 'starts when' : 'waits until'} ${until}`
   }
   const idleLine = old ? waitLine : undefined
+  const doing = s ? (s.agents?.[0]?.desc ?? (answering ? 'answering your comment' : 'reading the change')) : undefined
+  const lane = c && {
+    ...reviewLane(b, c),
+    card: (_: string, n: number) => <ReviewStepCard c={c} column={COLUMNS[n][0]} line={doing ?? waitLine} />,
+  }
   const id = c?.id ?? 0
   const refresh = c && (
     <Cmd
@@ -714,7 +720,7 @@ export function useReviewControls(
     again: chatOpen ? undefined : againAct,
     word,
     say: answering ? { ...word, tone: 'work' as const } : word,
-    line: s ? (s.agents?.[0]?.desc ?? (answering ? 'answering your comment' : 'reading the change')) : idleLine,
+    line: doing ?? idleLine,
     lane,
     waitLine,
     sure: desk && armed ? sureApprove : undefined, // while the head's Approve waits for its second press
@@ -845,7 +851,7 @@ export function useReviewControls(
   }
 }
 
-export type Controls = ReturnType<typeof useReviewControls>
+type Controls = ReturnType<typeof useReviewControls>
 
 type HeadProps = { c: ItemView; ctl: Controls; acts: Act[]; now: number }
 

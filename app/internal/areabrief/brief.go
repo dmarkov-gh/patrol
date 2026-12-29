@@ -41,6 +41,10 @@ func (p *Brief) Prompt(ctx context.Context, a *area.Area, run *area.Run, msgs []
 	b.WriteString(agents.DocsLine(p.Root(), a.Docs))
 	b.WriteString(docWritesLine(p.Roles(), a.Agent))
 
+	if err := p.ExpectRule(ctx, &b); err != nil {
+		return "", err
+	}
+
 	if err := p.briefSubscriptions(ctx, &b, a); err != nil {
 		return "", err
 	}
@@ -559,7 +563,7 @@ func (p *Brief) Design(ctx context.Context, b *strings.Builder, run *area.Run) e
 
 func dumpPageLine(url, file string) string {
 	return fmt.Sprintf("The page on a fresh dump of the live board: %s (dump: %s). The URL carries a one-time key: open it "+
-		"as is, first, in the browser REPL; the cookie it sets keeps the page open for the rest of the run. The fixture "+
+		"as is, first, in the browser REPL; the page then stays open in that browser for the rest of the run. The fixture "+
 		"page above stays for armed, empty groups, errors and `asks you`.\n", url, file)
 }
 
@@ -725,6 +729,7 @@ func (p *Brief) leaderRun(ctx context.Context, a *area.Area, run *area.Run, msgs
 	}
 
 	steps := []func(*strings.Builder) error{
+		func(b *strings.Builder) error { return p.ExpectRule(ctx, b) },
 		func(b *strings.Builder) error {
 			return p.Instructions(ctx, b, AreaReader(a, run.Kind), instruction.WayRules)
 		},

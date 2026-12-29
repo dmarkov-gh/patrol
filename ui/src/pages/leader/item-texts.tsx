@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 
 import { getItemDocs } from '../../lib/api'
+import { doneText } from '../../lib/cards'
 import { errorText } from '../../lib/error'
 import { href, useAnchor, useRoute } from '../../lib/route'
 import { HEAD_SLOT } from '../../scene/critter'
@@ -115,7 +116,7 @@ export function TextBlock({
 // A groom as markdown: its cause, the fix per path and the lines it is done when.
 export function GroomBody({ groom }: { groom: Groom }) {
   const fix = groom.fix.map(f => `- \`${f.path}\`: ${f.change}`).join('\n')
-  const done = groom.done_when.map(d => `- ${d}`).join('\n')
+  const done = groom.done_when.map(d => `- ${doneText(d)}`).join('\n')
   return (
     <Md issueLinks className="max-w-[60rem] text-12h">
       {`**Cause** ${groom.cause}\n\n**Fix**\n${fix}\n\n**Done when**\n${done}`}
@@ -125,17 +126,10 @@ export function GroomBody({ groom }: { groom: Groom }) {
 
 const bullets = (list: string[]) => list.map(x => `- ${x}`).join('\n')
 
-// The checks a spec asks of the devkube; a spec stored before the rename names them dev_env.
-const testChecks = (spec: PartSpec): string[] => {
-  const stored: unknown = 'dev_env' in spec ? spec.dev_env : undefined
-  if (spec.test) return spec.test
-  return Array.isArray(stored) ? stored.filter((x): x is string => typeof x === 'string') : []
-}
-
 // A part's spec as markdown: its items, the done-when lines and the checks it asks of the devkube.
 export function SpecBody({ spec }: { spec: PartSpec }) {
   const done = spec.done_when ?? []
-  const test = testChecks(spec)
+  const test = spec.test ?? []
   const text = [
     bullets(spec.items),
     done.length > 0 && `**Done when**\n${bullets(done)}`,

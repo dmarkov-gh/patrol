@@ -279,12 +279,25 @@ func (f *Flow) openByMR(ctx context.Context, url string) (i tracker.Item, open b
 	return i, err == nil && slices.Contains(tracker.OpenStates(), i.State), err
 }
 
+const acceptedRollout = "The user accepted the failed rollout."
+
 // AcceptRollout closes the open part id as done when its last step is a failed rollout and none is open, whether or not
-// the rollout row still exists.
+// the rollout row still exists. A repeat on a part it closed does nothing.
 func (f *Flow) AcceptRollout(ctx context.Context, id int64) error {
 	i, err := f.db().Get(ctx, id)
 	if err != nil {
 		return err
+	}
+
+	if i.Kind == tracker.KindPart && i.State == tracker.StateDone {
+		comments, cerr := f.db().Comments(ctx, id)
+		if cerr != nil {
+			return cerr
+		}
+
+		if slices.ContainsFunc(comments, func(c tracker.Comment) bool { return c.Body == acceptedRollout }) {
+			return nil
+		}
 	}
 
 	ok, err := f.failedRolloutLast(ctx, &i)
@@ -296,7 +309,7 @@ func (f *Flow) AcceptRollout(ctx context.Context, id int64) error {
 		return fmt.Errorf("%w: #%d is no open part whose last step is a failed rollout", tracker.ErrState, id)
 	}
 
-	return f.h.Close(ctx, &i, tracker.StateDone, "The user accepted the failed rollout.")
+	return f.h.Close(ctx, &i, tracker.StateDone, acceptedRollout)
 }
 
 // failedRolloutLast reports whether i is open, has no unended step and its last ended step is a failed rollout.
@@ -443,7 +456,7 @@ func (f *Flow) beforeMerged(ctx context.Context, i *tracker.Item) error {
 
 	for k := range steps {
 		s := &steps[k]
-		if s.Ended != 0 || Awaited(s.Step) || s.Step == tracker.StepShip || s.Step == tracker.StepPost {
+		if s.Ended != 0 || flow.Awaited(s.Step) || s.Step == tracker.StepShip || s.Step == tracker.StepPost {
 			continue
 		}
 
@@ -649,17 +662,12 @@ func (f *Flow) EndAwait(ctx context.Context, i *tracker.Item, st *tracker.Step, 
 // OpenAwait is the open step an MR or rollout event ends; a ship or post in flight is none.
 func OpenAwait(steps []tracker.Step) *tracker.Step {
 	for k := range slices.Backward(steps) {
-		if s := &steps[k]; s.Ended == 0 && Awaited(s.Step) {
+		if s := &steps[k]; s.Ended == 0 && flow.Awaited(s.Step) {
 			return s
 		}
 	}
 
 	return nil
-}
-
-// Awaited says an MR or rollout event ends the step.
-func Awaited(step string) bool {
-	return slices.Contains([]string{tracker.StepCI, tracker.StepTeamReview, tracker.StepMerged, tracker.StepRollout}, step)
 }
 
 // retryRefused reruns the jobs before a ci wait that follows a job token refusal, and drops a failure kept from before.
@@ -708,8 +716,13 @@ func (f *Flow) Await(ctx context.Context, i *tracker.Item, step string) error {
 	return f.takeEarly(ctx, i.ID, &st)
 }
 
-// markReady takes the MR out of draft with its reviewer as ci passes or is skipped, until that once worked.
+// markReady takes the MR out of draft with its reviewer as ci passes or is skipped, until that once worked; a running
+// ReadyLinked call records its own result.
 func (f *Flow) markReady(ctx context.Context, i *tracker.Item) {
+	if f.readying[i.ID] {
+		return
+	}
+
 	all, err := f.db().AllSteps(ctx, i.ID)
 	if err != nil || !readyDue(i, all) || !f.reviewerPicked(ctx, i) {
 		return

@@ -18,6 +18,7 @@ import (
 	"patrol/internal/jobrun"
 	"patrol/internal/patrol"
 	"patrol/internal/repotest"
+	"patrol/internal/roles"
 	"patrol/internal/tracker"
 )
 
@@ -719,7 +720,7 @@ func TestManifestClasses(t *testing.T) {
 	man := newManifest(t)
 
 	core := []string{"app", "page", "events", "bus", "sessions", "team", "store", "errors"}
-	roles := map[string]string{"jira": "tracker", "gitlab": "forge", "docker": "runtime", "kind": "cluster", "cmux": "terminal", "claude": "model"}
+	wantRoles := map[string]string{"jira": "tracker", "gitlab": "forge", "docker": "runtime", "kind": "cluster", "cmux": "terminal", "claude": "model"}
 
 	for name, f := range man.Builtin() {
 		wantClass := ""
@@ -727,8 +728,8 @@ func TestManifestClasses(t *testing.T) {
 			wantClass = features.ClassCore
 		}
 
-		if f.Class != wantClass || f.Role != roles[name] {
-			t.Errorf("%s: class %q role %q, want %q %q", name, f.Class, f.Role, wantClass, roles[name])
+		if f.Class != wantClass || f.Role != wantRoles[name] {
+			t.Errorf("%s: class %q role %q, want %q %q", name, f.Class, f.Role, wantClass, wantRoles[name])
 		}
 	}
 }
@@ -746,6 +747,56 @@ func TestBuiltinAccountWidgets(t *testing.T) {
 
 	if len(ws[0].Jobs) != 0 {
 		t.Errorf("claude widget jobs = %v, want none", ws[0].Jobs)
+	}
+}
+
+// TestAdvisedSwitchesStayTheUsers: agents may recommend these switches alone, and no grant holds a command that sets one.
+func TestAdvisedSwitchesStayTheUsers(t *testing.T) {
+	t.Parallel()
+
+	man := newManifest(t)
+
+	table, err := roles.New(man)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var keys, commands []string
+
+	for _, m := range featurelist.Declarations() {
+		for _, s := range m.Switches {
+			if !s.Advised {
+				continue
+			}
+
+			keys = append(keys, s.Key)
+
+			for _, c := range s.Values {
+				commands = append(commands, c.Command)
+			}
+		}
+	}
+
+	slices.Sort(keys)
+
+	want := []string{"docker-power", "foreman-intake", "inspector-intake", "kind-power", "steward-intake"}
+	if !slices.Equal(keys, want) || len(man.AdvisedSwitches()) != len(want) {
+		t.Errorf("open to advice: %v and %v in the manifest, want %v", keys, man.AdvisedSwitches(), want)
+	}
+
+	for _, cmd := range commands {
+		if !slices.Contains(table.UserTaps(), cmd) {
+			t.Errorf("%s is not among the commands only the user's tap sends", cmd)
+		}
+	}
+
+	for name, f := range man.Builtin() {
+		for _, g := range f.Grants {
+			words := strings.Fields(strings.TrimPrefix(g.Verb, "send "))
+			if len(words) > 0 && slices.Contains(commands, words[0]) {
+				t.Errorf("%s grants %q to %v", name, g.Verb, g.To)
+			}
+		}
 	}
 }
 

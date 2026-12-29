@@ -12,7 +12,7 @@ import { setTeam } from '../lib/roster'
 import { BoardFixture } from '../lib/store'
 import { updateTrail } from '../lib/update-trail'
 import { freezeTrailClock } from '../test-clock'
-import { CrewSlot, Hero, HeroBand, headIcon } from './hero'
+import { CrewSlot, Hero, HeroBand, HeroBox, headIcon } from './hero'
 import { Query, Scene } from './scene'
 import { BigScene, GridSpots, MiniStrip, SayLine, Spot, Spots, type Face, type GridSpot, type Say } from './spots'
 
@@ -168,6 +168,26 @@ describe('Hero Bridge layout', () => {
     cleanup()
     page(true)
     expect(screen.getByTestId('hero-row').querySelector('[data-row]')).toBeNull()
+  })
+
+  it('folds by the button on its bottom line, outside a scrolling hero box', () => {
+    const toggle = vi.fn()
+    const page = (folded: boolean, fold?: () => void) => (
+      <LayoutContext.Provider value={{ kind: 'bridge' }}>
+        <HeroBand.Provider value={{ slot: () => {}, report: () => {}, folded, toggle: fold }}>
+          <HeroBox>{heroEl()}</HeroBox>
+        </HeroBand.Provider>
+      </LayoutContext.Provider>
+    )
+    const { container, rerender } = render(page(false, toggle))
+    const button = screen.getByRole('button', { name: 'Fold the hero' })
+    expect(container.querySelector('[data-hero-box]')?.contains(button)).toBe(false)
+    fireEvent.click(button)
+    expect(toggle).toHaveBeenCalledOnce()
+    rerender(page(true, toggle))
+    expect(screen.getByRole('button', { name: 'Unfold the hero' })).toBeTruthy()
+    rerender(page(true))
+    expect(screen.queryByRole('button', { name: /the hero$/ })).toBeNull()
   })
 
   // A crew that draws itself a render after it lands in the slot, as measured tiles do.

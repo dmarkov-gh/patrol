@@ -3,7 +3,7 @@ import { createElement } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { Tips } from '../ui/tip'
-import { edge, missed, unavailable, useKeyEcho, watchKeys } from './key-echo'
+import { askAgain, edge, missed, unavailable, useKeyEcho, watchKeys } from './key-echo'
 
 let on = true
 let stop: () => void
@@ -116,6 +116,28 @@ it('shows a reason without a key until a press of the mouse', () => {
   expect(renderHook(() => useKeyEcho()).result.current?.text).toBe('No findings')
   fireEvent.pointerDown(document.body)
   expect(renderHook(() => useKeyEcho()).result.current).toBeUndefined()
+})
+
+it.each([
+  ['Enter', 'enter'],
+  ['Space', 'space'],
+  ['KeyQ', 'key'],
+])('marks the focused element for a refused %s', (code, kind) => {
+  at('block').focus()
+  press(code)
+  expect(at('block').getAttribute('data-nudge')).toBe(kind)
+  pass(300)
+  expect(at('block').hasAttribute('data-nudge')).toBe(false)
+})
+
+it('shows the second press a key asks for without marking the focused element', () => {
+  at('block').focus()
+  listener.mockImplementation(e => {
+    askAgain('again', 'fail')
+    e.preventDefault()
+  })
+  press('KeyQ')
+  expect([said(), document.querySelector('[data-nudge]')]).toEqual(['q: again', null])
 })
 
 it('nudges the element at the edge once while held', () => {

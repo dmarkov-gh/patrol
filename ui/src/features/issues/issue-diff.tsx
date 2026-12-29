@@ -9,7 +9,7 @@ import {
   proposalDiff,
 } from '../../sdk'
 
-import type { Diff } from '../../sdk'
+import type { Diff, Proposal } from '../../sdk'
 
 type IssueDiffProps = {
   id: number
@@ -37,16 +37,23 @@ export function IssueDiff({ id, landed, rev, bare, stepped, slot }: IssueDiffPro
   )
 }
 
-// The diff with each proposed file marked under its name; a row whose file the patch lacks stands above it.
+const fileOf = (p: Proposal) => p.file ?? p.path
+
+// The diff with each proposed file marked under its name; a row whose file the patch lacks stands above it. A config.yml
+// read as settings is a file of the diff whose mark, with its own switch to the lines, stands in for them.
 function Changes({ diff, id, stepped }: { diff: Diff; id: number; stepped?: boolean }) {
   const onFile = fullPhone() ? undefined : () => openWideAt(['issues', 'issue', String(id)], 'issue-diff')
   const rows = diff.proposed ?? []
-  const inPatch = new Set(patchFiles(diff.patch).map(f => f.path))
-  const apart = rows.filter(p => !inPatch.has(p.file ?? p.path))
+  const settings = new Map<string, Proposal>()
+  for (const p of rows) if (p.changes && p.patch && !settings.has(fileOf(p))) settings.set(fileOf(p), p)
+  const joined = [...settings.values()]
+  const patch = [diff.patch, ...joined.map(p => p.patch)].filter(Boolean).join('\n')
+  const inPatch = new Set(patchFiles(patch).map(f => f.path))
+  const apart = rows.filter(p => (p.changes ? !joined.includes(p) : !inPatch.has(fileOf(p))))
   return (
     <div className="flex flex-col gap-2">
       {apart.map(p =>
-        p.patch ? (
+        p.patch && !p.changes ? (
           <DiffView
             key={p.id}
             bare
@@ -66,12 +73,13 @@ function Changes({ diff, id, stepped }: { diff: Diff; id: number; stepped?: bool
         ),
       )}
       <DiffView
-        diff={diff}
+        diff={{ ...diff, patch }}
         fold={!stepped}
         stepped={stepped}
         onFile={onFile}
+        whole={path => settings.has(path)}
         mark={path => {
-          const p = rows.find(r => r.file === path)
+          const p = settings.get(path) ?? rows.find(r => r.file === path)
           return p && <ProposalMark p={p} />
         }}
       />

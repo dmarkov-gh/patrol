@@ -13,6 +13,7 @@ import (
 
 	"patrol/internal/checks"
 	"patrol/internal/forge"
+	"patrol/internal/textcut"
 )
 
 func (t *Tasks) pushGate(ctx context.Context, repo, branch string) error {
@@ -264,8 +265,8 @@ func (t *Tasks) takeOverMRBranch(ctx context.Context, key, repo, repoDir, branch
 	if local && !ancestor(ctx, repoDir, tip, "refs/heads/"+branch) {
 		head, _ := git(ctx, repoDir, "rev-parse", "refs/heads/"+branch)
 
-		return "", fmt.Errorf("%w: %s %s at %s, origin at %s", ErrBranchDiverged, repo, branch, short(strings.TrimSpace(head)),
-			short(tip))
+		return "", fmt.Errorf("%w: %s %s at %s, origin at %s", ErrBranchDiverged, repo, branch, textcut.Cut(strings.TrimSpace(head), shaShort),
+			textcut.Cut(tip, shaShort))
 	}
 
 	if recorded != "" {
@@ -302,7 +303,7 @@ func (t *Tasks) newBranchLease(ctx context.Context, row *ShipRow, key, expect, r
 		theirs, _ := git(ctx, W, gitLog, flagOneline, "HEAD..refs/remotes/origin/"+branch)
 
 		return nil, false, fmt.Errorf("%w on %s %s (origin at %s, patrol pushed %s):\n%s", ErrForeignPush, repo, branch,
-			short(remote), or(short(expect), "nothing"), theirs)
+			textcut.Cut(remote, shaShort), cmp.Or(textcut.Cut(expect, shaShort), "nothing"), theirs)
 	}
 
 	return []string{"--force-with-lease=refs/heads/" + branch + ":" + remote}, moved, nil

@@ -252,11 +252,9 @@ func TestDeputySpend(t *testing.T) {
 		want  []LevelSpend
 	}{
 		"no run": {nil, 0, measured(0, 0, 0)},
-		"a trial measures every level": {[]run{{at(10, 1), ToldTrial, 1, 10}, {at(10, 2), ToldTrial, 3, 5}, {at(9, 23), ToldTrial, 2, 40}},
-			15, measured(5, 25, 27)},
 		"at level 1 the higher ones are not measured": {[]run{{at(10, 1), ToldAct, 1, 10}}, 10, measured(10, 0, 0)},
 		"only a higher level ran":                     {[]run{{at(10, 1), ToldAct, 2, 10}}, 10, measured(0, 10, 0)},
-		"over a week ago":                             {[]run{{at(3, 23), ToldTrial, 1, 10}}, 0, measured(0, 0, 0)},
+		"over a week ago":                             {[]run{{at(3, 23), ToldAct, 1, 10}}, 0, measured(0, 0, 0)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

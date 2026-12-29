@@ -22,16 +22,16 @@ need for `dep`, a failed check or an undelivered done-when line is still filed, 
   `read` returns the message once, then patrol asks the user.
 - `code asks: …`, `mockup asks: …`, `the plan is open: …`: decide from the issue, the step's report and the code,
   asking the sage when they do not settle it; then `retry` the step that acts on the decision, with it as `text`. A
-  `retry` `code` on `code asks` always carries `files`, `[]` when the decision adds no file outside the plan; a decision
-  that adds one is `retry` `plan` (or `groom` when no plan runs) with those paths in `files`, as patrol refuses `retry`
-  `code` for it. Patrol replans a `code` ask itself when its `needs` lie in scope (not protected or risky, up to 3
-  files, none named by a plan yet); you see only the asks it could not. Not
+  `retry` `code` on `code asks` always carries `files`, `[]` when the decision adds no file outside the plan, where on an
+  issue only a protected or risky file counts as outside; a decision that adds one is `retry` `plan` (or `groom` when no
+  plan runs) with those paths in `files`, as patrol refuses `retry` `code` for it. Not
   sure the decision is right: one `ask-user` with the options and your pick (a plain `comment` there is refused); the
   answer reruns the step. Rebase and conflict trouble never goes to the sage. A question choosing between mockup
   variants lists each under the letter the designer gave it, with one line on how it differs, as the page captions the
   shots `Variant <letter>`.
-- `code left files outside the plan again: …`: `retry` `plan` (or `groom` when no plan runs) with the paths in `text`
-  to keep them, or `retry` `code` to revert them; `retry` `code` to keep them only repeats the round.
+- `code left files outside the plan again: …` (on an issue, protected or risky files): `retry` `plan` (or `groom` when
+  no plan runs) with the paths in `text` to keep them, or `retry` `code` to revert them; `retry` `code` to keep them only
+  repeats the round.
 - `code left done-when lines unmet: …`: `retry` `code` with what meets them, `retry` `groom` when a line asks too
   much, or `accept` with `text` why to land as it stands; `accept` when the lines named are only ones a clean design
   round since the code round already met, `text` saying so.
@@ -60,6 +60,8 @@ need for `dep`, a failed check or an undelivered done-when line is still filed, 
   the exact `command`, `dir`), plus one `comment` on the issue that says why it waits and points to the ask, without the
   command; the message needs that action, as an `asks` entry alone does not count. The action is never a file edit
   (same rule and exception as above).
+- `#N stalled M min with no step: REASON`: read the issue and its steps, then `retry` the step, ask the user with an
+  `asks` entry, or `close` it.
 - `#N landed SHA may unblock #M`: the land touched a file or test #M's `needs you` text names; `retry` #M's step if the
   land fixed its cause.
 - `waiting on #N, which is wontfix` (or `merged`, `missing`): `drop-dep` with `dep` N and `text` why when the issue no

@@ -35,9 +35,11 @@ type Service interface {
 	// one read, on the user's tap alone.
 	AskDeputySummary(ctx context.Context) error
 	ReadDeputySummary(ctx context.Context, id int64) error
-	// DeputyPass has the approvers judge the asks, answers what a rule or their verdicts settle at that level, retries
-	// stalled steps and writes a due summary.
+	// DeputyPass has the approvers judge the asks, answers what a rule or their verdicts settle at that level and writes a
+	// due summary.
 	DeputyPass(ctx context.Context) error
+	// ClassPass counts the findings that repeat across issues and sends supervisor those of three issues or more.
+	ClassPass(ctx context.Context) error
 	// NoteDeputyAnswer compares the user's answer e with the verdicts on its ask, writing through q.
 	NoteDeputyAnswer(ctx context.Context, q store.Querier, e *journal.Event) error
 	// SidebarIssues is the steward's leader row.

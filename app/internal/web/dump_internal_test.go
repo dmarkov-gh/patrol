@@ -89,12 +89,16 @@ func dumpServer(t *testing.T) *Server {
 	return s
 }
 
-// checkDumpRecordKeys fails unless the dump's records are deliveries 1, 4 and 5, the fixtures of its deliveries, and the newest events'.
+// checkDumpRecordKeys fails unless the dump's records are deliveries 1, 4 and 5, the newest events' and the newest subscriptions'.
 func checkDumpRecordKeys(t *testing.T, d *Dump) {
 	t.Helper()
 
-	if len(d.Records) != 3+DefaultLimits().Window || d.Records["delivery/1"] == nil || d.Records["delivery/4"] == nil || d.Records["delivery/5"] == nil || d.Records["event/4021"] == nil {
-		t.Fatalf("dump records %v, want deliveries 1, 4, 5 and the newest %d events", slices.Collect(maps.Keys(d.Records)), DefaultLimits().Window)
+	window := DefaultLimits().Window
+	want := 3 + window + min(window, len(d.Subscriptions))
+
+	if len(d.Records) != want || d.Records["delivery/1"] == nil || d.Records["delivery/4"] == nil || d.Records["delivery/5"] == nil ||
+		d.Records["event/4021"] == nil || d.Records["subscription/36"] == nil {
+		t.Fatalf("dump records %v, want deliveries 1, 4, 5 and the newest %d events and subscriptions", slices.Collect(maps.Keys(d.Records)), window)
 	}
 }
 
@@ -196,6 +200,14 @@ func TestDumpRecords(t *testing.T) {
 
 	if !reflect.DeepEqual(&rec, d.Records["delivery/1"]) {
 		t.Errorf("served %+v, want the dump's %+v", rec, d.Records["delivery/1"])
+	}
+
+	var sub RecordView
+
+	getJSON(t, s, defaultAddr, "/patrol/api/record/subscription/36", &sub)
+
+	if !reflect.DeepEqual(&sub, d.Records["subscription/36"]) {
+		t.Errorf("served %+v, want the dump's %+v", sub, d.Records["subscription/36"])
 	}
 
 	if w := do(t, s, http.MethodGet, "/patrol/api/record/delivery/2", defaultAddr, "", nil); w.Code != http.StatusNotFound {
@@ -753,6 +765,31 @@ func TestDumpDeskServesBanter(t *testing.T) {
 
 	if _, err = desk.IssueBanter(t.Context(), 99999, ""); err == nil {
 		t.Error("an issue the dump lacks has a banter")
+	}
+}
+
+func TestDumpDeskServesFigures(t *testing.T) {
+	t.Parallel()
+
+	d := banterDump(t)
+	_, desk := DumpPreview(d)
+
+	i := slices.IndexFunc(d.Board.Areas, func(c AreaCard) bool { return c.Area.Agent == area.Steward })
+	if i < 0 || d.Board.Areas[i].Health == nil {
+		t.Fatal("the dump has no health of the steward")
+	}
+
+	for _, f := range d.Board.Areas[i].Health.Figures {
+		got, err := desk.HealthFigure(t.Context(), area.Steward, f.Name)
+		empty := f.Value == "" && f.Usual == ""
+
+		if err != nil || got.Figure != f || (len(got.Weeks) == 0) != empty {
+			t.Errorf("%s: served %+v, %v", f.Name, got, err)
+		}
+	}
+
+	if _, err := desk.HealthFigure(t.Context(), area.Steward, "nothing"); err == nil {
+		t.Error("a figure the dump lacks has a detail")
 	}
 }
 

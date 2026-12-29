@@ -17,6 +17,7 @@ const (
 	NoticeDescribed NoticeKind = "described"
 	NoticeOrphaned  NoticeKind = "orphaned"
 	NoticeUnready   NoticeKind = "unready"
+	NoticeStalled   NoticeKind = "stalled"
 )
 
 // Notice is the text last sent of a kind for an item.
@@ -75,21 +76,24 @@ func (s *Store) Notices(ctx context.Context) ([]Notice, error) {
 	return out, nil
 }
 
-// SetNotice stores the text last sent of a kind for an item; it writes only when the text changes.
-func (s *Store) SetNotice(ctx context.Context, kind NoticeKind, item int64, text string) error {
-	var same bool
-
-	err := s.readDB().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notice WHERE kind = ? AND item = ? AND text = ?)`,
+// Noticed says the text is the one last sent of a kind for an item.
+func (s *Store) Noticed(ctx context.Context, kind NoticeKind, item int64, text string) (same bool, err error) {
+	err = s.readDB().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM notice WHERE kind = ? AND item = ? AND text = ?)`,
 		kind, item, text).Scan(&same)
 	if err != nil {
-		return fmt.Errorf("set notice: %w", err)
+		return false, fmt.Errorf("noticed: %w", err)
 	}
 
-	if same {
-		return nil
+	return same, nil
+}
+
+// SetNotice stores the text last sent of a kind for an item; it writes only when the text changes.
+func (s *Store) SetNotice(ctx context.Context, kind NoticeKind, item int64, text string) error {
+	if same, err := s.Noticed(ctx, kind, item, text); err != nil || same {
+		return err
 	}
 
-	_, err = s.db.ExecContext(ctx, `INSERT INTO notice (kind, item, text, at) VALUES (?, ?, ?, ?)
+	_, err := s.db.ExecContext(ctx, `INSERT INTO notice (kind, item, text, at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (kind, item) DO UPDATE SET text = excluded.text, at = excluded.at`, kind, item, text, s.now().Unix())
 	if err != nil {
 		return fmt.Errorf("set notice: %w", err)

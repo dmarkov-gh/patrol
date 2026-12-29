@@ -13,6 +13,8 @@ import (
 
 	"patrol/internal/area"
 	"patrol/internal/config"
+	"patrol/internal/dispatch"
+	"patrol/internal/leader"
 	"patrol/internal/proposal"
 )
 
@@ -54,6 +56,7 @@ func advicePatrol(t *testing.T) (p *Patrol, path string) {
 	t.Helper()
 
 	p = areaPatrol(t)
+	useOuter(p)
 	p.SetProposals(proposal.New(p.db), func(*proposal.Proposal) proposal.Hooks {
 		return proposal.Hooks{Effective: stubEffective}
 	})
@@ -170,6 +173,12 @@ func TestRecommendationBounds(t *testing.T) {
 	refused("bool", config.ErrValue, "true or false",
 		func(s *area.SettingAdvice) { s.Key, s.Value = "issues.steps.groom.slot", "1" })
 	refused("value", config.ErrValue, "issues.parallel", func(s *area.SettingAdvice) { s.Value = "0" })
+	refused("declared 0", config.ErrValue, "issues.steps.code.parallel",
+		func(s *area.SettingAdvice) { s.Key, s.Value = "issues.steps.code.parallel", "0" })
+	refused("declared 0 of a duration", config.ErrValue, "db.keep",
+		func(s *area.SettingAdvice) { s.Key, s.Value = "db.keep", "0" })
+	refused("declared 0s", config.ErrValue, "db.keep",
+		func(s *area.SettingAdvice) { s.Key, s.Value = "db.keep", "0s" })
 	refused("read_after", errAdvice, "read_after", func(s *area.SettingAdvice) { s.ReadAfter = "soon" })
 	refused("empty", errAdvice, "why", func(s *area.SettingAdvice) { s.Why = " " })
 	refused("long", errAdvice, "reading", func(s *area.SettingAdvice) { s.Reading = strings.Repeat("é", maxAdvice+1) })
@@ -196,4 +205,85 @@ func TestRecommendationBounds(t *testing.T) {
 	}
 
 	refused("no file", errAdvice, proposal.ConfigFile, func(s *area.SettingAdvice) { s.Key = "docker.idle"; s.Value = "1h" })
+
+	for key, value := range map[string]string{"deputy-level": "3", "awake-mode": "system", "enable": "off", "docker": "off",
+		"remote-lan": "on", "remote-tailnet": "on"} {
+		refused(key, config.ErrNotAllowed, key, func(s *area.SettingAdvice) { s.Key, s.Value = key, value })
+	}
+
+	intake := func(value string) func(*area.SettingAdvice) {
+		return func(s *area.SettingAdvice) { s.Key, s.Value = "steward-intake", value }
+	}
+
+	refused("no such value", config.ErrValue, "steward-intake", intake("true"))
+	refused("switch in effect", errAdvice, "already off", intake("off"))
+
+	if id, err = p.recommend(ctx, run, advice(intake("on"))); err != nil {
+		t.Fatal(err)
+	}
+
+	refused("open switch", proposal.ErrOpenKey, "open", intake("on"))
+
+	if _, err = p.proposals.Reject(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	refused("rejected switch", proposal.ErrClosedKey, "14 days", intake("on"))
+}
+
+// TestSwitchRecommendationIsTheUsers: nothing but the user's own command sets a recommended switch.
+func TestSwitchRecommendationIsTheUsers(t *testing.T) {
+	t.Parallel()
+
+	p, _ := advicePatrol(t)
+	p.runner = p.newRunner()
+	ctx := t.Context()
+
+	id, err := p.recommend(ctx, &area.Run{Area: "steward"}, advice(func(s *area.SettingAdvice) { s.Key, s.Value = "steward-intake", "on" }))
+	noErrT(t, err)
+
+	want := func(when string, state proposal.State, on bool) *proposal.Proposal {
+		t.Helper()
+
+		pr, gerr := p.proposals.Get(ctx, id)
+		noErrT(t, gerr)
+
+		if got := p.intake().On(ctx, leader.Steward); pr.State != state || got != on {
+			t.Errorf("%s: proposal %s, intake on %t; want %s, %t", when, pr.State, got, state, on)
+		}
+
+		return pr
+	}
+
+	noErrT(t, p.tracker.SetDeputyLevel(ctx, 3))
+	noErrT(t, p.DeputyPass(ctx))
+
+	pr := want("after a deputy pass", proposal.Open, false)
+
+	row := p.proposalRow(ctx, pr)
+	if row.Error != "" || row.Patch != "" || row.Setting.Now != "off" || row.Setting.Value != "on" || row.Setting.Doc == "" ||
+		row.Setting.Command != dispatch.CmdIntake || !maps.Equal(row.Setting.Args, map[string]string{"leader": "steward", "state": "on"}) ||
+		row.Changes == nil || len(row.Changes.Rows) != 1 || row.Changes.Rows[0].Was != "off" || row.Changes.Rows[0].Value != "on" {
+		t.Errorf("row %+v, setting %+v", row, row.Setting)
+	}
+
+	if _, err = p.proposals.Apply(ctx, id, "", p.proposalHooks(pr)); !errors.Is(err, proposal.ErrSwitch) {
+		t.Errorf("apply: %v, want ErrSwitch", err)
+	}
+
+	want("after an apply", proposal.Open, false)
+
+	_, err = p.runCommand(ctx, dispatch.CmdIntake, "steward off")
+	noErrT(t, err)
+	want("after the user's off", proposal.Open, false)
+
+	noErrT(t, p.intake().Set(ctx, leader.Steward, true, patrolName))
+	want("after patrol's own on", proposal.Open, true)
+
+	_, err = p.runCommand(ctx, dispatch.CmdIntake, "steward on")
+	noErrT(t, err)
+
+	if done := want("after the user's on", proposal.Applied, true); done.Note != "off → on" {
+		t.Errorf("note %q", done.Note)
+	}
 }

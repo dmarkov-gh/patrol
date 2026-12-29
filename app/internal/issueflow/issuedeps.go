@@ -2,6 +2,7 @@ package issueflow
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"patrol/internal/engine"
@@ -36,8 +37,17 @@ type Previews interface {
 	Serves() bool
 	// Preview serves main's page, and the lane's unless mainOnly; it returns the lines naming them.
 	Preview(ctx context.Context, lane string, mainOnly bool) (string, error)
-	// LivePage is the address of the lane's running preview, "" when none runs.
+	// RunningPage is the address of the lane's running preview, "" when none runs.
+	RunningPage(lane string) string
+	// StartLive starts the lane's live page, returning once it serves, and StopLive ends it; one in the state asked for
+	// already is no error.
+	StartLive(ctx context.Context, lane string) (string, error)
+	StopLive(ctx context.Context, lane string) error
+	// LivePage is the URL of the lane's live page while it is up; LiveAddress its fixed URL, "": the lanes have none.
 	LivePage(lane string) string
+	LiveAddress(lane string) (string, error)
+	// LanePage is the fixed address of the lane's own preview, running or not; "": the lanes have none.
+	LanePage(lane string) (string, error)
 	// Ahead says Build and Dump run outside the tick before a design or mockup step.
 	Ahead() bool
 	Build(ctx context.Context, lane string) error
@@ -45,17 +55,22 @@ type Previews interface {
 	End(ctx context.Context, lane string, last bool)
 	// Dump dumps the live board; nil: no dump page.
 	Dump(ctx context.Context) DumpStart
-	// Sweep runs preview diff and preview shift between main's page and the lane's; a zero Sweep: none ran.
-	Sweep(ctx context.Context, lane string) (Sweep, error)
+	// Sweep runs preview diff and preview shift between main's page and the lane's and shoots the views that differ and
+	// those of lines; a zero Sweep: none ran.
+	Sweep(ctx context.Context, lane string, lines []PairLine) (Sweep, error)
 	// SweepKey changes with what Sweep runs besides the pages.
 	SweepKey() string
 }
+
+// ErrSweepUnread is a sweep that read too few routes to be a check.
+var ErrSweepUnread = errors.New("routes not read")
 
 // Sweep is what preview diff and preview shift printed before a design step.
 type Sweep struct {
 	Report string // both runs' output
 	File   string // the absolute path of preview-diff.txt
 	Empty  bool   // every route the same, none shifted, failed or unmeasured
+	Unread string // how many and which routes the runs did not read, "" when all were read
 
 	Pages, Diff, Shift time.Duration // how long serving the pages and each run took
 }
@@ -85,14 +100,19 @@ type Lands interface {
 	// GateReplay judges recent audited calls with the worktree's build and the running one; changed is its diff. An
 	// error means the replay was interrupted and has nothing to store.
 	GateReplay(ctx context.Context, issue int64, worktree string, changed []string) (tracker.GateReplay, error)
+	// AcceptsConfig says the worktree's build accepts config.yml as it is now, whose hash is file. An error means the
+	// check was interrupted; any other failure is not accepted.
+	AcceptsConfig(ctx context.Context, issue int64, worktree string) (file string, accepted bool, err error)
 }
 
 // LaneHost is what a lane's worktree needs of the page's modules and previews.
 type LaneHost interface {
 	// ModulesStale says the page's node modules under ui need NPMCI.
 	ModulesStale(ui string) bool
-	// DropPreview ends the lane's preview and removes its port and files.
+	// DropPreview ends the lane's preview and live page and removes their ports and files.
 	DropPreview(ctx context.Context, lane string) error
+	// EndPreview ends the lane's preview; its live page, port and files stay.
+	EndPreview(ctx context.Context, lane string) error
 }
 
 // NoLaneHost finds no modules stale and drops no preview.
@@ -100,19 +120,26 @@ type NoLaneHost struct{}
 
 func (NoLaneHost) ModulesStale(string) bool                  { return false }
 func (NoLaneHost) DropPreview(context.Context, string) error { return nil }
+func (NoLaneHost) EndPreview(context.Context, string) error  { return nil }
 
 // NoPreviews serve and build no page.
 type NoPreviews struct{}
 
 func (NoPreviews) Serves() bool                                          { return false }
 func (NoPreviews) Preview(context.Context, string, bool) (string, error) { return "", nil }
+func (NoPreviews) RunningPage(string) string                             { return "" }
+func (NoPreviews) StartLive(context.Context, string) (string, error)     { return "", nil }
+func (NoPreviews) StopLive(context.Context, string) error                { return nil }
 func (NoPreviews) LivePage(string) string                                { return "" }
+func (NoPreviews) LiveAddress(string) (string, error)                    { return "", nil }
+func (NoPreviews) LanePage(string) (string, error)                       { return "", nil }
 func (NoPreviews) Ahead() bool                                           { return false }
 func (NoPreviews) Build(context.Context, string) error                   { return nil }
 func (NoPreviews) End(context.Context, string, bool)                     {}
 func (NoPreviews) Dump(context.Context) DumpStart                        { return nil }
-func (NoPreviews) Sweep(context.Context, string) (Sweep, error)          { return Sweep{}, nil }
 func (NoPreviews) SweepKey() string                                      { return "" }
+
+func (NoPreviews) Sweep(context.Context, string, []PairLine) (Sweep, error) { return Sweep{}, nil }
 
 // NoLands have no local repo, check nothing and count every landed issue as built.
 type NoLands struct{}
@@ -127,6 +154,10 @@ func (NoLands) MainChanged(context.Context, int64, []string, bool)  {}
 func (NoLands) ReloadPending() bool                                 { return false }
 func (NoLands) Hot(context.Context) bool                            { return false }
 func (NoLands) Built(context.Context, *tracker.Item) bool           { return true }
+
+func (NoLands) AcceptsConfig(context.Context, int64, string) (file string, accepted bool, err error) {
+	return "", false, nil
+}
 
 func (NoLands) GateReplay(context.Context, int64, string, []string) (tracker.GateReplay, error) {
 	return tracker.GateReplay{Error: "this runner has no gate replay"}, nil

@@ -37,7 +37,7 @@ func Row() sdk.Entry {
 			"warm_timeout", "run_row_timeout", "late_row_timeout", "local_every", "inbox_every", "max_patch", "tick_stale_after", "checks_timeout",
 			"profile_span", "profile_gap", "profile_command_span"},
 		Route:  routePatrol,
-		Pages:  []string{"config", "settings"},
+		Pages:  []string{"settings"},
 		Grants: grants(),
 		Seats: []sdk.Seat{
 			{Agent: "architect"}, {Agent: "coder"},
@@ -142,7 +142,7 @@ func Declaration() sdk.Module {
 			sdk.PageCommand(sdk.CmdLog), {Name: sdk.CmdCopy}, {Name: sdk.CmdQuit},
 		},
 		Keeps: sdk.Owned{Entries: []string{"issues/build"},
-			Tables: []string{"feature_off", "feature_hidden", "check_run", "feature_state", "check_state"}},
+			Tables: []string{"feature_off", "feature_known", "feature_hidden", "check_run", "feature_state", "check_state"}},
 		Sections: slices.Concat(
 			frame(nil, "state", "tone", "step", "last", "version", "at", "next", "pause", "focus", "focus_seq",
 				"focus_exact", "context_save", "chatter", "stale", "reload", "built_at", "alerts", "commands", "jobs", "checks", "accounts"),
@@ -150,6 +150,7 @@ func Declaration() sdk.Module {
 			[]sdk.BoardSection{
 				{Key: "shell", Routes: []string{sdk.AllRoutes}, Keeper: true},
 				{Key: "other_jobs", Routes: []string{sdk.AllRoutes}, Keeper: true},
+				{Key: "config_pending", Routes: []string{routePatrol}, Keeper: true},
 				{Key: "decks", Routes: []string{routePatrol, "issues", "tasks", "reviews"},
 					Kinds: []string{kindsItem, "step.*", kindsSession, "say", "say.*"}},
 			}),

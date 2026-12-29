@@ -616,7 +616,7 @@ func TestPagePorts(t *testing.T) {
 		}
 	}
 
-	for _, p := range []int{7308, 7311, 7326, 7344, 73070} {
+	for _, p := range []int{7308, 7311, 7326, 7344, 7363, 7379, 73070} {
 		if slices.Contains(page, p) {
 			t.Errorf("pagePorts holds %d: %v", p, page)
 		}

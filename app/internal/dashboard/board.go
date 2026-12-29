@@ -311,8 +311,8 @@ func FeatureWhy(ctx context.Context, q store.Querier, feature string, now time.T
 
 	for i := range saved {
 		if f := &saved[i]; f.Name == feature && !f.Ready && !f.Hand {
-			if f.OffBy != "" {
-				return "turned off by you: " + f.OffBy
+			if why := f.OffWhy(); why != "" {
+				return why
 			}
 
 			if f.Asleep {

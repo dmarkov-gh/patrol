@@ -1,6 +1,6 @@
 import { pageRoute } from '../../sdk'
 
-// The routes of the UI kit that the app shell resolves before the kit loads; catalog.ts holds the groups themselves and
+// The routes of the UI kit that the app shell resolves before the kit loads; catalog/ holds the groups themselves and
 // kit-route.test.ts keeps both in step.
 export const KIT_PAGE = 'ui-kit'
 export const KIT_ROUTE = pageRoute(KIT_PAGE)
@@ -69,6 +69,7 @@ export const SPLIT_ITEMS: Record<string, [string, string[]][]> = {
         'TabStrip',
         'Switch',
         'OpenBtn',
+        'OpenLivePage',
       ],
     ],
     [
@@ -105,6 +106,7 @@ export const SPLIT_ITEMS: Record<string, [string, string[]][]> = {
         'Fold',
         'RecordLink',
         'Fields',
+        'LabelRow',
         'RecordLinks',
         'Timeline',
         'ListDetail',
@@ -153,7 +155,7 @@ export const SPLIT_ITEMS: Record<string, [string, string[]][]> = {
         'Tables',
         'Cleanup',
         'ConfigModeToggle',
-        'ConfigBody',
+        'SettingRows',
       ],
     ],
     ['patrol-areas', ['AreaCritter', 'SecurityCount', 'SecurityChecks', 'UsagePanel', 'HuntPanel', 'PatrolSection']],

@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 
-import { Age, Cmd, CommandBlock, Dot, fixtureState, Section, Until, useNow } from '../../sdk'
-import { Devices, Entry, hasPhone, Label, PageQr, Pairing, QrCode, Row, transportOf, useOwnPairing } from './devices'
+import { Age, Cmd, CommandBlock, Dot, fixtureState, LabelRow, Section, Until, useNow } from '../../sdk'
+import { Devices, Entry, hasPhone, Label, PageQr, Pairing, QrCode, transportOf, useOwnPairing } from './devices'
 
 import type { LANEntryView, LANStepView, LANView, RemoteView } from '../../sdk'
 import type { Qr } from './devices'
@@ -92,7 +92,7 @@ const FIXTURE: Record<string, LANView> = {
 const FIXTURE_QR: Qr = { url: ON.address + '/patrol#pair=fixture-key-not-live', expires: nowPlus(110) }
 
 // The view under the preview's ?state=remote-lan-*, with no pairing open but in -qr and -claim.
-function lanFixture(v: RemoteView): RemoteView {
+export function lanFixture(v: RemoteView): RemoteView {
   const state = fixtureState() ?? ''
   const lan: LANView | undefined = FIXTURE[state]
   if (!lan) return v
@@ -178,7 +178,7 @@ function headOf(v: LANView): { word: string; tone: string } {
 
 const Mono = ({ children }: { children: ReactNode }) => <span className="font-mono">{children}</span>
 
-const WARNING =
+export const LAN_WARNING =
   'Opens a port to everyone on the home network, on your responsibility. A phone still needs pairing and a passkey.'
 
 function entryText(e: LANEntryView): { text: string; tone: string } {
@@ -350,21 +350,21 @@ function Made({ v, top }: { v: LANView; top: ReactNode }) {
       )}
       {top}
       <div className="py-1">
-        <Row label="Name">
+        <LabelRow label="Name" className="px-4 py-1.5 text-12">
           <Mono>{v.name}</Mono>
-        </Row>
-        <Row label="Ends">
+        </LabelRow>
+        <LabelRow label="Ends" className="px-4 py-1.5 text-12">
           <span className={v.expiring ? 'text-you' : undefined}>
             {dayOf(v.ends ?? 0)} · in <Until epoch={v.ends ?? 0} />
           </span>
           {v.expiring && (
             <div className="text-mute">Remove it and make a new one; the phone needs the new profile.</div>
           )}
-        </Row>
+        </LabelRow>
         {v.error && (
-          <Row label="Error">
+          <LabelRow label="Error" className="px-4 py-1.5 text-12">
             <span className="text-fail">{v.error}</span>
-          </Row>
+          </LabelRow>
         )}
       </div>
       {!v.name_now && (
@@ -400,7 +400,7 @@ export function LANBlock({ view: live }: { view?: RemoteView }) {
           on={v.entry.on}
           state={v.entry.state}
           cmd={{ on: 'remote-lan-on', off: 'remote-lan-off' }}
-          warning={WARNING}
+          warning={LAN_WARNING}
           {...entryText(v.entry)}
           address={v.entry.address}
         />

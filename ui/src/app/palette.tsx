@@ -7,10 +7,11 @@ import { allTasks, type Link } from '../lib/board'
 import { FeatureIcon } from '../pages/patrol/feature-map'
 import { pageRoute } from '../pages/patrol/feature-pages'
 import { first } from '../pages/steward/shared'
-import { go, usePanel } from '../lib/route'
+import { go, href, usePanel } from '../lib/route'
 import { Dot } from '../ui/marks'
 import { BottomFade, TopFade, useEdges } from '../ui/scroll-fade'
 import { IntakeDot, NavBadge, StatusDot } from './header'
+import { leaveHeld } from './hooks'
 import { leaderName } from '../pages/leader/leader'
 import { NAV, navIcon, navLabel } from './nav'
 
@@ -131,10 +132,12 @@ export function Palette({
       })
     }
   }, [open])
-  const pick = (f: () => void) => () => {
-    setOpen(false)
-    f()
-  }
+  const pick =
+    (...parts: string[]) =>
+    () => {
+      setOpen(false)
+      if (!leaveHeld(href(...parts))) go(...parts)
+    }
   return (
     <Command.Dialog
       open={open}
@@ -178,7 +181,7 @@ export function Palette({
                 <Command.Item
                   key={n.id}
                   value={'go ' + navLabel(n) + ' ' + n.id + (n.leader && b ? ' ' + leaderName(b, n.leader) : '')}
-                  onSelect={pick(() => go(n.id))}
+                  onSelect={pick(n.id)}
                   className={ITEM}
                 >
                   <Icon className="size-4 text-mute" />
@@ -195,7 +198,7 @@ export function Palette({
                 <Command.Item
                   key={f.name}
                   value={'go feature ' + f.name}
-                  onSelect={pick(() => go('patrol', 'feature', f.name))}
+                  onSelect={pick('patrol', 'feature', f.name)}
                   className={ITEM}
                 >
                   <FeatureIcon f={f} className="size-4 text-mute" />
@@ -205,7 +208,7 @@ export function Palette({
           </Command.Group>
           <Command.Group heading="My tasks" className={GROUP_HEADING}>
             {tasks.map(t => (
-              <Command.Item key={t.key} value={itemValue(t)} onSelect={pick(() => go('task', t.key))} className={ITEM}>
+              <Command.Item key={t.key} value={itemValue(t)} onSelect={pick('task', t.key)} className={ITEM}>
                 <span className="flex size-4 flex-none items-center justify-center">
                   <Dot tone={t.tone} />
                 </span>
@@ -240,7 +243,7 @@ export function Palette({
                     key={i.id}
                     value={value}
                     keywords={kw(i)}
-                    onSelect={pick(() => go('issues', 'issue', String(i.id)))}
+                    onSelect={pick('issues', 'issue', String(i.id))}
                     className={ITEM + ' !items-start'}
                   >
                     <span className="flex h-[19px] flex-none items-center">
@@ -283,8 +286,8 @@ export function Palette({
           )}
           <Command.Group heading="Settings" className={GROUP_HEADING}>
             <Command.Item
-              value="settings theme dark light system"
-              onSelect={pick(() => go(...pageRoute('settings')))}
+              value="settings config theme dark light system"
+              onSelect={pick(...pageRoute('settings'))}
               className={ITEM}
             >
               <Settings className="size-4 text-mute" />

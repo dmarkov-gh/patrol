@@ -21,11 +21,10 @@ export const isFeaturePath = ([section, view, name, part]: string[]): boolean =>
 export const isInstructionsPath = (route: string[]): boolean =>
   route.join('/') === 'patrol/feature/prompts/instructions'
 
-// The Settings page, which Bridge draws as Patrol's desk on its Settings row.
-export const isSettingsPage = (route: string[]): boolean => route.join('/') === 'patrol/feature/app/settings'
-
-// The Config page, which Bridge draws as Patrol's desk on its Config row, or with an anchor as the columns of Config.
-export const isConfigPage = (route: string[]): boolean => route.join('/') === 'patrol/feature/app/config'
+// The Settings page, which Bridge draws as Patrol's desk on its Settings row, or with an anchor as the columns of
+// Settings; `config` is an old address of it.
+export const isSettingsPage = (route: string[]): boolean =>
+  ['patrol/feature/app/settings', 'patrol/feature/app/config'].includes(route.join('/'))
 
 // The lists Bridge draws on the right of Patrol's desk, each under its feature.
 export type ListPage = 'deliveries' | 'subscriptions' | 'events' | 'calls'
@@ -65,7 +64,7 @@ export function streamRoutes(route: string[]): string[] {
   // The repo list column also previews at the feature's own address.
   if (route[2] === 'repositories' && isFeaturePath(route)) return ['patrol', 'list']
   if (isFeaturePath(route) || isInstructionsPath(route) || listPage(route)) return ['patrol']
-  if (isSettingsPage(route) || isConfigPage(route)) return ['patrol']
+  if (isSettingsPage(route)) return ['patrol']
   if (section === 'patrol' && view === 'feature' && page) return ['patrol', page]
   return [section]
 }

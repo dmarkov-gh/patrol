@@ -21,7 +21,18 @@ import { recordKey, type DeskAct } from '../ui/desk'
 import { HeadChips } from '../ui/page-head'
 import { Empty, FlatBlocks } from '../ui/section'
 import { Skeleton } from '../ui/skeleton'
-import { Failed, FILE_KEYS, goColumn, Group, Line, mainOf, Title, useFoldKey } from './columns-parts'
+import {
+  Failed,
+  FILE_KEYS,
+  goColumn,
+  Group,
+  haltOf,
+  Line,
+  mainOf,
+  Title,
+  useFoldKey,
+  useStopKey,
+} from './columns-parts'
 import { Activity, useActivityCount } from './task/activity'
 import { chainsOf, TaskChains, type Chain } from './task/chains'
 import { PLANNER_RUNS } from './task/chat-open'
@@ -235,6 +246,9 @@ export function TaskColumns({ route }: { route: string[] }) {
   const { total, unseen } = useActivityCount(t, taskKey, detail)
   const plannerActs = usePlannerActs(t, taskKey)
   const chatActs = useChatAct(t)
+  // The footer of a part's column would read a bare Stop as the part's.
+  const halts = itemsOf(plannerActs, [], []).map(a => (a.cmd === 'stop' ? { ...a, confirm: `Stop ${taskKey}?` } : a))
+  const stop = useStopKey(taskKey, haltOf(halts, ['force', 'stop']), useAvailable().reason)
 
   const taskId = 'task:' + taskKey
   const told =
@@ -355,15 +369,7 @@ export function TaskColumns({ route }: { route: string[] }) {
     hint,
     run: () => openDiff(p),
   })
-  const onAct = (p: ItemView, act: StepAct | null) => {
-    setActing(act ? { part: p.id, act } : undefined)
-    if (act) return
-    // The closed form leaves the focus on the page.
-    requestAnimationFrame(() => {
-      if (document.activeElement === document.body)
-        document.querySelector<HTMLElement>('[data-desk-detail]')?.focus({ preventScroll: true })
-    })
-  }
+  const onAct = (p: ItemView, act: StepAct | null) => setActing(act ? { part: p.id, act } : undefined)
   const actsOf = (p: ItemView): DeskAct[] => [
     ...partActs(p).map((act): DeskAct => ({
       label: act.label,
@@ -389,6 +395,7 @@ export function TaskColumns({ route }: { route: string[] }) {
   const pathKeys: ColumnKey[] = [
     { letter: 'v', label: 'activity', run: () => goColumn(href('task', taskKey, ACTIVITY)) },
     { letter: 'w', label: 'now', run: () => goColumn(href('task', taskKey, NOW)) },
+    stop,
     fold,
   ]
 

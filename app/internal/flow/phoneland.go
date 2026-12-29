@@ -23,11 +23,14 @@ func phoneReasons() map[string]tracker.PhoneError {
 		ReasonProtected:  "the change touches files agents may only propose",
 		ReasonRisky:      "the change touches patrol's own policy files",
 		ReasonPlain:      "the land writes files outside git",
+		ReasonDropped:    "a file you approved is gone from the change or differs",
 		ReasonUnasked:    "the change takes out something you did not ask to remove",
 		ReasonRemoved:    "the change takes out a feature or a behaviour",
 		ReasonAccepted:   "the issue was accepted before its checks were done",
 		ReasonReload:     errPhoneLandReload,
+		ReasonFeatureOn:  "the change adds a feature that starts on",
 		ReasonGateReplay: "the gate replay needs a look",
+		ReasonDefaults:   "the change's default values need a look",
 	}
 }
 
@@ -96,12 +99,12 @@ func phoneLandMoved(in *Input, a *tracker.Ask) bool {
 		slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.Step == tracker.StepCode && s.ID > a.Step })
 }
 
-// NewestAnswer is the ask answered last, nil for none.
+// NewestAnswer is the ask answered last, of one second the later in the list; nil for none.
 func NewestAnswer(asks []tracker.Ask) *tracker.Ask {
 	var newest *tracker.Ask
 
 	for k := range asks {
-		if asks[k].Answered > 0 && (newest == nil || asks[k].Answered > newest.Answered) {
+		if asks[k].Answered > 0 && (newest == nil || asks[k].Answered >= newest.Answered) {
 			newest = &asks[k]
 		}
 	}

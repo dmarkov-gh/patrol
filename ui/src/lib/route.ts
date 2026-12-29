@@ -16,7 +16,6 @@ export {
   usePanel,
   useShortWindow,
   useWindowWidth,
-  type Layout,
 } from './panel'
 
 // Routes live in the fragment, which the sidebar's links set: #/task/KEY, #/issues, #/tasks…

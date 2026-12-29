@@ -757,7 +757,12 @@ func TestStepAsksOfItemStates(t *testing.T) {
 	userAsk := func(item int64, text string) int64 {
 		t.Helper()
 
-		return must(r.AddItemAsk(ctx, item, 0, &tracker.StepAsk{Text: text, Bind: "before:code"}))
+		id := must(r.AddItemAsk(ctx, item, 0, &tracker.StepAsk{Text: text, Bind: "before:code"}))
+		if err := r.ArmBound(ctx, item, "before:code"); err != nil {
+			t.Fatal(err)
+		}
+
+		return id
 	}
 	check := func(text, bind string) int64 {
 		t.Helper()
@@ -960,6 +965,10 @@ func TestAnswerBeforeAskMessagesSteward(t *testing.T) {
 
 		id, err := r.AddItemAsk(ctx, 5, 0, &tracker.StepAsk{Text: "apply it", Bind: "before:code"})
 		if err != nil {
+			t.Fatal(err)
+		}
+
+		if err = r.ArmBound(ctx, 5, "before:code"); err != nil {
 			t.Fatal(err)
 		}
 

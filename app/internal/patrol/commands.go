@@ -55,7 +55,7 @@ const usageLine = "commands: start KEY, task-chat KEY [model=M] [effort=E] [brow
 	"park|resume|delete NAME, session-stop NAME, item-resume|item-accept ID, item-start|item-stop|item-auto ID|KEY, " +
 	"part-close|part-accept ID, part-stop|part-reset|part-threads|review-stop|review-reset|issue-stop|issue-reset ID [-- TEXT], " +
 	"part-skip ID STEP -- REASON, part-retry|review-retry|issue-retry ID STEP [-- TEXT], task-item-done|task-item-drop KEY ID [confirmed], " +
-	"issue-delete ID, issue-level ID LEVEL, repo-analyze REPO, repo-sync PATH, " +
+	"issue-delete ID, issue-level ID LEVEL, issue-live ID, repo-analyze REPO, repo-sync PATH, " +
 	"issue-close ID -- REASON, issue-skip ID design|review -- REASON, pull-take NUMBER, " +
 	"review-page|approve|need-work|skip|review-refresh|review-post ID, review-take ID [-- TEXT], review-pick ID N…, " +
 	"review-verdict ID approve|need-work, review-seen ID…, delivery-read ID…, review-chat ID [model=M] [effort=E], " +
@@ -146,7 +146,7 @@ func reworkText(text string, fixed []contract.Finding) string {
 		return text
 	}
 
-	list := "Fix these findings:\n- " + strings.Join(contract.Lines(fixed), "\n- ")
+	list := contract.FixList(fixed)
 	if text == "" {
 		return list
 	}
@@ -975,7 +975,12 @@ func (p *Patrol) runCommand(ctx context.Context, cmd, arg string) (bool, error) 
 		return false, errors.New(why)
 	}
 
-	return owner.Run(ctx, arg)
+	exit, err := owner.Run(ctx, arg)
+	if err != nil || exit {
+		return exit, err
+	}
+
+	return false, p.settleSwitch(ctx, owner.Name, arg)
 }
 
 func (p *Patrol) resumeTask(ctx context.Context, arg string) error {

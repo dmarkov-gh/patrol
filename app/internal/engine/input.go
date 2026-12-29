@@ -29,25 +29,48 @@ func (r *Engine) ItemInput(ctx context.Context, i *tracker.Item) (*flow.Input, e
 func (r *Engine) InputWith(ctx context.Context, i *tracker.Item,
 	extra func(ctx context.Context, in *flow.Input, all []tracker.Step) error, tree func(context.Context, *flow.Input) error,
 ) (*flow.Input, error) {
-	in := &flow.Input{Item: *i, Limits: r.FlowLimits(i.Kind)}
-
-	all, attempt, err := r.t.ItemSteps(ctx, i.ID)
+	in, all, err := r.stepsInput(ctx, i)
 	if err != nil {
 		return nil, err
 	}
 
-	in.Steps = slices.DeleteFunc(slices.Clone(all), func(s tracker.Step) bool { return s.Attempt != attempt })
-
-	if in.Asks, err = r.t.Asks(ctx, i.ID); err != nil {
-		return nil, err
-	}
-
-	if rerr := Retries(ctx, r.t, in); rerr != nil {
+	if rerr := r.restInput(ctx, in, all, extra, tree); rerr != nil {
 		return nil, rerr
 	}
 
+	return in, nil
+}
+
+// stepsInput is the input with the current attempt's steps alone, and the steps of all attempts.
+func (r *Engine) stepsInput(ctx context.Context, i *tracker.Item) (*flow.Input, []tracker.Step, error) {
+	in := &flow.Input{Item: *i, Limits: r.FlowLimits(i.Kind)}
+
+	all, attempt, err := r.t.ItemSteps(ctx, i.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	in.Steps = slices.DeleteFunc(slices.Clone(all), func(s tracker.Step) bool { return s.Attempt != attempt })
+
+	return in, all, nil
+}
+
+// restInput adds to stepsInput what InputWith reads beyond the steps.
+func (r *Engine) restInput(ctx context.Context, in *flow.Input, all []tracker.Step,
+	extra func(ctx context.Context, in *flow.Input, all []tracker.Step) error, tree func(context.Context, *flow.Input) error,
+) (err error) {
+	i := &in.Item
+
+	if in.Asks, err = r.t.Asks(ctx, i.ID); err != nil {
+		return err
+	}
+
+	if rerr := Retries(ctx, r.t, in); rerr != nil {
+		return rerr
+	}
+
 	if in.AcceptedNotes, err = r.t.AcceptedFindings(ctx, i.ID); err != nil {
-		return nil, err
+		return err
 	}
 
 	if i.Kind != tracker.KindPart {
@@ -57,28 +80,28 @@ func (r *Engine) InputWith(ctx context.Context, i *tracker.Item,
 	in.Groom = GroomOf(all)
 
 	if cerr := r.cardOf(ctx, in); cerr != nil {
-		return nil, cerr
+		return cerr
 	}
 
 	if extra != nil {
 		if xerr := extra(ctx, in, all); xerr != nil {
-			return nil, xerr
+			return xerr
 		}
 	}
 
 	if slices.ContainsFunc(in.Steps, func(s tracker.Step) bool { return s.Ended == 0 }) {
-		return in, nil
+		return nil
 	}
 
 	if _, serr := os.Stat(r.Checkout(i.Kind).Dir(i)); errors.Is(serr, os.ErrNotExist) && mayLackCheckout(in) {
-		return in, nil
+		return nil
 	}
 
 	if tree != nil {
-		return in, tree(ctx, in)
+		return tree(ctx, in)
 	}
 
-	return in, r.treeOf(ctx, in)
+	return r.treeOf(ctx, in)
 }
 
 // cardOf reads the conversation, a part's own facts, when the newest groom and plan were stored (0 for none) and an
@@ -156,6 +179,10 @@ func Retries(ctx context.Context, t *tracker.Store, in *flow.Input) (err error) 
 	}
 
 	if in.OthersRetriedAfter, err = t.RetriedByOthersAfter(ctx, in.Item.ID); err != nil {
+		return err
+	}
+
+	if in.UserRetriedAfter, err = t.RetriedByUserAfter(ctx, in.Item.ID); err != nil {
 		return err
 	}
 

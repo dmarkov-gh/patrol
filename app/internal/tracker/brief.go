@@ -52,21 +52,21 @@ func briefParts(role string) []briefPart {
 		return []briefPart{briefUploads, briefIntake, briefGroom, briefHandoffs, briefPlan, briefOverlap, briefComments, briefAnswers,
 			briefBounds, briefPairs, briefNewTable, briefNewFeature}
 	case RoleArchitect:
-		return []briefPart{briefUploads, briefGroom, briefHandoffs, briefDepMockups, briefSpec, briefPlan, briefOverlap, briefComments,
-			briefAnswers, briefPairs, briefNewTable, briefNewFeature}
+		return []briefPart{briefUploads, briefGroom, briefHandoffs, briefDepMockups, briefMockups, briefSpec, briefPlan, briefOverlap,
+			briefComments, briefAnswers, briefPairs, briefNewTable, briefNewFeature}
 	case RoleCoder:
-		return []briefPart{briefUploads, briefGroom, briefHandoffs, briefDepMockups, briefSpec, briefPlan, briefFindings, briefRiders,
-			briefOutside, briefChecks, briefTest, briefComments, briefAnswers}
+		return []briefPart{briefUploads, briefGroom, briefHandoffs, briefDepMockups, briefSpec, briefPlan, briefFindings, briefPageChecks,
+			briefMissingTests, briefRiders, briefOutside, briefChecks, briefTest, briefComments, briefAnswers}
 	case RoleReviewer:
-		return []briefPart{briefGroom, briefHandoffs, briefSpec, briefPlan, briefCode, briefCodeAnswer, briefGranted, briefChecks, briefTest,
-			briefComments, briefAnswers, briefAccepted}
+		return []briefPart{briefGroom, briefHandoffs, briefSpec, briefPlan, briefCode, briefCodeAnswer, briefPageChecks, briefGranted,
+			briefChecks, briefTest, briefComments, briefAnswers, briefAccepted}
 	case RoleTester:
 		return []briefPart{briefSpec, briefPlan, briefCode, briefComments, briefAnswers}
 	case RoleEditor:
 		return []briefPart{briefSpec, briefComments, briefAnswers}
 	case RoleDesigner:
-		return []briefPart{briefUploads, briefGroom, briefHandoffs, briefDesignChecks, briefDepMockups, briefMockups, briefFindings,
-			briefComments, briefAnswers, briefAccepted}
+		return []briefPart{briefUploads, briefGroom, briefHandoffs, briefDesignChecks, briefDepMockups, briefMockups, briefPageChecks,
+			briefFindings, briefComments, briefAnswers, briefAccepted}
 	}
 
 	return nil
@@ -226,7 +226,7 @@ func cardLines(g *Groom) []string {
 		items []string
 	}{
 		{"fix: ", fixLines(g.Fix)},
-		{"done when: ", g.DoneWhen},
+		{"done when: ", DoneStrings(g.DoneWhen)},
 		{"signatures: ", g.Signatures},
 		{"tests: ", testLines(g.Tests)},
 		{"not doing: ", g.NotDoing},
@@ -253,10 +253,23 @@ func briefGroom(ctx context.Context, b *brief) error {
 
 	b.linef("cause: %s", g.Cause)
 	b.list("fix", fixLines(g.Fix))
-	b.list("done when", g.DoneWhen)
+	b.list("done when", numbered(DoneStrings(g.DoneWhen)))
+
+	if pages := g.pageLines(); len(pages) > 0 && (b.role == RoleCoder || b.role == RoleDesigner) {
+		b.linef("page_checks n of the page lines: %s", strings.Join(pages, ", "))
+	}
+
 	b.list("signatures", g.Signatures)
 	b.list("tests", testLines(g.Tests))
 	b.list("not doing", g.NotDoing)
+
+	if g.CausedBy != "" {
+		b.linef("caused_by: %s", g.CausedBy)
+	}
+
+	if g.MissedBy != "" {
+		b.linef("missed_by: %s", g.MissedBy)
+	}
 
 	if g.UIMajor {
 		b.linef("ui_major: true")
@@ -387,66 +400,25 @@ func briefDesignChecks(ctx context.Context, b *brief) error {
 	return nil
 }
 
-// briefFindings lists the blockers only of the newest review and design round, since the code step before it,
-// and for the coder the findings the user picked.
-func briefFindings(ctx context.Context, b *brief) error {
-	for _, c := range briefedRounds(b.steps) {
-		blockers := contract.Only(c.Output.Findings, contract.SeverityBlocker)
-		b.roundList(c, "blockers to fix", contract.Lines(blockers))
-	}
-
-	if b.role != RoleCoder {
-		return nil
-	}
-
-	required, err := b.s.RequiredFindings(ctx, b.item.ID, b.steps)
-	if err != nil {
-		return err
-	}
-
-	b.list("findings the user chose to fix, required whatever their severity; any alternative their fix offers, "+
-		"leaving it included, is void", contract.Lines(required))
-
-	return nil
-}
-
-// briefRiders lists the shoulds and nits of the newest review and design round, in briefFindings' window.
-func briefRiders(ctx context.Context, b *brief) error {
-	skip, err := b.s.AcceptedFindings(ctx, b.item.ID)
-	if err != nil {
-		return err
-	}
-
-	required, err := b.s.RequiredFindings(ctx, b.item.ID, b.steps)
-	if err != nil {
-		return err
-	}
-
-	skip = append(skip, required...)
-
-	for _, c := range briefedRounds(b.steps) {
-		shoulds := ridersOf(c, contract.SeverityShould, skip)
-		b.roundList(c, "shoulds to fix", contract.Lines(shoulds))
-
-		nits := ridersOf(c, contract.SeverityNit, skip)
-		b.roundList(c, "nits to fix", contract.Lines(nits))
+func briefMissingTests(_ context.Context, b *brief) error {
+	if st := lastDoneCode(b.steps); st != nil {
+		b.list("planned tests not written: write each, or name it in `unmet` with the reason", st.Output.MissingTests)
 	}
 
 	return nil
 }
 
-// briefOutside lists the files outside the plan that the newest done code step left changed and nothing names by now,
-// while only groom and plan steps ended after it.
+// briefOutside says the round follows files outside the plan, when the newest done code step left some and only groom
+// and plan steps, or code steps without a done, ended after it.
 func briefOutside(_ context.Context, b *brief) error {
 	for k := range slices.Backward(b.steps) {
 		st := &b.steps[k]
-		if st.Ended == 0 || st.Step == StepGroom || st.Step == StepPlan {
+		if st.Ended == 0 || st.Step == StepGroom || st.Step == StepPlan || st.Step == StepCode && st.Result != ResDone {
 			continue
 		}
 
-		if st.Step == StepCode && st.Result == ResDone {
-			b.list("files outside the plan from your last code round; revert each, or list it in `extra_files` with why when "+
-				"the work needs it; ask only past the limit or for a protected or risky file", outsideLines(b, st))
+		if st.Step == StepCode {
+			outsideRound(b, st)
 		}
 
 		break
@@ -455,9 +427,32 @@ func briefOutside(_ context.Context, b *brief) error {
 	return nil
 }
 
+func outsideRound(b *brief, code *Step) {
+	paths := contract.PlanOnly(code.Output.Findings)
+	if len(paths) == 0 {
+		return
+	}
+
+	b.linef("this round follows files outside the plan; what your last code round answered is not listed again")
+
+	still := StillOutside(paths, b.steps, b.item.Files, code.ID)
+	head := "files outside the plan from your last code round; revert each, or list it in `extra_files` with why when " +
+		"the work needs it; ask only past the limit or for a protected or risky file"
+
+	if b.item.Kind == KindIssue {
+		head = "files outside the plan from your last code round; revert each, or end with `question` naming it in `needs`"
+	}
+
+	b.list(head, outsideLines(code, still))
+
+	named := slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return slices.Contains(still, p) })
+	if len(named) > 0 {
+		b.linef("named by a plan or groom since, keep: %s", strings.Join(named, ", "))
+	}
+}
+
 // outsideLines is a bare path for a file `extra_files` can take, else its finding, which says what to do.
-func outsideLines(b *brief, code *Step) []string {
-	paths := StillOutside(contract.PlanOnly(code.Output.Findings), b.steps, b.item.Files, code.ID)
+func outsideLines(code *Step, paths []string) []string {
 	out := make([]string, 0, len(paths))
 
 	for _, p := range paths {
@@ -476,7 +471,7 @@ func outsideLines(b *brief, code *Step) []string {
 
 // briefGranted lists the files patrol allowed outside the plan in the attempt, for the reviewer to judge.
 func briefGranted(_ context.Context, b *brief) error {
-	var out []string
+	var judged, told []string
 
 	for k := range b.steps {
 		st := &b.steps[k]
@@ -486,27 +481,21 @@ func briefGranted(_ context.Context, b *brief) error {
 
 		for _, p := range st.Output.Granted {
 			line := p
-			if g, ok := st.Output.GrantedBy[p]; ok {
+			if g, ok := st.Output.GrantedBy[p]; ok && g.By != GrantOpen {
 				line += " (" + g.By + "): " + g.Why
 			}
 
-			out = append(out, line)
+			if b.item.Kind == KindIssue && Extendable(p) {
+				told = append(told, line)
+			} else {
+				judged = append(judged, line)
+			}
 		}
 	}
 
+	b.list("files outside the plan, for information", told)
 	b.list("files outside the plan patrol allowed; judge each one the diff still changes, a file the work did not need "+
-		"being a `blocker`", out)
-
-	return nil
-}
-
-// lastDoneCode is the newest done code step, which a later blocked one does not hide; nil when none.
-func lastDoneCode(steps []Step) *Step {
-	for k := range slices.Backward(steps) {
-		if steps[k].Step == StepCode && steps[k].Result == ResDone {
-			return &steps[k]
-		}
-	}
+		"being a `blocker`", judged)
 
 	return nil
 }
@@ -542,15 +531,16 @@ func briefCodeAnswer(_ context.Context, b *brief) error {
 	return nil
 }
 
-// briefChecks is the newest checks round; one that did not pass is dropped once a later review or design gave a verdict.
+// briefChecks is the newest checks round; one that did not pass is dropped once a later review or design gave a verdict,
+// and for the coder once a later code step is done.
 func briefChecks(_ context.Context, b *brief) error {
 	c := lastOf(b.steps, StepChecks)
-	if c == nil || c.Result != ResPassed && judgedAfter(b.steps, c.ID) {
+	if c == nil || c.Result != ResPassed && (judgedAfter(b.steps, c.ID) || b.role == RoleCoder && codedAfter(b.steps, c.ID)) {
 		return nil
 	}
 
 	if c.Output.Quick {
-		b.linef("quick checks (lint, types and the contract tests, not a full pass): %s", c.Result)
+		b.linef("quick checks (lint, types, the contract tests and the marked UI tests, not a full pass): %s", c.Result)
 	} else {
 		b.linef("checks: %s", c.Result)
 	}
@@ -564,6 +554,13 @@ func briefChecks(_ context.Context, b *brief) error {
 	}
 
 	return nil
+}
+
+// codedAfter says a code step after the step id is done.
+func codedAfter(steps []Step, id int64) bool {
+	code := lastDoneCode(steps)
+
+	return code != nil && code.ID > id
 }
 
 // judgedAfter says a review or design round after the step id ended clean or with findings.
@@ -798,6 +795,7 @@ func briefComments(ctx context.Context, b *brief) error {
 		return err
 	}
 
+	cs = slices.DeleteFunc(cs, func(c Comment) bool { return c.Kind == CmtLayout })
 	if len(cs) == 0 {
 		return nil
 	}

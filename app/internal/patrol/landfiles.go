@@ -1,7 +1,6 @@
 package patrol
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -62,8 +61,8 @@ func (p *Patrol) namesRun(ctx context.Context, mode, arg string) error {
 	return fmt.Errorf("local-names %s: %w", mode, err)
 }
 
-// landCheck refuses the land of an issue whose file outside git changed since it was proposed, or fails its check;
-// config.yml is checked by the worktree's build, the one the next reload installs.
+// landCheck refuses the land of an issue whose file outside git changed since it was proposed, or fails its check; the
+// worktree's build checks config.yml. A values card is not the land's.
 func (p *Patrol) landCheck(ctx context.Context, issue int64, wt string) error {
 	list, err := p.issueFiles(ctx, issue, proposal.Waiting)
 	if err != nil {
@@ -71,6 +70,12 @@ func (p *Patrol) landCheck(ctx context.Context, issue int64, wt string) error {
 	}
 
 	for _, pr := range list {
+		if left, lerr := p.cardLeft(ctx, issue, pr); lerr != nil {
+			return lerr
+		} else if left {
+			continue
+		}
+
 		if moved, cerr := pr.Moved(); moved {
 			return cmpErr(cerr, fmt.Errorf("%s %w", pr.Display(), errFileMoved))
 		}
@@ -118,11 +123,13 @@ func cmpErr(err, otherwise error) error {
 }
 
 // filesLanded writes the files outside git the issue's land opened; config.yml only once the installed bin/patrol, which
-// the hooks of running sessions call, accepts it. A failure leaves the proposal open on the issue's page.
+// the hooks of running sessions call, accepts it, a values card never. A failure leaves the proposal open.
 func (p *Patrol) filesLanded(ctx context.Context, issue int64) {
 	ctx = context.WithoutCancel(ctx)
 
 	list, err := p.issueFiles(ctx, issue, proposal.Open)
+	list = slices.DeleteFunc(list, func(pr *proposal.Proposal) bool { return pr.Card })
+
 	if err != nil || len(list) == 0 {
 		p.failLanded(ctx, issue, err)
 
@@ -197,60 +204,13 @@ func (p *Patrol) checkRunning(ctx context.Context, data []byte) error {
 	return config.CheckWith(ctx, filepath.Join(p.paths.Root, "bin", "patrol"), data)
 }
 
-// landedConfigs are the open proposals of the root's config.yml a land decided, not moved since, oldest first.
-func (p *Patrol) landedConfigs(ctx context.Context) ([]*proposal.Proposal, error) {
-	if p.proposals == nil || p.paths == nil {
-		return nil, nil
-	}
-
-	list, err := p.proposals.List(ctx, proposal.Filter{States: []proposal.State{proposal.Open}})
+// writePendingConfig writes what pendingConfig lists for the build at staged; the caller holds the main lock. record is
+// the apply's Hooks.Record, nil on a database without the migrations.
+func (p *Patrol) writePendingConfig(ctx context.Context, staged string,
+	record func(ctx context.Context, old, data []byte) (string, error),
+) error {
+	list, _, err := p.pendingConfig(ctx, staged)
 	if err != nil {
-		return nil, err
-	}
-
-	slices.SortFunc(list, func(a, b *proposal.Proposal) int { return cmp.Compare(a.ID, b.ID) })
-
-	return slices.DeleteFunc(list, func(pr *proposal.Proposal) bool {
-		// A land decides the proposal it opens; a direct one is never written by a reload or start.
-		if pr.Target != proposal.Plain || !p.siteConfig(pr) || pr.Issue == 0 || pr.DecidedAt == 0 {
-			return true
-		}
-
-		moved, _ := pr.Moved()
-
-		return moved
-	}), nil
-}
-
-// pendingConfig is the landed config.yml a reload or start writes: the first of landedConfigs that the running build
-// refuses and the build at built accepts; nil for none.
-func (p *Patrol) pendingConfig(ctx context.Context, built string) (*proposal.Proposal, []byte, error) {
-	list, err := p.landedConfigs(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	for _, pr := range list {
-		data, cerr := p.proposals.Content(ctx, pr)
-		if cerr != nil {
-			return nil, nil, cerr
-		}
-
-		if p.checkRunning(ctx, data) == nil || config.CheckWith(ctx, built, data) != nil {
-			continue
-		}
-
-		return pr, data, nil
-	}
-
-	return nil, nil, nil
-}
-
-// writePendingConfig writes the pending landed config.yml that the build at staged accepts; the caller holds the main
-// lock. None is no error.
-func (p *Patrol) writePendingConfig(ctx context.Context, staged string) error {
-	pr, _, err := p.pendingConfig(ctx, staged)
-	if pr == nil || err != nil {
 		return err
 	}
 
@@ -258,11 +218,31 @@ func (p *Patrol) writePendingConfig(ctx context.Context, staged string) error {
 		return config.CheckWith(ctx, staged, data)
 	}
 
-	if _, err = p.proposals.Apply(ctx, pr.ID, pr.Base, proposal.Hooks{Check: check}); err != nil {
-		return fmt.Errorf("write the landed config.yml: %w", err)
-	}
+	for _, pr := range list {
+		old, seen, cerr := proposal.Current(pr.Root, pr.Path)
+		if cerr != nil {
+			return fmt.Errorf("write config.yml: %w", cerr)
+		}
 
-	p.board.Sayf("wrote the landed config.yml of #%d", pr.Issue)
+		hooks := proposal.Hooks{Record: record, Check: check}
+
+		switch {
+		case pr.Setting != "":
+			hooks.Applied = p.appliedAt(pr, old)
+		case !pr.Card:
+			seen = pr.Base
+		}
+
+		if _, err = p.proposals.Apply(ctx, pr.ID, seen, hooks); err != nil {
+			return fmt.Errorf("write the pending config.yml: %w", err)
+		}
+
+		if pr.Issue == 0 {
+			p.board.Sayf("wrote the config.yml proposal %d", pr.ID)
+		} else {
+			p.board.Sayf("wrote the config.yml of #%d", pr.Issue)
+		}
+	}
 
 	return nil
 }
@@ -349,7 +329,10 @@ func (p *Patrol) writePendingEntry(ctx context.Context, pr *proposal.Proposal) {
 
 // applyLanded writes one file of the land; one whose check a stop cut stays open without a failure.
 func (p *Patrol) applyLanded(ctx context.Context, issue int64, pr *proposal.Proposal) {
-	_, err := p.proposals.Apply(ctx, pr.ID, pr.Base, p.proposalHooks(pr))
+	hooks := p.proposalHooks(pr)
+	hooks.Running = nil // only the user's Apply leaves a write to the reload
+
+	_, err := p.proposals.Apply(ctx, pr.ID, pr.Base, hooks)
 	if err != nil && !errors.Is(err, proc.ErrStopped) {
 		p.failLanded(ctx, issue, errors.Join(err, p.proposals.Fail(ctx, pr.ID, err.Error())))
 	}

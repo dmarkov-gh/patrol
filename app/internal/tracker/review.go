@@ -97,6 +97,24 @@ type GateReplay struct {
 	NewlyAllowed []GateDrift `json:"newly_allowed,omitempty"`
 	NewlyRefused []GateDrift `json:"newly_refused,omitempty"`
 	Error        string      `json:"error,omitempty"`
+	// Defaults are the config keys whose value in effect differs between the worktree's build and its main;
+	// DefaultsError says they were not compared.
+	Defaults      []DefaultChange `json:"defaults,omitempty"`
+	DefaultsError string          `json:"defaults_error,omitempty"`
+	DefaultsMS    int64           `json:"defaults_ms,omitempty"`
+}
+
+// DefaultChange is a config key with another value in effect: Was by the build of main, Value by the worktree's.
+type DefaultChange struct {
+	Feature string `json:"feature"`
+	Key     string `json:"key"`
+	Was     string `json:"was"`
+	Value   string `json:"value"`
+	Builtin string `json:"builtin"`
+	Doc     string `json:"doc,omitempty"`
+	Zero    string `json:"zero,omitempty"`
+	Store   string `json:"store"`
+	Set     bool   `json:"set"`
 }
 
 // GateDrift is a command the two builds judge otherwise: Was the running one's verdict, Now and Reason the worktree's.
@@ -473,7 +491,8 @@ func (t *txn) setReviewed(ctx context.Context, id int64, sha string) error {
 // dropFailedReplay clears an item's stored gate replay when it failed, so the next tick replays the tree again.
 func (t *txn) dropFailedReplay(ctx context.Context, id int64) error {
 	if _, err := t.ExecContext(ctx, `UPDATE item SET gate_replay = '', updated = ? WHERE id = ?
-		AND CASE WHEN gate_replay = '' THEN 0 ELSE coalesce(json_extract(gate_replay, '$.error'), '') != '' END`,
+		AND CASE WHEN gate_replay = '' THEN 0
+			ELSE coalesce(json_extract(gate_replay, '$.error'), json_extract(gate_replay, '$.defaults_error'), '') != '' END`,
 		t.at, id); err != nil {
 		return fmt.Errorf("item %d gate replay: %w", id, err)
 	}

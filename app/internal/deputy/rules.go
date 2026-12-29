@@ -21,8 +21,6 @@ const (
 // The approvers of a Rule.
 const (
 	Steward = tracker.RoleSteward
-	Guard   = "guard"
-	Sage    = tracker.RoleSage
 	// Self is the deputy judging in its own run.
 	Self = tracker.AuthorDeputy
 )
@@ -31,19 +29,19 @@ const (
 	// ResultPassed is the one Verdict.Result that carries an answer, DecidesNo the one Verdict.Decides that lets a land go.
 	ResultPassed = "passed"
 	DecidesNo    = "no"
-	// BigLines and BigFiles are the most lines and files of a diff that lands without sage.
+	// BigLines and BigFiles are the most lines and files of a diff that lands by rule.
 	BigLines = 300
 	BigFiles = 10
 )
 
-// Big says a diff of that many added and removed lines and files takes sage.
+// Big says a diff of that many added and removed lines and files takes a verdict.
 func Big(lines, files int) bool { return lines > BigLines || files > BigFiles }
 
 // The levels an ask takes.
 const (
-	levelSmall = 1
-	levelGuard = 2
-	levelSage  = 3
+	levelSmall  = 1
+	levelWide   = 2
+	levelRights = 3
 )
 
 // ErrUser refuses an answer the user alone may give.
@@ -64,6 +62,7 @@ type Facts struct {
 	Shots             bool // the ask carries shots
 	Disputed          bool // blockers of a design round went to the lead
 	Big               bool // the diff is over BigLines or BigFiles
+	Reworked          bool // the deputy sent the issue back from an earlier land ask
 	Err               error
 }
 
@@ -107,19 +106,19 @@ func Decide(f *Facts) Rule {
 	case flow.AskFinal:
 		return land(f)
 	case AskQuestion:
-		return only(f, Rule{Level: levelGuard, By: []string{Steward}}, tracker.ActReply)
+		return only(f, Rule{Level: levelWide, By: []string{Steward}}, tracker.ActReply)
 	case flow.AskMockup:
 		if !f.Shots {
 			return users("the mockup ask has no shots")
 		}
 
-		return only(f, Rule{Level: levelSage, By: []string{Self}}, tracker.ActApprove, tracker.ActReply)
+		return only(f, Rule{Level: levelRights, By: []string{Self}}, tracker.ActApprove, tracker.ActReply)
 	case flow.AskCap:
-		return only(f, Rule{Level: levelSage, By: []string{Sage}}, tracker.ActContinue)
+		return only(f, Rule{Level: levelRights, By: []string{Self}}, tracker.ActContinue)
 	case flow.AskWontfix, flow.AskTriage:
 		return users("only you close an issue or keep it open")
 	case AskStuck:
-		return only(f, Rule{Level: levelSage, By: []string{Sage}}, tracker.ActReply)
+		return only(f, Rule{Level: levelRights, By: []string{Self}}, tracker.ActReply)
 	}
 
 	return users("no rule for the ask kind %q", f.Ask)
@@ -149,7 +148,7 @@ func groom(f *Facts) Rule {
 	switch f.Size {
 	case tracker.SizeS, tracker.SizeM:
 	case tracker.SizeL:
-		r.Level = levelGuard
+		r.Level = levelWide
 	default:
 		return users("no rule for the size %q", f.Size)
 	}
@@ -157,71 +156,73 @@ func groom(f *Facts) Rule {
 	return only(f, r, tracker.ActApprove, tracker.ActReply)
 }
 
-// land is the rule of a land ask: its strictest path names the level and the approvers.
+// land is the rule of a land ask: the highest level its paths and tap reasons take, on the deputy's own verdict above
+// the first.
 func land(f *Facts) Rule {
-	if why := landBars(f); why != "" {
+	level, why := landLevel(f)
+	if why != "" {
 		return users("%s", why)
 	}
 
-	guard, sage := false, f.Big
-
-	for _, p := range slices.Concat(f.Changed, f.Plain) {
-		switch c, why := classOf(f, p, slices.Contains(f.Plain, p)); {
-		case why != "":
-			return users("%s: %s", p, why)
-		case c == Guard:
-			guard = true
-		case c == Sage:
-			sage = true
-		}
-	}
-
-	r := Rule{Level: levelSmall}
-	if guard || sage {
-		r.Level = levelGuard
+	if f.Big {
+		level = max(level, levelWide)
 	}
 
 	if f.Disputed {
-		r.Level, sage = levelSage, true
+		level = levelRights
 	}
 
-	if guard {
-		r.By = append(r.By, Guard)
+	for _, p := range slices.Concat(f.Changed, f.Plain) {
+		takes, bar := pathLevel(p, fileOf(f, p), slices.Contains(f.Plain, p))
+		if bar != "" {
+			return users("%s: %s", p, bar)
+		}
+
+		level = max(level, takes)
 	}
 
-	if sage {
-		r.By = append(r.By, Sage)
+	r := Rule{Level: level}
+	if level > levelSmall {
+		r.By = []string{Self}
 	}
 
-	if f.Action == tracker.ActReply && len(r.By) == 0 {
+	switch {
+	case f.Action != tracker.ActReply:
+	case len(r.By) == 0:
 		return users("no approver judged the change to rework")
+	case f.Reworked:
+		return users("the deputy sent the issue back once already")
 	}
 
 	return only(f, r, tracker.ActLand, tracker.ActReply)
 }
 
-// landBars is why a land is the user's whatever its files, "" when the files decide.
-func landBars(f *Facts) string {
+// landLevel is the level a land takes by its tap reasons, whatever its files; why is set when it is the user's.
+func landLevel(f *Facts) (level int, why string) {
 	switch {
 	case approvedByUser(f, tracker.BindBeforeLand):
-		return "the user approves the issue before its land"
+		return 0, "the user approves the issue before its land"
 	case f.Conflict:
-		return "the change conflicts with main"
+		return 0, "the change conflicts with main"
 	case f.Tree == "" || f.Tree == tracker.TreeEmpty || f.Tree == flow.TreeConflict || len(f.Changed)+len(f.Plain) == 0:
-		return "there is no change to judge"
+		return 0, "there is no change to judge"
 	case !f.Passed:
-		return "review, design and gate replay have not all passed on this tree"
+		return 0, "review, design and gate replay have not all passed on this tree"
 	}
+
+	level = levelSmall
 
 	for _, r := range f.Tap {
 		switch r.Kind {
 		case flow.ReasonProtected, flow.ReasonRisky, flow.ReasonPlain, flow.ReasonReload, flow.ReasonMockup, flow.ReasonRemoved:
+		case flow.ReasonUnasked, flow.ReasonAccepted, flow.ReasonUnmet:
+			level = levelWide
 		default:
-			return tapWhy(r.Kind)
+			return 0, tapWhy(r.Kind)
 		}
 	}
 
-	return ""
+	return level, ""
 }
 
 // tapWhy words a tap reason that makes the land the user's.
@@ -229,61 +230,46 @@ func tapWhy(kind string) string {
 	switch kind {
 	case flow.ReasonGateReplay:
 		return "the change touches the gate, changes its verdicts or its replay failed, so only you land it"
-	case flow.ReasonUnasked:
-		return "it takes out something the issue did not ask to"
-	case flow.ReasonAccepted:
-		return "it skipped to Land past review findings"
+	case flow.ReasonFeatureOn:
+		return "it adds a feature that starts on, so only you land it"
+	case flow.ReasonDefaults:
+		return "it changes a default value in effect, or that was not compared, so only you land it"
+	case flow.ReasonDropped:
+		return "a file you approved is gone from it or differs, so only you land it"
 	case flow.ReasonLandTap:
 		return "the issue lands only on your approval"
-	case flow.ReasonUnmet:
-		return "not every done-when line is met"
 	default:
 		return "only you may land it"
 	}
 }
 
-// classOf is who judges a changed path: Guard, Sage or "" for nobody; why is set on the user's own path.
-func classOf(f *Facts, p string, plain bool) (by, why string) {
-	file := fileOf(f, p)
-
+// pathLevel is the level a changed path takes; why is set on the user's own path.
+func pathLevel(p string, file *File, plain bool) (level int, why string) {
 	switch {
 	case file != nil && file.Link:
-		return "", "a link's target is not in the change"
-	case tracker.UserPath(p):
-		return "", "it decides rights, who approves or who the user is"
-	case tracker.Automation(p):
-		return "", "CI, a hook or an MCP client runs it"
+		return 0, "a link's target is not in the change"
 	case plain:
-		return "", "a file outside git"
-	case stopWhy(p, file) != "":
-		return "", stopWhy(p, file)
-	case settingsPath(p):
-		return judged(settingsRight(file))
-	case toldApprover(p):
-		return Guard, ""
-	case migration(p):
-		return judged(migrationWhy(p, file))
-	case tracker.Protected(p) && strings.HasSuffix(p, ".md"):
-		return judged(frontmatterWhy(file))
-	case strings.HasPrefix(p, "scripts/"), strings.HasPrefix(p, "app/internal/store/"), p == tracker.WorkerBrief,
-		tracker.RunsTests(p):
-		return Guard, ""
-	case tracker.Protected(p) || tracker.Risky(p):
-		return "", "no rule names this protected or risky path"
-	case strings.HasPrefix(p, "app/internal/flow/"), strings.HasPrefix(p, "app/internal/issueflow/land/"):
-		return Sage, ""
+		return 0, "a file outside git"
+	case tracker.ListedPath(p):
+		return 0, "it is on the short list of paths only you land"
 	}
 
-	return "", ""
-}
-
-// judged is Guard's class unless why leaves the path to the user.
-func judged(why string) (by, reason string) {
-	if why != "" {
-		return "", why
+	why = stopWhy(p, file)
+	if why == "" && migration(p) {
+		why = migrationWhy(p, file)
 	}
 
-	return Guard, ""
+	switch {
+	case why != "":
+		return 0, why
+	case tracker.UserPath(p):
+		return levelRights, ""
+	case tracker.Risky(p), toldApprover(p), strings.HasPrefix(p, "app/internal/flow/"),
+		strings.HasPrefix(p, "app/internal/issueflow/land/"):
+		return levelWide, ""
+	}
+
+	return levelSmall, ""
 }
 
 func fileOf(f *Facts, p string) *File {
@@ -296,9 +282,7 @@ func fileOf(f *Facts, p string) *File {
 }
 
 // Reads says a rule reads the bytes of the changed path p.
-func Reads(p string) bool {
-	return settingsPath(p) || tracker.StopPath(p) || migration(p) || tracker.Protected(p) && strings.HasSuffix(p, ".md")
-}
+func Reads(p string) bool { return tracker.StopPath(p) || migration(p) }
 
 // migration says p is under the migrations' folder in any letter case, as the file system may read it.
 func migration(p string) bool {

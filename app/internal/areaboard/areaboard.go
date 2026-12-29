@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"patrol/internal/agents"
 	"patrol/internal/area"
 	"patrol/internal/boardhealth"
 	"patrol/internal/bus"
@@ -161,8 +162,8 @@ func (b *Board) Cards(ctx context.Context, d *web.Dashboard, runs *area.Runs, sc
 
 		c.Window = b.h.Window()
 
-		if p := b.cites.Load(); p != nil && a.Agent == tracker.RoleDesigner {
-			c.Cites = *p
+		if ferr := b.findingCard(ctx, &a, &c); ferr != nil {
+			return nil, ferr
 		}
 
 		if leader.IsLeader(a.Agent) {
@@ -198,6 +199,38 @@ func health(ctx context.Context, ro *sql.DB, who string) (*web.BoardHealth, erro
 	for i := range found {
 		f := &found[i]
 		out.Findings = append(out.Findings, web.HealthFinding{Rule: f.Rule, Subject: f.Subject, Text: f.Text, Since: f.Since})
+	}
+
+	if who == leader.Steward {
+		out.Expected, err = boardhealth.Expectations(ctx, ro, "")
+	}
+
+	return out, err
+}
+
+// HealthFigure is a figure of the leader by week with the items behind it.
+func (b *Board) HealthFigure(ctx context.Context, agent, name string) (*web.HealthFigureDetail, error) {
+	if !leader.IsLeader(agent) {
+		return nil, web.ErrNoArea
+	}
+
+	d, err := boardhealth.FigureDetail(ctx, b.h.ReadDB(), agent, name, time.Now())
+	if err != nil {
+		return nil, err
+	}
+
+	out := &web.HealthFigureDetail{Figure: web.HealthFigure(d.Reading), Weeks: make([]web.HealthWeek, 0, len(d.Weeks)),
+		Expected: d.Expected}
+
+	for i := range d.Weeks {
+		w := &d.Weeks[i]
+		week := web.HealthWeek{From: w.From, To: w.To, Value: w.Value, N: w.N, Gone: w.Gone}
+
+		for _, it := range w.Items {
+			week.Items = append(week.Items, web.HealthItem(it))
+		}
+
+		out.Weeks = append(out.Weeks, week)
 	}
 
 	return out, nil
@@ -549,6 +582,19 @@ func hasRef(known map[string]tracker.State, ref string) bool {
 	_, ok := known[ref]
 
 	return ok
+}
+
+// findingCard sets the designer's cites and the finding classes of the agent with their panel.
+func (b *Board) findingCard(ctx context.Context, a *area.Area, c *web.AreaCard) (err error) {
+	if p := b.cites.Load(); p != nil && a.Agent == tracker.RoleDesigner {
+		c.Cites = *p
+	}
+
+	if t := b.h.Tracker(); t != nil && slices.Contains(a.Panels, agents.PanelClasses) {
+		c.Classes, err = t.FindingClasses(ctx)
+	}
+
+	return err
 }
 
 // deepCard sets the card's deep interval, whether a deep request is queued and its deep job's row.

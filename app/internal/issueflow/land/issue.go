@@ -16,7 +16,6 @@ import (
 	"patrol/internal/contract"
 	"patrol/internal/engine"
 	"patrol/internal/flow"
-	"patrol/internal/gate"
 	"patrol/internal/proc"
 	"patrol/internal/proposal"
 	"patrol/internal/tracker"
@@ -280,9 +279,10 @@ func (r *Land) resumedDecision(ctx context.Context, in *flow.Input) flow.Decisio
 		if c := &in.Steps[k]; c.Step == tracker.StepChecks && c.Result == tracker.ResPassed {
 			// DeputyVoid was judged against a main that holds the land, where its change reads as empty.
 			at.Tree, at.Base, at.Behind, at.DeputyVoid = c.Tree, c.Base, false, false
-			at.Approved, at.Carried = r.host.Approved(ctx, &at)
+			at.LandCover = r.host.Approved(ctx, &at)
 
-			if at.GateReplay == nil { // the land is on main already: a replay no longer holds it
+			// The land is on main already: neither a replay nor a config check holds it.
+			if at.ConfigPending = false; at.GateReplay == nil {
 				at.GateReplay = &tracker.GateReplay{Tree: c.Tree, Judged: 1}
 			}
 
@@ -643,7 +643,7 @@ func (r *Land) checkProposed(ctx context.Context, id int64, env []string) error 
 	// The worktree's own index has a cached diff.
 	if env == nil {
 		changed, _, derr := r.TreeDiff(ctx, wt, base, true)
-		if derr != nil || !slices.ContainsFunc(changed, gate.LaneProtected) {
+		if derr != nil || !slices.ContainsFunc(changed, tracker.Protected) {
 			return derr
 		}
 	}
@@ -661,7 +661,7 @@ func (r *Land) checkProposed(ctx context.Context, id int64, env []string) error 
 	var bad []string
 
 	for name := range strings.SplitSeq(names, "\x00") {
-		if name == "" || !gate.LaneProtected(name) {
+		if name == "" || !tracker.Protected(name) {
 			continue
 		}
 

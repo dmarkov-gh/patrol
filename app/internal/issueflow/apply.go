@@ -4,16 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
 	"patrol/internal/flow"
-	"patrol/internal/gate"
 	"patrol/internal/tracker"
 )
-
-var errUnlistedVerb = errors.New("plan: a prompt names an unlisted command")
 
 // applyIssue stores what an issue's step produced: a groom, a plan, shots.
 func (r *Runner) applyIssue(ctx context.Context, st *tracker.Step, end *tracker.End) error {
@@ -21,50 +17,15 @@ func (r *Runner) applyIssue(ctx context.Context, st *tracker.Step, end *tracker.
 	case tracker.StepGroom:
 		return cycleRefused(r.applyGroom(ctx, st, end))
 	case tracker.StepPlan:
-		return r.ApplyPlan(ctx, st, end, r.checkPromptVerbs)
+		return r.ApplyPlan(ctx, st, end, func(p *tracker.Plan) error {
+			if err := r.checkPromptVerbs(p); err != nil {
+				return err
+			}
+
+			return r.checkFolderRows(st.Item, p)
+		})
 	case tracker.StepMockup, tracker.StepDesign:
 		return r.addShots(ctx, st, r.runDir(st), end.Output.Shots)
-	}
-
-	return nil
-}
-
-// featureFiles are the Go files where a feature declares its grants; its tests grant nothing.
-const featureFiles = "app/features/*/*.go"
-
-const (
-	agentsFile   = "app/internal/agents/agents.yml"
-	profilesFile = "app/internal/roles/profiles.go"
-)
-
-func grantsFile(f string) bool {
-	f = path.Clean(f)
-	if f == agentsFile || f == profilesFile {
-		return true
-	}
-
-	ok, _ := path.Match(featureFiles, f)
-
-	return ok && !strings.HasSuffix(f, "_test.go")
-}
-
-// checkPromptVerbs refuses a plan that puts into a prompt a patrol command its step may not run, without a file that grants it.
-func (r *Runner) checkPromptVerbs(p *tracker.Plan) error {
-	if err := p.Check(false); err != nil {
-		return err
-	}
-
-	if slices.ContainsFunc(p.Paths(), grantsFile) {
-		return nil
-	}
-
-	for _, f := range p.Files {
-		if role, calls := gate.UnlistedCalls(r.sessions.Models().Roles(), f.Path, f.Change); len(calls) > 0 {
-			return fmt.Errorf("%w: %s names patrol %s, which the %s step may not run: add the file that grants "+
-				"the verb to `files` (`%s` except `_test.go`, `%s` or `%s`), or, if the prompt does not gain this command, "+
-				"word `change` without the patrol prefix", errUnlistedVerb, f.Path, strings.Join(calls[0], " "), role,
-				featureFiles, agentsFile, profilesFile)
-		}
 	}
 
 	return nil
@@ -247,12 +208,18 @@ func (r *Runner) applyGroom(ctx context.Context, st *tracker.Step, end *tracker.
 		}
 	}
 
+	if err := r.checkCauses(ctx, id, end); err != nil {
+		return err
+	}
+
 	r.fileAsides(ctx, st, out.Issues)
 
 	if end.Result == tracker.ResGroomed {
 		if err := r.blockOthers(ctx, st, out); err != nil {
 			return err
 		}
+
+		r.putExpect(ctx, id, out.Expect)
 	}
 
 	if st.Attempt > 0 && end.Result == tracker.ResGroomed {

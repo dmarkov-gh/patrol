@@ -67,12 +67,13 @@ func Row() sdk.Entry {
 		Ready:  []string{CheckDiskFree},
 		Checks: []string{CheckDiskFree},
 		Grants: grants(),
-		Seats:  []sdk.Seat{{Agent: "lead"}, {Agent: "reviewer"}},
+		Seats:  []sdk.Seat{{Agent: "architect"}, {Agent: "lead"}, {Agent: "reviewer"}},
 	}
 }
 
 func grants() []sdk.Grant {
-	to := []string{sdk.GrantSet(sdk.SetExpert), sdk.GrantSeat("lead", Name), sdk.GrantSeat("reviewer", Name)}
+	to := []string{sdk.GrantSet(sdk.SetExpert), sdk.GrantSeat("architect", Name), sdk.GrantSeat("lead", Name),
+		sdk.GrantSeat("reviewer", Name)}
 
 	return []sdk.Grant{{Verb: "record rows", To: to}, {Verb: "record show", To: to}, {Verb: "record tables", To: to}}
 }

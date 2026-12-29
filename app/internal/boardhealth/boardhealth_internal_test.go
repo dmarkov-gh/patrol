@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"database/sql"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -187,6 +188,10 @@ func TestRules(t *testing.T) {
 			b.step(i, tracker.StepCode, 2, 200, tracker.ResBlocked, "t1", "b2")
 			b.problem(i, reason)
 		}, RuleNeedsYou},
+		{"two team reviews with threads", func(b *board, i int64) {
+			b.problem(i, flow.ReasonThreadsLeft)
+			b.problem(i, flow.ReasonThreadsLeft)
+		}, ""},
 		{"user comments", func(b *board, i int64) { b.problem(i, "user comment"); b.problem(i, "user comment") }, ""},
 		{"a settled item", func(b *board, i int64) {
 			b.problem(i, reason)
@@ -324,14 +329,13 @@ func TestIdleRules(t *testing.T) {
 	onReviews := State{Ready: true, Slots: 2, Rules: []leader.Rule{{Repos: []string{"group/app"}, Paths: []string{"group/app"}}}}
 
 	for _, c := range []idleRow{
-		{name: "full review slots", seed: reviews(tracker.StateAsking), st: onReviews, awake: time.Hour, rule: RuleAllWait,
-			facts: []string{"#1", "Post the review?", "#2", "Approve it?", clock(since.Unix())}, leader: leader.Inspector},
+		{name: "full review slots", seed: reviews(tracker.StateAsking), st: onReviews, awake: time.Hour, leader: leader.Inspector},
 		{name: "a free review slot", seed: reviews(""), st: onReviews, awake: time.Hour, rule: RuleIdle, facts: []string{"#2"},
 			leader: leader.Inspector},
 		{name: "a breakage with an ask", seed: func(b *board) {
 			b.ask(b.breakage(tracker.StateAsking), since.Unix(), "Which fix?")
 			groomed("")(b)
-		}, st: holds, awake: time.Hour, rule: RuleAllWait, facts: []string{"#1", "Which fix?", clock(since.Unix())}},
+		}, st: holds, awake: time.Hour},
 		{name: "a breakage without an ask", seed: func(b *board) {
 			b.decide(b.breakage(tracker.StateWorking), "problem: the take failed")
 			groomed("")(b)
@@ -349,16 +353,14 @@ func TestIdleRules(t *testing.T) {
 			b.exec(`UPDATE item SET main_red = '["TestX"]' WHERE id = ?`, fix)
 			b.ask(fix, since.Unix(), "Drop the test?")
 			groomed("")(b)
-		}, st: ready, awake: time.Hour, rule: RuleAllWait, facts: []string{"#1", "Drop the test?", clock(since.Unix())}},
+		}, st: ready, awake: time.Hour},
 		{name: "a part that waits for the user's action", seed: func(b *board) {
 			b.waits(b.item(tracker.KindPart, tracker.StateWorking), tracker.WaitUserAction, tracker.RefProposals, since.Unix())
-		}, st: ready, awake: time.Hour, rule: RuleAllWait, facts: []string{"#1", tracker.RefProposals, clock(since.Unix())},
-			leader: leader.Foreman},
+		}, st: ready, awake: time.Hour, leader: leader.Foreman},
 		{name: "the user's action beside an ask", seed: func(b *board) {
 			b.waits(b.item(tracker.KindPart, tracker.StateWorking), tracker.WaitUserAction, tracker.RefProposals, since.Unix())
 			b.ask(b.item(tracker.KindPart, tracker.StateAsking), start.Unix(), "Ship it?")
-		}, st: ready, awake: time.Hour, rule: RuleAllWait, facts: []string{"#1", tracker.RefProposals, "#2", "Ship it?"},
-			leader: leader.Foreman},
+		}, st: ready, awake: time.Hour, leader: leader.Foreman},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -374,9 +376,8 @@ func TestIdleRules(t *testing.T) {
 		rule  string
 		facts []string
 	}{
-		{"the night of 25.12", asked, ready, night.Sub(start), RuleAllWait, []string{"#1", "#2", "#3", "Which of the two?", "Land it?",
-			"Approve the groom?", clock(start.Unix()), clock(start.Add(-time.Hour).Unix()), clock(start.Add(-2 * time.Hour).Unix())}},
-		{"under 30 minutes", asked, ready, 24 * time.Minute, "", nil},
+		{"the night of 25.12", asked, ready, night.Sub(start), "", nil},
+		{"under 30 minutes", groomed(""), ready, 20 * time.Minute, "", nil},
 		{"one item without an ask", func(b *board) {
 			asked(b)
 			b.decide(b.item(tracker.KindIssue, tracker.StateWorking), "problem: the take failed")
@@ -390,20 +391,20 @@ func TestIdleRules(t *testing.T) {
 		}, ready, time.Hour, RuleIdle, []string{"main is red: its fix #2 is open"}},
 		{"no work", func(*board) {}, ready, time.Hour, "", nil},
 		{"off intake", func(b *board) {
-			asked(b)
+			groomed("")(b)
 			b.exec(`UPDATE intake SET "on" = 0`)
 		}, ready, time.Hour, "", nil},
 		{"a slot", groomed("the code step " + flow.SlotWait + "1 of 1 busy, held by #9"), ready, time.Hour, "", nil},
 		{"the step's limit", groomed("the checks step waits for its own limit: 1 of 1 busy, held by #9"), ready, time.Hour, "", nil},
 		{"the Mac", groomed("the code step waits for the Mac: its memory is short"), ready, time.Hour, "", nil},
 		{"a reload", groomed(flow.HeldByIntake), ready, time.Hour, "", nil},
-		{"a usage limit", asked, State{Ready: true, Limited: true}, time.Hour, "", nil},
-		{"a feature not ready", asked, State{}, time.Hour, "", nil},
+		{"a usage limit", groomed(""), State{Ready: true, Limited: true}, time.Hour, "", nil},
+		{"a feature not ready", groomed(""), State{}, time.Hour, "", nil},
 		{"a running step", func(b *board) {
-			asked(b)
-			b.step(2, tracker.StepCode, 1, 0, "", "", "")
+			groomed("")(b)
+			b.step(1, tracker.StepCode, 1, 0, "", "", "")
 		}, ready, time.Hour, "", nil},
-		{"the Mac slept", asked, ready, 10 * time.Minute, "", nil},
+		{"the Mac slept", groomed(""), ready, 10 * time.Minute, "", nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -424,12 +425,7 @@ func TestIdleRules(t *testing.T) {
 		b.waits(part, tracker.WaitUserAction, tracker.RefProposals, since.Unix())
 		b.toUser(bus.KindProposal, part, since.Unix(), "config.yml")
 
-		got := b.findings(leader.Foreman, ready, night)
-		b.only(got, RuleAllWait, 0)
-
-		if len(got) == 1 && (strings.Count(got[0].Text, "#1") != 1 || !strings.Contains(got[0].Text, "config.yml")) {
-			t.Errorf("the part is not listed once by its proposal:\n%s", got[0].Text)
-		}
+		b.only(b.findings(leader.Foreman, ready, night), "", 0)
 	})
 
 	t.Run("new parts and reviews", func(t *testing.T) {
@@ -468,8 +464,320 @@ func (b *board) closed(daysAgo, n, rounds int) {
 		b.event(at-3600, tracker.EventState, tracker.RolePatrol, "", id, `{"to":"working"}`)
 
 		for r := range rounds {
-			b.step(id, tracker.StepCode, r+1, at, tracker.ResDone, "", "")
+			b.step(id, tracker.StepGroom, r+1, at, tracker.ResDone, "", "")
 		}
+	}
+}
+
+// landedIssue is an issue closed the day before with the state, design and size.
+func (b *board) landedIssue(state tracker.State, design, size string) int64 {
+	b.Helper()
+
+	id := b.item(tracker.KindIssue, state)
+	b.exec(`UPDATE item SET created = ?1 - 7200, closed = ?1, size = ?2, shape = json_object('design', ?3) WHERE id = ?4`,
+		night.AddDate(0, 0, -1).Unix(), size, design, id)
+
+	return id
+}
+
+// work adds an ended step of so many seconds.
+func (b *board) work(item int64, attempt int, step string, round, secs, slept int, result, output string) {
+	b.Helper()
+	b.exec(`INSERT INTO item_step (item, attempt, step, round, role, started, ended, slept, result, output)
+		VALUES (?1, ?2, ?3, ?4, 'coder', 1000, 1000 + ?5, ?6, ?7, ?8)`, item, attempt, step, round, secs, slept, result, output)
+}
+
+func (b *board) launched(item int64, role string, tokens int, usage string) {
+	b.Helper()
+	b.exec(`INSERT INTO launch (session, kind, claude_id, transcript, started, tokens, usage) VALUES (?1, 'step', ?1, '', ?2, ?3, ?4)`,
+		tracker.StepSession(item, role, 1), night.AddDate(0, 0, -1).Unix()-3600, tokens, usage)
+}
+
+func TestIssueFigures(t *testing.T) {
+	t.Parallel()
+
+	const none = `{}`
+
+	b := newBoard(t)
+
+	full := b.landedIssue(tracker.StateDone, tracker.DesignCheck, tracker.SizeS)
+	b.work(full, 1, tracker.StepCode, 1, 600, 60, tracker.ResDone, none)
+	b.work(full, 1, tracker.StepChecks, 1, 400, 0, tracker.ResPassed, `{"waited":100}`)
+	b.work(full, 1, tracker.StepReview, 1, 60, 0, tracker.ResStopped, none)
+	b.work(full, 1, tracker.StepReview, 2, 60, 0, tracker.ResFindings, `{"findings":[{"severity":"nit"},{"severity":"should"}]}`)
+	b.work(full, 1, tracker.StepDesign, 1, 60, 0, tracker.ResFindings, `{"findings":[{"severity":"nit"}]}`)
+	b.work(full, 2, tracker.StepCode, 1, 300, 0, tracker.ResDone, none)
+	b.work(full, 2, tracker.StepReview, 1, 0, 0, tracker.ResClean, none)
+	b.launched(full, tracker.RoleCoder, 7, `{"input":100000,"cache_creation":200000,"output":60000,"cache_read":1000000}`)
+	b.launched(full, tracker.RoleReviewer, 50000, "")
+
+	for actor, keys := range map[string][]string{tracker.AuthorUser: {"Approve", tracker.KeyRework}, tracker.AuthorDeputy: {tracker.KeyRework}} {
+		for _, key := range keys {
+			b.event(10, tracker.EventAnswered, actor, "", full, `{"key":"`+key+`"}`)
+		}
+	}
+
+	plainOne := b.landedIssue(tracker.StateDone, "", tracker.SizeM)
+	b.work(plainOne, 1, tracker.StepCode, 1, 60, 0, tracker.ResDone, none)
+	b.work(plainOne, 1, tracker.StepReview, 1, 60, 0, tracker.ResClean, none)
+	b.launched(plainOne, tracker.RoleCoder, 20000, "")
+
+	for _, i := range []struct {
+		design, size string
+		tokens       int
+	}{
+		{tracker.DesignMockup, tracker.SizeM, 30000}, {tracker.DesignMockup, tracker.SizeL, 40000}, {tracker.DesignMockup, tracker.SizeL, 0},
+		{tracker.DesignNone, tracker.SizeS, 5000}, {tracker.DesignNone, tracker.SizeL, 60000},
+	} {
+		id := b.landedIssue(tracker.StateDone, i.design, i.size)
+		b.work(id, 1, tracker.StepCode, 1, 60, 0, tracker.ResDone, none)
+
+		if i.tokens > 0 {
+			b.launched(id, tracker.RoleCoder, i.tokens, "")
+		}
+	}
+
+	b.work(b.landedIssue(tracker.StateWontfix, tracker.DesignCheck, tracker.SizeS), 1, tracker.StepCode, 1, 60, 0, tracker.ResDone, none)
+	b.work(b.landedIssue(tracker.StateDone, tracker.DesignCheck, tracker.SizeS), 1, tracker.StepGroom, 1, 60, 0, tracker.ResDone, none)
+
+	b.save()
+
+	want := map[string]span{
+		"own-time-ui": {25, 4}, "own-time-no-ui": {4, 3},
+		"code-rounds-ui": {5, 4}, "code-rounds-no-ui": {3, 3},
+		"tokens-s-ui": {510000, 1}, "tokens-m-ui": {30000, 1}, "tokens-l-ui": {40000, 1},
+		"tokens-s-no-ui": {5000, 1}, "tokens-m-no-ui": {20000, 1}, "tokens-l-no-ui": {60000, 1},
+		"first-design-ui": {1, 1}, "first-review-ui": {0, 1}, "first-review-no-ui": {1, 1},
+		"questions-ui": {2, 4}, "questions-no-ui": {0, 3},
+		"reworks-ui": {1, 4}, "reworks-no-ui": {0, 3},
+	}
+
+	days, err := storedDays(t.Context(), b.db, leader.Steward, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := map[string]span{}
+
+	for _, d := range days {
+		got[d.name] = d.span
+	}
+
+	for _, f := range issueFigures() {
+		w, ok := want[f.name]
+		if g := got[f.name]; !ok || g != w {
+			t.Errorf("%s stored %+v, want %+v (known %t)", f.name, g, w, ok)
+		}
+	}
+
+	if n := len(issueFigures()); n != len(want) {
+		t.Errorf("%d figures, want %d", n, len(want))
+	}
+}
+
+func TestQueueGrowthLanded(t *testing.T) {
+	t.Parallel()
+
+	b := newBoard(t)
+	day := func(daysAgo int) int64 { return night.AddDate(0, 0, -daysAgo).Unix() }
+	landed := func(state tracker.State) int64 {
+		id := b.item(tracker.KindIssue, state)
+		b.exec(`UPDATE item SET created = ? WHERE id = ?`, day(3), id)
+		b.event(day(2), tracker.EventState, tracker.RolePatrol, "", id, `{"to":"landed"}`)
+
+		return id
+	}
+	queue := figures(leader.Steward)
+	f := &queue[slices.IndexFunc(queue, func(f figure) bool { return f.name == "queue-growth" })]
+	check := func(when string) {
+		t.Helper()
+
+		got, err := f.samples(t.Context(), b.db, tracker.KindIssue, day(10))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		sums := map[int64]float64{}
+		for _, s := range got {
+			sums[(night.Unix()/daySeconds*daySeconds-s.day)/daySeconds] += s.value
+		}
+
+		if want := (map[int64]float64{3: 2, 2: -1}); !maps.Equal(sums, want) {
+			t.Errorf("%s: growth by days ago %v, want %v", when, sums, want)
+		}
+	}
+
+	waits := landed(tracker.StateLanded)
+	landed(tracker.StateWorking) // reopened: still queued
+
+	check("landed")
+
+	b.exec(`UPDATE item SET state = 'done', closed = ? WHERE id = ?`, day(1), waits)
+	check("then closed")
+}
+
+func TestTrend(t *testing.T) {
+	t.Parallel()
+
+	const week = 10
+
+	for _, c := range []struct {
+		name          string
+		more, total   bool
+		last          float64
+		before        []float64
+		worse, better bool
+	}{
+		{"less is better, above", false, false, 4, []float64{2, 2, 2}, true, false},
+		{"less is better, at the factor", false, false, 3, []float64{2, 2, 2}, false, false},
+		{"less is better, below", false, false, 1.7, []float64{2, 2, 2}, false, true},
+		{"less is better, by too little", false, false, 1.9, []float64{2, 2, 2}, false, false},
+		{"less is better, not below each week", false, false, 1.5, []float64{2, 2, 1, 2}, false, false},
+		{"a share, below", true, false, 0.25, []float64{0.5, 0.5, 0.5}, true, false},
+		{"a share, at the factor", true, false, 2, []float64{3, 3, 3}, false, false},
+		{"a share, above", true, false, 0.75, []float64{0.5, 0.5, 0.5}, false, true},
+		{"a share, by too little", true, false, 0.52, []float64{0.5, 0.5, 0.5}, false, false},
+		{"a share, not above each week", true, false, 0.75, []float64{0.5, 0.5, 1, 0.5}, false, false},
+		{"a falling total, faster", false, true, -12, []float64{-10, -10, -10}, false, true},
+		{"a falling total, by too little", false, true, -10.5, []float64{-10, -10, -10}, false, false},
+		{"a falling total that grew", false, true, 3, []float64{-2, -2, -2}, true, false},
+		{"two weeks before", false, false, 9, []float64{2, 2}, false, false},
+		{"one event over none", false, true, 1, []float64{0, 0, 0}, false, false},
+		{"two events over none", false, false, 0.2, []float64{0, 0, 0}, false, false},
+		{"a total over none", false, true, 3, []float64{0, 0, 0}, true, false},
+	} {
+		var w figureWeeks
+
+		w.more, w.total = c.more, c.total
+
+		for k, v := range append([]float64{c.last}, c.before...) {
+			if !c.total {
+				v *= week
+			}
+
+			w.weeks[k] = span{v, week}
+		}
+
+		if _, worse, better := w.trend(); worse != c.worse || better != c.better {
+			t.Errorf("%s: worse %t, better %t; want %t, %t", c.name, worse, better, c.worse, c.better)
+		}
+	}
+}
+
+func TestFigureDetail(t *testing.T) {
+	t.Parallel()
+
+	b := newBoard(t)
+	b.closed(20, 3, 2)
+	b.exec(`UPDATE item SET title = 'An old one'`)
+	b.closed(1, 2, 2)
+	b.closed(1, 1, 4)
+	b.save()
+
+	detail := func() []Week {
+		t.Helper()
+
+		d, err := FigureDetail(t.Context(), b.db, leader.Steward, "rounds", night)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(d.Weeks) != 3 || d.Reading.Value != "2.7" || d.Reading.Usual != "" {
+			t.Fatalf("detail %+v, want three weeks and the last one's value", d)
+		}
+
+		return d.Weeks
+	}
+
+	got := detail()
+	if want := []WeekItem{{6, "A title", "4.0"}, {5, "A title", "2.0"}, {4, "A title", "2.0"}}; got[0].N != 3 || got[0].Gone != 0 ||
+		!slices.Equal(got[0].Items, want) {
+		t.Errorf("last week %+v, want %+v", got[0], want)
+	}
+
+	if got[1].N != 0 || got[1].Value != "" || got[1].From != got[2].To {
+		t.Errorf("the week with no sample %+v", got[1])
+	}
+
+	if got[2].Value != "2.0" || len(got[2].Items) != 3 || got[2].Items[0].Title != "An old one" {
+		t.Errorf("the first week %+v", got[2])
+	}
+
+	b.exec(`UPDATE item SET kind = 'review', category = '', repo = 'group/app' WHERE id <= 3`)
+
+	if w := detail()[2]; w.Value != "2.0" || w.N != 3 || w.Gone != 3 || len(w.Items) != 0 {
+		t.Errorf("the first week with its items deleted %+v", w)
+	}
+
+	if _, err := FigureDetail(t.Context(), b.db, leader.Foreman, "own-time-ui", night); !errors.Is(err, ErrNoFigure) {
+		t.Errorf("a figure of another leader: %v", err)
+	}
+}
+
+func TestBugFigure(t *testing.T) {
+	t.Parallel()
+
+	b := newBoard(t)
+	landed := func(daysAgo, n int) (ids []int64) {
+		for range n {
+			id := b.item(tracker.KindIssue, tracker.StateDone)
+			at := night.AddDate(0, 0, -daysAgo).Unix()
+			b.exec(`UPDATE item SET sha = 'abc', closed = ?1 WHERE id = ?2`, at+30*daySeconds, id)
+			b.event(at, tracker.EventLanded, tracker.RolePatrol, "", id, `{}`)
+			ids = append(ids, id)
+		}
+
+		return ids
+	}
+	bug := func(cause int64, state tracker.State) {
+		b.exec(`UPDATE item SET caused_by = ? WHERE id = ?`, cause, b.item(tracker.KindIssue, state))
+	}
+	detail := func() *Detail {
+		t.Helper()
+		b.save()
+
+		d, err := FigureDetail(t.Context(), b.db, leader.Steward, bugsFigure, night)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return d
+	}
+
+	for week := 1; week <= minWeeks; week++ {
+		bug(landed(week*weekDays+1, minSamples)[0], tracker.StateNew)
+	}
+
+	last := landed(1, minSamples)
+	old := landed(10, 1)[0]
+
+	if d := detail(); d.Reading.Value != "0 of 10" || d.Reading.Better || len(d.Weeks[0].Items) != 0 {
+		t.Errorf("no bug yet: %+v, %+v; want no better mark and no item", d.Reading, d.Weeks[0])
+	}
+
+	bug(old, tracker.StateDone)
+	bug(old, tracker.StateWontfix)
+	bug(last[0], tracker.StateNew)
+
+	d := detail()
+	if got := d.Weeks[1]; got.Value != "2 of 11" || len(got.Items) != 2 || got.Items[0].Value != "1" {
+		t.Errorf("a bug filed after its cause's day was stored: %+v", got)
+	}
+
+	if d.Reading.Value != "1 of 10" || d.Reading.Usual != "10% of landed" {
+		t.Errorf("reading %+v", d.Reading)
+	}
+
+	b.exec(`UPDATE item SET state = ? WHERE caused_by = ?`, tracker.StateWontfix, old)
+
+	if got := detail().Weeks[1]; got.Value != "2 of 11" || len(got.Items) != 1 {
+		t.Errorf("a counted bug closed as wontfix: %+v, want the number kept", got)
+	}
+
+	b.exec(`UPDATE item SET kind = 'review', category = '', repo = 'group/app' WHERE id = ?`, old)
+
+	if got := detail().Weeks[1]; got.Value != "2 of 11" || got.Gone != 1 {
+		t.Errorf("the cause deleted: %+v, want its bug kept", got)
 	}
 }
 
@@ -519,9 +827,9 @@ func TestFigures(t *testing.T) {
 				t.Fatalf("no reading of rounds in %+v", read)
 			}
 
-			want := Reading{Name: "rounds", Label: "rounds per item"}
+			want := Reading{Name: "rounds", Label: "rounds per item", Value: plain(float64(c.rounds)), Off: c.off}
 			if len(c.before) >= minWeeks && c.n >= minSamples {
-				want.Value, want.Usual, want.Off = plain(float64(c.rounds)), plain(float64(c.before[0])), c.off
+				want.Usual = plain(float64(c.before[0]))
 			}
 
 			if read[i] != want {

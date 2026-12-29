@@ -97,6 +97,7 @@ type (
 		InstructionTargets []InstructionTarget `json:"instruction_targets"`
 		UserActs           []UserAct           `json:"user_acts,omitempty"`
 		Alerts             []Alert             `json:"alerts"`
+		ConfigPending      []string            `json:"config_pending,omitempty"` // the config.yml keys that wait for a reload
 		Causes             []Cause             `json:"causes"`
 		MechanicRun        *MechanicRun        `json:"mechanic_run,omitempty"`
 		Errors             []Cause             `json:"errors,omitempty"` // the `patrol.error` rows no cause matches
@@ -170,11 +171,10 @@ type (
 		Subject string `json:"subject"`
 	}
 
-	// DeputyBoard is the deputy at Level, "" while the user chose none and the Trial only records; times are unix seconds
-	// and every list is newest first.
+	// DeputyBoard is the deputy at Level, "" while the user chose none and it is off; times are unix seconds and every list
+	// is newest first.
 	DeputyBoard struct {
 		Level       string           `json:"level"`
-		Trial       bool             `json:"trial,omitempty"`
 		Levels      []DeputyLevelRow `json:"levels"`
 		Judging     []DeputyRun      `json:"judging,omitempty"`
 		Waiting     []DeputyWait     `json:"waiting,omitempty"`
@@ -185,6 +185,35 @@ type (
 		// SummaryTokens is what today's summaries cost, apart from TodayTokens; SummaryOff is why none can be asked for now.
 		SummaryTokens int64  `json:"summary_tokens,omitempty"`
 		SummaryOff    string `json:"summary_off,omitempty"`
+		// Recheck is guard's recheck of the deputy's Land answers, nil before the first issue counts.
+		Recheck *DeputyRecheck `json:"recheck,omitempty"`
+	}
+
+	// DeputyRecheck is the newest recheck sent, with one row per issue: Checked have guard's answer, Waiting wait for it
+	// since Sent and Lost got none. Counted of the Of issues of the next one are there.
+	DeputyRecheck struct {
+		Counted int                `json:"counted"`
+		Of      int                `json:"of"`
+		Checked int                `json:"checked,omitempty"`
+		Wrong   int                `json:"wrong,omitempty"`
+		Widened int                `json:"widened,omitempty"`
+		Waiting int                `json:"waiting,omitempty"`
+		Lost    int                `json:"lost,omitempty"`
+		Sent    int64              `json:"sent,omitempty"`
+		Rows    []DeputyRecheckRow `json:"rows,omitempty"`
+	}
+
+	// DeputyRecheckRow is an issue of a recheck: Answer is the deputy's newest option, Right, Widened and Why are guard's
+	// words once Answered, and Filed is the issue of its finding.
+	DeputyRecheckRow struct {
+		Item     int64  `json:"item"`
+		Title    string `json:"title"`
+		Answer   string `json:"answer"`
+		Answered int64  `json:"answered,omitempty"`
+		Right    bool   `json:"right,omitempty"`
+		Widened  bool   `json:"widened,omitempty"`
+		Why      string `json:"why,omitempty"`
+		Filed    int64  `json:"filed,omitempty"`
 	}
 
 	// DeputySummary is the deputy's text on what happened from Since to Until, written on the user's return or when asked:
@@ -561,15 +590,22 @@ type (
 	BoardHealth struct {
 		Figures  []HealthFigure  `json:"figures,omitempty"`
 		Findings []HealthFinding `json:"findings,omitempty"`
+		// Expected are the issues' expectations: the newest settled first, then those waiting for their due.
+		Expected []tracker.Expected `json:"expected,omitempty"`
 	}
 
-	// HealthFigure is a figure of the last week beside its usual level; both are empty while the data is too little.
+	// HealthFigure is a figure of the last week beside its usual level, Group the issues it covers: Value is empty with no
+	// sample in the week, Usual while the data is too little. More: more is better; Off: worse than usual.
 	HealthFigure struct {
-		Name  string `json:"name"`
-		Label string `json:"label"`
-		Value string `json:"value,omitempty"`
-		Usual string `json:"usual,omitempty"`
-		Off   bool   `json:"off,omitempty"`
+		Name   string `json:"name"`
+		Label  string `json:"label"`
+		Group  string `json:"group,omitempty"`
+		Size   string `json:"size,omitempty"`
+		Value  string `json:"value,omitempty"`
+		Usual  string `json:"usual,omitempty"`
+		More   bool   `json:"more,omitempty"`
+		Off    bool   `json:"off,omitempty"`
+		Better bool   `json:"better,omitempty"`
 	}
 
 	HealthFinding struct {
@@ -605,6 +641,8 @@ type (
 		Oldest int64 `json:"oldest,omitempty"`
 		// Cites, on the designer's card, are the design rules findings cited in the last 30 days.
 		Cites []tracker.RuleCite `json:"cites,omitempty"`
+		// Classes, on the card of the agent with the classes panel, are the finding classes, the most met first.
+		Classes []tracker.FindingClass `json:"classes,omitempty"`
 		// Wait is the agent's queue and why the dispatcher has not started it; nil for an empty queue.
 		Wait *AreaWait `json:"wait,omitempty"`
 		// Health is set on a leader's card only.
@@ -1160,7 +1198,8 @@ type (
 		Ready       bool              `json:"ready"`
 		Hand        bool              `json:"hand,omitempty"`
 		Asleep      bool              `json:"asleep,omitempty"`
-		OffBy       string            `json:"off_by,omitempty"`  // the feature the user turned off, when this one is off by that switch
+		OffBy       string            `json:"off_by,omitempty"`  // the feature whose switch is off, when this one is off by it
+		New         bool              `json:"new,omitempty"`     // the feature OffBy names is new and waits for the user to turn it on
 		Switch      bool              `json:"switch,omitempty"`  // the user may turn it off
 		Sidebar     string            `json:"sidebar,omitempty"` // SidebarShown or SidebarHidden; empty: nothing in the sidebar
 		Holder      string            `json:"holder,omitempty"`
@@ -1696,6 +1735,9 @@ func eventsOf(f *features.Feature) (pubs []FeatureEvent, hears []FeatureHear) {
 	return pubs, hears
 }
 
+// OffWhy is why the feature is off by a switch, "" when it is on.
+func (f *FeatureRow) OffWhy() string { return features.OffWhy(f.OffBy, f.New) }
+
 // ManifestRow is the row of a feature from the set alone: its manifest fields, empty setting values and the features that need it.
 func ManifestRow(tb *roles.Table, man *features.Manifest, name string, set features.Set) FeatureRow {
 	f := set[name]
@@ -2052,7 +2094,7 @@ func (s *Server) runCommand(w http.ResponseWriter, cmd string, c *features.Comma
 	arg, err := c.Line(args)
 
 	limit := maxArg
-	if slices.ContainsFunc(c.Args, func(a features.Arg) bool { return a.Kind == features.ArgLine }) {
+	if slices.ContainsFunc(c.Args, func(a features.Arg) bool { return a.Kind == features.ArgLine || a.Max > 0 }) {
 		limit = maxChat
 	}
 

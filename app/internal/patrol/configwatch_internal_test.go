@@ -224,7 +224,7 @@ func TestStartEndsOvertakenAdvice(t *testing.T) {
 }
 
 // limitsDoc holds each live key and the plain tasks.slots, every value once.
-const limitsDoc = `issues: {parallel: 11, steps: {code: {parallel: 12}, checks: {parallel: 13, cpus: 14, commands: 15, memory: 16}}}
+const limitsDoc = `issues: {parallel: 11, live_pages: 23, steps: {code: {parallel: 12}, checks: {parallel: 13, cpus: 14, commands: 15, memory: 16}}}
 tasks: {slots: 17, part_parallel: 18, steps: {test: {parallel: 19}}}
 reviews: {slots: 21, steps: {review: {parallel: 22}}}
 `
@@ -339,6 +339,7 @@ func TestCheckConfigFileAppliesLimits(t *testing.T) {
 		{"19", func() int { return r.Running().StepLimits[tracker.KindPart][tracker.StepTest] }},
 		{"21", w.p.reviewSlots},
 		{"22", func() int { return r.Running().StepLimits[tracker.KindReview][tracker.StepReview] }},
+		{"23", func() int { return r.Levels().LivePages }},
 	} {
 		if got := strconv.Itoa(row.got()); got != row.value {
 			t.Fatalf("limit %s before its edit, want %s", got, row.value)

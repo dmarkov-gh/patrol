@@ -127,6 +127,7 @@ function useMemberActs(m: Member, card?: AreaCard, capOf?: CapOf) {
           icon={closeIcon}
           tone="fail"
           label={iconOnly ? undefined : 'Close chat'}
+          cue={iconOnly ? undefined : capOf?.('Close chat')}
           ariaLabel="Close chat"
           title="Ask the chat to hand in with /chat-done, then close it"
           confirm={CHAT_CLOSE_CONFIRM}

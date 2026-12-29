@@ -67,6 +67,12 @@ export function passkeyState(): PasskeyState {
   return Number(state) * 1000 > Date.now() ? 'add' : 'late'
 }
 
+// The patrol file this page shows alone, from its `file` query field, else ''.
+export function rawFile(): string {
+  const path = new URLSearchParams(location.search).get('file') ?? ''
+  return path.startsWith('/patrol/api/') ? path : ''
+}
+
 // jsdom redefines neither `location` nor its `reload`: a test mocks this.
 export const reloadPage = () => location.reload()
 

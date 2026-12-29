@@ -6,13 +6,14 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
 (`#/patrol`, `#/issues`, `#/tasks`, `#/reviews`).
 
 - Header: one left group, Patrol `Bot`, a plain separator dot, the issues page `HardHat`, tasks `Ship`, reviews
-  `ScanEye` (each reads its leader's `<nick>`), nav icons `size-5`, then empty free space, the merged control, ⌘K and,
-  off a paired phone the switch: ⤢ to Bridge in Lookout, ⤡ back to Lookout in the Bridge tab. Bridge has the same
-  header, `h-12` and capped at `max-w-page` (108rem). On a page with a hero it has no band of its own and stands in the hero:
+  `ScanEye` (each reads its leader's `<nick>`), nav icons `size-5`, then empty free space, the merged control, in Lookout
+  the ⌘K button and, off a paired phone the switch: ⤢ to Bridge in Lookout, ⤡ back to Lookout in the Bridge tab, its
+  `⌥z` cap before the icon and its key `⌥z`. Bridge has the same
+  header without ⌘K, `h-12` and capped at `max-w-page` (108rem); its footer holds `⌘K commands`. On a page with a hero it has no band of its own and stands in the hero:
   over the scene, reaching into the column gap, the active label whole, or at the left of a folded hero's row; a skeleton
   band in the hero's two columns (`HeroStandIn`) holds it at the same place while the hero loads. In a hero the merged
-  control, ⌘K and ⤡ follow the nav with no free space between, so they stay in place when the hero folds. Any other page keeps the band above it. In Bridge it
-  draws its keys as keycaps: `1`-`4` on the tabs, `m` Your move, `u` Updates, `⌘K`.
+  control and ⤡ follow the nav with no free space between, so they stay in place when the hero folds. Any other page keeps the band above it. In Bridge it
+  draws its keys as keycaps: `1`-`4` on the tabs, `m` Your move, `u` Updates, `⌥z` on ⤡.
   Only the active nav item shows its label; the active label and the underline move together. A paired phone's bar is
   56px with 12px sides and 44px buttons and shows no label: the underline marks the tab.
 - Keys: j/k move across list rows, Enter opens the focused one, on the four desks ⇧J/⇧K
@@ -34,15 +35,25 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
   while somebody is in the crew. A press of the mouse frames nothing. A menu or dialog over the page
   keeps the frame and hands the focus back to it. The footer names the block with the
   focus and its keys, wrapped to a second line where they do not fit.
+  A removed or hidden control with the focus, one the mouse pressed included, passes it to the nearest row, setting,
+  record, column, dialog or block still drawn (`focus-hold.ts`), without a scroll or a flash. A block takes it framed;
+  after a press of the mouse or a finger nothing is framed or outlined.
   Inside the hero an arrow goes to the nearest button, spot, mini chip or link, ↑↓ over a closed menu's
   button too and, with nothing in line or near it, to the nearest one wholly above or below. A spot's card opens on
   focus, and Esc closes it and frames the block. Enter presses a button, Space opens the hero's actions, and a removed
   spot passes the focus to a neighbour or the hero's frame.
-  In Bridge the active block shows by its accent border: a framed block, and on a desk the pane that has the keys, the
-  group with the picked row or the record, at 35% while the hero, crew or activity has them. Every other block
-  keeps a quiet border. The active block flashes once, 300ms, as the page opens and when the keys pass to another block
-  or group. The flash of an opened page, desk side or column starts once no skeleton is left in the desk, columns or
-  page, at most 3s later, and a move of the user before then drops it. Every key without ⌘, ⌃ or ⌥ gets an answer (`key-echo.ts`):
+  On a desk Enter on the list's frame frames a block of the column, first the tabs; on a framed one ↑↓, j/k and ⇧J/⇧K
+  step the tabs, Health and each group, stopping at the ends, ←→ only nudge, and Space does nothing save on Health,
+  which it opens. Enter goes to a group's picked or first row, opens Health, and on the tabs focuses the shown view,
+  where the arrows go along the tabs block and Enter opens one. Esc goes row, its block, the list's frame; on a pinned
+  Patrol sub-page the next one goes back to the pin. j/k on the list's frame do nothing. The footer names `tabs` and
+  `health` in lowercase and a group as its head draws it; a row whose ref is a type word is named by its title.
+  In Bridge the active block shows by its accent border: a framed block, else on a desk the record that has the keys, at
+  35% while another frame, the hero or the crew has them. The group around the picked row is not drawn as selected.
+  Every other block keeps a quiet border. The active block flashes once, 300ms, as the page opens and when the keys pass
+  to another block or group. The flash of an opened page, desk side or column starts once no skeleton is left in the
+  desk, columns or page, at most 3s later, and a move of the user before then drops it. Every key without ⌘, ⌃ or ⌥ gets
+  an answer (`key-echo.ts`):
   - At an edge the focused row, control or block moves 4px toward the key and back within 150ms, thick on that side; its
     neighbours stay.
   - A key that does nothing shows for 1.5s in the footer with `no action here` and `? keys`, over the block's name and
@@ -89,7 +100,12 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
   with the main action selected, on its button or its row, else on the record itself, and the next Enter runs it,
   Space opens the actions, Esc drops a waiting second press or armed button, on a sub-page too, else goes one level up, `[` `]` turn the view, `=` `n` `t` `v` `z` `/` `:`, on Tasks, Issues and
   Reviews `o` widens the record and folds it back, on Tasks `e` and `a`
-  too, on Reviews `r` in place of `n`, on Patrol `x` `a` `s` `o`, `⇧↑` `⇧↓`, `n` with Instructions picked and `g` with Critters or Config, act on the desk, once while held; `?` lists them under Desk. They are silent in a text field, under an overlay and with ⌘, ⌃ or ⌥.
+  too, on Reviews `r` in place of `n`, on Patrol `x` `a` `s` `o`, `⇧↑` `⇧↓`, `n` with Instructions picked and `g` with Critters or Settings, act on the desk, once while held; `?` lists them under Desk. They are silent in a text field, under an overlay and with ⌘, ⌃ or ⌥.
+  - On Tasks, Issues and Reviews `p` opens the record's pictures in place, from the focused row's first one; Enter there
+    or the head's `Answers` button, drawn while the picture's question has choices, opens them and sends nothing, Esc returns. The menus list one `Pictures` item, no
+    row per picture.
+  - A desk opens with the focus on the picked row, so its key signs show at once; a mouse click leaves no focus on a
+    header tab or the footer's ⌘K hint.
   - The open desk's own digit, from any block or view, picks the first view's first row and focuses it, keeping the
     find text; an empty list gets its frame.
   - `Show more N` of a group is a stop of the arrows: Enter adds the next rows and picks the first of them, and the
@@ -111,18 +127,31 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
     counts, `+N` and each item in the tone of a hidden count; the active view is always drawn, and `[` `]` walk the
     hidden ones too. The selected view's modes stand as words on a line under the tabs, and `e` picks the next one. A page's
     own `e` goes first (an unread summary on `deputy`); else on a view without modes `e` has no action.
-  - A desk's footer holds only `⏎` (`open` on the list, the action in the record), `↑↓` on the list, `←↑↓→` in the record, `space`, on Tasks, Issues and Reviews `o` `widen` or `fold back`, `?` `keys` (opens the list of all keys), `esc`, the active
+  - Beside `⌘K commands`, a desk's footer holds only `⏎` (`open` on the list, the action in the record), `↑↓` on the list, `←↑↓→` in the record, `space`, on Tasks, Issues and Reviews `o` `widen` or `fold back`, `p` `pictures` while the record draws some, `?` `keys` (opens the list of all keys), `esc`, the active
     find words and a key waiting for its second press; beside the open find field it keeps `↑↓`.
   - A key with a visible tab or button shows as a highlighted cap on it: the record's tabs at any width (smaller under
     28rem), `[ ]` after the view tabs, `=` on `+N`, the mode key after the modes,
-    `x` on Stop (on Tasks a running rollout's too), Dismiss and Unpin, `a` on Ask, `f` on the Findings head. Find (`/`)
-    and fold (`z`) buttons stand beside the view tabs; in a window below 800px high there is no fold button and `z` has
-    no action. The list on `?` alone names the others.
+    `x` on Stop (on Tasks a running rollout's too), Dismiss and Unpin, `a` on Ask, `f` on the Findings head. The Find
+    (`/`) button stands beside the view tabs, the fold (`z`) button on the hero's bottom line; in a window below 800px
+    high there is no fold button and `z` has no action. The list on `?` alone names the others.
+  - A form over the page or in a launch popover (`form-keys` in `docs/ui/design.md`) opens with the focus on its text,
+    else on its send button, and the desk stays silent under it. ↑↓ leave a text field from the edge of its text and stop
+    at the first and last row, Tab goes round. Enter names what it does on the focused control: send, `toggle`, `remove`
+    or `press`. A held or composing press sends and closes nothing; a send that cannot run says why in the line until the
+    next key. Esc gives the focus back to what opened the form.
   Holding ⌥ on a Mac, never on a paired phone, puts a keycap on the first 4 tabs, block heads, `NavRow` link rows
   (`data-key-row`) and the buttons of the hero and `PageHead` (`data-key-acts`), none on a tab that shows its own. ⌥ with a digit opens that page; with a
   letter it focuses the target and folds or unfolds the block, follows the row or presses the button; ⌥⇧ with a block's
   letter follows its open link, unfolding a block without one. A held key acts once. The keys follow navigation and
   scroll, and are silent in a text field and under an overlay.
+- ⇧Esc in Bridge goes to the root in one press: from a desk, columns or a page without a desk it opens the section's
+  desk (a pinned sub-page Patrol's) with the list column's frame selected, closing Health, Banter, a widened record and
+  unchanged forms, clearing the find text and showing `now`; the view and the picked row stay. It ends a walk and works
+  from a text field. A menu or dialog takes it as Esc, a hero's panel does not. The footer shows `⇧esc top` below the
+  root.
+- While a field with unsent text is shown (`data-unsent`), page digits (under a dialog too), Enter on a link to another
+  page, palette destinations, the walk's `y`, ⇧Y and Esc, Esc to the desk or a pin, ⇧Esc (under a dialog too), and `g`
+  to the plan stay on the page and say `Unsent text: send or cancel it first`. Mouse clicks leave as usual.
 - The walk goes through everything Your move counts, in its order, past the last item round to the first. In Bridge `y`
   opens the next item with its question open, Shift+Y the previous one, and Esc goes back to the page, row and scroll
   where the first `y` was pressed, with the question's menu open too, an armed item of it included; another menu or a
@@ -173,7 +202,7 @@ The app shell around every page: the header, its two layouts, Lookout and Bridge
   start without patrol shows the service worker's `No connection to patrol` with a Retry link and no pull.
 - The page column is capped at `max-w-page` (108rem) in Bridge, only its margins growing past it, and fills the width in
   Lookout; a view adds no width of its own. `?bridge` sets no layout: it marks only the tab the switch opens.
-- Bridge shows navigation, ⌘K and Your move in its header, and on every page the hero Lookout draws, its band holding
+- Bridge shows navigation and Your move in its header, `⌘K commands` in its footer, and on every page the hero Lookout draws, its band holding
   the page's head; it lays Lookout's blocks out flat (`bridge-blocks` in `docs/ui/design.md`), never repeating one.
 - The switch to Bridge closes the Dock and opens the route in the Bridge tab of patrol's workspace beside `app`; back
   to Lookout the Dock opens on that route and the Bridge tab closes, the next switch opening it again. Only the route

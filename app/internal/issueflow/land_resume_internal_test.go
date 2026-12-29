@@ -20,16 +20,21 @@ type landKill struct {
 	point        string
 	local, moved bool
 	reload       bool // an app/ change with a nit, answered Land and reload
-	deputy       bool // the deputy answers, on guard's verdict
+	deputy       bool // a change with a script too, which the deputy answers on its own verdict
 }
 
-// change is the file the killed land commits and the answer its ask gets.
-func (c landKill) change() (file, answer string) {
+// change is the files the killed land commits and the answer its ask gets.
+func (c landKill) change() (files []string, answer string) {
+	files, answer = []string{"docs/one.md"}, "Land"
 	if c.reload {
-		return "app/one.txt", flow.KeyLandReload
+		files, answer = []string{"app/one.txt"}, flow.KeyLandReload
 	}
 
-	return "docs/one.md", "Land"
+	if c.deputy {
+		files = append(files, judgedFile)
+	}
+
+	return files, answer
 }
 
 func TestResumeLandingLocalMovedSendsBack(t *testing.T) {
@@ -124,8 +129,9 @@ func TestResumeLandingKeepsReload(t *testing.T) {
 	t.Parallel()
 
 	for name, c := range map[string]landKill{
-		"the user's Land":                    {point: "land-forwarded", local: true, moved: true, reload: true},
-		"the deputy's Land, all of it moved": {point: "land-local", local: true, moved: true, reload: true, deputy: true},
+		"the user's Land":                  {point: "land-forwarded", local: true, moved: true, reload: true},
+		"the user's Land, all of it moved": {point: "land-local", local: true, moved: true, reload: true},
+		"the deputy's Land":                {point: "land-forwarded", moved: true, reload: true, deputy: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -255,8 +261,8 @@ func killedLand(t *testing.T, r *Runner, root string, c landKill) (id int64, bas
 	id = takeLane(t, r)
 	noErr(t, r.recordLocalBase(ctx, id))
 
-	file, answer := c.change()
-	commitLane(t, r, id, file)
+	files, answer := c.change()
+	commitLane(t, r, id, files...)
 
 	if c.local {
 		proposeLocal(t, r, id, "claude/a.md", "new\n")
@@ -269,15 +275,15 @@ func killedLand(t *testing.T, r *Runner, root string, c landKill) (id int64, bas
 	faultAt(r, c.point, 1)
 	ticks(t, r, 3)
 
-	if c.local {
+	if c.local || c.deputy {
 		asks, err := r.t.Asks(ctx, id)
 		if err != nil || len(asks) != 1 {
-			t.Fatalf("a local change did not ask: %v %v", asks, err)
+			t.Fatalf("the change did not ask: %v %v", asks, err)
 		}
 
 		if c.deputy {
 			noErr(t, r.t.SetDeputyLevel(ctx, 2))
-			verdicts := guardPassed(t, r, id, asks[0].ID)
+			verdicts := deputyPassed(t, r, id, asks[0].ID)
 			verdicts[0].Key = answer
 			noErr(t, r.AnswerDeputy(hostCtx(t, r), asks[0].ID, answer, "", verdicts))
 		} else {

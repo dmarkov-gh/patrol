@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"patrol/internal/features"
 	"patrol/internal/flow"
 	"patrol/internal/proc"
 	"patrol/internal/supervise"
@@ -27,7 +28,8 @@ type laneKey struct {
 type laneRead struct {
 	key               laneKey
 	conflict, changed []string
-	stops             []string
+	stops, startsOn   []string
+	patches           map[string]flow.FilePatch
 	tree, base        string
 	behind            bool
 	resolved          *flow.Resolution
@@ -123,7 +125,7 @@ func (r *Runner) readAway(ctx context.Context, in *flow.Input, key laneKey, keye
 	r.toldMu.Unlock()
 
 	snap := *in
-	snap.Stops = nil
+	snap.Stops, snap.StartsOn, snap.Patches = nil, nil, nil
 	snap.Conflict, snap.Changed, snap.Tree, snap.Base, snap.Behind, snap.Resolved, snap.SameReview = nil, nil, "", "", false, nil, 0
 	bg := context.WithoutCancel(ctx)
 
@@ -363,7 +365,7 @@ func (r *Runner) readStore(ctx context.Context, in *flow.Input, key laneKey, key
 	if r.laneGen[id] == rd.gen {
 		r.lanes[id] = laneRead{
 			key: key, conflict: slices.Clone(in.Conflict), changed: slices.Clone(in.Changed), tree: in.Tree, base: in.Base,
-			stops:  slices.Clone(in.Stops),
+			stops: slices.Clone(in.Stops), startsOn: slices.Clone(in.StartsOn), patches: maps.Clone(in.Patches),
 			behind: in.Behind, resolved: cloneResolution(in.Resolved), same: in.SameReview, landFresh: land,
 		}
 	}
@@ -373,9 +375,42 @@ func (r *Runner) readStore(ctx context.Context, in *flow.Input, key laneKey, key
 
 // fill copies the snapshot into in.
 func (seen *laneRead) fill(in *flow.Input) {
-	in.Conflict, in.Changed = slices.Clone(seen.conflict), slices.Clone(seen.changed)
+	in.Conflict, in.Changed, in.Patches = slices.Clone(seen.conflict), slices.Clone(seen.changed), maps.Clone(seen.patches)
 	in.Tree, in.Base, in.Behind, in.SameReview = seen.tree, seen.base, seen.behind, seen.same
-	in.Resolved, in.Stops = cloneResolution(seen.resolved), slices.Clone(seen.stops)
+	in.Resolved, in.Stops, in.StartsOn = cloneResolution(seen.resolved), slices.Clone(seen.stops), slices.Clone(seen.startsOn)
+}
+
+// needsJSON holds each built-in feature's needs, class and former names, generated from the Go rows.
+const needsJSON = "ui/src/api/needs.json"
+
+// startingOn are the new features that start on, of the staged needs.json against base's; a file that cannot be read or
+// parsed is one item saying so.
+func startingOn(ctx context.Context, wt, base string, changed []string) ([]string, error) {
+	if !slices.Contains(changed, needsJSON) {
+		return nil, nil
+	}
+
+	was, err := proc.GitRaw(ctx, wt, "show", base+":"+needsJSON)
+
+	var now string
+	if err == nil {
+		now, err = proc.GitRaw(ctx, wt, "show", ":"+needsJSON)
+	}
+
+	var names []string
+	if err == nil {
+		names, err = features.NewStartingOn([]byte(was), []byte(now))
+	}
+
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("read %s: %w", needsJSON, ctx.Err())
+	}
+
+	if err != nil {
+		return []string{fmt.Sprintf("%s: %v", needsJSON, err)}, nil
+	}
+
+	return names, nil
 }
 
 // keptLane is readLane, answered from the issue's last read while the key stays; it waits for a running read first.

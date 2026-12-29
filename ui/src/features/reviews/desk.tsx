@@ -463,7 +463,7 @@ export function ReviewDesk({ q, setQ, keys = true, readOf }: ReviewDeskProps) {
       <DeskShell
         desk={desk}
         widens="reviews"
-        health={health}
+        health={desk.view === 'log' ? undefined : health}
         keys={keys}
         q={q}
         setQ={setQ}

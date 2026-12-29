@@ -49,6 +49,7 @@ func (p *Patrol) chatBrief(ctx context.Context, agent string, run int64) (brief 
 	p.areaBrief().Sends(&b, &a, nil)
 
 	steps := []func(*strings.Builder) error{
+		func(b *strings.Builder) error { return p.areaBrief().ExpectRule(ctx, b) },
 		func(b *strings.Builder) error { return p.areaBrief().SubscriptionList(ctx, b, &a) },
 		func(b *strings.Builder) error { return p.briefQueued(ctx, b, a.Agent) },
 		func(b *strings.Builder) error { return p.areaBrief().Asks(ctx, b, a.Agent) },

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"patrol/internal/textcut"
 )
 
 // ErrShot matches a sidebar shot that found no frame or surface, or whose cmux call failed.
@@ -161,7 +163,7 @@ func openDemo(ctx context.Context, demo func() error, call runner) (ref string, 
 
 	m := surfaceOpened.FindSubmatch(opened)
 	if m == nil {
-		return "", nil, fmt.Errorf("%w: no surface in the reply %s", ErrShot, clip(opened))
+		return "", nil, fmt.Errorf("%w: no surface in the reply %s", ErrShot, replyText(opened))
 	}
 
 	ref = string(m[1])
@@ -280,7 +282,7 @@ func settledPanes(ctx context.Context, call runner, settle time.Duration) (paneL
 	}
 
 	if err := json.Unmarshal(reply, &list); err != nil {
-		return list, fmt.Errorf("%w: pane.list reply %s: %w", ErrShot, clip(reply), err)
+		return list, fmt.Errorf("%w: pane.list reply %s: %w", ErrShot, replyText(reply), err)
 	}
 
 	return list, nil
@@ -297,11 +299,6 @@ func region(f frame) string {
 	return strings.Join(parts, ",")
 }
 
-func clip(reply []byte) string {
-	s := strings.TrimSpace(string(reply))
-	if len(s) > replyMax {
-		s = s[:replyMax] + "…"
-	}
-
-	return s
+func replyText(reply []byte) string {
+	return textcut.Ellipsis(strings.TrimSpace(string(reply)), replyMax)
 }

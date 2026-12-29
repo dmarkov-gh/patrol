@@ -31,6 +31,7 @@ func Row() sdk.Entry {
 	const order = 250
 
 	return sdk.Entry{
+		Caps:      []sdk.Capability{sdk.CapStoreRead},
 		Order:     order,
 		What:      "The inspector's reviews of other people's MRs",
 		Icon:      sdk.IconScanEye,
@@ -147,6 +148,12 @@ func Declaration() sdk.Module {
 				{Agent: agentReviewer, Kind: tracker.KindReview, Step: sdk.StepAnswer},
 				{Agent: agentInspector, Run: sdk.RunDeep}},
 			Proposers: []string{agentInspector}}},
+		Switches: []sdk.Switch{{Key: "inspector-intake",
+			Doc:     "Whether the inspector takes new reviews into work; off also holds the next step of auto reviews in work",
+			Default: sdk.StateOff, Store: "patrol.db: intake", Advised: true,
+			Values: sdk.Choices(sdk.CmdIntake, "state", map[string]string{"leader": agentInspector}, sdk.StateOn, sdk.StateOff)}},
+		Links: []sdk.SettingLink{{Key: "review-rules", Doc: "Which MRs the inspector reviews, comments on or approves by itself",
+			To: "#/reviews#sq-rules"}},
 	}
 }
 
@@ -168,6 +175,9 @@ func (r *Reviews) Module() sdk.Module {
 		name := m.Commands[i].Name
 		m.Commands[i].Run = func(ctx context.Context, arg string) (bool, error) { return false, r.run(ctx, name, arg) }
 	}
+
+	m.Switches[0].IsSet = sdk.SetByRow(r.h, Name, `SELECT count(*) FROM intake WHERE leader = ?`, agentInspector)
+	m.Switches[0].InEffect = sdk.StateByRow(r.h, Name, `SELECT count(*) FROM intake WHERE leader = ? AND "on" = 1`, agentInspector)
 
 	r.classes(m.Reclaim)
 

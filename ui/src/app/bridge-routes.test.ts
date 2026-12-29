@@ -10,7 +10,7 @@ import { MEMBER_TABS } from '../pages/team-route'
 import { canonicalRoute, deskAt, PAGE_SECTIONS, pathOf } from './app-shell'
 import { NAV } from './nav'
 
-const { FEATURE_PAGES, SETTINGS_SECTIONS, memberRoute, pageRoute } = featurePages
+const { FEATURE_PAGES, memberRoute, pageRoute } = featurePages
 
 // The addresses Bridge still draws as separate pages. The list only shrinks.
 const SEPARATE: string[] = []
@@ -57,8 +57,12 @@ const SAMPLES: Record<string, string[]> = {
     ...MEMBER_TABS.map(tab => memberRoute('guard', tab).join('/')),
     memberRoute('guard', 'memory', 'notes.md').join('/'),
     'patrol/plans/renovator/slug',
-    ...SETTINGS_SECTIONS.map(id => `patrol/settings/${id}`),
+    'patrol/settings/app',
+    'patrol/settings/theme',
+    'patrol/settings/features',
     'patrol/config/app',
+    'patrol/config/granted',
+    'patrol/feature/app/config',
     pageRoute('list', 'group', 'repo').join('/'),
     pageRoute('deliveries', 'coder').join('/'),
     pageRoute('calls', 'kind=database').join('/'),

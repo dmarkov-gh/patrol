@@ -65,7 +65,8 @@ type Env struct {
 
 	DesignSweep string // the preview sweep dir of an issue designer step's issue; empty for any other session
 
-	DesignDump string // the dump dir of an issue designer step's issue; empty for any other session
+	DesignDump  string // the dump dir of an issue designer step's issue; empty for any other session
+	ToolResults string // the running session's own saved-outputs dir; empty when unknown
 
 	StepLane string // an issue step's own lane worktree, any role; empty when it has none
 
@@ -535,9 +536,18 @@ func callReachesWeb(c *call, ports []int, hosts []string) bool {
 		return ReachesWeb(c.Text, ports) || ReachesHost(c.Text, hosts)
 	}
 
+	searches := !c.Redirect && onlySearches(c) && !slices.ContainsFunc(c.Cmds, func(sc command) bool {
+		return slices.ContainsFunc(sc.Words, func(w word) bool { return w.Expands && strings.Contains(w.Text, "$") })
+	})
+
 	for _, sc := range c.Cmds {
-		for _, w := range sc.Words {
-			if ReachesWeb(w.Text, ports) || ReachesHost(w.Text, hosts) {
+		var patterns map[int]bool
+		if searches {
+			patterns = patternWords(sc.Words)
+		}
+
+		for i, w := range sc.Words {
+			if !patterns[i] && (ReachesWeb(w.Text, ports) || ReachesHost(w.Text, hosts)) {
 				return true
 			}
 		}

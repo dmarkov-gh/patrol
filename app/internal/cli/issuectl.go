@@ -99,7 +99,7 @@ func issueControl(k *Ctx, id IssueID, control, done string, fn func(*issueflow.R
 
 	rn := issueflow.Build(a.Paths, a.Tracker, a.Sessions, &issueflow.Config{Proposals: a.Proposals,
 		Part: partflow.Deps{Worktrees: a.Tasks}, Review: reviewflow.Deps{Reviewer: a.Reviews}, Limits: fl.For(tracker.KindIssue), PartLimits: fl.For(tracker.KindPart), Slots: map[tracker.Kind]int{tracker.KindIssue: levels.Slots()},
-		Levels: levels, Protected: a.Gate.Protected, LaneHost: preview.LaneHost{Work: a.Paths.Work}})
+		Levels: levels, LaneHost: preview.LaneHost{Work: a.Paths.Work}})
 
 	if err = fn(rn, int64(id)); err != nil {
 		return issueExit(err)

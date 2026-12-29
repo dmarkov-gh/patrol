@@ -3,11 +3,12 @@ import type { ComponentProps } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { holdFocus } from '../app/focus-hold'
 import { testBoard } from '../fixtures/test-board'
 import { stubLayout } from '../fixtures/test-layout'
 import { forgetPicks } from '../lib/desk-picks'
 import { PanelContext, useRoute } from '../lib/route'
-import { BoardFixture } from '../lib/store'
+import { BoardFixture, FeatureSurface } from '../lib/store'
 import { KeyOutward } from '../ui/cmd'
 import { KIT_TASK, kitTaskBoard, kitTaskData } from './kit/task-fixtures'
 import { TaskColumns } from './task-columns'
@@ -146,6 +147,50 @@ describe('TaskColumns', () => {
         expect(location.hash).toBe(to)
         cleanup()
       }
+  })
+
+  it('x stops the task on the second press and esc drops the wait', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh')
+    open(BASE)
+    await waitFor(() => expect(focused()).toBe('now'))
+    const button = screen.getByRole('button', { name: 'Stop' })
+    expect(button.querySelector('[data-cap]')?.textContent).toBe('x')
+    press('KeyX', 'x')
+    expect(run).not.toHaveBeenCalled()
+    press('Escape')
+    expect(location.hash).toBe(BASE)
+    press('KeyX', 'x')
+    expect(run).not.toHaveBeenCalled()
+    for (const path of [BASE, PICTURES + '/diff']) {
+      cleanup()
+      run.mockClear()
+      open(path)
+      await waitFor(() => expect(pane().contains(document.activeElement) || focused() === 'now').toBe(true))
+      press('KeyX', 'x')
+      expect(run).not.toHaveBeenCalled()
+      press('KeyX', 'x')
+      expect(run).toHaveBeenCalledExactlyOnceWith('stop', { task: KIT_TASK })
+    }
+  })
+
+  it('x answers why the task’s Stop is held and arms nothing while the feature is not live', async () => {
+    const b = kitTaskBoard('default')
+    const features = [{ name: 'tasks', live: false, ready: false, off_by: 'page' }]
+    for (const path of [BASE, PICTURES + '/diff']) {
+      go(path)
+      render(
+        <FeatureSurface.Provider value="tasks">
+          <Page b={{ ...b, features }} data={kitTaskData('default')} />
+        </FeatureSurface.Provider>,
+      )
+      await waitFor(() => expect(pane().contains(document.activeElement) || focused() === 'now').toBe(true))
+      press('KeyX', 'x')
+      press('KeyX', 'x')
+      expect(footer()).toContain('turned off by you')
+      expect(footer()).not.toMatch(/again/)
+      expect(run).not.toHaveBeenCalled()
+      cleanup()
+    }
   })
 
   it.each([
@@ -354,6 +399,23 @@ describe('TaskColumns', () => {
     press('Escape')
     await waitFor(() => expect(document.activeElement?.hasAttribute('data-diff-open')).toBe(true))
     expect(screen.queryByLabelText('Comment to stop')).toBeNull()
+  })
+
+  it('keeps the arrows on the record’s rows after Esc closes a step form', async () => {
+    onTestFinished(stubLayout())
+    onTestFinished(holdFocus())
+    open(BASE)
+    await waitFor(() => expect(focused()).toBe('now'))
+    walkTo('part:310')
+    press('Space', ' ')
+    fireEvent.click(within(await screen.findByRole('menu')).getByText('Stop'))
+    const field = await screen.findByLabelText('Comment to stop')
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    press('Escape')
+    await waitFor(() => expect(document.activeElement).toBe(pane()))
+    press('ArrowDown')
+    expect(document.activeElement).not.toBe(pane())
+    expect(pane().contains(document.activeElement)).toBe(true)
   })
 
   it('says so of a part the task has not, and not while it loads', async () => {

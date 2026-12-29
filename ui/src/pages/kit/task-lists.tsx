@@ -1,6 +1,7 @@
-import { ChevronsUpDown, Plus, Search } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
 import { Suspense, useState, type ReactNode } from 'react'
 
+import { PaletteContext } from '../../app/hooks'
 import { WalkBar, type Walk } from '../../app/walk'
 import { PanelContext } from '../../lib/route'
 import { useLoadedBoard } from '../../lib/store'
@@ -217,7 +218,6 @@ function DeskParts() {
             right={
               <>
                 <DeskKeyButton keys="/" label="Find" icon={<Search className="size-3.5" />} onPress={noop} />
-                <DeskKeyButton keys="z" label="Fold" icon={<ChevronsUpDown className="size-3.5" />} onPress={noop} />
                 <DeskKeyButton keys="n" label="New chat" icon={<Plus className="size-3.5" />} onPress={noop} />
               </>
             }
@@ -249,7 +249,7 @@ function DeskParts() {
         }
         detail={<DeskPane title="DEMO-101 Retry the poster within a budget" className="flex-1" />}
         footer={
-          <>
+          <PaletteContext.Provider value={noop}>
             <DeskFooter
               block="jira"
               keys={NO_HINTS}
@@ -275,7 +275,7 @@ function DeskParts() {
                 before: { title: 'Previous item that waits for you', onPress: noop },
               }}
             />
-          </>
+          </PaletteContext.Provider>
         }
       />
     </div>
@@ -289,6 +289,7 @@ const kitWalk = (now: Partial<Walk>): Walk => ({
   next: noop,
   prev: noop,
   leave: noop,
+  toRoot: noop,
   seat: () => noop,
   press: noop,
   ...now,

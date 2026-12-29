@@ -76,6 +76,13 @@ func (p *Patrol) annotateIssues(ctx context.Context, issues []tracker.ItemView, 
 		c.RoundCap = roundCap(c, p.cfg.Flow.For(tracker.KindIssue))
 		c.Rebases, c.Behind = mainMoves(c, main)
 		c.LiveTokens = p.liveTokens(ctx, launches, c)
+
+		stall, err := p.boardStore().Stalled(ctx, &c.Item, c.Steps, time.Now())
+		if err != nil {
+			p.board.Errorf(ctx, "issue-stall", "stall of #%d: %v", c.ID, err)
+		}
+
+		c.Stalled = stall
 	}
 }
 

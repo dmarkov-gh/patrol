@@ -60,6 +60,7 @@ agents:
     department: areas
     model: opus
     effort: high
+    landed: {model: sonnet, effort: medium}
     roles: [area, expert]
     brief: {rules: renovator, deep: [landed], docs: [architecture, sessions, vocabulary]}
     area:
@@ -160,6 +161,7 @@ agents:
       title: Quality
       topics: [agent quality, wontfix share, empty deep passes, unanswered deliveries, bus, sessions, team]
       scope: patrol
+    panels: [classes]
   - name: lead
     nick: Tailor
     kind: lead
@@ -284,10 +286,10 @@ agents:
     department: steward
     title: Deputy
     what: >-
-      Answers issue asks in the user's place up to the level the user chose, by rule or on an approver's verdict;
-      judges mockups itself
+      Answers issue asks in the user's place up to the level the user chose, by rule or on a verdict; judges lands off
+      the short list, mockups, capped rounds and stuck steps itself
     model: opus
-    effort: high
+    effort: medium
 # Old page routes and the leader page each now opens at.
 moved:
   handyman: issues

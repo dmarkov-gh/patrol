@@ -34,9 +34,9 @@ const firstLine = (s: string) =>
 
 const NO_REVIEWER = '-none'
 
-export const HELD_BY_DESIGN = new Set(['ship', 'land', 'done', 'post'])
+const HELD_BY_DESIGN = new Set(['ship', 'land', 'done', 'post'])
 
-export function heldHint(held: AskOption[]): string {
+function heldHint(held: AskOption[]): string {
   if (held.length === 0) return 'The pending design amends this part; approving it reruns the part.'
   const keys = held.map(o => o.key)
   const list = andList(keys)
@@ -139,12 +139,14 @@ const FIELD = 'w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-bod
 
 function MrTexts({
   texts,
+  changed,
   open,
   held,
   onToggle,
   onChange,
 }: {
   texts: { subject: string; description: string }
+  changed?: { subject?: string; description?: string }
   open: boolean
   held: boolean
   onToggle: () => void
@@ -166,6 +168,7 @@ function MrTexts({
           <input
             value={texts.subject}
             readOnly={held}
+            data-unsent={(!held && changed?.subject !== undefined) || undefined}
             onChange={e => onChange({ subject: e.target.value })}
             aria-label="MR title"
             className={FIELD}
@@ -173,6 +176,7 @@ function MrTexts({
           <textarea
             value={texts.description}
             readOnly={held}
+            data-unsent={(!held && changed?.description !== undefined) || undefined}
             onChange={e => onChange({ description: e.target.value })}
             rows={3}
             aria-label="MR description"
@@ -237,6 +241,7 @@ function ShipPicks({ part, children, onSent }: { part: ItemView; children?: Reac
       {drafted && (
         <MrTexts
           texts={{ ...drafted, ...edit }}
+          changed={changed}
           open={edit.open ?? !!changed}
           held={held}
           onToggle={() => setEdit(e => ({ ...e, open: !(e.open ?? !!changed) }))}
@@ -462,8 +467,10 @@ function ReplyRow({
   why,
   settled,
   held,
+  drafted,
   onChange,
 }: {
+  drafted?: string // the body as the draft step wrote it
   row: Row
   place: Place
   question?: boolean
@@ -516,6 +523,7 @@ function ReplyRow({
         <textarea
           value={row.body}
           readOnly={held}
+          data-unsent={(!held && row.body !== drafted) || undefined}
           onChange={e => {
             const body = e.target.value
             onChange(question ? { ...row, body, skip: !body.trim() } : { ...row, body })
@@ -580,6 +588,7 @@ function ReplyForm({ part, onSent }: { part: ItemView; onSent?: () => void }) {
         why={settled.has(id) ? undefined : why}
         settled={settled.has(id)}
         held={hold.held}
+        drafted={drafted.find(r => r.thread === id)?.body}
         onChange={n => setEdit(e => ({ ...e, rows: { ...e.rows, [id]: n } }))}
       />
     )
@@ -592,6 +601,7 @@ function ReplyForm({ part, onSent }: { part: ItemView; onSent?: () => void }) {
           <textarea
             value={answer}
             readOnly={hold.held}
+            data-unsent={(!hold.held && !!answer.trim()) || undefined}
             onChange={({ target }) => setEdit(e => ({ ...e, answer: target.value }))}
             rows={1}
             placeholder="To the foreman, not to the MR"

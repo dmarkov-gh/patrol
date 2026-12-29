@@ -5,7 +5,8 @@ const FEATURES_DIR = 'src/features'
 
 // Feature name -> the features it needs, from src/api/needs.json, which `make ui-types` generates.
 export function needsOfManifest() {
-  return JSON.parse(readFileSync(join(import.meta.dirname, 'src/api/needs.json'), 'utf8'))
+  const rows = JSON.parse(readFileSync(join(import.meta.dirname, 'src/api/needs.json'), 'utf8'))
+  return Object.fromEntries(Object.entries(rows).map(([name, row]) => [name, row.needs]))
 }
 
 // A feature may import src/sdk, its own dir and the index.ts of its needs.

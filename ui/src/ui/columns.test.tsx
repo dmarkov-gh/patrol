@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { frameBlock } from '../app/blocks'
 import { watchKeys } from '../app/key-echo'
 import { carryPinOrigin, openFromPin, pinOrigin, takePinReturn } from '../app/pin-return'
 import { testBoard } from '../fixtures/test-board'
@@ -22,10 +23,12 @@ function Pond({
   start = [],
   loading = false,
   widens = false,
+  grid = false,
 }: {
   start?: string[]
   loading?: boolean
   widens?: boolean
+  grid?: boolean
 }) {
   const [path, setPath] = useState(start)
   const [q, setQ] = useState('')
@@ -41,6 +44,7 @@ function Pond({
       title: 'Pond',
       href: at(),
       rows: rowsOf(at(), names),
+      grid,
       find: { q, setQ },
       acts: [{ label: 'Feed', onSelect: sent }],
       head: (
@@ -109,6 +113,31 @@ const closing = () =>
     x => x.getAttribute('data-spine') ?? x.getAttribute('data-column') ?? '',
   )
 const spine = (title: string) => document.querySelector(`[data-spine="${title}"]`) ?? document.body
+
+it.each<[string, Partial<ColumnRow>, string]>([
+  ['the right sign on a row that opens the next column', {}, '0px 3px 0px 0px'],
+  ['the whole frame on a row that leaves or acts', { away: sent }, '1.5px'],
+  ['the right sign on a row marked to open beside', { away: sent, beside: true }, '0px 3px 0px 0px'],
+])('draws %s', async (_, more, width) => {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    return this.tagName === 'FOOTER' ? new DOMRect(0, 700, 1000, 32) : new DOMRect(10, 10, 200, 28)
+  })
+  const rows = rowsOf('#pond', ['heron']).map(r => ({ ...r, ...more }))
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <Columns
+        columns={[{ id: 'pond', name: 'pond', title: 'Pond', href: '#pond', rows }]}
+        at={0}
+        home={{ label: 'home', href: '#home' }}
+        picks={{}}
+        onPick={() => {}}
+        onGo={() => {}}
+      />
+    </BoardFixture.Provider>,
+  )
+  await waitFor(() => expect(document.querySelector<HTMLElement>('[data-cue="edge"]')?.style.borderWidth).toBe(width))
+  vi.restoreAllMocks()
+})
 
 it('goes deeper and back by key with the footer naming both', () => {
   render(<Pond />)
@@ -275,6 +304,14 @@ it('walks the spines with the arrows and leaves them by Escape', () => {
   expect([at(), document.activeElement?.getAttribute('data-column-row')]).toEqual(['newt/files', 'a.md'])
 })
 
+it('stays on the page on Esc from its framed list', () => {
+  render(<Pond start={['newt']} />)
+  act(() => void frameBlock('list'))
+  expect(document.activeElement?.getAttribute('data-page-block')).toBe('list')
+  press('Escape')
+  expect(at()).toBe('newt')
+})
+
 it('opens a row’s own buttons by Space and holds one overlay', async () => {
   render(<Pond />)
   press('Space', ' ')
@@ -306,6 +343,28 @@ it('slides on a move, not as the first width is measured or a column loads', () 
     expect(slides).toHaveBeenCalled()
   } finally {
     Reflect.deleteProperty(Element.prototype, 'animate')
+    vi.restoreAllMocks()
+  }
+})
+
+it.each([
+  [false, '26rem', ['home'], ['pond', 'heron', 'files']],
+  [true, '63.75rem', ['home', 'Pond'], ['heron', 'files']],
+])('takes the desk record’s width for a grid column (%s) and folds it for it', (grid, width, passed, deeper) => {
+  // 1728px
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1704)
+  // The column's width at each scroll to the picked row.
+  const scrolled: (string | undefined)[] = []
+  vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
+    if (this.matches('[aria-current]')) scrolled.push(this.closest<HTMLElement>('[data-column]')?.style.width)
+  })
+  try {
+    render(<Pond grid={grid} />)
+    expect(document.querySelector<HTMLElement>('[data-column="pond"]')?.style.width).toBe(width)
+    expect(scrolled.at(-1)).toBe(width)
+    enter()
+    expect([spines(), columns()]).toEqual([passed, deeper])
+  } finally {
     vi.restoreAllMocks()
   }
 })
@@ -547,4 +606,13 @@ it.each([
   expect(firstWhole([{ rem: 26 }, { rem: 24 }, { rem: 18 }, { min: 28 }], strip)).toBe(1)
   expect(firstWhole([{ rem: 28 }, {}, { alone: true }], strip)).toBe(2)
   expect(firstWhole([{ rem: 28 }, { alone: true }], strip)).toBe(1)
+})
+
+it.each([1100, 1280, 1728])('at %i px folds left of a shared list as beside one content', px => {
+  const strip = (px - 24) / 16
+  const left = [{ rem: 26 }, { rem: 24 }]
+  const list = { rem: 18 }
+  const last = { min: 28 }
+  expect(firstWhole([...left, { ...list, shares: true }, last], strip)).toBe(firstWhole([...left, {}], strip))
+  expect(firstWhole([...left, list, last], strip)).toBe(px < 1280 ? 2 : 1)
 })

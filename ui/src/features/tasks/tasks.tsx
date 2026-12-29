@@ -1,3 +1,5 @@
+import type { ComponentProps } from 'react'
+
 import { FileText, FolderGit2, Play, Search } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 
@@ -63,14 +65,12 @@ export function reposChatBlock(b: Pick<Board, 'sessions'>): string | undefined {
 // The repos a repos chat picks from: the board's, patrol's own left out.
 export const chatRepos = (b: Pick<Board, 'repos'>) => b.repos.filter(r => r !== 'patrol')
 
-// The Tasks hero's Repos chat launch (`anchor`: hidden, opened from `⋯`): a plain function, so the kit lists no component for it.
-export function reposChatButton(b: Board, open?: boolean, onOpenChange?: (open: boolean) => void, anchor?: boolean) {
+// The Repos chat launch of the Tasks hero's `⋯` and of New chat: a plain function, so the kit lists no component for it.
+export function reposChatButton(b: Board, props?: Partial<ComponentProps<typeof ChatLaunch>>) {
   const block = reposChatBlock(b)
   return (
     <ChatLaunch
-      open={open}
-      onOpenChange={onOpenChange}
-      anchor={anchor}
+      {...props}
       cmd="repos-chat"
       icon={<FolderGit2 className="size-3.5" />}
       label="Repos chat"
@@ -87,7 +87,7 @@ export function reposChatButton(b: Board, open?: boolean, onOpenChange?: (open: 
 }
 
 // A wide card's page: the main page's route, then the card's view (and a Jira group's name).
-export const cardRoute = (view: string, ...rest: string[]) => ['tasks', view, ...rest]
+const cardRoute = (view: string, ...rest: string[]) => ['tasks', view, ...rest]
 
 export function FilterInput({ q, setQ }: { q: string; setQ: (q: string) => void }) {
   return (

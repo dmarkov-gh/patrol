@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"patrol/internal/flow"
 	"patrol/internal/paths"
+	"patrol/internal/touched"
 )
 
 // Cmd is one check: the argv to run and the exit codes besides 0 that pass.
@@ -116,17 +118,21 @@ func npmUI(dir string, args ...string) []string {
 }
 
 // QuickCommands are the lint and type checks a coder's round is held to before review: vet and lint of the packages of
-// the changed Go files, the page's lint of the changed files, typecheck and format check, and the contract tests.
+// the changed Go files, the page's lint of the changed files, typecheck and format check, the marked UI tests on a ui/
+// or docs/ui change, and the contract tests.
 func QuickCommands(wt string, changed []string) []Cmd {
 	var (
 		out  []Cmd
 		pkgs []string
 		ui   []string
 		page bool
+		docs bool
 	)
 
 	for _, p := range changed {
 		switch {
+		case strings.HasPrefix(p, uiDocs):
+			docs = true
 		case strings.HasPrefix(p, "app/") && strings.HasSuffix(p, ".go"):
 			dir := "."
 			if d := filepath.Dir(strings.TrimPrefix(p, "app/")); d != "." {
@@ -165,6 +171,13 @@ func QuickCommands(wt string, changed []string) []Cmd {
 		out = append(out, npm("typecheck"), npm("format:check"))
 	}
 
+	if page || docs {
+		// A bare `run test` is the whole suite.
+		if files := markedUITests(wt); len(files) > 0 {
+			out = append(out, Cmd{Argv: uiArgv(wt, files)})
+		}
+	}
+
 	if slices.ContainsFunc(changed, testedFile) {
 		if names, dirs := contractTests(wt); len(names) > 0 {
 			// The target is not last, so makeTarget does not take this for app-test: no stress, no app-test share.
@@ -180,20 +193,67 @@ func QuickCommands(wt string, changed []string) []Cmd {
 	return out
 }
 
+const quickMark = "// patrol:quick"
+
+// markedUITests are the test files of the worktree's ui/src holding the quickMark line, sorted, relative to ui/.
+func markedUITests(wt string) []string {
+	ui := os.DirFS(filepath.Join(wt, "ui"))
+
+	var out []string
+
+	// The callback returns no error but the skips.
+	_ = fs.WalkDir(ui, "src", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return fs.SkipDir
+		case d.IsDir() || !strings.HasSuffix(p, ".test.ts") && !strings.HasSuffix(p, ".test.tsx"):
+			return nil
+		}
+
+		src, err := fs.ReadFile(ui, p)
+		if err == nil && slices.Contains(strings.Split(string(src), "\n"), quickMark) {
+			out = append(out, p)
+		}
+
+		return nil
+	})
+
+	slices.Sort(out)
+
+	return out
+}
+
 const contractFunc = "Contract"
 
-// contractTests are the tests of the worktree's app/ that call repotest.Contract, and their package dirs.
-func contractTests(wt string) (names, pkgs []string) {
+// ContractTests are the tests of the worktree's app/ that call repotest.Contract, per package dir, both sorted.
+func ContractTests(wt string) []touched.Pkg {
+	byDir := map[string][]string{}
+
 	eachCaller(wt, contractFunc, func(dir string, fn *ast.FuncDecl) {
 		if fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
-			names, pkgs = append(names, fn.Name.Name), append(pkgs, dir)
+			byDir[dir] = append(byDir[dir], fn.Name.Name)
 		}
 	})
 
-	slices.Sort(names)
-	slices.Sort(pkgs)
+	out := make([]touched.Pkg, 0, len(byDir))
 
-	return slices.Compact(names), slices.Compact(pkgs)
+	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
+		slices.Sort(byDir[dir])
+		out = append(out, touched.Pkg{Pkg: dir, Tests: byDir[dir]})
+	}
+
+	return out
+}
+
+// contractTests are ContractTests as the names and package dirs of one test run.
+func contractTests(wt string) (names, pkgs []string) {
+	for _, p := range ContractTests(wt) {
+		names, pkgs = append(names, p.Tests...), append(pkgs, p.Pkg)
+	}
+
+	slices.Sort(names)
+
+	return slices.Compact(names), pkgs
 }
 
 // eachCaller calls found with the package dir and the func of each func in app/'s test files that calls repotest's

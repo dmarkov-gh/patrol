@@ -29,7 +29,7 @@ type stuckJob struct {
 }
 
 // featureOf is the feature whose stuck script each leader takes.
-var featureOf = map[string]string{"steward": "issues", "foreman": "tasks", "inspector": "reviews"}
+var featureOf = map[string]string{"foreman": "tasks", "inspector": "reviews"}
 
 // newStuckJob is a temp tree holding the leader's stuck script and a migrated database, intake on.
 func newStuckJob(t *testing.T, leader, kind string) *stuckJob {
@@ -160,7 +160,6 @@ func TestStuckJobs(t *testing.T) {
 	const idle = 7230 // seconds, 120 min
 
 	for _, tc := range []struct{ leader, kind, header string }{
-		{"steward", "issue", "Issues in work with no running step:"},
 		{"foreman", "part", "Parts in work with no running step:"},
 		{"inspector", "review", "Reviews in work with no running step:"},
 	} {
@@ -268,73 +267,10 @@ func TestStuckJobs(t *testing.T) {
 		j.want(1, partHeader+row(1, "checks passed")+row(2, "no step yet"))
 	})
 
-	const (
-		header = "Issues in work with no running step:\n"
-		first  = "#1 title 1 - last step %s, idle 120 min\n"
-		second = "#2 title 2 - last step no step yet, idle 120 min\n"
-	)
-
-	blocked := header + fmt.Sprintf(first, "code blocked")
-
-	t.Run("ask waits", func(t *testing.T) {
-		t.Parallel()
-
-		j := newStuckJob(t, "steward", "issue")
-		j.item(1, "working", "", "", "", idle)
-		j.step("code", "blocked")
-		j.item(2, "working", "", "", "", idle)
-		j.ask(0, `{"bind":"","waits":[1]}`)
-		j.want(1, header+second)
-		j.exec(`UPDATE delivery SET blocks = '{"text":{"markdown":"#2 too"}}'`)
-		j.want(1, header+second)
-		j.answer()
-		j.want(1, blocked+second)
-	})
-
-	t.Run("item ask", func(t *testing.T) {
-		t.Parallel()
-
-		for _, bind := range []string{"before:checks", "after:groom"} {
-			j := newStuckJob(t, "steward", "issue")
-			j.item(1, "working", "", "", "", idle)
-			j.ask(1, fmt.Sprintf(`{"bind":%q}`, bind))
-			j.want(0, "")
-			j.step("plan", "done")
-			j.want(0, "")
-			j.step("mockup", "question")
-			j.want(1, header+fmt.Sprintf(first, "mockup question"))
-			j.step("code", "blocked")
-			j.want(1, blocked)
-			j.step("checks", "passed")
-			j.want(0, "")
-			j.answer()
-			j.want(1, header+fmt.Sprintf(first, "checks passed"))
-		}
-
-		j := newStuckJob(t, "steward", "issue")
-		j.item(1, "working", "", "", "", idle)
-		j.ask(1, `{"bind":"after:land"}`)
-		j.want(1, header+fmt.Sprintf(first, "no step yet"))
-	})
-
-	t.Run("land wait", func(t *testing.T) {
-		t.Parallel()
-
-		j := newStuckJob(t, "steward", "issue")
-		j.item(1, "working", "", "", "", idle)
-		j.step("code", "blocked")
-		j.exec(`INSERT INTO item_land_wait (item) VALUES (1)`)
-		j.want(0, "")
-		j.exec(`UPDATE item_land_wait SET ended = ?`, j.now-60)
-		j.want(0, "")
-		j.exec(`UPDATE item_land_wait SET ended = ?`, j.now-1860)
-		j.want(1, blocked)
-	})
-
 	t.Run("no database", func(t *testing.T) {
 		t.Parallel()
 
-		j := newStuckJob(t, "steward", "issue")
+		j := newStuckJob(t, "foreman", "part")
 		if err := os.Remove(j.dbPath); err != nil {
 			t.Fatal(err)
 		}

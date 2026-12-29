@@ -87,6 +87,22 @@ func stoodOff(t *testing.T, p *Patrol, now time.Time) {
 	}
 }
 
+// chooseLevel chooses level 1, unless the case has none chosen.
+func chooseLevel(t *testing.T, p *Patrol, unset bool) {
+	t.Helper()
+
+	if !unset {
+		noErr(t, p.tracker.SetDeputyLevel(t.Context(), 1))
+	}
+}
+
+func askSummaryAt(at time.Time) func(*testing.T, *Patrol) {
+	return func(t *testing.T, p *Patrol) {
+		t.Helper()
+		noErr(t, p.tracker.AskSummary(t.Context(), at))
+	}
+}
+
 func TestSummaryStarts(t *testing.T) {
 	t.Parallel()
 
@@ -96,11 +112,17 @@ func TestSummaryStarts(t *testing.T) {
 	for name, c := range map[string]struct {
 		quiet bool // nothing happened
 		here  bool // the user made no break
+		unset bool // no level chosen
 		setup func(t *testing.T, p *Patrol)
 		cause string // "" for no run
 		since time.Time
 		due   bool // a summary with no run waits
 	}{
+		"a return with no level chosen": {unset: true, due: true},
+		"an ask with no level chosen": {unset: true, here: true, cause: tracker.SummaryAsked, since: noon.Add(time.Second - summaryBack),
+			setup: askSummaryAt(noon)},
+		"a return over an ask with no level chosen": {unset: true, cause: tracker.SummaryReturn, since: left,
+			setup: askSummaryAt(left)},
 		"a return":         {cause: tracker.SummaryReturn, since: left},
 		"a return to none": {quiet: true},
 		"a return to a stop in an off intake": {quiet: true, setup: func(t *testing.T, p *Patrol) {
@@ -108,10 +130,8 @@ func TestSummaryStarts(t *testing.T) {
 			stoodOff(t, p, noon)
 		}},
 		"no return": {here: true},
-		"an ask with no return": {here: true, cause: tracker.SummaryAsked, since: noon.Add(time.Second - summaryBack), setup: func(t *testing.T, p *Patrol) {
-			t.Helper()
-			noErr(t, p.tracker.AskSummary(t.Context(), noon))
-		}},
+		"an ask with no return": {here: true, cause: tracker.SummaryAsked, since: noon.Add(time.Second - summaryBack),
+			setup: askSummaryAt(noon)},
 		"the fifth of the day": {setup: func(t *testing.T, p *Patrol) {
 			t.Helper()
 
@@ -155,6 +175,8 @@ func TestSummaryStarts(t *testing.T) {
 
 			p, ctx, at := askingPatrol(t), t.Context(), noon
 			p.tracker.SetClock(func() time.Time { return at })
+
+			chooseLevel(t, p, c.unset)
 
 			if c.setup != nil {
 				c.setup(t, p)

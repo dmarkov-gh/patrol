@@ -25,8 +25,10 @@ export function Section({
   overview,
   open: page,
   className,
+  label,
 }: {
   id: string
+  label?: string // the <section>'s accessible name, which makes it a region
   title: ReactNode
   count?: ReactNode
   right?: ReactNode
@@ -69,6 +71,7 @@ export function Section({
   return (
     <section
       id={id}
+      aria-label={label}
       data-block-root
       className={clsx(FLASH, panel ? 'border-b border-line' : 'card overflow-hidden', className)}
     >

@@ -39,10 +39,11 @@ The rules of one shared component, on whatever page draws it; each is in the UI 
   `activity` take it in the desk, the store Tables on a page; Issues and Reviews have their desks.
 - `DiffSection`: a diff read from its route once its fold opens, or at once in a desk's `diff` tab, with a reload button
   and the reason when it cannot be read; an issue's and a review's diff stand on it.
-- `DeskShell` with `useDesk` (`ui/src/app/desk-shell.tsx`): the one desk every Bridge desk is built on. It owns the pick,
-  the keys with their hints, the menus, the groups, the landing of a link and the choices kept under the page's prefix;
-  the page gives its rows, record, actions and own keys. `DeskRecord`, `DeskAskBox` and `DeskFeedPane` draw the record's
-  frame, questions and feed; `RunBody` a leader's run. Patrol, Tasks, Issues and Reviews stand on it.
+- `DeskShell` with `useDesk` (`ui/src/app/desk-shell.tsx`, `ui/src/app/use-desk.ts`): the one desk every Bridge desk is
+  built on. It owns the pick, the keys with their hints, the menus, the groups, the landing of a link and the choices
+  kept under the page's prefix; the page gives its rows, record, actions and own keys. `DeskRecord`, `DeskAskBox`
+  (`ui/src/app/desk-record.tsx`) and `DeskFeedPane` draw the record's frame, questions and feed; `RunBody` a leader's
+  run. Patrol, Tasks, Issues and Reviews stand on it.
 - `EventRows`: the events of the kinds a feature publishes, from the journal's pages with `Show more`; the feature
   page's Events block and Patrol's desk draw it.
 - `Timeline`: an entity's history, newest first: the journal's pages, then each event as the director plays it,
@@ -68,8 +69,9 @@ The rules of one shared component, on whatever page draws it; each is in the UI 
   Cleanup, Tables at store); member: Banter, History, Memory, Instructions, Prompt, its registry panels, `UI kit ↗`. A
   member's other features are an `also in` line of plain links; a Crew member's are bare icons with a `Peek`.
 - `Fold`: a long text over ~320px clips to ~240px with a mask fade, and `Show all` / `Show less` below it; `Show less`
-  scrolls the block back into view. Documents the user opened (a picked file, Viewer, Team, area docs), an open ask
-  and rows with their own clamp stay whole.
+  scrolls the block back into view. A caller may set a shorter clip height and a button spanning the row, as the issue
+  record does, and opening a row-wide button keeps it in view; a list's hanging numbers are never cut. Documents the
+  user opened (a picked file, Viewer, Team, area docs), an open ask and rows with their own clamp stay whole.
 - `RecordLink`: the kind muted, then the id in mono with its prefix (`D12`, `E340`, `S7`, `Q5`, `run 9`, `step 5`),
   targeting the record's route. With a state or an age it opens a `Peek` (kind, id, state, age). A deleted record is
   struck and muted with no link, its Peek saying `deleted`. It sits `relative z-10`; inside prose it drops the kind.
@@ -84,11 +86,13 @@ The rules of one shared component, on whatever page draws it; each is in the UI 
 - `ChatLaunch`: every chat starts from it, a minimal outline button with a chevron whose popover lists what the chat
   starts with (model and effort with floor and ceiling, MCP, skills in full, context files, the agent's fixed
   browser). Mode and Browser are segmented controls (Browser: None, Chrome, cmux browser), Model and Effort two selects
-  in one row within the agent's bound; Browser and Mode appear only where the caller passes them. Browser starts on the
-  caller's value (None for New chat and Research chat). New chat keeps its picks until Cancel or a successful Start,
-  other launches keep none across opens. A caller may give each mode a one-line hint shown under Mode. Cancel and Start
-  end it, Start naming the mode. Once New chat's popover was opened, a solid Start button stays beside the trigger while
-  the popover is closed, until Cancel or a successful Start. Inert, it opens nothing and gives the reason as its tip.
+  in one row within the agent's bound, in Bridge segments too, each label beside its choice; Browser and Mode appear only where the caller passes them. Browser starts on the
+  caller's value (None for New chat and Research chat). New chat keeps its picks until a successful Start, in
+  Lookout until Cancel too; other launches keep none across opens. A caller may give each mode a one-line hint shown
+  under Mode. Cancel and Start end it, Start naming the mode. In Lookout, once New chat's popover was opened, a solid
+  Start button stays beside the trigger while the popover is closed, until Cancel or a successful Start. Inert, it opens
+  nothing and gives the reason as its tip. In Bridge the popover takes the form keys (`form-keys`) and gives the focus
+  back to its opener, and New chat draws the same panel in place, with no Cancel.
 - Confirm: a second click. The second press keeps the action's tone; an untoned action arms `you` if it destroys, stops
   and closes nothing (`safe`), else `fail`. Button, menu row, Enter, letter and footer take that one tone at once.
   Armed, a control turns solid and keeps its label, a menu row too,

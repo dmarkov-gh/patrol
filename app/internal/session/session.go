@@ -506,7 +506,7 @@ func (m *Sessions) Start(ctx context.Context, s *Session, l *Launch, prompt stri
 		return err
 	}
 
-	m.noteLaunch(ctx, s, args)
+	m.noteLaunch(ctx, s, args, "")
 
 	// The shell in a workspace may be nushell, so it only ever runs `zsh FILE`.
 	noWorkspace, err := m.openView(ctx, s, l, "zsh "+quote(script))
@@ -590,7 +590,7 @@ func (m *Sessions) ExecTo(ctx context.Context, s *Session, args []string, prompt
 		return err
 	}
 
-	m.noteLaunch(ctx, s, args)
+	m.noteLaunch(ctx, s, args, "")
 
 	lowPower := m.readLowPower(ctx)
 	release := func() {}
@@ -699,7 +699,7 @@ func (m *Sessions) Detached(ctx context.Context, s *Session, args []string, prom
 		return err
 	}
 
-	m.noteLaunch(ctx, s, args)
+	m.noteLaunch(ctx, s, args, log)
 
 	args, stdin := withPrompt(args, prompt)
 

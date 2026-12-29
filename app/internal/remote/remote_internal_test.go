@@ -135,6 +135,19 @@ func TestRefusedEventHeaders(t *testing.T) {
 			t.Errorf("header %s holds %d bytes", k, len(v))
 		}
 	}
+
+	cyr := served(t, http.MethodGet)
+	cyr.Header.Set("X-Forwarded-For", "x"+strings.Repeat("я", 2*maxValue))
+
+	var whole refusal
+	if err := json.Unmarshal(RefusedEvent(cyr, RefusedPaired).Payload, &whole); err != nil {
+		t.Fatal(err)
+	}
+
+	// Equality: Marshal hides a split letter as U+FFFD.
+	if got, want := whole.Headers["X-Forwarded-For"], "x"+strings.Repeat("я", maxValue-1); got != want {
+		t.Errorf("a Cyrillic header = %q, want %q", got, want)
+	}
 }
 
 func TestGateNames(t *testing.T) {

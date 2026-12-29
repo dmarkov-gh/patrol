@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 
 import {
   BookOpen,
@@ -11,7 +11,7 @@ import {
   Square,
   SquareTerminal,
 } from 'lucide-react'
-import { useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 
 import {
   ActBar,
@@ -29,7 +29,6 @@ import {
   currentStep,
   DeskAskBox,
   DeskButton,
-  DeskDialog,
   DeskGroups,
   DeskKeyButton,
   DeskMeter,
@@ -53,13 +52,13 @@ import {
   mrActions,
   mrAnchor,
   MRLine,
-  NEW_BOX_ID,
-  NewBox,
   NextBlock,
   openSession,
   OutwardConfirm,
   partLabel,
+  partMarks,
   partOpen,
+  PartStepCard,
   partStepLabel,
   partTo,
   partTone,
@@ -70,7 +69,6 @@ import {
   ResearchDoc,
   ResearchLine,
   recordKey,
-  HaltCap,
   ReviewersWindow,
   rolloutActions,
   rolloutAnchor,
@@ -99,7 +97,6 @@ import {
   useDeskArm,
   useDeskKept,
   useLoadedBoard,
-  usePersistent,
   usePoll,
   useShown,
   useTreeDiff,
@@ -118,9 +115,10 @@ import {
   type TaskItem,
 } from './desk-rows'
 import { TAKE_CONFIRM, type EpicChildRow } from './epics'
-import { held, partActs, REFRESH, runOf } from './foreman'
+import { headRun, held, partActs, REFRESH, STOP_ASK } from './foreman'
+import { Launcher } from './launcher'
 import { TaskTrack } from './task-hero'
-import { FILTER_ID, reposChatBlock, reposChatButton } from './tasks'
+import { FILTER_ID, reposChatBlock } from './tasks'
 
 import type {
   Acts,
@@ -354,8 +352,8 @@ const idOf = (group: string) => Object.entries(GROUP_ID).find(([k]) => k === gro
 
 const epicMark = ({ epic }: TaskItem) =>
   epic && (
-    <span className="t-claude tone min-w-3 truncate text-12 @max-lg/row:flex-none" title={'Epic ' + epic}>
-      ◆ <span className="@max-lg/row:hidden">{epic}</span>
+    <span className="t-claude tone min-w-3 truncate text-12 @max-2xl/row:flex-none" title={'Epic ' + epic}>
+      ◆ <span className="@max-2xl/row:hidden">{epic}</span>
     </span>
   )
 
@@ -369,10 +367,9 @@ function EpicPanes({ b, q, ...pick }: DeskPicking<TaskItem> & { b: Board; q: str
     ...panes.map(p => ({ id: 'epic:' + p.epic.of, rows: [p.epic, ...p.rows] })),
     { id: 'open', rows: open },
   ]
-  const caps = jumpCaps(
-    folds.map(f => f.rows.length),
-    folds.findIndex(f => f.id === pick.more || at(f.rows) >= 0),
-  )
+  const picked = folds.findIndex(f => f.id === pick.more || at(f.rows) >= 0)
+  const counts = folds.map(f => f.rows.length)
+  const caps = jumpCaps(counts, picked, pick.health)
   return (
     <>
       {panes.map((p, i) => {
@@ -414,10 +411,12 @@ function EpicPanes({ b, q, ...pick }: DeskPicking<TaskItem> & { b: Board; q: str
 
 type PartAct = { part: number; act: StepAct }
 
-type Laned = { taskKey: string; steps: string[]; mrs: MRRow[]; onAct: (picked: PartAct) => void }
+type Laned = { taskKey: string; steps: string[]; all: ItemView[]; mrs: MRRow[]; onAct: (picked: PartAct) => void }
 
-function partLanes(parts: ItemView[], { taskKey, steps, mrs, onAct }: Laned): StageLane[] {
+function partLanes(parts: ItemView[], { taskKey, steps, all, mrs, onAct }: Laned): StageLane[] {
   return parts.map(p => ({
+    ...partMarks(p),
+    card: st => <PartStepCard part={p} step={st} parts={all} mrs={mrs} />,
     key: String(p.id),
     refText: partLabel(p),
     name: p.title,
@@ -468,7 +467,11 @@ function Parts({ b, taskKey, parts }: { b: Board; taskKey: string; parts: ItemVi
         </span>
       </a>
       <div className="px-3">
-        <StageLanes full lanes={partLanes(shown, { taskKey, steps, mrs: b.mrs, onAct: setActing })} stages={steps} />
+        <StageLanes
+          full
+          lanes={partLanes(shown, { taskKey, steps, all: parts, mrs: b.mrs, onAct: setActing })}
+          stages={steps}
+        />
       </div>
       {acting && noted && (
         <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
@@ -586,7 +589,7 @@ const capped = (acts: Acts): Acts => ({
         {a.cmd.icon}
       </>
     )
-    return { ...a, cmd: { ...a.cmd, icon, outward: a.cmd.cmd === 'stop' ? 'Stop work on this task?' : undefined } }
+    return { ...a, cmd: { ...a.cmd, icon, outward: a.cmd.cmd === 'stop' ? STOP_ASK : undefined } }
   }),
 })
 
@@ -622,6 +625,10 @@ function TaskRecord({ item, hot, tab, onTab, onAnswer, start, onTask }: TaskReco
   })
   const epic = t?.in_epic
   const acts = t && taskActions(t)
+  const intake = intakeOn(b, FOREMAN)
+  // The run's ■ stands for `stop`; a running force stop keeps `x`; a held run keeps the pair, else ■ loses the focus.
+  const forced = !!acts?.inline.some(a => a.key === 'force')
+  const paired = working && !forced && !held(ship, intake)
   return (
     <>
       <DeskRecord item={item} hot={hot} tab={tab} onTab={onTab} fill={tab === 'diff'}>
@@ -644,13 +651,10 @@ function TaskRecord({ item, hot, tab, onTab, onAnswer, start, onTask }: TaskReco
                 ◆ {epic.key}
               </span>
             ))}
-          {working && (
-            // `x` presses the run's Stop only without a stop of the task's own.
-            <HaltCap value={acts?.inline.some(isStop) ? undefined : 'x'}>{runOf(ship, intakeOn(b, FOREMAN))}</HaltCap>
-          )}
+          {working && headRun(ship, intake, forced)}
           {acts && (
             <KeyOutward.Provider value>
-              <ActBar acts={capped(acts)} />
+              <ActBar acts={capped(paired ? { ...acts, inline: acts.inline.filter(a => a.key !== 'stop') } : acts)} />
             </KeyOutward.Provider>
           )}
         </div>
@@ -857,75 +861,6 @@ function LooseRecord({ item, hot, tab, onTab, onAnswer, onTask }: LooseRecordPro
   )
 }
 
-const REPOS = 'repos'
-const MODES = [
-  { id: '', label: 'Chat' },
-  { id: '/research', label: '/research' },
-  { id: '/incident', label: '/incident' },
-  { id: '/task-new', label: '/task-new' },
-  { id: REPOS, label: 'Repos chat' },
-]
-
-type Picks = { mode?: string; opened?: boolean }
-const NO_PICKS: Picks = {}
-
-// A new chat by its mode: Tab turns the mode, Enter starts, Shift+Enter breaks the line.
-function Launcher({ b, repos, onClose }: { b: Board; repos: boolean; onClose: () => void }) {
-  const [picks, setPicks] = usePersistent('chat:picks', NO_PICKS)
-  const [inRepos, setInRepos] = useState(repos)
-  const [picking, setPicking] = useState(repos)
-  const root = useRef<HTMLDivElement>(null)
-  const [filing, setFiling] = useState(false)
-  const mode = inRepos ? REPOS : (picks.mode ?? '')
-  const block = reposChatBlock(b)
-  const pick = (id: string) => {
-    setInRepos(id === REPOS)
-    setPicking(id === REPOS)
-    if (id === REPOS) setFiling(false)
-    if (id !== REPOS) setPicks(p => ({ ...p, mode: id, opened: true }))
-  }
-  const arm = useEffectEvent(() => setPicks(p => ({ ...p, opened: true })))
-  useEffect(() => arm(), [])
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (!(e.target instanceof HTMLTextAreaElement) || e.target.id !== NEW_BOX_ID || e.metaKey || e.ctrlKey || e.altKey)
-      return
-    if (e.key === 'Tab') {
-      e.preventDefault()
-      const at = MODES.findIndex(m => m.id === mode)
-      pick(MODES[(at + (e.shiftKey ? MODES.length - 1 : 1)) % MODES.length].id)
-    } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault()
-      if (!e.target.value.trim() || e.repeat) return
-      const start = [...(root.current?.querySelectorAll('button') ?? [])].filter(x => /^Start\b/.test(x.textContent))
-      start.at(-1)?.click()
-    }
-  }
-  return (
-    <DeskDialog label="New chat" onClose={onClose}>
-      <div ref={root} role="presentation" onKeyDown={onKeyDown}>
-        <div className="border-b border-line px-2 py-1.5">
-          <DeskTabs label="Mode" tabs={MODES} value={mode} onPick={pick} />
-        </div>
-        {inRepos ? (
-          <div className="flex flex-wrap items-center gap-2 px-3 py-3 text-12h text-mute">
-            {reposChatButton(b, picking && !block, setPicking)}
-            <span className="min-w-0 flex-1">
-              {block ?? 'The coder writes code with you in new worktrees of the picked repos.'}
-            </span>
-          </div>
-        ) : (
-          <NewBox onStarted={onClose} onClose={onClose} onFiling={setFiling} />
-        )}
-        <div className="flex flex-wrap items-center gap-x-3 border-t border-line px-3 py-1.5 text-12 text-mute">
-          {!inRepos && !filing && <span>⏎ start</span>}
-          {!inRepos && !filing && <span>tab mode</span>}
-          <span>esc close</span>
-        </div>
-      </div>
-    </DeskDialog>
-  )
-}
-
 const PLANNER = 'planner'
 
 const PROD: DeskOffer = { label: 'Prod', press: 'Prod' }
@@ -967,7 +902,13 @@ type TaskDeskProps = {
 export function TaskDesk({ q, setQ, keys = true, events }: TaskDeskProps) {
   const b = useLoadedBoard()
   const [byEpic, setByEpic] = useDeskKept(PREFIX, 'epics', false, keys)
-  const [open, setOpen] = useState<Open>()
+  const [launching, setLaunching] = useDeskKept(PREFIX, 'launch', false, keys) // outlives a reload
+  const [other, setOther] = useState<Open>()
+  const open: Open | undefined = launching ? 'launch' : other
+  const setOpen = (to?: Open) => {
+    setLaunching(to === 'launch')
+    setOther(to === 'launch' ? undefined : to)
+  }
   const [merging, setMerging] = useState<string>()
   const [reporting, setReporting] = useState<number>()
   const starts = useAvailable('tasks')
@@ -1031,7 +972,6 @@ export function TaskDesk({ q, setQ, keys = true, events }: TaskDeskProps) {
     readyArm.press(startReady, () => setSay(undefined))
   }
   const session = cur && (b.sessions.find(s => s.name === cur.of) ?? b.sessions.find(s => s.task === cur.of))
-
   const startAll = allTasks(b).filter(
     t => t.can.begin && b.groups.some(g => g.name === 'In Progress' && g.tasks.includes(t)),
   )
@@ -1066,7 +1006,7 @@ export function TaskDesk({ q, setQ, keys = true, events }: TaskDeskProps) {
       <DeskShell
         desk={desk}
         widens="tasks"
-        health={health}
+        health={desk.view === 'log' ? undefined : health}
         keys={keys}
         q={q}
         setQ={setQ}

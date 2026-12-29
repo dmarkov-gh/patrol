@@ -29,11 +29,11 @@ export const SEVERITY_HINT: Record<string, string> = {
   question: 'Needs an answer, not a change',
   nit: 'Minor, safe to leave',
 }
-export const SEVERITIES = ['blocker', 'should', 'question', 'nit']
+const SEVERITIES = ['blocker', 'should', 'question', 'nit']
 
 const draftOf = (f: Finding) => f.comment || f.text
 // A finding still to decide on: kept, not posted, neither dropped nor refuted.
-export const isLive = (f: Finding) => !f.posted && f.status === 'open'
+const isLive = (f: Finding) => !f.posted && f.status === 'open'
 
 // The file line at the reviewed commit, from the MR's project.
 function blobUrl(mr: string, sha: string, f: Finding) {
@@ -106,7 +106,7 @@ function FindingRow({ f, url, pick, draft, picked, held, onDraft, onSave, onPick
     ...(reopens ? [{ label: 'Reopen', onSelect: () => onStatus('open') }] : []),
     ...(url ? [{ label: 'Open the line', href: url }] : []),
   ]
-  const mark = useRecordRow({ ...(mine && { enter: onPick, label: picked ? 'Unpick' : 'Pick' }), acts })
+  const mark = useRecordRow({ ...(mine && { enter: onPick, label: picked ? 'Unpick' : 'Pick', inPlace: true }), acts })
   return (
     <div
       {...mark}
@@ -169,6 +169,7 @@ function FindingRow({ f, url, pick, draft, picked, held, onDraft, onSave, onPick
             data-row-acts
             value={draft}
             readOnly={held}
+            data-unsent={(draft !== draftOf(f) && !held) || undefined}
             onChange={e => onDraft(e.target.value)}
             onBlur={onSave}
             rows={2}

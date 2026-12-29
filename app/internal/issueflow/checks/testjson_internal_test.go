@@ -40,6 +40,28 @@ func eventLines(t *testing.T, es ...testEvent) []byte {
 	return []byte(sb.String())
 }
 
+func TestLoggedFailures(t *testing.T) {
+	t.Parallel()
+
+	report, _ := failureReport(append(jsonFailure(t), eventLines(t,
+		testEvent{Action: actFail, Package: "patrol/internal/web", Test: "TestLate"},
+		testEvent{Action: actFail, Package: "patrol/internal/web"})...))
+	tail := "--- FAIL: TestPlain (0.01s)\n    --- FAIL: TestPlain/sub (0.00s)\n--- FAIL: TestPlain/top (0.00s)\nFAIL\tpatrol/internal/bus\t0.1s\n"
+
+	for _, c := range []struct {
+		name, log string
+		want      []string
+	}{
+		{"failureReport", "$ make app-test\n" + report + "\npackages with no result: patrol/internal/x\n", []string{"TestEarly", "TestLate"}},
+		{"go test tail", tail, []string{"TestPlain"}},
+		{"no failed test", "failed tests:\npatrol/internal/bus\n\nok", nil},
+	} {
+		if got := LoggedFailures(c.log); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // failedCLI is gotestsum's JSON of one failed test (and subtest) in patrol/internal/cli and a passed package.
 func failedCLI(t *testing.T) []byte {
 	t.Helper()

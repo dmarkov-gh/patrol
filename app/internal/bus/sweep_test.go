@@ -222,18 +222,16 @@ func TestSweepClosesDoneTaskRowsBeforeStageAt(t *testing.T) {
 
 	want(t, db, reply, "delivered", 0)
 
-	if counts[bus.ReasonTaskDone] != 2 {
-		t.Errorf("counts %v; want the two rows from before the stage", counts)
+	if counts[bus.ReasonTaskDone] != 1 {
+		t.Errorf("counts %v; want only the message from before the stage", counts)
 	}
 
-	for _, id := range []int64{before, message} {
-		if got := ended(t, db, id); got != "task done|patrol" || isOpen(t, db, id) {
-			t.Errorf("row %d ended %q; want it closed as task done", id, got)
-		}
+	if got := ended(t, db, message); got != "task done|patrol" || isOpen(t, db, message) {
+		t.Errorf("message ended %q; want it closed as task done", got)
 	}
 
-	if !isOpen(t, db, after) {
-		t.Error("a row from after the task reached done was closed")
+	if !isOpen(t, db, before) || !isOpen(t, db, after) {
+		t.Error("a question to the user was closed")
 	}
 }
 

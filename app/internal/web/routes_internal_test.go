@@ -90,7 +90,7 @@ func onEntry(t *testing.T, s *Server, entry features.EntryPoint, method, target 
 	req.Host = defaultAddr
 	req.Header.Set("Origin", "http://"+defaultAddr)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.secret}) //nolint:gosec // a request cookie
+	req.Header.Set(CredentialHeader, s.secret)
 
 	w := httptest.NewRecorder()
 	s.handler(entry).ServeHTTP(w, req)
@@ -193,13 +193,14 @@ func TestKeyStaysOnLoopback(t *testing.T) {
 	s := keyed(t)
 	withDevices(s, devicesDB(t), &memJournal{})
 
-	w := onTailnet(s, phone(t, http.MethodGet, "/patrol?k=preview-key", nil))
+	req := phone(t, http.MethodGet, OpenPath, nil)
+	req.Header.Set(KeyHeader, "preview-key")
 
-	if w.Code == http.StatusSeeOther || len(w.Result().Cookies()) != 0 {
+	if w := onTailnet(s, req); w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
 		t.Errorf("tailnet key: %d %v", w.Code, w.Result().Cookies())
 	}
 
-	if w := bare(t, s, http.MethodGet, "/patrol?k=preview-key"); w.Code != http.StatusSeeOther {
+	if w := trade(t, s.Handler(), defaultAddr, "/patrol?k=preview-key", ""); w.Code != http.StatusOK {
 		t.Errorf("loopback key after tailnet: %d", w.Code)
 	}
 }

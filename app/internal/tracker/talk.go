@@ -43,6 +43,9 @@ type Ask struct {
 	AnswerKey  string   `json:"answer_key,omitempty"`
 	AnswerText string   `json:"answer_text,omitempty"`
 	Tree       string   `json:"-"` // the change hash a phone's or the deputy's Land holds for; empty for an answer from the Mac
+	PicksOnly  bool     `json:"-"`
+	// Land is the flow.LandScope of an issue's Land ask, empty for any other ask.
+	Land json.RawMessage `json:"-"`
 	// By is who answered, AuthorUser or AuthorDeputy, and Basis whose verdicts the deputy's answer rests on.
 	By    string   `json:"answered_by,omitempty"`
 	Basis []string `json:"basis,omitempty"`
@@ -63,10 +66,12 @@ const (
 	CmtLeftAsIs CommentKind = "left-as-is"
 	CmtRerun    CommentKind = "rerun"
 	CmtDep      CommentKind = "dep"
+	// CmtLayout is what a sweep measured by the layout rules on trial; no brief holds it.
+	CmtLayout CommentKind = "layout"
 )
 
 func commentKinds() []CommentKind {
-	return []CommentKind{CmtRewrote, CmtHolds, CmtSplit, CmtMerged, CmtUnstuck, CmtLeftAsIs, CmtRerun, CmtDep}
+	return []CommentKind{CmtRewrote, CmtHolds, CmtSplit, CmtMerged, CmtUnstuck, CmtLeftAsIs, CmtRerun, CmtDep, CmtLayout}
 }
 
 // Comment is one line of an item's conversation.
@@ -121,6 +126,10 @@ func (s *Store) AskUser(ctx context.Context, a *Ask) (int64, error) {
 		pay := map[string]any{"step": a.Step}
 		if len(a.Findings) > 0 {
 			pay["findings"] = a.Findings
+		}
+
+		if len(a.Land) > 0 {
+			pay["land"] = a.Land
 		}
 
 		payload, perr := json.Marshal(pay)
@@ -433,30 +442,6 @@ func (s *Store) AskItem(ctx context.Context, askID int64) (int64, error) {
 	return item, nil
 }
 
-// askOfQuestion is the ask a question row of an item reads as.
-func askOfQuestion(x *bus.Question) (Ask, error) {
-	a := Ask{ID: x.ID, Item: x.Item, Step: x.Step, At: x.At, Question: x.Body, Answered: x.Answered, AnswerKey: x.AnswerKey,
-		AnswerText: x.ReplyText, Tree: x.ReplyTree, By: x.ReplySender}
-
-	if err := json.Unmarshal([]byte(x.Options), &a.Options); err != nil {
-		return Ask{}, fmt.Errorf("ask %d: %w", a.ID, err)
-	}
-
-	if x.ReplyBasis != "" {
-		if err := json.Unmarshal([]byte(x.ReplyBasis), &a.Basis); err != nil {
-			return Ask{}, fmt.Errorf("ask %d basis: %w", a.ID, err)
-		}
-	}
-
-	if x.Findings != "" {
-		if err := json.Unmarshal([]byte(x.Findings), &a.Findings); err != nil {
-			return Ask{}, fmt.Errorf("ask %d findings: %w", a.ID, err)
-		}
-	}
-
-	return a, nil
-}
-
 // Asks is the item's asks, oldest first.
 func (s *Store) Asks(ctx context.Context, id int64) ([]Ask, error) {
 	rows, err := bus.ItemQuestions(ctx, s.db, id)
@@ -650,6 +635,7 @@ type Action struct {
 	// On is the event a check waits for, Seen how many of its count came.
 	On   *EventBind `json:"on,omitempty"`
 	Seen int        `json:"seen,omitempty"`
+	Held bool       `json:"held,omitempty"` // an ask not shown to the user yet
 }
 
 func firstReply(th *bus.Thread) bus.Thread {
@@ -712,7 +698,7 @@ func textOf(r *bus.Thread) string {
 
 // actionOf is the item action th with how the user settled it.
 func actionOf(th *bus.Thread) (Action, error) {
-	a := Action{ID: th.ID, At: th.At, AnsweredAt: th.Ended, Text: th.Body, State: openAction}
+	a := Action{ID: th.ID, At: th.At, AnsweredAt: th.Ended, Text: th.Body, State: openAction, Held: th.Held}
 
 	var carried struct {
 		Command string     `json:"command"`

@@ -150,14 +150,27 @@ func (s *Store) WorkAt(ctx context.Context, id int64) (int64, error) {
 	return versions[0].At, nil
 }
 
-// writtenOutside are the files outside the plan of the newest done code step started before at.
+// writtenOutside are the files outside the plan of the newest done code step started before at, plus those any such
+// step was granted open.
 func writtenOutside(steps []Step, at int64) []string {
-	st := lastDoneCode(slices.DeleteFunc(slices.Clone(steps), func(s Step) bool { return s.Started >= at }))
+	before := slices.DeleteFunc(slices.Clone(steps), func(s Step) bool { return s.Started >= at })
+
+	st := lastDoneCode(before)
 	if st == nil {
 		return nil
 	}
 
-	return contract.PlanOnly(st.Output.Findings)
+	out := contract.PlanOnly(st.Output.Findings)
+
+	for k := range before {
+		for p, g := range before[k].Output.GrantedBy {
+			if before[k].Step == StepCode && before[k].Result == ResDone && g.By == GrantOpen {
+				out = append(out, p)
+			}
+		}
+	}
+
+	return out
 }
 
 func diffVersions[T any](docs []Doc, out []DocVersion, diff func(prev, next *T) []GroomChange) {
@@ -263,8 +276,26 @@ func fixChanges(prev, next []Fix) []GroomChange {
 	return out
 }
 
-func doneWhenChanges(prev, next []string) []GroomChange {
-	return lineChanges(ChangeDoneWhen, prev, next)
+// doneWhenChanges compares a line by its text alone when its earlier or later version has no way of checking.
+func doneWhenChanges(prev, next []DoneLine) []GroomChange {
+	return lineChanges(ChangeDoneWhen, comparedWith(prev, next), comparedWith(next, prev))
+}
+
+// comparedWith are the lines whole, but the text alone where the line, or one of its text in other, has no By.
+func comparedWith(lines, other []DoneLine) []string {
+	out := make([]string, len(lines))
+
+	for k := range lines {
+		l := &lines[k]
+		bare := slices.ContainsFunc(other, func(o DoneLine) bool { return o.Text == l.Text && o.By == "" })
+
+		out[k] = l.String()
+		if bare {
+			out[k] = l.Text
+		}
+	}
+
+	return out
 }
 
 func lineChanges(field string, prev, next []string) []GroomChange {

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 
 import { actKey, withNote, type StepAct } from '../../lib/cards'
 import { controlTip, tipped } from '../../lib/controls'
-import { useAvailable, useBoard } from '../../lib/store'
+import { setPersistent, useAvailable, useBoard, usePersistent } from '../../lib/store'
 import { asCall, Cmd, useAction, type CmdName, type CommandCall } from '../../ui/cmd'
 import { useUnseen } from '../../ui/held'
 
@@ -20,7 +20,13 @@ export function StepNote({
   guard?: boolean // a key opens it: Enter waits as in a question menu, and presses the button of an act with a confirm
   onClose: () => void
 }) {
-  const [note, setNote] = useState('')
+  const draft = 'draft:step:' + actKey(act)
+  const [note, setNote] = usePersistent(draft, '')
+  // Sent or cancelled; Esc keeps the note.
+  const drop = () => {
+    setPersistent(draft, '')
+    onClose()
+  }
   const field = useRef<HTMLInputElement>(null)
   const text = note.trim()
   const call: CommandCall<CmdName> = asCall(act.cmd, withNote(act, text)) ?? { cmd: '' }
@@ -37,7 +43,7 @@ export function StepNote({
       onClose()
     } else if (e.key === 'Enter' && !e.repeat && ready && !busy) {
       if (unseen.held()) return
-      if (!act.confirm) void fire().then(ok => ok && onClose())
+      if (!act.confirm) void fire().then(ok => ok && drop())
       else if (guard) e.currentTarget.parentElement?.querySelector('button')?.click()
     }
   }
@@ -50,6 +56,7 @@ export function StepNote({
       <input
         ref={field}
         value={note}
+        data-unsent={!!text || undefined}
         onChange={e => {
           unseen.seen()
           setNote(e.target.value)
@@ -67,7 +74,7 @@ export function StepNote({
         confirm={act.confirm}
         inert={!ready}
         title={tipped(ready ? undefined : 'Type a reason first', tip)}
-        onDone={ok => ok && onClose()}
+        onDone={ok => ok && drop()}
         onArm={setArmed}
       />
       <Cmd
@@ -75,7 +82,7 @@ export function StepNote({
         icon={<X className="size-3.5" />}
         title="Cancel"
         ariaLabel={`Cancel ${lower(act).split(' ')[0]}`}
-        onPress={onClose}
+        onPress={drop}
         local
       />
       {guard && armed && <p className="basis-full text-12h break-words text-fg">{act.confirm}</p>}

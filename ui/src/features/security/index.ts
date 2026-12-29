@@ -1,14 +1,20 @@
 export {
+  MarkState,
   ProposalActions,
   ProposalCounts,
   ProposalMark,
   ProposalSummary,
-  SettingAdvice,
+  SettingProposal,
   TargetTag,
+  authorLabel,
   boardProposals,
+  isAgreed,
+  isConfigFile,
   isOpen,
   openProposals,
   proposalDiff,
+  reloadKeys,
   targetLabel,
+  waitingKeys,
 } from './proposals'
 export { SecurityChecks, SecurityCount } from './security'

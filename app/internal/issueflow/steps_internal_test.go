@@ -459,21 +459,27 @@ func TestPlanNeedsAgentVerbs(t *testing.T) {
 		kind    tracker.Kind
 		files   []contract.File
 		refused bool
+		noRule  bool
 	}{
-		"unlisted":          {tracker.KindIssue, []contract.File{unlisted}, true},
-		"with the map":      {tracker.KindIssue, []contract.File{unlisted, verbs}, false},
-		"agents only":       {tracker.KindIssue, []contract.File{unlisted, agents}, false},
-		"profiles":          {tracker.KindIssue, []contract.File{unlisted, profiles}, false},
-		"feature test only": {tracker.KindIssue, []contract.File{unlisted, featureTest}, true},
-		"allowed":           {tracker.KindIssue, []contract.File{{Path: prompt, Op: "change", Change: "name `scripts/patrol preview diff`"}}, false},
-		"no command":        {tracker.KindIssue, []contract.File{{Path: prompt, Op: "change", Change: "reword"}}, false},
-		"part":              {tracker.KindPart, []contract.File{unlisted}, false},
+		"unlisted":          {tracker.KindIssue, []contract.File{unlisted}, true, false},
+		"with the map":      {tracker.KindIssue, []contract.File{unlisted, verbs}, false, false},
+		"agents only":       {tracker.KindIssue, []contract.File{unlisted, agents}, false, false},
+		"profiles":          {tracker.KindIssue, []contract.File{unlisted, profiles}, false, false},
+		"feature test only": {tracker.KindIssue, []contract.File{unlisted, featureTest}, true, false},
+		"allowed":           {tracker.KindIssue, []contract.File{{Path: prompt, Op: "change", Change: "name `scripts/patrol preview diff`"}}, false, false},
+		"no command":        {tracker.KindIssue, []contract.File{{Path: prompt, Op: "change", Change: "reword"}}, false, false},
+		"part":              {tracker.KindPart, []contract.File{unlisted}, false, false},
+		"no rule":           {tracker.KindIssue, []contract.File{{Path: prompt, Op: "change", Change: "reword"}}, true, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			r, _, _ := newRunner(t)
 			ctx := t.Context()
+
+			if c.noRule {
+				r.unlistedCalls = nil
+			}
 
 			id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "x"})
 			noErr(t, err)
@@ -499,8 +505,44 @@ func TestPlanNeedsAgentVerbs(t *testing.T) {
 				t.Fatalf("apply %v, lookup %v", err, lookup)
 			}
 
+			if c.noRule {
+				return
+			}
+
 			mustContain(t, "refusal", err.Error(), prompt, "patrol land now", "designer step", featureFiles, agentsFile, profilesFile)
 		})
+	}
+}
+
+func TestPlanRefusesFolderRow(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := t.Context()
+
+	id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "x"})
+	noErr(t, err)
+
+	put(t, filepath.Join(r.Worktree(id), "app", "a.go"), "package app\n")
+
+	apply := func(f contract.File) error {
+		end := &tracker.End{Result: tracker.ResPlan}
+		end.Output.Plan = &tracker.Plan{Cause: "a.go:1", Files: []contract.File{f}, NoTests: "prose"}
+
+		return r.Apply(ctx, &tracker.Step{Item: id, Step: tracker.StepPlan, Role: tracker.RoleArchitect}, tracker.KindIssue, end)
+	}
+
+	for _, f := range []contract.File{
+		{Path: "app", Op: contract.OpDelete, Change: "drop it"},
+		{Path: "b.go", Op: contract.OpRename, To: "app", Change: "move it"},
+	} {
+		if err := apply(f); !errors.Is(err, contract.ErrPlan) || !strings.Contains(err.Error(), `"app"`) {
+			t.Fatalf("%s %s: %v", f.Op, f.Path, err)
+		}
+	}
+
+	for _, f := range []string{"app/a.go", "app/new.go"} {
+		noErr(t, apply(contract.File{Path: f, Op: contract.OpChange, Change: "x"}))
 	}
 }
 

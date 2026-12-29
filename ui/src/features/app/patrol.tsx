@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { Braces, Database, FileCode, ListChecks, PawPrint, RotateCw, ScrollText, Settings } from 'lucide-react'
+import { Braces, Database, ListChecks, PawPrint, RotateCw, ScrollText, Settings } from 'lucide-react'
 import { Suspense, useContext, useState, type ReactNode } from 'react'
 
 import { usePatrolStage } from './stage'
@@ -10,6 +10,7 @@ import {
   Critter,
   CRITTERS_ROUTE,
   DEVKUBE_PREFIX,
+  fileHref,
   Hero,
   HeroBox,
   headIcon,
@@ -91,10 +92,9 @@ export const patrolActions = (b: Board, page: MenuItem[] = []): (Act | false)[] 
     ),
   },
   pageAct('Settings', 'settings', Settings),
-  pageAct('Config', 'config', FileCode),
   { label: 'Open patrol.db', icon: <Database className="size-4" />, cmd: 'db' },
   { label: 'Open log', icon: <ScrollText className="size-4" />, cmd: 'log' },
-  { label: 'Board JSON', icon: <Braces className="size-4" />, href: '/patrol/api/board' },
+  { label: 'Board JSON', icon: <Braces className="size-4" />, href: fileHref('/patrol/api/board') },
   ...page,
   !!b.version && { label: `Build ${b.version}`, info: true },
 ]
@@ -148,7 +148,6 @@ type PatrolPageProps = {
   critters?: ReactNode // the desk's Critters
   plans?: ReactNode // the desk's Plans
   settings?: ReactNode // the desk's Settings
-  config?: ReactNode // the desk's Config
   feature?: (name: string, wide: boolean) => ReactNode // the desk's record of a feature
   list?: (page: ListPage, desk: ListDesk) => ReactNode // a list of the desk's activity
   path?: ReactNode // the columns that stand in place of the desk
@@ -156,7 +155,7 @@ type PatrolPageProps = {
 
 // Lookout's blocks, or in Bridge the desk under the hero.
 export function PatrolPage(props: PatrolPageProps) {
-  const { view, q, setQ, critters, plans, settings, config, feature, list, path } = props
+  const { view, q, setQ, critters, plans, settings, feature, list, path } = props
   const b = useBoard()
   const panel = usePanel()
   const pageMenu = useContext(PageMenuContext)
@@ -182,7 +181,6 @@ export function PatrolPage(props: PatrolPageProps) {
               critters={critters}
               plans={plans}
               settings={settings}
-              config={config}
               feature={feature}
               list={list}
             />

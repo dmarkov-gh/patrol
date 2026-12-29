@@ -152,6 +152,9 @@ const plainText = (n: ReactNode) =>
     .filter(c => typeof c === 'string')
     .join('')
 
+// Markdown escapes the brackets of an IPv6 host, which makes the URL invalid.
+const ipv6Host = (href?: string) => href?.replace(/^(https?:\/\/)%5B([\da-f:]+)%5D/i, '$1[$2]')
+
 // A page link, a `Q<id>` one as a RecordLink; any other link opens in a new tab.
 function MdLink({ children, href, ...p }: ComponentProps<'a'>) {
   const text = plainText(children)
@@ -166,7 +169,7 @@ function MdLink({ children, href, ...p }: ComponentProps<'a'>) {
   return (
     <a
       {...p}
-      href={href}
+      href={ipv6Host(href)}
       target="_blank"
       rel="noopener noreferrer"
       onClick={e => e.stopPropagation()}

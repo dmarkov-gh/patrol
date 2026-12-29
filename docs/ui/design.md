@@ -50,14 +50,27 @@ Each page's own rules live in its file under `docs/ui/pages/`.
   has both columns and a picked record.
 - `arrows-select`: In Bridge the four arrows only select: the nearest thing on that side of the screen, one in line
   first, never a level in or out. With nothing that way the selected one stays and nudges; inside a block ↑↓ first take
-  the nearest control above or below, however far aside. Space opens actions or details and presses nothing, a checkbox too; Enter goes in or presses; Esc goes one level up. A record entered from its list has
+  the nearest control above or below, however far aside. Space opens actions or details and presses nothing, a checkbox too; Enter goes in or presses; Esc goes one level up, ⇧Esc to the root in one press, held by
+  unsent text as leaving by Esc is. A record entered from its list has
   its main action selected, so a second Enter runs it, an outward one after its confirm. An open menu, a text field and
   a file preview keep keys of their own.
+  Exactly one block or element is selected. On a desk the list's levels are root (the column's frame), column block (the
+  tabs, Health, a group), row, one per Enter and Esc; only a page's digit goes straight to a row. A desk opens with its
+  picked row selected and focused.
+- `key-signs`: In Bridge the selected element shows its keys (`KeyCue`), over none of its content and adding no height.
+  Enter that opens beside, as its hint's `beside` says, draws a sign on the right alone; Enter that acts or leaves the
+  page draws the whole frame. A bar under it, clear of the frame, is Space, drawn only where it has actions of its own;
+  a menu opened by Space grows from the bar and folds back into it. An arrow on the pane's edge is `o`. `x` shows beside
+  the Auto / Stop pair and picks ■ first. A refused key paints `--fail`: an arrow the edge on its side, Enter the whole
+  element, Space its bottom; any other key shakes it. Signs draw in on coming into a block; under reduced motion nothing
+  moves and a refusal still paints. Their motion is the exception to `short-motion`: up to 320ms, the spring of
+  Enter with a bounce. A peek, which only tells, has a neutral frame and a tail; a menu an accent frame.
 - `nested-columns`: In Bridge a path of nested lists goes right through columns (`Columns`): Enter opens the row in
   the next one, Esc goes one back. Only nested content goes deeper; a link to another record leaves for its page and adds
   no column. The list and what its picked row opens stand whole, a passed column shrinks to a 2rem spine with its title,
   which returns through several at once, and the last column gets the most room: a third whole one stands beside them
-  only where the last keeps 50rem, or the less it asks for, as a plan's items do. A diff stands alone at full width with only spines beside it. The address holds the
+  only where the last keeps 50rem, or the less it asks for, as a plan's items do. On an agent's tab the file or plan list shares the content's room, so the columns left
+  of it fold as on every other tab. A diff stands alone at full width with only spines beside it. The address holds the
   depth. A content is entered at its main action, else at its top, and Esc from the next column returns to the control
   that opened it. The move slides in under 200ms, not at all under reduced motion. One overlay at a time stands over the
   columns. The paths from Patrol to an agent's content, from a feature to a job's run, from a task to a part's diff and
@@ -106,7 +119,8 @@ Each page's own rules live in its file under `docs/ui/pages/`.
   bulk action acts only on the rows shown. One section name means one item set on a page.
 - `state-persistence`: Two kinds of state. A layout choice the user makes on purpose (a tab, a filter, a query, a mode)
   keeps across visits. Every Section starts collapsed in Lookout and Bridge alike, the user's toggle kept in page
-  memory only. A reading expansion
+  memory only; an issue record's text and `Done when` are no Sections and are always open, a long text behind
+  `Show all`. A reading expansion
   (`Show more N`, `Show all`, an unfolded text, an expanded row) resets when the page is left; an anchor behind one opens
   it. History Back and Forward restore each entry's scroll and layout choices; a fresh navigation starts at the top.
   A desk keeps its view, its grouping and its record tab across visits, and all desks share one folded hero. Its picked
@@ -115,6 +129,8 @@ Each page's own rules live in its file under `docs/ui/pages/`.
   footer, just enough to show it. Its rows do not fade again: only a row that arrives on a drawn desk fades.
   Columns keep the picked row and the scroll of each for the last 50 history entries, over a reload too, and the desk
   they were opened from opens on the row that leads into them.
+  A form or reply field with unsent text holds keyboard navigation with a refusal that asks to send or cancel it first,
+  and an open New issue or New chat form reopens after a reload.
 - `no-conversation-page`: No conversation pages: a crew member opens its card, which links the session's tab and the
   page it sits on (its task, issue, review or area). Elsewhere a session with a tab opens it; one without opens its page
   and is inert when it has none. A subagent or shell critter leads where its parent does. A clickable critter waves on
@@ -191,6 +207,12 @@ Each page's own rules live in its file under `docs/ui/pages/`.
 ## Controls
 
 - `control-on-block`: A control sits on the block it changes; nothing overlays a hero's scene actors.
+- `form-keys`: In Bridge the forms that start or file something (New chat, New issue, a `ChatLaunch` popover) take their
+  keys from `FormKeys` alone: ↑↓ and Tab walk the rows, ←→ choose in one, Enter sends from the text, a choice or the
+  send button and presses any other control, ⇧⏎ breaks the line, ⌘⏎ sends from anywhere, Esc closes. Controls of one
+  kind side by side are one row (Cancel and Start, entered at Start; the kind buttons and the list of other kinds). The
+  line under the form names the keys, one with no use in it left out. The choices stand in the form, never in a popover
+  of it.
 - `more-menu`: A `⋯` beside buttons shows only when it holds an action beyond them, and lists every button first with
   the same icon and label; one action list builds both. A hero's `⋯` always shows; a row on a read-only step or run has
   none. The Ellipsis glyph is only for the more-menu.
@@ -215,7 +237,8 @@ Each page's own rules live in its file under `docs/ui/pages/`.
   below its target's visible box, flips above at the viewport edge, hides while the target's menu is open, and shows
   only text the target does not show in full, never where a click goes; markdown is stripped and a cut excerpt ends at a
   word boundary. A one-line list row's tip opens beside the row, when there is room, so it covers no other row. A tip
-  adding body to a title separates them with a blank line, and every surface showing one item gives it the same tip. A truncating title or act line carries its full text in `title`, and a row's tip starts with it. An
+  adding body to a title separates them with a blank line, and every surface showing one item gives it the same tip. A truncating title or act line carries its full text in `title`, and a row's tip starts with it. The
+  picked desk row, whose record is open beside it, has no tip; its record head carries the full name. An
   icon-only button has a `title` and `aria-label`; a state dot that is a row's only cue carries its state in `title`.
   Tips, menus and the palette share one overlay surface; tips and menus share the pop entrance.
 - `move-order`: The same your-move items keep one order on every surface; a menu listing them aligns its icon with the

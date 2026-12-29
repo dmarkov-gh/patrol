@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,6 +136,8 @@ func (r *Runner) logIdle(ctx context.Context, all []tracker.Item) {
 		}
 
 		idle[i.ID] = true
+		r.tellStall(ctx, i)
+
 		why, ran := r.idleReason(ctx, i), ""
 
 		if w, ok := r.works[i.ID]; ok && why == flow.ReasonOutsideTick {
@@ -149,6 +152,42 @@ func (r *Runner) logIdle(ctx context.Context, all []tracker.Item) {
 	}
 
 	maps.DeleteFunc(r.idleSaid, func(id int64, _ string) bool { return !idle[id] })
+}
+
+// tellStall tells the steward of the issue's stall once.
+func (r *Runner) tellStall(ctx context.Context, i *tracker.Item) {
+	if r.holds(ctx, i) {
+		return
+	}
+
+	err := func() error {
+		steps, err := r.t.Steps(ctx, i.ID, 0)
+		if err != nil {
+			return err
+		}
+
+		now := r.now()
+
+		s, err := r.t.Stalled(ctx, i, steps, now)
+		if err != nil || s == nil {
+			return err
+		}
+
+		since := strconv.FormatInt(s.Since, 10)
+
+		if told, terr := r.t.Noticed(ctx, tracker.NoticeStalled, i.ID, since); terr != nil || told {
+			return terr
+		}
+
+		// Sent before it is noted: a kill between repeats the message rather than loses it.
+		r.Tell(ctx, i, fmt.Sprintf("#%d stalled %d min with no step: %s",
+			i.ID, int(now.Sub(time.Unix(s.Since, 0)).Minutes()), s.Reason))
+
+		return r.t.SetNotice(ctx, tracker.NoticeStalled, i.ID, since)
+	}()
+	if err != nil {
+		r.errorf(ctx, "runner-tick", err, "runner: stall of #%d: %v", i.ID, err)
+	}
 }
 
 // sayQuickWait says what a quick round starting over quickLate after the last step waited for.

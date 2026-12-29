@@ -169,6 +169,47 @@ describe('JobRuns', () => {
     expect(getJobRuns).not.toHaveBeenCalled()
   })
 
+  it('retries a failed Show more with the older page, not the newest', async () => {
+    getJobRuns.mockResolvedValueOnce(page([9, 8], 3)).mockRejectedValueOnce(new Error('503 down'))
+    render(<JobRuns job="keeper/check" defaultOpen />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Show more 1' }))
+
+    getJobRuns.mockResolvedValueOnce(page([7], 3))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+
+    await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(3))
+    expect(getJobRuns).toHaveBeenLastCalledWith('keeper/check', 8)
+  })
+
+  it.each([
+    ['first read', 0],
+    ['Show more', 8],
+  ])('shows the read on Retry of a failed %s, reads once and shows the same error again', async (_, before) => {
+    if (before) getJobRuns.mockResolvedValueOnce(page([9, 8], 3))
+    getJobRuns.mockRejectedValueOnce(new Error('503 down'))
+    render(<JobRuns job="keeper/check" defaultOpen />)
+    if (before) fireEvent.click(await screen.findByRole('button', { name: 'Show more 1' }))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    const calls = getJobRuns.mock.calls.length
+    let fail = (_: Error) => {}
+    getJobRuns.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+
+    retry.focus()
+    fireEvent.click(retry)
+    fireEvent.click(retry)
+
+    expect(screen.getByRole('status')).toBeTruthy()
+    expect(retry.getAttribute('aria-busy')).toBe('true')
+    expect(document.activeElement).toBe(retry)
+    expect(getJobRuns).toHaveBeenCalledTimes(calls + 1)
+    expect(getJobRuns.mock.calls.at(-1)?.[1]).toBe(before)
+
+    await act(async () => fail(new Error('503 down')))
+
+    expect(screen.getByRole('alert').textContent).toContain('503 down')
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
   it('keeps the read pages when a new run ends', async () => {
     getJobRuns.mockResolvedValueOnce(page([9, 8], 4)).mockResolvedValueOnce(page([7, 6], 4))
     const { result, rerender } = renderHook(({ stamp }) => useJobRuns('keeper/check', { stamp }), {

@@ -60,6 +60,7 @@ type StoredAsk struct {
 	// Options are a decision ask's answers and Pick the key of the one the agent recommends.
 	Options []AskOption `json:"options,omitempty"`
 	Pick    string      `json:"pick,omitempty"`
+	Held    bool        `json:"held,omitempty"` // not shown to the user until the flow holds on its bind
 }
 
 // askPayload is what an ask's action carries in its payload.
@@ -228,15 +229,20 @@ func closeReplaced(ctx context.Context, tx *sql.Tx, at int64, agent string, id i
 }
 
 // AddItemAsk keeps an ask the issue's flow waits for at a.Bind, filed as the steward; a bind the flow lacks, or an ask
-// the issue has open already, is refused, and so is a shell command in the text of one not Approval.
+// the issue has open already, is refused, and so is a shell command in the text of one not Approval. One bound before a
+// step is held from the user until ArmBound, an Approval not.
 func (r *Runs) AddItemAsk(ctx context.Context, item, run int64, a *tracker.StepAsk) (int64, error) {
 	if err := needsDir(ctx, r.DB, tracker.RoleSteward, item, a.Command, a.Dir); err != nil {
 		return 0, err
 	}
 
 	hold := askHold{work: r.Work, rule: contract.CheckAskText}
-	if a.Approval {
+
+	switch {
+	case a.Approval:
 		hold.rule = nil
+	case strings.HasPrefix(a.Bind, tracker.BindBefore):
+		hold.notBefore = bus.Unbound
 	}
 
 	return addItemAsk(ctx, r.DB, r.Now().Unix(), item, run, a, "", r.CheckCommand, hold)
@@ -494,7 +500,7 @@ func (r *Runs) asks(ctx context.Context, f bus.ActionFilter) ([]StoredAsk, error
 
 		s := StoredAsk{ID: a.ID, Agent: a.Sender, Run: a.Run, Item: a.Item, Bind: a.Bind, At: a.At, Text: a.Body,
 			Command: a.Command, Dir: a.Dir, Tried: a.Tried, State: a.State, Answer: a.Answer, AnsweredAt: a.AnsweredAt,
-			URL: a.URL, Shots: a.Shots}
+			URL: a.URL, Shots: a.Shots, Held: a.Held}
 		s.setOptions(a.Question)
 
 		out = append(out, s)

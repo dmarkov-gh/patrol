@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,7 +18,6 @@ import (
 
 	"patrol/internal/awake"
 	"patrol/internal/checkout"
-	"patrol/internal/cmux"
 	"patrol/internal/contract"
 	"patrol/internal/engine"
 	"patrol/internal/flow"
@@ -30,6 +28,7 @@ import (
 	"patrol/internal/proposal"
 	"patrol/internal/queue"
 	"patrol/internal/reviewflow"
+	"patrol/internal/roles"
 	"patrol/internal/supervise"
 	"patrol/internal/tracker"
 )
@@ -46,8 +45,10 @@ type Config struct {
 	Pulls    Pulls
 	// Proposals are the files the issue's coder proposed; nil: none.
 	Proposals Proposals
-	Part      partflow.Deps
-	Review    reviewflow.Deps
+	// Figures lists the Health figures with their values for a groom; nil: none.
+	Figures func(ctx context.Context) (string, error)
+	Part    partflow.Deps
+	Review  reviewflow.Deps
 	// PageFormat is the designer's line naming main's page, ADDR for host:port; "": a review prompt says nothing of it.
 	PageFormat string
 	// Tunables are the config values of the runner's waits and caps; a zero field takes its default.
@@ -61,7 +62,12 @@ type Config struct {
 	// StepLimits are engine.Config.StepLimits.
 	StepLimits map[tracker.Kind]map[string]int
 	Levels     *queue.Config // the issues section: levels and the steps' limits; nil: queue.Default
-	Protected  []string      // security.gate.protected names a lane proposal may also hold
+	// LayoutRules are the rules of LayoutRules() whose breaches a sweep finds go to the coder; none: all are only noted.
+	LayoutRules []string
+	// LaneHeld says a lane proposal may hold rel; nil: none but tracker.WorkerBrief.
+	LaneHeld func(rel string) bool
+	// UnlistedCalls are gate.UnlistedCalls; nil: a plan without a grants file is refused.
+	UnlistedCalls func(tb *roles.Table, file, text string) (role string, calls [][]string)
 	// Awake keeps the Mac awake while patrol works a step itself; nil: one over awake.Hold.
 	Awake *awake.Keeper
 }
@@ -86,13 +92,20 @@ type Runner struct {
 	review   *reviewflow.Flow
 
 	idleSaid   map[int64]string   // the step and reason last logged per idle issue; under mu
+	parked     map[int64]string   // landed issues holding since their last full pass, by reason; under mu
 	works      map[int64]laneWork // the named work each issue's lane does outside the tick; under mu
 	paused     map[int64]pauses   // under mu
 	pageFormat string
 	tun        *Tunables
 	proposals  Proposals
+	figures    func(ctx context.Context) (string, error)
 	ownTimeout time.Duration // tests only: bounds a make or checks step without the stale-step sweep
-	protected  []string
+
+	layoutRules []string // Config.LayoutRules
+	// Config's funcs of the same names.
+	laneHeld      func(rel string) bool
+	unlistedCalls func(tb *roles.Table, file, text string) (string, [][]string)
+
 	checks     *checks.Checks
 	land       *land.Land
 	judgeWaits deputyWaits
@@ -128,9 +141,9 @@ type Runner struct {
 	sweeps      map[int64]sweepResult   // each issue's sweep run on that build, for its next design step; under toldMu
 	building    map[int64]*previewRun   // each issue's running preview build, outside the tick; under toldMu
 	preparing   map[int64]*lanePrep     // each issue's running lane module run, outside the tick; under toldMu
-	replaying   map[int64]bool          // issues whose gate replay runs outside the tick; under toldMu
-	// replayDelays is when each issue's interrupted or unstored gate replay may run again; under toldMu.
-	replayDelays map[int64]landDelay
+	live        livePages               // the live pages; under toldMu
+	replays     asides                  // the gate replays; under toldMu
+	configRuns  asides                  // the worktree builds asked whether they accept config.yml; under toldMu
 	// previewDelays is when each issue's failed preview may be tried again; under toldMu.
 	previewDelays map[int64]previewDelay
 	takeDelays    map[int64]landDelay // when an issue's failed take may run again; under toldMu
@@ -183,14 +196,13 @@ func Build(p *paths.Paths, t *tracker.Store, s Sessions, c *Config) *Runner {
 		pageFormat: c.PageFormat, tun: sh.Tunables,
 		told: sh.Told, flagged: sh.Flagged, orphaned: sh.Orphaned, dirtyTold: sh.DirtyTold,
 		described: sh.Described, inflight: sh.Inflight,
-		idleSaid: map[int64]string{}, works: map[int64]laneWork{}, paused: map[int64]pauses{},
-		proposals: c.Proposals,
-		protected: c.Protected,
-		landing:   map[int64]bool{}, preparing: map[int64]*lanePrep{}, unseated: map[int64]bool{},
+		idleSaid: map[int64]string{}, parked: map[int64]string{}, works: map[int64]laneWork{}, paused: map[int64]pauses{},
+		proposals: c.Proposals, figures: c.Figures, layoutRules: c.LayoutRules,
+		laneHeld: c.LaneHeld, unlistedCalls: c.UnlistedCalls,
+		landing: map[int64]bool{}, preparing: map[int64]*lanePrep{}, unseated: map[int64]bool{},
 		moving: map[int64]bool{}, refreshed: map[int64]string{},
-		same: map[sameKey]int64{}, building: map[int64]*previewRun{}, replaying: map[int64]bool{},
-		replayDelays: map[int64]landDelay{},
-		prebuilt:     map[int64]builtAt{}, served: map[int64]servedPreview{},
+		same: map[sameKey]int64{}, building: map[int64]*previewRun{}, replays: newAsides(), configRuns: newAsides(),
+		prebuilt: map[int64]builtAt{}, served: map[int64]servedPreview{},
 		sweeps: map[int64]sweepResult{}, lanes: map[int64]laneRead{},
 		reads: map[int64]*laneReading{}, readEnds: map[int64]*laneReading{}, laneGen: map[int64]uint64{}, readErrs: map[int64]bool{},
 		landWait:  map[int64]bool{},
@@ -234,36 +246,6 @@ func (r *Runner) SetRunning(v *engine.Running) {
 	r.wake()
 }
 
-const keyBuildFailed = "runner-build-failed"
-
-// ReloadFailed sends each landed breakage the running patrol lacks back to work with reason; the flow then hands it to
-// the steward.
-func (r *Runner) ReloadFailed(ctx context.Context, reason string) {
-	if r.t == nil {
-		return
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	landed, err := r.t.List(ctx, tracker.Filter{Kinds: []tracker.Kind{tracker.KindIssue}, States: []tracker.State{tracker.StateLanded}})
-	if err != nil {
-		r.errorf(ctx, keyBuildFailed, err, "steward: failed reload: %v", err)
-
-		return
-	}
-
-	moved := false
-
-	for k := range landed {
-		moved = r.failBuild(ctx, &landed[k], reason) || moved
-	}
-
-	if moved {
-		r.wake()
-	}
-}
-
 // Take puts a groomed or waiting issue, or a new part, to work in its checkout; the issue holds no slot until a step.
 func (r *Runner) Take(ctx context.Context, i *tracker.Item) error {
 	if i.Kind == tracker.KindPart {
@@ -291,79 +273,6 @@ func (r *Runner) Take(ctx context.Context, i *tracker.Item) error {
 
 	return nil
 }
-
-// pool is one tick's issue slots, issues.parallel of them.
-type pool struct {
-	limit, used int
-	ids         []int64          // the issues holding a slot
-	out         []int64          // the issues in work holding none
-	waits       int              // the issue steps that wait for a slot this tick
-	reserved    []int64          // the issues whose pending reads ahead in the queue each keep a free slot
-	stepping    map[int64]string // the step open of each item with one as the tick began
-	takers      []int64          // the issues that take a slot ahead of the queue this tick, started ones included
-	started     []int64          // the slot waiters the user started, which take the next slot ahead of the queue
-}
-
-// takerWaits says a taker holds no slot: no other issue takes a free one.
-func (p *pool) takerWaits() bool {
-	return slices.ContainsFunc(p.takers, func(id int64) bool { return !p.holds(id) })
-}
-
-// firstWaits says a taker or a started slot waiter waits for a slot.
-func (p *pool) firstWaits() bool { return p.takerWaits() || len(p.started) > 0 }
-
-// goesFirst says id may take a free slot while firstWaits.
-func (p *pool) goesFirst(id int64) bool {
-	return slices.Contains(p.takers, id) || slices.Contains(p.started, id)
-}
-
-// waitingTakers are the takers that hold no slot.
-func (p *pool) waitingTakers() []int64 {
-	return slices.DeleteFunc(slices.Clone(p.takers), p.holds)
-}
-
-// keptFor names the issues the free slots are kept from id for, nil when id may take one.
-func (p *pool) keptFor(id int64) []int64 {
-	switch {
-	case p.free() == 0:
-		return nil
-	case p.firstWaits() && !p.goesFirst(id):
-		return p.waitingTakers()
-	case p.free() <= len(p.reserved):
-		return p.reserved
-	}
-
-	return nil
-}
-
-// take seats id while a slot is free.
-func (p *pool) take(id int64) bool {
-	if p.free() == 0 {
-		return false
-	}
-
-	p.used++
-	p.ids = append(p.ids, id)
-
-	return true
-}
-
-func (p *pool) free() int { return max(p.limit-p.used, 0) }
-
-func (p *pool) holds(id int64) bool { return slices.Contains(p.ids, id) }
-
-func (p *pool) release(id int64) {
-	if k := slices.Index(p.ids, id); k >= 0 {
-		p.ids = slices.Delete(p.ids, k, k+1)
-		p.used--
-	}
-}
-
-// open says the pool has a free slot and no issue step waits for one.
-func (p *pool) open() bool { return p.free() > 0 && p.waits == 0 }
-
-// takes says a take may seat an issue: the pool is open, or a taker waits and a slot is free.
-func (p *pool) takes() bool { return p.open() || p.firstWaits() && p.free() > 0 }
 
 // Input is what the flow reads of an issue now.
 func (r *Runner) Input(ctx context.Context, i *tracker.Item) (*flow.Input, error) {
@@ -616,8 +525,8 @@ func restoreProposed(ctx context.Context, wt string, p *proposal.Proposal) error
 	return restorePath(ctx, wt, p.Path)
 }
 
-// Unplanned are the files of files that neither the item's plans of the attempt, else its groom, nor the generated,
-// lock and test rules cover, and the step that can plan them: plan when the shape plans, else groom.
+// Unplanned are the files of files that neither tracker.PlannedPaths of the attempt nor the generated,
+// lock and test rules cover (an issue's: only the protected or risky ones), and the step that can plan them.
 func (r *Runner) Unplanned(ctx context.Context, id int64, files []string) (unplanned []string, step string, err error) {
 	i, err := r.t.Get(ctx, id)
 	if err != nil {
@@ -632,7 +541,9 @@ func (r *Runner) Unplanned(ctx context.Context, id int64, files []string) (unpla
 	outside := contract.Outside(files, tracker.PlannedPaths(steps, i.Files),
 		contract.Generated(os.DirFS(r.checkout(i.Kind).Dir(&i))), tracker.Extendable)
 	for k := range outside {
-		unplanned = append(unplanned, outside[k].Path)
+		if i.Kind != tracker.KindIssue || !tracker.Extendable(outside[k].Path) {
+			unplanned = append(unplanned, outside[k].Path)
+		}
 	}
 
 	step = tracker.StepGroom
@@ -699,7 +610,7 @@ func cardText(g *tracker.Groom) string {
 		tests = append(tests, t.Name+": "+t.Covers)
 	}
 
-	writeList(&b, "done_when", g.DoneWhen)
+	writeList(&b, "done_when", tracker.DoneStrings(g.DoneWhen))
 	writeList(&b, "fix", fixes)
 	writeList(&b, "tests", tests)
 	writeList(&b, "not_doing", g.NotDoing)
@@ -790,14 +701,16 @@ func (r *Runner) AskWaits() map[int64]string {
 	return maps.Clone(r.askWait)
 }
 
-// PreviewBuilds is the step each issue's running preview build is for.
+// PreviewBuilds is the step each issue's running preview build is for, one beside a review left out.
 func (r *Runner) PreviewBuilds() map[int64]string {
 	r.toldMu.Lock()
 	defer r.toldMu.Unlock()
 
 	out := make(map[int64]string, len(r.building))
 	for id, b := range r.building {
-		out[id] = b.step
+		if !b.beside {
+			out[id] = b.step
+		}
 	}
 
 	return out
@@ -925,111 +838,6 @@ func (r *Runner) inputWith(ctx context.Context, i *tracker.Item, tree func(conte
 	return r.InputWith(ctx, i, r.issueFacts, tree)
 }
 
-// takeOrAway takes the item with its checkout created outside mu; fail handles an error.
-func (r *Runner) takeOrAway(ctx context.Context, i *tracker.Item, fail func(context.Context, error)) {
-	if i.Kind != tracker.KindIssue {
-		r.TakeOrAway(ctx, i, fail)
-
-		return
-	}
-
-	if r.FlightsHeld() || r.Taken(i.ID) {
-		return
-	}
-
-	laneKept := r.laneKept(i.ID)
-	r.unseat(i.ID)
-	r.TakeAway(ctx, i, func(ctx context.Context, i *tracker.Item) error {
-		ctx, cancel := r.bounded(ctx)
-		defer cancel()
-
-		return r.moveOut(ctx, i, laneKept)
-	}, fail)
-}
-
-// laneKept says the issue's worktree is there before a take: create replaces a missing one with one that lacks the edits.
-func (r *Runner) laneKept(id int64) bool {
-	_, err := os.Stat(filepath.Join(r.Worktree(id), ".git"))
-
-	return err == nil
-}
-
-// takeIssue takes the next issue: a started slot waiter, a started groomed one, a waiting taker, then as the intake
-// goes, a groomed non-taker only while the pool is open. Each is taken only into a free slot, which it holds at once.
-func (r *Runner) takeIssue(ctx context.Context, list []tracker.Item, issues *pool, leaderHold bool) int64 {
-	free := issues.takes()
-	room := func(id int64) bool { return r.hasSlotFor(id, issues) }
-
-	var took int64
-
-	started := r.startedGroomed(list, room)
-
-	switch {
-	case len(issues.started) > 0:
-		took = r.takeStarted(ctx, list, issues, free && !leaderHold)
-	case started != nil:
-		took = r.takeStartedGroomed(ctx, started, !leaderHold)
-	case r.Paused(ctx, tracker.KindIssue):
-		took = r.takePaused(ctx, list, free, leaderHold)
-	case !leaderHold:
-		took = r.takeIssueNext(ctx, list, free, func(id int64) bool {
-			return room(id) && (issues.open() || slices.Contains(issues.takers, id))
-		}, issues.waitingTakers())
-	}
-
-	r.seatTaken(issues, took)
-
-	return took
-}
-
-// seatTaken seats a taken issue in the free slot it was taken into.
-func (r *Runner) seatTaken(issues *pool, id int64) {
-	if id != 0 && issues.take(id) {
-		r.seated(id)
-	}
-}
-
-// takeStarted resumes the first slot waiter the user started, past the intake and the steward's pick, while may.
-func (r *Runner) takeStarted(ctx context.Context, list []tracker.Item, issues *pool, may bool) int64 {
-	if !may {
-		return 0
-	}
-
-	return r.resumeSlotWaiter(ctx, list, func(i *tracker.Item) bool { return slices.Contains(issues.started, i.ID) })
-}
-
-// startedGroomed is the first groomed issue in level order the user started, the intake may take and room admits, nil
-// for none.
-func (r *Runner) startedGroomed(list []tracker.Item, room func(id int64) bool) *tracker.Item {
-	sorted := slices.SortedStableFunc(slices.Values(list), r.levelOrder(list))
-	for k := range sorted {
-		if i := &sorted[k]; i.Kind == tracker.KindIssue && i.Run == tracker.RunStart && r.intakeMay(i) && room(i.ID) &&
-			!r.takeDelayed(i) {
-			return i
-		}
-	}
-
-	return nil
-}
-
-// takeStartedGroomed takes the started groomed issue past the intake while may.
-func (r *Runner) takeStartedGroomed(ctx context.Context, i *tracker.Item, may bool) int64 {
-	if !may || !r.takeOne(ctx, i) {
-		return 0
-	}
-
-	return i.ID
-}
-
-// takePaused resumes a startable slot waiter while the issue intake is paused.
-func (r *Runner) takePaused(ctx context.Context, list []tracker.Item, free, leaderHold bool) int64 {
-	if !free || leaderHold {
-		return 0
-	}
-
-	return r.resumeSlotWaiter(ctx, list, func(i *tracker.Item) bool { return r.startableWaiter(ctx, i) })
-}
-
 // noFlight refuses an item whose patrol-run step (a ship, post or make) is open: no session ends it.
 func (r *Runner) noFlight(ctx context.Context, id int64) error {
 	open, err := r.t.OpenSteps(ctx)
@@ -1060,6 +868,11 @@ func (r *Runner) treeFrom(ctx context.Context, in *flow.Input, read func(context
 	}
 
 	gateReplayOf(in)
+
+	if err := r.configCardOf(ctx, in); err != nil {
+		return err
+	}
+
 	r.readApproved(ctx, in)
 
 	return nil
@@ -1416,9 +1229,6 @@ func (r *Runner) claimReleased(ctx context.Context, id int64, steps []tracker.St
 	return slices.ContainsFunc(asks, func(a tracker.Ask) bool { return a.Step >= newest }), nil
 }
 
-// previewBuildTimeout is the default of issues.preview_build_timeout: it bounds a preview's UI and Go build outside the tick.
-const previewBuildTimeout = 5 * time.Minute
-
 // advanceUnlessRead is advanceOne, or keepWaits while the issue's lane is read outside the tick; an issue that moved
 // drops the tick's step holders.
 func (r *Runner) advanceUnlessRead(ctx context.Context, i *tracker.Item, free bool) string {
@@ -1484,195 +1294,6 @@ func (r *Runner) storeLandWaits(ctx context.Context, waits map[int64]bool) {
 
 	// a clone: prepAway adds to r.landWait between ticks
 	r.landKept, r.landWrote = maps.Clone(waits), true
-}
-
-// resumedInTurn resumes the slot waiter id at its turn into a free slot; list and snapshot show it working, taken once.
-func (r *Runner) resumedInTurn(
-	ctx context.Context, list, snapshot []tracker.Item, id int64, issues *pool, leaderHold bool,
-) bool {
-	is := func(i tracker.Item) bool { return i.ID == id }
-
-	i := &list[slices.IndexFunc(list, is)]
-	if leaderHold || !slotWaiter(i) || !r.hasSlotFor(id, issues) || issues.free() <= len(issues.reserved) ||
-		!r.startableWaiter(ctx, i) || !r.breakageAdmits(i) {
-		return false
-	}
-
-	ictx, cancel := r.bounded(ctx)
-	defer cancel()
-
-	if !r.takeOne(ictx, i) {
-		return false
-	}
-
-	r.seatTaken(issues, id)
-	issues.started = slices.DeleteFunc(issues.started, func(s int64) bool { return s == id })
-	r.tickHolds = nil
-
-	for _, l := range [][]tracker.Item{list, snapshot} {
-		if n := slices.IndexFunc(l, is); n >= 0 {
-			l[n].State, l[n].Waiting = tracker.StateWorking, tracker.Waiting{}
-		}
-	}
-
-	return true
-}
-
-// hasSlotFor says issues are ready and a slot is free that id may take.
-func (r *Runner) hasSlotFor(id int64, issues *pool) bool {
-	return r.isReady(tracker.KindIssue) && issues.free() > 0 && (!issues.firstWaits() || issues.goesFirst(id))
-}
-
-// seatBusy seats in p the issues in a step that takes a slot or in git work outside the tick, puts the other issues in
-// work in p.out and returns the idle ones that keep their slot, the last tick's holders first, then in list's order.
-func (r *Runner) seatBusy(p *pool, list []tracker.Item, open []tracker.Step) (idle []int64) {
-	working := r.workingOf(list, open)
-
-	for k := range list {
-		i := &list[k]
-		if i.Kind != tracker.KindIssue {
-			continue
-		}
-
-		switch held, keeps := r.seatOf(i, slices.Contains(working, i.ID), p.stepping[i.ID]); {
-		case held:
-			p.ids = append(p.ids, i.ID)
-		case keeps:
-			idle = append(idle, i.ID)
-		case i.State == tracker.StateWorking:
-			p.out = append(p.out, i.ID)
-		}
-	}
-
-	r.seatIntake(p, list, open)
-
-	r.toldMu.Lock()
-	incumbent := slices.Clone(r.Holders)
-	r.toldMu.Unlock()
-
-	slices.SortStableFunc(idle, func(a, b int64) int {
-		return cmp.Compare(btoi(!slices.Contains(incumbent, a)), btoi(!slices.Contains(incumbent, b)))
-	})
-
-	return idle
-}
-
-// seatOf says the issue holds a slot as the tick begins, being taken, its open step taking one or its git work running, or, idle,
-// keeps one between steps; working says workingOf names it. One whose checks run outside the shared slots does neither.
-func (r *Runner) seatOf(i *tracker.Item, working bool, step string) (held, keeps bool) {
-	if r.land.RunsChecks(i.ID) || r.land.Rider(i.ID) {
-		return false, false
-	}
-
-	held = r.Taken(i.ID) || i.State == tracker.StateWorking && r.inflight[i.ID] && !r.landing[i.ID] ||
-		working && step != "" && r.lvl().TakesSlot(step)
-
-	return held, !held && working && step == ""
-}
-
-// seatIntake seats in p the new issues of list in a triage or groom that takes a slot.
-func (r *Runner) seatIntake(p *pool, list []tracker.Item, open []tracker.Step) {
-	for k := range open {
-		s := &open[k]
-		if intakeStep(s) && r.lvl().TakesSlot(s.Step) && !p.holds(s.Item) &&
-			slices.ContainsFunc(list, func(i tracker.Item) bool { return i.ID == s.Item }) {
-			p.ids = append(p.ids, s.Item)
-		}
-	}
-}
-
-// seatMove books the issue's move on the pool, own: it held its slot as the tick began. A launch off the pool takes a
-// slot; a checks-limit wait alone takes a working issue one; an idle land-path holder's other move frees its own.
-func (r *Runner) seatMove(i *tracker.Item, kind string, own bool, issues *pool) {
-	switch {
-	case kind == flow.Launch && r.Slotless[i.ID]:
-	case kind == flow.Launch && !own:
-		issues.take(i.ID)
-		r.seated(i.ID)
-	case kind == engine.WaitSlot && r.waitsForChecksLimitOnly(i.ID):
-		r.seatChecksWait(i, own, issues)
-	case kind == engine.WaitSlot, kind == waitRead && !own: // a read off the pool may end in a wait: no take passes it
-		issues.waits++
-
-		if !own && r.reservesSlot(i.ID) {
-			issues.reserved = append(issues.reserved, i.ID)
-		}
-	case kind == waitRead:
-	case own && kind != flow.Launch && issues.stepping[i.ID] == "" && r.land.OnPath(i.ID):
-		issues.release(i.ID)
-		r.unseat(i.ID)
-	}
-}
-
-// seatChecksWait is seatMove for an issue that waits for the checks limit alone.
-func (r *Runner) seatChecksWait(i *tracker.Item, own bool, issues *pool) {
-	switch {
-	case r.land.OnPath(i.ID) && r.lvl().StepLimit(queue.StepLand) > 0:
-		if own && issues.stepping[i.ID] == "" {
-			issues.release(i.ID)
-			r.unseat(i.ID)
-		}
-	case !own && i.State == tracker.StateWorking && len(issues.keptFor(i.ID)) == 0 && issues.take(i.ID):
-		r.seated(i.ID)
-	}
-}
-
-// issuePool is the tick's issue pool; while issues are not ready, the busy count and holders hold kept.
-func (r *Runner) issuePool(ctx context.Context, list []tracker.Item, hold map[tracker.Kind]int, held []int64) *pool {
-	if busy, kept := hold[tracker.KindIssue]; kept {
-		return &pool{limit: r.limit(tracker.KindIssue), used: busy, ids: slices.Clone(held)}
-	}
-
-	p := r.slotHolders(ctx, list)
-
-	for _, id := range p.out {
-		r.unseat(id)
-	}
-
-	return p
-}
-
-// seatFree says whether the issue held its slot as the tick began and whether its step may start: in that slot or a
-// free one of the pool.
-func (r *Runner) seatFree(i *tracker.Item, issues *pool) (own, free bool) {
-	own = issues.holds(i.ID)
-
-	return own, own || issues.free() > 0 && len(issues.keptFor(i.ID)) == 0
-}
-
-// slotHolders is the issue pool: running steps that take a slot and git work outside the tick first, then the idle
-// issues in work, the last tick's holders first, while slots last; out holds the rest of the issues in work.
-func (r *Runner) slotHolders(ctx context.Context, list []tracker.Item) *pool {
-	p := &pool{limit: r.limit(tracker.KindIssue), stepping: map[int64]string{}}
-
-	open, err := r.t.OpenSteps(ctx)
-	if err != nil {
-		r.errorf(ctx, "runner-tick", err, "runner: %v", err)
-
-		p.used = p.limit
-
-		return p
-	}
-
-	for k := range open {
-		p.stepping[open[k].Item] = open[k].Step
-	}
-
-	idle := r.seatBusy(p, list, open)
-	p.used = len(p.ids)
-
-	for _, id := range idle {
-		if !p.take(id) {
-			p.out = append(p.out, id)
-		}
-	}
-
-	return p
-}
-
-// issuesInWork counts the busy slots of the issue pool.
-func (r *Runner) issuesInWork(ctx context.Context, list []tracker.Item) int {
-	return r.slotHolders(ctx, list).used
 }
 
 // advanceOne moves the issue within its budget, records a failure on its feed and returns the kind of the move.
@@ -1956,29 +1577,6 @@ func (r *Runner) advance(ctx context.Context, i *tracker.Item, free bool) (strin
 	return r.advanceOnce(ctx, i, free, true)
 }
 
-// advanceOnce is advance without the hold; again is false for the move that follows an accept.
-func (r *Runner) advanceOnce(ctx context.Context, i *tracker.Item, free, again bool) (string, error) {
-	in, f, err := r.decide(ctx, i, free)
-	if err != nil || f.Move.Kind == waitRead {
-		return f.Move.Kind, err
-	}
-
-	delete(r.leadWaits, i.ID)
-	delete(r.checksPrep, i.ID)
-
-	err = r.applyDecision(ctx, in, &f)
-	if err != nil {
-		return "", err
-	}
-
-	kind, err := r.move(ctx, in, &f, free, again)
-	if err == nil && f.Move.Kind != flow.Accept {
-		r.storeDecision(ctx, i, &f)
-	}
-
-	return kind, err
-}
-
 // move carries out the move of the decision f of the item in.
 func (r *Runner) move(ctx context.Context, in *flow.Input, f *flow.Final, free, again bool) (string, error) {
 	i, d := &in.Item, &f.Move
@@ -1987,14 +1585,11 @@ func (r *Runner) move(ctx context.Context, in *flow.Input, f *flow.Final, free, 
 		r.dropServed(ctx, i.ID)
 	}
 
-	// After the move, so a refresh it starts holds the replay until the lane is on main.
-	if n := &f.Next; flow.ReplayPending(in) &&
-		(n.Kind == flow.Launch && n.Step == tracker.StepChecks || n.Kind == flow.Hold && n.Reason == flow.ReasonReplayRuns) {
-		defer func() {
-			if !in.Behind && !r.moving[i.ID] {
-				r.startGateReplay(ctx, in)
-			}
-		}()
+	r.cutBeside(ctx, in, d)
+
+	// After the move, so a refresh it starts holds these builds until the lane is on main.
+	if waitsAside(in, &f.Next) {
+		defer func() { r.startAsides(ctx, in) }()
 	}
 
 	switch d.Kind {
@@ -2061,23 +1656,6 @@ func (r *Runner) dropFlight(ctx context.Context, id int64) {
 	}
 }
 
-// builtAt is the lane state a preview was built at.
-type builtAt struct{ tree, base string }
-
-// previewRun is a running preview build of an issue's lane; done closes when it stops writing there. step is the one it
-// builds for: a design step's sweep reads main's page like an open design step.
-type previewRun struct {
-	cancel context.CancelFunc
-	done   chan struct{}
-	step   string
-}
-
-// DumpStart writes a taken dump into dir and serves the lane's page on it; it returns the lines naming it, or the failure.
-type DumpStart func(ctx context.Context, lane, dir string) string
-
-// servedPreview is what the prompt of step says about the pages served for it outside the tick.
-type servedPreview struct{ step, page, dump string }
-
 // settleDue settles an issue's conflict before a step: due says the step waits for the next move to read the settled
 // lane, or, kind Leader, for the steward; files left in conflict hold nothing.
 func (r *Runner) settleDue(ctx context.Context, in *flow.Input) (kind string, due bool) {
@@ -2119,226 +1697,6 @@ func (r *Runner) laneDue(ctx context.Context, in *flow.Input, d *flow.Decision) 
 	}
 
 	return flow.Launch, r.snapshotDue(ctx, &in.Item, d) || r.previewDue(ctx, in, d.Step)
-}
-
-// previewDue builds an issue's preview and takes its dump outside the tick before its design or mockup step; the next
-// such step of the same lane state uses them up. A conflicted lane does not build, so its mockup step takes none.
-func (r *Runner) previewDue(ctx context.Context, in *flow.Input, step string) bool {
-	i := &in.Item
-	if !r.previews.Ahead() || i.Kind != tracker.KindIssue ||
-		step != tracker.StepDesign && step != tracker.StepMockup ||
-		step == tracker.StepMockup && len(in.Conflict) > 0 {
-		return false
-	}
-
-	id, key := i.ID, previewKey(in, step)
-	at := key.at
-
-	r.toldMu.Lock()
-	was, ok := r.prebuilt[id]
-	delete(r.prebuilt, id)
-	r.toldMu.Unlock()
-
-	if ok && was == at {
-		return false
-	}
-
-	// The served entry stays: stopBuild ends its pages when this build serves none.
-	r.toldMu.Lock()
-	delete(r.sweeps, id)
-	r.toldMu.Unlock()
-
-	// The hold skips the item; the tick after Release builds it.
-	if !r.flightsHeld() {
-		r.buildAway(ctx, i, step, key)
-	}
-
-	return true
-}
-
-// buildAway builds the lane's preview outside the tick under its own timeout, then takes the dump, before a design step
-// the sweep, and serves the pages, each under its own deadline; stopBuild cancels them.
-func (r *Runner) buildAway(ctx context.Context, i *tracker.Item, step string, key *previewDelay) {
-	id, task, kind := i.ID, i.Task, i.Kind
-	run, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	prep := &previewRun{cancel: cancel, done: make(chan struct{}), step: step}
-
-	r.toldMu.Lock()
-	r.building[id] = prep
-	r.toldMu.Unlock()
-
-	bound := func(context.Context) (context.Context, context.CancelFunc) {
-		return context.WithTimeoutCause(run, r.tun.PreviewBuildTimeout,
-			fmt.Errorf("preview build timed out after %s: %w", r.tun.PreviewBuildTimeout, context.DeadlineExceeded))
-	}
-
-	r.beginWork(id, "preview build")
-	r.prepAwayWithin(ctx, id, bound, func(bctx context.Context) bool {
-		defer cancel()
-		defer r.Keeper.Hold()()
-
-		var took prepTimes
-
-		start := time.Now()
-		dump, swept, err := r.buildParts(bctx, run, id, key.at, step, &took)
-
-		var served servedPreview
-
-		tried := err == nil && run.Err() == nil
-		if tried {
-			sctx, stop := bound(run)
-			serving := time.Now()
-
-			served, err = r.serveAway(sctx, id, step, dump)
-			took.serve = time.Since(serving)
-
-			stop()
-		}
-
-		canceled := run.Err() != nil
-		took.total = time.Since(start)
-		r.sayPrep(ctx, id, step, canceled, err, &took)
-
-		r.dropLane(id) // the build may write files that leave the laneKey as it was
-
-		r.toldMu.Lock()
-		delete(r.building, id)
-
-		if err == nil && !canceled {
-			r.prebuilt[id] = key.at
-
-			if served.page != "" {
-				r.served[id] = served
-			}
-
-			if swept != nil {
-				r.sweeps[id] = *swept
-			}
-		}
-
-		ended := tried && (err != nil || canceled)
-		if ended {
-			delete(r.served, id)
-		}
-		r.toldMu.Unlock()
-
-		if ended {
-			r.endServed(context.WithoutCancel(bctx), id)
-		}
-
-		// stopBuild waits under r.mu, so done closes before anything that could take it.
-		close(prep.done)
-
-		if canceled {
-			return false
-		}
-
-		if err != nil {
-			r.delayPreview(id, key)
-
-			err = fmt.Errorf("%w: %w", errPreviewFailed, err)
-			free := context.WithoutCancel(bctx)
-			r.errorfFor(free, "runner-advance", id, task, err, "%s #%d: %v", tracker.LeaderOf(kind), id, err)
-			r.problem(free, id, err.Error())
-		} else {
-			r.Keeper.Linger()
-		}
-
-		return err == nil
-	})
-}
-
-// serveAway serves the pages of step and, on them, the dump page.
-func (r *Runner) serveAway(ctx context.Context, id int64, step string, dump DumpStart) (servedPreview, error) {
-	page, err := r.servePreview(ctx, id, step)
-	served := servedPreview{step: step, page: page}
-
-	if err == nil && page != "" && dump != nil {
-		served.dump = dump(ctx, Lane(id), r.dumpDir(id))
-	}
-
-	return served, err
-}
-
-// dumpDir holds the dump the lane's page is served on before its step has a run dir.
-func (r *Runner) dumpDir(id int64) string {
-	return DumpDir(r.paths.Work, Lane(id))
-}
-
-// endServed ends the lane's pages and removes its dump.
-func (r *Runner) endServed(ctx context.Context, id int64) {
-	r.previews.End(ctx, Lane(id), r.lastDesign(ctx, 0))
-
-	_ = os.RemoveAll(r.dumpDir(id))
-}
-
-// dropServed ends the pages served for a step of the issue that has not started.
-func (r *Runner) dropServed(ctx context.Context, id int64) {
-	r.toldMu.Lock()
-	_, ok := r.served[id]
-	delete(r.served, id)
-	r.toldMu.Unlock()
-
-	if ok {
-		r.endServed(ctx, id)
-	}
-}
-
-// stopBuild cancels the issue's preview build or dump, if any, waits for it to end, ends the pages it served and forgets
-// what it stored.
-func (r *Runner) stopBuild(ctx context.Context, id int64) {
-	r.toldMu.Lock()
-	prep := r.building[id]
-	r.toldMu.Unlock()
-
-	if prep != nil {
-		prep.cancel()
-		<-prep.done
-	}
-
-	r.dropServed(ctx, id)
-
-	r.toldMu.Lock()
-	delete(r.prebuilt, id)
-	delete(r.sweeps, id)
-	delete(r.previewDelays, id)
-	r.toldMu.Unlock()
-}
-
-// prepAway runs work on an issue's lane outside the tick, which skips it meanwhile; work true moves it once more as the
-// tick would.
-func (r *Runner) prepAway(ctx context.Context, id int64, work func(context.Context) bool) {
-	r.prepAwayWithin(ctx, id, r.bounded, work)
-}
-
-// prepAwayWithin is prepAway with work under bound's context in place of the item budget.
-func (r *Runner) prepAwayWithin(
-	ctx context.Context, id int64,
-	bound func(context.Context) (context.Context, context.CancelFunc), work func(context.Context) bool,
-) {
-	if !r.PrepAwayWithin(ctx, id, bound, work, func(free context.Context, again bool) { r.prepDone(free, id, again) }) {
-		delete(r.moving, id)
-		delete(r.works, id)
-		r.dropFlight(ctx, id)
-	}
-}
-
-// prepDone ends an issue's lane work outside the tick and, again, moves it once more. Under mu.
-func (r *Runner) prepDone(free context.Context, id int64, again bool) {
-	delete(r.moving, id)
-	r.dropFlight(free, id)
-	r.endWork(free, id)
-
-	seated := !r.land.RunsChecks(id) // work outside the shared slots leaves no slot to the next step
-	r.land.DropChecks(id, tracker.StepChecks)
-
-	if i, err := r.t.Get(free, id); again && err == nil && r.advances(&i, nil) {
-		if r.advanceOne(free, &i, seated) == waitRead && !seated {
-			r.land.KeepRead(id)
-		}
-
-		r.land.Store(free)
-	}
 }
 
 // takeTicket carries out the decision's ticket outcome: it gives the issue the land ticket, else false and the wait.
@@ -2504,9 +1862,6 @@ func (r *Runner) heldNow(i *tracker.Item) bool {
 	return r.breakHeld[i.ID] && r.FrozenStep[i.ID] != "" || r.breakTake && (i.State == tracker.StateGroomed || slotWaiter(i))
 }
 
-// takeNow is what a tick's takes allow: the issue intake paused, the steward's pick awaited.
-type takeNow struct{ paused, leaderHold bool }
-
 // readBreakage reads the open issues of a level that holds the others, the deps they wait on and what they hold; an
 // issue they no longer bar goes on.
 func (r *Runner) readBreakage(ctx context.Context, list []tracker.Item) {
@@ -2549,162 +1904,6 @@ func (r *Runner) readBreakage(ctx context.Context, list []tracker.Item) {
 	}
 }
 
-// seatTakers names the takers and, for each one waiting beyond the free slots, frees the slot of the most recently
-// taken yielder between its steps; a waiting breakage that holds takes holds that yielder too.
-func (r *Runner) seatTakers(ctx context.Context, list []tracker.Item, issues *pool, paused bool) {
-	issues.takers, issues.started = nil, nil
-
-	if issues.stepping == nil {
-		return
-	}
-
-	waiting, forBreakage := r.nameTakers(ctx, list, issues, paused)
-	if len(waiting) <= issues.free() {
-		return
-	}
-
-	taken, err := r.t.FirstTakes(ctx, issues.ids)
-	if err != nil {
-		r.errorf(ctx, "runner-tick", err, "runner: first takes: %v", err)
-
-		return
-	}
-
-	r.toldMu.Lock()
-	defer r.toldMu.Unlock()
-
-	for range len(waiting) - issues.free() {
-		victim := r.newestYielder(list, issues, taken)
-		if victim == 0 {
-			return
-		}
-
-		issues.release(victim)
-		r.unseated[victim] = true
-
-		if forBreakage && r.breakTake {
-			r.breakHeld[victim] = true
-		}
-	}
-}
-
-// nameTakers sets the pool's takers and started waiters and returns the takers waiting for a slot, saying whether a
-// breakage is one of them.
-func (r *Runner) nameTakers(ctx context.Context, list []tracker.Item, issues *pool, paused bool) (waiting []int64, breakage bool) {
-	now := &takeNow{paused: paused, leaderHold: r.LeaderHold()}
-	open := r.Breakage()
-
-	for k := range list {
-		i := &list[k]
-
-		taker, waits := r.takerOf(ctx, i, issues, now)
-		switch {
-		case !taker:
-			continue
-		case startedWaiter(i):
-			issues.started = append(issues.started, i.ID)
-		}
-
-		issues.takers = append(issues.takers, i.ID)
-
-		if waits {
-			waiting = append(waiting, i.ID)
-			breakage = breakage || slices.Contains(open, i.ID)
-		}
-	}
-
-	return waiting, breakage
-}
-
-// takerOf says a mayTake issue takes a slot ahead of the queue now and, holding none, waits for one: a slot waiter or
-// groomed issue the take would take, or one in work; a started slot waiter takes too.
-func (r *Runner) takerOf(ctx context.Context, i *tracker.Item, issues *pool, now *takeNow) (taker, waits bool) {
-	takes := r.mayTake(i)
-
-	switch {
-	case slotWaiter(i):
-		ok := (takes || startedWaiter(i)) && r.waiterTakes(ctx, i, now)
-
-		return ok, ok
-	case !takes:
-		return false, false
-	case i.State == tracker.StateGroomed:
-		ok := r.groomedTakes(i, now)
-
-		return ok, ok
-	case i.State != tracker.StateWorking:
-		return false, false
-	case issues.holds(i.ID):
-		r.seated(i.ID)
-
-		return true, false
-	}
-
-	ok := r.stepsNext(ctx, i.ID)
-
-	return ok, ok
-}
-
-// waiterTakes says the slot waiter resumes once a slot is free: the pick or the resume would start it.
-func (r *Runner) waiterTakes(ctx context.Context, i *tracker.Item, now *takeNow) bool {
-	return !now.leaderHold && r.startableWaiter(ctx, i) && r.breakageAdmits(i)
-}
-
-// groomedTakes says the take would take the groomed issue.
-func (r *Runner) groomedTakes(i *tracker.Item, now *takeNow) bool {
-	return !now.leaderHold && (!now.paused || i.Run == tracker.RunStart) && r.intakeMay(i)
-}
-
-// barredTaker says the issue cannot use a slot now: stopped, handed to the steward, on the land path with neither the
-// land ticket nor a conflict with main, as the claim holder has, held while main is red or on the user's before:* ask,
-// or pausing after a failed take.
-func (r *Runner) barredTaker(i *tracker.Item) bool {
-	if r.takeDelayed(i) || r.land.PathBarred(i.ID) {
-		return true
-	}
-
-	r.toldMu.Lock()
-	defer r.toldMu.Unlock()
-
-	_, told := r.told[i.ID]
-
-	return i.Run == tracker.RunStop || told || r.mainHeld[i.ID] || r.askWait[i.ID] != ""
-}
-
-// mayTake says the issue, of a takes level, started by the user and not seated since, holding the land ticket or the
-// claim, or on the land path after a conflict, may take a slot now.
-func (r *Runner) mayTake(i *tracker.Item) bool {
-	return i.Kind == tracker.KindIssue &&
-		(r.lvl().Takes(i.Level) || r.startPending(i) || r.land.HoldsLand(i.ID) || r.land.YieldedOnPath(i.ID)) &&
-		!r.barredTaker(i)
-}
-
-// startPending says the user started the issue and it has held no slot since its run last changed.
-func (r *Runner) startPending(i *tracker.Item) bool {
-	r.toldMu.Lock()
-	defer r.toldMu.Unlock()
-
-	return i.Run == tracker.RunStart && !r.seatedRun[i.ID]
-}
-
-// stepsNext says an issue in work with no slot would start a step in one: it has not moved yet, or the last tick left
-// its next step waiting for a slot alone, not for the step's own limit or the Mac, nor free to run outside the shared slots.
-func (r *Runner) stepsNext(ctx context.Context, id int64) bool {
-	if _, moved := r.Move(id); !moved {
-		return true
-	}
-
-	r.toldMu.Lock()
-	next := r.NextStep[id]
-	r.toldMu.Unlock()
-
-	if next == tracker.StepChecks && r.quickWait(id) {
-		return r.MacHolds(ctx, next) == "" && len(r.quickHolders(ctx)) == 0
-	}
-
-	return next != "" && !r.land.ChecksFree(id, next) && !r.stepBarred(ctx, next)
-}
-
 // quickWait says the issue's last move is a quick checks round; under mu.
 func (r *Runner) quickWait(id int64) bool {
 	m, _ := r.Move(id)
@@ -2718,25 +1917,6 @@ func (r *Runner) markLandMove(id int64, step string) {
 	if r.inflight[id] && step == tracker.StepChecks {
 		r.land.MarkChecks(id)
 	}
-}
-
-// newestYielder is the yieldsNow issue taken says was taken last, 0 for none; under toldMu.
-func (r *Runner) newestYielder(list []tracker.Item, issues *pool, taken map[int64]int64) int64 {
-	var newest, at int64
-
-	for k := range list {
-		if i := &list[k]; r.yieldsNow(i, issues) && (newest == 0 || taken[i.ID] > at) {
-			newest, at = i.ID, taken[i.ID]
-		}
-	}
-
-	return newest
-}
-
-// yieldsNow says the issue of a yielding level holds a slot between steps, no git work, off the land path, not urgent; under toldMu.
-func (r *Runner) yieldsNow(i *tracker.Item, issues *pool) bool {
-	return i.Kind == tracker.KindIssue && i.State == tracker.StateWorking && issues.holds(i.ID) && r.lvl().Yields(i.Level) &&
-		issues.stepping[i.ID] == "" && !r.inflight[i.ID] && !r.land.OnPathLocked(i.ID) && !r.urgent(i)
 }
 
 func (r *Runner) holdForMain(id int64, held bool) {
@@ -2773,22 +1953,6 @@ func (r *Runner) markLandPath(id int64, in *flow.Input, d *flow.Decision) {
 	r.land.MarkPath(id, d, func(on bool) bool { return landMove(in, d, on) })
 }
 
-// unseat marks an issue in work that holds no slot, so its next step takes one from the pool.
-func (r *Runner) unseat(id int64) {
-	r.toldMu.Lock()
-	defer r.toldMu.Unlock()
-
-	r.unseated[id] = true
-}
-
-func (r *Runner) seated(id int64) {
-	r.toldMu.Lock()
-	defer r.toldMu.Unlock()
-
-	delete(r.unseated, id)
-	r.seatedRun[id] = true
-}
-
 // failedHold says refreshOnce would refuse the item once a slot is free; an unreadable main head keeps the hold.
 func (r *Runner) failedHold(ctx context.Context, in *flow.Input) bool {
 	f, err := r.failureOf(ctx, kindRerun, in)
@@ -2810,18 +1974,11 @@ func (r *Runner) launchMove(ctx context.Context, in *flow.Input, f *flow.Final, 
 		return flow.Hold, nil
 	}
 
-	if r.previewDelayed(in, d.Step) {
-		if in.Item.State == tracker.StateWorking {
-			r.unseat(in.Item.ID)
-		}
-
-		f.Reason = "the " + d.Step + " step waits to retry its failed preview"
-		if p := r.flaggedProblem(in.Item.ID); p != "" {
-			f.Reason = "problem: " + p
-		}
-
+	if r.previewHolds(ctx, in, f) {
 		return flow.Hold, nil
 	}
+
+	r.cutBeside(ctx, in, d) // previewHolds may have made the move refresh the lane
 
 	if r.StepWaits(in, f) {
 		return r.waitForSlot(ctx, in, d, free), nil
@@ -2846,14 +2003,18 @@ func (r *Runner) launchMove(ctx context.Context, in *flow.Input, f *flow.Final, 
 	}
 
 	// start takes the stored sweep.
-	swept := sweptClean(in, r.peekSweep(in.Item.ID, d.Step), r.Worktree(in.Item.ID))
+	sw := r.peekSweep(in.Item.ID, d.Step)
 
 	err := r.start(ctx, &in.Item, d)
-	if swept && err == nil {
-		r.noteSwept(ctx, in.Item.ID)
+	if err == nil {
+		r.noteLayout(ctx, in.Item.ID, sw)
 	}
 
 	r.notePreview(in, d.Step, err)
+
+	if d.Step == tracker.StepReview && err == nil {
+		r.buildBeside(ctx, in)
+	}
 
 	return d.Kind, err
 }
@@ -2911,188 +2072,6 @@ func (r *Runner) booksNoSlot(i *tracker.Item, step string) (slotless bool) {
 	return r.land.ChecksFree(i.ID, step) || !r.lvl().TakesSlot(step)
 }
 
-// stepBarred says step cannot start now, whatever the slots: its own limit is reached or the Mac holds it.
-func (r *Runner) stepBarred(ctx context.Context, step string) bool {
-	return r.stepFull(ctx, step) || r.MacHolds(ctx, step) != ""
-}
-
-// LimitHold takes one of a step's own limit: an open issue step, or with Item 0 main's warm run.
-type LimitHold struct {
-	Item int64
-	Step string
-}
-
-// HolderList names what holds a limit, Item 0 being main's warm run; "none" for nothing.
-func HolderList(holds []LimitHold) string {
-	names := make([]string, len(holds))
-
-	for k, h := range holds {
-		names[k] = "main's warm run"
-		if h.Item != 0 {
-			names[k] = "#" + strconv.FormatInt(h.Item, 10)
-		}
-	}
-
-	return cmp.Or(strings.Join(names, ", "), "none")
-}
-
-// limitHolders are the open issue steps of the steps with their own limit, quick checks aside, in step order, a land
-// batch's once, then the land ticket holder whose lane moves onto main before its checks or is read after that move.
-func (r *Runner) limitHolders(ctx context.Context) []LimitHold {
-	var out []LimitHold
-
-	for _, s := range r.openIssueSteps(ctx) {
-		if !s.Quick && r.lvl().StepLimit(s.Step) > 0 && (s.Step != tracker.StepChecks || !r.land.Rider(s.Item)) {
-			out = append(out, LimitHold{Item: s.Item, Step: s.Step})
-		}
-	}
-
-	r.toldMu.Lock()
-	marked := r.land.MarkedLocked(r.readPendingLocked)
-	r.toldMu.Unlock()
-
-	for _, id := range marked {
-		if h := (LimitHold{Item: id, Step: tracker.StepChecks}); id != 0 && r.lvl().StepLimit(h.Step) > 0 && !slices.Contains(out, h) {
-			out = append(out, h)
-		}
-	}
-
-	return out
-}
-
-// openIssueSteps are the open steps of issues, oldest first; the advance in progress reads them once until a move of
-// it may start a step.
-func (r *Runner) openIssueSteps(ctx context.Context) []tracker.OpenStep {
-	cached := r.tickPool != nil
-	if cached && r.tickHolds != nil {
-		return r.tickHolds
-	}
-
-	open, err := r.OpenStepsOf(ctx, tracker.KindIssue)
-	if err != nil {
-		r.errorf(ctx, "runner-tick", err, "runner: %v", err)
-
-		return nil
-	}
-
-	if open == nil {
-		open = []tracker.OpenStep{}
-	}
-
-	if cached {
-		r.tickHolds = open
-	}
-
-	return open
-}
-
-// quickHolders are the open quick checks rounds, which have one place of their own.
-func (r *Runner) quickHolders(ctx context.Context) []LimitHold {
-	var out []LimitHold
-
-	for _, s := range r.openIssueSteps(ctx) {
-		if s.Quick {
-			out = append(out, LimitHold{Item: s.Item, Step: s.Step})
-		}
-	}
-
-	return out
-}
-
-// stillIdle says the move kind of an advance starts no step, so the advance's open steps stay as read.
-func stillIdle(kind string) bool {
-	return kind == "" || kind == engine.WaitSlot || kind == waitRead || kind == flow.Hold
-}
-
-// limitAhead says the issues ahead of id in r.order leave it no checks place: one, its last lane read not failed, waits
-// for the checks limit, or holdersFor fill it; false for other steps; under mu.
-func (r *Runner) limitAhead(ctx context.Context, id int64, step string) bool {
-	if step != tracker.StepChecks {
-		return false
-	}
-
-	if limit := r.lvl().StepLimit(step); limit > 0 && len(r.holdersFor(ctx, id, step)) >= limit {
-		return true
-	}
-
-	return slices.ContainsFunc(r.order[:r.placeOf(id)], func(n int64) bool {
-		return r.LimitWait[n] && r.Waiting[n] == tracker.StepChecks && !r.quickWait(n) && !r.readFailed(n)
-	})
-}
-
-// holdersFor are what takes step's limit as id meets it: stepHolders and, for checks, one place for each issue ahead
-// of id preparing its own; under mu.
-func (r *Runner) holdersFor(ctx context.Context, id int64, step string) []LimitHold {
-	out := slices.DeleteFunc(r.stepHolders(ctx), func(h LimitHold) bool { return h.Step != step })
-	if step != tracker.StepChecks {
-		return out
-	}
-
-	for _, n := range r.order[:r.placeOf(id)] {
-		h := LimitHold{Item: n, Step: step}
-		if r.checksPrep[n] && (r.inflight[n] || r.readPending(n)) && !slices.Contains(out, h) {
-			out = append(out, h)
-		}
-	}
-
-	return out
-}
-
-// waitsForChecksLimitOnly says the issue's move waits for the checks limit, not the Mac; under mu.
-func (r *Runner) waitsForChecksLimitOnly(id int64) bool {
-	_, mac := r.MacWait[id]
-
-	return r.LimitWait[id] && r.Waiting[id] == tracker.StepChecks && !mac
-}
-
-func checksHolds(holds []LimitHold) []LimitHold {
-	return slices.DeleteFunc(slices.Clone(holds), func(h LimitHold) bool { return h.Step != tracker.StepChecks })
-}
-
-// stepHolders are limitHolders and main's warm run while it takes one of the checks limit: it runs, or is due with one
-// free.
-func (r *Runner) stepHolders(ctx context.Context) []LimitHold {
-	out := r.limitHolders(ctx)
-
-	limit := r.lvl().StepLimit(tracker.StepChecks)
-	if limit > 0 && r.checks.TakesCheck() && (r.checks.Warming() || len(checksHolds(out)) < limit) {
-		out = append(out, LimitHold{Step: tracker.StepChecks})
-	}
-
-	return out
-}
-
-// worktreeStep is an issue step that builds or serves the lane, so it waits for the lane's node modules.
-func worktreeStep(step string) bool {
-	switch step {
-	case tracker.StepCode, tracker.StepChecks, tracker.StepReview, tracker.StepDesign, tracker.StepMockup:
-		return true
-	}
-
-	return false
-}
-
-// stepFull says step has its own limit and that is all taken.
-func (r *Runner) stepFull(ctx context.Context, step string) bool {
-	limit := r.lvl().StepLimit(step)
-
-	return limit > 0 && len(slices.DeleteFunc(r.stepHolders(ctx), func(h LimitHold) bool { return h.Step != step })) >= limit
-}
-
-// waitForSlot parks the step d names until a slot is free; an issue that had one, waiting for its step's limit, keeps it
-// unless seatIssueMove releases a land-path holder's waiting for checks alone.
-func (r *Runner) waitForSlot(ctx context.Context, in *flow.Input, d *flow.Decision, free bool) string {
-	if !r.failedHold(ctx, in) {
-		r.unflag(ctx, in.Item.ID)
-	}
-
-	if !free && in.Item.State == tracker.StateWorking {
-		r.unseat(in.Item.ID)
-	}
-
-	return r.WaitForSlot(in.Item.ID, d.Step)
-}
-
 // checkInPatrol runs an issue's checks itself, a leader's retry text carried into the step's report, and a pull request's
 // code step.
 func (r *Runner) checkInPatrol(ctx context.Context, item *tracker.Item, step string, quick bool) (bool, error) {
@@ -3118,70 +2097,6 @@ func (r *Runner) checkInPatrol(ctx context.Context, item *tracker.Item, step str
 	return true, r.checkIssue(ctx, item, retry, quick)
 }
 
-// probeSession is the browser REPL session that asks whether cmux answers.
-const probeSession = "patrol-probe"
-
-// extra is servePreview on the tick: a failure ends the preview.
-func (r *Runner) extra(ctx context.Context, id int64, step string) (string, error) {
-	if !engine.IsDesign(step) || !r.previews.Serves() {
-		return "", nil
-	}
-
-	defer r.TickStage("preview", time.Now())
-
-	out, err := r.servePreview(ctx, id, step)
-	if err != nil {
-		free := context.WithoutCancel(ctx)
-		r.previews.End(free, Lane(id), r.lastDesign(free, 0))
-
-		return "", fmt.Errorf("%w: %w", errPreviewFailed, err)
-	}
-
-	return out, nil
-}
-
-// servePreview serves what a step's prompt adds before the brief: the preview pages a designer looks at and, on a design
-// step, the lane's change. It is safe off the tick.
-func (r *Runner) servePreview(ctx context.Context, id int64, step string) (string, error) {
-	if !engine.IsDesign(step) || !r.previews.Serves() {
-		return "", nil
-	}
-
-	var out string
-
-	err := cmux.LockPage(ctx, probeSession, "", nil)
-	if errors.Is(err, cmux.ErrUnavailable) {
-		err = fmt.Errorf("cmux is unavailable: %w", err)
-	} else {
-		out, err = r.previews.Preview(ctx, Lane(id), step == tracker.StepMockup)
-	}
-
-	if err != nil {
-		return "", err
-	}
-
-	if step == tracker.StepDesign {
-		out += r.lanePrompt(ctx, r.Worktree(id))
-	}
-
-	return out, nil
-}
-
-// takeServed is what was served for the issue's step outside the tick; false for any other step or none stored.
-func (r *Runner) takeServed(id int64, step string) (servedPreview, bool) {
-	r.toldMu.Lock()
-	defer r.toldMu.Unlock()
-
-	s, ok := r.served[id]
-	if !ok || s.step != step {
-		return servedPreview{}, false
-	}
-
-	delete(r.served, id)
-
-	return s, true
-}
-
 func (r *Runner) start(ctx context.Context, i *tracker.Item, d *flow.Decision) error {
 	id := i.ID
 
@@ -3205,11 +2120,11 @@ func (r *Runner) start(ctx context.Context, i *tracker.Item, d *flow.Decision) e
 	}
 
 	if d.Step == tracker.StepDesign && r.previews.Serves() {
-		extra += sweepPrompt(sw, swErr)
+		extra += sweepPrompt(sw, swErr) + layoutPrompt(r.layoutOf(id, sw), r.layoutRules) + r.pairsPrompt(id, sw)
 	}
 
 	delta, fresh := r.deltaPrompt(ctx, d, i)
-	extra += disputePrompt(d) + addPrompt(d) + r.narrowPrompt(ctx, d, id) + delta
+	extra += disputePrompt(d) + r.narrowPrompt(ctx, d, id) + delta
 
 	if d.Step == tracker.StepReview {
 		r.MarkResumable(id, fresh, d.Delta)
@@ -3227,16 +2142,6 @@ func (r *Runner) start(ctx context.Context, i *tracker.Item, d *flow.Decision) e
 	return r.StartStep(ctx, i, d, extra+served.dump, &engine.Start{Launch: r.launch, Failed: r.stopPreview})
 }
 
-// addPrompt names the files a plan or groom launch must cover; "" when the move adds none.
-func addPrompt(d *flow.Decision) string {
-	where := map[string]string{tracker.StepPlan: "plan's `files`", tracker.StepGroom: "groom's `fix`"}[d.Step]
-	if len(d.Add) == 0 || where == "" {
-		return ""
-	}
-
-	return "Name these files in the " + where + ": " + strings.Join(d.Add, ", ") + "\n"
-}
-
 // disputePrompt puts a dispute amend's blockers to the lead; "" for any other move.
 func disputePrompt(d *flow.Decision) string {
 	if d.Reason != flow.ReasonDispute {
@@ -3246,47 +2151,6 @@ func disputePrompt(d *flow.Decision) string {
 	return "Dispute: these blockers still stand after the check's rounds. Take each in as a done_when line, scope it out " +
 		"of the card, or keep the card as it is and say why in report; a kept card goes to the steward.\n- " +
 		strings.Join(contract.Lines(d.Dispute), "\n- ") + "\n"
-}
-
-// plainFiles sets the files outside git the issue's land writes.
-func (r *Runner) plainFiles(ctx context.Context, in *flow.Input) error {
-	files, err := r.proposals.Files(ctx, in.Item.ID, proposal.Plain)
-	for _, f := range files {
-		in.Plain = append(in.Plain, f.Shown)
-	}
-
-	return err
-}
-
-// movedFiles are the issue's waiting proposals of files outside git whose live file changed or is no regular file now.
-func (r *Runner) movedFiles(ctx context.Context, i *tracker.Item) ([]flow.MovedFile, error) {
-	if r.proposals == nil || i.Kind != tracker.KindIssue {
-		return nil, nil
-	}
-
-	list, err := r.proposals.List(ctx, proposal.Filter{Issue: i.ID, States: []proposal.State{proposal.Waiting}})
-	if err != nil {
-		return nil, fmt.Errorf("proposals of #%d: %w", i.ID, err)
-	}
-
-	var out []flow.MovedFile
-
-	for _, p := range list {
-		if p.Target != proposal.Plain {
-			continue
-		}
-
-		moved, merr := p.Moved()
-		if merr != nil && !errors.Is(merr, proposal.ErrNotFile) {
-			return nil, fmt.Errorf("proposal %d: %w", p.ID, merr)
-		}
-
-		if moved {
-			out = append(out, flow.MovedFile{Proposal: p.ID, Shown: p.Display()})
-		}
-	}
-
-	return out, nil
 }
 
 // sentBack is how many lead send-backs hand an issue to the steward.

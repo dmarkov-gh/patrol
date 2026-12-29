@@ -37,7 +37,7 @@ type (
 
 	// StepLimit is a step's own limit across the kind's items; 0: none.
 	StepLimit struct {
-		Parallel int `yaml:"parallel" doc:"how many of the step run at once" live:"true"`
+		Parallel int `yaml:"parallel" doc:"how many of the step run at once" live:"true" zero:"no limit of its own"`
 	}
 )
 

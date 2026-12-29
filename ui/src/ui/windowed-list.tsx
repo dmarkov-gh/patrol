@@ -41,7 +41,7 @@ const fresh = <T, P>(scope: string): Held<T, P> => ({
 })
 
 // An entry's place in the server's order, the cursor of the page below it.
-export const cursorOf = (e: BanterEntry) => `${e.ts}:${e.key}`
+const cursorOf = (e: BanterEntry) => `${e.ts}:${e.key}`
 
 // Newest first: by time, then kind, then id.
 export function newest(a: BanterEntry, b: BanterEntry) {
@@ -240,9 +240,11 @@ export function ShowMore({
       aria-current={on || undefined}
       className={clsx(
         'block w-full cursor-pointer py-1.5 text-left text-12 text-mute hover:text-fg disabled:cursor-default disabled:opacity-60',
+        'in-data-key-cue:w-fit in-data-key-cue:rounded-md',
         !flush && (panel ? 'px-3' : 'px-4'),
         rowKey && 'scroll-mb-16',
-        on && 'shadow-[inset_2px_0_0_var(--color-accent)] outline-none focus-visible:outline-none',
+        on &&
+          'shadow-[inset_2px_0_0_var(--color-accent)] outline-none focus-visible:outline-none in-data-key-cue:shadow-none',
         on && (hot ? 'bg-accent/15' : 'bg-hover'),
       )}
     >

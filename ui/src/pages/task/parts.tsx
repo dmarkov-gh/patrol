@@ -1,5 +1,5 @@
 import { roleInfo } from '../../lib/registry'
-import { openAsk, statusLine, totalsOf } from '../../lib/cards'
+import { blockersOf, openAsk, statusLine, totalsOf } from '../../lib/cards'
 import { href, usePanel } from '../../lib/route'
 import { useBoard, useLoadedBoard, useNow } from '../../lib/store'
 import { byModel, Critter } from '../../scene/critter'
@@ -7,11 +7,14 @@ import { Empty } from '../../ui/section'
 import { StageTrack } from '../leader/compact'
 import { MiniBoard } from '../leader/mini-board'
 import { FOREMAN } from '../leader/leader'
+import { StepCard } from '../leader/step-card'
 import { StageLanes, trackOf, useDoerSize, type CellStatus, type StageLane } from '../leader/lanes'
 import { ToolMark } from '../steward/lanes'
 import { excerpt, stepSaid } from '../steward/shared'
 import {
   currentStep,
+  deferred,
+  deferredSay,
   depNames,
   doerStep,
   doerTone,
@@ -22,9 +25,13 @@ import {
   partTone,
   routeSteps,
   stepFailed,
+  stepName,
+  waitSay,
+  waitsFor,
   waitsOnPeople,
 } from './part-route'
 
+import type { StepHead } from '../../api/tracker'
 import type { MRRow } from '../../api/web'
 import type { ItemView, Step } from '../../lib/cards'
 
@@ -70,6 +77,110 @@ function stepTip(part: ItemView, c: Cell, mrs?: MRRow[]) {
   return ask ? `asks you · ${excerpt(ask.question)}\n\n${line}` : line
 }
 
+type Run = Step | StepHead
+
+// The who line of a step card: the last run's role and model, the tokens and minutes of all of them.
+export function ranStep(runs: Run[]) {
+  const last = runs[runs.length - 1]
+  const minutes = (s: Run) => s.minutes || (s.ended ? Math.ceil((s.ended - s.started) / 60) : 0)
+  return {
+    role: last.role,
+    model: last.model,
+    started: last.started,
+    tokens: runs.reduce((n, s) => n + (s.tokens ?? 0), 0),
+    minutes: runs.reduce((n, s) => n + minutes(s), 0),
+  }
+}
+
+// A run's state word and tone; `trail` holds the blockers of a full record's step.
+export function ranWord(run: Run, trail?: StepHead[]) {
+  const head = trail?.find(h => h.id === run.id)
+  const blockers = ('output' in run ? blockersOf(run.output).length : 0) || (head?.blockers ?? 0)
+  const failed = ['failed', 'blocked', 'lost'].includes(run.result ?? '') || blockers > 0
+  const round = run.round > 1 ? ` · round ${run.round}` : ''
+  if (!run.ended) return { word: 'running' + round, tone: 'text-work' }
+  return { word: (run.result || 'done') + round, tone: failed ? 'text-fail' : 'text-done' }
+}
+
+export function saidOf(run: Run, trail?: StepHead[]) {
+  const own = 'output' in run ? stepSaid(run.output) : ''
+  return own || excerpt(trail?.find(h => h.id === run.id)?.said ?? '')
+}
+
+export const askSay = (question: string) => `asks you · ${excerpt(question)}`
+
+// What the part's current step waits for; none while nothing holds it.
+function waitingFor(part: ItemView, parts: ItemView[], mrs?: MRRow[]) {
+  const say = waitSay(part, mrs)
+  if (say || part.state !== 'waiting') return say
+  if (deferred(part)) return deferredSay(part)
+  if (part.waiting.reason === 'dep') return waitsFor(part, parts)
+  return part.waiting.ref || part.waiting.reason || 'waits'
+}
+
+// The card of one step of a part's route, over the runs of its current attempt.
+export function PartStepCard({
+  part,
+  step,
+  parts = [],
+  mrs,
+}: {
+  part: ItemView
+  step: string
+  parts?: ItemView[]
+  mrs?: MRRow[]
+}) {
+  const cell = part.route?.find(r => r.step === step)
+  const all: Run[] = part.steps ?? part.trail ?? []
+  const runs = all.filter(s => s.step === step && s.attempt === part.attempt)
+  const last = runs.at(-1)
+  const current = cell?.status === 'current'
+  const name = current ? partStep(part, mrs) : stepName(step)
+  const why = part.extra?.skips?.[step]
+  if (why && (!cell || cell.status === 'skipped' || last?.result === 'skipped'))
+    return <StepCard name={name} word="skipped" status={`skipped by you: ${why}`} />
+  if (!cell || cell.status === 'skipped') return <StepCard name={name} word="skipped" status={skipTip(step)} />
+
+  const ask = current && part.state === 'asking' ? openAsk(part) : undefined
+  const wait = current ? waitingFor(part, parts, mrs) : undefined
+  const live = !!last && !last.ended
+  const passed = cell.status === 'done'
+  let state: { word: string; tone?: string }
+  if (ask) state = { word: 'asks you', tone: 'text-you' }
+  else if (wait) state = { word: 'waiting' }
+  else if (last) state = ranWord(last, part.trail)
+  else if (current) state = { word: part.state === 'new' ? 'not started' : 'current' }
+  else state = { word: passed ? 'passed' : 'not started' }
+
+  let status: string | undefined
+  if (ask) status = askSay(ask.question)
+  else if (wait) status = wait
+  else if (live) status = `${last.role} at work`
+  else if (current) status = last ? 'waits for the next run' : 'no agent has run here yet'
+  else if (passed) status = last ? undefined : 'no agent worked here this attempt'
+  else status = last ? 'runs again after the steps before it' : 'no agent has worked here yet'
+
+  return (
+    <StepCard
+      name={name}
+      {...state}
+      run={last && ranStep(runs)}
+      live={live}
+      status={status}
+      said={last && saidOf(last, part.trail)}
+    />
+  )
+}
+
+// How a part's route draws: the status of each step and the failed ones.
+export const partMarks = (p: ItemView): Pick<StageLane, 'status' | 'failed'> => ({
+  status: st => {
+    const c = p.route?.find(r => r.step === st)
+    return c ? cellStatus(c) : 'skipped'
+  },
+  failed: st => stepFailed(p, st),
+})
+
 // A part's lane over `steps`: the doer over the step it runs, a doer's head for the track.
 function partLane(p: ItemView, steps: string[], size: number, clock: number, mrs?: MRRow[]): StageLane {
   const run = doerStep(p, clock)
@@ -91,11 +202,7 @@ function partLane(p: ItemView, steps: string[], size: number, clock: number, mrs
     doers: run && <Doer s={run} size={size} />,
     head: run && <Doer s={run} size={22} />,
     reserve: waitsOnPeople(p),
-    status: st => {
-      const c = p.route?.find(r => r.step === st)
-      return c ? cellStatus(c) : 'skipped'
-    },
-    failed: st => stepFailed(p, st),
+    ...partMarks(p),
     tips: st => {
       const c = p.route?.find(r => r.step === st)
       return c ? stepTip(p, c, mrs) : skipTip(st)
@@ -104,7 +211,7 @@ function partLane(p: ItemView, steps: string[], size: number, clock: number, mrs
 }
 
 // One part's route as the Board's track: done steps checked, the current one named under its doer, skipped ones
-// struck, each step's tip in its peek.
+// struck, each step's card in its peek.
 export function RouteStepper({ part }: { part: ItemView }) {
   const route = part.route ?? []
   const steps = route.map(c => c.step)
@@ -113,9 +220,8 @@ export function RouteStepper({ part }: { part: ItemView }) {
   return (
     <StageTrack
       t={{
-        ...trackOf(l, steps),
+        ...trackOf({ ...l, card: st => <PartStepCard part={part} step={st} mrs={mrs} /> }, steps),
         done: n => route[n].status === 'done',
-        peek: n => <span className="whitespace-pre-line">{stepTip(part, route[n], mrs)}</span>,
       }}
       head={l.head}
     />

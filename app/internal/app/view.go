@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"io"
 	"maps"
 	"os"
@@ -18,7 +19,9 @@ import (
 	"patrol/internal/lang"
 	"patrol/internal/patrol"
 	"patrol/internal/proposal"
+	"patrol/internal/queue"
 	"patrol/internal/session"
+	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
 
@@ -40,11 +43,29 @@ func (a *App) view(sh *shared, s *sections) *web.ConfigView {
 	return v
 }
 
-// mark adds to v, the view of the file data, its defaults, the file's hash and the kind of each key the page edits.
+// mark adds to v, the view of the file data, each row's default, store and whether an edit is live, the file's hash, the
+// kind of each key the page edits and the YAML of what the file sets besides them.
 func mark(v *web.ConfigView, data []byte, man *features.Manifest) {
 	if d, err := defaultView(); err == nil {
 		markDefaults(v, d)
 	}
+
+	builtin := man.Builtin()
+
+	for _, sec := range v.Sections {
+		_, own := builtin[sec.Name]
+
+		for i := range sec.Rows {
+			r := &sec.Rows[i]
+			r.Store, r.Live = config.FileName, man.Live(sec.Name, r.Key)
+
+			if !own && r.Doc == "" {
+				r.Doc = "an option of the local feature " + sec.Name + ", which declares no description"
+			}
+		}
+	}
+
+	markZeros(v, man)
 
 	if len(data) == 0 {
 		return
@@ -53,15 +74,100 @@ func mark(v *web.ConfigView, data []byte, man *features.Manifest) {
 	v.Hash = proposal.Sum(data)
 
 	kinds := map[string]string{}
-	for _, k := range man.LiveSettings() {
+	for _, k := range man.Settings() {
 		kinds[k.Key] = k.Name()
+	}
+
+	pieces := configPieces(data, man)
+
+	for i := range v.Sections {
+		sec := &v.Sections[i]
+
+		for j := range sec.Rows {
+			sec.Rows[j].Edit = kinds[sec.Name+"."+sec.Rows[j].Key]
+		}
+
+		sec.Pieces = pieces[sec.Name]
+		docPieces(sec)
+	}
+}
+
+// docPieces gives each piece the code describes no key of, one of a local feature, the doc of its row.
+func docPieces(sec *web.ConfigSection) {
+	for i := range sec.Pieces {
+		p := &sec.Pieces[i]
+
+		if k := rowAt(sec.Rows, p.Key); p.Doc == "" && k >= 0 {
+			p.Doc = sec.Rows[k].Doc
+		}
+	}
+}
+
+func rowAt(rows []web.ConfigRow, key string) int {
+	return slices.IndexFunc(rows, func(r web.ConfigRow) bool { return r.Key == key })
+}
+
+// markZeros sets on each row what 0 means for its key.
+func markZeros(v *web.ConfigView, man *features.Manifest) {
+	zeros := map[string]string{}
+	for _, k := range man.Settings() {
+		zeros[k.Key] = k.Zero
 	}
 
 	for _, sec := range v.Sections {
 		for i := range sec.Rows {
-			sec.Rows[i].Edit = kinds[sec.Name+"."+sec.Rows[i].Key]
+			sec.Rows[i].Zero = zeros[sec.Name+"."+sec.Rows[i].Key]
 		}
 	}
+}
+
+// addZeros gives n, the encoded section, a 0 for every key that declares what 0 means and that it lacks, so the key
+// keeps its row.
+func addZeros(n *yaml.Node, name string, sec any) {
+	for _, k := range features.SectionSettings(name, sec) {
+		if k.Zero != "" {
+			addZero(n, strings.Split(strings.TrimPrefix(k.Key, name+"."), "."))
+		}
+	}
+}
+
+func addZero(n *yaml.Node, path []string) {
+	for i, part := range path {
+		if n.Kind != yaml.MappingNode {
+			return
+		}
+
+		next := lookup(n, part)
+		if next == nil {
+			next = &yaml.Node{Kind: yaml.MappingNode}
+			if i == len(path)-1 {
+				next = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: "0"}
+			}
+
+			// An empty mapping encodes in flow style.
+			n.Style = 0
+			at := len(n.Content)
+
+			if i > 0 && path[i-1] == "steps" {
+				at = sortedAt(n, part)
+			}
+
+			n.Content = slices.Insert(n.Content, at, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: part}, next)
+		}
+
+		n = next
+	}
+}
+
+// sortedAt is the index in the content of the mapping n of its first key that sorts after key, else its length.
+func sortedAt(n *yaml.Node, key string) int {
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value > key {
+			return i
+		}
+	}
+
+	return len(n.Content)
 }
 
 // defaultView is the view of an empty document: every value is the code default.
@@ -81,13 +187,14 @@ func defaultView() (*web.ConfigView, error) {
 	return View("", nil, effective(sh, s), nil), nil
 }
 
-// markDefaults marks each Set row of v whose key d has: Default when the value is equal, else Builtin as d's value.
+// markDefaults sets each row's Builtin: an unset row's own value, a set one's as d has it, "" for a key d lacks; a set row
+// equal to a value d has is marked Default.
 func markDefaults(v, d *web.ConfigView) {
 	want := map[string]string{}
 
 	for _, sec := range d.Sections {
-		for _, r := range sec.Rows {
-			want[sec.Name+"\x00"+r.Key] = r.Value
+		for i := range sec.Rows {
+			want[sec.Name+"\x00"+sec.Rows[i].Key] = sec.Rows[i].Value
 		}
 	}
 
@@ -98,29 +205,41 @@ func markDefaults(v, d *web.ConfigView) {
 			r := &sec.Rows[j]
 			val, ok := want[sec.Name+"\x00"+r.Key]
 
-			switch {
-			case !ok || !r.Set:
-			case val == r.Value:
-				r.Default = true
-			default:
-				r.Builtin = val
+			if !r.Set {
+				r.Builtin = r.Value
+
+				continue
 			}
+
+			r.Builtin, r.Default = val, ok && val == r.Value
 		}
 	}
 }
 
-// liveView is loaded with its hash and live rows as disk, already marked, has them; loaded stays as it is.
+// liveView is loaded with its hash, pieces and live rows, and any other row whose value is the same, as disk, already
+// marked, has them; loaded stays as it is.
 func liveView(loaded, disk *web.ConfigView, live func(section, key string) bool) *web.ConfigView {
 	out := *loaded
 	out.Hash = disk.Hash
 	out.Sections = slices.Clone(loaded.Sections)
 
+	at := func(secs []web.ConfigSection, name string) int {
+		return slices.IndexFunc(secs, func(s web.ConfigSection) bool { return s.Name == name })
+	}
+
 	for i := range out.Sections {
 		sec := &out.Sections[i]
+		sec.Pieces = nil
 
-		k := slices.IndexFunc(disk.Sections, func(s web.ConfigSection) bool { return s.Name == sec.Name })
-		if k >= 0 {
+		if k := at(disk.Sections, sec.Name); k >= 0 {
 			sec.Rows = liveRows(sec.Rows, disk.Sections[k].Rows, func(key string) bool { return live(sec.Name, key) })
+			sec.Pieces = disk.Sections[k].Pieces
+		}
+	}
+
+	for _, sec := range disk.Sections {
+		if len(sec.Pieces) > 0 && at(out.Sections, sec.Name) < 0 {
+			out.Sections = append(out.Sections, web.ConfigSection{Name: sec.Name, Rows: []web.ConfigRow{}, Pieces: sec.Pieces})
 		}
 	}
 
@@ -129,25 +248,28 @@ func liveView(loaded, disk *web.ConfigView, live func(section, key string) bool)
 
 // liveRows keeps loaded's order; a live row only disk has follows the one before it there.
 func liveRows(loaded, disk []web.ConfigRow, live func(key string) bool) []web.ConfigRow {
-	at := func(rows []web.ConfigRow, key string) int {
-		return slices.IndexFunc(rows, func(r web.ConfigRow) bool { return r.Key == key })
-	}
 	out := make([]web.ConfigRow, 0, len(loaded))
 
-	for _, r := range loaded {
-		if !live(r.Key) {
-			out = append(out, r)
-		} else if k := at(disk, r.Key); k >= 0 {
+	for i := range loaded {
+		r := &loaded[i]
+		k := rowAt(disk, r.Key)
+
+		switch {
+		case k >= 0 && (live(r.Key) || disk[k].Value == r.Value):
 			out = append(out, disk[k])
+		case !live(r.Key):
+			out = append(out, *r)
 		}
 	}
 
 	next := 0
 
-	for _, r := range disk {
-		k := at(out, r.Key)
+	for i := range disk {
+		r := &disk[i]
+
+		k := rowAt(out, r.Key)
 		if k < 0 && live(r.Key) {
-			out, k = slices.Insert(out, next, r), next
+			out, k = slices.Insert(out, next, *r), next
 		}
 
 		if k >= 0 {
@@ -166,9 +288,6 @@ func effective(sh *shared, s *sections) map[string]any {
 		return nil
 	}
 
-	issues := c.Issues
-	issues.Parallel = issues.Slots()
-
 	secs.PutTuning(&c.Tuning)
 	secs.Put("app", "log", sh.logger)
 	secs.Put("app", "paths", sh.paths)
@@ -178,7 +297,7 @@ func effective(sh *shared, s *sections) map[string]any {
 	secs.Put("sessions", "", &c.Sessions)
 	secs.Put("team", "agents", agentRows(*s.agents, c))
 	secs.Put("team", "experts", &c.Experts)
-	secs.Put("issues", "", &issues)
+	secs.Put("issues", "", inEffect(&c.Issues))
 	secs.Put("issues", "limits", c.Flow.Issues)
 	secs.Put("tasks", "make", &sh.gate.Make)
 	secs.Put("tasks", "limits", c.Flow.Parts)
@@ -214,6 +333,29 @@ func effective(sh *shared, s *sections) map[string]any {
 	return out
 }
 
+// inEffect is c with what the queue takes where the file is silent, so each such key has a row.
+func inEffect(c *queue.Config) *queue.Config {
+	out := *c
+	out.Parallel, out.Budget = c.Slots(), c.BudgetPercent()
+
+	steps := map[string]queue.Step{}
+	maps.Copy(steps, c.Steps)
+
+	land := steps[queue.StepLand]
+	land.Batch = c.LandBatch()
+	steps[queue.StepLand] = land
+
+	for _, name := range []string{tracker.StepTriage, tracker.StepGroom} {
+		slot, step := c.TakesSlot(name), steps[name]
+		step.Slot = &slot
+		steps[name] = step
+	}
+
+	out.Steps = steps
+
+	return &out
+}
+
 // effectiveBlocks lays each feature's merged row, its jobs and its checks in effect over the common blocks of its section.
 func effectiveBlocks(secs *patrol.Sections, sh *shared, s *sections) {
 	built := patrol.DefaultFeatures(s.man)
@@ -226,7 +368,7 @@ func effectiveBlocks(secs *patrol.Sections, sh *shared, s *sections) {
 
 		f := s.patrol.Features[name]
 		*c = features.Common{Needs: f.Needs, Live: f.Live, Ready: f.Ready, Power: f.Power, What: f.What, Icon: f.Icon,
-			Jobs: jobsOf(built[name].Jobs, s.patrol.Jobs)}
+			Allow: c.Allow, Jobs: jobsOf(built[name].Jobs, s.patrol.Jobs)}
 	}
 
 	for _, check := range slices.Sorted(maps.Keys(*sh.checks)) {
@@ -346,6 +488,8 @@ func View(file string, data []byte, secs map[string]any, routes []web.ProfileRou
 			continue
 		}
 
+		addZeros(&n, name, secs[name])
+
 		root := config.Section{Name: name, Type: reflect.TypeOf(secs[name]).Elem()}.Key()
 		out := web.ConfigSection{Name: name, Rows: []web.ConfigRow{}}
 
@@ -353,13 +497,13 @@ func View(file string, data []byte, secs map[string]any, routes []web.ProfileRou
 		secrets := secretPaths(reflect.TypeOf(secs[name]), "", 0)
 
 		flatten(&n, "", keep, func(key, value string) {
-			d := config.Doc(root, key)
+			d := config.Doc(&root, key)
 			if sub, ok := strings.CutPrefix(key, sectionLanguage+"."+guideKey+"."); ok && name == featureApp && guideDoc(sub) != "" {
 				d = guideDoc(sub)
 			}
 
 			if value != "" && value != "[]" && underAny(key, secrets) {
-				value = "<redacted>"
+				value = redacted
 			}
 
 			if key == allowKey {
@@ -424,6 +568,135 @@ func underAny(key string, paths []string) bool {
 	return slices.ContainsFunc(paths, func(p string) bool {
 		return key == p || strings.HasPrefix(key, p+".") || strings.HasPrefix(key, p+"[")
 	})
+}
+
+// secretKeys are the `section.key` paths of the config values tagged `secret:"true"`.
+func secretKeys() ([]string, error) {
+	man, err := NewManifest()
+	if err != nil {
+		return nil, err
+	}
+
+	return manifestSecrets(man), nil
+}
+
+// manifestSecrets are the secretKeys of the sections of man.
+func manifestSecrets(man *features.Manifest) []string {
+	var out []string
+
+	for name := range man.Builtin() {
+		for _, p := range secretPaths(reflect.TypeOf(man.Section(name)), "", 0) {
+			out = append(out, name+"."+p)
+		}
+	}
+
+	return out
+}
+
+// holdsSecret says the value of key may hold one of secrets: it is one, or lies under or above one.
+func holdsSecret(key string, secrets []string) bool {
+	return underAny(key, secrets) ||
+		slices.ContainsFunc(secrets, func(p string) bool { return strings.HasPrefix(p, key+".") })
+}
+
+// maskedValue stands for a secret; it is a value the validators of every secret key take.
+const maskedValue = "redacted: redacted"
+
+// errMask names no value: the parser's own error may quote one.
+var errMask = errors.New("config.yml does not parse")
+
+// maskSecrets is the config document data without comments and with maskedValue for every value at secrets.
+func maskSecrets(data []byte, secrets []string) ([]byte, error) {
+	doc, err := maskedDoc(data, secrets, maskedValue)
+	if err != nil || len(doc.Content) == 0 {
+		return nil, err
+	}
+
+	out, err := yaml.Marshal(doc)
+	if err != nil {
+		return nil, errMask
+	}
+
+	return out, nil
+}
+
+// maskedDoc is the document data without comments and with mask for every value at secrets, empty for an empty one.
+func maskedDoc(data []byte, secrets []string, mask string) (*yaml.Node, error) {
+	var (
+		doc    yaml.Node
+		cycles any
+	)
+
+	// Only a decode into a value refuses an anchor that holds itself, which the walk below would follow forever.
+	if yaml.Unmarshal(data, &cycles) != nil || yaml.Unmarshal(data, &doc) != nil {
+		return nil, errMask
+	}
+
+	if len(doc.Content) == 0 {
+		return &doc, nil
+	}
+
+	dropComments(&doc)
+
+	for _, p := range secrets {
+		maskAt(doc.Content[0], strings.Split(p, "."), mask)
+	}
+
+	return &doc, nil
+}
+
+func dropComments(n *yaml.Node) {
+	n.HeadComment, n.LineComment, n.FootComment = "", "", ""
+
+	for _, c := range n.Content {
+		dropComments(c)
+	}
+}
+
+// mergeKey takes the keys of another mapping into its own.
+const mergeKey = "<<"
+
+// maskAt puts mask for what n holds at path, through aliases and merge keys.
+func maskAt(n *yaml.Node, path []string, mask string) {
+	switch {
+	case n.Kind == yaml.AliasNode:
+		maskAt(n.Alias, path, mask)
+	case len(path) == 0:
+		maskAll(n, mask)
+	case n.Kind == yaml.SequenceNode: // the list of a merge key
+		for _, c := range n.Content {
+			maskAt(c, path, mask)
+		}
+	case n.Kind == yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			switch n.Content[i].Value {
+			case path[0]:
+				maskAt(n.Content[i+1], path[1:], mask)
+			case mergeKey:
+				maskAt(n.Content[i+1], path, mask)
+			}
+		}
+	}
+}
+
+func maskAll(n *yaml.Node, mask string) {
+	switch n.Kind {
+	case yaml.AliasNode:
+		maskAll(n.Alias, mask)
+	case yaml.ScalarNode:
+		if n.Value != "" && n.Tag != "!!null" {
+			n.SetString(mask)
+			n.Style = 0
+		}
+	case yaml.MappingNode:
+		for i := 1; i < len(n.Content); i += 2 {
+			maskAll(n.Content[i], mask)
+		}
+	case yaml.SequenceNode, yaml.DocumentNode:
+		for _, c := range n.Content {
+			maskAll(c, mask)
+		}
+	}
 }
 
 const allowKey = "allow"

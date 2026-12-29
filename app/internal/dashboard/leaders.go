@@ -126,7 +126,8 @@ func TakenTasks(list []tasks.Task) []string {
 }
 
 // AsksYou counts the foreman's your-move rows as the page does: per open or held task its waiting design, each part waiting
-// for the user and the planner's question or a due tick as one; a done task or finished epic waiting for its release.
+// for the user and the planner's question or a due tick as one; a done task or finished epic waiting for its release,
+// and with it the done task's open question.
 func AsksYou(list []tasks.Task, designs map[string]bool, partAsks map[string]int, holds map[string][]string,
 	st *tasktracker.Statuses,
 ) int {
@@ -135,7 +136,9 @@ func AsksYou(list []tasks.Task, designs map[string]bool, partAsks map[string]int
 	for k := range list {
 		t := &list[k]
 		if deref(t.Stage) == tasks.StageDone && len(holds[t.Key]) == 0 {
-			n += boolN(releaseWaits(t, st, nil))
+			if releaseWaits(t, st, nil) {
+				n += 1 + boolN(t.Asks)
+			}
 
 			continue
 		}

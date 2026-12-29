@@ -747,92 +747,6 @@ func asks(kind string) func(Decision) bool {
 	return func(d Decision) bool { return d.Kind == AskUser && d.Ask.Kind == kind && d.Ask.Shots }
 }
 
-func TestMockupFirst(t *testing.T) {
-	t.Parallel()
-
-	h := issue(&major).changed("ui/src/hero.tsx").do(tracker.StepPlan, tracker.ResPlan)
-	expect(t, h, "after the plan", steps(tracker.StepMockup))
-	expect(t, h.do(tracker.StepMockup, tracker.ResDone), "after the mockup", asks(AskMockup))
-	expect(t, h.asked(mockupOptions(), keyRework), "a rework of the mockup redraws it", steps(tracker.StepMockup))
-	expect(t, h.asked(legacyOptions(mockupOptions()), "Change"), "an old Change on the mockup redraws it", steps(tracker.StepMockup))
-	expect(t, h.do(tracker.StepMockup, tracker.ResDone).asked(mockupOptions(), "Approve"), "an approved mockup codes", steps(tracker.StepCode))
-	expect(t, h.passed().do(tracker.StepReview, tracker.ResClean), "a clean review checks the design", steps(tracker.StepDesign))
-	expect(t, h.do(tracker.StepDesign, tracker.ResClean), "the result is shown before landing", asks(AskFinal))
-}
-
-func TestSketchMockupAsksApproval(t *testing.T) {
-	t.Parallel()
-
-	expect(t, issue(&major).do(tracker.StepMockup, tracker.ResDone), "a recorded sketch mockup is put to the user", asks(AskMockup))
-}
-
-func TestSketchMockupApprovedPlans(t *testing.T) {
-	t.Parallel()
-
-	approved := func(sh *tracker.Shape) *hist {
-		return issue(sh).do(tracker.StepMockup, tracker.ResDone).asked(mockupOptions(), "Approve")
-	}
-
-	expect(t, approved(&major), "an approved sketch mockup plans first", steps(tracker.StepPlan))
-	expect(t, approved(&major).do(tracker.StepPlan, tracker.ResPlan), "the plan then codes without a new mockup", steps(tracker.StepCode))
-
-	noPlan := tracker.Shape{Review: tracker.ReviewOpus, Rounds: 2, Design: tracker.DesignMockup, Land: tracker.LandAuto}
-	expect(t, approved(&noPlan), "a shape with no plan codes", steps(tracker.StepCode))
-}
-
-var mockupOnly = tracker.Shape{MockupOnly: true, Review: tracker.ReviewNone, Design: tracker.DesignMockup, Land: tracker.LandAuto}
-
-func closes() func(Decision) bool {
-	return func(d Decision) bool { return d.Kind == Done && d.Step == "" }
-}
-
-func TestMockupOnlyApprovalSettlesDone(t *testing.T) {
-	t.Parallel()
-
-	h := issue(&mockupOnly)
-	expect(t, h, "a mockup-only issue draws first", steps(tracker.StepMockup))
-	expect(t, h.do(tracker.StepMockup, tracker.ResDone), "the mockup is put to the user", asks(AskMockup))
-	expect(t, h.asked(mockupOnlyOptions(), "Approve"), "the approval settles the issue", closes())
-}
-
-func TestMockupOnlyReworkRedraws(t *testing.T) {
-	t.Parallel()
-
-	h := issue(&mockupOnly).do(tracker.StepMockup, tracker.ResDone).asked(mockupOnlyOptions(), keyRework)
-	expect(t, h, "a rework redraws the mockup", steps(tracker.StepMockup))
-}
-
-func TestMockupOnlyRedrawAfterApproval(t *testing.T) {
-	t.Parallel()
-
-	h := issue(&mockupOnly).do(tracker.StepMockup, tracker.ResDone).asked(mockupOnlyOptions(), "Approve")
-	expect(t, h.groomed(false), "an amend without redraw still closes", closes())
-	expect(t, h.groomed(true), "an amend with redraw draws again", steps(tracker.StepMockup))
-}
-
-func TestMockupOnlyAskSaysItCloses(t *testing.T) {
-	t.Parallel()
-
-	label := func(h *hist) string {
-		d := Next(&h.in)
-		if d.Ask == nil {
-			t.Fatalf("no ask: %+v", d)
-		}
-
-		return d.Ask.Options[0].Label
-	}
-
-	only := issue(&mockupOnly).do(tracker.StepMockup, tracker.ResDone)
-	if got := label(only); got != "Approve the mockup and close the issue" {
-		t.Errorf("mockup-only label %q", got)
-	}
-
-	plain := issue(&major).changed("ui/src/hero.tsx").do(tracker.StepPlan, tracker.ResPlan).do(tracker.StepMockup, tracker.ResDone)
-	if got := label(plain); got != "Approve the mockup and write the code" {
-		t.Errorf("plain label %q", got)
-	}
-}
-
 // #959: the groom quoted ui/, the diff has none; #840/#930: nits at the cap skipped the design check.
 func TestDesignFollowsTheDiff(t *testing.T) {
 	t.Parallel()
@@ -1300,6 +1214,30 @@ func TestConflictGoesToTheCoder(t *testing.T) {
 	expect(t, answered, "a block newer than the card goes to the steward", func(d Decision) bool {
 		return d.Kind == Leader && strings.Contains(d.Reason, "coder blocked: still clash")
 	})
+
+	replanned := func(d Decision) bool { return d.Kind == Launch && d.Step == tracker.StepPlan && d.Refresh }
+
+	for name, h := range map[string]*hist{"issue": issue(&medium), "part": part(&medium)} {
+		h.do(tracker.StepCode, tracker.ResQuestion)
+		h.in.RetriedAfter, h.in.RetryStep = h.next, tracker.StepPlan
+
+		expect(t, conflicted(h, "a.go"), name+": retry plan on a conflict codes first", steps(tracker.StepCode))
+		h.do(tracker.StepCode, tracker.ResBlocked)
+		expect(t, h, name+": an open conflict goes to the leader", func(d Decision) bool { return d.Kind == Leader })
+
+		h.do(tracker.StepCode, tracker.ResDone)
+		h.in.Conflict = nil
+		h.in.Groom = &tracker.Step{Started: 10}
+		h.in.Comments = []tracker.Comment{{ID: 1, Author: tracker.AuthorUser, At: 20}, {ID: 2, Author: tracker.RoleSteward, At: 21, ReplyTo: 1}}
+
+		expect(t, h, name+": the resolved conflict leaves the retry plan due", replanned)
+
+		h.do(tracker.StepPlan, tracker.ResPlan)
+
+		if rerunDue(&h.in) {
+			t.Errorf("%s: a started plan serves the retry", name)
+		}
+	}
 }
 
 func TestUnmetOfAnOlderCardRerunsCode(t *testing.T) {
@@ -1551,7 +1489,7 @@ func TestCarriedLandAndReloadStillReloads(t *testing.T) {
 
 	h := issue(&reload).passed().do(tracker.StepReview, tracker.ResClean).asked(finalOptions(true, true, false), KeyLandReload).do(tracker.StepCode, tracker.ResDone)
 	h.in.Tree = "t2"
-	h.in.Carried = true
+	h.in.Carried, h.in.LandStands = true, true
 	h.in.Approved = []Reason{{Kind: ReasonReload}}
 	h.in.LandReload = true
 
@@ -1570,7 +1508,7 @@ func TestCarriedLandAndReloadWithoutStaffing(t *testing.T) {
 	h := issue(&small).changed("app/x.go", ".claude/a.md").passed().do(tracker.StepReview, tracker.ResClean).
 		asked(finalOptions(true, false, false), KeyLandReload).do(tracker.StepCode, tracker.ResDone)
 	h.in.Tree = "t2"
-	h.in.Carried = true
+	h.in.Carried, h.in.LandStands = true, true
 	h.in.Approved = TapReasons(&h.in)
 	h.in.LandReload = true
 
@@ -1980,54 +1918,18 @@ func needsAsk(h *hist, needs ...string) *hist {
 	return h.step(tracker.StepCode, tracker.ResQuestion, &tracker.Output{Question: "a file is missing", Needs: needs})
 }
 
-func TestCodeAskReplansInScopeFiles(t *testing.T) {
+func TestCodeAskGoesToSteward(t *testing.T) {
 	t.Parallel()
 
 	planned := tracker.Shape{Review: tracker.ReviewOpus, Rounds: 1, Plan: true, Design: tracker.DesignNone, Land: tracker.LandAuto}
 
-	for _, c := range []struct {
-		name  string
-		h     *hist
-		step  string
-		files []string
-	}{
-		{"plan", needsAsk(issue(&planned).replanned(), "app/a.go"), tracker.StepPlan, []string{"app/a.go"}},
-		{"three files", needsAsk(issue(&planned).replanned(), "a.go", "b.go", "c.go"), tracker.StepPlan, []string{"a.go", "b.go", "c.go"}},
-		{"no plan in the shape", needsAsk(issue(&small), "app/a.go"), tracker.StepGroom, []string{"app/a.go"}},
-		{"other files than the earlier replan", needsAsk(needsAsk(issue(&planned).replanned(), "a.go").do(tracker.StepPlan, tracker.ResPlan), "b.go"),
-			tracker.StepPlan, []string{"b.go"}},
+	for name, h := range map[string]*hist{
+		"an ordinary file":     needsAsk(issue(&planned).replanned(), "a.go"),
+		"a protected file":     needsAsk(issue(&planned).replanned(), ".claude/agents/coder.md"),
+		"no plan in the shape": needsAsk(issue(&small), "a.go"),
 	} {
-		got := Next(&c.h.in)
-		if got.Kind != Launch || got.Step != c.step || !slices.Equal(got.Add, c.files) {
-			t.Errorf("%s: %+v, want %s adding %v", c.name, got, c.step, c.files)
-		}
-	}
-}
-
-func TestCodeAskOutOfScopeGoesToSteward(t *testing.T) {
-	t.Parallel()
-
-	planned := tracker.Shape{Review: tracker.ReviewOpus, Rounds: 1, Plan: true, Design: tracker.DesignNone, Land: tracker.LandAuto}
-	withPlan := func() *hist { return issue(&planned).replanned() }
-
-	for _, c := range []struct {
-		name string
-		h    *hist
-	}{
-		{"protected", needsAsk(withPlan(), ".claude/agents/coder.md")},
-		{"risky", needsAsk(withPlan(), "app/internal/gate/x.go")},
-		{"four files", needsAsk(withPlan(), "a.go", "b.go", "c.go", "d.go")},
-		{"no needs", needsAsk(withPlan())},
-		{"absolute", needsAsk(withPlan(), "/etc/a.go")},
-		{"outside the repo", needsAsk(withPlan(), "../a.go")},
-		{"duplicate", needsAsk(withPlan(), "a.go", "a.go")},
-		{"same files again", needsAsk(needsAsk(withPlan(), "a.go").do(tracker.StepPlan, tracker.ResPlan), "a.go")},
-		{"in the plan", needsAsk(issue(&planned).step(tracker.StepPlan, tracker.ResPlan,
-			&tracker.Output{Plan: &tracker.Plan{Files: []contract.File{{Path: "a.go"}}}}), "a.go")},
-		{"blocked", issue(&planned).replanned().step(tracker.StepCode, tracker.ResBlocked, &tracker.Output{Needs: []string{"a.go"}})},
-	} {
-		if got := Next(&c.h.in); got.Kind != Leader || got.Add != nil {
-			t.Errorf("%s: %+v, want the leader", c.name, got)
+		if got := Next(&h.in); got.Kind != Leader {
+			t.Errorf("%s: %+v, want the leader", name, got)
 		}
 	}
 }
@@ -2142,15 +2044,14 @@ func TestChangedCardRestartsRounds(t *testing.T) {
 
 func lastEndedAt(h *hist) int64 { return h.in.Steps[len(h.in.Steps)-1].Ended }
 
-// approvedMockup is a major shape whose plan and mockup are done and the mockup approved.
+// approvedMockup is a mockup shape whose mockup is approved and, with a plan, planned.
 func approvedMockup(sh *tracker.Shape) *hist {
-	h := issue(sh).changed("ui/src/hero.tsx")
+	h := issue(sh).changed("ui/src/hero.tsx").do(tracker.StepMockup, tracker.ResDone).asked(mockupOptions(), "Approve")
 	if sh.Plan {
-		h.do(tracker.StepPlan, tracker.ResPlan)
-		h.in.PlanAt = lastEndedAt(h)
+		h.replanned()
 	}
 
-	return h.do(tracker.StepMockup, tracker.ResDone).asked(mockupOptions(), "Approve")
+	return h
 }
 
 // groomed adds the lead's amend that changed the card.
@@ -2210,17 +2111,24 @@ func TestRedrawLaunchesMockup(t *testing.T) {
 	t.Parallel()
 
 	h := approvedMockup(&major).passed().blockers().passed().blockers().groomed(true)
-	expect(t, h, "a redraw card replans", steps(tracker.StepPlan))
-	expect(t, h.replanned(), "the new plan draws again", steps(tracker.StepMockup))
+	expect(t, h, "a redraw card draws before it plans", steps(tracker.StepMockup))
 	expect(t, h.do(tracker.StepMockup, tracker.ResDone), "the redraw is put to the user", asks(AskMockup))
-
-	h.asked(mockupOptions(), "Approve")
-	expect(t, h, "the approved redraw codes", steps(tracker.StepCode))
+	expect(t, h.asked(mockupOptions(), "Approve"), "the approved redraw plans", steps(tracker.StepPlan))
+	expect(t, h.replanned(), "and then codes", steps(tracker.StepCode))
 
 	h.passed().blockers().passed().blockers().groomed(false)
 	expect(t, h, "a later dispute without redraw replans", steps(tracker.StepPlan))
 	expect(t, h.replanned(), "and then codes, keeping the redraw", steps(tracker.StepCode))
 	expect(t, h, "without a new mockup", notMockup())
+
+	unplanned := issue(&major).changed("ui/src/hero.tsx").do(tracker.StepMockup, tracker.ResDone).asked(mockupOptions(), "Approve")
+	coded := approvedMockup(&major).passed().groomed(true)
+	coded.in.WorkAt = coded.in.CardAt
+
+	for name, h := range map[string]*hist{"redraw before the first plan": unplanned.groomed(true), "redraw of added work": coded} {
+		expect(t, h, name+" draws first", steps(tracker.StepMockup))
+		expect(t, h.do(tracker.StepMockup, tracker.ResDone).asked(mockupOptions(), "Approve"), name+" then plans", steps(tracker.StepPlan))
+	}
 
 	noPlan := tracker.Shape{Review: tracker.ReviewOpus, Rounds: 2, Design: tracker.DesignMockup, Land: tracker.LandAuto}
 	expect(t, approvedMockup(&noPlan).groomed(true), "a redraw card without a plan draws", steps(tracker.StepMockup))
@@ -2242,11 +2150,13 @@ func TestMockupApprovalSettlesBeforeCode(t *testing.T) {
 		h := issue(sh).changed("ui/src/hero.tsx").groomed(false)
 		h.in.Item.Approvals = []tracker.Approval{{Bind: tracker.BindBefore + tracker.StepCode, By: by}}
 
+		h.do(tracker.StepMockup, tracker.ResDone).asked(mockupOptions(), "Approve")
+
 		if sh.Plan {
 			h.replanned()
 		}
 
-		return h.do(tracker.StepMockup, tracker.ResDone).asked(mockupOptions(), "Approve")
+		return h
 	}
 	holds := func(h *hist, what string, want bool) {
 		t.Helper()
@@ -2264,12 +2174,12 @@ func TestMockupApprovalSettlesBeforeCode(t *testing.T) {
 	holds(drawn(&major, tracker.ApproveUser), "an approved mockup", false)
 	holds(drawn(&noPlan, tracker.ApproveUser), "an approved mockup without a plan", false)
 	holds(drawn(&noPlan, tracker.ApproveUser).groomed(false), "an amend without redraw", false)
-	holds(drawn(&major, tracker.ApproveUser).replanned(), "a plan newer than the mockup", true)
+	holds(drawn(&major, tracker.ApproveUser).replanned(), "a later replan", true)
 	holds(drawn(&major, "guard"), "an agent's approval", true)
 
-	redrawn := drawn(&major, tracker.ApproveUser).groomed(true).replanned().do(tracker.StepMockup, tracker.ResDone)
+	redrawn := drawn(&major, tracker.ApproveUser).groomed(true).do(tracker.StepMockup, tracker.ResDone)
 	expect(t, redrawn, "the redraw is put to the user", asks(AskMockup))
-	holds(redrawn.asked(mockupOptions(), "Approve"), "an approved redraw", false)
+	holds(redrawn.asked(mockupOptions(), "Approve").replanned(), "an approved redraw", false)
 
 	deputy := drawn(&major, tracker.ApproveUser)
 	deputy.in.Asks[0].By = tracker.AuthorDeputy
@@ -2410,12 +2320,12 @@ func TestCapsTable(t *testing.T) {
 		"three blockers then a clean one, new tree": {movedAfterClean(3), launchesStep(tracker.StepReview)},
 		"six blockers then a clean one, new tree":   {movedAfterClean(6), launchesStep(tracker.StepReview)},
 		"a design blocker after a clean review":     {designAfterClean(), launchesStep(tracker.StepReview)},
-		"a first blocker after clean rounds":        {cleanRounds(5).step(tracker.StepReview, tracker.ResFindings, &tracker.Output{Findings: capBlocker}), launchesStep(tracker.StepCode)},
+		"a first blocker after clean rounds":        {cleanRounds(5).step(tracker.StepReview, tracker.ResFindings, &tracker.Output{Findings: capBlocker}), launchesStep(tracker.StepDesign)},
 		"blockers between clean rounds hand over":   {mixed(2).cycles(1), handsOver("review reached 3 rounds")},
 		"a sixth blocker between clean rounds asks": {mixed(5).retried().cycles(1), asksCap()},
 		"should rounds count": {capped(&capShape).cycles(2).passed().shoulds(tracker.StepReview).passed(),
 			handsOver("review reached 3 rounds")},
-		"review below the first cap codes":   {capped(&capShape).cycles(2), launchesStep(tracker.StepCode)},
+		"review below the first cap codes":   {capped(&capShape).changed("a.go").cycles(2), launchesStep(tracker.StepCode)},
 		"review at the first cap hands over": {capped(&capShape).cycles(3), handsOver("review reached 3 rounds")},
 		"design below the first cap codes":   {designRounds(2), launchesStep(tracker.StepCode)},
 		"design at the first cap hands over": {designRounds(3), handsOver("design reached 3 rounds")},
@@ -2423,7 +2333,7 @@ func TestCapsTable(t *testing.T) {
 		"two clean rounds launch another":    {cleanRounds(2), launchesStep(tracker.StepReview)},
 		"review at the second cap asks":      {capped(&capShape).cycles(3).retried().cycles(3), asksCap()},
 		"design at the second cap asks":      {designRounds(3).retried().cycle(tracker.StepDesign).cycle(tracker.StepDesign).cycle(tracker.StepDesign), asksCap()},
-		"between the caps a retry goes on":   {capped(&capShape).cycles(3).retried().cycles(2), launchesStep(tracker.StepCode)},
+		"between the caps a retry goes on":   {capped(&capShape).cycles(3).retried().cycles(2), launchesStep(tracker.StepDesign)},
 		"a due retry passes the first cap":   {capped(&capShape).cycles(3).retried(), launchesStep(tracker.StepCode)},
 		"a due retry passes the second cap":  {capped(&capShape).cycles(6).retried(), launchesStep(tracker.StepCode)},
 		"a lost review reruns at the cap": {capped(&capShape).cycles(3).passed().do(tracker.StepReview, tracker.ResLost),
@@ -2504,10 +2414,10 @@ func TestCapContinueRestarts(t *testing.T) {
 	expect(t, h, "six rounds ask the user", asksCap())
 
 	h.asked(capOptions(), "Continue")
-	expect(t, h, "Continue goes on with the coder", launchesStep(tracker.StepCode))
+	expect(t, h, "Continue goes on with the design round", launchesStep(tracker.StepDesign))
 
 	h.cycles(2)
-	expect(t, h, "two new rounds go on", launchesStep(tracker.StepCode))
+	expect(t, h, "two new rounds go on", launchesStep(tracker.StepDesign))
 
 	h.cycles(1)
 	expect(t, h, "the third new round hands over again", handsOver("review reached 3 rounds"))
@@ -2539,8 +2449,8 @@ func TestDeputyReworkKeepsRounds(t *testing.T) {
 	h := capped(&capShape).cycles(3).retried().cycles(3).asked(capOptions(), "Continue")
 	h.in.Asks[0].By = tracker.AuthorDeputy
 
-	expect(t, h, "the deputy's Continue goes on with the coder", launchesStep(tracker.StepCode))
-	expect(t, h.cycles(2), "two new rounds go on", launchesStep(tracker.StepCode))
+	expect(t, h, "the deputy's Continue goes on with the design round", launchesStep(tracker.StepDesign))
+	expect(t, h.cycles(2), "two new rounds go on", launchesStep(tracker.StepDesign))
 }
 
 func TestRetryRefused(t *testing.T) {
@@ -3692,7 +3602,7 @@ func TestResolvedConflictReviewsWholeAfterBlockersOrRework(t *testing.T) {
 	wholeAndDesign := func(name string, h *hist) {
 		t.Helper()
 
-		if got := narrowed(&h.in); len(got) > 0 {
+		if got, _ := narrowed(&h.in); len(got) > 0 {
 			t.Errorf("%s: review narrowed to %v", name, got)
 		}
 
@@ -3745,12 +3655,12 @@ func TestCodeOutsidePlan(t *testing.T) {
 	}
 
 	for _, c := range []struct {
-		name   string
-		h      *hist
-		kind   string
-		step   string
-		reason string
+		name       string
+		h          *hist
+		kind, step string
+		reason     string
 	}{
+		{"no test", issue(&small).step(tracker.StepCode, tracker.ResDone, &tracker.Output{MissingTests: []string{"T"}}), Launch, tracker.StepCode, ""},
 		{"a later groom names every file", groomed("x.go", "y.go"), Launch, tracker.StepReview, ""},
 		{"a later groom names one file", groomed("y.go"), Leader, "", "again: x.go;"},
 		{"unplanned file goes back to code", issue(&small).codeOutside("x.go"), Launch, tracker.StepCode, ""},
@@ -3927,15 +3837,6 @@ func TestPartReviewShouldDoesNotSendBack(t *testing.T) {
 
 	got := Next(&part(&partS).passed().shoulds(tracker.StepReview).in)
 	if got.Kind == Launch && got.Step == tracker.StepCode {
-		t.Fatalf("%+v", got)
-	}
-}
-
-func TestIssueDesignShouldDoesNotSendBack(t *testing.T) {
-	t.Parallel()
-
-	h := issue(&uiM).changed("ui/src/a.tsx").passed().do(tracker.StepReview, tracker.ResClean).shoulds(tracker.StepDesign)
-	if got := Next(&h.in); got.Kind == Launch && got.Step == tracker.StepCode {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -4181,17 +4082,17 @@ func TestDecide(t *testing.T) {
 		{"agent approval asked", tracker.KindIssue, code, Gates{Exempt: true, Slot: free}, ask("guard", false), Hold, "guard",
 			Effects{Release: true, Arm: "before:code", Approval: &ApprovalAsk{Bind: "before:code", Cover: groom.ID}}},
 		{"user approval open", tracker.KindIssue, code, Gates{Exempt: true, Slot: SlotGate{Mac: "memory"}},
-			ask(tracker.ApproveUser, true), Hold, "user", Effects{Release: true, AskWait: "waits for user's approval before:code"}},
+			ask(tracker.ApproveUser, true), Hold, "user",
+			Effects{Release: true, Arm: "before:code", AskWait: "waits for user's approval before:code"}},
 		{"user approval before checks holds them", tracker.KindIssue, checks, Gates{Exempt: true, Slot: free},
-			beforeChecks, Hold, "user", Effects{Release: true, AskWait: "waits for user's approval before:checks"}},
+			beforeChecks, Hold, "user", Effects{Release: true, Arm: "before:checks", AskWait: "waits for user's approval before:checks"}},
 		{"user approval before checks lets the quick round run", tracker.KindIssue, quickChecks, Gates{Exempt: true, Slot: free},
 			beforeChecks, Launch, "", Effects{}},
 		{"main red", tracker.KindIssue, Decision{Kind: Hold, Reason: ReasonMainRed}, Gates{}, nil, Hold, ReasonMainRed,
 			Effects{Release: true, MainHeld: true}},
 		{"Mac", tracker.KindReview, code, Gates{Slot: SlotGate{Mac: "memory"}}, nil, Launch, "memory", Effects{Slot: MacWaits}},
 		{"Mac busy", tracker.KindReview, code, Gates{Slot: SlotGate{Mac: "cpu"}}, nil, Launch, "CPU is over", Effects{Slot: MacWaits}},
-		{"Mac hot", tracker.KindReview, code, Gates{Slot: SlotGate{Mac: "thermal"}}, nil, Launch, "too hot",
-			Effects{Slot: MacWaits}},
+		{"Mac hot", tracker.KindReview, code, Gates{Slot: SlotGate{Mac: "thermal"}}, nil, Launch, "too hot", Effects{Slot: MacWaits}},
 		{"Mac before the limit", tracker.KindIssue, checks,
 			Gates{Exempt: true, Slot: SlotGate{Free: true, LimitFull: true, Mac: "memory"}}, nil, Launch, "memory",
 			Effects{Slot: MacWaits, LimitMark: true}},
@@ -4264,9 +4165,9 @@ func TestDecide(t *testing.T) {
 		{"blocked coder over a problem", tracker.KindIssue, Decision{Kind: Leader, Reason: "coder blocked"}, Gates{Problem: p}, nil,
 			Leader, "coder blocked", Effects{}},
 		{"user approval over a problem", tracker.KindIssue, code, Gates{Exempt: true, Problem: p, Slot: free},
-			ask(tracker.ApproveUser, true), Hold, "user", Effects{Release: true, AskWait: "waits for user's approval before:code"}},
-		{"launch with a problem starts", tracker.KindIssue, code, Gates{Exempt: true, Problem: p, Slot: free}, nil, Launch, "",
-			Effects{}},
+			ask(tracker.ApproveUser, true), Hold, "user",
+			Effects{Release: true, Arm: "before:code", AskWait: "waits for user's approval before:code"}},
+		{"launch with a problem starts", tracker.KindIssue, code, Gates{Exempt: true, Problem: p, Slot: free}, nil, Launch, "", Effects{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

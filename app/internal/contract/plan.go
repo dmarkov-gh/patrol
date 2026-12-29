@@ -1,7 +1,6 @@
 package contract
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -63,21 +62,6 @@ type Handoff struct {
 type Test struct {
 	Name   string `json:"name"`
 	Covers string `json:"covers"`
-}
-
-// UnmarshalJSON also reads a bare name, the shape of plans stored before tests had covers.
-func (t *Test) UnmarshalJSON(b []byte) error {
-	if err := json.Unmarshal(b, &t.Name); err == nil {
-		return nil
-	}
-
-	type plain Test
-
-	if err := json.Unmarshal(b, (*plain)(t)); err != nil {
-		return fmt.Errorf("plan test: %w", err)
-	}
-
-	return nil
 }
 
 // Check validates a plan and cleans its paths; an open plan needs only its options.
@@ -351,7 +335,7 @@ const (
 	manifestTS = "ui/src/api/manifest.ts"
 	manifestGo = "app/internal/featurelist/manifest.go"
 	kitMD      = "docs/ui/kit.md"
-	catalogTS  = "ui/src/features/page/catalog.ts"
+	catalogDir = "ui/src/features/page/catalog"
 )
 
 // Generated maps each file of `make ui-gen` and the kit doc test to its sources; empty without a readable app/tygo.yaml.
@@ -373,7 +357,11 @@ func Generated(fsys fs.FS) map[string][]string {
 		return nil
 	}
 
-	out := map[string][]string{needsJSON: {needsGo}, manifestTS: {manifestGo}, kitMD: {catalogTS}}
+	out := map[string][]string{needsJSON: {needsGo}, manifestTS: {manifestGo}, kitMD: nil}
+
+	for _, n := range sourceFiles(fsys, catalogDir, ".ts") {
+		out[kitMD] = append(out[kitMD], path.Join(catalogDir, n))
+	}
 
 	for _, p := range cfg.Packages {
 		rel, ok := strings.CutPrefix(p.Path, tygoModule)
@@ -386,7 +374,7 @@ func Generated(fsys fs.FS) map[string][]string {
 
 		names := p.IncludeFiles
 		if len(names) == 0 {
-			names = goFiles(fsys, dir)
+			names = sourceFiles(fsys, dir, ".go")
 		}
 
 		for _, n := range names {
@@ -397,7 +385,7 @@ func Generated(fsys fs.FS) map[string][]string {
 	return out
 }
 
-func goFiles(fsys fs.FS, dir string) []string {
+func sourceFiles(fsys fs.FS, dir, ext string) []string {
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return nil
@@ -407,7 +395,7 @@ func goFiles(fsys fs.FS, dir string) []string {
 
 	for _, e := range entries {
 		n := e.Name()
-		if !e.IsDir() && strings.HasSuffix(n, ".go") && !strings.HasSuffix(n, "_test.go") {
+		if !e.IsDir() && strings.HasSuffix(n, ext) && !isTest(n) {
 			names = append(names, n)
 		}
 	}

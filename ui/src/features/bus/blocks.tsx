@@ -13,6 +13,7 @@ import {
   recordHref,
   useHeld,
   useInsideKeys,
+  usePersistent,
   type MessageHref,
 } from '../../sdk'
 
@@ -190,13 +191,24 @@ export function QuestionAnswer({
   ask?: number // the open question's id: an ok answer holds every control until it changes
   kind?: string // the asking item's kind, which picks the options that take a second press
 }) {
-  const [text, setText] = useState('')
+  const [memory, setMemory] = useState('')
+  const [stored, setStored] = usePersistent('draft:question:' + (ask ?? ''), '')
+  // Without an ask no key tells one question from another.
+  const [text, setText] = ask === undefined ? [memory, setMemory] : [stored, setStored]
   const keys = useInsideKeys()
   const { held, kept, send: hold } = useHeld(ask)
   const typed = text.trim()
   const options = question.options ?? []
   const field = !!question.free || options.some(o => o.action === 'reply')
-  const go = (option: string) => hold(() => send(option, typed), { text })
+  const go = (option: string) =>
+    hold(
+      async () => {
+        const ok = await send(option, typed)
+        if (ok) setText('')
+        return ok
+      },
+      { text },
+    )
   return (
     <div
       role="presentation"
@@ -236,6 +248,7 @@ export function QuestionAnswer({
           <input
             value={kept?.text ?? text}
             readOnly={held}
+            data-unsent={(!!typed && !held) || undefined}
             onChange={e => setText(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && typed && question.free && !locked) void go('')

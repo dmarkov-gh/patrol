@@ -1,3 +1,4 @@
+// patrol:quick
 import { describe, expect, it } from 'vitest'
 
 import { GROUPS, SECTIONS, type GroupInfo } from './catalog'
@@ -10,7 +11,7 @@ function kitDoc(groups: GroupInfo[]): string {
     [`## ${title(g.section)} · ${g.title}`, '', ...g.names().map(i => `- ${i.name}: ${i.note}`)].join('\n'),
   )
   return [
-    `Owner: designer; generated from ui/src/features/page/catalog.ts by \`${REGEN}\`, never edited by hand.`,
+    `Owner: designer; generated from ui/src/features/page/catalog/ by \`${REGEN}\`, never edited by hand.`,
     '',
     '# UI kit',
     '',

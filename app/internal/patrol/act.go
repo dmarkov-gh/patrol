@@ -104,6 +104,8 @@ func (p *Patrol) carryOut(ctx context.Context, run *area.Run) area.Outcome {
 	p.areaRunner().QueueAskedDeeps(ctx, run, &o)
 	p.applyTriage(ctx, run, &o)
 	p.areaFiler().FileSettings(ctx, run, &o)
+	p.fileRechecked(ctx, run, &o)
+	p.fileClasses(ctx, run, &o)
 
 	if leader.IsLeader(run.Area) {
 		p.leaderActions(ctx, run, &o)

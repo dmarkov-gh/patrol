@@ -46,6 +46,8 @@ const (
 	percent       = 100
 )
 
+const defaultLivePages = 2
+
 type (
 	// Config is the issues section: the slots, the steps' limits, and the queue order, Levels highest first, then Order.
 	Config struct {
@@ -55,16 +57,17 @@ type (
 		Levels     []Level            `yaml:"levels"     doc:"the levels, highest first; for a slot, in work goes first unless takes or Start"`
 		Order      []string           `yaml:"order"      doc:"what orders the issues of one level: category, id"`
 		Categories []tracker.Category `yaml:"categories" doc:"the category order the category key follows"`
+		LivePages  int                `yaml:"live_pages" doc:"live pages up at once; past it the idlest stops" live:"true" zero:"no live pages"`
 	}
 
 	// Step is one step's limits.
 	Step struct {
 		Slot     *bool `yaml:"slot,omitempty"     doc:"false: the step takes no shared slot"`
-		Parallel int   `yaml:"parallel,omitempty" doc:"most of the step at once; 0: only the slots bound it; land: 1, or 0 for off" live:"true"`
+		Parallel int   `yaml:"parallel,omitempty" doc:"most of the step at once, 0 no cap; land: 1, 0 off" live:"true" zero:"no limit of its own"`
 		Batch    int   `yaml:"batch,omitempty"    doc:"land only: most one run lands, 1 off"`
-		CPUs     int   `yaml:"cpus,omitempty" doc:"checks only: the most cores one run's command takes; 0: no cap" live:"true"`
-		Commands int   `yaml:"commands,omitempty" doc:"checks only: check commands patrol runs at once; 0: no limit" live:"true"`
-		Memory   int   `yaml:"memory,omitempty" doc:"checks only: soft GiB one check command keeps to; 0: no limit" live:"true"`
+		CPUs     int   `yaml:"cpus,omitempty" doc:"checks only: the most cores one run's command takes; 0: no cap" live:"true" zero:"no limit"`
+		Commands int   `yaml:"commands,omitempty" doc:"checks only: check commands patrol runs at once; 0: no limit" live:"true" zero:"no limit"`
+		Memory   int   `yaml:"memory,omitempty" doc:"checks only: soft GiB one check command keeps to; 0: no limit" live:"true" zero:"no limit"`
 	}
 
 	// Level is one level: Holds bars the others while one of its issues is open.
@@ -103,6 +106,7 @@ func Default() *Config {
 		Order: []string{OrderCategory, OrderID},
 		Categories: []tracker.Category{tracker.CategorySecurity, tracker.CategoryBug, tracker.CategoryPermission,
 			tracker.CategoryFriction, tracker.CategoryKnowledge},
+		LivePages: defaultLivePages,
 	}
 }
 
@@ -118,6 +122,10 @@ func (c *Config) Validate() error {
 
 	if c.Budget < 0 || c.Budget > percent {
 		return fmt.Errorf("%w: budget %d is not a percent from 0 to 100", ErrConfig, c.Budget)
+	}
+
+	if c.LivePages < 0 {
+		return fmt.Errorf("%w: live_pages %d is negative", ErrConfig, c.LivePages)
 	}
 
 	for _, o := range c.Order {
@@ -138,7 +146,7 @@ func (c *Config) Validate() error {
 // WithLive is a copy of c with the live keys, those tagged live, as disk has them; c stays as it is.
 func (c *Config) WithLive(disk *Config) *Config {
 	out := *c
-	out.Parallel = disk.Parallel
+	out.Parallel, out.LivePages = disk.Parallel, disk.LivePages
 	out.Steps = make(map[string]Step, len(disk.Steps))
 
 	for name, s := range disk.Steps {
@@ -177,9 +185,14 @@ func (*Config) SettingEntries() []string {
 		out = append(out, "steps."+s+".parallel")
 	}
 
-	return append(out, "steps."+tracker.StepTriage+".slot", "steps."+tracker.StepGroom+".slot",
-		"steps."+StepLand+".batch", "steps."+tracker.StepChecks+".cpus", "steps."+tracker.StepChecks+".commands",
-		"steps."+tracker.StepChecks+".memory")
+	return append(out, "steps."+StepLand+".parallel", "steps."+tracker.StepTriage+".slot",
+		"steps."+tracker.StepGroom+".slot", "steps."+StepLand+".batch", "steps."+tracker.StepChecks+".cpus",
+		"steps."+tracker.StepChecks+".commands", "steps."+tracker.StepChecks+".memory")
+}
+
+// SettingZeros are the keys whose 0 means other than their field's zero tag says.
+func (*Config) SettingZeros() map[string]string {
+	return map[string]string{"steps." + StepLand + ".parallel": "off"}
 }
 
 // BudgetPercent is the budget in effect.

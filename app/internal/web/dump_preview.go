@@ -202,6 +202,14 @@ func (k dumpDesk) AreaBanter(_ context.Context, agent, before string) (*BanterPa
 	return &BanterPage{Entries: []BanterEntry{}, Total: first.Total, Window: first.Window}, nil
 }
 
+func (k dumpDesk) HealthFigure(_ context.Context, agent, name string) (*HealthFigureDetail, error) {
+	if d, ok := k.dump.Figures[figureKey(agent, name)]; ok {
+		return d, nil
+	}
+
+	return nil, fmt.Errorf("%w: figure %s of %s", errNoFixture, name, agent)
+}
+
 // sections serves the dumped values; a section the dump lacks, or whose value its View refuses, loses its Build, so its
 // key comes from the dumped board.
 func (k dumpDesk) sections(secs []features.BoardSection) []features.BoardSection {

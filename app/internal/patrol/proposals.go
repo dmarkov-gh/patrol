@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 
+	"patrol/internal/features"
 	"patrol/internal/partflow"
 	"patrol/internal/proposal"
 	"patrol/internal/tasks"
@@ -27,6 +29,7 @@ func (p *Patrol) SetProposals(s *proposal.Store, hooks func(*proposal.Proposal) 
 type patchKey struct {
 	id      int64
 	current string
+	card    bool // a card is merged onto the file, not written over it
 }
 
 type patchCache struct {
@@ -40,7 +43,7 @@ type settingNow struct{ value, refusal string }
 
 // valueNow reads settingNow of the file whose hash is current, once per such file.
 func (c *patchCache) valueNow(h proposal.Hooks, pr *proposal.Proposal, current string) (value, refusal string, err error) {
-	k := patchKey{pr.ID, current}
+	k := patchKey{pr.ID, current, pr.Card}
 
 	c.mu.Lock()
 	v, ok := c.now[k]
@@ -91,7 +94,7 @@ func (c *patchCache) view(ctx context.Context, s *proposal.Store, pr *proposal.P
 		return nil, err
 	}
 
-	k := patchKey{pr.ID, cur}
+	k := patchKey{pr.ID, cur, pr.Card}
 
 	c.mu.Lock()
 	v, ok := c.m[k]
@@ -140,17 +143,66 @@ func (p *Patrol) proposalRows(ctx context.Context, f proposal.Filter) ([]web.Pro
 	return out, nil
 }
 
-func (p *Patrol) proposalRow(ctx context.Context, pr *proposal.Proposal) web.Proposal {
-	row := web.Proposal{
-		ID: pr.ID, Owner: pr.Owner(), Author: pr.Author, Target: string(pr.Target), Repo: pr.Repo, Branch: pr.Branch,
-		Path: pr.Display(), Why: pr.Why, State: string(pr.State), Note: pr.Note, At: pr.CreatedAt, Delete: pr.Deletes(),
+// recommended is what the agent that wrote pr says of it, nil for a proposal that is no recommendation.
+func (p *Patrol) recommended(pr *proposal.Proposal) *web.ProposalSetting {
+	r := pr.Recommendation
+	if r == nil {
+		return nil
 	}
 
-	if r := pr.Recommendation; r != nil {
-		key, _ := p.setting(pr.Setting)
-		row.Setting = &web.ProposalSetting{Agent: r.Agent, Key: pr.Setting, Doc: key.Doc, Value: r.Value, Why: r.Why,
-			Reading: r.Reading, Expect: r.Expect, Risk: r.Risk, ReadAfter: r.ReadAfter}
+	key, _ := p.setting(pr.Setting)
+
+	return &web.ProposalSetting{Agent: r.Agent, Key: pr.Setting, Doc: key.Doc, Value: r.Value, Why: r.Why,
+		Reading: r.Reading, Expect: r.Expect, Risk: r.Risk, ReadAfter: r.ReadAfter}
+}
+
+// switchProposal is the row of a switch recommendation: the value in effect and to come and the page command that sets it.
+func (p *Patrol) switchProposal(ctx context.Context, pr *proposal.Proposal) web.Proposal {
+	row := baseRow(pr)
+	row.Setting = p.recommended(pr)
+
+	feature, sw, ok := p.modules().Advised(pr.Setting)
+	if !ok || row.Setting == nil {
+		row.Error = "the switch " + pr.Setting + " takes no recommendation; reject it"
+
+		return row
 	}
+
+	s := row.Setting
+	s.Doc = sw.Doc
+
+	if i := slices.IndexFunc(sw.Values, func(c features.Choice) bool { return c.Value == s.Value }); i >= 0 {
+		s.Command, s.Args = sw.Values[i].Command, sw.Values[i].Args
+	}
+
+	if s.Command == "" {
+		row.Error = "no command sets " + pr.Setting + " to " + s.Value + "; reject it"
+
+		return row
+	}
+
+	now, err := sw.InEffect(ctx)
+	if err != nil {
+		row.Error = err.Error()
+
+		return row
+	}
+
+	s.Now = now
+	row.Changes = &web.ProposalChanges{Rows: []web.SettingChange{{Feature: feature, Was: now,
+		Key: sw.Key, Value: s.Value, Builtin: sw.Default, Doc: sw.Doc, Store: sw.Store, Set: true,
+		Default: s.Value == sw.Default, Live: true}}}
+
+	return row
+}
+
+func (p *Patrol) proposalRow(ctx context.Context, pr *proposal.Proposal) web.Proposal {
+	if pr.IsSwitch() {
+		return p.switchProposal(ctx, pr)
+	}
+
+	row := baseRow(pr)
+	row.Setting = p.recommended(pr)
 
 	v, err := p.patches.view(ctx, p.proposals, pr)
 	if err != nil {
@@ -168,6 +220,16 @@ func (p *Patrol) proposalRow(ctx context.Context, pr *proposal.Proposal) web.Pro
 	}
 
 	row.Current, row.Stale, row.Held, row.Patch = v.Current, v.Stale, v.Held, v.Patch
+	row.Changes = p.proposedChanges(ctx, pr, v)
+
+	if row.Conflict = v.Conflict; v.Conflict {
+		row.Error = v.Reason
+	}
+
+	if pr.Card && pr.State == proposal.Open {
+		row.Failed = pr.Note
+	}
+
 	if len(row.Patch) > p.cfg.MaxPatch {
 		row.Cut = true
 		row.Patch = row.Patch[:p.cfg.MaxPatch] + "\n(cut: `scripts/patrol proposal show " + strconv.FormatInt(pr.ID, 10) +
@@ -178,10 +240,15 @@ func (p *Patrol) proposalRow(ctx context.Context, pr *proposal.Proposal) web.Pro
 }
 
 // issueProposals are the issue's waiting, open and applied proposals as rows of its Changes, with the patch of the
-// files outside git joined (the live diff, or the one their apply stored).
+// files outside git joined (the live diff, or the one their apply stored); a row with its settings keeps its own patch.
 func (p *Patrol) issueProposals(ctx context.Context, id int64) (rows []web.Proposal, patch string, err error) {
 	if p.proposals == nil {
 		return nil, "", nil
+	}
+
+	_, waiting, err := p.waitingChanges(ctx)
+	if err != nil {
+		return nil, "", err
 	}
 
 	list, err := p.proposals.List(ctx, proposal.Filter{
@@ -204,7 +271,7 @@ func (p *Patrol) issueProposals(ctx context.Context, id int64) (rows []web.Propo
 
 			row.File = pr.Display()
 		case pr.State == proposal.Applied:
-			row = p.appliedRow(ctx, pr)
+			row = p.appliedRow(ctx, pr, waiting[pr.ID])
 		default:
 			row = p.proposalRow(ctx, pr)
 		}
@@ -215,8 +282,10 @@ func (p *Patrol) issueProposals(ctx context.Context, id int64) (rows []web.Propo
 
 		if pr.Target == proposal.Plain {
 			row.File = proposal.Label(pr.Display())
-			patch = joinPatches(patch, row.Patch)
-			row.Patch = ""
+			if row.Changes == nil {
+				patch = joinPatches(patch, row.Patch)
+				row.Patch = ""
+			}
 		}
 
 		rows = append(rows, row)
@@ -229,12 +298,26 @@ func baseRow(pr *proposal.Proposal) web.Proposal {
 	return web.Proposal{
 		ID: pr.ID, Owner: pr.Owner(), Author: pr.Author, Target: string(pr.Target), Repo: pr.Repo, Branch: pr.Branch,
 		Path: pr.Display(), Why: pr.Why, State: string(pr.State), Note: pr.Note, At: pr.CreatedAt, Delete: pr.Deletes(),
+		Card: pr.Card, Agreed: pr.AgreedAt != 0,
 	}
 }
 
-// appliedRow is an applied proposal with the patch its apply stored.
-func (p *Patrol) appliedRow(ctx context.Context, pr *proposal.Proposal) web.Proposal {
+// appliedRow is an applied proposal with the patch and the settings its apply stored; waiting are those settings with
+// what waits for a reload marked, nil when nothing does.
+func (p *Patrol) appliedRow(ctx context.Context, pr *proposal.Proposal, waiting *web.ProposalChanges) web.Proposal {
 	row := baseRow(pr)
+	row.Setting = p.recommended(pr)
+
+	if row.Changes = waiting; waiting == nil {
+		written, err := p.writtenChanges(ctx, pr)
+		if err != nil {
+			row.Error = err.Error()
+
+			return row
+		}
+
+		row.Changes = written
+	}
 
 	patch, err := p.proposals.AppliedPatch(ctx, pr.ID)
 	if err != nil {
@@ -248,14 +331,21 @@ func (p *Patrol) appliedRow(ctx context.Context, pr *proposal.Proposal) web.Prop
 	return row
 }
 
+// proposalBoard puts the live proposals on the board and the applied ones that wait for a reload.
 func (p *Patrol) proposalBoard(ctx context.Context, d *web.Dashboard) error {
 	rows, err := p.proposalRows(ctx, proposal.Filter{})
-	d.Proposals = rows
+
+	applied, waiting, werr := p.waitingChanges(ctx)
+	for _, pr := range applied {
+		rows = append(rows, p.appliedRow(ctx, pr, waiting[pr.ID]))
+	}
+
+	d.Proposals, err = rows, errors.Join(err, werr)
 
 	open := 0
 
 	for i := range rows {
-		if rows[i].State == string(proposal.Open) {
+		if rows[i].State == string(proposal.Open) && !rows[i].Agreed {
 			open++
 		}
 	}

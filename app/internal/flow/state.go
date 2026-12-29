@@ -159,30 +159,60 @@ func DesignOf(in *Input) *tracker.Step {
 	return LastEnded(in.Steps, tracker.StepDesign)
 }
 
-// resolvedCarry says the newest round of a check was clean on the lane set aside before a resolved conflict, nothing
-// since; design also carries over a chain of resolutions.
+// DesignDue says the change needs a design round it does not have: none is clean on the tree or carries over.
+func DesignDue(in *Input) bool {
+	return needsDesign(in) && !cleanFor(in, tracker.StepDesign) && !resolvedCarry(in, tracker.StepDesign)
+}
+
+// resolvedCarry says the newest round of a check was clean before the chain of resolved conflicts, nothing since;
+// design carries only when the chain has no design path.
 func resolvedCarry(in *Input, step string) bool {
-	res := in.Resolved
-	if res == nil || len(res.Files) == 0 {
+	if in.Resolved == nil || len(in.Resolved.Files) == 0 {
 		return false
 	}
 
 	c := LastEnded(in.Steps, step)
-	if c == nil || !untouchedSince(in, c) {
+	if c == nil || !carryQuiet(in, c) {
 		return false
 	}
 
+	files, _, ok := resolvedChain(in, c)
 	if step != tracker.StepDesign {
-		return cleanOn(in, c, res.Tree)
+		return ok
 	}
 
-	return in.Item.Shape.Design != tracker.DesignMockup &&
-		!slices.ContainsFunc(res.Files, tracker.DesignPath) && designCleanBefore(in, c, res.Tree)
+	return ok && in.Item.Shape.Design != tracker.DesignMockup && !slices.ContainsFunc(files, tracker.DesignPath)
 }
 
-// designCleanBefore walks from tree back over the resolutions after round c, none repatching a design path, to the
-// tree c is clean on.
-func designCleanBefore(in *Input, c *tracker.Step, tree string) bool {
+// carryQuiet is untouchedSince that a code retry served by a conflict step does not break, unless the user asked for a
+// code or review rerun since the round.
+func carryQuiet(in *Input, c *tracker.Step) bool {
+	if in.UserRetriedAfter >= c.ID {
+		return false
+	}
+
+	if in.RetryStep == tracker.StepCode && in.RetriedAfter >= c.ID {
+		k := slices.IndexFunc(in.Steps, func(s tracker.Step) bool {
+			return s.ID > in.RetriedAfter && s.Step == tracker.StepCode && s.Result == tracker.ResDone
+		})
+
+		if k >= 0 && len(in.Steps[k].Output.Conflict) > 0 {
+			served := *in
+			served.RetriedAfter = 0
+
+			return untouchedSince(&served, c)
+		}
+	}
+
+	return untouchedSince(in, c)
+}
+
+// resolvedChain walks from the resolved tree back over the conflict resolutions after round c to the tree c is clean
+// on: files is what all of them changed, links how many there are.
+func resolvedChain(in *Input, c *tracker.Step) (files []string, links int, ok bool) {
+	tree := in.Resolved.Tree
+	files, links = slices.Clone(in.Resolved.Files), 1
+
 	for k := range slices.Backward(in.Steps) {
 		s := &in.Steps[k]
 		if s.ID <= c.ID || cleanOn(in, c, tree) {
@@ -193,14 +223,20 @@ func designCleanBefore(in *Input, c *tracker.Step, tree string) bool {
 			continue
 		}
 
-		if s.Output.SetAside == "" || slices.ContainsFunc(s.Output.Repatched, tracker.DesignPath) {
-			return false
+		if s.Output.SetAside == "" {
+			return nil, 0, false
 		}
 
-		tree = s.Output.SetAside
+		for _, p := range s.Output.Repatched {
+			if !slices.Contains(files, p) {
+				files = append(files, p)
+			}
+		}
+
+		tree, links = s.Output.SetAside, links+1
 	}
 
-	return cleanOn(in, c, tree)
+	return files, links, cleanOn(in, c, tree)
 }
 
 // cleanOn says the round gave a verdict without blockers on the tree, after the newest groom.
@@ -237,13 +273,16 @@ func quietSince(in *Input, c *tracker.Step, pass func(*tracker.Ask) bool) bool {
 	return !answered && !commented
 }
 
-// narrowed are the files a review launch is limited to, nil when the whole change gets its review.
-func narrowed(in *Input) []string {
-	if resolvedCarry(in, tracker.StepReview) {
-		return in.Resolved.Files
+// narrowed are the files a review launch is limited to and how many resolutions changed them, nil when the whole
+// change gets its review.
+func narrowed(in *Input) (files []string, links int) {
+	if !resolvedCarry(in, tracker.StepReview) {
+		return nil, 0
 	}
 
-	return nil
+	files, links, _ = resolvedChain(in, LastEnded(in.Steps, tracker.StepReview))
+
+	return files, links
 }
 
 // deltaOf is the newest review round of the attempt with a verdict a review launch reads, nil when there is none.
@@ -353,7 +392,8 @@ func reworkBy(a *tracker.Ask) string {
 	return "the deputy's Rework" + strings.TrimPrefix(a.AnsweredBy(), tracker.AuthorDeputy)
 }
 
-// sentBack is a design round's or the checks' failure after round c, else c's own findings, else a retry.
+// sentBack is a design round's or the checks' failure after round c, else c's own findings, else a design round's
+// shoulds, else a retry.
 func sentBack(in *Input, c *tracker.Step) string {
 	if why := failedAfter(in.Steps, c); why != "" {
 		return why
@@ -362,6 +402,8 @@ func sentBack(in *Input, c *tracker.Step) string {
 	switch {
 	case contract.Blocking(c.Output.Findings) || len(contract.Only(c.Output.Findings, contract.SeverityShould)) > 0:
 		return "that round's findings"
+	case shouldsAfter(in, c) != "":
+		return shouldsAfter(in, c)
 	case in.RetriedAfter >= c.ID && in.RetryStep != "":
 		return "a retry of the " + in.RetryStep + " step"
 	}
@@ -383,6 +425,27 @@ func failedAfter(steps []tracker.Step, c *tracker.Step) string {
 				strings.Join(contract.Lines(contract.Only(s.Output.Findings, contract.SeverityBlocker)), "\n- "))
 		case s.Step == tracker.StepChecks && s.Result == tracker.ResFailed:
 			return "the checks failed"
+		}
+	}
+
+	return ""
+}
+
+// shouldsAfter is the shoulds-only design round between review round c and the next code step, when no ask on it sent
+// the change back; "" for none.
+func shouldsAfter(in *Input, c *tracker.Step) string {
+	why := ""
+
+	for k := range in.Steps {
+		s := &in.Steps[k]
+
+		switch {
+		case s.ID <= c.ID || s.Ended == 0:
+		case s.Step == tracker.StepCode:
+			return why
+		case s.Step == tracker.StepDesign && shouldOnly(s) && askOf(in, s) == nil:
+			why = fmt.Sprintf("design round %d found shoulds:\n- %s", s.Round,
+				strings.Join(contract.Lines(contract.Only(s.Output.Findings, contract.SeverityShould)), "\n- "))
 		}
 	}
 

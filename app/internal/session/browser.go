@@ -30,15 +30,17 @@ func BrowserSession(name string) string {
 	return notSessionRune.ReplaceAllString(name, "-")
 }
 
-// browserServer is the .mcp.json entry of the browser REPL in its own session, in workspace ws when set; run from
-// dir when set, else $TMPDIR: the REPL's fs writes only under its working directory, never the repo root.
-func browserServer(name, ws, dir string) map[string]any {
+// browserServer is the .mcp.json entry of the browser REPL (root's `patrol cmux mcp`), in workspace ws when set; run
+// from dir when set, else $TMPDIR: the REPL's fs writes only under its working directory, never the repo root.
+func browserServer(root, name, ws, dir string) map[string]any {
 	cwd := `"$TMPDIR"`
 	if dir != "" {
 		cwd = quote(dir)
 	}
 
-	script := `cd ` + cwd + ` && exec cmux browser repl mcp --session ` + BrowserSession(name)
+	bin := quote(filepath.Join(root, "bin", "patrol"))
+
+	script := `cd ` + cwd + ` && exec ` + bin + ` cmux mcp --session ` + BrowserSession(name)
 	if ws != "" {
 		script += " --workspace " + ws
 	}

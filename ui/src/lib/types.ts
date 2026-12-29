@@ -15,28 +15,17 @@ import type * as tracker from '../api/tracker'
 
 export type {
   Act as CommandAct,
-  ActState,
   AgentRow,
-  AheadCommit,
-  Alert,
   AreaCard,
   ChangeRow,
-  CardFile,
   ChatRow,
-  CheckChip,
-  Commit,
   CommandRow,
   Diff,
   PlannerAsk,
-  EndedRow,
-  EventRow,
   FeedComment,
   FeedLine,
   Job,
-  JobState,
-  JournalEvent,
   LeaderCard,
-  MailRow,
   Move,
   MRRow,
   Proposal,
@@ -48,7 +37,6 @@ export type {
   RunsRow,
   Said,
   Security,
-  SecurityRow,
   SessionRow,
   SharedFile,
   ShellRow,
@@ -58,7 +46,6 @@ export type {
   TaskGroup,
   TaskRow,
   Tone,
-  Tree as TreeCount,
   UserAct,
   InstructionMark,
   InstructionReader,
@@ -70,7 +57,6 @@ export type {
   WorktreeSetupFact,
 } from '../api/web'
 export type { ReviewFinding as Finding, ReviewDetail } from '../api/web'
-export type { Kind as SessionKind, State as SessionState } from '../api/session'
 
 export const ISSUE_CATEGORIES = [
   CategoryBug,

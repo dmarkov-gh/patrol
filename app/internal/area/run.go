@@ -100,6 +100,9 @@ type (
 		// Triage decides the new issues handed over; Levels sets or revises the levels of groomed ones.
 		Triage []tracker.Triaged `json:"triage,omitempty"`
 		Levels []tracker.Leveled `json:"levels,omitempty"`
+
+		DeputyRechecked []tracker.Rechecked   `json:"deputy_rechecked,omitempty"`
+		FindingClasses  []tracker.ClassAnswer `json:"finding_classes,omitempty"`
 	}
 
 	// DeepRequest asks for a deep pass of Agent, Reason why.
@@ -108,7 +111,8 @@ type (
 		Reason string `json:"reason"`
 	}
 
-	// SettingAdvice recommends Value of the config.yml key Key; ReadAfter is how long after it runs to read again.
+	// SettingAdvice recommends Value of Key, a config.yml key or a marked switch's; ReadAfter is how long after it runs to
+	// read again.
 	SettingAdvice struct {
 		Key       string `json:"key"`
 		Value     string `json:"value"`
@@ -190,6 +194,8 @@ type (
 		Approve []string `json:"approve,omitempty"`
 		// Refusals are the `patrol audit` ids of the refused calls the issue is about; patrol attaches their commands.
 		Refusals []int64 `json:"refusals,omitempty"`
+		// Expect is the gain the issue promises by a Health figure.
+		Expect *tracker.Expect `json:"expect,omitempty"`
 	}
 
 	// Instruction is a proposal into Target, for Repos when the target takes them.
@@ -770,7 +776,8 @@ func (o *Output) add(out *Output) {
 	o.Unsubscribe, o.Deep = append(o.Unsubscribe, out.Unsubscribe...), append(o.Deep, out.Deep...)
 	o.LandedChecked, o.Tasks = append(o.LandedChecked, out.LandedChecked...), append(o.Tasks, out.Tasks...)
 	o.Triage, o.Levels = append(o.Triage, out.Triage...), append(o.Levels, out.Levels...)
-	o.Settings = append(o.Settings, out.Settings...)
+	o.Settings, o.DeputyRechecked = append(o.Settings, out.Settings...), append(o.DeputyRechecked, out.DeputyRechecked...)
+	o.FindingClasses = append(o.FindingClasses, out.FindingClasses...)
 
 	for k, v := range out.Replies {
 		if o.Replies == nil {
@@ -1295,7 +1302,7 @@ func messagesOf(rows []bus.RunMessage) ([]Message, error) {
 			}
 
 			m.Body = checkMessage(&StoredCheck{ID: rows[i].ID, Item: rows[i].Item, Agent: rows[i].Recipient, Text: rows[i].Body,
-				Command: p.Command, Dir: p.Dir, Bind: p.Bind, On: p.On, Seen: len(p.Seen)})
+				Command: p.Command, Dir: p.Dir, Bind: p.Bind, On: p.On, Seen: len(p.Seen), Approval: p.Approval})
 			m.CheckBind, m.checkItem, m.checkDue = p.Bind, rows[i].Item, p.Due
 		}
 

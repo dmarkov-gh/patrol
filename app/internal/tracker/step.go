@@ -53,12 +53,14 @@ type ExtraFile struct {
 	Why  string `json:"why"`
 }
 
-// The sources of a FileGrant: the briefed finding that named the file, or the coder's own answer.
+// The sources of a FileGrant: the briefed finding that named the file, the coder's own answer, or open, an issue's
+// ordinary file.
 const (
 	GrantBlocker = "blocker"
 	GrantPicked  = "user's pick"
 	GrantShould  = "should"
 	GrantCoder   = "coder"
+	GrantOpen    = "open"
 )
 
 // FileGrant is why patrol allowed a file outside the plan.
@@ -94,14 +96,16 @@ type Output struct {
 	Runs        []CheckRun         `json:"runs,omitempty"`         // checks: each command patrol ran itself
 	Waited      int                `json:"waited,omitempty"`       // checks: seconds the step waited for a checks slot
 	PeakMiB     int                `json:"peak_mib,omitempty"`     // checks: peak footprint of the commands running at once, 0 unknown
-	Changed     []string           `json:"changed,omitempty"`      // checks: the files a checks step patrol ran was checking
+	Changed     []string           `json:"changed,omitempty"`      // checks: the files it checked; an issue's code: those it changed
 	Lines       []string           `json:"lines,omitempty"`        // code: what works differently for the user
 	ChangedNote string             `json:"changed_note,omitempty"` // code: the whole change in one sentence
 	Conflict    []string           `json:"conflict,omitempty"`     // code: the files conflicting with main it was launched on
 	SetAside    string             `json:"set_aside,omitempty"`    // code: the change hash of the lane a resolved conflict set aside
 	Repatched   []string           `json:"repatched,omitempty"`    // code: the files the resolution patches differently
 	Shots       []string           `json:"shots,omitempty"`
+	ShotsNote   string             `json:"shots_note,omitempty"` // design: why patrol shot no pair, or how many views it left out
 	Groom       *Groom             `json:"groom,omitempty"`
+	Expect      *Expect            `json:"expect,omitempty"` // groomed: the gain the issue promises, nil keeps the filed one
 	Plan        *Plan              `json:"plan,omitempty"`
 	StepAsks    []StepAsk          `json:"step_asks,omitempty"`
 	Handoff     *contract.Handoff  `json:"handoff,omitempty"`    // groom, plan, code, review, design: what the next launch needs
@@ -117,6 +121,10 @@ type Output struct {
 	Foreign     bool               `json:"foreign,omitempty"`    // ship: pushed to an origin off GitLab
 	Texts       []Rewrite          `json:"texts,omitempty"`      // edit and answer-edit: the editor's texts
 	Reply       string             `json:"reply,omitempty"`      // answer: the reply the editor rewrites
+
+	PageChecks []contract.PageCheck `json:"page_checks,omitempty"` // an issue's code and design: what each page line showed
+
+	MissingTests []string `json:"missing_tests,omitempty"` // code: the planned tests left unwritten, set by patrol
 
 	Checks   []TestCheck `json:"checks,omitempty"`       // test: what each check sent and got
 	Reverted []string    `json:"reverted,omitempty"`     // test: the files the step edited and patrol restored

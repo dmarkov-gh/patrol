@@ -37,6 +37,7 @@ intake leader:enum[steward|foreman|inspector] state:enum[on|off]
 issue-close id:id text:text
 issue-delete id:id
 issue-level id:id level:slug note:text?
+issue-live id:id
 issue-reset id:id note:text?
 issue-retry id:id step:enum[triage|groom|plan|mockup|code|checks|review|design] note:text?
 issue-sketch id:id model:pick? effort:pick? session:pick[new]?

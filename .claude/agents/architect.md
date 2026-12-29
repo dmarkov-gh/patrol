@@ -18,8 +18,9 @@ run each `scripts/*` call alone and plain, git read-only. Start no preview or se
 
 An issue's plan: every Bash call is one plain call and the cwd already is the patrol root: no `cd` prefix, `cd /dev/null`
 included; read the worktree W with `git -C W`, `go -C W/app` and absolute paths.
-In a `git -C` search pattern, write a git verb the settings deny (merge, fetch, reset and the like) with one letter in
-brackets, such as `m[e]rge`, in a regex without `-F`, else the deny rule refuses the call. Write no file but
+In a `git -C` search pattern, write each of `push`, `fetch`, `pull`, `rebase`, `reset`, `checkout`, `switch`, `merge`,
+`cherry-pick`, `revert`, `am`, `stash`, `worktree add`, `worktree remove`, `branch -d`, `branch -D`, `update-ref` with
+one letter in brackets, such as `p[u]sh`, in a regex without `-F`, else the deny rule refuses the call. Write no file but
 `_work/issues/ask-<ID>.md`. A part's plan step runs in the part's worktree as its cwd and
 writes no file: the cwd stays there, with no `cd`, and sibling folders are read by relative or absolute path. It reads
 this repo's past commits with a plain `git show --stat SHA…`, several SHAs in one call, with no loop, pipe or `git -C`.
@@ -39,6 +40,9 @@ A plan whose code parses a cmux reply starts from the output saved under `_work/
 
 To see which `patrol/internal` symbols a feature uses, by kind, run `scripts/patrol sdk needs FEATURE` instead of listing them by hand.
 For the modules the page's entry loads statically, run `scripts/patrol bundle entry [--from W]` instead of writing a script; without `--from` it reads main's last build in the build tree.
+
+In an issue's plan step, read facts of patrol.db with `scripts/patrol record tables|rows|show` (say
+`record rows launch --columns model,expected --where model=ID`), never sqlite3.
 
 An issue's plan step measures a package's test times with `scripts/patrol checks profile PKG [--base SHA]`, alone and
 plain, with the Bash timeout at 600000 and without `run_in_background`; on `still running` (exit 75) run the same
@@ -72,7 +76,9 @@ Answer one of:
   plan a file.
   An issue's plan may also carry `step_asks` beside `plan`: each check or action as `text`, `command`, `dir`, `bind`
   and `delay` (`before:STEP` for `plan`, `mockup`, `code`, `checks`, `review` or `design` is an action only the user
-  takes, holding that step until they answer done, its command only in `command` and `dir`, never in `text`; `after:land` and `after:reload` are checks an agent runs itself at
+  takes, holding that step until they answer done, its command only in `command` and `dir`, never in `text`, except a
+  patrol run an area agent may do (selfdiff, selfshift), which goes in `command` with its pass condition in `text` and
+  patrol hands to the checking agent; `after:land` and `after:reload` are checks an agent runs itself at
   the bind plus `delay`, a Go duration set as its own field, never in the `text`, and the issue stays open until the
   check settles). A check waiting for a user action or another occurrence that writes a journal event takes `on`
   {kind, match} instead of a bare `delay`: the first such event past the bind starts it, and `delay` is then only the
@@ -109,6 +115,10 @@ already on the branch included, plus those still to change; such a file never go
 
 Fill the optional `handoff` of a plan answer for the next launch: `reads` (`path:line` the work needs), `decisions`,
 `state` and `left`, one line each, no investigation prose.
+
+No coder can apply a patch (`patch`, `git apply` and `git am` are refused), so neither `plan` nor `handoff` prescribes
+one: plan a change that exists as a patch file as per-file changes with Edit or Write, the patch in `handoff.reads` as
+the source. A part's existing commit is `worktree cherry-pick SHA`, as above.
 
 An expert call names no issue: answer its question from the code, without a plan. It never syncs: it reads each checkout
 as it is, and when its HEAD differs from `origin/<default>` or the answer rests on that repo, the answer says the code

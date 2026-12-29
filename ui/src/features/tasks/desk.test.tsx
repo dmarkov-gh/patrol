@@ -493,17 +493,33 @@ describe('the desk keys', () => {
     expect(posts('/patrol/api/part/')).toHaveLength(0)
   })
 
-  it('stops the task from its head on the second key press', async () => {
-    const groups = BOARD.groups.map(g => ({
-      ...g,
-      tasks: g.tasks.map(t => (t.key === 'DEMO-101' ? { ...t, can: { stop: true } } : t)),
-    }))
-    const tasks = BOARD.tasks.map(t => ({ ...t, can: { stop: true } }))
-    render(desk({ ...BOARD, groups, tasks }))
-    const head = within(document.querySelector<HTMLElement>('[data-desk-detail]') ?? document.body)
-    fireEvent.click(head.getByRole('button', { name: /Stop/ }))
+  it('stops a held task from its head on the second press, a working one by the run pair alone', async () => {
+    const boardOf = (run?: string, force?: boolean) => ({
+      ...BOARD,
+      groups: BOARD.groups.map(g => ({
+        ...g,
+        tasks: g.tasks.map(t => (t.key === 'DEMO-101' ? { ...t, run, can: { stop: true, force } } : t)),
+      })),
+      tasks: BOARD.tasks.map(t => ({ ...t, can: { stop: true, force } })),
+    })
+    const inHead = () => within(document.querySelector<HTMLElement>('[data-desk-detail]') ?? document.body)
+    const view = render(desk(boardOf()))
+    const stops = inHead().getAllByRole('button', { name: /Stop/ })
+    expect(stops.map(b => b.hasAttribute('data-run-stop'))).toEqual([true])
+    for (const code of ['KeyX', 'KeyX']) press(code)
+    expect(screen.getByRole('contentinfo').textContent).toContain('Press x again')
+    fireEvent.click(stops[0])
+    expect([stops[0].title, posts('/patrol/item-stop').length]).toEqual(['Stop work on this task?', 0])
+    expect(screen.getByRole('contentinfo').textContent).not.toContain('Press x again')
+    stops[0].focus()
+    view.rerender(desk(boardOf('stop', true)))
+    expect(inHead().getByRole('button', { name: /Force stop/ })).toBeTruthy()
+    expect([document.activeElement, stops[0].getAttribute('title')?.startsWith('Start')]).toEqual([stops[0], true])
+    view.unmount()
+    render(desk(boardOf('stop')))
+    fireEvent.click(inHead().getByRole('button', { name: /Stop/ }))
     expect(posts('/patrol/stop')).toHaveLength(0)
-    fireEvent.click(head.getByRole('button', { name: 'Confirm: Stop work on this task?' }))
+    fireEvent.click(inHead().getByRole('button', { name: 'Confirm: Stop work on this task?' }))
     await waitFor(() => expect(posts('/patrol/stop')).toHaveLength(1))
   })
 
@@ -572,6 +588,24 @@ describe('the desk keys', () => {
     let n = 1
     for (; n < 20 && !inParts(); n++) press('ArrowDown')
     expect([n, document.activeElement?.hasAttribute('data-record-row')]).toEqual([presses, true])
+  })
+
+  it('give a part row’s steps a card and mark the skipped one', async () => {
+    const route = [
+      { step: 'review', status: 'skipped' },
+      { step: 'ship', status: 'current' },
+    ]
+    const parts: ItemView[] = [{ ...SHIP_PART, route }]
+    const tasks = BOARD.tasks.map(t => ({ ...t, parts }))
+    const detail = DATA.detail && { ...DATA.detail, parts }
+    const registry = { ...BOARD.registry, routes: [{ kind: 'part' as const, steps: ['review', 'ship'] }] }
+    render(desk({ ...BOARD, registry, tasks }, { ...DATA, detail }))
+    while (picked() !== 'task:DEMO-101') press('ArrowDown')
+    const step = within(screen.getByRole('region', { name: 'Parts' })).getByRole('button', { name: 'review' })
+    expect(step.querySelector('.lucide-ban')).not.toBeNull()
+    expect(step.getAttribute('tabindex')).toBe('0')
+    fireEvent.focus(step)
+    expect((await screen.findByRole('tooltip')).textContent).toContain('no review step for this part')
   })
 
   it('ask for the tag on Enter on an MR that merges with one', async () => {
@@ -774,20 +808,6 @@ describe('the desk keys', () => {
       '/task-new',
       'Repos chat',
     ])
-  })
-
-  it('leave Tab and Enter of New issue in the launcher to its text', () => {
-    render(desk(BOARD))
-    press('KeyN')
-    const dialog = within(screen.getByRole('dialog', { name: 'New chat' }))
-    const mode = () => [...screen.getByLabelText('Mode').querySelectorAll('[aria-pressed="true"]')]
-    const before = mode()
-    fireEvent.click(dialog.getByRole('button', { name: 'New issue' }))
-    const text = dialog.getAllByRole('textbox')[0]
-    fireEvent.keyDown(text, { key: 'Tab' })
-    expect(fireEvent.keyDown(text, { key: 'Enter' })).toBe(true)
-    expect(mode()).toEqual(before)
-    expect(dialog.queryByText(/⏎ start|tab mode/)).toBeNull()
   })
 })
 
@@ -1155,6 +1175,7 @@ describe('the desk by keyboard', () => {
     expect(footer()).toContain('escblocks')
     expect(block()).toBeUndefined()
     press('Escape')
+    press('Escape')
     expect(block()).toBe('list')
     const row = picked()
     press('Escape')
@@ -1185,15 +1206,13 @@ describe('the desk by keyboard', () => {
   it('goes up a level on Esc with the hero folded', () => {
     render(desk(BOARD))
     press('KeyZ')
-    press('Enter')
-    press('Escape')
-    press('Escape')
+    for (const code of ['Enter', 'Escape', 'Escape', 'Escape']) press(code)
     expect([block(), folded()]).toEqual(['list', 'true'])
   })
 
   it.each(['KeyT', 'KeyN', 'KeyV', 'KeyZ'])('runs %s once while it is held', async code => {
     render(desk(BOARD))
-    const seen = () => [document.body.innerHTML, sent.mock.calls.length]
+    const seen = () => [document.body.innerHTML, sent.mock.calls.length, folded()]
     const before = seen()
     expect(press(code, { repeat: true })).toBe(false)
     expect(seen()).toEqual(before)

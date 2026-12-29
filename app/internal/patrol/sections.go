@@ -31,8 +31,8 @@ type localSection struct {
 	features.Common `yaml:",inline"`
 
 	Options map[string]any `yaml:",inline"`
-	Enable  bool           `yaml:"enable"`
-	Path    string         `yaml:"path,omitempty"`
+	Enable  bool           `yaml:"enable" doc:"whether the build compiles the local feature in and patrol runs it"`
+	Path    string         `yaml:"path,omitempty" doc:"the dir of the feature's source, absolute or ~/, instead of local/features/NAME"`
 }
 
 // commonOnly is the section of a feature that declares no keys of its own.

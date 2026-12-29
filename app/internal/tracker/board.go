@@ -85,7 +85,7 @@ func (s *Store) Board(ctx context.Context, since int64) ([]ItemView, error) {
 
 	dropLean(views)
 
-	return views, s.withDecisions(ctx, views)
+	return views, errors.Join(s.withDecisions(ctx, views), s.withExpects(ctx, views))
 }
 
 // itemRev is the rev and created of an issue row; the rev moves on every write to the row.
@@ -480,7 +480,7 @@ func (s *Store) Issue(ctx context.Context, id int64) (ItemView, error) {
 		return ItemView{}, err
 	}
 
-	err = s.withDecisions(ctx, cards)
+	err = errors.Join(s.withDecisions(ctx, cards), s.withExpects(ctx, cards))
 
 	return cards[0], err
 }
@@ -499,7 +499,7 @@ func (s *Store) IssueFeed(ctx context.Context, id int64) (ItemView, error) {
 		return ItemView{}, err
 	}
 
-	err = s.withDecisions(ctx, cards)
+	err = errors.Join(s.withDecisions(ctx, cards), s.withExpects(ctx, cards))
 
 	return cards[0], err
 }

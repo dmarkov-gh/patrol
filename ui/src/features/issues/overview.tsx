@@ -1,6 +1,16 @@
 import { Suspense, type ReactNode } from 'react'
 
-import { DeskSkeleton, IssueForm, LeaderPage, STEWARD, useBefore, usePersistent, useQueue } from '../../sdk'
+import {
+  DeskDialog,
+  DeskSkeleton,
+  IssueForm,
+  LeaderPage,
+  STEWARD,
+  useBefore,
+  usePanel,
+  usePersistent,
+  useQueue,
+} from '../../sdk'
 import { Hero } from './hero'
 import { BOARD_PREFIX, KindFilter, useKinds, useStewardGroups } from './board'
 import { Deputy } from './deputy'
@@ -27,24 +37,32 @@ export function Overview({ q, setQ, path }: OverviewProps) {
   const groups = useStewardGroups(kinds)
   const [form, setForm] = usePersistent<Form | null>('draft:issue:open', null)
   const close = () => setForm(null)
+  const panel = usePanel()
   return (
-    <LeaderPage
-      role={STEWARD}
-      board={{ prefix: BOARD_PREFIX, groups, right: before ? <KindFilter /> : undefined }}
-      hero={
-        <Hero
-          working={working}
-          asking={asking}
-          applying={applying}
-          form={form}
-          onForm={f => setForm(form === f ? null : f)}
-          formNode={<FormNode form={form} onClose={close} />}
-        />
-      }
-      desk={<Suspense fallback={<DeskSkeleton />}>{path ?? <LazyIssueDesk q={q} setQ={setQ} />}</Suspense>}
-    >
-      <PullRequests />
-      <Deputy />
-    </LeaderPage>
+    <>
+      <LeaderPage
+        role={STEWARD}
+        board={{ prefix: BOARD_PREFIX, groups, right: before ? <KindFilter /> : undefined }}
+        hero={
+          <Hero
+            working={working}
+            asking={asking}
+            applying={applying}
+            form={form}
+            onForm={f => setForm(form === f ? null : f)}
+            formNode={panel && <FormNode form={form} onClose={close} />}
+          />
+        }
+        desk={<Suspense fallback={<DeskSkeleton />}>{path ?? <LazyIssueDesk q={q} setQ={setQ} />}</Suspense>}
+      >
+        <PullRequests />
+        <Deputy />
+      </LeaderPage>
+      {!panel && form && (
+        <DeskDialog label="New issue" onClose={close}>
+          <FormNode form={form} onClose={close} />
+        </DeskDialog>
+      )}
+    </>
   )
 }

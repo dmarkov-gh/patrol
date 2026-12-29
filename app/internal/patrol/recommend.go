@@ -13,6 +13,7 @@ import (
 
 	"patrol/internal/area"
 	"patrol/internal/config"
+	"patrol/internal/features"
 	"patrol/internal/proposal"
 )
 
@@ -21,8 +22,13 @@ const maxAdvice = 300
 
 var errAdvice = errors.New("recommendation refused")
 
-// recommend files a setting recommendation of run as a config.yml proposal the user decides; patrol writes the file.
+// recommend files a setting recommendation of run as a proposal the user decides: of a config.yml key, which patrol
+// writes, or of a switch, whose key has no dot.
 func (p *Patrol) recommend(ctx context.Context, run *area.Run, s *area.SettingAdvice) (int64, error) {
+	if !strings.Contains(s.Key, ".") {
+		return p.recommendSwitch(ctx, run, s)
+	}
+
 	key, rec, err := p.adviceOf(run.Area, s)
 	if err != nil {
 		return 0, err
@@ -69,6 +75,65 @@ func (p *Patrol) recommend(ctx context.Context, run *area.Run, s *area.SettingAd
 	}
 
 	return added.ID, nil
+}
+
+// recommendSwitch files a value of a marked switch, which only the user's own command sets.
+func (p *Patrol) recommendSwitch(ctx context.Context, run *area.Run, s *area.SettingAdvice) (int64, error) {
+	_, sw, ok := p.modules().Advised(s.Key)
+	if !ok {
+		return 0, fmt.Errorf("%w: %q", config.ErrNotAllowed, s.Key)
+	}
+
+	i := slices.IndexFunc(sw.Values, func(c features.Choice) bool { return c.Value == s.Value && c.Command != "" })
+	if i < 0 {
+		return 0, fmt.Errorf("%w: %s does not take %q", config.ErrValue, s.Key, s.Value)
+	}
+
+	rec, err := adviceTexts(run.Area, s)
+	if err != nil {
+		return 0, err
+	}
+
+	if p.proposals == nil || p.paths == nil {
+		return 0, fmt.Errorf("%w: patrol has no proposal store", errAdvice)
+	}
+
+	if rec.Was, err = sw.InEffect(ctx); err != nil {
+		return 0, fmt.Errorf("switch %s: %w", s.Key, err)
+	}
+
+	if rec.Was == s.Value {
+		return 0, fmt.Errorf("%w: %s is already %s", errAdvice, s.Key, s.Value)
+	}
+
+	if rec.Command, err = p.modules().ChoiceLine(sw.Values[i]); err != nil {
+		return 0, err
+	}
+
+	rec.Value = s.Value
+
+	added, err := p.proposals.Add(ctx, &proposal.Draft{
+		Target: proposal.Plain, Root: p.paths.Root, Path: s.Key, Direct: true, Author: cmp.Or(run.Session, run.Area),
+		Why: fmt.Sprintf("%s: %s → %s", s.Key, rec.Was, rec.Value), Setting: s.Key, Recommendation: rec,
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	return added.ID, nil
+}
+
+// settleSwitch closes as applied the open recommendation that the user's command `cmd arg` just followed.
+func (p *Patrol) settleSwitch(ctx context.Context, cmd, arg string) error {
+	if p.proposals == nil || !p.modules().SetsAdvised(cmd) {
+		return nil
+	}
+
+	if _, err := p.proposals.SettleSwitch(ctx, cmd+" "+strings.TrimSpace(arg), p.proposalHooks); err != nil {
+		return fmt.Errorf("the switch is set, its recommendation stays open: %w", err)
+	}
+
+	return nil
 }
 
 // setInEffect is data with key set and the value in effect before; a value already in effect is refused.
@@ -137,8 +202,20 @@ func (p *Patrol) adviceOf(agent string, s *area.SettingAdvice) (*config.AllowedK
 		return nil, nil, err
 	}
 
+	rec, err := adviceTexts(agent, s)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	rec.Value, rec.Entry = value, p.entryOf(&key)
+
+	return &key, rec, nil
+}
+
+// adviceTexts is the recommendation with the agent's read_after and texts, each within its bounds, and no value yet.
+func adviceTexts(agent string, s *area.SettingAdvice) (*proposal.Recommendation, error) {
 	if d, derr := time.ParseDuration(s.ReadAfter); derr != nil || d <= 0 {
-		return nil, nil, fmt.Errorf("%w: read_after takes a duration above 0, not %q", errAdvice, s.ReadAfter)
+		return nil, fmt.Errorf("%w: read_after takes a duration above 0, not %q", errAdvice, s.ReadAfter)
 	}
 
 	for _, f := range []struct{ name, text string }{
@@ -146,16 +223,16 @@ func (p *Patrol) adviceOf(agent string, s *area.SettingAdvice) (*config.AllowedK
 	} {
 		switch {
 		case strings.TrimSpace(f.text) == "":
-			return nil, nil, fmt.Errorf("%w: %s is empty", errAdvice, f.name)
+			return nil, fmt.Errorf("%w: %s is empty", errAdvice, f.name)
 		case utf8.RuneCountInString(f.text) > maxAdvice:
-			return nil, nil, fmt.Errorf("%w: %s is over %d characters", errAdvice, f.name, maxAdvice)
+			return nil, fmt.Errorf("%w: %s is over %d characters", errAdvice, f.name, maxAdvice)
 		case strings.ContainsFunc(f.text, hidden):
-			return nil, nil, fmt.Errorf("%w: %s takes one line without control or bidi characters", errAdvice, f.name)
+			return nil, fmt.Errorf("%w: %s takes one line without control or bidi characters", errAdvice, f.name)
 		}
 	}
 
-	return &key, &proposal.Recommendation{Agent: agent, Value: value, Why: s.Why, Reading: s.Reading, Expect: s.Expect,
-		Risk: s.Risk, ReadAfter: s.ReadAfter, Entry: p.entryOf(&key)}, nil
+	return &proposal.Recommendation{Agent: agent, Why: s.Why, Reading: s.Reading, Expect: s.Expect, Risk: s.Risk,
+		ReadAfter: s.ReadAfter}, nil
 }
 
 // hidden is a character that breaks a line or reorders what the user reads.

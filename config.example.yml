@@ -1,6 +1,6 @@
 # patrol reads this file while config.yml is missing; `patrol local init` seeds config.yml as this file commented out: uncomment only the keys your site sets.
 # Every key is optional and shows its default unless marked "example". Each root key is a feature: the keys it declares,
-# the knobs it tunes, and its jobs and checks; the page's Config section shows what is in effect.
+# the knobs it tunes, and its jobs and checks; the Settings page shows what is in effect.
 
 app:
   log: # the logger
@@ -141,8 +141,8 @@ claude:
   # - {path: ../repos/grp/mine, name: personal, profile: patrol}
   usage_threshold: 90 # the percent of a window at which an account counts as limited
 team:
-  # NAME: {model, effort, mcp, deep, jobs, subscriptions, floor, ceiling}
-  # over app/internal/agents/agents.yml's; jobs holds NAME: {every, timeout}; floor and ceiling, {model, effort}, bound the agent's staffing and its chats' picker
+  # NAME: {model, effort, mcp, deep, jobs, subscriptions, floor, ceiling, landed}
+  # over app/internal/agents/agents.yml's; jobs holds NAME: {every, timeout}; floor and ceiling, {model, effort}, bound the agent's staffing and its chats' picker; landed, {model, effort}, is for a run on landed plan items only
   agents: # the agents' rows by name
     coder: {effort: medium} # example
     designer: {deep: 336h} # example; deep: 0s turns the deep pass off, subscriptions: false its subscriptions
@@ -173,21 +173,21 @@ issues:
     sent_back: 2 # lead send-backs before the steward is told
     rounds_steward: 3 # review/design rounds with blocker or should since user's answer before steward is told
     rounds_user: 6 # review/design rounds with blocker or should since user's answer before user is asked
-    should_rounds: 1 # review rounds with only shoulds that send an issue back to the coder
+    should_rounds: 1 # review or design rounds with only shoulds that send an issue back to the coder
     checks_blocked: 2 # checks runs in a row that could not run before the steward is told
   parallel: 4 # the shared slots the issues' steps take; 0 takes 4
   budget: 75 # percent of the Mac's cores checks commands and step sessions share; 0: 75
   # NAME: {slot, parallel, batch, cpus, commands, memory}; batch: land only; cpus, commands, memory: checks only; NAME is triage, groom, plan, mockup, code, checks, review, design, make or
   # land: the land ticket holder's checks, no shared slot but one of checks.parallel, 0 off, 1 max; a checks run starts on the budget's cores / the checks runs then
-  # running (issue, batch, land recheck, main's warm run but its UI), at most checks.cpus (0: no cap); app-test takes 4 of its 10 parts, ui-check 3, every other
-  # command 2, at least 2 cores; on a hot Mac (machine_temp_stop) a starting command takes two thirds of its cores, at least 1; it keeps that share, later commands take the new one
+  # running (issue, batch, land recheck, main's warm run but its UI), at most checks.cpus (0: no cap); app-test and app-lint take 4 of its 10 parts each, ui-check 3,
+  # every other command 2, at least 2 cores; on a hot Mac (machine_temp_stop) a starting command takes two thirds of its cores, at least 1; it keeps that share, later commands take the new one
   # checks.commands: check commands patrol runs at once, 0 no limit (default); a quick round's goes first, and each then takes the budget's cores / commands, at most cpus
   # checks.memory: GiB one check command keeps to, soft, 0 no limit (default); check commands and step sessions get it as PATROL_MEMORY_GIB
   steps: # each step's limits, else none; land: ticket holder's checks, in checks.parallel; one not named still takes a slot
     triage: {slot: false, parallel: 1}
     groom: {slot: false, parallel: 2} # slot: false is valid only for triage and groom
     mockup: {parallel: 2}
-    checks: {parallel: 2, cpus: 9}
+    checks: {parallel: 2, cpus: 0} # cpus: the most cores one run's command takes, 0 no cap
     land: {parallel: 1, batch: 4} # batch: most ready issues one checks run on a batch from main lands together; 1 off
     design: {parallel: 2}
     make: {parallel: 2}
@@ -205,6 +205,7 @@ issues:
     - {name: normal, takes: false, yields: true, default: true}
   order: [category, id] # what orders the issues of one level: category, id; id puts the older first
   categories: [security, bug, permission, friction, knowledge] # the category order the category key follows
+  live_pages: 2 # live pages up at once; past it the idlest stops; near 1 GiB of memory each; 0 none
   # each profile must be that of the matching folders entry (this repo's root for issues, REPOS for tasks and reviews); config check warns on a mismatch
   needs: [claude/patrol] # the features and checks it needs; claude/patrol is the profile of what changes this repo
   issue_keep: 168h # how long a closed issue stays on the page before it is deleted
@@ -217,6 +218,7 @@ issues:
   local_git_timeout: 30s # how long one git call on the live local repo may run
   full_output_bytes: 67108864 # the bytes of a failed check's whole output that are saved
   local_patch_cap: 100000 # the bytes of the local/ patch a review prompt carries
+  layout_rules: [] # title, target, fade, row, separator: sent to the coder, not only noted
   land_files_wait: 5m # how long the writes of a land's files may take
   head_ttl: 30s # the oldest main head the cards compare with
 tasks:

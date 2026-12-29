@@ -97,13 +97,11 @@ Browser globals go in a function literal passed straight to `page.evaluate`, or 
 global's name cannot be declared. A synthetic `ClipboardEvent` paste inserts no text into a textarea: to imitate a paste, focus the field and call
 `page.keyboard.insertText(text)`. `Failed to write to socket (Broken pipe, errno 32)`, `Socket closed before reply` and
 `Socket read error` are cmux breaking a browser call, and need no `reset` first. The failed code may or may not have
-run: read with a short eval the tab's URL (`page.url()`) and whether the intended effect (the navigation, the DOM edit)
-is there, then repeat only what is missing, so that no DOM insert applies twice. Before repeating an eval that submits
-or changes data (a click on save, a form submit), check on the page or with `devkube sql` that it did not already take
-effect. Set the default timeouts again in the repeated eval, and check any page state an earlier eval left before
-relying on it. Large evals break far more often: keep each under about 3000 bytes, and split a larger one before sending
-it again; a long fixture literal stays in the one eval that uses it, the other work split off. Retry the same step at
-most twice. If the first retry breaks too, you may `reset` before the second: open the page again, sign in if it asks,
+run, and later calls of the same message ran without it: read with a short eval the tab's URL (`page.url()`) and whether
+the intended effect (the navigation, the DOM edit) is there, then repeat only what is missing, so that no DOM insert
+applies twice. Before repeating an eval that submits or changes data (a click on save, a form submit), check on the page
+or with `devkube sql` that it did not already take effect. Set the default timeouts again in the repeated eval, and
+check any page state an earlier eval left before relying on it. Retry the same step at most twice. If the first retry breaks too, you may `reset` before the second: open the page again, sign in if it asks,
 and set the timeouts. A check whose call still breaks after two retries is not passed on its strength: answer `blocked`
 and name the error in `report`. Save one `page.screenshot` per page under the steps dir the prompt names and
 list the paths in `report`; read one back per page and judge the layout against the neighbouring controls and the

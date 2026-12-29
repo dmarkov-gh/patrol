@@ -356,6 +356,36 @@ func testOutput(events []byte, name string) string {
 // FailureTests is how many failed tests' output a failureReport shows.
 const FailureTests = 10
 
+// failedHead opens the block of a log that lists a package and its failed tests per line, up to a blank line.
+const failedHead = "failed tests:"
+
+// LoggedFailures are the failed top-level go tests a stored checks log names, sorted.
+func LoggedFailures(log string) []string {
+	var (
+		names  []string
+		listed bool
+	)
+
+	for l := range strings.Lines(log) {
+		f := strings.Fields(l)
+
+		switch {
+		case strings.TrimSpace(l) == failedHead:
+			listed = true
+		case len(f) == 0:
+			listed = false
+		case listed:
+			names = append(names, f[1:]...)
+		case strings.HasPrefix(l, "--- FAIL: ") && len(f) >= 3 && !strings.Contains(f[2], "/"):
+			names = append(names, f[2])
+		}
+	}
+
+	slices.Sort(names)
+
+	return slices.Compact(names)
+}
+
 // failureReport lists every failed package with its failed top-level tests, then the output of the first FailureTests;
 // it is "" when no test is named. complete is false when a package did not build or names no failed test.
 func failureReport(events []byte) (report string, complete bool) {
@@ -366,7 +396,7 @@ func failureReport(events []byte) (report string, complete bool) {
 		names []string
 	)
 
-	sb.WriteString("failed tests:\n")
+	sb.WriteString(failedHead + "\n")
 
 	for _, p := range pkgs {
 		if len(p.tests) == 0 {

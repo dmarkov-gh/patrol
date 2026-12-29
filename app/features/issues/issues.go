@@ -3,6 +3,7 @@ package issues
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -37,10 +38,12 @@ const (
 	agentDesigner   = "designer"
 	agentSupervisor = "supervisor"
 	agentDeputy     = "deputy"
+	agentGuard      = "guard"
 	agentEditor     = "editor"
 	// subUnblocks hears an issue landing, which unblocks the issues after it, and settling; keyTo is the item.state key.
 	subUnblocks = "unblocks"
 	keyTo       = "to"
+	keyState    = "state"
 	// subDeputyAsk and subDeputyLevel wake the deputy on a new ask and on a new level, subDeputyAnswer hears the user's answer.
 	subDeputyAsk    = "deputy-ask"
 	subDeputyLevel  = "deputy-level"
@@ -60,17 +63,19 @@ func Row() sdk.Entry {
 		Publishes: append(sdk.Kinds(append([]string{"issues.pruned", "patrol.main-checked", kindPulls, kindPullLanded,
 			tracker.EventDeputyLevel, tracker.EventDeputyTold, tracker.EventDeputyVerdict}, releaseKinds()...)...),
 			sdk.Publish{Kind: tracker.EventPrepared, Keys: []string{"step", "outcome"}},
-			sdk.Publish{Kind: tracker.EventDeputySummary, Keys: []string{"state"}}),
+			sdk.Publish{Kind: tracker.EventLivePage, Keys: []string{keyState}},
+			sdk.Publish{Kind: tracker.EventDeputySummary, Keys: []string{keyState}},
+			sdk.Publish{Kind: tracker.EventDeputyRecheck, Keys: []string{keyState}},
+			sdk.Publish{Kind: tracker.EventFindingClass, Keys: []string{keyState}}),
 		Hears: []sdk.Hear{{Kind: tracker.EventState, Match: []string{keyTo}, By: subUnblocks},
 			{Kind: tracker.EventAsked, By: subDeputyAsk}, {Kind: tracker.EventDeputyLevel, By: subDeputyLevel},
 			{Kind: tracker.EventAnswered, By: subDeputyAnswer}},
 		Settings: []string{"issue_keep", "land_files_wait", "head_ttl", "preview_build_timeout", "idle_after", "land_retry_first",
 			"land_retry_max", "local_git_timeout", "full_output_bytes", "local_patch_cap", "preview_life",
-			"preview_ready_wait"},
+			"preview_ready_wait", "layout_rules"},
 		Lead:   agentSteward,
 		Expert: agentSteward,
 		Scripts: []sdk.Script{
-			{Name: "stuck", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 			{Name: "board", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
 			{Name: "groups", Every: 6 * time.Hour, Timeout: 5 * time.Minute},
 			{Name: "health", Every: 1 * time.Hour, Timeout: 5 * time.Minute},
@@ -84,10 +89,13 @@ func Row() sdk.Entry {
 	}
 }
 
-// seats hire the issue agents, each with the read set; the steward's area run also marks landed issues checked.
+// seats hire the issue agents, each with the read set; the steward's area run also marks landed issues checked, guard's
+// answers the rechecks of the deputy and supervisor's the finding classes.
 func seats() []sdk.Seat {
 	names := []string{agentSteward, agentDesigner, agentLead, agentArchitect, agentCoder, agentReviewer}
-	out := make([]sdk.Seat, 0, len(names))
+	answers := []sdk.Seat{{Agent: agentGuard, Outputs: []string{sdk.OutputDeputyRechecked}},
+		{Agent: agentSupervisor, Outputs: []string{sdk.OutputFindingClasses}}}
+	out := make([]sdk.Seat, 0, len(names)+len(answers))
 
 	for _, agent := range names {
 		s := sdk.Seat{Agent: agent, Sets: []string{sdk.SetRead}}
@@ -98,7 +106,7 @@ func seats() []sdk.Seat {
 		out = append(out, s)
 	}
 
-	return out
+	return append(out, answers...)
 }
 
 func grants() []sdk.Grant {
@@ -205,6 +213,7 @@ func controls() []sdk.Control {
 			Page: []string{CmdPullTake}, Who: []string{user},
 		},
 		{Name: "sketch", Does: "opens the designer's chat on the issue's worktree", Page: []string{CmdSketch}, Who: []string{user}},
+		{Name: "live-page", Does: "starts the issue's stopped live page", Page: []string{CmdLive}, Who: []string{user}},
 		{Name: "delete", Does: "erases a closed issue and its files", Page: []string{CmdDelete}, Who: []string{user}},
 		{Name: "deputy", Does: "sets which asks the deputy answers: off, 1, 2 or 3", Page: []string{CmdDeputy}, Who: []string{user}},
 		{
@@ -242,6 +251,7 @@ const (
 	CmdRetry        = "issue-retry"
 	CmdSkip         = "issue-skip"
 	CmdLevel        = "issue-level"
+	CmdLive         = "issue-live"
 	CmdSketch       = "issue-sketch"
 	CmdWorktreeChat = "worktree-chat"
 )
@@ -305,7 +315,7 @@ func commands() []sdk.Command {
 		sdk.PageCommand(CmdClose, id, text), sdk.PageCommand(CmdSkip, id, sdk.Enum("step", "design", "review"), text),
 		sdk.PageCommand(CmdRetry, id, sdk.Enum("step", "triage", "groom", "plan", "mockup", "code", "checks", "review", "design"), sdk.Note()),
 		sdk.PageCommand(CmdStop, id, sdk.Note()), sdk.PageCommand(CmdReset, id, sdk.Note()),
-		sdk.PageCommand(CmdLevel, id, sdk.Field("level", sdk.ArgSlug), sdk.Note()),
+		sdk.PageCommand(CmdLevel, id, sdk.Field("level", sdk.ArgSlug), sdk.Note()), sdk.PageCommand(CmdLive, id),
 		sdk.PageCommand(CmdSketch, id, sdk.Pick("model"), sdk.Pick("effort"), sdk.Pick("session", "new")),
 		sdk.PageCommand(CmdWorktreeChat, sdk.Field("branch", sdk.ArgBranch).Opt(), sdk.Pick("model"), sdk.Pick("effort"),
 			sdk.Pick("browser", "cmux", "none")),
@@ -364,8 +374,13 @@ func Declaration() sdk.Module {
 			{ID: JobDeputy, Rank: 167, Class: sdk.JobClassLocal,
 				Every: 5 * time.Minute, Timeout: time.Minute,
 				Label: "Deputy",
-				Does: []string{"has approvers judge asks", "answers by rule or verdict", "retries a stalled step", "leaves the rest to the user",
-					"writes a summary after a break"}},
+				Does: []string{"has approvers judge asks", "answers by rule or verdict", "leaves the rest to the user",
+					"writes a summary after a break", "has guard recheck every 10 lands"}},
+			{ID: JobClasses, Rank: 168, Class: sdk.JobClassLocal,
+				Every: 24 * time.Hour, Timeout: time.Minute,
+				Label: "Finding classes",
+				Does: []string{"collects findings, failed checks", "counts those that repeat", "sends supervisor classes weekly",
+					"recounts 14 days after a land"}},
 		},
 		Sections: []sdk.BoardSection{
 			{Key: keyRelease, Routes: []string{sdk.AllRoutes}, Kinds: append(releaseKinds(), kindItems),
@@ -390,7 +405,8 @@ func Declaration() sdk.Module {
 				Owns: sdk.Owned{Entries: scratch()}},
 		},
 		Keeps: sdk.Owned{Tables: []string{"land_batch", "notice", "unsent", "step_sleep", "deputy_level",
-			"deputy_told", "deputy_verdict", "deputy_summary", "user_presence", "board_finding", "board_figure"},
+			"deputy_told", "deputy_verdict", "deputy_summary", "deputy_recheck", "user_presence", "board_finding", "board_figure",
+			"finding_class", "finding_hit", "issue_expect"},
 			Entries: []string{"issues", "issues/.claude", "issues/.DS_Store", "issues/main", "issues/main.lock", "issues/flaky",
 				"issues/batch", "issues/idle"}},
 		Subscriptions: []sdk.Subscription{{Name: subUnblocks, Kind: tracker.EventState,
@@ -400,8 +416,22 @@ func Declaration() sdk.Module {
 			{Name: subDeputyAnswer, Kind: tracker.EventAnswered}},
 		Commands: commands(),
 		Targets:  targets(),
+		Switches: []sdk.Switch{
+			{Key: keyIntake, Doc: "Whether the steward takes new issues into work; off also holds the next step of auto issues in work",
+				Default: sdk.StateOff, Store: "patrol.db: intake", Advised: true,
+				Values: sdk.Choices(sdk.CmdIntake, "state", map[string]string{"leader": agentSteward}, sdk.StateOn, sdk.StateOff)},
+			{Key: keyDeputyLevel, Doc: "Which asks the deputy answers for you; it is off until you choose a level",
+				Store:  "patrol.db: deputy_level",
+				Values: append([]sdk.Choice{{}}, sdk.Choices(CmdDeputy, "level", nil, "off", "1", "2", "3")...)},
+		},
 	}
 }
+
+// The keys of the feature's switches.
+const (
+	keyIntake      = "steward-intake"
+	keyDeputyLevel = "deputy-level"
+)
 
 // The targets of the feature.
 const (
@@ -437,6 +467,7 @@ func (i *Issues) Module() sdk.Module {
 		JobReleaseCheck: i.checkRelease,
 		JobPulls:        i.checkPulls,
 		JobDeputy:       i.h.DeputyPass,
+		JobClasses:      i.h.ClassPass,
 	}
 
 	for k := range m.Jobs {
@@ -468,9 +499,47 @@ func (i *Issues) Module() sdk.Module {
 		}
 	}
 
+	for k := range m.Switches {
+		switch m.Switches[k].Key {
+		case keyIntake:
+			m.Switches[k].IsSet = sdk.SetByRow(i.h, Name, `SELECT count(*) FROM intake WHERE leader = ?`, agentSteward)
+			m.Switches[k].InEffect = sdk.StateByRow(i.h, Name, `SELECT count(*) FROM intake WHERE leader = ? AND "on" = 1`, agentSteward)
+		case keyDeputyLevel:
+			m.Switches[k].Value = i.deputyLevel
+			m.Switches[k].IsSet = func(ctx context.Context) (bool, error) {
+				level, err := i.deputyLevel(ctx)
+
+				return level != "", err
+			}
+		}
+	}
+
 	i.classes(m.Reclaim)
 
 	return m
+}
+
+// deputyLevel is the level the user chose, "" without one.
+func (i *Issues) deputyLevel(ctx context.Context) (string, error) {
+	s := i.h.Store(Name)
+	if s == nil {
+		return "", nil
+	}
+
+	var level int
+
+	err := s.Read().QueryRowContext(ctx, `SELECT level FROM deputy_level`).Scan(&level)
+
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("deputy level: %w", err)
+	case level == 0:
+		return sdk.StateOff, nil
+	}
+
+	return strconv.Itoa(level), nil
 }
 
 // wakeDeputy only wakes the job, as it runs in the transaction that delivers the event.

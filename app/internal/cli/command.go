@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"patrol/internal/area"
 	"patrol/internal/gate"
@@ -58,6 +59,22 @@ func commandRefusal(tb *roles.Table, root string) func(agent, command string) st
 		}
 
 		return gate.AreaRefused(&gate.Env{Roles: tb, Root: root, Cwd: root}, agent, command)
+	}
+}
+
+// commandAgentRun says command is only patrol calls, each one agent's area run may run.
+func commandAgentRun(tb *roles.Table, root string) func(agent, command string) bool {
+	return func(agent, command string) bool {
+		command = strings.TrimSpace(command)
+		calls := gate.PlainCalls(command)
+
+		for _, words := range calls {
+			if !slices.Contains(patrolWords(), words[0]) || parseCall(words[1:]) != nil {
+				return false
+			}
+		}
+
+		return len(calls) > 0 && gate.AreaRefused(&gate.Env{Roles: tb, Root: root, Cwd: root}, agent, command) == ""
 	}
 }
 

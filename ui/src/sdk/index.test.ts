@@ -16,7 +16,6 @@ describe('registry', () => {
 
   it('derives the page maps', () => {
     expect(FEATURE_PAGES).toEqual({
-      config: 'app',
       settings: 'app',
       instructions: 'prompts',
       list: 'repositories',
@@ -34,7 +33,6 @@ describe('registry', () => {
       desktop: 'remote',
     })
     expect(PAGE_LABELS).toEqual({
-      config: 'Config',
       settings: 'Settings',
       instructions: 'Instructions',
       list: 'List',

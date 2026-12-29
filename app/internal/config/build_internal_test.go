@@ -1,6 +1,8 @@
 package config
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -43,6 +45,38 @@ func main() {
 	}
 }
 
+func TestCheckWithRefusal(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	for name, tc := range map[string]struct {
+		ctx             context.Context //nolint:containedctx // the row's ctx
+		script          string
+		passed, refused bool
+	}{
+		"accepts":          {ctx: t.Context(), script: "exit 0", passed: true},
+		"refuses":          {ctx: t.Context(), script: "echo 'patrol: unknown key'; exit 1", refused: true},
+		"killed":           {ctx: t.Context(), script: "kill -9 $$"},
+		"no binary":        {ctx: t.Context()},
+		"the caller ended": {ctx: ended, script: "exit 1"},
+	} {
+		bin := filepath.Join(dir, strings.ReplaceAll(name, " ", "-"))
+
+		if tc.script != "" {
+			if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if err := CheckWith(tc.ctx, bin, []byte("log: {}\n")); (err == nil) != tc.passed || errors.Is(err, ErrRefused) != tc.refused {
+			t.Errorf("%s: %v; want passed %t, refused %t", name, err, tc.passed, tc.refused)
+		}
+	}
+}
+
 func TestRunBuildEnv(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "patrol")
@@ -56,7 +90,13 @@ func TestRunBuildEnv(t *testing.T) {
 	t.Setenv("PATROL_SESSION", "area:steward:1")
 	t.Setenv("GOCACHE", "/shared/go-build")
 
-	out, err := RunBuild(t.Context(), bin, dir, nil, "audit", "judge")
+	for name, from := range map[string]Origin{"zero": {}, "worktree without a box": Worktree(nil)} {
+		if out, err := RunBuild(t.Context(), bin, dir, from, nil); !errors.Is(err, errNoOrigin) || out != nil {
+			t.Errorf("%s origin: %q, %v; want nothing run", name, out, err)
+		}
+	}
+
+	out, err := RunBuild(t.Context(), bin, dir, Own(), nil, "audit", "judge")
 	if err != nil {
 		t.Fatal(err)
 	}

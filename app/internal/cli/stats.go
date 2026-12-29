@@ -21,6 +21,7 @@ import (
 	"patrol/internal/roles"
 	"patrol/internal/session"
 	"patrol/internal/store"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -214,7 +215,7 @@ func usageText(r *statsRow) string {
 		}
 
 		clis[cmp.Or(u.CLI, "-")]++
-		latches[cmp.Or(truncate(u.Latch, latchShown), "-")]++
+		latches[cmp.Or(textcut.Cut(u.Latch, latchShown), "-")]++
 	}
 
 	parts := []string{
@@ -270,14 +271,6 @@ func firstCacheReadText(usages []*launch.Usage) string {
 }
 
 const latchShown = 8
-
-func truncate(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n])
-	}
-
-	return s
-}
 
 func meanK(sum, n int) string {
 	if n == 0 {

@@ -19,6 +19,9 @@ import (
 	"patrol/internal/standby"
 )
 
+// cmdPower is the page command that sets the same switch.
+const cmdPower = "power"
+
 // PowerCmd is `patrol power [on|off|start|stop FEATURE]`.
 type PowerCmd struct {
 	Action  *string `arg:"" optional:"" enum:"on,off,start,stop" help:"on or off: the feature's auto switch; start or stop: the feature by hand, while its switch is off"`
@@ -66,7 +69,11 @@ func setPower(ctx context.Context, a *app.App, who caller, action, name string) 
 	store := standby.NewStore(a.DB)
 
 	if action == leader.StateOn || action == leader.StateOff {
-		return store.Set(ctx, name, action == leader.StateOn, who.actor())
+		if err := store.Set(ctx, name, action == leader.StateOn, who.actor()); err != nil {
+			return err
+		}
+
+		return settleSwitch(ctx, a, cmdPower+" "+action+" "+name)
 	}
 
 	return store.Request(ctx, name, action)
@@ -132,7 +139,7 @@ func powerWait(ctx context.Context, a *app.App, feature string) error {
 
 	for _, name := range standby.Chain(unit, feature) {
 		if root, ok := by[name]; ok {
-			return fmt.Errorf("%s is turned off by you (%s); `patrol feature on %s`", name, root, root)
+			return fmt.Errorf("%s: %s; `patrol feature on %s`", name, features.OffWhy(root, features.NewOff(ctx, a.DB)[root]), root)
 		}
 	}
 

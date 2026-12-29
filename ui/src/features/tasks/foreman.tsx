@@ -11,6 +11,7 @@ import {
   foremanYourMove as yourMove,
   FullCard,
   GridSpots,
+  HaltCap,
   headIcon,
   headPressed,
   href,
@@ -78,7 +79,7 @@ import {
   TaskLists,
 } from './tasks'
 import { movingTasks, NEXT_LINE, prodWaits } from './asks'
-import { LazyDesk } from './lazy'
+import { LazyDesk, LazyLauncher } from './lazy'
 import { PartsTree, partsSummary } from './parts-tree'
 import { mrEventTurn } from './sections'
 
@@ -206,8 +207,15 @@ export const held = (t: ShipTask, intake: boolean) => {
   return t.parts.some(p => !!p.frozen) || (!intake && !t.planner)
 }
 
-export const runOf = (t: ShipTask, intake: boolean) => (
-  <RunControl target={t.key} run={t.row?.run} held={held(t, intake)} />
+const runOf = (t: ShipTask, intake: boolean, confirm?: string) => (
+  <RunControl target={t.key} run={t.row?.run} held={held(t, intake)} confirm={confirm} />
+)
+
+export const STOP_ASK = 'Stop work on this task?'
+
+// The desk head's pair, `x` beside it unless a force stop takes the key from a running task.
+export const headRun = (t: ShipTask, intake: boolean, forced: boolean) => (
+  <HaltCap value={forced && !held(t, intake) ? undefined : 'x'}>{runOf(t, intake, STOP_ASK)}</HaltCap>
 )
 
 // 0 for a part that asks, 1 for one that works, 2 for the rest.
@@ -482,10 +490,8 @@ export function Foreman({ view, sub, q, setQ, path }: ForemanProps) {
       <Plus className="size-3.5" />
     </button>
   )
-  const box = newOpen && (
-    <NewBox onStarted={() => setPersistent(NEW_BOX_OPEN, false)} onClose={() => setPersistent(NEW_BOX_OPEN, false)} />
-  )
-  return (
+  const closeNew = () => setPersistent(NEW_BOX_OPEN, false)
+  const page = (
     <LeaderPage
       role={FOREMAN}
       board={{ prefix: PREFIX, groups }}
@@ -507,8 +513,9 @@ export function Foreman({ view, sub, q, setQ, path }: ForemanProps) {
             {
               label: 'New chat',
               icon: <Plus className="size-3.5" />,
-              onSelect: () => setNewOpen(!newOpen),
+              onSelect: () => setNewOpen(!panel || !newOpen),
               sends: true,
+              opens: !panel,
               button: panel ? toggle : undefined,
             },
             {
@@ -518,11 +525,11 @@ export function Foreman({ view, sub, q, setQ, path }: ForemanProps) {
               sends: true,
               disabled: reposChatBlock(b),
               opens: true,
-              anchor: reposChatButton(b, reposOpen, setReposOpen, true),
+              anchor: reposChatButton(b, { open: reposOpen, onOpenChange: setReposOpen, anchor: true }),
             },
             REFRESH,
           ]}
-          form={box}
+          form={panel && newOpen && <NewBox onStarted={closeNew} onClose={closeNew} />}
           crew={<Crew scope={{ kind: 'tasks' }} />}
         />
       }
@@ -533,5 +540,15 @@ export function Foreman({ view, sub, q, setQ, path }: ForemanProps) {
     >
       <TaskLists q={q} setQ={setQ} />
     </LeaderPage>
+  )
+  return (
+    <>
+      {page}
+      {!panel && newOpen && (
+        <Suspense fallback={null}>
+          <LazyLauncher b={b} repos={false} onClose={closeNew} />
+        </Suspense>
+      )}
+    </>
   )
 }

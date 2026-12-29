@@ -1070,6 +1070,7 @@ type Thread struct {
 	Blocks                                                   Blocks
 	Expects                                                  Expects
 	Replies                                                  []Thread
+	Held                                                     bool // to the user, open and not shown to them yet
 }
 
 // ended is when the row under alias was answered, closed, failed or read; 0 while its conversation, or else its transport, is open.
@@ -1084,14 +1085,14 @@ func threadColumns() string {
 	return `d.id, d.at, d.item, d.reply_to, d.about_run, ` + ended("d.") + `,
 		d.channel, d.kind, d.sender, d.recipient, ` + bodyOf("d.") + `, ` + optionsOf("d.") + `, ` + payloadOf("d.") + `,
 		d.transport, coalesce(d.conversation, ''), d.reason,
-		d.task, d.ref, d.blocks, d.expects`
+		d.task, d.ref, d.blocks, d.expects, ` + heldFromUser("d.")
 }
 
 func scanThread(sc store.Scanner) (Thread, error) {
 	var t Thread
 
 	err := sc.Scan(&t.ID, &t.At, &t.Item, &t.ReplyTo, &t.AboutRun, &t.Ended, &t.Channel, &t.Kind, &t.Sender, &t.Recipient,
-		&t.Body, &t.Options, &t.Payload, &t.Transport, &t.Conversation, &t.Reason, &t.Task, &t.Ref, column(&t.Blocks), &t.Expects)
+		&t.Body, &t.Options, &t.Payload, &t.Transport, &t.Conversation, &t.Reason, &t.Task, &t.Ref, column(&t.Blocks), &t.Expects, &t.Held)
 
 	return t, err
 }
@@ -1130,47 +1131,12 @@ func (s *Subject) match() (where string, args []any) {
 //
 //nolint:gocritic // a Subject is passed as a literal
 func About(ctx context.Context, q store.Querier, s Subject) ([]Thread, error) {
-	where, args := s.match()
-	if where == "" {
+	query, args := aboutQuery(&s)
+	if query == "" {
 		return nil, nil
 	}
 
-	kinds, comments := s.Kinds, ``
-	if len(kinds) == 0 {
-		kinds, comments = ConversationKinds(), ` OR d.channel = 'item'`
-	}
-
-	where += ` AND (d.kind IN (?` + strings.Repeat(`, ?`, len(kinds)-1) + `)` + comments + `)`
-
-	for _, k := range kinds {
-		args = append(args, k)
-	}
-
-	if s.To != "" {
-		where += ` AND d.recipient = ?`
-
-		args = append(args, s.To)
-	}
-
-	if s.To == SubscriberUser {
-		where += ` AND d.not_before <= unixepoch()`
-	}
-
-	if s.At > 0 {
-		where += ` AND d.at <= ?`
-
-		args = append(args, s.At)
-	}
-
-	order := ` ORDER BY d.id`
-	if s.Limit > 0 {
-		order = ` ORDER BY d.id DESC LIMIT ?`
-
-		args = append(args, s.Limit)
-	}
-
-	roots, err := store.All(ctx, q, scanThread, `SELECT `+threadColumns()+` FROM delivery d
-		WHERE d.kind <> 'reply' AND d.channel <> 'call' AND `+where+order, args...)
+	roots, err := store.All(ctx, q, scanThread, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("deliveries about a subject: %w", err)
 	}
@@ -1196,8 +1162,7 @@ func withReplies(ctx context.Context, q store.Querier, roots []Thread) ([]Thread
 		at[roots[i].ID] = i
 	}
 
-	replies, err := store.All(ctx, q, scanThread, `SELECT `+threadColumns()+` FROM delivery d
-		WHERE d.kind = 'reply' AND d.reply_to IN (?`+strings.Repeat(`, ?`, len(roots)-1)+`) ORDER BY d.id`, args...)
+	replies, err := store.All(ctx, q, scanThread, repliesQuery(len(roots)), args...)
 	if err != nil {
 		return nil, fmt.Errorf("replies: %w", err)
 	}
@@ -1213,12 +1178,14 @@ func withReplies(ctx context.Context, q store.Querier, roots []Thread) ([]Thread
 const AnswerClosed = "-"
 
 // Question is a question row with the reply that answers it; Answered is 0 while it is open. A closed one reads
-// AnswerKey AnswerClosed. ReplyBody, ReplyText and ReplyTree are the reply's body and its payload's text and tree;
-// ReplySender is who answered an item's question and ReplyBasis the JSON basis of the deputy's answer, "" for none.
+// AnswerKey AnswerClosed. ReplyBody, ReplyText, ReplyTree and ReplyPicksOnly are the reply's body and its payload's keys;
+// ReplySender is who answered an item's question, ReplyBasis the JSON basis of the deputy's answer and Land the JSON of
+// what a Land on it approves, "" for none.
 type Question struct {
 	ID, Item, Step, At, Answered                                              int64
 	Task, Body, Options, AnswerKey, ReplyBody, ReplyText, ReplyTree, Findings string
-	ReplySender, ReplyBasis                                                   string
+	ReplySender, ReplyBasis, Land                                             string
+	ReplyPicksOnly                                                            bool
 }
 
 func taskQuestionQuery() string {
@@ -1273,14 +1240,14 @@ func ItemQuestions(ctx context.Context, q store.Querier, item int64) ([]Question
 		var x Question
 
 		err := sc.Scan(&x.ID, &x.Item, &x.Step, &x.At, &x.Body, &x.Options, &x.Answered, &x.AnswerKey, &x.ReplyText, &x.ReplyTree,
-			&x.Findings, &x.ReplySender, &x.ReplyBasis)
+			&x.Findings, &x.Land, &x.ReplySender, &x.ReplyBasis, &x.ReplyPicksOnly)
 
 		return x, err
 	}, `SELECT q.id, q.item, coalesce(q.payload ->> 'step', 0), q.at, `+bodyOf("q.")+`, `+optionsOf("q.")+`, `+ended("q.")+`,
 		CASE WHEN q.conversation = 'open' THEN '' WHEN q.conversation = 'closed' THEN '`+AnswerClosed+`'
 		     ELSE coalesce(r.blocks ->> '$.answer.option', '') END,
 		coalesce(r.payload ->> 'text', ''), coalesce(r.payload ->> 'tree', ''), coalesce(q.payload -> 'findings', ''),
-		coalesce(r.sender, ''), coalesce(r.payload -> 'basis', '')
+		coalesce(q.payload -> 'land', ''), coalesce(r.sender, ''), coalesce(r.payload -> 'basis', ''), coalesce(r.payload ->> 'picks_only', 0)
 		FROM delivery q LEFT JOIN delivery r ON r.reply_to = q.id AND r.kind = 'reply'
 		WHERE q.kind = 'question' AND q.channel <> 'call' AND q.item > 0 AND q.item = ? ORDER BY q.id`, item)
 }
@@ -1426,119 +1393,6 @@ func OpenQuestionsOf(taskColumn string) string {
 // LastQuestion is the id of the newest question about the item bound as its argument, 0 for none.
 const LastQuestion = `coalesce((SELECT max(id) FROM delivery WHERE kind = 'question' AND channel <> 'call' AND item = ?), 0)`
 
-// Action is a row of kind action to the user, with how the user settled it: State is open, done, refused or answered,
-// and Answer the reply's text.
-type Action struct {
-	ID, Run, Item, At, AnsweredAt           int64
-	Sender, Bind, Body, Command, Dir, Tried string
-	State, Answer                           string
-	URL                                     string // the `page` fact of the ask
-	Shots                                   int    // its file refs
-	Question                                *QuestionBlock
-}
-
-// ActionFilter narrows Actions: ID one row, Item the rows of an item, Agent the item-less rows the agent sent, Open the
-// ones the user has not answered.
-type ActionFilter struct {
-	ID, Item int64
-	Agent    string
-	Open     bool
-}
-
-// Actions are the rows of kind action to the user that f selects, oldest first.
-func Actions(ctx context.Context, q store.Querier, f ActionFilter) ([]Action, error) {
-	where, args := ``, []any(nil)
-
-	if f.Open {
-		where += `AND ` + waitsForUser("a.") + ` `
-	}
-
-	if f.ID != 0 {
-		where += `AND a.id = ? `
-
-		args = append(args, f.ID)
-	}
-
-	if f.Agent != "" {
-		where += `AND a.sender = ? AND a.item = 0 `
-
-		args = append(args, f.Agent)
-	}
-
-	if f.Item != 0 {
-		where += `AND a.item = ? `
-
-		args = append(args, f.Item)
-	}
-
-	return store.All(ctx, q, func(sc store.Scanner) (Action, error) {
-		var (
-			a Action
-			b Blocks
-		)
-
-		err := sc.Scan(&a.ID, &a.Sender, &a.Run, &a.Item, &a.Bind, &a.At, &a.Body, &a.Command, &a.Dir, &a.Tried, &a.State,
-			&a.Answer, &a.AnsweredAt, &a.URL, &a.Shots, column(&b))
-		a.Question = b.Question
-
-		return a, err
-	}, `SELECT a.id, a.sender, a.about_run, a.item, coalesce(json_extract(a.payload, '$.bind'), ''), a.at, `+bodyOf("a.")+`,
-		`+commandOf("a.")+`, coalesce(a.blocks ->> '$.commands[0].dir', ''),
-		coalesce(json_extract(a.payload, '$.tried'), ''),
-		CASE WHEN a.conversation != 'answered' THEN 'open' ELSE CASE r.blocks ->> '$.answer.option'
-			WHEN 'done' THEN 'done' WHEN 'refused' THEN 'refused' ELSE 'answered' END END,
-		coalesce(json_extract(r.payload, '$.text'), ''), a.answered_at,
-		coalesce(a.blocks ->> '$.facts.page', ''),
-		(SELECT count(*) FROM json_each(a.blocks, '$.refs') WHERE value ->> '$.kind' = '`+RefFile+`'), a.blocks
-		FROM delivery a LEFT JOIN delivery r ON r.reply_to = a.id AND r.kind = 'reply'
-		WHERE a.kind = 'action' AND a.recipient = 'user' `+where+`ORDER BY a.id`, args...)
-}
-
-// OpenAction is the action id, with its Sender, Item, Bind, Body, Command, Dir and Question, while the user has not
-// answered it, with held one not shown to them yet too; store.ErrNotFound when there is none.
-func OpenAction(ctx context.Context, q store.Querier, id int64, held bool) (Action, error) {
-	waits := waitsForUser("")
-	if held {
-		waits = `recipient = 'user' AND conversation = 'open'`
-	}
-
-	return store.One(ctx, q, func(sc store.Scanner) (Action, error) {
-		var b Blocks
-
-		a := Action{ID: id}
-
-		err := sc.Scan(&a.Sender, &a.Item, &a.Bind, &a.Body, &a.Command, &a.Dir, column(&b))
-		a.Question = b.Question
-
-		return a, err
-	}, `SELECT sender, item, coalesce(json_extract(payload, '$.bind'), ''), `+bodyOf("")+`,
-		`+commandOf("")+`, coalesce(blocks ->> '$.commands[0].dir', ''), blocks
-		FROM delivery WHERE id = ? AND kind = 'action' AND `+waits, id)
-}
-
-// OpenActionDup tells whether the item, or the agent for an item-less ask, has an open action to the user with the same
-// command, or with the same text when neither has a command.
-func OpenActionDup(ctx context.Context, q store.Querier, item int64, agent, command, text string) (bool, error) {
-	owner, who := `item = ?`, any(item)
-	if item == 0 {
-		owner, who = `item = 0 AND sender = ?`, agent
-	}
-
-	open := `SELECT count(*) FROM delivery WHERE kind = 'action' AND ` + waitsForUser("") + ` AND `
-
-	query, key := open+owner+` AND `+commandOf("")+` = '' AND `+bodyOf("")+` = ?`, text
-	if command != "" {
-		query, key = open+owner+` AND `+commandOf("")+` = ?`, command
-	}
-
-	n, err := store.One(ctx, q, scanOne[int], query, who, key)
-	if err != nil {
-		return false, fmt.Errorf("open actions: %w", err)
-	}
-
-	return n > 0, nil
-}
-
 // Check is an open action to an agent: a check it runs; Payload is its JSON.
 type Check struct {
 	ID, Item, At             int64
@@ -1605,8 +1459,8 @@ type CheckDup struct {
 	On              string
 }
 
-// OpenCheckDups are the item's open checks with the same command, or on the same bind when either has no command, or with
-// the same text when neither has one; those with the same command come first, then the oldest.
+// OpenCheckDups: the item's open checks with its command (before:* only on its bind), its bind when either has none, or its
+// text when neither has one; those with the same command come first, then the oldest.
 func OpenCheckDups(ctx context.Context, q store.Querier, item int64, command, bind, text string) ([]CheckDup, error) {
 	list, err := store.All(ctx, q, func(sc store.Scanner) (CheckDup, error) {
 		var d CheckDup
@@ -1617,11 +1471,12 @@ func OpenCheckDups(ctx context.Context, q store.Querier, item int64, command, bi
 	}, `SELECT id, `+bodyOf("")+`, `+commandOf("")+`, taken_by_run IS NOT NULL, coalesce(json_extract(payload, '$.approval'), 0),
 			coalesce(json_extract(payload, '$.on'), '')
 		FROM delivery WHERE kind = 'action' AND recipient != 'user' AND conversation = 'open' AND item = ? AND (
-			(? != '' AND `+commandOf("")+` = ?)
+			(? != '' AND `+commandOf("")+` = ? AND (json_extract(payload, '$.bind') = ?
+				OR (json_extract(payload, '$.bind') NOT LIKE 'before:%' AND ? NOT LIKE 'before:%')))
 			OR (json_extract(payload, '$.bind') = ? AND (`+commandOf("")+` = '' OR ? = ''))
 			OR (? = '' AND `+commandOf("")+` = '' AND `+bodyOf("")+` = ?))
 		ORDER BY (? != '' AND `+commandOf("")+` = ?) DESC, id`,
-		item, command, command, bind, command, command, text, command, command)
+		item, command, command, bind, bind, bind, command, command, text, command, command)
 	if err != nil {
 		return nil, fmt.Errorf("open checks of #%d: %w", item, err)
 	}
@@ -2328,11 +2183,13 @@ func SessionBody(ctx context.Context, q store.Querier, id int64) (string, error)
 const SessionMail = `SELECT at, recipient, sender, body, '', '' FROM delivery
 		WHERE channel = 'session' AND at > ? AND recipient <> '' ORDER BY id DESC`
 
-// ItemTalkStamps is the subquery of each item's newest row id as talk and the sum of its rows' two axes as moved.
+// ItemTalkStamps is the subquery of each item's newest row id as talk and, as moved, the sum of its rows' two axes and
+// of the user's rows shown to them.
 func ItemTalkStamps() string {
 	return `(SELECT item, max(id) AS talk,
 				sum(CASE transport WHEN 'delivered' THEN 1 WHEN 'read' THEN 2 WHEN 'failed' THEN 3 ELSE 0 END
-					+ CASE conversation WHEN 'answered' THEN 4 WHEN 'closed' THEN 8 ELSE 0 END) AS moved
+					+ CASE conversation WHEN 'answered' THEN 4 WHEN 'closed' THEN 8 ELSE 0 END
+				+ CASE WHEN recipient = 'user' AND not_before <= unixepoch() THEN 16 ELSE 0 END) AS moved
 			FROM delivery WHERE item > 0 GROUP BY item)`
 }
 

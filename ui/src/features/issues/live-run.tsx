@@ -35,21 +35,24 @@ export function liveRunOf(b: Board, i: IssueRow): { step: StepHead; session: str
   return !closed(i) && step && s ? { step, session: s.name } : undefined
 }
 
-// The issue's step at work: how long it runs and the session's calls, newest first; `long` is the run's own list.
-export function LiveRun({ i, long }: { i: IssueRow; long?: boolean }) {
+type Size = { long?: boolean; short?: boolean }
+
+// The issue's step at work: how long it runs and the session's calls, newest first; `long` is the run's own list,
+// `short` the 2 newest.
+export function LiveRun({ i, long, short }: { i: IssueRow } & Size) {
   const b = useLoadedBoard()
   const run = liveRunOf(b, i)
   const s = doersOf(b, i.id)[0]
-  return run && <Live key={run.session + run.step.id} issue={i.id} step={run.step} s={s} long={long} />
+  return run && <Live key={run.session + run.step.id} issue={i.id} step={run.step} s={s} long={long} short={short} />
 }
 
-function Live({ issue, step, s, long }: { issue: number; step: StepHead; s: SessionRow; long?: boolean }) {
+function Live({ issue, step, s, long, short }: { issue: number; step: StepHead; s: SessionRow } & Size) {
   const panel = usePanel()
   const query = String(new URLSearchParams({ session: s.name, from: String(step.started) }))
   const read = useCallback<ReadWindow<CallRow, CallPage>>((before, signal) => getCalls(query, before, signal), [query])
   const win = useWindow<CallRow, CallPage>({ scope: query, stamp: useTick(POLL_MS), read, order: callOrder })
   const bare = !!win.first?.bare
-  const rows = long ? win.entries : win.entries.slice(0, SHORT)
+  const rows = long ? win.entries : win.entries.slice(0, short ? 2 : SHORT)
   const role = stepOf(s)?.role ?? ''
   const { kind, name } = sessionCritter(s)
   // A running groom has no banter row to link in Lookout.
@@ -86,7 +89,11 @@ function Live({ issue, step, s, long }: { issue: number; step: StepHead; s: Sess
       {win.err && <p className="text-12h break-words text-fail">Calls did not load: {win.err}</p>}
       {/* A box of one height, where rows do not wrap: a new call moves nothing below it. */}
       <div
-        className={clsx('min-w-0 border-t border-line', !long && 'h-40 overflow-hidden phone:h-auto phone:min-h-40')}
+        className={clsx(
+          'min-w-0 border-t border-line',
+          !long && 'overflow-hidden phone:h-auto',
+          !long && (short ? 'h-16 phone:min-h-16' : 'h-40 phone:min-h-40'),
+        )}
       >
         {win.ready && !rows.length && !win.err && (
           <p className="py-1.5 text-12h text-mute">Step started, no action yet</p>

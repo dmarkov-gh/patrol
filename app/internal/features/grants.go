@@ -75,6 +75,10 @@ const (
 	OutputMessageFiles = "message_files"
 	// OutputSettings has a run recommend config.yml values, which the user applies or rejects.
 	OutputSettings = "settings"
+	// OutputDeputyRechecked has guard answer for each issue of a check of the deputy's answers.
+	OutputDeputyRechecked = "deputy_rechecked"
+	// OutputFindingClasses has supervisor answer each class of findings that repeats across issues.
+	OutputFindingClasses = "finding_classes"
 )
 
 // BaseOutputs are the outputs every area run has unless a seat drops them.
@@ -86,7 +90,7 @@ func BaseOutputs() []string {
 // KnownOutputs are all the outputs of an area run.
 func KnownOutputs() []string {
 	return append(BaseOutputs(), OutputBroken, OutputLandedChecked, OutputActions, OutputMessageFiles, OutputDeep, OutputTriage,
-		OutputTasks)
+		OutputTasks, OutputDeputyRechecked, OutputFindingClasses)
 }
 
 // The first word of a grantee, before its `:`.

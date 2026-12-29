@@ -105,7 +105,7 @@ func TestDeputyKeeps(t *testing.T) {
 		}
 	}
 
-	want("on trial", now, false)
+	want("no level chosen", now, false)
 	noErrT(t, p.tracker.SetDeputyLevel(ctx, 1))
 	want("before the first pass", now, true)
 	want("after the longest wait", now-int64(deputyKeepsFor.Seconds()), false)

@@ -101,7 +101,7 @@ export function OpenLink({
 }
 
 // The head icon of an expanded block, back to the page it stands on.
-export function CollapseLink({ to, label }: { to: string[]; label: string }) {
+function CollapseLink({ to, label }: { to: string[]; label: string }) {
   const text = 'Collapse ' + label
   return (
     <a href={href(...to)} aria-label={text} title={text} className={HEAD_LINK}>
@@ -111,7 +111,7 @@ export function CollapseLink({ to, label }: { to: string[]; label: string }) {
 }
 
 // A text link at the foot of a card that holds more than it shows, to the same page as its OpenLink.
-export function SeeAll({ to, count }: { to: string[]; count?: number }) {
+function SeeAll({ to, count }: { to: string[]; count?: number }) {
   return (
     <a
       href={href(...to)}

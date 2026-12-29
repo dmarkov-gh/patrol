@@ -466,7 +466,7 @@ export function DeliveriesBody({
 }
 
 // A filter menu: its name and the picked value on the button, one radio item per option.
-export function FilterMenu({
+function FilterMenu({
   name,
   value,
   options,

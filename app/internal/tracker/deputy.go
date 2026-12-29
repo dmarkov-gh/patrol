@@ -37,8 +37,7 @@ const (
 
 // The modes, acts and outcomes of a DeputyTold.
 const (
-	ToldTrial = "trial"
-	ToldAct   = "act"
+	ToldAct = "act"
 
 	ToldAnswer = "answer"
 	ToldRetry  = "retry"
@@ -57,7 +56,7 @@ var (
 	ErrDeputyHeld = fmt.Errorf("%w while the item is held", ErrDeputy)
 )
 
-// DeputyLevel is the level the user chose for the deputy; while Chosen is false the trial runs and it answers nothing.
+// DeputyLevel is the level the user chose for the deputy; while Chosen is false it is off and writes no summary on its own.
 type DeputyLevel struct {
 	Chosen bool
 	Level  int
@@ -102,12 +101,14 @@ func (s *Store) SetDeputyLevel(ctx context.Context, level int) error {
 }
 
 // DeputyAnswer is an answer of the deputy at the Level its rule takes: Basis is the approvers whose verdicts it rests
-// on, or BasisRule alone; Tree is the change hash a Land holds for; Told, when set, is stored with the answer.
+// on, or BasisRule alone; Tree is the change hash a Land holds for; Told, when set, is stored with the answer; Recheck is
+// set for an answer on a Land ask guard checks.
 type DeputyAnswer struct {
 	Key, Text, Tree string
 	Basis           []string
 	Level           int
 	Told            *DeputyTold
+	Recheck         *RecheckFacts
 }
 
 func deputyBases() []string { return []string{RoleSteward, "guard", RoleSage, AuthorDeputy} }
@@ -142,13 +143,15 @@ func (s *Store) AnswerDeputy(ctx context.Context, askID int64, a *DeputyAnswer) 
 				return terr
 			case taken:
 				return fmt.Errorf("%w: the user answers ask %d", ErrDeputy, askID)
-			case a.Told == nil:
-				return nil
 			}
 
-			_, err = t.tell(ctx, a.Told)
+			if a.Told != nil {
+				if _, err = t.tell(ctx, a.Told); err != nil {
+					return err
+				}
+			}
 
-			return err
+			return t.addRecheck(ctx, item, askID, o, a)
 		}})
 }
 
@@ -187,8 +190,7 @@ func deputyFree(ctx context.Context, t *txn, item int64) error {
 	return fmt.Errorf("%w: comment %d of #%d has no answer", ErrDeputyHeld, h.Comment, item)
 }
 
-// DeputyTold is one record of the deputy, stored once per Key: on trial or acting, about an answer to Ask, a retry or
-// an idle steward.
+// DeputyTold is one record of the deputy, stored once per Key: about an answer to Ask, a retry or an idle steward.
 type DeputyTold struct {
 	Key, Mode, Act, Outcome, Pick, Why string
 	Item, Ask, At                      int64
@@ -236,17 +238,7 @@ func (s *Store) TakeAsk(ctx context.Context, ask int64) error {
 			return invalid("ask %d is of %s #%d, which the deputy never answers", ask, kind, item)
 		}
 
-		level, err := deputyLevel(ctx, t)
-		if err != nil {
-			return err
-		}
-
-		mode := ToldTrial
-		if level.Chosen {
-			mode = ToldAct
-		}
-
-		_, err = t.tell(ctx, &DeputyTold{Key: TakenKey(ask), Mode: mode, Act: ToldAnswer, Outcome: ToldLeft, Item: item, Ask: ask,
+		_, err = t.tell(ctx, &DeputyTold{Key: TakenKey(ask), Mode: ToldAct, Act: ToldAnswer, Outcome: ToldLeft, Item: item, Ask: ask,
 			Why: WhyTaken})
 
 		return err
@@ -309,68 +301,6 @@ func (t *txn) tell(ctx context.Context, d *DeputyTold) (bool, error) {
 	}
 
 	return n > 0, nil
-}
-
-// DeputyRetried is when the deputy last retried the item, 0 for never.
-func (s *Store) DeputyRetried(ctx context.Context, item int64) (at int64, err error) {
-	err = s.db.QueryRowContext(ctx, `SELECT coalesce(max(at), 0) FROM deputy_told WHERE item = ? AND act = ? AND outcome = ?`,
-		item, ToldRetry, ToldDid).Scan(&at)
-	if err != nil {
-		return 0, fmt.Errorf("deputy retries of #%d: %w", item, err)
-	}
-
-	return at, nil
-}
-
-// RetryDeputy stores the deputy's retry d of a working issue's stalled step and drops what keeps the step from running;
-// false when the key is stored already.
-func (s *Store) RetryDeputy(ctx context.Context, step string, d *DeputyTold) (told bool, err error) {
-	err = s.change(ctx, func(t *txn) error {
-		l, lerr := deputyLevel(ctx, t)
-		if lerr != nil {
-			return lerr
-		}
-
-		if !l.Chosen || l.Level < 1 {
-			return fmt.Errorf("%w: the deputy retries nothing at this level", ErrDeputy)
-		}
-
-		if serr := t.stalled(ctx, d.Item); serr != nil {
-			return serr
-		}
-
-		if herr := deputyFree(ctx, t, d.Item); herr != nil {
-			return herr
-		}
-
-		if told, err = t.tell(ctx, d); err != nil || !told || step != StepChecks {
-			return err
-		}
-
-		return t.dropFailedReplay(ctx, d.Item)
-	})
-
-	return told, err
-}
-
-// stalled refuses an item that is no working issue or has an open step.
-func (t *txn) stalled(ctx context.Context, id int64) error {
-	kind, state, err := t.kindState(ctx, id)
-	if err != nil {
-		return err
-	}
-
-	var open int
-
-	if err = t.QueryRowContext(ctx, `SELECT count(*) FROM item_step WHERE item = ? AND ended = 0`, id).Scan(&open); err != nil {
-		return fmt.Errorf("open steps of #%d: %w", id, err)
-	}
-
-	if kind != KindIssue || state != StateWorking || open > 0 {
-		return fmt.Errorf("%w: %s #%d is %s with %d open steps", ErrState, kind, id, state, open)
-	}
-
-	return nil
 }
 
 // DeputyOffer is an option of an ask an approver may pick.
@@ -613,8 +543,6 @@ func deputyMay(ctx context.Context, t *txn, a *DeputyAnswer, o *Option) error {
 	switch {
 	case err != nil:
 		return err
-	case !l.Chosen:
-		return fmt.Errorf("%w: the deputy is on trial", ErrDeputy)
 	case l.Level == 0:
 		return fmt.Errorf("%w: the deputy is off", ErrDeputy)
 	case a.Level < 1 || a.Level > l.Level:
@@ -691,6 +619,12 @@ func (a *answerOf) event(askID int64, action string) map[string]any {
 	return out
 }
 
+// picksOnly is an answer that says nothing beyond its fix picks.
+func (a *answerOf) picksOnly(text string) bool {
+	return len(a.fixed) > 0 && text == strings.TrimSpace(contract.FixList(a.fixed)) &&
+		!slices.ContainsFunc(a.files, func(f Files) bool { return len(f.Ups) > 0 })
+}
+
 // replyAnswer writes the answer as a read reply to the item's leader, which the flow acts on through handBack.
 func (t *txn) replyAnswer(ctx context.Context, item, askID int64, o *Option, a *answerOf, text string) error {
 	kind, _, err := t.kindState(ctx, item)
@@ -710,6 +644,10 @@ func (t *txn) replyAnswer(ctx context.Context, item, askID int64, o *Option, a *
 
 	if len(a.basis) > 0 {
 		said[keyBasis] = a.basis
+	}
+
+	if a.picksOnly(text) {
+		said["picks_only"] = true
 	}
 
 	payload, err := json.Marshal(said)

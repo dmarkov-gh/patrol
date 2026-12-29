@@ -22,10 +22,13 @@ type claimRead struct {
 	skip   string
 	err    error
 	svc    string // the service of the part's own worktree, for the step's prompt
-	ns     devkube.NamespaceState
-	nsErr  error
-	flying bool
-	host   bool // patrol makes, or made, the host or UI worktree of the part's lease
+	// changed and changedErr are the part's changed files, for the step's prompt.
+	changed    []string
+	changedErr error
+	ns         devkube.NamespaceState
+	nsErr      error
+	flying     bool
+	host       bool // patrol makes, or made, the host or UI worktree of the part's lease
 }
 
 // ClaimWaits says ClaimDevkube cannot run yet, and starts the read it needs outside the tick.
@@ -45,6 +48,7 @@ func (f *Flow) ClaimWaits(ctx context.Context, i *tracker.Item) bool {
 		if got.err == nil && got.skip == "" {
 			got.ns, got.nsErr = f.kube.Namespace(wctx, got.target.Kctx, got.target.NS)
 			got.svc = f.devkubeService(wctx, got.target.WT)
+			got.changed, _, got.changedErr = f.State(wctx, &item)
 		}
 
 		return nil

@@ -21,7 +21,9 @@ import { director } from '../live/director'
 import { setTeam } from './roster'
 import { fixtureState } from '../fixtures/fixture'
 import { GONE_MS, handWhy, linkState } from './board'
-import { fullPhone, onTailnet, tailnetToken } from './entry'
+import { keyed, onAdmitted, refused } from './credential'
+import { fullPhone, onTailnet, rawFile, tailnetToken } from './entry'
+import { CLOSED, OPEN, openStream, type PageEvents } from './page-stream'
 
 import type { CommandArgs } from '../api/manifest'
 import type { ItemSummary, ItemView } from '../api/tracker'
@@ -55,8 +57,7 @@ const reportFrameError = (e: unknown) => {
   reportOnce('stream frame: ' + message, stack)
 }
 // A listener that throws must not keep the frame from the others.
-const set = (next: Partial<Live>) => {
-  live = { ...live, ...next }
+const tell = () =>
   listeners.forEach(l => {
     try {
       l()
@@ -64,9 +65,40 @@ const set = (next: Partial<Live>) => {
       reportFrameError(e)
     }
   })
+
+// The notices one browser task sends at once: past 50 commits with no task between them, as a backlog of frames gives,
+// React throws its update-loop error when an effect sets state on each.
+const BURST = 20
+let sent = 0
+let due = false
+const endBurst = () => {
+  const late = due
+  sent = 0
+  due = false
+  if (late) tell()
+}
+const set = (next: Partial<Live>) => {
+  live = { ...live, ...next }
+  if (sent === 0) {
+    // Not a timer: a hidden page throttles those.
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = () => {
+      port1.close()
+      endBurst()
+    }
+    port2.postMessage(null)
+  }
+  if (sent < BURST) {
+    sent++
+    tell()
+  } else due = true
 }
 
 const FIXTURE_STATE = fixtureState()
+// A fixture page drops its stream after a board, as several preview pages' streams use up the host's connections; the
+// dev server's (content="live") keeps it to follow the swapped binary.
+const FIXTURE = !!document.querySelector('meta[name="patrol-fixture"]:not([content="live"])')
+let released = false
 const nowSec = () => Math.floor(Date.now() / 1000)
 
 // The preview's `?state=` overlay; the live page keeps the board as it comes.
@@ -409,7 +441,7 @@ export const covers = (b: Pick<Board, 'routes'>, routes: string[]) =>
   b.routes.includes('*') || routes.every(r => b.routes.includes(r))
 
 // A stream starts with the whole board, or with a `patch` onto the snapshot `have` names; then patches follow.
-let source: EventSource | undefined
+let source: PageEvents | undefined
 let routes = streamRoutes(routeOf(location.hash))
 let lastSeq = 0
 let unsentDue = true // the next frame reports the presses held while the stream was lost
@@ -420,25 +452,37 @@ const RETRY_LOST_MAX_MS = 4000
 let held: { id: string; keys: Wire; raw: RawBoard } | null = null
 let retryTimer: ReturnType<typeof setTimeout> | undefined
 let retryMs = RETRY_MIN_MS
-const closedSources = new WeakSet<EventSource>()
-let openSources: EventSource[] = []
-const closeSource = (es: EventSource | undefined) => {
+const closedSources = new WeakSet<PageEvents>()
+let openSources: PageEvents[] = []
+const closeSource = (es: PageEvents | undefined) => {
   if (!es) return
   closedSources.add(es)
   es.close()
   openSources = openSources.filter(o => o !== es)
 }
 
+// Names the cmux place the page is open in: patrol reopens the tab of a stream it refuses there.
+function placeOf(query: URLSearchParams) {
+  const own = new URLSearchParams(location.search)
+  for (const name of ['in', 'bridge', 'kit']) {
+    const value = own.get(name)
+    if (value !== null) query.set(name, value)
+  }
+}
+
 // The stream names the routes the page reads, so patrol builds only their sections; `after` continues the journal.
 function connect(after = 0) {
   clearTimeout(retryTimer)
+  if (rawFile()) return
   if (onTailnet() && !tailnetToken()) return // the tailnet refuses an unpaired phone's stream, one journal event each
   const query = new URLSearchParams(routes.map(r => ['route', r]))
+  if (keyed()) placeOf(query)
   if (after) query.set('after', String(after))
   // Taken as of now: the old stream's later patches must not move the base of this one.
   const base = held
   if (base) query.set('have', base.id)
-  const es = new EventSource('/patrol/api/stream?' + query.toString())
+  const es = openStream('/patrol/api/stream?' + query.toString())
+  released = false
   source = es
   openSources.push(es)
   // The stream's keys as merged so far and the board they gave; a patch replaces only the keys it names.
@@ -472,6 +516,10 @@ function connect(after = 0) {
     }
     openSources.slice(0, openSources.indexOf(es)).forEach(closeSource)
     retryMs = RETRY_MIN_MS
+    if (FIXTURE) {
+      released = true
+      closeSource(es)
+    }
     return true
   }
   es.onmessage = ev => {
@@ -537,9 +585,10 @@ function connect(after = 0) {
     unsentDue = true
     if (update?.phase === 'building') setUpdate({ ...update, phase: 'restarting' })
     // The browser's own retry repeats the old URL, so the stream is reopened here; CLOSED is an HTTP error.
-    const cap = es.readyState === EventSource.CLOSED ? RETRY_MAX_MS : RETRY_LOST_MAX_MS
+    const cap = es.readyState === CLOSED ? RETRY_MAX_MS : RETRY_LOST_MAX_MS
     es.close()
     clearTimeout(retryTimer)
+    if (refused()) return // onAdmitted reopens it
     retryTimer = setTimeout(
       () => {
         closeSource(es)
@@ -573,6 +622,7 @@ export function reconnect() {
   retryMs = RETRY_MIN_MS
   connect(lastSeq)
 }
+onAdmitted(reconnect)
 
 // A paired phone's GONE_MS outside a reload or reset.
 export const PHONE_GONE_MS = 3000
@@ -588,7 +638,7 @@ function reconnectPhone() {
   clearTimeout(shownTimer)
   shownTimer = setTimeout(() => {
     // Any open stream counts: a route change may have opened another since.
-    if (openSources.some(es => es.readyState === EventSource.OPEN)) return
+    if (released || openSources.some(es => es.readyState === OPEN)) return
     set({ connected: false, lostAt: live.lostAt || at })
   }, PHONE_GONE_MS)
 }
@@ -700,7 +750,7 @@ export function useHealth() {
   const at = hbStale ? last - 5 * 60_000 : last
   const up = connected && !offline && !goneFixture
   const lostAt = goneFixture ? goneLostAt : lost
-  const late = useDeadline(up && last > 0 ? last + STALE_MS : 0)
+  const late = useDeadline(up && last > 0 && !FIXTURE ? last + STALE_MS : 0)
   const shownAt = useShown()
   // Until the first board the link is not lost yet, only unopened.
   const short = fullPhone() && !!b && !reloadPhase(b)

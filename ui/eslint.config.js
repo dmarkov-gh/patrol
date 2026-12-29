@@ -27,10 +27,8 @@ export default defineConfig([
     files: ['**/*.{ts,tsx}'],
     extends: [js.configs.recommended, tseslint.configs.recommended],
     plugins: { 'import-x': importX },
-    languageOptions: {
-      globals: globals.browser,
-      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
-    },
+    // Rules that need types run in oxlint (.oxlintrc.json).
+    languageOptions: { globals: globals.browser },
     settings: { 'import-x/resolver-next': [createNodeResolver({ extensions: ['.ts', '.tsx', '.js', '.json'] })] },
     rules: {
       '@typescript-eslint/no-explicit-any': 'error',
@@ -40,11 +38,8 @@ export default defineConfig([
       ],
       '@typescript-eslint/no-unused-expressions': ['error', { allowTernary: true }],
       '@typescript-eslint/consistent-type-definitions': ['error', 'type'],
-      '@typescript-eslint/no-unnecessary-type-assertion': 'error',
       '@typescript-eslint/no-non-null-assertion': 'error',
       '@typescript-eslint/consistent-type-assertions': ['error', { assertionStyle: 'never' }],
-      '@typescript-eslint/no-floating-promises': 'error',
-      '@typescript-eslint/no-misused-promises': 'error',
       'no-restricted-syntax': [
         'error',
         { selector: 'ExportAllDeclaration', message: 'Named re-exports only, no `export *`.' },
@@ -67,7 +62,10 @@ export default defineConfig([
         },
       ],
       'import-x/newline-after-import': ['error', { count: 1 }],
-      'import-x/no-unassigned-import': ['error', { allow: ['**/*.css', '**/commit-trail-install'] }],
+      'import-x/no-unassigned-import': [
+        'error',
+        { allow: ['**/*.css', '**/commit-trail-install', '**/lib/credential'] },
+      ],
     },
   },
   {
@@ -96,8 +94,12 @@ export default defineConfig([
   },
   {
     files: ['src/**/*.{ts,tsx}'],
-    extends: [reactHooks.configs.flat.recommended],
-    rules: { 'react-hooks/exhaustive-deps': 'error' },
+    plugins: { 'react-hooks': reactHooks },
+    // Only these two are missing in oxlint; annotation mode stops React Compiler compiling every function for them.
+    rules: {
+      'react-hooks/config': ['error', { compilationMode: 'annotation' }],
+      'react-hooks/gating': ['error', { compilationMode: 'annotation' }],
+    },
     linterOptions: { reportUnusedDisableDirectives: 'off' },
   },
   {

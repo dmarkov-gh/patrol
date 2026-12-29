@@ -13,7 +13,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -27,6 +27,7 @@ import {
   isOffer,
   moveOf,
   mrAnchor,
+  newFeatures,
   offerOf,
   refId,
   releaseAnchor,
@@ -52,12 +53,26 @@ import { MOVE_ANCHOR, PlannerQuestion } from '../pages/task/planner-ask'
 import { Blocks, QuestionAnswer, isUserMessage, MESSAGE_CAP } from '../features/bus'
 import { Cmd } from '../ui/cmd'
 import { useHeld, useHeldCommand } from '../ui/held'
-import { Age, Dot, Kbd, RowAge, TypeIcon } from '../ui/marks'
+import { OpenLivePage } from '../ui/live-page'
+import { Age, Dot, RowAge, TypeIcon } from '../ui/marks'
 import { AgentAsk, bindLabel } from './agent-ask'
-import { ProposalActions, SettingAdvice, targetLabel } from '../features/security'
-import { useInsideKeys, usePanel } from '../lib/panel'
+import { cap, useCapKeys } from './move-keys'
+import {
+  authorLabel,
+  isAgreed,
+  isConfigFile,
+  isOpen,
+  MarkState,
+  ProposalActions,
+  reloadKeys,
+  SettingProposal,
+  targetLabel,
+  waitingKeys,
+} from '../features/security'
+import { useInsideKeys } from '../lib/panel'
 
 import type * as bus from '../api/bus'
+import type { FeatureRow } from '../api/web'
 import type { Offer } from '../lib/board'
 import type { ItemView } from '../lib/cards'
 import type { Board, InstructionRow, IssueRow, Move, PlannerAsk, Proposal, Tone } from '../lib/types'
@@ -105,11 +120,13 @@ function PlannerMoveAction({ taskKey, ask, chat }: { taskKey: string; ask: Plann
   )
 }
 
-// An action in the menu: the row holds Done, Refuse and the reply field.
+// An action in the menu: the row holds Done, Refuse and the reply field, and in Bridge `p` presses its issue's live page.
 function AskMoveAction({ move }: { move: Move }) {
+  const box = useRef<HTMLDivElement>(null)
+  const keys = useCapKeys(box)
   return (
-    <div className="pt-1.5">
-      <AgentAsk ask={askOf(move)} />
+    <div ref={box} className="pt-1.5">
+      <AgentAsk ask={askOf(move)} liveCue={keys ? cap('p') : undefined} />
     </div>
   )
 }
@@ -181,6 +198,20 @@ function fileEntry(b: Board, m: Move): MoveEntry {
       below: <SettingMove p={p} />,
     }
   }
+  if (p && isConfigFile(p)) {
+    return {
+      desk: issue ? { page: 'issues', of: issue, ask: 'files' } : undefined,
+      key: 'proposal' + p.id,
+      rows: [m.id],
+      title: 'config.yml: ' + p.why,
+      tone: 'you',
+      icon: <TypeIcon icon={FileDiff} tone="you" title="Proposed file" />,
+      verb: p.conflict ? 'Reject' : 'Apply or reject',
+      meta: [state('you', 'proposed file'), p.stale && 'changed since', mono('author', authorLabel(p))],
+      to: proposalHref(p),
+      below: <SettingMove p={p} />,
+    }
+  }
   return {
     desk: issue ? { page: 'issues', of: issue, ask: 'files' } : undefined,
     key: 'proposal' + (p?.id ?? m.id),
@@ -195,6 +226,31 @@ function fileEntry(b: Board, m: Move): MoveEntry {
       mono('author', p?.author ?? m.sender),
     ],
     to: p ? proposalHref(p) : fileHref(m),
+  }
+}
+
+// A config.yml the user applied that a reload writes, or whose keys wait for one: nothing to answer, so no count takes it.
+function reloadEntry(p: Proposal): MoveEntry {
+  const waits = reloadKeys(p)
+  const [one] = waits
+  return {
+    key: 'reload' + p.id,
+    title:
+      waits.length === 1 ? `${one.feature}.${one.key} → ${one.gone ? 'unset' : one.value}` : 'config.yml: ' + p.why,
+    mono: waits.length === 1,
+    tone: 'you',
+    icon: <TypeIcon icon={FileDiff} tone="you" title="Waits for reload" />,
+    verb: p.conflict ? 'Reject' : 'Reload',
+    meta: [
+      state('you', p.setting ? 'setting' : 'proposed file'),
+      isAgreed(p) && 'you applied it',
+      mono('author', p.setting?.agent ?? authorLabel(p)),
+      <Age key="at" epoch={p.at} className="text-time text-faint" />,
+    ],
+    to: '',
+    stay: true,
+    tally: false,
+    below: <SettingMove p={p} />,
   }
 }
 
@@ -219,40 +275,53 @@ function Inside({ className, children }: { className?: string; children: ReactNo
   )
 }
 
-// A key cap on the highlighted row only.
-const cap = (key: string) => (
-  <span aria-hidden data-cap={key} className="invisible inline-flex font-normal [[data-highlighted]_&]:visible">
-    <Kbd>{key}</Kbd>
-  </span>
-)
-
-// In Bridge `a` and `r` on the row press Apply and Reject, which arm first and act on the second press.
+// In Bridge `a` and `r` on the row press Apply, or Reload, and Reject; Apply and Reject arm first and act on the second
+// press. `l` switches the rows and the file's diff.
 function SettingMove({ p }: { p: Proposal }) {
   const box = useRef<HTMLDivElement>(null)
-  const keys = !usePanel()
-  useEffect(() => {
-    const row = box.current?.closest<HTMLElement>('[role=menuitem]')
-    if (!keys || !row) return
-    const press = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey || (e.code !== 'KeyA' && e.code !== 'KeyR')) return
-      const key = e.code === 'KeyA' ? 'a' : 'r'
-      e.preventDefault()
-      e.stopPropagation()
-      if (!e.repeat) box.current?.querySelector<HTMLElement>(`[data-cap="${key}"]`)?.closest('button')?.click()
-    }
-    row.addEventListener('keydown', press)
-    return () => row.removeEventListener('keydown', press)
-  }, [keys])
+  const keys = useCapKeys(box)
   return (
-    <>
-      <SettingAdvice p={p} />
-      <div ref={box}>
-        <Inside className="flex flex-wrap items-center gap-2">
-          <ProposalActions p={p} cues={keys ? { apply: cap('a'), reject: cap('r') } : undefined} />
-        </Inside>
-      </div>
-    </>
+    <div ref={box} className="flex min-w-0 flex-col gap-2 pt-1.5">
+      <Inside>
+        <SettingProposal p={p} cue={keys ? cap('l') : undefined} />
+      </Inside>
+      {!p.setting && isOpen(p) && (p.failed || p.stale || (p.error && !p.conflict)) && (
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 text-meta">
+          <MarkState p={p} />
+        </div>
+      )}
+      <Inside className="flex flex-wrap items-center gap-2">
+        <ProposalActions p={p} cues={keys ? { apply: cap('a'), reject: cap('r') } : undefined} />
+      </Inside>
+    </div>
   )
+}
+
+const FeatureMove = lazy(() => import('./feature-move').then(m => ({ default: m.FeatureMove })))
+
+// A new feature, off until the user answers.
+function featureEntry(f: FeatureRow): MoveEntry {
+  return {
+    key: 'feature' + f.name,
+    title: f.name,
+    mono: true,
+    tone: 'you',
+    icon: <TypeIcon icon={Power} tone="you" title="New feature" />,
+    verb: 'Turn on or keep off',
+    meta: [
+      state('you', 'new feature'),
+      'off until you answer',
+      !!f.since && <Age key="at" epoch={f.since} className="text-time text-faint" />,
+    ],
+    to: href('patrol', 'feature', f.name),
+    below: (
+      <Inside className="pt-1.5">
+        <Suspense fallback={<p>{f.what}</p>}>
+          <FeatureMove f={f} />
+        </Suspense>
+      </Inside>
+    ),
+  }
 }
 
 export const requestCount = (n: number) => n + (n === 1 ? ' request' : ' requests')
@@ -316,6 +385,7 @@ export function OfferAnswer({ offer }: { offer: Offer }) {
           <textarea
             value={shown}
             readOnly={hold.held}
+            data-unsent={(!!reason && !hold.held) || undefined}
             onChange={e => setText(e.target.value)}
             rows={2}
             maxLength={REASON_MAX}
@@ -507,12 +577,33 @@ const issueId = (id: number, i?: IssueRow) => (
   </span>
 )
 
+// The issue's live page under its row; in Bridge `p` on the row presses it.
+function LiveMove({ issue }: { issue: number }) {
+  const box = useRef<HTMLDivElement>(null)
+  const keys = useCapKeys(box)
+  return (
+    <div ref={box} className="flex pt-1.5 empty:hidden">
+      <OpenLivePage issue={issue} cue={keys ? cap('p') : undefined} />
+    </div>
+  )
+}
+
+const issueBelow = (issue?: IssueRow, m?: Move) =>
+  issue?.flow?.live_page ? (
+    <>
+      {answerBelow(m)}
+      <LiveMove issue={issue.id} />
+    </>
+  ) : (
+    answerBelow(m)
+  )
+
 // An issue's open question as a row, titled by the issue; one that expects an answer holds its options or text field.
 function issueQuestionEntry(b: Board, m: Move, stewardName: string): MoveEntry {
   const issue = b.steward.issues.find(i => i.id === m.item)
   const text = issue?.text ?? m.text
   return {
-    below: answerBelow(m),
+    below: issueBelow(issue, m),
     key: 'issue' + m.item,
     rows: [m.id],
     title: first(text),
@@ -654,7 +745,14 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
         ...waiting.filter(isOffer).map(m => offerEntry(b, m)),
       ]),
     ],
-    ['Files', waiting.filter(m => m.kind === 'proposal').map(m => fileEntry(b, m))],
+    ['New features', newFeatures(b).map(featureEntry)],
+    [
+      'Files',
+      [
+        ...waiting.filter(m => m.kind === 'proposal').map(m => fileEntry(b, m)),
+        ...(b.proposals ?? []).filter(p => isAgreed(p) || waitingKeys(p).length > 0).map(reloadEntry),
+      ],
+    ],
     [
       'MRs',
       mrs.map(m => ({
@@ -731,6 +829,7 @@ export function moveGroups(b: Board): [string, MoveEntry[]][] {
           meta: [state('you', yourState(i)), issueId(i.id, i), judgeMeta(i)],
           to: href('issues', 'issue', String(i.id)),
           desk: { page: 'issues' as const, of: String(i.id), ask: i.ask && String(i.ask.id) },
+          below: issueBelow(i),
         })),
         ...waiting
           .filter(m => m.kind === 'action' && m.item && live(ITEM_FEATURE[m.item_kind ?? '']))
@@ -809,7 +908,13 @@ function MoveGroup({ label, items }: { label: string; items: MoveEntry[] }) {
     <>
       <DM.Label className={HEAD}>{label}</DM.Label>
       {(folds ? items.slice(0, MESSAGE_CAP) : items).map(e => (
-        <DM.Item key={e.key} data-stop={e.key} className={ROW} onSelect={select(e)}>
+        <DM.Item
+          key={e.key}
+          data-stop={e.key}
+          data-leaves={e.stay ? undefined : e.to}
+          className={ROW}
+          onSelect={select(e)}
+        >
           <span className="mt-0.5 flex size-4 flex-none items-center justify-center">{e.icon}</span>
           <div className="min-w-0 flex-1">
             <span className="line-clamp-2">

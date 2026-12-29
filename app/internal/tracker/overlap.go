@@ -71,7 +71,7 @@ func (s *Store) sharing(ctx context.Context, id int64, files []string) ([]Overla
 			return nil, serr
 		}
 
-		if shared := sharedPaths(files, PlannedPaths(steps, o.Files)); len(shared) > 0 {
+		if shared := sharedPaths(files, TouchedPaths(steps, o.Files)); len(shared) > 0 {
 			matches = append(matches, Overlap{ID: o.ID, State: o.State, Taken: o.Attempt > 0, Files: shared})
 		}
 	}
@@ -104,6 +104,29 @@ func collapse(matches []Overlap) (kept []Overlap, common map[string]int) {
 	}
 
 	return slices.DeleteFunc(matches, func(m Overlap) bool { return len(m.Files) == 0 }), common
+}
+
+// TouchedPaths is the files the newest done code step that recorded any changed, else PlannedPaths.
+func TouchedPaths(steps []Step, groomFiles []string) []string {
+	for k := range slices.Backward(steps) {
+		st := &steps[k]
+		if st.Step == StepCode && st.Result == ResDone && len(st.Output.Changed) > 0 {
+			return st.Output.Changed
+		}
+	}
+
+	return PlannedPaths(steps, groomFiles)
+}
+
+// lastDoneCode is the newest done code step, which a later blocked one does not hide; nil when none.
+func lastDoneCode(steps []Step) *Step {
+	for k := range slices.Backward(steps) {
+		if steps[k].Step == StepCode && steps[k].Result == ResDone {
+			return &steps[k]
+		}
+	}
+
+	return nil
 }
 
 // sharedPaths is the paths both lists cover, the more specific of each pair, sorted.
@@ -154,7 +177,7 @@ func briefOverlap(ctx context.Context, b *brief) error {
 	b.linef("before answering, run `scripts/patrol issue overlap %d PATH…` on every file of your fix or plan; "+
 		"for an issue it names, weigh a dep on it or a merge with it", b.item.ID)
 
-	matches, common, err := b.s.Overlaps(ctx, b.item.ID, PlannedPaths(b.steps, b.item.Files))
+	matches, common, err := b.s.Overlaps(ctx, b.item.ID, TouchedPaths(b.steps, b.item.Files))
 	if err != nil {
 		return err
 	}

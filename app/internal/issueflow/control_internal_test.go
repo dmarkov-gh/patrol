@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"patrol/internal/flow"
 	"patrol/internal/issueflow/checks"
 	"patrol/internal/paths"
 	"patrol/internal/queue"
@@ -245,6 +246,54 @@ func queuedIssue(t *testing.T, r *Runner, title string, mainRed ...string) int64
 	noErr(t, r.t.PutGroom(t.Context(), id, tracker.RoleLead, groomed("docs/a.md").Groom))
 
 	return id
+}
+
+func TestStaleLeaderMoveAfterRetry(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := t.Context()
+	tells := told(r)
+
+	lost := func(title string) (int64, *flow.Input, flow.Decision) {
+		t.Helper()
+
+		id := queuedIssue(t, r, title)
+		noErr(t, r.t.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
+
+		for range 2 {
+			st := openStepOf(t, r, id, tracker.StepCode, tracker.RoleCoder)
+			_, err := r.t.EndStep(ctx, st.ID, &tracker.End{Result: tracker.ResLost})
+			noErr(t, err)
+		}
+
+		i, err := r.t.Get(ctx, id)
+		noErr(t, err)
+		in, err := r.inputWith(ctx, &i, nil)
+		noErr(t, err)
+
+		d := flow.Next(in)
+		if d.Kind != flow.Leader {
+			t.Fatalf("decision %+v, want the leader's", d)
+		}
+
+		return id, in, d
+	}
+
+	id, in, d := lost("retried")
+	noErr(t, r.t.Retry(ctx, id, tracker.AuthorUser, tracker.StepCode, "", 0))
+	r.LeaderMove(ctx, in, &d)
+
+	if _, held := r.Held()[id]; held || len(*tells) != 0 || len(problems(t, r, id)) != 0 {
+		t.Errorf("stale move: held %v, told %q, problems %q", r.Held(), *tells, problems(t, r, id))
+	}
+
+	id, in, d = lost("not retried")
+	r.LeaderMove(ctx, in, &d)
+
+	if _, held := r.Held()[id]; !held || len(*tells) != 1 {
+		t.Errorf("current move: held %v, told %q", r.Held(), *tells)
+	}
 }
 
 func TestStopItemSetsRunStop(t *testing.T) {

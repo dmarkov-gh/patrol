@@ -65,6 +65,38 @@ func TestOpenChecksQueryUsesIndex(t *testing.T) {
 	}
 }
 
+func TestAboutQueriesUseIndexes(t *testing.T) {
+	t.Parallel()
+
+	db, err := storetest.Open(t, &paths.Paths{DB: filepath.Join(t.TempDir(), "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roots, args := aboutQuery(&Subject{Items: []int64{1, 2}})
+
+	for _, c := range []struct {
+		query, index string
+		args         []any
+	}{
+		{query: roots, index: "delivery_item ", args: args},
+		{query: repliesQuery(2), index: "delivery_reply_to ", args: []any{1, 2}},
+	} {
+		details := planOf(t, db, c.query, c.args...)
+		plan := strings.Join(details, "\n")
+
+		if !strings.Contains(plan, c.index) {
+			t.Errorf("the plan does not search by %s:\n%s", c.index, plan)
+		}
+
+		for _, d := range details {
+			if strings.HasPrefix(d, "SCAN d") {
+				t.Errorf("the plan scans delivery:\n%s", plan)
+			}
+		}
+	}
+}
+
 func TestDeliveriesQueryUsesIndexes(t *testing.T) {
 	t.Parallel()
 

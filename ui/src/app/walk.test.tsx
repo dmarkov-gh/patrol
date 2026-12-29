@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useMemo, useRef } from 'react'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { testArea, testBoard } from '../fixtures/test-board'
 import { useRoute } from '../lib/route'
@@ -25,7 +25,9 @@ function Harness({ b, panel = false }: { b: ReturnType<typeof testBoard>; panel?
   const route = useRoute()
   const main = useRef<HTMLElement>(null)
   const stops = useMemo(() => moveStops(moveGroups(b)), [b])
-  const walk = useWalk({ stops, route, panel, keys: !panel, top: route.length < 2, main, pageOf })
+  const desk = route[0] === 'patrol' ? 'patrol' : undefined
+  const top = route.length < 2
+  const walk = useWalk({ stops, route, panel, keys: !panel, top, desk, under: 'patrol', main, pageOf })
   return (
     <>
       <main ref={main}>
@@ -34,6 +36,7 @@ function Harness({ b, panel = false }: { b: ReturnType<typeof testBoard>; panel?
         <section id="st-area-asks">Asks</section>
       </main>
       <pre>{`${walk.on} ${walk.at ?? '-'}/${walk.n}`}</pre>
+      <samp>{JSON.stringify(walk.landing)}</samp>
       {walk.bar && <WalkBar walk={walk} />}
     </>
   )
@@ -87,6 +90,46 @@ it('steps through the stops of Your move and wraps', async () => {
   await press('KeyY', { key: 'y' })
   menu.remove()
   expect(place()).toBe('true 1/3')
+})
+
+it('does not leave an unsent reply on y', async () => {
+  render(<Harness b={ALL} />)
+  screen.getByLabelText('Reply').setAttribute('data-unsent', '')
+  await press('KeyY', { key: 'y' })
+  expect([page(), place()]).toEqual(['patrol', 'false -/3'])
+})
+
+it('leaves a sub-page for the root of its desk on ⇧Esc, from an empty field too', async () => {
+  render(<Harness b={ALL} />)
+  await press('KeyY')
+  screen.getByLabelText('Reply').focus()
+  await press('Escape', { shiftKey: true })
+  expect([page(), place()]).toEqual(['patrol', 'false -/3'])
+  expect(document.querySelector('samp')?.textContent).toBe('{"seq":2,"root":true}')
+})
+
+it('stays over unsent text on ⇧Esc, under a dialog too', async () => {
+  render(<Harness b={ALL} />)
+  await goTo('#/team/guard')
+  const field = screen.getByLabelText('Reply')
+  field.setAttribute('data-unsent', '')
+  field.focus()
+  await press('Escape', { shiftKey: true })
+  expect(page()).toBe('team/guard')
+
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role', 'dialog')
+  dialog.tabIndex = -1
+  const reached = vi.fn()
+  dialog.addEventListener('keydown', reached)
+  document.body.append(dialog)
+  dialog.focus()
+  await press('Escape', { shiftKey: true })
+  expect([page(), reached.mock.calls.length]).toEqual(['team/guard', 0])
+  field.removeAttribute('data-unsent')
+  await press('Escape', { shiftKey: true })
+  expect([page(), reached.mock.calls.length]).toEqual(['team/guard', 1])
+  dialog.remove()
 })
 
 it('moves on after an answer', async () => {

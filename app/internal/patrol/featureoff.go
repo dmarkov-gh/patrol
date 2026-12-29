@@ -14,16 +14,31 @@ import (
 
 var errNoDB = errors.New("no database")
 
-// offWhy is the holder text of a feature the user turned off.
-const offWhy = "turned off by you"
-
 // The states of the `feature` command that move the sidebar block only.
 const (
 	verbShow = "show"
 	verbHide = "hide"
 )
 
-// switched says the feature is off by the user's switch, itself or through a need.
+// syncKnown records the features of this build and turns off the new ones, which then wait for the user.
+func (p *Patrol) syncKnown(ctx context.Context) error {
+	if p.db == nil {
+		return nil
+	}
+
+	waiting, err := features.SyncKnown(ctx, p.db, p.cfg.Features, p.manifest.Names())
+	if err != nil {
+		return err
+	}
+
+	for _, name := range waiting {
+		p.board.Sayf("%s is new, waits to be turned on", name)
+	}
+
+	return nil
+}
+
+// switched says the feature is off by its switch, itself or through a need.
 func (p *Patrol) switched(feature string) bool {
 	p.pauseMu.Lock()
 	defer p.pauseMu.Unlock()
@@ -31,7 +46,7 @@ func (p *Patrol) switched(feature string) bool {
 	return p.feat[feature].OffBy != ""
 }
 
-// switchedBy is the feature the user turned off that holds the feature down, "" when it is on.
+// switchedBy is the feature whose switch holds the feature down, "" when it is on.
 func (p *Patrol) switchedBy(feature string) string {
 	p.pauseMu.Lock()
 	defer p.pauseMu.Unlock()
@@ -39,9 +54,12 @@ func (p *Patrol) switchedBy(feature string) string {
 	return p.feat[feature].OffBy
 }
 
-// errSwitchedOff refuses work of a feature the user turned off, naming the switch.
-func errSwitchedOff(by string) error {
-	return fmt.Errorf("turned off by you: %s", by)
+// offReason is why the feature is off by a switch, "" when it is on.
+func (p *Patrol) offReason(feature string) string {
+	p.pauseMu.Lock()
+	defer p.pauseMu.Unlock()
+
+	return features.OffWhy(p.feat[feature].OffBy, p.feat[feature].New)
 }
 
 // Switch is `feature on|off|show|hide NAME`: it turns the feature off or on, or shows or hides its sidebar block, and
@@ -98,7 +116,7 @@ func (p *Patrol) Switch(ctx context.Context, arg string) error {
 	return nil
 }
 
-// setOff records the feature as turned off, or deletes the record; a core feature stays on.
+// setOff records the feature as turned off by the user, a new one too, or deletes the record; a core feature stays on.
 func (p *Patrol) setOff(ctx context.Context, name string, off bool) error {
 	if !off {
 		if _, err := p.db.ExecContext(ctx, `DELETE FROM feature_off WHERE feature = ?`, name); err != nil {
@@ -113,7 +131,8 @@ func (p *Patrol) setOff(ctx context.Context, name string, off bool) error {
 	}
 
 	_, err := p.db.ExecContext(ctx, `INSERT INTO feature_off (feature, by, at) VALUES (?, ?, unixepoch())
-		ON CONFLICT (feature) DO NOTHING`, name, userName)
+		ON CONFLICT (feature) DO UPDATE SET by = excluded.by, at = excluded.at WHERE feature_off.by = ?`,
+		name, userName, features.ByNew)
 	if err != nil {
 		return fmt.Errorf("turn %s off: %w", name, err)
 	}

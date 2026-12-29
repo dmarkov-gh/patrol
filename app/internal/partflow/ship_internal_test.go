@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,9 +29,11 @@ const testMR = "https://gitlab.example/grp/svc/-/merge_requests/7"
 // fakeForge records its calls; a Push, a Reply to cut or a Resolve of cutResolve waits on entered and hold, the
 // latter two then failing; Ready, Describe and a Resolve of failResolve fail as their fields say.
 type fakeForge struct {
+	mu           sync.Mutex // guards calls: flights call the forge at once
 	calls        []string
 	hold         chan struct{}
 	entered      chan struct{}
+	readyHold    chan struct{} // the next Ready says so on entered and waits for it
 	readyErrs    int
 	describeErrs int
 	describeHold chan struct{} // a Describe says so on entered and waits for it
@@ -74,13 +77,13 @@ func (f *fakeForge) Discussions(context.Context, string) ([]forgepkg.Discussion,
 func (f *fakeForge) RunsCI(context.Context, string, string) bool { return !f.noCI }
 
 func (f *fakeForge) RetryFailedJobs(_ context.Context, mr string) error {
-	f.calls = append(f.calls, "retry "+mr)
+	f.record("retry " + mr)
 
 	return nil
 }
 
 func (f *fakeForge) Squash(_ context.Context, _, _, _, subject string) (string, error) {
-	f.calls = append(f.calls, "squash "+subject)
+	f.record("squash " + subject)
 
 	if f.landed != "" {
 		return "", &tasks.LandedError{Repo: partRepo, Branch: "T-1-api", SHA: f.landed}
@@ -100,7 +103,7 @@ func (f *fakeForge) Push(context.Context, string, string, string, string) error 
 		<-f.hold
 	}
 
-	f.calls = append(f.calls, "push")
+	f.record("push")
 
 	if f.onPush != nil {
 		f.onPush()
@@ -130,7 +133,14 @@ var (
 )
 
 func (f *fakeForge) Ready(_ context.Context, _ string, reviewers []string) error {
-	f.calls = append(f.calls, "ready "+strings.Join(reviewers, ","))
+	f.record("ready " + strings.Join(reviewers, ","))
+
+	if hold := f.readyHold; hold != nil {
+		f.readyHold = nil
+		f.entered <- struct{}{}
+
+		<-hold
+	}
 
 	if f.readyErrs > 0 {
 		f.readyErrs--
@@ -144,13 +154,13 @@ func (f *fakeForge) Ready(_ context.Context, _ string, reviewers []string) error
 var errDescribe = errors.New("describe refused")
 
 func (f *fakeForge) Retitle(_ context.Context, _, _, branch string) error {
-	f.calls = append(f.calls, "retitle "+branch)
+	f.record("retitle " + branch)
 
 	return nil
 }
 
 func (f *fakeForge) Describe(_ context.Context, _, text string) error {
-	f.calls = append(f.calls, "describe "+text)
+	f.record("describe " + text)
 
 	if f.describeHold != nil {
 		f.entered <- struct{}{}
@@ -185,7 +195,7 @@ func (f *fakeForge) Reply(_ context.Context, _, discussion, body string) error {
 		return errReply
 	}
 
-	f.calls = append(f.calls, "reply "+discussion+" "+body)
+	f.record("reply " + discussion + " " + body)
 
 	return nil
 }
@@ -207,9 +217,16 @@ func (f *fakeForge) Resolve(_ context.Context, _, discussion string) error {
 		return errResolve
 	}
 
-	f.calls = append(f.calls, "resolve "+discussion)
+	f.record("resolve " + discussion)
 
 	return nil
+}
+
+func (f *fakeForge) record(call string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.calls = append(f.calls, call)
 }
 
 func cleanPartReview() func(string) (answer, func()) { return partReview() }
@@ -2866,7 +2883,18 @@ func TestAcceptRolloutRefusesOthers(t *testing.T) {
 
 		failed, fid := failedRollout(t)
 		noErr(t, failed.AcceptRollout(ctx, fid))
-		wantAcceptRefused(t, failed, fid, "settled part", tracker.StateDone)
+
+		before, err := failed.T.Comments(ctx, fid)
+		noErr(t, err)
+		noErr(t, failed.AcceptRollout(ctx, fid))
+
+		if after, cerr := failed.T.Comments(ctx, fid); cerr != nil || len(after) != len(before) {
+			t.Errorf("repeat accept: %d comments (%v), want %d", len(after), cerr, len(before))
+		}
+
+		other, oid := failedRollout(t)
+		noErr(t, other.T.SetState(ctx, oid, tracker.RolePatrol, tracker.StateDone, tracker.Waiting{}))
+		wantAcceptRefused(t, other, oid, "done without accept", tracker.StateDone)
 
 		issue, err := failed.T.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "x"})
 		noErr(t, err)

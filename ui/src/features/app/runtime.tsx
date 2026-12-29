@@ -9,6 +9,7 @@ import {
   featureHref,
   isDry,
   OpenLink,
+  pageFetch,
   RUNTIME_ROUTE,
   Section,
   spanText,
@@ -38,7 +39,7 @@ export function useRuntime(on: boolean) {
     const ac = new AbortController()
     const read = () => {
       if (document.visibilityState !== 'visible' || isDry() || (!on && have.current)) return
-      fetch('/patrol/api/runtime', { signal: ac.signal, headers: { Accept: 'application/json' } })
+      pageFetch('/patrol/api/runtime', { signal: ac.signal, headers: { Accept: 'application/json' } })
         .then(r => (r.ok ? r.json() : Promise.reject(new Error(r.status + ' ' + r.statusText))))
         .then(async (v: Reading) => [v, on ? await readTab() : null] as const)
         .then(
@@ -77,6 +78,7 @@ export type RuntimePart = {
   group: 'server' | 'page' | 'history'
   title: string
   line: string
+  live?: boolean // `line` depends on when the page is read
 }
 
 const counted = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
@@ -100,7 +102,7 @@ export function runtimeParts(
     part('server', 'jobs', 'Jobs', r ? r.busy.length + ' running' : ''),
     part('server', 'goroutines', 'Goroutines', r ? counted(r.goroutines, 'goroutine') : ''),
     part('page', 'tabs', 'All tabs', r ? bytesText(r.stream_per_min) + '/min changes' : ''),
-    part('page', 'tab', 'This tab', tab ? tab.commits.perMin + ' commits/min' : ''),
+    { ...part('page', 'tab', 'This tab', tab ? tab.commits.perMin + ' commits/min' : ''), live: true },
     part('history', 'day', 'Last day', day ? counted(day.starts.length, 'reload') : ''),
     part('history', 'captures', 'Captures', captures ? counted(captures.length, 'capture') : ''),
   ]
@@ -117,7 +119,7 @@ export function useDay(on = true) {
   useEffect(() => {
     if (!on || isDry()) return
     const ac = new AbortController()
-    fetch('/patrol/api/runtime/history', { signal: ac.signal, headers: { Accept: 'application/json' } })
+    pageFetch('/patrol/api/runtime/history', { signal: ac.signal, headers: { Accept: 'application/json' } })
       .then(r => (r.ok ? r.json() : Promise.reject(new Error(r.status + ' ' + r.statusText))))
       .then(
         (v: VitalsDay) => {
@@ -758,7 +760,7 @@ export function RuntimeReply({
 }
 
 const getJSON = <T,>(path: string, signal: AbortSignal): Promise<T> =>
-  fetch(path, { signal, headers: { Accept: 'application/json' } }).then(r =>
+  pageFetch(path, { signal, headers: { Accept: 'application/json' } }).then(r =>
     r.ok ? r.json().then((v: T) => v) : Promise.reject(new Error(r.status + ' ' + r.statusText)),
   )
 

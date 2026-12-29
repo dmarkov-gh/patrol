@@ -8,22 +8,24 @@ import { TaskLists } from '../../features/tasks'
 import { AskRow, LeaderHero } from './hero'
 import { LeaderPage } from './page'
 
-import type { BanterPage, BoardHealth } from '../../api/web'
+import type { BanterPage, BoardHealth, HealthFigureDetail } from '../../api/web'
 import type { Board, Said } from '../../lib/types'
 
 const now = Math.floor(Date.now() / 1000)
-const hold = vi.hoisted((): { talk: number; sent?: Said[]; health?: BoardHealth } => ({ talk: 0 }))
+const hold = vi.hoisted((): { talk: number; sent?: Said[]; health?: BoardHealth; folded?: boolean } => ({ talk: 0 }))
 const bantMock = vi.hoisted(() =>
   vi.fn((_agent: string, _before: string, _signal?: AbortSignal) => new Promise<BanterPage>(() => {})),
 )
+const figureMock = vi.hoisted(() => vi.fn<() => Promise<HealthFigureDetail>>())
 
 vi.mock('../../lib/fold', async orig => {
   const { useState } = await import('react')
-  return { ...(await orig<typeof import('../../lib/fold')>()), useFold: () => useState(true) }
+  return { ...(await orig<typeof import('../../lib/fold')>()), useFold: () => useState(!hold.folded) }
 })
 vi.mock('../../lib/api', async orig => ({
   ...(await orig<typeof import('../../lib/api')>()),
   getAreaBanter: bantMock,
+  getHealthFigure: figureMock,
 }))
 
 vi.mock('../../lib/store', async orig => {
@@ -89,6 +91,86 @@ describe('LeaderPage health', () => {
     expect(screen.getByRole('link', { name: '#97' }).getAttribute('href')).toBe('#/patrol/record/item/97')
     expect(screen.getByText(/Too little data/)).toBeTruthy()
     expect(screen.queryByText('rounds per item')).toBeNull()
+    hold.health = undefined
+  })
+
+  it('is folded at first and unfolds by its head', () => {
+    hold.folded = true
+    hold.health = { figures: [{ name: 'rounds', label: 'rounds per item', value: '4.2' }], findings: [] }
+    show()
+    const head = screen.getByRole('button', { name: /^Health/ })
+    expect(screen.queryByRole('button', { name: /rounds per item/ })).toBeNull()
+    fireEvent.click(head)
+    expect(screen.getByRole('button', { name: /rounds per item/ })).toBeTruthy()
+    fireEvent.click(head)
+    expect(screen.queryByRole('button', { name: /rounds per item/ })).toBeNull()
+    hold.health = undefined
+    hold.folded = false
+  })
+
+  it('draws a figure of the week before it has a usual level', () => {
+    hold.health = {
+      figures: [
+        { name: 'rounds', label: 'rounds per item' },
+        { name: 'own-time-ui', label: 'own time', group: 'UI', value: '1.8 h' },
+      ],
+      findings: [],
+    }
+    show()
+    expect(screen.getByRole('button', { name: /own time/ }).textContent).toContain('1.8 h')
+    expect(screen.getByText('rounds per item')).toBeTruthy()
+    expect(screen.queryByText(/Too little data/)).toBeNull()
+    hold.health = undefined
+  })
+
+  it.each([
+    ['opens a figure at the start of Health', false],
+    ['leaves the focus and the scroll where the user went before the weeks arrive', true],
+  ])('%s', async (_, away) => {
+    const figure = { name: 'rounds', label: 'rounds per item', value: '4.2', usual: '2.6' }
+    hold.health = { figures: [figure], findings: [] }
+    let arrive = (_d: HealthFigureDetail) => {}
+    figureMock.mockReturnValue(new Promise(done => (arrive = done)))
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView')
+    const starts = () =>
+      scroll.mock.contexts.filter((_c, n) => {
+        const how = scroll.mock.calls[n][0]
+        return typeof how === 'object' && how.block === 'start'
+      })
+    show()
+    fireEvent.click(screen.getByRole('button', { name: /rounds per item/ }))
+    await screen.findByRole('button', { name: /‹ Health/ })
+    const health = screen.getByRole('region', { name: 'Health' })
+    expect(starts()).toEqual([health])
+
+    const field = screen.getByLabelText('Write to STEWARD')
+    if (away) field.focus()
+    const before = scroll.mock.calls.length
+    arrive({ figure, weeks: [{ from: 0, to: 604800, value: '4.2', n: 1, items: [] }] })
+    const week = await screen.findByRole('button', { name: /last 7 days/ })
+    if (away) {
+      expect(document.activeElement).toBe(field)
+      expect(scroll.mock.calls).toHaveLength(before)
+    } else {
+      expect(document.activeElement).toBe(week)
+      expect(starts()).toEqual([health, health])
+      expect(scroll.mock.contexts.at(-1)).toBe(health)
+    }
+    scroll.mockRestore()
+    hold.health = undefined
+  })
+
+  it.each([
+    ['0 of 14', 'No bug brought'],
+    ['1 of 14', 'Its bugs are no longer listed; the week keeps its number'],
+  ])('says why a week of %s lists no cause and names its landed count once', async (value, line) => {
+    const figure = { name: 'bugs', label: 'bugs brought', value }
+    hold.health = { figures: [figure], findings: [] }
+    figureMock.mockResolvedValue({ figure, weeks: [{ from: 0, to: 604800, value, n: 14, items: [] }] })
+    show()
+    fireEvent.click(screen.getByRole('button', { name: /bugs brought/ }))
+    expect(await screen.findByText(line)).toBeTruthy()
+    expect(screen.queryByText('14 issues')).toBeNull()
     hold.health = undefined
   })
 

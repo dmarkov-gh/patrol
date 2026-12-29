@@ -89,6 +89,8 @@ const (
 	flagFocus        = "--focus"
 	surfaceBrowser   = "browser"
 	sidebarPatrol    = "patrol"
+	keyParams        = "params"
+	keyMethod        = "method"
 )
 
 var overloadedLine = regexp.MustCompile(`\boverloaded\b.*retry_after_ms=(\d+)`)
@@ -315,7 +317,7 @@ func runCLIIn(ctx context.Context, dir string, args ...string) ([]byte, error) {
 // silentFailure is the message of a call that failed with nothing on stderr: `browser repl` prints its error to stdout.
 func silentFailure(args []string, stdout []byte, exit *exec.ExitError) string {
 	if strings.HasPrefix(strings.Join(args, " "), "browser repl ") {
-		if s := clip(stdout); s != "" {
+		if s := replyText(stdout); s != "" {
 			return s
 		}
 	}
@@ -427,7 +429,7 @@ func call(ctx context.Context, method string, params any) error {
 
 // callSocket sends the request; a reply cmux marks retryable (overloaded, or a hop withdrawn before it ran) is sent again.
 func callSocket(ctx context.Context, method string, params any) error {
-	req, err := json.Marshal(map[string]any{"id": "patrol", "method": method, "params": params})
+	req, err := json.Marshal(map[string]any{fieldID: "patrol", keyMethod: method, keyParams: params})
 	if err != nil {
 		return fmt.Errorf("cmux %s: %w", method, err)
 	}
@@ -748,6 +750,20 @@ func replArgs(ctx context.Context, session, workspace string, more ...string) []
 	return append(args, more...)
 }
 
+// replServer is the unstarted `browser repl mcp` of the session, in workspace when set.
+func replServer(ctx context.Context, session, workspace string) *exec.Cmd {
+	const afterRepl = 2
+
+	args := slices.Insert(replArgs(ctx, session, workspace), afterRepl, "mcp")
+
+	cmd := exec.CommandContext(ctx, binary(ctx), args...)
+
+	cmd.Env = cliEnv()
+	cmd.WaitDelay = time.Second
+
+	return cmd
+}
+
 // Surfaces leaves out the Dock's tab, which every workspace lists but whose pane none of them owns.
 func Surfaces(ctx context.Context, workspace string) ([]Surface, error) {
 	all, err := surfaceList(ctx, workspace)
@@ -815,7 +831,15 @@ func ReplReset(ctx context.Context, session string) error {
 // LockOrigin has the browser REPL session reach only origin, for good: one locked allowedDomains also closes every
 // other address, patrol's own page among them. The session must be new.
 func LockOrigin(ctx context.Context, session, dir, origin string) error {
-	quoted, err := json.Marshal([]string{origin})
+	scheme, addr, _ := strings.Cut(origin, "://")
+
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || host == "" || port == "" {
+		return fmt.Errorf("lock origin %q has no host or port", origin)
+	}
+
+	// cmux reads no port after a bracketed host, so an IPv6 host goes without brackets.
+	quoted, err := json.Marshal([]string{scheme + "://" + host + ":" + port})
 	if err != nil {
 		return fmt.Errorf("encode lock origin: %w", err)
 	}
@@ -1093,18 +1117,26 @@ func openTab(ctx context.Context, workspace, url string) error {
 		return err
 	}
 
-	// surface.create's focus does not hand the new page the keyboard.
-	after, err := Surfaces(ctx, workspace)
-	if err != nil {
-		return err
-	}
+	// surface.create's focus does not hand the new page the keyboard, and cmux may not list the tab right away.
+	for try := 0; ; try++ {
+		after, err := Surfaces(ctx, workspace)
+		if err != nil {
+			return err
+		}
 
-	if id := newBrowser(tabs, after, false); id != "" {
-		return FocusSurface(ctx, workspace, id)
-	}
+		if id := newBrowser(tabs, after, false); id != "" {
+			return FocusSurface(ctx, workspace, id)
+		}
 
-	return nil
+		if try == createPolls || !pause(ctx, createPollMs) {
+			reportFailure(ctx, "surface.focus", errTabUnlisted)
+
+			return nil
+		}
+	}
 }
+
+var errTabUnlisted = errors.New("cmux does not list the new tab")
 
 // tabOn is the id and address of the workspace's browser tab on url or below it, else empty.
 func tabOn(ctx context.Context, workspace, url string) (id, at string, err error) {

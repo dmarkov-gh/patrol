@@ -1,5 +1,5 @@
 // `npm run check`: the checks at once, a passed one as a line, a failed one's output last so a log's tail holds it.
-// Only files without a green key in inputs.mjs's store; PATROL_MEMORY_GIB runs one at a time, ESLint without workers <6.
+// Only files without a green key in inputs.mjs's store; PATROL_MEMORY_GIB runs one at a time.
 import { execFile, spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -17,19 +17,12 @@ const uiPath = f => relative(ui, join(repo, f))
 const pick = async kind => select(kind, { repo, store, snap, files: await candidates(kind, { repo, snap }) })
 const [lint, format, test] = await Promise.all(['lint', 'format', 'test'].map(pick))
 
-// `eslint` runs a worker per file batch; one or two files lint faster without.
-const LINT_WORKERS_FROM = 50
 const memory = /^[1-9]\d*$/.test(process.env.PATROL_MEMORY_GIB ?? '') ? Number(process.env.PATROL_MEMORY_GIB) : 0
-const lintWorkers = lint.run.length >= LINT_WORKERS_FROM && !(memory && memory < 6)
 
 const steps = [
   { name: 'typecheck', script: 'typecheck', args: [] },
-  {
-    name: 'lint',
-    script: 'lint:files',
-    sel: lint,
-    args: [...(lintWorkers ? ['--concurrency=2'] : []), ...lint.run.map(uiPath)],
-  },
+  { name: 'knip', script: 'knip', args: [] },
+  { name: 'lint', script: 'lint:files', sel: lint, args: lint.run.map(uiPath) },
   { name: 'format', script: 'format:check', sel: format, args: format.run.map(uiPath) },
   // An absolute path, as vitest takes a relative one for a substring of any test path.
   { name: 'test', script: 'test', sel: test, args: test.run.map(f => join(repo, f)) },

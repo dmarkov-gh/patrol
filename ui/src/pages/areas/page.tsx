@@ -1,18 +1,11 @@
 import { lazy, Suspense } from 'react'
 
-import { LazyConfigPage as ConfigPage, PatrolPage } from '../../features/app'
+import { PatrolPage } from '../../features/app'
 import { LazyDeliveriesPage as DeliveriesPage, LazySubscriptionsPage as SubscriptionsPage } from '../../features/bus'
 import { LazyCallsPage as CallsPage, LazyEventsPage as EventsPage } from '../../features/events'
 import { LazyInstructions as Instructions } from '../../features/prompts'
 import { LazyRepoCard as RepoCard, LazyReposList as ReposList } from '../../features/repositories'
-import {
-  isConfigPage,
-  isFeaturePath,
-  isInstructionsPath,
-  isSettingsPage,
-  listPage,
-  type ListPage,
-} from '../../lib/hash'
+import { isFeaturePath, isInstructionsPath, isSettingsPage, listPage, type ListPage } from '../../lib/hash'
 import { useAnchor, usePanel } from '../../lib/route'
 import { HeroStandIn } from '../../scene/hero'
 import { PageSkeleton } from '../../ui/skeleton'
@@ -34,8 +27,6 @@ const FeaturePreview = lazy(() => import('../feature-columns').then(m => ({ defa
 const SettingsPage = lazy(() => import('../patrol/settings').then(m => ({ default: m.SettingsPage })))
 const SettingsColumns = lazy(() => import('../settings-columns').then(m => ({ default: m.SettingsColumns })))
 const SettingsPreview = lazy(() => import('../settings-columns').then(m => ({ default: m.SettingsPreview })))
-const ConfigColumns = lazy(() => import('../config-columns').then(m => ({ default: m.ConfigColumns })))
-const ConfigPreview = lazy(() => import('../config-columns').then(m => ({ default: m.ConfigPreview })))
 
 type Find = { q: string; setQ: (q: string) => void } // the find text of Patrol's desk
 type Props = Find & { view?: string; rest?: string[] }
@@ -44,7 +35,6 @@ function FeaturePages({ name, page, rest }: { name: string; page?: string; rest:
   if (page === 'record' && rest[0] && rest[1])
     return <RecordRoute key={rest[0] + '/' + rest[1]} owner={name} table={rest[0]} id={rest[1]} />
   if (!ownPage(name, page)) return <FeaturePage key={name} name={name} />
-  if (page === 'config') return <ConfigPage />
   if (page === 'settings') return <SettingsPage />
   if (page === 'instructions') return <Instructions />
   if (page === 'deliveries') return <DeliveriesPage key={rest[0] ?? ''} member={rest[0]} />
@@ -56,11 +46,10 @@ function FeaturePages({ name, page, rest }: { name: string; page?: string; rest:
 
 const featurePath = (view: string | undefined, rest: string[]) => isFeaturePath(['patrol', view ?? '', ...rest])
 
-// The columns Bridge draws under Patrol's hero in place of the desk; the Config page's address with an anchor, which the
-// desk would drop, is one of them.
+// The columns Bridge draws under Patrol's hero in place of the desk; the Settings page's address with an anchor, which
+// the desk would drop, is one of them.
 function pathOf(view: string | undefined, rest: string[], anchor: string) {
-  if (view === 'config') return <ConfigColumns route={rest} />
-  if (anchor && isConfigPage(['patrol', view ?? '', ...rest])) return <ConfigColumns route={[]} />
+  if (anchor && isSettingsPage(['patrol', view ?? '', ...rest])) return <SettingsColumns route={[]} />
   if (view === 'critters') return <CrittersColumns route={rest} />
   if (view === 'plans') return <PlansColumns route={rest} />
   if (view === 'settings') return <SettingsColumns route={rest} />
@@ -80,7 +69,7 @@ function Section({ view, rest, ...find }: Find & { view?: string; rest: string[]
   if (view === 'record' && rest[0] && rest[1])
     return <RecordRoute key={rest[0] + '/' + rest[1]} table={rest[0]} id={rest[1]} />
   const route = ['patrol', view ?? '', ...rest]
-  const deskPage = isInstructionsPath(route) || isSettingsPage(route) || isConfigPage(route) || !!listPage(route)
+  const deskPage = isInstructionsPath(route) || isSettingsPage(route) || !!listPage(route)
   const onDesk = !panel && (isBlockView(view) || deskPage)
   if (view === 'feature' && rest[0] && !onDesk && (panel || !featurePath(view, rest)))
     return <FeaturePages name={rest[0]} page={rest[1]} rest={rest.slice(2)} />
@@ -93,7 +82,6 @@ function Section({ view, rest, ...find }: Find & { view?: string; rest: string[]
       critters={<Critters desk />}
       plans={<DeskPlans />}
       settings={<SettingsPreview />}
-      config={<ConfigPreview />}
       feature={(name, wide) => <FeaturePreview key={name} name={name} wide={wide} />}
       list={(page, desk) => listOf(page, desk, listPage(route) === page ? rest[2] : undefined)}
       path={pathOf(view, rest, anchor)}
@@ -106,7 +94,7 @@ function Section({ view, rest, ...find }: Find & { view?: string; rest: string[]
 export function PatrolSection({ view, rest = [], ...find }: Props) {
   const panel = usePanel()
   const member = view === 'critters' && (!panel || (!!rest[0] && rest[1] !== 'security'))
-  const columns = !panel && (view === 'plans' || view === 'settings' || view === 'config')
+  const columns = !panel && (view === 'plans' || view === 'settings')
   return (
     <Suspense
       fallback={

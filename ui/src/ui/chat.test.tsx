@@ -52,6 +52,12 @@ describe('Md template phrases', () => {
   })
 })
 
+it('keeps the brackets of an IPv6 host in a link', () => {
+  const url = 'http://[::1]:7363/patrol/?state=calm#/issues'
+  const { getAllByRole } = render(<Md>{`[the row](${url}) and <${url}>`}</Md>)
+  expect(getAllByRole('link').map(a => a.getAttribute('href'))).toEqual([url, url])
+})
+
 describe('Md message links', () => {
   it('draws a placed Q<id> as a RecordLink and leaves an unplaced one as text', () => {
     const { container, getByRole } = render(

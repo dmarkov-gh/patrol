@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { DownScreen, NarrowScreen } from './broken'
+import { DownScreen, NarrowScreen, RefusedScreen } from './broken'
 
 const reconnect = vi.hoisted(() => vi.fn())
 vi.mock('../lib/store', async () => {
@@ -71,6 +71,19 @@ describe('DownScreen', () => {
     } finally {
       for (const m of metas) m.remove()
     }
+  })
+})
+
+describe('RefusedScreen', () => {
+  afterEach(() => history.replaceState(null, '', '/'))
+
+  it('focuses Reload, and names its key in Bridge alone', () => {
+    const { unmount } = render(<RefusedScreen text="open the page again" />)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reload' }))
+    unmount()
+    history.replaceState(null, '', '/patrol?in=cmux&bridge')
+    render(<RefusedScreen text="open the page again" />)
+    expect(document.activeElement?.querySelector('kbd')?.textContent).toBe('⏎')
   })
 })
 

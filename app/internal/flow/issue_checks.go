@@ -32,8 +32,8 @@ func quick(in *Input) Decision {
 	return d
 }
 
-// quickDue says the done code step last still owes its quick checks: it changed app/ (docs aside), .claude/ or page
-// files, no full pass stands on this tree and no quick round ran since.
+// quickDue says the done code step last still owes its quick checks: it changed app/ (docs aside), .claude/, page or
+// docs/ui/ files, no full pass stands on this tree and no quick round ran since.
 func quickDue(in *Input, last *tracker.Step) bool {
 	if in.Carried || PassedChecks(in) != nil {
 		return false
@@ -41,7 +41,7 @@ func quickDue(in *Input, last *tracker.Step) bool {
 
 	if !slices.ContainsFunc(in.Changed, func(p string) bool {
 		return strings.HasPrefix(p, "app/") && !strings.HasSuffix(p, ".md") ||
-			strings.HasPrefix(p, ".claude/") || strings.HasPrefix(p, "ui/")
+			strings.HasPrefix(p, ".claude/") || strings.HasPrefix(p, "ui/") || strings.HasPrefix(p, "docs/ui/")
 	}) {
 		return false
 	}

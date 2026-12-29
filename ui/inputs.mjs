@@ -11,13 +11,13 @@ const DEPS_VERSION = 2
 const LOCK = 'ui/package-lock.json'
 const TEST_FILE = /^ui\/src\/.*\.test\.tsx?$/
 const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?)$/
-// The files whose contents eslint and TypeScript read; of any other import only the path matters.
+// The files whose contents the linters and TypeScript read; of any other import only the path matters.
 const LINT_READ = /\.(?:[cm]?[jt]sx?|json)$/
 const READS_DISK = /node:fs|getBuiltinModule|child_process/
 const STYLESHEET_IMPORT = /\bimport\s*(?:[^'"]*?\bfrom\s*)?['"][^'"]*index\.css['"]/
 
 // Test files that read files outside their import graph, with those files.
-export const DISK_INPUTS = {
+const DISK_INPUTS = {
   'ui/src/stamp-script.test.ts': ['ui/stamp.mjs'],
   'ui/src/check-script.test.ts': ['ui/check.mjs', 'ui/check-rss.mjs', 'ui/inputs.mjs'],
   'ui/src/inputs-script.test.ts': ['ui/inputs.mjs'],
@@ -27,6 +27,8 @@ export const DISK_INPUTS = {
   'ui/src/sdk/cycle-rule.test.ts': ['ui/eslint-cycle.js'],
   'ui/src/lint-clamp.test.ts': ['ui/eslint-clamp.js'],
   'ui/src/lint-text-size.test.ts': ['ui/eslint-text-size.js'],
+  'ui/src/lint-oxlint.test.ts': ['ui/lint.mjs', 'ui/linecap.mjs', 'ui/.oxlintrc.json'],
+  'ui/src/lint-linecap.test.ts': ['ui/lint.mjs', 'ui/linecap.mjs', 'ui/.oxlintrc.json'],
 }
 
 // The scripts that run the tools and record their results: a change of theirs drops every green result.
@@ -35,6 +37,9 @@ const TEST_GLOBALS = [...RUNNERS, 'ui/package.json', 'ui/tsconfig.json', 'ui/loc
 const TEST_GRAPHS = ['ui/vite.config.ts', 'ui/src/test-setup.ts', 'ui/src/times-reporter.ts']
 const LINT_GLOBALS = [
   ...RUNNERS,
+  'ui/lint.mjs',
+  'ui/linecap.mjs',
+  'ui/.oxlintrc.json',
   'ui/eslint.config.js',
   'ui/eslint-clamp.js',
   'ui/eslint-cycle.js',

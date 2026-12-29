@@ -1,4 +1,4 @@
-export type { Comment, Extra, State } from '../api/tracker'
+export type { Comment, Expected, Extra, State } from '../api/tracker'
 export type { BanterPage } from '../api/web'
 export { backToPin, pinOrigin } from '../app/pin-return'
 export { TEST_NICKS, testArea, testBoard } from '../fixtures/test-board'

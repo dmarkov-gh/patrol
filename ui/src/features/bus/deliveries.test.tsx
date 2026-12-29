@@ -722,7 +722,7 @@ describe('DeliveriesPage', () => {
     fetched.mockImplementation(serve(() => mixed))
     const oldest = render(<DeliveriesPage />)
     await waitFor(() => expect(document.getElementById('delivery-40')).not.toBeNull())
-    expect(location.hash).toBe('#/patrol/feature/bus/deliveries#delivery-40')
+    await waitFor(() => expect(location.hash).toBe('#/patrol/feature/bus/deliveries'))
     oldest.unmount()
 
     fetched.mockClear()

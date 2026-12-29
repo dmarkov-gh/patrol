@@ -404,6 +404,7 @@ func dashboardHead(b *Board, d *web.Dashboard) {
 		d.Alerts = append(d.Alerts, web.Alert{Text: "publish: " + b.PublishError})
 	}
 
+	d.ConfigPending = slices.Clone(b.ConfigPending)
 	if len(b.ConfigPending) > 0 {
 		d.Alerts = append(d.Alerts, web.Alert{Notice: true,
 			Text: "config.yml: " + strings.Join(b.ConfigPending, ", ") + " wait for the next reload"})

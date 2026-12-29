@@ -775,26 +775,21 @@ func (f *Flow) devkubeService(ctx context.Context, wt string) string {
 
 // DevkubePrompt is where a test step works, what it checks and the commands it runs.
 func (f *Flow) DevkubePrompt(ctx context.Context, i *tracker.Item, wt string) (string, error) {
-	var (
-		t   DevkubeTarget
-		svc string
-	)
+	read := f.prompts[i.ID]
+	delete(f.prompts, i.ID)
 
-	if read := f.prompts[i.ID]; read != nil {
-		delete(f.prompts, i.ID)
+	if read == nil {
+		read = &claimRead{svc: f.devkubeService(ctx, wt)}
+		read.target, _, _ = f.DevkubeTarget(ctx, i)
+		read.changed, _, read.changedErr = f.State(ctx, i)
+	}
 
-		t, svc = read.target, read.svc
-	} else {
-		t, _, _ = f.DevkubeTarget(ctx, i)
-		svc = f.devkubeService(ctx, wt)
+	t, svc, changed := read.target, read.svc, read.changed
+	if read.changedErr != nil {
+		return "", read.changedErr
 	}
 
 	spec, _, err := f.db().Spec(ctx, i.ID)
-	if err != nil {
-		return "", err
-	}
-
-	changed, _, err := f.State(ctx, i)
 	if err != nil {
 		return "", err
 	}

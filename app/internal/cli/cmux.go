@@ -19,6 +19,18 @@ type CmuxCmd struct {
 	Get  CmuxGet  `cmd:"" help:"prints one allowlisted read-only cmux reply for sessions that cannot reach its socket"`
 	Repl CmuxRepl `cmd:"" help:"for an issue's coder step: the browser REPL's guide, its lane's preview address and an eval locked to that page"`
 	Shot CmuxShot `cmd:"" help:"inside a task's research chat with the cmux/browser box ticked: saves a capture of the cmux window, sidebar included, under _work/tasks/KEY/shots/ and prints its path"`
+	MCP  CmuxMCP  `cmd:"" name:"mcp" hidden:"" help:"the MCP server of a session's browser: cmux browser repl mcp, woken after idle time; started by the launch"`
+}
+
+// CmuxMCP is `cmux mcp`.
+type CmuxMCP struct {
+	Session   string `required:"" help:"REPL session name"`
+	Workspace string `help:"workspace the pages open in"`
+}
+
+// Run relays stdin and stdout, so it prints nothing of its own there.
+func (c *CmuxMCP) Run(k *Ctx) error {
+	return cmux.ProxyMCP(k.Context, os.Stdin, os.Stdout, c.Session, c.Workspace)
 }
 
 // CmuxGet is `cmux get`.

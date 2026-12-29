@@ -49,11 +49,11 @@ const PINS_EMPTY = 'Nothing pinned yet. Pin a widget from a feature or member pa
 const ONE_SIZE = 'One size'
 export const UNPIN = 'Unpin from Patrol'
 const REMOVE = 'Remove from Patrol'
-export const PLACES = [
+const PLACES = [
   ['top', 'Top'],
   ['bottom', 'Bottom'],
 ] as const
-export const FOLDS = [
+const FOLDS = [
   ['folds', 'Folds'],
   ['static', 'Static'],
 ] as const
@@ -298,7 +298,7 @@ export function PinWidget({
   const bare = bareOf(s)
   const peek = bare || restParts(pin, s).length > 0 || !!pin.actions?.some(offOf)
   const more = !!block || !!pin.actions?.length
-  const corner = s.cols === 1 && more // the ⋯ takes the top, the name sits at the bottom
+  const corner = s.cols === 1 && more && !block // the ⋯ takes the top, the name sits at the bottom
   const ringed = ringedOf(pin, s)
   let triggerSize = corner ? 'size-6' : 'size-7'
   if (ringed) triggerSize = 'size-5'
@@ -310,7 +310,8 @@ export function PinWidget({
   )
   const buttons = (shown.length + 1) * 28 + 4 + wider
   let reserve = ringed ? 0 : buttons
-  if (!more || bare) reserve = 0
+  // A desk's ⋯ is hidden at rest: without a button beside it, it keeps no room and shows over the content.
+  if (!more || bare || (block && !shown.length)) reserve = 0
   const base = clsx(
     'relative flex min-h-0 min-w-0 gap-2 rounded-xl border border-line bg-raised',
     ringed ? 'p-[5px]' : 'p-2',
@@ -393,7 +394,12 @@ export function PinWidget({
               always
               spacer={false}
               onOpenChange={setMenu}
-              triggerClass={clsx('justify-center hover:bg-line!', triggerSize)}
+              triggerClass={clsx(
+                'justify-center hover:bg-line!',
+                triggerSize,
+                block &&
+                  'opacity-0! group-focus-within/pin:opacity-100! group-hover/pin:opacity-100! aria-expanded:opacity-100! [@media(hover:none)]:opacity-100!',
+              )}
               acts={[
                 !!block && { label: OPEN_PAGE, icon: <ExternalLink className="size-3.5" />, href: pin.route },
                 ...(pin.actions ?? []).map((a, i) => actOf(pin, a, i < shown.length)),
@@ -496,18 +502,16 @@ function Seg({
   cmd,
   value,
   options,
-  bare,
 }: {
   label: string
   cmd: 'pins-place' | 'pins-fold'
   value: string
   options: readonly (readonly [string, string])[]
-  bare?: boolean
 }) {
   const field = cmd === 'pins-place' ? 'place' : 'fold'
   return (
     <span role="group" aria-label={label} className="flex items-center gap-1.5 text-12 text-mute">
-      {!bare && label + ':'}
+      {label + ':'}
       <span className={SEG_BOX}>
         {options.map(([v, text]) => {
           const call = asCall(cmd, { [field]: v })
@@ -528,18 +532,12 @@ function Seg({
   )
 }
 
-// One of the block's settings; a `bare` one leaves its label to the row it stands in.
-export function PinChoice({ of, value, bare }: { of: 'place' | 'fold'; value: string; bare?: boolean }) {
-  if (of === 'place') return <Seg label="Place" cmd="pins-place" value={value} options={PLACES} bare={bare} />
-  return <Seg label="Fold" cmd="pins-fold" value={value} options={FOLDS} bare={bare} />
-}
-
 // The block's own settings: where it sits and whether it folds.
-export function PinsSettings({ place, fold }: { place: PinPlace; fold: PinFold }) {
+function PinsSettings({ place, fold }: { place: PinPlace; fold: PinFold }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2">
-      <PinChoice of="place" value={place} />
-      <PinChoice of="fold" value={fold} />
+      <Seg label="Place" cmd="pins-place" value={place} options={PLACES} />
+      <Seg label="Fold" cmd="pins-fold" value={fold} options={FOLDS} />
     </div>
   )
 }

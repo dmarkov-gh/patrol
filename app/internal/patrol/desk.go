@@ -419,6 +419,10 @@ func (d desk) AreaBanter(ctx context.Context, agent, before string) (*web.Banter
 	return d.p.areaBoard().Banter(ctx, agent, before)
 }
 
+func (d desk) HealthFigure(ctx context.Context, agent, name string) (*web.HealthFigureDetail, error) {
+	return d.p.areaBoard().HealthFigure(ctx, agent, name)
+}
+
 func (d desk) ItemDocs(ctx context.Context, id int64, kind string) ([]tracker.DocVersion, error) {
 	reads := d.p.boardStore()
 

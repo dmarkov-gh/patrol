@@ -21,7 +21,7 @@ import {
   STEWARD,
   viewRows,
 } from '../../sdk'
-import { activity, BOARD_PREFIX, waitWord } from './board'
+import { activity, BOARD_PREFIX, rowWait } from './board'
 import {
   decisionBy,
   decisionText,
@@ -29,10 +29,10 @@ import {
   deputyEntries,
   dialogueOf,
   levelCostShort,
-  levelDoes,
   levelMark,
   liveRules,
   outcomeOf,
+  recheckedOf,
   ROMAN,
   DEPUTY,
   type DeputyBoard,
@@ -143,15 +143,13 @@ function openRows(b: Board, q: string): Groups {
       tone: 'work',
       rows: work.map(i => {
         const doing = activity(i, stageNow(i, crew.get(String(i.id)) ?? []))
-        return issueItem(i, { state: doing === 'wait' ? waitWord(i) || doing : doing })
+        return issueItem(i, { state: rowWait(i) ?? doing })
       }),
     },
     {
       id: 'queued',
       title: 'Queued',
-      rows: queued.map(i =>
-        issueItem(i, { state: i.flow?.held_for?.length ? stateLabel(i, b.steward) : waitWord(i) || stateLabel(i) }),
-      ),
+      rows: queued.map(i => issueItem(i, { state: rowWait(i, b.steward) ?? stateLabel(i) })),
     },
     { id: 'landed', title: 'Landed', tone: 'work', rows: landed.map(landedItem) },
     {
@@ -180,12 +178,17 @@ const runRows = (b: Board, q: string): Groups =>
     'starts by itself',
   )
 
-function summaryItem(d: DeputyBoard, s: Summary): Pick<IssueItem, 'ref' | 'title' | 'state' | 'tone' | 'at'> {
-  if (s.writing) return { ref: '•', title: 'Writing the summary', state: 'writing', tone: 'work', at: s.at }
+function summaryItem(
+  d: DeputyBoard,
+  s: Summary,
+): Pick<IssueItem, 'ref' | 'typeRef' | 'title' | 'state' | 'tone' | 'at'> {
+  if (s.writing)
+    return { ref: '•', typeRef: true, title: 'Writing the summary', state: 'writing', tone: 'work', at: s.at }
   if (s !== unreadSummary(d))
     return { ref: periodText(s), title: countsText(s), state: stateOf(s), tone: 'idle', at: s.at }
   const waits = waitingIn(s)
-  return { ref: '•', title: sinceText(s), state: waits ? waits + ' wait' : '', tone: waits ? 'you' : 'idle', at: s.at }
+  const state = waits ? waits + ' wait' : ''
+  return { ref: '•', typeRef: true, title: sinceText(s), state, tone: waits ? 'you' : 'idle', at: s.at }
 }
 
 function deputyItem(d: DeputyBoard, e: DeputyEntry, rules: number): IssueItem {
@@ -194,9 +197,14 @@ function deputyItem(d: DeputyBoard, e: DeputyEntry, rules: number): IssueItem {
     case 'summary':
       return { ...base, ...summaryItem(d, e.row) }
     case 'level':
-      return { ...base, ref: levelMark(e.row.level), title: levelDoes(e.row), state: levelCostShort(e.row) }
+      return { ...base, ref: levelMark(e.row.level), title: '· ' + e.row.does, state: levelCostShort(e.row) }
     case 'rules':
       return { ...base, ref: '', title: `Instructions for the ${agentName(DEPUTY)}`, state: String(rules || '') }
+    case 'recheck': {
+      const [state, tone] = recheckedOf(d, e.row)
+      const title = `${e.row.answer}: ${e.row.title}`
+      return { ...base, ref: '#' + e.row.item, title, state, tone, at: e.row.answered || undefined }
+    }
     case 'decision': {
       const ask = dialogueOf(d, e.row.ask)
       const [state, tone] = ask ? outcomeOf(ask.outcome) : ['', base.tone]
@@ -208,6 +216,7 @@ function deputyItem(d: DeputyBoard, e: DeputyEntry, rules: number): IssueItem {
 const deputyWords = (e: DeputyEntry) => [
   ...(e.in === 'rules' ? ['rules'] : Object.values(e.row).flatMap((v: unknown) => (typeof v === 'string' ? [v] : []))),
   ...(e.in === 'decision' ? [decisionBy(e.row)] : []),
+  ...(e.in === 'recheck' && e.row.filed ? ['#' + e.row.filed] : []),
   ...(e.in === 'summary' ? (e.row.lines ?? []).flatMap(l => [l.text, ...(l.items ?? []).map(id => '#' + id)]) : []),
 ]
 
@@ -225,8 +234,16 @@ function deputyRows(b: Board, q: string): Groups {
     listed(of.flatMap(s => entries.find(e => e.in === 'summary' && e.row === s) ?? []))
   return [
     { id: 'deputy-summary', title: 'Summary', rows: d ? summaries([unreadSummary(d), writingSummary(d)]) : [] },
-    { id: 'deputy-level', title: 'Level', rows: rows('level') },
+    { id: 'deputy-level', title: 'Level', uncounted: true, rows: rows('level') },
     { id: 'deputy-rules', title: 'Rules', uncounted: true, rows: rows('rules') },
+    // Its head counts the issues.
+    {
+      id: 'deputy-checks',
+      title: 'Recheck',
+      uncounted: true,
+      empty: d?.recheck && 'No recheck yet.',
+      rows: rows('recheck'),
+    },
     { id: 'deputy-decisions', title: 'Decisions', empty: 'No decision yet.', rows: rows('decision') },
     {
       id: 'deputy-summaries',
@@ -241,8 +258,8 @@ const firstGroup = (b: Board) => deputyRows(b, '').find(g => g.rows.length)
 
 const deputyFirst = (b: Board) => firstGroup(b)?.rows[0].key
 
-// The row of the level that is on, in trial the first one.
-export const deputyEntry = (b: Board) => (b.deputy && !b.deputy.trial ? 'level:' + b.deputy.level : deputyFirst(b))
+// The row of the level that is on, with none chosen the first one.
+export const deputyEntry = (b: Board) => (b.deputy?.level ? 'level:' + b.deputy.level : deputyFirst(b))
 
 function unreadMark(b: Board): DeskViewRows['mark'] {
   const unread = b.deputy && unreadSummary(b.deputy)
@@ -256,7 +273,7 @@ export function issueViews(b: Board, q: string, done = false): Record<IssueView,
   const shut = viewRows(closedRows(b, q))
   const landing = (b.patrol_pulls ?? []).filter(p => p.issue && match(q, '#' + p.number, p.title, p.author)).length
   const deputy = viewRows(deputyRows(b, q))
-  const level = b.deputy && !b.deputy.trial ? ROMAN[b.deputy.level] : undefined
+  const level = b.deputy ? ROMAN[b.deputy.level] : undefined
   // The tab counts the open issues in both modes.
   const tab = { label: 'issues', yours: open.yours, total: open.total - landing }
   return {

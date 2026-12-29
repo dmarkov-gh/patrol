@@ -1,7 +1,6 @@
 package security
 
 import (
-	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -751,12 +750,37 @@ func TestCheckPage(t *testing.T) {
 	}
 }
 
-// flaws are the rules a fake page drops; cookie replaces its Set-Cookie line. takesPost, showsToken, takesMain and
-// opensMain are a read-only page's.
+// flaws are the rules a fake page drops; cookie names the answer that sets one: page, key or exchange. takesPost,
+// showsToken, takesMain and opensMain are a read-only page's.
 type flaws struct {
 	cookie                                      string
+	noCredential, shellToken                    bool
 	anyHost, noOrigin, foreignOrigin, anyToken  bool
 	takesPost, showsToken, takesMain, opensMain bool
+}
+
+const (
+	fakeOpen       = "/open"
+	fakeKey        = "Fake-Key"
+	fakeCredential = "Fake-Credential" //nolint:gosec // a header's name
+)
+
+// fakeTwin is tw with the fake pages' key exchange.
+func fakeTwin(tw *Twin) *Twin {
+	tw.OpenPath, tw.KeyHeader, tw.CredentialHeader = fakeOpen, fakeKey, fakeCredential
+
+	return tw
+}
+
+// traded says r is the key exchange or the page's shell.
+func traded(w io.Writer, r *http.Request, own string) bool {
+	if r.URL.Path == fakeOpen && r.Header.Get(fakeKey) != "" {
+		_, _ = io.WriteString(w, own)
+
+		return true
+	}
+
+	return r.Method == http.MethodGet && r.URL.Path == pagePath
 }
 
 // fakeView is a read-only entry beside a main page, whose twin holds every rule of the page checks, less what f drops.
@@ -765,17 +789,13 @@ func fakeView(name, addr string, f flaws) Entry {
 
 	page := func(host, own, other, token string, both, posts bool) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, err := r.Cookie(own)
-			if _, oerr := r.Cookie(other); both && oerr == nil {
-				err = nil
-			}
+			got := r.Header.Get(fakeCredential)
 
 			switch {
 			case r.Host != host, r.Method == http.MethodPost && (!posts || r.PostFormValue("t") != pageToken):
 				w.WriteHeader(http.StatusForbidden)
-			case r.URL.Query().Has("k"):
-				w.Header().Set("Set-Cookie", own+"=v; HttpOnly; SameSite=Strict")
-			case err != nil:
+			case traded(w, r, own):
+			case got != own && (!both || got != other):
 				w.WriteHeader(http.StatusForbidden)
 			default:
 				_, _ = io.WriteString(w, `{"token":"`+token+`"}`)
@@ -789,8 +809,8 @@ func fakeView(name, addr string, f flaws) Entry {
 	}
 
 	return Entry{Name: name, Addr: addr, Host: addr, ReadOnly: true, Twin: func() (*Twin, error) {
-		return &Twin{Handler: page(addr, "view", "page", shown, f.takesMain, f.takesPost), KeyURL: "http://" + addr + "/patrol?k=x",
-			Main: page(mainAddr, "page", "view", pageToken, f.opensMain, true), MainKeyURL: "http://" + mainAddr + "/patrol?k=y"}, nil
+		return fakeTwin(&Twin{Handler: page(addr, "view", "page", shown, f.takesMain, f.takesPost), KeyURL: "http://" + addr + "/patrol?k=x",
+			Main: page(mainAddr, "page", "view", pageToken, f.opensMain, true), MainKeyURL: "http://" + mainAddr + "/patrol?k=y"}), nil
 	}}
 }
 
@@ -800,12 +820,31 @@ func fakeEntry(name, addr string, f flaws) Entry {
 		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			origin := r.Header.Get("Origin")
 
+			at := "page"
+			if r.URL.Path == fakeOpen {
+				at = "exchange"
+			} else if r.URL.Query().Has("k") {
+				at = "key"
+			}
+
+			if f.cookie == at {
+				w.Header().Set("Set-Cookie", "page=v; HttpOnly; SameSite=Strict")
+			}
+
+			own := "page"
+			if f.noCredential {
+				own = ""
+			}
+
+			if f.shellToken && r.URL.Path == pagePath {
+				_, _ = io.WriteString(w, `<meta name="patrol-token" content="s3cret">`)
+			}
+
 			switch {
 			case !f.anyHost && r.Host != addr:
 				w.WriteHeader(http.StatusForbidden)
-			case r.URL.Query().Has("k"):
-				w.Header().Set("Set-Cookie", cmp.Or(f.cookie, "page=v; HttpOnly; SameSite=Strict"))
-			case len(r.Cookies()) == 0:
+			case traded(w, r, own):
+			case r.Header.Get(fakeCredential) != own:
 				w.WriteHeader(http.StatusForbidden)
 			case r.Method != http.MethodPost:
 			case origin == "" && !f.noOrigin, origin != "" && origin != "http://"+addr && !f.foreignOrigin:
@@ -815,7 +854,7 @@ func fakeEntry(name, addr string, f flaws) Entry {
 			}
 		})
 
-		return &Twin{Handler: h, KeyURL: "http://" + addr + "/patrol?k=x"}, nil
+		return fakeTwin(&Twin{Handler: h, KeyURL: "http://" + addr + "/patrol?k=x"}), nil
 	}}
 }
 
@@ -830,15 +869,15 @@ func tailnetEntry(host, addr, desk string, names []string, admitsDesktop, keySet
 
 		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
-			case keySetsCookie && r.URL.Query().Has("k"):
+			case keySetsCookie && (r.URL.Query().Has("k") || r.Header.Get(fakeKey) != ""):
 				w.Header().Set("Set-Cookie", "page=v; HttpOnly; SameSite=Strict")
-			case admitsDesktop && r.Host == host && len(r.Cookies()) > 0:
+			case admitsDesktop && r.Host == host && r.Header.Get(fakeCredential) != "":
 			default:
 				w.WriteHeader(http.StatusForbidden)
 			}
 		})
 
-		return &Twin{Handler: h, KeyURL: loop.KeyURL, Desktop: loop.Handler}, nil
+		return fakeTwin(&Twin{Handler: h, KeyURL: loop.KeyURL, Desktop: loop.Handler}), nil
 	}}
 }
 
@@ -928,14 +967,14 @@ func checkTailnetEntries(t *testing.T) {
 		want, browser              string
 	}{
 		{name: "refuses all", names: []string{host, short}, hosts: []string{host, short}},
-		{name: "admits the desktop cookie", admitsDesktop: true, want: "the desktop cookie"},
+		{name: "admits the desktop credential", admitsDesktop: true, want: "the desktop credential"},
 		{name: "a key sets a cookie", keySetsCook: true, want: "the desktop key"},
 		{name: "the gate lets a name through", names: []string{host, short}, hosts: []string{host}, want: "not refused",
 			browser: "https://" + short + "/patrol"},
 		{name: "the LAN entry is off", lan: true, names: []string{host, "192.168.1.20"}, hosts: []string{host, "192.168.1.20"}},
 		{name: "the gate lets the Mac's LAN address through", lan: true, names: []string{"192.168.1.20"}, want: "not refused",
 			browser: "https://192.168.1.20/patrol"},
-		{name: "the LAN entry admits the desktop cookie", lan: true, admitsDesktop: true, want: "the desktop cookie"},
+		{name: "the LAN entry admits the desktop credential", lan: true, admitsDesktop: true, want: "the desktop credential"},
 		{name: "the LAN entry on every address", lan: true, addr: "0.0.0.0:2", names: []string{host}, hosts: []string{host}, ports: []int{2},
 			alone: true, want: "beyond one private address"},
 		{name: "the LAN entry on loopback", lan: true, addr: addr, names: []string{host}, hosts: []string{host}, ports: []int{2}, alone: true,
@@ -1009,22 +1048,18 @@ func TestPageCookieFlags(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct {
-		name   string
-		https  bool
-		cookie string
-		want   string
+		name string
+		f    flaws
+		want string
 	}{
-		{"complete", false, "", ""},
-		{"complete https", true, "__Host-page=v; HttpOnly; SameSite=Strict; Secure", ""},
-		{"no HttpOnly", false, "page=v; SameSite=Strict", "HttpOnly"},
-		{"lax", false, "page=v; HttpOnly; SameSite=Lax", "SameSite=Strict"},
-		{"https without Secure", true, "__Host-page=v; HttpOnly; SameSite=Strict", "Secure"},
-		{"https without the prefix", true, "page=v; HttpOnly; SameSite=Strict; Secure", "__Host-"},
-		{"no cookie", false, "none", "no cookie"},
+		{"no cookie", flaws{}, ""},
+		{"a cookie on the page", flaws{cookie: "page"}, "sets cookie page"},
+		{"a cookie on the key URL", flaws{cookie: "key"}, "sets cookie page"},
+		{"a cookie on the exchange", flaws{cookie: "exchange"}, "sets cookie page"},
+		{"no credential", flaws{noCredential: true}, "no credential"},
 	} {
 		env := pageEnv(t, "127.0.0.1:1")
-		env.Entries = []Entry{fakeEntry("loopback", "127.0.0.1:1", flaws{cookie: c.cookie})}
-		env.Entries[0].HTTPS = c.https
+		env.Entries = []Entry{fakeEntry("loopback", "127.0.0.1:1", c.f)}
 
 		err := run(t, "page-cookie", env)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
@@ -1048,10 +1083,11 @@ func TestPagePost(t *testing.T) {
 		{"wrong t", flaws{anyToken: true}, fakeEntry, "wrong t"},
 		{"foreign Host", flaws{anyHost: true}, fakeEntry, "foreign Host"},
 		{"read-only", flaws{}, fakeView, ""},
-		{"read-only takes a POST", flaws{takesPost: true}, fakeView, "a POST with its own cookie and the page token answered 200"},
+		{"read-only takes a POST", flaws{takesPost: true}, fakeView, "a POST with its own credential and the page token answered 200"},
 		{"read-only shows the token", flaws{showsToken: true}, fakeView, "/patrol/api/dump shows a page token"},
-		{"read-only takes the main cookie", flaws{takesMain: true}, fakeView, "the main cookie answered 200"},
-		{"read-only cookie opens the main page", flaws{opensMain: true}, fakeView, "its cookie on the main page answered 200"},
+		{"read-only takes the main credential", flaws{takesMain: true}, fakeView, "the main credential answered 200"},
+		{"read-only credential opens the main page", flaws{opensMain: true}, fakeView, "its credential on the main page answered 200"},
+		{"the bare shell shows a token", flaws{shellToken: true}, fakeEntry, "without a credential shows a page token"},
 	} {
 		env := pageEnv(t, "127.0.0.1:1") // nothing listens: only the twin can fail
 		env.Entries = []Entry{c.entry("loopback", "127.0.0.1:1", c.f)}
@@ -1075,7 +1111,7 @@ func TestPageEntries(t *testing.T) {
 	env := pageEnv(t, "127.0.0.1:1")
 	// an address without a port fails page-browser
 	env.Entries = append(env.Entries, fakeView("view", "127.0.0.1:1", flaws{}),
-		fakeEntry("second", "127.0.0.1", flaws{anyToken: true, cookie: "page=v; SameSite=Strict"}))
+		fakeEntry("second", "127.0.0.1", flaws{anyToken: true, cookie: "key"}))
 
 	for _, id := range []string{"page", "page-cookie", "page-browser"} {
 		err := run(t, id, env)

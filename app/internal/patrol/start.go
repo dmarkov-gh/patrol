@@ -251,8 +251,11 @@ func (p *Patrol) startPendingConfig(ctx context.Context, built string) error {
 
 	defer func() { _ = db.Close() }()
 
-	p.proposals = proposal.New(db)
+	if p.proposals, err = proposal.Unmigrated(ctx, db); err != nil {
+		return err
+	}
+
 	defer func() { p.proposals = nil }()
 
-	return p.writePendingConfig(ctx, built)
+	return p.writePendingConfig(ctx, built, nil)
 }

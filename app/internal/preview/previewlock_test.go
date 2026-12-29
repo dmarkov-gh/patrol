@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -68,7 +69,7 @@ esac
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 
-	diff, shift := Sweep(ctx, root, t.TempDir(), "side", []string{"sh", script}, "before", "after")
+	diff, shift := Sweep(ctx, root, t.TempDir(), "side", []string{"sh", script}, "before", "after", "[]")
 
 	if string(diff.Out) != "diff-out\n" || diff.Err == nil || diff.Took <= 0 {
 		t.Errorf("diff = %q, %v, %s; want its output and its failure", diff.Out, diff.Err, diff.Took)
@@ -76,6 +77,40 @@ esac
 
 	if string(shift.Out) != "shift-out\n" || shift.Err != nil || shift.Took <= 0 {
 		t.Errorf("shift = %q, %v, %s; want its output", shift.Out, shift.Err, shift.Took)
+	}
+}
+
+func TestSweepStoppedCommandCloses(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(root, "fifo"), newFileMode); err != nil {
+		t.Fatal(err)
+	}
+
+	script := filepath.Join(root, "preview.sh")
+	body := `trap 'sleep 3; echo closed; exit 1' TERM
+echo up > fifo
+while :; do sleep 1; done
+`
+
+	if err := os.WriteFile(script, []byte(body), newFileMode); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go func() {
+		_, _ = os.ReadFile(filepath.Join(root, "fifo"))
+
+		cancel()
+	}()
+
+	run := runSweep(ctx, root, []string{"sh", script}, "shift")
+
+	if !strings.Contains(string(run.Out), "closed") {
+		t.Errorf("the stopped command was killed before it closed: %q, %v", run.Out, run.Err)
 	}
 }
 

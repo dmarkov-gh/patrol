@@ -134,6 +134,7 @@ func TestValidateRefuses(t *testing.T) {
 		"a part step":     func(c *queue.Config) { c.Steps[tracker.StepShip] = queue.Step{} },
 		"a negative step": func(c *queue.Config) { c.Steps[tracker.StepCode] = queue.Step{Parallel: -1} },
 		"negative slots":  func(c *queue.Config) { c.Parallel = -1 },
+		"negative pages":  func(c *queue.Config) { c.LivePages = -1 },
 		"negative cpus":   func(c *queue.Config) { c.Steps[tracker.StepChecks] = queue.Step{CPUs: -1} },
 		"cpus off checks": func(c *queue.Config) { c.Steps[tracker.StepCode] = queue.Step{CPUs: 4} },
 		"negative commands": func(c *queue.Config) {

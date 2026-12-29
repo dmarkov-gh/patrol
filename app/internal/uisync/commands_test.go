@@ -145,6 +145,7 @@ func frameSource(t *testing.T) string {
 // sent on every route.
 func TestFrameKeysReachEveryRoute(t *testing.T) {
 	t.Parallel()
+	repotest.Contract(t)
 
 	src := frameSource(t)
 

@@ -1,9 +1,21 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Before, BoardFixture, PanelContext, STAGES } from '../../sdk'
+import {
+  Before,
+  BoardFixture,
+  ColCommented,
+  ColNew,
+  ColPick,
+  ColReviewing,
+  ColVerdict,
+  PanelContext,
+  STAGES,
+  WaitUserAction,
+} from '../../sdk'
 import { cardBanter, kitLeaderBoard, kitReviewDetail, summed } from '../../sdk/testing'
 import { ReviewPage } from './review'
+import { ReviewStepCard } from './step-card'
 
 import type { Ask, BanterEntry, Board, ItemView, ReadWindow } from '../../sdk'
 
@@ -411,8 +423,47 @@ describe('the review hero stepper', () => {
   it("draws the Board's StageTrack over the inspector's stages, the current column named", () => {
     const { container } = page('521')
     const track = container.querySelector('[data-track]')
-    expect([...(track?.querySelectorAll('[title]') ?? [])].map(c => c.getAttribute('title'))).toEqual(STAGES)
+    expect([...(track?.querySelectorAll('[aria-label]') ?? [])].map(c => c.getAttribute('aria-label'))).toEqual(STAGES)
     expect(track?.textContent).toBe('reviewing')
     expect(track?.querySelectorAll('svg.lucide-check')).toHaveLength(1)
+  })
+
+  it('puts a trail step of the review into its column’s card', async () => {
+    if (!card) throw new Error('no card')
+    const trail = [
+      { id: 1, attempt: 1, step: 'refute', round: 1, role: 'reviewer', started: 100, ended: 400, said: 'Two stand' },
+    ]
+    const lean = { ...card, attempt: 1, steps: undefined, trail }
+    const at = (column: string) =>
+      render(
+        <BoardFixture.Provider value={board}>
+          <ReviewStepCard c={lean} column={column} />
+        </BoardFixture.Provider>,
+      )
+    const { container } = at(ColReviewing)
+    for (const fact of ['reviewing', 'done', 'reviewer', '5m', 'Two stand'])
+      expect(container.textContent).toContain(fact)
+    cleanup()
+    expect(at(ColCommented).container.textContent).not.toContain('Two stand')
+  })
+
+  it('says in a column card who did not work and what a review waits for', () => {
+    if (!card) throw new Error('no card')
+    const text = (over: Partial<ItemView>, column: string) => {
+      const { container } = render(
+        <BoardFixture.Provider value={board}>
+          <ReviewStepCard c={{ ...card, steps: undefined, trail: [], asks: undefined, ...over }} column={column} />
+        </BoardFixture.Provider>,
+      )
+      const out = container.textContent
+      cleanup()
+      return out
+    }
+    expect(text({ column: ColReviewing, state: 'working' }, ColNew)).toContain('no agent worked here')
+    const held = { column: ColPick, state: 'waiting', waiting: { reason: WaitUserAction, ref: 'sign in' } } as const
+    expect(text(held, ColPick)).toContain('sign in')
+    const closed = text({ column: ColVerdict, state: 'wontfix' }, ColVerdict)
+    expect(closed).toContain('closed')
+    expect(closed).not.toContain('current')
   })
 })

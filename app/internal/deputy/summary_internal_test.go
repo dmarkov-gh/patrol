@@ -114,6 +114,14 @@ func TestSummaryTitle(t *testing.T) {
 	t.Parallel()
 
 	seen := map[string]int{}
+	russian := map[string]string{
+		mainTitle:                          "Ленивец на Троне",
+		"He on the Branch":                 "Он на Ветке",
+		"the Ever-Dozing":                  "Бессменно Дремлющий",
+		"He Who Sits upon the Soft Throne": "Тот, кто восседает на Мягком Троне",
+		"the All-Sloth":                    "Вселенивец",
+		"the Omnisloth":                    "Омнилень",
+	}
 
 	for n := range 10 {
 		title := SummaryTitle(n)
@@ -127,6 +135,10 @@ func TestSummaryTitle(t *testing.T) {
 		for _, other := range append(otherTitles(), mainTitle) {
 			if strings.Contains(prompt, `"`+other+`"`) != (other == title) {
 				t.Errorf("the prompt under %q and %q", title, other)
+			}
+
+			if strings.Contains(prompt, russian[other]) != (other == title) {
+				t.Errorf("the prompt under %q and the form %q", title, russian[other])
 			}
 		}
 

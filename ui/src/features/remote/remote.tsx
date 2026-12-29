@@ -1,5 +1,5 @@
-import { CommandBlock, fixtureState, Section, useNow } from '../../sdk'
-import { Devices, Entry, hasPhone, PageQr, Pairing, Row, transportOf, useOwnPairing } from './devices'
+import { CommandBlock, fixtureState, LabelRow, Section, useNow } from '../../sdk'
+import { Devices, Entry, hasPhone, PageQr, Pairing, transportOf, useOwnPairing } from './devices'
 
 import type { RemoteView } from '../../sdk'
 import type { Qr } from './devices'
@@ -9,7 +9,8 @@ const ENTRY_HEAD: Record<string, { word: string; tone: string }> = {
   failed: { word: 'failed', tone: 'text-fail' },
 }
 
-const WARNING = 'Opens the page to your tailnet through tailscale serve. A phone still needs pairing.'
+export const TAILNET_WARNING = 'Opens the page to your tailnet through tailscale serve. A phone still needs pairing.'
+export const TAILNET_NO_HOST = 'The tailnet entry is off. Set remote.host in config.yml to turn it on.'
 
 function entryText(v: RemoteView): { text: string; tone: string } {
   switch (v.state) {
@@ -109,17 +110,16 @@ const FIXTURE: Record<string, Partial<RemoteView>> = {
 const FIXTURE_QR: Qr = { url: 'https://patrol.tail0.ts.net/patrol#pair=fixture-key-not-live', expires: inMinutes(110) }
 
 // The view under the preview's ?state=remote-*, over its running one whose serve forwards elsewhere.
-function remoteFixture(v?: RemoteView): RemoteView | undefined {
+export function remoteFixture(v?: RemoteView): RemoteView | undefined {
   const over: Partial<RemoteView> | undefined = FIXTURE[fixtureState() ?? '']
   return v && over ? { ...v, ...over } : v
 }
 
 function CommandRow({ label, command }: { label: string; command: string }) {
   return (
-    <div className="flex items-baseline gap-3 px-4 py-1.5 text-12">
-      <span className="w-20 flex-none text-mute">{label}</span>
-      <CommandBlock command={command} className="flex-1" />
-    </div>
+    <LabelRow label={label} className="px-4 py-1.5 text-12">
+      <CommandBlock command={command} />
+    </LabelRow>
   )
 }
 
@@ -152,7 +152,7 @@ export function TailnetBlock({ view: live }: { view?: RemoteView }) {
           on={view.enabled}
           state={state}
           cmd={{ on: 'remote-tailnet-on', off: 'remote-tailnet-off' }}
-          warning={WARNING}
+          warning={TAILNET_WARNING}
           {...entryText(view)}
           address={running ? 'https://' + view.host : undefined}
         />
@@ -164,18 +164,18 @@ export function TailnetBlock({ view: live }: { view?: RemoteView }) {
         <Devices devices={devices} canPair={running && !view?.pairing.open} own={own} />
       </div>
       <div className="py-1">
-        {!view?.host && (
-          <div className="px-4 py-1.5 text-12 text-mute">
-            The tailnet entry is off. Set remote.host in config.yml to turn it on.
-          </div>
+        {!view?.host && <div className="px-4 py-1.5 text-12 text-mute">{TAILNET_NO_HOST}</div>}
+        {view?.addr && (
+          <LabelRow label="Listener" className="px-4 py-1.5 text-12">
+            {view.addr}
+          </LabelRow>
         )}
-        {view?.addr && <Row label="Listener">{view.addr}</Row>}
         {running && view && (
-          <Row label="Serve">
+          <LabelRow label="Serve" className="px-4 py-1.5 text-12">
             <span data-serve={view.serve ?? ''} className={ok || !view.serve ? 'text-mute' : 'text-fail'}>
               {serveText(view)}
             </span>
-          </Row>
+          </LabelRow>
         )}
         {running && view && !ok && view.on && <CommandRow label="Serve on" command={view.on} />}
         {view?.off && <CommandRow label="Serve off" command={view.off} />}

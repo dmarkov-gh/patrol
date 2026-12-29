@@ -207,7 +207,7 @@ func checkStewardMerge(t *testing.T, p *Patrol) {
 	small := func() int64 {
 		id := fileBug(t, p, "Small")
 		if err := p.tracker.PutGroom(ctx, id, tracker.RoleLead, &tracker.Groom{Cause: "c", Size: tracker.SizeS,
-			DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}); err != nil {
+			DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -629,7 +629,7 @@ func questionedIssue(t *testing.T, p *Patrol) (id, step int64) {
 
 	ctx := t.Context()
 	id = fileBug(t, p, "Asks")
-	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
+	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
 
 	noErr(t, p.tracker.PutGroom(ctx, id, tracker.RoleLead, g))
 	noErr(t, p.tracker.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
@@ -750,7 +750,7 @@ func reviewedIssue(t *testing.T, p *Patrol, rounds int) int64 {
 
 	ctx := t.Context()
 	id := fileBug(t, p, "Reviewed")
-	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
+	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
 
 	for _, err := range []error{p.tracker.PutGroom(ctx, id, tracker.RoleLead, g),
 		p.tracker.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{})} {
@@ -828,7 +828,7 @@ func waitingOnWontfix(t *testing.T, p *Patrol) (id, dep int64) {
 	}
 
 	dep, id = ids[0], ids[1]
-	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Deps: []int64{dep},
+	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Deps: []int64{dep},
 		Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
 
 	if err := p.tracker.PutGroom(ctx, id, tracker.RoleLead, g); err != nil {
@@ -948,13 +948,19 @@ func TestStewardRetryStatesFilesOutsideThePlan(t *testing.T) {
 		}
 	}
 
-	if _, err := retry(area.Steward, tracker.StepCode, []string{"a.go", "b.go"}); !errors.Is(err, errRetryRefused) ||
-		!strings.Contains(err.Error(), "b.go lie outside the plan: retry groom") {
-		t.Errorf("a code retry adding b.go: %v, want refused naming b.go and groom", err)
+	if _, err := retry(area.Steward, tracker.StepCode, []string{"b.go"}); err != nil {
+		t.Errorf("a code retry adding an ordinary file: %v", err)
 	}
 
-	if text, err := retry(area.Steward, tracker.StepGroom, []string{"b.go"}); err != nil ||
-		text != "take a\nName these files in the groom's `fix`: b.go" {
+	for _, f := range []string{"CLAUDE.md", "scripts/g.sh"} {
+		if _, err := retry(area.Steward, tracker.StepCode, []string{"a.go", f}); !errors.Is(err, errRetryRefused) ||
+			!strings.Contains(err.Error(), f+" lie outside the plan: retry groom") {
+			t.Errorf("a code retry adding %s: %v, want refused naming it and groom", f, err)
+		}
+	}
+
+	if text, err := retry(area.Steward, tracker.StepGroom, []string{"CLAUDE.md"}); err != nil ||
+		text != "take a\nName these files in the groom's `fix`: CLAUDE.md" {
 		t.Errorf("a groom retry with files: %q %v", text, err)
 	}
 }
@@ -1973,8 +1979,13 @@ func landedIssue(t *testing.T, p *Patrol, title string, closed time.Time, doneWh
 	id := fileBug(t, p, title)
 
 	if len(doneWhen) > 0 {
+		lines := make([]tracker.DoneLine, len(doneWhen))
+		for k, text := range doneWhen {
+			lines[k].Text = text
+		}
+
 		noErr(t, p.tracker.PutGroom(t.Context(), id, tracker.RoleLead, &tracker.Groom{Cause: "c", Size: tracker.SizeS,
-			DoneWhen: doneWhen, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}))
+			DoneWhen: lines, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}))
 	}
 
 	_, err := p.db.ExecContext(t.Context(), `UPDATE item SET state = ?, sha = 'abc1234', closed = ? WHERE id = ?`,

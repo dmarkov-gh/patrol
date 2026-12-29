@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"patrol/internal/repotest"
 )
 
 // goroutineAllowlist holds, relative to app/, the dirs, files and `file:owner` keys whose goroutines or goroutine
@@ -188,6 +190,7 @@ func skipDir(rel string, d fs.DirEntry) error {
 
 func TestGoroutinesSupervised(t *testing.T) {
 	t.Parallel()
+	repotest.Contract(t)
 
 	for _, c := range []struct {
 		name, src string

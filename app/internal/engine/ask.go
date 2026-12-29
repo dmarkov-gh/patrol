@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -21,8 +22,10 @@ const (
 	// TextDecideUnchecked closes a final ask put before the full checks.
 	TextDecideUnchecked = "Land runs the full checks and merges it into main once they pass, " +
 		"Rework sends it back with your comment, Drop discards it."
-	TextReport = "The last step reports:"
-	textCap    = "Continue goes on and counts the rounds anew; Skip to Land stops review and design, checks still run, " +
+	// TextConfigCard says a final ask's land leaves the proposed config.yml to the user.
+	TextConfigCard = "A card with the config.yml settings stays after the land; only you apply it."
+	TextReport     = "The last step reports:"
+	textCap        = "Continue goes on and counts the rounds anew; Skip to Land stops review and design, checks still run, " +
 		"and the findings go to a new issue."
 	TextStands = "Blockers still standing:"
 	TextDemo   = "The page after the change:"
@@ -45,14 +48,17 @@ func ReasonTexts() map[string]string {
 		flow.ReasonUnasked:   TextUnasked,
 		flow.ReasonRemoved:   textRemoves,
 		flow.ReasonPlain:     "Files outside git, written with the land (see Files):",
+		flow.ReasonDropped:   "Files you approved are gone from the change or differ now:",
 		flow.ReasonAccepted:  "Skipped to Land by an accept: review and design no longer run, any findings went to a new issue. Accepted by:",
+		flow.ReasonFeatureOn: "New features that start on, as they are core or needed by a core feature or one patrol already has:",
 		flow.ReasonGateReplay: "Gate verdicts on recent Bash calls, the worktree's build against the running one. " +
 			"Write and Edit verdicts and the Edit deny rules are not compared, so empty lists are a hint, not proof:",
+		flow.ReasonDefaults: "Default values in effect change, or were not compared (key: now → after the land):",
 	}
 }
 
-// Ask puts the decision's question to the user; page is the live preview a question with shots links, "" for none.
-func (r *Engine) Ask(ctx context.Context, in *flow.Input, d *flow.Decision, page func() string) error {
+// Ask puts the decision's question to the user, tail its last paragraphs, "" for none.
+func (r *Engine) Ask(ctx context.Context, in *flow.Input, d *flow.Decision, tail string) error {
 	q := Question(in, d)
 
 	var findings []contract.Finding
@@ -74,13 +80,20 @@ func (r *Engine) Ask(ctx context.Context, in *flow.Input, d *flow.Decision, page
 		}
 	}
 
-	if d.Ask.Shots {
-		if url := page(); url != "" {
-			q += "\n\n" + flow.Template(TextDemo) + " " + url
+	if tail != "" {
+		q += "\n\n" + tail
+	}
+
+	ask := &tracker.Ask{Item: in.Item.ID, Step: d.Ask.Step, Question: q, Options: d.Ask.Options, Findings: findings}
+
+	if in.Item.Kind == tracker.KindIssue && d.Ask.Kind == flow.AskFinal {
+		var err error
+		if ask.Land, err = json.Marshal(flow.ScopeOf(in, d.Ask.Reasons)); err != nil {
+			return fmt.Errorf("land scope of #%d: %w", in.Item.ID, err)
 		}
 	}
 
-	_, err := r.t.AskUser(ctx, &tracker.Ask{Item: in.Item.ID, Step: d.Ask.Step, Question: q, Options: d.Ask.Options, Findings: findings})
+	_, err := r.t.AskUser(ctx, ask)
 
 	return err
 }
@@ -142,7 +155,7 @@ func Question(in *flow.Input, d *flow.Decision) string {
 			decide = TextDecideUnchecked
 		}
 
-		b.WriteString(reasonBlock(d.Ask.Reasons, decide) + "\n\n" + flow.Template(TextReport) + "\n\n")
+		b.WriteString(reasonBlock(d.Ask.Reasons, decide) + configLine(in, d) + "\n\n" + flow.Template(TextReport) + "\n\n")
 		writeReport(&b, in, d)
 
 		return b.String()
@@ -160,11 +173,22 @@ func Question(in *flow.Input, d *flow.Decision) string {
 		}
 	}
 
+	b.WriteString(configLine(in, d))
+
 	if unchecked {
 		b.WriteString("\n\n" + flow.Template(TextDecideUnchecked))
 	}
 
 	return b.String()
+}
+
+// configLine is the paragraph on the config.yml card a land of the ask leaves, "" for none.
+func configLine(in *flow.Input, d *flow.Decision) string {
+	if d.Ask.Kind != flow.AskFinal || !in.ConfigCard {
+		return ""
+	}
+
+	return "\n\n" + flow.Template(TextConfigCard)
 }
 
 func writeReport(b *strings.Builder, in *flow.Input, d *flow.Decision) {

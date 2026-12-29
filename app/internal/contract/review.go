@@ -65,6 +65,15 @@ type OK struct {
 	Read  string `json:"read"`
 }
 
+// PageCheck is what a step saw walking a page line of the card: N its number among the done-when lines, from 1, Line its
+// text, set by patrol.
+type PageCheck struct {
+	N      int    `json:"n"`
+	Line   string `json:"line,omitempty"`
+	Saw    string `json:"saw"`
+	Passed bool   `json:"passed"`
+}
+
 // CheckPlan is the check a code step's file outside the plan fails; a review's own plan check is checkPlanned.
 const CheckPlan = "plan-check"
 
@@ -87,7 +96,7 @@ func Checks(mode Mode) []string {
 
 	switch mode {
 	case ModeIssue:
-		return issue
+		return append(issue, "simplicity")
 	case ModePart:
 		return append(issue, "repo-rules", "report-assumptions")
 	case ModeMR:
@@ -307,6 +316,11 @@ func Only(findings []Finding, sevs ...Severity) []Finding {
 	}
 
 	return out
+}
+
+// FixList is the list an answer puts its fix picks in.
+func FixList(fs []Finding) string {
+	return "Fix these findings:\n- " + strings.Join(Lines(fs), "\n- ")
 }
 
 // Lines is one line per finding: where, what, and the fix.

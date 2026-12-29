@@ -1,18 +1,12 @@
 package issueflow
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
-	"patrol/internal/contract"
-	"patrol/internal/flow"
 	"patrol/internal/tracker"
 )
 
@@ -24,7 +18,8 @@ type sweepResult struct {
 
 // sweepFor is the sweep the database keeps for the issue's lane state, else one it runs and keeps.
 func (r *Runner) sweepFor(ctx context.Context, id int64, at builtAt, took *prepTimes) *sweepResult {
-	key := r.previews.SweepKey()
+	lines := r.pairLines(ctx, id)
+	key := r.previews.SweepKey() + pairKey(lines)
 
 	kept, ok, err := r.t.StoredSweep(ctx, id)
 	if err != nil {
@@ -44,8 +39,16 @@ func (r *Runner) sweepFor(ctx context.Context, id int64, at builtAt, took *prepT
 		r.sayf("drop the stored sweep of #%d: %v", id, derr)
 	}
 
-	sw, err := r.previews.Sweep(ctx, Lane(id))
+	sw, err := r.previews.Sweep(ctx, Lane(id), lines)
 	took.sweep = sw
+
+	if errors.Is(err, ErrSweepUnread) {
+		r.note(context.WithoutCancel(ctx), id, err.Error()+".")
+	}
+
+	if sw.Unread != "" {
+		r.note(context.WithoutCancel(ctx), id, sw.Unread+".")
+	}
 
 	if err == nil && sw.File != "" {
 		kept = tracker.StoredSweep{Tree: at.tree, Base: at.base, ScriptKey: key, Report: sw.Report, File: sw.File, Empty: sw.Empty}
@@ -84,79 +87,32 @@ func (r *Runner) peekSweep(id int64, step string) *Sweep {
 	return &res.sweep
 }
 
-// sweptClean says the design step has nothing to look at: an empty sweep, no mockup, no blocker of the last design
-// round, no design lines since the last clean one and no changed file the sweep cannot judge.
-func sweptClean(in *flow.Input, sw *Sweep, worktree string) bool {
-	if sw == nil || !sw.Empty || in.Item.Shape.Design == tracker.DesignMockup {
-		return false
-	}
-
-	if c := flow.LastEnded(in.Steps, tracker.StepDesign); c != nil && contract.Blocking(c.Output.Findings) {
-		return false
-	}
-
-	return !designLinesOpen(in.Steps) && !slices.ContainsFunc(in.Changed, func(p string) bool { return unswept(worktree, p) })
-}
-
-// designLinesOpen says a code step ended after the last clean design step left design lines.
-func designLinesOpen(steps []tracker.Step) bool {
-	for k := range slices.Backward(steps) {
-		s := &steps[k]
-
-		switch {
-		case s.Ended == 0:
-		case s.Step == tracker.StepDesign && s.Result == tracker.ResClean:
-			return false
-		case s.Step == tracker.StepCode && len(s.Output.DesignLines) > 0:
-			return true
-		}
-	}
-
-	return false
-}
-
-// unswept says a sweep misses a change of path: a stylesheet, the scene, a kit page or a .tsx with a style attribute.
-func unswept(worktree, path string) bool {
-	if strings.HasSuffix(path, ".css") || strings.HasPrefix(path, "ui/src/scene/") ||
-		strings.HasPrefix(path, "ui/src/pages/kit/") {
-		return true
-	}
-
-	if !strings.HasSuffix(path, ".tsx") {
-		return false
-	}
-
-	src, err := os.ReadFile(filepath.Join(worktree, path))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-
-	return err != nil || bytes.Contains(src, []byte("style={"))
-}
-
-// noteSwept notes on the issue that its running design step is one the sweep alone would have closed.
-func (r *Runner) noteSwept(ctx context.Context, id int64) {
+// designRound is the round of the issue's running design step, false when none runs.
+func (r *Runner) designRound(ctx context.Context, id int64) (int, bool) {
 	steps, err := r.t.Steps(ctx, id, 0)
 	if err != nil {
-		r.sayf("note the swept design step of #%d: %v", id, err)
+		r.sayf("read the design round of #%d: %v", id, err)
 
-		return
+		return 0, false
 	}
 
 	for k := range slices.Backward(steps) {
 		if st := &steps[k]; st.Step == tracker.StepDesign {
-			if st.Ended == 0 {
-				r.note(ctx, id, fmt.Sprintf("Design round %d: the sweep found no change and every guard held, so patrol would "+
-					"have closed it without the designer. The designer runs.", st.Round))
-			}
-
-			return
+			return st.Round, st.Ended == 0
 		}
 	}
+
+	return 0, false
 }
 
 // sweepPrompt hands the designer the sweep's report, or says none exists so the designer runs both commands.
 func sweepPrompt(sw *Sweep, err error) string {
+	if errors.Is(err, ErrSweepUnread) {
+		return "The sweep did not read the routes and is not a check: " + err.Error() + ". Run preview diff and preview shift " +
+			"yourself as your brief says. Unless your run reads the routes, your report must say the comparison with main " +
+			"did not run.\n"
+	}
+
 	if err != nil || sw == nil || sw.File == "" {
 		why := "none ran"
 		if err != nil {

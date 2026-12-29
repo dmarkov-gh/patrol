@@ -72,6 +72,66 @@ func rowAt(p *BanterPage, key string) *FeedComment { return entryAt(p, key).Row 
 
 func lineAt(p *BanterPage, key string) *FeedLine { return entryAt(p, key).Line }
 
+func TestLandAskPairsOrReason(t *testing.T) {
+	t.Parallel()
+
+	const note = "No screenshots: main and the change draw the same pages"
+
+	groom := func(path string) json.RawMessage {
+		raw, err := json.Marshal(tracker.Groom{Fix: []tracker.Fix{{Path: path, Change: "edit"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return raw
+	}
+
+	old := artOf(1, 1, tracker.ArtShot, "a/before-old-390.png")
+	pair := []tracker.Artifact{old, artOf(2, 2, tracker.ArtShot, "a/before-page-390.png"), artOf(3, 2, tracker.ArtShot, "a/after-page-390.png")}
+
+	for name, c := range map[string]struct {
+		rounds int
+		note   string
+		arts   []tracker.Artifact
+		path   string
+		files  int
+		want   string
+	}{
+		"the last round's pairs":            {2, "", pair, "ui/src/a.tsx", 2, ""},
+		"the last round's note alone":       {2, note, []tracker.Artifact{old}, "ui/src/a.tsx", 0, note},
+		"no design step":                    {0, "", nil, "ui/src/a.tsx", 0, noDesignNote},
+		"no design step, no change of page": {0, "", nil, "app/internal/runner/land.go", 0, ""},
+	} {
+		p, err := IssueBanter(feedItem(func(v *tracker.ItemView) {
+			for n := range c.rounds {
+				v.Steps = append(v.Steps, feedStepOf(int64(n+1), tracker.StepDesign, tracker.ResDone, &tracker.Output{}))
+			}
+
+			if c.rounds > 0 {
+				v.Steps[c.rounds-1].Output.ShotsNote = c.note
+			}
+
+			v.Steps = append(v.Steps, feedStepOf(9, tracker.StepReview, tracker.ResClean, &tracker.Output{}))
+			v.Artifacts = c.arts
+			v.Docs = map[string]json.RawMessage{tracker.DocGroom: groom(c.path)}
+			v.Asks = []tracker.Ask{{ID: 5, Item: 7, Step: 9, At: 1100, Question: "Land it?",
+				Options: []tracker.Option{{Key: "A", Label: "Land", Action: tracker.ActLand}}}}
+		}), nil, nil, "", DefaultLimits().Window)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		got := FeedComment{}
+		if p.Shots != nil {
+			got = *p.Shots
+		}
+
+		if len(got.Files) != c.files || got.Note != c.want {
+			t.Errorf("%s: %d files, note %q, want %d, %q", name, len(got.Files), got.Note, c.files, c.want)
+		}
+	}
+}
+
 func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 	t.Parallel()
 
@@ -374,6 +434,16 @@ func TestIssueBanterRows(t *testing.T) { //nolint:maintidx // one table of cases
 			func(p *BanterPage) any { return rowAt(p, "step:1").Files },
 			[]Attachment{viewShot(3, "Before · page.png", "Before", "page", 0),
 				viewShot(2, agents.Of("designer").Nick+" · other.png", "", "other", 0), viewShot(1, "After · page.png", "After", "page", 0)},
+		},
+		"step: a mockup and its result are one view": {
+			feedItem(func(v *tracker.ItemView) {
+				v.Steps = []tracker.Step{feedStepOf(1, tracker.StepDesign, tracker.ResDone, &tracker.Output{})}
+				v.Artifacts = []tracker.Artifact{artOf(1, 1, tracker.ArtShot, "a/result-done-when-6-390.png"),
+					artOf(2, 1, tracker.ArtShot, "a/mockup-done-when-6-390.png")}
+			}),
+			func(p *BanterPage) any { return rowAt(p, "step:1").Files },
+			[]Attachment{viewShot(2, "Mockup · done-when-6-390.png", "Mockup", "done-when-6", 390),
+				viewShot(1, "Result · done-when-6-390.png", "Result", "done-when-6", 390)},
 		},
 		"step: variant shots by letter between before and the others": {
 			feedItem(func(v *tracker.ItemView) {

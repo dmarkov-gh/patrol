@@ -11,6 +11,7 @@ import (
 var unjournaled = map[string]string{ //nolint:gosec // table names; G101 reads make_pass as a password
 	"check_run":        "derived: a log of check attempts",
 	"prompt_audit":     "derived: the models already asked about; the ask is what the user sees",
+	"feature_known":    "derived: the features patrol has run; feature_off journals a new one turned off",
 	"feature_state":    "derived: the last published feature rows",
 	"check_state":      "derived: the last published check rows",
 	"event":            "derived: the journal itself",
@@ -61,6 +62,7 @@ var unjournaled = map[string]string{ //nolint:gosec // table names; G101 reads m
 	"pin_setting":      "derived: the pins block's place and fold",
 	"user_presence":    "derived: the beats of the page; what they start is journaled",
 	"hunt_file":        "derived: the files of a hunt, written with its hunt row, which journals",
+	"finding_hit":      "derived: a copy of the steps' findings",
 
 	"item":             "Go: tracker.txn.record",
 	"item_doc":         "Go: tracker.txn.record",
@@ -125,6 +127,14 @@ func TestStateTriggersJournal(t *testing.T) {
 			`UPDATE intake SET "on" = 0, by = 'user', at = 2 WHERE leader = 'steward'`,
 			`UPDATE intake SET "on" = 0, by = 'user', at = 3 WHERE leader = 'steward'`,
 		}, []string{"intake.on user", "intake.off user"}},
+		{"new feature kept off, then on", []string{
+			`INSERT INTO feature_off (feature, by, at) VALUES ('x', 'patrol', 1)`,
+			`UPDATE feature_off SET by = 'user', at = 2 WHERE feature = 'x'`,
+			`UPDATE feature_off SET by = 'user', at = 3 WHERE feature = 'x'`,
+			`DELETE FROM feature_off WHERE feature = 'x'`,
+			`INSERT INTO feature_off (feature, by, at) VALUES ('y', 'patrol', 1)`,
+			`DELETE FROM feature_off WHERE feature = 'y'`,
+		}, []string{"feature.off patrol", "feature.off user", "feature.on user", "feature.off patrol", "feature.on user"}},
 		{"power", []string{
 			`INSERT INTO power (feature, wanted_at) VALUES ('docker', 5)`,
 			`UPDATE power SET "on" = 1, by = 'user', at = 6 WHERE feature = 'docker'`,
@@ -180,11 +190,36 @@ func TestStateTriggersJournal(t *testing.T) {
 			`UPDATE deputy_summary SET read_at = 4 WHERE id = 1`,
 			`UPDATE deputy_summary SET read_at = 5 WHERE id = 1`,
 		}, []string{"deputy.summary deputy", "deputy.summary deputy", "deputy.summary user"}},
+		{"deputy recheck", []string{
+			`INSERT INTO deputy_recheck (item, ask, at) VALUES (7, 3, 1), (8, 4, 1)`,
+			`UPDATE deputy_recheck SET settled = 2 WHERE item = 7`,
+			`UPDATE deputy_recheck SET settled = 3 WHERE item = 7`,
+			`UPDATE deputy_recheck SET batch = 5, message = 5 WHERE item = 7`,
+			`UPDATE deputy_recheck SET batch = 5, message = 5 WHERE item = 8`,
+			`UPDATE deputy_recheck SET message = 6, sends = 2`,
+			`UPDATE deputy_recheck SET answered = 4, "right" = 1 WHERE item = 7`,
+			`UPDATE deputy_recheck SET answered = 4 WHERE item = 8`,
+			`UPDATE deputy_recheck SET answered = 5 WHERE item = 8`,
+		}, []string{"deputy.recheck patrol", "deputy.recheck patrol", "deputy.recheck guard", "deputy.recheck guard"}},
+		{"issue expect", []string{
+			`INSERT INTO issue_expect (item, title, filer, figure, label, was, target, days) VALUES (7, 'a', 'user', 'rounds', 'rounds', '3.0', '2.0', 7)`,
+			`UPDATE issue_expect SET target = '1.0'`,
+			`UPDATE issue_expect SET target = '1.0', landed = 1, due = 2`,
+			`UPDATE issue_expect SET verdict = 'met', settled = 3`,
+			`UPDATE issue_expect SET verdict = '', settled = 0, landed = 0`,
+		}, []string{"item.expect patrol", "item.expect patrol", "item.expect patrol"}},
 		{"hunt", []string{
 			`INSERT INTO hunt (id, at, head, message) VALUES (1, 1, 'abc', 5)`,
 			`UPDATE hunt SET ended = 2, result = 'clean' WHERE id = 1`,
 			`INSERT INTO hunt (id, at, head, message) VALUES (2, 3, 'abd', 6)`,
 		}, []string{"errors.hunt patrol", "errors.hunt patrol", "errors.hunt patrol"}},
+		{"finding class", []string{
+			`INSERT INTO finding_class (key, kind) VALUES ('phone-targets', 'rule')`,
+			`UPDATE finding_class SET issues = 3`,
+			`UPDATE finding_class SET state = 'sent', message = 5`,
+			`UPDATE finding_class SET state = 'sent', message = 6`,
+			`UPDATE finding_class SET state = 'filed', filed = 7`,
+		}, []string{"issues.classes patrol", "issues.classes patrol"}},
 		{"review rule", []string{
 			`INSERT INTO review_rule (authors, repos, level, created) VALUES ('["ann"]', '[]', 'review', 1)`,
 			`UPDATE review_rule SET level = 'comment'`,

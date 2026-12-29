@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -55,6 +56,23 @@ type Usage struct {
 	Latch              string `json:"latch,omitempty"`
 }
 
+const cacheReadWeight = 0.1
+
+// Weighted is input + cache creation + output + 0.1 x cache read; a launch without usage counts its Tokens.
+func (l *Launch) Weighted() int {
+	u := l.Usage
+	if u == nil {
+		return l.Tokens
+	}
+
+	read := 0
+	if u.CacheRead != nil {
+		read = *u.CacheRead
+	}
+
+	return u.Input + u.CacheCreation + u.Output + int(math.Round(cacheReadWeight*float64(read)))
+}
+
 type content struct {
 	Type      string          `json:"type"`
 	Name      string          `json:"name"`
@@ -92,6 +110,14 @@ func Read(path string) Tally {
 		first := t.requests[0]
 		u.FirstPrompt, u.FirstCacheRead = first.Prompt(), &first.CacheRead
 		u.FirstCacheCreation = &first.CacheCreation
+	}
+
+	// A stream log's result line totals the run; its assistant lines may hold partial usage.
+	if r := main.result; r != nil {
+		t.Tokens, t.Minutes = r.Usage.Spent(), roundMinutes(r.DurationMS)
+		u.Input, u.CacheCreation, u.Output = r.Usage.Input, r.Usage.CacheCreation, r.Usage.Output
+		u.CacheRead = &r.Usage.CacheRead
+		u.Thinking = cmp.Or(r.Usage.Details.Thinking, u.Thinking)
 	}
 
 	for name, n := range main.asks {
@@ -155,6 +181,7 @@ type one struct {
 	prev      int64 // unix time of the previous stamped record
 	last      int64
 	toolSeen  map[string]bool
+	result    *claude.Record // the last result line, which only a stream log has
 }
 
 func readOne(path string) *one {
@@ -222,6 +249,9 @@ func (o *one) take(r *claude.Record, line []byte) {
 		o.turnStart = 0
 	case r.Type == "assistant" && r.Message.ID != "":
 		o.takeAssistant(r, line)
+	case r.Type == "result":
+		last := *r
+		o.result = &last
 	}
 }
 
@@ -384,5 +414,9 @@ func (o *one) minutes() int {
 		ms = o.active
 	}
 
+	return roundMinutes(ms)
+}
+
+func roundMinutes(ms int64) int {
 	return int((time.Duration(ms) * time.Millisecond).Round(time.Minute) / time.Minute)
 }

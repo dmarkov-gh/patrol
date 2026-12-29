@@ -54,7 +54,7 @@ func TestAppliedRecommendationSubscribes(t *testing.T) {
 		{"changed since the filing", "issues.parallel", "issues:\n  parallel: 2\n", "issues:\n  parallel: 5\n", "5", "recommend 5 again"},
 		{"a default batch", "issues.steps.land.batch", "issues:\n  steps:\n    land: {parallel: 1}\n", "", "4", "recommend 4 again"},
 		{"0 slots", "issues.parallel", "issues:\n  parallel: 0\n", "", "4", "recommend 4 again"},
-		{"no limit", "issues.steps.code.parallel", "issues:\n  parallel: 2\n", "", "unset", "file an issue"},
+		{"no limit", "issues.steps.code.parallel", "issues:\n  parallel: 2\n", "", "0", "file an issue"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -73,7 +73,7 @@ func TestAppliedRecommendationSubscribes(t *testing.T) {
 }
 
 // TestEverySettingAppliesAlone: each allowed key takes its value and moves no other, on a commented and a filled config;
-// a live key the commented one lacks goes back to its default.
+// on the commented one each goes back to its default.
 func TestEverySettingAppliesAlone(t *testing.T) {
 	t.Parallel()
 
@@ -88,7 +88,6 @@ func TestEverySettingAppliesAlone(t *testing.T) {
 	}
 
 	keys := man.Settings()
-	live := man.LiveSettings()
 
 	for name, c := range map[string]struct {
 		data []byte
@@ -112,7 +111,7 @@ func TestEverySettingAppliesAlone(t *testing.T) {
 				if c.take(k) {
 					t.Run(k.Key, func(t *testing.T) {
 						t.Parallel()
-						checkAppliesAlone(t, man, c.data, before, k, name == "commented" && slices.Contains(live, k))
+						checkAppliesAlone(t, man, c.data, before, k, name == "commented")
 					})
 				}
 			}
@@ -134,16 +133,23 @@ func checkAppliesAlone(t *testing.T, man *features.Manifest, data []byte, before
 
 	value := otherValue(k, before[k.Key])
 
-	var after map[string]string
+	var (
+		read  []byte
+		after map[string]string
+	)
 
-	// data is the only other document Set reads, and it is read once per file.
+	// Each document is read once; the commented one, which goes back, sets no key, as an empty one.
 	hooks := proposal.Hooks{Effective: func(d []byte) (map[string]string, error) {
-		if bytes.Equal(d, data) {
+		if bytes.Equal(d, data) || back && len(d) == 0 {
 			return before, nil
 		}
 
+		if after != nil && bytes.Equal(d, read) {
+			return after, nil
+		}
+
 		out, err := effectiveSettings(d)
-		after = out
+		read, after = d, out
 
 		return out, err
 	}}
@@ -171,7 +177,7 @@ func checkAppliesAlone(t *testing.T, man *features.Manifest, data []byte, before
 func otherValue(k config.AllowedKey, now string) string {
 	// The keys bound to each other, whose value must lie within another's.
 	bound := map[string]string{"kind.devkube.ports.last": "65000", "issues.limits.rounds_user": "9",
-		"store.disk_free_warn": "40"}
+		"store.disk_free_warn": "40", "issues.steps.land.parallel": "0"}
 	if v, ok := bound[k.Key]; ok {
 		return v
 	}
@@ -288,7 +294,7 @@ func (f *filedAdvice) apply(over string) error {
 		f.t.Fatal(err)
 	}
 
-	hooks := (&App{}).ProposalHooks(f.pr)
+	hooks := (&App{Base: &Base{Paths: &paths.Paths{}}}).ProposalHooks(f.pr)
 	hooks.Check = nil
 
 	_, err = f.store.Apply(f.t.Context(), f.pr.ID, seen, hooks)
@@ -315,6 +321,14 @@ func appliedMessages(t *testing.T, key, filed, applied string) (messages []strin
 
 	f.started()
 
+	return afterADay(t, db), pr.Note
+}
+
+// afterADay is what the keeper gets 25 hours from now; it fails when a message comes within the first hour.
+func afterADay(t *testing.T, db *sql.DB) []string {
+	t.Helper()
+
+	ctx := t.Context()
 	bodies := func(after time.Duration) []string {
 		subs := &bus.Subs{DB: db, Now: func() time.Time { return time.Now().Add(after) }}
 		if derr := subs.Deliver(ctx); derr != nil {
@@ -338,5 +352,41 @@ func appliedMessages(t *testing.T, key, filed, applied string) (messages []strin
 		t.Fatalf("before read_after: %q", got)
 	}
 
-	return bodies(25 * time.Hour), pr.Note
+	return bodies(25 * time.Hour)
+}
+
+func TestSwitchAdviceReturns(t *testing.T) {
+	t.Parallel()
+
+	ctx, root := t.Context(), t.TempDir()
+
+	db, err := storetest.Open(t, &paths.Paths{DB: filepath.Join(root, "patrol.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store := proposal.New(db)
+
+	if _, err = store.Add(ctx, &proposal.Draft{Author: "keeper", Target: proposal.Plain, Root: root, Path: "docker-power",
+		Why: "docker-power: off → on", Direct: true, Setting: "docker-power", Recommendation: &proposal.Recommendation{Agent: "keeper",
+			Value: "on", Was: "off", Command: "power on docker", Reading: "11 cold starts", Expect: "shorter wait", ReadAfter: "24h"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	hooks := (&App{Base: &Base{Paths: &paths.Paths{}}}).ProposalHooks
+
+	if pr, serr := store.SettleSwitch(ctx, "power on kind", hooks); serr != nil || pr != nil {
+		t.Errorf("another command settled %+v, %v", pr, serr)
+	}
+
+	pr, err := store.SettleSwitch(ctx, "power on docker", hooks)
+	if err != nil || pr == nil || pr.State != proposal.Applied {
+		t.Fatalf("settled %+v, %v", pr, err)
+	}
+
+	got := afterADay(t, db)
+	if len(got) != 1 || !strings.Contains(got[0], pr.Setting+" off → on") || !strings.Contains(got[0], `"11 cold starts"`) ||
+		!strings.Contains(got[0], `"shorter wait"`) || !strings.Contains(got[0], "recommend off again") {
+		t.Errorf("messages %q", got)
+	}
 }

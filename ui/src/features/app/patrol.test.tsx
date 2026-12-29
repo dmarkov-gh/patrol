@@ -169,10 +169,10 @@ describe('PatrolPage', () => {
       )
   })
 
-  it('leads the Config and Instructions rows to their feature pages and Critters to its page', () => {
+  it('leads the Settings and Instructions rows to their feature pages and Critters to its page', () => {
     const { container } = render(<PatrolPage />)
     const hrefs = [...container.querySelectorAll('a')].map(a => a.getAttribute('href'))
-    for (const to of ['#/patrol/feature/app/config', '#/patrol/critters']) expect(hrefs).toContain(to)
+    for (const to of ['#/patrol/feature/app/settings', '#/patrol/critters']) expect(hrefs).toContain(to)
     expect(hrefs.some(h => h?.startsWith('#/patrol/feature/prompts/instructions'))).toBe(true)
   })
 
@@ -200,7 +200,6 @@ describe('PatrolHero page menu', () => {
     expect(await rows([OWN])).toEqual([
       'Restart',
       'Settings',
-      'Config',
       'Open patrol.db',
       'Open log',
       'Board JSON',
@@ -341,7 +340,6 @@ describe('patrolActions', () => {
     expect([...menu.children].map(e => e.textContent)).toEqual([
       'Restart',
       'Settings',
-      'Config',
       'Open patrol.db',
       'Open log',
       'Board JSON',
@@ -358,12 +356,9 @@ describe('patrolActions', () => {
     expect(runMock).toHaveBeenCalledWith('log', undefined)
   })
 
-  it.each([
-    ['Config', '#/patrol/feature/app/config'],
-    ['Settings', '#/patrol/feature/app/settings'],
-  ])('links %s to its page', async (label, to) => {
+  it('links Settings to its page', async () => {
     await open()
-    expect(screen.getByText(label).closest('a')?.getAttribute('href')).toBe(to)
+    expect(screen.getByText('Settings').closest('a')?.getAttribute('href')).toBe('#/patrol/feature/app/settings')
   })
 
   it('restarts after the confirm', async () => {

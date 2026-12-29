@@ -1514,6 +1514,16 @@ func TestSchemaOffersTasksToTheForemanOnly(t *testing.T) {
 	}
 }
 
+func TestSchemaOffersAnswersByOutput(t *testing.T) {
+	t.Parallel()
+
+	for _, output := range []string{features.OutputDeputyRechecked, features.OutputFindingClasses} {
+		if got := checkBlock(t, output); got.Type != "array" || got.Items.Type != "object" {
+			t.Errorf("%s %q of %q, want an array of objects", output, got.Type, got.Items.Type)
+		}
+	}
+}
+
 func TestSchemaOffersMessages(t *testing.T) {
 	t.Parallel()
 

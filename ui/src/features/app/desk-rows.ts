@@ -23,8 +23,10 @@ import {
   markTone,
   pinsOf,
   pinsPlace,
-  settingSections,
+  settingGroups,
+  settingWords,
   turnedOff,
+  waitCount,
 } from '../../sdk/patrol'
 import { linkParts, type Links } from './activity'
 import { noticesOf } from './alerts'
@@ -35,6 +37,7 @@ import type {
   AgentPlan,
   Board,
   Cause,
+  ConfigView,
   DeskGroup,
   DeskItem,
   DeskLanding,
@@ -57,7 +60,7 @@ const causeRow = (c: Cause) => 'cause:' + causeKey(c)
 const featureRow = (name: string) => 'feature:' + name
 
 // The pages the desk draws whole on its right.
-export const SECTIONS = ['pins', 'instructions', 'critters', 'settings', 'config', 'plans'] as const
+export const SECTIONS = ['pins', 'instructions', 'critters', 'settings', 'plans'] as const
 export type DeskSection = (typeof SECTIONS)[number]
 
 export const sectionTitle = (section: DeskSection) =>
@@ -66,7 +69,6 @@ export const sectionTitle = (section: DeskSection) =>
     instructions: pageLabel('instructions'),
     critters: 'Critters',
     settings: pageLabel('settings'),
-    config: pageLabel('config'),
     plans: 'Plans',
   })[section]
 
@@ -110,15 +112,20 @@ export const instructionCounts = (b: Board) => ({
 
 type SectionState = { state: string; tone: Tone; yours: boolean }
 
-// What the desk reads beside the board, null until read; `set`: how many config keys the file sets.
-export type DeskReads = { plans?: AgentPlan[] | null; set?: number | null }
+// What the desk reads beside the board, null until read.
+export type DeskReads = { plans?: AgentPlan[] | null; config?: ConfigView | null }
 
-function sectionState(b: Board, section: DeskSection, { plans, set }: DeskReads): SectionState {
-  if (section === 'plans') return { state: plans ? planCounts(plans).open + ' open' : '', tone: 'idle', yours: false }
-  if (section === 'config') return { state: set ? set + ' set' : '', tone: 'idle', yours: false }
+// How many keys changed in config.yml wait for a reload.
+export const waitingKeys = (config?: ConfigView | null) =>
+  config ? settingGroups(config).reduce((n, g) => n + waitCount(g), 0) : 0
+
+function sectionState(b: Board, section: DeskSection, { plans, config }: DeskReads): SectionState {
+  if (section === 'plans') return { state: plans ? String(planCounts(plans).open) : '', tone: 'idle', yours: false }
   if (section === 'settings') {
     const off = turnedOff(b)
-    return { state: off ? off + ' off' : '', tone: 'idle', yours: false }
+    const wait = waitingKeys(config)
+    const state = [wait && wait + ' waits', off && off + ' off'].filter(Boolean).join(' · ')
+    return { state, tone: 'idle', yours: false }
   }
   if (section === 'instructions') {
     const { wait, over } = instructionCounts(b)
@@ -127,7 +134,7 @@ function sectionState(b: Board, section: DeskSection, { plans, set }: DeskReads)
     return { state, tone: wait ? 'you' : late, yours: wait > 0 }
   }
   const pins = b.pins ? String(pinsOf(b.pins).length) : 'loading'
-  return { state: section === 'pins' ? pins : members().length + ' roles', tone: 'idle', yours: false }
+  return { state: section === 'pins' ? pins : String(members().length), tone: 'idle', yours: false }
 }
 
 const sectionRows = (b: Board, reads: DeskReads): PatrolItem[] =>
@@ -136,6 +143,7 @@ const sectionRows = (b: Board, reads: DeskReads): PatrolItem[] =>
     kind: 'section',
     of: section,
     ref: 'page',
+    typeRef: true,
     title: sectionTitle(section),
     ...sectionState(b, section, reads),
   }))
@@ -146,6 +154,7 @@ const noticeRows = (b: Board): PatrolItem[] =>
     kind: 'notice',
     of: String(i),
     ref: 'notice',
+    typeRef: true,
     title: a.text,
     state: '',
     tone: 'idle',
@@ -159,6 +168,7 @@ const causeRows = (b: Board): PatrolItem[] =>
     kind: 'cause',
     of: causeKey(c),
     ref: c.feature ? c.feature + ':' : 'cause',
+    typeRef: true,
     title: c.what,
     at: c.since,
     ...causeLine(c, b.mechanic_run),
@@ -185,6 +195,7 @@ function featureGroups(b: Board, q: string): Group[] {
         kind: 'feature',
         of: f.name,
         ref: 'feature',
+        typeRef: true,
         title: f.name,
         state: stateOf(f, b, not),
         tone: markTone(f),
@@ -210,6 +221,7 @@ const linkRows = (links: Links): PatrolItem[] =>
     kind: 'link',
     of: page,
     ref: 'page',
+    typeRef: true,
     title: pageLabel(page),
     ...linkState(links, page),
     yours: false,
@@ -221,8 +233,10 @@ const runtimeRows = (parts: RuntimePart[]): PatrolItem[] =>
     kind: 'runtime',
     of: p.id,
     ref: 'runtime',
+    typeRef: true,
     title: p.title,
     state: p.line,
+    live: p.live,
     tone: 'idle',
     yours: false,
   }))
@@ -251,7 +265,7 @@ const seniorTone = (rows: PatrolItem[]) => SENIOR_TONES.find(t => rows.some(r =>
 export function patrolViews(b: Board, links: Links, q: string, reads: DeskReads = {}): PatrolViews {
   const held: Partial<Record<string, string[]>> = {
     pins: b.pins ? pinsOf(b.pins).map(p => p.label) : [],
-    settings: settingSections(b).flatMap(s => [s.title, ...s.settings.map(x => x.name)]),
+    settings: ['config', ...(reads.config ? settingGroups(reads.config).flatMap(settingWords) : [])],
   }
   const wordsOf = (r: PatrolItem) => {
     if (r.kind === 'cause') return [r.ref]

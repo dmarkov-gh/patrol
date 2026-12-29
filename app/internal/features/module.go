@@ -14,6 +14,7 @@ import (
 
 	"patrol/internal/journal"
 	"patrol/internal/store"
+	"patrol/internal/textcut"
 )
 
 // JobClass says what a job needs: network jobs wait for their feature, local ones read patrol's own state, the probe
@@ -177,6 +178,29 @@ type (
 		Run        func(ctx context.Context, q store.Querier, e *journal.Event) error
 	}
 
+	// Choice is a value of a switch and the page command with its fields that sets it; only a default may have no command.
+	Choice struct {
+		Value, Command string
+		Args           map[string]string
+	}
+
+	// Switch is a setting kept outside config.yml. Key is unique among all features, Store where it is kept: `patrol.db: TABLE`
+	// or a file; IsSet says the store holds a choice, else the Default acts. Value is that choice, "" without one, for a switch
+	// whose value no board section of the patrol route has. Advised opens it to an agent's recommendation, which only the
+	// user's own command sets; InEffect is then the value that acts now.
+	Switch struct {
+		Key, Doc, Default string
+		Values            []Choice
+		Store             string
+		Advised           bool
+		IsSet             func(context.Context) (bool, error)
+		Value             func(context.Context) (string, error)
+		InEffect          func(context.Context) (string, error)
+	}
+
+	// SettingLink leads to settings kept as records on a page: To is a #/ route with its anchor.
+	SettingLink struct{ Key, Doc, To string }
+
 	// Module is what a feature runs. Name is the feature; Feature its Go row, else NewRegistry's; Keeps live state.
 	Module struct {
 		Name    string
@@ -189,6 +213,8 @@ type (
 		Pins          []Pin // the feature's own pins; its row takes its Widgets from them
 		Subscriptions []Subscription
 		Targets       []Target // what an instruction may be addressed to
+		Switches      []Switch
+		Links         []SettingLink
 		Sidebar       func(context.Context) []SidebarRow
 		OnPublish     func(context.Context) // runs on each publish of the sidebar
 		Reclaim       []Reclaim
@@ -215,8 +241,12 @@ type (
 		classes            map[string]Reclaim
 		subNames, subKinds map[string]bool
 		targets            map[string]bool // the taken target ids
+		settings           map[string]bool // the taken keys of switches and links
 	}
 )
+
+// SwitchEnable is the key of the switch patrol gives each feature the user may turn off; no module takes it.
+const SwitchEnable = "enable"
 
 // ErrModule is a module the manifest or another module refuses.
 var ErrModule = errors.New("module")
@@ -226,7 +256,8 @@ var ErrModule = errors.New("module")
 func NewRegistry(man *Manifest, mods []Module, jobOrder []string) (*Registry, error) {
 	set := man.current()
 	r := &Registry{man: man, order: slices.Clone(jobOrder), jobs: map[string]Job{}, cmds: map[string]Command{}, classes: map[string]Reclaim{},
-		subNames: map[string]bool{}, subKinds: map[string]bool{}, targets: map[string]bool{}}
+		subNames: map[string]bool{}, subKinds: map[string]bool{}, targets: map[string]bool{},
+		settings: map[string]bool{SwitchEnable: true}}
 	keys, routes := map[string]bool{}, knownRoutes(set)
 
 	for i := range mods {
@@ -312,8 +343,8 @@ func addSections(m *Module, keys, routes map[string]bool) error {
 	return nil
 }
 
-// CheckRuns refuses a module that declares a scheduled job, a command, a class or a subscription without its run, or a pin
-// without its Build. A loop needs no run.
+// CheckRuns refuses a module that declares a scheduled job, a command, a class or a subscription without its run, a switch
+// without its IsSet, or a marked one without its InEffect, or a pin without its Build. A loop needs no run.
 func (r *Registry) CheckRuns() error {
 	for i := range r.mods {
 		if err := checkRuns(&r.mods[i]); err != nil {
@@ -342,7 +373,8 @@ func (r *Registry) Subscriptions() []Subscription {
 func (r *Registry) With(mods []Module) (*Registry, error) {
 	set := r.man.current()
 	b := &Registry{man: r.man, mods: slices.Clone(r.mods), order: slices.Clone(r.order), jobs: maps.Clone(r.jobs), cmds: maps.Clone(r.cmds),
-		classes: maps.Clone(r.classes), subNames: maps.Clone(r.subNames), subKinds: maps.Clone(r.subKinds), targets: maps.Clone(r.targets)}
+		classes: maps.Clone(r.classes), subNames: maps.Clone(r.subNames), subKinds: maps.Clone(r.subKinds), targets: maps.Clone(r.targets),
+		settings: maps.Clone(r.settings)}
 	keys, routes := map[string]bool{}, knownRoutes(set)
 
 	for i := range r.mods {
@@ -554,7 +586,7 @@ func PageSection(name string, rows func(context.Context) []PageRow) BoardSection
 
 			for _, row := range rows(ctx) {
 				row.Tone = pageTone(row.Tone)
-				row.Text = firstLine(row.Text)
+				row.Text = textcut.FirstLine(row.Text)
 
 				if !strings.HasPrefix(row.Link, "http://") && !strings.HasPrefix(row.Link, "https://") && !strings.HasPrefix(row.Link, "#/") {
 					row.Link = ""
@@ -629,11 +661,99 @@ func (r *Registry) add(m *Module, keys, routes map[string]bool) error {
 		return err
 	}
 
-	if err := r.addTargets(m); err != nil {
+	if err := errors.Join(r.addTargets(m), r.addSettings(m)); err != nil {
 		return err
 	}
 
 	return addSections(m, keys, routes)
+}
+
+// addSettings refuses a switch or link that lacks a part and a key taken twice.
+func (r *Registry) addSettings(m *Module) error {
+	take := func(key, fault string) error {
+		if fault == "" && r.settings[key] {
+			fault = "is declared twice"
+		}
+
+		if fault != "" {
+			return fmt.Errorf("%w %s: setting %q %s", ErrModule, m.Name, key, fault)
+		}
+
+		r.settings[key] = true
+
+		return nil
+	}
+
+	for i := range m.Switches {
+		fault := m.Switches[i].fault()
+		if fault == "" && m.Switches[i].Advised && r.man.IsLocal(m.Name) {
+			fault = "is a local feature's, which takes no recommendation"
+		}
+
+		if err := take(m.Switches[i].Key, fault); err != nil {
+			return err
+		}
+	}
+
+	for _, l := range m.Links {
+		fault := ""
+		if l.Key == "" || l.Doc == "" || l.To == "" {
+			fault = "needs a key, a description and a target"
+		}
+
+		if err := take(l.Key, fault); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// fault is what the switch's declaration lacks, "" for nothing.
+func (s *Switch) fault() string {
+	switch {
+	case s.Key == "" || s.Doc == "" || s.Store == "":
+		return "needs a key, a description and a store"
+	case !slices.ContainsFunc(s.Values, func(c Choice) bool { return c.Value == s.Default }):
+		return fmt.Sprintf("has the default %q, which is none of its values", s.Default)
+	case slices.ContainsFunc(s.Values, func(c Choice) bool { return c.Command == "" && c.Value != s.Default }):
+		return "has a value no command sets"
+	case s.Advised && strings.Contains(s.Key, "."):
+		return "takes recommendations, so its key has no dot, which marks a key of config.yml"
+	}
+
+	return ""
+}
+
+// Choices are the values of a switch that command sets with the value in its field arg beside the fixed fields.
+func Choices(command, arg string, fixed map[string]string, values ...string) []Choice {
+	out := make([]Choice, 0, len(values))
+
+	for _, v := range values {
+		args := map[string]string{arg: v}
+		maps.Copy(args, fixed)
+
+		out = append(out, Choice{Value: v, Command: command, Args: args})
+	}
+
+	return out
+}
+
+// SetByRow is an IsSet: the feature's count query finds a row; false without a store.
+func SetByRow(h interface{ Store(feature string) *Store }, feature, query string, args ...any) func(context.Context) (bool, error) {
+	return func(ctx context.Context) (bool, error) {
+		s := h.Store(feature)
+		if s == nil {
+			return false, nil
+		}
+
+		var n int
+		if err := s.Read().QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+			return false, fmt.Errorf("count: %w", err)
+		}
+
+		return n > 0, nil
+	}
 }
 
 // checkSenders refuses a sender set lacks.
@@ -675,6 +795,10 @@ func checkRuns(m *Module) error {
 		if s.Run == nil {
 			return missing("subscription", s.Name)
 		}
+	}
+
+	if i := slices.IndexFunc(m.Switches, func(s Switch) bool { return s.IsSet == nil || s.Advised && s.InEffect == nil }); i >= 0 {
+		return missing("switch", m.Switches[i].Key)
 	}
 
 	return checkPins(m)

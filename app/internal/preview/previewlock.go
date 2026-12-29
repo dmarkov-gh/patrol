@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"patrol/internal/confine"
 	"patrol/internal/diskuse"
 	pth "patrol/internal/paths"
 	"patrol/internal/proc"
@@ -185,14 +186,12 @@ func (s *Host) buildPreview(ctx context.Context, lane string) (wt, bin string, e
 		return "", "", cutBuild(ctx, rerr)
 	}
 
-	compile := s.compile
-	if compile == nil {
-		compile = func(ctx context.Context, wt, bin string) error {
-			return proc.Go(ctx, FixtureBuildArgs(filepath.Join(wt, "app"), bin)...)
-		}
+	// After the bundle, which writes dist; go build follows a link at either.
+	if lerr := insideLane(wt, filepath.Join("bin", "patrol"), distDir); lerr != nil {
+		return "", "", lerr
 	}
 
-	return wt, bin, cutBuild(ctx, compile(ctx, wt, bin))
+	return wt, bin, cutBuild(ctx, s.compileTo(ctx, wt, bin))
 }
 
 const fixtureBinName = "patrol-preview"
@@ -239,9 +238,9 @@ func laneLock(work, lane string) string {
 
 const laneLockPrefix = "preview-lane-"
 
-// LiveLanePage is the address of the lane's running preview: the dev page when the lane holds the dev slot, else its
-// own port; empty when none runs. A dump preview does not count.
-func (s *Host) LiveLanePage(lane string) string {
+// RunningLanePage is the address of the lane's running preview: the dev page when the lane holds the dev slot, else its
+// own port; empty when none runs. A dump preview and the live page do not count.
+func (s *Host) RunningLanePage(lane string) string {
 	work := s.paths.Work
 
 	if holder, _ := readHolder(devLock(work)); holder == lane && s.devAddr != "" && previewHeld(devLock(work)) {
@@ -289,21 +288,22 @@ func baseCommit(work, lane string) string {
 	return filepath.Join(stewardRun(work), "base-"+lane+".commit")
 }
 
-// laneFiles are the logs and locks of the lane's preview, dump preview and base page.
+// laneFiles are the logs and locks of the lane's preview, dump preview, base page and live page.
 func laneFiles(work, lane string) []string {
 	return []string{laneLog(work, lane), laneLock(work, lane), dumpLog(work, lane), dumpLock(work, lane),
-		baseLog(work, lane), baseLock(work, lane), baseCommit(work, lane)}
+		baseLog(work, lane), baseLock(work, lane), baseCommit(work, lane), liveLog(work, lane), liveLock(work, lane)}
 }
 
-// laneHeld says whether a live preview, dump preview or base page holds a slot of the lane.
+// laneHeld says whether a running preview, dump preview, base page or live page holds a slot of the lane.
 func laneHeld(work, lane string) bool {
-	return previewHeld(laneLock(work, lane)) || previewHeld(dumpLock(work, lane)) || previewHeld(baseLock(work, lane))
+	return slices.ContainsFunc([]string{laneLock(work, lane), dumpLock(work, lane), baseLock(work, lane), liveLock(work, lane)},
+		previewHeld)
 }
 
-// RemoveLaneFiles stops the lane's preview, if any, and removes its log and lock; a lock a live preview holds stays.
+// RemoveLaneFiles stops the lane's preview and live page, if any, and removes their logs and locks; a held lock stays.
 func RemoveLaneFiles(ctx context.Context, work, lane string) error {
-	_ = stopLane(ctx, work, lane, nil, io.Discard)
-	_ = stopAt(ctx, baseLock(work, lane), stopOpts{lane: lane}, io.Discard)
+	_ = stopLive(ctx, work, lane, nil)
+	_ = endPreview(ctx, work, lane)
 
 	return removeLaneFiles(work, lane)
 }
@@ -321,14 +321,16 @@ func removeLaneFiles(work, lane string) error {
 		}
 	}
 
-	if err := os.RemoveAll(SweepDir(work, lane)); err != nil {
-		errs = append(errs, fmt.Errorf("remove the sweep dir: %w", err))
+	for _, dir := range []string{SweepDir(work, lane), laneTmp(work, lane)} {
+		if err := os.RemoveAll(dir); err != nil {
+			errs = append(errs, fmt.Errorf("remove %s: %w", dir, err))
+		}
 	}
 
 	return errors.Join(errs...)
 }
 
-// SweepDir holds the lane's preview-diff.txt of the sweep before its design step.
+// SweepDir holds the lane's preview-diff.txt and shot pairs of the sweep before its design step.
 func SweepDir(work, lane string) string { return filepath.Join(work, "issues", "sweeps", lane) }
 
 // SweepRun is one command of a sweep: its output, stderr included, its failure and how long it took.
@@ -338,13 +340,13 @@ type SweepRun struct {
 	Took time.Duration
 }
 
-// Sweep runs `PREVIEW diff --out SweepDir before after` and `PREVIEW shift after` side by side in root, PREVIEW being the
-// argv of patrol's preview command; each output comes back on a failed exit too, as both exit 1 on a change.
-func Sweep(ctx context.Context, root, work, lane string, previewCmd []string, before, after string) (diff, shift SweepRun) {
+// Sweep runs `diff` and `shift` of previewCmd side by side in root, diff also shooting the page lines of the JSON pairs
+// into SweepDir; each output comes back on a failed exit too, as both exit 1 on a change.
+func Sweep(ctx context.Context, root, work, lane string, previewCmd []string, before, after, pairs string) (diff, shift SweepRun) {
 	var wg sync.WaitGroup
 
 	wg.Go(func() {
-		diff = runSweep(ctx, root, previewCmd, "diff", "--out", SweepDir(work, lane), before, after)
+		diff = runSweep(ctx, root, previewCmd, "diff", "--layout", "--pairs", pairs, "--out", SweepDir(work, lane), before, after)
 	})
 
 	shift = runSweep(ctx, root, previewCmd, "shift", after)
@@ -354,11 +356,14 @@ func Sweep(ctx context.Context, root, work, lane string, previewCmd []string, be
 	return diff, shift
 }
 
+// sweepStopGrace is how long a stopped sweep command has to close its browser pages.
+const sweepStopGrace = 15 * time.Second
+
 func runSweep(ctx context.Context, root string, previewCmd []string, args ...string) SweepRun {
 	cmd := exec.CommandContext(ctx, previewCmd[0], slices.Concat(previewCmd[1:], args)...)
 	cmd.Dir = root
-	cmd.WaitDelay = time.Second
-	proc.OwnGroup(cmd)
+	cmd.WaitDelay = sweepStopGrace + time.Second
+	proc.OwnGroupWithin(cmd, sweepStopGrace)
 
 	start := time.Now()
 	out, err := cmd.CombinedOutput()
@@ -371,12 +376,12 @@ func runSweep(ctx context.Context, root string, previewCmd []string, args ...str
 	return run
 }
 
-// orphanLaneNames are the lanes with a preview, dump preview or base page log or lock and no worktree dir.
+// orphanLaneNames are the lanes with a preview, dump preview, base page or live page log or lock and no worktree dir.
 func orphanLaneNames(work string) []string {
 	dir := stewardRun(work)
 	lanes := map[string]bool{}
 
-	for _, prefix := range []string{laneLockPrefix, dumpLockPrefix, baseLockPrefix} {
+	for _, prefix := range []string{laneLockPrefix, dumpLockPrefix, baseLockPrefix, liveLockPrefix} {
 		locks, _ := filepath.Glob(filepath.Join(dir, prefix+"*.lock"))
 		for _, f := range locks {
 			lanes[strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), prefix), ".lock")] = true
@@ -391,14 +396,11 @@ func orphanLaneNames(work string) []string {
 		}
 	}
 
-	dumps, _ := filepath.Glob(filepath.Join(dir, "dump-*.log"))
-	for _, f := range dumps {
-		lanes[strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "dump-"), ".log")] = true
-	}
-
-	bases, _ := filepath.Glob(filepath.Join(dir, "base-*.log"))
-	for _, f := range bases {
-		lanes[strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "base-"), ".log")] = true
+	for _, prefix := range []string{"dump-", "base-", liveLogPrefix} {
+		logs, _ := filepath.Glob(filepath.Join(dir, prefix+"*.log"))
+		for _, f := range logs {
+			lanes[strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), prefix), ".log")] = true
+		}
 	}
 
 	var orphans []string
@@ -465,6 +467,8 @@ func stopCommand(path string) string {
 		return "steward -l " + strings.TrimSuffix(strings.TrimPrefix(base, dumpLockPrefix), ".lock") + " preview stop"
 	case strings.HasPrefix(base, baseLockPrefix):
 		return "steward -l " + strings.TrimSuffix(strings.TrimPrefix(base, baseLockPrefix), ".lock") + " preview stop"
+	case strings.HasPrefix(base, liveLockPrefix):
+		return "steward -l " + strings.TrimSuffix(strings.TrimPrefix(base, liveLockPrefix), ".lock") + " preview stop --live"
 	case base == filepath.Base(devLock("")):
 		if lane, _ := readHolder(path); LaneName.MatchString(lane) {
 			return "steward -l " + lane + " preview stop"
@@ -698,7 +702,7 @@ func startDetached(cmd *exec.Cmd, logPath string) error {
 
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	name := filepath.Base(cmd.Path)
+	name := confine.Name(cmd)
 	proc.UtilityCmd(cmd)
 
 	err = cmd.Start()
@@ -1103,12 +1107,12 @@ func psField(ctx context.Context, pid int, field string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// LivePreviews are the holders of the held preview locks under work, by pid.
+// LivePreviews are the holders of the held preview locks under work, by pid; a live page's is `live LANE`.
 func LivePreviews(work string) map[int]string {
 	paths := []string{previewLock(work), besideLock(work), besideDumpLock(work), devLock(work),
 		landedLock(work, LandedAfter), landedLock(work, LandedBefore)}
 
-	for _, pattern := range []string{laneLock(work, "*"), dumpLock(work, "*"), baseLock(work, "*")} {
+	for _, pattern := range []string{laneLock(work, "*"), dumpLock(work, "*"), baseLock(work, "*"), liveLock(work, "*")} {
 		found, _ := filepath.Glob(pattern)
 		paths = append(paths, found...)
 	}
@@ -1121,6 +1125,10 @@ func LivePreviews(work string) map[int]string {
 		}
 
 		if holder, pid := readHolder(path); pid > 0 {
+			if strings.HasPrefix(filepath.Base(path), liveLockPrefix) {
+				holder = "live " + holder
+			}
+
 			out[pid] = holder
 		}
 	}

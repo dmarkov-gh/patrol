@@ -9,12 +9,14 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react'
+import { createPortal } from 'react-dom'
 import clsx from 'clsx'
-import { LayoutGrid } from 'lucide-react'
+import { ChevronDown, ChevronUp, LayoutGrid } from 'lucide-react'
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react'
 
 import { NowDot, type Flash, type HeroBeat } from '../app/nav-marks'
 import { Meta } from '../rows/parts'
+import { Kbd } from '../ui/marks'
 import { Actions, type ActList } from '../ui/menu'
 import { BottomFade, TopFade, useEdges } from '../ui/scroll-fade'
 import { memberTip } from '../lib/roster'
@@ -32,7 +34,7 @@ import type { DeckLine } from '../api/web'
 import type { Now } from '../lib/board'
 import type { Tone } from '../lib/types'
 
-export const Pop = ({ i = 0, children }: { i?: number; children: ReactNode }) => (
+const Pop = ({ i = 0, children }: { i?: number; children: ReactNode }) => (
   <motion.div
     initial={{ opacity: 0, scale: 0.8, y: 8 }}
     animate={{ opacity: 1, scale: 1, y: 0, transition: { type: 'spring', bounce: 0.4, delay: Math.min(i, 8) * 0.045 } }}
@@ -66,12 +68,38 @@ export const CrewSlot = createContext<HTMLElement | null | undefined>(undefined)
 export const HERO_FOLD = 'hero:folded'
 
 // The Bridge shell's: `slot` takes the box the header stands in, `report` the hero's actions, `folded` draws the hero as
-// one row. Null in Lookout and the UI kit.
+// one row, `toggle` draws the fold button on the band's bottom line. Null in Lookout and the UI kit.
 export const HeroBand = createContext<{
   slot: (el: HTMLElement | null) => void
   report: (acts: ActList) => void
   folded?: boolean
+  toggle?: () => void
 } | null>(null)
+
+// Where a hero in a `HeroBox` draws its fold line, past the box that would clip it.
+const HeroLine = createContext<HTMLElement | null | undefined>(undefined)
+
+// Adds no height: the button lies over the line under the band.
+function FoldLine({ folded, toggle }: { folded: boolean; toggle: () => void }) {
+  const tip = folded ? 'Unfold the hero' : 'Fold the hero'
+  const Chevron = folded ? ChevronDown : ChevronUp
+  return (
+    <div className="relative z-20 h-0 flex-none">
+      <button
+        type="button"
+        data-hero-fold
+        title={tip}
+        aria-label={tip}
+        onMouseDown={e => e.preventDefault()}
+        onClick={toggle}
+        className="absolute top-0 left-1/2 inline-flex h-5 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center gap-1 rounded-full border border-line bg-bg pr-2 pl-1 text-mute hover:bg-hover hover:text-fg"
+      >
+        <Kbd>z</Kbd>
+        <Chevron aria-hidden className="size-3.5" />
+      </button>
+    </div>
+  )
+}
 
 // Runs from the band's left edge over its top padding into the column gap; the folded `row` has neither. It and the row
 // stick to the top of a desk's hero box (`data-hero-box`) that scrolls.
@@ -91,12 +119,16 @@ const BarSlot = ({ take, row }: { take: (el: HTMLElement | null) => void; row?: 
 // The scroll padding keeps a focused block and its frame clear of the bar and the fade.
 export function HeroBox({ children }: { children: ReactNode }) {
   const { ref, top, bottom } = useEdges()
+  const [line, setLine] = useState<HTMLDivElement | null>(null)
   return (
-    <div ref={ref} data-hero-box className="min-h-0 flex-initial scroll-pt-12 scroll-pb-8 overflow-y-auto">
-      <TopFade show={top} page />
-      {children}
-      <BottomFade show={bottom} page />
-    </div>
+    <HeroLine.Provider value={line}>
+      <div ref={ref} data-hero-box className="min-h-0 flex-initial scroll-pt-12 scroll-pb-8 overflow-y-auto">
+        <TopFade show={top} page />
+        {children}
+        <BottomFade show={bottom} page />
+      </div>
+      <div ref={setLine} className="flex-none" />
+    </HeroLine.Provider>
   )
 }
 
@@ -438,6 +470,7 @@ export function Hero({
   const panel = usePanel()
   const head = useContext(HeroHead)
   const band = useContext(HeroBand)
+  const lineAt = useContext(HeroLine)
   const folded = !panel && !!band?.folded
   // The text column's first row, 32px high, centres on the header bar's line.
   const level = !!band
@@ -651,7 +684,7 @@ export function Hero({
         </div>
       )}
       <MotionConfig reducedMotion="user">
-        <div className="flow-root [clip-path:inset(-0.25rem_-100vmax_-100vmax)]">
+        <div className="flow-root [clip-path:inset(-0.25rem_-100vmax_-100vmax)] has-[[data-miniboard]:is(:hover,:focus-visible)]:[clip-path:none]">
           <motion.div layout transition={{ duration: 0.3, ease: 'easeInOut' }} data-testid="page-slot">
             {form && <div className={stepper ? 'mt-2.5 mb-2.5' : 'mt-2.5'}>{form}</div>}
             {stepper}
@@ -664,7 +697,8 @@ export function Hero({
       </MotionConfig>
     </>
   )
-  return (
+  const fold = !panel && band?.toggle && <FoldLine folded={folded} toggle={band.toggle} />
+  const hero = (
     <div
       ref={root}
       data-hero
@@ -713,5 +747,11 @@ export function Hero({
         </CrewSlot.Provider>
       )}
     </div>
+  )
+  return (
+    <>
+      {hero}
+      {fold && (lineAt === undefined ? fold : lineAt && createPortal(fold, lineAt))}
+    </>
   )
 }

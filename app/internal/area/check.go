@@ -15,6 +15,7 @@ import (
 	"patrol/internal/bus"
 	"patrol/internal/contract"
 	"patrol/internal/journal"
+	"patrol/internal/proposal"
 	"patrol/internal/store"
 	"patrol/internal/tracker"
 )
@@ -43,6 +44,8 @@ type StoredCheck struct {
 	Bind    string
 	Delay   string
 	On      *tracker.EventBind
+	// Approval marks an approval's check.
+	Approval bool
 	// Seen counts the events of On that came; after is the journal seq at the bind.
 	Seen  int
 	after int64
@@ -406,7 +409,7 @@ func (r *Runs) checks(ctx context.Context, q store.Querier, where string, args .
 		}
 
 		c.Command, c.Dir, c.Bind, c.Delay, c.Due, c.On = p.Command, p.Dir, p.Bind, p.Delay, p.Due, p.On
-		c.Seen, c.after = len(p.Seen), p.After
+		c.Seen, c.after, c.Approval = len(p.Seen), p.After, p.Approval
 
 		list = append(list, c)
 	}
@@ -419,9 +422,22 @@ func (r *Runs) ArmLanded(ctx context.Context, item int64) error {
 	return r.arm(ctx, tracker.BindAfterLand, `AND item = ?`, item)
 }
 
-// ArmBound sets the due time of the issue's open checks bound at bind to now plus their delay, once: the flow holds
-// the issue on them.
+// ArmBound shows the user the issue's asks held at bind, as the flow holds the issue on it. With none of the user's open
+// there, it sets the due time of the issue's open checks bound at bind to now plus their delay, once.
 func (r *Runs) ArmBound(ctx context.Context, item int64, bind string) error {
+	if _, err := bus.ReleaseBound(ctx, r.DB, item, bind, r.Now().Unix()); err != nil {
+		return err
+	}
+
+	asks, err := bus.Actions(ctx, r.DB, bus.ActionFilter{Open: true, Item: item})
+	if err != nil {
+		return fmt.Errorf("asks: %w", err)
+	}
+
+	if slices.ContainsFunc(asks, func(a bus.Action) bool { return a.Bind == bind }) {
+		return nil
+	}
+
 	return r.arm(ctx, bind, `AND item = ?`, item)
 }
 
@@ -526,9 +542,23 @@ func overturned(row *tracker.StepAsk, gone, now []tracker.StepAsk) bool {
 }
 
 func (r *Runs) arm(ctx context.Context, bind, where string, arg any) error {
+	read := func(q store.Querier) ([]StoredCheck, error) {
+		list, err := r.unarmed(ctx, q, `AND json_extract(payload, '$.bind') = ? `+where, bind, arg)
+		if err != nil || len(list) == 0 || !afterLand(bind) {
+			return list, err
+		}
+
+		held, err := proposal.HeldItems(ctx, q)
+
+		return slices.DeleteFunc(list, func(c StoredCheck) bool { return slices.Contains(held, c.Item) }), err
+	}
+
+	if list, err := read(r.DB); err != nil || len(list) == 0 {
+		return err
+	}
+
 	return store.Tx(ctx, r.DB, func(ctx context.Context, tx *sql.Tx) error {
-		list, err := r.checks(ctx, tx, `AND json_extract(payload, '$.bind') = ? AND coalesce(json_extract(payload, '$.due'), 0) = 0
-			AND coalesce(json_extract(payload, '$.armed'), 0) = 0 `+where+` ORDER BY id`, bind, arg)
+		list, err := read(tx)
 		if err != nil {
 			return err
 		}
@@ -543,6 +573,71 @@ func (r *Runs) arm(ctx context.Context, bind, where string, arg any) error {
 
 		return errors.Join(errs...)
 	})
+}
+
+func afterLand(bind string) bool {
+	return bind == tracker.BindAfterLand || bind == tracker.BindAfterReload
+}
+
+// unarmed are the open checks whose bind is not met yet.
+func (r *Runs) unarmed(ctx context.Context, q store.Querier, where string, args ...any) ([]StoredCheck, error) {
+	return r.checks(ctx, q, `AND coalesce(json_extract(payload, '$.due'), 0) = 0
+		AND coalesce(json_extract(payload, '$.armed'), 0) = 0 `+where+` ORDER BY id`, args...)
+}
+
+// DropHeld closes the issue's after:land and after:reload checks that wait for its values card as refused with the
+// user's reason for rejecting the card, and returns their ids.
+func (r *Runs) DropHeld(ctx context.Context, item int64, reason string) ([]int64, error) {
+	if list, err := r.unarmed(ctx, r.DB, `AND item = ?`, item); err != nil || len(list) == 0 {
+		return nil, err
+	}
+
+	text := r.rejectedText(reason)
+
+	var ids []int64
+
+	err := store.Tx(ctx, r.DB, func(ctx context.Context, tx *sql.Tx) error {
+		ids = nil
+
+		list, err := r.unarmed(ctx, tx, `AND item = ?`, item)
+		if err != nil {
+			return err
+		}
+
+		for i := range list {
+			c := &list[i]
+			if !afterLand(c.Bind) {
+				continue
+			}
+
+			if err := r.replyCheck(ctx, tx, c, bus.SubscriberUser, bus.VerdictRefused, text, 0); err != nil {
+				return err
+			}
+
+			ids = append(ids, c.ID)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("checks of #%d: %w", item, err)
+	}
+
+	return ids, nil
+}
+
+// rejectedText says why no agent runs a check of a rejected values card.
+func (r *Runs) rejectedText(reason string) string {
+	text := "Not run: you rejected the config.yml settings card of this issue"
+	if r.russian() {
+		text = "Не запускалась: ты отклонил карточку с настройками config.yml этой issue"
+	}
+
+	if reason = strings.TrimSpace(reason); reason != "" {
+		return text + ": " + reason
+	}
+
+	return text + "."
 }
 
 // armCheck sets the due time of c to now plus its delay; one waiting for an event gets its subscription, standing for a
@@ -671,10 +766,13 @@ func checkMessage(c *StoredCheck) string {
 
 	switch {
 	case !tracker.IsAfter(c.Bind):
+		if !c.Approval {
+			writeHeldStep(&b, c)
+		}
 	case c.Agent == tracker.RoleDesigner:
 		b.WriteString("\nYour run cannot read patrol's live state: never answer `passed` on a part of the check that needs it.")
 	default:
-		b.WriteString("\nRead what patrol did without the live page: a job's runs with `scripts/patrol record rows job_run " +
+		b.WriteString("\nRead what patrol did without the page: a job's runs with `scripts/patrol record rows job_run " +
 			"--where job=NAME --columns job,started,ended,status,error`, stored rows with `scripts/patrol record rows|show`, " +
 			"errors and refusals with `scripts/patrol log --level warn`.")
 		fmt.Fprintf(&b, "\nA browser look at the landed change goes to `scripts/patrol ask designer --issue %d -f FILE`, one "+
@@ -685,6 +783,21 @@ func checkMessage(c *StoredCheck) string {
 	b.WriteString("\nOn `user`, put what the user must run in `command` and `dir`, else leave both empty; the check's is not copied.")
 
 	return b.String()
+}
+
+// writeHeldStep says what the step a before:* check holds waits for, and how a result against the card keeps it held.
+func writeHeldStep(b *strings.Builder, c *StoredCheck) {
+	fmt.Fprintf(b, "\nThe issue's %s step waits for this answer, and `passed` and `failed` both let it start. If the result "+
+		"overturns the card, ", strings.TrimPrefix(c.Bind, "before:"))
+
+	if c.Agent == tracker.RoleSteward {
+		b.WriteString("rerun the groom in this same answer (`actions` `retry`, step `groom`) with what you saw in `text`, " +
+			"and answer the check `later`.")
+
+		return
+	}
+
+	b.WriteString("answer `user`.")
 }
 
 // addDesignerAnswers ends each check message with the designer's answers its agent got on the issue since the check fell due.
@@ -786,13 +899,17 @@ func (r *Runs) HandRefused(ctx context.Context, agent string) error {
 
 // handText says why the user gets a check no run was started for.
 func (r *Runs) handText(call string) string {
-	if r.Language != nil && strings.EqualFold(strings.TrimSpace(r.Language()), "russian") {
+	if r.russian() {
 		//nolint:gocritic // a Markdown code span
 		return fmt.Sprintf("Gate не даст агенту выполнить `%s`, поэтому проверка твоя: выполни команду сам.", call)
 	}
 
 	//nolint:gocritic // a Markdown code span
 	return fmt.Sprintf("The gate refuses `%s` to the agent's run, so the check is yours: run the command yourself.", call)
+}
+
+func (r *Runs) russian() bool {
+	return r.Language != nil && strings.EqualFold(strings.TrimSpace(r.Language()), "russian")
 }
 
 // CheckAnswered tells whether id is a check of agent that is already answered.
@@ -824,6 +941,25 @@ func (r *Runs) openCheck(ctx context.Context, tx *sql.Tx, agent string, id int64
 	return &list[0], nil
 }
 
+// replyCheck answers the open check k with result and text.
+func (r *Runs) replyCheck(ctx context.Context, tx *sql.Tx, k *StoredCheck, from, result, text string, run int64) error {
+	now := r.Now().Unix()
+
+	if moved, err := bus.AnswerAction(ctx, tx, k.ID, now); err != nil || !moved {
+		return errors.Join(err, fmt.Errorf("%w: no open check %d of %s", ErrAreas, k.ID, k.Agent))
+	}
+
+	payload, err := json.Marshal(map[string]string{keyText: text})
+	if err != nil {
+		return fmt.Errorf("check %d: %w", k.ID, err)
+	}
+
+	_, err = bus.Reply(ctx, tx, &bus.ReplyRow{At: now, Channel: bus.ChannelNote, From: from, To: bus.SubscriberPatrol,
+		Body: text, Key: result, Item: k.Item, ReplyTo: k.ID, Payload: string(payload), Transport: bus.TransportRead, AboutRun: run})
+
+	return err
+}
+
 func (r *Runs) closeCheck(ctx context.Context, tx *sql.Tx, agent string, run int64, c *CheckResult, text string) (
 	item, ask int64, err error,
 ) {
@@ -840,19 +976,12 @@ func (r *Runs) closeCheck(ctx context.Context, tx *sql.Tx, agent string, run int
 		return k.Item, 0, scheduleCheck(ctx, tx, k, at.Unix())
 	}
 
-	if moved, aerr := bus.AnswerAction(ctx, tx, c.ID, now); aerr != nil || !moved {
-		return 0, 0, errors.Join(aerr, fmt.Errorf("%w: no open check %d of %s", ErrAreas, c.ID, agent))
+	if rerr := r.replyCheck(ctx, tx, k, agent, c.Result, text, run); rerr != nil {
+		return 0, 0, rerr
 	}
 
-	payload, err := json.Marshal(map[string]string{keyText: text})
-	if err != nil {
-		return 0, 0, fmt.Errorf("check %d: %w", c.ID, err)
-	}
-
-	_, err = bus.Reply(ctx, tx, &bus.ReplyRow{At: now, Channel: bus.ChannelNote, From: agent, To: bus.SubscriberPatrol,
-		Body: text, Key: c.Result, Item: k.Item, ReplyTo: c.ID, Payload: string(payload), Transport: bus.TransportRead, AboutRun: run})
-	if err != nil || c.Result != CheckUser {
-		return k.Item, 0, err
+	if c.Result != CheckUser {
+		return k.Item, 0, nil
 	}
 
 	if derr := needsDir(ctx, tx, tracker.RoleSteward, k.Item, c.Command, c.Dir); derr != nil {

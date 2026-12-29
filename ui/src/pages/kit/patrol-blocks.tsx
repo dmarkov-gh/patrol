@@ -13,7 +13,6 @@ import { AreaCritter } from '../areas/areas'
 import { PatrolSection } from '../areas/page'
 import { SecurityChecks, SecurityCount } from '../../features/security'
 import { UsagePanel } from '../areas/usage'
-import { ConfigPreview } from '../config-columns'
 import { DeskPlans } from '../plans'
 import { SettingsPreview } from '../settings-columns'
 import { Critters } from '../team'
@@ -22,10 +21,7 @@ import { AgentList, AgentSelect } from '../../ui/agent-select'
 import {
   ActivityView,
   ActivityWidget,
-  ConfigBody,
-  ConfigLoad,
   ConfigModeToggle,
-  ConfigPage,
   EngineWidget,
   Captures,
   DayBlock,
@@ -108,11 +104,11 @@ import {
   PAGE_CAUSES,
   patrolBoard,
   patrolCaptures,
-  patrolConfig,
   patrolDeliveries,
   patrolRuntime,
   patrolTab,
 } from './page-fixtures'
+import { SettingStates } from './setting-states'
 
 import type { Page as RunPage, Run } from '../../api/jobrun'
 import type { PinView as ServedPin } from '../../api/pins'
@@ -223,47 +219,6 @@ function AgentListDemo({ items }: { items: string[] }) {
   )
 }
 
-function ConfigStates({ fixture }: { fixture: Fixture }) {
-  const view = patrolConfig(fixture)
-  if (fixture === 'loading')
-    return (
-      <>
-        <State name="ConfigLoad: loading">
-          <Box>
-            <ConfigLoad view={null} err="" />
-          </Box>
-        </State>
-        <State name="ConfigPage: its read never settles in the kit">
-          <Page>
-            <ConfigPage />
-          </Page>
-        </State>
-      </>
-    )
-  if (!view)
-    return (
-      <State name="ConfigLoad: the read failed">
-        <Box>
-          <ConfigLoad view={null} err={LOAD_ERROR} />
-        </Box>
-      </State>
-    )
-  return (
-    <>
-      <State name="all values, opened">
-        <Box>
-          <ConfigBody view={view} opened />
-        </Box>
-      </State>
-      <State name="set in the file">
-        <Box>
-          <ConfigBody view={view} mode="set" opened />
-        </Box>
-      </State>
-    </>
-  )
-}
-
 // The newest `size` rows of a longer list, and the Show more M under them.
 const windowOf = <T,>(rows: T[], size: number) => rows.slice(0, size)
 const MoreOf = ({ rows, size }: { rows: unknown[]; size: number }) => (
@@ -309,7 +264,7 @@ function DeliveriesStates({ fixture }: { fixture: Fixture }) {
   )
 }
 
-// A delivery list in a ListDetail at wide and in the 430px panel: nothing picked, a row picked, its record gone.
+// A delivery list in a ListDetail in Bridge and in Lookout: nothing picked, a row picked, its record gone.
 function ListDetailStates({ fixture }: { fixture: Fixture }) {
   const rows = (pageDeliveries(fixture) ?? []).filter(d => d.source === 'delivery').slice(0, 4)
   const id = String(rows[0]?.id ?? 1)
@@ -344,7 +299,7 @@ function ListDetailStates({ fixture }: { fixture: Fixture }) {
     <>
       {[false, true].flatMap(panel =>
         states.map(([name, fixed]) => (
-          <State key={name + panel} name={`${panel ? '430px panel' : 'wide'} · ${name}`}>
+          <State key={name + panel} name={`${panel ? 'Lookout' : 'Bridge'} · ${name}`}>
             <PanelContext.Provider value={panel}>
               <div className={panel ? 'max-w-[430px]' : 'max-w-[72rem]'}>
                 <ListDetail detail={detail} fixed={fixed}>
@@ -559,7 +514,6 @@ function DeskOn({ name, b, pick }: { name: string; b: Board; pick?: string }) {
               critters={<Critters desk />}
               plans={<DeskPlans />}
               settings={<SettingsPreview />}
-              config={<ConfigPreview />}
               list={(page, desk) => <KitList page={page} desk={desk} />}
               keys={false}
               pick={pick}
@@ -1181,8 +1135,8 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
       )
     case 'ConfigModeToggle':
       return <ModeDemo />
-    case 'ConfigBody':
-      return <ConfigStates fixture={fixture} />
+    case 'SettingRows':
+      return <SettingStates fixture={fixture} />
     case 'AreaCritter':
       return b.areas.length ? (
         <div className="flex flex-wrap items-end gap-4">
@@ -1226,7 +1180,7 @@ function demo(name: string, fixture: Fixture, b: Board): ReactNode {
       const views: [string, string[]][] = [
         ['list', ['repositories', 'list']],
         ['one repo', ['repositories', 'list', ...repo.split('/')]],
-        ['config', ['app', 'config']],
+        ['settings', ['app', 'settings']],
         ['instructions', ['prompts', 'instructions']],
       ]
       return (

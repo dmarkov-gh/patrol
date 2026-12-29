@@ -52,9 +52,10 @@ describe('Palette Go group', () => {
     expect(items.every(i => i.querySelector('svg'))).toBe(true)
   })
 
-  it('opens the Settings page and lists no theme toggle', () => {
+  it('opens the Settings page, by the word config too, and lists no theme toggle', () => {
     open()
     expect(document.body.textContent).not.toContain('Theme')
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'config' } })
     fireEvent.click(screen.getByRole('option', { name: 'Settings' }))
     expect(window.location.hash).toBe('#/patrol/feature/app/settings')
   })

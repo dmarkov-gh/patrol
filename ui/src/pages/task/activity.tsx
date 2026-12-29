@@ -2,7 +2,7 @@ import clsx from 'clsx'
 import { Check, Eye, FileText } from 'lucide-react'
 import { useContext } from 'react'
 
-import { commentTask, deliveryFileUrl, sharedUrl } from '../../lib/api'
+import { commentTask, deliveryFileUrl, fileHref, sharedUrl } from '../../lib/api'
 import { Md } from '../../ui/chat'
 import { Fold } from '../../ui/fold'
 import { MemberHead } from '../../scene/critter'
@@ -15,6 +15,8 @@ import { Meta, RowFrame } from '../../rows/parts'
 import { Cmd } from '../../ui/cmd'
 import { Age, Tag } from '../../ui/marks'
 import { Composer } from '../../ui/composer'
+import { FileImg } from '../../ui/file-img'
+import { markShot } from '../../ui/shots'
 import { actorOf, familyOf } from './actors'
 import { chatLock } from './chat-open'
 import { TaskFixture } from './shared'
@@ -196,13 +198,21 @@ function Files({ taskKey, it }: { taskKey: string; it: Extract<Item, { kind: 'ta
     <div className="flex flex-wrap items-center gap-2 pt-1">
       {shown.map(({ url, name, image }) => {
         return image ? (
-          <a key={url} href={url} target="_blank" rel="noreferrer" title={name} className="relative z-10">
-            <img src={url} alt={name} className="h-20 max-w-40 rounded-md border border-line object-cover" />
+          <a
+            key={url}
+            ref={markShot({ kind: 'image', url, name })}
+            href={fileHref(url)}
+            target="_blank"
+            rel="noreferrer"
+            title={name}
+            className="relative z-10"
+          >
+            <FileImg src={url} alt={name} className="h-20 max-w-40 rounded-md border border-line object-cover" />
           </a>
         ) : (
           <a
             key={url}
-            href={url}
+            href={fileHref(url)}
             target="_blank"
             rel="noreferrer"
             className="relative z-10 inline-flex h-7 max-w-[16rem] items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-12 hover:bg-hover"

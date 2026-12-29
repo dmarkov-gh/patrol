@@ -26,6 +26,7 @@ type Section struct {
 	LocalGitTimeout     time.Duration `yaml:"local_git_timeout" doc:"how long one git call on the live local repo may run"`
 	FullOutputBytes     int           `yaml:"full_output_bytes" doc:"the bytes of a failed check's whole output that are saved"`
 	LocalPatchCap       int           `yaml:"local_patch_cap" doc:"the bytes of the local/ patch a review prompt carries"`
+	LayoutRules         []string      `yaml:"layout_rules" doc:"title, target, fade, row, separator: sent to the coder, not only noted"`
 }
 
 // DefaultSection is the section of a site that sets nothing.

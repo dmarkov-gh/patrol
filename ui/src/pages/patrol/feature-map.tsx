@@ -114,7 +114,7 @@ export function FeatureIcon({ f, className }: { f?: Named; className?: string })
   return <Glyph className={className} />
 }
 
-export type Crew = { lead?: string; expert?: string; team: string[] }
+type Crew = { lead?: string; expert?: string; team: string[] }
 
 // Who works in a feature: its lead and its expert, drawn apart, and the roles of its team, as the board names them.
 const featureCrew = (f: FeatureRow): Crew => ({ lead: f.lead, expert: f.expert, team: f.team ?? [] })
@@ -145,15 +145,20 @@ export function featureMembers(f: FeatureRow): { role: string; roles: FeatureRol
 
 export type Gate = { word: string; tone: Tone; tip: string }
 
+function offTip(f: FeatureRow) {
+  if (!f.new) return 'you turned it off'
+  return (f.off_by === f.name ? 'it' : f.off_by) + ' is new and waits to be turned on'
+}
+
 function liveGate(f: FeatureRow, checks: CheckRow[]): Gate {
-  if (f.off_by) return { word: 'off', tone: 'idle', tip: 'off: you turned it off, its jobs stop' }
+  if (f.off_by) return { word: 'off', tone: 'idle', tip: `off: ${offTip(f)}, its jobs stop` }
   if (f.live) return { word: 'live', tone: 'done', tip: 'live: its jobs run' }
   const word = downWord(f, checks)
   return { word, tone: 'fail', tip: word + ': its jobs stop' }
 }
 
 function readyGate(f: FeatureRow): Gate {
-  if (f.off_by) return { word: 'no work', tone: 'idle', tip: 'no work: you turned it off, it takes nothing new' }
+  if (f.off_by) return { word: 'no work', tone: 'idle', tip: `no work: ${offTip(f)}, it takes nothing new` }
   if (f.ready) return { word: 'ready', tone: 'done', tip: 'ready: takes new work' }
   if (f.asleep) return { word: 'asleep', tone: 'idle', tip: 'asleep: takes nothing new' }
   return { word: 'not ready', tone: 'fail', tip: 'not ready: takes nothing new' }
@@ -204,7 +209,7 @@ export function jobTone(j: Job): Tone {
 
 export const featureHref = (name: string) => href('patrol', 'feature', name)
 
-export function TeamFaces({ roles, size = 20 }: { roles: string[]; size?: number }) {
+function TeamFaces({ roles, size = 20 }: { roles: string[]; size?: number }) {
   return (
     <span className="flex items-center -space-x-1.5">
       {roles.map(r => {

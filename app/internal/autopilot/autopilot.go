@@ -2,6 +2,7 @@ package autopilot
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -447,7 +448,7 @@ func (a *Autopilot) catchUp(ctx context.Context, m *mrwatch.MR) (mrwatch.Event, 
 	}
 
 	// Unpushed local work: the MR head is behind HEAD.
-	if _, err := git(ctx, W, "merge-base", "--is-ancestor", or(m.FullSHA, m.SHA), "HEAD"); err == nil {
+	if _, err := git(ctx, W, "merge-base", "--is-ancestor", cmp.Or(m.FullSHA, m.SHA), "HEAD"); err == nil {
 		a.record(m, blk, prev.told && prev.sha == m.SHA)
 
 		return mrwatch.Event{}, false
@@ -742,7 +743,7 @@ func (a *Autopilot) ciFailed(ctx context.Context, m *mrwatch.MR) (note string, s
 func (a *Autopilot) describeJobs(ctx context.Context, m *mrwatch.MR, jobs []forge.Job) (names, logs []string) {
 	for i := range jobs {
 		j := &jobs[i]
-		name := j.Name + " [" + or(j.FailureReason, "failed") + "]"
+		name := j.Name + " [" + cmp.Or(j.FailureReason, "failed") + "]"
 
 		if i >= maxTraces {
 			names = append(names, name)
@@ -902,14 +903,6 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 }
 
 func must(s string, _ error) string {
-	return s
-}
-
-func or(s, def string) string {
-	if s == "" {
-		return def
-	}
-
 	return s
 }
 

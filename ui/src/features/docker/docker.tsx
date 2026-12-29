@@ -303,13 +303,20 @@ function UnitButton({ b, name }: { b: Units; name: string }) {
   )
 }
 
+// Why the unit's auto cannot be switched: it is not managed, or not read yet.
+export function autoOff(b: Units, name: string): string | undefined {
+  const u = unitOf(b, name)
+  if (u?.managed || u?.switch) return undefined
+  return b.power ? `Set ${SET_IN[name] ?? name} in config.yml` : 'No reading yet'
+}
+
 // A unit's auto keeps it as the work needs it; lit while on, inert with the unit not managed.
 export function AutoToggle({ b, name = DOCKER }: { b: Units; name?: string }) {
   const u = unitOf(b, name)
   const on = !!u?.on
   const managed = !!u?.managed
-  const live = managed || !!u?.switch
-  let title = b.power ? `Set ${SET_IN[name] ?? name} in config.yml` : 'No reading yet'
+  const why = autoOff(b, name)
+  let title = why
   if (u?.switch)
     title = on
       ? `${name} is on: patrol reads it with the profiles' tokens · click to turn off`
@@ -326,7 +333,7 @@ export function AutoToggle({ b, name = DOCKER }: { b: Units; name?: string }) {
       label={u?.switch ? 'switch' : 'auto'}
       tone={on ? 'accent' : undefined}
       outline={on}
-      inert={!live}
+      inert={!!why}
       title={title}
     />
   )

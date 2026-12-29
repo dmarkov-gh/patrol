@@ -1746,7 +1746,7 @@ func reviewedTwice(t *testing.T, a *app.App) {
 	t.Helper()
 
 	ctx := t.Context()
-	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
+	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
 
 	noErr(t, a.Tracker.PutGroom(ctx, 1, tracker.RoleLead, g))
 	noErr(t, a.Tracker.SetState(ctx, 1, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
@@ -1786,7 +1786,7 @@ func TestIssueDropDepRefusedInSession(t *testing.T) {
 	runIssue(t, a, "add", "dep")
 	runIssue(t, a, "add", "waiter")
 
-	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Deps: []int64{1},
+	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Deps: []int64{1},
 		Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}}}
 
 	noErr(t, a.Tracker.PutGroom(ctx, 2, tracker.RoleLead, g))
@@ -1902,6 +1902,7 @@ func TestAreaAsksPrintsApprovalWords(t *testing.T) { //nolint:paralleltest // ca
 
 		ask, err = runs.AddItemAsk(ctx, item, 0, &tracker.StepAsk{Text: title, Bind: "before:code"})
 		noErr(t, err)
+		noErr(t, runs.ArmBound(ctx, item, "before:code"))
 
 		return item, ask
 	}

@@ -76,7 +76,7 @@ const STATE_ICON: Record<string, LucideIcon> = {
 }
 
 // The state of an item as the database has it, `closed` for one its file closes, `not filed yet` for one without an issue.
-export function itemState(e: PlanEntry): { word: string; tone: Tone; icon: LucideIcon } {
+function itemState(e: PlanEntry): { word: string; tone: Tone; icon: LucideIcon } {
   if (e.state)
     return {
       word: e.state === 'asking' ? 'asks you' : e.state,

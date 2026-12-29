@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ChatLaunch, ChatLaunchPanel } from './chat-launch'
@@ -370,6 +370,89 @@ describe('ChatLaunch', () => {
     expect(screen.queryByText('Starts with')).toBeNull()
     rerender(<ChatLaunch cmd="chat" label="Chat" launch={launch} anchor open />)
     expect(screen.getByText('Starts with')).toBeTruthy()
+  })
+
+  describe('in Bridge', () => {
+    beforeEach(() => {
+      vi.stubGlobal('innerWidth', 1280)
+      return () => vi.unstubAllGlobals()
+    })
+    const press = (code: string) => fireEvent.keyDown(document.activeElement ?? document.body, { code, key: code })
+    const at = () => document.activeElement?.textContent
+
+    it('is worked by keyboard', async () => {
+      const view = (shown: boolean) => (
+        <>
+          <button type="button">Row</button>
+          <ChatLaunch
+            cmd="agent-chat"
+            args={{ name: 'c5' }}
+            label="Chat"
+            launch={launch}
+            resume
+            open={shown}
+            onOpenChange={toggled}
+          />
+        </>
+      )
+      const toggled = vi.fn((on: boolean) => rerender(view(on)))
+      const { rerender } = render(view(false))
+      const row = screen.getByRole('button', { name: 'Row' })
+      row.focus()
+      rerender(view(true))
+      await waitFor(() => expect(at()).toBe('Start'))
+      press('Escape')
+      await waitFor(() => expect(document.activeElement).toBe(row))
+      expect(screen.queryByRole('menu')).toBeNull()
+
+      rerender(view(true))
+      await waitFor(() => expect(at()).toBe('Start'))
+      press('ArrowLeft')
+      expect(at()).toBe('Cancel')
+      press('ArrowRight')
+      expect(at()).toBe('Start')
+      press('ArrowUp')
+      press('ArrowRight')
+      expect(checked('Effort')).toEqual(['xhigh'])
+      press('ArrowDown')
+      expect(at()).toBe('Start')
+      press('ArrowUp')
+      press('ArrowUp')
+      press('ArrowUp')
+      press('ArrowRight')
+      expect(checked('Conversation')).toEqual(['Fresh'])
+      await act(async () => void press('Enter'))
+      expect(runMock).toHaveBeenCalledWith('agent-chat', {
+        name: 'c5',
+        model: 'opus',
+        effort: 'xhigh',
+        session: 'new',
+      })
+    })
+
+    it('draws the panel in place with inline', () => {
+      const view = (inert: boolean) => (
+        <ChatLaunch
+          inline
+          cmd="chat"
+          label="Chat"
+          launch={launch}
+          browser="none"
+          modes={['', '/research']}
+          inert={inert}
+          title="patrol stopping"
+        />
+      )
+      const { rerender } = render(view(true))
+      const go = screen.getByRole('button', { name: 'Start Chat' })
+      expect(screen.getAllByRole('button')).toEqual([go])
+      expect(screen.queryByRole('radiogroup', { name: 'Mode' })).toBeNull()
+      expect([go.getAttribute('aria-disabled'), go.title]).toEqual(['true', 'patrol stopping'])
+      fireEvent.click(go)
+      expect(startChatMock).not.toHaveBeenCalled()
+      rerender(view(false))
+      expect(go.getAttribute('aria-disabled')).toBeNull()
+    })
   })
 })
 

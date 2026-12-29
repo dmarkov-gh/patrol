@@ -7,6 +7,8 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
 - app: the whole program, binary, loop and page; patrol: the app's own member, which owns jobs, acts on MR events and
   subscribes to events.
 - page: the app's UI; Board: a leader's page of its items in work as an expanded stepper; Dock: cmux's own word; panel: a block of a page for one subject.
+- live page: an issue's own page, served by vite from its worktree over demo data until its land or close, and a
+  Sketch's; preview: a page built from a worktree, which stops by itself. The app's running page is only "the page".
 - Lookout: the page's narrow layout, below 1280px wide and on a paired phone at any width; Bridge: its full layout, from
   1280px.
 - sidebar: the cmux sidebar (`cmux/patrol.js`) that starts the loop.
@@ -33,6 +35,9 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
   the reviewer's check is "the review step"; a part's step `team-review` reads "team review".
 - plan: an area agent's file `plans/<slug>.md` with a goal and numbered items, open, postponed or closed; plan item: one
   of them, filed as an issue or not filed yet; plan mark: the slug and item number on an issue's row and page.
+- expectation: the gain an issue promises, a Health figure with its value now, the value it should reach and the days
+  after land, which patrol reads at its due (`Expected gains`, `expected gain` on the page); outcome: met, not met,
+  worse or too little data.
 - Next item: a line of a task's Next checklist (`patrol task item`), never "item" alone.
 - leader: the steward, foreman or inspector; intake: a leader's switch for
   taking new work and for the next step of its items in work; hold: a task kept from new parts; route: a part's steps.
@@ -48,16 +53,21 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
   move and answered done, refused or with text (`patrol area asks|answer`); "ask" alone also names the planner's question
   (`task ask`) and an expert call (`patrol ask`). Decision ask: an agent ask with 2 to 4 options and the agent's pick,
   answered with an option, with text or refused; it approves nothing.
-- deputy: the script that has an ask's approvers judge it, answers it on their verdicts or by rule and retries a stalled
-  step once, within the level the user chose; it has a critter, a nick and a model but no role, and judges mockups itself
-  in its own run; trial: no level chosen, so it only records.
+- deputy: the script that has an ask's approvers judge it, answers it on their verdicts or by rule, within the level
+  the user chose; it has a critter, a nick and a model but no role, and judges lands,
+  mockups, capped rounds and stuck steps itself in its own run; off until a level is chosen.
+- short list: the paths whose change only the user lands, with no agent's verdict.
 - the deputy's rules (`Rules` on the page): the instructions of the target `issues.deputy`, which its approvers read
-  with every ask; told item: the deputy's record of what it did, would do or left to the user on one ask or step, with no
+  with every ask; told item: the deputy's record of what it did or left to the user on one ask or step, with no
   name on the page; take: the user keeping an ask from the deputy with `I’ll answer`. Retired: deferred check, standing
   decision.
 - summary: the deputy's report of what happened since the last one the user read, in patrol's facts and an `editor` run's
   words; `summarize` asks for one, `Read` marks it and the older ones read.
-- approver: the steward, guard, sage or deputy a rule names for an ask; verdict: an approver's typed answer on one ask, the change
+- recheck: guard's answer, for every 10 issues whose Land ask the deputy answered on a verdict, on whether each answer was
+  right and whether the change widened agents' rights; never "check".
+- finding class (`Classes` on the page): the findings of reviews, designs and checks with one rule, check or fault,
+  counted by the issues that met it in 14 days; supervisor answers one that repeats with an issue or why none.
+- approver: the steward or deputy a rule names for an ask; verdict: an approver's typed answer on one ask, the change
   or card version it judged with it, matched against the user's own answer.
 - crew: the block of sessions on a hero and the wide page, and a feature page's block of its lead, expert, step agents,
   seat agents and planner, each with its duty; one member stays a session.
@@ -91,7 +101,12 @@ One word per concept in prose, UI strings, help text and prompts; an id in backt
   user text.
 - devkube: a kind namespace a part's test step leases; the page says devkube.
 - Power: the wide widget of what patrol starts and stops itself.
-- switch: the user's on or off of any feature (`feature on|off`, "turned off"), never a failure; power's auto switch is "auto".
+- setting: what a feature is set by, a switch or a key of config.yml, on the page's Settings, never "Config" there. Its
+  signs: "set" or "by default", whether a value was chosen; "instantly" or "after reload", when a change acts;
+  `config.yml`, `patrol.db`, a `.run/` file or "browser", where it is kept. "empty": it has no value; "waits for reload":
+  the key is changed in the file and not yet in effect.
+- switch: the user's on or off of any feature (`feature on|off`, "turned off"), never a failure; also any setting kept
+  outside config.yml that the page changes (`Module.Switches`); power's auto switch is "auto".
 - held: a feature that is not live, and its jobs; the page says held, never offline.
 - tailnet entry, LAN entry: the two ways a phone opens the page, through `tailscale serve` and through patrol's own TLS
   port on the home network, which the user turns on in the LAN block.

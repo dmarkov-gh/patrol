@@ -17,10 +17,11 @@ const (
 	cmdIssueRetry = "issue-retry"
 	cmdIssueSkip  = "issue-skip"
 	cmdIssueLevel = "issue-level"
+	cmdIssueLive  = "issue-live"
 )
 
 // issueCommand runs `issue-stop|reset ID[ -- TEXT]`, `issue-retry ID STEP[ -- TEXT]`,
-// `issue-level ID LEVEL[ -- WHY]`, `issue-close ID -- REASON` and `issue-skip ID STEP -- REASON`.
+// `issue-level ID LEVEL[ -- WHY]`, `issue-live ID`, `issue-close ID -- REASON` and `issue-skip ID STEP -- REASON`.
 func (p *Patrol) issueCommand(ctx context.Context, cmd, arg string) error {
 	target, reason, _ := strings.Cut(arg, " -- ")
 	f := strings.Fields(target)
@@ -44,6 +45,8 @@ func (p *Patrol) issueCommand(ctx context.Context, cmd, arg string) error {
 		return p.runner.SkipIssueStep(ctx, id, rest, reason)
 	case cmdIssueLevel:
 		return p.runner.LevelIssue(ctx, id, tracker.AuthorUser, rest, reason)
+	case cmdIssueLive:
+		return p.runner.OpenLivePage(ctx, id)
 	}
 
 	return p.closeIssue(ctx, id, reason)

@@ -50,7 +50,7 @@ const carried = (until: number): Hours => {
   return (['1', '4', '8'] as const).find(h => Number(h) * 3600 >= left) ?? '8'
 }
 
-const seg = (picked: boolean) => clsx('h-8! flex-1 justify-center', segCls(picked))
+const seg = (picked: boolean) => clsx('h-8! flex-auto justify-center', segCls(picked))
 
 const selected = (on: boolean) => (on ? <span className="sr-only">selected</span> : undefined)
 

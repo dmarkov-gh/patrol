@@ -8,7 +8,9 @@ import { useHeldCommand } from './held'
 
 import type { AskOption } from '../api/area'
 
-const REPLY_MAX = 1000
+// team's `askMax`, in code points.
+const REPLY_MAX = 8000
+const TOO_LONG = `Over ${REPLY_MAX} characters · shorten the reply`
 
 const stop = (e: { stopPropagation: () => void }) => e.stopPropagation()
 
@@ -25,6 +27,9 @@ export function AskReply({ id, to, approval, options, pick }: AskReplyProps) {
   const hold = useAreaHold(id)
   const shown = hold.kept?.text ?? text
   const reply = shown.trim()
+  const length = [...reply].length
+  const over = length > REPLY_MAX
+  const tip = (title: string) => (over ? TOO_LONG : title)
   const post = (verdict: 'reply' | 'refused') =>
     hold.send('area-ask', { id, answer: verdict, text: reply }, { text }, 'ask-' + id)
   const choose = (option: string) =>
@@ -49,6 +54,8 @@ export function AskReply({ id, to, approval, options, pick }: AskReplyProps) {
               busy={hold.held}
               label={<span className="min-w-0 break-words">{o.label}</span>}
               cue={o.key === pick && <span className="flex-none text-meta text-mute">agent’s pick</span>}
+              title={over ? TOO_LONG : undefined}
+              inert={over}
               outline
               className="!h-auto min-h-7 max-w-full py-1 text-left !whitespace-normal"
             />
@@ -58,7 +65,8 @@ export function AskReply({ id, to, approval, options, pick }: AskReplyProps) {
             onPress={() => void post('refused')}
             busy={hold.held}
             label="Refuse"
-            title="The agent gets refused"
+            title={tip('The agent gets refused')}
+            inert={over}
             outline
           />
         </div>
@@ -66,7 +74,7 @@ export function AskReply({ id, to, approval, options, pick }: AskReplyProps) {
       <input
         value={shown}
         readOnly={hold.held}
-        maxLength={REPLY_MAX}
+        data-unsent={(!!reply && !hold.held) || undefined}
         onChange={e => setText(e.target.value)}
         onKeyDown={e => {
           if (e.key === 'Enter' && !e.repeat && reply)
@@ -79,6 +87,11 @@ export function AskReply({ id, to, approval, options, pick }: AskReplyProps) {
           !approval && 'flex-1',
         )}
       />
+      {length >= REPLY_MAX * 0.8 && (
+        <span className={clsx('flex-none text-meta tabular-nums', over ? 'text-fail' : 'text-mute')}>
+          {length} / {REPLY_MAX}
+        </span>
+      )}
       {approval ? (
         <div className="flex flex-wrap items-center gap-2">
           <Cmd
@@ -96,8 +109,8 @@ export function AskReply({ id, to, approval, options, pick }: AskReplyProps) {
               onPress={() => void post('reply')}
               busy={hold.held}
               label="Rework"
-              title={reply ? 'Rerun the covered step with your text' : 'Empty · type what to change'}
-              inert={!reply}
+              title={tip(reply ? 'Rerun the covered step with your text' : 'Empty · type what to change')}
+              inert={!reply || over}
               outline
             />
           </span>
@@ -106,9 +119,9 @@ export function AskReply({ id, to, approval, options, pick }: AskReplyProps) {
             onPress={() => void post('refused')}
             busy={hold.held}
             label="Wontfix"
-            title={reply ? 'Close the issue with your reason' : 'Empty · type why'}
+            title={tip(reply ? 'Close the issue with your reason' : 'Empty · type why')}
             tone="fail"
-            inert={!reply}
+            inert={!reply || over}
             outline
           />
         </div>
@@ -121,8 +134,8 @@ export function AskReply({ id, to, approval, options, pick }: AskReplyProps) {
             label="Send"
             icon={<Send className="size-3.5" />}
             size="md"
-            title={reply ? 'Send the reply to ' + to : 'Empty · type a reply'}
-            inert={!reply}
+            title={tip(reply ? 'Send the reply to ' + to : 'Empty · type a reply')}
+            inert={!reply || over}
           />
         </span>
       )}

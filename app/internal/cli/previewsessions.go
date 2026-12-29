@@ -12,9 +12,13 @@ import (
 // already open. closeAll closes the page of each.
 func openSessions(ctx context.Context, repl string, locked []string, n int, look lookNote) (repls []string, closeAll func(), err error) {
 	closeAll = func() {
+		var wg sync.WaitGroup
+
 		for _, r := range repls {
-			closePage(ctx, r)
+			wg.Go(func() { closePage(ctx, r) })
 		}
+
+		wg.Wait()
 	}
 
 	for i := 1; i <= max(n, 1); i++ {

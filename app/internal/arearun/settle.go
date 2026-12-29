@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,6 +38,19 @@ func RefusedText(run int64, errs []string) string {
 	b.WriteString("Fix and send again only what was refused: what patrol carried out, such as a filed #N, stays and is not sent again.")
 
 	return b.String()
+}
+
+// RefusedRun is the run a message of RefusedText names.
+func RefusedRun(body string) (run int64, ok bool) {
+	rest, ok := strings.CutPrefix(body, RefusedPrefix)
+	if !ok {
+		return 0, false
+	}
+
+	id, _, ok := strings.Cut(rest, ",")
+	run, err := strconv.ParseInt(id, 10, 64)
+
+	return run, ok && err == nil
 }
 
 func clock(unix int64) string { return time.Unix(unix, 0).Format("15:04") }

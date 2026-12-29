@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"patrol/internal/confine"
 	"patrol/internal/journal"
 	"patrol/internal/leader"
 	"patrol/internal/nodemodules"
@@ -36,7 +37,11 @@ func newHost(t *testing.T, root string) *Host {
 		t.Fatal(err)
 	}
 
-	return New(p, db, nil)
+	s := New(p, db, nil)
+	// The fake binaries write outside the lane.
+	s.wrap = func(*exec.Cmd, *confine.Run) error { return nil }
+
+	return s
 }
 
 func TestDebriefs(t *testing.T) {
@@ -295,7 +300,7 @@ func TestNpmBundleUsesHostCaches(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("npm_config_cache", "/shared/npm")
 
-	_, err := npmBundle(ctx, ui, nil)
+	_, err := New(nil, nil, nil).npmBundle(ctx, ui, nil)
 	noErr(t, err)
 
 	data, err := os.ReadFile(log)
@@ -783,6 +788,8 @@ func TestRemoveLaneFiles(t *testing.T) {
 	work := t.TempDir()
 	touch(t, laneLog(work, "i1"))
 	touch(t, laneLock(work, "i1"))
+	touch(t, liveLog(work, "i1"))
+	touch(t, liveLock(work, "i1"))
 	touch(t, laneLog(work, "i2"))
 
 	for range 2 {
@@ -791,8 +798,8 @@ func TestRemoveLaneFiles(t *testing.T) {
 		}
 	}
 
-	if exists(laneLog(work, "i1")) || exists(laneLock(work, "i1")) {
-		t.Error("the lane's log and lock stayed")
+	if slices.ContainsFunc(laneFiles(work, "i1"), exists) {
+		t.Error("the lane's logs and locks stayed")
 	}
 
 	if !exists(laneLog(work, "i2")) {
@@ -820,14 +827,16 @@ func TestSweepLaneFilesKeepsLiveLanes(t *testing.T) {
 
 	keep := []string{laneLog(work, "i1"), laneLock(work, "i1"), previewLock(work), besideLock(work),
 		filepath.Join(dir, "preview-beside.log"), filepath.Join(dir, "preview-beside.commit"), lanePorts(work),
-		filepath.Join(dir, "main"), filepath.Join(dir, "main.lock"), laneLog(work, "i4"), laneLock(work, "i4")}
-	gone := []string{laneLog(work, "i2"), laneLock(work, "i2"), laneLog(work, "i3")}
+		filepath.Join(dir, "main"), filepath.Join(dir, "main.lock"), laneLog(work, "i4"), laneLock(work, "i4"),
+		liveLog(work, "i1"), liveLock(work, "i1"), liveLog(work, "i5"), liveLock(work, "i5")}
+	gone := []string{laneLog(work, "i2"), laneLock(work, "i2"), liveLock(work, "i2"), laneLog(work, "i3"), liveLog(work, "i3")}
 
 	for _, f := range append(slices.Clone(keep), gone...) {
 		touch(t, f)
 	}
 
 	holdFlock(t, laneLock(work, "i4"))
+	holdFlock(t, liveLock(work, "i5"))
 
 	n, err := SweepLaneFiles(t.Context(), work)
 	if err != nil {
@@ -859,12 +868,12 @@ func TestOrphanLaneFiles(t *testing.T) {
 	addLaneWorktree(t, work, "i1")
 
 	for _, f := range []string{laneLog(work, "i1"), laneLock(work, "i1"), filepath.Join(dir, "preview-beside.log"),
-		laneLog(work, "i2"), laneLock(work, "i2"), laneLog(work, "i3")} {
+		laneLog(work, "i2"), laneLock(work, "i2"), laneLog(work, "i3"), liveLog(work, "i6"), liveLock(work, "i7")} {
 		touch(t, f)
 	}
 
 	got := OrphanLaneFiles(work)
-	want := []string{laneLog(work, "i2"), laneLock(work, "i2"), laneLog(work, "i3")}
+	want := []string{laneLog(work, "i2"), laneLock(work, "i2"), laneLog(work, "i3"), liveLog(work, "i6"), liveLock(work, "i7")}
 
 	if !slices.Equal(got, want) {
 		t.Fatalf("listed %v, want %v: the lock and log of lanes without a worktree dir", got, want)
@@ -939,20 +948,20 @@ func devFixture(t *testing.T, serve bool) (s *Host, state string) {
 	return s, state
 }
 
-func TestLiveLanePage(t *testing.T) {
+func TestRunningLanePage(t *testing.T) {
 	t.Parallel()
 
 	s := newHost(t, t.TempDir())
 	s.SetPages("page", "dev", func(addr string, n int) string { return addr + "+" + strconv.Itoa(n) })
 
-	if got := s.LiveLanePage("i1"); got != "" {
+	if got := s.RunningLanePage("i1"); got != "" {
 		t.Fatalf("no lock: %q, want none", got)
 	}
 
 	_, release, err := tryHold(laneLock(s.paths.Work, "i1"), "i1")
 	noErr(t, err)
 
-	if got := s.LiveLanePage("i1"); got != "http://page+4/patrol" {
+	if got := s.RunningLanePage("i1"); got != "http://page+4/patrol" {
 		t.Errorf("lane lock held: %q, want the lane's own port", got)
 	}
 
@@ -963,11 +972,11 @@ func TestLiveLanePage(t *testing.T) {
 
 	defer release()
 
-	if got := s.LiveLanePage("i1"); got != "" {
+	if got := s.RunningLanePage("i1"); got != "" {
 		t.Errorf("dev slot of another lane: %q, want none", got)
 	}
 
-	if got := s.LiveLanePage("i2"); got != devURL("dev") {
+	if got := s.RunningLanePage("i2"); got != devURL("dev") {
 		t.Errorf("dev slot held: %q, want %q", got, devURL("dev"))
 	}
 }

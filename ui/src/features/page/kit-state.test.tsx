@@ -176,18 +176,6 @@ describe('Kit modes', () => {
 })
 
 describe('Kit empty and loading fixtures', () => {
-  it('draws the config block’s loading and empty states', () => {
-    at('?fixture=loading')
-    const first = render(<Kit {...ROWS} />)
-    expect(first.container.querySelector('[data-kit-item="ConfigGroup"]')?.textContent).toContain('Loading…')
-    first.unmount()
-    at('?fixture=empty')
-    const { container } = render(<Kit {...ROWS} />)
-    expect(container.querySelector('[data-kit-item="ConfigGroup"]')?.textContent).toContain(
-      'Nothing is set in the file.',
-    )
-  })
-
   it('draws the timeline’s spinner and empty state', () => {
     at('?fixture=loading&item=Timeline')
     const first = render(<Kit {...BLOCKS} />)

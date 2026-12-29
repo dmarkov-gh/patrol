@@ -17,7 +17,16 @@ import { DevkubeStatusLine } from '../../rows/status-line'
 import { Cmd } from '../../ui/cmd'
 import { Section } from '../../ui/section'
 import { Pane } from '../../ui/widget'
-import { partLabel, partStepLabel, partTo, partTone, repoName, rolloutAcceptable, stepLabel } from './part-route'
+import {
+  partLabel,
+  partOpen,
+  partStepLabel,
+  partTo,
+  partTone,
+  repoName,
+  rolloutAcceptable,
+  stepLabel,
+} from './part-route'
 import { TreeLine, WorkerCritter, workerOf, type Repo } from './repos'
 import { RolloutAsk } from './rollout-ask'
 import { treesOf, type Sessions } from './shared'
@@ -265,7 +274,13 @@ export function TaskChains({
 }) {
   const b = useBoard()
   const opensWide = useOpensWide()
-  const all = chainsOf(b, t, taskKey, detail, part ? [part] : parts)
+  // The task record lags the board: a part the board has closed takes its state from there.
+  const live = b?.tasks.find(x => x.key === taskKey)?.parts
+  const fresh = (part ? [part] : parts).map(p => {
+    const now = live?.find(x => x.id === p.id)
+    return now && !partOpen(now) ? { ...p, state: now.state, route: now.route } : p
+  })
+  const all = chainsOf(b, t, taskKey, detail, fresh)
   const shown = all.length > 0
   useEffect(() => {
     if (land && shown) return flashTo('t-chains')

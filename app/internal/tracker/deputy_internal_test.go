@@ -77,134 +77,9 @@ func stallTold(item int64) *DeputyTold {
 	return &DeputyTold{Key: "stall", Mode: ToldAct, Act: ToldRetry, Outcome: ToldDid, Pick: StepChecks, Item: item}
 }
 
-func TestRetryDeputyRefused(t *testing.T) {
-	t.Parallel()
-
-	type setup func(t *testing.T, s *Store, item int64)
-
-	at := func(level int, next setup) setup {
-		return func(t *testing.T, s *Store, item int64) {
-			t.Helper()
-			noErr(t, s.SetDeputyLevel(t.Context(), level))
-
-			if next != nil {
-				next(t, s, item)
-			}
-		}
-	}
-
-	cases := map[string]struct {
-		setup setup
-		want  error
-	}{
-		"no level": {func(*testing.T, *Store, int64) {}, ErrDeputy},
-		"off":      {at(0, nil), ErrDeputy},
-		"an open step": {at(1, func(t *testing.T, s *Store, item int64) {
-			t.Helper()
-			startWatched(t, s, item, StepCode)
-		}), ErrState},
-		"out of work": {at(1, func(t *testing.T, s *Store, item int64) {
-			t.Helper()
-			noErr(t, s.SetState(t.Context(), item, RolePatrol, StateWontfix, Waiting{}))
-		}), ErrState},
-	}
-
-	cases["a user comment"] = struct {
-		setup setup
-		want  error
-	}{at(1, func(t *testing.T, s *Store, item int64) {
-		t.Helper()
-		userComment(t, s, item)
-	}), ErrDeputyHeld}
-
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			s := newStore(t)
-			item := watchWorking(t, s, "stalls")
-			c.setup(t, s, item)
-
-			if told, err := s.RetryDeputy(t.Context(), StepChecks, stallTold(item)); told || !errors.Is(err, c.want) {
-				t.Errorf("retry: %t, %v, want %v", told, err, c.want)
-			}
-
-			if n := toldRows(t, s); n != 0 {
-				t.Errorf("%d told rows after the refusal", n)
-			}
-		})
-	}
-}
-
-func TestRetryDeputy(t *testing.T) {
-	t.Parallel()
-
-	s, ctx := newStore(t), t.Context()
-	item := watchWorking(t, s, "stalls")
-	failed := func(x *Extra) { x.GateReplay = &GateReplay{Error: "no build"} }
-	replay := func() *GateReplay {
-		t.Helper()
-
-		i, err := s.Get(ctx, item)
-		noErr(t, err)
-
-		return i.Extra.GateReplay
-	}
-
-	noErr(t, s.SetDeputyLevel(ctx, 1))
-	noErr(t, s.Retry(ctx, item, AuthorUser, StepCode, "", 0))
-	noErr(t, s.SetExtra(ctx, item, RolePatrol, failed))
-
-	type retried struct {
-		step                         string
-		after, seq, others, othersAt int64
-	}
-
-	reads := func() (r retried) {
-		t.Helper()
-
-		var err error
-
-		r.step, r.after, r.seq, err = s.Retried(ctx, item)
-		noErr(t, err)
-		r.others, err = s.RetriedByOthers(ctx, item)
-		noErr(t, err)
-		r.othersAt, err = s.RetriedByOthersAfter(ctx, item)
-		noErr(t, err)
-
-		return r
-	}
-	before := reads()
-
-	if told, err := s.RetryDeputy(ctx, StepChecks, stallTold(item)); err != nil || !told || replay() != nil {
-		t.Fatalf("retry: %t, %v, replay %+v", told, err, replay())
-	}
-
-	if after := reads(); after != before {
-		t.Errorf("the flow reads %+v after the retry, %+v before", after, before)
-	}
-
-	if at, err := s.DeputyRetried(ctx, item); err != nil || at == 0 {
-		t.Errorf("last retry at %d, %v", at, err)
-	}
-
-	events, err := journal.List(ctx, s.db, &journal.Query{Kinds: []string{EventDeputyTold}})
-	noErr(t, err)
-
-	if len(events) != 1 || events[0].Actor != AuthorDeputy || events[0].Item != item {
-		t.Errorf("events %+v, want one of the deputy on #%d", events, item)
-	}
-
-	noErr(t, s.SetExtra(ctx, item, RolePatrol, failed))
-
-	if told, rerr := s.RetryDeputy(ctx, StepChecks, stallTold(item)); rerr != nil || told || replay() == nil || toldRows(t, s) != 1 {
-		t.Errorf("the same key again: %t, %v, replay %+v, %d rows", told, rerr, replay(), toldRows(t, s))
-	}
-}
-
 // verdictOf is an unopened row of the approver on the ask.
 func verdictOf(item, ask int64, approver string) DeputyVerdict {
-	return DeputyVerdict{Item: item, Ask: ask, Approver: approver, Level: 2, Mode: ToldTrial, Tree: "t1", Card: 3,
+	return DeputyVerdict{Item: item, Ask: ask, Approver: approver, Level: 2, Mode: ToldAct, Tree: "t1", Card: 3,
 		Offers: []DeputyOffer{{Key: "a", Action: ActLand}}}
 }
 
@@ -511,6 +386,10 @@ func TestDeputyStateSurvivesReopen(t *testing.T) {
 
 	if ok, terr := s.Told(ctx, told.Key); terr != nil || !ok {
 		t.Errorf("the told key: %t, %v", ok, terr)
+	}
+
+	if rows, rerr := s.DeputyToldRows(ctx, 9); rerr != nil || len(rows) != 1 || rows[0].Act != ToldRetry {
+		t.Errorf("the old retry record: %+v, %v", rows, rerr)
 	}
 
 	if ok, terr := s.Tell(ctx, told); terr != nil || ok || toldRows(t, s) != 2 {

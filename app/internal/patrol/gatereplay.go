@@ -11,8 +11,11 @@ import (
 	"time"
 
 	"patrol/internal/config"
+	"patrol/internal/confine"
 	"patrol/internal/gate"
 	"patrol/internal/proc"
+	"patrol/internal/remote"
+	"patrol/internal/sandboxset"
 	"patrol/internal/tracker"
 )
 
@@ -42,7 +45,7 @@ func (p *Patrol) gateReplay(ctx context.Context, worktree string, changed []stri
 		settings = filepath.Join(worktree, gateSettingsPath)
 	}
 
-	r, err := p.gateCompare(ctx, worktree, judged, settings)
+	r, err := p.gateCompare(ctx, worktree, judged, settings, &res)
 	if err != nil {
 		return failedReplay(&res, err)
 	}
@@ -72,8 +75,11 @@ func endedBy(ctx context.Context, err error) error {
 	return err
 }
 
-// gateCompare builds the worktree's patrol beside root's bin/patrol, so both take root as theirs, and compares their verdicts.
-func (p *Patrol) gateCompare(ctx context.Context, worktree string, calls []gate.Call, settings string) (gate.ReplayResult, error) {
+// gateCompare builds the worktree's patrol beside root's bin/patrol, so both take root as theirs, sets res's changed
+// defaults with it and compares their verdicts.
+func (p *Patrol) gateCompare(ctx context.Context, worktree string, calls []gate.Call, settings string,
+	res *tracker.GateReplay,
+) (gate.ReplayResult, error) {
 	binDir := filepath.Join(p.paths.Root, "bin")
 	sweepJudgeBins(binDir, time.Now())
 
@@ -99,17 +105,29 @@ func (p *Patrol) gateCompare(ctx context.Context, worktree string, calls []gate.
 		return gate.ReplayResult{}, fmt.Errorf("gate replay: the worktree's build: %w", endedBy(bctx, err))
 	}
 
+	box, err := p.readBox()
+	if err != nil {
+		return gate.ReplayResult{}, fmt.Errorf("gate replay: %w", err)
+	}
+
+	if err = p.compareDefaults(ctx, worktree, cand, config.Worktree(box), res); err != nil {
+		return gate.ReplayResult{}, fmt.Errorf("gate replay: the defaults: %w", err)
+	}
+
 	judge := p.gateJudge
 	if judge == nil {
 		judge = p.judgeWith
 	}
 
-	was, err := judge(ctx, filepath.Join(binDir, "patrol"), calls, "")
+	was, err := judge(ctx, filepath.Join(binDir, "patrol"), config.Own(), calls, "")
 	if err != nil {
 		return gate.ReplayResult{}, fmt.Errorf("gate replay: the running build: %w", err)
 	}
 
-	now, err := judge(ctx, cand, calls, settings)
+	// The gate refuses the LAN entry by the name in its public certificate.
+	leaf := remote.LANLeaf(filepath.Join(p.paths.Root, sandboxset.TasksDir, "remote-lan"))
+
+	now, err := judge(ctx, cand, config.Worktree(box, leaf), calls, settings)
 	if err != nil {
 		return gate.ReplayResult{}, fmt.Errorf("gate replay: the worktree's build: %w", err)
 	}
@@ -120,6 +138,16 @@ func (p *Patrol) gateCompare(ctx context.Context, worktree string, calls []gate.
 	}
 
 	return r, nil
+}
+
+// readBox is what a build of worktree code may not read.
+func (p *Patrol) readBox() (*confine.Box, error) {
+	var dirs []string
+	if p.sessions != nil {
+		dirs = p.sessions.ConfigDirs()
+	}
+
+	return sandboxset.Box(p.paths.Root, dirs)
 }
 
 // sweepJudgeBins removes the candidates a reload or kill left in binDir, those older than a whole replay may run.
@@ -133,7 +161,8 @@ func sweepJudgeBins(binDir string, now time.Time) {
 }
 
 // judgeWith runs `audit judge` of bin on calls from root, outside any session.
-func (p *Patrol) judgeWith(ctx context.Context, bin string, calls []gate.Call, settings string) ([]gate.Verdict, error) {
+func (p *Patrol) judgeWith(ctx context.Context, bin string, from config.Origin, calls []gate.Call, settings string,
+) ([]gate.Verdict, error) {
 	in, err := json.Marshal(calls)
 	if err != nil {
 		return nil, fmt.Errorf("audit judge: %w", err)
@@ -147,7 +176,7 @@ func (p *Patrol) judgeWith(ctx context.Context, bin string, calls []gate.Call, s
 		args = append(args, "--settings", settings)
 	}
 
-	out, err := config.RunBuild(jctx, bin, p.paths.Root, in, args...)
+	out, err := config.RunBuild(jctx, bin, p.paths.Root, from, in, args...)
 	if err != nil {
 		return nil, fmt.Errorf("audit judge: %w", endedBy(jctx, err))
 	}

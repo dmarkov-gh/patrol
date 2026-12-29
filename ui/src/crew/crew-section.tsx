@@ -166,11 +166,12 @@ export function stopOf(s: SessionRow, rollouts: RolloutRow[]): Stop | undefined 
   return { cmd: 'session-stop', args: { name: s.name }, title: 'Stop ' + s.name, confirm }
 }
 
-export function StopBtn({ stop, className }: { stop: Stop; className?: string }) {
+export function StopBtn({ stop, className, cue }: { stop: Stop; className?: string; cue?: ReactNode }) {
   return (
     <Cmd
       {...stop}
       icon={<Square className="size-3 fill-current" />}
+      cue={cue}
       title={stop.title}
       confirm={stop.confirm}
       className={clsx('justify-center', className)}

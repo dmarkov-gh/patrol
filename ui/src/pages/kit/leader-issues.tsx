@@ -133,7 +133,7 @@ function decidedIssue(working: IssueRow): IssueRow {
 function DecidedStates({ issue }: { issue: IssueRow }) {
   return (
     <>
-      <State name="stored decision: the hero in the panel">
+      <State name="stored decision: the hero in Lookout">
         <PanelContext.Provider value>
           <KitIssueCard issue={issue} />
         </PanelContext.Provider>

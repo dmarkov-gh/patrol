@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"patrol/internal/textcut"
 )
 
 const (
@@ -574,7 +576,7 @@ func (c *shellScan) uses(blocks []toolBlock) {
 				desc = shellDesc
 			}
 
-			c.pending[bl.ID] = pendingUse{desc, firstLine(bl.Input.Command), c.off}
+			c.pending[bl.ID] = pendingUse{desc, textcut.Cut(textcut.FirstLine(bl.Input.Command), cmdRunes), c.off}
 		}
 	}
 }
@@ -606,14 +608,4 @@ func (c *shellScan) started(rec *toolRecord, blocks []toolBlock) {
 
 		c.starts = append(c.starts, shellStart{id: res.ID, desc: desc, cmd: cmd, at: at})
 	}
-}
-
-// firstLine is the first line of s, cut to cmdRunes runes.
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	if r := []rune(line); len(r) > cmdRunes {
-		return string(r[:cmdRunes])
-	}
-
-	return line
 }

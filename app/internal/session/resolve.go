@@ -144,7 +144,7 @@ func LaunchMCP(root string, spec *LaunchSpec) ([]string, error) {
 	}
 
 	if spec.Browser != "" {
-		set["browser"] = browserServer(spec.Browser, spec.BrowserWorkspace, spec.BrowserDir)
+		set["browser"] = browserServer(root, spec.Browser, spec.BrowserWorkspace, spec.BrowserDir)
 	}
 
 	if len(set) == 0 {

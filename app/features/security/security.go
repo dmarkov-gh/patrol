@@ -127,6 +127,11 @@ func (s *Security) apply(ctx context.Context, arg string) error {
 
 	s.h.Push()
 
+	if pr.Consented() {
+		return s.h.TellOwner(ctx, pr, fmt.Sprintf("The user agreed to proposal %s: %q is not written yet, as the installed "+
+			"build does not take it; the next reload or start writes it.", f[0], pr.Display()))
+	}
+
 	checked := s.h.CheckConfigFile(ctx)
 
 	text := fmt.Sprintf("The user applied proposal %s: %q", f[0], pr.Display())

@@ -60,6 +60,7 @@ export interface StoredAsk {
   shots?: number /* int */;
   options?: AskOption[];
   pick?: string;
+  held?: boolean;
 }
 
 //////////
@@ -119,6 +120,8 @@ export interface Output {
   settings?: SettingAdvice[];
   triage?: unknown /* tracker.Triaged */[];
   levels?: unknown /* tracker.Leveled */[];
+  deputy_rechecked?: unknown /* tracker.Rechecked */[];
+  finding_classes?: unknown /* tracker.ClassAnswer */[];
 }
 export interface DeepRequest {
   agent: string;
@@ -188,6 +191,7 @@ export interface Issue {
   level?: string;
   approve?: string[];
   refusals?: number /* int64 */[];
+  expect?: unknown /* tracker.Expect */;
 }
 export interface Instruction {
   target: string;

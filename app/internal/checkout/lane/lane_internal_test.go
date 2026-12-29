@@ -1285,7 +1285,7 @@ func fmtLane(t *testing.T) string {
 	repo, lane := lanetest.Repo(t)
 	lanetest.Commit(t, repo, "app", map[string]string{
 		"app/go.mod": "module patrol\n",
-		"app/.golangci.yml": "version: \"2\"\nformatters:\n  enable: [gci, gofmt, goimports]\n  settings:\n" +
+		"app/.golangci.yml": "version: \"2\"\nformatters:\n  enable: [gci, gofmt]\n  settings:\n" +
 			"    gci:\n      sections: [standard, default, localmodule]\n",
 		"app/old.go":  fmtMessy,
 		"app/gone.go": fmtMessy,

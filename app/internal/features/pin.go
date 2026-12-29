@@ -11,6 +11,7 @@ import (
 
 	"patrol/internal/dispatch"
 	"patrol/internal/icon"
+	"patrol/internal/textcut"
 )
 
 // The board keys of the pins and of the pin catalog.
@@ -163,7 +164,7 @@ type (
 // Entry is the body's sidebar entry: the tone, the Head's title (else name) and the first count, mark or line off the Peek.
 // With Sidebar words they replace the title and a line is dropped. ok is false with none of the four.
 func (b PinBody) Entry(name string) (PinEntry, bool) { //nolint:gocritic // a Build's value, as PinPart's chain
-	e := PinEntry{Tone: cleanTone(b.Tone), Text: firstLine(cmp.Or(b.Head.Title, name))}
+	e := PinEntry{Tone: cleanTone(b.Tone), Text: textcut.FirstLine(cmp.Or(b.Head.Title, name))}
 
 	var own PinSidebar
 	if b.Sidebar != nil {
@@ -172,7 +173,7 @@ func (b PinBody) Entry(name string) (PinEntry, bool) { //nolint:gocritic // a Bu
 
 	words := own != PinSidebar{}
 	if words {
-		e.Text, e.Sub = cmp.Or(firstLine(own.Text), e.Text), firstLine(own.Sub)
+		e.Text, e.Sub = cmp.Or(textcut.FirstLine(own.Text), e.Text), textcut.FirstLine(own.Sub)
 	}
 
 	for i := range b.Parts {

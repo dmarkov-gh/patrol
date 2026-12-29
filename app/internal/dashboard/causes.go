@@ -9,6 +9,7 @@ import (
 	"patrol/internal/diskuse"
 	"patrol/internal/dispatch"
 	"patrol/internal/features"
+	"patrol/internal/textcut"
 	"patrol/internal/web"
 )
 
@@ -164,7 +165,7 @@ func checkCauses(b *Board, jobs []web.Job, claimed map[string]bool) []web.Cause 
 func checkCause(b *Board, jobs []web.Job, check *web.CheckRow, claimed map[string]bool) web.Cause {
 	name := check.Name
 	c := web.Cause{Kind: causeCheck, Feature: checkFeature(b.man, name), What: causeCheck + " " + name,
-		Why: cmp.Or(firstLine(check.Output), check.State, "down"), Since: check.Since, Fix: web.CauseFix{Kind: fixCheck, Name: name}}
+		Why: cmp.Or(textcut.FirstLine(check.Output), check.State, "down"), Since: check.Since, Fix: web.CauseFix{Kind: fixCheck, Name: name}}
 	c.Verdict = checkVerdict(&c, check.Type)
 	held := map[string]bool{}
 
@@ -178,13 +179,13 @@ func checkCause(b *Board, jobs []web.Job, check *web.CheckRow, claimed map[strin
 	for i := range jobs {
 		if j := &jobs[i]; j.Net && held[j.Feature] && (j.State == jobError || j.State == jobOverdue || j.State == stateHeld) {
 			claimed[causeJob+":"+j.Name] = true
-			c.Items = append(c.Items, web.CauseItem{Kind: causeJob, Name: j.Name, Why: firstLine(j.Error)})
+			c.Items = append(c.Items, web.CauseItem{Kind: causeJob, Name: j.Name, Why: textcut.FirstLine(j.Error)})
 		}
 	}
 
 	if p := b.Problems[checkPrefix+name]; p != nil {
 		claimed[checkPrefix+name] = true
-		c.Items = append(c.Items, web.CauseItem{Kind: causeProblem, Name: checkPrefix + name, Why: firstLine(p.Text)})
+		c.Items = append(c.Items, web.CauseItem{Kind: causeProblem, Name: checkPrefix + name, Why: textcut.FirstLine(p.Text)})
 	}
 
 	return c
@@ -306,7 +307,7 @@ func problemCauses(b *Board, claimed map[string]bool) []keyedCause {
 		fix := playbookFix(b.playbook, p.Text)
 
 		out = append(out, keyedCause{key: k, cause: web.Cause{ID: k, Kind: causeProblem, Feature: problemFeature(b, k, fix), What: k,
-			Why: firstLine(p.Text), Since: p.At, Fix: fix, Journal: k}})
+			Why: textcut.FirstLine(p.Text), Since: p.At, Fix: fix, Journal: k}})
 	}
 
 	return out
@@ -333,13 +334,13 @@ func failureCauses(b *Board, jobs []web.Job, claimed map[string]bool) []keyedCau
 	if b.PublishError != "" {
 		out = append(out, keyedCause{key: causePublish,
 			cause: web.Cause{Kind: causePublish, Feature: cmp.Or(b.man.OwnerOfJob(causePublish), errorsFeature(b.man)), What: causePublish,
-				Why: firstLine(b.PublishError), Fix: none, Journal: causePublish}})
+				Why: textcut.FirstLine(b.PublishError), Fix: none, Journal: causePublish}})
 	}
 
 	for _, k := range sortedKeys(b.Actions) {
 		if a := b.Actions[k]; a.State == ActionFailed && !a.Refused && b.Problems["command:"+k] == nil {
 			out = append(out, keyedCause{key: causeAction + ":" + k, cause: web.Cause{Kind: causeAction, Feature: errorsFeature(b.man),
-				What: a.Cmd + " " + k, Why: cmp.Or(firstLine(a.Error), ActionFailed), Since: a.At, Fix: none,
+				What: a.Cmd + " " + k, Why: cmp.Or(textcut.FirstLine(a.Error), ActionFailed), Since: a.At, Fix: none,
 				Journal: causeAction + ":" + k}})
 		}
 	}
@@ -347,7 +348,7 @@ func failureCauses(b *Board, jobs []web.Job, claimed map[string]bool) []keyedCau
 	for i := range jobs {
 		if j := &jobs[i]; jobFailing(b, j) && !claimed[causeJob+":"+j.Name] {
 			out = append(out, keyedCause{key: causeJob + ":" + j.Name,
-				cause: web.Cause{Kind: causeJob, Feature: cmp.Or(j.Feature, errorsFeature(b.man)), What: j.Label, Why: firstLine(j.Error),
+				cause: web.Cause{Kind: causeJob, Feature: cmp.Or(j.Feature, errorsFeature(b.man)), What: j.Label, Why: textcut.FirstLine(j.Error),
 					Since: j.Ran, Fix: refreshFix(j), Journal: causeJob + ":" + j.Name, Verdict: jobVerdict(j)}})
 		}
 	}
@@ -390,10 +391,4 @@ func causeLine(c *web.Cause) string {
 	}
 
 	return c.What + ": " + c.Why
-}
-
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-
-	return strings.TrimSpace(line)
 }

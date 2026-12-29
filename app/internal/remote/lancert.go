@@ -210,9 +210,12 @@ func LANRead(dir string) (*LANCert, error) {
 		CA: ca.Raw, TLS: pair}, nil
 }
 
+// LANLeaf is the public certificate of dir, the one file LANName reads.
+func LANLeaf(dir string) string { return filepath.Join(dir, lanLeafFile) }
+
 // LANName is the one DNS name of the leaf of dir, read without its key: ErrNoLANCert when there is no leaf.
 func LANName(dir string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, lanLeafFile))
+	data, err := os.ReadFile(LANLeaf(dir))
 
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

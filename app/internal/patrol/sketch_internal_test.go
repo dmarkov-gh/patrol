@@ -28,7 +28,7 @@ func mockupAsk(t *testing.T, p *Patrol, lane bool) int64 {
 	id, err := p.tracker.File(ctx, &tracker.NewItem{Category: tracker.CategoryFriction, Origin: tracker.OriginUser, Title: "Hero"})
 	noErr(t, err)
 
-	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "ui/a.tsx", Change: "edit"}}}
+	g := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "ui/a.tsx", Change: "edit"}}}
 	noErr(t, p.tracker.PutGroom(ctx, id, tracker.RoleLead, g))
 
 	if lane {

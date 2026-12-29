@@ -158,7 +158,7 @@ func carriedLand(tb testing.TB, r *Runner, id int64) {
 	steps, err := r.t.Steps(ctx, id, 0)
 	noErr(tb, err)
 
-	ask, err := r.t.AskUser(ctx, &tracker.Ask{Item: id, Step: steps[0].ID, Question: "Land?",
+	ask, err := r.t.AskUser(ctx, &tracker.Ask{Item: id, Step: steps[0].ID, Question: "Land?", Land: []byte("{}"),
 		Options: []tracker.Option{{Key: "Land", Label: "Land", Action: tracker.ActLand}}})
 	noErr(tb, err)
 

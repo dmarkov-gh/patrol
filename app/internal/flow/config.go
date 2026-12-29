@@ -22,7 +22,7 @@ type (
 		SentBack      int `yaml:"sent_back"      doc:"lead send-backs before the steward is told"`
 		RoundsSteward int `yaml:"rounds_steward" doc:"review/design rounds with blocker or should since user's answer before steward is told"`
 		RoundsUser    int `yaml:"rounds_user"    doc:"review/design rounds with blocker or should since user's answer before user is asked"`
-		ShouldRounds  int `yaml:"should_rounds"  doc:"review rounds with only shoulds that send an issue back to the coder"`
+		ShouldRounds  int `yaml:"should_rounds"  doc:"review or design rounds with only shoulds that send an issue back to the coder"`
 		ChecksBlocked int `yaml:"checks_blocked" doc:"checks runs in a row that could not run before the steward is told"`
 	}
 

@@ -53,6 +53,16 @@ describe('draftStats', () => {
     localStorage.setItem('patrol:draft:a', '"héllo"')
     await expect(draftStats()).resolves.toEqual({ count: 1, bytes: 8 })
   })
+
+  it('answers when indexedDB never does', async () => {
+    vi.useFakeTimers()
+    localStorage.setItem('patrol:draft:a', '"héllo"')
+    vi.stubGlobal('indexedDB', { open: () => ({}) })
+    const got = draftStats()
+    await vi.advanceTimersByTimeAsync(2000)
+    await expect(got).resolves.toEqual({ count: 1, bytes: 8 })
+    vi.useRealTimers()
+  })
 })
 
 describe('detach', () => {

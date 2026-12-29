@@ -5,8 +5,8 @@ import type { Tone } from '../../lib/types'
 
 export const BODIES = ['sit', 'work', 'cheer', 'slump', 'point', 'sleep'] as const
 export const HEADS = ['look', 'shut', 'happy', 'worried', 'fail', 'asks'] as const
-export type BodyId = (typeof BODIES)[number]
-export type HeadId = (typeof HEADS)[number]
+type BodyId = (typeof BODIES)[number]
+type HeadId = (typeof HEADS)[number]
 export type PoseIds = { body: BodyId; head: HeadId }
 
 // The hero tone a live critter poses by; undefined outside a live critter.

@@ -44,6 +44,7 @@ type (
 		ChatTree    string   `json:"chat_tree,omitempty"`
 		ChatTrees   []string `json:"chat_trees,omitempty"`
 		ChatRun     string   `json:"chat_run,omitempty"`
+		ToolResults string   `json:"tool_results,omitempty"`
 
 		Unsandboxed bool `json:"unsandboxed,omitempty"`
 	}
@@ -64,7 +65,7 @@ func SnapshotOf(env *Env) *Snapshot {
 		Cwd: env.Cwd, Worktree: env.Worktree, Drafts: env.Drafts, Frozen: env.Frozen, RootStep: env.RootStep,
 		Lane: env.Lane, DesignLane: env.DesignLane, DesignSweep: env.DesignSweep, StepLane: env.StepLane,
 		Sketch: env.Sketch, ChatTree: env.ChatTree, ChatTrees: env.ChatTrees, ChatRun: env.ChatRun,
-		DesignDump: env.DesignDump, Unsandboxed: env.Unsandboxed,
+		DesignDump: env.DesignDump, ToolResults: env.ToolResults, Unsandboxed: env.Unsandboxed,
 	}
 }
 
@@ -73,7 +74,7 @@ func (s *Snapshot) Apply(env *Env) {
 	env.Lane, env.DesignLane, env.StepLane, env.Sketch = s.Lane, s.DesignLane, s.StepLane, s.Sketch
 	env.DesignSweep, env.DesignDump = s.DesignSweep, s.DesignDump
 	env.ChatTree, env.ChatTrees, env.ChatRun = s.ChatTree, s.ChatTrees, s.ChatRun
-	env.Unsandboxed = s.Unsandboxed
+	env.ToolResults, env.Unsandboxed = s.ToolResults, s.Unsandboxed
 }
 
 // Judgeable are the calls a replay judges: Bash ones, neither redacted nor without a snapshot; noSnapshot counts those

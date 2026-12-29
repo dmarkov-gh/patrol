@@ -72,6 +72,12 @@ export interface OK {
   check: string;
   read: string;
 }
+export interface PageCheck {
+  n: number /* int */;
+  line?: string;
+  saw: string;
+  passed: boolean;
+}
 export const CheckPlan = "plan-check";
 export const CheckMockup = "mockup";
 export const CheckDesignMD = "design-md";

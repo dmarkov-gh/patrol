@@ -1,4 +1,4 @@
-import { type Plugin } from 'vite'
+import { type Plugin, type ProxyOptions } from 'vite'
 import { defineConfig } from 'vitest/config'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
@@ -6,12 +6,16 @@ import tailwindcss from '@tailwindcss/vite'
 
 import type { InputOptions } from 'rolldown'
 
-// patrol adds the terminal theme link when it serves index.html; the dev server does it itself.
+// The dev server adds what patrol puts into index.html: the theme link and, over a preview (PATROL_URL), the fixture meta.
+export const devHead = (env: Env, html: string): string => {
+  const fixture = env.PATROL_URL ? '<meta name="patrol-fixture" content="live">' : ''
+  return html.replace('</head>', `${fixture}<link rel="stylesheet" href="/patrol/theme.css"></head>`)
+}
+
 const patrolTheme = {
   name: 'patrol-theme',
   apply: 'serve' as const,
-  transformIndexHtml: (html: string) =>
-    html.replace('</head>', '<link rel="stylesheet" href="/patrol/theme.css"></head>'),
+  transformIndexHtml: (html: string) => devHead(process.env, html),
 }
 
 // The build empties dist/; its tracked .gitignore keeps go:embed compiling in a checkout that has not built the page.
@@ -23,10 +27,37 @@ const keepIgnore: Plugin = {
   },
 }
 
-// `npm run dev` proxies the API to a running patrol, or to PATROL_URL (a `patrol preview`); its Host guard wants
-// patrol's own address.
+// `npm run dev` proxies the API to PATROL_URL, a `patrol preview`: a running patrol refuses the dev page's data. The
+// Host guard wants the target's own address.
 declare const process: { env: Record<string, string | undefined> }
-const target = process.env.PATROL_URL ?? 'http://127.0.0.1:7307'
+
+type Env = Record<string, string | undefined>
+
+// The Origin the target gets: its own for a request of the page at PATROL_DEV_ORIGIN, the address vite listens on; any
+// other stays, as the request's Host proves nothing. Without PATROL_URL the target is the real patrol: none is rewritten.
+export const devOrigin = (env: Env, origin: string | undefined): string | undefined =>
+  env.PATROL_URL && env.PATROL_DEV_ORIGIN && origin === env.PATROL_DEV_ORIGIN ? new URL(env.PATROL_URL).origin : origin
+
+// vite types the proxy as node's EventEmitter, which the page's config has no types of; `onError` ties the two shapes.
+type Emitter = {
+  onError: (err: Error) => void
+  on?: (event: 'proxyReq', hook: (out: ProxyRequest, req: { headers: { origin?: string } }) => void) => void
+}
+type ProxyRequest = { setHeader: (name: string, value: string) => void }
+
+export const devProxy = (env: Env): Record<string, ProxyOptions> => {
+  const entry: ProxyOptions = {
+    target: env.PATROL_URL ?? 'http://127.0.0.1:7307',
+    changeOrigin: true,
+    configure: (proxy: Emitter) => {
+      proxy.on?.('proxyReq', (out, req) => {
+        const origin = devOrigin(env, req.headers.origin)
+        if (origin !== req.headers.origin && origin) out.setHeader('Origin', origin)
+      })
+    },
+  }
+  return { '/patrol/api': entry, '/patrol/theme.css': entry, '^/patrol/[a-z-]+$': entry }
+}
 
 const filePath = (rel: string) => decodeURIComponent(new URL(rel, import.meta.url).pathname)
 
@@ -165,10 +196,6 @@ export default defineConfig(({ command }) => ({
   },
   server: {
     fs: { allow: ['.', '../.claude', '../cmux', '../docs', '../app/internal/features', '../local/features'] }, // the duty page imports the steward skill and designer agent from ../.claude; the designer's member page imports ../docs/ui; tests read ../cmux and the features manifest; ../local/features holds the local pages
-    proxy: {
-      '/patrol/api': { target, changeOrigin: true },
-      '/patrol/theme.css': { target, changeOrigin: true },
-      '^/patrol/[a-z-]+$': { target, changeOrigin: true },
-    },
+    proxy: devProxy(process.env),
   },
 }))

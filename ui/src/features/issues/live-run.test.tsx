@@ -127,6 +127,17 @@ describe('LiveRun', () => {
     expect(document.querySelector('[aria-current]')?.textContent).toBe('git · lanes/i7')
   })
 
+  it('lists the 2 newest calls when short', async () => {
+    getCalls.mockResolvedValue(answer([call(3, 'git log'), call(2, 'git diff'), call(1, 'git status')]))
+    render(
+      <BoardFixture value={testBoard({ sessions: [SESSION] })}>
+        <LiveRun i={issueOf([stepOf('code')])} short />
+      </BoardFixture>,
+    )
+    await screen.findByText('git log')
+    expect(rows()).toEqual([expect.stringContaining('git log'), expect.stringContaining('git diff')])
+  })
+
   it.each([
     ['Bridge', false, 'code', '#/issues/issue/7/now/run/13'],
     ['Lookout', true, 'code', '#/issues/issue/7#step-13'],

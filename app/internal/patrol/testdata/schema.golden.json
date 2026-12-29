@@ -150,6 +150,30 @@
             "body": {
               "type": "string"
             },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
             "item": {
               "type": "string"
             },
@@ -557,6 +581,30 @@
             },
             "body": {
               "type": "string"
+            },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
             },
             "item": {
               "type": "string"
@@ -1062,6 +1110,30 @@
             "body": {
               "type": "string"
             },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
             "item": {
               "type": "string"
             },
@@ -1480,6 +1552,50 @@
         },
         "type": "array"
       },
+      "deputy_rechecked": {
+        "items": {
+          "properties": {
+            "add": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "body": {
+              "type": "string"
+            },
+            "drop": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "item": {
+              "type": "integer"
+            },
+            "right": {
+              "type": "boolean"
+            },
+            "title": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            },
+            "widened": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "item",
+            "right",
+            "why",
+            "widened"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "issues": {
         "items": {
           "properties": {
@@ -1497,6 +1613,30 @@
             },
             "body": {
               "type": "string"
+            },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
             },
             "item": {
               "type": "string"
@@ -1960,6 +2100,30 @@
             "body": {
               "type": "string"
             },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
             "item": {
               "type": "string"
             },
@@ -2367,6 +2531,30 @@
             },
             "body": {
               "type": "string"
+            },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
             },
             "item": {
               "type": "string"
@@ -2812,6 +3000,30 @@
             "body": {
               "type": "string"
             },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
             "item": {
               "type": "string"
             },
@@ -3238,6 +3450,30 @@
             "body": {
               "type": "string"
             },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
+            },
             "item": {
               "type": "string"
             },
@@ -3645,6 +3881,30 @@
             },
             "body": {
               "type": "string"
+            },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
             },
             "item": {
               "type": "string"
@@ -4154,6 +4414,30 @@
             },
             "body": {
               "type": "string"
+            },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
             },
             "item": {
               "type": "string"
@@ -4720,6 +5004,38 @@
         },
         "type": "array"
       },
+      "finding_classes": {
+        "items": {
+          "properties": {
+            "body": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "refs": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "title": {
+              "type": "string"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "instructions": {
         "items": {
           "properties": {
@@ -4767,6 +5083,30 @@
             },
             "body": {
               "type": "string"
+            },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
             },
             "item": {
               "type": "string"
@@ -5175,6 +5515,30 @@
             },
             "body": {
               "type": "string"
+            },
+            "expect": {
+              "properties": {
+                "days": {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "figure": {
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "days",
+                "figure",
+                "from",
+                "to"
+              ],
+              "type": "object"
             },
             "item": {
               "type": "string"

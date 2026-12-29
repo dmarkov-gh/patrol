@@ -19,13 +19,30 @@ Owner: designer; loads when a step works on a page it names.
   - A link to a message, run or sent delivery opens the column, scrolled to it and flashed.
   - In Lookout and on the phone it is the Banter page: a PageHead with a crumb to the section over the composer and feed,
     the MR events in the tasks one.
-- The health panel lists the board's figures of the last 7 days, each with its usual level (above it in `fail`, with
-  how long), then the standing findings with their age and every `#N` a link; `Nothing stuck` with none, and one
-  too-little-data line in place of figures with no usual level. The hero holds none of it. In Bridge a row over the
-  desk's list reads `h Health`, `N standing` and the first figure worse than usual (else `last 7 days`); `h` or a click
-  shows the figures and every standing finding, all lines open, in the record's place, Tab and Enter taking a `#N`,
-  Esc going back; a focused Next item keeps `h` for Drop. In Lookout it follows the leader's sections, before Banter,
-  with three findings and `Show N more`.
+- The health panel lists the board's figures of the last 7 days, each beside its usual level or `no usual yet`, `worse`
+  in `fail` and `better` in `done` by the figure's own direction, then the standing findings with their age and every
+  `#N` a link; `Nothing stuck` with none, and one too-little-data line when no figure has a value. The steward's come
+  first by landed issue, With UI and No UI side by side, under Faster, Cheaper, Cleaner and Easier, then All issues. The
+  hero holds none of it.
+  - `bugs brought`, under All issues, reads `N of M`: the bugs brought by the M issues landed in the week, counted by
+    the cause's land; a week lists only the causes, each with its count. A `0 of M` week says `No bug brought`; one
+    whose counted bugs are no longer listed keeps its number and says so. It is never marked better.
+  - A figure opens in place of the panel, in sight from the start of Health: its weeks from the first stored day, newest
+    first and open, each unfolding to the items behind it as links, five and `Show N more`. Esc or `‹ Health` returns to
+    that figure.
+  - Expected gains follow the findings while an issue has one: a count per outcome, then a row per issue with its
+    figure, `was → target · got` and `worse` in `fail`, `not met`, `met` in `done`, `too little data` or the time left.
+    A deleted issue's row stays with no link, its title in full. An open figure has its own rows under the weeks. Ten
+    rows at first, in Lookout's panel three, then `Show more M` adds ten; the counts cover every row.
+  - In Bridge a row over the desk's list, on every view but `log` and `deputy`, reads `h Health`, `N standing` and the
+    first figure worse than usual with `N better`, else the first better one, else `last 7 days`, a figure named with its
+    group, `with UI` or `no UI`. It is a stop above the first row (↑, `k`, ⇧K); picked, the figures and every standing
+    finding, all lines open, show in the record's place, the list keeping the keys. Enter, Space, `h` or a click enter
+    that panel, the arrows or Tab and Enter taking a figure or a `#N`, Esc going back one level; a focused Next item
+    keeps `h` for Drop.
+  - In Lookout and on the phone it follows the leader's sections, before Banter, a block folded at first, its head
+    reading `Health` and the summary of the Bridge row; open, it shows three findings and `Show N more`. A long summary
+    wraps on the phone and is cut at its end elsewhere, whole in its tip.
 - A leader's Board (`#/issues/board`, `#/tasks/board`, `#/reviews/board`) is the items in work as an expanded
   stepper in the groups Your move, In work and Queued, in that order, then Landed on the steward's, and Closed last on the steward's and the inspector's; it has no bulk
   action, an item's actions stay on its card. This is the rule of all three Boards (issues, tasks, reviews) and of
@@ -58,7 +75,9 @@ Owner: designer; loads when a step works on a page it names.
   opens over the track, without moving it, Stop or Start and Auto (∞, tinted while the intake decides); a pick sends
   `item-stop`, `item-start` or `item-auto` and closes it, as do Esc and a click outside. A task's run governs its
   planner and parts, which have no Start or Stop. The intake moves only auto items; the user's Start or Stop holds
-  through it. On the review page it sits beside Open MR and opens from its right edge.
+  through it. On the review page it sits beside Open MR and opens from its right edge. A Bridge desk record and column
+  head show the Auto / Stop pair open instead, `x` beside it: it picks ■, then stops on the second press. A task's ■
+  there asks a second press, a click's included.
 - A group of the Board folds to its first 5 rows (Queued, Landed, Closed, Not started, and the Reviews' Queued of new
   reviews) with a `Show all N` / `Fewer` footer. Its head reads `TITLE · N` with a ⌕ after the count that opens a
   search over ref and title in the head, shown only while the group is longer than 5; Esc clears and closes it. The
@@ -74,7 +93,7 @@ Owner: designer; loads when a step works on a page it names.
   Closed row with a changed note shows it under the title, with `needs reload` while pending. Landed lists the
   landed issues in the same line with no Delete, folding at 5: after the state `<agent> checks in <time>` (`now` once
   due) in place of the age, the age staying with no due, or `asks you` in `you` for a check handed to the user; those
-  first, then newest. Under 480px the facts of a landed row, and of a plan's issue row, drop to a second line. On the
+  first, then newest. Under 480px the facts of a landed row, of a plan's issue row and, on a paired phone, of every Closed row drop to a second line. On the
   Issues desk the row's state is the checking agent's name, with the time to due in place of the age (the age stays with
   no due), or `asks you` for a check handed to the user. A queued row is
   `#ID` and title on one line, the wait reason under it in muted small type, truncated; it draws no author, kind or
@@ -87,7 +106,7 @@ Owner: designer; loads when a step works on a page it names.
   color (green, red over the others, blue). A change of its counts colors the border and a faint ring once, under 1s,
   none on load: yellow when Your move grows, green when Closed grows, blue when In work grows, else `--fg`. With neither,
   the border blinks `--fg` once every 10s, never under reduced motion. Hovering or focusing it opens a small card left of the tile,
-  its top level with the tile's top (under 480px under the tile) and as wide as its content, with each group's count and note, none about slots. With no lanes the
+  its top level with the tile's top (under 480px above the tile) and as wide as its content, with each group's count and note, none about slots. With no lanes the
   tile stands alone. The task page shows the task's stepper right under its head, as the issue page does, then the hero,
   whose stepper slot holds the open parts as `mini` lanes and the same tile; it opens `task/KEY/parts`, where the part
   lanes keep the stage grid.
@@ -97,7 +116,7 @@ Owner: designer; loads when a step works on a page it names.
   Its hover card draws it at 4×4: the head reads `Triage • Next run <when>`, then `kind · name` and `does` in muted
   lines. A running run shows a spinner beside the first body line. The spot is `role=status` named `Next run`. It weighs
   above Run and You, so it takes free cells first and displaces no spot on screen. It covers the leader's jobs (the
-  steward's `board`, `stuck`, `groups`, `health`), its deep pass and, for the steward, its triage. It appears 30 s before the
+  steward's `board`, `groups`, `health`), its deep pass and, for the steward, its triage. It appears 30 s before the
   planned start by the page's own clock, says `starting` for 15 s past the planned time while the run is not on the
   board yet, stays with the critter in its busy pose while the run goes, and goes at its end; a run that ends under 5 s
   after its start holds the spot until then. A triage that starts ahead of the clock
@@ -111,6 +130,7 @@ Owner: designer; loads when a step works on a page it names.
   counting their asks.
 - The tasks Banter holds the MR events among its messages and runs at their time, within the loaded window.
 - An item route stepper (part, review) draws the stages its leader's lanes and Board use.
+- Every step of a record or item stepper opens a `StepCard` on hover and focus; hero mini lanes have none.
 - A running step's doer shows on every view of its item: leader lane, task parts lane, item stepper.
 - A Design row with Approve shows only while a design is pending; its target page shows Approve design.
 - A task's Your move is one block (`TaskMove`), the same on the task page and on `#/tasks`: the planner's question,

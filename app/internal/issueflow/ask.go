@@ -132,5 +132,5 @@ func (r *Runner) ask(ctx context.Context, in *flow.Input, d *flow.Decision) erro
 		return err
 	}
 
-	return r.Ask(ctx, in, d, func() string { return r.previews.LivePage(Lane(in.Item.ID)) })
+	return r.Ask(ctx, in, d, r.askTail(ctx, in, d))
 }

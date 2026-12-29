@@ -173,6 +173,45 @@ describe('the New issue draft', () => {
     expect(localStorage.getItem('patrol:draft:issue:new')).toBeNull()
   })
 
+  it('files by keyboard in Bridge', async () => {
+    const width = window.innerWidth
+    Reflect.set(globalThis, 'innerWidth', 1280)
+    onTestFinished(() => void Reflect.set(globalThis, 'innerWidth', width))
+    api.newIssue.mockResolvedValueOnce(true)
+    render(
+      <BoardFixture value={testBoard()}>
+        <IssueForm onClose={() => {}} />
+      </BoardFixture>,
+    )
+    const press = (code: string, more: KeyboardEventInit = {}) =>
+      fireEvent.keyDown(document.activeElement ?? document.body, { code, key: code, ...more })
+    field().focus()
+    fireEvent.change(field(), { target: { value: 'the form loses my text' } })
+    press('Enter', { shiftKey: true })
+    const at = () => document.activeElement?.textContent
+    const first = [...select().options].findIndex(o => !o.disabled)
+    press('ArrowDown')
+    expect(at()).toBe('friction')
+    press('ArrowRight')
+    expect(at()).toBe('bug')
+    press('ArrowRight')
+    expect(document.activeElement).toBe(select())
+    expect(select().selectedIndex).toBe(first)
+    press('ArrowLeft')
+    expect(at()).toBe('bug')
+    expect(screen.getByRole('radio', { checked: true }).textContent).toBe('bug')
+    press('ArrowRight')
+    press('ArrowRight')
+    expect(select().selectedIndex).toBe(first + 1)
+    press('ArrowDown')
+    press('ArrowUp')
+    expect(document.activeElement).toBe(select())
+    const picked = select().value
+    expect(api.newIssue).not.toHaveBeenCalled()
+    press('Enter')
+    await waitFor(() => expect(api.newIssue).toHaveBeenCalledWith(picked, 'the form loses my text', []))
+  })
+
   it('marks New issue pressed while the form is open', () => {
     render(
       <BoardFixture value={testBoard()}>

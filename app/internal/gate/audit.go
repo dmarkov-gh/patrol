@@ -414,12 +414,14 @@ const (
 	patrolBase    = "patrol-base" // preview.BaseBin's name, the same binary of a lane's base
 	// patrolLanded is preview.LandedBaseBin's name, the same binary of the commit before a land.
 	patrolLanded = "patrol-landed"
-	verbList     = "list"
-	verbFind     = "find"
-	verbShow     = "show"
-	wordDB       = "db"
-	filterOpen   = "open"
-	stateField   = 2
+	// BaseBinPrefix starts the name of a build of main kept in bin, its commit after it.
+	BaseBinPrefix = "patrol.base."
+	verbList      = "list"
+	verbFind      = "find"
+	verbShow      = "show"
+	wordDB        = "db"
+	filterOpen    = "open"
+	stateField    = 2
 )
 
 // Summary is one line on what a patrol command printed: a listing as counts, else the first non-empty line of stdout or

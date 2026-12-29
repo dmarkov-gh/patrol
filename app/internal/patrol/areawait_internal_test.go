@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"patrol/internal/area"
+	"patrol/internal/areaplan"
 	"patrol/internal/arearun"
 	"patrol/internal/bus"
 	"patrol/internal/checks"
+	"patrol/internal/tracker"
 )
 
 func waitPatrol(t *testing.T) *Patrol {
@@ -248,6 +250,65 @@ func queueHunt(t *testing.T, p *Patrol, agent string, id int64) int64 {
 	noErr(t, err)
 
 	return msg
+}
+
+func TestLandedPlanRunModel(t *testing.T) {
+	t.Parallel()
+
+	p := waitPatrol(t)
+	ctx := argvClaude(t, p)
+	runs := p.areaRuns()
+	it := tracker.PlanItem{Ref: "cleanup 1", Origin: tracker.OriginArea + agentRenovator, ID: 7, Title: "tidy"}
+	landed := areaplan.Settled(&it, tracker.StateLanded, 0)
+
+	say := func(author, body string) int64 {
+		t.Helper()
+
+		id, err := runs.Say(ctx, agentRenovator, author, body)
+		noErr(t, err)
+
+		return id
+	}
+	tier := func(kind string, ids ...int64) string {
+		t.Helper()
+
+		run, err := runs.Start(ctx, agentRenovator, kind, "h", ids)
+		noErr(t, err)
+		noErr(t, p.areaRunner().Launch(ctx, &run, "x"))
+
+		argv := strings.Split(string(areaOutput(t, p, &run)), "\n")
+		run.Result = area.EndLost
+		noErr(t, runs.End(ctx, &run))
+
+		return argv[slices.Index(argv, "--model")+1] + " " + argv[slices.Index(argv, "--effort")+1]
+	}
+
+	const cheap, own = "sonnet medium", "opus high"
+
+	for _, c := range []struct {
+		name, want string
+		msgs       [][2]string
+	}{
+		{"landed only", cheap, [][2]string{{patrolName, landed}, {patrolName, landed}}},
+		{"a failed check beside", own, [][2]string{{patrolName, landed},
+			{patrolName, areaplan.CheckFailed(&it, 1, 0, "the job: landed.")}}},
+		{"a user message beside", own, [][2]string{{patrolName, landed}, {userName, "why?"}}},
+		{"another author", own, [][2]string{{userName, landed}}},
+		{"dropped", own, [][2]string{{patrolName, areaplan.Settled(&it, tracker.StateWontfix, 0)}}},
+	} {
+		ids := make([]int64, 0, len(c.msgs))
+		for _, m := range c.msgs {
+			ids = append(ids, say(m[0], m[1]))
+		}
+
+		if got := tier(area.KindMessage, ids...); got != c.want {
+			t.Errorf("%s: run on %q, want %q", c.name, got, c.want)
+		}
+	}
+
+	if got := tier(area.KindDeep); got != own {
+		t.Errorf("a deep run on %q, want %q", got, own)
+	}
 }
 
 func TestHuntRunsAlone(t *testing.T) {

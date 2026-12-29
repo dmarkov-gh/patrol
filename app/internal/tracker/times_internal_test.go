@@ -575,6 +575,17 @@ func TestCheckSample(t *testing.T) {
 	if len(mixed.Steps) != 2 || mixed.Matching != 2 || mixed.Median != 50 || mixed.Max != 50 {
 		t.Errorf("unlimited newest over a limited one: %+v", mixed)
 	}
+
+	_, err = s.db.ExecContext(ctx, `UPDATE item_step SET output = json_set(output, '$.batch', json_object('tip', 'abc'))
+		WHERE id IN (?, ?)`, mixed.Steps[0].Step, mixed.Steps[1].Step)
+	noErr(t, err)
+
+	batch, err := s.CheckSample(ctx, 20, 0)
+	noErr(t, err)
+
+	if len(batch.Steps) != 1 || batch.Matching != 1 || batch.Steps[0].Step != last {
+		t.Errorf("one batch run: %+v", batch)
+	}
 }
 
 func TestCheckSampleBounds(t *testing.T) {

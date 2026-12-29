@@ -59,7 +59,7 @@ export function unlinked(b: Board) {
 }
 
 // Failed commands that no task row shows on its act line.
-export const failedCommands = (b: Board) =>
+const failedCommands = (b: Board) =>
   b.commands.filter(c => c.state === 'failed' && !allTasks(b).some(t => t.key === c.target))
 
 export const closed = (i: IssueRow) => ['done', 'wontfix', 'split', 'merged'].includes(i.state)
@@ -365,13 +365,13 @@ export const status = (b: Board | null, id: string, link?: Link): Status | null 
 export type Now = 'sleep' | 'busy' | 'ok' | 'fail'
 
 // A leader's gate: not live stops its feature, not ready and intake off take nothing new.
-export type Off = 'not-live' | 'not-ready' | 'intake-off'
+type Off = 'not-live' | 'not-ready' | 'intake-off'
 
 export type NavMark = { count: number; now: Now; off?: Off; tone?: Tone }
 
 const roleOfNav = (id: string) => Object.keys(LEADER_PAGE).find(r => LEADER_PAGE[r] === id)
 
-export const featureOf = (b: Board, role: string) => b.features?.find(f => f.name === (LEADER_PAGE[role] ?? role))
+const featureOf = (b: Board, role: string) => b.features?.find(f => f.name === (LEADER_PAGE[role] ?? role))
 
 // What stops a role's feature: it is not live, or live and not ready.
 export function featureOff(b: Board, role: string): 'not-live' | 'not-ready' | undefined {
@@ -402,12 +402,15 @@ function usageHolder(b: Board, check: string): { account: AccountUsage; text: st
   return undefined
 }
 
+// The new features that wait for the user to turn them on, those they hold apart.
+export const newFeatures = (b: Board): FeatureRow[] => (b.features ?? []).filter(f => f.new && f.off_by === f.name)
+
 // Why work of the feature cannot start by hand: `<feature> not live|not ready: ` and the check holding it, for a usage
 // check what it reports. Nothing while the feature takes work by hand, which a usage threshold alone does not stop.
 export function handWhy(b: Board | null, feature: string): string | undefined {
   const f = b?.features?.find(x => x.name === feature)
   if (!b || !f || f.ready || f.hand) return undefined
-  if (f.off_by) return `${feature} turned off by you (${f.off_by})`
+  if (f.off_by) return `${feature} ${f.new ? 'new, waits to be turned on' : 'turned off by you'} (${f.off_by})`
   if (f.asleep) return feature + ' asleep'
   const state = f.live ? 'not ready' : 'not live'
   return `${feature} ${state}: ${(f.holder && usageHolder(b, f.holder)?.text) || f.holder || 'no check named'}`
@@ -488,12 +491,13 @@ export function featureNeeds(b: Board, f: FeatureRow): { live: string[]; ready: 
 
 const TIP_NAMES = 2
 
-// One line per non-empty group as `Group: a, b, +N`: the Garage, then Asleep, Turned off, Off, Down and Failing.
+// One line per non-empty group as `Group: a, b, +N`: the Garage, then Asleep, New, Turned off, Off, Down and Failing.
 export function patrolLines(b: Board): string[] {
   const groups: [string, string[]][] = [
     ['Garage', [...b.causes, ...(b.errors ?? [])].filter(c => kindOf(c, b.mechanic_run) !== 'fine').map(c => c.what)],
     ['Asleep', (b.features ?? []).filter(f => f.asleep).map(f => f.name)],
-    ['Turned off', (b.features ?? []).filter(f => f.off_by).map(f => f.name)],
+    ['New', (b.features ?? []).filter(f => f.off_by && f.new).map(f => f.name)],
+    ['Turned off', (b.features ?? []).filter(f => f.off_by && !f.new).map(f => f.name)],
     ['Off', (b.features ?? []).filter(f => (!f.live || !f.ready) && !f.asleep && !f.off_by).map(f => f.name)],
     ['Down', (b.checks ?? []).filter(c => c.state === 'down' && !c.resting).map(c => c.name)],
     ['Failing', [...b.jobs, ...(b.other_jobs ?? [])].filter(jobDown).map(j => j.label)],

@@ -35,6 +35,7 @@ const (
 	PanelSecurity = "security"
 	PanelUsage    = "usage"
 	PanelHunt     = "hunt"
+	PanelClasses  = "classes"
 
 	RoleStep    = "step"
 	RoleExpert  = "expert"
@@ -79,7 +80,8 @@ type (
 	}
 
 	// Agent is a row: Nick is the page's display name, Kind the critter drawn, Tool the tool a duty critter carries,
-	// Department the Team heading, Roles its Role* parts. A Model marks a .claude/agents agent.
+	// Department the Team heading, Roles its Role* parts. A Model marks a .claude/agents agent; Landed is the tier of its
+	// message run that holds only landed plan items.
 	Agent struct {
 		Name       string   `yaml:"name"`
 		Nick       string   `yaml:"nick"`
@@ -93,6 +95,7 @@ type (
 		Skill      string   `yaml:"skill"`
 		Floor      Tier     `yaml:"floor"`
 		Ceiling    Tier     `yaml:"ceiling"`
+		Landed     Tier     `yaml:"landed"`
 		MCP        []string `yaml:"mcp"`
 		Panels     []string `yaml:"panels"`
 		Brief      Brief    `yaml:"brief"`
@@ -208,7 +211,7 @@ func (a *Agent) checkValues() error {
 	}
 
 	for what, v := range map[string]struct{ got, allowed []string }{
-		"panel":       {a.Panels, []string{PanelKit, PanelDocs, PanelSecurity, PanelUsage, PanelHunt}},
+		"panel":       {a.Panels, []string{PanelKit, PanelDocs, PanelSecurity, PanelUsage, PanelHunt, PanelClasses}},
 		"role":        {a.Roles, []string{RoleStep, RoleExpert, RoleArea, RoleLeader, RolePlanner, RoleChat}},
 		"brief rules": {nonEmpty(a.Brief.Rules), []string{RulesDesigner, RulesRenovator}},
 		"brief deep":  {a.Brief.Deep, []string{BriefDesign, BriefLanded, BriefQuality}},

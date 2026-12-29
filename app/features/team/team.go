@@ -46,6 +46,7 @@ func Row() sdk.Entry {
 		Icon:  sdk.IconUsers,
 		Publishes: append(sdk.Kinds("team.pruned", kindsItem, kindsStep, kindExpertCall, kindsIntake, "area.cleared", "chat.result"),
 			sdk.Publish{Kind: tracker.EventState, Keys: []string{"from", "into", "to", "waiting"}},
+			sdk.Publish{Kind: tracker.EventExpect, Keys: []string{"state"}},
 			sdk.Publish{Kind: bus.EventRunDone, Keys: []string{wordAgent, "run", "kind", "result", "sender"}}),
 		Hears: []sdk.Hear{{Kind: "job.failed", Match: []string{"owner"}, By: sdk.HearAgents}},
 		Settings: []string{"area_parallel", "area_timeout", "step_log_keep", "leader_daily", "batch_quiet", "batch_max", "needs_quiet",
@@ -100,7 +101,7 @@ const (
 )
 
 // askMax caps the text of an area ask's answer, in runes.
-const askMax = 1000
+const askMax = 8000
 
 // Host is what the module reads of the core and of the work modules until they have a module of their own.
 type Host interface {
@@ -195,7 +196,7 @@ func Declaration() sdk.Module {
 		Sections: []sdk.BoardSection{
 			{
 				Key: "leaders", Routes: everywhere,
-				Kinds:  []string{kindsItem, kindsStep, kindsIntake, kindExpertCall, kindsRule, kindsDeputy},
+				Kinds:  []string{kindsItem, kindsStep, kindsIntake, kindExpertCall, kindsRule, kindsDeputy, tracker.EventLivePage},
 				Keeper: true, Reads: []sdk.Topic{sdk.TopicOther, sdk.TopicTasks},
 			},
 			{Key: "moves", Routes: everywhere, Kinds: []string{"say", "say.*"}},

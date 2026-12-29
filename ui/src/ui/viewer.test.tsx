@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, createEvent, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Viewer } from './viewer'
+import { holdFocus } from '../app/focus-hold'
 import { PanelContext } from '../lib/route'
 
 import type { Attachment } from '../lib/types'
@@ -88,6 +89,50 @@ describe('swipe', () => {
   })
 })
 
+it('calls onEnter for Enter on the dialog or Answers, and leaves Enter on a button to it', () => {
+  const onEnter = vi.fn()
+  const answers = () => screen.queryByRole('button', { name: /Answers/ })
+  render(<Open />)
+  expect(answers()).toBeNull()
+  cleanup()
+  render(<Viewer items={ITEMS} n={2} onStep={vi.fn()} onClose={closed} onEnter={onEnter} />)
+  const enter = (el: Element) => fireEvent.keyDown(el, { code: 'Enter', key: 'Enter' })
+  expect(enter(screen.getByRole('button', { name: 'Close' }))).toBe(true)
+  expect(onEnter).not.toHaveBeenCalled()
+  expect(enter(screen.getByRole('dialog'))).toBe(false)
+  fireEvent.click(answers() ?? document.body)
+  expect(onEnter.mock.calls).toEqual([[2], [2]])
+})
+
+it.each([
+  ['alone', false, 1],
+  ['side by side', true, 2],
+])('shows a spinner until the bytes of an image come, %s', async (_, side, count) => {
+  let answer = () => {}
+  const answered = new Promise<void>(res => (answer = res))
+  document.head.innerHTML = '<meta name="patrol-keyed">'
+  vi.stubGlobal('fetch', () => answered.then(() => new Response('png')))
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:1')
+  vi.spyOn(URL, 'revokeObjectURL').mockReturnValue()
+  try {
+    render(<Open items={ITEMS.slice(0, 2).map((a, i) => ({ ...a, url: `/patrol/api/delivery/3/file/${i}` }))} />)
+    if (side) press('Side by side')
+    else fireEvent.click(screen.getByRole('status'))
+    expect(screen.getAllByRole('status')).toHaveLength(count)
+    expect(screen.queryByRole('img')).toBeNull()
+    answer()
+    await vi.waitFor(() => expect(screen.getAllByRole('img')).toHaveLength(count))
+    expect(screen.queryByRole('status')).toBeNull()
+    if (!side) expect(screen.getByRole('img').className).toContain('cursor-zoom-in')
+    expect(closed).not.toHaveBeenCalled()
+  } finally {
+    cleanup()
+    document.head.innerHTML = ''
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  }
+})
+
 describe('sets', () => {
   it('switches inside one row, view and width by a press or a digit', () => {
     render(<Open />)
@@ -106,7 +151,8 @@ describe('sets', () => {
     expect(at()).toBe(ITEMS[3].name)
   })
 
-  it('stays side by side over a step, which leaves the set', () => {
+  it('stays side by side over a step, which leaves the set', async () => {
+    const release = holdFocus()
     render(<Open />)
     press('Side by side')
     expect(screen.getAllByRole('img')).toHaveLength(2)
@@ -117,7 +163,8 @@ describe('sets', () => {
     press('Open Variant A')
     expect(at()).toBe(ITEMS[3].name)
     expect(screen.getAllByRole('img')).toHaveLength(1)
-    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true)
+    await waitFor(() => expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true))
+    release()
   })
 
   it('shows each set once side by side when their shots alternate', () => {

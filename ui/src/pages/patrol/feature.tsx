@@ -12,6 +12,7 @@ import { MAC_ANCHOR } from '../../lib/holders'
 import { memberOf } from '../../lib/roster'
 import { href, openKit, useAnchor, usePanel } from '../../lib/route'
 import { setPersistent, useAvailable, useBoard, usePersistent } from '../../lib/store'
+import { useConfig } from '../../features/app'
 import { featureOf, TargetCard } from '../../features/prompts'
 import { isBehind, PluginVersions } from '../../features/plugins'
 import { Cmd, useAction } from '../../ui/cmd'
@@ -24,6 +25,7 @@ import { TabStrip, type TabItem } from '../../ui/tab-strip'
 import { ShowMore, useShown } from '../../ui/windowed-list'
 import { ToneText } from '../../rows/parts'
 import { Account } from '../areas/usage'
+import { Failed } from '../columns-parts'
 import { CheckLine, featureDoes, featureMeta, featureTone, featureWord, holderOf } from './checks'
 import { checkAnchor, configAnchor } from './anchors'
 import { KIT_PAGE } from '../../features/page'
@@ -41,7 +43,7 @@ import { Disk, Tables } from '../../features/store'
 import { DbBlocks } from '../../features/db'
 import { PowerPanel } from '../../features/docker'
 import { GarageWidget } from '../../features/errors'
-import { ErrLine, EventRows, failure, useJournalPages, type JournalPages } from './feature-events'
+import { EventRows, failure, useJournalPages, type JournalPages } from './feature-events'
 import {
   FeatureIcon,
   featureHref,
@@ -64,11 +66,14 @@ import {
 } from './feature-pages'
 import { JobLine } from './jobs'
 import { hasLocalPage, LocalPage } from './local-page'
+import { FeatureSettings } from './setting-row'
+import { settingCount, settingGroups } from './settings-model'
 import { partTo } from '../task/part-route'
 
 import type { Event } from '../../api/journal'
 import type { Member } from '../../api/roster'
-import type { CheckRow, EndedRow, FeatureRow } from '../../api/web'
+import type { CheckRow, ConfigView, EndedRow, FeatureRow } from '../../api/web'
+import type { ConfigRead } from '../../features/app'
 import type { Board, InstructionTarget, Job, Tone } from '../../lib/types'
 import type { DeskAct } from '../../ui/desk'
 
@@ -142,7 +147,7 @@ function Chips({
             <FeatureChip f={f} role={roles?.[f.name]} />
             {owner && added?.includes(f.name) && (
               <a
-                href={href(...pageRoute('config')) + '#' + configAnchor(owner, 'needs')}
+                href={href(...pageRoute('settings')) + '#' + configAnchor(owner, 'needs')}
                 className="text-time text-faint hover:text-accent"
               >
                 from config.yml
@@ -365,7 +370,11 @@ function History({
   })
   return (
     <Block title="History" count={events?.length}>
-      {err && <ErrLine err={err} />}
+      {err && (
+        <Failed reload={() => pages?.retry()} reading={pages?.reading}>
+          {err}
+        </Failed>
+      )}
       {events && !events.length && !err && <Empty compact>No transitions recorded.</Empty>}
       {rows.reverse()}
       <ShowMore hidden={more ? true : 0} busy={!!pages?.busy} onShow={() => pages?.older()} />
@@ -373,30 +382,7 @@ function History({
   )
 }
 
-type LoadedEnded = { name: string; rows: EndedRow[]; err?: string }
-
-// The values of the feature's settings, each linking its row of the Config page.
-function Settings({ f }: { f: FeatureRow }) {
-  const { shown, hidden, more } = useShown(f.settings ?? [])
-  if (!f.settings?.length) return null
-  return (
-    <Block title="Settings" count={f.settings.length}>
-      {shown.map(s => (
-        <a
-          key={s.key}
-          href={href(...pageRoute('config')) + '#' + configAnchor(f.name, s.key)}
-          className="flex min-w-0 items-baseline gap-3 border-t border-line px-3 py-2 text-body first:border-t-0 hover:bg-hover"
-        >
-          <span className="flex-none font-mono text-accent">{s.key}</span>
-          <span className="min-w-0 flex-1 truncate text-right font-mono" title={s.value}>
-            {s.value}
-          </span>
-        </a>
-      ))}
-      <ShowMore hidden={hidden} onShow={more} />
-    </Block>
-  )
-}
+type LoadedEnded = { name: string; rows: EndedRow[]; err?: string; reading?: boolean }
 
 // The kinds the feature publishes with their last journal events, and the standing subscriptions it holds.
 function FeatureEvents({ f, events }: { f: FeatureRow; events?: Event[] }) {
@@ -578,8 +564,15 @@ function NowRow({ f, b, name }: { f: FeatureRow; b: Board; name: string }) {
 export function useFeatureSessions(
   name: string,
   ended?: EndedRow[],
-): { ended: EndedRow[]; err?: string; loading?: boolean } {
+): { ended: EndedRow[]; err?: string; reading?: boolean; loading?: boolean; retry: () => void } {
   const [loaded, setLoaded] = useState<LoadedEnded>()
+  const [tries, setTries] = useState(0)
+  const mine = loaded?.name === name ? loaded : undefined
+  const retry = () => {
+    if (mine?.reading) return
+    setLoaded(l => l && { ...l, reading: true })
+    setTries(n => n + 1)
+  }
   useEffect(() => {
     if (ended) return
     const ac = new AbortController()
@@ -590,14 +583,27 @@ export function useFeatureSessions(
       },
     )
     return () => ac.abort()
-  }, [name, ended])
-  if (ended) return { ended }
-  const mine = loaded?.name === name ? loaded : undefined
-  return { ended: mine?.rows ?? [], err: mine?.err, loading: !mine }
+  }, [name, ended, tries])
+  if (ended) return { ended, retry }
+  return { ended: mine?.rows ?? [], err: mine?.err, reading: mine?.reading, loading: !mine, retry }
 }
 
 // Every member of the feature, then what runs for it now and the sessions of the last day.
-export function FeatureCrew({ f, b, ended = [], err }: { f: FeatureRow; b: Board; ended?: EndedRow[]; err?: string }) {
+export function FeatureCrew({
+  f,
+  b,
+  ended = [],
+  err,
+  reading,
+  retry,
+}: {
+  f: FeatureRow
+  b: Board
+  ended?: EndedRow[]
+  err?: string
+  reading?: boolean
+  retry?: () => void
+}) {
   const last = useShown(ended)
   const now = f.now ?? []
   const crew = featureMembers(f)
@@ -616,7 +622,11 @@ export function FeatureCrew({ f, b, ended = [], err }: { f: FeatureRow; b: Board
           ))}
         </div>
       )}
-      {err && <ErrLine err={err} />}
+      {err && (
+        <Failed reload={() => retry?.()} reading={reading}>
+          {err}
+        </Failed>
+      )}
       {ended.length > 0 && (
         <div className="border-t border-line first:border-t-0">
           <GroupLabel>Recent · {ended.length}</GroupLabel>
@@ -760,7 +770,23 @@ function FeatureHolds({ b, f }: { b: Board; f: FeatureRow }) {
 
 export type FeatureTab = { id: string; label: string; count?: number; body: ReactNode }
 
-type Feed = { transitions?: Event[]; history?: JournalPages; events?: Event[]; ended?: EndedRow[]; err?: string }
+type Feed = {
+  transitions?: Event[]
+  history?: JournalPages
+  events?: Event[]
+  ended?: EndedRow[]
+  err?: string
+  reading?: boolean
+  retry?: () => void
+  config?: ConfigRead
+  anchor?: string
+}
+
+// How many settings the feature has; undefined until the config is read.
+function settingsOf(name: string, view?: ConfigView | null) {
+  const group = view && settingGroups(view).find(g => g.feature === name)
+  return group ? settingCount(group) : undefined
+}
 
 // The instruction targets the feature declares, each linking to Instructions filtered to it.
 function FeatureTargets({ targets }: { targets: InstructionTarget[] }) {
@@ -805,7 +831,7 @@ export function featureTabs(f: FeatureRow, b: Board, jobs: Job[], feed: Feed = {
       id: 'crew',
       label: 'Crew',
       count: crew || undefined,
-      body: <FeatureCrew f={f} b={b} ended={feed.ended} err={feed.err} />,
+      body: <FeatureCrew f={f} b={b} ended={feed.ended} err={feed.err} reading={feed.reading} retry={feed.retry} />,
     })
   const named = [...(f.live_checks ?? []), ...(f.ready_checks ?? [])]
   const checks = new Set(named.filter(n => b.checks?.some(c => c.name === n)))
@@ -866,8 +892,20 @@ export function featureTabs(f: FeatureRow, b: Board, jobs: Job[], feed: Feed = {
       count: f.publishes?.length,
       body: <FeatureEvents f={f} events={feed.events} />,
     })
-  if (f.settings?.length)
-    tabs.push({ id: 'settings', label: 'Settings', count: f.settings.length, body: <Settings f={f} /> })
+  const { config } = feed
+  if (config) {
+    const count = settingsOf(f.name, config.view)
+    tabs.push({
+      id: 'settings',
+      label: 'Settings',
+      count,
+      body: (
+        <Block title="Settings" count={count}>
+          <FeatureSettings b={b} name={f.name} config={config} anchor={feed.anchor} />
+        </Block>
+      ),
+    })
+  }
   for (const p of inline)
     tabs.push({
       id: 'page-' + p,
@@ -881,22 +919,24 @@ export function anchorTab(anchor: string) {
   if (anchor.startsWith('check-')) return 'checks'
   if (anchor.startsWith('job-')) return 'jobs'
   if (anchor.startsWith('seat-')) return 'access'
+  if (anchor.startsWith('config-')) return 'settings'
   if (anchor.startsWith('page-')) return anchor
 }
 
 // The tab strip and the picked tab's body; the pick is kept per feature and an anchor into a tab opens it first.
 function FeatureTabs({ f, b, jobs, feed }: { f: FeatureRow; b: Board; jobs: Job[]; feed: Feed }) {
   const sessions = useFeatureSessions(f.name, feed.ended)
-  const tabs = featureTabs(f, b, jobs, { ...feed, ...sessions })
+  const config = useConfig()
+  const anchor = useAnchor()
+  const tabs = featureTabs(f, b, jobs, { ...feed, ...sessions, config, anchor })
   const [stored, setStored] = usePersistent('feature:tab:' + f.name, 'crew')
   const picked = tabs.some(t => t.id === stored) ? stored : tabs[0]?.id
   const ofAnchor = (a: string) => {
     const id = anchorTab(a)
     return id && tabs.some(t => t.id === id) ? id : undefined
   }
-  const anchor = useAnchor()
   const want = anchor ? ofAnchor(anchor) : undefined
-  useAnchorFlash(undefined, !want || want === picked)
+  useAnchorFlash(undefined, !want || (want === picked && (want !== 'settings' || !!config.view)))
   const body = tabs.find(t => t.id === picked)?.body
   return (
     <>
@@ -927,7 +967,7 @@ export function dependantsOf(features: FeatureRow[], name: string): string[] {
 }
 
 // Turning remote off shuts the phone's own entry, which only the Mac turns back on.
-const macOnly = (name: string) => name === 'remote' && onTailnet()
+export const macOnly = (name: string) => name === 'remote' && onTailnet()
 
 const offConfirm = (name: string, held: string[]) =>
   held.length ? 'Turn off ' + name + ' and hold ' + held.join(', ') : 'Turn off ' + name
@@ -968,20 +1008,16 @@ export const PluginsUpdate = ({ f, b, cue }: { f: FeatureRow; b: Board; cue?: Re
   return cue === undefined ? button : <span data-press="p">{button}</span>
 }
 
-type OnArm = (armed: boolean) => void
-
 export function TurnOff({
   name,
   held,
   track,
   cue,
-  onArm,
 }: {
   name: string
   held: string[]
   track?: boolean
   cue?: ReactNode
-  onArm?: OnArm
 }) {
   const [armed, setArmed] = useState(false)
   const mac = macOnly(name)
@@ -995,30 +1031,9 @@ export function TurnOff({
       label={armed ? 'Confirm' : 'Turn off'}
       cue={cue}
       confirm={offConfirm(name, held)}
-      onArm={on => {
-        setArmed(on)
-        onArm?.(on)
-      }}
+      onArm={setArmed}
       className={clsx(cue ? 'w-27' : 'w-18', 'flex-none justify-center')}
     />
-  )
-}
-
-function SwitchRow({ f, held, lead, onArm }: { f: FeatureRow; held: string[]; lead: ReactNode; onArm?: OnArm }) {
-  const by = f.off_by && f.off_by !== f.name ? f.off_by : undefined
-  let note: ReactNode = held.length > 0 && <span data-holds>holds {held.join(', ')}</span>
-  if (by) note = 'off: you turned off ' + by
-  else if (f.off_by) note = <>turned off by you{held.length > 0 && ' · holds ' + held.join(', ')}</>
-  // The board keys a `feature` command by its state, so a tracked row would spin with every other one.
-  return (
-    <div className="flex min-w-0 items-center gap-2 border-t border-line px-3 py-2 first:border-t-0">
-      <div className="min-w-0 flex-1">
-        {lead}
-        {note && <div className="text-meta text-mute">{note}</div>}
-      </div>
-      {!by && f.off_by && <Cmd cmd="feature" args={{ state: 'on', name: f.name }} label="Turn on" track={false} />}
-      {!f.off_by && f.switch && <TurnOff name={f.name} held={held} track={false} onArm={onArm} />}
-    </div>
   )
 }
 
@@ -1049,28 +1064,17 @@ function BlockSwitch({ f }: { f: FeatureRow }) {
   )
 }
 
-// The user's off switch: the feature off with what needs it, named before any click, or on again; `lead` makes it a list
-// row, whose armed Turn off `onArm` hears.
-export function FeatureSwitch({
-  f,
-  features,
-  lead,
-  onArm,
-}: {
-  f: FeatureRow
-  features: FeatureRow[]
-  lead?: ReactNode
-  onArm?: OnArm
-}) {
-  if (lead) return <SwitchRow f={f} held={dependantsOf(features, f.name)} lead={lead} onArm={onArm} />
+// The user's off switch: the feature off with what needs it, named before any click, or on again.
+export function FeatureSwitch({ f, features }: { f: FeatureRow; features: FeatureRow[] }) {
   if (f.off_by && f.off_by !== f.name)
     return (
       <div className="t-idle mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--t)]/40 px-3 py-2 text-12h text-mute">
         <span className="flex-1">
-          Off because you turned off{' '}
+          Off because {!f.new && 'you turned off '}
           <a href={featureHref(f.off_by)} className="text-fg hover:underline">
             {f.off_by}
           </a>
+          {f.new && ' is new and waits to be turned on'}
         </span>
       </div>
     )
@@ -1078,7 +1082,7 @@ export function FeatureSwitch({
     return (
       <div className="t-idle mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-[var(--t)]/40 px-3 py-2 text-12h text-mute">
         <span className="flex-1">
-          Turned off by you
+          {f.new ? 'New · waits to be turned on' : 'Turned off by you'}
           {dependantsOf(features, f.name).length > 0 && ' · holds ' + dependantsOf(features, f.name).join(', ')}
         </span>
         <Cmd cmd="feature" args={{ state: 'on', name: f.name }} label="Turn on" />

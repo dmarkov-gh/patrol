@@ -183,8 +183,10 @@ type featureState struct {
 	Pending bool
 	// Holder is the check holding the feature back, or the why of an off local feature; empty while it is ready or asleep.
 	Holder string
-	// OffBy is the feature the user turned off when this one is off by that switch, itself or through a need.
+	// OffBy is the feature whose switch is off when this one is off by it, itself or through a need.
 	OffBy string
+	// New: the feature OffBy is new and waits for the user to turn it on.
+	New bool
 }
 
 // asleepClosure is the features asleep with the time they fell asleep: those in asleep and, through needs, those that
@@ -500,7 +502,7 @@ func (p *Patrol) hand(feature string) bool {
 
 // setFeatures stores the features' states and puts them on the board when they changed.
 func (p *Patrol) setFeatures(ctx context.Context, sts []checks.Status, asleep map[string]time.Time, now time.Time) error {
-	off, userOff := p.offLocal(), features.UserOff(ctx, p.db)
+	off, userOff, isNew := p.offLocal(), features.UserOff(ctx, p.db), features.NewOff(ctx, p.db)
 
 	for name := range userOff {
 		if _, ok := off[name]; !ok {
@@ -508,7 +510,7 @@ func (p *Patrol) setFeatures(ctx context.Context, sts []checks.Status, asleep ma
 				off = map[string]string{}
 			}
 
-			off[name] = offWhy
+			off[name] = features.OffWhy(name, isNew[name])
 		}
 	}
 
@@ -516,7 +518,7 @@ func (p *Patrol) setFeatures(ctx context.Context, sts []checks.Status, asleep ma
 
 	for name, root := range features.SwitchedBy(p.cfg.Features, userOff) {
 		if _, ok := states[name]; ok {
-			states[name] = featureState{OffBy: root}
+			states[name] = featureState{OffBy: root, New: isNew[root]}
 		}
 	}
 
@@ -844,7 +846,7 @@ func featureRows(tb *roles.Table, man *features.Manifest, cfg *Config, states ma
 		row := web.ManifestRow(tb, man, name, set)
 		row.Live, row.Ready, row.Hand, row.Asleep, row.Holder, row.Action = s.Live, s.Ready, s.Hand, s.Asleep, s.Holder, checkAction(s.Holder)
 		row.Since, row.PageWhy = since[name], pageOff[name]
-		row.OffBy, row.Switch = s.OffBy, cfg != nil && features.Switchable(cfg.Features, name)
+		row.OffBy, row.New, row.Switch = s.OffBy, s.New, cfg != nil && features.Switchable(cfg.Features, name)
 
 		for i := range row.Settings {
 			row.Settings[i].Value = values[row.Settings[i].Key]
@@ -866,7 +868,7 @@ func featureRows(tb *roles.Table, man *features.Manifest, cfg *Config, states ma
 	return rows
 }
 
-// tuningValues are the tuning keys with their values as the Config page shows them: a scalar short, a list in flow style.
+// tuningValues are the tuning keys with their values as the Settings page shows them: a scalar short, a list in flow style.
 func tuningValues(t *Tuning) map[string]string {
 	var n yaml.Node
 	if n.Encode(t) != nil {
@@ -999,8 +1001,8 @@ func (p *Patrol) holder(feature string) string {
 	s := p.feat[feature]
 	p.pauseMu.Unlock()
 
-	if s.OffBy != "" {
-		return "turned off by you: " + s.OffBy
+	if why := features.OffWhy(s.OffBy, s.New); why != "" {
+		return why
 	}
 
 	if s.Asleep {

@@ -143,6 +143,7 @@ class FakeSource {
 
 describe('the stream follows the route', () => {
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     vi.doUnmock('../live/director')
@@ -260,6 +261,7 @@ describe('the stream follows the route', () => {
     await vi.waitFor(() => expect(sessionStorage.getItem('patrol:unsent')).toBeNull())
     expect(vi.mocked(fetch).mock.calls.map(c => c[0])).toEqual(['/patrol/api/page-error'])
 
+    vi.useFakeTimers()
     act(() => src.onerror?.())
     expect(can.result.current).toEqual({ ok: false, reason: 'patrol not answering' })
     expect(restart.result.current).toBe('restarting')
@@ -676,6 +678,30 @@ describe('the stream follows the route', () => {
     }
   })
 
+  it('stops a refused stream until another tab brings a credential', async () => {
+    vi.useFakeTimers()
+    document.head.innerHTML = '<meta name="patrol-keyed">'
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (path: string) => {
+      asked.push(path)
+      return new Response('open the page again', { status: 403, headers: { 'Patrol-Refused': '1' } })
+    })
+    try {
+      await openStore('/patrol?in=cmux&bridge=1#/issues')
+      const { refused } = await import('./credential')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(refused()).toBe('open the page again')
+      expect(asked).toEqual(['/patrol/api/stream?route=issues&in=cmux&bridge=1'])
+
+      dispatchEvent(new StorageEvent('storage', { key: 'patrol:credential', newValue: 'new' }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(asked).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+      document.head.innerHTML = ''
+    }
+  })
+
   it('names the held snapshot on a route switch and patches onto it', async () => {
     const navigate = await openStore('/#/issues')
     const store = await import('./store')
@@ -787,6 +813,44 @@ describe('the stream follows the route', () => {
   it('opens the stream at import without the fixture meta', async () => {
     await openStore('/?state=held#/issues')
     expect(FakeSource.all).toHaveLength(1)
+  })
+
+  it.each([
+    ['a fixture page releases', ''],
+    ['a live page keeps', null],
+    ['a dev server page keeps', 'live'],
+  ])('%s its stream after the first board', async (_, content) => {
+    const fixture = content === ''
+    const meta = document.createElement('meta')
+    meta.name = 'patrol-fixture'
+    meta.content = content ?? ''
+    if (content !== null) document.head.appendChild(meta)
+    vi.useFakeTimers()
+    try {
+      const navigate = await openStore('/#/issues')
+      const store = await import('./store')
+      const { act, renderHook: render } = await import('@testing-library/react')
+      const health = render(() => store.useHealth())
+      const [first] = FakeSource.all
+      expect(first.closed).toBe(false)
+
+      act(() => first.emit('message', testBoard({ routes: ['issues'] })))
+      expect(first.closed).toBe(fixture)
+      act(() => {
+        vi.advanceTimersByTime(store.STALE_MS)
+      })
+      expect(health.result.current).toMatchObject({ connected: true, stale: !fixture })
+      expect(FakeSource.all).toHaveLength(1)
+
+      navigate('/#/reviews/board')
+      expect(FakeSource.all).toHaveLength(2)
+      act(() => FakeSource.all[1].emit('message', testBoard({ routes: ['reviews'] })))
+      expect(FakeSource.all[1].closed).toBe(fixture)
+      health.unmount()
+    } finally {
+      meta.remove()
+      vi.useRealTimers()
+    }
   })
 
   it('opens no stream on the tailnet until the phone is paired', async () => {

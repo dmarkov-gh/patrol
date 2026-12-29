@@ -134,18 +134,22 @@ type FiledAsk struct {
 
 // Groom is the lead's analysis of an item.
 type Groom struct {
-	Cause    string    `json:"cause"`
-	Fix      []Fix     `json:"fix"`
-	DoneWhen []string  `json:"done_when"`
-	Size     string    `json:"size"`
-	Deps     []int64   `json:"deps,omitempty"`     // the steward's triage sets them, the lead's groom carries them
-	UIMajor  bool      `json:"ui_major,omitempty"` // a layout or new elements: the designer drafts a mockup the user approves first
-	Redraw   bool      `json:"redraw,omitempty"`   // an amend changed what the approved mockup shows
-	Asks     []string  `json:"asks,omitempty"`
-	StepAsks []StepAsk `json:"step_asks,omitempty"` // checks and actions of the user, each bound to a step of the flow
-	Related  []int64   `json:"related,omitempty"`
-	Title    string    `json:"title,omitempty"` // renames the item; empty keeps it
-	Staffing *Staffing `json:"staffing,omitempty"`
+	Cause    string     `json:"cause"`
+	Fix      []Fix      `json:"fix"`
+	DoneWhen []DoneLine `json:"done_when"`
+	Size     string     `json:"size"`
+	Deps     []int64    `json:"deps,omitempty"`     // the steward's triage sets them, the lead's groom carries them
+	UIMajor  bool       `json:"ui_major,omitempty"` // a layout or new elements: the designer drafts a mockup the user approves first
+	Redraw   bool       `json:"redraw,omitempty"`   // an amend changed what the approved mockup shows
+	Asks     []string   `json:"asks,omitempty"`
+	StepAsks []StepAsk  `json:"step_asks,omitempty"` // checks and actions of the user, each bound to a step of the flow
+	Related  []int64    `json:"related,omitempty"`
+	Title    string     `json:"title,omitempty"` // renames the item; empty keeps it
+	Staffing *Staffing  `json:"staffing,omitempty"`
+
+	// Of a bug: the number of the issue that brought it, "old" or "unknown", and the check that missed it.
+	CausedBy string `json:"caused_by,omitempty"`
+	MissedBy string `json:"missed_by,omitempty"`
 
 	// Deps removed by DropDep; triage and amend keep them out.
 	DroppedDeps []int64 `json:"dropped_deps,omitempty"`
@@ -224,9 +228,9 @@ func (g *Groom) lint(user string) error {
 		}
 	}
 
-	for _, d := range g.DoneWhen {
-		if err := lang.CheckText(d); err != nil {
-			return invalid("groom done_when: %v", err)
+	for k := range g.DoneWhen {
+		if err := g.DoneWhen[k].lint(); err != nil {
+			return err
 		}
 	}
 
@@ -743,7 +747,7 @@ func (t *txn) latestGroom(ctx context.Context, id int64) (g Groom, groomed bool,
 	return g, true, nil
 }
 
-// CardKept says the newest groom stored by since equals the latest one, deps and redraw aside.
+// CardKept says the newest groom stored by since equals the latest one, deps, redraw and the bug's cause aside.
 func (s *Store) CardKept(ctx context.Context, id, since int64) (bool, error) {
 	cards, stored, err := s.cardsSince(ctx, id, since)
 	if err != nil || !stored {
@@ -752,6 +756,7 @@ func (s *Store) CardKept(ctx context.Context, id, since int64) (bool, error) {
 
 	for k := range cards {
 		cards[k].Deps, cards[k].DroppedDeps, cards[k].Redraw = nil, nil, false
+		cards[k].CausedBy, cards[k].MissedBy = "", ""
 	}
 
 	return sameJSON(&cards[0], &cards[1])
@@ -1349,8 +1354,12 @@ func (t *txn) reshape(ctx context.Context, id int64, kind Category, g *Groom, fi
 		return Shape{}, fmt.Errorf("files: %w", err)
 	}
 
+	// 0 for no issue: "", "old" and "unknown".
+	cause, _ := strconv.ParseInt(g.CausedBy, 10, 64)
+
 	_, err = t.ExecContext(ctx, `UPDATE item SET size = ?, shape = ?, files = ?, title = coalesce(nullif(?, ''), title),
-		updated = ? WHERE id = ?`, g.Size, string(rawShape), string(rawFiles), g.Title, t.at, id)
+		caused_by = ?, missed_by = ?, updated = ? WHERE id = ?`,
+		g.Size, string(rawShape), string(rawFiles), g.Title, cause, g.MissedBy, t.at, id)
 	if err != nil {
 		return Shape{}, fmt.Errorf("groom: %w", err)
 	}

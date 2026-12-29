@@ -109,10 +109,10 @@ func noteConversations(t *testing.T, m *Sessions, s *Session, argv, resume []str
 	t.Helper()
 
 	ctx := t.Context()
-	m.noteLaunch(ctx, s, argv)
+	m.noteLaunch(ctx, s, argv, "")
 
 	if resume != nil {
-		m.noteLaunch(ctx, s, resume)
+		m.noteLaunch(ctx, s, resume, "")
 	}
 
 	if chat {

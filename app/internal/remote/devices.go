@@ -14,6 +14,7 @@ import (
 	"patrol/internal/features"
 	"patrol/internal/journal"
 	"patrol/internal/store"
+	"patrol/internal/textcut"
 )
 
 const (
@@ -351,7 +352,7 @@ func (d *Devices) AddDesktop(ctx context.Context, name string) (token string, er
 	}
 
 	now := d.now().Unix()
-	dev := &Device{Kind: DeviceDesktop, Node: "loopback", Name: cutName(name), Created: now, LastSeen: now}
+	dev := &Device{Kind: DeviceDesktop, Node: "loopback", Name: textcut.Cut(name, nameMax), Created: now, LastSeen: now}
 
 	if _, err = d.st.Add(ctx, dev, Hash(token), &journal.Event{Kind: KindPaired, Actor: actor,
 		Text: "paired a desktop browser"}); err != nil {

@@ -22,6 +22,7 @@ import { ExpandedStepper, StepperCard, StepperPage, type StepperGroup } from '..
 import { Conversation, seedOf } from '../leader/conversation'
 import { StageTrack } from '../leader/compact'
 import { StageLanes, type CellStatus, type StageLane } from '../leader/lanes'
+import { StepCard } from '../leader/step-card'
 import { FOREMAN, INSPECTOR, LEADERS, STEWARD, intakeOn, leaderCard, type Word } from '../leader/leader'
 import { LeaderBoardPage, LeaderConversation, LeaderPage } from '../leader/page'
 import { RunToggle } from '../leader/run-control'
@@ -637,6 +638,21 @@ function sharedDemo(name: string, fixture: Fixture): ReactNode {
             ]}
             stages={PART.slice(0, 6)}
           />
+          <State name="a done step’s card">
+            <StepCard
+              name="code"
+              word="done · round 2"
+              tone="text-done"
+              run={{ role: 'coder', model: 'opus', tokens: 120_000, minutes: 14, started: 0 }}
+              said="Retry the poster upload"
+            />
+          </State>
+          <State name="a current step’s card">
+            <StepCard name="ci" word="waiting" status="waits for the pipeline" />
+          </State>
+          <State name="a skipped step’s card">
+            <StepCard name="make" word="skipped" status="no make step for this part" />
+          </State>
         </Frame>
       )
     case 'Leader Board': {

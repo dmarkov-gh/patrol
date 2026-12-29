@@ -13,6 +13,19 @@ import (
 	"patrol/internal/store/storetest"
 )
 
+func TestWeighted(t *testing.T) {
+	t.Parallel()
+
+	usage := Launch{Tokens: 7, Usage: &Usage{Input: 100, CacheCreation: 200, Output: 300, CacheRead: new(1000)}}
+	if got := usage.Weighted(); got != 700 {
+		t.Errorf("weighted with usage = %d, want 700", got)
+	}
+
+	if got := (&Launch{Tokens: 7}).Weighted(); got != 7 {
+		t.Errorf("weighted without usage = %d, want 7", got)
+	}
+}
+
 func put(t *testing.T, path string, lines ...string) {
 	t.Helper()
 
@@ -577,6 +590,33 @@ func TestRecountLeavesAnEarlierRowOfAConversation(t *testing.T) {
 
 	if got := session(t, s, "item:1:coder:1"); got.Tokens != first.Tokens || got.Minutes != first.Minutes {
 		t.Fatalf("alone in the window, the earlier row changed: %+v, was %+v", got, first)
+	}
+
+	// A log a later conversation reused.
+	execRows(t, s, `UPDATE launch SET claude_id = 'earlier' WHERE session = 'item:1:coder:1'`)
+	recount(t, s, 0)
+
+	if got := session(t, s, "item:1:coder:1"); got.Tokens != first.Tokens || got.Minutes != first.Minutes {
+		t.Fatalf("the earlier row of a transcript changed: %+v, was %+v", got, first)
+	}
+}
+
+func TestReadTakesAStreamLogsResult(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "sage-1.jsonl")
+	put(t, path,
+		`{"type":"assistant","message":{"id":"a","model":"claude-opus-5-5","usage":{"input_tokens":2,"output_tokens":1}}}`,
+		`{"type":"result","duration_ms":150000,"usage":{"input_tokens":10,"output_tokens":50,`+
+			`"cache_creation_input_tokens":100,"cache_read_input_tokens":999}}`)
+
+	got := Read(path)
+	if got.Tokens != 160 || got.Minutes != 3 || got.Model != "claude-opus-5-5" {
+		t.Fatalf("tally %+v", got)
+	}
+
+	if u := got.Usage; u.Input != 10 || u.Output != 50 || u.CacheCreation != 100 || *u.CacheRead != 999 {
+		t.Fatalf("usage %+v", u)
 	}
 }
 

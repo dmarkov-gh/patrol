@@ -7,7 +7,8 @@ type Kind = 'tab' | 'head' | 'row' | 'act'
 type Target = { el: HTMLElement; kind: Kind; key: string }
 type Cap = { key: string; x: number; y: number }
 
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+// No Z: ⌥z is the header's switch.
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXY'
 
 const LETTERED: [Kind, string][] = [
   ['head', 'main [data-block-head]'],

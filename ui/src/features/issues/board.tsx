@@ -9,6 +9,7 @@ import {
   authorName,
   boardColumns,
   breakageRefs,
+  closed,
   commentCount,
   CompactLane,
   first,
@@ -18,6 +19,7 @@ import {
   heldForReason,
   href,
   intakeOn,
+  inWork,
   IssueDoer as Doer,
   Lanes,
   LeaderBoardPage,
@@ -56,7 +58,7 @@ import {
   type Track,
 } from '../../sdk'
 import { BOARD_ID } from '../../sdk/feature'
-import { issueActs, levelChip, runHeld } from './issue-actions'
+import { issueActs, levelChip, runHeld, stallChip } from './issue-actions'
 import { placeCrew } from './hero'
 import { IssueLine, KindMenu } from './issues'
 import { IssuePeek, StepPeek } from './peek'
@@ -125,6 +127,7 @@ function EndOf({ i }: { i: IssueRow }) {
         </span>
       )}
       {levelChip(i)}
+      {stallChip(i)}
       {byAuthor(i)}
     </>
   )
@@ -185,6 +188,13 @@ export function waitWord(i: IssueRow) {
   if (i.flow?.limit_wait) return `waits for a free ${i.flow.next_step ?? 'step'} run`
   if (i.flow?.slot_wait) return 'waits for a slot'
   return i.flow?.wait ?? ''
+}
+
+// The words the list row of a waiting issue shows, which its record says too.
+export const rowWait = (i: IssueRow, counts?: Counts): string | undefined => {
+  if (closed(i) || i.state === 'landed' || i.state === 'asking') return undefined
+  if (inWork(i)) return activity(i, '') === 'wait' ? waitWord(i) || undefined : undefined
+  return i.flow?.held_for?.length ? stateLabel(i, counts) : waitWord(i) || stateLabel(i)
 }
 
 // The gap of `list` an approval at `bind` stands in: after the groom (part of plan), else before the bound step's
@@ -249,6 +259,7 @@ function compactLane(i: IssueRow, list: string[], here: Placed[], run?: boolean)
         <>
           <PlanMark i={i} />
           {levelChip(i)}
+          {stallChip(i)}
           <AuthorHead who={i.source} />
           {run && <StepMenu acts={issueActs(i)} />}
         </>

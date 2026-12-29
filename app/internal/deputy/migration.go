@@ -14,7 +14,7 @@ const (
 	whyUnread = "it was not read"
 )
 
-// migrationWhy is why a changed file of the migrations is the user's, "" when guard may judge it: a new file that only
+// migrationWhy is why a changed file of the migrations is the user's, "" when the deputy may judge it: a new file that only
 // adds tables, columns, indexes and journal triggers and names none of the tables an answer or a right is kept in.
 func migrationWhy(p string, file *File) string {
 	name := p[len(migrationsDir):]

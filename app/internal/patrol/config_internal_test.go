@@ -1085,6 +1085,10 @@ func TestRunnerTunablesFollowTheConfig(t *testing.T) {
 		t.Errorf("tunables %+v, want %+v", got, want)
 	}
 
+	if _, err = read(t, "issues: {layout_rules: [title, gap]}\n"); !errors.Is(err, ErrConfig) {
+		t.Errorf("an unknown layout rule: %v, want ErrConfig", err)
+	}
+
 	if c.WatchLongRun != 41*time.Minute || c.EmptyKeep != 25*time.Hour || c.RefreshTimeout != 31*time.Minute ||
 		!slices.Equal(c.InfraReasons, []string{"api_failure"}) || c.Flow.Issues.ChecksBlocked != 3 {
 		t.Errorf("tuned %+v, limits %+v", c.Tuning, c.Flow.Issues)

@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useState, type RefObject } from 'react'
 import { fullPhone, reloadPage } from './entry'
 import { reconnect } from './store'
 
-export const PULL_PX = 80
+const PULL_PX = 80
 const SLOP_PX = 8
 // Where a finger drags something of its own: a text field, or a widget marked `data-drag`.
 const OWN_DRAG = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [data-drag]'

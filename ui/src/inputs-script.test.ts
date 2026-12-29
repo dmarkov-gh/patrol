@@ -157,6 +157,8 @@ describe('inputs.mjs keys', () => {
   it.each([
     ['ui/package-lock.json', ['test', 'lint', 'format']],
     ['ui/eslint.config.js', ['lint']],
+    ['ui/lint.mjs', ['lint']],
+    ['ui/.oxlintrc.json', ['lint']],
     ['ui/.prettierrc', ['format']],
     ['ui/inputs.mjs', ['test', 'lint', 'format']],
     ['ui/format-check.mjs', ['format']],

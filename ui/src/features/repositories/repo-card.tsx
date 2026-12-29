@@ -12,6 +12,7 @@ import {
   Empty,
   HeadChips,
   href,
+  LabelRow,
   Md,
   mrIid,
   mrRef,
@@ -66,10 +67,9 @@ function Block({ title, count, children }: { title: string; count?: number; chil
 function Field({ label, children }: { label: string; children: ReactNode }) {
   const pad = useRowPad()
   return (
-    <div className={clsx('flex min-w-0 gap-3 border-b border-line px-3 text-body last:border-b-0', pad)}>
-      <div className="w-24 flex-none text-mute">{label}</div>
-      <div className="min-w-0 flex-1 break-words">{children}</div>
-    </div>
+    <LabelRow label={label} className={clsx('border-b border-line px-3 text-body last:border-b-0', pad)}>
+      {children}
+    </LabelRow>
   )
 }
 

@@ -305,6 +305,11 @@ func judgeRole(cmd, role string, env *Env) Decision {
 			reason = replaceMsg
 		}
 
+		// the other reasons already name their cause
+		if !m.opaque && !m.expandArg && !m.wrapped && quotedSub(cmd) {
+			reason = crudeSubMsg
+		}
+
 		return Decision{Verdict: Deny, Reason: reason}
 	case hidesSub(cmd, 0):
 		return Decision{Verdict: Deny, Reason: hiddenSubMsg}
@@ -374,8 +379,8 @@ func stepRefusal(m *matcher, tb *roles.Table, role, worktree string) string {
 	msg := stepVerbMsg(tb, role, worktree)
 	// only a part step has a worktree here, and its repo is not patrol's
 	if m.previewServe && role == agentCoder && worktree == "" {
-		msg = strings.TrimSuffix(msg, guide) + "; for a page of your worktree start `make -C W preview-lane ADDR=…` " +
-			"in the background, ADDR from `scripts/patrol cmux repl url`" + guide
+		msg = strings.TrimSuffix(msg, guide) + "; the page of your worktree is the one `scripts/patrol cmux repl url` " +
+			"prints; only when it prints ADDR start `make -C W preview-lane ADDR=…` in the background" + guide
 	}
 
 	return verbOrOpaque(m, msg)
@@ -1715,7 +1720,7 @@ func appliesBody(texts []string, depth int, m *matcher) bool {
 	}
 
 	// an unknown command around a patrol path runs or copies it, maybe with more words
-	if i := patrolPathArg(texts[0], rest); i >= 0 {
+	if i := patrolPathArg(rest); i >= 0 {
 		args := withUnknown(rest[i+1:], "")
 		if !m.strict {
 			args = args[:len(args)-1]
@@ -1991,12 +1996,12 @@ const designerRest = "`scripts/patrol preview diff [--only] [--out DIR] BEFORE A
 	"`" + sandboxset.AgentsDir + "/" + agentDesigner + "/` (a mockup or design step's `grep` also reads its issue's " +
 	"sweep dir `_work/issues/sweeps/i<N>/` and dump dir `_work/issues/dumps/i<N>/`; a deep pass or expert call also " +
 	"runs `git diff|log|show ARGS -- PATHS` in the main checkout with PATHS under `ui/` and `docs/ui`; the main " +
-	"checkout's `app/` is not grepped: grep the worktree's copy in a step, else Read the file; a saved output under " +
-	"`tool-results/` is read with Read, not grepped), `ls OPTS PATH…` of those paths and " +
-	"`_work/shared/items/` (Sketch and shots folders included), `scripts/patrol issue show ID…` in an expert call or " +
-	"area run, with literal arguments, no chain, pipe, substitution, `$` or env prefix; read a file (the dump included) " +
-	"with Read instead of `cat` or `python3`, list files with `ls`, search with plain `grep` and no pipe, and write " +
-	"`.` for a `$` in a pattern; read the Sketch shots in `_work/shared/items/<parent>/sketch/` with Read: `grep` and " +
+	"checkout's `app/` is not grepped: grep the worktree's copy in a step, else Read the file; `grep` also reads this " +
+	"session's own `tool-results/`), `ls OPTS PATH…` of those paths and " +
+	"`_work/shared/items/` (Sketch and shots folders included), not of `tool-results/`, `scripts/patrol issue show ID…` " +
+	"in an expert call or area run, with literal arguments, no chain, pipe, substitution, `$` or env prefix; read a " +
+	"file (the dump included) with Read instead of `cat` or `python3`, list files with `ls`, search with plain `grep` and no pipe, and " +
+	"write `.` for a `$` in a pattern; read the Sketch shots in `_work/shared/items/<parent>/sketch/` with Read: `grep` and " +
 	"`find` do not reach them" + guide
 
 const agentDesigner = "designer"
@@ -2037,6 +2042,10 @@ func designerCall(cmd, name string, env *Env) (Decision, bool) {
 	reason := designerPolicy + designerRest
 	if step {
 		reason = designerPolicy + designerShot + designerRest
+	}
+
+	if quotedSub(cmd) {
+		reason = crudeSubMsg
 	}
 
 	return Decision{Verdict: Deny, Reason: reason}, true
@@ -2286,7 +2295,7 @@ func (g *grepScan) paths() []string {
 	return g.files
 }
 
-// laneGrep is a grep with known options, a pattern and a path, every path and -f file inside the lane.
+// laneGrep is a grep with known options, a pattern and a path, every path and -f file a designFile or an ownResult.
 func laneGrep(args []string, env *Env) bool {
 	g := grepScan{opts: true}
 
@@ -2310,7 +2319,22 @@ func laneGrep(args []string, env *Env) bool {
 
 	files := g.paths()
 
-	return g.pattern && len(files) > 0 && !slices.ContainsFunc(files, func(p string) bool { return !designFile(p, env) })
+	return g.pattern && len(files) > 0 &&
+		!slices.ContainsFunc(files, func(p string) bool { return !designFile(p, env) && !ownResult(p, env) })
+}
+
+// ownResult is a path in the session's own saved outputs.
+func ownResult(p string, env *Env) bool {
+	// `..` after a symlink leaves the dir the cleaned path names.
+	if dotDot(p) {
+		return false
+	}
+
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(env.Cwd, p)
+	}
+
+	return within(p, env.ToolResults)
 }
 
 // option consumes the option at args[i] and returns the index of its last word; ok is false for an unknown one.
@@ -2341,9 +2365,9 @@ func grepGlobOption(a string) bool {
 	return ok && glob != "" && slices.Contains(grepGlobFlags(), name)
 }
 
-// grepAttachedCount is -A, -B, -C or -m with the count in the same word, as in -A12.
+// grepAttachedCount is -A, -B, -C, -m or --max-count= with the count in the same word, as in -A12.
 func grepAttachedCount(a string) bool {
-	for _, p := range []string{optAfter, optBefore, optChdir, optMaxCount} {
+	for _, p := range []string{optAfter, optBefore, optChdir, optMaxCount, "--max-count="} {
 		if rest, ok := strings.CutPrefix(a, p); ok {
 			return isCount(rest)
 		}
@@ -2666,9 +2690,15 @@ var testerOrigin = regexp.MustCompile(`(?i)\b(?:https?|wss?)://([^\s/?#"'` + "`"
 // JudgeTesterBrowser is JudgeBrowser for a test step: an origin an eval names is localhost or
 // 127.0.0.1 on a port from first to last, the forwarded ports of kind.devkube.ports.
 func JudgeTesterBrowser(code string, first, last int) Decision {
+	return judgeOrigins(code, "localhost on a forwarded devkube port",
+		func(_, hostport string) bool { return forwardedHost(hostport, first, last) })
+}
+
+// judgeOrigins judges an eval each origin of which, and its host:port, reaches takes; page is what the refusal calls them.
+func judgeOrigins(code, page string, reaches func(origin, hostport string) bool) Decision {
 	for _, m := range testerOrigin.FindAllStringSubmatch(code, -1) {
-		if !forwardedHost(m[1], first, last) {
-			return Decision{Verdict: Deny, Reason: "patrol policy: the browser reaches only localhost on a forwarded devkube port"}
+		if !reaches(m[0], m[1]) {
+			return Decision{Verdict: Deny, Reason: "patrol policy: the browser reaches only " + page}
 		}
 	}
 
@@ -2708,6 +2738,16 @@ func (b brokenAudit) Record(context.Context, Call) error { return b.err }
 // BrokenAudit is the Recorder for a database that did not open.
 func BrokenAudit(err error) Recorder { return brokenAudit{err} }
 
+// toolResults is the dir Claude Code saves the large outputs of the transcript's session in; empty when unknown.
+func toolResults(transcript string) string {
+	session, ok := strings.CutSuffix(transcript, ".jsonl")
+	if !ok || !filepath.IsAbs(session) {
+		return ""
+	}
+
+	return filepath.Join(session, "tool-results")
+}
+
 // BashHook judges the Bash tool call on in, records it and writes Claude Code's answer to out when the policy has a verdict.
 // A failed record is reported on errOut and costs only an allow: a deny still goes out.
 func BashHook(ctx context.Context, in io.Reader, out, errOut io.Writer, rec Recorder,
@@ -2715,12 +2755,13 @@ func BashHook(ctx context.Context, in io.Reader, out, errOut io.Writer, rec Reco
 	name string, cwd func() string) error {
 	var (
 		req struct {
-			SessionID string          `json:"session_id"`
-			Cwd       string          `json:"cwd"`
-			ToolName  string          `json:"tool_name"`
-			ToolUseID string          `json:"tool_use_id"`
-			Input     json.RawMessage `json:"tool_input"`
-			ToolInput struct {
+			SessionID  string          `json:"session_id"`
+			Transcript string          `json:"transcript_path"`
+			Cwd        string          `json:"cwd"`
+			ToolName   string          `json:"tool_name"`
+			ToolUseID  string          `json:"tool_use_id"`
+			Input      json.RawMessage `json:"tool_input"`
+			ToolInput  struct {
 				Command      string `json:"command"`
 				FilePath     string `json:"file_path"`
 				NotebookPath string `json:"notebook_path"`
@@ -2746,6 +2787,7 @@ func BashHook(ctx context.Context, in io.Reader, out, errOut io.Writer, rec Reco
 	}
 
 	env.Cwd = req.Cwd
+	env.ToolResults = toolResults(req.Transcript)
 
 	if slices.Contains([]string{"Write", "Edit", "NotebookEdit"}, req.ToolName) {
 		file := cmp.Or(req.ToolInput.FilePath, req.ToolInput.NotebookPath)

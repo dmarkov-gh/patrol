@@ -125,6 +125,7 @@ export interface FeedComment {
   text: string;
   blocks?: bus.Blocks;
   files?: Attachment[];
+  note?: string;
   view?: number /* int */;
   model?: string;
   tone?: Tone;
@@ -222,6 +223,7 @@ export interface Dashboard {
   instruction_targets: InstructionTarget[];
   user_acts?: UserAct[];
   alerts: Alert[];
+  config_pending?: string[];
   causes: Cause[];
   mechanic_run?: MechanicRun;
   errors?: Cause[];
@@ -274,7 +276,6 @@ export interface AheadCommit {
 }
 export interface DeputyBoard {
   level: string;
-  trial?: boolean;
   levels: DeputyLevelRow[];
   judging?: DeputyRun[];
   waiting?: DeputyWait[];
@@ -284,6 +285,28 @@ export interface DeputyBoard {
   summaries?: DeputySummary[];
   summary_tokens?: number /* int64 */;
   summary_off?: string;
+  recheck?: DeputyRecheck;
+}
+export interface DeputyRecheck {
+  counted: number /* int */;
+  of: number /* int */;
+  checked?: number /* int */;
+  wrong?: number /* int */;
+  widened?: number /* int */;
+  waiting?: number /* int */;
+  lost?: number /* int */;
+  sent?: number /* int64 */;
+  rows?: DeputyRecheckRow[];
+}
+export interface DeputyRecheckRow {
+  item: number /* int64 */;
+  title: string;
+  answer: string;
+  answered?: number /* int64 */;
+  right?: boolean;
+  widened?: boolean;
+  why?: string;
+  filed?: number /* int64 */;
 }
 export interface DeputySummary {
   id: number /* int64 */;
@@ -582,13 +605,18 @@ export interface InstructionUse {
 export interface BoardHealth {
   figures?: HealthFigure[];
   findings?: HealthFinding[];
+  expected?: tracker.Expected[];
 }
 export interface HealthFigure {
   name: string;
   label: string;
+  group?: string;
+  size?: string;
   value?: string;
   usual?: string;
+  more?: boolean;
   off?: boolean;
+  better?: boolean;
 }
 export interface HealthFinding {
   rule: string;
@@ -613,6 +641,7 @@ export interface AreaCard {
   window?: number /* int */;
   oldest?: number /* int64 */;
   cites?: tracker.RuleCite[];
+  classes?: tracker.FindingClass[];
   wait?: AreaWait;
   health?: BoardHealth;
 }
@@ -1052,6 +1081,7 @@ export interface FeatureRow {
   hand?: boolean;
   asleep?: boolean;
   off_by?: string;
+  new?: boolean;
   switch?: boolean;
   sidebar?: string;
   holder?: string;
@@ -1432,6 +1462,7 @@ export interface Dump {
   check_runs?: { [key: string]: CheckRunPage | undefined};
   banter?: { [key: string]: BanterPage | undefined};
   feeds?: { [key: number /* int64 */]: BanterFeed | undefined};
+  figures?: { [key: string]: HealthFigureDetail | undefined};
   tables?: TableInfo[];
   table_pages?: { [key: string]: TablePage | undefined};
   runtime?: vitals.Reading;
@@ -1441,6 +1472,28 @@ export interface Dump {
   memory?: { [key: string]: { [key: string]: string}};
   docs: { [key: number /* int64 */]: { [key: string]: tracker.DocVersion[]}};
   sections?: { [key: string]: unknown};
+}
+
+//////////
+// source: health.go
+
+export interface HealthFigureDetail {
+  figure: HealthFigure;
+  weeks: HealthWeek[];
+  expected?: tracker.Expected[];
+}
+export interface HealthWeek {
+  from: number /* int64 */;
+  to: number /* int64 */;
+  value?: string;
+  n: number /* int */;
+  gone?: number /* int */;
+  items?: HealthItem[];
+}
+export interface HealthItem {
+  id: number /* int64 */;
+  title: string;
+  value: string;
 }
 
 //////////
@@ -1539,6 +1592,30 @@ export interface ConfigView {
   sections: ConfigSection[];
   routes: ProfileRoute[];
   allowed?: ConfigGrant[];
+  switches?: SwitchRow[];
+  links?: LinkRow[];
+}
+export interface SwitchRow {
+  feature: string;
+  key: string;
+  doc: string;
+  default: string;
+  values: SwitchValue[];
+  store: string;
+  set: boolean;
+  live: boolean;
+  value?: string;
+}
+export interface SwitchValue {
+  value: string;
+  command?: string;
+  args?: { [key: string]: string};
+}
+export interface LinkRow {
+  feature: string;
+  key: string;
+  doc: string;
+  to: string;
 }
 export interface ConfigGrant {
   feature: string;
@@ -1548,15 +1625,29 @@ export interface ConfigGrant {
 export interface ConfigSection {
   name: string;
   rows: ConfigRow[];
+  pieces?: ConfigPiece[];
+}
+export interface ConfigPiece {
+  key: string;
+  text: string;
+  doc?: string;
+  line: number /* int */;
+  own?: boolean;
+  pending?: boolean;
 }
 export interface ConfigRow {
   key: string;
   value: string;
-  set: boolean;
-  default?: boolean;
-  builtin?: string;
+  builtin: string;
   doc?: string;
   edit?: string;
+  zero?: string;
+  store: string;
+  set: boolean;
+  default?: boolean;
+  live?: boolean;
+  pending?: boolean;
+  running?: string;
 }
 export interface ProfileRoute {
   sessions: string;
@@ -1636,6 +1727,9 @@ export interface Proposal {
   why: string;
   state: string;
   note?: string;
+  card?: boolean;
+  agreed?: boolean;
+  conflict?: boolean;
   failed?: string;
   at: number /* int64 */;
   current: string;
@@ -1646,6 +1740,19 @@ export interface Proposal {
   cut?: boolean;
   error?: string;
   setting?: ProposalSetting;
+  changes?: ProposalChanges;
+}
+export interface ProposalChanges {
+  rows: SettingChange[];
+  other?: boolean;
+  waits?: string;
+  error?: string;
+}
+export interface SettingChange extends ConfigRow {
+  feature: string;
+  was: string;
+  new?: boolean;
+  gone?: boolean;
 }
 export interface ProposalSetting {
   agent: string;
@@ -1658,6 +1765,8 @@ export interface ProposalSetting {
   expect: string;
   risk: string;
   read_after: string;
+  command?: string;
+  args?: { [key: string]: string};
 }
 export interface Tree {
   dir: string;

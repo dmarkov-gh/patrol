@@ -73,7 +73,6 @@ type Props = {
   onFixAll?: () => void // shows 'Fix all' and makes each row a desk record row whose Enter turns its pick
   routeHref?: RouteHref // the page of a routed finding's part
   verb: 'Ship' | 'Land'
-  readOnly?: boolean
   keyed?: boolean // 'Fix all' shows its key
 }
 
@@ -86,10 +85,11 @@ function FindingRow({ f, n, ...p }: { f: Finding; n: number } & Omit<Props, 'fin
   const tag = tagOf(f)
   const pick = p.picks[n]
   const turned: Pick = pick === 'fix' || unchecked ? 'accept' : 'fix'
-  const turns = !!p.onFixAll && !p.readOnly && !f.routed
+  const turns = !!p.onFixAll && !f.routed
   const mark = useRecordRow({
     enter: () => !p.held && p.onPick(n, turned),
     label: unchecked ? 'accept' : 'fix / accept',
+    inPlace: true,
   })
   return (
     <li
@@ -111,7 +111,7 @@ function FindingRow({ f, n, ...p }: { f: Finding; n: number } & Omit<Props, 'fin
             <RouteLink f={f} routeHref={p.routeHref} />
           </>
         )}
-        {!f.routed && !p.readOnly && (
+        {!f.routed && (
           <span role="group" aria-label={`Finding ${String(n + 1)}`} className="flex flex-none gap-1 phone:basis-full">
             {PICKS.filter(([k]) => !unchecked || k === 'accept').map(([k, label, tone]) => (
               <button
@@ -122,7 +122,7 @@ function FindingRow({ f, n, ...p }: { f: Finding; n: number } & Omit<Props, 'fin
                 disabled={p.held}
                 onClick={() => p.onPick(n, k)}
                 className={clsx(
-                  'h-6 cursor-pointer rounded-md px-2 text-12 disabled:cursor-default',
+                  'h-6 cursor-pointer rounded-md px-2 text-12 disabled:cursor-default phone:h-auto phone:min-h-[44px]',
                   pick === k ? [tone, 'chip-t'] : 'text-mute enabled:hover:bg-hover enabled:hover:text-fg',
                 )}
               >
@@ -148,7 +148,7 @@ export function PickList({ findings, ...p }: Props) {
       {p.onFixAll && (
         <li className="flex min-w-0 items-center justify-between gap-2 px-3 py-1.5">
           <span className="text-label tracking-wide text-mute uppercase">Findings</span>
-          {!p.readOnly && findings.some(fixable) && (
+          {findings.some(fixable) && (
             <button
               type="button"
               data-fix-all

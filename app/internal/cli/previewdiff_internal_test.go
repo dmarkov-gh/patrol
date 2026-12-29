@@ -138,9 +138,9 @@ func TestPreviewDiffRequestSize(t *testing.T) {
 	var args []byte
 
 	for _, r := range defaultDiffRoutes() {
-		a, err := json.Marshal(map[string]string{
+		a, err := json.Marshal(map[string]any{
 			"before": "http://localhost:65535/patrol", "after": "http://localhost:65534/patrol",
-			routeKey: r, nonceKey: strings.Repeat("f", 2*diffNonceBytes),
+			routeKey: r, nonceKey: strings.Repeat("f", 2*diffNonceBytes), "layout": true,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -151,10 +151,21 @@ func TestPreviewDiffRequestSize(t *testing.T) {
 		}
 	}
 
+	// A path of a checkout as deep as macOS homes get, its file name as long as pairJobs make one.
+	shot := "/Users/" + strings.Repeat("u", 60) + "/_work/issues/sweeps/i99999/pairs/mask-before-" + strings.Repeat("v", slugMax) + "-1280.png"
+
+	pair, err := pairCode("http://localhost:65535/patrol", &pairJob{view: &pairView{route: "#/" + strings.Repeat("r", slugMax)},
+		size: bridgeSize()}, shot, shot, strings.Repeat("f", 2*diffNonceBytes))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	code := diffCode(args)
-	for _, c := range []string{code, scriptCode(preview.ShiftScript, args)} {
+	for name, c := range map[string]string{"diff": code, "pair": pair, "shift": scriptCode(preview.ShiftScript, args),
+		"layout": scriptCode(preview.LayoutScript, nil), "layout boxes": scriptCode(preview.LayoutBoxesScript, nil),
+		"layout lines": scriptCode(preview.LayoutLinesScript, nil)} {
 		if len(c) > limit {
-			t.Errorf("%d bytes, want at most %d", len(c), limit)
+			t.Errorf("%s: %d bytes, want at most %d", name, len(c), limit)
 		}
 	}
 
@@ -408,11 +419,12 @@ func TestPreviewSelfDiff(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) < 2 || !strings.HasPrefix(lines[len(lines)-1], "1 sessions: ") {
+	if len(lines) < 3 || !strings.HasPrefix(lines[len(lines)-2], "1 sessions: ") ||
+		lines[len(lines)-1] != "layout: 0 new breaches, 1 routes not measured" {
 		t.Fatalf("output:\n%s", out.String())
 	}
 
-	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(lines[len(lines)-2])) })
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(lines[len(lines)-3])) })
 
 	calls, _ := os.ReadFile(log)
 	origins := regexp.MustCompile(`"(?:before|after)":"([^"]+)"`).FindAllStringSubmatch(string(calls), -1)
@@ -660,18 +672,21 @@ func TestPreviewDiffRetry(t *testing.T) {
 	}
 }
 
-// diffTimesOut is diffReplies where the eval of #/once times out once and that of #/always every time.
+// diffTimesOut is diffReplies where the eval of #/once times out once and those of #/always and #/later every time,
+// and the script of #/gave gives up once.
 func diffTimesOut(dir string) string {
-	arm := func(name string, times int) string {
+	arm := func(name, broke string, times int) string {
 		file := "'" + filepath.Join(dir, name) + "'"
 
 		return `(*'"route":"#/` + name + `"'*) echo x >> ` + file + `
-if [ $(wc -l < ` + file + `) -le ` + strconv.Itoa(times) + ` ]; then echo 'Error: ` + replTimedOut + ` after 60000ms' >&2; exit 1; fi
+if [ $(wc -l < ` + file + `) -le ` + strconv.Itoa(times) + ` ]; then echo 'Error: ` + broke + `' >&2; exit 1; fi
 reply ` + base64.RawURLEncoding.EncodeToString([]byte(`{"before":"a","after":"a"}`)) + ";;\n"
 	}
+	hung := replTimedOut + " after 60000ms"
 
 	return strings.Replace(diffReplies(), "case \"$*\" in\n(*'\"route\"",
-		"case \"$*\" in\n"+arm("once", 1)+arm("always", 99)+"(*'\"route\"", 1)
+		"case \"$*\" in\n"+arm("once", hung, 1)+arm("always", hung, 99)+arm("later", hung, 99)+
+			arm("gave", "gave up on data request "+diffNew+"#/gave", 1)+"(*'\"route\"", 1)
 }
 
 func TestPreviewDiffRetriesAfterSleep(t *testing.T) {
@@ -713,11 +728,73 @@ func TestPreviewDiffRetriesAfterSleep(t *testing.T) {
 		t.Errorf("calls = %q, want %q", got, want)
 	}
 
-	_, report, calls, _ = run(0, "#/always")
-	wantContains(t, report, ": the eval hung past its 1m0s limit: ")
+	// A hung route passes in a fresh session; once such a retry hangs too, later ones are not retried.
+	out, report, calls, _ = run(0, "#/once", "#/always", "#/later")
+	wantContains(t, out, "3 routes: 1 same, 0 differs, 2 failed\n")
+	wantContains(t, report, ": the eval hung past its 1m0s limit: a stuck cmux call, the session answers a trivial eval: ")
 
-	if got, want := replCalls(calls), strings.Fields("lock always close"); !slices.Equal(got, want) {
+	want = strings.Fields("lock once lock+ once+ close+ always lock+ always+ close+ later close")
+	if got := replCalls(calls); !slices.Equal(got, want) {
 		t.Errorf("hung eval: calls = %q, want %q", got, want)
+	}
+
+	out, _, calls, _ = run(0, "#/gave")
+	wantContains(t, out, "1 routes: 1 same, 0 differs, 0 failed\n")
+
+	want = strings.Fields("lock gave lock+ gave+ close+ close")
+	if got := replCalls(calls); !slices.Equal(got, want) {
+		t.Errorf("given up: calls = %q, want %q", got, want)
+	}
+}
+
+func TestSweepScriptsNameWhatHung(t *testing.T) {
+	t.Parallel()
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skipf("no node: %v", err)
+	}
+
+	diff := diffCode([]byte(`{"before":"` + diffMain + `","after":"` + diffNew + `","route":"#/x","nonce":"n"}`))
+	shift := scriptCode(preview.ShiftScript, []byte(`{"page":"`+diffMain+`","route":"#/x","nonce":"n"}`))
+
+	for name, c := range map[string]struct {
+		script, slow, want string
+		gotos              int
+	}{
+		"diff load":    {diff, "goto", "gave up on page load " + diffMain + "#/x", 1},
+		"diff data":    {diff, "wait", "gave up on data request " + diffMain + "#/x", 3},
+		"diff storage": {diff, "storage", "gave up on storage reset " + diffMain + "#/x", 1},
+		"silent idb":   {diff, "idb", "<<patrol-diff:n:begin>>main<<patrol-diff:n:end>>", 6},
+		"live idb": {diff, "live idb", strings.Repeat("create files\nclear files\nclose\n", 2) +
+			"<<patrol-diff:n:begin>>main<<patrol-diff:n:end>>", 6},
+		"shift load": {shift, "goto", "gave up on page load " + diffMain + "#/x", 2},
+		"shift data": {shift, "wait", "gave up on data request " + diffMain + "#/x", 4},
+	} {
+		// The script's deadline is cut to 50ms, the storage reset's to 1ms; the slow call outlasts both.
+		code := "const real = setTimeout\nglobalThis.setTimeout = (f, ms) => real(f, ms > 2000 ? 50 : 1)\nlet gotos = 0\n" +
+			"globalThis.localStorage = globalThis.sessionStorage = {clear() {}}\n" +
+			// The live stub fires its events once the script has set the handlers; the silent one never does.
+			"const live = (r = {}, x = {objectStore: n => ({clear() { console.log('clear ' + n); queueMicrotask(() => x.oncomplete()) }})}) => (\n" +
+			"r.result = {createObjectStore: n => console.log('create ' + n), transaction: () => x, close: () => console.log('close')},\n" +
+			"queueMicrotask(() => { r.onupgradeneeded(); r.onsuccess() }), r)\n" +
+			"globalThis.indexedDB = {open: () => '" + c.slow + "' === 'live idb' ? live() : {},\n" +
+			"deleteDatabase: () => { throw Error('deleteDatabase') }}\n" +
+			"const slow = what => what === '" + c.slow + "' && new Promise(r => real(r, 200))\n" +
+			"const page = {setDefaultTimeout() {}, setDefaultNavigationTimeout() {},\n" +
+			"goto: async url => { gotos++; if (url !== 'about:blank') await slow('goto') },\n" +
+			"waitForTimeout: async () => { await slow('wait') },\n" +
+			"locator: () => ({evaluateAll: async (f, origin) => origin ? 'main' :\n" +
+			"(await ('" + c.slow + "'.endsWith('idb') ? f() : slow('storage')), {sections: {}, ids: {}, loading: true})})}\n" +
+			"try {\n" + c.script + "\n} catch (e) { console.log(e.message) }\n" +
+			"await new Promise(r => real(r, 600))\nconsole.log('gotos ' + gotos)"
+		cmd := exec.CommandContext(t.Context(), node, "--input-type=module")
+		cmd.Stdin = strings.NewReader(code)
+
+		raw, err := cmd.CombinedOutput()
+		if want := c.want + "\ngotos " + strconv.Itoa(c.gotos) + "\n"; err != nil || string(raw) != want {
+			t.Errorf("%s: %v\n%s\nwant:\n%s", name, err, raw, want)
+		}
 	}
 }
 
@@ -955,6 +1032,22 @@ func TestPreviewDiffReportStopped(t *testing.T) {
 	}
 
 	wantContains(t, report.String(), "differs #/a\n  + #/a\n", "differs #/b\n  + #/b\n")
+
+	file, err := os.Create(filepath.Join(t.TempDir(), diffReportName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	out.Reset()
+
+	err = writeReport(ctx, file, &out, []string{"#/a"}, func(string) (string, string, []diffHunk, error) {
+		return diffFailed, "boom", nil, nil
+	})
+	if !errors.Is(err, context.Canceled) || strings.Contains(out.String(), "routes:") {
+		t.Errorf("a route that failed after the stop: %v %q", err, out.String())
+	}
 }
 
 func TestLineDiffHunksAndParents(t *testing.T) {

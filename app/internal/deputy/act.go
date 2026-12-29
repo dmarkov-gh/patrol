@@ -12,13 +12,9 @@ import (
 const (
 	// ReloadBehind is how many commits of main the running build lacks when a land takes the reload along.
 	ReloadBehind = 10
-	// StallAfter is how long a working issue stands with no step before the deputy retries it.
-	StallAfter = 20 * time.Minute
 	// IdleTalk is how long a `needs you` and a user comment wait for the steward, IdleNew a new issue.
 	IdleTalk = 20 * time.Minute
 	IdleNew  = time.Hour
-
-	problemReason = "problem: "
 )
 
 // Pick is the option the deputy takes of an ask: its land, with the reload when that is required, nothing else works or
@@ -76,9 +72,9 @@ func Answers(rule *Rule, level tracker.DeputyLevel, hold *tracker.DeputyHold, ve
 		return tracker.ToldHeld, fmt.Sprintf("comment %d has no answer", hold.Comment)
 	case rule.Level < 1:
 		return tracker.ToldLeft, rule.Why
-	case level.Chosen && rule.Level > level.Level:
+	case rule.Level > level.Level:
 		return tracker.ToldLeft, fmt.Sprintf("it takes level %d, yours is %d", rule.Level, level.Level)
-	case judged && (!level.Chosen || len(verdicts) == 0):
+	case judged && len(verdicts) == 0:
 		return ToldJudge, "it takes a verdict of " + strings.Join(rule.By, " and ")
 	case judged:
 		if split := disagree(rule, verdicts); split != "" {
@@ -86,8 +82,6 @@ func Answers(rule *Rule, level tracker.DeputyLevel, hold *tracker.DeputyHold, ve
 		}
 
 		return tracker.ToldDid, fmt.Sprintf("on the verdict of %s at level %d", strings.Join(rule.By, " and "), rule.Level)
-	case !level.Chosen:
-		return tracker.ToldWould, fmt.Sprintf("by rule at level %d", rule.Level)
 	}
 
 	return tracker.ToldDid, fmt.Sprintf("by rule at level %d", rule.Level)
@@ -111,33 +105,4 @@ func disagree(rule *Rule, verdicts []Verdict) string {
 	}
 
 	return ""
-}
-
-// Stall is a working issue with no open step: Since its newest sign of life, Launch that the flow would start a step,
-// Held that something else keeps it, Told that the deputy retried this stall, Reason the stored decision's.
-type Stall struct {
-	Now, Since         time.Time
-	Launch, Held, Told bool
-	Reason             string
-}
-
-// Verdict is tracker.ToldRetry, tracker.ToldLeft for a stall a retry did not end, or "" for no stall, with the reason.
-func (s *Stall) Verdict() (act, why string) {
-	stood := s.Now.Sub(s.Since)
-
-	switch {
-	case s.Held || !s.Launch || stood <= StallAfter:
-		return "", ""
-	case s.Reason != "" && !strings.HasPrefix(s.Reason, problemReason):
-		return "", ""
-	case s.Told:
-		return tracker.ToldLeft, "it stalled again after the deputy's retry"
-	}
-
-	why = fmt.Sprintf("no step for %d min", int(stood.Minutes()))
-	if s.Reason != "" {
-		why += ", " + s.Reason
-	}
-
-	return tracker.ToldRetry, why
 }

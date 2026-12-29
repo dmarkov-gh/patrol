@@ -7,9 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"patrol/features/db"
 	"patrol/internal/config"
 	"patrol/internal/journal"
 	"patrol/internal/proposal"
+	"patrol/internal/queue"
 	"patrol/internal/tracker"
 	"patrol/internal/web"
 )
@@ -24,6 +26,7 @@ issues:
     groom:
       slot: true
       parallel: 3
+    checks: {commands: 3}
 `
 
 // configEdit is a patrol started over body, and the hash of the view the page has last.
@@ -93,6 +96,58 @@ func TestEditConfig(t *testing.T) {
 	if len(events) != 2 {
 		t.Errorf("%d config.changed, want one per edit", len(events))
 	}
+
+	for _, key := range []string{"issues.steps.land.parallel", "issues.steps.checks.commands"} {
+		noErrT(t, e.p.EditConfig(ctx, key+" "+e.page+" 0"))
+	}
+
+	if got := e.body(); !strings.Contains(got, "commands: 0}") || !strings.Contains(got, "land:\n      parallel: 0\n") {
+		t.Errorf("the zeros are not written: %q", got)
+	}
+
+	if l := e.p.levels(); l.StepLimit(queue.StepLand) != 0 || l.CommandLimit() != 0 {
+		t.Errorf("land %d, commands %d, want both 0", l.StepLimit(queue.StepLand), l.CommandLimit())
+	}
+
+	checkWaitingEdits(t, e)
+}
+
+// checkWaitingEdits: a key that acts after a reload is written alone and named as waiting, a duration's 0 as 0s.
+func checkWaitingEdits(t *testing.T, e *configEdit) {
+	t.Helper()
+
+	ctx := t.Context()
+	want := strings.Replace(e.body(), "budget: 50", "budget: 60", 1)
+	noErrT(t, e.p.EditConfig(ctx, "issues.budget "+e.page+" 60"))
+
+	if got := e.body(); got != want {
+		t.Errorf("the file is %q, want %q", got, want)
+	}
+
+	e.wantPending("issues.budget")
+
+	for _, zero := range []string{"0", "0s"} {
+		noErrT(t, e.p.EditConfig(ctx, "db.keep "+e.page+" 5m"))
+		noErrT(t, e.p.EditConfig(ctx, "db.keep "+e.page+" "+zero))
+
+		if got := e.body(); got != want+"db:\n  keep: 0s\n" {
+			t.Errorf("%s of db.keep: the file is %q", zero, got)
+		}
+	}
+
+	y, err := config.Bytes([]byte(e.body()))
+	noErrT(t, err)
+
+	sec, ok := e.p.manifest.Section("db").(*db.Section)
+	if !ok {
+		t.Fatal("no db section")
+	}
+
+	noErrT(t, config.ParseSection(y, "db", sec))
+
+	if sec.Keep != 0 {
+		t.Errorf("db.keep loads as %s", sec.Keep)
+	}
 }
 
 func TestEditConfigRefuses(t *testing.T) {
@@ -103,9 +158,9 @@ func TestEditConfigRefuses(t *testing.T) {
 		want             error
 		text             string
 	}{
-		"ordinary key":    {editDoc, "issues.budget", "60", errNotLive, ""},
-		"security key":    {editDoc, "security.gate.timeout", "1m", errNotLive, ""},
-		"remote key":      {editDoc, "remote.confirm_minutes", "9", errNotLive, ""},
+		"text key":        {editDoc, "app.paths.repos", "../x", errNoForm, ""},
+		"security key":    {editDoc, "security.gate.timeout", "1m", errNoForm, ""},
+		"remote key":      {editDoc, "remote.confirm_minutes", "9", errNoForm, ""},
 		"no value of it":  {editDoc, "issues.parallel", "0", config.ErrValue, ""},
 		"anchor":          {"issues: &i\n  parallel: 11\n", "issues.parallel", "3", config.ErrEdit, "`parallel: 3`"},
 		"flow style":      {"issues: {parallel: 11, budget: 5}\n", "issues.parallel", "", config.ErrEdit, "`parallel`"},

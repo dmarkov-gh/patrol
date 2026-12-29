@@ -14,6 +14,39 @@ import (
 	"patrol/internal/devkube"
 )
 
+func TestChecksLintRefusesOverBound(t *testing.T) {
+	t.Parallel()
+
+	_, lane := profileRepo(t)
+	long := strings.Repeat("\n", 1001)
+
+	// unchanged from main, so not the worktree's fault
+	profileWrite(t, filepath.Join(lane, "app", "p", "old.go"), long)
+	profileGit(t, lane, "add", "app/p/old.go")
+	profileGit(t, lane, "commit", "-q", "-m", "old")
+	profileGit(t, lane, "update-ref", "refs/heads/main", "HEAD")
+
+	profileWrite(t, filepath.Join(lane, "app", "internal", "linecap", "bounds.json"),
+		`{"go":{"unlisted":"split it","bounds":{}}}`)
+	profileWrite(t, filepath.Join(lane, "app", "p", "new.go"), long)
+
+	f := newFakeLong(t, time.Millisecond)
+	err := lintLong(t.Context(), f.lb, "item:5:coder:1", lane, []string{"./p"})
+
+	if !errors.Is(err, errLintFailed) {
+		t.Fatalf("got %v, want a lint failure", err)
+	}
+
+	if msg := err.Error(); !strings.Contains(msg, "p/new.go") || !strings.Contains(msg, "1001") || !strings.Contains(msg, "split it") ||
+		strings.Contains(msg, "old.go") {
+		t.Errorf("faults: %q", msg)
+	}
+
+	if n := f.starts.Load(); n != 0 {
+		t.Errorf("%d runs started, want none", n)
+	}
+}
+
 func TestChecksLintDetached(t *testing.T) {
 	t.Parallel()
 

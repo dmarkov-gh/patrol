@@ -40,6 +40,53 @@ describe('Fold', () => {
     expect(screen.getByRole('button', { name: 'Show all' }).getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('folds at a shorter clip a text the default leaves whole', () => {
+    height = 250
+    const { container, rerender } = render(<Fold>text</Fold>)
+    expect(body(container)?.dataset.fold).toBe('whole')
+    rerender(<Fold clip={120}>text</Fold>)
+    expect(body(container)?.style.maxHeight).toBe('120px')
+    rerender(<Fold>text</Fold>)
+    expect(body(container)?.dataset.fold).toBe('whole')
+  })
+
+  const heightByFold = (whole: () => number, clipped: () => number) =>
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.dataset.fold === 'clipped' ? clipped() : whole()
+      },
+    })
+
+  it('stays clipped when clipping itself shortens the text below the threshold', () => {
+    heightByFold(
+      () => 340,
+      () => 300,
+    )
+    const { container, rerender } = render(<Fold>text</Fold>)
+    rerender(<Fold>text</Fold>)
+    rerender(<Fold>text</Fold>)
+    expect(body(container)?.dataset.fold).toBe('clipped')
+    expect(screen.getByRole('button', { name: 'Show all' })).toBeTruthy()
+  })
+
+  it('unfolds a held text once its content shrinks', () => {
+    let whole = 340
+    let clipped = 300
+    heightByFold(
+      () => whole,
+      () => clipped,
+    )
+    const { container, rerender } = render(<Fold>text</Fold>)
+    whole = clipped = 100
+    rerender(<Fold>less</Fold>)
+    expect(body(container)?.dataset.fold).toBe('whole')
+    expect(screen.queryByRole('button')).toBeNull()
+    whole = clipped = 310
+    rerender(<Fold>more</Fold>)
+    expect(body(container)?.dataset.fold).toBe('whole')
+  })
+
   it('names the row count on Show all and insets the button, Show less stays bare', () => {
     height = 500
     render(
@@ -89,6 +136,14 @@ describe('Fold', () => {
     outer.getBoundingClientRect = () => DOMRect.fromRect({ y: -50 })
     fireEvent.click(screen.getByRole('button', { name: 'Show less' }))
     expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the button of a wide Fold in view on Show all', () => {
+    height = 500
+    render(<Fold wide>long</Fold>)
+    fireEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' })
+    expect(scrollIntoView.mock.contexts[0]).toBe(screen.getByRole('button', { name: 'Show less' }))
   })
 
   it('measures against the top of the scrolling ancestor, not the window', () => {

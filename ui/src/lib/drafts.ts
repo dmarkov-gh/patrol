@@ -65,6 +65,8 @@ const TEXT_PREFIX = 'patrol:draft:'
 // A picked kind and an open form, kept beside the drafts.
 const NOT_DRAFTS = new Set(['issue:new:picked', 'issue:new:kind', 'issue:open'])
 
+const STATS_WAIT_MS = 2000
+
 // How many drafts this browser holds and their bytes: a key's text and files count as one draft.
 export async function draftStats(): Promise<{ count: number; bytes: number }> {
   const sizes = new Map<string, number>()
@@ -82,10 +84,15 @@ export async function draftStats(): Promise<{ count: number; bytes: number }> {
     // Blocked storage holds no text.
   }
   let keys: IDBRequest<IDBValidKey[]> | undefined
-  const values = await withStore<unknown[]>('readonly', [], s => {
+  const read = withStore<unknown[]>('readonly', [], s => {
     keys = s.getAllKeys()
     return s.getAll()
   })
+  // An IndexedDB that never answers must not hold the Runtime reading.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const silent = new Promise<unknown[]>(resolve => (timer = setTimeout(resolve, STATS_WAIT_MS, [])))
+  const values = await Promise.race([read, silent])
+  clearTimeout(timer)
   values.forEach((files, i) => {
     const key = keys?.result[i]
     if (typeof key !== 'string' || !Array.isArray(files)) return

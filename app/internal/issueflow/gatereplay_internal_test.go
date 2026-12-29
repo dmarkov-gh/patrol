@@ -198,7 +198,7 @@ func TestGateReplayRetries(t *testing.T) {
 	noErr(t, r.Accept(ctx, id, tracker.RoleSteward, "go on", 0))
 
 	r.toldMu.Lock()
-	r.replayDelays[id] = landDelay{At: time.Now().Add(-time.Second), Wait: time.Hour}
+	r.replays.delays[id] = landDelay{At: time.Now().Add(-time.Second), Wait: time.Hour}
 	r.toldMu.Unlock()
 
 	res, resErr = tracker.GateReplay{Error: "build failed"}, nil

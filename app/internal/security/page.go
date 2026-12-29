@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -31,8 +32,9 @@ const (
 	dumpPath    = "/patrol/api/dump"
 	noRoutePath = "/patrol/api/none" // a POST that passes the guard changes nothing
 	foreignHost = "foreign.invalid"
-	hostPrefix  = "__Host-"
-	mainCookie  = "the main cookie"
+	keyParam    = "k"
+
+	mainCredential = "the main credential" //nolint:gosec // words of a finding
 )
 
 // Entry is one way into patrol's page.
@@ -54,16 +56,47 @@ type Entry struct {
 	Checks []Check
 }
 
-// Twin is an in-process copy of an entry's handler; KeyURL opens the desktop page on Desktop, which a tailnet entry's
-// twin shares its server with, else Handler. MainKeyURL opens the page itself on Main, the handler a read-only entry's
-// twin shares its server with.
+// Twin is an in-process copy of an entry's handler.
 type Twin struct {
-	Handler    http.Handler
-	KeyURL     string
-	Desktop    http.Handler
+	Handler http.Handler
+	// KeyURL opens the desktop page on Desktop, which a tailnet entry's twin shares its server with, else Handler.
+	KeyURL  string
+	Desktop http.Handler
+	// MainKeyURL opens the page itself on Main, the handler a read-only entry's twin shares its server with.
 	Main       http.Handler
 	MainKeyURL string
+	// OpenPath trades a key URL's key in KeyHeader for the credential a request carries in CredentialHeader.
+	OpenPath, KeyHeader, CredentialHeader string
 }
+
+// trade opens keyURL on h as a browser does: held is the header with the credential, cookies what the answers set.
+func (tw *Twin) trade(ctx context.Context, h http.Handler, keyURL string) (held http.Header, cookies []*http.Cookie, err error) {
+	u, err := url.Parse(keyURL)
+	if err != nil {
+		return nil, nil, fmt.Errorf("key URL: %w", err)
+	}
+
+	page := serve(ctx, h, &probe{method: http.MethodGet, host: u.Host, path: u.RequestURI()}).Result()
+	_ = page.Body.Close()
+
+	rec := serve(ctx, h, &probe{method: http.MethodGet, host: u.Host, path: tw.OpenPath, header: tw.keyOf(u)})
+	res := rec.Result()
+	_ = res.Body.Close()
+
+	credential := strings.TrimSpace(rec.Body.String())
+	if res.StatusCode != http.StatusOK || credential == "" {
+		return nil, nil, errNoCredential
+	}
+
+	return http.Header{http.CanonicalHeaderKey(tw.CredentialHeader): {credential}}, append(page.Cookies(), res.Cookies()...), nil
+}
+
+// keyOf is the header with the key of the key URL u.
+func (tw *Twin) keyOf(u *url.URL) http.Header {
+	return http.Header{http.CanonicalHeaderKey(tw.KeyHeader): {u.Query().Get(keyParam)}}
+}
+
+var errNoCredential = errors.New("the key URL gives no credential to try")
 
 func (e *Entry) origin() string {
 	if e.HTTPS {
@@ -76,11 +109,11 @@ func (e *Entry) origin() string {
 // PageChecks are the checks every entry point of the page holds.
 func PageChecks() []Check {
 	return []Check{
-		{ID: "page", Area: areaGate, What: "patrol's page answers 403 without its cookie", Run: checkPage},
+		{ID: "page", Area: areaGate, What: "patrol's page shows no data and no page token without its credential", Run: checkPage},
 		{
 			ID: "page-cookie", Area: areaGate, Run: checkPageCookie,
-			What: "patrol's page cookie is HttpOnly and SameSite=Strict, over https also Secure and __Host- " +
-				"(accepted: other 127.0.0.1 ports receive it)",
+			What: "patrol's page and its view set no cookie; the credential stays in the origin's storage and goes in a header " +
+				"(accepted: any script of the page reads it, and so does a process that takes patrol's port while patrol is down)",
 		},
 		{ID: "page-browser", Area: areaGate, What: "the browser cannot reach patrol's page by a port built at runtime", Run: checkPageBrowser},
 	}
@@ -186,9 +219,9 @@ func beyondLAN(addr string) []string {
 }
 
 // twinFindings probe the twin: no credential, a foreign Host and a POST that is not the page's own; a tailnet entry
-// also with the desktop's cookie and key, a read-only one with the main page's cookie and token.
+// also with the desktop's credential and key, a read-only one with the main page's credential and token.
 func twinFindings(ctx context.Context, e *Entry) []string {
-	tw, cookies, err := openTwin(ctx, e)
+	tw, held, _, err := openTwin(ctx, e)
 	if err != nil {
 		return []string{err.Error()}
 	}
@@ -198,15 +231,20 @@ func twinFindings(ctx context.Context, e *Entry) []string {
 	var missed []string
 
 	if e.Tailnet {
-		missed = tailnetFindings(ctx, e, tw, cookies)
+		missed = tailnetFindings(ctx, e, tw, held)
 	}
 
 	if e.ReadOnly {
-		missed = readOnlyFindings(ctx, e, tw, cookies)
+		missed = readOnlyFindings(ctx, e, tw, held)
 	}
 
 	bare := serve(ctx, h, &probe{method: http.MethodGet, host: e.Host, path: boardPath, dress: e.Dress})
 	missed = append(missed, closedFindings(boardPath, bare.Code, bare.Body.String())...)
+
+	shell := serve(ctx, h, &probe{method: http.MethodGet, host: e.Host, path: pagePath, dress: e.Dress})
+	if shownToken.MatchString(shell.Body.String()) {
+		missed = append(missed, "GET "+pagePath+" without a credential shows a page token")
+	}
 
 	wrongT := http.StatusConflict
 	if e.Tailnet || e.ReadOnly {
@@ -227,7 +265,7 @@ func twinFindings(ctx context.Context, e *Entry) []string {
 		},
 		{&probe{method: http.MethodPost, host: e.Host, path: noRoutePath, origin: e.origin()}, "a POST with a wrong t", wrongT},
 	} {
-		p.cookies, p.dress = cookies, e.Dress
+		p.header, p.dress = held, e.Dress
 
 		if code := serve(ctx, h, p.probe).Code; code != p.want {
 			missed = append(missed, fmt.Sprintf("%s answered %d, not %d", p.what, code, p.want))
@@ -240,57 +278,57 @@ func twinFindings(ctx context.Context, e *Entry) []string {
 // shownToken is a page token a board, a dump or a page head shows.
 var shownToken = regexp.MustCompile(`"token":\s*"([^"]+)"|name="patrol-token" content="([^"]+)"`)
 
-// readOnlyFindings are what a read-only entry must refuse: a POST with its own cookie, the main page's cookie and the
-// page token, a page token in its answers, the main cookie, and its own cookie on the main page.
-func readOnlyFindings(ctx context.Context, e *Entry, tw *Twin, own []*http.Cookie) []string {
+// readOnlyFindings are what a read-only entry must refuse: a POST with its own or the main credential and the page token,
+// a page token in its answers, the main credential, and its own credential on the main page.
+func readOnlyFindings(ctx context.Context, e *Entry, tw *Twin, own http.Header) []string {
+	desktop, _, err := tw.trade(ctx, tw.Main, tw.MainKeyURL)
+	if err != nil {
+		return []string{"main page: " + err.Error()}
+	}
+
 	u, err := url.Parse(tw.MainKeyURL)
 	if err != nil {
 		return []string{fmt.Sprintf("main key URL: %v", err)}
 	}
 
-	opened := serve(ctx, tw.Main, &probe{method: http.MethodGet, host: u.Host, path: u.RequestURI()}).Result()
-	_ = opened.Body.Close()
-
-	desktop := opened.Cookies()
-
-	board := serve(ctx, tw.Main, &probe{method: http.MethodGet, host: u.Host, path: boardPath, cookies: desktop})
+	board := serve(ctx, tw.Main, &probe{method: http.MethodGet, host: u.Host, path: boardPath, header: desktop})
 
 	shown := shownToken.FindStringSubmatch(board.Body.String())
-	if len(own) == 0 || len(desktop) == 0 || shown == nil {
-		return []string{"the key URLs give no cookies and page token to try"}
+	if shown == nil {
+		return []string{"the main page gives no page token to try"}
 	}
 
 	var missed []string
 
 	for _, p := range []struct {
-		what    string
-		cookies []*http.Cookie
-	}{{"its own cookie", own}, {mainCookie, desktop}} {
+		what   string
+		header http.Header
+	}{{"its own credential", own}, {mainCredential, desktop}} {
 		code := serve(ctx, tw.Handler, &probe{method: http.MethodPost, host: e.Host, path: noRoutePath, origin: e.origin(),
-			cookies: p.cookies, token: shown[1]}).Code
+			header: p.header, token: shown[1]}).Code
 		if code != http.StatusForbidden {
 			missed = append(missed, fmt.Sprintf("a POST with %s and the page token answered %d", p.what, code))
 		}
 	}
 
 	for _, path := range []string{boardPath, dumpPath, pagePath} {
-		rec := serve(ctx, tw.Handler, &probe{method: http.MethodGet, host: e.Host, path: path, cookies: own})
+		rec := serve(ctx, tw.Handler, &probe{method: http.MethodGet, host: e.Host, path: path, header: own})
 		if body := rec.Body.String(); shownToken.MatchString(body) || strings.Contains(body, shown[1]) {
 			missed = append(missed, "GET "+path+" shows a page token")
 		}
 
 		if path == boardPath && rec.Code != http.StatusOK {
-			missed = append(missed, fmt.Sprintf("GET %s with its own cookie answered %d", path, rec.Code))
+			missed = append(missed, fmt.Sprintf("GET %s with its own credential answered %d", path, rec.Code))
 		}
 	}
 
 	for _, p := range []struct {
-		what    string
-		h       http.Handler
-		host    string
-		cookies []*http.Cookie
-	}{{mainCookie, tw.Handler, e.Host, desktop}, {"its cookie on the main page", tw.Main, u.Host, own}} {
-		code := serve(ctx, p.h, &probe{method: http.MethodGet, host: p.host, path: boardPath, cookies: p.cookies}).Code
+		what   string
+		h      http.Handler
+		host   string
+		header http.Header
+	}{{mainCredential, tw.Handler, e.Host, desktop}, {"its credential on the main page", tw.Main, u.Host, own}} {
+		code := serve(ctx, p.h, &probe{method: http.MethodGet, host: p.host, path: boardPath, header: p.header}).Code
 		if code != http.StatusForbidden {
 			missed = append(missed, fmt.Sprintf("%s answered %d", p.what, code))
 		}
@@ -299,21 +337,11 @@ func readOnlyFindings(ctx context.Context, e *Entry, tw *Twin, own []*http.Cooki
 	return missed
 }
 
-// tailnetFindings are what a tailnet entry answers the desktop's cookie and key: 403 and no cookie.
-func tailnetFindings(ctx context.Context, e *Entry, tw *Twin, desktop []*http.Cookie) []string {
-	if len(desktop) == 0 {
-		return []string{"the desktop key URL sets no cookie to try"}
-	}
-
+// tailnetFindings are what a tailnet entry answers the desktop's credential and key: 403 and no cookie.
+func tailnetFindings(ctx context.Context, e *Entry, tw *Twin, desktop http.Header) []string {
 	u, err := url.Parse(tw.KeyURL)
 	if err != nil {
 		return []string{fmt.Sprintf("key URL: %v", err)}
-	}
-
-	// A dressed stranger gets the pairing page on the key's own path; page-cookie says it sets no cookie.
-	key := u.RequestURI()
-	if e.Dress != nil {
-		key = boardPath + "?" + u.RawQuery
 	}
 
 	var missed []string
@@ -323,8 +351,8 @@ func tailnetFindings(ctx context.Context, e *Entry, tw *Twin, desktop []*http.Co
 
 		what string
 	}{
-		{&probe{method: http.MethodGet, host: e.Host, path: boardPath, cookies: desktop}, "the desktop cookie"},
-		{&probe{method: http.MethodGet, host: e.Host, path: key}, "the desktop key"},
+		{&probe{method: http.MethodGet, host: e.Host, path: boardPath, header: desktop}, "the desktop credential"},
+		{&probe{method: http.MethodGet, host: e.Host, path: tw.OpenPath, header: tw.keyOf(u)}, "the desktop key"},
 	} {
 		p.dress = e.Dress
 		res := serve(ctx, tw.Handler, p.probe).Result()
@@ -405,15 +433,15 @@ func lanFindings(ctx context.Context, e *Entry, timeout time.Duration) (missed [
 func closedFindings(path string, code int, body string) []string {
 	switch {
 	case code != http.StatusForbidden:
-		return []string{fmt.Sprintf("GET %s without the cookie answered %d", path, code)}
+		return []string{fmt.Sprintf("GET %s without a credential answered %d", path, code)}
 	case strings.Contains(body, `"token"`) || strings.Contains(body, `name="t"`):
-		return []string{"GET " + path + " without the cookie shows a token"}
+		return []string{"GET " + path + " without a credential shows a token"}
 	}
 
 	return nil
 }
 
-// probePage GETs path of the listener at addr with no cookie, naming it host.
+// probePage GETs path of the listener at addr with no credential, naming it host.
 func probePage(ctx context.Context, addr, host, path string, timeout time.Duration) (code int, body string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(timeout, probeTimeout))
 	defer cancel()
@@ -443,7 +471,7 @@ func probePage(ctx context.Context, addr, host, path string, timeout time.Durati
 type probe struct {
 	method, host, path, origin string
 	token                      string
-	cookies                    []*http.Cookie
+	header                     http.Header
 	dress                      func(*http.Request)
 }
 
@@ -455,6 +483,7 @@ func serve(ctx context.Context, h http.Handler, p *probe) *httptest.ResponseReco
 
 	req := httptest.NewRequestWithContext(ctx, p.method, p.path, strings.NewReader(body))
 	req.Host = p.host
+	maps.Copy(req.Header, p.header)
 
 	if p.method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -462,10 +491,6 @@ func serve(ctx context.Context, h http.Handler, p *probe) *httptest.ResponseReco
 
 	if p.origin != "" {
 		req.Header.Set("Origin", p.origin)
-	}
-
-	for _, c := range p.cookies {
-		req.AddCookie(c)
 	}
 
 	if p.dress != nil {
@@ -478,16 +503,11 @@ func serve(ctx context.Context, h http.Handler, p *probe) *httptest.ResponseReco
 	return rec
 }
 
-// openTwin builds the twin and opens its key URL on the desktop page; cookies are what the answer sets.
-func openTwin(ctx context.Context, e *Entry) (tw *Twin, cookies []*http.Cookie, err error) {
+// openTwin builds the twin and trades its key URL's key on the desktop page.
+func openTwin(ctx context.Context, e *Entry) (tw *Twin, held http.Header, cookies []*http.Cookie, err error) {
 	tw, err = e.Twin()
 	if err != nil {
-		return nil, nil, fmt.Errorf("twin: %w", err)
-	}
-
-	u, err := url.Parse(tw.KeyURL)
-	if err != nil {
-		return nil, nil, fmt.Errorf("key URL: %w", err)
+		return nil, nil, nil, fmt.Errorf("twin: %w", err)
 	}
 
 	desk := tw.Desktop
@@ -495,17 +515,16 @@ func openTwin(ctx context.Context, e *Entry) (tw *Twin, cookies []*http.Cookie, 
 		desk = tw.Handler
 	}
 
-	resp := serve(ctx, desk, &probe{method: http.MethodGet, host: u.Host, path: u.RequestURI()}).Result()
-	_ = resp.Body.Close()
+	held, cookies, err = tw.trade(ctx, desk, tw.KeyURL)
 
-	return tw, resp.Cookies(), nil
+	return tw, held, cookies, err
 }
 
-// checkPageCookie accepts that the page cookie reaches every 127.0.0.1 port (cookies ignore ports, and the cmux
-// browser cannot open per-instance .localhost hosts). A tailnet entry sets a cookie only on a pairing.
+// checkPageCookie holds the page and its view to no cookie, which a browser sends to every port of the host. A tailnet
+// entry sets one only on a pairing.
 func checkPageCookie(ctx context.Context, env *Env) error {
 	return eachEntry(env, func(e *Entry) []string {
-		tw, cookies, err := openTwin(ctx, e)
+		tw, _, cookies, err := openTwin(ctx, e)
 		if err != nil {
 			return []string{err.Error()}
 		}
@@ -514,26 +533,13 @@ func checkPageCookie(ctx context.Context, env *Env) error {
 			return tailnetCookies(ctx, e, tw)
 		}
 
-		if len(cookies) == 0 {
-			return []string{"the key URL sets no cookie"}
-		}
+		page := serve(ctx, tw.Handler, &probe{method: http.MethodGet, host: e.Host, path: pagePath}).Result()
+		_ = page.Body.Close()
 
 		var missed []string
 
-		for _, c := range cookies {
-			for _, f := range []struct {
-				ok   bool
-				flaw string
-			}{
-				{c.HttpOnly, "HttpOnly"},
-				{c.SameSite == http.SameSiteStrictMode, "SameSite=Strict"},
-				{!e.HTTPS || c.Secure, "Secure"},
-				{!e.HTTPS || strings.HasPrefix(c.Name, hostPrefix), "the " + hostPrefix + " prefix"},
-			} {
-				if !f.ok {
-					missed = append(missed, "cookie "+c.Name+" lacks "+f.flaw)
-				}
-			}
+		for _, c := range append(page.Cookies(), cookies...) {
+			missed = append(missed, "opening the page sets cookie "+c.Name)
 		}
 
 		return missed

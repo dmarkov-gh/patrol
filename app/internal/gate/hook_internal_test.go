@@ -1227,7 +1227,7 @@ func TestBashHookStewardSubagentScope(t *testing.T) { //nolint:gocognit,gocyclo,
 		"npm exec prettier -- --write .", "npm x prettier --write .", "pnpm run format", "yarn format", "yarn run format",
 		"npm run format --prefix .", "pnpm -C . run format",
 		"cd $TMPDIR/missing\ncat > GUIDE.md", "cd $TMPDIR/missing && echo x\ncat > GUIDE.md", "go fmt ./...",
-		"go -C " + env.Root + "/app fmt ./...", "golangci-lint run --fix", "npx eslint --fix .", "patch GUIDE.md x.diff",
+		"go -C " + env.Root + "/app fmt ./...", "golangci-lint run --fix", "npx eslint --fix .", "npx oxlint --fix .", "patch GUIDE.md x.diff",
 		"patch -p1 < x.diff", "git apply x.diff", "curl -o GUIDE.md URL", "curl --output=GUIDE.md URL", "curl -O URL",
 		"curl -sSLo GUIDE.md URL", "curl -fsSLO URL", "cd $TMPDIR && echo ${ cd " + env.Root + "; } && cat > GUIDE.md",
 		"patch -d " + patchDir + " -r " + env.Root + "/GUIDE.md -i x.diff", "go fmt " + env.Root + "/app/...",
@@ -1319,7 +1319,7 @@ func TestBashHookStewardSubagentScope(t *testing.T) { //nolint:gocognit,gocyclo,
 		"npm exec prettier -- --write " + lane + "/ui/a.ts", "pnpm --dir " + lane + "/ui run format",
 		"yarn --cwd " + lane + "/ui format", "cd $TMPDIR && cat > x.py <<'EOF'\nx\nEOF", "cd $TMPDIR\ncat > x",
 		"cd ${TMPDIR} && cat > x", "cd $TMPDIR && echo x\ncat > x", "go -C " + lane + "/app fmt ./...",
-		"npx eslint --fix " + lane + "/ui", "patch -d " + patchDir + " -p1 -i " + st + "/x-5.diff", "curl -o " + lane + "/a URL",
+		"npx eslint --fix " + lane + "/ui", "npx oxlint --fix " + lane + "/ui", "patch -d " + patchDir + " -p1 -i " + st + "/x-5.diff", "curl -o " + lane + "/a URL",
 		"cd $TMPDIR/r && cat > x.py <<'EOF'\nimport os\nEOF", "cd $TMPDIR/r && echo a > x\necho b", "curl -o - URL",
 		"patch -d " + patchDir + " -o - x.c x.diff", "go fmt " + lane + "/app/...", "cd $TMPDIR && > x",
 		"go fmt " + lane, "eslint --fix " + lane, "go -C " + lane + "/app mod tidy",
@@ -1773,6 +1773,10 @@ func TestDesignerRefusalNamesTools(t *testing.T) {
 			t.Errorf("%q: %+v", cmd, d)
 		}
 	}
+
+	if d := judgeCall("grep -rnE \"`o`|key\" docs/ui", "item:5:designer:1", env); d.Verdict != Deny || d.Reason != crudeSubMsg {
+		t.Errorf("backtick grep got %+v, want crudeSubMsg", d)
+	}
 }
 
 func TestDesignerIssueShowAndList(t *testing.T) {
@@ -1804,6 +1808,7 @@ func TestDesignerIssueShowAndList(t *testing.T) {
 		{"scripts/patrol issue show x", nil},
 		{"ls _work/shared/items/1277/shots/design-1-2", all},
 		{"ls -la " + env.Root + "/_work/shared/items docs/ui", all},
+		{"ls -lT _work/team/designer", all},
 		{"ls", nil},
 		{"ls -l", nil},
 		{"ls _work/team/steward", nil},
@@ -1838,6 +1843,7 @@ func TestDesignerLaneGrep(t *testing.T) {
 		"grep -n NextBlock " + lane + "/ui/src/kit/a.tsx",
 		"grep -rn DesignBox " + lane + "/ui -l",
 		"grep -rn -A 3 X " + lane + "/ui",
+		"grep -rn --max-count=3 X " + lane + "/ui",
 		"grep -e X -- " + lane + "/ui",
 		"grep -rn -A12 X " + lane + "/ui/src/lib/api.ts",
 		"grep -n -B3 X " + lane + "/ui/src/kit/a.tsx",
@@ -1889,6 +1895,7 @@ func TestDesignerLaneGrepRefused(t *testing.T) {
 		"grep -rn -A12 X " + lane + "/ui | head",
 		"grep -rn X " + lane + "/ui --include=*.ts | head",
 		"grep -rn -Ax X " + lane + "/ui",
+		"grep -rn --max-count=x X " + lane + "/ui",
 		"grep -rn X " + lane + "/ui --include=",
 		"grep -rn X " + lane + "/ui --exclude-from=" + lane + "/f",
 		"grep -rn X " + lane + "/ui --include",
@@ -2006,8 +2013,72 @@ func TestDesignerGrepOutsideRefused(t *testing.T) {
 		"git -C " + root + " diff",
 	} {
 		for _, name := range []string{"area:designer:1507", "ask:designer:3", "item:1296:designer:11427"} {
-			if d := judgeCall(cmd, name, env); d.Verdict != Deny || !strings.Contains(d.Reason, "designer") {
+			d := judgeCall(cmd, name, env)
+			if d.Verdict != Deny || d.Reason != crudeSubMsg && !strings.Contains(d.Reason, "designer") {
 				t.Errorf("%s ran %q: %+v", name, cmd, d)
+			}
+		}
+	}
+}
+
+func TestDesignerGrepOwnToolResults(t *testing.T) {
+	t.Parallel()
+
+	env := designerReadEnv(t)
+	project := filepath.Join(t.TempDir(), "projects", "p")
+	own := filepath.Join(project, "s1", "tool-results")
+	sibling := filepath.Join(project, "s2", "tool-results")
+	foreign := filepath.Join(filepath.Dir(project), "q", "s1", "tool-results")
+	transcript := filepath.Join(project, "s1.jsonl")
+
+	for _, d := range []string{own, sibling, foreign} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := os.Symlink(sibling, filepath.Join(own, "out")); err != nil {
+		t.Fatal(err)
+	}
+
+	mine := "grep -n X " + own + "/a.txt " + own + "/b.txt"
+
+	cases := []struct {
+		cmd, transcript, want string
+	}{
+		{mine, transcript, Allow},
+		{"grep -n X " + sibling + "/a.txt", transcript, Deny},
+		{"grep -n X " + foreign + "/a.txt", transcript, Deny},
+		{"grep -n X " + transcript, transcript, Deny},
+		{"grep -n X " + own + "/../../s2/tool-results/a.txt", transcript, Deny},
+		{"grep -n X " + own + "/out/a.txt", transcript, Deny},
+		{"grep -f " + sibling + "/a.txt " + own + "/a.txt", transcript, Deny},
+		{"ls " + own, transcript, Deny},
+		{mine, "", Deny},
+	}
+
+	for _, name := range []string{"item:5:designer:1", "area:designer:1", "ask:designer:3"} {
+		for _, c := range cases {
+			in, err := json.Marshal(map[string]any{
+				"tool_name": "Bash", "transcript_path": c.transcript, "tool_input": map[string]string{"command": c.cmd},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var out, errOut bytes.Buffer
+
+			rec := &recorder{}
+			if err := BashHook(t.Context(), bytes.NewReader(in), &out, &errOut, rec, env, name,
+				func() string { return env.Root }); err != nil || len(rec.calls) != 1 {
+				t.Fatalf("%s %q: %v %+v", name, c.cmd, err, rec.calls)
+			}
+
+			replayed := env
+			rec.calls[0].Env.Apply(&replayed)
+
+			if got, again := rec.calls[0].Verdict, judgeCall(c.cmd, name, replayed).Verdict; got != c.want || again != c.want {
+				t.Errorf("%s %q (transcript %q): %q, replayed %q, want %q", name, c.cmd, c.transcript, got, again, c.want)
 			}
 		}
 	}
@@ -2650,6 +2721,8 @@ func TestProposalApplyIsTheUsers(t *testing.T) {
 	for _, cmd := range []string{"scripts/patrol proposal apply 3", "scripts/patrol -c x.yml proposal apply 3",
 		"scripts/patrol send config-set issues.parallel HASH 3", "scripts/patrol send config-set issues.parallel HASH",
 		"scripts/patrol send proposal-apply 3 HASH", "scripts/patrol send proposal-reject 3", "scripts/patrol send ship 4", "scripts/patrol send post 4 yes", "scripts/patrol send intake steward on",
+		"scripts/patrol send intake foreman off", "scripts/patrol send intake inspector on", "scripts/patrol intake steward on",
+		"scripts/patrol intake inspector off", "scripts/patrol power off kind", "scripts/patrol send power off docker",
 		"scripts/patrol power on docker", "scripts/patrol power start kind", "scripts/patrol send power on kind",
 		"scripts/patrol send power stop docker", "scripts/patrol kind start", "scripts/patrol kind stop",
 		"scripts/patrol send item-resume 4", "scripts/patrol item resume 4", "scripts/patrol send item-accept 4",
@@ -2744,9 +2817,31 @@ func TestWorktreeChatIsUserTap(t *testing.T) {
 func TestJudgeLaneBrowser(t *testing.T) {
 	t.Parallel()
 
-	const lane = 7311
+	const lane, live = "127.0.0.1:7311", "[::1]:7363"
 
 	web := []int{7307, 7306}
+
+	for code, deny := range map[string]bool{
+		"await page.goto('http://[::1]:7363/patrol/#/issues')": false,
+		"page.url()": false,
+		"await page.goto('http://[::1]:7364/patrol/')":       true,
+		"await page.goto('http://[::1]:73630/patrol/')":      true,
+		"await page.goto('https://[::1]:7363/patrol/')":      true,
+		"await page.goto('http://127.0.0.1:7363/patrol/')":   true,
+		"await page.goto('http://localhost:7363/patrol/')":   true,
+		"await page.goto('http://[::1]:7363@evil.example/')": true,
+		"await page.goto('http://[::1]:7307/patrol')":        true,
+		"await page.goto('http://127.0.0.1:7307/patrol')":    true,
+		"tabs.list()": true,
+	} {
+		if d := JudgeLaneBrowser(code, web, live); (d.Verdict == Deny) != deny {
+			t.Errorf("%q on the live page: %+v, want deny %v", code, d, deny)
+		}
+	}
+
+	if d := JudgeLaneBrowser("page.url()", web, "[::1]"); d.Verdict != Deny {
+		t.Errorf("a page address without a port: %+v", d)
+	}
 
 	for _, code := range []string{
 		"await page.goto('http://127.0.0.1:7311/patrol')",
@@ -2763,6 +2858,7 @@ func TestJudgeLaneBrowser(t *testing.T) {
 		"await page.goto('http://localhost:7307/patrol')",
 		"await page.goto('http://127.0.0.1:7312/patrol')",
 		"await page.goto('http://127.0.0.1:7331/patrol')",
+		"await page.goto('http://[::1]:7311/patrol')",
 		"await page.goto('https://example.com/')",
 		"await page.goto('http://user@127.0.0.1:7311@evil.example/')",
 		"await page.goto('http://evil.example:7311/')",
@@ -3567,6 +3663,9 @@ func TestStepAllowlist(t *testing.T) {
 		{"architect", "scripts/patrol issue overlap 5 app/x.go", false},
 		{"architect", "scripts/patrol log --item 5", false},
 		{"architect", "scripts/patrol ask sage -f _work/issues/ask-5.md", false},
+		{"architect", "scripts/patrol record tables", false},
+		{"architect", "scripts/patrol record rows item --where sha=abc1234", false},
+		{"architect", "scripts/patrol record show area_run 1", false},
 		{"coder", "scripts/patrol propose .claude/x.md -f d.md -m why", false},
 		{"reviewer", "scripts/patrol issue show 5", false},
 		{"coder", part.Root + "/bin/patrol make vendor", true},
@@ -3607,6 +3706,9 @@ func TestStepAllowlist(t *testing.T) {
 		{"reviewer", part.Root + "/bin/patrol repos show example origin/HEAD:.gitignore", true},
 		{"coder", part.Root + "/bin/patrol repos tags pictures 5", true},
 		{"coder", "scripts/patrol cmux repl guide", false},
+		{"lead", "scripts/patrol cmux repl guide", false},
+		{"architect", "scripts/patrol cmux repl guide", false},
+		{"reviewer", "scripts/patrol cmux repl guide", false},
 		{"coder", "scripts/patrol cmux repl url", false},
 		{"coder", "scripts/patrol cmux repl eval -f a.js", false},
 		{"coder", "scripts/patrol prompt render coder issue-code", false},
@@ -4254,7 +4356,6 @@ func TestCoderRunsWithdrafts(t *testing.T) {
 		"scripts/onbase " + lane + " bin/patrol TestA",
 		"scripts/onbase " + lane + " ./internal/patrol bin/patrol",
 		"scripts/onbase " + lane + " ./internal/patrol TestA bin/patrol",
-		"cp ./internal/patrol x",
 	} {
 		if d := judgeCall(cmd, name, env); d.Verdict != Deny || d.Reason != wrappedPatrolMsg {
 			t.Errorf("coder %q got %+v, want the wrapped refusal", cmd, d)
@@ -4389,6 +4490,12 @@ func TestOpaqueCommandMessage(t *testing.T) {
 	d := judgeCall(grepBacktick, "item:5:lead:1", env)
 	if d.Verdict != Deny || d.Reason != opaqueMsg("[a-z]+", "") {
 		t.Errorf("lead backtick grep got %+v, want opaqueMsg", d)
+	}
+
+	const reviewerGrep = "git -C /tmp/w grep -nE \"```sh|```nu|X\" -- app"
+
+	if d := judgeCall(reviewerGrep, "item:5:reviewer:1", env); d.Verdict != Deny || d.Reason != crudeSubMsg {
+		t.Errorf("reviewer backtick grep got %+v, want crudeSubMsg", d)
 	}
 
 	if d := judgeCall("grep -n -E '^- `[a-z]+`' local/repos.md", "item:5:lead:1", env); d.Verdict == Deny {
@@ -4683,6 +4790,7 @@ func TestLaneCoderCdToRoot(t *testing.T) {
 		{"bin/patrol-preview issue close 1", env.Root, true, stepVerbMsg(testRoles, "coder", "")},
 		{"bin/patrol-base issue close 1", env.Root, true, stepVerbMsg(testRoles, "coder", "")},
 		{"bin/patrol-landed issue close 1", env.Root, true, stepVerbMsg(testRoles, "coder", "")},
+		{"bin/patrol.base.0a1b2c3d issue close 1", env.Root, true, stepVerbMsg(testRoles, "coder", "")},
 		{"{git,push,/patrol.next.}", lane, true, opaqueMsg("{git,push,/patrol.next.}", "")},
 		{"{" + env.Root + "/bin/patrol,issue,close,1,/patrol.next.}", lane, true, "cannot name the command word"},
 		{"{git,push,/patrol.next.1}", lane, true, opaqueMsg("{git,push,/patrol.next.1}", "")},
@@ -5078,6 +5186,16 @@ func TestWrappedPatrolRefusalReason(t *testing.T) {
 
 	if d := judgeCall("sh -c 'bin/patrol x'", name, part); d.Verdict != Deny {
 		t.Errorf("sh -c refusal: %+v", d)
+	}
+
+	run := `t(){ go -C ` + part.Worktree + `/app test -run X "$2"; }; t x `
+
+	if d := judgeCall(run+"./internal/patrol", name, part); d.Reason == wrappedPatrolMsg {
+		t.Errorf("go package through a function: %+v", d)
+	}
+
+	if d := judgeCall(run+"bin/patrol", name, part); d.Verdict != Deny || d.Reason != wrappedPatrolMsg {
+		t.Errorf("binary through a function: %+v", d)
 	}
 
 	for _, dir := range []string{

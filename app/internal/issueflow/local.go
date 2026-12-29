@@ -28,7 +28,11 @@ const (
 	LocalSHAPrefix  = engine.LocalSHAPrefix
 )
 
-var ErrNoLocalRepo = land.ErrNoLocalRepo
+var (
+	ErrNoLocalRepo = land.ErrNoLocalRepo
+	// ErrStale is a land of what no check judged: it waits for the next tick.
+	ErrStale = land.ErrStale
+)
 
 type (
 	// LocalMovedError is a live local/ file committed since the coder read it.

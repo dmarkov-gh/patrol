@@ -1,153 +1,27 @@
-import type { ReactNode } from 'react'
-
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { Suspense, useRef, useState } from 'react'
+import { Suspense, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { DeskGroups, DeskShell, useDesk, viewRows, type DeskItem } from './desk-shell'
 import { KeyListContext, useScrollTop } from './hooks'
 import { watchKeys } from './key-echo'
 import { WalkContext, type Walk, type WalkLanding } from './walk'
 import { EventsPage, LazyCallsPage } from '../features/events'
 import { testBoard } from '../fixtures/test-board'
 import { stubLayout } from '../fixtures/test-layout'
+import { NotesDesk, PREFIX, type NotesProps } from '../fixtures/test-notes-desk'
 import { keepPicks } from '../lib/desk-picks'
 import { PanelContext } from '../lib/route'
 import { shownRows } from '../lib/rows'
 import { BoardFixture } from '../lib/store'
-import { AskPort, type AskChoice } from '../pages/task/planner-ask'
 import { Cmd } from '../ui/cmd'
 import { fitTabs } from '../ui/desk'
 import { RecordBox, useDeskLevel } from '../ui/desk-keys'
+import { FileList } from '../ui/file-list'
 
-import type { Tone } from '../lib/types'
+import type { AskChoice } from '../pages/task/planner-ask'
 
 beforeEach(() => localStorage.clear())
 afterEach(cleanup)
-
-const VIEWS = ['open', 'closed'] as const
-const PREFIX = 'desk:notes:'
-
-const row = (ref: string): DeskItem => ({
-  key: 'note:' + ref,
-  kind: 'note',
-  of: ref,
-  ref,
-  title: 'Note ' + ref,
-  state: '',
-  tone: 'idle',
-  yours: false,
-})
-const rowsIn = (...refs: string[]) => viewRows([{ id: 'notes', title: 'Notes', rows: refs.map(row) }])
-const ROWS = { open: rowsIn('N1', 'N2'), closed: rowsIn('N3', 'N4') }
-
-type NotesProps = {
-  onRead: (ref: string) => void
-  choices?: AskChoice[]
-  wordless?: boolean
-  find?: string
-  yours?: string[] // the refs that wait
-  outward?: () => void // a button Enter arms, in place of a question
-  confirm?: string // of Read
-  record?: ReactNode
-  onStop?: () => void
-  onFind?: () => boolean
-  groups?: string[][] // the refs of each group, in place of the one of each view
-  done?: string[] // the refs of a second grouping of `open`
-  landOf?: (anchor: string) => undefined
-  health?: boolean
-  onComment?: () => void // an act of the row beside Read
-  tone?: Tone // of Read
-}
-
-function NotesDesk(props: NotesProps) {
-  const { onRead, choices, wordless, find = '', yours = [], outward, confirm, record, onStop, groups } = props
-  const [q, setQ] = useState(find)
-  const rowsOf = (v: (typeof VIEWS)[number]) =>
-    (groups?.flat().map(row) ?? ROWS[v].groups.flatMap(g => g.rows))
-      .filter(r => r.ref.includes(q))
-      .map(r => ({ ...r, yours: yours.includes(r.ref) }))
-  const viewOf = (v: (typeof VIEWS)[number]) => {
-    const rows = rowsOf(v)
-    if (!groups) return viewRows([{ id: 'notes', title: 'Notes', rows }])
-    return viewRows(
-      groups.map((g, n) => ({
-        id: `${v}${n}`,
-        title: `G${n}`,
-        empty: 'None',
-        rows: rows.filter(r => g.includes(r.ref)),
-      })),
-    )
-  }
-  const [shut, setShut] = useState(false)
-  const second = viewRows([{ id: 'done', title: 'Done', rows: (props.done ?? []).map(row) }])
-  const first = viewOf('open')
-  let open = first
-  if (props.done)
-    open = shut
-      ? { ...second, mode: 'done', other: { mode: 'open', groups: first.groups } }
-      : { ...first, other: { mode: 'done', groups: second.groups } }
-  const views = { open, closed: viewOf('closed') }
-  const desk = useDesk({
-    prefix: PREFIX,
-    keys: true,
-    views: VIEWS,
-    q,
-    setQ,
-    rowsOf: v => ({ mode: views[v].mode ?? v, rows: views[v].groups.flatMap(g => g.rows) }),
-    group: (v, as) => {
-      if (v === 'open') setShut(as === 'done')
-    },
-  })
-  const { cur } = desk
-  return (
-    <DeskShell
-      desk={desk}
-      keys
-      q={q}
-      setQ={setQ}
-      views={views}
-      list={<DeskGroups groups={views[desk.view].groups} q={q} {...desk.picking} />}
-      detail={
-        <>
-          {outward && (
-            <div data-ask="7">
-              <button type="button" data-main-act onClick={outward}>
-                Ship
-              </button>
-            </div>
-          )}
-          {cur?.title}
-          {record}
-          {choices && <AskPort id="7" ask={7} question="Which one?" choices={choices} wordless={wordless} />}
-        </>
-      }
-      offer={choices && { label: 'Answer', ask: '7', sole: true }}
-      tabbed
-      feeds
-      acts={
-        cur
-          ? [
-              { label: 'Read', confirm, tone: props.tone, onSelect: () => onRead(cur.ref) },
-              ...(props.onComment ? [{ label: 'Comment', onSelect: props.onComment }] : []),
-            ]
-          : []
-      }
-      cmds={{ main: [], labels: ['Read'], stops: ['Stop'], halts: ['Stop'] }}
-      asker={() => ({ from: '' })}
-      ownKeys={[]}
-      ownHints={[]}
-      extras={[!!onStop && { label: 'Stop', onSelect: onStop }]}
-      commands={[]}
-      links={[]}
-      landOf={props.landOf ?? (() => undefined)}
-      banter={{ page: 'tasks', body: <textarea aria-label="Write" /> }}
-      health={props.health ? { standing: 0, body: 'All well' } : undefined}
-      filterId="notes-filter"
-      onFind={props.onFind}
-    />
-  )
-}
 
 const press = (code: string, key?: string) => fireEvent.keyDown(document.activeElement ?? document.body, { code, key })
 const picked = () => document.querySelector('[data-desk-row][aria-current]')?.getAttribute('data-desk-row')
@@ -223,9 +97,9 @@ const LONG = Array.from({ length: shownRows() + 2 }, (_, n) => `L${n}`)
 const LAST_DRAWN = 'note:L' + (shownRows() - 1)
 const FIRST_HIDDEN = 'note:L' + shownRows()
 
-const desk = (groups: string[][]) => (
+const desk = (groups: string[][], health?: boolean) => (
   <BoardFixture.Provider value={testBoard()}>
-    <NotesDesk onRead={NOOP} groups={groups} />
+    <NotesDesk onRead={NOOP} groups={groups} health={health} />
   </BoardFixture.Provider>
 )
 const drawn = (key: string) => !!document.querySelector(`[data-desk-row="${key}"]`)
@@ -274,18 +148,18 @@ it('hands the pick back when Show more goes, and keeps a revealed row drawn', as
 
 it('shows the jump keys on the neighbouring groups with rows', () => {
   const mac = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh')
-  try {
-    render(desk([['N1'], [], ['N2'], ['N3'], ['N4']]))
-    const caps = () =>
-      [...document.querySelectorAll('section h2')]
-        .slice(0, 5)
-        .map(h => h.parentElement?.querySelector('kbd')?.textContent)
-    expect(caps()).toEqual([undefined, undefined, '⇧J', undefined, undefined])
-    press('ArrowDown')
-    expect(caps()).toEqual(['⇧K', undefined, undefined, '⇧J', undefined])
-  } finally {
-    mac.mockRestore()
-  }
+  onTestFinished(() => mac.mockRestore())
+  render(desk([['N1'], [], ['N2'], ['N3'], ['N4']], true))
+  const caps = () =>
+    [...document.querySelectorAll('section h2')]
+      .slice(0, 5)
+      .map(h => h.parentElement?.querySelector('kbd')?.textContent)
+  expect(caps()).toEqual([undefined, undefined, '⇧J', undefined, undefined])
+  press('ArrowUp')
+  expect(caps()).toEqual(['⇧J', undefined, undefined, undefined, undefined])
+  press('ArrowDown')
+  press('ArrowDown')
+  expect(caps()).toEqual(['⇧K', undefined, undefined, '⇧J', undefined])
 })
 
 it('opens Banter by b, enters it and leaves it by Esc', async () => {
@@ -387,7 +261,7 @@ it('keeps the picked row of each view across a remount', async () => {
   await frames()
 })
 
-it('reveals the row of a returned desk without focus, and never moves the page up', async () => {
+it('focuses the row of a returned desk, and never moves the page up', async () => {
   let to = 0
   const shown: (string | undefined)[] = []
   const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (this: Element) {
@@ -413,7 +287,7 @@ it('reveals the row of a returned desk without focus, and never moves the page u
     const above = await open(50)
     expect([...new Set(shown)]).toEqual(['note:N2'])
     expect(above.page.scrollTop).toBe(50)
-    expect(document.activeElement).toBe(document.body)
+    expect(document.activeElement?.getAttribute('data-desk-row')).toBe('note:N2')
     above.unmount()
 
     to = 80
@@ -549,6 +423,81 @@ const choice = (label: string, more?: Partial<AskChoice>): AskChoice => ({
   ...more,
 })
 
+describe('the record’s pictures', () => {
+  const shot = (name: string) => ({ kind: 'image' as const, url: '/' + name, name })
+  const files = (...names: string[]) => (
+    <FileList items={names.map(shot)} link={k => '#/tasks/view/' + k} onView={NOOP} />
+  )
+  const record = (
+    <>
+      <RecordBox>{files('one.png')}</RecordBox>
+      <RecordBox row={{ ask: '7' }}>{files('two.png', 'three.png')}</RecordBox>
+    </>
+  )
+  const shown = () => screen.queryByRole('dialog')?.getAttribute('aria-label')
+  const onSecondRow = () => {
+    press('Enter', 'Enter')
+    const row = document.querySelectorAll<HTMLElement>('[data-record-row]')[1]
+    row.tabIndex = -1
+    act(() => row.focus())
+    return row
+  }
+
+  it('opens on p at the focused row’s first picture, and Esc gives the focus back', async () => {
+    render(walked(walkAt(), { record }))
+    const footer = () => screen.getByRole('contentinfo').textContent
+    expect(footer()).toContain('pictures')
+    const row = onSecondRow()
+    await frames()
+    const at = location.hash
+    press('KeyP', 'p')
+    expect([shown(), location.hash]).toEqual(['two.png', at])
+    press('ArrowRight', 'ArrowRight')
+    expect(shown()).toBe('three.png')
+    press('Escape', 'Escape')
+    expect([shown(), document.activeElement === row, picked()]).toEqual([undefined, true, 'note:N1'])
+    cleanup()
+    render(walked(walkAt(), {}))
+    expect(footer()).not.toContain('pictures')
+    press('KeyP', 'p')
+    expect([shown(), screen.getByRole('status').textContent]).toEqual([undefined, 'No pictures here'])
+  })
+
+  const outside = (
+    <>
+      <div data-shot-ask="7">{files('one.png')}</div>
+      <RecordBox row={{ ask: '7' }}>asks</RecordBox>
+    </>
+  )
+
+  it.each([
+    ['in the question’s row', record, onSecondRow],
+    ['outside the question’s row', outside, () => press('Enter', 'Enter')],
+  ])('opens the question menu on Enter at a picture %s and sends nothing', async (_, drawn, enter) => {
+    const onPost = vi.fn()
+    const onRead = vi.fn()
+    render(walked(walkAt(), { record: drawn, onRead, choices: [choice('Post', { press: onPost })] }))
+    enter()
+    await frames()
+    press('KeyP', 'p')
+    press('Enter', 'Enter')
+    await frames()
+    expect([shown(), menu()?.textContent.includes('Post')]).toEqual([undefined, true])
+    expect([onPost.mock.calls.length, onRead.mock.calls.length]).toEqual([0, 0])
+  })
+
+  it('lists one Pictures item in the row menu', async () => {
+    render(walked(walkAt(), { record }))
+    onSecondRow()
+    await frames()
+    press('Space', ' ')
+    expect(labels()).toEqual(['Pictures'])
+    fireEvent.click(screen.getByRole('menuitem', { name: /Pictures/ }))
+    await frames()
+    expect(shown()).toBe('two.png')
+  })
+})
+
 it('starts the question menu on the first answer that is on, its letters kept', () => {
   Reflect.set(globalThis, 'innerWidth', 1280)
   const onLand = vi.fn()
@@ -597,7 +546,7 @@ it('names in the footer what Enter does in the question menu, of a framed list t
   expect(onEnter()).toBe('Answer')
   press('Escape', 'Escape')
   expect(onEnter()).toBe('open')
-  press('Escape', 'Escape')
+  for (const code of ['Escape', 'Escape']) press(code, code)
   expect(onEnter()).toBeUndefined()
   press('Semicolon', ';')
   const answer = screen.getAllByRole('menuitem').find(x => x.textContent.includes('Answer'))
@@ -641,6 +590,7 @@ const walkAt = (landing?: WalkLanding, seat: Walk['seat'] = () => NOOP): Walk =>
   next: NOOP,
   prev: NOOP,
   leave: NOOP,
+  toRoot: NOOP,
   seat,
   press: NOOP,
 })
@@ -1167,11 +1117,8 @@ it('says to press ⏎ again for an armed button of a hero panel', async () => {
   }
 })
 
-it('finds and folds from the buttons beside the view tabs', () => {
+it('finds from the button beside the view tabs', () => {
   render(notes())
-  fireEvent.click(screen.getByRole('button', { name: 'Fold' }))
-  expect(localStorage.getItem('patrol:hero:folded')).toBe('true')
-  expect(screen.getByRole('button', { name: 'Unfold' })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Find' }))
   expect(screen.getByRole('textbox', { name: 'Filter' })).toBeTruthy()
 })
@@ -1494,6 +1441,33 @@ it('Esc disarms a clicked button before it leaves the record', () => {
   expect([button.hasAttribute('data-armed'), footer()?.includes('esclist')]).toEqual([false, true])
   press('Escape', 'Escape')
   expect(footer()).toContain('escblocks')
+})
+
+it('x picks ■ of the run before it arms, and Space on a control opens no menu of its owner', () => {
+  const onStop = vi.fn()
+  const record = (
+    <>
+      <button type="button" data-run-stop="">
+        ■
+      </button>
+      <button type="button">Own</button>
+    </>
+  )
+  render(
+    <BoardFixture.Provider value={testBoard()}>
+      <NotesDesk onRead={NOOP} onStop={onStop} stopCmd="item-stop" record={record} />
+    </BoardFixture.Provider>,
+  )
+  const stop = screen.getByRole('button', { name: '■' })
+  act(() => screen.getByRole('button', { name: 'Own' }).focus())
+  press('Space', ' ')
+  expect([menu(), footer()?.includes('spaceactions')]).toEqual([null, false])
+  press('KeyX', 'x')
+  expect([document.activeElement, stop.hasAttribute('data-waits')]).toEqual([stop, false])
+  press('KeyX', 'x')
+  expect([stop.hasAttribute('data-waits'), onStop.mock.calls.length]).toEqual([true, 0])
+  press('KeyX', 'x')
+  expect(onStop).toHaveBeenCalledOnce()
 })
 
 it('a question an answer opened waits for the first letter', async () => {

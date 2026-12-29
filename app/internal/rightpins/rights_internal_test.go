@@ -41,10 +41,11 @@ func (u uses) add(what, file string) {
 // rightNames are counted wherever they are used, rightCalls where called as a method, rightFields where written,
 // rightWords in a string.
 func rightNames() []string {
-	return []string{"SetDeputyLevel", "DeputyPass", "RetryDeputy", "TakeAsk", "AnswerDeputy",
+	return []string{"SetDeputyLevel", "DeputyPass", "TakeAsk", "AnswerDeputy",
 		"AnswerPicked", "AnswerTree", "AnswerItemAsk", "AnswerAskWord", "tapAsk", "answerApproval", "approvedOf",
 		"withCommandID", "commandIDKey", "stepSettings", "StepArgs", "StepArgv", "pullArgv", "LaunchMCP", "LaunchSpec", "ExecTo", "detach",
-		"startLongBuild", "OpenVerdicts", "EndVerdict", "FreeVerdict", "NoteDeputyAnswer", "runJudge", "judgeArgs", "JudgeSettings"}
+		"startLongBuild", "OpenVerdicts", "EndVerdict", "FreeVerdict", "NoteDeputyAnswer", "runJudge", "judgeArgs", "JudgeSettings",
+		"OutputDeputyRechecked", "deputyRecheck", "fileRechecked", "AnswerRecheck"}
 }
 
 // rightLiterals are the types counted where a value of them is made: Launch is what the session store starts in a
@@ -55,7 +56,10 @@ func rightLiterals() []string {
 
 func rightCalls() []string { return []string{"Answer", "LaunchStep", "Detached", "Exec", "Apply"} }
 
-func rightFields() []string { return []string{"Approved", "Carried", "DeputyVoid", "GateReplay"} }
+func rightFields() []string {
+	return []string{"Approved", "Carried", "DeputyVoid", "GateReplay", "LandCover", "LandStands", "LaneHeld", "UnlistedCalls",
+		"laneHeld", "unlistedCalls"}
+}
 
 func rightWords() []string { return []string{"PATROL_SESSION", "deputy_"} }
 
@@ -261,17 +265,24 @@ func TestRightsHaveOneSource(t *testing.T) {
 func pinnedUses() uses {
 	return uses{
 		// The deputy's level.
-		`"deputy_"`: {"features/issues/issues.go": 4, "internal/dashboard/records.go": 4, "internal/deputy/migration.go": 1,
-			"internal/patrol/patrol.go": 1, "internal/tracker/deputy.go": 12, "internal/tracker/deputy_page.go": 5,
-			"internal/tracker/deputy_summary.go": 10, "internal/tracker/shape.go": 2},
+		`"deputy_"`: {"features/issues/issues.go": 7, "internal/area/run.go": 1, "internal/dashboard/records.go": 9,
+			"internal/deputy/migration.go": 1, "internal/deputy/recheck.go": 1, "internal/features/grants.go": 1,
+			"internal/patrol/patrol.go": 1, "internal/tracker/deputy.go": 11, "internal/tracker/deputy_page.go": 5,
+			"internal/tracker/deputy_recheck.go": 11, "internal/tracker/deputy_summary.go": 10, "internal/tracker/listed.go": 3,
+			"internal/tracker/shape.go": 2},
 		"SetDeputyLevel": {"features/issues/issues.go": 1, "internal/patrol/host.go": 1},
 		// Who keeps an ask from the deputy.
 		"TakeAsk": {"features/issues/issues.go": 1, "internal/patrol/host.go": 1},
 		// The deputy's pass.
 		"DeputyPass":    {"features/issues/issues.go": 1, "internal/patrol/host.go": 1},
-		"RetryDeputy":   {"internal/issueflow/deputy.go": 1},
 		"withCommandID": {"internal/patrol/patrol.go": 1},
 		"commandIDKey":  {"internal/patrol/answers.go": 2},
+		// Who has guard recheck the deputy's answers and stores what it says.
+		"OutputDeputyRechecked": {"features/issues/issues.go": 1, "internal/area/agent.go": 1, "internal/features/grants.go": 2,
+			"internal/patrol/deputy_recheck.go": 1, "sdk/sdk.go": 2},
+		"deputyRecheck": {"internal/patrol/host.go": 1},
+		"fileRechecked": {"internal/patrol/act.go": 1},
+		"AnswerRecheck": {"internal/patrol/deputy_recheck.go": 1},
 		// Who writes an approver's verdict and starts its run.
 		"OpenVerdicts":     {"internal/issueflow/judge.go": 1},
 		"EndVerdict":       {"internal/patrol/deputy_run.go": 1},
@@ -299,10 +310,18 @@ func pinnedUses() uses {
 			"internal/issueflow/issues.go": 1, "internal/patrol/landfiles.go": 2, "internal/patrol/sections.go": 1},
 		"answerApproval": {"internal/issueflow/approval.go": 2},
 		"approvedOf":     {"internal/issueflow/approval.go": 1, "internal/issueflow/land.go": 1},
-		"Approved =":     {"internal/issueflow/approval.go": 1, "internal/issueflow/land/issue.go": 1, "internal/reviews/reviews.go": 2},
-		"Carried =":      {"internal/flow/issue.go": 1, "internal/issueflow/approval.go": 1, "internal/issueflow/land/issue.go": 1},
+		"LandCover =":    {"internal/issueflow/approval.go": 1, "internal/issueflow/land/issue.go": 1},
+		"Approved =":     {"internal/issueflow/approval.go": 2, "internal/reviews/reviews.go": 2},
+		"LandStands =":   {"internal/issueflow/approval.go": 2},
+		"Carried =":      {"internal/flow/issue.go": 1, "internal/issueflow/approval.go": 2},
 		"DeputyVoid =":   {"internal/issueflow/approval.go": 2, "internal/issueflow/land/issue.go": 1},
-		"GateReplay =":   {"internal/issueflow/gatereplay.go": 2, "internal/issueflow/land/issue.go": 1, "internal/tracker/item.go": 1},
+		"GateReplay =": {"internal/issueflow/gatereplay.go": 2, "internal/issueflow/land/issue.go": 1, "internal/tracker/item.go": 1,
+			"internal/web/preview.go": 1},
+		// The gate's rules of the runner.
+		"LaneHeld =":      {"internal/patrol/stepsettings.go": 1},
+		"UnlistedCalls =": {"internal/patrol/stepsettings.go": 1},
+		"laneHeld =":      {"internal/issueflow/runner.go": 1},
+		"unlistedCalls =": {"internal/issueflow/runner.go": 1},
 		// What a launch is built from.
 		"stepSettings": {"internal/patrol/stepsettings.go": 2},
 		"runnerSteps{": {"internal/patrol/runner.go": 1},

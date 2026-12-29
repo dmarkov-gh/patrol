@@ -40,9 +40,13 @@ const (
 	EventAnswered      = tracker.EventAnswered
 	EventDeputyVerdict = tracker.EventDeputyVerdict
 	EventPrepared      = tracker.EventPrepared
+	EventLivePage      = tracker.EventLivePage
 	EventDeputyLevel   = tracker.EventDeputyLevel
 	EventDeputyTold    = tracker.EventDeputyTold
 	EventDeputySummary = tracker.EventDeputySummary
+	EventDeputyRecheck = tracker.EventDeputyRecheck
+	EventFindingClass  = tracker.EventFindingClass
+	EventExpect        = tracker.EventExpect
 	EventPullLanded    = tracker.EventPullLanded
 	KindIssue          = tracker.KindIssue
 	KindPart           = tracker.KindPart

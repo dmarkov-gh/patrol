@@ -27,18 +27,22 @@ var References = referencesTo(map[string][]string{ //nolint:gochecknoglobals // 
 	"area_run.id": {"area_cleared.run", "delivery.about_run", "delivery.taken_by_run", "hunt.run", "run_first_output.run"},
 	"call.id":     {"db_query.call_id"},
 	"delivery.id": {"delivery.cause_command", "delivery.cause_delivery", "delivery.reply_to", "deputy_told.ask", "deputy_verdict.ask",
+		"deputy_recheck.ask", "deputy_recheck.batch", "deputy_recheck.message", "finding_class.message", "finding_hit.message",
 		"hunt.message", "item_artifact.ask", "item_artifact.comment", "remote_push_row.delivery_id"},
-	"event.seq":      {"delivery.cause_event", "subscription.seq"},
-	"hunt.id":        {"hunt_file.hunt"},
-	"instruction.id": {"instruction_repo.instruction_id"},
-	"item_step.id": {"delivery.cause_step", "event.step", "item_artifact.step", "item_finding.step",
+	"event.seq":        {"delivery.cause_event", "subscription.seq"},
+	"finding_class.id": {"finding_hit.class"},
+	"hunt.id":          {"hunt_file.hunt"},
+	"instruction.id":   {"instruction_repo.instruction_id"},
+	"item_step.id": {"delivery.cause_step", "event.step", "finding_hit.step", "item_artifact.step", "item_finding.step",
 		"step_cut.step", "step_retry.step", "step_sleep.step", "unsent.step", "mr_text.step", "make_pass.step"},
 	"item.id": {"area_run.item", "board_finding.item", "delivery.item", "devkube_lease.part", "devkube_wait.part", "event.item",
 		"item_artifact.item", "item_doc.item", "item_early.item", "item_finding.item", "item_land.item",
 		"item_land_batch.item", "item_land_wait.item", "item_flight.item", "item_pull.item", "item_sweep.item",
-		"deputy_told.item", "deputy_verdict.item", "item_failed_run.item", "item_failure.item",
+		"deputy_told.item", "deputy_verdict.item", "deputy_recheck.item", "deputy_recheck.filed",
+		"finding_class.filed", "finding_class.was", "finding_hit.item", "issue_expect.item",
+		"item_failed_run.item", "item_failure.item",
 		"main_filed.item", "step_cut.item", "item_slot_wait.item", "item_decision.item", "land_intent.item", "item_step.item",
-		"item.merged_into", "item.parent", "machine_proc.item", "mr_text.item", "notice.item", "proposal.item",
+		"item.caused_by", "item.merged_into", "item.parent", "machine_proc.item", "mr_text.item", "notice.item", "proposal.item",
 		"subscription.item", "task_item_dep.part", "unsent.item"},
 	"mr.url":            {"instruction_repo.mr_url", "item.mr", "rollout_mr.mr_url"},
 	"remote_devices.id": {"remote_push.device_id"},
@@ -315,21 +319,20 @@ func (l RecordLog) Tables(ctx context.Context) ([]web.TableInfo, error) {
 		return nil, fmt.Errorf("tables: %w", err)
 	}
 
+	sizes, err := l.tableBytes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("tables: %w", err)
+	}
+
 	out := make([]web.TableInfo, 0, len(names))
 
 	for _, name := range names {
-		info := web.TableInfo{Table: name}
+		info := web.TableInfo{Table: name, Bytes: sizes[name]}
 		if l.Owner != nil {
 			info.Owner = l.Owner(name)
 		}
 
 		if err = l.DB.QueryRowContext(ctx, `SELECT count(*) FROM `+quoteName(name)).Scan(&info.Rows); err != nil {
-			return nil, fmt.Errorf("tables %s: %w", name, err)
-		}
-
-		err = l.DB.QueryRowContext(ctx, `SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name = ?1
-			OR name IN (SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1)`, name).Scan(&info.Bytes)
-		if err != nil {
 			return nil, fmt.Errorf("tables %s: %w", name, err)
 		}
 
@@ -399,6 +402,38 @@ func (l RecordLog) SelectRows(ctx context.Context, table string, q RowQuery) (*R
 	}
 
 	return page, nil
+}
+
+// tableBytes reads dbstat once: it cannot filter by a set of names without reading the whole database.
+func (l RecordLog) tableBytes(ctx context.Context) (map[string]int64, error) {
+	rows, err := l.DB.QueryContext(ctx, `SELECT m.tbl_name, sum(s.pgsize) FROM dbstat s
+		JOIN sqlite_master m ON m.name = s.name GROUP BY m.tbl_name`)
+	if err != nil {
+		return nil, fmt.Errorf("dbstat: %w", err)
+	}
+	defer rows.Close()
+
+	sizes := map[string]int64{}
+
+	for rows.Next() {
+		var (
+			name  string
+			bytes int64
+		)
+
+		err := rows.Scan(&name, &bytes)
+		if err != nil {
+			return nil, fmt.Errorf("dbstat: %w", err)
+		}
+
+		sizes[name] = bytes
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("dbstat: %w", err)
+	}
+
+	return sizes, nil
 }
 
 // filters are where as SQL conditions with their arguments.

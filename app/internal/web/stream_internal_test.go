@@ -822,6 +822,49 @@ func TestHubIdleMinuteBuildsNothing(t *testing.T) {
 	})
 }
 
+// What the desktop is sent is followed by one ping long before the idle one; a paired phone waits for the idle one.
+func TestStreamPingsAfterFrame(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		r := newBubbleRig(t, twoSections(&features.BoardSection{Kinds: []string{"item.*"}}, &features.BoardSection{}))
+		paired := withTransport(withDevice(t.Context(), &remote.Device{ID: 1}), remote.TransportLAN)
+		desk, stopDesk := openStreamCtx(t.Context(), r.s, features.EntryLoopback, "route=tasks")
+		phone, stopPhone := openStreamCtx(paired, r.s, features.EntryTailnet, "route=tasks")
+
+		pings := func(want int, when string) {
+			t.Helper()
+			time.Sleep(2 * tailPing)
+			synctest.Wait()
+
+			if got := strings.Count(desk.String(), ": ping\n\n"); got != want {
+				t.Errorf("%s: the desktop got %d pings, want %d", when, got, want)
+			}
+
+			if got := strings.Count(phone.String(), ": ping\n\n"); got != 0 {
+				t.Errorf("%s: the phone got %d pings", when, got)
+			}
+		}
+
+		pings(1, "after the board")
+		pings(1, "with nothing sent since")
+
+		r.j.emit("item.moved")
+		time.Sleep(journalWatch)
+		pings(2, "after the patch")
+
+		for _, out := range []*syncRecorder{desk, phone} {
+			if !strings.Contains(out.String(), "event: patch\n") {
+				t.Error("no patch was sent")
+			}
+		}
+
+		stopDesk()
+		stopPhone()
+		r.stop()
+	})
+}
+
 // A journal event of a declared kind rebuilds its section alone and keeps the other's bytes in the snapshot.
 func TestHubJournalKindRebuildsItsSection(t *testing.T) {
 	t.Parallel()

@@ -14,6 +14,7 @@ import (
 	"patrol/internal/bus"
 	"patrol/internal/features"
 	"patrol/internal/store"
+	"patrol/internal/textcut"
 	"patrol/internal/web"
 )
 
@@ -274,7 +275,7 @@ func LinkMechanic(man *features.Manifest, d *web.Dashboard, takes []ErrorTake, r
 
 		take := t.Take
 		feature, fix := errorOwner(man, d, t.Key)
-		c := web.Cause{Kind: causeError, Feature: feature, What: t.Key, Why: firstLine(t.Text), Since: t.Take.At, Fix: fix,
+		c := web.Cause{Kind: causeError, Feature: feature, What: t.Key, Why: textcut.FirstLine(t.Text), Since: t.Take.At, Fix: fix,
 			Journal: t.Key, Mechanic: &take, Item: t.Item, ItemKind: t.ItemKind, Task: t.Task}
 		c.Verdict = verdictOf(&c, t, d.Moves)
 		c.Group = groupOf(c.Verdict)

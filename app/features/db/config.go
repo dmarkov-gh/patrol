@@ -15,7 +15,7 @@ type Section struct {
 	Rows    int                  `yaml:"rows"    doc:"the rows a query prints at most"`
 	Bytes   int64                `yaml:"bytes"   doc:"the bytes a query prints at most"`
 	Timeout time.Duration        `yaml:"timeout" doc:"how long a query may run"`
-	Keep    time.Duration        `yaml:"keep"    doc:"how long a session's credentials and tunnel stay open, 0 for one query"`
+	Keep    time.Duration        `yaml:"keep"    doc:"how long a session's credentials and tunnel stay open, 0 for one query" zero:"one query"`
 }
 
 // DefaultSection is the section of a site that sets nothing: db stays off.

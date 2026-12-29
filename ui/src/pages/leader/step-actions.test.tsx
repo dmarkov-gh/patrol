@@ -19,6 +19,7 @@ vi.mock('../../lib/store', async orig => {
 afterEach(() => {
   cleanup()
   runMock.mockClear()
+  localStorage.clear()
 })
 
 const retry: StepAct = { cmd: 'part-retry', args: { id: 5, step: 'ci' }, label: 'Retry ci' }
@@ -61,6 +62,18 @@ describe('StepNote', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel retry' }))
     expect(onClose).toHaveBeenCalledTimes(2)
     expect(runMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the note over a remount, and Cancel drops it', () => {
+    const open = () => render(<StepNote act={retry} onClose={() => undefined} />)
+    const field = () => screen.getByLabelText<HTMLInputElement>('Comment to retry ci')
+    open()
+    fireEvent.change(field(), { target: { value: 'half' } })
+    cleanup()
+    open()
+    expect(field().value).toBe('half')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel retry' }))
+    expect(field().value).toBe('')
   })
 
   it('sends nothing on a held Enter, and at once on a first one', async () => {

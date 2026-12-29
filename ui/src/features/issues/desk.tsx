@@ -21,8 +21,6 @@ import {
   Age,
   answerConfirm,
   boardProposals,
-  Bullets,
-  ChangedNote,
   closed,
   commentAsked,
   controlTip,
@@ -41,15 +39,12 @@ import {
   FlatBlocks,
   go,
   goHash,
-  GroomBody,
+  leaveHeld,
   href,
-  isGroom,
   isOpen,
-  isResult,
   IssueForm,
   kilo,
   leaderName,
-  Md,
   Meta,
   openSession,
   PlanMark,
@@ -58,7 +53,6 @@ import {
   runActs,
   RunBody,
   runOfKey,
-  Section,
   StageTrack,
   stagesOfAll,
   stateTone,
@@ -80,7 +74,16 @@ import {
   type Act,
 } from '../../sdk'
 import { issueTrack } from './board'
-import { decisionBy, deputyActs, deputyEntries, DeputyRecord, levelMark, OPEN_RULES, recordHead } from './deputy'
+import {
+  decisionBy,
+  deputyActs,
+  deputyEntries,
+  DeputyRecord,
+  levelMark,
+  OPEN_RULES,
+  RecheckState,
+  recordHead,
+} from './deputy'
 import { isUnread } from './deputy-summary'
 import {
   deputyEntry,
@@ -94,29 +97,13 @@ import {
   type IssueView,
 } from './desk-rows'
 import { placeCrew } from './hero'
-import { issueFacts, levelChip, RESUME_TITLE, useIssueActions } from './issue-actions'
-import {
-  AfterLand,
-  applyOff,
-  Approvals,
-  AskBlock,
-  canAccept,
-  diffRev,
-  followsUp,
-  hasDiff,
-  issueMove,
-  IssueFiles,
-  IssueStatus,
-  openFilesOf,
-  SKETCH_OPEN,
-  useFullIssue,
-  useIssueTalk,
-  useTakeAsk,
-  type ReadBanter,
-} from './issue-card'
+import { issueFacts, levelChip, RESUME_TITLE, stallChip, useIssueActions } from './issue-actions'
+import { followsUp, issueMove, SKETCH_OPEN, useTakeAsk } from './issue-ask'
+import { applyOff, Approvals, canAccept, diffRev, hasDiff, IssueGist, IssueGroom, openFilesOf } from './issue-card'
 import { IssueDiff } from './issue-diff'
+import { useFullIssue, useIssueTalk, type ReadBanter } from './issue-hooks'
 import { Author, PullControl, pullState, type PatrolPull } from './issues'
-import { LiveRun, liveRunOf } from './live-run'
+import { liveRunOf } from './live-run'
 
 import type { Board, DeskCmds, DeskOffer, IssueRow, MenuItem, RecordTab, StepAct } from '../../sdk'
 
@@ -133,13 +120,7 @@ const composerOf = () => document.querySelector<HTMLElement>('[data-page-block="
 
 type Shared = { item: IssueItem; hot: boolean; tab: RecordTab; onTab: (t: RecordTab) => void }
 
-const Text = ({ id, title, children }: { id: string; title: string; children: ReactNode }) => (
-  <Section id={id} title={title}>
-    <div className="px-3 py-2.5">{children}</div>
-  </Section>
-)
-
-// The issue's track with its facts and actions, then what it asks, why it waits and its texts, or its feed instead.
+// The issue's track with its facts and actions, then what it asks, what happens and its text, or its feed instead.
 function IssueRecord({
   item,
   hot,
@@ -157,12 +138,9 @@ function IssueRecord({
   const issue = full.issue ?? base
   const talk = useIssueTalk(full, read)
   const move = issueMove(b, issue)
-  const files = openFilesOf(b, issue)
   const live = !closed(issue)
   const here = live ? (placeCrew(undefined, [issue], b.sessions).get(String(issue.id)) ?? []) : []
   const facts = live ? issueFacts(issue, now) : []
-  const groom = talk.groom?.body
-  const result = talk.result?.body
   const noteBox = useRef<HTMLDivElement>(null)
   const toNote = (e: Event) => {
     const field = noteBox.current?.querySelector('input')
@@ -196,6 +174,7 @@ function IssueRecord({
                   </a>
                 ),
                 levelChip(issue),
+                stallChip(issue),
                 planOfIssue(issue) && <PlanMark key="plan" i={issue} />,
                 <Age key="age" epoch={(!live && issue.closed_at) || issue.at} className="text-time text-faint" />,
               ]}
@@ -223,44 +202,18 @@ function IssueRecord({
         {tab === 'now' && (
           <FlatBlocks.Provider value>
             <div data-desk-body className={BODY}>
-              <div className="flex-none px-3 empty:hidden">
-                <LiveRun i={issue} />
-              </div>
-              <DeskAskBox onAnswer={onAnswer}>
-                {(move.any || files.length > 0) && (
-                  <div className="flex flex-col gap-3">
-                    <AskBlock i={issue} move={move} talk={talk} />
-                    {files.length > 0 && <IssueFiles files={files} />}
-                  </div>
-                )}
-              </DeskAskBox>
-              <div className="flex flex-none flex-col gap-3 px-3 empty:hidden">
-                <IssueStatus i={issue} />
-                {!live && issue.changed_note ? (
-                  <ChangedNote i={{ changed_note: issue.changed_note }} />
-                ) : (
-                  !live && isResult(result) && <Bullets text={result.lines.join('\n')} />
-                )}
-                {!live && !isResult(result) && !issue.changed_note && issue.note && (
-                  <p className="text-12h text-mute">
-                    Note: <span className="font-mono">{issue.note}</span>
-                  </p>
-                )}
-                <AfterLand i={issue} />
-              </div>
-              <div className="flex-none border-t border-line empty:hidden">
-                <Approvals i={issue} />
-                <Text id="desk-issue-filed" title="Filed">
-                  <Md issueLinks breaks className="max-w-[60rem] text-body">
-                    {talk.first?.filed?.text ?? issue.text}
-                  </Md>
-                </Text>
-                {isGroom(groom) && (
-                  <Text id="desk-issue-groom" title={`Groom v${talk.groom?.version}`}>
-                    <GroomBody groom={groom} />
-                  </Text>
-                )}
-              </div>
+              <IssueGist
+                i={issue}
+                talk={talk}
+                className="px-3"
+                frame={yours => <DeskAskBox onAnswer={onAnswer}>{yours}</DeskAskBox>}
+              />
+              {!issue.flow?.lean && (
+                <div className="flex-none border-t border-line empty:hidden">
+                  <Approvals i={issue} />
+                  <IssueGroom doc={talk.groom} />
+                </div>
+              )}
             </div>
           </FlatBlocks.Provider>
         )}
@@ -362,7 +315,7 @@ type IssueDeskProps = {
 // for the banter route.
 export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
   const b = useLoadedBoard()
-  const [filing, setFiling] = useState(false)
+  const [filing, setFiling] = useDeskKept(PREFIX, 'filing', false, keys) // the dialog reopens after a reload
   const [filed, setFiled] = useState<number>()
   const [acting, setActing] = useState<{ of: string; act: StepAct }>()
   const can = useAvailable()
@@ -422,8 +375,8 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
   const toDeputy = () => desk.land({ view: 'deputy', key: deputyEntry(b) })
   const toPlan = () => {
     const plan = issue && planOfIssue(issue)
-    if (plan) goHash(plan.href)
-    else unavailable('No plan holds this row', 'idle')
+    if (!plan) unavailable('No plan holds this row', 'idle')
+    else if (!leaveHeld(plan.href)) goHash(plan.href)
   }
   const send = async (sending: Promise<boolean>, label: string) => {
     const ok = await sending
@@ -498,6 +451,7 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
       label: `Go to #${p.issue}`,
       icon: <LayoutGrid className={i} />,
       onSelect: () => toIssue(p.issue ?? 0),
+      leaves: true,
     },
     { label: 'Open on GitHub', icon: <ExternalLink className={i} />, href: p.url },
   ]
@@ -577,11 +531,19 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
     )
 
   const onDeputy = desk.view === 'deputy'
-  // What stands in the head of a deputy's group: the level now or the day's tokens.
+  // What stands in the head of a deputy's group: the level now, the recheck's state or the day's tokens.
   const rightOf = (group: string) => {
     if (!deputy) return undefined
+    if (group === 'deputy-checks')
+      return (
+        deputy.recheck && (
+          <span className="text-mute">
+            <RecheckState r={deputy.recheck} />
+          </span>
+        )
+      )
     if (group === 'deputy-level')
-      return <span className="text-mute">{deputy.trial ? 'trial, none chosen' : 'now ' + levelMark(deputy.level)}</span>
+      return <span className="text-mute">{deputy.level ? 'now ' + levelMark(deputy.level) : 'none chosen'}</span>
     const spent = { 'deputy-decisions': deputy.today_tokens, 'deputy-summaries': deputy.summary_tokens ?? 0 }[group]
     return spent !== undefined && <span className="text-mute">{kilo(spent)} today</span>
   }
@@ -600,7 +562,7 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
       <DeskShell
         desk={desk}
         widens="issues"
-        health={health}
+        health={desk.view === 'open' ? health : undefined}
         keys={keys}
         q={q}
         setQ={setQ}
@@ -626,7 +588,7 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
             idOf={groupId}
             rightOf={g => rightOf(g.id)}
             mark={r => {
-              if (deputy && !deputy.trial && r.key === 'level:' + deputy.level)
+              if (deputy && r.key === 'level:' + deputy.level)
                 return <span role="img" aria-label="on now" className="size-1.5 flex-none rounded-full bg-accent" />
               const made = r.kind === 'deputy' && deputy ? deputyEntries(deputy).find(e => e.key === r.of) : undefined
               // Its margin takes the empty column of the ages.
@@ -636,6 +598,8 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
                     →
                   </span>
                 )
+              if (made?.in === 'recheck' && made.row.filed)
+                return <span className="flex-none text-12 text-faint">→#{made.row.filed}</span>
               if (made?.in === 'decision') {
                 const by = decisionBy(made.row)
                 return by && <span className="flex-none text-12 text-faint">{by}</span>
@@ -646,6 +610,7 @@ export function IssueDesk({ q, setQ, keys = true, readOf }: IssueDeskProps) {
                   <>
                     <PlanMark i={x} plain />
                     {levelChip(x)}
+                    {stallChip(x)}
                   </>
                 )
               )

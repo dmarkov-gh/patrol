@@ -29,7 +29,7 @@ export const STATE_TONE: Record<string, Tone> = {
   split: 'idle',
   merged: 'idle',
 }
-export { closed, inWork, yours }
+export { closed, inWork }
 export const first = (t: string) => t.split('\n')[0]
 // A landed change in one sentence, with `needs reload` while the running build lacks it.
 export function ChangedNote({
@@ -139,8 +139,10 @@ export const moveChip = (i: IssueRow) =>
     </ToneText>
   )
 
-// The issues that relate to i: where it merged, what merged here, what its steps filed (a split part or an aside, with
-// the step) and the deps the steward added; one row per issue and relation, a filed row replacing Merged into.
+const missedBy = (bug: IssueRow) => (bug.flow?.missed_by ? ` · missed by ${bug.flow.missed_by}` : '')
+
+// The issues merged with i, filed by its steps, added as its deps, its bugs and cause; one row per issue and relation,
+// a filed row replacing Merged into.
 export const relatedOf = (i: IssueRow, all: IssueRow[]) => {
   const deps = new Set((i.flow?.comments ?? []).filter(c => c.kind === 'dep').flatMap(c => c.refs ?? []))
   return all.flatMap(x => {
@@ -150,6 +152,8 @@ export const relatedOf = (i: IssueRow, all: IssueRow[]) => {
       const part = x.flow.parent === i.id
       rows.push({ rel: `${part ? 'Split part' : 'Filed aside'} · ${x.flow.filed_step}`, x })
     } else if (x.id === i.merged_into) rows.push({ rel: 'Merged into', x })
+    if (x.id === i.flow?.caused_by) rows.push({ rel: 'Caused by' + missedBy(i), x })
+    if (x.flow?.caused_by === i.id) rows.push({ rel: 'Brought bug' + missedBy(x), x })
     if (x.merged_into === i.id) rows.push({ rel: 'Merged here', x })
     if (deps.has(x.id)) rows.push({ rel: 'Dep added by steward', x })
     return rows

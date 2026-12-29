@@ -33,9 +33,19 @@ type View struct {
 	Stale   bool   `json:"stale,omitempty"`
 	Held    bool   `json:"held,omitempty"`
 	Patch   string `json:"patch,omitempty"`
+	// Conflict is a values card that does not fit the file, Reason why; Patch, Old and Data are then its own change.
+	Conflict bool   `json:"conflict,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	// Old and Data are the file and what the proposal writes, of a config.yml outside git only.
+	Old  []byte `json:"-"`
+	Data []byte `json:"-"`
 }
 
 func (s *Store) View(ctx context.Context, p *Proposal) (*View, error) {
+	if p.IsSwitch() {
+		return &View{Proposal: p}, nil
+	}
+
 	if _, err := os.Stat(p.Root); err != nil {
 		return nil, fmt.Errorf("%w: %s", ErrGone, p.Root)
 	}
@@ -46,11 +56,19 @@ func (s *Store) View(ctx context.Context, p *Proposal) (*View, error) {
 	}
 
 	data, sum, err := s.render(ctx, p, old, cur != "")
+	if errors.Is(err, ErrConflict) {
+		return s.conflictView(ctx, p, cur)
+	}
+
 	if err != nil {
 		return nil, err
 	}
 
-	v := &View{Proposal: p, Current: cur, Stale: cur != p.Base && cur != sum, Held: cur == sum}
+	v := &View{Proposal: p, Current: cur, Stale: !p.Card && cur != p.Base && cur != sum, Held: cur == sum}
+	if p.Target == Plain && p.Path == ConfigFile {
+		v.Old, v.Data = old, data
+	}
+
 	if v.Held {
 		return v, nil
 	}
@@ -60,9 +78,17 @@ func (s *Store) View(ctx context.Context, p *Proposal) (*View, error) {
 	return v, err
 }
 
-// render is what applying p over the file old would write, and its hash: a proposed file's own bytes, or the file with a
-// recommendation's one key set.
+// render is what applying p over the file old would write, and its hash: a proposed file's own bytes, the file with a
+// values card's change, or with a recommendation's one key set.
 func (s *Store) render(ctx context.Context, p *Proposal, old []byte, existed bool) (data []byte, sum string, err error) {
+	if p.Card {
+		if data, err = s.renderCard(ctx, p, old, existed); err != nil {
+			return nil, "", err
+		}
+
+		return data, Sum(data), nil
+	}
+
 	if p.Setting == "" {
 		data, err = s.Content(ctx, p)
 
@@ -93,12 +119,16 @@ func patchOf(ctx context.Context, p *Proposal, old []byte, existed bool, data []
 // Hooks are what a target adds to the write: Check refuses bytes its reader would refuse, Commit records the written
 // file in its repo. Any hook may be nil.
 type Hooks struct {
-	Check  func(ctx context.Context, p *Proposal, data []byte) error
-	Commit func(ctx context.Context, p *Proposal) (note string, err error)
+	Check func(ctx context.Context, p *Proposal, data []byte) error
+	// Running asks the installed build after Check: its config.ErrRefused leaves the write to a reload.
+	Running func(ctx context.Context, p *Proposal, data []byte) error
+	Commit  func(ctx context.Context, p *Proposal) (note string, err error)
 	// Effective are a config file's values in effect by `section.key`.
 	Effective func(data []byte) (map[string]string, error)
 	// Applied runs in the settling transaction of a recommendation, old the value the file held.
 	Applied func(ctx context.Context, tx *sql.Tx, p *Proposal, old string) error
+	// Record is what the apply keeps of the change from old to data, read before the write; its error keeps nothing.
+	Record func(ctx context.Context, old, data []byte) (string, error)
 }
 
 // ValueIn is key's value in effect in data, "" without Effective.
@@ -228,8 +258,8 @@ func EditSetting(ctx context.Context, root, seen string, e Edit, h Hooks) error 
 	// A proposal without a SHA is a deletion.
 	p.Base, p.SHA = cur, Sum(data)
 
-	err = check(ctx, p, data, cur, h.Check)
-	if err != nil {
+	own := Hooks{Check: h.Check}
+	if _, err = own.check(ctx, p, data, cur); err != nil {
 		return err
 	}
 
@@ -239,11 +269,16 @@ func EditSetting(ctx context.Context, root, seen string, e Edit, h Hooks) error 
 }
 
 // Apply writes an open proposal over the file the user saw, whose hash is seen ("" for a missing one); a non-git
-// target keeps the old file as .bak. A file already holding the bytes settles it with nothing written.
+// target keeps the old file as .bak. A file already holding the bytes settles it with nothing written. One the installed
+// build refuses stays open with AgreedAt set, for a reload to write. SettleSwitch, not Apply, settles a switch.
 func (s *Store) Apply(ctx context.Context, id int64, seen string, h Hooks) (*Proposal, error) {
 	p, err := s.openOne(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+
+	if p.IsSwitch() {
+		return nil, refuseSwitch(p)
 	}
 
 	old, cur, err := Current(p.Root, p.Path)
@@ -275,8 +310,13 @@ func (s *Store) Apply(ctx context.Context, id int64, seen string, h Hooks) (*Pro
 		}
 	}
 
-	if cerr := check(ctx, p, data, cur, h.Check); cerr != nil {
-		return nil, cerr
+	waits, err := h.check(ctx, p, data, cur)
+	if err != nil {
+		return nil, err
+	}
+
+	if waits {
+		return p, s.agree(ctx, p)
 	}
 
 	var patch string
@@ -287,17 +327,19 @@ func (s *Store) Apply(ctx context.Context, id int64, seen string, h Hooks) (*Pro
 		}
 	}
 
+	settings := h.settings(ctx, old, data)
+
 	note, err := writeAndCommit(ctx, p, data, old, cur != "", h.Commit)
 	if err != nil {
 		return nil, err
 	}
 
-	if p.Setting != "" {
-		note = strings.TrimSuffix(fmt.Sprintf("%s: %s → %s; %s", p.Setting, cmp.Or(was, unset), p.Recommendation.Value, note), "; ")
-	}
-
 	err = store.Tx(ctx, s.db, func(ctx context.Context, tx *sql.Tx) error {
-		if serr := s.settle(ctx, tx, p, Applied, "user", note, patch, Open); serr != nil {
+		if serr := s.settle(ctx, tx, p, Applied, "user", p.appliedNote(was, note), patch, Open); serr != nil {
+			return serr
+		}
+
+		if serr := s.keepSettings(ctx, tx, p.ID, settings); serr != nil {
 			return serr
 		}
 
@@ -311,19 +353,103 @@ func (s *Store) Apply(ctx context.Context, id int64, seen string, h Hooks) (*Pro
 	return p, err
 }
 
-// check runs the target's check, then makes sure the file still has the hash cur it had before.
-func check(ctx context.Context, p *Proposal, data []byte, cur string, fn func(context.Context, *Proposal, []byte) error) error {
-	if fn != nil {
-		if err := fn(ctx, p, data); err != nil {
-			return fmt.Errorf("%s refused: %w", p.Display(), err)
-		}
+// appliedNote is the commit's note, after a recommendation's key and its values.
+func (p *Proposal) appliedNote(was, note string) string {
+	if p.Setting == "" {
+		return note
 	}
 
-	if _, now, err := Current(p.Root, p.Path); err != nil || now != cur {
-		return fmt.Errorf("%w: %s", ErrMoved, p.Display())
+	return strings.TrimSuffix(fmt.Sprintf("%s: %s → %s; %s", p.Setting, cmp.Or(was, unset), p.Recommendation.Value, note), "; ")
+}
+
+// settings are what Record says of the write, "" when it cannot: an apply never fails on them.
+func (h Hooks) settings(ctx context.Context, old, data []byte) string {
+	if h.Record == nil {
+		return ""
+	}
+
+	text, err := h.Record(ctx, old, data)
+	if err != nil {
+		return ""
+	}
+
+	return text
+}
+
+// AppliedPatch is the diff a non-git proposal's apply wrote, "" for any other.
+func (s *Store) AppliedPatch(ctx context.Context, id int64) (string, error) {
+	patch, err := store.One(ctx, s.db, func(sc store.Scanner) (string, error) {
+		var t string
+
+		err := sc.Scan(&t)
+
+		return t, err
+	}, `SELECT applied_patch FROM proposal WHERE id = ?`, id)
+	if err != nil {
+		return "", fmt.Errorf("applied patch of proposal %d: %w", id, err)
+	}
+
+	return patch, nil
+}
+
+// AppliedSettings are the settings a config.yml proposal's apply wrote, as Hooks.Record gave them, "" for none.
+func (s *Store) AppliedSettings(ctx context.Context, id int64) (string, error) {
+	text, err := store.One(ctx, s.db, func(sc store.Scanner) (string, error) {
+		var t string
+
+		err := sc.Scan(&t)
+
+		return t, err
+	}, `SELECT applied_settings FROM proposal WHERE id = ?`, id)
+	if err != nil {
+		return "", fmt.Errorf("applied settings of proposal %d: %w", id, err)
+	}
+
+	return text, nil
+}
+
+// keepSettings names the column only when there is text: a start applies before the migration that adds it.
+func (s *Store) keepSettings(ctx context.Context, tx *sql.Tx, id int64, text string) error {
+	if text == "" {
+		return nil
+	}
+
+	if _, err := store.Exec(ctx, tx, `UPDATE proposal SET applied_settings = ? WHERE id = ?`, text, id); err != nil {
+		return fmt.Errorf("settings of proposal %d: %w", id, err)
 	}
 
 	return nil
+}
+
+// check runs Check and Running, then makes sure the file still has the hash cur it had before; waits says the installed
+// build refuses data.
+func (h Hooks) check(ctx context.Context, p *Proposal, data []byte, cur string) (waits bool, err error) {
+	refusal := func(err error) error {
+		if p.Card {
+			return cardRefusal(p, err)
+		}
+
+		return fmt.Errorf("%s refused: %w", p.Display(), err)
+	}
+
+	if h.Check != nil {
+		if err = h.Check(ctx, p, data); err != nil {
+			return false, refusal(err)
+		}
+	}
+
+	if h.Running != nil {
+		err = h.Running(ctx, p, data)
+		if waits = errors.Is(err, config.ErrRefused); err != nil && !waits {
+			return false, refusal(err)
+		}
+	}
+
+	if _, now, cerr := Current(p.Root, p.Path); cerr != nil || now != cur {
+		return false, fmt.Errorf("%w: %s", ErrMoved, p.Display())
+	}
+
+	return waits, nil
 }
 
 // held settles a proposal whose bytes the file already holds; a git target still gets its commit.

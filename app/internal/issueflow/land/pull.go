@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"patrol/internal/flow"
-	"patrol/internal/gate"
 	"patrol/internal/proc"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -65,7 +65,8 @@ func PullTree(ctx context.Context, dir, onto string, p *tracker.Pull) (string, e
 		return "", &ConflictError{Files: slices.Compact(names[1:])}
 	}
 
-	return "", fmt.Errorf("pull request %d: merge onto %s: %w: %s", p.Number, short(onto), err, strings.TrimSpace(stderr.String()))
+	return "", fmt.Errorf("pull request %d: merge onto %s: %w: %s",
+		p.Number, textcut.Cut(onto, shortSHA), err, strings.TrimSpace(stderr.String()))
 }
 
 // checkPull is a PullChangedError unless the index env names is the accepted head of p merged onto the lane's base, with
@@ -103,7 +104,7 @@ func (r *Land) checkPull(ctx context.Context, id int64, p *tracker.Pull, env []s
 	}
 
 	for _, name := range changed {
-		if !gate.LaneProtected(name) {
+		if !tracker.Protected(name) {
 			continue
 		}
 

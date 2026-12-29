@@ -42,8 +42,8 @@ const PickContext = createContext<Pick | null>(null)
 
 const INTERACTIVE = 'a, button, input, textarea, [role="menuitem"], [role="link"]'
 
-// The picked row: an accent bar on its left edge and a tint, with no layout shift.
-export const PICKED = 'shadow-[inset_2px_0_0_var(--color-accent)] bg-hover/60'
+// The picked row: a tint, and outside Bridge's key signs an accent bar on its left edge, with no layout shift.
+export const PICKED = 'shadow-[inset_2px_0_0_var(--color-accent)] in-data-key-cue:shadow-none bg-hover/60'
 
 // The line a record head shows on its right beside a ListDetail; none in a desk, whose footer names the keys.
 export function PickHint() {
@@ -111,6 +111,8 @@ function useHeldFocus(list: { readonly current: HTMLElement | null }, on: boolea
     if (!on || !el) return
     const take = (e: FocusEvent) => {
       const row = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-pick]') : null
+      // A box that took a lost focus over leaves the row held.
+      if (!row && e.target instanceof Element && e.target.hasAttribute('data-focus-held')) return
       held.current = row && el.contains(row) ? { row, at: rowsIn(el).indexOf(row) } : undefined
     }
     // A row being removed may blur first; one still drawn after that was left.
@@ -132,7 +134,8 @@ function useHeldFocus(list: { readonly current: HTMLElement | null }, on: boolea
     const at = rows.indexOf(was.row)
     if (at >= 0) was.at = at
     if (was.row.isConnected) return
-    const loose = document.activeElement === document.body
+    const on = document.activeElement
+    const loose = on === document.body || !!on?.hasAttribute('data-focus-held')
     if (loose && !rows.length) return
     held.current = undefined
     if (loose) focusShown(rows[Math.min(was.at, rows.length - 1)])

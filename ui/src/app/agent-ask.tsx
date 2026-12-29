@@ -1,10 +1,15 @@
-import { deliveryFileUrl } from '../lib/api'
+import type { ReactNode } from 'react'
+
+import { deliveryFileUrl, fileHref } from '../lib/api'
 import { useBefore } from '../lib/before'
 import { approvalOfAsk } from '../lib/board'
 import { useBoard } from '../lib/store'
 import { AskReply, useAreaHold } from '../ui/ask-reply'
 import { Cmd } from '../ui/cmd'
 import { CommandBlock } from '../ui/command-block'
+import { FileImg } from '../ui/file-img'
+import { OpenLivePage } from '../ui/live-page'
+import { markShot } from '../ui/shots'
 
 import type { StoredAsk } from '../api/area'
 
@@ -27,14 +32,19 @@ export const bindLabel = (bind?: string, delay?: string) =>
   (bind ?? '').replace(':', ' ') + (delayLabel(delay) ? ' +' + delayLabel(delay) : '')
 
 // An ask in one of three forms: plain, a decision with its options, or one an open approval waits on (`approval`
-// overrides the board's lookup). `shotUrl` names shot n (from 1); the kit draws its own.
+// overrides the board's lookup). `shotUrl` names shot n (from 1); the kit draws its own. `inBlock`: the issue's own
+// block has its live page button; `liveCue` is that button's key cap.
 export function AgentAsk({
   ask,
   approval,
+  inBlock,
+  liveCue,
   shotUrl = deliveryFileUrl,
 }: {
   ask: StoredAsk
   approval?: boolean
+  inBlock?: boolean
+  liveCue?: ReactNode
   shotUrl?: (id: number, n: number) => string
 }) {
   const before = useBefore()
@@ -58,9 +68,15 @@ export function AgentAsk({
       )}
       {!!ask.shots && (
         <div className="flex flex-wrap items-center gap-2">
-          {Array.from({ length: ask.shots }, (_, n) => shotUrl(ask.id, n + 1)).map(url => (
-            <a key={url} href={url} target="_blank" rel="noreferrer">
-              <img
+          {Array.from({ length: ask.shots }, (_, n) => shotUrl(ask.id, n + 1)).map((url, n) => (
+            <a
+              key={url}
+              ref={markShot({ kind: 'image', url, name: String(n + 1) })}
+              href={fileHref(url)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <FileImg
                 src={url}
                 alt="Shot of the page"
                 className="h-24 max-w-48 rounded-md border border-line object-cover"
@@ -69,6 +85,7 @@ export function AgentAsk({
           ))}
         </div>
       )}
+      {!!ask.item && !inBlock && <OpenLivePage issue={ask.item} cue={liveCue} className="self-start" />}
       {ask.command && <CommandBlock command={ask.command} dir={ask.dir} />}
       {ask.tried && <div className="text-12h leading-relaxed break-words text-mute">{'Tried: ' + ask.tried}</div>}
       {approving && <AskReply id={ask.id} to="the steward" approval />}

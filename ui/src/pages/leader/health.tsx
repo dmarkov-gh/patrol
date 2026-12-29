@@ -1,16 +1,19 @@
 import clsx from 'clsx'
-import { Fragment, useState } from 'react'
+import { Fragment, lazy, Suspense, useState } from 'react'
 
+import { HealthMarks } from '../../app/desk-record'
 import { useBoardKey } from '../../lib/store'
 import { Age } from '../../ui/marks'
 import { recordHref } from '../../ui/record-link'
+import { Section } from '../../ui/section'
+import { drawnOrder, figurePhrase, FIGURES, MORE, useFigures } from './health-figures'
 import { leaderCard } from './leader'
 
-import type { BoardHealth as Health, HealthFigure, HealthFinding } from '../../api/web'
-import type { DeskHealth } from '../../app/desk-shell'
+import type { BoardHealth as Health, HealthFinding } from '../../api/web'
+import type { DeskHealth } from '../../app/desk-record'
 
-// The rule whose findings show on their figure, not in the list.
-const FIGURES = 'figures'
+const ExpectedGains = lazy(() => import('./health-expected').then(m => ({ default: m.ExpectedGains })))
+
 const CLOCK = /(?:,? since|, the first at) \d\d-\d\d \d\d:\d\d/g
 const REF = /(#\d+)/
 
@@ -37,47 +40,8 @@ function Refs({ text }: { text: string }) {
 
 const Since = ({ at }: { at: number }) => <Age epoch={at} className="flex-none text-time text-faint" />
 
-function Figure({ f, since }: { f: HealthFigure; since?: number }) {
-  return (
-    <div className="min-w-0">
-      <div className={clsx('text-title font-medium tabular-nums', f.off && 't-fail tone')}>{f.value || '—'}</div>
-      <div className="text-meta text-mute">{f.label}</div>
-      {f.usual && (
-        <div className="text-time text-faint">
-          usually {f.usual}
-          {f.off && since !== undefined && (
-            <>
-              {' · above '}
-              <Age epoch={since} />
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function Figures({ health }: { health: Health }) {
-  const figures = health.figures ?? []
-  if (!figures.some(f => f.usual))
-    return (
-      <p className="text-body text-mute">
-        Too little data for figures yet: they need 10 items in the last 7 days and 3 weeks before.
-      </p>
-    )
-  const since = (name: string) => health.findings?.find(f => f.rule === FIGURES && f.subject === name)?.since
-  return (
-    <div className="grid grid-cols-2 gap-x-4 gap-y-2 @lg:grid-cols-4">
-      {figures.map(f => (
-        <Figure key={f.name} f={f} since={since(f.name)} />
-      ))}
-    </div>
-  )
-}
-
 const ROW = 'border-t border-line py-1.5 text-body'
 const SUB = 'ml-1 border-l border-line pl-3 text-meta text-mute'
-const MORE = 'cursor-pointer text-body text-accent hover:underline'
 
 const PANEL_ROWS = 3
 const PANEL_SUBS = 2
@@ -126,47 +90,93 @@ function Findings({ found, full }: { found: HealthFinding[]; full?: boolean }) {
   )
 }
 
+function Gains({ health, full }: { health: Health; full?: boolean }) {
+  if (!health.expected?.length) return null
+  return (
+    <Suspense
+      fallback={
+        <div className="shimmer mt-3 h-4 w-2/3 rounded" role="status" aria-label="Loading the expected gains" />
+      }
+    >
+      <ExpectedGains list={health.expected} full={full} />
+    </Suspense>
+  )
+}
+
+// The head line of a folded Health: what stands, the first figure worse than usual and the ones better.
+function healthSummary(health: Health): { standing: number; off?: string; better?: string } {
+  const figures = drawnOrder(health.figures ?? [])
+  const off = figures.find(f => f.off)
+  const better = figures.filter(f => f.better)
+  const firstBetter = better.length ? figurePhrase(better[0]) : undefined
+  return {
+    standing: standing(health).length,
+    off: off && figurePhrase(off),
+    better: off && better.length ? `${better.length} better` : firstBetter,
+  }
+}
+
+function Summary({ health }: { health: Health }) {
+  const { standing, off, better } = healthSummary(health)
+  return (
+    <span className="phone:whitespace-normal">
+      {standing} standing · <HealthMarks off={off} better={better} />
+    </span>
+  )
+}
+
 // A leader's board figures beside their usual level and its standing findings, as a section of its page.
 export function BoardHealth({ role }: { role: string }) {
   const health = useBoardKey(b => leaderCard(b, role).health)
   const [all, setAll] = useState(false)
+  const { body, back } = useFigures(role, health)
   if (!health) return null
   const found = standing(health)
   const shown = all ? found : found.slice(0, PANEL_ROWS)
+  if (back)
+    return (
+      <section aria-label="Health" className="border-b border-line px-3 py-3">
+        {body}
+      </section>
+    )
   return (
-    <section aria-label="Health" className="border-b border-line px-3 py-3">
-      <div className="mb-2 flex items-center gap-2">
-        <h2 className="text-label tracking-wide text-mute uppercase">Health</h2>
-        <span className="text-time text-faint">last 7 days</span>
+    <Section id={`health-${role}`} label="Health" title="Health" count={<Summary health={health} />}>
+      <div className="px-3 py-3">
+        {body}
+        <div className="mt-2">
+          <Findings found={shown} />
+          {found.length > shown.length && (
+            <button type="button" onClick={() => setAll(true)} className={MORE}>
+              Show {found.length - shown.length} more
+            </button>
+          )}
+        </div>
+        <Gains health={health} />
       </div>
-      <Figures health={health} />
-      <div className="mt-2">
-        <Findings found={shown} />
-        {found.length > shown.length && (
-          <button type="button" onClick={() => setAll(true)} className={MORE}>
-            Show {found.length - shown.length} more
-          </button>
-        )}
-      </div>
-    </section>
+    </Section>
   )
 }
 
 // The same for a leader's desk: the row over its list and what the record's column shows.
 export function useDeskHealth(role: string): DeskHealth | undefined {
   const health = useBoardKey(b => leaderCard(b, role).health)
+  const { body, back } = useFigures(role, health)
   if (!health) return undefined
   const found = standing(health)
-  const off = health.figures?.find(f => f.off)
   return {
-    standing: found.length,
-    off: off && `${off.label} ${off.value} above usual`,
+    ...healthSummary(health),
+    back,
     body: (
       <>
-        <Figures health={health} />
-        <div className="mt-2">
-          <Findings found={found} full />
-        </div>
+        {body}
+        {!back && (
+          <>
+            <div className="mt-2">
+              <Findings found={found} full />
+            </div>
+            <Gains health={health} full />
+          </>
+        )}
       </>
     ),
   }

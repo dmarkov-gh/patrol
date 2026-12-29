@@ -134,8 +134,7 @@ const deskOn = (b: Board, heroActs: ActList = [], list?: (page: ListPage, desk: 
       heroActs={heroActs}
       critters={<a href="#/patrol/critters/steward">the critters</a>}
       plans={<a href="#/patrol/plans/guard/pond">the plans</a>}
-      settings={<a href="#/patrol/settings/theme">the settings</a>}
-      config={<a href="#/patrol/config/kube">the config</a>}
+      settings={<a href="#/patrol/settings/kube">the settings</a>}
       list={list}
       feature={(name, wide) => (
         <div data-preview={wide ? 'wide' : 'narrow'}>
@@ -250,6 +249,7 @@ describe('the pages on the desk', () => {
     draw({ ...pinned(pin(1), pin(2, { broken: 'gone' }), pin(3)), instructions: [told] })
     pickSection('pins')
     expect([...document.querySelectorAll('[data-pin]')].map(x => x.getAttribute('data-pin'))).toEqual(['1', '3'])
+    expect(document.querySelector('[data-desk] footer')?.textContent).toMatch(/^Pins/)
     pickSection('instructions')
     expect(await screen.findByText('Be brief', { exact: false })).toBeTruthy()
     expect(widget(1)).toBeNull()
@@ -263,7 +263,7 @@ describe('the pages on the desk', () => {
     expect(document.activeElement?.hasAttribute('data-desk-detail')).toBe(true)
   })
 
-  it.each(['critters', 'settings', 'config', 'plans'])('gives the %s row no o', name => {
+  it.each(['critters', 'settings', 'plans'])('gives the %s row no o', name => {
     draw(testBoard({}))
     pickSection(name)
     const before = location.hash
@@ -937,7 +937,6 @@ describe('the desk’s rows', () => {
   const views = patrolViews(b, NO_LINKS, '')
   const TO_CRITTERS = ['ArrowDown', 'ArrowDown', 'ArrowDown']
   const TO_SETTINGS = [...TO_CRITTERS, 'ArrowDown']
-  const TO_CONFIG = [...TO_SETTINGS, 'ArrowDown']
 
   it.each([
     [garageAnchor(down), { view: 'home', key: 'cause:net is down' }],
@@ -1047,7 +1046,6 @@ describe('the desk’s rows', () => {
   it.each([
     ['Critters', 'section:critters', '#/patrol/critters'],
     ['Settings', 'section:settings', '#/patrol/settings'],
-    ['Config', 'section:config', '#/patrol/config'],
     ['Plans', 'section:plans', '#/patrol/plans'],
   ])('open on the %s row the columns left, which Enter alone leads back into', (label, row, to) => {
     sessionStorage.setItem('path-row:desk:patrol:', row)
@@ -1068,9 +1066,8 @@ describe('the desk’s rows', () => {
 
   it.each([
     ['the columns from the Critters row', TO_CRITTERS, '#/patrol/critters/steward', 'section:critters'],
-    ['the columns from the Settings row', TO_SETTINGS, '#/patrol/settings/theme', 'section:settings'],
-    ['the columns from the Config row', TO_CONFIG, '#/patrol/config/kube', 'section:config'],
-    ['the columns from the Plans row', [...TO_CONFIG, 'ArrowDown'], '#/patrol/plans/guard/pond', 'section:plans'],
+    ['the columns from the Settings row', TO_SETTINGS, '#/patrol/settings/kube', 'section:settings'],
+    ['the columns from the Plans row', [...TO_SETTINGS, 'ArrowDown'], '#/patrol/plans/guard/pond', 'section:plans'],
     ['the plans from the Critters row', TO_CRITTERS, '#/patrol/plans', null],
     ['another page from the Critters row', TO_CRITTERS, '#/tasks', null],
     ['the columns from another row', [], '#/patrol/critters', null],
@@ -1086,11 +1083,14 @@ describe('the desk’s rows', () => {
     expect(kept()).toBeNull()
   })
 
-  it('count the set keys on the Config row and flip its values on g', async () => {
-    sessionStorage.setItem('path-row:desk:patrol:', 'section:config')
-    draw(b)
-    const row = () => document.querySelector('[data-desk-row="section:config"]')?.textContent
-    await waitFor(() => expect(row()).toContain('1 set'))
+  it('count what waits and what is off once in the Settings record and flip the set ones on g', async () => {
+    sessionStorage.setItem('path-row:desk:patrol:', 'section:settings')
+    draw({ ...b, features: [{ name: 'jira', live: false, ready: false, off_by: 'jira' }] })
+    const row = () => document.querySelector('[data-desk-row="section:settings"]')?.textContent
+    await waitFor(() => expect(row()).toContain('1 waits · 1 off'))
+    const record = document.querySelector('[data-desk-detail]')?.textContent ?? ''
+    expect(record).toContain('10 features · 1 waits for reload · 1 off')
+    expect(record.split('1 off')).toHaveLength(2)
     for (const mode of ['set', 'all']) {
       press('KeyG', { key: 'g' })
       expect(localStorage.getItem('patrol:config:mode')).toBe(JSON.stringify(mode))
@@ -1234,10 +1234,10 @@ describe('the desk’s rows', () => {
     expect(found).toMatchObject([{ key: 'section:pins', state: '1' }])
   })
 
-  it.each(['text size', 'jira'])('find the Settings row by the setting or feature %s', q => {
+  it.each(['text-size', 'kube', 'max_parallel', 'how long a call', 'config'])('find the Settings row by %s', q => {
     const of = testBoard({ features: [{ name: 'jira', live: false, ready: false, switch: true, off_by: 'jira' }] })
-    const found = patrolViews(of, NO_LINKS, q).home.groups.flatMap(g => g.rows)
-    expect(found).toMatchObject([{ key: 'section:settings', state: '1 off' }])
+    const found = patrolViews(of, NO_LINKS, q, { config: KIT_CONFIG }).home.groups.flatMap(g => g.rows)
+    expect(found).toMatchObject([{ key: 'section:settings', state: '1 waits · 1 off' }])
   })
 
   it('stand Garage first, and Pages after it or last by the pins’ Place', () => {
@@ -1298,6 +1298,8 @@ describe('the runtime half', () => {
   it('draws each row’s own part, every heading of Runtime in exactly one', async () => {
     await onRuntime()
     expect(IDS.map(id => !!listRow('runtime:' + id))).toEqual(IDS.map(() => true))
+    await waitFor(() => expect(listRow('runtime:tab')?.textContent).toContain('commits/min'))
+    expect(listRow('runtime:tab')?.querySelector('[data-live]')?.textContent).toContain('commits/min')
     const heads: string[] = []
     const collect = () =>
       heads.push(

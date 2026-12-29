@@ -252,8 +252,20 @@ func TestDashboardReadsBoardOnReadPool(t *testing.T) {
 	p.tracker, p.sessions = tracker.New(p.db), session.New(p.paths, p.db).WithRoles(rolestest.Must())
 	p.instructions = instruction.New(p.paths, p.db, p.sessions)
 	p.ro, p.boardTracker = ro, tracker.New(ro)
+	p.runner = issueflow.Build(p.paths, p.tracker, p.sessions, &issueflow.Config{})
 
-	if _, err = p.tracker.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "on the writer"}); err != nil {
+	p.tracker.SetClock(func() time.Time { return time.Now().Add(-time.Hour) })
+
+	id, err := p.tracker.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "on the writer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err = p.db.ExecContext(t.Context(), `UPDATE item SET state = ? WHERE id = ?`, tracker.StateWorking, id); err != nil {
+		t.Fatal(err)
+	}
+
+	if err = p.tracker.SetDecision(t.Context(), id, tracker.StepCode, tracker.ReasonProblem+"preview", time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -266,6 +278,8 @@ func TestDashboardReadsBoardOnReadPool(t *testing.T) {
 
 	if cards := d.Leader(leader.Steward).Cards; len(cards) != 1 || cards[0].Title != "on the writer" {
 		t.Errorf("steward cards %+v, want the issue filed on the writer", cards)
+	} else if cards[0].Stalled == nil {
+		t.Errorf("steward card %+v, want the stalled issue marked", cards[0])
 	}
 
 	if p.ro.Stats().OpenConnections == 0 {
@@ -493,7 +507,7 @@ func TestStewardCardSkipsWriter(t *testing.T) {
 	id, err := p.tracker.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "board build"})
 	noErr(t, err)
 
-	groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "docs/a.md", Change: "edit"}}}
+	groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "docs/a.md", Change: "edit"}}}
 	noErr(t, p.tracker.PutGroom(ctx, id, tracker.RoleLead, groom))
 	noErr(t, p.tracker.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
 
@@ -541,7 +555,7 @@ func TestStewardCardCountsInWork(t *testing.T) {
 	}
 
 	take := func(id int64, to tracker.State) {
-		groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "docs/a.md", Change: "edit"}}}
+		groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "docs/a.md", Change: "edit"}}}
 		noErr(t, p.tracker.PutGroom(ctx, id, tracker.RoleLead, groom))
 		noErr(t, p.tracker.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
 

@@ -66,7 +66,7 @@ func (s *Store) Add(ctx context.Context, it *Item) (int64, error) {
 
 	err := store.Tx(ctx, s.db, func(ctx context.Context, tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, insert, it.Task, kind, it.Env, it.Service, it.Part, it.Text,
-			or(it.State, StateOpen), it.ClosedBy, it.Why, or64(it.CreatedAt, s.now().Unix()), it.ClosedAt)
+			cmp.Or(it.State, StateOpen), it.ClosedBy, it.Why, or64(it.CreatedAt, s.now().Unix()), it.ClosedAt)
 		if err != nil {
 			return fmt.Errorf("insert: %w", err)
 		}
@@ -266,14 +266,6 @@ func (s *Store) fillDeps(ctx context.Context, items []Item, where string, args [
 	}
 
 	return nil
-}
-
-func or(s, def string) string {
-	if s == "" {
-		return def
-	}
-
-	return s
 }
 
 func or64(n, def int64) int64 {

@@ -133,13 +133,13 @@ func TestTailnetRefusesAll(t *testing.T) {
 	for _, c := range []struct {
 		name, method, host, target string
 		head                       map[string]string
-		cookie                     bool
+		credential                 bool
 		device                     string
 		reason                     string
 	}{
 		{name: "forged login, no token", host: tailnetHost, target: "/patrol/api/board", head: forged, reason: remote.RefusedPaired},
 		{name: "unpaired read route", host: tailnetHost, target: "/patrol/api/config", head: forged, reason: remote.RefusedPaired},
-		{name: "desktop cookie", host: tailnetHost, target: "/patrol/api/board", head: forged, cookie: true,
+		{name: "desktop credential", host: tailnetHost, target: "/patrol/api/board", head: forged, credential: true,
 			reason: remote.RefusedPaired},
 		{name: "k key", host: tailnetHost, target: stream + "?k=preview-key", head: forged, reason: remote.RefusedPaired},
 		{name: "unknown token", host: tailnetHost, target: stream, head: forged, device: "forged", reason: remote.RefusedPaired},
@@ -177,8 +177,8 @@ func TestTailnetRefusesAll(t *testing.T) {
 			req.Header.Set(k, v)
 		}
 
-		if c.cookie {
-			req.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.secret}) //nolint:gosec // a request cookie
+		if c.credential {
+			req.Header.Set(CredentialHeader, s.secret)
 		}
 
 		if c.device != "" {
@@ -226,6 +226,7 @@ func TestServeTailnetClosesOpenRequests(t *testing.T) {
 	s := seeded(t)
 	withDevices(s, db, &memJournal{})
 	s.limits.ShutdownTimeout = 10 * time.Millisecond
+	s.limits.StreamPing = 10 * time.Millisecond
 
 	var lc net.ListenConfig
 
@@ -303,7 +304,7 @@ func cookieOf(w *httptest.ResponseRecorder, name string) *http.Cookie {
 	return nil
 }
 
-// desk posts form with the page's cookie and token on loopback.
+// desk posts form with the page's credential and token on loopback.
 func desk(t *testing.T, s *Server, path string, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 
@@ -537,7 +538,7 @@ func forgetSelf(t *testing.T, s *Server, db *sql.DB, secrets *[]string) *http.Co
 }
 
 func serveLoopback(s *Server, w *httptest.ResponseRecorder, req *http.Request) int {
-	req.AddCookie(&http.Cookie{Name: s.cookieName(), Value: s.secret}) //nolint:gosec // a request cookie
+	req.Header.Set(CredentialHeader, s.secret)
 	s.handler(features.EntryLoopback).ServeHTTP(w, req)
 
 	return w.Code

@@ -103,6 +103,21 @@ describe('KeyHints', () => {
     expect(caps()).toBe('1 2 G E R S M')
   })
 
+  it('gives no target Z, which ⌥z leaves to the header', () => {
+    render(
+      <>
+        <main>
+          <Section id="k-zoo" title="Zoo">
+            rows
+          </Section>
+        </main>
+        <KeyHints enabled openPage={openPage} />
+      </>,
+    )
+    hold()
+    expect(caps()).toBe('O')
+  })
+
   it('draws no second digit on a tab that shows its own, which ⌥ still opens', () => {
     render(<Page capped />)
     hold()

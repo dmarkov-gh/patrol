@@ -1,18 +1,21 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
 import { BoardFixture, dropLocks } from '../../sdk'
 import { KIT_CONFIG, testBoard } from '../../sdk/testing'
-import { anchorKey, ConfigBody, ConfigPage } from './config'
+import { anchorKey, ConfigEdit, useConfig, useConfigFlip } from './config'
 
-import type { CommandRow, ConfigRow, ConfigView } from '../../sdk'
+import type { Board, CommandRow, ConfigRow, ConfigView } from '../../sdk'
 
-const api = vi.hoisted((): { view?: unknown; run: Mock } => ({ run: vi.fn(async () => true) }))
+const api = vi.hoisted((): { view?: unknown; read: Mock; run: Mock } => ({
+  read: vi.fn(async () => api.view),
+  run: vi.fn(async () => true),
+}))
 const board = vi.hoisted(() => ({ change: (_: unknown) => {} }))
 
 vi.mock('../../lib/api', async orig => ({
   ...(await orig<typeof import('../../lib/api')>()),
-  getConfig: async () => api.view,
+  getConfig: api.read,
   run: api.run,
 }))
 vi.mock('../../lib/store', async orig => ({
@@ -25,6 +28,7 @@ vi.mock('../../lib/store', async orig => ({
 
 beforeEach(() => {
   api.view = KIT_CONFIG
+  api.read.mockClear()
   api.run.mockClear()
 })
 afterEach(() => {
@@ -32,44 +36,66 @@ afterEach(() => {
   dropLocks('config:')
 })
 
+// A row at its default, but for what `over` says.
+const cfg = (key: string, value: string, over: Partial<ConfigRow> = {}): ConfigRow => ({
+  key,
+  value,
+  set: false,
+  builtin: value,
+  store: 'config.yml',
+  ...over,
+})
+
+function Flip(props: Parameters<typeof useConfigFlip>[0]) {
+  const { flip, back, refusal } = useConfigFlip(props)
+  return (
+    <>
+      {flip}
+      {back}
+      {refusal}
+    </>
+  )
+}
+
+function FirstKey() {
+  const { view, reload } = useConfig()
+  if (!view?.hash) return null
+  const [{ name, rows }] = view.sections
+  const Edit = rows[0].edit === 'bool' ? Flip : ConfigEdit
+  return <Edit section={name} row={rows[0]} hash={view.hash} reload={reload} />
+}
+
+const page = (over: Partial<Board> = {}) => (
+  <BoardFixture.Provider value={testBoard(over)}>
+    <FirstKey />
+  </BoardFixture.Provider>
+)
+
+const field = () => screen.getByLabelText<HTMLInputElement>('New value of issues.parallel')
+const save = () => screen.getByRole('button', { name: /^Save/ })
+const back = () => screen.getByRole('button', { name: /^Back to default/ })
+
 describe('ConfigEdit', () => {
-  const PARALLEL: ConfigRow = { key: 'parallel', value: '4', set: true, builtin: '3', edit: 'int', doc: 'how many run' }
+  const PARALLEL = cfg('parallel', '4', { set: true, builtin: '3', edit: 'int', doc: 'how many run' })
   const file = (hash: string, row: Partial<ConfigRow> = {}): ConfigView => ({
     ...KIT_CONFIG,
     hash,
-    sections: [
-      {
-        name: 'issues',
-        rows: [
-          { ...PARALLEL, ...row },
-          { key: 'issue_keep', value: '7d', set: false },
-        ],
-      },
-    ],
+    sections: [{ name: 'issues', rows: [{ ...PARALLEL, ...row }] }],
   })
-  const page = (commands: CommandRow[] = []) => (
-    <BoardFixture.Provider value={testBoard({ commands })}>
-      <ConfigPage />
-    </BoardFixture.Provider>
-  )
   const open = async () => {
-    localStorage.clear()
     api.view = file('h1')
     const drawn = render(page())
-    fireEvent.click(await screen.findByRole('button', { name: /issues/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Edit parallel' }))
+    await screen.findByRole('button', { name: /^Save/ })
     return drawn
   }
-  const field = () => screen.getByLabelText<HTMLInputElement>('New value of issues.parallel')
-  const save = () => screen.getByRole('button', { name: /^Save/ })
 
   it('saves a live key against the file it read and shows the new value once the file has it', async () => {
     await open()
-    expect(screen.queryByRole('button', { name: 'Edit issue_keep' })).toBeNull()
     expect(save().getAttribute('aria-disabled')).toBe('true')
     fireEvent.change(field(), { target: { value: '04' } })
     expect(save().getAttribute('aria-disabled')).toBe('true')
     fireEvent.change(field(), { target: { value: '06' } })
+    expect(field().closest('[data-config-edit]')?.hasAttribute('data-unsent')).toBe(true)
     await act(async () => fireEvent.click(save()))
     expect(api.run.mock.calls).toEqual([['config-set', { key: 'issues.parallel', sha256: 'h1', value: '6' }]])
     await act(async () => board.change(testBoard()))
@@ -77,17 +103,86 @@ describe('ConfigEdit', () => {
     api.view = file('h2', { value: '6' })
     await act(async () => board.change(testBoard()))
     expect(field().readOnly).toBe(false)
-    expect(document.querySelector('[data-config-edit]')?.textContent).toContain('now 6,')
+    expect(field().value).toBe('6')
+  })
+
+  it('takes 0 for a key that declares what it means', async () => {
+    api.view = file('h1', { zero: 'off' })
+    render(page())
+    await screen.findByRole('button', { name: /^Save/ })
+    expect(field().min).toBe('0')
+    expect(screen.getByText('0 = off')).toBeTruthy()
+    fireEvent.change(field(), { target: { value: '0' } })
+    await act(async () => fireEvent.click(save()))
+    expect(api.run.mock.calls).toEqual([['config-set', { key: 'issues.parallel', sha256: 'h1', value: '0' }]])
+  })
+
+  const type = (value: string) => fireEvent.change(field(), { target: { value } })
+  const inert = () => save().getAttribute('aria-disabled') === 'true'
+  const span = async (value: string, zero?: string) => {
+    api.view = file('h1', { value, zero, edit: 'duration' })
+    render(page())
+    await screen.findByRole('button', { name: /^Save/ })
+  }
+
+  it('takes 0 of a duration that declares what it means', async () => {
+    await span('5m', 'one query')
+    type('0')
+    await act(async () => fireEvent.click(save()))
+    expect(api.run.mock.calls).toEqual([['config-set', { key: 'issues.parallel', sha256: 'h1', value: '0s' }]])
+    cleanup()
+    dropLocks('config:')
+    await span('0s', 'one query')
+    for (const zero of ['0', '0s', '0m']) {
+      type(zero)
+      expect(inert(), zero).toBe(true)
+    }
+  })
+
+  it('knows a duration of the same length for no change', async () => {
+    await span('1h')
+    for (const [typed, same] of [
+      ['60m', true],
+      ['0.5h30m', true],
+      ['61m', false],
+      ['1 h', false],
+    ] as const) {
+      type(typed)
+      expect(inert(), typed).toBe(same)
+    }
+  })
+
+  it('flips a yes/no key by its switch', async () => {
+    api.view = file('h1', { value: 'true', edit: 'bool' })
+    render(page())
+    const flip = await screen.findByRole('switch')
+    await act(async () => fireEvent.click(flip))
+    const sent = ['config-set', { key: 'issues.parallel', sha256: 'h1', value: 'false' }]
+    expect(api.run.mock.calls).toEqual([sent])
+    expect(flip.getAttribute('aria-busy')).toBe('true')
+    expect(flip.getAttribute('aria-checked')).toBe('false')
+    await act(async () => fireEvent.click(flip))
+    expect(api.run).toHaveBeenCalledTimes(1)
+    api.view = file('h2', { value: 'false', edit: 'bool' })
+    await act(async () => board.change(testBoard()))
+    expect(flip.getAttribute('aria-busy')).toBeNull()
+    await act(async () => fireEvent.click(back()))
+    expect(api.run.mock.calls.at(-1)).toEqual(['config-set', { key: 'issues.parallel', sha256: 'h2' }])
+    api.view = file('h3', { value: 'true', edit: 'bool', set: false })
+    await act(async () => board.change(testBoard()))
+    expect(screen.queryByRole('button', { name: /^Back to default/ })).toBeNull()
   })
 
   it('goes back to the default without a value and has no way back from there', async () => {
     await open()
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Back to default' })))
+    await act(async () => fireEvent.click(back()))
     expect(api.run.mock.calls).toEqual([['config-set', { key: 'issues.parallel', sha256: 'h1' }]])
-    api.view = file('h2', { value: '3', set: false, builtin: undefined })
+    api.view = file('h2', { value: '3', set: false })
     await act(async () => board.change(testBoard()))
     expect(field().value).toBe('3')
-    expect(screen.queryByRole('button', { name: 'Back to default' })).toBeNull()
+    expect(back().getAttribute('aria-disabled')).toBe('true')
+    await act(async () => fireEvent.click(back()))
+    expect(api.run).toHaveBeenCalledTimes(1)
   })
 
   it('shows why patrol refused and the value the file holds now', async () => {
@@ -102,7 +197,7 @@ describe('ConfigEdit', () => {
       ts: 7,
       error: 'moved, write by hand under issues: `parallel: 6`',
     }
-    await act(async () => rerender(page([failed])))
+    await act(async () => rerender(page({ commands: [failed] })))
     expect(screen.getByRole('alert').textContent).toBe('moved, write by hand under issues: parallel: 6')
     expect(screen.getByRole('alert').querySelector('code')?.textContent).toBe('parallel: 6')
     expect(field().value).toBe('5')
@@ -112,107 +207,26 @@ describe('ConfigEdit', () => {
   })
 })
 
-describe('ConfigPage', () => {
-  it('lists routes and folded groups with their set counts', async () => {
-    localStorage.clear()
-    render(<ConfigPage />)
-    await waitFor(() => screen.getByText('Profiles by session'))
-    expect(screen.getByRole('heading', { name: 'Config' })).toBeTruthy()
-    expect(screen.getByText('default')).toBeTruthy()
-    const meta = screen.getByRole('heading', { name: 'Config' }).parentElement?.parentElement?.nextElementSibling
-    expect([...(meta?.children ?? [])].map(c => c.textContent)).toEqual(['1 set'])
-    expect(screen.queryByText('contexts.stage')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: /kube/ }))
-    expect(screen.getByText('contexts.stage')).toBeTruthy()
-    expect(screen.getByText('1 set · 2')).toBeTruthy()
+describe('useConfig', () => {
+  const intake = (state: CommandRow['state'], ts: number) => ({ cmd: 'intake', target: 'steward', state, ts })
+  const pins = (place: 'top' | 'bottom'): Partial<Board> => ({ pins: { items: [], place, fold: 'folds' } })
+
+  it.each<[string, Partial<Board>, Partial<Board>, number]>([
+    ['a key waits', {}, { config_pending: ['issues.keep'] }, 2],
+    ['a switch moved', pins('top'), pins('bottom'), 2],
+    ['a switch command ended', { commands: [intake('running', 5)] }, { commands: [intake('done', 6)] }, 2],
+    ['a switch command runs', {}, { commands: [intake('running', 5)] }, 1],
+    ['another command ended', {}, { commands: [{ cmd: 'refresh', target: 'jira', state: 'done', ts: 5 }] }, 1],
+  ])('reads the config again only when it went stale: %s', async (_, before, after, reads) => {
+    const { rerender } = render(page(before))
+    await screen.findByRole('button', { name: /^Save/ })
+    expect(api.read).toHaveBeenCalledTimes(1)
+    await act(async () => rerender(page(after)))
+    expect(api.read).toHaveBeenCalledTimes(reads)
   })
+})
 
-  it('shows only the set rows in set mode and keeps the choice across a remount', async () => {
-    localStorage.clear()
-    const view = render(<ConfigPage />)
-    await waitFor(() => screen.getByText('Profiles by session'))
-    fireEvent.click(screen.getByRole('button', { name: /kube/ }))
-    expect(screen.getByText('timeout')).toBeTruthy()
-    expect(screen.getByText('network')).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Set in the file' }))
-    expect(screen.getByText('contexts.stage')).toBeTruthy()
-    expect(screen.queryByText('timeout')).toBeNull()
-    expect(screen.queryByText('network')).toBeNull()
-    expect(screen.queryByText('Profiles by session')).toBeNull()
-    expect(screen.getByText('/w/patrol/config.yml')).toBeTruthy()
-    expect(screen.getByText('1 set · 2')).toBeTruthy()
-
-    view.unmount()
-    render(<ConfigPage />)
-    await waitFor(() => screen.getByText('/w/patrol/config.yml'))
-    expect(screen.queryByText('network')).toBeNull()
-    expect(screen.queryByText('Profiles by session')).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: 'All values' }))
-    expect(screen.getByText('Profiles by session')).toBeTruthy()
-    expect(screen.getByText('network')).toBeTruthy()
-  })
-
-  it('opens the group of an anchored row and gives the row its id', () => {
-    const view = {
-      ...KIT_CONFIG,
-      sections: [
-        { name: 'kube', rows: [{ key: 'timeout', value: '5s', set: false }] },
-        {
-          name: 'tuning',
-          rows: [
-            { key: 'issue_keep', value: '10', set: true },
-            { key: 'disk_classes[0]', value: 'a', set: false },
-            { key: 'disk_classes[1]', value: 'b', set: false },
-          ],
-        },
-      ],
-    }
-    localStorage.clear()
-    location.hash = '#/patrol/feature/app/config#config-tuning-issue_keep'
-    const first = render(<ConfigBody view={view} />)
-    expect(screen.getByText('issue_keep')).toBeTruthy()
-    expect(screen.queryByText('timeout')).toBeNull()
-    expect(first.container.querySelector('#config-tuning-issue_keep')?.textContent).toContain('issue_keep')
-    first.unmount()
-
-    location.hash = '#/patrol/feature/app/config#config-tuning-disk_classes'
-    const second = render(<ConfigBody view={view} />)
-    expect(second.container.querySelector('#config-tuning-disk_classes')?.textContent).toContain('disk_classes[0]')
-    expect(second.container.querySelector('#config-tuning-disk_classes-1-')?.textContent).toContain('disk_classes[1]')
-    second.unmount()
-    location.hash = ''
-  })
-
-  it.each([
-    ['config-jira-timeout', undefined],
-    ['config-gone-timeout', undefined],
-    ['config-gitlab-hosts', 'hosts[1]'],
-  ])('opens for %s in set mode only a set key the anchor names', (anchor, want) => {
-    const view = {
-      ...KIT_CONFIG,
-      sections: [
-        { name: 'jira', rows: [{ key: 'timeout', value: '5s', set: false }] },
-        {
-          name: 'gitlab',
-          rows: [
-            { key: 'timeout', value: '9s', set: true },
-            { key: 'hosts[0]', value: 'a', set: false },
-            { key: 'hosts[1]', value: 'b', set: true },
-          ],
-        },
-      ],
-    }
-    location.hash = '#/patrol/feature/app/config#' + anchor
-    const { container } = render(<ConfigBody view={view} mode="set" />)
-    const row = container.querySelector('#' + anchor)
-    expect(screen.getByRole('button', { name: /gitlab/ }).getAttribute('aria-expanded')).toBe(String(!!want))
-    if (want) expect(row?.textContent).toContain(want)
-    else expect(row).toBeNull()
-    location.hash = ''
-  })
-
+describe('anchorKey', () => {
   it.each([
     ['config-kube-timeout', { section: 'kube', key: 'timeout' }],
     ['config-kube-hosts', { section: 'kube', key: 'hosts[0]' }],
@@ -224,10 +238,7 @@ describe('ConfigPage', () => {
     ['mr-7', undefined],
     ['', undefined],
   ])('reads the anchor %j', (anchor, want) => {
-    const section = (name: string, ...keys: string[]) => ({
-      name,
-      rows: keys.map(key => ({ key, value: '', set: false })),
-    })
+    const section = (name: string, ...keys: string[]) => ({ name, rows: keys.map(key => cfg(key, '')) })
     const sections = [
       section('work', 'keep'),
       section('work-net', 'timeout'),
@@ -235,76 +246,5 @@ describe('ConfigPage', () => {
       section('issues', 'issue_keep', 'keep'),
     ]
     expect(anchorKey(sections, anchor)).toEqual(want)
-  })
-
-  it('shows the doc of a row under its key and nothing for a row without one', () => {
-    const view = {
-      ...KIT_CONFIG,
-      sections: [
-        {
-          name: 'kube',
-          rows: [
-            { key: 'timeout', value: '5s', set: false, doc: 'how long one request may take' },
-            { key: 'network', value: 'x', set: false },
-          ],
-        },
-      ],
-    }
-    localStorage.clear()
-    const { container } = render(<ConfigBody view={view} opened />)
-    const doc = screen.getByText('how long one request may take')
-    expect(doc.getAttribute('title')).toBe('how long one request may take')
-    expect(doc.className).toContain('truncate')
-    expect(screen.getByText('timeout').contains(doc)).toBe(false)
-    expect(container.querySelectorAll('[data-doc]')).toHaveLength(1)
-  })
-
-  it('marks a set key equal to its default', () => {
-    const view = {
-      ...KIT_CONFIG,
-      routes: [],
-      sections: [
-        {
-          name: 'kube',
-          rows: [
-            { key: 'timeout', value: '5s', set: true, default: true },
-            { key: 'network', value: 'x', set: true },
-          ],
-        },
-      ],
-    }
-    localStorage.clear()
-    render(<ConfigBody view={view} opened />)
-    expect(screen.getAllByText('default')).toHaveLength(1)
-    expect(screen.getByText('timeout').parentElement?.textContent).toContain('default')
-    expect(screen.getByText('network').parentElement?.textContent).not.toContain('default')
-  })
-
-  it('shows the built-in value under a set row that differs', () => {
-    const view = {
-      ...KIT_CONFIG,
-      routes: [],
-      sections: [
-        {
-          name: 'kube',
-          rows: [
-            { key: 'retries', value: '5', set: true, builtin: '3' },
-            { key: 'timeout', value: '5s', set: true },
-          ],
-        },
-      ],
-    }
-    localStorage.clear()
-    const { container } = render(<ConfigBody view={view} opened />)
-    const b = container.querySelectorAll('[data-builtin]')
-    expect(b).toHaveLength(1)
-    expect(b[0].textContent).toBe('built-in: 3')
-  })
-
-  it('says nothing is set when no row is set', () => {
-    const view = { ...KIT_CONFIG, sections: [{ name: 'network', rows: [{ key: 'hosts', value: '[]', set: false }] }] }
-    render(<ConfigBody view={view} mode="set" />)
-    expect(screen.getByText('Nothing is set in the file.')).toBeTruthy()
-    expect(screen.queryByText('network')).toBeNull()
   })
 })

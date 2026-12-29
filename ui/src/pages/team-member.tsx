@@ -51,6 +51,7 @@ import { HuntPanel } from '../features/errors'
 import { SecurityCount } from '../features/security'
 import { strained, UsagePanel } from './areas/usage'
 import { deliveryOrder, DeliveryList, isUserMessage } from '../features/bus'
+import { classesInWork, FindingClasses } from './finding-classes'
 import { memberHref, memberRoute, pageRoute } from './patrol/feature-pages'
 import { Face } from './member-face'
 import { MemberHistory, useMemberHeroActs } from './member-actions'
@@ -618,12 +619,19 @@ const PANELS: Record<string, Panel> = {
     }),
   },
   hunt: { label: 'Bug hunt', body: ({ hunt }) => <HuntPanel view={hunt} /> },
+  classes: {
+    label: 'Classes',
+    first: true,
+    body: ({ card }) => <FindingClasses classes={card?.classes ?? []} />,
+    count: ({ card }) => ({ n: classesInWork(card?.classes ?? []) }),
+  },
 }
 
 // The tab an anchor of the page lives on; a message sits in the Banter of its sender and in the user's Messages.
 export function tabOfAnchor(anchor: string, role: string): string | undefined {
   if (anchor.startsWith('panel-')) return anchor.slice('panel-'.length)
   if (anchor.startsWith('rule-')) return 'docs'
+  if (anchor.startsWith('class-')) return 'classes'
   if (anchor.startsWith('said-')) return role === 'user' ? 'messages' : 'banter'
   if (anchor === 'st-area-talk' || anchor === 'st-area-asks') return 'banter'
   if (anchor.startsWith('message-') || anchor.startsWith('run-')) return 'banter'
@@ -678,7 +686,7 @@ export function useMemberNow(
       ...stop,
       label: stop.title,
       icon: <Square className="size-3 fill-current" />,
-      button: <StopBtn stop={stop} className="size-7 !px-0" />,
+      button: <StopBtn stop={stop} cue={capOf?.('Stop')} className={capOf?.('Stop') ? undefined : 'size-7 !px-0'} />,
     },
     capOf,
     onLaunchClose,
@@ -967,10 +975,14 @@ export function tabsOf(d: MemberData, { file, showFile, memoryFile, memoryText, 
   return tabs.filter((t): t is TabDef => !!t)
 }
 
-// flashTo drops the anchor even with no target yet, so the Design tab's lazy module takes its rule anchors.
+// flashTo drops the anchor even with no target yet, so the Design tab's lazy module takes its rule anchors and Classes,
+// which unfolds a section first, its rows'.
 export function useTabFlash(tab?: string) {
   const anchor = useAnchor()
-  const own = (tab === 'docs' && anchor.startsWith('rule-')) || (tab === 'banter' && !!banterAnchor(anchor))
+  const own =
+    (tab === 'docs' && anchor.startsWith('rule-')) ||
+    (tab === 'classes' && anchor.startsWith('class-')) ||
+    (tab === 'banter' && !!banterAnchor(anchor))
   useAnchorFlash(undefined, !own)
 }
 

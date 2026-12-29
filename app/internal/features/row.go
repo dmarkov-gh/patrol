@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"patrol/internal/dispatch"
+	"patrol/internal/textcut"
 )
 
 // The shapes of a SidebarRow; without one it is the plain row.
@@ -221,7 +222,7 @@ func (r *Registry) own(m *Module, row *SidebarRow) {
 // clean cuts the row's texts to a line, its tones, shape, icons and workspace mode to the known ones, its signs to the known
 // kinds and its marks to counts and marks.
 func (r *SidebarRow) clean() {
-	r.Text, r.Tone, r.Sub, r.Status = firstLine(r.Text), cleanTone(r.Tone), firstLine(r.Sub), shortWord(r.Status)
+	r.Text, r.Tone, r.Sub, r.Status = textcut.FirstLine(r.Text), cleanTone(r.Tone), textcut.FirstLine(r.Sub), shortWord(r.Status)
 	r.Shape = known(r.Shape, RowLeader, RowTask, RowPart)
 
 	r.Signs = slices.DeleteFunc(slices.Clone(r.Signs), func(s SidebarSign) bool {
@@ -246,7 +247,7 @@ func (r *SidebarRow) clean() {
 
 	r.Menu = slices.Clone(r.Menu)
 	for i := range r.Menu {
-		r.Menu[i].Label = firstLine(r.Menu[i].Label)
+		r.Menu[i].Label = textcut.FirstLine(r.Menu[i].Label)
 		r.Menu[i].Icon = known(r.Menu[i].Icon, ActionPause, ActionPlay, ActionTerminal)
 	}
 
@@ -302,22 +303,8 @@ func fits(kind ArgKind, value string) bool {
 	return Command{Args: []Arg{Field("value", kind)}}.Accepts(value)
 }
 
-// firstLine is the text's first line, trimmed.
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-
-	return line
-}
-
 // shortWord is the text's first line cut to wordRunes.
-func shortWord(s string) string {
-	line := firstLine(s)
-	if r := []rune(line); len(r) > wordRunes {
-		return string(r[:wordRunes-1]) + "…"
-	}
-
-	return line
-}
+func shortWord(s string) string { return textcut.Fit(textcut.FirstLine(s), wordRunes) }
 
 // known is s when it is one of all, else empty.
 func known(s string, all ...string) string {

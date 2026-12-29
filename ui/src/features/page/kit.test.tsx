@@ -1,3 +1,4 @@
+// patrol:quick
 import { describe, expect, it, vi } from 'vitest'
 
 import { SPLIT_IDS, keyframeNames, registerKitPageHooks, testBoard, themeVar } from '../../sdk/testing'

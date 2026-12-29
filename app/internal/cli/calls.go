@@ -9,6 +9,7 @@ import (
 
 	"patrol/internal/issueflow"
 	"patrol/internal/secret"
+	"patrol/internal/textcut"
 )
 
 const (
@@ -78,5 +79,5 @@ func callText(s string) string {
 
 	first, _, _ := strings.Cut(strings.TrimLeft(s, "\n"), "\n")
 
-	return clip(first, callLineMax)
+	return textcut.Ellipsis(first, callLineMax)
 }

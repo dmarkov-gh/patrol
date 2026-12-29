@@ -29,7 +29,7 @@ func judgedAsk(t *testing.T, p *Patrol) *tracker.DeputyVerdict {
 	noErr(t, err)
 
 	rows, err := p.tracker.OpenVerdicts(t.Context(), []tracker.DeputyVerdict{{Item: id, Ask: ask, Approver: "sage", Level: 3, Panel: 1,
-		Mode: tracker.ToldTrial, Tree: "t1", Offers: []tracker.DeputyOffer{{Key: "Land", Action: tracker.ActLand}}}})
+		Mode: tracker.ToldAct, Tree: "t1", Offers: []tracker.DeputyOffer{{Key: "Land", Action: tracker.ActLand}}}})
 	noErr(t, err)
 
 	if len(rows) != 1 {

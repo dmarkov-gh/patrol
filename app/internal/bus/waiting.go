@@ -23,6 +23,12 @@ func AskingItems() string {
 	return `SELECT item FROM delivery WHERE kind IN ('` + KindQuestion + `', '` + KindAction + `') AND ` + waitsForUser("")
 }
 
+// MessageEnded is the condition that the delivery whose id is in idColumn was read, failed or is deleted.
+func MessageEnded(idColumn string) string {
+	return `NOT EXISTS (SELECT 1 FROM delivery d WHERE d.id = ` + idColumn + `
+		AND d.transport NOT IN ('` + TransportRead + `', '` + TransportFailed + `'))`
+}
+
 // Waiting is every row that waits for the user's answer, without the unread messages ToUser lists, oldest first.
 func Waiting(ctx context.Context, q store.Querier) ([]WaitingRow, error) {
 	out, err := store.All(ctx, q, func(sc store.Scanner) (WaitingRow, error) {

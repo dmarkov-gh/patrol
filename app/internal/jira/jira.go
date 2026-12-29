@@ -253,7 +253,7 @@ func (c *Client) Me(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	return fmt.Sprintf("%s <%s> %s", p.DisplayName, orDash(p.Email), p.AccountID), nil
+	return fmt.Sprintf("%s <%s> %s", p.DisplayName, cmp.Or(p.Email, "-"), p.AccountID), nil
 }
 
 // Search is my issues of the project matching jql; a trailing ORDER BY stays outside the added conditions.
@@ -923,20 +923,12 @@ func (c *Client) moves(ctx context.Context, key string) ([]move, error) {
 	return out.Transitions, err
 }
 
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-
-	return s
-}
-
 func name(p *person) string {
 	if p == nil {
 		return "-"
 	}
 
-	return orDash(p.DisplayName)
+	return cmp.Or(p.DisplayName, "-")
 }
 
 func priority(p *priorityRef) string {
@@ -944,7 +936,7 @@ func priority(p *priorityRef) string {
 		return "-"
 	}
 
-	return orDash(p.Name)
+	return cmp.Or(p.Name, "-")
 }
 
 // UnmarshalJSON accepts the null or empty body Jira sends for a missing description.

@@ -20,7 +20,6 @@ import (
 	"patrol/internal/checkout"
 	"patrol/internal/engine"
 	"patrol/internal/flow"
-	"patrol/internal/gate"
 	"patrol/internal/issueflow/land"
 	"patrol/internal/nodemodules"
 	"patrol/internal/proc"
@@ -167,6 +166,12 @@ func (r *Runner) laneModules(ctx context.Context, wt string) error {
 		return nil //nolint:nilerr // a lane without a page has no modules
 	}
 
+	if !r.modulesReady(wt) {
+		if err := r.endLive(ctx, filepath.Base(wt), "the worktree gets new node modules"); err != nil {
+			return err
+		}
+	}
+
 	install := func(ctx context.Context, ui string) error {
 		return r.stoppable(ctx, func(ctx context.Context) error { return r.steps.NPMCI(ctx, ui) })
 	}
@@ -305,6 +310,10 @@ func (r *Runner) removeWorktree(ctx context.Context, id int64) error {
 	defer mu.Unlock()
 
 	r.stopModules(id)
+
+	if err := r.endLive(ctx, Lane(id), "the issue's worktree went"); err != nil {
+		return err
+	}
 
 	if err := r.removeLaneDir(ctx, id); err != nil {
 		return err
@@ -843,7 +852,7 @@ func (r *Runner) RecordSketch(ctx context.Context, id int64, runDir, report stri
 		return err
 	}
 
-	if err := r.laneHost.DropPreview(ctx, Lane(id)); err != nil {
+	if err := r.laneHost.EndPreview(ctx, Lane(id)); err != nil {
 		return err
 	}
 
@@ -922,9 +931,9 @@ func (r *Runner) commitSketch(ctx context.Context, id int64) error {
 	return nil
 }
 
-// DropLanePreview ends the preview of the issue's lane and removes its port and files.
+// DropLanePreview ends the preview of the issue's lane; its live page stays.
 func (r *Runner) DropLanePreview(ctx context.Context, id int64) error {
-	return r.laneHost.DropPreview(ctx, Lane(id))
+	return r.laneHost.EndPreview(ctx, Lane(id))
 }
 
 func conflictRef(id int64) string { return "refs/patrol/conflict/" + Lane(id) }
@@ -1345,6 +1354,7 @@ type Proposals interface {
 		*proposal.Proposal, error)
 	Supersede(ctx context.Context, id int64, actor, note string) error
 	Repropose(ctx context.Context, id int64, note, base string, data []byte, del, exec bool) (*proposal.Proposal, error)
+	SetCheck(ctx context.Context, id int64, tree, file string, accepted bool) error
 }
 
 // restorePath puts rel in the worktree and its index back to the fork from main, or removes it when the fork lacks it.
@@ -1438,12 +1448,11 @@ func (r *Runner) syncLane(ctx context.Context, id int64) error {
 
 	var stale []string
 
-	held := (&gate.Config{Protected: r.protected}).LaneHeld
-
 	for i := range lane {
 		f := &lane[i]
 
-		if f.Path != tracker.WorkerBrief && (!held(f.Path) || strings.HasPrefix(strings.ToLower(f.Path), localPrefix)) {
+		if f.Path != tracker.WorkerBrief && (r.laneHeld == nil || !r.laneHeld(f.Path) ||
+			strings.HasPrefix(strings.ToLower(f.Path), localPrefix)) {
 			return fmt.Errorf("%w: proposed %s is not a protected path; write it in the worktree", tracker.ErrInvalid, f.Path)
 		}
 
@@ -1523,7 +1532,7 @@ type standing struct {
 // conflicted one.
 func (r *Runner) standingChange(ctx context.Context, id int64, rel string) (*standing, error) {
 	wt := r.Worktree(id)
-	if !gate.LaneProtected(rel) || slices.Contains(r.unmerged(ctx, wt), rel) {
+	if !tracker.Protected(rel) || slices.Contains(r.unmerged(ctx, wt), rel) {
 		return nil, nil //nolint:nilnil // nothing to propose
 	}
 
@@ -1821,12 +1830,17 @@ func (r *Runner) readLane(ctx context.Context, in *flow.Input) error {
 	}
 
 	in.Changed, in.Tree = changeOf(files, diff, edits)
+	in.Patches = filePatches(files, diff, edits)
 
 	if in.Base, err = r.laneBase(ctx, wt); err != nil {
 		return err
 	}
 
 	if in.Stops, err = r.pinStops(ctx, id, in.Base, in.Changed); err != nil {
+		return err
+	}
+
+	if in.StartsOn, err = startingOn(ctx, wt, in.Base, in.Changed); err != nil {
 		return err
 	}
 

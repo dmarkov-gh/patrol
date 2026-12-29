@@ -11,7 +11,7 @@ import (
 	"patrol/internal/contract"
 )
 
-// PlannedPaths is the paths every plan step with a plan names, else groomFiles when no such step exists.
+// PlannedPaths is the plans' paths and groomFiles' protected and risky ones; with no plan, all of groomFiles.
 func PlannedPaths(steps []Step, groomFiles []string) []string {
 	var planned []string
 
@@ -29,6 +29,12 @@ func PlannedPaths(steps []Step, groomFiles []string) []string {
 
 	if !found {
 		return groomFiles
+	}
+
+	for _, p := range groomFiles {
+		if !Extendable(p) {
+			planned = append(planned, p)
+		}
 	}
 
 	return planned
@@ -89,9 +95,19 @@ func briefedRounds(steps []Step) []*Step {
 	return rounds
 }
 
+// openRounds are the briefedRounds no done code step came after: the ones the coder has yet to answer.
+func openRounds(steps []Step) []*Step {
+	rounds := briefedRounds(steps)
+	if code := lastDoneCode(steps); code != nil {
+		rounds = slices.DeleteFunc(rounds, func(c *Step) bool { return c.ID < code.ID })
+	}
+
+	return rounds
+}
+
 // BriefedBlockers are the blockers the coder's brief lists to fix.
 func BriefedBlockers(steps []Step) []contract.Finding {
-	rounds := briefedRounds(steps)
+	rounds := openRounds(steps)
 	out := make([]contract.Finding, 0, len(rounds))
 
 	for _, c := range rounds {
@@ -103,7 +119,7 @@ func BriefedBlockers(steps []Step) []contract.Finding {
 
 // BriefedRiders are the shoulds and nits the coder's brief lists to fix, without those in skip.
 func BriefedRiders(steps []Step, skip []contract.Finding) []contract.Finding {
-	rounds := briefedRounds(steps)
+	rounds := openRounds(steps)
 	out := make([]contract.Finding, 0, len(rounds))
 
 	for _, c := range rounds {

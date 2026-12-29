@@ -3,6 +3,7 @@ package cli
 import (
 	"maps"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -23,6 +24,23 @@ func TestGone(t *testing.T) {}
 
 func TestMain(m *testing.M) {}
 `
+
+func TestTouchedTestsListsContract(t *testing.T) {
+	t.Parallel()
+
+	lane := t.TempDir()
+	profileWrite(t, filepath.Join(lane, "app", "p", "p_test.go"),
+		"package p\n\nfunc TestBoth(t *testing.T) { repotest.Contract(t) }\n")
+	profileWrite(t, filepath.Join(lane, "app", "r", "r_test.go"),
+		"package r\n\nfunc TestRepo(t *testing.T) { repotest.Contract(t) }\n")
+
+	got := withContract(lane, []touched.Pkg{{Pkg: "./p", Tests: []string{"TestBoth", "TestNew"}}})
+	want := []touched.Pkg{{Pkg: "./p", Tests: []string{"TestBoth", "TestNew"}}, {Pkg: "./r", Tests: []string{"TestRepo"}}}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("withContract = %v, want %v", got, want)
+	}
+}
 
 func TestTouchedTests(t *testing.T) {
 	t.Parallel()

@@ -86,6 +86,8 @@ branch `{{BRANCH}}`. Nobody answers while you run; patrol reads only your final 
   to `_work/tasks/research/SLUG/`, landing at the same path in the worktree; never `cp` or a retype.
 - `worktree replace`, `rm`, `mv`, `chmod` and `fmt` run only in an issue's code step, never here: change a
   string in several files with Edit by absolute path, and delete or move a file with `git rm` or `git mv`.
+- Never `patch`, `git apply` or `git am`, even when the spec or plan says so: read the patch file as the source and
+  make its changes with Edit or Write.
 - A plan that carries over an existing local commit: `{{PATROL}} worktree cherry-pick SHA` in `{{WORKTREE}}`, never a
   retype; on a conflict it names the files holding markers: resolve them, then `git add` and the `git commit` command it
   prints. When it refuses protected paths, rerun it with `--skip-protected`: they stay as in HEAD; send a change of

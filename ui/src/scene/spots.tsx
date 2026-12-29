@@ -245,7 +245,9 @@ export function Spot({
             {head}
           </span>
         ) : (
-          <span className={cell && !cell.full ? 'truncate' : 'flex-none'}>{label}</span>
+          <span className={cell && !cell.full ? 'max-w-[calc(100%-1.25rem)] flex-none truncate' : 'flex-none'}>
+            {label}
+          </span>
         )}
         {text && (
           <span className={clsx('truncate', slim && '@max-[11rem]:hidden')} title={text}>
@@ -285,7 +287,7 @@ export function Lane({
     transition = { duration: 1.4, repeat: Infinity, repeatDelay: 0.3, ease: 'easeInOut' }
   }
   return (
-    <span className="relative h-4 min-w-10 flex-1">
+    <span className="relative ml-2 h-4 min-w-10 flex-1">
       <span className="absolute inset-x-1 top-1/2 border-t border-dashed border-line" />
       <motion.span
         className={clsx('absolute top-0 -ml-2', go ? 'text-work' : 'text-faint')}
@@ -405,10 +407,7 @@ export function gridLayout<K>(items: { key: K; fit: SpotFit }[]): { placed: Plac
 // Every key of `prev`, gone ones included, holds its cells; the other items, heaviest first, take free ones at max,
 // else at min, else shrink lighter ones to their min where they stand, else go to the mini strip. With `prev` empty it
 // is `gridLayout`.
-export function keepLayout<K>(
-  prev: Placed<K>[],
-  items: { key: K; fit: SpotFit }[],
-): { placed: Placed<K>[]; mini: K[] } {
+function keepLayout<K>(prev: Placed<K>[], items: { key: K; fit: SpotFit }[]): { placed: Placed<K>[]; mini: K[] } {
   if (!prev.length) return gridLayout(items)
   let used = emptyGrid()
   for (const p of prev) take(used, p)
@@ -495,7 +494,7 @@ function regrow<K>(prev: Placed<K>[], items: { key: K; fit: SpotFit }[]): Placed
 
 // `keepLayout` with one spot, `standing`, that is no work: light, it has only cells the work needs not; heavy, it always
 // gets in, and work goes down to one row, the lightest first, before any leaves for the mini strip.
-export function standingLayout<K>(
+function standingLayout<K>(
   prev: Placed<K>[],
   items: { key: K; fit: SpotFit }[],
   standing?: { key: K; heavy: boolean },
@@ -613,13 +612,13 @@ function seat<K extends NonNullable<unknown>>(prev: (K | undefined)[], keys: K[]
 }
 
 // The strip's slots, of which those behind `+N` are not kept.
-export function seatChips<K extends NonNullable<unknown>>(prev: (K | undefined)[], mini: K[]): (K | undefined)[] {
+function seatChips<K extends NonNullable<unknown>>(prev: (K | undefined)[], mini: K[]): (K | undefined)[] {
   const onScreen = prev.length > CHIPS_MAX_ICONS ? CHIPS_MAX_ICONS - 1 : CHIPS_MAX_ICONS
   return seat(prev.slice(0, onScreen), mini)
 }
 
 // The slots of the folded hero's row: the first `drawn` of `ranked`.
-export const seatRow = <K extends NonNullable<unknown>>(prev: (K | undefined)[], ranked: K[], drawn: number) =>
+const seatRow = <K extends NonNullable<unknown>>(prev: (K | undefined)[], ranked: K[], drawn: number) =>
   seat(prev.slice(0, drawn), ranked.slice(0, drawn))
 
 const ROW_CHIP =
@@ -631,7 +630,7 @@ const tipOfSpot = (s: GridSpot) => [s.label, s.chip?.text].filter(Boolean).join(
 
 // The spots of a folded hero: the first by `rank` as chips, each in its slot while on screen, the rest behind `+N`,
 // which opens the panel of them all.
-export function SpotRow({ spots }: { spots: GridSpot[] }) {
+function SpotRow({ spots }: { spots: GridSpot[] }) {
   const row = useContext(RowShare)
   const cap = rowCap(useWindowWidth())
   const takeOpener = useContext(SpotsOpener)

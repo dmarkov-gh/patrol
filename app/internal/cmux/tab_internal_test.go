@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -291,6 +293,7 @@ func TestReplEvalFailureReason(t *testing.T) {
 		{"stdout", `printf 'Error: page.goto\n  Could not connect to the server\n'`, eval,
 			"Error: page.goto\n  Could not connect to the server", "no message"},
 		{"long stdout", "echo " + long + "tail", eval, long + "…", "tail"},
+		{"long Cyrillic stdout", "echo " + strings.Repeat("я", replyMax) + "tail", eval, strings.Repeat("я", replyMax) + "…", "tail"},
 		{"stderr wins", "echo partial\necho 'connection reset' >&2", eval, "connection reset", "partial"},
 		{"silent", "", eval, "no message from cmux, exit status 1", ""},
 		{"other verb", "echo partial", func(ctx context.Context) error { return Notify(ctx, "t", "", "b", "") },
@@ -354,18 +357,22 @@ func TestBrowseOpening(t *testing.T) {
 
 	for _, c := range []struct {
 		name, tabs, want, not, focused string
+		listedAt                       int // the surface.list call that first lists the new tab
 	}{
-		{"open tab", `{"tabs":[{"id":"t","url":"http://x/patrol?in=cmux#/b"}]}`, `"surface_id":"t","url":"` + clean, "surface.create", "t"},
-		{"no tab", `{"tabs":[]}`, `k=1#/a`, `"url":"` + clean, "n"},
+		{"open tab", `{"tabs":[{"id":"t","url":"http://x/patrol?in=cmux#/b"}]}`, `"surface_id":"t","url":"` + clean, "surface.create", "t", 0},
+		{"no tab", `{"tabs":[]}`, `k=1#/a`, `"url":"` + clean, "n", 2},
+		{"listed late", `{"tabs":[]}`, `k=1#/a`, `"url":"` + clean, "n", 4},
+		{"never listed", `{"tabs":[]}`, `k=1#/a`, `"url":"` + clean, "", 1000},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 
 			ctx, log := fakeCmux(t, "[ \"$2\" = browser.tab.list ] && echo '"+c.tabs+"'\n"+
-				"[ \"$2\" = surface.list ] && { s=; grep -q '^rpc surface.create' \"$log\" && s='{\"id\":\"n\",\"type\":\"browser\"}'; "+
-				"echo \"{\\\"surfaces\\\":[$s]}\"; }")
+				"[ \"$2\" = surface.list ] && { s=; [ \"$(grep -c '^rpc surface.list' \"$log\")\" -ge "+strconv.Itoa(c.listedAt)+
+				" ] && s='{\"id\":\"n\",\"type\":\"browser\"}'; echo \"{\\\"surfaces\\\":[$s]}\"; }")
+			client, reported := reports(t)
 
-			if err := BrowseOpening(ctx, "ws", clean, keyed); err != nil {
+			if err := BrowseOpening(With(ctx, client), "ws", clean, keyed); err != nil {
 				t.Fatal(err)
 			}
 
@@ -373,8 +380,12 @@ func TestBrowseOpening(t *testing.T) {
 			focused := `surface.focus {"surface_id":"` + c.focused + `","workspace_id":"ws"}`
 
 			if !strings.Contains(string(calls), c.want) || strings.Contains(string(calls), c.not) ||
-				!strings.Contains(string(calls), focused) {
+				strings.Contains(string(calls), focused) != (c.focused != "") {
 				t.Errorf("calls: %s", calls)
+			}
+
+			if got := reported(); (c.focused == "") != slices.Equal(got, []string{"surface.focus"}) {
+				t.Errorf("reported %q", got)
 			}
 		})
 	}

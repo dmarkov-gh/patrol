@@ -8,7 +8,7 @@ import {
   pageRoute,
   PLANS_ROUTE,
   SETTINGS_ROUTE,
-  SETTINGS_SECTIONS,
+  settingsFeature,
 } from '../patrol/feature-pages'
 import { teamRoute } from '../team-route'
 
@@ -37,6 +37,7 @@ function featureRoute(route: string[]): string[] {
   if (page === 'tab' || page === 'job') return featurePath(name, page, rest)
   if (name === 'team' && page) return page === 'gallery' ? CRITTERS_ROUTE : teamRoute(['team', page, ...rest])
   if (page === KIT_PAGE && FEATURE_PAGES[page] === name) return kitRoute(rest[0], rest[1])
+  if (name === 'app' && page === 'config') return pageRoute('settings')
   if (name === 'repositories' && page === 'repos') return pageRoute('list', ...rest)
   if (!ownPage(name, page)) return ['patrol', 'feature', name]
   if (page === 'calls') return pageRoute(page, ...rest.slice(0, 1))
@@ -66,13 +67,15 @@ export function listEntry(route: string[]): { to: string[]; anchor: string } | u
 export function patrolRoute(route: string[]): string[] {
   const [, view, sub, part, group] = route
   if (view === 'instructions') return pageRoute(view)
-  if (view === 'config') return route.slice(0, 3)
   if (view === 'repos') return pageRoute('list', ...route.slice(2))
   if (view === 'record' && sub && part) return ['patrol', 'record', sub, part]
   if (view === 'feature' && sub) return featureRoute(route)
   if (view === 'critters') return teamRoute(route)
   if (view === 'plans') return sub && part ? [...PLANS_ROUTE, sub, part] : PLANS_ROUTE
-  if (view === 'settings') return SETTINGS_SECTIONS.some(id => id === sub) ? [...SETTINGS_ROUTE, sub] : SETTINGS_ROUTE
+  if (view === 'settings' || view === 'config') {
+    const feature = settingsFeature(sub)
+    return feature ? [...SETTINGS_ROUTE, feature] : SETTINGS_ROUTE
+  }
   if (view === 'areas') return CRITTERS_ROUTE
   if (view === 'features') return ENGINE_ROUTE
   if (isBlockView(view)) return ['patrol', view]

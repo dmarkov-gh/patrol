@@ -1,104 +1,140 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { testBoard } from '../../fixtures/test-board'
 import { BoardFixture } from '../../lib/store'
+import { KIT_CONFIG, settingBoard } from '../kit/setting-fixtures'
 import { SettingsPage } from './settings'
 
-const runMock = vi.hoisted(() => vi.fn(async () => true))
-vi.mock('../../lib/api', async orig => ({ ...(await orig<typeof import('../../lib/api')>()), run: runMock }))
+const api = vi.hoisted(() => ({ run: vi.fn(async () => true) }))
+vi.mock('../../lib/api', async orig => ({
+  ...(await orig<typeof import('../../lib/api')>()),
+  getConfig: () => Promise.resolve(KIT_CONFIG),
+  run: api.run,
+  runNamed: api.run,
+}))
 const phone = vi.hoisted(() => ({ on: false }))
 vi.mock('../../lib/entry', async orig => ({
   ...(await orig<typeof import('../../lib/entry')>()),
   fullPhone: () => phone.on,
 }))
 
-const BOARD = testBoard({
-  features: [
-    { name: 'jira', live: true, ready: true, switch: true },
-    { name: 'tasks', live: true, ready: true, needs: ['jira'] },
-    { name: 'dotfiles', live: false, ready: false, off_by: 'dotfiles', switch: true },
-    { name: 'sync', live: false, ready: false, needs: ['dotfiles'], off_by: 'dotfiles' },
-  ],
-  power: { units: [{ name: 'docker', managed: true, on: true }] },
-  pins: { items: [], place: 'top', fold: 'folds' },
-  // Another feature's commands in flight: no row may wait on them.
-  commands: ['off', 'on'].map(target => ({ cmd: 'feature', target, state: 'running', ts: 1 })),
-})
+const PAGE = '/#/patrol/feature/app/settings'
 
-const show = () =>
-  render(
-    <BoardFixture.Provider value={BOARD}>
+const show = async (anchor = '', b = settingBoard()) => {
+  history.replaceState(null, '', PAGE + (anchor && '#' + anchor))
+  const drawn = render(
+    <BoardFixture.Provider value={b}>
       <SettingsPage />
     </BoardFixture.Provider>,
   )
+  await waitFor(() =>
+    expect(document.querySelector(anchor ? '[data-setting-group]' : '[data-list-row]')).not.toBeNull(),
+  )
+  return drawn
+}
 
-const block = (name: string) => within(screen.getByRole('region', { name }))
+const rows = () => [...document.querySelectorAll<HTMLAnchorElement>('a[data-list-row]')]
+const listed = () => rows().map(a => a.firstElementChild?.textContent)
+const shown = () => [...document.querySelectorAll('[data-setting]')].map(x => x.getAttribute('data-setting'))
+const setting = (id: string) => document.querySelector<HTMLElement>(`[data-setting="${id}"]`)
+const find = (q: string) =>
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search settings' }), { target: { value: q } })
 
 afterEach(() => {
   cleanup()
   localStorage.clear()
-  runMock.mockClear()
+  history.replaceState(null, '', '/')
+  api.run.mockClear()
   phone.on = false
 })
 
 describe('SettingsPage', () => {
-  it('posts each database control with the board value flipped', async () => {
-    show()
-    const intake = block('Intake').getByRole('switch', { name: 'Intake of steward' })
-    expect(intake.getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(intake)
-    expect(runMock).toHaveBeenLastCalledWith('intake', { leader: 'steward', state: 'off' })
-    expect(intake.getAttribute('aria-checked')).toBe('false')
-    const off = block('Features').getByRole('button', { name: 'Turn off' })
-    fireEvent.click(off)
-    expect(off.textContent).toContain('Confirm')
-    fireEvent.click(off)
-    expect(runMock).toHaveBeenLastCalledWith('feature', { state: 'off', name: 'jira' })
-    fireEvent.click(block('Features').getByRole('button', { name: 'Turn on' }))
-    expect(runMock).toHaveBeenLastCalledWith('feature', { state: 'on', name: 'dotfiles' })
-    fireEvent.click(block('Power').getByRole('button'))
-    expect(runMock).toHaveBeenLastCalledWith('power', { action: 'off', feature: 'docker' })
-    fireEvent.click(block('Pins').getByRole('button', { name: /Bottom/ }))
-    expect(runMock).toHaveBeenLastCalledWith('pins-place', { place: 'bottom' })
-    fireEvent.click(block('Pins').getByRole('button', { name: /Static/ }))
-    expect(runMock).toHaveBeenLastCalledWith('pins-fold', { fold: 'static' })
+  it('lists the features with their counts, each opening its settings', async () => {
+    await show()
+    const all = ['claude', 'docker', 'issues', 'kube', 'network', 'os', 'page', 'pins', 'remote', 'reviews']
+    expect(listed()).toEqual(all)
+    const issues = rows().at(2)
+    expect(issues?.getAttribute('href')).toBe('#/patrol/feature/app/settings#config-issues-')
+    expect(issues?.textContent).toBe('issues1 waits for reload 2 set · 24')
   })
 
-  it('leads with what is off, leaves out the unswitchable and names whom one holds', () => {
-    show()
-    const links = block('Features').getAllByRole('link')
-    expect(links.map(a => a.textContent)).toEqual(['dotfiles', 'sync', 'jira'])
-    expect(block('Features').getByText('holds tasks')).toBeTruthy()
+  it('finds switches and file keys by name and description as flat rows', async () => {
+    await show()
+    find('jobs.sweep timeout')
+    expect(shown()).toEqual(['issues.jobs.sweep.timeout'])
+    find('which asks the deputy')
+    expect(shown()).toEqual(['issues.deputy-level'])
+    find('nothing-like-it')
+    expect(shown()).toEqual([])
   })
 
-  it('links config.yml and the records with their own pages', () => {
-    show()
-    const hrefs = block('More')
-      .getAllByRole('link')
-      .map(a => a.getAttribute('href'))
-    expect(hrefs).toEqual([
-      '#/patrol/feature/app/config',
-      '#/patrol/feature/prompts/instructions',
-      '#/reviews#sq-rules',
-      '#/patrol/feature/remote#page-tailnet',
+  it('leaves only what is set, in the list and in the feature', async () => {
+    await show()
+    fireEvent.click(screen.getByRole('radio', { name: 'Set only' }))
+    expect(listed()).toEqual(['issues', 'kube', 'remote'])
+    cleanup()
+    await show('config-issues-')
+    expect(shown()).toEqual(['issues.steward-intake', 'issues.max_parallel'])
+  })
+
+  it('offers the filter that hides a searched setting', async () => {
+    await show()
+    fireEvent.click(screen.getByRole('radio', { name: 'Set only' }))
+    find('jobs.sweep timeout')
+    expect(shown()).toEqual([])
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
+    expect(shown()).toEqual(['issues.jobs.sweep.timeout'])
+    expect(screen.queryByRole('radio', { name: 'Set only' })).toBeNull()
+  })
+
+  it('unfolds the entry of the key an address names', async () => {
+    await show('config-issues-jobs-deputy-every')
+    expect(document.querySelector('#config-issues-jobs-deputy-every')?.textContent).toContain('waits for reload')
+    expect(shown().filter(id => id?.startsWith('issues.jobs.'))).toEqual([
+      'issues.jobs.deputy.owner',
+      'issues.jobs.deputy.every',
+      'issues.jobs.deputy.timeout',
     ])
   })
 
-  it('posts the picked text size, and offers none on a paired phone', () => {
-    show()
-    fireEvent.click(block('Text size').getByRole('radio', { name: 'Larger' }))
-    expect(runMock).toHaveBeenLastCalledWith('text-size', { size: 'larger' })
+  it('posts a switch at once and an entry only after its warning', async () => {
+    await show('config-docker-')
+    fireEvent.click(screen.getByRole('switch', { name: 'docker-power' }))
+    expect(api.run.mock.calls).toEqual([['power', { action: 'off', feature: 'docker' }]])
     cleanup()
-    phone.on = true
-    show()
-    expect(screen.queryByRole('region', { name: 'Text size' })).toBeNull()
+    api.run.mockClear()
+    await show('config-remote-')
+    fireEvent.click(screen.getByRole('switch', { name: 'remote-lan' }))
+    expect(api.run).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    expect(api.run).toHaveBeenCalledTimes(1)
+    expect(api.run.mock.calls.flat()[0]).toBe('remote-lan-on')
   })
 
-  it('stores the picked theme as a user choice', () => {
-    show()
+  it('draws a switch that cannot change where it stands', async () => {
+    const power = { units: [{ name: 'docker', on: true, managed: false }] }
+    await show('config-docker-', settingBoard({ power }))
+    const control = screen.getByRole<HTMLButtonElement>('switch', { name: 'docker-power' })
+    expect(control.disabled).toBe(true)
+    expect(control.getAttribute('aria-checked')).toBe('true')
+    expect(control.querySelector('.translate-x-3')).not.toBeNull()
+  })
+
+  it('offers the text size, but none on a paired phone', async () => {
+    await show('config-page-')
+    fireEvent.click(screen.getByRole('radio', { name: 'larger' }))
+    expect(api.run).toHaveBeenLastCalledWith('text-size', { size: 'larger' })
+    cleanup()
+    phone.on = true
+    await show('config-page-')
+    expect(shown()).toEqual(['page.theme'])
+  })
+
+  it('stores the picked theme in this browser and says it is set', async () => {
+    await show('config-page-')
+    expect(setting('page.theme')?.textContent).toContain('by default · instantly · browser')
     fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
     expect(localStorage.getItem('patrol:theme')).toBe('"dark"')
-    expect(screen.getByRole('radio', { name: 'Dark' }).getAttribute('aria-checked')).toBe('true')
+    expect(setting('page.theme')?.textContent).toContain('set · instantly · browser')
   })
 })

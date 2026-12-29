@@ -34,7 +34,7 @@ func TestPromptTailLanguages(t *testing.T) {
 		want string
 		not  string
 	}{
-		"part":   {tracker.KindPart, "lines, removed, asks, title and done_when in your session's language", "German"},
+		"part":   {tracker.KindPart, "lines, removed, asks, title, done_when and the saw of page_checks in your session's language", "German"},
 		"review": {tracker.KindReview, "findings' text and fix in German", "lines, removed"},
 	} {
 		var b strings.Builder
@@ -171,6 +171,41 @@ func TestCodePromptNamesReadyChecks(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestCodePromptNamesFilesNearTheLineBound(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := newRunner(t)
+	ctx := t.Context()
+
+	id, err := r.t.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo"})
+	noErr(t, err)
+	noErr(t, r.t.PutGroom(ctx, id, tracker.RoleLead,
+		groomed("app/p/listed.go", "app/p/near.go", "app/p/room.go", "app/p/absent.go").Groom))
+
+	wt := r.Worktree(id)
+	put(t, filepath.Join(wt, "app", "internal", "linecap", "bounds.json"),
+		`{"go":{"unlisted":"split it","move":"move it","bounds":{"p/listed.go":1200}}}`)
+
+	for name, lines := range map[string]int{"listed.go": 1150, "near.go": 901, "room.go": 900} {
+		put(t, filepath.Join(wt, "app", "p", name), strings.Repeat("\n", lines))
+	}
+
+	got, err := r.codePrompt(ctx, &tracker.Step{Item: id, Step: tracker.StepCode}, wt)
+	noErr(t, err)
+	mustContain(t, "code prompt", got, "- app/p/listed.go: 1150 lines, bound 1200; move it\n",
+		"- app/p/near.go: 901 lines, bound 1000; split it\n")
+
+	if strings.Contains(got, "room.go") || strings.Contains(got, "absent.go") {
+		t.Errorf("code prompt names a file with room:\n%s", got)
+	}
+
+	put(t, filepath.Join(wt, "app", "internal", "linecap", "bounds.json"), "<<<<<<< ours\n{}\n")
+
+	got, err = r.codePrompt(ctx, &tracker.Step{Item: id, Step: tracker.StepCode}, wt)
+	noErr(t, err)
+	mustContain(t, "code prompt", got, "app/internal/linecap/bounds.json: invalid character '<'")
 }
 
 func TestPlanPromptListsFiledAsks(t *testing.T) {

@@ -9,6 +9,7 @@ import {
   Empty,
   field,
   forgetDevice,
+  LabelRow,
   MAC_ONLY,
   onTailnet,
   startPairing,
@@ -58,15 +59,6 @@ export function PageQr({ url }: { url: string }) {
   )
 }
 
-export function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-baseline gap-3 px-4 py-1.5 text-12">
-      <span className="w-20 flex-none text-mute">{label}</span>
-      <span className="min-w-0 break-words text-fg">{children}</span>
-    </div>
-  )
-}
-
 export const Label = ({ children }: { children: ReactNode }) => (
   <h3 className="text-label font-semibold tracking-wide text-mute uppercase">{children}</h3>
 )
@@ -106,9 +98,9 @@ export function Entry(p: {
         {armed && !p.on ? p.warning : p.text}
       </p>
       {p.address && (
-        <Row label="Address">
+        <LabelRow label="Address" className="px-4 py-1.5 text-12">
           <span className="font-mono break-all">{p.address}</span>
-        </Row>
+        </LabelRow>
       )}
     </div>
   )

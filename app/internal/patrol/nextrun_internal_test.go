@@ -40,7 +40,7 @@ func TestJobsNextPlansAndRuns(t *testing.T) {
 
 	p, ctx := areaPatrol(t), t.Context()
 	p.sched = scheduler.New(t.Context())
-	a := &area.Area{Agent: leader.Steward, Jobs: []area.AgentJob{{Feature: "issues", Name: "board", Every: time.Minute}, {Feature: "issues", Name: "stuck", Every: time.Minute}}}
+	a := &area.Area{Agent: leader.Steward, Jobs: []area.AgentJob{{Feature: "issues", Name: "board", Every: time.Minute}, {Feature: "issues", Name: "health", Every: time.Minute}}}
 
 	for _, j := range a.JobIDs() {
 		noErr(t, p.sched.Add(j, func() time.Duration { return time.Minute }, nil))
@@ -69,11 +69,11 @@ func TestJobsNextPlansAndRuns(t *testing.T) {
 		t.Errorf("held board %+v, want no plan", n)
 	}
 
-	_, err := p.db.ExecContext(ctx, `INSERT INTO job_run (job, owner, feature, started, status) VALUES ('issues/stuck', 'steward', '', ?, 'running')`, now-5)
+	_, err := p.db.ExecContext(ctx, `INSERT INTO job_run (job, owner, feature, started, status) VALUES ('issues/health', 'steward', '', ?, 'running')`, now-5)
 	noErr(t, err)
 
-	run := by(p.jobsNext(ctx, p.scripts(), a, true), "stuck")
+	run := by(p.jobsNext(ctx, p.scripts(), a, true), "health")
 	if run.At != 0 || run.Start != now-5 || run.Ended != 0 {
-		t.Errorf("running stuck %+v, want no plan and an open run", run)
+		t.Errorf("running health %+v, want no plan and an open run", run)
 	}
 }

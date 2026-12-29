@@ -10,8 +10,22 @@ import (
 	"patrol/internal/journal"
 )
 
-// citedRule is a rule id opening a design-md finding's text or a text merged into it after "; ".
+// citedRule is a rule id opening a design-md or ux finding's text or a text merged into it after "; ".
 var citedRule = regexp.MustCompile("(?:^|; )`?([a-z][a-z0-9-]*)`? · ")
+
+// citedRules are the rule ids text cites, sorted.
+func citedRules(text string) []string {
+	matches := citedRule.FindAllStringSubmatch(text, -1)
+
+	rules := make([]string, 0, len(matches))
+	for _, m := range matches {
+		rules = append(rules, m[1])
+	}
+
+	slices.Sort(rules)
+
+	return slices.Compact(rules)
+}
 
 // logCites journals the design rules the findings cite, on no item: deleting the item keeps them for journal_keep.
 func (t *txn) logCites(ctx context.Context, role string, item, step int64, findings []contract.Finding) error {
@@ -22,16 +36,7 @@ func (t *txn) logCites(ctx context.Context, role string, item, step int64, findi
 			continue
 		}
 
-		matches := citedRule.FindAllStringSubmatch(f.Text, -1)
-
-		rules := make([]string, 0, len(matches))
-		for _, m := range matches {
-			rules = append(rules, m[1])
-		}
-
-		slices.Sort(rules)
-
-		for _, rule := range slices.Compact(rules) {
+		for _, rule := range citedRules(f.Text) {
 			err := t.record(ctx, &journal.Event{At: t.at, Kind: EventCited, Actor: role, Text: f.Text},
 				map[string]any{"rule": rule, "item": item, keyStep: step})
 			if err != nil {

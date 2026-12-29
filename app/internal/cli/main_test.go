@@ -1,15 +1,33 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
+	"patrol/internal/config"
 	"patrol/internal/repotest"
 	"patrol/internal/session"
 )
 
 func TestMain(m *testing.M) {
+	if slices.Equal(os.Args[1:], judgeArgs) {
+		root, err := os.Getwd()
+		if err == nil {
+			err = auditJudge(context.Background(), root, config.Load(filepath.Join(root, config.FileName)), "", "", os.Stdin, os.Stdout)
+		}
+
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+
+		os.Exit(0)
+	}
+
 	if err := hermetic(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

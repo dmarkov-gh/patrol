@@ -1960,7 +1960,7 @@ func landBreakage(t *testing.T, p *Patrol, sha string) int64 {
 	_, err = p.tracker.EndStep(ctx, st.ID, &tracker.End{Result: tracker.ResAccept, Output: tracker.Output{Report: "take it"}})
 	noErr(t, err)
 	noErr(t, p.tracker.SetLevel(ctx, id, tracker.RoleSteward, "breakage", "triage"))
-	noErr(t, p.tracker.PutGroom(ctx, id, tracker.RoleLead, &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"builds"},
+	noErr(t, p.tracker.PutGroom(ctx, id, tracker.RoleLead, &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "builds"}},
 		Fix: []tracker.Fix{{Path: "docs/c.md", Change: "edit"}}}))
 	noErr(t, p.tracker.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
 	noErr(t, p.tracker.SetLanded(ctx, id, sha))

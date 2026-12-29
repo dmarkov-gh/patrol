@@ -60,6 +60,7 @@ type (
 		Text   string       `json:"text"`
 		Blocks *bus.Blocks  `json:"blocks,omitempty"`
 		Files  []Attachment `json:"files,omitempty"`
+		Note   string       `json:"note,omitempty"` // why a design step has no pair of shots, or how many views it left out
 		View   int          `json:"view,omitempty"`
 		Model  string       `json:"model,omitempty"`
 		Tone   Tone         `json:"tone,omitempty"`
@@ -103,6 +104,8 @@ const (
 	kindNoAnswer = "gave no answer"
 	sideBefore   = "before"
 	sideAfter    = "after"
+	sideMockup   = "mockup"
+	sideResult   = "result"
 	eventError   = "patrol.error"
 	waitsWord    = "waits for"
 	youWord      = "you"
@@ -112,7 +115,7 @@ const (
 )
 
 var (
-	shotSide     = regexp.MustCompile(`(?i)^(before|after)[-_ .]*`)
+	shotSide     = regexp.MustCompile(`(?i)^(before|after|mockup|result)[-_ .]*`)
 	shotVariant  = regexp.MustCompile(`(?i)^variant-([a-z])-`)
 	worktreeFlag = regexp.MustCompile(` -C \S+`)
 	mrNumber     = regexp.MustCompile(`/merge_requests/(\d+)/?$`)
@@ -121,7 +124,7 @@ var (
 
 func baseName(p string) string { return p[strings.LastIndex(p, "/")+1:] }
 
-// sideOf is a step shot's before or after side, from its file name.
+// sideOf is a step shot's side, before, after, mockup or result, from its file name.
 func sideOf(a *tracker.Artifact) string {
 	if a.Step == 0 {
 		return ""
@@ -156,9 +159,9 @@ func sideRank(a *tracker.Artifact) int {
 	}
 
 	switch sideOf(a) {
-	case sideBefore:
+	case sideBefore, sideMockup:
 		return rankBefore
-	case sideAfter:
+	case sideAfter, sideResult:
 		return rankAfter
 	}
 
@@ -186,8 +189,8 @@ func shotView(name string) (view string, width int) {
 	return strings.Join(tokens, "-"), 0
 }
 
-// filesOf are the shots, mockups and documents of arts as the page shows them: a step's before shots, its variants by
-// letter, the others, then its after shots.
+// filesOf are the shots, mockups and documents of arts as the page shows them: a step's before and mockup shots, its
+// variants by letter, the others, then its after and result shots.
 func filesOf(arts []tracker.Artifact, author string) []Attachment {
 	shown := slices.DeleteFunc(slices.Clone(arts), func(a tracker.Artifact) bool {
 		return a.Kind != tracker.ArtShot && a.Kind != tracker.ArtMockup && a.Kind != tracker.ArtDoc
@@ -220,11 +223,7 @@ func filesOf(arts []tracker.Artifact, author string) []Attachment {
 			shot.Caption = "Variant " + letter
 			shot.Name = shot.Caption + " · " + rest
 		} else if side := sideOf(a); side != "" {
-			shot.Caption = "After"
-			if side == sideBefore {
-				shot.Caption = "Before"
-			}
-
+			shot.Caption = strings.ToUpper(side[:1]) + side[1:]
 			shot.Name = shot.Caption + " · " + cmp.Or(shotSide.ReplaceAllString(base, ""), base)
 		} else {
 			name := "Screenshot " + strconv.Itoa(n)
@@ -458,7 +457,7 @@ func stepRow(s *tracker.Step, arts []tracker.Artifact, ask *tracker.Ask) *FeedCo
 	own := slices.DeleteFunc(slices.Clone(arts), func(a tracker.Artifact) bool { return a.Step != s.ID })
 	r := &FeedComment{ID: feedStep + s.ID, TS: cmp.Or(s.Ended, s.Started), Who: s.Role, Kind: s.Step,
 		Text:  joinSet("\n", stepHead(s), report, runsLine(s.Output.Runs)),
-		Files: filesOf(own, byWho(s.Role)), Model: s.Model, Anchor: "step-" + strconv.FormatInt(s.ID, 10)}
+		Files: filesOf(own, byWho(s.Role)), Note: s.Output.ShotsNote, Model: s.Model, Anchor: "step-" + strconv.FormatInt(s.ID, 10)}
 
 	if s.Result == tracker.ResStopped || s.Result == tracker.ResFailed || s.Result == tracker.ResLost {
 		r.Tone = ToneFail
@@ -799,8 +798,13 @@ func withExtras(p *BanterPage, v *tracker.ItemView, filed *FeedComment, all []Ba
 	p.Filed, p.Shots = filed, askShots(v, rows)
 }
 
-// askShots is the row whose files the open ask shows: its step's, when that has files or the ask offers no land,
-// else the newest design or mockup step with files.
+const noDesignNote = "No screenshots of the change: no design step finished"
+
+// hasShots says the row has files, or a note in their place.
+func (r *FeedComment) hasShots() bool { return len(r.Files) > 0 || r.Note != "" }
+
+// askShots is the row whose files and note the open ask shows: its step's, when that has any or the ask offers no land,
+// else the newest design or mockup step's; a change of the page no design step looked at gets a note saying so.
 func askShots(v *tracker.ItemView, rows []*FeedComment) *FeedComment {
 	i := slices.IndexFunc(v.Asks, func(a tracker.Ask) bool { return a.Answered == 0 })
 	if i < 0 {
@@ -818,20 +822,37 @@ func askShots(v *tracker.ItemView, rows []*FeedComment) *FeedComment {
 	lands := slices.ContainsFunc(ask.Options, func(o tracker.Option) bool {
 		return o.Action == tracker.ActLand || o.Action == tracker.ActAccept
 	})
-	if step != nil && len(step.Files) > 0 || !lands {
+	if step != nil && step.hasShots() || !lands {
 		return step
 	}
 
-	return newestDesign(rows)
+	if best := newestStep(rows, tracker.StepDesign); best != nil {
+		return best
+	}
+
+	best := newestStep(rows, tracker.StepMockup)
+
+	var g tracker.Groom
+	if v.Kind != tracker.KindIssue || json.Unmarshal(v.Docs[tracker.DocGroom], &g) != nil || !g.ChangesPage() {
+		return best
+	}
+
+	noted := FeedComment{}
+	if best != nil {
+		noted = *best
+	}
+
+	noted.Note = noDesignNote
+
+	return &noted
 }
 
-// newestDesign is the newest design or mockup step row with files.
-func newestDesign(rows []*FeedComment) *FeedComment {
+// newestStep is the newest row of a step of the kind with files or a note.
+func newestStep(rows []*FeedComment, kind string) *FeedComment {
 	var best *FeedComment
 
 	for _, r := range rows {
-		design := r.Kind == tracker.StepDesign || r.Kind == tracker.StepMockup
-		if r.ID > feedStep && r.ID < feedAnswer && design && len(r.Files) > 0 && (best == nil || r.ID > best.ID) {
+		if r.ID > feedStep && r.ID < feedAnswer && r.Kind == kind && r.hasShots() && (best == nil || r.ID > best.ID) {
 			best = r
 		}
 	}

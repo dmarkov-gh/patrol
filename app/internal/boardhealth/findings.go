@@ -18,7 +18,6 @@ const (
 	RuleNeedsYou  = "needs-you-again"
 	RuleSameInput = "same-input"
 	RuleRetried   = "retried-twice"
-	RuleAllWait   = "all-wait"
 	RuleIdle      = "nothing-runs"
 	RuleFigures   = "figures"
 )
@@ -52,9 +51,9 @@ func Rules() []Rule {
 		{RuleNeedsYou, fmt.Sprintf("%d equal reasons on an item", times), needsYouAgain},
 		{RuleSameInput, "2 rounds in a row on one tree and brief", sameInput},
 		{RuleRetried, fmt.Sprintf("%d retries of a failed step", times), retriedTwice},
-		{RuleAllWait, idle, allWait},
 		{RuleIdle, idle, nothingRuns},
-		{RuleFigures, fmt.Sprintf("%.1f× the median of the weeks before and above each", overUsual), offFigures},
+		{RuleFigures, fmt.Sprintf("%.1f× worse than the median of the weeks before, by %d events or more, and worse than each",
+			overUsual, worseBy), offFigures},
 	}
 }
 
@@ -91,7 +90,7 @@ func (b *Board) check() []Finding {
 
 func needsYouAgain(b *Board) []Finding {
 	return repeated(b.problems, func(r *repeat) string {
-		return fmt.Sprintf("#%d needed you %d times since %s: %s", r.item, r.n, clock(r.since), clip(strings.TrimPrefix(r.what, needsYou)))
+		return fmt.Sprintf("#%d needed you %d times since %s: %s", r.item, r.n, clock(r.since), askText(strings.TrimPrefix(r.what, needsYou)))
 	})
 }
 
@@ -152,16 +151,9 @@ func (b *Board) idledSince(at int64) bool {
 	return n*beatSpan >= int(idleLimit.Seconds())
 }
 
-// allWait finds a board on which each item in work or held after groom waits for the user's answer.
-func allWait(b *Board) []Finding {
-	if !b.quiet() {
-		return nil
-	}
-
-	var (
-		lines []string
-		since = b.idle
-	)
+// waitsForUser says nothing is takeable and each begun item no take bar holds waits for the user, one at least.
+func (b *Board) waitsForUser() bool {
+	waits := false
 
 	for k := range b.items {
 		i := &b.items[k]
@@ -171,33 +163,22 @@ func allWait(b *Board) []Finding {
 		case bar != "":
 			continue
 		case b.takeable(i):
-			return nil
+			return false
 		case i.Run == tracker.RunStop || !i.begun():
 			continue
-		case len(i.asks) == 0:
-			return nil
+		case !i.asked:
+			return false
 		}
 
-		first := i.asks[0].at
-		for _, a := range i.asks {
-			first = min(first, a.at)
-			lines = append(lines, fmt.Sprintf("%s, since %s: %s", i.name(), clock(a.at), a.text))
-		}
-
-		since = max(since, first)
+		waits = true
 	}
 
-	if len(lines) == 0 || !b.idledSince(since) {
-		return nil
-	}
-
-	return []Finding{{Subject: wholeSelf, Since: since,
-		Text: fmt.Sprintf("no step runs since %s, all work waits for the user's answer:\n  %s", clock(since), strings.Join(lines, "\n  "))}}
+	return waits
 }
 
 // nothingRuns finds a board that starts nothing though it has work, for a reason that does not end by itself.
 func nothingRuns(b *Board) []Finding {
-	if !b.quiet() || len(allWait(b)) > 0 {
+	if !b.quiet() || b.waitsForUser() {
 		return nil
 	}
 
@@ -230,7 +211,7 @@ func nothingRuns(b *Board) []Finding {
 		Text: fmt.Sprintf("the intake is on and no step runs since %s, but there is work:\n  %s", clock(since), strings.Join(lines, "\n  "))}}
 }
 
-func (i *boardItem) name() string { return fmt.Sprintf("#%d %s", i.ID, clip(i.Title)) }
+func (i *boardItem) name() string { return fmt.Sprintf("#%d %s", i.ID, askText(i.Title)) }
 
 // begun says the item is in work, held after groom or waiting for the user's action, and awaits nothing outside patrol.
 func (i *boardItem) begun() bool {
@@ -344,7 +325,7 @@ func (b *Board) idleWhy(i *boardItem) string {
 	switch {
 	case holder != 0 && !b.byID(holder).goesOn():
 		return bar
-	case bar != "" || !b.wanted(i) && (!i.begun() || len(i.asks) > 0) || i.goesOn():
+	case bar != "" || !b.wanted(i) && (!i.begun() || i.asked) || i.goesOn():
 		return ""
 	}
 
@@ -357,13 +338,14 @@ func offFigures(b *Board) []Finding {
 	for k := range b.figures {
 		w := &b.figures[k]
 
-		usual, off := w.off()
-		if !off {
+		usual, worse, _ := w.trend()
+		if !worse {
 			continue
 		}
 
+		of := map[string]string{groupUI: " of issues with UI", groupNoUI: " of issues with no UI"}[w.group]
 		out = append(out, Finding{Subject: w.name, Since: b.now.Unix(),
-			Text: fmt.Sprintf("%s is %s over the last %d days, usually %s", w.what, w.unit(w.weeks[0].value(w.total)), weekDays, w.unit(usual))})
+			Text: fmt.Sprintf("%s%s is %s over the last %d days, usually %s", w.what, of, w.text(w.weeks[0]), weekDays, w.unit(usual))})
 	}
 
 	slices.SortFunc(out, func(x, y Finding) int { return cmp.Compare(x.Subject, y.Subject) })

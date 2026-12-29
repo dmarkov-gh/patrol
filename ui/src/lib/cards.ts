@@ -1,5 +1,5 @@
 import { SeverityBlocker } from '../api/contract'
-import { StateWorking } from '../api/tracker'
+import { ByCode, ByPage, ByTest, StateWorking } from '../api/tracker'
 import { ageOf } from '../ui/marks'
 import { plural } from '../ui/text'
 import { stepStage } from './registry'
@@ -7,22 +7,7 @@ import { stepStage } from './registry'
 import type * as api from '../api/tracker'
 import type { IssueFlow, IssueRow, IssueState, Tone } from './types'
 
-export type { Finding } from '../api/contract'
-export type {
-  Artifact,
-  ItemView,
-  ItemSummary,
-  StepHead,
-  Ask,
-  Comment as CardComment,
-  Groom,
-  Option as AskOption,
-  Output as StepOutput,
-  Shape,
-  Stats,
-  Step,
-  Usage,
-} from '../api/tracker'
+export type { ItemView, Ask, Option as AskOption, Output as StepOutput, Stats, Step } from '../api/tracker'
 
 type ItemView = api.ItemView
 const STATE: Record<api.State, IssueState> = {
@@ -163,12 +148,42 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 export const isGroom = (v: unknown): v is api.Groom => isObject(v) && 'cause' in v && 'fix' in v && 'done_when' in v
 export const isResult = (v: unknown): v is api.Result => isObject(v) && 'lines' in v && Array.isArray(v.lines)
 
+// How a done-when line is checked, as markdown; blank for a stored line that does not say.
+function wayOf(line: api.DoneLine) {
+  switch (line.by) {
+    case ByTest:
+      return `test \`${line.test}\``
+    case ByCode:
+      return 'code'
+    case ByPage: {
+      const address = (line.state ? `?state=${line.state}` : '') + line.route
+      return [
+        `page \`${address}\``,
+        line.new && 'new view',
+        line.layout,
+        line.steps && `do: ${line.steps}`,
+        line.see && `see: ${line.see}`,
+      ]
+        .filter(Boolean)
+        .join('; ')
+    }
+  }
+  return ''
+}
+
+// A done-when line as markdown with how it is checked; an old groom holds plain strings.
+export function doneText(line: api.DoneLine | string) {
+  if (typeof line === 'string') return line
+  const way = wayOf(line)
+  return way ? `${line.text} — ${way}` : line.text
+}
+
 // The groom as text; only a full record holds its doc.
 function groomText(c: IssueFlow) {
   const g = c.docs?.groom
   if (!isGroom(g)) return undefined
   const fix = g.fix.map(f => `- \`${f.path}\`: ${f.change}`).join('\n')
-  const done = g.done_when.map(d => `- ${d}`).join('\n')
+  const done = g.done_when.map(d => `- ${doneText(d)}`).join('\n')
   return `**Cause** ${g.cause}\n\n**Fix**\n${fix}\n\n**Done when**\n${done}`
 }
 

@@ -70,7 +70,7 @@ const RIBBONS = ['M22 38 L15 61 L22 57 L27 62 L31 42 Z', 'M42 38 L49 61 L42 57 L
 const PETALS = Array.from({ length: 12 }, (_, n) => (n * Math.PI) / 6)
 
 // The summary's own seal: a wax rosette with ribbons and a sloth's face pressed into it.
-export const Seal = ({ className }: { className?: string }) => (
+const Seal = ({ className }: { className?: string }) => (
   <svg viewBox="0 0 64 64" aria-hidden className={clsx('flex-none', className)}>
     {RIBBONS.map(d => (
       <path key={d} d={d} fill="var(--seal-deep)" />
@@ -161,7 +161,8 @@ function SummaryLineRow({ line, desk, onIssue }: { line: Line } & Look) {
   const lead = LEAD.exec(line.text)
   const text = aside && lead && Number(lead[1]) === first ? line.text.slice(lead[0].length) : line.text
   const notes = [line.reload && 'reload', line.grounds, line.plain && 'in patrol’s words'].flatMap(n => n || [])
-  const row = onIssue && items.length ? { enter: () => onIssue(first), label: `Go to #${first}` } : undefined
+  const row =
+    onIssue && items.length ? { enter: () => onIssue(first), label: `Go to #${first}`, inPlace: true } : undefined
   return (
     <RecordBox as="li" row={row} className="flex min-w-0 items-baseline gap-2 py-0.5">
       {aside && <IssueLink id={first} onIssue={onIssue} />}

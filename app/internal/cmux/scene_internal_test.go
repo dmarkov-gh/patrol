@@ -103,18 +103,26 @@ func sidebarCheckout(t *testing.T, patrol, demo string) string {
 	return dir
 }
 
+// patientLimits are the product's limits with a timeout a loaded run stays within.
+func patientLimits() sceneLimits {
+	lim := defaultLimits()
+	lim.timeout = 2 * time.Minute
+
+	return lim
+}
+
 func hostileScenes(t *testing.T) map[string]*Scene {
 	t.Helper()
 
 	runtime, from := standIn(t), sidebarCheckout(t, hostilePatrol, hostileDemo)
 	root := t.TempDir()
 
-	demo, err := DemoScene(t.Context(), runtime, root, from, time.Now())
+	demo, err := demoScene(t.Context(), runtime, root, from, time.Now(), patientLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	live, err := LiveScene(t.Context(), runtime, root, from, &Snapshot{Clock: 1})
+	live, err := liveScene(t.Context(), runtime, root, from, &Snapshot{Clock: 1}, patientLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +348,8 @@ func TestSceneRejectsUnknown(t *testing.T) {
 	} {
 		program := "__host_applyOps(" + jsString(t, c.ops) + ");"
 
-		if s, err := EvalScene(t.Context(), nil, []byte(program), nil); s != nil || !errors.Is(err, ErrScene) || !strings.Contains(err.Error(), c.want) {
+		s, err := evalScene(t.Context(), nil, []byte(program), nil, patientLimits())
+		if s != nil || !errors.Is(err, ErrScene) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: scene %v, err %v, want %q", c.ops, s, err, c.want)
 		}
 	}
@@ -348,7 +357,7 @@ func TestSceneRejectsUnknown(t *testing.T) {
 	program := `sidebar(() => VStack([Button("b", () => cmux("x")).onDoubleTap(() => {}), TextField("t", { autofocus: true }),
   ForEach({ items: [{ id: "a" }], onDragChange: () => {} }, () => Text("row"))]));`
 
-	s, err := EvalScene(t.Context(), standIn(t), []byte(program), nil)
+	s, err := evalScene(t.Context(), standIn(t), []byte(program), nil, patientLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +408,7 @@ func TestInstalledRuntimeRunsRepoSidebar(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	demo, err := DemoScene(t.Context(), runtime, root, root, time.Unix(1_700_000_000, 0))
+	demo, err := demoScene(t.Context(), runtime, root, root, time.Unix(1_700_000_000, 0), patientLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +421,7 @@ func TestInstalledRuntimeRunsRepoSidebar(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	live, err := LiveScene(t.Context(), runtime, root, root, snap)
+	live, err := liveScene(t.Context(), runtime, root, root, snap, patientLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -471,7 +480,7 @@ func TestSidebarFeatureBlocks(t *testing.T) {
 			{fieldID: "W2", "title": "chat ws", "directory": "/p"},
 		}}
 
-		live, lerr := LiveScene(t.Context(), runtime, root, root, snap)
+		live, lerr := liveScene(t.Context(), runtime, root, root, snap, patientLimits())
 		if lerr != nil {
 			t.Fatal(lerr)
 		}
@@ -523,7 +532,7 @@ func TestSidebarReadsTheBeatInterval(t *testing.T) {
 		snap := &Snapshot{Clock: beat + c.age, Workspaces: []map[string]any{{fieldID: "W1", "title": "patrol", "directory": "/p",
 			"description": desc, "selected": true}, {fieldID: "W2", "title": "zsh", "directory": "/p"}}}
 
-		live, lerr := LiveScene(t.Context(), runtime, root, root, snap)
+		live, lerr := liveScene(t.Context(), runtime, root, root, snap, patientLimits())
 		if lerr != nil {
 			t.Fatal(lerr)
 		}

@@ -68,6 +68,30 @@ func TestQuickCommands(t *testing.T) {
 		t.Errorf("QuickCommands(docs) = %v, want the whitespace check", docs)
 	}
 
+	for f, src := range map[string]string{
+		"ui/src/x/k.test.tsx": "// patrol:quick\n",
+		"ui/src/b.test.ts":    "// patrol:quick\n",
+		"ui/src/plain.test.ts": `const s = '// patrol:quick'
+`,
+	} {
+		noErr(t, os.MkdirAll(filepath.Dir(filepath.Join(wt, f)), 0o755))
+		put(t, filepath.Join(wt, f), src)
+	}
+
+	marked := Cmd{Argv: []string{"npm", "--prefix", ui, "run", "test", "--", "src/b.test.ts", "src/x/k.test.tsx"}}
+
+	if got := QuickCommands(wt, []string{"ui/src/a.css"}); !reflect.DeepEqual(got[len(got)-1], marked) {
+		t.Errorf("QuickCommands(ui) = %v, want %v last", got, marked)
+	}
+
+	if got := QuickCommands(wt, []string{"docs/ui/kit.md"}); !reflect.DeepEqual(got, []Cmd{marked}) {
+		t.Errorf("QuickCommands(docs/ui) = %v, want %v", got, marked)
+	}
+
+	if got := QuickCommands(wt, []string{"app/main.go"}); len(got) != 1 || got[0].Argv[0] != "make" {
+		t.Errorf("QuickCommands(app) = %v, want no UI tests", got)
+	}
+
 	put(t, filepath.Join(wt, "app", "internal", "b", "b_test.go"), `package b
 
 func TestMarked(t *testing.T) { repotest.Contract(t) }

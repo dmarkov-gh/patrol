@@ -270,7 +270,7 @@ describe('task page stepper', () => {
     api.detail.current = detailOf('parts', false)
     const { container } = render(<TaskPage taskKey="K-1" />)
     for (const s of ['research', 'design', 'parts', 'release', 'done'])
-      expect(container.querySelector(`[data-track] [title="${s}"]`)).not.toBeNull()
+      expect(container.querySelector(`[data-track] [aria-label="${s}"]`)).not.toBeNull()
     expect(container.querySelector('[data-track]')?.textContent).toContain('parts')
     expect(screen.queryByText('release')).toBeNull()
   })
@@ -365,7 +365,29 @@ describe('part step tips', () => {
 
   it('says in the peek of the stepper that the part has no review step', async () => {
     const { container } = render(<RouteStepper part={coded} />)
-    expect(await peek(container, 'review')).toBe('no review step for this part')
+    expect(await peek(container, 'review')).toBe('reviewskippedno review step for this part')
+  })
+
+  it('names the run, the reason a step was skipped and what the current one waits for', async () => {
+    const p = part({
+      attempt: 1,
+      state: 'waiting',
+      waiting: { reason: 'dep', ref: '#9' },
+      extra: { skips: { review: 'trivial' } },
+      route: [
+        { step: 'code', status: 'done' },
+        { step: 'review', status: 'skipped' },
+        { step: 'checks', status: 'current' },
+        { step: 'make', status: 'todo' },
+      ],
+      steps: coded.steps?.map(s => ({ ...s, ended: 400 })),
+    })
+    const { container } = render(<RouteStepper part={p} />)
+    const code = await peek(container, 'code')
+    for (const fact of ['done · round 2', 'coder · 12k tok · 5m']) expect(code).toContain(fact)
+    expect(await peek(container, 'review')).toContain('skipped by you: trivial')
+    expect(await peek(container, 'checks')).toContain('waits for a part to merge')
+    expect(await peek(container, 'make')).toContain('no agent has worked here yet')
   })
 
   it('names only the current step', () => {
@@ -662,9 +684,9 @@ describe('part step doers and marks', () => {
       expect(container.querySelector('.lucide-x')).toBeNull()
     }
     const tip = lanes.container.querySelector('[aria-label="asks you"]')?.closest('[title]')?.getAttribute('title')
-    const pattern = /^asks you · Ship the MR\?\n\ncode · failed/
-    expect(tip).toMatch(pattern)
-    expect(await peek(stepper.container, 'code')).toMatch(pattern)
+    expect(tip).toMatch(/^asks you · Ship the MR\?\n\ncode · failed/)
+    const card = await peek(stepper.container, 'code')
+    for (const fact of ['asks you · Ship the MR?', 'coder']) expect(card).toContain(fact)
   })
 
   it('puts what the last run said under the status line', async () => {
@@ -683,8 +705,9 @@ describe('part step doers and marks', () => {
     const tips = [...lanes.container.querySelectorAll('[title]')].map(e => e.getAttribute('title'))
     expect(tips).toContain('code · round 2 · done · 12k tokens · 5 min\n\nAdded the tool')
     expect(tips).toContain('plan · done')
-    expect(await peek(stepper.container, 'code')).toBe('code · round 2 · done · 12k tokens · 5 min\n\nAdded the tool')
-    expect(await peek(stepper.container, 'plan')).toBe('plan · done')
+    const card = await peek(stepper.container, 'code')
+    for (const fact of ['done · round 2', '12k tok · 5m', 'Added the tool']) expect(card).toContain(fact)
+    expect(await peek(stepper.container, 'plan')).toContain('done')
   })
 
   it('tips a step the part lacks with no STEP step for this part', () => {

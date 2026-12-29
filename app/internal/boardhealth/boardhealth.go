@@ -8,14 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"patrol/internal/bus"
 	"patrol/internal/engine"
+	"patrol/internal/flow"
 	"patrol/internal/leader"
-	"patrol/internal/partflow"
 	"patrol/internal/store"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -34,6 +34,8 @@ type (
 		Slots    int           // how many items of the kind may be in work, 0 for no bound
 		HoldTake []string      // the levels whose open issues hold the others' takes
 		Rules    []leader.Rule // the inspector's rules, which say what new reviews it takes
+
+		Reaches func(agent string) bool // whether a message reaches the area agent; the steward's board only
 	}
 
 	// Board is a leader's open items and what the rules read of them.
@@ -61,15 +63,9 @@ type (
 
 		held    bool // the part's task is on hold
 		spec    bool
-		awaits  bool  // an open step only awaits something outside patrol
-		waited  int64 // when it last went to waiting, else its update
+		awaits  bool // an open step only awaits something outside patrol
 		decided tracker.Decided
-		asks    []ask
-	}
-
-	ask struct {
-		at   int64
-		text string
+		asked   bool // a question or an action waits for the user on it
 	}
 
 	// repeat is one thing that came n times to an item, first at since.
@@ -113,7 +109,7 @@ func (b *Board) loadItems(ctx context.Context, q store.Querier) error {
 		i.Kind = b.kind
 
 		err := sc.Scan(&i.ID, &i.Title, &i.State, &i.Waiting.Reason, &i.Updated, &i.Run, &i.held, &approvals, &i.Repo, &i.Extra.Author,
-			&i.Extra.Draft, &i.Extra.Pipeline, &mainRed, &i.decided.Reason, &i.spec, &i.Level, &i.Waiting.Ref, &i.waited)
+			&i.Extra.Draft, &i.Extra.Pipeline, &mainRed, &i.decided.Reason, &i.spec, &i.Level, &i.Waiting.Ref)
 		if err != nil {
 			return i, err
 		}
@@ -133,11 +129,10 @@ func (b *Board) loadItems(ctx context.Context, q store.Querier) error {
 		return i, nil
 	}, `SELECT i.id, i.title, i.state, i.waiting_reason, i.updated, CASE i.kind WHEN 'part' THEN coalesce(t.run, '') ELSE i.run END,
 			coalesce(t.hold, '') != '', i.approvals, i.repo, i.author, i.draft, i.pipeline, i.main_red != '[]', coalesce(d.reason, ''),
-			EXISTS (SELECT 1 FROM item_doc o WHERE o.item = i.id AND o.kind = ?), i.level, i.waiting_ref,
-			coalesce((SELECT max(e.at) FROM event e WHERE e.item = i.id AND e.kind = ? AND e.payload ->> 'to' = ?), i.updated)
+			EXISTS (SELECT 1 FROM item_doc o WHERE o.item = i.id AND o.kind = ?), i.level, i.waiting_ref
 		FROM item i LEFT JOIN task t ON t.key = i.task LEFT JOIN item_decision d ON d.item = i.id
 		WHERE i.kind = ? AND i.state IN (SELECT value FROM json_each(?)) ORDER BY i.id`,
-		tracker.DocSpec, tracker.EventState, tracker.StateWaiting, b.kind, jsonOf(tracker.OpenStates()))
+		tracker.DocSpec, b.kind, jsonOf(tracker.OpenStates()))
 	if err != nil {
 		return fmt.Errorf("items: %w", err)
 	}
@@ -155,8 +150,7 @@ func (b *Board) loadItems(ctx context.Context, q store.Querier) error {
 	return nil
 }
 
-// loadAsks gives each item the questions and actions that wait for the user on it, and one that waits for the user's
-// action its proposals too, else its wait itself.
+// loadAsks marks each item a question or an action waits for the user on, and one that waits for the user's action.
 func (b *Board) loadAsks(ctx context.Context, q store.Querier) error {
 	open, err := bus.ToUser(ctx, q)
 	if err != nil {
@@ -165,7 +159,7 @@ func (b *Board) loadAsks(ctx context.Context, q store.Querier) error {
 
 	for k := range open {
 		o := &open[k]
-		if o.Kind != bus.KindQuestion && o.Kind != bus.KindAction && o.Kind != bus.KindProposal {
+		if o.Kind != bus.KindQuestion && o.Kind != bus.KindAction {
 			continue
 		}
 
@@ -181,15 +175,15 @@ func (b *Board) loadAsks(ctx context.Context, q store.Querier) error {
 
 		for n := range b.items {
 			i := &b.items[n]
-			if (i.ID == o.Item || slices.Contains(p.Waits, i.ID)) && (o.Kind != bus.KindProposal || i.needsAction()) {
-				i.asks = append(i.asks, ask{at: o.At, text: clip(o.Body)})
+			if i.ID == o.Item || slices.Contains(p.Waits, i.ID) {
+				i.asked = true
 			}
 		}
 	}
 
 	for n := range b.items {
-		if i := &b.items[n]; i.needsAction() && len(i.asks) == 0 {
-			i.asks = []ask{{at: i.waited, text: "the user's action: " + clip(i.Waiting.Ref)}}
+		if i := &b.items[n]; i.needsAction() {
+			i.asked = true
 		}
 	}
 
@@ -203,9 +197,9 @@ func (b *Board) loadRepeats(ctx context.Context, q store.Querier) error {
 	var err error
 
 	b.problems, err = store.All(ctx, q, scan, `SELECT e.item, e.text, count(*), min(e.at) FROM event e JOIN item i ON i.id = e.item
-		WHERE i.kind = ? AND i.state IN (SELECT value FROM json_each(?)) AND e.kind = ? AND e.text LIKE ? AND e.text != ?
+		WHERE i.kind = ? AND i.state IN (SELECT value FROM json_each(?)) AND e.kind = ? AND e.text LIKE ? AND e.text NOT IN (?, ?)
 		GROUP BY e.item, e.text ORDER BY e.item, min(e.seq)`,
-		b.kind, open, tracker.EventProblem, needsYou+"%", needsYou+engine.UserComment)
+		b.kind, open, tracker.EventProblem, needsYou+"%", needsYou+engine.UserComment, needsYou+flow.ReasonThreadsLeft)
 	if err != nil {
 		return fmt.Errorf("problems: %w", err)
 	}
@@ -266,7 +260,7 @@ func (b *Board) loadIdle(ctx context.Context, q store.Querier) error {
 
 	for _, s := range steps {
 		switch {
-		case !partflow.Awaited(s.step):
+		case !flow.Awaited(s.step):
 			b.running = b.running || s.ended == 0
 			b.idle = max(b.idle, s.ended)
 		case s.ended == 0:
@@ -297,21 +291,26 @@ func Standing(ctx context.Context, q store.Querier, who string) ([]Finding, erro
 	return out, nil
 }
 
-// Record stores the board's figures and findings and hands the new findings to tell; a failed tell leaves the findings
-// as they were.
+// Record stores the board's figures and findings, settles the due expectations and hands the new findings to tell; a
+// failed tell leaves the findings as they were.
 func Record(ctx context.Context, db *sql.DB, who string, st State, now time.Time, tell func([]Finding) error) error {
 	if err := saveFigures(ctx, db, who, now); err != nil {
 		return err
 	}
 
+	var unsettled error
+	if who == leader.Steward {
+		unsettled = settleExpects(ctx, db, st.Reaches, now)
+	}
+
 	b, err := Load(ctx, db, who, st, now)
 	if err != nil {
-		return err
+		return errors.Join(unsettled, err)
 	}
 
 	found := b.check()
 
-	return store.Tx(ctx, db, func(ctx context.Context, tx *sql.Tx) error {
+	return errors.Join(unsettled, store.Tx(ctx, db, func(ctx context.Context, tx *sql.Tx) error {
 		stored, err := Standing(ctx, tx, who)
 		if err != nil {
 			return err
@@ -323,7 +322,7 @@ func Record(ctx context.Context, db *sql.DB, who string, st State, now time.Time
 		}
 
 		return tell(fresh)
-	})
+	}))
 }
 
 // settle makes the stored findings those found and returns the ones not stored before.
@@ -379,16 +378,11 @@ func jsonOf[T ~string](list []T) string {
 	return string(out)
 }
 
-// clip is the text's first line, cut to a readable length.
-func clip(s string) string {
+// askText is the text's first line, cut to a readable length.
+func askText(s string) string {
 	const limit = 200
 
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-	if r := []rune(line); len(r) > limit {
-		return string(r[:limit]) + "…"
-	}
-
-	return line
+	return textcut.Ellipsis(textcut.FirstLine(s), limit)
 }
 
 func clock(at int64) string { return time.Unix(at, 0).Format(timeStyle) }

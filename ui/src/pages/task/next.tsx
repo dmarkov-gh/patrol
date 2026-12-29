@@ -178,7 +178,7 @@ export function OpenItem({
   )
 }
 
-export function ClosedItem({ it }: { it: TaskItem }) {
+function ClosedItem({ it }: { it: TaskItem }) {
   return (
     <li className="flex items-start gap-2 px-3 py-1.5 text-body text-mute">
       {it.state === 'done' ? <Check className="mt-0.5 size-3.5" /> : <X className="mt-0.5 size-3.5" />}

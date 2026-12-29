@@ -4,8 +4,8 @@ go 1.27
 
 require (
 	github.com/alecthomas/kong v1.17.0
-	github.com/dop251/goja v0.0.0-20261213162428-9f912ea52f97
-	github.com/google/pprof v0.0.0-20261211224611-a146631e369a
+	github.com/dop251/goja v0.0.0-20261218234239-9cb56fad7b37
+	github.com/google/pprof v0.0.0-20261213200306-ca7c90aa472b
 	github.com/jackc/pgx/v5 v5.14.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sync v0.25.0

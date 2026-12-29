@@ -23,7 +23,7 @@ import {
   useReviewTexts,
   useSeenDrawn,
 } from '../features/reviews'
-import { getReview, run as send } from '../lib/api'
+import { getReview } from '../lib/api'
 import { actKey, type StepAct } from '../lib/cards'
 import { usePoll } from '../lib/poll'
 import { href, useAnchor, useRoute } from '../lib/route'
@@ -32,7 +32,7 @@ import { Timeline } from '../live/timeline'
 import { ToneText } from '../rows/parts'
 import { Md } from '../ui/chat'
 import { OutwardConfirm } from '../ui/cmd'
-import { Columns, useColumnPicks, type Column, type ColumnKey, type ColumnRow } from '../ui/columns'
+import { Columns, type Column, type ColumnKey, type ColumnRow } from '../ui/columns'
 import { recordKey, type DeskAct } from '../ui/desk'
 import { Age } from '../ui/marks'
 import { RecordLink, recordHref } from '../ui/record-link'
@@ -47,20 +47,15 @@ import {
   focusColumn,
   goColumn,
   Group,
+  haltOf,
   Line,
   Loading,
   noReport,
-  runKey,
   runMeta,
-  runName,
-  runRows,
-  runs,
   RunSession,
   stepKey,
   stepRow,
-  stepsOf,
   Title,
-  turnOf,
   useFoldKey,
   useStopKey,
 } from './columns-parts'
@@ -69,13 +64,13 @@ import { ItemTalk, useItemBanter } from './leader/item-feed'
 import { textAnchor } from './leader/item-texts'
 import { StepNote } from './leader/step-actions'
 import { Findings, FindingsBar, focusFindings, useFindingPicks } from './review/findings'
+import { atHead, runColumnsOf, useRunPicks } from './run-columns'
 import { ACTIVITY, DIFF_LEVEL, NOW } from './task/tabs'
 
 import type { ItemView, Step, StepHead } from '../api/tracker'
 import type { Act } from '../ui/menu'
 
 const REVIEW_REM = 28
-const RUNS_REM = 26
 const REVIEWS = { label: 'Reviews', href: href('reviews') }
 const FINDINGS = 'findings'
 const EVENTS = 'events'
@@ -190,18 +185,6 @@ function movedTo({ id, tab, anchor }: Old, { trail, texts }: Known) {
   return `${at(ACTIVITY)}#${anchor}`
 }
 
-// What `x` stops among the review's actions, as on the desk.
-function haltOf(acts: DeskAct[]) {
-  const on = acts.filter(a => !a.disabled)
-  const a = HALTS.map(id => on.find(x => x.cmd === id || x.label === id)).find(Boolean)
-  if (!a) return undefined
-  const run = () => {
-    if (a.onSelect) a.onSelect()
-    else if (a.cmd) void send(a.cmd, a.args)
-  }
-  return { label: a.label, confirm: a.confirm ?? a.label + '?', run }
-}
-
 const countOf = (c: ItemView) => Object.values(c.findings ?? {}).reduce((sum, n) => sum + n, 0)
 
 // A review, what it asks, its findings, activity, diff, events, texts and the runs of its steps as columns under the
@@ -231,20 +214,8 @@ export function ReviewColumns({ route }: { route: string[] }) {
   if (tab === TEXT && sub) told = textKey(sub)
   else if (tab === STEP && sub) told = stepKey(sub)
   else if (tab && [NOW, FINDINGS, ACTIVITY, DIFF_LEVEL, EVENTS].includes(tab)) told = tab
-  const runsId = (step: string) => `runs:${id}:${step}`
   const inStep = tab === STEP ? sub : undefined
-  const { picks, pick, hold } = useColumnPicks({
-    [reviewId]: told,
-    ...(inStep && { [runsId(inStep)]: level && runKey(level) }),
-  })
-
-  const steps = stepsOf(c?.trail)
-  // The run the address names, else the picked one, the newest until one is.
-  const runOf = (name: string) => {
-    const all = steps.get(name) ?? []
-    if (level) return all.find(s => String(s.id) === level)
-    return all.find(s => runKey(s.id) === picks[runsId(name)]) ?? all.at(-1)
-  }
+  const { picks, pick, hold, steps, runOf, soleOf } = useRunPicks(id, reviewId, told, inStep, level, c?.trail)
   const shownRun = inStep ? runOf(inStep) : undefined
 
   const texts = useReviewTexts(c, data, false)
@@ -264,15 +235,14 @@ export function ReviewColumns({ route }: { route: string[] }) {
   // The anchor of a new address may be drawn before its route.
   const settled = here.join('\0') === route.join('\0')
   const read = !full.pending && !texts.pending && (!!data || !!polled.err)
-  const to = settled
-    ? movedTo(
-        { id, tab, anchor },
-        {
-          trail: c?.trail ?? (full.pending ? undefined : []),
-          texts: read ? texts.links.map(l => l.anchor) : undefined,
-        },
-      )
-    : undefined
+  // The address of a sole report names its run, so a second run leaves it open.
+  const only = inStep && !level ? soleOf(inStep) : undefined
+  const pinnedTo = only && onReview(STEP, only.step, String(only.id))
+  const known = {
+    trail: c?.trail ?? (full.pending ? undefined : []),
+    texts: read ? texts.links.map(l => l.anchor) : undefined,
+  }
+  const to = settled ? (movedTo({ id, tab, anchor }, known) ?? pinnedTo) : undefined
   useEffect(() => {
     if (to) location.replace(to)
   }, [to])
@@ -283,7 +253,7 @@ export function ReviewColumns({ route }: { route: string[] }) {
   const url = data?.url || c?.mr || ''
   const buttons: Act[] = [...reviewHeadActs(c, url), ...ctl.actions].filter((a): a is Act => !!a)
   const own = itemsOf(buttons, ['reviews', ...route], [])
-  const stop = useStopKey(c?.id, haltOf(own))
+  const stop = useStopKey(c?.id, haltOf(own, HALTS))
 
   const shared = { home: REVIEWS, picks, onPick: pick, onShow: hold, onGo: goColumn, keys: !gone, widens: true }
   const ref = c ? mrRef(c) : '#' + id
@@ -362,19 +332,8 @@ export function ReviewColumns({ route }: { route: string[] }) {
     fold,
   ]
 
-  // The chat a button opens hangs from it, so its item goes to the column that draws it.
-  const atHead = (a: DeskAct): DeskAct =>
-    a.opens && a.onSelect
-      ? {
-          ...a,
-          onSelect: () => {
-            if (tab) goColumn(first.href)
-            a.onSelect?.()
-          },
-        }
-      : a
   const acts: DeskAct[] = [
-    ...own.map(atHead),
+    ...own.map(atHead(tab, first.href)),
     ...(!isSettled(c) && c.run
       ? [{ label: 'Auto', icon: <AutoIcon className="size-3.5" />, cmd: 'item-auto' as const, args: { item: c.id } }]
       : []),
@@ -390,49 +349,18 @@ export function ReviewColumns({ route }: { route: string[] }) {
     loading: !read,
   }
 
-  const loadingSteps = <Loading label="Loading the steps" />
-  const runColumns = (name: string): Column[] => {
-    const all = steps.get(name) ?? []
-    const list: Column = {
-      ...plain,
-      id: runsId(name),
-      name,
-      title: name,
-      href: onReview(STEP, name),
-      rem: RUNS_REM,
-      head: <Title meta={runs(all.length)}>{name}</Title>,
-      rows: runRows(all, run => onReview(STEP, name, run)),
-      body: !all.length && (full.pending ? loadingSteps : <Empty>{`No ${name} step ran.`}</Empty>),
-    }
-    if (inStep === undefined) return [list]
-    const run = {
-      ...plain,
-      id: 'run:' + id,
-      name: 'run',
-      main: [],
-      href: onReview(STEP, name, level ?? String(shownRun?.id)),
-    }
-    if (shownRun)
-      return [
-        list,
-        {
-          ...run,
-          title: runName(all, shownRun),
-          head: <Title meta={dotted([name, ...turnOf(shownRun)])}>{runName(all, shownRun)}</Title>,
-          body: (
-            <RunBody
-              key={shownRun.id}
-              s={shownRun}
-              full={c.steps?.find(s => s.id === shownRun.id)}
-              pending={full.pending}
-            />
-          ),
-        },
-      ]
-    if (!level) return [list]
-    const none = full.pending ? loadingSteps : <Empty>{`No run ${level} of ${name}.`}</Empty>
-    return [list, { ...run, title: 'run', body: none }]
-  }
+  const { runColumns } = runColumnsOf({
+    id,
+    steps,
+    soleOf,
+    hrefOf: onReview,
+    plain,
+    pending: full.pending,
+    inStep,
+    level,
+    shownRun,
+    body: s => <RunBody key={s.id} s={s} full={c.steps?.find(x => x.id === s.id)} pending={full.pending} />,
+  })
 
   const content = (key: string, title: string, over: Partial<Column>): Column => ({
     ...plain,
@@ -555,7 +483,7 @@ export function ReviewColumns({ route }: { route: string[] }) {
 
   const columns = [review, ...opened()]
   let at = told ? 1 : 0
-  if (inStep && level) at = 2
+  if (inStep && level) at = columns.length - 1
   // The note of a picked action stands in the column that has the keys.
   if (acting)
     columns[at] = {

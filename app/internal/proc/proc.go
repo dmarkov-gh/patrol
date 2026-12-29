@@ -106,6 +106,11 @@ func OutputInput(ctx context.Context, env []string, stdin, name string, args ...
 		cmd.Stdin = strings.NewReader(stdin)
 	}
 
+	return RunOutput(ctx, name+" "+strings.Join(args, " "), cmd)
+}
+
+// RunOutput is Output of a cmd made by exec.CommandContext; errors call it label.
+func RunOutput(ctx context.Context, label string, cmd *exec.Cmd) ([]byte, error) {
 	OwnGroup(cmd)
 	cmd.WaitDelay = time.Second
 
@@ -116,38 +121,41 @@ func OutputInput(ctx context.Context, env []string, stdin, name string, args ...
 	out, err := cmd.Output()
 
 	if ctx.Err() != nil {
-		return nil, Report(ctx, fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), ErrTimeout))
+		return nil, Report(ctx, fmt.Errorf("%s: %w", label, ErrTimeout))
 	}
 
 	if err != nil {
 		msg := lastLine(stderr.String())
 		if msg == "" {
-			return nil, Report(ctx, fmt.Errorf("%s %s: %w", name, strings.Join(args, " "), err))
+			return nil, Report(ctx, fmt.Errorf("%s: %w", label, err))
 		}
 
-		return nil, Report(ctx, fmt.Errorf("%s %s: %s (%w)", name, strings.Join(args, " "), msg, err))
+		return nil, Report(ctx, fmt.Errorf("%s: %s (%w)", label, msg, err))
 	}
 
 	return out, nil
 }
 
 // OwnGroup puts cmd, made by exec.CommandContext, in its own group: no terminal signals, and cancel kills all of it.
-func OwnGroup(cmd *exec.Cmd) {
+func OwnGroup(cmd *exec.Cmd) { OwnGroupWithin(cmd, cancelGrace) }
+
+// OwnGroupWithin is OwnGroup with grace between SIGTERM and SIGKILL.
+func OwnGroupWithin(cmd *exec.Cmd, grace time.Duration) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cancelGroup(cmd)
+	cancelGroup(cmd, grace)
 }
 
 // OwnSession is OwnGroup in a new session: no controlling terminal, so its stop signals leave the group running.
 func OwnSession(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cancelGroup(cmd)
+	cancelGroup(cmd, cancelGrace)
 }
 
 // cancelGrace is how long a cancelled group has to exit on SIGTERM before SIGKILL.
 const cancelGrace = 2 * time.Second
 
-// cancelGroup makes cancel send SIGTERM to the group cmd leads, then SIGKILL after cancelGrace.
-func cancelGroup(cmd *exec.Cmd) {
+// cancelGroup makes cancel send SIGTERM to the group cmd leads, then SIGKILL after grace.
+func cancelGroup(cmd *exec.Cmd, grace time.Duration) {
 	cmd.Cancel = func() error {
 		pgid := cmd.Process.Pid
 
@@ -156,7 +164,7 @@ func cancelGroup(cmd *exec.Cmd) {
 			return os.ErrProcessDone
 		}
 
-		time.AfterFunc(cancelGrace, func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
+		time.AfterFunc(grace, func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
 
 		return err //nolint:wrapcheck // exec wraps what Cancel returns
 	}
@@ -196,6 +204,12 @@ func AttachedWatched(ctx context.Context, stdout, stderr io.Writer, env []string
 
 	cmd.Env = withBinaryPath(ctx, append(os.Environ(), env...))
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+
+	return RunWatched(ctx, name, cmd, started)
+}
+
+// RunWatched is AttachedWatched of a cmd made by exec.CommandContext with its writers set; errors call it label.
+func RunWatched(ctx context.Context, label string, cmd *exec.Cmd, started func(pid int)) error {
 	cmd.WaitDelay = watchedWaitDelay
 	UtilityCmd(cmd)
 
@@ -207,7 +221,7 @@ func AttachedWatched(ctx context.Context, stdout, stderr io.Writer, env []string
 	}
 
 	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return Report(ctx, fmt.Errorf("%s: %w", name, err))
+		return Report(ctx, fmt.Errorf("%s: %w", label, err))
 	}
 
 	return nil

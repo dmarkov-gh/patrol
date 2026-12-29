@@ -353,12 +353,14 @@ function FoldedPath({ path, from }: { path: string; from?: string }) {
 }
 
 // Where a diff opens in Bridge only the files, a tap calling `onFile`. Else `bare` drops the cards; `hunks` also each
-// file's name line; `fold` starts the files folded. `mark` notes a file under its name; `stepped` suits a desk's file keys.
+// file's name line; `fold` starts the files folded. `mark` notes a file under its name, a `whole` one in place of its
+// lines on a card, open at first; `stepped` suits a desk's file keys.
 export function DiffView({
   diff,
   bare,
   hunks,
   mark,
+  whole,
   fold,
   stepped,
   onFile,
@@ -367,6 +369,7 @@ export function DiffView({
   bare?: boolean
   hunks?: boolean
   mark?: (path: string) => ReactNode
+  whole?: (path: string) => boolean
   fold?: boolean
   stepped?: boolean
   onFile?: (path: string) => void
@@ -375,7 +378,7 @@ export function DiffView({
   const files = useMemo(() => parsePatch(diff.patch), [diff.patch])
   const [mode, setMode] = usePersistent<'unified' | 'split'>('diff:mode', 'unified')
   const [folded, setFolded] = useState<Record<string, boolean>>({})
-  const isFolded = (path: string) => folded[path] ?? !!fold
+  const isFolded = (path: string) => folded[path] ?? (!!fold && !whole?.(path))
   const listed = useMemo(() => listOf(files), [files])
   const add = files.reduce((n, f) => n + f.add, 0),
     del = files.reduce((n, f) => n + f.del, 0)
@@ -513,8 +516,10 @@ export function DiffView({
                   <span className="flex-1" />
                   <Counts add={f.add} del={f.del} className="text-time" />
                 </button>
-                <MarkSlot note={mark?.(f.path)} className="border-b border-line px-3 py-1.5" />
-                {!isFolded(f.path) && <FileBody file={f} mode={mode} />}
+                {!(whole?.(f.path) && isFolded(f.path)) && (
+                  <MarkSlot note={mark?.(f.path)} className="border-b border-line px-3 py-1.5" />
+                )}
+                {!isFolded(f.path) && !whole?.(f.path) && <FileBody file={f} mode={mode} />}
               </div>
             ))}
             {!files.length && (

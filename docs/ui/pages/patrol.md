@@ -3,43 +3,48 @@ Owner: designer; loads when a step works on a page it names.
 # Patrol, Engine and feature page
 
 - Settings in Bridge is a row of the desk's Pages: the address `app/settings`, the hero's button and the palette open the
-  desk on it.
-  - On the right its sections with their values: Theme, Text size, Intake, Power, Pins, Features; under a line the links
-    Review rules and Paired devices, which open their own pages. A section the board has nothing for is not listed.
-  - Enter opens the columns `#/patrol/settings[/SECTION]`: the sections with a search over settings and features, then
-    the picked section, one row per setting with its value. `esc` goes back the same way.
-  - Arrows only move. Enter changes the row's setting: the next value of a choice, the other state of a switch; Space
-    lists the values, the current one checked. Turn off asks for a second Enter, which another row or `esc` drops. A
-    feature another one holds says why it is off. The features keep their places while the section is open.
-  - `o` widens the section over the list and folds it back; `/` goes to the search from any column.
-- The Settings page (`app/settings`) of Lookout and a phone: Theme (kept per browser), Text size (kept by
-  patrol, not shown on a paired phone), Intake of the three leaders, Power auto, Pins place and fold, links to Config (where config.yml stays), Instructions, review rules and
-  paired devices, and every switchable feature with whom it holds, the turned-off ones and those they hold first, ten rows then `Show more`; wide, two columns with
-  Features on the right. A picked segment is filled, never solid; an armed Turn off reads `Confirm` in the same width.
-- Config in Bridge is a row of the desk's Pages after Settings, with the number of keys the file sets; the address
-  `app/config`, the hero's button and the palette open the desk on it.
-  - On the right its groups: Profiles by session, Granted capabilities when there are any, then the features, each with its
-    keys counted (`7 set · 99`).
-  - Enter opens the columns `#/patrol/config[/GROUP]`: the groups under a search and the file, then the picked group, one
-    line per key with its value cut. Enter or a click on a key unfolds it in place to the whole value, whether the file
-    sets it, its built-in value and what it does. `esc` goes back to the same group.
-  - A live key, one that acts without a reload, has a pencil at the end of its line, and the group's head counts them
-    (`8 editable`, else `read only`). `e` unfolds it with its value in a field, `⏎` there saves, and `x`, pressed twice,
-    removes the key from the file. Under the field: the value now, its default, what it does and why patrol refused.
-  - `g`, here and on the desk's row, shows all values or only those set in the file, a choice shared with the page. `/`
-    finds a key by its name in every group and leaves the groups and keys that match. `o` widens the group over the list.
-  - An anchor of the page's address (`#config-SECTION-KEY`) opens the group with that key, unfolded and flashed,
-    whatever `g` and the search leave, and stays in the URL so that a reload shows it again; one of a section that is
-    gone finds the only key of that name.
-- The Config page (`app/config`) of Lookout and a phone: the file, Profiles by session, Granted capabilities and a folded
-  group per feature. A live key's pencil opens the same field under it, with Save and Back to default.
+  desk on it, by the word Config too; `app/config` and `#/patrol/config` lead to the same place. It holds every setting
+  by feature.
+  - On the right the features with the counts of their settings (`1 waits for reload 2 set · 24`), in its head how many
+    features there are, how many keys wait for reload and how many features you turned off (`N off`).
+  - Enter opens the columns `#/patrol/settings[/FEATURE]`: the features under a search, then the settings of the picked
+    one: Switches (what the feature declares, with the feature's own switch; the theme at `page`), Links (Review rules,
+    Paired devices), Granted capabilities, `config.yml · N keys`, Profiles by session (at `claude`). `esc` goes back the
+    same way.
+  - A row is a line of cells: the name over what it does, the value over its default, then three signs: `set` or `by
+    default`; `instantly` or `after reload`; `config.yml`, `patrol.db`, the `.run/` file or `browser`, for a key with no
+    form `edit config.yml`. No value reads `empty`. A key changed in the file and not yet in effect shows the file's value,
+    `in effect: …` before its default and `waits for reload`, and changes again as any other.
+  - Every number, duration and yes/no of the features' own keys, but for `security` and `remote`, has a form; a yes/no is
+    a switch. What else the file sets shows as YAML with its line numbers, `as in the file` where it stands in the entry
+    it is, in place of the rows it holds; past 8 lines it is folded. A secret reads `<redacted>`; a section with one, or
+    with an anchor, shows without its comments and with the first line's number alone.
+  - A feature with 20 keys or more folds each entry of two keys or more (`jobs.sweep`, a list's item) with its counts.
+  - Arrows only move. Enter changes a switch: the next value of a choice, the other state of two; Space lists the
+    values, the current one checked. Turn off, a remote entry on and a higher deputy level ask under the row for a second
+    Enter, which another row or `esc` drops; an entry shows its warning, that of its own page. A switch that cannot
+    change says why.
+  - Enter or `e` on a key with a form opens its field in the row, `⏎` there saves, or flips its switch, and `x`, pressed
+    twice, takes the key back to its default by removing it from the file. On any other key they say that only the file
+    changes it; Enter unfolds a long YAML. A key whose 0 has a meaning takes 0, a duration's written `0s`, and reads
+    `0 — <meaning>`.
+  - `g`, here and on the desk's row, leaves only what is set, in the features, their counts and the rows, a choice shared
+    with Lookout. `/` finds a switch or a key of any feature by its name or description and lists what it found by feature,
+    nothing folded. `o` widens the settings over the list.
+  - An anchor (`#config-SECTION-KEY`) opens the feature with that key, unfolded and flashed, whatever `g` leaves, and
+    stays in the URL so that a reload shows it again; one of a section that is gone finds the only key of that name.
+- Settings in Lookout and on a phone is a page of its own (`app/settings`): the search, `All` or `Set only` and the
+  features with their counts; a feature opens at `#config-FEATURE-`, its rows stacked, with the crumb back. A paired phone
+  has no text size. A picked segment is filled, never solid; an armed switch shows its warning and `Confirm`. A key's
+  pencil opens the same field under it, with Save and Back to default; a yes/no has Back to default under its switch.
 - Save stays busy until the page shows the new value from the file. A refusal reads the file again: the reason shows with
   the value the file holds now, and a key patrol cannot write comes with the line to write by hand.
 - Patrol has no pause: going offline holds the network jobs, by an unreachable site.
 - The desk (`PatrolDesk`), Patrol's main page in Bridge under the whole hero, is the shared desk with rows, a record and
   acts of its own.
-  - Left, three views: `home` (Garage; Pages, the rows Pins, Instructions, Critters, Settings, Config and Plans, second or
-    last by the pins' Place; Notices; its count is only what needs attention, the notices and the Garage rows not fine, in the most
+  - Left, three views: `home` (Garage; Pages, the rows Pins, Instructions, Critters, Settings and Plans, second or
+    last by the pins' Place, each row with its total as a bare number, words only for what needs a note (`waiting`,
+    `over`, `waits`, `off`), and no icon; Notices; its count is only what needs attention, the notices and the Garage rows not fine, in the most
     senior tone, and no number without any), `engine` and `activity` (Deliveries and Subscriptions with their
     counts, Events and Calls by name alone).
     `engine` is two halves switched on the line under the tabs or by `e`, only while it is selected: engine (the
@@ -55,7 +60,8 @@ Owner: designer; loads when a step works on a page it names.
     nodes are the desk's rows, those the find text dims are not, arrows go to the nearest node on their side and `j`/`k`
     keep the list's order, and the choice is the `features:mode` Lookout keeps.
     Loaded with no pins, Pages has no Pins row. It first opens on the first listed row; a return opens on the row picked
-    before. The find text finds the Pins row by the label of a pin too, the Settings row by a setting or a feature.
+    before. The find text finds the Pins row by the label of a pin too, the Settings row by a feature, a setting's
+    name or description, or the word config.
   - Right, the picked row: its state and age, its first two actions, a cause's three, as buttons with the rest in `⋯`
     and its body: a cause's why, fix and verdict; a Runtime row's own part alone.
   - A row of `activity` draws its page's whole list on the right (`pages/bus.md`, `pages/events.md`), the page's filters
@@ -87,9 +93,9 @@ Owner: designer; loads when a step works on a page it names.
   - A row of Pages draws its content whole on the right, its counts and one button with its key in the record's head:
     every pin as a widget (`pages/pins.md`) with Widen or Fold back (`o`), the Instructions list with New instruction (`n`),
     widened with Fold back too, the
-    Critters list or gallery with the other view (`g`), the sections of Settings, the groups of Config with the other
-    values (`g`), the Plans list. On the Critters, the Settings, the Config
-    and the Plans row Enter opens the columns (`docs/ui/pages/critters.md`, Settings and Config above, Plans below), and `esc` out
+    Critters list or gallery with the other view (`g`), the features of Settings with `Set only` or `All settings`
+    (`g`), the Plans list. On the Critters, the Settings
+    and the Plans row Enter opens the columns (`docs/ui/pages/critters.md`, Settings above, Plans below), and `esc` out
     of them lands on the row.
   - `v` opens the feed in the body's place: the item's or task's events of a cause, else its feature's, or a feature's
     own; its first line names whose events they are. A closed feed is its head line alone. A row
@@ -235,6 +241,8 @@ Owner: designer; loads when a step works on a page it names.
     solid idle border and the word `turned off`; no `!`, no dashed border. Its feature page leads with `Turned off by
     you` and Turn on, a held one with `you turned off NAME`; a switchable feature has Turn off, whose confirm names the
     features it holds. Engine counts them in none of off, not live or not ready.
+    A new feature, and every feature that needs it, looks the same with the word `new`: its page leads with `New · waits
+    to be turned on` and Turn on, a held one with `NAME is new and waits to be turned on`. `N off` does not count it.
     The Sidebar tab of a feature with a sidebar block or rows starts with the `Show the NAME block` switch, off or on.
   - A root failure (the holder is one of the feature's own live or ready checks): a solid border and a solid `!` mark in
     the corner dot's place. A cascaded one (any other holder): a dashed border, the corner dot, a dimmed icon and the
@@ -259,7 +267,7 @@ Owner: designer; loads when a step works on a page it names.
   `TabStrip` whose one picked tab holds the lists: Crew (the default), Checks (Live and Ready checks), Jobs, Pages (only
   with more than one page), Pins, Sidebar (the block switch, then the rows the feature offers the Features block, each
   drawn 240 points wide with a switch that adds or removes it at once), History, Targets (only for a feature that declares
-  instruction targets: each with its card and a link to Instructions filtered to it), Events, Settings, then an inline page
+  instruction targets: each with its card and a link to Instructions filtered to it), Events, Settings (the feature's rows of the Settings page, counted), then an inline page
   each (Disk, Cleanup and Tables at the store feature, Garage at errors, open and never folded); a feature lacking a list
   lacks its tab. The plugins feature has a first tab Plugins (a row per marketplace plugin with its profiles, clone
   version and the newer one when behind; empty before the first read). Only while a plugin is behind and the feature is
@@ -285,7 +293,8 @@ Owner: designer; loads when a step works on a page it names.
   `/job/JOB/RUN` after `#/patrol/feature/NAME`.
   - The feature (24rem): in its head the state, what it does, the marks, the switch with what it holds and why it is not
     ready; its rows are the jobs, failing first, then `Overview` (the fixed blocks) and every tab but Jobs.
-  - A tab: its body as in Lookout.
+  - A tab: its body as in Lookout; Settings has the rows and keys `⏎`, `e` and `x` of the Settings columns, and while it
+    is open Turn off has no key.
   - A job: Refresh, owner, feature, period, the next run, what it does, the strip, why it fails and its output in the head; its rows
     are the finished runs, newest first, then `Show more N`, which reads the next ones on `⏎` and picks the first.
   - A run: state, times, error, output and the links to its `job_run` and agent run. A run that ended with an error and

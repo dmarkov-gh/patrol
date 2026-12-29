@@ -30,7 +30,7 @@ const (
 	limitComments = "30 comments in an hour; send it later"
 
 	// phoneBody caps in bytes a phone's form without files.
-	phoneBody = 32 << 10
+	phoneBody = 128 << 10
 
 	cmdDeliveryRead = "delivery-read"
 	cmdReviewSeen   = "review-seen"

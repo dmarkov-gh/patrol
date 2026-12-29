@@ -22,6 +22,7 @@ export type MenuItem = (CommandCall | { cmd?: undefined; args?: undefined }) & {
   safe?: boolean // destroys nothing: untoned, it arms in `you`
   href?: string
   onSelect?: () => void
+  leaves?: boolean // its `onSelect` goes to another page
   info?: boolean
   checked?: boolean
   radio?: boolean
@@ -119,6 +120,7 @@ export function Menu({
 }) {
   const [open, setOpen] = useState(false)
   const opened = useRef(false)
+  const button = useRef<HTMLButtonElement>(null)
   const list = items.filter((x): x is MenuItem => !!x)
   if (!list.length && !panel) return <span aria-hidden className="size-7 flex-none" />
   return (
@@ -132,6 +134,7 @@ export function Menu({
     >
       <DM.Trigger asChild>
         <button
+          ref={button}
           type="button"
           onClick={e => e.stopPropagation()}
           title={title}
@@ -170,6 +173,8 @@ export function Menu({
                 it={it}
                 onPick={() => {
                   opened.current = !!it.opens
+                  // What it opens notes the trigger as its opener.
+                  if (it.opens) button.current?.focus({ preventScroll: true })
                 }}
               />
             ))

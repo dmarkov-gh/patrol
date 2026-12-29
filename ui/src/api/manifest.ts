@@ -118,6 +118,14 @@ export const EVENT_KINDS = {
     ],
     "keys": []
   },
+  "deputy.recheck": {
+    "features": [
+      "issues"
+    ],
+    "keys": [
+      "state"
+    ]
+  },
   "deputy.summary": {
     "features": [
       "issues"
@@ -238,6 +246,22 @@ export const EVENT_KINDS = {
     ],
     "keys": []
   },
+  "issue.live_page": {
+    "features": [
+      "issues"
+    ],
+    "keys": [
+      "state"
+    ]
+  },
+  "issues.classes": {
+    "features": [
+      "issues"
+    ],
+    "keys": [
+      "state"
+    ]
+  },
   "issues.pruned": {
     "features": [
       "issues"
@@ -249,6 +273,14 @@ export const EVENT_KINDS = {
       "team"
     ],
     "keys": []
+  },
+  "item.expect": {
+    "features": [
+      "team"
+    ],
+    "keys": [
+      "state"
+    ]
   },
   "item.state": {
     "features": [
@@ -840,6 +872,12 @@ export const BOARD_SECTIONS = {
       "*"
     ]
   },
+  "config_pending": {
+    "feature": "app",
+    "routes": [
+      "patrol"
+    ]
+  },
   "context_save": {
     "feature": "app",
     "routes": [
@@ -1246,7 +1284,6 @@ export const FEATURE_ROUTES = {
   "app": {
     "route": "patrol",
     "pages": [
-      "config",
       "settings"
     ]
   },
@@ -1401,7 +1438,7 @@ export const PAGE_COMMANDS = {
       "name": "text",
       "kind": "text",
       "optional": true,
-      "max": 1000
+      "max": 8000
     }
   ],
   "area-clear": [
@@ -1705,6 +1742,12 @@ export const PAGE_COMMANDS = {
       "name": "note",
       "kind": "text",
       "optional": true
+    }
+  ],
+  "issue-live": [
+    {
+      "name": "id",
+      "kind": "id"
     }
   ],
   "issue-reset": [
@@ -2769,6 +2812,7 @@ export type CommandArgs = {
   "issue-close": { id: number; text: string }
   "issue-delete": { id: number }
   "issue-level": { id: number; level: string; note?: string }
+  "issue-live": { id: number }
   "issue-reset": { id: number; note?: string }
   "issue-retry": { id: number; step: "triage" | "groom" | "plan" | "mockup" | "code" | "checks" | "review" | "design"; note?: string }
   "issue-sketch": { id: number; model?: string; effort?: string; session?: "new" }
@@ -3035,6 +3079,10 @@ export const PAGE_COMMAND_ENTRIES = {
     "tailnet"
   ],
   "issue-level": [
+    "loopback",
+    "tailnet"
+  ],
+  "issue-live": [
     "loopback",
     "tailnet"
   ],

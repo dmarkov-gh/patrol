@@ -194,6 +194,23 @@ describe('pickDesk', () => {
     expect(from(detail, 'main', 'ArrowDown')).toBe('l')
   })
 
+  it('passes over a link below the edge of a clipped text', () => {
+    document.body.innerHTML =
+      '<div id="d" tabindex="-1"><div data-fold="clipped"><a id="seen" href="#a">a</a><a id="gone" href="#b">b</a></div>' +
+      '<button id="all">Show all</button><button id="next">n</button></div>'
+    for (const [sel, y, h] of [
+      ['[data-fold]', 0, 100],
+      ['#seen', 10, 20],
+      ['#gone', 150, 20],
+      ['#all', 110, 20],
+      ['#next', 200, 20],
+    ] as const)
+      (document.querySelector<HTMLElement>(sel) ?? document.body).getBoundingClientRect = () => new DOMRect(0, y, 40, h)
+    const detail = document.getElementById('d') ?? document.body
+    expect(from(detail, 'all', 'ArrowDown')).toBe('next')
+    expect(from(detail, 'all', 'ArrowUp')).toBe('seen')
+  })
+
   it('walks the steps of a head’s track, never entering the record at one', () => {
     const detail = record()
     document

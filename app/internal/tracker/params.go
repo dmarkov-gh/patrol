@@ -7,77 +7,20 @@ import (
 
 // Store inputs and results that the page never receives; tygo skips this file.
 
-// partSpecJSON has PartSpec's fields and no methods, so a decode through it stays strict.
-type partSpecJSON PartSpec
-
-// partSpecWire is PartSpec as stored: a spec from before the rename names its test checks dev_env.
-type partSpecWire struct {
-	partSpecJSON
-
-	DevEnv []string `json:"dev_env,omitempty"`
-}
-
-func (w *partSpecWire) spec() PartSpec {
-	p := PartSpec(w.partSpecJSON)
-	if p.Test == nil {
-		p.Test = w.DevEnv
-	}
-
-	return p
-}
-
-// UnmarshalJSON also reads a stored dev_env; test wins when both are present.
-func (p *PartSpec) UnmarshalJSON(b []byte) error {
-	var w partSpecWire
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err //nolint:wrapcheck // the decoder's own error
-	}
-
-	*p = w.spec()
-
-	return nil
-}
-
-// DecodeDesignParts reads {"parts": [spec…]}, refusing any other field, a stored dev_env in a part accepted.
+// DecodeDesignParts reads {"parts": [spec…]}, refusing any other field.
 func DecodeDesignParts(data []byte) ([]PartSpec, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 
 	var d struct {
-		Parts []partSpecWire `json:"parts"`
+		Parts []PartSpec `json:"parts"`
 	}
 
 	if err := dec.Decode(&d); err != nil {
 		return nil, err //nolint:wrapcheck // the decoder's own error
 	}
 
-	out := make([]PartSpec, len(d.Parts))
-	for i := range d.Parts {
-		out[i] = d.Parts[i].spec()
-	}
-
-	return out, nil
-}
-
-// shapeJSON has Shape's fields and no methods.
-type shapeJSON Shape
-
-// UnmarshalJSON also reads a stored dev_env.
-func (s *Shape) UnmarshalJSON(b []byte) error {
-	var w struct {
-		shapeJSON
-
-		DevEnv bool `json:"dev_env"`
-	}
-
-	if err := json.Unmarshal(b, &w); err != nil {
-		return err //nolint:wrapcheck // the decoder's own error
-	}
-
-	*s = Shape(w.shapeJSON)
-	s.Test = s.Test || w.DevEnv
-
-	return nil
+	return d.Parts, nil
 }
 
 // NewItem is what filing takes; Kind defaults to issue.
@@ -95,6 +38,7 @@ type NewItem struct {
 	Blocks                          []int64 `json:"-"` // Split only: the open issues that wait for this part
 	Level, LevelBy                  string  // the creator's level and who set it, Origin when unset; "" the default
 	Approvals                       []Approval
+	Expect                          *Expect  // an issue's promised gain, checked against Health by the caller
 	MainRed                         []string // the failed names a main-red fix is filed for
 	Flaky                           []string // the flaky names the issue is filed for
 	FromPhone                       bool     // the user filed it from a paired phone

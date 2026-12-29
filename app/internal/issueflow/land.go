@@ -98,7 +98,7 @@ func (h landHost) Input(ctx context.Context, i *tracker.Item) (*flow.Input, erro
 	return h.r.Input(ctx, i)
 }
 
-func (h landHost) Approved(ctx context.Context, in *flow.Input) (approved []flow.Reason, carried bool) {
+func (h landHost) Approved(ctx context.Context, in *flow.Input) flow.LandCover {
 	return h.r.approvedOf(ctx, in)
 }
 

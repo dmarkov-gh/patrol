@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// UserOff are the features the user turned off, with the time; nil without a database.
+// UserOff are the features off by their switch, turned off by the user or new, with the time; nil without a database.
 func UserOff(ctx context.Context, db *sql.DB) map[string]time.Time {
 	if db == nil {
 		return nil
@@ -39,11 +39,16 @@ func UserOff(ctx context.Context, db *sql.DB) map[string]time.Time {
 
 // SidebarHidden are the features whose sidebar block the user hid; nil without a database.
 func SidebarHidden(ctx context.Context, db *sql.DB) map[string]bool {
+	return nameSet(ctx, db, `SELECT feature FROM feature_hidden`)
+}
+
+// nameSet are the names a one-column query returns; nil without a database.
+func nameSet(ctx context.Context, db *sql.DB, query string, args ...any) map[string]bool {
 	if db == nil {
 		return nil
 	}
 
-	rows, err := db.QueryContext(ctx, `SELECT feature FROM feature_hidden`)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil
 	}
@@ -65,7 +70,7 @@ func SidebarHidden(ctx context.Context, db *sql.DB) map[string]bool {
 	return out
 }
 
-// SwitchedBy maps each feature that is off, or needs one through its needs, to the feature the user turned off.
+// SwitchedBy maps each feature that is off, or needs one through its needs, to the feature whose switch is off.
 func SwitchedBy(fs Set, off map[string]time.Time) map[string]string {
 	out := map[string]string{}
 

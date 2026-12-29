@@ -56,15 +56,19 @@ type (
 		Scripts []Script      `json:"-" yaml:"-"`
 		Deep    time.Duration `json:"-" yaml:"-"`
 		Hears   []Hear        `json:"-" yaml:"-"`
-		// Caps are the capabilities it declares; Commands and Subs are the names its module owns, filled by RowsOf.
+		// Caps are the capabilities it declares; Commands and Subs are the names its module owns and Advised its switches
+		// open to recommendations, filled by RowsOf.
 		Caps     []Capability      `json:"-" yaml:"-"`
 		Commands []string          `json:"-" yaml:"-"`
 		Subs     []string          `json:"-" yaml:"-"`
+		Advised  []AdvisedSwitch   `json:"-" yaml:"-"`
 		Via      map[string]string `yaml:"-"`
 		// CheckRows are the built-in rows of the checks the feature declares; Checks names them.
 		CheckRows map[string]checks.Check `json:"-" yaml:"-"`
 		// Order places a built-in feature on the page, ties by name; one without it follows the ordered ones.
 		Order int `yaml:"-"`
+		// Was are the feature's former names, so that a renamed feature is not taken for a new one.
+		Was []string `json:"-" yaml:"-"`
 	}
 
 	// Script is a job run as an executable, every Every and killed at Timeout.
@@ -234,7 +238,7 @@ func NewManifest(rows Set, sections map[string]func() any) (*Manifest, error) {
 		return nil, fmt.Errorf("features: %w", err)
 	}
 
-	if err := checkRowOwners(m); err != nil {
+	if err := cmp.Or(checkRowOwners(m), checkWas(m)); err != nil {
 		return nil, fmt.Errorf("features: %w", err)
 	}
 
@@ -289,6 +293,8 @@ func RowsOf(mods []Module) (Set, error) {
 		for j := range mods[i].Subscriptions {
 			f.Subs = append(f.Subs, mods[i].Subscriptions[j].Name)
 		}
+
+		f.Advised = advisedOf(&mods[i])
 
 		for j := range mods[i].Jobs {
 			id := mods[i].Jobs[j].ID
@@ -1059,8 +1065,8 @@ func clone(src *Feature) Feature {
 
 	f.Jobs, f.Checks = slices.Clone(f.Jobs), slices.Clone(f.Checks)
 	f.Caps, f.Allowed = slices.Clone(f.Caps), slices.Clone(f.Allowed)
-	f.Commands, f.Subs = slices.Clone(f.Commands), slices.Clone(f.Subs)
-	f.Via = maps.Clone(f.Via)
+	f.Commands, f.Subs, f.Was = slices.Clone(f.Commands), slices.Clone(f.Subs), slices.Clone(f.Was)
+	f.Advised, f.Via = slices.Clone(f.Advised), maps.Clone(f.Via)
 
 	if f.CheckRows != nil {
 		f.CheckRows = make(map[string]checks.Check, len(src.CheckRows))

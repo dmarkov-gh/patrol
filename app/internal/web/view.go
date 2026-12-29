@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"net"
@@ -20,7 +19,7 @@ const (
 	viewClosed   = "open the view by the URL `scripts/patrol page view` prints"
 )
 
-// readOnlyView has a credential of its own, as a cookie reaches every port of the host.
+// readOnlyView has a key and a credential of its own; neither opens the page, nor the page's the view.
 type readOnlyView struct {
 	addr, port, secret string
 	keys               *keyring
@@ -48,7 +47,7 @@ func (s *Server) SetView(addr string) error {
 // ViewHandler is what RunView serves, its guard included.
 func (s *Server) ViewHandler() http.Handler { return s.handler(entryView) }
 
-// ViewKeyURL is the view's address with a one-time key; opening it sets the view's cookie.
+// ViewKeyURL is the view's address with a one-time key, which the page trades for the view's credential.
 func (s *Server) ViewKeyURL() (string, error) {
 	if s.ro.addr == "" {
 		return "", errNoView
@@ -83,15 +82,8 @@ func (s *Server) RunView(ctx context.Context) error {
 	return serveOn(srv, ln)
 }
 
-func (s *Server) viewCookieName() string { return "patrol-view-" + s.ro.port }
-
-func (s *Server) hasViewCookie(r *http.Request) bool {
-	c, err := r.Cookie(s.viewCookieName())
-
-	return err == nil && subtle.ConstantTimeCompare([]byte(c.Value), []byte(s.ro.secret)) == 1
-}
-
-// viewGuard admits only a GET with the view's own cookie; any other method is refused whatever the request carries.
+// viewGuard admits only a GET of the shell or with the view's own credential; any other method is refused whatever the
+// request carries.
 func (s *Server) viewGuard(w http.ResponseWriter, r *http.Request, mux *http.ServeMux) {
 	if refuseDeviceCookie(w, r) {
 		return
@@ -109,35 +101,31 @@ func (s *Server) viewGuard(w http.ResponseWriter, r *http.Request, mux *http.Ser
 		return
 	}
 
-	if !s.viewCookieOK(w, r) {
+	s.expireCookies(w, r)
+
+	if r.URL.Path == OpenPath {
+		s.openView(w, r)
+
+		return
+	}
+
+	if !isShell(r) && !sameSecret(r.Header.Get(CredentialHeader), s.ro.secret) {
+		w.Header().Set(refusedHeader, "1")
+		http.Error(w, viewClosed, http.StatusForbidden)
+
 		return
 	}
 
 	mux.ServeHTTP(w, r.WithContext(withEntry(r.Context(), entryView)))
 }
 
-// viewCookieOK admits a GET with the view's cookie; one with a live key sets it and redirects without the key. False
-// once it has answered.
-func (s *Server) viewCookieOK(w http.ResponseWriter, r *http.Request) bool {
-	has := s.hasViewCookie(r)
-	k := r.URL.Query().Get(keyParam)
-
-	switch {
-	case k != "" && s.ro.keys.take(k):
-		//nolint:gosec // loopback http cannot carry Secure
-		http.SetCookie(w, &http.Cookie{
-			Name: s.viewCookieName(), Value: s.ro.secret, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		})
-	case !has:
+// openView trades r's one-time key for the view's credential.
+func (s *Server) openView(w http.ResponseWriter, r *http.Request) {
+	if !s.ro.keys.take(r.Header.Get(KeyHeader)) {
 		http.Error(w, viewClosed, http.StatusForbidden)
 
-		return false
-	case k == "":
-		return true
+		return
 	}
 
-	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, withoutKey(r.URL), http.StatusSeeOther) //nolint:gosec // a local path, one slash
-
-	return false
+	sendCredential(w, s.ro.secret)
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"patrol/internal/journal"
+	"patrol/internal/textcut"
 )
 
 // LANLife is how long the token of a phone on the LAN lives from its pairing, and LANIdle how long it lives unused.
@@ -401,7 +402,8 @@ func LANRefusedEvent(from string, r *http.Request, reason string, last bool) *jo
 	payload := map[string]any{keyNode: from, keyTransport: TransportLAN, keyReason: reason, "last": last}
 
 	if r != nil {
-		payload["host"], payload["origin"], payload["path"] = cut(r.Host), cut(r.Header.Get("Origin")), cut(r.URL.Path)
+		payload["host"], payload["origin"], payload["path"] = textcut.Cut(r.Host, maxValue),
+			textcut.Cut(r.Header.Get("Origin"), maxValue), textcut.Cut(r.URL.Path, maxValue)
 	}
 
 	text := fmt.Sprintf("refused a LAN request from %s: %s", from, reason)

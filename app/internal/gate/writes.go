@@ -323,6 +323,15 @@ const crudeSubMsg = "patrol policy: a backtick or `$(` inside double quotes open
 
 // crudeReason is the refusal of a text the gate cannot read.
 func crudeReason(text string) string {
+	if quotedSub(text) {
+		return crudeSubMsg
+	}
+
+	return crudeMsg
+}
+
+// quotedSub reports a backtick or `$(` inside double quotes.
+func quotedSub(text string) bool {
 	var quote byte
 
 	for i := 0; i < len(text); i++ {
@@ -334,11 +343,11 @@ func crudeReason(text string) string {
 		case quote == 0 && (ch == '\'' || ch == '"'):
 			quote = ch
 		case quote == '"' && (ch == '`' || strings.HasPrefix(text[i:], "$(")):
-			return crudeSubMsg
+			return true
 		}
 	}
 
-	return crudeMsg
+	return false
 }
 
 func walkWrites(c *call, cands []string, from shellState) ([]target, walkEnd, Decision) { //nolint:gocyclo,gocognit // one walk
@@ -1105,11 +1114,13 @@ func formatTargets(words []word) []string { //nolint:gocyclo,gocognit // one too
 			args = args[1:]
 		}
 
-		if len(args) > 0 && (args[0].Text == "prettier" || args[0].Text == "eslint") {
+		if len(args) > 0 && isFormatter(args[0].Text) {
 			return formatTargets(args)
 		}
-	case "eslint":
-		if slices.ContainsFunc(args, func(a word) bool { return a.Text == "--fix" }) {
+	case "eslint", "oxlint":
+		if slices.ContainsFunc(args, func(a word) bool {
+			return a.Text == "--fix" || a.Text == "--fix-suggestions" || a.Text == "--fix-dangerously"
+		}) {
 			return orDot(operands(args))
 		}
 	case "go":
@@ -1144,6 +1155,9 @@ func formatTargets(words []word) []string { //nolint:gocyclo,gocognit // one too
 	return nil
 }
 
+// isFormatter reports a node tool formatTargets knows behind npx or npm exec.
+func isFormatter(tool string) bool { return tool == "prettier" || tool == "eslint" || tool == "oxlint" }
+
 func orDot(ops []string) []string {
 	if len(ops) == 0 {
 		return []string{"."}
@@ -1165,7 +1179,7 @@ func npmFormat(args []word) []string {
 			return []string{dir}
 		}
 	case "exec", "x":
-		if args[pos[1]].Text == "prettier" || args[pos[1]].Text == "eslint" {
+		if isFormatter(args[pos[1]].Text) {
 			rest := slices.DeleteFunc(slices.Clone(args[pos[1]:]), func(w word) bool { return w.Text == "--" })
 
 			return formatTargets(rest)

@@ -24,6 +24,7 @@ import (
 	"patrol/internal/taskitem"
 	"patrol/internal/tasks"
 	"patrol/internal/tasktracker"
+	"patrol/internal/textcut"
 )
 
 // Host is what releases and rollouts take from patrol's loop.
@@ -1379,7 +1380,7 @@ func (p *Releaser) rebaseFailed(ctx context.Context, url, failed string) error {
 				return errors.Join(fmt.Errorf("%w; %s", err, byHand), serr)
 			}
 
-			p.host.Journal(ctx, c.Key, "told the planner GitLab could not rebase "+shortTarget(url)+": "+firstLine(failed))
+			p.host.Journal(ctx, c.Key, "told the planner GitLab could not rebase "+shortTarget(url)+": "+textcut.FirstLine(failed))
 
 			return fmt.Errorf("%w; the planner of the task was told", err)
 		}
@@ -1454,12 +1455,6 @@ func shortTarget(key string) string {
 	}
 
 	return project[strings.LastIndex(project, "/")+1:] + "!" + n
-}
-
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-
-	return line
 }
 
 // cachedNext is the project's next tags when read within the next-tags TTL.

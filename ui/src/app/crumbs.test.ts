@@ -32,8 +32,8 @@ beforeAll(() =>
 
 describe('crumbs chains per route', () => {
   it('puts a feature page under Patrol and its feature', () => {
-    expect(labels('patrol/feature/app/config')).toEqual(['Patrol', 'App'])
-    expect(at('patrol/feature/app/config')[1].to).toEqual(['patrol', 'feature', 'app'])
+    expect(labels('patrol/feature/app/settings')).toEqual(['Patrol', 'App'])
+    expect(at('patrol/feature/app/settings')[1].to).toEqual(['patrol', 'feature', 'app'])
     expect(labels('patrol/feature/prompts/instructions')).toEqual(['Patrol', 'Prompts'])
   })
 
@@ -89,7 +89,7 @@ describe('crumb icons', () => {
 
   it('gives Critters the paw and a feature crumb its feature icon', () => {
     expect(icons('patrol/critters/keeper')).toEqual([Bot, PawPrint])
-    expect(icons('patrol/feature/app/config')).toEqual([Bot, Rocket])
+    expect(icons('patrol/feature/app/settings')).toEqual([Bot, Rocket])
     expect(icons('patrol/feature/prompts/instructions')).toEqual([Bot, Blocks])
   })
 
@@ -123,7 +123,7 @@ describe('pageFeature', () => {
   })
 
   it('gives none where a crumb leads to the feature, on a feature page or elsewhere under Patrol', () => {
-    for (const p of ['patrol/feature/app', 'patrol/feature/app/config', 'patrol/critters', 'patrol/engine', 'ui-kit'])
+    for (const p of ['patrol/feature/app', 'patrol/feature/app/settings', 'patrol/critters', 'patrol/engine', 'ui-kit'])
       expect(to(p)).toBeUndefined()
   })
 })

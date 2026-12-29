@@ -45,9 +45,11 @@ const (
 	keyReason      = "reason"
 	keyWhy         = "why"
 	keyKey         = "key"
+	keyName        = "name"
 	keyLabel       = "label"
 	keyCommand     = "command"
 	keyDir         = "dir"
+	keyExpect      = "expect"
 	jNoExtra       = "additionalProperties"
 	jMaxLength     = "maxLength"
 
@@ -113,11 +115,11 @@ func Schema(agent string, outputs, targets []string, levels ...string) string {
 	blocks := m{
 		features.OutputIssues: list(
 			m{keyKind: enum(kinds...), keyTitle: str, keyBody: str},
-			m{jShots: strs, keyItem: str, "after": strs, keyLevel: level, "approve": strs, "refusals": ints}),
+			m{jShots: strs, keyItem: str, "after": strs, keyLevel: level, "approve": strs, "refusals": ints, keyExpect: contract.ExpectSchema()}),
 		features.OutputAsks: list(m{keyText: str}, m{keyCommand: str, keyDir: str, "look": m{jType: jBool}, "url": str,
 			jShots: strs, "waits": ints, "replaces": m{jType: jInt}, "options": list(m{keyKey: str, keyLabel: str}, nil),
 			"pick": str, "landed": m{jType: jInt}}),
-		features.OutputJobs:         list(m{"name": str, keyWhy: str, "script": str}, nil),
+		features.OutputJobs:         list(m{keyName: str, keyWhy: str, "script": str}, nil),
 		features.OutputMessages:     list(m{keyTo: str, keyText: str}, nil),
 		features.OutputInstructions: contract.InstructionsSchema(targets),
 		features.OutputSubscribe: list(m{keyText: str}, m{keyKind: str, keyItem: m{jType: jInt}, "task": str, "delay": str,
@@ -125,8 +127,11 @@ func Schema(agent string, outputs, targets []string, levels ...string) string {
 		features.OutputBroken:        ints,
 		features.OutputLandedChecked: ints,
 		features.OutputDeep:          list(m{keyAgent: str, keyReason: str}, nil),
-		features.OutputSettings: list(m{keyKey: str, "value": str, keyWhy: str, "reading": str, "expect": str, "risk": str,
+		features.OutputSettings: list(m{keyKey: str, "value": str, keyWhy: str, "reading": str, keyExpect: str, "risk": str,
 			"read_after": str}, nil),
+		features.OutputDeputyRechecked: list(m{keyItem: m{jType: jInt}, "right": m{jType: jBool}, "widened": m{jType: jBool}, keyWhy: str},
+			m{keyTitle: str, keyBody: str, "add": strs, "drop": strs}),
+		features.OutputFindingClasses: list(m{keyKey: str}, m{keyName: str, "refs": ints, keyTitle: str, keyBody: str, keyWhy: str}),
 		features.OutputTasks: list(m{keyTitle: m{jType: jString, jMaxLength: contract.MaxInstructionText},
 			keyWhy:     m{jType: jString, jMaxLength: contract.MaxInstructionText},
 			"requests": m{jType: jArray, jItems: m{jType: jInt}, "minItems": 1}}, nil),

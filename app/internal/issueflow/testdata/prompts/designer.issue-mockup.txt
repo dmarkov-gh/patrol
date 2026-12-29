@@ -4,7 +4,7 @@ Docs of patrol your role needs, read each before you act on its subject:
 - ROOT/001/docs/architecture.md: the layout's detail: patrol.db, cards, team folders, config profiles, local/, the flows, the area role and intake
 - ROOT/001/docs/sessions.md: the planner, research chat, session rows, the loop, MR events and review items
 - ROOT/001/docs/vocabulary.md: one word per concept in prose, UI strings, help text and prompts, and the retired words
-Write report, findings, changed_note, lines, removed, asks, title and done_when in your session's language, and the text of step_asks; subject and every other field in English.
+Write report, findings, changed_note, lines, removed, asks, title, done_when and the saw of page_checks in your session's language, and the text of step_asks; subject and every other field in English.
 
 Your patrol commands:
 - preview: diff
@@ -22,6 +22,7 @@ cause: c
 fix:
 - docs/a.md: edit
 done when:
-- works
+- 1. works [code]
+caused_by: unknown
 
 Answer with the JSON the schema names.

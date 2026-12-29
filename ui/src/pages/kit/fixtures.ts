@@ -15,6 +15,7 @@ import { EndTimeout, KindDeep, KindMessage, ResAnswer, ResClean } from '../../ap
 import { blockersOf, isResult, span } from '../../lib/cards'
 import { leaderCard } from '../leader/leader'
 import { stepSaid } from '../steward/shared'
+import { demoShot } from '../../fixtures/land-shots'
 import { TEST_NICKS, testBoard } from '../../fixtures/test-board'
 import { newest, type ReadWindow } from '../../ui/windowed-list'
 import { type Fixture } from '../../features/page'
@@ -23,7 +24,7 @@ import type { Message, Run, StoredAsk } from '../../api/area'
 import type { Ask, DocVersion, ItemView, Step } from '../../api/tracker'
 import type * as bus from '../../api/bus'
 import type { PowerUnit } from '../../api/docker'
-import type { AreaReset, BanterEntry, BanterPage, ConfigView, FeedComment } from '../../api/web'
+import type { AreaReset, BanterEntry, BanterPage, FeedComment } from '../../api/web'
 import type { Event } from '../../api/journal'
 import type { DevkubeLine, DevkubeRow } from '../../lib/devkube'
 import type { Flight } from '../live-spots'
@@ -45,6 +46,8 @@ import type {
   TaskCard,
   TaskRow,
 } from '../../lib/types'
+
+export { KIT_CONFIG } from './setting-fixtures'
 
 const LONG = 'Gate env -S arguments across the whole hook chain and report every split the gate cannot read back'
 
@@ -261,25 +264,11 @@ export const DEMO_ATTACHMENTS: Attachment[] = [
   { kind: 'doc', url: '', name: 'report.md', local: true },
 ]
 
-const shot = (caption: string, fill: string, width: number): Attachment => {
-  const height = width < 600 ? width * 2 : width / 2
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="${fill}"/><text x="24" y="48" font-size="32" fill="#fff">${caption} · ${width}</text></svg>`
-  return {
-    kind: 'image',
-    url: 'data:image/svg+xml,' + encodeURIComponent(svg),
-    name: `${caption} · issues-${width}.svg`,
-    caption,
-    view: 'issues',
-    width,
-    row: 1,
-  }
-}
-
 // One view's shots at two widths.
 export const DEMO_SHOTS: Attachment[] = [1280, 390].flatMap(width => [
-  shot('Before', '#5a5f73', width),
-  shot('Variant A', '#3d4a8f', width),
-  shot('Variant B', '#3f6b4a', width),
+  demoShot('issues', width, 'Before', '#5a5f73'),
+  demoShot('issues', width, 'Variant A', '#3d4a8f'),
+  demoShot('issues', width, 'Variant B', '#3f6b4a'),
 ])
 
 const PATCH = [
@@ -316,27 +305,6 @@ export const DEMO_DIFF: Diff = {
   untracked: [],
   patch: PATCH,
 }
-
-export const KIT_CONFIG: ConfigView = {
-  file: '/w/patrol/config.yml',
-  routes: [
-    { sessions: 'planner, chat', profile: 'work', dir: '' },
-    { sessions: 'item:*', profile: 'worker', dir: '~/.claude-seconder' },
-  ],
-  sections: [
-    {
-      name: 'kube',
-      rows: [
-        { key: 'contexts.stage', value: 'stage-ctx', set: true, builtin: 'kind-patrol' },
-        { key: 'timeout', value: '30s', set: false },
-      ],
-    },
-    { name: 'network', rows: [{ key: 'hosts', value: '[]', set: false }] },
-  ],
-}
-
-// Nothing set in the file: the `set` view shows its empty state.
-export const KIT_CONFIG_EMPTY: ConfigView = { ...KIT_CONFIG, routes: [], sections: [] }
 
 // A command with the directory it runs from, long enough to wrap.
 export const DEMO_COMMAND = {

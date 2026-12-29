@@ -11,12 +11,10 @@ import {
   asCall,
   backToPin,
   Cmd,
-  CONFIG_ROUTE,
   CRITTERS_ROUTE,
   DeskButton,
   DeskFeedPane,
   DeskGroups,
-  GROUP_ICON,
   DeskPane,
   DeskRecord,
   DeskShell,
@@ -31,7 +29,6 @@ import {
   goBack,
   goHash,
   href,
-  isConfigPage,
   isSettingsPage,
   listPage,
   members,
@@ -40,6 +37,7 @@ import {
   openFromPin,
   openSession,
   pageRoute,
+  plural,
   pinOrigin,
   PLANS_ROUTE,
   plansMeta,
@@ -87,15 +85,16 @@ import {
   PinsSkeleton,
   runsByMember,
   seenSeqs,
+  settingGroups,
   settingItems,
-  settingSections,
   Timeline,
   turnedOff,
   UNPIN,
+  WAITS,
 } from '../../sdk/patrol'
 import { useLinks } from './activity'
 import { noticeActs, noticesOf } from './alerts'
-import { setCount, useConfig, useConfigMode } from './config'
+import { useConfig, useConfigMode } from './config'
 import {
   causesOf,
   firstPick,
@@ -108,6 +107,7 @@ import {
   patrolViews,
   SECTIONS,
   sectionTitle,
+  waitingKeys,
   withRuntime,
   type DeskSection,
   type Half,
@@ -166,7 +166,6 @@ function featureOfRow(b: Board, r: PatrolItem, cause?: Cause): FeatureRow | unde
 const PINS_ROW = 'section:pins'
 const INSTRUCTIONS_ROW = 'section:instructions'
 const SETTINGS_ROW = 'section:settings'
-const CONFIG_ROW = 'section:config'
 const CAPTURES_ROW = 'runtime:captures'
 
 // The record's pin `id`, else the first one, takes the focus unless a pin, a menu or a field has it.
@@ -239,6 +238,7 @@ function useWidened(desk: PatrolRows, keys: boolean, q: string, rows: Record<Wid
     const now = (stood.current ??= { of: wide, held: false, q })
     const found = now.q !== q && (wide !== 'garage' || !!q)
     if ((now.held && desk.hot) || found) return leave(false)
+    // oxlint-disable-next-line react/immutability -- now is the ref's own value, written in an effect event
     now.held = !desk.hot
   })
   useEffect(() => settle(), [wide, at?.on, at?.empty, desk.hot, q])
@@ -349,17 +349,11 @@ function useCauseFocus(desk: PatrolRows, on: boolean, causes: Cause[]) {
 const COLUMNS_OF: Partial<Record<DeskSection, string[]>> = {
   critters: CRITTERS_ROUTE,
   settings: SETTINGS_ROUTE,
-  config: CONFIG_ROUTE,
   plans: PLANS_ROUTE,
 }
 
-// The row a page address picks: Settings' or Config's own.
-function rowOfPage(route: string[]) {
-  if (isSettingsPage(route)) return SETTINGS_ROW
-  return isConfigPage(route) ? CONFIG_ROW : undefined
-}
-
-const setIn = (c: ConfigView | null) => c && c.sections.reduce((n, s) => n + setCount(s), 0)
+// The row a page address picks.
+const rowOfPage = (route: string[]) => (isSettingsPage(route) ? SETTINGS_ROW : undefined)
 
 // `keyed`: the button shows the act's key in the icon's place.
 function headButton(a: RowAct, solid: boolean, keyed?: boolean): ReactNode {
@@ -443,8 +437,6 @@ function pressDrawn(letter: string): boolean {
   return true
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-
 // What a section holds; the pins' Place and Fold as their menu rows name them now. A `wide` one names each kind of
 // instruction that waits.
 function SectionMeta({
@@ -463,19 +455,18 @@ function SectionMeta({
   wide: boolean
 }) {
   if (section === 'plans') return plans && <Meta items={plansMeta(plans, true)} />
-  if (section === 'config') {
-    if (!config) return null
-    const set = setIn(config)
-    const file = (
-      <span key="file" title={config.file}>
-        {config.file.split('/').at(-1)}
-      </span>
-    )
-    return <Meta items={[file, plural(config.sections.length, 'feature'), !!set && `${set} set`]} />
-  }
   if (section === 'settings') {
     const off = turnedOff(b)
-    return <Meta items={[plural(settingSections(b).length, 'section'), off > 0 && `${off} off`]} />
+    const wait = waitingKeys(config)
+    return (
+      <Meta
+        items={[
+          config && plural(settingGroups(config).length, 'feature'),
+          wait > 0 && `${wait} ${WAITS}`,
+          off > 0 && `${off} off`,
+        ]}
+      />
+    )
   }
   if (section === 'pins') {
     const pins = b.pins ? plural(pinsOf(b.pins).length, 'pin') : 'loading'
@@ -540,8 +531,7 @@ type PatrolDeskProps = {
   heroActs: ActList
   critters: ReactNode // the Critters page's list or gallery, which a feature does not import
   plans: ReactNode // the Plans page's list, as `critters`
-  settings?: ReactNode // the sections of Settings, as `critters`
-  config?: ReactNode // the groups of Config, as `critters`
+  settings?: ReactNode // the features of Settings, as `critters`
   feature?: (name: string, wide: boolean) => ReactNode // a feature's first column, as `critters`
   list?: (page: ListPage, desk: ListDesk) => ReactNode // a list of the activity view, as `critters`
   keys?: boolean
@@ -552,7 +542,7 @@ type PatrolDeskProps = {
 // events, or the picked page whole, on the right. `keys` off keeps the UI kit's desks silent.
 export function PatrolDesk(props: PatrolDeskProps) {
   const { q, setQ, heroActs, critters, plans: planList, settings: settingList, keys = true, pick } = props
-  const { feature: featureBody, list, config: configList } = props
+  const { feature: featureBody, list } = props
   const b = useLoadedBoard()
   const links = useLinks()
   const { plans } = usePlans()
@@ -563,7 +553,7 @@ export function PatrolDesk(props: PatrolDeskProps) {
   const [pinAt, setPinAt] = useState<number>() // the widget with the focus, or whose menu has it
   const [news, setNews] = useState(0) // presses of New instruction
   const [storedView, setCrittersView] = usePersistent<CrittersView>(CRITTERS_VIEW, 'list')
-  const base = patrolViews(b, links, q, { plans, set: setIn(config) })
+  const base = patrolViews(b, links, q, { plans, config })
   const [half, setHalf] = useDeskKept<Half>(PATROL_DESK, 'half', 'features', keys)
   const [mode, setMode] = usePersistent<'cards' | 'scheme'>('features:mode', 'cards')
   const desk = useDesk<PatrolItem, PatrolView>({
@@ -582,7 +572,6 @@ export function PatrolDesk(props: PatrolDeskProps) {
     leads: [
       { row: 'section:critters', route: CRITTERS_ROUTE },
       { row: SETTINGS_ROW, route: SETTINGS_ROUTE },
-      { row: CONFIG_ROW, route: CONFIG_ROUTE },
       { row: 'section:plans', route: PLANS_ROUTE },
       ...(b.features ?? []).map(f => ({ row: 'feature:' + f.name, route: ['patrol', 'feature', f.name] })),
     ],
@@ -779,16 +768,6 @@ export function PatrolDesk(props: PatrolDeskProps) {
       setAsking(causeRow(key))
     },
   }
-  // Start takes the focus, so Enter starts the chat with the default picks.
-  useEffect(() => {
-    if (!askOpen) return
-    const frame = requestAnimationFrame(() =>
-      [...document.querySelectorAll<HTMLElement>('[role="menu"] button')]
-        .find(x => x.textContent.startsWith('Start'))
-        ?.focus({ preventScroll: true }),
-    )
-    return () => cancelAnimationFrame(frame)
-  }, [askOpen])
 
   const letterOf = (a: Act) => {
     if (a.id === 'ask') return 'a'
@@ -816,8 +795,8 @@ export function PatrolDesk(props: PatrolDeskProps) {
   const sectionAct = (of: DeskSection): RowAct | undefined => {
     if (of === 'instructions')
       return { label: 'New instruction', letter: 'n', icon: <Plus className={i} />, onSelect: newInstruction }
-    if (of === 'config') {
-      const [label, Icon] = onlySet ? ['All values', List] : ['Set in file', FileCheck]
+    if (of === 'settings') {
+      const [label, Icon] = onlySet ? ['All settings', List] : ['Set only', FileCheck]
       return { label, letter: 'g', icon: <Icon className={i} />, onSelect: flipConfig }
     }
     if (of !== 'critters') return undefined
@@ -901,8 +880,7 @@ export function PatrolDesk(props: PatrolDeskProps) {
       pins: 'widgets',
       instructions: 'instructions',
       critters: 'critters',
-      settings: 'sections',
-      config: 'groups',
+      settings: 'features',
       plans: 'plans',
     }[section]
   const columnsOf = (name: string) => ({ label: name, run: () => goHash(featureHref(name)) })
@@ -947,7 +925,6 @@ export function PatrolDesk(props: PatrolDeskProps) {
     if (of === 'critters') return critters
     if (of === 'plans') return planList
     if (of === 'settings') return settingList
-    if (of === 'config') return configList
     if (of === 'instructions') return <LazyInstructions desk={{ news, wide: wide === 'instructions' }} />
     if (!b.pins) return <PinsSkeleton />
     const onFocusPin = (id?: number) => {
@@ -1148,11 +1125,6 @@ export function PatrolDesk(props: PatrolDeskProps) {
             q={q}
             {...desk.picking}
             idOf={id => (desk.view === 'engine' && id !== firstDrawn ? undefined : groupId(id))}
-            mark={r =>
-              r.key === 'section:plans' && plans ? (
-                <GROUP_ICON.open aria-hidden className="size-3.5 flex-none text-faint" />
-              ) : undefined
-            }
             rightOf={g => {
               if (g.id === firstFeatures) return <DeskButton keys="g" label="scheme" onPress={flipScheme} />
               const holds = g.rows.some(r => r.key === desk.cur?.key)
@@ -1208,7 +1180,7 @@ export function PatrolDesk(props: PatrolDeskProps) {
         ...(widens || inPlace ? [{ code: 'KeyO', once: true, run: full }] : []),
         ...(section === 'instructions' ? [{ code: 'KeyN', once: true, run: newInstruction }] : []),
         ...(section === 'critters' ? [{ code: 'KeyG', once: true, run: flipCritters }] : []),
-        ...(section === 'config' ? [{ code: 'KeyG', once: true, run: flipConfig }] : []),
+        ...(section === 'settings' ? [{ code: 'KeyG', once: true, run: flipConfig }] : []),
         ...(onFeatures ? [{ code: 'KeyG', once: true, run: flipScheme }] : []),
         ...(onFeature ? [{ code: 'KeyP', once: true, run: pressP }] : []),
         { code: 'ArrowUp', shift: true, run: () => move('Move up') },
@@ -1226,7 +1198,7 @@ export function PatrolDesk(props: PatrolDeskProps) {
         pins.length > 1 && !!pin && { keys: '⇧↑↓', label: 'order' },
         section === 'instructions' && { keys: 'n', label: 'new', onPress: newInstruction },
         section === 'critters' && { keys: 'g', label: gallery ? 'list view' : 'gallery', onPress: flipCritters },
-        section === 'config' && { keys: 'g', label: onlySet ? 'all values' : 'set in file', onPress: flipConfig },
+        section === 'settings' && { keys: 'g', label: onlySet ? 'all' : 'set only', onPress: flipConfig },
         !!byLetter('a') && { keys: 'a', label: 'ask', onPress: pressAsk },
         // On another row `o` stands in the picked group's head alone: the line has no room for it at 1280.
         ((!!section && !!widens) || garageWide || inPlace) && {

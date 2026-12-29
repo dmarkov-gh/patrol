@@ -511,6 +511,7 @@ export function Hero({
           label: 'New issue',
           icon: <Plus className="size-3.5" />,
           onSelect: () => onForm('issue'),
+          opens: !panel,
           button: panel ? (
             <button
               type="button"

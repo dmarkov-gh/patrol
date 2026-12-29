@@ -278,19 +278,19 @@ func (d desk) CommentIssue(ctx context.Context, id int64, text string, images, d
 	return cid, err
 }
 
-// dueItemAsk is the oldest open ask of the issue to the user; a check is its agent's and no ask.
+// dueItemAsk is the oldest open ask of the issue shown to the user; a check is its agent's and no ask.
 func (p *Patrol) dueItemAsk(ctx context.Context, item int64) (tracker.StepAsk, bool, error) {
-	asks, err := p.openStepAsks(ctx, item)
+	asks, err := p.areaRuns().OpenAsksOfItem(ctx, item)
 	if err != nil {
 		return tracker.StepAsk{}, false, err
 	}
 
-	k := slices.IndexFunc(asks, func(a tracker.StepAsk) bool { return a.Agent == "" })
+	k := slices.IndexFunc(asks, func(a area.StoredAsk) bool { return !a.Held })
 	if k < 0 {
 		return tracker.StepAsk{}, false, nil
 	}
 
-	return asks[k], true, nil
+	return tracker.StepAsk{ID: asks[k].ID, Bind: asks[k].Bind}, true, nil
 }
 
 // replyOption is the waiting ask and the key of its reply option; 0 when no ask waits or it has none.

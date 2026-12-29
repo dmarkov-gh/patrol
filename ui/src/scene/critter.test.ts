@@ -384,7 +384,6 @@ describe('Critter', () => {
       const looks = ['off', '1', '2', '3'].map(name => draw(name, head).querySelector('svg')?.innerHTML)
       expect(new Set(looks).size, String(head)).toBe(4)
     }
-    expect(draw('trial', true).innerHTML).toBe(draw('off', true).innerHTML)
     expect(['off', '1', '2', '3'].map(name => !!draw(name).querySelector('.cloak'))).toEqual([false, true, true, true])
     expect(['1', '2', '3'].map(name => !!draw(name).querySelector('.aura'))).toEqual([false, false, true])
     for (const [moment, sel] of [

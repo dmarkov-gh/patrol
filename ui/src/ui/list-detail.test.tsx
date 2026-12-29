@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { holdFocus } from '../app/focus-hold'
 import { LayoutContext, PanelContext } from '../lib/route'
 import { updateTrail } from '../lib/update-trail'
 import { freezeTrailClock } from '../test-clock'
@@ -231,20 +232,28 @@ describe('ListDetail in a desk', () => {
     expect(document.activeElement).toBe(at('row-1'))
   })
 
-  it('keeps the focus for the rows of a list that was empty meanwhile, unless it went elsewhere', () => {
-    const { rerender } = render(inDesk())
+  it.each([
+    ['', () => () => {}],
+    [', a box holding it', holdFocus],
+  ])('keeps the focus for the rows of a list that was empty meanwhile%s, unless it went elsewhere', async (_, hold) => {
+    const release = hold()
+    const boxed = (ids: string[]) => <div data-desk-detail>{inDesk(ids)}</div>
+    const settled = () => act(() => new Promise<unknown>(done => setTimeout(() => requestAnimationFrame(done))))
+    const { container, rerender } = render(boxed(['row-1', 'row-2', 'row-3']))
     act(() => at('row-2').focus())
-    rerender(inDesk([]))
-    expect(document.activeElement).toBe(document.body)
-    rerender(inDesk(['row-7', 'row-8']))
+    rerender(boxed([]))
+    await settled()
+    expect(document.activeElement).toBe(hold === holdFocus ? container.firstChild : document.body)
+    rerender(boxed(['row-7', 'row-8']))
     expect(document.activeElement).toBe(at('row-8'))
-    rerender(inDesk([]))
+    rerender(boxed([]))
     const other = document.body.appendChild(document.createElement('button'))
     act(() => other.focus())
     act(() => other.blur())
     other.remove()
-    rerender(inDesk(['row-9']))
+    rerender(boxed(['row-9']))
     expect(document.activeElement).toBe(document.body)
+    release()
   })
 })
 

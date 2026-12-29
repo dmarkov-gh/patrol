@@ -57,7 +57,7 @@ export function WorkerCritter({ worker, repo, size }: { worker?: Sessions[number
 }
 
 // The more-menu of a worktree line, the same in the panel and the wide view.
-export function worktreeMenu(r: Repo, taskKey: string, detail: TaskDetail | null): Acts['menu'] {
+function worktreeMenu(r: Repo, taskKey: string, detail: TaskDetail | null): Acts['menu'] {
   const args = { task: taskKey, repo: r.dir ?? '', branch: r.branch ?? '' }
   const listed = detail?.trees.some(x => x.dir === r.dir && x.branch === r.branch)
   return [

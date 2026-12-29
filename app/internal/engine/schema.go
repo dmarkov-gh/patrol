@@ -20,6 +20,8 @@ const (
 	jItems    = "items"
 	jRequired = "required"
 	jProps    = "properties"
+	jPattern  = "pattern"
+	jDesc     = "description"
 
 	keyResult   = "result"
 	keyReport   = "report"
@@ -57,6 +59,7 @@ const (
 	keyGot      = "got"
 	keyVerdict  = "verdict"
 	keyText     = "text"
+	keyBy       = "by"
 	keyName     = "name"
 	keyCovers   = "covers"
 	keyBind     = "bind"
@@ -86,7 +89,9 @@ func object(required []string, props obj) obj {
 }
 
 func fixes() obj {
-	return obj{jType: jArray, jItems: object([]string{keyPath, keyChange}, obj{keyPath: str(), keyChange: str()})}
+	file := obj{jType: jString, jPattern: contract.PathPattern, jDesc: contract.PathDescription}
+
+	return obj{jType: jArray, jItems: object([]string{keyPath, keyChange}, obj{keyPath: file, keyChange: str()})}
 }
 
 // stepAsks is the checks and actions of the user, each bound to a step of an issue's flow; delay is a Go duration, `on`
@@ -111,16 +116,26 @@ func parts(extra obj) obj {
 	return obj{jType: jArray, jItems: object([]string{keyTitle, keyBody, keyDeps}, props)}
 }
 
+// doneLines are a groom's done_when lines, each with how it is checked.
+func doneLines() obj {
+	return obj{jType: jArray, jItems: object([]string{keyText, keyBy}, obj{
+		keyText: str(), keyBy: obj{jEnum: []string{tracker.ByTest, tracker.ByPage, tracker.ByCode}}, "test": str(),
+		"route": obj{jType: jString, jPattern: "^#/"}, "state": str(),
+		"layout": obj{jEnum: []string{tracker.LayoutLookout, tracker.LayoutBridge}},
+		"steps":  str(), "see": str(), "new": obj{jType: jBoolean},
+	})}
+}
+
 // groomSchema is the lead's card of an issue.
 func groomSchema() obj {
 	return object([]string{keyCause, keyFix, keyDoneWhen, keySize}, obj{
-		keyCause: str(), keyFix: fixes(), keyDoneWhen: strs(),
+		keyCause: str(), keyFix: fixes(), keyDoneWhen: doneLines(),
 		keySize:    obj{jEnum: []string{tracker.SizeS, tracker.SizeM, tracker.SizeL}},
 		"ui_major": obj{jType: jBoolean}, "mockup_only": obj{jType: jBoolean}, "redraw": obj{jType: jBoolean}, "asks": strs(),
 		keyStepAsks: stepAsks(), "title": str(), "staffing": staffing(),
 		"signatures": strs(), "tests": obj{jType: jArray, jItems: object([]string{keyName, keyCovers},
 			obj{keyName: str(), keyCovers: str()})},
-		"not_doing": strs(),
+		"not_doing": strs(), "caused_by": str(), "missed_by": obj{jEnum: tracker.Misses()},
 	})
 }
 
@@ -159,7 +174,7 @@ func fields(step string) obj {
 	case tracker.StepGroom:
 		return obj{keyInto: obj{jType: jInteger}, keyDeps: ids(), keyVerified: ids(), keyApprove: approvals(),
 			keyParts: parts(obj{keyGroom: groomSchema()}), keyGroom: groomSchema(), keyBlocks: ids(), "issues": asides(),
-			keyUnsure: obj{jType: jBoolean}}
+			keyUnsure: obj{jType: jBoolean}, "expect": contract.ExpectSchema()}
 	case tracker.StepPlan:
 		return obj{keyPlan: contract.PlanSchema()}
 	case tracker.StepCode:
@@ -229,6 +244,10 @@ func Schema(kind tracker.Kind, step string, targets []string) string {
 		props[keyStepAsks] = stepAsks()
 	}
 
+	if kind == tracker.KindIssue && step == tracker.StepCode {
+		props["page_checks"] = contract.PageChecksSchema()
+	}
+
 	if step == tracker.StepGroom || step == tracker.StepPlan || step == tracker.StepCode {
 		props[keyHandoff] = contract.HandoffSchema()
 	}
@@ -265,7 +284,7 @@ func TriagedSchema(levels, targets []string) map[string]any {
 
 // approvals are a step's approvals to add, each BIND:BY.
 func approvals() obj {
-	return obj{jType: jArray, jItems: obj{jType: jString, "pattern": "^(after:groom|before:[a-z]+):[a-z-]+$"}}
+	return obj{jType: jArray, jItems: obj{jType: jString, jPattern: "^(after:groom|before:[a-z]+):[a-z-]+$"}}
 }
 
 // LeveledSchema is a triage run's levels for the groomed issues.

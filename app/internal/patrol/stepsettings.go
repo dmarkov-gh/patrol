@@ -1,9 +1,21 @@
 package patrol
 
 import (
+	"patrol/internal/gate"
+	"patrol/internal/issueflow"
 	"patrol/internal/roles"
 	"patrol/internal/session"
 )
+
+// laneRules gives c the gate's rules; without them the runner refuses.
+func (p *Patrol) laneRules(c *issueflow.Config) {
+	g := &gate.Config{}
+	if p.gate != nil {
+		g.Protected = p.gate.Protected
+	}
+
+	c.LaneHeld, c.UnlistedCalls = g.LaneHeld, gate.UnlistedCalls
+}
 
 // stepSettings is the settings of a step of role on item: a part's worker settings path when worker.
 func (p *Patrol) stepSettings(worker bool) func(role string, item int64) (string, error) {

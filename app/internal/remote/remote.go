@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"patrol/internal/journal"
+	"patrol/internal/textcut"
 )
 
 // The journal kinds of the remote feature.
@@ -138,12 +139,13 @@ func ServeRefusal(host string) Refuse {
 
 // RefusedEvent is the event of r refused for reason, naming its Host, Origin and X-Forwarded-* and Tailscale-* headers.
 func RefusedEvent(r *http.Request, reason string) *journal.Event {
-	host := cut(r.Host)
+	host := textcut.Cut(r.Host, maxValue)
 
 	return &journal.Event{
 		Kind: KindRefused, Actor: "patrol", Text: fmt.Sprintf("refused a tailnet request for %s: %s", host, reason),
 		Payload: journal.JSON(map[string]any{
-			"host": host, "origin": cut(r.Header.Get("Origin")), "path": cut(r.URL.Path), keyReason: reason,
+			"host": host, "origin": textcut.Cut(r.Header.Get("Origin"), maxValue),
+			"path": textcut.Cut(r.URL.Path, maxValue), keyReason: reason,
 			"headers": serveHeaders(r.Header),
 		}),
 	}
@@ -179,18 +181,10 @@ func serveHeaders(h http.Header) map[string]string {
 	out := map[string]string{}
 
 	for _, k := range names[:min(len(names), maxHeaders)] {
-		out[cut(k)] = cut(strings.Join(h[k], ", "))
+		out[textcut.Cut(k, maxValue)] = textcut.Cut(strings.Join(h[k], ", "), maxValue)
 	}
 
 	return out
-}
-
-func cut(s string) string {
-	if len(s) > maxValue {
-		return s[:maxValue]
-	}
-
-	return s
 }
 
 func normal(host string) string {

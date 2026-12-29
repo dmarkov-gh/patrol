@@ -371,6 +371,9 @@ func TestPhoneMultipart(t *testing.T) {
 		t.Errorf("an upload over the cap: %d %q", w.Code, w.Body.String())
 	}
 
+	// The worst urlencoded size of an 8000-rune ask reply.
+	rig.open(t, phoneToken, phonePost{"/patrol/" + cmdDeliveryRead, url.Values{"args": {`{"ids":[4]}`}, "pad": {strings.Repeat("🦊", 8000)}}})
+
 	pad := url.Values{"args": {`{"ids":[4]}`}, "pad": {strings.Repeat("a", phoneBody)}}
 	if w := rig.unsigned(t, phoneToken, "/patrol/"+cmdDeliveryRead, pad); w.Code == http.StatusOK {
 		t.Errorf("a form over the body cap: %d", w.Code)

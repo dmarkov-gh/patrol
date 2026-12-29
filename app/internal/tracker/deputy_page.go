@@ -602,8 +602,8 @@ type LevelSpend struct {
 	Measured bool
 }
 
-// DeputySpend averages each level over the days of the last spendDays that measured it: a day of trial runs measures
-// every level, any other day the levels its runs took.
+// DeputySpend averages each level over the days of the last spendDays that measured it: those whose runs took it or a
+// higher one.
 func (s *Store) DeputySpend(ctx context.Context, now time.Time) (DeputySpend, error) {
 	out := DeputySpend{Levels: make([]LevelSpend, DeputyLevelMax)}
 	midnight := func(t time.Time, back int) time.Time {
@@ -612,13 +612,12 @@ func (s *Store) DeputySpend(ctx context.Context, now time.Time) (DeputySpend, er
 
 	type run struct {
 		level         int
-		mode          string
 		tokens, ended int64
 	}
 
 	runs, err := store.All(ctx, s.readDB(), func(r store.Scanner) (x run, err error) {
-		return x, r.Scan(&x.level, &x.mode, &x.tokens, &x.ended)
-	}, `SELECT level, mode, tokens, ended FROM deputy_verdict WHERE ended >= ?`, midnight(now, spendDays-1).Unix())
+		return x, r.Scan(&x.level, &x.tokens, &x.ended)
+	}, `SELECT level, tokens, ended FROM deputy_verdict WHERE ended >= ?`, midnight(now, spendDays-1).Unix())
 	if err != nil {
 		return out, errors.Join(errors.New("the deputy's tokens"), err)
 	}
@@ -629,10 +628,6 @@ func (s *Store) DeputySpend(ctx context.Context, now time.Time) (DeputySpend, er
 		day := midnight(time.Unix(x.ended, 0).In(now.Location()), 0)
 		if day.Equal(midnight(now, 0)) {
 			out.Today += x.tokens
-		}
-
-		if x.mode == ToldTrial {
-			x.level = DeputyLevelMax
 		}
 
 		reach[day] = max(reach[day], x.level)

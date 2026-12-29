@@ -720,6 +720,74 @@ func TestCheckRunsRefusesMissingRun(t *testing.T) {
 
 	wantNoRun(t, check(func(m []features.Module) { m[1].Jobs[0].Run = nil }), "store", "backup")
 	wantNoRun(t, check(func(m []features.Module) { m[1].Commands[0].Run = nil }), "store", "dump")
+	wantNoRun(t, check(func(m []features.Module) { m[1].Switches = []features.Switch{goodSwitch("copies")} }), "store", "copies")
+
+	noEffect := goodSwitch("advised")
+	noEffect.Advised, noEffect.IsSet = true, func(context.Context) (bool, error) { return false, nil }
+
+	wantNoRun(t, check(func(m []features.Module) { m[1].Switches = []features.Switch{noEffect} }), "store", "advised")
+}
+
+func goodSwitch(key string) features.Switch {
+	return features.Switch{Key: key, Doc: "what it does", Default: "off", Store: "patrol.db: x",
+		Values: features.Choices("usage", "state", nil, "on", "off")}
+}
+
+func TestRegistryRefusesBadSwitch(t *testing.T) {
+	t.Parallel()
+
+	man := manifestFixture(t)
+
+	for why, change := range map[string]func(s *features.Switch, l *features.SettingLink){
+		"good": func(*features.Switch, *features.SettingLink) {},
+		"good, an empty default no command sets": func(s *features.Switch, _ *features.SettingLink) {
+			s.Default, s.Values = "", append(s.Values, features.Choice{})
+		},
+		"good, open to advice":        func(s *features.Switch, _ *features.SettingLink) { s.Advised = true },
+		"advice on a dotted key":      func(s *features.Switch, _ *features.SettingLink) { s.Key, s.Advised = "a.b", true },
+		"no key":                      func(s *features.Switch, _ *features.SettingLink) { s.Key = "" },
+		"no description":              func(s *features.Switch, _ *features.SettingLink) { s.Doc = "" },
+		"no store":                    func(s *features.Switch, _ *features.SettingLink) { s.Store = "" },
+		"no values":                   func(s *features.Switch, _ *features.SettingLink) { s.Values = nil },
+		"an empty default not listed": func(s *features.Switch, _ *features.SettingLink) { s.Default = "" },
+		"a value without a command":   func(s *features.Switch, _ *features.SettingLink) { s.Values[0].Command = "" },
+		"another module's key":        func(s *features.Switch, _ *features.SettingLink) { s.Key = "taken" },
+		"the key of patrol's switch":  func(s *features.Switch, _ *features.SettingLink) { s.Key = features.SwitchEnable },
+		"a link with a switch's key":  func(_ *features.Switch, l *features.SettingLink) { l.Key = "taken" },
+		"a link without description":  func(_ *features.Switch, l *features.SettingLink) { l.Doc = "" },
+		"a link without target":       func(_ *features.Switch, l *features.SettingLink) { l.To = "" },
+	} {
+		mods, order := fixture()
+		s, l := goodSwitch("own"), features.SettingLink{Key: "rules", Doc: "the rules", To: "#/disk"}
+
+		change(&s, &l)
+
+		mods[0].Switches, mods[0].Links = []features.Switch{s}, []features.SettingLink{l}
+		mods[1].Switches = []features.Switch{goodSwitch("taken")}
+
+		if _, err := features.NewRegistry(man, mods, order); errors.Is(err, features.ErrModule) == strings.HasPrefix(why, "good") {
+			t.Errorf("%q: got %v", why, err)
+		}
+	}
+
+	base := localBase(t)
+
+	for range 2 { // a refused With leaves the key free in base
+		local := localModule()
+		local.Switches = []features.Switch{goodSwitch("own"), goodSwitch("own")}
+
+		if _, err := base.With([]features.Module{local}); !errors.Is(err, features.ErrModule) {
+			t.Errorf("a local switch twice: got %v, want ErrModule", err)
+		}
+	}
+
+	local, advised := localModule(), goodSwitch("own")
+	advised.Advised = true
+	local.Switches = []features.Switch{advised}
+
+	if _, err := base.With([]features.Module{local}); !errors.Is(err, features.ErrModule) || !strings.Contains(err.Error(), "local") {
+		t.Errorf("a local switch open to advice: got %v, want ErrModule", err)
+	}
 }
 
 func TestRegistrySubscriptionChecks(t *testing.T) {

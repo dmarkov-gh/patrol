@@ -835,6 +835,26 @@ var openWrites = map[string]struct {
 		},
 		check: func(c *ItemView) bool { return len(c.Asks) == 1 && c.Asks[0].Answered != 0 },
 	},
+	"released ask": {
+		setup: func(t *testing.T, s *Store, id int64) {
+			t.Helper()
+
+			noErr(t, s.change(t.Context(), func(tx *txn) error {
+				_, err := bus.Insert(t.Context(), tx.Tx, &bus.Row{At: 1, Channel: bus.ChannelNote, Recipient: AuthorUser,
+					Sender: RoleSteward, Transport: bus.TransportDelivered, Kind: bus.KindAction, Item: id, Expects: bus.ExpectsAnswer,
+					Blocks: bus.TextBlocks("run it"), Payload: `{"bind":"before:review"}`, NotBefore: bus.Unbound})
+
+				return err
+			}))
+		},
+		write: func(t *testing.T, s *Store, id int64) {
+			t.Helper()
+
+			_, err := bus.ReleaseBound(t.Context(), s.db, id, "before:review", 1)
+			noErr(t, err)
+		},
+		check: func(c *ItemView) bool { return len(c.Actions) == 1 && !c.Actions[0].Held },
+	},
 	"new doc": {
 		write: func(t *testing.T, s *Store, id int64) {
 			t.Helper()

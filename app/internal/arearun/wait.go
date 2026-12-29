@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"patrol/internal/area"
 	"patrol/internal/bus"
+	"patrol/internal/textcut"
 	"patrol/internal/web"
 )
 
@@ -151,7 +151,8 @@ func (q *queue) rows() []web.QueueRow {
 
 	add := func(kind string, msgs []area.Message) {
 		for i := range msgs {
-			rows = append(rows, web.QueueRow{Kind: kind, ID: msgs[i].ID, Author: msgs[i].Author, Text: firstLine(msgs[i].Body),
+			text := textcut.Fit(textcut.FirstLine(msgs[i].Body), queueTextMax)
+			rows = append(rows, web.QueueRow{Kind: kind, ID: msgs[i].ID, Author: msgs[i].Author, Text: text,
 				At: msgs[i].At, Anchor: "message-" + strconv.FormatInt(msgs[i].ID, 10)})
 		}
 	}
@@ -167,15 +168,4 @@ func (q *queue) rows() []web.QueueRow {
 	add(area.KindMessage, q.hunts)
 
 	return rows
-}
-
-// firstLine is the first line of s, cut to queueTextMax runes.
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-
-	if r := []rune(line); len(r) > queueTextMax {
-		return string(r[:queueTextMax-1]) + "…"
-	}
-
-	return line
 }

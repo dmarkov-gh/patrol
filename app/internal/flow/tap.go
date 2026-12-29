@@ -40,10 +40,13 @@ const (
 	ReasonRemoved   = "removed"
 	ReasonUnasked   = "unasked"
 	ReasonPlain     = "plain"
+	ReasonDropped   = "dropped"
 	ReasonAccepted  = "accepted"
 	ReasonReload    = "reload"
+	ReasonFeatureOn = "feature-on"
 
 	ReasonGateReplay = "gate-replay"
+	ReasonDefaults   = "defaults"
 )
 
 const (
@@ -78,8 +81,7 @@ func gateReplayReason(in *Input) (Reason, bool) {
 	return Reason{Kind: ReasonGateReplay, Items: gateReplayItems(g)}, true
 }
 
-// gateReplayItems are the replay's lines: the error, else both lists capped, then the counts, the builds and the tree,
-// so an approval covers only the tree it judged.
+// gateReplayItems are the replay's lines: the error, else both lists capped, then the counts, the builds and the tree.
 func gateReplayItems(g *tracker.GateReplay) []string {
 	var out []string
 
@@ -115,6 +117,27 @@ func gateReplayItems(g *tracker.GateReplay) []string {
 
 	return append(out, fmt.Sprintf("%d recent calls judged, %d skipped (redacted, not Bash or without session facts)", g.Judged, g.Skipped),
 		fmt.Sprintf("the worktree's build against the running build %s, tree %s", cmp.Or(g.Commit, "of unknown commit"), g.Tree))
+}
+
+// defaultsReason holds a change whose build shows another value in effect for a key, or could not be compared.
+func defaultsReason(in *Input) (Reason, bool) {
+	g := in.GateReplay
+	if g == nil || !ReplayNeeded(in) || len(g.Defaults) == 0 && g.DefaultsError == "" {
+		return Reason{}, false
+	}
+
+	var out []string
+
+	if g.DefaultsError != "" {
+		out = append(out, fmt.Sprintf("the values were not compared: %s, tree %s", g.DefaultsError, g.Tree))
+	}
+
+	for i := range g.Defaults {
+		d := &g.Defaults[i]
+		out = append(out, fmt.Sprintf("%#q", d.Feature+"."+d.Key+": "+cmp.Or(d.Was, "empty")+" → "+cmp.Or(d.Value, "empty")))
+	}
+
+	return Reason{Kind: ReasonDefaults, Items: out}, true
 }
 
 // Reason is one cause of a tap; Items are the paths, lines or removed features it lists.
@@ -155,6 +178,14 @@ func TapReasons(in *Input) []Reason {
 		out = append(out, Reason{Kind: ReasonPlain, Items: in.Plain})
 	}
 
+	if len(in.Dropped) > 0 {
+		out = append(out, Reason{Kind: ReasonDropped, Items: in.Dropped})
+	}
+
+	if len(in.StartsOn) > 0 {
+		out = append(out, Reason{Kind: ReasonFeatureOn, Items: in.StartsOn})
+	}
+
 	if in.Item.Shape.Design == tracker.DesignMockup {
 		out = append(out, Reason{Kind: ReasonMockup})
 	}
@@ -183,6 +214,10 @@ func TapReasons(in *Input) []Reason {
 	}
 
 	if r, ok := gateReplayReason(in); ok {
+		out = append(out, r)
+	}
+
+	if r, ok := defaultsReason(in); ok {
 		out = append(out, r)
 	}
 

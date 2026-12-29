@@ -555,7 +555,7 @@ func TestFeatureCrewDeclared(t *testing.T) {
 
 	for name, want := range map[string][]string{
 		"kind": {"tester"}, "app": {"architect", "coder", "designer", "lead", "reviewer"},
-		"docker": nil, "errors": nil, "store": {"lead", "reviewer"},
+		"docker": nil, "errors": nil, "store": {"architect", "lead", "reviewer"},
 	} {
 		if r := crews[name]; r.Lead != "" || !slices.Equal(slices.Sorted(slices.Values(r.Team)), want) {
 			t.Errorf("%s crew %q %v, want no lead and %v", name, r.Lead, r.Team, want)

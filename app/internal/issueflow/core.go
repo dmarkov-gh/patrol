@@ -67,6 +67,7 @@ func (r *Runner) storeDecision(ctx context.Context, i *tracker.Item, f *flow.Fin
 }
 
 func (r *Runner) storeSkipped(ctx context.Context, i *tracker.Item, reason string) {
+	delete(r.parked, i.ID)
 	r.StoreSkipped(ctx, i, reason)
 }
 
@@ -109,7 +110,11 @@ func (r *Runner) handOver(ctx context.Context, id int64, reason, hint string) {
 // unstick, unflag and forget also drop the issue's land delay, which the engine does not hold.
 func (r *Runner) unstick(ctx context.Context, id int64) { r.Unstick(ctx, id); r.land.ClearDelay(id) }
 func (r *Runner) unflag(ctx context.Context, id int64)  { r.Unflag(ctx, id); r.land.ClearDelay(id) }
-func (r *Runner) forget(ctx context.Context, id int64)  { r.Forget(ctx, id); r.land.ClearDelay(id) }
+func (r *Runner) forget(ctx context.Context, id int64) {
+	delete(r.parked, id)
+	r.Forget(ctx, id)
+	r.land.ClearDelay(id)
+}
 
 func (r *Runner) restoreNotices(ctx context.Context) { r.RestoreNotices(ctx) }
 

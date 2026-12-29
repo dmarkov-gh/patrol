@@ -148,12 +148,13 @@ func TestMCPArgsInBrowserDir(t *testing.T) {
 
 	dir := "/work/it's a dir/shots"
 
-	args, err := LaunchMCP(t.TempDir(), &LaunchSpec{Browser: "step-1", BrowserDir: dir})
+	args, err := LaunchMCP("/srv/patrol", &LaunchSpec{Browser: "step-1", BrowserDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if got, want := script(args), `cd '/work/it'\''s a dir/shots' && exec cmux browser repl mcp --session step-1`; got != want {
+	want := `cd '/work/it'\''s a dir/shots' && exec '/srv/patrol/bin/patrol' cmux mcp --session step-1`
+	if got := script(args); got != want {
 		t.Errorf("script %q, want %q", got, want)
 	}
 
@@ -859,7 +860,7 @@ func TestOpenAgentChatLaunch(t *testing.T) {
 
 	line := launchLine(t, openedAgentChat(t, ""), "chat-agent-renovator")
 
-	for _, off := range []string{"'--chrome'", "'--resume'", "cmux browser repl"} {
+	for _, off := range []string{"'--chrome'", "'--resume'", "cmux mcp"} {
 		if strings.Contains(line, off) {
 			t.Errorf("a first open launches with %s:\n%s", off, line)
 		}
@@ -884,7 +885,7 @@ func TestOpenAgentChatBrowser(t *testing.T) {
 	f := openedAgentChat(t, "/work/team/renovator/runs/chat-7")
 	line := launchLine(t, f, "chat-agent-renovator")
 
-	if !strings.Contains(line, `cd '\''/work/team/renovator/runs/chat-7'\''`) || !strings.Contains(line, "exec cmux browser repl mcp") {
+	if !strings.Contains(line, `cd '\''/work/team/renovator/runs/chat-7'\''`) || !strings.Contains(line, "cmux mcp --session") {
 		t.Errorf("the browser server does not start in the run dir:\n%s", line)
 	}
 

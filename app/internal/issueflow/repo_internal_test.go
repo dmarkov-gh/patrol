@@ -524,23 +524,25 @@ func TestCodeStepRecordsFilesOutsideThePlan(t *testing.T) {
 	r, _, _ := newRunner(t)
 	id := takeLane(t, r)
 
-	commitLane(t, r, id, "a.txt", "b.txt")
-
-	if end := endCode(t, r, id, tracker.KindIssue); len(end.Output.Findings) != 0 {
-		t.Fatalf("no plan, no groom files: %+v", end.Output.Findings)
+	ordinary := make([]string, 10)
+	for k := range ordinary {
+		ordinary[k] = fmt.Sprintf("f%d.txt", k)
 	}
+
+	blocked := []string{"CLAUDE.md", "scripts/g.sh"}
+	changed := slices.Sorted(slices.Values(slices.Concat(ordinary, blocked, []string{"a.txt"})))
 
 	endPlan(t, r, id, "a.txt")
+	commitLane(t, r, id, changed...)
 
 	end := endCode(t, r, id, tracker.KindIssue)
-	if got := contract.PlanOnly(end.Output.Findings); !slices.Equal(got, []string{"b.txt"}) {
-		t.Fatalf("outside %v, findings %+v", got, end.Output.Findings)
+	if got := contract.PlanOnly(end.Output.Findings); !slices.Equal(got, blocked) ||
+		!slices.Equal(end.Output.Granted, ordinary) || !slices.Equal(end.Output.Changed, changed) {
+		t.Fatalf("outside %v granted %v changed %v", got, end.Output.Granted, end.Output.Changed)
 	}
 
-	endPlan(t, r, id, "b.txt")
-
-	if end = endCode(t, r, id, tracker.KindIssue); len(end.Output.Findings) != 0 {
-		t.Fatalf("all planned: %+v", end.Output.Findings)
+	if by := end.Output.GrantedBy["f0.txt"]; by != (tracker.FileGrant{By: tracker.GrantOpen}) {
+		t.Errorf("an ordinary file granted by %+v", by)
 	}
 }
 
@@ -578,9 +580,9 @@ func TestBriefedBlockerGrantsItsFiles(t *testing.T) {
 	}})
 
 	end := endCode(t, r, id, tracker.KindIssue)
-	if got := contract.PlanOnly(end.Output.Findings); !slices.Equal(got, []string{"e.txt", "scripts/g.sh"}) ||
-		!slices.Equal(end.Output.Granted, []string{"b.txt", "c.txt", "d.txt", "f.txt"}) {
-		t.Fatalf("outside %v granted %v; want e.txt and the risky script outside", got, end.Output.Granted)
+	if got := contract.PlanOnly(end.Output.Findings); !slices.Equal(got, []string{"scripts/g.sh"}) ||
+		!slices.Equal(end.Output.Granted, []string{"b.txt", "c.txt", "d.txt", "e.txt", "f.txt"}) {
+		t.Fatalf("outside %v granted %v; want only the risky script outside", got, end.Output.Granted)
 	}
 
 	endStep(t, r, id, tracker.StepCode, tracker.RoleCoder, &end)
@@ -588,19 +590,19 @@ func TestBriefedBlockerGrantsItsFiles(t *testing.T) {
 		Findings: []contract.Finding{blocker("a.txt", "fix it")},
 	}})
 
-	if got := contract.PlanOnly(endCode(t, r, id, tracker.KindIssue).Output.Findings); !slices.Equal(got, []string{"e.txt", "scripts/g.sh"}) {
-		t.Fatalf("outside %v after a newer review, want the granted files still allowed", got)
+	if got := contract.PlanOnly(endCode(t, r, id, tracker.KindIssue).Output.Findings); !slices.Equal(got, []string{"scripts/g.sh"}) {
+		t.Fatalf("outside %v after a newer review, want the script still blocked", got)
 	}
 
 	ask, err := r.t.AskUser(t.Context(), &tracker.Ask{Item: id, Question: "ship?",
 		Options: []tracker.Option{{Key: "Rework", Label: "rework", Action: tracker.ActReply}}})
 	noErr(t, err)
-	_, err = r.t.AnswerPicked(t.Context(), ask, "Rework", "fix", []contract.Finding{should("e.txt")}, nil)
+	_, err = r.t.AnswerPicked(t.Context(), ask, "Rework", "fix", []contract.Finding{should("scripts/g.sh")}, nil)
 	noErr(t, err)
 	noErr(t, r.t.ResumeSlot(t.Context(), id))
 
-	if got := contract.PlanOnly(endCode(t, r, id, tracker.KindIssue).Output.Findings); !slices.Equal(got, []string{"scripts/g.sh"}) {
-		t.Fatalf("outside %v after a picked finding named e.txt, want only the script", got)
+	if got := contract.PlanOnly(endCode(t, r, id, tracker.KindIssue).Output.Findings); len(got) != 0 {
+		t.Fatalf("outside %v after a picked finding named the script", got)
 	}
 }
 

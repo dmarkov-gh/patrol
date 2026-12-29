@@ -99,6 +99,10 @@ func newWatchFixture(t *testing.T) *watchFixture {
 	must(err)
 	must(s.Problem(ctx, stuck, tracker.RolePatrol, "needs you: look"))
 
+	idle := file("idle", true)
+	must(s.Problem(ctx, idle, tracker.RolePatrol, "preview:\nexited"))
+	must(s.SetDecision(ctx, idle, tracker.StepCode, tracker.ReasonProblem+"preview:\nexited", time.Now().Unix()))
+
 	f := &watchFixture{k: k, question: strings.Repeat("q", 250) + " tail"}
 	f.id = file("asking", true)
 	f.ask, err = s.AskUser(ctx, &tracker.Ask{Item: f.id, Question: f.question,
@@ -150,7 +154,8 @@ func TestIssueWatchCommand(t *testing.T) {
 
 	for _, want := range []string{
 		"time ", "steward intake: on\n", "rejected accounts:\n", "work", "asks:\n", "option key=a action=land switch=false",
-		"unsettled by state:\n", "working by last step:\n", "code running: 1", "attention:\n", "needs you:\n", "needs you: look",
+		"unsettled by state:\n", "working by last step:\n", "code running: 1", "attention:\n", "stalled: preview: exited\n",
+		"needs you:\n", "needs you: look",
 		"new over 60m:\n", "unanswered comments:\n", "any news",
 	} {
 		if !strings.Contains(text, want) {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 )
 
 const (
@@ -20,9 +21,17 @@ const (
 	keyReason   = "reason"
 	keyText     = "text"
 	keyMinimum  = "minimum"
+	keyTo       = "to"
+	typeBoolean = "boolean"
 	typeInteger = "integer"
 	typeString  = "string"
 )
+
+// PathPattern is the schema pattern of a plan or fix row's path: no `*`, `?` or trailing slash.
+const PathPattern = `^[^*?]*[^*?/]$`
+
+// PathDescription says what PathPattern and the folder check ask of a row's path.
+const PathDescription = "One file, never a folder or a glob; a removed folder lists each of its files."
 
 // UnrunNoCI is the cause of an `unrun` entry that goes into the review report and files no issue.
 const UnrunNoCI = "no MR CI job runs it"
@@ -57,7 +66,7 @@ func Schema(mode Mode, targets []string) string {
 	finding := obj{
 		keyCheck: checks, "severity": enum(severities(mode)...), keyPath: str(), keyLine: obj{keyType: typeInteger},
 		keyText: str(), keyFix: str(), "confidence": obj{keyType: typeInteger, keyMinimum: 0, "maximum": maxConfidence},
-		"verified": obj{keyType: "boolean"}, keyShot: str(),
+		"verified": obj{keyType: typeBoolean}, keyShot: str(),
 	}
 	optional := []string{keyPath, keyLine, keyFix, keyShot}
 
@@ -93,7 +102,7 @@ func Schema(mode Mode, targets []string) string {
 		unrun["description"] = "Only a check no MR CI job runs belongs here, with the cause `" + UnrunNoCI + "`."
 		extra["unrun"] = unrun
 	case ModeDesign:
-		extra["rules"], extra["shots"] = strs(), strs()
+		extra["rules"], extra["shots"], extra["page_checks"] = strs(), strs(), PageChecksSchema()
 	case ModeRefute:
 	}
 
@@ -137,18 +146,34 @@ func NotesSchema() map[string]any {
 	return list(object(obj{"kind": enum("bug"), keyText: str()}))
 }
 
+// PageChecksSchema is the list of results of the card's page lines, one per line by its number.
+func PageChecksSchema() map[string]any {
+	return list(object(obj{"n": obj{keyType: typeInteger, keyMinimum: 1}, "saw": str(), "passed": obj{keyType: typeBoolean}}))
+}
+
 // HandoffSchema is the JSON schema of the optional handoff of a step's answer.
 func HandoffSchema() map[string]any {
 	return object(obj{"reads": strs(), "decisions": strs(), "state": str(), "left": strs()}, "reads", "decisions", "state", "left")
 }
 
+// ExpectSchema is the JSON schema of the optional gain an issue promises.
+func ExpectSchema() map[string]any {
+	return object(obj{"figure": str(), "from": str(), keyTo: str(), "days": obj{keyType: typeInteger, keyMinimum: 1}})
+}
+
 // PlanSchema is the JSON schema of a Plan.
 func PlanSchema() map[string]any {
+	path := func(pattern string) obj {
+		return obj{keyType: typeString, "pattern": pattern, "description": PathDescription}
+	}
+	// a rename's target may be empty on any other row
+	to := "^(" + strings.Trim(PathPattern, "^$") + ")?$"
+
 	return object(obj{
 		keyCause: str(),
 		"files": list(object(obj{
-			keyPath: str(), "op": enum(ops()...), "to": str(), "change": str(), "serves": str(),
-		}, "to", "serves")),
+			keyPath: path(PathPattern), "op": enum(ops()...), keyTo: path(to), "change": str(), "serves": str(),
+		}, keyTo, "serves")),
 		"signatures": strs(),
 		"tests":      list(object(obj{"name": str(), "covers": str()})),
 		"no_tests":   str(), "not_doing": strs(), "options": strs(), "design_checks": strs(),

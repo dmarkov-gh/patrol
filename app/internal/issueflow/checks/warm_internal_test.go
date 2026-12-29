@@ -279,7 +279,8 @@ func TestWarmRunTakesStepShare(t *testing.T) {
 	part := commandCPUs(checks, vetTarget)
 
 	want := map[string]int{
-		"app-vet": part, "app-test": commandCPUs(checks, appTestTarget), "go": part, "app-lint": part,
+		"app-vet": part, "app-test": commandCPUs(checks, appTestTarget), "go": part,
+		"app-lint": commandCPUs(checks, appTestTarget),
 		"ui-types": step, "ui-check": step, "src/a.test.ts": step, "ui-bundle": step,
 	}
 	if !maps.Equal(got, want) {

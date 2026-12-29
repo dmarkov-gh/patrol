@@ -114,11 +114,12 @@ describe('the level', () => {
     expect(up && deputyActs(d, up, () => {})[0]).toMatchObject({ confirm: 'Turn on level III?', safe: true })
   })
 
-  it('is a trial while none is chosen, every level a button', () => {
-    show({ ...FULL, level: '', trial: true })
+  it('is off while none is chosen, every level a button, and asks to choose', () => {
+    show({ ...FULL, level: '' })
     open()
     expect(within(screen.getByRole('group', { name: 'Deputy level' })).getAllByRole('button')).toHaveLength(4)
-    expect(screen.getByRole('button', { name: /· trial/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /· not set/ })).toBeTruthy()
+    expect(screen.getByText(/Choose a level/)).toBeTruthy()
   })
 })
 
@@ -176,6 +177,52 @@ describe('the lists', () => {
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight')
     }
+  })
+})
+
+describe('the recheck', () => {
+  type Row = NonNullable<NonNullable<DeputyBoard['recheck']>['rows']>[number]
+  const base = { counted: 3, of: 10 }
+  const row = (item: number, over: Partial<Row> = {}): Row => ({ item, title: 'T' + item, answer: 'Land', ...over })
+  const answered = { answered: NOW - 60, why: 'W' }
+
+  it('says its results and links each issue and the filed one', () => {
+    const rows = [row(7, { ...answered, filed: 12, widened: true }), row(8, { ...answered, right: true })]
+    show({ ...FULL, recheck: { ...base, checked: 2, wrong: 1, widened: 1, sent: NOW - 90, rows } })
+    open('checks')
+    const text = part('checks').textContent
+    expect(text).toContain('2 rechecked · 1 wrong · 1 widened rights')
+    expect(text).toContain('Land · wrong, widened rights')
+    expect(text).toContain('Land · right')
+    expect(text).toContain('3 of 10 counted')
+    const hrefs = within(part('checks'))
+      .getAllByRole('link')
+      .map(a => a.getAttribute('href')?.split('/').at(-1))
+    expect(hrefs).toEqual(['7', '12', '8'])
+    const filed = within(part('checks')).getByRole('link', { name: 'Filed #12' })
+    expect(filed.closest('a[data-list-row]')).toBeNull()
+    expect(part('checks').querySelector('a[data-list-row]')?.textContent).toContain('1m')
+  })
+
+  it.each<[string, DeputyBoard['recheck'], string[]]>([
+    [
+      'waits for guard',
+      { ...base, waiting: 1, sent: NOW - 7200, rows: [row(7)] },
+      ['1 waits for guard 2h', 'Land · waits for guard'],
+    ],
+    ['has two waiting', { ...base, waiting: 2, sent: NOW - 7200, rows: [row(7), row(8)] }, ['2 wait for guard 2h']],
+    ['got no answer', { ...base, lost: 1, sent: NOW - 7200, rows: [row(7)] }, ['1 with no answer', 'Land · no answer']],
+    ['only counts', base, ['3 of 10 counted', 'No recheck yet.']],
+  ])('%s', (_, recheck, want) => {
+    show({ ...FULL, recheck })
+    open('checks')
+    for (const w of want) expect(part('checks').textContent).toContain(w)
+  })
+
+  it('has no part before the first issue counts', () => {
+    show(FULL)
+    open()
+    expect(document.getElementById(`${DEPUTY_ID}-checks`)).toBeNull()
   })
 })
 
@@ -269,7 +316,7 @@ describe('the words', () => {
     ['unsure', { result: 'unsure', why: 'no log' }, 'verdict unsure'],
     ['passed', { pick: 'Go' }, 'verdict Go'],
     ['not given yet', {}, 'judging now'],
-    ['of an idle issue on trial', { act: 'idle', outcome: 'would' }, 'would leave to you'],
+    ['of an idle issue it would leave', { act: 'idle', outcome: 'would' }, 'would leave to you'],
     ['of an idle issue', { act: 'idle', outcome: 'left' }, 'left to you'],
     ['answered', { outcome: 'did', pick: 'Go' }, 'Go'],
     ['it would give', { outcome: 'would', pick: 'Go' }, 'would answer Go'],
@@ -289,7 +336,7 @@ describe('the critter', () => {
       { name: '1 judging', mood: 'busy', tone: 'work' },
     ],
     ['rests', FULL, { name: '1', mood: 'waits' }],
-    ['waits on trial', { ...quiet, level: '', trial: true }, { name: 'trial', mood: 'waits' }],
+    ['sleeps with no level chosen', { ...quiet, level: '' }, { name: 'off', mood: 'idle', tone: 'idle' }],
     ['seals a new answer', { ...quiet, decisions: [fresh] }, { name: '1 verdict', mood: 'waits', tone: 'done' }],
     [
       'takes back a new answer sent back',
@@ -304,7 +351,7 @@ describe('the spot', () => {
   const unread = { id: 3, since: NOW - 60, until: NOW, cause: 'return', at: NOW, tokens: 1, lines: [] }
   it.each<[string, Partial<DeputyBoard>, boolean]>([
     ['judging', { judging: [asked] }, true],
-    ['judging on trial', { level: '', trial: true, judging: [asked] }, true],
+    ['with no level chosen', { level: '', judging: [asked], summaries: [unread] }, false],
     ['with an unread summary', { summaries: [unread] }, true],
     ['idle, every summary read', { summaries: [{ ...unread, read: true }] }, false],
     ['at off', { level: 'off', judging: [asked], summaries: [unread] }, false],

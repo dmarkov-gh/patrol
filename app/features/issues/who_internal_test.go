@@ -42,6 +42,7 @@ func TestWhoMayRunEachControl(t *testing.T) {
 		"land":      {Who: []string{user, patrol}},
 		"take-pull": {Page: []string{"pull-take"}, Who: []string{user}},
 		"sketch":    {Page: []string{"issue-sketch"}, Who: []string{user}},
+		"live-page": {Page: []string{"issue-live"}, Who: []string{user}},
 		"delete":    {Page: []string{"issue-delete"}, Who: []string{user}},
 		"deputy":    {Page: []string{"deputy"}, Who: []string{user}},
 

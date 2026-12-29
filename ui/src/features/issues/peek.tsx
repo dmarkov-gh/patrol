@@ -6,10 +6,10 @@ import {
   stageRun,
   stateLabel,
   stateTone,
+  StepCard,
   stepText,
   ToneText,
   useSteward,
-  Who,
 } from '../../sdk'
 
 import type { IssueRow } from '../../sdk'
@@ -121,41 +121,24 @@ export function StepPeek({
   skipped: boolean
 }) {
   const run = stageRun(i, st)
-  const head = (word: string, tone = 'text-mute') => (
-    <span className="flex items-baseline gap-1.5">
-      <span className="text-title font-medium text-fg">{st}</span>
-      <span className={tone}>{word}</span>
-    </span>
-  )
-  if (skipped)
-    return (
-      <span className="flex flex-col gap-1.5 text-left">
-        {head('skipped')}
-        <span className="text-mute">{SKIP_WHY[st] ?? 'the route leaves it out'}</span>
-      </span>
-    )
+  if (skipped) return <StepCard name={st} word="skipped" status={SKIP_WHY[st] ?? 'the route leaves it out'} />
   if (!run && st === 'land' && i.state === 'landed')
     return (
-      <span className="flex flex-col gap-1.5 text-left">
-        {head('landed', 'text-work')}
-        {i.note && <span className="font-mono text-mute">{i.note.slice(0, 8)}</span>}
-      </span>
+      <StepCard
+        name={st}
+        word="landed"
+        tone="text-work"
+        status={i.note && <span className="font-mono">{i.note.slice(0, 8)}</span>}
+      />
     )
-  if (!run && n === at && i.flow?.preparing)
-    return (
-      <span className="flex flex-col gap-1.5 text-left">
-        {head('preparing')}
-        <span className="text-mute">{i.flow.wait}</span>
-      </span>
-    )
+  if (!run && n === at && i.flow?.preparing) return <StepCard name={st} word="preparing" status={i.flow.wait} />
   if (!run)
     return (
-      <span className="flex flex-col gap-1.5 text-left">
-        {head(n < at ? 'passed' : 'not started')}
-        <span className="text-mute">
-          {n < at ? 'nothing ran here this attempt' : 'starts after the stages before it'}
-        </span>
-      </span>
+      <StepCard
+        name={st}
+        word={n < at ? 'passed' : 'not started'}
+        status={n < at ? 'nothing ran here this attempt' : 'starts after the stages before it'}
+      />
     )
   const last = run.last
   const { word, tone } = outcomeOf(!last.ended, run.failed)
@@ -164,30 +147,15 @@ export function StepPeek({
   const round = (run.round ?? 1) > 1 ? ` · round ${run.round}` : ''
   const echo = status === `${st}${round} · ${word}`
   return (
-    <span className="flex flex-col gap-1.5 text-left">
-      {head(word + round, tone)}
-      <span className="flex items-center gap-1.5 text-mute">
-        <Who who={last.role} model={last.model} head />
-        {[
-          last.role,
-          last.model,
-          last.tokens ? `${Math.round(last.tokens / 1000)}k tok` : '',
-          last.minutes ? `${last.minutes}m` : '',
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-        {now && !last.ended && (
-          <span>
-            · started <Age epoch={last.started} />
-          </span>
-        )}
-      </span>
-      {!(now && echo) && <span className="whitespace-pre-line text-mute">{status}</span>}
-      {said.length > 0 && (
-        <span className="line-clamp-4 border-t border-line pt-1.5 leading-snug whitespace-pre-line text-fg/90">
-          {said.join('\n\n')}
-        </span>
-      )}
+    <StepCard
+      name={st}
+      word={word + round}
+      tone={tone}
+      run={last}
+      live={now && !last.ended}
+      status={!(now && echo) && status}
+      said={said.join('\n\n')}
+    >
       {now && (
         <span className="flex flex-col gap-2 border-t border-line pt-2">
           <span className="text-title leading-snug font-medium text-fg">{first(i.text)}</span>
@@ -197,6 +165,6 @@ export function StepPeek({
           <IssueDetail i={i} />
         </span>
       )}
-    </span>
+    </StepCard>
   )
 }

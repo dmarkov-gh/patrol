@@ -143,7 +143,7 @@ function Head({ g }: { g: StepperGroup }) {
 
 const FOLD_MIN = 5
 
-export function QueuedItem({ r }: { r: QueuedRow }) {
+function QueuedItem({ r }: { r: QueuedRow }) {
   const before = useBefore()
   const card = !before && r.peek
   const row = (

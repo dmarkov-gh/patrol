@@ -36,7 +36,7 @@ func Row() sdk.Entry {
 		Icon:     sdk.IconPanelsTopLeft,
 		Settings: []string{"notify_timeout", "cli_timeout", "retries", "socket_timeout", "events_timeout", "events_retry", "dock_every"},
 		Grants:   grants(),
-		Seats:    []sdk.Seat{{Agent: "coder"}, {Agent: "designer"}},
+		Seats:    []sdk.Seat{{Agent: "coder"}, {Agent: "designer"}, {Agent: "lead"}, {Agent: "architect"}, {Agent: "reviewer"}},
 	}
 }
 
@@ -48,7 +48,9 @@ func grants() []sdk.Grant {
 	return []sdk.Grant{
 		{Verb: "cmux get", To: []string{sdk.GrantSet(sdk.SetRead), sdk.GrantSet(sdk.SetSession)}},
 		{Verb: "cmux repl eval", To: []string{coder}},
-		{Verb: "cmux repl guide", To: []string{coder}},
+		{Verb: "cmux repl guide", To: []string{
+			coder, sdk.GrantSeat("lead", Name), sdk.GrantSeat("architect", Name), sdk.GrantSeat("reviewer", Name),
+		}},
 		{Verb: "cmux repl url", To: []string{coder}},
 		{Verb: "cmux shot", To: []string{chat, research, reposChat, worktreeChat}},
 		{Verb: "sidebar shot demo", To: []string{coder, sdk.GrantSeat("designer", Name)}},

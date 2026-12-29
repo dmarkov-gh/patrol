@@ -1,1 +1,1 @@
-export { AutoToggle, CHILDREN, PowerPanel, PowerSpot, PowerWidget, UnitLine, powerLive } from './docker'
+export { autoOff, AutoToggle, CHILDREN, PowerPanel, PowerSpot, PowerWidget, UnitLine, powerLive } from './docker'

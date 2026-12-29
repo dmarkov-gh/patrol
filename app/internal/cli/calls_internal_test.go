@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"patrol/internal/textcut"
 )
 
 func callsWork(t *testing.T, commands, outputs []string) string {
@@ -126,7 +128,7 @@ func TestCallsOutputCutsAndRedacts(t *testing.T) {
 		t.Errorf("%d redacted fields, want 5:\n%s", n, got)
 	}
 
-	for _, line := range []string{"  $ " + clip("go "+long, callLineMax), "  " + clip(long, callLineMax), "  fine"} {
+	for _, line := range []string{"  $ " + textcut.Ellipsis("go "+long, callLineMax), "  " + textcut.Ellipsis(long, callLineMax), "  fine"} {
 		if !strings.Contains(got, line+"\n") {
 			t.Errorf("output lacks %q:\n%s", line, got)
 		}

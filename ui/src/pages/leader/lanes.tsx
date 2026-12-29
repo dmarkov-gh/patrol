@@ -43,6 +43,7 @@ export type StageLane = {
   label?: string // the current stage's word in place of its id
   peek?: ReactNode // compact lanes: the hover card on the ref
   acts?: MenuItem[] // compact lanes: its actions as a desk's record row
+  card?: (stage: string, n: number) => ReactNode // a track's step card, on hover and focus
 }
 
 export const STEP_SLOT = 32
@@ -137,7 +138,7 @@ function nowLabelsFit(
 }
 
 // One stage cell: the doers over it, then its mark and label between the connectors to its neighbours.
-export function StageCell({
+function StageCell({
   stage,
   word,
   st,
@@ -300,7 +301,9 @@ const dotTone = (l: StageLane): DotTone => {
 // A lane whose current stage `status` marks done is settled: no current dot, the checks follow `status`.
 export const trackOf = (l: StageLane, stages: string[]): Track => {
   const settled = l.status?.(stages[l.at], l.at) === 'done'
+  const { card } = l
   return {
+    peek: card && (n => card(stages[n], n)),
     steps: stages,
     at: settled ? -1 : l.at,
     tone: dotTone(l),

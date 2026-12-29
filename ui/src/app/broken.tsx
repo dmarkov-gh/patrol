@@ -1,11 +1,13 @@
 import clsx from 'clsx'
 import { ArrowDown, ArrowLeftRight, RotateCw } from 'lucide-react'
-import { useRef, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react'
 
-import { fullPhone } from '../lib/entry'
+import { fullPhone, reloadPage } from '../lib/entry'
 import { usePullReload } from '../lib/pull'
+import { isBridgeTab } from '../lib/route'
 import { reconnect, useNow } from '../lib/store'
 import { Critter } from '../scene/critter'
+import { Kbd } from '../ui/marks'
 
 export const btn =
   'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 text-12 font-medium hover:bg-hover'
@@ -21,6 +23,23 @@ export function Broken({ title, text, children }: { title: string; text?: string
         {text && <pre className="max-w-full font-mono text-12 break-words whitespace-pre-wrap text-fail">{text}</pre>}
         <div className="flex gap-2">{children}</div>
       </div>
+    </div>
+  )
+}
+
+// patrol refused the page's credential; `text` names what opens it.
+export function RefusedScreen({ text }: { text: string }) {
+  const reload = useRef<HTMLButtonElement>(null)
+  useEffect(() => reload.current?.focus(), [])
+  return (
+    <div role="alert" className="fixed inset-0 z-[70] flex flex-col justify-center overflow-auto bg-bg">
+      <Broken title="patrol did not open this page" text={text}>
+        <button ref={reload} type="button" className={btn} onClick={reloadPage}>
+          <RotateCw className="size-3.5" />
+          Reload
+          {isBridgeTab() && <Kbd>⏎</Kbd>}
+        </button>
+      </Broken>
     </div>
   )
 }
@@ -68,7 +87,7 @@ const clock = (at: number) => {
 
 const ago = (ms: number) => (ms < 60000 ? `${Math.floor(ms / 1000)} s` : `${Math.floor(ms / 60000)} min`)
 
-export function PullBadge({ progress, reload }: { progress: number; reload: boolean }) {
+function PullBadge({ progress, reload }: { progress: number; reload: boolean }) {
   if (progress <= 0) return null
   const ready = progress >= 1
   const Icon = ready ? RotateCw : ArrowDown

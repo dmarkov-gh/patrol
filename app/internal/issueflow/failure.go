@@ -64,6 +64,7 @@ func (r *Runner) refreshDue(ctx context.Context, in *flow.Input) (due, ok bool) 
 
 	r.moving[id] = true
 	r.holdFlight(ctx, id, flightMove)
+	r.previewMoved(id, f.main)
 
 	var keep string
 	if landAnsweredLast(in) && in.Carried {
@@ -157,4 +158,34 @@ func (r *Runner) failed(ctx context.Context, id int64, kind string, f *failure, 
 
 	r.problem(ctx, id, kind+": "+err.Error())
 	r.Notify(ctx, id, kind+": "+err.Error(), "")
+}
+
+const keyBuildFailed = "runner-build-failed"
+
+// ReloadFailed sends each landed breakage the running patrol lacks back to work with reason; the flow then hands it to
+// the steward.
+func (r *Runner) ReloadFailed(ctx context.Context, reason string) {
+	if r.t == nil {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	landed, err := r.t.List(ctx, tracker.Filter{Kinds: []tracker.Kind{tracker.KindIssue}, States: []tracker.State{tracker.StateLanded}})
+	if err != nil {
+		r.errorf(ctx, keyBuildFailed, err, "steward: failed reload: %v", err)
+
+		return
+	}
+
+	moved := false
+
+	for k := range landed {
+		moved = r.failBuild(ctx, &landed[k], reason) || moved
+	}
+
+	if moved {
+		r.wake()
+	}
 }

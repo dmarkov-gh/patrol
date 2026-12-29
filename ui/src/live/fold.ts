@@ -1,4 +1,4 @@
-export const RUN = 3
+const RUN = 3
 
 export type More = { kind: 'more'; at: number; n: number }
 

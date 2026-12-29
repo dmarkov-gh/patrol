@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  // its import.meta.glob reading counts a test's ?raw scan of ui/src as imports, so no file would be unused
+  "vite": false,
+  // without the vite plugin, this one reads vite.config.ts only when told to
+  "vitest": { "config": ["vite.config.ts"] },
+  "entry": [
+    // index.html loads it
+    "src/main.tsx",
+    // loaded by import.meta.glob in sdk/registry.ts
+    "src/features/*/feature.ts",
+    // pages under ../local/features import the SDK, and knip does not see them
+    "src/sdk/{index,kit,testing}.ts",
+    // vite.config.ts names it only as a string
+    "src/times-reporter.ts",
+    // ambient declaration of virtual:local-pages, which nothing imports by path
+    "src/local-pages.ts",
+    // the Makefile runs it
+    "stamp.mjs",
+  ],
+  "ignore": [
+    // generated from Go: it exports more than the page reads
+    "src/api/**",
+    // TypeScript reads each beside its .js, so no import names it
+    "eslint-*.d.ts",
+  ],
+}

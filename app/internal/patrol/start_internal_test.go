@@ -181,14 +181,18 @@ func TestStartPendingConfig(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		newKey  string
-		want    error
-		applied bool
+		name, running, built, data string
+		want                       error
+		applied, card              bool
 	}{
-		{newKey: "new", want: errExecStub, applied: true},
-		{newKey: "other", want: errConfigCheck},
+		{name: "applied", running: keyBuild("old", "running"), built: keyBuild("new", "new build"), data: "new: 1\n",
+			want: errExecStub, applied: true},
+		{name: "refused", running: keyBuild("old", "running"), built: keyBuild("other", "new build"), data: "new: 1\n",
+			want: errConfigCheck},
+		{name: "open card", running: oldBuild("new", "running"), built: oldBuild("other", "new build"), data: "old: 1\nnew: 1\n",
+			want: errExecStub, card: true},
 	} {
-		t.Run(tc.newKey, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			p, execed := starterPatrol(t)
@@ -197,21 +201,22 @@ func TestStartPendingConfig(t *testing.T) {
 			bin := filepath.Join(p.paths.Root, "bin", "patrol")
 
 			putFile(t, cfg, "old: 1\n")
-			putFile(t, bin, keyBuild("old", "running"))
+			putFile(t, bin, tc.running)
 			noErr(t, os.Chmod(bin, 0o700))
 
 			db, err := storetest.Open(t, p.paths)
 			noErr(t, err)
 
 			props := proposal.New(db)
-			_, err = props.Add(t.Context(), &proposal.Draft{Author: "coder", Issue: 7, Target: proposal.Plain,
-				Root: p.paths.Root, Path: proposal.ConfigFile, Why: "rename", Data: []byte("new: 1\n")})
+			pr, err := props.Add(t.Context(), &proposal.Draft{Author: "coder", Issue: 7, Target: proposal.Plain,
+				Root: p.paths.Root, Path: proposal.ConfigFile, Why: "rename", Data: []byte(tc.data)})
 			noErr(t, err)
+			noErr(t, props.SetCheck(t.Context(), pr.ID, "tree", proposal.Sum([]byte("old: 1\n")), tc.card))
 			noErr(t, props.Landed(t.Context(), 7, "abc"))
 			noErr(t, db.Close())
 
 			p.buildFn = func(_ context.Context, tmp string) error {
-				putFile(t, tmp, keyBuild(tc.newKey, "new build"))
+				putFile(t, tmp, tc.built)
 
 				return os.Chmod(tmp, 0o700)
 			}
@@ -228,6 +233,18 @@ func TestStartPendingConfig(t *testing.T) {
 			noErr(t, err)
 
 			p.proposals = proposal.New(db)
+
+			if tc.card {
+				pr, err = p.proposals.Get(t.Context(), pr.ID)
+				noErr(t, err)
+
+				if got := readBin(t, cfg); got != "old: 1\n" || pr.State != proposal.Open || !pr.Card || pr.AgreedAt != 0 ||
+					!strings.Contains(readBin(t, bin), "# new build") {
+					t.Errorf("config.yml %q, card %+v; want the new build and both as they were", got, pr)
+				}
+
+				return
+			}
 
 			if !tc.applied {
 				wantPending(t, p, cfg, bin)

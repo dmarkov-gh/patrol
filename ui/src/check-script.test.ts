@@ -80,7 +80,7 @@ if (process.env.FAKE_HANG && name.startsWith('test')) {
 // The k-th script's tree is k*100+10 MiB when first listed and k MiB after.
 const fakePs = `#!/usr/bin/env node
 const fs = require('fs')
-const names = ['typecheck', 'lint:files', 'format:check', 'test']
+const names = ['typecheck', 'knip', 'lint:files', 'format:check', 'test']
 let rows = ''
 names.forEach((name, i) => {
   let pid
@@ -130,7 +130,7 @@ function check(dir: string, env: Record<string, string>) {
   const stepsFile = join(dir, 'steps.json')
   rmSync(join(dir, 'calls'), { force: true })
   rmSync(join(dir, 'order'), { force: true })
-  for (const name of ['typecheck', 'lint:files', 'format:check', 'test']) {
+  for (const name of ['typecheck', 'knip', 'lint:files', 'format:check', 'test']) {
     rmSync(join(dir, `pid-${name}`), { force: true })
     rmSync(join(dir, `seen-${name}`), { force: true })
   }
@@ -164,12 +164,12 @@ describe('treeRSS', () => {
 })
 
 describe('check.mjs steps file', () => {
-  const names = ['typecheck', 'lint', 'format', 'test']
+  const names = ['typecheck', 'knip', 'lint', 'format', 'test']
 
   it('records each script with its own peak, and a failing ps changes only the peaks', { timeout: 60000 }, () => {
     const ok = check(fixture(), {})
     expect(ok.steps.map(s => s.script)).toEqual(names)
-    expect(ok.steps.map(s => s.peak_mib)).toEqual([110, 210, 310, 410])
+    expect(ok.steps.map(s => s.peak_mib)).toEqual([110, 210, 310, 410, 510])
     for (const s of ok.steps) expect(s.seconds).toBeGreaterThan(0)
     expect(ok.status).toBe(1)
     expect(ok.out.trimEnd().split('\n').at(-1)).toBe('failed steps: format')
@@ -186,23 +186,10 @@ describe('check.mjs steps file', () => {
     const dir = fixture()
     const limited = check(dir, { PATROL_MEMORY_GIB: '4', FAKE_PASS: '1', FAKE_TEST_RED: '1' })
     expect(limited.status).toBe(1)
-    const scripts = ['typecheck', 'lint:files', 'format:check', 'test']
+    const scripts = ['typecheck', 'knip', 'lint:files', 'format:check', 'test']
     expect(readFileSync(join(dir, 'order'), 'utf8').trimEnd().split('\n')).toEqual(
       scripts.flatMap(s => [`start ${s}`, `end ${s}`]),
     )
-  })
-
-  it.each([
-    { gib: '4', workers: false },
-    { gib: '6', workers: true },
-    { gib: '', workers: true },
-    { gib: 'much', workers: true },
-  ])('gives ESLint workers: $workers at PATROL_MEMORY_GIB "$gib"', { timeout: 60000 }, ({ gib, workers }) => {
-    const dir = fixture(Array.from({ length: 50 }, (_, i) => `t${i}.test.ts`))
-    const run = check(dir, { PATROL_MEMORY_GIB: gib, FAKE_PASS: '1' })
-    const args = run.calls.find(c => c.startsWith('lint:files '))?.split(' ') ?? []
-    expect(args).toContain('src/a.ts')
-    expect(args.includes('--concurrency=2')).toBe(workers)
   })
 
   it('writes progress while a step still runs', { timeout: 60000 }, async () => {
@@ -214,6 +201,7 @@ describe('check.mjs steps file', () => {
     const progress = () => untimed(out).trimEnd().split('\n').sort()
     const early = [
       'finished format:check (Ns, exit 1)',
+      'finished knip (Ns, exit 0)',
       'finished lint:files (Ns, exit 0)',
       'finished typecheck (Ns, exit 0)',
       'vitest file done: src/a.test.ts',
@@ -230,7 +218,7 @@ describe('check.mjs steps file', () => {
     expect(summary.split('vitest file done: ')).toHaveLength(2)
   })
 
-  it('runs no tool but typecheck once every file is green', { timeout: 120000 }, () => {
+  it('runs no tool but typecheck and knip once every file is green', { timeout: 120000 }, () => {
     const dir = fixture()
     // A red test run that names no failed file, as on an unhandled error, records no test.
     const red = check(dir, { FAKE_PASS: '1', FAKE_TEST_RED: '1' })
@@ -238,12 +226,13 @@ describe('check.mjs steps file', () => {
 
     const first = check(dir, { FAKE_PASS: '1' })
     expect(first.status).toBe(0)
-    expect(red.calls.map(c => c.split(' ')[0]).sort()).toEqual(['format:check', 'lint:files', 'test', 'typecheck'])
-    expect(first.calls.map(c => c.split(' ')[0]).sort()).toEqual(['test', 'typecheck'])
+    const all = ['format:check', 'knip', 'lint:files', 'test', 'typecheck']
+    expect(red.calls.map(c => c.split(' ')[0]).sort()).toEqual(all)
+    expect(first.calls.map(c => c.split(' ')[0]).sort()).toEqual(['knip', 'test', 'typecheck'])
 
     const again = check(dir, { FAKE_PASS: '1' })
     expect(again.status).toBe(0)
-    expect(again.calls.map(c => c.split(' ')[0])).toEqual(['typecheck'])
+    expect(again.calls.map(c => c.split(' ')[0]).sort()).toEqual(['knip', 'typecheck'])
     expect(again.steps.map(s => s.script)).toEqual(names)
     for (const step of ['lint', 'format', 'test'])
       expect(again.out).toMatch(new RegExp(`ok ${step} \\(Ns, \\d+ cached\\)`))

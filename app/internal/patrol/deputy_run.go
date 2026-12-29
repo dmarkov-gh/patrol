@@ -86,7 +86,7 @@ func (p *Patrol) endJudge(ctx context.Context, row *tracker.DeputyVerdict, out *
 	}
 
 	if out.Result != nil {
-		err = dropLogImages(log)
+		err = claude.SlimLog(log)
 	}
 
 	c := expert.Call{Agent: row.Approver, Caller: expert.Caller{Session: tracker.AuthorDeputy, Item: row.Item}, End: out.End,

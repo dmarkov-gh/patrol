@@ -35,6 +35,7 @@ const getTables = vi.hoisted(() => vi.fn(async () => []))
 vi.mock('../../lib/api', async orig => ({
   ...(await orig<typeof import('../../lib/api')>()),
   getTables,
+  getConfig: () => Promise.resolve({ file: '', routes: [], sections: [] }),
   run: runMock,
   getJournal,
   getFeatureSessions,
@@ -443,7 +444,7 @@ describe('FeaturePage', () => {
     it('opens the Crew first and orders the tabs Crew, Checks, Jobs, History', () => {
       roster(member('foreman'))
       show('tasks', { jobs: [job({ name: 'mrs' })] })
-      expect(tabNames()).toEqual(['Crew', 'Checks', 'Jobs', 'Pins', 'Sidebar', 'History'])
+      expect(tabNames()).toEqual(['Crew', 'Checks', 'Jobs', 'Pins', 'Sidebar', 'History', 'Settings'])
       expect(screen.getByRole('button', { name: 'Crew' }).getAttribute('aria-current')).toBe('true')
       expect(section('Crew')).not.toBeNull()
       expect(screen.queryByRole('heading', { name: /^Jobs/ })).toBeNull()
@@ -494,14 +495,6 @@ describe('FeaturePage', () => {
       show('many', many, undefined, 'Jobs')
       expect(section('Jobs')?.querySelector('#job-j10')).not.toBeNull()
       expect(screen.queryByRole('button', { name: /^Show more/ })).toBeNull()
-    })
-
-    it('draws ten settings and the rest on Show more 1', () => {
-      const settings = names.map(n => ({ key: n, value: 'v' }))
-      show('many', { features: [feature({ name: 'many', settings })] }, undefined, 'Settings')
-      expect(section('Settings')?.querySelectorAll('a')).toHaveLength(10)
-      fireEvent.click(screen.getByRole('button', { name: 'Show more 1' }))
-      expect(section('Settings')?.querySelectorAll('a')).toHaveLength(11)
     })
 
     it('draws ten checks and opens the window to one an anchor names', () => {
@@ -571,7 +564,7 @@ describe('FeaturePage', () => {
 
   it('has no Jobs or Crew tab for a feature without them', () => {
     show('net')
-    expect(tabNames()).toEqual(['Pins', 'Sidebar', 'History'])
+    expect(tabNames()).toEqual(['Pins', 'Sidebar', 'History', 'Settings'])
   })
 
   it('draws a Targets tab with the feature’s own targets, each linking Instructions filtered to it', () => {
@@ -826,12 +819,24 @@ describe('FeaturePage', () => {
         Array.from({ length: 10 }, (_, i) =>
           move(from + i, NOW - 6000 + (from + i) * 60, from + i === 1 ? 'ready' : 'off', 'off', 'work-net'),
         )
-      getJournal.mockResolvedValueOnce(page(11)).mockResolvedValueOnce([page(1)[0], page(1)[1]])
+      let answer = (_: unknown) => {}
+      getJournal
+        .mockResolvedValueOnce(page(11))
+        .mockRejectedValueOnce(new Error('503 down'))
+        .mockReturnValueOnce(new Promise(resolve => (answer = resolve)))
       show('tasks', {}, undefined, 'History')
       await waitFor(() => expect(rowsOf()).toHaveLength(10))
       fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+      const retry = await screen.findByRole('button', { name: 'Retry' })
+      // The second press lands while the first is still reading.
+      fireEvent.click(retry)
+      fireEvent.click(retry)
+      expect(screen.getByRole('status')).toBeTruthy()
+      expect(retry.getAttribute('aria-busy')).toBe('true')
+      await act(async () => answer([page(1)[0], page(1)[1]]))
       await waitFor(() => expect(rowsOf()).toHaveLength(12))
-      expect(Object.fromEntries(getJournal.mock.calls[1][0])).toEqual({
+      expect(getJournal).toHaveBeenCalledTimes(3)
+      expect(Object.fromEntries(getJournal.mock.calls[2][0])).toEqual({
         kind: 'feature.state',
         feature: 'tasks',
         limit: '10',
@@ -867,14 +872,10 @@ describe('FeaturePage', () => {
     })
   })
 
-  describe('Settings, Events and Crew', () => {
+  describe('Events and Crew', () => {
     const WORK: FeatureRow = feature({
       name: 'work',
       jobs: ['mrs'],
-      settings: [
-        { key: 'queued_grace', value: '90s' },
-        { key: 'disk_classes[0]', value: 'a' },
-      ],
       publishes: [{ kind: 'task.*', keys: ['phase'] }, { kind: 'say' }],
       hears: [
         { kind: 'item.state', match: ['to'], by: 'unblocks' },
@@ -886,16 +887,6 @@ describe('FeaturePage', () => {
       features: [...FEATURES, WORK],
       jobs: [job({ name: 'mrs', label: 'Mrs' })],
       sessions: [{ name: 'DEMO-1', kind: 'planner', state: 'running', task: 'DEMO-1' }],
-    })
-
-    it('links each setting to its row of the Config page', () => {
-      show('work', withWork(), undefined, 'Settings')
-      const rows = [...(section('Settings')?.querySelectorAll('a') ?? [])]
-      expect(rows.map(a => a.getAttribute('href'))).toEqual([
-        '#/patrol/feature/app/config#config-work-queued_grace',
-        '#/patrol/feature/app/config#config-work-disk_classes-0-',
-      ])
-      expect(rows[0].textContent).toBe('queued_grace90s')
     })
 
     it("asks the journal for the feature's kinds and items and lists the events newest first", async () => {
@@ -1026,7 +1017,7 @@ describe('FeaturePage', () => {
 
     it('shows no block, none line or dash for a bare feature', () => {
       const { container } = show('docker', { features: [feature({ name: 'docker' })] })
-      expect(tabNames()).toEqual(['Pins', 'Sidebar', 'History'])
+      expect(tabNames()).toEqual(['Pins', 'Sidebar', 'History', 'Settings'])
       for (const title of ['Settings', 'Events', 'Crew', 'Cascade', 'Jobs', 'Holds'])
         expect(screen.queryByRole('heading', { name: new RegExp('^' + title) })).toBeNull()
       expect(container.textContent).not.toMatch(/none|—/i)
@@ -1178,7 +1169,7 @@ describe('FeaturePage tabs', () => {
   })
 
   it('opens the Crew when the stored tab is one the feature lacks', () => {
-    localStorage.setItem('patrol:feature:tab:tasks', '"settings"')
+    localStorage.setItem('patrol:feature:tab:tasks', '"plugins"')
     show('tasks')
     expect(screen.getByRole('button', { name: 'Crew' }).getAttribute('aria-current')).toBe('true')
     expect(section('Crew')).not.toBeNull()
@@ -1188,7 +1179,7 @@ describe('FeaturePage tabs', () => {
     show('tasks', { jobs: JOBS, tasks: [], accounts: [] }, [], 'Jobs')
     expect(section('Cascade')).not.toBeNull()
     expect(section('Jobs')).not.toBeNull()
-    for (const gone of ['Crew', 'Live checks', 'History'])
+    for (const gone of ['Crew', 'Live checks', 'History', 'Settings'])
       expect(screen.queryByRole('heading', { name: new RegExp('^' + gone) })).toBeNull()
   })
 
@@ -1225,7 +1216,7 @@ describe('FeaturePage tabs', () => {
 describe('FeaturePage pages', () => {
   const PAGED = [
     ...FEATURES,
-    feature({ name: 'app', pages: ['config'] }),
+    feature({ name: 'app', pages: ['settings'] }),
     feature({ name: 'prompts', pages: ['instructions'] }),
     feature({ name: 'repositories', pages: ['list'] }),
     feature({ name: 'page', pages: ['ui-kit'] }),
@@ -1238,9 +1229,9 @@ describe('FeaturePage pages', () => {
 
   it('lists the one page of a feature as a row on the page, to its route', () => {
     open('app')
-    expect(rows()).toEqual(['#/patrol/feature/app/config'])
-    expect(section('Pages')?.textContent).toContain('Every setting in effect')
-    expect(tabNames()).toEqual(['Pins', 'Sidebar', 'History'])
+    expect(rows()).toEqual(['#/patrol/feature/app/settings'])
+    expect(section('Pages')?.textContent).toContain('Every setting by feature')
+    expect(tabNames()).toEqual(['Pins', 'Sidebar', 'History', 'Settings'])
     cleanup()
     open('prompts')
     expect(rows()).toEqual(['#/patrol/feature/prompts/instructions'])
@@ -1251,9 +1242,9 @@ describe('FeaturePage pages', () => {
   })
 
   it('leads the rows with the section page', () => {
-    show('app', { features: [...FEATURES, feature({ name: 'app', route: 'patrol', pages: ['config'] })] })
+    show('app', { features: [...FEATURES, feature({ name: 'app', route: 'patrol', pages: ['settings'] })] })
     pick('Pages')
-    expect(rows()).toEqual(['#/patrol', '#/patrol/feature/app/config'])
+    expect(rows()).toEqual(['#/patrol', '#/patrol/feature/app/settings'])
   })
 
   it('draws no Pages block for a feature without pages', () => {
@@ -1264,7 +1255,7 @@ describe('FeaturePage pages', () => {
   it('puts several routed pages in a Pages tab, after the Jobs', () => {
     const features = [...PAGED, feature({ name: 'bus', pages: ['deliveries', 'subscriptions'], jobs: ['mrs'] })]
     show('bus', { features, jobs: [job({ name: 'mrs' })] })
-    expect(tabNames()).toEqual(['Jobs', 'Pages', 'Pins', 'Sidebar', 'History'])
+    expect(tabNames()).toEqual(['Jobs', 'Pages', 'Pins', 'Sidebar', 'History', 'Settings'])
     expect(screen.queryByRole('heading', { name: /^Pages/ })).toBeNull()
     pick('Pages')
     expect(rows()).toEqual(['#/patrol/feature/bus/deliveries', '#/patrol/feature/bus/subscriptions'])
@@ -1272,7 +1263,7 @@ describe('FeaturePage pages', () => {
 
   it('draws the inline pages of the store feature as tabs of their own, each under its anchor', () => {
     const { container } = open('store')
-    expect(tabNames()).toEqual(['Pins', 'Sidebar', 'History', 'Disk', 'Tables'])
+    expect(tabNames()).toEqual(['Pins', 'Sidebar', 'History', 'Settings', 'Disk', 'Tables'])
     expect(screen.queryByRole('heading', { name: /^Pages/ })).toBeNull()
     expect(container.querySelector('#page-disk')).toBeNull()
     pick('Disk')

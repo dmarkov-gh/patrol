@@ -11,7 +11,7 @@
     "chat-agent-designer",
     "--strict-mcp-config",
     "--mcp-config",
-    "{\"mcpServers\":{\"browser\":{\"args\":[\"-c\",\"cd 'ROOT/_work/team/designer/runs/chat-1' \\u0026\\u0026 exec cmux browser repl mcp --session chat-agent-designer\"],\"command\":\"zsh\"}}}",
+    "{\"mcpServers\":{\"browser\":{\"args\":[\"-c\",\"cd 'ROOT/_work/team/designer/runs/chat-1' \\u0026\\u0026 exec 'ROOT/bin/patrol' cmux mcp --session chat-agent-designer\"],\"command\":\"zsh\"}}}",
     "--disallowedTools",
     "CronCreate,CronDelete,CronList,ScheduleWakeup,RemoteTrigger,EnterWorktree,ExitWorktree,SendMessage,Workflow,DesignSync,Monitor,LSP",
     "--settings",

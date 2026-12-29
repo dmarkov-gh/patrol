@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { agentName, Before, dropLocks, isGroom, isResult, PanelContext, setRegistry, toIssueRow, Who } from '../../sdk'
 import { HEAD_SIZE, MemberHead, Name, newest, summed, TEST_NICKS, testArea, testBoard } from '../../sdk/testing'
-import { IssueCard } from './issue-card'
+import { IssueCard, IssueGist } from './issue-card'
 
 import type { BanterEntry, DocVersion, FeedComment, IssueRow, ItemView, Proposal, SessionRow, Step } from '../../sdk'
 import type { BanterPage, Comment, Move } from '../../sdk/testing'
@@ -259,6 +259,22 @@ describe('the Related section', () => {
     expect(at.every(n => n >= 0)).toBe(true)
     expect(at).toEqual([...at].sort((a, b) => a - b))
     expect(text).not.toContain('Merged into')
+  })
+
+  it('links a bug to the issue that brought it and back, with what missed it', () => {
+    const cause = filed(8, 0, '')
+    const found = filed(9, 0, '')
+    const bug = { ...found, flow: found.flow && { ...found.flow, caused_by: 8, missed_by: 'tests' } }
+    held.issues = [cause, bug]
+    for (const [issue, row, absent] of [
+      [bug, 'Caused by · missed by tests #8', 'Brought bug'],
+      [cause, 'Brought bug · missed by tests #9', 'Caused by'],
+    ] as const) {
+      const { container } = render(<IssueCard id={String(issue.id)} issue={issue} />)
+      expect(container.textContent).toContain(row)
+      expect(container.textContent).not.toContain(absent)
+      cleanup()
+    }
   })
 
   it('names the source and step on the aside page, none on a split part', async () => {
@@ -939,6 +955,20 @@ describe('the files block', () => {
     expect(block.classList.contains('t-you')).toBe(true)
   })
 
+  it('turns a proposed config.yml in the files block to its lines on l', async () => {
+    const patch = 'diff --git a/config.yml b/config.yml\n@@ -1 +1 @@\n-  parallel: 2\n+  parallel: 3\n'
+    held.proposals = [file({ patch, changes: { rows: [], other: true } })]
+    render(
+      <PanelContext.Provider value={false}>
+        <IssueCard id="7" issue={issueRow()} />
+      </PanelContext.Provider>,
+    )
+    await screen.findByRole('radio', { name: 'file' })
+    expect(screen.queryByText('parallel: 3')).toBeNull()
+    fireEvent.keyDown(document.body, { code: 'KeyL' })
+    expect(screen.getByText('parallel: 3')).toBeTruthy()
+  })
+
   it('keeps the files block on a done issue', () => {
     held.proposals = [file({ failed: 'disk full' })]
     const { container } = render(<IssueCard id="7" issue={done()} />)
@@ -1446,6 +1476,30 @@ describe('the issue hero', () => {
       }
       unmount()
     }
+  })
+
+  it("says a stalled issue's reason once with its age, outside the hero and in the record", () => {
+    const since = Math.floor(Date.now() / 1000) - 1200
+    const reason = 'problem: preview exited'
+    const row = rowAt('working', { wait: reason, stalled: { since, reason } })
+    const once = (box: Element, found: HTMLElement[]) => {
+      expect(found).toHaveLength(1)
+      expect(box.querySelector('[data-hero]')?.contains(found[0]) ?? false).toBe(false)
+      expect(found[0].querySelector('time')?.getAttribute('datetime')).toBe(new Date(since * 1000).toISOString())
+    }
+    const says = (_: string, n: Element | null) => !!n?.classList.contains('tone') && !!n.textContent?.includes(reason)
+
+    const page = render(<IssueCard id="7" issue={row} />)
+    once(page.container, page.queryAllByText(says))
+    expect(page.container.textContent?.split(reason)).toHaveLength(2)
+    page.unmount()
+
+    held.sessions = [coding]
+    const talk = { rows: null, more: null, viewer: null, count: 0, settled: true, texts: {}, onSent: () => {} }
+    const Record = () => <IssueGist i={row} talk={talk} />
+    const record = render(<Record />)
+    once(record.container, record.queryAllByText(says))
+    expect(record.container.textContent?.split(reason)).toHaveLength(2)
   })
 
   it('reads waits in the head chip of a dep wait and gives the reason once in plain words', () => {

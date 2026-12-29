@@ -88,7 +88,7 @@ function Beret() {
 }
 
 // The steward's yellow hard hat; its pose rules key on `hardhat`.
-export function HardHat() {
+function HardHat() {
   return (
     <g className="hardhat">
       <path d="M19.5 14 Q19.5 3.2 32 3.2 Q44.5 3.2 44.5 14 Z" fill="#f5c542" stroke="#d9a520" strokeWidth=".6" />

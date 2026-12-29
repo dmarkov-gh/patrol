@@ -86,7 +86,34 @@ func (v runnerPreviews) Preview(ctx context.Context, lane string, mainOnly bool)
 	return v.p.preview(ctx, lane, mainOnly)
 }
 
-func (v runnerPreviews) LivePage(lane string) string { return v.p.previews.LiveLanePage(lane) }
+func (v runnerPreviews) RunningPage(lane string) string { return v.p.previews.RunningLanePage(lane) }
+func (v runnerPreviews) LivePage(lane string) string    { return v.p.previews.LivePage(lane) }
+
+func (v runnerPreviews) StartLive(ctx context.Context, lane string) (string, error) {
+	return v.p.previews.StartLivePage(ctx, lane)
+}
+
+func (v runnerPreviews) StopLive(ctx context.Context, lane string) error {
+	return v.p.previews.StopLivePage(ctx, lane)
+}
+
+// LiveAddress is empty where previewStart replaces the previews.
+func (v runnerPreviews) LiveAddress(lane string) (string, error) {
+	if v.p.previewStart != nil {
+		return "", nil
+	}
+
+	return v.p.previews.LiveURL(lane)
+}
+
+func (v runnerPreviews) LanePage(lane string) (string, error) {
+	addr, err := v.p.previews.LanePage(lane)
+	if err != nil {
+		return "", err
+	}
+
+	return "http://" + addr + "/patrol", nil
+}
 
 func (v runnerPreviews) Ahead() bool { return true }
 
@@ -104,8 +131,8 @@ func (v runnerPreviews) End(ctx context.Context, lane string, last bool) {
 }
 func (v runnerPreviews) Dump(ctx context.Context) issueflow.DumpStart { return v.p.dumpPreview(ctx) }
 
-func (v runnerPreviews) Sweep(ctx context.Context, lane string) (issueflow.Sweep, error) {
-	return v.p.designSweep(ctx, lane)
+func (v runnerPreviews) Sweep(ctx context.Context, lane string, lines []issueflow.PairLine) (issueflow.Sweep, error) {
+	return v.p.designSweep(ctx, lane, lines)
 }
 
 func (v runnerPreviews) SweepKey() string { return preview.SweepKey() }
@@ -147,6 +174,10 @@ func (l runnerLands) Built(ctx context.Context, i *tracker.Item) bool { return l
 
 func (l runnerLands) GateReplay(ctx context.Context, _ int64, wt string, changed []string) (tracker.GateReplay, error) {
 	return l.p.gateReplay(ctx, wt, changed)
+}
+
+func (l runnerLands) AcceptsConfig(ctx context.Context, _ int64, wt string) (file string, accepted bool, err error) {
+	return l.p.acceptsConfig(ctx, wt)
 }
 
 type runnerAsks struct{ p *Patrol }
@@ -203,7 +234,7 @@ func (s runnerSteps) StepProfile(ctx context.Context, i *tracker.Item) string {
 	return s.p.analysisProfile(ctx, i)
 }
 
-func (s runnerSteps) NPMCI(ctx context.Context, ui string) error { return npmCI(ctx, ui) }
+func (s runnerSteps) NPMCI(ctx context.Context, ui string) error { return s.p.npmCI(ctx, ui) }
 func (s runnerSteps) Wake()                                      { s.p.stepExited() }
 func (s runnerSteps) Alive(ss *session.Session) bool             { return s.p.stepAlive(ss) }
 

@@ -125,7 +125,7 @@ func TestHandInArgsByChatKind(t *testing.T) {
 			t.Errorf("%s: --agent of its agent only on the agent chat: %s", name, line)
 		}
 
-		if args[1] != "-p" || strings.Contains(line, "browser repl") || !strings.Contains(line, " -n "+name+" ") {
+		if args[1] != "-p" || strings.Contains(line, "cmux mcp") || !strings.Contains(line, " -n "+name+" ") {
 			t.Errorf("%s: argv is not a headless chat without a browser", name)
 		}
 

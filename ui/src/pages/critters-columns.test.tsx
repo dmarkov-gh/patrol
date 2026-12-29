@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { testArea, testBoard } from '../fixtures/test-board'
+import { run } from '../lib/api'
 import { forgetPicks } from '../lib/desk-picks'
 import { routeOf } from '../lib/hash'
 import { PanelContext, useRoute } from '../lib/route'
@@ -35,6 +36,7 @@ const PLANS: Plan[] = [
 
 vi.mock('../lib/api', async orig => ({
   ...(await orig<typeof import('../lib/api')>()),
+  run: vi.fn(() => Promise.resolve(true)),
   getDeliveries: () => Promise.resolve([]),
   getPlans: () => Promise.resolve(PLANS),
   getAreaBanter: () => new Promise(() => {}),
@@ -120,8 +122,8 @@ describe('CrittersColumns', () => {
     ['', ['critters', 'guard'], ['home'], 'guard'],
     ['/keeper', ['keeper', 'banter'], ['home', 'Critters'], 'banter'],
     ['/keeper/pins', ['keeper', 'pins'], ['home', 'Critters'], 'pins'],
-    ['/keeper/1', ['prompt', 'tidy.md'], ['home', 'Critters', 'Keeper'], '1'],
-    ['/keeper/memory/plans%2Fpond.md', ['memory', 'pond.md'], ['home', 'Critters', 'Keeper'], 'plans/pond.md'],
+    ['/keeper/1', ['keeper', 'prompt', 'tidy.md'], ['home', 'Critters'], '1'],
+    ['/keeper/memory/plans%2Fpond.md', ['keeper', 'memory', 'pond.md'], ['home', 'Critters'], 'plans/pond.md'],
     ['/guard/security', ['guard', 'security'], ['home', 'Critters'], 'security'],
   ])('opens the depth %s names', async (path, columns, passed, row) => {
     open(path)
@@ -144,15 +146,20 @@ describe('CrittersColumns', () => {
     expect(sessionStorage.getItem('path-row:desk:patrol:')).toBeNull()
   })
 
-  it.each(['Escape', 'Cancel'])('goes back to the file a launch was opened from on %s', async how => {
+  // An open plan is a level deeper, where the agent's column is a spine.
+  it.each(['Escape', 'Cancel'])('goes back to the plan a launch was opened from on %s', async how => {
     setTeam([{ id: 'ops', title: 'Ops', what: '', members: [m('designer', { prompts: [AGENT_FILE] })] }])
-    open('/designer/0', testBoard({ areas: [testArea('designer')] }))
+    PLANS.push({ ...PLANS[0], agent: 'designer' })
+    onTestFinished(() => void PLANS.pop())
+    open('/designer/plans/pond', testBoard({ areas: [testArea('designer')] }))
+    await waitFor(() => expect(names()).toContain('pond'))
+    expect(names()).not.toContain('designer')
     press('KeyT')
     const start = await screen.findByRole('button', { name: 'Start' })
     expect(location.hash).toBe(BASE + '/designer')
     if (how === 'Escape') fireEvent.keyDown(start, { key: 'Escape', code: 'Escape' })
     else fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    await waitFor(() => expect(location.hash).toBe(BASE + '/designer/0'))
+    await waitFor(() => expect(location.hash).toBe(BASE + '/designer/plans/pond'))
   })
 
   it('puts the tab of an anchor into the address', async () => {
@@ -204,6 +211,18 @@ describe('CrittersColumns', () => {
     }
   })
 
+  it('widens the Critters column in gallery', () => {
+    // 1728px
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1704)
+    open('')
+    const width = () => document.querySelector<HTMLElement>('[data-column="critters"]')?.style.width
+    expect(width()).toBe('26rem')
+    press('KeyG')
+    expect(width()).toBe('63.75rem')
+    press('KeyG')
+    expect(width()).toBe('26rem')
+  })
+
   it('holds the columns gallery’s coats while a critter is picked', async () => {
     const many = m('keeper', { many: ['opus', 'sonnet'] })
     setTeam([{ id: 'ops', title: 'Ops', what: '', members: [m('guard'), many] }])
@@ -232,19 +251,20 @@ describe('CrittersColumns', () => {
     press('Enter')
     await waitFor(() => expect(document.querySelector('[data-column-row="memory"]')).toBeTruthy())
     press('ArrowDown')
-    const row = picked().at(-1)
+    // The agent's row is the first marked one: the list it opens marks its own.
+    const row = picked()[0]
     press('Escape')
     await waitFor(() => expect(picked()).toEqual(['keeper']))
     press('Enter')
-    await waitFor(() => expect(picked()).toEqual([row]))
+    await waitFor(() => expect(picked()[0]).toBe(row))
     press('ArrowDown')
-    const next = picked().at(-1)
+    const next = picked()[0]
     expect(next).not.toBe(row)
     // What a reload leaves: the page's memory is gone, the tab's storage and history stay.
     cleanup()
     forgetPicks()
     render(<Page />)
-    await waitFor(() => expect(picked()).toEqual([next]))
+    await waitFor(() => expect(picked()[0]).toBe(next))
   })
 
   it('waits for a kept row whose tab is drawn late', async () => {
@@ -273,6 +293,17 @@ describe('CrittersColumns', () => {
     await waitFor(() => expect(location.hash).toBe(BASE + '/keeper/plans'))
   })
 
+  it.each([1100, 1728])('folds the same columns on Plans as on Banter at %i px', async px => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(px - 24)
+    open('/keeper/banter')
+    await waitFor(() => expect(names()).toContain('banter'))
+    const banter = spines()
+    cleanup()
+    open('/keeper/plans')
+    await waitFor(() => expect(names()).toContain('pond'))
+    expect(spines()).toEqual(banter)
+  })
+
   it('focuses the message field on i from any column of an agent with a chat', async () => {
     open('/keeper')
     press('KeyI')
@@ -290,8 +321,6 @@ describe('CrittersColumns', () => {
   })
 
   it('draws every action of a working agent as a button with its key, on a file too', async () => {
-    // Wide enough for the agent to stay whole beside its files.
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1700)
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Macintosh')
     setTeam([{ id: 'ops', title: 'Ops', what: '', members: [m('designer', { prompts: [AGENT_FILE] })] }])
     const busy = testBoard({
@@ -302,16 +331,33 @@ describe('CrittersColumns', () => {
     open('/designer/0', busy)
     await waitFor(() => expect(names()).toEqual(['designer', 'prompt', 'designer.md']))
     expect(screen.getByRole('button', { name: /^Stop/ })).toBeTruthy()
-    expect(caps().map(x => x.textContent)).toEqual(['i', 't', 'd'])
+    expect(caps().map(x => x.textContent)).toEqual(['x', 'i', 't', 'd'])
   })
 
-  it('opens a launch from a file at its button in the agent’s column', async () => {
+  const step = 'area:designer:9'
+  const chat = 'chat-agent-designer'
+  const chatArea = testArea('designer', {
+    runs: [{ id: 9, area: 'designer', kind: 'chat', started: 1, output: { result: '', report: '' }, outcome: {} }],
+  })
+  it.each([
+    ['the list', '', testArea('designer'), step],
+    ['the agent’s column', '/designer', testArea('designer'), step],
+    ['a file', '/designer/0', testArea('designer'), step],
+    ['the list, its own chat the one run', '', chatArea, chat],
+  ])('stops the one live run on the second x from %s', (_, path, area, name) => {
     setTeam([{ id: 'ops', title: 'Ops', what: '', members: [m('designer', { prompts: [AGENT_FILE] })] }])
-    open('/designer/0', testBoard({ areas: [testArea('designer')] }))
-    expect(names()).toEqual(['prompt', 'designer.md'])
-    press('KeyT')
-    expect(await screen.findByRole('button', { name: 'Start' })).toBeTruthy()
-    expect(location.hash).toBe(BASE + '/designer')
+    const idle = open(path, testBoard({ areas: [testArea('designer')] }))
+    press('KeyX')
+    press('KeyX')
+    expect(run).not.toHaveBeenCalled()
+    idle.unmount()
+    const kind = name === chat ? ('chat' as const) : ('step' as const)
+    const session = { name, kind, state: 'running' as const }
+    open(path, testBoard({ areas: [area], sessions: [session] }))
+    press('KeyX')
+    expect(run).not.toHaveBeenCalled()
+    press('KeyX')
+    expect(run).toHaveBeenCalledExactlyOnceWith('session-stop', { name })
   })
 
   it('titles the menu of the agent’s column with the agent', () => {

@@ -57,7 +57,7 @@ type Host interface {
 	// ClaimFiles are the files the issue's land changes, its proposed local/ ones included.
 	ClaimFiles(ctx context.Context, id int64) ([]string, error)
 	Input(ctx context.Context, i *tracker.Item) (*flow.Input, error)
-	Approved(ctx context.Context, in *flow.Input) (approved []flow.Reason, carried bool)
+	Approved(ctx context.Context, in *flow.Input) flow.LandCover
 	OpenStepAsks(ctx context.Context, i *tracker.Item) ([]tracker.StepAsk, error)
 	// DropUnproposed reverts the protected files no proposal holds and returns the note for the coder.
 	DropUnproposed(ctx context.Context, id int64, files []string) string

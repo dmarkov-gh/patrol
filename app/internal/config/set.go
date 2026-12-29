@@ -19,8 +19,13 @@ var ErrEdit = errors.New("cannot edit the key in config.yml")
 const nullTag = "!!null"
 
 // SetValue is data with key set to the number, duration or bool value and every other byte kept: its scalar is replaced,
-// or the lines of an absent key are added. A value already there returns data as it is.
+// or the lines of an absent key are added. A value already there returns data as it is. A 0 or 0s is written as it is:
+// the caller checks the key takes it.
 func SetValue(data []byte, key, value string) ([]byte, error) {
+	if zero := strings.TrimSpace(value); zero == zeroValue || zero == zeroDuration {
+		return set(data, key, zero)
+	}
+
 	value, err := Scalar(value)
 	if err != nil {
 		return nil, err

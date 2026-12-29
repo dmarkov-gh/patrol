@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 
 import { getJournal } from '../../lib/api'
 import { shownRows } from '../../lib/rows'
-import { ToneText } from '../../rows/parts'
 import { fullDate, RowAge } from '../../ui/marks'
 import { ShowMore } from '../../ui/windowed-list'
+import { Failed } from '../columns-parts'
 
 import type { Event } from '../../api/journal'
 import type { FeatureRow } from '../../api/web'
@@ -15,8 +15,15 @@ export type JournalPages = ReturnType<typeof useJournalPages>
 
 // The journal's newest page of `query` (oldest first within it) and `older` reads the page before; `more` while the last page was full. No query reads nothing.
 export function useJournalPages(query?: string) {
-  const [held, setHeld] = useState<{ query: string; events: Event[]; more: boolean; err?: string }>()
+  const [held, setHeld] = useState<{
+    query: string
+    events: Event[]
+    more: boolean
+    err?: string
+    reading?: boolean
+  }>()
   const [busy, setBusy] = useState(false)
+  const [tries, setTries] = useState(0)
   useEffect(() => {
     if (!query) return
     const ac = new AbortController()
@@ -27,36 +34,37 @@ export function useJournalPages(query?: string) {
       },
     )
     return () => ac.abort()
-  }, [query])
+  }, [query, tries])
   const mine = held?.query === query ? held : undefined
   const older = () => {
     const first = mine?.events[0]
-    if (!query || !first) return
+    if (!query || !first || busy) return
     setBusy(true)
+    setHeld(h => (h?.query === query ? { ...h, reading: true } : h))
     getJournal(new URLSearchParams(`${query}&limit=${shownRows()}&before=${first.seq}`)).then(
       rows => {
         const full = (rows?.length ?? 0) >= shownRows()
         setHeld(h => {
           if (h?.query !== query) return h
-          return { ...h, events: [...(rows ?? []), ...h.events], more: full, err: undefined }
+          return { ...h, events: [...(rows ?? []), ...h.events], more: full, err: undefined, reading: false }
         })
         setBusy(false)
       },
       (e: unknown) => {
-        setHeld(h => (h?.query === query ? { ...h, err: failure(e) } : h))
+        setHeld(h => (h?.query === query ? { ...h, err: failure(e), reading: false } : h))
         setBusy(false)
       },
     )
   }
-  return { events: mine?.events, more: !!mine?.more, busy, err: mine?.err, older }
-}
-
-export function ErrLine({ err }: { err: string }) {
-  return (
-    <div className="px-3 py-2 text-12h">
-      <ToneText tone="fail">{err}</ToneText>
-    </div>
-  )
+  const retry = () => {
+    if (mine?.reading) return
+    if (mine?.events.length) older()
+    else {
+      setHeld(h => h && { ...h, reading: true })
+      setTries(n => n + 1)
+    }
+  }
+  return { events: mine?.events, more: !!mine?.more, busy, err: mine?.err, reading: !!mine?.reading, older, retry }
 }
 
 // An entry covers its own kind; `x.*` every kind starting `x.`.
@@ -94,7 +102,11 @@ export function EventRows({ f, events, plain }: { f: FeatureRow; events?: Event[
           ))}
         </div>
       )}
-      {!events && pages.err && <ErrLine err={pages.err} />}
+      {!events && pages.err && (
+        <Failed reload={pages.retry} reading={pages.reading}>
+          {pages.err}
+        </Failed>
+      )}
       {rows.map(e => (
         <div
           key={e.seq}

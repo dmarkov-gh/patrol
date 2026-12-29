@@ -58,6 +58,7 @@ type (
 
 		Floor   tracker.Tier `yaml:"floor"   doc:"the lowest model and effort the staffing picks"`
 		Ceiling tracker.Tier `yaml:"ceiling" doc:"the highest model and effort the staffing picks"`
+		Landed  tracker.Tier `yaml:"landed"  doc:"the model and effort of a run on landed plan items only"`
 	}
 
 	// AgentModels decode over their defaults: an entry sets only the fields it names.
@@ -148,7 +149,8 @@ func DefaultAgents() AgentModels {
 
 		out[r.Name] = AgentModel{Model: Model{Model: r.Model, Effort: r.Effort, MCP: r.MCP},
 			Floor:   tracker.Tier{Model: r.Floor.Model, Effort: r.Floor.Effort},
-			Ceiling: tracker.Tier{Model: r.Ceiling.Model, Effort: r.Ceiling.Effort}}
+			Ceiling: tracker.Tier{Model: r.Ceiling.Model, Effort: r.Ceiling.Effort},
+			Landed:  tracker.Tier{Model: r.Landed.Model, Effort: r.Landed.Effort}}
 	}
 
 	return out
@@ -175,6 +177,7 @@ func (a *AgentModels) UnmarshalYAML(n *yaml.Node) error {
 
 		cur.Floor = overTier(cur.Floor, v.Floor)
 		cur.Ceiling = overTier(cur.Ceiling, v.Ceiling)
+		cur.Landed = overTier(cur.Landed, v.Landed)
 		cur.Settings = v.Settings
 		(*a)[name] = cur
 	}
@@ -257,6 +260,10 @@ func (a AgentModels) Validate() error {
 
 		if !flagValue.MatchString(v.Model.Model) || v.Effort != "" && !flagValue.MatchString(v.Effort) {
 			return fmt.Errorf("%w: agents.%s: model %q, effort %q", ErrModels, name, v.Model.Model, v.Effort)
+		}
+
+		if l := v.Landed; l.Model != "" && !flagValue.MatchString(l.Model) || l.Effort != "" && !flagValue.MatchString(l.Effort) {
+			return fmt.Errorf("%w: agents.%s.landed: model %q, effort %q", ErrModels, name, l.Model, l.Effort)
 		}
 
 		if err := checkMCP("agents."+name, v.MCP); err != nil {

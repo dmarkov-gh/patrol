@@ -6,6 +6,7 @@ import { Fragment, useEffect, useState } from 'react'
 
 import { ExitLost } from '../api/jobrun'
 import { useAnchorFlash } from '../app/hooks'
+import { useConfig } from '../features/app'
 import { getJobRuns } from '../lib/api'
 import { keepPathRow, PATROL_DESK } from '../lib/desk-picks'
 import { errorText } from '../lib/error'
@@ -15,12 +16,12 @@ import { ToneText } from '../rows/parts'
 import { Cmd } from '../ui/cmd'
 import { Columns, useColumnPicks, type Column, type ColumnKey, type ColumnRow } from '../ui/columns'
 import { recordKey } from '../ui/desk'
-import { Age, Dot, fullDate } from '../ui/marks'
+import { Age, fullDate } from '../ui/marks'
 import { RecordLink, recordHref } from '../ui/record-link'
 import { Empty } from '../ui/section'
 import { Skeleton } from '../ui/skeleton'
 import { JOB_TONE, jobState } from './areas/areas'
-import { goColumn, HELD_ROW, HOME, pressCap, RowLine, useFoldKey } from './columns-parts'
+import { Failed, goColumn, Group, HELD_ROW, HOME, Line, pressCap, RowLine, Title, useFoldKey } from './columns-parts'
 import {
   anchorTab,
   dependantsOf,
@@ -44,6 +45,9 @@ import { pageRoute } from './patrol/feature-pages'
 import { tookOf, useJobRuns } from './patrol/job-runs'
 import { JobStrip } from './patrol/job-strip'
 import { jobMeta, jobWhy, nextRun, RefreshButton, refreshAct, stateTone, stateWord } from './patrol/jobs'
+import { useSettingKeys } from './patrol/setting-keys'
+import { FeatureSettings, SettingsHead } from './patrol/setting-row'
+import { settingGroups } from './patrol/settings-model'
 import { useRepoColumns } from './repo-columns'
 
 import type { Run } from '../api/jobrun'
@@ -53,6 +57,7 @@ import type { Board, Job, Tone } from '../lib/types'
 const FEATURE_REM = 24
 const MORE = 'more'
 const OVERVIEW = 'overview'
+const SETTINGS = 'settings'
 const DIGITS = /^\d+$/
 
 const into = <ChevronRight className="size-3.5" />
@@ -68,58 +73,40 @@ const Dotted = ({ items }: { items: ReactNode[] }) =>
     </Fragment>
   ))
 
-const Group = ({ title, count, line }: { title: string; count?: number; line?: boolean }) => (
-  <h3 className={clsx('px-3 pt-2 pb-1 text-label tracking-wide text-mute uppercase', line && 'border-t border-line')}>
-    {title}
-    {count !== undefined && ' ' + count}
-  </h3>
-)
+type SwitchingProps = { f: FeatureRow; b: Board; noX?: boolean }
 
-const Title = ({ children, meta }: { children: string; meta?: ReactNode[] }) => (
-  <div className="flex min-w-0 items-center gap-2">
-    <h2 title={children} className="min-w-0 truncate text-prose font-medium">
-      {children}
-    </h2>
-    {meta && (
-      <span className="flex-none text-12 text-mute">
-        <Dotted items={meta} />
-      </span>
-    )}
-  </div>
-)
-
-const Failed = ({ children }: { children: ReactNode }) => (
-  <p className="t-fail tone px-3 py-2 text-12h break-words">{children}</p>
-)
-
-function FeatureSwitching({ f, b }: { f: FeatureRow; b: Board }) {
+// `noX`: the letter belongs to the opened column, so the button has no cap and no key finds it.
+function FeatureSwitching({ f, b, noX }: SwitchingProps) {
+  const press = noX ? undefined : 'x'
+  const cue = press && recordKey(press)
   const held = dependantsOf(b.features ?? [], f.name)
   const holds = held.length > 0 && <span data-holds>holds {held.join(', ')}</span>
   if (f.off_by && f.off_by !== f.name)
     return (
       <span>
-        Off because you turned off{' '}
+        Off because {!f.new && 'you turned off '}
         <a href={featureHref(f.off_by)} className="text-accent hover:underline">
           {f.off_by}
         </a>
+        {f.new && ' is new and waits to be turned on'}
       </span>
     )
   if (f.off_by)
     return (
       <>
-        <span data-press="x">
-          <Cmd cmd="feature" args={{ state: 'on', name: f.name }} label="Turn on" cue={recordKey('x')} track={false} />
+        <span data-press={press}>
+          <Cmd cmd="feature" args={{ state: 'on', name: f.name }} label="Turn on" cue={cue} track={false} />
         </span>
         <span>
-          <Dotted items={['turned off by you', holds]} />
+          <Dotted items={[f.new ? 'new · waits to be turned on' : 'turned off by you', holds]} />
         </span>
       </>
     )
   return (
     f.switch && (
       <>
-        <span data-press="x">
-          <TurnOff name={f.name} held={held} track={false} cue={recordKey('x')} />
+        <span data-press={press}>
+          <TurnOff name={f.name} held={held} track={false} cue={cue} />
         </span>
         {holds}
       </>
@@ -128,9 +115,13 @@ function FeatureSwitching({ f, b }: { f: FeatureRow; b: Board }) {
 }
 
 // `untitled` under a head that names the feature itself.
-const FeatureHead = ({ f, b, untitled }: { f: FeatureRow; b: Board; untitled?: boolean }) => (
+const FeatureHead = ({ f, b, noX, untitled }: SwitchingProps & { untitled?: boolean }) => (
   <div className="flex flex-col gap-2 px-3 py-2">
-    {!untitled && <Title meta={featureMeta(f, b)}>{f.name}</Title>}
+    {!untitled && (
+      <Title bare cut meta={<Dotted items={featureMeta(f, b)} />}>
+        {f.name}
+      </Title>
+    )}
     <div className="text-12h text-mute empty:hidden">
       {f.what && <p>{f.what}</p>}
       {!f.expert && (
@@ -143,7 +134,7 @@ const FeatureHead = ({ f, b, untitled }: { f: FeatureRow; b: Board; untitled?: b
       <Gates f={f} b={b} />
     </div>
     <div className="flex flex-wrap items-center gap-2 text-12 text-mute empty:hidden">
-      <FeatureSwitching f={f} b={b} />
+      <FeatureSwitching f={f} b={b} noX={noX} />
       <PluginsUpdate f={f} b={b} cue={recordKey('p')} />
     </div>
     <NotReady f={f} b={b} />
@@ -157,17 +148,16 @@ function jobRow(name: string, j: Job): ColumnRow {
     title: j.label,
     href: jobHref(name, j.name),
     line: (
-      <span className="flex h-7 items-center gap-2 px-3">
-        <Dot tone={jobTone(j)} />
-        <span className="min-w-0 flex-1 truncate">{j.label}</span>
-        {word && (
-          <span className="flex-none text-12">
-            <ToneText tone={stateTone(j)}>{word}</ToneText>
+      <Line
+        title={j.label}
+        tone={jobTone(j)}
+        end={
+          <span className="flex gap-2">
+            {word && <ToneText tone={stateTone(j)}>{word}</ToneText>}
+            <span className="text-faint">{j.ran ? <Age epoch={j.ran} /> : 'never'}</span>
           </span>
-        )}
-        <span className="flex-none text-12 text-faint tabular-nums">{j.ran ? <Age epoch={j.ran} /> : 'never'}</span>
-        <span className="flex w-4 flex-none justify-center text-faint">{into}</span>
-      </span>
+        }
+      />
     ),
   }
 }
@@ -209,12 +199,13 @@ function useFeatureList(name: string) {
   const b = useBoard()
   const history = useJournalPages(new URLSearchParams({ kind: 'feature.state', feature: name }).toString())
   const sessions = useFeatureSessions(name)
+  const config = useConfig()
   const f = b?.features?.find(x => x.name === name)
   const jobs = b && f ? failingFirst(featureJobs(f, b)) : []
-  const tabs = b && f ? featureTabs(f, b, [], { transitions: history.events, history, ...sessions }) : []
+  const tabs = b && f ? featureTabs(f, b, [], { transitions: history.events, history, ...sessions, config }) : []
   const blocks = !!b && !!f && hasFeatureBlocks(f, b)
   const rows = f ? featureRows(f, jobs, tabs, blocks) : []
-  return { b, f, jobs, tabs, blocks, rows, loading: sessions.loading }
+  return { b, f, jobs, tabs, blocks, rows, config, loading: sessions.loading }
 }
 
 // The first column of a feature as a desk's record: its rows link to their columns, `wide` puts them beside the head.
@@ -258,12 +249,18 @@ const JobHead = ({ j, b }: { j: Job; b: Board }) => {
   return (
     <div className="flex flex-col gap-2 px-3 py-2">
       <Title
-        meta={[
-          <ToneText key="s" tone={stateTone(j)}>
-            {stateWord(j)}
-          </ToneText>,
-          j.ran ? <Age key="a" epoch={j.ran} /> : 'never',
-        ]}
+        bare
+        cut
+        meta={
+          <Dotted
+            items={[
+              <ToneText key="s" tone={stateTone(j)}>
+                {stateWord(j)}
+              </ToneText>,
+              j.ran ? <Age key="a" epoch={j.ran} /> : 'never',
+            ]}
+          />
+        }
       >
         {j.label}
       </Title>
@@ -317,12 +314,18 @@ const RunHead = ({ r, job }: { r: Run; job: string }) => {
   return (
     <div className="flex flex-col gap-2 px-3 py-2">
       <Title
-        meta={[
-          <ToneText key="s" tone={tone}>
-            {word}
-          </ToneText>,
-          <Age key="a" epoch={r.started} />,
-        ]}
+        bare
+        cut
+        meta={
+          <Dotted
+            items={[
+              <ToneText key="s" tone={tone}>
+                {word}
+              </ToneText>,
+              <Age key="a" epoch={r.started} />,
+            ]}
+          />
+        }
       >
         {'run ' + r.id}
       </Title>
@@ -378,7 +381,8 @@ function useLoneRun(job: string | undefined, id: number | undefined, ready: bool
     )
     return () => ac.abort()
   }, [job, id, of, ready, settled])
-  return { settled, ...(settled && { run: held?.run, err: held?.err }) }
+  const retry = () => setHeld(undefined)
+  return { settled, retry, ...(settled && { run: held?.run, err: held?.err }) }
 }
 
 // The runs of the job, newest first, the one `wanted` names among them wherever it stands.
@@ -389,7 +393,8 @@ function useRunsOf(j: Job | undefined, wanted: string | undefined) {
   const found = !!id && pages.runs.some(r => r.id === id)
   const lone = useLoneRun(j?.name, id, ready && !found)
   const runs = lone.run && !found ? [...pages.runs, lone.run].sort((x, y) => y.id - x.id) : pages.runs
-  return { ...pages, runs, ready, seeking: !ready || (!!id && !found && !lone.settled), loneErr: lone.err }
+  const seeking = !ready || (!!id && !found && !lone.settled)
+  return { ...pages, runs, ready, seeking, loneErr: lone.err, retryLone: lone.retry }
 }
 
 // Where an anchor of the feature's page leads: a job its column, a row of a tab or a block above the tabs its content.
@@ -410,7 +415,9 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
   const { gone } = useHealth()
   const anchor = useAnchor()
   const fold = useFoldKey()
-  const { b, f, jobs, tabs, blocks, rows, loading } = useFeatureList(name)
+  const { b, f, jobs, tabs, blocks, rows, config, loading } = useFeatureList(name)
+  const settings = config.view ? settingGroups(config.view).filter(g => g.feature === name) : []
+  const { keys: editKeys, editing, reload } = useSettingKeys(settings, config)
 
   const featureId = 'feature:' + name
   // Patrol's desk opens on this feature on the way back.
@@ -418,6 +425,8 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
   const runsId = (job: string) => `runs:${name}:${job}`
   let told = kind && id ? `${kind}:${id}` : undefined
   if (kind === 'list') told = LIST_ROW
+  const inSettings = told === 'tab:' + SETTINGS
+  useAnchorFlash(undefined, inSettings && !!config.view, true)
   const { picks, pick, hold } = useColumnPicks({
     [featureId]: told,
     ...(kind === 'job' && id && { [runsId(id)]: run }),
@@ -426,7 +435,10 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
   const repos = useRepoColumns({ b, opened: repo, picks })
   const row = told ?? (rows.find(r => r.key === picks[featureId]) ?? rows.at(0))?.key ?? ''
   const j = jobs.find(x => 'job:' + x.name === row)
-  const { runs, total, hidden, busy, err, more, ready, seeking, loneErr } = useRunsOf(j, j && picks[runsId(j.name)])
+  const { runs, total, hidden, busy, err, reading, retry, more, ready, seeking, loneErr, retryLone } = useRunsOf(
+    j,
+    j && picks[runsId(j.name)],
+  )
 
   const lost = !!f && !blocks && told === 'tab:' + OVERVIEW
   let to = lost ? featureHref(name) : undefined
@@ -456,8 +468,8 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
   const flip = own.find(a => a.letter === 'x')
   const update = own.find(a => a.letter === 'p')
   // The keys of the buttons in the feature's head.
-  const headKeys = (hint = false): ColumnKey[] => [
-    ...(flip
+  const headKeys = (hint = false, noX = false): ColumnKey[] => [
+    ...(flip && !noX
       ? [{ letter: 'x', label: f.off_by ? 'turn on' : 'turn off', hint, run: () => pressCap('x', flip, f.name) }]
       : []),
     ...(update ? [{ letter: 'p', label: 'update', hint, run: () => pressCap('p', update, f.name) }] : []),
@@ -471,7 +483,7 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
     title: f.name,
     href: featureHref(name),
     rem: FEATURE_REM,
-    head: <FeatureHead f={f} b={b} />,
+    head: <FeatureHead f={f} b={b} noX={inSettings} />,
     rows,
     keys: [...headKeys(true), ...refreshKey(), fold],
     acts: [...(refresh ? [refresh] : []), ...own],
@@ -479,7 +491,33 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
     loading,
   }
 
+  // `x` here takes a key back to its default, so the feature's own `x` stays out of the keys and the menu.
+  const settingsColumn = (): Column => ({
+    id: `tab:${name}:${SETTINGS}`,
+    name: SETTINGS,
+    title: 'Settings',
+    href: tabHref(name, SETTINGS),
+    marks: true,
+    main: ['[data-anchored]', '[data-record-row]'],
+    head: <SettingsHead>Settings</SettingsHead>,
+    body: (
+      <FeatureSettings
+        key={name}
+        b={b}
+        name={name}
+        config={config}
+        anchor={inSettings ? anchor : undefined}
+        editing={editing}
+        reload={reload}
+      />
+    ),
+    keys: [...editKeys, ...headKeys(false, true), fold],
+    acts: own.filter(a => a !== flip),
+    actsOf: f.name,
+  })
+
   const tabColumn = (tab: string): Column => {
+    if (tab === SETTINGS) return settingsColumn()
     const found = tabs.find(t => t.id === tab)
     const label = tab === OVERVIEW ? 'Overview' : (found?.label ?? tab)
     return {
@@ -487,11 +525,7 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
       name: tab,
       title: label,
       href: tabHref(name, tab),
-      head: (
-        <div className="px-3 py-2">
-          <Title>{label}</Title>
-        </div>
-      ),
+      head: <Title cut>{label}</Title>,
       body: <TabBody key={tab}>{tab === OVERVIEW ? <FeatureBlocks f={f} b={b} /> : found?.body}</TabBody>,
       keys: [...(tab === OVERVIEW ? [...stopKey(), ...closeKey()] : []), ...headKeys(), fold],
       acts: own,
@@ -525,7 +559,7 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
       return { ...base, title: 'Show more', href: '', body: <Empty>Enter reads the next runs.</Empty>, keys }
     const title = key ? 'run ' + key : 'run'
     if (!r) {
-      const none = loneErr ? <Failed>{loneErr}</Failed> : <Empty>No such run.</Empty>
+      const none = loneErr ? <Failed reload={retryLone}>{loneErr}</Failed> : <Empty>No such run.</Empty>
       return { ...base, title, body: seeking ? <Skeleton /> : none, keys }
     }
     return { ...base, title, head: <RunHead r={r} job={of.label} />, body: <RunBody r={r} />, keys }
@@ -552,6 +586,7 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
           </span>
         ),
         away: () => void more().then(first => first && pick(runsId(of.name), String(first.id))),
+        beside: true,
       })
     const none = ready ? <p className="px-3 py-2 text-12 text-mute">no runs yet</p> : <Skeleton />
     const key = run ?? (list.find(r => r.key === picks[runsId(of.name)]) ?? list.at(0))?.key
@@ -563,7 +598,13 @@ export function FeatureColumns({ route: [name, kind, id, run, ...rest] }: { rout
       head: <JobHead j={of} b={b} />,
       rows: list.length || !ready ? list : undefined,
       loading: seeking,
-      body: err ? <Failed>{err}</Failed> : !list.length && none,
+      body: err ? (
+        <Failed reload={retry} reading={reading}>
+          {err}
+        </Failed>
+      ) : (
+        !list.length && none
+      ),
       keys: [...refreshKey(true), ...headKeys(), fold],
       acts: refresh ? [refresh] : [],
       actsOf: of.label,

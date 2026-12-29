@@ -7,22 +7,27 @@ import { forgetPicks } from '../lib/desk-picks'
 import { devkubeAnchor } from '../lib/devkube'
 import { PanelContext, useRoute } from '../lib/route'
 import { BoardFixture } from '../lib/store'
+import { dropLocks } from '../ui/held'
 import { recordHref } from '../ui/record-link'
 import { FeatureColumns, FeaturePreview } from './feature-columns'
+import { kitKey } from './kit/setting-fixtures'
 import { featureTabs } from './patrol/feature'
 
 import type { Page as RunPage, Run } from '../api/jobrun'
-import type { CheckRow, FeatureRow, InstructionRow, RepoFact } from '../api/web'
+import type { CheckRow, ConfigView, FeatureRow, InstructionRow, RepoFact } from '../api/web'
 import type { Job, MRRow } from '../lib/types'
 
 const getJobRuns = vi.hoisted(() => vi.fn())
+const getJournal = vi.hoisted(() => vi.fn())
+const getFeatureSessions = vi.hoisted(() => vi.fn())
 const run = vi.hoisted(() => vi.fn(async () => true))
 vi.mock('../lib/api', async orig => ({
   ...(await orig<typeof import('../lib/api')>()),
   run,
   getJobRuns,
-  getJournal: () => Promise.resolve([]),
-  getFeatureSessions: () => Promise.resolve([]),
+  getConfig: () => Promise.resolve(CONFIG),
+  getJournal,
+  getFeatureSessions,
   getTables: () => Promise.resolve([]),
 }))
 // The store's link is lost from import: 30 s later `gone` drops the desk keys.
@@ -30,6 +35,19 @@ vi.mock('../lib/store', async orig => {
   const real = await orig<typeof import('../lib/store')>()
   return { ...real, useHealth: () => ({ ...real.useHealth(), gone: false }) }
 })
+
+const CONFIG: ConfigView = {
+  file: '',
+  hash: 'h1',
+  routes: [],
+  sections: [
+    {
+      name: 'pond',
+      rows: [kitKey('depth', '3', { edit: 'int', live: true, set: true, builtin: '2' }), kitKey('needs', '[]')],
+    },
+  ],
+}
+const config = { view: CONFIG, err: '', reload: () => Promise.resolve(CONFIG) }
 
 const NOW = Math.floor(Date.now() / 1000)
 const PAGE = 20
@@ -110,6 +128,8 @@ beforeEach(() => {
   sessionStorage.clear()
   forgetPicks()
   run.mockClear()
+  getJournal.mockReset().mockResolvedValue([])
+  getFeatureSessions.mockReset().mockResolvedValue([])
   getJobRuns.mockReset()
   getJobRuns.mockImplementation(async (name: string, before: number) =>
     name === 'pond/feed' ? pageOf(before) : { runs: [], total: 0 },
@@ -321,6 +341,74 @@ describe('FeatureColumns', () => {
     expect(await screen.findByText(text)).toBeTruthy()
   })
 
+  const retry = async () => {
+    expect((await screen.findByRole('alert')).textContent).toContain('503 down')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  }
+
+  const reading = () => screen.getByRole('button', { name: 'Retry' }).getAttribute('aria-busy')
+
+  const held = <T,>() => {
+    let answer = (_: T) => {}
+    const read = new Promise<T>(resolve => (answer = resolve))
+    return { read, answer: (v: T) => act(async () => answer(v)) }
+  }
+
+  it('offers Retry after a failed read of the job runs', async () => {
+    const again = held<RunPage>()
+    getJobRuns.mockRejectedValueOnce(new Error('503 down')).mockReturnValueOnce(again.read)
+    open(FEED)
+    await retry()
+    expect(reading()).toBe('true')
+    expect(screen.queryByRole('alert')).toBeNull()
+    await again.answer(pageOf(0))
+    await waitFor(() => expect(rowKeys()).toContain('130'))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('reaches Retry with ↓ from Refresh after a failed read of the job runs', async () => {
+    getJobRuns.mockRejectedValue(new Error('503 down'))
+    open(FEED)
+    await screen.findByRole('alert')
+    const refresh = screen.getByRole('button', { name: /Refresh/ })
+    const again = screen.getByRole('button', { name: 'Retry' })
+    refresh.getBoundingClientRect = () => new DOMRect(0, 0, 80, 20)
+    again.getBoundingClientRect = () => new DOMRect(600, 100, 60, 20)
+    act(() => refresh.focus())
+    press('ArrowDown')
+    expect(document.activeElement).toBe(again)
+  })
+
+  it('offers Retry after a failed read of one run', async () => {
+    getJobRuns.mockImplementation(async (_: string, before: number) => {
+      if (before === 104 && getJobRuns.mock.calls.filter(c => c[1] === 104).length === 1) throw new Error('503 down')
+      return pageOf(before)
+    })
+    open(FEED + '/103')
+    await retry()
+    expect(await screen.findByRole('link', { name: 'job_run 103' })).toBeTruthy()
+  })
+
+  it.each([
+    [
+      'history',
+      getJournal,
+      [{ seq: 1, at: NOW, kind: 'feature.state', text: '', payload: { check: 'drought' } }],
+      'drought',
+    ],
+    ['crew', getFeatureSessions, [{ name: 'keeper-7', at: NOW }], 'keeper-7'],
+  ])('offers Retry after a failed read of the %s tab', async (tab, read, rows, shown) => {
+    const again = held<typeof rows>()
+    read.mockRejectedValueOnce(new Error('503 down')).mockReturnValue(again.read)
+    open(BASE + '/tab/' + tab)
+    await retry()
+    expect(reading()).toBe('true')
+    expect(rowKeys()).toContain('tab:' + tab)
+    await again.answer(rows)
+    expect(await screen.findByText(shown)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('reads the next runs on Enter in Show more and stands on the first of them', async () => {
     open(FEED)
     await waitFor(() => expect(focused()).toBe('130'))
@@ -358,7 +446,7 @@ describe('FeatureColumns', () => {
 
   it('holds every tab of the page and what stands above them', async () => {
     open(BASE + '/tab/overview')
-    const tabs = featureTabs(pond, board, []).map(t => 'tab:' + t.id)
+    const tabs = featureTabs(pond, board, [], { config }).map(t => 'tab:' + t.id)
     await waitFor(() => expect(rowKeys()).toEqual(['job:pond/feed', 'job:pond/idle', 'tab:overview', ...tabs]))
     expect(screen.getByRole('region', { name: 'Cascade' })).toBeTruthy()
   })
@@ -392,7 +480,7 @@ describe('FeatureColumns', () => {
         <FeaturePreview name="pond" wide={false} />
       </BoardFixture.Provider>,
     )
-    const tabs = featureTabs(pond, board, []).map(t => `${BASE}/tab/${t.id}`)
+    const tabs = featureTabs(pond, board, [], { config }).map(t => `${BASE}/tab/${t.id}`)
     const jobs = [FEED, BASE + '/job/pond%2Fidle', BASE + '/tab/overview']
     await waitFor(() => {
       const links = screen.getAllByRole('link').map(a => a.getAttribute('href'))
@@ -414,6 +502,38 @@ describe('FeatureColumns', () => {
     expect(await screen.findByRole('button', { name: 'Confirm: Turn off pond and hold reeds' })).toBeTruthy()
     press('KeyX')
     expect(run).toHaveBeenLastCalledWith('feature', { state: 'off', name: 'pond' })
+  })
+
+  it('edits a live key in the Settings tab, where x is its default and never the feature’s switch', async () => {
+    onTestFinished(stubLayout())
+    open(BASE + '/tab/settings')
+    const on = () => document.activeElement?.getAttribute('data-act-name')
+    await waitFor(() => expect(on()).toBe('depth'))
+    await waitFor(() => expect(footer()).toMatch(/⏎\s*change.*e\s*edit.*x\s*default/))
+    expect(footer()).not.toContain('turn off')
+    const off = screen.getByRole('button', { name: 'Turn off' })
+    expect(off.querySelector('kbd')).toBeNull()
+    expect(document.querySelector('[data-press="x"]')).toBeNull()
+    press('ArrowDown')
+    expect(on()).toBe('needs')
+    press('KeyX')
+    press('KeyX')
+    expect(run).not.toHaveBeenCalled()
+    press('ArrowUp')
+    expect(on()).toBe('depth')
+    press('KeyE')
+    const field = await screen.findByLabelText('New value of pond.depth')
+    fireEvent.change(field, { target: { value: '6' } })
+    await act(async () => void fireEvent.keyDown(field, { key: 'Enter', code: 'Enter' }))
+    expect(run.mock.calls).toEqual([['config-set', { key: 'pond.depth', sha256: 'h1', value: '6' }]])
+    act(() => dropLocks('config:'))
+    fireEvent.keyDown(field, { key: 'Escape', code: 'Escape' })
+    await waitFor(() => expect(on()).toBe('depth'))
+    press('KeyX')
+    await waitFor(() => expect(document.querySelector('[data-config-default] [data-armed]')).not.toBeNull())
+    await act(async () => press('KeyX'))
+    expect(run.mock.calls.slice(1)).toEqual([['config-set', { key: 'pond.depth', sha256: 'h1' }]])
+    act(() => dropLocks('config:'))
   })
 })
 
@@ -531,6 +651,7 @@ describe('the repositories columns', () => {
     show(LIST + '/g/app')
     const sync = await screen.findByRole('button', { name: 'Sync' })
     await waitFor(() => expect(document.activeElement).toBe(sync))
+    await waitFor(() => expect(footer()).toMatch(/⏎ ?Sync/))
     press('KeyR')
     expect(run).toHaveBeenLastCalledWith('repo-sync', { path: '/r/g/app' })
     const seen = new Set<Element | null>()

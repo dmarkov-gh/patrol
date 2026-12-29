@@ -228,6 +228,134 @@ func TestWatchNewAgeFromReturn(t *testing.T) {
 		[]WatchNew{{Item: id, Minutes: 61, At: now.Unix()}})
 }
 
+func TestWatchStalled(t *testing.T) {
+	t.Parallel()
+
+	const (
+		fail    = "preview: preview exited: exit status 2"
+		problem = ReasonProblem + fail
+		slot    = "the code step waits for a slot: 2 of 2 busy"
+		limit   = "the checks step waits for its own limit: 2 of 2 busy"
+		dep     = "waits for #1 to land"
+	)
+
+	// idle is an issue whose step ended `ago`.
+	idle := func(t *testing.T, s *Store, at func(time.Duration), ago time.Duration) int64 {
+		t.Helper()
+		at(ago)
+
+		id := watchWorking(t, s, "idle")
+		endWatched(t, s, startWatched(t, s, id, StepCode), ResDone)
+
+		return id
+	}
+	decide := func(t *testing.T, s *Store, id int64, now time.Time, ago time.Duration, reason string) {
+		t.Helper()
+		noErr(t, s.SetDecision(t.Context(), id, StepCode, reason, now.Add(-ago).Unix()))
+	}
+	failed := func(t *testing.T, s *Store, at func(time.Duration), id int64, ago time.Duration) {
+		t.Helper()
+		at(ago)
+		noErr(t, s.Problem(t.Context(), id, RolePatrol, fail))
+	}
+
+	// listed is an ask to the user listing the issue in waits, in the conversation state.
+	listed := func(conversation string) func(t *testing.T, s *Store, id int64) {
+		return func(t *testing.T, s *Store, id int64) {
+			t.Helper()
+
+			_, err := s.db.ExecContext(t.Context(), `INSERT INTO delivery (at, channel, recipient, sender, body, blocks, expects,
+				conversation, transport, kind, item, payload) VALUES (1, 'note', 'user', 'steward', '', '{}', 'answer', ?,
+				'delivered', 'action', 0, json_object('waits', json_array(?)))`, conversation, id)
+			noErr(t, err)
+		}
+	}
+
+	for name, c := range map[string]struct {
+		idle, decided time.Duration
+		reason        string
+		failed        time.Duration // the age of the problem event, 0 for none
+		commented     time.Duration // the age of a user comment's hand-over after it, 0 for none
+		change        func(t *testing.T, s *Store, id int64)
+		want          string // the stall's reason, "" for none
+	}{
+		"a repeating failure, on the problem": {idle: 30 * time.Minute, reason: problem, decided: time.Minute, failed: 20 * time.Minute, want: fail},
+		"a repeating failure, outside tick":   {idle: 30 * time.Minute, reason: ReasonOutsideTick, decided: time.Minute, failed: 20 * time.Minute, want: fail},
+		"a problem with no event":             {idle: 30 * time.Minute, reason: problem, decided: time.Minute, want: fail},
+		"an ask listing it": {idle: 30 * time.Minute, reason: problem, decided: time.Minute,
+			change: listed("open")},
+		"its ask answered": {idle: 30 * time.Minute, reason: problem, decided: time.Minute,
+			change: listed("answered"), want: fail},
+		"a land wait": {idle: 30 * time.Minute, reason: problem, decided: time.Minute,
+			change: func(t *testing.T, s *Store, id int64) {
+				t.Helper()
+				noErr(t, s.SetLandWaits(t.Context(), []int64{id}, 0))
+			}},
+		"a comment after a failure": {idle: 30 * time.Minute, reason: ReasonOutsideTick, decided: time.Minute,
+			failed: 20 * time.Minute, commented: 10 * time.Minute, want: fail},
+		"a comment in a slot wait before fresh work": {idle: 2 * time.Hour, reason: ReasonOutsideTick, decided: time.Minute,
+			commented: 30 * time.Minute},
+		"long outside the tick":                {idle: 30 * time.Minute, reason: ReasonOutsideTick, decided: 16 * time.Minute, want: ReasonOutsideTick},
+		"fresh outside tick after a slot wait": {idle: 2 * time.Hour, reason: ReasonOutsideTick, decided: time.Minute},
+		"a slot wait":                          {idle: time.Hour, reason: slot, decided: time.Hour, failed: 20 * time.Minute},
+		"a limit wait":                         {idle: time.Hour, reason: limit, decided: time.Hour},
+		"a dependency wait":                    {idle: time.Hour, reason: dep, decided: time.Hour},
+		"a step ended lately":                  {idle: 14 * time.Minute, reason: problem, decided: time.Minute},
+		"back to working lately": {idle: time.Hour, reason: problem, decided: time.Minute,
+			change: func(t *testing.T, s *Store, id int64) {
+				t.Helper()
+				noErr(t, s.SetState(t.Context(), id, RolePatrol, StateWaiting, Waiting{Reason: WaitDep, Ref: "x"}))
+				noErr(t, s.SetState(t.Context(), id, RolePatrol, StateWorking, Waiting{}))
+			}},
+		"an open step": {idle: time.Hour, reason: problem, decided: time.Minute,
+			change: func(t *testing.T, s *Store, id int64) { t.Helper(); startWatched(t, s, id, StepChecks) }},
+		"a stopped issue": {idle: time.Hour, reason: problem, decided: time.Minute,
+			change: func(t *testing.T, s *Store, id int64) {
+				t.Helper()
+				noErr(t, s.SetRun(t.Context(), id, AuthorUser, RunStop))
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			s, at, now := watchClock(t)
+			id := idle(t, s, at, c.idle)
+
+			if c.failed != 0 {
+				failed(t, s, at, id, c.failed)
+			}
+
+			if c.commented != 0 {
+				at(c.commented)
+				noErr(t, s.Problem(t.Context(), id, RolePatrol, commentProblem))
+			}
+
+			decide(t, s, id, now, c.decided, c.reason)
+
+			if c.change != nil {
+				at(time.Minute)
+				c.change(t, s, id)
+			}
+
+			var got []WatchAttention
+
+			for _, a := range watchOf(t, s, now).Attention {
+				if a.Reason != "" {
+					got = append(got, a)
+				}
+			}
+
+			var want []WatchAttention
+			if c.want != "" {
+				want = []WatchAttention{{Item: id, Step: StepCode, Result: ResDone, Minutes: int64(c.idle / time.Minute),
+					Reason: c.want}}
+			}
+
+			wantRows(t, "stalled", got, want)
+		})
+	}
+}
+
 func TestAskByID(t *testing.T) {
 	t.Parallel()
 

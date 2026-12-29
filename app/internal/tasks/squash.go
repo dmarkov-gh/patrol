@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -12,6 +13,7 @@ import (
 
 	"patrol/internal/forge"
 	"patrol/internal/proc"
+	"patrol/internal/textcut"
 )
 
 // Squash makes the commits to ship one signed commit: a new branch is first rebased, unsigned, onto the fresh
@@ -232,7 +234,7 @@ func undoCutSquash(ctx context.Context, wtDir, repo, branch string) error {
 		staged, werr := git(ctx, wtDir, "write-tree")
 		if werr != nil || strings.TrimSpace(staged) != strings.TrimSpace(oldTree) {
 			return fmt.Errorf("%w in %s %s: a cut-off squash left it apart from its old tip %s (%s)", ErrDirty, repo, branch,
-				short(old), squashTip)
+				textcut.Cut(old, shaShort), squashTip)
 		}
 
 		if _, err = git(ctx, wtDir, "reset", flagQuiet, "--soft", old); err != nil {
@@ -312,7 +314,8 @@ func (t *Tasks) replay(ctx context.Context, key, repo, branch, pushed string) ([
 
 	if base == "" {
 		return nil, fmt.Errorf("%w on %s %s: HEAD is on neither origin %s nor patrol's last tip %s, and its commits match none of origin's",
-			ErrForeignPush, repo, branch, short(pushed), or(short(tip), "(none)"))
+			ErrForeignPush, repo, branch, textcut.Cut(pushed, shaShort),
+			cmp.Or(textcut.Cut(tip, shaShort), "(none)"))
 	}
 
 	return []string{gitRebase, flagQuiet, "--onto", pushed, base}, nil

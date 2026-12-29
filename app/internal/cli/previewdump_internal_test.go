@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -30,6 +31,51 @@ func TestPreviewServesNoFeatureSessions(t *testing.T) {
 
 	if got := strings.TrimSpace(w.Body.String()); w.Code != http.StatusOK || got != "[]" {
 		t.Errorf("%d %s, want 200 []", w.Code, got)
+	}
+}
+
+func TestPreviewPostByOrigin(t *testing.T) {
+	t.Parallel()
+
+	const self = "http://127.0.0.1:1"
+
+	view, desk, err := fixtureBoard()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := previewServer(t.TempDir(), &web.Config{Addr: "127.0.0.1:1", Open: true}, view, desk)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	send := func(method, path, origin, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(t.Context(), method, self+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+
+		srv.Handler().ServeHTTP(w, r)
+
+		return w
+	}
+
+	var board struct{ Token string }
+	if err := json.UnmarshalRead(send(http.MethodGet, "/patrol/api/board", "", "").Body, &board, json.MatchCaseInsensitiveNames(true)); err != nil || board.Token == "" {
+		t.Fatalf("board token %q, %v", board.Token, err)
+	}
+
+	form := url.Values{"t": {board.Token}, "args": {`{"id":1}`}}.Encode()
+
+	for origin, want := range map[string]int{
+		self: http.StatusOK, "http://[::1]:2": http.StatusForbidden, "http://evil.example": http.StatusForbidden, "": http.StatusForbidden,
+	} {
+		if w := send(http.MethodPost, "/patrol/issue-live", origin, form); w.Code != want {
+			t.Errorf("a press from %q: %d %s, want %d", origin, w.Code, w.Body, want)
+		}
 	}
 }
 

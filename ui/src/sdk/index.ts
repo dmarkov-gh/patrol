@@ -4,22 +4,18 @@ export type { FeatureNav, FeaturePage, FeatureUi } from './feature'
 
 export { AgentAsk, bindLabel } from '../app/agent-ask'
 export { leaderRuns, runActs, RunBody, runGroups, runOfKey } from '../app/desk-runs'
+export { DeskAskBox, DeskRecord } from '../app/desk-record'
 export {
   actItems,
-  DeskAskBox,
   DeskGroups,
-  DeskRecord,
   deskRow,
   DeskShell,
   jumpCaps,
   uniqueItems,
-  useDesk,
   useDeskArm,
-  useDeskKept,
   viewRows,
 } from '../app/desk-shell'
 export type {
-  Desk,
   DeskAsker,
   DeskCmds,
   DeskGroup,
@@ -28,10 +24,11 @@ export type {
   DeskOffer,
   DeskPicking,
   DeskViewRows,
-  RecordTab,
 } from '../app/desk-shell'
+export { useDesk, useDeskKept } from '../app/use-desk'
+export type { Desk, RecordTab } from '../app/use-desk'
 export { pillOf } from '../app/header'
-export { flashTo, useAnchorFlash } from '../app/hooks'
+export { flashTo, leaveHeld, useAnchorFlash } from '../app/hooks'
 export { edge, unavailable } from '../app/key-echo'
 export { useItemFlash, useNavNow } from '../app/nav-marks'
 export { NavRow } from '../app/nav-row'
@@ -52,6 +49,7 @@ export {
   ProposalMark,
   proposalDiff,
   ProposalSummary,
+  SettingProposal,
 } from '../features/security'
 
 export {
@@ -67,6 +65,7 @@ export {
   deleteInstruction,
   deliveryQuery,
   editInstruction,
+  fileHref,
   forgetDevice,
   pollPairing,
   startPairing,
@@ -100,6 +99,7 @@ export {
 } from '../lib/api'
 export type { Sent } from '../lib/api'
 export { commitStats } from '../lib/commit-trail'
+export { pageFetch } from '../lib/credential'
 export { keepPicks, picksOf } from '../lib/desk-picks'
 export { draftStats } from '../lib/drafts'
 export { Before, useBefore } from '../lib/before'
@@ -162,6 +162,7 @@ export {
   answerConfirm,
   blockersOf,
   commentCount,
+  doneText,
   feedStamp,
   hasCost,
   isGroom,
@@ -210,7 +211,7 @@ export {
   useSearch,
   useWidth,
 } from '../lib/route'
-export { isConfigPage, isSettingsPage, listPage, routeOf, type ListPage } from '../lib/hash'
+export { isSettingsPage, listPage, routeOf, type ListPage } from '../lib/hash'
 export { controlTip, tipped, useControlTip } from '../lib/controls'
 export type { ControlRow } from '../api/web'
 export { ruleId } from '../lib/rule'
@@ -231,6 +232,7 @@ export {
   useNow,
   usePageClock,
   usePersistent,
+  useRestart,
   useSteward,
   sameList,
 } from '../lib/store'
@@ -329,6 +331,7 @@ export { CommentView, Event as FeedEvent, ItemTalk, routed, useItemBanter, Who }
 export type { Files, TextRow } from '../pages/leader/item-feed'
 export { ItemHead } from '../pages/leader/item-head'
 export { useDeskHealth } from '../pages/leader/health'
+export { GainWord, gotWords, overWords } from '../pages/leader/health-gain'
 export { DecidedLine, decidedWait, ItemHero } from '../pages/leader/item-hero'
 export {
   GroomBody,
@@ -346,6 +349,7 @@ export { intakeOn, leaderCritter, leaderName, leaderOf, leaderWord } from '../pa
 export type { Word } from '../pages/leader/leader'
 export { LeaderBanterPage, LeaderBoardPage, LeaderConversation, LeaderPage } from '../pages/leader/page'
 export { RunControl } from '../pages/leader/run-control'
+export { StepCard } from '../pages/leader/step-card'
 export { StepMenu, StepNote } from '../pages/leader/step-actions'
 export {
   ciChip,
@@ -367,7 +371,6 @@ export { checkAnchor, configAnchor } from '../pages/patrol/anchors'
 export { checkTone } from '../pages/patrol/checks'
 export { featureHref, FeatureIcon, FeaturePicks, jobTone } from '../pages/patrol/feature-map'
 export {
-  CONFIG_ROUTE,
   CRITTERS_ROUTE,
   ENGINE_ID,
   ENGINE_ROUTE,
@@ -385,6 +388,7 @@ export { GROUP_ICON, PlanMark, planOfIssue, plansMeta } from '../pages/plan-mark
 export { FeaturesView, useFeaturesMode } from '../pages/patrol/features'
 export { RecordPane } from '../pages/patrol/record'
 export { PatrolRow, Reason } from '../pages/patrol/row'
+export { SettingChangeLine } from '../pages/patrol/setting-line'
 export {
   Findings,
   FindingsBar,
@@ -462,9 +466,19 @@ export {
   workingStep,
   busyStep,
 } from '../pages/task/part-route'
-export { Doer as PartDoer, PartMiniLanes, RouteStepper } from '../pages/task/parts'
+export {
+  askSay,
+  Doer as PartDoer,
+  partMarks,
+  PartMiniLanes,
+  PartStepCard,
+  ranStep,
+  ranWord,
+  RouteStepper,
+  saidOf,
+} from '../pages/task/parts'
 export { TaskFixture } from '../pages/task/shared'
-export { NEW_BOX_ID, NEW_BOX_OPEN, NewBox } from '../pages/tasks/new-box'
+export { NEW_BOX_FILING, NEW_BOX_HINTS, NEW_BOX_OPEN, NewBox } from '../pages/tasks/new-box'
 export { ChatWRow, mrRow, releaseRow, rolloutRow, taskRow } from '../pages/tasks/rows'
 export { TaskCard as TaskCardView } from '../pages/tasks/task-card'
 export type { MotionFilter, ThemeFilter } from '../pages/kit/item'
@@ -532,7 +546,8 @@ export { useUserAct, youSpot } from '../scene/you-spot'
 export { AgentList, AgentSelect } from '../ui/agent-select'
 export { Banter } from '../ui/banter'
 export { Md, useCopied, type MessageHref } from '../ui/chat'
-export { ChatLaunch } from '../ui/chat-launch'
+export { ChatLaunch, Segments } from '../ui/chat-launch'
+export { FormKeys } from '../ui/form-keys'
 export { copyToClipboard } from '../ui/clipboard'
 export {
   asCall,
@@ -588,6 +603,8 @@ export {
   usePickRow,
   type ListDesk,
 } from '../ui/list-detail'
+export { LabelRow } from '../ui/label-row'
+export { livePageAct, OpenLivePage } from '../ui/live-page'
 export {
   ActLine,
   Age,
@@ -687,6 +704,7 @@ export {
   LevelApprove,
   LevelComment,
   LevelReview,
+  WaitFeature,
   WaitMR,
   WaitUserAction,
 } from '../api/tracker'
@@ -720,6 +738,7 @@ export type {
   PluginVersion,
   SubscriptionPage,
   SubscriptionRow,
+  SwitchRow,
   TableInfo,
   TablePage,
   TableRow,

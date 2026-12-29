@@ -67,8 +67,8 @@ func (r *Engine) PromptTail(ctx context.Context, b *strings.Builder, st *tracker
 	case st.Step == tracker.StepDraft:
 		b.WriteString("Write report and gaps in your session's language.\n")
 	default:
-		b.WriteString("Write report, findings, changed_note, lines, removed, asks, title and done_when in your session's language, " +
-			"and the text of step_asks; subject and every other field in English.\n")
+		b.WriteString("Write report, findings, changed_note, lines, removed, asks, title, done_when and the saw of page_checks in your " +
+			"session's language, and the text of step_asks; subject and every other field in English.\n")
 	}
 
 	// An issue step gets the lines from its SessionStart hook.

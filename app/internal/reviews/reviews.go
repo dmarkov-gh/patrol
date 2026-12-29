@@ -20,6 +20,7 @@ import (
 	"patrol/internal/forge"
 	"patrol/internal/paths"
 	"patrol/internal/proc"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -258,7 +259,7 @@ func replyLine(body string) string {
 		}
 	}
 
-	return firstLine(body)
+	return textcut.FirstLine(body)
 }
 
 var hunkHeader = regexp.MustCompile(`(?m)^@@ -\d+(,\d+)? \+\d+(,\d+)? @@`)
@@ -431,10 +432,4 @@ func projectOf(mrURL string) string {
 	project, _, _ := strings.Cut(rest, "/-/")
 
 	return project
-}
-
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-
-	return line
 }

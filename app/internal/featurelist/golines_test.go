@@ -5,60 +5,33 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"patrol/internal/linecap"
+	"patrol/internal/repotest"
 )
 
-// lineAllowlist maps each non-test Go file, relative to app/, still over maxGoLines to the most lines it may have;
-// files only leave it and bounds only go down.
-var lineAllowlist = map[string]int{
-	"internal/area/run.go":                1400,
-	"internal/bus/delivery.go":            2400,
-	"internal/bus/subscription.go":        1200,
-	"internal/cli/devkube.go":             1500,
-	"internal/cli/hook.go":                1500,
-	"internal/cli/make.go":                1300,
-	"internal/cli/sys.go":                 1500,
-	"internal/cmux/cmux.go":               1500,
-	"internal/dashboard/board.go":         1700,
-	"internal/devkube/devkube.go":         1500,
-	"internal/features/features.go":       1200,
-	"internal/gate/browser.go":            1700,
-	"internal/gate/hook.go":               2900,
-	"internal/gate/shellast.go":           1400,
-	"internal/gate/writes.go":             1900,
-	"internal/instruction/instruction.go": 1300,
-	"internal/issueflow/lane.go":          2500,
-	"internal/issueflow/runner.go":        3300,
-	"internal/patrol/commands.go":         1400,
-	"internal/patrol/patrol.go":           1300,
-	"internal/patrol/pause.go":            1100,
-	"internal/preview/previewlock.go":     1200,
-	"internal/release/release.go":         1500,
-	"internal/release/rollout.go":         1600,
-	"internal/session/session.go":         1200,
-	"internal/tasks/worktree.go":          1200,
-	"internal/tracker/board.go":           1700,
-	"internal/tracker/doc.go":             1600,
-	"internal/tracker/item.go":            1400,
-	"internal/tracker/step.go":            1700,
-	"internal/tracker/tracker.go":         1500,
-	"internal/web/dashboard.go":           2200,
-	"internal/web/desk.go":                1100,
-	"internal/web/preview.go":             4700,
-	"internal/web/stream.go":              1400,
-	"internal/web/web.go":                 1200,
+// boundStep is what a bound is rounded up to, and the most a file may stay under it. Listed files only leave
+// bounds.json and bounds only go down.
+const boundStep = 100
+
+func lineBounds(t *testing.T) *linecap.Bounds {
+	t.Helper()
+
+	bounds, err := linecap.Load(repotest.RootOf("app"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return bounds
 }
 
-const (
-	maxGoLines = 1000
-	// boundStep is what a bound is rounded up to, and the most a file may stay under it.
-	boundStep = 100
-)
-
-// longGoFiles maps each non-test Go file of app/ over maxGoLines, relative to app/, to its line count.
-func longGoFiles() (map[string]int, error) {
+// longGoFiles maps each Go file of app/ over linecap.Max, relative to app/, to its line count: the _test.go files when
+// tests is set, else the others.
+func longGoFiles(tests bool) (map[string]int, error) {
 	long := map[string]int{}
 	app := os.DirFS(appDir)
 	skipped := []string{"testdata", "node_modules", "vendor"}
@@ -73,7 +46,7 @@ func longGoFiles() (map[string]int, error) {
 		switch {
 		case d.IsDir() && slices.Contains(skipped, name):
 			return fs.SkipDir
-		case d.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go"):
+		case d.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") != tests:
 			return nil
 		}
 
@@ -82,7 +55,7 @@ func longGoFiles() (map[string]int, error) {
 			return rerr
 		}
 
-		if n := bytes.Count(data, []byte("\n")); n > maxGoLines {
+		if n := bytes.Count(data, []byte("\n")); n > linecap.Max {
 			long[path] = n
 		}
 
@@ -92,29 +65,58 @@ func longGoFiles() (map[string]int, error) {
 	return long, err
 }
 
-// lineFaults lists the files over maxGoLines missing from allow, and the entries of allow whose file is over its
-// bound, more than boundStep under it, or not over maxGoLines.
-func lineFaults(lines, allow map[string]int) []string {
+// longUIFiles is longGoFiles for the .ts and .tsx files of ui/src, the generated api dir aside, relative to the repo
+// root.
+func longUIFiles() (map[string]int, error) {
+	long := map[string]int{}
+	src := os.DirFS(repotest.Path("ui", "src"))
+
+	err := fs.WalkDir(src, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		switch ext := filepath.Ext(path); {
+		case d.IsDir() && path == "api":
+			return fs.SkipDir
+		case d.IsDir() || (ext != ".ts" && ext != ".tsx"):
+			return nil
+		}
+
+		data, rerr := fs.ReadFile(src, path)
+		if rerr != nil {
+			return rerr
+		}
+
+		if n := bytes.Count(data, []byte("\n")); n > linecap.Max {
+			long["ui/src/"+path] = n
+		}
+
+		return nil
+	})
+
+	return long, err
+}
+
+// lineFaults lists the files over their bound, and the listed files more than boundStep under it or not over
+// linecap.Max.
+func lineFaults(lines map[string]int, section linecap.Section) []string {
 	var faults []string
 
 	for rel, n := range lines {
-		if _, listed := allow[rel]; n > maxGoLines && !listed {
-			faults = append(faults, fmt.Sprintf("%s has %d lines, over %d; split it", rel, n, maxGoLines))
+		if fault := section.Over(rel, n); fault != "" {
+			faults = append(faults, fault)
 		}
 	}
 
-	for rel, bound := range allow {
+	for rel, bound := range section.Bounds {
 		switch n := lines[rel]; {
-		case n <= maxGoLines:
-			faults = append(faults, fmt.Sprintf("%s is in lineAllowlist but is not over %d lines or is gone; "+
-				"remove it from the list", rel, maxGoLines))
-		case n > bound:
-			faults = append(faults, fmt.Sprintf("%s has %d lines, over its bound %d; put the new code into another "+
-				"file of the same package and do not raise the bound, also when only the merge of two worktrees "+
-				"broke it", rel, n, bound))
+		case n <= linecap.Max:
+			faults = append(faults, fmt.Sprintf("%s is in bounds.json but is not over %d lines or is gone; "+
+				"remove it from the list", rel, linecap.Max))
 		case bound-n > boundStep:
-			faults = append(faults, fmt.Sprintf("%s has %d lines, more than %d under its bound %d; lower the bound "+
-				"to %d", rel, n, boundStep, bound, (n+boundStep-1)/boundStep*boundStep))
+			faults = append(faults, fmt.Sprintf("%s has %d lines, more than %d under its bound %d in bounds.json; "+
+				"lower the bound to %d", rel, n, boundStep, bound, (n+boundStep-1)/boundStep*boundStep))
 		}
 	}
 
@@ -126,12 +128,39 @@ func lineFaults(lines, allow map[string]int) []string {
 func TestNoGoFileOver1000Lines(t *testing.T) {
 	t.Parallel()
 
-	long, err := longGoFiles()
+	long, err := longGoFiles(false)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	for _, fault := range lineFaults(long, lineAllowlist) {
+	for _, fault := range lineFaults(long, lineBounds(t).Go) {
+		t.Error(fault)
+	}
+}
+
+func TestNoGoTestFileOver1000Lines(t *testing.T) {
+	t.Parallel()
+
+	long, err := longGoFiles(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, fault := range lineFaults(long, lineBounds(t).GoTest) {
+		t.Error(fault)
+	}
+}
+
+func TestNoUIFileOver1000Lines(t *testing.T) {
+	t.Parallel()
+	repotest.Contract(t)
+
+	long, err := longUIFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, fault := range lineFaults(long, lineBounds(t).UI) {
 		t.Error(fault)
 	}
 }
@@ -157,7 +186,7 @@ func TestLineFaults(t *testing.T) {
 		t.Run(strings.ReplaceAll(c.name, " ", "_"), func(t *testing.T) {
 			t.Parallel()
 
-			if got := lineFaults(c.lines, c.allow); len(got) != c.want {
+			if got := lineFaults(c.lines, linecap.Section{Bounds: c.allow}); len(got) != c.want {
 				t.Errorf("lineFaults = %q, want %d faults", got, c.want)
 			}
 		})

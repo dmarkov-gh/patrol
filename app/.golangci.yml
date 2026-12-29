@@ -64,6 +64,8 @@ linters:
       excludes:
         - G204
         - G304
+      # Unset it follows GOMAXPROCS, part of the cache key: a run on another number of cores misses the whole cache.
+      concurrency: 4
     gocyclo:
       min-complexity: 20
     govet:
@@ -227,7 +229,7 @@ formatters:
   enable:
     - gci
     - gofmt
-    - goimports
+    # goimports is left to fmt: it makes a lint run several times slower
   settings:
     gci:
       sections:

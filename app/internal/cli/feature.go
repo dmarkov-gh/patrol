@@ -220,6 +220,10 @@ func featureStatus(f *web.FeatureRow, live bool) string {
 	}
 
 	switch {
+	case f.New && f.OffBy == f.Name:
+		return "  new, waits to be turned on"
+	case f.New:
+		return "  off: " + f.OffBy + " is new and waits to be turned on"
 	case f.OffBy == f.Name:
 		return "  turned off by you"
 	case f.OffBy != "":

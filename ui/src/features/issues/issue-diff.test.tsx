@@ -103,6 +103,39 @@ describe('IssueDiff Changes', () => {
     expect(screen.queryByText('in-patch')).toBeNull()
   })
 
+  it('lists a config.yml read as settings among the files, its rows in place of the lines', async () => {
+    const row = {
+      feature: 'issues',
+      key: 'parallel',
+      was: '2',
+      value: '3',
+      set: true,
+      builtin: '4',
+      store: 'config.yml',
+    }
+    const file = {
+      target: 'file',
+      path: '/w/config.yml',
+      file: 'w/config.yml',
+      patch: patchOf('w/config.yml', 'parallel: 3'),
+    }
+    diffMock.mockResolvedValue(diff({ proposed: [lane({ ...file, changes: { rows: [row] } })] }))
+    renderWide()
+    const name = await screen.findByRole('button', { name: /w\/config\.yml.*modified/ })
+    expect(await screen.findByText(/issues\.parallel/)).toBeTruthy()
+    fireEvent.click(name)
+    expect(screen.queryByText(/issues\.parallel/)).toBeNull()
+    fireEvent.click(name)
+    expect(screen.getByText(/issues\.parallel/)).toBeTruthy()
+    expect(screen.queryByText('parallel: 3')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: 'file' }))
+    expect(screen.getByText('parallel: 3')).toBeTruthy()
+    name.focus()
+    fireEvent.keyDown(name, { code: 'KeyL' })
+    expect(screen.queryByText('parallel: 3')).toBeNull()
+    expect(screen.getByText(/issues\.parallel/)).toBeTruthy()
+  })
+
   it('folds a proposal outside the patch and keeps its mark under the name', async () => {
     diffMock.mockResolvedValue(diff({ proposed: [lane({ patch: patchOf('CLAUDE.md', 'from-proposal') })] }))
     renderWide()

@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Before } from '../../lib/before'
 import { BoardFixture, FeatureSurface } from '../../lib/store'
 import { testBoard } from '../../sdk/testing'
+import { HaltCap } from '../../ui/desk'
 import { CompactLane } from './compact'
 import { RUN_SLOT, RunControl } from './run-control'
 
@@ -234,6 +235,68 @@ describe('RunToggle', () => {
     press(screen.getByRole('button'))
     press(screen.getByRole('switch'))
     expect(sent()).toEqual([])
+  })
+
+  it('shows the pair at once under HaltCap, ■ marked for `x` only while it runs', async () => {
+    const pair = (held: boolean) => (
+      <HaltCap value="x">
+        <RunControl target="7" run={held ? 'stop' : 'start'} held={held} />
+      </HaltCap>
+    )
+    const { rerender, container } = render(pair(false))
+    const stop = screen.getByRole('button', { name: /^Stop/ })
+    expect(container.querySelector('[data-run-stop]')).toBe(stop)
+    fireEvent.click(stop)
+    fireEvent.click(screen.getByRole('button', { name: /^Auto/ }))
+    await waitFor(() =>
+      expect(sent()).toEqual([
+        ['item-stop', { item: '7' }],
+        ['item-auto', { item: '7' }],
+      ]),
+    )
+    rerender(pair(true))
+    expect(container.querySelector('[data-run-stop]')).toBeNull()
+  })
+
+  it('stops with confirm on the second press alone, in either look of ■', async () => {
+    const stop = () => screen.getByRole('button', { name: /^(Stop|Confirm: Stop it\?)/ })
+    const twice = async () => {
+      fireEvent.click(stop())
+      expect(stop().getAttribute('aria-label')).toBe('Confirm: Stop it?')
+      expect([...stop().classList]).toEqual(expect.arrayContaining(['armed', 't-fail']))
+      expect(sent()).toEqual([])
+      fireEvent.click(stop())
+      await waitFor(() => expect(sent()).toEqual([['item-stop', { item: '7' }]]))
+      runMock.mockClear()
+    }
+    const own = <RunControl target="7" run="start" held={false} confirm="Stop it?" />
+    const { rerender } = render(<HaltCap value="x">{own}</HaltCap>)
+    await twice()
+    fireEvent.click(stop())
+    fireEvent.pointerDown(document.body)
+    expect(stop().hasAttribute('data-armed')).toBe(false)
+    fireEvent.click(stop())
+    rerender(
+      <HaltCap value="x">
+        <RunControl target="8" run="start" held={false} confirm="Stop it?" />
+      </HaltCap>,
+    )
+    expect(stop().hasAttribute('data-armed')).toBe(false)
+    cleanup()
+    render(own)
+    fireEvent.click(toggle('Run · started'))
+    fireEvent.click(stop())
+    fireEvent.keyDown(stop(), { key: 'Escape' })
+    await waitFor(() => expect(screen.getAllByRole('button')).toHaveLength(1))
+    fireEvent.click(toggle('Run · started'))
+    await twice()
+    cleanup()
+    // Another target: a command an earlier test sent from a button stays in flight for a moment.
+    render(<RunControl target="9" run="start" held={false} confirm="Stop it?" />, compare)
+    fireEvent.click(stop())
+    expect(sent()).toEqual([])
+    fireEvent.click(stop())
+    await waitFor(() => expect(sent()).toContainEqual(['item-stop', { item: '9' }]))
   })
 
   it('opens at mount with shown, without taking the focus', () => {

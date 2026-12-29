@@ -79,6 +79,7 @@ land_retry_max: 5m
 local_git_timeout: 30s
 full_output_bytes: 67108864
 local_patch_cap: 100000
+layout_rules: []
 limit_grace: 5m
 watch_long_run: 40m
 empty_keep: 24h

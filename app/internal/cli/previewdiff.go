@@ -12,17 +12,22 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode"
 
 	"patrol/internal/cmux"
+	"patrol/internal/issueflow"
 	"patrol/internal/preview"
 	"patrol/internal/sandboxset"
 	"patrol/internal/session"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -35,6 +40,8 @@ var (
 const (
 	// diffTimeout bounds the eval of one route, both origins.
 	diffTimeout = time.Minute
+	// closeTimeout bounds a page close, inside the grace a stopped sweep command gets.
+	closeTimeout = 10 * time.Second
 	// diffMaxOutput holds both trees of the largest page: a cut payload loses its end marker.
 	diffMaxOutput = 16 << 20
 
@@ -46,6 +53,7 @@ const (
 
 	diffNonceBytes = 8
 	nonceKey       = "nonce"
+	pageKey        = "page"
 	routeKey       = "route"
 	diffRawRunes   = 400
 	// diffCells bounds the line diff's table.
@@ -62,12 +70,15 @@ type PreviewDiff struct {
 	Only     bool     `help:"compare only the ROUTE arguments, not the built-in list"`
 	Out      string   `placeholder:"DIR" help:"directory under the work dir for preview-diff.txt, default a new temp dir"`
 	Sessions int      `default:"4" help:"browser REPL sessions that share the routes"`
+	Layout   bool     `help:"also measure both pages' layout at three window sizes into preview-layout.json beside the report"`
+	Pairs    string   `placeholder:"JSON" help:"also shoot the views that differ, main's page beside the changed one, into pairs beside the report; a JSON list of done_when page lines to shoot first, [] for none"`
 	Before   string   `arg:"" help:"main's page, http://127.0.0.1:PORT/patrol"`
 	After    string   `arg:"" help:"the changed page, http://127.0.0.1:PORT/patrol"`
 	Routes   []string `arg:"" optional:"" placeholder:"ROUTE" help:"more routes, each starting with ? or #/"`
 
-	look  lookNote
-	slept sleepGauge
+	look     lookNote
+	slept    sleepGauge
+	measured issueflow.LayoutReport // what the last compare with Layout found
 }
 
 // Run compares the DOM of both pages route by route, writes the details to the report file and fails unless every
@@ -95,7 +106,10 @@ func (c *PreviewDiff) Run(k *Ctx) error {
 
 	c.look = stepLook(k)
 
-	return c.compare(k.Context, page, os.Stdout)
+	ctx, stop := signal.NotifyContext(k.Context, syscall.SIGTERM)
+	defer stop()
+
+	return c.compare(ctx, page, os.Stdout)
 }
 
 // outDir is --out resolved, which lies under work.
@@ -194,6 +208,11 @@ func (c *PreviewDiff) compare(ctx context.Context, page string, out io.Writer) e
 		return err
 	}
 
+	lines, err := c.pairLines()
+	if err != nil {
+		return err
+	}
+
 	name := os.Getenv(session.Env)
 	if name == "" {
 		name = strconv.Itoa(os.Getpid())
@@ -215,28 +234,76 @@ func (c *PreviewDiff) compare(ctx context.Context, page string, out io.Writer) e
 		return err
 	}
 
-	type compared struct {
-		verdict, failure string
-		hunks            []diffHunk
-		err              error
+	pages := &pagePair{before: before, after: after}
+	c.measured = issueflow.LayoutReport{}
+
+	if c.Layout {
+		pages.layout = &layoutSessions{}
+
+		dropLayoutFile(report.Name())
 	}
 
-	next, wait := spreadRoutes(repls, routes, func(repl, route string) compared {
+	if c.Pairs != "" {
+		dropPairs(report.Name())
+	}
+
+	var (
+		found  []routeResult
+		unread int
+	)
+
+	// Set once the fresh-session retry of a hung route hung too.
+	var noRetry atomic.Bool
+
+	next, wait := spreadRoutes(repls, routes, func(repl, route string) comparedRoute {
 		if ctx.Err() != nil {
-			return compared{err: fmt.Errorf("preview diff: %w", context.Cause(ctx))}
+			return comparedRoute{err: fmt.Errorf("preview diff: %w", context.Cause(ctx))}
 		}
 
-		verdict, failure, hunks := diffRoute(ctx, repl, locked, before, after, route, c.slept)
-
-		return compared{verdict: verdict, failure: failure, hunks: hunks}
+		return diffRoute(ctx, repl, locked, pages, route, c.slept, &noRetry)
 	})
 	defer wait()
 
-	return writeReport(ctx, report, out, routes, func(string) (string, string, []diffHunk, error) {
+	err = writeReport(ctx, report, out, routes, func(route string) (string, string, []diffHunk, error) {
 		r := next()
+		switch r.verdict {
+		case diffDiffers:
+			found = append(found, routeResult{route, r.verdict, r.failure, r.hunks})
+		case diffFailed:
+			unread++
+		}
+
+		c.measured.Breaches = append(c.measured.Breaches, r.layout.Breaches...)
+		c.measured.Failed = append(c.measured.Failed, r.layout.Failed...)
 
 		return r.verdict, r.failure, r.hunks, r.err
 	})
+
+	if c.Layout {
+		err = errors.Join(err, issueflow.WriteLayout(report.Name(), &c.measured))
+	}
+
+	if c.Pairs != "" && ctx.Err() == nil {
+		rep := c.shootPairs(ctx, repls, locked, pages, report.Name(), lines, found)
+		rep.Unread = unread
+		reportPairs(out, report.Name(), rep)
+	}
+
+	return err
+}
+
+// pagePair is the two pages a diff compares; layout is nil unless it measures them too.
+type pagePair struct {
+	before, after string
+	layout        *layoutSessions
+}
+
+// comparedRoute is one route's verdict, the indented text of its failure, the hunks of its difference and its layout.
+type comparedRoute struct {
+	verdict, failure string
+	hunks            []diffHunk
+	layout           issueflow.LayoutReport
+	err              error
 }
 
 // diffHunk is a run of changed lines with no unchanged line between them, under its parent line: the nearest line of
@@ -255,7 +322,15 @@ type routeDiff func(route string) (verdict, failure string, hunks []diffHunk, er
 // writeReport runs the routes into report, closes it, prints the total and its path, and fails unless every route is
 // the same.
 func writeReport(ctx context.Context, report *os.File, out io.Writer, routes []string, diff routeDiff) error {
-	count, err := reportRoutes(routes, report, out, diff)
+	// A route that failed once ctx ended was not compared, so the run prints no total.
+	count, err := reportRoutes(routes, report, out, func(route string) (string, string, []diffHunk, error) {
+		verdict, failure, hunks, err := diff(route)
+		if err == nil && verdict == diffFailed && ctx.Err() != nil {
+			err = fmt.Errorf("preview diff: %w", context.Cause(ctx))
+		}
+
+		return verdict, failure, hunks, err
+	})
 
 	if cerr := report.Close(); cerr != nil {
 		err = errors.Join(err, fmt.Errorf("preview diff: report: %w", cerr))
@@ -522,7 +597,7 @@ func defaultDiffRoutes() []string {
 	return routes
 }
 
-// diffOrigin is raw when it is a loopback page address other than the live page's port.
+// diffOrigin is raw when it is a loopback page address other than patrol's own page's port.
 func diffOrigin(raw, page string) (string, error) {
 	host, port, ok := loopbackPage(raw)
 	if !ok {
@@ -530,7 +605,7 @@ func diffOrigin(raw, page string) (string, error) {
 	}
 
 	if port == pagePort(page) {
-		return "", fmt.Errorf("%w: %q is patrol's live page; pass a preview's address", errUsage, raw)
+		return "", fmt.Errorf("%w: %q is patrol's own page; pass a preview's address", errUsage, raw)
 	}
 
 	return "http://" + host + ":" + strconv.Itoa(port) + "/patrol", nil
@@ -560,9 +635,14 @@ const (
 	diffFailed  = "failed"
 )
 
-// diffRoute is the verdict of one route, the indented text of its failure and the hunks of its difference.
-func diffRoute(ctx context.Context, repl string, locked []string, before, after, route string, gauge sleepGauge) (verdict, failure string, hunks []diffHunk) {
-	trees, attempts, err := retryTrees(ctx, repl, locked, before, after, route, gauge)
+func diffRoute(ctx context.Context, repl string, locked []string, pages *pagePair, route string, gauge sleepGauge, noRetry *atomic.Bool) comparedRoute {
+	var layout issueflow.LayoutReport
+
+	trees, attempts, err := retryTrees(ctx, repl, locked, pages, route, gauge, noRetry)
+	if pages.layout != nil {
+		layout = routeLayout(route, &trees, err)
+	}
+
 	if err != nil {
 		var b strings.Builder
 
@@ -575,21 +655,22 @@ func diffRoute(ctx context.Context, repl string, locked []string, before, after,
 			}
 
 			fmt.Fprintf(&b, "  attempt %d, %s, %s, %s: %s\n", i+1, kind, a.start.UTC().Format(time.RFC3339), a.took.Round(time.Millisecond),
-				clip(oneLine(a.err.Error()), diffRawRunes))
+				textcut.Ellipsis(textcut.OneLine(a.err.Error()), diffRawRunes))
 
 			if a.raw != "" {
-				b.WriteString("    output: " + clip(oneLine(a.raw), diffRawRunes) + "\n")
+				b.WriteString("    output: " + textcut.Ellipsis(textcut.OneLine(a.raw), diffRawRunes) + "\n")
 			}
 		}
 
-		return diffFailed, b.String(), nil
+		return comparedRoute{verdict: diffFailed, failure: b.String(), layout: layout}
 	}
 
 	if trees.Before == trees.After {
-		return diffSame, "", nil
+		return comparedRoute{verdict: diffSame, layout: layout}
 	}
 
-	return diffDiffers, "", lineDiff(strings.Split(trees.Before, "\n"), strings.Split(trees.After, "\n"))
+	return comparedRoute{verdict: diffDiffers, layout: layout,
+		hunks: lineDiff(strings.Split(trees.Before, "\n"), strings.Split(trees.After, "\n"))}
 }
 
 // blankTimedOut is a sweep script's page.goto of about:blank that ran out of time.
@@ -612,8 +693,9 @@ type diffAttempt struct {
 }
 
 // retryTrees is readTrees, tried again, locked first, after a sleep or an evalBroke failure, the latter at last by
-// freshTrees. It returns every attempt made; err is the last one's.
-func retryTrees(ctx context.Context, repl string, locked []string, before, after, route string, gauge sleepGauge) (trees pageTrees, attempts []diffAttempt, err error) {
+// freshTrees. A hung first attempt is tried once by freshTrees unless noRetry is set, which a hung retry sets. It
+// returns every attempt made; err is the last one's.
+func retryTrees(ctx context.Context, repl string, locked []string, pages *pagePair, route string, gauge sleepGauge, noRetry *atomic.Bool) (trees pageTrees, attempts []diffAttempt, err error) {
 	try := func(fresh bool, run func() (string, pageTrees, error)) {
 		start := time.Now()
 		raw, t, rerr := run()
@@ -621,11 +703,21 @@ func retryTrees(ctx context.Context, repl string, locked []string, before, after
 		trees, err = t, rerr
 	}
 
-	read := func() (string, pageTrees, error) { return readTrees(ctx, repl, before, after, route, gauge) }
+	read := func() (string, pageTrees, error) { return readTrees(ctx, repl, pages, route, gauge) }
+
+	fresh := func() (string, pageTrees, error) { return freshTrees(ctx, repl, locked, pages, route, gauge) }
 
 	try(false, read)
 
 	if err == nil || !evalBroke(err) && !errors.Is(err, errSlept) {
+		if hungEval(err) && ctx.Err() == nil && !noRetry.Load() {
+			try(true, fresh)
+
+			if hungEval(err) {
+				noRetry.Store(true)
+			}
+		}
+
 		return trees, attempts, err
 	}
 
@@ -659,22 +751,48 @@ func retryTrees(ctx context.Context, repl string, locked []string, before, after
 		return trees, attempts, err
 	}
 
-	try(true, func() (string, pageTrees, error) { return freshTrees(ctx, repl, locked, before, after, route, gauge) })
+	try(true, fresh)
 
 	return trees, attempts, err
 }
 
-// freshTrees is readTrees in a second REPL session beside repl, locked out of locked; it closes that session's page.
-func freshTrees(ctx context.Context, repl string, locked []string, before, after, route string, gauge sleepGauge) (raw string, trees pageTrees, err error) {
-	repl += "-fresh"
+// freshTrees is readTrees in a fresh session.
+func freshTrees(ctx context.Context, repl string, locked []string, pages *pagePair, route string, gauge sleepGauge) (raw string, trees pageTrees, err error) {
+	lerr := inFreshSession(ctx, repl, locked, route, func(repl string) {
+		if pages.layout != nil {
+			pages.layout.forget(repl)
+		}
 
-	if lerr := lockRoute(ctx, repl, locked, route); lerr != nil {
+		raw, trees, err = readTrees(ctx, repl, pages, route, gauge)
+	})
+	if lerr != nil {
 		return "", trees, lerr
 	}
 
-	defer closePage(ctx, repl)
+	return raw, trees, err
+}
 
-	return readTrees(ctx, repl, before, after, route, gauge)
+// inFreshSession runs run in a second REPL session beside repl, locked out of locked, then closes its page and ends it,
+// so that no later retry meets a hung session.
+func inFreshSession(ctx context.Context, repl string, locked []string, route string, run func(repl string)) error {
+	repl += "-fresh"
+
+	if err := lockRoute(ctx, repl, locked, route); err != nil {
+		return err
+	}
+
+	defer func() {
+		closePage(ctx, repl)
+
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+		defer cancel()
+
+		_ = cmux.ReplReset(rctx, repl)
+	}()
+
+	run(repl)
+
+	return nil
 }
 
 // lockRoute locks the session out of locked before an eval of route.
@@ -686,16 +804,23 @@ func lockRoute(ctx context.Context, repl string, locked []string, route string) 
 	return nil
 }
 
+// closePage closes the session's page, after ctx is cancelled too.
 func closePage(ctx context.Context, repl string) {
-	_, _ = cmux.ReplEval(ctx, &cmux.Repl{Session: repl, Code: "await page.close()", Timeout: diffTimeout, MaxOutput: diffMaxOutput})
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
+	defer cancel()
+
+	_, _ = cmux.ReplEval(ctx, &cmux.Repl{Session: repl, Code: "await page.close()", Timeout: closeTimeout, MaxOutput: diffMaxOutput})
 }
 
 type pageTrees struct {
-	Before string `json:"before"`
-	After  string `json:"after"`
+	Before string        `json:"before"`
+	After  string        `json:"after"`
+	Layout []*layoutRead `json:"layout"` // main's page, then the change's; nil where it was not measured
+
+	installErr error // why the layout scripts are not in the session
 }
 
-func readTrees(ctx context.Context, repl, before, after, route string, gauge sleepGauge) (raw string, trees pageTrees, err error) {
+func readTrees(ctx context.Context, repl string, pages *pagePair, route string, gauge sleepGauge) (raw string, trees pageTrees, err error) {
 	random := make([]byte, diffNonceBytes)
 	if _, err = rand.Read(random); err != nil {
 		return "", trees, fmt.Errorf("nonce: %w", err)
@@ -703,7 +828,20 @@ func readTrees(ctx context.Context, repl, before, after, route string, gauge sle
 
 	nonce := hex.EncodeToString(random)
 
-	args, err := json.Marshal(map[string]string{"before": before, "after": after, routeKey: route, nonceKey: nonce})
+	fields := map[string]any{"before": pages.before, "after": pages.after, routeKey: route, nonceKey: nonce}
+
+	if pages.layout != nil {
+		fields["layout"] = true
+		trees.installErr = pages.layout.install(ctx, repl)
+
+		defer func() {
+			if err != nil {
+				pages.layout.forget(repl)
+			}
+		}()
+	}
+
+	args, err := json.Marshal(fields)
 	if err != nil {
 		return "", trees, fmt.Errorf("encode the route: %w", err)
 	}
@@ -718,7 +856,7 @@ func readTrees(ctx context.Context, repl, before, after, route string, gauge sle
 	if err != nil {
 		err = fmt.Errorf("route %s: eval of %d bytes: %w", route, len(code), err)
 		if ctx.Err() == nil {
-			err = evalCause(err, gauge.since(start))
+			err = evalCause(err, gauge.since(start), func() bool { return answersEval(ctx, repl) })
 		}
 
 		return raw, trees, err
@@ -742,18 +880,23 @@ func readTrees(ctx context.Context, repl, before, after, route string, gauge sle
 
 func diffCode(args []byte) string { return scriptCode(preview.DiffScript, args) }
 
-// scriptCode is script without full-line comments and indentation, applied to args: the cmux CLI drops requests over
-// 4 KB.
+// scriptCode is script without full-line comments, indentation and the spaces and line ends around operators and
+// brackets, those in its strings included, applied to args: the cmux CLI drops requests over 4 KB.
 func scriptCode(script string, args []byte) string {
 	var b strings.Builder
 
+	squeeze := strings.NewReplacer(" = ", "=", " === ", "===", " !== ", "!==", " => ", "=>", " && ", "&&",
+		" || ", "||", " + ", "+", ", ", ",", "{ ", "{", " }", "}", " ? ", "?", " : ", ":", "if (", "if(", ") {", "){",
+		" < ", "<", " > ", ">", " - ", "-", " ||= ", "||=", "for (", "for(")
+	join := strings.NewReplacer("\n.", ".", ",\n", ",", "{\n", "{", "(\n", "(", "\n}", "}", "\n)", ")")
+
 	for line := range strings.Lines(script) {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "//") {
-			b.WriteString(line + "\n")
+			b.WriteString(squeeze.Replace(line) + "\n")
 		}
 	}
 
-	return strings.TrimSuffix(b.String(), "\n") + "(" + string(args) + ")"
+	return join.Replace(strings.TrimSuffix(b.String(), "\n")) + "(" + string(args) + ")"
 }
 
 // diffPayload is the decoded base64url between the begin and end markers of nonce, anywhere in raw.
@@ -773,121 +916,4 @@ func diffPayload(raw, nonce string) ([]byte, error) {
 	}
 
 	return out, nil
-}
-
-func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
-
-func clip(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "…"
-	}
-
-	return s
-}
-
-// lineDiff is every changed line of a and b: `-` only in a, `+` only in b, in hunks of lines with no unchanged line
-// between them, each with its parent: the nearest line of a above the hunk with a smaller indent.
-func lineDiff(a, b []string) []diffHunk {
-	lo := 0
-	for lo < len(a) && lo < len(b) && a[lo] == b[lo] {
-		lo++
-	}
-
-	hi := 0
-	for hi < len(a)-lo && hi < len(b)-lo && a[len(a)-1-hi] == b[len(b)-1-hi] {
-		hi++
-	}
-
-	var hunks []diffHunk
-
-	for _, op := range changedLines(a[lo:len(a)-hi], b[lo:len(b)-hi]) {
-		if op.apart || len(hunks) == 0 {
-			hunks = append(hunks, diffHunk{parent: parentLine(a, lo+op.at, op.text)})
-		}
-
-		last := &hunks[len(hunks)-1]
-		last.lines = append(last.lines, op.sign+" "+op.text)
-	}
-
-	return hunks
-}
-
-// parentLine is the nearest line of a before index with a smaller indent than text, empty at the root.
-func parentLine(a []string, before int, text string) string {
-	indent := len(text) - len(strings.TrimLeft(text, " "))
-
-	for i := min(before, len(a)) - 1; i >= 0 && indent > 0; i-- {
-		if strings.TrimSpace(a[i]) != "" && len(a[i])-len(strings.TrimLeft(a[i], " ")) < indent {
-			return a[i]
-		}
-	}
-
-	return ""
-}
-
-// commonLengths holds at [x][y] the length of the longest common subsequence of a[x:] and b[y:].
-func commonLengths(a, b []string) [][]int32 {
-	common := make([][]int32, len(a)+1)
-	for x := range common {
-		common[x] = make([]int32, len(b)+1)
-	}
-
-	for x, line := range slices.Backward(a) {
-		for y, other := range slices.Backward(b) {
-			if line == other {
-				common[x][y] = common[x+1][y+1] + 1
-			} else {
-				common[x][y] = max(common[x+1][y], common[x][y+1])
-			}
-		}
-	}
-
-	return common
-}
-
-// lineOp is a changed line: its sign, its text, where in a it stands and whether an unchanged line came before it.
-type lineOp struct {
-	sign, text string
-	at         int
-	apart      bool
-}
-
-// changedLines walks a longest common subsequence of a and b; past diffCells every line counts as changed, in one hunk.
-func changedLines(a, b []string) []lineOp {
-	var out []lineOp
-
-	i, j := 0, 0
-	apart := false
-	add := func(sign, text string, at int) {
-		out = append(out, lineOp{sign, text, at, apart})
-		apart = false
-	}
-
-	if len(a)*len(b) <= diffCells {
-		common := commonLengths(a, b)
-
-		for i < len(a) && j < len(b) {
-			switch {
-			case a[i] == b[j]:
-				i, j = i+1, j+1
-				apart = len(out) > 0
-			case common[i+1][j] >= common[i][j+1]:
-				add("-", a[i], i)
-				i++
-			default:
-				add("+", b[j], i)
-				j++
-			}
-		}
-	}
-
-	for ; i < len(a); i++ {
-		add("-", a[i], i)
-	}
-
-	for ; j < len(b); j++ {
-		add("+", b[j], i)
-	}
-
-	return out
 }

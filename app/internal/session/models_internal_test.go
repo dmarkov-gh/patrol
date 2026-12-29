@@ -30,7 +30,7 @@ func TestModels(t *testing.T) {
 	}
 }
 
-func TestModelsDefaults(t *testing.T) {
+func TestAgentModels(t *testing.T) {
 	t.Parallel()
 
 	m, err := config.ReadOptional(&config.YAML{Data: []byte("app:\n  models: {}\n")}, "app:models", testModels())
@@ -42,7 +42,7 @@ func TestModelsDefaults(t *testing.T) {
 		"designer": {Model: "sonnet", Effort: "medium"}, "lead": {Model: "sonnet", Effort: "medium"},
 		"coder": {Model: "sonnet", Effort: "medium"}, "editor": {Model: "sonnet", Effort: "medium"},
 		"sage": {Model: "fable", Effort: "high"}, "planner": {Model: "opus", Effort: "medium"},
-		"deputy": {Model: "opus", Effort: "high"},
+		"deputy": {Model: "opus", Effort: "medium"},
 		"chat":   {Model: "sonnet", Effort: "medium"}, "rollout": {Model: "haiku", Effort: "medium"}}
 	for name, want := range agents {
 		if got := m.AgentProfile(name).Model; !reflect.DeepEqual(got, want) {
@@ -76,6 +76,22 @@ func TestModelsAgentsOverride(t *testing.T) {
 	bad := &config.YAML{Data: []byte("app:\n  models:\n    agents: {lead: {model: 'a b'}}\n")}
 	if _, err = config.ReadOptional(bad, "app:models", testModels()); err == nil {
 		t.Error("a bad agent model passed")
+	}
+
+	landed := &config.YAML{Data: []byte("app:\n  models:\n    agents: {renovator: {landed: {effort: low}}}\n")}
+
+	l, err := config.ReadOptional(landed, "app:models", testModels())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := l.Agents["renovator"].Landed; got != (tracker.Tier{Model: "sonnet", Effort: "low"}) {
+		t.Errorf("renovator landed %v", got)
+	}
+
+	badLanded := &config.YAML{Data: []byte("app:\n  models:\n    agents: {renovator: {landed: {model: 'a b'}}}\n")}
+	if _, err = config.ReadOptional(badLanded, "app:models", testModels()); err == nil {
+		t.Error("a bad landed model passed")
 	}
 
 	typo := &config.YAML{Data: []byte("app:\n  models:\n    agents: {leed: {effort: high}}\n")}

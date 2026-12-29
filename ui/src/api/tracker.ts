@@ -35,6 +35,34 @@ export interface Decided {
 }
 
 //////////
+// source: class.go
+
+export const ClassStateCounted = "counted";
+export const ClassStateSent = "sent";
+export const ClassStateFiled = "filed";
+export const ClassStateResolved = "resolved";
+export const ClassStateReturned = "returned";
+export const ClassStateDismissed = "dismissed";
+export type ClassState = typeof ClassStateCounted | typeof ClassStateSent | typeof ClassStateFiled | typeof ClassStateResolved | typeof ClassStateReturned | typeof ClassStateDismissed;
+export const ClassIssues = 3;
+export interface FindingClass {
+  id: number /* int64 */;
+  key: string;
+  kind: string;
+  name?: string;
+  count_only?: boolean;
+  state: ClassState;
+  issues: number /* int */;
+  before?: number /* int */;
+  items?: number /* int64 */[];
+  sent?: number /* int64 */;
+  filed?: number /* int64 */;
+  was?: number /* int64 */;
+  landed?: number /* int64 */;
+  why?: string;
+}
+
+//////////
 // source: doc.go
 
 export const DocGroom = "groom";
@@ -83,7 +111,7 @@ export interface FiledAsk {
 export interface Groom {
   cause: string;
   fix: Fix[];
-  done_when: string[];
+  done_when: DoneLine[];
   size: string;
   deps?: number /* int64 */[];
   ui_major?: boolean;
@@ -93,6 +121,8 @@ export interface Groom {
   related?: number /* int64 */[];
   title?: string;
   staffing?: Staffing;
+  caused_by?: string;
+  missed_by?: string;
   dropped_deps?: number /* int64 */[];
   mockup_only?: boolean;
   signatures?: string[];
@@ -104,6 +134,58 @@ export interface Result {
   subject: string;
   lines: string[];
   changed_note?: string;
+}
+
+//////////
+// source: donewhen.go
+
+export const ByTest = "test";
+export const ByPage = "page";
+export const ByCode = "code";
+export type By = typeof ByTest | typeof ByPage | typeof ByCode;
+export const LayoutLookout = "Lookout";
+export const LayoutBridge = "Bridge";
+export type Layout = typeof LayoutLookout | typeof LayoutBridge;
+export interface DoneLine {
+  text: string;
+  by?: string;
+  test?: string;
+  route?: string;
+  state?: string;
+  layout?: string;
+  steps?: string;
+  see?: string;
+  new?: boolean;
+}
+
+//////////
+// source: expect.go
+
+export const EventExpect = "item.expect";
+export const ExpectSamples = 10;
+export const GainMet = "met";
+export const GainMissed = "missed";
+export const GainWorse = "worse";
+export const GainScant = "scant";
+export type Gain = typeof GainMet | typeof GainMissed | typeof GainWorse | typeof GainScant;
+export interface Expect {
+  figure: string;
+  label?: string;
+  from: string;
+  to: string;
+  days: number /* int */;
+}
+export interface Expected extends Expect {
+  item: number /* int64 */;
+  title: string;
+  landed?: number /* int64 */;
+  due?: number /* int64 */;
+  extended?: boolean;
+  verdict?: Gain;
+  value?: string;
+  n?: number /* int */;
+  settled?: number /* int64 */;
+  gone?: boolean;
 }
 
 //////////
@@ -188,6 +270,8 @@ export interface Item {
   sha?: string;
   move?: string;
   closed?: number /* int64 */;
+  caused_by?: number /* int64 */;
+  missed_by?: string;
   extra?: Extra;
   level?: string;
   level_by?: string;
@@ -224,6 +308,21 @@ export const CategoryPermission = "permission";
 export const CategoryKnowledge = "knowledge";
 export const CategorySecurity = "security";
 export type Category = typeof CategoryBug | typeof CategoryFriction | typeof CategoryPermission | typeof CategoryKnowledge | typeof CategorySecurity;
+
+//////////
+// source: livepage.go
+
+export const LiveUp = "up";
+export const LiveStarting = "starting";
+export const LiveDown = "down";
+export const LiveFailed = "failed";
+export const LiveAsked = "asked";
+export type Live = typeof LiveUp | typeof LiveStarting | typeof LiveDown | typeof LiveFailed | typeof LiveAsked;
+export interface LivePage {
+  state: string;
+  url?: string;
+  reason?: string;
+}
 
 //////////
 // source: part.go
@@ -324,6 +423,20 @@ export interface GateReplay {
   newly_allowed?: GateDrift[];
   newly_refused?: GateDrift[];
   error?: string;
+  defaults?: DefaultChange[];
+  defaults_error?: string;
+  defaults_ms?: number /* int64 */;
+}
+export interface DefaultChange {
+  feature: string;
+  key: string;
+  was: string;
+  value: string;
+  builtin: string;
+  doc?: string;
+  zero?: string;
+  store: string;
+  set: boolean;
 }
 export interface GateDrift {
   command: string;
@@ -508,7 +621,8 @@ export const GrantBlocker = "blocker";
 export const GrantPicked = "user's pick";
 export const GrantShould = "should";
 export const GrantCoder = "coder";
-export type Grant = typeof GrantBlocker | typeof GrantPicked | typeof GrantShould | typeof GrantCoder;
+export const GrantOpen = "open";
+export type Grant = typeof GrantBlocker | typeof GrantPicked | typeof GrantShould | typeof GrantCoder | typeof GrantOpen;
 export interface FileGrant {
   by: string;
   why: string;
@@ -545,7 +659,9 @@ export interface Output {
   set_aside?: string;
   repatched?: string[];
   shots?: string[];
+  shots_note?: string;
   groom?: Groom;
+  expect?: Expect;
   plan?: Plan;
   step_asks?: StepAsk[];
   handoff?: contract.Handoff;
@@ -561,6 +677,8 @@ export interface Output {
   foreign?: boolean;
   texts?: Rewrite[];
   reply?: string;
+  page_checks?: contract.PageCheck[];
+  missing_tests?: string[];
   checks?: TestCheck[];
   reverted?: string[];
   verified?: number /* int64 */[];
@@ -786,6 +904,7 @@ export interface ItemSummary extends Item {
   next_step?: string;
   preparing?: string;
   decided?: Decided;
+  stalled?: Stall;
   frozen?: string;
   ask_wait?: string;
   judging?: boolean;
@@ -796,7 +915,9 @@ export interface ItemSummary extends Item {
   breakage?: boolean;
   held_for?: number /* int64 */[];
   sketch?: string;
+  live_page?: LivePage;
   plan?: string;
+  expect?: Expected;
   stats?: Stats;
   column?: string;
   route?: RouteStep[];
@@ -820,6 +941,10 @@ export interface ItemSummary extends Item {
   cause?: string;
   result?: string[];
   changed_note?: string;
+}
+export interface Stall {
+  since: number /* int64 */;
+  reason: string;
 }
 export interface StepHead {
   id: number /* int64 */;
@@ -864,6 +989,7 @@ export const CmtUnstuck: CommentKind = "unstuck";
 export const CmtLeftAsIs: CommentKind = "left-as-is";
 export const CmtRerun: CommentKind = "rerun";
 export const CmtDep: CommentKind = "dep";
+export const CmtLayout: CommentKind = "layout";
 export interface Comment {
   id: number /* int64 */;
   item: number /* int64 */;
@@ -908,6 +1034,7 @@ export interface Action {
   tried?: string;
   on?: EventBind;
   seen?: number /* int */;
+  held?: boolean;
 }
 export interface FollowUp {
   Parent: number /* int64 */;

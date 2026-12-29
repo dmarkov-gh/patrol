@@ -13,6 +13,7 @@ import (
 
 	"patrol/internal/area"
 	"patrol/internal/areaplan"
+	"patrol/internal/boardhealth"
 	"patrol/internal/bus"
 	"patrol/internal/features"
 	"patrol/internal/gate"
@@ -789,6 +790,12 @@ func (f *Filer) areaChain(run *area.Run, o *area.Outcome, origin string) []track
 		}
 
 		item.Approvals = approvals
+
+		if is.Expect != nil {
+			if item.Expect, err = boardhealth.CheckExpect(is.Expect); err != nil {
+				o.Errors = append(o.Errors, fmt.Sprintf("issue %q: expect: %v; filed without it", is.Title, err))
+			}
+		}
 
 		chain = append(chain, item)
 	}

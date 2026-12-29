@@ -15,16 +15,6 @@ import { LEADER_PAGE, leaderCard } from './leader'
 
 import type { ReadWindow } from '../../ui/windowed-list'
 
-// `<total> · <exception>`: the exception only when there is one.
-export const note = (total: number | string, exception?: ReactNode) =>
-  exception ? (
-    <>
-      {total} · {exception}
-    </>
-  ) : (
-    total
-  )
-
 export function LeaderConversation({
   role,
   className,

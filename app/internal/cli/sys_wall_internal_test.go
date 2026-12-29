@@ -16,13 +16,14 @@ func TestPrintWallScripts(t *testing.T) {
 			"format":    {Script: "format", Seconds: 5},
 			"lint":      {Script: "lint", Seconds: 30, PeakMiB: 900},
 			"typecheck": {Script: "typecheck", Seconds: 12.5, PeakMiB: 800},
+			"knip":      {Script: "knip", Seconds: 1.5},
 		}},
 		{Item: 2, Wall: 30, Cmds: map[string]int{"app-test": 20}, Peak: 1100, Peaks: map[string]int{"app-test": 900}},
 		{Item: 3, Wall: 40, Cmds: map[string]int{"app-test": 25}, Runs: 2, Shares: map[string]tracker.CmdShare{"app-test": {CPUs: 3, Runs: 2}},
 			Peak: 1300},
 	}
 	scripts := map[string]tracker.ScriptRun{
-		"typecheck": {Seconds: 12.5, PeakMiB: 800}, "lint": {Seconds: 30, PeakMiB: 900},
+		"typecheck": {Seconds: 12.5, PeakMiB: 800}, "knip": {Seconds: 1.5}, "lint": {Seconds: 30, PeakMiB: 900},
 		"format": {Seconds: 5}, "test": {Seconds: 40.25, PeakMiB: 1500},
 	}
 
@@ -32,10 +33,10 @@ func TestPrintWallScripts(t *testing.T) {
 
 	got := b.String()
 	for _, want := range []string{
-		" wall=60 waited=0 peak=unknown ui-check=50/unknown typecheck=12.5/800MiB lint=30.0/900MiB format=5.0/unknown test=40.2/1500MiB\n",
+		" wall=60 waited=0 peak=unknown ui-check=50/unknown typecheck=12.5/800MiB knip=1.5/unknown lint=30.0/900MiB format=5.0/unknown test=40.2/1500MiB\n",
 		" wall=30 waited=0 peak=1100MiB app-test=20/900MiB\n",
 		" wall=40 waited=0 peak=1300MiB runs=2 app-test=25/3c/unknown\n",
-		"  app-test 20.0 peak 900MiB\n  ui-check 50.0 peak unknown\n  run peak 1200MiB\n  typecheck 12.5 peak 800MiB\n  lint 30.0 peak 900MiB\n  format 5.0 peak unknown\n  test 40.2 peak 1500MiB\n",
+		"  app-test 20.0 peak 900MiB\n  ui-check 50.0 peak unknown\n  run peak 1200MiB\n  typecheck 12.5 peak 800MiB\n  knip 1.5 peak unknown\n  lint 30.0 peak 900MiB\n  format 5.0 peak unknown\n  test 40.2 peak 1500MiB\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("output lacks %q:\n%s", want, got)

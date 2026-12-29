@@ -342,8 +342,13 @@ func viewsOfDone(t *testing.T, holds []string, want *doneView) {
 
 	b.Tasks[0].Asks = true
 
-	if n := AsksYou(b.Tasks, nil, nil, b.Holds, &st); n != 1 {
-		t.Errorf("holds %q: %d asks with a planner ask, want 1", holds, n)
+	asks := 1
+	if want.release {
+		asks = 2
+	}
+
+	if n := AsksYou(b.Tasks, nil, nil, b.Holds, &st); n != asks {
+		t.Errorf("holds %q: %d asks with a planner ask, want %d", holds, n, asks)
 	}
 }
 

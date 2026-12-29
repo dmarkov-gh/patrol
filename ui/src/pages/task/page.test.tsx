@@ -339,7 +339,7 @@ describe('TaskPage in the panel', () => {
       })
       const head = container.querySelector('h1')
       const track = container.querySelector('[data-track]')
-      expect(track?.querySelector('[title="research"]')).not.toBeNull()
+      expect(track?.querySelector('[aria-label="research"]')).not.toBeNull()
       if (!head || !track) throw new Error('no head or track')
       expect(head.compareDocumentPosition(track)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
       expect(track?.compareDocumentPosition(mini)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
@@ -770,8 +770,8 @@ describe('the part card head', () => {
     it('tips a skipped cell with the reason and keeps the plain line for a step the spec left out', async () => {
       const cells = route(['review', 'skipped'], ['make', 'skipped'])
       renderPart(partOf({ route: cells, extra: { skips: { review: 'covered by CI' } } }))
-      expect(await peek('review')).toBe('skipped by you: covered by CI')
-      expect(await peek('make')).toBe('no make step for this part')
+      expect(await peek('review')).toContain('skipped by you: covered by CI')
+      expect(await peek('make')).toContain('no make step for this part')
     })
 
     it('tips a ci by its newest run: the skip while that run is the skipped one, the normal line after a real run', async () => {
@@ -790,7 +790,7 @@ describe('the part card head', () => {
       const extra = { skips: { ci: 'flaky pipeline' } }
       const cells = route(['ci', 'done'])
       const { unmount } = renderPart(partOf({ route: cells, extra, steps: [ci(3, 'skipped')] }))
-      expect(await peek('ci')).toBe('skipped by you: flaky pipeline')
+      expect(await peek('ci')).toContain('skipped by you: flaky pipeline')
       unmount()
       renderPart(partOf({ route: cells, extra, steps: [ci(3, 'skipped'), ci(5, 'passed')] }))
       expect(await peek('ci')).not.toMatch(/skipped by you/)

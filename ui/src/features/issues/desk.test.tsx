@@ -35,6 +35,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   sent.mockClear()
   vi.unstubAllGlobals()
 })
@@ -42,11 +43,7 @@ afterEach(() => {
 const press = (code: string, more: KeyboardEventInit = {}) =>
   fireEvent.keyDown(document.activeElement ?? document.body, { code, ...more })
 const enter = (more: KeyboardEventInit = {}) => press('Enter', { key: 'Enter', ...more })
-// Into the record, then its main action.
-const enterMain = () => {
-  enter()
-  enter()
-}
+const enterMain = () => [enter(), enter()]
 const picked = () => document.querySelector('[data-desk-row][aria-current]')?.getAttribute('data-desk-row')
 const menu = () => screen.queryByRole('menu')
 const footer = () => screen.getByRole('contentinfo')
@@ -55,7 +52,6 @@ const said = () => within(footer()).getByRole('status').textContent
 const onEnter = () => /⏎(.*?)←?↑↓/.exec(footer().textContent)?.[1]
 
 const NOW = Math.floor(Date.now() / 1000)
-
 const REWORK = { key: 'Rework', label: 'Send it back', action: 'reply' }
 const LAND: Ask['options'] = [
   { key: 'Land', label: 'Land the change as it is', action: 'land' },
@@ -233,14 +229,44 @@ it('marks the row and the record of an issue of a plan, which g opens, and leave
 })
 
 it('draws now or the activity, never both', () => {
-  render(desk(board([issue(1, 'working')])))
+  render(desk(board([issue(1, 'working', {}, { body: 'What it is about' })])))
   const feed = () => document.querySelector('[data-page-block="activity"]')
-  const filed = () => screen.queryByText('Filed')
-  expect([feed(), !!filed()]).toEqual([null, true])
+  const text = () => screen.queryByText('What it is about')
+  expect([feed(), !!text()]).toEqual([null, true])
   press('KeyV')
-  expect([!!feed(), filed()]).toEqual([true, null])
+  expect([!!feed(), text()]).toEqual([true, null])
   press('KeyV')
-  expect([feed(), !!filed()]).toEqual([null, true])
+  expect([feed(), !!text()]).toEqual([null, true])
+})
+
+const GROOM = { cause: 'c', fix: [], done_when: ['the port is named', 'the log says it'], not_doing: [] }
+
+it('draws what a waiting issue waits for, its text and when it is done, all unfolded', () => {
+  const waits = { after: [9], body: 'The long story', docs: { groom: GROOM } }
+  const { unmount } = render(desk(board([issue(2, 'new', {}, waits)])))
+  const record = () => within(document.querySelector<HTMLElement>('[data-desk-body]') ?? document.body)
+  expect(document.querySelector('[data-wait]')?.textContent).toBe('after #9')
+  expect(record().getByRole('link', { name: '#9' })).toBeTruthy()
+  expect(document.querySelector('[data-desk-row="issue:2"]')?.textContent).toContain('after #9')
+  for (const words of ['The long story', 'the port is named', 'the log says it'])
+    expect(record().getByText(words)).toBeTruthy()
+  expect(record().queryByText('Filed')).toBeNull()
+  unmount()
+  render(desk(board([issue(2, 'new', {}, { body: 'Issue 2' })])))
+  expect(document.querySelector('[data-desk-body] [data-fold]')).toBeNull()
+})
+
+it('draws a lean card’s text and done-when once the full record is here', async () => {
+  const full = issue(4, 'done', { closed_at: NOW }, { body: 'The long story', docs: { groom: GROOM } })
+  sent.mockImplementation(url =>
+    Promise.resolve(new Response(url.endsWith('/issue/4') ? JSON.stringify(full.flow) : answerOf(url))),
+  )
+  onTestFinished(() => void sent.mockImplementation(url => Promise.resolve(new Response(answerOf(url)))))
+  render(desk(board([issue(4, 'done', { closed_at: NOW }, { lean: true, steps: undefined })])))
+  press('KeyE')
+  expect(screen.queryByText('Done when')).toBeNull()
+  expect(await screen.findByText('The long story')).toBeTruthy()
+  expect(screen.getByText('the port is named')).toBeTruthy()
 })
 
 describe('an issue’s question', () => {
@@ -268,6 +294,26 @@ describe('an issue’s question', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('stays the main action over a text and a groom, the groom left folded', () => {
+    const groom = { cause: 'c', fix: [], done_when: ['done'], not_doing: [] }
+    const docs = { groom }
+    sent.mockImplementation(url =>
+      Promise.resolve(
+        new Response(
+          url.endsWith('/docs/groom')
+            ? JSON.stringify([{ version: 2, at: NOW, actor: 'lead', body: groom }])
+            : answerOf(url),
+        ),
+      ),
+    )
+    onTestFinished(() => void sent.mockImplementation(url => Promise.resolve(new Response(answerOf(url)))))
+    render(desk(board([asking(1, askOf(22, MOCKUP), { body: 'The long story', docs })])))
+    enter()
+    expect(onEnter()).toBe('Answer')
+    expect(document.activeElement?.textContent).not.toContain('Groom')
+    expect(screen.queryByText('Cause')).toBeNull()
   })
 
   it('is behind the now tab on the others, as the footer says', () => {
@@ -448,14 +494,6 @@ describe('Enter on an issue with no question', () => {
     open.mockRestore()
   })
 
-  it.each([
-    ['busy', /^Sketch: The designer has another run open/],
-    ['open', /^Sketch: The designer's chat on this issue is open/],
-  ])('says beside the buttons why Sketch is off while the designer is %s', (sketch, why) => {
-    render(desk(board([issue(2, 'working', {}, { sketch })])))
-    expect(screen.getByText(why, { selector: 'p' })).toBeTruthy()
-  })
-
   it('lists a stuck issue the steward asked in its comments as yours, and answers it on Enter', async () => {
     const said = (id: number, author: 'steward' | 'user') => ({ id, item: 2, at: NOW, author, body: 'Which one?' })
     const stuck = (...comments: ReturnType<typeof said>[]) =>
@@ -569,24 +607,6 @@ describe('the note of a step act', () => {
 })
 
 describe('a board that moves under the pick', () => {
-  it('closes an open Sketch instead of moving it to the next issue', async () => {
-    const sketched = (id: number) => issue(id, 'working', {}, { sketch: 'due' })
-    const both = board([sketched(2), sketched(3)])
-    const { rerender } = render(desk(both))
-    expect(picked()).toBe('issue:2')
-    const launch = () => document.querySelector('[aria-label="Sketch launch"]')
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Sketch' }), { button: 0, ctrlKey: false })
-    await waitFor(() => expect(launch()).toBeTruthy())
-    rerender(desk(board([sketched(3)])))
-    expect(picked()).toBe('issue:3')
-    await waitFor(() => expect(launch()).toBeNull())
-    rerender(desk(both))
-    fireEvent.click(document.querySelector('[data-desk-row="issue:2"]') ?? document.body)
-    expect(picked()).toBe('issue:2')
-    expect(launch()).toBeNull()
-    expect(writes()).toEqual([])
-  })
-
   it('offers the step question still open, and none once all are answered', async () => {
     const ask = (id: number) =>
       ({ id, at: NOW, kind: 'action', sender: 'coder', text: 'Ask ' + id, item: 2, item_kind: 'issue' }) as const
@@ -638,8 +658,9 @@ describe('the deputy view', () => {
   it('marks the level rows and the group’s head in Roman', () => {
     page()
     open()
-    expect(document.querySelector('[data-desk-row="level:2"]')?.textContent).toContain('II')
+    expect(document.querySelector('[data-desk-row="level:2"]')?.textContent).toContain('II· Does 2')
     expect(screen.getByText('now I')).toBeTruthy()
+    expect(screen.getAllByRole('heading', { name: /^Level/ })[0].textContent).toBe('Level')
   })
 
   it.each([
@@ -647,7 +668,7 @@ describe('the deputy view', () => {
     [{ level: '2' }, 'deputyII'],
     [{ level: '3' }, 'deputyIII'],
     [{ level: 'off' }, 'deputy'],
-    [{ level: '1', trial: true }, 'deputy'],
+    [{ level: '' }, 'deputy'],
   ])('marks the tab with the level of %o', (over, want) => {
     page(over)
     expect(tab().textContent).toBe(want)
@@ -656,7 +677,7 @@ describe('the deputy view', () => {
   it.each([
     ['the level that is on', {}, 'level:1'],
     ['off', { level: 'off' }, 'level:off'],
-    ['the first row in trial', { trial: true }, 'level:off'],
+    ['the first row with none chosen', { level: '' }, 'level:off'],
   ])('picks %s on entry, by ] as by a click', (_, over, want) => {
     page(over)
     press('BracketLeft')
@@ -672,12 +693,12 @@ describe('the deputy view', () => {
     expect(picked()).toBe('level:1')
   })
 
-  it.each(['log', 'deputy'])('keeps the view on e, and opens no new issue on n, on %s', view => {
-    page()
+  it.each(['log', 'deputy'])('keeps the view on e, n and h, and draws no Health, on %s', view => {
+    render(desk(board([], { deputy, areas: [testArea('steward', { health: { figures: [], findings: [] } })] })))
     const views = within(screen.getByRole('group', { name: 'Views' }))
     fireEvent.click(views.getByRole('button', { name: new RegExp('^' + view) }))
-    press('KeyE')
-    press('KeyN')
+    for (const code of ['KeyE', 'KeyN', 'KeyH']) press(code)
+    expect(screen.queryByRole('button', { name: /^Health/ })).toBeNull()
     expect(views.getByRole('button', { name: new RegExp('^' + view) }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByRole('dialog', { name: 'New issue' })).toBeNull()
   })
@@ -699,29 +720,37 @@ describe('the deputy view', () => {
     await waitFor(() => expect(bodies().at(1)).toEqual(['/patrol/deputy', { level: '2' }]))
   })
 
-  it('opens Instructions filtered to its rules on Enter', () => {
+  it('opens Instructions filtered to its rules on Enter', async () => {
     page()
     open()
     jumpTo('rules')
-    enterMain()
+    await new Promise(requestAnimationFrame) // the desk's first focus comes a frame late
+    enter()
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 200, 28))
+    footer().getBoundingClientRect = () => new DOMRect(0, 700, 1000, 32)
+    await waitFor(() => expect(document.querySelector('[data-cue="edge"][style*="border-width: 1.5px"]')).toBeTruthy())
+    enter()
     expect(location.hash).toBe('#/patrol/instructions')
     location.hash = ''
     expect(localStorage.getItem('patrol:patrol:instructions:target-id')).toBe('"issues.deputy"')
   })
 
-  it('walks two records of one issue told at one time', () => {
+  it('walks a recheck and two records of one issue told at one time, the recheck leading to the issue', async () => {
     const idle = { item: 2, title: 'Two', act: 'idle', at: NOW }
-    page({
-      decisions: [51, 52].map(id => ({ ...idle, id, outcome: 'left' })),
-    })
+    const row = { ...idle, answer: 'Land', answered: NOW, filed: 9 }
+    const decisions = [51, 52].map(id => ({ ...idle, id, outcome: 'left' }))
+    page({ decisions, recheck: { counted: 4, of: 10, checked: 1, wrong: 1, rows: [row] } })
     open()
-    jumpUp('level:off')
-    const seen = [picked()]
-    for (let n = 0; n < 5; n++) {
+    expect(document.getElementById('steward-deputy-checks')?.textContent).toContain('1 rechecked · 1 wrong')
+    jumpTo('rules')
+    for (const key of ['recheck:2', 'decision:record-51', 'decision:record-52']) {
       press('ArrowDown')
-      seen.push(picked())
+      expect(picked()).toBe(key)
     }
-    expect(seen).toEqual(['level:off', 'level:1', 'level:2', 'rules', 'decision:record-51', 'decision:record-52'])
+    jumpUp('recheck:2')
+    expect(screen.getByRole('button', { name: /Go to #9/ })).toBeTruthy()
+    enterMain()
+    await waitFor(() => expect(picked()).toBe('issue:2'))
   })
 
   const summary = {
@@ -775,18 +804,13 @@ describe('the deputy view', () => {
 
   it('lands a link to the deputy on the level that is on', () => {
     const b = board([], { deputy: { ...deputy, summaries: [summary] } })
-    expect(landingOf(b, 'steward-deputy')).toEqual({
-      view: 'deputy',
-      key: 'level:1',
-      flash: 'steward-deputy-level',
-    })
+    const want = { view: 'deputy', key: 'level:1', flash: 'steward-deputy-level' }
+    expect(landingOf(b, 'steward-deputy')).toEqual(want)
   })
 
   it('lands a link to a group on it, and one to a removed group on the first row', () => {
     const b = board([], { deputy })
-    const first = { view: 'deputy', key: 'level:off', flash: 'steward-deputy-level' }
-    expect(landingOf(b, 'steward-deputy-checks')).toEqual(first)
-    expect(landingOf(b, 'steward-deputy-standing')).toEqual(first)
+    expect(landingOf(b, 'steward-deputy-standing')).toMatchObject({ key: 'level:off', flash: 'steward-deputy-level' })
     expect(landingOf(b, 'steward-deputy-rules')).toMatchObject({ key: 'rules' })
   })
 })
@@ -840,7 +864,7 @@ describe('the desk’s own keys', () => {
     press('KeyH')
     press('BracketRight')
     press('BracketLeft')
-    expect(row.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: /^Health/ }).getAttribute('aria-pressed')).toBe('false')
   })
 
   it('draws a closed issue whose result has no lines', async () => {
@@ -861,10 +885,10 @@ describe('the desk’s own keys', () => {
     sent.mockImplementation(url => Promise.resolve(new Response(answerOf(url))))
   })
 
-  it('shows the changed note of a closed issue, not of a landed one', () => {
+  it('shows the changed note of a landed issue and of a closed one', () => {
     const noted = { changed_note: 'it reconnects', awaits_build: true }
     const landed = render(desk(board([issue(6, 'landed', noted)])))
-    expect(screen.queryByText('it reconnects')).toBeNull()
+    expect(screen.getByText('it reconnects')).toBeTruthy()
     landed.unmount()
     render(desk(board([issue(4, 'done', { ...noted, closed_at: NOW })])))
     press('KeyE')

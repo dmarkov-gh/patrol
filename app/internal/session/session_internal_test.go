@@ -19,6 +19,7 @@ import (
 
 	"patrol/internal/bus"
 	"patrol/internal/cmux"
+	"patrol/internal/launch"
 	"patrol/internal/paths"
 	"patrol/internal/proc"
 	"patrol/internal/supervise"
@@ -920,7 +921,7 @@ func TestNoteConversationTakesTheLastModel(t *testing.T) {
 	ctx := t.Context()
 	s := &Session{Name: "K-1", Kind: KindPlanner, Task: "K-1", Cwd: t.TempDir(), ClaudeID: "c1"}
 
-	m.noteLaunch(ctx, s, []string{"claude", "--model", "opus", "--effort", "high"})
+	m.noteLaunch(ctx, s, []string{"claude", "--model", "opus", "--effort", "high"}, "")
 
 	s.ClaudeID = "c2"
 	if err := m.NoteConversation(ctx, s); err != nil {
@@ -952,6 +953,50 @@ func TestDetachedNotesItsLaunch(t *testing.T) {
 	l, ok, err := m.Launches().Latest(ctx, s.Name)
 	if err != nil || !ok || l.ClaudeID != s.ClaudeID || l.Kind != string(KindStep) || l.Model != "fable" || l.Transcript != m.Transcript(s) {
 		t.Fatalf("launch %+v %t %v", l, ok, err)
+	}
+}
+
+func TestDetachedNotesALogLaunch(t *testing.T) {
+	t.Parallel()
+
+	m := newSessions(t)
+	ctx := t.Context()
+	cwd, log := t.TempDir(), filepath.Join(t.TempDir(), "log")
+
+	run := func(tokens int) launch.Launch {
+		t.Helper()
+
+		exited := make(chan struct{}, 1)
+		s := &Session{Name: "ask:sage:1", Kind: KindStep, Cwd: cwd}
+		script := fmt.Sprintf(`echo '{"type":"result","duration_ms":120000,"usage":{"input_tokens":%d}}'`, tokens)
+
+		if err := m.Detached(ctx, s, []string{"sh", "-c", script, "--no-session-persistence"}, "prompt", log,
+			func() { exited <- struct{}{} }); err != nil {
+			t.Fatal(err)
+		}
+
+		<-exited
+
+		l, ok, err := m.Launches().Latest(ctx, s.Name)
+		if err != nil || !ok || l.Transcript != log || l.Tokens != 0 {
+			t.Fatalf("launch %+v %t %v", l, ok, err)
+		}
+
+		return l
+	}
+
+	first := run(100)
+	second := run(30)
+
+	if err := m.CollectLaunches(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	for claudeID, want := range map[string]int{first.ClaudeID: 100, second.ClaudeID: 30} {
+		l, ok, err := m.Launches().Of(ctx, "ask:sage:1", claudeID)
+		if err != nil || !ok || l.Done != (claudeID == first.ClaudeID) || l.Tokens != want || l.Minutes != 2 {
+			t.Fatalf("launch of %d tokens: %+v %t %v", want, l, ok, err)
+		}
 	}
 }
 

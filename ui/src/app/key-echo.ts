@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 
 import { composing, overlayOpen, TOGGLE, typingIn, USER_MOVES } from './hooks'
+import { still } from '../ui/key-cue-draw'
 
 import type { Tone } from '../lib/types'
 
@@ -13,6 +14,7 @@ type Press = { code: string; name: string; repeat: boolean }
 const LIT_MS = 300
 const DRAWN_MS = 3_000
 const NUDGE_MS = 150
+const STILL_MS = 300 // of a refusal mark
 const ANSWER_MS = 1_500
 
 // Why a disabled control is off. `Tips` parks the title of a hovered or focused one in `data-tip`.
@@ -79,6 +81,8 @@ function show(next: KeyAnswer | undefined) {
 
 export const clearAnswer = () => show(undefined)
 
+export const echoDrawn = () => readers.size > 0
+
 // By the physical key, as the page's keys are.
 function nameOf({ code, key, shiftKey }: KeyboardEvent): string {
   const name = NAMES[code] ?? /^(?:Key|Digit)(.)$/.exec(code)?.[1].toLowerCase()
@@ -119,7 +123,17 @@ export function watchKeys(on: () => boolean): () => void {
   }
 }
 
-const say = (text: string, tone: Tone) => show({ id: ++answers, key: live?.name, text, tone })
+const refusalOf = (code: string) => {
+  if (ENTERS.has(code)) return 'enter'
+  return code === 'Space' ? 'space' : 'key'
+}
+
+// A refused key also marks what is selected, seen with the sound off.
+const say = (text: string, tone: Tone) => {
+  const on = document.activeElement
+  if (live && on instanceof HTMLElement && on !== document.body) mark(on, 'nudge', refusalOf(live.code), STILL_MS)
+  show({ id: ++answers, key: live?.name, text, tone })
+}
 
 // Says that the live key does nothing here.
 export function noAction() {
@@ -129,13 +143,21 @@ export function noAction() {
   expiry = setTimeout(clearAnswer, ANSWER_MS)
 }
 
+// Whether the live key, or a click, may still be answered; it is taken as answered.
+function takes(): boolean {
+  if (live && answered) return false
+  answered ||= !!live
+  return true
+}
+
 // Says why an action cannot run, until the next key, press or message.
 export function unavailable(why: string, tone: Tone = 'fail') {
-  if (live) {
-    if (answered) return
-    answered = true
-  }
-  say(why, tone)
+  if (takes()) say(why, tone)
+}
+
+// Says which second press runs the action: no refusal, so nothing is marked.
+export function askAgain(text: string, tone: Tone) {
+  if (takes()) show({ id: ++answers, key: live?.name, text, tone })
 }
 
 const marks = { lit: new WeakMap<Element, number>(), nudge: new WeakMap<Element, number>() }
@@ -195,7 +217,8 @@ export function edge(el: Element | null | undefined) {
   const way = WAYS[live.code]
   if (!way || !(el instanceof HTMLElement) || el === document.body) return noAction()
   answered = true
-  mark(el, 'nudge', way, NUDGE_MS)
+  // A static paint needs longer than a movement to be seen.
+  mark(el, 'nudge', way, still() ? STILL_MS : NUDGE_MS)
 }
 
 function hasRoom(box: Element, way: Way): boolean {

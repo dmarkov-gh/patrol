@@ -25,6 +25,7 @@ type ItemSummary struct {
 	NextStep  string          `json:"next_step,omitempty"`  // the step waiting for a slot
 	Preparing string          `json:"preparing,omitempty"`  // the step whose preview patrol builds now
 	Decided   *Decided        `json:"decided,omitempty"`    // the runner's stored decision
+	Stalled   *Stall          `json:"stalled,omitempty"`    // an open issue's stall
 	Frozen    string          `json:"frozen,omitempty"`     // the step waiting to start while its leader's intake is off
 	AskWait   string          `json:"ask_wait,omitempty"`   // the user's open before:* ask its next step waits for
 	Judging   bool            `json:"judging,omitempty"`    // an approver runs on the open ask
@@ -35,7 +36,9 @@ type ItemSummary struct {
 	Breakage  bool            `json:"breakage,omitempty"`   // an issue patrol takes ahead of every other until it lands
 	HeldFor   []int64         `json:"held_for,omitempty"`   // the open breakage issues patrol holds this one for
 	Sketch    string          `json:"sketch,omitempty"`     // an issue's designer sketch: due, busy or open
+	LivePage  *LivePage       `json:"live_page,omitempty"`  // of an open issue that changes the page, from its first mockup or code step
 	Plan      string          `json:"plan,omitempty"`       // `<slug> N` of an issue whose agent keeps that plan's file
+	Expect    *Expected       `json:"expect,omitempty"`     // an issue's promised gain and its verdict
 	Stats     *Stats          `json:"stats,omitempty"`
 	Column    string          `json:"column,omitempty"` // a part's or review's board column
 	Route     []RouteStep     `json:"route,omitempty"`
@@ -65,6 +68,12 @@ type ItemSummary struct {
 	Result  []string `json:"result,omitempty"` // the result's lines
 
 	ChangedNote string `json:"changed_note,omitempty"` // the result's one sentence
+}
+
+// Stall is a working issue with no step over a failure or repeated work outside the tick: idle since Since, Reason why.
+type Stall struct {
+	Since  int64  `json:"since"`
+	Reason string `json:"reason"`
 }
 
 // StepHead is a step without its output, session and tree; Said is the first thing it said, Blockers its blocker count.

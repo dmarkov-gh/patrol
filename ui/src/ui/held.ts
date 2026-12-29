@@ -36,6 +36,8 @@ export type Over = (b: Board) => Promise<boolean>
 
 // The locks of the pressed asks by key, outside any component: a remount or another surface finds them.
 const locks = new Map<string, Lock>()
+// The failed row that freed the last lock of a key, until its next press.
+const failures = new Map<string, CommandRow>()
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach(l => l())
 
@@ -49,6 +51,7 @@ const subscribe = (l: () => void) => {
 function takeLock(key: string, lock: Lock) {
   if (locks.has(key)) return false
   locks.set(key, lock)
+  failures.delete(key)
   emit()
   return true
 }
@@ -62,8 +65,11 @@ function freeLock(key: string, lock: Lock) {
 }
 
 export function dropLocks(prefix: string) {
-  const gone = [...locks.keys()].filter(k => k.startsWith(prefix))
-  gone.forEach(k => locks.delete(k))
+  const gone = [...locks.keys(), ...failures.keys()].filter(k => k.startsWith(prefix))
+  gone.forEach(k => {
+    locks.delete(k)
+    failures.delete(k)
+  })
   if (gone.length) emit()
 }
 
@@ -79,6 +85,7 @@ function settle(rows: CommandRow[]) {
     if (!last) continue
     for (const [, { command }] of fresh) if (command) command.seen = row.ts
     const [key, lock] = last
+    failures.set(key, row)
     freeLock(key, lock)
     const draft = lock.command?.draft
     if (draft) setPersistent('draft:' + draft, lock.kept?.text ?? '')
@@ -176,6 +183,8 @@ export function useUnseen(on: boolean) {
 type CommandHold = {
   held: boolean
   kept?: Kept
+  // The failed row of this key's last press, while the board has it.
+  failed?: CommandRow
   // `draft` names the stored draft that holds `kept.text`; `over` as in useHeld.
   send: <C extends CommandName>(
     cmd: C,
@@ -191,6 +200,10 @@ type CommandHold = {
 export function useHeldCommand(key: string, target: string): CommandHold {
   const rows = useBoard()?.commands
   const lock = useLock(key)
+  const freed = useSyncExternalStore(subscribe, () => failures.get(key))
+  const failed =
+    freed &&
+    rows?.find(c => c.state === 'failed' && c.cmd === freed.cmd && c.target === freed.target && c.ts === freed.ts)
   useEffect(() => {
     if (rows) settle(rows)
   }, [rows, lock])
@@ -210,5 +223,5 @@ export function useHeldCommand(key: string, target: string): CommandHold {
     if (!ok || isDry()) freeLock(key, mine)
     return ok
   }
-  return { held: !!lock, kept: lock?.kept, send }
+  return { held: !!lock, kept: lock?.kept, failed, send }
 }

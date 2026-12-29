@@ -105,9 +105,15 @@ func TestConfigGoesWithTheLand(t *testing.T) {
 
 	writeConfig(t, cfg, "app: {}\n")
 
-	if _, err := p.proposals.Add(ctx, &proposal.Draft{Author: "coder", Issue: 7, Target: proposal.Plain, Root: root,
-		Path: proposal.ConfigFile, Why: "rename", Data: []byte("app: {x: 1}\n")}); err != nil {
-		t.Fatal(err)
+	pr, err := p.proposals.Add(ctx, &proposal.Draft{Author: "coder", Issue: 7, Target: proposal.Plain, Root: root,
+		Path: proposal.ConfigFile, Why: "rename", Data: []byte("app: {x: 1}\n")})
+	noErr(t, err)
+
+	// refused stores that the worktree's build refuses config.yml as it is now, so the file goes with the land.
+	refused := func() {
+		_, now, cerr := proposal.Current(root, proposal.ConfigFile)
+		noErr(t, cerr)
+		noErr(t, p.proposals.SetCheck(ctx, pr.ID, "tree", now, false))
 	}
 
 	var checked, running []string
@@ -128,17 +134,21 @@ func TestConfigGoesWithTheLand(t *testing.T) {
 		return nil
 	}
 
+	refused()
+
 	if err := p.landCheck(ctx, 7, "/lane"); err != nil || len(checked) != 1 || checked[0] != "/lane/app app: {x: 1}\n" {
 		t.Fatalf("check %v %q", err, checked)
 	}
 
 	writeConfig(t, cfg, "app: {y: 2}\n")
+	refused()
 
 	if err := p.landCheck(ctx, 7, "/lane"); !errors.Is(err, errFileMoved) {
 		t.Fatalf("a config.yml edited since: %v", err)
 	}
 
 	writeConfig(t, cfg, "app: {x: 1}\n")
+	refused()
 
 	if err := p.landCheck(ctx, 7, "/lane"); err != nil {
 		t.Fatalf("a config.yml holding the proposed bytes: %v", err)
@@ -427,9 +437,15 @@ func TestFilesLandedWithoutConfigTakesNoMainLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := p.proposals.Landed(ctx, 8, "abc"); err != nil {
-		t.Fatal(err)
-	}
+	other := filepath.Join(t.TempDir(), "elsewhere")
+	noErr(t, os.MkdirAll(other, 0o755))
+	writeConfig(t, filepath.Join(other, proposal.ConfigFile), "a: 1\n")
+
+	_, err := p.proposals.Add(ctx, &proposal.Draft{Author: "coder", Issue: 8, Target: proposal.Plain, Root: other,
+		Path: proposal.ConfigFile, Why: "another program's", Data: []byte("a: 2\n")})
+	noErr(t, err)
+
+	noErr(t, p.proposals.Landed(ctx, 8, "abc"))
 
 	unlock, err := issueflow.LockMain(work)
 	if err != nil {
@@ -453,6 +469,10 @@ func TestFilesLandedWithoutConfigTakesNoMainLock(t *testing.T) {
 
 	if got, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(got) != "x" {
 		t.Fatalf("a.txt %q", got)
+	}
+
+	if got, _ := os.ReadFile(filepath.Join(other, proposal.ConfigFile)); string(got) != "a: 2\n" {
+		t.Errorf("a config.yml outside patrol's root %q, want it written by the land", got)
 	}
 }
 

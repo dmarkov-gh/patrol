@@ -503,14 +503,15 @@ func (p *Patrol) StopWork(ctx context.Context, s *session.Session) (bool, error)
 // resendTimeout bounds the resend of unsent messages, which outlives its caller.
 const resendTimeout = time.Minute
 
-// TickItems advances the item steps, takes new items and the inspector's reviews, shows the decision asks whose land the
-// running build now holds, and resends unsent messages.
+// TickItems advances the item steps, takes new items and the inspector's reviews, settles the checks behind a values
+// card, shows the decision asks whose land the running build now holds, and resends unsent messages.
 func (p *Patrol) TickItems(ctx context.Context) {
 	p.runner.Tick(ctx)
 
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resendTimeout)
 	defer cancel()
 
+	p.settleCards(rctx)
 	p.releaseLanded(rctx)
 	p.resendTells(rctx)
 }
@@ -653,7 +654,7 @@ func (p *Patrol) DeputyKeeps(ctx context.Context, ask, since int64) bool {
 		return false
 	}
 
-	if !level.Chosen || level.Level == 0 {
+	if level.Level == 0 {
 		return false
 	}
 
@@ -704,7 +705,8 @@ func (p *Patrol) wakeDeputyAt(dues map[int64]int64) {
 }
 
 // DeputyPass settles the approvers' runs and the summary an earlier process left, starts a due summary at any level, then
-// runs the deputy over the issues' asks and stalled steps; nothing while patrol stops.
+// runs the deputy over the issues' asks and sends guard a due check of its answers; nothing while patrol
+// stops.
 func (p *Patrol) DeputyPass(ctx context.Context) error {
 	if p.stopping.Load() || p.runner == nil {
 		return nil
@@ -742,7 +744,7 @@ func (p *Patrol) DeputyPass(ctx context.Context) error {
 
 		Instructions: p.deputyInstructions,
 		Judge:        p.judge,
-	}))
+	}), p.deputyRecheck(ctx))
 }
 
 const (
@@ -750,7 +752,7 @@ const (
 	deputyWaitUsage  = "waits for the usage limit"
 )
 
-// deputyHeldWhy is why the deputy may start no run or retry now, "" for none; a plain pending reload is none.
+// deputyHeldWhy is why the deputy may start no run now, "" for none; a plain pending reload is none.
 func (p *Patrol) deputyHeldWhy(ctx context.Context) string {
 	if p.reloadHolds() || p.reloading.Load() {
 		return deputyWaitReload

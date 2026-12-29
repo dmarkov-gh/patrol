@@ -1478,6 +1478,30 @@ func TestAreaIssueGetsRefusedCommands(t *testing.T) {
 	}
 }
 
+func TestAreaIssueExpect(t *testing.T) {
+	t.Parallel()
+
+	p, ctx := areaPatrol(t), t.Context()
+	run := area.Run{Area: "keeper", Kind: area.KindDeep, Output: area.Output{Issues: []area.Issue{
+		{Kind: "friction", Title: "faster", Expect: &tracker.Expect{Figure: "own-time-ui", From: "25.8m", To: "18m", Days: 7}},
+		{Kind: "friction", Title: "shorter queue", Expect: &tracker.Expect{Figure: "queue-growth", From: "9", To: "3", Days: 7}},
+	}}}
+
+	o := p.carryOut(ctx, &run)
+	if len(o.Issues) != 2 || len(o.Errors) != 1 || !strings.Contains(o.Errors[0], "queue-growth") {
+		t.Fatalf("outcome %+v, want both filed and the sum refused", o)
+	}
+
+	got, err := p.tracker.ExpectOf(ctx, o.Issues[0])
+	if err != nil || got == nil || got.To != "18.0m" || got.Filer != "area:keeper" {
+		t.Errorf("stored %+v, %v", got, err)
+	}
+
+	if got, err = p.tracker.ExpectOf(ctx, o.Issues[1]); err != nil || got != nil {
+		t.Errorf("the refused one is stored: %+v, %v", got, err)
+	}
+}
+
 func TestMechanicMessageRunFilesIssues(t *testing.T) {
 	t.Parallel()
 
@@ -2332,21 +2356,31 @@ func TestSettingsOwned(t *testing.T) {
 		rules[areas[i].Agent] = areabrief.SettingsRule(man, areas[i].Agent)
 	}
 
+	listed := func(key, doc, owner string) {
+		t.Helper()
+
+		if doc == "" || !strings.Contains(rules[owner], "`"+key+"`") || !strings.Contains(rules[owner], doc) {
+			t.Errorf("%s is not listed with its doc for %s", key, owner)
+		}
+
+		for agent, rule := range rules {
+			if agent != owner && strings.Contains(rule, "`"+key+"`") {
+				t.Errorf("%s is listed for %s too, its owner is %s", key, agent, owner)
+			}
+		}
+	}
+
 	keys := map[string]bool{}
 
 	for _, k := range man.Settings() {
 		keys[k.Key] = true
-		owner := cmp.Or(man.ExpertOf(k.Feature), "treasurer")
+		listed(k.Key, k.Doc, cmp.Or(man.ExpertOf(k.Feature), "treasurer"))
+	}
 
-		if k.Doc == "" || !strings.Contains(rules[owner], "`"+k.Key+"`") || !strings.Contains(rules[owner], k.Doc) {
-			t.Errorf("%s is not listed with its doc for %s", k.Key, owner)
-		}
-
-		for agent, rule := range rules {
-			if agent != owner && strings.Contains(rule, "`"+k.Key+"`") {
-				t.Errorf("%s is listed for %s too, its owner is %s", k.Key, agent, owner)
-			}
-		}
+	owners := map[string]string{"steward-intake": "steward", "foreman-intake": "foreman", "inspector-intake": "inspector",
+		"docker-power": "treasurer", "kind-power": "treasurer"}
+	for _, s := range man.AdvisedSwitches() {
+		listed(s.Key, s.Doc, owners[s.Key])
 	}
 
 	// The gate refuses the designer both commands.
@@ -4523,7 +4557,7 @@ func TestEndAreaPreviewStopsDumpPage(t *testing.T) {
 	id, err := p.tracker.File(ctx, &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "ui"})
 	noErr(t, err)
 
-	groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []string{"works"}, Fix: []tracker.Fix{{Path: "ui/a.tsx", Change: "edit"}}}
+	groom := &tracker.Groom{Cause: "c", Size: tracker.SizeS, DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, Fix: []tracker.Fix{{Path: "ui/a.tsx", Change: "edit"}}}
 	noErr(t, p.tracker.PutGroom(ctx, id, tracker.RoleLead, groom))
 	noErr(t, p.tracker.SetState(ctx, id, tracker.RolePatrol, tracker.StateWorking, tracker.Waiting{}))
 
@@ -4753,6 +4787,8 @@ func TestFileStepAskRoutesChecks(t *testing.T) {
 		}
 	}
 
+	noErr(t, p.areaRuns().ArmBound(ctx, byUser, "before:code"))
+
 	asks := openAsks(t, p)
 	if len(asks) != 1 || asks[0].Item != byUser || asks[0].Bind != "before:code" {
 		t.Errorf("asks %+v, want the before:code one only", asks)
@@ -4810,6 +4846,38 @@ func TestCheckStepAskRoutes(t *testing.T) {
 
 	if checks, err := p.areaRuns().OpenChecksOfItem(ctx, item); err != nil || len(checks) != 0 {
 		t.Errorf("checks %+v, %v, want none written", checks, err)
+	}
+
+	p.SetCommandAgentRun(func(agent, command string) bool {
+		return command == "scripts/patrol any" || command == "scripts/patrol mine" && agent == tracker.RoleSteward
+	})
+
+	routed := []*tracker.StepAsk{
+		{Text: "checker's", Command: "scripts/patrol any", Bind: "before:code"},
+		{Text: "steward's", Command: "scripts/patrol mine", Bind: "before:review"},
+		{Text: "hands", Command: "make apply", Bind: "before:checks"},
+		{Text: "look", Command: "scripts/patrol any", Bind: "before:design", Look: true, URL: "http://127.0.0.1:1/"},
+	}
+
+	for _, a := range append(routed, routed[0]) {
+		noErr(t, p.checkStepAsk(ctx, item, tracker.StepGroom, a))
+
+		_, err := p.fileStepAsk(ctx, item, 0, a)
+		noErr(t, err)
+	}
+
+	checks, err := p.areaRuns().OpenChecksOfItem(ctx, item)
+	noErr(t, err)
+
+	if len(checks) != 2 || checks[0].Agent != "keeper" || checks[1].Agent != tracker.RoleSteward {
+		t.Errorf("checks %+v, want keeper's and the steward's", checks)
+	}
+
+	asks, err := p.areaRuns().OpenAsksOfItem(ctx, item)
+	noErr(t, err)
+
+	if len(asks) != 2 {
+		t.Errorf("asks %+v, want the two the user's hands or eyes take", asks)
 	}
 }
 
@@ -5150,6 +5218,7 @@ func TestCloseApprovalHandsToUser(t *testing.T) {
 
 				before, err = p.areaRuns().AddItemAsk(ctx, item, 0, c.open)
 				noErr(t, err)
+				noErr(t, p.areaRuns().ArmBound(ctx, item, "before:code"))
 			}
 
 			id, err := p.areaRuns().AddItemCheck(ctx, item, 0, "keeper", &question)
@@ -5297,7 +5366,7 @@ func TestArmReloadDropsReplacedChecks(t *testing.T) {
 	for _, asks := range [][]tracker.StepAsk{old, next} {
 		noErr(t, p.tracker.PutGroom(ctx, item, tracker.RoleLead,
 			&tracker.Groom{Cause: "c", Size: tracker.SizeS, Fix: []tracker.Fix{{Path: "a.go", Change: "edit"}},
-				DoneWhen: []string{"works"}, StepAsks: asks}))
+				DoneWhen: []tracker.DoneLine{{Text: "works", By: tracker.ByCode}}, StepAsks: asks}))
 	}
 
 	for _, a := range append(old, next...) {

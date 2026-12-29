@@ -28,16 +28,20 @@ func (r *Engine) stepCheck(ctx context.Context, st *tracker.Step, kind tracker.K
 }
 
 // PlanCheck records the changed files outside the plan on an issue's or part's done code step, the one place they are
-// checked.
+// checked, and an issue's changed files.
 func (r *Engine) PlanCheck(ctx context.Context, st *tracker.Step, kind tracker.Kind, end *tracker.End, changed []string) {
 	if st.Step == tracker.StepCode && kind != tracker.KindReview && end.Result == tracker.ResDone {
 		out := &end.Output
 		out.Findings, out.Granted, out.GrantedBy = r.OutsideOf(ctx, st.Item, kind, changed, out.ExtraFiles)
+
+		if kind == tracker.KindIssue {
+			out.Changed = changed
+		}
 	}
 }
 
-// OutsideOf is a blocker for each changed file no plan of the attempt, else the groom, names and no grant covers, plus
-// the grants; only a briefed blocker or picked finding grants a protected or risky one. A part's applied proposals pass.
+// OutsideOf blocks each changed file that no plan, else the groom, names and no grant covers. An issue's ordinary files
+// are all granted, a protected or risky one by the groom, a briefed blocker or picked finding; applied proposals pass.
 func (r *Engine) OutsideOf(
 	ctx context.Context, id int64, kind tracker.Kind, changed []string, extra []tracker.ExtraFile,
 ) (findings []contract.Finding, granted []string, by map[string]tracker.FileGrant) {
@@ -51,9 +55,9 @@ func (r *Engine) OutsideOf(
 		return nil, nil, nil
 	}
 
-	outside := contract.Outside(changed, tracker.PlannedPaths(steps, i.Files),
-		contract.Generated(os.DirFS(r.Checkout(kind).Dir(&i))), tracker.Extendable)
-
+	planned := tracker.PlannedPaths(steps, i.Files)
+	wt := r.Checkout(kind).Dir(&i)
+	outside := contract.Outside(changed, planned, contract.Generated(os.DirFS(wt)), tracker.Extendable)
 	blockers := tracker.BriefedBlockers(steps)
 
 	var picked, riders []contract.Finding
@@ -82,6 +86,8 @@ func (r *Engine) OutsideOf(
 		case namedBy(blockers, f.Path, tracker.GrantBlocker, &g):
 		case namedBy(picked, f.Path, tracker.GrantPicked, &g):
 		case tracker.Extendable(f.Path) && namedBy(riders, f.Path, tracker.GrantShould, &g):
+		case i.Kind == tracker.KindIssue && tracker.Extendable(f.Path):
+			g.By = tracker.GrantOpen
 		case coder < tracker.MaxExtraFiles && tracker.Extendable(f.Path) && askedBy(extra, f.Path, &g):
 			coder++
 		default:

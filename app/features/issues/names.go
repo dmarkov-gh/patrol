@@ -6,4 +6,5 @@ const (
 	JobReleaseCheck = "release-check"
 	JobPulls        = "pulls-check"
 	JobDeputy       = "deputy"
+	JobClasses      = "finding-classes"
 )

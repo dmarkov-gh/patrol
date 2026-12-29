@@ -1,13 +1,13 @@
 import clsx from 'clsx'
 import { Infinity as AutoIcon, Play, Square } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from 'react'
 
 import { run as send } from '../../lib/api'
 import { useBefore } from '../../lib/before'
 import { tipped, useControlTip } from '../../lib/controls'
 import { useAvailable } from '../../lib/store'
-import { Cmd } from '../../ui/cmd'
+import { Cmd, useArm } from '../../ui/cmd'
 import { HaltCap, recordKey } from '../../ui/desk'
 import { SwitchButton } from '../../ui/switch'
 
@@ -28,6 +28,7 @@ export function RunControl({
   shown,
   blocked,
   issue,
+  confirm,
 }: {
   target: number | string
   run?: string
@@ -36,10 +37,11 @@ export function RunControl({
   shown?: boolean
   blocked?: string // why a Start would not work: Start stays inactive and says it
   issue?: boolean // an issue's: the titles add the `run` control's tip
+  confirm?: string // Stop asks for a second press with it
 }) {
   const before = useBefore()
   const runTip = useControlTip('item-start')
-  const own = { target, run, held, blocked, tip: issue ? runTip : undefined }
+  const own = { target, run, held, blocked, confirm, tip: issue ? runTip : undefined }
   if (!before) return <RunToggle {...own} align={align} shown={shown} />
   return <RunSegments {...own} />
 }
@@ -76,6 +78,7 @@ export function RunToggle({
   shown,
   blocked,
   tip,
+  confirm,
 }: {
   target: number | string
   run?: string
@@ -84,6 +87,7 @@ export function RunToggle({
   shown?: boolean // opens at mount, without taking the focus: the UI kit's open state
   blocked?: string
   tip?: string
+  confirm?: string
 }) {
   const [open, setOpen] = useState(!!shown)
   const side = useContext(RunAlign) ?? align
@@ -98,8 +102,64 @@ export function RunToggle({
     setOpen(false)
     void send(cmd, { item: target })
   }
+  const square = useRef<HTMLButtonElement>(null)
+  const arm = useArm(confirm, undefined, square)
+  const armed = arm.armed && !held && can.ok
+  const disarm = useEffectEvent(arm.disarm)
+  useEffect(() => disarm(), [target, held, open])
+  const stop = () => {
+    if (!can.ok) return
+    if (arm.needs) return arm.arm()
+    arm.disarm()
+    pick('item-stop')
+  }
+  const armedProps = armed ? { 'data-armed': 'fail', title: confirm, 'aria-label': 'Confirm: ' + confirm } : undefined
   const btn =
     'inline-flex size-6 flex-none cursor-pointer items-center justify-center rounded-md outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent/60'
+  // A desk's record shows the pair at once, its key outside: `x` only picks ■.
+  if (halt) {
+    const off = can.reason ?? (held ? startOff : undefined)
+    return (
+      <span role="group" aria-label={`Run · ${mode}`} className="flex h-6 items-center gap-1">
+        {cap}
+        <span className="flex gap-0.5 rounded-lg border border-line bg-panel p-px">
+          <button
+            type="button"
+            aria-pressed={auto}
+            aria-disabled={!can.ok}
+            title={tipped(
+              can.reason ?? (auto ? 'Auto · the intake decides (on)' : 'Auto · hand it to the intake'),
+              tip,
+            )}
+            className={clsx(btn, autoFace(auto, can.ok))}
+            onClick={() => pick('item-auto')}
+          >
+            <AutoIcon className="size-3.5" />
+          </button>
+          <button
+            ref={square}
+            type="button"
+            data-run-stop={held ? undefined : ''}
+            aria-disabled={!!off}
+            title={tipped(
+              off ??
+                (held ? 'Start · patrol leads it on step by step' : 'Stop · the running step ends, no new one starts'),
+              tip,
+            )}
+            className={clsx(btn, off ? OFF : 'text-fg', armed && 'armed t-fail')}
+            {...armedProps}
+            onClick={() => {
+              if (off) return
+              if (held) pick('item-start')
+              else stop()
+            }}
+          >
+            {held ? <Play className="size-3" /> : <Square className="size-2.5" />}
+          </button>
+        </span>
+      </span>
+    )
+  }
   return (
     <span
       role="presentation"
@@ -163,12 +223,14 @@ export function RunToggle({
               </button>
             ) : (
               <button
+                ref={square}
                 type="button"
                 autoFocus={!shown}
                 aria-disabled={!can.ok}
                 title={tipped(can.reason ?? 'Stop · the running step ends, no new one starts', tip)}
-                className={clsx(btn, can.ok ? 'text-fg' : OFF)}
-                onClick={() => pick('item-stop')}
+                className={clsx(btn, can.ok ? 'text-fg' : OFF, armed && 'armed t-fail')}
+                {...armedProps}
+                onClick={stop}
               >
                 <Square className="size-2.5" />
               </button>
@@ -200,12 +262,14 @@ function RunSegments({
   held,
   blocked,
   tip,
+  confirm,
 }: {
   target: number | string
   run?: string
   held: boolean
   blocked?: string
   tip?: string
+  confirm?: string
 }) {
   const [busy, setBusy] = useState(false)
   const can = useAvailable()
@@ -228,6 +292,7 @@ function RunSegments({
     >
       {held ? (
         <Cmd
+          key="start"
           cmd="item-start"
           args={{ item: target }}
           icon={<Play className="size-3" />}
@@ -238,8 +303,10 @@ function RunSegments({
         />
       ) : (
         <Cmd
+          key="stop"
           cmd="item-stop"
           args={{ item: target }}
+          confirm={confirm}
           icon={
             <>
               {cap}

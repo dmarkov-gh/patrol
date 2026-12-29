@@ -314,7 +314,7 @@ func useOuter(p *Patrol) {
 	p.Use(docker.New(p, docker.Config{}).Module())
 	p.Use(errorsfeature.New(p, errorsfeature.Config{}).Module())
 	p.Use(events.New(p, events.Config{}).Module())
-	p.Use(kind.Declaration())
+	p.Use(kind.New(p).Module())
 	p.Use(machinefeature.New(p, machinefeature.Config{}, machinefeature.Deps{}).Module())
 	p.Use(pins.New(p).Module())
 	p.Use(plugins.New(p, &plugins.Config{}, plugins.Deps{}).Module())
@@ -1271,7 +1271,7 @@ func TestPageCommandArguments(t *testing.T) {
 		{"area-ask", `{"id":3,"answer":"reply","text":" "}`, "3 reply"}, {"area-ask", `{"id":3}`, ""},
 		{"area-ask", `{"id":"x","answer":"done"}`, ""}, {"area-ask", `{"id":3,"answer":"maybe"}`, ""},
 		{"area-ask", `{"id":3,"answer":"reply","text":"a\nb"}`, ""}, {"area-ask", `{"id":-3,"answer":"done"}`, ""},
-		{"area-ask", `{"id":3,"answer":"reply","text":"` + strings.Repeat("a", 1001) + `"}`, ""},
+		{"area-ask", `{"id":3,"answer":"reply","text":"` + strings.Repeat("a", 8001) + `"}`, ""},
 		{"design-approve", `{"task":"DEMO-1"}`, "DEMO-1"}, {"design-approve", `{"task":"x y"}`, ""},
 		{"design-approve", `{"task":"DEMO-1","hash":"` + strings.Repeat("0a", 32) + `"}`, "DEMO-1 " + strings.Repeat("0a", 32)},
 		{"design-approve", `{"task":"DEMO-1","hash":"latest"}`, ""},

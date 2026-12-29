@@ -4,7 +4,7 @@ import { createElement } from 'react'
 import { run } from '../lib/api'
 import { isBridgeTab, routePath } from '../lib/route'
 import { oneOf } from '../ui/cmd'
-import { FOCUSABLE } from '../ui/desk-keys'
+import { FOCUSABLE, recordRowOf } from '../ui/desk-keys'
 import { actMenu, type ActList, type MenuItem } from '../ui/menu'
 import { blockOf, pageBlocks, type At } from './blocks'
 import { TOGGLE, visible } from './hooks'
@@ -14,7 +14,7 @@ import { pressControl } from './key-hints'
 import type { Tone } from '../lib/types'
 import type { DeskAct } from '../ui/desk'
 
-export const DIGITS = 9
+const DIGITS = 9
 
 const nameOf = (el: HTMLElement) => el.getAttribute('aria-label') || el.title || (el.textContent ?? '')
 
@@ -88,6 +88,12 @@ export function wordsOf(el: Element): string {
   const words = parts.map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean)
   return words.filter((w, i) => w !== words[i - 1]).join(' ')
 }
+
+// The drawn button of the act `label` names; one in a row is the row's own.
+export const namedButton = (box: HTMLElement, label?: string) =>
+  visible('button:not(:disabled, [aria-disabled="true"])', box).find(
+    el => !!label && !recordRowOf(el) && [wordsOf(el), el.title, el.getAttribute('aria-label')].includes(label),
+  )
 
 const cut = (s: string) => (s.length > NAME_MAX ? s.slice(0, NAME_MAX - 1).trimEnd() + '…' : s)
 
@@ -202,11 +208,15 @@ export function pageActs(acts: ActList, route: string[]): PageAct[] {
 
 // A desk record's row: its name and the actions of its drawn controls and links, save those a `data-row-acts` box draws
 // from its typed ones and links to where the row's own link goes. A button of the record's questions asks for its second
-// press itself. A control keeps the letter its `data-press` names.
-export function rowActsOf(row: HTMLElement): { name: string; acts: DeskAct[] } {
+// press itself. A control keeps the letter its `data-press` names; `noShots` leaves the pictures out.
+export function rowActsOf(row: HTMLElement, opts?: { noShots?: boolean }): { name: string; acts: DeskAct[] } {
   const own = row.querySelector('[data-list-row]')?.getAttribute('href')
   const found = visible(`${MARKED}, ${LABELLED}, a[href]`, row).filter(
-    el => isAct(el) && !el.closest('[data-row-acts], [data-desk-skip]') && !(own && el.getAttribute('href') === own),
+    el =>
+      isAct(el) &&
+      !el.closest('[data-row-acts], [data-desk-skip]') &&
+      !(own && el.getAttribute('href') === own) &&
+      !(opts?.noShots && el.matches('[data-shot]')),
   )
   const acts = found.map(el => {
     const it: DeskAct = {

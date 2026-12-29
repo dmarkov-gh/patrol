@@ -22,9 +22,10 @@ type Key struct {
 	Name, Doc   string
 	Keys        []Key
 	Entry, List bool
-	Optional    bool // an example may leave it out
-	Live        bool // the field is tagged live:"true": an edit acts without a reload
-	Kind        Kind // of a number, duration or bool value, else 0
+	Optional    bool   // an example may leave it out
+	Live        bool   // the field is tagged live:"true": an edit acts without a reload
+	Kind        Kind   // of a number, duration or bool value, else 0
+	Zero        string // what 0 means for the key, "" when it takes no 0: the field's zero tag
 }
 
 // Key is the section as a key without a description.
@@ -59,8 +60,10 @@ func keysIn(t reflect.Type, inEntry bool) []Key {
 		}
 
 		k := keyOf(name, f.Type, f.Tag.Get("doc"), inEntry)
+		k.Zero = f.Tag.Get("zero")
+
 		if f.Tag.Get("secret") == trueValue {
-			k.Kind, k.Keys = 0, nil
+			k.Kind, k.Keys, k.Zero = 0, nil, ""
 		}
 
 		k.Live = f.Tag.Get("live") == trueValue
@@ -128,7 +131,7 @@ func marshals(t reflect.Type) bool {
 }
 
 // Shape is the entry form of a map or list key: the names of its entry's keys.
-func Shape(k Key) string {
+func Shape(k *Key) string {
 	names := make([]string, len(k.Keys))
 	for i, c := range k.Keys {
 		names[i] = c.Name
@@ -144,7 +147,7 @@ func Shape(k Key) string {
 
 // Doc is the description of the row key path under root, a section's key; a map entry's name and a list index
 // step over to the entry, and a key under a leaf has the leaf's.
-func Doc(root Key, path string) string {
+func Doc(root *Key, path string) string {
 	k, _ := at(root, path)
 
 	return k.Doc
@@ -152,15 +155,15 @@ func Doc(root Key, path string) string {
 
 // Live says an edit of the row key path under root acts without a reload; an entry with no key of its own, or a map of
 // none, is live when one of its keys is.
-func Live(root Key, path string) bool {
+func Live(root *Key, path string) bool {
 	k, ok := at(root, path)
 
 	return ok && (k.Live || k.Entry && slices.ContainsFunc(k.Keys, func(c Key) bool { return c.Live }))
 }
 
 // at is the key the row key path names under root, a map's own for the name of its entry; ok is false for none.
-func at(root Key, path string) (k Key, ok bool) {
-	cur, name := root, root.Entry && !root.List
+func at(root *Key, path string) (k Key, ok bool) {
+	cur, name := *root, root.Entry && !root.List
 
 	for seg := range strings.SplitSeq(path, ".") {
 		field, _, _ := strings.Cut(seg, "[")

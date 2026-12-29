@@ -356,7 +356,7 @@ func (c *IssueOverlap) Run(k *Ctx) error {
 			return issueExit(serr)
 		}
 
-		paths = tracker.PlannedPaths(steps, item.Files)
+		paths = tracker.TouchedPaths(steps, item.Files)
 	}
 
 	matches, common, err := a.Tracker.Overlaps(k.Context, id, paths)

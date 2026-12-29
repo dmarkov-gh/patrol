@@ -8,6 +8,7 @@ import type { BusBlocks, QuestionBlock } from '../../sdk'
 
 afterEach(cleanup)
 afterEach(() => dropLocks(''))
+afterEach(() => localStorage.clear())
 
 const NOW = Math.floor(Date.now() / 1000)
 
@@ -162,6 +163,24 @@ describe('QuestionAnswer', () => {
     fireEvent.change(screen.getByLabelText('Answer'), { target: { value: 'yes' } })
     fireEvent.click(btn)
     await waitFor(() => expect(send).toHaveBeenCalledWith('', 'yes'))
+  })
+
+  it('keeps the own answer over a remount and clears it once sent', async () => {
+    const send = vi.fn(() => Promise.resolve(true))
+    const open = () => render(<QuestionAnswer ask={4} question={{ text: 'Anything?', free: true }} send={send} />)
+    const field = () => screen.getByLabelText<HTMLInputElement>('Answer')
+    open()
+    fireEvent.change(field(), { target: { value: 'half' } })
+    cleanup()
+    open()
+    expect(field().value).toBe('half')
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Send/ }))
+    })
+    cleanup()
+    dropLocks('')
+    open()
+    expect(field().value).toBe('')
   })
 
   it('draws no text field for a question of plain options', () => {

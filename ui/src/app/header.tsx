@@ -1,24 +1,25 @@
 import clsx from 'clsx'
 import { Command as CmdIcon, Maximize2, Minimize2 } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Fragment, useContext, useEffect, useRef, useState } from 'react'
+import { Fragment, useContext, useEffect, useEffectEvent, useRef, useState, type MouseEvent } from 'react'
 
 import { run } from '../lib/api'
 import { navMark, navTip, statusWhy, type Badge, type Link, type Status } from '../lib/board'
 import { navBadge } from '../pages/leader/badge'
 import { fullPhone } from '../lib/entry'
-import { isBridgeTab, openWide, routePath } from '../lib/route'
+import { isBridgeTab, openWide, routePath, useNarrow } from '../lib/route'
 import { noteUpdate } from '../lib/update-trail'
 import { intakeOn } from '../pages/leader/leader'
 import { Kbd } from '../ui/marks'
 import { Changes } from './changes'
+import { overlayOpen, typingIn } from './hooks'
 import { NAV, navActive, navIcon, navLabel } from './nav'
 import { NavFlashContext, NavIcon } from './nav-marks'
 
 import type { Board, Tone } from '../lib/types'
 
-const iconShape = 'size-8 rounded-lg hover:bg-hover cursor-pointer flex items-center justify-center flex-none'
-const iconButton = iconShape + ' text-mute hover:text-fg'
+const iconShell = 'rounded-lg hover:bg-hover cursor-pointer flex items-center justify-center flex-none'
+const iconButton = 'size-8 ' + iconShell + ' text-mute hover:text-fg'
 
 type Health = { b: Board | null; connected: boolean; stale: boolean; update?: string | null }
 
@@ -111,6 +112,11 @@ type HeaderProps = {
 
 const PAGE_KEYS = 4
 
+// Focus a mouse click leaves in the header keeps the opened desk from focusing its row.
+function dropMouseFocus(e: MouseEvent<HTMLElement>) {
+  if (e.detail) e.currentTarget.blur()
+}
+
 type Item = (typeof NAV)[number]
 
 // The tip's lines without the leading label, joined for a screen reader.
@@ -168,6 +174,7 @@ function NavLink({
       aria-current={current ? 'page' : undefined}
       aria-label={[label, bd?.n, tipRest(tip, label)].filter(Boolean).join(', ')}
       title={tip}
+      onClick={dropMouseFocus}
       className={clsx(
         'relative flex h-full items-center gap-1 text-body whitespace-nowrap transition-colors',
         bar ? 'px-3' : 'px-2 @3xl:px-3',
@@ -247,6 +254,22 @@ export function Header({ panel, route, b, link, onPalette, flash: forced, still,
   }, [active, b])
   const phone = fullPhone()
   const bridgeTab = isBridgeTab()
+  const narrow = useNarrow()
+  const lookoutCap = !panel && !still
+  const lookout = () => void run('lookout', { route: routePath(route) })
+  const altZ = useEffectEvent((e: KeyboardEvent) => {
+    if (e.code !== 'KeyZ' || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.repeat) return
+    if (e.defaultPrevented || typingIn(document.activeElement) || overlayOpen()) return
+    e.preventDefault()
+    lookout()
+  })
+  const altZOn = lookoutCap && bridgeTab && !phone && !narrow
+  useEffect(() => {
+    if (!altZOn) return
+    const heard = (e: KeyboardEvent) => altZ(e)
+    addEventListener('keydown', heard)
+    return () => removeEventListener('keydown', heard)
+  }, [altZOn])
   return (
     <header
       data-page-bar={bar || undefined}
@@ -297,26 +320,29 @@ export function Header({ panel, route, b, link, onPalette, flash: forced, still,
         </nav>
         <div className={clsx('flex flex-none items-center gap-1 self-stretch', !bar && 'ml-auto')}>
           <Changes b={b} caps={!panel} keys={!panel && !still} />
-          <button
-            type="button"
-            onClick={onPalette}
-            title="Command palette (⌘K)"
-            aria-label="Command palette (⌘K)"
-            className={clsx(
-              'flex h-8 flex-none cursor-pointer items-center justify-center rounded-lg border border-line bg-panel text-mute hover:bg-hover',
-              panel ? 'w-8' : 'px-2 font-mono text-12',
-            )}
-          >
-            {panel ? <CmdIcon className="size-4" /> : '⌘K'}
-          </button>
+          {panel && (
+            <button
+              type="button"
+              onClick={e => {
+                dropMouseFocus(e)
+                onPalette()
+              }}
+              title="Command palette (⌘K)"
+              aria-label="Command palette (⌘K)"
+              className="flex size-8 flex-none cursor-pointer items-center justify-center rounded-lg border border-line bg-panel text-mute hover:bg-hover"
+            >
+              <CmdIcon className="size-4" />
+            </button>
+          )}
           {!phone && bridgeTab && (
             <button
               type="button"
-              onClick={() => void run('lookout', { route: routePath(route) })}
+              onClick={lookout}
               title="Switch to Lookout"
               aria-label="Switch to Lookout"
-              className={iconButton}
+              className={lookoutCap ? clsx(iconShell, 'h-8 gap-1 px-1.5 text-mute hover:text-fg') : iconButton}
             >
+              {lookoutCap && <Kbd>⌥z</Kbd>}
               <Minimize2 className="size-5" />
             </button>
           )}

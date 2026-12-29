@@ -99,6 +99,9 @@ func Only(argv []string, tools ...string) []string {
 	return slices.Insert(slices.Clone(argv), min(1, len(argv)), flagTools, strings.Join(tools, ","), flagNoPersist)
 }
 
+// Persists is whether a run of argv keeps a transcript.
+func Persists(argv []string) bool { return !slices.Contains(argv, flagNoPersist) }
+
 // Usage is the argv of the /usage probe run by path, claude when empty: no session, settings, MCP or tools.
 func Usage(path string) []string {
 	return []string{cmp.Or(path, bin), flagPrint, "/usage", flagFormat, streamJSON, flagVerbose, "--safe-mode",

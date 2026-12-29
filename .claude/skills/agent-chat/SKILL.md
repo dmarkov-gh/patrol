@@ -33,7 +33,7 @@ run after the chat closes. Item steps and expert calls of the agent go on.
    from DIR, with the run dir's shots as its mockup. Closing the chat without a result deletes DIR, its branch and the page.
    With `--issue ID`, DIR is issue ID's own worktree: never add or remove it, the `/chat-done` result is the designer's
    two-line report only, recorded as that issue's mockup step with the run dir's shots, and closing the chat without a
-   result stops the page and keeps DIR and its branch.
+   result keeps DIR, its branch and the issue's live page.
 6. **Worktree.** With `--worktree DIR`, DIR is a new worktree at HEAD: edit only DIR and your memory folder, as the
    Worktree chat section of `.claude/agents/coder.md` says. The `/chat-done` result is the issue's title on its first
    line, a `Done when:` section, then your two-line report; it files an issue whose code step starts from DIR. Closing

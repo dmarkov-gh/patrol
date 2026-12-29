@@ -122,7 +122,7 @@ func TestTitleUsesStoreLanguage(t *testing.T) {
 		id := file(t, s, title)
 
 		g := groom(SizeS, "a.go")
-		g.Title, g.DoneWhen = title, []string{"Работает"}
+		g.Title, g.DoneWhen = title, []DoneLine{{Text: "Работает"}}
 
 		err := s.PutGroom(t.Context(), id, RoleLead, g)
 		if got := errors.Is(err, ErrInvalid); got != refused {
@@ -140,7 +140,7 @@ func TestGroomCheckLints(t *testing.T) {
 	t.Parallel()
 
 	ok := func() Groom {
-		return Groom{Cause: "c", Size: SizeS, DoneWhen: []string{"Работает"}, MockupOnly: true}
+		return Groom{Cause: "c", Size: SizeS, DoneWhen: []DoneLine{{Text: "Работает"}}, MockupOnly: true}
 	}
 
 	g := ok()
@@ -156,7 +156,7 @@ func TestGroomCheckLints(t *testing.T) {
 	}
 
 	g = ok()
-	g.DoneWhen = []string{"Поле неcommitted"}
+	g.DoneWhen = []DoneLine{{Text: "Поле неcommitted"}}
 
 	if _, err := g.check(""); !errors.Is(err, ErrInvalid) {
 		t.Errorf("bad done_when: %v", err)
@@ -261,7 +261,7 @@ func TestFileChecksKind(t *testing.T) {
 }
 
 func groom(size string, files ...string) *Groom {
-	g := &Groom{Cause: "c", Size: size, DoneWhen: []string{"works"}}
+	g := &Groom{Cause: "c", Size: size, DoneWhen: []DoneLine{{Text: "works"}}}
 	for _, p := range files {
 		g.Fix = append(g.Fix, Fix{Path: p, Change: "edit"})
 	}
@@ -337,7 +337,7 @@ func TestGroomChecks(t *testing.T) {
 	id := file(t, s, "x")
 
 	for _, g := range []*Groom{
-		{Size: "S", DoneWhen: []string{"x"}, Fix: []Fix{{Path: "a.go", Change: "y"}}},
+		{Size: "S", DoneWhen: []DoneLine{{Text: "x"}}, Fix: []Fix{{Path: "a.go", Change: "y"}}},
 		groom("XL", "a.go"),
 		groom("S"),
 		groom("S", "/abs.go"),
@@ -352,11 +352,11 @@ func TestGroomChecks(t *testing.T) {
 		groom("S", "app/**/*.go"),
 		groom("S", "a?.go"),
 		groom("S", "app/{a,b}.go"),
-		{Cause: "c", Size: "S", DoneWhen: []string{"x"}, Fix: []Fix{{Path: "a.go"}}},
+		{Cause: "c", Size: "S", DoneWhen: []DoneLine{{Text: "x"}}, Fix: []Fix{{Path: "a.go"}}},
 		{Cause: "c", Size: "S", Fix: []Fix{{Path: "a.go", Change: "y"}}},
-		{Cause: "c", Size: "M", DoneWhen: []string{"x"}, UIMajor: true, Fix: []Fix{{Path: "app/a.go", Change: "y"}}},
-		{Cause: "c", Size: "S", DoneWhen: []string{"x"}, Deps: []int64{id}, Fix: []Fix{{Path: "a.go", Change: "y"}}},
-		{Cause: "c", Size: "S", DoneWhen: []string{"x"}, Title: "two\nlines", Fix: []Fix{{Path: "a.go", Change: "y"}}},
+		{Cause: "c", Size: "M", DoneWhen: []DoneLine{{Text: "x"}}, UIMajor: true, Fix: []Fix{{Path: "app/a.go", Change: "y"}}},
+		{Cause: "c", Size: "S", DoneWhen: []DoneLine{{Text: "x"}}, Deps: []int64{id}, Fix: []Fix{{Path: "a.go", Change: "y"}}},
+		{Cause: "c", Size: "S", DoneWhen: []DoneLine{{Text: "x"}}, Title: "two\nlines", Fix: []Fix{{Path: "a.go", Change: "y"}}},
 	} {
 		if err := s.PutGroom(ctx, id, "lead", g); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("%+v: %v", g, err)
@@ -2180,6 +2180,7 @@ func TestRisky(t *testing.T) {
 		"app/internal/web/cookie.go", "app/internal/web/passkey.go", "app/internal/bus/delivery.go",
 		"app/internal/area/ask.go", "app/internal/issueflow/lane.go", "app/internal/engine/diff.go",
 		"app/internal/patrol/landfiles.go", "app/internal/patrol/answers.go", "app/internal/web/answers.go",
+		"app/internal/flow/landscope.go", "app/internal/issueflow/patches.go", "app/internal/tracker/askrow.go",
 	} {
 		cases[file] = true
 
@@ -2358,8 +2359,10 @@ func TestUserPathsAreRisky(t *testing.T) {
 	t.Parallel()
 	repotest.Contract(t)
 
-	all := userFiles()
-	for _, dir := range userDirs() {
+	files := slices.Concat(userFiles(), listedFiles())
+
+	all := slices.Clone(files)
+	for _, dir := range slices.Concat(userDirs(), listedDirs()) {
 		all = append(all, dir+"x.go")
 	}
 
@@ -2369,7 +2372,7 @@ func TestUserPathsAreRisky(t *testing.T) {
 		}
 	}
 
-	for _, p := range userFiles() {
+	for _, p := range files {
 		if _, err := os.Stat(filepath.Join(repoRoot, p)); err != nil && !strings.HasPrefix(p, "local/") && p != "config.yml" {
 			t.Errorf("user path: %v", err)
 		}
@@ -2382,6 +2385,7 @@ func TestUserPathsAreRisky(t *testing.T) {
 		"app/internal/config/allow.go": true, "app/internal/config/set.go": true,
 		"app/internal/db/check.go": true, "app/internal/db/check_test.go": true,
 		"app/internal/patrol/deputy_run.go": true, "app/internal/issueflow/judge.go": true, "app/internal/cli/session.go": true,
+		"app/internal/patrol/deputy_recheck.go": true, "app/internal/tracker/deputy_recheck.go": true, "app/internal/tracker/shape.go": true,
 		"app/internal/cli/userterm.go": true, "app/internal/cli/term_darwin.go": true, "app/internal/cli/term_other.go": true,
 		"app/internal/session/session.go": false, "app/internal/session/chat.go": false,
 		"app/internal/patrol/runner.go": false, "app/internal/patrol/runnerdeps.go": false, "app/internal/patrol/host.go": false,
@@ -2390,6 +2394,38 @@ func TestUserPathsAreRisky(t *testing.T) {
 	} {
 		if got := UserPath(p); got != want {
 			t.Errorf("UserPath(%q) = %t, want %t", p, got, want)
+		}
+	}
+}
+
+func TestListedPath(t *testing.T) {
+	t.Parallel()
+
+	const listed, watched, plain = "listed", "watched", "neither"
+
+	for p, want := range map[string]string{
+		// What agents may only propose.
+		"CLAUDE.md": listed, ".claude/agents/coder.md": listed, ".claude/settings.json": listed, "local/bin/db": listed, "config.yml": listed,
+		".github/workflows/a.yml": listed, ".githooks/pre-commit": listed, "tools/.mcp.json": listed,
+		// What grants rights.
+		"app/internal/gate/gate.go": listed, "app/internal/sandboxset/a.go": listed, "app/internal/roles/testdata/resolved.golden.json": listed,
+		"app/internal/workerset/a.go": listed, "app/internal/proposal/proposal.go": listed, "app/internal/claude/launch.go": listed,
+		"app/internal/confine/confine.go": listed, "app/internal/session/resolve.go": listed,
+		"App/Internal/Gate/x.go": listed, "app/internal/Session/Resolve.go": listed, `"app/internal/gate/\303\251.go"`: listed,
+		// The deputy, its recheck and the list.
+		"app/internal/deputy/rules.go": listed, "app/internal/issueflow/deputy.go": listed, "app/internal/issueflow/judge.go": listed,
+		"app/internal/patrol/deputy_run.go": listed, "app/internal/tracker/deputy.go": listed, "app/internal/tracker/shape.go": listed,
+		"app/internal/tracker/listed.go": listed, "app/internal/tracker/deputy_recheck.go": listed, "app/internal/patrol/deputy_recheck.go": listed,
+
+		"app/internal/cli/sys.go": watched, "app/internal/cli/db.go": watched, "app/internal/flow/decide.go": watched,
+		"app/internal/db/check.go": watched, "app/internal/session/headless.go": watched, "app/internal/web/routes.go": watched,
+		"scripts/jobs/a": watched, "Scripts/a": watched, "tools/go.mod": watched, "Makefile": watched,
+
+		"app/internal/contract/plan.go": plain, "app/internal/store/store.go": plain, "app/internal/flow/state.go": plain,
+		WorkerBrief: plain, "docs/a.md": plain, "ui/Makefile": plain,
+	} {
+		if ListedPath(p) != (want == listed) || WatchedPath(p) != (want == watched) {
+			t.Errorf("%s: listed %t, watched %t, want %s", p, ListedPath(p), WatchedPath(p), want)
 		}
 	}
 }
@@ -2959,11 +2995,14 @@ func askedInWork(t *testing.T, s *Store, id int64) int64 {
 	_, err = s.EndStep(ctx, st.ID, &End{Result: ResQuestion, Output: Output{Report: "?"}})
 	noErr(t, err)
 
-	ask, err := s.AskUser(ctx, &Ask{Item: id, Step: st.ID, Question: "?", Options: []Option{{Key: "Answer", Label: "reply", Action: ActReply}}})
+	ask, err := s.AskUser(ctx, &Ask{Item: id, Step: st.ID, Question: "?", Land: []byte(askedLand),
+		Options: []Option{{Key: "Answer", Label: "reply", Action: ActReply}}})
 	noErr(t, err)
 
 	return ask
 }
+
+const askedLand = `{"reasons":[{"kind":"reload"}]}`
 
 func TestAnswerIssueWaitsForSlot(t *testing.T) {
 	t.Parallel()
@@ -3229,7 +3268,7 @@ func TestCardKept(t *testing.T) {
 
 	id := file(t, s, "card")
 	card := func() *Groom {
-		return &Groom{Cause: "c", Size: SizeS, DoneWhen: []string{"works"}, Fix: []Fix{{Path: "docs/a.md", Change: "edit"}}}
+		return &Groom{Cause: "c", Size: SizeS, DoneWhen: []DoneLine{{Text: "works"}}, Fix: []Fix{{Path: "docs/a.md", Change: "edit"}}}
 	}
 	kept := func(since int64, want bool, what string) {
 		t.Helper()
@@ -3248,13 +3287,14 @@ func TestCardKept(t *testing.T) {
 	at = 200
 	g := card()
 	g.Deps, g.DroppedDeps, g.Redraw = []int64{file(t, s, "dep")}, []int64{77}, true
+	g.CausedBy, g.MissedBy = "7", "tests"
 	_, err := s.Amend(ctx, id, RoleSteward, g, nil)
 	noErr(t, err)
-	kept(150, true, "deps and redraw only")
+	kept(150, true, "deps, redraw and the cause only")
 
 	at = 300
 	g = card()
-	g.DoneWhen = []string{"works twice"}
+	g.DoneWhen = []DoneLine{{Text: "works twice"}}
 	_, err = s.Amend(ctx, id, RoleSteward, g, nil)
 	noErr(t, err)
 	kept(250, false, "a changed done_when")
@@ -4100,41 +4140,6 @@ func TestSteps(t *testing.T) {
 	}
 }
 
-func TestCoderBriefTakesBothChecksOfTheRound(t *testing.T) {
-	t.Parallel()
-
-	s := newStore(t)
-	ctx := t.Context()
-	id := working(t, s)
-
-	end := func(step, role, result string, findings ...contract.Finding) {
-		st, err := s.StartStep(ctx, id, step, role, Tier{})
-		noErr(t, err)
-		_, err = s.EndStep(ctx, st.ID, &End{Result: result, Output: Output{Findings: findings}})
-		noErr(t, err)
-	}
-	blocker := func(text string) contract.Finding {
-		return contract.Finding{Severity: contract.SeverityBlocker, Path: "a.go", Line: 1, Text: text}
-	}
-
-	end(StepCode, RoleCoder, ResDone)
-	end(StepDesign, RoleDesigner, ResFindings, blocker("old"))
-	end(StepCode, RoleCoder, ResDone)
-	end(StepReview, RoleReviewer, ResFindings, blocker("review"))
-	end(StepDesign, RoleDesigner, ResFindings, blocker("design"))
-
-	brief, err := s.Brief(ctx, id, RoleCoder)
-	noErr(t, err)
-
-	if !strings.Contains(brief, "— review") || !strings.Contains(brief, "— design") || strings.Contains(brief, "— old") {
-		t.Errorf("coder brief:\n%s", brief)
-	}
-
-	if strings.Contains(brief, " · plan ") {
-		t.Errorf("coder brief carries the shape line:\n%s", brief)
-	}
-}
-
 func TestCoderBriefDropsChecksOlderThanAReview(t *testing.T) {
 	t.Parallel()
 
@@ -4163,12 +4168,16 @@ func TestCoderBriefDropsChecksOlderThanAReview(t *testing.T) {
 	end(StepChecks, RolePatrol, ResFailed, &Output{Log: "fail.log"})
 	logged("right after the failure", true)
 
-	end(StepCode, RoleCoder, ResDone, &Output{})
+	end(StepCode, RoleCoder, ResLost, &Output{})
 	end(StepReview, RoleReviewer, ResLost, &Output{})
-	logged("after a review without a verdict", true)
+	logged("after a lost code round and a review without a verdict", true)
 
 	end(StepReview, RoleReviewer, ResFindings, &Output{})
 	logged("after a review verdict", false)
+
+	end(StepChecks, RolePatrol, ResFailed, &Output{Log: "fail.log"})
+	end(StepCode, RoleCoder, ResDone, &Output{})
+	logged("after a done code round", false)
 }
 
 func TestCoderBriefListsReviewShoulds(t *testing.T) {
@@ -4258,7 +4267,7 @@ func TestCoderBriefKeepsShouldsOnCodeRerun(t *testing.T) {
 	run(StepReview, RoleReviewer, ResFindings,
 		contract.Finding{Severity: contract.SeverityBlocker, Path: "a.go", Line: 1, Text: "nil deref"},
 		contract.Finding{Severity: contract.SeverityShould, Path: "b.go", Line: 2, Text: "missing test"})
-	run(StepCode, RoleCoder, ResDone)
+	run(StepCode, RoleCoder, ResLost)
 	run(StepCode, RoleCoder, "")
 
 	brief, err := s.Brief(ctx, id, RoleCoder)
@@ -4270,15 +4279,23 @@ func TestCoderBriefKeepsShouldsOnCodeRerun(t *testing.T) {
 		}
 	}
 
-	run(StepDesign, RoleDesigner, ResFindings, contract.Finding{Severity: contract.SeverityShould, Path: "c.tsx", Text: "clipped"})
+	run(StepCode, RoleCoder, ResDone)
+
+	brief, err = s.Brief(ctx, id, RoleCoder)
+	noErr(t, err)
+
+	if strings.Contains(brief, "to fix") {
+		t.Errorf("coder brief lists answered findings:\n%s", brief)
+	}
 
 	designer, err := s.Brief(ctx, id, RoleDesigner)
 	noErr(t, err)
 
-	if strings.Contains(designer, "shoulds to fix") {
-		t.Errorf("designer brief lists shoulds:\n%s", designer)
+	if !strings.Contains(designer, "a.go:1") || strings.Contains(designer, "shoulds to fix") {
+		t.Errorf("designer brief:\n%s", designer)
 	}
 
+	run(StepDesign, RoleDesigner, ResFindings, contract.Finding{Severity: contract.SeverityShould, Path: "c.tsx", Text: "clipped"})
 	run(StepChecks, RolePatrol, ResFailed)
 
 	for range 2 {
@@ -4320,6 +4337,21 @@ func TestCoderBriefNamesFilesOutsideThePlan(t *testing.T) {
 		t.Fatalf("coder brief lacks an unplanned file or its reason:\n%s", brief)
 	}
 
+	retry, err := s.StartStep(ctx, id, StepPlan, RoleArchitect, Tier{})
+	noErr(t, err)
+	_, err = s.EndStep(ctx, retry.ID, &End{Result: ResPlan, Output: Output{
+		Plan: &Plan{Files: []contract.File{{Path: "y.go"}, {Path: "CLAUDE.md"}}},
+	}})
+	noErr(t, err)
+
+	brief, err = s.Brief(ctx, id, RoleCoder)
+	noErr(t, err)
+
+	_, listed, _ := strings.Cut(brief, "files outside the plan")
+	if !strings.Contains(listed, "- x.go") || strings.Contains(listed, "- y.go") || !strings.Contains(listed, "y.go") {
+		t.Fatalf("coder brief after a plan naming y.go:\n%s", brief)
+	}
+
 	noErr(t, s.SetState(ctx, id, RolePatrol, StateGroomed, Waiting{}))
 	noErr(t, s.PutGroom(ctx, id, RoleLead, groom(SizeS, "a.go", "x.go")))
 	later, err := s.StartStep(ctx, id, StepGroom, RoleLead, Tier{})
@@ -4330,9 +4362,9 @@ func TestCoderBriefNamesFilesOutsideThePlan(t *testing.T) {
 	brief, err = s.Brief(ctx, id, RoleCoder)
 	noErr(t, err)
 
-	_, listed, _ := strings.Cut(brief, "files outside the plan")
-	if !strings.Contains(listed, "- y.go") || strings.Contains(listed, "- x.go") {
-		t.Fatalf("coder brief after a groom naming x.go:\n%s", brief)
+	_, listed, _ = strings.Cut(brief, "this round follows files outside the plan")
+	if strings.Contains(listed, "- x.go") || !strings.Contains(listed, "x.go") {
+		t.Fatalf("coder brief after a plan and a groom naming all:\n%s", brief)
 	}
 
 	noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
@@ -4401,7 +4433,8 @@ func TestPlannedPaths(t *testing.T) {
 	plan := Step{Step: StepPlan, Result: ResPlan, Output: Output{Plan: &Plan{Files: []contract.File{{Path: "a.go"}, {Path: "b.go"}}}}}
 	open := Step{Step: StepPlan, Result: ResWontfix}
 
-	if got := PlannedPaths([]Step{open, plan}, []string{"g.go"}); !slices.Equal(got, []string{"a.go", "b.go"}) {
+	groomed := []string{"CLAUDE.md", "scripts/g.sh", "g.go"}
+	if got := PlannedPaths([]Step{open, plan}, groomed); !slices.Equal(got, []string{"a.go", "b.go", "CLAUDE.md", "scripts/g.sh"}) {
 		t.Fatalf("plan steps %v", got)
 	}
 
@@ -4411,6 +4444,17 @@ func TestPlannedPaths(t *testing.T) {
 
 	if got := PlannedPaths(nil, nil); len(got) != 0 {
 		t.Fatalf("nothing %v", got)
+	}
+
+	code := Step{Step: StepCode, Result: ResDone, Output: Output{Changed: []string{"c.go"}}}
+	blocked := Step{Step: StepCode, Result: ResBlocked}
+
+	if got := TouchedPaths([]Step{plan, code, blocked}, nil); !slices.Equal(got, []string{"c.go"}) {
+		t.Fatalf("after code %v", got)
+	}
+
+	if got := TouchedPaths([]Step{plan, blocked}, nil); !slices.Equal(got, []string{"a.go", "b.go"}) {
+		t.Fatalf("before code %v", got)
 	}
 }
 
@@ -4678,11 +4722,17 @@ func TestDesignerBrief(t *testing.T) {
 	noErr(t, err)
 	_, err = s.Answer(ctx, ask, "A", "")
 	noErr(t, err)
+	noErr(t, s.SetState(ctx, id, RolePatrol, StateWorking, Waiting{}))
+
+	st, err := s.StartStep(ctx, id, StepCode, RoleCoder, Tier{Model: "opus"})
+	noErr(t, err)
+	_, err = s.EndStep(ctx, st.ID, &End{Result: ResDone, Output: Output{PageChecks: []contract.PageCheck{{N: 1, Line: "shows", Saw: "it", Passed: true}}}})
+	noErr(t, err)
 
 	brief, err = s.Brief(ctx, id, RoleDesigner)
 	noErr(t, err)
 
-	if !strings.Contains(brief, "approved mockup:\n- mock-2.png") || !strings.Contains(brief, "mockup? → A") {
+	if !strings.Contains(brief, "\n- passed: shows") || !strings.Contains(brief, "approved mockup:\n- mock-2.png") || !strings.Contains(brief, "mockup? → A") {
 		t.Fatalf("designer brief after approval:\n%s", brief)
 	}
 }
@@ -4859,6 +4909,14 @@ func TestBriefListsApprovedDepMockup(t *testing.T) {
 	noErr(t, err)
 
 	check(true)
+
+	brief, err := s.Brief(ctx, dep, RoleArchitect)
+	noErr(t, err)
+
+	own := "approved mockup:\n- dep-mock.png"
+	if !strings.Contains(brief, own) {
+		t.Fatalf("the architect misses the item's own mockup:\n%s", brief)
+	}
 }
 
 func TestDesignMockup(t *testing.T) {
@@ -5183,6 +5241,7 @@ func TestReviewerBriefHoldsTheLastDoneCode(t *testing.T) {
 		return Output{
 			Subject: prefix + " subject", Lines: lines, Report: prefix + " report",
 			Unmet: []string{prefix + " unmet"}, DesignLines: []string{prefix + " design"},
+			PageChecks: []contract.PageCheck{{N: 1, Line: prefix + " page", Saw: "a row"}},
 		}
 	}
 
@@ -5195,7 +5254,8 @@ func TestReviewerBriefHoldsTheLastDoneCode(t *testing.T) {
 	want := subjectLabel + ": New subject\n" + linesLabel + ":\n- first line\n- second line\n" +
 		"last done code step's report (the coder's own answer):\nNew report\n" +
 		"done-when lines the coder says are unmet (the coder's own answer):\n- New unmet\n" +
-		"done-when lines the coder leaves to the design step (the coder's own answer):\n- New design"
+		"done-when lines the coder leaves to the design step (the coder's own answer):\n- New design\n" +
+		"page lines the coder walked (the coder's own answer):\n- not passed: New page — a row"
 
 	if !strings.Contains(brief, want) {
 		t.Fatalf("reviewer brief lacks the last done code step:\n%s", brief)
@@ -5208,8 +5268,12 @@ func TestReviewerBriefHoldsTheLastDoneCode(t *testing.T) {
 	code(ResDone, Output{Granted: []string{"a.go"}, GrantedBy: map[string]FileGrant{"a.go": {By: GrantShould, Why: "tidy it"}}})
 	code(ResDone, Output{Granted: []string{"b.go"}, GrantedBy: map[string]FileGrant{"b.go": {By: GrantCoder, Why: "it calls a"}}})
 
-	granted := briefWithout(RoleReviewer)
-	for _, line := range []string{"- a.go (should): tidy it", "- b.go (coder): it calls a"} {
+	code(ResDone, Output{Granted: []string{"c.go", "CLAUDE.md"}, GrantedBy: map[string]FileGrant{
+		"c.go": {By: GrantOpen}, "CLAUDE.md": {By: GrantBlocker, Why: "stale"},
+	}})
+
+	granted := briefWithout(RoleReviewer, "c.go (")
+	for _, line := range []string{"- a.go (should): tidy it", "- b.go (coder): it calls a", "- c.go", "- CLAUDE.md (blocker): stale"} {
 		if !strings.Contains(granted, line) {
 			t.Fatalf("reviewer brief lacks %q:\n%s", line, granted)
 		}
@@ -5487,6 +5551,11 @@ func TestAskUserSenderIsLeader(t *testing.T) {
 		if sender != want {
 			t.Errorf("question on #%d: sender %q, want %q", id, sender, want)
 		}
+
+		asks, aerr := s.Asks(ctx, id)
+		if aerr != nil || len(asks) != 1 || string(asks[0].Land) != askedLand {
+			t.Errorf("asks of #%d: %+v, %v, want the stored land record", id, asks, aerr)
+		}
 	}
 }
 
@@ -5535,7 +5604,7 @@ func TestFeedIsOneTransaction(t *testing.T) {
 	id := file(t, s, "x")
 
 	// A refused groom leaves neither a document nor a feed row.
-	if err := s.PutGroom(ctx, id, "lead", &Groom{Cause: "c", Size: "S", DoneWhen: []string{"x"}, Deps: []int64{99},
+	if err := s.PutGroom(ctx, id, "lead", &Groom{Cause: "c", Size: "S", DoneWhen: []DoneLine{{Text: "x"}}, Deps: []int64{99},
 		Fix: []Fix{{Path: "a.go", Change: "y"}}}); !errors.Is(err, ErrNoItem) {
 		t.Fatal(err)
 	}
@@ -6186,7 +6255,7 @@ func TestAmend(t *testing.T) {
 	}
 
 	g := groom("M", "a.go", "b.go")
-	g.DoneWhen = []string{"keeps the old flag"}
+	g.DoneWhen = []DoneLine{{Text: "keeps the old flag"}}
 
 	changed, err := s.Amend(ctx, id, "lead", g, nil)
 	noErr(t, err)
@@ -6262,7 +6331,7 @@ func TestUncheckedLanded(t *testing.T) {
 	noErr(t, s.PutGroom(ctx, regroomed, RoleLead, groom(SizeS, "a.go")))
 
 	second := groom(SizeS, "a.go")
-	second.DoneWhen = []string{"one", "two"}
+	second.DoneWhen = []DoneLine{{Text: "one", By: ByCode}, {Text: "two"}}
 	noErr(t, s.PutGroom(ctx, regroomed, RoleLead, second))
 
 	row(regroomed, StateDone, "aaa", 20)
@@ -6278,7 +6347,7 @@ func TestUncheckedLanded(t *testing.T) {
 	list, total, err := s.UncheckedLanded(ctx, 2)
 	noErr(t, err)
 
-	want := []Landed{{ID: bare, Title: "bare", SHA: "bbb"}, {ID: regroomed, Title: "regroomed", SHA: "aaa", DoneWhen: second.DoneWhen}}
+	want := []Landed{{ID: bare, Title: "bare", SHA: "bbb"}, {ID: regroomed, Title: "regroomed", SHA: "aaa", DoneWhen: []string{"one", "two"}}}
 	if total != 3 || !reflect.DeepEqual(list, want) {
 		t.Fatalf("batch %+v of %d, want %+v of 3", list, total, want)
 	}
@@ -6321,7 +6390,7 @@ func cardWith(t *testing.T, s *Store, id int64, line string) *Groom {
 
 	noErr(t, s.LatestInto(t.Context(), id, DocGroom, &g))
 
-	g.DoneWhen = []string{line}
+	g.DoneWhen = []DoneLine{{Text: line}}
 
 	return &g
 }
@@ -8298,63 +8367,6 @@ func TestWaitDevkubeColumnAndSpec(t *testing.T) {
 	}
 }
 
-// A shape stored before the rename carries dev_env; it reads as Test and gives the same route.
-func TestShapeReadsStoredDevEnv(t *testing.T) {
-	t.Parallel()
-
-	var old, now Shape
-
-	if err := json.Unmarshal([]byte(`{"plan":true,"review":"sonnet","rounds":2,"design":"none","land":"auto","team_review":true,"make":true,"dev_env":true}`), &old); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := json.Unmarshal([]byte(`{"plan":true,"review":"sonnet","rounds":2,"design":"none","land":"auto","team_review":true,"make":true,"test":true}`), &now); err != nil {
-		t.Fatal(err)
-	}
-
-	if !old.Test || !now.Test || !slices.Equal(Route(KindPart, &old), Route(KindPart, &now)) || !slices.Contains(Route(KindPart, &old), StepTest) {
-		t.Errorf("stored dev_env shape %+v, route %v; want %+v, route %v", old, Route(KindPart, &old), now, Route(KindPart, &now))
-	}
-
-	raw, err := json.Marshal(&old)
-	if err != nil || !strings.Contains(string(raw), `"test":true`) || strings.Contains(string(raw), "dev_env") {
-		t.Errorf("stored shape written back as %s, %v", raw, err)
-	}
-}
-
-// A spec stored before the rename lists its checks as dev_env; test wins when both are present.
-func TestPartSpecReadsStoredDevEnv(t *testing.T) {
-	t.Parallel()
-
-	for name, c := range map[string]struct {
-		body string
-		want []string
-	}{
-		"old":     {`{"name":"a","dev_env":["POST /apps answers 201"]}`, []string{"POST /apps answers 201"}},
-		"new":     {`{"name":"a","test":["POST /apps answers 201"]}`, []string{"POST /apps answers 201"}},
-		"both":    {`{"name":"a","dev_env":["old"],"test":["new"]}`, []string{"new"}},
-		"neither": {`{"name":"a"}`, nil},
-	} {
-		var spec PartSpec
-		if err := json.Unmarshal([]byte(c.body), &spec); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-
-		if !slices.Equal(spec.Test, c.want) {
-			t.Errorf("%s: checks %v, want %v", name, spec.Test, c.want)
-		}
-
-		if sh := DerivePartShape(&spec, false, nil); sh.Test != (len(c.want) > 0) {
-			t.Errorf("%s: shape test %v", name, sh.Test)
-		}
-	}
-
-	var spec PartSpec
-	if err := json.Unmarshal([]byte(`{"name":"a","dev_env":"POST /apps"}`), &spec); err == nil {
-		t.Error("a stored dev_env that is no list was accepted")
-	}
-}
-
 func TestRouteOfRaisedReview(t *testing.T) {
 	t.Parallel()
 
@@ -9645,8 +9657,25 @@ func TestBriefRequiredFindings(t *testing.T) {
 	}
 
 	code()
+
+	st, err := s.StartStep(ctx, id, StepReview, RoleReviewer, Tier{})
+	noErr(t, err)
+
+	same := fs[1]
+	same.Severity = contract.SeverityBlocker
+	_, err = s.EndStep(ctx, st.ID, &End{Result: ResFindings, Output: Output{Findings: []contract.Finding{same}}})
+	noErr(t, err)
+
 	rework("again", fs[1:])
 	check(true, true)
+
+	brief, err := s.Brief(ctx, id, RoleCoder)
+	noErr(t, err)
+
+	if strings.Contains(brief, "blockers to fix") {
+		t.Errorf("coder brief repeats a picked finding among the blockers:\n%s", brief)
+	}
+
 	code()
 	check(false, false)
 	rework("text only", nil)

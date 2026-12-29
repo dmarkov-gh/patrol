@@ -373,6 +373,7 @@ func commentPatrol(t *testing.T, bind string, states ...tracker.State) (p *Patro
 
 	ask, err := p.areaRuns().AddItemAsk(t.Context(), issue, 0, &tracker.StepAsk{Text: "apply it", Bind: bind})
 	noErr(t, err)
+	noErr(t, p.areaRuns().ArmBound(t.Context(), issue, bind))
 
 	return p, issue, ask
 }
@@ -943,9 +944,11 @@ func TestAnswerPickedReworksALandAsk(t *testing.T) {
 	id, err := p.tracker.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: "typo"})
 	noErr(t, err)
 
-	ask, err := p.tracker.AskUser(t.Context(), &tracker.Ask{Item: id, Question: "Land?", Findings: shipFindings,
+	landAsk := &tracker.Ask{Item: id, Question: "Land?", Findings: shipFindings,
 		Options: []tracker.Option{{Key: "Land", Label: "Land", Action: tracker.ActLand},
-			{Key: "Rework", Label: "Rework", Action: tracker.ActReply}}})
+			{Key: "Rework", Label: "Rework", Action: tracker.ActReply}}}
+
+	ask, err := p.tracker.AskUser(t.Context(), landAsk)
 	noErr(t, err)
 
 	if err = (desk{p: p}).AnswerPicked(t.Context(), ask, "Land", "", []int{0}, nil, nil, nil); err == nil {
@@ -957,8 +960,8 @@ func TestAnswerPickedReworksALandAsk(t *testing.T) {
 	asks, err := p.tracker.Asks(t.Context(), id)
 	noErr(t, err)
 
-	if a := asks[len(asks)-1]; a.AnswerKey != "Rework" || a.AnswerText != "Fix these findings:\n- a.go:4 — read once" {
-		t.Errorf("answer %q %q, want Rework with the fix list", a.AnswerKey, a.AnswerText)
+	if a := asks[len(asks)-1]; a.AnswerKey != "Rework" || a.AnswerText != "Fix these findings:\n- a.go:4 — read once" || !a.PicksOnly {
+		t.Errorf("answer %q %q, picks only %t; want Rework with the fix list alone", a.AnswerKey, a.AnswerText, a.PicksOnly)
 	}
 
 	got, err := p.tracker.AcceptedFindings(t.Context(), id)
@@ -966,6 +969,28 @@ func TestAnswerPickedReworksALandAsk(t *testing.T) {
 
 	if !slices.Equal(got, shipFindings[1:]) {
 		t.Errorf("accepted %+v, want the nit", got)
+	}
+
+	for name, c := range map[string]struct {
+		text string
+		docs []tracker.Blob
+	}{
+		"typed text":    {text: "also add a test"},
+		"attached file": {docs: []tracker.Blob{{Name: "a.txt", Data: []byte("log")}}},
+	} {
+		landAsk.Item, err = p.tracker.File(t.Context(), &tracker.NewItem{Category: tracker.CategoryBug, Origin: tracker.OriginUser, Title: name})
+		noErr(t, err)
+
+		ask, err = p.tracker.AskUser(t.Context(), landAsk)
+		noErr(t, err)
+		noErr(t, desk{p: p}.AnswerPicked(t.Context(), ask, "Rework", c.text, []int{0}, nil, nil, c.docs))
+
+		asks, err = p.tracker.Asks(t.Context(), landAsk.Item)
+		noErr(t, err)
+
+		if asks[len(asks)-1].PicksOnly {
+			t.Errorf("%s: the answer reads as picks only", name)
+		}
 	}
 }
 

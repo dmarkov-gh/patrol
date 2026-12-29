@@ -13,6 +13,7 @@ import (
 	"patrol/internal/flow"
 	"patrol/internal/proc"
 	"patrol/internal/supervise"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -342,7 +343,8 @@ func (r *Land) StartBatch(ctx context.Context, b *Batch) error {
 
 	r.MarkChecks(b.First())
 	r.Store(ctx)
-	r.Sayf("steward: land batch %s on main %s: checks run on its tip %s", flow.IDList(b.IDs()), short(b.base), short(b.tip))
+	r.Sayf("steward: land batch %s on main %s: checks run on its tip %s", flow.IDList(b.IDs()), textcut.Cut(b.base, shortSHA),
+		textcut.Cut(b.tip, shortSHA))
 
 	free := context.WithoutCancel(ctx)
 
@@ -352,8 +354,6 @@ func (r *Land) StartBatch(ctx context.Context, b *Batch) error {
 }
 
 const shortSHA = 10
-
-func short(sha string) string { return sha[:min(len(sha), shortSHA)] }
 
 // runBatch runs the batch's checks, ends each member's step, lands the batch on a pass and frees the ticket.
 func (r *Land) runBatch(ctx context.Context, b *Batch) {
@@ -608,7 +608,7 @@ func (r *Land) blamedEnd(e *tracker.End, m *Member, run *tracker.BatchRun, blame
 	}
 
 	fmt.Fprintf(&section, "the land batch %s on its tip %s failed on tests that name files only this issue changed: %s",
-		flow.IDList(run.Members), short(run.Tip), strings.Join(names, ", "))
+		flow.IDList(run.Members), textcut.Cut(run.Tip, shortSHA), strings.Join(names, ", "))
 	section.WriteString(r.checks.Excerpts(own))
 
 	e.Output.Report += "\n" + section.String()
@@ -660,7 +660,7 @@ func (r *Land) endBatchSteps(
 		note = ", blamed on " + flow.IDList(slices.Sorted(maps.Keys(blamed)))
 	}
 
-	r.Sayf("steward: land batch %s checks %s on %s%s", flow.IDList(b.IDs()), result, short(b.tip), note)
+	r.Sayf("steward: land batch %s checks %s on %s%s", flow.IDList(b.IDs()), result, textcut.Cut(b.tip, shortSHA), note)
 
 	if len(blamed) > 0 {
 		return resBlamed

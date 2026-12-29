@@ -396,7 +396,7 @@ func (p *Patrol) runnerFields(ctx context.Context, issues []tracker.ItemView) (l
 	sketches, designerBusy := p.areaChats().SketchRuns(ctx)
 	_, limitWaiting := p.runner.LimitHolds()
 	breakage := p.runner.Breakage()
-	preparing := p.runner.PreviewBuilds()
+	preparing, live := p.runner.PreviewBuilds(), p.runner.LivePages()
 
 	items := make([]tracker.Item, len(issues))
 	for k := range issues {
@@ -416,6 +416,10 @@ func (p *Patrol) runnerFields(ctx context.Context, issues []tracker.ItemView) (l
 		issues[k].AskWait = askWait[issues[k].ID]
 		issues[k].Preparing = preparing[issues[k].ID]
 		issues[k].Sketch = areachat.SketchView(&issues[k], sketches, designerBusy)
+
+		if page, ok := live[issues[k].ID]; ok {
+			issues[k].LivePage = &page
+		}
 	}
 
 	p.markJudged(ctx, issues)

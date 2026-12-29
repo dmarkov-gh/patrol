@@ -135,7 +135,7 @@ export const reviewViews = (b: Board, q: string): Record<ReviewView, DeskViewRow
 })
 
 // The view and the group a review is listed in.
-export function placeOf(b: Board, id: number): { view: ReviewView; key: string; group: string } | undefined {
+function placeOf(b: Board, id: number): { view: ReviewView; key: string; group: string } | undefined {
   const key = reviewKey(id)
   for (const [view, groups] of [
     ['open', openRows(b, '')],

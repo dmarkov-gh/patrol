@@ -37,7 +37,8 @@ Owner: designer; loads when a step works on a page it names.
     texts (MR description, Summary, Posted, Verdict) and its steps, each with its runs and time.
   - `now` holds the agent at work or what the review waits for, the question, the new replies, the outcome and the
     earlier replies. Its main action is `Pick findings · N`, never Approve. `findings` has the rows and the Post bar of the
-    desk; `activity` the comment box and Banter. The diff stands alone.
+    desk; `activity` the comment box and Banter. A step with one run opens its report at once; from two runs it lists
+    them. The diff stands alone.
   - `#/reviews/ID` ends in `/now`, `/findings`, `/activity`, `/diff`, `/events`, `/text/KIND` or `/step/STEP/RUN`. An
     address with an anchor of the page opens the column that holds it, `#finding-N` on that finding.
   - `f` opens the findings and steps through their `Pick every` boxes, `v` opens the activity, `d` the diff, where `,`

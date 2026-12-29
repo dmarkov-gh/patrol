@@ -129,6 +129,7 @@ func (c *Ctx) build(
 
 	a.Patrol.SetCommandCheck(commandCheck(c.Root))
 	a.Patrol.SetCommandRefusal(commandRefusal(a.Roles, a.Paths.Root))
+	a.Patrol.SetCommandAgentRun(commandAgentRun(a.Roles, a.Paths.Root))
 
 	c.app = a
 

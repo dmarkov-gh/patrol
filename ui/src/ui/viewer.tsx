@@ -5,10 +5,13 @@ import { createPortal } from 'react-dom'
 
 import { KeyListContext } from '../app/hooks'
 import { Md } from './chat'
+import { fileHref } from '../lib/api'
+import { pageFetch } from '../lib/credential'
 import { fullPhone } from '../lib/entry'
 import { usePanel } from '../lib/route'
 import { usePersistent } from '../lib/store'
 import { Cmd } from './cmd'
+import { FileImg } from './file-img'
 import { Kbd } from './marks'
 import { Menu } from './menu'
 
@@ -25,11 +28,15 @@ export const dataUrl = (f: Blob) =>
 const btn =
   'inline-flex items-center justify-center size-8 rounded-lg text-fg hover:bg-hover transition-colors aria-disabled:opacity-40 aria-disabled:cursor-not-allowed aria-disabled:hover:bg-transparent cursor-pointer'
 
+const Loading = () => (
+  <Loader2 role="status" aria-label="Loading" className="m-auto size-5 flex-none animate-spin text-mute" />
+)
+
 function DocBody({ url }: { url: string }) {
   const [text, setText] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    void fetch(url)
+    void pageFetch(url)
       .then(r => (r.ok ? r.text() : 'Cannot load the document.'))
       .catch(() => 'Cannot load the document.')
       .then(t => {
@@ -39,7 +46,7 @@ function DocBody({ url }: { url: string }) {
       live = false
     }
   }, [url])
-  if (text === null) return <Loader2 className="m-auto size-5 animate-spin text-mute" />
+  if (text === null) return <Loading />
   return <Doc text={text} />
 }
 
@@ -106,6 +113,7 @@ type ViewerProps = {
   n: number
   onStep: (n: number) => void
   onClose: () => void
+  onEnter?: (n: number) => void // the answers of n's question: Answers, or Enter with the focus on no control
   wideArg?: string
   phone?: boolean // Prev and Next in a bar at the thumb, no raw file and no wide tab
 }
@@ -285,9 +293,10 @@ function Side({
             {label(items[m - 1])}
             {keys && i < 9 && <Kbd>{i + 1}</Kbd>}
           </span>
-          <img
+          <FileImg
             src={items[m - 1].url}
             alt={items[m - 1].name}
+            wait={<Loading />}
             className={clsx('w-full', !narrow && 'min-h-0 flex-1 object-contain')}
           />
         </button>
@@ -385,10 +394,18 @@ function DeskHead({
   at,
   wideArg,
   onClose,
+  onAnswers,
   prev,
   next,
   keys,
-}: Steps & { it: Attachment; at: string; wideArg?: string; onClose: () => void; keys: boolean }) {
+}: Steps & {
+  it: Attachment
+  at: string
+  wideArg?: string
+  onClose: () => void
+  onAnswers?: () => void
+  keys: boolean
+}) {
   return (
     <div className="flex h-[49px] flex-none items-center gap-2 border-b border-line bg-bg px-3 phone:h-auto phone:flex-wrap phone:py-1">
       <button
@@ -434,7 +451,7 @@ function DeskHead({
         )}
         {!it.local && (
           <a
-            href={it.url}
+            href={fileHref(it.url)}
             target="_blank"
             rel="noreferrer"
             title="Open the raw file"
@@ -443,6 +460,12 @@ function DeskHead({
           >
             <ExternalLink className="size-4" />
           </a>
+        )}
+        {onAnswers && (
+          <button type="button" onClick={onAnswers} className={clsx(tool, 'border-line text-fg')}>
+            Answers
+            <Kbd>⏎</Kbd>
+          </button>
         )}
         <button type="button" title="Close" aria-label="Close" onClick={onClose} className={btn}>
           <X className="size-4" />
@@ -453,7 +476,7 @@ function DeskHead({
   )
 }
 
-function ViewerBody({ items, n, onStep, onClose, wideArg, phone, side, onSide }: BodyProps) {
+function ViewerBody({ items, n, onStep, onClose, onEnter, wideArg, phone, side, onSide }: BodyProps) {
   const root = useRef<HTMLDivElement>(null)
   const [zoom, setZoom] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -481,11 +504,6 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone, side, onSide }:
     root.current?.focus()
     return () => was?.focus()
   }, [])
-
-  // A change of mode removes the shot that held the focus, and the keys are heard inside the dialog alone.
-  useEffect(() => {
-    if (!root.current?.contains(document.activeElement)) root.current?.focus()
-  }, [all])
 
   const pinched = useSyncExternalStore(onViewport, isPinched)
 
@@ -522,7 +540,7 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone, side, onSide }:
     e.stopPropagation()
     const sc = scroller.current?.getBoundingClientRect()
     const r = img.current?.getBoundingClientRect()
-    if (!sc || !r) return
+    if (!sc || !r || !img.current?.src) return
     const keyboard = e.detail === 0
     const x = keyboard ? r.left + r.width / 2 : e.clientX
     const y = keyboard ? r.top + r.height / 2 : e.clientY
@@ -557,6 +575,7 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone, side, onSide }:
     if (own(e)) e.preventDefault()
     else if (e.key === 'ArrowLeft' && prev) onStep(prev)
     else if (e.key === 'ArrowRight' && next) onStep(next)
+    else if (e.key === 'Enter' && e.target === root.current && !e.repeat && onEnter) onEnter(n)
     else if (e.key === 'Tab') {
       const f = [
         ...(root.current?.querySelectorAll<HTMLElement>('a[href],button:not([disabled],[aria-disabled])') ?? []),
@@ -587,10 +606,11 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone, side, onSide }:
   const shown =
     it.kind === 'image' ? (
       <button type="button" onClick={toggleZoom} className="group contents">
-        <img
+        <FileImg
           ref={img}
           src={it.url}
           alt={it.name}
+          wait={<Loading />}
           className={clsx(
             'rounded-md group-focus-visible:outline-2 group-focus-visible:outline-accent',
             zoom ? 'm-auto max-w-none cursor-zoom-out' : 'max-h-full max-w-full cursor-zoom-in object-contain',
@@ -617,7 +637,15 @@ function ViewerBody({ items, n, onStep, onClose, wideArg, phone, side, onSide }:
         {phone ? (
           <PhoneHead name={it.name} at={at} onClose={onClose} />
         ) : (
-          <DeskHead it={it} at={at} wideArg={wideArg} onClose={onClose} keys={keys} {...steps} />
+          <DeskHead
+            it={it}
+            at={at}
+            wideArg={wideArg}
+            onClose={onClose}
+            onAnswers={onEnter && (() => onEnter(n))}
+            keys={keys}
+            {...steps}
+          />
         )}
         {!phone && bar}
         <div

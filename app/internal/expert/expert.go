@@ -16,6 +16,7 @@ import (
 	"patrol/internal/issueflow"
 	"patrol/internal/journal"
 	"patrol/internal/session"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 )
 
@@ -183,7 +184,7 @@ func (c *Call) Event(name string) *journal.Event {
 	bare.Question, bare.Answer = "", nil
 
 	return &journal.Event{Kind: EventCall, Actor: journal.Member(cmp.Or(c.Caller.Session, "user")),
-		Text: strings.TrimSuffix(c.Agent+": "+firstLine(c.Question), ": "), Item: c.Caller.Item, Step: c.Caller.Step,
+		Text: strings.TrimSuffix(c.Agent+": "+textcut.FirstLine(c.Question), ": "), Item: c.Caller.Item, Step: c.Caller.Step,
 		Task: c.Caller.Task, Session: name, Payload: journal.JSON(&bare)}
 }
 
@@ -313,10 +314,4 @@ func list(b *strings.Builder, title string, items []string) {
 	for _, it := range items {
 		b.WriteString("- " + it + "\n")
 	}
-}
-
-func firstLine(s string) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
-
-	return line
 }

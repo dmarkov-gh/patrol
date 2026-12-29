@@ -680,7 +680,7 @@ export function GarageList({
 }
 
 // The header count: the most senior group and `+N` for the other rows not fine; the tip has every group.
-export function garageCount(rows: Cause[], run?: MechanicRun): ReactNode {
+function garageCount(rows: Cause[], run?: MechanicRun): ReactNode {
   const n = garageKinds(rows, run)
   const shown = KINDS.filter(k => n.get(k))
   if (!shown.length) return null

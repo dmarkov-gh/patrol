@@ -43,17 +43,30 @@ func TestGroomChangesDoneWhen(t *testing.T) {
 	t.Parallel()
 
 	prev, next := groom(SizeS, "a.go"), groom(SizeS, "a.go")
-	prev.DoneWhen = []string{"one", "two"}
-	next.DoneWhen = []string{"three", "one"}
+	prev.DoneWhen = []DoneLine{{Text: "one"}, {Text: "two"}}
+	next.DoneWhen = []DoneLine{{Text: "three"}, {Text: "one"}}
 
 	wantChanges(t, GroomChanges(prev, next), []GroomChange{
 		{Field: ChangeDoneWhen, Op: OpAdded, To: "three"},
 		{Field: ChangeDoneWhen, Op: OpRemoved, From: "two"},
 	})
 
-	next.DoneWhen = []string{"two", "one"}
+	next.DoneWhen = []DoneLine{{Text: "two"}, {Text: "one"}}
 
 	wantChanges(t, GroomChanges(prev, next), nil)
+
+	next.DoneWhen = []DoneLine{{Text: "one", By: ByCode}, {Text: "two", By: ByPage, Route: "#/a", See: "it"}}
+
+	wantChanges(t, GroomChanges(prev, next), nil)
+
+	moved := groom(SizeS, "a.go")
+	moved.DoneWhen = slices.Clone(next.DoneWhen)
+	moved.DoneWhen[1].Route = "#/b"
+
+	wantChanges(t, GroomChanges(next, moved), []GroomChange{
+		{Field: ChangeDoneWhen, Op: OpAdded, To: moved.DoneWhen[1].String()},
+		{Field: ChangeDoneWhen, Op: OpRemoved, From: next.DoneWhen[1].String()},
+	})
 }
 
 func TestGroomChangesScalars(t *testing.T) {
@@ -207,7 +220,7 @@ func TestWorkAt(t *testing.T) {
 
 		now = base.Add(time.Duration(sec) * time.Second)
 		g := groom(SizeS, files...)
-		g.Cause, g.DoneWhen = cause, doneWhen
+		g.Cause, g.DoneWhen = cause, doneLines(doneWhen...)
 		noErr(t, s.PutGroom(ctx, id, RoleLead, g))
 
 		return now.Unix()
@@ -229,7 +242,7 @@ func TestWorkAt(t *testing.T) {
 	want(added)
 
 	changed := groom(SizeS, "a.go")
-	changed.Cause, changed.DoneWhen = "other", []string{"one"}
+	changed.Cause, changed.DoneWhen = "other", doneLines("one")
 	changed.Fix[0].Change = "edit more"
 	now = base.Add(50 * time.Second)
 
@@ -247,13 +260,14 @@ func TestWorkAt(t *testing.T) {
 	code, err := s.StartStep(ctx, id, StepCode, RoleCoder, Tier{})
 	noErr(t, err)
 	_, err = s.EndStep(ctx, code.ID, &End{Result: ResDone, Output: Output{Findings: []contract.Finding{
-		{Check: contract.CheckPlan, Severity: contract.SeverityBlocker, Path: "x.go", Text: "outside"}}}})
+		{Check: contract.CheckPlan, Severity: contract.SeverityBlocker, Path: "x.go", Text: "outside"}},
+		Granted: []string{"o.go"}, GrantedBy: map[string]FileGrant{"o.go": {By: GrantOpen}}}})
 	noErr(t, err)
 	noErr(t, s.SetState(ctx, id, RolePatrol, StateGroomed, Waiting{}))
 
-	put(70, "other", []string{"one"}, "a.go", "x.go")
+	put(70, "other", []string{"one"}, "a.go", "x.go", "o.go")
 	want(last)
-	want(put(80, "other", []string{"one"}, "a.go", "x.go", "y.go"))
+	want(put(80, "other", []string{"one"}, "a.go", "x.go", "o.go", "y.go"))
 }
 
 func TestPutDescriptionVersions(t *testing.T) {

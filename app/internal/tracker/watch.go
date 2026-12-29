@@ -54,12 +54,14 @@ type (
 		Minutes int64  `json:"minutes"`
 	}
 
+	// WatchAttention is an issue that needs a look; Reason is set for a stalled one, Minutes then its idle time.
 	WatchAttention struct {
 		Item    int64  `json:"item"`
 		Run     Run    `json:"run"`
 		Step    string `json:"step"`
 		Result  string `json:"result"`
 		Minutes int64  `json:"minutes"`
+		Reason  string `json:"reason,omitempty"`
 	}
 
 	WatchProblem struct {
@@ -225,7 +227,16 @@ func (s *Store) watchStep(ctx context.Context, w *Watch, groups map[[2]string]Wa
 	g.Step, g.Result, g.Count, g.Minutes = row.Step, row.Result, g.Count+1, max(g.Minutes, row.Minutes)
 	groups[key] = g
 
-	if i.Run == RunStop || row.Result == ResBlocked || row.Result == ResQuestion || long {
+	stall, err := s.Stalled(ctx, i, steps, now)
+	if err != nil {
+		return err
+	}
+
+	if stall != nil {
+		row.Reason, row.Minutes = stall.Reason, minutesSince(now, stall.Since)
+	}
+
+	if i.Run == RunStop || row.Result == ResBlocked || row.Result == ResQuestion || long || stall != nil {
 		w.Attention = append(w.Attention, row)
 	}
 

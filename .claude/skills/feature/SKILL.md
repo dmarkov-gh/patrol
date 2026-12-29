@@ -9,7 +9,8 @@ Paths are from the worktree root; each test named is in the file beside it.
 
 1. **Package** `app/features/NAME/`, importing `patrol/sdk` only: `Declaration()` and a
    complete `Row()` with `Order`, `What`, an `Icon` no other feature has, an area-agent `Expert` if and only if it has
-   `Scripts` or `Deep`.
+   `Scripts` or `Deep`. A new one starts off until the user turns it on, unless it is core or a feature in place needs
+   it; a renamed one lists its old names in the row's `Was`, else it starts off as new.
 2. **A new icon**: the const and its `All` entry in `app/internal/icon/icon.go`, the alias in `app/sdk/sdk.go`, the
    lucide import and its `FEATURE_ICON_SET` entry in `ui/src/pages/patrol/feature-map.tsx`; `ui/src/api/icon.ts` comes
    from `ui-gen`.
@@ -23,7 +24,8 @@ Paths are from the worktree root; each test named is in the file beside it.
    or board sections. A row with a route or pages gets `ui/src/features/NAME/feature.ts`, its nav id and page ids
    matching the row.
 7. **Config keys** the feature reads: add them to `config.example.yml` and its declaration to the `patrol.ReadConfig`
-   list in `app/internal/cli/cli_test.go`; the live `config.yml` changes only by proposal.
+   list in `app/internal/cli/cli_test.go`; the live `config.yml` changes only by proposal, and
+   the code works without the proposed values: a new key has a default.
 8. **Tests**, run by name:
    - `./internal/featurelist`: `TestBuiltinRowsComplete`, `TestZzFeaturesFresh`,
      `TestNamesFollowManifest`, `TestBuiltinManifestDecodes`, `TestOwnership`

@@ -70,8 +70,10 @@ afterEach(() => {
 })
 
 describe('the Issues page on the live stream', () => {
-  it('takes a burst of frames, identical ones included, with one commit each and no update loop', async () => {
-    const fetched = vi.fn(async () => ({ json: async () => ({ ok: true, flash: '' }) }))
+  it('takes a burst of frames, a job run in each leaving the nav flash update pending, with no update loop', async () => {
+    const fetched = vi.fn<(url: string, init?: RequestInit) => Promise<unknown>>(async () => ({
+      json: async () => ({ ok: true, flash: '' }),
+    }))
     vi.stubGlobal('fetch', fetched)
     vi.stubGlobal('EventSource', FakeSource)
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
@@ -123,7 +125,9 @@ describe('the Issues page on the live stream', () => {
       ),
     )
 
-    const frame = (cards: ItemView[]) => testBoard({ routes: ['issues'], leaders: [steward(cards)] })
+    const job = { name: 'tick', label: 'Tick', owner: 'patrol', does: [], state: 'ok' as const, every: '1m' }
+    const frame = (cards: ItemView[], ran = 1) =>
+      testBoard({ routes: ['issues'], leaders: [steward(cards)], jobs: [{ ...job, ran }] })
     const renamed = CARDS.map(c => (c.id === 2 ? { ...c, title: 'T2 renamed' } : c))
     for (const cards of [CARDS, CARDS, renamed]) {
       src.emit('message', frame(cards))
@@ -135,16 +139,21 @@ describe('the Issues page on the live stream', () => {
 
     const before = commits
     const BURST = 60
-    for (let n = 0; n < BURST; n++) {
-      src.emit('message', frame(n % 2 ? renamed : CARDS))
+    expect(host.textContent).toContain('Queued · 2')
+    for (let n = 1; n < BURST; n++) {
+      src.emit('message', frame(n % 2 ? renamed : CARDS, n + 1))
       await microtasks()
     }
+    src.emit('message', frame([...CARDS, card(5, 'groomed')], BURST + 1))
     await settle()
 
-    const reports = fetched.mock.calls.filter(c => String(c).includes('page-error'))
+    const reports = fetched.mock.calls
+      .filter(([url]) => url.includes('page-error'))
+      .map(([, init]) => String(init?.body))
     expect(reports).toEqual([])
     expect(caught).toBeUndefined()
     expect(errors).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('Queued · 3')
     expect(commits - before).toBeLessThanOrEqual(BURST * 2)
     root.unmount()
     host.remove()

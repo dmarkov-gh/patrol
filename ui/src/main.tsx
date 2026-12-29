@@ -1,5 +1,6 @@
 // First: react-dom reads the commit trail's hook when it is evaluated.
 import './lib/commit-trail-install'
+import './lib/credential'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 

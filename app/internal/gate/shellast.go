@@ -54,6 +54,20 @@ func LiteralCalls(s string) [][]string {
 	return out
 }
 
+// PlainCalls are the words of every command of s, nil unless all are literal and only chained, with no assignment,
+// redirect, pipe, background or substitution.
+func PlainCalls(s string) [][]string {
+	c := split(s)
+	calls := LiteralCalls(s)
+
+	if len(calls) != len(c.Cmds) || len(c.Subs) > 0 || c.Group || c.Loop || c.Background || c.AnyRedirect || c.HiddenSub ||
+		slices.ContainsFunc(c.Cmds, func(sc command) bool { return sc.Redir || !chainSep(sc.Sep) }) {
+		return nil
+	}
+
+	return calls
+}
+
 type astSplit struct {
 	src        string
 	c          call

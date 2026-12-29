@@ -180,7 +180,18 @@ func TestProposalApplyFromOwnTerminal(t *testing.T) {
 	pr, err := a.Proposals.Add(ctx, &proposal.Draft{Author: "DEMO-1", Task: "DEMO-1", Target: proposal.Plain, Root: a.Paths.Root,
 		Path: "notes.txt", Why: "test", Data: []byte("new\n")})
 	noErr(t, err)
-	noErr(t, runOwn(t, a, "proposal", "apply", strconv.FormatInt(pr.ID, 10)))
+
+	id := strconv.FormatInt(pr.ID, 10)
+
+	if serr := runCaller(ctx, t, a, &caller{session: "item:7:deputy:1"}, &terminal{tty: true}, "proposal", "apply", id); serr == nil {
+		t.Error("a session applied a proposal")
+	}
+
+	if got, gerr := a.Proposals.Get(ctx, pr.ID); gerr != nil || got.State != proposal.Open || got.AgreedAt != 0 {
+		t.Errorf("after a session's apply: %+v %v, want it open without a consent", got, gerr)
+	}
+
+	noErr(t, runOwn(t, a, "proposal", "apply", id))
 
 	if data, rerr := os.ReadFile(filepath.Join(a.Paths.Root, "notes.txt")); rerr != nil || string(data) != "new\n" {
 		t.Errorf("the file: %q %v", data, rerr)
@@ -188,6 +199,27 @@ func TestProposalApplyFromOwnTerminal(t *testing.T) {
 
 	if got, gerr := a.Proposals.Get(ctx, pr.ID); gerr != nil || got.State != proposal.Applied {
 		t.Errorf("the proposal: %+v %v", got, gerr)
+	}
+}
+
+// An applied proposal shows what it wrote, not the file's later lines as removed.
+func TestProposalShowApplied(t *testing.T) { //nolint:paralleltest // captureStdout swaps os.Stdout
+	k, a := builtApp(t)
+	ctx := t.Context()
+
+	writeTree(t, a.Paths.Root, map[string]string{"notes.txt": "old\n"})
+
+	pr, err := a.Proposals.Add(ctx, &proposal.Draft{Author: "DEMO-1", Task: "DEMO-1", Target: proposal.Plain, Root: a.Paths.Root,
+		Path: "notes.txt", Why: "test", Data: []byte("new\n")})
+	noErr(t, err)
+
+	_, err = a.Proposals.Apply(ctx, pr.ID, pr.Base, proposal.Hooks{})
+	noErr(t, err)
+	writeTree(t, a.Paths.Root, map[string]string{"notes.txt": "new\nlater\n"})
+
+	out := captureStdout(t, func() { noErr(t, (&ProposalShow{ID: pr.ID}).Run(k)) })
+	if !strings.Contains(out, "-old") || !strings.Contains(out, "+new") || strings.Contains(out, "later") {
+		t.Errorf("show printed %s", out)
 	}
 }
 

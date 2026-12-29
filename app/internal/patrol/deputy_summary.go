@@ -141,6 +141,14 @@ func (p *Patrol) summaryPass(ctx context.Context, now time.Time, start func(cont
 		return nil
 	}
 
+	// A summary the user asked for waits for no level, also once a return names the cause.
+	if presence.AskedAt <= newest {
+		level, lerr := p.tracker.DeputyLevel(ctx)
+		if lerr != nil || !level.Chosen {
+			return lerr
+		}
+	}
+
 	st, err := p.summaryNow(ctx, now)
 	if err != nil {
 		return err

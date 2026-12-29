@@ -958,7 +958,7 @@ func pauseTestPatrol(t *testing.T) *Patrol {
 
 	ss := session.New(pp, db).WithRoles(rolestest.Must())
 	p := &Patrol{manifest: testManifest(), db: db, board: dashboard.NewKeeper("", testManifest(), testSpecs()), sched: scheduler.New(t.Context()), rollouts: rollouts.NewRepository(db), cfg: cfg, paths: pp,
-		kube: kubetest.Default(nil), cards: cards, tasks: tasks.New(pp, db, ss, nil, cards), boardLimit: 2 * time.Minute}
+		kube: kubetest.Default(nil), cards: cards, tasks: tasks.New(pp, db, ss, nil, cards), previews: preview.New(pp, db, ss), boardLimit: 2 * time.Minute}
 	p.release = release.New(cfg.releaseConfig(), releaseHost{p}, p.kube, pp, cards, p.tasks, nil, nil, nil, p.rollouts)
 	useChecks(t, p, pauseChecks)
 	useMoved(p)
@@ -1559,6 +1559,7 @@ func TestAnswerAskRoutesItemAsk(t *testing.T) {
 
 	ask, err := p.areaRuns().AddItemAsk(ctx, id, 0, &tracker.StepAsk{Text: "apply it", Bind: "before:code"})
 	noErr(t, err)
+	noErr(t, p.areaRuns().ArmBound(ctx, id, "before:code"))
 
 	if _, err = p.command(ctx, dispatch.CmdAreaAsk, strconv.FormatInt(ask, 10)+" refused -- not now"); err != nil {
 		t.Fatal(err)
@@ -1592,6 +1593,7 @@ func TestAnswerAskApprovalWords(t *testing.T) {
 
 		ask, err = p.areaRuns().AddItemAsk(ctx, id, 0, &tracker.StepAsk{Text: title, Bind: "before:code"})
 		noErr(t, err)
+		noErr(t, p.areaRuns().ArmBound(ctx, id, "before:code"))
 
 		if approval {
 			noErr(t, p.tracker.OpenApproval(ctx, id, "before:code", 1, tracker.StepPlan, ask, ""))
@@ -2737,8 +2739,8 @@ func TestPartAccept(t *testing.T) {
 		t.Errorf("stage %q (%v), want done", stage, serr)
 	}
 
-	if _, err = p.command(ctx, "part-accept", id); err == nil {
-		t.Error("a settled part was accepted")
+	if _, err = p.command(ctx, "part-accept", id); err != nil {
+		t.Errorf("a repeated accept: %v", err)
 	}
 }
 

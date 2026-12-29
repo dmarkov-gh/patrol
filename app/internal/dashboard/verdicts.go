@@ -59,10 +59,10 @@ func checkVerdict(c *web.Cause, typ string) *web.Verdict {
 			back = "by themselves after the reset at " + at
 		}
 
-		return &web.Verdict{Kind: VerdictFine, Source: SourceRule, Text: c.Why + "; nothing to fix, the features come back " + back}
+		return &web.Verdict{Kind: VerdictFine, Source: SourceRule, Text: "nothing to fix, the features come back " + back}
 	}
 
-	return &web.Verdict{Kind: VerdictUser, Source: SourceRule, Text: c.Why + "; fix its cause, then Run check re-tests it"}
+	return &web.Verdict{Kind: VerdictUser, Source: SourceRule, Text: "fix its cause, then Run check re-tests it"}
 }
 
 func answered(t *web.MechanicTake) bool {

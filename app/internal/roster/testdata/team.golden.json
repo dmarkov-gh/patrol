@@ -551,6 +551,7 @@
         },
         "outputs": [
           "asks",
+          "deputy_rechecked",
           "instructions",
           "issues",
           "jobs",
@@ -764,6 +765,9 @@
           "area",
           "expert"
         ],
+        "panels": [
+          "classes"
+        ],
         "writes": true,
         "chat": {
           "model": "sonnet",
@@ -788,6 +792,7 @@
         },
         "outputs": [
           "asks",
+          "finding_classes",
           "instructions",
           "issues",
           "jobs",
@@ -997,9 +1002,9 @@
         "role": "deputy",
         "kind": "deputy",
         "title": "Deputy",
-        "what": "Answers issue asks in the user's place up to the level the user chose, by rule or on an approver's verdict; judges mockups itself",
+        "what": "Answers issue asks in the user's place up to the level the user chose, by rule or on a verdict; judges lands off the short list, mockups, capped rounds and stuck steps itself",
         "model": "opus",
-        "effort": "high",
+        "effort": "medium",
         "prompts": [
           ".claude/agents/deputy.md"
         ]

@@ -187,6 +187,12 @@ func (h *fakeHost) DeputyPass(context.Context) error {
 	return nil
 }
 
+func (h *fakeHost) ClassPass(context.Context) error {
+	h.calls = append(h.calls, "ClassPass")
+
+	return nil
+}
+
 func (h *fakeHost) NoteDeputyAnswer(context.Context, store.Querier, *journal.Event) error {
 	h.calls = append(h.calls, "NoteDeputyAnswer")
 
@@ -224,7 +230,7 @@ func TestModuleBindsEveryRun(t *testing.T) {
 		jobs = append(jobs, j.ID)
 	}
 
-	if want := []string{JobIssuePrune, JobReleaseCheck, JobPulls, JobDeputy}; !slices.Equal(jobs, want) {
+	if want := []string{JobIssuePrune, JobReleaseCheck, JobPulls, JobDeputy, JobClasses}; !slices.Equal(jobs, want) {
 		t.Fatalf("jobs %q, want %q", jobs, want)
 	}
 
@@ -242,8 +248,10 @@ func TestModuleBindsEveryRun(t *testing.T) {
 		t.Errorf("gh calls %v, want the list from pulls-check", h.gh)
 	}
 
-	if !slices.Contains(h.calls, "DeputyPass") {
-		t.Errorf("calls %v, want DeputyPass from deputy", h.calls)
+	for _, call := range []string{"DeputyPass", "ClassPass"} {
+		if !slices.Contains(h.calls, call) {
+			t.Errorf("calls %v, want %s from its job", h.calls, call)
+		}
 	}
 
 	for _, c := range m.Commands {
@@ -456,6 +464,7 @@ func TestCommandsRunTheirJobs(t *testing.T) {
 		{CmdRetry, "7 code", "IssueCommand issue-retry 7 code", withItems},
 		{CmdSkip, "7 design -- why", "IssueCommand issue-skip 7 design -- why", withItems},
 		{CmdLevel, "7 high -- urgent", "IssueCommand issue-level 7 high -- urgent", withItems},
+		{CmdLive, "7", "IssueCommand issue-live 7", withItems},
 		{CmdSketch, "7", "AgentLaunch issue-sketch 7", sessionJobs},
 		{CmdDeputy, "2", "SetDeputyLevel 2", []string{dispatch.JobItemSteps}},
 		{CmdDeputySummary, "", "AskDeputySummary ", nil},

@@ -1,7 +1,8 @@
 import { toast } from 'sonner'
 
 import { PAGE_COMMAND_ENTRIES } from '../api/manifest'
-import { fixtureState } from '../fixtures/fixture'
+import { fixtureRead, fixtureState } from '../fixtures/fixture'
+import { keyed, pageFetch } from './credential'
 import { confirmOpen, keepConfirm, keepPush, onTailnet, onView, passkeyState, tailnetToken } from './entry'
 import { errorText } from './error'
 import { createPasskey, signAction } from './passkey'
@@ -21,6 +22,7 @@ import type {
   DeliveryPage,
   DeliveryRow,
   EndedRow,
+  HealthFigureDetail,
   IssueReply,
   PairReply,
   PasskeyChallengeReply,
@@ -163,7 +165,7 @@ async function send(path: string, form: Form, files: File[] = []): Promise<Answe
       for (const [k, v] of fields) body.append(k, v)
       for (const f of files) body.append(f.type.startsWith('image/') ? 'image' : 'doc', f)
     }
-    const r = await fetch(path, {
+    const r = await pageFetch(path, {
       method: 'POST',
       body,
       headers: { Accept: 'application/json' },
@@ -441,9 +443,27 @@ export class RefusedRead extends Error {
 
 async function fetchOk(path: string, signal?: AbortSignal): Promise<Response> {
   if (isDry()) return new Promise<Response>(() => {})
-  const r = await fetch(path, { cache: 'no-store', signal })
+  const failed = fixtureRead(path, signal)
+  if (failed) return failed
+  const r = await pageFetch(path, { cache: 'no-store', signal })
   if (!r.ok) throw new RefusedRead((await r.text()).trim() || r.statusText, r.status)
   return r
+}
+
+export const isPatrolFile = (url: string) => url.startsWith('/patrol/api/')
+
+// The href that opens a patrol file in its own tab: a link's request has no credential, so there a page draws it.
+export const fileHref = (url: string) =>
+  keyed() && isPatrolFile(url) ? '/patrol?file=' + encodeURIComponent(url) : url
+
+// Any other type is text: a blob: page has this page's origin, so it is never HTML or SVG.
+const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+
+export async function fileBlob(url: string, signal?: AbortSignal): Promise<Blob> {
+  const r = await pageFetch(url, { signal })
+  if (!r.ok) throw new RefusedRead((await r.text()).trim() || r.statusText, r.status)
+  const type = r.headers.get('Content-Type')?.split(';')[0].trim() ?? ''
+  return new Blob([await r.arrayBuffer()], { type: PICTURES.includes(type) ? type : 'text/plain' })
 }
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
@@ -551,12 +571,20 @@ export const getIssueDiff = (id: number) => get<Diff>('/patrol/api/issue/' + id 
 export const getReviewDiff = (id: number, signal?: AbortSignal) =>
   get<Diff>('/patrol/api/review/' + id + '/diff', signal)
 export const getIssue = (id: number, signal?: AbortSignal) => get<ItemView>('/patrol/api/issue/' + id, signal)
+const LAND_STATES = ['land-pairs', 'land-mockup-result', 'land-no-pairs']
 // The window of an item's banter, newest first, below the cursor `before`; empty `before` is the newest.
-export const getIssueBanter = (id: number, before: string, signal?: AbortSignal) =>
-  get<BanterPage>(`/patrol/api/issue/${id}/banter?before=${enc(before)}`, signal)
+export const getIssueBanter = async (id: number, before: string, signal?: AbortSignal) => {
+  const page = await get<BanterPage>(`/patrol/api/issue/${id}/banter?before=${enc(before)}`, signal)
+  const state = fixtureState()
+  if (id !== 109 || before || !state || !LAND_STATES.includes(state)) return page
+  return (await import('../fixtures/land-shots')).withLandShots(state, page)
+}
 // The window of an agent's banter, newest first, below the cursor `before`; empty `before` is the newest.
 export const getAreaBanter = (agent: string, before: string, signal?: AbortSignal) =>
   get<BanterPage>('/patrol/api/area/' + enc(agent) + '/banter?before=' + enc(before), signal)
+// A figure of a leader's Health by week, with the items behind it.
+export const getHealthFigure = (agent: string, name: string, signal?: AbortSignal) =>
+  get<HealthFigureDetail>('/patrol/api/area/' + enc(agent) + '/figure/' + enc(name), signal)
 export const getItemDocs = (id: number, kind: string, signal?: AbortSignal) =>
   get<DocVersion[]>(`/patrol/api/item/${id}/docs/${kind}`, signal)
 export const sharedUrl = (key: string, name: string) => '/patrol/api/task/' + enc(key) + '/shared/' + enc(name)

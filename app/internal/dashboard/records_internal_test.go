@@ -435,6 +435,18 @@ func TestTablesListEverySchemaTable(t *testing.T) {
 		if info.Owner != "owner-of-"+info.Table || info.Bytes <= 0 || info.Rows < 0 {
 			t.Errorf("table %+v, want its owner and bytes above 0", info)
 		}
+
+		var bytes int64
+
+		err = db.QueryRowContext(t.Context(), `SELECT coalesce(sum(pgsize), 0) FROM dbstat WHERE name = ?1
+			OR name IN (SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1)`, info.Table).Scan(&bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if info.Bytes != bytes {
+			t.Errorf("table %s: %d bytes, want %d", info.Table, info.Bytes, bytes)
+		}
 	}
 
 	if want := schemaTableNames(t, db); !slices.Equal(names, want) {

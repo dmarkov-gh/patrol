@@ -15,7 +15,7 @@ import { recordKey, type DeskAct } from '../ui/desk'
 import { Actions, actMenu } from '../ui/menu'
 import { Empty } from '../ui/section'
 import { Skeleton } from '../ui/skeleton'
-import { goColumn, HOME, RowLine, useFoldKey } from './columns-parts'
+import { goColumn, HOME, RowLine, useFoldKey, useStopKey } from './columns-parts'
 import { Face } from './member-face'
 import { CRITTERS_ROUTE, memberHref } from './patrol/feature-pages'
 import { usePlanColumns } from './plans-columns'
@@ -44,11 +44,6 @@ const i = 'size-3.5'
 
 // The keys of a member's actions by their labels.
 const LETTERS: Partial<Record<string, string>> = { Message: 'i', Chat: 't', 'Go to chat': 't', Sketch: 'd' }
-
-const capOf = (label: string) => {
-  const letter = LETTERS[label]
-  return letter && recordKey(letter)
-}
 
 // Stands in for the member of a list that shows none.
 const NOBODY: AtWork = {
@@ -196,6 +191,12 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
     left.current = undefined
     if (cancelled && from) goColumn(from, true)
   }
+  // With several runs each has its own Stop, and Close chat takes no key.
+  const single = (d?.runs.length ?? 0) < 2
+  const capOf = (label: string) => {
+    const letter = label === 'Stop' || (label === 'Close chat' && single) ? 'x' : LETTERS[label]
+    return letter && recordKey(letter)
+  }
   const now = useMemberNow(d ?? NOBODY, capOf, onLaunchClose)
 
   // An anchor of the member lives on a tab.
@@ -209,16 +210,28 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
 
   const flip = () => setView(gallery ? 'list' : 'gallery')
   const fold = useFoldKey()
-  const acts = actMenu(now.acts)
-    .filter(a => !a.info)
-    .map((a): DeskAct => {
-      const own = { ...a, letter: LETTERS[a.label] }
-      // A closing menu gives the focus back first.
-      const later = () => void requestAnimationFrame(write)
-      return a.label === 'Message' ? { ...own, href: undefined, onSelect: later } : own
-    })
+  const offered = actMenu(now.acts).filter(a => !a.info)
+  const halting = single ? offered.find(a => a.cmd === 'session-stop' || a.cmd === 'rollout-stop') : undefined
+  const stopKey = useStopKey(
+    shown,
+    halting && {
+      label: halting.label,
+      confirm: halting.confirm,
+      run: () => {
+        if (halting.cmd) void run(halting.cmd, halting.args)
+      },
+    },
+  )
+  const stopKeys: ColumnKey[] = halting ? [{ ...stopKey, hint: true }] : []
+  const acts = offered.map((a): DeskAct => {
+    const own = { ...a, letter: a === halting ? 'x' : LETTERS[a.label] }
+    // A closing menu gives the focus back first.
+    const later = () => void requestAnimationFrame(write)
+    return a.label === 'Message' ? { ...own, href: undefined, onSelect: later } : own
+  })
   const actKeys = acts.flatMap(({ letter, label, disabled, onSelect, ...a }): ColumnKey[] =>
-    letter
+    // `x` asks for a second press: `stopKey` takes it.
+    letter && letter !== 'x'
       ? [
           {
             letter,
@@ -242,6 +255,7 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
   const contentKeys = (hint = false): ColumnKey[] => [
     ...(d?.card ? [{ letter: 'i', label: 'write', hint, run: write }] : []),
     ...actKeys.filter(k => k.letter !== 'i'),
+    ...stopKeys,
     fold,
   ]
 
@@ -250,6 +264,7 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
     title: 'Plans',
     href: memberHref(shown, 'plans'),
     rem: FILES_REM,
+    shares: true,
     head: <FileHead>PLANS</FileHead>,
     plans: reads.includes('plans') || !d ? null : d.plans,
     err: plansErr,
@@ -268,7 +283,12 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
       rows: members,
       grid: gallery,
       find: { q, setQ },
-      keys: [{ letter: 'g', label: gallery ? 'list view' : 'gallery', hint: true, run: flip }, fold, ...actKeys],
+      keys: [
+        { letter: 'g', label: gallery ? 'list view' : 'gallery', hint: true, run: flip },
+        fold,
+        ...actKeys,
+        ...stopKeys,
+      ],
       acts: members.length ? acts : [],
       body: members.length ? undefined : <p className="px-3 py-3 text-12h text-faint">Nobody matches.</p>,
       head: (
@@ -309,7 +329,7 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
       rem: AGENT_REM,
       head: <AgentHead d={d} now={now} />,
       rows,
-      keys: [...actKeys, fold],
+      keys: [...actKeys, ...stopKeys, fold],
       acts,
       actsOf: nameOf(d),
       loading: reads.length > 0,
@@ -355,6 +375,7 @@ export function CrittersColumns({ route: [role, part, file] }: { route: string[]
       title: label,
       href: memberHref(shown, tab),
       rem: FILES_REM,
+      shares: true,
       head: <FileHead>{label.toUpperCase()}</FileHead>,
       rows: rows.length ? rows : undefined,
       body: rows.length ? undefined : none,

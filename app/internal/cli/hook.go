@@ -38,6 +38,7 @@ import (
 	"patrol/internal/session"
 	"patrol/internal/store"
 	"patrol/internal/tasks"
+	"patrol/internal/textcut"
 	"patrol/internal/tracker"
 	"patrol/internal/version"
 	"patrol/internal/web"
@@ -835,7 +836,7 @@ func answerTurn(ctx context.Context, a *app.App, s *session.Session, in *hookInp
 		}
 
 		if !handled {
-			left = append(left, fmt.Sprintf("#%d from %s: %s", r.ID, r.Sender, firstLine(r.Body)))
+			left = append(left, fmt.Sprintf("#%d from %s: %s", r.ID, r.Sender, textcut.FirstLine(r.Body)))
 		}
 	}
 

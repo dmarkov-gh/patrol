@@ -533,7 +533,7 @@ func (p *Patrol) threadsMayStart(ctx context.Context, it *tracker.Item) error {
 	}
 
 	for k := range steps {
-		if s := &steps[k]; s.Ended == 0 && !partflow.Awaited(s.Step) {
+		if s := &steps[k]; s.Ended == 0 && !flow.Awaited(s.Step) {
 			return fmt.Errorf("%w: the %s step of #%d runs: its threads go to the foreman after it", tracker.ErrState, s.Step, it.ID)
 		}
 	}

@@ -35,6 +35,7 @@ func TestPreviewJobsFollowTheJobs(t *testing.T) {
 
 // TestPreviewJobsAgreeWithFeatures: a preview network job names its feature and is held exactly while that feature is not live.
 func TestPreviewJobsAgreeWithFeatures(t *testing.T) {
+	repotest.Contract(t)
 	t.Setenv("TMPDIR", t.TempDir())
 
 	view, _ := web.Preview(rolestest.Must(), testManifest(), nil)

@@ -27,6 +27,15 @@ func passedLane(t *testing.T, r *Runner, rounds *phoneRounds, file, text string)
 	t.Helper()
 
 	id := takeLane(t, r)
+	passRounds(t, r, id, rounds, file, text)
+
+	return id
+}
+
+// passRounds puts text in the file of the issue's lane and ends the rounds a passedLane has.
+func passRounds(t *testing.T, r *Runner, id int64, rounds *phoneRounds, file, text string) {
+	t.Helper()
+
 	put(t, filepath.Join(r.Worktree(id), file), text)
 
 	_, tree, err := r.state(t.Context(), id)
@@ -40,8 +49,6 @@ func passedLane(t *testing.T, r *Runner, rounds *phoneRounds, file, text string)
 	}
 
 	replayedClean(t, r, id)
-
-	return id
 }
 
 // phoneAsked is a passedLane that asks for its land.
@@ -49,6 +56,14 @@ func phoneAsked(t *testing.T, r *Runner, rounds *phoneRounds, file, text string)
 	t.Helper()
 
 	id = passedLane(t, r, rounds, file, text)
+
+	return id, askLand(t, r, id, file)
+}
+
+// askLand asks for the land of the issue, or its Rework, with an open note on the file.
+func askLand(t *testing.T, r *Runner, id int64, file string) (ask int64) {
+	t.Helper()
+
 	steps := allSteps(t, r, id)
 
 	ask, err := r.t.AskUser(t.Context(), &tracker.Ask{Item: id, Step: steps[len(steps)-1].ID, Question: "land?",
@@ -57,7 +72,7 @@ func phoneAsked(t *testing.T, r *Runner, rounds *phoneRounds, file, text string)
 			{Key: "Land", Label: "land it", Action: tracker.ActLand}, {Key: "Rework", Label: "rework", Action: tracker.ActReply}}})
 	noErr(t, err)
 
-	return id, ask
+	return ask
 }
 
 // phoneLands answers the ask as a phone that showed the change does.
